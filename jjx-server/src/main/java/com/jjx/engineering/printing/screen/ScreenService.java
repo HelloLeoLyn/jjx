@@ -25,6 +25,7 @@ public class ScreenService {
     private final ObjectMapper json;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.artwork.PrintStyleService styles;
     @org.springframework.beans.factory.annotation.Autowired private ScreenWorkflowNotifications workflowNotifications;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.artwork.PrintingResourceImpact resourceImpact;
 
     private void validateSelectedStyles(com.fasterxml.jackson.databind.JsonNode required) {
         if (!required.has("styles")) return;
@@ -147,16 +148,30 @@ public class ScreenService {
     /** 仅存活于一次预检的候选快照；不缓存到后续操作，不替代实际用版锁校验。 */
     @Transactional(readOnly = true)
     public java.util.function.BiFunction<Long,String,Integer> usablePlateCounter(List<Long> versionIds) {
+        return compareUsablePlates(versionIds,null,java.util.Set.of()).current();
+    }
+
+    public record UsablePlateComparison(java.util.function.BiFunction<Long,String,Integer> current,
+                                        java.util.function.BiFunction<Long,String,Integer> excluding) {}
+
+    @Transactional(readOnly=true)
+    public UsablePlateComparison compareUsablePlates(List<Long> versionIds,Long excludedPlate,java.util.Set<Long> disabledVersions) {
         var requested=versionIds.stream().filter(Objects::nonNull).filter(id->id>0).distinct().toList();
         var requestedSet=new java.util.HashSet<>(requested);
         var grouped=new java.util.HashMap<Long,java.util.List<Map<String,Object>>>();
+        var remaining=new java.util.HashMap<Long,java.util.List<Map<String,Object>>>();
         for(var row:repo.usablePlateCandidates(requested)) {
             var identities=new java.util.HashSet<Long>();
             identities.add(((Number)row.get("version_id")).longValue());
             for(var source:readSources(Objects.toString(row.get("sources_json"),null))) identities.add(source.path("versionId").asLong());
-            for(long id:identities) if(requestedSet.contains(id)) grouped.computeIfAbsent(id,key->new java.util.ArrayList<>()).add(row);
+            boolean keep=(excludedPlate==null || ((Number)row.get("plate_id")).longValue()!=excludedPlate) && java.util.Collections.disjoint(identities,disabledVersions);
+            for(long id:identities) if(requestedSet.contains(id)) {
+                grouped.computeIfAbsent(id,key->new java.util.ArrayList<>()).add(row);
+                if(keep) remaining.computeIfAbsent(id,key->new java.util.ArrayList<>()).add(row);
+            }
         }
-        return (versionId,requirements)->countCandidates(validateRequirements(requirements),grouped.getOrDefault(versionId,List.of()));
+        return new UsablePlateComparison((versionId,requirements)->countCandidates(validateRequirements(requirements),grouped.getOrDefault(versionId,List.of())),
+            (versionId,requirements)->countCandidates(validateRequirements(requirements),remaining.getOrDefault(versionId,List.of())));
     }
 
     private int countCandidates(com.fasterxml.jackson.databind.JsonNode required,List<Map<String,Object>> candidates) {
@@ -261,6 +276,7 @@ public class ScreenService {
             if (cmd.frameSeries()==null) payload.remove("frameSeries");
             if (cmd.layout()==null) payload.remove("layout");
             if (cmd.remark()==null) payload.remove("remark"); // 保持部署前命令的摘要与重放能力。
+            if (cmd.impactToken()==null) payload.remove("impactToken");
             String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(
                     json.writeValueAsBytes(List.of(type,target,action,operator,payload))));
             repo.update("""
@@ -392,6 +408,7 @@ public class ScreenService {
         PlateStatus before=PlateStatus.valueOf(plate.get("status").toString());
         PlateStatus after;
         String description;
+        Map<String,Object> preview=null;
         if (action.equals("release") || action.equals("fail")) {
             required(c.inspection(),500,"检验记录");
             description=c.inspection();
@@ -408,10 +425,15 @@ public class ScreenService {
             used = used || repo.exists("select process_id from sales_sample_process where actual_plate_id=? and status=? for update",
                     id,com.jjx.sales.enums.SampleProcessStatusEnum.IN_PROGRESS.getValue());
             after=retire(before,action.equals("wash")?PlateStatus.WASHED:PlateStatus.SCRAPPED,used);
+            if(resourceImpact!=null) {
+                preview=resourceImpact.plate(id);
+                if(c.impactToken()!=null && !c.impactToken().equals(preview.get("impactToken"))) throw new BusinessException(409,"处置影响已变化，请重新预览");
+            }
             repo.update("update engineering_screen_plate set end_reason=?,washed_time=if(?='wash',now(),null) where plate_id=?",description,action,id);
             repo.update("update engineering_screen_frame set revision=revision+1 where frame_id=?",frame);
         }
         repo.update("update engineering_screen_plate set status=?,revision=revision+1,update_by=? where plate_id=?",after.name(),operator,id);
+        if(preview!=null) resourceImpact.after(preview,c.requestId(),plate.get("plateNo").toString());
         return new Change(id,before.name(),description,Map.of("plateId",id,"status",after.name(),"frameId",frame,"revision",revision+1));
     }
 

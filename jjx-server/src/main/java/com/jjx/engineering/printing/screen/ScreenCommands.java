@@ -7,12 +7,12 @@ import java.math.BigDecimal;
 public record ScreenCommands(String requestId, Integer expectedRevision, String frameNo, String frameType,
         String location, Integer mesh, BigDecimal tensionNcm, String material, Boolean qualified,
         Long frameId, Long stretchId, Long filmId, Long versionId, String plateNo, String position,
-        String inspection, String reason, String remark, String sourcesJson, String frameSeries, String layout) {
+        String inspection, String reason, String remark, String sourcesJson, String frameSeries, String layout, String impactToken) {
     public ScreenCommands(String requestId, Integer expectedRevision, String frameNo, String frameType,
         String location, Integer mesh, BigDecimal tensionNcm, String material, Boolean qualified,
         Long frameId, Long stretchId, Long filmId, Long versionId, String plateNo, String position,
         String inspection, String reason, String remark) {
-        this(requestId,expectedRevision,frameNo,frameType,location,mesh,tensionNcm,material,qualified,frameId,stretchId,filmId,versionId,plateNo,position,inspection,reason,remark,null,null,null);
+        this(requestId,expectedRevision,frameNo,frameType,location,mesh,tensionNcm,material,qualified,frameId,stretchId,filmId,versionId,plateNo,position,inspection,reason,remark,null,null,null,null);
     }
     @JsonAnySetter
     public void rejectUnknown(String name, Object value) {
@@ -36,5 +36,6 @@ public record ScreenCommands(String requestId, Integer expectedRevision, String 
         require(material == null || material.length() <= 200, "材料超长");
         require(reason == null || reason.length() <= 500, "原因超长");
         require(remark == null || remark.length() <= 500, "备注不能超过500字");
+        require(impactToken==null || impactToken.matches("[0-9a-f]{64}"),"影响凭证格式无效");
     }
 }

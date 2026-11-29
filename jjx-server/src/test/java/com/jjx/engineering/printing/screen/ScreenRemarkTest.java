@@ -85,7 +85,7 @@ class ScreenRemarkTest {
 
     @Test void historicalRequestWithoutRemarkFieldStillReplays() throws Exception {
         var command=json.convertValue(java.util.Map.of("requestId","old-clean","expectedRevision",0,"reason","清洁"),ScreenCommands.class);
-        var old=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(command);old.remove(java.util.List.of("remark","sourcesJson","frameSeries","layout"));
+        var old=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(command);old.remove(java.util.List.of("remark","sourcesJson","frameSeries","layout","impactToken"));
         var hash=com.jjx.common.utils.Sha256Utils.ofText(json.writeValueAsString(java.util.List.of("SCREEN_FRAME",1L,"clean","remark-test",old)));
         db.update("INSERT INTO engineering_resource_maintenance(resource_type,resource_id,action_type,operator,request_id,request_hash,result_snapshot) VALUES('SCREEN_FRAME',1,'clean','remark-test','old-clean',?,?)",
                 hash,"{\"frameId\":1,\"status\":\"READY\",\"revision\":1}");

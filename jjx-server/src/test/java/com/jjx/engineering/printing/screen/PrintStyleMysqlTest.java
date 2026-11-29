@@ -30,7 +30,7 @@ class PrintStyleMysqlTest {
     static final List<String> TABLES=List.of("print_artwork","print_artwork_version","print_film_copy",
         "engineering_screen_frame","print_frame_stretch","engineering_screen_plate","engineering_resource_maintenance",
         "sys_number_sequence","engineering_resource_product_rel","product","print_use_segment","sales_sample_process",
-        "inventory_material_category","inventory_material","sys_event_config","sys_notification","sys_task","sys_user","sys_user_role","production_order","product_work_spec_item","print_kit_shortage");
+        "inventory_material_category","inventory_material","sys_event_config","sys_notification","sys_task","sys_user","sys_user_role","production_order","product_work_spec_item","print_kit_shortage","engineering_routing_item");
     @BeforeAll static void database() {
         schema="jjx_print008_test_"+UUID.randomUUID().toString().replace("-","");
         admin=new JdbcTemplate(new DriverManagerDataSource("jdbc:mysql://127.0.0.1:3306/?useSSL=false&allowPublicKeyRetrieval=true", "root", System.getenv("DB_PASS")));
@@ -188,5 +188,80 @@ class PrintStyleMysqlTest {
         assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM sys_task WHERE source_event IN ('printing.plate.inspect','printing.plate.failed') AND status<>10",Integer.class));
         assertEquals(List.of("40"),db.queryForList("SELECT biz_id FROM sys_notification WHERE event_code='printing.plate.ready'",String.class));
         assertEquals(3,db.queryForObject("SELECT COUNT(*) FROM print_kit_shortage WHERE status=0",Integer.class));
+    }
+
+    private com.jjx.engineering.printing.artwork.PrintingResourceImpact resourceFixture() {
+        db.update("INSERT INTO sys_user(user_id,user_name,nick_name,password,status,del_flag) VALUES(3,'planner','计划','fixture','0','0')");
+        db.update("INSERT INTO sys_event_config(event_code,event_name,event_type,target_role,title,content,jump_path) VALUES('printing.resource.unavailable','处置影响','notification','[]','工单{bizNo}缺版','资源{resourceNo}影响{processCount}道工序','/production/printing-kit?orderId={bizId}')");
+        var notices=mock(com.jjx.notification.service.NotificationService.class);
+        when(notices.createNotification(any())).thenAnswer(call->{
+            com.jjx.notification.domain.dto.NotificationCreateDTO dto=call.getArgument(0);
+            db.update("INSERT INTO sys_notification(title,notification_type,event_code,biz_id,receiver_id,status) VALUES(?,'system',?,?,?,1)",dto.getTitle(),dto.getEventCode(),dto.getBizId(),dto.getReceiverId());return db.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
+        });
+        var delivery=new com.jjx.event.PrintingEventDelivery(db,json,notices,new DataSourceTransactionManager(db.getDataSource()));
+        var impact=new com.jjx.engineering.printing.artwork.PrintingResourceImpact(db,json,screens,new com.jjx.engineering.printing.artwork.PrintingDemandRecipients(db),delivery);
+        ReflectionTestUtils.setField(screens,"resourceImpact",impact);return impact;
+    }
+    private void frozenOrder(long order,long plate,int sourceVersion,int mesh,int status) {
+        long spec=order+100;
+        db.update("INSERT INTO production_order(order_id,order_no,order_type,plan_end_date,plan_start_date,planned_quantity,priority,product_code,product_id,product_name,order_status,work_spec_version_id,create_by) VALUES(?,?,'NORMAL',CURRENT_DATE,CURRENT_DATE,1,'normal','P10',10,'产品',?,?,'planner')",order,"MO"+order,status,spec);
+        String raw="{\"printingItems\":[{\"routingItemId\":50,\"artworkVersionId\":11,\"defaultPlateId\":"+plate+",\"plateSources\":[{\"versionId\":11},{\"versionId\":12}],\"requirements\":{\"meshMin\":"+mesh+",\"styles\":[{\"versionId\":"+sourceVersion+",\"styleNo\":\""+(sourceVersion==12?"C":"A")+"\"}]}}]}";
+        db.update("INSERT INTO product_work_spec_item(spec_version_id,resource_type,snapshot_json) VALUES(?,'DOCSET_JSON',?)",spec,raw);
+    }
+    private long matchingSpare() {
+        db.update("INSERT INTO engineering_screen_frame(frame_id,frame_no,status,v2_registered) VALUES(2,'SPARE-FRAME','READY',1)");
+        db.update("INSERT INTO print_frame_stretch(stretch_id,frame_id,mesh,tension_n_cm,qualified,stretch_time) VALUES(2,2,220,20,1,NOW())");
+        var cmd=command(0,Map.of("frameId",2,"stretchId",2,"plateNo","SPARE","position","面板","sourcesJson","[{\"filmId\":21,\"versionId\":11,\"styleNos\":[\"A\"]}]"));
+        long id=((Number)execute("spare-maker",0,"create",cmd).get("plateId")).longValue();
+        execute("inspector",id,"release",command(0,Map.of("inspection","合格")));return id;
+    }
+    @Test void spareStylesAndChangedImpactTokenPreventBlindDisposalAndNotifyOnlyNewGaps() {
+        long plate=released(),spare=matchingSpare();var impact=resourceFixture();
+        frozenOrder(40,plate,11,180,5);frozenOrder(41,plate,12,180,5);frozenOrder(42,plate,11,300,5);frozenOrder(43,plate,12,180,8);
+        var before=impact.plate(plate);assertEquals(List.of(41L),before.get("orderIds")); // A备用版满足40，不满足C工序41；42本来已缺，43已完成。
+        String frozen=db.queryForObject("SELECT snapshot_json FROM product_work_spec_item WHERE spec_version_id=140",String.class);
+        execute("washer",spare,"wash",command(1,Map.of("reason","处置备用版")));
+        assertThrows(BusinessException.class,()->execute("washer",plate,"wash",command(1,Map.of("reason","旧预览","impactToken",before.get("impactToken")))));
+        assertEquals("RELEASED",db.queryForObject("SELECT status FROM engineering_screen_plate WHERE plate_id=?",String.class,plate));
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM sys_notification",Integer.class));
+        var current=impact.plate(plate);assertEquals(List.of(40L,41L),current.get("orderIds"));
+        var command=command(1,Map.of("reason","洗版","impactToken",current.get("impactToken")));execute("washer",plate,"wash",command);execute("washer",plate,"wash",command);
+        assertEquals(List.of("40","41"),db.queryForList("SELECT biz_id FROM sys_notification ORDER BY biz_id",String.class));
+        assertEquals(frozen,db.queryForObject("SELECT snapshot_json FROM product_work_spec_item WHERE spec_version_id=140",String.class));
+        assertEquals(5,db.queryForObject("SELECT order_status FROM production_order WHERE order_id=40",Integer.class));
+    }
+    @Test void secondaryVersionDisableUsesFrozenPlateSourcesAndDoesNotRewriteOrders() {
+        long plate=released();var impact=resourceFixture();frozenOrder(40,plate,11,100,5);
+        assertEquals(List.of(40L),impact.version(12).get("orderIds")); // 要求只选A，但默认版来源还含版本12。
+        var artifacts=new com.jjx.engineering.printing.artwork.ArtworkService(db,json,mock(com.jjx.system.service.AttachmentRefService.class));
+        ReflectionTestUtils.setField(artifacts,"styles",styles);ReflectionTestUtils.setField(artifacts,"resourceImpact",impact);
+        ReflectionTestUtils.setField(artifacts,"specBindings",Optional.of((com.jjx.engineering.printing.artwork.ArtworkService.SpecBindings)id->List.of()));
+        var preview=tx.execute(status->artifacts.impact(12));String frozen=db.queryForObject("SELECT snapshot_json FROM product_work_spec_item WHERE spec_version_id=140",String.class);
+        var command=json.convertValue(Map.of("requestId",UUID.randomUUID().toString(),"expectedRevision",0,"reason","停用来源","impactToken",preview.get("impactToken")),com.jjx.engineering.printing.artwork.ArtworkCommands.class);
+        try(var user=mockStatic(SecurityUtils.class)) {user.when(SecurityUtils::getUsername).thenReturn("engineer");tx.execute(status->artifacts.execute("disable",12,command));}
+        assertEquals("DISABLED",db.queryForObject("SELECT status FROM print_artwork_version WHERE version_id=12",String.class));
+        assertEquals(List.of("40"),db.queryForList("SELECT biz_id FROM sys_notification",String.class));
+        assertEquals(frozen,db.queryForObject("SELECT snapshot_json FROM product_work_spec_item WHERE spec_version_id=140",String.class));
+    }
+    @Test void concurrentDisposalCommandsHaveOneWinnerAndOneDirectedNotice() throws Exception {
+        long plate=released();resourceFixture();frozenOrder(40,plate,11,100,5);
+        var first=command(1,Map.of("reason","洗版一"));var second=command(1,Map.of("reason","洗版二"));
+        var start=new java.util.concurrent.CountDownLatch(1);
+        try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            java.util.function.Function<ScreenCommands,java.util.concurrent.Future<Boolean>> submit=cmd->pool.submit(()->{
+                start.await();try{execute("washer",plate,"wash",cmd);return true;}catch(BusinessException conflict){return false;}
+            });
+            var a=submit.apply(first);var b=submit.apply(second);start.countDown();
+            assertNotEquals(a.get(15,java.util.concurrent.TimeUnit.SECONDS),b.get(15,java.util.concurrent.TimeUnit.SECONDS));
+        }
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM sys_notification WHERE event_code='printing.resource.unavailable' AND biz_id='40' AND receiver_id=3",Integer.class));
+        assertEquals("WASHED",db.queryForObject("SELECT status FROM engineering_screen_plate WHERE plate_id=?",String.class,plate));
+    }
+    @Test void inUsePlateStillCannotBeScrappedAndNoImpactMessageIsSent() {
+        long plate=released();resourceFixture();frozenOrder(40,plate,11,100,5);
+        db.update("INSERT INTO print_use_segment(execution_id,plate_id,request_id,routing_item_id,spec_version_id,start_time,version_id) VALUES(40,?,'fixture-use',50,140,NOW(),11)",plate);
+        assertThrows(BusinessException.class,()->execute("washer",plate,"scrap",command(1,Map.of("reason","报废"))));
+        assertEquals("RELEASED",db.queryForObject("SELECT status FROM engineering_screen_plate WHERE plate_id=?",String.class,plate));
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM sys_notification",Integer.class));
     }
 }

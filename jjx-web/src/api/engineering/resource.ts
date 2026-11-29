@@ -48,6 +48,7 @@ export const engineeringResourceApi = {
   scrapPrintFrame: (id: number, data: any) => request.post(`/engineering/printing/frames/${id}/scrap`, data),
   cleanPrintFrame: (id: number, data: any) => request.post(`/engineering/printing/frames/${id}/clean`, data),
   getPrintPlate: (id: number) => request.get(`/engineering/printing/plates/${id}`),
+  printPlateImpact: (id:number) => request.get(`/engineering/printing/plates/${id}/impact`),
   createPrintPlate: (data: any) => request.post('/engineering/printing/plates', data),
   releasePrintPlate: (id: number, data: any) => request.post(`/engineering/printing/plates/${id}/release`, data),
   failPrintPlate: (id: number, data: any) => request.post(`/engineering/printing/plates/${id}/fail`, data),

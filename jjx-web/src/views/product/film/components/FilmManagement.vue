@@ -1235,7 +1235,8 @@ async function reason(title: string, message = `请填写${title}原因`) {
   return result.value.trim()
 }
 function impactSummary(value: any) {
-  return `路线 ${value.routingIds?.length || 0} 条，规范 ${value.specVersionIds?.length || 0} 个，未结工单 ${value.orderIds?.length || 0} 张，在用执行 ${value.executionIds?.length || 0} 个`
+  const actual=value.resourceImpact
+  return `路线 ${value.routingIds?.length || 0} 条，规范 ${value.specVersionIds?.length || 0} 个，未结工单 ${value.orderIds?.length || 0} 张，在用执行 ${value.executionIds?.length || 0} 个${actual?`；计入合格备用版后，新增缺版工单 ${actual.orderIds?.length || 0} 张，${actual.unverified?.length || 0} 道工序要求无法核对`:''}`
 }
 async function runVersionAction(action: VersionAction) {
   if (saving.value || !selectedVersion.value || !detail.value) return
@@ -1271,7 +1272,7 @@ async function runVersionAction(action: VersionAction) {
       if (command.disablePrevious) {
         const result: any = await api.impact(artwork.defaultVersionId)
         command.impactToken = result.data?.impactToken
-        command.reason = await reason('同时停用原版')
+        command.reason = await reason('同时停用原版',`${impactSummary(result.data)}；请填写停用原版原因`)
       }
     } else
       await ElMessageBox.confirm(
@@ -1293,7 +1294,7 @@ async function showImpact() {
   if (!selectedVersion.value) return
   try {
     const result: any = await api.impact(selectedVersion.value.versionId)
-    impactText.value = `${impactSummary(result.data)}\n\n${JSON.stringify(result.data, null, 2)}`
+    impactText.value = `${impactSummary(result.data)}\n\n${(result.data?.resourceImpact?.gaps || []).map((row:any)=>`${row.orderNo}：工序 ${row.routingItemId}（可用网版 ${row.availableBefore} → ${row.availableAfter}）`).join('\n')}`
     impactVisible.value = true
   } catch (error) {
     ElMessage.error(filmError(error, '影响范围加载失败'))

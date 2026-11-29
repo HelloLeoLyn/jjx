@@ -308,6 +308,7 @@ const frameActions: TableAction<any>[] = [
   { key: 'plate', label: '制版', type: 'success', permission: 'engineering:resource:edit', visible: ({ row }) => !row.plateId && !!row.stretchId && row.status === ScreenFrameStatusEnum.READY.value },
   { key: 'stretch', label: '绷网', type: 'primary', permission: 'engineering:resource:maintain', visible: ({ row }) => !row.plateId && row.status === ScreenFrameStatusEnum.READY.value },
   { key: 'wash', label: '洗版', type: 'warning', permission: 'engineering:screen-resource:wash', visible: ({ row }) => !!row.plateId },
+  { key: 'plateScrap', label: '报废网版', type: 'danger', permission: 'engineering:resource:maintain', visible: ({ row }) => !!row.plateId },
   { key: 'remark', label: '编辑备注', type: 'primary', permission: 'engineering:resource:edit' },
   { key: 'maintain', label: '送修', type: 'info', permission: 'engineering:resource:maintain', visible: ({ row }) => !row.plateId && row.status === ScreenFrameStatusEnum.READY.value },
   { key: 'resume', label: '恢复使用', type: 'info', permission: 'engineering:resource:maintain', visible: ({ row }) => row.status === ScreenFrameStatusEnum.MAINTENANCE.value },
@@ -321,6 +322,7 @@ function handleFrameAction(key: string, row: any) {
     case 'plate': return openPlate(row)
     case 'inspect': return openInspection(row)
     case 'wash': return wash(row)
+    case 'plateScrap': return wash(row,'scrap')
     case 'maintain':
     case 'resume':
     case 'scrap': return maintain(row, key)
@@ -655,20 +657,26 @@ async function submitPlate() {
   }
 }
 
-async function wash(row: any) {
+async function wash(row: any,action:'wash'|'scrap'='wash') {
+  const label=action==='wash'?'洗版':'报废网版'
+  let frame:any,plate:any,impact:any
   try {
-    await loadFrame(row)
-  } catch {
-    return
-  }
-  if (!currentFrame?.plateId) {
-    ElMessage.warning('该网框当前没有在用网版')
+    frame=await loadFrame(row)
+    if(!frame?.plateId){ElMessage.warning('该网框当前没有网版');return}
+    plate=(await engineeringResourceApi.getPrintPlate(Number(frame.plateId))).data
+    if(Number(plate?.plateId)!==Number(frame.plateId) || Number(plate?.frameId)!==Number(row.frameId)) throw new Error('处置网版身份已变化，请刷新')
+    impact=(await engineeringResourceApi.printPlateImpact(Number(plate.plateId))).data
+    if(impact?.plateRevision!=null && Number(impact.plateRevision)!==Number(plate.revision)) throw new Error('网版资料已变化，请重新预览')
+  } catch(failure:any) {
+    ElMessage.error(failure?.message || '处置影响读取失败')
     return
   }
   let reason = ''
   try {
-    const { value } = await ElMessageBox.prompt('请填写洗版原因', '洗版', {
-      inputPlaceholder: '洗版原因（必填）',
+    const orders=Array.from(new Set((impact?.gaps || []).map((gap:any)=>gap.orderNo))).join('、')
+    const summary=`计入合格备用版后，新增缺版工单 ${impact?.orderIds?.length || 0} 张${orders?`（${orders}）`:''}；${impact?.unverified?.length || 0} 道工序要求无法核对。`
+    const { value } = await ElMessageBox.prompt(`${summary} 请填写${label}原因`, label, {
+      inputPlaceholder: label+'原因（必填）',
       inputValidator: (v: string) => (v && v.trim() ? true : '原因不能为空'),
     })
     reason = value.trim()
@@ -676,17 +684,16 @@ async function wash(row: any) {
     return
   }
   try {
-    const plateRes: any = await engineeringResourceApi.getPrintPlate(Number(currentFrame.plateId))
-    const plate = plateRes?.data || {}
-    await engineeringResourceApi.washPrintPlate(Number(plate.plateId), {
+    await (action==='wash'?engineeringResourceApi.washPrintPlate:engineeringResourceApi.scrapPrintPlate)(Number(plate.plateId), {
       requestId: newRequestId(),
       expectedRevision: Number(plate.revision ?? 0),
+      impactToken:impact?.impactToken,
       reason,
     })
-    ElMessage.success('已洗版，网框释放')
+    ElMessage.success(label+'已办理，网框释放')
     await load()
-  } catch {
-    /* 拦截器已提示 */
+  } catch(failure:any) {
+    ElMessage.error(failure?.response?.data?.message || failure?.message || '处置失败，请重新预览')
   }
 }
 

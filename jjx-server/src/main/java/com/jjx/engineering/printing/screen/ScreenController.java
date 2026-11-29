@@ -13,6 +13,7 @@ public class ScreenController {
     private final ScreenService service;
     private final ScreenView view;
     private final ScreenRepository repository;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.artwork.PrintingResourceImpact resourceImpact;
 
     @ExceptionHandler(ScreenService.RevisionConflict.class)
     public Result<Map<String,Object>> revisionConflict(ScreenService.RevisionConflict error) {
@@ -117,6 +118,10 @@ public class ScreenController {
     public Result<Map<String,Object>> washPlate(@PathVariable long id, @RequestBody ScreenCommands command) {
         return Result.success(service.execute(false,id,"wash",command));
     }
+
+    @GetMapping("/plates/{id}/impact")
+    @SaCheckPermission(value={"engineering:screen-resource:wash","engineering:resource:maintain"},mode=cn.dev33.satoken.annotation.SaMode.OR)
+    public Result<Map<String,Object>> impact(@PathVariable long id){return Result.success(resourceImpact.plate(id));}
 
     @PostMapping("/plates/{id}/scrap")
     @SaCheckPermission("engineering:resource:maintain")

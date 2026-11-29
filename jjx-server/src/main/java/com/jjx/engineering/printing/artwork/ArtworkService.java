@@ -30,6 +30,7 @@ public class ArtworkService {
     private final AttachmentRefService attachments;
     @org.springframework.beans.factory.annotation.Autowired private PrintStyleService styles;
     @org.springframework.beans.factory.annotation.Autowired private ArtworkWorkflowNotifications workflowNotifications;
+    @org.springframework.beans.factory.annotation.Autowired private PrintingResourceImpact resourceImpact;
     @org.springframework.beans.factory.annotation.Value("${file.upload.path:./upload}")
     private String uploadBasePath = "./upload";
 
@@ -316,6 +317,7 @@ public class ArtworkService {
         int rev=(int)v.get("lock_version");
         // Activation changes the default pointer shared by every version of this artwork.
         revision(c,action.equals("activate") ? (int)a.get("lock_version") : rev);
+        Map<String,Object> disposal=null;
         String next=switch(action) {
             case "submit" -> move(before,"DRAFT","REVIEW");
             case "approve" -> move(before,"REVIEW","APPROVED");
@@ -346,7 +348,7 @@ public class ArtworkService {
             if(Boolean.TRUE.equals(c.disablePrevious()) && current!=null) {
                 required(c.reason(),500,"同步停旧原因");
                 lockVersion(current);
-                confirmImpact(current,c);
+                var previousImpact=confirmImpact(current,c);
                 jdbc.update("""
                     update print_artwork_version set status='DISABLED',lock_version=lock_version+1,
                     update_by=?,update_time=now(3) where version_id=?
@@ -355,13 +357,14 @@ public class ArtworkService {
                     insert into engineering_resource_maintenance(resource_type,resource_id,action_type,before_status,
                     after_status,description,operator) values ('ARTWORK_VERSION',?,'disable','RELEASED','DISABLED',?,?)
                     """,current,c.reason(),user);
+                notifyResourceLoss(previousImpact,c.requestId());
             }
             // Bump the displaced version so a stale activate command cannot reclaim the default.
             if(current!=null && !Boolean.TRUE.equals(c.disablePrevious()))
                 jdbc.update("update print_artwork_version set lock_version=lock_version+1 where version_id=?",current);
             current=id;
         } else if(action.equals("disable")) {
-            confirmImpact(id,c);
+            disposal=confirmImpact(id,c);
             if(Objects.equals(current,id)) current=null;
         }
         if(!Objects.equals(current,a.get("default_version_id")))
@@ -372,6 +375,7 @@ public class ArtworkService {
             released_by=if(?='release',?,released_by),released_time=if(?='release',now(3),released_time)
             where version_id=?
             """,next,user,action,user,action,action,user,action,id);
+        if(disposal!=null) notifyResourceLoss(disposal,c.requestId());
         Map<String,Object> result=new LinkedHashMap<>(Map.of("versionId",id,"revision",rev+1,"status",next));
         if(action.equals("release"))
             result.put("controlledContent",ArtworkContentSnapshot.capture(jdbc,json,uploadBasePath,v));
@@ -416,7 +420,7 @@ public class ArtworkService {
 
     @Transactional(readOnly=true)
     public Map<String,Object> impact(long id) {
-        var v=one("select lock_version from print_artwork_version where version_id=?",id);
+        var v=one("select v.lock_version,v.version_no,a.artwork_no from print_artwork_version v JOIN print_artwork a ON a.artwork_id=v.artwork_id where v.version_id=?",id);
         var bindings=specBindings.orElseThrow(() -> new BusinessException(409,"规范印刷绑定尚未接入，无法确认停用影响"));
         List<Long> specs=bindings.referencing(id).stream().distinct().sorted().toList();
         var routes=jdbc.queryForList("select distinct routing_id from engineering_routing_item where artwork_version_id=? OR JSON_CONTAINS(print_requirements,JSON_OBJECT('versionId',?),'$.styles') order by routing_id",Long.class,id,id);
@@ -431,12 +435,19 @@ public class ArtworkService {
             orders=jdbc.queryForList("select order_id from production_order where work_spec_version_id in ("+args+") and order_status not in (?,?,?) order by order_id",Long.class,params.toArray());
         }
         var executions=jdbc.queryForList("select distinct execution_id from print_use_segment where (version_id=? OR JSON_CONTAINS(snapshot,JSON_OBJECT('versionId',?),'$.requirements.styles')) and end_time is null order by execution_id",Long.class,id,id);
+        var gaps=resourceImpact==null?Map.<String,Object>of():resourceImpact.version(id);
         return Map.of("routingIds",routes,"specVersionIds",published,"orderIds",orders,"executionIds",executions,
-            "impactToken",hash(List.of(id,v.get("lock_version"),routes,published,orders,executions)));
+            "resourceNo",v.get("artwork_no")+" / "+v.get("version_no"),"resourceImpact",gaps,
+            "impactToken",hash(List.of(id,v.get("lock_version"),routes,published,orders,executions,gaps)));
     }
 
-    private void confirmImpact(long id,ArtworkCommands c) {
+    private Map<String,Object> confirmImpact(long id,ArtworkCommands c) {
         required(c.impactToken(),64,"影响预览凭证");
-        if(!c.impactToken().equals(impact(id).get("impactToken"))) throw new BusinessException(409,"停用影响已变化，请重新预览");
+        var current=impact(id);
+        if(!c.impactToken().equals(current.get("impactToken"))) throw new BusinessException(409,"停用影响已变化，请重新预览");
+        return current;
+    }
+    @SuppressWarnings("unchecked") private void notifyResourceLoss(Map<String,Object> preview,String cycle) {
+        if(resourceImpact!=null && preview.get("resourceImpact") instanceof Map<?,?>) resourceImpact.after((Map<String,Object>)preview.get("resourceImpact"),cycle,preview.get("resourceNo").toString());
     }
 }

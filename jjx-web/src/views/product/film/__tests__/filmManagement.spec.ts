@@ -65,6 +65,13 @@ describe('正式菲林主数据加载与归属',()=>{
  it('接口错误明确显示，不伪装成正常空列表',async()=>{const model=useFilmManagement();api.list.mockRejectedValueOnce(new Error('列表连接失败'));await model.loadRows();expect(model.listError.value).toBe('列表连接失败');await model.loadDetail(1);api.listRequests.mockRejectedValueOnce(new Error('请先完成迁移399'));await model.loadRequests();expect(model.requestsError.value).toContain('迁移399')})
 })
 describe('正式页面写入真实API载荷',()=>{
+ it('停用影响展示实际新增缺版工单，确认携带凭证且不向用户展示凭证',async()=>{
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState;await s.openVersions(master)
+  api.impact.mockResolvedValue({data:{impactToken:'internal-impact-token',routingIds:[1],orderIds:[70,71],resourceImpact:{orderIds:[70],unverified:[],gaps:[{orderNo:'WO-070',routingItemId:50,availableBefore:1,availableAfter:0}]}}})
+  await s.showImpact();expect(s.impactText).toContain('新增缺版工单 1 张');expect(s.impactText).toContain('WO-070');expect(s.impactText).not.toContain('internal-impact-token')
+  api.disable.mockResolvedValueOnce({data:{versionId:12}});await s.runVersionAction('disable')
+  expect(api.disable).toHaveBeenCalledWith(12,expect.objectContaining({expectedRevision:4,impactToken:'internal-impact-token',reason:'核对后处置'}));w.unmount()
+ })
  it('去制版跳转到实际菜单路径并携带所属菲林及所选版本',async()=>{
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState;await s.openVersions(master);s.goPlate()
   expect(routerPush).toHaveBeenCalledWith({path:'/engineering/resource/print-resources',query:{artworkId:'1',versionId:'12'}});w.unmount()

@@ -6,7 +6,8 @@ import PrintFilmMultiSelector from '@/components/printing/PrintFilmMultiSelector
 import { ArtworkVersionStatusEnum, FilmCopyStatusEnum } from '@/enums/product/film'
 import { ScreenFrameStatusEnum, ScreenPlateStatusEnum } from '@/enums/engineering/resource'
 
-const api=vi.hoisted(()=>({listPrintFrames:vi.fn(),getPrintFrame:vi.fn(),createPrintFrame:vi.fn(),stretchPrintFrame:vi.fn(),createPrintPlate:vi.fn(),getPrintPlate:vi.fn(),releasePrintPlate:vi.fn(),failPrintPlate:vi.fn(),washPrintPlate:vi.fn(),editPrintFrameRemark:vi.fn()}))
+const api=vi.hoisted(()=>({listPrintFrames:vi.fn(),getPrintFrame:vi.fn(),createPrintFrame:vi.fn(),stretchPrintFrame:vi.fn(),createPrintPlate:vi.fn(),getPrintPlate:vi.fn(),releasePrintPlate:vi.fn(),failPrintPlate:vi.fn(),washPrintPlate:vi.fn(),scrapPrintPlate:vi.fn(),printPlateImpact:vi.fn(),editPrintFrameRemark:vi.fn()}))
+const prompts=vi.hoisted(()=>({prompt:vi.fn()}))
 const artworks=vi.hoisted(()=>({detail:vi.fn()}))
 const messages=vi.hoisted(()=>({warning:vi.fn(),success:vi.fn(),error:vi.fn()}))
 const routing=vi.hoisted(()=>({current:undefined as any}))
@@ -14,7 +15,7 @@ vi.mock('@/api/engineering/resource',()=>({engineeringResourceApi:api}))
 vi.mock('@/api/product/film',()=>({printingArtworkApi:artworks}))
 vi.mock('@/api/engineering/printingSearch',()=>({printingSearchApi:{search:vi.fn()}}))
 vi.mock('vue-router',()=>({useRoute:()=>routing.current}))
-vi.mock('element-plus',async original=>({...await original<typeof import('element-plus')>(),ElMessage:messages,ElMessageBox:{prompt:vi.fn()}}))
+vi.mock('element-plus',async original=>({...await original<typeof import('element-plus')>(),ElMessage:messages,ElMessageBox:prompts}))
 
 vi.mock('@/components/common-ui/TableActionColumn/index.vue',()=>({default:{template:'<div/>'}}))
 const frame={frameId:5,frameNo:'WK-001',revision:2,status:ScreenFrameStatusEnum.READY.value,stretchId:7,plateId:null,stretches:[]}
@@ -36,9 +37,32 @@ beforeEach(()=>{
  api.createPrintPlate.mockResolvedValue({data:{plateId:41}})
  api.getPrintPlate.mockResolvedValue({data:{plateId:41,plateNo:'PL-001',status:ScreenPlateStatusEnum.PENDING.value,revision:3}})
  api.releasePrintPlate.mockResolvedValue({data:{plateId:41}});api.failPrintPlate.mockResolvedValue({data:{plateId:41}})
+ api.printPlateImpact.mockResolvedValue({data:{plateRevision:3,impactToken:'a'.repeat(64),gaps:[{orderId:70,orderNo:'WO-070'}],orderIds:[70],unverified:[]}})
+ api.washPrintPlate.mockResolvedValue({data:{plateId:41}});api.scrapPrintPlate.mockResolvedValue({data:{plateId:41}})
+ prompts.prompt.mockResolvedValue({value:'  损坏  '})
  artworks.detail.mockImplementation(async()=>({data:artwork}))
 })
 describe('网版作业完整录入入口',()=>{
+ it.each(['wash','scrap'] as const)('网版%s先预览新增缺版再确认，提交绑定原网版及影响凭证',async(action)=>{
+  api.getPrintFrame.mockResolvedValue({data:{...frame,plateId:41}})
+  api.getPrintPlate.mockResolvedValue({data:{plateId:41,frameId:5,revision:3}})
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
+  await s.wash(frame,action)
+  expect(prompts.prompt).toHaveBeenCalledWith(expect.stringContaining('WO-070'),expect.any(String),expect.any(Object))
+  expect(api.printPlateImpact.mock.invocationCallOrder[0]).toBeLessThan(prompts.prompt.mock.invocationCallOrder[0])
+  expect(action==='wash'?api.washPrintPlate:api.scrapPrintPlate).toHaveBeenCalledWith(41,expect.objectContaining({expectedRevision:3,impactToken:'a'.repeat(64),reason:'损坏'}))
+  expect(action==='wash'?api.scrapPrintPlate:api.washPrintPlate).not.toHaveBeenCalled();w.unmount()
+ })
+ it('取消处置或网版身份不一致时不发送洗版命令',async()=>{
+  api.getPrintFrame.mockResolvedValue({data:{...frame,plateId:41}})
+  api.getPrintPlate.mockResolvedValue({data:{plateId:41,frameId:5,revision:3}})
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
+  prompts.prompt.mockRejectedValueOnce('cancel');await s.wash(frame)
+  expect(api.washPrintPlate).not.toHaveBeenCalled()
+  api.getPrintPlate.mockResolvedValueOnce({data:{plateId:41,frameId:999,revision:3}});await s.wash(frame)
+  expect(prompts.prompt).toHaveBeenCalledOnce();expect(messages.error).toHaveBeenCalledWith(expect.stringContaining('身份已变化'))
+  expect(api.washPrintPlate).not.toHaveBeenCalled();w.unmount()
+ })
  it('通知按实体网版ID显示指定历史网版，查看不会自动放行',async()=>{
   api.getPrintPlate.mockResolvedValueOnce({data:{plateId:42,frameId:5,plateNo:'OLD-PLATE',status:ScreenPlateStatusEnum.WASHED.value,history:[]}})
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState;await s.openNotifiedPlate('42')
