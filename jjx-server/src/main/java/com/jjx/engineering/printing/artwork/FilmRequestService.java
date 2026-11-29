@@ -24,6 +24,7 @@ public class FilmRequestService {
     private final RedisSequenceService numbers;
     private final ArtworkService artworks;
     @org.springframework.beans.factory.annotation.Autowired private PrintStyleService styles;
+    @org.springframework.beans.factory.annotation.Autowired private FilmRequestWorkflowNotifications workflowNotifications;
 
     static boolean schemaReady(JdbcTemplate jdbc) {
         return Integer.valueOf(2).equals(jdbc.queryForObject("""
@@ -80,6 +81,7 @@ public class FilmRequestService {
             jdbc.update("""
                 UPDATE engineering_resource_maintenance SET resource_id=?,after_status=?,description=?,result_snapshot=? WHERE request_id=?
                 """,result.get("requestId"),result.get("progress"),command.remark(),json.writeValueAsString(result),command.requestId());
+            if(workflowNotifications!=null) workflowNotifications.after(receipt,result,command.requestId(),user);
             return result;
         } catch (DuplicateKeyException error) { throw new BusinessException(409,"菲林片编号或申请编号已存在，请检查重复编号"); }
         catch (JsonProcessingException error) { throw new IllegalStateException("出片履历格式异常",error); }
@@ -136,6 +138,10 @@ public class FilmRequestService {
         do { no=styles.next("FL",prefix); }
         while (!jdbc.queryForList("SELECT film_id FROM print_film_copy WHERE film_no=?",Long.class,no).isEmpty());
         return no;
+    }
+
+    public Map<String,Object> context(long requestId) {
+        return one("SELECT r.request_id AS requestId,r.request_no AS requestNo,r.version_id AS versionId,v.artwork_id AS artworkId FROM print_film_request r JOIN print_artwork_version v ON v.version_id=r.version_id WHERE r.request_id=?",requestId);
     }
 
 }

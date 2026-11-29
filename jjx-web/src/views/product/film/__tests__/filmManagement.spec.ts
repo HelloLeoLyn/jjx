@@ -7,7 +7,7 @@ import FilmBasicFields from '../components/FilmBasicFields.vue'
 import FilmVersionPanel from '../components/FilmVersionPanel.vue'
 import { newFilmRequestId, useFilmManagement } from '../composables/useFilmManagement'
 vi.mock('@/api/inventory/material',()=>({materialApi:{search:vi.fn().mockResolvedValue({data:{records:[]}})}}))
-const api=vi.hoisted(()=>({list:vi.fn(),detail:vi.fn(),artworkIdForVersion:vi.fn(),listRequests:vi.fn(),applyFilmRequest:vi.fn(),receiveFilmRequest:vi.fn(),create:vi.fn(),createWithInitialVersion:vi.fn(),edit:vi.fn(),createVersion:vi.fn(),editVersion:vi.fn(),submit:vi.fn(),approve:vi.fn(),reject:vi.fn(),release:vi.fn(),activate:vi.fn(),disable:vi.fn(),impact:vi.fn(),archiveFilm:vi.fn(),destroyFilm:vi.fn()}))
+const api=vi.hoisted(()=>({list:vi.fn(),detail:vi.fn(),artworkIdForVersion:vi.fn(),requestContext:vi.fn(),listRequests:vi.fn(),applyFilmRequest:vi.fn(),receiveFilmRequest:vi.fn(),create:vi.fn(),createWithInitialVersion:vi.fn(),edit:vi.fn(),createVersion:vi.fn(),editVersion:vi.fn(),submit:vi.fn(),approve:vi.fn(),reject:vi.fn(),release:vi.fn(),activate:vi.fn(),disable:vi.fn(),impact:vi.fn(),archiveFilm:vi.fn(),destroyFilm:vi.fn()}))
 vi.mock('@/api/product/film',()=>({printingArtworkApi:api}))
 vi.mock('@/api/product',()=>({listProductPage:vi.fn().mockResolvedValue({data:{records:[]}}),searchProduct:vi.fn().mockResolvedValue({data:[]}),getProductInfo:vi.fn().mockResolvedValue({data:{productId:10,productCode:'P10',productName:'产品10'}})}))
 vi.mock('@/api/sales/sampleOrder',()=>({sampleOrderApi:{page:vi.fn().mockResolvedValue({data:{records:[]}})}}))
@@ -28,6 +28,12 @@ beforeEach(()=>{
 })
 afterEach(()=>vi.unstubAllGlobals())
 describe('正式菲林主数据加载与归属',()=>{
+ it('回片通知定位明确申请和所属版本，查看不会直接登记回片',async()=>{
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
+  api.requestContext.mockResolvedValueOnce({data:{requestId:7,requestNo:'CP-007',artworkId:1,versionId:12}})
+  await s.openNotifiedRequest('7');expect(s.selectedVersionId).toBe(12);expect(s.copiesVisible).toBe(true);expect(s.noticeRequestNo).toBe('CP-007')
+  expect(api.receiveFilmRequest).not.toHaveBeenCalled();w.unmount()
+ })
  it('通知按版本ID定位历史版本，不误选当前生效版本或触发业务审批',async()=>{
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState
   api.artworkIdForVersion.mockResolvedValueOnce({data:1});api.detail.mockResolvedValueOnce({data:{...detail(),versions:[{versionId:11,versionNo:'V1',status:ArtworkVersionStatusEnum.REVIEW.value},{versionId:12,versionNo:'V2',status:ArtworkVersionStatusEnum.RELEASED.value}]}})

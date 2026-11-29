@@ -347,6 +347,7 @@
       >
       <div v-loading="detailLoading" class="detail-body">
         <template v-if="detail">
+          <el-alert v-if="noticeRequestNo" :title="`当前通知申请：${noticeRequestNo}`" type="info" :closable="false" />
           <div class="identity">
             <strong
               >{{ detail.artworkNo }} <span>{{ detail.name }}</span></strong
@@ -711,6 +712,7 @@ import { filmError, newFilmRequestId, useFilmManagement } from '../composables/u
 defineOptions({ name: 'FilmManagement' })
 const router = useRouter()
 let noticeGeneration=0
+const noticeRequestNo=ref('')
 async function openNotifiedVersion(value:unknown) {
   const generation=++noticeGeneration
   const id=Number(value)
@@ -724,7 +726,16 @@ async function openNotifiedVersion(value:unknown) {
     selectedVersionId.value=id
   } catch(failure) {if(generation===noticeGeneration){detailError.value=filmError(failure,'通知版本定位失败，请重新打开');versionsVisible.value=true}}
 }
-watch(()=>router.currentRoute?.value?.query?.versionId,value=>{if(value) void openNotifiedVersion(value);else noticeGeneration++}, {immediate:true})
+async function openNotifiedRequest(value:unknown) {
+  const generation=++noticeGeneration,id=Number(value)
+  if(!Number.isSafeInteger(id) || id<=0) return
+  try {
+    const result=await api.requestContext(id);if(generation!==noticeGeneration) return
+    await openCopies(Number(result.data.artworkId));if(generation!==noticeGeneration) return
+    if(!requests.value.some(request=>request.requestId===id && request.versionId===Number(result.data.versionId))) throw new Error('通知申请与菲林详情不匹配')
+    selectedVersionId.value=Number(result.data.versionId);noticeRequestNo.value=result.data.requestNo
+  } catch(failure) {if(generation===noticeGeneration){detailError.value=filmError(failure,'通知申请定位失败');copiesVisible.value=true}}
+}
 const management = useFilmManagement()
 const {
   filters,
@@ -755,16 +766,22 @@ const families = ['面板', '上线', '下线']
 const saving = ref(false)
 const versionsVisible = ref(false)
 const copiesVisible = ref(false)
+let pageMounted=false
+watch(()=>router.currentRoute?.value?.query?.versionId,value=>{if(value) void openNotifiedVersion(value);else noticeGeneration++}, {immediate:true})
+watch(()=>router.currentRoute?.value?.query?.requestId,value=>{if(value) void openNotifiedRequest(value)}, {immediate:true})
+watch(()=>router.currentRoute?.value?.query?.overdueOnly,value=>{if(value==='true'){filters.overdueOnly=true;if(pageMounted) void loadRows(1)}}, {immediate:true})
 const versionOf = (id: number) => detail.value?.versions?.find((row) => row.versionId === id)
 async function openVersions(row: ArtworkListRow | number) {
   copiesVisible.value = false
   versionsVisible.value = true
   await loadDetail(typeof row === 'number' ? row : row.artworkId)
 }
-async function openCopies(row: ArtworkListRow) {
+async function openCopies(row: ArtworkListRow | number) {
   versionsVisible.value = false
   copiesVisible.value = true
-  if (await loadDetail(row.artworkId)) await loadRequests(row.artworkId)
+  noticeRequestNo.value=''
+  const artworkId=typeof row==='number'?row:row.artworkId
+  if (await loadDetail(artworkId)) await loadRequests(artworkId)
 }
 async function showVersionCopies() {
   versionsVisible.value = false
@@ -1400,7 +1417,7 @@ async function openResource(row: PrintSearchRow) {
     if (row.versionId) selectedVersionId.value = row.versionId
   }
 }
-onMounted(() => loadRows(1))
+onMounted(() => {pageMounted=true;void loadRows(1)})
 </script>
 
 <style scoped>

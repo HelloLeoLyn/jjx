@@ -47,7 +47,9 @@ public final class EventVariableRegistry {
             Map.entry("quality.iqc.quarantine.created", iqcVariables()),
             Map.entry("quality.iqc.submitted", iqcVariables()),
             Map.entry("printing.film.review", filmVariables()),Map.entry("printing.film.rejected",filmVariables()),
-            Map.entry("printing.film.publish",filmVariables()),Map.entry("printing.film.released",filmVariables()));
+            Map.entry("printing.film.publish",filmVariables()),Map.entry("printing.film.released",filmVariables()),
+            Map.entry("printing.film.requested",requestVariables()),Map.entry("printing.film.received",requestVariables()),
+            Map.entry("printing.film.arrived",requestVariables()),Map.entry("printing.film.overdue",requestVariables()));
 
     private EventVariableRegistry() {}
 
@@ -125,4 +127,5 @@ public final class EventVariableRegistry {
                 new Variable("quarantineCount", "隔离项数", "2"));
     }
     private static List<Variable> filmVariables(){return List.of(new Variable("versionNo","明确版本号","V2"),new Variable("reason","处理原因","请补充定位尺寸"));}
+    private static List<Variable> requestVariables(){return List.of(new Variable("requestNo","出片申请号","CP-001"),new Variable("receivedQuantity","已回片张数","1"),new Variable("remainingQuantity","待回片张数","2"),new Variable("requestCount","未回齐申请数","3"),new Variable("date","汇总日期","2026-11-29"));}
 }

@@ -23,6 +23,7 @@ public class PrintingEventDelivery {
     private final ObjectMapper json;
     private final NotificationService notifications;
     private final TransactionTemplate fresh;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) private List<PrintingNoticeGuard> guards=List.of();
     public PrintingEventDelivery(JdbcTemplate db,ObjectMapper json,NotificationService notifications,PlatformTransactionManager manager) {
         this.db=db;this.json=json;this.notifications=notifications;
         fresh=new TransactionTemplate(manager);fresh.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -52,6 +53,7 @@ public class PrintingEventDelivery {
             var receivers=fresh.execute(status->{
                 var data=locked(id);
                 if(finished(data)) return List.<Long>of();
+                if(!stillValid(data)){save(id,data);return List.<Long>of();}
                 var config=config(data);
                 List<Long> targets=longs(data.get("receivers"));
                 if(!data.containsKey("receivers")) {
@@ -72,6 +74,7 @@ public class PrintingEventDelivery {
                 try {
                     fresh.executeWithoutResult(status->{
                         var data=locked(id);if(finished(data)) return;
+                        if(!stillValid(data)){save(id,data);return;}
                         var sent=new LinkedHashSet<>(longs(data.get("delivered")));if(sent.contains(receiver)) return;
                         var config=config(data);var body=payload(data);
                         var users=db.queryForList("SELECT user_name,nick_name FROM sys_user WHERE user_id=? AND status='0' AND del_flag='0'",receiver);
@@ -127,6 +130,10 @@ public class PrintingEventDelivery {
         return bizId==null?db.queryForList("SELECT maintenance_id AS deliveryId,resource_id AS bizId,operate_time AS createdTime,result_snapshot AS delivery FROM engineering_resource_maintenance WHERE resource_type='PRINT_NOTICE' ORDER BY maintenance_id DESC LIMIT 200"):
             db.queryForList("SELECT maintenance_id AS deliveryId,resource_id AS bizId,operate_time AS createdTime,result_snapshot AS delivery FROM engineering_resource_maintenance WHERE resource_type='PRINT_NOTICE' AND resource_id=? ORDER BY maintenance_id DESC LIMIT 200",bizId);
     }
+    public List<Long> configuredReceivers(String eventCode) {
+        var rows=db.queryForList("SELECT * FROM sys_event_config WHERE event_code=? AND is_enabled=1",eventCode);
+        return rows.isEmpty()?List.of():receivers(rows.getFirst(),Map.of());
+    }
     public Map<String,Object> state(long id) {
         var rows=db.queryForList("SELECT result_snapshot FROM engineering_resource_maintenance WHERE resource_type='PRINT_NOTICE' AND maintenance_id=?",id);
         if(rows.isEmpty()) throw new BusinessException(404,"印刷通知投递记录不存在");
@@ -138,6 +145,12 @@ public class PrintingEventDelivery {
         return decode(rows.getFirst().get("result_snapshot"));
     }
     private boolean finished(Map<String,Object> data){return Boolean.TRUE.equals(data.get("done")) || Boolean.TRUE.equals(data.get("cancelled"));}
+    private boolean stillValid(Map<String,Object> data) {
+        var body=payload(data);boolean valid=body.get("validUntil")==null || java.time.Instant.now().isBefore(java.time.Instant.parse(body.get("validUntil").toString()));
+        if(valid) for(var guard:guards) if(guard.supports(data.get("eventCode").toString()) && !guard.refresh(body)){valid=false;break;}
+        if(!valid){data.put("cancelled",true);data.put("done",true);data.put("cancelReason","业务已办结或提醒已过期");}
+        return valid;
+    }
     private Map<String,Object> config(Map<String,Object> data) {
         var rows=db.queryForList("SELECT * FROM sys_event_config WHERE event_code=? AND is_enabled=1",data.get("eventCode"));
         if(rows.isEmpty()) throw new BusinessException("事件未配置或已禁用");

@@ -23,9 +23,11 @@ import static org.mockito.Mockito.*;
 class ArtworkDerivationMysqlTest {
     static final List<String> TABLES=List.of("print_artwork","print_artwork_version","print_film_copy","print_film_request",
         "engineering_resource_maintenance","engineering_resource_product_rel","product","sys_attachment","sys_attachment_ref",
-        "sys_number_sequence","inventory_material","inventory_material_category","engineering_screen_plate","sys_event_config","sys_notification","sys_task","sys_user","sys_user_role");
+        "sys_number_sequence","inventory_material","inventory_material_category","engineering_screen_plate","sys_event_config","sys_notification","sys_task","sys_user","sys_user_role",
+        "production_order","product_work_spec_item","print_kit_shortage");
     static JdbcTemplate admin;static String schema;
     JdbcTemplate db;ArtworkService service;AttachmentRefService attachments;final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
+    com.jjx.event.PrintingEventDelivery testDelivery;
     @BeforeAll static void database() {
         admin=new JdbcTemplate(new DriverManagerDataSource("jdbc:mysql://127.0.0.1/?useSSL=false&allowPublicKeyRetrieval=true","root",System.getenv("DB_PASS")));
         schema="jjx_derive009_test_"+UUID.randomUUID().toString().replace("-","");
@@ -85,7 +87,8 @@ class ArtworkDerivationMysqlTest {
             com.jjx.notification.domain.dto.NotificationCreateDTO dto=call.getArgument(0);
             db.update("INSERT INTO sys_notification(title,notification_type,event_code,biz_id,receiver_id,status) VALUES(?,'system',?,?,?,1)",dto.getTitle(),dto.getEventCode(),dto.getBizId(),dto.getReceiverId());return db.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
         });
-        var delivery=new com.jjx.event.PrintingEventDelivery(db,json,notices,new DataSourceTransactionManager(db.getDataSource()));
+        var delivery=new com.jjx.event.PrintingEventDelivery(db,json,notices,new DataSourceTransactionManager(db.getDataSource()));testDelivery=delivery;
+        ReflectionTestUtils.setField(delivery,"guards",List.of(new FilmRequestReminderGuard(db)));
         var target=((org.springframework.aop.framework.Advised)service);
         try{ReflectionTestUtils.setField(target.getTargetSource().getTarget(),"workflowNotifications",new ArtworkWorkflowNotifications(db,delivery));}
         catch(Exception error){throw new IllegalStateException(error);}
@@ -223,5 +226,59 @@ class ArtworkDerivationMysqlTest {
         outer.executeWithoutResult(status->{act("designer",1,"submit",version,0,UUID.randomUUID().toString(),Map.of());assertEquals(0,count("sys_notification"));status.setRollbackOnly();});
         assertEquals(0,count("sys_notification"));assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM engineering_resource_maintenance WHERE resource_type='PRINT_NOTICE'",Integer.class));
         assertEquals("DRAFT",db.queryForObject("SELECT status FROM print_artwork_version WHERE version_id=?",String.class,version));
+    }
+
+    @Test void partialReceiptsKeepRequestTaskAndDailySummaryDeduplicatesUntilFullyReceived() {
+        enableWorkflow();db.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(3,17)");
+        for(String event:List.of("requested","received","arrived","overdue")) db.update("INSERT INTO sys_event_config(event_code,event_name,event_type,target_role,title,content,exclude_trigger,jump_path) VALUES(?,?,?,'[17]','出片{bizNo}','出片通知',1,'/engineering/resource/film')","printing.film."+event,event,event.equals("requested")?"both":"notification");
+        db.update("INSERT INTO production_order(order_id,order_no,order_type,plan_end_date,plan_start_date,planned_quantity,priority,product_code,product_id,product_name,order_status,work_spec_version_id,create_by) VALUES(40,'MO40','NORMAL',CURRENT_DATE,CURRENT_DATE,1,'normal','P10',10,'产品',5,100,'reviewer')");
+        db.update("INSERT INTO product_work_spec_item(spec_version_id,resource_type,snapshot_json) VALUES(100,'DOCSET_JSON','{\"printingItems\":[{\"routingItemId\":50,\"artworkVersionId\":11,\"requirements\":{}}]}')");
+        db.update("INSERT INTO print_kit_shortage(scope,order_id,product_id,routing_item_id,resource_type,resource_key,status) VALUES('ORDER',40,10,50,'SCREEN_PLATE','11',0)");
+        var numbers=mock(com.jjx.framework.common.RedisSequenceService.class);when(numbers.generateBusinessNumberByType("PRINT_FILM_REQUEST","CP-","yyMM'-'",3)).thenReturn("CP-FIXTURE");
+        var requests=new FilmRequestService(db,json,numbers,service);var styles=new PrintStyleService(db,json);
+        ReflectionTestUtils.setField(requests,"styles",styles);ReflectionTestUtils.setField(requests,"workflowNotifications",new FilmRequestWorkflowNotifications(db,testDelivery,new PrintingDemandRecipients(db)));
+        var tx=new org.springframework.transaction.support.TransactionTemplate(new DataSourceTransactionManager(db.getDataSource()));
+        var day=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        long id;
+        try(var login=mockStatic(SecurityUtils.class)) {
+            login.when(SecurityUtils::getUsername).thenReturn("designer");login.when(SecurityUtils::getUserId).thenReturn(1L);
+            var apply=json.convertValue(Map.of("requestId","request-fixture","expectedRevision",4,"quantity",2,"material","PET","thicknessMm",0.1,"size","A4","dueDate",day.minusDays(1).toString()),FilmRequestCommands.class);
+            id=((Number)tx.execute(status->requests.execute(false,11,apply)).get("requestId")).longValue();
+        }
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM sys_task WHERE source_event='printing.film.requested' AND status=0",Integer.class));
+        try(var login=mockStatic(SecurityUtils.class)) {
+            login.when(SecurityUtils::getUsername).thenReturn("publisher");login.when(SecurityUtils::getUserId).thenReturn(3L);
+            var first=json.convertValue(Map.of("requestId","receipt-one","expectedRevision",0,"copies",List.of(Map.of("filmNo","RC-1","location","架1"))),FilmRequestCommands.class);
+            tx.execute(status->requests.execute(true,id,first));tx.execute(status->requests.execute(true,id,first));
+        }
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM sys_task WHERE source_event='printing.film.requested' AND status=0",Integer.class));
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM sys_notification WHERE event_code='printing.film.received' AND receiver_id=1",Integer.class));
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM sys_notification WHERE event_code='printing.film.arrived' AND receiver_id=2 AND biz_id='40'",Integer.class));
+        var reminder=new FilmRequestReminderService(db,testDelivery);tx.execute(status->reminder.summarize(day));tx.execute(status->reminder.summarize(day));
+        assertEquals(2,db.queryForObject("SELECT COUNT(*) FROM sys_notification WHERE event_code='printing.film.overdue'",Integer.class));
+        tx.execute(status->reminder.summarize(day.plusDays(1)));assertEquals(4,db.queryForObject("SELECT COUNT(*) FROM sys_notification WHERE event_code='printing.film.overdue'",Integer.class));
+        try(var login=mockStatic(SecurityUtils.class)) {
+            login.when(SecurityUtils::getUsername).thenReturn("publisher");login.when(SecurityUtils::getUserId).thenReturn(3L);
+            var last=json.convertValue(Map.of("requestId","receipt-two","expectedRevision",1,"copies",List.of(Map.of("filmNo","RC-2","location","架2"))),FilmRequestCommands.class);
+            tx.execute(status->requests.execute(true,id,last));
+        }
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM sys_task WHERE source_event='printing.film.requested' AND status=0",Integer.class));
+        assertEquals(2,db.queryForObject("SELECT requested_quantity FROM print_film_request WHERE request_id=?",Integer.class,id));
+        assertEquals(2,db.queryForObject("SELECT COUNT(*) FROM print_film_copy WHERE film_request_id=?",Integer.class,id));
+        tx.execute(status->reminder.summarize(day.plusDays(2)));assertEquals(4,db.queryForObject("SELECT COUNT(*) FROM sys_notification WHERE event_code='printing.film.overdue'",Integer.class));
+        assertEquals(1L,((Number)requests.context(id).get("artworkId")).longValue());
+    }
+    @Test void delayedOverdueSummaryRechecksBusinessAndDoesNotSendAfterFullReceipt() {
+        enableWorkflow();db.update("INSERT INTO sys_event_config(event_code,event_name,event_type,target_role,title,content,is_enabled) VALUES('printing.film.overdue','逾期','notification','[]','逾期{bizNo}','待回片',0)");
+        var day=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
+        db.update("INSERT INTO print_film_request(request_id,request_no,version_id,requested_quantity,material,thickness_mm,size,due_date,create_by) VALUES(1,'CP-LATE',11,2,'PET',0.1,'A4',?,'designer')",day.minusDays(1));
+        var tx=new org.springframework.transaction.support.TransactionTemplate(new DataSourceTransactionManager(db.getDataSource()));
+        long id=tx.execute(status->testDelivery.queue("printing.film.overdue",1,"daily",Map.of("bizNo",day.toString(),"date",day.toString(),"requestIds",List.of(1L),"receiverIds",List.of(1L),"directOnly",true)));
+        assertEquals(false,testDelivery.state(id).get("done"));assertEquals(0,count("sys_notification"));
+        db.update("INSERT INTO print_film_copy(film_no,version_id,status,film_request_id,thickness_mm) VALUES('GUARD-1',11,'AVAILABLE',1,0.1),('GUARD-2',11,'AVAILABLE',1,0.1)");
+        db.update("UPDATE sys_event_config SET is_enabled=1 WHERE event_code='printing.film.overdue'");
+        testDelivery.deliver(id);assertEquals(true,testDelivery.state(id).get("cancelled"));assertEquals(0,count("sys_notification"));
+        long expired=tx.execute(status->testDelivery.queue("printing.film.review",11,"expired",Map.of("bizNo","old","versionNo","V1","reason","","validUntil",java.time.Instant.now().minusSeconds(1).toString())));
+        assertEquals(true,testDelivery.state(expired).get("cancelled"));assertEquals(0,count("sys_notification"));
     }
 }
