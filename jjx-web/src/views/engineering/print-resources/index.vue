@@ -133,6 +133,10 @@
       <template #footer><el-button :disabled="submitting" @click="inspectionVisible=false">关闭</el-button><el-button type="primary" :disabled="!canInspect" :loading="submitting" @click="submitInspection">确认检验结果</el-button></template>
     </el-dialog>
 
+    <el-drawer v-model="noticeVisible" size="min(940px,96vw)" title="通知对应网版" destroy-on-close>
+      <div v-loading="noticeLoading"><el-alert v-if="noticeError" :title="noticeError" type="error" :closable="false" /><CurrentPlateInfo v-if="noticePlate" :plate="noticePlate" />
+      <el-button v-if="noticePlate && [ScreenPlateStatusEnum.PENDING.value,ScreenPlateStatusEnum.FAILED.value].includes(noticePlate.status)" v-hasPermi="['engineering:screen-resource:release']" @click="openInspection(noticePlate)">办理检验</el-button></div>
+    </el-drawer>
     <el-drawer v-model="detailVisible" size="min(940px, 96vw)" title="网框与当前网版" destroy-on-close>
       <div v-loading="detailLoading">
         <el-alert v-if="detailError" :title="detailError" type="error" :closable="false"><el-button link type="primary" @click="openDetail(detailTarget)">重新读取</el-button></el-alert>
@@ -333,6 +337,21 @@ const query = reactive({ keyword: '', status: '',plateStatus:'',emptyOnly:false 
 const rows = ref<any[]>([])
 const page = reactive({ pageNum: 1, pageSize: 20, total: 0 })
 const loading = ref(false)
+const noticeVisible=ref(false),noticeLoading=ref(false),noticeError=ref(''),noticePlate=ref<any>(null)
+let noticeGeneration=0
+async function openNotifiedPlate(value:unknown) {
+  const id=Number(value),generation=++noticeGeneration
+  if(!Number.isSafeInteger(id) || id<=0) return
+  noticeVisible.value=true;noticeLoading.value=true;noticePlate.value=null;noticeError.value=''
+  try {
+    const result=await engineeringResourceApi.getPrintPlate(id)
+    if(generation!==noticeGeneration) return
+    if(Number(result.data?.plateId)!==id) throw new Error('通知网版身份不匹配')
+    noticePlate.value=result.data
+  } catch(failure:any) {if(generation===noticeGeneration) noticeError.value=failure?.message || '通知网版加载失败'}
+  finally {if(generation===noticeGeneration) noticeLoading.value=false}
+}
+watch(()=>route.query.plateId,value=>{if(value) void openNotifiedPlate(value);else noticeGeneration++},{immediate:true})
 const listError=ref('')
 const currentPlates = useCurrentPlates()
 let listGeneration = 0
@@ -379,6 +398,7 @@ async function submitInspection() {
     if (inspectionForm.passed) await engineeringResourceApi.releasePrintPlate(inspectionForm.plateId, command)
     else await engineeringResourceApi.failPrintPlate(inspectionForm.plateId, command)
     inspectionVisible.value = false; ElMessage.success(inspectionForm.passed ? '网版已检验放行' : '已登记检验不合格'); await load()
+    if(noticeVisible.value && Number(noticePlate.value?.plateId)===inspectionForm.plateId) await openNotifiedPlate(inspectionForm.plateId)
   } catch (error: any) { inspectionError.value = error.response?.data?.message || error.message || '检验保存失败，输入已保留' }
   finally { submitting.value = false }
 }

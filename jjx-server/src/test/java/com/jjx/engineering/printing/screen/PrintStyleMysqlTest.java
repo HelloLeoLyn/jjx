@@ -30,7 +30,7 @@ class PrintStyleMysqlTest {
     static final List<String> TABLES=List.of("print_artwork","print_artwork_version","print_film_copy",
         "engineering_screen_frame","print_frame_stretch","engineering_screen_plate","engineering_resource_maintenance",
         "sys_number_sequence","engineering_resource_product_rel","product","print_use_segment","sales_sample_process",
-        "inventory_material_category","inventory_material");
+        "inventory_material_category","inventory_material","sys_event_config","sys_notification","sys_task","sys_user","sys_user_role","production_order","product_work_spec_item","print_kit_shortage");
     @BeforeAll static void database() {
         schema="jjx_print008_test_"+UUID.randomUUID().toString().replace("-","");
         admin=new JdbcTemplate(new DriverManagerDataSource("jdbc:mysql://127.0.0.1:3306/?useSSL=false&allowPublicKeyRetrieval=true", "root", System.getenv("DB_PASS")));
@@ -159,5 +159,34 @@ class PrintStyleMysqlTest {
         assertThrows(BusinessException.class,()->tx.executeWithoutResult(status->screens.requireAvailableForUse(id,1L,null)));
         assertThrows(BusinessException.class,()->tx.executeWithoutResult(status->screens.requireAvailableForUse(id,null,92L)));
         assertDoesNotThrow(()->tx.executeWithoutResult(status->screens.requireAvailableForUse(id,null,91L)));
+    }
+
+    @Test void inspectionFailureReleaseAndReadyNoticesRespectFrozenRequirementsAndLeaveGapsOpen() {
+        db.update("INSERT INTO sys_user(user_id,user_name,nick_name,password,status,del_flag) VALUES(1,'maker','制版','fixture','0','0'),(2,'inspector','检验','fixture','0','0'),(3,'planner','计划','fixture','0','0')");
+        db.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(2,18)");
+        for(String event:List.of("inspect","failed","released","ready")) db.update("INSERT INTO sys_event_config(event_code,event_name,event_type,target_role,title,content,jump_path) VALUES(?,?,?,'[18]','网版{bizNo}','处理通知','/engineering/resource/print-resources?plateId={bizId}')","printing.plate."+event,event,Set.of("inspect","failed").contains(event)?"both":"notification");
+        for(int index=0;index<3;index++) {
+            long order=40+index,spec=100+index;int status=index==2?8:5,mesh=index==1?201:100;
+            db.update("INSERT INTO production_order(order_id,order_no,order_type,plan_end_date,plan_start_date,planned_quantity,priority,product_code,product_id,product_name,order_status,work_spec_version_id,create_by) VALUES(?,?,'NORMAL',CURRENT_DATE,CURRENT_DATE,1,'normal','P10',10,'产品',?,?,'planner')",order,"MO"+order,status,spec);
+            db.update("INSERT INTO product_work_spec_item(spec_version_id,resource_type,snapshot_json) VALUES(?,'DOCSET_JSON',?)",spec,"{\"printingItems\":[{\"routingItemId\":50,\"artworkVersionId\":11,\"requirements\":{\"meshMin\":"+mesh+",\"styles\":[{\"versionId\":11,\"styleNo\":\"A\"}]}}]}");
+            db.update("INSERT INTO print_kit_shortage(scope,order_id,product_id,routing_item_id,resource_type,resource_key,status) VALUES('ORDER',?,10,50,'SCREEN_PLATE','11',0)",order);
+        }
+        var notices=mock(com.jjx.notification.service.NotificationService.class);
+        when(notices.createNotification(any())).thenAnswer(call->{
+            com.jjx.notification.domain.dto.NotificationCreateDTO dto=call.getArgument(0);
+            db.update("INSERT INTO sys_notification(title,notification_type,event_code,biz_id,receiver_id,status) VALUES(?,'system',?,?,?,1)",dto.getTitle(),dto.getEventCode(),dto.getBizId(),dto.getReceiverId());return db.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
+        });
+        var delivery=new com.jjx.event.PrintingEventDelivery(db,json,notices,new DataSourceTransactionManager(db.getDataSource()));
+        ReflectionTestUtils.setField(screens,"workflowNotifications",new ScreenWorkflowNotifications(db,delivery,new com.jjx.engineering.printing.artwork.PrintingDemandRecipients(db),json,screens));
+        var creation=creation(SOURCES);var created=execute("maker",0,"create",creation);long plate=((Number)created.get("plateId")).longValue();
+        execute("maker",0,"create",creation);
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM sys_task WHERE source_event='printing.plate.inspect' AND status=0",Integer.class));
+        assertThrows(BusinessException.class,()->execute("maker",plate,"release",command(0,Map.of("inspection","本人放行"))));
+        execute("inspector",plate,"fail",command(0,Map.of("inspection","张力复测不合格")));
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM sys_task WHERE source_event='printing.plate.failed' AND assignee_id=1 AND status=0",Integer.class));
+        execute("inspector",plate,"release",command(1,Map.of("inspection","复检合格")));
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM sys_task WHERE source_event IN ('printing.plate.inspect','printing.plate.failed') AND status<>10",Integer.class));
+        assertEquals(List.of("40"),db.queryForList("SELECT biz_id FROM sys_notification WHERE event_code='printing.plate.ready'",String.class));
+        assertEquals(3,db.queryForObject("SELECT COUNT(*) FROM print_kit_shortage WHERE status=0",Integer.class));
     }
 }

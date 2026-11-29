@@ -24,6 +24,7 @@ public class ScreenService {
     private final ScreenRepository repo;
     private final ObjectMapper json;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.artwork.PrintStyleService styles;
+    @org.springframework.beans.factory.annotation.Autowired private ScreenWorkflowNotifications workflowNotifications;
 
     private void validateSelectedStyles(com.fasterxml.jackson.databind.JsonNode required) {
         if (!required.has("styles")) return;
@@ -277,6 +278,7 @@ public class ScreenService {
                 result_snapshot=? where request_id=?
                 """,change.id(),change.before(),change.result().get("status"),change.description(),
                     json.writeValueAsString(change.result()),cmd.requestId());
+            if(!frame && workflowNotifications!=null) workflowNotifications.after(action,change.id(),cmd.requestId(),change.description(),operator);
             return change.result();
         } catch (DuplicateKeyException ex) {
             throw new BusinessException(409,"编号重复或网框已被占用");

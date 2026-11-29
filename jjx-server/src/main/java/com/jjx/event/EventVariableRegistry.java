@@ -49,7 +49,9 @@ public final class EventVariableRegistry {
             Map.entry("printing.film.review", filmVariables()),Map.entry("printing.film.rejected",filmVariables()),
             Map.entry("printing.film.publish",filmVariables()),Map.entry("printing.film.released",filmVariables()),
             Map.entry("printing.film.requested",requestVariables()),Map.entry("printing.film.received",requestVariables()),
-            Map.entry("printing.film.arrived",requestVariables()),Map.entry("printing.film.overdue",requestVariables()));
+            Map.entry("printing.film.arrived",requestVariables()),Map.entry("printing.film.overdue",requestVariables()),
+            Map.entry("printing.plate.inspect",plateVariables()),Map.entry("printing.plate.failed",plateVariables()),
+            Map.entry("printing.plate.released",plateVariables()),Map.entry("printing.plate.ready",plateVariables()));
 
     private EventVariableRegistry() {}
 
@@ -128,4 +130,5 @@ public final class EventVariableRegistry {
     }
     private static List<Variable> filmVariables(){return List.of(new Variable("versionNo","明确版本号","V2"),new Variable("reason","处理原因","请补充定位尺寸"));}
     private static List<Variable> requestVariables(){return List.of(new Variable("requestNo","出片申请号","CP-001"),new Variable("receivedQuantity","已回片张数","1"),new Variable("remainingQuantity","待回片张数","2"),new Variable("requestCount","未回齐申请数","3"),new Variable("date","汇总日期","2026-11-29"));}
+    private static List<Variable> plateVariables(){return List.of(new Variable("plateNo","网版编号","PL-001"),new Variable("processCount","符合要求的工序数","1"),new Variable("reason","检验记录","检验合格"));}
 }

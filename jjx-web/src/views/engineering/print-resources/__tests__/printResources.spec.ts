@@ -39,6 +39,18 @@ beforeEach(()=>{
  artworks.detail.mockImplementation(async()=>({data:artwork}))
 })
 describe('网版作业完整录入入口',()=>{
+ it('通知按实体网版ID显示指定历史网版，查看不会自动放行',async()=>{
+  api.getPrintPlate.mockResolvedValueOnce({data:{plateId:42,frameId:5,plateNo:'OLD-PLATE',status:ScreenPlateStatusEnum.WASHED.value,history:[]}})
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState;await s.openNotifiedPlate('42')
+  expect(s.noticePlate.plateId).toBe(42);expect(s.noticePlate.status).toBe(ScreenPlateStatusEnum.WASHED.value);expect(s.noticeVisible).toBe(true)
+  expect(api.releasePrintPlate).not.toHaveBeenCalled();expect(api.getPrintFrame).not.toHaveBeenCalled();w.unmount()
+ })
+ it('网版通知迟到响应不覆盖新通知，身份错误明确显示',async()=>{
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState;let old!:(value:any)=>void
+  api.getPrintPlate.mockReturnValueOnce(new Promise(resolve=>{old=resolve}));const first=s.openNotifiedPlate(41)
+  api.getPrintPlate.mockResolvedValueOnce({data:{plateId:42,frameId:6}});await s.openNotifiedPlate(42);old({data:{plateId:41,frameId:5}});await first;expect(s.noticePlate.plateId).toBe(42)
+  api.getPrintPlate.mockResolvedValueOnce({data:{plateId:999}});await s.openNotifiedPlate(43);expect(s.noticeError).toContain('不匹配');w.unmount()
+ })
  it('真实表格和详情DOM同时呈现框体正常、网版待检验、多菲林及实测张力',async()=>{
   api.listPrintFrames.mockResolvedValueOnce({data:{records:[{...frame,plateId:41,plateNo:'PL-001',mesh:300}],total:1}})
   api.getPrintFrame.mockResolvedValue({data:{...frame,plateId:41,stretches:[{stretchId:7,mesh:300,tensionNcm:20,qualified:true}]}})
