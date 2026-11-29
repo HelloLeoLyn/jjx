@@ -72,6 +72,19 @@ class PrintKitServiceTest {
         verify(screen,never()).countUsablePlate(anyLong(),anyString());
     }
 
+    @Test void shortageRegistersDurableBusinessIdentityAndDoesNotClaimNotificationSucceeded() {
+        snapshot("{\"printingItems\":[{\"routingItemId\":10,\"artworkVersionId\":5,\"requirements\":{}}]}");
+        var delivery=mock(com.jjx.event.PrintingEventDelivery.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"printingEvents",delivery);
+        when(db.queryForList(contains("SELECT id FROM print_kit_shortage"),eq(1L))).thenReturn(List.of(Map.of("id",9L)));
+        try(var user=mockStatic(com.jjx.system.utils.SecurityUtils.class)) {
+            user.when(com.jjx.system.utils.SecurityUtils::getUsername).thenReturn("fixture");
+            service.recheck(1);
+        }
+        verify(delivery).queue(eq("printing.kit.shortage"),eq(1L),anyString(),argThat(body->Long.valueOf(1).equals(body.get("bizId")) && List.of(9L).equals(body.get("shortageIds"))));
+        verify(db,never()).update(contains("SET last_notified_at"),any(Object[].class));
+    }
+
     @Test void explicitEmptyPrintingListIsVerifiedNonPrintingAndNoProductLinksIsUnknown() {
         snapshot("{\"printingItems\":[]}");
         assertEquals(true,service.orderKit(1).get("ok"));

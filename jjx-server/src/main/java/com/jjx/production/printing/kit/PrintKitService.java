@@ -28,6 +28,7 @@ public class PrintKitService {
     private final ScreenService screenService;
     private final com.jjx.inventory.service.InventoryAlertService alertService;
     private final com.jjx.event.EventPublisher eventPublisher;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.event.PrintingEventDelivery printingEvents;
 
     /** 产品级预检：产品关联图案的生效版本是否有可用网版。不冒充工单确认。 */
     public Map<String, Object> productPrecheck(long productId) {
@@ -201,19 +202,13 @@ public class PrintKitService {
             SELECT id FROM print_kit_shortage
             WHERE scope='ORDER' AND order_id=? AND status=0 AND last_notified_at IS NULL
             """, orderId);
-        if (!pending.isEmpty()) {
-            try {
-                eventPublisher.fire("printing.kit.shortage", Map.of(
-                        "bizNo", String.valueOf(kit.get("orderNo")),
-                        "gapCount", String.valueOf(pending.size()),
-                        "orderId", String.valueOf(orderId)));
-                jdbc.update("""
-                    UPDATE print_kit_shortage SET last_notified_at=NOW(3), update_time=NOW(3)
-                    WHERE scope='ORDER' AND order_id=? AND status=0 AND last_notified_at IS NULL
-                    """, orderId);
-            } catch (Exception ignore) {
-                // 通知失败不影响齐套计算结果
-            }
+        if (!pending.isEmpty() && printingEvents!=null) {
+            var ids=pending.stream().map(row->((Number)row.get("id")).longValue()).sorted().toList();
+            var body=com.jjx.event.EventPublishSupport.payload("printing",orderId,String.valueOf(kit.get("orderNo")));
+            body.put("gapCount",ids.size());body.put("orderId",orderId);body.put("shortageIds",ids);
+            printingEvents.queue("printing.kit.shortage",orderId,"kit:"+ids,body);
+        } else if(pending.isEmpty() && keys.isEmpty() && printingEvents!=null) {
+            printingEvents.complete(List.of("printing.kit.shortage"),orderId,operator);
         }
         return kit;
     }
