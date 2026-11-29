@@ -67,6 +67,12 @@ public class ArtworkRepository {
     /** P06/M1：图案分页列表（只读）。keyword 匹配图案编号/名称；status 匹配“存在该状态版本”。 */
     @Transactional(readOnly = true)
     public Map<String, Object> listArtworks(String keyword, String family, String status, int pageNum, int pageSize) {
+        return listArtworks(keyword,family,status,null,false,false,false,pageNum,pageSize);
+    }
+
+    @Transactional(readOnly=true)
+    public Map<String,Object> listArtworks(String keyword,String family,String status,String latestStatus,
+            boolean withoutVersion,boolean pendingOnly,boolean overdueOnly,int pageNum,int pageSize) {
         StringBuilder where = new StringBuilder(" WHERE 1=1 ");
         List<Object> args = new ArrayList<>();
         if (keyword != null && !keyword.isBlank()) {
@@ -90,31 +96,47 @@ public class ArtworkRepository {
             where.append(" AND EXISTS (SELECT 1 FROM print_artwork_version x WHERE x.artwork_id=a.artwork_id AND x.status=?)");
             args.add(status);
         }
+        if(latestStatus!=null && !latestStatus.isBlank()) {
+            where.append(" AND EXISTS (SELECT 1 FROM print_artwork_version latest WHERE latest.artwork_id=a.artwork_id AND latest.status=? AND latest.version_id=(SELECT MAX(x.version_id) FROM print_artwork_version x WHERE x.artwork_id=a.artwork_id))");
+            args.add(latestStatus);
+        }
+        if(withoutVersion) where.append(" AND NOT EXISTS (SELECT 1 FROM print_artwork_version v WHERE v.artwork_id=a.artwork_id)");
+        boolean requestsReady=FilmRequestService.schemaReady(jdbc);
+        if(pendingOnly || overdueOnly) {
+            if(!requestsReady) throw new BusinessException(409,"出片申请结构尚未部署，无法筛选待回片");
+            where.append(" AND EXISTS (SELECT 1 FROM print_film_request r JOIN print_artwork_version rv ON rv.version_id=r.version_id WHERE rv.artwork_id=a.artwork_id AND r.requested_quantity>(SELECT COUNT(*) FROM print_film_copy c WHERE c.film_request_id=r.request_id)");
+            if(overdueOnly) where.append(" AND r.due_date<CURRENT_DATE");
+            where.append(")");
+        }
         Integer total = jdbc.queryForObject("SELECT COUNT(*) FROM print_artwork a" + where, Integer.class, args.toArray());
         List<Object> pageArgs = new ArrayList<>(args);
         pageArgs.add(pageSize);
         pageArgs.add((pageNum - 1) * pageSize);
-        String pending=FilmRequestService.schemaReady(jdbc) ? """
+        String pending=requestsReady ? """
             (SELECT COALESCE(SUM(r.requested_quantity-(SELECT COUNT(*) FROM print_film_copy c WHERE c.film_request_id=r.request_id)),0)
              FROM print_film_request r JOIN print_artwork_version rv ON rv.version_id=r.version_id WHERE rv.artwork_id=a.artwork_id)
+            """ : "NULL";
+        String overdue=requestsReady ? """
+            (SELECT COALESCE(SUM(GREATEST(0,r.requested_quantity-(SELECT COUNT(*) FROM print_film_copy c WHERE c.film_request_id=r.request_id))),0)
+             FROM print_film_request r JOIN print_artwork_version rv ON rv.version_id=r.version_id WHERE rv.artwork_id=a.artwork_id AND r.due_date<CURRENT_DATE)
             """ : "NULL";
         var rows = jdbc.queryForList("""
             SELECT a.artwork_id AS artworkId, a.artwork_no AS artworkNo, a.name, a.purpose, a.family,
                    a.set_code AS setCode, a.default_version_id AS defaultVersionId, dv.version_no AS defaultVersionNo,
                    (SELECT COUNT(*) FROM print_artwork_version v WHERE v.artwork_id=a.artwork_id) AS versionCount,
                    (SELECT COUNT(*) FROM print_artwork_version v WHERE v.artwork_id=a.artwork_id AND v.status='RELEASED') AS releasedVersionCount,
-                   (SELECT v2.status FROM print_artwork_version v2 WHERE v2.artwork_id=a.artwork_id
-                     ORDER BY v2.version_id DESC LIMIT 1) AS latestStatus,
+                   lv.version_id AS latestVersionId,lv.version_no AS latestVersionNo,lv.status AS latestStatus,
                    (SELECT COUNT(*) FROM print_film_copy f JOIN print_artwork_version fv ON fv.version_id=f.version_id
                     WHERE fv.artwork_id=a.artwork_id AND f.status IN ('AVAILABLE','ARCHIVED','DESTROYED')) AS copyCount,
-                   %s AS pendingFilmCount,
+                   %s AS pendingFilmCount,%s AS overdueFilmCount,
                    (SELECT GROUP_CONCAT(CONCAT(p.product_code,' ',p.product_name) ORDER BY p.product_code SEPARATOR ' / ')
                     FROM engineering_resource_product_rel rel JOIN product p ON p.product_id=rel.product_id
                     WHERE rel.resource_type='ARTWORK' AND rel.resource_id=a.artwork_id AND rel.is_active=1) AS productsText,
                    a.update_time AS updateTime
             FROM print_artwork a
             LEFT JOIN print_artwork_version dv ON dv.version_id=a.default_version_id
-            """.formatted(pending) + where + " ORDER BY a.update_time IS NULL, a.update_time DESC, a.artwork_id DESC LIMIT ? OFFSET ?",
+            LEFT JOIN print_artwork_version lv ON lv.version_id=(SELECT MAX(v.version_id) FROM print_artwork_version v WHERE v.artwork_id=a.artwork_id)
+            """.formatted(pending,overdue) + where + " ORDER BY a.update_time IS NULL, a.update_time DESC, a.artwork_id DESC LIMIT ? OFFSET ?",
             pageArgs.toArray());
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("records", rows);

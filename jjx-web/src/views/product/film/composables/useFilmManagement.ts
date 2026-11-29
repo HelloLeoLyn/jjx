@@ -22,7 +22,7 @@ export function newFilmRequestId() {
 
 /** 所有正式数据来自API；选择/加载与表单交互在前端，归属/数量/并发规则由后端执行。 */
 export function useFilmManagement() {
-  const filters = reactive({ keyword: '', family: '' })
+  const filters = reactive({ keyword: '', family: '', latestStatus:'',withoutVersion:false,pendingOnly:false,overdueOnly:false })
   const page = reactive({ pageNum: 1, pageSize: 20, total: 0 })
   const rows = ref<ArtworkListRow[]>([])
   const listLoading = ref(false)
@@ -45,7 +45,7 @@ export function useFilmManagement() {
     const generation = ++listGeneration
     page.pageNum = pageNum; listLoading.value = true; listError.value = ''
     try {
-      const result: any = await api.list({ keyword: filters.keyword.trim() || undefined, family: filters.family || undefined, pageNum: page.pageNum, pageSize: page.pageSize })
+      const result: any = await api.list({ keyword: filters.keyword.trim() || undefined, family: filters.family || undefined, latestStatus:filters.latestStatus || undefined,withoutVersion:filters.withoutVersion || undefined,pendingOnly:filters.pendingOnly || undefined,overdueOnly:filters.overdueOnly || undefined,pageNum: page.pageNum, pageSize: page.pageSize })
       if (generation !== listGeneration) return
       rows.value = result.data?.records || []; page.total = result.data?.total || 0
     } catch (error) { if (generation === listGeneration) { rows.value = []; page.total = 0; listError.value = filmError(error, '菲林列表加载失败，请重试') } }

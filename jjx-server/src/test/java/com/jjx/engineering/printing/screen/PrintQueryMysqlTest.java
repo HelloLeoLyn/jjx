@@ -79,6 +79,36 @@ class PrintQueryMysqlTest {
         assertEquals(0,((Number)artworks.listArtworks("不存在",null,null,1,20).get("total")).intValue());
     }
 
+    @Test void latestAndCurrentVersionFiltersKeepPartialReceiptsAndOverdueDistinct() {
+        db.update("INSERT INTO print_artwork(artwork_id,artwork_no,name,family) VALUES(2,'EMPTY','无版本','面板')");
+        var waiting=artworks.listArtworks(null,null,null,"REVIEW",false,false,false,1,1);
+        assertEquals(1,((Number)waiting.get("total")).intValue());
+        var row=((List<Map<String,Object>>)waiting.get("records")).getFirst();
+        assertEquals("V2",row.get("latestVersionNo"));assertEquals("REVIEW",row.get("latestStatus"));assertEquals("V1",row.get("defaultVersionNo"));
+        assertEquals(1,((Number)artworks.listArtworks(null,null,null,null,true,false,false,1,20).get("total")).intValue());
+        assertEquals(0,((Number)artworks.listArtworks(null,null,null,"RELEASED",false,false,false,1,20).get("total")).intValue());
+        assertEquals(1,((Number)artworks.listArtworks(null,null,null,null,false,true,false,1,20).get("total")).intValue());
+        assertEquals(0,((Number)artworks.listArtworks(null,null,null,null,false,false,true,1,20).get("total")).intValue());
+        db.update("UPDATE print_film_request SET due_date=DATE_SUB(CURRENT_DATE,INTERVAL 1 DAY) WHERE request_id=1");
+        var overdue=artworks.listArtworks(null,null,null,null,false,false,true,1,20);
+        assertEquals(1,((Number)overdue.get("total")).intValue());
+        assertEquals(1,((Number)((List<Map<String,Object>>)overdue.get("records")).getFirst().get("overdueFilmCount")).intValue());
+        db.update("INSERT INTO print_film_copy(film_id,film_no,version_id,status,film_request_id,thickness_mm) VALUES(23,'LAST',11,'AVAILABLE',1,0.1)");
+        assertEquals(0,((Number)artworks.listArtworks(null,null,null,null,false,true,true,1,20).get("total")).intValue());
+    }
+
+    @Test void frameFiltersUseOccupiedPlateStatusAndKeepMaintenanceIndependent() {
+        db.update("INSERT INTO engineering_screen_frame(frame_id,frame_no,status,v2_registered) VALUES(2,'FRAME-2','READY',1)");
+        assertEquals(1,((Number)screens.listFrames(null,null,"RELEASED",false,1,1).get("total")).intValue());
+        assertEquals(0,((Number)screens.listFrames(null,null,"PENDING",false,1,20).get("total")).intValue());
+        assertEquals(1,((Number)screens.listFrames(null,null,null,true,1,20).get("total")).intValue());
+        db.update("UPDATE engineering_screen_frame SET status='MAINTENANCE' WHERE frame_id=1");
+        assertEquals(1,((Number)screens.listFrames(null,"MAINTENANCE","RELEASED",false,1,20).get("total")).intValue());
+        db.update("UPDATE engineering_screen_plate SET status='WASHED',washed_time=NOW() WHERE plate_id=1");
+        assertEquals(2,((Number)screens.listFrames(null,null,null,true,1,20).get("total")).intValue());
+        assertEquals(0,((Number)screens.listFrames(null,null,"RELEASED",false,1,20).get("total")).intValue());
+    }
+
     @Test void compareFullArtworkQueryAndBatchPrototypeOnRepresentativeFixture() {
         var masters=new ArrayList<Object[]>();var versions=new ArrayList<Object[]>();var copies=new ArrayList<Object[]>();var requests=new ArrayList<Object[]>();
         for(long a=2;a<=1001;a++) {
@@ -141,8 +171,10 @@ class PrintQueryMysqlTest {
         db.queryForObject("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND ((TABLE_NAME='print_film_request' AND COLUMN_NAME='request_id') OR (TABLE_NAME='print_film_copy' AND COLUMN_NAME='film_request_id'))",Integer.class);
         var rows=db.queryForList("""
             SELECT a.artwork_id AS artworkId,a.artwork_no AS artworkNo,a.name,a.purpose,a.family,a.set_code AS setCode,
-                   a.default_version_id AS defaultVersionId,dv.version_no AS defaultVersionNo,a.update_time AS updateTime
+                   a.default_version_id AS defaultVersionId,dv.version_no AS defaultVersionNo,a.update_time AS updateTime,
+                   lv.version_id AS latestVersionId,lv.version_no AS latestVersionNo,lv.status AS latestStatus
             FROM print_artwork a LEFT JOIN print_artwork_version dv ON dv.version_id=a.default_version_id
+            LEFT JOIN print_artwork_version lv ON lv.version_id=(SELECT MAX(v.version_id) FROM print_artwork_version v WHERE v.artwork_id=a.artwork_id)
             ORDER BY a.update_time IS NULL,a.update_time DESC,a.artwork_id DESC LIMIT 20
             """);
         var index=new LinkedHashMap<Long,Map<String,Object>>();
@@ -158,11 +190,12 @@ class PrintQueryMysqlTest {
             JOIN print_film_copy f ON f.version_id=v.version_id
             WHERE v.artwork_id IN (%s) AND f.status IN ('AVAILABLE','ARCHIVED','DESTROYED') GROUP BY v.artwork_id
             ""","""
-            SELECT pending.artworkId,SUM(pending.remaining) AS pendingFilmCount FROM (
-                SELECT v.artwork_id AS artworkId,r.request_id,r.requested_quantity-COUNT(c.film_id) AS remaining
+            SELECT pending.artworkId,SUM(pending.remaining) AS pendingFilmCount,
+                SUM(CASE WHEN pending.due_date<CURRENT_DATE THEN GREATEST(0,pending.remaining) ELSE 0 END) AS overdueFilmCount FROM (
+                SELECT v.artwork_id AS artworkId,r.request_id,r.due_date,r.requested_quantity-COUNT(c.film_id) AS remaining
                 FROM print_artwork_version v JOIN print_film_request r ON r.version_id=v.version_id
                 LEFT JOIN print_film_copy c ON c.film_request_id=r.request_id
-                WHERE v.artwork_id IN (%s) GROUP BY v.artwork_id,r.request_id,r.requested_quantity
+                WHERE v.artwork_id IN (%s) GROUP BY v.artwork_id,r.request_id,r.due_date,r.requested_quantity
             ) pending GROUP BY pending.artworkId
             ""","""
             SELECT rel.resource_id AS artworkId,

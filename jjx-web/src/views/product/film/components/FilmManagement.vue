@@ -37,7 +37,11 @@
               :key="item"
               :label="item"
               :value="item" /></el-select
-          ><el-button @click="loadRows(1)">查询</el-button
+          ><el-select v-model="filters.latestStatus" aria-label="最新版本状态" clearable placeholder="最新版本状态" style="width:150px" @change="loadRows(1)"><el-option v-for="item in ArtworkVersionStatusEnum.items" :key="item.value" :label="item.label" :value="item.value" /></el-select>
+          <el-checkbox v-model="filters.withoutVersion" @change="loadRows(1)">无版本</el-checkbox>
+          <el-checkbox v-model="filters.pendingOnly" @change="loadRows(1)">待回片</el-checkbox>
+          <el-checkbox v-model="filters.overdueOnly" @change="loadRows(1)">逾期未回齐</el-checkbox>
+          <el-button @click="loadRows(1)">查询</el-button
           ><el-button @click="resetFilters">重置</el-button
           ><el-button link @click="openResourceSearch">跨资源搜索</el-button
           ><span class="list-count">共 {{ page.total }} 条菲林</span>
@@ -60,12 +64,13 @@
             min-width="220"
             show-overflow-tooltip
           />
-          <el-table-column label="当前版本" width="110"
+          <el-table-column label="最新版本 / 状态" width="160"><template #default="{row}"><template v-if="row.latestVersionNo">{{ row.latestVersionNo }} <el-tag size="small" :type="ArtworkVersionStatusEnum.getTagProps(row.latestStatus || '').type">{{ ArtworkVersionStatusEnum.getLabel(row.latestStatus || '') }}</el-tag></template><span v-else class="muted">{{ row.versionCount === 0 ? '无版本' : '资料未返回' }}</span></template></el-table-column>
+          <el-table-column label="当前生效版本" width="130"
             ><template #default="{ row }"
               ><el-tag v-if="row.defaultVersionNo" size="small" type="success">{{
                 row.defaultVersionNo
               }}</el-tag
-              ><span v-else class="muted">未发布</span></template
+              ><span v-else class="muted">未设当前版</span></template
             ></el-table-column
           >
           <el-table-column label="菲林片" width="85" align="center"
@@ -77,7 +82,7 @@
             ><template #default="{ row }"
               ><span :class="{ pending: (row.pendingFilmCount || 0) > 0 }">{{
                 row.pendingFilmCount == null ? '—' : `${row.pendingFilmCount} 张`
-              }}</span></template
+              }}</span><div v-if="row.overdueFilmCount > 0" class="pending">逾期 {{ row.overdueFilmCount }} 张</div></template
             ></el-table-column
           >
           <el-table-column label="操作" width="315" fixed="right"
@@ -760,6 +765,7 @@ async function reloadSelected() {
 function resetFilters() {
   filters.keyword = ''
   filters.family = ''
+  filters.latestStatus='';filters.withoutVersion=false;filters.pendingOnly=false;filters.overdueOnly=false
   loadRows(1)
 }
 

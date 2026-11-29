@@ -99,6 +99,10 @@ export interface ArtworkListRow {
   productsText?: string | null
   defaultVersionId?: number | null
   defaultVersionNo?: string | null
+  latestVersionId?: number | null
+  latestVersionNo?: string | null
+  latestStatus?: string | null
+  overdueFilmCount?: number | null
   releasedVersionCount?: number
   versionCount?: number
   copyCount?: number | null

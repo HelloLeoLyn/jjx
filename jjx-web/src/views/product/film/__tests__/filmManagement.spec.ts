@@ -28,6 +28,13 @@ beforeEach(()=>{
 })
 afterEach(()=>vi.unstubAllGlobals())
 describe('正式菲林主数据加载与归属',()=>{
+ it('最新状态、无版本、待回和逾期条件交给后端分页，不按当前版是否为空猜测',async()=>{
+  const model=useFilmManagement();Object.assign(model.filters,{latestStatus:ArtworkVersionStatusEnum.REVIEW.value,pendingOnly:true,overdueOnly:true})
+  await model.loadRows(2)
+  expect(api.list).toHaveBeenCalledWith(expect.objectContaining({latestStatus:ArtworkVersionStatusEnum.REVIEW.value,pendingOnly:true,overdueOnly:true,pageNum:2}))
+  Object.assign(model.filters,{latestStatus:'',pendingOnly:false,overdueOnly:false,withoutVersion:true});await model.loadRows(1)
+  expect(api.list).toHaveBeenLastCalledWith(expect.objectContaining({withoutVersion:true,latestStatus:undefined,pageNum:1}))
+ })
  it('独立复制成功后打开新档案的初始版本，不把新版本挂到来源档案',async()=>{
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState
   await s.openVersions(1);s.masterVisible=true

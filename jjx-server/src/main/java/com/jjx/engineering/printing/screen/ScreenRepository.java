@@ -59,6 +59,10 @@ class ScreenRepository {
 
     /** P07/M1：新模型网框分页列表（只读，仅 v2_registered=1）。 */
     Map<String, Object> listFrames(String keyword, String status, int pageNum, int pageSize) {
+        return listFrames(keyword,status,null,false,pageNum,pageSize);
+    }
+
+    Map<String,Object> listFrames(String keyword,String status,String plateStatus,boolean emptyOnly,int pageNum,int pageSize) {
         StringBuilder where = new StringBuilder(" WHERE f.v2_registered=1 AND f.del_flag='0'");
         List<Object> args = new ArrayList<>();
         if (keyword != null && !keyword.isBlank()) {
@@ -72,6 +76,11 @@ class ScreenRepository {
             where.append(" AND f.status=?");
             args.add(status);
         }
+        if(plateStatus!=null && !plateStatus.isBlank()) {
+            where.append(" AND EXISTS (SELECT 1 FROM engineering_screen_plate p WHERE p.occupied_frame_id=f.frame_id AND p.status=?)");
+            args.add(plateStatus);
+        }
+        if(emptyOnly) where.append(" AND NOT EXISTS (SELECT 1 FROM engineering_screen_plate p WHERE p.occupied_frame_id=f.frame_id)");
         Integer total = db.queryForObject("SELECT COUNT(*) FROM engineering_screen_frame f" + where, Integer.class, args.toArray());
         List<Object> pageArgs = new ArrayList<>(args);
         pageArgs.add(pageSize);

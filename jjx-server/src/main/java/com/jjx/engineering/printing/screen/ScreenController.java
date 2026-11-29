@@ -25,11 +25,13 @@ public class ScreenController {
     @SaCheckPermission("engineering:screen-resource:view")
     public Result<Map<String, Object>> listFrames(@RequestParam(required = false) String keyword,
                                                   @RequestParam(required = false) String status,
+                                                  @RequestParam(required = false) String plateStatus,
+                                                  @RequestParam(defaultValue="false") boolean emptyOnly,
                                                   @RequestParam(defaultValue = "1") int pageNum,
                                                   @RequestParam(defaultValue = "20") int pageSize) {
         int pn = Math.max(pageNum, 1);
         int ps = Math.min(Math.max(pageSize, 1), 200);
-        return Result.success(repository.listFrames(keyword, status, pn, ps));
+        return Result.success(repository.listFrames(keyword,status,plateStatus,emptyOnly,pn,ps));
     }
 
     @GetMapping("/frames/{id}")

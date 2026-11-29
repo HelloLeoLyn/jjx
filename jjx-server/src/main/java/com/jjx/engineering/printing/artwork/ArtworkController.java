@@ -32,11 +32,15 @@ public class ArtworkController {
     public Result<Map<String, Object>> list(@RequestParam(required = false) String keyword,
                                             @RequestParam(required = false) String family,
                                             @RequestParam(required = false) String status,
+                                            @RequestParam(required = false) String latestStatus,
+                                            @RequestParam(defaultValue="false") boolean withoutVersion,
+                                            @RequestParam(defaultValue="false") boolean pendingOnly,
+                                            @RequestParam(defaultValue="false") boolean overdueOnly,
                                             @RequestParam(defaultValue = "1") int pageNum,
                                             @RequestParam(defaultValue = "20") int pageSize) {
         int pn = Math.max(pageNum, 1);
         int ps = Math.min(Math.max(pageSize, 1), 200);
-        return Result.success(repository.listArtworks(keyword, family, status, pn, ps));
+        return Result.success(repository.listArtworks(keyword,family,status,latestStatus,withoutVersion,pendingOnly,overdueOnly,pn,ps));
     }
 
     @GetMapping("/artworks/{id}")

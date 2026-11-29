@@ -27,6 +27,10 @@
             />
           </el-select>
         </el-form-item>
+        <el-form-item label="当前网版">
+          <el-select v-model="query.plateStatus" clearable placeholder="全部状态" style="width:150px" @change="load(1)"><el-option v-for="item in [ScreenPlateStatusEnum.PENDING,ScreenPlateStatusEnum.FAILED,ScreenPlateStatusEnum.RELEASED]" :key="item.value" :label="item.label" :value="item.value" /></el-select>
+        </el-form-item>
+        <el-form-item><el-checkbox v-model="query.emptyOnly" @change="load(1)">空框</el-checkbox></el-form-item>
         <el-form-item>
           <el-button type="primary" :icon="Search" @click="load(1)">查询</el-button>
           <el-button :icon="Refresh" @click="reset">重置</el-button>
@@ -41,6 +45,7 @@
     </el-card>
 
     <el-card shadow="never">
+      <el-alert v-if="listError" :title="listError" type="error" :closable="false"><el-button link @click="load()">重试</el-button></el-alert>
       <el-table :data="rows" v-loading="loading" border stripe>
         <el-table-column prop="frameNo" label="网框" width="160">
           <template #default="{ row }">
@@ -324,10 +329,11 @@ const statusOptions = [
   ScreenFrameStatusEnum.SCRAPPED,
 ]
 
-const query = reactive({ keyword: '', status: '' })
+const query = reactive({ keyword: '', status: '',plateStatus:'',emptyOnly:false })
 const rows = ref<any[]>([])
 const page = reactive({ pageNum: 1, pageSize: 20, total: 0 })
 const loading = ref(false)
+const listError=ref('')
 const currentPlates = useCurrentPlates()
 let listGeneration = 0
 const submitting = ref(false)
@@ -460,10 +466,13 @@ async function load(pageNo = page.pageNum) {
   currentPlates.invalidate()
   page.pageNum = pageNo
   loading.value = true
+  listError.value=''
   try {
     const res: any = await engineeringResourceApi.listPrintFrames({
       keyword: query.keyword.trim() || undefined,
       status: query.status || undefined,
+      plateStatus:query.plateStatus || undefined,
+      emptyOnly:query.emptyOnly || undefined,
       pageNum: page.pageNum,
       pageSize: page.pageSize,
     })
@@ -471,10 +480,11 @@ async function load(pageNo = page.pageNum) {
     rows.value = res?.data?.records || []
     page.total = res?.data?.total || 0
     void currentPlates.load(rows.value)
-  } catch {
+  } catch (failure:any) {
     if (generation !== listGeneration) return
     rows.value = []
     page.total = 0
+    listError.value=failure?.message || '网版列表加载失败，请重试'
   } finally {
     if (generation === listGeneration) loading.value = false
   }
@@ -483,6 +493,7 @@ async function load(pageNo = page.pageNum) {
 function reset() {
   query.keyword = ''
   query.status = ''
+  query.plateStatus='';query.emptyOnly=false
   load(1)
 }
 
