@@ -75,6 +75,12 @@ public class ArtworkController {
         return Result.success(service.derive(id,command));
     }
 
+    @PostMapping("/versions/{id}/copies")
+    @SaCheckPermission({"engineering:film:view","engineering:film:edit"})
+    public Result<Map<String,Object>> copy(@PathVariable long id,@RequestBody ArtworkDerivationCommand command) {
+        return Result.success(service.copy(id,command));
+    }
+
     @PutMapping("/versions/{id}")
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String,Object>> editVersion(@PathVariable long id, @RequestBody ArtworkCommands command) {

@@ -38,7 +38,7 @@ class ArtworkDerivationMysqlTest {
     @BeforeEach void setup() {
         var source=new DriverManagerDataSource("jdbc:mysql://127.0.0.1/"+schema+"?useSSL=false&allowPublicKeyRetrieval=true","root",System.getenv("DB_PASS"));
         db=new JdbcTemplate(source);for(String table:TABLES) db.update("DELETE FROM "+table);
-        db.update("INSERT INTO product(product_id,product_code,product_name) VALUES(10,'YL1026MEOO','产品')");
+        db.update("INSERT INTO product(product_id,product_code,product_name) VALUES(10,'YL1026MEOO','产品'),(20,'ZZ200','新产品')");
         db.update("INSERT INTO print_artwork(artwork_id,artwork_no,name,family,default_version_id,lock_version,number_series) VALUES(1,'SOURCE','源菲林','面板',12,3,'YL1026')");
         db.update("INSERT INTO engineering_resource_product_rel(resource_type,resource_id,product_id) VALUES('ARTWORK',1,10)");
         db.update("INSERT INTO inventory_material_category(category_id,category_code,category_name,status) VALUES(31,'RAW_INK','油墨',1)");
@@ -66,6 +66,13 @@ class ArtworkDerivationMysqlTest {
     }
     Map<String,Object> revise(ArtworkDerivationCommand command) {
         try(var user=mockStatic(SecurityUtils.class)) {user.when(SecurityUtils::getUsername).thenReturn("designer");return service.derive(11,command);}
+    }
+    Map<String,Object> copy(ArtworkDerivationCommand command) {
+        try(var user=mockStatic(SecurityUtils.class)) {user.when(SecurityUtils::getUsername).thenReturn("designer");return service.copy(11,command);}
+    }
+    ArtworkDerivationCommand copyCommand(String request,Map<String,Object> overrides) {
+        var fields=new HashMap<String,Object>(Map.of("artworkNo","NEW-FILM","name","新产品菲林","family","上线","productIds",List.of(20)));
+        fields.putAll(overrides);return command(request,0,fields,"REUSE");
     }
     int count(String table) {return db.queryForObject("SELECT COUNT(*) FROM "+table,Integer.class);}
 
@@ -119,6 +126,52 @@ class ArtworkDerivationMysqlTest {
             var a=pool.submit(attempt);var b=pool.submit(attempt);gate.countDown();
             assertNotEquals(a.get(15,TimeUnit.SECONDS),b.get(15,TimeUnit.SECONDS));
             assertEquals(4,count("print_artwork_version"));
+        } finally {pool.shutdown();assertTrue(pool.awaitTermination(20,TimeUnit.SECONDS));}
+    }
+
+    @Test void independentCopyUsesConfirmedIdentityProductsAndRemainsEditableWithoutChangingSource() throws Exception {
+        var result=copy(copyCommand(UUID.randomUUID().toString(),Map.of()));
+        long art=((Number)result.get("artworkId")).longValue(),version=((Number)result.get("versionId")).longValue();
+        assertNotEquals(1,art);assertNotEquals(11,version);
+        var detail=new ArtworkRepository(db).detail(art);var initial=detail.versions().getFirst();
+        assertEquals("NEW-FILM",detail.artworkNo());assertEquals("新产品菲林",detail.name());assertEquals("上线",detail.family());
+        assertEquals(List.of(20L),detail.productIds());assertNull(detail.defaultVersionId());assertNull(detail.sampleOrderId());assertNull(detail.setCode());
+        assertEquals("V1",initial.versionNo());assertEquals("DRAFT",initial.status());assertEquals(11L,initial.sourceVersionId());
+        assertEquals("历史版要求",initial.technicalSpec());assertTrue(initial.stylesJson().contains("ZZ200-YS-"));
+        assertEquals(2,db.queryForObject("SELECT COUNT(*) FROM sys_attachment_ref WHERE attachment_id=91",Integer.class));
+        assertEquals(3,db.queryForObject("SELECT lock_version FROM print_artwork WHERE artwork_id=1",Integer.class));
+        try(var user=mockStatic(SecurityUtils.class)) {
+            user.when(SecurityUtils::getUsername).thenReturn("designer");
+            var edit=json.convertValue(Map.of("requestId",UUID.randomUUID().toString(),"expectedRevision",0,"versionNo","V1","technicalSpec","新档案修改","drawingFileId",91,"stylesJson",initial.stylesJson()),ArtworkCommands.class);
+            service.execute("editVersion",version,edit);
+        }
+        assertEquals("历史版要求",db.queryForObject("SELECT technical_spec FROM print_artwork_version WHERE version_id=11",String.class));
+        assertEquals("新档案修改",new ArtworkRepository(db).detail(art).versions().getFirst().technicalSpec());
+        assertEquals(2,new ArtworkRepository(db).detail(1).versions().size());
+        assertEquals(12L,db.queryForObject("SELECT default_version_id FROM print_artwork WHERE artwork_id=1",Long.class));
+        assertEquals(1,count("print_film_copy"));assertEquals(0,count("engineering_screen_plate"));
+    }
+
+    @Test void copyValidatesIdentityAndProductsAndAttachmentFailureRollsBackEntireNewArchive() {
+        assertThrows(BusinessException.class,()->copy(copyCommand(UUID.randomUUID().toString(),Map.of("productIds",List.of()))));
+        assertThrows(BusinessException.class,()->copy(copyCommand(UUID.randomUUID().toString(),Map.of("productIds",List.of(999)))));
+        assertThrows(BusinessException.class,()->copy(copyCommand(UUID.randomUUID().toString(),Map.of("artworkNo","SOURCE"))));
+        doThrow(new BusinessException("附件不允许复用")).when(attachments).create(any());
+        assertThrows(BusinessException.class,()->copy(copyCommand(UUID.randomUUID().toString(),Map.of())));
+        assertEquals(1,count("print_artwork"));assertEquals(2,count("print_artwork_version"));
+        assertEquals(1,count("engineering_resource_product_rel"));assertEquals(2,count("sys_attachment_ref"));
+        assertEquals(0,count("engineering_resource_maintenance"));assertEquals(0,count("sys_number_sequence"));
+    }
+
+    @Test void concurrentCopyRetryCreatesOneArchiveAndReplaysAfterSourceChanges() throws Exception {
+        var request=copyCommand(UUID.randomUUID().toString(),Map.of());var pool=Executors.newFixedThreadPool(2);
+        try {
+            var a=pool.submit(()->copy(request));var b=pool.submit(()->copy(request));
+            var first=a.get(15,TimeUnit.SECONDS);var second=b.get(15,TimeUnit.SECONDS);
+            assertEquals(json.readTree(json.writeValueAsString(first)),json.readTree(json.writeValueAsString(second)));
+            assertEquals(2,count("print_artwork"));assertEquals(3,count("print_artwork_version"));
+            db.update("UPDATE print_artwork_version SET lock_version=lock_version+1 WHERE version_id=11");
+            assertEquals(((Number)first.get("versionId")).longValue(),((Number)copy(request).get("versionId")).longValue());
         } finally {pool.shutdown();assertTrue(pool.awaitTermination(20,TimeUnit.SECONDS));}
     }
 }

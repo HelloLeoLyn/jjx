@@ -124,6 +124,7 @@ export const printingArtworkApi = {
   createVersion: (id: number, data: any) => request.post(`/engineering/printing/artworks/${id}/versions`, data),
   nextVersion: (id: number) => request.get(`/engineering/printing/artworks/${id}/next-version`),
   revise: (id: number, data: ArtworkDerivationCommand) => request.post(`/engineering/printing/versions/${id}/revisions`, data),
+  copy: (id: number, data: ArtworkDerivationCommand) => request.post(`/engineering/printing/versions/${id}/copies`, data),
   editVersion: (id: number, data: any) => request.put(`/engineering/printing/versions/${id}`, data),
   submit: (id: number, data: any) => request.post(`/engineering/printing/versions/${id}/submit`, data),
   approve: (id: number, data: any) => request.post(`/engineering/printing/versions/${id}/approve`, data),

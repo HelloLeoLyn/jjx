@@ -28,6 +28,14 @@ beforeEach(()=>{
 })
 afterEach(()=>vi.unstubAllGlobals())
 describe('正式菲林主数据加载与归属',()=>{
+ it('独立复制成功后打开新档案的初始版本，不把新版本挂到来源档案',async()=>{
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
+  await s.openVersions(1);s.masterVisible=true
+  api.detail.mockImplementationOnce(async(id:number)=>({data:{...detail(id),defaultVersionId:null,versions:[{versionId:30,versionNo:'V1',status:ArtworkVersionStatusEnum.DRAFT.value,revision:0}]}}))
+  await s.derivedSaved(30,3)
+  expect(api.detail).toHaveBeenLastCalledWith(3);expect(s.detail.artworkId).toBe(3);expect(s.selectedVersionId).toBe(30)
+  expect(s.masterVisible).toBe(false);expect(api.createVersion).not.toHaveBeenCalled();w.unmount()
+ })
  it('主列表使用菲林档案接口，无版本主档也保留',async()=>{const model=useFilmManagement();await model.loadRows();expect(api.list).toHaveBeenCalledOnce();expect(model.rows.value.map(row=>row.artworkNo)).toEqual(['PW-001','PW-005']);expect(model.page.total).toBe(2);expect(api.listRequests).not.toHaveBeenCalled()})
  it('详情和申请的迟到响应不能串入另一条菲林',async()=>{
   const model=useFilmManagement();let resolveDetail!:(value:any)=>void;api.detail.mockReturnValueOnce(new Promise(resolve=>{resolveDetail=resolve}))

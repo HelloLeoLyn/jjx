@@ -135,7 +135,7 @@
             </el-form>
             <template v-else-if="masterDetail && !masterLoading">
               <el-alert v-if="masterVersionError" :title="masterVersionError" type="error" :closable="false"><el-button link @click="reloadMasterVersions">重新加载版本</el-button></el-alert>
-              <FilmVersionPanel ref="masterVersionPanel" :artwork="masterDetail" :disabled="masterVersionLoading || !!masterVersionError" @saved="reloadMasterVersions" />
+              <FilmVersionPanel ref="masterVersionPanel" :artwork="masterDetail" :disabled="masterVersionLoading || !!masterVersionError" @saved="reloadMasterVersions" @copied="derivedSaved" />
             </template>
           </el-tab-pane>
         </el-tabs>
@@ -210,7 +210,8 @@
                 >
               </div>
               <div class="drawing-title">
-                <el-button v-hasPermi="['engineering:film:edit']" size="small" @click="derivationSource=selectedVersion">基于此版修订</el-button>
+                <el-button v-hasPermi="['engineering:film:edit']" size="small" @click="openDerivation()">基于此版修订</el-button>
+                <el-button v-hasPermi="['engineering:film:edit']" size="small" @click="openDerivation(true)">复制为新菲林</el-button>
                 <strong>{{
                   selectedVersion.drawingFileName ||
                   (selectedVersion.drawingFileId
@@ -253,7 +254,7 @@
               </div>
               <el-empty v-else description="该版本尚无图纸" :image-size="70" />
               <div class="technical">
-                <p v-if="selectedVersion.sourceVersionId">修订来源：{{ selectedVersion.sourceArtworkNo }} / {{ selectedVersion.sourceVersionNo }}；原因：{{ selectedVersion.derivationReason }}</p>
+                <p v-if="selectedVersion.sourceVersionId">来源：{{ selectedVersion.sourceArtworkNo }} / {{ selectedVersion.sourceVersionNo }}；原因：{{ selectedVersion.derivationReason }}</p>
                 <h3>技术要求</h3>
                 <p>{{ selectedVersion.technicalSpec || '未填写' }}</p>
                 <el-table :data="readStyles(selectedVersion.stylesJson)" size="small" border><el-table-column prop="styleNo" label="样式编号" /><el-table-column prop="name" label="样式名称" /><el-table-column prop="inkColor" label="油墨色号" /><el-table-column prop="inkNo" label="默认油墨" /></el-table>
@@ -617,7 +618,7 @@
         ></template
       >
     </el-dialog>
-    <FilmDerivedVersion v-if="derivationSource && detail" :artwork="detail" :source="derivationSource" @cancel="derivationSource=undefined" @saved="derivedSaved" />
+    <FilmDerivedVersion v-if="derivationSource && detail" :artwork="detail" :source="derivationSource" :independent="independentCopy" @cancel="derivationSource=undefined" @saved="derivedSaved" />
     <el-dialog
       v-model="versionFormVisible"
       :title="versionDraft.versionId ? '编辑版本 / 图纸' : '新增版本'"
@@ -1096,8 +1097,18 @@ const masterStyles = ref<FilmStyle[]>([])
 const versionStyles = ref<FilmStyle[]>([])
 const versionFormVisible = ref(false)
 const derivationSource=ref<ArtworkVersion>()
-async function derivedSaved(id:number) {
+const independentCopy=ref(false)
+function openDerivation(independent=false) {
+  independentCopy.value=independent;derivationSource.value=selectedVersion.value
+}
+async function derivedSaved(id:number,artworkId?:number) {
   derivationSource.value=undefined
+  if(artworkId && artworkId!==detail.value?.artworkId) {
+    masterVisible.value=false
+    await Promise.all([openVersions(artworkId),loadRows(1)])
+    selectedVersionId.value=id
+    return
+  }
   await Promise.all([refreshDetails(),loadRows()])
   selectedVersionId.value=id
 }

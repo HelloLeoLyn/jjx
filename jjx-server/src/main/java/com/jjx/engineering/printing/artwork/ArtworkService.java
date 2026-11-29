@@ -50,6 +50,12 @@ public class ArtworkService {
         return execute("reviseVersion",sourceVersionId,command.draft(),command);
     }
 
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public Map<String,Object> copy(long sourceVersionId,ArtworkDerivationCommand command) {
+        command.validate();
+        return execute("copyArtwork",sourceVersionId,command.draft(),command);
+    }
+
     private Map<String,Object> execute(String action,long target,ArtworkCommands c,ArtworkDerivationCommand derivation) {
         c.validate();
         String user = SecurityUtils.getUsername();
@@ -81,7 +87,7 @@ public class ArtworkService {
             var result = switch (action) {
                 case "createArtwork","editArtwork" -> artwork(target,c,user);
                 case "createVersion","editVersion" -> draft(action,target,c,user);
-                case "reviseVersion" -> deriveDraft(target,derivation,user);
+                case "reviseVersion","copyArtwork" -> deriveDraft(action,target,derivation,user);
                 case "requestFilms","sendFilm","receiveFilm","archive","destroy" -> film(action,target,c,user);
                 default -> transition(action,target,c,user);
             };
@@ -146,15 +152,16 @@ public class ArtworkService {
         return next;
     }
 
-    private Map<String,Object> deriveDraft(long sourceId,ArtworkDerivationCommand command,String user) {
+    private Map<String,Object> deriveDraft(String action,long sourceId,ArtworkDerivationCommand command,String user) {
         var c=command.draft();
+        boolean independent="copyArtwork".equals(action);
         long parent=((Number)one("SELECT artwork_id FROM print_artwork_version WHERE version_id=?",sourceId).get("artwork_id")).longValue();
         var artwork=lockArtwork(parent);
         var source=lockVersion(sourceId);
         if(command.sourceRevision()!=((Number)source.get("lock_version")).intValue())
             throw new RevisionConflict(((Number)source.get("lock_version")).intValue());
         var content=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(c);
-        if(c.versionNo()==null || c.versionNo().isBlank()) content.put("versionNo",nextVersionNo(parent));
+        if(c.versionNo()==null || c.versionNo().isBlank()) content.put("versionNo",independent?"V1":nextVersionNo(parent));
         if(c.technicalSpec()==null) content.set("technicalSpec",json.valueToTree(source.get("technical_spec")));
         var copied=styles.read(c.stylesJson()==null?Objects.toString(source.get("styles_json"),null):c.stylesJson()).deepCopy();
         check(copied.isArray(),"来源样式必须为数组");
@@ -169,6 +176,11 @@ public class ArtworkService {
             var ref=one("SELECT document_type FROM sys_attachment_ref WHERE source_type='print_artwork_version' AND source_id=? AND attachment_id=? AND deleted=0 AND ref_state='active' ORDER BY id LIMIT 1 FOR UPDATE",sourceId,source.get("drawing_file_id"));
             content.set("drawingFileId",json.valueToTree(source.get("drawing_file_id")));
             content.set("drawingDocumentType",json.valueToTree(ref.get("document_type")));
+        }
+        if(independent) {
+            check(c.productIds()!=null && !c.productIds().isEmpty(),"复制新菲林需要重新选择适用产品");
+            // 新主档沿用现有编号、归属和合法性规则；不复制来源的关联记录。
+            parent=((Number)artwork(0,json.convertValue(content,ArtworkCommands.class),user).get("artworkId")).longValue();
         }
         var result=new LinkedHashMap<>(draft("createVersion",parent,json.convertValue(content,ArtworkCommands.class),user));
         result.put("artworkId",parent);

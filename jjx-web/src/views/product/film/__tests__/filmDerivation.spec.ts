@@ -5,9 +5,10 @@ import FilmVersionPanel from '../components/FilmVersionPanel.vue'
 import FilmVersionFields from '../components/FilmVersionFields.vue'
 import { ArtworkVersionStatusEnum as Status } from '@/enums/product/film'
 import type { ArtworkView } from '@/types/engineering/printingArtwork'
-const api=vi.hoisted(()=>({nextVersion:vi.fn(),revise:vi.fn()}))
+const api=vi.hoisted(()=>({nextVersion:vi.fn(),revise:vi.fn(),copy:vi.fn()}))
 const messages=vi.hoisted(()=>({warning:vi.fn(),success:vi.fn(),error:vi.fn()}))
 vi.mock('@/api/product/film',()=>({printingArtworkApi:api}))
+vi.mock('@/api/product',()=>({searchProduct:vi.fn().mockResolvedValue({data:[{productId:20,productCode:'NEW',productName:'新产品'}]}),listProductPage:vi.fn().mockResolvedValue({data:{records:[{productId:20,productCode:'NEW',productName:'新产品'}]}})}))
 vi.mock('@/api/inventory/material',()=>({materialApi:{search:vi.fn().mockResolvedValue({data:{records:[]}})}}))
 vi.mock('element-plus',async original=>({...await original<typeof import('element-plus')>(),ElMessage:messages}))
 vi.mock('@/components/attachment/AttachmentCenter.vue',async()=>{
@@ -24,7 +25,7 @@ const wrappers:ReturnType<typeof mount>[]=[]
 const global={directives:{hasPermi:()=>{}},stubs:{ElDialog:{props:['modelValue'],template:'<aside v-if="modelValue"><slot/><slot name="footer"/></aside>'}}}
 function state(w:any){return w.vm.$.setupState}
 function render(data=art()) {const w=mount(FilmDerivedVersion,{props:{artwork:data,source:data.versions![0]},global});wrappers.push(w);return w}
-beforeEach(()=>{vi.clearAllMocks();api.nextVersion.mockResolvedValue({data:{versionNo:'V10'}});api.revise.mockResolvedValue({data:{versionId:20}})})
+beforeEach(()=>{vi.clearAllMocks();api.nextVersion.mockResolvedValue({data:{versionNo:'V10'}});api.revise.mockResolvedValue({data:{versionId:20}});api.copy.mockResolvedValue({data:{versionId:30,artworkId:3}})})
 afterEach(()=>wrappers.splice(0).forEach(w=>w.unmount()))
 
 describe('基于明确版本修订',()=>{
@@ -71,5 +72,25 @@ describe('基于明确版本修订',()=>{
     data.versions![0]={...data.versions![0],sourceVersionId:5,sourceArtworkNo:'ORIGINAL',sourceVersionNo:'V0',derivationReason:'旧版修订原因'}
     await w.setProps({artwork:{...data}});await flushPromises()
     expect(w.text()).toContain('ORIGINAL / V0');expect(w.text()).toContain('旧版修订原因')
+  })
+  it('独立复制不沿用旧编号名称或产品，重新填写后只调用复制接口',async()=>{
+    const data={...art(),productIds:[10]},w=mount(FilmDerivedVersion,{props:{artwork:data,source:data.versions![0],independent:true},global});wrappers.push(w);await flushPromises()
+    expect(state(w).basic).toMatchObject({artworkNo:'',name:'',productIds:[]});expect(state(w).draft.versionNo).toBe('V1')
+    expect(api.nextVersion).not.toHaveBeenCalled()
+    state(w).drawingMode='REUSE';state(w).reason='用于新产品';await state(w).save();expect(api.copy).not.toHaveBeenCalled()
+    Object.assign(state(w).basic,{artworkNo:'NEW-FILM',name:'新菲林',productIds:[20]})
+    await state(w).save()
+    expect(api.copy).toHaveBeenCalledWith(11,expect.objectContaining({sourceRevision:4,draft:expect.objectContaining({expectedRevision:0,artworkNo:'NEW-FILM',name:'新菲林',productIds:[20],versionNo:'V1'})}))
+    expect(api.copy.mock.calls[0][1].draft).not.toHaveProperty('sampleOrderId')
+    expect(api.revise).not.toHaveBeenCalled();expect(w.emitted('saved')).toEqual([[30,3]])
+    expect(data.productIds).toEqual([10])
+  })
+  it('面板复制成功发出新档案身份，原版本选择不被改成新档案版本',async()=>{
+    const w=mount(FilmVersionPanel,{props:{artwork:art()},global});wrappers.push(w)
+    await state(w).openRevision(true);await flushPromises()
+    expect(w.findComponent(FilmDerivedVersion).props('independent')).toBe(true)
+    w.findComponent(FilmDerivedVersion).vm.$emit('saved',30,3);await flushPromises()
+    expect(w.emitted('copied')).toEqual([[30,3]]);expect(w.emitted('saved')).toBeUndefined()
+    expect(state(w).selectedId).toBe(12)
   })
 })
