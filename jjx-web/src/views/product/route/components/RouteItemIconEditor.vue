@@ -292,24 +292,21 @@
                   </template>
                 </el-table-column>
                 <el-table-column type="index" label="#" width="44" align="center" />
-                <el-table-column label="网版 / 印刷样式" min-width="460">
+                <el-table-column label="印序" min-width="170">
+                  <template #default="{ row }"><el-input v-model="row.processName" size="small" placeholder="如：丝印/移印/网印" aria-label="印序" @change="syncToParent" /></template>
+                </el-table-column>
+                <el-table-column label="色号" min-width="120">
+                  <template #default="{ row }"><el-input :model-value="getPrintColor(row)" size="small" aria-label="色号" placeholder="可手工录入" maxlength="100" @update:model-value="(value: string) => setPrintColor(row, value)" /></template>
+                </el-table-column>
+                <el-table-column label="油墨" min-width="130">
+                  <template #default="{ row }"><el-input :model-value="getPrintParam(row, 'inkNo')" size="small" aria-label="油墨" placeholder="可手工录入" @update:model-value="(value: string) => { setPrintParam(row, 'inkNo', value); syncToParent() }" /></template>
+                </el-table-column>
+                <el-table-column label="网版 / 菲林样式" min-width="240">
                   <template #default="{ row }">
-                    <PrintResourceSelector
-                      :model-value="row.defaultPlateId ? { plateId: row.defaultPlateId, plateNo: row.defaultPlateNo || `网版 #${row.defaultPlateId}` } : null"
-                      scene="PLATE" size="small" placeholder="搜索网版或菲林，再点选一个样式"
-                      @select="(item: any) => onPickPlate(row, item)" @clear="clearPlate(row)"
+                    <PrintStyleSelector
+                      :plate-id="row.defaultPlateId" :plate-no="row.defaultPlateNo" :requirements="row.printRequirements"
+                      @select="(item: PrintSearchRow) => onPickStyle(row, item)" @clear="clearPlate(row)"
                     />
-                    <RoutePrintStyleFields :plate-id="row.defaultPlateId" :sources-json="row._printSourcesJson" :requirements="row.printRequirements"
-                      @update:requirements="(value: string) => { row.printRequirements = value; syncToParent() }"
-                      @update:name="(value: string) => { row.processName = value; syncToParent() }">
-                      <template #legacy>
-                        <div class="legacy-print-fields">
-                          <label>印刷名称<el-input v-model="row.processName" size="small" placeholder="如：丝印/移印/网印" /></label>
-                          <label>色号<PrintFieldAutocomplete :model-value="getPrintParam(row, 'colorNo')" field="colorNo" width="130px" @update:model-value="(v: string) => setPrintParam(row, 'colorNo', v)" /></label>
-                          <label>油墨编号<PrintFieldAutocomplete :model-value="getPrintParam(row, 'inkNo')" field="inkNo" width="130px" @update:model-value="(v: string) => setPrintParam(row, 'inkNo', v)" /></label>
-                        </div>
-                      </template>
-                    </RoutePrintStyleFields>
                   </template>
                 </el-table-column>
                 <el-table-column label="关联资料" width="110" align="center">
@@ -415,14 +412,12 @@ import RouteRemarkAutocomplete from './RouteRemarkAutocomplete.vue'
 import { moveWithinSubset, reorderSubset } from './routePrintOrder'
 import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
-import PrintResourceSelector from '@/components/Selector/PrintResourceSelector.vue'
+import PrintStyleSelector from '@/components/Selector/PrintStyleSelector.vue'
 import PrintPlateDetails from '@/components/printing/PrintPlateDetails.vue'
-import RoutePrintStyleFields from '@/components/printing/RoutePrintStyleFields.vue'
-import { readSources, selectPlateStyles } from '@/components/printing/printStyles'
+import type { PrintSearchRow } from '@/api/engineering/printingSearch'
 import type { StandardProcessOption } from '@/types/product'
 import type { EngineeringRoutingItemVO } from '@/types/product/routing'
 import { ProcessCategoryEnum } from '@/enums/product'
-import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vue'
 import {
   ROUTE_STRUCTURE_TABS,
   groupProcessesByCategory,
@@ -567,22 +562,42 @@ function setPrintParam(row: any, key: string, val: string) {
   }
 }
 
-/** 选实体网版一次，保存层仍分别维护版本、网版和固定要求。 */
-function onPickPlate(row: any, item: any) {
-  if (!item?.plateId || !item.versionId || item.availability !== true) {
-    ElMessage.warning('请选择已放行且关联资料可用的网版')
+function getPrintColor(row: any): string {
+  const styles = JSON.parse(row.printRequirements || '{}').styles || []
+  return styles.length === 1 ? (styles[0].inkColor ?? getPrintParam(row, 'colorNo')) : getPrintParam(row, 'colorNo')
+}
+function setPrintColor(row: any, value: string) {
+  const requirements = JSON.parse(row.printRequirements || '{}')
+  if (requirements.styles?.length === 1) {
+    requirements.styles[0].inkColor = value
+    row.printRequirements = JSON.stringify(requirements)
+  } else setPrintParam(row, 'colorNo', value)
+  syncToParent()
+}
+
+/** 仅显式选择时带出；读取详情或保存重开不覆盖工序手改值。 */
+function onPickStyle(row: any, item: PrintSearchRow) {
+  if (!item?.plateId || !item.versionId || !item.styleNo || item.availability !== true) {
+    ElMessage.warning('请选择已放行且关联资料可用的网版样式')
     return
   }
+  const requirements = JSON.parse(row.printRequirements || '{}')
+  const old = requirements.styles?.length === 1 ? requirements.styles[0] : undefined
+  const sameStyle = old?.versionId === item.versionId && old?.styleNo === item.styleNo
+  requirements.styles = [{ versionId: item.versionId, styleNo: item.styleNo,
+    inkColor: sameStyle ? (old.inkColor ?? item.inkColor ?? '') : (item.inkColor ?? '') }]
+  row.printRequirements = JSON.stringify(requirements)
+  if (!sameStyle) row.processName = item.styleName || item.styleNo
   row.artworkVersionId = Number(item.versionId)
   row.artworkNo = item.artworkNo || ''
   row.artworkVersionNo = item.versionNo || ''
   row.defaultPlateId = Number(item.plateId)
   row.defaultPlateNo = item.plateNo || ''
   row.defaultFrameNo = item.frameNo || ''
-  row._printSourcesJson = item.sourcesJson ?? null
-  const sources = readSources(item.sourcesJson)
-  row.printRequirements = selectPlateStyles(row.printRequirements, sources, true)
-  if (sources.some(source => source.styles.length) && !JSON.parse(row.printRequirements).styles?.length) row.processName = ''
+  // 单样式色号只保存在工序要求；解除绑定时再转为手工色号。
+  const params = JSON.parse(row.customProcessParams || '{}')
+  delete params.colorNo
+  row.customProcessParams = JSON.stringify(params)
   clearLegacyResourceText(row)
   // 不从实测目数/张力推导固定工艺上下限，更换网版也保留已有要求。
   syncToParent()
@@ -597,6 +612,7 @@ function clearLegacyResourceText(row: any) {
   } catch { /* 无法解析的旧参数保留，避免丢失其他工序内容。 */ }
 }
 function clearPlate(row: any) {
+  const color = getPrintColor(row)
   row.artworkVersionId = null
   row.artworkNo = ''
   row.artworkVersionNo = ''
@@ -607,6 +623,7 @@ function clearPlate(row: any) {
   const requirements = JSON.parse(row.printRequirements || '{}')
   delete requirements.styles
   row.printRequirements = JSON.stringify(requirements)
+  setPrintParam(row, 'colorNo', color)
   clearLegacyResourceText(row)
   syncToParent()
 }

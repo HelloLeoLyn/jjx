@@ -35,6 +35,9 @@ export interface PrintSearchRow {
   position?: string
   availability?: boolean
   reasonCodes?: string[]
+  styleNo?: string
+  styleName?: string
+  inkColor?: string
 }
 
 export interface PrintSearchParams {

@@ -33,16 +33,21 @@ public class PrintSearchService {
         if (tokens.isEmpty()) {
             return new Page<>(safe(option.getPageNum(), 1), safe(option.getPageSize(), 10));
         }
-        Page<PrintSearchRow> page = new Page<>(safe(option.getPageNum(), 1), safe(option.getPageSize(), 10));
+        Page<PrintSearchRow> page = new Page<>(safe(option.getPageNum(), 1), Math.min(safe(option.getPageSize(), 10), 100));
         boolean platesOnly = "PLATE".equalsIgnoreCase(option.getScene());
+        boolean stylesOnly = "STYLE".equalsIgnoreCase(option.getScene());
         // 排名表达式含绑定参数，保留为子查询计数，避免分页优化器生成带 ORDER BY 的聚合。
-        if (platesOnly) page.setOptimizeCountSql(false);
-        IPage<PrintSearchRow> result = platesOnly
+        if (platesOnly || stylesOnly) page.setOptimizeCountSql(false);
+        IPage<PrintSearchRow> result = stylesOnly
+                ? repository.searchStyles(page, tokens, option.getQ().trim(), option.getProductId()) : platesOnly
                 ? repository.searchPlates(page, tokens, option.getQ().trim(), option.getProductId())
                 : repository.search(page, tokens, option.getQ().trim(), option.getProductId());
         List<PrintSearchRow> rows = result.getRecords();
         for (PrintSearchRow row : rows) {
-            if (platesOnly) annotatePlate(row);
+            if (stylesOnly) {
+                row.setDisplayName(row.getStyleName() + " / " + row.getArtworkNo() + " / " + row.getVersionNo() + " / " + row.getPlateNo());
+                row.setReasonCodes(Boolean.TRUE.equals(row.getAvailability()) ? List.of() : List.of("PLATE_NOT_USABLE"));
+            } else if (platesOnly) annotatePlate(row);
             else annotate(row, tokens, option.getQ().trim());
         }
         return result;

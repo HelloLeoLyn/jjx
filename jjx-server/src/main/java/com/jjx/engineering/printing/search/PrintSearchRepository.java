@@ -79,6 +79,37 @@ public interface PrintSearchRepository {
     @Select(PLATE_ROWS + "WHERE p.v2_registered=1 AND p.plate_id=#{plateId}")
     PrintSearchRow plate(@Param("plateId") long plateId);
 
+    // 先确定实体网版与可用性，再一次展开来源及样式；按样式分页，不把网版页交给前端展开。
+    // 同版本同样式即使使用多张实体菲林也只返回一个候选；产品关系用 EXISTS 避免放大行数。
+    @Select({"<script>", "WITH plates AS (", PLATE_ROWS, "WHERE p.v2_registered=1), candidates AS (",
+            "SELECT DISTINCT p.plate_id,p.plate_no,p.frame_id,p.frame_no,p.availability, " +
+            "a.artwork_id,a.artwork_no,a.name,v.version_id,v.version_no, " +
+            "src.style_no,src.style_name,src.ink_color " +
+            "FROM plates p JOIN JSON_TABLE(p.sources_json, '$[*]' COLUMNS(" +
+            "source_version_id BIGINT PATH '$.versionId',film_id BIGINT PATH '$.filmId', " +
+            "NESTED PATH '$.styles[*]' COLUMNS(style_no VARCHAR(100) PATH '$.styleNo', " +
+            "style_name VARCHAR(200) PATH '$.name',ink_color VARCHAR(100) PATH '$.inkColor'))) src " +
+            "JOIN print_artwork_version v ON v.version_id=src.source_version_id " +
+            "JOIN print_artwork a ON a.artwork_id=v.artwork_id " +
+            "JOIN print_film_copy f ON f.film_id=src.film_id AND f.version_id=v.version_id " +
+            "WHERE src.style_no IS NOT NULL AND src.style_no!='' ",
+            "<foreach collection='tokens' item='t'>",
+            "AND (p.plate_no LIKE CONCAT('%',#{t},'%') OR p.frame_no LIKE CONCAT('%',#{t},'%') " +
+            "OR a.artwork_no LIKE CONCAT('%',#{t},'%') OR a.name LIKE CONCAT('%',#{t},'%') " +
+            "OR v.version_no LIKE CONCAT('%',#{t},'%') OR f.film_no LIKE CONCAT('%',#{t},'%') " +
+            "OR src.style_no LIKE CONCAT('%',#{t},'%') OR src.style_name LIKE CONCAT('%',#{t},'%') " +
+            "OR src.ink_color LIKE CONCAT('%',#{t},'%') " +
+            "OR EXISTS (SELECT 1 FROM engineering_resource_product_rel rel JOIN product prod ON prod.product_id=rel.product_id " +
+            "WHERE rel.resource_type='ARTWORK' AND rel.resource_id=a.artwork_id AND rel.is_active=1 " +
+            "AND (prod.product_code LIKE CONCAT('%',#{t},'%') OR prod.product_name LIKE CONCAT('%',#{t},'%'))))",
+            "</foreach>",
+            "<if test='productId != null'>AND EXISTS (SELECT 1 FROM engineering_resource_product_rel rel " +
+            "WHERE rel.resource_type='ARTWORK' AND rel.resource_id=a.artwork_id AND rel.is_active=1 AND rel.product_id=#{productId})</if>",
+            ") SELECT * FROM candidates ORDER BY CASE WHEN plate_no=#{q} OR artwork_no=#{q} OR style_no=#{q} THEN 0 ELSE 1 END,plate_id DESC,version_id,style_no",
+            "</script>"})
+    IPage<PrintSearchRow> searchStyles(Page<PrintSearchRow> page, @Param("tokens") List<String> tokens,
+                                      @Param("q") String q, @Param("productId") Long productId);
+
     @Select({"<script>",
             "SELECT * FROM (",
             "(", ARTWORK_ROWS, "WHERE 1=1 ",

@@ -58,6 +58,42 @@ class PrintPlateSearchTest {
     }
     PrintSearchOption option(String q) { var o = new PrintSearchOption(); o.setQ(q); o.setScene("PLATE"); return o; }
 
+    @Test void styleCandidatesAreFlatUniqueAndPaginatedByStyleInsteadOfPlate() {
+        db.update("UPDATE engineering_screen_plate SET sources_json=? WHERE plate_id=9",
+            """
+            [{"versionId":2,"filmId":3,"styles":[{"styleNo":"A","name":"文字","inkColor":"RED"},{"styleNo":"B","name":"图标","inkColor":"BLUE"}]},
+             {"versionId":2,"filmId":4,"styles":[{"styleNo":"A","name":"文字","inkColor":"RED"}]}]
+            """);
+        var o=option("PLATE-A"); o.setScene("STYLE"); o.setPageSize(1);
+        var first=service.search(o); assertEquals(2,first.getTotal());
+        assertEquals("A",first.getRecords().getFirst().getStyleNo());
+        assertEquals("RED",first.getRecords().getFirst().getInkColor());
+        assertTrue(first.getRecords().getFirst().getAvailability());
+        assertNull(first.getRecords().getFirst().getSourcesJson());
+        o.setPageNum(2); assertEquals("B",service.search(o).getRecords().getFirst().getStyleNo());
+        o.setPageNum(3); assertTrue(service.search(o).getRecords().isEmpty());
+        o.setQ("图标 BLUE FRAME-01"); o.setPageNum(1);
+        assertEquals("B",service.search(o).getRecords().getFirst().getStyleNo());
+        o.setProductId(11L); assertEquals(1,service.search(o).getTotal());
+        o.setProductId(99L); assertEquals(0,service.search(o).getTotal());
+    }
+
+    @Test void secondarySourceStylesKeepTheirOwnVersionAndUnavailablePlatesRemainMarked() {
+        db.update("INSERT INTO print_artwork VALUES(30,'SECOND','第二菲林','印刷')");
+        db.update("INSERT INTO print_artwork_version VALUES(31,30,'V2','RELEASED')");
+        db.update("INSERT INTO print_film_copy VALUES(32,31,'SECOND-FILM','AVAILABLE')");
+        db.update("UPDATE engineering_screen_plate SET sources_json=? WHERE plate_id=9",
+            "[{\"versionId\":31,\"filmId\":32,\"styles\":[{\"styleNo\":\"B\",\"name\":\"背面\",\"inkColor\":\"BLACK\"}]}]");
+        var o=option("SECOND-FILM BLACK");o.setScene("STYLE");
+        var row=service.search(o).getRecords().getFirst();
+        assertEquals(31L,row.getVersionId());assertEquals(9L,row.getPlateId());assertEquals("B",row.getStyleNo());
+        assertEquals("SECOND",row.getArtworkNo()); assertTrue(row.getAvailability());
+        db.update("UPDATE print_artwork_version SET status='DISABLED' WHERE version_id=31");
+        assertFalse(service.search(o).getRecords().getFirst().getAvailability());
+        db.update("UPDATE engineering_screen_plate SET status='WASHED',washed_time=CURRENT_TIMESTAMP,occupied_frame_id=NULL WHERE plate_id=9");
+        assertFalse(service.search(o).getRecords().getFirst().getAvailability());
+    }
+
     @Test void secondaryFilmAndProductSearchKeepPhysicalPlateUniqueAndCheckAllVersions() {
         db.update("INSERT INTO print_artwork VALUES(30,'SECOND','第二菲林','印刷')");
         db.update("INSERT INTO print_artwork_version VALUES(31,30,'V2','RELEASED')");

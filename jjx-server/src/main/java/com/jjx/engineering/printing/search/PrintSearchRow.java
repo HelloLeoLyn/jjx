@@ -42,4 +42,8 @@ public class PrintSearchRow {
     private Boolean availability;
     private List<String> reasonCodes;
     private Integer rank;
+    /** STYLE 场景每条候选对应一个网版内的菲林版本样式。 */
+    private String styleNo;
+    private String styleName;
+    private String inkColor;
 }
