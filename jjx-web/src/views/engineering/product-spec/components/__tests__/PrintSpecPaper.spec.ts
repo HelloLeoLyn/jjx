@@ -1,0 +1,53 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import PrintSpecPaper from '../PrintSpecPaper.vue'
+import type { DocPage } from '../docset'
+
+const { measure } = vi.hoisted(() => ({ measure: vi.fn() }))
+vi.mock('../useWorkSpecOverflow', () => ({ useWorkSpecOverflow: () => ({ measure }) }))
+const wrappers: ReturnType<typeof mount>[] = []
+afterEach(() => { wrappers.splice(0).forEach(w => w.unmount()); vi.clearAllMocks() })
+function render(row: Record<string, any>, overrides: Partial<DocPage> = {}) {
+  const page = { key: 'print-0', section: 'print', title: '印刷规范', kind: 'print', showFilm: true,
+    groups: [{ label: '面板', symbol: '□', capacity: 2, rows: [row], remark: '整组要求' }], ...overrides } as DocPage
+  const w = mount(PrintSpecPaper, { props: { page } }); wrappers.push(w); return w
+}
+const values = (w: ReturnType<typeof mount>) => w.find('tbody tr').findAll('td').map(cell => cell.text())
+describe('印刷规范五栏纸张', () => {
+  it('存在旧菲林字段仍只显示原五栏，印序不拼接版本及工艺参数', () => {
+    const w = render({ processName: 'YL1025-F011', customProcessParams: JSON.stringify({ colorNo: 'C001', inkNo: 'XX', screenNo: '框01', filmNo: '不应加列' }),
+      artworkVersionId: 10, artworkNo: '不应打印的图案', printRequirements: '{"meshMin":100}' })
+    expect(w.findAll('th').map(th => th.text())).toEqual(['□ 面板印序', '色号', '油墨放置区', '网版放置区', '备注'])
+    expect(w.findAll('col')).toHaveLength(5)
+    expect(values(w)).toEqual(['1. YL1025-F011', 'C001', 'XX', '框01', '整组要求'])
+    expect(w.text()).not.toContain('图案版本'); expect(w.text()).not.toContain('100')
+    expect(w.find('.group-remark').attributes('rowspan')).toBe('2')
+    expect(w.findAll('tbody tr')).toHaveLength(2)
+  })
+  it('当前样式读取工序手改色号，网版身份保留，显式空色号不回退旧值', async () => {
+    const row = { processName: '手改印序', customProcessParams: '{"inkNo":"INK-1","colorNo":"过期色号"}', defaultPlateId: 3, defaultPlateNo: 'P3', defaultFrameNo: 'F3',
+      printRequirements: JSON.stringify({ styles: [{ versionId: 1, styleNo: 'S1', inkColor: 'LOCAL' }] }) }
+    const w = render(row)
+    expect(values(w)).toEqual(['1. 手改印序', 'LOCAL', 'INK-1', 'P3 / F3', '整组要求'])
+    row.printRequirements = JSON.stringify({ styles: [{ versionId: 1, styleNo: 'S1', inkColor: '' }] })
+    await w.setProps({ page: { ...w.props('page'), groups: [{ ...w.props('page').groups![0], rows: [row] }] } })
+    expect(values(w)[1]).toBe('')
+  })
+  it('发布快照的名称色号油墨网版优先，缺失历史资料不读取当前值', () => {
+    const current = { processName: '当前名', customProcessParams: '{"inkNo":"当前油墨","screenNo":"当前框"}', defaultPlateNo: '当前版',
+      printRequirements: '{"styles":[{"inkColor":"当前色"}]}' }
+    const w = render({ ...current, printingSnapshot: { processName: '历史名', customProcessParams: '{"inkNo":"旧油墨"}', defaultPlateId: 2,
+      defaultPlateNo: '旧版', defaultFrameNo: '旧框', requirements: { styles: [{ inkColor: '旧色' }] } } })
+    expect(values(w)).toEqual(['1. 历史名', '旧色', '旧油墨', '旧版 / 旧框', '整组要求'])
+    expect(w.text()).not.toContain('当前')
+    const missing = render({ ...current, printingSnapshot: {} })
+    expect(values(missing).slice(0, 4)).toEqual(['1.', '', '', ''])
+  })
+  it('续页序号、整组备注附页标记和测量入口保持可用', () => {
+    const w = render({ processName: '续页工序' }, { continuation: 1 })
+    expect(values(w)[0]).toBe('3. 续页工序')
+    expect(w.find('.remark-text').attributes('data-overflow-repeat')).toBe('true')
+    expect(w.find('.cell-text').attributes('data-overflow-title')).toBe('面板印刷第3道 · 印序')
+    ;(w.vm as any).measure(); expect(measure).toHaveBeenCalledTimes(1)
+  })
+})

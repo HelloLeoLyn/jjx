@@ -2,14 +2,13 @@
   <div ref="paper" class="print-spec-paper">
     <table v-for="group in page.groups" :key="group.label" class="print-grid">
       <colgroup>
-        <col :style="{ width: page.showFilm ? '25%' : '29%' }" />
-        <col :style="{ width: page.showFilm ? '13%' : '15%' }" />
-        <col :style="{ width: page.showFilm ? '14%' : '17%' }" />
-        <col v-if="page.showFilm" style="width:12%" />
-        <col :style="{ width: page.showFilm ? '14%' : '17%' }" />
-        <col style="width:22%" />
+        <col style="width:31%" />
+        <col style="width:17%" />
+        <col style="width:18%" />
+        <col style="width:18%" />
+        <col style="width:16%" />
       </colgroup>
-      <thead><tr><th>{{ group.symbol }} {{ group.label }}印序 / 图案版本及要求</th><th>色号</th><th>油墨编号</th><th v-if="page.showFilm">菲林</th><th>建议网版 / 网框</th><th>备注</th></tr></thead>
+      <thead><tr><th>{{ group.symbol }} {{ group.label }}印序</th><th>色号</th><th>油墨放置区</th><th>网版放置区</th><th>备注</th></tr></thead>
       <tbody>
         <tr v-for="(row, i) in padded(group)" :key="i">
           <td v-for="field in columns" :key="field.key">
@@ -29,28 +28,42 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { printParams, type DocPage, type PaperTextLine } from './docset'
 import { useWorkSpecOverflow } from './useWorkSpecOverflow'
-import { printingIdentity, printingRequirements, printingPlate } from './workSpecProcessRows'
+import { printingBinding } from './workSpecProcessRows'
 
 const props = defineProps<{ page: DocPage }>()
 const emit = defineEmits<{ overflow: [lines: PaperTextLine[]] }>()
 const paper = ref<HTMLElement>()
 type PrintGroup = NonNullable<DocPage['groups']>[number]
-const columns = computed(() => [
-  { key: 'name', label: '印刷名称' }, { key: 'colorNo', label: '色号' }, { key: 'inkNo', label: '油墨编号' },
-  ...(props.page.showFilm ? [{ key: 'filmNo', label: '菲林' }] : []), { key: 'screenNo', label: '建议网版 / 网框' },
-])
+const columns = [
+  { key: 'name', label: '印序' }, { key: 'colorNo', label: '色号' },
+  { key: 'inkNo', label: '油墨放置区' }, { key: 'screenNo', label: '网版放置区' },
+]
 function padded(group: PrintGroup): (Record<string, any> | null)[] {
   return Array.from({ length: group.capacity || 1 }, (_, i) => group.rows[i] || null)
 }
 function sequence(group: PrintGroup, index: number) { return (props.page.continuation || 0) * (group.capacity || 1) + index + 1 }
 function value(row: Record<string, any> | null, key: string): string {
   if (!row) return ''
-  const params = printParams(row)
-  if (key === 'name') return `${row.processName ?? params.printName ?? ''}｜${printingIdentity(row)}｜${printingRequirements(row)}`
-  if (key === 'screenNo') return printingPlate(row)
+  // 纸张展示只读取已有资料；历史快照不从当前工序或资源台账补值。
+  const source = printingBinding(row)
+  const params = printParams(source)
+  if (key === 'name') return String(source.processName ?? params.printName ?? '')
+  if (key === 'colorNo') {
+    let requirements = source.requirements ?? source.printRequirements
+    if (typeof requirements === 'string') {
+      try { requirements = JSON.parse(requirements) } catch { return String(params.colorNo ?? '') }
+    }
+    if (Array.isArray(requirements?.styles) && requirements.styles.length)
+      return [...new Set(requirements.styles.map((style: { inkColor?: string }) => String(style.inkColor ?? params.colorNo ?? '')))].join(' / ')
+  }
+  if (key === 'screenNo') {
+    if (source.defaultPlateId || source.defaultPlateNo || source.defaultFrameNo)
+      return [source.defaultPlateNo || (source.defaultPlateId ? `#${source.defaultPlateId}` : ''), source.defaultFrameNo].filter(Boolean).join(' / ')
+    return String(params.screenNo ?? params.plateNo ?? '')
+  }
   return String(params[key] ?? '')
 }
 const { measure } = useWorkSpecOverflow(paper, () => JSON.stringify(props.page), lines => emit('overflow', lines))
