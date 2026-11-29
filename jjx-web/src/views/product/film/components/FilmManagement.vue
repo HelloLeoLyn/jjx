@@ -115,111 +115,40 @@
     <el-dialog
       v-model="masterVisible"
       :title="masterDraft.id ? '编辑菲林' : '新增菲林'"
-      width="1400px"
+      width="min(1080px, 96vw)"
       destroy-on-close
       :show-close="!masterBusy"
       :close-on-click-modal="!masterBusy"
       :close-on-press-escape="!masterBusy"
     >
-      <el-form
-        :model="masterDraft"
-        v-loading="masterLoading"
-        :disabled="saving"
-        label-width="90px"
-        @submit.prevent="saveMaster"
-      >
-        <el-form-item label="菲林编号" required
-          ><el-input v-model="masterDraft.no" aria-label="菲林编号" maxlength="64"
-        /></el-form-item>
-        <el-form-item label="菲林名称" required
-          ><el-input v-model="masterDraft.name" aria-label="菲林名称" maxlength="100"
-        /></el-form-item>
-        <el-form-item label="类别" required
-          ><el-select v-model="masterDraft.family" aria-label="菲林类别"
-            ><el-option
-              v-for="item in families"
-              :key="item"
-              :value="item"
-              :label="item" /></el-select
-        ></el-form-item>
-        <el-form-item label="关联产品"
-          ><el-select
-            v-model="masterDraft.productIds"
-            multiple
-            filterable
-            remote
-            :remote-method="searchProducts"
-            :loading="productsLoading"
-            style="width: 100%"
-            placeholder="搜索并选择产品，可关联多个"
-            ><el-option
-              v-for="product in products"
-              :key="product.productId"
-              :value="product.productId"
-              :label="`${product.productCode || ''} ${product.productName || ''}`" /></el-select
-        ></el-form-item>
-        <el-form-item label="来源打样单"
-          ><el-select
-            v-model="masterDraft.sampleOrderId"
-            clearable
-            filterable
-            remote
-            @visible-change="(visible) => visible && searchSamples()"
-            :remote-method="searchSamples"
-            :loading="samplesLoading"
-            style="width: 100%"
-            placeholder="无关联产品时，选择来源打样单"
-            ><el-option
-              v-for="sample in samples"
-              :key="sample.orderId"
-              :value="sample.orderId"
-              :label="`${sample.orderNo} ${sample.sampleProductName || ''}`" /></el-select
-        ></el-form-item>
-        <el-form-item label="整套分组"
-          ><el-input
-            v-model="masterDraft.setCode"
-            maxlength="64"
-            placeholder="可选，同套菲林共用的分组编码"
-        /></el-form-item>
-        <el-form-item label="用途"
-          ><el-input v-model="masterDraft.purpose" aria-label="用途" type="textarea" :rows="3"
-        /></el-form-item>
-        <template v-if="!masterDraft.id && !masterLoading">
-          <el-form-item label="图纸">
-            <AttachmentCenter
-              :key="masterDraftKey"
-              ref="masterDrawingCenter"
-              variant="upload-only"
-              title="上传图纸"
-              source-type="print_artwork_version"
-              :draft-id="masterDraftKey"
-              :auto-bind="false"
-              :locked="saving"
-              :actions="['remove']"
-            />
-          </el-form-item>
-          <el-form-item label="技术要求"
-            ><el-input
-              v-model="masterDraft.technicalSpec"
-              aria-label="初始版本技术要求"
-              type="textarea"
-              :rows="3"
-              maxlength="2000"
-          /></el-form-item>
-          <el-form-item label="版本样式"><VersionStylesEditor v-model="masterStyles" /></el-form-item>
-          <p class="form-note">
-            保存时自动建立初始草稿版本，图纸一并保存；也可先建档，稍后补充图纸。
-          </p>
-        </template>
-      </el-form>
+      <div v-loading="masterLoading">
+        <p class="form-note">基本资料与版本分别保存；图纸、技术要求和样式归属于所选版本。</p>
+        <el-tabs v-model="masterTab">
+          <el-tab-pane label="基本资料" name="basic">
+            <el-form :model="masterDraft" :disabled="masterBusy" label-width="90px" @submit.prevent="saveMaster">
+              <FilmBasicFields :draft="masterDraft" :families="families" :products="products" :samples="samples" :products-loading="productsLoading" :samples-loading="samplesLoading" @search-products="searchProducts" @search-samples="searchSamples" />
+            </el-form>
+          </el-tab-pane>
+          <el-tab-pane :label="masterDraft.id ? '版本 / 图纸与样式' : '初始版本 / 图纸与样式'" name="version">
+            <el-form v-if="!masterDraft.id && !masterLoading" :disabled="saving" label-width="90px" @submit.prevent="saveMaster">
+              <FilmVersionFields ref="masterDrawingCenter" :draft="masterDraft" v-model:styles="masterStyles" :draft-id="masterDraftKey" initial :locked="saving" />
+            </el-form>
+            <template v-else-if="masterDetail && !masterLoading">
+              <el-alert v-if="masterVersionError" :title="masterVersionError" type="error" :closable="false"><el-button link @click="reloadMasterVersions">重新加载版本</el-button></el-alert>
+              <FilmVersionPanel ref="masterVersionPanel" :artwork="masterDetail" :disabled="masterVersionLoading || !!masterVersionError" @saved="reloadMasterVersions" />
+            </template>
+          </el-tab-pane>
+        </el-tabs>
+      </div>
       <template #footer
         ><el-button :disabled="masterBusy" @click="masterVisible = false">取消</el-button
         ><el-button
+          v-if="!masterDraft.id || masterTab === 'basic'"
           type="primary"
           :loading="saving"
           :disabled="masterLoading || masterBusy"
           @click="saveMaster"
-          >保存菲林</el-button
+          >{{ masterDraft.id ? '保存基本资料' : '保存菲林' }}</el-button
         ></template
       >
     </el-dialog>
@@ -693,39 +622,10 @@
       append-to-body
       destroy-on-close
     >
-      <el-form label-width="90px"
-        ><el-form-item label="所属菲林">{{ detail?.artworkNo }} {{ detail?.name }}</el-form-item
-        ><el-form-item label="版本号" required
-          ><el-input v-model="versionDraft.versionNo" maxlength="32" /></el-form-item
-        ><el-form-item label="技术要求"
-          ><el-input
-            v-model="versionDraft.technicalSpec"
-            type="textarea"
-            :rows="4"
-            maxlength="2000" /></el-form-item
-        ><el-form-item label="版本样式"><VersionStylesEditor v-model="versionStyles" /></el-form-item><el-form-item label="图纸"
-          ><template v-if="versionDraft.versionId"
-            ><AttachmentCenter
-              ref="versionDrawingCenter"
-              variant="upload-only"
-              :auto-bind="false"
-              :locked="saving"
-              :actions="['remove']"
-              source-type="print_artwork_version"
-              :source-id="versionDraft.versionId"
-              :draft-id="`print-version-${versionDraft.versionId}`"
-              @uploaded="drawingUploaded"
-            /><span v-if="versionDraft.drawingFileId">图纸已选择，保存版本后绑定</span
-            ><el-button
-              v-if="versionDraft.drawingFileId"
-              link
-              type="danger"
-              @click="removeVersionDrawing"
-              >移除图纸</el-button
-            ></template
-          ><span v-else class="muted">先保存版本，再编辑版本上传图纸。</span></el-form-item
-        ></el-form
-      >
+      <el-form label-width="90px" :disabled="saving" @submit.prevent="saveVersion">
+        <el-form-item label="所属菲林">{{ detail?.artworkNo }} {{ detail?.name }}</el-form-item>
+        <FilmVersionFields ref="versionDrawingCenter" :draft="versionDraft" v-model:styles="versionStyles" :source-id="versionDraft.versionId" :draft-id="`print-version-${versionCommandId}`" :drawing-file-name="versionDraft.drawingFileId === selectedVersion?.drawingFileId ? selectedVersion?.drawingFileName : undefined" :locked="saving" @uploaded="drawingUploaded" @remove="removeVersionDrawing" />
+      </el-form>
       <template #footer
         ><el-button @click="versionFormVisible = false">取消</el-button
         ><el-button type="primary" :loading="saving" @click="saveVersion"
@@ -764,12 +664,13 @@
 </template>
 
 <script setup lang="ts">
-import VersionStylesEditor from '@/components/printing/VersionStylesEditor.vue'
+import FilmBasicFields from './FilmBasicFields.vue'
+import FilmVersionFields from './FilmVersionFields.vue'
+import FilmVersionPanel from './FilmVersionPanel.vue'
 import { readStyles, type FilmStyle } from '@/components/printing/printStyles'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import AttachmentCenter from '@/components/attachment/AttachmentCenter.vue'
 import { printingArtworkApi as api } from '@/api/product/film'
 import { printingSearchApi, type PrintSearchRow } from '@/api/engineering/printingSearch'
 import { getProductInfo, listProductPage, searchProduct } from '@/api/product'
@@ -781,6 +682,7 @@ import type {
   ArtworkListRow,
   ArtworkVersion,
   ArtworkCommand,
+  ArtworkView,
   FilmRequest,
 } from '@/types/engineering/printingArtwork'
 import {
@@ -870,9 +772,12 @@ const masterDraft = reactive({
   revision: 0,
   technicalSpec: '',
 })
-const masterDrawingCenter = ref<InstanceType<typeof AttachmentCenter>>()
+const masterDrawingCenter = ref<InstanceType<typeof FilmVersionFields>>()
 const masterDraftKey = ref('')
-const masterBusy = computed(() => saving.value || !!masterDrawingCenter.value?.uploading)
+const masterTab = ref('basic'), masterDetail = ref<ArtworkView>()
+const masterVersionPanel = ref<InstanceType<typeof FilmVersionPanel>>()
+const masterVersionLoading = ref(false), masterVersionError = ref('')
+const masterBusy = computed(() => saving.value || !!masterDrawingCenter.value?.uploading || !!masterVersionPanel.value?.busy || masterVersionLoading.value)
 const products = ref<ProductItem[]>([]),
   productsLoading = ref(false)
 const samples = ref<SampleOrder[]>([]),
@@ -881,6 +786,9 @@ let masterRequestId = '',
   masterGeneration = 0,
   productGeneration = 0,
   sampleGeneration = 0
+watch(masterVisible, visible => {
+  if (!visible) { masterGeneration++; masterVersionLoading.value = false }
+}, { flush: 'sync' })
 async function searchProducts(keyword = '') {
   const generation = ++productGeneration
   productsLoading.value = true
@@ -931,6 +839,7 @@ async function openMaster(row?: ArtworkListRow) {
   masterRequestId = newFilmRequestId()
   masterVisible.value = true
   masterLoading.value = !!row
+  masterTab.value = 'basic'; masterDetail.value = undefined; masterVersionError.value = ''; masterVersionLoading.value = false
   masterDraftKey.value = `film-initial-${masterRequestId}`
   masterStyles.value = []
   Object.assign(masterDraft, {
@@ -950,6 +859,8 @@ async function openMaster(row?: ArtworkListRow) {
       const result: any = await api.detail(row.artworkId)
       if (generation !== masterGeneration || !masterVisible.value) return
       const item = result.data
+      if (!item || Number(item.artworkId) !== Number(row.artworkId)) throw new Error('菲林详情身份不匹配')
+      masterDetail.value = item
       Object.assign(masterDraft, {
         id: item.artworkId,
         no: item.artworkNo,
@@ -972,11 +883,29 @@ async function openMaster(row?: ArtworkListRow) {
     }
     await searchProducts()
   } catch (error) {
+    if (generation !== masterGeneration) return
     ElMessage.error(filmError(error, '菲林资料加载失败'))
     masterVisible.value = false
   } finally {
     if (generation === masterGeneration) masterLoading.value = false
   }
+}
+async function reloadMasterVersions() {
+  const artworkId = masterDraft.id, generation = masterGeneration
+  if (!artworkId) return
+  masterVersionLoading.value = true; masterVersionError.value = ''
+  try {
+    const result: any = await api.detail(artworkId)
+    if (generation !== masterGeneration || !masterVisible.value) return
+    if (!result.data || Number(result.data.artworkId) !== artworkId) throw new Error('菲林详情身份不匹配')
+    masterDetail.value = result.data
+    // 新建版本会改变主档并发号；不覆盖用户在基本资料页签的未保存输入。
+    masterDraft.revision = result.data.revision
+    await loadRows()
+    if (selectedArtworkId.value === artworkId) await refreshDetails()
+  } catch (error) {
+    if (generation === masterGeneration) masterVersionError.value = filmError(error, '版本资料刷新失败，请重新加载')
+  } finally { if (generation === masterGeneration) masterVersionLoading.value = false }
 }
 async function saveMaster() {
   if (masterBusy.value || masterLoading.value) return
@@ -1007,13 +936,21 @@ async function saveMaster() {
     command.stylesJson = JSON.stringify(masterStyles.value)
   }
   try {
-    if (masterDraft.id) await api.edit(masterDraft.id, command)
+    if (masterDraft.id) {
+      const result: any = await api.edit(masterDraft.id, command)
+      if (Number.isInteger(result.data?.revision)) {
+        masterDraft.revision = result.data.revision
+        if (masterDetail.value) masterDetail.value.revision = result.data.revision
+      }
+      masterRequestId = newFilmRequestId()
+    }
     else {
       await api.createWithInitialVersion(command)
       masterDrawingCenter.value?.clearPending()
+      masterVisible.value = false
     }
-    masterVisible.value = false
-    ElMessage.success('菲林已保存')
+    // 编辑时保留窗口和版本表单，避免保存基本资料丢掉另一页签的未保存版本内容。
+    ElMessage.success(masterDraft.id ? '基本资料已保存' : '菲林已保存')
     await loadRows()
     if (masterDraft.id === selectedArtworkId.value) await refreshDetails()
   } catch (error) {
@@ -1162,7 +1099,7 @@ const versionDraft = reactive({
   revision: 0,
   artworkRevision: 0,
 })
-const versionDrawingCenter = ref<InstanceType<typeof AttachmentCenter>>()
+const versionDrawingCenter = ref<InstanceType<typeof FilmVersionFields>>()
 let originalVersionDrawingFileId: number | undefined
 let versionCommandId = ''
 function openVersionForm(version?: ArtworkVersion) {
@@ -1383,6 +1320,7 @@ async function downloadDrawing() {
 }
 watch([versionsVisible, () => selectedVersion.value?.drawingFileId], () => loadDrawing())
 onBeforeUnmount(() => {
+  ++masterGeneration
   ++drawingGeneration
   clearDrawing()
 })

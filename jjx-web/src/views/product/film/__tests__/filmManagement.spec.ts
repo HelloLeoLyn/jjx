@@ -2,10 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { ArtworkVersionStatusEnum, FilmRequestProgressEnum } from '@/enums/product/film'
 import FilmManagement from '../components/FilmManagement.vue'
+import FilmVersionFields from '../components/FilmVersionFields.vue'
+import FilmBasicFields from '../components/FilmBasicFields.vue'
+import FilmVersionPanel from '../components/FilmVersionPanel.vue'
 import { newFilmRequestId, useFilmManagement } from '../composables/useFilmManagement'
 const api=vi.hoisted(()=>({list:vi.fn(),detail:vi.fn(),listRequests:vi.fn(),applyFilmRequest:vi.fn(),receiveFilmRequest:vi.fn(),create:vi.fn(),createWithInitialVersion:vi.fn(),edit:vi.fn(),createVersion:vi.fn(),editVersion:vi.fn(),submit:vi.fn(),approve:vi.fn(),reject:vi.fn(),release:vi.fn(),activate:vi.fn(),disable:vi.fn(),impact:vi.fn(),archiveFilm:vi.fn(),destroyFilm:vi.fn()}))
 vi.mock('@/api/product/film',()=>({printingArtworkApi:api}))
-vi.mock('@/api/product',()=>({listProductPage:vi.fn().mockResolvedValue({data:{records:[]}}),searchProduct:vi.fn().mockResolvedValue({data:[]}),getProductInfo:vi.fn()}))
+vi.mock('@/api/product',()=>({listProductPage:vi.fn().mockResolvedValue({data:{records:[]}}),searchProduct:vi.fn().mockResolvedValue({data:[]}),getProductInfo:vi.fn().mockResolvedValue({data:{productId:10,productCode:'P10',productName:'产品10'}})}))
 vi.mock('@/api/sales/sampleOrder',()=>({sampleOrderApi:{page:vi.fn().mockResolvedValue({data:{records:[]}})}}))
 vi.mock('@/api/engineering/printingSearch',()=>({printingSearchApi:{search:vi.fn()}}))
 const routerPush=vi.hoisted(()=>vi.fn())
@@ -102,13 +105,34 @@ describe('正式页面写入真实API载荷',()=>{
  })
  it('首次弹窗直接提供上传入口，使用独立草稿且不提前绑定',async()=>{
   const w=render(true);await flushPromises();const s=(w.vm as any).$.setupState;await s.openMaster();await flushPromises()
-  const uploader=w.findComponent({name:'AttachmentCenter'})
+  const uploader=w.findComponent(FilmVersionFields)
+  expect(w.findComponent(FilmBasicFields).exists()).toBe(true)
   expect(uploader.exists()).toBe(true)
-  expect(uploader.attributes('source-type')).toBe('print_artwork_version')
-  expect(uploader.attributes('auto-bind')).toBe('false')
+  expect(uploader.props('initial')).toBe(true)
   const key=s.masterDraftKey;expect(key).toMatch(/^film-initial-/)
-  expect(w.text()).toContain('保存时自动建立初始草稿版本')
+  expect(uploader.props('draftId')).toBe(key)
   await s.openMaster();expect(s.masterDraftKey).not.toBe(key);w.unmount()
+ })
+ it('编辑入口加载完整版本，版本保存刷新并发号但保留未保存的基本资料',async()=>{
+  const w=render(true);await flushPromises();const s=(w.vm as any).$.setupState;await s.openMaster(master);await flushPromises()
+  expect(w.findComponent(FilmBasicFields).exists()).toBe(true)
+  expect(w.findComponent(FilmVersionPanel).props('artwork').versions[0].versionId).toBe(12)
+  s.masterDraft.name='未保存的新名称'
+  api.detail.mockResolvedValueOnce({data:{...detail(),revision:8,versions:[...detail().versions,{versionId:13,versionNo:'V3',status:ArtworkVersionStatusEnum.DRAFT.value}]}})
+  await s.reloadMasterVersions()
+  expect(s.masterDraft.revision).toBe(8);expect(s.masterDraft.name).toBe('未保存的新名称')
+  api.edit.mockResolvedValueOnce({data:{artworkId:1}});await s.saveMaster()
+  expect(api.edit).toHaveBeenLastCalledWith(1,expect.objectContaining({expectedRevision:8,name:'未保存的新名称'}));w.unmount()
+ })
+ it('刷新版本失败明确保留输入并禁用过期资料，可重试；旧菲林响应不串入新弹窗',async()=>{
+  const w=render(true);await flushPromises();const s=(w.vm as any).$.setupState;await s.openMaster(master)
+  api.detail.mockRejectedValueOnce(new Error('refresh offline'));await s.reloadMasterVersions()
+  expect(s.masterVersionError).toBe('refresh offline');expect(s.masterDraft.id).toBe(1)
+  await s.reloadMasterVersions();expect(s.masterVersionError).toBe('')
+  let finish!:(value:any)=>void;api.detail.mockReturnValueOnce(new Promise(resolve=>{finish=resolve}))
+  const old=s.reloadMasterVersions()
+  s.masterVisible=false;await s.openMaster({...master,artworkId:2});finish({data:detail(1)});await old
+  expect(s.masterDetail.artworkId).toBe(2);w.unmount()
  })
  it('一次提交档案与上传图纸，失败保留输入和文件，重试成功后才清理草稿',async()=>{
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState;await s.openMaster()
