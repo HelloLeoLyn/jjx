@@ -23,7 +23,7 @@ import static org.mockito.Mockito.*;
 class ArtworkDerivationMysqlTest {
     static final List<String> TABLES=List.of("print_artwork","print_artwork_version","print_film_copy","print_film_request",
         "engineering_resource_maintenance","engineering_resource_product_rel","product","sys_attachment","sys_attachment_ref",
-        "sys_number_sequence","inventory_material","inventory_material_category","engineering_screen_plate");
+        "sys_number_sequence","inventory_material","inventory_material_category","engineering_screen_plate","sys_event_config","sys_notification","sys_task","sys_user","sys_user_role");
     static JdbcTemplate admin;static String schema;
     JdbcTemplate db;ArtworkService service;AttachmentRefService attachments;final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
     @BeforeAll static void database() {
@@ -75,6 +75,28 @@ class ArtworkDerivationMysqlTest {
         fields.putAll(overrides);return command(request,0,fields,"REUSE");
     }
     int count(String table) {return db.queryForObject("SELECT COUNT(*) FROM "+table,Integer.class);}
+
+    private void enableWorkflow() {
+        db.update("INSERT INTO sys_user(user_id,user_name,nick_name,password,status,del_flag) VALUES(1,'designer','制单','fixture','0','0'),(2,'reviewer','审核','fixture','0','0'),(3,'publisher','发布','fixture','0','0')");
+        db.update("INSERT INTO sys_user_role(user_id,role_id) VALUES(2,18),(3,18)");
+        for(String event:List.of("review","publish","rejected","released")) db.update("INSERT INTO sys_event_config(event_code,event_name,event_type,target_role,title,content,exclude_trigger,jump_path) VALUES(?,? ,?,'[18]','菲林{bizNo}','版本{versionNo} {reason}',1,'/engineering/resource/film?versionId={bizId}')","printing.film."+event,event,event.equals("released")?"notification":"both");
+        var notices=mock(com.jjx.notification.service.NotificationService.class);
+        when(notices.createNotification(any())).thenAnswer(call->{
+            com.jjx.notification.domain.dto.NotificationCreateDTO dto=call.getArgument(0);
+            db.update("INSERT INTO sys_notification(title,notification_type,event_code,biz_id,receiver_id,status) VALUES(?,'system',?,?,?,1)",dto.getTitle(),dto.getEventCode(),dto.getBizId(),dto.getReceiverId());return db.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
+        });
+        var delivery=new com.jjx.event.PrintingEventDelivery(db,json,notices,new DataSourceTransactionManager(db.getDataSource()));
+        var target=((org.springframework.aop.framework.Advised)service);
+        try{ReflectionTestUtils.setField(target.getTargetSource().getTarget(),"workflowNotifications",new ArtworkWorkflowNotifications(db,delivery));}
+        catch(Exception error){throw new IllegalStateException(error);}
+    }
+    private Map<String,Object> act(String user,long userId,String action,long id,int revision,String request,Map<String,Object> additions) {
+        var fields=new HashMap<String,Object>(additions);fields.put("requestId",request);fields.put("expectedRevision",revision);
+        try(var login=mockStatic(SecurityUtils.class)) {
+            login.when(SecurityUtils::getUsername).thenReturn(user);login.when(SecurityUtils::getUserId).thenReturn(userId);login.when(SecurityUtils::getDisplayName).thenReturn(user);
+            return service.execute(action,id,json.convertValue(fields,ArtworkCommands.class));
+        }
+    }
 
     @Test void selectedHistoricalVersionCopiesContentAndIndependentReferenceAndKeepsAuditOnReopen() throws Exception {
         var command=command(UUID.randomUUID().toString(),3,Map.of(),"REUSE");
@@ -173,5 +195,33 @@ class ArtworkDerivationMysqlTest {
             db.update("UPDATE print_artwork_version SET lock_version=lock_version+1 WHERE version_id=11");
             assertEquals(((Number)first.get("versionId")).longValue(),((Number)copy(request).get("versionId")).longValue());
         } finally {pool.shutdown();assertTrue(pool.awaitTermination(20,TimeUnit.SECONDS));}
+    }
+
+    @Test void workflowRejectResubmitApproveAndReleaseCloseOnlyTheirOwnBusinessTasks() {
+        enableWorkflow();db.update("UPDATE sys_attachment SET sha256=? WHERE id=91","a".repeat(64));
+        long version=((Number)revise(command(UUID.randomUUID().toString(),3,Map.of(),"REUSE")).get("versionId")).longValue();
+        String submit=UUID.randomUUID().toString();act("designer",1,"submit",version,0,submit,Map.of());
+        assertEquals(2,count("sys_notification"));act("designer",1,"submit",version,0,submit,Map.of());assertEquals(2,count("sys_notification"));
+        db.update("UPDATE sys_task SET status=2 WHERE source_event='printing.film.review'");
+        assertThrows(BusinessException.class,()->act("designer",1,"approve",version,1,UUID.randomUUID().toString(),Map.of()));
+        act("reviewer",2,"reject",version,1,UUID.randomUUID().toString(),Map.of("reason","补充尺寸"));
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM sys_task WHERE source_event='printing.film.rejected' AND assignee_id=1 AND status=0",Integer.class));
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM sys_task WHERE source_event='printing.film.review' AND status<>10",Integer.class));
+        act("designer",1,"submit",version,2,UUID.randomUUID().toString(),Map.of());
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM sys_task WHERE source_event='printing.film.rejected' AND status=0",Integer.class));
+        act("reviewer",2,"approve",version,3,UUID.randomUUID().toString(),Map.of());
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM sys_task WHERE source_event='printing.film.publish' AND assignee_id=3 AND status=0",Integer.class));
+        assertEquals("APPROVED",db.queryForObject("SELECT status FROM print_artwork_version WHERE version_id=?",String.class,version));
+        act("publisher",3,"release",version,4,UUID.randomUUID().toString(),Map.of());
+        assertEquals("RELEASED",db.queryForObject("SELECT status FROM print_artwork_version WHERE version_id=?",String.class,version));
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM sys_task WHERE source_event='printing.film.publish' AND status=0",Integer.class));
+        assertEquals(12L,db.queryForObject("SELECT default_version_id FROM print_artwork WHERE artwork_id=1",Long.class));
+    }
+    @Test void rolledBackWorkflowActionCreatesNoNotificationOrPendingDelivery() {
+        enableWorkflow();long version=((Number)revise(command(UUID.randomUUID().toString(),3,Map.of(),"REUSE")).get("versionId")).longValue();
+        var outer=new org.springframework.transaction.support.TransactionTemplate(new DataSourceTransactionManager(db.getDataSource()));
+        outer.executeWithoutResult(status->{act("designer",1,"submit",version,0,UUID.randomUUID().toString(),Map.of());assertEquals(0,count("sys_notification"));status.setRollbackOnly();});
+        assertEquals(0,count("sys_notification"));assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM engineering_resource_maintenance WHERE resource_type='PRINT_NOTICE'",Integer.class));
+        assertEquals("DRAFT",db.queryForObject("SELECT status FROM print_artwork_version WHERE version_id=?",String.class,version));
     }
 }

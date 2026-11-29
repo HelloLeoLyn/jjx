@@ -7,7 +7,7 @@ import FilmBasicFields from '../components/FilmBasicFields.vue'
 import FilmVersionPanel from '../components/FilmVersionPanel.vue'
 import { newFilmRequestId, useFilmManagement } from '../composables/useFilmManagement'
 vi.mock('@/api/inventory/material',()=>({materialApi:{search:vi.fn().mockResolvedValue({data:{records:[]}})}}))
-const api=vi.hoisted(()=>({list:vi.fn(),detail:vi.fn(),listRequests:vi.fn(),applyFilmRequest:vi.fn(),receiveFilmRequest:vi.fn(),create:vi.fn(),createWithInitialVersion:vi.fn(),edit:vi.fn(),createVersion:vi.fn(),editVersion:vi.fn(),submit:vi.fn(),approve:vi.fn(),reject:vi.fn(),release:vi.fn(),activate:vi.fn(),disable:vi.fn(),impact:vi.fn(),archiveFilm:vi.fn(),destroyFilm:vi.fn()}))
+const api=vi.hoisted(()=>({list:vi.fn(),detail:vi.fn(),artworkIdForVersion:vi.fn(),listRequests:vi.fn(),applyFilmRequest:vi.fn(),receiveFilmRequest:vi.fn(),create:vi.fn(),createWithInitialVersion:vi.fn(),edit:vi.fn(),createVersion:vi.fn(),editVersion:vi.fn(),submit:vi.fn(),approve:vi.fn(),reject:vi.fn(),release:vi.fn(),activate:vi.fn(),disable:vi.fn(),impact:vi.fn(),archiveFilm:vi.fn(),destroyFilm:vi.fn()}))
 vi.mock('@/api/product/film',()=>({printingArtworkApi:api}))
 vi.mock('@/api/product',()=>({listProductPage:vi.fn().mockResolvedValue({data:{records:[]}}),searchProduct:vi.fn().mockResolvedValue({data:[]}),getProductInfo:vi.fn().mockResolvedValue({data:{productId:10,productCode:'P10',productName:'产品10'}})}))
 vi.mock('@/api/sales/sampleOrder',()=>({sampleOrderApi:{page:vi.fn().mockResolvedValue({data:{records:[]}})}}))
@@ -28,6 +28,12 @@ beforeEach(()=>{
 })
 afterEach(()=>vi.unstubAllGlobals())
 describe('正式菲林主数据加载与归属',()=>{
+ it('通知按版本ID定位历史版本，不误选当前生效版本或触发业务审批',async()=>{
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
+  api.artworkIdForVersion.mockResolvedValueOnce({data:1});api.detail.mockResolvedValueOnce({data:{...detail(),versions:[{versionId:11,versionNo:'V1',status:ArtworkVersionStatusEnum.REVIEW.value},{versionId:12,versionNo:'V2',status:ArtworkVersionStatusEnum.RELEASED.value}]}})
+  await s.openNotifiedVersion('11');expect(s.selectedVersionId).toBe(11);expect(s.versionsVisible).toBe(true)
+  expect(api.approve).not.toHaveBeenCalled();expect(api.activate).not.toHaveBeenCalled();w.unmount()
+ })
  it('最新状态、无版本、待回和逾期条件交给后端分页，不按当前版是否为空猜测',async()=>{
   const model=useFilmManagement();Object.assign(model.filters,{latestStatus:ArtworkVersionStatusEnum.REVIEW.value,pendingOnly:true,overdueOnly:true})
   await model.loadRows(2)

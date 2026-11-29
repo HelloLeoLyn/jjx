@@ -41,7 +41,9 @@ public class PrintingEventDelivery {
             VALUES('PRINT_NOTICE',?,'delivery',?,?,?,'印刷事件投递履历') ON DUPLICATE KEY UPDATE maintenance_id=maintenance_id
             """,bizId,key,Sha256Utils.ofText(encode(data)),encode(data));
         long id=db.queryForObject("SELECT maintenance_id FROM engineering_resource_maintenance WHERE request_id=?",Long.class,key);
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){@Override public void afterCommit(){deliver(id);}});
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization(){@Override public void afterCommit(){
+            try{deliver(id);}catch(Exception error){log.error("业务已提交，印刷通知等待补发 id={}",id,error);}
+        }});
         return id;
     }
 
@@ -116,8 +118,8 @@ public class PrintingEventDelivery {
             for(var row:db.queryForList("SELECT maintenance_id,result_snapshot FROM engineering_resource_maintenance WHERE resource_type='PRINT_NOTICE' AND resource_id=? AND JSON_UNQUOTE(JSON_EXTRACT(result_snapshot,'$.eventCode'))=? FOR UPDATE",bizId,event)) {
                 var data=decode(row.get("result_snapshot"));data.put("done",true);data.put("cancelled",true);save(((Number)row.get("maintenance_id")).longValue(),data);
             }
-            db.update("UPDATE sys_task SET status=?,completed_time=NOW(),update_by=?,update_time=NOW() WHERE biz_type='printing' AND source_event=? AND biz_id=? AND status IN (?,?)",
-                KanbanTaskStatusEnum.COMPLETED.getValue(),actor,event,bizId,KanbanTaskStatusEnum.PENDING.getValue(),KanbanTaskStatusEnum.IN_PROGRESS.getValue());
+            db.update("UPDATE sys_task SET status=?,completed_time=NOW(),update_by=?,update_time=NOW() WHERE biz_type='printing' AND source_event=? AND biz_id=? AND status NOT IN (?,?)",
+                KanbanTaskStatusEnum.COMPLETED.getValue(),actor,event,bizId,KanbanTaskStatusEnum.COMPLETED.getValue(),KanbanTaskStatusEnum.ABANDONED.getValue());
         }
     }
 

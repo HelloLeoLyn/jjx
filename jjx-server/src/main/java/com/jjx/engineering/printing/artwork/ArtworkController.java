@@ -49,6 +49,10 @@ public class ArtworkController {
         return Result.success(repository.detail(id));
     }
 
+    @GetMapping("/versions/{id}/artwork-id")
+    @SaCheckPermission("engineering:film:view")
+    public Result<Long> artworkIdForVersion(@PathVariable long id){return Result.success(repository.artworkIdForVersion(id));}
+
     @PostMapping("/artworks")
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String,Object>> createArtwork(@RequestBody ArtworkCommands command) {

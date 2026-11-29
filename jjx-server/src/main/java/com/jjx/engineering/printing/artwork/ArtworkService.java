@@ -29,6 +29,7 @@ public class ArtworkService {
     private final ObjectMapper json;
     private final AttachmentRefService attachments;
     @org.springframework.beans.factory.annotation.Autowired private PrintStyleService styles;
+    @org.springframework.beans.factory.annotation.Autowired private ArtworkWorkflowNotifications workflowNotifications;
     @org.springframework.beans.factory.annotation.Value("${file.upload.path:./upload}")
     private String uploadBasePath = "./upload";
 
@@ -100,6 +101,7 @@ public class ArtworkService {
                 update engineering_resource_maintenance set resource_id=?,after_status=?,description=?,result_snapshot=?
                 where request_id=?
                 """,result.get(key),result.get("status"),c.reason(),json.writeValueAsString(result),c.requestId());
+            if(workflowNotifications!=null && "ARTWORK_VERSION".equals(type)) workflowNotifications.after(action,((Number)result.get("versionId")).longValue(),c.requestId(),c.reason(),user);
             return result;
         } catch (DuplicateKeyException ex) {
             throw new BusinessException(409,"业务编号已存在");

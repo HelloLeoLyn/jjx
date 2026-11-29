@@ -45,7 +45,9 @@ public final class EventVariableRegistry {
             Map.entry("quality.iqc.reinspection.created", iqcVariables()),
             Map.entry("quality.iqc.approved", iqcVariables()),
             Map.entry("quality.iqc.quarantine.created", iqcVariables()),
-            Map.entry("quality.iqc.submitted", iqcVariables()));
+            Map.entry("quality.iqc.submitted", iqcVariables()),
+            Map.entry("printing.film.review", filmVariables()),Map.entry("printing.film.rejected",filmVariables()),
+            Map.entry("printing.film.publish",filmVariables()),Map.entry("printing.film.released",filmVariables()));
 
     private EventVariableRegistry() {}
 
@@ -122,4 +124,5 @@ public final class EventVariableRegistry {
                 new Variable("materialName", "物料名称", "示例物料"),
                 new Variable("quarantineCount", "隔离项数", "2"));
     }
+    private static List<Variable> filmVariables(){return List.of(new Variable("versionNo","明确版本号","V2"),new Variable("reason","处理原因","请补充定位尺寸"));}
 }

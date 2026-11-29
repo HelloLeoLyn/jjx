@@ -710,6 +710,21 @@ import { filmError, newFilmRequestId, useFilmManagement } from '../composables/u
 
 defineOptions({ name: 'FilmManagement' })
 const router = useRouter()
+let noticeGeneration=0
+async function openNotifiedVersion(value:unknown) {
+  const generation=++noticeGeneration
+  const id=Number(value)
+  if(!Number.isSafeInteger(id) || id<=0) return
+  try {
+    const result=await api.artworkIdForVersion(id)
+    if(generation!==noticeGeneration) return
+    await openVersions(Number(result.data))
+    if(generation!==noticeGeneration) return
+    if(!detail.value?.versions?.some(version=>version.versionId===id)) throw new Error('通知版本与菲林详情不匹配')
+    selectedVersionId.value=id
+  } catch(failure) {if(generation===noticeGeneration){detailError.value=filmError(failure,'通知版本定位失败，请重新打开');versionsVisible.value=true}}
+}
+watch(()=>router.currentRoute?.value?.query?.versionId,value=>{if(value) void openNotifiedVersion(value);else noticeGeneration++}, {immediate:true})
 const management = useFilmManagement()
 const {
   filters,

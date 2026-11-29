@@ -19,6 +19,12 @@ import java.util.Map;
 public class ArtworkRepository {
     private final JdbcTemplate jdbc;
 
+    public long artworkIdForVersion(long versionId) {
+        var ids=jdbc.queryForList("SELECT artwork_id FROM print_artwork_version WHERE version_id=?",Long.class,versionId);
+        if(ids.isEmpty()) throw new BusinessException(404,"菲林版本不存在");
+        return ids.getFirst();
+    }
+
     @Transactional(readOnly = true)
     public ArtworkView detail(long id) {
         var headers = jdbc.queryForList("SELECT * FROM print_artwork WHERE artwork_id=?", id);

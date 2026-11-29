@@ -117,6 +117,7 @@ export const printingArtworkApi = {
   list: (params: { keyword?: string; family?: string; status?: string; latestStatus?: string; withoutVersion?: boolean; pendingOnly?: boolean; overdueOnly?: boolean; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/artworks', { params }),
   detail: (id: number) => request.get(`/engineering/printing/artworks/${id}`),
+  artworkIdForVersion: (id:number) => request.get(`/engineering/printing/versions/${id}/artwork-id`),
   create: (data: any) => request.post('/engineering/printing/artworks', data),
   createWithInitialVersion: (data: ArtworkCommand) =>
     request.post('/engineering/printing/artworks/with-initial-version', data),
