@@ -34,9 +34,17 @@ public class ArtworkRepository {
                    NULLIF(JSON_UNQUOTE(JSON_EXTRACT(m.result_snapshot,'$.controlledContent.contentDigest')),'null') AS content_digest,
                    JSON_UNQUOTE(JSON_EXTRACT(m.result_snapshot,'$.controlledContent.algorithm')) AS content_algorithm,
                    NULLIF(JSON_UNQUOTE(JSON_EXTRACT(m.result_snapshot,'$.controlledContent.drawingSha256')),'null') AS drawing_sha256,
-                   att.file_name AS drawing_file_name,att.file_type AS drawing_file_type,v.styles_json
+                   att.file_name AS drawing_file_name,att.file_type AS drawing_file_type,v.styles_json,
+                   JSON_EXTRACT(origin.result_snapshot,'$.sourceVersionId') AS source_version_id,
+                   JSON_UNQUOTE(JSON_EXTRACT(origin.result_snapshot,'$.sourceArtworkNo')) AS source_artwork_no,
+                   JSON_UNQUOTE(JSON_EXTRACT(origin.result_snapshot,'$.sourceVersionNo')) AS source_version_no,
+                   JSON_UNQUOTE(JSON_EXTRACT(origin.result_snapshot,'$.derivationReason')) AS derivation_reason
             FROM print_artwork_version v
             LEFT JOIN sys_attachment att ON att.id=v.drawing_file_id
+            LEFT JOIN engineering_resource_maintenance origin ON origin.maintenance_id=(
+                SELECT MAX(o.maintenance_id) FROM engineering_resource_maintenance o
+                WHERE o.resource_type='ARTWORK_VERSION' AND o.resource_id=v.version_id
+                  AND o.action_type IN ('reviseVersion','copyArtwork') AND o.result_snapshot IS NOT NULL)
             LEFT JOIN engineering_resource_maintenance m ON m.maintenance_id=(
                 SELECT MAX(x.maintenance_id) FROM engineering_resource_maintenance x
                 WHERE x.resource_type='ARTWORK_VERSION' AND x.resource_id=v.version_id AND x.action_type='release'

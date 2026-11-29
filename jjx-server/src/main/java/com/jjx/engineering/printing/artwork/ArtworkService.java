@@ -41,6 +41,16 @@ public class ArtworkService {
     }
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public Map<String,Object> execute(String action,long target,ArtworkCommands c) {
+        return execute(action,target,c,null);
+    }
+
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public Map<String,Object> derive(long sourceVersionId,ArtworkDerivationCommand command) {
+        command.validate();
+        return execute("reviseVersion",sourceVersionId,command.draft(),command);
+    }
+
+    private Map<String,Object> execute(String action,long target,ArtworkCommands c,ArtworkDerivationCommand derivation) {
         c.validate();
         String user = SecurityUtils.getUsername();
         if (user == null || user.isBlank()) throw new BusinessException(403,"无法确认当前操作人");
@@ -57,6 +67,7 @@ public class ArtworkService {
         if(c.quantity()==null) payload.remove("quantity");
         if(c.dueDate()==null) payload.remove("dueDate");
         if(c.drawingDocumentType()==null) payload.remove("drawingDocumentType");
+        if(derivation!=null) payload.set("derivation",json.valueToTree(derivation));
         String hash = hash(List.of(type,action,target,user,payload));
         try {
             jdbc.update("""
@@ -70,6 +81,7 @@ public class ArtworkService {
             var result = switch (action) {
                 case "createArtwork","editArtwork" -> artwork(target,c,user);
                 case "createVersion","editVersion" -> draft(action,target,c,user);
+                case "reviseVersion" -> deriveDraft(target,derivation,user);
                 case "requestFilms","sendFilm","receiveFilm","archive","destroy" -> film(action,target,c,user);
                 default -> transition(action,target,c,user);
             };
@@ -114,6 +126,56 @@ public class ArtworkService {
 
     private Map<String,Object> lockVersion(long id) {
         return one("select * from print_artwork_version where version_id=? for update",id);
+    }
+
+    @Transactional(readOnly=true)
+    public Map<String,Object> nextVersion(long artworkId) {
+        return Map.of("versionNo",nextVersionNo(artworkId));
+    }
+
+    private String nextVersionNo(long artworkId) {
+        var numbers=jdbc.queryForList("SELECT version_no FROM print_artwork_version WHERE artwork_id=?",String.class,artworkId);
+        var maximum=java.math.BigInteger.ZERO;
+        var numericVersion=java.util.regex.Pattern.compile("(?i)^V([0-9]+)$");
+        for(String number:numbers) {
+            var match=numericVersion.matcher(number);
+            if(match.matches()) maximum=maximum.max(new java.math.BigInteger(match.group(1)));
+        }
+        String next="V"+maximum.add(java.math.BigInteger.ONE);
+        required(next,32,"建议版本号");
+        return next;
+    }
+
+    private Map<String,Object> deriveDraft(long sourceId,ArtworkDerivationCommand command,String user) {
+        var c=command.draft();
+        long parent=((Number)one("SELECT artwork_id FROM print_artwork_version WHERE version_id=?",sourceId).get("artwork_id")).longValue();
+        var artwork=lockArtwork(parent);
+        var source=lockVersion(sourceId);
+        if(command.sourceRevision()!=((Number)source.get("lock_version")).intValue())
+            throw new RevisionConflict(((Number)source.get("lock_version")).intValue());
+        var content=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(c);
+        if(c.versionNo()==null || c.versionNo().isBlank()) content.put("versionNo",nextVersionNo(parent));
+        if(c.technicalSpec()==null) content.set("technicalSpec",json.valueToTree(source.get("technical_spec")));
+        var copied=styles.read(c.stylesJson()==null?Objects.toString(source.get("styles_json"),null):c.stylesJson()).deepCopy();
+        check(copied.isArray(),"来源样式必须为数组");
+        for(var style:copied) {
+            check(style.isObject(),"来源样式格式异常");
+            ((com.fasterxml.jackson.databind.node.ObjectNode)style).remove("styleNo");
+        }
+        content.put("stylesJson",copied.toString());
+        if("REUSE".equals(command.drawingMode())) {
+            check(source.get("drawing_file_id")!=null,"来源版本没有可沿用的图纸");
+            check(c.drawingFileId()==null || Objects.equals(c.drawingFileId(),source.get("drawing_file_id")),"沿用图纸必须属于指定来源版本");
+            var ref=one("SELECT document_type FROM sys_attachment_ref WHERE source_type='print_artwork_version' AND source_id=? AND attachment_id=? AND deleted=0 AND ref_state='active' ORDER BY id LIMIT 1 FOR UPDATE",sourceId,source.get("drawing_file_id"));
+            content.set("drawingFileId",json.valueToTree(source.get("drawing_file_id")));
+            content.set("drawingDocumentType",json.valueToTree(ref.get("document_type")));
+        }
+        var result=new LinkedHashMap<>(draft("createVersion",parent,json.convertValue(content,ArtworkCommands.class),user));
+        result.put("artworkId",parent);
+        result.put("sourceVersionId",sourceId);result.put("sourceArtworkNo",artwork.get("artwork_no"));
+        result.put("sourceVersionNo",source.get("version_no"));result.put("derivationReason",c.reason());
+        result.put("drawingMode",command.drawingMode());
+        return result;
     }
 
     static final class RevisionConflict extends BusinessException {

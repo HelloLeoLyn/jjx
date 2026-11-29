@@ -1,0 +1,124 @@
+package com.jjx.engineering.printing.artwork;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jjx.common.exception.BusinessException;
+import com.jjx.system.domain.dto.AttachmentRefDTO;
+import com.jjx.system.service.AttachmentRefService;
+import com.jjx.system.utils.SecurityUtils;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.*;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.test.util.ReflectionTestUtils;
+import java.util.*;
+import java.util.concurrent.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+/** 真MySQL随机隔离库、Spring事务和领域SQL；附件外部边界用可拒绝的JDBC适配替身。 */
+@EnabledIfEnvironmentVariable(named="JJX_PRINT_STYLE_MYSQL",matches="1")
+class ArtworkDerivationMysqlTest {
+    static final List<String> TABLES=List.of("print_artwork","print_artwork_version","print_film_copy","print_film_request",
+        "engineering_resource_maintenance","engineering_resource_product_rel","product","sys_attachment","sys_attachment_ref",
+        "sys_number_sequence","inventory_material","inventory_material_category","engineering_screen_plate");
+    static JdbcTemplate admin;static String schema;
+    JdbcTemplate db;ArtworkService service;AttachmentRefService attachments;final ObjectMapper json=new ObjectMapper().findAndRegisterModules();
+    @BeforeAll static void database() {
+        admin=new JdbcTemplate(new DriverManagerDataSource("jdbc:mysql://127.0.0.1/?useSSL=false&allowPublicKeyRetrieval=true","root",System.getenv("DB_PASS")));
+        schema="jjx_derive009_test_"+UUID.randomUUID().toString().replace("-","");
+        admin.execute("CREATE DATABASE "+schema+" CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+        for(String table:TABLES) admin.execute("CREATE TABLE "+schema+"."+table+" LIKE jjx_erp_db."+table);
+    }
+    @AfterAll static void cleanup() {
+        if(admin!=null && schema!=null && schema.matches("jjx_derive009_test_[0-9a-f]{32}")) admin.execute("DROP DATABASE "+schema);
+    }
+    @BeforeEach void setup() {
+        var source=new DriverManagerDataSource("jdbc:mysql://127.0.0.1/"+schema+"?useSSL=false&allowPublicKeyRetrieval=true","root",System.getenv("DB_PASS"));
+        db=new JdbcTemplate(source);for(String table:TABLES) db.update("DELETE FROM "+table);
+        db.update("INSERT INTO product(product_id,product_code,product_name) VALUES(10,'YL1026MEOO','产品')");
+        db.update("INSERT INTO print_artwork(artwork_id,artwork_no,name,family,default_version_id,lock_version,number_series) VALUES(1,'SOURCE','源菲林','面板',12,3,'YL1026')");
+        db.update("INSERT INTO engineering_resource_product_rel(resource_type,resource_id,product_id) VALUES('ARTWORK',1,10)");
+        db.update("INSERT INTO inventory_material_category(category_id,category_code,category_name,status) VALUES(31,'RAW_INK','油墨',1)");
+        db.update("INSERT INTO inventory_material(material_id,material_code,material_name,category_id,unit,status) VALUES(501,'INK-501','黑墨',31,'KG',1)");
+        db.update("INSERT INTO sys_attachment(id,file_name,file_path) VALUES(91,'old.pdf','/fixture/old.pdf'),(92,'current.pdf','/fixture/current.pdf'),(93,'replacement.pdf','/fixture/replacement.pdf')");
+        db.update("INSERT INTO print_artwork_version(version_id,artwork_id,version_no,status,drawing_file_id,technical_spec,styles_json,lock_version) VALUES(11,1,'V1','RELEASED',91,'历史版要求',?,4),(12,1,'V2','RELEASED',92,'当前版要求','[]',5)",
+            "[{\"styleNo\":\"OLD-A\",\"name\":\"历史版正面\",\"inkColor\":\"C001\",\"inkNo\":\"黑墨\",\"inkMaterialId\":501}]");
+        db.update("INSERT INTO sys_attachment_ref(attachment_id,source_type,source_id,document_type) VALUES(91,'print_artwork_version',11,'FILM'),(92,'print_artwork_version',12,'FILM')");
+        db.update("INSERT INTO print_film_copy(film_id,version_id,film_no,status,thickness_mm) VALUES(21,11,'ORIGINAL-FILM','AVAILABLE',0.1)");
+        attachments=mock(AttachmentRefService.class);
+        when(attachments.create(any())).thenAnswer(call->{
+            AttachmentRefDTO ref=call.getArgument(0);
+            db.update("INSERT INTO sys_attachment_ref(attachment_id,source_type,source_id,document_type) VALUES(?,?,?,?)",ref.getAttachmentId(),ref.getSourceType(),ref.getSourceId(),ref.getDocumentType());
+            return db.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
+        });
+        var styles=new PrintStyleService(db,json);ReflectionTestUtils.setField(styles,"inks",new PrintInkService(db,json));
+        var target=new ArtworkService(db,json,attachments);ReflectionTestUtils.setField(target,"styles",styles);
+        var factory=new ProxyFactory(target);factory.setProxyTargetClass(true);
+        factory.addAdvice(new TransactionInterceptor(new DataSourceTransactionManager(source),new AnnotationTransactionAttributeSource()));
+        service=(ArtworkService)factory.getProxy();
+    }
+    ArtworkDerivationCommand command(String request,int revision,Map<String,Object> fields,String mode) {
+        var body=new HashMap<String,Object>(fields);body.put("requestId",request);body.put("expectedRevision",revision);body.putIfAbsent("reason","修改定位要求");
+        return new ArtworkDerivationCommand(json.convertValue(body,ArtworkCommands.class),4,mode);
+    }
+    Map<String,Object> revise(ArtworkDerivationCommand command) {
+        try(var user=mockStatic(SecurityUtils.class)) {user.when(SecurityUtils::getUsername).thenReturn("designer");return service.derive(11,command);}
+    }
+    int count(String table) {return db.queryForObject("SELECT COUNT(*) FROM "+table,Integer.class);}
+
+    @Test void selectedHistoricalVersionCopiesContentAndIndependentReferenceAndKeepsAuditOnReopen() throws Exception {
+        var command=command(UUID.randomUUID().toString(),3,Map.of(),"REUSE");
+        var result=revise(command);long id=((Number)result.get("versionId")).longValue();
+        var version=db.queryForMap("SELECT * FROM print_artwork_version WHERE version_id=?",id);
+        assertEquals("V3",version.get("version_no"));assertEquals("DRAFT",version.get("status"));
+        assertEquals("历史版要求",version.get("technical_spec"));assertEquals(91L,version.get("drawing_file_id"));
+        var style=json.readTree(version.get("styles_json").toString()).get(0);
+        assertNotEquals("OLD-A",style.path("styleNo").asText());assertEquals("历史版正面",style.path("name").asText());
+        assertEquals(501,style.path("inkMaterialId").asLong());assertEquals("黑墨",style.path("inkNo").asText());
+        assertNull(version.get("approved_by"));assertNull(version.get("released_by"));
+        assertEquals(2,db.queryForObject("SELECT COUNT(*) FROM sys_attachment_ref WHERE attachment_id=91",Integer.class));
+        var reopened=new ArtworkRepository(db).detail(1).versions().stream().filter(v->v.versionId()==id).findFirst().orElseThrow();
+        assertEquals(11L,reopened.sourceVersionId());assertEquals("SOURCE",reopened.sourceArtworkNo());assertEquals("V1",reopened.sourceVersionNo());
+        assertEquals("修改定位要求",reopened.derivationReason());
+        assertEquals(12L,db.queryForObject("SELECT default_version_id FROM print_artwork WHERE artwork_id=1",Long.class));
+        assertEquals("RELEASED",db.queryForObject("SELECT status FROM print_artwork_version WHERE version_id=11",String.class));
+        assertEquals(1,count("print_film_copy"));assertEquals(0,count("engineering_screen_plate"));
+        assertEquals(json.readTree(json.writeValueAsString(result)),json.readTree(json.writeValueAsString(revise(command))));assertEquals(3,count("print_artwork_version"));
+        assertThrows(BusinessException.class,()->revise(command(command.draft().requestId(),3,Map.of("reason","另一原因"),"REUSE")));
+    }
+    @Test void replacementAndExplicitBlankTechnicalSpecDoNotReuseSourceDrawing() {
+        var result=revise(command(UUID.randomUUID().toString(),3,Map.of("technicalSpec","","drawingFileId",93,"drawingDocumentType","FILM","versionNo","CUSTOM"),"REPLACE"));
+        long id=((Number)result.get("versionId")).longValue();
+        assertEquals(93L,db.queryForObject("SELECT drawing_file_id FROM print_artwork_version WHERE version_id=?",Long.class,id));
+        assertEquals("",db.queryForObject("SELECT technical_spec FROM print_artwork_version WHERE version_id=?",String.class,id));
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM sys_attachment_ref WHERE attachment_id=91",Integer.class));
+    }
+    @Test void staleSourceDuplicateNumberAndDeniedAttachmentRollBackAllNewRowsAndSequence() {
+        var valid=command(UUID.randomUUID().toString(),3,Map.of(),"REUSE");
+        assertThrows(BusinessException.class,()->revise(new ArtworkDerivationCommand(valid.draft(),3,"REUSE")));
+        assertThrows(BusinessException.class,()->revise(command(UUID.randomUUID().toString(),3,Map.of("versionNo","V1"),"REUSE")));
+        assertThrows(BusinessException.class,()->revise(command(UUID.randomUUID().toString(),3,Map.of("drawingFileId",92),"REUSE")));
+        doThrow(new BusinessException("原图纸无读取权限")).when(attachments).create(any());
+        assertThrows(BusinessException.class,()->revise(valid));
+        assertEquals(2,count("print_artwork_version"));assertEquals(2,count("sys_attachment_ref"));
+        assertEquals(0,count("engineering_resource_maintenance"));assertEquals(0,count("sys_number_sequence"));
+        assertEquals(3,db.queryForObject("SELECT lock_version FROM print_artwork WHERE artwork_id=1",Integer.class));
+    }
+    @Test void concurrentRetryCreatesOnlyOneVersionAndTwoIndependentRequestsCannotTakeSameRevision() throws Exception {
+        var request=command(UUID.randomUUID().toString(),3,Map.of(),"REUSE");
+        var pool=Executors.newFixedThreadPool(2);
+        try {
+            var first=pool.submit(()->revise(request));var second=pool.submit(()->revise(request));
+            assertEquals(json.readTree(json.writeValueAsString(first.get(15,TimeUnit.SECONDS))),json.readTree(json.writeValueAsString(second.get(15,TimeUnit.SECONDS))));
+            assertEquals(3,count("print_artwork_version"));
+            var gate=new CountDownLatch(1);
+            Callable<Boolean> attempt=()->{gate.await();try{revise(command(UUID.randomUUID().toString(),4,Map.of(),"REUSE"));return true;}catch(ArtworkService.RevisionConflict conflict){return false;}};
+            var a=pool.submit(attempt);var b=pool.submit(attempt);gate.countDown();
+            assertNotEquals(a.get(15,TimeUnit.SECONDS),b.get(15,TimeUnit.SECONDS));
+            assertEquals(4,count("print_artwork_version"));
+        } finally {pool.shutdown();assertTrue(pool.awaitTermination(20,TimeUnit.SECONDS));}
+    }
+}

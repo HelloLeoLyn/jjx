@@ -1,6 +1,6 @@
 import request from '@/utils/request'
 import type { AxiosPromise } from 'axios'
-import type { ArtworkCommand, FilmRequestCommand } from '@/types/engineering/printingArtwork'
+import type { ArtworkCommand, ArtworkDerivationCommand, FilmRequestCommand } from '@/types/engineering/printingArtwork'
 
 // 菲林/薄膜管理API（对接 /engineering/films）
 export interface EngineeringFilm {
@@ -122,6 +122,8 @@ export const printingArtworkApi = {
     request.post('/engineering/printing/artworks/with-initial-version', data),
   edit: (id: number, data: any) => request.put(`/engineering/printing/artworks/${id}`, data),
   createVersion: (id: number, data: any) => request.post(`/engineering/printing/artworks/${id}/versions`, data),
+  nextVersion: (id: number) => request.get(`/engineering/printing/artworks/${id}/next-version`),
+  revise: (id: number, data: ArtworkDerivationCommand) => request.post(`/engineering/printing/versions/${id}/revisions`, data),
   editVersion: (id: number, data: any) => request.put(`/engineering/printing/versions/${id}`, data),
   submit: (id: number, data: any) => request.post(`/engineering/printing/versions/${id}/submit`, data),
   approve: (id: number, data: any) => request.post(`/engineering/printing/versions/${id}/approve`, data),

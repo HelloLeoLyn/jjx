@@ -5,10 +5,12 @@
         <el-option v-for="version in artwork.versions" :key="version.versionId" :value="version.versionId" :label="`${version.versionNo}${version.versionId === artwork.defaultVersionId ? ' · 当前' : ''} · ${ArtworkVersionStatusEnum.getLabel(version.status || '')}`" />
       </el-select>
       <el-button v-if="!creating" v-hasPermi="['engineering:film:edit']" :disabled="busy" @click="createVersion">新增版本</el-button>
+      <el-button v-if="selected && !creating" v-hasPermi="['engineering:film:edit']" :disabled="busy" @click="openRevision">基于此版修订</el-button>
       <el-button v-else :disabled="busy" @click="cancelCreate">取消新增</el-button>
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <template v-if="selected || creating">
+      <p v-if="!creating && selected?.sourceVersionId">修订来源：{{ selected.sourceArtworkNo }} / {{ selected.sourceVersionNo }}；原因：{{ selected.derivationReason }}</p>
       <p v-if="readOnly" class="muted">该版本{{ ArtworkVersionStatusEnum.getLabel(selected?.status || '') }}，内容只读；需要修改图纸或样式时请新增版本。</p>
       <el-form :disabled="busy" label-width="90px">
         <FilmVersionFields :key="commandId" ref="fields" :draft="draft" v-model:styles="styles" :source-id="creating ? undefined : selectedId" :draft-id="`film-edit-${commandId}`" :drawing-file-name="!creating && draft.drawingFileId === selected?.drawingFileId ? selected?.drawingFileName : undefined" :read-only="readOnly" :locked="saving" @uploaded="uploaded" @remove="removeDrawing" />
@@ -17,6 +19,7 @@
       <el-button v-if="!readOnly" v-hasPermi="['engineering:film:edit']" type="primary" :loading="saving" :disabled="busy && !saving" @click="save">{{ creating ? '保存新版本' : '保存版本' }}</el-button>
     </template>
     <el-empty v-else description="尚无版本，可新增版本补充图纸与样式" :image-size="60" />
+    <FilmDerivedVersion v-if="deriving && selected" :artwork="artwork" :source="selected" @cancel="deriving=false" @saved="revisionSaved" />
   </div>
 </template>
 
@@ -29,14 +32,16 @@ import type { ArtworkView, ArtworkCommand } from '@/types/engineering/printingAr
 import { readStyles, type FilmStyle } from '@/components/printing/printStyles'
 import { filmError, newFilmRequestId } from '../composables/useFilmManagement'
 import FilmVersionFields from './FilmVersionFields.vue'
+import FilmDerivedVersion from './FilmDerivedVersion.vue'
 
 const props = defineProps<{ artwork: ArtworkView; disabled?: boolean }>()
 const emit = defineEmits<{ saved: [versionId: number] }>()
 const fields = ref<InstanceType<typeof FilmVersionFields>>()
 const selectedId = ref<number>(), creating = ref(false), saving = ref(false), error = ref('')
+const deriving=ref(false)
 const selected = computed(() => props.artwork.versions?.find(version => version.versionId === selectedId.value))
 const readOnly = computed(() => !creating.value && selected.value?.status !== ArtworkVersionStatusEnum.DRAFT.value)
-const busy = computed(() => saving.value || !!fields.value?.uploading || !!props.disabled)
+const busy = computed(() => deriving.value || saving.value || !!fields.value?.uploading || !!props.disabled)
 const draft = reactive({ versionNo: '', technicalSpec: '', drawingFileId: undefined as number | undefined })
 const styles = ref<FilmStyle[]>([]), commandId = ref('')
 let snapshot = '', removedDrawing = false
@@ -64,6 +69,13 @@ async function selectVersion(id: number) {
 async function createVersion() {
   if (!await confirmDiscard()) return
   creating.value = true; reset()
+}
+async function openRevision() {
+  if(!await confirmDiscard()) return
+  deriving.value=true
+}
+function revisionSaved(id:number) {
+  deriving.value=false;selectedId.value=id;emit('saved',id)
 }
 async function cancelCreate() {
   if (!await confirmDiscard()) return

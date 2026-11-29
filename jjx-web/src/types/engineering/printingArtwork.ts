@@ -18,6 +18,10 @@ export interface ArtworkVersion {
   releasedBy?: string | null
   releasedTime?: string | null
   revision?: number
+  sourceVersionId?: number | null
+  sourceArtworkNo?: string | null
+  sourceVersionNo?: string | null
+  derivationReason?: string | null
 }
 
 export interface ArtworkFilm {
@@ -77,6 +81,12 @@ export interface ArtworkCommand {
   size?: string
   quantity?: number
   dueDate?: string
+}
+
+export interface ArtworkDerivationCommand {
+  draft: ArtworkCommand
+  sourceRevision: number
+  drawingMode: 'REUSE' | 'REPLACE'
 }
 
 /** 菲林主档分页，不以图纸/版本/菲林片是否存在过滤主档。 */

@@ -25,7 +25,7 @@ class ArtworkContractTest {
             var service=org.mockito.Mockito.mock(ArtworkService.class);
             var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(new ArtworkController(null,service))
                 .addInterceptors(new cn.dev33.satoken.interceptor.SaInterceptor()).build();
-            for(String path:java.util.List.of("/versions/1/approve","/versions/1/disable","/films/1/archive","/films/1/destroy")) {
+            for(String path:java.util.List.of("/versions/1/approve","/versions/1/disable","/films/1/archive","/films/1/destroy","/versions/1/revisions")) {
                 mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/engineering/printing"+path)
                         .contentType("application/json").content("{}"))
                     .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());

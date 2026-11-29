@@ -210,6 +210,7 @@
                 >
               </div>
               <div class="drawing-title">
+                <el-button v-hasPermi="['engineering:film:edit']" size="small" @click="derivationSource=selectedVersion">基于此版修订</el-button>
                 <strong>{{
                   selectedVersion.drawingFileName ||
                   (selectedVersion.drawingFileId
@@ -252,6 +253,7 @@
               </div>
               <el-empty v-else description="该版本尚无图纸" :image-size="70" />
               <div class="technical">
+                <p v-if="selectedVersion.sourceVersionId">修订来源：{{ selectedVersion.sourceArtworkNo }} / {{ selectedVersion.sourceVersionNo }}；原因：{{ selectedVersion.derivationReason }}</p>
                 <h3>技术要求</h3>
                 <p>{{ selectedVersion.technicalSpec || '未填写' }}</p>
                 <el-table :data="readStyles(selectedVersion.stylesJson)" size="small" border><el-table-column prop="styleNo" label="样式编号" /><el-table-column prop="name" label="样式名称" /><el-table-column prop="inkColor" label="油墨色号" /><el-table-column prop="inkNo" label="默认油墨" /></el-table>
@@ -615,6 +617,7 @@
         ></template
       >
     </el-dialog>
+    <FilmDerivedVersion v-if="derivationSource && detail" :artwork="detail" :source="derivationSource" @cancel="derivationSource=undefined" @saved="derivedSaved" />
     <el-dialog
       v-model="versionFormVisible"
       :title="versionDraft.versionId ? '编辑版本 / 图纸' : '新增版本'"
@@ -667,6 +670,7 @@
 import FilmBasicFields from './FilmBasicFields.vue'
 import FilmVersionFields from './FilmVersionFields.vue'
 import FilmVersionPanel from './FilmVersionPanel.vue'
+import FilmDerivedVersion from './FilmDerivedVersion.vue'
 import { readStyles, type FilmStyle } from '@/components/printing/printStyles'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -1091,6 +1095,12 @@ async function saveReceipt() {
 const masterStyles = ref<FilmStyle[]>([])
 const versionStyles = ref<FilmStyle[]>([])
 const versionFormVisible = ref(false)
+const derivationSource=ref<ArtworkVersion>()
+async function derivedSaved(id:number) {
+  derivationSource.value=undefined
+  await Promise.all([refreshDetails(),loadRows()])
+  selectedVersionId.value=id
+}
 const versionDraft = reactive({
   versionId: undefined as number | undefined,
   versionNo: '',

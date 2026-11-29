@@ -165,7 +165,7 @@ class FilmCreationServiceTest {
             user.when(SecurityUtils::getUsername).thenReturn("designer");
             service.create(command);
             com.fasterxml.jackson.databind.node.ObjectNode legacy = json.valueToTree(command);
-            legacy.remove(java.util.List.of("quantity", "dueDate", "drawingDocumentType"));
+            legacy.remove(java.util.List.of("quantity", "dueDate", "drawingDocumentType", "stylesJson"));
             var hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
                     .digest(json.writeValueAsBytes(java.util.List.of("ARTWORK", "createArtwork", 0, "designer", legacy))));
             assertEquals(hash, db.queryForObject("SELECT request_hash FROM engineering_resource_maintenance WHERE request_id=?", String.class, command.requestId()));

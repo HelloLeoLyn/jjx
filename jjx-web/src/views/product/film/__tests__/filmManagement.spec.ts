@@ -6,6 +6,7 @@ import FilmVersionFields from '../components/FilmVersionFields.vue'
 import FilmBasicFields from '../components/FilmBasicFields.vue'
 import FilmVersionPanel from '../components/FilmVersionPanel.vue'
 import { newFilmRequestId, useFilmManagement } from '../composables/useFilmManagement'
+vi.mock('@/api/inventory/material',()=>({materialApi:{search:vi.fn().mockResolvedValue({data:{records:[]}})}}))
 const api=vi.hoisted(()=>({list:vi.fn(),detail:vi.fn(),listRequests:vi.fn(),applyFilmRequest:vi.fn(),receiveFilmRequest:vi.fn(),create:vi.fn(),createWithInitialVersion:vi.fn(),edit:vi.fn(),createVersion:vi.fn(),editVersion:vi.fn(),submit:vi.fn(),approve:vi.fn(),reject:vi.fn(),release:vi.fn(),activate:vi.fn(),disable:vi.fn(),impact:vi.fn(),archiveFilm:vi.fn(),destroyFilm:vi.fn()}))
 vi.mock('@/api/product/film',()=>({printingArtworkApi:api}))
 vi.mock('@/api/product',()=>({listProductPage:vi.fn().mockResolvedValue({data:{records:[]}}),searchProduct:vi.fn().mockResolvedValue({data:[]}),getProductInfo:vi.fn().mockResolvedValue({data:{productId:10,productCode:'P10',productName:'产品10'}})}))

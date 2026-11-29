@@ -63,6 +63,18 @@ public class ArtworkController {
         return Result.success(service.execute("createVersion",id,command));
     }
 
+    @GetMapping("/artworks/{id}/next-version")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Map<String,Object>> nextVersion(@PathVariable long id) {
+        return Result.success(service.nextVersion(id));
+    }
+
+    @PostMapping("/versions/{id}/revisions")
+    @SaCheckPermission({"engineering:film:view","engineering:film:edit"})
+    public Result<Map<String,Object>> revise(@PathVariable long id,@RequestBody ArtworkDerivationCommand command) {
+        return Result.success(service.derive(id,command));
+    }
+
     @PutMapping("/versions/{id}")
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String,Object>> editVersion(@PathVariable long id, @RequestBody ArtworkCommands command) {
