@@ -79,13 +79,31 @@ class ScreenRepository {
         var rows = db.queryForList("""
             SELECT f.frame_id AS frameId, f.frame_no AS frameNo, f.frame_type AS frameType, f.location,
                    f.status, f.revision, f.remark,
-                   s.mesh, s.stretch_id AS stretchId,
-                   p.plate_id AS plateId, p.plate_no AS plateNo
+                   s.mesh, s.stretch_id AS stretchId, s.tension_n_cm AS tensionNcm,
+                   s.qualified, s.material AS stretchMaterial,
+                   p.plate_id AS plateId, p.plate_no AS plateNo, p.status AS plateStatus,
+                   p.sources_json AS sourcesJson, p.layout AS plateLayout,
+                   p.released_by AS releasedBy, p.released_time AS releasedTime
             FROM engineering_screen_frame f
             LEFT JOIN print_frame_stretch s ON s.open_frame_id=f.frame_id
             LEFT JOIN engineering_screen_plate p ON p.occupied_frame_id=f.frame_id
             """ + where + " ORDER BY f.frame_no LIMIT ? OFFSET ?",
             pageArgs.toArray());
+        for (var row : rows) {
+            Map<String,Object> plate=null, stretch=null;
+            if(row.get("plateId")!=null) {
+                plate=new LinkedHashMap<>();
+                for(String key:List.of("plateId","plateNo","frameId","sourcesJson","releasedBy","releasedTime")) plate.put(key,row.get(key));
+                plate.put("status",row.get("plateStatus")); plate.put("layout",row.get("plateLayout"));
+            }
+            if(row.get("stretchId")!=null) {
+                stretch=new LinkedHashMap<>();
+                for(String key:List.of("stretchId","mesh","tensionNcm","qualified")) stretch.put(key,row.get(key));
+                stretch.put("material",row.get("stretchMaterial"));
+            }
+            row.put("currentPlate",plate); row.put("currentStretch",stretch);
+            for(String key:List.of("plateStatus","sourcesJson","plateLayout","releasedBy","releasedTime","tensionNcm","qualified","stretchMaterial")) row.remove(key);
+        }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("records", rows);
         result.put("total", total == null ? 0 : total);
@@ -94,19 +112,29 @@ class ScreenRepository {
 
     /** 状态和身份条件在此过滤；工艺参数由 ScreenService 的统一规则判断。 */
     List<Map<String,Object>> usablePlateCandidates(long versionId) {
+        return usablePlateCandidates(List.of(versionId));
+    }
+
+    /** 一次只读本次齐套涉及的版本；按真实候选去重，参数规则仍归ScreenService。 */
+    List<Map<String,Object>> usablePlateCandidates(List<Long> versionIds) {
+        if(versionIds.isEmpty()) return List.of();
+        var placeholders=String.join(",",java.util.Collections.nCopies(versionIds.size(),"?"));
+        var args=new ArrayList<Object>(versionIds);args.addAll(versionIds);
         return db.queryForList("""
             SELECT p.plate_id,p.version_id,p.sources_json,p.position,s.mesh,s.tension_n_cm
             FROM engineering_screen_plate p
             JOIN print_artwork_version v ON v.version_id=p.version_id AND v.status='RELEASED'
             JOIN engineering_screen_frame f ON f.frame_id=p.frame_id
             JOIN print_frame_stretch s ON s.stretch_id=p.stretch_id AND s.open_frame_id=f.frame_id
-            WHERE (p.version_id=? OR JSON_CONTAINS(p.sources_json,JSON_OBJECT('versionId',?), '$')) AND p.v2_registered=1 AND p.status='RELEASED'
+            WHERE (p.version_id IN (%s) OR EXISTS (
+                SELECT 1 FROM JSON_TABLE(p.sources_json,'$[*]' COLUMNS(versionId BIGINT PATH '$.versionId')) selected_source
+                WHERE selected_source.versionId IN (%s))) AND p.v2_registered=1 AND p.status='RELEASED'
               AND p.washed_time IS NULL AND p.occupied_frame_id=f.frame_id
               AND f.del_flag='0' AND f.v2_registered=1 AND f.status='READY'
               AND s.qualified=1 AND s.end_time IS NULL
               AND NOT EXISTS (SELECT 1 FROM JSON_TABLE(p.sources_json,'$[*]' COLUMNS(versionId BIGINT PATH '$.versionId')) src
                 LEFT JOIN print_artwork_version sv ON sv.version_id=src.versionId WHERE sv.version_id IS NULL OR sv.status<>'RELEASED')
-            """, versionId,versionId);
+            """.formatted(placeholders,placeholders), args.toArray());
     }
 
     boolean occupied(long frame) {

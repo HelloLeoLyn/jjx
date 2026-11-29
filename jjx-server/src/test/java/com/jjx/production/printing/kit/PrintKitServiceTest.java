@@ -18,6 +18,8 @@ class PrintKitServiceTest {
     final InventoryAlertService materials=mock(InventoryAlertService.class);
     final PrintKitService service=new PrintKitService(db,new ObjectMapper(),screen,materials,null);
     {
+        when(screen.usablePlateCounter(anyList())).thenAnswer(inv -> (java.util.function.BiFunction<Long,String,Integer>)
+                (id,requirements)->screen.countUsablePlate(id,requirements));
         when(db.queryForList(contains("FROM production_order"),eq(1L)))
                 .thenReturn(List.of(Map.of("orderId",1L,"orderNo","MO1","productId",2L,"specVersionId",3L)));
         when(db.queryForList(contains("FROM engineering_resource_product_rel r"),eq(2L)))
@@ -42,6 +44,7 @@ class PrintKitServiceTest {
         assertFalse(((List<?>)result.get("warnings")).isEmpty());
         verify(screen,times(2)).countUsablePlate(5,"{\"meshMin\":120}");
         verify(screen,never()).countUsablePlate(anyLong());
+        verify(screen,times(2)).usablePlateCounter(List.of(5L));
     }
 
     @Test void absentOrInvalidSnapshotCannotPassOrCloseShortages() {
@@ -54,6 +57,19 @@ class PrintKitServiceTest {
             assertThrows(BusinessException.class,()->service.recheck(1));
         }
         verify(db,never()).update(anyString(),any(Object[].class));
+    }
+
+    @Test void twentyProcessesReadCandidatesOnceAndRetainDifferentFrozenRequirements() {
+        var items=new java.util.StringJoiner(",","{\"printingItems\":[","]}");
+        for(int i=1;i<=20;i++) items.add("{\"routingItemId\":"+i+",\"artworkVersionId\":5,\"requirements\":{\"meshMin\":"+(i<=10?120:300)+"}}");
+        snapshot(items.toString());
+        when(screen.usablePlateCounter(anyList())).thenReturn((id,requirements)->requirements.contains("300")?0:1);
+        var result=service.orderKit(1);
+        assertEquals(20,((List<?>)result.get("checks")).size());
+        assertEquals(10,((List<?>)result.get("gaps")).size());
+        assertEquals(false,result.get("ok"));
+        verify(screen,times(1)).usablePlateCounter(anyList());
+        verify(screen,never()).countUsablePlate(anyLong(),anyString());
     }
 
     @Test void explicitEmptyPrintingListIsVerifiedNonPrintingAndNoProductLinksIsUnknown() {

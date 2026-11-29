@@ -59,7 +59,7 @@ public class ArtworkRepository {
     /** P06/M1：图案分页列表（只读）。keyword 匹配图案编号/名称；status 匹配“存在该状态版本”。 */
     @Transactional(readOnly = true)
     public Map<String, Object> listArtworks(String keyword, String family, String status, int pageNum, int pageSize) {
-        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        StringBuilder where = new StringBuilder(" WHERE 1=1 ");
         List<Object> args = new ArrayList<>();
         if (keyword != null && !keyword.isBlank()) {
             where.append("""

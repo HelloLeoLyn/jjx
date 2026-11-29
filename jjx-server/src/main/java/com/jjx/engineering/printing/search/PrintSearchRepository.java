@@ -16,18 +16,16 @@ public interface PrintSearchRepository {
             "a.artwork_no, a.name, a.purpose, v.version_no, v.status AS version_status, " +
             "f.film_no, f.status AS film_status, p.plate_no, p.status AS plate_status, p.position, " +
             "fr.frame_no, fr.status AS frame_status, st.mesh, st.tension_n_cm, st.qualified, " +
-            "prod.product_code, prod.product_name, " +
+            "NULL product_code, NULL product_name, " +
             "CASE WHEN a.artwork_no = #{q} OR f.film_no = #{q} OR p.plate_no = #{q} OR fr.frame_no = #{q} THEN 0 " +
             "WHEN a.artwork_no LIKE CONCAT(#{q},'%') OR f.film_no LIKE CONCAT(#{q},'%') " +
             "OR p.plate_no LIKE CONCAT(#{q},'%') OR fr.frame_no LIKE CONCAT(#{q},'%') THEN 1 ELSE 2 END AS `rank` " +
             "FROM print_artwork_version v " +
             "JOIN print_artwork a ON a.artwork_id = v.artwork_id " +
             "LEFT JOIN print_film_copy f ON f.version_id = v.version_id " +
-            "LEFT JOIN engineering_screen_plate p ON p.version_id = v.version_id " +
+            "LEFT JOIN engineering_screen_plate p ON p.version_id = v.version_id AND p.film_copy_id=f.film_id " +
             "LEFT JOIN engineering_screen_frame fr ON fr.frame_id = p.frame_id " +
-            "LEFT JOIN print_frame_stretch st ON st.stretch_id = p.stretch_id " +
-            "LEFT JOIN engineering_resource_product_rel rel ON rel.resource_type='ARTWORK' AND rel.resource_id=a.artwork_id AND rel.is_active=1 " +
-            "LEFT JOIN product prod ON prod.product_id = rel.product_id ";
+            "LEFT JOIN print_frame_stretch st ON st.stretch_id = p.stretch_id ";
 
     String FRAME_ROWS = "SELECT NULL artwork_id, NULL version_id, NULL film_id, NULL plate_id, f.frame_id, " +
             "NULL artwork_no, NULL name, NULL purpose, NULL version_no, NULL version_status, " +
@@ -36,7 +34,21 @@ public interface PrintSearchRepository {
             "NULL product_code, NULL product_name, " +
             "CASE WHEN f.frame_no = #{q} THEN 0 WHEN f.frame_no LIKE CONCAT(#{q},'%') THEN 1 ELSE 2 END AS `rank` " +
             "FROM engineering_screen_frame f " +
-            "LEFT JOIN (SELECT s1.* FROM print_frame_stretch s1 JOIN (SELECT frame_id, MAX(stretch_id) mid FROM print_frame_stretch GROUP BY frame_id) m ON m.mid=s1.stretch_id) st ON st.frame_id=f.frame_id ";
+            "LEFT JOIN print_frame_stretch st ON st.stretch_id=(SELECT last_stretch.stretch_id FROM print_frame_stretch last_stretch " +
+            "WHERE last_stretch.frame_id=f.frame_id ORDER BY last_stretch.stretch_id DESC LIMIT 1) ";
+
+    String PRODUCT_MATCH = "EXISTS (SELECT 1 FROM engineering_resource_product_rel rel JOIN product prod ON prod.product_id=rel.product_id " +
+            "WHERE rel.resource_type='ARTWORK' AND rel.resource_id=a.artwork_id AND rel.is_active=1 " +
+            "AND (prod.product_code LIKE CONCAT('%',#{t},'%') OR prod.product_name LIKE CONCAT('%',#{t},'%')))";
+    String GENERAL_FILTER = "WHERE 1=1 <foreach collection='tokens' item='t'> " +
+            "AND (a.artwork_no LIKE CONCAT('%',#{t},'%') OR a.name LIKE CONCAT('%',#{t},'%') " +
+            "OR v.version_no LIKE CONCAT('%',#{t},'%') OR f.film_no LIKE CONCAT('%',#{t},'%') " +
+            "OR p.plate_no LIKE CONCAT('%',#{t},'%') OR fr.frame_no LIKE CONCAT('%',#{t},'%') " +
+            "OR a.purpose LIKE CONCAT('%',#{t},'%') OR " + PRODUCT_MATCH + ") </foreach> " +
+            "<if test='productId != null'>AND EXISTS (SELECT 1 FROM engineering_resource_product_rel rel " +
+            "WHERE rel.resource_type='ARTWORK' AND rel.resource_id=a.artwork_id AND rel.is_active=1 AND rel.product_id=#{productId})</if> ";
+    String FRAME_FILTER = "WHERE f.del_flag='0' <foreach collection='tokens' item='t'> " +
+            "AND (f.frame_no LIKE CONCAT('%',#{t},'%') OR f.frame_type LIKE CONCAT('%',#{t},'%')) </foreach> ";
 
     // 实体网版场景按版面自身的 film_copy_id 关联，禁止把同版本其他底片拼到版面上。
     String PLATE_ROWS = "SELECT p.sources_json,p.layout,p.plate_id,p.plate_no,p.status plate_status,p.position,p.version_id,p.frame_id, " +
@@ -81,7 +93,12 @@ public interface PrintSearchRepository {
 
     // 先确定实体网版与可用性，再一次展开来源及样式；按样式分页，不把网版页交给前端展开。
     // 同版本同样式即使使用多张实体菲林也只返回一个候选；产品关系用 EXISTS 避免放大行数。
-    @Select({"<script>", "WITH plates AS (", PLATE_ROWS, "WHERE p.v2_registered=1), candidates AS (",
+    @Select({"<script>", "WITH plates AS (", PLATE_ROWS, "WHERE p.v2_registered=1 ",
+            "<if test='productId != null'>AND EXISTS (SELECT 1 FROM JSON_TABLE(p.sources_json,'$[*]' COLUMNS(versionId BIGINT PATH '$.versionId')) selected_source " +
+            "JOIN print_artwork_version selected_version ON selected_version.version_id=selected_source.versionId " +
+            "JOIN engineering_resource_product_rel selected_rel ON selected_rel.resource_type='ARTWORK' AND selected_rel.resource_id=selected_version.artwork_id " +
+            "AND selected_rel.is_active=1 AND selected_rel.product_id=#{productId})</if>",
+            "), candidates AS (",
             "SELECT DISTINCT p.plate_id,p.plate_no,p.frame_id,p.frame_no,p.availability, " +
             "a.artwork_id,a.artwork_no,a.name,v.version_id,v.version_no, " +
             "src.style_no,src.style_name,src.ink_color,src.ink_no,src.ink_material_id " +
@@ -111,26 +128,29 @@ public interface PrintSearchRepository {
     IPage<PrintSearchRow> searchStyles(Page<PrintSearchRow> page, @Param("tokens") List<String> tokens,
                                       @Param("q") String q, @Param("productId") Long productId);
 
-    @Select({"<script>",
-            "SELECT * FROM (",
-            "(", ARTWORK_ROWS, "WHERE 1=1 ",
-            "<foreach collection='tokens' item='t'>",
-            "AND (a.artwork_no LIKE CONCAT('%',#{t},'%') OR a.name LIKE CONCAT('%',#{t},'%') " +
-            "OR v.version_no LIKE CONCAT('%',#{t},'%') OR f.film_no LIKE CONCAT('%',#{t},'%') " +
-            "OR p.plate_no LIKE CONCAT('%',#{t},'%') OR fr.frame_no LIKE CONCAT('%',#{t},'%') " +
-            "OR prod.product_code LIKE CONCAT('%',#{t},'%') OR prod.product_name LIKE CONCAT('%',#{t},'%') " +
-            "OR a.purpose LIKE CONCAT('%',#{t},'%'))",
-            "</foreach>",
-            "<if test='productId != null'>AND rel.product_id = #{productId} </if>",
-            ") UNION ALL (", FRAME_ROWS, "WHERE f.del_flag=0 ",
-            "<foreach collection='tokens' item='t'>",
-            "AND (f.frame_no LIKE CONCAT('%',#{t},'%') OR f.frame_type LIKE CONCAT('%',#{t},'%'))",
-            "</foreach>",
-            ")",
-            ") t ORDER BY t.`rank`, t.version_id, t.plate_id, t.frame_id",
+    @Select({"<script>", "SELECT * FROM ((",ARTWORK_ROWS,GENERAL_FILTER,
+            ") UNION ALL (",FRAME_ROWS,FRAME_FILTER,
+            ")) t ORDER BY t.`rank`,t.version_id,t.film_id,t.plate_id,t.frame_id",
             "</script>"})
     IPage<PrintSearchRow> search(Page<PrintSearchRow> page,
                                  @Param("tokens") List<String> tokens,
                                  @Param("q") String q,
                                  @Param("productId") Long productId);
+
+    @Select({"<script>","SELECT COUNT(*) FROM (SELECT v.version_id FROM print_artwork_version v ",
+            "JOIN print_artwork a ON a.artwork_id=v.artwork_id LEFT JOIN print_film_copy f ON f.version_id=v.version_id ",
+            "LEFT JOIN engineering_screen_plate p ON p.version_id=v.version_id AND p.film_copy_id=f.film_id ",
+            "LEFT JOIN engineering_screen_frame fr ON fr.frame_id=p.frame_id ",GENERAL_FILTER,
+            "UNION ALL SELECT NULL FROM engineering_screen_frame f ",FRAME_FILTER,
+            ") candidates","</script>"})
+    long countSearch(@Param("tokens") List<String> tokens,@Param("productId") Long productId);
+
+    @Select({"<script>","SELECT rel.resource_id AS artworkId, ",
+            "GROUP_CONCAT(p.product_code ORDER BY p.product_code SEPARATOR ' / ') AS productCode, ",
+            "GROUP_CONCAT(p.product_name ORDER BY p.product_code SEPARATOR ' / ') AS productName ",
+            "FROM engineering_resource_product_rel rel JOIN product p ON p.product_id=rel.product_id ",
+            "WHERE rel.resource_type='ARTWORK' AND rel.is_active=1 AND rel.resource_id IN ",
+            "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach>",
+            "GROUP BY rel.resource_id","</script>"})
+    List<java.util.Map<String,Object>> productsForArtworks(@Param("ids") List<Long> ids);
 }

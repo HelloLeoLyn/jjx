@@ -42,9 +42,11 @@ public class PrintKitService {
             """, productId);
         List<Map<String, Object>> items = new ArrayList<>();
         List<Map<String, Object>> gaps = new ArrayList<>();
+        var versions=rows.stream().filter(row->row.get("versionId")!=null).map(row->((Number)row.get("versionId")).longValue()).toList();
+        var counter=screenService.usablePlateCounter(versions);
         for (var row : rows) {
             long versionId = row.get("versionId") == null ? 0 : ((Number) row.get("versionId")).longValue();
-            int usable = versionId > 0 ? screenService.countUsablePlate(versionId) : 0;
+            int usable = versionId > 0 ? counter.apply(versionId,null) : 0;
             Map<String, Object> item = new LinkedHashMap<>(row);
             item.put("resourceType", "SCREEN_PLATE");
             item.put("need", 1);
@@ -88,6 +90,9 @@ public class PrintKitService {
                     var snapshot = json.readTree(String.valueOf(snapshots.getFirst().get("snapshot_json")));
                     var printing = snapshot == null ? null : snapshot.get("printingItems");
                     verified = printing != null && printing.isArray();
+                    var versions=new ArrayList<Long>();
+                    if(verified) printing.forEach(row->{if(row.path("artworkVersionId").asLong()>0) versions.add(row.path("artworkVersionId").asLong());});
+                    var counter=screenService.usablePlateCounter(versions);
                     if (verified) for (var row : printing) {
                         long versionId = row.path("artworkVersionId").asLong();
                         long routingItemId = row.path("routingItemId").asLong();
@@ -95,7 +100,7 @@ public class PrintKitService {
                             verified = false;
                             continue;
                         }
-                        int usable = screenService.countUsablePlate(versionId, row.get("requirements").toString());
+                        int usable = counter.apply(versionId, row.get("requirements").toString());
                         Map<String, Object> item = new LinkedHashMap<>();
                         item.put("resourceType", "SCREEN_PLATE");
                         item.put("routingItemId", routingItemId);

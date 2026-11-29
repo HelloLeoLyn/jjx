@@ -53,6 +53,22 @@ export function useCurrentPlates() {
     const current = generation
     const pending: (() => Promise<void>)[] = []
     rows.forEach(row => {
+      // 新列表携带当前页摘要；旧运行版本仍可补读，详情和手动重试继续取新鲜资料。
+      if ('currentPlate' in row && 'currentStretch' in row) {
+        if (row.plateId) {
+          const plate = row.currentPlate
+          states.value[Number(row.plateId)] = plate && Number(plate.plateId) === Number(row.plateId) && Number(plate.frameId) === Number(row.frameId)
+            ? { loading: false, error: '', plate }
+            : { loading: false, error: '网版与网框关联资料不一致，请刷新列表' }
+        }
+        if (row.stretchId) {
+          const stretch = row.currentStretch
+          stretches.value[Number(row.frameId)] = stretch && Number(stretch.stretchId) === Number(row.stretchId)
+            ? { loading: false, error: '', stretch }
+            : { loading: false, error: '当前绷网资料已变化，请刷新列表' }
+        }
+        return
+      }
       if (row.plateId) {
         states.value[Number(row.plateId)] = { loading: true, error: '' }
         pending.push(() => fetchPlate(Number(row.plateId), Number(row.frameId), current))

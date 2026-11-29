@@ -38,11 +38,27 @@ public class PrintSearchService {
         boolean stylesOnly = "STYLE".equalsIgnoreCase(option.getScene());
         // 排名表达式含绑定参数，保留为子查询计数，避免分页优化器生成带 ORDER BY 的聚合。
         if (platesOnly || stylesOnly) page.setOptimizeCountSql(false);
+        long total=0;
+        if(!platesOnly && !stylesOnly) {
+            total=repository.countSearch(tokens,option.getProductId());
+            page.setSearchCount(false);
+            if(total==0) return page;
+        }
         IPage<PrintSearchRow> result = stylesOnly
                 ? repository.searchStyles(page, tokens, option.getQ().trim(), option.getProductId()) : platesOnly
                 ? repository.searchPlates(page, tokens, option.getQ().trim(), option.getProductId())
                 : repository.search(page, tokens, option.getQ().trim(), option.getProductId());
         List<PrintSearchRow> rows = result.getRecords();
+        if(!platesOnly && !stylesOnly) {
+            result.setTotal(total);
+            var ids=rows.stream().map(PrintSearchRow::getArtworkId).filter(Objects::nonNull).distinct().toList();
+            var products=new java.util.HashMap<Long,java.util.Map<String,Object>>();
+            if(!ids.isEmpty()) for(var product:repository.productsForArtworks(ids)) products.put(((Number)product.get("artworkId")).longValue(),product);
+            for(var row:rows) {
+                var product=products.get(row.getArtworkId());
+                if(product!=null) {row.setProductCode((String)product.get("productCode"));row.setProductName((String)product.get("productName"));}
+            }
+        }
         for (PrintSearchRow row : rows) {
             if (stylesOnly) {
                 row.setDisplayName(row.getStyleName() + " / " + row.getArtworkNo() + " / " + row.getVersionNo() + " / " + row.getPlateNo());

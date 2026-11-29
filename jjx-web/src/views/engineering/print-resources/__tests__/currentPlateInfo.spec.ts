@@ -53,6 +53,20 @@ describe('当前页资料补读', () => {
     const w = shallowMount(defineComponent({ setup() { data = useCurrentPlates(); return () => null } }))
     return { w, data }
   }
+  it('新列表整页摘要不逐行发请求，仍校验身份且手动重试读取新鲜详情', async () => {
+    const { w, data } = host()
+    await data.load(Array.from({ length: 20 }, (_, index) => ({ frameId: 5 + index, plateId: 41 + index, stretchId: 7 + index,
+      currentPlate: { ...plate, plateId: 41 + index, frameId: 5 + index }, currentStretch: { stretchId: 7 + index, tensionNcm: 20 } })))
+    expect(api.getPrintPlate).not.toHaveBeenCalled(); expect(api.getPrintFrame).not.toHaveBeenCalled()
+    expect(Object.keys(data.states.value)).toHaveLength(20)
+    expect(data.stretches.value[5].stretch.tensionNcm).toBe(20)
+    await data.retry(row); expect(api.getPrintPlate).toHaveBeenCalledOnce()
+    await data.load([{ ...row, currentPlate: { ...plate, frameId: 999 }, currentStretch: null }])
+    expect(data.states.value[41].error).toContain('不一致')
+    expect(data.stretches.value[5].error).toContain('已变化')
+    expect(api.getPrintFrame).not.toHaveBeenCalled()
+    w.unmount()
+  })
   it('只读当前页关联资料，框版对应检查，失败可单独重试', async () => {
     const { w, data } = host()
     api.getPrintPlate.mockRejectedValueOnce(new Error('offline'))

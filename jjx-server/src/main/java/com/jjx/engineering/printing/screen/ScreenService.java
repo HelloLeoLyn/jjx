@@ -140,8 +140,26 @@ public class ScreenService {
 
     @Transactional(readOnly = true)
     public int countUsablePlate(long versionId, String requirements) {
-        var required = validateRequirements(requirements);
-        return (int) repo.usablePlateCandidates(versionId).stream()
+        return usablePlateCounter(List.of(versionId)).apply(versionId,requirements);
+    }
+
+    /** 仅存活于一次预检的候选快照；不缓存到后续操作，不替代实际用版锁校验。 */
+    @Transactional(readOnly = true)
+    public java.util.function.BiFunction<Long,String,Integer> usablePlateCounter(List<Long> versionIds) {
+        var requested=versionIds.stream().filter(Objects::nonNull).filter(id->id>0).distinct().toList();
+        var requestedSet=new java.util.HashSet<>(requested);
+        var grouped=new java.util.HashMap<Long,java.util.List<Map<String,Object>>>();
+        for(var row:repo.usablePlateCandidates(requested)) {
+            var identities=new java.util.HashSet<Long>();
+            identities.add(((Number)row.get("version_id")).longValue());
+            for(var source:readSources(Objects.toString(row.get("sources_json"),null))) identities.add(source.path("versionId").asLong());
+            for(long id:identities) if(requestedSet.contains(id)) grouped.computeIfAbsent(id,key->new java.util.ArrayList<>()).add(row);
+        }
+        return (versionId,requirements)->countCandidates(validateRequirements(requirements),grouped.getOrDefault(versionId,List.of()));
+    }
+
+    private int countCandidates(com.fasterxml.jackson.databind.JsonNode required,List<Map<String,Object>> candidates) {
+        return (int) candidates.stream()
                 .filter(row -> matchesRequirements(required, row.get("position"), row.get("mesh"), row.get("tension_n_cm")))
                 .filter(row -> selectedStylesMatch(required,Objects.toString(row.get("sources_json"),null)))
                 .count();

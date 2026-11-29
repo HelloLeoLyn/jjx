@@ -25,6 +25,8 @@ class PrintPlateSearchTest {
         if(admin!=null && schema!=null && schema.matches("jjx_print008_test_[0-9a-f]{32}")) admin.execute("DROP DATABASE "+schema);
     }
     PrintSearchService service;
+    PrintSearchRepository repository;
+    MybatisConfiguration configuration;
     @BeforeEach void setup() throws Exception {
         schema="jjx_print008_test_"+UUID.randomUUID().toString().replace("-","");
         admin=new JdbcTemplate(new DriverManagerDataSource("jdbc:mysql://127.0.0.1:3306/?useSSL=false&allowPublicKeyRetrieval=true","root",System.getenv("DB_PASS")));
@@ -50,13 +52,56 @@ class PrintPlateSearchTest {
         db.update("INSERT INTO product VALUES(11,'PRODUCT-A','面板产品'),(12,'PRODUCT-B','面板产品')");
         db.update("INSERT INTO engineering_resource_product_rel VALUES('ARTWORK',1,1,11),('ARTWORK',1,1,12)");
         db.execute("ALTER TABLE engineering_screen_plate ADD sources_json JSON NULL, ADD layout TEXT NULL");
+        db.execute("ALTER TABLE engineering_screen_frame ADD frame_type VARCHAR(200) NULL");
         var config = new MybatisConfiguration(); config.setMapUnderscoreToCamelCase(true); config.addMapper(PrintSearchRepository.class);
+        configuration=config;
         var pagination = new MybatisPlusInterceptor(); pagination.addInnerInterceptor(new PaginationInnerInterceptor(DbType.MYSQL));
         var factory = new MybatisSqlSessionFactoryBean(); factory.setDataSource(ds); factory.setConfiguration(config);
         factory.setPlugins(pagination); factory.setGlobalConfig(new GlobalConfig().setBanner(false));
-        service = new PrintSearchService(new SqlSessionTemplate(factory.getObject()).getMapper(PrintSearchRepository.class));
+        repository=new SqlSessionTemplate(factory.getObject()).getMapper(PrintSearchRepository.class);
+        service = new PrintSearchService(repository);
     }
     PrintSearchOption option(String q) { var o = new PrintSearchOption(); o.setQ(q); o.setScene("PLATE"); return o; }
+
+    @Test void unifiedSearchKeepsActualFilmPlatePairsAndProductLinksDoNotMultiplyRows() {
+        var o=option("面板产品");o.setScene(null);o.setPageSize(1);
+        var first=service.search(o);assertEquals(2,first.getTotal());
+        assertEquals(3L,first.getRecords().getFirst().getFilmId());assertEquals(9L,first.getRecords().getFirst().getPlateId());
+        assertEquals("PRODUCT-A / PRODUCT-B",first.getRecords().getFirst().getProductCode());
+        o.setPageNum(2);var second=service.search(o);assertEquals(4L,second.getRecords().getFirst().getFilmId());
+        assertEquals(10L,second.getRecords().getFirst().getPlateId());
+        o.setQ("FILM-A PLATE-B");o.setPageNum(1);assertEquals(0,service.search(o).getTotal());
+        o.setQ("面板产品");o.setProductId(99L);assertEquals(0,service.search(o).getTotal());
+    }
+
+    @Test void unifiedSearchCostDoesNotExpandEveryProductFilmPlateCombination() {
+        var products=new java.util.ArrayList<Object[]>();var links=new java.util.ArrayList<Object[]>();
+        for(long id=100;id<1100;id++){products.add(new Object[]{id,"PRODUCT-"+id,"工艺产品"});links.add(new Object[]{"ARTWORK",1,1,id});}
+        db.batchUpdate("INSERT INTO product VALUES(?,?,?)",products);
+        db.batchUpdate("INSERT INTO engineering_resource_product_rel VALUES(?,?,?,?)",links);
+        String old="""
+            SELECT COUNT(*) FROM print_artwork_version v JOIN print_artwork a ON a.artwork_id=v.artwork_id
+            LEFT JOIN print_film_copy f ON f.version_id=v.version_id
+            LEFT JOIN engineering_screen_plate p ON p.version_id=v.version_id
+            LEFT JOIN engineering_resource_product_rel rel ON rel.resource_type='ARTWORK' AND rel.resource_id=a.artwork_id AND rel.is_active=1
+            LEFT JOIN product prod ON prod.product_id=rel.product_id WHERE prod.product_name LIKE '%产品%'
+            """;
+        assertEquals(4008,db.queryForObject(old,Integer.class));
+        assertEquals(2,repository.countSearch(java.util.List.of("产品"),null));
+        var params=new java.util.HashMap<String,Object>();params.put("tokens",java.util.List.of("产品"));params.put("productId",null);
+        var bound=configuration.getMappedStatement(PrintSearchRepository.class.getName()+".countSearch").getBoundSql(params);
+        var args=bound.getParameterMappings().stream().map(p->bound.hasAdditionalParameter(p.getProperty())?bound.getAdditionalParameter(p.getProperty()):params.get(p.getProperty())).toArray();
+        var oldTimes=new java.util.ArrayList<Double>();var newTimes=new java.util.ArrayList<Double>();
+        for(int i=0;i<10;i++) {
+            long start=System.nanoTime();db.queryForObject(old,Integer.class);double before=(System.nanoTime()-start)/1e6;
+            start=System.nanoTime();repository.countSearch(java.util.List.of("产品"),null);double after=(System.nanoTime()-start)/1e6;
+            if(i>=3){oldTimes.add(before);newTimes.add(after);}
+        }
+        java.util.Collections.sort(oldTimes);java.util.Collections.sort(newTimes);
+        System.out.println("PERF006 unified fixture: 2 films,2 plates,1002 products; old combinations=4008,new actual candidates=2; median count ms old="+oldTimes.get(3)+", new="+newTimes.get(3));
+        for(var plan:db.queryForList("EXPLAIN ANALYZE "+old)) System.out.println("PERF006 unified-old-plan "+plan.values().iterator().next());
+        for(var plan:db.queryForList("EXPLAIN ANALYZE "+bound.getSql(),args)) System.out.println("PERF006 unified-new-plan "+plan.values().iterator().next());
+    }
 
     @Test void styleCandidatesAreFlatUniqueAndPaginatedByStyleInsteadOfPlate() {
         db.update("UPDATE engineering_screen_plate SET sources_json=? WHERE plate_id=9",
