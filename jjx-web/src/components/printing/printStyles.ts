@@ -1,4 +1,4 @@
-export interface FilmStyle { styleNo?: string; name: string; inkColor: string }
+export interface FilmStyle { styleNo?: string; name: string; inkColor: string; inkNo?: string | null; inkMaterialId?: number | null }
 export interface PlateSource { artworkNo?: string; artworkName?: string; versionNo?: string; filmId: number; filmNo: string; versionId: number; styleNos?: string[]; styles: FilmStyle[] }
 export interface ProcessStyle { versionId: number; styleNo: string; inkColor?: string }
 export function readStyles(raw?: string | null): FilmStyle[] {

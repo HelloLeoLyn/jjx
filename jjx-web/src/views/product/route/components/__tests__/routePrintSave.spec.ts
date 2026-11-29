@@ -6,6 +6,9 @@ import { productRouteApi } from '@/api/product/routing'
 import PrintStyleSelector from '@/components/Selector/PrintStyleSelector.vue'
 import PrintPlateDetails from '@/components/printing/PrintPlateDetails.vue'
 import { printingSearchApi } from '@/api/engineering/printingSearch'
+import { ElMessageBox } from 'element-plus'
+import InkInput from '@/components/printing/InkInput.vue'
+vi.mock('@/api/inventory/material', () => ({ materialApi: { search: vi.fn().mockResolvedValue({ data: { records: [] } }) } }))
 
 vi.mock('@/api/engineering/printingSearch', () => ({ printingSearchApi: { search: vi.fn(), plate: vi.fn(async id => ({ data: { plateId: id, plateNo: `P${id}`, frameNo: 'F1', mesh: 200, tensionNCm: 22, availability: true } })) } }))
 
@@ -48,6 +51,7 @@ let stored: any
 const wrappers: ReturnType<typeof mount>[] = []
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm')
   vi.mocked(printingSearchApi.plate).mockImplementation(async id => ({ data: { plateId: id, plateNo: `P${id}`, frameNo: 'F1', mesh: 200, tensionNCm: 22, availability: true } }) as any)
   stored = null
   vi.mocked(productRouteApi.getEnabledProcesses).mockResolvedValue({ data: [] } as any)
@@ -114,6 +118,37 @@ async function save(wrapper: ReturnType<typeof mount>, close = false) {
 const printInput = (wrapper: ReturnType<typeof mount>) =>
   wrapper.find('input[placeholder="如：丝印/移印/网印"]')
 describe('印刷工序单行录入与保存', () => {
+  it('样式油墨自动带入，物料关联随手输解除，保存重开保留工序值', async () => {
+    const w = await open(); await addPrint(w, '印刷')
+    await choosePlate(w, { inkNo: '黑色油墨（INK001971）', inkMaterialId: 1982 })
+    expect(w.findComponent(InkInput).props()).toMatchObject({ inkNo: '黑色油墨（INK001971）', inkMaterialId: 1982 })
+    await save(w)
+    expect(JSON.parse(stored.items[0].customProcessParams)).toMatchObject({ inkNo: '黑色油墨（INK001971）', inkMaterialId: 1982 })
+    await w.find('input[aria-label="油墨"]').setValue('临时调配油墨')
+    await save(w)
+    expect(JSON.parse(stored.items[0].customProcessParams)).toMatchObject({ inkNo: '临时调配油墨', inkMaterialId: null })
+    await w.setProps({ modelValue: false }); await w.setProps({ routingId: 77, modelValue: true }); await flushPromises()
+    expect(w.findComponent(InkInput).props('inkNo')).toBe('临时调配油墨')
+    await choosePlate(w, { plateId: 8, inkNo: '来源已改变', inkMaterialId: 99 })
+    expect(w.findComponent(InkInput).props('inkNo')).toBe('临时调配油墨')
+    expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+  })
+  it('换样式可保留或替换当前油墨，关闭确认框不更换样式', async () => {
+    const w = await open(); await addPrint(w, '印刷')
+    await choosePlate(w, { inkNo: '默认黑', inkMaterialId: 1982 })
+    await w.find('input[aria-label="油墨"]').setValue('手改墨')
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+    await choosePlate(w, { versionId: 5, styleNo: 'B', inkNo: '默认白', inkMaterialId: 1983 })
+    expect(w.findComponent(InkInput).props('inkNo')).toBe('手改墨')
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('close')
+    await choosePlate(w, { versionId: 6, styleNo: 'C', inkNo: '默认红', inkMaterialId: 1984 })
+    await save(w); expect(JSON.parse(stored.items[0].printRequirements).styles[0].styleNo).toBe('B')
+    await choosePlate(w, { versionId: 6, styleNo: 'C', inkNo: '默认红', inkMaterialId: 1984 })
+    expect(w.findComponent(InkInput).props()).toMatchObject({ inkNo: '默认红', inkMaterialId: 1984 })
+    await choosePlate(w, { versionId: 7, styleNo: 'D' })
+    expect(w.findComponent(InkInput).props('inkNo')).toBe('')
+    expect(w.text()).toContain('未填写油墨')
+  })
   it('一次选中样式，三个字段可手改，新增编辑保存重开保留', async () => {
     const w = await open(); await addPrint(w, '旧名称'); await choosePlate(w)
     expect(w.findAll('input[type="radio"]')).toHaveLength(0)

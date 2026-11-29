@@ -84,11 +84,12 @@ public interface PrintSearchRepository {
     @Select({"<script>", "WITH plates AS (", PLATE_ROWS, "WHERE p.v2_registered=1), candidates AS (",
             "SELECT DISTINCT p.plate_id,p.plate_no,p.frame_id,p.frame_no,p.availability, " +
             "a.artwork_id,a.artwork_no,a.name,v.version_id,v.version_no, " +
-            "src.style_no,src.style_name,src.ink_color " +
+            "src.style_no,src.style_name,src.ink_color,src.ink_no,src.ink_material_id " +
             "FROM plates p JOIN JSON_TABLE(p.sources_json, '$[*]' COLUMNS(" +
             "source_version_id BIGINT PATH '$.versionId',film_id BIGINT PATH '$.filmId', " +
             "NESTED PATH '$.styles[*]' COLUMNS(style_no VARCHAR(100) PATH '$.styleNo', " +
-            "style_name VARCHAR(200) PATH '$.name',ink_color VARCHAR(100) PATH '$.inkColor'))) src " +
+            "style_name VARCHAR(200) PATH '$.name',ink_color VARCHAR(100) PATH '$.inkColor', " +
+            "ink_no VARCHAR(300) PATH '$.inkNo',ink_material_id BIGINT PATH '$.inkMaterialId'))) src " +
             "JOIN print_artwork_version v ON v.version_id=src.source_version_id " +
             "JOIN print_artwork a ON a.artwork_id=v.artwork_id " +
             "JOIN print_film_copy f ON f.film_id=src.film_id AND f.version_id=v.version_id " +

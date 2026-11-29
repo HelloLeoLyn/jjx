@@ -18,6 +18,7 @@ import java.util.*;
 public class PrintStyleService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
+    @org.springframework.beans.factory.annotation.Autowired private PrintInkService inks;
 
     public JsonNode read(String raw) {
         try { return raw == null || raw.isBlank() ? json.createArrayNode() : json.readTree(raw); }
@@ -69,7 +70,7 @@ public class PrintStyleService {
         String prefix=artworkSeries(artworkId);
         for (var style:input) {
             check(style.isObject(),"样式必须为对象");
-            style.fieldNames().forEachRemaining(k -> check(Set.of("styleNo","name","inkColor").contains(k),"未知样式字段："+k));
+            style.fieldNames().forEachRemaining(k -> check(Set.of("styleNo","name","inkColor","inkNo","inkMaterialId").contains(k),"未知样式字段："+k));
             String no=style.path("styleNo").asText("").trim();
             if (no.isEmpty()) no=next("YS",prefix);
             else check(old.contains(no),"样式编号由后端生成，不能挪用其它版本的样式编号");
@@ -77,7 +78,10 @@ public class PrintStyleService {
             check(style.path("name").isTextual() && (!style.has("inkColor") || style.path("inkColor").isTextual()),"样式名称和油墨色号必须为文本");
             String name=style.path("name").asText("").trim(),ink=style.path("inkColor").asText("").trim();
             check(!name.isEmpty() && name.length()<=100 && ink.length()<=100,"样式名称必填，名称和油墨色号最多100字");
-            result.addObject().put("styleNo",no).put("name",name).put("inkColor",ink);
+            if(style.has("inkNo") || style.has("inkMaterialId")) inks.validate(style);
+            var saved=result.addObject().put("styleNo",no).put("name",name).put("inkColor",ink);
+            if(style.has("inkNo")) saved.set("inkNo",style.get("inkNo"));
+            if(style.has("inkMaterialId")) saved.set("inkMaterialId",style.get("inkMaterialId"));
         }
         return result;
     }

@@ -12,6 +12,7 @@
       <p v-if="readOnly" class="muted">该版本{{ ArtworkVersionStatusEnum.getLabel(selected?.status || '') }}，内容只读；需要修改图纸或样式时请新增版本。</p>
       <el-form :disabled="busy" label-width="90px">
         <FilmVersionFields :key="commandId" ref="fields" :draft="draft" v-model:styles="styles" :source-id="creating ? undefined : selectedId" :draft-id="`film-edit-${commandId}`" :drawing-file-name="!creating && draft.drawingFileId === selected?.drawingFileId ? selected?.drawingFileName : undefined" :read-only="readOnly" :locked="saving" @uploaded="uploaded" @remove="removeDrawing" />
+        <el-form-item v-if="readOnly && styles.length" label="默认油墨"><span>{{ styles.map(style => `${style.name}：${style.inkNo || '未填写'}`).join('；') }}</span></el-form-item>
       </el-form>
       <el-button v-if="!readOnly" v-hasPermi="['engineering:film:edit']" type="primary" :loading="saving" :disabled="busy && !saving" @click="save">{{ creating ? '保存新版本' : '保存版本' }}</el-button>
     </template>

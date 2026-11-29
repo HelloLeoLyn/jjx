@@ -38,6 +38,8 @@ export interface PrintSearchRow {
   styleNo?: string
   styleName?: string
   inkColor?: string
+  inkNo?: string | null
+  inkMaterialId?: number | null
 }
 
 export interface PrintSearchParams {

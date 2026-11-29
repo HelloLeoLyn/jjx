@@ -3,6 +3,7 @@ package com.jjx.engineering.printing.screen;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.engineering.printing.artwork.PrintStyleService;
+import com.jjx.engineering.printing.artwork.PrintInkService;
 import com.jjx.system.utils.SecurityUtils;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -28,7 +29,8 @@ class PrintStyleMysqlTest {
     ObjectMapper json=new ObjectMapper();
     static final List<String> TABLES=List.of("print_artwork","print_artwork_version","print_film_copy",
         "engineering_screen_frame","print_frame_stretch","engineering_screen_plate","engineering_resource_maintenance",
-        "sys_number_sequence","engineering_resource_product_rel","product","print_use_segment","sales_sample_process");
+        "sys_number_sequence","engineering_resource_product_rel","product","print_use_segment","sales_sample_process",
+        "inventory_material_category","inventory_material");
     @BeforeAll static void database() {
         schema="jjx_print008_test_"+UUID.randomUUID().toString().replace("-","");
         admin=new JdbcTemplate(new DriverManagerDataSource("jdbc:mysql://127.0.0.1:3306/?useSSL=false&allowPublicKeyRetrieval=true", "root", System.getenv("DB_PASS")));
@@ -43,6 +45,7 @@ class PrintStyleMysqlTest {
         db=new JdbcTemplate(source);tx=new TransactionTemplate(new DataSourceTransactionManager(source));
         for(String table:TABLES) db.update("DELETE FROM "+table);
         styles=new PrintStyleService(db,json);screens=new ScreenService(new ScreenRepository(db),json);
+        ReflectionTestUtils.setField(styles,"inks",new PrintInkService(db,json));
         ReflectionTestUtils.setField(screens,"styles",styles);
         db.update("INSERT INTO print_artwork(artwork_id,artwork_no,name,family,number_series) VALUES(1,'YL1025','测试','面板','YL1025'),(2,'OTHER','测试二','面板','GY')");
         db.update("INSERT INTO print_artwork_version(version_id,artwork_id,version_no,status,styles_json) VALUES(11,1,'V1','RELEASED',?),(12,2,'V2','RELEASED',?)",
@@ -114,6 +117,26 @@ class PrintStyleMysqlTest {
         var saved=tx.execute(status->styles.saveStyles(1,first.toString(),first.toString()));
         assertEquals(first,saved);
         assertThrows(BusinessException.class,()->tx.execute(status->styles.saveStyles(2,first.toString(),null)));
+    }
+
+    @Test void defaultInkRoundTripValidationAndPlateSourceSnapshot() throws Exception {
+        db.update("INSERT INTO inventory_material_category(category_id,category_code,category_name,status) VALUES(31,'RAW_INK','油墨',1),(32,'OTHER','其它',1)");
+        db.update("INSERT INTO inventory_material(material_id,material_code,material_name,category_id,unit,status) VALUES(501,'INK-501','测试黑墨',31,'KG',1),(502,'OTHER-502','非油墨',32,'PCS',1),(503,'INK-503','停用油墨',31,'KG',0)");
+        String raw="[{\"name\":\"正面\",\"inkColor\":\"C001\",\"inkNo\":\"测试黑墨（INK-501）\",\"inkMaterialId\":501}]";
+        var saved=tx.execute(status->styles.saveStyles(1,raw,null));
+        assertEquals(501,saved.get(0).path("inkMaterialId").asLong());
+        assertEquals(saved,tx.execute(status->styles.saveStyles(1,saved.toString(),saved.toString())));
+        for(String invalid:List.of(raw.replace(":501",":999"),raw.replace(":501",":502"),raw.replace(":501",":503"),raw.replace(":501",":1.5")))
+            assertThrows(BusinessException.class,()->tx.execute(status->styles.saveStyles(1,invalid,null)));
+        var manual=tx.execute(status->styles.saveStyles(1,"[{\"name\":\"手输\",\"inkColor\":\"C001\",\"inkNo\":\"临时调配墨\",\"inkMaterialId\":null}]",null));
+        assertEquals("临时调配墨",manual.get(0).path("inkNo").asText());
+        assertThrows(BusinessException.class,()->tx.execute(status->styles.saveStyles(1,raw.replace("测试黑墨（INK-501）",""),null)));
+        db.update("UPDATE print_artwork_version SET styles_json=? WHERE version_id=11",saved.toString());
+        String source="[{\"filmId\":21,\"versionId\":11,\"styleNos\":[\""+saved.get(0).path("styleNo").asText()+"\"]}]";
+        var captured=tx.execute(status->styles.captureSources(source));
+        assertEquals("测试黑墨（INK-501）",captured.get(0).path("styles").get(0).path("inkNo").asText());
+        db.update("UPDATE print_artwork_version SET styles_json=? WHERE version_id=11",manual.toString());
+        assertEquals(501,captured.get(0).path("styles").get(0).path("inkMaterialId").asLong());
     }
 
     @Test void usableCountExcludesWrongParametersMaintenanceAndDisabledVersion() {

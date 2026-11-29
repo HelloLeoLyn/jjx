@@ -63,6 +63,8 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
 
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.screen.ScreenService screenService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.jjx.engineering.printing.artwork.PrintInkService printInkService;
 
     @Override
     public List<RoutingVersionRow> getObjectVersions(String outputType, Long outputId) {
@@ -1042,6 +1044,8 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
     /** P08：印刷工序若绑定图案版本，必须是已发布可用版本（不存在/已停用直接拒绝）。 */
     private void validateArtworkVersion(EngineeringRoutingItemDTO dto) {
         if (dto == null) return;
+        if ("PRINT".equals(dto.getMajorCategory()) && dto.getCustomProcessParams()!=null)
+            printInkService.validateParams(dto.getCustomProcessParams());
         Long versionId = dto.getArtworkVersionId();
         if (versionId != null) {
             if (versionId <= 0) throw new BusinessException("图案版本无效");

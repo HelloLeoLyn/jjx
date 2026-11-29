@@ -61,13 +61,15 @@ class PrintPlateSearchTest {
     @Test void styleCandidatesAreFlatUniqueAndPaginatedByStyleInsteadOfPlate() {
         db.update("UPDATE engineering_screen_plate SET sources_json=? WHERE plate_id=9",
             """
-            [{"versionId":2,"filmId":3,"styles":[{"styleNo":"A","name":"文字","inkColor":"RED"},{"styleNo":"B","name":"图标","inkColor":"BLUE"}]},
-             {"versionId":2,"filmId":4,"styles":[{"styleNo":"A","name":"文字","inkColor":"RED"}]}]
+            [{"versionId":2,"filmId":3,"styles":[{"styleNo":"A","name":"文字","inkColor":"RED","inkNo":"黑色油墨","inkMaterialId":501},{"styleNo":"B","name":"图标","inkColor":"BLUE"}]},
+             {"versionId":2,"filmId":4,"styles":[{"styleNo":"A","name":"文字","inkColor":"RED","inkNo":"黑色油墨","inkMaterialId":501}]}]
             """);
         var o=option("PLATE-A"); o.setScene("STYLE"); o.setPageSize(1);
         var first=service.search(o); assertEquals(2,first.getTotal());
         assertEquals("A",first.getRecords().getFirst().getStyleNo());
         assertEquals("RED",first.getRecords().getFirst().getInkColor());
+        assertEquals("黑色油墨",first.getRecords().getFirst().getInkNo());
+        assertEquals(501L,first.getRecords().getFirst().getInkMaterialId());
         assertTrue(first.getRecords().getFirst().getAvailability());
         assertNull(first.getRecords().getFirst().getSourcesJson());
         o.setPageNum(2); assertEquals("B",service.search(o).getRecords().getFirst().getStyleNo());

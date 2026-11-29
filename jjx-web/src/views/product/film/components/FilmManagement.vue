@@ -254,7 +254,7 @@
               <div class="technical">
                 <h3>技术要求</h3>
                 <p>{{ selectedVersion.technicalSpec || '未填写' }}</p>
-                <el-table :data="readStyles(selectedVersion.stylesJson)" size="small" border><el-table-column prop="styleNo" label="样式编号" /><el-table-column prop="name" label="样式名称" /><el-table-column prop="inkColor" label="油墨色号" /></el-table>
+                <el-table :data="readStyles(selectedVersion.stylesJson)" size="small" border><el-table-column prop="styleNo" label="样式编号" /><el-table-column prop="name" label="样式名称" /><el-table-column prop="inkColor" label="油墨色号" /><el-table-column prop="inkNo" label="默认油墨" /></el-table>
               </div>
               <div class="version-actions">
                 <el-button

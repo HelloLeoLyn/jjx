@@ -38,9 +38,16 @@ public final class ArtworkContentSnapshot {
         if (version.get("styles_json")!=null) {
             try {
                 var contentStyles=controlled.putArray("styles");
-                for (var style:json.readTree(version.get("styles_json").toString()))
-                    contentStyles.addObject().put("name",style.path("name").asText()).put("inkColor",style.path("inkColor").asText());
+                boolean hasInk=false;
+                for (var style:json.readTree(version.get("styles_json").toString())) {
+                    var content=contentStyles.addObject().put("name",style.path("name").asText()).put("inkColor",style.path("inkColor").asText());
+                    if(style.hasNonNull("inkNo") && !style.path("inkNo").asText().isBlank()) {
+                        content.set("inkNo",style.get("inkNo")); hasInk=true;
+                    }
+                    if(style.hasNonNull("inkMaterialId")) { content.set("inkMaterialId",style.get("inkMaterialId")); hasInk=true; }
+                }
                 controlled.put("algorithm","film-content-v2");
+                if(hasInk) controlled.put("algorithm","film-content-v3");
             } catch (JsonProcessingException e) { throw new IllegalStateException("版本样式格式异常",e); }
         }
         ObjectNode result=controlled.deepCopy();

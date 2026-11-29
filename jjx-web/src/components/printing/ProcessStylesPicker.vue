@@ -4,6 +4,7 @@
     <div v-for="item in available" :key="key(item)" style="display:flex;gap:10px;margin:6px 0;align-items:center">
       <el-checkbox :model-value="!!selected(item)" :disabled="readonly" @update:model-value="checked => toggle(item, !!checked)">{{ item.filmNo }} / {{ item.styleNo }} {{ item.name }}</el-checkbox>
       <el-input v-if="selected(item)" :model-value="selected(item)?.inkColor ?? item.inkColor" :disabled="readonly" maxlength="100" style="width:160px" placeholder="工序油墨色号" @update:model-value="v => updateInk(item, v)" />
+      <span>默认油墨：{{ item.inkNo || '未填写' }}</span>
     </div>
   </div>
 </template>

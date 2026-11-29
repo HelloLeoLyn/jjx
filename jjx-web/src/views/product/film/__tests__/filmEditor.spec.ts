@@ -8,6 +8,7 @@ import AttachmentCenter from '@/components/attachment/AttachmentCenter.vue'
 import VersionStylesEditor from '@/components/printing/VersionStylesEditor.vue'
 import { ArtworkVersionStatusEnum as Status } from '@/enums/product/film'
 import type { ArtworkView } from '@/types/engineering/printingArtwork'
+vi.mock('@/api/inventory/material', () => ({ materialApi: { search: vi.fn().mockResolvedValue({ data: { records: [] } }) } }))
 
 const api = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), edit: vi.fn(), createWithInitialVersion: vi.fn(), createVersion: vi.fn(), editVersion: vi.fn() }))
 const messages = vi.hoisted(() => ({ warning: vi.fn(), success: vi.fn(), error: vi.fn() }))
@@ -46,6 +47,16 @@ beforeEach(() => {
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
 
 describe('菲林新增编辑共用组件', () => {
+  it('只读版本显示发布时的默认油墨，草稿保存完整油墨引用', async () => {
+    const data = art()
+    data.versions![0].stylesJson = JSON.stringify([{ styleNo: 'A', name: '正面文字', inkColor: 'RED', inkNo: '发布黑墨', inkMaterialId: 1982 }])
+    const w = panel(data); await flushPromises()
+    expect(w.text()).toContain('正面文字：发布黑墨')
+    await state(w).selectVersion(12); await flushPromises()
+    w.findComponent(VersionStylesEditor).vm.$emit('update:modelValue', [{ styleNo: 'A', name: '草稿文字', inkColor: 'BLUE', inkNo: '草稿蓝墨', inkMaterialId: 1985 }])
+    await state(w).save()
+    expect(JSON.parse(api.editVersion.mock.calls[0][1].stylesJson)[0]).toMatchObject({ inkNo: '草稿蓝墨', inkMaterialId: 1985 })
+  })
   it('新增通过共用组件一次提交档案、图纸、技术要求及样式', async () => {
     const w = mount(FilmManagement, { global }); wrappers.push(w); await flushPromises()
     await state(w).openMaster(); await flushPromises()

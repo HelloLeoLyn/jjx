@@ -46,4 +46,6 @@ public class PrintSearchRow {
     private String styleNo;
     private String styleName;
     private String inkColor;
+    private String inkNo;
+    private Long inkMaterialId;
 }

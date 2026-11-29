@@ -15,11 +15,27 @@ import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
 class EngineeringRoutingPrintBindingTest {
+    @Test void invalidInkReferenceFailsBeforeInsertAndManualInkParamsArePassedToValidator() {
+        var mapper=mock(EngineeringRoutingItemMapper.class);
+        var service=new EngineeringRoutingServiceImpl(null,null,mapper,null,null,null);
+        var inks=mock(com.jjx.engineering.printing.artwork.PrintInkService.class);
+        ReflectionTestUtils.setField(service,"printInkService",inks);
+        var row=new EngineeringRoutingItemDTO();row.setMajorCategory("PRINT");
+        row.setCustomProcessParams("{\"inkNo\":\"黑墨\",\"inkMaterialId\":99}");
+        doThrow(new com.jjx.common.exception.BusinessException("无效油墨")).when(inks).validateParams(row.getCustomProcessParams());
+        assertThrows(com.jjx.common.exception.BusinessException.class,()->ReflectionTestUtils.invokeMethod(service,"saveItems",10L,List.of(row)));
+        verifyNoInteractions(mapper);
+        row.setCustomProcessParams("{\"inkNo\":\"手输油墨\",\"inkMaterialId\":null}");
+        ReflectionTestUtils.invokeMethod(service,"saveItems",10L,List.of(row));
+        verify(inks).validateParams(row.getCustomProcessParams());
+    }
     @Test void saveKeepsOptionalPlateAndIndependentRequirementsOnParentAndChild() {
         var mapper = mock(EngineeringRoutingItemMapper.class);
         var service = new EngineeringRoutingServiceImpl(null,null,mapper,null,null,null);
         var artwork = mock(ArtworkService.class);
         var screen = mock(ScreenService.class);
+        when(screen.validateRequirements(anyString())).thenAnswer(inv -> new com.fasterxml.jackson.databind.ObjectMapper().readTree((String)inv.getArgument(0)));
+        when(screen.normalizeStyleRequirements(anyLong(),anyString())).thenAnswer(inv -> inv.getArgument(1));
         ReflectionTestUtils.setField(service,"artworkService",artwork);
         ReflectionTestUtils.setField(service,"screenService",screen);
         var written = new ArrayList<EngineeringRoutingItem>();
