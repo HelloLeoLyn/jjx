@@ -11,7 +11,7 @@
       <el-tab-pane v-for="group in printGroups" :key="group.value" :name="group.value" :label="group.label">
         <el-table :data="group.rows" border size="small" :empty-text="`暂无${group.label}印刷工序`">
           <el-table-column :label="`${group.label}印序`" min-width="180"><template #default="{ row, $index }">{{ $index + 1 }}. {{ row.processName ?? printParams(row).printName ?? '' }}<div v-if="row.workInstruction" class="print-instruction">{{ row.workInstruction }}</div></template></el-table-column>
-          <el-table-column label="色号" min-width="100"><template #default="{ row }">{{ printParams(row).colorNo ?? '-' }}</template></el-table-column>
+          <el-table-column label="色号" min-width="100"><template #default="{ row }">{{ printingColor(row) ?? '-' }}</template></el-table-column>
           <el-table-column label="油墨编号" min-width="120"><template #default="{ row }">{{ printParams(row).inkNo ?? '-' }}</template></el-table-column>
           <template v-if="compactResources">
             <el-table-column label="网版" min-width="160"><template #default="{ row }">{{ printingBinding(row).defaultPlateNo || (printingBinding(row).defaultPlateId ? `网版 #${printingBinding(row).defaultPlateId}` : '未选择') }}</template></el-table-column>
@@ -74,7 +74,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/modules/user'
 import { normalizeWorkSpec, productWorkSpecApi, type ProductWorkSpec, type PrintRemarkHistory } from '@/api/product/workSpec'
 import { flowGroups, printParams } from './docset'
-import { processRowsForGroup, printingBinding, printingIdentity, printingRequirements, printingPlate, type SpecProcessRow } from './workSpecProcessRows'
+import { processRowsForGroup, printingBinding, printingColor, printingIdentity, printingRequirements, printingPlate, type SpecProcessRow } from './workSpecProcessRows'
 
 /** 传入 routingItems 时直接展示，可附带 workSpec；仅传 productId 时自主取数。 */
 const props = defineProps<{ productId?: number; workSpec?: ProductWorkSpec; routingItems?: SpecProcessRow[]; loading?: boolean; readOnly?: boolean; compactResources?: boolean }>()

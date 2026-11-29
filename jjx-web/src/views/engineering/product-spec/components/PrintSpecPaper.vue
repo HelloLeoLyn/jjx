@@ -31,7 +31,7 @@
 import { ref } from 'vue'
 import { printParams, type DocPage, type PaperTextLine } from './docset'
 import { useWorkSpecOverflow } from './useWorkSpecOverflow'
-import { printingBinding } from './workSpecProcessRows'
+import { printingBinding, printingColor } from './workSpecProcessRows'
 
 const props = defineProps<{ page: DocPage }>()
 const emit = defineEmits<{ overflow: [lines: PaperTextLine[]] }>()
@@ -47,18 +47,11 @@ function padded(group: PrintGroup): (Record<string, any> | null)[] {
 function sequence(group: PrintGroup, index: number) { return (props.page.continuation || 0) * (group.capacity || 1) + index + 1 }
 function value(row: Record<string, any> | null, key: string): string {
   if (!row) return ''
+  if (key === 'colorNo') return printingColor(row) ?? ''
   // 纸张展示只读取已有资料；历史快照不从当前工序或资源台账补值。
   const source = printingBinding(row)
   const params = printParams(source)
   if (key === 'name') return String(source.processName ?? params.printName ?? '')
-  if (key === 'colorNo') {
-    let requirements = source.requirements ?? source.printRequirements
-    if (typeof requirements === 'string') {
-      try { requirements = JSON.parse(requirements) } catch { return String(params.colorNo ?? '') }
-    }
-    if (Array.isArray(requirements?.styles) && requirements.styles.length)
-      return [...new Set(requirements.styles.map((style: { inkColor?: string }) => String(style.inkColor ?? params.colorNo ?? '')))].join(' / ')
-  }
   if (key === 'screenNo') {
     if (source.defaultPlateId || source.defaultPlateNo || source.defaultFrameNo)
       return [source.defaultPlateNo || (source.defaultPlateId ? `#${source.defaultPlateId}` : ''), source.defaultFrameNo].filter(Boolean).join(' / ')

@@ -8,6 +8,41 @@ export interface SpecProcessRow {
 export function printingBinding(row: SpecProcessRow): Record<string, any> {
   return row.printingSnapshot || row
 }
+
+/** 色号的共用展示入口：只读工序要求或发布快照，显式空值有效。 */
+export function printingColor(row: SpecProcessRow): string | undefined {
+  function object(raw: unknown): Record<string, any> | undefined {
+    if (raw == null || raw === '') return undefined
+    const value = typeof raw === 'string' ? JSON.parse(raw) : raw
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('色号资料格式异常')
+    return value
+  }
+  try {
+    const source = printingBinding(row)
+    const requirements = object(source.requirements ?? source.printRequirements)
+    const legacy = () => {
+      const color = object(source.customProcessParams)?.colorNo
+      if (color == null) return undefined
+      if (typeof color !== 'string' && typeof color !== 'number') throw new Error('色号格式异常')
+      return String(color)
+    }
+    if (requirements?.styles != null) {
+      if (!Array.isArray(requirements.styles)) throw new Error('样式格式异常')
+      if (requirements.styles.length) {
+        const colors = requirements.styles.map((style: unknown) => {
+          const item = object(style)
+          if (!item) throw new Error('样式格式异常')
+          if (item.inkColor != null && typeof item.inkColor !== 'string') throw new Error('样式色号格式异常')
+          return item.inkColor ?? legacy() ?? ''
+        })
+        return [...new Set(colors)].join(' / ')
+      }
+    }
+    return legacy()
+  } catch {
+    return '色号未核验'
+  }
+}
 export function printingIdentity(row: SpecProcessRow): string {
   const binding = printingBinding(row)
   if (!binding.artworkVersionId) return '图案版本未记录'

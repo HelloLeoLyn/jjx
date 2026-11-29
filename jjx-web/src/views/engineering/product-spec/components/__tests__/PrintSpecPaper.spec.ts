@@ -14,6 +14,13 @@ function render(row: Record<string, any>, overrides: Partial<DocPage> = {}) {
 }
 const values = (w: ReturnType<typeof mount>) => w.find('tbody tr').findAll('td').map(cell => cell.text())
 describe('印刷规范五栏纸张', () => {
+  it('共用取值保留多样式顺序，异常资料明确标记且不改变五栏', () => {
+    const w = render({ printRequirements: '{"styles":[{"inkColor":"C002"},{"inkColor":"C001"},{"inkColor":"C002"}]}', customProcessParams: '{"colorNo":"旧值"}' })
+    expect(values(w)[1]).toBe('C002 / C001')
+    const invalid = render({ printRequirements: '{bad', customProcessParams: '{"colorNo":"旧值"}' })
+    expect(values(invalid)[1]).toBe('色号未核验')
+    expect(invalid.findAll('th').map(th => th.text())).toEqual(['□ 面板印序', '色号', '油墨放置区', '网版放置区', '备注'])
+  })
   it('存在旧菲林字段仍只显示原五栏，印序不拼接版本及工艺参数', () => {
     const w = render({ processName: 'YL1025-F011', customProcessParams: JSON.stringify({ colorNo: 'C001', inkNo: 'XX', screenNo: '框01', filmNo: '不应加列' }),
       artworkVersionId: 10, artworkNo: '不应打印的图案', printRequirements: '{"meshMin":100}' })
