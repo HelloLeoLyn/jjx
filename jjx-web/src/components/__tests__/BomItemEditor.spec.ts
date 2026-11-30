@@ -593,3 +593,21 @@ describe('BOM明细一键清空（dev-20261121-002）', () => {
     expect(await exposed.prepareSpecifications()).toBe(true)
   })
 })
+
+describe('导入子料草稿的生产BOM入口', () => {
+  it('未关联显示保存方案，关联后改为编辑入口且保留原草稿', async () => {
+    const drafts = { '1': [{ materialName: '原料卷', widthMm: 100, pitchMm: 50, pcsPerPitch: 1 }] }
+    const { wrapper, row, state } = editor(original, { canManufacturing: true, layoutMaterialDrafts: drafts }, 'materialName', true, true)
+    await flushPromises()
+    expect(wrapper.findAll('button').some(b => b.text() === '保存BOM方案')).toBe(true)
+    row.subBomId = 124
+    await flushPromises()
+    expect(wrapper.findAll('button').some(b => b.text() === '保存BOM方案')).toBe(false)
+    const edit = wrapper.findAll('button').find(b => b.text() === '编辑生产BOM')!
+    expect(edit).toBeTruthy()
+    await edit.trigger('click')
+    expect(wrapper.emitted('manufacturing')?.at(-1)?.[0]).toMatchObject({ subBomId: 124 })
+    expect(wrapper.props('layoutMaterialDrafts')).toEqual(drafts)
+    expect(state.items[0].subBomId).toBe(124)
+  })
+})

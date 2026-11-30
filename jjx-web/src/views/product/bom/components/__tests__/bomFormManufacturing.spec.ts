@@ -569,3 +569,72 @@ describe('新建后版本回填与编辑防清空（dev-20261127-010）', () => 
     expect(state.isDirty).toBe(true)
   })
 })
+
+describe('导入父行采用已有方案后仍可进入生产BOM', () => {
+  const addDraft = (state: any, row: any) => {
+    state.layoutMaterialDrafts = { [String(row.itemId)]: [{ materialName: '原料', widthMm: 100, pitchMm: 50, pcsPerPitch: 1 }] }
+  }
+  it('暂不支持另存的多子料草稿不阻断打开已有方案，也不丢弃导入数据', async () => {
+    const { state } = await editingForm()
+    const row = state.formData.items[0]
+    row.subBomId = 124
+    addDraft(state, row)
+    state.layoutMaterialDrafts[String(row.itemId)].push({ materialName: '原料二', pcsPerPitch: 1 })
+    state.handleManufacturing(row)
+    expect(state.manufacturingVisible).toBe(true)
+    expect(state.manufacturingSubBomId).toBe(124)
+    expect(state.manufacturingDraftError).toContain('多条子料')
+    expect(state.layoutMaterialDrafts[String(row.itemId)]).toHaveLength(2)
+    expect(mocks.editEngineeringBom).not.toHaveBeenCalled()
+  })
+  it('父BOM只读时保留已关联方案的查看入口', async () => {
+    mocks.acquireBomEditSession.mockResolvedValue({
+      data: { leaseAvailable: true, acquired: false, occupied: true, ownerDisplayName: '李四' },
+    })
+    const { state } = await editingForm()
+    const row = state.formData.items[0]
+    row.subBomId = 124
+    addDraft(state, row)
+    expect(state.editSession.readOnly.value).toBe(true)
+    state.handleManufacturing(row)
+    expect(state.manufacturingVisible).toBe(true)
+    expect(state.manufacturingSubBomId).toBe(124)
+    expect(state.manufacturingDraftItems).toBeUndefined()
+    expect(state.layoutMaterialDrafts[String(row.itemId)]).toHaveLength(1)
+  })
+  it('已有引用也能打开候选并带入导入草稿；采用已有后重新进入不被重复另存拦截', async () => {
+    const { wrapper, state } = await editingForm()
+    const row = state.formData.items[0]
+    addDraft(state, row)
+    state.handleSaveManufacturingDraft(row)
+    expect(state.manufacturingVisible).toBe(true)
+    state.handleSchemeAdopt({ materialId: row.materialId, bomId: 124 })
+    state.manufacturingVisible = false
+    state.handleManufacturing(row)
+    await flushPromises()
+    expect(state.manufacturingVisible).toBe(true)
+    expect(state.manufacturingSubBomId).toBe(124)
+    expect(state.manufacturingDraftItems).toHaveLength(1)
+    expect(state.layoutMaterialDrafts[String(row.itemId)]).toHaveLength(1)
+    expect(state.manufacturingDraftOrigin.previousBomId).toBe(124)
+    expect(wrapper.findComponent({ name: 'ManufacturingBomDialogStub' }).props('subBomId')).toBe(124)
+  })
+  it('从已关联行明确另存新草稿后可以替换本行引用；迟到回填不能覆盖中途改选', async () => {
+    const { state } = await editingForm()
+    const row = state.formData.items[0]
+    row.subBomId = 124
+    addDraft(state, row)
+    state.handleManufacturing(row)
+    let origin = state.manufacturingDraftOrigin.key
+    state.handleManufacturingDraftSaved({ materialId: row.materialId, bomId: 130, originKey: origin })
+    expect(row.subBomId).toBe(130)
+    expect(state.layoutMaterialDrafts[String(row.itemId)]).toBeUndefined()
+    addDraft(state, row)
+    state.handleManufacturing(row)
+    origin = state.manufacturingDraftOrigin.key
+    row.subBomId = 999
+    state.handleManufacturingDraftSaved({ materialId: row.materialId, bomId: 131, originKey: origin })
+    expect(row.subBomId).toBe(999)
+    expect(state.layoutMaterialDrafts[String(row.itemId)]).toHaveLength(1)
+  })
+})

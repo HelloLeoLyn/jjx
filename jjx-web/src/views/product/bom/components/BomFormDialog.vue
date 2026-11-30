@@ -272,6 +272,7 @@
       :sub-bom-id="manufacturingSubBomId"
       :primary-bom-id="manufacturingPrimaryBomId"
       :initial-items="manufacturingDraftItems"
+      :initial-draft-error="manufacturingDraftError"
       :draft-origin-key="manufacturingDraftOrigin?.key"
       :readonly="editSession.readOnly.value"
       @adopt="handleSchemeAdopt"
@@ -466,8 +467,9 @@ const manufacturingRow = ref<EngineeringBomItem | null>(null)
 // 子料草稿独立存放，不进入 formData/items 或产品BOM请求。
 const layoutMaterialDrafts = ref<Record<string, BomLayoutMaterial[]>>({})
 const manufacturingDraftItems = ref<EngineeringBomItem[] | undefined>()
+const manufacturingDraftError = ref('')
 let layoutItemSeq = -1000000
-const manufacturingDraftOrigin = ref<{ key: string; itemId: number | undefined; materialId: number; generation: number } | null>(null)
+const manufacturingDraftOrigin = ref<{ key: string; itemId: number | undefined; materialId: number; generation: number; previousBomId: number | null } | null>(null)
 let manufacturingDraftSequence = 0
 /** getBomDetail 返回的 product.scheme_revision（提交主方案时用于乐观锁，防并发覆盖） */
 const schemeRevision = ref<number | null>(null)
@@ -524,30 +526,35 @@ const mergeSavedChoices = (
 }
 
 const handleManufacturing = (row: EngineeringBomItem) => {
+  if (!editSession.readOnly.value && (layoutMaterialDrafts.value[String(row.itemId)]?.length || 0) > 0) {
+    handleSaveManufacturingDraft(row)
+    return
+  }
   manufacturingDraftOrigin.value = null
   manufacturingDraftItems.value = undefined
+  manufacturingDraftError.value = ''
   manufacturingRow.value = row
   manufacturingVisible.value = true
 }
 
 const handleSaveManufacturingDraft = (row: EngineeringBomItem) => {
   if (!editSession.ensureEditable()) return
-  if (Number(row.subBomId) > 0) {
-    ElMessage.info('该父行已关联生产BOM，请使用已有方案，不能重复另存')
-    return
-  }
   if (!(Number(row.materialId) > 0)) {
     ElMessage.warning('请先为父行关联或新建产出物料，再另存生产BOM')
     return
   }
+  manufacturingDraftError.value = ''
   try {
     manufacturingDraftItems.value = manufacturingItemsFromLayout(layoutMaterialDrafts.value[String(row.itemId)] || [])
-    manufacturingDraftOrigin.value = { key: `${bomLoadGeneration}:${++manufacturingDraftSequence}:${row.itemId}`, itemId: row.itemId, materialId: Number(row.materialId), generation: bomLoadGeneration }
-    manufacturingRow.value = row
-    manufacturingVisible.value = true
   } catch (error) {
-    ElMessage.warning((error as Error).message)
+    manufacturingDraftItems.value = []
+    manufacturingDraftError.value = (error as Error).message
+    ElMessage.warning(manufacturingDraftError.value)
   }
+  // 导入草稿不可另存时，仍允许进入并采用该物料已有的正式方案。
+  manufacturingDraftOrigin.value = { key: `${bomLoadGeneration}:${++manufacturingDraftSequence}:${row.itemId}`, itemId: row.itemId, materialId: Number(row.materialId), generation: bomLoadGeneration, previousBomId: Number(row.subBomId) || null }
+  manufacturingRow.value = row
+  manufacturingVisible.value = true
 }
 
 const removeLayoutMaterial = (row: EngineeringBomItem) => {
@@ -564,6 +571,7 @@ const handleItemsCleared = () => {
   layoutImportExpandedRows.value = []
   layoutImportVisible.value = false
   manufacturingDraftItems.value = undefined
+  manufacturingDraftError.value = ''
   manufacturingDraftOrigin.value = null
   manufacturingRow.value = null
   manufacturingVisible.value = false
@@ -577,13 +585,14 @@ const handleManufacturingDraftSaved = (payload: { materialId: number; bomId: num
   const row = manufacturingRow.value
   if (row?.itemId !== origin.itemId || Number(payload.materialId) !== origin.materialId) return
   const current = bomItemEditorRef.value?.getItems?.().find((item: EngineeringBomItem) => item.itemId === row?.itemId)
-  if (!row || !current || Number(current.materialId) !== Number(payload.materialId) || Number(current.subBomId) > 0 || editSession.readOnly.value) {
+  if (!row || !current || Number(current.materialId) !== Number(payload.materialId) || (Number(current.subBomId) || null) !== origin.previousBomId || editSession.readOnly.value) {
     ElMessage.warning('生产BOM已保存，但父行已变化或不可编辑，请重新选择该方案后采用')
     return
   }
   handleSchemeAdopt(payload)
   delete layoutMaterialDrafts.value[String(row.itemId)]
   manufacturingDraftItems.value = undefined
+  manufacturingDraftError.value = ''
   manufacturingDraftOrigin.value = null
   ElMessage.success('生产BOM已另存并回填父行，请保存产品BOM以持久化关联')
 }
@@ -624,6 +633,7 @@ const handlePrimaryChange = (payload: { materialId: number; bomId: number }) => 
 const resetSchemeContext = () => {
   layoutMaterialDrafts.value = {}
   manufacturingDraftItems.value = undefined
+  manufacturingDraftError.value = ''
   manufacturingDraftOrigin.value = null
   manufacturingRow.value = null
   manufacturingVisible.value = false

@@ -65,17 +65,27 @@
         >
       </div>
       <el-table
-        :data="current.options"
+        :data="schemeRows"
         size="small"
         border
-        row-key="bomId"
+        row-key="selectionKey"
         empty-text="该产出物料尚无已保存的生产BOM，可新建"
       >
-        <el-table-column label="方案编码" prop="bomCode" min-width="150" show-overflow-tooltip />
+        <el-table-column label="选择" width="65" align="center">
+          <template #default="{ row }">
+            <el-radio :model-value="selectedSchemeKey" :value="row.selectionKey"
+              :name="`scheme-${current.key}`" :aria-label="row.bomCode" :disabled="actionBusy || !!row.blockedReason"
+              @change="selectSchemeRow(row)"><span /></el-radio>
+          </template>
+        </el-table-column>
+        <el-table-column label="方案编码" min-width="190">
+          <template #default="{ row }">{{ row.bomCode }}<div v-if="row.blockedReason" class="draft-error">{{ row.blockedReason }}</div></template>
+        </el-table-column>
         <el-table-column label="版本" prop="bomVersion" width="90" />
         <el-table-column label="状态" width="100">
           <template #default="scope">
-            <el-tag size="small" :type="statusTag(scope.row.approveStatus)">{{
+            <el-tag v-if="scope.row.temporary" size="small" type="info">未保存</el-tag>
+            <el-tag v-else size="small" :type="statusTag(scope.row.approveStatus)">{{
               statusLabel(scope.row.approveStatus)
             }}</el-tag>
           </template>
@@ -83,29 +93,10 @@
         <el-table-column label="投入行数" prop="itemCount" width="90" align="center" />
         <el-table-column label="主方案" width="90" align="center">
           <template #default="scope">
-            <el-tag v-if="isPrimaryScheme(scope.row.bomId)" type="success" size="small"
+            <el-tag v-if="scope.row.bomId && isPrimaryScheme(scope.row.bomId)" type="success" size="small"
               >主方案</el-tag
             >
             <span v-else>—</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="250">
-          <template #default="scope">
-            <el-tag
-              v-if="current.selectedBomId === scope.row.bomId"
-              type="info"
-              size="small"
-              style="margin-right: 6px"
-              >当前查看</el-tag
-            >
-            <el-button
-              v-else
-              link
-              type="primary"
-              size="small"
-              :disabled="actionBusy" @click="selectSchemeByBomId(scope.row.bomId)"
-              >查看/编辑</el-button
-            >
           </template>
         </el-table-column>
       </el-table>
@@ -204,7 +195,7 @@
           :loading="saving && !completing"
           :disabled="!editable || actionBusy"
           @click="saveOnly"
-          >仅保存</el-button
+          >{{ isImportDraft ? '保存为新方案' : '仅保存' }}</el-button
         >
         <el-button
           v-if="canAdoptVisible && current.draft.bomId && !currentDirty"
@@ -220,7 +211,7 @@
           :loading="completing"
           :disabled="!editable || actionBusy"
           @click="saveAndAdopt"
-          >保存并采用</el-button
+          >{{ isImportDraft ? '保存为新方案并采用' : '保存并采用' }}</el-button
         >
       </div>
     </template>
@@ -318,8 +309,9 @@ interface Props {
   /** 本产品该物料已保存的主方案 */
   primaryBomId?: number | null
   readonly?: boolean
-  /** 显式另存入口的前端子料草稿；只用于新建根方案，不自动保存或选择已有方案。 */
+  /** 根层的前端导入草稿候选；保留已有引用，不自动保存或采用。 */
   initialItems?: EngineeringBomItem[]
+  initialDraftError?: string
   draftOriginKey?: string
 }
 
@@ -351,8 +343,11 @@ const visible = computed({
 const loading = ref(false)
 const saving = ref(false)
 const completing = ref(false)
-const actionBusy = computed(() => loading.value || saving.value || completing.value)
+const switchingScheme = ref(false)
+const actionBusy = computed(() => loading.value || saving.value || completing.value || switchingScheme.value)
 let savedInitialDraft: { frameKey: string; bomId: number; originKey?: string } | null = null
+/** 导入草稿只驻留本次窗口，切换已有方案时保留同一份草稿，不生成伪造bomId。 */
+const importDraft = ref<{ frameKey: string; draft: ManufacturingDraft; baseline: string; setPrimary: boolean } | null>(null)
 const itemTableRef = ref<{ validate?: (items?: EngineeringBomItem[]) => string } | null>(null)
 /** 当前产品上下文下的主方案覆盖（按 materialId 记录，跨层生效） */
 const primaryOverride = ref<{ materialId: number; bomId: number } | null>(null)
@@ -512,6 +507,27 @@ watch(
 const frameDirty = (frame: Frame): boolean => serializeDraft(frame.draft) !== frame.baseline
 const anyDirty = (): boolean => stack.value.some((frame) => frameDirty(frame))
 const currentDirty = computed(() => frameDirty(current.value))
+const isImportDraft = computed(() => activeIndex.value === 0 && !!importDraft.value
+  && current.value.key === importDraft.value.frameKey && current.value.draft === importDraft.value.draft)
+type SchemeRow = Partial<ManufacturingScheme> & { selectionKey: string; bomCode: string; temporary?: 'import' | 'new'; blockedReason?: string }
+const selectedSchemeKey = computed(() => isImportDraft.value ? 'import'
+  : current.value.draft.bomId ? `saved:${current.value.draft.bomId}` : 'new')
+const schemeRows = computed<SchemeRow[]>(() => {
+  const frame = current.value
+  const rows: SchemeRow[] = frame.options.map(option => ({ ...option, selectionKey: `saved:${option.bomId}` }))
+  if (frame.draft.bomId && !rows.some(row => Number(row.bomId) === Number(frame.draft.bomId))) {
+    rows.unshift({ bomId: frame.draft.bomId, bomCode: frame.draft.bomCode || '已保存方案',
+      bomVersion: frame.draft.bomVersion, approveStatus: frame.approveStatus ?? undefined,
+      itemCount: frame.draft.items.length, selectionKey: `saved:${frame.draft.bomId}` })
+  }
+  if (!frame.draft.bomId && !isImportDraft.value) rows.unshift({ selectionKey: 'new',
+    temporary: 'new', bomCode: '新建方案草稿', bomVersion: '待保存', itemCount: frame.draft.items.length })
+  if (activeIndex.value === 0 && importDraft.value?.frameKey === frame.key) rows.unshift({
+    selectionKey: 'import', temporary: 'import', bomCode: '本次 Excel 导入草稿',
+    bomVersion: '待保存', itemCount: importDraft.value.draft.items.length, blockedReason: props.initialDraftError,
+  })
+  return rows
+})
 
 const hasProductContext = computed(() => Number(props.productId) > 0)
 /**
@@ -526,7 +542,7 @@ const canSetPrimary = computed(() => canEditStored.value)
 /** 新建/已存方案分开判断：add-only 只能新建，edit-only 只能改已存方案。 */
 const editable = computed(
   () =>
-    !editSession.readOnly.value &&
+    !editSession.readOnly.value && !(isImportDraft.value && props.initialDraftError) &&
     (Number(current.value.draft.bomId) ? canEditStored.value : canCreate.value)
 )
 const canAdoptVisible = computed(() => canCreate.value || canEditStored.value)
@@ -606,21 +622,21 @@ const schemeText = (bomId?: number | null): string => {
   return text || '已选方案'
 }
 
-const currentSchemeLabel = computed(() =>
-  schemeText(current.value.selectedBomId ?? current.value.subBomId ?? current.value.draft.bomId)
-)
+const currentSchemeLabel = computed(() => isImportDraft.value ? '本次 Excel 导入草稿'
+  : !current.value.draft.bomId ? '新建方案草稿'
+  : schemeText(current.value.selectedBomId ?? current.value.draft.bomId))
 
 const primarySchemeLabel = computed(() => schemeText(primaryBomId.value))
 
 const currentStatusLabel = computed(() => {
   const status = current.value.approveStatus
-  return status == null ? '—' : statusLabel(status)
+  return !current.value.draft.bomId ? '未保存' : status == null ? '—' : statusLabel(status)
 })
 
 const pathNodes = computed(() =>
   stack.value.slice(0, activeIndex.value + 1).map((frame) => ({
     materialId: frame.material.materialId,
-    bomId: frame.selectedBomId ?? frame.subBomId,
+    bomId: frame.selectedBomId ?? frame.draft.bomId,
     materialCode: frame.archive?.materialCode || frame.material.materialCode,
     materialName: frame.archive?.materialName || frame.material.materialName,
   }))
@@ -637,6 +653,7 @@ const canAdopt = computed(() => {
 })
 
 const footerTip = computed(() => {
+  if (isImportDraft.value) return '本次导入草稿尚未保存；切换已有方案会保留草稿，保存后生成新方案'
   if (currentDirty.value) return '当前方案有未保存的修改'
   if (activeIndex.value > 0) {
     return '采用只回填直接上层投入行；上层保存后才持久化关联，产品BOM最后保存'
@@ -765,6 +782,7 @@ const resetStack = (): void => {
   primaryOverride.value = null
   pendingPrimary.value = {}
   savedInitialDraft = null
+  importDraft.value = null
 }
 
 // ==================== 未保存处理 ====================
@@ -792,6 +810,7 @@ const resolveDirty = async (
 }
 
 const resolveLeave = async (): Promise<boolean> => {
+  if (!await allowHiddenImportLeave('关闭')) return false
   if (!anyDirty()) return true
   const ancestorDirty = stack.value
     .slice(0, activeIndex.value)
@@ -838,25 +857,61 @@ const selectSchemeByBomId = async (bomId: number): Promise<void> => {
   if (actionBusy.value) return
   const frame = current.value
   if (Number(frame.selectedBomId) === Number(bomId)) return
-  const resolved = await resolveDirty('保存并切换', '放弃修改')
-  if (resolved === 'cancel') return
-  frame.setPrimaryOnAdopt = false
+  switchingScheme.value = true
   try {
+    const resolved = isImportDraft.value ? 'saved' : await resolveDirty('保存并切换', '放弃修改')
+    if (resolved === 'cancel' || !props.modelValue || current.value.key !== frame.key) return
     loading.value = true
+    if (isImportDraft.value && importDraft.value) importDraft.value.setPrimary = frame.setPrimaryOnAdopt
     await loadScheme(frame, Number(bomId))
+    frame.setPrimaryOnAdopt = false
     void loadArchive(frame)
   } catch (error) {
     console.error('加载生产BOM失败:', error)
     ElMessage.error('加载生产BOM失败')
   } finally {
     loading.value = false
+    switchingScheme.value = false
   }
+}
+
+const selectImportDraft = async (): Promise<void> => {
+  const saved = importDraft.value
+  const frame = current.value
+  if (actionBusy.value || !saved || props.initialDraftError || activeIndex.value !== 0 || saved.frameKey !== frame.key || isImportDraft.value) return
+  switchingScheme.value = true
+  try {
+    const resolved = await resolveDirty('保存并切换', '放弃修改')
+    if (resolved === 'cancel' || !props.modelValue || current.value.key !== frame.key) return
+    frame.draft = saved.draft
+    frame.baseline = saved.baseline
+    frame.selectedBomId = null
+    frame.approveStatus = null
+    frame.setPrimaryOnAdopt = saved.setPrimary
+  } finally { switchingScheme.value = false }
+}
+const selectSchemeRow = async (row: SchemeRow): Promise<void> => {
+  if (row.temporary === 'import') await selectImportDraft()
+  else if (row.bomId) await selectSchemeByBomId(row.bomId)
+}
+/** 隐藏草稿被修改后，离开窗口须明确放弃；原始导入数据仍由父页保留。 */
+const allowHiddenImportLeave = async (action: string): Promise<boolean> => {
+  const saved = importDraft.value
+  if (!saved || isImportDraft.value || serializeDraft(saved.draft) === saved.baseline) return true
+  try {
+    await ElMessageBox.confirm(`本次导入草稿有未保存的修改，${action}会放弃这些修改；原始导入草稿仍保留在父页。`, '未保存提醒', {
+      confirmButtonText: `放弃修改并${action}`, cancelButtonText: '继续编辑', type: 'warning',
+      distinguishCancelAndClose: true, closeOnClickModal: false,
+    })
+    return true
+  } catch { return false }
 }
 
 const startNewScheme = async (): Promise<void> => {
   if (!canCreate.value || actionBusy.value) return
-  const resolved = await resolveDirty('保存并新建', '放弃修改')
+  const resolved = isImportDraft.value ? 'saved' : await resolveDirty('保存并新建', '放弃修改')
   if (resolved === 'cancel') return
+  if (isImportDraft.value && importDraft.value) importDraft.value.setPrimary = current.value.setPrimaryOnAdopt
   resetDraft(current.value)
 }
 
@@ -1028,7 +1083,7 @@ const saveScheme = async (): Promise<boolean> => {
   const frame = current.value
   const productId = props.productId
   const isNewScheme = !Number(frame.draft.bomId)
-  const fromInitialDraft = isNewScheme && activeIndex.value === 0 && props.initialItems !== undefined
+  const fromInitialDraft = isNewScheme && isImportDraft.value
   const draftOriginKey = props.draftOriginKey
   const message = validateDraft()
   if (message) {
@@ -1088,6 +1143,7 @@ const saveScheme = async (): Promise<boolean> => {
     flushPendingPrimary()
     if (fromInitialDraft) {
       savedInitialDraft = { frameKey: frame.key, bomId: Number(detail.bomId), originKey: draftOriginKey }
+      importDraft.value = null
     }
     return true
   } catch (error) {
@@ -1191,6 +1247,7 @@ const completeAdoption = async (persist: boolean): Promise<boolean> => {
   const setPrimary = frame.setPrimaryOnAdopt && canSetPrimary.value && hasProductContext.value
   completing.value = true
   try {
+    if (activeIndex.value === 0 && !await allowHiddenImportLeave('采用此方案')) return false
     if (persist && !await saveScheme()) return false
     if (!props.modelValue || current.value.key !== frame.key || props.productId !== productId) return false
     if (!await adoptScheme()) return false
@@ -1260,7 +1317,7 @@ watch(
       return
     }
     resetStack()
-    if (props.initialItems !== undefined && !props.subBomId) {
+    if (props.initialItems !== undefined) {
       const frame = current.value
       resetDraft(frame)
       frame.draft.items = props.initialItems.map((item) => normalizeItem({ ...item }))
@@ -1268,9 +1325,13 @@ watch(
         if (Number(item.materialId) > 0) return
         seededItems.set(item, seedParameters(item))
       })
+      frame.baseline = serializeDraft(frame.draft)
+      importDraft.value = { frameKey: frame.key, draft: frame.draft, baseline: frame.baseline, setPrimary: false }
       loading.value = true
       try {
         await refreshOptions(frame)
+        const preferred = props.subBomId || (props.initialDraftError ? frame.options[0]?.bomId : null)
+        if (preferred) await loadScheme(frame, Number(preferred))
         await loadArchive(frame)
       } catch (error) {
         console.error('加载生产BOM候选失败，保留另存草稿:', error)
@@ -1318,6 +1379,11 @@ defineExpose({
   handlePathNavigate,
   chainReachable,
   selectSchemeByBomId,
+  selectImportDraft,
+  selectSchemeRow,
+  schemeRows,
+  selectedSchemeKey,
+  isImportDraft,
   startNewScheme,
   reloadOptions,
   resolveLeave,
@@ -1332,6 +1398,7 @@ defineExpose({
 </script>
 
 <style scoped>
+.draft-error { color: var(--el-color-warning); font-size: 12px; margin-top: 4px; }
 .dialog-header {
   display: flex;
   align-items: baseline;

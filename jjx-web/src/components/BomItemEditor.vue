@@ -399,7 +399,7 @@
             <el-button
               v-if="
                 showManufacturing(scope.row) &&
-                !hasLayoutMaterialDraft(scope.row) &&
+                (!hasLayoutMaterialDraft(scope.row) || Number(scope.row.subBomId) > 0) &&
                 (!quickMode || Number(scope.row.subBomId) > 0)
               "
               link
@@ -413,6 +413,7 @@
               v-if="
                 scope.row.materialId &&
                 hasLayoutMaterialDraft(scope.row) &&
+                !(Number(scope.row.subBomId) > 0) &&
                 !isPendingRemove(scope.row)
               "
               link
