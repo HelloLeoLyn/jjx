@@ -135,8 +135,9 @@ public class WorkSpecDocsetSnapshotService {
             String requirements = row.path("printRequirements").isObject()
                     ? row.path("printRequirements").toString() : row.path("printRequirements").asText(null);
             JsonNode required = screenService.validateRequirements(requirements);
-            if (row.hasNonNull("defaultPlateId")) screenService.requireUsablePlate(versionId,
-                    row.get("defaultPlateId").longValue(), requirements);
+            if (!row.hasNonNull("defaultPlateId") || row.path("defaultPlateId").asLong()<=0)
+                throw new BusinessException("印刷工序尚未关联网版，请在工艺路线补齐后再发布生产规范");
+            screenService.requireUsablePlate(versionId, row.get("defaultPlateId").longValue(), requirements);
             ObjectNode item = json.createObjectNode();
             item.set("routingId",routing.path("routingId"));
             item.set("routingVersion",routing.path("routingVersion"));

@@ -16,4 +16,7 @@ public class PrintSearchOption {
     private Long specVersionId;
     private Long routingItemId;
     private Long executionId;
+    /** 补网版时锁定原菲林版本和样式，不允许默默换版。 */
+    private Long boundVersionId;
+    private String boundStyleNo;
 }

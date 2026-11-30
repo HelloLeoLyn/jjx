@@ -45,7 +45,7 @@ public class PrintSearchService {
             if(total==0) return page;
         }
         IPage<PrintSearchRow> result = stylesOnly
-                ? repository.searchStyles(page, tokens, option.getQ().trim(), option.getProductId()) : platesOnly
+                ? repository.searchStyles(page, tokens, option.getQ().trim(), option.getProductId(), option.getBoundVersionId(), option.getBoundStyleNo()) : platesOnly
                 ? repository.searchPlates(page, tokens, option.getQ().trim(), option.getProductId())
                 : repository.search(page, tokens, option.getQ().trim(), option.getProductId());
         List<PrintSearchRow> rows = result.getRecords();
@@ -61,7 +61,7 @@ public class PrintSearchService {
         }
         for (PrintSearchRow row : rows) {
             if (stylesOnly) {
-                row.setDisplayName(row.getStyleName() + " / " + row.getArtworkNo() + " / " + row.getVersionNo() + " / " + row.getPlateNo());
+                row.setDisplayName(row.getStyleName() + " / " + row.getArtworkNo() + " / " + row.getVersionNo() + " / " + (row.getPlateNo() == null ? "待关联网版" : row.getPlateNo()));
                 row.setReasonCodes(Boolean.TRUE.equals(row.getAvailability()) ? List.of() : List.of("PLATE_NOT_USABLE"));
             } else if (platesOnly) annotatePlate(row);
             else annotate(row, tokens, option.getQ().trim());

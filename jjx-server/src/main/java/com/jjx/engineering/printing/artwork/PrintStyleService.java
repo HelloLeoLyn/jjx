@@ -20,6 +20,25 @@ public class PrintStyleService {
     private final ObjectMapper json;
     @org.springframework.beans.factory.annotation.Autowired private PrintInkService inks;
 
+    /** 工程编制允许未发布版本，停用和不存在的版本仍拒绝；不改变生产可用规则。 */
+    @Transactional(propagation=Propagation.MANDATORY)
+    public void requireEngineeringVersion(long versionId) {
+        var rows=jdbc.queryForList("SELECT status FROM print_artwork_version WHERE version_id=? FOR UPDATE",String.class,versionId);
+        check(rows.size()==1 && Set.of("DRAFT","REVIEW","APPROVED","RELEASED").contains(rows.getFirst()),"菲林版本不存在或已停用");
+    }
+
+    @Transactional(propagation=Propagation.MANDATORY)
+    public void validateEngineeringStyles(long versionId, JsonNode required) {
+        if (!required.has("styles")) return;
+        var stored=read(jdbc.queryForObject("SELECT styles_json FROM print_artwork_version WHERE version_id=?",String.class,versionId));
+        for (var selected:required.path("styles")) {
+            check(selected.path("versionId").asLong()==versionId,"样式与所选菲林版本不一致");
+            boolean found=false;
+            for (var style:stored) if (style.path("styleNo").asText().equals(selected.path("styleNo").asText())) {found=true;break;}
+            check(found,"菲林样式已删除或不存在，请重新选择");
+        }
+    }
+
     public JsonNode read(String raw) {
         try { return raw == null || raw.isBlank() ? json.createArrayNode() : json.readTree(raw); }
         catch (com.fasterxml.jackson.core.JsonProcessingException e) { throw new BusinessException(422,"样式或制版来源格式无效"); }

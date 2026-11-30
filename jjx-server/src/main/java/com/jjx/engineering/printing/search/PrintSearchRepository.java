@@ -100,7 +100,7 @@ public interface PrintSearchRepository {
             "AND selected_rel.is_active=1 AND selected_rel.product_id=#{productId})</if>",
             "), candidates AS (",
             "SELECT DISTINCT p.plate_id,p.plate_no,p.frame_id,p.frame_no,p.availability, " +
-            "a.artwork_id,a.artwork_no,a.name,v.version_id,v.version_no, " +
+            "a.artwork_id,a.artwork_no,a.name,v.version_id,v.version_no,v.status version_status, " +
             "src.style_no,src.style_name,src.ink_color,src.ink_no,src.ink_material_id " +
             "FROM plates p JOIN JSON_TABLE(p.sources_json, '$[*]' COLUMNS(" +
             "source_version_id BIGINT PATH '$.versionId',film_id BIGINT PATH '$.filmId', " +
@@ -123,10 +123,29 @@ public interface PrintSearchRepository {
             "</foreach>",
             "<if test='productId != null'>AND EXISTS (SELECT 1 FROM engineering_resource_product_rel rel " +
             "WHERE rel.resource_type='ARTWORK' AND rel.resource_id=a.artwork_id AND rel.is_active=1 AND rel.product_id=#{productId})</if>",
-            ") SELECT * FROM candidates ORDER BY CASE WHEN plate_no=#{q} OR artwork_no=#{q} OR style_no=#{q} THEN 0 ELSE 1 END,plate_id DESC,version_id,style_no",
+            "UNION ALL SELECT NULL plate_id,NULL plate_no,NULL frame_id,NULL frame_no,0 availability, " +
+            "a.artwork_id,a.artwork_no,a.name,v.version_id,v.version_no,v.status version_status, " +
+            "s.style_no,s.style_name,s.ink_color,s.ink_no,s.ink_material_id " +
+            "FROM print_artwork_version v JOIN print_artwork a ON a.artwork_id=v.artwork_id " +
+            "JOIN JSON_TABLE(v.styles_json, '$[*]' COLUMNS(style_no VARCHAR(100) PATH '$.styleNo', " +
+            "style_name VARCHAR(200) PATH '$.name',ink_color VARCHAR(100) PATH '$.inkColor', " +
+            "ink_no VARCHAR(300) PATH '$.inkNo',ink_material_id BIGINT PATH '$.inkMaterialId')) s " +
+            "WHERE v.status IN ('DRAFT','REVIEW','APPROVED','RELEASED') AND s.style_no IS NOT NULL AND s.style_no!='' ",
+            "<foreach collection='tokens' item='t'>",
+            "AND (a.artwork_no LIKE CONCAT('%',#{t},'%') OR a.name LIKE CONCAT('%',#{t},'%') " +
+            "OR v.version_no LIKE CONCAT('%',#{t},'%') OR s.style_no LIKE CONCAT('%',#{t},'%') " +
+            "OR s.style_name LIKE CONCAT('%',#{t},'%') OR s.ink_color LIKE CONCAT('%',#{t},'%') OR " + PRODUCT_MATCH + ")",
+            "</foreach>",
+            "<if test='productId != null'>AND EXISTS (SELECT 1 FROM engineering_resource_product_rel rel " +
+            "WHERE rel.resource_type='ARTWORK' AND rel.resource_id=a.artwork_id AND rel.is_active=1 AND rel.product_id=#{productId})</if>",
+            ") SELECT * FROM candidates WHERE 1=1 ",
+            "<if test='boundVersionId != null'>AND version_id=#{boundVersionId} AND plate_id IS NOT NULL AND availability=1</if>",
+            "<if test='boundStyleNo != null'>AND style_no=#{boundStyleNo}</if>",
+            "ORDER BY CASE WHEN plate_no=#{q} OR artwork_no=#{q} OR style_no=#{q} THEN 0 ELSE 1 END,plate_id DESC,version_id,style_no",
             "</script>"})
     IPage<PrintSearchRow> searchStyles(Page<PrintSearchRow> page, @Param("tokens") List<String> tokens,
-                                      @Param("q") String q, @Param("productId") Long productId);
+                                      @Param("q") String q, @Param("productId") Long productId,
+                                      @Param("boundVersionId") Long boundVersionId, @Param("boundStyleNo") String boundStyleNo);
 
     @Select({"<script>", "SELECT * FROM ((",ARTWORK_ROWS,GENERAL_FILTER,
             ") UNION ALL (",FRAME_ROWS,FRAME_FILTER,

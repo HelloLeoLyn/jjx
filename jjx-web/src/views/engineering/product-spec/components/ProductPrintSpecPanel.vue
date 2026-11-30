@@ -14,7 +14,7 @@
           <el-table-column label="色号" min-width="100"><template #default="{ row }">{{ printingColor(row) ?? '-' }}</template></el-table-column>
           <el-table-column label="油墨编号" min-width="120"><template #default="{ row }">{{ printParams(row).inkNo ?? '-' }}</template></el-table-column>
           <template v-if="compactResources">
-            <el-table-column label="网版" min-width="160"><template #default="{ row }">{{ printingBinding(row).defaultPlateNo || (printingBinding(row).defaultPlateId ? `网版 #${printingBinding(row).defaultPlateId}` : '未选择') }}</template></el-table-column>
+            <el-table-column label="网版" min-width="160"><template #default="{ row }">{{ printingBinding(row).defaultPlateNo || (printingBinding(row).defaultPlateId ? `网版 #${printingBinding(row).defaultPlateId}` : printingBinding(row).artworkVersionId ? '待关联网版' : '未选择') }}</template></el-table-column>
             <el-table-column label="关联资料" width="110" align="center"><template #default="{ row }"><PrintPlateDetails :row="row" /></template></el-table-column>
           </template>
           <template v-else>

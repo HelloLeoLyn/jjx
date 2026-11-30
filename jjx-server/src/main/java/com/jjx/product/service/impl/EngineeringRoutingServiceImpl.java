@@ -57,9 +57,9 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.inventory.mapper.InventoryMaterialMapper inventoryMaterialMapper;
 
-    /** P08（dev-20261125-014）：印刷工序绑定图案版本时校验其已发布；字段注入避免改变既有测试构造参数。 */
+    /** 工程阶段允许草稿菲林版本；生产发布和使用沿用已发布/可用校验。 */
     @org.springframework.beans.factory.annotation.Autowired
-    private com.jjx.engineering.printing.artwork.ArtworkService artworkService;
+    private com.jjx.engineering.printing.artwork.PrintStyleService printStyleService;
 
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.screen.ScreenService screenService;
@@ -1028,7 +1028,7 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         collectArtworkVersions(rows, versions);
         for (Long id : versions) {
             if (id <= 0) throw new BusinessException("图案版本无效");
-            artworkService.requireUsableVersion(id);
+            printStyleService.requireEngineeringVersion(id);
         }
     }
 
@@ -1041,7 +1041,7 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         }
     }
 
-    /** P08：印刷工序若绑定图案版本，必须是已发布可用版本（不存在/已停用直接拒绝）。 */
+    /** 工程绑定校验：未制版时验证版本内样式，选了实物时仍要求网版可用。 */
     private void validateArtworkVersion(EngineeringRoutingItemDTO dto) {
         if (dto == null) return;
         if ("PRINT".equals(dto.getMajorCategory()) && dto.getCustomProcessParams()!=null)
@@ -1050,8 +1050,11 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         if (versionId != null) {
             if (versionId <= 0) throw new BusinessException("图案版本无效");
         }
-        if (dto.getPrintRequirements() != null && screenService.validateRequirements(dto.getPrintRequirements()).has("styles")
-                && dto.getDefaultPlateId()==null) throw new BusinessException("选择样式时必须明确实体网版");
+        var required=screenService.validateRequirements(dto.getPrintRequirements());
+        if (required.has("styles") && dto.getDefaultPlateId()==null) {
+            if (versionId==null) throw new BusinessException("选择样式时必须明确菲林版本");
+            printStyleService.validateEngineeringStyles(versionId,required);
+        }
         if (dto.getDefaultPlateId() != null) {
             if (versionId == null || dto.getDefaultPlateId() <= 0) throw new BusinessException("默认网版必须绑定图案版本");
             dto.setPrintRequirements(screenService.normalizeStyleRequirements(dto.getDefaultPlateId(),dto.getPrintRequirements()));

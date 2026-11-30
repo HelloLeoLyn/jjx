@@ -586,7 +586,7 @@ function setInk(row: any, value: InkValue) {
 }
 /** 仅显式选择时带出；读取详情或保存重开不覆盖工序手改值。 */
 async function onPickStyle(row: any, item: PrintSearchRow) {
-  if (!item?.plateId || !item.versionId || !item.styleNo || item.availability !== true) {
+  if (!item?.versionId || !item.styleNo || (item.plateId && item.availability !== true)) {
     ElMessage.warning('请选择已放行且关联资料可用的网版样式')
     return
   }
@@ -614,7 +614,7 @@ async function onPickStyle(row: any, item: PrintSearchRow) {
   row.artworkNo = item.artworkNo || ''
   row.artworkName = item.name || ''
   row.artworkVersionNo = item.versionNo || ''
-  row.defaultPlateId = Number(item.plateId)
+  row.defaultPlateId = item.plateId ? Number(item.plateId) : null
   row.defaultPlateNo = item.plateNo || ''
   row.defaultFrameNo = item.frameNo || ''
   // 单样式色号只保存在工序要求；解除绑定时再转为手工色号。

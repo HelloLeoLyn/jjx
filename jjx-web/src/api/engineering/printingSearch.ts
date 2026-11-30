@@ -52,6 +52,8 @@ export interface PrintSearchParams {
   specVersionId?: number
   routingItemId?: number
   executionId?: number
+  boundVersionId?: number
+  boundStyleNo?: string
 }
 
 export const printingSearchApi = {

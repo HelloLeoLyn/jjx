@@ -7,6 +7,7 @@
         <el-button link type="primary" @click="load">重试</el-button>
       </el-alert>
       <el-alert v-if="row.printingSnapshot" title="以下为发布时记录的关联资料；未记录的信息不以当前资料补填。" type="info" :closable="false" />
+      <el-alert v-else-if="!binding.defaultPlateId && binding.artworkVersionId" title="已选菲林版本样式，待关联网版；请在工艺路线印刷工序中补选网版后再发布生产规范。" type="warning" :closable="false" />
       <el-alert v-else-if="!binding.defaultPlateId && (legacy.filmNo || legacy.screenNo || legacy.plateNo)" title="尚未选择实体网版，历史文字记录的关联关系未核验。" type="info" :closable="false" />
       <el-alert v-else-if="source?.availability === false" title="当前网版已不符合使用条件，请重新选择可用网版。" type="warning" :closable="false" />
       <el-descriptions :column="2" border class="source-info">
