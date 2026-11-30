@@ -31,6 +31,7 @@
           ref="drawingCenter"
           variant="upload-only"
           source-type="print_artwork_version"
+          default-document-type="FILM"
           :source-id="sourceId"
           :draft-id="draftId"
           :auto-bind="false"
