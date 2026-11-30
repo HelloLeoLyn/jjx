@@ -1,8 +1,8 @@
 <template>
-  <div class="attachment-center">
+  <div class="attachment-center" :class="{ 'ac-upload-only': centerVariant === 'upload-only' }">
     <!-- 01. 标题与上传按钮 -->
     <div class="ac-header">
-      <span v-if="!compactMode" class="ac-title">
+      <span v-if="!compactMode && title" class="ac-title">
         <el-icon><FolderOpened /></el-icon>
         {{ title }}
       </span>
@@ -10,7 +10,7 @@
         >{{ displayRefRows.length }} 条引用</el-tag
       >
       <el-tag v-if="pendingCount" size="small" type="warning">待绑定 {{ pendingCount }}</el-tag>
-      <span class="ac-spacer" />
+      <span v-if="title || compactMode" class="ac-spacer" />
       <AttachmentTempUploader
         v-if="canUpload && !dropZone"
         v-bind="uploaderProps"
@@ -168,6 +168,9 @@ const props = withDefaults(
     /** 新建单据草稿标识：同一张未保存单据复用同一值（隔离待绑定队列） */
     draftId?: string
     title?: string
+    /** 嵌入业务表单时可使用业务按钮文字和单份上传说明；省略则保持默认展示。 */
+    uploadButtonText?: string
+    uploadTip?: string
     /** 形态（第一阶段⑥，dev-20261016-007）：panel / dialog / upload-only。
      *  与「动作清单」(actions) 分离——variant 定形态、actions 定可做动作。 */
     variant?: 'panel' | 'dialog' | 'upload-only' | 'upload-compact'
@@ -417,12 +420,13 @@ const uploaderProps = computed(() => ({
   maxSizeMB: props.maxSizeMB,
   accept: props.accept,
   buttonText:
-    centerVariant.value === 'upload-compact'
+    props.uploadButtonText ||
+    (centerVariant.value === 'upload-compact'
       ? '上传证据'
       : centerVariant.value === 'upload-only'
         ? '上传附件'
-        : '上传（通用附件）',
-  tip: uploadBlockedReason.value || uploadTip.value,
+        : '上传（通用附件）'),
+  tip: uploadBlockedReason.value || props.uploadTip || uploadTip.value,
   dropZone: props.dropZone,
 }))
 function onUploaderError(message: string) {
@@ -634,6 +638,13 @@ defineExpose({
 /* 01. 根容器 */
 .attachment-center {
   padding: 4px 0;
+}
+.ac-upload-only {
+  width: 100%;
+  min-width: 0;
+}
+.ac-upload-only .ac-header {
+  align-items: flex-start;
 }
 /* 02. 标题栏 */
 .ac-header {

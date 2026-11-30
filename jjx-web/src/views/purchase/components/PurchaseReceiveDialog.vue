@@ -119,7 +119,7 @@
 
       <el-divider content-position="left">收货票据</el-divider>
 
-      <el-form-item label="上传票据">
+      <div class="receipt-documents">
         <AttachmentCenter
           v-if="props.visible && receiptDraftId && canUploadDoc"
           :key="receiptDraftId"
@@ -127,7 +127,9 @@
           source-type="purchase_receipt"
           :draft-id="receiptDraftId"
           variant="upload-only"
-          title="本次收货票据"
+          title=""
+          upload-button-text="上传票据"
+          upload-tip="支持 JPG/PNG/GIF/BMP/WebP，单张不超过 10MB；确认收货后关联本次入库单。"
           :auto-bind="false"
           :actions="['remove']"
           :locked="submitting"
@@ -139,11 +141,7 @@
           edit-perm="purchase:receipt:doc:add"
         />
         <span v-else class="doc-tip">无票据上传权限</span>
-        <div class="doc-tip">支持 JPG/PNG/GIF/BMP/WebP，单张不超过 10MB；确认收货后关联本次入库单。</div>
-        <div v-for="file in pendingFiles" :key="file.attachmentId">
-          <el-button link type="primary" @click="previewAttachment(file.attachmentId)">预览 {{ file.fileName }}</el-button>
-        </div>
-      </el-form-item>
+      </div>
 
       <el-form-item v-if="canViewDoc && historyFiles.length" label="历史票据">
         <div>
@@ -633,6 +631,10 @@ const handleClose = () => {
 .doc-tip {
   color: #909399;
   font-size: 12px;
+}
+.receipt-documents {
+  width: 100%;
+  margin-bottom: 18px;
 }
 .doc-tag {
   margin-right: 6px;
