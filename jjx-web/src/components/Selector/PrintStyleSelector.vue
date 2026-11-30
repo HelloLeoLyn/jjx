@@ -8,7 +8,8 @@
   >
     <template #option="{ item }">
       <div class="style-heading"><strong>{{ item.styleName || item.styleNo }}</strong><span>{{ item.inkColor || '色号未记录' }}</span></div>
-      <div class="style-source">{{ item.artworkNo }} / {{ item.versionNo }} · 网版 {{ item.plateNo }} · 网框 {{ item.frameNo }}</div>
+      <div class="style-source">菲林：{{ item.artworkNo }}<template v-if="item.name"> {{ item.name }}</template> / {{ item.versionNo }}</div>
+      <div class="style-source">网版：{{ item.plateNo }} · 网框：{{ item.frameNo }}</div>
       <div class="style-source">默认油墨：{{ item.inkNo || '未填写' }}</div>
       <span v-if="item.availability !== true" class="unavailable">当前不可用</span>
     </template>
