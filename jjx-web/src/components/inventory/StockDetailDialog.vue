@@ -10,19 +10,29 @@
   >
     <!-- 物料汇总信息 -->
     <el-card class="summary-card" shadow="never">
+      <div v-if="isInk" class="ink-identity">
+        <div class="ink-name">{{ materialName }}</div>
+        <div class="ink-code">{{ materialCode }}</div>
+        <div class="ink-attributes">
+          <span v-for="attribute in inkAttributes" :key="attribute.key">{{ attribute.text }}</span>
+          <span v-if="inkBrand">品牌：{{ inkBrand }}</span>
+          <span v-if="materialDetail?.material.supplierMaterialName">供应商品名：{{ materialDetail.material.supplierMaterialName }}</span>
+        </div>
+      </div>
+      <div v-if="materialInfoError" class="material-info-tip">{{ materialInfoError }}</div>
       <el-descriptions :column="4" border size="small">
-        <el-descriptions-item label="物料编码">{{ materialCode }}</el-descriptions-item>
-        <el-descriptions-item label="物料名称">{{ materialName }}</el-descriptions-item>
-        <el-descriptions-item label="规格型号">{{ specification }}</el-descriptions-item>
+        <el-descriptions-item v-if="!isInk" label="物料编码">{{ materialCode }}</el-descriptions-item>
+        <el-descriptions-item v-if="!isInk" label="物料名称">{{ materialName }}</el-descriptions-item>
+        <el-descriptions-item v-if="!isInk" label="规格型号">{{ specification }}</el-descriptions-item>
         <el-descriptions-item label="单位">{{ unit }}</el-descriptions-item>
-        <el-descriptions-item label="累计入库">{{ fmt(summaryReceived) }}</el-descriptions-item>
-        <el-descriptions-item label="累计出库">{{ fmt(summaryIssued) }}</el-descriptions-item>
+        <el-descriptions-item label="累计入库">{{ quantityText(summaryReceived) }}</el-descriptions-item>
+        <el-descriptions-item label="累计出库">{{ quantityText(summaryIssued) }}</el-descriptions-item>
         <el-descriptions-item label="结存数量">
-          <b>{{ fmt(totalQuantity) }}</b>
+          <b>{{ quantityText(totalQuantity) }}</b>
         </el-descriptions-item>
-        <el-descriptions-item label="可用数量">{{ fmt(availableQuantity) }}</el-descriptions-item>
-        <el-descriptions-item label="总预留数量">{{ fmt(totalReserved) }}</el-descriptions-item>
-        <el-descriptions-item label="最早有效期">{{ earliestExpiry || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="可用数量">{{ quantityText(availableQuantity) }}</el-descriptions-item>
+        <el-descriptions-item label="总预留数量">{{ quantityText(totalReserved) }}</el-descriptions-item>
+        <el-descriptions-item label="最早有效期">{{ isInk ? inkExpiryText(earliestExpiry) : earliestExpiry || '-' }}</el-descriptions-item>
       </el-descriptions>
       <!-- 口径说明：解决“只看到结存、看不出入过多少/怎么变的” -->
       <div class="ledger-tip">
@@ -97,9 +107,9 @@
     <el-card class="table-card" shadow="never">
       <el-table v-loading="loading" :data="displayList" border style="width: 100%" max-height="420">
         <el-table-column label="批次号" prop="batchNo" width="150" show-overflow-tooltip />
-        <el-table-column label="卷号" prop="rollNo" width="150" show-overflow-tooltip />
-        <el-table-column label="原始尺寸" width="160"><template #default="{ row }">{{ row.rollNo ? `${row.rollWidthMm}mm × ${row.originalRollLengthM}m` : '-' }}</template></el-table-column>
-        <el-table-column label="剩余长度(m)" width="120"><template #default="{ row }">{{ row.rollNo ? row.remainingRollLengthM : '-' }}<el-tag v-if="row.partialRoll" size="small" type="warning">余卷</el-tag></template></el-table-column>
+        <el-table-column v-if="!isInk" label="卷号" prop="rollNo" width="150" show-overflow-tooltip />
+        <el-table-column v-if="!isInk" label="原始尺寸" width="160"><template #default="{ row }">{{ row.rollNo ? `${row.rollWidthMm}mm × ${row.originalRollLengthM}m` : '-' }}</template></el-table-column>
+        <el-table-column v-if="!isInk" label="剩余长度(m)" width="120"><template #default="{ row }">{{ row.rollNo ? row.remainingRollLengthM : '-' }}<el-tag v-if="row.partialRoll" size="small" type="warning">余卷</el-tag></template></el-table-column>
         <el-table-column label="仓库" prop="warehouseName" width="100" />
         <el-table-column label="库位" width="100">
           <template #default="{ row }">{{ row.locationName || '-' }}</template>
@@ -108,18 +118,18 @@
         <el-table-column label="入库数量" width="100" align="right">
           <template #default="{ row }">
             <span v-if="row.receivedQuantity === undefined" class="no-perm">-</span>
-            <span v-else class="qty-in">{{ fmt(row.receivedQuantity) }}</span>
+            <span v-else class="qty-in">{{ quantityText(row.receivedQuantity, row.unit) }}</span>
           </template>
         </el-table-column>
         <el-table-column label="已出库" width="100" align="right">
           <template #default="{ row }">
             <span v-if="row.issuedQuantity === undefined" class="no-perm">-</span>
-            <span v-else class="qty-out">{{ fmt(row.issuedQuantity) }}</span>
+            <span v-else class="qty-out">{{ quantityText(row.issuedQuantity, row.unit) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="结存数量" prop="quantity" width="100" align="right" />
-        <el-table-column label="预留数量" prop="reservedQuantity" width="90" align="right" />
-        <el-table-column label="可用数量" prop="availableQuantity" width="90" align="right" />
+        <el-table-column label="结存数量" prop="quantity" width="100" align="right"><template #default="{ row }">{{ isInk ? quantityText(row.quantity, row.unit) : row.quantity }}</template></el-table-column>
+        <el-table-column label="预留数量" prop="reservedQuantity" width="90" align="right"><template #default="{ row }">{{ isInk ? quantityText(row.reservedQuantity, row.unit) : row.reservedQuantity }}</template></el-table-column>
+        <el-table-column label="可用数量" prop="availableQuantity" width="90" align="right"><template #default="{ row }"><b v-if="isInk">{{ quantityText(row.availableQuantity, row.unit) }}</b><span v-else>{{ row.availableQuantity }}</span></template></el-table-column>
         <el-table-column label="单位成本" prop="unitCost" width="90" align="right">
           <template #default="{ row }">
             {{ row.unitCost ? formatCurrency(row.unitCost) : '-' }}
@@ -130,9 +140,10 @@
             {{ row.productionDate || '-' }}
           </template>
         </el-table-column>
-        <el-table-column label="有效期至" prop="expiryDate" width="100" align="center">
+        <el-table-column label="有效期至" prop="expiryDate" :width="isInk ? 165 : 100" align="center">
           <template #default="{ row }">
-            <span v-if="row.expiryDate" :class="{ expiring: isExpiring(row.expiryDate) }">
+            <span v-if="isInk" :class="inkExpiryClass(row.expiryDate)">{{ inkExpiryText(row.expiryDate) }}</span>
+            <span v-else-if="row.expiryDate" :class="{ expiring: isExpiring(row.expiryDate) }">
               {{ row.expiryDate }}
             </span>
             <span v-else>-</span>
@@ -200,6 +211,11 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
+import dayjs from 'dayjs'
+import { materialMasterApi } from '@/api/inventory/materialMaster'
+import type { MaterialMasterDetail } from '@/types/inventory/materialMaster'
+import { InventoryItemTypeEnum } from '@/enums/inventory'
+import { previewMasterSpecification } from './materialMasterModel'
 import { stockItemApi, rollApi } from '@/api/inventory/stockItem'
 import type { RollFlow } from '@/api/inventory/stockItem'
 import RollReturnDialog from './RollReturnDialog.vue'
@@ -285,6 +301,41 @@ const totalQuantity = ref(0)
 const totalReserved = ref(0)
 const availableQuantity = ref(0)
 const earliestExpiry = ref('')
+const materialDetail = ref<MaterialMasterDetail | null>(null)
+const materialInfoError = ref('')
+let summaryRequest = 0
+const isInk = computed(() => materialDetail.value?.material.materialMeta === 'INK' ||
+  materialDetail.value?.configuration?.path.some(category => category.categoryCode === 'RAW_INK') === true)
+const inkAttributes = computed(() => {
+  const detail = materialDetail.value
+  if (!detail?.configuration) return []
+  return detail.configuration.schema.fields.filter(field => ['color_code', 'ink_type', 'curing_method'].includes(field.key))
+    .flatMap(field => {
+      const text = previewMasterSpecification({ ...detail.configuration!.schema, fields: [field] }, detail.attributes, '')
+      return text ? [{ key: field.key, text }] : []
+    })
+})
+// 品牌沿用档案值；字典标签从已有配置接口读取，不从规格字符串猜测。
+const inkBrand = ref('')
+function quantityText(value?: number | string | null, rowUnit?: string): string {
+  return isInk.value ? `${fmt(value)} ${rowUnit || unit.value}`.trim() : fmt(value)
+}
+function expiryDays(date?: string): number | null {
+  if (!date || !dayjs(date).isValid()) return null
+  return dayjs(date).startOf('day').diff(dayjs().startOf('day'), 'day')
+}
+function inkExpiryText(date?: string): string {
+  const days = expiryDays(date)
+  if (days == null) return date ? '日期异常' : '未填写'
+  const text = dayjs(date).format('YYYY-MM-DD')
+  if (days < 0) return `${text}（已过期）`
+  if (days === 0) return `${text}（今天到期）`
+  return days <= 30 ? `${text}（剩${days}天）` : text
+}
+function inkExpiryClass(date?: string) {
+  const days = expiryDays(date)
+  return { expired: days != null && days < 0, expiring: days != null && days >= 0 && days <= 30 }
+}
 
 // 查询参数
 const queryParams = reactive<StockItemQueryParams>({
@@ -359,9 +410,14 @@ const displayList = computed(() => {
 
 // 获取物料汇总信息
 const getMaterialSummary = async () => {
+  const request = ++summaryRequest
+  materialDetail.value = null
+  materialInfoError.value = ''
+  inkBrand.value = ''
   if (!props.stockId) return
   try {
     const res = await stockApi.getById(props.stockId)
+    if (request !== summaryRequest) return
     const data = res.data as StockVO
     if (data) {
       materialCode.value = data.materialCode || ''
@@ -372,6 +428,24 @@ const getMaterialSummary = async () => {
       totalReserved.value = data.totalReserved || 0
       availableQuantity.value = data.availableQuantity || 0
       earliestExpiry.value = data.earliestExpiry || ''
+      const canViewMaterial = ['inventory:material:view', 'engineering:bom:add', 'engineering:bom:edit'].some(permission => userStore.hasPermission(permission))
+      if (data.itemType === InventoryItemTypeEnum.MATERIAL.value && data.sourceId && canViewMaterial) {
+        try {
+          const detail = await materialMasterApi.detail(Number(data.sourceId))
+          if (request !== summaryRequest) return
+          materialDetail.value = detail.data
+          const brand = detail.data?.material.brand
+          inkBrand.value = brand || ''
+          if (isInk.value && brand) {
+            const dictionaries = await materialMasterApi.dictionaries()
+            if (request === summaryRequest) inkBrand.value = dictionaries.data?.brand?.find(option => option.code === brand)?.label || brand
+          }
+        } catch (error) {
+          if (request !== summaryRequest) return
+          materialInfoError.value = '物料补充资料加载失败，库存数量仍按库存记录显示。'
+          console.error('加载批次库存物料资料失败:', error)
+        }
+      }
     }
   } catch (error) {
     console.error('获取物料汇总信息失败:', error)
@@ -446,6 +520,7 @@ const openFlow = async (row: StockItemVO) => {
 
 // 关闭
 const handleClose = () => {
+  summaryRequest++
   dialogVisible.value = false
   flowVisible.value = false
   rollFlowVisible.value = false
@@ -473,6 +548,14 @@ const isExpiring = (dateStr: string): boolean => {
   color: #e6a23c;
   font-weight: bold;
 }
+.expired {
+  color: #f56c6c;
+  font-weight: bold;
+}
+.ink-identity { margin-bottom: 14px; }
+.ink-name { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.ink-code, .material-info-tip { margin-top: 6px; color: #909399; font-size: 12px; }
+.ink-attributes { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 8px; font-size: 13px; }
 
 .ledger-tip {
   margin-top: 8px;
