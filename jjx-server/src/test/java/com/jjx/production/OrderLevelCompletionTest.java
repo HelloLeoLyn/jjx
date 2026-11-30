@@ -8,6 +8,7 @@ import com.jjx.production.domain.entity.ProductionOperationExecution;
 import com.jjx.production.domain.entity.ProductionOrder;
 import com.jjx.production.mapper.ProductionOperationExecutionMapper;
 import com.jjx.production.mapper.ProductionOrderMapper;
+import com.jjx.production.printing.PrintUseService;
 import com.jjx.production.enums.ExecutionStatusEnum;
 import com.jjx.production.service.ProductionOperationRecordService;
 import com.jjx.production.service.ProductionTaskService;
@@ -156,10 +157,11 @@ class OrderLevelCompletionTest {
         when(orderMapper.selectById(10L)).thenReturn(new ProductionOrder());
         ProductionTaskService taskService = mock(ProductionTaskService.class);
         QualityLotService qualityLotService = mock(QualityLotService.class);
+        PrintUseService printUseService = mock(PrintUseService.class);
         ProductionOperationExecutionServiceImpl service = new ProductionOperationExecutionServiceImpl(
                 mapper.proxy(), orderMapper, mock(com.jjx.production.mapper.ProductionEquipmentMapper.class),
                 mock(JdbcTemplate.class), mock(WorkReportProjectionService.class),
-                taskService, mock(ProductionOperationRecordService.class), qualityLotService);
+                taskService, mock(ProductionOperationRecordService.class), qualityLotService,printUseService);
         try {
             Field baseMapper = com.baomidou.mybatisplus.extension.repository.CrudRepository.class
                     .getDeclaredField("baseMapper");

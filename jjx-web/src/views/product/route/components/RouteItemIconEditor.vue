@@ -293,25 +293,60 @@
                 </el-table-column>
                 <el-table-column type="index" label="#" width="44" align="center" />
                 <el-table-column label="印序" min-width="170">
-                  <template #default="{ row }"><el-input v-model="row.processName" size="small" placeholder="如：丝印/移印/网印" aria-label="印序" @change="syncToParent" /></template>
+                  <template #default="{ row }"
+                    ><el-input
+                      v-model="row.processName"
+                      size="small"
+                      placeholder="如：丝印/移印/网印"
+                      aria-label="印序"
+                      @change="syncToParent"
+                  /></template>
                 </el-table-column>
                 <el-table-column label="色号" min-width="120">
-                  <template #default="{ row }"><el-input :model-value="getPrintColor(row)" size="small" aria-label="色号" placeholder="可手工录入" maxlength="100" @update:model-value="(value: string) => setPrintColor(row, value)" /></template>
+                  <template #default="{ row }"
+                    ><el-input
+                      :model-value="getPrintColor(row)"
+                      size="small"
+                      aria-label="色号"
+                      placeholder="可手工录入"
+                      maxlength="100"
+                      @update:model-value="(value: string) => setPrintColor(row, value)"
+                  /></template>
                 </el-table-column>
                 <el-table-column label="油墨" min-width="220">
-                  <template #default="{ row }"><InkInput :ink-no="getPrintParam(row, 'inkNo')" :ink-material-id="getInkMaterialId(row)" @change="value => setInk(row, value)" /></template>
+                  <template #default="{ row }"
+                    ><InkInput
+                      :ink-no="getPrintParam(row, 'inkNo')"
+                      :ink-material-id="getInkMaterialId(row)"
+                      @change="(value) => setInk(row, value)"
+                  /></template>
                 </el-table-column>
-                <el-table-column label="网版 / 菲林样式" min-width="240">
+                <el-table-column label="网版/菲林" min-width="240">
                   <template #default="{ row }">
                     <PrintStyleSelector
-                      :plate-id="row.defaultPlateId" :plate-no="row.defaultPlateNo" :artwork-name="row.artworkName" :version-no="row.artworkVersionNo" :requirements="row.printRequirements"
-                      @select="(item: PrintSearchRow) => onPickStyle(row, item)" @clear="clearPlate(row)"
+                      :plate-id="row.defaultPlateId"
+                      :plate-no="row.defaultPlateNo"
+                      :artwork-name="row.artworkName"
+                      :version-no="row.artworkVersionNo"
+                      :requirements="row.printRequirements"
+                      @select="(item: PrintSearchRow) => onPickStyle(row, item)"
+                      @clear="clearPlate(row)"
                     />
                   </template>
                 </el-table-column>
                 <el-table-column label="关联资料" width="110" align="center">
                   <template #default="{ row }">
-                    <PrintPlateDetails :row="row" :read-only="false" :show-styles="false" @update:requirements="(value: string) => { row.printRequirements = value; syncToParent() }" />
+                    <PrintPlateDetails
+                      :row="row"
+                      :read-only="false"
+                      :show-styles="false"
+                      @update:requirements="
+                        (value: string) => {
+                          row.printRequirements = value
+                          syncToParent()
+                        }
+                      "
+                    />
                   </template>
                 </el-table-column>
                 <el-table-column label="人工工时(h)" width="100" align="center">
@@ -394,10 +429,7 @@
       />
       <template #footer>
         <el-button @click="indexDialogVisible = false">取消</el-button>
-        <el-button
-          type="primary"
-          :disabled="!instructionDialogValue.trim()"
-          @click="confirmPrompt"
+        <el-button type="primary" :disabled="!instructionDialogValue.trim()" @click="confirmPrompt"
           >确定</el-button
         >
       </template>
@@ -565,7 +597,9 @@ function setPrintParam(row: any, key: string, val: string | number | null) {
 
 function getPrintColor(row: any): string {
   const styles = JSON.parse(row.printRequirements || '{}').styles || []
-  return styles.length === 1 ? (styles[0].inkColor ?? getPrintParam(row, 'colorNo')) : getPrintParam(row, 'colorNo')
+  return styles.length === 1
+    ? (styles[0].inkColor ?? getPrintParam(row, 'colorNo'))
+    : getPrintParam(row, 'colorNo')
 }
 function setPrintColor(row: any, value: string) {
   const requirements = JSON.parse(row.printRequirements || '{}')
@@ -598,16 +632,27 @@ async function onPickStyle(row: any, item: PrintSearchRow) {
   if (replaceInk && currentInk) {
     // 只在显式改选时询问；取消保留已存油墨，同时允许更换样式。
     try {
-      await ElMessageBox.confirm('更换样式是否同时替换当前油墨？保留将继续使用工序已填写的油墨。', '更换样式', {
-        confirmButtonText: '使用新样式油墨', cancelButtonText: '保留当前油墨', distinguishCancelAndClose: true,
-      })
+      await ElMessageBox.confirm(
+        '更换样式是否同时替换当前油墨？保留将继续使用工序已填写的油墨。',
+        '更换样式',
+        {
+          confirmButtonText: '使用新样式油墨',
+          cancelButtonText: '保留当前油墨',
+          distinguishCancelAndClose: true,
+        }
+      )
     } catch (action) {
       if (action !== 'cancel') return
       replaceInk = false
     }
   }
-  requirements.styles = [{ versionId: item.versionId, styleNo: item.styleNo,
-    inkColor: sameStyle ? (old.inkColor ?? item.inkColor ?? '') : (item.inkColor ?? '') }]
+  requirements.styles = [
+    {
+      versionId: item.versionId,
+      styleNo: item.styleNo,
+      inkColor: sameStyle ? (old.inkColor ?? item.inkColor ?? '') : (item.inkColor ?? ''),
+    },
+  ]
   row.printRequirements = JSON.stringify(requirements)
   if (!sameStyle) row.processName = item.styleName || item.styleNo
   row.artworkVersionId = Number(item.versionId)
@@ -620,7 +665,10 @@ async function onPickStyle(row: any, item: PrintSearchRow) {
   // 单样式色号只保存在工序要求；解除绑定时再转为手工色号。
   const params = JSON.parse(row.customProcessParams || '{}')
   delete params.colorNo
-  if (replaceInk) { params.inkNo = item.inkNo || ''; params.inkMaterialId = item.inkMaterialId ?? null }
+  if (replaceInk) {
+    params.inkNo = item.inkNo || ''
+    params.inkMaterialId = item.inkMaterialId ?? null
+  }
   row.customProcessParams = JSON.stringify(params)
   clearLegacyResourceText(row)
   // 不从实测目数/张力推导固定工艺上下限，更换网版也保留已有要求。
@@ -633,7 +681,9 @@ function clearLegacyResourceText(row: any) {
     delete params.screenNo
     delete params.plateNo
     row.customProcessParams = JSON.stringify(params)
-  } catch { /* 无法解析的旧参数保留，避免丢失其他工序内容。 */ }
+  } catch {
+    /* 无法解析的旧参数保留，避免丢失其他工序内容。 */
+  }
 }
 function clearPlate(row: any) {
   const color = getPrintColor(row)
@@ -1435,8 +1485,17 @@ defineExpose({
 </script>
 
 <style scoped>
-.legacy-print-fields { display: flex; gap: 12px; flex-wrap: wrap; }
-.legacy-print-fields > label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.legacy-print-fields {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.legacy-print-fields > label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
 .route-item-icon-editor {
   margin-top: 10px;
 }

@@ -9,6 +9,7 @@ import com.jjx.production.enums.ProductionOrderStatusEnum;
 import com.jjx.production.mapper.ProductionEquipmentMapper;
 import com.jjx.production.mapper.ProductionOperationExecutionMapper;
 import com.jjx.production.mapper.ProductionOrderMapper;
+import com.jjx.production.printing.PrintUseService;
 import com.jjx.production.service.ProductionOperationRecordService;
 import com.jjx.production.service.ProductionTaskService;
 import com.jjx.production.service.WorkReportProjectionService;
@@ -69,10 +70,11 @@ class ProductionExecutionEquipmentBindingTest {
         ProductionOrderMapper orderMapper = mock(ProductionOrderMapper.class);
         ProductionEquipmentMapper equipmentMapper = mock(ProductionEquipmentMapper.class);
         ProductionOperationRecordService recordService = mock(ProductionOperationRecordService.class);
+        PrintUseService printUseService = mock(PrintUseService.class);
         ProductionOperationExecutionServiceImpl service = spy(new ProductionOperationExecutionServiceImpl(
                 executionMapper, orderMapper, equipmentMapper, mock(JdbcTemplate.class),
                 mock(WorkReportProjectionService.class), mock(ProductionTaskService.class), recordService,
-                mock(QualityLotService.class)));
+                mock(QualityLotService.class), printUseService));
 
         ProductionOperationExecution execution = new ProductionOperationExecution();
         execution.setExecutionId(10L);

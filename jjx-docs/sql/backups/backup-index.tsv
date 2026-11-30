@@ -118,3 +118,4 @@ time	kind	file	md5	bytes	tables	agent	task
 2026-11-28 18:54:42	full	jjx_erp_db_backup_20261128-1854.sql	7ea0c95acc06c328118cb12b60d40dad	6861260	142	dahuang	无
 2026-11-28 18:56:19	full	jjx_erp_db_backup_20261128-1856.sql	a944cf4cbb4bd93b7312bc7a698a8be5	6864071	142	dahuang	无
 2026-11-30 08:47:37	full	jjx_erp_db_backup_20261130-0847.sql	6b0aac3638f9fc5fb599a05dba26c42c	6987392	142	dahuang	无
+2026-11-30 10:14:13	full	jjx_erp_db_backup_20261130-1014.sql	1e3982b83aa55b1525ddfef1511133be	6987601	142	dahuang	无
