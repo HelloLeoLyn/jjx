@@ -245,18 +245,43 @@
                 class="drawing-preview"
                 v-if="selectedVersion.drawingFileId"
               >
-                <img
-                  v-for="image in drawingImages"
-                  :key="image.url"
-                  :src="image.url"
-                  alt="当前所选菲林版本的图纸"
-                />
+                <button
+                  v-if="currentDrawingImage"
+                  type="button"
+                  class="drawing-open"
+                  :aria-label="`放大图纸，第 ${drawingPage + 1} 页`"
+                  @click="drawingViewerVisible = true"
+                >
+                  <img
+                    :key="currentDrawingImage.url"
+                    :src="currentDrawingImage.url"
+                    :alt="`当前所选菲林版本的图纸，第 ${drawingPage + 1} 页`"
+                  />
+                </button>
                 <el-empty
                   v-if="!drawingImages.length && !drawingLoading && !drawingError"
                   description="此格式请下载后使用工程软件查看"
                   :image-size="70"
                 />
               </div>
+              <div v-if="drawingImages.length" class="drawing-toolbar">
+                <template v-if="drawingImages.length > 1">
+                  <el-button size="small" :disabled="drawingPage === 0" @click="drawingPage--">上一页</el-button>
+                  <span aria-live="polite">第 {{ drawingPage + 1 }} / {{ drawingImages.length }} 页</span>
+                  <el-button size="small" :disabled="drawingPage === drawingImages.length - 1" @click="drawingPage++">下一页</el-button>
+                </template>
+                <span class="drawing-hint">点击图纸可放大查看</span>
+              </div>
+              <el-image-viewer
+                v-if="drawingViewerVisible && drawingImages.length"
+                :url-list="drawingImages.map(image => image.url)"
+                :initial-index="drawingPage"
+                :infinite="false"
+                :z-index="4000"
+                teleported
+                @switch="drawingPage = $event"
+                @close="drawingViewerVisible = false"
+              />
               <el-empty v-else description="该版本尚无图纸" :image-size="70" />
               <div class="technical">
                 <p v-if="selectedVersion.sourceVersionId">来源：{{ selectedVersion.sourceArtworkNo }} / {{ selectedVersion.sourceVersionNo }}；原因：{{ selectedVersion.derivationReason }}</p>
@@ -1332,8 +1357,13 @@ const drawingImages = ref<FileImage[]>([]),
   drawingLoading = ref(false),
   drawingError = ref(''),
   downloading = ref(false)
+const drawingPage = ref(0)
+const drawingViewerVisible = ref(false)
+const currentDrawingImage = computed(() => drawingImages.value[drawingPage.value])
 let drawingGeneration = 0
 function clearDrawing() {
+  drawingViewerVisible.value = false
+  drawingPage.value = 0
   drawingImages.value.forEach((image) => URL.revokeObjectURL(image.url))
   drawingImages.value = []
 }
@@ -1378,7 +1408,7 @@ async function downloadDrawing() {
     downloading.value = false
   }
 }
-watch([versionsVisible, () => selectedVersion.value?.drawingFileId], () => loadDrawing())
+watch([versionsVisible, selectedVersionId, () => selectedVersion.value?.drawingFileId], () => loadDrawing())
 onBeforeUnmount(() => {
   ++masterGeneration
   ++drawingGeneration
@@ -1554,6 +1584,9 @@ h1 {
   grid-template-columns: 165px minmax(0, 1fr);
   gap: 24px;
 }
+.version-content {
+  min-width: 0;
+}
 .version-list h3,
 .technical h3 {
   font-size: 13px;
@@ -1610,25 +1643,54 @@ h1 {
   gap: 10px;
 }
 .drawing-preview {
+  width: 560px;
+  max-width: 100%;
+  height: 360px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border: 1px solid #dfe6ee;
   border-radius: 5px;
   overflow: hidden;
-  background: white;
+  background: #f6f8fa;
 }
-.drawing-preview svg {
+.drawing-open {
   width: 100%;
-  display: block;
+  height: 100%;
+  padding: 12px;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+}
+.drawing-open:focus-visible {
+  outline: 2px solid #409eff;
+  outline-offset: -2px;
 }
 .drawing-preview img {
   display: block;
-  width: 100%;
-  max-height: 450px;
-  object-fit: contain;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: scale-down;
 }
-.drawing-preview iframe {
-  width: 100%;
-  height: 450px;
-  border: 0;
+.drawing-toolbar {
+  width: 560px;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.drawing-hint {
+  color: #8793a5;
 }
 .technical {
   padding: 18px 0;
@@ -1779,10 +1841,11 @@ h1 {
     line-height: 1.6;
   }
   .version-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .version-list {
     display: flex;
+    flex-wrap: wrap;
     gap: 10px;
     align-items: flex-start;
   }
@@ -1828,11 +1891,5 @@ h1 {
 }
 .film-management .page-heading .breadcrumb {
   display: none;
-}
-.drawing-preview {
-  min-height: 220px;
-}
-.drawing-preview img {
-  max-height: none;
 }
 </style>
