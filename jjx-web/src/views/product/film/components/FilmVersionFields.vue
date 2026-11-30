@@ -53,8 +53,8 @@
         :disabled="locked"
       />
     </el-form-item>
-    <el-form-item label="版本样式">
-      <el-table v-if="readOnly" :data="styles" border width="100%">
+    <el-form-item label="版本样式" class="version-styles-field">
+      <el-table v-if="readOnly" :data="styles" border style="width: 100%">
         <el-table-column prop="styleNo" label="样式编号" /><el-table-column
           prop="name"
           label="样式名称"
@@ -120,6 +120,13 @@ defineExpose({
 </script>
 
 <style scoped>
+.film-version-fields {
+  width: 100%;
+  min-width: 0;
+}
+.version-styles-field :deep(.el-form-item__content) {
+  min-width: 0;
+}
 .drawing-fields {
   width: 100%;
 }
