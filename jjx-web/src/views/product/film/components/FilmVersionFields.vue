@@ -62,7 +62,9 @@
       </el-table>
       <VersionStylesEditor
         v-else
+        :key="draftId"
         :model-value="styles"
+        :film-name="filmName"
         @update:model-value="(value) => emit('update:styles', value)"
       />
     </el-form-item>
@@ -84,6 +86,7 @@ import { filmError } from '../composables/useFilmManagement'
 const props = defineProps<{
   draft: { versionNo?: string; technicalSpec: string; drawingFileId?: number | null }
   styles: FilmStyle[]
+  filmName?: string
   draftId: string
   sourceId?: number
   drawingFileName?: string | null

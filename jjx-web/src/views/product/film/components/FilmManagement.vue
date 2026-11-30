@@ -136,7 +136,7 @@
           </el-tab-pane>
           <el-tab-pane :label="masterDraft.id ? '版本 / 图纸与样式' : '初始版本 / 图纸与样式'" name="version">
             <el-form v-if="!masterDraft.id && !masterLoading" :disabled="saving" label-width="90px" @submit.prevent="saveMaster">
-              <FilmVersionFields ref="masterDrawingCenter" :draft="masterDraft" v-model:styles="masterStyles" :draft-id="masterDraftKey" initial :locked="saving" />
+              <FilmVersionFields ref="masterDrawingCenter" :draft="masterDraft" :film-name="masterDraft.name" v-model:styles="masterStyles" :draft-id="masterDraftKey" initial :locked="saving" />
             </el-form>
             <template v-else-if="masterDetail && !masterLoading">
               <el-alert v-if="masterVersionError" :title="masterVersionError" type="error" :closable="false"><el-button link @click="reloadMasterVersions">重新加载版本</el-button></el-alert>
@@ -659,7 +659,7 @@
     >
       <el-form label-width="90px" :disabled="saving" @submit.prevent="saveVersion">
         <el-form-item label="所属菲林">{{ detail?.artworkNo }} {{ detail?.name }}</el-form-item>
-        <FilmVersionFields ref="versionDrawingCenter" :draft="versionDraft" v-model:styles="versionStyles" :source-id="versionDraft.versionId" :draft-id="`print-version-${versionCommandId}`" :drawing-file-name="versionDraft.drawingFileId === selectedVersion?.drawingFileId ? selectedVersion?.drawingFileName : undefined" :locked="saving" @uploaded="drawingUploaded" @remove="removeVersionDrawing" />
+        <FilmVersionFields ref="versionDrawingCenter" :draft="versionDraft" :film-name="detail?.name" v-model:styles="versionStyles" :source-id="versionDraft.versionId" :draft-id="`print-version-${versionCommandId}`" :drawing-file-name="versionDraft.drawingFileId === selectedVersion?.drawingFileId ? selectedVersion?.drawingFileName : undefined" :locked="saving" @uploaded="drawingUploaded" @remove="removeVersionDrawing" />
       </el-form>
       <template #footer
         ><el-button @click="versionFormVisible = false">取消</el-button

@@ -47,6 +47,33 @@ beforeEach(() => {
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
 
 describe('菲林新增编辑共用组件', () => {
+  it('已有空白草稿版本进入编辑时补一条，发布版本只读查看不生成样式', async () => {
+    const data = art(); data.versions!.forEach(version => { version.stylesJson = '[]' })
+    const w = panel(data); await flushPromises()
+    expect(state(w).styles).toEqual([])
+    expect(w.findComponent(VersionStylesEditor).exists()).toBe(false)
+    await state(w).selectVersion(12); await flushPromises()
+    expect(state(w).styles).toEqual([{ name: '面板菲林', inkColor: '' }])
+    expect(api.editVersion).not.toHaveBeenCalled()
+    await state(w).save()
+    expect(JSON.parse(api.editVersion.mock.calls[0][1].stylesJson)).toEqual([{ name: '面板菲林', inkColor: '' }])
+  })
+  it('新增菲林不进入样式页也会随菲林名称保存默认一条样式', async () => {
+    const w = mount(FilmManagement, { global }); wrappers.push(w); await flushPromises()
+    await state(w).openMaster(); await flushPromises()
+    await w.find('input[aria-label="菲林名称"]').setValue('默认名称菲林')
+    state(w).masterDraft.productIds = [10]
+    await flushPromises(); await state(w).saveMaster()
+    expect(JSON.parse(api.createWithInitialVersion.mock.calls[0][0].stylesJson)).toEqual([{ name: '默认名称菲林', inkColor: '' }])
+  })
+  it('编辑已有样式不重命名，新增空白版本保存菲林名称默认样式', async () => {
+    const w = panel(); await flushPromises(); await state(w).selectVersion(12); await flushPromises()
+    expect(state(w).styles[0].name).toBe('草稿文字')
+    await state(w).createVersion(); await flushPromises()
+    expect(state(w).styles).toEqual([{ name: '面板菲林', inkColor: '' }])
+    await state(w).save()
+    expect(JSON.parse(api.createVersion.mock.calls[0][1].stylesJson)).toEqual([{ name: '面板菲林', inkColor: '' }])
+  })
   it('只读版本显示发布时的默认油墨，草稿保存完整油墨引用', async () => {
     const data = art()
     data.versions![0].stylesJson = JSON.stringify([{ styleNo: 'A', name: '正面文字', inkColor: 'RED', inkNo: '发布黑墨', inkMaterialId: 1982 }])
