@@ -251,6 +251,7 @@ function mapRouteItem(item: any): any {
     customProcessParams: item.customProcessParams || '',
     artworkVersionId: item.artworkVersionId ?? null,
     artworkNo: item.artworkNo || '',
+    artworkName: item.artworkName || '',
     artworkVersionNo: item.artworkVersionNo || '',
     defaultPlateId: item.defaultPlateId ?? null,
     defaultPlateNo: item.defaultPlateNo || '',

@@ -63,6 +63,7 @@ public class EngineeringRoutingItemVO {
     private String defaultFrameNo;
     private String printRequirements;
     private String artworkNo;
+    private String artworkName;
     private String artworkVersionNo;
     private BigDecimal standardLaborHours;
     private BigDecimal standardMachineHours;

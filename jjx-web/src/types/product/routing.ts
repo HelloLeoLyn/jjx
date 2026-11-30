@@ -147,6 +147,7 @@ export interface EngineeringRoutingItemVO {
   /** 印刷工序绑定的图案版本（P08，dev-20261125-014） */
   artworkVersionId?: number | null
   artworkNo?: string | null
+  artworkName?: string | null
   artworkVersionNo?: string | null
 
   // 标准工序字段（平铺）

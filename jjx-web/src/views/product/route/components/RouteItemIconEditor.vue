@@ -304,7 +304,7 @@
                 <el-table-column label="网版 / 菲林样式" min-width="240">
                   <template #default="{ row }">
                     <PrintStyleSelector
-                      :plate-id="row.defaultPlateId" :plate-no="row.defaultPlateNo" :requirements="row.printRequirements"
+                      :plate-id="row.defaultPlateId" :plate-no="row.defaultPlateNo" :artwork-name="row.artworkName" :version-no="row.artworkVersionNo" :requirements="row.printRequirements"
                       @select="(item: PrintSearchRow) => onPickStyle(row, item)" @clear="clearPlate(row)"
                     />
                   </template>
@@ -612,6 +612,7 @@ async function onPickStyle(row: any, item: PrintSearchRow) {
   if (!sameStyle) row.processName = item.styleName || item.styleNo
   row.artworkVersionId = Number(item.versionId)
   row.artworkNo = item.artworkNo || ''
+  row.artworkName = item.name || ''
   row.artworkVersionNo = item.versionNo || ''
   row.defaultPlateId = Number(item.plateId)
   row.defaultPlateNo = item.plateNo || ''
@@ -638,6 +639,7 @@ function clearPlate(row: any) {
   const color = getPrintColor(row)
   row.artworkVersionId = null
   row.artworkNo = ''
+  row.artworkName = ''
   row.artworkVersionNo = ''
   row.defaultPlateId = null
   row.defaultPlateNo = ''

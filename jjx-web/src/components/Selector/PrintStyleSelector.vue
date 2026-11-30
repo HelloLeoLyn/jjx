@@ -26,7 +26,7 @@ import EditableSearchSelect from './EditableSearchSelect.vue'
 import { usePrintResourceSearch } from './usePrintResourceSearch'
 import type { PrintSearchRow } from '@/api/engineering/printingSearch'
 
-const props = defineProps<{ plateId?: number | null; plateNo?: string; requirements?: string | null }>()
+const props = defineProps<{ plateId?: number | null; plateNo?: string; artworkName?: string | null; versionNo?: string | null; requirements?: string | null }>()
 const emit = defineEmits<{ select: [item: PrintSearchRow]; clear: [] }>()
 const search = usePrintResourceSearch({ scene: 'STYLE' })
 const keyOf = (item: PrintSearchRow) => `${item.plateId}:${item.versionId}:${item.styleNo}`
@@ -36,9 +36,22 @@ const styles = computed(() => {
 })
 const selectedKey = computed(() => props.plateId && styles.value.length === 1
   ? `${props.plateId}:${styles.value[0].versionId}:${styles.value[0].styleNo}` : null)
-const displayValue = computed(() => props.plateId
-  ? `${props.plateNo || `网版 #${props.plateId}`} / ${styles.value.length === 1 ? styles.value[0].styleNo : styles.value.length ? `${styles.value.length} 个历史样式` : '未记录样式'}` : '')
-const labelOf = (item: PrintSearchRow) => item.displayName || `${item.styleName || item.styleNo} / ${item.plateNo}`
+const displayValue = computed(() =>
+  props.plateId
+    ? selectionLabel(
+        props.plateNo || `网版 #${props.plateId}`,
+        props.artworkName,
+        props.versionNo,
+        styles.value.length === 1 ? styles.value[0].styleNo : styles.value.length ? `${styles.value.length} 个历史样式` : '未记录样式',
+      )
+    : ''
+)
+function selectionLabel(plateNo: string, artworkName?: string | null, versionNo?: string | null, styleNo?: string) {
+  const film = [artworkName?.trim() || '菲林名称未记录', versionNo?.trim() || '版本未记录'].join(' ')
+  return `${plateNo} / ${film} / ${styleNo || '未记录样式'}`
+}
+const labelOf = (item: PrintSearchRow) =>
+  selectionLabel(item.plateNo || `网版 #${item.plateId}`, item.name, item.versionNo, item.styleNo)
 function select(item: PrintSearchRow) {
   if (!item.plateId || !item.versionId || !item.styleNo || item.availability !== true) {
     ElMessage.warning('请选择已放行且关联资料可用的网版样式')

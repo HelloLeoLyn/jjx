@@ -118,6 +118,29 @@ async function save(wrapper: ReturnType<typeof mount>, close = false) {
 const printInput = (wrapper: ReturnType<typeof mount>) =>
   wrapper.find('input[placeholder="如：丝印/移印/网印"]')
 describe('印刷工序单行录入与保存', () => {
+  it('选中显示网版菲林名称版本样式号，保存重开从详情读回名称而不依赖选择缓存', async () => {
+    const w = await open()
+    await addPrint(w, '印刷')
+    await choosePlate(w, { name: '面板文字' })
+    const selectedInput = () => w.findComponent(PrintStyleSelector).find('input').element as HTMLInputElement
+    expect(selectedInput().value).toBe('P4 / 面板文字 V2 / A')
+    vi.mocked(productRouteApi.getProductRouteInfo).mockImplementation(async () => ({ data: {
+      ...clone(stored), items: stored.items.map((item: any) => ({ ...item,
+        artworkName: '面板文字', artworkVersionNo: 'V2', defaultPlateNo: 'P4',
+      })),
+    } }) as any)
+    await save(w)
+    expect(stored.items[0]).toMatchObject({ artworkVersionId: 3, defaultPlateId: 4 })
+    expect(stored.items[0].artworkName).toBeUndefined()
+    await w.setProps({ modelValue: false })
+    await w.setProps({ routingId: 77, modelValue: true })
+    await flushPromises()
+    expect(selectedInput().value).toBe('P4 / 面板文字 V2 / A')
+    w.findComponent(PrintStyleSelector).vm.$emit('clear')
+    await nextTick(); await flushPromises()
+    expect(selectedInput().value).toBe('')
+  })
+
   it('样式油墨自动带入，物料关联随手输解除，保存重开保留工序值', async () => {
     const w = await open(); await addPrint(w, '印刷')
     await choosePlate(w, { inkNo: '黑色油墨（INK001971）', inkMaterialId: 1982 })
