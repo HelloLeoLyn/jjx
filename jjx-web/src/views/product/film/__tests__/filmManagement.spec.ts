@@ -74,7 +74,7 @@ describe('正式页面写入真实API载荷',()=>{
  })
  it('去制版跳转到实际菜单路径并携带所属菲林及所选版本',async()=>{
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState;await s.openVersions(master);s.goPlate()
-  expect(routerPush).toHaveBeenCalledWith({path:'/engineering/resource/print-resources',query:{artworkId:'1',versionId:'12'}});w.unmount()
+  expect(routerPush).toHaveBeenCalledWith({path:'/engineering/print-resources',query:{artworkId:'1',versionId:'12'}});w.unmount()
  })
  it('普通HTTP没有randomUUID时，新增按钮仍打开弹窗并可保存唯一请求号',async()=>{
   const getRandomValues=globalThis.crypto.getRandomValues.bind(globalThis.crypto)

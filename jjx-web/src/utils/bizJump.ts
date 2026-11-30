@@ -28,7 +28,11 @@ export function resolveJump(
     // 不把已配置但不可达的路径偷偷换成旧映射，交由安全出口明确提示。
     if (!/^\/(?!\/)[A-Za-z0-9_/-]+(?:\?[^#\s\\{}]*)?(?:#[^\s\\{}]*)?$/.test(jumpPath)) return null
     const url = new URL(jumpPath, 'https://jump.local')
-    return { path: url.pathname, query: Object.fromEntries(url.searchParams), hash: url.hash }
+    // 菜单移回工程管理后，历史通知仍可能携带原工艺资源目录路径。
+    const path = url.pathname.replace(
+      /^\/engineering\/resource\/(film|screen|die|print-resources)$/, '/engineering/$1'
+    )
+    return { path, query: Object.fromEntries(url.searchParams), hash: url.hash }
   }
   const mappings: Array<[predicate: (code: string) => boolean, path: string]> = [
     [(code) => code.startsWith('quotation.'), '/sales/quotation'],
@@ -50,7 +54,7 @@ export function resolveJump(
       '/inventory/alert',
     ],
     [(code) => code.startsWith('product.routing.'), '/engineering/route'],
-    [(code) => code.startsWith('product.film.'), '/engineering/resource/film'],
+    [(code) => code.startsWith('product.film.'), '/engineering/film'],
     [(code) => code.startsWith('quality.iqc.'), '/inventory/iqc'],
     ...(['iqc', 'fqc', 'oqc'] as const).map((type): [(code: string) => boolean, string] => [
       (code) =>

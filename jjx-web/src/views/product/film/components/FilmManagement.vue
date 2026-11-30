@@ -1328,7 +1328,7 @@ async function showImpact() {
 function goPlate() {
   if (selectedVersion.value && detail.value)
     router.push({
-      path: '/engineering/resource/print-resources',
+      path: '/engineering/print-resources',
       query: { artworkId: String(detail.value.artworkId), versionId: String(selectedVersion.value.versionId) },
     })
 }
