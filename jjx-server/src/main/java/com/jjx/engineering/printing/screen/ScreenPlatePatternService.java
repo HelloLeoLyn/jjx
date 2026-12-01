@@ -171,12 +171,17 @@ public class ScreenPlatePatternService {
 
     private int attach(long plateId, List<Long> artworkIds, String operator) {
         int added = 0;
+        int total = artworkIds.size();
         for (long artworkId : artworkIds) {
             added += jdbc.update("""
                 INSERT INTO engineering_screen_plate_pattern(plate_id, artwork_id, create_by, create_time)
                 VALUES(?,?,?,NOW(3)) ON DUPLICATE KEY UPDATE artwork_id=artwork_id
                 """, plateId, artworkId, operator);
         }
+        if (total > 0) jdbc.update("""
+            INSERT INTO engineering_resource_maintenance(resource_type,resource_id,action_type,operator,description,operate_time)
+            VALUES('SCREEN_PLATE',?,'attachPattern',?,?,NOW(3))
+            """, plateId, operator, "挂网版图案：请求 " + total + " 个，新增 " + added + " 个");
         return added;
     }
 

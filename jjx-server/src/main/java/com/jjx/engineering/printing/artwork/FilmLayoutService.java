@@ -31,6 +31,7 @@ public class FilmLayoutService {
 
     private final JdbcTemplate jdbc;
     private final RedisSequenceService numbers;
+    private final com.fasterxml.jackson.databind.ObjectMapper json;
     private final FilmLayoutQuery query;
 
     /** 迁移 408 是否已部署；未部署时给明确指引而不是 500。 */
@@ -162,6 +163,9 @@ public class FilmLayoutService {
                 INSERT INTO print_film_pattern(film_id,artwork_id,sort_no,create_by,create_time)
                 VALUES(?,?,?,?,NOW(3))
                 """, filmId, artworkId, sort++, user);
+        audit("FILM", filmId, "createFilm", null, FILM_DRAFT, user,
+                "新建菲林号 " + filmNo + "，含图案 " + artworkIds.size() + " 个",
+                Map.of("filmNo", filmNo, "artworkIds", artworkIds));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("filmId", filmId);
         result.put("filmNo", filmNo);
@@ -257,6 +261,9 @@ public class FilmLayoutService {
 
         Set<Long> remainingPatterns = new LinkedHashSet<>(parentPatterns);
         remainingPatterns.removeAll(assigned);
+        audit("FILM_COPY", parentFilmId, "splitCopy", parentStatus, COPY_REMAINING, user,
+                "拆片 " + created.size() + " 张，拆出图案 " + assigned.size() + " 个",
+                Map.of("childFilmIds", created, "splitPatterns", new ArrayList<>(assigned)));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("parentFilmId", parentFilmId);
         result.put("parentStatus", COPY_REMAINING);
@@ -316,6 +323,20 @@ public class FilmLayoutService {
         } while (!jdbc.queryForList("SELECT film_id FROM print_film_copy WHERE film_no=?", Long.class, no).isEmpty()
                 && guard < 50);
         return no;
+    }
+
+    /** 新增动作的本地履历：复用 engineering_resource_maintenance，不另建流水。 */
+    private void audit(String type, long id, String action, String before, String after, String operator,
+                       String description, Object snapshot) {
+        try {
+            jdbc.update("""
+                INSERT INTO engineering_resource_maintenance(resource_type,resource_id,action_type,before_status,after_status,
+                    operator,description,result_snapshot,operate_time)
+                VALUES(?,?,?,?,?,?,?,?,NOW(3))
+                """, type, id, action, before, after, operator, description, json.writeValueAsString(snapshot));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new IllegalStateException("履历快照格式异常", error);
+        }
     }
 
     private static String optionalText(String value, int max, String label) {
