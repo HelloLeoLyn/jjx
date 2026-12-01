@@ -19,6 +19,7 @@ Judge the request type BEFORE touching anything:
 - **Bug report** (pasted error, "打不开") → diagnose only (conclusion + command + output); do NOT apply the fix until explicitly told.
 - **Scope correction** ("不用那么复杂", "算了") → shrink the scope; do not add deliverables.
 - **Execute** ("做 / 执行 / 改 / 写 / 建 / 你来") → only then act, **only within the named scope**, no drive-by extras.
+- **Code-change tasks need an explicit instruction** (2026-12-01 user rule) — 描述现象、征询（"能不能…"）、给方向（"优化一下""参考 X 做"）或对方案点头，只是**方案讨论**，不是改代码授权；先给方案（改哪个对象、怎么改、影响），等用户明确说「改成…」再动手。
 
 Unsure which it is → treat it as discuss and ask three things first: what to touch, where, what the deliverable is.
 Writing files is legitimate only as part of an executed task (backups / migrations / doc registration are part of the task, not "顺便"). Full rule: `jjx-docs/standards/CONVENTIONS.md` §9.
@@ -54,7 +55,15 @@ Writing files is legitimate only as part of an executed task (backups / migratio
 - **Gate**：`npm run validate` → `check:stock:strict`（`scripts/check-stock-summary.sh --strict`）必须五项全 0（含 ④批次结存=流水派生结存、⑤有流水无批次行）；改了库存写入路径必须重跑。
 - 批次表**不存**「累计入库/累计出库」列（避免第二真源），收/发由流水聚合。
 
-## Backup & document conventions (multi-agent: OpenClaw / Hermes / Codex share this repo)
+## Query & JOIN rules (数据库查询规范 — full spec: `jjx-docs/standards/CONVENTIONS.md` §17)
+
+- **归属**：写模型 SQL 只准在聚合根 Repository（可 JOIN 聚合内表，禁跨聚合 JOIN，返回领域对象）；读模型 SQL 只准在独立 `QueryMapper` / `ReadModel`（可 JOIN，返回 DTO/VO）。Service / Controller 不得出现多表 SQL（`@Select` 多表、XML 多表、`join` 关键字）。
+- **JOIN 准入**：关联列有索引且类型 / collation 一致；驱动表经 `WHERE` 过滤后结果集可控；理由写明（聚合内加载 / 读模型展示）；禁止 `SELECT *` 参与 JOIN；`ON` / `WHERE` 禁止对关联字段做函数或隐式转换。
+- **表数**：读模型单查询 JOIN ≤ 3 表（`FROM` 与每个 `JOIN` 各计 1 张）；超了改「主表单表 + 批量 IN 组装」或建 CQRS 宽表；报表 / 离线查询豁免时必须在 SQL 注释标注并写理由。
+- **跨聚合**：单表查主聚合 → 收集 ID → 批量 `IN` 单表查 → 内存组装 DTO；禁止 `sales_order JOIN sys_user` 这类跨聚合拼接，也不得用 JOIN 掩盖 N+1。
+- **AI 输出**：先声明写模型 / 读模型与 JOIN 理由（含索引），跨聚合一律走 IN，>3 表主动给拆分 / 宽表方案，返回类型不混用。
+
+## Backup & document conventions
 
 Full spec: `jjx-docs/standards/CONVENTIONS.md` — single source of truth.
 

@@ -228,6 +228,7 @@ bash scripts/db-migrate.sh <NN_xxx.sql> --yes --task dev-YYYYMMDD-NNN
 - **拿不准就按"讨论"处理**，先问清三件事：动什么、动哪里、产出是什么，等用户点头再动。
 - **落盘只发生在执行任务时**。备份、迁移、分析文档登记都属于"任务的一部分"，不是"顺手"；讨论阶段的产物要不要留由用户决定，agent 不自行撤销也不自行追加。
 - 用户明确点名范围时（如"只做第 1 步"），越过范围的产出即为违规。
+- **改代码必须有明确指令（2026-12-01 用户口径）**：业务代码、脚本、配置的修改，必须由用户在当轮说清「改哪个对象、改成什么」（例如「把出库单保存改成先校验库存再提交」）才算执行授权；只描述现象（「这里有问题」「报错了」）、征询（「能不能…」「要不要…」）、给方向（「优化一下」「参考 X 做」）或对方案说「可以」，都按**方案讨论**处理——先给方案（改哪里、怎么改、影响），不写代码、不改文件、不建卡、不提交；用户确认方案并给出明确修改指令后再动手。
 - **服务生命周期必须逐次明示授权**：除非用户在当前请求中明确要求启动、停止、重启、重载、杀进程或替换运行实例，否则任何 agent 都不得执行此类操作。实施、构建、测试、部署准备、E2E 验证等请求均不隐含服务操作授权；完成后只能报告“需要重启”，由用户操作。该规则覆盖后端/前端开发服务、OCR、systemd、容器、后台进程、端口占用进程及同类运行态操作。健康检查、端口/进程查看、日志读取等只读诊断可按任务需要执行，但不得改变运行状态。
 
 教训存档（2026-09-10）：Hermes 在与用户讨论运维方案期间，连续落了 2 个文档并改了 INDEX.md，被用户叫停并立此条。
@@ -421,3 +422,125 @@ bash scripts/agent-preflight.sh
    - 静态：`node scripts/check-migration-collation.mjs` —— 扫 `jjx-docs/sql/migrations/`（不含已执行的 `applied/`），语句含 `CHARSET`/`CHARACTER SET` 却无 `COLLATE` 即报错；已挂进 `jjx-web` 的 `validate` 链。
    - 动态：`bash scripts/check-collation.sh --strict` —— 漂移必须为 0；危险面扫「同名列」+「已知异名连接键对」（如 `sys_dict_item.item_key ↔ sys_attachment_ref.document_type`、`material_code`、`order_no`），因为只按同名列匹配会漏掉真正炸的异名键。
 5. **新迁移收尾**：执行后必须跑 `bash scripts/check-collation.sh --strict`，漂移 0 才算完成。
+
+## 17. 数据库查询与 JOIN 规范（2026-12-01 立；起因：用户反馈「SQL 代码写得乱七八糟」——Service 里随手拼多表、跨聚合 join 后映射实体）
+
+**一句话：每个 SQL 必须有归属——写模型进聚合 Repository，读模型进独立 QueryMapper；JOIN 只允许「聚合内加载」和「读模型展示」两种理由，单查询 ≤ 3 表；跨聚合取数一律「主表单表 + 批量 IN + 内存组装」。**
+
+### 17.1 归属：写模型 / 读模型分开
+
+| 模型 | 载体 | 允许的 JOIN | 返回类型 |
+|---|---|---|---|
+| 写模型（事务侧） | 聚合根 Repository | 同一聚合根内的表（如 `sales_order` + `sales_order_item`），一次加载聚合 | 领域对象 / 聚合 |
+| 读模型（展示/报表侧） | 独立的 QueryMapper / ReadModel | 可 JOIN，服务于列表页 / 详情页 | DTO / VO |
+
+1. **禁止跨聚合 JOIN**：聚合之间只通过 ID 引用；需要另一聚合的字段时走 17.4 的固定写法，不得 `sales_order JOIN sys_user`。
+2. **Service / Controller 不得出现多表 SQL**：`@Select` 多表、XML 多表、`join` 关键字都算，只调用 Repository / QueryMapper。
+3. **返回类型不混用**：写模型不得返回拼凑 DTO，读模型不得返回领域实体。
+
+### 17.2 JOIN 准入（四条必须同时满足）
+
+1. 关联字段**有索引**，两边**数据类型与 collation 完全一致**（collation 口径见 §16）。
+2. 驱动表经 `WHERE` 过滤后结果集可控，禁止大表驱动。
+3. 业务理由明确（聚合内加载 / 读模型展示），在代码注释或方法名里写明，如 `selectOrderDetailForList`。
+4. 只取需要的列（禁止 `SELECT *` 参与 JOIN）；`ON` / `WHERE` 上禁止对关联字段做函数运算或隐式类型转换。
+
+### 17.3 表数上限
+
+1. 读模型单查询参与 JOIN 的表 **≤ 3 张**（计数口径：`FROM` 与每个 `JOIN` 各计 1 张）。
+2. 超过 3 张时的两条出路，任选其一：a) 主表单表查询 + 批量 `IN` 组装；b) 建 CQRS 宽表 / 投影表后单表查。
+3. **报表 / 离线分析 / 低频后台查询**不受 3 表限制，但必须同时满足：SQL 注释标注「报表查询，豁免 3 表基线」+ 写明理由，并以 `EXPLAIN` 执行计划为准。
+
+### 17.4 跨聚合取数固定写法（不得改用跨聚合 JOIN）
+
+```java
+// 1. 单表查询主聚合
+List<SalesOrder> orders = orderRepository.findByCustomerId(customerId);
+// 2. 收集关联 ID
+Set<Long> userIds = orders.stream().map(SalesOrder::getSalesId).collect(Collectors.toSet());
+// 3. 批量 IN 单表查询
+Map<Long, SysUser> userMap = userRepository.findByIds(userIds).stream()
+        .collect(Collectors.toMap(SysUser::getUserId, u -> u));
+// 4. 内存组装 DTO（缺失时给占位，不抛异常、不回表逐条查）
+```
+
+### 17.5 禁止事项（硬性）
+
+1. Controller / Service 里直接写多表 SQL。
+2. 跨聚合 JOIN 后把结果映射成领域实体。
+3. 用 JOIN 解决 N+1 而不评估索引与结果集大小。
+4. 一个 SQL 里 JOIN 超过 3 张表却不走 17.3 的替代方案（报表场景未标注同样算违规）。
+5. 在 JOIN 的 `ON` / `WHERE` 中对关联字段做函数运算或隐式转换。
+
+### 17.6 AI 输出要求（生成或评审任何查询代码时）
+
+1. 先说明该查询属于写模型还是读模型。
+2. 若使用 JOIN，说明属于「聚合内」还是「读模型展示」，并确认关联字段有索引。
+3. 跨聚合数据一律用 17.4 的模式，不得图省事 JOIN。
+4. 超过 3 表 JOIN 时主动提示，并给出拆分方案或宽表方案。
+5. 返回类型按 17.1 的表格，不得混用。
+
+### 17.7 门禁
+
+暂无自动脚本（Java 侧 SQL 归属识别成本高），暂为 review + 抽查项：新增或修改读模型 SQL 时，在任务 `remark` 里贴 `EXPLAIN` 关键行（`type` / `key` / `rows`）；后续如需脚本化另立任务。
+
+## 17. 数据库查询与 JOIN 规范（2026-12-01 立；起因：用户反馈「SQL 代码写得乱七八糟」——Service 里随手拼多表、跨聚合 join 后映射实体）
+
+**一句话：每个 SQL 必须有归属——写模型进聚合 Repository，读模型进独立 QueryMapper；JOIN 只允许「聚合内加载」和「读模型展示」两种理由，单查询 ≤ 3 表；跨聚合取数一律「主表单表 + 批量 IN + 内存组装」。**
+
+### 17.1 归属：写模型 / 读模型分开
+
+| 模型 | 载体 | 允许的 JOIN | 返回类型 |
+|---|---|---|---|
+| 写模型（事务侧） | 聚合根 Repository | 同一聚合根内的表（如 `sales_order` + `sales_order_item`），一次加载聚合 | 领域对象 / 聚合 |
+| 读模型（展示/报表侧） | 独立的 QueryMapper / ReadModel | 可 JOIN，服务于列表页 / 详情页 | DTO / VO |
+
+1. **禁止跨聚合 JOIN**：聚合之间只通过 ID 引用；需要另一聚合的字段时走 17.4 的固定写法，不得 `sales_order JOIN sys_user`。
+2. **Service / Controller 不得出现多表 SQL**：`@Select` 多表、XML 多表、`join` 关键字都算，只调用 Repository / QueryMapper。
+3. **返回类型不混用**：写模型不得返回拼凑 DTO，读模型不得返回领域实体。
+
+### 17.2 JOIN 准入（四条必须同时满足）
+
+1. 关联字段**有索引**，两边**数据类型与 collation 完全一致**（collation 口径见 §16）。
+2. 驱动表经 `WHERE` 过滤后结果集可控，禁止大表驱动。
+3. 业务理由明确（聚合内加载 / 读模型展示），在代码注释或方法名里写明，如 `selectOrderDetailForList`。
+4. 只取需要的列（禁止 `SELECT *` 参与 JOIN）；`ON` / `WHERE` 上禁止对关联字段做函数运算或隐式类型转换。
+
+### 17.3 表数上限
+
+1. 读模型单查询参与 JOIN 的表 **≤ 3 张**（计数口径：`FROM` 与每个 `JOIN` 各计 1 张）。
+2. 超过 3 张时的两条出路，任选其一：a) 主表单表查询 + 批量 `IN` 组装；b) 建 CQRS 宽表 / 投影表后单表查。
+3. **报表 / 离线分析 / 低频后台查询**不受 3 表限制，但必须同时满足：SQL 注释标注「报表查询，豁免 3 表基线」+ 写明理由，并以 `EXPLAIN` 执行计划为准。
+
+### 17.4 跨聚合取数固定写法（不得改用跨聚合 JOIN）
+
+```java
+// 1. 单表查询主聚合
+List<SalesOrder> orders = orderRepository.findByCustomerId(customerId);
+// 2. 收集关联 ID
+Set<Long> userIds = orders.stream().map(SalesOrder::getSalesId).collect(Collectors.toSet());
+// 3. 批量 IN 单表查询
+Map<Long, SysUser> userMap = userRepository.findByIds(userIds).stream()
+        .collect(Collectors.toMap(SysUser::getUserId, u -> u));
+// 4. 内存组装 DTO（缺失时给占位，不抛异常、不回表逐条查）
+```
+
+### 17.5 禁止事项（硬性）
+
+1. Controller / Service 里直接写多表 SQL。
+2. 跨聚合 JOIN 后把结果映射成领域实体。
+3. 用 JOIN 解决 N+1 而不评估索引与结果集大小。
+4. 一个 SQL 里 JOIN 超过 3 张表却不走 17.3 的替代方案（报表场景未标注同样算违规）。
+5. 在 JOIN 的 `ON` / `WHERE` 中对关联字段做函数运算或隐式转换。
+
+### 17.6 AI 输出要求（生成或评审任何查询代码时）
+
+1. 先说明该查询属于写模型还是读模型。
+2. 若使用 JOIN，说明属于「聚合内」还是「读模型展示」，并确认关联字段有索引。
+3. 跨聚合数据一律用 17.4 的模式，不得图省事 JOIN。
+4. 超过 3 表 JOIN 时主动提示，并给出拆分方案或宽表方案。
+5. 返回类型按 17.1 的表格，不得混用。
+
+### 17.7 门禁
+
+暂无自动脚本（Java 侧 SQL 归属识别成本高），暂为 review + 抽查项：新增或修改读模型 SQL 时，在任务 `remark` 里贴 `EXPLAIN` 关键行（`type` / `key` / `rows`）；后续如需脚本化另立任务。
