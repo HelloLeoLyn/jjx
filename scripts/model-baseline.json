@@ -334,6 +334,27 @@
       "date": "2026-12-01",
       "proposalLink": "jjx-docs/sql/migrations/applied/404_print_style.sql",
       "reason": "菲林样式从 version.styles_json 抽成独立表：迁移 404 建表并按 style_no 幂等迁入现有样式，读写切表（任务卡 dev-20261201-004）"
+    },
+    {
+      "table": "print_film",
+      "taskCode": "dev-20261201-005",
+      "date": "2026-12-01",
+      "proposalLink": "jjx-docs/sql/migrations/applied/408_film_layout_and_split.sql",
+      "reason": "拼版层：一张菲林号（拼版）含多个图案。现有 print_film_copy 只按图案版本记录实体片，缺拼版层，无法表达「一菲林多图案」与按菲林号统计已出片数。"
+    },
+    {
+      "table": "print_film_pattern",
+      "taskCode": "dev-20261201-005",
+      "date": "2026-12-01",
+      "proposalLink": "jjx-docs/sql/migrations/applied/408_film_layout_and_split.sql",
+      "reason": "菲林号-图案关联（多对多）：同一图案可进多张拼版，不能在 print_film 或 copy 上加单值字段；拆片校验也要按图案集合比对。"
+    },
+    {
+      "table": "print_film_copy_pattern",
+      "taskCode": "dev-20261201-005",
+      "date": "2026-12-01",
+      "proposalLink": "jjx-docs/sql/migrations/applied/408_film_layout_and_split.sql",
+      "reason": "拆片后子片只覆盖母片的部分图案，需按实体片记录覆盖集合；没有它，子片图案⊆母片的校验与追溯都无处落。"
     }
   ],
   "typeSuffixAllowlist": [
