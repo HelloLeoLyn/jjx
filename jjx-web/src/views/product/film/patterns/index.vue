@@ -16,6 +16,7 @@
           <el-button type="primary" :icon="Search" @click="load">查询</el-button>
           <el-button :icon="Refresh" @click="reset">重置</el-button>
           <el-button type="success" :icon="Plus" @click="openCreate">新增图案</el-button>
+          <el-button @click="openResourceSearch">跨资源搜索</el-button>
         </el-form-item>
       </el-form>
     </el-card>
@@ -147,6 +148,7 @@
         <FilmVersionEditor
           v-if="versionDetail"
           :artwork="versionDetail"
+          :initial-version-id="resourceVersionId"
           @saved="onVersionSaved"
           @copied="onVersionCopied"
         />
@@ -157,11 +159,18 @@
         />
       </div>
     </el-dialog>
+
+    <PrintResourceSearch
+      v-model="resourceSearchVisible"
+      :initial-query="keyword"
+      @select="openResource"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-/** 菲林图案列表（dev-20261201-002 列表 / dev-20261201-008 新增、编辑、申请出片 / dev-20261201-012 版本全流程接管）。 */
+/** 菲林图案列表（dev-20261201-002 列表 / dev-20261201-008 新增、编辑、申请出片 / dev-20261201-012 版本全流程接管
+ *  / dev-20261201-013 去制版跳转、跨资源搜索）。 */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
@@ -171,6 +180,8 @@ import { attachmentApi } from '@/api/system/attachment'
 import { ArtworkVersionStatusEnum } from '@/enums/product/film'
 import { newFilmRequestId, useFilmManagement } from '../composables/useFilmManagement'
 import FilmVersionEditor from '../components/FilmVersionEditor.vue'
+import PrintResourceSearch from '../components/PrintResourceSearch.vue'
+import type { PrintSearchRow } from '@/api/engineering/printingSearch'
 
 defineOptions({ name: 'FilmPatterns' })
 
@@ -203,6 +214,8 @@ const rows = ref<PatternRow[]>([])
 const versionVisible = ref(false)
 const versionArtworkId = ref(0)
 const versionRow = ref<PatternRow>()
+const resourceSearchVisible = ref(false)
+const resourceVersionId = ref<number>()
 const {
   detail: versionDetail,
   detailLoading: versionDetailLoading,
@@ -431,6 +444,7 @@ async function saveRequest() {
 }
 
 async function openVersions(row: PatternRow) {
+  resourceVersionId.value = undefined
   versionRow.value = row
   await openVersionEditor(row.artworkId)
 }
@@ -439,6 +453,23 @@ async function openVersionEditor(artworkId: number) {
   versionArtworkId.value = artworkId
   versionVisible.value = true
   await loadDetail(artworkId)
+}
+
+function openResourceSearch() {
+  resourceSearchVisible.value = true
+}
+
+/** 跨资源搜索结果定位：打开对应图案的版本弹窗并预选命中的版本（与档案页 openResource 一致）。 */
+async function openResource(row: PrintSearchRow) {
+  const artworkId = Number(row.artworkId)
+  if (!artworkId) {
+    ElMessage.warning('该结果未关联菲林图案，无法定位')
+    return
+  }
+  resourceSearchVisible.value = false
+  resourceVersionId.value = row.versionId ? Number(row.versionId) : undefined
+  versionRow.value = rows.value.find((item) => item.artworkId === artworkId)
+  await openVersionEditor(artworkId)
 }
 
 async function reloadVersionEditor() {
@@ -451,6 +482,7 @@ async function onVersionSaved() {
 
 async function onVersionCopied(_versionId: number, artworkId: number) {
   versionVisible.value = false
+  resourceVersionId.value = undefined
   ElMessage.success('已在新菲林下建立草稿')
   await load()
   versionRow.value = rows.value.find((row) => row.artworkId === artworkId)

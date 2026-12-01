@@ -155,6 +155,7 @@
                 @click="runAction('disable')"
                 >停用版本</el-button
               >
+              <el-button :disabled="busy" @click="goPlate">去制版</el-button>
             </template>
             <el-button
               v-hasPermi="['engineering:film:disable']"
@@ -184,8 +185,10 @@
 
 <script setup lang="ts">
 /** 菲林图案版本全流程编辑（dev-20261201-012）：新增/编辑版本、基于历史版本修订、提交审批、批准/驳回、发布/停用、查看影响范围。
+ *  dev-20261201-013：已发布版本提供「去制版」跳转，支持指定初始版本（跨资源搜索定位）。
  *  保存与状态流转口径与 FilmVersionPanel / 档案页 runVersionAction 一致：同一 API、同一命令体（requestId + expectedRevision）。 */
 import { computed, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { printingArtworkApi as api } from '@/api/product/film'
 import { ArtworkVersionStatusEnum } from '@/enums/product/film'
@@ -195,11 +198,12 @@ import { filmError, newFilmRequestId } from '../composables/useFilmManagement'
 import FilmVersionFields from './FilmVersionFields.vue'
 import FilmDerivedVersion from './FilmDerivedVersion.vue'
 
-const props = defineProps<{ artwork: ArtworkView; disabled?: boolean }>()
+const props = defineProps<{ artwork: ArtworkView; disabled?: boolean; initialVersionId?: number }>()
 const emit = defineEmits<{
   saved: [versionId: number]
   copied: [versionId: number, artworkId: number]
 }>()
+const router = useRouter()
 
 type VersionAction = 'submit' | 'approve' | 'reject' | 'release' | 'activate' | 'disable'
 const actionLabels: Record<VersionAction, string> = {
@@ -448,13 +452,29 @@ async function showImpact() {
     ElMessage.error(filmError(failure, '影响范围加载失败'))
   }
 }
+function goPlate() {
+  const version = selected.value
+  if (!version) return
+  void router.push({
+    path: '/engineering/print-resources',
+    query: { artworkId: String(props.artwork.artworkId), versionId: String(version.versionId) },
+  })
+}
 
+let appliedArtworkId: number | undefined
+function preferredVersionId(artwork: ArtworkView) {
+  const requested = artwork.versions?.find((version) => version.versionId === props.initialVersionId)
+  return requested?.versionId ?? artwork.defaultVersionId ?? artwork.versions?.[0]?.versionId
+}
 watch(
   () => props.artwork,
   (artwork) => {
     if (!artwork || creating.value) return
     const exists = artwork.versions?.some((version) => version.versionId === selectedId.value)
-    if (!exists) selectedId.value = artwork.defaultVersionId ?? artwork.versions?.[0]?.versionId
+    if (appliedArtworkId !== artwork.artworkId) {
+      appliedArtworkId = artwork.artworkId
+      selectedId.value = preferredVersionId(artwork)
+    } else if (!exists) selectedId.value = preferredVersionId(artwork)
     reset()
   },
   { immediate: true },
