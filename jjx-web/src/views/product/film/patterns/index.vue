@@ -60,8 +60,9 @@
             <span v-else class="muted">-</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="170" align="center">
+        <el-table-column label="操作" width="250" align="center">
           <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="openVersions(row)">版本</el-button>
             <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
             <el-button link type="success" size="small" :disabled="!row.versionId" @click="openRequest(row)">申请出片</el-button>
           </template>
@@ -126,19 +127,50 @@
         <el-button type="primary" :loading="saving" @click="saveRequest">提交申请</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="versionVisible"
+      :title="versionTitle"
+      width="min(1120px, 96vw)"
+      append-to-body
+      destroy-on-close
+    >
+      <el-alert
+        v-if="versionDetailError && !versionDetailLoading"
+        :title="versionDetailError"
+        type="error"
+        :closable="false"
+      >
+        <el-button link @click="reloadVersionEditor">重新加载</el-button>
+      </el-alert>
+      <div v-loading="versionDetailLoading" class="version-dialog-body">
+        <FilmVersionEditor
+          v-if="versionDetail"
+          :artwork="versionDetail"
+          @saved="onVersionSaved"
+          @copied="onVersionCopied"
+        />
+        <el-empty
+          v-else-if="!versionDetailLoading && !versionDetailError"
+          description="暂无版本资料"
+          :image-size="70"
+        />
+      </div>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-/** 菲林图案列表（dev-20261201-002 列表 / dev-20261201-008 接业务入口：新增、编辑、申请出片）。 */
-import { onMounted, reactive, ref } from 'vue'
+/** 菲林图案列表（dev-20261201-002 列表 / dev-20261201-008 新增、编辑、申请出片 / dev-20261201-012 版本全流程接管）。 */
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { printingArtworkApi } from '@/api/product/film'
 import { listProductPage, searchProduct } from '@/api/product'
 import { attachmentApi } from '@/api/system/attachment'
 import { ArtworkVersionStatusEnum } from '@/enums/product/film'
-import { newFilmRequestId } from '../composables/useFilmManagement'
+import { newFilmRequestId, useFilmManagement } from '../composables/useFilmManagement'
+import FilmVersionEditor from '../components/FilmVersionEditor.vue'
 
 defineOptions({ name: 'FilmPatterns' })
 
@@ -167,6 +199,22 @@ const family = ref('')
 const loading = ref(false)
 const saving = ref(false)
 const rows = ref<PatternRow[]>([])
+
+const versionVisible = ref(false)
+const versionArtworkId = ref(0)
+const versionRow = ref<PatternRow>()
+const {
+  detail: versionDetail,
+  detailLoading: versionDetailLoading,
+  detailError: versionDetailError,
+  loadDetail,
+  refreshDetails,
+} = useFilmManagement()
+const versionTitle = computed(() => {
+  const artworkNo = versionDetail.value?.artworkNo || versionRow.value?.artworkNo || ''
+  const name = versionDetail.value?.name || versionRow.value?.name || ''
+  return `版本管理 · ${artworkNo} ${name}`.trim()
+})
 
 const filtered = ref<PatternRow[]>([])
 
@@ -382,6 +430,33 @@ async function saveRequest() {
   }
 }
 
+async function openVersions(row: PatternRow) {
+  versionRow.value = row
+  await openVersionEditor(row.artworkId)
+}
+
+async function openVersionEditor(artworkId: number) {
+  versionArtworkId.value = artworkId
+  versionVisible.value = true
+  await loadDetail(artworkId)
+}
+
+async function reloadVersionEditor() {
+  if (versionArtworkId.value) await loadDetail(versionArtworkId.value)
+}
+
+async function onVersionSaved() {
+  await Promise.all([load(), refreshDetails()])
+}
+
+async function onVersionCopied(_versionId: number, artworkId: number) {
+  versionVisible.value = false
+  ElMessage.success('已在新菲林下建立草稿')
+  await load()
+  versionRow.value = rows.value.find((row) => row.artworkId === artworkId)
+  await openVersionEditor(artworkId)
+}
+
 onMounted(load)
 </script>
 
@@ -389,4 +464,5 @@ onMounted(load)
 .search-card { margin-bottom: 16px; }
 .muted { color: #c0c4cc; font-size: 12px; }
 .request-form { margin-top: 12px; }
+.version-dialog-body { min-height: 200px; }
 </style>
