@@ -26,6 +26,16 @@ public class PrintSearchController {
     public Result<IPage<PrintSearchRow>> search(PrintSearchOption option) {
         return Result.success(service.search(option));
     }
+    @GetMapping("/search/plates/by-style")
+    @Operation(summary = "按版本与样式号查询可用网版（不含样式候选混排）")
+    @SaCheckPermission("engineering:screen-resource:view")
+    public Result<IPage<PrintSearchRow>> platesByStyle(@org.springframework.web.bind.annotation.RequestParam long versionId,
+                                                       @org.springframework.web.bind.annotation.RequestParam String styleNo,
+                                                       @org.springframework.web.bind.annotation.RequestParam(required = false) Integer pageNum,
+                                                       @org.springframework.web.bind.annotation.RequestParam(required = false) Integer pageSize) {
+        return Result.success(service.platesByStyle(versionId, styleNo, pageNum, pageSize));
+    }
+
     @GetMapping("/search/plates/{plateId}")
     @Operation(summary = "查询指定网版的关联资料（不改变资源状态）")
     @SaCheckPermission("engineering:screen-resource:view")

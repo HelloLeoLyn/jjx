@@ -88,6 +88,20 @@ public interface PrintSearchRepository {
     IPage<PrintSearchRow> searchPlates(Page<PrintSearchRow> page, @Param("tokens") List<String> tokens,
                                       @Param("q") String q, @Param("productId") Long productId);
 
+    /**
+     * 按「版本 + 样式号」查可用网版（dev-20261130-012）：
+     * 只从网版的制版来源里匹配版本与样式，不做样式候选与网版候选的混合 UNION。
+     */
+    @Select({"<script>", "WITH plates AS (", PLATE_ROWS, "WHERE p.v2_registered=1 ",
+            "AND EXISTS (SELECT 1 FROM JSON_TABLE(p.sources_json, '$[*]' COLUMNS(",
+            "versionId BIGINT PATH '$.versionId', NESTED PATH '$.styles[*]' COLUMNS(",
+            "style_no VARCHAR(100) PATH '$.styleNo'))) src ",
+            "WHERE src.versionId=#{versionId} AND src.style_no=#{styleNo})",
+            ") SELECT * FROM plates WHERE plate_id IS NOT NULL AND availability=1 ",
+            "ORDER BY plate_id DESC", "</script>"})
+    IPage<PrintSearchRow> searchPlatesByStyle(Page<PrintSearchRow> page, @Param("versionId") long versionId,
+                                             @Param("styleNo") String styleNo);
+
     @Select(PLATE_ROWS + "WHERE p.v2_registered=1 AND p.plate_id=#{plateId}")
     PrintSearchRow plate(@Param("plateId") long plateId);
 

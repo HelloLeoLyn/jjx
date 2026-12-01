@@ -69,6 +69,17 @@ public class PrintSearchService {
         return result;
     }
 
+    /** 按「版本 + 样式号」查可用网版：两个参数都必填，结果只含当前可用网版。 */
+    public IPage<PrintSearchRow> platesByStyle(long versionId, String styleNo, Integer pageNum, Integer pageSize) {
+        if (versionId <= 0) throw new BusinessException(422, "按样式查网版需指定版本");
+        if (!StringUtils.hasText(styleNo)) throw new BusinessException(422, "按样式查网版需指定样式号");
+        Page<PrintSearchRow> page = new Page<>(safe(pageNum, 1), Math.min(safe(pageSize, 20), 100));
+        page.setOptimizeCountSql(false);
+        IPage<PrintSearchRow> result = repository.searchPlatesByStyle(page, versionId, styleNo.trim());
+        for (PrintSearchRow row : result.getRecords()) annotatePlate(row);
+        return result;
+    }
+
     public PrintSearchRow plate(long plateId) {
         PrintSearchRow row = repository.plate(plateId);
         if (row == null) throw new BusinessException(404, "网版关联资料不存在");
