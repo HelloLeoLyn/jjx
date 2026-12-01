@@ -94,6 +94,7 @@ public class PrintKitService {
                     var versions=new ArrayList<Long>();
                     if(verified) printing.forEach(row->{if(row.path("artworkVersionId").asLong()>0) versions.add(row.path("artworkVersionId").asLong());});
                     var counter=screenService.usablePlateCounter(versions);
+                    var filmCounter=filmCopyCounter(versions);
                     if (verified) for (var row : printing) {
                         long versionId = row.path("artworkVersionId").asLong();
                         long routingItemId = row.path("routingItemId").asLong();
@@ -116,6 +117,20 @@ public class PrintKitService {
                         item.put("unit", "张");
                         checks.add(item);
                         if (usable == 0) gaps.add(item);
+                        int filmAvailable = filmCounter.getOrDefault(versionId, 0);
+                        Map<String, Object> filmItem = new LinkedHashMap<>();
+                        filmItem.put("resourceType", "FILM_COPY");
+                        filmItem.put("routingItemId", routingItemId);
+                        filmItem.put("processName", row.path("processName").asText(""));
+                        filmItem.put("resourceKey", "FILM:" + versionId);
+                        filmItem.put("resourceCode", row.path("artworkNo").asText(""));
+                        filmItem.put("resourceName", row.path("artworkVersionNo").asText(""));
+                        filmItem.put("need", 1);
+                        filmItem.put("available", filmAvailable);
+                        filmItem.put("gap", filmAvailable > 0 ? 0 : 1);
+                        filmItem.put("unit", "张");
+                        checks.add(filmItem);
+                        if (filmAvailable == 0) gaps.add(filmItem);
                     }
                 } catch (com.fasterxml.jackson.core.JsonProcessingException | BusinessException error) {
                     verified = false;
@@ -139,6 +154,17 @@ public class PrintKitService {
             result.put("materialsWarning", "物料预检失败，物料齐套未核验");
         }
         return result;
+    }
+
+    /** 未回片口径：同一版本只要还有一张可用实体片，就算这项印刷需求已有片可用。 */
+    private Map<Long, Integer> filmCopyCounter(List<Long> versionIds) {
+        if (versionIds.isEmpty()) return Map.of();
+        String placeholders = String.join(",", java.util.Collections.nCopies(versionIds.size(), "?"));
+        Map<Long, Integer> counts = new LinkedHashMap<>();
+        for (var row : jdbc.queryForList("SELECT version_id AS versionId, COUNT(*) AS copyCount FROM print_film_copy "
+                + "WHERE version_id IN (" + placeholders + ") AND status='AVAILABLE' GROUP BY version_id", versionIds.toArray()))
+            counts.put(((Number) row.get("versionId")).longValue(), ((Number) row.get("copyCount")).intValue());
+        return counts;
     }
 
     /** 刀模只提供产品关联资料提示，不把未关联直接认定为必需刀模缺失。 */
@@ -170,19 +196,19 @@ public class PrintKitService {
                 INSERT INTO print_kit_shortage(scope, order_id, product_id, routing_item_id, process_name,
                        resource_type, resource_key, resource_code, resource_name, need_qty, available_qty, gap_qty,
                        unit, status, first_found_at, last_check_at, create_by, create_time)
-                VALUES('ORDER', ?, ?, ?, ?, 'SCREEN_PLATE', ?, ?, ?, ?, ?, ?, ?, 0, NOW(3), NOW(3), ?, NOW(3))
+                VALUES('ORDER', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NOW(3), NOW(3), ?, NOW(3))
                 ON DUPLICATE KEY UPDATE need_qty=VALUES(need_qty), available_qty=VALUES(available_qty),
                        gap_qty=VALUES(gap_qty), last_check_at=NOW(3), update_by=VALUES(create_by), update_time=NOW(3)
                 """, orderId, kit.get("productId"),
                 gap.get("routingItemId") == null ? 0 : gap.get("routingItemId"),
-                gap.get("processName"), resourceKey, gap.get("resourceCode"), gap.get("resourceName"),
+                gap.get("processName"), gap.get("resourceType"), resourceKey, gap.get("resourceCode"), gap.get("resourceName"),
                 1, gap.get("available"), gap.get("gap"), gap.get("unit"), operator);
         }
         if (keys.isEmpty()) {
             jdbc.update("""
                 UPDATE print_kit_shortage SET status=1, closed_reason='复查已满足', closed_by=?, closed_at=NOW(3),
                        last_check_at=NOW(3), update_time=NOW(3)
-                WHERE scope='ORDER' AND order_id=? AND status=0 AND resource_type='SCREEN_PLATE'
+                WHERE scope='ORDER' AND order_id=? AND status=0 AND resource_type IN ('SCREEN_PLATE','FILM_COPY')
                 """, operator, orderId);
         } else {
             String placeholders = String.join(",", java.util.Collections.nCopies(keys.size(), "?"));
@@ -193,7 +219,7 @@ public class PrintKitService {
             jdbc.update("""
                 UPDATE print_kit_shortage SET status=1, closed_reason='复查已满足', closed_by=?, closed_at=NOW(3),
                        last_check_at=NOW(3), update_time=NOW(3)
-                WHERE scope='ORDER' AND order_id=? AND status=0 AND resource_type='SCREEN_PLATE'
+                WHERE scope='ORDER' AND order_id=? AND status=0 AND resource_type IN ('SCREEN_PLATE','FILM_COPY')
                   AND CONCAT(routing_item_id,':',resource_key) NOT IN (""" + placeholders + ")",
                     args.toArray());
         }

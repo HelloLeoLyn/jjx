@@ -22,6 +22,7 @@ import static com.jjx.engineering.printing.screen.ScreenCommands.*;
 public class ScreenService {
 
     private final ScreenRepository repo;
+    @org.springframework.beans.factory.annotation.Autowired private ScreenPlatePatternService platePatterns;
     private final ObjectMapper json;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.artwork.PrintStyleService styles;
     @org.springframework.beans.factory.annotation.Autowired private ScreenWorkflowNotifications workflowNotifications;
@@ -458,6 +459,7 @@ public class ScreenService {
             """,c.frameId(),c.plateNo(),versionId,filmId,c.stretchId(),c.position(),operator);
         long id=repo.insertedId();
         if (sources!=null) repo.update("UPDATE engineering_screen_plate SET sources_json=?,layout=? WHERE plate_id=?",sources.toString(),c.layout(),id);
+        if (platePatterns!=null) platePatterns.syncFromPlate(id,operator);
         repo.update("update engineering_screen_frame set revision=revision+1 where frame_id=?",c.frameId());
         return new Change(id,null,c.reason(),Map.of("plateId",id,"status","PENDING","frameId",c.frameId(),"revision",0));
     }

@@ -30,6 +30,8 @@ public class ProductionOrderStartTransactionService {
     private final ProductionOrderMapper productionOrderMapper;
     private final com.jjx.product.service.WorkSpecBindingService workSpecBindingService;
     private final OrderMapper salesOrderMapper;
+    /** 印刷齐套闸：缺片/缺版时阻断开工（dev-20261201-006）。用 ObjectProvider 取，避免构造期循环依赖。 */
+    private final org.springframework.beans.factory.ObjectProvider<com.jjx.production.printing.kit.PrintKitGuard> printKitGuard;
     /** 2026-09-21（dev-20260921-013）：生产事件改手写 payload（带工单号）。 */
     private final com.jjx.event.EventPublisher eventPublisher;
 
@@ -52,6 +54,8 @@ public class ProductionOrderStartTransactionService {
         }
 
         workSpecBindingService.requirePublished(order.getProductId(), order.getWorkSpecVersionId());
+        var kitGuard = printKitGuard.getIfAvailable();
+        if (kitGuard != null) kitGuard.requireReadyForStart(orderId);
         order.setOrderStatus(ProductionOrderStatusEnum.IN_PROGRESS.getValue());
         order.setActualStartTime(LocalDateTime.now());
         if (productionOrderMapper.updateById(order) <= 0) {

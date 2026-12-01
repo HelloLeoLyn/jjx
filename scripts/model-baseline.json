@@ -355,6 +355,13 @@
       "date": "2026-12-01",
       "proposalLink": "jjx-docs/sql/migrations/applied/408_film_layout_and_split.sql",
       "reason": "拆片后子片只覆盖母片的部分图案，需按实体片记录覆盖集合；没有它，子片图案⊆母片的校验与追溯都无处落。"
+    },
+    {
+      "table": "engineering_screen_plate_pattern",
+      "taskCode": "dev-20261201-006",
+      "date": "2026-12-01",
+      "proposalLink": "jjx-docs/sql/migrations/applied/409_screen_plate_pattern.sql",
+      "reason": "网版多图案：一张网版覆盖多个图案、同一图案可落多张网版；现有 plate.version_id/sources_json 是 JSON 口径，无法按图案建索引或做开工找版，需独立关系表（不带版位号）。"
     }
   ],
   "typeSuffixAllowlist": [
