@@ -1,0 +1,90 @@
+package com.jjx.engineering.printing.artwork;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+import java.util.*;
+
+/**
+ * 菲林拼版读模型（CONVENTIONS §17，任务码 dev-20261201-011）。
+ * 只做单表查询与批量 IN；跨表字段在调用方内存组装，返回字段名与改造前保持一致。
+ */
+@Repository
+@RequiredArgsConstructor
+public class FilmLayoutQuery {
+    private final JdbcTemplate jdbc;
+
+    static String marks(int size) {
+        return size <= 0 ? "" : "?" + ",?".repeat(size - 1);
+    }
+
+    /** 拼版主档：单表，图案数/已出片数由调用方批量补齐。 */
+    List<Map<String, Object>> films(String keyword, String status) {
+        StringBuilder sql = new StringBuilder("""
+            SELECT film_id AS filmId, film_no AS filmNo, name, status, remark, lock_version AS revision
+            FROM print_film WHERE 1=1
+            """);
+        List<Object> args = new ArrayList<>();
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim() + "%";
+            sql.append(" AND (film_no LIKE ? OR name LIKE ?)");
+            args.add(like);
+            args.add(like);
+        }
+        if (status != null && !status.isBlank()) {
+            sql.append(" AND status=?");
+            args.add(status);
+        }
+        sql.append(" ORDER BY film_id DESC LIMIT 200");
+        return jdbc.queryForList(sql.toString(), args.toArray());
+    }
+
+    Map<Long, Long> patternCounts(Collection<Long> filmIds) {
+        Map<Long, Long> counts = new HashMap<>();
+        if (filmIds == null || filmIds.isEmpty()) return counts;
+        for (Map<String, Object> row : jdbc.queryForList(
+                "SELECT film_id AS filmId, COUNT(*) AS patternCount FROM print_film_pattern WHERE film_id IN ("
+                        + marks(filmIds.size()) + ") GROUP BY film_id", filmIds.toArray()))
+            counts.put(((Number) row.get("filmId")).longValue(), ((Number) row.get("patternCount")).longValue());
+        return counts;
+    }
+
+    Map<Long, Integer> copyCounts(Collection<Long> filmIds) {
+        Map<Long, Integer> counts = new HashMap<>();
+        if (filmIds == null || filmIds.isEmpty()) return counts;
+        for (Map<String, Object> row : jdbc.queryForList(
+                "SELECT print_film_id AS filmId, COUNT(*) AS copyCount FROM print_film_copy WHERE print_film_id IN ("
+                        + marks(filmIds.size()) + ") GROUP BY print_film_id", filmIds.toArray()))
+            if (row.get("filmId") != null)
+                counts.put(((Number) row.get("filmId")).longValue(), ((Number) row.get("copyCount")).intValue());
+        return counts;
+    }
+
+    /** 拼版内的图案行：单表，按 sort_no、artwork_id 排序。 */
+    List<Map<String, Object>> patternsOfFilm(long filmId) {
+        return jdbc.queryForList("""
+            SELECT artwork_id AS artworkId, sort_no AS sortNo
+            FROM print_film_pattern WHERE film_id=? ORDER BY sort_no, artwork_id
+            """, filmId);
+    }
+
+    /** 图案主档的名称字段：批量 IN，供调用方拼成 artworkNo/artworkName。 */
+    Map<Long, Map<String, Object>> artworks(Collection<Long> artworkIds) {
+        Map<Long, Map<String, Object>> found = new HashMap<>();
+        if (artworkIds == null || artworkIds.isEmpty()) return found;
+        for (Map<String, Object> row : jdbc.queryForList(
+                "SELECT artwork_id AS artworkId, artwork_no AS artworkNo, name AS artworkName "
+                        + "FROM print_artwork WHERE artwork_id IN (" + marks(artworkIds.size()) + ")",
+                artworkIds.toArray()))
+            found.put(((Number) row.get("artworkId")).longValue(), row);
+        return found;
+    }
+
+    /** 图案存在性校验：单表 IN。 */
+    List<Long> existingArtworkIds(Collection<Long> artworkIds) {
+        if (artworkIds == null || artworkIds.isEmpty()) return List.of();
+        return jdbc.queryForList("SELECT artwork_id FROM print_artwork WHERE artwork_id IN ("
+                + marks(artworkIds.size()) + ")", Long.class, artworkIds.toArray());
+    }
+}

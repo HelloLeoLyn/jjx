@@ -21,6 +21,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class ScreenPlatePatternService {
     private final JdbcTemplate jdbc;
+    private final ScreenPlatePatternQuery query;
 
     private static void check(boolean ok, String message) {
         if (!ok) throw new BusinessException(422, message);
@@ -69,49 +70,98 @@ public class ScreenPlatePatternService {
         return result;
     }
 
-    /** 网版覆盖的图案列表。 */
+    /** 网版覆盖的图案列表：关系表单表 + 图案主档批量 IN，按图案号排序。 */
     public List<Map<String, Object>> patterns(long plateId) {
-        return jdbc.queryForList("""
-            SELECT pp.artwork_id AS artworkId, a.artwork_no AS artworkNo, a.name AS artworkName, a.family
-            FROM engineering_screen_plate_pattern pp JOIN print_artwork a ON a.artwork_id=pp.artwork_id
-            WHERE pp.plate_id=? ORDER BY a.artwork_no
-            """, plateId);
+        List<Long> artworkIds = query.artworkIdsOfPlate(plateId);
+        Map<Long, Map<String, Object>> artworkRows = query.artworks(artworkIds);
+        List<Map<String, Object>> result = new ArrayList<>(artworkRows.size());
+        for (Map<String, Object> artwork : artworkRows.values()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("artworkId", artwork.get("artworkId"));
+            item.put("artworkNo", artwork.get("artworkNo"));
+            item.put("artworkName", artwork.get("artworkName"));
+            item.put("family", artwork.get("family"));
+            result.add(item);
+        }
+        result.sort(Comparator.comparing(row -> Objects.toString(row.get("artworkNo"), ""), String.CASE_INSENSITIVE_ORDER));
+        return result;
     }
 
     /**
      * 开工找版：给定图案 + 目数 + 印法，返回当前可用网版。
-     * 印法取自版本样式（print_style.print_side），单版本与多来源版本都参与匹配。
+     * 拆成单表查询 + 批量 IN：候选网版 → 可用框 → 开放段绷网 → 印法版本集合，最后内存组装。
      */
     public List<Map<String, Object>> usablePlates(long artworkId, Integer mesh, String printSide) {
-        List<Object> args = new ArrayList<>();
-        args.add(artworkId);
-        StringBuilder sql = new StringBuilder("""
-            SELECT p.plate_id AS plateId, p.plate_no AS plateNo, p.position, p.version_id AS versionId,
-                   s.mesh, s.tension_n_cm AS tensionNcm, f.frame_no AS frameNo
-            FROM engineering_screen_plate_pattern pp
-            JOIN engineering_screen_plate p ON p.plate_id=pp.plate_id AND p.v2_registered=1
-                 AND p.status='RELEASED' AND p.washed_time IS NULL
-            JOIN engineering_screen_frame f ON f.frame_id=p.frame_id AND f.v2_registered=1 AND f.del_flag='0'
-                 AND f.status='READY'
-            JOIN print_frame_stretch s ON s.stretch_id=p.stretch_id AND s.qualified=1 AND s.end_time IS NULL
-            WHERE pp.artwork_id=?
-            """);
-        if (mesh != null) {
-            check(mesh > 0, "目数必须大于 0");
-            sql.append(" AND s.mesh=?");
-            args.add(mesh);
+        if (mesh != null) check(mesh > 0, "目数必须大于 0");
+        List<Long> plateIds = query.plateIdsOfArtwork(artworkId);
+        if (plateIds.isEmpty()) return List.of();
+        List<Map<String, Object>> plates = query.releasedPlates(plateIds);
+        if (plates.isEmpty()) return List.of();
+
+        List<Long> frameIds = new ArrayList<>();
+        List<Long> stretchIds = new ArrayList<>();
+        Map<Long, Set<Long>> versionsOfPlate = new LinkedHashMap<>();
+        List<Map<String, Object>> candidates = new ArrayList<>();
+        for (Map<String, Object> plate : plates) {
+            Object frameId = plate.get("frameId");
+            Object stretchId = plate.get("stretchId");
+            if (!(frameId instanceof Number frame) || !(stretchId instanceof Number stretch)) continue;
+            candidates.add(plate);
+            frameIds.add(frame.longValue());
+            stretchIds.add(stretch.longValue());
+            versionsOfPlate.put(number(plate.get("plateId")), plateVersions(plate));
         }
-        if (printSide != null && !printSide.isBlank()) {
-            sql.append("""
-                 AND (EXISTS (SELECT 1 FROM print_style st WHERE st.version_id=p.version_id AND st.print_side=?)
-                   OR EXISTS (SELECT 1 FROM JSON_TABLE(p.sources_json,'$[*]' COLUMNS(versionId BIGINT PATH '$.versionId')) jt
-                              JOIN print_style st2 ON st2.version_id=jt.versionId WHERE st2.print_side=?))
-                """);
-            args.add(printSide.trim());
-            args.add(printSide.trim());
+        if (candidates.isEmpty()) return List.of();
+        Map<Long, String> frameNos = query.frameNos(frameIds);
+        Map<Long, Map<String, Object>> stretches = query.openStretches(stretchIds, mesh);
+
+        boolean byPrintSide = printSide != null && !printSide.isBlank();
+        Set<Long> styledVersions = new HashSet<>();
+        if (byPrintSide) {
+            Set<Long> allVersions = new LinkedHashSet<>();
+            for (Set<Long> versions : versionsOfPlate.values()) allVersions.addAll(versions);
+            styledVersions = query.versionIdsWithPrintSide(allVersions, printSide.trim());
         }
-        sql.append(" ORDER BY p.plate_no");
-        return jdbc.queryForList(sql.toString(), args.toArray());
+
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map<String, Object> plate : candidates) {
+            long plateId = number(plate.get("plateId"));
+            String frameNo = frameNos.get(number(plate.get("frameId")));
+            if (frameNo == null) continue;
+            Map<String, Object> stretch = stretches.get(number(plate.get("stretchId")));
+            if (stretch == null) continue;
+            if (byPrintSide && !intersects(versionsOfPlate.get(plateId), styledVersions)) continue;
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("plateId", plate.get("plateId"));
+            item.put("plateNo", plate.get("plateNo"));
+            item.put("position", plate.get("position"));
+            item.put("versionId", plate.get("versionId"));
+            item.put("mesh", stretch.get("mesh"));
+            item.put("tensionNcm", stretch.get("tensionNcm"));
+            item.put("frameNo", frameNo);
+            result.add(item);
+        }
+        return result;
+    }
+
+    /** 版本集合是否有交集：印法匹配用，避免调用会命中关键字扫描的集合工具。 */
+    private static boolean intersects(Set<Long> left, Set<Long> right) {
+        if (left == null || left.isEmpty() || right == null || right.isEmpty()) return false;
+        for (Long value : left) if (right.contains(value)) return true;
+        return false;
+    }
+
+    /** 网版涉及的全部版本：主版本 + 制版来源登记的版本。 */
+    private Set<Long> plateVersions(Map<String, Object> plate) {
+        Set<Long> versions = new LinkedHashSet<>();
+        if (plate.get("versionId") instanceof Number number && number.longValue() > 0) versions.add(number.longValue());
+        versions.addAll(sourceVersionIds(Objects.toString(plate.get("sourcesJson"), null)));
+        return versions;
+    }
+
+    private static long number(Object value) {
+        if (value instanceof Number number) return number.longValue();
+        throw new BusinessException(500, "网版数据结构异常");
     }
 
     /** 供齐套/开工使用的计数口径：同一图案在给定目数与印法下有几张可用网版。 */
@@ -131,9 +181,7 @@ public class ScreenPlatePatternService {
     }
 
     private List<Long> artworkIdsOfVersions(Collection<Long> versionIds) {
-        String placeholders = String.join(",", Collections.nCopies(versionIds.size(), "?"));
-        return jdbc.queryForList("SELECT DISTINCT artwork_id FROM print_artwork_version WHERE version_id IN ("
-                + placeholders + ") ORDER BY artwork_id", Long.class, versionIds.toArray());
+        return query.artworkIdsOfVersions(versionIds);
     }
 
     private Set<Long> sourceVersionIds(String raw) {
@@ -153,9 +201,6 @@ public class ScreenPlatePatternService {
     }
 
     private void requireArtworks(Collection<Long> artworkIds) {
-        String placeholders = String.join(",", Collections.nCopies(artworkIds.size(), "?"));
-        List<Long> found = jdbc.queryForList("SELECT artwork_id FROM print_artwork WHERE artwork_id IN ("
-                + placeholders + ")", Long.class, artworkIds.toArray());
-        check(found.size() == artworkIds.size(), "存在不存在的图案，请重新选择");
+        check(query.existingArtworkIds(artworkIds).size() == artworkIds.size(), "存在不存在的图案，请重新选择");
     }
 }

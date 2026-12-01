@@ -31,6 +31,7 @@ public class FilmLayoutService {
 
     private final JdbcTemplate jdbc;
     private final RedisSequenceService numbers;
+    private final FilmLayoutQuery query;
 
     /** 迁移 408 是否已部署；未部署时给明确指引而不是 500。 */
     static boolean schemaReady(JdbcTemplate jdbc) {
@@ -70,42 +71,24 @@ public class FilmLayoutService {
         return number.longValue();
     }
 
-    /** 拼版列表：图案数按子查询统计，已出片数用批量 IN 汇总，避免跨表大聚合。 */
+    /** 拼版列表：主档单表查询，图案数与已出片数用批量 IN 汇总后内存组装。 */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> list(String keyword, String status) {
         requireSchema();
-        StringBuilder sql = new StringBuilder("""
-            SELECT f.film_id AS filmId, f.film_no AS filmNo, f.name, f.status, f.remark, f.lock_version AS revision,
-                   (SELECT COUNT(*) FROM print_film_pattern p WHERE p.film_id=f.film_id) AS patternCount
-            FROM print_film f WHERE 1=1
-            """);
-        List<Object> args = new ArrayList<>();
-        if (keyword != null && !keyword.isBlank()) {
-            String like = "%" + keyword.trim() + "%";
-            sql.append(" AND (f.film_no LIKE ? OR f.name LIKE ?)");
-            args.add(like);
-            args.add(like);
-        }
-        if (status != null && !status.isBlank()) {
+        if (status != null && !status.isBlank())
             check(Set.of(FILM_DRAFT, "ISSUED", "DISABLED").contains(status), "菲林号状态无效");
-            sql.append(" AND f.status=?");
-            args.add(status);
-        }
-        sql.append(" ORDER BY f.film_id DESC LIMIT 200");
-        List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), args.toArray());
+        List<Map<String, Object>> rows = query.films(keyword, status);
         if (rows.isEmpty()) return List.of();
         List<Long> ids = new ArrayList<>();
         for (Map<String, Object> row : rows) ids.add(idOf(row, "filmId"));
-        String placeholders = String.join(",", Collections.nCopies(ids.size(), "?"));
-        Map<Long, Integer> issued = new HashMap<>();
-        for (Map<String, Object> row : jdbc.queryForList(
-                "SELECT print_film_id AS filmId, COUNT(*) AS copyCount FROM print_film_copy WHERE print_film_id IN ("
-                        + placeholders + ") GROUP BY print_film_id", ids.toArray()))
-            if (row.get("filmId") != null) issued.put(idOf(row, "filmId"), ((Number) row.get("copyCount")).intValue());
+        Map<Long, Long> patternCounts = query.patternCounts(ids);
+        Map<Long, Integer> issued = query.copyCounts(ids);
         List<Map<String, Object>> result = new ArrayList<>(rows.size());
         for (Map<String, Object> row : rows) {
+            long filmId = idOf(row, "filmId");
             Map<String, Object> item = new LinkedHashMap<>(row);
-            item.put("issuedCount", issued.getOrDefault(idOf(row, "filmId"), 0));
+            item.put("patternCount", patternCounts.getOrDefault(filmId, 0L));
+            item.put("issuedCount", issued.getOrDefault(filmId, 0));
             result.add(item);
         }
         return result;
@@ -120,11 +103,22 @@ public class FilmLayoutService {
                    create_by AS createBy, create_time AS createTime, update_by AS updateBy, update_time AS updateTime
             FROM print_film WHERE film_id=?
             """, filmId);
-        List<Map<String, Object>> patterns = jdbc.queryForList("""
-            SELECT p.artwork_id AS artworkId, a.artwork_no AS artworkNo, a.name AS artworkName, p.sort_no AS sortNo
-            FROM print_film_pattern p JOIN print_artwork a ON a.artwork_id=p.artwork_id
-            WHERE p.film_id=? ORDER BY p.sort_no, p.artwork_id
-            """, filmId);
+        List<Map<String, Object>> patternRows = query.patternsOfFilm(filmId);
+        List<Long> patternArtworkIds = new ArrayList<>();
+        for (Map<String, Object> row : patternRows) patternArtworkIds.add(idOf(row, "artworkId"));
+        Map<Long, Map<String, Object>> artworkRows = query.artworks(patternArtworkIds);
+        List<Map<String, Object>> patterns = new ArrayList<>(patternRows.size());
+        for (Map<String, Object> row : patternRows) {
+            long artworkId = idOf(row, "artworkId");
+            Map<String, Object> artwork = artworkRows.get(artworkId);
+            if (artwork == null) continue;
+            Map<String, Object> pattern = new LinkedHashMap<>();
+            pattern.put("artworkId", artworkId);
+            pattern.put("artworkNo", artwork.get("artworkNo"));
+            pattern.put("artworkName", artwork.get("artworkName"));
+            pattern.put("sortNo", row.get("sortNo"));
+            patterns.add(pattern);
+        }
         List<Map<String, Object>> copies = jdbc.queryForList("""
             SELECT film_id AS filmId, film_no AS filmNo, status, location, size, material, thickness_mm AS thicknessMm,
                    parent_film_id AS parentFilmId, lock_version AS revision
@@ -242,7 +236,7 @@ public class FilmLayoutService {
         List<Long> explicit = jdbc.queryForList("SELECT artwork_id FROM print_film_copy_pattern WHERE copy_id=?",
                 Long.class, parentFilmId);
         if (!explicit.isEmpty()) {
-            String placeholders = String.join(",", Collections.nCopies(assigned.size(), "?"));
+            String placeholders = marks(assigned.size());
             List<Object> args = new ArrayList<>();
             args.add(parentFilmId);
             args.addAll(assigned);
@@ -306,10 +300,11 @@ public class FilmLayoutService {
     }
 
     private void requireArtworks(List<Long> artworkIds) {
-        String placeholders = String.join(",", Collections.nCopies(artworkIds.size(), "?"));
-        List<Long> found = jdbc.queryForList("SELECT artwork_id FROM print_artwork WHERE artwork_id IN (" + placeholders + ")",
-                Long.class, artworkIds.toArray());
-        check(found.size() == artworkIds.size(), "存在不存在的图案，请重新选择");
+        check(query.existingArtworkIds(artworkIds).size() == artworkIds.size(), "存在不存在的图案，请重新选择");
+    }
+
+    private static String marks(int size) {
+        return size <= 0 ? "" : "?" + ",?".repeat(size - 1);
     }
 
     private String nextCopyNumber() {
