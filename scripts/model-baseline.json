@@ -327,6 +327,13 @@
       "date": "2026-11-27",
       "proposalLink": "jjx-docs/task-docs/dev-20261127-002-plan.md",
       "reason": "Owner明确批准新增1张申请表和实物关联：申请一对多实际菲林片，分次回片防超收；不以实物占位或审计JSON代替申请主数据"
+    },
+    {
+      "table": "print_style",
+      "taskCode": "dev-20261201-004",
+      "date": "2026-12-01",
+      "proposalLink": "jjx-docs/sql/migrations/applied/404_print_style.sql",
+      "reason": "菲林样式从 version.styles_json 抽成独立表：迁移 404 建表并按 style_no 幂等迁入现有样式，读写切表（任务卡 dev-20261201-004）"
     }
   ],
   "typeSuffixAllowlist": [

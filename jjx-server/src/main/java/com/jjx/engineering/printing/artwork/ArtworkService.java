@@ -166,7 +166,7 @@ public class ArtworkService {
         var content=(com.fasterxml.jackson.databind.node.ObjectNode)json.valueToTree(c);
         if(c.versionNo()==null || c.versionNo().isBlank()) content.put("versionNo",independent?"V1":nextVersionNo(parent));
         if(c.technicalSpec()==null) content.set("technicalSpec",json.valueToTree(source.get("technical_spec")));
-        var copied=styles.read(c.stylesJson()==null?Objects.toString(source.get("styles_json"),null):c.stylesJson()).deepCopy();
+        var copied=(c.stylesJson()==null?styles.listForVersion(sourceId):styles.read(c.stylesJson())).deepCopy();
         check(copied.isArray(),"来源样式必须为数组");
         for(var style:copied) {
             check(style.isObject(),"来源样式格式异常");
@@ -245,10 +245,8 @@ public class ArtworkService {
         required(c.versionNo(),32,"版本号");
         int rev=0;
         Long oldFile=null;
-        long artworkId; String previousStyles=null;
         if(action.equals("createVersion")) {
             var a=lockArtwork(id);
-            artworkId=id;
             revision(c,(int)a.get("lock_version"));
             jdbc.update("update print_artwork set lock_version=lock_version+1 where artwork_id=?",id);
             jdbc.update("""
@@ -260,8 +258,6 @@ public class ArtworkService {
             long parent=((Number)one("SELECT artwork_id FROM print_artwork_version WHERE version_id=?",id).get("artwork_id")).longValue();
             lockArtwork(parent);
             var v=lockVersion(id);
-            artworkId=((Number)v.get("artwork_id")).longValue();
-            previousStyles=Objects.toString(v.get("styles_json"),null);
             rev=(int)v.get("lock_version");
             revision(c,rev++);
             check("DRAFT".equals(v.get("status")),"仅草稿可编辑");
@@ -271,8 +267,11 @@ public class ArtworkService {
                 update_by=?,update_time=now(3),lock_version=lock_version+1 where version_id=?
                 """,c.versionNo(),c.drawingFileId(),c.technicalSpec(),user,user,id);
         }
-        if (c.stylesJson()!=null) jdbc.update("UPDATE print_artwork_version SET styles_json=? WHERE version_id=?",
-            styles.saveStyles(artworkId,c.stylesJson(),previousStyles).toString(),id);
+        if (c.stylesJson()!=null) {
+            styles.saveStyles(id,c.stylesJson());
+            // 样式已转存 print_style；清掉旧 JSON 快照，避免删除全部样式后仍被历史快照读回。
+            jdbc.update("UPDATE print_artwork_version SET styles_json=NULL WHERE version_id=?",id);
+        }
         if(!Objects.equals(oldFile,c.drawingFileId())) {
             if(oldFile!=null) {
                 var refs=jdbc.queryForList("""
@@ -337,7 +336,8 @@ public class ArtworkService {
         }
         if(action.equals("reject") || action.equals("disable")) required(c.reason(),500,"原因");
         if(action.equals("submit") || action.equals("release")) {
-            if(v.get("styles_json")!=null) check(!styles.read(v.get("styles_json").toString()).isEmpty(),"请先定义版本样式再提交或发布");
+            boolean stylesDefined=styles.hasStyles(id);
+            if(v.get("styles_json")!=null || stylesDefined) check(stylesDefined,"请先定义版本样式再提交或发布");
             check(v.get("drawing_file_id")!=null && !jdbc.queryForList("""
                 select id from sys_attachment_ref where source_type='print_artwork_version' and source_id=?
                 and attachment_id=? and deleted=0 and ref_state='active' for update

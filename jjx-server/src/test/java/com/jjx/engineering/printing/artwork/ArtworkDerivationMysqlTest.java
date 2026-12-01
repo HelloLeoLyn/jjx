@@ -112,7 +112,7 @@ class ArtworkDerivationMysqlTest {
         assertEquals(501,style.path("inkMaterialId").asLong());assertEquals("黑墨",style.path("inkNo").asText());
         assertNull(version.get("approved_by"));assertNull(version.get("released_by"));
         assertEquals(2,db.queryForObject("SELECT COUNT(*) FROM sys_attachment_ref WHERE attachment_id=91",Integer.class));
-        var reopened=new ArtworkRepository(db).detail(1).versions().stream().filter(v->v.versionId()==id).findFirst().orElseThrow();
+        var reopened=new ArtworkRepository(db,new ObjectMapper()).detail(1).versions().stream().filter(v->v.versionId()==id).findFirst().orElseThrow();
         assertEquals(11L,reopened.sourceVersionId());assertEquals("SOURCE",reopened.sourceArtworkNo());assertEquals("V1",reopened.sourceVersionNo());
         assertEquals("修改定位要求",reopened.derivationReason());
         assertEquals(12L,db.queryForObject("SELECT default_version_id FROM print_artwork WHERE artwork_id=1",Long.class));
@@ -158,7 +158,7 @@ class ArtworkDerivationMysqlTest {
         var result=copy(copyCommand(UUID.randomUUID().toString(),Map.of()));
         long art=((Number)result.get("artworkId")).longValue(),version=((Number)result.get("versionId")).longValue();
         assertNotEquals(1,art);assertNotEquals(11,version);
-        var detail=new ArtworkRepository(db).detail(art);var initial=detail.versions().getFirst();
+        var detail=new ArtworkRepository(db,new ObjectMapper()).detail(art);var initial=detail.versions().getFirst();
         assertEquals("NEW-FILM",detail.artworkNo());assertEquals("新产品菲林",detail.name());assertEquals("上线",detail.family());
         assertEquals(List.of(20L),detail.productIds());assertNull(detail.defaultVersionId());assertNull(detail.sampleOrderId());assertNull(detail.setCode());
         assertEquals("V1",initial.versionNo());assertEquals("DRAFT",initial.status());assertEquals(11L,initial.sourceVersionId());
@@ -171,8 +171,8 @@ class ArtworkDerivationMysqlTest {
             service.execute("editVersion",version,edit);
         }
         assertEquals("历史版要求",db.queryForObject("SELECT technical_spec FROM print_artwork_version WHERE version_id=11",String.class));
-        assertEquals("新档案修改",new ArtworkRepository(db).detail(art).versions().getFirst().technicalSpec());
-        assertEquals(2,new ArtworkRepository(db).detail(1).versions().size());
+        assertEquals("新档案修改",new ArtworkRepository(db,new ObjectMapper()).detail(art).versions().getFirst().technicalSpec());
+        assertEquals(2,new ArtworkRepository(db,new ObjectMapper()).detail(1).versions().size());
         assertEquals(12L,db.queryForObject("SELECT default_version_id FROM print_artwork WHERE artwork_id=1",Long.class));
         assertEquals(1,count("print_film_copy"));assertEquals(0,count("engineering_screen_plate"));
     }

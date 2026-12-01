@@ -1,5 +1,6 @@
 package com.jjx.engineering.printing.artwork;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.system.domain.entity.SysAttachment;
 import com.jjx.system.service.AttachmentAccessService;
@@ -50,7 +51,7 @@ class ArtworkContractTest {
                 jdbc.update("INSERT INTO sys_attachment(file_name,file_path) VALUES ('drawing.pdf',?)",
                     "/p03-fixture/" + UUID.randomUUID());
                 long attachment = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
-                var repo = new ArtworkRepository(jdbc);
+                var repo = new ArtworkRepository(jdbc,new ObjectMapper());
                 var service = new ArtworkService(jdbc,new com.fasterxml.jackson.databind.ObjectMapper(),null);
                 for (int i = 0; i < 2; i++) {
                     jdbc.update("INSERT INTO print_artwork(artwork_no,name,family) VALUES (?,?,?)",
@@ -150,7 +151,7 @@ class ArtworkContractTest {
                         svc.execute("destroy",film,cmd.make(1,java.util.Map.of("reason","销毁")));
                     }
                 }
-                var view=new ArtworkRepository(jdbc).detail(art);
+                var view=new ArtworkRepository(jdbc,new ObjectMapper()).detail(art);
                 assertEquals(2,view.films().size());
                 assertEquals("DESTROYED",view.films().getFirst().status());
                 assertEquals("AVAILABLE",view.films().getLast().status());

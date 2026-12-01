@@ -112,25 +112,25 @@ class PrintStyleMysqlTest {
         assertEquals("YL1025",PrintStyleService.series(List.of("YL1025PWOO","YL1025SX")));
         assertEquals("GY",PrintStyleService.series(List.of("YL1025PWOO","YL1080PWOO")));
         assertEquals("旧框1-BW-001",tx.execute(status->styles.next("BW","旧框1")));
-        var first=tx.execute(status->styles.saveStyles(1,"[{\"name\":\"正面\",\"inkColor\":\"RED\"}]",null));
+        var first=tx.execute(status->styles.saveStyles(1,"[{\"name\":\"正面\",\"inkColor\":\"RED\"}]"));
         assertEquals("YL1025-YS-001",first.get(0).path("styleNo").asText());
-        var saved=tx.execute(status->styles.saveStyles(1,first.toString(),first.toString()));
+        var saved=tx.execute(status->styles.saveStyles(1,first.toString()));
         assertEquals(first,saved);
-        assertThrows(BusinessException.class,()->tx.execute(status->styles.saveStyles(2,first.toString(),null)));
+        assertThrows(BusinessException.class,()->tx.execute(status->styles.saveStyles(2,first.toString())));
     }
 
     @Test void defaultInkRoundTripValidationAndPlateSourceSnapshot() throws Exception {
         db.update("INSERT INTO inventory_material_category(category_id,category_code,category_name,status) VALUES(31,'RAW_INK','油墨',1),(32,'OTHER','其它',1)");
         db.update("INSERT INTO inventory_material(material_id,material_code,material_name,category_id,unit,status) VALUES(501,'INK-501','测试黑墨',31,'KG',1),(502,'OTHER-502','非油墨',32,'PCS',1),(503,'INK-503','停用油墨',31,'KG',0)");
         String raw="[{\"name\":\"正面\",\"inkColor\":\"C001\",\"inkNo\":\"测试黑墨（INK-501）\",\"inkMaterialId\":501}]";
-        var saved=tx.execute(status->styles.saveStyles(1,raw,null));
+        var saved=tx.execute(status->styles.saveStyles(1,raw));
         assertEquals(501,saved.get(0).path("inkMaterialId").asLong());
-        assertEquals(saved,tx.execute(status->styles.saveStyles(1,saved.toString(),saved.toString())));
+        assertEquals(saved,tx.execute(status->styles.saveStyles(1,saved.toString())));
         for(String invalid:List.of(raw.replace(":501",":999"),raw.replace(":501",":502"),raw.replace(":501",":503"),raw.replace(":501",":1.5")))
-            assertThrows(BusinessException.class,()->tx.execute(status->styles.saveStyles(1,invalid,null)));
-        var manual=tx.execute(status->styles.saveStyles(1,"[{\"name\":\"手输\",\"inkColor\":\"C001\",\"inkNo\":\"临时调配墨\",\"inkMaterialId\":null}]",null));
+            assertThrows(BusinessException.class,()->tx.execute(status->styles.saveStyles(1,invalid)));
+        var manual=tx.execute(status->styles.saveStyles(1,"[{\"name\":\"手输\",\"inkColor\":\"C001\",\"inkNo\":\"临时调配墨\",\"inkMaterialId\":null}]"));
         assertEquals("临时调配墨",manual.get(0).path("inkNo").asText());
-        assertThrows(BusinessException.class,()->tx.execute(status->styles.saveStyles(1,raw.replace("测试黑墨（INK-501）",""),null)));
+        assertThrows(BusinessException.class,()->tx.execute(status->styles.saveStyles(1,raw.replace("测试黑墨（INK-501）",""))));
         db.update("UPDATE print_artwork_version SET styles_json=? WHERE version_id=11",saved.toString());
         String source="[{\"filmId\":21,\"versionId\":11,\"styleNos\":[\""+saved.get(0).path("styleNo").asText()+"\"]}]";
         var captured=tx.execute(status->styles.captureSources(source));

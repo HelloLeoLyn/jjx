@@ -1,5 +1,7 @@
 package com.jjx.engineering.printing.artwork;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.product.domain.vo.EngineeringFilmVO;
 import lombok.RequiredArgsConstructor;
@@ -10,6 +12,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +21,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class ArtworkRepository {
     private final JdbcTemplate jdbc;
+    private final ObjectMapper json;
 
     public long artworkIdForVersion(long versionId) {
         var ids=jdbc.queryForList("SELECT artwork_id FROM print_artwork_version WHERE version_id=?",Long.class,versionId);
@@ -34,13 +38,13 @@ public class ArtworkRepository {
             SELECT product_id FROM engineering_resource_product_rel
             WHERE resource_type='ARTWORK' AND resource_id=? AND is_active=1 ORDER BY product_id
             """, Long.class, id);
-        var versions = jdbc.query("""
+        var loaded = jdbc.query("""
             SELECT v.version_id,v.version_no,v.status,v.drawing_file_id,v.technical_spec,v.designer_id,
                    v.approved_by,v.approved_time,v.released_by,v.released_time,v.lock_version AS revision,
                    NULLIF(JSON_UNQUOTE(JSON_EXTRACT(m.result_snapshot,'$.controlledContent.contentDigest')),'null') AS content_digest,
                    JSON_UNQUOTE(JSON_EXTRACT(m.result_snapshot,'$.controlledContent.algorithm')) AS content_algorithm,
                    NULLIF(JSON_UNQUOTE(JSON_EXTRACT(m.result_snapshot,'$.controlledContent.drawingSha256')),'null') AS drawing_sha256,
-                   att.file_name AS drawing_file_name,att.file_type AS drawing_file_type,v.styles_json,
+                   att.file_name AS drawing_file_name,att.file_type AS drawing_file_type,
                    JSON_EXTRACT(origin.result_snapshot,'$.sourceVersionId') AS source_version_id,
                    JSON_UNQUOTE(JSON_EXTRACT(origin.result_snapshot,'$.sourceArtworkNo')) AS source_artwork_no,
                    JSON_UNQUOTE(JSON_EXTRACT(origin.result_snapshot,'$.sourceVersionNo')) AS source_version_no,
@@ -57,6 +61,12 @@ public class ArtworkRepository {
                 AND x.result_snapshot IS NOT NULL)
             WHERE v.artwork_id=? ORDER BY v.version_id
             """, new DataClassRowMapper<>(ArtworkView.Version.class), id);
+        // 样式只存 print_style，明细接口按版本拼回 stylesJson，前端契约不变。
+        var stylesByVersion = stylesJsonByVersion(id);
+        var versions = loaded.stream().map(v -> {
+            String stylesJson = stylesByVersion.get(v.versionId());
+            return stylesJson == null ? v : v.withStylesJson(stylesJson);
+        }).toList();
         boolean requestsReady=FilmRequestService.schemaReady(jdbc);
         var films = jdbc.query("""
             SELECT f.film_id,f.version_id,f.film_no,f.location,f.status,f.material,f.thickness_mm,
@@ -68,6 +78,21 @@ public class ArtworkRepository {
             (String) header.get("purpose"), (String) header.get("family"), (String) header.get("set_code"),
             (Long) header.get("sample_order_id"), (Long) header.get("default_version_id"),
             ((Number) header.get("lock_version")).intValue(), products, versions, films, productText(id));
+    }
+
+    /** 版本样式行转 stylesJson；无样式的版本返回空，调用方保留 null 语义。 */
+    private Map<Long,String> stylesJsonByVersion(long artworkId) {
+        Map<Long,ArrayNode> grouped=new LinkedHashMap<>();
+        for(var row:jdbc.queryForList("""
+            SELECT version_id,style_no,name,color_no,ink_no,ink_material_id,print_side,finish,mesh
+            FROM print_style WHERE artwork_id=? ORDER BY version_id,style_id
+            """,artworkId)) {
+            long versionId=((Number)row.get("version_id")).longValue();
+            grouped.computeIfAbsent(versionId,key->json.createArrayNode()).add(PrintStyleService.styleNode(json,row));
+        }
+        Map<Long,String> styles=new HashMap<>();
+        grouped.forEach((versionId,rows)->styles.put(versionId,rows.toString()));
+        return styles;
     }
 
     /** P06/M1：图案分页列表（只读）。keyword 匹配图案编号/名称；status 匹配“存在该状态版本”。 */

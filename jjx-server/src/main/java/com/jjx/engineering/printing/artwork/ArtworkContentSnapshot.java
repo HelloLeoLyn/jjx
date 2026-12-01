@@ -2,6 +2,7 @@ package com.jjx.engineering.printing.artwork;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.utils.Sha256Utils;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -35,29 +36,38 @@ public final class ArtworkContentSnapshot {
         controlled.put("algorithm",ALGORITHM);
         controlled.put("drawingSha256",fileHash);
         controlled.put("technicalSpec",technical);
-        if (version.get("styles_json")!=null) {
-            try {
-                var contentStyles=controlled.putArray("styles");
-                boolean hasInk=false;
-                for (var style:json.readTree(version.get("styles_json").toString())) {
-                    var content=contentStyles.addObject().put("name",style.path("name").asText()).put("inkColor",style.path("inkColor").asText());
-                    if(style.hasNonNull("inkNo") && !style.path("inkNo").asText().isBlank()) {
-                        content.set("inkNo",style.get("inkNo")); hasInk=true;
-                    }
-                    if(style.hasNonNull("inkMaterialId")) { content.set("inkMaterialId",style.get("inkMaterialId")); hasInk=true; }
+        ArrayNode styleRows=styleRows(jdbc,json,version.get("version_id"));
+        if (styleRows!=null) {
+            var contentStyles=controlled.putArray("styles");
+            boolean hasInk=false;
+            for (var style:styleRows) {
+                var content=contentStyles.addObject().put("name",style.path("name").asText()).put("inkColor",style.path("inkColor").asText());
+                if(style.hasNonNull("inkNo") && !style.path("inkNo").asText().isBlank()) {
+                    content.set("inkNo",style.get("inkNo")); hasInk=true;
                 }
-                controlled.put("algorithm","film-content-v2");
-                if(hasInk) controlled.put("algorithm","film-content-v3");
-            } catch (JsonProcessingException e) { throw new IllegalStateException("版本样式格式异常",e); }
+                if(style.hasNonNull("inkMaterialId")) { content.set("inkMaterialId",style.get("inkMaterialId")); hasInk=true; }
+            }
+            controlled.put("algorithm","film-content-v2");
+            if(hasInk) controlled.put("algorithm","film-content-v3");
         }
         ObjectNode result=controlled.deepCopy();
         result.put("contentDigest",fileHash==null ? null : Sha256Utils.ofText(controlled.toString()));
         result.put("verification",fileHash==null ? "UNVERIFIED" : "VERIFIED");
-        if (version.get("styles_json")!=null) {
-            try { result.set("styles",json.readTree(version.get("styles_json").toString())); }
-            catch (JsonProcessingException e) { throw new IllegalStateException("版本样式格式异常",e); }
-        }
+        if (styleRows!=null) result.set("styles",styleRows);
         return result;
+    }
+
+    /** 样式事实在 print_style；该版本没有样式行时按“未定义样式”处理，不再读版本上的历史 JSON。 */
+    private static ArrayNode styleRows(JdbcTemplate jdbc,ObjectMapper json,Object versionId) {
+        if(versionId==null) return null;
+        var rows=jdbc.queryForList("""
+            SELECT style_no,name,color_no,ink_no,ink_material_id,print_side,finish,mesh
+            FROM print_style WHERE version_id=? ORDER BY style_id
+            """,versionId);
+        if(rows.isEmpty()) return null;
+        ArrayNode styles=json.createArrayNode();
+        for(var row:rows) styles.add(PrintStyleService.styleNode(json,row));
+        return styles;
     }
 
     private static String readHash(String uploadBasePath,String storedPath) {

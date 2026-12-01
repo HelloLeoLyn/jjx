@@ -125,12 +125,10 @@ public interface PrintSearchRepository {
             "WHERE rel.resource_type='ARTWORK' AND rel.resource_id=a.artwork_id AND rel.is_active=1 AND rel.product_id=#{productId})</if>",
             "UNION ALL SELECT NULL plate_id,NULL plate_no,NULL frame_id,NULL frame_no,0 availability, " +
             "a.artwork_id,a.artwork_no,a.name,v.version_id,v.version_no,v.status version_status, " +
-            "s.style_no,s.style_name,s.ink_color,s.ink_no,s.ink_material_id " +
+            "s.style_no,s.name style_name,s.color_no ink_color,s.ink_no,s.ink_material_id " +
             "FROM print_artwork_version v JOIN print_artwork a ON a.artwork_id=v.artwork_id " +
-            "JOIN JSON_TABLE(v.styles_json, '$[*]' COLUMNS(style_no VARCHAR(100) PATH '$.styleNo', " +
-            "style_name VARCHAR(200) PATH '$.name',ink_color VARCHAR(100) PATH '$.inkColor', " +
-            "ink_no VARCHAR(300) PATH '$.inkNo',ink_material_id BIGINT PATH '$.inkMaterialId')) s " +
-            "WHERE v.status IN ('DRAFT','REVIEW','APPROVED','RELEASED') AND s.style_no IS NOT NULL AND s.style_no!='' ",
+            "JOIN print_style s ON s.version_id=v.version_id " +
+            "WHERE v.status IN ('DRAFT','REVIEW','APPROVED','RELEASED') AND s.style_no!='' ",
             "<foreach collection='tokens' item='t'>",
             "AND (a.artwork_no LIKE CONCAT('%',#{t},'%') OR a.name LIKE CONCAT('%',#{t},'%') " +
             "OR v.version_no LIKE CONCAT('%',#{t},'%') OR s.style_no LIKE CONCAT('%',#{t},'%') " +

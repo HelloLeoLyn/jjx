@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.system.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -12,10 +13,11 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.*;
 
-/** 版本内样式与制版来源的唯一规则入口。JSON是聚合子项事实，不复制进配置或第二张主表。 */
+/** 版本样式与制版来源的唯一规则入口。样式事实存 print_style，版本不再保存样式 JSON。 */
 @Service
 @RequiredArgsConstructor
 public class PrintStyleService {
+    private static final Set<String> STYLE_FIELDS=Set.of("styleNo","name","inkColor","inkNo","inkMaterialId","printSide","finish","mesh");
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     @org.springframework.beans.factory.annotation.Autowired private PrintInkService inks;
@@ -27,10 +29,39 @@ public class PrintStyleService {
         check(rows.size()==1 && Set.of("DRAFT","REVIEW","APPROVED","RELEASED").contains(rows.getFirst()),"菲林版本不存在或已停用");
     }
 
+    /** 读该版本已保存的样式；对外仍保持 styleNo/name/inkColor/inkNo/inkMaterialId 结构。 */
+    public ArrayNode listForVersion(long versionId) {
+        ArrayNode result=json.createArrayNode();
+        for (var row:jdbc.queryForList("""
+            SELECT style_no,name,color_no,ink_no,ink_material_id,print_side,finish,mesh
+            FROM print_style WHERE version_id=? ORDER BY style_id
+            """,versionId)) result.add(styleNode(json,row));
+        return result;
+    }
+
+    public boolean hasStyles(long versionId) {
+        Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM print_style WHERE version_id=?",Integer.class,versionId);
+        return count!=null && count>0;
+    }
+
+    /** 样式行转对外对象；版本读取与图案明细共用同一份字段映射。 */
+    public static ObjectNode styleNode(ObjectMapper json,Map<String,Object> row) {
+        ObjectNode style=json.createObjectNode();
+        style.put("styleNo",Objects.toString(row.get("style_no"),""));
+        style.put("name",Objects.toString(row.get("name"),""));
+        style.put("inkColor",Objects.toString(row.get("color_no"),""));
+        if(row.get("ink_no")!=null) style.put("inkNo",row.get("ink_no").toString());
+        if(row.get("ink_material_id")!=null) style.put("inkMaterialId",((Number)row.get("ink_material_id")).longValue());
+        if(row.get("print_side")!=null) style.put("printSide",row.get("print_side").toString());
+        if(row.get("finish")!=null) style.put("finish",row.get("finish").toString());
+        if(row.get("mesh")!=null) style.put("mesh",((Number)row.get("mesh")).intValue());
+        return style;
+    }
+
     @Transactional(propagation=Propagation.MANDATORY)
     public void validateEngineeringStyles(long versionId, JsonNode required) {
         if (!required.has("styles")) return;
-        var stored=read(jdbc.queryForObject("SELECT styles_json FROM print_artwork_version WHERE version_id=?",String.class,versionId));
+        var stored=listForVersion(versionId);
         for (var selected:required.path("styles")) {
             check(selected.path("versionId").asLong()==versionId,"样式与所选菲林版本不一致");
             boolean found=false;
@@ -79,17 +110,21 @@ public class PrintStyleService {
         return prefix+"-"+kind+"-"+String.format(Locale.ROOT,"%03d",value);
     }
 
+    /** 版本样式的唯一写入入口：校验后落 print_style，本版本已移除的样式同步删除。 */
     @Transactional(propagation=Propagation.MANDATORY)
-    public ArrayNode saveStyles(long artworkId,String raw,String previous) {
+    public ArrayNode saveStyles(long versionId,String raw) {
         JsonNode input=read(raw);
         check(input.isArray() && input.size()<=100,"每个菲林版本最多100个样式");
-        Set<String> old=new HashSet<>(),used=new HashSet<>();
-        for (var style:read(previous)) old.add(style.path("styleNo").asText());
+        long artworkId=jdbc.queryForObject("SELECT artwork_id FROM print_artwork_version WHERE version_id=?",Long.class,versionId);
+        Set<String> old=new HashSet<>(jdbc.queryForList("SELECT style_no FROM print_style WHERE version_id=?",String.class,versionId));
+        Set<String> used=new HashSet<>();
         ArrayNode result=json.createArrayNode();
         String prefix=artworkSeries(artworkId);
+        Long productId=productOf(artworkId);
+        String user=SecurityUtils.getUsername();
         for (var style:input) {
             check(style.isObject(),"样式必须为对象");
-            style.fieldNames().forEachRemaining(k -> check(Set.of("styleNo","name","inkColor","inkNo","inkMaterialId").contains(k),"未知样式字段："+k));
+            style.fieldNames().forEachRemaining(k -> check(STYLE_FIELDS.contains(k),"未知样式字段："+k));
             String no=style.path("styleNo").asText("").trim();
             if (no.isEmpty()) no=next("YS",prefix);
             else check(old.contains(no),"样式编号由后端生成，不能挪用其它版本的样式编号");
@@ -98,9 +133,35 @@ public class PrintStyleService {
             String name=style.path("name").asText("").trim(),ink=style.path("inkColor").asText("").trim();
             check(!name.isEmpty() && name.length()<=100 && ink.length()<=100,"样式名称必填，名称和油墨色号最多100字");
             if(style.has("inkNo") || style.has("inkMaterialId")) inks.validate(style);
+            String side=optionalText(style,"printSide",10,"印法");
+            String finish=optionalText(style,"finish",100,"表面效果");
+            Integer mesh=null;
+            if(style.hasNonNull("mesh")) {
+                check(style.path("mesh").isIntegralNumber() && style.path("mesh").asInt()>0 && style.path("mesh").asInt()<=10000,"推荐目数须为1至10000的整数");
+                mesh=style.path("mesh").asInt();
+            }
+            jdbc.update("""
+                INSERT INTO print_style(style_no,version_id,artwork_id,product_id,name,print_side,color_no,ink_no,ink_material_id,finish,mesh,status,revision,create_by,create_time)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,1,0,?,NOW(3))
+                ON DUPLICATE KEY UPDATE version_id=VALUES(version_id),artwork_id=VALUES(artwork_id),product_id=VALUES(product_id),
+                  name=VALUES(name),print_side=VALUES(print_side),color_no=VALUES(color_no),ink_no=VALUES(ink_no),
+                  ink_material_id=VALUES(ink_material_id),finish=VALUES(finish),mesh=VALUES(mesh),
+                  revision=revision+1,update_by=VALUES(create_by),update_time=NOW(3)
+                """,no,versionId,artworkId,productId,name,side,ink,textOrNull(style,"inkNo"),integralOrNull(style,"inkMaterialId"),finish,mesh,user);
             var saved=result.addObject().put("styleNo",no).put("name",name).put("inkColor",ink);
             if(style.has("inkNo")) saved.set("inkNo",style.get("inkNo"));
             if(style.has("inkMaterialId")) saved.set("inkMaterialId",style.get("inkMaterialId"));
+            if(side!=null) saved.put("printSide",side);
+            if(finish!=null) saved.put("finish",finish);
+            if(mesh!=null) saved.put("mesh",mesh);
+        }
+        if(used.isEmpty()) jdbc.update("DELETE FROM print_style WHERE version_id=?",versionId);
+        else {
+            List<Object> args=new ArrayList<>();
+            args.add(versionId);
+            args.addAll(used);
+            jdbc.update("DELETE FROM print_style WHERE version_id=? AND style_no NOT IN ("
+                +String.join(",",Collections.nCopies(used.size(),"?"))+")",args.toArray());
         }
         return result;
     }
@@ -118,9 +179,9 @@ public class PrintStyleService {
         }
         Map<Long,JsonNode> available=new HashMap<>();
         for (long id:versions) {
-            var rows=jdbc.queryForList("SELECT status,styles_json FROM print_artwork_version WHERE version_id=? FOR UPDATE",id);
-            check(rows.size()==1 && "RELEASED".equals(rows.getFirst().get("status")),"制版来源版本未发布或已停用");
-            available.put(id,read(Objects.toString(rows.getFirst().get("styles_json"),null)));
+            var rows=jdbc.queryForList("SELECT status FROM print_artwork_version WHERE version_id=? FOR UPDATE",String.class,id);
+            check(rows.size()==1 && "RELEASED".equals(rows.getFirst()),"制版来源版本未发布或已停用");
+            available.put(id,listForVersion(id));
         }
         Set<Long> films=new HashSet<>();
         ArrayNode result=json.createArrayNode();
@@ -147,6 +208,28 @@ public class PrintStyleService {
             }
         }
         return result;
+    }
+
+    private Long productOf(long artworkId) {
+        var products=jdbc.queryForList("SELECT product_id FROM engineering_resource_product_rel WHERE resource_type='ARTWORK' AND resource_id=? AND is_active=1",Long.class,artworkId);
+        return products.size()==1 ? products.getFirst() : null;
+    }
+
+    private static String optionalText(JsonNode style,String field,int max,String label) {
+        if(!style.has(field) || style.get(field).isNull()) return null;
+        check(style.get(field).isTextual() && style.get(field).asText().length()<=max,label+"须为"+max+"字以内文本");
+        String value=style.get(field).asText().trim();
+        return value.isEmpty() ? null : value;
+    }
+
+    private static String textOrNull(JsonNode style,String field) {
+        JsonNode node=style.get(field);
+        return node==null || node.isNull() ? null : node.asText();
+    }
+
+    private static Long integralOrNull(JsonNode style,String field) {
+        JsonNode node=style.get(field);
+        return node==null || node.isNull() ? null : node.asLong();
     }
 
     public static void check(boolean ok,String message) { if (!ok) throw new BusinessException(422,message); }

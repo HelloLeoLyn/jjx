@@ -31,7 +31,7 @@ class PrintQueryMysqlTest {
     @BeforeEach void setup() {
         db=new CountingJdbc(new DriverManagerDataSource("jdbc:mysql://127.0.0.1:3306/"+schema+"?useSSL=false&allowPublicKeyRetrieval=true","root",System.getenv("DB_PASS")));
         for(String table:TABLES) db.update("DELETE FROM "+table);
-        screens=new ScreenRepository(db);artworks=new ArtworkRepository(db);
+        screens=new ScreenRepository(db);artworks=new ArtworkRepository(db,new ObjectMapper());
         db.update("INSERT INTO print_artwork(artwork_id,artwork_no,name,family,default_version_id) VALUES(1,'ART-1','测试','面板',11)");
         db.update("INSERT INTO print_artwork_version(version_id,artwork_id,version_no,status) VALUES(11,1,'V1','RELEASED'),(12,1,'V2','REVIEW')");
         db.update("INSERT INTO print_film_request(request_id,request_no,version_id,requested_quantity,material,thickness_mm,size,due_date,create_by) VALUES(1,'REQ-1',11,3,'PET',0.1,'A4',CURRENT_DATE,'test')");

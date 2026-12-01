@@ -10,7 +10,14 @@ public record ArtworkView(long artworkId, String artworkNo, String name, String 
     public record Version(long versionId, String versionNo, String status, Long drawingFileId,
                           String technicalSpec, String designerId, String approvedBy, LocalDateTime approvedTime,
                           String releasedBy, LocalDateTime releasedTime, int revision, String contentDigest, String contentAlgorithm, String drawingSha256, String drawingFileName, String drawingFileType, String stylesJson,
-                          Long sourceVersionId,String sourceArtworkNo,String sourceVersionNo,String derivationReason) {}
+                          Long sourceVersionId,String sourceArtworkNo,String sourceVersionNo,String derivationReason) {
+        /** 样式已存 print_style，只替换对外读取的样式 JSON，其余字段保持。 */
+        public Version withStylesJson(String value) {
+            return new Version(versionId, versionNo, status, drawingFileId, technicalSpec, designerId, approvedBy,
+                approvedTime, releasedBy, releasedTime, revision, contentDigest, contentAlgorithm, drawingSha256,
+                drawingFileName, drawingFileType, value, sourceVersionId, sourceArtworkNo, sourceVersionNo, derivationReason);
+        }
+    }
     public record Film(long filmId, long versionId, String filmNo, String location, String status,
                        String material, BigDecimal thicknessMm, String size, LocalDateTime outputTime,
                        LocalDateTime destroyTime, int revision, Long filmRequestId) {}
