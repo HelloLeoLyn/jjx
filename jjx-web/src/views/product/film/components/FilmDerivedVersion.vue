@@ -4,7 +4,7 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-form label-width="100px" :disabled="saving || loading" @submit.prevent="save">
       <template v-if="independent">
-        <el-form-item label="新菲林编号" required><el-input v-model="basic.artworkNo" aria-label="新菲林编号" maxlength="64" /></el-form-item>
+        <el-form-item label="新菲林编号"><el-input v-model="basic.artworkNo" aria-label="新菲林编号" maxlength="64" placeholder="留空自动生成（产品系列-AW-001）" /></el-form-item>
         <el-form-item label="新菲林名称" required><el-input v-model="basic.name" aria-label="新菲林名称" maxlength="200" /></el-form-item>
         <el-form-item label="类别" required><el-select v-model="basic.family"><el-option v-for="family in ['面板','上线','下线']" :key="family" :value="family" :label="family" /></el-select></el-form-item>
         <el-form-item label="适用产品" required><el-select v-model="basic.productIds" multiple filterable remote :remote-method="searchProducts" :loading="productsLoading" @visible-change="visible => visible && searchProducts('')" style="width:100%" placeholder="重新选择适用产品"><el-option v-for="product in products" :key="product.productId" :value="product.productId" :label="`${product.productCode} ${product.productName}`" /></el-select></el-form-item>
@@ -70,7 +70,7 @@ async function save() {
   if(busy.value || malformed) return
   if(!drawingMode.value) return ElMessage.warning('请选择沿用或替换图纸')
   if(!reason.value.trim()) return ElMessage.warning(props.independent?'请填写复制原因':'请填写修订原因')
-  if(props.independent && (!basic.artworkNo.trim() || !basic.name.trim() || !basic.productIds.length)) return ElMessage.warning('请填写新菲林编号、名称并重新选择适用产品')
+  if(props.independent && (!basic.name.trim() || !basic.productIds.length)) return ElMessage.warning('请填写新菲林名称并重新选择适用产品')
   if(!draft.versionNo.trim()) return ElMessage.warning('请填写版本号')
   const pending=fields.value?.getPendingEntries() || []
   if(pending.length>1) return ElMessage.warning('一个版本只保存一份图纸')
@@ -78,7 +78,7 @@ async function save() {
   if(drawingMode.value==='REUSE' && pending.length) return ElMessage.warning('已上传新图纸，请选择不沿用来源图纸')
   const command:ArtworkDerivationCommand={sourceRevision:props.source.revision || 0,drawingMode:drawingMode.value,draft:{
     requestId,expectedRevision:props.independent?0:props.artwork.revision || 0,versionNo:draft.versionNo.trim(),reason:reason.value.trim(),
-    ...(props.independent?{artworkNo:basic.artworkNo.trim(),name:basic.name.trim(),family:basic.family,productIds:[...basic.productIds]}:{}),
+    ...(props.independent?{artworkNo:basic.artworkNo.trim() || undefined,name:basic.name.trim(),family:basic.family,productIds:[...basic.productIds]}:{}),
     technicalSpec:draft.technicalSpec,stylesJson:JSON.stringify(styles.value),
     drawingFileId:drawingMode.value==='REUSE'?props.source.drawingFileId || undefined:pending[0]?.attachmentId,
     drawingDocumentType:drawingMode.value==='REPLACE'?pending[0]?.documentType || undefined:undefined,

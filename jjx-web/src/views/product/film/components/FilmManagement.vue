@@ -912,7 +912,7 @@ async function openMaster(row?: ArtworkListRow) {
   masterStyles.value = []
   Object.assign(masterDraft, {
     id: undefined,
-    no: `PW-${new Date().toISOString().slice(2, 7).replace('-', '')}-${String(Date.now() % 1000).padStart(3, '0')}`,
+    no: '',
     name: '',
     family: filters.family || '面板',
     purpose: '',
@@ -977,8 +977,8 @@ async function reloadMasterVersions() {
 }
 async function saveMaster() {
   if (masterBusy.value || masterLoading.value) return
-  if (!masterDraft.no.trim() || !masterDraft.name.trim())
-    return ElMessage.warning('请填写菲林编号和名称')
+  if (!masterDraft.name.trim()) return ElMessage.warning('请填写菲林名称')
+  if (masterDraft.id && !masterDraft.no.trim()) return ElMessage.warning('请填写菲林编号')
   if (!masterDraft.productIds.length && !masterDraft.sampleOrderId)
     return ElMessage.warning('请关联至少一个产品或选择来源打样单')
   const drawings = masterDraft.id ? [] : masterDrawingCenter.value?.getPendingEntries() || []
@@ -989,7 +989,7 @@ async function saveMaster() {
   const command: ArtworkCommand = {
     requestId: masterRequestId,
     expectedRevision: masterDraft.revision,
-    artworkNo: masterDraft.no.trim(),
+    artworkNo: masterDraft.no.trim() || undefined,
     name: masterDraft.name.trim(),
     family: masterDraft.family,
     purpose: masterDraft.purpose.trim() || undefined,

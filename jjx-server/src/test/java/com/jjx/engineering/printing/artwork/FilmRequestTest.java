@@ -28,19 +28,19 @@ class FilmRequestTest {
         db=spy(new JdbcTemplate(source));
         doReturn(2).when(db).queryForObject(contains("information_schema.COLUMNS"),eq(Integer.class));
         tx=new TransactionTemplate(new DataSourceTransactionManager(source));tx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
-        var numbers=mock(RedisSequenceService.class);var sequence=new AtomicInteger();
+        var numbers=mock(RedisSequenceService.class);var sequence=new AtomicInteger();var copies=new AtomicInteger();
         when(numbers.generateBusinessNumberByType("PRINT_FILM_REQUEST","CP-","yyMM'-'",3)).thenAnswer(call->"CP-"+sequence.incrementAndGet());
+        when(numbers.generateBusinessNumberByType("PRINT_FILM_COPY","FC-","yyMM'-'",3)).thenAnswer(call->"FC-"+copies.incrementAndGet());
         service=new FilmRequestService(db,json,numbers,new ArtworkService(db,json,null));
         db.execute("CREATE TABLE print_artwork(artwork_id BIGINT PRIMARY KEY)");
         db.execute("CREATE TABLE print_artwork_version(version_id BIGINT PRIMARY KEY,artwork_id BIGINT,status VARCHAR(24),lock_version INT,FOREIGN KEY(artwork_id) REFERENCES print_artwork)");
-        db.execute("CREATE TABLE print_film_request(request_id BIGINT AUTO_INCREMENT PRIMARY KEY,request_no VARCHAR(64) UNIQUE,version_id BIGINT NOT NULL,requested_quantity INT CHECK(requested_quantity BETWEEN 1 AND 500),material VARCHAR(200),thickness_mm DECIMAL(10,3) CHECK(thickness_mm>0),size VARCHAR(100),due_date DATE,remark VARCHAR(500),lock_version INT DEFAULT 0,create_by VARCHAR(64),create_time TIMESTAMP,UNIQUE(request_id,version_id),FOREIGN KEY(version_id) REFERENCES print_artwork_version)");
-        db.execute("CREATE TABLE print_film_copy(film_id BIGINT AUTO_INCREMENT PRIMARY KEY,film_no VARCHAR_IGNORECASE(64) UNIQUE,version_id BIGINT,film_request_id BIGINT,location VARCHAR(200),status VARCHAR(24),material VARCHAR(200),thickness_mm DECIMAL(10,3),size VARCHAR(100),output_time TIMESTAMP,create_by VARCHAR(64),create_time TIMESTAMP,FOREIGN KEY(film_request_id,version_id) REFERENCES print_film_request(request_id,version_id))");
+        db.execute("CREATE TABLE print_film_request(request_id BIGINT AUTO_INCREMENT PRIMARY KEY,request_no VARCHAR(64) UNIQUE,version_id BIGINT NOT NULL,film_id BIGINT,requested_quantity INT CHECK(requested_quantity BETWEEN 1 AND 500),material VARCHAR(200),thickness_mm DECIMAL(10,3) CHECK(thickness_mm>0),size VARCHAR(100),due_date DATE,remark VARCHAR(500),lock_version INT DEFAULT 0,create_by VARCHAR(64),create_time TIMESTAMP,UNIQUE(request_id,version_id),FOREIGN KEY(version_id) REFERENCES print_artwork_version)");
+        db.execute("CREATE TABLE print_film_copy(film_id BIGINT AUTO_INCREMENT PRIMARY KEY,film_no VARCHAR_IGNORECASE(64) UNIQUE,version_id BIGINT,print_film_id BIGINT,film_request_id BIGINT,location VARCHAR(200),status VARCHAR(24),material VARCHAR(200),thickness_mm DECIMAL(10,3),size VARCHAR(100),output_time TIMESTAMP,create_by VARCHAR(64),create_time TIMESTAMP,FOREIGN KEY(film_request_id,version_id) REFERENCES print_film_request(request_id,version_id))");
         db.execute("CREATE TABLE engineering_resource_maintenance(maintenance_id BIGINT AUTO_INCREMENT PRIMARY KEY,resource_type VARCHAR(20),resource_id BIGINT,action_type VARCHAR(20),operator VARCHAR(64),request_id VARCHAR(64) UNIQUE,request_hash VARCHAR(64),result_snapshot VARCHAR(16000),description VARCHAR(500),after_status VARCHAR(20))");
         db.update("INSERT INTO print_artwork VALUES(1),(2)");
         db.update("INSERT INTO print_artwork_version VALUES(11,1,'RELEASED',0),(21,2,'RELEASED',0),(12,1,'DRAFT',0)");
         db.execute("ALTER TABLE print_artwork ADD number_series VARCHAR(64) DEFAULT 'GY'");
         db.execute("CREATE TABLE sys_number_sequence(sequence_key VARCHAR(100),period_key VARCHAR(64),current_value BIGINT,create_time TIMESTAMP,update_time TIMESTAMP,UNIQUE(sequence_key,period_key))");
-        org.springframework.test.util.ReflectionTestUtils.setField(service,"styles",new PrintStyleService(db,json));
     }
     FilmRequestCommands command(String rid,int revision,Map<String,Object> fields) {
         var body=new HashMap<>(fields);body.put("requestId",rid);body.put("expectedRevision",revision);
@@ -60,10 +60,10 @@ class FilmRequestTest {
 
     @Test void automaticNumbersContinueAcrossPartialReceiptsAndSkipManualCollision() {
         long id=apply("auto-application",3);
-        run(true,id,receipt("manual",0,"GY-FL-001"));
+        run(true,id,receipt("manual",0,"FC-1"));
         run(true,id,receipt("auto-one",1,""));
         run(true,id,receipt("auto-two",2,""));
-        assertEquals(List.of("GY-FL-001","GY-FL-002","GY-FL-003"),db.queryForList("SELECT film_no FROM print_film_copy ORDER BY film_id",String.class));
+        assertEquals(List.of("FC-1","FC-2","FC-3"),db.queryForList("SELECT film_no FROM print_film_copy ORDER BY film_id",String.class));
         assertEquals(3,received(id));
         run(true,id,receipt("auto-two",2,""));
         assertEquals(3,received(id));

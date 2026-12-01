@@ -97,6 +97,18 @@ public class PrintStyleService {
         return prefix;
     }
 
+    /** 新增图案时的产品系列：取关联产品编码前缀；多系列或无产品回退 GY，与样式/回片共用同一口径。 */
+    public String seriesForProducts(Collection<Long> productIds) {
+        if (productIds==null || productIds.isEmpty()) return "GY";
+        Set<String> codes=new LinkedHashSet<>();
+        for (Long productId:productIds) {
+            if (productId==null) continue;
+            var rows=jdbc.queryForList("SELECT product_code FROM product WHERE product_id=?",String.class,productId);
+            if (!rows.isEmpty()) codes.add(rows.getFirst());
+        }
+        return codes.isEmpty() ? "GY" : series(codes);
+    }
+
     /** 持久序列与业务写同事务；同key行锁串行化，业务回滚时序列也回滚。 */
     @Transactional(propagation=Propagation.MANDATORY)
     public String next(String kind,String prefix) {

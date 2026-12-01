@@ -206,7 +206,6 @@ public class ArtworkService {
     }
 
     private Map<String,Object> artwork(long id,ArtworkCommands c,String user) {
-        required(c.artworkNo(),64,"图案编号");
         required(c.name(),200,"名称");
         check(c.family()!=null && Set.of("面板","上线","下线").contains(c.family()),"图案类别应为面板、上线或下线");
         check(c.purpose()==null || c.purpose().length()<=200,"用途超长");
@@ -214,20 +213,30 @@ public class ArtworkService {
         var products=c.productIds()==null ? List.<Long>of() : c.productIds();
         check(products.stream().noneMatch(Objects::isNull) && (!products.isEmpty() || c.sampleOrderId()!=null),"需要适用产品或来源打样单");
         int rev=0;
+        String artworkNo=c.artworkNo();
         if(id==0) {
             revision(c,0);
+            // 留空由后端按产品系列取号，编号规则见 dev-20261201-016。
+            String series=null;
+            if(artworkNo==null || artworkNo.isBlank()) {
+                series=styles.seriesForProducts(products);
+                artworkNo=styles.next("AW",series);
+            }
+            required(artworkNo,64,"图案编号");
             jdbc.update("""
                 insert into print_artwork(artwork_no,name,purpose,family,set_code,sample_order_id,create_by,create_time)
                 values (?,?,?,?,?,?,?,now(3))
-                """,c.artworkNo(),c.name(),c.purpose(),c.family(),c.setCode(),c.sampleOrderId(),user);
+                """,artworkNo,c.name(),c.purpose(),c.family(),c.setCode(),c.sampleOrderId(),user);
             id=inserted();
+            if(series!=null) jdbc.update("update print_artwork set number_series=? where artwork_id=?",series,id);
         } else {
+            required(artworkNo,64,"图案编号");
             rev=(int)lockArtwork(id).get("lock_version");
             revision(c,rev++);
             jdbc.update("""
                 update print_artwork set artwork_no=?,name=?,purpose=?,family=?,set_code=?,sample_order_id=?,
                 lock_version=lock_version+1,update_by=?,update_time=now(3) where artwork_id=?
-                """,c.artworkNo(),c.name(),c.purpose(),c.family(),c.setCode(),c.sampleOrderId(),user,id);
+                """,artworkNo,c.name(),c.purpose(),c.family(),c.setCode(),c.sampleOrderId(),user,id);
         }
         if(c.sampleOrderId()!=null) one("select sample_order_id from sales_sample_order where sample_order_id=? for update",c.sampleOrderId());
         jdbc.update("update engineering_resource_product_rel set is_active=0,update_by=? where resource_type='ARTWORK' and resource_id=?",user,id);

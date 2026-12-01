@@ -1,6 +1,6 @@
 <template>
   <div class="film-basic-fields">
-    <el-form-item label="菲林编号" required><el-input v-model="draft.no" aria-label="菲林编号" maxlength="64" /></el-form-item>
+    <el-form-item label="菲林编号"><el-input v-model="draft.no" aria-label="菲林编号" maxlength="64" placeholder="留空自动生成（产品系列-AW-001）" /></el-form-item>
     <el-form-item label="菲林名称" required><el-input v-model="draft.name" aria-label="菲林名称" maxlength="100" /></el-form-item>
     <el-form-item label="类别" required><el-select v-model="draft.family" aria-label="菲林类别"><el-option v-for="item in families" :key="item" :value="item" :label="item" /></el-select></el-form-item>
     <el-form-item label="关联产品">

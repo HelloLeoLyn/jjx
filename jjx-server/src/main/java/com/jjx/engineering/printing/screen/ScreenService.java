@@ -25,6 +25,7 @@ public class ScreenService {
     @org.springframework.beans.factory.annotation.Autowired private ScreenPlatePatternService platePatterns;
     private final ObjectMapper json;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.artwork.PrintStyleService styles;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.framework.common.RedisSequenceService numbers;
     @org.springframework.beans.factory.annotation.Autowired private ScreenWorkflowNotifications workflowNotifications;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.artwork.PrintingResourceImpact resourceImpact;
 
@@ -444,19 +445,22 @@ public class ScreenService {
         Long versionId=sources==null ? c.versionId() : sources.get(0).path("versionId").asLong();
         Long filmId=sources==null ? c.filmId() : sources.get(0).path("filmId").asLong();
         require(versionId!=null && filmId!=null,"缺少确定版本或实体菲林");
-        required(c.plateNo(),80,"版号");
         required(c.position(),100,"印刷位置");
         var version=repo.one("select status from print_artwork_version where version_id=? for update",versionId);
         require(sources!=null || !styles.hasStyles(versionId),"该版本已定义样式，请明确制版来源和所选样式");
         boolean film=repo.exists("select film_id from print_film_copy where version_id=? and film_id=? and status='AVAILABLE' for update",versionId,filmId);
         var frame=repo.frame(c.frameId(),true);
+        String plateNo=c.plateNo();
+        if(plateNo!=null && !plateNo.isBlank()) require(plateNo.length()<=80,"版号最多80字");
         checkRevision(c,((Number)frame.get("revision")).intValue());
         boolean stretch=repo.exists("select stretch_id from print_frame_stretch where open_frame_id=? and stretch_id=? and qualified=1 for update",c.frameId(),c.stretchId());
         requirePlateCreation(FrameStatus.valueOf(frame.get("status").toString()),repo.occupied(c.frameId()),stretch,"RELEASED".equals(version.get("status")),film);
+        if(plateNo==null || plateNo.isBlank())
+            plateNo=numbers.generateBusinessNumberByTypeWithPrefix("print_plate",frame.get("frameNo")+"-","yyMMdd'-'",2);
         repo.update("""
             insert into engineering_screen_plate(frame_id,plate_no,version_id,film_copy_id,stretch_id,position,status,v2_registered,create_by)
             values (?,?,?,?,?,?,'PENDING',1,?)
-            """,c.frameId(),c.plateNo(),versionId,filmId,c.stretchId(),c.position(),operator);
+            """,c.frameId(),plateNo,versionId,filmId,c.stretchId(),c.position(),operator);
         long id=repo.insertedId();
         if (sources!=null) repo.update("UPDATE engineering_screen_plate SET sources_json=?,layout=? WHERE plate_id=?",sources.toString(),c.layout(),id);
         if (platePatterns!=null) platePatterns.syncFromPlate(id,operator);

@@ -251,8 +251,8 @@
           </el-collapse>
         </el-form-item>
         <el-form-item label="实际制版排布"><el-input v-model="plateForm.layout" type="textarea" maxlength="2000" placeholder="记录实际排布，与菲林样式定义分开" /></el-form-item>
-        <el-form-item label="版号" required
-          ><el-input v-model="plateForm.plateNo" maxlength="80"
+        <el-form-item label="版号"
+          ><el-input v-model="plateForm.plateNo" maxlength="80" placeholder="留空自动生成（网框号-YYMMDD-##）"
         /></el-form-item>
         <el-form-item label="印刷位置" required
           ><el-input v-model="plateForm.position" maxlength="100"
@@ -663,7 +663,7 @@ async function openPlate(row: any) {
     return
   }
   plateSources.value = []; selectionLoading.value = false; plateForm.layout = ''
-  plateForm.plateNo = row.frameNo + '-' + new Date().toISOString().slice(5, 10).replace('-', '')
+  plateForm.plateNo = ''
   plateForm.position = '居中'
   plateVisible.value = true
   plateRequestId = newRequestId()
@@ -679,8 +679,8 @@ async function submitPlate() {
     ElMessage.warning('每张实体菲林至少选择一个样式')
     return
   }
-  if (!plateForm.plateNo || !plateForm.position) {
-    ElMessage.warning('请填写版号与印刷位置')
+  if (!plateForm.position) {
+    ElMessage.warning('请填写印刷位置')
     return
   }
   submitting.value = true
@@ -692,7 +692,7 @@ async function submitPlate() {
       stretchId: Number(currentFrame.stretchId),
       sourcesJson: JSON.stringify(plateSources.value.map(({ filmId, versionId, styleNos }) => ({ filmId, versionId, styleNos }))),
       layout: plateForm.layout || undefined,
-      plateNo: plateForm.plateNo,
+      plateNo: plateForm.plateNo.trim() || undefined,
       position: plateForm.position,
     })
     ElMessage.success('制版已登记，待另一位有权限的操作员检验放行')

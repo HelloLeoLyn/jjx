@@ -74,8 +74,8 @@
 
     <el-dialog v-model="editVisible" :title="editForm.artworkId ? '编辑图案' : '新增图案'" width="620px" append-to-body>
       <el-form label-width="96px">
-        <el-form-item label="图案号" required>
-          <el-input v-model="editForm.artworkNo" maxlength="64" :disabled="!!editForm.artworkId" placeholder="留空由后端编号" />
+        <el-form-item label="图案号">
+          <el-input v-model="editForm.artworkNo" maxlength="64" :disabled="!!editForm.artworkId" placeholder="留空自动生成（产品系列-AW-001）" />
         </el-form-item>
         <el-form-item label="名称" required><el-input v-model="editForm.name" maxlength="200" /></el-form-item>
         <el-form-item label="层" required>
@@ -369,7 +369,8 @@ function openEdit(row: PatternRow) {
 
 async function saveEdit() {
   if (saving.value) return
-  if (!editForm.artworkNo.trim() || !editForm.name.trim()) return ElMessage.warning('请填写图案号和名称')
+  if (!editForm.name.trim()) return ElMessage.warning('请填写图案名称')
+  if (editForm.artworkId && !editForm.artworkNo.trim()) return ElMessage.warning('请填写图案号')
   if (!editForm.artworkId && !editForm.productIds.length) return ElMessage.warning('请至少选择一个适用产品')
   saving.value = true
   try {
@@ -386,7 +387,7 @@ async function saveEdit() {
       await printingArtworkApi.createWithInitialVersion({
         requestId: newFilmRequestId(),
         expectedRevision: 0,
-        artworkNo: editForm.artworkNo.trim(),
+        artworkNo: editForm.artworkNo.trim() || undefined,
         name: editForm.name.trim(),
         family: editForm.family,
         purpose: editForm.purpose.trim() || undefined,
