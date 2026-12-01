@@ -117,20 +117,22 @@ public class PrintKitService {
                         item.put("unit", "张");
                         checks.add(item);
                         if (usable == 0) gaps.add(item);
-                        int filmAvailable = filmCounter.getOrDefault(versionId, 0);
-                        Map<String, Object> filmItem = new LinkedHashMap<>();
-                        filmItem.put("resourceType", "FILM_COPY");
-                        filmItem.put("routingItemId", routingItemId);
-                        filmItem.put("processName", row.path("processName").asText(""));
-                        filmItem.put("resourceKey", "FILM:" + versionId);
-                        filmItem.put("resourceCode", row.path("artworkNo").asText(""));
-                        filmItem.put("resourceName", row.path("artworkVersionNo").asText(""));
-                        filmItem.put("need", 1);
-                        filmItem.put("available", filmAvailable);
-                        filmItem.put("gap", filmAvailable > 0 ? 0 : 1);
-                        filmItem.put("unit", "张");
-                        checks.add(filmItem);
-                        if (filmAvailable == 0) gaps.add(filmItem);
+                        int outstandingCopies = filmCounter.getOrDefault(versionId, 0);
+                        if (outstandingCopies > 0) {
+                            Map<String, Object> filmItem = new LinkedHashMap<>();
+                            filmItem.put("resourceType", "FILM_COPY");
+                            filmItem.put("routingItemId", routingItemId);
+                            filmItem.put("processName", row.path("processName").asText(""));
+                            filmItem.put("resourceKey", "FILM:" + versionId);
+                            filmItem.put("resourceCode", row.path("artworkNo").asText(""));
+                            filmItem.put("resourceName", row.path("artworkVersionNo").asText(""));
+                            filmItem.put("need", outstandingCopies);
+                            filmItem.put("available", 0);
+                            filmItem.put("gap", 1);
+                            filmItem.put("unit", "张");
+                            checks.add(filmItem);
+                            gaps.add(filmItem);
+                        }
                     }
                 } catch (com.fasterxml.jackson.core.JsonProcessingException | BusinessException error) {
                     verified = false;
@@ -156,15 +158,34 @@ public class PrintKitService {
         return result;
     }
 
-    /** 未回片口径：同一版本只要还有一张可用实体片，就算这项印刷需求已有片可用。 */
+    /**
+     * 未回片口径（dev-20261201-006）：只统计「已申请但未回齐」的实体片，
+     * 申请数与已回片数分别单表查询后按版本汇总；没有申请就不算缺口，避免把每张新工单都判成缺片。
+     */
     private Map<Long, Integer> filmCopyCounter(List<Long> versionIds) {
         if (versionIds.isEmpty()) return Map.of();
-        String placeholders = String.join(",", java.util.Collections.nCopies(versionIds.size(), "?"));
-        Map<Long, Integer> counts = new LinkedHashMap<>();
-        for (var row : jdbc.queryForList("SELECT version_id AS versionId, COUNT(*) AS copyCount FROM print_film_copy "
-                + "WHERE version_id IN (" + placeholders + ") AND status='AVAILABLE' GROUP BY version_id", versionIds.toArray()))
-            counts.put(((Number) row.get("versionId")).longValue(), ((Number) row.get("copyCount")).intValue());
-        return counts;
+        String versionMarks = String.join(",", java.util.Collections.nCopies(versionIds.size(), "?"));
+        var requests = jdbc.queryForList("SELECT request_id AS requestId, version_id AS versionId, "
+                + "requested_quantity AS requested FROM print_film_request WHERE version_id IN ("
+                + versionMarks + ") AND requested_quantity>0", versionIds.toArray());
+        if (requests.isEmpty()) return Map.of();
+        List<Long> requestIds = new ArrayList<>();
+        for (var row : requests) requestIds.add(((Number) row.get("requestId")).longValue());
+        String requestMarks = String.join(",", java.util.Collections.nCopies(requestIds.size(), "?"));
+        Map<Long, Integer> received = new LinkedHashMap<>();
+        for (var row : jdbc.queryForList("SELECT film_request_id AS requestId, COUNT(*) AS copyCount "
+                + "FROM print_film_copy WHERE film_request_id IN (" + requestMarks + ") GROUP BY film_request_id",
+                requestIds.toArray()))
+            received.put(((Number) row.get("requestId")).longValue(), ((Number) row.get("copyCount")).intValue());
+        Map<Long, Integer> outstanding = new LinkedHashMap<>();
+        for (var row : requests) {
+            long versionId = ((Number) row.get("versionId")).longValue();
+            int requested = ((Number) row.get("requested")).intValue();
+            int got = received.getOrDefault(((Number) row.get("requestId")).longValue(), 0);
+            int remaining = Math.max(0, requested - got);
+            if (remaining > 0) outstanding.merge(versionId, remaining, Integer::sum);
+        }
+        return outstanding;
     }
 
     /** 刀模只提供产品关联资料提示，不把未关联直接认定为必需刀模缺失。 */
