@@ -105,7 +105,7 @@
 
 ## 4. scripts/db-clean-test-data.sh —— 清理测试数据入口
 
-印刷资源自 dev-20261128-009 起按用户新要求纳入**全量清理**，覆盖 dev-20261127-002 的保留口径：`print_artwork`、`print_artwork_version`（含样式）、`print_film_copy`、`print_film_request`、`engineering_screen_frame`、`print_frame_stretch`、`engineering_screen_plate`（含多菲林来源与排布）及维护/发布/幂等履历。先清用版、网版，再清来源实体/申请/版本/主档、绷网/网框，执行后核验归零。印刷版本附件引用随之删除；图纸附件纳入业务附件清理，仍被保留来源共用的有效附件继续保护。刀模、库位、生产设备、门户语言配置等其他基础资料保留；`--domains purchase/inventory/quality` 不清印刷资源。本次只更新脚本，未执行真实清库。
+印刷资源自 dev-20261128-009 起按用户新要求纳入**全量清理**，覆盖 dev-20261127-002 的保留口径：`print_artwork`、`print_artwork_version`（含样式）、`print_film_copy`、`print_film_request`、`engineering_screen_frame`、`print_frame_stretch`、`engineering_screen_plate`（含多菲林来源与排布）及维护/发布/幂等履历。v29（2026-12-01）补齐 dev-20261201-004/005/006 的 5 张新表：`print_style`、`print_film`、`print_film_pattern`、`print_film_copy_pattern`、`engineering_screen_plate_pattern`；关系表先于主档，`print_film` 在 `print_film_copy` 之后。先清用版、网版，再清来源实体/申请/版本/主档、绷网/网框，执行后核验归零。印刷版本附件引用随之删除；图纸附件纳入业务附件清理，仍被保留来源共用的有效附件继续保护。刀模、库位、生产设备、门户语言配置等其他基础资料保留；`--domains purchase/inventory/quality` 不清印刷资源。本次只更新脚本，未执行真实清库。
 
 - 回归：`python3 scripts/tests/test_clean_products.py`（🟡 仅临时夹具；需支持 forkpty 的 Python 3 和 bash，`--help` 可查看用法）。MySQL 固定替换为模拟客户端，另设无效地址及口令防止误连，覆盖印刷清理顺序、共享附件、域边界及备份/终端守卫。
 - 用途：`jjx-docs/sql/00_clean_test_data.sql`（整表 TRUNCATE + 条件 DELETE，表清单以脚本实际解析为准）的**唯一**入口。
@@ -225,7 +225,7 @@
 - **危险等级**：🟢 无参数/`--baseline`=只读数据库检查；`--write-baseline` 仅写基线文件（可回退），不改数据库。
 - **用法**：`bash scripts/check-model-baseline.sh`；`bash scripts/check-model-baseline.sh --write-baseline`；`bash scripts/check-model-baseline.sh --baseline <path>`；`bash scripts/check-model-baseline.sh --help`。
 - **退出码**：`0`=通过；`1`=检查失败、参数错误或数据库/文件读取失败。
-- **检查项**：①未批准新表（库有、基线+批准例外里没有）②批准例外在库（防登记后忘了建）③基线表都在（防静默删表）④类型后缀闸（`_scrap/_rework/_return/_release` + 可选 `_order/_item` 结尾，白名单外即红）⑤白名单质量（debt 必带 retireTask/target，false-positive 必带 reason）⑥**批准例外字段**（每条 `approvedNewTables` 必须带 任务码/日期/提案链接，§15.7）⑦同构表告警（仅提示）。
+- **检查项**：①未批准新表（库有、基线+批准例外里没有）②批准例外在库（防登记后忘了建）③基线表都在（防静默删表）④类型后缀闸（`_scrap/_rework/_return/_release` + 可选 `_order/_item` 结尾，白名单外即红）⑤白名单质量（debt 必带 retireTask/target，false-positive 必带 reason）⑥**批准例外字段**（每条 `approvedNewTables` 必须带 任务码/日期/提案链接，§15.7）⑦同构表告警（仅提示）⑧**清理归属**（每张基础表必须在 `00_clean_test_data.sql` 的 TRUNCATE/DELETE 或 `db-clean-test-data.sh` 的 `RETAINED_TABLES` 里有归宿，漏登记即红；2026-12-01 立，起因 dev-20261201-004/005/006 新增印刷表未登记，清理体检的覆盖率校验直接中止）。
 - **接线（2026-09-28 复核补正 dev-20260928-045）**：`npm run validate`（`check:model-baseline`）+ `scripts/hooks/pre-push`（红则拦）+ `db-migrate.sh` 执行后复核（仅提示不阻断）。
 
 ## 11. 自动跑（不用手敲）

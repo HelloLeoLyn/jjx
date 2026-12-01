@@ -95,6 +95,7 @@ bash scripts/db-migrate.sh <NN_xxx.sql> --yes --task dev-YYYYMMDD-NNN
 - 执行纪律：按风险决定是否备份 → 审阅 → 执行 → 验证 → 汇报
 - **新表必须登记清理归属（2026-09-21 立，dev-20260921-024）**：任何新建业务表（`CREATE TABLE`）必须同步在 `jjx-docs/sql/00_clean_test_data.sql` 二选一登记 —— ① 加进对应模块段的 `TRUNCATE`；② 明确列入第 12 节「保留」清单，并在 `scripts/db-clean-test-data.sh` 的 `RETAINED_TABLES` 白名单里同步。
   门槛：`bash scripts/db-clean-test-data.sh`（只读体检）新增**覆盖率校验**，库表 − 清理清单 − 保留白名单 ≠ ∅ 直接中止清理。
+  事前闸（2026-12-01 补，起因 dev-20261201-004/005/006）：`scripts/check-model-baseline.sh`（`npm run validate` + `pre-push`）对每张基础表查同一份归宿，只读文件、不连库，漏登记在 push 前即红。
   背景：`inventory_iqc_batch`（迁移 136 新建）未登记 → 清理时批次行残留成孤儿，明细 id 复用后又错挂到新单（2026-09-21 不合格品处置页「批次谱系」出现历史脏批次）。
 - **唯一执行通道**：`bash scripts/db-migrate.sh`（默认只预览；执行加 `--yes --task dev-YYYYMMDD-NNN --backup <手工备份.sql>`）。内部固定顺序：校验手工备份（脚本**不自动备份**，2026-09-28 起）→ 逐条执行 → 记账并回查 → 移入 `migrations/applied/`；失败即停、SQL 可能部分生效、**不自动回滚**；失败/中断用 `--record`（人工核实已生效后补记账）/ `--retry`（显式重试）恢复，**禁止自动重跑**；写模式取同库 + 同目录两把锁。
   **不要直接 `mysql < file`**——应通过入口执行并保留版本记录。

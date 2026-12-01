@@ -34,6 +34,8 @@ if [ "$rc" -ne 0 ]; then
 
   处理：新表先走 §15.3 五步（提案 → 拍板 → 登记 approvedNewTables → 同步基线 → db-migrate）
        登记后重跑：bash scripts/check-model-baseline.sh
+  提示「清理归属未登记」时：业务表 → jjx-docs/sql/00_clean_test_data.sql 对应模块段 TRUNCATE；
+       基础档案/配置 → SQL 第 12 节保留清单 + scripts/db-clean-test-data.sh RETAINED_TABLES
   查看哪些表未批准：bash scripts/check-model-baseline.sh
   临时跳过单次：git push --no-verify
 
