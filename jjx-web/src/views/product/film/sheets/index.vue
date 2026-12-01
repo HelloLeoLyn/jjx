@@ -41,6 +41,7 @@
             <el-button link type="warning" size="small" :disabled="row.status !== copyEnum.AVAILABLE.value" @click="dispose(row, 'archive')">封存</el-button>
             <el-button link type="danger" size="small" :disabled="![copyEnum.AVAILABLE.value, copyEnum.ARCHIVED.value, copyEnum.REMAINING.value].includes(row.status)" @click="dispose(row, 'destroy')">销毁</el-button>
             <el-button link type="info" size="small" @click="openHistory(row)">记录</el-button>
+            <el-button link type="info" size="small" @click="openPatterns(row)">覆盖图案</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -50,6 +51,14 @@
     <el-drawer v-model="historyVisible" :title="`操作记录 · ${historyRow?.filmNo || ''}`" size="520px">
       <ResourceHistory resource-type="FILM_COPY" :resource-id="historyRow?.filmId" />
     </el-drawer>
+
+    <el-dialog v-model="patternsVisible" :title="`覆盖图案 · ${patternsRow?.filmNo || ''}`" width="520px" append-to-body>
+      <el-table :data="patterns" v-loading="patternsLoading" size="small" border>
+        <el-table-column prop="artworkNo" label="图案号" width="150" />
+        <el-table-column prop="artworkName" label="图案名称" min-width="160" />
+      </el-table>
+      <el-empty v-if="!patternsLoading && !patterns.length" description="该片没有记录覆盖图案" :image-size="50" />
+    </el-dialog>
 
     <el-dialog v-model="receiptVisible" title="回片登记" width="620px" append-to-body>
       <el-alert
@@ -80,7 +89,7 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
-import { printingArtworkApi } from '@/api/product/film'
+import { filmLayoutApi, printingArtworkApi } from '@/api/product/film'
 import { FilmCopyStatusEnum } from '@/enums/product/film'
 import { newFilmRequestId } from '../composables/useFilmManagement'
 import ResourceHistory from '../components/ResourceHistory.vue'
@@ -100,7 +109,7 @@ interface FilmRow {
   artworkId: number
   artworkNo?: string
   artworkName?: string
-  versionId: number
+  printFilmId?: number | null
   revision: number
   filmRequestId?: number | null
 }
@@ -117,6 +126,10 @@ const filtered = ref<FilmRow[]>([])
 
 const historyVisible = ref(false)
 const historyRow = ref<FilmRow>()
+const patternsVisible = ref(false)
+const patternsLoading = ref(false)
+const patternsRow = ref<FilmRow>()
+const patterns = ref<{ artworkId: number; artworkNo?: string; artworkName?: string }[]>([])
 const receiptVisible = ref(false)
 const receiptRequest = ref<any>(null)
 const receiptCount = ref(1)
@@ -159,7 +172,7 @@ async function load() {
           artworkId: Number(artwork.artworkId),
           artworkNo: detail?.artworkNo || artwork.artworkNo,
           artworkName: detail?.name || artwork.name,
-          versionId: Number(film.versionId),
+          printFilmId: film.printFilmId ? Number(film.printFilmId) : null,
           revision: Number(film.revision ?? 0),
           filmRequestId: film.filmRequestId ? Number(film.filmRequestId) : null,
         })
@@ -223,6 +236,21 @@ async function saveReceipt() {
     ElMessage.error(error?.message || '回片登记失败')
   } finally {
     saving.value = false
+  }
+}
+
+async function openPatterns(row: FilmRow) {
+  patternsRow.value = row
+  patterns.value = []
+  patternsVisible.value = true
+  patternsLoading.value = true
+  try {
+    const result: any = await filmLayoutApi.copyPatterns(row.filmId)
+    patterns.value = result?.data || []
+  } catch (error: any) {
+    ElMessage.error(error?.message || '覆盖图案加载失败')
+  } finally {
+    patternsLoading.value = false
   }
 }
 

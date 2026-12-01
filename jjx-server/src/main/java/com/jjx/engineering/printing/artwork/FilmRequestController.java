@@ -25,9 +25,9 @@ public class FilmRequestController {
     @PostMapping("/film-requests/reminders/daily")
     @SaCheckPermission("system:eventConfig:edit")
     public Result<Map<String,Object>> daily(){return Result.success(reminders.daily());}
-    @PostMapping("/versions/{versionId}/film-requests")
+    @PostMapping("/film-layouts/{filmId}/film-requests")
     @SaCheckPermission("engineering:film:edit")
-    public Result<Map<String,Object>> apply(@PathVariable long versionId,@RequestBody FilmRequestCommands command) { return Result.success(service.execute(false,versionId,command)); }
+    public Result<Map<String,Object>> apply(@PathVariable long filmId,@RequestBody FilmRequestCommands command) { return Result.success(service.execute(false,filmId,command)); }
     @PostMapping("/film-requests/{requestId}/receipts")
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String,Object>> receive(@PathVariable long requestId,@RequestBody FilmRequestCommands command) { return Result.success(service.execute(true,requestId,command)); }

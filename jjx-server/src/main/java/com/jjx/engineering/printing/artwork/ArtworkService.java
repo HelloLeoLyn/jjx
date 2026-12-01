@@ -402,7 +402,7 @@ public class ArtworkService {
         if(Set.of("requestFilms","sendFilm","receiveFilm").contains(action))
             throw new BusinessException(410,"旧出片占位流程已退役，请从出片申请办理分次回片");
         required(c.reason(),500,"处置原因");
-        var f=one("select version_id,status,lock_version from print_film_copy where film_id=? for update",id);
+        var f=one("select status,lock_version from print_film_copy where film_id=? for update",id);
         int rev=(int)f.get("lock_version");
         revision(c,rev);
         String before=(String)f.get("status");

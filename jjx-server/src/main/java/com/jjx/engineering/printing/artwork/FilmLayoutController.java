@@ -25,8 +25,16 @@ public class FilmLayoutController {
     @GetMapping("/film-layouts")
     @SaCheckPermission("engineering:film:view")
     public Result<List<Map<String, Object>>> list(@RequestParam(required = false) String keyword,
-                                                  @RequestParam(required = false) String status) {
-        return Result.success(service.list(keyword, status));
+                                                  @RequestParam(required = false) String status,
+                                                  @RequestParam(required = false) Long artworkId) {
+        return Result.success(service.list(keyword, status, artworkId));
+    }
+
+    /** 实体片覆盖的图案（出片后的片与拼版片展示）。 */
+    @GetMapping("/film-copies/{filmId}/patterns")
+    @SaCheckPermission("engineering:film:view")
+    public Result<List<Map<String, Object>>> copyPatterns(@PathVariable long filmId) {
+        return Result.success(service.copyPatterns(filmId));
     }
 
     @GetMapping("/film-layouts/{filmId}")

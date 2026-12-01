@@ -18,7 +18,8 @@ public record ArtworkView(long artworkId, String artworkNo, String name, String 
                 drawingFileName, drawingFileType, value, sourceVersionId, sourceArtworkNo, sourceVersionNo, derivationReason);
         }
     }
-    public record Film(long filmId, long versionId, String filmNo, String location, String status,
+    /** 实体片不带版本（dev-20261201-018）：归属菲林号，覆盖图案见 print_film_copy_pattern。 */
+    public record Film(long filmId, Long printFilmId, String filmNo, String location, String status,
                        String material, BigDecimal thicknessMm, String size, LocalDateTime outputTime,
                        LocalDateTime destroyTime, int revision, Long filmRequestId) {}
 }

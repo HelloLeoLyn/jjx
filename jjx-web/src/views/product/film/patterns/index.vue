@@ -65,7 +65,7 @@
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="openVersions(row)">版本</el-button>
             <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
-            <el-button link type="success" size="small" :disabled="!row.versionId" @click="openRequest(row)">申请出片</el-button>
+            <el-button link type="success" size="small" :disabled="false" @click="openRequest(row)">申请出片</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -108,8 +108,14 @@
     </el-dialog>
 
     <el-dialog v-model="requestVisible" title="申请出片" width="560px" append-to-body>
-      <el-alert type="info" :closable="false" show-icon :title="`图案 ${requestForm.artworkNo} · 版本 ${requestForm.versionNo || '-'}`" />
+      <el-alert type="info" :closable="false" show-icon :title="`图案 ${requestForm.artworkNo} · 按菲林号出片`" />
       <el-form label-width="110px" class="request-form">
+        <el-form-item label="菲林号" required>
+          <el-select v-model="requestForm.filmId" placeholder="选择该图案所在的菲林号" style="width: 100%" @change="onFilmChange">
+            <el-option v-for="film in filmOptions" :key="film.filmId" :value="film.filmId" :label="`${film.filmNo}${film.name ? ' · ' + film.name : ''}（图案 ${film.patternCount ?? 0}）`" />
+          </el-select>
+          <div v-if="!filmOptions.length" class="muted">该图案还没有菲林号，请先在菲林拼版页新建菲林号并放入该图案</div>
+        </el-form-item>
         <el-form-item label="申请张数" required>
           <el-input-number v-model="requestForm.quantity" :min="1" :max="999" />
         </el-form-item>
@@ -174,7 +180,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
-import { printingArtworkApi } from '@/api/product/film'
+import { filmLayoutApi, printingArtworkApi } from '@/api/product/film'
 import { listProductPage, searchProduct } from '@/api/product'
 import { attachmentApi } from '@/api/system/attachment'
 import { ArtworkVersionStatusEnum } from '@/enums/product/film'
@@ -246,11 +252,13 @@ const products = ref<{ productId: number; productCode: string; productName: stri
 const productsLoading = ref(false)
 
 const requestVisible = ref(false)
+const filmOptions = ref<{ filmId: number; filmNo: string; name?: string | null; patternCount?: number; revision: number }[]>([])
+
 const requestForm = reactive({
   artworkNo: '',
-  versionNo: '',
-  versionId: 0,
-  versionRevision: 0,
+  artworkId: 0,
+  filmId: undefined as number | undefined,
+  filmRevision: 0,
   quantity: 2,
   material: 'PET',
   thicknessMm: 0.125,
@@ -404,11 +412,11 @@ async function saveEdit() {
   }
 }
 
-function openRequest(row: PatternRow) {
+async function openRequest(row: PatternRow) {
   requestForm.artworkNo = row.artworkNo
-  requestForm.versionNo = row.versionNo || ''
-  requestForm.versionId = Number(row.versionId || 0)
-  requestForm.versionRevision = row.versionRevision
+  requestForm.artworkId = row.artworkId
+  requestForm.filmId = undefined
+  requestForm.filmRevision = 0
   requestForm.quantity = 2
   requestForm.material = 'PET'
   requestForm.thicknessMm = 0.125
@@ -416,18 +424,32 @@ function openRequest(row: PatternRow) {
   requestForm.dueDate = ''
   requestForm.remark = ''
   requestVisible.value = true
+  filmOptions.value = []
+  try {
+    const result: any = await filmLayoutApi.list({ artworkId: row.artworkId })
+    filmOptions.value = result?.data || []
+    requestForm.filmId = filmOptions.value[0]?.filmId
+    requestForm.filmRevision = Number(filmOptions.value[0]?.revision || 0)
+  } catch (error: any) {
+    ElMessage.error(error?.message || '菲林号加载失败')
+  }
+}
+
+function onFilmChange(filmId?: number) {
+  const film = filmOptions.value.find((item) => item.filmId === filmId)
+  requestForm.filmRevision = Number(film?.revision || 0)
 }
 
 async function saveRequest() {
   if (saving.value) return
-  if (!requestForm.versionId) return ElMessage.warning('该图案还没有版本，请先维护版本')
+  if (!requestForm.filmId) return ElMessage.warning('请选择菲林号（该图案还没有菲林号）')
   if (!requestForm.material.trim() || !requestForm.size.trim() || !requestForm.dueDate)
     return ElMessage.warning('请填写材质、尺寸和期望回片日期')
   saving.value = true
   try {
-    await printingArtworkApi.applyFilmRequest(requestForm.versionId, {
+    await printingArtworkApi.applyFilmRequest(requestForm.filmId, {
       requestId: newFilmRequestId(),
-      expectedRevision: requestForm.versionRevision,
+      expectedRevision: requestForm.filmRevision,
       quantity: requestForm.quantity,
       material: requestForm.material.trim(),
       thicknessMm: requestForm.thicknessMm,

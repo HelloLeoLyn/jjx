@@ -24,6 +24,13 @@ class PrintKitServiceTest {
                 .thenReturn(List.of(Map.of("orderId",1L,"orderNo","MO1","productId",2L,"specVersionId",3L)));
         when(db.queryForList(contains("FROM engineering_resource_product_rel r"),eq(2L)))
                 .thenReturn(List.of(Map.of("die_no","D1","status","MAINTENANCE")));
+        // dev-20261201-018：缺片按「该版本图案是否已有覆盖它的可用实体片」判断，默认夹具给一张可用片。
+        when(db.queryForList(contains("FROM print_artwork_version WHERE version_id IN"),any(Object[].class)))
+                .thenReturn(List.of(Map.of("versionId",5L,"artworkId",7L)));
+        when(db.queryForList(contains("FROM print_film_copy_pattern"),any(Object[].class)))
+                .thenReturn(List.of(Map.of("artworkId",7L,"copyId",100L)));
+        when(db.queryForList(contains("FROM print_film_copy WHERE film_id IN"),eq(Long.class),any(Object[].class)))
+                .thenReturn(List.of(100L));
     }
 
     void snapshot(String raw) {
@@ -93,5 +100,16 @@ class PrintKitServiceTest {
         assertEquals(false,service.productPrecheck(2).get("verified"));
         when(db.queryForList(contains("FROM engineering_resource_product_rel r"),eq(2L))).thenReturn(List.of());
         assertTrue(((List<?>)service.orderKit(1).get("warnings")).isEmpty());
+    }
+
+    @Test void missingCoveringCopyBecomesFilmCopyGap() {
+        snapshot("{\"printingItems\":[{\"routingItemId\":10,\"artworkVersionId\":5,\"artworkNo\":\"A1\",\"requirements\":{\"meshMin\":120}}]}");
+        when(screen.countUsablePlate(5,"{\"meshMin\":120}")).thenReturn(1);
+        when(db.queryForList(contains("FROM print_film_copy WHERE film_id IN"),eq(Long.class),any(Object[].class)))
+                .thenReturn(List.of());
+        var result=service.orderKit(1);
+        var gaps=(List<?>)result.get("gaps");
+        assertEquals(false,result.get("ok"));
+        assertTrue(gaps.stream().anyMatch(item->"FILM_COPY".equals(((Map<?,?>)item).get("resourceType"))));
     }
 }

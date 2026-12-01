@@ -21,6 +21,12 @@ public class FilmLayoutQuery {
 
     /** 拼版主档：单表，图案数/已出片数由调用方批量补齐。 */
     List<Map<String, Object>> films(String keyword, String status) {
+        return films(keyword, status, null);
+    }
+
+    /** 拼版主档（可限定菲林号集合）：单表，集合为空时返回空结果。 */
+    List<Map<String, Object>> films(String keyword, String status, Collection<Long> restrictFilmIds) {
+        if (restrictFilmIds != null && restrictFilmIds.isEmpty()) return List.of();
         StringBuilder sql = new StringBuilder("""
             SELECT film_id AS filmId, film_no AS filmNo, name, status, remark, lock_version AS revision
             FROM print_film WHERE 1=1
@@ -35,6 +41,10 @@ public class FilmLayoutQuery {
         if (status != null && !status.isBlank()) {
             sql.append(" AND status=?");
             args.add(status);
+        }
+        if (restrictFilmIds != null) {
+            sql.append(" AND film_id IN (").append(marks(restrictFilmIds.size())).append(")");
+            args.addAll(restrictFilmIds);
         }
         sql.append(" ORDER BY film_id DESC LIMIT 200");
         return jdbc.queryForList(sql.toString(), args.toArray());
@@ -59,6 +69,18 @@ public class FilmLayoutQuery {
             if (row.get("filmId") != null)
                 counts.put(((Number) row.get("filmId")).longValue(), ((Number) row.get("copyCount")).intValue());
         return counts;
+    }
+
+    /** 含指定图案的菲林号：单表 IN。 */
+    List<Long> filmIdsForArtwork(long artworkId) {
+        return jdbc.queryForList("SELECT film_id FROM print_film_pattern WHERE artwork_id=? ORDER BY film_id",
+                Long.class, artworkId);
+    }
+
+    /** 指定实体片覆盖的图案：单表 IN。 */
+    List<Long> artworkIdsOfCopy(long copyId) {
+        return jdbc.queryForList("SELECT artwork_id FROM print_film_copy_pattern WHERE copy_id=? ORDER BY artwork_id",
+                Long.class, copyId);
     }
 
     /** 拼版内的图案行：单表，按 sort_no、artwork_id 排序。 */

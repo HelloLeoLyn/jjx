@@ -530,14 +530,14 @@
         {{ detail.artworkNo }} <strong>{{ detail.name }}</strong>
       </div>
       <el-form v-loading="detailLoading" label-width="110px" @submit.prevent="saveRequest">
-        <el-form-item label="菲林版本" required
-          ><el-select v-model="requestDraft.versionId" aria-label="申请菲林版本"
+        <el-form-item label="菲林号" required
+          ><el-select v-model="requestDraft.filmId" aria-label="申请菲林号" placeholder="选择该图案所在的菲林号"
             ><el-option
-              v-for="version in releasedVersions"
-              :key="version.versionId"
-              :value="version.versionId"
-              :label="`${version.versionNo}${version.versionId === detail?.defaultVersionId ? '（当前版本）' : ''}`" /></el-select
-        ></el-form-item>
+              v-for="film in requestFilms"
+              :key="film.filmId"
+              :value="film.filmId"
+              :label="`${film.filmNo}${film.name ? ' · ' + film.name : ''}（图案 ${film.patternCount ?? 0}）`" /></el-select
+          ><div v-if="!requestFilms.length" class="form-note">该图案还没有菲林号，请先在菲林拼版页新建</div></el-form-item>
         <el-form-item label="申请张数" required
           ><el-input-number
             v-model="requestDraft.quantity"
@@ -585,7 +585,7 @@
         ><el-button
           type="primary"
           :loading="saving"
-          :disabled="detailLoading || requestsLoading || !!requestsError || !requestDraft.versionId"
+          :disabled="detailLoading || requestsLoading || !!requestsError || !requestDraft.filmId"
           @click="saveRequest"
           >提交出片申请</el-button
         ></template
@@ -601,7 +601,7 @@
     >
       <template v-if="receiptRequest && detail">
         <div class="form-context">
-          {{ detail.artworkNo }} / {{ versionOf(receiptRequest.versionId)?.versionNo }}
+          {{ detail.artworkNo }} / 菲林号 {{ receiptRequest.filmId }}
           <strong>{{ receiptRequest.requestNo }}</strong>
         </div>
         <div class="receipt-summary">
@@ -707,7 +707,7 @@ import { readStyles, type FilmStyle } from '@/components/printing/printStyles'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { printingArtworkApi as api } from '@/api/product/film'
+import { filmLayoutApi, printingArtworkApi as api } from '@/api/product/film'
 import { printingSearchApi, type PrintSearchRow } from '@/api/engineering/printingSearch'
 import { getProductInfo, listProductPage, searchProduct } from '@/api/product'
 import { sampleOrderApi } from '@/api/sales/sampleOrder'
@@ -757,8 +757,8 @@ async function openNotifiedRequest(value:unknown) {
   try {
     const result=await api.requestContext(id);if(generation!==noticeGeneration) return
     await openCopies(Number(result.data.artworkId));if(generation!==noticeGeneration) return
-    if(!requests.value.some(request=>request.requestId===id && request.versionId===Number(result.data.versionId))) throw new Error('通知申请与菲林详情不匹配')
-    selectedVersionId.value=Number(result.data.versionId);noticeRequestNo.value=result.data.requestNo
+    if(!requests.value.some(request=>request.requestId===id && request.filmId===Number(result.data.filmId))) throw new Error('通知申请与菲林详情不匹配')
+    noticeRequestNo.value=result.data.requestNo
   } catch(failure) {if(generation===noticeGeneration){detailError.value=filmError(failure,'通知申请定位失败');copiesVisible.value=true}}
 }
 const management = useFilmManagement()
@@ -1029,8 +1029,9 @@ async function saveMaster() {
 }
 
 const requestVisible = ref(false)
+const requestFilms = ref<{ filmId: number; filmNo: string; name?: string | null; patternCount?: number; revision: number }[]>([])
 const requestDraft = reactive({
-  versionId: undefined as number | undefined,
+  filmId: undefined as number | undefined,
   quantity: 2,
   material: 'PET',
   thicknessMm: 0.125,
@@ -1046,7 +1047,7 @@ async function openRequest(row: ArtworkListRow | number, versionId?: number) {
   requestVisible.value = true
   applicationRequestId = newFilmRequestId()
   Object.assign(requestDraft, {
-    versionId: undefined,
+    filmId: undefined,
     quantity: 2,
     material: 'PET',
     thicknessMm: 0.125,
@@ -1061,13 +1062,17 @@ async function openRequest(row: ArtworkListRow | number, versionId?: number) {
     detail.value?.artworkId !== artworkId
   )
     return
-  requestDraft.versionId =
-    versionId ??
-    releasedVersions.value.find((version) => version.versionId === detail.value?.defaultVersionId)
-      ?.versionId ??
-    releasedVersions.value[0]?.versionId
-  if (!releasedVersions.value.length)
-    ElMessage.warning('这条菲林尚无已发布版本，请先维护版本和图纸')
+  // 出片主体是菲林号（dev-20261201-018）：申请单只选菲林号，不再选版本。
+  requestFilms.value = []
+  try {
+    const films: any = await filmLayoutApi.list({ artworkId })
+    requestFilms.value = films?.data || []
+  } catch (error:any) {
+    ElMessage.error(filmError(error, '菲林号加载失败'))
+  }
+  requestDraft.filmId = requestFilms.value[0]?.filmId
+  if (!requestFilms.value.length)
+    ElMessage.warning('该图案还没有菲林号，请先在菲林拼版页新建菲林号并放入该图案')
   await loadRequests(artworkId)
 }
 async function saveRequest() {
@@ -1076,7 +1081,7 @@ async function saveRequest() {
     detailLoading.value ||
     requestsLoading.value ||
     requestsError.value ||
-    !requestDraft.versionId
+    !requestDraft.filmId
   )
     return
   if (
@@ -1087,13 +1092,13 @@ async function saveRequest() {
     !requestDraft.quantity
   )
     return ElMessage.warning('请填写申请张数、材质、厚度、尺寸和期望回片日期')
-  const version = versionOf(requestDraft.versionId)
-  if (!version) return ElMessage.warning('菲林版本已变化，请重新打开申请')
+  const film = requestFilms.value.find((item) => item.filmId === requestDraft.filmId)
+  if (!film) return ElMessage.warning('菲林号已变化，请重新打开申请')
   saving.value = true
   try {
-    await applyRequest(version.versionId, {
+    await applyRequest(film.filmId, {
       requestId: applicationRequestId,
-      expectedRevision: version.revision ?? 0,
+      expectedRevision: film.revision ?? 0,
       quantity: requestDraft.quantity,
       material: requestDraft.material.trim(),
       thicknessMm: requestDraft.thicknessMm,
@@ -1101,7 +1106,6 @@ async function saveRequest() {
       dueDate: requestDraft.dueDate,
       remark: requestDraft.remark.trim() || undefined,
     })
-    selectedVersionId.value = version.versionId
     requestVisible.value = false
     versionsVisible.value = false
     copiesVisible.value = true

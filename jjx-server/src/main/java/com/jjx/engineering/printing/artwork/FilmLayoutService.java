@@ -75,10 +75,17 @@ public class FilmLayoutService {
     /** 拼版列表：主档单表查询，图案数与已出片数用批量 IN 汇总后内存组装。 */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> list(String keyword, String status) {
+        return list(keyword, status, null);
+    }
+
+    /** 拼版列表；artworkId 非空时只列包含该图案的菲林号（出片申请选菲林号用）。 */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> list(String keyword, String status, Long artworkId) {
         requireSchema();
         if (status != null && !status.isBlank())
             check(Set.of(FILM_DRAFT, "ISSUED", "DISABLED").contains(status), "菲林号状态无效");
-        List<Map<String, Object>> rows = query.films(keyword, status);
+        List<Long> restrict = artworkId == null ? null : query.filmIdsForArtwork(artworkId);
+        List<Map<String, Object>> rows = query.films(keyword, status, restrict);
         if (rows.isEmpty()) return List.of();
         List<Long> ids = new ArrayList<>();
         for (Map<String, Object> row : rows) ids.add(idOf(row, "filmId"));
@@ -90,6 +97,24 @@ public class FilmLayoutService {
             Map<String, Object> item = new LinkedHashMap<>(row);
             item.put("patternCount", patternCounts.getOrDefault(filmId, 0L));
             item.put("issuedCount", issued.getOrDefault(filmId, 0));
+            result.add(item);
+        }
+        return result;
+    }
+
+    /** 实体片覆盖的图案（出片后的子片/拼版片展示用）。 */
+    @Transactional(readOnly = true)
+    public List<Map<String, Object>> copyPatterns(long filmId) {
+        requireSchema();
+        List<Long> artworkIds = query.artworkIdsOfCopy(filmId);
+        Map<Long, Map<String, Object>> artworkRows = query.artworks(artworkIds);
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Long artworkId : artworkIds) {
+            Map<String, Object> artwork = artworkRows.get(artworkId);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("artworkId", artworkId);
+            item.put("artworkNo", artwork == null ? null : artwork.get("artworkNo"));
+            item.put("artworkName", artwork == null ? null : artwork.get("artworkName"));
             result.add(item);
         }
         return result;
@@ -221,9 +246,9 @@ public class FilmLayoutService {
                     ? Objects.toString(parent.get("location"), null) : child.location().trim();
             try {
                 jdbc.update("""
-                    INSERT INTO print_film_copy(film_no,version_id,print_film_id,film_request_id,parent_film_id,location,status,material,thickness_mm,size,output_time,create_by,create_time)
-                    VALUES(?,?,?,NULL,?,?,?,?,?,?,NOW(3),?,NOW(3))
-                    """, filmNo, parent.get("version_id"), parent.get("print_film_id"), parentFilmId, location,
+                    INSERT INTO print_film_copy(film_no,print_film_id,film_request_id,parent_film_id,location,status,material,thickness_mm,size,output_time,create_by,create_time)
+                    VALUES(?,?,NULL,?,?,?,?,?,?,NOW(3),?,NOW(3))
+                    """, filmNo, parent.get("print_film_id"), parentFilmId, location,
                         COPY_AVAILABLE, material, thickness, size, user);
             } catch (DuplicateKeyException error) {
                 throw new BusinessException(409, "菲林片编号已存在：" + filmNo);
@@ -286,12 +311,7 @@ public class FilmLayoutService {
                     Long.class, number.longValue());
             if (!byFilm.isEmpty()) return new LinkedHashSet<>(byFilm);
         }
-        Object versionId = copy.get("version_id");
-        if (versionId instanceof Number number) {
-            Long artworkId = jdbc.queryForObject("SELECT artwork_id FROM print_artwork_version WHERE version_id=?",
-                    Long.class, number.longValue());
-            if (artworkId != null) return new LinkedHashSet<>(Set.of(artworkId));
-        }
+        // 实体片已不带版本（dev-20261201-018），覆盖集合只认菲林号图案或显式 copy_pattern。
         return new LinkedHashSet<>();
     }
 

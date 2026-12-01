@@ -448,7 +448,11 @@ public class ScreenService {
         required(c.position(),100,"印刷位置");
         var version=repo.one("select status from print_artwork_version where version_id=? for update",versionId);
         require(sources!=null || !styles.hasStyles(versionId),"该版本已定义样式，请明确制版来源和所选样式");
-        boolean film=repo.exists("select film_id from print_film_copy where version_id=? and film_id=? and status='AVAILABLE' for update",versionId,filmId);
+        // 实体片不带版本（dev-20261201-018）：改为「片覆盖该版本的图案且可用」。
+        Long plateArtworkId=repo.queryForList("select artwork_id from print_artwork_version where version_id=?",Long.class,versionId).stream().findFirst().orElse(null);
+        boolean film=plateArtworkId!=null
+                && repo.exists("select copy_id from print_film_copy_pattern where copy_id=? and artwork_id=?",filmId,plateArtworkId)
+                && repo.exists("select film_id from print_film_copy where film_id=? and status='AVAILABLE' for update",filmId);
         var frame=repo.frame(c.frameId(),true);
         String plateNo=c.plateNo();
         if(plateNo!=null && !plateNo.isBlank()) require(plateNo.length()<=80,"版号最多80字");

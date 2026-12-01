@@ -11,8 +11,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 多资源齐套与缺口闭环（dev-20261126-002）。
@@ -94,7 +96,7 @@ public class PrintKitService {
                     var versions=new ArrayList<Long>();
                     if(verified) printing.forEach(row->{if(row.path("artworkVersionId").asLong()>0) versions.add(row.path("artworkVersionId").asLong());});
                     var counter=screenService.usablePlateCounter(versions);
-                    var filmCounter=filmCopyCounter(versions);
+                    var filmCounter=filmCopyCoverage(versions);
                     if (verified) for (var row : printing) {
                         long versionId = row.path("artworkVersionId").asLong();
                         long routingItemId = row.path("routingItemId").asLong();
@@ -117,8 +119,8 @@ public class PrintKitService {
                         item.put("unit", "张");
                         checks.add(item);
                         if (usable == 0) gaps.add(item);
-                        int outstandingCopies = filmCounter.getOrDefault(versionId, 0);
-                        if (outstandingCopies > 0) {
+                        int usableCopies = filmCounter.getOrDefault(versionId, 0);
+                        if (usableCopies == 0) {
                             Map<String, Object> filmItem = new LinkedHashMap<>();
                             filmItem.put("resourceType", "FILM_COPY");
                             filmItem.put("routingItemId", routingItemId);
@@ -126,8 +128,8 @@ public class PrintKitService {
                             filmItem.put("resourceKey", "FILM:" + versionId);
                             filmItem.put("resourceCode", row.path("artworkNo").asText(""));
                             filmItem.put("resourceName", row.path("artworkVersionNo").asText(""));
-                            filmItem.put("need", outstandingCopies);
-                            filmItem.put("available", 0);
+                            filmItem.put("need", 1);
+                            filmItem.put("available", usableCopies);
                             filmItem.put("gap", 1);
                             filmItem.put("unit", "张");
                             checks.add(filmItem);
@@ -159,33 +161,40 @@ public class PrintKitService {
     }
 
     /**
-     * 未回片口径（dev-20261201-006）：只统计「已申请但未回齐」的实体片，
-     * 申请数与已回片数分别单表查询后按版本汇总；没有申请就不算缺口，避免把每张新工单都判成缺片。
+     * 未回片口径（dev-20261201-018）：按「该版本的图案是否已有覆盖它的可用实体片」判断。
+     * 全部单表查询 + 批量 IN 组装：版本→图案、图案→实体片、实体片可用性。
      */
-    private Map<Long, Integer> filmCopyCounter(List<Long> versionIds) {
+    /** 批量 IN 的占位符，避免在 SQL 里拼字符串值。 */
+    private static String marks(int size) {
+        return size <= 0 ? "" : "?" + ",?".repeat(size - 1);
+    }
+
+    private Map<Long, Integer> filmCopyCoverage(List<Long> versionIds) {
         if (versionIds.isEmpty()) return Map.of();
-        String versionMarks = String.join(",", java.util.Collections.nCopies(versionIds.size(), "?"));
-        var requests = jdbc.queryForList("SELECT request_id AS requestId, version_id AS versionId, "
-                + "requested_quantity AS requested FROM print_film_request WHERE version_id IN ("
-                + versionMarks + ") AND requested_quantity>0", versionIds.toArray());
-        if (requests.isEmpty()) return Map.of();
-        List<Long> requestIds = new ArrayList<>();
-        for (var row : requests) requestIds.add(((Number) row.get("requestId")).longValue());
-        String requestMarks = String.join(",", java.util.Collections.nCopies(requestIds.size(), "?"));
-        Map<Long, Integer> received = new LinkedHashMap<>();
-        for (var row : jdbc.queryForList("SELECT film_request_id AS requestId, COUNT(*) AS copyCount "
-                + "FROM print_film_copy WHERE film_request_id IN (" + requestMarks + ") GROUP BY film_request_id",
-                requestIds.toArray()))
-            received.put(((Number) row.get("requestId")).longValue(), ((Number) row.get("copyCount")).intValue());
-        Map<Long, Integer> outstanding = new LinkedHashMap<>();
-        for (var row : requests) {
-            long versionId = ((Number) row.get("versionId")).longValue();
-            int requested = ((Number) row.get("requested")).intValue();
-            int got = received.getOrDefault(((Number) row.get("requestId")).longValue(), 0);
-            int remaining = Math.max(0, requested - got);
-            if (remaining > 0) outstanding.merge(versionId, remaining, Integer::sum);
-        }
-        return outstanding;
+        Map<Long, Long> artworkOfVersion = new LinkedHashMap<>();
+        for (var row : jdbc.queryForList("SELECT version_id AS versionId, artwork_id AS artworkId "
+                + "FROM print_artwork_version WHERE version_id IN (" + marks(versionIds.size()) + ")",
+                versionIds.toArray()))
+            artworkOfVersion.put(((Number) row.get("versionId")).longValue(), ((Number) row.get("artworkId")).longValue());
+        if (artworkOfVersion.isEmpty()) return Map.of();
+        List<Long> artworkIds = artworkOfVersion.values().stream().distinct().toList();
+        Map<Long, List<Long>> copiesOfArtwork = new LinkedHashMap<>();
+        for (var row : jdbc.queryForList("SELECT artwork_id AS artworkId, copy_id AS copyId "
+                + "FROM print_film_copy_pattern WHERE artwork_id IN (" + marks(artworkIds.size()) + ")",
+                artworkIds.toArray()))
+            copiesOfArtwork.computeIfAbsent(((Number) row.get("artworkId")).longValue(), key -> new ArrayList<>())
+                    .add(((Number) row.get("copyId")).longValue());
+        if (copiesOfArtwork.isEmpty()) return Map.of();
+        List<Long> copyIds = copiesOfArtwork.values().stream().flatMap(List::stream).distinct().toList();
+        Set<Long> available = new LinkedHashSet<>(jdbc.queryForList("SELECT film_id FROM print_film_copy WHERE film_id IN ("
+                + marks(copyIds.size()) + ") AND status='AVAILABLE'", Long.class, copyIds.toArray()));
+        Map<Long, Integer> coverage = new LinkedHashMap<>();
+        artworkOfVersion.forEach((versionId, artworkId) -> {
+            int usable = 0;
+            for (Long copyId : copiesOfArtwork.getOrDefault(artworkId, List.of())) if (available.contains(copyId)) usable++;
+            coverage.put(versionId, usable);
+        });
+        return coverage;
     }
 
     /** 刀模只提供产品关联资料提示，不把未关联直接认定为必需刀模缺失。 */

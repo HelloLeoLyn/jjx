@@ -68,7 +68,7 @@ async function toggle(row: PrintSearchRow, checked: boolean) {
     const value = await detail(row.artworkId)
     if (disposed || props.disabled) return
     const version = value.versions?.find(item => item.versionId === row.versionId)
-    const film = value.films?.find(item => item.filmId === row.filmId && item.versionId === row.versionId && item.status === FilmCopyStatusEnum.AVAILABLE.value)
+    const film = value.films?.find(item => item.filmId === row.filmId && item.status === FilmCopyStatusEnum.AVAILABLE.value)
     if (!version || version.status !== ArtworkVersionStatusEnum.RELEASED.value || !film) throw new Error('该实体菲林或版本已不可用，请重新搜索')
     const styles = readStyles(version.stylesJson)
     if (!styles.length) throw new Error('该菲林版本尚未定义样式，请先补充版本样式')

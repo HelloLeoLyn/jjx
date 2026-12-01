@@ -137,7 +137,7 @@ class ArtworkContractTest {
                 var sequence=new java.util.concurrent.atomic.AtomicInteger();
                 org.mockito.Mockito.when(numbers.generateBusinessNumberByType("PRINT_FILM_REQUEST","CP-","yyMM'-'",3))
                         .thenAnswer(call -> tag+"-"+sequence.incrementAndGet());
-                var requests=new FilmRequestService(jdbc,json,numbers,svc);
+                var requests=new FilmRequestService(jdbc,json,numbers);
                 var requestBody=new java.util.HashMap<String,Object>(java.util.Map.of("requestId",UUID.randomUUID().toString(),"expectedRevision",6,"quantity",2,
                         "dueDate",java.time.LocalDate.now().plusDays(7).toString(),"material","PET","size","A4","thicknessMm",0.1));
                 long request=((Number)requests.execute(false,v,json.convertValue(requestBody,FilmRequestCommands.class)).get("requestId")).longValue();

@@ -26,7 +26,8 @@ export interface ArtworkVersion {
 
 export interface ArtworkFilm {
   filmId: number
-  versionId: number
+  /** 所属菲林号（实体片不带版本，dev-20261201-018）。 */
+  printFilmId?: number | null
   filmNo: string
   filmRequestId?: number | null
   location?: string | null
@@ -112,7 +113,8 @@ export interface ArtworkListRow {
 export interface FilmRequest {
   requestId: number
   requestNo: string
-  versionId: number
+  /** 出片主体是菲林号（dev-20261201-018）。 */
+  filmId: number
   requestedQuantity: number
   receivedQuantity: number
   remainingQuantity: number

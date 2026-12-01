@@ -136,7 +136,7 @@ export const printingArtworkApi = {
   listFilms: (params: { keyword?: string; family?: string; status?: string; pageNum?: number; pageSize?: number }) => request.get('/engineering/printing/films', { params }),
   listRequests: (artworkId: number) => request.get(`/engineering/printing/artworks/${artworkId}/film-requests`),
   requestContext: (id:number) => request.get(`/engineering/printing/film-requests/${id}/context`),
-  applyFilmRequest: (versionId: number, data: FilmRequestCommand) => request.post(`/engineering/printing/versions/${versionId}/film-requests`, data),
+  applyFilmRequest: (filmId: number, data: FilmRequestCommand) => request.post(`/engineering/printing/film-layouts/${filmId}/film-requests`, data),
   receiveFilmRequest: (requestId: number, data: FilmRequestCommand) => request.post(`/engineering/printing/film-requests/${requestId}/receipts`, data),
   archiveFilm: (filmId: number, data: any) => request.post(`/engineering/printing/films/${filmId}/archive`, data),
   destroyFilm: (filmId: number, data: any) => request.post(`/engineering/printing/films/${filmId}/destroy`, data),
@@ -145,9 +145,10 @@ export const printingArtworkApi = {
 
 /** 菲林号（拼版）与拆片（dev-20261201-005 后端接口） */
 export const filmLayoutApi = {
-  list: (params: { keyword?: string; status?: string }) =>
+  list: (params: { keyword?: string; status?: string; artworkId?: number }) =>
     request.get('/engineering/printing/film-layouts', { params }),
   detail: (filmId: number) => request.get(`/engineering/printing/film-layouts/${filmId}`),
+  copyPatterns: (filmId: number) => request.get(`/engineering/printing/film-copies/${filmId}/patterns`),
   create: (data: { name?: string; remark?: string; artworkIds: number[] }) =>
     request.post('/engineering/printing/film-layouts', data),
   split: (

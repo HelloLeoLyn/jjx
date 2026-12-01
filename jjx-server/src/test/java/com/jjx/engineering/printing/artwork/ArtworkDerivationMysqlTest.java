@@ -235,7 +235,7 @@ class ArtworkDerivationMysqlTest {
         db.update("INSERT INTO product_work_spec_item(spec_version_id,resource_type,snapshot_json) VALUES(100,'DOCSET_JSON','{\"printingItems\":[{\"routingItemId\":50,\"artworkVersionId\":11,\"requirements\":{}}]}')");
         db.update("INSERT INTO print_kit_shortage(scope,order_id,product_id,routing_item_id,resource_type,resource_key,status) VALUES('ORDER',40,10,50,'SCREEN_PLATE','11',0)");
         var numbers=mock(com.jjx.framework.common.RedisSequenceService.class);when(numbers.generateBusinessNumberByType("PRINT_FILM_REQUEST","CP-","yyMM'-'",3)).thenReturn("CP-FIXTURE");
-        var requests=new FilmRequestService(db,json,numbers,service);var styles=new PrintStyleService(db,json);
+        var requests=new FilmRequestService(db,json,numbers);var styles=new PrintStyleService(db,json);
         ReflectionTestUtils.setField(requests,"styles",styles);ReflectionTestUtils.setField(requests,"workflowNotifications",new FilmRequestWorkflowNotifications(db,testDelivery,new PrintingDemandRecipients(db)));
         var tx=new org.springframework.transaction.support.TransactionTemplate(new DataSourceTransactionManager(db.getDataSource()));
         var day=java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));

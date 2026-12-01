@@ -22,7 +22,8 @@ public interface PrintSearchRepository {
             "OR p.plate_no LIKE CONCAT(#{q},'%') OR fr.frame_no LIKE CONCAT(#{q},'%') THEN 1 ELSE 2 END AS `rank` " +
             "FROM print_artwork_version v " +
             "JOIN print_artwork a ON a.artwork_id = v.artwork_id " +
-            "LEFT JOIN print_film_copy f ON f.version_id = v.version_id " +
+            "LEFT JOIN print_film_copy_pattern cp ON cp.artwork_id = v.artwork_id " +
+            "LEFT JOIN print_film_copy f ON f.film_id = cp.copy_id " +
             "LEFT JOIN engineering_screen_plate p ON p.version_id = v.version_id AND p.film_copy_id=f.film_id " +
             "LEFT JOIN engineering_screen_frame fr ON fr.frame_id = p.frame_id " +
             "LEFT JOIN print_frame_stretch st ON st.stretch_id = p.stretch_id ";
@@ -67,7 +68,7 @@ public interface PrintSearchRepository {
             "JOIN print_artwork a ON a.artwork_id=v.artwork_id " +
             "JOIN engineering_screen_frame fr ON fr.frame_id=p.frame_id " +
             "JOIN print_frame_stretch st ON st.stretch_id=p.stretch_id AND st.frame_id=p.frame_id " +
-            "JOIN print_film_copy f ON f.film_id=p.film_copy_id AND f.version_id=p.version_id ";
+            "JOIN print_film_copy f ON f.film_id=p.film_copy_id ";
 
     @Select({"<script>", PLATE_ROWS, "WHERE p.v2_registered=1 ",
             "<foreach collection='tokens' item='t'>",
@@ -123,7 +124,7 @@ public interface PrintSearchRepository {
             "ink_no VARCHAR(300) PATH '$.inkNo',ink_material_id BIGINT PATH '$.inkMaterialId'))) src " +
             "JOIN print_artwork_version v ON v.version_id=src.source_version_id " +
             "JOIN print_artwork a ON a.artwork_id=v.artwork_id " +
-            "JOIN print_film_copy f ON f.film_id=src.film_id AND f.version_id=v.version_id " +
+            "JOIN print_film_copy f ON f.film_id=src.film_id " +
             "WHERE src.style_no IS NOT NULL AND src.style_no!='' ",
             "<foreach collection='tokens' item='t'>",
             "AND (p.plate_no LIKE CONCAT('%',#{t},'%') OR p.frame_no LIKE CONCAT('%',#{t},'%') " +
@@ -169,7 +170,7 @@ public interface PrintSearchRepository {
                                  @Param("productId") Long productId);
 
     @Select({"<script>","SELECT COUNT(*) FROM (SELECT v.version_id FROM print_artwork_version v ",
-            "JOIN print_artwork a ON a.artwork_id=v.artwork_id LEFT JOIN print_film_copy f ON f.version_id=v.version_id ",
+            "JOIN print_artwork a ON a.artwork_id=v.artwork_id LEFT JOIN print_film_copy_pattern cp ON cp.artwork_id=v.artwork_id LEFT JOIN print_film_copy f ON f.film_id=cp.copy_id ",
             "LEFT JOIN engineering_screen_plate p ON p.version_id=v.version_id AND p.film_copy_id=f.film_id ",
             "LEFT JOIN engineering_screen_frame fr ON fr.frame_id=p.frame_id ",GENERAL_FILTER,
             "UNION ALL SELECT NULL FROM engineering_screen_frame f ",FRAME_FILTER,

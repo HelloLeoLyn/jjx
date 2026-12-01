@@ -73,11 +73,12 @@ public class ArtworkRepository {
             return stylesJson == null ? v : v.withStylesJson(stylesJson);
         }).toList();
         boolean requestsReady=FilmRequestService.schemaReady(jdbc);
+        // 实体片不带版本，按「覆盖图案」关联；一张片可覆盖多个图案（dev-20261201-018）。
         var films = jdbc.query("""
-            SELECT f.film_id,f.version_id,f.film_no,f.location,f.status,f.material,f.thickness_mm,
+            SELECT f.film_id,f.print_film_id,f.film_no,f.location,f.status,f.material,f.thickness_mm,
                    f.size,f.output_time,f.destroy_time,f.lock_version AS revision,%s AS film_request_id
-            FROM print_film_copy f JOIN print_artwork_version v ON v.version_id=f.version_id
-            WHERE v.artwork_id=? AND f.status IN ('AVAILABLE','ARCHIVED','DESTROYED') ORDER BY f.film_id
+            FROM print_film_copy f JOIN print_film_copy_pattern p ON p.copy_id=f.film_id
+            WHERE p.artwork_id=? AND f.status IN ('AVAILABLE','ARCHIVED','DESTROYED') ORDER BY f.film_id
             """.formatted(requestsReady ? "f.film_request_id" : "NULL"), new DataClassRowMapper<>(ArtworkView.Film.class), id);
         return new ArtworkView(id, (String) header.get("artwork_no"), (String) header.get("name"),
             (String) header.get("purpose"), (String) header.get("family"), (String) header.get("set_code"),
@@ -140,7 +141,7 @@ public class ArtworkRepository {
         boolean requestsReady=FilmRequestService.schemaReady(jdbc);
         if(pendingOnly || overdueOnly) {
             if(!requestsReady) throw new BusinessException(409,"出片申请结构尚未部署，无法筛选待回片");
-            where.append(" AND EXISTS (SELECT 1 FROM print_film_request r JOIN print_artwork_version rv ON rv.version_id=r.version_id WHERE rv.artwork_id=a.artwork_id AND r.requested_quantity>(SELECT COUNT(*) FROM print_film_copy c WHERE c.film_request_id=r.request_id)");
+            where.append(" AND EXISTS (SELECT 1 FROM print_film_request r WHERE r.film_id IN (SELECT film_id FROM print_film_pattern WHERE artwork_id=a.artwork_id) AND r.requested_quantity>(SELECT COUNT(*) FROM print_film_copy c WHERE c.film_request_id=r.request_id)");
             if(overdueOnly) where.append(" AND r.due_date<CURRENT_DATE");
             where.append(")");
         }
@@ -150,11 +151,11 @@ public class ArtworkRepository {
         pageArgs.add((pageNum - 1) * pageSize);
         String pending=requestsReady ? """
             (SELECT COALESCE(SUM(r.requested_quantity-(SELECT COUNT(*) FROM print_film_copy c WHERE c.film_request_id=r.request_id)),0)
-             FROM print_film_request r JOIN print_artwork_version rv ON rv.version_id=r.version_id WHERE rv.artwork_id=a.artwork_id)
+             FROM print_film_request r WHERE r.film_id IN (SELECT film_id FROM print_film_pattern WHERE artwork_id=a.artwork_id))
             """ : "NULL";
         String overdue=requestsReady ? """
             (SELECT COALESCE(SUM(GREATEST(0,r.requested_quantity-(SELECT COUNT(*) FROM print_film_copy c WHERE c.film_request_id=r.request_id))),0)
-             FROM print_film_request r JOIN print_artwork_version rv ON rv.version_id=r.version_id WHERE rv.artwork_id=a.artwork_id AND r.due_date<CURRENT_DATE)
+             FROM print_film_request r WHERE r.film_id IN (SELECT film_id FROM print_film_pattern WHERE artwork_id=a.artwork_id) AND r.due_date<CURRENT_DATE)
             """ : "NULL";
         var rows = jdbc.queryForList("""
             SELECT a.artwork_id AS artworkId, a.artwork_no AS artworkNo, a.name, a.purpose, a.family,
@@ -162,8 +163,8 @@ public class ArtworkRepository {
                    (SELECT COUNT(*) FROM print_artwork_version v WHERE v.artwork_id=a.artwork_id) AS versionCount,
                    (SELECT COUNT(*) FROM print_artwork_version v WHERE v.artwork_id=a.artwork_id AND v.status='RELEASED') AS releasedVersionCount,
                    lv.version_id AS latestVersionId,lv.version_no AS latestVersionNo,lv.status AS latestStatus,
-                   (SELECT COUNT(*) FROM print_film_copy f JOIN print_artwork_version fv ON fv.version_id=f.version_id
-                    WHERE fv.artwork_id=a.artwork_id AND f.status IN ('AVAILABLE','ARCHIVED','DESTROYED')) AS copyCount,
+                   (SELECT COUNT(*) FROM print_film_copy f JOIN print_film_copy_pattern cp ON cp.copy_id=f.film_id
+                    WHERE cp.artwork_id=a.artwork_id AND f.status IN ('AVAILABLE','ARCHIVED','DESTROYED')) AS copyCount,
                    %s AS pendingFilmCount,%s AS overdueFilmCount,
                    (SELECT GROUP_CONCAT(CONCAT(p.product_code,' ',p.product_name) ORDER BY p.product_code SEPARATOR ' / ')
                     FROM engineering_resource_product_rel rel JOIN product p ON p.product_id=rel.product_id
@@ -190,7 +191,8 @@ public class ArtworkRepository {
 
     @Transactional(readOnly=true)
     public Map<String,Object> listFilms(String keyword,String family,String status,int pageNum,int pageSize) {
-        String from=" FROM print_film_copy f JOIN print_artwork_version v ON v.version_id=f.version_id JOIN print_artwork a ON a.artwork_id=v.artwork_id";
+        // 实体片不带版本：按覆盖图案关联，版本字段取该图案默认版本（展示用）。
+        String from=" FROM print_film_copy f JOIN print_film_copy_pattern cp ON cp.copy_id=f.film_id JOIN print_artwork a ON a.artwork_id=cp.artwork_id LEFT JOIN print_artwork_version v ON v.version_id=a.default_version_id";
         StringBuilder where=new StringBuilder(" WHERE 1=1");
         List<Object> args=new ArrayList<>();
         if(keyword!=null && !keyword.isBlank()) {
@@ -202,7 +204,7 @@ public class ArtworkRepository {
         Long total=jdbc.queryForObject("SELECT COUNT(*)"+from+where,Long.class,args.toArray());
         List<Object> pageArgs=new ArrayList<>(args);pageArgs.add(pageSize);pageArgs.add((pageNum-1)*pageSize);
         var rows=jdbc.queryForList("""
-            SELECT f.film_id AS filmId,f.film_no AS filmNo,f.version_id AS versionId,
+            SELECT f.film_id AS filmId,f.film_no AS filmNo,v.version_id AS versionId,
                    a.artwork_id AS artworkId,a.artwork_no AS artworkNo,a.name,a.family,v.version_no AS versionNo,
                    f.status,f.location,f.material,f.thickness_mm AS thicknessMm,f.size,f.output_time AS outputTime,
                    f.lock_version AS revision,
