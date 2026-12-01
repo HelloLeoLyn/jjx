@@ -311,3 +311,21 @@ python3 scripts/inventory-migration.py --source /path/库存导入数据_客户�
 规则真源：[任务计划](../task-docs/dev-20261119-001-plan.md)。`--reference`可用只读参考JSON离线核查；生产资料不提交公开仓库。JSON由“即时库存→库存迁移数据维护”预检并导入；只有对应迁移权限可导入、补成本。
 
 无服务一次性Java入口：`com.jjx.inventory.migration.InventoryMigrationCommand --help`；🟢`preview <JSON>`使用只读账号，🔴`import <JSON> --execute <准确在制任务码>`走同一正式服务和事务，不启动Spring应用或调度器。使用编译classes与Maven运行依赖classpath；连接环境变量`JJX_MIGRATION_URL/USER/PASS`，不要把口令写入命令或报告。执行前复核目标库、授权和手工备份条件。
+
+## 后端单元测试（Java 21）—— 2026-12-01 立（任务 dev-20261201-020）
+
+本机默认 `java -version` 是 25，Mockito 的 inline mock maker 在 25 下会报
+`Could not modify all classes [class org.springframework.jdbc.core.JdbcTemplate ...]`，
+`mvn test` 因此整批显示 Errors —— 这是环境假失败，不是代码缺陷。
+
+```bash
+export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+export PATH="$JAVA_HOME/bin:$PATH"
+java -version          # 应输出 openjdk 21
+cd jjx-server && mvn -Dtest=PrintKitServiceTest -DfailIfNoTests=false test
+```
+
+1）`mvn -DskipTests compile` 用默认 JDK 25 也能通过，只有**跑测试**需要 21。
+2）前端校验（`vue-tsc`、`vitest`）不受影响。
+3）判读线索：出现 `Mockito is currently self-attaching` 是正常提示；出现 `Could not modify all classes` 先查 JDK 版本，不要先怀疑被测代码。
+4）实测样例：`dev-20261127-004` 在 JDK 25 下 5 项报环境错，切到 21 后真实结果是 2 项断言失败，修完 10 项全过。
