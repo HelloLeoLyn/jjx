@@ -117,6 +117,8 @@
         </el-table-column>
         <el-table-column prop="location" label="位置" />
       </el-table>
+      <h4>操作记录</h4>
+      <ResourceHistory resource-type="FILM" :resource-id="detail?.filmId" />
     </el-drawer>
   </div>
 </template>
@@ -128,6 +130,7 @@ import { ElMessage } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { filmLayoutApi, printingArtworkApi } from '@/api/product/film'
 import { FilmCopyStatusEnum, FilmLayoutStatusEnum } from '@/enums/product/film'
+import ResourceHistory from '../components/ResourceHistory.vue'
 
 defineOptions({ name: 'FilmLayouts' })
 

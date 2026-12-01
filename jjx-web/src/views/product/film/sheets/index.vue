@@ -40,11 +40,16 @@
             <el-button link type="primary" size="small" :disabled="!row.filmRequestId" @click="openReceipt(row)">回片</el-button>
             <el-button link type="warning" size="small" :disabled="row.status !== copyEnum.AVAILABLE.value" @click="dispose(row, 'archive')">封存</el-button>
             <el-button link type="danger" size="small" :disabled="![copyEnum.AVAILABLE.value, copyEnum.ARCHIVED.value, copyEnum.REMAINING.value].includes(row.status)" @click="dispose(row, 'destroy')">销毁</el-button>
+            <el-button link type="info" size="small" @click="openHistory(row)">记录</el-button>
           </template>
         </el-table-column>
       </el-table>
       <el-empty v-if="!loading && !filtered.length" description="暂无菲林片" />
     </el-card>
+
+    <el-drawer v-model="historyVisible" :title="`操作记录 · ${historyRow?.filmNo || ''}`" size="520px">
+      <ResourceHistory resource-type="FILM_COPY" :resource-id="historyRow?.filmId" />
+    </el-drawer>
 
     <el-dialog v-model="receiptVisible" title="回片登记" width="620px" append-to-body>
       <el-alert
@@ -78,6 +83,7 @@ import { Refresh, Search } from '@element-plus/icons-vue'
 import { printingArtworkApi } from '@/api/product/film'
 import { FilmCopyStatusEnum } from '@/enums/product/film'
 import { newFilmRequestId } from '../composables/useFilmManagement'
+import ResourceHistory from '../components/ResourceHistory.vue'
 
 defineOptions({ name: 'FilmSheets' })
 
@@ -109,6 +115,8 @@ const saving = ref(false)
 const rows = ref<FilmRow[]>([])
 const filtered = ref<FilmRow[]>([])
 
+const historyVisible = ref(false)
+const historyRow = ref<FilmRow>()
 const receiptVisible = ref(false)
 const receiptRequest = ref<any>(null)
 const receiptCount = ref(1)
@@ -216,6 +224,11 @@ async function saveReceipt() {
   } finally {
     saving.value = false
   }
+}
+
+function openHistory(row: FilmRow) {
+  historyRow.value = row
+  historyVisible.value = true
 }
 
 async function dispose(row: FilmRow, action: 'archive' | 'destroy') {

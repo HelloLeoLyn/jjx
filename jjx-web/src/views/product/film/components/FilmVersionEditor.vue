@@ -177,6 +177,11 @@
       @cancel="deriving = false"
       @saved="revisionSaved"
     />
+    <el-collapse v-if="!creating && selected" class="history-collapse">
+      <el-collapse-item title="操作记录" name="history">
+        <ResourceHistory resource-type="ARTWORK_VERSION" :resource-id="selected.versionId" />
+      </el-collapse-item>
+    </el-collapse>
     <el-dialog v-model="impactVisible" title="版本影响范围" width="720px" append-to-body>
       <pre class="impact-text">{{ impactText }}</pre>
     </el-dialog>
@@ -197,6 +202,7 @@ import { readStyles, type FilmStyle } from '@/components/printing/printStyles'
 import { filmError, newFilmRequestId } from '../composables/useFilmManagement'
 import FilmVersionFields from './FilmVersionFields.vue'
 import FilmDerivedVersion from './FilmDerivedVersion.vue'
+import ResourceHistory from './ResourceHistory.vue'
 
 const props = defineProps<{ artwork: ArtworkView; disabled?: boolean; initialVersionId?: number }>()
 const emit = defineEmits<{
@@ -547,5 +553,8 @@ defineExpose({ busy })
 .impact-text {
   white-space: pre-wrap;
   margin: 0;
+}
+.history-collapse {
+  margin-top: 12px;
 }
 </style>

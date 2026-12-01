@@ -167,3 +167,9 @@ export const screenPlatePatternApi = {
   usable: (params: { artworkId: number; mesh?: number; printSide?: string }) =>
     request.get('/engineering/printing/screen-plates/usable', { params }),
 }
+
+/** 局部操作记录（dev-20261129-007 后端接口） */
+export const printingHistoryApi = {
+  list: (params: { resourceType: string; resourceId: number; pageNum?: number; pageSize?: number }) =>
+    request.get('/engineering/printing/resource-history', { params }),
+}
