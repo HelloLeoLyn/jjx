@@ -8,7 +8,7 @@ import static com.jjx.engineering.printing.artwork.ArtworkCommands.*;
 
 /** 申请与一次回片命令。实际归属只从数据库申请解析，不接收客户端版本替换。 */
 public record FilmRequestCommands(String requestId,Integer expectedRevision,BigDecimal quantity,String material,
-        BigDecimal thicknessMm,String size,LocalDate dueDate,String remark,List<Copy> copies) {
+        BigDecimal thicknessMm,String size,LocalDate dueDate,String remark,List<Copy> copies,Long filmId) {
     public record Copy(String filmNo,String location) {
         @JsonAnySetter public void unknown(String name,Object value) { throw new IllegalArgumentException("未知回片字段 "+name); }
     }

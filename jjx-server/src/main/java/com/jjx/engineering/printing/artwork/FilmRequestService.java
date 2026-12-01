@@ -26,6 +26,15 @@ public class FilmRequestService {
     @org.springframework.beans.factory.annotation.Autowired private PrintStyleService styles;
     @org.springframework.beans.factory.annotation.Autowired private FilmRequestWorkflowNotifications workflowNotifications;
 
+    /** 迁移 410 是否已部署；未部署时带菲林号的申请直接拒绝，避免静默丢归属。 */
+    static boolean filmReady(JdbcTemplate jdbc) {
+        Integer count = jdbc.queryForObject("""
+            SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+            AND TABLE_NAME='print_film_request' AND COLUMN_NAME='film_id'
+            """, Integer.class);
+        return count != null && count == 1;
+    }
+
     static boolean schemaReady(JdbcTemplate jdbc) {
         return Integer.valueOf(2).equals(jdbc.queryForObject("""
             SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
@@ -92,14 +101,26 @@ public class FilmRequestService {
         var version=one("SELECT lock_version FROM print_artwork_version WHERE version_id=? FOR UPDATE",versionId);
         if (((Number)version.get("lock_version")).intValue()!=command.expectedRevision()) throw new BusinessException(409,"菲林版本已变化，请重新加载后申请");
         int quantity=command.quantity().intValueExact();
+        Long filmId=command.filmId();
+        if (filmId!=null) {
+            if (!filmReady(jdbc)) throw new BusinessException(409,"出片申请尚未支持菲林号，请先完成迁移410");
+            var film=one("SELECT film_id,status,film_no FROM print_film WHERE film_id=?",filmId);
+            check(!"DISABLED".equals(Objects.toString(film.get("status"),"")),"菲林号已停用，不能申请出片");
+            long artworkId=jdbc.queryForObject("SELECT artwork_id FROM print_artwork_version WHERE version_id=?",Long.class,versionId);
+            check(!jdbc.queryForList("SELECT artwork_id FROM print_film_pattern WHERE film_id=? AND artwork_id=?",Long.class,filmId,artworkId).isEmpty(),
+                "该菲林号不包含此图案，不能按菲林号申请出片");
+        }
         String no=numbers.generateBusinessNumberByType("PRINT_FILM_REQUEST","CP-","yyMM'-'",3);
         jdbc.update("""
-            INSERT INTO print_film_request(request_no,version_id,requested_quantity,material,thickness_mm,size,due_date,remark,create_by,create_time)
-            VALUES(?,?,?,?,?,?,?,?,?,NOW(3))
-            """,no,versionId,quantity,command.material().trim(),command.thicknessMm(),command.size().trim(),command.dueDate(),command.remark(),user);
+            INSERT INTO print_film_request(request_no,version_id,film_id,requested_quantity,material,thickness_mm,size,due_date,remark,create_by,create_time)
+            VALUES(?,?,?,?,?,?,?,?,?,?,NOW(3))
+            """,no,versionId,filmId,quantity,command.material().trim(),command.thicknessMm(),command.size().trim(),command.dueDate(),command.remark(),user);
         long requestId=jdbc.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
-        return Map.of("requestId",requestId,"requestNo",no,"versionId",versionId,"requestedQuantity",quantity,
-                "receivedQuantity",0,"remainingQuantity",quantity,"progress",FilmRequestView.Progress.PENDING.name(),"revision",0);
+        Map<String,Object> created=new LinkedHashMap<>();
+        created.put("requestId",requestId);created.put("requestNo",no);created.put("versionId",versionId);
+        created.put("filmId",filmId);created.put("requestedQuantity",quantity);created.put("receivedQuantity",0);
+        created.put("remainingQuantity",quantity);created.put("progress",FilmRequestView.Progress.PENDING.name());created.put("revision",0);
+        return created;
     }
     private Map<String,Object> receive(long requestId,FilmRequestCommands command,String user) throws JsonProcessingException {
         command.validateReceipt();
@@ -118,11 +139,13 @@ public class FilmRequestService {
         List<Long> ids=new ArrayList<>();
         for (var copy:command.copies()) {
             String filmNo=copy.filmNo()==null || copy.filmNo().isBlank() ? nextFilmNumber(prefix) : copy.filmNo().trim();
+            Object requestFilmId=request.get("film_id");
             jdbc.update("""
-                INSERT INTO print_film_copy(film_no,version_id,film_request_id,location,status,material,thickness_mm,size,output_time,create_by,create_time)
-                VALUES(?,?,?,?,'AVAILABLE',?,?,?,NOW(3),?,NOW(3))
-                """,filmNo,versionId,requestId,copy.location().trim(),request.get("material"),request.get("thickness_mm"),request.get("size"),user);
+                INSERT INTO print_film_copy(film_no,version_id,print_film_id,film_request_id,location,status,material,thickness_mm,size,output_time,create_by,create_time)
+                VALUES(?,?,?,?,?,'AVAILABLE',?,?,?,NOW(3),?,NOW(3))
+                """,filmNo,versionId,requestFilmId,requestId,copy.location().trim(),request.get("material"),request.get("thickness_mm"),request.get("size"),user);
             long filmId=jdbc.queryForObject("SELECT LAST_INSERT_ID()",Long.class);ids.add(filmId);
+            if (requestFilmId instanceof Number filmNumber) copyPatterns(filmId,filmNumber.longValue(),user);
             jdbc.update("""
                 INSERT INTO engineering_resource_maintenance(resource_type,resource_id,action_type,after_status,operator,result_snapshot)
                 VALUES('FILM_COPY',?,'receiveCopy','AVAILABLE',?,?)
@@ -133,6 +156,16 @@ public class FilmRequestService {
         return Map.of("requestId",requestId,"versionId",versionId,"requestedQuantity",total,"receivedQuantity",returned,
                 "remainingQuantity",total-returned,"progress",FilmRequestView.Progress.from(total,returned).name(),"revision",revision+1,"filmIds",ids);
     }
+    /** 按菲林号出片的回片：实体片覆盖集合 = 该菲林号全部图案（单表查询，§17）。 */
+    private void copyPatterns(long copyId,long filmNumber,Object user) {
+        for (Long artworkId : jdbc.queryForList("SELECT artwork_id FROM print_film_pattern WHERE film_id=? ORDER BY artwork_id",
+                Long.class, filmNumber))
+            jdbc.update("""
+                INSERT INTO print_film_copy_pattern(copy_id,artwork_id,create_by,create_time) VALUES(?,?,?,NOW(3))
+                ON DUPLICATE KEY UPDATE artwork_id=artwork_id
+                """,copyId,artworkId,user);
+    }
+
     private String nextFilmNumber(String prefix) {
         String no;
         do { no=styles.next("FL",prefix); }
