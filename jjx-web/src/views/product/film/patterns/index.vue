@@ -3,21 +3,21 @@
     <el-card shadow="never" class="search-card">
       <el-form inline>
         <el-form-item label="关键字">
-          <el-input v-model="keyword" clearable placeholder="图案号 / 名称" style="width: 220px" @keyup.enter="applyFilter" />
+          <el-input v-model="keyword" clearable placeholder="图案号 / 名称" style="width: 220px" @keyup.enter="load" />
         </el-form-item>
         <el-form-item label="层">
-          <el-select v-model="family" clearable placeholder="全部" style="width: 140px" @change="applyFilter">
+          <el-select v-model="family" clearable placeholder="全部" style="width: 140px" @change="load">
             <el-option label="面板" value="面板" />
             <el-option label="上线" value="上线" />
             <el-option label="下线" value="下线" />
           </el-select>
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :icon="Search" @click="load">刷新</el-button>
+          <el-button type="primary" :icon="Search" @click="load">查询</el-button>
           <el-button :icon="Refresh" @click="reset">重置</el-button>
+          <el-button type="success" :icon="Plus" @click="openCreate">新增图案</el-button>
         </el-form-item>
       </el-form>
-      <div class="tip">预览版：先取图案列表，再逐条取详情汇总样式与菲林片数量。</div>
     </el-card>
 
     <el-card shadow="never">
@@ -29,7 +29,7 @@
             <el-tag size="small">{{ row.family || '面板' }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="设计图" min-width="180" show-overflow-tooltip>
+        <el-table-column label="设计图" min-width="170" show-overflow-tooltip>
           <template #default="{ row }">
             <el-link
               v-if="row.drawingFileId"
@@ -54,23 +54,91 @@
         </el-table-column>
         <el-table-column label="最新状态" width="110" align="center">
           <template #default="{ row }">
-            <el-tag v-if="row.latestStatus" size="small">{{ statusLabel(row.latestStatus) }}</el-tag>
+            <el-tag v-if="row.latestStatus" size="small" :type="versionEnum.getTagProps(row.latestStatus).type">
+              {{ versionEnum.getLabel(row.latestStatus) }}
+            </el-tag>
             <span v-else class="muted">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="170" align="center">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
+            <el-button link type="success" size="small" :disabled="!row.versionId" @click="openRequest(row)">申请出片</el-button>
           </template>
         </el-table-column>
       </el-table>
       <el-empty v-if="!loading && !filtered.length" description="暂无菲林图案" />
     </el-card>
+
+    <el-dialog v-model="editVisible" :title="editForm.artworkId ? '编辑图案' : '新增图案'" width="620px" append-to-body>
+      <el-form label-width="96px">
+        <el-form-item label="图案号" required>
+          <el-input v-model="editForm.artworkNo" maxlength="64" :disabled="!!editForm.artworkId" placeholder="留空由后端编号" />
+        </el-form-item>
+        <el-form-item label="名称" required><el-input v-model="editForm.name" maxlength="200" /></el-form-item>
+        <el-form-item label="层" required>
+          <el-radio-group v-model="editForm.family">
+            <el-radio value="面板">面板</el-radio>
+            <el-radio value="上线">上线</el-radio>
+            <el-radio value="下线">下线</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="用途"><el-input v-model="editForm.purpose" maxlength="200" /></el-form-item>
+        <el-form-item v-if="!editForm.artworkId" label="适用产品" required>
+          <el-select
+            v-model="editForm.productIds"
+            multiple
+            filterable
+            remote
+            :remote-method="searchProducts"
+            :loading="productsLoading"
+            placeholder="搜索产品编码或名称"
+            style="width: 100%"
+          >
+            <el-option v-for="product in products" :key="product.productId" :value="product.productId" :label="`${product.productCode} ${product.productName}`" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveEdit">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="requestVisible" title="申请出片" width="560px" append-to-body>
+      <el-alert type="info" :closable="false" show-icon :title="`图案 ${requestForm.artworkNo} · 版本 ${requestForm.versionNo || '-'}`" />
+      <el-form label-width="110px" class="request-form">
+        <el-form-item label="申请张数" required>
+          <el-input-number v-model="requestForm.quantity" :min="1" :max="999" />
+        </el-form-item>
+        <el-form-item label="材质" required><el-input v-model="requestForm.material" maxlength="200" /></el-form-item>
+        <el-form-item label="厚度(mm)" required>
+          <el-input-number v-model="requestForm.thicknessMm" :min="0.001" :step="0.025" :precision="3" />
+        </el-form-item>
+        <el-form-item label="尺寸" required><el-input v-model="requestForm.size" maxlength="100" placeholder="如 300x200mm" /></el-form-item>
+        <el-form-item label="期望回片" required>
+          <el-date-picker v-model="requestForm.dueDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="说明"><el-input v-model="requestForm.remark" type="textarea" :rows="2" maxlength="500" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="requestVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveRequest">提交申请</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-/** 菲林图案列表（dev-20261201-002，前端先行预览版）。 */
-import { onMounted, ref } from 'vue'
+/** 菲林图案列表（dev-20261201-002 列表 / dev-20261201-008 接业务入口：新增、编辑、申请出片）。 */
+import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Search, Refresh } from '@element-plus/icons-vue'
+import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { printingArtworkApi } from '@/api/product/film'
+import { listProductPage, searchProduct } from '@/api/product'
 import { attachmentApi } from '@/api/system/attachment'
+import { ArtworkVersionStatusEnum } from '@/enums/product/film'
+import { newFilmRequestId } from '../composables/useFilmManagement'
 
 defineOptions({ name: 'FilmPatterns' })
 
@@ -79,28 +147,56 @@ interface PatternRow {
   artworkNo: string
   name: string
   family?: string
+  purpose?: string
   versionCount?: number
   latestStatus?: string
   styleCount: number
   filmCount: number
   drawingFileId?: number | null
   drawingFileName?: string | null
+  revision: number
+  versionId?: number
+  versionNo?: string
+  versionRevision: number
 }
+
+const versionEnum = ArtworkVersionStatusEnum
 
 const keyword = ref('')
 const family = ref('')
 const loading = ref(false)
+const saving = ref(false)
 const rows = ref<PatternRow[]>([])
+
 const filtered = ref<PatternRow[]>([])
 
-function statusLabel(value?: string) {
-  if (value === 'DRAFT') return '草稿'
-  if (value === 'REVIEW') return '待审核'
-  if (value === 'APPROVED') return '已批准'
-  if (value === 'RELEASED') return '已发布'
-  if (value === 'DISABLED') return '已停用'
-  return value || '-'
-}
+const editVisible = ref(false)
+const editForm = reactive({
+  artworkId: 0,
+  artworkNo: '',
+  name: '',
+  family: '面板',
+  purpose: '',
+  productIds: [] as number[],
+  revision: 0,
+})
+
+const products = ref<{ productId: number; productCode: string; productName: string }[]>([])
+const productsLoading = ref(false)
+
+const requestVisible = ref(false)
+const requestForm = reactive({
+  artworkNo: '',
+  versionNo: '',
+  versionId: 0,
+  versionRevision: 0,
+  quantity: 2,
+  material: 'PET',
+  thicknessMm: 0.125,
+  size: '',
+  dueDate: '',
+  remark: '',
+})
 
 function downloadUrl(fileId?: number | null) {
   return fileId ? attachmentApi.downloadUrl(Number(fileId)) : ''
@@ -121,9 +217,7 @@ function applyFilter() {
   filtered.value = rows.value.filter((row) => {
     if (family.value && (row.family || '面板') !== family.value) return false
     if (!kw) return true
-    return [row.artworkNo, row.name]
-      .filter(Boolean)
-      .some((value) => String(value).toLowerCase().includes(kw))
+    return [row.artworkNo, row.name].filter(Boolean).some((value) => String(value).toLowerCase().includes(kw))
   })
 }
 
@@ -135,27 +229,30 @@ async function load() {
     const results = await Promise.allSettled(
       artworks.map((artwork) => printingArtworkApi.detail(Number(artwork.artworkId)))
     )
-    const merged: PatternRow[] = artworks.map((artwork, index) => {
+    rows.value = artworks.map((artwork, index) => {
       const result = results[index]
       const detail: any = result?.status === 'fulfilled' ? (result.value as any)?.data : null
       const versions: any[] = detail?.versions || []
       const defaultVersion =
-        versions.find((item) => item.versionId === detail?.defaultVersionId) ||
-        versions[versions.length - 1]
+        versions.find((item) => item.versionId === detail?.defaultVersionId) || versions[versions.length - 1]
       return {
         artworkId: Number(artwork.artworkId),
         artworkNo: detail?.artworkNo || artwork.artworkNo,
         name: detail?.name || artwork.name,
         family: detail?.family || artwork.family,
+        purpose: detail?.purpose || '',
         versionCount: artwork.versionCount ?? versions.length,
         latestStatus: artwork.latestStatus,
         styleCount: countStyles(defaultVersion?.stylesJson),
         filmCount: (detail?.films || []).length,
         drawingFileId: defaultVersion?.drawingFileId ?? null,
         drawingFileName: defaultVersion?.drawingFileName ?? null,
+        revision: Number(detail?.revision ?? artwork.revision ?? 0),
+        versionId: defaultVersion?.versionId ? Number(defaultVersion.versionId) : undefined,
+        versionNo: defaultVersion?.versionNo || '',
+        versionRevision: Number(defaultVersion?.revision ?? 0),
       }
     })
-    rows.value = merged
     applyFilter()
   } catch (error: any) {
     rows.value = []
@@ -172,11 +269,124 @@ function reset() {
   applyFilter()
 }
 
+async function searchProducts(keywordText = '') {
+  productsLoading.value = true
+  try {
+    const result: any = keywordText.trim()
+      ? await searchProduct(keywordText.trim())
+      : await listProductPage({ pageNum: 1, pageSize: 50 })
+    products.value = result?.data?.records || result?.data?.list || result?.data || []
+  } catch {
+    products.value = []
+  } finally {
+    productsLoading.value = false
+  }
+}
+
+function openCreate() {
+  editForm.artworkId = 0
+  editForm.artworkNo = ''
+  editForm.name = ''
+  editForm.family = '面板'
+  editForm.purpose = ''
+  editForm.productIds = []
+  editForm.revision = 0
+  void searchProducts()
+  editVisible.value = true
+}
+
+function openEdit(row: PatternRow) {
+  editForm.artworkId = row.artworkId
+  editForm.artworkNo = row.artworkNo
+  editForm.name = row.name
+  editForm.family = row.family || '面板'
+  editForm.purpose = row.purpose || ''
+  editForm.productIds = []
+  editForm.revision = row.revision
+  editVisible.value = true
+}
+
+async function saveEdit() {
+  if (saving.value) return
+  if (!editForm.artworkNo.trim() || !editForm.name.trim()) return ElMessage.warning('请填写图案号和名称')
+  if (!editForm.artworkId && !editForm.productIds.length) return ElMessage.warning('请至少选择一个适用产品')
+  saving.value = true
+  try {
+    if (editForm.artworkId) {
+      await printingArtworkApi.edit(editForm.artworkId, {
+        requestId: newFilmRequestId(),
+        expectedRevision: editForm.revision,
+        artworkNo: editForm.artworkNo.trim(),
+        name: editForm.name.trim(),
+        family: editForm.family,
+        purpose: editForm.purpose.trim() || undefined,
+      })
+    } else {
+      await printingArtworkApi.createWithInitialVersion({
+        requestId: newFilmRequestId(),
+        expectedRevision: 0,
+        artworkNo: editForm.artworkNo.trim(),
+        name: editForm.name.trim(),
+        family: editForm.family,
+        purpose: editForm.purpose.trim() || undefined,
+        productIds: [...editForm.productIds],
+      })
+    }
+    editVisible.value = false
+    ElMessage.success('图案已保存')
+    await load()
+  } catch (error: any) {
+    ElMessage.error(error?.message || '图案保存失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+function openRequest(row: PatternRow) {
+  requestForm.artworkNo = row.artworkNo
+  requestForm.versionNo = row.versionNo || ''
+  requestForm.versionId = Number(row.versionId || 0)
+  requestForm.versionRevision = row.versionRevision
+  requestForm.quantity = 2
+  requestForm.material = 'PET'
+  requestForm.thicknessMm = 0.125
+  requestForm.size = ''
+  requestForm.dueDate = ''
+  requestForm.remark = ''
+  requestVisible.value = true
+}
+
+async function saveRequest() {
+  if (saving.value) return
+  if (!requestForm.versionId) return ElMessage.warning('该图案还没有版本，请先维护版本')
+  if (!requestForm.material.trim() || !requestForm.size.trim() || !requestForm.dueDate)
+    return ElMessage.warning('请填写材质、尺寸和期望回片日期')
+  saving.value = true
+  try {
+    await printingArtworkApi.applyFilmRequest(requestForm.versionId, {
+      requestId: newFilmRequestId(),
+      expectedRevision: requestForm.versionRevision,
+      quantity: requestForm.quantity,
+      material: requestForm.material.trim(),
+      thicknessMm: requestForm.thicknessMm,
+      size: requestForm.size.trim(),
+      dueDate: requestForm.dueDate,
+      remark: requestForm.remark.trim() || undefined,
+    })
+    requestVisible.value = false
+    ElMessage.success('出片申请已提交，等待回片')
+  } catch (error: any) {
+    ElMessage.error(error?.message || '出片申请失败')
+  } finally {
+    saving.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
 <style scoped>
 .search-card { margin-bottom: 16px; }
-.tip { color: #909399; font-size: 12px; }
 .muted { color: #c0c4cc; font-size: 12px; }
+.request-form { margin-top: 12px; }
 </style>

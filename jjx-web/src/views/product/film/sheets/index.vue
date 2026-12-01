@@ -7,9 +7,7 @@
         </el-form-item>
         <el-form-item label="状态">
           <el-select v-model="status" clearable placeholder="全部" style="width: 140px" @change="applyFilter">
-            <el-option label="可用" value="AVAILABLE" />
-            <el-option label="已封存" value="ARCHIVED" />
-            <el-option label="已销毁" value="DESTROYED" />
+            <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
         </el-form-item>
         <el-form-item>
@@ -17,9 +15,6 @@
           <el-button :icon="Refresh" @click="reset">重置</el-button>
         </el-form-item>
       </el-form>
-      <div class="tip">
-        预览版：按图案逐条取详情汇总；后端“菲林片列表”接口上线后替换为单次查询。
-      </div>
     </el-card>
 
     <el-card shadow="never">
@@ -28,9 +23,9 @@
         <el-table-column label="图案" min-width="190" show-overflow-tooltip>
           <template #default="{ row }">{{ row.artworkNo }} {{ row.artworkName }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="100" align="center">
+        <el-table-column label="状态" width="110" align="center">
           <template #default="{ row }">
-            <el-tag :type="statusTag(row.status)" size="small">{{ statusLabel(row.status) }}</el-tag>
+            <el-tag :type="copyEnum.getTagProps(row.status).type" size="small">{{ copyEnum.getLabel(row.status) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="location" label="位置" min-width="140" show-overflow-tooltip />
@@ -40,27 +35,49 @@
         </el-table-column>
         <el-table-column prop="size" label="尺寸" width="120" />
         <el-table-column prop="outputTime" label="输出时间" width="165" />
-        <el-table-column label="销毁时间" width="165">
-          <template #default="{ row }">{{ row.destroyTime || '-' }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="160" align="center">
+        <el-table-column label="操作" width="200" align="center">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" :disabled="row.status !== 'AVAILABLE'">封存</el-button>
-            <el-button link type="danger" size="small" :disabled="row.status === 'DESTROYED'">销毁</el-button>
+            <el-button link type="primary" size="small" :disabled="!row.filmRequestId" @click="openReceipt(row)">回片</el-button>
+            <el-button link type="warning" size="small" :disabled="row.status !== copyEnum.AVAILABLE.value" @click="dispose(row, 'archive')">封存</el-button>
+            <el-button link type="danger" size="small" :disabled="![copyEnum.AVAILABLE.value, copyEnum.ARCHIVED.value, copyEnum.REMAINING.value].includes(row.status)" @click="dispose(row, 'destroy')">销毁</el-button>
           </template>
         </el-table-column>
       </el-table>
       <el-empty v-if="!loading && !filtered.length" description="暂无菲林片" />
     </el-card>
+
+    <el-dialog v-model="receiptVisible" title="回片登记" width="620px" append-to-body>
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        :title="`申请 ${receiptRequest?.requestNo || ''}：共 ${receiptRequest?.requestedQuantity ?? 0} 张，已回 ${receiptRequest?.receivedQuantity ?? 0} 张，未回 ${receiptRequest?.remainingQuantity ?? 0} 张`"
+      />
+      <el-form label-width="90px" class="receipt-form">
+        <el-form-item label="本次张数">
+          <el-input-number v-model="receiptCount" :min="1" :max="receiptRequest?.remainingQuantity || 1" @change="resizeReceipt" />
+        </el-form-item>
+        <el-form-item v-for="(copy, index) in receiptRows" :key="index" :label="`第 ${index + 1} 张`">
+          <el-input v-model="copy.filmNo" placeholder="编号留空自动生成" style="width: 42%" />
+          <el-input v-model="copy.location" placeholder="存放位置（必填）" style="width: 52%; margin-left: 6px" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="receiptVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveReceipt">确认本次回片</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-/** 菲林片列表（dev-20261201-001，前端先行预览版）。 */
+/** 菲林片列表（dev-20261201-001 列表 / dev-20261201-008 接业务入口：回片、封存、销毁）。 */
 import { onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import { Search, Refresh } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Refresh, Search } from '@element-plus/icons-vue'
 import { printingArtworkApi } from '@/api/product/film'
+import { FilmCopyStatusEnum } from '@/enums/product/film'
+import { newFilmRequestId } from '../composables/useFilmManagement'
 
 defineOptions({ name: 'FilmSheets' })
 
@@ -77,35 +94,32 @@ interface FilmRow {
   artworkId: number
   artworkNo?: string
   artworkName?: string
+  versionId: number
+  revision: number
+  filmRequestId?: number | null
 }
+
+const copyEnum = FilmCopyStatusEnum
+const statusOptions = copyEnum.items
 
 const keyword = ref('')
 const status = ref('')
 const loading = ref(false)
+const saving = ref(false)
 const rows = ref<FilmRow[]>([])
 const filtered = ref<FilmRow[]>([])
 
-function statusLabel(value?: string) {
-  if (value === 'AVAILABLE') return '可用'
-  if (value === 'ARCHIVED') return '已封存'
-  if (value === 'DESTROYED') return '已销毁'
-  return value || '-'
-}
-function statusTag(value?: string) {
-  if (value === 'AVAILABLE') return 'success'
-  if (value === 'ARCHIVED') return 'info'
-  if (value === 'DESTROYED') return 'danger'
-  return 'info'
-}
+const receiptVisible = ref(false)
+const receiptRequest = ref<any>(null)
+const receiptCount = ref(1)
+const receiptRows = ref<{ filmNo: string; location: string }[]>([])
 
 function applyFilter() {
   const kw = keyword.value.trim().toLowerCase()
   filtered.value = rows.value.filter((row) => {
     if (status.value && row.status !== status.value) return false
     if (!kw) return true
-    return [row.filmNo, row.artworkNo, row.artworkName]
-      .filter(Boolean)
-      .some((value) => String(value).toLowerCase().includes(kw))
+    return [row.filmNo, row.artworkNo, row.artworkName].filter(Boolean).some((value) => String(value).toLowerCase().includes(kw))
   })
 }
 
@@ -137,6 +151,9 @@ async function load() {
           artworkId: Number(artwork.artworkId),
           artworkNo: detail?.artworkNo || artwork.artworkNo,
           artworkName: detail?.name || artwork.name,
+          versionId: Number(film.versionId),
+          revision: Number(film.revision ?? 0),
+          filmRequestId: film.filmRequestId ? Number(film.filmRequestId) : null,
         })
       }
     })
@@ -157,10 +174,79 @@ function reset() {
   applyFilter()
 }
 
+async function openReceipt(row: FilmRow) {
+  if (!row.filmRequestId) return ElMessage.warning('这张菲林片没有关联出片申请，无法登记回片')
+  try {
+    const result: any = await printingArtworkApi.listRequests(row.artworkId)
+    const requests: any[] = result?.data || []
+    const request = requests.find((item) => Number(item.requestId) === Number(row.filmRequestId))
+    if (!request) return ElMessage.warning('找不到对应的出片申请，请刷新后重试')
+    if (Number(request.remainingQuantity) <= 0) return ElMessage.info('该申请已全部回片')
+    receiptRequest.value = request
+    receiptCount.value = 1
+    receiptRows.value = [{ filmNo: '', location: row.location || '' }]
+    receiptVisible.value = true
+  } catch (error: any) {
+    ElMessage.error(error?.message || '出片申请加载失败')
+  }
+}
+
+function resizeReceipt() {
+  const max = Number(receiptRequest.value?.remainingQuantity || 1)
+  const size = Math.max(1, Math.min(max, Number(receiptCount.value) || 1))
+  const retained = receiptRows.value.slice(0, size)
+  receiptRows.value = Array.from({ length: size }, (_, index) => retained[index] || { filmNo: '', location: '' })
+}
+
+async function saveReceipt() {
+  if (saving.value || !receiptRequest.value) return
+  if (receiptRows.value.some((copy) => !copy.location.trim())) return ElMessage.warning('请逐张填写存放位置')
+  saving.value = true
+  try {
+    await printingArtworkApi.receiveFilmRequest(receiptRequest.value.requestId, {
+      requestId: newFilmRequestId(),
+      expectedRevision: Number(receiptRequest.value.revision ?? 0),
+      copies: receiptRows.value.map((copy) => ({ filmNo: copy.filmNo.trim(), location: copy.location.trim() })),
+    })
+    receiptVisible.value = false
+    ElMessage.success('本次回片已登记')
+    await load()
+  } catch (error: any) {
+    ElMessage.error(error?.message || '回片登记失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function dispose(row: FilmRow, action: 'archive' | 'destroy') {
+  const label = action === 'archive' ? '封存' : '销毁'
+  try {
+    const { value } = await ElMessageBox.prompt(`请输入${label}原因`, `${label}菲林片 ${row.filmNo}`, {
+      confirmButtonText: '确认',
+      cancelButtonText: '取消',
+      inputPlaceholder: '原因将记入操作留痕',
+      inputValidator: (text) => (text && text.trim() ? true : '请填写原因'),
+    })
+    saving.value = true
+    if (action === 'archive') {
+      await printingArtworkApi.archiveFilm(row.filmId, { expectedRevision: row.revision, reason: String(value).trim() })
+    } else {
+      await printingArtworkApi.destroyFilm(row.filmId, { expectedRevision: row.revision, reason: String(value).trim() })
+    }
+    ElMessage.success(`已${label}`)
+    await load()
+  } catch (error: any) {
+    if (error === 'cancel' || error === 'close') return
+    ElMessage.error(error?.message || `${label}失败`)
+  } finally {
+    saving.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
 <style scoped>
 .search-card { margin-bottom: 16px; }
-.tip { color: #909399; font-size: 12px; }
+.receipt-form { margin-top: 12px; }
 </style>

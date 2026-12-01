@@ -73,6 +73,7 @@ export const FilmCopyStatusEnum = createNamedEnum(
     AVAILABLE: { value: 'AVAILABLE', label: '可用', tagProps: { type: 'success' } },
     ARCHIVED: { value: 'ARCHIVED', label: '已封存', tagProps: { type: 'info' } },
     DESTROYED: { value: 'DESTROYED', label: '已销毁', tagProps: { type: 'danger' } },
+    REMAINING: { value: 'REMAINING', label: '剩余可用', tagProps: { type: 'warning' } },
   },
   { type: 'info' },
 )
@@ -83,6 +84,19 @@ export const FilmRequestProgressEnum = createNamedEnum(
     PENDING: { value: 'PENDING', label: '待回片', tagProps: { type: 'warning' } },
     PARTIAL: { value: 'PARTIAL', label: '部分回片', tagProps: { type: 'primary' } },
     RECEIVED: { value: 'RECEIVED', label: '已回齐', tagProps: { type: 'success' } },
+  },
+  { type: 'info' },
+)
+
+/**
+ * 菲林号（拼版）状态：print_film.status（dev-20261201-005）
+ * 一张拼版一个菲林号；DRAFT 未出片、ISSUED 已出片、DISABLED 已停用。
+ */
+export const FilmLayoutStatusEnum = createNamedEnum(
+  {
+    DRAFT: { value: 'DRAFT', label: '草稿', tagProps: { type: 'info' } },
+    ISSUED: { value: 'ISSUED', label: '已出片', tagProps: { type: 'success' } },
+    DISABLED: { value: 'DISABLED', label: '已停用', tagProps: { type: 'danger' } },
   },
   { type: 'info' },
 )

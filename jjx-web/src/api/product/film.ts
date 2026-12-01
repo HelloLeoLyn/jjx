@@ -142,3 +142,28 @@ export const printingArtworkApi = {
   destroyFilm: (filmId: number, data: any) => request.post(`/engineering/printing/films/${filmId}/destroy`, data),
   impact: (versionId: number) => request.get(`/engineering/printing/versions/${versionId}/impact`),
 }
+
+/** 菲林号（拼版）与拆片（dev-20261201-005 后端接口） */
+export const filmLayoutApi = {
+  list: (params: { keyword?: string; status?: string }) =>
+    request.get('/engineering/printing/film-layouts', { params }),
+  detail: (filmId: number) => request.get(`/engineering/printing/film-layouts/${filmId}`),
+  create: (data: { name?: string; remark?: string; artworkIds: number[] }) =>
+    request.post('/engineering/printing/film-layouts', data),
+  split: (
+    filmId: number,
+    data: {
+      expectedRevision: number
+      children: { filmNo?: string; location?: string; size?: string; artworkIds: number[] }[]
+    },
+  ) => request.post(`/engineering/printing/film-copies/${filmId}/split`, data),
+}
+
+/** 网版多图案与开工找版（dev-20261201-006 后端接口） */
+export const screenPlatePatternApi = {
+  patterns: (plateId: number) => request.get(`/engineering/printing/screen-plates/${plateId}/patterns`),
+  attach: (plateId: number, artworkIds: number[]) =>
+    request.post(`/engineering/printing/screen-plates/${plateId}/patterns`, { artworkIds }),
+  usable: (params: { artworkId: number; mesh?: number; printSide?: string }) =>
+    request.get('/engineering/printing/screen-plates/usable', { params }),
+}
