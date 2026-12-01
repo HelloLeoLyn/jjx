@@ -38,6 +38,10 @@ public class ArtworkRepository {
             SELECT product_id FROM engineering_resource_product_rel
             WHERE resource_type='ARTWORK' AND resource_id=? AND is_active=1 ORDER BY product_id
             """, Long.class, id);
+        // 样式已迁到 print_style（迁移 404，dev-20261201-004）。DataClassRowMapper 会把记录构造参数名
+        // 当成结果集列名去 findColumn，ArtworkView.Version 仍带 stylesJson 分量，故这里必须以同名列占位，
+        // 否则映射阶段抛 SQLSyntaxErrorException: Column 'styles_json' not found（表现为 bad SQL grammar）。
+        // 占位值恒为 null，真实样式由下面的 stylesJsonByVersion 从 print_style 回填，不读旧列。
         var loaded = jdbc.query("""
             SELECT v.version_id,v.version_no,v.status,v.drawing_file_id,v.technical_spec,v.designer_id,
                    v.approved_by,v.approved_time,v.released_by,v.released_time,v.lock_version AS revision,
@@ -45,6 +49,7 @@ public class ArtworkRepository {
                    JSON_UNQUOTE(JSON_EXTRACT(m.result_snapshot,'$.controlledContent.algorithm')) AS content_algorithm,
                    NULLIF(JSON_UNQUOTE(JSON_EXTRACT(m.result_snapshot,'$.controlledContent.drawingSha256')),'null') AS drawing_sha256,
                    att.file_name AS drawing_file_name,att.file_type AS drawing_file_type,
+                   NULL AS styles_json,
                    JSON_EXTRACT(origin.result_snapshot,'$.sourceVersionId') AS source_version_id,
                    JSON_UNQUOTE(JSON_EXTRACT(origin.result_snapshot,'$.sourceArtworkNo')) AS source_artwork_no,
                    JSON_UNQUOTE(JSON_EXTRACT(origin.result_snapshot,'$.sourceVersionNo')) AS source_version_no,
