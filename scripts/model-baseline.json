@@ -362,6 +362,48 @@
       "date": "2026-12-01",
       "proposalLink": "jjx-docs/sql/migrations/applied/409_screen_plate_pattern.sql",
       "reason": "网版多图案：一张网版覆盖多个图案、同一图案可落多张网版；现有 plate.version_id/sources_json 是 JSON 口径，无法按图案建索引或做开工找版，需独立关系表（不带版位号）。"
+    },
+    {
+      "table": "film",
+      "taskCode": "dev-20261202-003",
+      "date": "2026-12-02",
+      "proposalLink": "jjx-docs/history/printing-three-object-model-dev-20261202-002.md",
+      "reason": "印刷三对象模型主档：叶子与组合同表，靠 parent_film_id 分层；印刷域唯一主档，替代 print_artwork/print_film 两套。"
+    },
+    {
+      "table": "style",
+      "taskCode": "dev-20261202-003",
+      "date": "2026-12-02",
+      "proposalLink": "jjx-docs/history/printing-three-object-model-dev-20261202-002.md",
+      "reason": "样式独立对象（多对多复用）：业务数据（色号/油墨/印法/目数）的唯一载体，替代 print_style 从属版本的写法。"
+    },
+    {
+      "table": "film_style_rel",
+      "taskCode": "dev-20261202-003",
+      "date": "2026-12-02",
+      "proposalLink": "jjx-docs/history/printing-three-object-model-dev-20261202-002.md",
+      "reason": "档案-样式多对多关联；样式可先建后用并被多档案复用，必须独立关系表。"
+    },
+    {
+      "table": "film_copy",
+      "taskCode": "dev-20261202-003",
+      "date": "2026-12-02",
+      "proposalLink": "jjx-docs/history/printing-three-object-model-dev-20261202-002.md",
+      "reason": "实体底片：出片产物与拆片母/子关系载体；替代 print_film_copy。"
+    },
+    {
+      "table": "film_copy_style",
+      "taskCode": "dev-20261202-003",
+      "date": "2026-12-02",
+      "proposalLink": "jjx-docs/history/printing-three-object-model-dev-20261202-002.md",
+      "reason": "实体片覆盖样式明细：拆片按样式、齐套按样式判缺都依赖它；无此表只能把覆盖集合塞 JSON，无法索引查询。"
+    },
+    {
+      "table": "biz_request",
+      "taskCode": "dev-20261202-003",
+      "date": "2026-12-02",
+      "proposalLink": "jjx-docs/history/printing-three-object-model-dev-20261202-002.md",
+      "reason": "系统级申请单：按 biz_type 区分业务（印刷出片=PRINT_FILM），供多模块复用同一套申请/待办口径，避免每个模块各建申请表。"
     }
   ],
   "typeSuffixAllowlist": [

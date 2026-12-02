@@ -1,4 +1,4 @@
-DELIMITER //
+﻿DELIMITER //
 DROP PROCEDURE IF EXISTS assert_clean_test_target//
 CREATE PROCEDURE assert_clean_test_target()
 BEGIN
@@ -291,6 +291,19 @@ TRUNCATE print_style;
 TRUNCATE print_artwork_version;
 
 TRUNCATE print_artwork;
+
+-- dev-20261202-003：印刷三对象模型（迁移 413）新表纳入全量清理；关系表先于主档。
+TRUNCATE film_copy_style;
+
+TRUNCATE film_style_rel;
+
+TRUNCATE film_copy;
+
+TRUNCATE biz_request;
+
+TRUNCATE style;
+
+TRUNCATE film;
 
 TRUNCATE print_frame_stretch;
 
