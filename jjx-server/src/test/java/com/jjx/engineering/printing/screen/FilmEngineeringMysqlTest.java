@@ -38,7 +38,7 @@ class FilmEngineeringMysqlTest {
         original=original.replace("\\'", "'");
         admin.execute("ALTER TABLE "+schema+".engineering_screen_plate ADD CONSTRAINT chk_screen_plate_identity CHECK ("+original+")");
         var source=new DriverManagerDataSource("jdbc:mysql://127.0.0.1:3306/"+schema+"?useSSL=false&allowPublicKeyRetrieval=true","root",System.getenv().getOrDefault("DB_PASS","123456"));
-        Path migration=List.of(Path.of("jjx-docs/sql/migrations/427_printing_film_engineering_identity.sql"),Path.of("../jjx-docs/sql/migrations/427_printing_film_engineering_identity.sql"),Path.of("jjx-docs/sql/migrations/applied/427_printing_film_engineering_identity.sql"))
+        Path migration=List.of(Path.of("jjx-docs/sql/migrations/427_printing_film_engineering_identity.sql"),Path.of("../jjx-docs/sql/migrations/427_printing_film_engineering_identity.sql"),Path.of("jjx-docs/sql/migrations/applied/427_printing_film_engineering_identity.sql"),Path.of("../jjx-docs/sql/migrations/applied/427_printing_film_engineering_identity.sql"))
             .stream().filter(Files::isRegularFile).findFirst().orElseThrow();
         try(var connection=source.getConnection()){ScriptUtils.executeSqlScript(connection,new FileSystemResource(migration));}
     }
@@ -135,12 +135,14 @@ class FilmEngineeringMysqlTest {
         demand(603,"[{\"styleId\":20}]",120,active,true);
         demand(604,"[{\"styleId\":20}]",100,com.jjx.production.enums.ProductionOrderStatusEnum.COMPLETED.getValue(),true);
         demand(605,"[{\"styleId\":20}]",100,active,false);
+        db.update("UPDATE print_kit_shortage SET owner=NULL WHERE order_id=601");
         var recipients=mock(com.jjx.engineering.printing.artwork.PrintingDemandRecipients.class);
         when(recipients.users(anyCollection())).thenReturn(List.of(47L));
         var delivery=mock(com.jjx.event.PrintingEventDelivery.class);
         var demand=new FilmDemandService(new FilmEngineeringQuery(db),bindings,plates,recipients,delivery,json);
         tx.executeWithoutResult(s->demand.released(id,"release1","P40"));
         verify(delivery).queue(eq("printing.plate.ready"),eq(601L),eq("release1"),argThat(body->body.get("receiverIds").equals(List.of(47L))));
+        verify(recipients).users(argThat(rows->rows.size()==1 && rows.iterator().next().get("owner").equals("owner")));
         verifyNoMoreInteractions(delivery);
         var impact=demand.impact(id);
         assertEquals(List.of(601L,605L),impact.get("orderIds"));assertEquals(impact.get("impactToken"),demand.impact(id).get("impactToken"));

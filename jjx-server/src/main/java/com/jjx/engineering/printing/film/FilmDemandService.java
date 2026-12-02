@@ -34,7 +34,7 @@ public class FilmDemandService {
                 String key=order.get("orderId")+":"+row.path("routingItemId").asLong();if(onlyOpen && !owners.containsKey(key))continue;
                 var item=new LinkedHashMap<>(order);item.put("routingItemId",row.path("routingItemId").asLong());
                 item.put("binding",binding);item.put("requirements",row.path("requirements").deepCopy());
-                item.put("owner",owners.getOrDefault(key,order.get("owner")));result.add(item);
+                Object owner=owners.get(key);item.put("owner",owner==null?order.get("owner"):owner);result.add(item);
             }
         }
         return result;
