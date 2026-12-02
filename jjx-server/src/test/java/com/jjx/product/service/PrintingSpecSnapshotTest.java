@@ -27,10 +27,15 @@ class PrintingSpecSnapshotTest {
     @Test void frozenMembersKeepOrderIdentityAndRequirementsWhenCurrentVersionChanges() throws Exception {
         var routing=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree("""
                 {"routingId":7,"routingVersion":"V2","items":[
-                  {"itemId":11,"majorCategory":"PRINT","artworkVersionId":3,"printRequirements":"{\\\"meshMin\\\":100}"},
-                  {"itemId":12,"majorCategory":"PRINT","artworkVersionId":4,"children":[]}]}
+                  {"itemId":11,"majorCategory":"PRINT","artworkVersionId":3,"defaultPlateId":9,"printRequirements":"{\\\"meshMin\\\":100}"},
+                  {"itemId":12,"majorCategory":"PRINT","artworkVersionId":4,"defaultPlateId":10,"children":[]}]}
                 """);
         routing.put("approveStatus",ApproveStatusEnum.APPROVED.getValue());
+        // dev-20261202-010：规范发布新增“印刷工序必须关联网版”校验，用例补默认网版；
+        // requireUsablePlate 用 mock 隔离（真实实现需要仓储，测试无库）。
+        var validation=mock(ScreenService.class);
+        when(validation.validateRequirements(nullable(String.class))).thenAnswer(call->screen.validateRequirements(call.getArgument(0)));
+        ReflectionTestUtils.setField(service,"screenService",validation);
         when(db.queryForMap(anyString(),eq(3L))).thenReturn(Map.of("artwork_id",1L,"artwork_no","A1","name","旧名称","version_no","V2"));
         when(db.queryForMap(anyString(),eq(4L))).thenReturn(Map.of("artwork_id",2L,"artwork_no","A2","name","第二图","version_no","V1"));
         when(db.queryForList(contains("FROM engineering_resource_maintenance"),eq(3L))).thenReturn(java.util.List.of(
