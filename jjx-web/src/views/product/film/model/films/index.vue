@@ -78,23 +78,37 @@
           <span v-if="createForm.designFile" class="picked">已选：{{ createForm.designFile.name }}</span>
         </el-form-item>
         <template v-if="createForm.kind === 'LEAF'">
-          <el-form-item label="已有样式">
-            <el-select v-model="createForm.styleIds" multiple filterable placeholder="选择已有样式" style="width: 100%">
-              <el-option v-for="style in styleOptions" :key="style.styleId" :value="style.styleId" :label="`${style.styleNo} ${style.name}`" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="现场新建">
-            <el-input v-model="newStyle.name" placeholder="样式名称" style="width: 30%" maxlength="200" />
-            <el-input v-model="newStyle.colorNo" placeholder="色号" style="width: 18%; margin-left: 6px" />
-            <el-input v-model="newStyle.inkNo" placeholder="油墨" style="width: 18%; margin-left: 6px" />
-            <el-input-number v-model="newStyle.mesh" :min="1" :max="10000" placeholder="目数" style="width: 18%; margin-left: 6px" />
-            <el-button style="margin-left: 6px" @click="addNewStyle">加入</el-button>
-          </el-form-item>
-          <el-form-item label="待建样式">
-            <el-tag v-for="(style, index) in createForm.newStyles" :key="index" closable class="tag" @close="createForm.newStyles.splice(index, 1)">
-              {{ style.name }}
-            </el-tag>
-            <span v-if="!createForm.newStyles.length" class="muted">无</span>
+          <el-form-item label="样式">
+            <el-table :data="createForm.newStyles" size="small" border style="width: 100%">
+              <el-table-column label="名称" min-width="150">
+                <template #default="{ row }"><el-input v-model="row.name" maxlength="200" placeholder="必填" /></template>
+              </el-table-column>
+              <el-table-column label="色号" width="110">
+                <template #default="{ row }"><el-input v-model="row.colorNo" maxlength="100" /></template>
+              </el-table-column>
+              <el-table-column label="油墨" width="110">
+                <template #default="{ row }"><el-input v-model="row.inkNo" maxlength="200" /></template>
+              </el-table-column>
+              <el-table-column label="印法" width="100">
+                <template #default="{ row }">
+                  <el-select v-model="row.printSide" clearable placeholder="选择">
+                    <el-option label="正印" value="正印" />
+                    <el-option label="反印" value="反印" />
+                  </el-select>
+                </template>
+              </el-table-column>
+              <el-table-column label="表面效果" width="110">
+                <template #default="{ row }"><el-input v-model="row.finish" maxlength="100" /></template>
+              </el-table-column>
+              <el-table-column label="目数" width="110">
+                <template #default="{ row }"><el-input-number v-model="row.mesh" :min="1" :max="10000" controls-position="right" style="width: 100%" /></template>
+              </el-table-column>
+              <el-table-column label="操作" width="70" align="center">
+                <template #default="{ $index }"><el-button link type="danger" @click="createForm.newStyles.splice($index, 1)">删除</el-button></template>
+              </el-table-column>
+            </el-table>
+            <el-button size="small" style="margin-top: 6px" @click="addStyleRow">＋ 加一行样式</el-button>
+            <span class="muted" style="margin-left: 8px">一行一个样式；名称必填，其余可空</span>
           </el-form-item>
         </template>
         <el-form-item v-else label="组合成员" required>
@@ -328,7 +342,7 @@ async function loadOptions() {
 }
 
 function openCreate() {
-  Object.assign(createForm, { kind: 'LEAF', filmNo: '', name: '', styleIds: [], newStyles: [], childFilmIds: [], designFile: null })
+  Object.assign(createForm, { kind: 'LEAF', filmNo: '', name: '', styleIds: [], newStyles: [{ name: '', colorNo: '', inkNo: '', printSide: '', finish: '', mesh: undefined }], childFilmIds: [], designFile: null })
   void loadOptions()
   createVisible.value = true
 }
@@ -336,10 +350,8 @@ function openCreate() {
 function onCreateDesign(file: any) { createForm.designFile = (file?.raw as File) || null }
 function onEditDesign(file: any) { editForm.designFile = (file?.raw as File) || null }
 
-function addNewStyle() {
-  if (!newStyle.name.trim()) return ElMessage.warning('请填写样式名称')
-  createForm.newStyles.push({ name: newStyle.name.trim(), colorNo: newStyle.colorNo.trim() || undefined, inkNo: newStyle.inkNo.trim() || undefined, mesh: newStyle.mesh || undefined })
-  Object.assign(newStyle, { name: '', colorNo: '', inkNo: '', mesh: undefined })
+function addStyleRow() {
+  createForm.newStyles.push({ name: '', colorNo: '', inkNo: '', printSide: '', finish: '', mesh: undefined })
 }
 
 async function uploadDesign(filmId: number, file: File) {
@@ -350,7 +362,10 @@ async function uploadDesign(filmId: number, file: File) {
 async function saveCreate() {
   if (saving.value) return
   if (!createForm.designFile) return ElMessage.warning('请上传完整菲林设计图')
-  if (createForm.kind === 'LEAF' && !createForm.styleIds.length && !createForm.newStyles.length)
+  const styleRows = createForm.kind === 'LEAF'
+    ? createForm.newStyles.filter((row: any) => row.name && String(row.name).trim())
+    : []
+  if (createForm.kind === 'LEAF' && !styleRows.length)
     return ElMessage.warning('没有样式的图案不能加入档案')
   if (createForm.kind === 'COMPOSITE' && createForm.childFilmIds.length < 2) return ElMessage.warning('组合至少选择两个成员')
   saving.value = true
@@ -359,7 +374,14 @@ async function saveCreate() {
       filmNo: createForm.filmNo.trim() || undefined,
       name: createForm.name.trim() || undefined,
       styles: createForm.kind === 'LEAF'
-        ? [...createForm.styleIds.map((styleId) => ({ styleId })), ...createForm.newStyles]
+        ? styleRows.map((row: any) => ({
+            name: String(row.name).trim(),
+            colorNo: row.colorNo?.trim() || undefined,
+            inkNo: row.inkNo?.trim() || undefined,
+            printSide: row.printSide || undefined,
+            finish: row.finish?.trim() || undefined,
+            mesh: row.mesh || undefined,
+          }))
         : undefined,
       childFilmIds: createForm.kind === 'COMPOSITE' ? [...createForm.childFilmIds] : undefined,
     })

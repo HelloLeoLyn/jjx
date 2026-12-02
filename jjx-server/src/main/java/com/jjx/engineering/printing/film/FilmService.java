@@ -220,9 +220,8 @@ public class FilmService {
     public Map<String, Object> createStyle(FilmCommands.StyleInput input) {
         String user = requireUser();
         check(input != null, "缺少样式信息");
-        check(input.filmIds() != null && !input.filmIds().isEmpty(), "请至少选择一张菲林");
         long styleId = createStyleInternal(input, user);
-        syncStyleFilms(styleId, input.filmIds(), user);
+        syncStyleFilms(styleId, input.filmIds() == null ? List.of() : input.filmIds(), user);
         Map<String, Object> result = new LinkedHashMap<>(query.style(styleId));
         result.put("filmIds", query.filmIdsOfStyle(styleId));
         result.put("revision", 0);
@@ -492,7 +491,6 @@ public class FilmService {
                 INSERT INTO film_style_rel(film_id,style_id,create_by,create_time) VALUES(?,?,?,NOW(3))
                 ON DUPLICATE KEY UPDATE style_id=style_id
                 """, filmId, styleId, user);
-        check(!query.filmIdsOfStyle(styleId).isEmpty(), "请至少保留一张菲林");
     }
 
     /** 身份字段双向比较：null/空串与库中 null 等价；null 也按“清空”算变更。 */

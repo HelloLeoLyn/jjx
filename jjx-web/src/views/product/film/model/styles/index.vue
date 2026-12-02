@@ -124,7 +124,7 @@
             <el-option v-for="product in products" :key="product.productId" :value="product.productId" :label="`${product.productCode} ${product.productName}`" />
           </el-select>
         </el-form-item>
-        <el-form-item label="菲林" required>
+        <el-form-item label="菲林">
           <el-select
             v-model="form.filmIds"
             multiple
@@ -301,7 +301,6 @@ function clearImage() {
 async function save() {
   if (saving.value) return
   if (!form.name.trim()) return ElMessage.warning('请填写样式名称')
-  if (!form.styleId && !form.filmIds.length) return ElMessage.warning('请至少选择一张菲林')
   saving.value = true
   try {
     const payload: any = {
