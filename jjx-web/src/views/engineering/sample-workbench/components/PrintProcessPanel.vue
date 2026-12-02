@@ -84,23 +84,18 @@
             <el-table-column label="色号" width="140">
               <template #default="{ row }">
                 <PrintFieldAutocomplete
-                  v-model="row.colorNo"
+                  :model-value="printColor(row)"
                   field="colorNo"
                   width="130px"
                   placeholder="选择或手输色号"
+                  @update:model-value="(value: string) => setPrintColor(row, value)"
                 />
               </template>
             </el-table-column>
-            <el-table-column label="油墨" min-width="230">
+            <el-table-column label="可用油墨罐" min-width="230">
               <template #default="{ row }">
-                <PrintFieldAutocomplete
-                  v-model="row.inkNo"
-                  field="inkNo"
-                  width="220px"
-                  placeholder="选择 INK 物料，或直接手输"
-                  @select="(item: any) => onInkSelect(row, item)"
-                  @input="(val: string) => onInkInput(row, val)"
-                />
+                <ProcessInkAvailability :requirements="row.printRequirements" :film-style-json="row.filmStyleJson" :color-no="row.colorNo" />
+                <small v-if="row.inkNo">历史油墨记录：{{ row.inkNo }}（只读）</small>
               </template>
             </el-table-column>
             <el-table-column label="菲林" width="170">
@@ -283,6 +278,7 @@ import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
 import { getProcessHistory } from '@/api/sales/sampleOrder'
 import { ProcessStatusEnum } from '@/enums/product/process'
 import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vue'
+import ProcessInkAvailability from '@/components/printing/ProcessInkAvailability.vue'
 import MaterialFormDialog from '@/components/inventory/MaterialFormDialog.vue'
 
 /**
@@ -312,19 +308,6 @@ const activeTab = ref('PANEL')
 
 // 印刷历史联想缓存（印刷名称仍沿用历史联想）
 const historyCache = ref<Record<string, string[]>>({ printNames: [], colorNos: [], inkNos: [] })
-
-function onInkSelect(row: any, item: any) {
-  // 点选联想项：文本 + 物料关联（若该文本命中 INK 物料）
-  row._inkPickedText = item.value
-  row.inkMaterialId = item.materialId ?? null
-}
-
-function onInkInput(row: any, val: string) {
-  // 手输修改（不是刚点选的文本）→ 解除物料关联，防止“文本改了物料 id 还是旧的”错位
-  if (row._inkPickedText !== val) {
-    row.inkMaterialId = null
-  }
-}
 
 async function loadHistory() {
   try {
@@ -395,6 +378,23 @@ function selectActualPlate(row: any, resource: PrintSearchRow) {
 
 function requirementObject(row: any): Record<string, unknown> {
   try { return JSON.parse(row.printRequirements || '{}') } catch { return {} }
+}
+function printColor(row: any): string {
+  const styles = requirementObject(row).styles
+  if (Array.isArray(styles) && styles.length === 1 && Object.prototype.hasOwnProperty.call(styles[0], 'inkColor'))
+    return String(styles[0].inkColor ?? '')
+  return row.colorNo || ''
+}
+function setPrintColor(row: any, value: string) {
+  const requirements = requirementObject(row)
+  if (Array.isArray(requirements.styles) && requirements.styles.length === 1) {
+    requirements.styles[0].inkColor = value
+    row.printRequirements = JSON.stringify(requirements)
+  } else {
+    row.colorNo = value
+    row.colorNoLabel = ''
+  }
+  row.saveState = 'dirty'
 }
 function requirementValue(row: any, key: string): string {
   return String(requirementObject(row)[key] ?? '')

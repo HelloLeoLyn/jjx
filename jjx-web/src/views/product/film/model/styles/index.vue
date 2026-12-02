@@ -31,7 +31,7 @@
         <el-table-column prop="styleNo" label="样式编号" width="150" />
         <el-table-column prop="name" label="名称" min-width="140" show-overflow-tooltip />
         <el-table-column prop="colorNo" label="色号" width="110" />
-        <el-table-column prop="inkNo" label="油墨" width="130" show-overflow-tooltip />
+        <el-table-column prop="inkNo" label="历史油墨记录" width="130" show-overflow-tooltip />
         <el-table-column prop="printSide" label="印法" width="90" />
         <el-table-column prop="finish" label="表面效果" width="120" show-overflow-tooltip />
         <el-table-column prop="mesh" label="目数" width="80" align="center" />
@@ -92,7 +92,7 @@
         type="warning"
         :closable="false"
         show-icon
-        title="已被实体片或网版引用：名称/色号/油墨/印法/表面效果/目数已锁定，只能停用后另建"
+        title="已被实体片或网版引用：名称/色号/印法/表面效果/目数已锁定，只能停用后另建"
         style="margin-bottom: 12px"
       />
       <el-form label-width="96px">
@@ -116,12 +116,8 @@
         <el-form-item label="色号">
           <PrintFieldAutocomplete v-model="form.colorNo" field="colorNo" width="100%" />
         </el-form-item>
-        <el-form-item label="油墨">
-          <InkInput
-            :ink-no="form.inkNo"
-            :ink-material-id="form.inkMaterialId"
-            @change="onInkChange"
-          />
+        <el-form-item v-if="form.inkNo" label="历史油墨记录">
+          <span>{{ form.inkNo }}（只读）</span>
         </el-form-item>
         <el-form-item label="印法">
           <el-select v-model="form.printSide" clearable placeholder="正印/反印" style="width: 100%" :disabled="form.locked">
@@ -181,7 +177,6 @@ import { attachmentApi } from '@/api/system/attachment'
 import { listProductPage, searchProduct } from '@/api/product'
 import { StyleStatusEnum } from '@/enums/product/film'
 import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vue'
-import InkInput from '@/components/printing/InkInput.vue'
 
 defineOptions({ name: 'FilmStyles' })
 
@@ -317,7 +312,7 @@ function fillFormFrom(row: any) {
 
 /** 复制为新样式：字段预填，样式号与状态由后端重新生成（草稿）。 */
 function copyAsNew(row: any) {
-  fillFormFrom({ ...row, styleId: 0, revision: 0, status: StyleStatusEnum.DRAFT.value })
+  fillFormFrom({ ...row, styleId: 0, inkNo: '', inkMaterialId: undefined, revision: 0, status: StyleStatusEnum.DRAFT.value })
   form.styleId = 0
   form.revision = 0
   form.status = StyleStatusEnum.DRAFT.value
@@ -388,11 +383,6 @@ function clearImage() {
   form.clearImage = true
 }
 
-function onInkChange(value: { inkNo: string; inkMaterialId: number | null }) {
-  form.inkNo = value.inkNo || ''
-  form.inkMaterialId = value.inkMaterialId ?? undefined
-}
-
 async function save() {
   if (saving.value) return
   if (!form.name.trim()) return ElMessage.warning('请填写样式名称')
@@ -405,13 +395,14 @@ async function save() {
       productId: form.productId,
       filmIds: [...form.filmIds],
       colorNo: form.colorNo.trim() || undefined,
-      inkNo: form.inkNo.trim() || undefined,
-      inkMaterialId: form.inkMaterialId,
       printSide: form.printSide || undefined,
       finish: form.finish.trim() || undefined,
       mesh: form.mesh || undefined,
     }
     if (form.styleId) {
+      // 原样保留兼容元数据；新样式不再录入或继承旧油墨关联。
+      payload.inkNo = form.inkNo || undefined
+      payload.inkMaterialId = form.inkMaterialId
       payload.status = form.status
       payload.expectedRevision = form.revision
       if (pendingImage.value) {

@@ -17,6 +17,9 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
 
 import PrintProcessPanel from '../PrintProcessPanel.vue'
+import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vue'
+import { inkBatchApi } from '@/api/engineering/inkBatch'
+vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: vi.fn(async () => ({ data: { records: [{ batchId: 1, tankNo: '当前可用红罐', remainingGrams: 20 }], total: 1 } })) } }))
 
 vi.mock('@/components/inventory/MaterialFormDialog.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/directives', () => ({ hasPermi: () => true }))
@@ -66,6 +69,8 @@ const savedRow = (printName: string, category = 'PANEL'): Row => ({
   uid: `dbp-${printName}`,
   category,
   printName,
+  filmNo: '',
+  screenNo: '',
   saveState: 'synced',
   materials: null,
 })
@@ -75,6 +80,8 @@ const blankRow = (category = 'PANEL', uid = `new-${category}-blank`): Row => ({
   uid,
   category,
   printName: '',
+  filmNo: '',
+  screenNo: '',
   saveState: 'synced',
   materials: null,
 })
@@ -127,6 +134,27 @@ function addButton(wrapper: any) {
 }
 
 describe('PrintProcessPanel 不再自动补空行（dev-20261018-036）', () => {
+  it('实际打样入口按工序覆盖色号查询，历史油墨只读且不被改写', async () => {
+    vi.mocked(inkBatchApi.list).mockClear()
+    const row = reactive({ ...savedRow('丝印'), colorNo: '旧色', inkNo: '历史停用墨', inkMaterialId: 99,
+      printRequirements: '{"styles":[{"styleNo":"A","inkColor":"RED"}]}' })
+    const { wrapper } = mountPanel([row]); await settle()
+    expect(inkBatchApi.list).toHaveBeenCalledWith(expect.objectContaining({ colorNo: 'RED', available: true }))
+    expect(wrapper.text()).toContain('当前可用红罐')
+    expect(wrapper.text()).toContain('历史油墨记录：历史停用墨（只读）')
+    expect(wrapper.findAll('print-field-autocomplete-stub').some(field => field.attributes('field') === 'inkNo')).toBe(false)
+    const colorInput = wrapper.findAllComponents(PrintFieldAutocomplete).find(field => field.props('field') === 'colorNo')!
+    expect(colorInput.props('modelValue')).toBe('RED')
+    colorInput.vm.$emit('update:modelValue', 'BLUE'); await settle()
+    expect(JSON.parse(row.printRequirements).styles[0].inkColor).toBe('BLUE')
+    expect(inkBatchApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ colorNo: 'BLUE' }))
+    const count = vi.mocked(inkBatchApi.list).mock.calls.length
+    colorInput.vm.$emit('update:modelValue', ''); await settle()
+    expect(wrapper.text()).toContain('请先填写色号')
+    expect(inkBatchApi.list).toHaveBeenCalledTimes(count)
+    expect(row).toMatchObject({ inkNo: '历史停用墨', inkMaterialId: 99 })
+    wrapper.unmount()
+  })
   it('挂载已有印刷行不自动补空行', async () => {
     const printList = reactive<Row[]>([savedRow('丝印'), savedRow('移印')])
     const { wrapper, addPrintRow } = mountPanel(printList)

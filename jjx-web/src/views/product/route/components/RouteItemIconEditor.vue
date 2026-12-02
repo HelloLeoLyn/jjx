@@ -313,13 +313,11 @@
                       @update:model-value="(value: string) => setPrintColor(row, value)"
                   /></template>
                 </el-table-column>
-                <el-table-column label="油墨" min-width="220">
-                  <template #default="{ row }"
-                    ><InkInput
-                      :ink-no="getPrintParam(row, 'inkNo')"
-                      :ink-material-id="getInkMaterialId(row)"
-                      @change="(value) => setInk(row, value)"
-                  /></template>
+                <el-table-column label="可用油墨罐" min-width="220">
+                  <template #default="{ row }">
+                    <ProcessInkAvailability :requirements="row.printRequirements" :film-style-json="row.filmStyleJson" :color-no="getPrintParam(row, 'colorNo')" />
+                    <small v-if="getPrintParam(row, 'inkNo')">历史油墨记录：{{ getPrintParam(row, 'inkNo') }}（只读）</small>
+                  </template>
                 </el-table-column>
                 <el-table-column label="网版/菲林" min-width="240">
                   <template #default="{ row }">
@@ -442,8 +440,8 @@ import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } 
 import Sortable from 'sortablejs'
 import RouteRemarkAutocomplete from './RouteRemarkAutocomplete.vue'
 import { moveWithinSubset, reorderSubset } from './routePrintOrder'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import InkInput, { type InkValue } from '@/components/printing/InkInput.vue'
+import { ElMessage } from 'element-plus'
+import ProcessInkAvailability from '@/components/printing/ProcessInkAvailability.vue'
 import { Search } from '@element-plus/icons-vue'
 import PrintStyleSelector from '@/components/Selector/PrintStyleSelector.vue'
 import PrintPlateDetails from '@/components/printing/PrintPlateDetails.vue'
@@ -598,7 +596,7 @@ function setPrintParam(row: any, key: string, val: string | number | null) {
 function getPrintColor(row: any): string {
   const styles = JSON.parse(row.printRequirements || '{}').styles || []
   return styles.length === 1
-    ? (styles[0].inkColor ?? getPrintParam(row, 'colorNo'))
+    ? (Object.prototype.hasOwnProperty.call(styles[0], 'inkColor') ? String(styles[0].inkColor ?? '') : getPrintParam(row, 'colorNo'))
     : getPrintParam(row, 'colorNo')
 }
 function setPrintColor(row: any, value: string) {
@@ -610,15 +608,7 @@ function setPrintColor(row: any, value: string) {
   syncToParent()
 }
 
-function getInkMaterialId(row: any): number | null {
-  return Number(getPrintParam(row, 'inkMaterialId')) || null
-}
-function setInk(row: any, value: InkValue) {
-  setPrintParam(row, 'inkNo', value.inkNo)
-  setPrintParam(row, 'inkMaterialId', value.inkMaterialId)
-  syncToParent()
-}
-/** 仅显式选择时带出；读取详情或保存重开不覆盖工序手改值。 */
+/** 选择样式只更新印刷要求；旧油墨字段保留为历史记录。 */
 async function onPickStyle(row: any, item: PrintSearchRow) {
   if (!item?.versionId || !item.styleNo || (item.plateId && item.availability !== true)) {
     ElMessage.warning('请选择已放行且关联资料可用的网版样式')
@@ -627,30 +617,11 @@ async function onPickStyle(row: any, item: PrintSearchRow) {
   const requirements = JSON.parse(row.printRequirements || '{}')
   const old = requirements.styles?.length === 1 ? requirements.styles[0] : undefined
   const sameStyle = old?.versionId === item.versionId && old?.styleNo === item.styleNo
-  let replaceInk = !sameStyle
-  const currentInk = getPrintParam(row, 'inkNo')
-  if (replaceInk && currentInk) {
-    // 只在显式改选时询问；取消保留已存油墨，同时允许更换样式。
-    try {
-      await ElMessageBox.confirm(
-        '更换样式是否同时替换当前油墨？保留将继续使用工序已填写的油墨。',
-        '更换样式',
-        {
-          confirmButtonText: '使用新样式油墨',
-          cancelButtonText: '保留当前油墨',
-          distinguishCancelAndClose: true,
-        }
-      )
-    } catch (action) {
-      if (action !== 'cancel') return
-      replaceInk = false
-    }
-  }
   requirements.styles = [
     {
       versionId: item.versionId,
       styleNo: item.styleNo,
-      inkColor: sameStyle ? (old.inkColor ?? item.inkColor ?? '') : (item.inkColor ?? ''),
+      inkColor: sameStyle && Object.prototype.hasOwnProperty.call(old, 'inkColor') ? (old.inkColor ?? '') : (item.inkColor ?? ''),
     },
   ]
   row.printRequirements = JSON.stringify(requirements)
@@ -665,10 +636,6 @@ async function onPickStyle(row: any, item: PrintSearchRow) {
   // 单样式色号只保存在工序要求；解除绑定时再转为手工色号。
   const params = JSON.parse(row.customProcessParams || '{}')
   delete params.colorNo
-  if (replaceInk) {
-    params.inkNo = item.inkNo || ''
-    params.inkMaterialId = item.inkMaterialId ?? null
-  }
   row.customProcessParams = JSON.stringify(params)
   clearLegacyResourceText(row)
   // 不从实测目数/张力推导固定工艺上下限，更换网版也保留已有要求。

@@ -11,6 +11,7 @@ import com.jjx.product.mapper.EngineeringRoutingItemMapper;
 import com.jjx.product.service.impl.EngineeringRoutingServiceImpl;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -26,6 +27,40 @@ import static org.mockito.Mockito.*;
  */
 class EngineeringRoutingPrintBindingTest {
     private final ObjectMapper json = new ObjectMapper();
+
+    @Test void historicalInkMaterialDoesNotQueryCurrentInventoryOrBlockRouteSave() {
+        var db = mock(JdbcTemplate.class); // 即使当前物料查不到，也不应影响历史引用。
+        var mapper = mock(EngineeringRoutingItemMapper.class);
+        var service = new EngineeringRoutingServiceImpl(null, null, mapper, null, null, null);
+        ReflectionTestUtils.setField(service, "printInkService", new PrintInkService(db, json));
+        ReflectionTestUtils.setField(service, "screenService", screenMock());
+        var row = new EngineeringRoutingItemDTO(); row.setMajorCategory("PRINT");
+        row.setCustomProcessParams("{\"inkNo\":\"旧停用墨\",\"inkMaterialId\":99}");
+        assertDoesNotThrow(() -> ReflectionTestUtils.invokeMethod(service, "saveItems", 10L, List.of(row)));
+        verify(mapper).insert(argThat((EngineeringRoutingItem saved) -> row.getCustomProcessParams().equals(saved.getCustomProcessParams())));
+        verifyNoInteractions(db);
+    }
+
+    @Test void malformedLegacyInkMetadataStillFailsBeforeRouteInsert() {
+        var db = mock(JdbcTemplate.class);
+        var mapper = mock(EngineeringRoutingItemMapper.class);
+        var service = new EngineeringRoutingServiceImpl(null, null, mapper, null, null, null);
+        ReflectionTestUtils.setField(service, "printInkService", new PrintInkService(db, json));
+        ReflectionTestUtils.setField(service, "screenService", screenMock());
+        for (String raw : List.of("{", "[]", "null", "{\"inkNo\":3}",
+                "{\"inkNo\":\"旧墨\",\"inkMaterialId\":-1}", "{\"inkNo\":\"旧墨\",\"inkMaterialId\":\"99\"}")) {
+            var row = new EngineeringRoutingItemDTO(); row.setMajorCategory("PRINT"); row.setCustomProcessParams(raw);
+            assertThrows(BusinessException.class, () -> ReflectionTestUtils.invokeMethod(service, "saveItems", 10L, List.of(row)), raw);
+        }
+        verifyNoInteractions(mapper, db);
+    }
+
+    @Test void legacyArtworkEditingStillValidatesItsOwnMaterialReference() throws Exception {
+        var db = mock(JdbcTemplate.class);
+        var inks = new PrintInkService(db, json);
+        assertThrows(BusinessException.class, () -> inks.validate(json.readTree("{\"inkNo\":\"旧墨\",\"inkMaterialId\":99}")));
+        verify(db).queryForObject(anyString(), eq(Integer.class), eq(99L), any(), any());
+    }
 
     /** 需求解析：null/空串视为空对象，与真实 ScreenService 对空要求的处理一致。 */
     private ScreenService screenMock() {

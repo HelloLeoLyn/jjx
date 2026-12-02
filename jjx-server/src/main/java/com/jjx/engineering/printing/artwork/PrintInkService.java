@@ -16,12 +16,9 @@ public class PrintInkService {
     private final ObjectMapper json;
 
     public void validate(JsonNode value) {
-        JsonNode text=value.get("inkNo"), id=value.get("inkMaterialId");
-        if(text!=null && !text.isNull() && (!text.isTextual() || text.asText().length()>300))
-            throw new BusinessException("油墨名称须为300字以内文本");
+        validateMetadata(value);
+        JsonNode id=value.get("inkMaterialId");
         if(id==null || id.isNull()) return;
-        if(!id.isIntegralNumber() || !id.canConvertToLong() || id.asLong()<=0 || text==null || text.asText().isBlank())
-            throw new BusinessException("油墨物料引用无效，请重新选择或改为手输");
         Integer count=jdbc.queryForObject("""
             SELECT COUNT(*) FROM inventory_material m
             JOIN inventory_material_category c ON c.category_id=m.category_id
@@ -31,12 +28,22 @@ public class PrintInkService {
         if(count==null || count!=1) throw new BusinessException("所选油墨物料不存在、已停用或不属于油墨分类");
     }
 
+    /** 路线中的旧引用只作为历史元数据；当前可用性由色号与油墨罐核验。 */
+    private void validateMetadata(JsonNode value) {
+        JsonNode text=value.get("inkNo"), id=value.get("inkMaterialId");
+        if(text!=null && !text.isNull() && (!text.isTextual() || text.asText().length()>300))
+            throw new BusinessException("油墨名称须为300字以内文本");
+        if(id==null || id.isNull()) return;
+        if(!id.isIntegralNumber() || !id.canConvertToLong() || id.asLong()<=0 || text==null || text.asText().isBlank())
+            throw new BusinessException("油墨物料引用无效，请重新选择或改为手输");
+    }
+
     public void validateParams(String raw) {
         if(raw==null || raw.isBlank()) return;
         try {
             JsonNode value=json.readTree(raw);
             if(!value.isObject()) throw new BusinessException("印刷工序参数须为对象");
-            validate(value);
+            validateMetadata(value);
         } catch(com.fasterxml.jackson.core.JsonProcessingException e) {
             throw new BusinessException("印刷工序参数格式无效");
         }

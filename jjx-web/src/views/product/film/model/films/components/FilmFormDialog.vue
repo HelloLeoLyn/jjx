@@ -45,10 +45,9 @@
                 <PrintFieldAutocomplete v-else v-model="row.colorNo" field="colorNo" width="100%" />
               </template>
             </el-table-column>
-            <el-table-column label="油墨" width="170">
+            <el-table-column label="历史油墨记录" width="170">
               <template #default="{ row }">
-                <span v-if="row.styleId">{{ row.inkNo || '-' }}</span>
-                <InkInput v-else :ink-no="row.inkNo" :ink-material-id="row.inkMaterialId" @change="(v: any) => onRowInk(row, v)" />
+                <span>{{ row.styleId ? row.inkNo || '-' : '-' }}</span>
               </template>
             </el-table-column>
             <el-table-column label="印法" width="100">
@@ -158,7 +157,7 @@
       <el-table-column prop="styleNo" label="样式号" width="130" />
       <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
       <el-table-column prop="colorNo" label="色号" width="110" />
-      <el-table-column prop="inkNo" label="油墨" width="130" show-overflow-tooltip />
+      <el-table-column prop="inkNo" label="历史油墨记录" width="130" show-overflow-tooltip />
       <el-table-column label="状态" width="90" align="center">
         <template #default="{ row }">{{ styleStatusEnum.getLabel(row.status) }}</template>
       </el-table-column>
@@ -188,7 +187,7 @@
       <el-form-item label="样式编号"><span>{{ styleEdit.styleNo }}</span></el-form-item>
       <el-form-item label="名称" required><el-input v-model="styleEdit.name" maxlength="200" /></el-form-item>
       <el-form-item label="色号"><PrintFieldAutocomplete v-model="styleEdit.colorNo" field="colorNo" width="100%" /></el-form-item>
-      <el-form-item label="油墨"><InkInput :ink-no="styleEdit.inkNo" :ink-material-id="styleEdit.inkMaterialId" @change="onStyleEditInk" /></el-form-item>
+      <el-form-item v-if="styleEdit.inkNo" label="历史油墨记录"><span>{{ styleEdit.inkNo }}（只读）</span></el-form-item>
       <el-form-item label="印法">
         <el-select v-model="styleEdit.printSide" clearable placeholder="选择" style="width: 100%">
           <el-option label="正印" value="正印" />
@@ -214,7 +213,6 @@ import { attachmentApi } from '@/api/system/attachment'
 import { filmModelApi } from '@/api/product/film'
 import { StyleStatusEnum } from '@/enums/product/film'
 import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vue'
-import InkInput from '@/components/printing/InkInput.vue'
 
 const props = withDefaults(
   defineProps<{ modelValue: boolean; mode?: 'create' | 'edit'; film?: any | null; memberOptions?: any[] }>(),
@@ -303,10 +301,6 @@ function close() { emit('update:modelValue', false) }
 function onDesignChange(file: any) { form.designFile = (file?.raw as File) || null }
 function addStyleRow() { rows.value.push(emptyStyleRow()) }
 
-function onRowInk(row: any, value: { inkNo: string; inkMaterialId: number | null }) {
-  row.inkNo = value.inkNo || ''
-  row.inkMaterialId = value.inkMaterialId ?? undefined
-}
 
 function onRowImage(row: any, file: any) {
   const raw = (file?.raw as File) || null
@@ -320,8 +314,8 @@ function copyStyleRow(row: any) {
     styleNo: '',
     name: row.name ? `${row.name}（副本）`.slice(0, 200) : '',
     colorNo: row.colorNo || '',
-    inkNo: row.inkNo || '',
-    inkMaterialId: row.inkMaterialId ?? undefined,
+    inkNo: '',
+    inkMaterialId: undefined,
     printSide: row.printSide || '',
     finish: row.finish || '',
     mesh: row.mesh ?? undefined,
@@ -406,10 +400,6 @@ function confirmPick() {
 const styleEditVisible = ref(false)
 const styleEditSaving = ref(false)
 const styleEdit = reactive({ styleId: 0, styleNo: '', name: '', colorNo: '', inkNo: '', inkMaterialId: undefined as number | undefined, printSide: '', finish: '', mesh: undefined as number | undefined, revision: 0 })
-function onStyleEditInk(value: { inkNo: string; inkMaterialId: number | null }) {
-  styleEdit.inkNo = value.inkNo || ''
-  styleEdit.inkMaterialId = value.inkMaterialId ?? undefined
-}
 async function openStyleEdit(row: any) {
   try {
     const result: any = await filmModelApi.styleEditable(Number(row.styleId))
@@ -450,7 +440,7 @@ async function saveStyleEdit() {
     await filmModelApi.updateStyle(styleEdit.styleId, {
       name: styleEdit.name.trim(),
       colorNo: styleEdit.colorNo.trim() || undefined,
-      inkNo: styleEdit.inkNo.trim() || undefined,
+      inkNo: styleEdit.inkNo || undefined,
       inkMaterialId: styleEdit.inkMaterialId,
       printSide: styleEdit.printSide || undefined,
       finish: styleEdit.finish.trim() || undefined,
@@ -461,7 +451,7 @@ async function saveStyleEdit() {
     if (row) {
       row.name = styleEdit.name.trim()
       row.colorNo = styleEdit.colorNo.trim()
-      row.inkNo = styleEdit.inkNo.trim()
+      row.inkNo = styleEdit.inkNo
       row.inkMaterialId = styleEdit.inkMaterialId
       row.printSide = styleEdit.printSide
       row.finish = styleEdit.finish.trim()
@@ -485,8 +475,6 @@ function stylePayload() {
         : {
             name: String(row.name).trim(),
             colorNo: row.colorNo?.trim() || undefined,
-            inkNo: row.inkNo?.trim() || undefined,
-            inkMaterialId: row.inkMaterialId || undefined,
             printSide: row.printSide || undefined,
             finish: row.finish?.trim() || undefined,
             mesh: row.mesh || undefined,
@@ -516,8 +504,6 @@ async function uploadRowImages(targetRows: any[], orderedStyleIds: number[], don
       await filmModelApi.updateStyle(styleId, {
         name: String(row.name).trim(),
         colorNo: row.colorNo?.trim() || undefined,
-        inkNo: row.inkNo?.trim() || undefined,
-        inkMaterialId: row.inkMaterialId || undefined,
         printSide: row.printSide || undefined,
         finish: row.finish?.trim() || undefined,
         mesh: row.mesh || undefined,
