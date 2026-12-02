@@ -1,5 +1,5 @@
 <template>
-  <div class="attachment-manager">
+  <div ref="managerRoot" class="attachment-manager">
     <el-divider content-position="left"
       ><span class="am-title">{{ title }}</span></el-divider
     >
@@ -107,6 +107,8 @@
         <span v-else>{{ textOf('category', row) }}</span>
       </template>
       <template #documentType="{ row }">
+        <div :data-attachment-type-target="row.rowKey" tabindex="-1"
+          :class="{ 'am-type-error': row.kind === 'pending' && typeErrors?.[row.attachmentId] }">
         <AttachmentTypeSelect
           v-if="capabilities(row).editable"
           :model-value="docTypeOfRow(row)"
@@ -117,6 +119,10 @@
           @update:model-value="(v) => onRowType(row, v)"
         />
         <span v-else>{{ textOf('documentType', row) }}</span>
+        <div v-if="row.kind === 'pending' && typeErrors?.[row.attachmentId]" class="am-type-error-message">
+          {{ typeErrors[row.attachmentId] }}
+        </div>
+        </div>
       </template>
       <template #actions="{ row }">
         <template v-if="row.kind === 'pending'">
@@ -215,7 +221,7 @@
  * 信息编辑（二级类型/备注/排序）只写进会话的编辑差异，**绝不即时提交**；由会话的保存入口统一提交。
  * 行内/批量保存按钮**默认隐藏**，仅在调用方显式开启且会话已注入处理器时出现。
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { AttachmentRefItem } from '@/api/system/attachmentRef'
 import { attachmentRefApi } from '@/api/system/attachmentRef'
@@ -248,6 +254,8 @@ const props = withDefaults(
     /** 批量保存：默认隐藏；启用需会话已注入保存处理器 */
     batchSave?: boolean
     showOwnershipFilter?: boolean
+    /** 调用方的保存校验提示；公共组件不另建业务校验规则。 */
+    typeErrors?: Record<number, string>
   }>(),
   {
     title: '附件',
@@ -601,7 +609,25 @@ function onDownload(row: AttachmentRefItem) {
   emit('download', row)
 }
 
+const managerRoot = ref<HTMLElement>()
+/** 显示指定附件并聚焦资料类型；仅调整展示，不保存或改变附件归属。 */
+async function focusAttachment(attachmentId: number): Promise<boolean> {
+  filterKey.value = ''
+  await nextTick()
+  const row = tableRows.value.find(item => item.kind === 'pending' && item.attachmentId === attachmentId)
+    || tableRows.value.find(item => item.attachmentId === attachmentId)
+  if (!row) return false
+  const target = Array.from(managerRoot.value?.querySelectorAll<HTMLElement>('[data-attachment-type-target]') || [])
+    .find(element => element.dataset.attachmentTypeTarget === row.rowKey)
+  if (!target) return false
+  target.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'smooth' })
+  const control = target.querySelector<HTMLElement>('input:not([disabled]), [tabindex="0"]:not([aria-disabled="true"])')
+  ;(control || target).focus({ preventScroll: true })
+  return true
+}
+
 defineExpose({
+  focusAttachment,
   refresh: () => session.refresh(),
   clearSelection: () => {
     selectedIds.value = []
@@ -611,6 +637,9 @@ defineExpose({
 </script>
 
 <style scoped>
+.am-type-error { border: 1px solid var(--el-color-danger); padding: 4px; border-radius: 4px; }
+.am-type-error-message { color: var(--el-color-danger); font-size: 12px; line-height: 1.5; }
+
 .attachment-manager {
   padding: 4px 0;
 }

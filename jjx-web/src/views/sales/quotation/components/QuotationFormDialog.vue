@@ -11,6 +11,14 @@
     append-to-body
     @close="handleClose"
   >
+    <div v-if="issues.length" class="validation-summary" role="alert" aria-live="polite">
+      <strong>有 {{ issues.length }} 处需要修改，点击可定位：</strong>
+      <ul>
+        <li v-for="issue in issues" :key="issue.key">
+          <button type="button" @click="locateIssue(issue)">{{ issue.message }}</button>
+        </li>
+      </ul>
+    </div>
     <el-form ref="formRef" :model="formData" :rules="rules" label-width="100px">
       <el-row>
         <el-col :span="12">
@@ -22,7 +30,7 @@
           </el-form-item>
         </el-col>
         <el-col :span="12">
-          <el-form-item label="客户" prop="customerId">
+          <el-form-item label="客户" prop="customerId" data-validation-target="customerId" :error="errorFor('customerId')">
             <CustomerSelector
               v-model="formData.customerId"
               value-type="customerId"
@@ -49,7 +57,7 @@
       </el-row>
       <el-row>
         <el-col :span="12">
-          <el-form-item label="报价日期" prop="quotationDate">
+          <el-form-item label="报价日期" prop="quotationDate" data-validation-target="quotationDate" :error="errorFor('quotationDate')">
             <el-date-picker
               v-model="formData.quotationDate"
               type="date"
@@ -60,7 +68,7 @@
           </el-form-item>
         </el-col>
         <el-col :span="12">
-          <el-form-item label="有效期至" prop="validUntil">
+          <el-form-item label="有效期至" prop="validUntil" data-validation-target="validUntil" :error="errorFor('validUntil')">
             <el-date-picker
               v-model="formData.validUntil"
               type="date"
@@ -73,7 +81,7 @@
       </el-row>
       <el-row>
         <el-col :span="12">
-          <el-form-item label="币种" prop="currency">
+          <el-form-item label="币种" prop="currency" data-validation-target="currency" :error="errorFor('currency')">
             <el-select
               v-model="formData.currency"
               placeholder="请选择币种"
@@ -106,61 +114,70 @@
 
       <!-- 报价明细表格 -->
       <el-divider content-position="left">报价明细</el-divider>
-      <el-table :data="formData.items" border style="width: 100%; margin-bottom: 10px">
+      <p v-if="errorFor('items')" class="validation-error">{{ errorFor('items') }}</p>
+      <el-table :data="formData.items" :row-key="rowKey" data-validation-target="items" tabindex="-1" border style="width: 100%; margin-bottom: 10px">
         <el-table-column label="序号" type="index" width="60" align="center" />
         <el-table-column label="产品编码" prop="productCode" width="170">
           <template #default="scope">
-            <el-select
-              v-model="scope.row.productCode"
-              placeholder="选择已有产品"
-              filterable
-              default-first-option
-              :loading="productLoading"
-              :disabled="!formData.customerId"
-              style="width: 100%"
-              @change="handleProductChange(scope.row)"
-              @focus="handleProductFocus()"
-            >
-              <el-option
-                v-for="item in productOptions"
-                :key="item.productCode"
-                :label="item.productCode"
-                :value="item.productCode"
-              />
-            </el-select>
+            <el-form-item class="detail-validation" tabindex="-1" :data-validation-target="fieldKey(scope.row, 'productCode')" :error="errorFor(fieldKey(scope.row, 'productCode'))">
+              <el-select
+                v-model="scope.row.productCode"
+                placeholder="选择已有产品"
+                filterable
+                default-first-option
+                :loading="productLoading"
+                :disabled="!formData.customerId"
+                style="width: 100%"
+                @change="handleProductChange(scope.row)"
+                @focus="handleProductFocus()"
+              >
+                <el-option
+                  v-for="item in productOptions"
+                  :key="item.productCode"
+                  :label="item.productCode"
+                  :value="item.productCode"
+                />
+              </el-select>
+            </el-form-item>
           </template>
         </el-table-column>
         <el-table-column label="产品名称" prop="productName" width="180">
           <template #default="scope">
-            <el-input
-              v-model="scope.row.productName"
-              placeholder="产品名称"
-              :readonly="isStandardProduct(scope.row)"
-            />
+            <el-form-item class="detail-validation" tabindex="-1" :data-validation-target="fieldKey(scope.row, 'productName')" :error="errorFor(fieldKey(scope.row, 'productName'))">
+              <el-input
+                v-model="scope.row.productName"
+                placeholder="产品名称"
+                :readonly="isStandardProduct(scope.row)"
+              />
+            </el-form-item>
           </template>
         </el-table-column>
         <el-table-column label="数量" prop="quantity" width="120">
           <template #default="scope">
-            <el-input-number
-              v-model="scope.row.quantity"
-              :min="1"
-              :precision="0"
-              controls-position="right"
-              @change="calculateItemAmount(scope.row)"
-              style="width: 100%"
-            />
+            <el-form-item class="detail-validation" tabindex="-1" :data-validation-target="fieldKey(scope.row, 'quantity')" :error="errorFor(fieldKey(scope.row, 'quantity'))">
+              <el-input-number
+                v-model="scope.row.quantity"
+                :min="1"
+                :precision="0"
+                controls-position="right"
+                @change="calculateItemAmount(scope.row)"
+                style="width: 100%"
+              />
+            </el-form-item>
           </template>
         </el-table-column>
         <el-table-column label="单价" prop="unitPrice" width="150">
           <template #default="scope">
-            <el-input-number
-              v-model="scope.row.unitPrice"
-              :min="0"
-              :precision="2"
-              controls-position="right"
-              @change="calculateItemAmount(scope.row)"
-              style="width: 100%"
-            />
+            <el-form-item class="detail-validation" tabindex="-1" :data-validation-target="fieldKey(scope.row, 'unitPrice')" :error="errorFor(fieldKey(scope.row, 'unitPrice'))">
+              <el-input-number
+                v-model="scope.row.unitPrice"
+                :min="0"
+                :precision="2"
+                controls-position="right"
+                @change="calculateItemAmount(scope.row)"
+                style="width: 100%"
+              />
+            </el-form-item>
           </template>
         </el-table-column>
         <el-table-column label="金额" prop="amount" width="110">
@@ -217,6 +234,8 @@
       <el-row>
         <el-col :span="24">
           <AttachmentManager
+            ref="attachmentManagerRef"
+            :type-errors="attachmentTypeErrors"
             :session="session"
             class="attach-block"
             title="附件"
@@ -323,7 +342,7 @@
     </el-form>
     <template #footer>
       <div class="dialog-footer">
-        <el-button type="primary" @click="handleSubmit">保 存</el-button>
+        <el-button type="primary" :loading="saving || validating" @click="handleSubmit">保 存</el-button>
         <el-button @click="handleClose">关 闭</el-button>
       </div>
     </template>
@@ -363,9 +382,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch } from 'vue'
+import { ref, computed, watch, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
-import type { FormInstance, FormRules } from 'element-plus'
+import type { FormInstance } from 'element-plus'
 import { formatCurrency } from '@/utils/format'
 import { quotationApi } from '@/api/sales/quotation'
 import { listProduct } from '@/api/product'
@@ -374,10 +393,12 @@ import QuotationCodeGenDialog from './QuotationCodeGenDialog.vue'
 import AttachmentUpload from '@/components/attachment/AttachmentUpload.vue'
 import AttachmentManager from '@/components/attachment/AttachmentManager.vue'
 import { productOwnership, type AttachmentSession } from '@/composables/useAttachmentSession'
+import { useQuotationValidation, type QuotationValidationIssue } from '../composables/useQuotationValidation'
 import type { ProductCodeState, ProductCodeResult } from '@/composables/useProductCode'
 
 const props = defineProps<{
   modelValue: boolean
+  saving?: boolean
   title: string
   formData: any
   currencyOptions: Array<{ value: string; label: string }>
@@ -480,17 +501,36 @@ const foreignCurrencyDisplay = computed(() => {
   return (props.formData.finalAmount / props.formData.exchangeRate).toFixed(2)
 })
 
-const rules = reactive<FormRules>({
-  customerId: [{ required: true, message: '请选择客户', trigger: 'change' }],
-  quotationDate: [{ required: true, message: '请选择报价日期', trigger: 'change' }],
-  validUntil: [{ required: true, message: '请选择有效期至', trigger: 'change' }],
-  currency: [{ required: true, message: '请选择币种', trigger: 'change' }],
-})
+const { attempted, rules, issues, rowKey, fieldKey, errorFor, reset: resetValidation } =
+  useQuotationValidation(() => props.formData, () => props.session)
+
+const attachmentManagerRef = ref<InstanceType<typeof AttachmentManager>>()
+const attachmentTypeErrors = computed(() => Object.fromEntries(
+  issues.value.filter(issue => issue.attachmentId !== undefined)
+    .map(issue => [issue.attachmentId!, issue.message])
+))
+
+async function locateIssue(issue: QuotationValidationIssue) {
+  await nextTick()
+  if (issue.attachmentId !== undefined) {
+    await attachmentManagerRef.value?.focusAttachment(issue.attachmentId)
+    return
+  }
+  const root = formRef.value?.$el as HTMLElement | undefined
+  const target = Array.from(root?.querySelectorAll<HTMLElement>('[data-validation-target]') || [])
+    .find(element => element.dataset.validationTarget === issue.key)
+  if (!target) return
+  target.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'smooth' })
+  const control = target.querySelector<HTMLElement>('input:not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), button:not([disabled]), [tabindex="0"]')
+  ;(control || target).focus({ preventScroll: true })
+}
 
 watch(
   () => props.modelValue,
   (val) => {
     uploadedAttachmentIds.value = []
+    resetValidation()
+    formRef.value?.clearValidate()
     visible.value = val
     // 打开/切换单据时同步客户身份快照：编辑回填是程序赋值，不触发 change，不覆盖单据自带联系人
     if (val) {
@@ -691,45 +731,22 @@ const calculateTotalAmount = () => {
   form.finalAmount = form.totalAmount - (form.discountAmount || 0)
 }
 
+const validating = ref(false)
 const handleSubmit = () => {
+  if (validating.value || props.saving) return
+  validating.value = true
+  attempted.value = true
   formRef.value?.validate((valid) => {
-    if (valid) {
-      if (props.formData.items.length === 0) {
-        ElMessage.warning('请至少添加一条报价明细')
-        return
-      }
-      for (const item of props.formData.items) {
-        if (!item.productCode || !item.productName) {
-          ElMessage.warning('请填写完整的产品信息（产品名称必填）')
-          return
-        }
-        if (item.quantity <= 0) {
-          ElMessage.warning('数量必须大于0')
-          return
-        }
-        // 2026-09-02：单价必须大于0（样品明细不得免费/零价）
-        if (item.unitPrice <= 0) {
-          ElMessage.warning('单价必须大于0')
-          return
-        }
-        // 交期天数改由 预计交期 − 报价日期 推算（dev-20261028-016），不再校验手填值
-      }
-      // 两种报价类型均禁止重复产品编码，与后端保持一致
-      const seen = new Map<string, number>()
-      for (const item of props.formData.items) {
-        const code = (item.productCode || '').trim()
-        if (!code) continue
-        if (seen.has(code)) {
-          ElMessage.error(`明细产品编码重复：${code}（第${seen.get(code)}行与当前行），请重新生成`)
-          return
-        }
-        seen.set(code, props.formData.items.indexOf(item) + 1)
-      }
-      if (props.formData.quotationId !== undefined && props.formData.quotationId > 0) {
-        props.formData.attachmentIds = [...uploadedAttachmentIds.value]
-      }
-      emit('submit')
+    validating.value = false
+    if (issues.value.length) {
+      void locateIssue(issues.value[0])
+      return
     }
+    if (!valid) return
+    if (props.formData.quotationId !== undefined && props.formData.quotationId > 0) {
+      props.formData.attachmentIds = [...uploadedAttachmentIds.value]
+    }
+    emit('submit')
   })
 }
 
@@ -746,6 +763,26 @@ defineExpose({
 </script>
 
 <style scoped>
+.validation-summary {
+  border: 1px solid var(--el-color-danger-light-5);
+  background: var(--el-color-danger-light-9);
+  padding: 12px 16px;
+  margin-bottom: 16px;
+}
+.validation-summary ul { margin: 8px 0 0; padding-left: 20px; }
+.validation-summary button {
+  background: none;
+  border: 0;
+  color: var(--el-color-danger);
+  cursor: pointer;
+  text-align: left;
+  padding: 4px 0;
+  text-decoration: underline;
+}
+.validation-error { color: var(--el-color-danger); }
+.detail-validation { margin: 0; }
+.detail-validation.is-error { margin-bottom: 22px; }
+
 /* 金额汇总：统一对齐口径（2026-09-22 用户反馈「有些居中有些居左」）
    el-input-number 默认 text-align:center，而同区块里 readonly 的 el-input 是左对齐 →
    两种对齐混排；这里把金额汇总区的数字框统一成左对齐，与表单其它输入框一致。 */

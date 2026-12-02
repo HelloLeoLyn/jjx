@@ -1,0 +1,124 @@
+vi.mock('element-plus/es/components/base/style/css', () => ({}))
+vi.mock('element-plus/es/components/select/style/css', () => ({}))
+vi.mock('element-plus/es/components/option/style/css', () => ({}))
+vi.mock('element-plus/es/components/form/style/css', () => ({}))
+vi.mock('element-plus/es/components/form-item/style/css', () => ({}))
+vi.mock('element-plus/es/components/input/style/css', () => ({}))
+vi.mock('element-plus/es/components/input-number/style/css', () => ({}))
+vi.mock('element-plus/es/components/date-picker/style/css', () => ({}))
+vi.mock('element-plus/es/components/button/style/css', () => ({}))
+vi.mock('element-plus/es/components/dialog/style/css', () => ({}))
+vi.mock('element-plus/es/components/divider/style/css', () => ({}))
+vi.mock('element-plus/es/components/table/style/css', () => ({}))
+vi.mock('element-plus/es/components/table-column/style/css', () => ({}))
+vi.mock('element-plus/es/components/radio-group/style/css', () => ({}))
+vi.mock('element-plus/es/components/radio/style/css', () => ({}))
+vi.mock('element-plus/es/components/row/style/css', () => ({}))
+vi.mock('element-plus/es/components/col/style/css', () => ({}))
+vi.mock('element-plus/es/components/message/style/css', () => ({}))
+vi.mock('element-plus/es/components/tooltip/style/css', () => ({}))
+vi.mock('element-plus/es/components/scrollbar/style/css', () => ({}))
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
+import { reactive, ref, nextTick } from 'vue'
+vi.mock('@/components/Selector/CustomerSelector.vue', () => ({ default: { template: '<input aria-label="客户" />' } }))
+vi.mock('@/components/attachment/AttachmentUpload.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('../QuotationCodeGenDialog.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('@/api/sales/quotation', () => ({ quotationApi: { getExchangeRate: vi.fn() } }))
+vi.mock('@/api/product', () => ({ listProduct: vi.fn().mockResolvedValue({ data: [] }) }))
+import QuotationFormDialog from '../QuotationFormDialog.vue'
+import AttachmentManager from '@/components/attachment/AttachmentManager.vue'
+const wrappers: any[] = []
+afterEach(() => { wrappers.forEach(w => w.unmount()); wrappers.length = 0; document.body.innerHTML = ''; vi.restoreAllMocks() })
+function setup(type = 1, editing = false) {
+  const form = reactive({ quotationType: type, quotationId: editing ? 10 : undefined, customerId: null as number | null, quotationDate: '', validUntil: '', currency: '', items: [{ productCode: '', productName: '', quantity: null as number | null, unitPrice: 0 }] })
+  const pending = ref<any[]>([{ attachmentId: 7, fileName: '图纸.pdf' }])
+  const session = {
+    pending, refs: ref([]), refRows: ref([]), legacyOnlyRows: ref([]), traceOnlyRows: ref([]),
+    documentTypes: ref([]), ownerships: ref([{ key: 'row:P1', label: '产品一' }, { key: 'row:P2', label: '产品二' }]),
+    canEdit: ref(true), canSave: ref(false), saving: ref(false), savingRefIds: ref(new Set()),
+    dirtyCount: ref(0), error: ref(''), traceLoading: ref(false), traceError: ref(''), edits: {},
+    loadDocumentTypes: vi.fn(), persist: vi.fn(), hasEdit: () => false,
+  }
+  const wrapper = mount(QuotationFormDialog, { attachTo: document.body, props: {
+    modelValue: true, title: editing ? '修改报价单' : '新增报价单', formData: form,
+    currencyOptions: [{ value: 'CNY', label: '人民币' }], session: session as any,
+  } })
+  wrappers.push(wrapper); return { wrapper, form, pending }
+}
+async function save(wrapper: any) {
+  const button = wrapper.findAllComponents({ name: 'ElButton' }).find((b: any) => b.text().replace(/\s/g, '') === '保存')
+  await button.trigger('click'); await flushPromises()
+}
+describe.each([[1, false], [1, true], [2, false], [2, true]] as const)('报价类型%s 编辑%s 完整保存校验', (type, editing) => {
+  it('一次列全错误、不提交、聚焦首错；修正后清单消失且仅提交一次', async () => {
+    const { wrapper, form, pending } = setup(type, editing); await flushPromises()
+    expect(new DOMWrapper(document.body).find('.validation-summary').exists()).toBe(false); await save(wrapper)
+    expect(new DOMWrapper(document.body).findAll('.validation-summary li')).toHaveLength(9)
+    expect(wrapper.emitted('submit')).toBeUndefined()
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('客户')
+    expect(form.items).toHaveLength(1); expect(pending.value).toHaveLength(1)
+    form.customerId = 1; form.quotationDate = '2026-12-02'; form.validUntil = '2027-01-01'; form.currency = 'CNY'
+    Object.assign(form.items[0], { productCode: 'P1', productName: '产品', quantity: 1, unitPrice: 10 })
+    await nextTick(); expect(new DOMWrapper(document.body).findAll('.validation-summary li')).toHaveLength(1)
+    pending.value[0].documentType = 'DRAWING'; await nextTick()
+    expect(new DOMWrapper(document.body).find('.validation-summary').exists()).toBe(false); await save(wrapper)
+    expect(wrapper.emitted('submit')).toHaveLength(1)
+  })
+})
+it('错误清单能定位删行后的实际数量控件', async () => {
+  const { wrapper, form, pending } = setup()
+  form.customerId = 1; form.quotationDate = '2026-12-02'; form.validUntil = '2027-01-01'; form.currency = 'CNY'
+  Object.assign(form.items[0], { productCode: 'P1', productName: '产品', quantity: 1, unitPrice: 10 })
+  form.items.push({ productCode: 'P2', productName: '产品二', quantity: null, unitPrice: 10 }); pending.value = []
+  await flushPromises(); await save(wrapper); form.items.shift(); await nextTick()
+  const error = new DOMWrapper(document.body).find('.validation-summary button'); expect(error.text()).toBe('第1行：数量必须大于0')
+  await error.trigger('click'); await flushPromises()
+  expect(document.activeElement).toBe(new DOMWrapper(document.body).find('[data-validation-target$="-quantity"] input').element)
+})
+it('请求处理中不重复提交，重新打开清除上次错误清单', async () => {
+  const { wrapper } = setup()
+  await flushPromises()
+  await wrapper.setProps({ saving: true })
+  await save(wrapper)
+  expect(wrapper.emitted('submit')).toBeUndefined()
+  expect(new DOMWrapper(document.body).find('.validation-summary').exists()).toBe(false)
+  await wrapper.setProps({ saving: false })
+  await save(wrapper)
+  expect(new DOMWrapper(document.body).find('.validation-summary').exists()).toBe(true)
+  await wrapper.setProps({ modelValue: false })
+  await wrapper.setProps({ modelValue: true })
+  await flushPromises()
+  expect(new DOMWrapper(document.body).find('.validation-summary').exists()).toBe(false)
+})
+
+it('附件被归属筛选隐藏时，报价清单点击显示目标并聚焦类型；删除后定位不串行', async () => {
+  const { wrapper, form, pending } = setup()
+  form.customerId = 1; form.quotationDate = '2026-12-02'; form.validUntil = '2027-01-01'; form.currency = 'CNY'
+  Object.assign(form.items[0], { productCode: 'P1', productName: '产品', quantity: 1, unitPrice: 10 })
+  pending.value = [
+    { attachmentId: 7, fileName: '图纸一.pdf', ownershipKey: 'row:P1' },
+    { attachmentId: 8, fileName: '图纸二.pdf', ownershipKey: 'row:P2' },
+  ]
+  await flushPromises()
+  const manager = wrapper.findComponent(AttachmentManager)
+  const filter = manager.findComponent({ name: 'ElSelect' })
+  filter.vm.$emit('update:modelValue', 'row:P1'); await nextTick()
+  expect(manager.find('[data-attachment-type-target="pending:8"]').exists()).toBe(false)
+  await save(wrapper)
+  const links = new DOMWrapper(document.body).findAll('.validation-summary button')
+  await links.find(link => link.text().includes('图纸二.pdf'))!.trigger('click')
+  await flushPromises()
+  const target = manager.find('[data-attachment-type-target="pending:8"]')
+  expect(target.exists()).toBe(true)
+  expect(document.activeElement).toBe(target.find('input').element)
+  expect(target.text()).toContain('图纸二.pdf')
+  pending.value.shift(); await nextTick()
+  expect(new DOMWrapper(document.body).findAll('.validation-summary li')).toHaveLength(1)
+  expect(await manager.vm.focusAttachment(7)).toBe(false)
+  expect(await manager.vm.focusAttachment(8)).toBe(true)
+  expect(document.activeElement).toBe(manager.find('[data-attachment-type-target="pending:8"] input').element)
+  pending.value[0].documentType = 'DRAWING'; await nextTick()
+  expect(manager.find('.am-type-error-message').exists()).toBe(false)
+})

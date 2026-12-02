@@ -146,6 +146,7 @@
         :title="title"
         :form-data="form"
         :currency-options="currencyOptions"
+        :saving="savingQuotation"
         :draft-id="draftId"
         :session="attachSession"
         @submit="submitForm"
@@ -784,11 +785,6 @@ async function saveAttachInfo(changes: AttachmentChanges): Promise<AttachmentSav
   return { acceptedUpdates: items.map((i) => i.refId) }
 }
 
-/** 保存前校验用：待保存队列里尚未选二级资料类型的条数（沿用 032 口径，谓词同 useAttachmentRefs:437） */
-const attachMissingTypeCount = computed(
-  () => attachSession.pending.value.filter((e) => e.state !== 'binding' && !e.documentType).length
-)
-
 /** 待保存队列 → 报价单保存请求的 attachments（064 的 QuotationAttachmentDTO：attachmentId/documentType/productId/productCode） */
 function attachPayload() {
   return attachSession.getChanges({ kind: 'all' }).uploads.map((u) => ({
@@ -875,13 +871,11 @@ watch([open, draftId], () => {
   if (open.value) migrateLegacyRowQueues()
 })
 
+const savingQuotation = ref(false)
 const submitForm = async () => {
+  if (savingQuotation.value) return
+  savingQuotation.value = true
   try {
-    // 资料类型必选（dev-20261015-032）：保存前拦住缺二级类型的待保存附件，避免「保存成功但附件没落定」
-    if (attachMissingTypeCount.value > 0) {
-      ElMessage.warning(`有 ${attachMissingTypeCount.value} 个附件未选择资料类型，请先选择后再保存`)
-      return
-    }
     // 待保存附件随单据保存一并提交，由后端在同一事务内建引用（066 add 侧 / 081 edit 侧）
     const attachments = attachPayload()
     const submittedIds = attachments.map((a) => a.attachmentId)
@@ -911,6 +905,8 @@ const submitForm = async () => {
     }
   } catch (e: any) {
     console.error('保存报价单失败:', e)
+  } finally {
+    savingQuotation.value = false
   }
 }
 
