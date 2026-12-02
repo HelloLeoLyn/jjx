@@ -152,6 +152,14 @@ class FilmRequestTest {
         assertThrows(BusinessException.class,()->run(false,FILM,application("no-schema",1)));
         assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM engineering_resource_maintenance",Integer.class));
     }
+    /** dev-20261201-021：出片申请成功即置 ISSUED，状态不再是死值；lock_version 不动，避免申请后立刻冲突。 */
+    @Test void successfulApplicationMarksFilmIssuedWithoutBumpingRevision() {
+        apply("issued-application",2);
+        assertEquals("ISSUED",db.queryForObject("SELECT status FROM print_film WHERE film_id=?",String.class,FILM));
+        assertEquals(0,db.queryForObject("SELECT lock_version FROM print_film WHERE film_id=?",Integer.class,FILM));
+        assertEquals("DRAFT",db.queryForObject("SELECT status FROM print_film WHERE film_id=?",String.class,FILM_ART2));
+    }
+
     @Test void viewPermissionCannotApplyOrReceive() throws Exception {
         var original=cn.dev33.satoken.stp.StpUtil.getStpLogic();
         var logic=spy(new cn.dev33.satoken.stp.StpLogic("login"));

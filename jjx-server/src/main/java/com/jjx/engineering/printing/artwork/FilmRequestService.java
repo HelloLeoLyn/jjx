@@ -17,7 +17,7 @@ import java.util.*;
 import static com.jjx.engineering.printing.artwork.ArtworkCommands.*;
 
 /**
- * 出片申请与回片（dev-20261127-002 / dev-20261201-010 / dev-20261201-018）。
+ * 出片申请与回片（dev-20261127-002 / dev-20261201-010 / dev-20261201-018 / dev-20261201-021）。
  * 口径：出片主体是菲林号（print_film，可含多图案、可跨产品）；实体片不带版本，
  * 覆盖图案写 print_film_copy_pattern；样式不参与出片，只影响制版/印刷。
  */
@@ -124,6 +124,9 @@ public class FilmRequestService {
             """, no, filmId, quantity, command.material().trim(), command.thicknessMm(), command.size().trim(),
                 command.dueDate(), command.remark(), user);
         long requestId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+        // 出片申请成功即置「已出片」（dev-20261201-021）：本卡唯一需要的 print_film.status 写入，停用入口不在本卡范围。
+        jdbc.update("UPDATE print_film SET status=? WHERE film_id=? AND status<>?",
+                FilmLayoutService.FILM_ISSUED, filmId, FilmLayoutService.FILM_ISSUED);
         Map<String, Object> created = new LinkedHashMap<>();
         created.put("requestId", requestId);
         created.put("requestNo", no);

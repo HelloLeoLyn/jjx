@@ -65,7 +65,7 @@
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="openVersions(row)">版本</el-button>
             <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
-            <el-button link type="success" size="small" :disabled="false" @click="openRequest(row)">申请出片</el-button>
+            <el-button link type="success" size="small" @click="goIssue(row)">去出片</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -104,34 +104,6 @@
       <template #footer>
         <el-button @click="editVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="saveEdit">保存</el-button>
-      </template>
-    </el-dialog>
-
-    <el-dialog v-model="requestVisible" title="申请出片" width="560px" append-to-body>
-      <el-alert type="info" :closable="false" show-icon :title="`图案 ${requestForm.artworkNo} · 按菲林号出片`" />
-      <el-form label-width="110px" class="request-form">
-        <el-form-item label="菲林号" required>
-          <el-select v-model="requestForm.filmId" placeholder="选择该图案所在的菲林号" style="width: 100%" @change="onFilmChange">
-            <el-option v-for="film in filmOptions" :key="film.filmId" :value="film.filmId" :label="`${film.filmNo}${film.name ? ' · ' + film.name : ''}（图案 ${film.patternCount ?? 0}）`" />
-          </el-select>
-          <div v-if="!filmOptions.length" class="muted">该图案还没有菲林号，请先在菲林拼版页新建菲林号并放入该图案</div>
-        </el-form-item>
-        <el-form-item label="申请张数" required>
-          <el-input-number v-model="requestForm.quantity" :min="1" :max="999" />
-        </el-form-item>
-        <el-form-item label="材质" required><el-input v-model="requestForm.material" maxlength="200" /></el-form-item>
-        <el-form-item label="厚度(mm)" required>
-          <el-input-number v-model="requestForm.thicknessMm" :min="0.001" :step="0.025" :precision="3" />
-        </el-form-item>
-        <el-form-item label="尺寸" required><el-input v-model="requestForm.size" maxlength="100" placeholder="如 300x200mm" /></el-form-item>
-        <el-form-item label="期望回片" required>
-          <el-date-picker v-model="requestForm.dueDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
-        </el-form-item>
-        <el-form-item label="说明"><el-input v-model="requestForm.remark" type="textarea" :rows="2" maxlength="500" /></el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="requestVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="saveRequest">提交申请</el-button>
       </template>
     </el-dialog>
 
@@ -176,10 +148,11 @@
 
 <script setup lang="ts">
 /** 菲林图案列表（dev-20261201-002 列表 / dev-20261201-008 新增、编辑、申请出片 / dev-20261201-012 版本全流程接管
- *  / dev-20261201-013 去制版跳转、跨资源搜索）。 */
+ *  / dev-20261201-013 去制版跳转、跨资源搜索 / dev-20261201-021 收起出片申请，改「去出片」跳转 445 菲林档案）。 */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { useRouter } from 'vue-router'
 import { filmLayoutApi, printingArtworkApi } from '@/api/product/film'
 import { listProductPage, searchProduct } from '@/api/product'
 import { attachmentApi } from '@/api/system/attachment'
@@ -251,21 +224,8 @@ const editForm = reactive({
 const products = ref<{ productId: number; productCode: string; productName: string }[]>([])
 const productsLoading = ref(false)
 
-const requestVisible = ref(false)
-const filmOptions = ref<{ filmId: number; filmNo: string; name?: string | null; patternCount?: number; revision: number }[]>([])
-
-const requestForm = reactive({
-  artworkNo: '',
-  artworkId: 0,
-  filmId: undefined as number | undefined,
-  filmRevision: 0,
-  quantity: 2,
-  material: 'PET',
-  thicknessMm: 0.125,
-  size: '',
-  dueDate: '',
-  remark: '',
-})
+const router = useRouter()
+const jumping = ref(false)
 
 function downloadUrl(fileId?: number | null) {
   return fileId ? attachmentApi.downloadUrl(Number(fileId)) : ''
@@ -412,57 +372,25 @@ async function saveEdit() {
   }
 }
 
-async function openRequest(row: PatternRow) {
-  requestForm.artworkNo = row.artworkNo
-  requestForm.artworkId = row.artworkId
-  requestForm.filmId = undefined
-  requestForm.filmRevision = 0
-  requestForm.quantity = 2
-  requestForm.material = 'PET'
-  requestForm.thicknessMm = 0.125
-  requestForm.size = ''
-  requestForm.dueDate = ''
-  requestForm.remark = ''
-  requestVisible.value = true
-  filmOptions.value = []
+/**
+ * 「去出片」：本页不再发起出片申请（dev-20261201-021），只跳转 445 菲林档案，
+ * 并对该图案筛出所属菲林号；图案还没有拼版时直接提示先建菲林号。
+ */
+async function goIssue(row: PatternRow) {
+  if (jumping.value) return
+  jumping.value = true
   try {
     const result: any = await filmLayoutApi.list({ artworkId: row.artworkId })
-    filmOptions.value = result?.data || []
-    requestForm.filmId = filmOptions.value[0]?.filmId
-    requestForm.filmRevision = Number(filmOptions.value[0]?.revision || 0)
+    const layouts: any[] = result?.data || []
+    if (!layouts.length) {
+      ElMessage.warning('该图案还没有菲林号，请先建菲林号（菲林档案 → 新建菲林号）')
+      return
+    }
+    router.push({ path: '/engineering/film-layouts', query: { artworkId: String(row.artworkId) } })
   } catch (error: any) {
-    ElMessage.error(error?.message || '菲林号加载失败')
-  }
-}
-
-function onFilmChange(filmId?: number) {
-  const film = filmOptions.value.find((item) => item.filmId === filmId)
-  requestForm.filmRevision = Number(film?.revision || 0)
-}
-
-async function saveRequest() {
-  if (saving.value) return
-  if (!requestForm.filmId) return ElMessage.warning('请选择菲林号（该图案还没有菲林号）')
-  if (!requestForm.material.trim() || !requestForm.size.trim() || !requestForm.dueDate)
-    return ElMessage.warning('请填写材质、尺寸和期望回片日期')
-  saving.value = true
-  try {
-    await printingArtworkApi.applyFilmRequest(requestForm.filmId, {
-      requestId: newFilmRequestId(),
-      expectedRevision: requestForm.filmRevision,
-      quantity: requestForm.quantity,
-      material: requestForm.material.trim(),
-      thicknessMm: requestForm.thicknessMm,
-      size: requestForm.size.trim(),
-      dueDate: requestForm.dueDate,
-      remark: requestForm.remark.trim() || undefined,
-    })
-    requestVisible.value = false
-    ElMessage.success('出片申请已提交，等待回片')
-  } catch (error: any) {
-    ElMessage.error(error?.message || '出片申请失败')
+    ElMessage.error(error?.message || '菲林号查询失败')
   } finally {
-    saving.value = false
+    jumping.value = false
   }
 }
 
@@ -518,6 +446,5 @@ onMounted(load)
 <style scoped>
 .search-card { margin-bottom: 16px; }
 .muted { color: #c0c4cc; font-size: 12px; }
-.request-form { margin-top: 12px; }
 .version-dialog-body { min-height: 200px; }
 </style>

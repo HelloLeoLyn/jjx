@@ -151,6 +151,11 @@ export const filmLayoutApi = {
   copyPatterns: (filmId: number) => request.get(`/engineering/printing/film-copies/${filmId}/patterns`),
   create: (data: { name?: string; remark?: string; artworkIds: number[] }) =>
     request.post('/engineering/printing/film-layouts', data),
+  // 编辑拼版（dev-20261201-021）：expectedRevision 与 print_film.lock_version 比对，图案增减同步 print_film_pattern
+  update: (
+    filmId: number,
+    data: { name?: string; remark?: string; artworkIds: number[]; expectedRevision: number },
+  ) => request.put(`/engineering/printing/film-layouts/${filmId}`, data),
   split: (
     filmId: number,
     data: {

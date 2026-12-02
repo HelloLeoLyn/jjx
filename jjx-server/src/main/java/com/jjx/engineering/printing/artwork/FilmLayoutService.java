@@ -15,17 +15,21 @@ import java.util.*;
 
 /**
  * 菲林拼版（print_film）与菲林片拆分（print_film_copy.parent_film_id + print_film_copy_pattern）。
- * 规则（任务码 dev-20261201-005）：
+ * 规则（任务码 dev-20261201-005，编辑与拆片收紧 dev-20261201-021）：
  * 1）一个菲林号含多个图案；图案必须已存在于 print_artwork。
  * 2）实体片通过 print_film_id 归属菲林号；拆出的子片通过 parent_film_id 指向母片。
- * 3）拆片时子片图案必须取自母片图案，且同一图案只能拆给一张子片。
+ * 3）拆片时子片图案必须取自母片图案，且同一图案只能拆给一张子片；母片必须留下至少一个图案。
  * 4）母片拆出子片后状态置 REMAINING（剩余可用），未拆出的图案仍记在母片的 print_film_copy_pattern。
  * 5）查询按单表 + 批量 IN 组装，不做跨表大聚合。
+ * 6）编辑只改名称/备注/图案集合；已被实物片覆盖的图案不允许删除，图案增减必须同步 print_film_pattern。
  */
 @Service
 @RequiredArgsConstructor
 public class FilmLayoutService {
     static final String FILM_DRAFT = "DRAFT";
+    /** 出片申请成功后 print_film.status 落到这个值（dev-20261201-021），停在 FilmRequestService.apply 里写。 */
+    static final String FILM_ISSUED = "ISSUED";
+    static final String FILM_DISABLED = "DISABLED";
     static final String COPY_AVAILABLE = "AVAILABLE";
     static final String COPY_REMAINING = "REMAINING";
 
@@ -83,7 +87,7 @@ public class FilmLayoutService {
     public List<Map<String, Object>> list(String keyword, String status, Long artworkId) {
         requireSchema();
         if (status != null && !status.isBlank())
-            check(Set.of(FILM_DRAFT, "ISSUED", "DISABLED").contains(status), "菲林号状态无效");
+            check(Set.of(FILM_DRAFT, FILM_ISSUED, FILM_DISABLED).contains(status), "菲林号状态无效");
         List<Long> restrict = artworkId == null ? null : query.filmIdsForArtwork(artworkId);
         List<Map<String, Object>> rows = query.films(keyword, status, restrict);
         if (rows.isEmpty()) return List.of();
@@ -150,11 +154,14 @@ public class FilmLayoutService {
                    parent_film_id AS parentFilmId, lock_version AS revision
             FROM print_film_copy WHERE print_film_id=? ORDER BY film_id
             """, filmId);
+        // 已出片数只数母片：拆出的子片不是新出片（dev-20261201-021）。
+        int issuedCount = 0;
+        for (Map<String, Object> copy : copies) if (copy.get("parentFilmId") == null) issuedCount++;
         Map<String, Object> result = new LinkedHashMap<>(film);
         result.put("patterns", patterns);
         result.put("copies", copies);
         result.put("patternCount", patterns.size());
-        result.put("issuedCount", copies.size());
+        result.put("issuedCount", issuedCount);
         return result;
     }
 
@@ -201,8 +208,112 @@ public class FilmLayoutService {
     }
 
     /**
+     * 编辑拼版（dev-20261201-021）：改名称/备注/图案集合。
+     * expectedRevision 比对 print_film.lock_version；图案增减必须同步 print_film_pattern，
+     * 已被实物片（含拆出的子片）覆盖的图案不允许删除，命中即指出是哪张片。
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> update(long filmId, FilmLayoutCommands.Update command) {
+        requireSchema();
+        String user = requireUser();
+        check(command != null, "缺少编辑内容");
+        Map<String, Object> film = one("SELECT film_id,film_no,status,lock_version FROM print_film WHERE film_id=? FOR UPDATE",
+                filmId);
+        int revision = ((Number) film.get("lock_version")).intValue();
+        if (command.expectedRevision() != revision)
+            throw new BusinessException(409, "菲林号已变化，请刷新后重试");
+        List<Long> artworkIds = normalizedArtworkIds(command.artworkIds(), "拼版至少保留一个图案");
+        requireArtworks(artworkIds);
+        String name = optionalText(command.name(), 200, "拼版名称");
+        String remark = optionalText(command.remark(), 500, "备注");
+
+        Set<Long> before = new LinkedHashSet<>();
+        for (Map<String, Object> row : query.patternsOfFilm(filmId)) before.add(idOf(row, "artworkId"));
+        Set<Long> after = new LinkedHashSet<>(artworkIds);
+        List<Long> removed = new ArrayList<>();
+        for (long artworkId : before) if (!after.contains(artworkId)) removed.add(artworkId);
+        List<Long> added = new ArrayList<>();
+        for (long artworkId : after) if (!before.contains(artworkId)) added.add(artworkId);
+        if (!removed.isEmpty()) requireNoPhysicalCoverage(filmId, removed);
+
+        jdbc.update("""
+            UPDATE print_film SET name=?,remark=?,lock_version=lock_version+1,update_by=?,update_time=NOW(3)
+            WHERE film_id=?
+            """, name, remark, user, filmId);
+        if (!removed.isEmpty()) {
+            List<Object> args = new ArrayList<>();
+            args.add(filmId);
+            args.addAll(removed);
+            jdbc.update("DELETE FROM print_film_pattern WHERE film_id=? AND artwork_id IN (" + marks(removed.size()) + ")",
+                    args.toArray());
+        }
+        Integer maxSort = jdbc.queryForObject("SELECT COALESCE(MAX(sort_no),-1) FROM print_film_pattern WHERE film_id=?",
+                Integer.class, filmId);
+        int sort = maxSort == null ? 0 : maxSort + 1;
+        for (long artworkId : added)
+            jdbc.update("""
+                INSERT INTO print_film_pattern(film_id,artwork_id,sort_no,create_by,create_time)
+                VALUES(?,?,?,?,NOW(3))
+                """, filmId, artworkId, sort++, user);
+
+        String status = Objects.toString(film.get("status"), null);
+        audit("FILM", filmId, "updateFilm", status, status, user,
+                "编辑菲林号 " + film.get("film_no") + "：图案 " + before.size() + "→" + after.size()
+                        + (added.isEmpty() ? "" : "，新增 " + added.size() + " 个")
+                        + (removed.isEmpty() ? "" : "，移除 " + removed.size() + " 个"),
+                Map.of("filmNo", film.get("film_no"), "artworkIds", artworkIds, "added", added, "removed", removed));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("filmId", filmId);
+        result.put("filmNo", film.get("film_no"));
+        result.put("name", name);
+        result.put("remark", remark);
+        result.put("status", status);
+        result.put("revision", revision + 1);
+        result.put("patternCount", artworkIds.size());
+        result.put("addedPatterns", added);
+        result.put("removedPatterns", removed);
+        return result;
+    }
+
+    /** 已被实物片覆盖的图案不允许从拼版删除：命中就报出是哪张片盖了哪个图案。 */
+    private void requireNoPhysicalCoverage(long filmId, List<Long> artworkIds) {
+        List<Long> copyIds = query.copyIdsOfFilm(filmId);
+        if (copyIds.isEmpty()) return;
+        List<Map<String, Object>> hits = query.copyPatternHits(copyIds, artworkIds);
+        if (hits.isEmpty()) return;
+        Set<Long> hitCopies = new LinkedHashSet<>();
+        List<Long> hitArtworks = new ArrayList<>();
+        for (Map<String, Object> hit : hits) {
+            hitCopies.add(idOf(hit, "copyId"));
+            long artworkId = idOf(hit, "artworkId");
+            if (!hitArtworks.contains(artworkId)) hitArtworks.add(artworkId);
+        }
+        Map<Long, String> copyNos = query.copyNos(hitCopies);
+        Map<Long, Map<String, Object>> artworkRows = query.artworks(hitArtworks);
+        StringBuilder message = new StringBuilder("以下图案已被实物片覆盖，不能从拼版删除：");
+        for (int index = 0; index < hitArtworks.size(); index++) {
+            long artworkId = hitArtworks.get(index);
+            List<String> nos = new ArrayList<>();
+            for (Map<String, Object> hit : hits)
+                if (idOf(hit, "artworkId") == artworkId) {
+                    String no = copyNos.get(idOf(hit, "copyId"));
+                    if (no != null) nos.add(no);
+                }
+            if (index > 0) message.append("；");
+            message.append(patternLabel(artworkId, artworkRows)).append(" 已被 ").append(String.join("、", nos)).append(" 覆盖");
+        }
+        throw new BusinessException(422, message.toString());
+    }
+
+    private static String patternLabel(long artworkId, Map<Long, Map<String, Object>> artworkRows) {
+        Map<String, Object> artwork = artworkRows.get(artworkId);
+        Object no = artwork == null ? null : artwork.get("artworkNo");
+        return no == null ? "图案#" + artworkId : "图案 " + no;
+    }
+
+    /**
      * 拆片：母片必须是可用或剩余可用；子片图案 ⊆ 母片图案、子片之间不重复；
-     * 拆完母片置 REMAINING，并把未拆出的图案留在母片的覆盖集合里。
+     * 拆完母片必须留下至少一个图案（不允许拆空），拆完置 REMAINING 并把未拆出的图案留在覆盖集合里。
      */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> split(long parentFilmId, FilmLayoutCommands.Split command) {
@@ -230,6 +341,10 @@ public class FilmLayoutService {
             requireArtworks(ids);
             childPatterns.add(ids);
         }
+        // 拆空母片会留下「剩余可用但没有图案」的片（dev-20261201-021）：直接拒绝，不新增状态值。
+        Set<Long> remainingPatterns = new LinkedHashSet<>(parentPatterns);
+        remainingPatterns.removeAll(assigned);
+        check(!remainingPatterns.isEmpty(), "拆片后母片没有剩余图案，不能拆空：请至少保留一个图案在母片");
 
         List<Long> created = new ArrayList<>();
         for (int index = 0; index < children.size(); index++) {
@@ -272,9 +387,7 @@ public class FilmLayoutService {
             jdbc.update("DELETE FROM print_film_copy_pattern WHERE copy_id=? AND artwork_id IN (" + placeholders + ")",
                     args.toArray());
         } else {
-            Set<Long> remaining = new LinkedHashSet<>(parentPatterns);
-            remaining.removeAll(assigned);
-            for (long artworkId : remaining)
+            for (long artworkId : remainingPatterns)
                 jdbc.update("""
                     INSERT INTO print_film_copy_pattern(copy_id,artwork_id,create_by,create_time) VALUES(?,?,?,NOW(3))
                     """, parentFilmId, artworkId, user);
@@ -284,10 +397,8 @@ public class FilmLayoutService {
             WHERE film_id=?
             """, COPY_REMAINING, user, parentFilmId);
 
-        Set<Long> remainingPatterns = new LinkedHashSet<>(parentPatterns);
-        remainingPatterns.removeAll(assigned);
         audit("FILM_COPY", parentFilmId, "splitCopy", parentStatus, COPY_REMAINING, user,
-                "拆片 " + created.size() + " 张，拆出图案 " + assigned.size() + " 个",
+                "拆片 " + created.size() + " 张，拆出图案 " + assigned.size() + " 个，母片剩 " + remainingPatterns.size() + " 个",
                 Map.of("childFilmIds", created, "splitPatterns", new ArrayList<>(assigned)));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("parentFilmId", parentFilmId);

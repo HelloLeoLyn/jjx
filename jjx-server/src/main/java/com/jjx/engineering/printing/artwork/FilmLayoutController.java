@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 菲林拼版（菲林号）与菲林片拆分接口（任务码 dev-20261201-005）。
+ * 菲林拼版（菲林号）与菲林片拆分接口（任务码 dev-20261201-005，编辑 dev-20261201-021）。
  * 权限沿用 engineering:film:view / engineering:film:edit，不新增权限点。
  */
 @RestController
@@ -47,6 +47,14 @@ public class FilmLayoutController {
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String, Object>> create(@RequestBody FilmLayoutCommands.CreateFilm command) {
         return Result.success(service.create(command));
+    }
+
+    /** 编辑拼版：名称/备注/图案集合；expectedRevision 与 print_film.lock_version 比对（dev-20261201-021）。 */
+    @PutMapping("/film-layouts/{filmId}")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Map<String, Object>> update(@PathVariable long filmId,
+                                              @RequestBody FilmLayoutCommands.Update command) {
+        return Result.success(service.update(filmId, command));
     }
 
     @PostMapping("/film-copies/{filmId}/split")
