@@ -36,6 +36,36 @@ public class FilmController {
         return Result.success(service.detail(filmId));
     }
 
+    @GetMapping("/film-copies")
+    @SaCheckPermission("engineering:film:view")
+    public Result<Map<String, Object>> copies(@RequestParam(required = false) String keyword,
+                                              @RequestParam(required = false) String status,
+                                              @RequestParam(required = false) Integer pageNum,
+                                              @RequestParam(required = false) Integer pageSize) {
+        return Result.success(service.copies(keyword, status, pageNum, pageSize));
+    }
+
+    @GetMapping("/styles")
+    @SaCheckPermission("engineering:film:view")
+    public Result<Map<String, Object>> styles(@RequestParam(required = false) String keyword,
+                                              @RequestParam(required = false) Integer pageNum,
+                                              @RequestParam(required = false) Integer pageSize) {
+        return Result.success(service.styles(keyword, pageNum, pageSize));
+    }
+
+    @PostMapping("/styles")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Map<String, Object>> createStyle(@RequestBody FilmCommands.StyleInput command) {
+        return Result.success(service.createStyle(command));
+    }
+
+    @PutMapping("/styles/{styleId}")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Map<String, Object>> updateStyle(@PathVariable long styleId,
+                                                   @RequestBody FilmCommands.StyleInput command) {
+        return Result.success(service.updateStyle(styleId, command));
+    }
+
     @PostMapping("/films")
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String, Object>> create(@RequestBody FilmCommands.Create command) {

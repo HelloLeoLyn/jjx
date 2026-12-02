@@ -87,7 +87,6 @@ public class FilmService {
         String user = requireUser();
         check(command != null, "缺少档案信息");
         boolean composite = command.childFilmIds() != null && !command.childFilmIds().isEmpty();
-        check(command.designFileId() != null, "请上传完整菲林设计图");
         if (!composite) check(command.styles() != null && !command.styles().isEmpty(), "没有样式的图案不能加入档案");
         String filmNo = command.filmNo() == null || command.filmNo().isBlank()
                 ? numbers.generateBusinessNumberByType("PRINT_FILM", "FL-", "yyMM'-'", 4)
@@ -137,7 +136,8 @@ public class FilmService {
         int revision = ((Number) film.get("revision")).intValue();
         check(command != null && command.expectedRevision() == revision, "档案已变化，请刷新后重试");
         boolean composite = !query.childFilmIds(filmId).isEmpty();
-        check(!composite, "组合成员固定，只能通过拆片变化，不能直接编辑");
+        check(!composite || command.styles() == null || command.styles().isEmpty(),
+                "组合成员固定，只能通过拆片变化，不能直接编辑样式");
         jdbc.update("UPDATE film SET name=?, design_file_id=COALESCE(?,design_file_id), lock_version=lock_version+1, update_by=?, update_time=NOW(3) WHERE film_id=?",
                 optionalText(command.name(), 200, "名称"), command.designFileId(), user, filmId);
         if (command.styles() != null) {
@@ -157,10 +157,83 @@ public class FilmService {
                 jdbc.update("DELETE FROM film_style_rel WHERE film_id=? AND style_id=?", filmId, styleId);
             attachStyles(filmId, onlyNew(command.styles()), user);
         }
-        check(!query.styleIdsOfFilms(List.of(filmId)).isEmpty(), "没有样式的图案不能保留在档案中");
+        if (!composite) check(!query.styleIdsOfFilms(List.of(filmId)).isEmpty(), "没有样式的图案不能保留在档案中");
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("filmId", filmId);
         result.put("revision", revision + 1);
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> styles(String keyword, Integer pageNum, Integer pageSize) {
+        int page = pageNum == null || pageNum < 1 ? 1 : pageNum;
+        int size = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 100);
+        List<Map<String, Object>> rows = query.styles(keyword, size, (page - 1) * size);
+        List<Long> ids = new ArrayList<>();
+        for (Map<String, Object> row : rows) ids.add(((Number) row.get("styleId")).longValue());
+        Map<Long, Integer> refs = query.filmRefCounts(ids);
+        List<Map<String, Object>> records = new ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            Map<String, Object> item = new LinkedHashMap<>(row);
+            item.put("filmRefCount", refs.getOrDefault(((Number) row.get("styleId")).longValue(), 0));
+            records.add(item);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("records", records);
+        result.put("total", query.styleCount(keyword));
+        result.put("pageNum", page);
+        result.put("pageSize", size);
+        return result;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> createStyle(FilmCommands.StyleInput input) {
+        String user = requireUser();
+        long styleId = createStyleInternal(input, user);
+        Map<String, Object> result = new LinkedHashMap<>(query.style(styleId));
+        result.put("revision", 0);
+        return result;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> updateStyle(long styleId, FilmCommands.StyleInput input) {
+        String user = requireUser();
+        Map<String, Object> style = query.style(styleId);
+        if (style == null) throw new BusinessException(404, "样式不存在");
+        check(input != null, "缺少样式信息");
+        String name = optionalText(input.name(), 200, "样式名称");
+        check(name != null, "请填写样式名称");
+        if (input.mesh() != null) check(input.mesh() > 0, "目数必须大于 0");
+        jdbc.update("""
+            UPDATE style SET name=?,color_no=?,ink_no=?,print_side=?,finish=?,mesh=?,lock_version=lock_version+1,
+                   update_by=?,update_time=NOW(3) WHERE style_id=?
+            """, name, optionalText(input.colorNo(), 100, "色号"), optionalText(input.inkNo(), 200, "油墨"),
+                optionalText(input.printSide(), 10, "印法"), optionalText(input.finish(), 100, "表面效果"),
+                input.mesh(), user, styleId);
+        Map<String, Object> result = new LinkedHashMap<>(query.style(styleId));
+        result.put("revision", ((Number) style.get("revision")).intValue() + 1);
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> copies(String keyword, String status, Integer pageNum, Integer pageSize) {
+        int page = pageNum == null || pageNum < 1 ? 1 : pageNum;
+        int size = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 100);
+        List<Map<String, Object>> rows = query.copies(keyword, status, size, (page - 1) * size);
+        List<Long> ids = new ArrayList<>();
+        for (Map<String, Object> row : rows) ids.add(((Number) row.get("copyId")).longValue());
+        Map<Long, Integer> styles = query.copyStyleCounts(ids);
+        List<Map<String, Object>> records = new ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            Map<String, Object> item = new LinkedHashMap<>(row);
+            item.put("styleCount", styles.getOrDefault(((Number) row.get("copyId")).longValue(), 0));
+            records.add(item);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("records", records);
+        result.put("total", query.copyCountAll(keyword, status));
+        result.put("pageNum", page);
+        result.put("pageSize", size);
         return result;
     }
 
@@ -173,6 +246,7 @@ public class FilmService {
         check(!STATUS_ACTIVE.equals("") && !"DISABLED".equals(Objects.toString(film.get("status"), "")), "档案已停用，不能出片");
         check(command != null && command.quantity() != null && command.quantity().signum() > 0, "申请数量必须大于 0");
         check(command.quantity().compareTo(new BigDecimal("5000")) <= 0, "单次申请数量过大");
+        check(film.get("designFileId") != null, "请先上传完整菲林设计图再出片");
         List<Long> subtree = query.selfAndDescendants(filmId);
         check(!query.styleIdsOfFilms(subtree).isEmpty(), "档案没有样式，不能出片");
         String requestNo = numbers.generateBusinessNumberByType("PRINT_REQUEST", "BR-", "yyMM'-'", 4);
@@ -249,7 +323,7 @@ public class FilmService {
         if (inputs == null) return;
         for (FilmCommands.StyleInput input : inputs) {
             if (input == null) continue;
-            long styleId = input.styleId() != null ? input.styleId() : createStyle(input, user);
+            long styleId = input.styleId() != null ? input.styleId() : createStyleInternal(input, user);
             jdbc.update("""
                 INSERT INTO film_style_rel(film_id,style_id,create_by,create_time) VALUES(?,?,?,NOW(3))
                 ON DUPLICATE KEY UPDATE style_id=style_id
@@ -257,7 +331,7 @@ public class FilmService {
         }
     }
 
-    private long createStyle(FilmCommands.StyleInput input, String user) {
+    private long createStyleInternal(FilmCommands.StyleInput input, String user) {
         String name = optionalText(input.name(), 200, "样式名称");
         check(name != null, "请填写样式名称");
         if (input.mesh() != null) check(input.mesh() > 0, "目数必须大于 0");

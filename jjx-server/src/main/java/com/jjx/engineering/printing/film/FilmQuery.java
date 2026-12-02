@@ -71,6 +71,60 @@ public class FilmQuery {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
+    List<Map<String, Object>> styles(String keyword, int pageSize, int offset) {
+        StringBuilder sql = new StringBuilder("""
+            SELECT style_id AS styleId, style_no AS styleNo, name, color_no AS colorNo, ink_no AS inkNo,
+                   print_side AS printSide, finish, mesh, status, lock_version AS revision,
+                   create_by AS createBy, create_time AS createTime
+            FROM style WHERE 1=1
+            """);
+        List<Object> args = new ArrayList<>();
+        if (keyword != null && !keyword.isBlank()) {
+            sql.append(" AND (style_no LIKE ? OR name LIKE ? OR color_no LIKE ?)");
+            String like = "%" + keyword.trim() + "%";
+            args.add(like);
+            args.add(like);
+            args.add(like);
+        }
+        sql.append(" ORDER BY style_id DESC LIMIT ? OFFSET ?");
+        args.add(pageSize);
+        args.add(offset);
+        return jdbc.queryForList(sql.toString(), args.toArray());
+    }
+
+    long styleCount(String keyword) {
+        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM style WHERE 1=1");
+        List<Object> args = new ArrayList<>();
+        if (keyword != null && !keyword.isBlank()) {
+            sql.append(" AND (style_no LIKE ? OR name LIKE ? OR color_no LIKE ?)");
+            String like = "%" + keyword.trim() + "%";
+            args.add(like);
+            args.add(like);
+            args.add(like);
+        }
+        Long count = jdbc.queryForObject(sql.toString(), Long.class, args.toArray());
+        return count == null ? 0L : count;
+    }
+
+    Map<Long, Integer> filmRefCounts(Collection<Long> styleIds) {
+        Map<Long, Integer> found = new LinkedHashMap<>();
+        if (styleIds == null || styleIds.isEmpty()) return found;
+        for (Map<String, Object> row : jdbc.queryForList(
+                "SELECT style_id AS styleId, COUNT(*) AS c FROM film_style_rel WHERE style_id IN ("
+                        + marks(styleIds.size()) + ") GROUP BY style_id", styleIds.toArray()))
+            found.put(((Number) row.get("styleId")).longValue(), ((Number) row.get("c")).intValue());
+        return found;
+    }
+
+    Map<String, Object> style(long styleId) {
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+            SELECT style_id AS styleId, style_no AS styleNo, name, color_no AS colorNo, ink_no AS inkNo,
+                   print_side AS printSide, finish, mesh, status, lock_version AS revision
+            FROM style WHERE style_id=?
+            """, styleId);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
     List<Map<String, Object>> stylesOfFilms(Collection<Long> filmIds) {
         if (filmIds == null || filmIds.isEmpty()) return List.of();
         return jdbc.queryForList("""
@@ -94,6 +148,59 @@ public class FilmQuery {
 
     List<Long> childFilmIds(long filmId) {
         return jdbc.queryForList("SELECT film_id FROM film WHERE parent_film_id=?", Long.class, filmId);
+    }
+
+    List<Map<String, Object>> copies(String keyword, String status, int pageSize, int offset) {
+        StringBuilder sql = new StringBuilder("""
+            SELECT c.copy_id AS copyId, c.copy_no AS copyNo, c.status, c.location,
+                   c.parent_copy_id AS parentCopyId, c.lock_version AS revision,
+                   f.film_id AS filmId, f.film_no AS filmNo, f.name AS filmName
+            FROM film_copy c JOIN film f ON f.film_id=c.film_id WHERE 1=1
+            """);
+        List<Object> args = new ArrayList<>();
+        if (keyword != null && !keyword.isBlank()) {
+            sql.append(" AND (c.copy_no LIKE ? OR f.film_no LIKE ? OR f.name LIKE ?)");
+            String like = "%" + keyword.trim() + "%";
+            args.add(like);
+            args.add(like);
+            args.add(like);
+        }
+        if (status != null && !status.isBlank()) {
+            sql.append(" AND c.status=?");
+            args.add(status);
+        }
+        sql.append(" ORDER BY c.copy_id DESC LIMIT ? OFFSET ?");
+        args.add(pageSize);
+        args.add(offset);
+        return jdbc.queryForList(sql.toString(), args.toArray());
+    }
+
+    long copyCountAll(String keyword, String status) {
+        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM film_copy c JOIN film f ON f.film_id=c.film_id WHERE 1=1");
+        List<Object> args = new ArrayList<>();
+        if (keyword != null && !keyword.isBlank()) {
+            sql.append(" AND (c.copy_no LIKE ? OR f.film_no LIKE ? OR f.name LIKE ?)");
+            String like = "%" + keyword.trim() + "%";
+            args.add(like);
+            args.add(like);
+            args.add(like);
+        }
+        if (status != null && !status.isBlank()) {
+            sql.append(" AND c.status=?");
+            args.add(status);
+        }
+        Long count = jdbc.queryForObject(sql.toString(), Long.class, args.toArray());
+        return count == null ? 0L : count;
+    }
+
+    Map<Long, Integer> copyStyleCounts(Collection<Long> copyIds) {
+        Map<Long, Integer> found = new LinkedHashMap<>();
+        if (copyIds == null || copyIds.isEmpty()) return found;
+        for (Map<String, Object> row : jdbc.queryForList(
+                "SELECT copy_id AS copyId, COUNT(*) AS c FROM film_copy_style WHERE copy_id IN ("
+                        + marks(copyIds.size()) + ") GROUP BY copy_id", copyIds.toArray()))
+            found.put(((Number) row.get("copyId")).longValue(), ((Number) row.get("c")).intValue());
+        return found;
     }
 
     List<Map<String, Object>> copiesOfFilm(long filmId) {

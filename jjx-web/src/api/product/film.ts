@@ -179,3 +179,49 @@ export const printingHistoryApi = {
   list: (params: { resourceType: string; resourceId: number; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/resource-history', { params }),
 }
+
+/** 印刷三对象模型（dev-20261202-003）：档案/样式/实体片/出片申请 */
+export const filmModelApi = {
+  films: (params: { keyword?: string; status?: string; pageNum?: number; pageSize?: number }) =>
+    request.get('/engineering/printing/films', { params }),
+  filmDetail: (filmId: number) => request.get(`/engineering/printing/films/${filmId}`),
+  createFilm: (data: {
+    filmNo?: string
+    name?: string
+    designFileId?: number | null
+    styles?: { styleId?: number; name?: string; colorNo?: string; inkNo?: string; printSide?: string; finish?: string; mesh?: number }[]
+    childFilmIds?: number[]
+  }) => request.post('/engineering/printing/films', data),
+  updateFilm: (
+    filmId: number,
+    data: {
+      name?: string
+      designFileId?: number | null
+      styles?: { styleId?: number; name?: string; colorNo?: string; inkNo?: string; printSide?: string; finish?: string; mesh?: number }[]
+      expectedRevision: number
+    },
+  ) => request.put(`/engineering/printing/films/${filmId}`, data),
+  issue: (filmId: number, data: { quantity: number; unit?: string; dueDate?: string; remark?: string }) =>
+    request.post(`/engineering/printing/films/${filmId}/requests`, data),
+  receive: (
+    filmId: number,
+    requestId: number,
+    data: { copies: { copyNo?: string; location?: string; size?: string; material?: string; thicknessMm?: number }[] },
+  ) => request.post(`/engineering/printing/films/${filmId}/requests/${requestId}/receipts`, data),
+  styles: (params: { keyword?: string; pageNum?: number; pageSize?: number }) =>
+    request.get('/engineering/printing/styles', { params }),
+  createStyle: (data: {
+    name: string
+    colorNo?: string
+    inkNo?: string
+    printSide?: string
+    finish?: string
+    mesh?: number
+  }) => request.post('/engineering/printing/styles', data),
+  updateStyle: (
+    styleId: number,
+    data: { name?: string; colorNo?: string; inkNo?: string; printSide?: string; finish?: string; mesh?: number },
+  ) => request.put(`/engineering/printing/styles/${styleId}`, data),
+  copies: (params: { keyword?: string; status?: string; pageNum?: number; pageSize?: number }) =>
+    request.get('/engineering/printing/film-copies', { params }),
+}

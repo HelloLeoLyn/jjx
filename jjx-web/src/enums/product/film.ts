@@ -100,3 +100,33 @@ export const FilmLayoutStatusEnum = createNamedEnum(
   },
   { type: 'info' },
 )
+
+/** 印刷档案状态（film.status，dev-20261202-003） */
+export const FilmRecordStatusEnum = createNamedEnum(
+  {
+    ACTIVE: { value: 'ACTIVE', label: '正常', tagProps: { type: 'success' } },
+    EXHAUSTED: { value: 'EXHAUSTED', label: '已拆尽', tagProps: { type: 'info' } },
+    DISABLED: { value: 'DISABLED', label: '已停用', tagProps: { type: 'danger' } },
+  },
+  { type: 'info' },
+)
+
+/** 系统级申请单状态（biz_request.status） */
+export const BizRequestStatusEnum = createNamedEnum(
+  {
+    PENDING: { value: 'PENDING', label: '待回片', tagProps: { type: 'warning' } },
+    PARTIAL: { value: 'PARTIAL', label: '部分回片', tagProps: { type: 'primary' } },
+    DONE: { value: 'DONE', label: '已回齐', tagProps: { type: 'success' } },
+    CANCELLED: { value: 'CANCELLED', label: '已取消', tagProps: { type: 'info' } },
+  },
+  { type: 'info' },
+)
+
+/** 档案类型（叶子/组合） */
+export const FilmKindEnum = createNamedEnum(
+  {
+    LEAF: { value: 'LEAF', label: '单图案', tagProps: { type: 'primary' } },
+    COMPOSITE: { value: 'COMPOSITE', label: '组合', tagProps: { type: 'success' } },
+  },
+  { type: 'info' },
+)

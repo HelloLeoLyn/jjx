@@ -1,0 +1,465 @@
+<template>
+  <div class="app-container film-records">
+    <el-card shadow="never" class="search-card">
+      <el-form inline>
+        <el-form-item label="关键字">
+          <el-input v-model="keyword" clearable placeholder="档案编号 / 名称" style="width: 220px" @keyup.enter="load" />
+        </el-form-item>
+        <el-form-item label="状态">
+          <el-select v-model="status" clearable placeholder="全部" style="width: 130px">
+            <el-option v-for="item in statusEnum.items" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" :icon="Search" @click="load">查询</el-button>
+          <el-button :icon="Refresh" @click="reset">重置</el-button>
+          <el-button type="success" :icon="Plus" @click="openCreate">新建档案</el-button>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
+    <el-card shadow="never">
+      <el-table :data="rows" v-loading="loading" border stripe size="small">
+        <el-table-column prop="filmNo" label="档案编号" width="150" />
+        <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
+        <el-table-column label="类型" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="kindEnum.getTagProps(row.kind).type">{{ kindEnum.getLabel(row.kind) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="样式数" width="80" align="center">
+          <template #default="{ row }">{{ row.styleCount ?? 0 }}</template>
+        </el-table-column>
+        <el-table-column label="成员数" width="80" align="center">
+          <template #default="{ row }">{{ row.childCount ?? 0 }}</template>
+        </el-table-column>
+        <el-table-column label="实体片数" width="90" align="center">
+          <template #default="{ row }">{{ row.copyCount ?? 0 }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="statusEnum.getTagProps(row.status).type">{{ statusEnum.getLabel(row.status) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="230" align="center">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
+            <el-button link type="primary" size="small" :disabled="row.kind !== 'LEAF'" @click="openEdit(row)">编辑</el-button>
+            <el-button link type="success" size="small" @click="openIssue(row)">出片</el-button>
+            <el-button link type="warning" size="small" @click="openReceive(row)">回片</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <el-pagination
+        v-model:current-page="pageNum"
+        :page-size="pageSize"
+        :total="total"
+        layout="total, prev, pager, next"
+        style="margin-top: 12px; justify-content: flex-end"
+        @current-change="load"
+      />
+    </el-card>
+
+    <el-dialog v-model="createVisible" title="新建档案" width="720px" append-to-body destroy-on-close>
+      <el-form label-width="110px">
+        <el-form-item label="类型">
+          <el-radio-group v-model="createForm.kind">
+            <el-radio value="LEAF">单图案（含样式）</el-radio>
+            <el-radio value="COMPOSITE">组合（由多个单图案组成）</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="档案编号"><el-input v-model="createForm.filmNo" maxlength="64" placeholder="留空自动生成 FL-" /></el-form-item>
+        <el-form-item label="名称"><el-input v-model="createForm.name" maxlength="200" /></el-form-item>
+        <el-form-item label="完整设计图" required>
+          <el-upload :auto-upload="false" :limit="1" :on-change="onCreateDesign" :on-remove="() => (createForm.designFile = null)">
+            <el-button>选择设计图</el-button>
+          </el-upload>
+          <span v-if="createForm.designFile" class="picked">已选：{{ createForm.designFile.name }}</span>
+        </el-form-item>
+        <template v-if="createForm.kind === 'LEAF'">
+          <el-form-item label="已有样式">
+            <el-select v-model="createForm.styleIds" multiple filterable placeholder="选择已有样式" style="width: 100%">
+              <el-option v-for="style in styleOptions" :key="style.styleId" :value="style.styleId" :label="`${style.styleNo} ${style.name}`" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="现场新建">
+            <el-input v-model="newStyle.name" placeholder="样式名称" style="width: 30%" maxlength="200" />
+            <el-input v-model="newStyle.colorNo" placeholder="色号" style="width: 18%; margin-left: 6px" />
+            <el-input v-model="newStyle.inkNo" placeholder="油墨" style="width: 18%; margin-left: 6px" />
+            <el-input-number v-model="newStyle.mesh" :min="1" :max="10000" placeholder="目数" style="width: 18%; margin-left: 6px" />
+            <el-button style="margin-left: 6px" @click="addNewStyle">加入</el-button>
+          </el-form-item>
+          <el-form-item label="待建样式">
+            <el-tag v-for="(style, index) in createForm.newStyles" :key="index" closable class="tag" @close="createForm.newStyles.splice(index, 1)">
+              {{ style.name }}
+            </el-tag>
+            <span v-if="!createForm.newStyles.length" class="muted">无</span>
+          </el-form-item>
+        </template>
+        <el-form-item v-else label="组合成员" required>
+          <el-select v-model="createForm.childFilmIds" multiple filterable placeholder="选择至少两个单图案档案" style="width: 100%">
+            <el-option v-for="film in memberOptions" :key="film.filmId" :value="film.filmId" :label="`${film.filmNo} ${film.name || ''}`" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="createVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveCreate">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="editVisible" title="编辑档案" width="680px" append-to-body destroy-on-close>
+      <el-form label-width="110px">
+        <el-form-item label="名称"><el-input v-model="editForm.name" maxlength="200" /></el-form-item>
+        <el-form-item label="完整设计图">
+          <el-upload :auto-upload="false" :limit="1" :on-change="onEditDesign" :on-remove="() => (editForm.designFile = null)">
+            <el-button>重新上传</el-button>
+          </el-upload>
+          <span v-if="editForm.designFile" class="picked">已选：{{ editForm.designFile.name }}</span>
+        </el-form-item>
+        <el-form-item label="样式">
+          <el-select v-model="editForm.styleIds" multiple filterable style="width: 100%">
+            <el-option v-for="style in styleOptions" :key="style.styleId" :value="style.styleId" :label="`${style.styleNo} ${style.name}`" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveEdit">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-drawer v-model="detailVisible" title="档案详情" size="620px">
+      <template v-if="detail">
+        <el-descriptions :column="1" border size="small">
+          <el-descriptions-item label="档案编号">{{ detail.filmNo }}</el-descriptions-item>
+          <el-descriptions-item label="名称">{{ detail.name || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="类型">{{ kindEnum.getLabel(detail.kind) }}</el-descriptions-item>
+          <el-descriptions-item label="状态">{{ statusEnum.getLabel(detail.status) }}</el-descriptions-item>
+          <el-descriptions-item label="设计图">{{ detail.designFileId ? '已上传' : '未上传' }}</el-descriptions-item>
+        </el-descriptions>
+        <h4>样式（{{ detail.styles?.length || 0 }}）</h4>
+        <el-table :data="detail.styles || []" size="small" border>
+          <el-table-column prop="styleNo" label="编号" width="140" />
+          <el-table-column prop="name" label="名称" />
+          <el-table-column prop="colorNo" label="色号" width="100" />
+          <el-table-column prop="printSide" label="印法" width="80" />
+        </el-table>
+        <h4>实体片（{{ detail.copies?.length || 0 }}）</h4>
+        <el-table :data="detail.copies || []" size="small" border>
+          <el-table-column prop="copyNo" label="编号" width="140" />
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">{{ copyStatusEnum.getLabel(row.status) }}</template>
+          </el-table-column>
+          <el-table-column prop="location" label="位置" />
+        </el-table>
+        <h4>出片申请（{{ detail.requests?.length || 0 }}）</h4>
+        <el-table :data="detail.requests || []" size="small" border>
+          <el-table-column prop="requestNo" label="申请单号" width="150" />
+          <el-table-column prop="quantity" label="数量" width="80" align="center" />
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">{{ requestStatusEnum.getLabel(row.status) }}</template>
+          </el-table-column>
+          <el-table-column prop="dueDate" label="期望日期" width="120" />
+        </el-table>
+      </template>
+    </el-drawer>
+
+    <el-dialog v-model="issueVisible" title="出片申请" width="520px" append-to-body>
+      <el-form label-width="96px">
+        <el-form-item label="数量" required><el-input-number v-model="issueForm.quantity" :min="1" :max="5000" /></el-form-item>
+        <el-form-item label="单位"><el-input v-model="issueForm.unit" placeholder="张" maxlength="20" /></el-form-item>
+        <el-form-item label="期望日期">
+          <el-date-picker v-model="issueForm.dueDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="说明"><el-input v-model="issueForm.remark" type="textarea" :rows="2" maxlength="500" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="issueVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveIssue">提交申请</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="receiveVisible" title="回片登记" width="640px" append-to-body>
+      <el-form label-width="96px">
+        <el-form-item label="申请单" required>
+          <el-select v-model="receiveForm.requestId" style="width: 100%" placeholder="选择未回齐的申请">
+            <el-option v-for="request in openRequests" :key="request.requestId" :value="request.requestId" :label="`${request.requestNo}（申请 ${request.quantity}）`" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-for="(copy, index) in receiveForm.copies" :key="index" :label="`第 ${index + 1} 张`">
+          <el-input v-model="copy.copyNo" placeholder="编号留空自动生成" style="width: 38%" />
+          <el-input v-model="copy.location" placeholder="存放位置" style="width: 38%; margin-left: 6px" />
+          <el-button link type="danger" style="margin-left: 6px" @click="receiveForm.copies.splice(index, 1)">删除</el-button>
+        </el-form-item>
+        <el-form-item label=" ">
+          <el-button :icon="Plus" @click="receiveForm.copies.push({ copyNo: '', location: '' })">加一张</el-button>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="receiveVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveReceive">确认回片</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+/** 印刷档案列表（dev-20261202-003）：叶子与组合同一列表；新建/编辑/出片/回片。 */
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { attachmentApi } from '@/api/system/attachment'
+import { filmModelApi } from '@/api/product/film'
+import { BizRequestStatusEnum, FilmCopyStatusEnum, FilmKindEnum, FilmRecordStatusEnum } from '@/enums/product/film'
+
+defineOptions({ name: 'FilmRecords' })
+
+const statusEnum = FilmRecordStatusEnum
+const kindEnum = FilmKindEnum
+const copyStatusEnum = FilmCopyStatusEnum
+const requestStatusEnum = BizRequestStatusEnum
+
+const keyword = ref('')
+const status = ref('')
+const loading = ref(false)
+const saving = ref(false)
+const rows = ref<any[]>([])
+const pageNum = ref(1)
+const pageSize = ref(20)
+const total = ref(0)
+const styleOptions = ref<any[]>([])
+const memberOptions = ref<any[]>([])
+
+const createVisible = ref(false)
+const createForm = reactive({
+  kind: 'LEAF',
+  filmNo: '',
+  name: '',
+  styleIds: [] as number[],
+  newStyles: [] as any[],
+  childFilmIds: [] as number[],
+  designFile: null as File | null,
+})
+const newStyle = reactive({ name: '', colorNo: '', inkNo: '', mesh: undefined as number | undefined })
+
+const editVisible = ref(false)
+const editForm = reactive({ filmId: 0, name: '', styleIds: [] as number[], revision: 0, designFile: null as File | null })
+
+const detailVisible = ref(false)
+const detail = ref<any>(null)
+const current = ref<any>(null)
+
+const issueVisible = ref(false)
+const issueForm = reactive({ quantity: 2, unit: '张', dueDate: '', remark: '' })
+
+const receiveVisible = ref(false)
+const receiveForm = reactive({ requestId: undefined as number | undefined, copies: [{ copyNo: '', location: '' }] })
+const openRequests = computed<any[]>(() => (detail.value?.requests || []).filter((item: any) => item.status !== 'DONE' && item.status !== 'CANCELLED'))
+
+async function load() {
+  loading.value = true
+  try {
+    const result: any = await filmModelApi.films({ keyword: keyword.value.trim() || undefined, status: status.value || undefined, pageNum: pageNum.value, pageSize: pageSize.value })
+    rows.value = result?.data?.records || []
+    total.value = Number(result?.data?.total || 0)
+  } catch (error: any) {
+    rows.value = []
+    ElMessage.error(error?.message || '档案加载失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+function reset() {
+  keyword.value = ''
+  status.value = ''
+  pageNum.value = 1
+  load()
+}
+
+async function loadOptions() {
+  try {
+    const [styles, films] = await Promise.all([
+      filmModelApi.styles({ pageNum: 1, pageSize: 100 }),
+      filmModelApi.films({ pageNum: 1, pageSize: 100 }),
+    ])
+    styleOptions.value = (styles as any)?.data?.records || []
+    memberOptions.value = (((films as any)?.data?.records) || []).filter((film: any) => film.kind === 'LEAF')
+  } catch {
+    styleOptions.value = []
+    memberOptions.value = []
+  }
+}
+
+function openCreate() {
+  Object.assign(createForm, { kind: 'LEAF', filmNo: '', name: '', styleIds: [], newStyles: [], childFilmIds: [], designFile: null })
+  void loadOptions()
+  createVisible.value = true
+}
+
+function onCreateDesign(file: any) { createForm.designFile = (file?.raw as File) || null }
+function onEditDesign(file: any) { editForm.designFile = (file?.raw as File) || null }
+
+function addNewStyle() {
+  if (!newStyle.name.trim()) return ElMessage.warning('请填写样式名称')
+  createForm.newStyles.push({ name: newStyle.name.trim(), colorNo: newStyle.colorNo.trim() || undefined, inkNo: newStyle.inkNo.trim() || undefined, mesh: newStyle.mesh || undefined })
+  Object.assign(newStyle, { name: '', colorNo: '', inkNo: '', mesh: undefined })
+}
+
+async function uploadDesign(filmId: number, file: File) {
+  const uploaded: any = await attachmentApi.upload(file, 'print_film', filmId)
+  return Number(uploaded?.data)
+}
+
+async function saveCreate() {
+  if (saving.value) return
+  if (!createForm.designFile) return ElMessage.warning('请上传完整菲林设计图')
+  if (createForm.kind === 'LEAF' && !createForm.styleIds.length && !createForm.newStyles.length)
+    return ElMessage.warning('没有样式的图案不能加入档案')
+  if (createForm.kind === 'COMPOSITE' && createForm.childFilmIds.length < 2) return ElMessage.warning('组合至少选择两个成员')
+  saving.value = true
+  try {
+    const created: any = await filmModelApi.createFilm({
+      filmNo: createForm.filmNo.trim() || undefined,
+      name: createForm.name.trim() || undefined,
+      styles: createForm.kind === 'LEAF'
+        ? [...createForm.styleIds.map((styleId) => ({ styleId })), ...createForm.newStyles]
+        : undefined,
+      childFilmIds: createForm.kind === 'COMPOSITE' ? [...createForm.childFilmIds] : undefined,
+    })
+    const filmId = Number(created?.data?.filmId)
+    if (filmId && createForm.designFile) {
+      const designFileId = await uploadDesign(filmId, createForm.designFile)
+      await filmModelApi.updateFilm(filmId, { designFileId, expectedRevision: 0 })
+    }
+    createVisible.value = false
+    ElMessage.success('档案已创建')
+    await load()
+  } catch (error: any) {
+    ElMessage.error(error?.message || '档案创建失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function openDetail(row: any) {
+  current.value = row
+  detail.value = null
+  detailVisible.value = true
+  try {
+    const result: any = await filmModelApi.filmDetail(Number(row.filmId))
+    detail.value = result?.data || null
+  } catch (error: any) {
+    ElMessage.error(error?.message || '档案详情加载失败')
+  }
+}
+
+function openEdit(row: any) {
+  void loadOptions()
+  filmModelApi.filmDetail(Number(row.filmId)).then((result: any) => {
+    const data = result?.data || {}
+    editForm.filmId = Number(row.filmId)
+    editForm.name = data.name || ''
+    editForm.styleIds = (data.styles || []).map((style: any) => Number(style.styleId))
+    editForm.revision = Number(data.revision || 0)
+    editForm.designFile = null
+    editVisible.value = true
+  }).catch((error: any) => ElMessage.error(error?.message || '档案加载失败'))
+}
+
+async function saveEdit() {
+  if (saving.value) return
+  if (!editForm.styleIds.length) return ElMessage.warning('没有样式的图案不能保留在档案中')
+  saving.value = true
+  try {
+    let designFileId: number | undefined
+    if (editForm.designFile) designFileId = await uploadDesign(editForm.filmId, editForm.designFile)
+    await filmModelApi.updateFilm(editForm.filmId, {
+      name: editForm.name.trim() || undefined,
+      designFileId,
+      styles: editForm.styleIds.map((styleId) => ({ styleId })),
+      expectedRevision: editForm.revision,
+    })
+    editVisible.value = false
+    ElMessage.success('档案已保存')
+    await load()
+  } catch (error: any) {
+    ElMessage.error(error?.message || '档案保存失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+function openIssue(row: any) {
+  current.value = row
+  Object.assign(issueForm, { quantity: 2, unit: '张', dueDate: '', remark: '' })
+  issueVisible.value = true
+}
+
+async function saveIssue() {
+  if (saving.value || !current.value) return
+  saving.value = true
+  try {
+    await filmModelApi.issue(Number(current.value.filmId), {
+      quantity: issueForm.quantity,
+      unit: issueForm.unit.trim() || undefined,
+      dueDate: issueForm.dueDate || undefined,
+      remark: issueForm.remark.trim() || undefined,
+    })
+    issueVisible.value = false
+    ElMessage.success('出片申请已提交')
+    await load()
+  } catch (error: any) {
+    ElMessage.error(error?.message || '出片申请失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function openReceive(row: any) {
+  current.value = row
+  receiveForm.requestId = undefined
+  receiveForm.copies = [{ copyNo: '', location: '' }]
+  receiveVisible.value = true
+  try {
+    const result: any = await filmModelApi.filmDetail(Number(row.filmId))
+    detail.value = result?.data || null
+  } catch (error: any) {
+    ElMessage.error(error?.message || '档案详情加载失败')
+  }
+}
+
+async function saveReceive() {
+  if (saving.value || !current.value) return
+  if (!receiveForm.requestId) return ElMessage.warning('请选择申请单')
+  const copies = receiveForm.copies.filter((copy) => copy.copyNo.trim() || copy.location.trim())
+  if (!copies.length) return ElMessage.warning('请至少填写一张回片')
+  saving.value = true
+  try {
+    await filmModelApi.receive(Number(current.value.filmId), receiveForm.requestId, {
+      copies: copies.map((copy) => ({ copyNo: copy.copyNo.trim() || undefined, location: copy.location.trim() || undefined })),
+    })
+    receiveVisible.value = false
+    ElMessage.success('回片已登记')
+    await load()
+  } catch (error: any) {
+    ElMessage.error(error?.message || '回片登记失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+onMounted(async () => {
+  await load()
+  await loadOptions()
+})
+</script>
+
+<style scoped>
+.search-card { margin-bottom: 16px; }
+.picked { margin-left: 10px; color: #67c23a; font-size: 12px; }
+.tag { margin: 0 6px 6px 0; }
+.muted { color: #909399; font-size: 12px; }
+h4 { margin: 16px 0 8px; font-weight: 500; }
+</style>
