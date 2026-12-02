@@ -363,7 +363,12 @@ async function saveCreate() {
     const filmId = Number(created?.data?.filmId)
     if (filmId && createForm.designFile) {
       const designFileId = await uploadDesign(filmId, createForm.designFile)
-      await filmModelApi.updateFilm(filmId, { designFileId, expectedRevision: 0 })
+      // 建档后补传设计图：update 用 name 覆盖写，必须把刚建的名称一并带回，否则会被置空。
+      await filmModelApi.updateFilm(filmId, {
+        name: createForm.name.trim() || undefined,
+        designFileId,
+        expectedRevision: 0,
+      })
     }
     createVisible.value = false
     ElMessage.success('档案已创建')

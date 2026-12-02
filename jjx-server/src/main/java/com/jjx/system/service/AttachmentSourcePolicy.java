@@ -135,7 +135,12 @@ public class AttachmentSourcePolicy {
         Map.entry("quality_template", new Source("production:quality-template:doc",
             "SELECT record_no FROM quality_template_registry WHERE id=?",
             "SELECT id FROM quality_template_registry WHERE record_no=?",
-            null, null, true))
+            null, null, true)),
+        // 印刷档案完整设计图（新模型 film，dev-20261202-003）：ID 实为 film.film_id；沿用 engineering:film 权限点。
+        Map.entry("print_film", new Source("engineering:film",
+            "SELECT film_no FROM film WHERE film_id=?",
+            "SELECT film_id FROM film WHERE film_no=?",
+            null, null, false))
     );
 
     /** 来源清单唯一真源：字典 attachment_document_type.ext_data.sources 的取值必须落在此集合内。 */
