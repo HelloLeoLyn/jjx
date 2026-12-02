@@ -67,6 +67,8 @@ public class WorkSpecDocsetSnapshotService {
     private com.jjx.engineering.printing.artwork.ArtworkService artworkService;
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.screen.ScreenService screenService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;
 
     @Value("${file.upload.path:./upload}")
     private String uploadBasePath;
@@ -123,12 +125,29 @@ public class WorkSpecDocsetSnapshotService {
         // 多个图案版本按稳定顺序加锁，避免发布与停用互相穿插。
         TreeSet<Long> versions = new TreeSet<>();
         for (ObjectNode row : rows) {
+            if(row.path("filmId").asLong()>0) {
+                if(row.path("itemId").asLong()<=0)throw new BusinessException("印刷工序缺少稳定行ID，不能定版");
+                continue;
+            }
             if (row.path("itemId").asLong() <= 0 || row.path("artworkVersionId").asLong() <= 0)
                 throw new BusinessException("印刷工序缺少稳定行ID或图案版本，不能定版");
             versions.add(row.path("artworkVersionId").asLong());
         }
         for (Long id : versions) artworkService.requireUsableVersion(id);
         for (ObjectNode row : rows) {
+            if(row.path("filmId").asLong()>0) {
+                String raw=row.path("filmStyleJson").isTextual()?row.path("filmStyleJson").asText():row.path("filmStyleJson").toString();
+                var binding=filmBindings.frozen(row.path("filmId").asLong(),raw);
+                String requirements=row.path("printRequirements").isObject()?row.path("printRequirements").toString():row.path("printRequirements").asText(null);
+                var item=json.createObjectNode();item.set("routingId",routing.path("routingId"));item.set("routingVersion",routing.path("routingVersion"));
+                item.set("routingItemId",row.path("itemId"));item.put("memberOrder",frozen.size()+1);
+                for(String key:List.of("parentId","workflowSeq","processOrder","processCategory","processName","workInstruction","customProcessParams","defaultPlateId","defaultPlateNo","defaultFrameNo"))item.set(key,row.path(key).deepCopy());
+                item.set("filmId",row.path("filmId"));item.set("filmStyleJson",binding);
+                item.set("filmNo",binding.path("filmNo"));item.set("filmName",binding.path("filmName"));
+                item.set("drawingFileId",binding.path("designFileId"));item.set("controlledContent",binding.deepCopy());
+                item.set("requirements",screenService.validateRequirements(filmBindings.requirements(binding,requirements)));
+                row.set("printingSnapshot",item.deepCopy());frozen.add(item);continue;
+            }
             long versionId = row.path("artworkVersionId").asLong();
             var identity = jdbc.queryForMap("SELECT a.artwork_id,a.artwork_no,a.name,v.version_no,v.technical_spec,v.drawing_file_id "
                     + "FROM print_artwork_version v JOIN print_artwork a ON a.artwork_id=v.artwork_id WHERE v.version_id=? FOR SHARE", versionId);
@@ -623,7 +642,7 @@ public class WorkSpecDocsetSnapshotService {
                     "SELECT routing_id,routing_version,approve_status,update_time FROM engineering_routing WHERE routing_id=? FOR SHARE",
                     product.getCurrentRouteId()));
             appendRows(token, jdbc.queryForList(
-                    "SELECT detail_id,process_id,parent_id,workflow_seq,process_order,custom_labor_hours,custom_process_params,artwork_version_id,default_plate_id,print_requirements,update_time FROM engineering_routing_item WHERE routing_id=? FOR SHARE",
+                    "SELECT detail_id,process_id,parent_id,workflow_seq,process_order,custom_labor_hours,custom_process_params,artwork_version_id,film_id,film_style_json,default_plate_id,print_requirements,update_time FROM engineering_routing_item WHERE routing_id=? FOR SHARE",
                     product.getCurrentRouteId()));
         }
         appendRows(token, jdbc.queryForList(

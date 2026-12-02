@@ -40,6 +40,14 @@ class ScreenRepository {
     long insertedId() {
         return db.queryForObject("select last_insert_id()", Long.class);
     }
+    long createPlate(Long frameId,String plateNo,Long versionId,Long copyId,Long stretchId,String position,
+                     String operator,String sources,String layout) {
+        db.update("""
+            INSERT INTO engineering_screen_plate(frame_id,plate_no,version_id,film_copy_id,stretch_id,position,
+                status,v2_registered,create_by,sources_json,layout) VALUES(?,?,?,?,?,?,'PENDING',1,?,?,?)
+            """,frameId,plateNo,versionId,copyId,stretchId,position,operator,sources,layout);
+        return insertedId();
+    }
 
     Map<String,Object> frame(long id, boolean lock) {
         return one("""

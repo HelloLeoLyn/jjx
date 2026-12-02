@@ -1,0 +1,83 @@
+<template>
+  <div>
+    <el-select :model-value="filmId" remote filterable clearable :remote-method="search" :disabled="disabled" :loading="loading" placeholder="选择菲林档案" style="width:100%" @change="chooseFilm">
+      <el-option v-if="filmId && !options.some(row => row.filmId === filmId)" :value="filmId" :label="snapshot?.filmNo || `档案 #${filmId}`" />
+      <el-option v-for="row in options" :key="row.filmId" :value="row.filmId" :label="`${row.filmNo} ${row.name || ''}`" />
+    </el-select>
+    <small v-if="!filmId && legacyLabel">历史绑定：{{ legacyLabel }}</small>
+    <el-checkbox-group v-if="styles.length" v-model="selected" :disabled="disabled" @change="publish">
+      <el-checkbox v-for="style in styles" :key="style.styleId" :value="style.styleId">{{ style.styleNo }} {{ style.name }} · {{ style.inkColor ?? style.colorNo }}</el-checkbox>
+    </el-checkbox-group>
+    <small v-if="error" class="error">{{ error }}</small>
+    <FilmPlateSelector v-if="filmId && filmStyleJson" :film-id="filmId" :film-style-json="filmStyleJson" :requirements="requirements" :model-value="plateId" :plate-no="plateNo" :disabled="disabled" @select="choosePlate" />
+  </div>
+</template>
+<script setup lang="ts">
+import { onBeforeUnmount, ref, watch } from 'vue'
+import { filmModelApi } from '@/api/product/film'
+import FilmPlateSelector from './FilmPlateSelector.vue'
+const props = defineProps<{ filmId?: number | null; filmStyleJson?: string | null; requirements?: string | null; plateId?: number | null; plateNo?: string | null; disabled?: boolean; legacyLabel?: string }>()
+const emit = defineEmits<{ change: [patch: any] }>()
+const options = ref<any[]>([]), styles = ref<any[]>([]), selected = ref<number[]>([]), snapshot = ref<any>(null)
+const loading = ref(false), error = ref('')
+let generation = 0, searchGeneration = 0
+function parse(raw: any) { return typeof raw === 'string' ? JSON.parse(raw) : raw }
+watch(() => [props.filmId, props.filmStyleJson], async () => {
+  const current = ++generation
+  error.value = ''; snapshot.value = null; styles.value = []; selected.value = []
+  if (!props.filmId) return
+  try {
+    snapshot.value = parse(props.filmStyleJson) || null
+    selected.value = (snapshot.value?.styles || []).map((row: any) => Number(row.styleId))
+    styles.value = snapshot.value?.styles || []
+    if (props.disabled) return
+    const response: any = await filmModelApi.filmDetail(props.filmId)
+    if (current !== generation) return
+    const byId = new Map<number, any>((snapshot.value?.styles || []).map((row: any) => [Number(row.styleId), row]))
+    for (const style of response?.data?.styles || []) if (!byId.has(Number(style.styleId))) byId.set(Number(style.styleId), style)
+    styles.value = [...byId.values()]
+  } catch (reason: any) { if (current === generation) error.value = reason?.message || '档案样式读取失败' }
+}, { immediate: true })
+async function search(keyword = '') {
+  const current = ++searchGeneration; loading.value = true
+  try {
+    const response: any = await filmModelApi.films({ keyword: keyword.trim() || undefined, pageNum: 1, pageSize: 50 })
+    if (current === searchGeneration) options.value = response?.data?.records || []
+  } catch (reason: any) { if (current === searchGeneration) error.value = reason?.message || '档案查询失败' }
+  finally { if (current === searchGeneration) loading.value = false }
+}
+async function chooseFilm(id: number | null | undefined) {
+  const current = ++generation
+  if (!id) { loading.value = false; emit('change', { filmId: null, filmStyleJson: null, artworkVersionId: null, artworkNo: '', artworkName: '', artworkVersionNo: '', defaultPlateId: null, defaultPlateNo: '', defaultFrameNo: '', printRequirements: withoutStyles() }); return }
+  loading.value = true; error.value = ''
+  try {
+    const response: any = await filmModelApi.filmDetail(id)
+    if (current !== generation) return
+    const film = response?.data
+    if (!film || Number(film.filmId) !== id || !film.styles?.length) throw new Error('档案没有可选择的样式')
+    styles.value = film.styles.map((style: any) => ({ ...style, inkColor: style.colorNo || '' }))
+    selected.value = styles.value.map(row => Number(row.styleId))
+    snapshot.value = { model: 'FILM', filmId: id, filmNo: film.filmNo, filmName: film.name, designFileId: film.designFileId, styles: [] }
+    publish()
+  } catch (reason: any) { if (current === generation) error.value = reason?.message || '档案读取失败' }
+  finally { if (current === generation) loading.value = false }
+}
+function withoutStyles() { const value = parse(props.requirements || '{}'); delete value.styles; return JSON.stringify(value) }
+function publish() {
+  if (!snapshot.value) return
+  const existing = parse(props.requirements || '{}').styles || []
+  const chosen = styles.value.filter(row => selected.value.includes(Number(row.styleId))).map(row => {
+    const override = existing.find((value: any) => Number(value.styleId) === Number(row.styleId))
+    return { ...row, inkColor: override && Object.prototype.hasOwnProperty.call(override, 'inkColor') ? override.inkColor : row.inkColor ?? row.colorNo ?? '' }
+  })
+  const value = { ...snapshot.value, styles: chosen }
+  const requirements = parse(props.requirements || '{}')
+  requirements.styles = chosen.map(row => ({ styleId: Number(row.styleId), styleNo: row.styleNo, inkColor: row.inkColor }))
+  emit('change', { filmId: value.filmId, filmStyleJson: JSON.stringify(value), printRequirements: JSON.stringify(requirements), artworkVersionId: null,
+    artworkNo: '', artworkName: '', artworkVersionNo: '', defaultPlateId: null, defaultPlateNo: '', defaultFrameNo: '' })
+}
+function choosePlate(row: any) { emit('change', { defaultPlateId: row?.plateId ?? null, defaultPlateNo: row?.plateNo || '', defaultFrameNo: row?.frameNo || '' }) }
+if (!props.disabled) void search()
+onBeforeUnmount(() => { generation++; searchGeneration++ })
+</script>
+<style scoped>.error { color:var(--el-color-danger); }</style>

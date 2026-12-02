@@ -438,6 +438,8 @@ export function useSampleWorkbench() {
       inkMaterialId: params.inkMaterialId ?? null,
       inkNo: params.inkNo || '',
       screenNo: params.screenNo || '',
+      filmId: src.filmId ?? null,
+      filmStyleJson: src.filmStyleJson ?? null,
       artworkVersionId: src.artworkVersionId ?? null,
       artworkNo: src.artworkNo,
       artworkVersionNo: src.artworkVersionNo,

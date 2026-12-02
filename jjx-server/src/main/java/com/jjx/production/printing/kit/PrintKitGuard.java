@@ -32,7 +32,10 @@ public class PrintKitGuard {
         } catch (RuntimeException error) {
             return; // 预检故障不阻断开工：缺口台账另有 recheck 兜底
         }
-        if (!Boolean.TRUE.equals(result.get("verified"))) return;
+        if (!Boolean.TRUE.equals(result.get("verified"))) {
+            if("FILM".equals(result.get("bindingModel")))throw new BusinessException(409,"新模型规范印刷快照未核验，不能开工");
+            return;
+        }
         Object raw = result.get("gaps");
         if (!(raw instanceof List<?> gaps) || gaps.isEmpty()) return;
         int screen = 0, film = 0;

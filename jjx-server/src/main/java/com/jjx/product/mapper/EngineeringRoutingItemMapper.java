@@ -55,7 +55,7 @@ public interface EngineeringRoutingItemMapper extends BaseMapper<EngineeringRout
             "i.parent_id, " +
             "i.index_number, i.precondition, i.precondition_display, i.is_optional, " +
             // P08（dev-20261125-014）：印刷工序绑定的图案版本，读回图案编号与版本号
-            "i.artwork_version_id, a.artwork_no AS artwork_no, a.name AS artwork_name, av.version_no AS artwork_version_no, " +
+            "i.artwork_version_id, i.film_id, i.film_style_json, a.artwork_no AS artwork_no, a.name AS artwork_name, av.version_no AS artwork_version_no, " +
             "i.default_plate_id, i.print_requirements, dp.plate_no AS default_plate_no, df.frame_no AS default_frame_no, " +
             // 2026-08-12：印刷等自定义工序名称冗余在 i.process_name（COALESCE 兑底）
             "p.process_id, p.process_code, COALESCE(p.process_name, i.process_name) AS process_name, " +

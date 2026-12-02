@@ -842,8 +842,10 @@
 
     <!-- P10：印刷工序开工选实体网版（dev-20261125-017） -->
     <el-dialog v-model="plateDialogVisible" title="选择实体网版" width="720px" append-to-body>
-      <div class="plate-tip">印刷工序必须选择一张已放行、未洗版的实体网版，且菲林版本须与工单要求一致。</div>
+      <div class="plate-tip">选择已放行、未洗版且覆盖本工序冻结样式及工艺要求的实体网版。</div>
       <PrintResourceSelector
+        scene="PRODUCTION"
+        :execution-id="pendingStart?.executionId"
         v-model="pickedPlate"
         size="small"
         placeholder="按菲林 / 版本 / 网版号搜索"
@@ -1176,12 +1178,12 @@ const canStartTaskRow = (row: AllTaskRow) =>
 /** P10：印刷工序开工前必须先选实体网版 */
 const plateDialogVisible = ref(false)
 const pickedPlate = ref<PrintSearchRow | null>(null)
-let pendingStart: {
+const pendingStart = ref<{
   executionId: number
   label: string
   equipmentId?: number
   confirmEquipmentChange: boolean
-} | null = null
+} | null>(null)
 
 function onPickPlate(item: PrintSearchRow) {
   if (!item?.plateId) {
@@ -1213,9 +1215,9 @@ async function doStart(
 
 async function confirmPlateAndStart() {
   const plateId = Number(pickedPlate.value?.plateId || 0)
-  if (!plateId || !pendingStart) return
-  const task = pendingStart
-  pendingStart = null
+  if (!plateId || !pendingStart.value) return
+  const task = pendingStart.value
+  pendingStart.value = null
   plateDialogVisible.value = false
   await doStart(task.executionId, plateId, task.equipmentId, task.confirmEquipmentChange, task.label)
 }
@@ -1236,7 +1238,7 @@ const handleTaskStart = async (row: AllTaskRow) => {
   const equipmentId = choice.equipmentId
   const confirmChange = !!currentEquipmentId && equipmentId !== currentEquipmentId
   if (String((row as any).majorCategory || '') === 'PRINT') {
-    pendingStart = { executionId, label, equipmentId: equipmentId ?? undefined, confirmEquipmentChange: confirmChange }
+    pendingStart.value = { executionId, label, equipmentId: equipmentId ?? undefined, confirmEquipmentChange: confirmChange }
     pickedPlate.value = null
     plateDialogVisible.value = true
     return

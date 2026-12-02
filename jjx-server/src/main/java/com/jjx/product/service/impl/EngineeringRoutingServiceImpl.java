@@ -60,6 +60,8 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
     /** 工程阶段允许草稿菲林版本；生产发布和使用沿用已发布/可用校验。 */
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.artwork.PrintStyleService printStyleService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;
 
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.screen.ScreenService screenService;
@@ -323,6 +325,8 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         diffText(changes, label + " 前置依赖名称", oldItem.getPreconditionDisplay(), next.getPreconditionDisplay());
         changeRecorder.diff(changes, label + " 可选", oldItem.getIsOptional(), next.getIsOptional());
         changeRecorder.diff(changes, label + " 图案版本", oldItem.getArtworkVersionId(), next.getArtworkVersionId());
+        changeRecorder.diff(changes, label + " 菲林档案", oldItem.getFilmId(), next.getFilmId());
+        diffText(changes, label + " 样式快照", oldItem.getFilmStyleJson(), next.getFilmStyleJson());
         changeRecorder.diff(changes, label + " 建议网版", oldItem.getDefaultPlateId(), next.getDefaultPlateId());
         diffText(changes, label + " 固定印刷要求", oldItem.getPrintRequirements(), next.getPrintRequirements());
         diffRoutingParameters(changes, label, oldItem.getCustomProcessParams(), next.getCustomProcessParams());
@@ -1013,7 +1017,7 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
                 .eq(EngineeringRoutingItem::getRoutingId, routingId));
         List<EngineeringRoutingItemDTO> bindings = new ArrayList<>();
         for (var row : rows) {
-            if ("PRINT".equals(row.getMajorCategory()) && row.getArtworkVersionId() == null)
+            if ("PRINT".equals(row.getMajorCategory()) && row.getFilmId()==null && row.getArtworkVersionId() == null)
                 throw new BusinessException("印刷工序必须绑定图案版本后才能提交或批准");
             var dto = new EngineeringRoutingItemDTO();
             BeanUtil.copyProperties(row, dto);
@@ -1036,7 +1040,7 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         if (rows == null) return;
         for (var row : rows) {
             if (row == null) throw new BusinessException("工序行不能为空");
-            if (row.getArtworkVersionId() != null) versions.add(row.getArtworkVersionId());
+            if (row.getFilmId()==null && row.getArtworkVersionId() != null) versions.add(row.getArtworkVersionId());
             collectArtworkVersions(row.getChildren(), versions);
         }
     }
@@ -1044,6 +1048,15 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
     /** 工程绑定校验：未制版时验证版本内样式，选了实物时仍要求网版可用。 */
     private void validateArtworkVersion(EngineeringRoutingItemDTO dto) {
         if (dto == null) return;
+        if(dto.getFilmId()!=null) {
+            var snapshot=filmBindings.capture(dto.getFilmId(),dto.getFilmStyleJson(),dto.getPrintRequirements());
+            dto.setFilmStyleJson(snapshot.toString());dto.setArtworkVersionId(null);
+            dto.setPrintRequirements(filmBindings.requirements(snapshot,dto.getPrintRequirements()));
+            screenService.validateRequirements(dto.getPrintRequirements());
+            if(dto.getDefaultPlateId()!=null)screenService.requireUsableFilmPlate(dto.getDefaultPlateId(),snapshot.toString(),dto.getPrintRequirements());
+            if(dto.getChildren()!=null)dto.getChildren().forEach(this::validateArtworkVersion);
+            return;
+        }
         if ("PRINT".equals(dto.getMajorCategory()) && dto.getCustomProcessParams()!=null)
             printInkService.validateParams(dto.getCustomProcessParams());
         Long versionId = dto.getArtworkVersionId();

@@ -252,7 +252,9 @@ function goMakePlate(row: KitShortage) {
   }
   router.push({
     path: '/engineering/print-resources',
-    query: { versionId: row.resourceKey || undefined },
+    query: /^(SCREEN_PLATE|FILM_COPY):STYLE:\d+$/.test(row.resourceKey || '')
+      ? { filmNo: row.resourceCode || undefined }
+      : { versionId: row.resourceKey || undefined },
   })
 }
 

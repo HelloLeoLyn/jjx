@@ -13,6 +13,7 @@ import java.util.*;
 @Slf4j
 @Service
 public class ScreenWorkflowNotifications {
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmDemandService filmDemand;
     private final JdbcTemplate db;private final PrintingEventDelivery delivery;private final PrintingDemandRecipients demand;private final ObjectMapper json;private final ScreenService screens;
     public ScreenWorkflowNotifications(JdbcTemplate db,PrintingEventDelivery delivery,PrintingDemandRecipients demand,ObjectMapper json,@Lazy ScreenService screens){this.db=db;this.delivery=delivery;this.demand=demand;this.json=json;this.screens=screens;}
     public void after(String action,long plateId,String cycle,String reason,String actor) {
@@ -25,6 +26,7 @@ public class ScreenWorkflowNotifications {
             body.put("directOnly",true);body.put("receiverIds",db.queryForList("SELECT user_id FROM sys_user WHERE user_name=? AND status='0' AND del_flag='0'",Long.class,plate.get("create_by")));
             delivery.queue(action.equals("fail")?"printing.plate.failed":"printing.plate.released",plateId,cycle,body);
             if(action.equals("release")) {
+                if(plate.get("version_id")==null){filmDemand.released(plateId,cycle,plate.get("plate_no").toString());return;}
                 var versions=new LinkedHashSet<Long>();versions.add(((Number)plate.get("version_id")).longValue());
                 try{if(plate.get("sources_json")!=null) for(var source:json.readTree(plate.get("sources_json").toString())) versions.add(source.path("versionId").asLong());}
                 catch(com.fasterxml.jackson.core.JsonProcessingException error){throw new BusinessException("网版来源格式异常");}

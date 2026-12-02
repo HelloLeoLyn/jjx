@@ -42,6 +42,7 @@
         一行一个网框，展示框上当前网版。框体正常不代表网版已放行；洗版后可在同一网框重新制版。
       </div>
       <el-alert v-if="carriedVersion" :title="`当前菲林：${carriedVersion.artworkNo} / ${carriedVersion.versionNo}，打开制版后可直接勾选实体片`" type="info" :closable="false" style="margin-top:12px" />
+      <el-alert v-if="carriedFilmNo" :title="`当前菲林档案：${carriedFilmNo}，制版时已按档案号筛选实体底片`" type="info" :closable="false" style="margin-top:12px" />
       <el-alert v-if="contextError" :title="contextError" type="error" :closable="false" style="margin-top:12px" />
     </el-card>
 
@@ -235,26 +236,20 @@
     <el-dialog v-model="plateVisible" title="制版" width="800px" append-to-body>
       <el-form label-width="110px">
         <el-form-item label="选择菲林" required>
-          <PrintFilmMultiSelector v-if="plateVisible" v-model="plateSources" :initial-keyword="carriedVersion ? `${carriedVersion.artworkNo} ${carriedVersion.versionNo}` : ''" :disabled="submitting" @loading="selectionLoading = $event" />
+          <FilmCopySelector v-if="plateVisible" v-model="plateSources" :film-no="carriedFilmNo" :disabled="submitting" @loading="selectionLoading = $event" />
         </el-form-item>
         <el-form-item :label="`已选菲林（${plateSources.length}）`">
           <div v-if="!plateSources.length" class="tip">勾选上方搜索结果即可加入。</div>
           <el-collapse v-else class="selected-films">
-            <el-collapse-item v-for="source in plateSources" :key="source.filmId" :name="source.filmId">
+            <el-collapse-item v-for="source in plateSources" :key="source.copyId" :name="source.copyId">
               <template #title><div class="selected-film-heading">
-                <span>{{ source.artworkName || source.artworkNo }} · {{ source.versionNo }} · {{ source.filmNo }}</span>
+                <span>{{ source.filmNo }} · {{ source.copyNo }}</span>
                 <span class="tip">已选 {{ source.styleNos?.length || 0 }}/{{ source.styles.length }} 个样式</span>
-                <el-button link type="danger" :disabled="submitting" @click.stop="plateSources = plateSources.filter(item => item.filmId !== source.filmId)">移除</el-button>
+                <el-button link type="danger" :disabled="submitting" @click.stop="plateSources = plateSources.filter(item => item.copyId !== source.copyId)">移除</el-button>
               </div></template>
               <el-checkbox-group v-model="source.styleNos" :disabled="submitting"><el-checkbox v-for="style in source.styles" :key="style.styleNo" :value="style.styleNo">{{ style.styleNo }} {{ style.name }} · {{ style.inkColor }}</el-checkbox></el-checkbox-group>
             </el-collapse-item>
           </el-collapse>
-        </el-form-item>
-        <el-form-item :label="`挂到网版的图案（${plateForm.artworkIds.length}）`">
-          <div v-if="!plateArtworks.length" class="tip">所选菲林没有记录覆盖图案（或还在读取），将按整片覆盖处理。</div>
-          <el-checkbox-group v-else v-model="plateForm.artworkIds" :disabled="submitting">
-            <el-checkbox v-for="art in plateArtworks" :key="art.artworkId" :value="art.artworkId">{{ art.artworkNo }} {{ art.artworkName }}</el-checkbox>
-          </el-checkbox-group>
         </el-form-item>
         <el-form-item label="实际制版排布"><el-input v-model="plateForm.layout" type="textarea" maxlength="2000" placeholder="记录实际排布，与菲林样式定义分开" /></el-form-item>
         <el-form-item label="版号"
@@ -330,7 +325,7 @@ import { ScreenFrameStatusEnum, ScreenPlateStatusEnum } from '@/enums/engineerin
 import { ArtworkVersionStatusEnum } from '@/enums/product/film'
 import { engineeringResourceApi } from '@/api/engineering/resource'
 import { filmLayoutApi, printingArtworkApi, screenPlatePatternApi } from '@/api/product/film'
-import PrintFilmMultiSelector from '@/components/printing/PrintFilmMultiSelector.vue'
+import FilmCopySelector from '@/components/printing/FilmCopySelector.vue'
 import CurrentPlateInfo from './CurrentPlateInfo.vue'
 import { useCurrentPlates } from './useCurrentPlates'
 import type { PrintSearchRow } from '@/api/engineering/printingSearch'
@@ -339,6 +334,7 @@ import type { TableAction } from '@/components/common-ui/TableActionColumn/types
 
 defineOptions({ name: 'PrintResources' })
 const route = useRoute()
+const carriedFilmNo = computed(() => typeof route.query.filmNo === 'string' ? route.query.filmNo : undefined)
 const carriedVersion = ref<PrintSearchRow | null>(null)
 const contextError = ref('')
 let contextGeneration = 0
@@ -481,7 +477,7 @@ const stretchForm = reactive<any>({
 const plateVisible = ref(false)
 const plateForm = reactive({ plateNo: '', position: '', layout: '', artworkIds: [] as number[] })
 const plateArtworks = ref<{ artworkId: number; artworkNo?: string | null; artworkName?: string | null }[]>([])
-const plateSources = ref<PlateSource[]>([])
+const plateSources = ref<any[]>([])
 const selectionLoading = ref(false)
 let stretchRequestId = '', plateRequestId = ''
 
@@ -677,26 +673,14 @@ async function openPlate(row: any) {
   plateRequestId = newRequestId()
 }
 
-/** 选定菲林后取其覆盖图案并默认全选（dev-20261201-022：可只挂部分图案到网版）。 */
-watch(() => plateSources.value.map(source => source.filmId).join(','), async () => {
-  const merged = new Map<number, { artworkId: number; artworkNo?: string | null; artworkName?: string | null }>()
-  for (const source of plateSources.value) {
-    try {
-      const result: any = await filmLayoutApi.copyPatterns(Number(source.filmId))
-      for (const art of result?.data || []) merged.set(Number(art.artworkId), { artworkId: Number(art.artworkId), artworkNo: art.artworkNo, artworkName: art.artworkName })
-    } catch { /* 单个片读取失败不阻断制版，按整片处理 */ }
-  }
-  plateArtworks.value = [...merged.values()]
-  plateForm.artworkIds = plateArtworks.value.map(art => art.artworkId)
-})
-
 async function submitPlate() {
   if (submitting.value || selectionLoading.value) return
   if (!currentFrame || !plateSources.value.length) {
     ElMessage.warning('请至少勾选一张实体菲林')
     return
   }
-  if (plateSources.value.some(source => !source.styleNos?.length)) {
+  if (plateSources.value.some(source => !source.copyId || !source.styles?.length || !source.styleNos?.length
+    || source.styleNos.some((no: string) => !source.styles.some((style: any) => style.styleNo === no)))) {
     ElMessage.warning('每张实体菲林至少选择一个样式')
     return
   }
@@ -711,8 +695,7 @@ async function submitPlate() {
       expectedRevision: Number(currentFrame.revision ?? 0),
       frameId: Number(currentFrame.frameId),
       stretchId: Number(currentFrame.stretchId),
-      sourcesJson: JSON.stringify(plateSources.value.map(({ filmId, versionId, styleNos }) => ({ filmId, versionId, styleNos }))),
-      artworkIds: plateForm.artworkIds.length ? [...plateForm.artworkIds] : undefined,
+      sourcesJson: JSON.stringify(plateSources.value.map(source => ({ model: 'FILM', copyId: source.copyId, styles: source.styles.filter((style: any) => source.styleNos.includes(style.styleNo)).map((style: any) => ({ styleId: Number(style.styleId) })) }))),
       layout: plateForm.layout || undefined,
       plateNo: plateForm.plateNo.trim() || undefined,
       position: plateForm.position,

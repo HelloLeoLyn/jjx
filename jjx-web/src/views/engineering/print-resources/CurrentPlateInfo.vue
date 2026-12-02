@@ -3,8 +3,8 @@
     <template v-if="compact">
       <span v-if="sourcesError" class="error">{{ sourcesError }}</span>
       <span v-else-if="!sources.length" class="muted">未记录菲林样式</span>
-      <div v-for="source in sources" :key="source.filmId" class="source-summary">
-        <strong>{{ source.filmNo || '片号未记录' }}</strong>
+      <div v-for="source in sources" :key="source.copyId || source.filmId" class="source-summary">
+        <strong>{{ source.copyNo || source.filmNo || '片号未记录' }}</strong>
         <div>{{ source.styles.map(style => style.name || style.styleNo).join(' / ') || '未记录样式' }}</div>
       </div>
     </template>
@@ -22,13 +22,14 @@
       <div class="section-head">菲林与印刷样式</div>
       <el-alert v-if="sourcesError" :title="sourcesError" type="error" :closable="false" />
       <el-empty v-else-if="!sources.length" description="该网版未记录菲林样式" :image-size="48" />
-      <div v-for="source in sources" :key="source.filmId" class="source-card">
-        <strong>{{ source.filmNo || '片号未记录' }}</strong>
+      <div v-for="source in sources" :key="source.copyId || source.filmId" class="source-card">
+        <strong>{{ source.copyNo || source.filmNo || '片号未记录' }}</strong>
         <span class="source-version">{{ [source.artworkNo, source.versionNo].filter(Boolean).join(' / ') }}</span>
         <div v-for="style in source.styles" :key="style.styleNo" class="style-row">
           <span>{{ style.name || style.styleNo }}</span><span class="muted">色号：{{ style.inkColor || '未记录' }}</span>
         </div>
       </div>
+      <template v-if="!filmModel">
       <div class="section-head">覆盖图案（{{ patterns.length }}）</div>
       <el-alert v-if="patternsError" :title="patternsError" type="error" :closable="false">
         <el-button link type="primary" @click="loadPatterns">重试</el-button>
@@ -42,10 +43,11 @@
           </el-tag>
         </div>
       </template>
-      <div v-if="allowAttach" class="pattern-actions">
+      <div v-if="allowAttach && !filmModel" class="pattern-actions">
         <el-button v-hasPermi="['engineering:resource:edit']" type="primary" plain @click="emit('attach')">挂图案</el-button>
         <span class="muted">一张网版可挂多个图案；同一图案重复挂不会产生重复行。</span>
       </div>
+      </template>
       <div class="section-head">网版作业 / 检验记录</div>
       <el-table :data="plate.history || []" size="small" border>
         <el-table-column label="动作" width="110"><template #default="{ row }">{{ actionLabel(row.actionType) }}</template></el-table-column>
@@ -82,6 +84,7 @@ const parsed = computed(() => {
   } catch { return { sources: [], error: '菲林样式资料格式异常' } }
 })
 const sources = computed(() => parsed.value.sources)
+const filmModel = computed(() => sources.value.some(source => source.model === 'FILM'))
 const sourcesError = computed(() => parsed.value.error)
 function actionLabel(action: string) {
   return ({ create: '制版', release: '检验放行', fail: '检验不合格', wash: '洗版', scrap: '报废', clean: '清洁' } as Record<string, string>)[action] || action
@@ -100,7 +103,7 @@ function patternLabel(pattern: PlatePatternRow) {
 async function loadPatterns() {
   const plateId = Number(props.plate?.plateId)
   const current = ++patternsGeneration
-  if (props.compact || !plateId) {
+  if (props.compact || filmModel.value || !plateId) {
     patterns.value = []
     patternsLoading.value = false
     patternsError.value = ''

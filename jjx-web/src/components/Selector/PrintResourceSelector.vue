@@ -3,7 +3,7 @@
     :model-value="selectedId"
     :display-value="displayValue"
     :options="search.items.value"
-    :option-key="scene === 'PLATE' ? 'plateId' : 'versionId'"
+    :option-key="plateScene ? 'plateId' : 'versionId'"
     :label-of="labelOf"
     :loading="search.loading.value"
     :loading-more="search.loadingMore.value"
@@ -36,7 +36,7 @@
 
 <script setup lang="ts">
 /** 印刷资源选择器（dev-20261125-011）：只维护选择，不保存未确认的输入文本。 */
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import EditableSearchSelect from './EditableSearchSelect.vue'
 import PrintResourceSearchOption from './PrintResourceSearchOption.vue'
@@ -46,6 +46,9 @@ import type { PrintSearchRow } from '@/api/engineering/printingSearch'
 const props = withDefaults(
   defineProps<{
     scene?: string
+    executionId?: number
+    specVersionId?: number
+    routingItemId?: number
     modelValue?: PrintSearchRow | number | null
     placeholder?: string
     size?: 'large' | 'default' | 'small'
@@ -66,12 +69,14 @@ const emit = defineEmits<{
   (e: 'clear'): void
 }>()
 
-const search = usePrintResourceSearch({ scene: props.scene })
+const plateScene = computed(() => props.scene === 'PLATE' || props.scene === 'PRODUCTION')
+const search = usePrintResourceSearch({ scene: props.scene, filters: () => ({ executionId: props.executionId, specVersionId: props.specVersionId, routingItemId: props.routingItemId }) })
+watch(() => [props.executionId, props.specVersionId, props.routingItemId], search.reset)
 
 const selectedId = computed<number | null>(() => {
   const mv = props.modelValue
   if (mv == null) return null
-  return typeof mv === 'object' ? Number((props.scene === 'PLATE' ? mv.plateId : mv.versionId) ?? 0) || null : Number(mv)
+  return typeof mv === 'object' ? Number((plateScene.value ? mv.plateId : mv.versionId) ?? 0) || null : Number(mv)
 })
 
 const displayValue = computed(() => {
@@ -84,7 +89,7 @@ const displayValue = computed(() => {
 const labelOf = (item: PrintSearchRow) => item.displayName || item.artworkNo || item.versionNo || ''
 
 function onSelect(item: PrintSearchRow) {
-  if (props.scene === 'PLATE' && (!item.plateId || !item.versionId || item.availability !== true)) {
+  if (plateScene.value && (!item.plateId || (item.model !== 'FILM' && !item.versionId) || item.availability !== true)) {
     ElMessage.warning('请选择已放行且关联资料可用的网版')
     return
   }

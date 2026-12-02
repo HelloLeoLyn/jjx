@@ -181,6 +181,8 @@ export const printingHistoryApi = {
 
 /** 印刷三对象模型（dev-20261202-003）：档案/样式/实体片/出片申请 */
 export const filmModelApi = {
+  filmPlates: (params: { filmId: number; filmStyleJson: string; requirements?: string }) => request.get('/engineering/printing/film-plates', { params }),
+  copyEngineering: (copyId: number) => request.get(`/engineering/printing/film-copies/${copyId}/engineering`),
   films: (params: { keyword?: string; status?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/films', { params }),
   filmDetail: (filmId: number) => request.get(`/engineering/printing/films/${filmId}`),

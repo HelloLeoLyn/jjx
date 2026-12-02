@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import PrintResources from '../index.vue'
-import PrintFilmMultiSelector from '@/components/printing/PrintFilmMultiSelector.vue'
+import FilmCopySelector from '@/components/printing/FilmCopySelector.vue'
 import { ArtworkVersionStatusEnum, FilmCopyStatusEnum } from '@/enums/product/film'
 import { ScreenFrameStatusEnum, ScreenPlateStatusEnum } from '@/enums/engineering/resource'
 
@@ -20,14 +20,14 @@ vi.mock('element-plus',async original=>({...await original<typeof import('elemen
 vi.mock('@/components/common-ui/TableActionColumn/index.vue',()=>({default:{template:'<div/>'}}))
 const frame={frameId:5,frameNo:'WK-001',revision:2,status:ScreenFrameStatusEnum.READY.value,stretchId:7,plateId:null,stretches:[]}
 const artwork={artworkId:11,artworkNo:'PW-001',name:'真实菲林',versions:[
- {versionId:21,versionNo:'V1',stylesJson:JSON.stringify([{styleNo:'A',name:'正面',inkColor:'RED'},{styleNo:'B',name:'背面',inkColor:'BLUE'}]),status:ArtworkVersionStatusEnum.RELEASED.value},
+ {versionId:21,versionNo:'V1',stylesJson:JSON.stringify([{styleId:101,styleNo:'A',name:'正面',inkColor:'RED'},{styleId:102,styleNo:'B',name:'背面',inkColor:'BLUE'}]),status:ArtworkVersionStatusEnum.RELEASED.value},
  {versionId:22,versionNo:'V2',status:ArtworkVersionStatusEnum.DRAFT.value},
 ],films:[
- {filmId:31,filmNo:'FL-001',versionId:21,status:FilmCopyStatusEnum.AVAILABLE.value},
+ {model:'FILM',copyId:31,filmId:11,filmNo:'FL-001',status:FilmCopyStatusEnum.AVAILABLE.value},
  {filmId:32,filmNo:'OTHER-VERSION',versionId:22,status:FilmCopyStatusEnum.AVAILABLE.value},
  {filmId:33,filmNo:'ARCHIVED',versionId:21,status:FilmCopyStatusEnum.ARCHIVED.value},
 ]}
-function render() {return shallowMount(PrintResources,{global:{renderStubDefaultSlot:true,directives:{hasPermi:()=>{},loading:()=>{}},stubs:{PrintFilmMultiSelector:true,ElDialog:{template:'<aside><slot/><slot name="footer"/></aside>'},ElDrawer:{template:'<aside/>'},ElTable:{template:'<table/>',props:['data']},ElButton:{template:'<button @click="$emit(\'click\')"><slot/></button>'}}}})}
+function render() {return shallowMount(PrintResources,{global:{renderStubDefaultSlot:true,directives:{hasPermi:()=>{},loading:()=>{}},stubs:{FilmCopySelector:true,ElDialog:{template:'<aside><slot/><slot name="footer"/></aside>'},ElDrawer:{template:'<aside/>'},ElTable:{template:'<table/>',props:['data']},ElButton:{template:'<button @click="$emit(\'click\')"><slot/></button>'}}}})}
 beforeEach(()=>{
  vi.clearAllMocks();routing.current=reactive({query:{}})
  api.listPrintFrames.mockResolvedValue({data:{records:[],total:0}})
@@ -79,10 +79,10 @@ describe('网版作业完整录入入口',()=>{
   api.listPrintFrames.mockResolvedValueOnce({data:{records:[{...frame,plateId:41,plateNo:'PL-001',mesh:300}],total:1}})
   api.getPrintFrame.mockResolvedValue({data:{...frame,plateId:41,stretches:[{stretchId:7,mesh:300,tensionNcm:20,qualified:true}]}})
   api.getPrintPlate.mockResolvedValue({data:{plateId:41,frameId:5,plateNo:'PL-001',status:ScreenPlateStatusEnum.PENDING.value,sourcesJson:JSON.stringify([
-   {filmId:31,filmNo:'FL-001',versionId:21,styles:[{styleNo:'A',name:'正面',inkColor:'RED'}]},
-   {filmId:32,filmNo:'FL-002',versionId:22,styles:[{styleNo:'B',name:'背面',inkColor:'BLUE'}]},
+   {model:'FILM',copyId:31,filmId:11,filmNo:'FL-001',styles:[{styleId:101,styleNo:'A',name:'正面',inkColor:'RED'}]},
+   {filmId:32,filmNo:'FL-002',versionId:22,styles:[{styleId:102,styleNo:'B',name:'背面',inkColor:'BLUE'}]},
   ]),history:[]}})
-  const w=mount(PrintResources,{global:{directives:{hasPermi:()=>{},loading:()=>{}},stubs:{PrintFilmMultiSelector:true,ElDialog:{template:'<aside/>'},ElDrawer:{props:['modelValue'],template:'<aside v-if="modelValue"><slot/></aside>'}}}})
+  const w=mount(PrintResources,{global:{directives:{hasPermi:()=>{},loading:()=>{}},stubs:{FilmCopySelector:true,ElDialog:{template:'<aside/>'},ElDrawer:{props:['modelValue'],template:'<aside v-if="modelValue"><slot/></aside>'}}}})
   await flushPromises()
   const table=w.find('.el-table').text()
   for(const value of ['框体状态','网版状态','正常','待检验','PL-001','FL-001','FL-002','正面','背面','20'])expect(table).toContain(value)
@@ -146,32 +146,32 @@ describe('网版作业完整录入入口',()=>{
   const first=s.submitFrameCreate();await s.submitFrameCreate();expect(api.createPrintFrame).toHaveBeenCalledOnce()
   resolve({data:{frameId:5}});await first;w.unmount()
  })
- it('从菲林进入预填搜索，勾选两张后直接以原接口保存，保留部分样式',async()=>{
+ it('历史上下文不写旧版本，勾选新实体片后以新来源保存并保留部分样式',async()=>{
   routing.current.query={artworkId:'11',versionId:'21'}
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState
   expect(s.carriedVersion).toMatchObject({artworkId:11,versionId:21,versionNo:'V1'})
   await s.openPlate(frame);await flushPromises()
-  const selector=w.findComponent(PrintFilmMultiSelector)
-  expect(selector.props('initialKeyword')).toBe('PW-001 V1')
-  const sources=[{filmId:31,filmNo:'FL-001',versionId:21,styles:[{styleNo:'A',name:'正面',inkColor:'RED'},{styleNo:'B',name:'背面',inkColor:'BLUE'}],styleNos:['A','B']},
-    {filmId:41,filmNo:'FL-002',versionId:25,styles:[{styleNo:'C',name:'背面',inkColor:'BLACK'}],styleNos:['C']}]
+  const selector=w.findComponent(FilmCopySelector)
+  expect(selector.exists()).toBe(true)
+  const sources=[{model:'FILM',copyId:31,filmId:11,filmNo:'FL-001',styles:[{styleId:101,styleNo:'A',name:'正面',inkColor:'RED'},{styleId:102,styleNo:'B',name:'背面',inkColor:'BLUE'}],styleNos:['A','B']},
+    {model:'FILM',copyId:41,filmId:12,filmNo:'FL-002',styles:[{styleId:103,styleNo:'C',name:'背面',inkColor:'BLACK'}],styleNos:['C']}]
   selector.vm.$emit('update:modelValue',sources);await flushPromises();s.plateSources[0].styleNos=['A'];await s.submitPlate()
   expect(api.createPrintPlate).toHaveBeenCalledWith(expect.objectContaining({frameId:5,stretchId:7,expectedRevision:2,
-    sourcesJson:JSON.stringify([{filmId:31,versionId:21,styleNos:['A']},{filmId:41,versionId:25,styleNos:['C']}])}))
+    sourcesJson:JSON.stringify([{model:'FILM',copyId:31,styles:[{styleId:101}]},{model:'FILM',copyId:41,styles:[{styleId:103}]}])}))
   expect(w.text()).not.toContain('加入本次制版')
   expect(api.releasePrintPlate).not.toHaveBeenCalled();expect(messages.success).toHaveBeenCalledWith(expect.stringContaining('待另一位'));w.unmount()
  })
  it('样式加载中、未选菲林或某片没有样式时不提交',async()=>{
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState;await s.openPlate(frame);await flushPromises()
   await s.submitPlate();expect(api.createPrintPlate).not.toHaveBeenCalled()
-  const selector=w.findComponent(PrintFilmMultiSelector)
-  selector.vm.$emit('update:modelValue',[{filmId:31,versionId:21,styleNos:['A'],styles:[]}]);selector.vm.$emit('loading',true);await flushPromises()
+  const selector=w.findComponent(FilmCopySelector)
+  selector.vm.$emit('update:modelValue',[{model:'FILM',copyId:31,filmId:11,styleNos:['A'],styles:[]}]);selector.vm.$emit('loading',true);await flushPromises()
   await s.submitPlate();expect(api.createPrintPlate).not.toHaveBeenCalled()
   selector.vm.$emit('loading',false);await flushPromises();s.plateSources[0].styleNos=[];await s.submitPlate();expect(api.createPrintPlate).not.toHaveBeenCalled();w.unmount()
  })
  it('保存失败保留已选片和样式，重试沿用请求号',async()=>{
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState;await s.openPlate(frame);await flushPromises()
-  w.findComponent(PrintFilmMultiSelector).vm.$emit('update:modelValue',[{filmId:31,filmNo:'FL-001',versionId:21,styleNos:['A'],styles:[{styleNo:'A',name:'正面',inkColor:'RED'}]}]);await flushPromises()
+  w.findComponent(FilmCopySelector).vm.$emit('update:modelValue',[{model:'FILM',copyId:31,filmId:11,filmNo:'FL-001',styleNos:['A'],styles:[{styleId:101,styleNo:'A',name:'正面',inkColor:'RED'}]}]);await flushPromises()
   api.createPrintPlate.mockRejectedValueOnce(new Error('保存连接失败'));await s.submitPlate()
   expect(s.plateVisible).toBe(true);expect(s.plateSources[0].styleNos).toEqual(['A'])
   const command=api.createPrintPlate.mock.calls[0][0];await s.submitPlate()

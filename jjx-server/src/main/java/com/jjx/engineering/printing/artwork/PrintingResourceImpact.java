@@ -14,13 +14,15 @@ import java.util.*;
 /** 比较同一候选快照中处置前后的可用性；只看未完成工单的冻结工序。 */
 @Service
 public class PrintingResourceImpact {
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmDemandService filmDemand;
     private final JdbcTemplate db;private final ObjectMapper json;private final ScreenService screens;private final PrintingDemandRecipients demand;private final PrintingEventDelivery delivery;
     public PrintingResourceImpact(JdbcTemplate db,ObjectMapper json,@Lazy ScreenService screens,PrintingDemandRecipients demand,PrintingEventDelivery delivery){this.db=db;this.json=json;this.screens=screens;this.demand=demand;this.delivery=delivery;}
     @Transactional(readOnly=true)
     public Map<String,Object> plate(long plateId) {
         var plates=db.queryForList("SELECT version_id,sources_json,revision FROM engineering_screen_plate WHERE plate_id=? AND v2_registered=1",plateId);
         if(plates.isEmpty()) throw new BusinessException(404,"网版不存在");
-        var plate=plates.getFirst();var versions=new LinkedHashSet<Long>();versions.add(((Number)plate.get("version_id")).longValue());
+        var plate=plates.getFirst();if(plate.get("version_id")==null)return filmDemand.impact(plateId);
+        var versions=new LinkedHashSet<Long>();versions.add(((Number)plate.get("version_id")).longValue());
         try{if(plate.get("sources_json")!=null) for(var source:json.readTree(plate.get("sources_json").toString())) if(source.path("versionId").asLong()>0) versions.add(source.path("versionId").asLong());}
         catch(com.fasterxml.jackson.core.JsonProcessingException error){throw new BusinessException("网版来源格式异常");}
         var result=compare(versions,plateId,Set.of());result.put("plateRevision",plate.get("revision"));
@@ -48,6 +50,7 @@ public class PrintingResourceImpact {
     }
     @SuppressWarnings("unchecked")
     public void after(Map<String,Object> preview,String cycle,String resourceNo) {
+        if("FILM".equals(preview.get("model"))){filmDemand.after(preview,cycle,resourceNo);return;}
         var rows=(List<Map<String,Object>>)preview.get("gaps");if(rows.isEmpty()) return;
         var counter=screens.usablePlateCounter(rows.stream().map(row->((Number)row.get("versionId")).longValue()).distinct().toList());
         var orders=new LinkedHashMap<Long,List<Map<String,Object>>>();

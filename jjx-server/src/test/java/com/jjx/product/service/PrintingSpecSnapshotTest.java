@@ -23,6 +23,17 @@ class PrintingSpecSnapshotTest {
         ReflectionTestUtils.setField(service,"artworkService",artwork);
         ReflectionTestUtils.setField(service,"screenService",screen);
     }
+    @Test void newFilmSnapshotPublishesWithoutLegacyVersionOrPlateAndStaysFrozen() throws Exception {
+        var bindings=new com.jjx.engineering.printing.film.FilmEngineeringService(mock(com.jjx.engineering.printing.film.FilmQuery.class),mock(com.jjx.engineering.printing.film.FilmEngineeringRepository.class),json);
+        ReflectionTestUtils.setField(service,"filmBindings",bindings);
+        var snapshot="{\"model\":\"FILM\",\"filmId\":10,\"filmNo\":\"FL10\",\"filmName\":\"设计档案\",\"styles\":[{\"styleId\":20,\"styleNo\":\"ST20\",\"name\":\"正面\",\"inkColor\":\"RED\"}]}";
+        var routing=json.createObjectNode().put("routingId",7).put("routingVersion","V2").put("approveStatus",ApproveStatusEnum.APPROVED.getValue());
+        routing.putArray("items").addObject().put("itemId",901).put("majorCategory","PRINT").put("filmId",10).put("filmStyleJson",snapshot);
+        var frozen=service.freezePrinting(routing);
+        assertEquals(10,frozen.get(0).path("filmId").asInt());assertFalse(frozen.get(0).has("artworkVersionId"));
+        assertEquals("FL10",frozen.get(0).path("filmNo").asText());
+        verifyNoInteractions(artwork,db);
+    }
 
     @Test void frozenMembersKeepOrderIdentityAndRequirementsWhenCurrentVersionChanges() throws Exception {
         var routing=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree("""

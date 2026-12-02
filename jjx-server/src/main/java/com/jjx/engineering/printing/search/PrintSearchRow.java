@@ -8,6 +8,7 @@ import java.util.List;
 /** 印刷资源搜索候选行（dev-20261125-011）。未进入实物层的 ID 为 null。 */
 @Data
 public class PrintSearchRow {
+    private String model;
     private Long artworkId;
     private String artworkNo;
     private String name;

@@ -138,6 +138,8 @@ export function usePlanPersistence(context: PlanPersistenceContext) {
             processName: r.printName,
             processCategory: r.category || 'OTHER',
             majorCategory: 'PRINT',
+            filmId: r.filmId ?? null,
+            filmStyleJson: r.filmStyleJson ?? null,
             artworkVersionId: r.artworkVersionId ?? null,
             defaultPlateId: r.defaultPlateId ?? null,
             printRequirements: r.printRequirements,

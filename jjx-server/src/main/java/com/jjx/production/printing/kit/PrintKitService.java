@@ -33,6 +33,9 @@ public class PrintKitService {
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.event.PrintingEventDelivery printingEvents;
     @org.springframework.beans.factory.annotation.Autowired private KitStyleQuery styleQuery;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.ink.InkKitService inks;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmPlateService filmPlates;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringQuery filmQuery;
 
     /** 产品级预检：产品关联图案的生效版本是否有可用网版。不冒充工单确认。 */
     public Map<String, Object> productPrecheck(long productId) {
@@ -59,6 +62,10 @@ public class PrintKitService {
             item.put("gap", usable > 0 ? 0 : 1);
             items.add(item);
             if (usable == 0) gaps.add(item);
+        }
+        if(filmQuery!=null) {
+            var modern=filmQuery.productBindings(productId);
+            if(!modern.isEmpty())appendFilmRows(json.valueToTree(modern),items,gaps);
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("productId", productId);
@@ -91,6 +98,7 @@ public class PrintKitService {
         List<Map<String, Object>> checks = new ArrayList<>();
         List<Map<String, Object>> gaps = new ArrayList<>();
         boolean verified = false;
+        boolean filmModel = false;
         if (specVersionId != null) {
             var snapshots = jdbc.queryForList("""
                 SELECT snapshot_json FROM product_work_spec_item
@@ -101,6 +109,7 @@ public class PrintKitService {
                     var snapshot = json.readTree(String.valueOf(snapshots.getFirst().get("snapshot_json")));
                     var printing = snapshot == null ? null : snapshot.get("printingItems");
                     verified = printing != null && printing.isArray();
+                    if(verified)for(var row:printing)if(row.path("filmId").asLong()>0)filmModel=true;
                     var versions=new ArrayList<Long>();
                     if(verified) printing.forEach(row->{if(row.path("artworkVersionId").asLong()>0) versions.add(row.path("artworkVersionId").asLong());});
                     var counter=screenService.usablePlateCounter(versions);
@@ -120,7 +129,13 @@ public class PrintKitService {
                     }
                     java.util.Set<Long> copyCoveredArtworks = styleQuery==null ? java.util.Set.of() : styleQuery.artworksWithAvailableCopy(styleOwner.values());
                     java.util.Set<String> reportedStyleGaps = new java.util.HashSet<>();
+                    if(verified && filmBindings!=null) {
+                        var modern=json.createArrayNode();
+                        for(var row:printing)if(row.path("filmId").asLong()>0)modern.add(row);
+                        if(!modern.isEmpty())appendFilmRows(modern,checks,gaps);
+                    }
                     if (verified) for (var row : printing) {
+                        if(row.path("filmId").asLong()>0)continue;
                         long versionId = row.path("artworkVersionId").asLong();
                         long routingItemId = row.path("routingItemId").asLong();
                         if (versionId <= 0 || routingItemId <= 0 || !row.path("requirements").isObject()) {
@@ -176,6 +191,7 @@ public class PrintKitService {
         result.put("checks", checks);
         result.put("gaps", gaps);
         result.put("verified", verified);
+        result.put("bindingModel",filmModel?"FILM":"LEGACY");
         result.put("verificationMessage", verified ? null : "规范印刷快照缺失或不完整，网版需求未核验");
         result.put("warnings", dieWarnings(((Number) order.get("productId")).longValue()));
         boolean inkVerified = true;
@@ -238,6 +254,33 @@ public class PrintKitService {
             gaps.add(item);
         }
         return judged;
+    }
+    /** 新模型只按冻结样式核验；已发布要求不回查当前档案/样式来改写历史。 */
+    private void appendFilmRows(com.fasterxml.jackson.databind.JsonNode rows,List<Map<String,Object>> checks,List<Map<String,Object>> gaps) {
+        var evaluator=filmPlates.evaluator();Set<Long> needed=new LinkedHashSet<>();
+        List<com.fasterxml.jackson.databind.node.ObjectNode> bindings=new ArrayList<>();
+        for(var row:rows) {
+            var raw=row.path("filmStyleJson");
+            var binding=filmBindings.frozen(row.path("filmId").asLong(),raw.isTextual()?raw.asText():raw.toString());
+            bindings.add(binding);needed.addAll(filmPlates.styleIds(binding));
+        }
+        Set<Long> copies=filmPlates.availableCopies(needed);int index=0;
+        for(var row:rows) {
+            var binding=bindings.get(index++);var raw=row.path("requirements");
+            var requirements=screenService.validateRequirements(raw.isTextual()?raw.asText():raw.toString());
+            for(var style:binding.path("styles")) {
+                long id=style.path("styleId").asLong();var single=binding.deepCopy();single.putArray("styles").add(style);
+                int boards=evaluator.apply(single,requirements).size();
+                for(String type:List.of("SCREEN_PLATE","FILM_COPY")) {
+                    boolean available=type.equals("SCREEN_PLATE")?boards>0:copies.contains(id);
+                    var item=new LinkedHashMap<String,Object>();item.put("resourceType",type);item.put("routingItemId",row.path("routingItemId").asLong());
+                    item.put("processName",row.path("processName").asText());item.put("styleId",id);item.put("styleNo",style.path("styleNo").asText());
+                    item.put("resourceKey",type+":STYLE:"+id);item.put("resourceCode",binding.path("filmNo").asText());
+                    item.put("resourceName",style.path("name").asText());item.put("need",1);item.put("available",available?1:0);item.put("gap",available?0:1);item.put("unit","项");
+                    checks.add(item);if(!available)gaps.add(item);
+                }
+            }
+        }
     }
 
     /** 批量 IN 的占位符，避免在 SQL 里拼字符串值。 */

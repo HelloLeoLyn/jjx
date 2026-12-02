@@ -45,6 +45,11 @@ export function printingColor(row: SpecProcessRow): string | undefined {
 }
 export function printingIdentity(row: SpecProcessRow): string {
   const binding = printingBinding(row)
+  if (binding.filmId) {
+    try { const snapshot = typeof binding.filmStyleJson === 'string' ? JSON.parse(binding.filmStyleJson) : binding.filmStyleJson
+      return [snapshot?.filmNo || binding.filmNo || ('档案 #' + binding.filmId), snapshot?.filmName || binding.filmName].filter(Boolean).join(' / ')
+    } catch { return '菲林档案快照格式异常' }
+  }
   if (!binding.artworkVersionId) return '图案版本未记录'
   return `${binding.artworkNo || '图案'} / ${binding.artworkVersionNo || binding.artworkVersionId}`
 }

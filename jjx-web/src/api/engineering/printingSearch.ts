@@ -3,6 +3,7 @@ import type { R, PageResult } from '@/types'
 
 /** 印刷资源搜索候选（dev-20261125-011） */
 export interface PrintSearchRow {
+  model?: string
   artworkId?: number
   artworkNo?: string
   name?: string

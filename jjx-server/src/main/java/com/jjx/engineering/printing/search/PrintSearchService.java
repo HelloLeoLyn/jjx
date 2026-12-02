@@ -18,6 +18,10 @@ import java.util.Objects;
 public class PrintSearchService {
 
     private final PrintSearchRepository repository;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.production.printing.PrintUseService printUse;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmPlateService filmPlates;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.screen.ScreenService screens;
 
     public IPage<PrintSearchRow> search(PrintSearchOption option) {
         if (option == null || !StringUtils.hasText(option.getQ())) {
@@ -30,11 +34,30 @@ public class PrintSearchService {
             throw new BusinessException("生产场景搜索需携带所属上下文");
         }
         List<String> tokens = tokenize(option.getQ());
+        if("PRODUCTION".equalsIgnoreCase(option.getScene()) && printUse!=null) {
+            var plan=option.getExecutionId()!=null?printUse.requireExecutionPlan(option.getExecutionId()):printUse.requirePlan(option.getSpecVersionId(),option.getRoutingItemId());
+            if(plan.filmId()!=null) {
+                var snapshot=filmBindings.frozen(plan.filmId(),plan.filmStyleJson());
+                var candidates=filmPlates.candidates(snapshot,screens.validateRequirements(plan.requirements()));
+                var rows=new ArrayList<PrintSearchRow>();
+                for(var candidate:candidates) {
+                    String text=Objects.toString(candidate.get("plateNo"),"")+" "+Objects.toString(candidate.get("frameNo"),"")+" "+snapshot.path("filmNo").asText();
+                    if(!tokens.stream().allMatch(token->text.toLowerCase().contains(token.toLowerCase())))continue;
+                    var row=new PrintSearchRow();row.setModel("FILM");row.setFilmId(plan.filmId());row.setFilmNo(snapshot.path("filmNo").asText());
+                    row.setPlateId(((Number)candidate.get("plateId")).longValue());row.setPlateNo(Objects.toString(candidate.get("plateNo"),""));
+                    row.setFrameId(((Number)candidate.get("frameId")).longValue());row.setFrameNo(Objects.toString(candidate.get("frameNo"),""));
+                    row.setSourcesJson(Objects.toString(candidate.get("sourcesJson"),null));row.setAvailability(true);row.setDisplayName(text);rows.add(row);
+                }
+                var page=new Page<PrintSearchRow>(safe(option.getPageNum(),1),Math.min(safe(option.getPageSize(),10),100));page.setTotal(rows.size());
+                int from=(int)Math.min(rows.size(),(page.getCurrent()-1)*page.getSize()),to=(int)Math.min(rows.size(),from+page.getSize());
+                page.setRecords(rows.subList(from,to));return page;
+            }
+        }
         if (tokens.isEmpty()) {
             return new Page<>(safe(option.getPageNum(), 1), safe(option.getPageSize(), 10));
         }
         Page<PrintSearchRow> page = new Page<>(safe(option.getPageNum(), 1), Math.min(safe(option.getPageSize(), 10), 100));
-        boolean platesOnly = "PLATE".equalsIgnoreCase(option.getScene());
+        boolean platesOnly = "PLATE".equalsIgnoreCase(option.getScene()) || "PRODUCTION".equalsIgnoreCase(option.getScene());
         boolean stylesOnly = "STYLE".equalsIgnoreCase(option.getScene());
         // 排名表达式含绑定参数，保留为子查询计数，避免分页优化器生成带 ORDER BY 的聚合。
         if (platesOnly || stylesOnly) page.setOptimizeCountSql(false);

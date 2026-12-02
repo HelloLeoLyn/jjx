@@ -321,20 +321,12 @@
                 </el-table-column>
                 <el-table-column label="网版/菲林" min-width="240">
                   <template #default="{ row }">
-                    <PrintStyleSelector
-                      :plate-id="row.defaultPlateId"
-                      :plate-no="row.defaultPlateNo"
-                      :artwork-name="row.artworkName"
-                      :version-no="row.artworkVersionNo"
-                      :requirements="row.printRequirements"
-                      @select="(item: PrintSearchRow) => onPickStyle(row, item)"
-                      @clear="clearPlate(row)"
-                    />
+                    <FilmBindingSelector :film-id="row.filmId" :film-style-json="row.filmStyleJson" :requirements="row.printRequirements" :plate-id="row.defaultPlateId" :plate-no="row.defaultPlateNo" :legacy-label="[row.artworkNo, row.artworkVersionNo].filter(Boolean).join(' / ')" @change="patch => onFilmBindingChange(row, patch)" />
                   </template>
                 </el-table-column>
                 <el-table-column label="关联资料" width="110" align="center">
                   <template #default="{ row }">
-                    <PrintPlateDetails
+                    <PrintPlateDetails v-if="!row.filmId"
                       :row="row"
                       :read-only="false"
                       :show-styles="false"
@@ -436,6 +428,7 @@
 </template>
 
 <script setup lang="ts">
+import FilmBindingSelector from '@/components/printing/FilmBindingSelector.vue'
 import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import Sortable from 'sortablejs'
 import RouteRemarkAutocomplete from './RouteRemarkAutocomplete.vue'
@@ -608,37 +601,13 @@ function setPrintColor(row: any, value: string) {
   syncToParent()
 }
 
-/** 选择样式只更新印刷要求；旧油墨字段保留为历史记录。 */
-async function onPickStyle(row: any, item: PrintSearchRow) {
-  if (!item?.versionId || !item.styleNo || (item.plateId && item.availability !== true)) {
-    ElMessage.warning('请选择已放行且关联资料可用的网版样式')
-    return
+function onFilmBindingChange(row: any, patch: any) {
+  const color = getPrintColor(row)
+  Object.assign(row, patch)
+  if (Object.prototype.hasOwnProperty.call(patch, 'filmId')) {
+    clearLegacyResourceText(row)
+    if (!patch.filmId) setPrintParam(row, 'colorNo', color)
   }
-  const requirements = JSON.parse(row.printRequirements || '{}')
-  const old = requirements.styles?.length === 1 ? requirements.styles[0] : undefined
-  const sameStyle = old?.versionId === item.versionId && old?.styleNo === item.styleNo
-  requirements.styles = [
-    {
-      versionId: item.versionId,
-      styleNo: item.styleNo,
-      inkColor: sameStyle && Object.prototype.hasOwnProperty.call(old, 'inkColor') ? (old.inkColor ?? '') : (item.inkColor ?? ''),
-    },
-  ]
-  row.printRequirements = JSON.stringify(requirements)
-  if (!sameStyle) row.processName = item.styleName || item.styleNo
-  row.artworkVersionId = Number(item.versionId)
-  row.artworkNo = item.artworkNo || ''
-  row.artworkName = item.name || ''
-  row.artworkVersionNo = item.versionNo || ''
-  row.defaultPlateId = item.plateId ? Number(item.plateId) : null
-  row.defaultPlateNo = item.plateNo || ''
-  row.defaultFrameNo = item.frameNo || ''
-  // 单样式色号只保存在工序要求；解除绑定时再转为手工色号。
-  const params = JSON.parse(row.customProcessParams || '{}')
-  delete params.colorNo
-  row.customProcessParams = JSON.stringify(params)
-  clearLegacyResourceText(row)
-  // 不从实测目数/张力推导固定工艺上下限，更换网版也保留已有要求。
   syncToParent()
 }
 function clearLegacyResourceText(row: any) {
@@ -652,24 +621,6 @@ function clearLegacyResourceText(row: any) {
     /* 无法解析的旧参数保留，避免丢失其他工序内容。 */
   }
 }
-function clearPlate(row: any) {
-  const color = getPrintColor(row)
-  row.artworkVersionId = null
-  row.artworkNo = ''
-  row.artworkName = ''
-  row.artworkVersionNo = ''
-  row.defaultPlateId = null
-  row.defaultPlateNo = ''
-  row.defaultFrameNo = ''
-  row._printSourcesJson = null
-  const requirements = JSON.parse(row.printRequirements || '{}')
-  delete requirements.styles
-  row.printRequirements = JSON.stringify(requirements)
-  setPrintParam(row, 'colorNo', color)
-  clearLegacyResourceText(row)
-  syncToParent()
-}
-
 function isFirstPrint(row: any) {
   return printRows.value.indexOf(row) <= 0
 }

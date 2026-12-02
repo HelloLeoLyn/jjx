@@ -26,9 +26,12 @@ public class PrintUseService {
     private final ObjectMapper json;
     private final com.jjx.engineering.printing.artwork.ArtworkService artworkService;
     private final com.jjx.engineering.printing.screen.ScreenService screenService;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;
 
     /** 只读取规范明细中的冻结要求；资料缺失不能回退当前路线或旧网框参数。 */
-    public record Plan(Long artworkVersionId, Long defaultPlateId, String requirements) {}
+    public record Plan(Long artworkVersionId, Long defaultPlateId, String requirements,Long filmId,String filmStyleJson) {
+        public Plan(Long artworkVersionId,Long defaultPlateId,String requirements){this(artworkVersionId,defaultPlateId,requirements,null,null);}
+    }
 
     @Transactional(readOnly = true)
     public Plan requirePlan(Long specVersionId, Long routingItemId) {
@@ -46,8 +49,14 @@ public class PrintUseService {
             Plan plan = null;
             for (var row : snapshot.path("printingItems")) {
                 if (row.path("routingItemId").asLong() != routingItemId) continue;
-                if (plan != null || row.path("artworkVersionId").asLong() <= 0 || !row.path("requirements").isObject())
+                if (plan != null || (row.path("filmId").asLong()<=0 && row.path("artworkVersionId").asLong() <= 0) || !row.path("requirements").isObject())
                     throw new BusinessException(422, "规范印刷要求不完整或工序行重复，不能开工");
+                if(row.path("filmId").asLong()>0) {
+                    var raw=row.path("filmStyleJson");
+                    var bindingSnapshot=filmBindings.frozen(row.path("filmId").asLong(),raw.isTextual()?raw.asText():raw.toString());
+                    plan=new Plan(null,row.hasNonNull("defaultPlateId")?row.path("defaultPlateId").asLong():null,
+                            row.path("requirements").toString(),row.path("filmId").asLong(),bindingSnapshot.toString());continue;
+                }
                 plan = new Plan(row.path("artworkVersionId").longValue(),
                         row.hasNonNull("defaultPlateId") ? row.get("defaultPlateId").longValue() : null,
                         row.get("requirements").toString());
@@ -70,6 +79,12 @@ public class PrintUseService {
         if (!"PRINT".equals(row.get("major_category"))) throw new BusinessException(422, "该工序不是印刷工序");
         return row;
     }
+    @Transactional(readOnly=true)
+    public Plan requireExecutionPlan(long executionId) {
+        var identity=executionIdentity(executionId,false);
+        return requirePlan(identity.get("work_spec_version_id") instanceof Number n?n.longValue():null,
+                identity.get("routing_item_id") instanceof Number n?n.longValue():null);
+    }
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> start(PrintUseCommands c) {
@@ -85,10 +100,13 @@ public class PrintUseService {
                 || (c.routingItemId()!=null && !c.routingItemId().equals(routingId))
                 || (c.versionId()!=null && !c.versionId().equals(plan.artworkVersionId())))
             throw new BusinessException(422, "用版指令与工单绑定的规范印刷要求不一致");
-        long plateVersion = plan.artworkVersionId();
+        Long plateVersion = plan.artworkVersionId();
         // 版本→框→版→执行；参数复核在写用版段之前，备用版不修改已发布规范。
-        artworkService.requireUsableVersion(plateVersion);
-        screenService.requireUsablePlate(plateVersion, c.plateId(), plan.requirements());
+        if(plan.filmId()!=null) screenService.requireUsableFilmPlate(c.plateId(),plan.filmStyleJson(),plan.requirements());
+        else {
+            artworkService.requireUsableVersion(plateVersion);
+            screenService.requireUsablePlate(plateVersion, c.plateId(), plan.requirements());
+        }
         screenService.requireAvailableForUse(c.plateId(),c.executionId(),null);
         if (!identity.equals(executionIdentity(c.executionId(), true)))
             throw new BusinessException(409, "工单印刷要求已变化，请刷新");
@@ -105,6 +123,7 @@ public class PrintUseService {
         snapshot.put("specVersionId", specId);
         snapshot.put("routingItemId", routingId);
         snapshot.put("versionId", plateVersion);
+        if(plan.filmId()!=null){snapshot.put("filmId",plan.filmId());snapshot.put("filmStyleJson",filmBindings.frozen(plan.filmId(),plan.filmStyleJson()));}
         snapshot.put("plateId", c.plateId());
         snapshot.put("operator", operator);
         snapshot.put("requirements",screenService.validateRequirements(plan.requirements()));

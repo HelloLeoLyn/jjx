@@ -189,6 +189,8 @@ export interface SampleProcess {
   artworkVersionNo?: string
   defaultPlateNo?: string
   defaultFrameNo?: string
+  filmId?: number | null
+  filmStyleJson?: string | null
   artworkVersionId?: number | null
   defaultPlateId?: number | null
   printRequirements?: string
@@ -217,6 +219,8 @@ export interface SampleProcess {
 }
 
 export interface SampleProcessPlanItem {
+  filmId?: number | null
+  filmStyleJson?: string | null
   artworkVersionId?: number | null
   defaultPlateId?: number | null
   printRequirements?: string

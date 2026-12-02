@@ -44,19 +44,13 @@
                 />
               </template>
             </el-table-column>
-            <el-table-column label="图案版本 / 默认实体版" min-width="260">
-              <template #default="{ row }">
-                <PrintResourceSelector scene="PLATE" :model-value="row.artworkVersionId ? { versionId: row.artworkVersionId, displayName: [row.artworkNo, row.artworkVersionNo || row.artworkVersionId].filter(Boolean).join(' / ') } : null" :disabled="readonly || row.status !== ProcessStatusEnum.TODO.value"
-                  :placeholder="row.artworkVersionId ? `${row.artworkNo || '图案'} / ${row.artworkVersionNo || row.artworkVersionId}` : '选择图案版本（未定稿可留空）'"
-                  @select="resource => selectPlanVersion(row, resource)"
-                  @clear="selectPlanVersion(row, null)" />
-                <span>建议网版：{{ row.defaultPlateNo || row.defaultPlateId || '未指定' }}</span>
-                <el-button v-if="!readonly && row.status === ProcessStatusEnum.TODO.value" link @click="selectPlanVersion(row, null)">清空建议版</el-button>
-              </template>
-            </el-table-column>
+            <el-table-column label="菲林档案 / 样式 / 建议网版" min-width="320"><template #default="{ row }">
+              <FilmBindingSelector :film-id="row.filmId" :film-style-json="row.filmStyleJson" :requirements="row.printRequirements" :plate-id="row.defaultPlateId" :plate-no="row.defaultPlateNo" :disabled="readonly || row.status !== ProcessStatusEnum.TODO.value" :legacy-label="[row.artworkNo, row.artworkVersionNo].filter(Boolean).join(' / ')" @change="patch => { Object.assign(row, patch); row.selectedActualResource = null; row.selectedActualPlateId = null }" />
+            </template></el-table-column>
             <el-table-column label="实际实体版" min-width="240">
               <template #default="{ row }">
-                <PrintResourceSelector scene="PLATE" v-if="row.status === ProcessStatusEnum.TODO.value" :disabled="readonly || row.advancing"
+                <FilmPlateSelector v-if="row.filmId && row.status === ProcessStatusEnum.TODO.value" :film-id="row.filmId" :film-style-json="row.filmStyleJson" :requirements="row.printRequirements" :model-value="row.selectedActualPlateId" :disabled="readonly || row.advancing" @select="resource => { row.selectedActualResource = resource; row.selectedActualPlateId = resource?.plateId ?? null }" />
+                <PrintResourceSelector scene="PLATE" v-else-if="row.status === ProcessStatusEnum.TODO.value" :disabled="readonly || row.advancing"
                   :model-value="row.selectedActualResource ?? null"
                   @select="resource => selectActualPlate(row, resource)"
                   @clear="row.selectedActualResource = null; row.selectedActualPlateId = null" />
@@ -66,7 +60,7 @@
             </el-table-column>
             <el-table-column label="工序样式" min-width="330"><template #default="{ row }">
               <span>{{ requirementStyles(row) }}</span>
-              <PrintPlateDetails :row="row" :read-only="readonly || row.status !== ProcessStatusEnum.TODO.value" @update:requirements="v => row.printRequirements = v" />
+              <PrintPlateDetails v-if="!row.filmId" :row="row" :read-only="readonly || row.status !== ProcessStatusEnum.TODO.value" @update:requirements="v => row.printRequirements = v" />
             </template></el-table-column>
             <el-table-column label="固定印刷要求" min-width="300">
               <template #default="{ row }">
@@ -268,6 +262,8 @@
 </template>
 
 <script setup lang="ts">
+import FilmBindingSelector from '@/components/printing/FilmBindingSelector.vue'
+import FilmPlateSelector from '@/components/printing/FilmPlateSelector.vue'
 import type { PrintSearchRow } from '@/api/engineering/printingSearch'
 import PrintResourceSelector from '@/components/Selector/PrintResourceSelector.vue'
 import PrintPlateDetails from '@/components/printing/PrintPlateDetails.vue'
