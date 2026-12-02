@@ -15,6 +15,19 @@
 
     <el-card shadow="never">
       <el-table :data="rows" v-loading="loading" border stripe size="small">
+        <el-table-column label="图片" width="80" align="center">
+          <template #default="{ row }">
+            <el-image
+              v-if="row.imageFileId"
+              :src="attachmentApi.downloadUrl(row.imageFileId)"
+              :preview-src-list="[attachmentApi.downloadUrl(row.imageFileId)]"
+              preview-teleported
+              fit="cover"
+              style="width: 44px; height: 44px"
+            />
+            <span v-else class="muted">无</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="styleNo" label="样式编号" width="150" />
         <el-table-column prop="name" label="名称" min-width="140" show-overflow-tooltip />
         <el-table-column prop="colorNo" label="色号" width="110" />
@@ -22,13 +35,16 @@
         <el-table-column prop="printSide" label="印法" width="90" />
         <el-table-column prop="finish" label="表面效果" width="120" show-overflow-tooltip />
         <el-table-column prop="mesh" label="目数" width="80" align="center" />
+        <el-table-column label="产品" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.productName || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="所属菲林" width="100" align="center">
+          <template #default="{ row }">{{ row.filmRefCount ?? 0 }} 张</template>
+        </el-table-column>
         <el-table-column label="状态" width="90" align="center">
           <template #default="{ row }">
             <el-tag size="small" :type="statusEnum.getTagProps(row.status).type">{{ statusEnum.getLabel(row.status) }}</el-tag>
           </template>
-        </el-table-column>
-        <el-table-column label="被引用" width="90" align="center">
-          <template #default="{ row }">{{ row.filmRefCount ?? 0 }} 档案</template>
         </el-table-column>
         <el-table-column label="操作" width="100" align="center">
           <template #default="{ row }">
@@ -46,8 +62,24 @@
       />
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="form.styleId ? '编辑样式' : '新增样式'" width="560px" append-to-body>
+    <el-dialog v-model="dialogVisible" :title="form.styleId ? '编辑样式' : '新增样式'" width="620px" append-to-body>
       <el-form label-width="96px">
+        <el-form-item label="样式图片">
+          <div class="image-field">
+            <el-image
+              v-if="imagePreview"
+              :src="imagePreview"
+              :preview-src-list="[imagePreview]"
+              preview-teleported
+              fit="cover"
+              class="image-preview"
+            />
+            <el-upload :auto-upload="false" :show-file-list="false" accept="image/*" :on-change="onFileChange">
+              <el-button :icon="Upload">{{ imagePreview ? '更换图片' : '上传图片' }}</el-button>
+            </el-upload>
+            <el-button v-if="imagePreview" link type="danger" @click="clearImage">移除</el-button>
+          </div>
+        </el-form-item>
         <el-form-item label="名称" required><el-input v-model="form.name" maxlength="200" /></el-form-item>
         <el-form-item label="色号"><el-input v-model="form.colorNo" maxlength="100" /></el-form-item>
         <el-form-item label="油墨"><el-input v-model="form.inkNo" maxlength="200" /></el-form-item>
@@ -59,6 +91,34 @@
         </el-form-item>
         <el-form-item label="表面效果"><el-input v-model="form.finish" maxlength="100" /></el-form-item>
         <el-form-item label="目数"><el-input-number v-model="form.mesh" :min="1" :max="10000" /></el-form-item>
+        <el-form-item label="产品">
+          <el-select
+            v-model="form.productId"
+            filterable
+            remote
+            clearable
+            :remote-method="searchProducts"
+            :loading="productsLoading"
+            placeholder="搜索产品编码或名称"
+            style="width: 100%"
+          >
+            <el-option v-for="product in products" :key="product.productId" :value="product.productId" :label="`${product.productCode} ${product.productName}`" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="菲林" required>
+          <el-select
+            v-model="form.filmIds"
+            multiple
+            filterable
+            remote
+            :remote-method="searchFilms"
+            :loading="filmsLoading"
+            placeholder="搜索菲林编号或名称"
+            style="width: 100%"
+          >
+            <el-option v-for="film in films" :key="film.filmId" :value="film.filmId" :label="`${film.filmNo} ${film.name || ''}`" />
+          </el-select>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -69,11 +129,13 @@
 </template>
 
 <script setup lang="ts">
-/** 印刷样式列表（dev-20261202-003）：样式是独立对象，可被多张档案复用。 */
+/** 印刷样式列表（dev-20261202-003 / 013）：样式是独立对象，可被多张菲林复用；可挂图片、产品与菲林。 */
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Plus, Refresh, Search, Upload } from '@element-plus/icons-vue'
 import { filmModelApi } from '@/api/product/film'
+import { attachmentApi } from '@/api/system/attachment'
+import { listProductPage, searchProduct } from '@/api/product'
 import { FilmRecordStatusEnum } from '@/enums/product/film'
 
 defineOptions({ name: 'FilmStyles' })
@@ -88,7 +150,25 @@ const pageSize = ref(20)
 const total = ref(0)
 
 const dialogVisible = ref(false)
-const form = reactive({ styleId: 0, name: '', colorNo: '', inkNo: '', printSide: '', finish: '', mesh: undefined as number | undefined })
+const form = reactive({
+  styleId: 0,
+  name: '',
+  colorNo: '',
+  inkNo: '',
+  printSide: '',
+  finish: '',
+  mesh: undefined as number | undefined,
+  imageFileId: undefined as number | undefined,
+  productId: undefined as number | undefined,
+  filmIds: [] as number[],
+})
+const pendingImage = ref<File | null>(null)
+const imagePreview = ref('')
+
+const films = ref<{ filmId: number; filmNo: string; name?: string }[]>([])
+const filmsLoading = ref(false)
+const products = ref<{ productId: number; productCode: string; productName: string }[]>([])
+const productsLoading = ref(false)
 
 async function load() {
   loading.value = true
@@ -110,8 +190,49 @@ function reset() {
   load()
 }
 
+async function searchFilms(keywordText = '') {
+  filmsLoading.value = true
+  try {
+    const result: any = await filmModelApi.films({ keyword: keywordText.trim() || undefined, pageNum: 1, pageSize: 100 })
+    films.value = result?.data?.records || []
+  } catch {
+    films.value = []
+  } finally {
+    filmsLoading.value = false
+  }
+}
+
+async function searchProducts(keywordText = '') {
+  productsLoading.value = true
+  try {
+    const result: any = keywordText.trim()
+      ? await searchProduct(keywordText.trim())
+      : await listProductPage({ pageNum: 1, pageSize: 50 })
+    products.value = result?.data?.records || result?.data?.list || result?.data || []
+  } catch {
+    products.value = []
+  } finally {
+    productsLoading.value = false
+  }
+}
+
 function openCreate() {
-  Object.assign(form, { styleId: 0, name: '', colorNo: '', inkNo: '', printSide: '', finish: '', mesh: undefined })
+  Object.assign(form, {
+    styleId: 0,
+    name: '',
+    colorNo: '',
+    inkNo: '',
+    printSide: '',
+    finish: '',
+    mesh: undefined,
+    imageFileId: undefined,
+    productId: undefined,
+    filmIds: [],
+  })
+  pendingImage.value = null
+  imagePreview.value = ''
+  void searchFilms('')
+  void searchProducts('')
   dialogVisible.value = true
 }
 
@@ -124,25 +245,60 @@ function openEdit(row: any) {
     printSide: row.printSide || '',
     finish: row.finish || '',
     mesh: row.mesh ?? undefined,
+    imageFileId: row.imageFileId ?? undefined,
+    productId: row.productId ?? undefined,
+    filmIds: Array.isArray(row.filmIds) ? [...row.filmIds] : [],
   })
+  pendingImage.value = null
+  imagePreview.value = row.imageFileId ? attachmentApi.downloadUrl(Number(row.imageFileId)) : ''
+  void searchFilms('')
+  void searchProducts('')
   dialogVisible.value = true
+}
+
+function onFileChange(file: any) {
+  const raw: File | undefined = file?.raw
+  if (!raw) return
+  if (raw.size > 10 * 1024 * 1024) return ElMessage.warning('图片不能超过 10MB')
+  pendingImage.value = raw
+  imagePreview.value = URL.createObjectURL(raw)
+}
+
+function clearImage() {
+  pendingImage.value = null
+  imagePreview.value = ''
+  form.imageFileId = undefined
 }
 
 async function save() {
   if (saving.value) return
   if (!form.name.trim()) return ElMessage.warning('请填写样式名称')
+  if (!form.styleId && !form.filmIds.length) return ElMessage.warning('请至少选择一张菲林')
   saving.value = true
   try {
     const payload = {
       name: form.name.trim(),
+      imageFileId: form.imageFileId,
+      productId: form.productId,
+      filmIds: [...form.filmIds],
       colorNo: form.colorNo.trim() || undefined,
       inkNo: form.inkNo.trim() || undefined,
       printSide: form.printSide || undefined,
       finish: form.finish.trim() || undefined,
       mesh: form.mesh || undefined,
     }
-    if (form.styleId) await filmModelApi.updateStyle(form.styleId, payload)
-    else await filmModelApi.createStyle(payload)
+    let styleId = form.styleId
+    if (styleId) await filmModelApi.updateStyle(styleId, payload)
+    else {
+      const created: any = await filmModelApi.createStyle(payload)
+      styleId = Number(created?.data?.styleId || 0)
+    }
+    if (pendingImage.value && styleId) {
+      const uploaded: any = await attachmentApi.upload(pendingImage.value, 'film-style', styleId)
+      const fileId = Number(uploaded?.data || 0)
+      // 上传后回写附件ID：带上完整字段，避免后端 update 因缺 name 被拒
+      if (fileId) await filmModelApi.updateStyle(styleId, { ...payload, imageFileId: fileId })
+    }
     dialogVisible.value = false
     ElMessage.success('样式已保存')
     await load()
@@ -158,4 +314,7 @@ onMounted(load)
 
 <style scoped>
 .search-card { margin-bottom: 16px; }
+.muted { color: #c0c4cc; font-size: 12px; }
+.image-field { display: flex; align-items: center; gap: 12px; }
+.image-preview { width: 64px; height: 64px; border-radius: 4px; }
 </style>

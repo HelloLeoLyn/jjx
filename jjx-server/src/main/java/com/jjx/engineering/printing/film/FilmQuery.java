@@ -73,7 +73,8 @@ public class FilmQuery {
 
     List<Map<String, Object>> styles(String keyword, int pageSize, int offset) {
         StringBuilder sql = new StringBuilder("""
-            SELECT style_id AS styleId, style_no AS styleNo, name, color_no AS colorNo, ink_no AS inkNo,
+            SELECT style_id AS styleId, style_no AS styleNo, name, image_file_id AS imageFileId,
+                   product_id AS productId, color_no AS colorNo, ink_no AS inkNo,
                    print_side AS printSide, finish, mesh, status, lock_version AS revision,
                    create_by AS createBy, create_time AS createTime
             FROM style WHERE 1=1
@@ -118,11 +119,28 @@ public class FilmQuery {
 
     Map<String, Object> style(long styleId) {
         List<Map<String, Object>> rows = jdbc.queryForList("""
-            SELECT style_id AS styleId, style_no AS styleNo, name, color_no AS colorNo, ink_no AS inkNo,
+            SELECT style_id AS styleId, style_no AS styleNo, name, image_file_id AS imageFileId,
+                   product_id AS productId, color_no AS colorNo, ink_no AS inkNo,
                    print_side AS printSide, finish, mesh, status, lock_version AS revision
             FROM style WHERE style_id=?
             """, styleId);
         return rows.isEmpty() ? null : rows.getFirst();
+    }
+
+    List<Map<String, Object>> productsByIds(Collection<Long> productIds) {
+        if (productIds == null || productIds.isEmpty()) return List.of();
+        return jdbc.queryForList("SELECT product_id AS productId, product_code AS productCode, product_name AS productName "
+                + "FROM product WHERE product_id IN (" + marks(productIds.size()) + ")", productIds.toArray());
+    }
+
+    List<Long> filmIdsOfStyle(long styleId) {
+        return jdbc.queryForList("SELECT film_id FROM film_style_rel WHERE style_id=? ORDER BY film_id",
+                Long.class, styleId);
+    }
+
+    long copyCoverageOfStyle(long styleId) {
+        Long count = jdbc.queryForObject("SELECT COUNT(*) FROM film_copy_style WHERE style_id=?", Long.class, styleId);
+        return count == null ? 0L : count;
     }
 
     List<Map<String, Object>> stylesOfFilms(Collection<Long> filmIds) {

@@ -10,7 +10,8 @@ public final class FilmCommands {
 
     /** 新建样式：给了 styleId 复用已有，否则按字段新建（编号由后端生成）。 */
     public record StyleInput(Long styleId, String name, String colorNo, String inkNo,
-                             String printSide, String finish, Integer mesh) {}
+                             String printSide, String finish, Integer mesh,
+                             Long imageFileId, Long productId, List<Long> filmIds) {}
 
     /** 新建档案：叶子给 styles；组合给 childFilmIds。 */
     public record Create(String filmNo, String name, Long designFileId, List<StyleInput> styles,

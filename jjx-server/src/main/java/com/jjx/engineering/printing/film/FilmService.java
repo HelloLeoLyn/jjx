@@ -172,10 +172,25 @@ public class FilmService {
         List<Long> ids = new ArrayList<>();
         for (Map<String, Object> row : rows) ids.add(((Number) row.get("styleId")).longValue());
         Map<Long, Integer> refs = query.filmRefCounts(ids);
+        java.util.Set<Long> productIds = new LinkedHashSet<>();
+        for (Map<String, Object> row : rows)
+            if (row.get("productId") instanceof Number number) productIds.add(number.longValue());
+        Map<Long, Map<String, Object>> products = new LinkedHashMap<>();
+        for (Map<String, Object> product : query.productsByIds(productIds))
+            products.put(((Number) product.get("productId")).longValue(), product);
         List<Map<String, Object>> records = new ArrayList<>(rows.size());
         for (Map<String, Object> row : rows) {
+            long styleId = ((Number) row.get("styleId")).longValue();
             Map<String, Object> item = new LinkedHashMap<>(row);
-            item.put("filmRefCount", refs.getOrDefault(((Number) row.get("styleId")).longValue(), 0));
+            item.put("filmRefCount", refs.getOrDefault(styleId, 0));
+            item.put("filmIds", query.filmIdsOfStyle(styleId));
+            if (row.get("productId") instanceof Number number) {
+                Map<String, Object> product = products.get(number.longValue());
+                if (product != null) {
+                    item.put("productCode", product.get("productCode"));
+                    item.put("productName", product.get("productName"));
+                }
+            }
             records.add(item);
         }
         Map<String, Object> result = new LinkedHashMap<>();
@@ -189,8 +204,12 @@ public class FilmService {
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> createStyle(FilmCommands.StyleInput input) {
         String user = requireUser();
+        check(input != null, "缺少样式信息");
+        check(input.filmIds() != null && !input.filmIds().isEmpty(), "请至少选择一张菲林");
         long styleId = createStyleInternal(input, user);
+        syncStyleFilms(styleId, input.filmIds(), user);
         Map<String, Object> result = new LinkedHashMap<>(query.style(styleId));
+        result.put("filmIds", query.filmIdsOfStyle(styleId));
         result.put("revision", 0);
         return result;
     }
@@ -204,13 +223,26 @@ public class FilmService {
         String name = optionalText(input.name(), 200, "样式名称");
         check(name != null, "请填写样式名称");
         if (input.mesh() != null) check(input.mesh() > 0, "目数必须大于 0");
+        // 79：已被实体片覆盖的样式，关键字段（色号/油墨/印法/表面效果/目数）不允许改，只能停用另建
+        if (query.copyCoverageOfStyle(styleId) > 0) {
+            boolean keyChanged = differs(input.colorNo(), style.get("colorNo"))
+                    || differs(input.inkNo(), style.get("inkNo"))
+                    || differs(input.printSide(), style.get("printSide"))
+                    || differs(input.finish(), style.get("finish"))
+                    || (input.mesh() != null && !input.mesh().equals(style.get("mesh")));
+            check(!keyChanged, "样式已被实体片覆盖，关键字段不可修改；请停用后另建新样式");
+        }
         jdbc.update("""
-            UPDATE style SET name=?,color_no=?,ink_no=?,print_side=?,finish=?,mesh=?,lock_version=lock_version+1,
+            UPDATE style SET name=?,image_file_id=COALESCE(?,image_file_id),product_id=COALESCE(?,product_id),
+                   color_no=?,ink_no=?,print_side=?,finish=?,mesh=?,lock_version=lock_version+1,
                    update_by=?,update_time=NOW(3) WHERE style_id=?
-            """, name, optionalText(input.colorNo(), 100, "色号"), optionalText(input.inkNo(), 200, "油墨"),
+            """, name, input.imageFileId(), input.productId(),
+                optionalText(input.colorNo(), 100, "色号"), optionalText(input.inkNo(), 200, "油墨"),
                 optionalText(input.printSide(), 10, "印法"), optionalText(input.finish(), 100, "表面效果"),
                 input.mesh(), user, styleId);
+        if (input.filmIds() != null) syncStyleFilms(styleId, input.filmIds(), user);
         Map<String, Object> result = new LinkedHashMap<>(query.style(styleId));
+        result.put("filmIds", query.filmIdsOfStyle(styleId));
         result.put("revision", ((Number) style.get("revision")).intValue() + 1);
         return result;
     }
@@ -412,6 +444,31 @@ public class FilmService {
     }
 
     /** design_source_json 必须是合法 JSON 对象/数组或空。 */
+    /** 样式关联菲林：按差异增删，不整表重写。 */
+    private void syncStyleFilms(long styleId, List<Long> filmIds, String user) {
+        java.util.LinkedHashSet<Long> target = new java.util.LinkedHashSet<>();
+        for (Long filmId : filmIds) {
+            if (filmId == null || filmId <= 0) continue;
+            check(query.film(filmId) != null, "菲林不存在：" + filmId);
+            target.add(filmId);
+        }
+        List<Long> current = query.filmIdsOfStyle(styleId);
+        for (Long filmId : current)
+            if (!target.contains(filmId))
+                jdbc.update("DELETE FROM film_style_rel WHERE style_id=? AND film_id=?", styleId, filmId);
+        for (Long filmId : target)
+            jdbc.update("""
+                INSERT INTO film_style_rel(film_id,style_id,create_by,create_time) VALUES(?,?,?,NOW(3))
+                ON DUPLICATE KEY UPDATE style_id=style_id
+                """, filmId, styleId, user);
+        check(!query.filmIdsOfStyle(styleId).isEmpty(), "请至少保留一张菲林");
+    }
+
+    private static boolean differs(String incoming, Object current) {
+        if (incoming == null) return false;
+        return !incoming.equals(current == null ? null : current.toString());
+    }
+
     private static String normalizeJson(String raw, String label) {
         if (raw == null || raw.isBlank()) return null;
         try {
@@ -440,9 +497,10 @@ public class FilmService {
         if (input.mesh() != null) check(input.mesh() > 0, "目数必须大于 0");
         String styleNo = numbers.generateBusinessNumberByType("PRINT_STYLE", "ST-", "yyMM'-'", 4);
         jdbc.update("""
-            INSERT INTO style(style_no,name,color_no,ink_no,print_side,finish,mesh,status,create_by,create_time)
-            VALUES(?,?,?,?,?,?,?,?,?,NOW(3))
-            """, styleNo, name, optionalText(input.colorNo(), 100, "色号"), optionalText(input.inkNo(), 200, "油墨"),
+            INSERT INTO style(style_no,name,image_file_id,product_id,color_no,ink_no,print_side,finish,mesh,status,create_by,create_time)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,NOW(3))
+            """, styleNo, name, input.imageFileId(), input.productId(),
+                optionalText(input.colorNo(), 100, "色号"), optionalText(input.inkNo(), 200, "油墨"),
                 optionalText(input.printSide(), 10, "印法"), optionalText(input.finish(), 100, "表面效果"),
                 input.mesh(), STATUS_ACTIVE, user);
         return jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
