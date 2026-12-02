@@ -133,7 +133,6 @@ export const printingArtworkApi = {
   release: (id: number, data: any) => request.post(`/engineering/printing/versions/${id}/release`, data),
   activate: (id: number, data: any) => request.post(`/engineering/printing/versions/${id}/activate`, data),
   disable: (id: number, data: any) => request.post(`/engineering/printing/versions/${id}/disable`, data),
-  listFilms: (params: { keyword?: string; family?: string; status?: string; pageNum?: number; pageSize?: number }) => request.get('/engineering/printing/films', { params }),
   listRequests: (artworkId: number) => request.get(`/engineering/printing/artworks/${artworkId}/film-requests`),
   requestContext: (id:number) => request.get(`/engineering/printing/film-requests/${id}/context`),
   applyFilmRequest: (filmId: number, data: FilmRequestCommand) => request.post(`/engineering/printing/film-layouts/${filmId}/film-requests`, data),

@@ -131,14 +131,6 @@ public class ArtworkController {
         return Result.success(service.execute("disable",id,command));
     }
 
-    @GetMapping("/films")
-    @SaCheckPermission("engineering:film:view")
-    public Result<Map<String,Object>> films(@RequestParam(required=false) String keyword,
-            @RequestParam(required=false) String family, @RequestParam(required=false) String status,
-            @RequestParam(defaultValue="1") int pageNum, @RequestParam(defaultValue="20") int pageSize) {
-        return Result.success(repository.listFilms(keyword,family,status,Math.max(1,pageNum),Math.min(200,Math.max(1,pageSize))));
-    }
-
     @PostMapping("/films/{id}/archive")
     @SaCheckPermission("engineering:film:archive")
     public Result<Map<String,Object>> archive(@PathVariable long id, @RequestBody ArtworkCommands command) {
