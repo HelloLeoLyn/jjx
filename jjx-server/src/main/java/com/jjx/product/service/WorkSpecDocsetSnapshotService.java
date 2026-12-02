@@ -152,6 +152,11 @@ public class WorkSpecDocsetSnapshotService {
             item.set("artworkVersionNo",json.valueToTree(identity.get("version_no")));
             item.set("technicalSpec",json.valueToTree(identity.get("technical_spec")));
             item.set("drawingFileId",json.valueToTree(identity.get("drawing_file_id")));
+            // 新模型绑定（阶段二骨架）：有值就一并冻结，没有就不写，旧字段与校验不变。
+            if (row.hasNonNull("filmId") && row.path("filmId").asLong() > 0)
+                item.set("filmId", row.path("filmId").deepCopy());
+            if (row.hasNonNull("filmStyleJson"))
+                item.set("filmStyleJson", row.path("filmStyleJson").deepCopy());
             item.set("controlledContent",com.jjx.engineering.printing.artwork.ArtworkContentSnapshot.released(jdbc,json,versionId));
             if (row.hasNonNull("defaultPlateId")) {
                 var plate = jdbc.queryForMap("SELECT p.plate_no,f.frame_no,p.sources_json,p.layout FROM engineering_screen_plate p "

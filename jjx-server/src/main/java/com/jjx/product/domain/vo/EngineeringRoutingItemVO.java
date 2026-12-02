@@ -18,6 +18,11 @@ import java.time.LocalDateTime;
 public class EngineeringRoutingItemVO {
 
     // ==================== 路线明细字段 ====================
+    /** 新模型绑定：印刷菲林档案（可空，有值时优先于 artworkVersionId 展示）。 */
+    private Long filmId;
+    /** 新模型绑定：该行使用的样式快照 JSON（可空）。 */
+    private String filmStyleJson;
+
     private Long itemId;
     private Long routingId;
 
