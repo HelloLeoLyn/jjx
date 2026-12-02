@@ -1,5 +1,5 @@
 <template>
-  <AppDialog
+  <el-dialog
     :model-value="modelValue"
     :title="isEdit ? '编辑档案' : '新建档案'"
     width="min(920px, 92vw)"
@@ -116,7 +116,7 @@
       <el-button @click="close">取消</el-button>
       <el-button type="primary" :loading="saving" @click="save">保存</el-button>
     </template>
-  </AppDialog>
+  </el-dialog>
 
   <el-dialog v-model="batchVisible" title="批量上传样式图片" width="760px" append-to-body destroy-on-close>
     <el-alert type="info" :closable="false" show-icon title="先选图片，再为每张图选择归属的样式行；一张图可以同时归给多行。" />
@@ -210,7 +210,6 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
-import AppDialog from '@/components/common-ui/AppDialog.vue'
 import { attachmentApi } from '@/api/system/attachment'
 import { filmModelApi } from '@/api/product/film'
 import { StyleStatusEnum } from '@/enums/product/film'
