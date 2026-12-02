@@ -37,6 +37,6 @@ public class PrintKitGuard {
             else if ("FILM_COPY".equals(type)) film++;
         }
         if (screen + film > 0)
-            throw new BusinessException(409, "印刷资料不齐：缺网版 " + screen + " 项、缺菲林片 " + film + " 项，请先补齐再开工");
+            throw new BusinessException(409, "印刷资料不齐（样式口径）：缺网版覆盖的样式 " + screen + " 个、缺可用菲林片的样式 " + film + " 个，请先补齐再开工");
     }
 }

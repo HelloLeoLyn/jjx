@@ -31,6 +31,7 @@ public class PrintKitService {
     private final com.jjx.inventory.service.InventoryAlertService alertService;
     private final com.jjx.event.EventPublisher eventPublisher;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.event.PrintingEventDelivery printingEvents;
+    @org.springframework.beans.factory.annotation.Autowired private KitStyleQuery styleQuery;
 
     /** 产品级预检：产品关联图案的生效版本是否有可用网版。不冒充工单确认。 */
     public Map<String, Object> productPrecheck(long productId) {
@@ -97,6 +98,21 @@ public class PrintKitService {
                     if(verified) printing.forEach(row->{if(row.path("artworkVersionId").asLong()>0) versions.add(row.path("artworkVersionId").asLong());});
                     var counter=screenService.usablePlateCounter(versions);
                     var filmCounter=filmCopyCoverage(versions);
+                    var releasedPlates = styleQuery==null ? java.util.List.<java.util.Map<String,Object>>of() : styleQuery.releasedPlates(versions);
+                    java.util.Set<String> allPlateStyles = new java.util.LinkedHashSet<>();
+                    java.util.Map<Long,java.util.Set<String>> plateStylesByVersion = new java.util.LinkedHashMap<>();
+                    for (var plate : releasedPlates) {
+                        var nos = styleQuery.styleNosOf(java.util.Objects.toString(plate.get("sourcesJson"), null));
+                        allPlateStyles.addAll(nos);
+                        plateStylesByVersion.computeIfAbsent(((Number) plate.get("versionId")).longValue(), key -> new java.util.LinkedHashSet<>()).addAll(nos);
+                    }
+                    java.util.Map<String,Long> styleOwner = new java.util.LinkedHashMap<>();
+                    if (styleQuery!=null) for (var style : styleQuery.stylesOfVersions(versions)) {
+                        String no = java.util.Objects.toString(style.get("styleNo"), "");
+                        if (!no.isBlank()) styleOwner.putIfAbsent(no, ((Number) style.get("artworkId")).longValue());
+                    }
+                    java.util.Set<Long> copyCoveredArtworks = styleQuery==null ? java.util.Set.of() : styleQuery.artworksWithAvailableCopy(styleOwner.values());
+                    java.util.Set<String> reportedStyleGaps = new java.util.HashSet<>();
                     if (verified) for (var row : printing) {
                         long versionId = row.path("artworkVersionId").asLong();
                         long routingItemId = row.path("routingItemId").asLong();
@@ -138,6 +154,8 @@ public class PrintKitService {
                             checks.add(filmItem);
                             gaps.add(filmItem);
                         }
+                        if (!appendStyleRows(checks, gaps, reportedStyleGaps, row, versionId, routingItemId,
+                                plateStylesByVersion, allPlateStyles, styleOwner, copyCoveredArtworks)) verified=false;
                     }
                 } catch (com.fasterxml.jackson.core.JsonProcessingException | BusinessException error) {
                     verified = false;
@@ -167,6 +185,47 @@ public class PrintKitService {
      * 未回片口径（dev-20261201-018）：按「该版本的图案是否已有覆盖它的可用实体片」判断。
      * 全部单表查询 + 批量 IN 组装：版本→图案、图案→实体片、实体片可用性。
      */
+    /**
+     * 样式口径缺口（dev-20261202-001）：需求样式优先取规范要求，其次取该版本已放行网版的来源样式；
+     * 每个样式分别判缺版（无已放行网版覆盖）与缺片（无可用实体片覆盖），同一缺口只记一次。
+     */
+    private boolean appendStyleRows(List<Map<String,Object>> checks, List<Map<String,Object>> gaps, Set<String> reported,
+                                 com.fasterxml.jackson.databind.JsonNode row, long versionId, long routingItemId,
+                                 Map<Long,Set<String>> plateStylesByVersion, Set<String> allPlateStyles,
+                                 Map<String,Long> styleOwner, Set<Long> copyCoveredArtworks) {
+        Set<String> required = new LinkedHashSet<>();
+        var styles = row.path("requirements").get("styles");
+        if (styles != null && styles.isArray())
+            for (var style : styles) { String no = style.path("styleNo").asText(""); if (!no.isBlank()) required.add(no); }
+        if (required.isEmpty()) required.addAll(plateStylesByVersion.getOrDefault(versionId, Set.of()));
+        if (required.isEmpty()) return true;
+        boolean judged = true;
+        for (String styleNo : required) {
+            Long artworkId = styleOwner.get(styleNo);
+            if (artworkId == null) { judged = false; continue; } // 样式归属未知：不算缺口，改由 verified=false 表达未核验
+            boolean plateOk = allPlateStyles.contains(styleNo);
+            boolean copyOk = copyCoveredArtworks.contains(artworkId);
+            if (plateOk && copyOk) continue;
+            String gapType = plateOk ? "FILM_COPY" : "SCREEN_PLATE";
+            if (!reported.add(gapType + ":" + styleNo)) continue;
+            Map<String,Object> item = new LinkedHashMap<>();
+            item.put("resourceType", gapType);
+            item.put("routingItemId", routingItemId);
+            item.put("processName", row.path("processName").asText(""));
+            item.put("styleNo", styleNo);
+            item.put("resourceKey", gapType + ":" + styleNo);
+            item.put("resourceCode", row.path("artworkNo").asText(""));
+            item.put("resourceName", row.path("artworkVersionNo").asText(""));
+            item.put("need", 1);
+            item.put("available", 0);
+            item.put("gap", 1);
+            item.put("unit", "项");
+            checks.add(item);
+            gaps.add(item);
+        }
+        return judged;
+    }
+
     /** 批量 IN 的占位符，避免在 SQL 里拼字符串值。 */
     private static String marks(int size) {
         return size <= 0 ? "" : "?" + ",?".repeat(size - 1);
