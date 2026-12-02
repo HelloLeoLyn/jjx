@@ -69,11 +69,29 @@
           <el-table-column prop="quantity" label="数量" width="80" />
           <el-table-column prop="stock_in_date" label="入库日期" width="120" />
           <el-table-column prop="location" label="位置" min-width="140" show-overflow-tooltip />
-          <TableActionColumn :actions="dieActions" width="220" display="text" @action="handleDieAction" />
+          <TableActionColumn :actions="dieActions" width="320" display="text" @action="handleDieAction" />
         </el-table>
         <pagination v-show="diePage.total > 0" v-model:page="diePage.pageNum" v-model:limit="diePage.pageSize" :total="diePage.total" @pagination="load" />
       </template>
     </el-card>
+
+    <el-drawer v-model="usageVisible" title="刀模使用记录" size="720px">
+      <div class="usage-head">
+        <span class="muted">{{ usageDie?.die_no }} {{ usageDie?.die_name }}</span>
+        <el-button v-if="usageDie?.status === DieStatusEnum.AVAILABLE.value" type="primary" size="small" v-hasPermi="['engineering:resource:maintain']" @click="openBorrow(usageDie)">领用</el-button>
+      </div>
+      <el-table :data="usages" border v-loading="usageLoading">
+        <el-table-column label="状态" width="90"><template #default="{row}"><el-tag :type="DieUsageStatusEnum.getTagProps(row.status).type">{{ DieUsageStatusEnum.getLabel(row.status) }}</el-tag></template></el-table-column>
+        <el-table-column prop="borrower" label="领用人" width="100" />
+        <el-table-column prop="borrow_time" label="领用时间" width="160" />
+        <el-table-column prop="due_date" label="预计归还" width="110" />
+        <el-table-column prop="return_time" label="归还时间" width="160" />
+        <el-table-column prop="quantity" label="把数" width="70" />
+        <el-table-column prop="order_no" label="工单/机台" min-width="120" />
+        <el-table-column prop="remark" label="备注" min-width="140" show-overflow-tooltip />
+        <el-table-column label="操作" width="90"><template #default="{row}"><el-button v-if="row.status === DieUsageStatusEnum.BORROWED.value" link type="primary" v-hasPermi="['engineering:resource:maintain']" @click="doReturn(row)">归还</el-button></template></el-table-column>
+      </el-table>
+    </el-drawer>
 
     <el-dialog v-model="dieVisible" :title="dieForm.dieId ? '编辑刀模' : '新增刀模'" width="600px">
       <el-form :model="dieForm" label-width="90px"><el-form-item label="刀模编号" required><el-input v-model="dieForm.dieNo" /></el-form-item><el-form-item label="名称" required><el-input v-model="dieForm.dieName" /></el-form-item><el-form-item label="用途"><el-input v-model="dieForm.purpose" /></el-form-item><el-form-item label="规格"><el-input v-model="dieForm.specification" type="textarea" /></el-form-item><el-form-item label="版本"><el-input v-model="dieForm.version" /></el-form-item><el-form-item label="位置"><el-input v-model="dieForm.location" /></el-form-item><el-form-item label="关联产品"><el-select v-model="dieForm.productIds" multiple filterable remote :remote-method="searchProducts" :loading="productsLoading" placeholder="输入至少 2 个字符搜索产品" style="width:100%"><el-option v-for="p in products" :key="p.productId" :value="p.productId" :label="productLabel(p)" /></el-select></el-form-item></el-form>
@@ -98,6 +116,17 @@
     </el-dialog>
 
     <el-dialog v-model="historyVisible" title="维护履历" width="760px"><el-table :data="history" border><el-table-column prop="operate_time" label="时间" width="170"/><el-table-column prop="action_type" label="动作" width="100"/><el-table-column prop="before_status" label="原状态" width="100"/><el-table-column prop="after_status" label="新状态" width="100"/><el-table-column prop="operator" label="操作人" width="100"/><el-table-column prop="description" label="说明" min-width="180"/></el-table></el-dialog>
+    <el-dialog v-model="borrowVisible" title="刀模领用" width="520px">
+      <el-form label-width="90px">
+        <el-form-item label="刀模"><span>{{ borrowDieRow?.die_no }} {{ borrowDieRow?.die_name }}</span></el-form-item>
+        <el-form-item label="领用人" required><el-input v-model="borrowForm.borrower" placeholder="请输入领用人" /></el-form-item>
+        <el-form-item label="领用把数"><el-input-number v-model="borrowForm.quantity" :min="1" :max="99" /></el-form-item>
+        <el-form-item label="预计归还"><el-date-picker v-model="borrowForm.dueDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
+        <el-form-item label="工单/机台"><el-input v-model="borrowForm.orderNo" placeholder="可选，如 MO-... / 3#冲床" /></el-form-item>
+        <el-form-item label="备注"><el-input v-model="borrowForm.remark" type="textarea" /></el-form-item>
+      </el-form>
+      <template #footer><el-button @click="borrowVisible=false">取消</el-button><el-button type="primary" :loading="borrowSaving" @click="saveBorrow">确认领用</el-button></template>
+    </el-dialog>
   </div>
 </template>
 
@@ -108,7 +137,7 @@ import { ElMessage } from 'element-plus'
 import { download } from '@/utils/format'
 import { engineeringResourceApi as api } from '@/api/engineering/resource'
 import { searchProduct } from '@/api/product'
-import { DieActionEnum, DieStatusEnum, ScreenFrameStatusEnum } from '@/enums/engineering/resource'
+import { DieActionEnum, DieStatusEnum, DieUsageStatusEnum, ScreenFrameStatusEnum } from '@/enums/engineering/resource'
 import type { TableAction } from '@/components/common-ui/TableActionColumn/types'
 
 defineOptions({ name: 'EngineeringResource' })
@@ -120,6 +149,8 @@ const productSearchCache=new Map<string,any[]>()
 let productSearchSeq=0
 const dieVisible=ref(false),actionVisible=ref(false),historyVisible=ref(false)
 const dieStatus=ref(''),dieExporting=ref(false)
+const usageVisible=ref(false),usages=ref<any[]>([]),usageDie=ref<any>(null),usageLoading=ref(false)
+const borrowVisible=ref(false),borrowSaving=ref(false),borrowDieRow=ref<any>(null),borrowForm=reactive<any>({borrower:'',quantity:1,dueDate:'',orderNo:'',remark:''})
 const dieForm=reactive<any>({productIds:[]}),actionForm=reactive<any>({actionType:DieActionEnum.REPAIR.value,description:'',newDieNo:''})
 const history=ref<any[]>([]),actionDieId=ref(0)
 const frameActions:TableAction<any>[]=[
@@ -128,6 +159,8 @@ const frameActions:TableAction<any>[]=[
 const dieActions:TableAction<any>[]=[
   {key:'edit',label:'编辑',permission:'engineering:resource:edit'},
   {key:'maintain',label:'维护',type:'warning',permission:'engineering:resource:maintain',visible:({row})=>row.status!==DieStatusEnum.SCRAPPED.value&&row.status!==DieStatusEnum.REPLACED.value},
+  {key:'usage',label:'使用记录'},
+  {key:'borrow',label:'领用',permission:'engineering:resource:maintain',visible:({row})=>row.status===DieStatusEnum.AVAILABLE.value},
   {key:'history',label:'履历'},
 ]
 /** 刀模导入（2026-09-21）：模板下载 + Excel 上传 + 结果回执 */
@@ -209,9 +242,42 @@ function openAction(row:any){actionDieId.value=row.die_id;Object.assign(actionFo
 async function saveAction(){await api.dieAction(actionDieId.value,actionForm);ElMessage.success('维护动作已记录');actionVisible.value=false;load()}
 async function showHistory(type:string,id:number){history.value=dataOf(await api.maintenance(type,id));historyVisible.value=true}
 function handleFrameAction(key:string,row:any){if(key==='history')void showHistory('SCREEN_FRAME',row.frame_id)}
-function handleDieAction(key:string,row:any){if(key==='edit')void openDie(row);if(key==='maintain')openAction(row);if(key==='history')void showHistory('DIE',row.die_id)}
+function handleDieAction(key:string,row:any){
+  if(key==='edit')void openDie(row)
+  if(key==='maintain')openAction(row)
+  if(key==='history')void showHistory('DIE',row.die_id)
+  if(key==='usage')void showUsages(row)
+  if(key==='borrow')openBorrow(row)
+}
+/** 刀模使用记录（dev-20261202-008） */
+async function showUsages(row:any){
+  usageDie.value=row; usageVisible.value=true; usageLoading.value=true
+  try{ usages.value=dataOf(await api.dieUsages(row.die_id)) }
+  finally{ usageLoading.value=false }
+}
+function openBorrow(row:any){
+  borrowDieRow.value=row
+  Object.assign(borrowForm,{borrower:'',quantity:1,dueDate:'',orderNo:'',remark:''})
+  borrowVisible.value=true
+}
+async function saveBorrow(){
+  if(!borrowForm.borrower.trim()){ElMessage.warning('请输入领用人');return}
+  borrowSaving.value=true
+  try{
+    await api.borrowDie(borrowDieRow.value.die_id,{...borrowForm,borrower:borrowForm.borrower.trim(),dueDate:borrowForm.dueDate||undefined})
+    ElMessage.success('已登记领用'); borrowVisible.value=false; load()
+    if(usageVisible.value) await showUsages(borrowDieRow.value)
+  }catch(e:any){ElMessage.error(e?.message||'领用失败')}
+  finally{borrowSaving.value=false}
+}
+async function doReturn(row:any){
+  try{
+    await api.returnDie(row.usage_id)
+    ElMessage.success('已登记归还'); await showUsages(usageDie.value); load()
+  }catch(e:any){ElMessage.error(e?.message||'归还失败')}
+}
 watch(()=>route.name,()=>{keyword.value='';framePage.pageNum=1;diePage.pageNum=1;load()})
 onMounted(load)
 </script>
 
-<style scoped>.resource-page{padding:16px}.header,.toolbar{display:flex;align-items:center;gap:8px}.toolbar{margin-bottom:12px}.muted{color:#909399;font-size:12px;margin-left:8px}.err-list{max-height:240px;overflow:auto;color:#e6a23c;font-size:12px;line-height:20px}</style>
+<style scoped>.resource-page{padding:16px}.header,.toolbar{display:flex;align-items:center;gap:8px}.toolbar{margin-bottom:12px}.muted{color:#909399;font-size:12px;margin-left:8px}.err-list{max-height:240px;overflow:auto;color:#e6a23c;font-size:12px;line-height:20px}.usage-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}</style>

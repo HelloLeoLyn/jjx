@@ -34,6 +34,14 @@ export const DieStatusEnum = createNamedEnum(
   { type: 'info' },
 )
 
+export const DieUsageStatusEnum = createNamedEnum(
+  {
+    BORROWED: { value: 'BORROWED', label: '在借', tagProps: { type: 'warning' } },
+    RETURNED: { value: 'RETURNED', label: '已归还', tagProps: { type: 'info' } },
+  },
+  { type: 'info' },
+)
+
 export const DieActionEnum = createNamedEnum(
   {
     REPAIR: { value: 'REPAIR', label: '送修', tagProps: { type: 'warning' } },

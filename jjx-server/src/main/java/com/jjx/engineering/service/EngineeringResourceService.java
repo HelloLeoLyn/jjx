@@ -4,6 +4,7 @@ import com.jjx.common.exception.BusinessException;
 import com.jjx.engineering.domain.dto.DieImportDTO;
 import com.jjx.engineering.enums.EngineeringResourceEnums.ActionType;
 import com.jjx.engineering.enums.EngineeringResourceEnums.DieStatus;
+import com.jjx.engineering.enums.EngineeringResourceEnums.DieUsageStatus;
 import com.jjx.engineering.enums.EngineeringResourceEnums.ResourceType;
 import com.jjx.engineering.enums.EngineeringResourceEnums.ScreenFrameStatus;
 import com.jjx.engineering.enums.EngineeringResourceEnums.ScreenPlateStatus;
@@ -313,6 +314,80 @@ public class EngineeringResourceService {
         return jdbc.queryForList("SELECT * FROM engineering_resource_maintenance WHERE resource_type=? AND resource_id=? ORDER BY operate_time DESC,maintenance_id DESC", type, id);
     }
 
+    /** 刀模使用记录（领用/归还）列表，dev-20261202-008。 */
+    public List<Map<String, Object>> dieUsages(Long dieId) {
+        Integer exists = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM engineering_die WHERE die_id=? AND del_flag='0'", Integer.class, dieId);
+        if (exists == null || exists == 0) {
+            throw new BusinessException("刀模不存在：" + dieId);
+        }
+        return jdbc.queryForList("""
+                SELECT u.usage_id,u.die_id,u.borrower,u.borrow_time,u.due_date,u.return_time,u.returner,
+                       u.quantity,u.order_no,u.remark,u.status,u.create_by,u.create_time
+                FROM engineering_die_usage u WHERE u.die_id=?
+                ORDER BY u.borrow_time DESC,u.usage_id DESC
+                """, dieId);
+    }
+
+    /**
+     * 领用刀模（dev-20261202-008）：只有可用状态可领，且同一刀模同时只能有一条在借。
+     *
+     * <p>并发：事务内对刀模行 FOR UPDATE 后再判在借，避免两人同时领同一把。</p>
+     */
+    @Transactional
+    public Long borrowDie(Long dieId, Map<String, Object> body) {
+        String borrower = required(body, "borrower");
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT status FROM engineering_die WHERE die_id=? AND del_flag='0' FOR UPDATE", dieId);
+        if (rows.isEmpty()) {
+            throw new BusinessException("刀模不存在：" + dieId);
+        }
+        String dieStatus = String.valueOf(rows.get(0).get("status"));
+        if (!DieStatus.AVAILABLE.name().equals(dieStatus)) {
+            throw new BusinessException("只有可用状态的刀模才能领用（当前：" + dieStatusLabel(dieStatus) + "）");
+        }
+        Integer active = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM engineering_die_usage WHERE die_id=? AND status=?",
+                Integer.class, dieId, DieUsageStatus.BORROWED.name());
+        if (active != null && active > 0) {
+            throw new BusinessException("该刀模仍在借，请先登记归还");
+        }
+        int quantity = intValue(body.get("quantity"), 1);
+        if (quantity < 1) {
+            throw new BusinessException("领用把数必须大于 0");
+        }
+        String orderNo = text(body.get("orderNo"));
+        String remark = text(body.get("remark"));
+        java.sql.Date due = parseDate(text(body.get("dueDate")));
+        KeyHolder key = new GeneratedKeyHolder();
+        jdbc.update(c -> {
+            PreparedStatement ps = c.prepareStatement(
+                    "INSERT INTO engineering_die_usage(die_id,borrower,borrow_time,due_date,quantity,order_no,remark,status,create_by) "
+                            + "VALUES(?,?,NOW(),?,?,?,?,?,?)", Statement.RETURN_GENERATED_KEYS);
+            ps.setLong(1, dieId);
+            ps.setString(2, borrower);
+            if (due == null) ps.setNull(3, java.sql.Types.DATE); else ps.setDate(3, due);
+            ps.setInt(4, quantity);
+            ps.setString(5, orderNo);
+            ps.setString(6, remark);
+            ps.setString(7, DieUsageStatus.BORROWED.name());
+            ps.setString(8, username());
+            return ps;
+        }, key);
+        return key.getKey().longValue();
+    }
+
+    /** 归还刀模（dev-20261202-008）：只改本行，幂等失败提示。 */
+    @Transactional
+    public void returnDie(Long usageId) {
+        int updated = jdbc.update(
+                "UPDATE engineering_die_usage SET status=?,return_time=NOW(),returner=?,update_by=? WHERE usage_id=? AND status=?",
+                DieUsageStatus.RETURNED.name(), username(), username(), usageId, DieUsageStatus.BORROWED.name());
+        if (updated == 0) {
+            throw new BusinessException("该领用记录不存在或已归还");
+        }
+    }
+
     private String truncate(String s, int max) {
         return s != null && s.length() > max ? s.substring(0, max) : s;
     }
@@ -513,6 +588,7 @@ public class EngineeringResourceService {
     }
     private String required(Map<String,Object> b,String key){String v=text(b.get(key));if(v==null||v.isBlank())throw new BusinessException(key+"不能为空");return v.trim();}
     private Long longValue(Object value){if(value==null||String.valueOf(value).isBlank())return null;return value instanceof Number n?n.longValue():Long.valueOf(String.valueOf(value));}
+    private int intValue(Object value,int def){if(value==null||String.valueOf(value).isBlank())return def;return value instanceof Number n?n.intValue():Integer.parseInt(String.valueOf(value).trim());}
     private String text(Object value){return value==null?null:String.valueOf(value);}
     private String username(){try{return SecurityUtils.getUsername();}catch(Exception e){return "system";}}
 }

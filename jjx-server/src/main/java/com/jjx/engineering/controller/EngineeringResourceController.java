@@ -43,6 +43,13 @@ public class EngineeringResourceController {
         service.exportDies(keyword, status, response);
     }
 
+    @GetMapping("/dies/{id}/usages") @SaCheckPermission("engineering:die-resource:view")
+    public Result<List<Map<String,Object>>> dieUsages(@PathVariable Long id){return Result.success(service.dieUsages(id));}
+    @PostMapping("/dies/{id}/usages") @SaCheckPermission("engineering:resource:maintain")
+    public Result<Long> borrowDie(@PathVariable Long id,@RequestBody Map<String,Object> body){return Result.success(service.borrowDie(id,body));}
+    @PostMapping("/die-usages/{usageId}/return") @SaCheckPermission("engineering:resource:maintain")
+    public Result<Void> returnDie(@PathVariable Long usageId){service.returnDie(usageId);return Result.success();}
+
     @Operation(summary = "下载刀模导入模板")
     @SaCheckPermission("engineering:die:import")
     @GetMapping("/dies/import-template")

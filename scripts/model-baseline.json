@@ -404,6 +404,13 @@
       "date": "2026-12-02",
       "proposalLink": "jjx-docs/history/printing-three-object-model-dev-20261202-002.md",
       "reason": "系统级申请单：按 biz_type 区分业务（印刷出片=PRINT_FILM），供多模块复用同一套申请/待办口径，避免每个模块各建申请表。"
+    },
+    {
+      "table": "engineering_die_usage",
+      "taskCode": "dev-20261202-008",
+      "date": "2026-12-02",
+      "proposalLink": "jjx-docs/history/die-usage-ledger-design-dev-20261202-008.md",
+      "reason": "刀模领用/归还台账：维护履历表只有单次动作、无借还配对与在借标志，借用需独立实体；一表一实体，不新建同构表。"
     }
   ],
   "typeSuffixAllowlist": [

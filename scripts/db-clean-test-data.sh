@@ -325,6 +325,8 @@ RETAINED_TABLES=(
   sys_tag sys_tag_rel hr_employee hr_dept_mapping
   # dev-20261128-009：菲林/网版/网框已纳入全量清理；刀模继续保留。
   engineering_die
+  # dev-20261202-008：刀模使用记录随刀模台账保留
+  engineering_die_usage
   # Legacy tables still present in this database; preserve their rows/schema until separately retired.
   archive_production_quality_inspection archive_production_quality_inspection_item
   quality_sampling_plan sales_order_review
