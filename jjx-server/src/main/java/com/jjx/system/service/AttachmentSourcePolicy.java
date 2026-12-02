@@ -146,6 +146,11 @@ public class AttachmentSourcePolicy {
         Map.entry("print_film", new Source("engineering:film",
             "SELECT film_no FROM film WHERE film_id=?",
             "SELECT film_id FROM film WHERE film_no=?",
+            null, null, false)),
+        // 样式图片（新模型 style，dev-20261202-013/014）：ID 实为 style.style_id；沿用 engineering:film 权限点。
+        Map.entry("film-style", new Source("engineering:film",
+            "SELECT style_no FROM style WHERE style_id=?",
+            "SELECT style_id FROM style WHERE style_no=?",
             null, null, false))
     );
 

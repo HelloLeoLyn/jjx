@@ -143,6 +143,51 @@ public class FilmQuery {
         return count == null ? 0L : count;
     }
 
+    /** 网版是否引用该样式号（sources_json 的 styles[].styleNo，任何版状态都算，历史版也要能解释）。 */
+    long plateRefCountOfStyle(String styleNo) {
+        if (styleNo == null || styleNo.isBlank()) return 0L;
+        Long count = jdbc.queryForObject("""
+            SELECT COUNT(*) FROM engineering_screen_plate
+            WHERE sources_json IS NOT NULL
+              AND JSON_SEARCH(sources_json, 'one', ?, NULL, '$[*].styles[*].styleNo') IS NOT NULL
+            """, Long.class, styleNo);
+        return count == null ? 0L : count;
+    }
+
+    Map<Long, Integer> copyRefCounts(Collection<Long> styleIds) {
+        Map<Long, Integer> found = new LinkedHashMap<>();
+        if (styleIds == null || styleIds.isEmpty()) return found;
+        for (Map<String, Object> row : jdbc.queryForList(
+                "SELECT style_id AS styleId, COUNT(*) AS c FROM film_copy_style WHERE style_id IN ("
+                        + marks(styleIds.size()) + ") GROUP BY style_id", styleIds.toArray()))
+            found.put(((Number) row.get("styleId")).longValue(), ((Number) row.get("c")).intValue());
+        return found;
+    }
+
+    Map<String, Integer> plateRefCounts(Collection<String> styleNos) {
+        Map<String, Integer> found = new LinkedHashMap<>();
+        if (styleNos == null || styleNos.isEmpty()) return found;
+        for (Map<String, Object> row : jdbc.queryForList("""
+                SELECT jt.style_no AS styleNo, COUNT(*) AS c
+                FROM engineering_screen_plate p
+                CROSS JOIN JSON_TABLE(p.sources_json, '$[*].styles[*]'
+                    COLUMNS (style_no VARCHAR(64) PATH '$.styleNo')) jt
+                WHERE p.sources_json IS NOT NULL AND jt.style_no IN (""" + marks(styleNos.size()) + """
+                )
+                GROUP BY jt.style_no
+                """, styleNos.toArray()))
+            found.put(Objects.toString(row.get("styleNo"), ""), ((Number) row.get("c")).intValue());
+        return found;
+    }
+
+    /** 档案存在未取消的出片申请（换设计图锁定判据）。 */
+    long activeRequestCount(String bizType, long bizId) {
+        Long count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM biz_request WHERE biz_type=? AND biz_id=? AND status<>'CANCELLED'",
+                Long.class, bizType, bizId);
+        return count == null ? 0L : count;
+    }
+
     List<Map<String, Object>> stylesOfFilms(Collection<Long> filmIds) {
         if (filmIds == null || filmIds.isEmpty()) return List.of();
         return jdbc.queryForList("""

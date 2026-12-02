@@ -1,5 +1,6 @@
 package com.jjx.engineering.printing.film;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.system.utils.SecurityUtils;
@@ -23,6 +24,8 @@ public class FilmService {
     static final String BIZ_TYPE = "PRINT_FILM";
     static final String STATUS_ACTIVE = "ACTIVE";
     static final String COPY_AVAILABLE = "AVAILABLE";
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private final JdbcTemplate jdbc;
     private final RedisSequenceService numbers;
@@ -138,8 +141,13 @@ public class FilmService {
         boolean composite = !query.childFilmIds(filmId).isEmpty();
         check(!composite || command.styles() == null || command.styles().isEmpty(),
                 "组合成员固定，只能通过拆片变化，不能直接编辑样式");
-        jdbc.update("UPDATE film SET name=?, design_file_id=COALESCE(?,design_file_id), lock_version=lock_version+1, update_by=?, update_time=NOW(3) WHERE film_id=?",
-                optionalText(command.name(), 200, "名称"), command.designFileId(), user, filmId);
+        Long oldDesignFileId = film.get("designFileId") instanceof Number number ? number.longValue() : null;
+        Long newDesignFileId = command.designFileId();
+        boolean changingDesign = newDesignFileId != null && !newDesignFileId.equals(oldDesignFileId);
+        if (changingDesign)
+            check(query.activeRequestCount(BIZ_TYPE, filmId) == 0, "档案已出片，设计图已锁定；如需换图请先取消出片申请");
+        jdbc.update("UPDATE film SET name=?, design_file_id=COALESCE(?,design_file_id), design_source_json=IF(?,NULL,design_source_json), lock_version=lock_version+1, update_by=?, update_time=NOW(3) WHERE film_id=?",
+                optionalText(command.name(), 200, "名称"), command.designFileId(), changingDesign, user, filmId);
         if (command.styles() != null) {
             List<Long> before = query.styleIdsOfFilms(List.of(filmId));
             Set<Long> target = new LinkedHashSet<>();
@@ -158,6 +166,7 @@ public class FilmService {
             attachStyles(filmId, onlyNew(command.styles()), user);
         }
         if (!composite) check(!query.styleIdsOfFilms(List.of(filmId)).isEmpty(), "没有样式的图案不能保留在档案中");
+        if (changingDesign) recordDesignChange(filmId, oldDesignFileId, newDesignFileId, user);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("filmId", filmId);
         result.put("revision", revision + 1);
@@ -172,6 +181,10 @@ public class FilmService {
         List<Long> ids = new ArrayList<>();
         for (Map<String, Object> row : rows) ids.add(((Number) row.get("styleId")).longValue());
         Map<Long, Integer> refs = query.filmRefCounts(ids);
+        Map<Long, Integer> copyRefs = query.copyRefCounts(ids);
+        List<String> styleNos = new ArrayList<>();
+        for (Map<String, Object> row : rows) styleNos.add(Objects.toString(row.get("styleNo"), ""));
+        Map<String, Integer> plateRefs = query.plateRefCounts(styleNos);
         java.util.Set<Long> productIds = new LinkedHashSet<>();
         for (Map<String, Object> row : rows)
             if (row.get("productId") instanceof Number number) productIds.add(number.longValue());
@@ -183,6 +196,8 @@ public class FilmService {
             long styleId = ((Number) row.get("styleId")).longValue();
             Map<String, Object> item = new LinkedHashMap<>(row);
             item.put("filmRefCount", refs.getOrDefault(styleId, 0));
+            item.put("copyRefCount", copyRefs.getOrDefault(styleId, 0));
+            item.put("plateRefCount", plateRefs.getOrDefault(Objects.toString(row.get("styleNo"), ""), 0));
             item.put("filmIds", query.filmIdsOfStyle(styleId));
             if (row.get("productId") instanceof Number number) {
                 Map<String, Object> product = products.get(number.longValue());
@@ -220,30 +235,46 @@ public class FilmService {
         Map<String, Object> style = query.style(styleId);
         if (style == null) throw new BusinessException(404, "样式不存在");
         check(input != null, "缺少样式信息");
+        int revision = ((Number) style.get("revision")).intValue();
+        check(input.expectedRevision() != null && input.expectedRevision() == revision, "样式已变化，请刷新后重试");
         String name = optionalText(input.name(), 200, "样式名称");
         check(name != null, "请填写样式名称");
         if (input.mesh() != null) check(input.mesh() > 0, "目数必须大于 0");
-        // 79：已被实体片覆盖的样式，关键字段（色号/油墨/印法/表面效果/目数）不允许改，只能停用另建
-        if (query.copyCoverageOfStyle(styleId) > 0) {
-            boolean keyChanged = differs(input.colorNo(), style.get("colorNo"))
-                    || differs(input.inkNo(), style.get("inkNo"))
-                    || differs(input.printSide(), style.get("printSide"))
-                    || differs(input.finish(), style.get("finish"))
-                    || (input.mesh() != null && !input.mesh().equals(style.get("mesh")));
-            check(!keyChanged, "样式已被实体片覆盖，关键字段不可修改；请停用后另建新样式");
-        }
+        String status = optionalText(input.status(), 20, "状态");
+        check(status == null || STATUS_ACTIVE.equals(status) || "DISABLED".equals(status),
+                "样式状态只能是 ACTIVE 或 DISABLED");
+        List<Long> beforeFilmIds = query.filmIdsOfStyle(styleId);
+        // 79：被实体片或网版引用的样式，身份字段不允许改，只能停用/启用后另建；洗版/作废的版也算引用。
+        boolean referenced = query.copyCoverageOfStyle(styleId) > 0
+                || query.plateRefCountOfStyle(Objects.toString(style.get("styleNo"), "")) > 0;
+        boolean identityChanged = changed(name, style.get("name"))
+                || changed(input.colorNo(), style.get("colorNo"))
+                || changed(input.inkNo(), style.get("inkNo"))
+                || changed(input.printSide(), style.get("printSide"))
+                || changed(input.finish(), style.get("finish"))
+                || changed(input.mesh(), style.get("mesh"));
+        if (referenced) check(!identityChanged, "样式已被实体片或网版引用，身份字段不可修改；请停用后另建新样式");
         jdbc.update("""
             UPDATE style SET name=?,image_file_id=COALESCE(?,image_file_id),product_id=COALESCE(?,product_id),
-                   color_no=?,ink_no=?,print_side=?,finish=?,mesh=?,lock_version=lock_version+1,
-                   update_by=?,update_time=NOW(3) WHERE style_id=?
+                   color_no=?,ink_no=?,print_side=?,finish=?,mesh=?,status=COALESCE(?,status),
+                   lock_version=lock_version+1, update_by=?,update_time=NOW(3) WHERE style_id=?
             """, name, input.imageFileId(), input.productId(),
                 optionalText(input.colorNo(), 100, "色号"), optionalText(input.inkNo(), 200, "油墨"),
                 optionalText(input.printSide(), 10, "印法"), optionalText(input.finish(), 100, "表面效果"),
-                input.mesh(), user, styleId);
+                input.mesh(), status, user, styleId);
         if (input.filmIds() != null) syncStyleFilms(styleId, input.filmIds(), user);
-        Map<String, Object> result = new LinkedHashMap<>(query.style(styleId));
+        Map<String, Object> after = query.style(styleId);
+        boolean changed = identityChanged
+                || (status != null && !status.equals(style.get("status")))
+                || (input.imageFileId() != null && !input.imageFileId().equals(
+                        style.get("imageFileId") instanceof Number imageNumber ? imageNumber.longValue() : null))
+                || (input.productId() != null && !input.productId().equals(
+                        style.get("productId") instanceof Number productNumber ? productNumber.longValue() : null))
+                || !query.filmIdsOfStyle(styleId).equals(beforeFilmIds);
+        if (changed) recordStyleChange(styleId, style, after, beforeFilmIds, user);
+        Map<String, Object> result = new LinkedHashMap<>(after);
         result.put("filmIds", query.filmIdsOfStyle(styleId));
-        result.put("revision", ((Number) style.get("revision")).intValue() + 1);
+        result.put("revision", revision + 1);
         return result;
     }
 
@@ -464,9 +495,18 @@ public class FilmService {
         check(!query.filmIdsOfStyle(styleId).isEmpty(), "请至少保留一张菲林");
     }
 
-    private static boolean differs(String incoming, Object current) {
-        if (incoming == null) return false;
-        return !incoming.equals(current == null ? null : current.toString());
+    /** 身份字段双向比较：null/空串与库中 null 等价；null 也按“清空”算变更。 */
+    private static boolean changed(String incoming, Object current) {
+        String next = incoming == null ? null : incoming.trim();
+        if (next != null && next.isEmpty()) next = null;
+        String prev = current == null ? null : current.toString();
+        return !Objects.equals(next, prev);
+    }
+
+    private static boolean changed(Integer incoming, Object current) {
+        Long next = incoming == null ? null : incoming.longValue();
+        Long prev = current instanceof Number number ? number.longValue() : null;
+        return !Objects.equals(next, prev);
     }
 
     private static String normalizeJson(String raw, String label) {
@@ -476,6 +516,41 @@ public class FilmService {
             return raw.trim();
         } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
             throw new BusinessException(422, label + "不是合法 JSON");
+        }
+    }
+
+    /** 设计图换图履历：旧/新附件 ID、操作者、时间；旧附件不删。 */
+    private void recordDesignChange(long filmId, Long oldDesignFileId, Long newDesignFileId, String user) {
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("oldDesignFileId", oldDesignFileId);
+        detail.put("newDesignFileId", newDesignFileId);
+        try {
+            jdbc.update("""
+                INSERT INTO engineering_resource_maintenance(resource_type,resource_id,action_type,
+                    operator,description,result_snapshot,operate_time)
+                VALUES('FILM',?,'replaceDesign',?,?,?,NOW(3))
+                """, filmId, user, "更换档案设计图", JSON.writeValueAsString(detail));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new IllegalStateException("设计图变更履历格式异常", error);
+        }
+    }
+
+    /** 样式字段/状态/菲林关联变更留前后值（设计文档第 58 条）。 */
+    private void recordStyleChange(long styleId, Map<String, Object> before, Map<String, Object> after,
+                                   List<Long> beforeFilmIds, String user) {
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("before", before);
+        detail.put("after", after);
+        detail.put("beforeFilmIds", beforeFilmIds);
+        detail.put("afterFilmIds", query.filmIdsOfStyle(styleId));
+        try {
+            jdbc.update("""
+                INSERT INTO engineering_resource_maintenance(resource_type,resource_id,action_type,
+                    operator,description,result_snapshot,operate_time)
+                VALUES('STYLE',?,'updateStyle',?,?,?,NOW(3))
+                """, styleId, user, "样式字段/状态变更", JSON.writeValueAsString(detail));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new IllegalStateException("样式变更履历格式异常", error);
         }
     }
 

@@ -41,6 +41,12 @@
         <el-table-column label="所属菲林" width="100" align="center">
           <template #default="{ row }">{{ row.filmRefCount ?? 0 }} 张</template>
         </el-table-column>
+        <el-table-column label="片覆盖" width="80" align="center">
+          <template #default="{ row }">{{ row.copyRefCount ?? 0 }}</template>
+        </el-table-column>
+        <el-table-column label="网版引用" width="90" align="center">
+          <template #default="{ row }">{{ row.plateRefCount ?? 0 }}</template>
+        </el-table-column>
         <el-table-column label="状态" width="90" align="center">
           <template #default="{ row }">
             <el-tag size="small" :type="statusEnum.getTagProps(row.status).type">{{ statusEnum.getLabel(row.status) }}</el-tag>
@@ -63,6 +69,14 @@
     </el-card>
 
     <el-dialog v-model="dialogVisible" :title="form.styleId ? '编辑样式' : '新增样式'" width="620px" append-to-body>
+      <el-alert
+        v-if="form.locked"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="已被实体片或网版引用：名称/色号/油墨/印法/表面效果/目数已锁定，只能停用后另建"
+        style="margin-bottom: 12px"
+      />
       <el-form label-width="96px">
         <el-form-item label="样式图片">
           <div class="image-field">
@@ -80,17 +94,22 @@
             <el-button v-if="imagePreview" link type="danger" @click="clearImage">移除</el-button>
           </div>
         </el-form-item>
-        <el-form-item label="名称" required><el-input v-model="form.name" maxlength="200" /></el-form-item>
-        <el-form-item label="色号"><el-input v-model="form.colorNo" maxlength="100" /></el-form-item>
-        <el-form-item label="油墨"><el-input v-model="form.inkNo" maxlength="200" /></el-form-item>
+        <el-form-item label="名称" required><el-input v-model="form.name" maxlength="200" :disabled="form.locked" /></el-form-item>
+        <el-form-item label="色号"><el-input v-model="form.colorNo" maxlength="100" :disabled="form.locked" /></el-form-item>
+        <el-form-item label="油墨"><el-input v-model="form.inkNo" maxlength="200" :disabled="form.locked" /></el-form-item>
         <el-form-item label="印法">
-          <el-select v-model="form.printSide" clearable placeholder="正印/反印" style="width: 100%">
+          <el-select v-model="form.printSide" clearable placeholder="正印/反印" style="width: 100%" :disabled="form.locked">
             <el-option label="正印" value="正印" />
             <el-option label="反印" value="反印" />
           </el-select>
         </el-form-item>
-        <el-form-item label="表面效果"><el-input v-model="form.finish" maxlength="100" /></el-form-item>
-        <el-form-item label="目数"><el-input-number v-model="form.mesh" :min="1" :max="10000" /></el-form-item>
+        <el-form-item label="表面效果"><el-input v-model="form.finish" maxlength="100" :disabled="form.locked" /></el-form-item>
+        <el-form-item label="目数"><el-input-number v-model="form.mesh" :min="1" :max="10000" :disabled="form.locked" /></el-form-item>
+        <el-form-item v-if="form.styleId" label="状态">
+          <el-select v-model="form.status" style="width: 140px">
+            <el-option v-for="item in statusEnum.items" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="产品">
           <el-select
             v-model="form.productId"
@@ -136,11 +155,11 @@ import { Plus, Refresh, Search, Upload } from '@element-plus/icons-vue'
 import { filmModelApi } from '@/api/product/film'
 import { attachmentApi } from '@/api/system/attachment'
 import { listProductPage, searchProduct } from '@/api/product'
-import { FilmRecordStatusEnum } from '@/enums/product/film'
+import { StyleStatusEnum } from '@/enums/product/film'
 
 defineOptions({ name: 'FilmStyles' })
 
-const statusEnum = FilmRecordStatusEnum
+const statusEnum = StyleStatusEnum
 const keyword = ref('')
 const loading = ref(false)
 const saving = ref(false)
@@ -161,6 +180,9 @@ const form = reactive({
   imageFileId: undefined as number | undefined,
   productId: undefined as number | undefined,
   filmIds: [] as number[],
+  status: StyleStatusEnum.ACTIVE.value,
+  revision: 0,
+  locked: false,
 })
 const pendingImage = ref<File | null>(null)
 const imagePreview = ref('')
@@ -228,6 +250,9 @@ function openCreate() {
     imageFileId: undefined,
     productId: undefined,
     filmIds: [],
+    status: StyleStatusEnum.ACTIVE.value,
+    revision: 0,
+    locked: false,
   })
   pendingImage.value = null
   imagePreview.value = ''
@@ -248,6 +273,9 @@ function openEdit(row: any) {
     imageFileId: row.imageFileId ?? undefined,
     productId: row.productId ?? undefined,
     filmIds: Array.isArray(row.filmIds) ? [...row.filmIds] : [],
+    status: row.status || StyleStatusEnum.ACTIVE.value,
+    revision: Number(row.revision || 0),
+    locked: Number(row.copyRefCount || 0) + Number(row.plateRefCount || 0) > 0,
   })
   pendingImage.value = null
   imagePreview.value = row.imageFileId ? attachmentApi.downloadUrl(Number(row.imageFileId)) : ''
@@ -276,7 +304,7 @@ async function save() {
   if (!form.styleId && !form.filmIds.length) return ElMessage.warning('请至少选择一张菲林')
   saving.value = true
   try {
-    const payload = {
+    const payload: any = {
       name: form.name.trim(),
       imageFileId: form.imageFileId,
       productId: form.productId,
@@ -287,17 +315,22 @@ async function save() {
       finish: form.finish.trim() || undefined,
       mesh: form.mesh || undefined,
     }
-    let styleId = form.styleId
-    if (styleId) await filmModelApi.updateStyle(styleId, payload)
-    else {
+    if (form.styleId) {
+      payload.status = form.status
+      payload.expectedRevision = form.revision
+      if (pendingImage.value) {
+        const uploaded: any = await attachmentApi.upload(pendingImage.value, 'film-style', form.styleId)
+        payload.imageFileId = Number(uploaded?.data || 0) || form.imageFileId
+      }
+      await filmModelApi.updateStyle(form.styleId, payload)
+    } else {
       const created: any = await filmModelApi.createStyle(payload)
-      styleId = Number(created?.data?.styleId || 0)
-    }
-    if (pendingImage.value && styleId) {
-      const uploaded: any = await attachmentApi.upload(pendingImage.value, 'film-style', styleId)
-      const fileId = Number(uploaded?.data || 0)
-      // 上传后回写附件ID：带上完整字段，避免后端 update 因缺 name 被拒
-      if (fileId) await filmModelApi.updateStyle(styleId, { ...payload, imageFileId: fileId })
+      const styleId = Number(created?.data?.styleId || 0)
+      if (pendingImage.value && styleId) {
+        const uploaded: any = await attachmentApi.upload(pendingImage.value, 'film-style', styleId)
+        const fileId = Number(uploaded?.data || 0)
+        if (fileId) await filmModelApi.updateStyle(styleId, { ...payload, imageFileId: fileId, expectedRevision: 0 })
+      }
     }
     dialogVisible.value = false
     ElMessage.success('样式已保存')

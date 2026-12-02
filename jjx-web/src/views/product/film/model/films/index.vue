@@ -113,10 +113,13 @@
       <el-form label-width="110px">
         <el-form-item label="名称"><el-input v-model="editForm.name" maxlength="200" /></el-form-item>
         <el-form-item label="完整设计图">
-          <el-upload :auto-upload="false" :limit="1" :on-change="onEditDesign" :on-remove="() => (editForm.designFile = null)">
-            <el-button>重新上传</el-button>
-          </el-upload>
-          <span v-if="editForm.designFile" class="picked">已选：{{ editForm.designFile.name }}</span>
+          <template v-if="!editForm.designLocked">
+            <el-upload :auto-upload="false" :limit="1" :on-change="onEditDesign" :on-remove="() => (editForm.designFile = null)">
+              <el-button>重新上传</el-button>
+            </el-upload>
+            <span v-if="editForm.designFile" class="picked">已选：{{ editForm.designFile.name }}</span>
+          </template>
+          <el-alert v-else type="warning" :closable="false" show-icon title="已出片，设计图已锁定；如需换图请先取消出片申请" />
         </el-form-item>
         <el-form-item label="样式">
           <el-select v-model="editForm.styleIds" multiple filterable style="width: 100%">
@@ -276,7 +279,7 @@ const createForm = reactive({
 const newStyle = reactive({ name: '', colorNo: '', inkNo: '', mesh: undefined as number | undefined })
 
 const editVisible = ref(false)
-const editForm = reactive({ filmId: 0, name: '', styleIds: [] as number[], revision: 0, designFile: null as File | null })
+const editForm = reactive({ filmId: 0, name: '', styleIds: [] as number[], revision: 0, designLocked: false, designFile: null as File | null })
 
 const detailVisible = ref(false)
 const detail = ref<any>(null)
@@ -400,6 +403,7 @@ function openEdit(row: any) {
     editForm.name = data.name || ''
     editForm.styleIds = (data.styles || []).map((style: any) => Number(style.styleId))
     editForm.revision = Number(data.revision || 0)
+    editForm.designLocked = (data.requests || []).some((request: any) => request.status !== 'CANCELLED')
     editForm.designFile = null
     editVisible.value = true
   }).catch((error: any) => ElMessage.error(error?.message || '档案加载失败'))
@@ -411,7 +415,7 @@ async function saveEdit() {
   saving.value = true
   try {
     let designFileId: number | undefined
-    if (editForm.designFile) designFileId = await uploadDesign(editForm.filmId, editForm.designFile)
+    if (editForm.designFile && !editForm.designLocked) designFileId = await uploadDesign(editForm.filmId, editForm.designFile)
     await filmModelApi.updateFilm(editForm.filmId, {
       name: editForm.name.trim() || undefined,
       designFileId,
