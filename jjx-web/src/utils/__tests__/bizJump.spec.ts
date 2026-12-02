@@ -8,7 +8,7 @@ describe('工程管理资源菜单跳转', () => {
     })
   })
   it('旧菲林事件兜底指向新的直属菜单', () => {
-    expect(resolveJump('product.film.approved', 12)?.path).toBe('/engineering/film')
+    expect(resolveJump('product.film.approved', 12)?.path).toBe('/engineering/film-model-records')
   })
   it('不改写其他模块地址，仍拒绝外站链接', () => {
     expect(resolveJump('legacy', 12, '/engineering/resource/other')?.path).toBe('/engineering/resource/other')

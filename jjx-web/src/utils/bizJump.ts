@@ -54,7 +54,7 @@ export function resolveJump(
       '/inventory/alert',
     ],
     [(code) => code.startsWith('product.routing.'), '/engineering/route'],
-    [(code) => code.startsWith('product.film.'), '/engineering/film'],
+    [(code) => code.startsWith('product.film.'), '/engineering/film-model-records'],
     [(code) => code.startsWith('quality.iqc.'), '/inventory/iqc'],
     ...(['iqc', 'fqc', 'oqc'] as const).map((type): [(code: string) => boolean, string] => [
       (code) =>
