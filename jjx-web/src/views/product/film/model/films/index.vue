@@ -61,7 +61,14 @@
       />
     </el-card>
 
-    <el-dialog v-model="createVisible" title="新建档案" width="720px" append-to-body destroy-on-close>
+    <AppDialog
+      v-model="createVisible"
+      title="新建档案"
+      width="min(920px, 92vw)"
+      append-to-body
+      destroy-on-close
+      :close-on-click-modal="false"
+    >
       <el-form label-width="110px">
         <el-form-item label="类型">
           <el-radio-group v-model="createForm.kind">
@@ -83,11 +90,13 @@
               <el-table-column label="名称" min-width="150">
                 <template #default="{ row }"><el-input v-model="row.name" maxlength="200" placeholder="必填" /></template>
               </el-table-column>
-              <el-table-column label="色号" width="110">
-                <template #default="{ row }"><el-input v-model="row.colorNo" maxlength="100" /></template>
+              <el-table-column label="色号" width="150">
+                <template #default="{ row }"><PrintFieldAutocomplete v-model="row.colorNo" field="colorNo" width="100%" /></template>
               </el-table-column>
-              <el-table-column label="油墨" width="110">
-                <template #default="{ row }"><el-input v-model="row.inkNo" maxlength="200" /></template>
+              <el-table-column label="油墨" width="170">
+                <template #default="{ row }">
+                  <InkInput :ink-no="row.inkNo" :ink-material-id="row.inkMaterialId" @change="v => onRowInk(row, v)" />
+                </template>
               </el-table-column>
               <el-table-column label="印法" width="100">
                 <template #default="{ row }">
@@ -103,11 +112,31 @@
               <el-table-column label="目数" width="110">
                 <template #default="{ row }"><el-input-number v-model="row.mesh" :min="1" :max="10000" controls-position="right" style="width: 100%" /></template>
               </el-table-column>
+              <el-table-column label="样式图片" width="120" align="center">
+                <template #default="{ row }">
+                  <div class="row-image">
+                    <el-image
+                      v-if="row.image"
+                      :src="row.image.preview"
+                      fit="cover"
+                      style="width: 40px; height: 40px; border-radius: 4px"
+                      :preview-src-list="[row.image.preview]"
+                    />
+                    <el-upload :auto-upload="false" :show-file-list="false" accept="image/*" :on-change="file => onRowImage(row, file)">
+                      <el-button link type="primary" size="small">{{ row.image ? '换图' : '上传' }}</el-button>
+                    </el-upload>
+                    <el-button v-if="row.image" link type="danger" size="small" @click="row.image = null">移除</el-button>
+                  </div>
+                </template>
+              </el-table-column>
               <el-table-column label="操作" width="70" align="center">
                 <template #default="{ $index }"><el-button link type="danger" @click="createForm.newStyles.splice($index, 1)">删除</el-button></template>
               </el-table-column>
             </el-table>
-            <el-button size="small" style="margin-top: 6px" @click="addStyleRow">＋ 加一行样式</el-button>
+            <div class="style-actions">
+              <el-button size="small" @click="addStyleRow">＋ 加一行样式</el-button>
+              <el-button size="small" @click="openBatchImages">批量上传图片</el-button>
+            </div>
             <span class="muted" style="margin-left: 8px">一行一个样式；名称必填，其余可空</span>
           </el-form-item>
         </template>
@@ -120,6 +149,33 @@
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="saveCreate">保存</el-button>
+      </template>
+    </AppDialog>
+
+    <el-dialog v-model="batchVisible" title="批量上传样式图片" width="760px" append-to-body destroy-on-close>
+      <el-alert type="info" :closable="false" show-icon title="先选图片，再为每张图选择归属的样式行；一张图可以同时归给多行。" />
+      <el-upload :auto-upload="false" :show-file-list="false" accept="image/*" multiple :on-change="onBatchFiles">
+        <el-button :icon="Plus">选择图片（可多选）</el-button>
+      </el-upload>
+      <el-table :data="batchItems" size="small" border style="margin-top: 10px">
+        <el-table-column label="图片" width="90">
+          <template #default="{ row }"><el-image :src="row.preview" fit="cover" style="width: 40px; height: 40px; border-radius: 4px" /></template>
+        </el-table-column>
+        <el-table-column prop="name" label="文件名" min-width="160" show-overflow-tooltip />
+        <el-table-column label="归属样式行" min-width="260">
+          <template #default="{ row }">
+            <el-select v-model="row.rows" multiple collapse-tags placeholder="选择样式行" style="width: 100%">
+              <el-option v-for="(style, index) in styleRowsForBatch" :key="index" :value="index" :label="style.name || `第 ${index + 1} 行（未填名称）`" />
+            </el-select>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="70" align="center">
+          <template #default="{ $index }"><el-button link type="danger" @click="batchItems.splice($index, 1)">删除</el-button></template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="batchVisible = false">取消</el-button>
+        <el-button type="primary" @click="applyBatchImages">应用到样式行</el-button>
       </template>
     </el-dialog>
 
@@ -258,9 +314,12 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
+import AppDialog from '@/components/common-ui/AppDialog.vue'
 import { attachmentApi } from '@/api/system/attachment'
 import { filmModelApi } from '@/api/product/film'
 import { BizRequestStatusEnum, FilmCopyStatusEnum, FilmKindEnum, FilmRecordStatusEnum, StyleStatusEnum } from '@/enums/product/film'
+import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vue'
+import InkInput from '@/components/printing/InkInput.vue'
 
 defineOptions({ name: 'FilmRecords' })
 
@@ -291,6 +350,9 @@ const createForm = reactive({
   designFile: null as File | null,
 })
 const newStyle = reactive({ name: '', colorNo: '', inkNo: '', mesh: undefined as number | undefined })
+const batchVisible = ref(false)
+const batchItems = ref<{ name: string; preview: string; file: File; rows: number[] }[]>([])
+const styleRowsForBatch = computed(() => createForm.newStyles || [])
 
 const editVisible = ref(false)
 const editForm = reactive({ filmId: 0, name: '', styleIds: [] as number[], revision: 0, designLocked: false, designFile: null as File | null })
@@ -337,7 +399,7 @@ async function loadOptions() {
 }
 
 function openCreate() {
-  Object.assign(createForm, { kind: 'LEAF', filmNo: '', name: '', styleIds: [], newStyles: [{ name: '', colorNo: '', inkNo: '', printSide: '', finish: '', mesh: undefined }], childFilmIds: [], designFile: null })
+  Object.assign(createForm, { kind: 'LEAF', filmNo: '', name: '', styleIds: [], newStyles: [emptyStyleRow()], childFilmIds: [], designFile: null })
   void loadOptions()
   createVisible.value = true
 }
@@ -345,8 +407,48 @@ function openCreate() {
 function onCreateDesign(file: any) { createForm.designFile = (file?.raw as File) || null }
 function onEditDesign(file: any) { editForm.designFile = (file?.raw as File) || null }
 
+function emptyStyleRow() {
+  return { name: '', colorNo: '', inkNo: '', inkMaterialId: undefined as number | undefined, printSide: '', finish: '', mesh: undefined, image: null as any }
+}
+
+function onRowInk(row: any, value: { inkNo: string; inkMaterialId: number | null }) {
+  row.inkNo = value.inkNo || ''
+  row.inkMaterialId = value.inkMaterialId ?? undefined
+}
+
+function onRowImage(row: any, file: any) {
+  const raw = (file?.raw as File) || null
+  if (!raw) return
+  row.image = { file: raw, preview: URL.createObjectURL(raw) }
+}
+
+function openBatchImages() {
+  batchItems.value = []
+  batchVisible.value = true
+}
+
+function onBatchFiles(file: any) {
+  const raw = (file?.raw as File) || null
+  if (!raw) return
+  if (batchItems.value.some((item) => item.file === raw)) return
+  batchItems.value.push({ name: raw.name, preview: URL.createObjectURL(raw), file: raw, rows: [] })
+}
+
+function applyBatchImages() {
+  const picked = batchItems.value.filter((item) => item.rows.length)
+  if (!picked.length) return ElMessage.warning('请先给图片选择归属的样式行')
+  for (const item of picked) {
+    for (const index of item.rows) {
+      const row = createForm.newStyles[index]
+      if (row) row.image = { file: item.file, preview: item.preview }
+    }
+  }
+  batchVisible.value = false
+  ElMessage.success('已把图片应用到选中的样式行')
+}
+
 function addStyleRow() {
-  createForm.newStyles.push({ name: '', colorNo: '', inkNo: '', printSide: '', finish: '', mesh: undefined })
+  createForm.newStyles.push(emptyStyleRow())
 }
 
 async function uploadDesign(filmId: number, file: File) {
@@ -376,11 +478,41 @@ async function saveCreate() {
             printSide: row.printSide || undefined,
             finish: row.finish?.trim() || undefined,
             mesh: row.mesh || undefined,
+            inkMaterialId: row.inkMaterialId || undefined,
           }))
         : undefined,
       childFilmIds: createForm.kind === 'COMPOSITE' ? [...createForm.childFilmIds] : undefined,
     })
     const filmId = Number(created?.data?.filmId)
+    const createdStyleIds: number[] = (created?.data?.styleIds || []).map((id: any) => Number(id))
+    if (createForm.kind === 'LEAF' && createdStyleIds.length) {
+      // 图片只能在样式建好后上传：同一张图若归多行，只上传一次并复用同一个附件 ID。
+      const uploaded = new Map<any, number>()
+      for (let index = 0; index < styleRows.length; index += 1) {
+        const row: any = styleRows[index]
+        const styleId = createdStyleIds[index]
+        if (!row?.image || !styleId) continue
+        let fileId = uploaded.get(row.image)
+        if (!fileId) {
+          const result: any = await attachmentApi.upload(row.image.file, 'film-style', styleId)
+          fileId = Number(result?.data || 0)
+          if (fileId) uploaded.set(row.image, fileId)
+        }
+        if (fileId)
+          await filmModelApi.updateStyle(styleId, {
+            name: String(row.name).trim(),
+            colorNo: row.colorNo?.trim() || undefined,
+            inkNo: row.inkNo?.trim() || undefined,
+            inkMaterialId: row.inkMaterialId || undefined,
+            printSide: row.printSide || undefined,
+            finish: row.finish?.trim() || undefined,
+            mesh: row.mesh || undefined,
+            imageFileId: fileId,
+            clearImage: false,
+            expectedRevision: 0,
+          })
+      }
+    }
     if (filmId && createForm.designFile) {
       const designFileId = await uploadDesign(filmId, createForm.designFile)
       // 建档后补传设计图：update 用 name 覆盖写，必须把刚建的名称一并带回，否则会被置空。
@@ -593,4 +725,15 @@ onMounted(async () => {
 .tag { margin: 0 6px 6px 0; }
 .muted { color: #909399; font-size: 12px; }
 h4 { margin: 16px 0 8px; font-weight: 500; }
+
+.row-image {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.style-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
 </style>

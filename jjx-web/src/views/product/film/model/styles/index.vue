@@ -95,8 +95,16 @@
           </div>
         </el-form-item>
         <el-form-item label="名称" required><el-input v-model="form.name" maxlength="200" :disabled="form.locked" /></el-form-item>
-        <el-form-item label="色号"><el-input v-model="form.colorNo" maxlength="100" :disabled="form.locked" /></el-form-item>
-        <el-form-item label="油墨"><el-input v-model="form.inkNo" maxlength="200" :disabled="form.locked" /></el-form-item>
+        <el-form-item label="色号">
+          <PrintFieldAutocomplete v-model="form.colorNo" field="colorNo" width="100%" />
+        </el-form-item>
+        <el-form-item label="油墨">
+          <InkInput
+            :ink-no="form.inkNo"
+            :ink-material-id="form.inkMaterialId"
+            @change="onInkChange"
+          />
+        </el-form-item>
         <el-form-item label="印法">
           <el-select v-model="form.printSide" clearable placeholder="正印/反印" style="width: 100%" :disabled="form.locked">
             <el-option label="正印" value="正印" />
@@ -156,6 +164,8 @@ import { filmModelApi } from '@/api/product/film'
 import { attachmentApi } from '@/api/system/attachment'
 import { listProductPage, searchProduct } from '@/api/product'
 import { StyleStatusEnum } from '@/enums/product/film'
+import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vue'
+import InkInput from '@/components/printing/InkInput.vue'
 
 defineOptions({ name: 'FilmStyles' })
 
@@ -174,6 +184,7 @@ const form = reactive({
   name: '',
   colorNo: '',
   inkNo: '',
+  inkMaterialId: undefined as number | undefined,
   printSide: '',
   finish: '',
   mesh: undefined as number | undefined,
@@ -245,6 +256,7 @@ function openCreate() {
     name: '',
     colorNo: '',
     inkNo: '',
+    inkMaterialId: undefined,
     printSide: '',
     finish: '',
     mesh: undefined,
@@ -269,6 +281,7 @@ function openEdit(row: any) {
     name: row.name || '',
     colorNo: row.colorNo || '',
     inkNo: row.inkNo || '',
+    inkMaterialId: row.inkMaterialId ?? undefined,
     printSide: row.printSide || '',
     finish: row.finish || '',
     mesh: row.mesh ?? undefined,
@@ -303,6 +316,11 @@ function clearImage() {
   form.clearImage = true
 }
 
+function onInkChange(value: { inkNo: string; inkMaterialId: number | null }) {
+  form.inkNo = value.inkNo || ''
+  form.inkMaterialId = value.inkMaterialId ?? undefined
+}
+
 async function save() {
   if (saving.value) return
   if (!form.name.trim()) return ElMessage.warning('请填写样式名称')
@@ -316,6 +334,7 @@ async function save() {
       filmIds: [...form.filmIds],
       colorNo: form.colorNo.trim() || undefined,
       inkNo: form.inkNo.trim() || undefined,
+      inkMaterialId: form.inkMaterialId,
       printSide: form.printSide || undefined,
       finish: form.finish.trim() || undefined,
       mesh: form.mesh || undefined,

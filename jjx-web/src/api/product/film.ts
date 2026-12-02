@@ -188,7 +188,7 @@ export const filmModelApi = {
     filmNo?: string
     name?: string
     designFileId?: number | null
-    styles?: { styleId?: number; name?: string; colorNo?: string; inkNo?: string; printSide?: string; finish?: string; mesh?: number }[]
+    styles?: { styleId?: number; name?: string; colorNo?: string; inkNo?: string; inkMaterialId?: number; printSide?: string; finish?: string; mesh?: number; imageFileId?: number }[]
     childFilmIds?: number[]
   }) => request.post('/engineering/printing/films', data),
   updateFilm: (
@@ -196,7 +196,7 @@ export const filmModelApi = {
     data: {
       name?: string
       designFileId?: number | null
-      styles?: { styleId?: number; name?: string; colorNo?: string; inkNo?: string; printSide?: string; finish?: string; mesh?: number }[]
+      styles?: { styleId?: number; name?: string; colorNo?: string; inkNo?: string; inkMaterialId?: number; printSide?: string; finish?: string; mesh?: number; imageFileId?: number }[]
       expectedRevision: number
     },
   ) => request.put(`/engineering/printing/films/${filmId}`, data),
@@ -221,13 +221,14 @@ export const filmModelApi = {
     filmIds?: number[]
     colorNo?: string
     inkNo?: string
+    inkMaterialId?: number
     printSide?: string
     finish?: string
     mesh?: number
   }) => request.post('/engineering/printing/styles', data),
   updateStyle: (
     styleId: number,
-    data: { name?: string; imageFileId?: number; productId?: number; filmIds?: number[]; colorNo?: string; inkNo?: string; printSide?: string; finish?: string; mesh?: number; status?: string; expectedRevision?: number; clearImage?: boolean },
+    data: { name?: string; imageFileId?: number; productId?: number; filmIds?: number[]; colorNo?: string; inkNo?: string; inkMaterialId?: number; printSide?: string; finish?: string; mesh?: number; status?: string; expectedRevision?: number; clearImage?: boolean },
   ) => request.put(`/engineering/printing/styles/${styleId}`, data),
   copies: (params: { keyword?: string; status?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/film-copies', { params }),

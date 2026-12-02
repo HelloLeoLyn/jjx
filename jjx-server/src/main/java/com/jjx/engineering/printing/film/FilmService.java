@@ -97,6 +97,7 @@ public class FilmService {
         check(filmNo.length() <= 64, "档案编号最多 64 字");
         boolean leaf;
         long filmId;
+        List<Long> styleIds = new ArrayList<>();
         try {
             jdbc.update("""
                 INSERT INTO film(film_no,name,design_file_id,status,create_by,create_time)
@@ -120,7 +121,7 @@ public class FilmService {
                         filmId, user, childId);
             leaf = false;
         } else {
-            attachStyles(filmId, command.styles(), user);
+            styleIds = attachStyles(filmId, command.styles(), user);
             leaf = true;
         }
         Map<String, Object> result = new LinkedHashMap<>();
@@ -128,6 +129,7 @@ public class FilmService {
         result.put("filmNo", filmNo);
         result.put("kind", leaf ? "LEAF" : "COMPOSITE");
         result.put("revision", 0);
+        result.put("styleIds", styleIds);
         return result;
     }
 
@@ -255,6 +257,7 @@ public class FilmService {
         boolean identityChanged = changed(name, style.get("name"))
                 || changed(input.colorNo(), style.get("colorNo"))
                 || changed(input.inkNo(), style.get("inkNo"))
+                || changed(input.inkMaterialId(), style.get("inkMaterialId"))
                 || changed(input.printSide(), style.get("printSide"))
                 || changed(input.finish(), style.get("finish"))
                 || changed(input.mesh(), style.get("mesh"));
@@ -263,10 +266,11 @@ public class FilmService {
             UPDATE style SET name=?,
                    image_file_id=CASE WHEN ? THEN NULL ELSE COALESCE(?,image_file_id) END,
                    product_id=COALESCE(?,product_id),
-                   color_no=?,ink_no=?,print_side=?,finish=?,mesh=?,status=COALESCE(?,status),
+                   color_no=?,ink_no=?,ink_material_id=COALESCE(?,ink_material_id),print_side=?,finish=?,mesh=?,status=COALESCE(?,status),
                    lock_version=lock_version+1, update_by=?,update_time=NOW(3) WHERE style_id=?
             """, name, clearImage, input.imageFileId(), input.productId(),
                 optionalText(input.colorNo(), 100, "色号"), optionalText(input.inkNo(), 200, "油墨"),
+                input.inkMaterialId(),
                 optionalText(input.printSide(), 10, "印法"), optionalText(input.finish(), 100, "表面效果"),
                 input.mesh(), status, user, styleId);
         if (input.filmIds() != null) syncStyleFilms(styleId, input.filmIds(), user);
@@ -564,8 +568,9 @@ public class FilmService {
         }
     }
 
-    private void attachStyles(long filmId, List<FilmCommands.StyleInput> inputs, String user) {
-        if (inputs == null) return;
+    private List<Long> attachStyles(long filmId, List<FilmCommands.StyleInput> inputs, String user) {
+        List<Long> attached = new ArrayList<>();
+        if (inputs == null) return attached;
         for (FilmCommands.StyleInput input : inputs) {
             if (input == null) continue;
             long styleId;
@@ -581,7 +586,9 @@ public class FilmService {
                 INSERT INTO film_style_rel(film_id,style_id,create_by,create_time) VALUES(?,?,?,NOW(3))
                 ON DUPLICATE KEY UPDATE style_id=style_id
                 """, filmId, styleId, user);
+            attached.add(styleId);
         }
+        return attached;
     }
 
     private long createStyleInternal(FilmCommands.StyleInput input, String user) {
@@ -590,10 +597,10 @@ public class FilmService {
         if (input.mesh() != null) check(input.mesh() > 0, "目数必须大于 0");
         String styleNo = numbers.generateBusinessNumberByType("PRINT_STYLE", "ST-", "yyMM'-'", 4);
         jdbc.update("""
-            INSERT INTO style(style_no,name,image_file_id,product_id,color_no,ink_no,print_side,finish,mesh,status,create_by,create_time)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,NOW(3))
+            INSERT INTO style(style_no,name,image_file_id,product_id,color_no,ink_no,ink_material_id,print_side,finish,mesh,status,create_by,create_time)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NOW(3))
             """, styleNo, name, input.imageFileId(), input.productId(),
-                optionalText(input.colorNo(), 100, "色号"), optionalText(input.inkNo(), 200, "油墨"),
+                optionalText(input.colorNo(), 100, "色号"), optionalText(input.inkNo(), 200, "油墨"), input.inkMaterialId(),
                 optionalText(input.printSide(), 10, "印法"), optionalText(input.finish(), 100, "表面效果"),
                 input.mesh(), STATUS_ACTIVE, user);
         return jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);

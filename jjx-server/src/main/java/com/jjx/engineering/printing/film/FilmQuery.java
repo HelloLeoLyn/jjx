@@ -75,6 +75,7 @@ public class FilmQuery {
         StringBuilder sql = new StringBuilder("""
             SELECT style_id AS styleId, style_no AS styleNo, name, image_file_id AS imageFileId,
                    product_id AS productId, color_no AS colorNo, ink_no AS inkNo,
+                   ink_material_id AS inkMaterialId,
                    print_side AS printSide, finish, mesh, status, lock_version AS revision,
                    create_by AS createBy, create_time AS createTime
             FROM style WHERE 1=1
@@ -121,6 +122,7 @@ public class FilmQuery {
         List<Map<String, Object>> rows = jdbc.queryForList("""
             SELECT style_id AS styleId, style_no AS styleNo, name, image_file_id AS imageFileId,
                    product_id AS productId, color_no AS colorNo, ink_no AS inkNo,
+                   ink_material_id AS inkMaterialId,
                    print_side AS printSide, finish, mesh, status, lock_version AS revision
             FROM style WHERE style_id=?
             """, styleId);
@@ -213,7 +215,7 @@ public class FilmQuery {
         if (filmIds == null || filmIds.isEmpty()) return List.of();
         return jdbc.queryForList("""
             SELECT r.film_id AS filmId, s.style_id AS styleId, s.style_no AS styleNo, s.name,
-                   s.color_no AS colorNo, s.ink_no AS inkNo, s.print_side AS printSide,
+                   s.color_no AS colorNo, s.ink_no AS inkNo, s.ink_material_id AS inkMaterialId, s.print_side AS printSide,
                    s.finish, s.mesh, s.status
             FROM film_style_rel r JOIN style s ON s.style_id=r.style_id
             WHERE r.film_id IN (""" + marks(filmIds.size()) + ") ORDER BY s.style_no", filmIds.toArray());
