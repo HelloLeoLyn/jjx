@@ -59,6 +59,24 @@ public class FilmController {
         return Result.success(service.createStyle(command));
     }
 
+    @GetMapping("/styles/{styleId}/editable")
+    @SaCheckPermission("engineering:film:view")
+    public Result<Map<String, Object>> styleEditable(@PathVariable long styleId) {
+        return Result.success(service.styleEditable(styleId));
+    }
+
+    @PostMapping("/styles/{styleId}/activate")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Map<String, Object>> activateStyle(@PathVariable long styleId) {
+        return Result.success(service.changeStyleStatus(styleId, "ACTIVE"));
+    }
+
+    @PostMapping("/styles/{styleId}/disable")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Map<String, Object>> disableStyle(@PathVariable long styleId) {
+        return Result.success(service.changeStyleStatus(styleId, "DISABLED"));
+    }
+
     @PutMapping("/styles/{styleId}")
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String, Object>> updateStyle(@PathVariable long styleId,

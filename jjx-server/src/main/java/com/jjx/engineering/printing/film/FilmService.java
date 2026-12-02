@@ -23,6 +23,7 @@ import java.util.*;
 public class FilmService {
     static final String BIZ_TYPE = "PRINT_FILM";
     static final String STATUS_ACTIVE = "ACTIVE";
+    static final String STYLE_DRAFT = "DRAFT";
     static final String COPY_AVAILABLE = "AVAILABLE";
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -235,6 +236,50 @@ public class FilmService {
         return result;
     }
 
+    /** 编辑前判定：列表不做逐行校验，点编辑时调一次。 */
+    @Transactional(readOnly = true)
+    public Map<String, Object> styleEditable(long styleId) {
+        Map<String, Object> style = query.style(styleId);
+        if (style == null) throw new BusinessException(404, "样式不存在");
+        String status = Objects.toString(style.get("status"), "");
+        boolean active = STATUS_ACTIVE.equals(status);
+        boolean disabled = "DISABLED".equals(status);
+        boolean referenced = query.copyCoverageOfStyle(styleId) > 0
+                || query.plateRefCountOfStyle(Objects.toString(style.get("styleNo"), "")) > 0;
+        String reason = active ? "样式已启用，不可修改；请停用后另建"
+                : disabled ? "样式已停用，不可修改；请新建替代样式"
+                : referenced ? "样式已被实体片或网版引用，不可修改；请复制为新样式"
+                : null;
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("styleId", styleId);
+        result.put("editable", reason == null);
+        result.put("reason", reason);
+        result.put("status", status);
+        return result;
+    }
+
+    /** 启用/停用：启用=定稿锁定；停用后仍被引用时同样不可改。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> changeStyleStatus(long styleId, String target) {
+        String user = requireUser();
+        check(STATUS_ACTIVE.equals(target) || "DISABLED".equals(target), "只支持启用或停用");
+        Map<String, Object> style = query.style(styleId);
+        if (style == null) throw new BusinessException(404, "样式不存在");
+        String current = Objects.toString(style.get("status"), "");
+        check(!target.equals(current), "样式已是该状态");
+        if (STATUS_ACTIVE.equals(target)) {
+            jdbc.update("UPDATE style SET status=?, lock_version=lock_version+1, update_by=?, update_time=NOW(3) WHERE style_id=?",
+                    STATUS_ACTIVE, user, styleId);
+        } else {
+            jdbc.update("UPDATE style SET status=?, lock_version=lock_version+1, update_by=?, update_time=NOW(3) WHERE style_id=?",
+                    "DISABLED", user, styleId);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("styleId", styleId);
+        result.put("status", target);
+        return result;
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> updateStyle(long styleId, FilmCommands.StyleInput input) {
         String user = requireUser();
@@ -247,13 +292,14 @@ public class FilmService {
         check(name != null, "请填写样式名称");
         if (input.mesh() != null) check(input.mesh() > 0, "目数必须大于 0");
         String status = optionalText(input.status(), 20, "状态");
-        check(status == null || STATUS_ACTIVE.equals(status) || "DISABLED".equals(status),
-                "样式状态只能是 ACTIVE 或 DISABLED");
+        check(status == null || STATUS_ACTIVE.equals(status) || "DISABLED".equals(status) || STYLE_DRAFT.equals(status),
+                "样式状态只能是 DRAFT、ACTIVE 或 DISABLED");
         boolean clearImage = Boolean.TRUE.equals(input.clearImage());
         List<Long> beforeFilmIds = query.filmIdsOfStyle(styleId);
         // 79：被实体片或网版引用的样式，身份字段不允许改，只能停用/启用后另建；洗版/作废的版也算引用。
         boolean referenced = query.copyCoverageOfStyle(styleId) > 0
                 || query.plateRefCountOfStyle(Objects.toString(style.get("styleNo"), "")) > 0;
+        boolean active = STATUS_ACTIVE.equals(Objects.toString(style.get("status"), ""));
         boolean identityChanged = changed(name, style.get("name"))
                 || changed(input.colorNo(), style.get("colorNo"))
                 || changed(input.inkNo(), style.get("inkNo"))
@@ -261,7 +307,10 @@ public class FilmService {
                 || changed(input.printSide(), style.get("printSide"))
                 || changed(input.finish(), style.get("finish"))
                 || changed(input.mesh(), style.get("mesh"));
-        if (referenced) check(!identityChanged, "样式已被实体片或网版引用，身份字段不可修改；请停用后另建新样式");
+        if (active) check(!identityChanged, "样式已启用，不可修改；请停用后另建新样式");
+        else if (referenced) check(!identityChanged, "样式已被实体片或网版引用，身份字段不可修改；请停用后另建新样式");
+        // 启用后不允许退回草稿，只能停用并另建，避免绕过锁。
+        check(!(active && STYLE_DRAFT.equals(Objects.toString(status, ""))), "启用后不能退回草稿，请停用后另建");
         jdbc.update("""
             UPDATE style SET name=?,
                    image_file_id=CASE WHEN ? THEN NULL ELSE COALESCE(?,image_file_id) END,
@@ -517,6 +566,11 @@ public class FilmService {
         return !Objects.equals(next, prev);
     }
 
+    private static boolean changed(Long incoming, Object current) {
+        Long prev = current instanceof Number number ? number.longValue() : null;
+        return !Objects.equals(incoming, prev);
+    }
+
     private static boolean changed(Integer incoming, Object current) {
         Long next = incoming == null ? null : incoming.longValue();
         Long prev = current instanceof Number number ? number.longValue() : null;
@@ -602,7 +656,7 @@ public class FilmService {
             """, styleNo, name, input.imageFileId(), input.productId(),
                 optionalText(input.colorNo(), 100, "色号"), optionalText(input.inkNo(), 200, "油墨"), input.inkMaterialId(),
                 optionalText(input.printSide(), 10, "印法"), optionalText(input.finish(), 100, "表面效果"),
-                input.mesh(), STATUS_ACTIVE, user);
+                input.mesh(), STYLE_DRAFT, user);
         return jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
     }
 

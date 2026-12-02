@@ -1,0 +1,4 @@
+-- 样式默认草稿（任务码 dev-20261202-020）
+-- 口径：新建样式默认 DRAFT（可改）；启用 ACTIVE 后锁定；停用 DISABLED 只能另建。
+ALTER TABLE style MODIFY COLUMN status VARCHAR(24) NOT NULL DEFAULT 'DRAFT' COMMENT 'DRAFT/ACTIVE/DISABLED';
+SELECT status,COUNT(*) c FROM style GROUP BY status;
