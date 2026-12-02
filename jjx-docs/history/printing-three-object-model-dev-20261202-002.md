@@ -25,9 +25,12 @@ film_copy(copy_id, copy_no UNIQUE, film_id, design_file_id, design_source_json,
           parent_copy_id, status, location, size, material, thickness_mm,
           lock_version, create_by/create_time, update_by/update_time)
 film_copy_style(copy_id, style_id, PRIMARY KEY(copy_id, style_id))
-film_request(request_id, request_no UNIQUE, film_id, quantity, material, thickness_mm,
-             size, due_date, remark, lock_version, create_by/create_time)
+-- 系统级申请单（不分模块）：biz_type 区分业务，biz_id 指向被申请对象
+biz_request(request_id, request_no UNIQUE, biz_type, biz_id, quantity, unit, due_date,
+            status, remark, lock_version, create_by/create_time)
 ```
+
+说明：申请单不建印刷专用表，统一用 `biz_request` + `biz_type`（印刷出片 = `PRINT_FILM`，`biz_id` = 档案 ID），供其它模块复用同一套待办/超期口径；业务专属字段放 `remark` 或后续明细表，不往通用表塞列。
 
 约束：组合固定，成员只能在拆片时减少，不能新增/替换；`parent_film_id` 单父；层级不限，树用 CTE 递归查；一个样式在同一母片内只能分配给一张子片（数据完整性校验，非业务限制）。
 
@@ -43,7 +46,7 @@ film_request(request_id, request_no UNIQUE, film_id, quantity, material, thickne
 1）建档案：填编号/名称，上传完整菲林设计图（设计软件导出的整张图），选已有样式或现场新建样式（多对多）。
    补充（53，2026-12-02 定）：图案没有样式时**不允许**加入菲林；加入时必须至少有一个样式。
 2）组合：选若干档案组成新档案；组合不可再编辑成员，只能整体出片或拆片。
-3）出片：在档案页选本行（组合则勾选其中的图案），填张数等；多选档案时后台按档案拆成多个申请（一单一档案）。
+3）出片：在档案页选本行（组合则勾选其中的图案），填张数等；多选档案时后台按档案拆成多个申请（一单一档案），统一写 `biz_request`（`biz_type='PRINT_FILM'`）。
 4）回片：生成 `film_copy`，覆盖样式写入 `film_copy_style`（= 选中图案的全部样式）。
 5）拆片：对实体片发起，弹窗内先裁剪/上传子档案设计图，再建若干子档案，逐个勾选原档案样式；一个样式只能分配一次；允许拆空，不设业务限制，只留痕。
 6）制版：网版按样式制，沿用现有 `print_artwork` 之外的 `engineering_screen_plate` 机制；建版取片改为"片覆盖的样式集合"。
@@ -70,7 +73,7 @@ film_request(request_id, request_no UNIQUE, film_id, quantity, material, thickne
 
 ## 与现有实现的差异（下线清单）
 
-1）`print_artwork`、`print_artwork_version`、`print_style`、`print_film`、`print_film_pattern`、`print_film_copy`、`print_film_pattern`、`print_film_copy_pattern` 由新表替代。
+1）`print_artwork`、`print_artwork_version`、`print_style`、`print_film`、`print_film_pattern`、`print_film_copy`、`print_film_pattern`、`print_film_copy_pattern` 由新表替代。申请单由 `print_film_request` 换成系统级 `biz_request`。
 2）012 做的版本审批/发布/停用流程整体下线（69B）。
 3）018 的"出片按菲林号"保留语义，但对象换成新 `film`，多选按 77C 拆单。
 4）022 的"制版按图案集合"改为"按样式集合"。
