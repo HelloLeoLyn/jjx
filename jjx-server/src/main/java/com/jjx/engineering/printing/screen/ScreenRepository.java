@@ -128,7 +128,7 @@ class ScreenRepository {
     List<Map<String,Object>> usablePlateCandidates(List<Long> versionIds) {
         if(versionIds.isEmpty()) return List.of();
         var placeholders=String.join(",",java.util.Collections.nCopies(versionIds.size(),"?"));
-        var args=new ArrayList<Object>(versionIds);args.addAll(versionIds);
+        var args=new ArrayList<Object>(versionIds);args.addAll(versionIds);args.addAll(versionIds);
         return db.queryForList("""
             SELECT p.plate_id,p.version_id,p.sources_json,p.position,s.mesh,s.tension_n_cm
             FROM engineering_screen_plate p
@@ -137,16 +137,36 @@ class ScreenRepository {
             JOIN print_frame_stretch s ON s.stretch_id=p.stretch_id AND s.open_frame_id=f.frame_id
             WHERE (p.version_id IN (%s) OR EXISTS (
                 SELECT 1 FROM JSON_TABLE(p.sources_json,'$[*]' COLUMNS(versionId BIGINT PATH '$.versionId')) selected_source
-                WHERE selected_source.versionId IN (%s))) AND p.v2_registered=1 AND p.status='RELEASED'
+                WHERE selected_source.versionId IN (%s))
+              OR EXISTS (
+                SELECT 1 FROM engineering_screen_plate_pattern pp
+                JOIN print_artwork_version pv ON pv.artwork_id=pp.artwork_id AND pv.status='RELEASED'
+                WHERE pp.plate_id=p.plate_id AND pv.version_id IN (%s))) AND p.v2_registered=1 AND p.status='RELEASED'
               AND p.washed_time IS NULL AND p.occupied_frame_id=f.frame_id
               AND f.del_flag='0' AND f.v2_registered=1 AND f.status='READY'
               AND s.qualified=1 AND s.end_time IS NULL
               AND NOT EXISTS (SELECT 1 FROM JSON_TABLE(p.sources_json,'$[*]' COLUMNS(versionId BIGINT PATH '$.versionId')) src
                 LEFT JOIN print_artwork_version sv ON sv.version_id=src.versionId WHERE sv.version_id IS NULL OR sv.status<>'RELEASED')
-            """.formatted(placeholders,placeholders), args.toArray());
+            """.formatted(placeholders,placeholders,placeholders), args.toArray());
     }
 
-    boolean occupied(long frame) {
+    /** 网版按图案覆盖对应的已发布版本（dev-20261201-022）：一张版可服务多个图案/版本。 */
+    java.util.Map<Long,java.util.List<Long>> releasedVersionsOfPlates(java.util.Collection<Long> plateIds) {
+        java.util.Map<Long,java.util.List<Long>> found=new java.util.HashMap<>();
+        if(plateIds==null || plateIds.isEmpty()) return found;
+        var placeholders=String.join(",",java.util.Collections.nCopies(plateIds.size(),"?"));
+        for(var row:db.queryForList("""
+            SELECT pp.plate_id AS plateId, pv.version_id AS versionId
+            FROM engineering_screen_plate_pattern pp
+            JOIN print_artwork_version pv ON pv.artwork_id=pp.artwork_id AND pv.status='RELEASED'
+            WHERE pp.plate_id IN (""" + placeholders + ")",
+                plateIds.toArray()))
+            found.computeIfAbsent(((Number)row.get("plateId")).longValue(),key->new java.util.ArrayList<>())
+                    .add(((Number)row.get("versionId")).longValue());
+        return found;
+    }
+
+        boolean occupied(long frame) {
         return exists("select plate_id from engineering_screen_plate where occupied_frame_id=? for update", frame);
     }
 }

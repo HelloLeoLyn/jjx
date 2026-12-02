@@ -3,16 +3,17 @@ package com.jjx.engineering.printing.screen;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.jjx.common.exception.BusinessException;
 import java.math.BigDecimal;
+import java.util.List;
 
 public record ScreenCommands(String requestId, Integer expectedRevision, String frameNo, String frameType,
         String location, Integer mesh, BigDecimal tensionNcm, String material, Boolean qualified,
         Long frameId, Long stretchId, Long filmId, Long versionId, String plateNo, String position,
-        String inspection, String reason, String remark, String sourcesJson, String frameSeries, String layout, String impactToken) {
+        String inspection, String reason, String remark, String sourcesJson, String frameSeries, String layout, String impactToken, List<Long> artworkIds) {
     public ScreenCommands(String requestId, Integer expectedRevision, String frameNo, String frameType,
         String location, Integer mesh, BigDecimal tensionNcm, String material, Boolean qualified,
         Long frameId, Long stretchId, Long filmId, Long versionId, String plateNo, String position,
         String inspection, String reason, String remark) {
-        this(requestId,expectedRevision,frameNo,frameType,location,mesh,tensionNcm,material,qualified,frameId,stretchId,filmId,versionId,plateNo,position,inspection,reason,remark,null,null,null,null);
+        this(requestId,expectedRevision,frameNo,frameType,location,mesh,tensionNcm,material,qualified,frameId,stretchId,filmId,versionId,plateNo,position,inspection,reason,remark,null,null,null,null,null);
     }
     @JsonAnySetter
     public void rejectUnknown(String name, Object value) {

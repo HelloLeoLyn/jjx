@@ -162,9 +162,13 @@ public class ScreenService {
         var requestedSet=new java.util.HashSet<>(requested);
         var grouped=new java.util.HashMap<Long,java.util.List<Map<String,Object>>>();
         var remaining=new java.util.HashMap<Long,java.util.List<Map<String,Object>>>();
-        for(var row:repo.usablePlateCandidates(requested)) {
+        var candidates=repo.usablePlateCandidates(requested);
+        var covered=repo.releasedVersionsOfPlates(
+                candidates.stream().map(row->((Number)row.get("plate_id")).longValue()).distinct().toList());
+        for(var row:candidates) {
             var identities=new java.util.HashSet<Long>();
             identities.add(((Number)row.get("version_id")).longValue());
+            identities.addAll(covered.getOrDefault(((Number)row.get("plate_id")).longValue(),java.util.List.of()));
             for(var source:readSources(Objects.toString(row.get("sources_json"),null))) identities.add(source.path("versionId").asLong());
             boolean keep=(excludedPlate==null || ((Number)row.get("plate_id")).longValue()!=excludedPlate) && java.util.Collections.disjoint(identities,disabledVersions);
             for(long id:identities) if(requestedSet.contains(id)) {
@@ -442,23 +446,31 @@ public class ScreenService {
     private Change createPlate(ScreenCommands c,String operator) {
         require(c.frameId()!=null && c.stretchId()!=null,"缺少网框或绷网");
         var sources=c.sourcesJson()==null ? null : styles.captureSources(c.sourcesJson());
-        Long versionId=sources==null ? c.versionId() : sources.get(0).path("versionId").asLong();
         Long filmId=sources==null ? c.filmId() : sources.get(0).path("filmId").asLong();
-        require(versionId!=null && filmId!=null,"缺少确定版本或实体菲林");
+        require(filmId!=null,"缺少实体菲林");
+        // dev-20261201-022：实体片不带版本，制版按「片的覆盖图案集合」建版。
+        java.util.List<Long> copyPatterns=repo.queryForList(
+                "select artwork_id from print_film_copy_pattern where copy_id=? order by artwork_id",Long.class,filmId);
+        require(!copyPatterns.isEmpty(),"该实体片没有记录覆盖图案，无法制版");
+        java.util.List<Long> mounted=(c.artworkIds()==null||c.artworkIds().isEmpty())
+                ? copyPatterns : new java.util.ArrayList<>(new java.util.LinkedHashSet<>(c.artworkIds()));
+        for(Long artworkId:mounted) require(copyPatterns.contains(artworkId),"所选图案不在该实体片的覆盖范围内");
         required(c.position(),100,"印刷位置");
+        Long versionId=sources==null ? c.versionId() : sources.get(0).path("versionId").asLong();
+        if(versionId==null) versionId=repo.queryForList(
+                "select default_version_id from print_artwork where artwork_id=?",Long.class,mounted.getFirst())
+                .stream().filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        require(versionId!=null,"所选图案没有默认版本，请先维护版本");
         var version=repo.one("select status from print_artwork_version where version_id=? for update",versionId);
+        require("RELEASED".equals(version.get("status")),"制版需要已发布的图案版本");
         require(sources!=null || !styles.hasStyles(versionId),"该版本已定义样式，请明确制版来源和所选样式");
-        // 实体片不带版本（dev-20261201-018）：改为「片覆盖该版本的图案且可用」。
-        Long plateArtworkId=repo.queryForList("select artwork_id from print_artwork_version where version_id=?",Long.class,versionId).stream().findFirst().orElse(null);
-        boolean film=plateArtworkId!=null
-                && repo.exists("select copy_id from print_film_copy_pattern where copy_id=? and artwork_id=?",filmId,plateArtworkId)
-                && repo.exists("select film_id from print_film_copy where film_id=? and status='AVAILABLE' for update",filmId);
+        boolean film=repo.exists("select film_id from print_film_copy where film_id=? and status='AVAILABLE' for update",filmId);
         var frame=repo.frame(c.frameId(),true);
         String plateNo=c.plateNo();
         if(plateNo!=null && !plateNo.isBlank()) require(plateNo.length()<=80,"版号最多80字");
         checkRevision(c,((Number)frame.get("revision")).intValue());
         boolean stretch=repo.exists("select stretch_id from print_frame_stretch where open_frame_id=? and stretch_id=? and qualified=1 for update",c.frameId(),c.stretchId());
-        requirePlateCreation(FrameStatus.valueOf(frame.get("status").toString()),repo.occupied(c.frameId()),stretch,"RELEASED".equals(version.get("status")),film);
+        requirePlateCreation(FrameStatus.valueOf(frame.get("status").toString()),repo.occupied(c.frameId()),stretch,true,film);
         if(plateNo==null || plateNo.isBlank())
             plateNo=numbers.generateBusinessNumberByTypeWithPrefix("print_plate",frame.get("frameNo")+"-","yyMMdd'-'",2);
         repo.update("""
@@ -467,8 +479,10 @@ public class ScreenService {
             """,c.frameId(),plateNo,versionId,filmId,c.stretchId(),c.position(),operator);
         long id=repo.insertedId();
         if (sources!=null) repo.update("UPDATE engineering_screen_plate SET sources_json=?,layout=? WHERE plate_id=?",sources.toString(),c.layout(),id);
-        if (platePatterns!=null) platePatterns.syncFromPlate(id,operator);
+        else if (c.layout()!=null) repo.update("UPDATE engineering_screen_plate SET layout=? WHERE plate_id=?",c.layout(),id);
+        if (platePatterns!=null) platePatterns.register(id,mounted);
         repo.update("update engineering_screen_frame set revision=revision+1 where frame_id=?",c.frameId());
-        return new Change(id,null,c.reason(),Map.of("plateId",id,"status","PENDING","frameId",c.frameId(),"revision",0));
+        return new Change(id,null,c.reason(),Map.of("plateId",id,"status","PENDING","frameId",c.frameId(),"revision",0,
+                "artworkIds",mounted));
     }
 }
