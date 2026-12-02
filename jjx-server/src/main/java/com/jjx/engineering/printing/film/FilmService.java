@@ -190,6 +190,61 @@ public class FilmService {
         return result;
     }
 
+    /** 回片：按申请生成实体片，覆盖样式 = 该档案（含组合成员）全部样式；申请状态按回齐情况更新。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> receive(long filmId, long requestId, FilmCommands.Receive command) {
+        String user = requireUser();
+        if (query.film(filmId) == null) throw new BusinessException(404, "档案不存在");
+        Map<String, Object> request = query.request(requestId);
+        if (request == null) throw new BusinessException(404, "出片申请不存在");
+        check(BIZ_TYPE.equals(Objects.toString(request.get("bizType"), "")), "该申请不属于印刷出片");
+        check(((Number) request.get("bizId")).longValue() == filmId, "申请与档案不一致");
+        check(command != null && command.copies() != null && !command.copies().isEmpty(), "请填写本次回片");
+        check(command.copies().size() <= 500, "单次回片张数过多");
+        int quantity = ((Number) request.get("quantity")).intValue();
+        Integer received = jdbc.queryForObject("SELECT COUNT(*) FROM film_copy WHERE request_id=?", Integer.class, requestId);
+        int before = received == null ? 0 : received;
+        check(before + command.copies().size() <= quantity, "本次回片张数不能超过未回张数");
+        List<Long> subtree = query.selfAndDescendants(filmId);
+        List<Long> styleIds = query.styleIdsOfFilms(subtree);
+        List<Long> copyIds = new ArrayList<>();
+        for (FilmCommands.CopyInput copy : command.copies()) {
+            check(copy != null, "回片信息不能为空");
+            String copyNo = copy.copyNo() == null || copy.copyNo().isBlank()
+                    ? numbers.generateBusinessNumberByType("PRINT_COPY", "FC-", "yyMM'-'", 4)
+                    : copy.copyNo().trim();
+            try {
+                jdbc.update("""
+                    INSERT INTO film_copy(copy_no,film_id,request_id,status,location,size,material,thickness_mm,create_by,create_time)
+                    VALUES(?,?,?,?,?,?,?,?,?,NOW(3))
+                    """, copyNo, filmId, requestId, COPY_AVAILABLE, optionalText(copy.location(), 200, "位置"),
+                        optionalText(copy.size(), 100, "尺寸"), optionalText(copy.material(), 200, "材质"),
+                        copy.thicknessMm(), user);
+            } catch (DuplicateKeyException error) {
+                throw new BusinessException(409, "实体片编号已存在：" + copyNo);
+            }
+            long copyId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+            copyIds.add(copyId);
+            for (long styleId : styleIds)
+                jdbc.update("""
+                    INSERT INTO film_copy_style(copy_id,style_id,create_by,create_time) VALUES(?,?,?,NOW(3))
+                    ON DUPLICATE KEY UPDATE style_id=style_id
+                    """, copyId, styleId, user);
+        }
+        int total = before + copyIds.size();
+        String status = total >= quantity ? "DONE" : "PARTIAL";
+        jdbc.update("UPDATE biz_request SET status=?, lock_version=lock_version+1, update_by=?, update_time=NOW(3) WHERE request_id=?",
+                status, user, requestId);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("requestId", requestId);
+        result.put("filmId", filmId);
+        result.put("copyIds", copyIds);
+        result.put("receivedQuantity", total);
+        result.put("requestedQuantity", quantity);
+        result.put("status", status);
+        return result;
+    }
+
     private void attachStyles(long filmId, List<FilmCommands.StyleInput> inputs, String user) {
         if (inputs == null) return;
         for (FilmCommands.StyleInput input : inputs) {

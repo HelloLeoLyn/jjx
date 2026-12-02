@@ -48,6 +48,13 @@ public class FilmController {
         return Result.success(service.update(filmId, command));
     }
 
+    @PostMapping("/films/{filmId}/requests/{requestId}/receipts")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Map<String, Object>> receive(@PathVariable long filmId, @PathVariable long requestId,
+                                               @RequestBody FilmCommands.Receive command) {
+        return Result.success(service.receive(filmId, requestId, command));
+    }
+
     @PostMapping("/films/{filmId}/requests")
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String, Object>> issue(@PathVariable long filmId, @RequestBody FilmCommands.Issue command) {
