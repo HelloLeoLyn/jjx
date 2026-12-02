@@ -42,4 +42,20 @@ class InkKitServiceTest {
         var empty=service.checkSnapshot("{\"printingItems\":[{"+source+",\"requirements\":{\"styles\":[{\"versionId\":3,\"styleNo\":\"S1\",\"inkColor\":\"\"}]}}]}");
         assertFalse(empty.verified());
     }
+
+    @Test void productPrecheckUsesCurrentRouteAndPreservesCompleteProcessReferences() throws Exception {
+        var json=new ObjectMapper();String name="印刷工序".repeat(40);
+        var route=json.createObjectNode();var items=route.putArray("items");
+        for(long id:new long[]{11,12}) {
+            var row=items.addObject();row.put("itemId",id);row.put("processName",name+id);row.put("majorCategory","PRINT");
+            row.put("printRequirements","{\"styles\":[{\"inkColor\":\"BLUE\"}]}");
+        }
+        when(query.productRouting(2)).thenReturn(route);when(query.available(Set.of("BLUE"))).thenReturn(Map.of());
+        var result=service.checkProduct(2);assertTrue(result.verified());assertEquals(1,result.gaps().size());
+        var refs=json.valueToTree(result.gaps().getFirst().get("processRefs"));assertEquals(2,refs.size());assertEquals(name+12,refs.get(1).path("processName").asText());
+        items.removeAll();assertTrue(service.checkProduct(2).verified());assertTrue(service.checkProduct(2).checks().isEmpty());
+        var invalid=items.addObject();invalid.put("majorCategory","PRINT");invalid.put("printRequirements","bad-json");
+        assertFalse(service.checkProduct(2).verified());
+        when(query.productRouting(2)).thenThrow(new IllegalStateException("读取失败"));assertFalse(service.checkProduct(2).verified());
+    }
 }

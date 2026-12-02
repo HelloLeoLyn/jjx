@@ -67,7 +67,13 @@ public class PrintKitService {
         result.put("verified", !items.isEmpty());
         result.put("verificationMessage", items.isEmpty() ? "尚未关联菲林版本，网版需求未核验" : null);
         result.put("warnings", dieWarnings(productId));
-        result.put("ok", !items.isEmpty() && gaps.isEmpty());
+        boolean inkVerified=true;
+        if(inks!=null) {
+            var ink=inks.checkProduct(productId);inkVerified=ink.verified();
+            items.addAll(ink.checks());gaps.addAll(ink.gaps());
+            result.put("inkVerified",ink.verified());result.put("inkMessage",ink.message());
+        }
+        result.put("ok", Boolean.TRUE.equals(result.get("verified")) && inkVerified && gaps.isEmpty());
         return result;
     }
 
@@ -311,15 +317,16 @@ public class PrintKitService {
             String resourceKey = String.valueOf(gap.get("resourceKey"));
             keys.add(gap.get("routingItemId") + ":" + resourceKey);
             jdbc.update("""
-                INSERT INTO print_kit_shortage(scope, order_id, product_id, routing_item_id, process_name,
+                INSERT INTO print_kit_shortage(scope, order_id, product_id, routing_item_id, process_name,process_refs_json,
                        resource_type, resource_key, resource_code, resource_name, need_qty, available_qty, gap_qty,
                        unit, status, first_found_at, last_check_at, create_by, create_time)
-                VALUES('ORDER', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NOW(3), NOW(3), ?, NOW(3))
+                VALUES('ORDER', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NOW(3), NOW(3), ?, NOW(3))
                 ON DUPLICATE KEY UPDATE need_qty=VALUES(need_qty), available_qty=VALUES(available_qty),
-                       gap_qty=VALUES(gap_qty), last_check_at=NOW(3), update_by=VALUES(create_by), update_time=NOW(3)
+                       gap_qty=VALUES(gap_qty),process_name=VALUES(process_name),process_refs_json=VALUES(process_refs_json),
+                       last_check_at=NOW(3), update_by=VALUES(create_by), update_time=NOW(3)
                 """, orderId, kit.get("productId"),
                 gap.get("routingItemId") == null ? 0 : gap.get("routingItemId"),
-                gap.get("processName"), gap.get("resourceType"), resourceKey, gap.get("resourceCode"), gap.get("resourceName"),
+                gap.get("processName"),json.valueToTree(processRefs(gap)).toString(),gap.get("resourceType"), resourceKey, gap.get("resourceCode"), gap.get("resourceName"),
                 1, gap.get("available"), gap.get("gap"), gap.get("unit"), operator);
         }
         if (keys.isEmpty()) {
@@ -364,7 +371,7 @@ public class PrintKitService {
                    resource_key AS resourceKey, resource_code AS resourceCode, resource_name AS resourceName,
                    need_qty AS needQty, available_qty AS availableQty, gap_qty AS gapQty, unit, status,
                    owner, first_found_at AS firstFoundAt, last_check_at AS lastCheckAt,
-                   closed_reason AS closedReason
+                   closed_reason AS closedReason,process_refs_json AS processRefsJson
             FROM print_kit_shortage WHERE 1=1
             """);
         List<Object> args = new ArrayList<>();
@@ -377,7 +384,20 @@ public class PrintKitService {
             args.add(status);
         }
         sql.append(" ORDER BY status, last_check_at DESC, id DESC LIMIT 200");
-        return jdbc.queryForList(sql.toString(), args.toArray());
+        var rows=jdbc.queryForList(sql.toString(), args.toArray());
+        for(var row:rows) {
+            Object raw=row.remove("processRefsJson");
+            if(raw==null) row.put("processRefs",processRefs(row));
+            else try {row.put("processRefs",json.readTree(raw.toString()));}
+            catch(com.fasterxml.jackson.core.JsonProcessingException error) {throw new BusinessException("缺口工序归属记录格式无效");}
+        }
+        return rows;
+    }
+
+    private Object processRefs(Map<String,Object> row) {
+        if(row.get("processRefs")!=null) return row.get("processRefs");
+        var reference=new LinkedHashMap<String,Object>();reference.put("routingItemId",row.get("routingItemId"));reference.put("processName",row.get("processName"));
+        return List.of(reference);
     }
 
     @Transactional(rollbackFor = Exception.class)

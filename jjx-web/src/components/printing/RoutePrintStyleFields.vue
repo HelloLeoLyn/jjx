@@ -11,8 +11,8 @@
       </el-radio-group>
       <div v-if="activeStyle" class="selection-summary">
         <span>印刷名称：<strong>{{ activeStyle.name }}</strong></span>
-        <label>色号<el-input :model-value="selected(activeStyle)?.inkColor ?? activeStyle.inkColor" size="small" maxlength="100" placeholder="样式色号" @update:model-value="updateActiveColor" /></label>
-        <span class="unlinked">油墨待关联</span>
+        <label>色号<el-input :model-value="activeInkColor" size="small" maxlength="100" placeholder="样式色号" @update:model-value="updateActiveColor" /></label>
+        <InkAvailability :color-no="activeInkColor" />
       </div>
       <p v-else-if="!multipleSaved" class="tip">点选一个样式，自动带出印刷名称和色号。</p>
     </template>
@@ -27,6 +27,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { printingSearchApi } from '@/api/engineering/printingSearch'
 import { readSources, type PlateSource, type ProcessStyle } from './printStyles'
+import InkAvailability from './InkAvailability.vue'
 
 const props = defineProps<{ plateId?: number | null; sourcesJson?: string | null; requirements?: string | null }>()
 const emit = defineEmits<{ 'update:requirements': [value: string]; 'update:name': [value: string] }>()
@@ -48,6 +49,12 @@ function selected(style: ProcessStyle): ProcessStyle | undefined {
 const multipleSaved = computed(() => (required.value.styles || []).length > 1)
 const selectedKey = computed(() => (required.value.styles || []).length === 1 ? key(required.value.styles[0]) : '')
 const activeStyle = computed(() => available.value.find(style => key(style) === selectedKey.value))
+const activeInkColor = computed(() => {
+  if (!activeStyle.value) return ''
+  const override = selected(activeStyle.value)
+  return override && Object.prototype.hasOwnProperty.call(override, 'inkColor')
+    ? String(override.inkColor ?? '') : activeStyle.value.inkColor || ''
+})
 const selectedNames = computed(() => activeStyle.value?.name || '')
 watch([selectedNames, () => available.value.length], () => {
   if (available.value.length) {

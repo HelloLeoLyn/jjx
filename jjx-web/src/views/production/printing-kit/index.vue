@@ -24,15 +24,16 @@
         <el-alert
           :type="productKit.ok ? 'success' : 'warning'"
           :closable="false"
-          :title="productKit.verified === false ? productKit.verificationMessage || '网版需求未核验' : productKit.ok ? '菲林版本均有可用网版' : `缺版 ${productKit.gaps?.length || 0} 项`"
+          :title="productKit.verified === false ? productKit.verificationMessage || '网版需求未核验' : productKit.inkVerified === false ? productKit.inkMessage || '油墨需求未核验' : productKit.ok ? '印刷资料预检齐全' : `印刷资料尚未齐全，共 ${productKit.gaps?.length || 0} 项缺口`"
         />
+        <el-alert v-if="productKit.inkVerified === false" :title="productKit.inkMessage || '油墨需求未核验'" type="warning" :closable="false" />
         <el-alert v-for="warning in productKit.warnings || []" :key="warning" :title="warning" type="warning" :closable="false" />
         <el-table :data="productKit.items || []" size="small" border style="margin-top: 10px">
-          <el-table-column label="菲林编号" prop="artworkNo" width="160" />
-          <el-table-column label="名称" prop="artworkName" min-width="160" show-overflow-tooltip />
+          <el-table-column label="资源编号/色号" width="160"><template #default="{ row }">{{ row.resourceCode || row.artworkNo }}</template></el-table-column>
+          <el-table-column label="名称" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ row.resourceName || row.artworkName }}</template></el-table-column>
           <el-table-column label="生效版本" prop="versionNo" width="110" align="center" />
           <el-table-column label="需要" prop="need" width="80" align="center" />
-          <el-table-column label="可用网版" prop="available" width="100" align="center" />
+          <el-table-column label="可用" width="100" align="center"><template #default="{ row }">{{ row.available }} {{ row.resourceType === InkKitResourceTypeEnum.INK.value ? '罐' : '张' }}</template></el-table-column>
           <el-table-column label="缺口" width="80" align="center">
             <template #default="{ row }">
               <el-tag :type="row.gap ? 'danger' : 'success'" size="small">
@@ -76,7 +77,7 @@
         <el-alert v-for="warning in orderKit.warnings || []" :key="warning" :title="warning" type="warning" :closable="false" />
         <el-alert v-if="orderKit.materialsWarning" :title="orderKit.materialsWarning" type="warning" :closable="false" />
         <el-table :data="orderKit.checks || []" size="small" border style="margin-top: 10px">
-          <el-table-column label="工序" prop="processName" min-width="140" />
+          <el-table-column label="工序" min-width="180"><template #default="{ row }"><div v-for="(reference, i) in row.processRefs || [{ routingItemId: row.routingItemId, processName: row.processName }]" :key="i">{{ reference.processName }}<small v-if="reference.routingItemId">（{{ reference.routingItemId }}）</small></div></template></el-table-column>
           <el-table-column label="资源编号/色号" prop="resourceCode" width="160" />
           <el-table-column label="资源" prop="resourceName" width="150" />
           <el-table-column label="需要" prop="need" width="90" align="center" />
@@ -106,8 +107,8 @@
       </template>
       <el-table :data="shortages" v-loading="loading" size="small" border>
         <el-table-column label="工单" prop="orderNo" width="150" />
-        <el-table-column label="工序" prop="processName" min-width="130" />
-        <el-table-column label="菲林/版本" min-width="170">
+        <el-table-column label="工序" min-width="180"><template #default="{ row }"><div v-for="(reference, i) in row.processRefs || [{ routingItemId: row.routingItemId, processName: row.processName }]" :key="i">{{ reference.processName }}<small v-if="reference.routingItemId">（{{ reference.routingItemId }}）</small></div></template></el-table-column>
+        <el-table-column label="资源/色号" min-width="170">
           <template #default="{ row }">{{ row.resourceCode }} {{ row.resourceName }}</template>
         </el-table-column>
         <el-table-column label="需要" prop="needQty" width="70" align="center" />

@@ -112,4 +112,19 @@ class PrintKitServiceTest {
         assertEquals(false,result.get("ok"));
         assertTrue(gaps.stream().anyMatch(item->"FILM_COPY".equals(((Map<?,?>)item).get("resourceType"))));
     }
+
+    @Test void productPrecheckIncludesInkAndQueryFailureCannotClaimReady() {
+        var inks=mock(com.jjx.engineering.printing.ink.InkKitService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"inks",inks);
+        when(db.queryForList(contains("SELECT a.artwork_id"),eq(2L))).thenReturn(List.of(Map.of("versionId",5L,"artworkNo","A1")));
+        when(screen.countUsablePlate(5,null)).thenReturn(1);
+        Map<String,Object> gap=Map.of("resourceType","INK","resourceCode","BLUE","gap",1);
+        when(inks.checkProduct(2)).thenReturn(new com.jjx.engineering.printing.ink.InkKitService.Result(true,null,List.of(gap),List.of(gap)));
+        var missing=service.productPrecheck(2);assertEquals(false,missing.get("ok"));assertEquals(true,missing.get("inkVerified"));
+        assertTrue(((List<?>)missing.get("gaps")).contains(gap));
+        when(inks.checkProduct(2)).thenReturn(new com.jjx.engineering.printing.ink.InkKitService.Result(false,"查询失败",List.of(),List.of()));
+        assertEquals(false,service.productPrecheck(2).get("ok"));assertEquals(false,service.productPrecheck(2).get("inkVerified"));
+        when(inks.checkProduct(2)).thenReturn(new com.jjx.engineering.printing.ink.InkKitService.Result(true,null,List.of(),List.of()));
+        assertEquals(true,service.productPrecheck(2).get("ok"));
+    }
 }

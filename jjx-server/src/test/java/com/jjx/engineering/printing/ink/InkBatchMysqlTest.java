@@ -65,19 +65,32 @@ class InkBatchMysqlTest {
     @Test void realShortageLedgerClosesAndReopensInkWithoutClosingUnverifiedLegacy() {
         String ledgerDdl=String.valueOf(jdbc.queryForMap("SHOW CREATE TABLE print_kit_shortage").get("Create Table"));
         jdbc.execute(ledgerDdl.replaceFirst("CREATE TABLE","CREATE TEMPORARY TABLE"));
-        Map<String,Object> gap=Map.of("routingItemId",11L,"processName","印刷","resourceType","INK","resourceKey","INK:C1","resourceCode","C1","resourceName","色号C1","available",0,"gap",1,"unit","色");
+        Map<String,Object> gap=new LinkedHashMap<>(Map.of("routingItemId",11L,"processName","印刷","resourceType","INK","resourceKey","INK:C1","resourceCode","C1","resourceName","色号C1","available",0,"gap",1,"unit","色"));
+        String longName="完整工序归属".repeat(30);
+        gap.put("processRefs",List.of(Map.of("routingItemId",11L,"processName",longName+11),Map.of("routingItemId",12L,"processName",longName+12)));
         var current=new java.util.concurrent.atomic.AtomicReference<Map<String,Object>>(Map.of("verified",false,"inkVerified",true,"productId",2L,"gaps",List.of(gap)));
         var kit=new com.jjx.production.printing.kit.PrintKitService(jdbc,json,null,null,null) {
             @Override public Map<String,Object> orderKit(long orderId) {return current.get();}
         };
         jdbc.update("INSERT INTO print_kit_shortage(scope,order_id,product_id,routing_item_id,resource_type,resource_key) VALUES('ORDER',1,2,12,'SCREEN_PLATE','P1')");
         kit.recheck(1);kit.recheck(1);
+        var rows=kit.shortages(1L,null);
+        var inkRow=rows.stream().filter(row->"INK".equals(row.get("resourceType"))).findFirst().orElseThrow();
+        var refs=json.valueToTree(inkRow.get("processRefs"));assertEquals(2,refs.size());assertEquals(longName+12,refs.get(1).path("processName").asText());
+        var legacy=rows.stream().filter(row->"SCREEN_PLATE".equals(row.get("resourceType"))).findFirst().orElseThrow();
+        assertEquals(12,json.valueToTree(legacy.get("processRefs")).get(0).path("routingItemId").asInt());
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM print_kit_shortage WHERE resource_type='INK' AND status=0",Integer.class));
+        gap.put("processRefs",List.of(Map.of("routingItemId",11L,"processName",longName+11),Map.of("routingItemId",12L,"processName",longName+"修改"),Map.of("routingItemId",13L,"processName",longName+13)));
+        kit.recheck(1);
+        var changed=kit.shortages(1L,0).stream().filter(row->"INK".equals(row.get("resourceType"))).findFirst().orElseThrow();
+        assertEquals(3,json.valueToTree(changed.get("processRefs")).size());assertEquals(longName+"修改",json.valueToTree(changed.get("processRefs")).get(1).path("processName").asText());
         current.set(Map.of("verified",false,"inkVerified",true,"productId",2L,"gaps",List.of()));kit.recheck(1);
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM print_kit_shortage WHERE resource_type='INK' AND status=0",Integer.class));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM print_kit_shortage WHERE resource_type='SCREEN_PLATE' AND status=0",Integer.class));
         current.set(Map.of("verified",false,"inkVerified",true,"productId",2L,"gaps",List.of(gap)));kit.recheck(1);
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM print_kit_shortage WHERE resource_type='INK' AND status=0",Integer.class));
+        var reopened=kit.shortages(1L,0).stream().filter(row->"INK".equals(row.get("resourceType"))).findFirst().orElseThrow();
+        assertEquals(3,json.valueToTree(reopened.get("processRefs")).size());
         current.set(Map.of("verified",false,"inkVerified",false,"productId",2L,"gaps",List.of()));
         assertThrows(BusinessException.class,()->kit.recheck(1));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM print_kit_shortage WHERE resource_type='INK' AND status=0",Integer.class));
@@ -91,5 +104,20 @@ class InkBatchMysqlTest {
         }));
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch",Integer.class));
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch_material",Integer.class));
+    }
+
+    @Test void productCurrentRouteReadsActualPrintRowsAndFrozenPlateColorsWithoutCrossTableJoins() {
+        jdbc.execute("CREATE TEMPORARY TABLE product(product_id BIGINT PRIMARY KEY,current_route_id BIGINT)");
+        jdbc.execute("CREATE TEMPORARY TABLE engineering_routing(routing_id BIGINT PRIMARY KEY)");
+        jdbc.execute("CREATE TEMPORARY TABLE engineering_routing_item(detail_id BIGINT PRIMARY KEY,routing_id BIGINT,process_name VARCHAR(200),major_category VARCHAR(20),print_requirements JSON,film_style_json JSON,default_plate_id BIGINT,workflow_seq INT,process_order INT)");
+        jdbc.execute("CREATE TEMPORARY TABLE engineering_screen_plate(plate_id BIGINT PRIMARY KEY,sources_json JSON)");
+        jdbc.update("INSERT INTO product VALUES(2,7)");jdbc.update("INSERT INTO engineering_routing VALUES(7)");
+        jdbc.update("INSERT INTO engineering_screen_plate VALUES(9,?)","[{\"versionId\":3,\"styles\":[{\"styleNo\":\"S1\",\"inkColor\":\"C1\"}]}]");
+        jdbc.update("INSERT INTO engineering_routing_item VALUES(11,7,'印刷','PRINT',?,NULL,9,1,1)","{\"styles\":[{\"versionId\":3,\"styleNo\":\"S1\"}]}");
+        var kit=new InkKitService(query,json);assertEquals(1,kit.checkProduct(2).gaps().size());
+        service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.ONE,0));assertTrue(kit.checkProduct(2).gaps().isEmpty());
+        jdbc.update("UPDATE engineering_routing_item SET print_requirements=? WHERE detail_id=11","{\"styles\":[{\"inkColor\":\"OTHER\"}]}");
+        assertEquals("OTHER",kit.checkProduct(2).gaps().getFirst().get("resourceCode"));
+        jdbc.update("UPDATE product SET current_route_id=NULL WHERE product_id=2");assertFalse(kit.checkProduct(2).verified());
     }
 }

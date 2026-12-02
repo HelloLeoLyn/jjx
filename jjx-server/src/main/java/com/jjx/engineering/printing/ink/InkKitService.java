@@ -23,9 +23,16 @@ public class InkKitService {
     }
 
     public Result checkRouting(JsonNode routing) {
-        var snapshot=json.createObjectNode();var printing=snapshot.putArray("printingItems");
-        collectRouting(routing.path("items"),printing);
-        return checkSnapshot(snapshot.toString());
+        try {
+            var snapshot=json.createObjectNode();var printing=snapshot.putArray("printingItems");
+            collectRouting(routing.path("items"),printing);
+            return checkSnapshot(snapshot.toString());
+        } catch(RuntimeException error) {log.warn("工艺路线油墨预检失败",error);return new Result(false,"路线印刷资料格式无效，油墨需求未核验",List.of(),List.of());}
+    }
+
+    public Result checkProduct(long productId) {
+        try { return checkRouting(query.productRouting(productId)); }
+        catch(RuntimeException error) {log.warn("产品油墨预检失败，productId={}",productId,error);return new Result(false,"产品油墨需求未核验，请检查当前路线或重试",List.of(),List.of());}
     }
 
     private void collectRouting(JsonNode rows,com.fasterxml.jackson.databind.node.ArrayNode target) {
@@ -37,7 +44,7 @@ public class InkKitService {
                     object.set("routingItemId",row.path("itemId"));
                     var raw=row.path("printRequirements");
                     try {object.set("requirements",raw.isTextual()?json.readTree(raw.asText()):raw);}
-                    catch(com.fasterxml.jackson.core.JsonProcessingException error) {object.putObject("requirements");}
+                    catch(com.fasterxml.jackson.core.JsonProcessingException error) {throw new com.jjx.common.exception.BusinessException("路线印刷要求格式无效");}
                     target.add(object);
                 }
             }
@@ -110,10 +117,12 @@ public class InkKitService {
             value.put("resourceKey","INK:"+Sha256Utils.ofText(key).substring(0,40));
             value.put("resourceCode",key);value.put("resourceName",key.isBlank()?"色号未填写":"色号 "+key);
             value.put("routingItemId",row.path("routingItemId").asLong());value.put("processName",row.path("processName").asText());
-            value.put("unit","色");value.put("routingItemIds",new ArrayList<Long>());value.put("processNames",new ArrayList<String>());return value;
+            value.put("unit","色");value.put("routingItemIds",new ArrayList<Long>());value.put("processNames",new ArrayList<String>());value.put("processRefs",new ArrayList<Map<String,Object>>());return value;
         });
         ((List<Long>)item.get("routingItemIds")).add(row.path("routingItemId").asLong());
         ((List<String>)item.get("processNames")).add(row.path("processName").asText());
+        var reference=Map.<String,Object>of("routingItemId",row.path("routingItemId").asLong(),"processName",row.path("processName").asText());
+        var refs=(List<Map<String,Object>>)item.get("processRefs");if(!refs.contains(reference)) refs.add(reference);
         String names=String.join("、",new LinkedHashSet<>((List<String>)item.get("processNames")));
         item.put("processName",names.length()>100?names.substring(0,97)+"…":names);
     }

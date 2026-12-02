@@ -2,7 +2,9 @@ import request from '@/utils/request'
 import type { R } from '@/types'
 
 /** 齐套核对项（dev-20261126-002） */
+export interface KitProcessRef { routingItemId: number | null; processName: string | null }
 export interface KitCheckItem {
+  processRefs?: KitProcessRef[]
   resourceType: string
   routingItemId?: number | null
   processName?: string | null
@@ -33,6 +35,7 @@ export interface KitResult {
 }
 
 export interface KitShortage {
+  processRefs?: KitProcessRef[]
   id: number
   scope: string
   orderId?: number

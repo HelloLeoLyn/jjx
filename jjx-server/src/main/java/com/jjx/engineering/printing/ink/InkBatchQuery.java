@@ -65,6 +65,39 @@ public class InkBatchQuery {
         return snapshots.size()==1?snapshots.getFirst():null;
     }
 
+    /** 产品预检读模型：产品当前路线→印刷行→网版来源，单表批量IN组装，无跨聚合JOIN。 */
+    public ObjectNode productRouting(long productId) {
+        var products=jdbc.queryForList("SELECT current_route_id FROM product WHERE product_id=?",Long.class,productId);
+        if(products.isEmpty()) throw new BusinessException(404,"产品不存在");
+        Long routeId=products.getFirst();
+        if(routeId==null) throw new BusinessException("产品未绑定当前工艺路线，油墨需求未核验");
+        var route=jdbc.queryForList("SELECT routing_id FROM engineering_routing WHERE routing_id=?",Long.class,routeId);
+        if(route.isEmpty()) throw new BusinessException("产品当前工艺路线不存在，油墨需求未核验");
+        var rows=jdbc.queryForList("""
+            SELECT detail_id AS itemId, process_name AS processName, major_category AS majorCategory,
+                   print_requirements AS printRequirements,film_style_json AS filmStyleJson,default_plate_id AS plateId
+            FROM engineering_routing_item WHERE routing_id=? AND major_category='PRINT'
+            ORDER BY workflow_seq,process_order,detail_id
+            """,routeId);
+        Set<Long> plateIds=new LinkedHashSet<>();
+        for(var row:rows) if(row.get("plateId") instanceof Number id) plateIds.add(id.longValue());
+        Map<Long,Object> sources=new HashMap<>();
+        if(!plateIds.isEmpty()) for(var plate:jdbc.queryForList("SELECT plate_id,sources_json FROM engineering_screen_plate WHERE plate_id IN ("+marks(plateIds.size())+")",plateIds.toArray()))
+            sources.put(((Number)plate.get("plate_id")).longValue(),plate.get("sources_json"));
+        ObjectNode result=json.createObjectNode();var items=result.putArray("items");
+        for(var row:rows) {
+            ObjectNode item=json.valueToTree(row);
+            if(row.get("plateId") instanceof Number id && sources.get(id.longValue())!=null) item.set("plateSources",readJson(sources.get(id.longValue())));
+            items.add(item);
+        }
+        return result;
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode readJson(Object raw) {
+        try { return json.readTree(raw.toString()); }
+        catch(com.fasterxml.jackson.core.JsonProcessingException error) { throw new BusinessException("产品工艺路线的印刷来源格式无效，油墨需求未核验"); }
+    }
+
     private static String marks(int size) { return String.join(",",Collections.nCopies(size,"?")); }
     private ObjectNode read(java.sql.ResultSet rs) throws java.sql.SQLException {
         var value=parse(rs.getString(3));value.put("batchId",rs.getLong(1));value.put("revision",rs.getInt(2));value.put("tankNo",rs.getString(4));value.put("colorNo",rs.getString(5));value.put("status",rs.getString(6));value.put("remainingGrams",rs.getBigDecimal(7));return value;
