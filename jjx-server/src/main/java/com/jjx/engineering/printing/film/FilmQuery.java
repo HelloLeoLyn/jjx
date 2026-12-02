@@ -203,6 +203,15 @@ public class FilmQuery {
         return found;
     }
 
+    Map<String, Object> copy(long copyId) {
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+            SELECT copy_id AS copyId, copy_no AS copyNo, film_id AS filmId, status,
+                   parent_copy_id AS parentCopyId, design_file_id AS designFileId, lock_version AS revision
+            FROM film_copy WHERE copy_id=?
+            """, copyId);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
     List<Map<String, Object>> copiesOfFilm(long filmId) {
         return jdbc.queryForList("""
             SELECT copy_id AS copyId, copy_no AS copyNo, film_id AS filmId, status, location, size,

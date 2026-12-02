@@ -85,6 +85,13 @@ public class FilmController {
         return Result.success(service.receive(filmId, requestId, command));
     }
 
+    @PostMapping("/films/{filmId}/copies/{copyId}/split")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Map<String, Object>> split(@PathVariable long filmId, @PathVariable long copyId,
+                                             @RequestBody FilmCommands.Split command) {
+        return Result.success(service.split(filmId, copyId, command));
+    }
+
     @PostMapping("/films/{filmId}/requests")
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String, Object>> issue(@PathVariable long filmId, @RequestBody FilmCommands.Issue command) {

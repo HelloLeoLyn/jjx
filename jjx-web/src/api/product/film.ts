@@ -208,6 +208,11 @@ export const filmModelApi = {
     requestId: number,
     data: { copies: { copyNo?: string; location?: string; size?: string; material?: string; thicknessMm?: number }[] },
   ) => request.post(`/engineering/printing/films/${filmId}/requests/${requestId}/receipts`, data),
+  split: (
+    filmId: number,
+    copyId: number,
+    data: { children: { name?: string; designFileId: number; designSource?: string; styleIds: number[] }[] },
+  ) => request.post(`/engineering/printing/films/${filmId}/copies/${copyId}/split`, data),
   styles: (params: { keyword?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/styles', { params }),
   createStyle: (data: {

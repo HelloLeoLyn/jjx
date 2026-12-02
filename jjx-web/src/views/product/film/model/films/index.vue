@@ -41,12 +41,13 @@
             <el-tag size="small" :type="statusEnum.getTagProps(row.status).type">{{ statusEnum.getLabel(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="230" align="center">
+        <el-table-column label="操作" width="300" align="center">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
             <el-button link type="primary" size="small" :disabled="row.kind !== 'LEAF'" @click="openEdit(row)">编辑</el-button>
             <el-button link type="success" size="small" @click="openIssue(row)">出片</el-button>
             <el-button link type="warning" size="small" @click="openReceive(row)">回片</el-button>
+            <el-button link type="danger" size="small" :disabled="!row.copyCount" @click="openSplit(row)">拆片</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -199,6 +200,37 @@
       <template #footer>
         <el-button @click="receiveVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="saveReceive">确认回片</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="splitVisible" title="拆片" width="780px" append-to-body destroy-on-close>
+      <el-form label-width="96px">
+        <el-form-item label="母片" required>
+          <el-select v-model="splitForm.copyId" style="width: 100%" placeholder="选择要拆的实体片">
+            <el-option v-for="copy in splittableCopies" :key="copy.copyId" :value="copy.copyId" :label="`${copy.copyNo}（${copyStatusEnum.getLabel(copy.status)}）`" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-for="(child, index) in splitForm.children" :key="index" :label="`子档案 ${index + 1}`">
+          <div class="split-child">
+            <el-input v-model="child.name" placeholder="名称（可空）" style="width: 32%" />
+            <el-upload :auto-upload="false" :limit="1" :on-change="(file: any) => onSplitDesign(child, file)" :on-remove="() => (child.file = null)" style="margin-left: 8px">
+              <el-button size="small">子档案设计图</el-button>
+            </el-upload>
+            <span v-if="child.file" class="picked">{{ child.file.name }}</span>
+            <el-select v-model="child.styleIds" multiple placeholder="分配样式（一个样式只能给一个子档案）" style="width: 100%; margin-top: 6px">
+              <el-option v-for="style in assignableStyles(index)" :key="style.styleId" :value="Number(style.styleId)" :label="`${style.styleNo} ${style.name || ''}`" />
+            </el-select>
+            <el-button link type="danger" style="margin-left: 6px" @click="splitForm.children.splice(index, 1)">删除</el-button>
+          </div>
+        </el-form-item>
+        <el-form-item label=" ">
+          <el-button :icon="Plus" @click="splitForm.children.push({ name: '', file: null, styleIds: [] })">加一个子档案</el-button>
+        </el-form-item>
+      </el-form>
+      <el-alert type="info" :closable="false" show-icon title="子档案设计图必填；一个样式只能分配给一个子档案，未分配的样式留在母档案。" />
+      <template #footer>
+        <el-button @click="splitVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveSplit">确认拆片</el-button>
       </template>
     </el-dialog>
   </div>
@@ -412,6 +444,66 @@ async function saveIssue() {
     await load()
   } catch (error: any) {
     ElMessage.error(error?.message || '出片申请失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+// 拆片：每个子档案各自设计图 + 样式分配（在线裁剪待接入 vue-cropper，先走上传）
+const splitVisible = ref(false)
+const splitForm = reactive({
+  copyId: undefined as number | undefined,
+  children: [] as { name: string; file: File | null; styleIds: number[] }[],
+})
+const splittableCopies = computed(() => (detail.value?.copies || []).filter((copy: any) => copy.status !== 'DESTROYED'))
+function assignableStyles(index: number) {
+  const used = new Set<number>()
+  splitForm.children.forEach((child, i) => {
+    if (i !== index) child.styleIds.forEach((styleId) => used.add(styleId))
+  })
+  return (detail.value?.styles || []).filter((style: any) => !used.has(Number(style.styleId)))
+}
+function onSplitDesign(child: any, file: any) {
+  child.file = (file?.raw as File) || null
+}
+async function openSplit(row: any) {
+  current.value = row
+  splitForm.copyId = undefined
+  splitForm.children = [{ name: '', file: null, styleIds: [] }]
+  splitVisible.value = true
+  try {
+    const result: any = await filmModelApi.filmDetail(Number(row.filmId))
+    detail.value = result?.data || null
+  } catch (error: any) {
+    ElMessage.error(error?.message || '档案详情加载失败')
+  }
+}
+async function saveSplit() {
+  if (saving.value || !current.value) return
+  if (!splitForm.copyId) return ElMessage.warning('请选择母片')
+  const children = splitForm.children.filter((child) => child.styleIds.length || child.file)
+  if (!children.length) return ElMessage.warning('请至少建一个子档案')
+  if (children.some((child) => !child.file)) return ElMessage.warning('每个子档案都要有设计图')
+  if (children.some((child) => !child.styleIds.length)) return ElMessage.warning('每个子档案至少分配一个样式')
+  const seen = new Set<number>()
+  for (const child of children)
+    for (const styleId of child.styleIds) {
+      if (seen.has(styleId)) return ElMessage.warning('一个样式只能分配给一个子档案')
+      seen.add(styleId)
+    }
+  saving.value = true
+  try {
+    const payload: { name?: string; designFileId: number; styleIds: number[] }[] = []
+    for (const child of children) {
+      const designFileId = await uploadDesign(Number(current.value.filmId), child.file as File)
+      payload.push({ name: child.name.trim() || undefined, designFileId, styleIds: [...child.styleIds] })
+    }
+    await filmModelApi.split(Number(current.value.filmId), Number(splitForm.copyId), { children: payload })
+    splitVisible.value = false
+    ElMessage.success('拆片完成')
+    await load()
+  } catch (error: any) {
+    ElMessage.error(error?.message || '拆片失败')
   } finally {
     saving.value = false
   }

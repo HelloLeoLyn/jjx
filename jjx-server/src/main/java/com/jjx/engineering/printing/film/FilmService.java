@@ -319,6 +319,109 @@ public class FilmService {
         return result;
     }
 
+    /** 拆片：母片拆出若干子档案与子片；样式一次性分配、一个样式只能给一个子档案；允许拆空，只留痕。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> split(long filmId, long copyId, FilmCommands.Split command) {
+        String user = requireUser();
+        if (query.film(filmId) == null) throw new BusinessException(404, "档案不存在");
+        Map<String, Object> copy = query.copy(copyId);
+        if (copy == null) throw new BusinessException(404, "实体片不存在");
+        check(((Number) copy.get("filmId")).longValue() == filmId, "实体片不属于该档案");
+        check(!"DESTROYED".equals(Objects.toString(copy.get("status"), "")), "已销毁的实体片不能拆");
+        check(command != null && command.children() != null && !command.children().isEmpty(), "请至少建一个子档案");
+        Map<Long, String> filmStyles = new LinkedHashMap<>();
+        for (Map<String, Object> row : query.stylesOfFilms(List.of(filmId)))
+            filmStyles.put(((Number) row.get("styleId")).longValue(), Objects.toString(row.get("styleNo"), ""));
+        Set<Long> assigned = new LinkedHashSet<>();
+        for (FilmCommands.SplitChild child : command.children()) {
+            check(child != null && child.designFileId() != null, "每个子档案必须有自己的设计图");
+            check(child.styleIds() != null && !child.styleIds().isEmpty(), "每个子档案至少分配一个样式");
+            for (Long styleId : child.styleIds()) {
+                check(styleId != null && filmStyles.containsKey(styleId), "样式不属于该档案：" + styleId);
+                check(assigned.add(styleId), "一个样式只能分配给一个子档案：" + filmStyles.get(styleId));
+            }
+        }
+        String beforeStatus = Objects.toString(copy.get("status"), COPY_AVAILABLE);
+        List<Long> childFilmIds = new ArrayList<>();
+        List<Long> childCopyIds = new ArrayList<>();
+        List<Map<String, Object>> snapshot = new ArrayList<>();
+        for (FilmCommands.SplitChild child : command.children()) {
+            String childNo = numbers.generateBusinessNumberByType("PRINT_FILM", "FL-", "yyMM'-'", 4);
+            String designSource = normalizeJson(child.designSource(), "设计图来源");
+            jdbc.update("""
+                INSERT INTO film(film_no,name,design_file_id,design_source_json,parent_film_id,status,create_by,create_time)
+                VALUES(?,?,?,?,?,?,?,NOW(3))
+                """, childNo, optionalText(child.name(), 200, "名称"), child.designFileId(), designSource,
+                    filmId, STATUS_ACTIVE, user);
+            long childFilmId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+            childFilmIds.add(childFilmId);
+            for (Long styleId : child.styleIds()) {
+                jdbc.update("DELETE FROM film_style_rel WHERE film_id=? AND style_id=?", filmId, styleId);
+                jdbc.update("""
+                    INSERT INTO film_style_rel(film_id,style_id,create_by,create_time) VALUES(?,?,?,NOW(3))
+                    """, childFilmId, styleId, user);
+            }
+            String copyNo = numbers.generateBusinessNumberByType("PRINT_COPY", "FC-", "yyMM'-'", 4);
+            jdbc.update("""
+                INSERT INTO film_copy(copy_no,film_id,parent_copy_id,design_file_id,design_source_json,status,create_by,create_time)
+                VALUES(?,?,?,?,?,?,?,NOW(3))
+                """, copyNo, childFilmId, copyId, child.designFileId(), designSource, COPY_AVAILABLE, user);
+            long childCopyId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+            childCopyIds.add(childCopyId);
+            for (Long styleId : child.styleIds())
+                jdbc.update("""
+                    INSERT INTO film_copy_style(copy_id,style_id,create_by,create_time) VALUES(?,?,?,NOW(3))
+                    ON DUPLICATE KEY UPDATE style_id=style_id
+                    """, childCopyId, styleId, user);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("filmId", childFilmId);
+            item.put("filmNo", childNo);
+            item.put("copyId", childCopyId);
+            item.put("copyNo", copyNo);
+            item.put("styleIds", child.styleIds());
+            item.put("designSource", designSource);
+            snapshot.add(item);
+        }
+        jdbc.update("UPDATE film_copy SET status='REMAINING', lock_version=lock_version+1, update_by=?, update_time=NOW(3) WHERE copy_id=?",
+                user, copyId);
+        auditSplit(copyId, beforeStatus, childFilmIds, childCopyIds, snapshot, user);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("motherCopyId", copyId);
+        result.put("motherStatus", "REMAINING");
+        result.put("childFilmIds", childFilmIds);
+        result.put("childCopyIds", childCopyIds);
+        return result;
+    }
+
+    private void auditSplit(long copyId, String beforeStatus, List<Long> childFilmIds, List<Long> childCopyIds,
+                            List<Map<String, Object>> snapshot, String user) {
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("childFilmIds", childFilmIds);
+        detail.put("childCopyIds", childCopyIds);
+        detail.put("children", snapshot);
+        try {
+            jdbc.update("""
+                INSERT INTO engineering_resource_maintenance(resource_type,resource_id,action_type,before_status,after_status,
+                    operator,description,result_snapshot,operate_time)
+                VALUES('FILM_COPY',?,'splitFilm',?,'REMAINING',?,?,?,NOW(3))
+                """, copyId, beforeStatus, user, "拆片生成子档案 " + childFilmIds.size() + " 个",
+                    new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(detail));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new IllegalStateException("拆片履历格式异常", error);
+        }
+    }
+
+    /** design_source_json 必须是合法 JSON 对象/数组或空。 */
+    private static String normalizeJson(String raw, String label) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            new com.fasterxml.jackson.databind.ObjectMapper().readTree(raw);
+            return raw.trim();
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new BusinessException(422, label + "不是合法 JSON");
+        }
+    }
+
     private void attachStyles(long filmId, List<FilmCommands.StyleInput> inputs, String user) {
         if (inputs == null) return;
         for (FilmCommands.StyleInput input : inputs) {

@@ -26,4 +26,10 @@ public final class FilmCommands {
     public record CopyInput(String copyNo, String location, String size, String material, BigDecimal thicknessMm) {}
 
     public record Receive(Long requestId, List<CopyInput> copies) {}
+
+    /** 拆片：一个子档案一张设计图 + 一组样式；样式不可跨子档案重复。 */
+    public record SplitChild(String name, Long designFileId, String designSource, List<Long> styleIds) {}
+
+    public record Split(List<SplitChild> children) {}
+
 }
