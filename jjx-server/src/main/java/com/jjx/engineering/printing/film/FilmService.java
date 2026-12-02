@@ -151,6 +151,7 @@ public class FilmService {
             check(query.activeRequestCount(BIZ_TYPE, filmId) == 0, "档案已出片，设计图已锁定，不能更换");
         jdbc.update("UPDATE film SET name=?, design_file_id=COALESCE(?,design_file_id), design_source_json=IF(?,NULL,design_source_json), lock_version=lock_version+1, update_by=?, update_time=NOW(3) WHERE film_id=?",
                 optionalText(command.name(), 200, "名称"), command.designFileId(), changingDesign, user, filmId);
+        List<Long> createdIds = new ArrayList<>();
         if (command.styles() != null) {
             List<Long> before = query.styleIdsOfFilms(List.of(filmId));
             Set<Long> target = new LinkedHashSet<>();
@@ -171,13 +172,29 @@ public class FilmService {
             for (long styleId : removed) requireNoCopyCoverage(styleId);
             for (long styleId : removed)
                 jdbc.update("DELETE FROM film_style_rel WHERE film_id=? AND style_id=?", filmId, styleId);
-            attachStyles(filmId, onlyNew(command.styles()), user);
+            for (FilmCommands.StyleInput input : command.styles()) {
+                if (input == null || input.styleId() != null) continue;
+                long newStyleId = createStyleInternal(input, user);
+                createdIds.add(newStyleId);
+                jdbc.update("""
+                    INSERT INTO film_style_rel(film_id,style_id,create_by,create_time) VALUES(?,?,?,NOW(3))
+                    ON DUPLICATE KEY UPDATE style_id=style_id
+                    """, filmId, newStyleId, user);
+            }
         }
         if (!composite) check(!query.styleIdsOfFilms(List.of(filmId)).isEmpty(), "没有样式的图案不能保留在档案中");
         if (changingDesign) recordDesignChange(filmId, oldDesignFileId, newDesignFileId, user);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("filmId", filmId);
         result.put("revision", revision + 1);
+        List<Long> orderedStyleIds = new ArrayList<>();
+        int createdIndex = 0;
+        if (command.styles() != null) for (FilmCommands.StyleInput input : command.styles()) {
+            if (input == null) continue;
+            if (input.styleId() != null) orderedStyleIds.add(input.styleId());
+            else if (createdIndex < createdIds.size()) orderedStyleIds.add(createdIds.get(createdIndex++));
+        }
+        result.put("styleIds", orderedStyleIds);
         return result;
     }
 
