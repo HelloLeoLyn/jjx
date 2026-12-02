@@ -1,0 +1,247 @@
+package com.jjx.engineering.printing.film;
+
+import com.jjx.common.exception.BusinessException;
+import com.jjx.framework.common.RedisSequenceService;
+import com.jjx.system.utils.SecurityUtils;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.*;
+
+/**
+ * 印刷三对象模型服务（任务码 dev-20261202-003）：档案（叶子/组合）、样式（独立多对多）、实体片、出片申请。
+ * 口径：无样式图案不允许入档案；组合成员固定，只能通过拆片变化；不设业务限制，只留痕。
+ */
+@Service
+@RequiredArgsConstructor
+public class FilmService {
+    static final String BIZ_TYPE = "PRINT_FILM";
+    static final String STATUS_ACTIVE = "ACTIVE";
+    static final String COPY_AVAILABLE = "AVAILABLE";
+
+    private final JdbcTemplate jdbc;
+    private final RedisSequenceService numbers;
+    private final FilmQuery query;
+
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new BusinessException(422, message);
+    }
+
+    private String requireUser() {
+        String user = SecurityUtils.getUsername();
+        if (user == null || user.isBlank()) throw new BusinessException(403, "无法确认当前操作人");
+        return user;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> list(String keyword, String status, Integer pageNum, Integer pageSize) {
+        int page = pageNum == null || pageNum < 1 ? 1 : pageNum;
+        int size = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 100);
+        List<Map<String, Object>> rows = query.films(keyword, status, size, (page - 1) * size);
+        List<Long> ids = new ArrayList<>();
+        for (Map<String, Object> row : rows) ids.add(((Number) row.get("filmId")).longValue());
+        Map<Long, Integer> styles = query.styleCounts(ids);
+        Map<Long, Integer> children = query.childCounts(ids);
+        Map<Long, Integer> copies = query.copyCounts(ids);
+        List<Map<String, Object>> records = new ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            long filmId = ((Number) row.get("filmId")).longValue();
+            Map<String, Object> item = new LinkedHashMap<>(row);
+            item.put("styleCount", styles.getOrDefault(filmId, 0));
+            item.put("childCount", children.getOrDefault(filmId, 0));
+            item.put("copyCount", copies.getOrDefault(filmId, 0));
+            item.put("kind", children.getOrDefault(filmId, 0) > 0 ? "COMPOSITE" : "LEAF");
+            records.add(item);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("records", records);
+        result.put("total", query.filmCount(keyword, status));
+        result.put("pageNum", page);
+        result.put("pageSize", size);
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> detail(long filmId) {
+        Map<String, Object> film = query.film(filmId);
+        if (film == null) throw new BusinessException(404, "档案不存在");
+        List<Long> subtree = query.selfAndDescendants(filmId);
+        List<Map<String, Object>> styles = query.stylesOfFilms(subtree);
+        List<Long> children = query.childFilmIds(filmId);
+        Map<String, Object> result = new LinkedHashMap<>(film);
+        result.put("styles", styles);
+        result.put("childFilmIds", children);
+        result.put("copies", query.copiesOfFilm(filmId));
+        result.put("requests", query.requests(BIZ_TYPE, filmId));
+        result.put("kind", children.isEmpty() ? "LEAF" : "COMPOSITE");
+        return result;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> create(FilmCommands.Create command) {
+        String user = requireUser();
+        check(command != null, "缺少档案信息");
+        boolean composite = command.childFilmIds() != null && !command.childFilmIds().isEmpty();
+        check(command.designFileId() != null, "请上传完整菲林设计图");
+        if (!composite) check(command.styles() != null && !command.styles().isEmpty(), "没有样式的图案不能加入档案");
+        String filmNo = command.filmNo() == null || command.filmNo().isBlank()
+                ? numbers.generateBusinessNumberByType("PRINT_FILM", "FL-", "yyMM'-'", 4)
+                : command.filmNo().trim();
+        check(filmNo.length() <= 64, "档案编号最多 64 字");
+        boolean leaf;
+        long filmId;
+        try {
+            jdbc.update("""
+                INSERT INTO film(film_no,name,design_file_id,status,create_by,create_time)
+                VALUES(?,?,?,?,?,NOW(3))
+                """, filmNo, optionalText(command.name(), 200, "名称"), command.designFileId(), STATUS_ACTIVE, user);
+            filmId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+        } catch (DuplicateKeyException error) {
+            throw new BusinessException(409, "档案编号已存在：" + filmNo);
+        }
+        if (composite) {
+            List<Long> children = distinct(command.childFilmIds());
+            check(children.size() >= 2, "组合至少需要两个成员");
+            for (long childId : children) {
+                check(childId != filmId, "不能把自己加入组合");
+                Map<String, Object> child = query.film(childId);
+                check(child != null, "组合成员不存在：" + childId);
+                check(child.get("parentFilmId") == null, "成员已属于其他组合：" + childId);
+            }
+            for (long childId : children)
+                jdbc.update("UPDATE film SET parent_film_id=?, update_by=?, update_time=NOW(3) WHERE film_id=?",
+                        filmId, user, childId);
+            leaf = false;
+        } else {
+            attachStyles(filmId, command.styles(), user);
+            leaf = true;
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("filmId", filmId);
+        result.put("filmNo", filmNo);
+        result.put("kind", leaf ? "LEAF" : "COMPOSITE");
+        result.put("revision", 0);
+        return result;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> update(long filmId, FilmCommands.Update command) {
+        String user = requireUser();
+        Map<String, Object> film = query.film(filmId);
+        if (film == null) throw new BusinessException(404, "档案不存在");
+        int revision = ((Number) film.get("revision")).intValue();
+        check(command != null && command.expectedRevision() == revision, "档案已变化，请刷新后重试");
+        boolean composite = !query.childFilmIds(filmId).isEmpty();
+        check(!composite, "组合成员固定，只能通过拆片变化，不能直接编辑");
+        jdbc.update("UPDATE film SET name=?, design_file_id=COALESCE(?,design_file_id), lock_version=lock_version+1, update_by=?, update_time=NOW(3) WHERE film_id=?",
+                optionalText(command.name(), 200, "名称"), command.designFileId(), user, filmId);
+        if (command.styles() != null) {
+            List<Long> before = query.styleIdsOfFilms(List.of(filmId));
+            Set<Long> target = new LinkedHashSet<>();
+            for (FilmCommands.StyleInput input : command.styles()) {
+                if (input == null) continue;
+                if (input.styleId() != null) {
+                    check(!query.stylesByIds(List.of(input.styleId())).isEmpty(), "样式不存在：" + input.styleId());
+                    target.add(input.styleId());
+                }
+            }
+            List<Long> removed = new ArrayList<>(before);
+            removed.removeAll(target);
+            for (long styleId : removed) requireNoCopyCoverage(styleId);
+            for (long styleId : removed)
+                jdbc.update("DELETE FROM film_style_rel WHERE film_id=? AND style_id=?", filmId, styleId);
+            attachStyles(filmId, onlyNew(command.styles()), user);
+        }
+        check(!query.styleIdsOfFilms(List.of(filmId)).isEmpty(), "没有样式的图案不能保留在档案中");
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("filmId", filmId);
+        result.put("revision", revision + 1);
+        return result;
+    }
+
+    /** 出片申请：写系统级 biz_request（PRINT_FILM），不动档案。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> issue(long filmId, FilmCommands.Issue command) {
+        String user = requireUser();
+        Map<String, Object> film = query.film(filmId);
+        if (film == null) throw new BusinessException(404, "档案不存在");
+        check(!STATUS_ACTIVE.equals("") && !"DISABLED".equals(Objects.toString(film.get("status"), "")), "档案已停用，不能出片");
+        check(command != null && command.quantity() != null && command.quantity().signum() > 0, "申请数量必须大于 0");
+        check(command.quantity().compareTo(new BigDecimal("5000")) <= 0, "单次申请数量过大");
+        List<Long> subtree = query.selfAndDescendants(filmId);
+        check(!query.styleIdsOfFilms(subtree).isEmpty(), "档案没有样式，不能出片");
+        String requestNo = numbers.generateBusinessNumberByType("PRINT_REQUEST", "BR-", "yyMM'-'", 4);
+        jdbc.update("""
+            INSERT INTO biz_request(request_no,biz_type,biz_id,quantity,unit,due_date,status,remark,create_by,create_time)
+            VALUES(?,?,?,?,?,?,'PENDING',?,?,NOW(3))
+            """, requestNo, BIZ_TYPE, filmId, command.quantity(), optionalText(command.unit(), 20, "单位"),
+                command.dueDate(), optionalText(command.remark(), 500, "说明"), user);
+        long requestId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("requestId", requestId);
+        result.put("requestNo", requestNo);
+        result.put("filmId", filmId);
+        result.put("status", "PENDING");
+        return result;
+    }
+
+    private void attachStyles(long filmId, List<FilmCommands.StyleInput> inputs, String user) {
+        if (inputs == null) return;
+        for (FilmCommands.StyleInput input : inputs) {
+            if (input == null) continue;
+            long styleId = input.styleId() != null ? input.styleId() : createStyle(input, user);
+            jdbc.update("""
+                INSERT INTO film_style_rel(film_id,style_id,create_by,create_time) VALUES(?,?,?,NOW(3))
+                ON DUPLICATE KEY UPDATE style_id=style_id
+                """, filmId, styleId, user);
+        }
+    }
+
+    private long createStyle(FilmCommands.StyleInput input, String user) {
+        String name = optionalText(input.name(), 200, "样式名称");
+        check(name != null, "请填写样式名称");
+        if (input.mesh() != null) check(input.mesh() > 0, "目数必须大于 0");
+        String styleNo = numbers.generateBusinessNumberByType("PRINT_STYLE", "ST-", "yyMM'-'", 4);
+        jdbc.update("""
+            INSERT INTO style(style_no,name,color_no,ink_no,print_side,finish,mesh,status,create_by,create_time)
+            VALUES(?,?,?,?,?,?,?,?,?,NOW(3))
+            """, styleNo, name, optionalText(input.colorNo(), 100, "色号"), optionalText(input.inkNo(), 200, "油墨"),
+                optionalText(input.printSide(), 10, "印法"), optionalText(input.finish(), 100, "表面效果"),
+                input.mesh(), STATUS_ACTIVE, user);
+        return jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
+    }
+
+    /** 已被实体片覆盖的样式不允许从档案移除（79）。 */
+    private void requireNoCopyCoverage(long styleId) {
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM film_copy_style WHERE style_id=?", Integer.class, styleId);
+        check(count == null || count == 0, "样式已被实体片覆盖，不能从档案移除");
+    }
+
+    private static List<FilmCommands.StyleInput> onlyNew(List<FilmCommands.StyleInput> inputs) {
+        List<FilmCommands.StyleInput> news = new ArrayList<>();
+        if (inputs == null) return news;
+        for (FilmCommands.StyleInput input : inputs) if (input != null && input.styleId() == null) news.add(input);
+        return news;
+    }
+
+    private static List<Long> distinct(List<Long> values) {
+        LinkedHashSet<Long> set = new LinkedHashSet<>();
+        for (Long value : values) {
+            check(value != null && value > 0, "成员ID无效");
+            set.add(value);
+        }
+        return new ArrayList<>(set);
+    }
+
+    private static String optionalText(String value, int max, String label) {
+        if (value == null) return null;
+        String text = value.trim();
+        check(text.length() <= max, label + "最多 " + max + " 字");
+        return text.isEmpty() ? null : text;
+    }
+}

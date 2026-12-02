@@ -1,0 +1,29 @@
+package com.jjx.engineering.printing.film;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+
+/** 印刷三对象模型命令（任务码 dev-20261202-003）。校验集中在 FilmService，record 只承载入参。 */
+public final class FilmCommands {
+    private FilmCommands() {}
+
+    /** 新建样式：给了 styleId 复用已有，否则按字段新建（编号由后端生成）。 */
+    public record StyleInput(Long styleId, String name, String colorNo, String inkNo,
+                             String printSide, String finish, Integer mesh) {}
+
+    /** 新建档案：叶子给 styles；组合给 childFilmIds。 */
+    public record Create(String filmNo, String name, Long designFileId, List<StyleInput> styles,
+                         List<Long> childFilmIds) {}
+
+    /** 编辑档案：只允许改名称、设计图与样式关联（组合成员固定，只能通过拆片变化）。 */
+    public record Update(String name, Long designFileId, List<StyleInput> styles, int expectedRevision) {}
+
+    /** 出片申请：biz_request(PRINT_FILM)。 */
+    public record Issue(BigDecimal quantity, String unit, LocalDate dueDate, String remark) {}
+
+    /** 回片登记：逐张生成实体片，覆盖样式 = 该档案（含组合成员）全部样式。 */
+    public record CopyInput(String copyNo, String location, String size, String material, BigDecimal thicknessMm) {}
+
+    public record Receive(Long requestId, List<CopyInput> copies) {}
+}
