@@ -52,9 +52,27 @@
             <el-tag size="small" :type="statusEnum.getTagProps(row.status).type">{{ statusEnum.getLabel(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="100" align="center">
+        <el-table-column label="操作" width="170" align="center">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
+            <el-button
+              v-if="row.status === statusEnum.DRAFT.value"
+              link
+              type="success"
+              size="small"
+              @click="changeStatus(row, 'ACTIVE')"
+            >
+              启用
+            </el-button>
+            <el-button
+              v-else-if="row.status === statusEnum.ACTIVE.value"
+              link
+              type="warning"
+              size="small"
+              @click="changeStatus(row, 'DISABLED')"
+            >
+              停用
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -114,9 +132,7 @@
         <el-form-item label="表面效果"><el-input v-model="form.finish" maxlength="100" :disabled="form.locked" /></el-form-item>
         <el-form-item label="目数"><el-input-number v-model="form.mesh" :min="1" :max="10000" :disabled="form.locked" /></el-form-item>
         <el-form-item v-if="form.styleId" label="状态">
-          <el-select v-model="form.status" style="width: 140px">
-            <el-option v-for="item in statusEnum.items" :key="item.value" :label="item.label" :value="item.value" />
-          </el-select>
+          <el-tag size="small" :type="statusEnum.getTagProps(form.status).type">{{ statusEnum.getLabel(form.status) }}</el-tag>
         </el-form-item>
         <el-form-item label="产品">
           <el-select
@@ -158,7 +174,7 @@
 <script setup lang="ts">
 /** 印刷样式列表（dev-20261202-003 / 013）：样式是独立对象，可被多张菲林复用；可挂图片、产品与菲林。 */
 import { onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search, Upload } from '@element-plus/icons-vue'
 import { filmModelApi } from '@/api/product/film'
 import { attachmentApi } from '@/api/system/attachment'
@@ -191,7 +207,7 @@ const form = reactive({
   imageFileId: undefined as number | undefined,
   productId: undefined as number | undefined,
   filmIds: [] as number[],
-  status: StyleStatusEnum.ACTIVE.value,
+  status: StyleStatusEnum.DRAFT.value as string,
   revision: 0,
   locked: false,
   clearImage: false,
@@ -263,7 +279,7 @@ function openCreate() {
     imageFileId: undefined,
     productId: undefined,
     filmIds: [],
-    status: StyleStatusEnum.ACTIVE.value,
+    status: StyleStatusEnum.DRAFT.value,
     revision: 0,
     locked: false,
     clearImage: false,
@@ -275,7 +291,7 @@ function openCreate() {
   dialogVisible.value = true
 }
 
-function openEdit(row: any) {
+function fillFormFrom(row: any) {
   Object.assign(form, {
     styleId: Number(row.styleId),
     name: row.name || '',
@@ -288,7 +304,7 @@ function openEdit(row: any) {
     imageFileId: row.imageFileId ?? undefined,
     productId: row.productId ?? undefined,
     filmIds: Array.isArray(row.filmIds) ? [...row.filmIds] : [],
-    status: row.status || StyleStatusEnum.ACTIVE.value,
+    status: row.status || StyleStatusEnum.DRAFT.value,
     revision: Number(row.revision || 0),
     locked: Number(row.copyRefCount || 0) + Number(row.plateRefCount || 0) > 0,
     clearImage: false,
@@ -297,7 +313,63 @@ function openEdit(row: any) {
   imagePreview.value = row.imageFileId ? attachmentApi.downloadUrl(Number(row.imageFileId)) : ''
   void searchFilms('')
   void searchProducts('')
+}
+
+/** 复制为新样式：字段预填，样式号与状态由后端重新生成（草稿）。 */
+function copyAsNew(row: any) {
+  fillFormFrom({ ...row, styleId: 0, revision: 0, status: StyleStatusEnum.DRAFT.value })
+  form.styleId = 0
+  form.revision = 0
+  form.status = StyleStatusEnum.DRAFT.value
+  form.name = `${row.name || ''}（副本）`.slice(0, 200)
   dialogVisible.value = true
+}
+
+async function openEdit(row: any) {
+  try {
+    const result: any = await filmModelApi.styleEditable(Number(row.styleId))
+    const data = result?.data
+    if (!data?.editable) {
+      const reason = data?.reason || '该样式当前不可编辑'
+      try {
+        await ElMessageBox.confirm(reason, '不可编辑', {
+          confirmButtonText: '复制为新样式',
+          cancelButtonText: '取消',
+          type: 'warning',
+        })
+        copyAsNew(row)
+      } catch {
+        /* 用户取消 */
+      }
+      return
+    }
+  } catch (error: any) {
+    ElMessage.error(error?.message || '校验编辑权限失败')
+    return
+  }
+  fillFormFrom(row)
+  dialogVisible.value = true
+}
+
+async function changeStatus(row: any, target: 'ACTIVE' | 'DISABLED') {
+  const label = target === 'ACTIVE' ? '启用' : '停用'
+  try {
+    await ElMessageBox.confirm(
+      target === 'ACTIVE' ? '启用后样式将被锁定，身份字段不可再修改，确定启用？' : '停用后该样式只能另建替代，确定停用？',
+      `${label}样式`,
+      { type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  try {
+    if (target === 'ACTIVE') await filmModelApi.activateStyle(Number(row.styleId))
+    else await filmModelApi.disableStyle(Number(row.styleId))
+    ElMessage.success(`已${label}`)
+    await load()
+  } catch (error: any) {
+    ElMessage.error(error?.message || `${label}失败`)
+  }
 }
 
 function onFileChange(file: any) {

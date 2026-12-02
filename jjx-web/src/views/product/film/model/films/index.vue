@@ -144,8 +144,12 @@
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column label="操作" width="70" align="center">
-                <template #default="{ $index }"><el-button link type="danger" @click="createForm.newStyles.splice($index, 1)">删除</el-button></template>
+              <el-table-column label="操作" width="160" align="center">
+                <template #default="{ row, $index }">
+                  <el-button v-if="row.styleId" link type="primary" size="small" @click="openStyleEdit(row)">编辑</el-button>
+                  <el-button link type="primary" size="small" @click="copyStyleRow(row)">复制</el-button>
+                  <el-button link type="danger" size="small" @click="createForm.newStyles.splice($index, 1)">删除</el-button>
+                </template>
               </el-table-column>
             </el-table>
             <div class="style-actions">
@@ -196,6 +200,28 @@
     </el-dialog>
 
     <el-dialog v-model="pickVisible" title="从样式库挑选" width="820px" append-to-body destroy-on-close>
+    <el-dialog v-model="styleEditVisible" title="编辑引用样式" width="560px" append-to-body>
+      <el-alert type="warning" :closable="false" show-icon title="修改会同步影响引用该样式的其他档案；已被实体片或网版引用时后端会拒绝。" style="margin-bottom: 12px" />
+      <el-form label-width="90px">
+        <el-form-item label="样式编号"><span>{{ styleEdit.styleNo }}</span></el-form-item>
+        <el-form-item label="名称" required><el-input v-model="styleEdit.name" maxlength="200" /></el-form-item>
+        <el-form-item label="色号"><PrintFieldAutocomplete v-model="styleEdit.colorNo" field="colorNo" width="100%" /></el-form-item>
+        <el-form-item label="油墨"><InkInput :ink-no="styleEdit.inkNo" :ink-material-id="styleEdit.inkMaterialId" @change="onStyleEditInk" /></el-form-item>
+        <el-form-item label="印法">
+          <el-select v-model="styleEdit.printSide" clearable placeholder="选择" style="width: 100%">
+            <el-option label="正印" value="正印" />
+            <el-option label="反印" value="反印" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="表面效果"><el-input v-model="styleEdit.finish" maxlength="100" /></el-form-item>
+        <el-form-item label="目数"><el-input-number v-model="styleEdit.mesh" :min="1" :max="10000" controls-position="right" style="width: 100%" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="styleEditVisible = false">取消</el-button>
+        <el-button type="primary" :loading="styleEditSaving" @click="saveStyleEdit">保存</el-button>
+      </template>
+    </el-dialog>
+
       <el-alert type="info" :closable="false" show-icon title="挑中的样式以「引用」行加入表格，字段不可改；同一档案里一个样式只能出现一次。" />
       <el-form inline style="margin-top: 8px">
         <el-form-item label="关键字">
@@ -513,6 +539,104 @@ function applyBatchImages() {
   }
   batchVisible.value = false
   ElMessage.success('已把图片应用到选中的样式行')
+}
+
+const styleEditVisible = ref(false)
+const styleEditSaving = ref(false)
+const styleEdit = reactive({
+  styleId: 0,
+  styleNo: '',
+  name: '',
+  colorNo: '',
+  inkNo: '',
+  inkMaterialId: undefined as number | undefined,
+  printSide: '',
+  finish: '',
+  mesh: undefined as number | undefined,
+  revision: 0,
+})
+
+/** 复制本行为一条新的现场新建行（引用行复制后变成新建，等于另存为）。 */
+function copyStyleRow(row: any) {
+  createForm.newStyles.push({
+    styleId: undefined,
+    styleNo: undefined,
+    name: row.name ? `${row.name}（副本）`.slice(0, 200) : '',
+    colorNo: row.colorNo || '',
+    inkNo: row.inkNo || '',
+    inkMaterialId: row.inkMaterialId ?? undefined,
+    printSide: row.printSide || '',
+    finish: row.finish || '',
+    mesh: row.mesh ?? undefined,
+    image: null,
+  })
+}
+
+function onStyleEditInk(value: { inkNo: string; inkMaterialId: number | null }) {
+  styleEdit.inkNo = value.inkNo || ''
+  styleEdit.inkMaterialId = value.inkMaterialId ?? undefined
+}
+
+/** 引用行编辑：先问后端能不能改，不能改就提示原因并引导复制。 */
+async function openStyleEdit(row: any) {
+  try {
+    const result: any = await filmModelApi.styleEditable(Number(row.styleId))
+    const data = result?.data
+    if (!data?.editable) {
+      const reason = data?.reason || '该样式当前不可编辑'
+      try {
+        await ElMessageBox.confirm(reason, '不可编辑', { confirmButtonText: '复制为新样式', cancelButtonText: '取消', type: 'warning' })
+        copyStyleRow(row)
+      } catch {
+        /* 取消 */
+      }
+      return
+    }
+  } catch (error: any) {
+    ElMessage.error(error?.message || '校验编辑权限失败')
+    return
+  }
+  const list: any = await filmModelApi.styles({ keyword: row.styleNo, pageNum: 1, pageSize: 50 })
+  const target = (list?.data?.records || []).find((item: any) => Number(item.styleId) === Number(row.styleId))
+  Object.assign(styleEdit, {
+    styleId: Number(row.styleId),
+    styleNo: row.styleNo || target?.styleNo || '',
+    name: target?.name ?? row.name ?? '',
+    colorNo: target?.colorNo ?? row.colorNo ?? '',
+    inkNo: target?.inkNo ?? row.inkNo ?? '',
+    inkMaterialId: target?.inkMaterialId ?? row.inkMaterialId ?? undefined,
+    printSide: target?.printSide ?? row.printSide ?? '',
+    finish: target?.finish ?? row.finish ?? '',
+    mesh: target?.mesh ?? row.mesh ?? undefined,
+    revision: Number(target?.revision ?? 0),
+  })
+  styleEditVisible.value = true
+}
+
+async function saveStyleEdit() {
+  if (styleEditSaving.value) return
+  if (!styleEdit.name.trim()) return ElMessage.warning('请填写样式名称')
+  styleEditSaving.value = true
+  try {
+    await filmModelApi.updateStyle(styleEdit.styleId, {
+      name: styleEdit.name.trim(),
+      colorNo: styleEdit.colorNo.trim() || undefined,
+      inkNo: styleEdit.inkNo.trim() || undefined,
+      inkMaterialId: styleEdit.inkMaterialId,
+      printSide: styleEdit.printSide || undefined,
+      finish: styleEdit.finish.trim() || undefined,
+      mesh: styleEdit.mesh || undefined,
+      expectedRevision: styleEdit.revision,
+    })
+    ElMessage.success('样式已保存')
+    styleEditVisible.value = false
+    await load()
+    if (detail.value?.filmId) await openDetail(detail.value.filmId)
+  } catch (error: any) {
+    ElMessage.error(error?.message || '样式保存失败')
+  } finally {
+    styleEditSaving.value = false
+  }
 }
 
 function addStyleRow() {

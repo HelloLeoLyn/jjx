@@ -111,11 +111,14 @@ export const FilmRecordStatusEnum = createNamedEnum(
   { type: 'info' },
 )
 
-/** 印刷样式状态（style.status，dev-20261202-014）：只能启用/停用。 */
+/**
+ * 印刷样式状态（style.status，dev-20261202-020）：新建默认草稿；启用后锁定不可改；停用只能另建。
+ */
 export const StyleStatusEnum = createNamedEnum(
   {
-    ACTIVE: { value: 'ACTIVE', label: '启用', tagProps: { type: 'success' } },
-    DISABLED: { value: 'DISABLED', label: '停用', tagProps: { type: 'danger' } },
+    DRAFT: { value: 'DRAFT', label: '草稿', tagProps: { type: 'info' } },
+    ACTIVE: { value: 'ACTIVE', label: '已启用', tagProps: { type: 'success' } },
+    DISABLED: { value: 'DISABLED', label: '已停用', tagProps: { type: 'danger' } },
   },
   { type: 'info' },
 )
