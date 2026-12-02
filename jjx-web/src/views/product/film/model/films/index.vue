@@ -88,33 +88,48 @@
           <el-form-item label="样式">
             <el-table :data="createForm.newStyles" size="small" border style="width: 100%">
               <el-table-column label="名称" min-width="150">
-                <template #default="{ row }"><el-input v-model="row.name" maxlength="200" placeholder="必填" /></template>
+                <template #default="{ row }">
+                  <span v-if="row.styleId"><el-tag size="small" type="info">引用</el-tag> {{ row.styleNo }} {{ row.name }}</span>
+                  <el-input v-else v-model="row.name" maxlength="200" placeholder="必填" />
+                </template>
               </el-table-column>
               <el-table-column label="色号" width="150">
-                <template #default="{ row }"><PrintFieldAutocomplete v-model="row.colorNo" field="colorNo" width="100%" /></template>
+                <template #default="{ row }">
+                  <span v-if="row.styleId">{{ row.colorNo || '-' }}</span>
+                  <PrintFieldAutocomplete v-else v-model="row.colorNo" field="colorNo" width="100%" />
+                </template>
               </el-table-column>
               <el-table-column label="油墨" width="170">
                 <template #default="{ row }">
-                  <InkInput :ink-no="row.inkNo" :ink-material-id="row.inkMaterialId" @change="v => onRowInk(row, v)" />
+                  <span v-if="row.styleId">{{ row.inkNo || '-' }}</span>
+                  <InkInput v-else :ink-no="row.inkNo" :ink-material-id="row.inkMaterialId" @change="v => onRowInk(row, v)" />
                 </template>
               </el-table-column>
               <el-table-column label="印法" width="100">
                 <template #default="{ row }">
-                  <el-select v-model="row.printSide" clearable placeholder="选择">
+                  <span v-if="row.styleId">{{ row.printSide || '-' }}</span>
+                  <el-select v-else v-model="row.printSide" clearable placeholder="选择">
                     <el-option label="正印" value="正印" />
                     <el-option label="反印" value="反印" />
                   </el-select>
                 </template>
               </el-table-column>
               <el-table-column label="表面效果" width="110">
-                <template #default="{ row }"><el-input v-model="row.finish" maxlength="100" /></template>
+                <template #default="{ row }">
+                  <span v-if="row.styleId">{{ row.finish || '-' }}</span>
+                  <el-input v-else v-model="row.finish" maxlength="100" />
+                </template>
               </el-table-column>
               <el-table-column label="目数" width="110">
-                <template #default="{ row }"><el-input-number v-model="row.mesh" :min="1" :max="10000" controls-position="right" style="width: 100%" /></template>
+                <template #default="{ row }">
+                  <span v-if="row.styleId">{{ row.mesh ?? '-' }}</span>
+                  <el-input-number v-else v-model="row.mesh" :min="1" :max="10000" controls-position="right" style="width: 100%" />
+                </template>
               </el-table-column>
               <el-table-column label="样式图片" width="120" align="center">
                 <template #default="{ row }">
-                  <div class="row-image">
+                  <span v-if="row.styleId" class="muted">随样式</span>
+                  <div v-else class="row-image">
                     <el-image
                       v-if="row.image"
                       :src="row.image.preview"
@@ -135,9 +150,10 @@
             </el-table>
             <div class="style-actions">
               <el-button size="small" @click="addStyleRow">＋ 加一行样式</el-button>
+              <el-button size="small" @click="openStylePicker">从样式库挑选</el-button>
               <el-button size="small" @click="openBatchImages">批量上传图片</el-button>
             </div>
-            <span class="muted" style="margin-left: 8px">一行一个样式；名称必填，其余可空</span>
+            <span class="muted" style="margin-left: 8px">一行一个样式；引用行不可改字段，新建行名称必填</span>
           </el-form-item>
         </template>
         <el-form-item v-else label="组合成员" required>
@@ -176,6 +192,43 @@
       <template #footer>
         <el-button @click="batchVisible = false">取消</el-button>
         <el-button type="primary" @click="applyBatchImages">应用到样式行</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="pickVisible" title="从样式库挑选" width="820px" append-to-body destroy-on-close>
+      <el-alert type="info" :closable="false" show-icon title="挑中的样式以「引用」行加入表格，字段不可改；同一档案里一个样式只能出现一次。" />
+      <el-form inline style="margin-top: 8px">
+        <el-form-item label="关键字">
+          <el-input v-model="pickKeyword" clearable placeholder="样式号 / 名称 / 色号" style="width: 220px" @keyup.enter="loadPickStyles(1)" />
+        </el-form-item>
+        <el-form-item><el-button type="primary" @click="loadPickStyles(1)">查询</el-button></el-form-item>
+      </el-form>
+      <el-table :data="pickRows" size="small" border v-loading="pickLoading" @selection-change="onPickSelection">
+        <el-table-column type="selection" width="46" :selectable="canPickStyle" />
+        <el-table-column prop="styleNo" label="样式号" width="130" />
+        <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
+        <el-table-column prop="colorNo" label="色号" width="110" />
+        <el-table-column prop="inkNo" label="油墨" width="130" show-overflow-tooltip />
+        <el-table-column label="状态" width="90" align="center">
+          <template #default="{ row }">{{ styleStatusEnum.getLabel(row.status) }}</template>
+        </el-table-column>
+        <el-table-column label="已在表格" width="90" align="center">
+          <template #default="{ row }">{{ pickedStyleIds.has(Number(row.styleId)) ? '已加入' : '' }}</template>
+        </el-table-column>
+      </el-table>
+      <div class="pager">
+        <el-pagination
+          v-model:current-page="pickPageNum"
+          :page-size="pickPageSize"
+          :total="pickTotal"
+          layout="total, prev, pager, next"
+          small
+          @current-change="(p: number) => loadPickStyles(p)"
+        />
+      </div>
+      <template #footer>
+        <el-button @click="pickVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="!pickSelection.length" @click="confirmPick">加入表格</el-button>
       </template>
     </el-dialog>
 
@@ -350,6 +403,21 @@ const createForm = reactive({
   designFile: null as File | null,
 })
 const newStyle = reactive({ name: '', colorNo: '', inkNo: '', mesh: undefined as number | undefined })
+const pickVisible = ref(false)
+const pickKeyword = ref('')
+const pickRows = ref<any[]>([])
+const pickLoading = ref(false)
+const pickPageNum = ref(1)
+const pickPageSize = ref(10)
+const pickTotal = ref(0)
+const pickSelection = ref<any[]>([])
+const pickedStyleIds = computed(() => {
+  const ids = new Set<number>()
+  for (const row of createForm.newStyles as any[]) if (row.styleId) ids.add(Number(row.styleId))
+  return ids
+})
+const styleStatusEnum = StyleStatusEnum
+
 const batchVisible = ref(false)
 const batchItems = ref<{ name: string; preview: string; file: File; rows: number[] }[]>([])
 const styleRowsForBatch = computed(() => createForm.newStyles || [])
@@ -451,6 +519,62 @@ function addStyleRow() {
   createForm.newStyles.push(emptyStyleRow())
 }
 
+function canPickStyle(row: any) {
+  return row.status === 'ACTIVE' && !pickedStyleIds.value.has(Number(row.styleId))
+}
+
+function onPickSelection(rows: any[]) { pickSelection.value = rows }
+
+function openStylePicker() {
+  pickKeyword.value = ''
+  pickSelection.value = []
+  pickPageNum.value = 1
+  void loadPickStyles(1)
+  pickVisible.value = true
+}
+
+async function loadPickStyles(page: number) {
+  pickLoading.value = true
+  try {
+    const result: any = await filmModelApi.styles({ keyword: pickKeyword.value.trim() || undefined, pageNum: page, pageSize: pickPageSize.value })
+    pickRows.value = result?.data?.records || []
+    pickTotal.value = Number(result?.data?.total || 0)
+    pickPageNum.value = page
+  } catch (error: any) {
+    pickRows.value = []
+    pickTotal.value = 0
+    ElMessage.error(error?.message || '样式库加载失败')
+  } finally {
+    pickLoading.value = false
+  }
+}
+
+function confirmPick() {
+  if (!pickSelection.value.length) return
+  let added = 0
+  for (const style of pickSelection.value) {
+    const styleId = Number(style.styleId)
+    if (!styleId || pickedStyleIds.value.has(styleId)) continue
+    createForm.newStyles.push({
+      styleId,
+      styleNo: style.styleNo,
+      name: style.name,
+      colorNo: style.colorNo || '',
+      inkNo: style.inkNo || '',
+      inkMaterialId: style.inkMaterialId ?? undefined,
+      printSide: style.printSide || '',
+      finish: style.finish || '',
+      mesh: style.mesh ?? undefined,
+      image: null,
+    })
+    added += 1
+  }
+  // 若表格里只有那条空的“新建行”，引用行加进来后仍保留它，方便继续录新样式。
+  pickVisible.value = false
+  pickSelection.value = []
+  ElMessage.success(added ? `已加入 ${added} 个样式` : '选中的样式已在表格中')
+}
+
 async function uploadDesign(filmId: number, file: File) {
   const uploaded: any = await attachmentApi.upload(file, 'print_film', filmId)
   return Number(uploaded?.data)
@@ -471,15 +595,17 @@ async function saveCreate() {
       filmNo: createForm.filmNo.trim() || undefined,
       name: createForm.name.trim() || undefined,
       styles: createForm.kind === 'LEAF'
-        ? styleRows.map((row: any) => ({
-            name: String(row.name).trim(),
-            colorNo: row.colorNo?.trim() || undefined,
-            inkNo: row.inkNo?.trim() || undefined,
-            printSide: row.printSide || undefined,
-            finish: row.finish?.trim() || undefined,
-            mesh: row.mesh || undefined,
-            inkMaterialId: row.inkMaterialId || undefined,
-          }))
+        ? styleRows.map((row: any) => (row.styleId
+            ? { styleId: Number(row.styleId) }
+            : {
+                name: String(row.name).trim(),
+                colorNo: row.colorNo?.trim() || undefined,
+                inkNo: row.inkNo?.trim() || undefined,
+                printSide: row.printSide || undefined,
+                finish: row.finish?.trim() || undefined,
+                mesh: row.mesh || undefined,
+                inkMaterialId: row.inkMaterialId || undefined,
+              }))
         : undefined,
       childFilmIds: createForm.kind === 'COMPOSITE' ? [...createForm.childFilmIds] : undefined,
     })
@@ -491,7 +617,7 @@ async function saveCreate() {
       for (let index = 0; index < styleRows.length; index += 1) {
         const row: any = styleRows[index]
         const styleId = createdStyleIds[index]
-        if (!row?.image || !styleId) continue
+        if (!row?.image || !styleId || row.styleId) continue
         let fileId = uploaded.get(row.image)
         if (!fileId) {
           const result: any = await attachmentApi.upload(row.image.file, 'film-style', styleId)
@@ -720,6 +846,7 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.pager { display: flex; justify-content: flex-end; margin-top: 8px; }
 .search-card { margin-bottom: 16px; }
 .picked { margin-left: 10px; color: #67c23a; font-size: 12px; }
 .tag { margin: 0 6px 6px 0; }
