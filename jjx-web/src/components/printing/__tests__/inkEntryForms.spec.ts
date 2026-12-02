@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import Styles from '@/views/product/film/model/styles/index.vue'
 import FilmFormDialog from '@/views/product/film/model/films/components/FilmFormDialog.vue'
+import AppDialog from '@/components/common-ui/AppDialog.vue'
 import InkInput from '../InkInput.vue'
 import { StyleStatusEnum } from '@/enums/product/film'
 const api = vi.hoisted(() => ({ styles: vi.fn(), films: vi.fn(), createStyle: vi.fn(), updateStyle: vi.fn(),
@@ -15,7 +16,7 @@ vi.mock('@/api/system/attachment', () => ({ attachmentApi: attachment }))
 vi.mock('@/api/product', () => ({ listProductPage: vi.fn(async () => ({ data: { records: [] } })), searchProduct: vi.fn() }))
 vi.mock('@/components/print/PrintFieldAutocomplete.vue', () => ({ default: { props: ['modelValue', 'field'], template: '<input :data-field="field" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' } }))
 const wrappers: ReturnType<typeof mount>[] = []
-const global = { directives: { loading: {}, hasPermi: {} }, stubs: { ElDialog: { props: ['modelValue'], template: '<aside v-if="modelValue"><slot/><slot name="footer"/></aside>' } } }
+const global = { directives: { loading: {}, hasPermi: {} }, stubs: { ElDialog: { props: ['modelValue', 'width'], template: '<aside v-if="modelValue"><slot name="header"/><slot/><slot name="footer"/></aside>' } } }
 const state = (w: ReturnType<typeof mount>) => (w.vm as any).$.setupState
 const oldStyle = () => ({ styleId: 5, styleNo: 'ST5', name: '正面', colorNo: 'RED', inkNo: ' 历史墨 ', inkMaterialId: 99, revision: 2, status: StyleStatusEnum.DRAFT.value })
 beforeEach(() => {
@@ -39,6 +40,41 @@ async function film(mode: 'create' | 'edit' = 'create') {
   wrappers.push(w); await w.setProps({ modelValue: true }); await flushPromises(); return w
 }
 describe('样式删除与色号录入，菲林档案历史油墨只读', () => {
+  for (const mode of ['create', 'edit'] as const) {
+    it(`${mode}档案恢复最大化，切换及Esc还原不丢草稿`, async () => {
+      const w = await film(mode), s = state(w)
+      s.form.name = '未保存档案'
+      const dialog = w.findComponent(AppDialog)
+      expect(dialog.find('button[aria-label="最大化"]').exists()).toBe(true)
+      await dialog.find('button[aria-label="最大化"]').trigger('click')
+      expect(dialog.findComponent(global.stubs.ElDialog).props('width')).toBe('96vw')
+      expect(s.form.name).toBe('未保存档案')
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await flushPromises()
+      expect(dialog.findComponent(global.stubs.ElDialog).props('width')).toBe('min(920px, 92vw)')
+      expect(dialog.find('button[aria-label="最大化"]').exists()).toBe(true)
+      expect(s.form.name).toBe('未保存档案')
+    })
+    it(`${mode}档案可以挑选任意状态样式，防重并提交样式ID`, async () => {
+      const w = await film(mode), s = state(w)
+      const options = [StyleStatusEnum.DRAFT.value, StyleStatusEnum.ACTIVE.value, StyleStatusEnum.DISABLED.value]
+        .map((status, index) => ({ ...oldStyle(), styleId: 20 + index, status }))
+      api.styles.mockResolvedValueOnce({ data: { records: options, total: 3 } })
+      s.openStylePicker(); await flushPromises()
+      for (const row of s.pickRows) expect(s.canPickStyle(row)).toBe(true)
+      s.onPickSelection(s.pickRows); s.confirmPick(); await flushPromises()
+      for (const row of options) expect(s.canPickStyle(row)).toBe(false)
+      s.onPickSelection(options); s.confirmPick(); await flushPromises()
+      expect(s.rows.filter((row: any) => row.styleId >= 20)).toHaveLength(3)
+      if (mode === 'create') {
+        s.rows.splice(0, 1)
+        s.form.designFile = new File(['design'], 'design.png', { type: 'image/png' })
+      }
+      await s.save()
+      const payload = mode === 'create' ? api.createFilm.mock.calls[0][0] : api.updateFilm.mock.calls[0][1]
+      expect(payload.styles.filter((row: any) => row.styleId >= 20)).toEqual([{ styleId: 20 }, { styleId: 21 }, { styleId: 22 }])
+    })
+  }
   it('样式新增与复制保留色号，新建请求不带旧油墨字段', async () => {
     const w = await styles(), s = state(w)
     s.openCreate(); await flushPromises(); s.form.name = '新样式'; s.form.colorNo = 'BLUE'

@@ -161,18 +161,18 @@ public class FilmService {
                 if (input.styleId() != null) target.add(input.styleId());
             }
             Map<Long, String> statuses = query.styleStatuses(target);
-            Set<Long> beforeSet = new HashSet<>(before);
             for (long styleId : target) {
-                String styleStatus = statuses.get(styleId);
-                check(styleStatus != null, "样式不存在：" + styleId);
-                check(STATUS_ACTIVE.equals(styleStatus) || beforeSet.contains(styleId),
-                        "样式已停用，不能加入档案：" + styleId);
+                check(statuses.containsKey(styleId), "样式不存在：" + styleId);
             }
             List<Long> removed = new ArrayList<>(before);
             removed.removeAll(target);
             for (long styleId : removed) requireNoCopyCoverage(styleId);
             for (long styleId : removed)
                 jdbc.update("DELETE FROM film_style_rel WHERE film_id=? AND style_id=?", filmId, styleId);
+            // 编辑时从样式库新增的引用也必须落关联；只检查存在性，不限制启用状态。
+            attachStyles(filmId, command.styles().stream()
+                    .filter(input -> input != null && input.styleId() != null && !before.contains(input.styleId()))
+                    .toList(), user);
             for (FilmCommands.StyleInput input : command.styles()) {
                 if (input == null || input.styleId() != null) continue;
                 long newStyleId = createStyleInternal(input, user);
@@ -668,7 +668,6 @@ public class FilmService {
             if (input.styleId() != null) {
                 String styleStatus = query.styleStatuses(List.of(input.styleId())).get(input.styleId());
                 check(styleStatus != null, "样式不存在：" + input.styleId());
-                check(STATUS_ACTIVE.equals(styleStatus), "样式已停用，不能加入档案：" + input.styleId());
                 styleId = input.styleId();
             } else {
                 styleId = createStyleInternal(input, user);

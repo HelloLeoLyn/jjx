@@ -1,5 +1,5 @@
 <template>
-  <el-dialog
+  <AppDialog
     :model-value="modelValue"
     :title="isEdit ? '编辑档案' : '新建档案'"
     width="min(920px, 92vw)"
@@ -115,7 +115,7 @@
       <el-button @click="close">取消</el-button>
       <el-button type="primary" :loading="saving" @click="save">保存</el-button>
     </template>
-  </el-dialog>
+  </AppDialog>
 
   <el-dialog v-model="batchVisible" title="批量上传样式图片" width="760px" append-to-body destroy-on-close>
     <el-alert type="info" :closable="false" show-icon title="先选图片，再为每张图选择归属的样式行；一张图可以同时归给多行。" />
@@ -212,6 +212,7 @@ import { Plus } from '@element-plus/icons-vue'
 import { attachmentApi } from '@/api/system/attachment'
 import { filmModelApi } from '@/api/product/film'
 import { StyleStatusEnum } from '@/enums/product/film'
+import AppDialog from '@/components/common-ui/AppDialog.vue'
 import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vue'
 
 const props = withDefaults(
@@ -344,7 +345,7 @@ function applyBatchImages() {
   ElMessage.success('已把图片应用到选中的样式行')
 }
 
-// 从样式库挑选：只让选 ACTIVE 且未在表格中的样式。
+// 从样式库挑选：不限制启用状态，同一档案不重复加入。
 const pickVisible = ref(false)
 const pickKeyword = ref('')
 const pickRows = ref<any[]>([])
@@ -353,7 +354,7 @@ const pickPageNum = ref(1)
 const pickPageSize = ref(10)
 const pickTotal = ref(0)
 const pickSelection = ref<any[]>([])
-function canPickStyle(row: any) { return row.status === 'ACTIVE' && !pickedStyleIds.value.has(Number(row.styleId)) }
+function canPickStyle(row: any) { return !pickedStyleIds.value.has(Number(row.styleId)) }
 function onPickSelection(list: any[]) { pickSelection.value = list }
 function openStylePicker() { pickKeyword.value = ''; pickSelection.value = []; pickPageNum.value = 1; void loadPickStyles(1); pickVisible.value = true }
 async function loadPickStyles(page: number) {
