@@ -31,7 +31,6 @@
         <el-table-column prop="styleNo" label="样式编号" width="150" />
         <el-table-column prop="name" label="名称" min-width="140" show-overflow-tooltip />
         <el-table-column prop="colorNo" label="色号" width="110" />
-        <el-table-column prop="inkNo" label="历史油墨记录" width="130" show-overflow-tooltip />
         <el-table-column prop="printSide" label="印法" width="90" />
         <el-table-column prop="finish" label="表面效果" width="120" show-overflow-tooltip />
         <el-table-column prop="mesh" label="目数" width="80" align="center" />
@@ -52,7 +51,7 @@
             <el-tag size="small" :type="statusEnum.getTagProps(row.status).type">{{ statusEnum.getLabel(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="170" align="center">
+        <el-table-column label="操作" width="210" align="center">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
             <el-button
@@ -73,6 +72,13 @@
             >
               停用
             </el-button>
+            <el-button
+              v-if="canDelete(row)"
+              v-hasPermi="['engineering:film:edit']"
+              link type="danger" size="small"
+              :loading="removingId === row.styleId" :disabled="removingId !== null"
+              @click="removeStyle(row)"
+            >删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -115,9 +121,6 @@
         <el-form-item label="名称" required><el-input v-model="form.name" maxlength="200" :disabled="form.locked" /></el-form-item>
         <el-form-item label="色号">
           <PrintFieldAutocomplete v-model="form.colorNo" field="colorNo" width="100%" />
-        </el-form-item>
-        <el-form-item v-if="form.inkNo" label="历史油墨记录">
-          <span>{{ form.inkNo }}（只读）</span>
         </el-form-item>
         <el-form-item label="印法">
           <el-select v-model="form.printSide" clearable placeholder="正印/反印" style="width: 100%" :disabled="form.locked">
@@ -184,6 +187,7 @@ const statusEnum = StyleStatusEnum
 const keyword = ref('')
 const loading = ref(false)
 const saving = ref(false)
+const removingId = ref<number | null>(null)
 const rows = ref<any[]>([])
 const pageNum = ref(1)
 const pageSize = ref(20)
@@ -364,6 +368,35 @@ async function changeStatus(row: any, target: 'ACTIVE' | 'DISABLED') {
     await load()
   } catch (error: any) {
     ElMessage.error(error?.message || `${label}失败`)
+  }
+}
+
+function canDelete(row: any) {
+  return row.status === statusEnum.DRAFT.value
+    && Number(row.filmRefCount || 0) === 0
+    && Number(row.copyRefCount || 0) === 0
+    && Number(row.plateRefCount || 0) === 0
+}
+
+async function removeStyle(row: any) {
+  if (removingId.value !== null || !canDelete(row)) return
+  removingId.value = Number(row.styleId)
+  try {
+    try {
+      await ElMessageBox.confirm(`确定删除草稿样式“${row.styleNo} ${row.name}”？删除后无法恢复。`, '删除样式', { type: 'warning' })
+    } catch {
+      return
+    }
+    try {
+      await filmModelApi.deleteStyle(Number(row.styleId), Number(row.revision))
+      ElMessage.success('样式已删除')
+      if (rows.value.length === 1 && pageNum.value > 1) pageNum.value--
+      await load()
+    } catch (error: any) {
+      ElMessage.error(error?.message || '样式删除失败')
+    }
+  } finally {
+    removingId.value = null
   }
 }
 

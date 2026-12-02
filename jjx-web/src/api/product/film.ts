@@ -231,6 +231,8 @@ export const filmModelApi = {
     data: { name?: string; imageFileId?: number; productId?: number; filmIds?: number[]; colorNo?: string; inkNo?: string; inkMaterialId?: number; printSide?: string; finish?: string; mesh?: number; status?: string; expectedRevision?: number; clearImage?: boolean },
   ) => request.put(`/engineering/printing/styles/${styleId}`, data),
   styleEditable: (styleId: number) => request.get(`/engineering/printing/styles/${styleId}/editable`),
+  deleteStyle: (styleId: number, expectedRevision: number) =>
+    request.delete(`/engineering/printing/styles/${styleId}`, { params: { expectedRevision } }),
   activateStyle: (styleId: number) => request.post(`/engineering/printing/styles/${styleId}/activate`),
   disableStyle: (styleId: number) => request.post(`/engineering/printing/styles/${styleId}/disable`),
   copies: (params: { keyword?: string; status?: string; pageNum?: number; pageSize?: number }) =>

@@ -5,18 +5,23 @@ import FilmFormDialog from '@/views/product/film/model/films/components/FilmForm
 import InkInput from '../InkInput.vue'
 import { StyleStatusEnum } from '@/enums/product/film'
 const api = vi.hoisted(() => ({ styles: vi.fn(), films: vi.fn(), createStyle: vi.fn(), updateStyle: vi.fn(),
-  styleEditable: vi.fn(), filmDetail: vi.fn(), createFilm: vi.fn(), updateFilm: vi.fn() }))
+  styleEditable: vi.fn(), deleteStyle: vi.fn(), filmDetail: vi.fn(), createFilm: vi.fn(), updateFilm: vi.fn() }))
+const messages = vi.hoisted(() => ({ confirm: vi.fn(), success: vi.fn(), error: vi.fn() }))
+vi.mock('element-plus', async original => ({ ...await original<typeof import('element-plus')>(),
+  ElMessageBox: { confirm: messages.confirm }, ElMessage: { success: messages.success, error: messages.error, warning: vi.fn() } }))
 const attachment = vi.hoisted(() => ({ upload: vi.fn(), downloadUrl: vi.fn(() => '/image') }))
 vi.mock('@/api/product/film', () => ({ filmModelApi: api }))
 vi.mock('@/api/system/attachment', () => ({ attachmentApi: attachment }))
 vi.mock('@/api/product', () => ({ listProductPage: vi.fn(async () => ({ data: { records: [] } })), searchProduct: vi.fn() }))
 vi.mock('@/components/print/PrintFieldAutocomplete.vue', () => ({ default: { props: ['modelValue', 'field'], template: '<input :data-field="field" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' } }))
 const wrappers: ReturnType<typeof mount>[] = []
-const global = { directives: { loading: {} }, stubs: { ElDialog: { props: ['modelValue'], template: '<aside v-if="modelValue"><slot/><slot name="footer"/></aside>' } } }
+const global = { directives: { loading: {}, hasPermi: {} }, stubs: { ElDialog: { props: ['modelValue'], template: '<aside v-if="modelValue"><slot/><slot name="footer"/></aside>' } } }
 const state = (w: ReturnType<typeof mount>) => (w.vm as any).$.setupState
 const oldStyle = () => ({ styleId: 5, styleNo: 'ST5', name: '正面', colorNo: 'RED', inkNo: ' 历史墨 ', inkMaterialId: 99, revision: 2, status: StyleStatusEnum.DRAFT.value })
 beforeEach(() => {
   vi.clearAllMocks()
+  messages.confirm.mockResolvedValue('confirm')
+  api.deleteStyle.mockResolvedValue({ data: null })
   api.styles.mockResolvedValue({ data: { records: [oldStyle()], total: 1 } })
   api.films.mockResolvedValue({ data: { records: [] } })
   api.styleEditable.mockResolvedValue({ data: { editable: true } })
@@ -33,7 +38,7 @@ async function film(mode: 'create' | 'edit' = 'create') {
   const w = mount(FilmFormDialog, { props: { modelValue: false, mode, film: { filmId: 1 } }, global })
   wrappers.push(w); await w.setProps({ modelValue: true }); await flushPromises(); return w
 }
-describe('样式和菲林档案按色号录入，历史油墨只读', () => {
+describe('样式删除与色号录入，菲林档案历史油墨只读', () => {
   it('样式新增与复制保留色号，新建请求不带旧油墨字段', async () => {
     const w = await styles(), s = state(w)
     s.openCreate(); await flushPromises(); s.form.name = '新样式'; s.form.colorNo = 'BLUE'
@@ -44,12 +49,53 @@ describe('样式和菲林档案按色号录入，历史油墨只读', () => {
     expect(s.form.colorNo).toBe('RED'); expect(s.form.inkNo).toBe('')
     await s.save(); expect(api.createStyle.mock.calls.at(-1)![0]).not.toHaveProperty('inkNo')
   })
-  it('样式编辑只读展示并原样保留旧元数据，修改其他字段不会清空历史', async () => {
+  it('样式列表和编辑不展示历史油墨，修改其他字段不清理数据库历史', async () => {
     const w = await styles(), s = state(w)
     await s.openEdit(oldStyle()); await flushPromises()
-    expect(w.findComponent(InkInput).exists()).toBe(false); expect(w.text()).toContain('历史墨 （只读）')
+    expect(w.findComponent(InkInput).exists()).toBe(false)
+    expect(w.text()).not.toContain('历史墨'); expect(w.text()).not.toContain('历史油墨记录')
     s.form.name = '改名'; await s.save()
     expect(api.updateStyle).toHaveBeenCalledWith(5, expect.objectContaining({ name: '改名', inkNo: ' 历史墨 ', inkMaterialId: 99, expectedRevision: 2 }))
+  })
+  it('删除携带列表版本，末页仅一条时返回上一页并刷新', async () => {
+    const w = await styles(), s = state(w)
+    s.pageNum = 2
+    const button = w.findAll('button').find(button => button.text() === '删除')
+    expect(button).toBeDefined()
+    await button!.trigger('click'); await flushPromises()
+    expect(messages.confirm).toHaveBeenCalledWith(expect.stringContaining('ST5'), '删除样式', { type: 'warning' })
+    expect(api.deleteStyle).toHaveBeenCalledWith(5, 2)
+    expect(api.styles).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 1 }))
+    expect(messages.success).toHaveBeenCalledWith('样式已删除'); expect(s.removingId).toBeNull()
+  })
+  it('取消或后端拒绝不移除列表行、不翻页，并展示失败原因', async () => {
+    const w = await styles(), s = state(w)
+    s.pageNum = 2
+    messages.confirm.mockRejectedValueOnce('cancel')
+    await s.removeStyle(oldStyle())
+    expect(api.deleteStyle).not.toHaveBeenCalled(); expect(s.rows).toHaveLength(1)
+    api.deleteStyle.mockRejectedValueOnce(new Error('样式已被引用'))
+    await s.removeStyle(oldStyle())
+    expect(messages.error).toHaveBeenCalledWith('样式已被引用')
+    expect(s.pageNum).toBe(2); expect(s.rows).toHaveLength(1); expect(s.removingId).toBeNull()
+    expect(api.styles).toHaveBeenCalledTimes(1)
+  })
+  it('非草稿及任一引用不提供删除，重复点击只发起一次请求', async () => {
+    const w = await styles(), s = state(w)
+    for (const row of [
+      { ...oldStyle(), status: StyleStatusEnum.ACTIVE.value },
+      { ...oldStyle(), status: StyleStatusEnum.DISABLED.value },
+      { ...oldStyle(), filmRefCount: 1 }, { ...oldStyle(), copyRefCount: 1 }, { ...oldStyle(), plateRefCount: 1 },
+    ]) {
+      expect(s.canDelete(row)).toBe(false); await s.removeStyle(row)
+    }
+    expect(api.deleteStyle).not.toHaveBeenCalled(); expect(messages.confirm).not.toHaveBeenCalled()
+    let finish!: (value: any) => void
+    api.deleteStyle.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const first = s.removeStyle(oldStyle()); await flushPromises()
+    await s.removeStyle(oldStyle())
+    expect(api.deleteStyle).toHaveBeenCalledTimes(1)
+    finish({ data: null }); await first
   })
   it('菲林新建复制样式及上传图片的后续保存都不继承旧油墨', async () => {
     const w = await film(), s = state(w)

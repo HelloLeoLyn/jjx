@@ -31,6 +31,7 @@ public class FilmService {
     private final JdbcTemplate jdbc;
     private final RedisSequenceService numbers;
     private final FilmQuery query;
+    private final StyleDeletionRepository styleDeletion;
 
     private static void check(boolean ok, String message) {
         if (!ok) throw new BusinessException(422, message);
@@ -295,6 +296,25 @@ public class FilmService {
         result.put("styleId", styleId);
         result.put("status", target);
         return result;
+    }
+
+    /** 删除规则只在后端维护；行锁与外键保护并发启用、关联及删除。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public void deleteStyle(long styleId, int expectedRevision) {
+        String user = requireUser();
+        StyleDeletionRepository.Style style = styleDeletion.lock(styleId);
+        if (style == null) throw new BusinessException(404, "样式不存在，请刷新列表");
+        check(style.revision() == expectedRevision, "样式已变化，请刷新后重试");
+        check(STYLE_DRAFT.equals(style.status()), "只能删除未启用的草稿样式；已启用或停用的样式请保留");
+        check(query.filmIdsOfStyle(styleId).isEmpty(), "样式已关联菲林档案，不能删除，请先解除关联");
+        check(query.copyCoverageOfStyle(styleId) == 0, "样式已被实体片引用，不能删除");
+        check(query.plateRefCountOfStyle(style.styleNo()) == 0, "样式已被网版引用，不能删除");
+        try {
+            check(styleDeletion.delete(style) == 1, "样式已变化，请刷新后重试");
+        } catch (org.springframework.dao.DataIntegrityViolationException error) {
+            throw new BusinessException(422, "样式已被引用，不能删除，请刷新列表");
+        }
+        styleDeletion.recordDeletion(style, user);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)

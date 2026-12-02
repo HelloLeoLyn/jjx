@@ -84,6 +84,13 @@ public class FilmController {
         return Result.success(service.updateStyle(styleId, command));
     }
 
+    @DeleteMapping("/styles/{styleId}")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Void> deleteStyle(@PathVariable long styleId, @RequestParam int expectedRevision) {
+        service.deleteStyle(styleId, expectedRevision);
+        return Result.success();
+    }
+
     @PostMapping("/films")
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String, Object>> create(@RequestBody FilmCommands.Create command) {
