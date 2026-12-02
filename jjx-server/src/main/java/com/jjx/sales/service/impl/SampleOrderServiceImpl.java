@@ -1980,6 +1980,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
                 // 印刷自定义参数原样透传（前端 makePrintRow 解析 printName/colorNo/inkNo/screenNo）
                 row.setCustomProcessParams(it.getCustomProcessParams());
                 row.setArtworkVersionId(it.getArtworkVersionId());
+                row.setFilmId(it.getFilmId());row.setFilmStyleJson(it.getFilmStyleJson());
                 row.setDefaultPlateId(it.getDefaultPlateId());
                 row.setPrintRequirements(it.getPrintRequirements());
                 rows.add(row);
@@ -2092,6 +2093,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
                 // 定制工艺参数 JSON（dev-20260811-009）：印刷 {printName,colorNo,inkNo,screenNo}
                 record.setCustomProcessParams(item.getCustomProcessParams());
                 record.setArtworkVersionId(item.getArtworkVersionId());
+                record.setFilmId(item.getFilmId());record.setFilmStyleJson(item.getFilmStyleJson());
                 record.setDefaultPlateId(item.getDefaultPlateId());
                 record.setPrintRequirements(item.getPrintRequirements() == null || item.getPrintRequirements().isBlank()
                         ? null : item.getPrintRequirements());
@@ -2799,7 +2801,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
                 item.setRemark(sp.getRemark());
                 item.setCustomProcessParams(sp.getCustomProcessParams());
                 item.setMajorCategory(sp.getMajorCategory());
-                item.setArtworkVersionId(sp.getArtworkVersionId()); item.setDefaultPlateId(sp.getDefaultPlateId()); item.setPrintRequirements(sp.getPrintRequirements());
+                item.setArtworkVersionId(sp.getArtworkVersionId()); item.setFilmId(sp.getFilmId()); item.setFilmStyleJson(sp.getFilmStyleJson()); item.setDefaultPlateId(sp.getDefaultPlateId()); item.setPrintRequirements(sp.getPrintRequirements());
                 item.setDurationMinutes(sp.getDurationMinutes());
                 // 匹配推荐：优先用打样已关联的标准工序，其次按名称模糊匹配
                 com.jjx.product.domain.entity.ProductStandardProcess match = null;
@@ -3346,7 +3348,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             if (source.getProcessOrder()!=null) row.setGroupId(source.getProcessOrder().longValue());
             row.setProcessCategory(source.getProcessCategory()); row.setProcessNote(source.getProcessNote()); row.setRemark(source.getRemark());
             row.setCustomProcessParams(source.getCustomProcessParams()); row.setDurationMinutes(source.getDurationMinutes()); row.setIndexNumber(source.getIndexNumber());
-            row.setArtworkVersionId(source.getArtworkVersionId()); row.setDefaultPlateId(source.getDefaultPlateId()); row.setPrintRequirements(source.getPrintRequirements());
+            row.setArtworkVersionId(source.getArtworkVersionId()); row.setFilmId(source.getFilmId()); row.setFilmStyleJson(source.getFilmStyleJson()); row.setDefaultPlateId(source.getDefaultPlateId()); row.setPrintRequirements(source.getPrintRequirements());
             processes.add(row);
         }
         var materials=new ArrayList<com.jjx.sales.dto.transfer.SampleTransferConfirmDTO.MaterialMapping>();

@@ -68,6 +68,8 @@ public class SampleProcessPlanDTO {
         private Long artworkVersionId;
         private Long defaultPlateId;
         private String printRequirements;
+        private Long filmId;
+        private String filmStyleJson;
 
         /**
          * 工序名称（作业项目名或自定义工序名）

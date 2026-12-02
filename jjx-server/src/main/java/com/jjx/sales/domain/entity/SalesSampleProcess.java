@@ -76,6 +76,10 @@ public class SalesSampleProcess {
     private String customProcessParams;
     /** 打样计划可未定稿，正式转产前须验证已发布。 */
     private Long artworkVersionId;
+    /** 新模型绑定：印刷菲林档案（可空，阶段二切换用）。 */
+    private Long filmId;
+    /** 新模型绑定：该行样式快照 JSON（可空）。 */
+    private String filmStyleJson;
     private Long defaultPlateId;
     private String printRequirements;
     /** 本轮本工序执行事实，不随方案复制。 */

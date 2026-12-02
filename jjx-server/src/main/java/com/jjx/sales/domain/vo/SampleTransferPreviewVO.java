@@ -56,6 +56,8 @@ public class SampleTransferPreviewVO {
         /** 定制工艺参数 JSON（2026-08-12 印刷工序透传：{printName,colorNo,inkNo,screenNo}） */
         private String customProcessParams;
         private Long artworkVersionId;
+        private Long filmId;
+        private String filmStyleJson;
         private Long defaultPlateId;
         private String printRequirements;
         /** 耗时（分钟） */

@@ -46,6 +46,8 @@ public class SampleTransferConfirmDTO {
         private Long sampleProcessId;
         private String majorCategory;
         private Long artworkVersionId;
+        private Long filmId;
+        private String filmStyleJson;
         private Long defaultPlateId;
         private String printRequirements;
         /** 选择的标准工序ID（必填） */
