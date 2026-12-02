@@ -556,7 +556,7 @@ _阶段三完。下一步：阶段四（生产管理）——生产订单/派工
 | 菜单 | 页面 | 说明 |
 |---|---|---|
 | 设备管理 | `src/views/production/equipment/index.vue` | 设备档案 + 维修(handleMaintenance)；字段：设备编码/名称/状态/车间 |
-| 工装模具档案 | `src/views/production/tooling/index.vue` | 网框/刀模等工艺装备档案；新增/编辑/删除/导入/导出；编号规则可配置 |
+| 刀模管理 | `src/views/engineering/resource/index.vue`（路由名 `EngineeringDieResource`） | 刀模台账：状态机（送修/停用/重做/报废）、维护履历、产品关联、导入/导出；网框/网版见工程管理 → 网版作业 |
 
 ## 4.7 操作记录 / 成本核算 / 生产报表
 
