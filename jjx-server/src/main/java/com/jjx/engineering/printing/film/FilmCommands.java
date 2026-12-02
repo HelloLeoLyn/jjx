@@ -12,7 +12,7 @@ public final class FilmCommands {
     public record StyleInput(Long styleId, String name, String colorNo, String inkNo,
                              String printSide, String finish, Integer mesh,
                              Long imageFileId, Long productId, List<Long> filmIds,
-                             String status, Integer expectedRevision) {}
+                             String status, Integer expectedRevision, Boolean clearImage) {}
 
     /** 新建档案：叶子给 styles；组合给 childFilmIds。 */
     public record Create(String filmNo, String name, Long designFileId, List<StyleInput> styles,

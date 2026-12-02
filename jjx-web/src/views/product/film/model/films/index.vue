@@ -133,11 +133,11 @@
             </el-upload>
             <span v-if="editForm.designFile" class="picked">已选：{{ editForm.designFile.name }}</span>
           </template>
-          <el-alert v-else type="warning" :closable="false" show-icon title="已出片，设计图已锁定；如需换图请先取消出片申请" />
+          <el-alert v-else type="warning" :closable="false" show-icon title="已出片，设计图已锁定，不能更换" />
         </el-form-item>
         <el-form-item label="样式">
           <el-select v-model="editForm.styleIds" multiple filterable style="width: 100%">
-            <el-option v-for="style in styleOptions" :key="style.styleId" :value="style.styleId" :label="`${style.styleNo} ${style.name}`" />
+            <el-option v-for="style in styleOptions" :key="style.styleId" :value="style.styleId" :label="`${style.styleNo} ${style.name || ''}${style.status !== StyleStatusEnum.ACTIVE.value ? '（已停用）' : ''}`" />
           </el-select>
         </el-form-item>
       </el-form>
@@ -260,7 +260,7 @@ import { ElMessage } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { attachmentApi } from '@/api/system/attachment'
 import { filmModelApi } from '@/api/product/film'
-import { BizRequestStatusEnum, FilmCopyStatusEnum, FilmKindEnum, FilmRecordStatusEnum } from '@/enums/product/film'
+import { BizRequestStatusEnum, FilmCopyStatusEnum, FilmKindEnum, FilmRecordStatusEnum, StyleStatusEnum } from '@/enums/product/film'
 
 defineOptions({ name: 'FilmRecords' })
 
@@ -329,14 +329,9 @@ function reset() {
 
 async function loadOptions() {
   try {
-    const [styles, films] = await Promise.all([
-      filmModelApi.styles({ pageNum: 1, pageSize: 100 }),
-      filmModelApi.films({ pageNum: 1, pageSize: 100 }),
-    ])
-    styleOptions.value = (styles as any)?.data?.records || []
+    const films = await filmModelApi.films({ pageNum: 1, pageSize: 100 })
     memberOptions.value = (((films as any)?.data?.records) || []).filter((film: any) => film.kind === 'LEAF')
   } catch {
-    styleOptions.value = []
     memberOptions.value = []
   }
 }
@@ -417,18 +412,31 @@ async function openDetail(row: any) {
   }
 }
 
-function openEdit(row: any) {
-  void loadOptions()
-  filmModelApi.filmDetail(Number(row.filmId)).then((result: any) => {
-    const data = result?.data || {}
+async function openEdit(row: any) {
+  try {
+    const [detailResult, stylesResult] = await Promise.all([
+      filmModelApi.filmDetail(Number(row.filmId)),
+      filmModelApi.styles({ pageNum: 1, pageSize: 100 }),
+    ])
+    const data = detailResult?.data || {}
+    const allStyles = (stylesResult as any)?.data?.records || []
+    const currentStyles = data.styles || []
+    const currentIds = new Set(currentStyles.map((style: any) => Number(style.styleId)))
+    // 只让新增 ACTIVE 样式；当前档案已关联的停用样式仍保留，便于保留或移除。
+    const merged = allStyles.filter((style: any) => style.status === 'ACTIVE' || currentIds.has(Number(style.styleId)))
+    for (const style of currentStyles)
+      if (!merged.some((item: any) => Number(item.styleId) === Number(style.styleId))) merged.push(style)
+    styleOptions.value = merged
     editForm.filmId = Number(row.filmId)
     editForm.name = data.name || ''
-    editForm.styleIds = (data.styles || []).map((style: any) => Number(style.styleId))
+    editForm.styleIds = currentStyles.map((style: any) => Number(style.styleId))
     editForm.revision = Number(data.revision || 0)
     editForm.designLocked = (data.requests || []).some((request: any) => request.status !== 'CANCELLED')
     editForm.designFile = null
     editVisible.value = true
-  }).catch((error: any) => ElMessage.error(error?.message || '档案加载失败'))
+  } catch (error: any) {
+    ElMessage.error(error?.message || '档案加载失败')
+  }
 }
 
 async function saveEdit() {

@@ -143,6 +143,27 @@ public class FilmQuery {
         return count == null ? 0L : count;
     }
 
+    /** 该样式是否已被指定菲林的实体片覆盖（移除样式关联前的保护）。 */
+    long copyCoverageOfStyleInFilm(long styleId, long filmId) {
+        Long count = jdbc.queryForObject("""
+            SELECT COUNT(*) FROM film_copy_style cs
+            JOIN film_copy c ON c.copy_id=cs.copy_id
+            WHERE cs.style_id=? AND c.film_id=?
+            """, Long.class, styleId, filmId);
+        return count == null ? 0L : count;
+    }
+
+    /** 批量取样式状态（新增关联只允许 ACTIVE；已有关联的停用样式可保留）。 */
+    Map<Long, String> styleStatuses(Collection<Long> styleIds) {
+        Map<Long, String> found = new LinkedHashMap<>();
+        if (styleIds == null || styleIds.isEmpty()) return found;
+        for (Map<String, Object> row : jdbc.queryForList(
+                "SELECT style_id AS styleId, status FROM style WHERE style_id IN ("
+                        + marks(styleIds.size()) + ")", styleIds.toArray()))
+            found.put(((Number) row.get("styleId")).longValue(), Objects.toString(row.get("status"), ""));
+        return found;
+    }
+
     /** 网版是否引用该样式号（sources_json 的 styles[].styleNo，任何版状态都算，历史版也要能解释）。 */
     long plateRefCountOfStyle(String styleNo) {
         if (styleNo == null || styleNo.isBlank()) return 0L;

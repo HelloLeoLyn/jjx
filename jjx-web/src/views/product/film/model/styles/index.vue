@@ -183,6 +183,7 @@ const form = reactive({
   status: StyleStatusEnum.ACTIVE.value,
   revision: 0,
   locked: false,
+  clearImage: false,
 })
 const pendingImage = ref<File | null>(null)
 const imagePreview = ref('')
@@ -253,6 +254,7 @@ function openCreate() {
     status: StyleStatusEnum.ACTIVE.value,
     revision: 0,
     locked: false,
+    clearImage: false,
   })
   pendingImage.value = null
   imagePreview.value = ''
@@ -276,6 +278,7 @@ function openEdit(row: any) {
     status: row.status || StyleStatusEnum.ACTIVE.value,
     revision: Number(row.revision || 0),
     locked: Number(row.copyRefCount || 0) + Number(row.plateRefCount || 0) > 0,
+    clearImage: false,
   })
   pendingImage.value = null
   imagePreview.value = row.imageFileId ? attachmentApi.downloadUrl(Number(row.imageFileId)) : ''
@@ -290,12 +293,14 @@ function onFileChange(file: any) {
   if (raw.size > 10 * 1024 * 1024) return ElMessage.warning('图片不能超过 10MB')
   pendingImage.value = raw
   imagePreview.value = URL.createObjectURL(raw)
+  form.clearImage = false
 }
 
 function clearImage() {
   pendingImage.value = null
   imagePreview.value = ''
   form.imageFileId = undefined
+  form.clearImage = true
 }
 
 async function save() {
@@ -306,6 +311,7 @@ async function save() {
     const payload: any = {
       name: form.name.trim(),
       imageFileId: form.imageFileId,
+      clearImage: form.clearImage,
       productId: form.productId,
       filmIds: [...form.filmIds],
       colorNo: form.colorNo.trim() || undefined,
@@ -320,6 +326,7 @@ async function save() {
       if (pendingImage.value) {
         const uploaded: any = await attachmentApi.upload(pendingImage.value, 'film-style', form.styleId)
         payload.imageFileId = Number(uploaded?.data || 0) || form.imageFileId
+        payload.clearImage = false
       }
       await filmModelApi.updateStyle(form.styleId, payload)
     } else {
@@ -328,7 +335,7 @@ async function save() {
       if (pendingImage.value && styleId) {
         const uploaded: any = await attachmentApi.upload(pendingImage.value, 'film-style', styleId)
         const fileId = Number(uploaded?.data || 0)
-        if (fileId) await filmModelApi.updateStyle(styleId, { ...payload, imageFileId: fileId, expectedRevision: 0 })
+        if (fileId) await filmModelApi.updateStyle(styleId, { ...payload, imageFileId: fileId, clearImage: false, expectedRevision: 0 })
       }
     }
     dialogVisible.value = false

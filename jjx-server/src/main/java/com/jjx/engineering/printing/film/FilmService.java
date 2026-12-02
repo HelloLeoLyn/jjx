@@ -145,7 +145,7 @@ public class FilmService {
         Long newDesignFileId = command.designFileId();
         boolean changingDesign = newDesignFileId != null && !newDesignFileId.equals(oldDesignFileId);
         if (changingDesign)
-            check(query.activeRequestCount(BIZ_TYPE, filmId) == 0, "档案已出片，设计图已锁定；如需换图请先取消出片申请");
+            check(query.activeRequestCount(BIZ_TYPE, filmId) == 0, "档案已出片，设计图已锁定，不能更换");
         jdbc.update("UPDATE film SET name=?, design_file_id=COALESCE(?,design_file_id), design_source_json=IF(?,NULL,design_source_json), lock_version=lock_version+1, update_by=?, update_time=NOW(3) WHERE film_id=?",
                 optionalText(command.name(), 200, "名称"), command.designFileId(), changingDesign, user, filmId);
         if (command.styles() != null) {
@@ -153,10 +153,15 @@ public class FilmService {
             Set<Long> target = new LinkedHashSet<>();
             for (FilmCommands.StyleInput input : command.styles()) {
                 if (input == null) continue;
-                if (input.styleId() != null) {
-                    check(!query.stylesByIds(List.of(input.styleId())).isEmpty(), "样式不存在：" + input.styleId());
-                    target.add(input.styleId());
-                }
+                if (input.styleId() != null) target.add(input.styleId());
+            }
+            Map<Long, String> statuses = query.styleStatuses(target);
+            Set<Long> beforeSet = new HashSet<>(before);
+            for (long styleId : target) {
+                String styleStatus = statuses.get(styleId);
+                check(styleStatus != null, "样式不存在：" + styleId);
+                check(STATUS_ACTIVE.equals(styleStatus) || beforeSet.contains(styleId),
+                        "样式已停用，不能加入档案：" + styleId);
             }
             List<Long> removed = new ArrayList<>(before);
             removed.removeAll(target);
@@ -242,6 +247,7 @@ public class FilmService {
         String status = optionalText(input.status(), 20, "状态");
         check(status == null || STATUS_ACTIVE.equals(status) || "DISABLED".equals(status),
                 "样式状态只能是 ACTIVE 或 DISABLED");
+        boolean clearImage = Boolean.TRUE.equals(input.clearImage());
         List<Long> beforeFilmIds = query.filmIdsOfStyle(styleId);
         // 79：被实体片或网版引用的样式，身份字段不允许改，只能停用/启用后另建；洗版/作废的版也算引用。
         boolean referenced = query.copyCoverageOfStyle(styleId) > 0
@@ -254,10 +260,12 @@ public class FilmService {
                 || changed(input.mesh(), style.get("mesh"));
         if (referenced) check(!identityChanged, "样式已被实体片或网版引用，身份字段不可修改；请停用后另建新样式");
         jdbc.update("""
-            UPDATE style SET name=?,image_file_id=COALESCE(?,image_file_id),product_id=COALESCE(?,product_id),
+            UPDATE style SET name=?,
+                   image_file_id=CASE WHEN ? THEN NULL ELSE COALESCE(?,image_file_id) END,
+                   product_id=COALESCE(?,product_id),
                    color_no=?,ink_no=?,print_side=?,finish=?,mesh=?,status=COALESCE(?,status),
                    lock_version=lock_version+1, update_by=?,update_time=NOW(3) WHERE style_id=?
-            """, name, input.imageFileId(), input.productId(),
+            """, name, clearImage, input.imageFileId(), input.productId(),
                 optionalText(input.colorNo(), 100, "色号"), optionalText(input.inkNo(), 200, "油墨"),
                 optionalText(input.printSide(), 10, "印法"), optionalText(input.finish(), 100, "表面效果"),
                 input.mesh(), status, user, styleId);
@@ -265,6 +273,7 @@ public class FilmService {
         Map<String, Object> after = query.style(styleId);
         boolean changed = identityChanged
                 || (status != null && !status.equals(style.get("status")))
+                || (clearImage && style.get("imageFileId") != null)
                 || (input.imageFileId() != null && !input.imageFileId().equals(
                         style.get("imageFileId") instanceof Number imageNumber ? imageNumber.longValue() : null))
                 || (input.productId() != null && !input.productId().equals(
@@ -484,8 +493,11 @@ public class FilmService {
         }
         List<Long> current = query.filmIdsOfStyle(styleId);
         for (Long filmId : current)
-            if (!target.contains(filmId))
+            if (!target.contains(filmId)) {
+                check(query.copyCoverageOfStyleInFilm(styleId, filmId) == 0,
+                        "样式已被该菲林的实体片覆盖，不能从该菲林移除：" + filmId);
                 jdbc.update("DELETE FROM film_style_rel WHERE style_id=? AND film_id=?", styleId, filmId);
+            }
         for (Long filmId : target)
             jdbc.update("""
                 INSERT INTO film_style_rel(film_id,style_id,create_by,create_time) VALUES(?,?,?,NOW(3))
@@ -556,7 +568,15 @@ public class FilmService {
         if (inputs == null) return;
         for (FilmCommands.StyleInput input : inputs) {
             if (input == null) continue;
-            long styleId = input.styleId() != null ? input.styleId() : createStyleInternal(input, user);
+            long styleId;
+            if (input.styleId() != null) {
+                String styleStatus = query.styleStatuses(List.of(input.styleId())).get(input.styleId());
+                check(styleStatus != null, "样式不存在：" + input.styleId());
+                check(STATUS_ACTIVE.equals(styleStatus), "样式已停用，不能加入档案：" + input.styleId());
+                styleId = input.styleId();
+            } else {
+                styleId = createStyleInternal(input, user);
+            }
             jdbc.update("""
                 INSERT INTO film_style_rel(film_id,style_id,create_by,create_time) VALUES(?,?,?,NOW(3))
                 ON DUPLICATE KEY UPDATE style_id=style_id

@@ -227,7 +227,7 @@ export const filmModelApi = {
   }) => request.post('/engineering/printing/styles', data),
   updateStyle: (
     styleId: number,
-    data: { name?: string; imageFileId?: number; productId?: number; filmIds?: number[]; colorNo?: string; inkNo?: string; printSide?: string; finish?: string; mesh?: number; status?: string; expectedRevision?: number },
+    data: { name?: string; imageFileId?: number; productId?: number; filmIds?: number[]; colorNo?: string; inkNo?: string; printSide?: string; finish?: string; mesh?: number; status?: string; expectedRevision?: number; clearImage?: boolean },
   ) => request.put(`/engineering/printing/styles/${styleId}`, data),
   copies: (params: { keyword?: string; status?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/film-copies', { params }),
