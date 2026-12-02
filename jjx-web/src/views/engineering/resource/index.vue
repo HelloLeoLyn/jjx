@@ -69,11 +69,31 @@
           <el-table-column prop="quantity" label="数量" width="80" />
           <el-table-column prop="stock_in_date" label="入库日期" width="120" />
           <el-table-column prop="location" label="位置" min-width="140" show-overflow-tooltip />
-          <TableActionColumn :actions="dieActions" width="320" display="text" @action="handleDieAction" />
+          <TableActionColumn :actions="dieActions" width="380" display="text" @action="handleDieAction" />
         </el-table>
         <pagination v-show="diePage.total > 0" v-model:page="diePage.pageNum" v-model:limit="diePage.pageSize" :total="diePage.total" @pagination="load" />
       </template>
     </el-card>
+
+    <el-drawer v-model="drawingVisible" title="刀模图纸" size="640px">
+      <div class="usage-head">
+        <span class="muted">{{ drawingDie?.die_no }} {{ drawingDie?.die_name }}</span>
+        <el-upload v-hasPermi="['engineering:die-resource:edit']" :show-file-list="false" :http-request="uploadDrawing">
+          <el-button type="primary" size="small" :loading="drawingUploading">上传图纸</el-button>
+        </el-upload>
+      </div>
+      <el-table :data="drawings" border v-loading="drawingLoading">
+        <el-table-column prop="fileName" label="文件" min-width="220" show-overflow-tooltip />
+        <el-table-column label="大小" width="90"><template #default="{row}">{{ fileSizeText(row.fileSize) }}</template></el-table-column>
+        <el-table-column prop="createBy" label="上传人" width="100" />
+        <el-table-column prop="createTime" label="上传时间" width="160" />
+        <el-table-column label="操作" width="140"><template #default="{row}">
+          <el-button link type="primary" @click="openDrawing(row)">下载</el-button>
+          <el-button v-hasPermi="['engineering:die-resource:edit']" link type="danger" @click="removeDrawing(row)">删除</el-button>
+        </template></el-table-column>
+      </el-table>
+      <p v-if="!drawingLoading && !drawings.length" class="muted">还没有图纸；支持图片、PDF、DWG 等，单个文件不超过 20MB。</p>
+    </el-drawer>
 
     <el-drawer v-model="usageVisible" title="刀模使用记录" size="720px">
       <div class="usage-head">
@@ -137,6 +157,7 @@ import { ElMessage } from 'element-plus'
 import { download } from '@/utils/format'
 import { engineeringResourceApi as api } from '@/api/engineering/resource'
 import { searchProduct } from '@/api/product'
+import { attachmentApi } from '@/api/system/attachment'
 import { DieActionEnum, DieStatusEnum, DieUsageStatusEnum, ScreenFrameStatusEnum } from '@/enums/engineering/resource'
 import type { TableAction } from '@/components/common-ui/TableActionColumn/types'
 
@@ -151,6 +172,7 @@ const dieVisible=ref(false),actionVisible=ref(false),historyVisible=ref(false)
 const dieStatus=ref(''),dieExporting=ref(false)
 const usageVisible=ref(false),usages=ref<any[]>([]),usageDie=ref<any>(null),usageLoading=ref(false)
 const borrowVisible=ref(false),borrowSaving=ref(false),borrowDieRow=ref<any>(null),borrowForm=reactive<any>({borrower:'',quantity:1,dueDate:'',orderNo:'',remark:''})
+const drawingVisible=ref(false),drawings=ref<any[]>([]),drawingDie=ref<any>(null),drawingLoading=ref(false),drawingUploading=ref(false)
 const dieForm=reactive<any>({productIds:[]}),actionForm=reactive<any>({actionType:DieActionEnum.REPAIR.value,description:'',newDieNo:''})
 const history=ref<any[]>([]),actionDieId=ref(0)
 const frameActions:TableAction<any>[]=[
@@ -160,6 +182,7 @@ const dieActions:TableAction<any>[]=[
   {key:'edit',label:'编辑',permission:'engineering:resource:edit'},
   {key:'maintain',label:'维护',type:'warning',permission:'engineering:resource:maintain',visible:({row})=>row.status!==DieStatusEnum.SCRAPPED.value&&row.status!==DieStatusEnum.REPLACED.value},
   {key:'usage',label:'使用记录'},
+  {key:'drawing',label:'图纸'},
   {key:'borrow',label:'领用',permission:'engineering:resource:maintain',visible:({row})=>row.status===DieStatusEnum.AVAILABLE.value},
   {key:'history',label:'履历'},
 ]
@@ -247,9 +270,39 @@ function handleDieAction(key:string,row:any){
   if(key==='maintain')openAction(row)
   if(key==='history')void showHistory('DIE',row.die_id)
   if(key==='usage')void showUsages(row)
+  if(key==='drawing')void showDrawings(row)
   if(key==='borrow')openBorrow(row)
 }
 /** 刀模使用记录（dev-20261202-008） */
+/** 刀模图纸（dev-20261202-012）：附件挂在 engineering_die 来源上，分类 DIE_DRAWING */
+async function showDrawings(row:any){
+  drawingDie.value=row; drawingVisible.value=true; drawingLoading.value=true
+  try{ drawings.value=dataOf(await attachmentApi.list('engineering_die',row.die_id)) }
+  finally{ drawingLoading.value=false }
+}
+async function uploadDrawing(options:any){
+  const file=options?.file as File
+  if(!file) return
+  if(file.size>20*1024*1024){ElMessage.warning('单个文件不能超过 20MB');return}
+  drawingUploading.value=true
+  try{
+    await attachmentApi.upload(file,'engineering_die',drawingDie.value.die_id,undefined,undefined,'DIE_DRAWING')
+    ElMessage.success('图纸已上传'); await showDrawings(drawingDie.value)
+  }catch(e:any){ElMessage.error(e?.message||'上传失败')}
+  finally{drawingUploading.value=false}
+}
+function openDrawing(row:any){ window.open(attachmentApi.downloadUrl(row.id),'_blank') }
+async function removeDrawing(row:any){
+  try{ await attachmentApi.remove(row.id); ElMessage.success('已删除'); await showDrawings(drawingDie.value) }
+  catch(e:any){ElMessage.error(e?.message||'删除失败')}
+}
+function fileSizeText(size:any){
+  const n=Number(size||0)
+  if(!n) return '-'
+  if(n<1024) return `${n} B`
+  if(n<1024*1024) return `${(n/1024).toFixed(1)} KB`
+  return `${(n/1024/1024).toFixed(1)} MB`
+}
 async function showUsages(row:any){
   usageDie.value=row; usageVisible.value=true; usageLoading.value=true
   try{ usages.value=dataOf(await api.dieUsages(row.die_id)) }

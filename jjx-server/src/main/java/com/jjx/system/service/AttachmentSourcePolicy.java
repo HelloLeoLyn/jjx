@@ -137,6 +137,12 @@ public class AttachmentSourcePolicy {
             "SELECT id FROM quality_template_registry WHERE record_no=?",
             null, null, true)),
         // 印刷档案完整设计图（新模型 film，dev-20261202-003）：ID 实为 film.film_id；沿用 engineering:film 权限点。
+        // 刀模图纸（dev-20261202-012）：来源=engineering_die，写权限 engineering:die-resource:edit（迁移 419），读 :view。
+        // 无产品归属要求：刀模与产品是多对多，单据本身不锁定唯一产品，故 productSql 为 null。
+        Map.entry("engineering_die", new Source("engineering:die-resource",
+            "SELECT die_no FROM engineering_die WHERE die_id=? AND del_flag='0'",
+            "SELECT die_id FROM engineering_die WHERE die_no=? AND del_flag='0'",
+            null, null, false)),
         Map.entry("print_film", new Source("engineering:film",
             "SELECT film_no FROM film WHERE film_id=?",
             "SELECT film_id FROM film WHERE film_no=?",
