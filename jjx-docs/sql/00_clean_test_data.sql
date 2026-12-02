@@ -305,6 +305,11 @@ TRUNCATE style;
 
 TRUNCATE film;
 
+-- dev-20261202-022：成品油墨调配业务记录；先子表后主表，不保留孤儿配方。
+TRUNCATE ink_batch_material;
+
+TRUNCATE ink_batch;
+
 TRUNCATE print_frame_stretch;
 
 TRUNCATE engineering_screen_frame;

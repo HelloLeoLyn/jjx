@@ -411,6 +411,20 @@
       "date": "2026-12-02",
       "proposalLink": "jjx-docs/history/die-usage-ledger-design-dev-20261202-008.md",
       "reason": "刀模领用/归还台账：维护履历表只有单次动作、无借还配对与在借标志，借用需独立实体；一表一实体，不新建同构表。"
+    },
+    {
+      "table": "ink_batch",
+      "taskCode": "dev-20261202-022",
+      "date": "2026-12-02",
+      "proposalLink": "jjx-docs/sql/migrations/applied/425_ink_batch.sql",
+      "reason": "Owner已确认独立成品油墨调配罐，罐号唯一；人工剩余，不自动扣账"
+    },
+    {
+      "table": "ink_batch_material",
+      "taskCode": "dev-20261202-022",
+      "date": "2026-12-02",
+      "proposalLink": "jjx-docs/sql/migrations/applied/425_ink_batch.sql",
+      "reason": "Owner已确认配方原料独立子表，当前原料唯一真源，不以JSON代替可查询明细"
     }
   ],
   "typeSuffixAllowlist": [

@@ -1,0 +1,132 @@
+package com.jjx.engineering.printing.ink;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.jjx.common.exception.BusinessException;
+import com.jjx.system.utils.SecurityUtils;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.*;
+
+@Service
+@RequiredArgsConstructor
+public class InkBatchService {
+    private final InkBatchRepository repository;
+    private final InkBatchQuery query;
+    private final ObjectMapper json;
+
+    public static String color(String value) {return value==null?"":value.trim().toUpperCase(Locale.ROOT);}
+
+    @Transactional(rollbackFor=Exception.class)
+    public ObjectNode create(InkBatchCommands.Save input) {
+        ObjectNode value=normalize(input,json.createObjectNode());
+        audit(value,null,input.reason());
+        try {return query.detail(repository.create(value,SecurityUtils.getUsername()));}
+        catch(DuplicateKeyException error) {throw new BusinessException("罐号已存在，请使用新的罐号");}
+    }
+
+    @Transactional(rollbackFor=Exception.class)
+    public ObjectNode update(long id,InkBatchCommands.Save input) {
+        var before=repository.lock(id);
+        if(input.expectedRevision()==null||input.expectedRevision()!=before.revision()) throw new BusinessException(409,"调配记录已变化，请刷新后重试");
+        if(before.status()==InkBatchStatus.VOID) throw new BusinessException("已作废调配记录不能修改，请另建新罐");
+        if(input.reason()==null||input.reason().isBlank()) throw new BusinessException("请填写修改原因");
+        ObjectNode value=normalize(input,before.content());
+        if(!value.path("tankNo").asText().equals(before.content().path("tankNo").asText())) throw new BusinessException("罐号不能修改，复制配方请新建罐号");
+        audit(value,before.content(),input.reason());
+        repository.update(before,value,SecurityUtils.getUsername());
+        return query.detail(id);
+    }
+
+    ObjectNode normalize(InkBatchCommands.Save input) {
+        return normalize(input,json.createObjectNode());
+    }
+
+    private ObjectNode normalize(InkBatchCommands.Save input,JsonNode previous) {
+        if(input==null) throw new BusinessException("调配内容不能为空");
+        ObjectNode value=json.createObjectNode();
+        value.put("tankNo",text(input.tankNo(),64,"罐号",true));
+        value.put("colorNo",color(text(input.colorNo(),100,"色号",true)));
+        value.put("colorSample",text(input.colorSample(),500,"色样",false));
+        value.put("machineType",text(input.machineType(),100,"机种",false));
+        value.put("solvent",text(input.solvent(),300,"溶剂",false));
+        value.put("worker",text(input.worker(),100,"调墨员",true));
+        if(input.mixedDate()==null) throw new BusinessException("请填写调墨日期");
+        value.put("mixedDate",input.mixedDate().toString());
+        BigDecimal remaining=input.remainingGrams();
+        if(remaining==null||remaining.signum()<0||remaining.scale()>3||remaining.setScale(3).precision()>15) throw new BusinessException("剩余量须为非负克数，最多12位整数和3位小数");
+        InkBatchStatus status=input.status()==null?InkBatchStatus.AVAILABLE:input.status();
+        if(status==InkBatchStatus.EXHAUSTED&&remaining.signum()!=0) throw new BusinessException("用完状态的剩余量必须为0");
+        if(status==InkBatchStatus.AVAILABLE&&remaining.signum()==0) status=InkBatchStatus.EXHAUSTED;
+        value.put("remainingGrams",remaining);value.put("status",status.name());
+        if(input.materials()==null||input.materials().isEmpty()||input.materials().size()>100) throw new BusinessException("配方须有1至100条原料");
+        Set<Long> ids=new HashSet<>();
+        for(var row:input.materials()) {if(row==null) throw new BusinessException("原料不能为空");if(row.materialId()!=null) ids.add(row.materialId());}
+        Map<Long,String> names=new HashMap<>();
+        for(var material:previous.path("materials")) if(material.hasNonNull("materialId")) names.put(material.path("materialId").asLong(),material.path("name").asText());
+        ids.removeAll(names.keySet());
+        names.putAll(query.materialNames(ids));
+        for(var row:input.materials()) {
+            if(row.weight()==null||row.weight().signum()<=0||row.weight().scale()>3||row.weight().setScale(3).precision()>15) throw new BusinessException("原料重量须大于0，单位克，最多12位整数和3位小数");
+        }
+        var materials=value.putArray("materials");
+        for(int i=0;i<input.materials().size();i++) {
+            var row=input.materials().get(i);
+            String name=row.materialId()==null?text(row.name(),200,"原料名称",true):names.get(row.materialId());
+            if(name==null) throw new BusinessException("原料物料不存在或已停用，请重新选择");
+            var item=materials.addObject();if(row.materialId()!=null)item.put("materialId",row.materialId());
+            item.put("name",name);item.put("weight",row.weight());
+        }
+        InkBatchRecipe.enrich(value,materials);
+        return value;
+    }
+
+    private String text(String raw,int max,String name,boolean required) {
+        String value=raw==null?"":raw.trim();
+        if((required&&value.isEmpty())||value.length()>max) throw new BusinessException(name+"必填且不能超过"+max+"字");
+        return value;
+    }
+
+    private void audit(ObjectNode next,ObjectNode old,String reason) {
+        var history=next.putArray("history");
+        if(old!=null&&old.path("history").isArray()) history.addAll((com.fasterxml.jackson.databind.node.ArrayNode)old.path("history"));
+        if(history.size()>=500) throw new BusinessException("调配记录修改历史已达上限，请新建调配记录");
+        var entry=history.addObject();entry.put("by",SecurityUtils.getUsername());entry.put("at",LocalDateTime.now().toString());entry.put("reason",text(reason,300,"修改原因",false));
+        if(old!=null) {var previous=old.deepCopy();previous.remove("history");entry.set("before",previous);}
+        var after=next.deepCopy();after.remove("history");entry.set("after",after);
+    }
+
+    /** 未提交该字段则保留；相同罐号沿用服务端历史快照，新选/更换才锁定重验。 */
+    public void reconcileSpec(JsonNode old,ObjectNode next) {
+        if(!next.hasNonNull("inkBatches")) {if(old.has("inkBatches"))next.set("inkBatches",old.get("inkBatches").deepCopy());else next.remove("inkBatches");return;}
+        JsonNode requested=next.get("inkBatches");
+        if(!requested.isArray()||requested.size()>100) throw new BusinessException("规范调配记录须为不超过100罐的清单");
+        Map<Long,JsonNode> saved=new HashMap<>();
+        for(var row:old.path("inkBatches")) saved.put(row.path("batchId").asLong(),row);
+        var result=json.createArrayNode();Set<Long> seen=new HashSet<>();
+        for(var row:requested) {
+            if(!row.path("batchId").isIntegralNumber()||!row.path("batchId").canConvertToLong()) throw new BusinessException("规范调配罐ID必须为整数");
+            long id=row.path("batchId").asLong();
+            if(id<=0||!seen.add(id)) throw new BusinessException("规范调配罐ID无效或重复");
+        }
+        var fresh=new TreeMap<Long,InkBatchRepository.Batch>();
+        var newIds=new TreeSet<>(seen);newIds.removeAll(saved.keySet());
+        if(!newIds.isEmpty()&&!Boolean.TRUE.equals(SecurityUtils.hasPermission("engineering:film:view"))) throw new BusinessException(403,"无权选取油墨调配记录");
+        for(long id:newIds) fresh.put(id,repository.lock(id));
+        for(var row:requested) {
+            long id=row.path("batchId").asLong();
+            if(saved.containsKey(id)) {result.add(saved.get(id).deepCopy());continue;}
+            var batch=fresh.get(id);
+            if(batch.status()!=InkBatchStatus.AVAILABLE||batch.content().path("remainingGrams").decimalValue().signum()<=0) throw new BusinessException("所选油墨罐已作废或用完，请重新选择");
+            var snapshot=batch.content().deepCopy();snapshot.remove("history");snapshot.put("batchId",id);snapshot.put("revision",batch.revision());
+            result.add(snapshot);
+        }
+        next.set("inkBatches",result);
+    }
+}

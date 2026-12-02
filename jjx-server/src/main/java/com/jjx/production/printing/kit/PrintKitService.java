@@ -32,6 +32,7 @@ public class PrintKitService {
     private final com.jjx.event.EventPublisher eventPublisher;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.event.PrintingEventDelivery printingEvents;
     @org.springframework.beans.factory.annotation.Autowired private KitStyleQuery styleQuery;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.ink.InkKitService inks;
 
     /** 产品级预检：产品关联图案的生效版本是否有可用网版。不冒充工单确认。 */
     public Map<String, Object> productPrecheck(long productId) {
@@ -171,7 +172,14 @@ public class PrintKitService {
         result.put("verified", verified);
         result.put("verificationMessage", verified ? null : "规范印刷快照缺失或不完整，网版需求未核验");
         result.put("warnings", dieWarnings(((Number) order.get("productId")).longValue()));
-        result.put("ok", verified && gaps.isEmpty());
+        boolean inkVerified = true;
+        if (inks != null) {
+            var ink = inks.checkOrder(orderId);
+            inkVerified = ink.verified();
+            checks.addAll(ink.checks());gaps.addAll(ink.gaps());
+            result.put("inkVerified",ink.verified());result.put("inkMessage",ink.message());
+        }
+        result.put("ok", verified && inkVerified && gaps.isEmpty());
         try {
             result.put("materials", alertService.previewOrderShortage(orderId));
         } catch (Exception error) {
@@ -289,12 +297,17 @@ public class PrintKitService {
     @SuppressWarnings("unchecked")
     public Map<String, Object> recheck(long orderId) {
         Map<String, Object> kit = orderKit(orderId);
-        if (!Boolean.TRUE.equals(kit.get("verified")))
+        boolean legacyVerified=Boolean.TRUE.equals(kit.get("verified"));
+        boolean inkVerified=Boolean.TRUE.equals(kit.get("inkVerified"));
+        if (!legacyVerified && !inkVerified)
             throw new BusinessException(422, "规范印刷资料未核验，不能更新或关闭缺口台账");
+        String resourceScope=legacyVerified?(inkVerified?"'SCREEN_PLATE','FILM_COPY','INK'":"'SCREEN_PLATE','FILM_COPY'"):"'INK'";
         String operator = SecurityUtils.getUsername();
         List<Map<String, Object>> gaps = (List<Map<String, Object>>) kit.getOrDefault("gaps", List.of());
         List<String> keys = new ArrayList<>();
         for (var gap : gaps) {
+            boolean ink="INK".equals(gap.get("resourceType"));
+            if ((ink&&!inkVerified)||(!ink&&!legacyVerified)) continue;
             String resourceKey = String.valueOf(gap.get("resourceKey"));
             keys.add(gap.get("routingItemId") + ":" + resourceKey);
             jdbc.update("""
@@ -313,8 +326,8 @@ public class PrintKitService {
             jdbc.update("""
                 UPDATE print_kit_shortage SET status=1, closed_reason='复查已满足', closed_by=?, closed_at=NOW(3),
                        last_check_at=NOW(3), update_time=NOW(3)
-                WHERE scope='ORDER' AND order_id=? AND status=0 AND resource_type IN ('SCREEN_PLATE','FILM_COPY')
-                """, operator, orderId);
+                WHERE scope='ORDER' AND order_id=? AND status=0 AND resource_type IN (
+                """ + resourceScope + ")", operator, orderId);
         } else {
             String placeholders = String.join(",", java.util.Collections.nCopies(keys.size(), "?"));
             List<Object> args = new ArrayList<>();
@@ -324,8 +337,8 @@ public class PrintKitService {
             jdbc.update("""
                 UPDATE print_kit_shortage SET status=1, closed_reason='复查已满足', closed_by=?, closed_at=NOW(3),
                        last_check_at=NOW(3), update_time=NOW(3)
-                WHERE scope='ORDER' AND order_id=? AND status=0 AND resource_type IN ('SCREEN_PLATE','FILM_COPY')
-                  AND CONCAT(routing_item_id,':',resource_key) NOT IN (""" + placeholders + ")",
+                WHERE scope='ORDER' AND order_id=? AND status=0 AND resource_type IN (
+                """ + resourceScope + ") AND CONCAT(routing_item_id,':',resource_key) NOT IN (" + placeholders + ")",
                     args.toArray());
         }
         // 通知：同一缺口只在首次（last_notified_at 为空）通知一次，重复复查不重复打扰

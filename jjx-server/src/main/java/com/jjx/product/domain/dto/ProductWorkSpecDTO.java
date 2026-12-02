@@ -14,6 +14,8 @@ import java.util.Map;
 /** 工程录入的规范附加内容；BOM、路线及图纸文件仍使用原始数据源。 */
 @Data
 public class ProductWorkSpecDTO {
+    /** 输入只用于选择罐ID；记录内容由后端从主数据生成快照，历史保存保留原快照。 */
+    private JsonNode inkBatches;
     @Size(max = 64) private String revision;
     /** null 保留历史 BOM 回退；空数组是操作员明确选择的空清单。 */
     @Valid @Size(max = 1000) private List<ProjectMaterialGroup> projectMaterials;

@@ -16,8 +16,14 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class PrintKitGuard {
     private final PrintKitService kit;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.ink.InkKitService inks;
 
     public void requireReadyForStart(long orderId) {
+        if (inks != null) {
+            var ink = inks.checkOrder(orderId);
+            if (!ink.verified()) throw new BusinessException(409, ink.message());
+            if (!ink.gaps().isEmpty()) throw new BusinessException(409,"油墨不齐：缺少可用油墨的色号 "+ink.gaps().stream().map(row->String.valueOf(row.get("resourceCode"))).collect(java.util.stream.Collectors.joining("、"))+"，请先补齐再开工");
+        }
         Map<String, Object> result;
         try {
             result = kit.orderKit(orderId);

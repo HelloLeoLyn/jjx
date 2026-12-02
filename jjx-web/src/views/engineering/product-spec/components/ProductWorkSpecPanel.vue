@@ -338,6 +338,21 @@
             @edit="routeVisible = true"
           />
         </div>
+        <section class="data-section">
+          <div class="section-heading">
+            <h3>油墨调配记录</h3>
+            <el-button v-if="canEdit && user.hasPermission('engineering:film:view')" :disabled="loading || editing || savingInline" @click="inkPicker?.open()">从油墨调配选择</el-button>
+          </div>
+          <el-alert v-for="message in data.workSpec.inkWarnings || []" :key="message" :title="message" type="warning" :closable="false" />
+          <el-table :data="data.workSpec.inkBatches || []" border size="small">
+            <el-table-column prop="tankNo" label="罐号" /><el-table-column prop="colorNo" label="色号" />
+            <el-table-column prop="worker" label="调墨员" /><el-table-column prop="mixedDate" label="调墨日期" />
+            <el-table-column label="配方原料"><template #default="{ row }">{{ row.materials.map((item: any) => `${item.name} ${item.weight}g`).join('；') }}</template></el-table-column>
+            <el-table-column v-if="canEdit" label="操作" width="80"><template #default="{ row }"><el-button link :disabled="loading || editing || savingInline" @click="removeInkBatch(row.batchId)">移除</el-button></template></el-table-column>
+          </el-table>
+          <p class="empty-hint">保存当时的调配记录；原罐后来修改、作废或用完不改变此处历史内容。</p>
+        </section>
+        <InkBatchPicker ref="inkPicker" @select="selectInkBatch" />
         <ProductPrintSpecPanel
           :product-id="productId"
           :work-spec="data.workSpec"
@@ -488,6 +503,8 @@
 </template>
 
 <script setup lang="ts">
+import InkBatchPicker from '@/components/printing/InkBatchPicker.vue'
+import type { InkBatch } from '@/api/engineering/inkBatch'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch, toRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/modules/user'
@@ -561,6 +578,19 @@ const draftSession = useWorkSpecAttachmentSession(
   toRef(props, 'productCode')
 )
 const saveSpec = (value: ProductWorkSpec) => draftSession.save(value)
+const inkPicker = ref<InstanceType<typeof InkBatchPicker>>()
+async function selectInkBatch(record: InkBatch) {
+  if (!canEdit.value || loading.value || editing.value || savingInline.value) return
+  const next = currentSpec()
+  if (next.inkBatches?.some(item => item.batchId === record.batchId)) { ElMessage.warning('该罐已在规范中'); return }
+  next.inkBatches = [...(next.inkBatches || []), record]
+  await persistSpec(next, '油墨调配快照已保存')
+}
+async function removeInkBatch(id: number) {
+  if (!canEdit.value || loading.value || editing.value || savingInline.value) return
+  const next = currentSpec(); next.inkBatches = (next.inkBatches || []).filter(item => item.batchId !== id)
+  await persistSpec(next, '油墨调配记录已移除')
+}
 /** 作业规范面板各保存入口共用同一份保存前汇总校验；只读/非负责人先被负责人锁拦截。 */
 async function blockInvalidAttachments(): Promise<boolean> {
   const check = await draftSession.validateBeforeSave()

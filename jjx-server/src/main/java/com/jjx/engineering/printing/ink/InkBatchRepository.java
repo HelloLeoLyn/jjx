@@ -1,0 +1,65 @@
+package com.jjx.engineering.printing.ink;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.jjx.common.exception.BusinessException;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+import java.util.List;
+
+/** 写模型聚合：主表与配方子表；不跨聚合 JOIN。 */
+@Repository
+@RequiredArgsConstructor
+public class InkBatchRepository {
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper json;
+    public record Batch(long id, int revision, InkBatchStatus status, ObjectNode content) {}
+
+    public Batch lock(long id) {
+        List<Batch> rows = jdbc.query("SELECT batch_id,revision,status,content_json,tank_no,color_no,remaining_grams FROM ink_batch WHERE batch_id=? FOR UPDATE",
+            (rs, n) -> {var value=parse(rs.getString(4));value.put("tankNo",rs.getString(5));value.put("colorNo",rs.getString(6));value.put("status",rs.getString(3));value.put("remainingGrams",rs.getBigDecimal(7));return new Batch(rs.getLong(1),rs.getInt(2),InkBatchStatus.valueOf(rs.getString(3)),value);},id);
+        if(rows.isEmpty()) throw new BusinessException(404,"油墨调配记录不存在");
+        Batch batch=rows.getFirst();
+        var materials=json.createArrayNode();
+        jdbc.query("SELECT material_id,material_name,weight_grams FROM ink_batch_material WHERE batch_id=? ORDER BY line_no",rs->{
+            var item=materials.addObject();if(rs.getObject(1)!=null)item.put("materialId",rs.getLong(1));item.put("name",rs.getString(2));item.put("weight",rs.getBigDecimal(3));
+        },id);
+        InkBatchRecipe.enrich(batch.content(),materials);
+        return batch;
+    }
+
+    public long create(ObjectNode value, String actor) {
+        jdbc.update("INSERT INTO ink_batch(tank_no,color_no,status,remaining_grams,revision,content_json,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,1,?,?,?,NOW(3),NOW(3))",
+            value.path("tankNo").asText(),value.path("colorNo").asText(),value.path("status").asText(),value.path("remainingGrams").decimalValue(),metadata(value),actor,actor);
+        Long id=jdbc.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
+        if(id==null) throw new BusinessException("新建调配记录失败");
+        saveMaterials(id,value.path("materials"));
+        return id;
+    }
+
+    public void update(Batch before,ObjectNode value,String actor) {
+        int changed=jdbc.update("UPDATE ink_batch SET color_no=?,status=?,remaining_grams=?,revision=revision+1,content_json=?,update_by=?,update_time=NOW(3) WHERE batch_id=? AND revision=?",
+            value.path("colorNo").asText(),value.path("status").asText(),value.path("remainingGrams").decimalValue(),metadata(value),actor,before.id(),before.revision());
+        if(changed!=1) throw new BusinessException(409,"调配记录已变化，请刷新后重试");
+        jdbc.update("DELETE FROM ink_batch_material WHERE batch_id=?",before.id());
+        saveMaterials(before.id(),value.path("materials"));
+    }
+
+    private void saveMaterials(long id,JsonNode materials) {
+        int line=0;
+        for(JsonNode item:materials) jdbc.update("INSERT INTO ink_batch_material(batch_id,line_no,material_id,material_name,weight_grams) VALUES(?,?,?,?,?)",
+            id,++line,item.hasNonNull("materialId")?item.path("materialId").asLong():null,item.path("name").asText(),item.path("weight").decimalValue());
+    }
+
+    private String metadata(ObjectNode value) {
+        ObjectNode copy=value.deepCopy();copy.remove(java.util.List.of("materials","totalGrams","tankNo","colorNo","status","remainingGrams"));return copy.toString();
+    }
+
+    private ObjectNode parse(String raw) {
+        try { return (ObjectNode)json.readTree(raw); }
+        catch(Exception error) { throw new BusinessException("调配记录内容损坏，不能修改"); }
+    }
+}

@@ -16,6 +16,8 @@ export interface KitCheckItem {
 }
 
 export interface KitResult {
+  inkVerified?: boolean
+  inkMessage?: string | null
   orderId?: number
   orderNo?: string
   productId?: number

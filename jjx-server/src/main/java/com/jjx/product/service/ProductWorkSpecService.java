@@ -48,6 +48,8 @@ import java.util.ArrayList;
 @Service
 @RequiredArgsConstructor
 public class ProductWorkSpecService {
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.ink.InkBatchService inkBatches;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.ink.InkKitService inkKit;
     @org.springframework.beans.factory.annotation.Autowired private WorkSpecMaterialSchemeService materialSchemes;
     @org.springframework.beans.factory.annotation.Autowired private AttachmentRefService draftRefs;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.system.service.AttachmentDocumentTypeService docTypes;
@@ -88,6 +90,7 @@ public class ProductWorkSpecService {
         preserveProjectMaterials(oldRaw, next);
         ObjectNode oldContent = parse(oldRaw).deepCopy();
         requireOwner(oldContent);
+        if (inkBatches != null) inkBatches.reconcileSpec(oldContent, next);
         checkProjectMaterials(id, next, dto.getProjectMaterialsAcknowledgement(), "保存");
         oldContent.remove(java.util.List.of("confirmedBy", "confirmedAt", "confirmedSource"));
         // 整组备注由专用入口维护；旧客户端保存其他规范内容也不能覆盖它。
@@ -168,6 +171,7 @@ public class ProductWorkSpecService {
 
         next.put("draftManaged", true);
         requireOwner(old);
+        if (inkBatches != null) inkBatches.reconcileSpec(old, next);
         checkProjectMaterials(id, next, input.getSpec() == null ? null : input.getSpec().getProjectMaterialsAcknowledgement(), "保存");
         if (input.getPreparedById() != null && !Objects.equals(input.getPreparedById(), old.path("preparedById").asLong()))
             throw new BusinessException("请使用转交/改派操作变更负责人");
@@ -1046,6 +1050,12 @@ public class ProductWorkSpecService {
         ObjectNode publicSources = sources.deepCopy();
         publicSources.remove(java.util.List.of("structure", "structureMissing"));
         data.set("sourceData", publicSources);
+        if (inkKit != null) {
+            var check=inkKit.checkRouting(publicSources.path("routing"));
+            var warnings=data.putArray("inkWarnings");
+            if (!check.verified()) warnings.add(check.message());
+            else if (!check.gaps().isEmpty()) warnings.add("以下色号暂无可用油墨："+check.gaps().stream().map(item->String.valueOf(item.get("resourceCode"))).collect(java.util.stream.Collectors.joining("、"))+"；规范可继续保存和发布，生产开工前须补齐");
+        }
         if (!approved) data.remove(java.util.List.of("confirmedBy", "confirmedAt"));
         return data;
     }

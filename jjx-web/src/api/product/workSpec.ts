@@ -1,5 +1,6 @@
 import request from '@/utils/request'
-import { ElMessageBox } from 'element-plus'
+import type { InkBatch } from '@/api/engineering/inkBatch'
+import { ElMessageBox, ElMessage } from 'element-plus'
 
 export interface WorkSpecChangeSource {
   id: number
@@ -132,6 +133,8 @@ export interface ProjectMaterialsCheck {
   bomSources?: Record<string, string>[]
 }
 export interface ProductWorkSpec {
+  inkBatches?: InkBatch[]
+  inkWarnings?: string[]
   projectMaterials?: ProjectMaterialGroup[]
   projectMaterialsAcknowledgement?: string
   projectMaterialsCheck?: ProjectMaterialsCheck
@@ -200,6 +203,8 @@ export function normalizeWorkSpec(
 ): ProductWorkSpec {
   return {
     projectMaterials: value.projectMaterials && nestProjectMaterials(value.projectMaterials),
+    inkBatches: value.inkBatches?.map(record => ({ ...record, materials: record.materials.map(item => ({ ...item })) })),
+    inkWarnings: value.inkWarnings,
     projectMaterialsCheck: value.projectMaterialsCheck,
     projectMaterialsAcknowledgement: value.projectMaterialsAcknowledgement,
     draftManaged: value.draftManaged,
@@ -240,6 +245,7 @@ export function normalizeWorkSpec(
 }
 export function workSpecContent(value: ProductWorkSpec) {
   const {
+    inkWarnings,
     revision,
     sourceRevision,
     approved,
@@ -364,6 +370,7 @@ export const productWorkSpecApi = {
   publishVersion: async (id: number, changeSummary?: string, revision?: string) => {
     const current = normalizeWorkSpec((await productWorkSpecApi.get(id)).data)
     if (revision && revision !== current.revision) throw new Error('草稿已变化，请重新加载后定版')
+    for (const warning of current.inkWarnings || []) ElMessage.warning(warning)
     const accepted = await acknowledgeProjectMaterials(id, current, '定版')
     return request.post('/product/' + id + '/work-spec/publish', null, {
       params: { changeSummary, revision: accepted.revision },

@@ -1,0 +1,18 @@
+import request from '@/utils/request'
+import type { R } from '@/types'
+
+export interface InkMaterial { materialId?: number; name: string; weight: number; percentage?: number }
+export interface InkBatch {
+  batchId: number; revision: number; tankNo: string; colorNo: string; colorSample: string
+  machineType: string; solvent: string; worker: string; mixedDate: string; remainingGrams: number
+  status: string; totalGrams?: number; materials: InkMaterial[]
+  history?: { by: string; at: string; reason: string; before?: Record<string, unknown>; after: Record<string, unknown> }[]
+}
+export type InkBatchSave = Omit<InkBatch, 'batchId' | 'revision' | 'history'> & { expectedRevision?: number; reason?: string }
+export const inkBatchApi = {
+  list: (params: { keyword?: string; colorNo?: string; available?: boolean; pageNum?: number; pageSize?: number }) =>
+    request.get<R<{ records: InkBatch[]; total: number }>>('/engineering/printing/ink-batches', { params }),
+  detail: (id: number) => request.get<R<InkBatch>>(`/engineering/printing/ink-batches/${id}`),
+  create: (value: InkBatchSave) => request.post<R<InkBatch>>('/engineering/printing/ink-batches', value),
+  update: (id: number, value: InkBatchSave) => request.put<R<InkBatch>>(`/engineering/printing/ink-batches/${id}`, value),
+}

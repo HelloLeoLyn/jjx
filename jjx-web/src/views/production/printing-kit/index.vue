@@ -67,23 +67,24 @@
           <el-descriptions-item label="产品">{{ orderKit.productId || '-' }}</el-descriptions-item>
           <el-descriptions-item label="结论">
             <el-tag :type="orderKit.ok ? 'success' : 'warning'" size="small">
-              {{ orderKit.verified === false ? '未核验' : orderKit.ok ? '网版齐套' : '缺版 ' + (orderKit.gaps?.length || 0) + ' 项' }}
+              {{ orderKit.verified === false || orderKit.inkVerified === false ? '未核验' : orderKit.ok ? '印刷资料齐套' : '缺口 ' + (orderKit.gaps?.length || 0) + ' 项' }}
             </el-tag>
           </el-descriptions-item>
         </el-descriptions>
         <el-alert v-if="orderKit.verified === false" :title="orderKit.verificationMessage || '网版需求未核验'" type="warning" :closable="false" />
+        <el-alert v-if="orderKit.inkMessage" :title="orderKit.inkMessage" type="warning" :closable="false" />
         <el-alert v-for="warning in orderKit.warnings || []" :key="warning" :title="warning" type="warning" :closable="false" />
         <el-alert v-if="orderKit.materialsWarning" :title="orderKit.materialsWarning" type="warning" :closable="false" />
         <el-table :data="orderKit.checks || []" size="small" border style="margin-top: 10px">
           <el-table-column label="工序" prop="processName" min-width="140" />
-          <el-table-column label="菲林编号" prop="resourceCode" width="160" />
-          <el-table-column label="菲林版本" prop="resourceName" width="120" />
-          <el-table-column label="需要(张)" prop="need" width="90" align="center" />
+          <el-table-column label="资源编号/色号" prop="resourceCode" width="160" />
+          <el-table-column label="资源" prop="resourceName" width="150" />
+          <el-table-column label="需要" prop="need" width="90" align="center" />
           <el-table-column label="可用" prop="available" width="80" align="center" />
           <el-table-column label="缺口" width="90" align="center">
             <template #default="{ row }">
               <el-tag :type="row.gap ? 'danger' : 'success'" size="small">
-                {{ row.gap ? row.gap + ' 张' : '齐' }}
+                {{ row.gap ? row.gap + ' ' + (row.unit || '项') : '齐' }}
               </el-tag>
             </template>
           </el-table-column>
@@ -130,7 +131,7 @@
               size="small"
               @click="goMakePlate(row)"
             >
-              去制版
+              {{ row.resourceType === InkKitResourceTypeEnum.INK.value ? '去调墨' : '去制版' }}
             </el-button>
             <el-button
               v-if="row.status === PrintKitShortageStatusEnum.OPEN.value"
@@ -156,6 +157,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { PrintKitShortageStatusEnum } from '@/enums/engineering/resource'
+import { InkKitResourceTypeEnum } from '@/enums/product/inkBatch'
 import ProductSelector from '@/components/Selector/ProductSelector.vue'
 import {
   printingKitApi,
@@ -243,6 +245,10 @@ async function closeShortage(row: KitShortage) {
 }
 
 function goMakePlate(row: KitShortage) {
+  if (row.resourceType === InkKitResourceTypeEnum.INK.value) {
+    router.push({ path: '/engineering/ink-batch', query: { colorNo: row.resourceCode || undefined } })
+    return
+  }
   router.push({
     path: '/engineering/print-resources',
     query: { versionId: row.resourceKey || undefined },

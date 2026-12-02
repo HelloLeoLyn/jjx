@@ -566,7 +566,7 @@ async function openDetail(row: any) {
       detailDiff.value = {
         changed: !!dres.data.changed,
         fields: dres.data.fields || [],
-        notIncluded: detailDiff.value.notIncluded,
+        notIncluded: dres.data.notIncluded || detailDiff.value.notIncluded,
       }
     }
   } catch {

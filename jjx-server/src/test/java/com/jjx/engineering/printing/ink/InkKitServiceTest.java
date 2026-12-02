@@ -1,0 +1,45 @@
+package com.jjx.engineering.printing.ink;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import java.util.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class InkKitServiceTest {
+    final InkBatchQuery query=mock(InkBatchQuery.class);
+    final InkKitService service=new InkKitService(query,new ObjectMapper());
+    @Test void frozenOverrideIsUsedAndRepeatedColorKeepsProcessOwnership() {
+        when(query.available(Set.of("BLUE"))).thenReturn(Map.of("BLUE",2));
+        var result=service.checkSnapshot("""
+            {"printingItems":[{"routingItemId":11,"processName":"第一道","requirements":{"styles":[{"inkColor":" blue "}]},"filmStyleJson":[{"colorNo":"RED"}]},
+            {"routingItemId":12,"processName":"第二道","requirements":{"styles":[{"inkColor":"BLUE"}]}}]}
+            """);
+        assertTrue(result.verified());assertTrue(result.gaps().isEmpty());assertEquals(1,result.checks().size());
+        assertEquals(List.of(11L,12L),result.checks().getFirst().get("routingItemIds"));verify(query).available(Set.of("BLUE"));
+    }
+    @Test void newBindingMissingColorAndQueryFaultCannotMasqueradeAsReady() {
+        when(query.available(Set.of("C1"))).thenReturn(Map.of());
+        var result=service.checkSnapshot("{\"printingItems\":[{\"filmStyleJson\":\"[{\\\"colorNo\\\":\\\"C1\\\"}]\"}]}");
+        assertTrue(result.verified());assertEquals(1,result.gaps().size());
+        assertFalse(service.checkSnapshot("{\"printingItems\":[{\"requirements\":{\"styles\":[{\"inkColor\":\"\",\"colorNo\":\"C1\"}]}}]}").verified());
+        when(query.available(Set.of("C1"))).thenThrow(new IllegalStateException("DB故障"));
+        assertFalse(service.checkSnapshot("{\"printingItems\":[{\"filmStyleJson\":[{\"colorNo\":\"C1\"}]}]}").verified());
+        assertFalse(service.checkSnapshot(null).verified());
+    }
+    @Test void noPrintingRequiresNoInkAndLongColorHasBoundedResourceKey() {
+        assertTrue(service.checkSnapshot("{\"printingItems\":[]}").verified());
+        String color="X".repeat(100);
+        when(query.available(Set.of(color))).thenReturn(Map.of());
+        var result=service.checkSnapshot("{\"printingItems\":[{\"filmStyleJson\":[{\"colorNo\":\""+color+"\"}]}]}");
+        assertEquals(color,result.gaps().getFirst().get("resourceCode"));assertTrue(result.gaps().getFirst().get("resourceKey").toString().length()<=64);
+    }
+    @Test void selectedLegacyStyleInheritsOnlyItsFrozenSourceAndExplicitEmptyStaysUnknown() {
+        when(query.available(Set.of("BLUE"))).thenReturn(Map.of("BLUE",1));
+        String source="\"plateSources\":[{\"versionId\":2,\"styles\":[{\"styleNo\":\"S1\",\"inkColor\":\"RED\"}]},{\"versionId\":3,\"styles\":[{\"styleNo\":\"S1\",\"inkColor\":\"BLUE\"}]}]";
+        var result=service.checkSnapshot("{\"printingItems\":[{"+source+",\"requirements\":{\"styles\":[{\"versionId\":3,\"styleNo\":\"S1\"}]}}]}");
+        assertTrue(result.verified());assertTrue(result.gaps().isEmpty());verify(query).available(Set.of("BLUE"));
+        var empty=service.checkSnapshot("{\"printingItems\":[{"+source+",\"requirements\":{\"styles\":[{\"versionId\":3,\"styleNo\":\"S1\",\"inkColor\":\"\"}]}}]}");
+        assertFalse(empty.verified());
+    }
+}

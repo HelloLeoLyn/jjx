@@ -45,7 +45,7 @@ export const documentSections = [
   { key: 'spec', label: '产品作业规范', note: '材料 · 流程 · 结构图' },
   { key: 'print', label: '印刷规范', note: '印刷明细 · 整组备注 · 印刷指导图' },
   { key: 'atlas', label: '工程图集', note: '结构图 · 面板图 · 线路图等' },
-  { key: 'ink', label: '油墨调配记录表', note: '空白记录表 · 每页五组' },
+  { key: 'ink', label: '油墨调配记录表', note: '已保存调配快照 · 无记录时空白表' },
   { key: 'color', label: '分色检查表', note: '规范 · 面板菲林分色 · 线路 · 刀模治具' },
   { key: 'other', label: '其他资料', note: '未分类 · 其它资料' },
 ]
@@ -134,6 +134,7 @@ export interface DocsetData extends MaterialModeData {
 }
 
 export interface DocPage {
+  inkRecords?: import('@/api/engineering/inkBatch').InkBatch[]
   flowHtml?: string
   flowPending?: boolean
   key: string
@@ -882,7 +883,13 @@ export function makePages(
           })
         )
     } else if (section.key === 'ink') {
-      pages.push({ key: 'ink', section: 'ink', title: '油墨调配记录表', kind: 'ink' })
+      const records = (data.workSpec.inkBatches || []).flatMap(record => {
+        const chunks: typeof data.workSpec.inkBatches = []
+        for (let i = 0; i < record.materials.length; i += 6) chunks.push({ ...record, materials: record.materials.slice(i, i + 6) })
+        return chunks
+      })
+      if (!records.length) pages.push({ key: 'ink', section: 'ink', title: '油墨调配记录表', kind: 'ink' })
+      for (let i = 0; i < records.length; i += 5) pages.push({ key: `ink:${i}`, section: 'ink', title: '油墨调配记录表', kind: 'ink', inkRecords: records.slice(i, i + 5) })
     } else if (section.key === 'color') {
       // 分色检查表：电子表纸张固定一张（未填写也可预览空白），历史附件排其后。
       pages.push({ key: 'color', section: 'color', title: '规范分色检查表', kind: 'color' })
