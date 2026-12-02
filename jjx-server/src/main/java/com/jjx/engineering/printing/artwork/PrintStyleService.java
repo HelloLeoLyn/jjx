@@ -202,7 +202,7 @@ public class PrintStyleService {
             check(films.add(film),"同一实体菲林不能重复加入制版");
             // 实体片不带版本（dev-20261201-018）：改为「片覆盖该版本的图案且可用」。
             Long filmArtworkId=jdbc.queryForObject("SELECT artwork_id FROM print_artwork_version WHERE version_id=?",Long.class,version);
-            var rows=jdbc.queryForList("SELECT film_no FROM print_film_copy WHERE film_id=? AND status='AVAILABLE' FOR UPDATE",film);
+            var rows=jdbc.queryForList("SELECT film_no FROM print_film_copy WHERE film_id=? AND status IN ('AVAILABLE','REMAINING') FOR UPDATE",film);
             check(rows.size()==1 && filmArtworkId!=null && !jdbc.queryForList(
                     "SELECT copy_id FROM print_film_copy_pattern WHERE copy_id=? AND artwork_id=?",Long.class,film,filmArtworkId).isEmpty(),
                     "实体菲林不覆盖该图案或不可用");

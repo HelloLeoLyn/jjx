@@ -250,6 +250,12 @@
             </el-collapse-item>
           </el-collapse>
         </el-form-item>
+        <el-form-item :label="`挂到网版的图案（${plateForm.artworkIds.length}）`">
+          <div v-if="!plateArtworks.length" class="tip">所选菲林没有记录覆盖图案（或还在读取），将按整片覆盖处理。</div>
+          <el-checkbox-group v-else v-model="plateForm.artworkIds" :disabled="submitting">
+            <el-checkbox v-for="art in plateArtworks" :key="art.artworkId" :value="art.artworkId">{{ art.artworkNo }} {{ art.artworkName }}</el-checkbox>
+          </el-checkbox-group>
+        </el-form-item>
         <el-form-item label="实际制版排布"><el-input v-model="plateForm.layout" type="textarea" maxlength="2000" placeholder="记录实际排布，与菲林样式定义分开" /></el-form-item>
         <el-form-item label="版号"
           ><el-input v-model="plateForm.plateNo" maxlength="80" placeholder="留空自动生成（网框号-YYMMDD-##）"
@@ -323,7 +329,7 @@ import { Search, Refresh } from '@element-plus/icons-vue'
 import { ScreenFrameStatusEnum, ScreenPlateStatusEnum } from '@/enums/engineering/resource'
 import { ArtworkVersionStatusEnum } from '@/enums/product/film'
 import { engineeringResourceApi } from '@/api/engineering/resource'
-import { printingArtworkApi, screenPlatePatternApi } from '@/api/product/film'
+import { filmLayoutApi, printingArtworkApi, screenPlatePatternApi } from '@/api/product/film'
 import PrintFilmMultiSelector from '@/components/printing/PrintFilmMultiSelector.vue'
 import CurrentPlateInfo from './CurrentPlateInfo.vue'
 import { useCurrentPlates } from './useCurrentPlates'
@@ -473,7 +479,8 @@ const stretchForm = reactive<any>({
 })
 
 const plateVisible = ref(false)
-const plateForm = reactive({ plateNo: '', position: '', layout: '' })
+const plateForm = reactive({ plateNo: '', position: '', layout: '', artworkIds: [] as number[] })
+const plateArtworks = ref<{ artworkId: number; artworkNo?: string | null; artworkName?: string | null }[]>([])
 const plateSources = ref<PlateSource[]>([])
 const selectionLoading = ref(false)
 let stretchRequestId = '', plateRequestId = ''
@@ -663,11 +670,25 @@ async function openPlate(row: any) {
     return
   }
   plateSources.value = []; selectionLoading.value = false; plateForm.layout = ''
+  plateArtworks.value = []; plateForm.artworkIds = []
   plateForm.plateNo = ''
   plateForm.position = '居中'
   plateVisible.value = true
   plateRequestId = newRequestId()
 }
+
+/** 选定菲林后取其覆盖图案并默认全选（dev-20261201-022：可只挂部分图案到网版）。 */
+watch(() => plateSources.value.map(source => source.filmId).join(','), async () => {
+  const merged = new Map<number, { artworkId: number; artworkNo?: string | null; artworkName?: string | null }>()
+  for (const source of plateSources.value) {
+    try {
+      const result: any = await filmLayoutApi.copyPatterns(Number(source.filmId))
+      for (const art of result?.data || []) merged.set(Number(art.artworkId), { artworkId: Number(art.artworkId), artworkNo: art.artworkNo, artworkName: art.artworkName })
+    } catch { /* 单个片读取失败不阻断制版，按整片处理 */ }
+  }
+  plateArtworks.value = [...merged.values()]
+  plateForm.artworkIds = plateArtworks.value.map(art => art.artworkId)
+})
 
 async function submitPlate() {
   if (submitting.value || selectionLoading.value) return
@@ -691,6 +712,7 @@ async function submitPlate() {
       frameId: Number(currentFrame.frameId),
       stretchId: Number(currentFrame.stretchId),
       sourcesJson: JSON.stringify(plateSources.value.map(({ filmId, versionId, styleNos }) => ({ filmId, versionId, styleNos }))),
+      artworkIds: plateForm.artworkIds.length ? [...plateForm.artworkIds] : undefined,
       layout: plateForm.layout || undefined,
       plateNo: plateForm.plateNo.trim() || undefined,
       position: plateForm.position,

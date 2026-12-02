@@ -128,7 +128,10 @@ public class PrintKitService {
                             filmItem.put("resourceKey", "FILM:" + versionId);
                             filmItem.put("resourceCode", row.path("artworkNo").asText(""));
                             filmItem.put("resourceName", row.path("artworkVersionNo").asText(""));
-                            filmItem.put("need", 1);
+                            // 样式口径（dev-20261201-022）：需求样式数即缺口需求量；当前实体片按图案覆盖，
+                            // 出片即覆盖该图案全部样式，故“图案没有可用片”等价于“这些样式都没有可用片”。
+                            int requiredStyleCount = styleCountOf(row.get("requirements"));
+                            filmItem.put("need", requiredStyleCount > 0 ? requiredStyleCount : 1);
                             filmItem.put("available", usableCopies);
                             filmItem.put("gap", 1);
                             filmItem.put("unit", "张");
@@ -187,7 +190,7 @@ public class PrintKitService {
         if (copiesOfArtwork.isEmpty()) return Map.of();
         List<Long> copyIds = copiesOfArtwork.values().stream().flatMap(List::stream).distinct().toList();
         Set<Long> available = new LinkedHashSet<>(jdbc.queryForList("SELECT film_id FROM print_film_copy WHERE film_id IN ("
-                + marks(copyIds.size()) + ") AND status='AVAILABLE'", Long.class, copyIds.toArray()));
+                + marks(copyIds.size()) + ") AND status IN ('AVAILABLE','REMAINING')", Long.class, copyIds.toArray()));
         Map<Long, Integer> coverage = new LinkedHashMap<>();
         artworkOfVersion.forEach((versionId, artworkId) -> {
             int usable = 0;
@@ -195,6 +198,19 @@ public class PrintKitService {
             coverage.put(versionId, usable);
         });
         return coverage;
+    }
+
+    /** 需求样式数：规范快照印刷行 requirements.styles[].styleNo 去重计数；没有样式返回 0。 */
+    private static int styleCountOf(Object requirements) {
+        if (!(requirements instanceof com.fasterxml.jackson.databind.JsonNode node) || node == null) return 0;
+        var styles = node.get("styles");
+        if (styles == null || !styles.isArray()) return 0;
+        java.util.Set<String> nos = new java.util.LinkedHashSet<>();
+        for (var style : styles) {
+            String no = style.path("styleNo").asText("");
+            if (!no.isBlank()) nos.add(no);
+        }
+        return nos.size();
     }
 
     /** 刀模只提供产品关联资料提示，不把未关联直接认定为必需刀模缺失。 */

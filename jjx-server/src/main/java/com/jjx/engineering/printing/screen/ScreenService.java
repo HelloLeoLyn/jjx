@@ -464,7 +464,7 @@ public class ScreenService {
         var version=repo.one("select status from print_artwork_version where version_id=? for update",versionId);
         require("RELEASED".equals(version.get("status")),"制版需要已发布的图案版本");
         require(sources!=null || !styles.hasStyles(versionId),"该版本已定义样式，请明确制版来源和所选样式");
-        boolean film=repo.exists("select film_id from print_film_copy where film_id=? and status='AVAILABLE' for update",filmId);
+        boolean film=repo.exists("select film_id from print_film_copy where film_id=? and status IN ('AVAILABLE','REMAINING') for update",filmId);
         var frame=repo.frame(c.frameId(),true);
         String plateNo=c.plateNo();
         if(plateNo!=null && !plateNo.isBlank()) require(plateNo.length()<=80,"版号最多80字");

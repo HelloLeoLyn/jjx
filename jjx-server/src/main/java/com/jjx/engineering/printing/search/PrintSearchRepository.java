@@ -51,8 +51,8 @@ public interface PrintSearchRepository {
     String FRAME_FILTER = "WHERE f.del_flag='0' <foreach collection='tokens' item='t'> " +
             "AND (f.frame_no LIKE CONCAT('%',#{t},'%') OR f.frame_type LIKE CONCAT('%',#{t},'%')) </foreach> ";
 
-    // 实体网版场景按版面自身的 film_copy_id 关联，禁止把同版本其他底片拼到版面上。
-    String PLATE_ROWS = "SELECT p.sources_json,p.layout,p.plate_id,p.plate_no,p.status plate_status,p.position,p.version_id,p.frame_id, " +
+    // 单版详情口径（plate() 与样式搜索的 plates CTE 用）：按版面自身关联，保证一行一版。
+    String PLATE_PRIMARY_ROWS = "SELECT p.sources_json,p.layout,p.plate_id,p.plate_no,p.status plate_status,p.position,p.version_id,p.frame_id, " +
             "p.stretch_id,st.stretch_time,st.material stretch_material, " +
             "v.version_no,v.status version_status,a.artwork_id,a.artwork_no,a.name,a.purpose, " +
             "f.film_id,f.film_no,f.status film_status,fr.frame_no,fr.status frame_status, " +
@@ -70,7 +70,36 @@ public interface PrintSearchRepository {
             "JOIN print_frame_stretch st ON st.stretch_id=p.stretch_id AND st.frame_id=p.frame_id " +
             "JOIN print_film_copy f ON f.film_id=p.film_copy_id ";
 
-    @Select({"<script>", PLATE_ROWS, "WHERE p.v2_registered=1 ",
+    /**
+     * 网版搜索口径（dev-20261201-022）：按「网版覆盖的图案」展开，一行 = 网版 × 覆盖图案。
+     * 版本取该图案的已发布版本（优先 default_version_id，否则取最大 released），因此一张多图案网版
+     * 能被它覆盖的每个图案/版本命中，不再只命中 p.version_id 那一个主版本。
+     * §17 备注：本查询是读模型，分页/过滤/排序依赖同一结果集，暂未拆成「主表单表 + 批量 IN」；
+     * 待新模型（film/style/copy_style）落地后整体替换为单表 + IN 组装。
+     */
+    String PLATE_PATTERN_ROWS = "SELECT p.sources_json,p.layout,p.plate_id,p.plate_no,p.status plate_status,p.position, " +
+            "v.version_id version_id,p.frame_id,p.stretch_id,st.stretch_time,st.material stretch_material, " +
+            "v.version_no,v.status version_status,a.artwork_id,a.artwork_no,a.name,a.purpose, " +
+            "p.film_copy_id film_id,f.film_no,f.status film_status,fr.frame_no,fr.status frame_status, " +
+            "st.mesh,st.tension_n_cm,st.qualified, " +
+            "(p.status='RELEASED' AND v.status='RELEASED' AND fr.status='READY' " +
+            "AND fr.del_flag='0' AND fr.v2_registered=1 AND p.washed_time IS NULL " +
+            "AND p.occupied_frame_id=fr.frame_id AND st.open_frame_id=fr.frame_id " +
+            "AND st.qualified=1 AND st.end_time IS NULL " +
+            "AND NOT EXISTS (SELECT 1 FROM JSON_TABLE(p.sources_json, '$[*]' COLUMNS(versionId BIGINT PATH '$.versionId')) src " +
+            "LEFT JOIN print_artwork_version sv ON sv.version_id=src.versionId WHERE sv.version_id IS NULL OR sv.status!='RELEASED')) availability " +
+            "FROM engineering_screen_plate p " +
+            "JOIN engineering_screen_plate_pattern pp ON pp.plate_id=p.plate_id " +
+            "JOIN print_artwork a ON a.artwork_id=pp.artwork_id " +
+            "JOIN print_artwork_version v ON v.artwork_id=a.artwork_id AND v.status='RELEASED' " +
+            "AND v.version_id=COALESCE(" +
+            "(SELECT dv.version_id FROM print_artwork_version dv WHERE dv.version_id=a.default_version_id AND dv.status='RELEASED')," +
+            "(SELECT MAX(rv.version_id) FROM print_artwork_version rv WHERE rv.artwork_id=a.artwork_id AND rv.status='RELEASED')) " +
+            "JOIN engineering_screen_frame fr ON fr.frame_id=p.frame_id " +
+            "JOIN print_frame_stretch st ON st.stretch_id=p.stretch_id AND st.frame_id=p.frame_id " +
+            "LEFT JOIN print_film_copy f ON f.film_id=p.film_copy_id ";
+
+    @Select({"<script>", PLATE_PATTERN_ROWS, "WHERE p.v2_registered=1 ",
             "<foreach collection='tokens' item='t'>",
             "AND (p.plate_no LIKE CONCAT('%',#{t},'%') OR a.artwork_no LIKE CONCAT('%',#{t},'%') " +
             "OR a.name LIKE CONCAT('%',#{t},'%') OR v.version_no LIKE CONCAT('%',#{t},'%') " +
@@ -93,22 +122,24 @@ public interface PrintSearchRepository {
      * 按「版本 + 样式号」查可用网版（dev-20261130-012）：
      * 只从网版的制版来源里匹配版本与样式，不做样式候选与网版候选的混合 UNION。
      */
-    @Select({"<script>", "WITH plates AS (", PLATE_ROWS, "WHERE p.v2_registered=1 ",
-            "AND EXISTS (SELECT 1 FROM JSON_TABLE(p.sources_json, '$[*]' COLUMNS(",
+    @Select({"<script>", "WITH plates AS (", PLATE_PATTERN_ROWS, "WHERE p.v2_registered=1 ",
+            "AND (EXISTS (SELECT 1 FROM JSON_TABLE(p.sources_json, '$[*]' COLUMNS(",
             "versionId BIGINT PATH '$.versionId', NESTED PATH '$.styles[*]' COLUMNS(",
             "style_no VARCHAR(100) PATH '$.styleNo'))) src ",
             "WHERE src.versionId=#{versionId} AND src.style_no=#{styleNo})",
+            "OR EXISTS (SELECT 1 FROM print_style ps WHERE ps.version_id=#{versionId} AND ps.style_no=#{styleNo} ",
+            "AND ps.artwork_id=a.artwork_id))",
             ") SELECT * FROM plates WHERE plate_id IS NOT NULL AND availability=1 ",
             "ORDER BY plate_id DESC", "</script>"})
     IPage<PrintSearchRow> searchPlatesByStyle(Page<PrintSearchRow> page, @Param("versionId") long versionId,
                                              @Param("styleNo") String styleNo);
 
-    @Select(PLATE_ROWS + "WHERE p.v2_registered=1 AND p.plate_id=#{plateId}")
+    @Select(PLATE_PRIMARY_ROWS + "WHERE p.v2_registered=1 AND p.plate_id=#{plateId}")
     PrintSearchRow plate(@Param("plateId") long plateId);
 
     // 先确定实体网版与可用性，再一次展开来源及样式；按样式分页，不把网版页交给前端展开。
     // 同版本同样式即使使用多张实体菲林也只返回一个候选；产品关系用 EXISTS 避免放大行数。
-    @Select({"<script>", "WITH plates AS (", PLATE_ROWS, "WHERE p.v2_registered=1 ",
+    @Select({"<script>", "WITH plates AS (", PLATE_PRIMARY_ROWS, "WHERE p.v2_registered=1 ",
             "<if test='productId != null'>AND EXISTS (SELECT 1 FROM JSON_TABLE(p.sources_json,'$[*]' COLUMNS(versionId BIGINT PATH '$.versionId')) selected_source " +
             "JOIN print_artwork_version selected_version ON selected_version.version_id=selected_source.versionId " +
             "JOIN engineering_resource_product_rel selected_rel ON selected_rel.resource_type='ARTWORK' AND selected_rel.resource_id=selected_version.artwork_id " +

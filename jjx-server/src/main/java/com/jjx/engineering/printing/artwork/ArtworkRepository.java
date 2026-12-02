@@ -78,7 +78,7 @@ public class ArtworkRepository {
             SELECT f.film_id,f.print_film_id,f.film_no,f.location,f.status,f.material,f.thickness_mm,
                    f.size,f.output_time,f.destroy_time,f.lock_version AS revision,%s AS film_request_id
             FROM print_film_copy f JOIN print_film_copy_pattern p ON p.copy_id=f.film_id
-            WHERE p.artwork_id=? AND f.status IN ('AVAILABLE','ARCHIVED','DESTROYED') ORDER BY f.film_id
+            WHERE p.artwork_id=? AND f.status IN ('AVAILABLE','REMAINING','ARCHIVED','DESTROYED') ORDER BY f.film_id
             """.formatted(requestsReady ? "f.film_request_id" : "NULL"), new DataClassRowMapper<>(ArtworkView.Film.class), id);
         return new ArtworkView(id, (String) header.get("artwork_no"), (String) header.get("name"),
             (String) header.get("purpose"), (String) header.get("family"), (String) header.get("set_code"),
@@ -164,7 +164,7 @@ public class ArtworkRepository {
                    (SELECT COUNT(*) FROM print_artwork_version v WHERE v.artwork_id=a.artwork_id AND v.status='RELEASED') AS releasedVersionCount,
                    lv.version_id AS latestVersionId,lv.version_no AS latestVersionNo,lv.status AS latestStatus,
                    (SELECT COUNT(*) FROM print_film_copy f JOIN print_film_copy_pattern cp ON cp.copy_id=f.film_id
-                    WHERE cp.artwork_id=a.artwork_id AND f.status IN ('AVAILABLE','ARCHIVED','DESTROYED')) AS copyCount,
+                    WHERE cp.artwork_id=a.artwork_id AND f.status IN ('AVAILABLE','REMAINING','ARCHIVED','DESTROYED')) AS copyCount,
                    %s AS pendingFilmCount,%s AS overdueFilmCount,
                    (SELECT GROUP_CONCAT(CONCAT(p.product_code,' ',p.product_name) ORDER BY p.product_code SEPARATOR ' / ')
                     FROM engineering_resource_product_rel rel JOIN product p ON p.product_id=rel.product_id
