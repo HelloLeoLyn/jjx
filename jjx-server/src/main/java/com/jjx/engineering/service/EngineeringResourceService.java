@@ -120,19 +120,7 @@ public class EngineeringResourceService {
         int pn = pageNum == null || pageNum < 1 ? 1 : pageNum;
         int ps = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 200);
         List<Object> args = new ArrayList<>();
-        StringBuilder extra = new StringBuilder();
-        if (keyword != null && !keyword.isBlank()) {
-            extra.append(" AND (d.die_no LIKE ? OR d.die_name LIKE ? OR d.purpose LIKE ? OR d.location LIKE ? OR d.remark LIKE ?)");
-            String like = "%" + keyword.trim() + "%";
-            for (int i = 0; i < 5; i++) {
-                args.add(like);
-            }
-        }
-        if (status != null && !status.isBlank()) {
-            DieStatus.valueOf(status);
-            extra.append(" AND d.status=?");
-            args.add(status);
-        }
+        String extra = dieFilter(keyword, status, args);
         String from = """
             FROM engineering_die d
             LEFT JOIN engineering_resource_product_rel pr ON pr.resource_type=? AND pr.resource_id=d.die_id AND pr.is_active=1
@@ -158,6 +146,96 @@ public class EngineeringResourceService {
         return result;
     }
 
+    /** 刀模筛选条件（列表与导出共用）：返回 WHERE 之后片段，参数按顺序追加到 args。 */
+    private String dieFilter(String keyword, String status, List<Object> args) {
+        StringBuilder extra = new StringBuilder();
+        if (keyword != null && !keyword.isBlank()) {
+            extra.append(" AND (d.die_no LIKE ? OR d.die_name LIKE ? OR d.purpose LIKE ? OR d.location LIKE ? OR d.remark LIKE ?)");
+            String like = "%" + keyword.trim() + "%";
+            for (int i = 0; i < 5; i++) {
+                args.add(like);
+            }
+        }
+        if (status != null && !status.isBlank()) {
+            DieStatus.valueOf(status);
+            extra.append(" AND d.status=?");
+            args.add(status);
+        }
+        return extra.toString();
+    }
+
+    /**
+     * 刀模台账导出（dev-20261202-006）：与列表同筛选口径，导出当前条件全部行。
+     *
+     * <p>权限沿用页面查看权限；12,134 条老台账一次导出为单文件，不做分片。</p>
+     */
+    public void exportDies(String keyword, String status, jakarta.servlet.http.HttpServletResponse response) {
+        List<Object> args = new ArrayList<>();
+        String extra = dieFilter(keyword, status, args);
+        List<Object> sqlArgs = new ArrayList<>();
+        sqlArgs.add(ResourceType.DIE.name());
+        sqlArgs.addAll(args);
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                SELECT d.*,GROUP_CONCAT(DISTINCT CONCAT(pr.product_id, ':', p.product_code, ' ', p.product_name)
+                  ORDER BY p.product_code SEPARATOR '||') product_refs
+                FROM engineering_die d
+                LEFT JOIN engineering_resource_product_rel pr ON pr.resource_type=? AND pr.resource_id=d.die_id AND pr.is_active=1
+                LEFT JOIN product p ON p.product_id=pr.product_id
+                WHERE d.del_flag='0'
+                """ + extra + " GROUP BY d.die_id ORDER BY d.die_no", sqlArgs.toArray());
+        if (rows.isEmpty()) {
+            throw new BusinessException("导出数据为空");
+        }
+        List<com.jjx.engineering.domain.vo.DieExportVO> list = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            com.jjx.engineering.domain.vo.DieExportVO vo = new com.jjx.engineering.domain.vo.DieExportVO();
+            vo.setDieNo(text(r.get("die_no")));
+            vo.setDieName(text(r.get("die_name")));
+            vo.setPurpose(text(r.get("purpose")));
+            vo.setSpecification(text(r.get("specification")));
+            vo.setVersion(text(r.get("version")));
+            vo.setQuantity(r.get("quantity") == null ? null : ((Number) r.get("quantity")).intValue());
+            vo.setLocation(text(r.get("location")));
+            Object date = r.get("stock_in_date");
+            vo.setStockInDate(date == null ? null : java.time.LocalDate.parse(String.valueOf(date)));
+            vo.setStatus(dieStatusLabel(text(r.get("status"))));
+            vo.setProductRefs(refText(text(r.get("product_refs"))));
+            vo.setRemark(text(r.get("remark")));
+            list.add(vo);
+        }
+        com.jjx.common.utils.ExcelUtils.export(response, list, com.jjx.engineering.domain.vo.DieExportVO.class, "刀模台账");
+    }
+
+    private String dieStatusLabel(String status) {
+        if (status == null) {
+            return "";
+        }
+        try {
+            return switch (DieStatus.valueOf(status)) {
+                case AVAILABLE -> "可用";
+                case MAINTENANCE -> "维护中";
+                case STOPPED -> "停用";
+                case REPLACED -> "已重做";
+                case SCRAPPED -> "已报废";
+            };
+        } catch (IllegalArgumentException e) {
+            return status;
+        }
+    }
+
+    /** GROUP_CONCAT 的「产品ID:编码 名称||…」转导出用「编码 名称；…」。 */
+    private String refText(String refs) {
+        if (refs == null || refs.isBlank()) {
+            return "";
+        }
+        List<String> out = new ArrayList<>();
+        for (String part : refs.split("\\|\\|")) {
+            int idx = part.indexOf(':');
+            out.add(idx >= 0 ? part.substring(idx + 1) : part);
+        }
+        return String.join("；", out);
+    }
+
     @Transactional
     public Long saveDie(Map<String, Object> body) {
         Long id = longValue(body.get("dieId"));
@@ -177,7 +255,8 @@ public class EngineeringResourceService {
         ActionType action = ActionType.valueOf(required(body, "actionType"));
         Map<String, Object> die = jdbc.queryForMap("SELECT * FROM engineering_die WHERE die_id=? AND del_flag='0'", dieId);
         DieStatus before = DieStatus.valueOf(String.valueOf(die.get("status")));
-        if (before == DieStatus.SCRAPPED) throw new BusinessException("报废刀模不可再维护");
+        if (before == DieStatus.SCRAPPED || before == DieStatus.REPLACED)
+            throw new BusinessException("已报废或已重做的刀模不可再维护");
         String description = text(body.get("description"));
         if (action == ActionType.REMAKE) {
             String newNo = required(body, "newDieNo");

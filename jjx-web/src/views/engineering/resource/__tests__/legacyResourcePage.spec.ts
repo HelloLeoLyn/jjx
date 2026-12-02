@@ -40,6 +40,8 @@ describe('工程资源历史台账与刀模入口', () => {
     expect(api.dies).toHaveBeenCalled()
     expect(wrapper.text()).toContain('新增刀模')
     expect(wrapper.text()).toContain('导入刀模')
+    expect(wrapper.text()).toContain('导出台账')
+    expect(wrapper.text()).toContain('查询')
     wrapper.unmount()
   })
 })

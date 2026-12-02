@@ -2,7 +2,16 @@
   <div class="resource-page">
     <el-card shadow="never">
       <template #header>
-        <div class="header"><span>{{ tab === 'SCREEN' ? '历史网版台账' : '刀模管理' }}</span><el-input v-if="tab !== 'SCREEN'" v-model="keyword" clearable placeholder="编号/名称/内容" style="width:260px" @keyup.enter="search" @clear="search" /></div>
+        <div class="header">
+          <span>{{ tab === 'SCREEN' ? '历史网版台账' : '刀模管理' }}</span>
+          <template v-if="tab !== 'SCREEN'">
+            <el-input v-model="keyword" clearable placeholder="编号/名称/用途/位置/备注" style="width:240px" @keyup.enter="search" @clear="search" />
+            <el-select v-model="dieStatus" clearable placeholder="全部状态" style="width:130px" @change="search">
+              <el-option v-for="o in DieStatusEnum.items" :key="o.value" :label="o.label" :value="o.value" />
+            </el-select>
+            <el-button type="primary" @click="search">查询</el-button>
+          </template>
+        </div>
       </template>
       <template v-if="tab === 'SCREEN'">
         <el-form :inline="true" class="frame-search" @submit.prevent>
@@ -46,12 +55,14 @@
           >
             <el-button type="warning" :loading="dieImporting">导入刀模</el-button>
           </el-upload>
+          <el-button v-hasPermi="['engineering:die-resource:view']" :loading="dieExporting" @click="exportDies">导出台账</el-button>
           <span class="muted">支持 Excel 批量导入，按刀模编号自动新增/更新</span>
         </div>
         <el-table :data="dies" v-loading="loading" border>
           <el-table-column prop="die_no" label="刀模编号" width="130" />
           <el-table-column prop="die_name" label="名称" min-width="150" />
           <el-table-column prop="purpose" label="用途" min-width="130" />
+          <el-table-column prop="specification" label="规格" min-width="160" show-overflow-tooltip />
           <el-table-column prop="version" label="版本" width="80" />
           <el-table-column label="状态" width="100"><template #default="{row}"><el-tag :type="DieStatusEnum.getTagProps(row.status).type">{{ DieStatusEnum.getLabel(row.status) }}</el-tag></template></el-table-column>
           <el-table-column label="关联产品" min-width="220"><template #default="{row}">{{ refText(row.product_refs) }}</template></el-table-column>
@@ -108,6 +119,7 @@ const productsLoading=ref(false)
 const productSearchCache=new Map<string,any[]>()
 let productSearchSeq=0
 const dieVisible=ref(false),actionVisible=ref(false),historyVisible=ref(false)
+const dieStatus=ref(''),dieExporting=ref(false)
 const dieForm=reactive<any>({productIds:[]}),actionForm=reactive<any>({actionType:DieActionEnum.REPAIR.value,description:'',newDieNo:''})
 const history=ref<any[]>([]),actionDieId=ref(0)
 const frameActions:TableAction<any>[]=[
@@ -125,6 +137,14 @@ async function downloadDieTemplate(){
     const res:any=await api.dieImportTemplate()
     download(res.data,'刀模导入模板.xlsx')
   }catch(e:any){ElMessage.error(e?.message||'模板下载失败')}
+}
+async function exportDies(){
+  dieExporting.value=true
+  try{
+    const res:any=await api.exportDies({keyword:keyword.value||undefined,status:dieStatus.value||undefined})
+    download(res.data,`刀模台账_${new Date().toISOString().slice(0,10)}.xlsx`)
+  }catch(e:any){ElMessage.error(e?.message||'导出失败')}
+  finally{dieExporting.value=false}
 }
 async function onDieFile(file:File){
   dieImporting.value=true
@@ -156,7 +176,7 @@ async function load(){
       frames.value=r?.data?.records||[]
       framePage.total=r?.data?.total||0
     }else{
-      const r:any=await api.dies({keyword:keyword.value||undefined,pageNum:diePage.pageNum,pageSize:diePage.pageSize})
+      const r:any=await api.dies({keyword:keyword.value||undefined,status:dieStatus.value||undefined,pageNum:diePage.pageNum,pageSize:diePage.pageSize})
       dies.value=r?.data?.records||[]
       diePage.total=r?.data?.total||0
     }
@@ -194,4 +214,4 @@ watch(()=>route.name,()=>{keyword.value='';framePage.pageNum=1;diePage.pageNum=1
 onMounted(load)
 </script>
 
-<style scoped>.resource-page{padding:16px}.header,.toolbar{display:flex;align-items:center}.toolbar{margin-bottom:12px}.muted{color:#909399;font-size:12px;margin-left:8px}.err-list{max-height:240px;overflow:auto;color:#e6a23c;font-size:12px;line-height:20px}</style>
+<style scoped>.resource-page{padding:16px}.header,.toolbar{display:flex;align-items:center;gap:8px}.toolbar{margin-bottom:12px}.muted{color:#909399;font-size:12px;margin-left:8px}.err-list{max-height:240px;overflow:auto;color:#e6a23c;font-size:12px;line-height:20px}</style>

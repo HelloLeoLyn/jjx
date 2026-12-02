@@ -9,6 +9,8 @@ export const engineeringResourceApi = {
   washFrame: (id: number, description?: string) => request.post(`${base}/screen-frames/${id}/wash`, { description }),
   frameAction: (id: number, data: Record<string, unknown>) => request.post(`${base}/screen-frames/${id}/actions`, data),
   dies: (params?: Record<string, unknown>) => request.get(`${base}/dies`, { params }),
+  /** 刀模台账导出（dev-20261202-006）：与列表同筛选口径 */
+  exportDies: (params?: Record<string, unknown>) => request.get(`${base}/dies/export`, { params, responseType: 'blob' }),
   saveDie: (data: Record<string, unknown>) => request.post(`${base}/dies`, data),
   dieAction: (id: number, data: Record<string, unknown>) => request.post(`${base}/dies/${id}/actions`, data),
   /** 网版导入：下载模板（2026-09-21） */

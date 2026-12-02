@@ -34,6 +34,15 @@ public class EngineeringResourceController {
     @PostMapping("/dies/{id}/actions") @SaCheckPermission("engineering:resource:maintain")
     public Result<Long> dieAction(@PathVariable Long id,@RequestBody Map<String,Object> body){return Result.success(service.actOnDie(id,body));}
 
+    @Operation(summary = "导出刀模台账")
+    @SaCheckPermission("engineering:die-resource:view")
+    @GetMapping("/dies/export")
+    public void exportDies(@RequestParam(required=false) String keyword,
+                           @RequestParam(required=false) String status,
+                           jakarta.servlet.http.HttpServletResponse response) {
+        service.exportDies(keyword, status, response);
+    }
+
     @Operation(summary = "下载刀模导入模板")
     @SaCheckPermission("engineering:die:import")
     @GetMapping("/dies/import-template")
