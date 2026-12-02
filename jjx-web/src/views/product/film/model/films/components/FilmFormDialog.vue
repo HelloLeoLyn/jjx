@@ -181,38 +181,20 @@
     </template>
   </el-dialog>
 
-  <el-dialog v-model="styleEditVisible" title="编辑引用样式" width="560px" append-to-body>
-    <el-alert type="warning" :closable="false" show-icon title="修改会同步影响引用该样式的其他档案；已被实体片或网版引用时后端会拒绝。" style="margin-bottom: 12px" />
-    <el-form label-width="90px">
-      <el-form-item label="样式编号"><span>{{ styleEdit.styleNo }}</span></el-form-item>
-      <el-form-item label="名称" required><el-input v-model="styleEdit.name" maxlength="200" /></el-form-item>
-      <el-form-item label="色号"><PrintFieldAutocomplete v-model="styleEdit.colorNo" field="colorNo" width="100%" /></el-form-item>
-      <el-form-item v-if="styleEdit.inkNo" label="历史油墨记录"><span>{{ styleEdit.inkNo }}（只读）</span></el-form-item>
-      <el-form-item label="印法">
-        <el-select v-model="styleEdit.printSide" clearable placeholder="选择" style="width: 100%">
-          <el-option label="正印" value="正印" />
-          <el-option label="反印" value="反印" />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="表面效果"><el-input v-model="styleEdit.finish" maxlength="100" /></el-form-item>
-      <el-form-item label="目数"><el-input-number v-model="styleEdit.mesh" :min="1" :max="10000" controls-position="right" style="width: 100%" /></el-form-item>
-    </el-form>
-    <template #footer>
-      <el-button @click="styleEditVisible = false">取消</el-button>
-      <el-button type="primary" :loading="styleEditSaving" @click="saveStyleEdit">保存</el-button>
-    </template>
-  </el-dialog>
+  <StyleFormDialog ref="styleEditor" @saved="onStyleSaved" />
+
 </template>
 
 <script setup lang="ts">
 /** 档案新建/编辑统一表单（dev-20261202-021）：同一套样式表格，create/edit 只差预填与提交接口。 */
 import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { attachmentApi } from '@/api/system/attachment'
 import { filmModelApi } from '@/api/product/film'
 import { StyleStatusEnum } from '@/enums/product/film'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
+import StyleFormDialog from '../../components/StyleFormDialog.vue'
 import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vue'
 
 const props = withDefaults(
@@ -397,74 +379,19 @@ function confirmPick() {
   ElMessage.success(added ? `已加入 ${added} 个样式` : '选中的样式已在表格中')
 }
 
-// 引用行编辑：先问后端能不能改，不能改就提示原因并引导复制。
-const styleEditVisible = ref(false)
-const styleEditSaving = ref(false)
-const styleEdit = reactive({ styleId: 0, styleNo: '', name: '', colorNo: '', inkNo: '', inkMaterialId: undefined as number | undefined, printSide: '', finish: '', mesh: undefined as number | undefined, revision: 0 })
-async function openStyleEdit(row: any) {
-  try {
-    const result: any = await filmModelApi.styleEditable(Number(row.styleId))
-    const data = result?.data
-    if (!data?.editable) {
-      const reason = data?.reason || '该样式当前不可编辑'
-      try {
-        await ElMessageBox.confirm(reason, '不可编辑', { confirmButtonText: '复制为新样式', cancelButtonText: '取消', type: 'warning' })
-        copyStyleRow(row)
-      } catch { /* 取消 */ }
-      return
-    }
-  } catch (error: any) {
-    ElMessage.error(error?.message || '校验编辑权限失败')
+const styleEditor = ref<InstanceType<typeof StyleFormDialog> | null>(null)
+watch(() => props.modelValue, visible => { if (!visible) styleEditor.value?.dismiss() })
+async function openStyleEdit(row: any) { await styleEditor.value?.openEdit(row) }
+function onStyleSaved(style: any, previousFilmIds: number[]) {
+  const index = rows.value.findIndex(row => Number(row.styleId) === Number(style.styleId))
+  // 在子弹窗解除当前档案的已有绑定时，父表单同步移除，防止再次保存把关联加回来。
+  if (isEdit.value && previousFilmIds.includes(filmId.value) && !style.filmIds.includes(filmId.value)) {
+    if (index >= 0) rows.value.splice(index, 1)
     return
   }
-  const list: any = await filmModelApi.styles({ keyword: row.styleNo, pageNum: 1, pageSize: 50 })
-  const target = (list?.data?.records || []).find((item: any) => Number(item.styleId) === Number(row.styleId))
-  Object.assign(styleEdit, {
-    styleId: Number(row.styleId),
-    styleNo: row.styleNo || target?.styleNo || '',
-    name: target?.name ?? row.name ?? '',
-    colorNo: target?.colorNo ?? row.colorNo ?? '',
-    inkNo: target?.inkNo ?? row.inkNo ?? '',
-    inkMaterialId: target?.inkMaterialId ?? row.inkMaterialId ?? undefined,
-    printSide: target?.printSide ?? row.printSide ?? '',
-    finish: target?.finish ?? row.finish ?? '',
-    mesh: target?.mesh ?? row.mesh ?? undefined,
-    revision: Number(target?.revision ?? 0),
-  })
-  styleEditVisible.value = true
-}
-async function saveStyleEdit() {
-  if (styleEditSaving.value) return
-  if (!styleEdit.name.trim()) return ElMessage.warning('请填写样式名称')
-  styleEditSaving.value = true
-  try {
-    await filmModelApi.updateStyle(styleEdit.styleId, {
-      name: styleEdit.name.trim(),
-      colorNo: styleEdit.colorNo.trim() || undefined,
-      inkNo: styleEdit.inkNo || undefined,
-      inkMaterialId: styleEdit.inkMaterialId,
-      printSide: styleEdit.printSide || undefined,
-      finish: styleEdit.finish.trim() || undefined,
-      mesh: styleEdit.mesh || undefined,
-      expectedRevision: styleEdit.revision,
-    })
-    const row = rows.value.find((item) => Number(item.styleId) === styleEdit.styleId)
-    if (row) {
-      row.name = styleEdit.name.trim()
-      row.colorNo = styleEdit.colorNo.trim()
-      row.inkNo = styleEdit.inkNo
-      row.inkMaterialId = styleEdit.inkMaterialId
-      row.printSide = styleEdit.printSide
-      row.finish = styleEdit.finish.trim()
-      row.mesh = styleEdit.mesh
-    }
-    styleEditVisible.value = false
-    ElMessage.success('样式已保存')
-  } catch (error: any) {
-    ElMessage.error(error?.message || '样式保存失败')
-  } finally {
-    styleEditSaving.value = false
-  }
+  const row = { ...style, image: null }
+  if (index >= 0) rows.value.splice(index, 1, row)
+  else rows.value.push(row)
 }
 
 function stylePayload() {

@@ -242,6 +242,25 @@ public class FilmService {
         return result;
     }
 
+    /** 样式详情按精确ID取值，关联展示逐表批量查询后组装，不以搜索页代替详情。 */
+    @Transactional(readOnly = true)
+    public Map<String, Object> styleDetail(long styleId) {
+        Map<String, Object> style = query.style(styleId);
+        if (style == null) throw new BusinessException(404, "样式不存在，请刷新列表");
+        Map<String, Object> result = new LinkedHashMap<>(style);
+        List<Long> filmIds = query.filmIdsOfStyle(styleId);
+        result.put("filmIds", filmIds);
+        result.put("films", query.filmsByIds(filmIds));
+        if (style.get("productId") instanceof Number productId) {
+            List<Map<String, Object>> products = query.productsByIds(List.of(productId.longValue()));
+            if (!products.isEmpty()) {
+                result.put("productCode", products.getFirst().get("productCode"));
+                result.put("productName", products.getFirst().get("productName"));
+            }
+        }
+        return result;
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> createStyle(FilmCommands.StyleInput input) {
         String user = requireUser();

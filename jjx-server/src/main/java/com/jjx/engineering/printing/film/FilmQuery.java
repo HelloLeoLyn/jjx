@@ -135,6 +135,13 @@ public class FilmQuery {
                 + "FROM product WHERE product_id IN (" + marks(productIds.size()) + ")", productIds.toArray());
     }
 
+    /** 样式编辑回显读模型：film_id 主键批量 IN；不跨聚合 JOIN。 */
+    List<Map<String, Object>> filmsByIds(Collection<Long> filmIds) {
+        if (filmIds == null || filmIds.isEmpty()) return List.of();
+        return jdbc.queryForList("SELECT film_id AS filmId, film_no AS filmNo, name FROM film WHERE film_id IN ("
+                + marks(filmIds.size()) + ") ORDER BY film_id", filmIds.toArray());
+    }
+
     List<Long> filmIdsOfStyle(long styleId) {
         return jdbc.queryForList("SELECT film_id FROM film_style_rel WHERE style_id=? ORDER BY film_id",
                 Long.class, styleId);

@@ -53,6 +53,12 @@ public class FilmController {
         return Result.success(service.styles(keyword, pageNum, pageSize));
     }
 
+    @GetMapping("/styles/{styleId}")
+    @SaCheckPermission("engineering:film:view")
+    public Result<Map<String, Object>> styleDetail(@PathVariable long styleId) {
+        return Result.success(service.styleDetail(styleId));
+    }
+
     @PostMapping("/styles")
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String, Object>> createStyle(@RequestBody FilmCommands.StyleInput command) {

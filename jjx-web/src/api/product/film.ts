@@ -230,6 +230,7 @@ export const filmModelApi = {
     styleId: number,
     data: { name?: string; imageFileId?: number; productId?: number; filmIds?: number[]; colorNo?: string; inkNo?: string; inkMaterialId?: number; printSide?: string; finish?: string; mesh?: number; status?: string; expectedRevision?: number; clearImage?: boolean },
   ) => request.put(`/engineering/printing/styles/${styleId}`, data),
+  styleDetail: (styleId: number) => request.get(`/engineering/printing/styles/${styleId}`),
   styleEditable: (styleId: number) => request.get(`/engineering/printing/styles/${styleId}/editable`),
   deleteStyle: (styleId: number, expectedRevision: number) =>
     request.delete(`/engineering/printing/styles/${styleId}`, { params: { expectedRevision } }),
