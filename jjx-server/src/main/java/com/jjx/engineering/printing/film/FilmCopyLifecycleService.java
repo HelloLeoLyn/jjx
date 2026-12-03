@@ -1,0 +1,499 @@
+package com.jjx.engineering.printing.film;
+
+import static com.jjx.engineering.printing.film.FilmLifecycleEnums.*;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.jjx.common.exception.BusinessException;
+import com.jjx.framework.common.RedisSequenceService;
+import com.jjx.system.utils.SecurityUtils;
+
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.*;
+
+import java.math.BigDecimal;
+import java.util.*;
+
+/** 同一片身份贯穿申请到终态；业务变动、申请进度、追加履历同事务。 */
+@Service
+@RequiredArgsConstructor
+public class FilmCopyLifecycleService {
+    private final FilmQuery films;
+    private final FilmStyleImpactRepository filmLocks;
+    private final FilmCopyLifecycleRepository copies;
+    private final FilmCopyLifecycleQuery query;
+    private final FilmRequestRepository requests;
+    private final FilmSplitRepository splitFilms;
+    private final MaintenanceAuditRepository audit;
+    private final RedisSequenceService numbers;
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> issue(long filmId, FilmCommands.Issue input) {
+        String user = user();
+        check(input != null, "缺少申请内容");
+        String operation = required(input.operationId(), 64, "请求编号");
+        check(
+                input.quantity() != null
+                        && input.quantity().signum() > 0
+                        && input.quantity().compareTo(BigDecimal.valueOf(5000)) <= 0
+                        && input.quantity().stripTrailingZeros().scale() <= 0,
+                "申请数量必须为1至5000的整数张");
+        check(input.unit() == null || "张".equals(input.unit().trim()), "按张管理的菲林片单位只能是张");
+        optional(input.remark(), 500, "说明");
+        String hash =
+                hash(
+                        "REQUEST",
+                        filmId,
+                        input.quantity().intValueExact(),
+                        input.dueDate() == null ? null : input.dueDate().toString(),
+                        input.remark());
+        filmLocks.lock(List.of(filmId));
+        var previous = replay(operation, hash);
+        if (previous != null) return previous;
+        var film = films.film(filmId);
+        check(film != null, "菲林档案不存在");
+        check(!"DISABLED".equals(film.get("status")), "菲林档案已停用");
+        check(film.get("designFileId") != null, "请先上传设计图");
+        var snapshot = freeze(filmId, "REQUEST");
+        var styleIds = styleIds(snapshot);
+        long requestId =
+                requests.create(
+                        filmId,
+                        numbers.generateBusinessNumberByType("PRINT_REQUEST", "BR-", "yyMM'-'", 4),
+                        input,
+                        user);
+        var ids = new ArrayList<Long>();
+        for (int index = 0; index < input.quantity().intValueExact(); index++) {
+            long id =
+                    copies.create(
+                            numbers.generateBusinessNumberByType("PRINT_COPY", "FC-", "yyMM'-'", 4),
+                            filmId,
+                            requestId,
+                            null,
+                            number(film.get("designFileId")),
+                            snapshot,
+                            CopyStatus.REQUESTED,
+                            user);
+            copies.cover(id, styleIds, user);
+            audit.lifecycleEvent(
+                    id, Action.REQUEST.name(), Map.of(), state(id), "提交出片申请", user, operation);
+            ids.add(id);
+        }
+        var result = new LinkedHashMap<String, Object>();
+        result.put("requestId", requestId);
+        result.put("requestNo", query.request(requestId).get("requestNo"));
+        result.put("filmId", filmId);
+        result.put("copyIds", ids);
+        result.put("status", RequestStatus.PENDING.name());
+        result.put(
+                "warnings",
+                films.stylesOfFilms(films.selfAndDescendants(filmId)).stream()
+                        .filter(s -> FilmEngineeringQuery.STYLE_DISABLED.equals(s.get("status")))
+                        .map(s -> "样式 " + s.get("styleNo") + " 已停用，本次申请保留历史引用")
+                        .toList());
+        audit.lifecycleReceipt(requestId, Action.REQUEST.name(), user, operation, hash, result);
+        return result;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> receive(long filmId, long requestId, FilmCommands.Receive input) {
+        String user = user();
+        check(
+                input != null
+                        && input.copies() != null
+                        && !input.copies().isEmpty()
+                        && input.copies().size() <= 500,
+                "请勾选1至500张待回片");
+        String operation = required(input.operationId(), 64, "请求编号");
+        var ordered = new ArrayList<>(input.copies());
+        for (var item : ordered)
+            check(
+                    item != null && item.copyId() != null && item.expectedRevision() != null,
+                    "必须选择已有菲林片并携带版本");
+        ordered.sort(Comparator.comparing(FilmCommands.CopyInput::copyId));
+        check(
+                ordered.stream().map(FilmCommands.CopyInput::copyId).distinct().count()
+                        == ordered.size(),
+                "回片记录重复");
+        String hash = hash("RECEIVE", filmId, requestId, ordered);
+        var request = requests.lock(requestId);
+        check(request.filmId() == filmId, "申请与档案不一致");
+        var previous = replay(operation, hash);
+        if (previous != null) return previous;
+        for (var item : ordered) {
+            optional(item.location(), 200, "位置");
+            optional(item.size(), 100, "尺寸");
+            optional(item.material(), 200, "材质");
+            check(item.thicknessMm() == null || item.thicknessMm().signum() > 0, "厚度必须大于0");
+            var locked = copies.lock(item.copyId());
+            var before = locked.state();
+            check(
+                    Objects.equals(number(before.get("requestId")), requestId)
+                            && Objects.equals(number(before.get("filmId")), filmId),
+                    "菲林片不属于该申请或档案");
+            version(before, item.expectedRevision());
+            check(CopyStatus.REQUESTED.name().equals(before.get("status")), "只有申请中的片可以回片");
+            check(
+                    item.copyNo() == null
+                            || item.copyNo().isBlank()
+                            || item.copyNo().equals(before.get("copyNo")),
+                    "片号已经确定，回片不能更换片号");
+            JsonNode snapshot = DisableImpactSupport.parse(before.get("contentSnapshot"));
+            if (snapshot == null) {
+                filmLocks.lock(List.of(filmId));
+                snapshot =
+                        DisableImpactSupport.parse(
+                                MaintenanceAuditRepository.json(
+                                        freeze(filmId, "LEGACY_RECEIPT_CONFIRMATION")));
+                copies.cover(item.copyId(), styleIds(snapshot), user);
+            }
+            copies.receive(locked, item, snapshot, user);
+            audit.lifecycleEvent(
+                    item.copyId(),
+                    Action.RECEIVE.name(),
+                    clean(before),
+                    state(item.copyId()),
+                    "确认实物回片"
+                            + ("LEGACY_RECEIPT_CONFIRMATION"
+                                            .equals(snapshot.path("origin").asText())
+                                    ? "；历史申请缺原快照，本次核对后补拍"
+                                    : ""),
+                    user,
+                    operation);
+        }
+        var result = progress(request, user);
+        result.put("copyIds", ordered.stream().map(FilmCommands.CopyInput::copyId).toList());
+        audit.lifecycleReceipt(requestId, Action.RECEIVE.name(), user, operation, hash, result);
+        return result;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> action(long id, FilmCommands.CopyAction input) {
+        String user = user();
+        check(input != null && input.expectedRevision() != null, "缺少操作或版本");
+        String operation = required(input.operationId(), 64, "请求编号"),
+                reason = required(input.reason(), 300, "原因");
+        Action action;
+        try {
+            action = Action.valueOf(input.action());
+        } catch (Exception e) {
+            throw new BusinessException("不支持的菲林片动作");
+        }
+        check(Set.of(Action.CANCEL, Action.ARCHIVE, Action.DESTROY).contains(action), "不支持的菲林片动作");
+        Long requestId = query.requestId(id);
+        FilmRequestRepository.Request request = requestId == null ? null : requests.lock(requestId);
+        var locked = copies.lock(id);
+        var before = locked.state();
+        String hash = hash(action.name(), id, input.expectedRevision(), reason);
+        var previous = replay(operation, hash);
+        if (previous != null) return previous;
+        version(before, input.expectedRevision());
+        CopyStatus status = CopyStatus.valueOf((String) before.get("status"));
+        CopyStatus target;
+        switch (action) {
+            case CANCEL -> {
+                check(status == CopyStatus.REQUESTED, "只有申请中的片可以取消");
+                target = CopyStatus.CANCELLED;
+            }
+            case ARCHIVE -> {
+                check(status.usable(), "只有可用或剩余可用的片可以封存");
+                target = CopyStatus.ARCHIVED;
+            }
+            case DESTROY -> {
+                check(status.physical() && status != CopyStatus.DESTROYED, "只有尚未销毁的实物片可以销毁");
+                target = CopyStatus.DESTROYED;
+            }
+            default -> throw new BusinessException("不支持的菲林片动作");
+        }
+        copies.transition(locked, target, user);
+        audit.lifecycleEvent(id, action.name(), clean(before), state(id), reason, user, operation);
+        var result = new LinkedHashMap<String, Object>();
+        result.put("copyId", id);
+        result.put("status", target.name());
+        if (request != null) result.put("request", progress(request, user));
+        audit.lifecycleReceipt(
+                requestId == null ? "FILM_COPY_OP" : "FILM_REQUEST",
+                requestId == null ? id : requestId,
+                action.name(),
+                user,
+                operation,
+                hash,
+                result);
+        return result;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> split(long filmId, long id, FilmCommands.Split input) {
+        String user = user();
+        check(
+                input != null
+                        && input.expectedRevision() != null
+                        && input.children() != null
+                        && !input.children().isEmpty(),
+                "缺少拆片内容或版本");
+        String operation = required(input.operationId(), 64, "请求编号");
+        filmLocks.lock(List.of(filmId));
+        var locked = copies.lock(id);
+        var before = locked.state();
+        String hash = hash("SPLIT", filmId, id, input.expectedRevision(), input.children());
+        var previous = replay(operation, hash);
+        if (previous != null) return previous;
+        check(Objects.equals(number(before.get("filmId")), filmId), "菲林片不属于该档案");
+        version(before, input.expectedRevision());
+        check(CopyStatus.valueOf((String) before.get("status")).usable(), "只有可用或剩余可用的片可以拆片");
+        var covered = new HashSet<>(query.styleIds(id));
+        before.put("styleIds", new ArrayList<>(covered));
+        var used = new HashSet<Long>();
+        for (var child : input.children()) {
+            check(
+                    child != null
+                            && child.designFileId() != null
+                            && child.styleIds() != null
+                            && !child.styleIds().isEmpty(),
+                    "子档案设计图与样式必填");
+            optional(child.name(), 200, "子档案名称");
+            if (child.designSource() != null)
+                check(DisableImpactSupport.parse(child.designSource()) != null, "子档案设计图来源格式不合法");
+            for (var style : child.styleIds())
+                check(
+                        style != null && covered.contains(style) && used.add(style),
+                        "拆片样式必须属于母片剩余覆盖且不能重复分配");
+        }
+        JsonNode original = DisableImpactSupport.parse(before.get("contentSnapshot"));
+        if (original == null)
+            original =
+                    DisableImpactSupport.parse(
+                            MaintenanceAuditRepository.json(
+                                    freeze(filmId, "LEGACY_SPLIT_CONFIRMATION")));
+        var childIds = new ArrayList<Long>();
+        var filmIds = new ArrayList<Long>();
+        for (var child : input.children()) {
+            String childNo =
+                    numbers.generateBusinessNumberByType("PRINT_FILM", "FL-", "yyMM'-'", 4);
+            long childFilm = splitFilms.createChild(filmId, childNo, child, user);
+            filmIds.add(childFilm);
+            var frozen = original.deepCopy();
+            var object = (com.fasterxml.jackson.databind.node.ObjectNode) frozen;
+            object.put("origin", "SPLIT");
+            object.put("filmId", childFilm);
+            object.put("filmNo", childNo);
+            object.put("designFileId", child.designFileId());
+            object.put("parentCopyId", id);
+            var styles = object.putArray("styles");
+            for (var style : original.path("styles"))
+                if (child.styleIds().contains(style.path("styleId").asLong()))
+                    styles.add(style.deepCopy());
+            long childId =
+                    copies.create(
+                            numbers.generateBusinessNumberByType("PRINT_COPY", "FC-", "yyMM'-'", 4),
+                            childFilm,
+                            null,
+                            id,
+                            child.designFileId(),
+                            frozen,
+                            CopyStatus.AVAILABLE,
+                            user);
+            copies.cover(childId, child.styleIds(), user);
+            copies.removeCoverage(id, child.styleIds());
+            audit.lifecycleEvent(
+                    childId,
+                    Action.SPLIT_IN.name(),
+                    Map.of(),
+                    state(childId),
+                    "由母片 " + before.get("copyNo") + " 拆片生成",
+                    user,
+                    operation);
+            childIds.add(childId);
+        }
+        var target = query.styleIds(id).isEmpty() ? CopyStatus.EXHAUSTED : CopyStatus.REMAINING;
+        copies.transition(locked, target, user);
+        var after = state(id);
+        after.put("childCopyIds", childIds);
+        audit.lifecycleEvent(
+                id,
+                Action.SPLIT.name(),
+                clean(before),
+                after,
+                "拆片生成子片 " + childIds.size() + " 张",
+                user,
+                operation);
+        var result = new LinkedHashMap<String, Object>();
+        result.put("motherCopyId", id);
+        result.put("motherStatus", target.name());
+        result.put("childCopyIds", childIds);
+        result.put("childFilmIds", filmIds);
+        audit.lifecycleReceipt(
+                "FILM_COPY_OP", id, Action.SPLIT.name(), user, operation, hash, result);
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> pending(long filmId, long requestId) {
+        var request = query.request(requestId);
+        check(request != null && Objects.equals(number(request.get("filmId")), filmId), "申请与档案不一致");
+        var result = new LinkedHashMap<>(request);
+        result.put(
+                "copies",
+                query.requestCopies(requestId).stream()
+                        .filter(r -> CopyStatus.REQUESTED.name().equals(r.get("status")))
+                        .map(this::clean)
+                        .toList());
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> timeline(long id) {
+        var copy = query.copy(id);
+        check(copy != null, "菲林片不存在");
+        var result = clean(copy);
+        result.put("styleIds", query.styleIds(id));
+        result.put("children", query.children(id));
+        var parent = number(copy.get("parentCopyId"));
+        result.put("parent", parent == null ? null : clean(query.copy(parent)));
+        var request = number(copy.get("requestId"));
+        result.put("request", request == null ? null : query.request(request));
+        result.put(
+                "events",
+                query.events(id).stream()
+                        .map(
+                                e -> {
+                                    var row = new LinkedHashMap<>(e);
+                                    row.put(
+                                            "snapshot",
+                                            DisableImpactSupport.parse(e.get("snapshot")));
+                                    return row;
+                                })
+                        .toList());
+        return result;
+    }
+
+    private Map<String, Object> progress(FilmRequestRepository.Request request, String user) {
+        var rows = query.requestCopies(request.id());
+        long
+                pending =
+                        rows.stream()
+                                .filter(r -> CopyStatus.REQUESTED.name().equals(r.get("status")))
+                                .count(),
+                cancelled =
+                        rows.stream()
+                                .filter(r -> CopyStatus.CANCELLED.name().equals(r.get("status")))
+                                .count();
+        long received = rows.size() - pending - cancelled;
+        check(rows.size() == request.quantity(), "申请张数与逐片记录数量不一致，请先核查历史数据");
+        RequestStatus status =
+                pending > 0
+                        ? (received + cancelled > 0 ? RequestStatus.PARTIAL : RequestStatus.PENDING)
+                        : received == 0
+                                ? RequestStatus.CANCELLED
+                                : cancelled > 0 ? RequestStatus.CLOSED : RequestStatus.DONE;
+        requests.progress(request.id(), status, user);
+        var result = new LinkedHashMap<String, Object>();
+        result.put("requestId", request.id());
+        result.put("status", status.name());
+        result.put("requestedQuantity", request.quantity());
+        result.put("receivedQuantity", received);
+        result.put("pendingQuantity", pending);
+        result.put("cancelledQuantity", cancelled);
+        return result;
+    }
+
+    private Map<String, Object> freeze(long filmId, String origin) {
+        var film = films.film(filmId);
+        check(film != null, "菲林档案不存在");
+        var styles = films.stylesOfFilms(films.selfAndDescendants(filmId));
+        check(!styles.isEmpty(), "档案没有样式");
+        var frozen = new LinkedHashMap<String, Object>();
+        frozen.put("origin", origin);
+        frozen.put("filmId", filmId);
+        frozen.put("filmNo", film.get("filmNo"));
+        frozen.put("designFileId", film.get("designFileId"));
+        frozen.put(
+                "styles",
+                styles.stream()
+                        .map(
+                                style -> {
+                                    var row = new LinkedHashMap<String, Object>();
+                                    for (String field :
+                                            List.of(
+                                                    "styleId",
+                                                    "styleNo",
+                                                    "name",
+                                                    "colorNo",
+                                                    "printSide",
+                                                    "finish",
+                                                    "mesh")) row.put(field, style.get(field));
+                                    return row;
+                                })
+                        .toList());
+        return frozen;
+    }
+
+    private Set<Long> styleIds(Object snapshot) {
+        return styleIds(DisableImpactSupport.parse(MaintenanceAuditRepository.json(snapshot)));
+    }
+
+    private Set<Long> styleIds(JsonNode snapshot) {
+        var ids = new LinkedHashSet<Long>();
+        for (var style : snapshot.path("styles")) ids.add(style.path("styleId").asLong());
+        return ids;
+    }
+
+    private Map<String, Object> state(long id) {
+        var row = clean(query.copy(id));
+        row.put("styleIds", query.styleIds(id));
+        return row;
+    }
+
+    private Map<String, Object> clean(Map<String, Object> input) {
+        if (input == null) return new LinkedHashMap<>();
+        var row = new LinkedHashMap<>(input);
+        row.put("contentSnapshot", DisableImpactSupport.parse(input.get("contentSnapshot")));
+        row.put("legacySnapshotMissing", input.get("contentSnapshot") == null);
+        for (var key : new ArrayList<>(row.keySet()))
+            if (row.get(key) instanceof java.time.temporal.TemporalAccessor
+                    || row.get(key) instanceof java.util.Date)
+                row.put(key, row.get(key).toString());
+        return row;
+    }
+
+    private Map<String, Object> replay(String operation, String hash) {
+        var receipt = audit.receipt(operation);
+        if (receipt == null) return null;
+        if (!hash.equals(receipt.hash())) throw new BusinessException(409, "同一请求编号的内容不同");
+        return receipt.result();
+    }
+
+    private static String hash(Object... values) {
+        return DisableImpactSupport.sha256(MaintenanceAuditRepository.json(Arrays.asList(values)));
+    }
+
+    private static Long number(Object value) {
+        return value instanceof Number n ? n.longValue() : null;
+    }
+
+    private static void version(Map<String, Object> row, Integer version) {
+        if (version == null || ((Number) row.get("revision")).intValue() != version)
+            throw new BusinessException(409, "菲林片已变化，请刷新");
+    }
+
+    private static String user() {
+        String user = SecurityUtils.getUsername();
+        if (user == null || user.isBlank()) throw new BusinessException(403, "无法确认当前操作人");
+        return user;
+    }
+
+    private static String required(String input, int length, String label) {
+        String value = input == null ? "" : input.trim();
+        check(!value.isEmpty() && value.length() <= length, label + "必填且不能超过" + length + "字");
+        return value;
+    }
+
+    private static void optional(String value, int length, String label) {
+        check(value == null || value.length() <= length, label + "不能超过" + length + "字");
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new BusinessException(422, message);
+    }
+}

@@ -202,18 +202,21 @@ export const filmModelApi = {
       expectedRevision: number
     },
   ) => request.put(`/engineering/printing/films/${filmId}`, data),
-  issue: (filmId: number, data: { quantity: number; unit?: string; dueDate?: string; remark?: string }) =>
+  issue: (filmId: number, data: { quantity: number; unit?: string; dueDate?: string; remark?: string; operationId: string }) =>
     request.post(`/engineering/printing/films/${filmId}/requests`, data),
   receive: (
     filmId: number,
     requestId: number,
-    data: { copies: { copyNo?: string; location?: string; size?: string; material?: string; thicknessMm?: number }[] },
+    data: { operationId: string; copies: { copyId: number; expectedRevision: number; copyNo?: string; location?: string; size?: string; material?: string; thicknessMm?: number }[] },
   ) => request.post(`/engineering/printing/films/${filmId}/requests/${requestId}/receipts`, data),
   split: (
     filmId: number,
     copyId: number,
-    data: { children: { name?: string; designFileId: number; designSource?: string; styleIds: number[] }[] },
+    data: { operationId: string; expectedRevision: number; children: { name?: string; designFileId: number; designSource?: string; styleIds: number[] }[] },
   ) => request.post(`/engineering/printing/films/${filmId}/copies/${copyId}/split`, data),
+  pendingCopies: (filmId: number, requestId: number) => request.get(`/engineering/printing/films/${filmId}/requests/${requestId}/pending-copies`),
+  copyTimeline: (copyId: number) => request.get(`/engineering/printing/film-copies/${copyId}/timeline`),
+  copyAction: (copyId: number, data: { action: string; expectedRevision: number; reason: string; operationId: string }) => request.post(`/engineering/printing/film-copies/${copyId}/actions`, data),
   styles: (params: { keyword?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/styles', { params }),
   // 印刷链选择器（任务码 dev-20261203-020）：一行 = 网版/菲林/样式，样式做主表分页

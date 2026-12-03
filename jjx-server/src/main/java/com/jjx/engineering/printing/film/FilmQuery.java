@@ -345,7 +345,8 @@ public class FilmQuery {
     List<Map<String, Object>> copies(String keyword, String status, int pageSize, int offset) {
         StringBuilder sql = new StringBuilder("""
             SELECT c.copy_id AS copyId, c.copy_no AS copyNo, c.status, c.location,
-                   c.parent_copy_id AS parentCopyId, c.lock_version AS revision,
+                   c.parent_copy_id AS parentCopyId, c.lock_version AS revision,c.request_id AS requestId,
+                   c.create_time AS createTime,c.received_time AS receivedTime,
                    f.film_id AS filmId, f.film_no AS filmNo, f.name AS filmName
             FROM film_copy c JOIN film f ON f.film_id=c.film_id WHERE 1=1
             """);
@@ -364,7 +365,12 @@ public class FilmQuery {
         sql.append(" ORDER BY c.copy_id DESC LIMIT ? OFFSET ?");
         args.add(pageSize);
         args.add(offset);
-        return jdbc.queryForList(sql.toString(), args.toArray());
+        var rows=jdbc.queryForList(sql.toString(), args.toArray());
+        var requestIds=rows.stream().map(row->row.get("requestId")).filter(Objects::nonNull).distinct().toList();
+        var labels=new HashMap<Long,Object>();
+        if(!requestIds.isEmpty())for(var row:jdbc.queryForList("SELECT request_id AS requestId,request_no AS requestNo FROM biz_request WHERE request_id IN ("+marks(requestIds.size())+")",requestIds.toArray()))labels.put(((Number)row.get("requestId")).longValue(),row.get("requestNo"));
+        for(var row:rows)row.put("requestNo",row.get("requestId") instanceof Number n?labels.get(n.longValue()):null);
+        return rows;
     }
 
     long copyCountAll(String keyword, String status) {
@@ -406,7 +412,7 @@ public class FilmQuery {
 
     List<Map<String, Object>> copiesOfFilm(long filmId) {
         return jdbc.queryForList("""
-            SELECT copy_id AS copyId, copy_no AS copyNo, film_id AS filmId, status, location, size,
+            SELECT copy_id AS copyId, copy_no AS copyNo, film_id AS filmId, status, location, size,request_id AS requestId,lock_version AS revision,
                    material, thickness_mm AS thicknessMm, parent_copy_id AS parentCopyId,
                    design_file_id AS designFileId, lock_version AS revision
             FROM film_copy WHERE film_id=? ORDER BY copy_id
@@ -436,9 +442,10 @@ public class FilmQuery {
     Map<Long, Integer> copyCounts(Collection<Long> filmIds) {
         Map<Long, Integer> found = new LinkedHashMap<>();
         if (filmIds == null || filmIds.isEmpty()) return found;
+        var args=new ArrayList<Object>();args.add(FilmLifecycleEnums.CopyStatus.REQUESTED.name());args.add(FilmLifecycleEnums.CopyStatus.CANCELLED.name());args.addAll(filmIds);
         for (Map<String, Object> row : jdbc.queryForList(
-                "SELECT film_id AS filmId, COUNT(*) AS c FROM film_copy WHERE film_id IN ("
-                        + marks(filmIds.size()) + ") GROUP BY film_id", filmIds.toArray()))
+                "SELECT film_id AS filmId, COUNT(*) AS c FROM film_copy WHERE status NOT IN (?,?) AND film_id IN ("
+                        + marks(filmIds.size()) + ") GROUP BY film_id", args.toArray()))
             found.put(((Number) row.get("filmId")).longValue(), ((Number) row.get("c")).intValue());
         return found;
     }

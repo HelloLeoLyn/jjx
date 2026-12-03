@@ -24,16 +24,25 @@ public final class FilmCommands {
     public record Update(String name, Long designFileId, List<StyleInput> styles, int expectedRevision) {}
 
     /** 出片申请：biz_request(PRINT_FILM)。 */
-    public record Issue(BigDecimal quantity, String unit, LocalDate dueDate, String remark) {}
+    public record Issue(BigDecimal quantity, String unit, LocalDate dueDate, String remark,String operationId) {
+        public Issue(BigDecimal quantity,String unit,LocalDate dueDate,String remark){this(quantity,unit,dueDate,remark,null);}
+    }
 
     /** 回片登记：逐张生成实体片，覆盖样式 = 该档案（含组合成员）全部样式。 */
-    public record CopyInput(String copyNo, String location, String size, String material, BigDecimal thicknessMm) {}
+    public record CopyInput(String copyNo, String location, String size, String material, BigDecimal thicknessMm,Long copyId,Integer expectedRevision) {
+        public CopyInput(String no,String location,String size,String material,BigDecimal thickness){this(no,location,size,material,thickness,null,null);}
+    }
 
-    public record Receive(Long requestId, List<CopyInput> copies) {}
+    public record Receive(Long requestId, List<CopyInput> copies,String operationId) {
+        public Receive(Long id,List<CopyInput> copies){this(id,copies,null);}
+    }
 
     /** 拆片：一个子档案一张设计图 + 一组样式；样式不可跨子档案重复。 */
     public record SplitChild(String name, Long designFileId, String designSource, List<Long> styleIds) {}
 
-    public record Split(List<SplitChild> children) {}
+    public record Split(List<SplitChild> children,Integer expectedRevision,String operationId) {
+        public Split(List<SplitChild> children){this(children,null,null);}
+    }
+    public record CopyAction(String action,Integer expectedRevision,String reason,String operationId) {}
 
 }

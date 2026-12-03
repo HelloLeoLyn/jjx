@@ -107,8 +107,8 @@
 
     <el-dialog v-model="issueVisible" title="出片申请" width="520px" append-to-body>
       <el-form label-width="96px">
-        <el-form-item label="数量" required><el-input-number v-model="issueForm.quantity" :min="1" :max="5000" /></el-form-item>
-        <el-form-item label="单位"><el-input v-model="issueForm.unit" placeholder="张" maxlength="20" /></el-form-item>
+        <el-form-item label="数量" required><el-input-number v-model="issueForm.quantity" :min="1" :max="5000" :precision="0" :step-strictly="true" /></el-form-item>
+        <el-form-item label="单位"><el-input v-model="issueForm.unit" readonly /></el-form-item>
         <el-form-item label="期望日期">
           <el-date-picker v-model="issueForm.dueDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
         </el-form-item>
@@ -120,25 +120,27 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="receiveVisible" title="回片登记" width="640px" append-to-body>
+    <el-dialog v-model="receiveVisible" title="回片登记" width="min(980px, 96vw)" append-to-body>
       <el-form label-width="96px">
         <el-form-item label="申请单" required>
-          <el-select v-model="receiveForm.requestId" style="width: 100%" placeholder="选择未回齐的申请">
+          <el-select v-model="receiveForm.requestId" style="width: 100%" placeholder="选择未回齐的申请" @change="loadPendingCopies">
             <el-option v-for="request in openRequests" :key="request.requestId" :value="request.requestId" :label="`${request.requestNo}（申请 ${request.quantity}）`" />
           </el-select>
         </el-form-item>
-        <el-form-item v-for="(copy, index) in receiveForm.copies" :key="index" :label="`第 ${index + 1} 张`">
-          <el-input v-model="copy.copyNo" placeholder="编号留空自动生成" style="width: 38%" />
-          <el-input v-model="copy.location" placeholder="存放位置" style="width: 38%; margin-left: 6px" />
-          <el-button link type="danger" style="margin-left: 6px" @click="receiveForm.copies.splice(index, 1)">删除</el-button>
-        </el-form-item>
-        <el-form-item label=" ">
-          <el-button :icon="Plus" @click="receiveForm.copies.push({ copyNo: '', location: '' })">加一张</el-button>
-        </el-form-item>
+        <el-alert v-if="receiveError" :title="receiveError" type="error" :closable="false" />
+        <el-alert v-if="receiveForm.copies.some(copy => copy.legacySnapshotMissing)" title="该历史申请缺少原始内容快照，请核对当前档案后再确认回片。" type="warning" :closable="false" />
+        <el-table :data="receiveForm.copies" v-loading="pendingLoading" size="small" border>
+          <el-table-column label="本次回片" width="80"><template #default="{ row }"><el-checkbox v-model="row.selected" :disabled="saving" /></template></el-table-column>
+          <el-table-column prop="copyNo" label="固定片号" min-width="160" />
+          <el-table-column label="位置" min-width="110"><template #default="{ row }"><el-input v-model="row.location" :disabled="saving" placeholder="存放位置" /></template></el-table-column>
+          <el-table-column label="尺寸" min-width="110"><template #default="{ row }"><el-input v-model="row.size" :disabled="saving" placeholder="实际尺寸" /></template></el-table-column>
+          <el-table-column label="材质" min-width="110"><template #default="{ row }"><el-input v-model="row.material" :disabled="saving" /></template></el-table-column>
+          <el-table-column label="厚度(mm)" width="140"><template #default="{ row }"><el-input-number v-model="row.thicknessMm" :disabled="saving" :min="0.001" :precision="3" controls-position="right" style="width:120px" /></template></el-table-column>
+        </el-table>
       </el-form>
       <template #footer>
         <el-button @click="receiveVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="saveReceive">确认回片</el-button>
+        <el-button type="primary" :loading="saving" :disabled="pendingLoading || !!receiveError" @click="saveReceive">确认回片</el-button>
       </template>
     </el-dialog>
 
@@ -177,7 +179,7 @@
 
 <script setup lang="ts">
 /** 印刷档案列表（dev-20261202-003）：叶子与组合同一列表；新建/编辑/出片/回片。 */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { attachmentApi } from '@/api/system/attachment'
@@ -214,8 +216,17 @@ const issueVisible = ref(false)
 const issueForm = reactive({ quantity: 1, unit: '张', dueDate: '', remark: '' })
 
 const receiveVisible = ref(false)
-const receiveForm = reactive({ requestId: undefined as number | undefined, copies: [{ copyNo: '', location: '' }] })
-const openRequests = computed<any[]>(() => (detail.value?.requests || []).filter((item: any) => item.status !== 'DONE' && item.status !== 'CANCELLED'))
+const receiveForm = reactive({ requestId: undefined as number | undefined, copies: [] as any[] })
+const pendingLoading = ref(false), receiveError = ref('')
+let receiveGeneration = 0
+const operationIds = new Map<string, string>()
+function operationFor(kind: string, body: any) {
+  const signature = `${kind}:${JSON.stringify(body)}`
+  if (!operationIds.has(signature)) operationIds.set(signature, globalThis.crypto?.randomUUID?.() || `film-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+  return operationIds.get(signature)!
+}
+function resetOperations(kind: string) { for (const key of operationIds.keys()) if (key.startsWith(`${kind}:`)) operationIds.delete(key) }
+const openRequests = computed<any[]>(() => (detail.value?.requests || []).filter((item: any) => [BizRequestStatusEnum.PENDING.value, BizRequestStatusEnum.PARTIAL.value].includes(item.status)))
 
 async function load() {
   loading.value = true
@@ -290,6 +301,7 @@ function canReceive(row: any) {
 }
 
 function openIssue(row: any) {
+  resetOperations('issue')
   current.value = row
   Object.assign(issueForm, { quantity: 1, unit: '张', dueDate: '', remark: '' })
   issueVisible.value = true
@@ -299,12 +311,13 @@ async function saveIssue() {
   if (saving.value || !current.value) return
   saving.value = true
   try {
-    const response: any = await filmModelApi.issue(Number(current.value.filmId), {
+    const body = {
       quantity: issueForm.quantity,
       unit: issueForm.unit.trim() || undefined,
       dueDate: issueForm.dueDate || undefined,
       remark: issueForm.remark.trim() || undefined,
-    })
+    }
+    const response: any = await filmModelApi.issue(Number(current.value.filmId), { ...body, operationId: operationFor('issue', [current.value.filmId, body]) })
     issueVisible.value = false
     ElMessage.success('出片申请已提交')
     if (response?.data?.warnings?.length) ElMessage.warning(response.data.warnings.join('；'))
@@ -322,7 +335,7 @@ const splitForm = reactive({
   copyId: undefined as number | undefined,
   children: [] as { name: string; file: File | null; styleIds: number[] }[],
 })
-const splittableCopies = computed(() => (detail.value?.copies || []).filter((copy: any) => copy.status !== 'DESTROYED'))
+const splittableCopies = computed(() => (detail.value?.copies || []).filter((copy: any) => [FilmCopyStatusEnum.AVAILABLE.value, FilmCopyStatusEnum.REMAINING.value].includes(copy.status)))
 function assignableStyles(index: number) {
   const used = new Set<number>()
   splitForm.children.forEach((child, i) => {
@@ -334,6 +347,7 @@ function onSplitDesign(child: any, file: any) {
   child.file = (file?.raw as File) || null
 }
 async function openSplit(row: any) {
+  resetOperations('split')
   current.value = row
   splitForm.copyId = undefined
   splitForm.children = [{ name: '', file: null, styleIds: [] }]
@@ -370,7 +384,10 @@ async function saveSplit() {
       const designFileId = await uploadDesign(Number(current.value.filmId), child.file as File)
       payload.push({ name: child.name.trim() || undefined, designFileId, styleIds: [...child.styleIds] })
     }
-    await filmModelApi.split(Number(current.value.filmId), Number(splitForm.copyId), { children: payload })
+    const copy = splittableCopies.value.find((item: any) => Number(item.copyId) === Number(splitForm.copyId))
+    if (!copy) throw new Error('请选择仍可拆片的母片')
+    const body = { children: payload, expectedRevision: Number(copy.revision) }
+    await filmModelApi.split(Number(current.value.filmId), Number(splitForm.copyId), { ...body, operationId: operationFor('split', [current.value.filmId, splitForm.copyId, body]) })
     splitVisible.value = false
     ElMessage.success('拆片完成')
     await load()
@@ -382,28 +399,31 @@ async function saveSplit() {
 }
 
 async function openReceive(row: any) {
+  resetOperations('receive')
+  const generation = ++receiveGeneration
   current.value = row
   receiveForm.requestId = undefined
-  receiveForm.copies = [{ copyNo: '', location: '' }]
+  receiveForm.copies = []
+  receiveError.value = ''
+  detail.value = null
   receiveVisible.value = true
   try {
     const result: any = await filmModelApi.filmDetail(Number(row.filmId))
-    detail.value = result?.data || null
+    if (generation === receiveGeneration) detail.value = result?.data || null
   } catch (error: any) {
     ElMessage.error(error?.message || '档案详情加载失败')
   }
 }
 
 async function saveReceive() {
-  if (saving.value || !current.value) return
+  if (saving.value || pendingLoading.value || receiveError.value || !current.value) return
   if (!receiveForm.requestId) return ElMessage.warning('请选择申请单')
-  const copies = receiveForm.copies.filter((copy) => copy.copyNo.trim() || copy.location.trim())
-  if (!copies.length) return ElMessage.warning('请至少填写一张回片')
+  const copies = receiveForm.copies.filter((copy) => copy.selected)
+  if (!copies.length) return ElMessage.warning('请勾选本次实际收到的菲林片')
   saving.value = true
   try {
-    await filmModelApi.receive(Number(current.value.filmId), receiveForm.requestId, {
-      copies: copies.map((copy) => ({ copyNo: copy.copyNo.trim() || undefined, location: copy.location.trim() || undefined })),
-    })
+    const body = { copies: copies.map((copy) => ({ copyId: Number(copy.copyId), expectedRevision: Number(copy.revision), copyNo: copy.copyNo, location: copy.location?.trim() || undefined, size: copy.size?.trim() || undefined, material: copy.material?.trim() || undefined, thicknessMm: copy.thicknessMm || undefined })) }
+    await filmModelApi.receive(Number(current.value.filmId), receiveForm.requestId, { ...body, operationId: operationFor('receive', [current.value.filmId, receiveForm.requestId, body]) })
     receiveVisible.value = false
     ElMessage.success('回片已登记')
     await load()
@@ -413,6 +433,21 @@ async function saveReceive() {
     saving.value = false
   }
 }
+
+async function loadPendingCopies() {
+  const generation = ++receiveGeneration
+  receiveForm.copies = []; receiveError.value = ''
+  if (!current.value || !receiveForm.requestId) return
+  pendingLoading.value = true
+  try {
+    const result: any = await filmModelApi.pendingCopies(Number(current.value.filmId), receiveForm.requestId)
+    if (generation !== receiveGeneration || !receiveVisible.value) return
+    receiveForm.copies = (result?.data?.copies || []).map((copy: any) => ({ ...copy, selected: false, location: copy.location || '', size: '', material: '', thicknessMm: undefined }))
+  } catch (cause) { if (generation === receiveGeneration) receiveError.value = cause instanceof Error ? cause.message : '待回片读取失败' }
+  finally { if (generation === receiveGeneration) pendingLoading.value = false }
+}
+watch(receiveVisible, visible => { if (!visible) { receiveGeneration++; pendingLoading.value = false; receiveForm.copies = [] } })
+onBeforeUnmount(() => { receiveGeneration++ })
 
 onMounted(async () => {
   await load()

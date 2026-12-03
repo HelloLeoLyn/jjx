@@ -19,6 +19,17 @@ public class MaintenanceAuditRepository {
     private static final ObjectMapper JSON = new ObjectMapper();
     private final JdbcTemplate jdbc;
 
+    void lifecycleEvent(long id,String action,Map<String,Object> before,Map<String,Object> after,String reason,String user,String batchId){
+        jdbc.update("INSERT INTO engineering_resource_maintenance(resource_type,resource_id,action_type,before_status,after_status,description,operator,batch_request_id,result_snapshot) VALUES('FILM_COPY',?,?,?,?,?,?,?,?)",id,action,before.get("status"),after.get("status"),reason,user,batchId,json(Map.of("before",before,"after",after)));
+    }
+    void lifecycleReceipt(long id,String action,String user,String requestId,String hash,Map<String,Object> result){
+        lifecycleReceipt("FILM_REQUEST",id,action,user,requestId,hash,result);
+    }
+    void lifecycleReceipt(String resourceType,long id,String action,String user,String requestId,String hash,Map<String,Object> result){
+        try {jdbc.update("INSERT INTO engineering_resource_maintenance(resource_type,resource_id,action_type,description,operator,request_id,request_hash,batch_request_id,result_snapshot) VALUES(?,?,?,?,?,?,?,?,?)",resourceType,id,action,"菲林片生命周期操作",user,requestId,hash,requestId,json(result));}
+        catch(DuplicateKeyException e){throw new BusinessException(409,"请求编号已被其它操作占用");}
+    }
+
     public record Receipt(String hash, Map<String, Object> result) {}
 
     Receipt receipt(String requestId) {

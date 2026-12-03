@@ -32,6 +32,8 @@ public class FilmService {
     private final RedisSequenceService numbers;
     private final FilmQuery query;
     private final StyleDeletionRepository styleDeletion;
+    @org.springframework.beans.factory.annotation.Autowired
+    private FilmCopyLifecycleService copyLifecycle;
 
     private static void check(boolean ok, String message) {
         if (!ok) throw new BusinessException(422, message);
@@ -417,180 +419,10 @@ public class FilmService {
         return result;
     }
 
-    /** 出片申请：写系统级 biz_request（PRINT_FILM），不动档案。 */
-    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
-    public Map<String, Object> issue(long filmId, FilmCommands.Issue command) {
-        String user = requireUser();
-        Map<String, Object> film = query.film(filmId);
-        if (film == null) throw new BusinessException(404, "档案不存在");
-        check(!STATUS_ACTIVE.equals("") && !"DISABLED".equals(Objects.toString(film.get("status"), "")), "档案已停用，不能出片");
-        check(command != null && command.quantity() != null && command.quantity().signum() > 0, "申请数量必须大于 0");
-        check(command.quantity().compareTo(new BigDecimal("5000")) <= 0, "单次申请数量过大");
-        check(film.get("designFileId") != null, "请先上传完整菲林设计图再出片");
-        List<Long> subtree = query.selfAndDescendants(filmId);
-        check(!query.styleIdsOfFilms(subtree).isEmpty(), "档案没有样式，不能出片");
-        String requestNo = numbers.generateBusinessNumberByType("PRINT_REQUEST", "BR-", "yyMM'-'", 4);
-        jdbc.update("""
-            INSERT INTO biz_request(request_no,biz_type,biz_id,quantity,unit,due_date,status,remark,create_by,create_time)
-            VALUES(?,?,?,?,?,?,'PENDING',?,?,NOW(3))
-            """, requestNo, BIZ_TYPE, filmId, command.quantity(), optionalText(command.unit(), 20, "单位"),
-                command.dueDate(), optionalText(command.remark(), 500, "说明"), user);
-        long requestId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("requestId", requestId);
-        result.put("requestNo", requestNo);
-        result.put("filmId", filmId);
-        result.put("status", "PENDING");
-        result.put("warnings",query.stylesOfFilms(subtree).stream().filter(s->FilmEngineeringQuery.STYLE_DISABLED.equals(s.get("status"))).map(s->"样式 "+s.get("styleNo")+" 已停用；本次出片保留历史引用").distinct().toList());
-        return result;
-    }
-
-    /** 回片：按申请生成实体片，覆盖样式 = 该档案（含组合成员）全部样式；申请状态按回齐情况更新。 */
-    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
-    public Map<String, Object> receive(long filmId, long requestId, FilmCommands.Receive command) {
-        String user = requireUser();
-        if (query.film(filmId) == null) throw new BusinessException(404, "档案不存在");
-        Map<String, Object> request = query.request(requestId);
-        if (request == null) throw new BusinessException(404, "出片申请不存在");
-        check(BIZ_TYPE.equals(Objects.toString(request.get("bizType"), "")), "该申请不属于印刷出片");
-        check(((Number) request.get("bizId")).longValue() == filmId, "申请与档案不一致");
-        check(command != null && command.copies() != null && !command.copies().isEmpty(), "请填写本次回片");
-        check(command.copies().size() <= 500, "单次回片张数过多");
-        int quantity = ((Number) request.get("quantity")).intValue();
-        Integer received = jdbc.queryForObject("SELECT COUNT(*) FROM film_copy WHERE request_id=?", Integer.class, requestId);
-        int before = received == null ? 0 : received;
-        check(before + command.copies().size() <= quantity, "本次回片张数不能超过未回张数");
-        List<Long> subtree = query.selfAndDescendants(filmId);
-        List<Long> styleIds = query.styleIdsOfFilms(subtree);
-        List<Long> copyIds = new ArrayList<>();
-        for (FilmCommands.CopyInput copy : command.copies()) {
-            check(copy != null, "回片信息不能为空");
-            String copyNo = copy.copyNo() == null || copy.copyNo().isBlank()
-                    ? numbers.generateBusinessNumberByType("PRINT_COPY", "FC-", "yyMM'-'", 4)
-                    : copy.copyNo().trim();
-            try {
-                jdbc.update("""
-                    INSERT INTO film_copy(copy_no,film_id,request_id,status,location,size,material,thickness_mm,create_by,create_time)
-                    VALUES(?,?,?,?,?,?,?,?,?,NOW(3))
-                    """, copyNo, filmId, requestId, COPY_AVAILABLE, optionalText(copy.location(), 200, "位置"),
-                        optionalText(copy.size(), 100, "尺寸"), optionalText(copy.material(), 200, "材质"),
-                        copy.thicknessMm(), user);
-            } catch (DuplicateKeyException error) {
-                throw new BusinessException(409, "实体片编号已存在：" + copyNo);
-            }
-            long copyId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
-            copyIds.add(copyId);
-            for (long styleId : styleIds)
-                jdbc.update("""
-                    INSERT INTO film_copy_style(copy_id,style_id,create_by,create_time) VALUES(?,?,?,NOW(3))
-                    ON DUPLICATE KEY UPDATE style_id=style_id
-                    """, copyId, styleId, user);
-        }
-        int total = before + copyIds.size();
-        String status = total >= quantity ? "DONE" : "PARTIAL";
-        jdbc.update("UPDATE biz_request SET status=?, lock_version=lock_version+1, update_by=?, update_time=NOW(3) WHERE request_id=?",
-                status, user, requestId);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("requestId", requestId);
-        result.put("filmId", filmId);
-        result.put("copyIds", copyIds);
-        result.put("receivedQuantity", total);
-        result.put("requestedQuantity", quantity);
-        result.put("status", status);
-        return result;
-    }
-
-    /** 拆片：母片拆出若干子档案与子片；样式一次性分配、一个样式只能给一个子档案；允许拆空，只留痕。 */
-    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
-    public Map<String, Object> split(long filmId, long copyId, FilmCommands.Split command) {
-        String user = requireUser();
-        if (query.film(filmId) == null) throw new BusinessException(404, "档案不存在");
-        Map<String, Object> copy = query.copy(copyId);
-        if (copy == null) throw new BusinessException(404, "实体片不存在");
-        check(((Number) copy.get("filmId")).longValue() == filmId, "实体片不属于该档案");
-        check(!"DESTROYED".equals(Objects.toString(copy.get("status"), "")), "已销毁的实体片不能拆");
-        check(command != null && command.children() != null && !command.children().isEmpty(), "请至少建一个子档案");
-        Map<Long, String> filmStyles = new LinkedHashMap<>();
-        for (Map<String, Object> row : query.stylesOfFilms(List.of(filmId)))
-            filmStyles.put(((Number) row.get("styleId")).longValue(), Objects.toString(row.get("styleNo"), ""));
-        Set<Long> assigned = new LinkedHashSet<>();
-        for (FilmCommands.SplitChild child : command.children()) {
-            check(child != null && child.designFileId() != null, "每个子档案必须有自己的设计图");
-            check(child.styleIds() != null && !child.styleIds().isEmpty(), "每个子档案至少分配一个样式");
-            for (Long styleId : child.styleIds()) {
-                check(styleId != null && filmStyles.containsKey(styleId), "样式不属于该档案：" + styleId);
-                check(assigned.add(styleId), "一个样式只能分配给一个子档案：" + filmStyles.get(styleId));
-            }
-        }
-        String beforeStatus = Objects.toString(copy.get("status"), COPY_AVAILABLE);
-        List<Long> childFilmIds = new ArrayList<>();
-        List<Long> childCopyIds = new ArrayList<>();
-        List<Map<String, Object>> snapshot = new ArrayList<>();
-        for (FilmCommands.SplitChild child : command.children()) {
-            String childNo = numbers.generateBusinessNumberByType("PRINT_FILM", "FL-", "yyMM'-'", 4);
-            String designSource = normalizeJson(child.designSource(), "设计图来源");
-            jdbc.update("""
-                INSERT INTO film(film_no,name,design_file_id,design_source_json,parent_film_id,status,create_by,create_time)
-                VALUES(?,?,?,?,?,?,?,NOW(3))
-                """, childNo, optionalText(child.name(), 200, "名称"), child.designFileId(), designSource,
-                    filmId, STATUS_ACTIVE, user);
-            long childFilmId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
-            childFilmIds.add(childFilmId);
-            for (Long styleId : child.styleIds()) {
-                jdbc.update("DELETE FROM film_style_rel WHERE film_id=? AND style_id=?", filmId, styleId);
-                jdbc.update("""
-                    INSERT INTO film_style_rel(film_id,style_id,create_by,create_time) VALUES(?,?,?,NOW(3))
-                    """, childFilmId, styleId, user);
-            }
-            String copyNo = numbers.generateBusinessNumberByType("PRINT_COPY", "FC-", "yyMM'-'", 4);
-            jdbc.update("""
-                INSERT INTO film_copy(copy_no,film_id,parent_copy_id,design_file_id,design_source_json,status,create_by,create_time)
-                VALUES(?,?,?,?,?,?,?,NOW(3))
-                """, copyNo, childFilmId, copyId, child.designFileId(), designSource, COPY_AVAILABLE, user);
-            long childCopyId = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
-            childCopyIds.add(childCopyId);
-            for (Long styleId : child.styleIds())
-                jdbc.update("""
-                    INSERT INTO film_copy_style(copy_id,style_id,create_by,create_time) VALUES(?,?,?,NOW(3))
-                    ON DUPLICATE KEY UPDATE style_id=style_id
-                    """, childCopyId, styleId, user);
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("filmId", childFilmId);
-            item.put("filmNo", childNo);
-            item.put("copyId", childCopyId);
-            item.put("copyNo", copyNo);
-            item.put("styleIds", child.styleIds());
-            item.put("designSource", designSource);
-            snapshot.add(item);
-        }
-        jdbc.update("UPDATE film_copy SET status='REMAINING', lock_version=lock_version+1, update_by=?, update_time=NOW(3) WHERE copy_id=?",
-                user, copyId);
-        auditSplit(copyId, beforeStatus, childFilmIds, childCopyIds, snapshot, user);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("motherCopyId", copyId);
-        result.put("motherStatus", "REMAINING");
-        result.put("childFilmIds", childFilmIds);
-        result.put("childCopyIds", childCopyIds);
-        return result;
-    }
-
-    private void auditSplit(long copyId, String beforeStatus, List<Long> childFilmIds, List<Long> childCopyIds,
-                            List<Map<String, Object>> snapshot, String user) {
-        Map<String, Object> detail = new LinkedHashMap<>();
-        detail.put("childFilmIds", childFilmIds);
-        detail.put("childCopyIds", childCopyIds);
-        detail.put("children", snapshot);
-        try {
-            jdbc.update("""
-                INSERT INTO engineering_resource_maintenance(resource_type,resource_id,action_type,before_status,after_status,
-                    operator,description,result_snapshot,operate_time)
-                VALUES('FILM_COPY',?,'splitFilm',?,'REMAINING',?,?,?,NOW(3))
-                """, copyId, beforeStatus, user, "拆片生成子档案 " + childFilmIds.size() + " 个",
-                    new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(detail));
-        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
-            throw new IllegalStateException("拆片履历格式异常", error);
-        }
-    }
+    /** 申请、回片与拆片统一交由逐片生命周期服务维护。 */
+    public Map<String,Object> issue(long filmId,FilmCommands.Issue command){return copyLifecycle.issue(filmId,command);}
+    public Map<String,Object> receive(long filmId,long requestId,FilmCommands.Receive command){return copyLifecycle.receive(filmId,requestId,command);}
+    public Map<String,Object> split(long filmId,long copyId,FilmCommands.Split command){return copyLifecycle.split(filmId,copyId,command);}
 
     /** design_source_json 必须是合法 JSON 对象/数组或空。 */
     /** 样式关联菲林：按差异增删，不整表重写。 */

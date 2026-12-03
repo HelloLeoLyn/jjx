@@ -22,6 +22,7 @@
         <el-table-column prop="copyNo" label="实体片编号" width="150" />
         <el-table-column prop="filmNo" label="所属档案" width="150" />
         <el-table-column prop="filmName" label="档案名称" min-width="150" show-overflow-tooltip />
+        <el-table-column prop="requestNo" label="出片申请号" width="160"><template #default="{ row }">{{ row.requestNo || (row.parentCopyId ? '拆片生成' : '-') }}</template></el-table-column>
         <el-table-column label="状态" width="110" align="center">
           <template #default="{ row }">
             <el-tag size="small" :type="statusEnum.getTagProps(row.status).type">{{ statusEnum.getLabel(row.status) }}</el-tag>
@@ -31,6 +32,12 @@
         <el-table-column label="覆盖样式" width="100" align="center">
           <template #default="{ row }">{{ row.styleCount ?? 0 }}</template>
         </el-table-column>
+        <el-table-column label="操作" width="210"><template #default="{ row }">
+          <el-button link type="primary" @click="openTimeline(Number(row.copyId))">完整履历</el-button>
+          <el-button v-if="row.status === statusEnum.REQUESTED.value" v-hasPermi="['engineering:film:edit']" link type="warning" :disabled="acting !== null" @click="changeState(row, actions.CANCEL.value)">取消申请</el-button>
+          <el-button v-if="[statusEnum.AVAILABLE.value, statusEnum.REMAINING.value].includes(row.status)" v-hasPermi="['engineering:film:edit']" link :disabled="acting !== null" @click="changeState(row, actions.ARCHIVE.value)">封存</el-button>
+          <el-button v-if="[statusEnum.AVAILABLE.value, statusEnum.REMAINING.value, statusEnum.EXHAUSTED.value, statusEnum.ARCHIVED.value].includes(row.status)" v-hasPermi="['engineering:film:edit']" link type="danger" :disabled="acting !== null" @click="changeState(row, actions.DESTROY.value)">销毁</el-button>
+        </template></el-table-column>
       </el-table>
       <el-pagination
         v-model:current-page="pageNum"
@@ -41,16 +48,18 @@
         @current-change="load"
       />
     </el-card>
+    <FilmCopyTimeline v-model="timelineVisible" :copy-id="timelineId" @navigate="openTimeline" />
   </div>
 </template>
 
 <script setup lang="ts">
 /** 印刷实体底片列表（dev-20261202-003）：出片产物，按覆盖样式展示。 */
 import { onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { filmModelApi } from '@/api/product/film'
-import { FilmCopyStatusEnum } from '@/enums/product/film'
+import { FilmCopyStatusEnum, FilmCopyActionEnum as actions } from '@/enums/product/film'
+import FilmCopyTimeline from '@/components/printing/FilmCopyTimeline.vue'
 
 defineOptions({ name: 'FilmCopies' })
 
@@ -62,6 +71,20 @@ const rows = ref<any[]>([])
 const pageNum = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
+const acting = ref<number | null>(null), timelineVisible = ref(false), timelineId = ref<number | null>(null)
+const operationIds = new Map<string, string>()
+function openTimeline(id: number) { timelineId.value = id; timelineVisible.value = true }
+async function changeState(row: any, action: string) {
+  if (acting.value !== null) return
+  let reason = ''
+  try { const answer = await ElMessageBox.prompt('请填写原因；这次变化会保留在菲林片履历中。', actions.getLabel(action), { inputType: 'textarea', inputValidator: (value: string) => !!value?.trim() && value.trim().length <= 300 || '原因必填且不超过300字' }); reason = answer.value.trim() } catch { return }
+  const signature = JSON.stringify([row.copyId, row.revision, action, reason])
+  if (!operationIds.has(signature)) operationIds.set(signature, globalThis.crypto?.randomUUID?.() || `copy-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+  acting.value = Number(row.copyId)
+  try { await filmModelApi.copyAction(Number(row.copyId), { action, expectedRevision: Number(row.revision), reason, operationId: operationIds.get(signature)! }); ElMessage.success('菲林片状态已更新'); await load() }
+  catch (cause) { ElMessage.error(cause instanceof Error ? cause.message : '操作失败，请刷新后重试') }
+  finally { acting.value = null }
+}
 
 async function load() {
   loading.value = true

@@ -70,10 +70,13 @@ export const ArtworkVersionStatusEnum = createNamedEnum(
 /** 菲林片实物状态（print_film_copy.status，P03 后端既定状态） */
 export const FilmCopyStatusEnum = createNamedEnum(
   {
+    REQUESTED: { value: 'REQUESTED', label: '申请中', tagProps: { type: 'warning' } },
     AVAILABLE: { value: 'AVAILABLE', label: '可用', tagProps: { type: 'success' } },
     ARCHIVED: { value: 'ARCHIVED', label: '已封存', tagProps: { type: 'info' } },
     DESTROYED: { value: 'DESTROYED', label: '已销毁', tagProps: { type: 'danger' } },
     REMAINING: { value: 'REMAINING', label: '剩余可用', tagProps: { type: 'warning' } },
+    EXHAUSTED: { value: 'EXHAUSTED', label: '已拆尽', tagProps: { type: 'info' } },
+    CANCELLED: { value: 'CANCELLED', label: '已取消', tagProps: { type: 'info' } },
   },
   { type: 'info' },
 )
@@ -129,7 +132,24 @@ export const BizRequestStatusEnum = createNamedEnum(
     PENDING: { value: 'PENDING', label: '待回片', tagProps: { type: 'warning' } },
     PARTIAL: { value: 'PARTIAL', label: '部分回片', tagProps: { type: 'primary' } },
     DONE: { value: 'DONE', label: '已回齐', tagProps: { type: 'success' } },
+    CLOSED: { value: 'CLOSED', label: '已结束（含取消）', tagProps: { type: 'info' } },
     CANCELLED: { value: 'CANCELLED', label: '已取消', tagProps: { type: 'info' } },
+  },
+  { type: 'info' },
+)
+
+/** 菲林片逐条履历动作；主表仅保存当前状态。 */
+export const FilmCopyActionEnum = createNamedEnum(
+  {
+    REQUEST: { value: 'REQUEST', label: '申请建片', tagProps: { type: 'info' } },
+    RECEIVE: { value: 'RECEIVE', label: '确认回片', tagProps: { type: 'success' } },
+    CANCEL: { value: 'CANCEL', label: '取消申请', tagProps: { type: 'info' } },
+    ARCHIVE: { value: 'ARCHIVE', label: '封存', tagProps: { type: 'info' } },
+    DESTROY: { value: 'DESTROY', label: '销毁', tagProps: { type: 'danger' } },
+    SPLIT: { value: 'SPLIT', label: '拆片', tagProps: { type: 'warning' } },
+    SPLIT_IN: { value: 'SPLIT_IN', label: '由母片拆出', tagProps: { type: 'success' } },
+    LEGACY_REGISTER: { value: 'LEGACY_REGISTER', label: '历史申请补登', tagProps: { type: 'info' } },
+    LEGACY_SPLIT: { value: 'splitFilm', label: '拆片（历史记录）', tagProps: { type: 'info' } },
   },
   { type: 'info' },
 )
