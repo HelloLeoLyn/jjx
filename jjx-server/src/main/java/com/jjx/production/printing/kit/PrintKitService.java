@@ -37,6 +37,7 @@ public class PrintKitService {
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmPlateService filmPlates;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringQuery filmQuery;
+    @org.springframework.beans.factory.annotation.Autowired private StyleGateService styleGate;
 
     /** 产品级预检：产品关联图案的生效版本是否有可用网版。不冒充工单确认。 */
     public Map<String, Object> productPrecheck(long productId) {
@@ -112,7 +113,9 @@ public class PrintKitService {
         result.put("verified", verified);
         result.put("bindingModel",retiredModel?"RETIRED":filmModel?"FILM":"LEGACY");
         result.put("verificationMessage", verified ? null : "规范印刷快照缺失或不完整，网版需求未核验");
-        result.put("warnings", dieWarnings(((Number) order.get("productId")).longValue()));
+        List<String> warnings = new ArrayList<>(dieWarnings(((Number) order.get("productId")).longValue()));
+        if (styleGate != null) warnings.addAll(styleGate.disabledStyleWarnings(orderId));
+        result.put("warnings", warnings);
         boolean inkVerified = true;
         if (inks != null) {
             var ink = inks.checkOrder(orderId);

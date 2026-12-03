@@ -247,23 +247,9 @@ public class StyleDisableImpactService {
         }
     }
 
-    /** 递归查找引用：支持 styleId / styleNo / styleIds 三种写法。 */
+    /** 递归查找引用：支持 styleId / styleNo / styleIds 三种写法（实现见 StyleRefs）。 */
     static boolean references(JsonNode node, long styleId, String styleNo) {
-        if (node == null) return false;
-        if (node.isObject()) {
-            JsonNode id = node.get("styleId");
-            if (id != null && id.isNumber() && id.asLong() == styleId) return true;
-            JsonNode no = node.get("styleNo");
-            if (no != null && no.isTextual() && styleNo != null && !styleNo.isBlank() && styleNo.equals(no.asText())) return true;
-            JsonNode ids = node.get("styleIds");
-            if (ids != null && ids.isArray()) for (JsonNode value : ids) if (value.isNumber() && value.asLong() == styleId) return true;
-            for (Iterator<JsonNode> it = node.elements(); it.hasNext(); ) if (references(it.next(), styleId, styleNo)) return true;
-            return false;
-        }
-        if (node.isArray()) {
-            for (JsonNode value : node) if (references(value, styleId, styleNo)) return true;
-        }
-        return false;
+        return StyleRefs.references(node, styleId, styleNo);
     }
 
     private static String toJson(Object value) {

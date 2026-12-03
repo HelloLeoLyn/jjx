@@ -17,8 +17,10 @@ import java.util.Map;
 public class PrintKitGuard {
     private final PrintKitService kit;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.ink.InkKitService inks;
+    @org.springframework.beans.factory.annotation.Autowired private StyleGateService styleGate;
 
     public void requireReadyForStart(long orderId) {
+        if (styleGate != null) styleGate.requireActiveStyles(orderId);
         if (inks != null) {
             var ink = inks.checkOrder(orderId);
             if (!ink.verified()) throw new BusinessException(409, ink.message());
