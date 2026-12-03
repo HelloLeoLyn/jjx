@@ -45,6 +45,7 @@ class PrintChainServiceTest {
         row.put("frameId", 1L);
         row.put("stretchId", 2L);
         row.put("filmId", filmId);
+        row.put("position", "面板");
         return row;
     }
 
@@ -66,6 +67,7 @@ class PrintChainServiceTest {
         assertEquals(40L, ((Number) records.get(0).get("plateId")).longValue());
         assertEquals(10L, ((Number) records.get(0).get("filmId")).longValue());
         assertEquals(Boolean.TRUE, records.get(0).get("plateUsable"));
+        assertEquals("面板", records.get(0).get("platePosition"));
         assertEquals(1L, result.get("total"));
     }
 

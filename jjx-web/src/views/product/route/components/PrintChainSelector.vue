@@ -44,31 +44,19 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { filmModelApi } from '@/api/product/film'
 import { StyleStatusEnum } from '@/enums/product/film'
 import { ScreenPlateStatusEnum } from '@/enums/engineering/resource'
-
-interface ChainRow {
-  styleId: number
-  styleNo: string
-  name?: string | null
-  colorNo?: string | null
-  inkNo?: string | null
-  printSide?: string | null
-  finish?: string | null
-  mesh?: number | null
-  status?: string | null
-  filmId?: number | null
-  filmNo?: string | null
-  filmName?: string | null
-  designFileId?: number | null
-  plateId?: number | null
-  plateNo?: string | null
-  plateStatus?: string | null
-  plateUsable?: boolean | null
-}
+import {
+  buildChainFields,
+  clearChainFields,
+  parseChainSnapshot,
+  snapshotStyles,
+  type PrintChainRow,
+} from './printChain'
 
 const props = defineProps<{
   filmId?: number | null
   filmStyleJson?: string | null
   requirements?: string | null
+  processName?: string | null
   plateId?: number | null
   plateNo?: string | null
   productId?: number | null
@@ -77,19 +65,20 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ change: [patch: any] }>()
 
-const options = ref<ChainRow[]>([])
+const options = ref<PrintChainRow[]>([])
 const loading = ref(false)
 const error = ref('')
 let searchToken = 0
 
-
-const snapshot = computed<any>(() => parse(props.filmStyleJson))
-const styles = computed<ChainRow[]>(() => {
-  const list = snapshot.value?.styles
-  return Array.isArray(list) ? list : []
-})
+const snapshot = computed<any>(() => parseChainSnapshot(props.filmStyleJson))
+const styles = computed<any[]>(() => snapshotStyles(props.filmStyleJson))
 const styleCount = computed(() => styles.value.length)
 const multiStyle = computed(() => styles.value.length > 1)
+/** 当前已绑样式名，用于判断印序是否仍等于上一次自动带出的名字。 */
+const currentStyleName = computed(() => {
+  const style = styles.value[0]
+  return style ? String(style.name || '').trim() || String(style.styleNo || '').trim() : ''
+})
 const currentKey = computed(() =>
   props.filmId && styles.value.length
     ? `current:${props.filmId}:${styles.value[0]?.styleId ?? 0}:${props.plateId ?? 0}`
@@ -97,28 +86,23 @@ const currentKey = computed(() =>
 )
 const currentLabel = computed(() => {
   if (!props.filmId || !styles.value.length) return ''
-  const plate =
-    props.plateNo || (props.plateId ? `网版#${props.plateId}` : '未选建议网版')
-  return `${plate} / ${snapshot.value?.filmNo || `档案#${props.filmId}`} / ${styleText(styles.value[0])}`
+  const plate = props.plateNo || (props.plateId ? `网版#${props.plateId}` : '未选建议网版')
+  return `${plate} / ${snapshot.value?.filmNo || `档案#${props.filmId}`} / ${styleText(styles.value[0] as PrintChainRow)}`
 })
 const modelKey = computed(() => currentKey.value)
 
-function parse(raw: any) {
-  if (!raw) return null
+function parseRequirements(): any {
   try {
-    return typeof raw === 'string' ? JSON.parse(raw) : raw
+    const parsed = props.requirements ? JSON.parse(props.requirements) : {}
+    return parsed && typeof parsed === 'object' ? parsed : {}
   } catch {
-    return null
+    return {}
   }
 }
-function parseRequirements(): any {
-  const parsed = parse(props.requirements)
-  return parsed && typeof parsed === 'object' ? parsed : {}
-}
-function keyOf(row: ChainRow) {
+function keyOf(row: PrintChainRow) {
   return `chain:${row.filmId ?? 0}:${row.styleId}:${row.plateId ?? 0}`
 }
-function styleText(row: ChainRow) {
+function styleText(row: PrintChainRow) {
   const parts = [row.styleNo, row.name || ''].filter(Boolean).join(' ')
   const extra: string[] = []
   if (row.colorNo) extra.push(String(row.colorNo))
@@ -126,7 +110,7 @@ function styleText(row: ChainRow) {
   if (row.status === StyleStatusEnum.DRAFT.value) extra.push('草稿')
   return extra.length ? `${parts} · ${extra.join(' · ')}` : parts
 }
-function plateText(row: ChainRow) {
+function plateText(row: PrintChainRow) {
   if (!row.plateId) return '未晒版'
   const pending =
     row.plateStatus && row.plateStatus !== ScreenPlateStatusEnum.RELEASED.value
@@ -134,7 +118,7 @@ function plateText(row: ChainRow) {
       : ''
   return `${row.plateNo || `网版#${row.plateId}`}${pending}`
 }
-function labelOf(row: ChainRow) {
+function labelOf(row: PrintChainRow) {
   return `${plateText(row)} / ${row.filmId ? row.filmNo || `档案#${row.filmId}` : '未挂档案'} / ${styleText(row)}`
 }
 
@@ -170,65 +154,21 @@ function choose(value: string | null | undefined) {
   if (row) apply(row)
 }
 
-function apply(row: ChainRow) {
-  if (!row.filmId) {
+function apply(row: PrintChainRow) {
+  const fields = buildChainFields(row, props.requirements, props.processName, currentStyleName.value)
+  if (!fields) {
     error.value = '该样式还没有加入菲林档案，请先在菲林档案中关联后再绑定'
     return
   }
-  const style = {
-    styleId: row.styleId,
-    styleNo: row.styleNo,
-    name: row.name ?? null,
-    colorNo: row.colorNo ?? null,
-    inkColor: row.colorNo ?? '',
-    printSide: row.printSide ?? null,
-    finish: row.finish ?? null,
-    mesh: row.mesh ?? null,
-  }
-  const binding = {
-    model: 'FILM',
-    filmId: row.filmId,
-    filmNo: row.filmNo ?? null,
-    filmName: row.filmName ?? null,
-    designFileId: row.designFileId ?? null,
-    styles: [style],
-  }
-  const requirements = parseRequirements()
-  requirements.styles = [{ styleId: row.styleId, styleNo: row.styleNo, inkColor: row.colorNo ?? '' }]
-  // 目数默认取样式推荐目数，可改；已有上下限时不覆盖。
-  if (row.mesh && requirements.meshMin == null && requirements.meshMax == null) {
-    requirements.meshMin = row.mesh
-    requirements.meshMax = row.mesh
-  }
-  emit('change', {
-    filmId: row.filmId,
-    filmStyleJson: JSON.stringify(binding),
-    printRequirements: JSON.stringify(requirements),
-    defaultPlateId: row.plateId ?? null,
-    defaultPlateNo: row.plateNo ?? '',
-    defaultFrameNo: '',
-    // 选了新链即脱离旧图案版本身份，避免旧字段回显。
-    artworkVersionId: null,
-    artworkNo: '',
-    artworkName: '',
-    artworkVersionNo: '',
-  })
+  emit('change', fields)
 }
 
 function clearSelection() {
   const requirements = parseRequirements()
   delete requirements.styles
   emit('change', {
-    filmId: null,
-    filmStyleJson: null,
+    ...clearChainFields(currentStyleName.value, props.processName),
     printRequirements: JSON.stringify(requirements),
-    defaultPlateId: null,
-    defaultPlateNo: '',
-    defaultFrameNo: '',
-    artworkVersionId: null,
-    artworkNo: '',
-    artworkName: '',
-    artworkVersionNo: '',
   })
 }
 

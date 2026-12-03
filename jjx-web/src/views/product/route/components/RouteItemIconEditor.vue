@@ -267,9 +267,12 @@
             <span class="print-desc" style="color: #909399; font-size: 12px"
               >无标准工序库，逐行录入；每行一道印刷，按结构分（面板/上线/下线）</span
             >
-            <el-button type="warning" size="small" icon="Plus" @click="addPrintRow"
-              >＋ 添加印刷工序</el-button
-            >
+            <div class="print-buttons">
+              <el-button type="warning" size="small" icon="Plus" @click="addPrintRow"
+                >＋ 添加印刷工序</el-button
+              >
+              <el-button size="small" icon="Download" @click="openStyleLoad">从样式加载</el-button>
+            </div>
           </div>
           <el-tabs v-model="printActiveTab" type="border-card">
             <el-tab-pane
@@ -325,6 +328,7 @@
                       :film-id="row.filmId"
                       :film-style-json="row.filmStyleJson"
                       :requirements="row.printRequirements"
+                      :process-name="row.processName"
                       :plate-id="row.defaultPlateId"
                       :plate-no="row.defaultPlateNo"
                       :product-id="productId"
@@ -415,6 +419,13 @@
       </el-tab-pane>
     </el-tabs>
 
+    <StyleLoadDialog
+      v-model="styleLoadVisible"
+      :product-id="productId"
+      :existing-style-ids="existingBoundStyleIds"
+      @load="onStyleLoad"
+    />
+
     <!-- 作业说明弹窗：仅新增带作业说明的工序时使用；图标点击默认不弹层 -->
     <el-dialog v-model="indexDialogVisible" title="填写作业说明" width="380px" append-to-body>
       <div style="font-size: 13px; color: #606266; margin-bottom: 12px">
@@ -438,6 +449,14 @@
 
 <script setup lang="ts">
 import PrintChainSelector from './PrintChainSelector.vue'
+import StyleLoadDialog from './StyleLoadDialog.vue'
+import {
+  boundStyleId,
+  buildChainFields,
+  chainStyleName,
+  structureTabForPosition,
+  type PrintChainRow,
+} from './printChain'
 import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import Sortable from 'sortablejs'
 import RouteRemarkAutocomplete from './RouteRemarkAutocomplete.vue'
@@ -540,9 +559,9 @@ function filteredPrintRows(value: string) {
   return printRows.value.filter((row) => routeStructureTabValue(row.processCategory) === value)
 }
 
-/** 新增印刷空行（归属当前子结构 tab） */
-function addPrintRow() {
-  const row: any = {
+/** 印刷空行的初始字段；新增与从样式加载共用。 */
+function createPrintRow(): any {
+  return {
     itemId: generateTempItemId(),
     routingId: 0,
     processOrder: 0,
@@ -575,7 +594,48 @@ function addPrintRow() {
     hasIndex: 0,
     indexNumber: null,
   }
-  printRows.value.push(row)
+}
+
+/** 新增印刷空行（归属当前子结构 tab） */
+function addPrintRow() {
+  printRows.value.push(createPrintRow())
+}
+
+/** 从样式加载弹窗：勾选样式一次生成多道工序；已存在/无档案跳过。 */
+const styleLoadVisible = ref(false)
+const existingBoundStyleIds = computed(() =>
+  printRows.value.map((row) => boundStyleId(row.filmStyleJson)).filter((id) => id > 0)
+)
+function openStyleLoad() {
+  if (!props.productId) {
+    ElMessage.warning('请先选择产品后再从样式加载')
+    return
+  }
+  styleLoadVisible.value = true
+}
+function onStyleLoad(rows: PrintChainRow[]) {
+  let added = 0
+  let skipped = 0
+  const seen = new Set(existingBoundStyleIds.value)
+  for (const chain of rows || []) {
+    const fields = buildChainFields(chain, null, '', '')
+    if (!fields || seen.has(Number(chain.styleId))) {
+      skipped += 1
+      continue
+    }
+    const row = createPrintRow()
+    Object.assign(row, fields)
+    row.processName = fields.processName || chainStyleName(chain)
+    row.processCategory = structureTabForPosition(chain.platePosition, PRINT_TABS) || printActiveTab.value
+    row.customProcessParams = JSON.stringify({ printName: row.processName })
+    printRows.value.push(row)
+    seen.add(Number(chain.styleId))
+    added += 1
+  }
+  if (added) syncToParent()
+  ElMessage[added ? 'success' : 'warning'](
+    `已加载 ${added} 道印刷工序${skipped ? `，跳过 ${skipped} 项（已存在或无档案）` : ''}`
+  )
 }
 
 /** 印刷参数读取/写入（customProcessParams JSON） */
@@ -1427,6 +1487,11 @@ defineExpose({
 }
 .route-item-icon-editor {
   margin-top: 10px;
+}
+
+.print-buttons {
+  display: flex;
+  gap: 8px;
 }
 
 .work-instruction-cell {

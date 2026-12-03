@@ -77,7 +77,7 @@ public class PrintChainQuery {
         if (styleIds == null || styleIds.isEmpty()) return List.of();
         return jdbc.queryForList("""
             SELECT jt.style_id AS styleId, p.plate_id AS plateId, p.plate_no AS plateNo, p.status,
-                   p.frame_id AS frameId, p.stretch_id AS stretchId, jt.film_id AS filmId
+                   p.position AS position, p.frame_id AS frameId, p.stretch_id AS stretchId, jt.film_id AS filmId
               FROM engineering_screen_plate p
               CROSS JOIN JSON_TABLE(p.sources_json, '$[*]' COLUMNS (
                    film_id BIGINT PATH '$.filmId' NULL ON EMPTY,

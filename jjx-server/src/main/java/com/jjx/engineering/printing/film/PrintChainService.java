@@ -82,6 +82,7 @@ public class PrintChainService {
         row.put("plateId", plate == null ? null : plate.get("plateId"));
         row.put("plateNo", plate == null ? null : plate.get("plateNo"));
         row.put("plateStatus", state == null ? null : state.get("plateStatus"));
+        row.put("platePosition", plate == null ? null : plate.get("position"));
         row.put("plateUsable", state == null ? null : state.get("plateUsable"));
         return row;
     }

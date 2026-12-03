@@ -1,0 +1,158 @@
+/**
+ * 印刷链（网版/菲林/样式）前端共用规则（任务码 dev-20261203-022）：
+ * 选择/批量加载都走同一套「链 → 行字段」转换，避免两处口径漂移。
+ */
+export interface PrintChainRow {
+  styleId: number
+  styleNo: string
+  name?: string | null
+  colorNo?: string | null
+  inkNo?: string | null
+  printSide?: string | null
+  finish?: string | null
+  mesh?: number | null
+  status?: string | null
+  filmId?: number | null
+  filmNo?: string | null
+  filmName?: string | null
+  designFileId?: number | null
+  plateId?: number | null
+  plateNo?: string | null
+  plateStatus?: string | null
+  plateUsable?: boolean | null
+  platePosition?: string | null
+}
+
+export interface StructureTab {
+  value: string
+  label: string
+}
+
+export function parseChainSnapshot(raw?: string | null): any {
+  if (!raw) return null
+  try {
+    return typeof raw === 'string' ? JSON.parse(raw) : raw
+  } catch {
+    return null
+  }
+}
+
+export function snapshotStyles(raw?: string | null): any[] {
+  const list = parseChainSnapshot(raw)?.styles
+  return Array.isArray(list) ? list : []
+}
+
+/** 行内唯一绑定的样式 ID；旧版/多样式/解析失败返回 0。 */
+export function boundStyleId(raw?: string | null): number {
+  const styles = snapshotStyles(raw)
+  return styles.length === 1 ? Number(styles[0]?.styleId) || 0 : 0
+}
+
+/** 印序默认名：样式名称，空名回落样式号。 */
+export function chainStyleName(row: PrintChainRow): string {
+  return String(row.name || '').trim() || String(row.styleNo || '').trim()
+}
+
+/** 样式链列表按样式归组：同一产品下每样式只出一行，优先可用版、其次任意版、最后无版。 */
+export function pickChainPerStyle(records: PrintChainRow[]): PrintChainRow[] {
+  const picked = new Map<number, PrintChainRow>()
+  const score = (row: PrintChainRow) =>
+    row.plateUsable === true ? 3 : row.plateId ? 2 : row.filmId ? 1 : 0
+  for (const row of records || []) {
+    const styleId = Number(row?.styleId) || 0
+    if (!styleId) continue
+    const current = picked.get(styleId)
+    if (!current || score(row) > score(current)) picked.set(styleId, row)
+  }
+  return [...picked.values()]
+}
+
+/** 版位 → 结构页签；版位是自由文本，按标签精确匹配或包含匹配，匹配不到返回空串。 */
+export function structureTabForPosition(position: string | null | undefined, tabs: StructureTab[]): string {
+  const text = String(position || '').trim()
+  if (!text) return ''
+  const exact = tabs.find((tab) => tab.label === text)
+  if (exact) return exact.value
+  const partial = tabs.find((tab) => tab.label && text.includes(tab.label))
+  return partial?.value || ''
+}
+
+/**
+ * 一条链 → 印刷行字段。requirements 用于保留既有目数/张力/位置；
+ * processName 仅在该行为空或仍等于上一个样式名时替换，手填名不覆盖。
+ */
+export function buildChainFields(
+  row: PrintChainRow,
+  requirements?: string | null,
+  processName?: string | null,
+  currentStyleName?: string | null,
+  options: { autoName?: boolean } = {}
+): Record<string, any> | null {
+  if (!row?.filmId) return null
+  const style = {
+    styleId: row.styleId,
+    styleNo: row.styleNo,
+    name: row.name ?? null,
+    colorNo: row.colorNo ?? null,
+    inkColor: row.colorNo ?? '',
+    printSide: row.printSide ?? null,
+    finish: row.finish ?? null,
+    mesh: row.mesh ?? null,
+  }
+  const binding = {
+    model: 'FILM',
+    filmId: row.filmId,
+    filmNo: row.filmNo ?? null,
+    filmName: row.filmName ?? null,
+    designFileId: row.designFileId ?? null,
+    styles: [style],
+  }
+  let parsed: any = {}
+  try {
+    parsed = requirements ? JSON.parse(requirements) : {}
+  } catch {
+    parsed = {}
+  }
+  const nextRequirements: any = parsed && typeof parsed === 'object' ? parsed : {}
+  nextRequirements.styles = [{ styleId: row.styleId, styleNo: row.styleNo, inkColor: row.colorNo ?? '' }]
+  if (row.mesh && nextRequirements.meshMin == null && nextRequirements.meshMax == null) {
+    nextRequirements.meshMin = row.mesh
+    nextRequirements.meshMax = row.mesh
+  }
+  const fields: Record<string, any> = {
+    filmId: row.filmId,
+    filmStyleJson: JSON.stringify(binding),
+    printRequirements: JSON.stringify(nextRequirements),
+    defaultPlateId: row.plateId ?? null,
+    defaultPlateNo: row.plateNo ?? '',
+    defaultFrameNo: '',
+    artworkVersionId: null,
+    artworkNo: '',
+    artworkName: '',
+    artworkVersionNo: '',
+  }
+  const name = String(processName || '').trim()
+  const previous = String(currentStyleName || '').trim()
+  const autoName = chainStyleName(row)
+  if (options.autoName !== false && (!name || (previous && name === previous))) fields.processName = autoName
+  return fields
+}
+
+/** 清空链时，若印序仍是上一个样式名则一并清空；手填名保留。 */
+export function clearChainFields(rawStyleName?: string | null, processName?: string | null): Record<string, any> {
+  const fields: Record<string, any> = {
+    filmId: null,
+    filmStyleJson: null,
+    defaultPlateId: null,
+    defaultPlateNo: '',
+    defaultFrameNo: '',
+    artworkVersionId: null,
+    artworkNo: '',
+    artworkName: '',
+    artworkVersionNo: '',
+  }
+  const name = String(processName || '').trim()
+  const autoName = String(rawStyleName || '').trim()
+  if (name && autoName && name === autoName) fields.processName = ''
+  return fields
+}

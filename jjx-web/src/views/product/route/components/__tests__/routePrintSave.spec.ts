@@ -3,6 +3,7 @@ import { defineComponent, nextTick } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import RouteFormDialog from '../RouteFormDialog.vue'
 import PrintChainSelector from '../PrintChainSelector.vue'
+import StyleLoadDialog from '../StyleLoadDialog.vue'
 import { productRouteApi } from '@/api/product/routing'
 import { printingSearchApi } from '@/api/engineering/printingSearch'
 import { ElMessageBox } from 'element-plus'
@@ -100,6 +101,12 @@ async function open() {
   await flushPromises()
   return wrapper
 }
+async function addPrintEmpty(wrapper: ReturnType<typeof mount>) {
+  const add = wrapper.findAll('button').find((button) => button.text().includes('添加印刷工序'))!
+  await add.trigger('click')
+  await nextTick()
+  await flushPromises()
+}
 async function addPrint(wrapper: ReturnType<typeof mount>, name: string) {
   const add = wrapper.findAll('button').find((button) => button.text().includes('添加印刷工序'))!
   await add.trigger('click')
@@ -150,6 +157,49 @@ describe('印刷链单选与历史回读', () => {
     expect(selector.props('filmId')).toBe(10)
     expect(selector.props('plateId')).toBe(40)
     expect(JSON.parse(selector.props('filmStyleJson')! as string).styles[0].styleId).toBe(20)
+  })
+  it('印序为空时选链带出样式名称，手填印序不被覆盖', async () => {
+    const auto = await open(); await addPrintEmpty(auto)
+    await chooseChain(auto, 20)
+    await save(auto)
+    expect(stored.items[0].processName).toBe('正面')
+    const manual = await open(); await addPrint(manual, '第一道丝印')
+    await chooseChain(manual, 20)
+    await save(manual)
+    expect(stored.items[0].processName).toBe('第一道丝印')
+  })
+  it('清空链时清掉自动带出的印序，改手填后按手填保存', async () => {
+    const w = await open(); await addPrintEmpty(w)
+    const state = await chooseChain(w, 20)
+    const editor = w.findComponent({ name: 'RouteItemIconEditor' })
+    const row = (editor.vm as any).$.setupState.printRows[0]
+    state.clearSelection(); await nextTick()
+    expect(row.processName).toBe('')
+    row.processName = '手填印序'; await nextTick()
+    await save(w)
+    expect(stored.items[0].processName).toBe('手填印序')
+  })
+  it('从样式加载按样式生成多行，已存在样式再次加载被跳过', async () => {
+    const w = await open()
+    const editor = w.findComponent({ name: 'RouteItemIconEditor' })
+    const state = (editor.vm as any).$.setupState
+    state.openStyleLoad()
+    const dialog = w.findComponent(StyleLoadDialog)
+    const dstate = (dialog.vm as any).$.setupState
+    await dstate.load()
+    dstate.selected = [dstate.options.find((item: any) => item.styleId === 20)]
+    dstate.confirm()
+    await nextTick(); await flushPromises()
+    expect(state.printRows).toHaveLength(1)
+    expect(state.printRows[0]).toMatchObject({ processName: '正面', filmId: 10, defaultPlateId: 40 })
+    state.openStyleLoad()
+    await dstate.load()
+    dstate.selected = [dstate.options.find((item: any) => item.styleId === 20)]
+    dstate.confirm()
+    await nextTick(); await flushPromises()
+    expect(state.printRows).toHaveLength(1)
+    await save(w)
+    expect(stored.items[0]).toMatchObject({ processName: '正面', filmId: 10, defaultPlateId: 40 })
   })
   it('改选另一条链替换成单一样式，保留固定要求与显式空色号', async () => {
     const w = await open(); await addPrint(w, '替换样式')
