@@ -112,7 +112,7 @@ export const FilmRecordStatusEnum = createNamedEnum(
 )
 
 /**
- * 印刷样式状态（style.status，dev-20261202-020）：新建默认草稿；启用后锁定不可改；停用只能另建。
+ * 印刷样式状态：新建默认草稿；启用后内容锁定；停用不可编辑，可填写原因后重新启用。
  */
 export const StyleStatusEnum = createNamedEnum(
   {

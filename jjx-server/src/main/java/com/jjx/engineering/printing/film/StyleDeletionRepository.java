@@ -1,5 +1,6 @@
 package com.jjx.engineering.printing.film;
 
+import com.jjx.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -7,8 +8,41 @@ import org.springframework.stereotype.Repository;
 /** 样式聚合删除写模型：按主键锁定/删除，引用由既有读模型逐表核查，无 JOIN。 */
 @Repository
 @RequiredArgsConstructor
-public class StyleDeletionRepository {
+public class StyleDeletionRepository implements DisableImpactCoordinator.Root {
     private final JdbcTemplate jdbc;
+
+    java.util.Map<Long,String> lockStatuses(java.util.Collection<Long> styleIds){
+        var result=new java.util.LinkedHashMap<Long,String>();if(styleIds.isEmpty())return result;
+        var ids=new java.util.TreeSet<>(styleIds);
+        for(var row:jdbc.queryForList("SELECT style_id,status FROM style WHERE style_id IN ("+FilmQuery.marks(ids.size())+") ORDER BY style_id FOR SHARE",ids.toArray()))result.put(((Number)row.get("style_id")).longValue(),java.util.Objects.toString(row.get("status"),""));
+        return result;
+    }
+
+    @Override public DisableImpactCoordinator.Source load(long id) {
+        var rows=jdbc.query("SELECT style_id,style_no,status,lock_version,product_id FROM style WHERE style_id=?",
+            (rs,n)->new DisableImpactCoordinator.Source("STYLE",rs.getLong("style_id"),rs.getString("style_no"),rs.getInt("lock_version"),rs.getString("status"),(Long)rs.getObject("product_id")),id);
+        if(rows.isEmpty())throw new BusinessException(404,"样式不存在");
+        return rows.getFirst();
+    }
+    @Override public DisableImpactCoordinator.Source lock(long id,java.util.Collection<Long> targets) {
+        var ids=new java.util.TreeSet<Long>(targets);ids.add(id);
+        jdbc.queryForList("SELECT style_id FROM style WHERE style_id IN ("+FilmQuery.marks(ids.size())+") ORDER BY style_id FOR UPDATE",ids.toArray());
+        return load(id);
+    }
+    @Override public void disable(DisableImpactCoordinator.Source source,String user) {
+        int updated=jdbc.update("UPDATE style SET status='DISABLED',lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE style_id=? AND lock_version=?",user,source.id(),source.revision());
+        if(updated!=1)throw new BusinessException(409,"样式已变化，请刷新后重试");
+    }
+    void activate(long id,int expectedRevision,String reason,String user) {
+        var source=lock(id,java.util.List.of());
+        if(source.revision()!=expectedRevision)throw new BusinessException(409,"样式已变化，请刷新后重试");
+        if(FilmService.STATUS_ACTIVE.equals(source.status()))throw new BusinessException(409,"样式已启用");
+        jdbc.update("UPDATE style SET status='ACTIVE',lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE style_id=?",user,id);
+        jdbc.update("""
+            INSERT INTO engineering_resource_maintenance(resource_type,resource_id,action_type,before_status,after_status,operator,description,batch_request_id,result_snapshot)
+            VALUES('STYLE',?,'ACTIVATE',?,'ACTIVE',?,?,?,?)
+            """,id,source.status(),user,reason,java.util.UUID.randomUUID().toString(),MaintenanceAuditRepository.json(java.util.Map.of("before",source,"afterStatus","ACTIVE","afterRevision",expectedRevision+1)));
+    }
 
     public record Style(long id, String styleNo, String status, int revision) {}
 

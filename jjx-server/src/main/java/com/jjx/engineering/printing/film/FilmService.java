@@ -173,7 +173,7 @@ public class FilmService {
             for (long styleId : removed) requireNoCopyCoverage(styleId);
             for (long styleId : removed)
                 jdbc.update("DELETE FROM film_style_rel WHERE film_id=? AND style_id=?", filmId, styleId);
-            // 编辑时从样式库新增的引用也必须落关联；只检查存在性，不限制启用状态。
+            // 已有历史引用可保留；新增引用不得选择停用样式。
             attachStyles(filmId, command.styles().stream()
                     .filter(input -> input != null && input.styleId() != null && !before.contains(input.styleId()))
                     .toList(), user);
@@ -302,23 +302,17 @@ public class FilmService {
     /** 启用/停用：启用=定稿锁定；停用后仍被引用时同样不可改。 */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> changeStyleStatus(long styleId, String target) {
-        String user = requireUser();
-        check(STATUS_ACTIVE.equals(target) || "DISABLED".equals(target), "只支持启用或停用");
-        Map<String, Object> style = query.style(styleId);
-        if (style == null) throw new BusinessException(404, "样式不存在");
-        String current = Objects.toString(style.get("status"), "");
-        check(!target.equals(current), "样式已是该状态");
-        if (STATUS_ACTIVE.equals(target)) {
-            jdbc.update("UPDATE style SET status=?, lock_version=lock_version+1, update_by=?, update_time=NOW(3) WHERE style_id=?",
-                    STATUS_ACTIVE, user, styleId);
-        } else {
-            jdbc.update("UPDATE style SET status=?, lock_version=lock_version+1, update_by=?, update_time=NOW(3) WHERE style_id=?",
-                    "DISABLED", user, styleId);
-        }
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("styleId", styleId);
-        result.put("status", target);
-        return result;
+        throw new BusinessException(409,"请通过停用影响确认或填写原因后重新启用");
+    }
+
+    @Transactional(isolation=Isolation.READ_COMMITTED,rollbackFor=Exception.class)
+    public Map<String,Object> activateStyle(long styleId,FilmCommands.Activate input){
+        String user=requireUser();
+        check(input!=null&&input.expectedRevision()!=null,"请刷新样式版本");
+        String reason=input.reason()==null?"":input.reason().trim();
+        check(!reason.isEmpty()&&reason.length()<=300,"启用原因必填且不超过300字");
+        styleDeletion.activate(styleId,input.expectedRevision(),reason,user);
+        return Map.of("styleId",styleId,"status",STATUS_ACTIVE,"revision",input.expectedRevision()+1);
     }
 
     /** 删除规则只在后端维护；行锁与外键保护并发启用、关联及删除。 */
@@ -353,6 +347,7 @@ public class FilmService {
         check(name != null, "请填写样式名称");
         if (input.mesh() != null) check(input.mesh() > 0, "目数必须大于 0");
         String status = optionalText(input.status(), 20, "状态");
+        check(status==null||status.equals(style.get("status")),"编辑不能改变启停状态，请使用启用或停用影响确认入口");
         check(status == null || STATUS_ACTIVE.equals(status) || "DISABLED".equals(status) || STYLE_DRAFT.equals(status),
                 "样式状态只能是 DRAFT、ACTIVE 或 DISABLED");
         boolean clearImage = Boolean.TRUE.equals(input.clearImage());
@@ -446,6 +441,7 @@ public class FilmService {
         result.put("requestNo", requestNo);
         result.put("filmId", filmId);
         result.put("status", "PENDING");
+        result.put("warnings",query.stylesOfFilms(subtree).stream().filter(s->FilmEngineeringQuery.STYLE_DISABLED.equals(s.get("status"))).map(s->"样式 "+s.get("styleNo")+" 已停用；本次出片保留历史引用").distinct().toList());
         return result;
     }
 
@@ -686,12 +682,14 @@ public class FilmService {
     private List<Long> attachStyles(long filmId, List<FilmCommands.StyleInput> inputs, String user) {
         List<Long> attached = new ArrayList<>();
         if (inputs == null) return attached;
+        var statuses=styleDeletion.lockStatuses(inputs.stream().filter(Objects::nonNull).map(FilmCommands.StyleInput::styleId).filter(Objects::nonNull).distinct().toList());
         for (FilmCommands.StyleInput input : inputs) {
             if (input == null) continue;
             long styleId;
             if (input.styleId() != null) {
-                String styleStatus = query.styleStatuses(List.of(input.styleId())).get(input.styleId());
+                String styleStatus = statuses.get(input.styleId());
                 check(styleStatus != null, "样式不存在：" + input.styleId());
+                check(!FilmEngineeringQuery.STYLE_DISABLED.equals(styleStatus),"停用样式不能用于新增档案关联："+input.styleId());
                 styleId = input.styleId();
             } else {
                 styleId = createStyleInternal(input, user);

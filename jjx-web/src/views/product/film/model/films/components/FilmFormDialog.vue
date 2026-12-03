@@ -336,7 +336,7 @@ const pickPageNum = ref(1)
 const pickPageSize = ref(10)
 const pickTotal = ref(0)
 const pickSelection = ref<any[]>([])
-function canPickStyle(row: any) { return !pickedStyleIds.value.has(Number(row.styleId)) }
+function canPickStyle(row: any) { return row.status !== styleStatusEnum.DISABLED.value && !pickedStyleIds.value.has(Number(row.styleId)) }
 function onPickSelection(list: any[]) { pickSelection.value = list }
 function openStylePicker() { pickKeyword.value = ''; pickSelection.value = []; pickPageNum.value = 1; void loadPickStyles(1); pickVisible.value = true }
 async function loadPickStyles(page: number) {
@@ -359,7 +359,7 @@ function confirmPick() {
   let added = 0
   for (const style of pickSelection.value) {
     const styleId = Number(style.styleId)
-    if (!styleId || pickedStyleIds.value.has(styleId)) continue
+    if (!styleId || !canPickStyle(style)) continue
     rows.value.push({
       styleId,
       styleNo: style.styleNo,

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import Dialog from '../StyleDisableImpactDialog.vue'
 
-const api = vi.hoisted(() => ({ disableImpact: vi.fn(), applyDisableImpact: vi.fn(), styles: vi.fn() }))
+const api = vi.hoisted(() => ({ disableImpact: vi.fn(), applyDisableImpact: vi.fn(), disableCandidates: vi.fn() }))
 const messages = vi.hoisted(() => ({ warning: vi.fn(), success: vi.fn(), error: vi.fn() }))
 vi.mock('@/api/product/film', () => ({ filmModelApi: api }))
 vi.mock('element-plus', async (original) => ({ ...(await original<typeof import('element-plus')>()), ElMessage: messages }))
@@ -11,7 +11,7 @@ const preview = {
   style: { styleId: 5, styleNo: 'ST5', name: '正面', status: 'ACTIVE', revision: 2 },
   productId: 1,
   groups: [
-    { type: 'FILM', label: '档案', writable: true, items: [{ filmId: 1, filmNo: 'PF-1', name: '面板', styleCount: 1, onlyThisStyle: true, allowedActions: ['REBIND'], recommended: 'REBIND' }] },
+    { type: 'FILM', label: '档案', writable: true, items: [{ id: 1, no: 'PF-1', filmId: 1, filmNo: 'PF-1', editable: true, name: '面板', styleCount: 1, onlyThisStyle: true, allowedActions: ['REBIND'], recommended: 'REBIND' }] },
     { type: 'FILM_COPY', label: '实体片', writable: false, items: [] },
     { type: 'SCREEN_PLATE', label: '网版', writable: false, items: [] },
     { type: 'SPEC_VERSION', label: '规范版本', writable: false, items: [] },
@@ -34,7 +34,7 @@ function mountDialog() {
 beforeEach(() => {
   vi.clearAllMocks()
   api.disableImpact.mockResolvedValue({ data: preview })
-  api.styles.mockResolvedValue({ data: { records: [{ styleId: 9, styleNo: 'ST9', name: '目标', status: 'ACTIVE', productId: 1 }] } })
+  api.disableCandidates.mockResolvedValue({ data: { records: [{ styleId: 9, styleNo: 'ST9', name: '目标', status: 'ACTIVE', productId: 1 }], total: 1 } })
   api.applyDisableImpact.mockResolvedValue({ data: {} })
 })
 
@@ -66,7 +66,7 @@ describe('样式停用影响确认', () => {
         style: { styleId: 5, styleNo: 'ST5', name: '正面', status: 'ACTIVE', revision: 2 },
         productId: 1,
         groups: [
-          { type: 'ROUTING_ITEM', label: '工艺路线', writable: true, items: [{ itemId: 27, filmId: 1, processName: '反印小保护膜', routeCode: 'R-1', routeVersion: 'V1.0', approveStatus: 1, isCurrent: 0, editable: true, allowedActions: ['KEEP', 'REBIND'], recommended: 'KEEP' }] },
+          { type: 'ROUTING_ITEM', label: '工艺路线', writable: true, items: [{ id: 27, no: 'R-1 V1.0', itemId: 27, filmId: 1, processName: '反印小保护膜', routeCode: 'R-1', routeVersion: 'V1.0', approveStatus: 1, isCurrent: 0, editable: true, allowedActions: ['KEEP', 'REBIND'], recommended: 'KEEP' }] },
         ],
         summary: { FILM: 0, FILM_COPY: 0, SCREEN_PLATE: 0, SPEC_VERSION: 0, ROUTING_ITEM: 1 },
       },
@@ -101,6 +101,89 @@ describe('样式停用影响确认', () => {
       }),
     )
     expect(messages.success).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('已批准路线按行只读，即使同组存在可编辑路线也不提交只读行', async () => {
+    api.disableImpact.mockResolvedValue({ data: { ...preview, groups: [
+      { type: 'ROUTING_ITEM', label: '工艺路线', writable: true, items: [
+        { id: 20, no: 'R20', editable: false, allowedActions: ['KEEP'], recommended: 'KEEP', detail: '请新建路线版本' },
+        { id: 21, no: 'R21', editable: true, allowedActions: ['KEEP', 'REBIND'], recommended: 'KEEP' },
+      ] },
+    ] } })
+    const wrapper = mountDialog(); await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    state.reason = '停用'; await state.submit()
+    expect(wrapper.text()).toContain('只读保留')
+    expect(wrapper.text()).toContain('请新建路线版本')
+    expect(api.applyDisableImpact.mock.calls[0][1].items).toEqual([{ type: 'ROUTING_ITEM', id: 21, action: 'KEEP', rebindStyleId: undefined }])
+    wrapper.unmount()
+  })
+
+  it('失败后原内容重试复用请求号，内容变化才换号', async () => {
+    api.applyDisableImpact.mockRejectedValue(new Error('响应丢失'))
+    const wrapper = mountDialog(); await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    state.reason = '原原因'; state.setRebind(state.data.groups[0].items[0], 'FILM', 9)
+    await state.submit(); await state.submit()
+    expect(api.applyDisableImpact.mock.calls[0][1].requestId).toBe(api.applyDisableImpact.mock.calls[1][1].requestId)
+    state.reason = '新原因'; await state.submit()
+    expect(api.applyDisableImpact.mock.calls[2][1].requestId).not.toBe(api.applyDisableImpact.mock.calls[0][1].requestId)
+    wrapper.unmount()
+  })
+
+  it('候选按对象分页搜索，不从全样式第一页截取', async () => {
+    const wrapper = mountDialog(); await flushPromises()
+    const state = (wrapper.vm as any).$.setupState, row = state.data.groups[0].items[0]
+    api.disableCandidates.mockResolvedValueOnce({ data: { records: [{ styleId: 130, styleNo: 'ST130' }], total: 150 } })
+    await state.searchCandidates(row, 'FILM', 'ST', 6)
+    expect(api.disableCandidates).toHaveBeenCalledWith(5, { type: 'FILM', objectId: 1, keyword: 'ST', pageNum: 6, pageSize: 20 })
+    expect(state.candidateState(row, 'FILM').total).toBe(150)
+    expect(state.candidateState(row, 'FILM').records[0].styleId).toBe(130)
+    wrapper.unmount()
+  })
+
+  it('候选旧响应不能覆盖新搜索结果', async () => {
+    const wrapper = mountDialog(); await flushPromises()
+    const state = (wrapper.vm as any).$.setupState, row = state.data.groups[0].items[0]
+    let resolveOld: any
+    api.disableCandidates.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+    const old = state.searchCandidates(row, 'FILM', 'old')
+    api.disableCandidates.mockResolvedValueOnce({ data: { records: [{ styleId: 9 }], total: 1 } })
+    await state.searchCandidates(row, 'FILM', 'new')
+    resolveOld({ data: { records: [{ styleId: 8 }], total: 1 } }); await old
+    expect(state.candidateState(row, 'FILM').records[0].styleId).toBe(9)
+    wrapper.unmount()
+  })
+
+  it('展示默认未改；选择后更新标记；无产品时明确候选不限产品', async () => {
+    api.disableImpact.mockResolvedValue({ data: { ...preview, productId: null } })
+    const wrapper = mountDialog(); await flushPromises()
+    expect(wrapper.text()).toContain('默认未改'); expect(wrapper.text()).toContain('不限制产品')
+    const state = (wrapper.vm as any).$.setupState
+    state.setRebind(state.data.groups[0].items[0], 'FILM', 9); await flushPromises()
+    expect(wrapper.text()).toContain('已确认选择')
+    wrapper.unmount()
+  })
+
+  it('预览失败禁止提交，关闭后旧预览响应不回填', async () => {
+    api.disableImpact.mockRejectedValueOnce(new Error('预览失败'))
+    const wrapper = mountDialog(); await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    await state.submit(); expect(api.applyDisableImpact).not.toHaveBeenCalled()
+    let resolveOld: any
+    api.disableImpact.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+    const loading = state.load(); await wrapper.setProps({ modelValue: false })
+    resolveOld({ data: preview }); await loading
+    expect(state.data).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('adapter新增分组不需要改弹窗主流程', async () => {
+    const adapter = { preview: vi.fn().mockResolvedValue({ data: { ...preview, groups: [{ type: 'OTHER', label: '其它对象', items: [{ id: 66, no: 'X66', editable: true, allowedActions: ['KEEP'], recommended: 'KEEP' }] }] } }), candidates: vi.fn(), apply: vi.fn().mockResolvedValue({ data: {} }) }
+    const wrapper = mount(Dialog, { props: { modelValue: true, styleId: 5, adapter }, global: globalConfig }); await flushPromises()
+    const state = (wrapper.vm as any).$.setupState; state.reason = '原因'; await state.submit()
+    expect(adapter.apply.mock.calls[0][1].items).toEqual([{ type: 'OTHER', id: 66, action: 'KEEP', rebindStyleId: undefined }])
     wrapper.unmount()
   })
 })

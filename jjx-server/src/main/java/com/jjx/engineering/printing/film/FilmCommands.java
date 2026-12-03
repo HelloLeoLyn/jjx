@@ -8,6 +8,8 @@ import java.util.List;
 public final class FilmCommands {
     private FilmCommands() {}
 
+    public record Activate(Integer expectedRevision,String reason) {}
+
     /** 新建样式：给了 styleId 复用已有，否则按字段新建（编号由后端生成）。 */
     public record StyleInput(Long styleId, String name, String colorNo, String inkNo,
                              String printSide, String finish, Integer mesh,

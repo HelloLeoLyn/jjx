@@ -56,12 +56,15 @@ class FilmStyleSelectionTest {
     List<Long> linked(long filmId) {
         return db.queryForList("SELECT style_id FROM film_style_rel WHERE film_id=? ORDER BY style_id",Long.class,filmId);
     }
-    @Test void createAcceptsAllStatusesAndRelationRemainsUnique() {
-        long id = create(List.of(style(1),style(2),style(3),style(1)));
-        assertEquals(List.of(1L,2L,3L),linked(id));
+    @Test void createAcceptsDraftAndActiveButRejectsDisabled() {
+        long id = create(List.of(style(1),style(2),style(1)));
+        assertEquals(List.of(1L,2L),linked(id));
+        assertThrows(BusinessException.class,()->create(List.of(style(3))));
     }
-    @Test void editAddsLibraryReferencesOfAllStatusesAndReopenReadsThem() {
+    @Test void editRejectsNewDisabledReferenceButPreservesExistingHistory() {
         long id = create(List.of(style(2)));
+        assertThrows(BusinessException.class,()->tx.execute(s -> service.update(id,new FilmCommands.Update("修改",null,allStyles(),0))));
+        db.update("INSERT INTO film_style_rel(film_id,style_id) VALUES(?,3)",id);
         var saved = tx.execute(s -> service.update(id,new FilmCommands.Update("修改",null,allStyles(),0)));
         assertEquals(List.of(1L,2L,3L),saved.get("styleIds"));
         assertEquals(List.of(1L,2L,3L),linked(id));

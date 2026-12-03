@@ -155,6 +155,10 @@ function choose(value: string | null | undefined) {
 }
 
 function apply(row: PrintChainRow) {
+  if (row.status === StyleStatusEnum.DISABLED.value) {
+    error.value = '该样式已停用，请选择其它样式'
+    return
+  }
   const fields = buildChainFields(row, props.requirements, props.processName, currentStyleName.value)
   if (!fields) {
     error.value = '该样式还没有加入菲林档案，请先在菲林档案中关联后再绑定'

@@ -212,12 +212,12 @@ public class FilmQuery {
 
     /** 停用影响：引用该样式的档案及每个档案的样式数。 */
     List<Map<String, Object>> filmsOfStyle(long styleId) {
-        return jdbc.queryForList("""
-            SELECT f.film_id AS filmId, f.film_no AS filmNo, f.name, f.status,
-                   (SELECT COUNT(*) FROM film_style_rel x WHERE x.film_id=f.film_id) AS styleCount
-            FROM film_style_rel r JOIN film f ON f.film_id=r.film_id
-            WHERE r.style_id=? ORDER BY f.film_no
-            """, styleId);
+        var ids=filmIdsOfStyle(styleId);if(ids.isEmpty())return List.of();
+        var counts=new HashMap<Long,Integer>();
+        for(var row:jdbc.queryForList("SELECT film_id AS filmId,COUNT(*) AS c FROM film_style_rel WHERE film_id IN ("+marks(ids.size())+") GROUP BY film_id",ids.toArray()))counts.put(((Number)row.get("filmId")).longValue(),((Number)row.get("c")).intValue());
+        var rows=jdbc.queryForList("SELECT film_id AS filmId,film_no AS filmNo,name,status FROM film WHERE film_id IN ("+marks(ids.size())+") ORDER BY film_no",ids.toArray());
+        for(var row:rows)row.put("styleCount",counts.getOrDefault(((Number)row.get("filmId")).longValue(),0));
+        return rows;
     }
 
     List<Map<String, Object>> copiesOfStyle(long styleId) {
@@ -250,6 +250,24 @@ public class FilmQuery {
               AND (i.snapshot_json LIKE ? OR i.snapshot_json LIKE ?)
             ORDER BY v.id DESC, i.resource_type
             """, "%" + no + "%", "%" + styleId + "%");
+    }
+
+    /** 读模型：网版按样式标识粗筛，提供者再解析核对，兼容 styleId/styleNo。 */
+    List<Map<String,Object>> plateImpacts(String no,long id){
+        return jdbc.queryForList("SELECT plate_id AS plateId,plate_no AS plateNo,film_id AS filmId,status,sources_json AS sourcesJson FROM engineering_screen_plate WHERE sources_json IS NOT NULL AND (sources_json LIKE ? OR sources_json LIKE ?) ORDER BY plate_id","%"+no+"%","%"+id+"%");
+    }
+
+    /** 候选读模型：关联表先取ID，style单表过滤并分页，无跨聚合JOIN。 */
+    Map<String,Object> rebindCandidates(long sourceId,Long productId,List<Long> associated,boolean mustBeLinked,String keyword,int page,int size){
+        StringBuilder where=new StringBuilder(" WHERE status='ACTIVE' AND style_id<>?");var args=new ArrayList<Object>();args.add(sourceId);
+        if(productId!=null){where.append(" AND product_id=?");args.add(productId);}
+        if(mustBeLinked&&associated.isEmpty())return Map.of("records",List.of(),"total",0,"pageNum",page,"pageSize",size);
+        if(!associated.isEmpty()){where.append(" AND style_id ").append(mustBeLinked?"IN (":"NOT IN (").append(marks(associated.size())).append(")");args.addAll(associated);}
+        if(keyword!=null&&!keyword.isBlank()){where.append(" AND (style_no LIKE ? OR name LIKE ? OR color_no LIKE ?)");String like="%"+keyword.trim()+"%";args.add(like);args.add(like);args.add(like);}
+        Long total=jdbc.queryForObject("SELECT COUNT(*) FROM style"+where,Long.class,args.toArray());
+        args.add(size);args.add((long)(page-1)*size);
+        var records=jdbc.queryForList("SELECT style_id AS styleId,style_no AS styleNo,name,product_id AS productId,status FROM style"+where+" ORDER BY style_id DESC LIMIT ? OFFSET ?",args.toArray());
+        return Map.of("records",records,"total",total==null?0:total,"pageNum",page,"pageSize",size);
     }
 
     List<Map<String, Object>> routingItemsReferencing(String styleNo, long styleId) {

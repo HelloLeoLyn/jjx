@@ -20,10 +20,11 @@ class FilmEngineeringTest {
             Map.of("styleId",20L,"styleNo","ST20","name","正面","colorNo","RED","status","DRAFT"),
             Map.of("styleId",21L,"styleNo","ST21","name","背面","colorNo","BLUE","status","DISABLED")));
     }
-    @Test void serverCapturesIdentityAndAllowsAllStyleStatuses() {
-        var snapshot=service.capture(10,"[{\"styleId\":20,\"name\":\"篡改名称\"},{\"styleId\":21}]");
+    @Test void serverCapturesIdentityAndRejectsDisabledStyleForNewBindings() {
+        var snapshot=service.capture(10,"[{\"styleId\":20,\"name\":\"篡改名称\"}]");
         assertEquals("正面",snapshot.path("styles").get(0).path("name").asText());
-        assertEquals("FL10",snapshot.path("filmNo").asText());assertEquals(2,snapshot.path("styles").size());
+        assertEquals("FL10",snapshot.path("filmNo").asText());assertEquals(1,snapshot.path("styles").size());
+        assertThrows(BusinessException.class,()->service.capture(10,"[{\"styleId\":21}]"));
         assertFalse(snapshot.toString().contains("versionId"));assertFalse(snapshot.toString().contains("inkMaterialId"));
     }
     @Test void foreignDuplicateEmptyOrWrongFilmStylesCannotBeCaptured() {
@@ -45,7 +46,8 @@ class FilmEngineeringTest {
         assertThrows(BusinessException.class,()->service.frozen(10,"{}"));
     }
     @Test void newOrderKitChecksPlateAndCopyPerFrozenStyleWithoutLegacyLookups() {
-        var snapshot=service.capture(10,"[{\"styleId\":20},{\"styleId\":21}]");
+        // 历史定版快照即使引用现已停用的样式也照常读取，不走新绑定捕获。
+        var snapshot=service.parse("{\"model\":\"FILM\",\"filmId\":10,\"styles\":[{\"styleId\":20,\"styleNo\":\"ST20\",\"inkColor\":\"RED\"},{\"styleId\":21,\"styleNo\":\"ST21\",\"inkColor\":\"BLUE\"}]}");
         var root=json.createObjectNode();root.putArray("printingItems").addObject().put("filmId",10).put("routingItemId",901)
             .set("filmStyleJson",snapshot);
         ((com.fasterxml.jackson.databind.node.ObjectNode)root.path("printingItems").get(0)).set("requirements",json.createObjectNode());
@@ -62,6 +64,7 @@ class FilmEngineeringTest {
         var kit=new com.jjx.production.printing.kit.PrintKitService(db,json,screens,mock(com.jjx.inventory.service.InventoryAlertService.class),mock(com.jjx.event.EventPublisher.class));
         org.springframework.test.util.ReflectionTestUtils.setField(kit,"filmBindings",service);
         org.springframework.test.util.ReflectionTestUtils.setField(kit,"filmPlates",boards);
+        org.springframework.test.util.ReflectionTestUtils.setField(kit,"dieUsageWarnings",mock(com.jjx.production.printing.kit.DieUsageWarningQuery.class));
         var result=kit.orderKit(601);assertEquals(true,result.get("verified"));
         var gaps=(List<?>)result.get("gaps");assertEquals(2,gaps.size());
         for(var gap:gaps)assertEquals(21L,((Map<?,?>)gap).get("styleId"));

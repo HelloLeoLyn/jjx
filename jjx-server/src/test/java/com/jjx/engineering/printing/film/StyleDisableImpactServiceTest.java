@@ -41,6 +41,7 @@ class StyleDisableImpactServiceTest {
         assertTrue(StyleDisableImpactService.routeEditable(java.util.Map.of("approveStatus", 4, "isCurrent", 0)));
         assertFalse(StyleDisableImpactService.routeEditable(java.util.Map.of("approveStatus", 3, "isCurrent", 0)));
         assertFalse(StyleDisableImpactService.routeEditable(java.util.Map.of("approveStatus", 1, "isCurrent", 1)));
+        assertFalse(StyleDisableImpactService.routeEditable(java.util.Map.of("approveStatus", 1, "isCurrent", true)));
     }
 
     @Test void ignoresUnrelatedTextFields() throws Exception {

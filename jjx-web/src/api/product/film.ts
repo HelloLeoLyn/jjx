@@ -220,6 +220,8 @@ export const filmModelApi = {
   styleChains: (params: { productId?: number | null; keyword?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/style-chains', { params }),
   disableImpact: (styleId: number) => request.get(`/engineering/printing/styles/${styleId}/disable-impact`),
+  disableCandidates: (styleId: number, params: { type: string; objectId: number; keyword?: string; pageNum?: number; pageSize?: number; proposedTargetId?: number }) =>
+    request.get(`/engineering/printing/styles/${styleId}/disable-impact/candidates`, { params }),
   applyDisableImpact: (styleId: number, data: { requestId: string; expectedRevision: number; reason: string; items: { type: string; id: number; action: string; rebindStyleId?: number }[] }) =>
     request.post(`/engineering/printing/styles/${styleId}/disable-impact`, data),
   createStyle: (data: {
@@ -242,7 +244,7 @@ export const filmModelApi = {
   styleEditable: (styleId: number) => request.get(`/engineering/printing/styles/${styleId}/editable`),
   deleteStyle: (styleId: number, expectedRevision: number) =>
     request.delete(`/engineering/printing/styles/${styleId}`, { params: { expectedRevision } }),
-  activateStyle: (styleId: number) => request.post(`/engineering/printing/styles/${styleId}/activate`),
+  activateStyle: (styleId: number, data: { expectedRevision: number; reason: string }) => request.post(`/engineering/printing/styles/${styleId}/activate`, data),
   disableStyle: (styleId: number) => request.post(`/engineering/printing/styles/${styleId}/disable`),
   copies: (params: { keyword?: string; status?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/film-copies', { params }),

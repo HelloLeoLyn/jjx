@@ -299,7 +299,7 @@ async function saveIssue() {
   if (saving.value || !current.value) return
   saving.value = true
   try {
-    await filmModelApi.issue(Number(current.value.filmId), {
+    const response: any = await filmModelApi.issue(Number(current.value.filmId), {
       quantity: issueForm.quantity,
       unit: issueForm.unit.trim() || undefined,
       dueDate: issueForm.dueDate || undefined,
@@ -307,6 +307,7 @@ async function saveIssue() {
     })
     issueVisible.value = false
     ElMessage.success('出片申请已提交')
+    if (response?.data?.warnings?.length) ElMessage.warning(response.data.warnings.join('；'))
     await load()
   } catch (error: any) {
     ElMessage.error(error?.message || '出片申请失败')

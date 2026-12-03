@@ -74,8 +74,8 @@ public class FilmController {
 
     @PostMapping("/styles/{styleId}/activate")
     @SaCheckPermission("engineering:film:edit")
-    public Result<Map<String, Object>> activateStyle(@PathVariable long styleId) {
-        return Result.success(service.changeStyleStatus(styleId, "ACTIVE"));
+    public Result<Map<String, Object>> activateStyle(@PathVariable long styleId,@RequestBody FilmCommands.Activate input) {
+        return Result.success(service.activateStyle(styleId,input));
     }
 
     @PostMapping("/styles/{styleId}/disable")
@@ -89,6 +89,13 @@ public class FilmController {
     @SaCheckPermission("engineering:film:view")
     public Result<?> disableImpact(@PathVariable long styleId) {
         return Result.success(disableImpactService.preview(styleId));
+    }
+
+    @GetMapping("/styles/{styleId}/disable-impact/candidates")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<?> disableCandidates(@PathVariable long styleId,@RequestParam String type,@RequestParam long objectId,
+        @RequestParam(required=false) String keyword,@RequestParam(required=false) Integer pageNum,@RequestParam(required=false) Integer pageSize,@RequestParam(required=false) Long proposedTargetId){
+        return Result.success(disableImpactService.candidates(styleId,type,objectId,keyword,pageNum,pageSize,proposedTargetId));
     }
 
     /** 停用并应用档案处置：requestId 幂等，失败整单回滚。 */

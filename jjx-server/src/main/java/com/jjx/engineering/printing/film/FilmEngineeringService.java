@@ -59,6 +59,7 @@ public class FilmEngineeringService {
             long id=item.path("styleId").asLong();
             require(item.path("styleId").isIntegralNumber() && seen.add(id) && available.containsKey(id),"样式不存在、重复或不在当前档案覆盖范围内");
             var source=available.get(id);
+            require(!FilmEngineeringQuery.STYLE_DISABLED.equals(source.get("status")),"停用样式不能用于新的工程绑定："+id);
             ObjectNode style=frozen.addObject();
             for (String key:List.of("styleId","styleNo","name","colorNo","printSide","finish","mesh"))
                 style.set(key,json.valueToTree(source.get(key)));

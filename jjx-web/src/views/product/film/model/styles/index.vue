@@ -53,22 +53,24 @@
         </el-table-column>
         <el-table-column label="操作" width="210" align="center">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
+            <el-button v-if="row.status !== statusEnum.DISABLED.value" link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
             <el-button
-              v-if="row.status === statusEnum.DRAFT.value"
+              v-if="row.status === statusEnum.DRAFT.value || row.status === statusEnum.DISABLED.value"
+              v-hasPermi="['engineering:film:edit']"
               link
               type="success"
               size="small"
-              @click="changeStatus(row, 'ACTIVE')"
+              @click="changeStatus(row, statusEnum.ACTIVE.value)"
             >
-              启用
+              {{ row.status === statusEnum.DISABLED.value ? '重新启用' : '启用' }}
             </el-button>
             <el-button
-              v-else-if="row.status === statusEnum.ACTIVE.value"
+              v-if="row.status === statusEnum.ACTIVE.value || row.status === statusEnum.DRAFT.value"
+              v-hasPermi="['engineering:film:edit']"
               link
               type="warning"
               size="small"
-              @click="changeStatus(row, 'DISABLED')"
+              @click="changeStatus(row, statusEnum.DISABLED.value)"
             >
               停用
             </el-button>
@@ -148,19 +150,23 @@ function copyAsNew(row: any) { styleEditor.value?.copyAsNew(row) }
 async function openEdit(row: any) { await styleEditor.value?.openEdit(row) }
 
 async function changeStatus(row: any, target: 'ACTIVE' | 'DISABLED') {
-  if (target === 'DISABLED') {
+  if (target === statusEnum.DISABLED.value) {
     // 停用前先出影响确认（dev-20261202-017）：五组关联对象逐项处置。
     disableStyleId.value = Number(row.styleId)
     disableDialog.value = true
     return
   }
+  let reason = ''
   try {
-    await ElMessageBox.confirm('启用后样式将被锁定，身份字段不可再修改，确定启用？', '启用样式', { type: 'warning' })
+    const answer = await ElMessageBox.prompt('请填写启用原因；启用后样式内容将锁定。', '启用样式', {
+      inputType: 'textarea', inputValidator: (value: string) => !!value?.trim() && value.trim().length <= 300 || '原因必填且不超过300字',
+    })
+    reason = answer.value.trim()
   } catch {
     return
   }
   try {
-    await filmModelApi.activateStyle(Number(row.styleId))
+    await filmModelApi.activateStyle(Number(row.styleId), { expectedRevision: Number(row.revision), reason })
     ElMessage.success('已启用')
     await load()
   } catch (error: any) {
