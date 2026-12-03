@@ -277,7 +277,7 @@ const issueForm = reactive({
   filmNo: '',
   filmName: '',
   revision: 0,
-  quantity: 2,
+  quantity: 1,
   material: 'PET',
   thicknessMm: 0.125,
   size: '',
@@ -509,7 +509,7 @@ async function openIssue(row: LayoutRow) {
   issueForm.filmNo = row.filmNo
   issueForm.filmName = row.name || ''
   issueForm.revision = Number(row.revision || 0)
-  issueForm.quantity = 2
+  issueForm.quantity = 1
   issueForm.material = 'PET'
   issueForm.thicknessMm = 0.125
   issueForm.size = ''

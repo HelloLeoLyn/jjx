@@ -211,7 +211,7 @@ const detail = ref<any>(null)
 const current = ref<any>(null)
 
 const issueVisible = ref(false)
-const issueForm = reactive({ quantity: 2, unit: '张', dueDate: '', remark: '' })
+const issueForm = reactive({ quantity: 1, unit: '张', dueDate: '', remark: '' })
 
 const receiveVisible = ref(false)
 const receiveForm = reactive({ requestId: undefined as number | undefined, copies: [{ copyNo: '', location: '' }] })
@@ -280,7 +280,7 @@ async function openDetail(row: any) {
 
 function openIssue(row: any) {
   current.value = row
-  Object.assign(issueForm, { quantity: 2, unit: '张', dueDate: '', remark: '' })
+  Object.assign(issueForm, { quantity: 1, unit: '张', dueDate: '', remark: '' })
   issueVisible.value = true
 }
 
