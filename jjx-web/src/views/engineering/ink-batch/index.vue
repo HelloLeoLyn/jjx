@@ -19,32 +19,61 @@
       </template></el-table-column>
     </el-table>
     <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next" @current-change="load" />
-    <el-dialog v-model="visible" :title="readOnly ? '调配详情与履历' : editingId ? '编辑调配' : '新建调配'" width="min(1000px, 96vw)" append-to-body :close-on-click-modal="false" @closed="detailGeneration++">
-      <div v-loading="detailLoading">
+
+    <el-dialog v-model="visible" :title="readOnly ? '调配详情与履历' : editingId ? '编辑调配' : '新建调配'" width="min(960px, 96vw)" append-to-body :close-on-click-modal="false" @closed="detailGeneration++">
+      <div v-loading="detailLoading" class="batch-dialog">
         <el-alert v-if="formError" type="error" :title="formError" :closable="false" />
-        <el-form label-width="100px" :disabled="readOnly || saving || detailLoading">
-          <div class="fields">
-            <el-form-item label="罐号" required><el-input v-model="form.tankNo" :disabled="!!editingId" maxlength="64" /></el-form-item>
-            <el-form-item label="色号" required><el-input v-model="form.colorNo" maxlength="100" /></el-form-item>
-            <el-form-item label="色样"><el-input v-model="form.colorSample" maxlength="500" placeholder="色样说明或颜色值" /><el-color-picker v-model="form.colorSample" /></el-form-item>
-            <el-form-item label="机种"><el-input v-model="form.machineType" maxlength="100" /></el-form-item>
-            <el-form-item label="调墨员" required><el-input v-model="form.worker" maxlength="100" /></el-form-item>
-            <el-form-item label="调墨日期" required><el-date-picker v-model="form.mixedDate" type="date" value-format="YYYY-MM-DD" /></el-form-item>
-            <el-form-item label="剩余(g)" required><el-input-number v-model="form.remainingGrams" :min="0" :precision="3" /></el-form-item>
-            <el-form-item label="状态"><el-select v-model="form.status"><el-option v-for="item in InkBatchStatusEnum.items" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item>
-          </div>
-          <el-form-item label="溶剂说明"><el-input v-model="form.solvent" maxlength="300" /></el-form-item>
-          <el-table :data="form.materials" border>
-            <el-table-column label="原料" min-width="330"><template #default="{ row }">
-              <MaterialSelector :model-value="row.materialId" :material-name="row.name" :disabled="readOnly || saving || detailLoading" @select="(material: any) => selectMaterial(row, material)" @clear="row.materialId = undefined" />
-              <el-input v-if="!row.materialId" v-model="row.name" :disabled="readOnly || saving || detailLoading" placeholder="或手工填写原料名称" maxlength="200" />
-              <small v-else>{{ row.name }}</small>
-            </template></el-table-column>
-            <el-table-column label="重量(g)" width="190"><template #default="{ row }"><el-input-number v-model="row.weight" :disabled="readOnly || saving || detailLoading" :min="0.001" :precision="3" @change="row.percentage = undefined" /></template></el-table-column>
-            <el-table-column label="百分比"><template #default="{ row }">{{ row.percentage === undefined ? '保存后计算' : row.percentage + '%' }}</template></el-table-column>
-            <el-table-column v-if="!readOnly" label="操作" width="80"><template #default="{ $index }"><el-button link :disabled="saving || detailLoading || form.materials.length <= 1" @click="form.materials.splice($index, 1)">删除</el-button></template></el-table-column>
-          </el-table>
-          <el-button v-if="!readOnly" :disabled="form.materials.length >= 100" @click="form.materials.push({ name: '', weight: 1 })">添加原料</el-button>
+        <el-form label-width="88px" :disabled="readOnly || saving || detailLoading" class="batch-form">
+          <el-card shadow="never" class="section">
+            <template #header>基本信息</template>
+            <el-row :gutter="20">
+              <el-col :span="12"><el-form-item label="罐号" required><el-input v-model="form.tankNo" :disabled="!!editingId" maxlength="64" placeholder="一次调配一个罐号" /></el-form-item></el-col>
+              <el-col :span="12">
+                <el-form-item label="色号" required>
+                  <el-input v-model="form.colorNo" maxlength="100" placeholder="可从样式带出">
+                    <template #append><el-button @click="openStylePicker">从样式选</el-button></template>
+                  </el-input>
+                </el-form-item>
+              </el-col>
+              <el-col :span="12">
+                <el-form-item label="色样">
+                  <div class="sample-row">
+                    <el-input v-model="form.colorSample" maxlength="500" placeholder="色样说明或颜色值" />
+                    <el-color-picker v-model="form.colorSample" />
+                  </div>
+                </el-form-item>
+              </el-col>
+              <el-col :span="12"><el-form-item label="机种"><el-input v-model="form.machineType" maxlength="100" /></el-form-item></el-col>
+              <el-col v-if="colorHint" :span="24"><el-alert :type="colorHint.type" :title="colorHint.text" :closable="false" show-icon /></el-col>
+            </el-row>
+          </el-card>
+
+          <el-card shadow="never" class="section">
+            <template #header>调配信息</template>
+            <el-row :gutter="20">
+              <el-col :span="12"><el-form-item label="调墨员" required><el-input v-model="form.worker" maxlength="100" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="调墨日期" required><el-date-picker v-model="form.mixedDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="剩余(g)" required><el-input-number v-model="form.remainingGrams" :min="0" :precision="3" style="width: 100%" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="状态"><el-select v-model="form.status" style="width: 100%"><el-option v-for="item in InkBatchStatusEnum.items" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
+              <el-col :span="24"><el-form-item label="溶剂说明"><el-input v-model="form.solvent" maxlength="300" /></el-form-item></el-col>
+            </el-row>
+          </el-card>
+
+          <el-card shadow="never" class="section">
+            <template #header>原料明细</template>
+            <el-table :data="form.materials" border size="small">
+              <el-table-column label="原料（可搜索物料或直接输入名称）" min-width="300"><template #default="{ row }">
+                <el-autocomplete v-model="row.name" :fetch-suggestions="fetchMaterials" :disabled="readOnly || saving || detailLoading"
+                  placeholder="输入物料名称/编码搜索，或手工输入" clearable style="width: 100%"
+                  @select="(item: any) => selectMaterial(row, item)" @input="row.materialId = undefined" />
+              </template></el-table-column>
+              <el-table-column label="重量(g)" width="170"><template #default="{ row }"><el-input-number v-model="row.weight" :disabled="readOnly || saving || detailLoading" :min="0.001" :precision="3" style="width: 100%" @change="row.percentage = undefined" /></template></el-table-column>
+              <el-table-column label="百分比" width="130"><template #default="{ row }">{{ row.percentage === undefined ? '保存后计算' : row.percentage + '%' }}</template></el-table-column>
+              <el-table-column v-if="!readOnly" label="操作" width="80"><template #default="{ $index }"><el-button link :disabled="saving || detailLoading || form.materials.length <= 1" @click="form.materials.splice($index, 1)">删除</el-button></template></el-table-column>
+            </el-table>
+            <el-button v-if="!readOnly" class="add-row" :disabled="form.materials.length >= 100" @click="form.materials.push({ name: '', weight: 1 })">添加原料</el-button>
+          </el-card>
+
           <el-form-item v-if="editingId" label="修改原因" required><el-input v-model="form.reason" maxlength="300" /></el-form-item>
         </el-form>
         <el-collapse v-if="history.length"><el-collapse-item title="修改履历（包含当时配方与剩余量）">
@@ -53,13 +82,28 @@
       </div>
       <template #footer><el-button :disabled="saving" @click="visible = false">关闭</el-button><el-button v-if="!readOnly" type="primary" :disabled="detailLoading || !!formError" :loading="saving" @click="save">保存</el-button></template>
     </el-dialog>
+
+    <el-dialog v-model="stylePickerVisible" title="从样式选择色号" width="720px" append-to-body>
+      <el-form inline @submit.prevent="searchStyles">
+        <el-form-item label="样式"><el-input v-model="styleKeyword" clearable placeholder="样式号/名称/色号" @keyup.enter="searchStyles" /></el-form-item>
+        <el-button :loading="styleLoading" @click="searchStyles">查询</el-button>
+      </el-form>
+      <el-table :data="styleOptions" v-loading="styleLoading" border size="small" height="360">
+        <el-table-column prop="styleNo" label="样式号" width="160" />
+        <el-table-column prop="name" label="名称" min-width="160" />
+        <el-table-column prop="colorNo" label="色号" width="120" />
+        <el-table-column label="操作" width="90"><template #default="{ row }"><el-button link :disabled="!row.colorNo" @click="pickStyle(row)">选择</el-button></template></el-table-column>
+      </el-table>
+    </el-dialog>
   </div>
 </template>
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
+import type { AutocompleteFetchSuggestions } from 'element-plus'
 import { inkBatchApi, type InkBatch, type InkBatchSave, type InkMaterial } from '@/api/engineering/inkBatch'
+import { materialApi } from '@/api/inventory/material'
+import { filmModelApi } from '@/api/product/film'
 import { InkBatchStatusEnum } from '@/enums/product/inkBatch'
 import { useUserStore } from '@/store/modules/user'
 import { useRoute } from 'vue-router'
@@ -69,7 +113,9 @@ const form = ref(empty()), rows = ref<InkBatch[]>([]), history = ref<NonNullable
 const route = useRoute()
 const keyword = ref(String(route.query.colorNo || '')), page = ref(1), total = ref(0), loading = ref(false), error = ref('')
 const visible = ref(false), editingId = ref<number>(), readOnly = ref(false), saving = ref(false), detailLoading = ref(false), formError = ref('')
-let generation = 0, detailGeneration = 0
+const colorHint = ref<{ type: 'success' | 'warning'; text: string } | null>(null)
+const stylePickerVisible = ref(false), styleKeyword = ref(''), styleLoading = ref(false), styleOptions = ref<any[]>([])
+let generation = 0, detailGeneration = 0, materialGeneration = 0
 async function load(value = 1) {
   const current = ++generation; page.value = value; loading.value = true; error.value = ''
   try { const response = await inkBatchApi.list({ keyword: keyword.value, pageNum: value, pageSize: 20 }); if (current === generation) { if (!response.data) throw new Error('查询未返回调配清单'); rows.value = response.data.records; total.value = response.data.total } }
@@ -77,7 +123,7 @@ async function load(value = 1) {
   finally { if (current === generation) loading.value = false }
 }
 async function open(row?: InkBatch, view = false, copying = false) {
-  const current = ++detailGeneration; form.value = empty(); history.value = []; formError.value = ''; detailLoading.value = false
+  const current = ++detailGeneration; form.value = empty(); history.value = []; formError.value = ''; detailLoading.value = false; colorHint.value = null
   editingId.value = copying ? undefined : row?.batchId; readOnly.value = view; visible.value = true
   if (!row) return
   detailLoading.value = true
@@ -88,11 +134,40 @@ async function open(row?: InkBatch, view = false, copying = false) {
     const { batchId, revision, history: audit, ...content } = response.data
     form.value = { ...content, expectedRevision: revision, reason: '' }; history.value = audit || []
     if (copying) { form.value.tankNo = ''; form.value.mixedDate = ''; form.value.worker = ''; form.value.expectedRevision = undefined; form.value.status = InkBatchStatusEnum.AVAILABLE.value; form.value.remainingGrams = 0; history.value = [] }
+    void checkColor(form.value.colorNo)
   } catch (cause) { if (current === detailGeneration) formError.value = cause instanceof Error ? cause.message : '读取失败，请关闭后重试' }
   finally { if (current === detailGeneration) detailLoading.value = false }
 }
 function copy(row: InkBatch) { void open(row, false, true) }
-function selectMaterial(row: InkMaterial, material: { materialId: number; materialName: string }) { row.materialId = material.materialId; row.name = material.materialName }
+const fetchMaterials: AutocompleteFetchSuggestions = (query, done) => { void searchMaterials(query, done) }
+async function searchMaterials(query: string, done: (items: any[]) => void) {
+  const current = ++materialGeneration
+  try {
+    const response = await materialApi.search({ keyword: query, materialMeta: 'INK', pageNum: 1, pageSize: 20 })
+    if (current !== materialGeneration) return
+    done((response.data?.records || []).map((item: any) => ({ ...item, value: `${item.materialName}（${item.materialCode}）` })))
+  } catch { if (current === materialGeneration) done([]) }
+}
+function selectMaterial(row: InkMaterial, material: any) { row.materialId = material.materialId; row.name = material.materialName }
+function openStylePicker() { stylePickerVisible.value = true; styleKeyword.value = form.value.colorNo || ''; void searchStyles() }
+async function searchStyles() {
+  styleLoading.value = true
+  try { const response: any = await filmModelApi.styles({ keyword: styleKeyword.value, pageNum: 1, pageSize: 50 }); styleOptions.value = response?.data?.records || [] }
+  catch { styleOptions.value = [] }
+  finally { styleLoading.value = false }
+}
+function pickStyle(row: any) { form.value.colorNo = row.colorNo; stylePickerVisible.value = false; void checkColor(row.colorNo); ElMessage.success(`已带入色号 ${row.colorNo}`) }
+async function checkColor(colorNo?: string) {
+  const value = (colorNo || '').trim()
+  if (!value) { colorHint.value = null; return }
+  try {
+    const response = await inkBatchApi.list({ keyword: value, pageNum: 1, pageSize: 50 })
+    const available = (response.data?.records || []).filter((item: InkBatch) => item.colorNo === value && item.status === InkBatchStatusEnum.AVAILABLE.value && Number(item.remainingGrams) > 0)
+    colorHint.value = available.length
+      ? { type: 'success', text: `该色号已有 ${available.length} 罐可用油墨：${available.map((item: InkBatch) => item.tankNo).join('、')}` }
+      : { type: 'warning', text: '该色号暂无可用油墨，不影响本单保存与生产规范展示' }
+  } catch { colorHint.value = null }
+}
 async function save() {
   if (saving.value || detailLoading.value) return
   if (!form.value.tankNo.trim() || !form.value.colorNo.trim() || !form.value.worker.trim() || !form.value.mixedDate) { ElMessage.warning('请填写罐号、色号、调墨员和日期'); return }
@@ -102,9 +177,15 @@ async function save() {
   finally { saving.value = false }
 }
 onMounted(() => load())
-onBeforeUnmount(() => { generation++; detailGeneration++ })
+onBeforeUnmount(() => { generation++; detailGeneration++; materialGeneration++ })
 </script>
 <style scoped>
-.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.batch-form { margin-top: 4px; }
+.section { margin-bottom: 12px; }
+.section :deep(.el-card__header) { padding: 8px 14px; font-weight: 600; }
+.section :deep(.el-card__body) { padding: 14px 14px 0; }
+.sample-row { display: flex; gap: 8px; align-items: center; width: 100%; }
+.sample-row .el-input { flex: 1; }
+.add-row { margin: 10px 0 14px; }
 .el-form { margin-top: 16px; } pre { white-space: pre-wrap; overflow-wrap: anywhere; } small { color: var(--el-text-color-secondary); }
 </style>
