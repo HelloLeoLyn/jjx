@@ -63,7 +63,9 @@ class LegacyPrintingRetirementMysqlTest {
 
     private record MysqlResult(int code,String output) {}
     private MysqlResult runDraft(boolean consent) throws Exception {
-        var draft=java.nio.file.Path.of("jjx-docs/sql/migrations/drafts/430_retire_legacy_printing.sql");
+        var draft=List.of(java.nio.file.Path.of("jjx-docs/sql/migrations/drafts/430_retire_legacy_printing.sql"),
+                java.nio.file.Path.of("../jjx-docs/sql/migrations/drafts/430_retire_legacy_printing.sql"))
+                .stream().filter(java.nio.file.Files::isRegularFile).findFirst().orElseThrow();
         var process=new ProcessBuilder("mysql","-h127.0.0.1","-uroot",schema).redirectErrorStream(true);
         process.environment().put("MYSQL_PWD",System.getenv().getOrDefault("DB_PASS","123456"));
         var child=process.start();
@@ -76,18 +78,13 @@ class LegacyPrintingRetirementMysqlTest {
     }
     @Test void draftStopsOnMissingConsentOrDataThenRetiresOnlyEmptyLegacyTablesAndCanRepeat() throws Exception {
         var old=List.of("print_artwork","print_artwork_version","print_style","print_film","print_film_pattern","print_film_copy","print_film_copy_pattern","print_film_request");
-        for(String table:old)db.execute("CREATE TABLE "+table+" LIKE jjx_erp_db."+table);
-        var keys=admin.queryForList("""
-            SELECT TABLE_NAME AS tableName,CONSTRAINT_NAME AS constraintName,
-              GROUP_CONCAT(CONCAT('`',COLUMN_NAME,'`') ORDER BY ORDINAL_POSITION) AS cols,
-              REFERENCED_TABLE_NAME AS refTable,
-              GROUP_CONCAT(CONCAT('`',REFERENCED_COLUMN_NAME,'`') ORDER BY ORDINAL_POSITION) AS refCols
-            FROM information_schema.KEY_COLUMN_USAGE WHERE CONSTRAINT_SCHEMA='jjx_erp_db'
-              AND REFERENCED_TABLE_NAME IN ('print_artwork','print_artwork_version','print_style','print_film','print_film_pattern','print_film_copy','print_film_copy_pattern','print_film_request')
-            GROUP BY TABLE_NAME,CONSTRAINT_NAME,REFERENCED_TABLE_NAME
-            """);
-        assertEquals(14,keys.size());
-        for(var key:keys)db.execute("ALTER TABLE `"+key.get("tableName")+"` ADD CONSTRAINT `"+key.get("constraintName")+"` FOREIGN KEY ("+key.get("cols")+") REFERENCES `"+key.get("refTable")+"` ("+key.get("refCols")+")");
+        var fixture=List.of(java.nio.file.Path.of("jjx-server/src/test/resources/printing/legacy-retirement-fixture.sql"),
+                java.nio.file.Path.of("src/test/resources/printing/legacy-retirement-fixture.sql"))
+                .stream().filter(java.nio.file.Files::isRegularFile).findFirst().orElseThrow();
+        try(var connection=db.getDataSource().getConnection()) {
+            org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(connection,new org.springframework.core.io.FileSystemResource(fixture));
+        }
+        assertEquals(14,db.queryForObject("SELECT COUNT(DISTINCT TABLE_NAME,CONSTRAINT_NAME) FROM information_schema.KEY_COLUMN_USAGE WHERE CONSTRAINT_SCHEMA=? AND REFERENCED_TABLE_NAME LIKE 'print_%'",Integer.class,schema));
         var stopped=runDraft(false);assertNotEquals(0,stopped.code());assertTrue(stopped.output().contains("session opt-in"),stopped.output());
         db.update("INSERT INTO print_film(film_no,name) VALUES('STOP-ON-DATA','历史数据不可删除')");
         stopped=runDraft(true);assertNotEquals(0,stopped.code());assertTrue(stopped.output().contains("contain data"),stopped.output());

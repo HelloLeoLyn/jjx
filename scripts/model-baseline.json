@@ -1,6 +1,6 @@
 {
   "generatedAt": "2026-11-27",
-  "tableCountBaseline": 142,
+  "tableCountBaseline": 141,
   "tables": [
     "archive_production_quality_inspection",
     "archive_production_quality_inspection_item",
@@ -58,7 +58,6 @@
     "portal_language_config",
     "portal_page_content",
     "portal_product_display",
-    "print_film_request",
     "print_kit_shortage",
     "product",
     "product_category",
@@ -280,27 +279,6 @@
       "reason": "历史规格属性取值表，当前0行；原302曾批准，309/358曾退役，后续dev-20261111-018明确用户已定保留。用户2026-11-20授权处理基线，现补历史保留例外；无运行时读写，不恢复旧接口或第二属性真源。"
     },
     {
-      "table": "print_artwork",
-      "taskCode": "dev-20261125-008",
-      "date": "2026-11-26",
-      "proposalLink": "jjx-docs/history/printing-resource-v2-contract-dev-20261125-007.md",
-      "reason": "印刷图案主档：独立编号/归档对象，可跨产品共享；旧 engineering_film 强制单产品，无法复用"
-    },
-    {
-      "table": "print_artwork_version",
-      "taskCode": "dev-20261125-008",
-      "date": "2026-11-26",
-      "proposalLink": "jjx-docs/history/printing-resource-v2-contract-dev-20261125-007.md",
-      "reason": "图案版本：审批/发布/停用与路线规范引用；图案内版本号唯一；旧菲林以产品为域"
-    },
-    {
-      "table": "print_film_copy",
-      "taskCode": "dev-20261125-008",
-      "date": "2026-11-26",
-      "proposalLink": "jjx-docs/history/printing-resource-v2-contract-dev-20261125-007.md",
-      "reason": "实体底片：与设计版本分离、同版多份、实体号唯一、独立封存/销毁；旧表混存设计与实物"
-    },
-    {
       "table": "print_frame_stretch",
       "taskCode": "dev-20261125-008",
       "date": "2026-11-26",
@@ -320,41 +298,6 @@
       "date": "2026-11-27",
       "proposalLink": "jjx-docs/history/printing-resource-v2-contract-dev-20261125-007.md",
       "reason": "多资源齐套缺口台账：按工单/产品+工序行+资源去重，记录责任人、首次发现、复查与关闭原因"
-    },
-    {
-      "table": "print_film_request",
-      "taskCode": "dev-20261127-002",
-      "date": "2026-11-27",
-      "proposalLink": "jjx-docs/task-docs/dev-20261127-002-plan.md",
-      "reason": "Owner明确批准新增1张申请表和实物关联：申请一对多实际菲林片，分次回片防超收；不以实物占位或审计JSON代替申请主数据"
-    },
-    {
-      "table": "print_style",
-      "taskCode": "dev-20261201-004",
-      "date": "2026-12-01",
-      "proposalLink": "jjx-docs/sql/migrations/applied/404_print_style.sql",
-      "reason": "菲林样式从 version.styles_json 抽成独立表：迁移 404 建表并按 style_no 幂等迁入现有样式，读写切表（任务卡 dev-20261201-004）"
-    },
-    {
-      "table": "print_film",
-      "taskCode": "dev-20261201-005",
-      "date": "2026-12-01",
-      "proposalLink": "jjx-docs/sql/migrations/applied/408_film_layout_and_split.sql",
-      "reason": "拼版层：一张菲林号（拼版）含多个图案。现有 print_film_copy 只按图案版本记录实体片，缺拼版层，无法表达「一菲林多图案」与按菲林号统计已出片数。"
-    },
-    {
-      "table": "print_film_pattern",
-      "taskCode": "dev-20261201-005",
-      "date": "2026-12-01",
-      "proposalLink": "jjx-docs/sql/migrations/applied/408_film_layout_and_split.sql",
-      "reason": "菲林号-图案关联（多对多）：同一图案可进多张拼版，不能在 print_film 或 copy 上加单值字段；拆片校验也要按图案集合比对。"
-    },
-    {
-      "table": "print_film_copy_pattern",
-      "taskCode": "dev-20261201-005",
-      "date": "2026-12-01",
-      "proposalLink": "jjx-docs/sql/migrations/applied/408_film_layout_and_split.sql",
-      "reason": "拆片后子片只覆盖母片的部分图案，需按实体片记录覆盖集合；没有它，子片图案⊆母片的校验与追溯都无处落。"
     },
     {
       "table": "engineering_screen_plate_pattern",
