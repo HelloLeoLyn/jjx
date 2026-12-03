@@ -34,11 +34,11 @@ class InkBatchMysqlTest {
     }
     @AfterEach void close() {if(security!=null)security.close();if(source!=null)source.destroy();}
     InkBatchCommands.Save input(String tank,InkBatchStatus status,BigDecimal remaining,int revision) {
-        return new InkBatchCommands.Save(tank,"C1","#000000","A","溶剂","测试员",LocalDate.of(2026,12,2),remaining,status,revision,"盘点纠正",List.of(new InkBatchCommands.Material(null,"原料一",BigDecimal.ONE),new InkBatchCommands.Material(null,"原料二",new BigDecimal("2"))));
+        return new InkBatchCommands.Save(tank,"C1","#000000","","A","油墨柜A-2",null,null,null,null,null,"溶剂","测试员",LocalDate.of(2026,12,2),remaining,status,revision,"盘点纠正",List.of(new InkBatchCommands.Material(null,"原料一",BigDecimal.ONE),new InkBatchCommands.Material(null,"原料二",new BigDecimal("2"))));
     }
     @Test void uniqueTankRecipeAndAuditPersistAndStaleRevisionCannotOverwrite() throws Exception {
         var first=service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.TEN,0));long id=first.path("batchId").asLong();
-        assertEquals(2,first.path("materials").size());assertEquals(1,query.available(Set.of("C1")).get("C1"));
+        assertEquals(2,first.path("materials").size());assertEquals("油墨柜A-2",first.path("location").asText());assertEquals(1,query.available(Set.of("C1")).get("C1"));
         assertThrows(BusinessException.class,()->service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.TEN,0)));
         var updated=service.update(id,input("T1",InkBatchStatus.EXHAUSTED,BigDecimal.ZERO,1));
         assertEquals(2,updated.path("revision").asInt());assertEquals(2,updated.path("history").size());assertTrue(query.available(Set.of("C1")).isEmpty());

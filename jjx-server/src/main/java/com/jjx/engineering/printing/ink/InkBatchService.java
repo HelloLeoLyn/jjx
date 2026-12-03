@@ -54,7 +54,10 @@ public class InkBatchService {
         value.put("tankNo",text(input.tankNo(),64,"罐号",true));
         value.put("colorNo",color(text(input.colorNo(),100,"色号",true)));
         value.put("colorSample",text(input.colorSample(),500,"色样",false));
+        // 色样拆两栏：colorSample 只存屏幕色值/图片地址；说明单独存，自动带出色值时不会冲掉说明。
+        value.put("colorSampleNote",text(input.colorSampleNote(),500,"色样说明",false));
         value.put("machineType",text(input.machineType(),100,"机种",false));
+        value.put("location",text(input.location(),200,"存放位置",false));
         // 114A：机种即产品；存 product_id，机种文本留作打印快照。
         if(input.productId()!=null) {
             if(input.productId()<=0) throw new BusinessException("产品无效");

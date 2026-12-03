@@ -16,7 +16,7 @@ class InkBatchServiceTest {
     final InkBatchQuery query=mock(InkBatchQuery.class);
     final InkBatchService service=new InkBatchService(repository,query,json);
     InkBatchCommands.Save input(BigDecimal remaining,InkBatchStatus status,List<InkBatchCommands.Material> materials) {
-        return new InkBatchCommands.Save("T01"," c001 ","#112233","A","溶剂说明","调墨员",LocalDate.of(2026,12,2),remaining,status,1,"纠正",materials);
+        return new InkBatchCommands.Save("T01"," c001 ","#112233","","A","油墨柜A-1",null,null,null,null,null,"溶剂说明","调墨员",LocalDate.of(2026,12,2),remaining,status,1,"纠正",materials);
     }
     List<InkBatchCommands.Material> recipe() {return List.of(new InkBatchCommands.Material(null,"黑墨",new BigDecimal("1")),new InkBatchCommands.Material(null,"白墨",new BigDecimal("2")));}
     @Test void recipeHasOneCalculationAndZeroRemainingIsExhausted() {

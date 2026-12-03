@@ -3,8 +3,8 @@ import type { R } from '@/types'
 
 export interface InkMaterial { materialId?: number; name: string; weight: number; percentage?: number }
 export interface InkBatch {
-  batchId: number; revision: number; tankNo: string; colorNo: string; colorSample: string
-  machineType: string; solvent: string; worker: string; mixedDate: string; remainingGrams: number
+  batchId: number; revision: number; tankNo: string; colorNo: string; colorSample: string; colorSampleNote: string
+  machineType: string; location?: string | null; solvent: string; worker: string; mixedDate: string; remainingGrams: number
   productId?: number | null; productName?: string | null
   sourceType?: string | null; sourceId?: number | null; sourceNo?: string | null; sourceProcess?: string | null
   status: string; totalGrams?: number; materials: InkMaterial[]
