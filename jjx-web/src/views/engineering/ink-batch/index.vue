@@ -196,7 +196,30 @@ async function save() {
   catch (cause) { ElMessage.error(cause instanceof Error ? cause.message : '保存失败') }
   finally { saving.value = false }
 }
-onMounted(() => load())
+onMounted(() => {
+  void load()
+  applyQueryPrefill()
+})
+
+/** 116A：三个发起入口用 query 预填；create=1 时直接打开新建弹窗。 */
+function applyQueryPrefill() {
+  const q = route.query
+  if (!q || q.create !== '1') return
+  form.value = empty()
+  form.value.colorNo = String(q.colorNo || '')
+  form.value.productId = q.productId ? Number(q.productId) : null
+  const sourceType = String(q.sourceType || '')
+  if (Object.values(InkSourceTypeEnum.items).some((item) => item.value === sourceType)) form.value.sourceType = sourceType
+  form.value.sourceId = q.sourceId ? Number(q.sourceId) : undefined
+  form.value.sourceNo = String(q.sourceNo || '')
+  form.value.sourceProcess = String(q.sourceProcess || '')
+  editingId.value = undefined
+  readOnly.value = false
+  history.value = []
+  formError.value = ''
+  visible.value = true
+  void checkColor(form.value.colorNo)
+}
 onBeforeUnmount(() => { generation++; detailGeneration++; materialGeneration++ })
 </script>
 <style scoped>

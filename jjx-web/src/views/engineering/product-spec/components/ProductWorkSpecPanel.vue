@@ -342,6 +342,7 @@
           <div class="section-heading">
             <h3>油墨调配记录</h3>
             <el-button v-if="canEdit && user.hasPermission('engineering:film:view')" :disabled="loading || editing || savingInline" @click="inkPicker?.open()">从油墨调配选择</el-button>
+            <el-button v-if="canEdit && user.hasPermission('engineering:film:edit')" :disabled="loading || editing || savingInline" @click="goCreateInkBatch">发起调配</el-button>
           </div>
           <el-alert v-for="message in data.workSpec.inkWarnings || []" :key="message" :title="message" type="warning" :closable="false" />
           <el-table :data="data.workSpec.inkBatches || []" border size="small">
@@ -504,9 +505,11 @@
 
 <script setup lang="ts">
 import InkBatchPicker from '@/components/printing/InkBatchPicker.vue'
+import { InkSourceTypeEnum } from '@/enums/product/inkBatch'
 import type { InkBatch } from '@/api/engineering/inkBatch'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch, toRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useRouter } from 'vue-router'
 import { useUserStore } from '@/store/modules/user'
 import {
   normalizeWorkSpec,
@@ -556,6 +559,22 @@ const props = withDefaults(
   { viewOnly: false }
 )
 const emit = defineEmits<{ busy: [value: boolean]; updated: []; locateIssue: [target: WorkSpecIssueTarget] }>()
+const inkRouter = useRouter()
+/** 116A：从规范发起调配——带规范版本号与（唯一时的）色号，来源类型 WORK_SPEC。 */
+function goCreateInkBatch() {
+  const workSpec: any = (data.value as any)?.workSpec || {}
+  const inkRows: any[] = workSpec.inkBatches || []
+  inkRouter.push({
+    path: '/engineering/ink-batch',
+    query: {
+      create: '1',
+      sourceType: InkSourceTypeEnum.WORK_SPEC.value,
+      sourceNo: workSpec.versionNo || workSpec.specVersionNo || props.productCode,
+      productId: props.productId,
+      colorNo: inkRows.length === 1 ? inkRows[0].colorNo : undefined,
+    },
+  })
+}
 const panelRoot = ref<HTMLElement>()
 const issueContext = computed(() => ({
   productId: props.productId, productCode: props.productCode, productName: props.productName,

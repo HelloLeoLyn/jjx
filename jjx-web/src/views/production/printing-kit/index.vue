@@ -158,7 +158,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { PrintKitShortageStatusEnum } from '@/enums/engineering/resource'
-import { InkKitResourceTypeEnum } from '@/enums/product/inkBatch'
+import { InkKitResourceTypeEnum, InkSourceTypeEnum } from '@/enums/product/inkBatch'
 import ProductSelector from '@/components/Selector/ProductSelector.vue'
 import {
   printingKitApi,
@@ -247,7 +247,18 @@ async function closeShortage(row: KitShortage) {
 
 function goMakePlate(row: KitShortage) {
   if (row.resourceType === InkKitResourceTypeEnum.INK.value) {
-    router.push({ path: '/engineering/ink-batch', query: { colorNo: row.resourceCode || undefined } })
+    router.push({
+      path: '/engineering/ink-batch',
+      query: {
+        create: '1',
+        colorNo: row.resourceCode || undefined,
+        productId: row.productId || undefined,
+        sourceType: InkSourceTypeEnum.PRODUCTION_ORDER.value,
+        sourceId: row.orderId || undefined,
+        sourceNo: row.orderNo || undefined,
+        sourceProcess: row.processName || undefined,
+      },
+    })
     return
   }
   router.push({
