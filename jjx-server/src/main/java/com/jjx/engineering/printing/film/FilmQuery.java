@@ -344,6 +344,38 @@ public class FilmQuery {
         return found;
     }
 
+    /** 未回齐的出片申请数（PENDING/PARTIAL），列表回片入口判据。 */
+    Map<Long, Integer> openRequestCounts(Collection<Long> filmIds) {
+        Map<Long, Integer> found = new LinkedHashMap<>();
+        if (filmIds == null || filmIds.isEmpty()) return found;
+        for (Map<String, Object> row : jdbc.queryForList(
+                "SELECT biz_id AS filmId, COUNT(*) AS c FROM biz_request WHERE biz_type='PRINT_FILM'"
+                        + " AND status IN ('PENDING','PARTIAL') AND biz_id IN (" + marks(filmIds.size())
+                        + ") GROUP BY biz_id", filmIds.toArray()))
+            found.put(((Number) row.get("filmId")).longValue(), ((Number) row.get("c")).intValue());
+        return found;
+    }
+
+    /** 含子档案的样式数（递归 CTE：单表树 + 样式关联），出片入口判据。 */
+    Map<Long, Integer> subtreeStyleCounts(Collection<Long> filmIds) {
+        Map<Long, Integer> found = new LinkedHashMap<>();
+        if (filmIds == null || filmIds.isEmpty()) return found;
+        String in = marks(filmIds.size());
+        for (Map<String, Object> row : jdbc.queryForList("""
+                WITH RECURSIVE tree AS (
+                    SELECT film_id AS rootId, film_id FROM film WHERE film_id IN (""" + in + """
+                    )
+                    UNION ALL
+                    SELECT t.rootId, f.film_id FROM film f JOIN tree t ON f.parent_film_id=t.film_id
+                )
+                SELECT t.rootId AS filmId, COUNT(*) AS c
+                FROM tree t JOIN film_style_rel r ON r.film_id=t.film_id
+                GROUP BY t.rootId
+                """, filmIds.toArray()))
+            found.put(((Number) row.get("filmId")).longValue(), ((Number) row.get("c")).intValue());
+        return found;
+    }
+
     List<Long> styleIdsOfFilms(Collection<Long> filmIds) {
         if (filmIds == null || filmIds.isEmpty()) return List.of();
         return jdbc.queryForList("SELECT DISTINCT style_id FROM film_style_rel WHERE film_id IN ("

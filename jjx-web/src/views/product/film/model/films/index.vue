@@ -13,7 +13,7 @@
         <el-form-item>
           <el-button type="primary" :icon="Search" @click="load">查询</el-button>
           <el-button :icon="Refresh" @click="reset">重置</el-button>
-          <el-button type="success" :icon="Plus" @click="openCreate">新建档案</el-button>
+          <el-button type="success" :icon="Plus" v-hasPermi="['engineering:film:edit']" @click="openCreate">新建档案</el-button>
         </el-form-item>
       </el-form>
     </el-card>
@@ -44,10 +44,10 @@
         <el-table-column label="操作" width="300" align="center">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
-            <el-button link type="primary" size="small" :disabled="row.kind !== 'LEAF'" @click="openEdit(row)">编辑</el-button>
-            <el-button link type="success" size="small" @click="openIssue(row)">出片</el-button>
-            <el-button link type="warning" size="small" @click="openReceive(row)">回片</el-button>
-            <el-button link type="danger" size="small" :disabled="!row.copyCount" @click="openSplit(row)">拆片</el-button>
+            <el-button link type="primary" size="small" v-hasPermi="['engineering:film:edit']" :disabled="row.kind !== 'LEAF'" @click="openEdit(row)">编辑</el-button>
+            <el-button link type="success" size="small" v-hasPermi="['engineering:film:edit']" :disabled="!canIssue(row)" @click="openIssue(row)">出片</el-button>
+            <el-button link type="warning" size="small" v-hasPermi="['engineering:film:edit']" :disabled="!canReceive(row)" @click="openReceive(row)">回片</el-button>
+            <el-button link type="danger" size="small" v-hasPermi="['engineering:film:edit']" :disabled="!row.copyCount" @click="openSplit(row)">拆片</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -276,6 +276,14 @@ async function openDetail(row: any) {
   } catch (error: any) {
     ElMessage.error(error?.message || '档案详情加载失败')
   }
+}
+
+/** 写入口可用判定（dev-20261203-002）：权限由 v-hasPermi 控制，这里只看数据状态。 */
+function canIssue(row: any) {
+  return row.status !== FilmRecordStatusEnum.DISABLED.value && !!row.designFileId && Number(row.subtreeStyleCount || 0) > 0
+}
+function canReceive(row: any) {
+  return row.status !== FilmRecordStatusEnum.DISABLED.value && Number(row.openRequestCount || 0) > 0
 }
 
 function openIssue(row: any) {

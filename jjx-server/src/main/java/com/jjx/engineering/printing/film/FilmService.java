@@ -53,6 +53,8 @@ public class FilmService {
         Map<Long, Integer> styles = query.styleCounts(ids);
         Map<Long, Integer> children = query.childCounts(ids);
         Map<Long, Integer> copies = query.copyCounts(ids);
+        Map<Long, Integer> openRequests = query.openRequestCounts(ids);
+        Map<Long, Integer> subtreeStyles = query.subtreeStyleCounts(ids);
         List<Map<String, Object>> records = new ArrayList<>(rows.size());
         for (Map<String, Object> row : rows) {
             long filmId = ((Number) row.get("filmId")).longValue();
@@ -60,6 +62,8 @@ public class FilmService {
             item.put("styleCount", styles.getOrDefault(filmId, 0));
             item.put("childCount", children.getOrDefault(filmId, 0));
             item.put("copyCount", copies.getOrDefault(filmId, 0));
+            item.put("openRequestCount", openRequests.getOrDefault(filmId, 0));
+            item.put("subtreeStyleCount", subtreeStyles.getOrDefault(filmId, 0));
             item.put("kind", children.getOrDefault(filmId, 0) > 0 ? "COMPOSITE" : "LEAF");
             records.add(item);
         }
