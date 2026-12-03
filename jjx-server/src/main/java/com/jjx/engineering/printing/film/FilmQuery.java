@@ -210,6 +210,71 @@ public class FilmQuery {
         return found;
     }
 
+    /** 停用影响：引用该样式的档案及每个档案的样式数。 */
+    List<Map<String, Object>> filmsOfStyle(long styleId) {
+        return jdbc.queryForList("""
+            SELECT f.film_id AS filmId, f.film_no AS filmNo, f.name, f.status,
+                   (SELECT COUNT(*) FROM film_style_rel x WHERE x.film_id=f.film_id) AS styleCount
+            FROM film_style_rel r JOIN film f ON f.film_id=r.film_id
+            WHERE r.style_id=? ORDER BY f.film_no
+            """, styleId);
+    }
+
+    List<Map<String, Object>> copiesOfStyle(long styleId) {
+        return jdbc.queryForList("""
+            SELECT c.copy_id AS copyId, c.copy_no AS copyNo, c.film_id AS filmId, f.film_no AS filmNo,
+                   c.status, c.location
+            FROM film_copy_style cs JOIN film_copy c ON c.copy_id=cs.copy_id
+            LEFT JOIN film f ON f.film_id=c.film_id
+            WHERE cs.style_id=? ORDER BY c.copy_no
+            """, styleId);
+    }
+
+    List<Map<String, Object>> platesOfStyleNo(String styleNo) {
+        if (styleNo == null || styleNo.isBlank()) return List.of();
+        return jdbc.queryForList("""
+            SELECT plate_id AS plateId, plate_no AS plateNo, film_id AS filmId, status
+            FROM engineering_screen_plate
+            WHERE sources_json IS NOT NULL AND JSON_SEARCH(sources_json,'one',?,NULL,'$[*].styles[*].styleNo') IS NOT NULL
+            ORDER BY plate_no
+            """, styleNo);
+    }
+
+    List<Map<String, Object>> specItemsReferencing(String styleNo, long styleId) {
+        String no = styleNo == null ? "" : styleNo;
+        return jdbc.queryForList("""
+            SELECT i.spec_version_id AS versionId, v.version_no AS versionNo, v.status, v.product_id AS productId,
+                   i.snapshot_json AS snapshotJson
+            FROM product_work_spec_item i JOIN product_work_spec_version v ON v.id=i.spec_version_id
+            WHERE i.resource_type='SPEC_JSON' AND (i.snapshot_json LIKE ? OR i.snapshot_json LIKE ?)
+            ORDER BY v.id DESC
+            """, "%" + no + "%", "%" + styleId + "%");
+    }
+
+    List<Map<String, Object>> routingItemsReferencing(String styleNo, long styleId) {
+        String no = styleNo == null ? "" : styleNo;
+        return jdbc.queryForList("""
+            SELECT detail_id AS itemId, routing_id AS routingId, process_name AS processName, film_style_json AS filmStyleJson
+            FROM engineering_routing_item
+            WHERE film_style_json IS NOT NULL AND (film_style_json LIKE ? OR film_style_json LIKE ?)
+            ORDER BY detail_id
+            """, "%" + no + "%", "%" + styleId + "%");
+    }
+
+    boolean styleLinked(long filmId, long styleId) {
+        Long count = jdbc.queryForObject("SELECT COUNT(*) FROM film_style_rel WHERE film_id=? AND style_id=?",
+                Long.class, filmId, styleId);
+        return count != null && count > 0;
+    }
+
+    Map<String, Object> disableImpactRequest(String requestId) {
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+            SELECT request_hash AS requestHash, result_snapshot AS resultSnapshot
+            FROM engineering_resource_maintenance WHERE request_id=? LIMIT 1
+            """, requestId);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
     /** 档案存在未取消的出片申请（换设计图锁定判据）。 */
     long activeRequestCount(String bizType, long bizId) {
         Long count = jdbc.queryForObject(

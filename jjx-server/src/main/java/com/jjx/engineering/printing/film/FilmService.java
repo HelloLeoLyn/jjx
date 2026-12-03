@@ -345,6 +345,7 @@ public class FilmService {
         String user = requireUser();
         Map<String, Object> style = query.style(styleId);
         if (style == null) throw new BusinessException(404, "样式不存在");
+        check(!"DISABLED".equals(Objects.toString(style.get("status"), "")), "样式已停用，不可编辑；请重新启用或另建新样式");
         check(input != null, "缺少样式信息");
         int revision = ((Number) style.get("revision")).intValue();
         check(input.expectedRevision() != null && input.expectedRevision() == revision, "样式已变化，请刷新后重试");

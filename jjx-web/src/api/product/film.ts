@@ -216,6 +216,9 @@ export const filmModelApi = {
   ) => request.post(`/engineering/printing/films/${filmId}/copies/${copyId}/split`, data),
   styles: (params: { keyword?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/styles', { params }),
+  disableImpact: (styleId: number) => request.get(`/engineering/printing/styles/${styleId}/disable-impact`),
+  applyDisableImpact: (styleId: number, data: { requestId: string; expectedRevision: number; reason: string; items: { type: string; id: number; action: string; rebindStyleId?: number }[] }) =>
+    request.post(`/engineering/printing/styles/${styleId}/disable-impact`, data),
   createStyle: (data: {
     name: string
     imageFileId?: number

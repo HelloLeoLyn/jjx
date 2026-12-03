@@ -16,6 +16,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class FilmController {
     private final FilmService service;
+    private final StyleDisableImpactService disableImpactService;
 
     @ExceptionHandler(cn.dev33.satoken.exception.NotPermissionException.class)
     @ResponseStatus(org.springframework.http.HttpStatus.FORBIDDEN)
@@ -81,6 +82,21 @@ public class FilmController {
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String, Object>> disableStyle(@PathVariable long styleId) {
         return Result.success(service.changeStyleStatus(styleId, "DISABLED"));
+    }
+
+    /** 停用影响预览（dev-20261202-017 阶段一）：五组关联对象，只读。 */
+    @GetMapping("/styles/{styleId}/disable-impact")
+    @SaCheckPermission("engineering:film:view")
+    public Result<?> disableImpact(@PathVariable long styleId) {
+        return Result.success(disableImpactService.preview(styleId));
+    }
+
+    /** 停用并应用档案处置：requestId 幂等，失败整单回滚。 */
+    @PostMapping("/styles/{styleId}/disable-impact")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<?> applyDisableImpact(@PathVariable long styleId,
+                                        @RequestBody StyleDisableImpactService.Apply input) {
+        return Result.success(disableImpactService.apply(styleId, input));
     }
 
     @PutMapping("/styles/{styleId}")

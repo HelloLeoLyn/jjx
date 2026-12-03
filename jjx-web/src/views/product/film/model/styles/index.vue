@@ -93,6 +93,7 @@
     </el-card>
 
     <StyleFormDialog ref="styleEditor" @saved="load" />
+    <StyleDisableImpactDialog v-model="disableDialog" :style-id="disableStyleId" @applied="load" />
   </div>
 </template>
 
@@ -105,6 +106,7 @@ import { filmModelApi } from '@/api/product/film'
 import { attachmentApi } from '@/api/system/attachment'
 import { StyleStatusEnum } from '@/enums/product/film'
 import StyleFormDialog from '../components/StyleFormDialog.vue'
+import StyleDisableImpactDialog from '@/components/printing/StyleDisableImpactDialog.vue'
 
 defineOptions({ name: 'FilmStyles' })
 
@@ -118,6 +120,8 @@ const pageSize = ref(20)
 const total = ref(0)
 
 const styleEditor = ref<InstanceType<typeof StyleFormDialog> | null>(null)
+const disableDialog = ref(false)
+const disableStyleId = ref<number | null>(null)
 
 async function load() {
   loading.value = true
@@ -144,23 +148,23 @@ function copyAsNew(row: any) { styleEditor.value?.copyAsNew(row) }
 async function openEdit(row: any) { await styleEditor.value?.openEdit(row) }
 
 async function changeStatus(row: any, target: 'ACTIVE' | 'DISABLED') {
-  const label = target === 'ACTIVE' ? '启用' : '停用'
+  if (target === 'DISABLED') {
+    // 停用前先出影响确认（dev-20261202-017）：五组关联对象逐项处置。
+    disableStyleId.value = Number(row.styleId)
+    disableDialog.value = true
+    return
+  }
   try {
-    await ElMessageBox.confirm(
-      target === 'ACTIVE' ? '启用后样式将被锁定，身份字段不可再修改，确定启用？' : '停用后该样式只能另建替代，确定停用？',
-      `${label}样式`,
-      { type: 'warning' },
-    )
+    await ElMessageBox.confirm('启用后样式将被锁定，身份字段不可再修改，确定启用？', '启用样式', { type: 'warning' })
   } catch {
     return
   }
   try {
-    if (target === 'ACTIVE') await filmModelApi.activateStyle(Number(row.styleId))
-    else await filmModelApi.disableStyle(Number(row.styleId))
-    ElMessage.success(`已${label}`)
+    await filmModelApi.activateStyle(Number(row.styleId))
+    ElMessage.success('已启用')
     await load()
   } catch (error: any) {
-    ElMessage.error(error?.message || `${label}失败`)
+    ElMessage.error(error?.message || '启用失败')
   }
 }
 
