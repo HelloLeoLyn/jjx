@@ -9,6 +9,7 @@
             <el-select v-model="dieStatus" clearable placeholder="全部状态" style="width:130px" @change="search">
               <el-option v-for="o in DieStatusEnum.items" :key="o.value" :label="o.label" :value="o.value" />
             </el-select>
+            <el-checkbox v-model="onlyBorrowed" @change="search">只看在借</el-checkbox>
             <el-button type="primary" @click="search">查询</el-button>
           </template>
         </div>
@@ -65,6 +66,9 @@
           <el-table-column prop="specification" label="规格" min-width="160" show-overflow-tooltip />
           <el-table-column prop="version" label="版本" width="80" />
           <el-table-column label="状态" width="100"><template #default="{row}"><el-tag :type="DieStatusEnum.getTagProps(row.status).type">{{ DieStatusEnum.getLabel(row.status) }}</el-tag></template></el-table-column>
+          <el-table-column label="借用状态" width="90"><template #default="{row}"><el-tag v-if="row.is_borrowed" :type="DieUsageStatusEnum.getTagProps(DieUsageStatusEnum.BORROWED.value).type">{{ DieUsageStatusEnum.getLabel(DieUsageStatusEnum.BORROWED.value) }}</el-tag><span v-else>-</span></template></el-table-column>
+          <el-table-column label="借用人" min-width="110"><template #default="{row}">{{ row.is_borrowed ? row.current_borrower || '-' : '-' }}</template></el-table-column>
+          <el-table-column label="预计归还" width="120"><template #default="{row}">{{ row.is_borrowed ? row.current_due_date || '-' : '-' }}</template></el-table-column>
           <el-table-column label="关联产品" min-width="220"><template #default="{row}">{{ refText(row.product_refs) }}</template></el-table-column>
           <el-table-column prop="quantity" label="数量" width="80" />
           <el-table-column prop="stock_in_date" label="入库日期" width="120" />
@@ -172,7 +176,7 @@ const productsLoading=ref(false)
 const productSearchCache=new Map<string,any[]>()
 let productSearchSeq=0
 const dieVisible=ref(false),actionVisible=ref(false),historyVisible=ref(false)
-const dieStatus=ref(''),dieExporting=ref(false)
+const dieStatus=ref(''),onlyBorrowed=ref(false),dieExporting=ref(false)
 const usageVisible=ref(false),usages=ref<any[]>([]),usageDie=ref<any>(null),usageLoading=ref(false)
 const onlyOverdue=ref(false),today=ref(dayjs().format('YYYY-MM-DD')),actionSaving=ref(false)
 let dateClock: ReturnType<typeof setInterval> | undefined
@@ -209,7 +213,7 @@ async function downloadDieTemplate(){
 async function exportDies(){
   dieExporting.value=true
   try{
-    const res:any=await api.exportDies({keyword:keyword.value||undefined,status:dieStatus.value||undefined})
+    const res:any=await api.exportDies({keyword:keyword.value||undefined,status:dieStatus.value||undefined,onlyBorrowed:onlyBorrowed.value})
     download(res.data,`刀模台账_${new Date().toISOString().slice(0,10)}.xlsx`)
   }catch(e:any){ElMessage.error(e?.message||'导出失败')}
   finally{dieExporting.value=false}
@@ -244,7 +248,7 @@ async function load(){
       frames.value=r?.data?.records||[]
       framePage.total=r?.data?.total||0
     }else{
-      const r:any=await api.dies({keyword:keyword.value||undefined,status:dieStatus.value||undefined,pageNum:diePage.pageNum,pageSize:diePage.pageSize})
+      const r:any=await api.dies({keyword:keyword.value||undefined,status:dieStatus.value||undefined,onlyBorrowed:onlyBorrowed.value,pageNum:diePage.pageNum,pageSize:diePage.pageSize})
       dies.value=r?.data?.records||[]
       diePage.total=r?.data?.total||0
     }

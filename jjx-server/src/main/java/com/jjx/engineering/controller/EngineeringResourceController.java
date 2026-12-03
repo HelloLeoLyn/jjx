@@ -27,8 +27,9 @@ public class EngineeringResourceController {
         return Result.success(service.pageFrames(keyword,status,frameNo,frameType,mesh,location,plateNo,content,productKeyword,pageNum,pageSize));}
     @GetMapping("/dies") @SaCheckPermission("engineering:die-resource:view")
     public Result<Map<String,Object>> dies(@RequestParam(required=false) String keyword,@RequestParam(required=false) String status,
+            @RequestParam(required=false) Boolean onlyBorrowed,
             @RequestParam(required=false) Integer pageNum,@RequestParam(required=false) Integer pageSize){
-        return Result.success(service.pageDies(keyword,status,pageNum,pageSize));}
+        return Result.success(service.pageDies(keyword,status,onlyBorrowed,pageNum,pageSize));}
     @PostMapping("/dies") @SaCheckPermission("engineering:resource:edit")
     public Result<Long> saveDie(@RequestBody Map<String,Object> body){return Result.success(service.saveDie(body));}
     @PostMapping("/dies/{id}/actions") @SaCheckPermission("engineering:resource:maintain")
@@ -39,8 +40,9 @@ public class EngineeringResourceController {
     @GetMapping("/dies/export")
     public void exportDies(@RequestParam(required=false) String keyword,
                            @RequestParam(required=false) String status,
+                           @RequestParam(required=false) Boolean onlyBorrowed,
                            jakarta.servlet.http.HttpServletResponse response) {
-        service.exportDies(keyword, status, response);
+        service.exportDies(keyword, status, onlyBorrowed, response);
     }
 
     @GetMapping("/dies/{id}/usages") @SaCheckPermission("engineering:die-resource:view")

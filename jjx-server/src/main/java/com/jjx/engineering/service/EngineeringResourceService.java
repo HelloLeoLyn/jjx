@@ -119,10 +119,14 @@ public class EngineeringResourceService {
      * 刀模分页列表（2026-09-21 性能改造）：老台账导入后 12,134 条，原全表返回 4.8MB JSON。
      */
     public Map<String, Object> pageDies(String keyword, String status, Integer pageNum, Integer pageSize) {
+        return pageDies(keyword,status,null,pageNum,pageSize);
+    }
+
+    public Map<String, Object> pageDies(String keyword, String status, Boolean onlyBorrowed, Integer pageNum, Integer pageSize) {
         int pn = pageNum == null || pageNum < 1 ? 1 : pageNum;
         int ps = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 200);
         List<Object> args = new ArrayList<>();
-        String extra = dieFilter(keyword, status, args);
+        String extra = dieFilter(keyword, status, onlyBorrowed, args);
         String from = """
             FROM engineering_die d
             LEFT JOIN engineering_resource_product_rel pr ON pr.resource_type=? AND pr.resource_id=d.die_id AND pr.is_active=1
@@ -134,22 +138,28 @@ public class EngineeringResourceService {
         countArgs.addAll(args);
         Integer total = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM engineering_die d WHERE d.del_flag='0'" + extra, Integer.class, args.toArray());
-        List<Object> pageArgs = new ArrayList<>(countArgs);
+        List<Object> pageArgs = new ArrayList<>();
+        String usageColumns = dieUsageColumns(pageArgs);
+        pageArgs.addAll(countArgs);
         pageArgs.add(ps);
         pageArgs.add((pn - 1) * ps);
         List<Map<String, Object>> records = jdbc.queryForList("""
                 SELECT d.*,GROUP_CONCAT(DISTINCT CONCAT(pr.product_id, ':', p.product_code, ' ', p.product_name)
-                  ORDER BY p.product_code SEPARATOR '||') product_refs
-                """ + from + extra + " GROUP BY d.die_id ORDER BY d.die_no LIMIT ? OFFSET ?",
+                  ORDER BY p.product_code SEPARATOR '||') product_refs,
+                """ + usageColumns + from + extra + " GROUP BY d.die_id ORDER BY d.die_no LIMIT ? OFFSET ?",
                 pageArgs.toArray());
         Map<String, Object> result = new java.util.LinkedHashMap<>();
+        for(var row:records) {
+            Object value=row.get("is_borrowed");
+            row.put("is_borrowed",Boolean.TRUE.equals(value) || value instanceof Number n && n.intValue()!=0);
+        }
         result.put("records", records);
         result.put("total", total == null ? 0 : total);
         return result;
     }
 
     /** 刀模筛选条件（列表与导出共用）：返回 WHERE 之后片段，参数按顺序追加到 args。 */
-    private String dieFilter(String keyword, String status, List<Object> args) {
+    private String dieFilter(String keyword, String status, Boolean onlyBorrowed, List<Object> args) {
         StringBuilder extra = new StringBuilder();
         if (keyword != null && !keyword.isBlank()) {
             extra.append(" AND (d.die_no LIKE ? OR d.die_name LIKE ? OR d.purpose LIKE ? OR d.location LIKE ? OR d.remark LIKE ?)");
@@ -163,7 +173,23 @@ public class EngineeringResourceService {
             extra.append(" AND d.status=?");
             args.add(status);
         }
+        if(Boolean.TRUE.equals(onlyBorrowed)) {
+            extra.append(" AND EXISTS (SELECT 1 FROM engineering_die_usage WHERE die_id=d.die_id AND ")
+                    .append(com.jjx.engineering.repository.EngineeringDieUsageRepository.UNRETURNED).append(")");
+            args.add(DieUsageStatus.BORROWED.name());
+        }
         return extra.toString();
+    }
+
+    /** 列表读模型派生字段：复用017未归还谓词；索引(die_id,status)，不JOIN展开借用行。
+     * 历史存在多条未归还时，借用人和日期均取同一最新usage_id，刀模仍只返回一行。 */
+    private String dieUsageColumns(List<Object> args) {
+        String active=" FROM engineering_die_usage WHERE die_id=d.die_id AND "
+                +com.jjx.engineering.repository.EngineeringDieUsageRepository.UNRETURNED;
+        for(int i=0;i<3;i++)args.add(DieUsageStatus.BORROWED.name());
+        return "EXISTS (SELECT 1"+active+") AS is_borrowed,"
+                +"(SELECT borrower"+active+" ORDER BY usage_id DESC LIMIT 1) AS current_borrower,"
+                +"(SELECT due_date"+active+" ORDER BY usage_id DESC LIMIT 1) AS current_due_date ";
     }
 
     /**
@@ -172,8 +198,12 @@ public class EngineeringResourceService {
      * <p>权限沿用页面查看权限；12,134 条老台账一次导出为单文件，不做分片。</p>
      */
     public void exportDies(String keyword, String status, jakarta.servlet.http.HttpServletResponse response) {
+        exportDies(keyword,status,null,response);
+    }
+
+    public void exportDies(String keyword, String status, Boolean onlyBorrowed, jakarta.servlet.http.HttpServletResponse response) {
         List<Object> args = new ArrayList<>();
-        String extra = dieFilter(keyword, status, args);
+        String extra = dieFilter(keyword, status, onlyBorrowed, args);
         List<Object> sqlArgs = new ArrayList<>();
         sqlArgs.add(ResourceType.DIE.name());
         sqlArgs.addAll(args);

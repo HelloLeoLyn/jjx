@@ -1,0 +1,105 @@
+package com.jjx.engineering.service;
+
+import com.jjx.engineering.controller.EngineeringResourceController;
+import com.jjx.engineering.enums.EngineeringResourceEnums.DieStatus;
+import com.jjx.engineering.enums.EngineeringResourceEnums.DieUsageStatus;
+import com.jjx.engineering.repository.EngineeringDieUsageRepository;
+import com.jjx.system.utils.SecurityUtils;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
+import java.sql.DriverManager;
+import java.io.ByteArrayInputStream;
+import java.util.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+/** 随机隔离schema复制真实结构，执行派生、计数、分页与Excel导出；不写正式业务行。 */
+@EnabledIfEnvironmentVariable(named="JJX_DIE_MYSQL_TEST",matches="1")
+class EngineeringDieListTest {
+    SingleConnectionDataSource source;JdbcTemplate db,admin;String schema;EngineeringResourceService service;TransactionTemplate tx;
+    @BeforeEach void setup() throws Exception {
+        String password=System.getenv().getOrDefault("DB_PASS","123456");
+        admin=new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource("jdbc:mysql://127.0.0.1:3306/?useSSL=false&allowPublicKeyRetrieval=true","root",password));
+        schema="jjx_die012_test_"+UUID.randomUUID().toString().replace("-","");
+        admin.execute("CREATE DATABASE "+schema+" CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+        source=new SingleConnectionDataSource(DriverManager.getConnection("jdbc:mysql://127.0.0.1:3306/"+schema+"?useSSL=false&allowPublicKeyRetrieval=true","root",password),true);
+        db=new JdbcTemplate(source);
+        for(String table:List.of("engineering_die","engineering_die_usage","engineering_resource_maintenance"))
+            db.execute("CREATE TABLE "+table+" LIKE jjx_erp_db."+table);
+        db.execute("CREATE TABLE product(product_id BIGINT PRIMARY KEY,product_code VARCHAR(64),product_name VARCHAR(100))");
+        db.execute("CREATE TABLE engineering_resource_product_rel(resource_type VARCHAR(32),resource_id BIGINT,product_id BIGINT,is_active INT)");
+        db.update("INSERT INTO engineering_die(die_id,die_no,die_name,status,quantity,del_flag) VALUES(1,'D01','刀模甲',?,3,'0'),(2,'D02','刀模乙',?,3,'0'),(3,'D03','刀模丙',?,3,'0'),(4,'D04','删除刀模',?,3,'1')",DieStatus.AVAILABLE.name(),DieStatus.AVAILABLE.name(),DieStatus.STOPPED.name(),DieStatus.AVAILABLE.name());
+        db.update("INSERT INTO product VALUES(11,'P11','产品甲'),(12,'P12','产品乙')");
+        db.update("INSERT INTO engineering_resource_product_rel VALUES('DIE',1,11,1),('DIE',1,12,1)");
+        service=new EngineeringResourceService(db);ReflectionTestUtils.setField(service,"dieUsages",new EngineeringDieUsageRepository(db));
+        tx=new TransactionTemplate(new DataSourceTransactionManager(source));
+    }
+    @AfterEach void close(){
+        if(source!=null)source.destroy();
+        if(admin!=null && schema!=null && schema.matches("jjx_die012_test_[0-9a-f]{32}"))admin.execute("DROP DATABASE "+schema);
+    }
+    @SuppressWarnings("unchecked") List<Map<String,Object>> rows(Map<String,Object> page){return (List<Map<String,Object>>)page.get("records");}
+    void usage(long id,long die,String borrower,String status,String returned,String due){
+        db.update("INSERT INTO engineering_die_usage(usage_id,die_id,borrower,status,return_time,due_date) VALUES(?,?,?,?,?,?)",id,die,borrower,status,returned,due);
+    }
+    List<String> exportCodes(String keyword,String status,Boolean onlyBorrowed) throws Exception {
+        var response=new MockHttpServletResponse();service.exportDies(keyword,status,onlyBorrowed,response);
+        try(var workbook=WorkbookFactory.create(new ByteArrayInputStream(response.getContentAsByteArray()))){
+            var sheet=workbook.getSheetAt(0);var codes=new ArrayList<String>();
+            for(int i=1;i<=sheet.getLastRowNum();i++)if(sheet.getRow(i)!=null)codes.add(sheet.getRow(i).getCell(0).getStringCellValue());
+            return codes;
+        }
+    }
+    @Test void borrowAndReturnImmediatelyChangeOverviewWithoutChangingDieStatus() {
+        var before=rows(service.pageDies(null,null,true,1,20));assertTrue(before.isEmpty());
+        try(var security=mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUsername).thenReturn("登记员");
+            long id=tx.execute(s->service.borrowDie(1L,Map.of("borrower","借用甲","dueDate","2026-12-08")));
+            var page=service.pageDies(null,null,true,1,20);assertEquals(1,page.get("total"));
+            var row=rows(page).getFirst();assertEquals(true,row.get("is_borrowed"));assertEquals("借用甲",row.get("current_borrower"));assertEquals("2026-12-08",row.get("current_due_date").toString());assertEquals(DieStatus.AVAILABLE.name(),row.get("status"));
+            tx.executeWithoutResult(s->service.returnDie(id));
+        }
+        var returned=rows(service.pageDies("D01",null,false,1,20)).getFirst();
+        assertEquals(false,returned.get("is_borrowed"));assertNull(returned.get("current_borrower"));assertNull(returned.get("current_due_date"));
+        assertEquals(DieStatus.AVAILABLE.name(),returned.get("status"));assertTrue(rows(service.pageDies(null,null,true,1,20)).isEmpty());
+    }
+    @Test void missingReturnedAndInconsistentHistoryAreNotBorrowed() {
+        usage(1,1,"已归还",DieUsageStatus.RETURNED.name(),"2026-12-01 10:00:00","2026-12-01");
+        usage(2,2,"状态归还时间空",DieUsageStatus.RETURNED.name(),null,null);
+        usage(3,2,"已有归还时间",DieUsageStatus.BORROWED.name(),"2026-12-02 10:00:00",null);
+        usage(4,4,"删除刀模",DieUsageStatus.BORROWED.name(),null,null);
+        assertEquals(3,service.pageDies(null,null,false,1,20).get("total"));
+        assertTrue(rows(service.pageDies(null,null,true,1,20)).isEmpty());
+        for(var row:rows(service.pageDies(null,null,false,1,20))) {
+            assertEquals(false,row.get("is_borrowed"));assertNull(row.get("current_borrower"));assertNull(row.get("current_due_date"));
+        }
+    }
+    @Test void multipleUsageAndProductRowsDoNotMultiplyDiesAndLatestUsageFieldsStayTogether() {
+        usage(1,1,"旧借用",DieUsageStatus.BORROWED.name(),null,"2026-12-04");
+        usage(2,1,"新借用",DieUsageStatus.BORROWED.name(),null,null);
+        var page=service.pageDies(null,null,true,1,20);assertEquals(1,page.get("total"));assertEquals(1,rows(page).size());
+        var row=rows(page).getFirst();assertEquals("新借用",row.get("current_borrower"));assertNull(row.get("current_due_date"));
+        assertTrue(row.get("product_refs").toString().contains("P11"));assertTrue(row.get("product_refs").toString().contains("P12"));
+    }
+    @Test void filteredCountPaginationAndExportUseIdenticalBorrowedDefinition() throws Exception {
+        usage(1,1,"甲",DieUsageStatus.BORROWED.name(),null,null);usage(2,3,"丙",DieUsageStatus.BORROWED.name(),null,null);
+        var page=service.pageDies(null,null,true,2,1);assertEquals(2,page.get("total"));assertEquals("D03",rows(page).getFirst().get("die_no"));
+        assertEquals(List.of("D01","D03"),exportCodes(null,null,true));
+        assertEquals(List.of("D01"),exportCodes("刀模",DieStatus.AVAILABLE.name(),true));
+        assertEquals(1,service.pageDies("刀模",DieStatus.AVAILABLE.name(),true,1,20).get("total"));
+        assertEquals(List.of("D01","D02","D03"),exportCodes(null,null,false));
+        assertEquals(3,service.pageDies(null,null,null,1,20).get("total"));
+    }
+    @Test void controllerForwardsListAndExportFilter() {
+        var target=mock(EngineeringResourceService.class);var controller=new EngineeringResourceController(target);var response=new MockHttpServletResponse();
+        controller.dies("D",DieStatus.AVAILABLE.name(),true,2,10);controller.exportDies("D",DieStatus.AVAILABLE.name(),true,response);
+        verify(target).pageDies("D",DieStatus.AVAILABLE.name(),true,2,10);verify(target).exportDies("D",DieStatus.AVAILABLE.name(),true,response);
+    }
+}
