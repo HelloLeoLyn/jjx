@@ -342,7 +342,7 @@ public class FilmQuery {
         return jdbc.queryForList("SELECT film_id FROM film WHERE parent_film_id=?", Long.class, filmId);
     }
 
-    List<Map<String, Object>> copies(String keyword, String status, int pageSize, int offset) {
+    List<Map<String, Object>> copies(String keyword, String status, Long filmId, int pageSize, int offset) {
         StringBuilder sql = new StringBuilder("""
             SELECT c.copy_id AS copyId, c.copy_no AS copyNo, c.status, c.location,
                    c.parent_copy_id AS parentCopyId, c.lock_version AS revision,c.request_id AS requestId,
@@ -362,6 +362,10 @@ public class FilmQuery {
             sql.append(" AND c.status=?");
             args.add(status);
         }
+        if (filmId != null) {
+            sql.append(" AND c.film_id=?");
+            args.add(filmId);
+        }
         sql.append(" ORDER BY c.copy_id DESC LIMIT ? OFFSET ?");
         args.add(pageSize);
         args.add(offset);
@@ -373,7 +377,7 @@ public class FilmQuery {
         return rows;
     }
 
-    long copyCountAll(String keyword, String status) {
+    long copyCountAll(String keyword, String status, Long filmId) {
         StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM film_copy c JOIN film f ON f.film_id=c.film_id WHERE 1=1");
         List<Object> args = new ArrayList<>();
         if (keyword != null && !keyword.isBlank()) {
@@ -386,6 +390,10 @@ public class FilmQuery {
         if (status != null && !status.isBlank()) {
             sql.append(" AND c.status=?");
             args.add(status);
+        }
+        if (filmId != null) {
+            sql.append(" AND c.film_id=?");
+            args.add(filmId);
         }
         Long count = jdbc.queryForObject(sql.toString(), Long.class, args.toArray());
         return count == null ? 0L : count;
@@ -439,13 +447,13 @@ public class FilmQuery {
         return found;
     }
 
+    /** 菲林片记录数，申请建片即计入；终态记录保留，和按film_id筛选的片列表同口径。 */
     Map<Long, Integer> copyCounts(Collection<Long> filmIds) {
         Map<Long, Integer> found = new LinkedHashMap<>();
         if (filmIds == null || filmIds.isEmpty()) return found;
-        var args=new ArrayList<Object>();args.add(FilmLifecycleEnums.CopyStatus.REQUESTED.name());args.add(FilmLifecycleEnums.CopyStatus.CANCELLED.name());args.addAll(filmIds);
         for (Map<String, Object> row : jdbc.queryForList(
-                "SELECT film_id AS filmId, COUNT(*) AS c FROM film_copy WHERE status NOT IN (?,?) AND film_id IN ("
-                        + marks(filmIds.size()) + ") GROUP BY film_id", args.toArray()))
+                "SELECT film_id AS filmId, COUNT(*) AS c FROM film_copy WHERE film_id IN ("
+                        + marks(filmIds.size()) + ") GROUP BY film_id", filmIds.toArray()))
             found.put(((Number) row.get("filmId")).longValue(), ((Number) row.get("c")).intValue());
         return found;
     }

@@ -2,6 +2,9 @@
   <div class="app-container film-copies">
     <el-card shadow="never" class="search-card">
       <el-form inline>
+        <el-form-item v-if="filmId" label="所属档案">
+          <el-tag closable @close="clearFilmFilter">{{ filmLabel }}</el-tag>
+        </el-form-item>
         <el-form-item label="关键字">
           <el-input v-model="keyword" clearable placeholder="片号 / 档案编号 / 名称" style="width: 240px" @keyup.enter="load" />
         </el-form-item>
@@ -19,7 +22,7 @@
 
     <el-card shadow="never">
       <el-table :data="rows" v-loading="loading" border stripe size="small">
-        <el-table-column prop="copyNo" label="实体片编号" width="150" />
+        <el-table-column prop="copyNo" label="菲林片编号" width="150" />
         <el-table-column prop="filmNo" label="所属档案" width="150" />
         <el-table-column prop="filmName" label="档案名称" min-width="150" show-overflow-tooltip />
         <el-table-column prop="requestNo" label="出片申请号" width="160"><template #default="{ row }">{{ row.requestNo || (row.parentCopyId ? '拆片生成' : '-') }}</template></el-table-column>
@@ -54,7 +57,8 @@
 
 <script setup lang="ts">
 /** 印刷实体底片列表（dev-20261202-003）：出片产物，按覆盖样式展示。 */
-import { onMounted, ref } from 'vue'
+import { onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { filmModelApi } from '@/api/product/film'
@@ -64,6 +68,9 @@ import FilmCopyTimeline from '@/components/printing/FilmCopyTimeline.vue'
 defineOptions({ name: 'FilmCopies' })
 
 const statusEnum = FilmCopyStatusEnum
+const route = useRoute(), router = useRouter()
+const filmId = ref<number | undefined>()
+const filmLabel = ref('')
 const keyword = ref('')
 const status = ref('')
 const loading = ref(false)
@@ -73,6 +80,7 @@ const pageSize = ref(20)
 const total = ref(0)
 const acting = ref<number | null>(null), timelineVisible = ref(false), timelineId = ref<number | null>(null)
 const operationIds = new Map<string, string>()
+let loadGeneration = 0, inactive = false
 function openTimeline(id: number) { timelineId.value = id; timelineVisible.value = true }
 async function changeState(row: any, action: string) {
   if (acting.value !== null) return
@@ -87,16 +95,19 @@ async function changeState(row: any, action: string) {
 }
 
 async function load() {
+  const generation = ++loadGeneration
   loading.value = true
   try {
-    const result: any = await filmModelApi.copies({ keyword: keyword.value.trim() || undefined, status: status.value || undefined, pageNum: pageNum.value, pageSize: pageSize.value })
+    const result: any = await filmModelApi.copies({ keyword: keyword.value.trim() || undefined, status: status.value || undefined, filmId: filmId.value, pageNum: pageNum.value, pageSize: pageSize.value })
+    if (generation !== loadGeneration) return
     rows.value = result?.data?.records || []
     total.value = Number(result?.data?.total || 0)
   } catch (error: any) {
+    if (generation !== loadGeneration) return
     rows.value = []
-    ElMessage.error(error?.message || '实体片加载失败')
+    ElMessage.error(error?.message || '菲林片加载失败')
   } finally {
-    loading.value = false
+    if (generation === loadGeneration) loading.value = false
   }
 }
 
@@ -104,10 +115,32 @@ function reset() {
   keyword.value = ''
   status.value = ''
   pageNum.value = 1
-  load()
+  if (route.query.filmId != null) clearFilmFilter()
+  else void load()
 }
 
-onMounted(load)
+function clearFilmFilter() {
+  const query = { ...route.query }
+  delete query.filmId
+  delete query.filmNo
+  void router.replace({ path: route.path, query })
+}
+
+function applyRouteFilter() {
+  if (inactive || route.path !== '/engineering/film-model-copies') return
+  const id = Number(route.query.filmId)
+  filmId.value = Number.isSafeInteger(id) && id > 0 ? id : undefined
+  filmLabel.value = typeof route.query.filmNo === 'string' ? route.query.filmNo : `档案 ${id}`
+  keyword.value = ''
+  status.value = ''
+  pageNum.value = 1
+  void load()
+}
+
+watch(() => [route.path, route.query.filmId, route.query.filmNo], applyRouteFilter, { immediate: true })
+onDeactivated(() => { inactive = true; loadGeneration++ })
+onActivated(() => { if (inactive) { inactive = false; applyRouteFilter() } })
+onBeforeUnmount(() => { loadGeneration++ })
 </script>
 
 <style scoped>

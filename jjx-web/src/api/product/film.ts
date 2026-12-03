@@ -249,6 +249,6 @@ export const filmModelApi = {
     request.delete(`/engineering/printing/styles/${styleId}`, { params: { expectedRevision } }),
   activateStyle: (styleId: number, data: { expectedRevision: number; reason: string }) => request.post(`/engineering/printing/styles/${styleId}/activate`, data),
   disableStyle: (styleId: number) => request.post(`/engineering/printing/styles/${styleId}/disable`),
-  copies: (params: { keyword?: string; status?: string; pageNum?: number; pageSize?: number }) =>
+  copies: (params: { keyword?: string; status?: string; filmId?: number; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/film-copies', { params }),
 }

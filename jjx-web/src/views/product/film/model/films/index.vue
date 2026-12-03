@@ -33,8 +33,8 @@
         <el-table-column label="成员数" width="80" align="center">
           <template #default="{ row }">{{ row.childCount ?? 0 }}</template>
         </el-table-column>
-        <el-table-column label="实体片数" width="90" align="center">
-          <template #default="{ row }">{{ row.copyCount ?? 0 }}</template>
+        <el-table-column label="菲林片数" width="90" align="center">
+          <template #default="{ row }"><el-button link type="primary" @click="openCopies(row)">{{ row.copyCount ?? 0 }}</el-button></template>
         </el-table-column>
         <el-table-column label="状态" width="90" align="center">
           <template #default="{ row }">
@@ -85,7 +85,7 @@
           <el-table-column prop="colorNo" label="色号" width="100" />
           <el-table-column prop="printSide" label="印法" width="80" />
         </el-table>
-        <h4>实体片（{{ detail.copies?.length || 0 }}）</h4>
+        <h4>菲林片（{{ detail.copies?.length || 0 }}）</h4>
         <el-table :data="detail.copies || []" size="small" border>
           <el-table-column prop="copyNo" label="编号" width="140" />
           <el-table-column label="状态" width="100">
@@ -180,6 +180,7 @@
 <script setup lang="ts">
 /** 印刷档案列表（dev-20261202-003）：叶子与组合同一列表；新建/编辑/出片/回片。 */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { attachmentApi } from '@/api/system/attachment'
@@ -193,6 +194,11 @@ const statusEnum = FilmRecordStatusEnum
 const kindEnum = FilmKindEnum
 const copyStatusEnum = FilmCopyStatusEnum
 const requestStatusEnum = BizRequestStatusEnum
+const router = useRouter()
+
+function openCopies(row: any) {
+  void router.push({ path: '/engineering/film-model-copies', query: { filmId: String(row.filmId), filmNo: row.filmNo } })
+}
 
 const keyword = ref('')
 const status = ref('')

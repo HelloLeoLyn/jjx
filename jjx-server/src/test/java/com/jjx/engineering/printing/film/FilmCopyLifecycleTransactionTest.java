@@ -195,6 +195,45 @@ class FilmCopyLifecycleTransactionTest {
     }
 
     @Test
+    void copyCountIncludesRequestedAndTerminalRecordsAndMatchesFilteredList() {
+        var issued = issue(3, "count-all");
+        var films = new FilmQuery(db);
+        assertEquals(3, films.copyCounts(List.of(1L)).get(1L));
+        assertEquals(3L, films.copyCountAll(null, null, 1L));
+        receive(request(issued), List.of(ids(issued).getFirst()), "count-receive");
+        action(ids(issued).getFirst(), "DESTROY", "count-destroy");
+        action(ids(issued).get(1), "CANCEL", "count-cancel");
+        assertEquals(3, films.copyCounts(List.of(1L)).get(1L));
+        assertEquals(3L, films.copyCountAll(null, null, 1L));
+        assertEquals(3, films.copies(null, null, 1L, 20, 0).size());
+        assertEquals(Set.of("REQUESTED", "CANCELLED", "DESTROYED"),
+                new HashSet<>(films.copies(null, null, 1L, 20, 0).stream().map(row -> row.get("status")).toList()));
+    }
+
+    @Test
+    void copyListAndPaginationTotalUseExactArchiveWithOptionalExistingFilters() {
+        issue(3, "filter-one");
+        tx.execute(s -> service.issue(9,
+                new FilmCommands.Issue(BigDecimal.ONE, "张", null, null, "filter-nine")));
+        var films = new FilmQuery(db);
+        assertEquals(Map.of(1L, 3, 9L, 1), films.copyCounts(List.of(1L, 9L)));
+        assertEquals(4L, films.copyCountAll(null, null, null));
+        assertEquals(1L, films.copyCountAll(null, null, 9L));
+        var page1 = films.copies(null, null, 1L, 2, 0);
+        var page2 = films.copies(null, null, 1L, 2, 2);
+        assertEquals(2, page1.size());
+        assertEquals(1, page2.size());
+        assertNotEquals(page1.getFirst().get("copyId"), page2.getFirst().get("copyId"));
+        assertTrue(page1.stream().allMatch(row -> Long.valueOf(1).equals(row.get("filmId"))));
+        assertTrue(page2.stream().allMatch(row -> Long.valueOf(1).equals(row.get("filmId"))));
+        assertEquals(3L, films.copyCountAll("面板", "REQUESTED", 1L));
+        assertEquals(0L, films.copyCountAll("面板", "REQUESTED", 9L));
+        assertTrue(films.copies("面板", "REQUESTED", 9L, 20, 0).isEmpty());
+        assertEquals(0L, films.copyCountAll(null, null, 999L));
+        assertTrue(films.copies(null, null, 999L, 20, 0).isEmpty());
+    }
+
+    @Test
     void partialReceiptUpdatesExistingRowsAndCancelRemainderClosesRequest() {
         var issued = issue(3, "partial");
         var ids = ids(issued);

@@ -398,10 +398,10 @@ public class FilmService {
     }
 
     @Transactional(readOnly = true)
-    public Map<String, Object> copies(String keyword, String status, Integer pageNum, Integer pageSize) {
+    public Map<String, Object> copies(String keyword, String status, Long filmId, Integer pageNum, Integer pageSize) {
         int page = pageNum == null || pageNum < 1 ? 1 : pageNum;
         int size = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 100);
-        List<Map<String, Object>> rows = query.copies(keyword, status, size, (page - 1) * size);
+        List<Map<String, Object>> rows = query.copies(keyword, status, filmId, size, (page - 1) * size);
         List<Long> ids = new ArrayList<>();
         for (Map<String, Object> row : rows) ids.add(((Number) row.get("copyId")).longValue());
         Map<Long, Integer> styles = query.copyStyleCounts(ids);
@@ -413,7 +413,7 @@ public class FilmService {
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("records", records);
-        result.put("total", query.copyCountAll(keyword, status));
+        result.put("total", query.copyCountAll(keyword, status, filmId));
         result.put("pageNum", page);
         result.put("pageSize", size);
         return result;
