@@ -1,6 +1,7 @@
 <template>
   <el-dialog
     v-model="visible"
+    class="bom-form-dialog"
     width="1300px"
     append-to-body
     :fullscreen="isFullscreen"
@@ -1435,6 +1436,16 @@ watch(
 </script>
 
 <style scoped>
+/* 内容区限高（dev-20261203-019）：明细表再高也不把底部保存按钮顶出视口；全屏时留出头部/底部。 */
+.bom-form-dialog :deep(.el-dialog__body) {
+  max-height: calc(100vh - 210px);
+  overflow-y: auto;
+}
+
+.bom-form-dialog.is-fullscreen :deep(.el-dialog__body) {
+  max-height: calc(100vh - 140px);
+}
+
 .dialog-header {
   display: flex;
   justify-content: space-between;
