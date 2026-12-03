@@ -55,8 +55,8 @@ public interface EngineeringRoutingItemMapper extends BaseMapper<EngineeringRout
             "i.parent_id, " +
             "i.index_number, i.precondition, i.precondition_display, i.is_optional, " +
             // P08（dev-20261125-014）：印刷工序绑定的图案版本，读回图案编号与版本号
-            "i.artwork_version_id, i.film_id, i.film_style_json, a.artwork_no AS artwork_no, a.name AS artwork_name, av.version_no AS artwork_version_no, " +
-            "i.default_plate_id, i.print_requirements, dp.plate_no AS default_plate_no, df.frame_no AS default_frame_no, " +
+            "i.artwork_version_id, i.film_id, i.film_style_json, NULL AS artwork_no, NULL AS artwork_name, NULL AS artwork_version_no, " +
+            "i.default_plate_id, i.print_requirements, NULL AS default_plate_no, NULL AS default_frame_no, " +
             // 2026-08-12：印刷等自定义工序名称冗余在 i.process_name（COALESCE 兑底）
             "p.process_id, p.process_code, COALESCE(p.process_name, i.process_name) AS process_name, " +
             // 路线明细的 process_category 表示面板/上线/下线分组，不能被标准工序自身类别覆盖。
@@ -66,10 +66,6 @@ public interface EngineeringRoutingItemMapper extends BaseMapper<EngineeringRout
             "p.is_enabled, p.display_order, p.icon, p.has_index, p.has_work_instruction " +
             "FROM engineering_routing_item i " +
             "LEFT JOIN engineering_standard_process p ON i.process_id = p.process_id " +
-            "LEFT JOIN print_artwork_version av ON av.version_id = i.artwork_version_id " +
-            "LEFT JOIN print_artwork a ON a.artwork_id = av.artwork_id " +
-            "LEFT JOIN engineering_screen_plate dp ON dp.plate_id = i.default_plate_id " +
-            "LEFT JOIN engineering_screen_frame df ON df.frame_id = dp.frame_id " +
             "LEFT JOIN engineering_routing_item pr ON pr.detail_id = i.parent_id " +
             "WHERE i.routing_id = #{routingId} " +
             // dev-20260929-027：先按组（workflow_seq），组内按工序序号；子件取父行序号跟随父行（子件 group_order 排其后）

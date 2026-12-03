@@ -36,6 +36,7 @@ public class ArtworkService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void requireUsableVersion(long versionId) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         var statuses = jdbc.queryForList(
             "SELECT status FROM print_artwork_version WHERE version_id=? FOR UPDATE", String.class, versionId);
         if (statuses.isEmpty()) throw new BusinessException(404, "图案版本不存在");
@@ -43,17 +44,20 @@ public class ArtworkService {
     }
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public Map<String,Object> execute(String action,long target,ArtworkCommands c) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         return execute(action,target,c,null);
     }
 
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public Map<String,Object> derive(long sourceVersionId,ArtworkDerivationCommand command) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         command.validate();
         return execute("reviseVersion",sourceVersionId,command.draft(),command);
     }
 
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public Map<String,Object> copy(long sourceVersionId,ArtworkDerivationCommand command) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         command.validate();
         return execute("copyArtwork",sourceVersionId,command.draft(),command);
     }
@@ -139,6 +143,7 @@ public class ArtworkService {
 
     @Transactional(readOnly=true)
     public Map<String,Object> nextVersion(long artworkId) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         return Map.of("versionNo",nextVersionNo(artworkId));
     }
 
@@ -429,6 +434,7 @@ public class ArtworkService {
 
     @Transactional(readOnly=true)
     public Map<String,Object> impact(long id) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         var v=one("select v.lock_version,v.version_no,a.artwork_no from print_artwork_version v JOIN print_artwork a ON a.artwork_id=v.artwork_id where v.version_id=?",id);
         var bindings=specBindings.orElseThrow(() -> new BusinessException(409,"规范印刷绑定尚未接入，无法确认停用影响"));
         List<Long> specs=bindings.referencing(id).stream().distinct().sorted().toList();

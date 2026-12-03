@@ -13,6 +13,7 @@ public class FilmRequestWorkflowNotifications {
     private final PrintingEventDelivery delivery;
     private final PrintingDemandRecipients demand;
     public void after(boolean receipt,Map<String,Object> result,String cycle,String actor) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         long requestId=((Number)result.get("requestId")).longValue();
         long filmId=((Number)result.get("filmId")).longValue();
         var request=db.queryForMap("SELECT request_no,create_by FROM print_film_request WHERE request_id=?",requestId);

@@ -62,6 +62,7 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
     private com.jjx.engineering.printing.artwork.PrintStyleService printStyleService;
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringQuery filmQuery;
 
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.screen.ScreenService screenService;
@@ -751,6 +752,10 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
 
         // 获取明细（按 group_order, process_order 排序）
         List<EngineeringRoutingItemVO> allItems = routingDetailMapper.selectVOsByRoutingId(routingId);
+        if(filmQuery!=null) {
+            var labels=filmQuery.plateLabels(allItems.stream().map(EngineeringRoutingItemVO::getDefaultPlateId).toList());
+            for(var item:allItems){var label=labels.get(item.getDefaultPlateId());if(label!=null){item.setDefaultPlateNo((String)label.get("plateNo"));item.setDefaultFrameNo((String)label.get("frameNo"));}}
+        }
         // 2026-09-05 父子结构：父行 = 工序；子行挂父行 children 组树；纯平铺旧数据（无子行）原样返回
         boolean hasChildRows = allItems.stream().anyMatch(i -> i.getParentId() != null);
         List<EngineeringRoutingItemVO> items;

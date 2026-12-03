@@ -25,12 +25,14 @@ public class PrintStyleService {
     /** 工程编制允许未发布版本，停用和不存在的版本仍拒绝；不改变生产可用规则。 */
     @Transactional(propagation=Propagation.MANDATORY)
     public void requireEngineeringVersion(long versionId) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         var rows=jdbc.queryForList("SELECT status FROM print_artwork_version WHERE version_id=? FOR UPDATE",String.class,versionId);
         check(rows.size()==1 && Set.of("DRAFT","REVIEW","APPROVED","RELEASED").contains(rows.getFirst()),"菲林版本不存在或已停用");
     }
 
     /** 读该版本已保存的样式；对外仍保持 styleNo/name/inkColor/inkNo/inkMaterialId 结构。 */
     public ArrayNode listForVersion(long versionId) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         ArrayNode result=json.createArrayNode();
         for (var row:jdbc.queryForList("""
             SELECT style_no,name,color_no,ink_no,ink_material_id,print_side,finish,mesh
@@ -40,6 +42,7 @@ public class PrintStyleService {
     }
 
     public boolean hasStyles(long versionId) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM print_style WHERE version_id=?",Integer.class,versionId);
         return count!=null && count>0;
     }
@@ -60,6 +63,7 @@ public class PrintStyleService {
 
     @Transactional(propagation=Propagation.MANDATORY)
     public void validateEngineeringStyles(long versionId, JsonNode required) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         if (!required.has("styles")) return;
         var stored=listForVersion(versionId);
         for (var selected:required.path("styles")) {
@@ -87,6 +91,7 @@ public class PrintStyleService {
 
     @Transactional(propagation=Propagation.MANDATORY)
     public String artworkSeries(long artworkId) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         String current=jdbc.queryForObject("SELECT number_series FROM print_artwork WHERE artwork_id=? FOR UPDATE",String.class,artworkId);
         if (current!=null) return current;
         String prefix=series(jdbc.queryForList("""
@@ -125,6 +130,7 @@ public class PrintStyleService {
     /** 版本样式的唯一写入入口：校验后落 print_style，本版本已移除的样式同步删除。 */
     @Transactional(propagation=Propagation.MANDATORY)
     public ArrayNode saveStyles(long versionId,String raw) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         JsonNode input=read(raw);
         check(input.isArray() && input.size()<=100,"每个菲林版本最多100个样式");
         long artworkId=jdbc.queryForObject("SELECT artwork_id FROM print_artwork_version WHERE version_id=?",Long.class,versionId);
@@ -181,6 +187,7 @@ public class PrintStyleService {
     /** 先按版本排序加锁；来源中的实体片必须精确属于该版本，样式只能取自该版本。 */
     @Transactional(propagation=Propagation.MANDATORY)
     public ArrayNode captureSources(String raw) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         var input=read(raw);
         check(input.isArray() && !input.isEmpty() && input.size()<=100,"请选择1至100张实体菲林及样式");
         TreeSet<Long> versions=new TreeSet<>();

@@ -32,6 +32,7 @@ public class PrintKitGuard {
         } catch (RuntimeException error) {
             return; // 预检故障不阻断开工：缺口台账另有 recheck 兜底
         }
+        if("RETIRED".equals(result.get("bindingModel")))throw new BusinessException(410,"规范仍绑定已退役印刷版本，请按菲林档案重新定版");
         if (!Boolean.TRUE.equals(result.get("verified"))) {
             if("FILM".equals(result.get("bindingModel")))throw new BusinessException(409,"新模型规范印刷快照未核验，不能开工");
             return;

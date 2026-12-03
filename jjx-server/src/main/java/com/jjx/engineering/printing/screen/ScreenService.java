@@ -162,6 +162,7 @@ public class ScreenService {
 
     @Transactional(readOnly=true)
     public UsablePlateComparison compareUsablePlates(List<Long> versionIds,Long excludedPlate,java.util.Set<Long> disabledVersions) {
+        if(!versionIds.isEmpty())com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         var requested=versionIds.stream().filter(Objects::nonNull).filter(id->id>0).distinct().toList();
         var requestedSet=new java.util.HashSet<>(requested);
         var grouped=new java.util.HashMap<Long,java.util.List<Map<String,Object>>>();
@@ -207,6 +208,7 @@ public class ScreenService {
     /** 调用方先持有图案版本锁，再按版本→框→版顺序锁定。 */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void requireUsablePlate(long versionId, long plateId, String requirements) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         var required = validateRequirements(requirements);
         var locked=lockPlateIdentity(versionId,plateId);
         var frame=locked.frame();var plate=locked.plate();
@@ -223,7 +225,7 @@ public class ScreenService {
 
     /** 历史引用/幂等重放只锁身份，不把历史资源当前状态当成新领用条件。 */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
-    public void lockPlateReference(long versionId,long plateId) { lockPlateIdentity(versionId,plateId); }
+    public void lockPlateReference(long versionId,long plateId) { com.jjx.engineering.printing.LegacyPrintingRetirement.reject(); lockPlateIdentity(versionId,plateId); }
 
     /** 新档案用版不伪造图案版本；仍采用框→版→绷网的既有锁序与参数判定。 */
     @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
@@ -433,6 +435,7 @@ public class ScreenService {
         if (action.equals("create")) return createPlate(c,operator);
         var identity=repo.plate(id,false);
         long frame=((Number)identity.get("frameId")).longValue();
+        if(identity.get("versionId")!=null)com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         if(identity.get("versionId")!=null) repo.one("select version_id from print_artwork_version where version_id=? for update",identity.get("versionId"));
         repo.frame(frame,true);
         var plate=repo.plate(id,true);
@@ -473,6 +476,7 @@ public class ScreenService {
     private Change createPlate(ScreenCommands c,String operator) {
         require(c.frameId()!=null && c.stretchId()!=null,"缺少网框或绷网");
         boolean modern=filmPlates!=null && filmPlates.isFilmSource(c.sourcesJson());
+        if(!modern)com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         var sources=c.sourcesJson()==null ? null : modern ? filmPlates.captureSources(c.sourcesJson()) : styles.captureSources(c.sourcesJson());
         Long filmId=modern ? null : sources==null ? c.filmId() : sources.get(0).path("filmId").asLong();
         require(modern || filmId!=null,"缺少实体菲林");

@@ -66,16 +66,15 @@ class FilmEngineeringTest {
         var gaps=(List<?>)result.get("gaps");assertEquals(2,gaps.size());
         for(var gap:gaps)assertEquals(21L,((Map<?,?>)gap).get("styleId"));
     }
-    @Test void legacyMaintenanceIsReadOnlyButHistoryAndNewModelAreAccessible() throws Exception {
+    @Test void legacyReadsAndWritesAreRetiredWhileNewHandlersAreAccessible() throws Exception {
         var guard=new com.jjx.engineering.printing.LegacyPrintingWriteGuard();
         var controller=mock(com.jjx.engineering.printing.artwork.ArtworkController.class);
         var method=new org.springframework.web.method.HandlerMethod(controller,controller.getClass().getMethod("denied"));
         var request=new org.springframework.mock.web.MockHttpServletRequest();
         request.setMethod("POST");
         assertThrows(BusinessException.class,()->guard.preHandle(request,null,method));
-        request.setMethod("GET");assertTrue(guard.preHandle(request,null,method));
+        request.setMethod("GET");assertThrows(BusinessException.class,()->guard.preHandle(request,null,method));
         request.setMethod("POST");assertTrue(guard.preHandle(request,null,new Object()));
-        org.springframework.test.util.ReflectionTestUtils.setField(guard,"readOnly",false);
-        assertTrue(guard.preHandle(request,null,method));
+
     }
 }

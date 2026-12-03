@@ -48,11 +48,8 @@ public class AttachmentSourcePolicy {
      * 字典 {@code attachment_document_type.ext_data.sources} 的取值必须取自本表键集合（见 {@link #knownSourceTypes()}）。
      */
     private static final Map<String, Source> SOURCES = Map.ofEntries(
-        Map.entry("print_artwork_version", new Source("engineering:film",
-            "SELECT CONCAT(a.artwork_no,'/',v.version_no) FROM print_artwork_version v JOIN print_artwork a USING(artwork_id) WHERE v.version_id=?",
-            "SELECT v.version_id FROM print_artwork_version v JOIN print_artwork a USING(artwork_id) WHERE CONCAT(a.artwork_no,'/',v.version_no)=?",
-            "SELECT COUNT(*) FROM print_artwork_version v JOIN engineering_resource_product_rel r ON r.resource_type='ARTWORK' AND r.resource_id=v.artwork_id AND r.is_active=1 WHERE v.version_id=? AND r.product_id=?",
-            null, false)),
+        // 字典仍识别旧来源类型；source()/canRead 在查询前拒绝旧来源。
+        Map.entry("print_artwork_version", new Source("engineering:film",null,null,null,null,false)),
         Map.entry("work_spec", new Source("product",
             "SELECT product_code FROM product WHERE product_id=?",
             "SELECT product_id FROM product WHERE product_code=?",
@@ -233,13 +230,16 @@ public class AttachmentSourcePolicy {
     }
 
     public boolean canRead(String type, Long id) {
+        if("print_artwork_version".equals(type))return false;
         if (!StpUtil.isLogin() || type == null || id == null || id <= 0) return false;
+        if("print_artwork_version".equals(canonical(type)))return false;
         Source source = SOURCES.get(canonical(type));
         return source != null && (source.permission() == null || StpUtil.hasPermission(source.permission() + ":view"))
             && jdbc.queryForList(source.sql(), String.class, id).size() == 1;
     }
 
     public void checkProduct(String type, Long sourceId, Long productId) {
+        if("print_artwork_version".equals(type))com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         if (productId == null) return;
         check("product", productId, false);
         Source source = source(type);
@@ -249,6 +249,7 @@ public class AttachmentSourcePolicy {
     }
 
     private Source source(String type) {
+        if("print_artwork_version".equals(canonical(type)))com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         Source source = SOURCES.get(canonical(type));
         if (source == null) throw new BusinessException("附件来源权限映射未确认，禁止操作：" + type);
         return source;

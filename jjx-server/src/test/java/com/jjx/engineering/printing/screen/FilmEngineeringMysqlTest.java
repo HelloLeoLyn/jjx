@@ -105,9 +105,14 @@ class FilmEngineeringMysqlTest {
         db.update("INSERT INTO production_operation_execution VALUES(701,601,901,'PRINT')");
         var use=new com.jjx.production.printing.PrintUseService(db,json,mock(com.jjx.engineering.printing.artwork.ArtworkService.class),screens);
         ReflectionTestUtils.setField(use,"filmBindings",bindings);
+        ReflectionTestUtils.setField(use,"filmQuery",new FilmEngineeringQuery(db));
         try(var security=mockStatic(SecurityUtils.class)) {
             security.when(SecurityUtils::getUsername).thenReturn("operator");
             tx.executeWithoutResult(s->use.start(new com.jjx.production.printing.PrintUseCommands("USE1",701L,plateId,null,801L,901L,null)));
+            var history=use.list(701L);
+            assertEquals(1,history.size());assertEquals("P40",history.getFirst().get("plateNo"));assertEquals("FR40",history.getFirst().get("frameNo"));
+            assertNull(history.getFirst().get("versionId"));
+            assertTrue(history.getFirst().get("snapshot").toString().contains("filmId"));
             assertNull(db.queryForObject("SELECT version_id FROM print_use_segment",Long.class));
             assertTrue(db.queryForObject("SELECT snapshot FROM print_use_segment",String.class).contains("FL10"));
             assertThrows(BusinessException.class,()->tx.executeWithoutResult(s->screens.execute(false,plateId,"wash",command(1,Map.of("reason","在用不可洗")))));
@@ -165,6 +170,7 @@ class FilmEngineeringMysqlTest {
         db.update("INSERT INTO production_operation_execution VALUES(701,601,901,'PRINT'),(702,601,901,'PRINT')");
         var use=new com.jjx.production.printing.PrintUseService(db,json,mock(com.jjx.engineering.printing.artwork.ArtworkService.class),screens);
         ReflectionTestUtils.setField(use,"filmBindings",bindings);
+        ReflectionTestUtils.setField(use,"filmQuery",new FilmEngineeringQuery(db));
         var barrier=new java.util.concurrent.CountDownLatch(1);
         try(var executor=java.util.concurrent.Executors.newFixedThreadPool(2)) {
             List<java.util.concurrent.Future<Boolean>> tasks=new ArrayList<>();

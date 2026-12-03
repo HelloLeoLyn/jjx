@@ -51,4 +51,36 @@ public class FilmEngineeringQuery {
         var args=new ArrayList<Object>();args.add(com.jjx.production.enums.PrintKitShortageStatusEnum.OPEN.getCode());args.addAll(ids);
         return jdbc.queryForList("SELECT order_id AS orderId,routing_item_id AS routingItemId,owner FROM print_kit_shortage WHERE status=? AND resource_type='SCREEN_PLATE' AND order_id IN ("+FilmQuery.marks(ids.size())+")",args.toArray());
     }
+
+    /** 主键批量读取版/框标签，保留不可用实体的历史展示。 */
+    public Map<Long,Map<String,Object>> plateLabels(Collection<Long> ids) {
+        var result=new LinkedHashMap<Long,Map<String,Object>>();
+        var keys=ids.stream().filter(Objects::nonNull).distinct().toList();
+        if(keys.isEmpty())return result;
+        var plates=jdbc.queryForList("SELECT plate_id AS plateId,plate_no AS plateNo,frame_id AS frameId FROM engineering_screen_plate WHERE plate_id IN ("+FilmQuery.marks(keys.size())+")",keys.toArray());
+        var frameIds=plates.stream().map(row->((Number)row.get("frameId")).longValue()).distinct().toList();
+        var labels=new HashMap<Long,Object>();
+        for(var frame:frames(frameIds))labels.put(((Number)frame.get("frameId")).longValue(),frame.get("frameNo"));
+        for(var plate:plates){plate.put("frameNo",labels.get(((Number)plate.get("frameId")).longValue()));result.put(((Number)plate.get("plateId")).longValue(),plate);}
+        return result;
+    }
+    /** execution_id 索引限制主表范围，再批量读取网版/网框标签；历史身份只保留冻结快照。 */
+    public List<Map<String,Object>> useSegments(long executionId) {
+        var rows=jdbc.queryForList("""
+            SELECT segment_id AS segmentId,execution_id AS executionId,version_id AS versionId,
+                   plate_id AS plateId,start_time AS startTime,end_time AS endTime,
+                   operator_name AS operatorName,reason,snapshot
+            FROM print_use_segment WHERE execution_id=? ORDER BY start_time,segment_id
+            """,executionId);
+        var labels=plateLabels(rows.stream().map(row->((Number)row.get("plateId")).longValue()).toList());
+        for(var row:rows){var plate=labels.get(((Number)row.get("plateId")).longValue());row.put("plateNo",plate==null?null:plate.get("plateNo"));row.put("frameNo",plate==null?null:plate.get("frameNo"));row.put("artworkNo",null);row.put("versionNo",null);}
+        return rows;
+    }
+    public boolean protectsAttachment(long attachmentId) {
+        for(String sql:List.of("SELECT COUNT(*) FROM film WHERE design_file_id=?", "SELECT COUNT(*) FROM film_copy WHERE design_file_id=?", "SELECT COUNT(*) FROM style WHERE image_file_id=?")) {
+            Long count=jdbc.queryForObject(sql,Long.class,attachmentId);
+            if(count!=null && count>0)return true;
+        }
+        return false;
+    }
 }

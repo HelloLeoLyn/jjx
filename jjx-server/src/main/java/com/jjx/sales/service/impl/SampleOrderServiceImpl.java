@@ -120,6 +120,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
     @Autowired private com.jjx.engineering.printing.artwork.ArtworkService artworkService;
     @Autowired private com.jjx.engineering.printing.screen.ScreenService screenService;
     @Autowired private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;
+    @Autowired private com.jjx.engineering.printing.film.FilmEngineeringQuery filmQuery;
     /** 审核流水（dev-20261018-021）：审核/退回意见写 review_flow，不再覆盖 sales_order.remark。 */
     private final com.jjx.system.service.ReviewFlowService reviewFlowService;
 
@@ -1281,7 +1282,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
         // ② 当前轮次至少 1 条工序记录（DEV-500 轮次语义对齐）
         Integer roundNo = current.getSampleRound() != null ? current.getSampleRound() : 1;
         java.util.List<com.jjx.sales.domain.entity.SalesSampleProcess> roundProcs =
-                sampleProcessMapper.selectByOrderAndRound(orderId, roundNo);
+                sampleProcessesWithLabels(sampleProcessMapper.selectByOrderAndRound(orderId, roundNo));
         if (roundProcs == null || roundProcs.isEmpty()) {
             throw new BusinessException("当前轮次(Round" + roundNo + ")无工序记录，请先录入工序再标记完成");
         }
@@ -1341,7 +1342,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             // ③ 工序记录快照（仅当前轮次——selectByOrderId 会把旧轮次工序一并烤入，见 2026-09-04 round2 快照=5 条实据）
             try {
                 java.util.List<com.jjx.sales.domain.entity.SalesSampleProcess> procs =
-                        sampleProcessMapper.selectByOrderAndRound(orderId, round.getRoundNo());
+                        sampleProcessesWithLabels(sampleProcessMapper.selectByOrderAndRound(orderId, round.getRoundNo()));
                 if (procs != null && !procs.isEmpty()) {
                     round.setProcessSnapshot(objectMapper.writeValueAsString(procs));
                 }
@@ -1835,13 +1836,20 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
         return orderMapper.selectById(orderId);
     }
 
+    private List<SalesSampleProcess> sampleProcessesWithLabels(List<SalesSampleProcess> rows) {
+        if(filmQuery==null || rows==null || rows.isEmpty())return rows;
+        var labels=filmQuery.plateLabels(rows.stream().map(SalesSampleProcess::getDefaultPlateId).toList());
+        for(var item:rows){var label=labels.get(item.getDefaultPlateId());if(label!=null){item.setDefaultPlateNo((String)label.get("plateNo"));item.setDefaultFrameNo((String)label.get("frameNo"));}}
+        return rows;
+    }
+
     /**
      * 查询打样工序历史
      */
     @Override
     @Transactional(readOnly = true)
     public List<SalesSampleProcess> listSampleProcesses(Long orderId) {
-        return sampleProcessMapper.selectByOrderId(orderId);
+        return sampleProcessesWithLabels(sampleProcessMapper.selectByOrderId(orderId));
     }
 
     /**
@@ -1851,9 +1859,9 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
     @Transactional(readOnly = true)
     public List<SalesSampleProcess> listSampleProcesses(Long orderId, Integer roundNo) {
         if (roundNo == null) {
-            return sampleProcessMapper.selectByOrderId(orderId);
+            return sampleProcessesWithLabels(sampleProcessMapper.selectByOrderId(orderId));
         }
-        return sampleProcessMapper.selectByOrderAndRound(orderId, roundNo);
+        return sampleProcessesWithLabels(sampleProcessMapper.selectByOrderAndRound(orderId, roundNo));
     }
 
     /**
@@ -2160,7 +2168,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
         }
 
         // 同步当前工序字段：优先进行中，其次第一个待做，全完成则最后一道
-        List<SalesSampleProcess> plan = sampleProcessMapper.selectByOrderAndRound(orderId, roundNo);
+        List<SalesSampleProcess> plan = sampleProcessesWithLabels(sampleProcessMapper.selectByOrderAndRound(orderId, roundNo));
         if (dto.getItems() != null) {
             syncCurrentProcess(orderId, plan);
             syncProcessMaterialBom(orderId, roundNo, plan);
@@ -2373,7 +2381,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
     @Transactional(readOnly = true)
     public java.util.Map<String, Object> getSampleSummary(Long orderId) {
         java.util.Map<String, Object> result = new java.util.LinkedHashMap<>();
-        java.util.List<SalesSampleProcess> processes = sampleProcessMapper.selectByOrderId(orderId);
+        java.util.List<SalesSampleProcess> processes = sampleProcessesWithLabels(sampleProcessMapper.selectByOrderId(orderId));
 
         // 总工时（各工序 durationMinutes 之和，分钟→小时）
         int totalMinutes = 0;

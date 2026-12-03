@@ -26,6 +26,7 @@ public class ScreenPlatePatternQuery {
 
     /** 图案主档（含层）：批量 IN，供调用方拼 artworkNo/artworkName/family。 */
     Map<Long, Map<String, Object>> artworks(Collection<Long> artworkIds) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         Map<Long, Map<String, Object>> found = new HashMap<>();
         if (artworkIds == null || artworkIds.isEmpty()) return found;
         for (Map<String, Object> row : jdbc.queryForList(
@@ -86,6 +87,7 @@ public class ScreenPlatePatternQuery {
 
     /** 指定印法对应的版本集合：单表 IN，供调用方判断网版版本是否命中。 */
     Set<Long> versionIdsWithPrintSide(Collection<Long> versionIds, String printSide) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         Set<Long> found = new HashSet<>();
         if (versionIds == null || versionIds.isEmpty()) return found;
         List<Object> args = new ArrayList<>(versionIds);
@@ -97,12 +99,14 @@ public class ScreenPlatePatternQuery {
 
     /** 版本所属图案：单表 IN。 */
     List<Long> artworkIdsOfVersions(Collection<Long> versionIds) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         if (versionIds == null || versionIds.isEmpty()) return List.of();
         return jdbc.queryForList("SELECT DISTINCT artwork_id FROM print_artwork_version WHERE version_id IN ("
                 + marks(versionIds.size()) + ") ORDER BY artwork_id", Long.class, versionIds.toArray());
     }
 
     List<Long> existingArtworkIds(Collection<Long> artworkIds) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         if (artworkIds == null || artworkIds.isEmpty()) return List.of();
         return jdbc.queryForList("SELECT artwork_id FROM print_artwork WHERE artwork_id IN ("
                 + marks(artworkIds.size()) + ")", Long.class, artworkIds.toArray());

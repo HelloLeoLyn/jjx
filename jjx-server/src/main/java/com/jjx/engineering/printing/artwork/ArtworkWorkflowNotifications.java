@@ -13,6 +13,7 @@ public class ArtworkWorkflowNotifications {
     private final JdbcTemplate db;
     private final PrintingEventDelivery delivery;
     public void after(String action,long versionId,String requestId,String reason,String actor) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         if(!Set.of("submit","approve","reject","release").contains(action)) return;
         var version=db.queryForMap("SELECT a.artwork_no,v.version_no FROM print_artwork_version v JOIN print_artwork a ON a.artwork_id=v.artwork_id WHERE v.version_id=?",versionId);
         var body=EventPublishSupport.payload("printing",versionId,version.get("artwork_no")+" / "+version.get("version_no"));

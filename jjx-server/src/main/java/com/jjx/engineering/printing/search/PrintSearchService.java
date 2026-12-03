@@ -53,6 +53,7 @@ public class PrintSearchService {
                 page.setRecords(rows.subList(from,to));return page;
             }
         }
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         if (tokens.isEmpty()) {
             return new Page<>(safe(option.getPageNum(), 1), safe(option.getPageSize(), 10));
         }
@@ -94,6 +95,7 @@ public class PrintSearchService {
 
     /** 按「版本 + 样式号」查可用网版：两个参数都必填，结果只含当前可用网版。 */
     public IPage<PrintSearchRow> platesByStyle(long versionId, String styleNo, Integer pageNum, Integer pageSize) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         if (versionId <= 0) throw new BusinessException(422, "按样式查网版需指定版本");
         if (!StringUtils.hasText(styleNo)) throw new BusinessException(422, "按样式查网版需指定样式号");
         Page<PrintSearchRow> page = new Page<>(safe(pageNum, 1), Math.min(safe(pageSize, 20), 100));
@@ -104,6 +106,7 @@ public class PrintSearchService {
     }
 
     public PrintSearchRow plate(long plateId) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         PrintSearchRow row = repository.plate(plateId);
         if (row == null) throw new BusinessException(404, "网版关联资料不存在");
         annotatePlate(row);

@@ -56,6 +56,7 @@ public class FilmRequestService {
     /** 按图案查申请：先取该图案所在的菲林号，再按菲林号取申请（单表 + 批量 IN）。 */
     @Transactional(readOnly = true)
     public List<FilmRequestView> list(long artworkId) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         requireSchema();
         List<Long> filmIds = jdbc.queryForList("SELECT film_id FROM print_film_pattern WHERE artwork_id=? ORDER BY film_id",
                 Long.class, artworkId);
@@ -78,6 +79,7 @@ public class FilmRequestService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> execute(boolean receipt, long target, FilmRequestCommands command) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         command.validate();
         requireSchema();
         String user = SecurityUtils.getUsername();
@@ -212,6 +214,7 @@ public class FilmRequestService {
 
     /** 通知/跳转上下文：返回申请、菲林号与首个图案，供前端定位。 */
     public Map<String, Object> context(long requestId) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         var request = one("SELECT request_id,request_no,film_id FROM print_film_request WHERE request_id=?", requestId);
         Object filmValue = request.get("film_id");
         if (!(filmValue instanceof Number filmNumber)) throw new BusinessException(409, "该申请没有关联菲林号");

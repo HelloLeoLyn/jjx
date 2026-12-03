@@ -24,6 +24,7 @@ public class ArtworkRepository {
     private final ObjectMapper json;
 
     public long artworkIdForVersion(long versionId) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         var ids=jdbc.queryForList("SELECT artwork_id FROM print_artwork_version WHERE version_id=?",Long.class,versionId);
         if(ids.isEmpty()) throw new BusinessException(404,"菲林版本不存在");
         return ids.getFirst();
@@ -31,6 +32,7 @@ public class ArtworkRepository {
 
     @Transactional(readOnly = true)
     public ArtworkView detail(long id) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         var headers = jdbc.queryForList("SELECT * FROM print_artwork WHERE artwork_id=?", id);
         if (headers.isEmpty()) throw new BusinessException(404, "图案不存在");
         var header = headers.get(0);
@@ -104,12 +106,14 @@ public class ArtworkRepository {
     /** P06/M1：图案分页列表（只读）。keyword 匹配图案编号/名称；status 匹配“存在该状态版本”。 */
     @Transactional(readOnly = true)
     public Map<String, Object> listArtworks(String keyword, String family, String status, int pageNum, int pageSize) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         return listArtworks(keyword,family,status,null,false,false,false,pageNum,pageSize);
     }
 
     @Transactional(readOnly=true)
     public Map<String,Object> listArtworks(String keyword,String family,String status,String latestStatus,
             boolean withoutVersion,boolean pendingOnly,boolean overdueOnly,int pageNum,int pageSize) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         StringBuilder where = new StringBuilder(" WHERE 1=1 ");
         List<Object> args = new ArrayList<>();
         if (keyword != null && !keyword.isBlank()) {
@@ -191,6 +195,7 @@ public class ArtworkRepository {
 
     @Transactional(readOnly=true)
     public Map<String,Object> listFilms(String keyword,String family,String status,int pageNum,int pageSize) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         // 实体片不带版本：按覆盖图案关联，版本字段取该图案默认版本（展示用）。
         String from=" FROM print_film_copy f JOIN print_film_copy_pattern cp ON cp.copy_id=f.film_id JOIN print_artwork a ON a.artwork_id=cp.artwork_id LEFT JOIN print_artwork_version v ON v.version_id=a.default_version_id";
         StringBuilder where=new StringBuilder(" WHERE 1=1");
@@ -216,6 +221,7 @@ public class ArtworkRepository {
     }
 
     public List<EngineeringFilmVO> productVersions(long productId, boolean currentOnly) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         return jdbc.query("""
             SELECT a.artwork_id,a.artwork_no AS film_code,a.name AS film_name,a.family AS film_type,
                    r.product_id,v.version_id,v.version_no AS version,v.status AS version_status,

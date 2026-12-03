@@ -13,24 +13,15 @@ import java.util.List;
  */
 @Mapper
 public interface SalesSampleProcessMapper extends BaseMapper<SalesSampleProcess> {
-    String DISPLAY_SELECT="SELECT p.*,a.artwork_no AS artworkNo,v.version_no AS artworkVersionNo,"
-            + "sp.plate_no AS defaultPlateNo,f.frame_no AS defaultFrameNo FROM sales_sample_process p "
-            + "LEFT JOIN print_artwork_version v ON v.version_id=p.artwork_version_id "
-            + "LEFT JOIN print_artwork a ON a.artwork_id=v.artwork_id "
-            + "LEFT JOIN engineering_screen_plate sp ON sp.plate_id=p.default_plate_id "
-            + "LEFT JOIN engineering_screen_frame f ON f.frame_id=sp.frame_id ";
+    String DISPLAY_SELECT="SELECT p.*,NULL AS artworkNo,NULL AS artworkVersionNo,"
+            + "NULL AS defaultPlateNo,NULL AS defaultFrameNo FROM sales_sample_process p ";
     @Select("SELECT * FROM sales_sample_process WHERE process_id=#{id} FOR UPDATE")
     SalesSampleProcess selectForUpdate(@Param("id") Long id);
 
-    @Select("SELECT a.sample_order_id AS sampleOrderId,a.artwork_id AS artworkId,a.name AS artworkName,v.version_no AS versionNo,a.artwork_no AS artworkNo "
-            + "FROM print_artwork_version v JOIN print_artwork a ON a.artwork_id=v.artwork_id "
-            + "WHERE v.version_id=#{versionId} AND (EXISTS "
-            + "(SELECT 1 FROM sales_sample_order s WHERE s.order_id=#{orderId} AND s.sample_order_id=a.sample_order_id) OR EXISTS "
-            + "(SELECT 1 FROM engineering_resource_product_rel r WHERE r.resource_type='ARTWORK' "
-            + "AND r.resource_id=a.artwork_id AND r.is_active=1 AND EXISTS "
-            + "(SELECT 1 FROM sales_order_product op WHERE op.order_id=#{orderId} AND op.product_id=r.product_id)))")
-    java.util.Map<String,Object> planningVersion(@Param("versionId") Long versionId,
-            @Param("orderId") Long orderId);
+    default java.util.Map<String,Object> planningVersion(Long versionId,Long orderId) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
+        return null;
+    }
 
     @Select("SELECT p.plate_no AS plateNo,f.frame_no AS frameNo,p.version_id AS versionId,p.film_copy_id AS filmId,p.stretch_id AS stretchId,"
             + "s.mesh,s.tension_n_cm AS tensionNcm,p.position FROM engineering_screen_plate p "
@@ -42,8 +33,10 @@ public interface SalesSampleProcessMapper extends BaseMapper<SalesSampleProcess>
             + "VALUES('ARTWORK',#{artworkId},#{productId},1) ON DUPLICATE KEY UPDATE is_active=1")
     int linkArtworkProduct(@Param("artworkId") Long artworkId,@Param("productId") Long productId);
 
-    @Select("SELECT version_id FROM print_artwork_version WHERE version_id=#{id} FOR UPDATE")
-    Long lockArtworkVersion(@Param("id") Long id);
+    default Long lockArtworkVersion(Long id) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
+        return null;
+    }
 
     @Select("SELECT process_id FROM sales_sample_process WHERE actual_plate_id=#{plateId} AND status=#{activeStatus} AND process_id != #{processId} FOR UPDATE")
     List<Long> otherSampleUses(@Param("plateId") Long plateId,@Param("processId") Long processId,@Param("activeStatus") Integer activeStatus);

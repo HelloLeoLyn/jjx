@@ -122,20 +122,9 @@ public class WorkSpecDocsetSnapshotService {
         if (!com.jjx.common.enums.ApproveStatusEnum.APPROVED.getValue().equals(
                 routing.hasNonNull("approveStatus") ? routing.get("approveStatus").intValue() : null))
             throw new BusinessException("印刷规范必须使用已批准路线");
-        // 多个图案版本按稳定顺序加锁，避免发布与停用互相穿插。
-        TreeSet<Long> versions = new TreeSet<>();
         for (ObjectNode row : rows) {
             if(row.path("filmId").asLong()>0) {
                 if(row.path("itemId").asLong()<=0)throw new BusinessException("印刷工序缺少稳定行ID，不能定版");
-                continue;
-            }
-            if (row.path("itemId").asLong() <= 0 || row.path("artworkVersionId").asLong() <= 0)
-                throw new BusinessException("印刷工序缺少稳定行ID或图案版本，不能定版");
-            versions.add(row.path("artworkVersionId").asLong());
-        }
-        for (Long id : versions) artworkService.requireUsableVersion(id);
-        for (ObjectNode row : rows) {
-            if(row.path("filmId").asLong()>0) {
                 String raw=row.path("filmStyleJson").isTextual()?row.path("filmStyleJson").asText():row.path("filmStyleJson").toString();
                 var binding=filmBindings.frozen(row.path("filmId").asLong(),raw);
                 String requirements=row.path("printRequirements").isObject()?row.path("printRequirements").toString():row.path("printRequirements").asText(null);
@@ -148,52 +137,7 @@ public class WorkSpecDocsetSnapshotService {
                 item.set("requirements",screenService.validateRequirements(filmBindings.requirements(binding,requirements)));
                 row.set("printingSnapshot",item.deepCopy());frozen.add(item);continue;
             }
-            long versionId = row.path("artworkVersionId").asLong();
-            var identity = jdbc.queryForMap("SELECT a.artwork_id,a.artwork_no,a.name,v.version_no,v.technical_spec,v.drawing_file_id "
-                    + "FROM print_artwork_version v JOIN print_artwork a ON a.artwork_id=v.artwork_id WHERE v.version_id=? FOR SHARE", versionId);
-            String requirements = row.path("printRequirements").isObject()
-                    ? row.path("printRequirements").toString() : row.path("printRequirements").asText(null);
-            JsonNode required = screenService.validateRequirements(requirements);
-            if (!row.hasNonNull("defaultPlateId") || row.path("defaultPlateId").asLong()<=0)
-                throw new BusinessException("印刷工序尚未关联网版，请在工艺路线补齐后再发布生产规范");
-            screenService.requireUsablePlate(versionId, row.get("defaultPlateId").longValue(), requirements);
-            ObjectNode item = json.createObjectNode();
-            item.set("routingId",routing.path("routingId"));
-            item.set("routingVersion",routing.path("routingVersion"));
-            item.set("routingItemId",row.get("itemId"));
-            item.put("memberOrder",frozen.size()+1);
-            for (String key : List.of("parentId","workflowSeq","processOrder","processCategory","processName","workInstruction","customProcessParams","artworkVersionId","defaultPlateId"))
-                item.set(key,row.path(key).deepCopy());
-            item.set("requirements",required.deepCopy());
-            item.set("artworkId",json.valueToTree(identity.get("artwork_id")));
-            item.set("artworkNo",json.valueToTree(identity.get("artwork_no")));
-            item.set("artworkName",json.valueToTree(identity.get("name")));
-            item.set("artworkVersionNo",json.valueToTree(identity.get("version_no")));
-            item.set("technicalSpec",json.valueToTree(identity.get("technical_spec")));
-            item.set("drawingFileId",json.valueToTree(identity.get("drawing_file_id")));
-            // 新模型绑定（阶段二骨架）：有值就一并冻结，没有就不写，旧字段与校验不变。
-            if (row.hasNonNull("filmId") && row.path("filmId").asLong() > 0)
-                item.set("filmId", row.path("filmId").deepCopy());
-            if (row.hasNonNull("filmStyleJson"))
-                item.set("filmStyleJson", row.path("filmStyleJson").deepCopy());
-            item.set("controlledContent",com.jjx.engineering.printing.artwork.ArtworkContentSnapshot.released(jdbc,json,versionId));
-            if (row.hasNonNull("defaultPlateId")) {
-                var plate = jdbc.queryForMap("SELECT p.plate_no,f.frame_no,p.sources_json,p.layout FROM engineering_screen_plate p "
-                        + "JOIN engineering_screen_frame f ON f.frame_id=p.frame_id WHERE p.plate_id=? FOR SHARE",row.get("defaultPlateId").longValue());
-                item.set("defaultPlateNo",json.valueToTree(plate.get("plate_no")));
-                item.set("plateLayout",json.valueToTree(plate.get("layout")));
-                if (plate.get("sources_json")!=null) {
-                    try { item.set("plateSources",json.readTree(plate.get("sources_json").toString())); }
-                    catch (com.fasterxml.jackson.core.JsonProcessingException e) { throw new BusinessException("网版来源格式异常，不能发布"); }
-                    for (var source:item.path("plateSources")) {
-                        long sourceVersion=source.path("versionId").asLong();
-                        ((ObjectNode)source).set("controlledContent",com.jjx.engineering.printing.artwork.ArtworkContentSnapshot.released(jdbc,json,sourceVersion));
-                    }
-                }
-                item.set("defaultFrameNo",json.valueToTree(plate.get("frame_no")));
-            }
-            row.set("printingSnapshot",item.deepCopy());
-            frozen.add(item);
+            com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         }
         return frozen;
     }

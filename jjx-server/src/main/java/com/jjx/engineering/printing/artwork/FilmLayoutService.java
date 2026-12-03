@@ -79,12 +79,14 @@ public class FilmLayoutService {
     /** 拼版列表：主档单表查询，图案数与已出片数用批量 IN 汇总后内存组装。 */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> list(String keyword, String status) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         return list(keyword, status, null);
     }
 
     /** 拼版列表；artworkId 非空时只列包含该图案的菲林号（出片申请选菲林号用）。 */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> list(String keyword, String status, Long artworkId) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         requireSchema();
         if (status != null && !status.isBlank())
             check(Set.of(FILM_DRAFT, FILM_ISSUED, FILM_DISABLED).contains(status), "菲林号状态无效");
@@ -109,6 +111,7 @@ public class FilmLayoutService {
     /** 实体片覆盖的图案（出片后的子片/拼版片展示用）。 */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> copyPatterns(long filmId) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         requireSchema();
         List<Long> artworkIds = query.artworkIdsOfCopy(filmId);
         Map<Long, Map<String, Object>> artworkRows = query.artworks(artworkIds);
@@ -127,6 +130,7 @@ public class FilmLayoutService {
     /** 拼版详情：主档 + 图案 + 实物片，三段单表查询。 */
     @Transactional(readOnly = true)
     public Map<String, Object> detail(long filmId) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         requireSchema();
         Map<String, Object> film = one("""
             SELECT film_id AS filmId, film_no AS filmNo, name, status, remark, lock_version AS revision,
@@ -168,6 +172,7 @@ public class FilmLayoutService {
     /** 新建菲林号：编号由序号服务生成，图案一次写入，重复编号按 409 返回。 */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> create(FilmLayoutCommands.CreateFilm command) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         requireSchema();
         String user = requireUser();
         List<Long> artworkIds = normalizedArtworkIds(command == null ? null : command.artworkIds(), "新建菲林号至少包含一个图案");
@@ -214,6 +219,7 @@ public class FilmLayoutService {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> update(long filmId, FilmLayoutCommands.Update command) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         requireSchema();
         String user = requireUser();
         check(command != null, "缺少编辑内容");
@@ -317,6 +323,7 @@ public class FilmLayoutService {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> split(long parentFilmId, FilmLayoutCommands.Split command) {
+        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         requireSchema();
         String user = requireUser();
         Map<String, Object> parent = one("SELECT * FROM print_film_copy WHERE film_id=? FOR UPDATE", parentFilmId);

@@ -28,6 +28,8 @@ public class PrintUseService {
     private final com.jjx.engineering.printing.screen.ScreenService screenService;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;
 
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringQuery filmQuery;
+
     /** 只读取规范明细中的冻结要求；资料缺失不能回退当前路线或旧网框参数。 */
     public record Plan(Long artworkVersionId, Long defaultPlateId, String requirements,Long filmId,String filmStyleJson) {
         public Plan(Long artworkVersionId,Long defaultPlateId,String requirements){this(artworkVersionId,defaultPlateId,requirements,null,null);}
@@ -57,6 +59,7 @@ public class PrintUseService {
                     plan=new Plan(null,row.hasNonNull("defaultPlateId")?row.path("defaultPlateId").asLong():null,
                             row.path("requirements").toString(),row.path("filmId").asLong(),bindingSnapshot.toString());continue;
                 }
+                com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
                 plan = new Plan(row.path("artworkVersionId").longValue(),
                         row.hasNonNull("defaultPlateId") ? row.get("defaultPlateId").longValue() : null,
                         row.get("requirements").toString());
@@ -169,17 +172,6 @@ public class PrintUseService {
     @Transactional(readOnly = true)
     public List<Map<String, Object>> list(Long executionId) {
         if (executionId == null) return List.of();
-        return jdbc.queryForList("""
-            SELECT s.segment_id AS segmentId, s.execution_id AS executionId, s.version_id AS versionId,
-                   s.plate_id AS plateId, s.start_time AS startTime, s.end_time AS endTime,
-                   s.operator_name AS operatorName, s.reason, s.snapshot,
-                   p.plate_no AS plateNo, f.frame_no AS frameNo, a.artwork_no AS artworkNo, v.version_no AS versionNo
-            FROM print_use_segment s
-            LEFT JOIN engineering_screen_plate p ON p.plate_id=s.plate_id
-            LEFT JOIN engineering_screen_frame f ON f.frame_id=p.frame_id
-            LEFT JOIN print_artwork_version v ON v.version_id=s.version_id
-            LEFT JOIN print_artwork a ON a.artwork_id=v.artwork_id
-            WHERE s.execution_id=? ORDER BY s.start_time, s.segment_id
-            """, executionId);
+        return filmQuery.useSegments(executionId);
     }
 }
