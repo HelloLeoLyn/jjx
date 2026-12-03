@@ -99,4 +99,4 @@ Codex 于 19:38:48 触达用量上限（task_complete usage_limit_exceeded）停
 
 复跑：定向 Maven 71 项（含隔离 MySQL 10 项）全过；前端 15 项与 vue-tsc 通过；status-enums / model-baseline / docs / collation / migration-collation / notnull / stock strict（五项全 0）/ lot / iqc-lineage / quality-ledger / doc-no 通过。`check:result-case` 在 HEAD 已有 4 处违规（印刷网版 ScreenService 等，属 dev-20261202-011 等已提交文件），不在本卡白名单，未修改。
 
-仍未完成：433 正式 DDL 未执行、页面与真实多层制造链路未验；整卡保持进行中。
+2026-12-03 迁移执行：Owner 手工全库备份 jjx-docs/sql/backups/jjx_erp_db_backup_20261203-1957.sql（151 张表，已排除 hr_employee）并授权后，经 db-migrate.sh 执行 433：三表建成、账本 433、文件归档 applied/；00_clean_test_data.sql 补三条 TRUNCATE 与三项应为 0，模型基线闸恢复通过。仍未完成：页面与真实多层制造链路未验；整卡保持进行中。

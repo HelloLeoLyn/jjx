@@ -16,6 +16,7 @@ DELIMITER ;
 -- 只清理数据，不删除表结构
 -- 按业务模块顺序清理，先清子表再清主表
 -- v30 变更（2026-12-03，dev-20261203-018）：迁移 430 退役 8 张 print_* 旧表，本脚本 TRUNCATE 与第 13 节计数同步移除。
+-- v31 变更（2026-12-03，dev-20261202-023）：迁移 433 新增制造需求确认/分配/执行三表 → 第 7 节按子表在前补 TRUNCATE，第 13 节补 3 项应为 0。
 -- v29 变更（2026-12-01，收口 dev-20261201-004/005/006 建表时漏掉的清理归属）：
 --   印刷域 5 张新表补入第 4 节清理，保留口径未变：
 --     print_style（迁移 404，菲林样式按版本独立存储）、print_film / print_film_pattern /
@@ -381,6 +382,13 @@ TRUNCATE work_spec_usage;
 
 TRUNCATE production_order;
 
+-- 【v31 新增 2026-12-03，dev-20261202-023】迁移 433 制造需求确认/分配/执行（业务表；子表先于主表清理）
+TRUNCATE manufacturing_requirement_allocation;
+
+TRUNCATE manufacturing_requirement_execution;
+
+TRUNCATE manufacturing_requirement;
+
 -- dev-20261125-005：生产设备档案保留，不清理 production_equipment。
 
 -- ==================== 8. 库存模块（v4 起物料/仓库也清） ====================
@@ -574,6 +582,9 @@ UNION ALL SELECT 'inventory_iqc_quarantine', COUNT(*) FROM inventory_iqc_quarant
 UNION ALL SELECT 'inventory_iqc_batch', COUNT(*) FROM inventory_iqc_batch
 UNION ALL SELECT 'inventory_iqc_disposition_order', COUNT(*) FROM inventory_iqc_disposition_order
 UNION ALL SELECT 'production_order', COUNT(*) FROM production_order
+UNION ALL SELECT 'manufacturing_requirement', COUNT(*) FROM manufacturing_requirement
+UNION ALL SELECT 'manufacturing_requirement_allocation', COUNT(*) FROM manufacturing_requirement_allocation
+UNION ALL SELECT 'manufacturing_requirement_execution', COUNT(*) FROM manufacturing_requirement_execution
 UNION ALL SELECT 'quality_lot', COUNT(*) FROM quality_lot
 UNION ALL SELECT 'quality_lot_item', COUNT(*) FROM quality_lot_item
 UNION ALL SELECT 'quality_lot_history', COUNT(*) FROM quality_lot_history
