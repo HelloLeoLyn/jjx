@@ -76,6 +76,32 @@ public interface ManufacturingSupplySnapshotMapper {
                                   @Param("warehouseId") Long warehouseId,
                                   @Param("normalStatus") Integer normalStatus);
 
+    /** 成品库存身份单表查询；uk_inventory_item_source(item_type, source_id)。 */
+    @Select("SELECT inventory_item_id, unit, status, safe_stock FROM inventory_item " +
+            "WHERE item_type = 'PRODUCT' AND source_id = #{productId}")
+    ProductInventoryRow selectProductInventory(@Param("productId") Long productId);
+
+    /** 成品按统一身份读批次；idx_inventory_item_expiry 覆盖身份/有效期/状态，不做跨聚合 JOIN。 */
+    @Select("<script>SELECT COALESCE(SUM(quantity), 0) AS total_quantity, " +
+            "COALESCE(SUM(reserved_quantity), 0) AS total_reserved FROM inventory_stock_item " +
+            "WHERE inventory_item_id = #{inventoryItemId} AND status = #{normalStatus} " +
+            "AND (expiry_date IS NULL OR expiry_date &gt;= #{demandDate}) " +
+            "<if test='warehouseId != null'>AND warehouse_id = #{warehouseId}</if></script>")
+    StockRow selectProductStock(@Param("inventoryItemId") Long inventoryItemId,
+                               @Param("warehouseId") Long warehouseId,
+                               @Param("demandDate") LocalDate demandDate,
+                               @Param("normalStatus") Integer normalStatus);
+
+    @Data
+    class ProductInventoryRow {
+        private Long inventoryItemId;
+        private String itemType;
+        private Long sourceId;
+        private String unit;
+        private Integer status;
+        private BigDecimal safeStock;
+    }
+
     /**
      * 该物料是否存在 MATERIAL 产出的制造 BOM（只用于判断“生产供给是否走了 BOM 产出身份兼容读适配”）。
      * current production_order 没有 MATERIAL output 列，产出身份只能经 engineering_bom 核实。
@@ -133,6 +159,52 @@ public interface ManufacturingSupplySnapshotMapper {
                                                                   @Param("inProgress") Integer inProgress,
                                                                   @Param("approvedApproval") Integer approvedApproval);
 
+    @Select("SELECT inventory_item_id, unit, status, safe_stock FROM inventory_item WHERE item_type='MATERIAL' AND source_id=#{materialId}")
+    ProductInventoryRow selectMaterialInventory(Long materialId);
+
+    @Select("<script>SELECT item_id AS source_id, inventory_item_id, warehouse_id, location_id, batch_no, roll_no, expiry_date AS available_date, " +
+            "quantity AS on_hand, reserved_quantity AS reserved, quantity-reserved_quantity AS available_qty " +
+            "FROM inventory_stock_item WHERE inventory_item_id=#{inventoryItemId} AND status=#{normalStatus} " +
+            "AND quantity &gt; 0 AND (expiry_date IS NULL OR expiry_date &gt;= #{demandDate}) " +
+            "<if test='warehouseId != null'>AND warehouse_id=#{warehouseId}</if> ORDER BY expiry_date, last_inbound_time, item_id</script>")
+    List<com.jjx.production.domain.vo.RequirementSupplyVO> selectStockSources(@Param("inventoryItemId") Long inventoryItemId,
+            @Param("warehouseId") Long warehouseId, @Param("demandDate") LocalDate demandDate,@Param("normalStatus") Integer normalStatus);
+
+    /** 锁源表主键；读模型只返回ID，写入仍走相应聚合的原入口。 */
+    @Select("SELECT inventory_item_id FROM inventory_item WHERE inventory_item_id=#{id} FOR UPDATE")
+    Long lockInventory(Long id);
+    @Select("SELECT order_id FROM purchase_order WHERE order_id=#{id} FOR UPDATE")
+    Long lockPurchaseOrder(Long id);
+    @Select("SELECT item_id FROM purchase_order_item WHERE item_id=#{id} FOR UPDATE")
+    Long lockPurchaseItem(Long id);
+    @Select("SELECT order_id FROM production_order WHERE order_id=#{id} FOR UPDATE")
+    Long lockProductionOrder(Long id);
+
+    @Select("SELECT inventory_item_id,item_type,source_id,unit,status,safe_stock FROM inventory_item WHERE inventory_item_id=#{id}")
+    ProductInventoryRow selectInventoryIdentity(Long id);
+
+    @Select("<script>SELECT material_id,material_code,material_name,unit,unit_alt,unit_conv,status FROM inventory_material WHERE material_id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
+    List<MaterialRow> selectMaterialsForValidation(@Param("ids") List<Long> ids);
+    @Select("<script>SELECT item_id,order_id,material_id,quantity,unit FROM purchase_order_item WHERE item_id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
+    List<PurchaseSupplyRow> selectPurchaseItemsForValidation(@Param("ids") List<Long> ids);
+    @Select("<script>SELECT order_id,approval_status,receipt_status,expected_delivery_date FROM purchase_order WHERE order_id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
+    List<PurchaseSupplyRow> selectPurchaseOrdersForValidation(@Param("ids") List<Long> ids);
+    @Select("<script>SELECT order_id,bom_id,order_status,approval_status,product_unit,planned_quantity,finished_quantity,plan_end_date FROM production_order WHERE order_id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
+    List<MaterialProductionSupplyRow> selectProductionForValidation(@Param("ids") List<Long> ids);
+    @Select("SELECT routing_id,product_id,output_type,output_id,approve_status FROM engineering_routing WHERE routing_id=#{id}")
+    RoutingRow selectRoutingForRequirement(Long id);
+    @Data class RoutingRow {
+        private Long routingId; private Long productId; private String outputType; private Long outputId; private Integer approveStatus;
+    }
+
+    @Select("<script>SELECT item_id AS source_id,inventory_item_id,warehouse_id,location_id,batch_no,roll_no,quantity AS on_hand,reserved_quantity AS reserved FROM inventory_stock_item WHERE item_id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
+    List<com.jjx.production.domain.vo.RequirementSupplyVO> selectRequirementStocks(@Param("ids") List<Long> ids);
+    @Select("<script>SELECT warehouse_id,warehouse_name FROM inventory_warehouse WHERE warehouse_id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
+    List<WarehouseRow> selectRequirementWarehouses(@Param("ids") List<Long> ids);
+    @Select("<script>SELECT location_id,location_name FROM inventory_storage_location WHERE location_id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
+    List<LocationRow> selectRequirementLocations(@Param("ids") List<Long> ids);
+    @Data class LocationRow { private Long locationId;private String locationName; }
+
     @Data
     class ProductRow {
         private Long productId;
@@ -174,6 +246,7 @@ public interface ManufacturingSupplySnapshotMapper {
     /** 采购行快照：数量单位是 purchase_order_item.unit，不是库存单位。 */
     @Data
     class PurchaseSupplyRow {
+        private Long materialId;
         private Long orderId;
         private String orderNo;
         private String supplierName;

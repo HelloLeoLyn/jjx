@@ -23,6 +23,10 @@ public class InventoryStockMutationServiceImpl implements InventoryStockMutation
     private final InventoryStockMapper stockMapper;
     private final InventoryTransactionMapper transactionMapper;
     private com.jjx.inventory.location.LocationHierarchyPolicy locationPolicy;
+    private com.jjx.production.service.impl.ManufacturingRequirementAllocationService manufacturingAllocations;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setManufacturingAllocations(com.jjx.production.service.impl.ManufacturingRequirementAllocationService allocations) { this.manufacturingAllocations=allocations; }
 
     @org.springframework.beans.factory.annotation.Autowired
     public void setLocationPolicy(com.jjx.inventory.location.LocationHierarchyPolicy locationPolicy) { this.locationPolicy=locationPolicy; }
@@ -93,6 +97,10 @@ public class InventoryStockMutationServiceImpl implements InventoryStockMutation
                     + "，当前 " + before.toPlainString() + "，变动 " + delta.toPlainString() + "）");
         }
 
+        if (delta.signum() < 0 && stock.getItemId() != null && manufacturingAllocations != null
+                && after.compareTo(manufacturingAllocations.protectedQuantity(stock.getItemId())) < 0) {
+            throw new BusinessException("该批次已分配给制造需求，请先消费本需求预留或受控释放，不能由其他扣减抢占");
+        }
         if (stock.getRollNo() != null && delta.signum() > 0 && transaction.getUnitCost() != null) {
             stock.setUnitCost(transaction.getUnitCost());
         }

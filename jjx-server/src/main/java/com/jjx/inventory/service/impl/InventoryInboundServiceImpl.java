@@ -89,6 +89,7 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
 
     private static final ObjectMapper PROCESSING_JSON = new ObjectMapper();
 
+    private final com.jjx.production.service.impl.ManufacturingRequirementAllocationService manufacturingAllocations;
     private final com.jjx.inventory.mapper.InventoryAlertLogMapper alertLogMapper;
     private final org.springframework.transaction.PlatformTransactionManager transactionManager;
     private final InventoryInboundOrderMapper inboundOrderMapper;
@@ -131,6 +132,18 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
     private final com.jjx.quality.mapper.QualityNcrMapper qualityNcrMapper;
     private final com.jjx.quality.mapper.QualityNcrActionMapper qualityNcrActionMapper;
     private final com.jjx.quality.mapper.QualityLotItemMapper qualityLotItemMapper;
+
+    /** 入库流水提交与需求的在途→批次预留转换同事务；禁止过账成功但预留失败。 */
+    private void transferRequirementSupply(InventoryInboundOrder order, InventoryInboundItem item,
+            InventoryStockItem stock, BigDecimal quantity) {
+        if ("PRODUCTION".equalsIgnoreCase(order.getSourceType())) {
+            manufacturingAllocations.afterReceipt(com.jjx.production.enums.ManufacturingRequirementEnums.SupplyType.PRODUCTION,
+                    order.getSourceId(), stock, quantity);
+        } else if (item.getSourcePurchaseItemId() != null) {
+            manufacturingAllocations.afterReceipt(com.jjx.production.enums.ManufacturingRequirementEnums.SupplyType.PURCHASE,
+                    item.getSourcePurchaseItemId(), stock, quantity);
+        }
+    }
 
     /**
      * 入库类事件统一发布（2026-09-21 dev-20260921-013 库存批）：
@@ -1253,6 +1266,7 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
 
         InventoryInboundItem item = new InventoryInboundItem();
         item.setInboundId(order.getInboundId());
+        item.setSourcePurchaseItemId(originalItem == null ? null : originalItem.getSourcePurchaseItemId());
         item.setMaterialId(quarantine.getMaterialId());
         item.setMaterialCode(quarantine.getMaterialCode());
         item.setMaterialName(quarantine.getMaterialName());
@@ -1304,6 +1318,7 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
         inboundOrderMapper.insert(order);
 
         InventoryInboundItem item = new InventoryInboundItem();
+        item.setSourcePurchaseItemId(originalItem == null ? null : originalItem.getSourcePurchaseItemId());
         item.setInboundId(order.getInboundId());
         item.setMaterialId(originalItem.getMaterialId());
         item.setMaterialCode(originalItem.getMaterialCode());
@@ -2348,6 +2363,7 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
                     tx.setRemark(trace == null ? (remark != null ? remark : "逐卷入库")
                             : appendRemark(remark != null ? remark : "逐卷入库", trace));
                     InventoryStockItem saved = stockMutationService.applyDelta(roll, rollBase, tx);
+                    transferRequirementSupply(order, item, saved, rollBase);
                     singleStockId = saved.getItemId();
                 }
                 if (rolls.size() == 1) item.setStockItemId(singleStockId);
@@ -2424,7 +2440,8 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
             tx.setOperatorName(operatorName != null ? operatorName : SecurityUtils.getDisplayName());
             tx.setRemark(remark != null ? remark : "入库确认");
             tx.setMeasurementSnapshot(item.getMeasurementSnapshot());
-            stockMutationService.applyDelta(existing, quantityToPost, tx);
+            InventoryStockItem postedStock = stockMutationService.applyDelta(existing, quantityToPost, tx);
+            transferRequirementSupply(order, item, postedStock, quantityToPost);
             item.setPostedQuantity(postedQuantity.add(quantityToPost));
             inboundItemMapper.updateById(item);
         }

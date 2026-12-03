@@ -375,6 +375,27 @@
       "date": "2026-12-03",
       "proposalLink": "jjx-docs/sql/migrations/applied/431_ink_usage.sql",
       "reason": "Owner 2026-12-03 确认做工单用墨记录并按克数扣减：用墨只增不改、登记同事务扣减罐剩余量，需独立台账；不复用 content_json，避免第二真源"
+    },
+    {
+      "table": "manufacturing_requirement",
+      "taskCode": "dev-20261202-023",
+      "date": "2026-12-03",
+      "proposalLink": "jjx-docs/history/bom-requirement-implementation-dev-20261202-023.md",
+      "reason": "用户审批14允许三表方案及库存预留衔接，仅先交代码与迁移草案，正式DDL需另授权；独立需求幂等、按量分配及执行单据追溯，不能伪造销售订单。"
+    },
+    {
+      "table": "manufacturing_requirement_allocation",
+      "taskCode": "dev-20261202-023",
+      "date": "2026-12-03",
+      "proposalLink": "jjx-docs/history/bom-requirement-implementation-dev-20261202-023.md",
+      "reason": "用户审批14允许三表方案及库存预留衔接，仅先交代码与迁移草案，正式DDL需另授权；独立需求幂等、按量分配及执行单据追溯，不能伪造销售订单。"
+    },
+    {
+      "table": "manufacturing_requirement_execution",
+      "taskCode": "dev-20261202-023",
+      "date": "2026-12-03",
+      "proposalLink": "jjx-docs/history/bom-requirement-implementation-dev-20261202-023.md",
+      "reason": "用户审批14允许三表方案及库存预留衔接，仅先交代码与迁移草案，正式DDL需另授权；独立需求幂等、按量分配及执行单据追溯，不能伪造销售订单。"
     }
   ],
   "typeSuffixAllowlist": [

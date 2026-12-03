@@ -55,6 +55,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class PurchaseOrderServiceImpl extends ServiceImpl<PurchaseOrderMapper, PurchaseOrder> implements IPurchaseOrderService {
 
+    private final com.jjx.production.service.impl.ManufacturingRequirementAllocationService manufacturingAllocations;
     private final PurchaseOrderMapper orderMapper;
     private final PurchaseOrderItemMapper orderItemMapper;
     private final PurchaseConverter purchaseConverter;
@@ -194,6 +195,7 @@ public class PurchaseOrderServiceImpl extends ServiceImpl<PurchaseOrderMapper, P
             throw new BusinessException(PurchaseExceptionEnum.ORDER_SAVE_FAILED);
         }
 
+        orderDTO.setOrderId(order.getOrderId());
         // 保存订单明细
         saveOrderItems(order.getOrderId(), orderDTO.getItems());
 
@@ -237,6 +239,7 @@ public class PurchaseOrderServiceImpl extends ServiceImpl<PurchaseOrderMapper, P
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int updateOrder(PurchaseOrderDTO orderDTO) {
+        manufacturingAllocations.assertSourceEditable(com.jjx.production.enums.ManufacturingRequirementEnums.SupplyType.PURCHASE, orderDTO.getOrderId());
         if (orderDTO.getOrderId() == null) {
             throw new BusinessException(PurchaseExceptionEnum.ORDER_ID_REQUIRED);
         }
@@ -1058,6 +1061,7 @@ public class PurchaseOrderServiceImpl extends ServiceImpl<PurchaseOrderMapper, P
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void updateOrderStatus(POrderStatusDTO dto) {
         if (Objects.equals(ApproveStatusEnum.PENDING.getValue(), dto.getTargetStatus())
                 || Objects.equals(ApproveStatusEnum.APPROVED.getValue(), dto.getTargetStatus())) {
@@ -1067,7 +1071,12 @@ public class PurchaseOrderServiceImpl extends ServiceImpl<PurchaseOrderMapper, P
         updateWrapper.set(PurchaseOrder::getApprovalStatus,dto.getTargetStatus())
                 .eq(PurchaseOrder::getOrderId,dto.getOrderId())
                 .eq(PurchaseOrder::getApprovalStatus,dto.getCurrentStatus());
-        orderMapper.update(updateWrapper);
+        int updated = orderMapper.update(updateWrapper);
+        if (updated == 1 && (Objects.equals(ApproveStatusEnum.CANCELLED.getValue(), dto.getTargetStatus())
+                || Objects.equals(ApproveStatusEnum.REJECTED.getValue(), dto.getTargetStatus()))) {
+            manufacturingAllocations.invalidateSourceOrder(com.jjx.production.enums.ManufacturingRequirementEnums.SupplyType.PURCHASE,
+                    dto.getOrderId(), "来源采购单取消或驳回");
+        }
     }
 
     /** 无写入的预览与订单保存共用唯一金额规则，前端不复制换算算法。 */

@@ -18,10 +18,15 @@ import java.util.List;
  */
 public interface ManufacturingSupplySnapshotProvider {
 
+    default boolean supportsConfirmation() { return false; }
+
+    SupplySnapshot loadProductSupply(Long productId, String productUnit, Long warehouseId, LocalDate demandDate);
+
     SupplySnapshot loadMaterialSupply(Long materialId, Long warehouseId, LocalDate demandDate);
 
     @Data
     class SupplySnapshot {
+        private List<com.jjx.production.domain.vo.RequirementSupplyVO> sources = new ArrayList<>();
         private Long materialId;
         private String materialCode;
         private String materialName;

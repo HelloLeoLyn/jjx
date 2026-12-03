@@ -18,6 +18,8 @@ public class RequirementSummaryVO {
     private Boolean stockWritten = Boolean.FALSE;
     private Boolean confirmSupported = Boolean.FALSE;
     private String note;
+    private String previewToken;
+    private java.util.Map<Long,String> bomFingerprints = new java.util.LinkedHashMap<>();
 
     private Long productId;
     private String productCode;
@@ -26,6 +28,7 @@ public class RequirementSummaryVO {
     private Long bomId;
     private String bomCode;
     private BigDecimal requestedQuantity;
+    private ProductRequirementVO productRequirement;
     private LocalDate demandDate;
     private Long warehouseId;
     private LocalDateTime generatedAt;

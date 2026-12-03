@@ -79,7 +79,7 @@ class ManufacturingRequirementSupplyTest extends AbstractManufacturingRequiremen
     }
 
     @Test
-    void previewEndpointReusesViewPermissionsAndHasNoFakeConfirm() throws Exception {
+    void previewEndpointReusesViewPermissionsAndConfirmationRequiresWritePermission() throws Exception {
         Method preview = ManufacturingRequirementController.class.getMethod("preview",
                 RequirementPreviewRequest.class);
         SaCheckPermission permission = preview.getAnnotation(SaCheckPermission.class);
@@ -91,7 +91,9 @@ class ManufacturingRequirementSupplyTest extends AbstractManufacturingRequiremen
                 .filter(method -> method.isAnnotationPresent(
                         org.springframework.web.bind.annotation.PostMapping.class))
                 .count();
-        assertEquals(1L, postMappings, "只暴露只读 preview，不暴露假 confirm 成功接口");
+        assertEquals(6L, postMappings);
+        Method confirm = ManufacturingRequirementController.class.getMethod("confirm",com.jjx.production.domain.dto.RequirementConfirmRequest.class);
+        assertEquals("production:order:add",confirm.getAnnotation(SaCheckPermission.class).value()[0]);
     }
 
     @Test

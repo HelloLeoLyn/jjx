@@ -33,6 +33,10 @@ export interface RequirementLine {
   allocatedStock?: number | null
   allocatedProduction?: number | null
   allocatedPurchase?: number | null
+  makeGapQtyApprox?: number | null
+  purchaseGapQtyApprox?: number | null
+  supplies?: RequirementSupply[]
+  sources?: RequirementSource[]
   gapQtyApprox?: number | null
   gapQtyDisplay?: number | null
   issueQty?: number | null
@@ -45,6 +49,7 @@ export interface RequirementSummary {
   readOnly?: boolean
   stockWritten?: boolean
   confirmSupported?: boolean
+  previewToken?: string
   note?: string
   productId?: number
   productCode?: string
@@ -56,9 +61,107 @@ export interface RequirementSummary {
   demandDate?: string
   warehouseId?: number
   generatedAt?: string
-  plannedPurchaseSupply?: number
-  nodes?: unknown[]
+  plannedPurchaseSupply?: number | null
+  productRequirement?: ProductRequirement
+  nodes?: RequirementNode[]
   lines: RequirementLine[]
   warnings?: string[]
   limitations?: string[]
+}
+
+export interface ProductRequirement {
+  supplies?: RequirementSupply[]
+  demandQuantity: number
+  stockOnHand: number
+  stockReserved: number
+  safeStock: number
+  safeStockDeducted: boolean
+  availableForDemand: number
+  allocatedStock: number
+  productionQtyExact: string
+  productionQtyApprox: number
+}
+
+export interface RequirementSource {
+  sequence: number
+  sourceBomId: number
+  sourceBomCode: string
+  sourceItemId: number
+  sourceType: string
+  subBomId?: number | null
+  path: string
+  appliedQtyInStockUnitExact: string
+  allocatedStockExact: string
+  allocatedProductionExact: string
+  allocatedPurchaseExact: string
+  gapQtyExact: string
+}
+
+export interface RequirementNode {
+  nodeId: number
+  bomId: number
+  outputCode: string
+  outputName: string
+  outputUnit: string
+  expandQtyApprox: number
+}
+export interface RequirementRecord {
+  id: number
+  requestNo: string
+  status: string
+  reason?: string | null
+  demandQty: number
+  demandDate: string
+  createTime: string
+}
+export interface RequirementExecution {
+  id: number
+  nodeKey: string
+  documentType: string
+  documentId: number
+  documentNo: string
+  quantity: number
+  unit: string
+}
+export interface RequirementAllocation {
+  id: number
+  nodeKey: string
+  supplyType: string
+  sourceId: number
+  warehouseId?: number | null
+  unit: string
+  coveredQty: number
+  occupiedQty: number
+  consumedQty: number
+  releasedQty: number
+  status: string
+}
+export interface RequirementDetail {
+  request: RequirementRecord
+  summary: RequirementSummary
+  allocations: RequirementAllocation[]
+  executions: RequirementExecution[]
+}
+export interface RequirementConfirmRequest extends RequirementPreviewRequest {
+  idempotencyKey: string
+  previewToken: string
+}
+export interface RequirementExecutionRequest {
+  actionKey: string
+  nodeKey: string
+  production?: Record<string, unknown>
+  purchase?: Record<string, unknown>
+}
+
+export interface RequirementSupply {
+  type: string
+  sourceId: number
+  sourceNo?: string | null
+  warehouseId?: number | null
+  locationId?: number | null
+  batchNo?: string | null
+  rollNo?: string | null
+  availableDate?: string | null
+  unit: string
+  availableQty: number
 }

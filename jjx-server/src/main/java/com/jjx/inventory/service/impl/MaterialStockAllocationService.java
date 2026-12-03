@@ -17,7 +17,7 @@ import java.util.*;
 
 /** 订单归属明确的批次分配。只改变预留量；结存始终由流水变更服务负责。 */
 @Service
-@RequiredArgsConstructor
+@RequiredArgsConstructor(onConstructor_ = @org.springframework.beans.factory.annotation.Autowired)
 @Transactional(rollbackFor=Exception.class)
 public class MaterialStockAllocationService {
     private final InventoryStockItemMapper stocks;
@@ -25,6 +25,12 @@ public class MaterialStockAllocationService {
     private final OrderMaterialReserveMapper reserves;
     private final ProductionOrderMapper productionOrders;
     private final OrderMapper orders;
+    private final com.jjx.production.service.impl.ManufacturingRequirementAllocationService manufacturing;
+
+    public MaterialStockAllocationService(InventoryStockItemMapper stocks,InventoryStockMapper summaries,
+            OrderMaterialReserveMapper reserves,ProductionOrderMapper productionOrders,OrderMapper orders) {
+        this(stocks,summaries,reserves,productionOrders,orders,null);
+    }
 
     public void allocate(OrderMaterialReserve template, BigDecimal demand) {
         BigDecimal remaining=demand;
@@ -92,10 +98,11 @@ public class MaterialStockAllocationService {
         summaries.refreshSummaryByInventoryItemId(stock.getInventoryItemId());
     }
     public BigDecimal ownedQuantity(InventoryOutboundOrder outbound,Long stockId) {
-        Long owner=owner(outbound);if(owner==null)return BigDecimal.ZERO;
-        return reserves.selectAllocations(owner).stream().filter(r->MaterialReserveStatusEnum.ACTIVE.getValue()==r.getStatus() && Objects.equals(stockId,r.getStockItemId()))
-            .map(r->zero(r.getReserveQuantity()).subtract(zero(r.getConsumedQuantity()))).reduce(BigDecimal.ZERO,BigDecimal::add);
+        Long owner=owner(outbound);BigDecimal manufactured=manufacturing==null?BigDecimal.ZERO:manufacturing.ownedQuantity(outbound,stockId);
+        if(owner==null)return manufactured;
+        return manufactured.add(reserves.selectAllocations(owner).stream().filter(r->MaterialReserveStatusEnum.ACTIVE.getValue()==r.getStatus() && Objects.equals(stockId,r.getStockItemId()))
+            .map(r->zero(r.getReserveQuantity()).subtract(zero(r.getConsumedQuantity()))).reduce(BigDecimal.ZERO,BigDecimal::add));
     }
-    public BigDecimal protectedQuantity(Long stockItemId) {return zero(reserves.allocatedOnStock(stockItemId));}
+    public BigDecimal protectedQuantity(Long stockItemId) {return zero(reserves.allocatedOnStock(stockItemId)).add(manufacturing==null?BigDecimal.ZERO:manufacturing.protectedQuantity(stockItemId));}
     private static BigDecimal zero(BigDecimal value) {return value==null?BigDecimal.ZERO:value;}
 }

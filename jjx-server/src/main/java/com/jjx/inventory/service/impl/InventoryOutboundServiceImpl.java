@@ -73,6 +73,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
     private final InventoryMaterialMapper materialMapper;
     private final com.jjx.production.mapper.ProductionOrderMapper productionOrderMapper;
     private final MaterialStockAllocationService materialAllocations;
+    private final com.jjx.production.service.impl.ManufacturingRequirementAllocationService manufacturingAllocations;
     /** dev-20260924-002：报废补产在同一事务里生成补产任务（挂工单末道工序） */
     private final com.jjx.production.service.ProductionTaskService productionTaskService;
     private final JdbcTemplate jdbcTemplate;
@@ -845,6 +846,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
     private void applyOutboundDelta(InventoryStockItem stock, BigDecimal quantity,
                                     InventoryOutboundOrder order, InventoryOutboundItem item,
                                     Long operatorId, String operatorName) {
+        manufacturingAllocations.beforeIssue(order, stock, quantity);
         InventoryTransaction tx = new InventoryTransaction();
         tx.setTransactionType(com.jjx.inventory.enums.TransactionTypeEnum.OUTBOUND.getCode());
         tx.setSourceType(order.getSourceType());

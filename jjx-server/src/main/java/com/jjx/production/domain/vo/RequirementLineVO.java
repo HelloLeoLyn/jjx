@@ -13,6 +13,7 @@ import java.util.List;
 @Schema(description = "物料精确需求与净额")
 public class RequirementLineVO {
 
+    private java.util.List<RequirementSupplyVO> supplies = new java.util.ArrayList<>();
     private Long materialId;
     private String materialCode;
     private String materialName;
@@ -58,6 +59,11 @@ public class RequirementLineVO {
     private BigDecimal allocatedPurchase;
 
     /** 缺口 = max(0, 毛需求 − 库存 − 生产供给 − 采购供给)；plannedPurchaseSupply 不参与扣减。 */
+    private String makeGapQtyExact;
+    private BigDecimal makeGapQtyApprox;
+    private String purchaseGapQtyExact;
+    private BigDecimal purchaseGapQtyApprox;
+
     private String gapQtyExact;
     private BigDecimal gapQtyApprox;
     private BigDecimal gapQtyDisplay;

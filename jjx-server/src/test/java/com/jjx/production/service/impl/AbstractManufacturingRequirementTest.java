@@ -26,14 +26,15 @@ abstract class AbstractManufacturingRequirementTest {
 
     static final LocalDate DEMAND_DATE = LocalDate.of(2026, 11, 11);
 
+    javax.sql.DataSource requirementDataSource;
     JdbcTemplate db;
     ManufacturingRequirementServiceImpl service;
     ManufacturingSupplySnapshotMapper mapper;
 
     @BeforeEach
     void setUpRequirementFixture() {
-        var source = new UnpooledDataSource("org.h2.Driver",
-                "jdbc:h2:mem:" + UUID.randomUUID() + ";MODE=MySQL;DB_CLOSE_DELAY=-1", "sa", "");
+        var source = requirementTestDataSource();
+        requirementDataSource = source;
         var configuration = new MybatisConfiguration();
         configuration.setMapUnderscoreToCamelCase(true);
         configuration.setEnvironment(new Environment("d-supply",
@@ -48,6 +49,11 @@ abstract class AbstractManufacturingRequirementTest {
                 new ManufacturingSupplySnapshotProviderImpl(mapper),
                 new com.jjx.product.service.BomVersionRules(
                         org.mockito.Mockito.mock(com.jjx.product.mapper.EngineeringBomMapper.class)));
+    }
+
+    protected javax.sql.DataSource requirementTestDataSource() {
+        return new UnpooledDataSource("org.h2.Driver", "jdbc:h2:mem:" + UUID.randomUUID()
+                + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1", "sa", "");
     }
 
     // ==================== 请求与断言工具 ====================
@@ -107,8 +113,11 @@ abstract class AbstractManufacturingRequirementTest {
                 "length_mm DECIMAL(12,2), status TINYINT)");
         db.execute("CREATE TABLE inventory_stock(material_id BIGINT, total_quantity DECIMAL(12,4), " +
                 "total_reserved DECIMAL(12,4))");
-        db.execute("CREATE TABLE inventory_stock_item(material_id BIGINT, warehouse_id BIGINT, " +
+        db.execute("CREATE TABLE inventory_item(inventory_item_id BIGINT PRIMARY KEY, item_type VARCHAR(20), " +
+                "source_id BIGINT, unit VARCHAR(20), status TINYINT, safe_stock DECIMAL(12,4))");
+        db.execute("CREATE TABLE inventory_stock_item(item_id BIGINT AUTO_INCREMENT PRIMARY KEY, last_inbound_time TIMESTAMP, location_id BIGINT, batch_no VARCHAR(50), roll_no VARCHAR(50), inventory_item_id BIGINT, expiry_date DATE, material_id BIGINT, warehouse_id BIGINT, " +
                 "quantity DECIMAL(12,4), reserved_quantity DECIMAL(12,4), status TINYINT)");
+        db.execute("CREATE TABLE inventory_storage_location(location_id BIGINT PRIMARY KEY,location_name VARCHAR(100))");
         db.execute("CREATE TABLE inventory_warehouse(warehouse_id BIGINT PRIMARY KEY, " +
                 "warehouse_code VARCHAR(50), warehouse_name VARCHAR(100), status CHAR(1))");
         db.execute("CREATE TABLE purchase_order(order_id BIGINT PRIMARY KEY, order_no VARCHAR(50), " +

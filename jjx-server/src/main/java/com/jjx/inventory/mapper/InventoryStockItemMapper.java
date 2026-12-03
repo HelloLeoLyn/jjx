@@ -92,6 +92,11 @@ public interface InventoryStockItemMapper extends BaseMapper<InventoryStockItem>
     @Update("UPDATE inventory_stock_item SET reserved_quantity = reserved_quantity + #{quantity} WHERE item_id = #{itemId}")
     int addReserved(@Param("itemId") Long itemId, @Param("quantity") BigDecimal quantity);
 
+    /** 制造需求的条件预留：仍由本库存聚合入口写入，调用方持有批次行锁。 */
+    @Update("UPDATE inventory_stock_item SET reserved_quantity=reserved_quantity+#{quantity} WHERE item_id=#{itemId} " +
+            "AND status=#{active} AND #{quantity}>0 AND quantity-reserved_quantity>=#{quantity}")
+    int reserveAvailable(@Param("itemId") Long itemId,@Param("quantity") BigDecimal quantity,@Param("active") Integer active);
+
     /**
      * 释放指定批次的预留数量
      */

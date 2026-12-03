@@ -12,6 +12,9 @@ import com.jjx.production.service.ManufacturingSupplySnapshotProvider;
 import com.jjx.product.enums.ProductEnums;
 import com.jjx.purchase.domain.enums.ReceiptStatusEnum;
 import lombok.RequiredArgsConstructor;
+import com.jjx.production.mapper.ManufacturingRequirementRepository;
+import com.jjx.production.domain.vo.RequirementSupplyVO;
+import com.jjx.production.enums.ManufacturingRequirementEnums.*;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -38,13 +41,90 @@ import java.util.Set;
  * </ol>
  */
 @Service
-@RequiredArgsConstructor
+@RequiredArgsConstructor(onConstructor_ = @org.springframework.beans.factory.annotation.Autowired)
 public class ManufacturingSupplySnapshotProviderImpl implements ManufacturingSupplySnapshotProvider {
 
     /** 卷类计量单位：档案宽/长是定尺，不是逐卷实际余长（013 负责逐卷）。 */
     private static final Set<String> COIL_UNITS = Set.of("卷", "ROLL", "COIL", "ROLLS");
 
     private final ManufacturingSupplySnapshotMapper mapper;
+    private final ManufacturingRequirementRepository requirementRepository;
+
+    /** 既有只读隔离测试不需要确认表。 */
+    public ManufacturingSupplySnapshotProviderImpl(ManufacturingSupplySnapshotMapper mapper) { this(mapper, null); }
+
+    @Override public boolean supportsConfirmation() {
+        return requirementRepository != null && requirementRepository.installedTables() == 3;
+    }
+
+    private void loadStockSources(Long inventoryId, String unit, Long warehouseId, LocalDate date, SupplySnapshot snapshot) {
+        if (inventoryId == null) return;
+        for (var source : mapper.selectStockSources(inventoryId, warehouseId, date, StatusEnum.NORMAL.getCode())) {
+            source.setType(SupplyType.STOCK); source.setUnit(unit); source.setSourceUnitFactor(BigDecimal.ONE);
+            source.setSourceNo(source.getBatchNo());
+            // 卷是整卷占用，不复用已有部分预留的卷。
+            if (source.getRollNo() != null && source.getReserved().signum() > 0) source.setAvailableQty(BigDecimal.ZERO);
+            if (source.getAvailableQty().signum() > 0) snapshot.getSources().add(source);
+        }
+    }
+
+    private void deductAllocatedSupply(SupplySnapshot snapshot) {
+        if (!supportsConfirmation()) return;
+        for (SupplyType type : List.of(SupplyType.PURCHASE, SupplyType.PRODUCTION)) {
+            var candidates = snapshot.getSources().stream().filter(s -> s.getType() == type).toList();
+            if (candidates.isEmpty()) continue;
+            var ids = candidates.stream().map(RequirementSupplyVO::getSourceId).distinct().toList();
+            var occupied = new java.util.HashMap<Long,BigDecimal>();
+            for (var row : requirementRepository.allocatedBySources(type, ids, AllocationStatus.ACTIVE)) occupied.put(row.getSourceId(), row.getOccupiedQty());
+            ExactQuantity total = ExactQuantity.ZERO;
+            for (var source : candidates) {
+                source.setAvailableQty(source.getAvailableQty().subtract(occupied.getOrDefault(source.getSourceId(),BigDecimal.ZERO)).max(BigDecimal.ZERO));
+                total = total.add(ExactQuantity.fromDecimal(source.getAvailableQty()));
+            }
+            if (type == SupplyType.PURCHASE) snapshot.setPurchaseSupply(total); else snapshot.setProductionSupply(total);
+        }
+    }
+
+    /** 顶层成品只抵扣同一 PRODUCT 库存身份的现货；不猜测其他订单在制的归属。 */
+    @Override
+    public SupplySnapshot loadProductSupply(Long productId, String productUnit, Long warehouseId,
+                                            LocalDate demandDate) {
+        SupplySnapshot snapshot = new SupplySnapshot();
+        snapshot.setUnit(productUnit);
+        var inventory = mapper.selectProductInventory(productId);
+        if (inventory == null) {
+            return snapshot;
+        }
+        if (!StatusEnum.NORMAL.getCode().equals(inventory.getStatus())) {
+            throw new BusinessException("产品[" + productId + "]库存身份已停用，无法试算");
+        }
+        if (isBlank(inventory.getUnit())
+                || !normalizeUnit(productUnit).equals(normalizeUnit(inventory.getUnit()))) {
+            throw new BusinessException("产品[" + productId + "]档案单位与库存身份单位不一致，无法抵扣成品库存");
+        }
+        var stock = mapper.selectProductStock(inventory.getInventoryItemId(), warehouseId,
+                demandDate, StatusEnum.NORMAL.getCode());
+        ExactQuantity onHand = ExactQuantity.fromDecimal(nullToZero(stock == null ? null : stock.getTotalQuantity()));
+        ExactQuantity reserved = ExactQuantity.fromDecimal(nullToZero(stock == null ? null : stock.getTotalReserved()));
+        ExactQuantity safeStock = ExactQuantity.fromDecimal(nullToZero(inventory.getSafeStock()));
+        if (onHand.isNegative() || reserved.isNegative() || safeStock.isNegative()) {
+            throw new BusinessException("产品[" + productId + "]库存或预留/安全库存异常，需核查后试算");
+        }
+        snapshot.setOnHand(onHand);
+        snapshot.setReserved(reserved);
+        snapshot.setSafeStock(safeStock);
+        ExactQuantity available = onHand.subtract(reserved);
+        if (warehouseId == null) {
+            available = available.subtract(safeStock);
+            snapshot.setSafeStockDeducted(safeStock.isPositive());
+        } else if (safeStock.isPositive()) {
+            snapshot.getWarnings().add("成品仓库维度未分摊产品级安全库存，不在每个仓库重复扣减");
+        }
+        snapshot.setAvailableForDemand(available.isNegative() ? ExactQuantity.ZERO : available);
+        loadStockSources(inventory.getInventoryItemId(), productUnit, warehouseId, demandDate, snapshot);
+        snapshot.getSources().forEach(s->{s.setItemType("PRODUCT");s.setItemSourceId(productId);});
+        return snapshot;
+    }
 
     @Override
     public SupplySnapshot loadMaterialSupply(Long materialId, Long warehouseId, LocalDate demandDate) {
@@ -101,6 +181,15 @@ public class ManufacturingSupplySnapshotProviderImpl implements ManufacturingSup
 
         loadProductionSupply(material, demandDate, snapshot);
         loadPurchaseSupply(material, demandDate, snapshot);
+        var inventory = mapper.selectMaterialInventory(materialId);
+        if (inventory != null) {
+            if(!StatusEnum.NORMAL.getCode().equals(inventory.getStatus()) || isBlank(inventory.getUnit())
+                    || !normalizeUnit(inventory.getUnit()).equals(normalizeUnit(material.getUnit())))
+                throw new BusinessException("物料["+material.getMaterialCode()+"]库存身份状态或基本单位与档案不一致，需核实后试算");
+            loadStockSources(inventory.getInventoryItemId(), material.getUnit(), warehouseId, demandDate, snapshot);
+        }
+        snapshot.getSources().forEach(s->{s.setItemType("MATERIAL");s.setItemSourceId(materialId);if(inventory!=null)s.setInventoryItemId(inventory.getInventoryItemId());});
+        deductAllocatedSupply(snapshot);
         return snapshot;
     }
 
@@ -156,6 +245,11 @@ public class ManufacturingSupplySnapshotProviderImpl implements ManufacturingSup
                 continue;
             }
             total = total.add(supply.multiply(factor));
+            RequirementSupplyVO source = new RequirementSupplyVO();
+            source.setType(SupplyType.PRODUCTION); source.setSourceId(row.getOrderId()); source.setSourceOrderId(row.getOrderId());
+            source.setSourceNo(row.getOrderNo()); source.setUnit(material.getUnit()); source.setSourceUnitFactor(factor.approximate());
+            source.setAvailableDate(row.getPlanEndDate()); source.setAvailableQty(supply.multiply(factor).approximate());
+            snapshot.getSources().add(source);
         }
         snapshot.setProductionSupply(total);
     }
@@ -193,6 +287,11 @@ public class ManufacturingSupplySnapshotProviderImpl implements ManufacturingSup
             ExactQuantity converted = remaining.multiply(factor);
             if (ApproveStatusEnum.APPROVED.getValue().equals(row.getApprovalStatus())) {
                 confirmed = confirmed.add(converted);
+                RequirementSupplyVO source = new RequirementSupplyVO();
+                source.setType(SupplyType.PURCHASE); source.setSourceId(row.getItemId()); source.setSourceOrderId(row.getOrderId());
+                source.setSourceNo(row.getOrderNo()); source.setUnit(material.getUnit()); source.setSourceUnitFactor(factor.approximate());
+                source.setAvailableDate(row.getExpectedDeliveryDate()); source.setAvailableQty(converted.approximate());
+                snapshot.getSources().add(source);
             } else {
                 planned = planned.add(converted);
             }

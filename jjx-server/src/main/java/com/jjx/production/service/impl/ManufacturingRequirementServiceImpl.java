@@ -6,6 +6,7 @@ import com.jjx.production.domain.dto.RequirementPreviewRequest;
 import com.jjx.production.domain.model.ExactQuantity;
 import com.jjx.production.domain.model.ManufacturingDemandSnapshot;
 import com.jjx.production.domain.vo.RequirementLineVO;
+import com.jjx.production.domain.vo.ProductRequirementVO;
 import com.jjx.production.domain.vo.RequirementNodeVO;
 import com.jjx.production.domain.vo.RequirementSummaryVO;
 import com.jjx.production.mapper.ManufacturingSupplySnapshotMapper;
@@ -86,9 +87,28 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
         summary.setDemandDate(demandDate);
         summary.setWarehouseId(request.getWarehouseId());
         summary.setGeneratedAt(LocalDateTime.now());
-        summary.setNote("只读试算：不扣库存、不预留、不写流水、不建工单；confirm 持久确认尚未实现。");
+        summary.setNote("只读试算：不扣库存、不预留、不写流水、不建工单；确认存储未安装时保持只读。");
         summary.getLimitations().addAll(baseLimitations());
         summary.setPlannedPurchaseSupply(BigDecimal.ZERO);
+
+        SupplySnapshot productSupply = supplyProvider.loadProductSupply(product.getProductId(),
+                product.getUnit(), request.getWarehouseId(), demandDate);
+        ExactQuantity demand = ExactQuantity.fromDecimal(request.getQuantity());
+        ExactQuantity productStock = take(demand, productSupply.getAvailableForDemand());
+        ExactQuantity productionDemand = demand.subtract(productStock);
+        ProductRequirementVO productRequirement = new ProductRequirementVO();
+        productRequirement.setSupplies(productSupply.getSources());
+        productRequirement.setDemandQuantity(request.getQuantity());
+        productRequirement.setStockOnHand(bd(productSupply.getOnHand()));
+        productRequirement.setStockReserved(bd(productSupply.getReserved()));
+        productRequirement.setSafeStock(bd(productSupply.getSafeStock()));
+        productRequirement.setSafeStockDeducted(productSupply.isSafeStockDeducted());
+        productRequirement.setAvailableForDemand(bd(productSupply.getAvailableForDemand()));
+        productRequirement.setAllocatedStock(bd(productStock));
+        productRequirement.setProductionQtyExact(productionDemand.exactText());
+        productRequirement.setProductionQtyApprox(bd(productionDemand));
+        summary.setProductRequirement(productRequirement);
+        summary.getWarnings().addAll(productSupply.getWarnings());
 
         String productPath = "产品[" + product.getProductCode() + "]";
         ManufacturingDemandSnapshot root = resolveRootBom(request, product, demandDate, summary);
@@ -109,8 +129,9 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
         List<RequirementNodeVO> nodes = new ArrayList<>();
         Map<Long, Integer> nodeLevels = new HashMap<>();
         long[] sequence = {0L};
-        ExactQuantity requested = ExactQuantity.fromDecimal(request.getQuantity());
-        String rootSourcePath = productPath + " 需求 " + requested.exactText()
+        ExactQuantity requested = productionDemand;
+        String rootSourcePath = productPath + " 总需求 " + demand.exactText()
+                + "，成品现货抵扣 " + productStock.exactText() + "，新增生产 " + requested.exactText()
                 + " -> BOM[" + bomLabel(root) + "]";
         RequirementNodeVO rootNode = createNode(1L, List.of(), 0, root, "PRODUCT",
                 product.getProductId(), product.getProductCode(), product.getProductName(), product.getUnit(),
@@ -197,18 +218,28 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
         for (Long materialId : lineOrder) {
             summary.getLines().add(lines.get(materialId));
         }
+        // 历史合计字段仅在数量单位一致时保留，禁止把张/克/件相加。
+        Set<String> plannedUnits = new LinkedHashSet<>();
         BigDecimal plannedPurchaseTotal = BigDecimal.ZERO;
         for (RequirementLineVO line : summary.getLines()) {
-            if (line.getPlannedPurchaseSupply() != null) {
+            if (line.getPlannedPurchaseSupply() != null && line.getPlannedPurchaseSupply().signum() > 0) {
+                plannedUnits.add(normalizeUnit(line.getStockUnit()));
                 plannedPurchaseTotal = plannedPurchaseTotal.add(line.getPlannedPurchaseSupply());
+                summary.getWarnings().add("物料[" + line.getMaterialCode() + "]草稿/待审批采购["
+                        + line.getPlannedPurchaseSupply().stripTrailingZeros().toPlainString() + " "
+                        + line.getStockUnit() + "]未批准，只展示、不抵扣缺口");
             }
         }
-        summary.setPlannedPurchaseSupply(plannedPurchaseTotal);
-        if (plannedPurchaseTotal.signum() > 0) {
-            summary.getWarnings().add("本次试算含草稿/待审批采购数量合计[" + plannedPurchaseTotal.stripTrailingZeros()
-                    .toPlainString() + "]，未批准，只展示、不抵扣缺口；缺口按已批准供应计算");
-        }
+        summary.setPlannedPurchaseSupply(plannedUnits.size() <= 1 ? plannedPurchaseTotal : null);
         summary.setNodes(nodes);
+        summary.setConfirmSupported(supplyProvider.supportsConfirmation());
+        if (Boolean.TRUE.equals(summary.getConfirmSupported())) summary.setNote("试算尚未占用库存；确认将重新校核并按数量分配供给。");
+        for(var entry : graph.boms.entrySet()) {
+            summary.getBomFingerprints().put(entry.getKey(), ManufacturingRequirementConfirmationService.digest(
+                    ManufacturingRequirementConfirmationService.json(List.of(entry.getValue(), graph.lines.getOrDefault(entry.getKey(), List.of())))));
+        }
+        summary.setPreviewToken(ManufacturingRequirementConfirmationService.previewToken(summary));
+        ManufacturingRequirementConfirmationService.fillSupplyNames(ManufacturingRequirementConfirmationService.allSources(summary),mapper);
         return summary;
     }
 
@@ -530,6 +561,7 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
     private RequirementLineVO buildLine(Long materialId, MaterialState state, List<Contribution> contributions,
                                         SupplySnapshot supply) {
         RequirementLineVO line = new RequirementLineVO();
+        line.setSupplies(supply.getSources());
         line.setMaterialId(materialId);
         line.setMaterialCode(supply.getMaterialCode());
         line.setMaterialName(supply.getMaterialName());
@@ -601,6 +633,13 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
         line.setAllocatedStock(bd(allocatedStock));
         line.setAllocatedProduction(bd(allocatedProduction));
         line.setAllocatedPurchase(bd(allocatedPurchase));
+        ExactQuantity makeGap = contributions.stream().filter(c -> c.make).map(c -> c.gap)
+                .reduce(ExactQuantity.ZERO, ExactQuantity::add);
+        ExactQuantity purchaseGap = gap.subtract(makeGap);
+        line.setMakeGapQtyExact(makeGap.exactText());
+        line.setMakeGapQtyApprox(makeGap.approximate());
+        line.setPurchaseGapQtyExact(purchaseGap.exactText());
+        line.setPurchaseGapQtyApprox(purchaseGap.approximate());
         line.setGapQtyExact(gap.exactText());
         line.setGapQtyApprox(gap.approximate());
         line.setGapQtyDisplay(displayQty(gap, supply.getUnit()));
@@ -795,7 +834,7 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
                 + "本次缺口不代表已锁定可用量。");
         limitations.add("purchaseSupply 只含已批准采购单的未收数量（部分收货按行扣减）；"
                 + "plannedPurchaseSupply 为草稿/待审批采购，未批准，只展示不抵扣；已驳回/已取消不计。");
-        limitations.add("current production_order 无 MATERIAL output 列；物料生产供给按工单绑定BOM的 "
+        limitations.add("物料生产供给按工单绑定BOM的 "
                 + "output_type=MATERIAL/output_id 兼容读取，未绑定产出身份的工单不计，不把 product_id 当物料身份。");
         limitations.add("生产供给只计入已批准、绑定BOM已批准且在有效期内的工单，只取未绑定 sales_order_id/parent_order_id 的；"
                 + "产出按 planned_quantity − finished_quantity 计，已入库的合格品不重复计入。");

@@ -53,6 +53,7 @@ import java.util.HashMap;
 public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMapper, ProductionOrder>
         implements ProductionOrderService {
 
+    private final ManufacturingRequirementAllocationService manufacturingAllocations;
     private final ProductionOrderMapper productionOrderMapper;
     private final com.jjx.product.service.WorkSpecBindingService workSpecBindingService;
     private final ProductionOrderConverter productionOrderConverter;
@@ -141,6 +142,13 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
             throw new BusinessException("生产工单不存在: " + updateDTO.getOrderId());
         }
 
+        if ((updateDTO.getPlannedQuantity()!=null && (order.getPlannedQuantity()==null || updateDTO.getPlannedQuantity().compareTo(order.getPlannedQuantity())!=0))
+                || (updateDTO.getPlanEndDate()!=null && !java.util.Objects.equals(updateDTO.getPlanEndDate(),order.getPlanEndDate()))
+                || (updateDTO.getProductUnit()!=null && !java.util.Objects.equals(updateDTO.getProductUnit(),order.getProductUnit()))
+                || (updateDTO.getProductId()!=null && !java.util.Objects.equals(updateDTO.getProductId(),order.getProductId()))
+                || (updateDTO.getSalesOrderId()!=null && !java.util.Objects.equals(updateDTO.getSalesOrderId(),order.getSalesOrderId()))) {
+            manufacturingAllocations.assertSourceEditable(com.jjx.production.enums.ManufacturingRequirementEnums.SupplyType.PRODUCTION, order.getOrderId());
+        }
         ProductionOrder before = new ProductionOrder();
         org.springframework.beans.BeanUtils.copyProperties(order, before);
         updateEntityFromUpdateDTO(order, updateDTO);
@@ -510,6 +518,8 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
         // 更新状态为已取消
         order.setOrderStatus(ProductionOrderStatusEnum.CANCELLED.getValue());
 
+        manufacturingAllocations.invalidateSourceOrder(com.jjx.production.enums.ManufacturingRequirementEnums.SupplyType.PRODUCTION,
+                orderId, "来源生产工单取消");
         boolean success = updateById(order);
         if (!success) {
             throw new BusinessException("取消生产工单失败");
@@ -1367,6 +1377,11 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
         // V1 Release Fix：COMPLETED 分支已不可达（上面拦截），完成时间由 completeOrder 维护
 
         boolean updated = updateById(order);
+        if (updated && java.util.Set.of(ProductionOrderStatusEnum.CANCELLED.getValue(),ProductionOrderStatusEnum.CLOSED.getValue(),
+                ProductionOrderStatusEnum.REJECTED.getValue(),ProductionOrderStatusEnum.OVERDUE.getValue()).contains(newStatus)) {
+            manufacturingAllocations.invalidateSourceOrder(com.jjx.production.enums.ManufacturingRequirementEnums.SupplyType.PRODUCTION,orderId,"来源工单取消/驳回/关闭/超期");
+        }
+
         // V1 验收：通过通用状态更新取消工单 → 释放计划占用（幂等：仅首次从非 CANCELLED → CANCELLED）
         if (updated && ProductionOrderStatusEnum.CANCELLED.getValue().equals(newStatus)
                 && !ProductionOrderStatusEnum.CANCELLED.getValue().equals(oldStatus)) {
@@ -1616,6 +1631,9 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
             order.setPlanStartDate(LocalDate.parse(planStartDate));
         }
         if (planEndDate != null && !planEndDate.isEmpty()) {
+            if(!java.util.Objects.equals(LocalDate.parse(planEndDate),order.getPlanEndDate()))manufacturingAllocations.assertSourceEditable(
+                    com.jjx.production.enums.ManufacturingRequirementEnums.SupplyType.PRODUCTION,orderId);
+
             order.setPlanEndDate(LocalDate.parse(planEndDate));
         }
         return baseMapper.updateById(order) > 0;
