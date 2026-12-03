@@ -278,12 +278,15 @@ async function openDetail(row: any) {
   }
 }
 
-/** 写入口可用判定（dev-20261203-002）：权限由 v-hasPermi 控制，这里只看数据状态。 */
+/** 写入口可用判定（dev-20261203-002）：权限由 v-hasPermi 控制，这里只看数据状态。
+ *  后端未升级时列表没有 subtreeStyleCount/openRequestCount，缺字段时不误禁用，样式与未回申请仍由后端校验兜底。 */
 function canIssue(row: any) {
-  return row.status !== FilmRecordStatusEnum.DISABLED.value && !!row.designFileId && Number(row.subtreeStyleCount || 0) > 0
+  if (row.status === FilmRecordStatusEnum.DISABLED.value || !row.designFileId) return false
+  return row.subtreeStyleCount == null || Number(row.subtreeStyleCount) > 0
 }
 function canReceive(row: any) {
-  return row.status !== FilmRecordStatusEnum.DISABLED.value && Number(row.openRequestCount || 0) > 0
+  if (row.status === FilmRecordStatusEnum.DISABLED.value) return false
+  return row.openRequestCount == null || Number(row.openRequestCount) > 0
 }
 
 function openIssue(row: any) {
