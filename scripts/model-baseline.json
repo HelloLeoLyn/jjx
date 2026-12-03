@@ -368,6 +368,13 @@
       "date": "2026-12-02",
       "proposalLink": "jjx-docs/sql/migrations/applied/425_ink_batch.sql",
       "reason": "Owner已确认配方原料独立子表，当前原料唯一真源，不以JSON代替可查询明细"
+    },
+    {
+      "table": "ink_usage",
+      "taskCode": "dev-20261203-009",
+      "date": "2026-12-03",
+      "proposalLink": "jjx-docs/sql/migrations/applied/431_ink_usage.sql",
+      "reason": "Owner 2026-12-03 确认做工单用墨记录并按克数扣减：用墨只增不改、登记同事务扣减罐剩余量，需独立台账；不复用 content_json，避免第二真源"
     }
   ],
   "typeSuffixAllowlist": [

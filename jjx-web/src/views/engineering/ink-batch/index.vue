@@ -1,6 +1,6 @@
 <template>
   <div class="app-container">
-    <el-alert title="一次调配一个罐号；剩余量人工维护，剩余为0记为用完，生产不自动扣量。溶剂说明不计入配方总重，需计量时录入原料行。" type="info" :closable="false" />
+    <el-alert title="一次调配一个罐号；工单登记用墨会自动扣减剩余量，扣到0记为用完，其余情况可手工订正。溶剂说明不计入配方总重，需计量时录入原料行。" type="info" :closable="false" />
     <el-form inline @submit.prevent="load(1)">
       <el-form-item label="罐号/色号"><el-input v-model="keyword" clearable /></el-form-item>
       <el-button :loading="loading" @click="load(1)">查询</el-button>

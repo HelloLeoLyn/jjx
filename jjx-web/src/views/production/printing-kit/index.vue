@@ -89,8 +89,36 @@
               </el-tag>
             </template>
           </el-table-column>
+          <el-table-column label="油墨罐" width="170" align="center">
+            <template #default="{ row }">
+              <template v-if="row.resourceType === InkKitResourceTypeEnum.INK.value">
+                <el-button link type="primary" size="small" @click="openCans(row)">可用罐</el-button>
+                <el-button link type="success" size="small" :disabled="!row.available" @click="openUsage(row)">记用墨</el-button>
+              </template>
+              <span v-else class="tip">-</span>
+            </template>
+          </el-table-column>
         </el-table>
       </template>
+    </el-card>
+
+    <!-- 工单用墨记录 -->
+    <el-card shadow="never" class="card">
+      <template #header>
+        <div class="card-head">
+          <span>工单用墨记录</span>
+          <span class="tip">{{ usageOrderNo ? `工单 ${usageOrderNo} · 合计 ${usageTotal} g` : '先在上方核对工单' }}</span>
+        </div>
+      </template>
+      <el-table :data="usages" v-loading="usageLoading" size="small" border>
+        <el-table-column label="罐号" prop="tankNo" width="160" />
+        <el-table-column label="色号" prop="colorNo" width="130" />
+        <el-table-column label="用量(g)" prop="grams" width="110" align="right" />
+        <el-table-column label="登记人" prop="usedBy" width="110" />
+        <el-table-column label="时间" prop="usedAt" width="180" />
+        <el-table-column label="备注" prop="remark" min-width="160" show-overflow-tooltip />
+      </el-table>
+      <el-button style="margin-top: 8px" :disabled="!usages.length" @click="printVisible = true">打印用墨清单</el-button>
     </el-card>
 
     <!-- 缺口台账 -->
@@ -148,12 +176,54 @@
         </el-table-column>
       </el-table>
     </el-card>
+
+    <el-dialog v-model="cansVisible" :title="`色号 ${cansColor} 的可用罐`" width="640px" append-to-body>
+      <el-table :data="cans" v-loading="cansLoading" size="small" border>
+        <el-table-column label="罐号" prop="tankNo" width="160" />
+        <el-table-column label="存放位置"><template #default="{ row }">{{ row.location || '未填' }}</template></el-table-column>
+        <el-table-column label="剩余(g)" prop="remainingGrams" width="110" align="right" />
+      </el-table>
+    </el-dialog>
+
+    <el-dialog v-model="usageVisible" title="登记用墨" width="640px" append-to-body>
+      <el-form label-width="90px">
+        <el-form-item label="工单">{{ orderKit?.orderNo || orderId }}</el-form-item>
+        <el-form-item label="色号">{{ usageColor }}</el-form-item>
+        <el-form-item label="油墨罐" required>
+          <el-select v-model="usageBatchId" style="width: 100%" placeholder="选择可用罐" :loading="cansLoading">
+            <el-option v-for="can in cans" :key="can.batchId" :value="can.batchId" :label="`${can.tankNo} · ${can.location || '未填位置'} · 剩余 ${can.remainingGrams}g`" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="用量(g)" required>
+          <el-input-number v-model="usageGrams" :min="0.001" :precision="3" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="备注"><el-input v-model="usageRemark" maxlength="300" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="usageVisible = false">取消</el-button>
+        <el-button type="primary" :loading="usageSaving" @click="saveUsage">确认登记</el-button>
+      </template>
+    </el-dialog>
+
+    <PrintDialog v-model="printVisible" title="工单用墨清单">
+      <template #content>
+        <div class="usage-print">
+          <h3>工单用墨清单</h3>
+          <p>工单：{{ usageOrderNo || orderId }}</p>
+          <table>
+            <thead><tr><th>罐号</th><th>色号</th><th>用量(g)</th><th>登记人</th><th>时间</th><th>备注</th></tr></thead>
+            <tbody><tr v-for="row in usages" :key="row.usageId"><td>{{ row.tankNo }}</td><td>{{ row.colorNo }}</td><td>{{ row.grams }}</td><td>{{ row.usedBy }}</td><td>{{ row.usedAt }}</td><td>{{ row.remark || '' }}</td></tr></tbody>
+          </table>
+          <p>合计：{{ usageTotal }} g</p>
+        </div>
+      </template>
+    </PrintDialog>
   </div>
 </template>
 
 <script setup lang="ts">
 /** 印刷多资源齐套（dev-20261126-002）。 */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
@@ -165,6 +235,9 @@ import {
   type KitResult,
   type KitShortage,
 } from '@/api/production/printingKit'
+import { inkBatchApi, type InkBatch } from '@/api/engineering/inkBatch'
+import { inkUsageApi, type InkUsage } from '@/api/engineering/inkUsage'
+import PrintDialog from '@/components/PrintDialog/index.vue'
 
 defineOptions({ name: 'PrintingKit' })
 
@@ -177,6 +250,108 @@ const shortages = ref<KitShortage[]>([])
 const statusFilter = ref<number | undefined>(PrintKitShortageStatusEnum.OPEN.value)
 const loading = ref(false)
 const rechecking = ref(false)
+
+const usages = ref<InkUsage[]>([])
+const usageLoading = ref(false)
+const usageOrderNo = ref('')
+const usageTotal = computed(() => usages.value.reduce((sum, row) => sum + Number(row.grams || 0), 0).toFixed(3))
+const cans = ref<InkBatch[]>([])
+const cansLoading = ref(false)
+const cansVisible = ref(false)
+const cansColor = ref('')
+const usageVisible = ref(false)
+const usageColor = ref('')
+const usageBatchId = ref<number>()
+const usageGrams = ref(1)
+const usageRemark = ref('')
+const usageSaving = ref(false)
+const printVisible = ref(false)
+let usageRequestId = ''
+
+function newUsageRequestId() {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `ink-usage-${Date.now()}-${Math.random().toString(16).slice(2)}`
+}
+
+async function loadAvailableCans(colorNo: string) {
+  const res: any = await inkBatchApi.list({ colorNo, available: true, pageNum: 1, pageSize: 50 })
+  return (res?.data?.records || []) as InkBatch[]
+}
+
+async function openCans(row: any) {
+  cansColor.value = row.resourceCode || ''
+  cans.value = []
+  cansVisible.value = true
+  cansLoading.value = true
+  try {
+    cans.value = await loadAvailableCans(cansColor.value)
+  } catch {
+    cans.value = []
+  } finally {
+    cansLoading.value = false
+  }
+}
+
+async function openUsage(row: any) {
+  usageColor.value = row.resourceCode || ''
+  usageBatchId.value = undefined
+  usageGrams.value = 1
+  usageRemark.value = ''
+  usageRequestId = newUsageRequestId()
+  usageVisible.value = true
+  cansLoading.value = true
+  try {
+    cans.value = await loadAvailableCans(usageColor.value)
+  } catch {
+    cans.value = []
+  } finally {
+    cansLoading.value = false
+  }
+}
+
+async function saveUsage() {
+  const targetOrderId = orderKit.value?.orderId || orderId.value
+  if (!targetOrderId) return ElMessage.warning('请先核对工单')
+  if (!usageBatchId.value) return ElMessage.warning('请选择油墨罐')
+  if (!usageGrams.value || usageGrams.value <= 0) return ElMessage.warning('请填写用量')
+  usageSaving.value = true
+  try {
+    await inkUsageApi.record({
+      requestId: usageRequestId,
+      orderId: Number(targetOrderId),
+      batchId: usageBatchId.value,
+      grams: usageGrams.value,
+      remark: usageRemark.value.trim() || undefined,
+    })
+    ElMessage.success('用墨已登记，罐剩余量已扣减')
+    usageVisible.value = false
+    await loadUsages()
+    await loadOrder()
+  } catch {
+    /* 拦截器已提示 */
+  } finally {
+    usageSaving.value = false
+  }
+}
+
+async function loadUsages() {
+  const targetOrderId = orderKit.value?.orderId || orderId.value
+  usageOrderNo.value = orderKit.value?.orderNo || ''
+  if (!targetOrderId) {
+    usages.value = []
+    return
+  }
+  usageLoading.value = true
+  try {
+    const res: any = await inkUsageApi.list(Number(targetOrderId))
+    usages.value = res?.data || []
+  } catch {
+    usages.value = []
+  } finally {
+    usageLoading.value = false
+  }
+}
 
 async function runProductPrecheck() {
   if (!productId.value) return
@@ -193,6 +368,7 @@ async function loadOrder() {
   try {
     const res: any = await printingKitApi.orderKit(orderId.value)
     orderKit.value = res?.data || null
+    await loadUsages()
   } catch {
     orderKit.value = null
   }
@@ -277,5 +453,9 @@ onMounted(() => {
 <style scoped>
 .printing-kit .card { margin-bottom: 16px; }
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.usage-print h3 { margin: 0 0 8px; font-size: 16px; }
+.usage-print p { margin: 4px 0; font-size: 12px; }
+.usage-print table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.usage-print th, .usage-print td { border: 1px solid #999; padding: 4px 6px; text-align: left; }
 .tip { color: #909399; font-size: 12px; }
 </style>
