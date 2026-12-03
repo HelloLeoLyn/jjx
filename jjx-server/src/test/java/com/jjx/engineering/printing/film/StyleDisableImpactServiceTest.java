@@ -17,6 +17,11 @@ class StyleDisableImpactServiceTest {
                 json.readTree("{\"printingItems\":[{\"requirements\":{\"styles\":[{\"styleId\":8}]}}]}"), 7, "ST-7"));
     }
 
+    @Test void parsesJsonColumnReturnedAsBytes() {
+        byte[] raw = "{\"styles\":[{\"styleId\":3,\"styleNo\":\"ST-3\"}]}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(StyleDisableImpactService.references(StyleDisableImpactService.parse(raw), 3, "ST-3"));
+    }
+
     @Test void matchesStyleNoString() throws Exception {
         assertTrue(StyleDisableImpactService.references(
                 json.readTree("{\"styles\":[{\"styleNo\":\"ST-7\",\"colorNo\":\"RED\"}]}"), 7, "ST-7"));

@@ -69,7 +69,10 @@ public class StyleDisableImpactService {
         }
 
         List<Map<String, Object>> specs = new ArrayList<>();
+        java.util.Set<Long> seenVersions = new java.util.LinkedHashSet<>();
         for (Map<String, Object> row : query.specItemsReferencing(styleNo, styleId)) {
+            Object versionId = row.get("versionId");
+            if (versionId instanceof Number number && !seenVersions.add(number.longValue())) continue;
             if (!references(parse(row.get("snapshotJson")), styleId, styleNo)) continue;
             Map<String, Object> item = new LinkedHashMap<>(row);
             item.remove("snapshotJson");
@@ -237,10 +240,14 @@ public class StyleDisableImpactService {
         return group;
     }
 
-    private static JsonNode parse(Object raw) {
+    /** MySQL JSON 列经 JDBC 可能是 byte[]/String/JsonNode，统一成树；解析失败按“无引用”处理。 */
+    static JsonNode parse(Object raw) {
         if (raw == null) return null;
+        if (raw instanceof JsonNode node) return node;
         try {
-            String text = raw.toString();
+            String text;
+            if (raw instanceof byte[] bytes) text = new String(bytes, StandardCharsets.UTF_8);
+            else text = raw.toString();
             return text.isBlank() ? null : JSON.readTree(text);
         } catch (Exception error) {
             return null;

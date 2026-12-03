@@ -246,8 +246,9 @@ public class FilmQuery {
             SELECT i.spec_version_id AS versionId, v.version_no AS versionNo, v.status, v.product_id AS productId,
                    i.snapshot_json AS snapshotJson
             FROM product_work_spec_item i JOIN product_work_spec_version v ON v.id=i.spec_version_id
-            WHERE i.resource_type='SPEC_JSON' AND (i.snapshot_json LIKE ? OR i.snapshot_json LIKE ?)
-            ORDER BY v.id DESC
+            WHERE i.resource_type IN ('SPEC_JSON','DOCSET_JSON')
+              AND (i.snapshot_json LIKE ? OR i.snapshot_json LIKE ?)
+            ORDER BY v.id DESC, i.resource_type
             """, "%" + no + "%", "%" + styleId + "%");
     }
 
