@@ -129,8 +129,11 @@ public class ProductWorkSpecVersionService {
         String versionNo = "V" + seq + ".0";
 
         List<ProductWorkSpecItem> items = new ArrayList<>();
-        // 规范正文：存完整快照
-        items.add(newItem(WorkSpecResourceType.SPEC_JSON.getCode(), null, null, null, raw, sha256(raw), 0));
+        // 新定版仅冻结色号需求；不修改原草稿或历史发布版本。
+        ObjectNode specContent = draft.deepCopy();
+        specContent.remove("inkBatches");
+        String specSnapshot = specContent.toString();
+        items.add(newItem(WorkSpecResourceType.SPEC_JSON.getCode(), null, null, null, specSnapshot, sha256(specSnapshot), 0));
         // BOM：引用当前已批准版本（记来源 + 版本号）
         if (product.getCurrentBomId() != null) {
             ObjectNode ref = json.createObjectNode();
@@ -172,7 +175,7 @@ public class ProductWorkSpecVersionService {
         // 完整文档快照（dev-20261013-010）：在写库前构建并校验；缺件 / 解析失败 / 哈希不符 / 源并发变化即失败。
         LocalDateTime publishedAt = LocalDateTime.now();
         WorkSpecDocsetSnapshotService.DocsetSnapshot snapshot =
-                docsetSnapshotService.build(product, versionNo, displayName(), publishedAt, changeSummary);
+                withoutInkBatches(docsetSnapshotService.build(product, versionNo, displayName(), publishedAt, changeSummary));
 
         int fileOrder = drawingOrder;
         for (WorkSpecDocsetSnapshotService.SnapshotFile file : snapshot.files()) {
@@ -496,7 +499,9 @@ public class ProductWorkSpecVersionService {
     /** 两份规范正文快照的字段级差异（前一份 vs 后一份）。 */
     private List<Map<String, Object>> compareSnapshots(JsonNode snap, JsonNode cur) {
         List<Map<String, Object>> fields = new ArrayList<>();
-        addDiff(fields, "油墨调配记录", snap.get("inkBatches"), cur.get("inkBatches"));
+        // 仅两份旧快照均包含罐时沿用历史对比；新定版不因草稿残留罐字段误报未发布变更。
+        if (snap.has("inkBatches") && cur.has("inkBatches"))
+            addDiff(fields, "油墨调配记录", snap.get("inkBatches"), cur.get("inkBatches"));
         addDiff(fields, "项目材料（新增/移除/修改/排序）", ProductWorkSpecService.normalizeProjectMaterials(snap.get("projectMaterials")), ProductWorkSpecService.normalizeProjectMaterials(cur.get("projectMaterials")));
         addDiff(fields, "工程附件清单", snap.get("draftAttachments"), cur.get("draftAttachments"));
         addDiff(fields, "制定负责人", snap.get("preparedById"), cur.get("preparedById"));
@@ -569,6 +574,22 @@ public class ProductWorkSpecVersionService {
             return "";
         }
         return node.isValueNode() ? node.asText() : node.toString();
+    }
+
+    /** DOCSET_JSON 也包含规范正文；发布前剔除具体罐，并按原算法更新清单哈希。 */
+    private WorkSpecDocsetSnapshotService.DocsetSnapshot withoutInkBatches(WorkSpecDocsetSnapshotService.DocsetSnapshot snapshot) {
+        try {
+            ObjectNode content = (ObjectNode) json.readTree(snapshot.json());
+            if (!(content.get("spec") instanceof ObjectNode spec) || !spec.has("inkBatches")) return snapshot;
+            spec.remove("inkBatches");
+            content.remove("manifestHash");
+            String hash = sha256(json.writeValueAsString(content));
+            content.put("manifestHash", hash);
+            return new WorkSpecDocsetSnapshotService.DocsetSnapshot(json.writeValueAsString(content), hash,
+                    snapshot.files(), snapshot.icons(), snapshot.bomItemCount(), snapshot.routingItemCount());
+        } catch (Exception error) {
+            throw new BusinessException("定版失败：无法生成色号规范快照");
+        }
     }
 
     private JsonNode parseSafe(String raw) {

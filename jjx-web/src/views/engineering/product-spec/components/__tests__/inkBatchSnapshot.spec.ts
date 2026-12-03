@@ -18,13 +18,16 @@ describe('规范油墨调配快照', () => {
     const page = mount(InkMixingPaper, { props: { records: normalized.inkBatches } })
     expect(page.text()).toContain('历史罐'); expect(page.text()).toContain('历史调墨员'); expect(page.text()).not.toContain('后来修改')
   })
-  it('大配方与多罐分页不丢原料，旧规范仍保留空白表', () => {
-    const data = { product: {}, bom: {}, routing: { items: [] }, files: [], warnings: [], workSpec: normalizeWorkSpec({ inkBatches: [record(37)] }) } as DocsetData
+  it('旧规范仍可读取，但无工单打印使用色号需求而非历史罐', () => {
+    const data = { product: {}, bom: {}, routing: { items: [{ majorCategory: 'PRINT', processName: '面板印刷', printingSnapshot: { requirements: { styles: [{ inkColor: 'C1' }] } } }] }, files: [], warnings: [], workSpec: normalizeWorkSpec({ inkBatches: [record(37)] }) } as DocsetData
     const pages = makePages(data, ['ink'], [], {})
-    expect(pages).toHaveLength(2)
-    expect(pages.flatMap(page => page.inkRecords || []).flatMap(item => item.materials).map(item => item.name)).toEqual(record(37).materials.map(item => item.name))
-    expect(pages.every(page => (page.inkRecords?.length || 0) <= 5)).toBe(true)
-    const legacy = mount(InkMixingPaper, { props: { productCode: 'P1' } })
-    expect(legacy.findAll('.ink-grid')).toHaveLength(5)
+    expect(pages).toHaveLength(1)
+    expect(pages[0].inkRecords).toBeUndefined()
+    const paper = mount(InkMixingPaper, { props: { productCode: 'P1', inkData: pages[0].inkData } })
+    expect(paper.text()).toContain('色号需求表')
+    expect(paper.text()).toContain('面板印刷')
+    expect(paper.text()).toContain('C1')
+    expect(paper.text()).not.toContain('历史罐')
+    expect(data.workSpec.inkBatches![0].tankNo).toBe('历史罐')
   })
 })

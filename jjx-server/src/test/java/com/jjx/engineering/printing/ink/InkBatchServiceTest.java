@@ -33,24 +33,17 @@ class InkBatchServiceTest {
         when(query.materialNames(Set.of(99L))).thenReturn(Map.of());
         assertThrows(BusinessException.class,()->service.normalize(input(BigDecimal.ONE,null,List.of(new InkBatchCommands.Material(99L,"伪造物料",BigDecimal.ONE)))));
     }
-    @Test void historicalSnapshotIsKeptAndClientTamperingIgnoredWithoutLiveLookup() throws Exception {
-        var old=json.readTree("{\"inkBatches\":[{\"batchId\":1,\"tankNo\":\"历史罐\",\"materials\":[{\"name\":\"历史原料\"}]}]}");
-        var next=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree("{\"inkBatches\":[{\"batchId\":1,\"tankNo\":\"篡改\"}]}");
-        service.reconcileSpec(old,next);assertEquals(old,next);verifyNoInteractions(repository);
-        var omitted=json.createObjectNode();service.reconcileSpec(old,omitted);assertEquals(old,omitted);
-    }
-    @Test void freshSelectionIsServerSnapshotAndUnavailableOrDuplicateIsRejected() throws Exception {
-        try(var security=mockStatic(com.jjx.system.utils.SecurityUtils.class)) {
-        security.when(()->com.jjx.system.utils.SecurityUtils.hasPermission("engineering:film:view")).thenReturn(true);
-        var content=service.normalize(input(BigDecimal.ONE,InkBatchStatus.AVAILABLE,recipe()));
-        when(repository.lock(1)).thenReturn(new InkBatchRepository.Batch(1,2,InkBatchStatus.AVAILABLE,content));
-        var next=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree("{\"inkBatches\":[{\"batchId\":1,\"tankNo\":\"伪造\"}]}");
-        service.reconcileSpec(json.createObjectNode(),next);assertEquals("T01",next.path("inkBatches").get(0).path("tankNo").asText());
-        when(repository.lock(1)).thenReturn(new InkBatchRepository.Batch(1,2,InkBatchStatus.VOID,content));
-        assertThrows(BusinessException.class,()->service.reconcileSpec(json.createObjectNode(),next));
-        next.set("inkBatches",json.readTree("[{\"batchId\":1},{\"batchId\":1}]"));
-        assertThrows(BusinessException.class,()->service.reconcileSpec(json.createObjectNode(),next));
+    @Test void specSaveIgnoresNewSelectionAndDoesNotInheritLegacyTanks() throws Exception {
+        var old=json.readTree("{\"inkBatches\":[{\"batchId\":1,\"tankNo\":\"历史罐\"}]}");
+        for (String raw : List.of("{}", "{\"inkBatches\":null}", "{\"inkBatches\":[{\"batchId\":2}]}", "{\"inkBatches\":\"坏值\"}")) {
+            var next=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(raw);
+            next.put("printRemarks", "保留印刷要求");
+            service.reconcileSpec(old,next);
+            assertFalse(next.has("inkBatches"));
+            assertEquals("保留印刷要求",next.path("printRemarks").asText());
         }
+        assertEquals("历史罐",old.path("inkBatches").get(0).path("tankNo").asText());
+        verifyNoInteractions(repository,query);
     }
     @Test void inkGuardBlocksUnknownAndKnownGapEvenWhenLegacyIsUnverified() {
         var legacy=mock(com.jjx.production.printing.kit.PrintKitService.class);

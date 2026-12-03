@@ -1,5 +1,5 @@
 <template>
-  <article class="ink-paper">
+  <article v-if="records?.length" class="ink-paper">
     <header>
       <div>精捷信塑胶五金电子制品厂</div>
       <h1>油墨调配记录表</h1>
@@ -33,12 +33,37 @@
     </table>
     <div class="ink-remark">备注：过山洞和U形槽要注意湾形线路能不能穿过，防水结构要注意背胶U形槽大小。</div>
   </article>
+  <article v-else class="ink-paper actual-ink-paper">
+    <header>
+      <div>精捷信塑胶五金电子制品厂</div>
+      <h1>{{ inkData?.orderId != null ? '油墨调配记录表' : '色号需求表' }}</h1>
+    </header>
+    <p class="ink-context">产品：{{ productCode }}<template v-if="inkData?.orderId != null">　工单：{{ inkData.usages?.[0]?.orderNo || inkData.orderId }}</template></p>
+    <table v-if="inkData?.orderId != null" class="actual-grid">
+      <colgroup><col style="width:18%" /><col style="width:18%" /><col style="width:16%" /><col style="width:18%" /><col style="width:30%" /></colgroup>
+      <thead><tr><th>罐号</th><th>色号</th><th>克数(g)</th><th>登记人</th><th>登记时间</th></tr></thead>
+      <tbody>
+        <tr v-for="row in inkData.usages || []" :key="row.usageId"><td>{{ row.tankNo }}</td><td>{{ row.colorNo }}</td><td>{{ row.grams }}</td><td>{{ row.usedBy }}</td><td>{{ row.usedAt }}</td></tr>
+        <tr v-if="!inkData.usages?.length"><td colspan="5">暂无实际用墨记录</td></tr>
+      </tbody>
+      <tfoot><tr><th colspan="2">工单用墨合计(g)</th><td colspan="3">{{ inkData.totalGrams || '0.000' }}</td></tr></tfoot>
+    </table>
+    <table v-else class="actual-grid">
+      <thead><tr><th>印刷工序</th><th>色号需求</th></tr></thead>
+      <tbody>
+        <tr v-for="(row, index) in inkData?.requirements || []" :key="index"><td>{{ row.processName }}</td><td>{{ row.colorNo }}</td></tr>
+        <tr v-if="!inkData?.requirements?.length"><td colspan="2">未记录印刷色号需求</td></tr>
+      </tbody>
+    </table>
+    <p class="ink-context">{{ inkData?.orderId != null ? '按工单实际用墨登记打印；合计为该工单全部记录总量。' : '仅列印刷行色号需求，实际罐号和克数以工单用墨登记为准。' }}</p>
+  </article>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { InkBatch } from '@/api/engineering/inkBatch'
-const props = defineProps<{ productCode?: string; records?: InkBatch[] }>()
+import type { InkPrintData } from './docset'
+const props = defineProps<{ productCode?: string; records?: InkBatch[]; inkData?: InkPrintData }>()
 const groups = computed(() => props.records?.length ? props.records : Array.from({ length: 5 }, () => undefined))
 </script>
 
@@ -55,5 +80,8 @@ th { text-align: center; white-space: nowrap; }
 .color-label { text-align: left; padding-left: 6px; vertical-align: middle; }
 .color-swatch { display: block; height: 8mm; width: 15mm; border: 1px solid #222; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 .ink-remark { flex: 1; min-height: 0; border-top: 1px solid #222; padding: 2mm 3mm; box-sizing: border-box; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.actual-grid { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
+.actual-grid th, .actual-grid td { padding: 2mm 1mm; overflow-wrap: anywhere; white-space: normal; }
+.ink-context { padding: 0 3mm; font-size: 13px; }
 @media print { .ink-paper { break-inside: avoid; } }
 </style>

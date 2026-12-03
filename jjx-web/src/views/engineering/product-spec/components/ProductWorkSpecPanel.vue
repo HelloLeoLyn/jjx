@@ -340,20 +340,24 @@
         </div>
         <section class="data-section">
           <div class="section-heading">
-            <h3>油墨调配记录</h3>
-            <el-button v-if="canEdit && user.hasPermission('engineering:film:view')" :disabled="loading || editing || savingInline" @click="inkPicker?.open()">从油墨调配选择</el-button>
+            <h3>印刷色号需求</h3>
+            <!-- 022 选罐入口停用；规范仅定版色号。 -->
             <el-button v-if="canEdit && user.hasPermission('engineering:film:edit')" :disabled="loading || editing || savingInline" @click="goCreateInkBatch">发起调配</el-button>
           </div>
           <el-alert v-for="message in data.workSpec.inkWarnings || []" :key="message" :title="message" type="warning" :closable="false" />
-          <el-table :data="data.workSpec.inkBatches || []" border size="small">
+          <el-table :data="inkColorRequirements(data.routing.items || [])" border size="small">
+            <el-table-column prop="processName" label="印刷工序" />
+            <el-table-column prop="colorNo" label="色号" />
+          </el-table>
+          <p class="empty-hint">定版只保留印刷行色号；实际用墨按工单登记，打印时读取该工单记录。</p>
+          <el-table v-if="data.workSpec.inkBatches?.length" :data="data.workSpec.inkBatches" border size="small">
             <el-table-column prop="tankNo" label="罐号" /><el-table-column prop="colorNo" label="色号" />
             <el-table-column prop="worker" label="调墨员" /><el-table-column prop="mixedDate" label="调墨日期" />
             <el-table-column label="配方原料"><template #default="{ row }">{{ row.materials.map((item: any) => `${item.name} ${item.weight}g`).join('；') }}</template></el-table-column>
-            <el-table-column v-if="canEdit" label="操作" width="80"><template #default="{ row }"><el-button link :disabled="loading || editing || savingInline" @click="removeInkBatch(row.batchId)">移除</el-button></template></el-table-column>
           </el-table>
-          <p class="empty-hint">保存当时的调配记录；原罐后来修改、作废或用完不改变此处历史内容。</p>
+          <p v-if="data.workSpec.inkBatches?.length" class="empty-hint">历史罐快照仅供查看，不代表工单实际用墨，也不再纳入新定版。</p>
         </section>
-        <InkBatchPicker ref="inkPicker" @select="selectInkBatch" />
+        <!-- 旧 InkBatchPicker 与处理函数保留，规范入口不再挂载。 -->
         <ProductPrintSpecPanel
           :product-id="productId"
           :work-spec="data.workSpec"
@@ -505,6 +509,7 @@
 
 <script setup lang="ts">
 import InkBatchPicker from '@/components/printing/InkBatchPicker.vue'
+import { inkColorRequirements } from './docset'
 import { InkSourceTypeEnum } from '@/enums/product/inkBatch'
 import type { InkBatch } from '@/api/engineering/inkBatch'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch, toRef } from 'vue'
@@ -563,7 +568,7 @@ const inkRouter = useRouter()
 /** 116A：从规范发起调配——带规范版本号与（唯一时的）色号，来源类型 WORK_SPEC。 */
 function goCreateInkBatch() {
   const workSpec: any = (data.value as any)?.workSpec || {}
-  const inkRows: any[] = workSpec.inkBatches || []
+  const colors = [...new Set(inkColorRequirements(data.value?.routing.items || []).map(row => row.colorNo))]
   inkRouter.push({
     path: '/engineering/ink-batch',
     query: {
@@ -571,7 +576,7 @@ function goCreateInkBatch() {
       sourceType: InkSourceTypeEnum.WORK_SPEC.value,
       sourceNo: workSpec.versionNo || workSpec.specVersionNo || props.productCode,
       productId: props.productId,
-      colorNo: inkRows.length === 1 ? inkRows[0].colorNo : undefined,
+      colorNo: colors.length === 1 && !['未记录色号', '色号未核验'].includes(colors[0]) ? colors[0] : undefined,
     },
   })
 }

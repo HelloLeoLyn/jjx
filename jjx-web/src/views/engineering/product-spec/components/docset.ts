@@ -1,3 +1,5 @@
+import type { InkUsage } from '@/api/engineering/inkUsage'
+import { printingColor } from './workSpecProcessRows'
 import { attachmentApi } from '@/api/system/attachment'
 import { attachmentRefApi } from '@/api/system/attachmentRef'
 import { standardProcessApi } from '@/api/product/standardProcess'
@@ -45,7 +47,7 @@ export const documentSections = [
   { key: 'spec', label: '产品作业规范', note: '材料 · 流程 · 结构图' },
   { key: 'print', label: '印刷规范', note: '印刷明细 · 整组备注 · 印刷指导图' },
   { key: 'atlas', label: '工程图集', note: '结构图 · 面板图 · 线路图等' },
-  { key: 'ink', label: '油墨调配记录表', note: '已保存调配快照 · 无记录时空白表' },
+  { key: 'ink', label: '油墨调配记录表', note: '有工单：实际用墨 · 无工单：色号需求' },
   { key: 'color', label: '分色检查表', note: '规范 · 面板菲林分色 · 线路 · 刀模治具' },
   { key: 'other', label: '其他资料', note: '未分类 · 其它资料' },
 ]
@@ -122,7 +124,47 @@ export function documentFileCaption(file: DocFile): string {
   }
   return parts.join(' · ')
 }
+export interface InkColorRequirement { processName: string; colorNo: string }
+export interface InkPrintData {
+  orderId?: number
+  usages?: InkUsage[]
+  requirements?: InkColorRequirement[]
+  totalGrams?: string
+}
+/** 仅展示印刷行已有的有效色号；历史优先使用冻结印刷快照，不查询当前油墨罐。 */
+export function inkColorRequirements(items: Record<string, any>[] = [], inheritedMajor = ''): InkColorRequirement[] {
+  return items.flatMap(row => {
+    const major = row.majorCategory || inheritedMajor
+    const own = major === 'PRINT' && !row.children?.length
+      ? (printingColor(row) || '未记录色号').split(' / ').map(colorNo => ({ processName: row.processName || row.name || '印刷', colorNo: colorNo || '未记录色号' }))
+      : []
+    return [...own, ...inkColorRequirements(row.children || [], major)]
+  })
+}
+/** 用墨克数最多三位小数；以整数毫克求和，避免浮点累计误差。 */
+export function inkUsageTotal(records: InkUsage[]): string {
+  const milligrams = records.reduce((sum, row) => sum + BigInt(Math.round(Number(row.grams) * 1000)), 0n)
+  return `${milligrams / 1000n}.${String(milligrams % 1000n).padStart(3, '0')}`
+}
+
+/** 按文本换行预算分页，给长罐号/色号/登记人留足空间；不截断业务字段。 */
+function inkRowPages<T>(rows: T[], cells: (row: T) => [unknown, number][]): T[][] {
+  const pages: T[][] = [[]]
+  let units = 0
+  for (const row of rows) {
+    const height = 2 + Math.max(1, ...cells(row).map(([value, width]) => {
+      const textUnits = Array.from(String(value ?? '')).reduce((sum, char) => sum + (/[^\x00-\x7f]/.test(char) ? 2 : 1), 0)
+      return Math.ceil(textUnits / width)
+    }))
+    if (units + height > 42 && pages[pages.length - 1].length) { pages.push([]); units = 0 }
+    pages[pages.length - 1].push(row)
+    units += height
+  }
+  return pages
+}
+
 export interface DocsetData extends MaterialModeData {
+  inkUsage?: { orderId: number; records: InkUsage[] }
   published?: boolean
   product: Record<string, any>
   bom: Record<string, any>
@@ -134,6 +176,7 @@ export interface DocsetData extends MaterialModeData {
 }
 
 export interface DocPage {
+  inkData?: InkPrintData
   inkRecords?: import('@/api/engineering/inkBatch').InkBatch[]
   flowHtml?: string
   flowPending?: boolean
@@ -883,13 +926,19 @@ export function makePages(
           })
         )
     } else if (section.key === 'ink') {
-      const records = (data.workSpec.inkBatches || []).flatMap(record => {
-        const chunks: typeof data.workSpec.inkBatches = []
-        for (let i = 0; i < record.materials.length; i += 6) chunks.push({ ...record, materials: record.materials.slice(i, i + 6) })
-        return chunks
-      })
-      if (!records.length) pages.push({ key: 'ink', section: 'ink', title: '油墨调配记录表', kind: 'ink' })
-      for (let i = 0; i < records.length; i += 5) pages.push({ key: `ink:${i}`, section: 'ink', title: '油墨调配记录表', kind: 'ink', inkRecords: records.slice(i, i + 5) })
+      // 历史罐快照只读兼容，不作为工单用墨或无工单需求的来源。
+      const context = data.inkUsage
+      const requirements = inkColorRequirements(data.routing.items || [])
+      const totalGrams = context ? inkUsageTotal(context.records) : undefined
+      const title = context ? '油墨调配记录表' : '色号需求表'
+      if (context) {
+        const chunks = inkRowPages(context.records, row => [[row.tankNo, 18], [row.colorNo, 18], [row.grams, 16], [row.usedBy, 18], [row.usedAt, 30]])
+        chunks.forEach((usages, i) => pages.push({ key: `ink:${i}`, section: 'ink', title, kind: 'ink',
+          inkData: { orderId: context.orderId, usages, totalGrams } }))
+      } else {
+        const chunks = inkRowPages(requirements, row => [[row.processName, 46], [row.colorNo, 46]])
+        chunks.forEach((requirements, i) => pages.push({ key: `ink:${i}`, section: 'ink', title, kind: 'ink', inkData: { requirements } }))
+      }
     } else if (section.key === 'color') {
       // 分色检查表：电子表纸张固定一张（未填写也可预览空白），历史附件排其后。
       pages.push({ key: 'color', section: 'color', title: '规范分色检查表', kind: 'color' })

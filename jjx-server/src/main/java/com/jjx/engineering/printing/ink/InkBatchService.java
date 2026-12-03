@@ -128,8 +128,14 @@ public class InkBatchService {
         var after=next.deepCopy();after.remove("history");entry.set("after",after);
     }
 
-    /** 未提交该字段则保留；相同罐号沿用服务端历史快照，新选/更换才锁定重验。 */
+    /** dev-20261203-016：规范只保留印刷行色号，保存不再接受或继承罐快照。历史版本读取不走此入口。 */
     public void reconcileSpec(JsonNode old,ObjectNode next) {
+        next.remove("inkBatches");
+    }
+
+    /** 022 旧选罐实现保留但停用；不得从规范保存入口调用。 */
+    @Deprecated
+    private void reconcileLegacySpecBatches(JsonNode old,ObjectNode next) {
         if(!next.hasNonNull("inkBatches")) {if(old.has("inkBatches"))next.set("inkBatches",old.get("inkBatches").deepCopy());else next.remove("inkBatches");return;}
         JsonNode requested=next.get("inkBatches");
         if(!requested.isArray()||requested.size()>100) throw new BusinessException("规范调配记录须为不超过100罐的清单");

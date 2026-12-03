@@ -374,7 +374,7 @@ function handlePrintWorkSpec() {
     )
     return
   }
-  const params = new URLSearchParams({ versionId: String(versionId), print: '1' })
+  const params = new URLSearchParams({ versionId: String(versionId), orderId: String(props.order.orderId), print: '1' })
   if (props.order.productCode) params.set('productCode', props.order.productCode)
   if (props.order.productName) params.set('productName', props.order.productName)
   window.open(`/print/product-spec/${props.order.productId}?${params.toString()}`, '_blank')

@@ -253,6 +253,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { inkUsageApi } from '@/api/engineering/inkUsage'
 import { productWorkSpecApi, normalizeWorkSpec, acknowledgeProjectMaterials } from '@/api/product/workSpec'
 import PrintToolbar from '@/components/print/PrintToolbar.vue'
 import ProductFilePreview from '@/components/product/ProductFilePreview.vue'
@@ -299,6 +300,7 @@ const props = withDefaults(
   defineProps<{
     productId: number
     versionId?: number
+    orderId?: number
     productCode?: string
     productName?: string
     standalone?: boolean
@@ -536,6 +538,17 @@ async function load() {
           props.productName
         )
       : await loadDocset(props.productId)
+    if (props.orderId != null) {
+      if (!Number.isSafeInteger(props.orderId) || props.orderId <= 0) throw new Error('工单ID无效，无法读取实际用墨')
+      try {
+        const response = await inkUsageApi.list(props.orderId)
+        if (!Array.isArray(response.data) || response.data.some(row => Number(row.orderId) !== props.orderId))
+          throw new Error('用墨记录与当前工单不一致')
+        result.inkUsage = { orderId: props.orderId, records: response.data }
+      } catch (cause) {
+        throw new Error('工单实际用墨读取失败：' + (cause instanceof Error ? cause.message : '请确认查看权限并重试'))
+      }
+    }
     if (current !== generation || disposed) return
     const initialKeys =
       props.versionId && result.workSpec.draftManaged
@@ -658,6 +671,7 @@ async function printDocuments() {
       ...(hiddenEmptyBlocks.value.length ? { hideBlocks: serializeHiddenBlocks(hiddenEmptyBlocks.value) } : {}),
       print: '1',
     })
+    if (props.orderId != null) params.set('orderId', String(props.orderId))
     if (props.versionId) {
       params.set('versionId', String(props.versionId))
       params.set('productCode', props.productCode || '')
@@ -695,7 +709,7 @@ async function printDocuments() {
     ElMessage.error('图片尚未加载完成，请重新加载后打印')
   }
 }
-watch(() => [props.productId, props.versionId], (_, previous) => {
+watch(() => [props.productId, props.versionId, props.orderId], (_, previous) => {
   if (previous) cellFonts.value = parseWorkSpecCellFonts(props.initialCellFontSettings)
   void load()
 }, { immediate: true })

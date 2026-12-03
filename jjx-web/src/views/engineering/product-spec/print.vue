@@ -2,6 +2,7 @@
   <ProductSpecPreview
     :product-id="productId"
     :version-id="versionId"
+    :order-id="orderId"
     :product-code="productCode"
     :product-name="productName"
     :initial-sections="initialSections"
@@ -25,6 +26,7 @@ import { normalizeMaterialMode } from './components/workSpecMaterialMode'
 
 const route = useRoute()
 const productId = Number(route.params.productId)
+const orderId = route.query.orderId == null ? undefined : Number(route.query.orderId)
 const versionId = route.query.versionId ? Number(route.query.versionId) : undefined
 const productCode = route.query.productCode ? String(route.query.productCode) : ''
 const productName = route.query.productName ? String(route.query.productName) : ''

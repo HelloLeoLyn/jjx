@@ -22,6 +22,10 @@ class InkSpecVersionTest {
         when(items.selectByVersionId(1L)).thenReturn(List.of(item));when(specs.read(2L)).thenReturn("{\"inkBatches\":[{\"batchId\":1,\"tankNo\":\"T1\"}]}");
         var result=service.diff(1L);assertEquals(true,result.get("changed"));assertTrue(result.get("fields").toString().contains("油墨调配记录"));
         assertFalse(((List<?>)result.get("notIncluded")).contains("油墨"));
-        item.setSnapshotJson("{}");assertTrue(((List<?>)service.diff(1L).get("notIncluded")).contains("油墨"));
+        // 历史原文继续读取，不因新保存/发布规则改写。
+        var detail=service.detail(1L);
+        assertNotNull(detail);
+        assertEquals("{\"inkBatches\":[]}",item.getSnapshotJson());
+        item.setSnapshotJson("{}");assertEquals(false,service.diff(1L).get("changed"));assertTrue(((List<?>)service.diff(1L).get("notIncluded")).contains("油墨"));
     }
 }

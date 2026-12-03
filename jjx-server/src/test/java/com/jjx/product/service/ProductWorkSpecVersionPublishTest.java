@@ -109,6 +109,32 @@ class ProductWorkSpecVersionPublishTest {
     }
 
     @Test
+    void newPublicationStripsTanksFromBothSnapshotsAndRehashesWithoutChangingSource() throws Exception {
+        stubBase();
+        String original = "{\"preparedById\":7,\"inkBatches\":[{\"batchId\":9,\"tankNo\":\"OLD\"}],\"printRemarks\":{\"PANEL\":\"色号C1\"}}";
+        when(workSpecMapper.read(3L)).thenReturn(original);
+        String full = "{\"schemaVersion\":2,\"spec\":" + original + ",\"printingItems\":[{\"requirements\":{\"styles\":[{\"inkColor\":\"C1\"}]}}],\"manifestHash\":\"old-hash\"}";
+        when(docsetSnapshotService.build(any(), anyString(), any(), any(), any())).thenReturn(
+                new WorkSpecDocsetSnapshotService.DocsetSnapshot(full,"old-hash",List.of(),List.of(),0,1));
+        service.publish(3L,"只定版色号");
+        var captor=ArgumentCaptor.forClass(ProductWorkSpecItem.class);
+        verify(itemMapper,times(3)).insert(captor.capture());
+        var json=new ObjectMapper();
+        var spec=captor.getAllValues().stream().filter(i->"SPEC_JSON".equals(i.getResourceType())).findFirst().orElseThrow();
+        assertFalse(json.readTree(spec.getSnapshotJson()).has("inkBatches"));
+        assertEquals(com.jjx.common.utils.Sha256Utils.ofText(spec.getSnapshotJson()),spec.getContentHash());
+        var doc=captor.getAllValues().stream().filter(i->"DOCSET_JSON".equals(i.getResourceType())).findFirst().orElseThrow();
+        var body=(com.fasterxml.jackson.databind.node.ObjectNode)json.readTree(doc.getSnapshotJson());
+        assertFalse(body.path("spec").has("inkBatches"));
+        assertEquals("C1",body.path("printingItems").get(0).path("requirements").path("styles").get(0).path("inkColor").asText());
+        String hash=body.remove("manifestHash").asText();
+        assertEquals(com.jjx.common.utils.Sha256Utils.ofText(json.writeValueAsString(body)),hash);
+        assertEquals(hash,doc.getContentHash());
+        assertTrue(json.readTree(original).has("inkBatches"));
+        verify(workSpecMapper,never()).write(any(),anyString());
+    }
+
+    @Test
     void publishFailsAtomicallyWhenSnapshotBuildFails() {
         stubBase();
         when(docsetSnapshotService.build(any(), anyString(), any(), any(), any()))
