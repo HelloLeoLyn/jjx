@@ -128,14 +128,15 @@ class CleanProductsTest(unittest.TestCase):
         r = self.run_script(('--execute', '--backup', str(self.backup)), terminal=True)
         self.assertEqual(0, r.returncode, r.stdout + r.stderr)
         plan = self.capture.read_text()
-        tables=('print_use_segment','engineering_screen_plate','print_film_copy','print_film_request',
-                'print_artwork_version','print_artwork','print_frame_stretch','engineering_screen_frame')
+        tables=('print_use_segment','engineering_screen_plate_pattern','engineering_screen_plate',
+                'film_copy_style','film_style_rel','film_copy','film','print_frame_stretch','engineering_screen_frame')
         positions=[plan.index('TRUNCATE '+table+';') for table in tables]
         self.assertEqual(sorted(positions),positions)
         self.assertIn('TRUNCATE engineering_resource_maintenance;',plan)
         self.assertNotIn('TRUNCATE engineering_die;',plan)
-        self.assertLess(plan.index("DELETE FROM sys_attachment_ref WHERE source_type = 'print_artwork_version';"),
-                        plan.index('TRUNCATE print_artwork_version;'))
+        # 8 张旧表已由迁移 430 退役：附件来源字符串清理保留，但不应再有对应 TRUNCATE。
+        self.assertIn("DELETE FROM sys_attachment_ref WHERE source_type = 'print_artwork_version';", plan)
+        self.assertNotIn('TRUNCATE print_artwork_version;', plan)
         self.assertIn('TRUNCATE print_kit_shortage;',plan)
 
     def test_domains_do_not_clear_printing_or_its_attachment_references(self):
@@ -285,7 +286,7 @@ class CleanProductsTest(unittest.TestCase):
         before_products = sql[:positions[0]]
         for table in ('sales_sample_order', 'sales_order_product', 'engineering_bom',
                       'engineering_routing', 'inventory_stock', 'inventory_transaction',
-                      'engineering_screen_frame', 'engineering_screen_plate', 'print_artwork_version'):
+                      'engineering_screen_frame', 'engineering_screen_plate', 'film'):
             self.assertIn('TRUNCATE ' + table + ';', before_products)
         self.assertGreater(sql.index('DELETE FROM inventory_item'), positions[-1])
         for table in ('inventory_material', 'engineering_die', 'sys_tag'):
@@ -306,7 +307,8 @@ class CleanProductsTest(unittest.TestCase):
         r = self.run_script(['--execute', '--backup', str(self.backup)], terminal=True)
         self.assertEqual(0, r.returncode, r.stdout + r.stderr)
         sql = self.capture.read_text()
-        self.assertTrue(sql.startswith('DELIMITER //\n'))
+        # 脚本文件带 UTF-8 BOM（cfa65bc9 起），比对时忽略 BOM。
+        self.assertTrue(sql.lstrip('\ufeff').startswith('DELIMITER //\n'))
         for table in PRODUCTS:
             self.assertRegex(sql, r'(?m)^TRUNCATE ' + table + ';')
         self.assertIn("DELETE FROM sys_attachment WHERE biz_type = 'product'", sql)

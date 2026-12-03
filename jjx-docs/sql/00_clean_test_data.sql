@@ -15,6 +15,7 @@ DELIMITER ;
 -- 清理测试数据脚本（v29）
 -- 只清理数据，不删除表结构
 -- 按业务模块顺序清理，先清子表再清主表
+-- v30 变更（2026-12-03，dev-20261203-018）：迁移 430 退役 8 张 print_* 旧表，本脚本 TRUNCATE 与第 13 节计数同步移除。
 -- v29 变更（2026-12-01，收口 dev-20261201-004/005/006 建表时漏掉的清理归属）：
 --   印刷域 5 张新表补入第 4 节清理，保留口径未变：
 --     print_style（迁移 404，菲林样式按版本独立存储）、print_film / print_film_pattern /
@@ -269,28 +270,11 @@ DELETE FROM sys_attachment_ref WHERE source_type = 'print_artwork_version';
 TRUNCATE engineering_resource_maintenance;
 
 -- v29：印刷域 5 张新表（迁移 404/408/409）此前既不在 TRUNCATE 也不在保留清单，体检覆盖率闸门报「无归宿」。
--- 均为业务行/关系行，随所属主档清理：关系表先于主档，print_film 必须在 print_film_copy 之后
--- （print_film_copy.print_film_id 引用 print_film）。不可改列保留：主档清空后它们即成孤儿；
--- print_style 还带 product_id 列，若列入保留白名单，全量清理会在「保留表产品引用检查」处直接中止。
+-- v30（2026-12-03）：迁移 430 已退役 print_artwork / print_artwork_version / print_style / print_film /
+-- print_film_pattern / print_film_copy / print_film_copy_pattern / print_film_request 八张旧表，本段不再清理。
 TRUNCATE engineering_screen_plate_pattern;
 
 TRUNCATE engineering_screen_plate;
-
-TRUNCATE print_film_pattern;
-
-TRUNCATE print_film_copy_pattern;
-
-TRUNCATE print_film_copy;
-
-TRUNCATE print_film;
-
-TRUNCATE print_film_request;
-
-TRUNCATE print_style;
-
-TRUNCATE print_artwork_version;
-
-TRUNCATE print_artwork;
 
 -- dev-20261202-003：印刷三对象模型（迁移 413）新表纳入全量清理；关系表先于主档。
 TRUNCATE film_copy_style;
@@ -562,10 +546,9 @@ DELETE FROM inventory_item WHERE item_type = 'PRODUCT' AND NOT EXISTS (SELECT 1 
 -- 历史配置备份：sys_event_config_bak_20260814（迁移 241 退役，当前 0 行）
 -- 工装台账：engineering_die（刀模实体）仍保留。
 -- 印刷资源已按dev-20261128-009改入第4节清理：engineering_screen_frame / engineering_screen_plate /
--- print_artwork / print_artwork_version / print_film_copy / print_film_request / print_frame_stretch。
--- v29（dev-20261201-004/005/006 的新表）同样随主档清理、不列保留：print_style（样式已独立成表，
--- 不再是 version.styles_json）、print_film / print_film_pattern / print_film_copy_pattern /
--- engineering_screen_plate_pattern。
+-- print_frame_stretch / engineering_screen_plate_pattern。
+-- 旧模型 print_artwork / print_artwork_version / print_style / print_film / print_film_pattern /
+-- print_film_copy / print_film_copy_pattern / print_film_request 已由迁移 430 退役，不再列出。
 -- 样式、制版来源与实际排布随版本/网版行清理，维护/发布/幂等履历随engineering_resource_maintenance清理。
 -- 以上保留
 
@@ -603,15 +586,7 @@ UNION ALL SELECT 'quality_scrap_order', COUNT(*) FROM quality_scrap_order
 UNION ALL SELECT 'print_use_segment', COUNT(*) FROM print_use_segment
 UNION ALL SELECT 'print_kit_shortage', COUNT(*) FROM print_kit_shortage
 UNION ALL SELECT 'engineering_screen_plate', COUNT(*) FROM engineering_screen_plate
-UNION ALL SELECT 'print_film_copy', COUNT(*) FROM print_film_copy
-UNION ALL SELECT 'print_film_request', COUNT(*) FROM print_film_request
-UNION ALL SELECT 'print_film', COUNT(*) FROM print_film
-UNION ALL SELECT 'print_film_pattern', COUNT(*) FROM print_film_pattern
-UNION ALL SELECT 'print_film_copy_pattern', COUNT(*) FROM print_film_copy_pattern
-UNION ALL SELECT 'print_style', COUNT(*) FROM print_style
 UNION ALL SELECT 'engineering_screen_plate_pattern', COUNT(*) FROM engineering_screen_plate_pattern
-UNION ALL SELECT 'print_artwork_version', COUNT(*) FROM print_artwork_version
-UNION ALL SELECT 'print_artwork', COUNT(*) FROM print_artwork
 UNION ALL SELECT 'print_frame_stretch', COUNT(*) FROM print_frame_stretch
 UNION ALL SELECT 'engineering_screen_frame', COUNT(*) FROM engineering_screen_frame
 UNION ALL SELECT 'engineering_resource_maintenance', COUNT(*) FROM engineering_resource_maintenance
