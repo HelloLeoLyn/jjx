@@ -60,6 +60,10 @@ public class ProductWorkSpecVersionService {
     private final SysAttachmentRefMapper attachmentRefMapper;
     private final ObjectMapper json;
 
+    /** 定版后按冻结印刷项复查路线待晒版（任务码 dev-20261203-020）。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.jjx.engineering.printing.film.RoutePlateDemandService routeDemand;
+
     /** 上传根目录（补算历史附件 sha256 用；dev-20261011-034）。 */
     @Value("${file.upload.path:./upload}")
     private String uploadBasePath;
@@ -176,6 +180,8 @@ public class ProductWorkSpecVersionService {
         LocalDateTime publishedAt = LocalDateTime.now();
         WorkSpecDocsetSnapshotService.DocsetSnapshot snapshot =
                 withoutInkBatches(docsetSnapshotService.build(product, versionNo, displayName(), publishedAt, changeSummary));
+        // 定版即进入开工前准备：路线仍有未晒版样式时提醒工程/网版，版放行后自动关闭（dev-20261203-020）。
+        if (routeDemand != null) routeDemand.notifySnapshot(snapshot.json());
 
         int fileOrder = drawingOrder;
         for (WorkSpecDocsetSnapshotService.SnapshotFile file : snapshot.files()) {

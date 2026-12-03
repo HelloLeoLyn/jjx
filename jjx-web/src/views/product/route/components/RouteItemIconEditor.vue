@@ -319,9 +319,18 @@
                     <small v-if="getPrintParam(row, 'inkNo')">历史油墨记录：{{ getPrintParam(row, 'inkNo') }}（只读）</small>
                   </template>
                 </el-table-column>
-                <el-table-column label="网版/菲林" min-width="240">
+                <el-table-column label="网版 / 菲林 / 样式" min-width="280">
                   <template #default="{ row }">
-                    <FilmBindingSelector :film-id="row.filmId" :film-style-json="row.filmStyleJson" :requirements="row.printRequirements" :plate-id="row.defaultPlateId" :plate-no="row.defaultPlateNo" :legacy-label="[row.artworkNo, row.artworkVersionNo].filter(Boolean).join(' / ')" @change="patch => onFilmBindingChange(row, patch)" />
+                    <PrintChainSelector
+                      :film-id="row.filmId"
+                      :film-style-json="row.filmStyleJson"
+                      :requirements="row.printRequirements"
+                      :plate-id="row.defaultPlateId"
+                      :plate-no="row.defaultPlateNo"
+                      :product-id="productId"
+                      :legacy-label="[row.artworkNo, row.artworkVersionNo].filter(Boolean).join(' / ')"
+                      @change="patch => onFilmBindingChange(row, patch)"
+                    />
                   </template>
                 </el-table-column>
                 <el-table-column label="关联资料" width="110" align="center">
@@ -428,7 +437,7 @@
 </template>
 
 <script setup lang="ts">
-import FilmBindingSelector from '@/components/printing/FilmBindingSelector.vue'
+import PrintChainSelector from './PrintChainSelector.vue'
 import { ref, reactive, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import Sortable from 'sortablejs'
 import RouteRemarkAutocomplete from './RouteRemarkAutocomplete.vue'
@@ -472,6 +481,8 @@ const props = defineProps<{
   modelValue: EngineeringRoutingItemVO[]
   standardProcesses: StandardProcessOption[]
   modernOperation?: boolean
+  /** 当前产品，用于样式链按产品过滤（任务码 dev-20261203-020）。 */
+  productId?: number | null
 }>()
 
 const modernOperation = computed(() => props.modernOperation === true)

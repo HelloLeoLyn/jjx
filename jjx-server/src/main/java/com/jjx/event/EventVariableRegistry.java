@@ -52,7 +52,8 @@ public final class EventVariableRegistry {
             Map.entry("printing.film.arrived",requestVariables()),Map.entry("printing.film.overdue",requestVariables()),
             Map.entry("printing.plate.inspect",plateVariables()),Map.entry("printing.plate.failed",plateVariables()),
             Map.entry("printing.plate.released",plateVariables()),Map.entry("printing.plate.ready",plateVariables()),
-            Map.entry("printing.resource.unavailable",List.of(new Variable("resourceNo","处置资源编号","PL-001"),new Variable("processCount","新增缺版工序数","1"))));
+            Map.entry("printing.resource.unavailable",List.of(new Variable("resourceNo","处置资源编号","PL-001"),new Variable("processCount","新增缺版工序数","1"))),
+            Map.entry("printing.route.missingplate",List.of(new Variable("count","待晒版样式数","2"),new Variable("styleNos","缺版样式号","ST-001、ST-002"),new Variable("source","触发环节","submit"),new Variable("routingVersion","路线版本","V1.0"))));
 
     private EventVariableRegistry() {}
 

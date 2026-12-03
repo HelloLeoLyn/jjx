@@ -88,6 +88,16 @@ public class FilmPlateService {
         }
         return true;
     }
+    /** 工程保存/提交只校验建议版覆盖本工序样式，不在工程阶段判物理可用性。 */
+    @Transactional(readOnly=true)
+    public void requireCovers(long plateId, JsonNode snapshot) {
+        var rows=query.plates(plateId);
+        require(rows.size()==1,"建议网版不存在");
+        var covered=sourceStyleIds(Objects.toString(rows.getFirst().get("sourcesJson"),null));
+        var needed=styleIds(snapshot);
+        require(!needed.isEmpty() && covered.containsAll(needed),"建议网版未覆盖该印刷样式");
+    }
+
     @Transactional(readOnly=true)
     public List<Map<String,Object>> candidates(JsonNode snapshot,JsonNode requirements) {
         return evaluator().apply(snapshot,requirements);

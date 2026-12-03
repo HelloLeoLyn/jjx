@@ -117,6 +117,7 @@
         ref="editorRef"
         :model-value="formData.items"
         :standard-processes="standardProcesses"
+        :product-id="formData.productId"
         modern-operation
         @update:model-value="handleItemsUpdate"
       />

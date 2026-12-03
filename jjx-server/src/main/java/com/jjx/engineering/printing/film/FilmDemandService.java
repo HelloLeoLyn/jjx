@@ -19,6 +19,8 @@ public class FilmDemandService {
     private final PrintingDemandRecipients recipients;
     private final PrintingEventDelivery delivery;
     private final ObjectMapper json;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RoutePlateDemandService routeDemand;
     private long number(Object value){return value instanceof Number n?n.longValue():0;}
     private List<Map<String,Object>> requirements(Set<Long> required,boolean onlyOpen) {
         var orders=query.activeOrders();Set<Long> specIds=new LinkedHashSet<>(),orderIds=new LinkedHashSet<>();
@@ -40,7 +42,9 @@ public class FilmDemandService {
         return result;
     }
     @SuppressWarnings("unchecked")
-    public void released(long plateId,String cycle,String plateNo) {
+    public void released(long plateId,String cycle,String plateNo){ released(plateId,cycle,plateNo,null); }
+
+    public void released(long plateId,String cycle,String plateNo,String actor) {
         var resource=query.plates(plateId);if(resource.isEmpty())return;
         var required=plates.sourceStyleIds(Objects.toString(resource.getFirst().get("sourcesJson"),null));
         var evaluator=plates.evaluator();Map<Long,List<Map<String,Object>>> orders=new LinkedHashMap<>();
@@ -51,6 +55,7 @@ public class FilmDemandService {
             body.put("directOnly",true);body.put("receiverIds",recipients.users(order.getValue()));body.put("plateNo",plateNo);body.put("processCount",order.getValue().size());
             delivery.queue("printing.plate.ready",order.getKey(),cycle,body);
         }
+        if(routeDemand!=null) routeDemand.closedForStyles(required,actor);
     }
     public Map<String,Object> impact(long plateId) {
         var resource=query.plates(plateId);if(resource.isEmpty())throw new com.jjx.common.exception.BusinessException("网版不存在");

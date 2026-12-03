@@ -2,17 +2,15 @@ import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import RouteFormDialog from '../RouteFormDialog.vue'
+import PrintChainSelector from '../PrintChainSelector.vue'
 import { productRouteApi } from '@/api/product/routing'
-import FilmBindingSelector from '@/components/printing/FilmBindingSelector.vue'
-import PrintPlateDetails from '@/components/printing/PrintPlateDetails.vue'
 import { printingSearchApi } from '@/api/engineering/printingSearch'
 import { ElMessageBox } from 'element-plus'
-const films = vi.hoisted(() => ({ films: vi.fn(), filmDetail: vi.fn(), filmPlates: vi.fn() }))
+// 任务码 dev-20261203-020：印刷工序改「网版/菲林/样式」链式单选，接口换 styleChains。
+const films = vi.hoisted(() => ({ films: vi.fn(), filmDetail: vi.fn(), filmPlates: vi.fn(), styleChains: vi.fn() }))
 vi.mock('@/api/product/film', () => ({ filmModelApi: films }))
 vi.mock('element-plus', async original => ({ ...await original<typeof import('element-plus')>(),
   ElMessage: { warning: vi.fn(), error: vi.fn(), success: vi.fn() } }))
-import InkInput from '@/components/printing/InkInput.vue'
-import { inkBatchApi } from '@/api/engineering/inkBatch'
 vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: vi.fn(async () => ({ data: { records: [], total: 0 } })) } }))
 vi.mock('@/api/inventory/material', () => ({ materialApi: { search: vi.fn().mockResolvedValue({ data: { records: [] } }) } }))
 
@@ -58,8 +56,13 @@ const wrappers: ReturnType<typeof mount>[] = []
 beforeEach(() => {
   vi.clearAllMocks()
   films.films.mockResolvedValue({ data: { records: [{ filmId: 10, filmNo: 'FL10', name: '设计档案' }] } })
-  films.filmDetail.mockResolvedValue({ data: { filmId: 10, filmNo: 'FL10', name: '设计档案', styles: [{ styleId: 20, styleNo: 'ST20', name: '正面', colorNo: 'RED' }, { styleId: 21, styleNo: 'ST21', name: '背面', colorNo: 'BLUE' }] } })
+  films.filmDetail.mockResolvedValue({ data: { filmId: 10, filmNo: 'FL10', name: '设计档案', styles: [{ styleId: 20, styleNo: 'ST20', name: '正面', colorNo: 'RED' }] } })
   films.filmPlates.mockResolvedValue({ data: [{ plateId: 40, plateNo: 'P40', frameNo: 'FR40', mesh: 100 }] })
+  films.styleChains.mockResolvedValue({ data: { records: [
+    { styleId: 20, styleNo: 'ST20', name: '正面', colorNo: 'RED', mesh: 200, status: 'ACTIVE', filmId: 10, filmNo: 'FL10', filmName: '设计档案', designFileId: 5, plateId: 40, plateNo: 'P40', plateStatus: 'RELEASED', plateUsable: true },
+    { styleId: 21, styleNo: 'ST21', name: '背面', colorNo: 'BLUE', mesh: 200, status: 'DRAFT', filmId: 10, filmNo: 'FL10', filmName: '设计档案', plateId: null, plateStatus: null, plateUsable: null },
+    { styleId: 22, styleNo: 'ST22', name: '未挂档案', colorNo: 'GREEN', status: 'DRAFT', filmId: null, plateId: null },
+  ] } })
   vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm')
   vi.mocked(printingSearchApi.plate).mockImplementation(async id => ({ data: { plateId: id, plateNo: `P${id}`, frameNo: 'F1', mesh: 200, tensionNCm: 22, availability: true } }) as any)
   stored = null
@@ -106,11 +109,19 @@ async function addPrint(wrapper: ReturnType<typeof mount>, name: string) {
   expect(names.length).toBeGreaterThan(0)
   await names.at(-1)!.setValue(name)
 }
-async function chooseFilm(wrapper: ReturnType<typeof mount>, selected = [20]) {
-  const selector = wrapper.findComponent(FilmBindingSelector)
-  const state = (selector.vm as any).$.setupState
-  await state.chooseFilm(10); await nextTick(); await flushPromises()
-  state.selected = selected; state.publish(); await nextTick(); await flushPromises()
+function chainState(wrapper: ReturnType<typeof mount>) {
+  return (wrapper.findComponent(PrintChainSelector).vm as any).$.setupState
+}
+async function chooseChain(wrapper: ReturnType<typeof mount>, styleId = 20) {
+  const state = chainState(wrapper)
+  await state.search('')
+  await nextTick()
+  await flushPromises()
+  const row = state.options.find((item: any) => item.styleId === styleId)
+  expect(row).toBeTruthy()
+  state.apply(row)
+  await nextTick()
+  await flushPromises()
   return state
 }
 async function save(wrapper: ReturnType<typeof mount>, close = false) {
@@ -126,52 +137,77 @@ async function save(wrapper: ReturnType<typeof mount>, close = false) {
 }
 const printInput = (wrapper: ReturnType<typeof mount>) =>
   wrapper.find('input[placeholder="如：丝印/移印/网印"]')
-describe('新档案样式绑定与历史回读', () => {
-  it('通过真实选择组件保存并重开，保留档案与样式快照且不写旧版本', async () => {
+describe('印刷链单选与历史回读', () => {
+  it('选中「网版/菲林/样式」整条链后只保存一个样式，重开仍显示同一条链', async () => {
     const w = await open(); await addPrint(w, '人工印序')
-    await chooseFilm(w)
+    await chooseChain(w, 20)
     await save(w)
-    expect(stored.items[0]).toMatchObject({ filmId: 10, processName: '人工印序' })
+    expect(stored.items[0]).toMatchObject({ filmId: 10, defaultPlateId: 40, processName: '人工印序' })
     expect(stored.items[0].artworkVersionId ?? null).toBeNull()
     expect(JSON.parse(stored.items[0].filmStyleJson)).toMatchObject({ filmNo: 'FL10', styles: [{ styleId: 20 }] })
     await w.setProps({ modelValue: false }); await w.setProps({ routingId: 77, modelValue: true }); await flushPromises()
-    const selector = w.findComponent(FilmBindingSelector)
+    const selector = w.findComponent(PrintChainSelector)
     expect(selector.props('filmId')).toBe(10)
+    expect(selector.props('plateId')).toBe(40)
     expect(JSON.parse(selector.props('filmStyleJson')! as string).styles[0].styleId).toBe(20)
   })
-  it('多样式选择与显式空色号保存后仍保留，固定要求不被替换', async () => {
-    const w = await open(); await addPrint(w, '多样式')
-    const selector = await chooseFilm(w, [20, 21])
+  it('改选另一条链替换成单一样式，保留固定要求与显式空色号', async () => {
+    const w = await open(); await addPrint(w, '替换样式')
+    const state = await chooseChain(w, 20)
     const editor = w.findComponent({ name: 'RouteItemIconEditor' })
     const row = (editor.vm as any).$.setupState.printRows[0]
     const requirements = JSON.parse(row.printRequirements); requirements.meshMin = 100; requirements.styles[0].inkColor = ''
     row.printRequirements = JSON.stringify(requirements)
-    await nextTick(); selector.publish(); await nextTick(); await save(w)
+    await nextTick()
+    state.apply(state.options.find((item: any) => item.styleId === 21))
+    await nextTick(); await flushPromises()
+    await save(w)
     const saved = JSON.parse(stored.items[0].printRequirements)
-    expect(saved.meshMin).toBe(100); expect(saved.styles).toHaveLength(2); expect(saved.styles[0].inkColor).toBe('')
+    expect(saved.meshMin).toBe(100)
+    expect(saved.styles).toHaveLength(1)
+    expect(saved.styles[0]).toMatchObject({ styleId: 21, inkColor: 'BLUE' })
+    expect(stored.items[0].defaultPlateId ?? null).toBeNull()
   })
-  it('历史行不改绑时按旧字段保存，改选新档案后清除旧身份', async () => {
+  it('未挂档案的样式不可绑定；草稿且未晒版可选可保存', async () => {
+    const w = await open(); await addPrint(w, '草稿未晒版')
+    const state = chainState(w)
+    await state.search('')
+    state.apply(state.options.find((item: any) => item.styleId === 22))
+    await nextTick()
+    expect(w.findComponent(PrintChainSelector).props('filmId') ?? null).toBeNull()
+    expect(state.error).toContain('菲林档案')
+    state.apply(state.options.find((item: any) => item.styleId === 21))
+    await nextTick(); await flushPromises()
+    await save(w)
+    expect(stored.items[0]).toMatchObject({ filmId: 10 })
+    expect(stored.items[0].defaultPlateId ?? null).toBeNull()
+    expect(JSON.parse(stored.items[0].filmStyleJson).styles[0].styleId).toBe(21)
+  })
+  it('历史行不改绑时按旧字段保存，改选新链后清除旧身份', async () => {
     stored = { routingId: 77, productId: 1, routingVersion: 'V1', items: [{ itemId: 8, processName: '历史印序', majorCategory: 'PRINT', processCategory: 'PANEL', artworkVersionId: 3, artworkNo: 'A1', artworkVersionNo: 'V2', printRequirements: '{}' }] }
     const w = await open(); await w.setProps({ modelValue: false }); await w.setProps({ routingId: 77, modelValue: true }); await flushPromises()
-    expect(w.findComponent(FilmBindingSelector).props('legacyLabel')).toContain('A1')
+    expect(w.findComponent(PrintChainSelector).props('legacyLabel')).toContain('A1')
     await save(w); expect(stored.items[0].artworkVersionId).toBe(3)
-    await chooseFilm(w); await save(w)
+    await chooseChain(w, 20); await save(w)
     expect(stored.items[0]).toMatchObject({ filmId: 10 })
     expect(stored.items[0].artworkVersionId ?? null).toBeNull()
   })
   it('清空新绑定保留人工名称、色号与固定要求，不回退成旧版本', async () => {
-    const w = await open(); await addPrint(w, '保留名称'); const selector = await chooseFilm(w)
-    await selector.chooseFilm(null); await nextTick(); await save(w)
+    const w = await open(); await addPrint(w, '保留名称')
+    const state = await chooseChain(w, 20)
+    state.clearSelection(); await nextTick()
+    await save(w)
     expect(stored.items[0]).toMatchObject({ filmId: null, processName: '保留名称' })
     expect(stored.items[0].artworkVersionId ?? null).toBeNull()
     expect(JSON.parse(stored.items[0].customProcessParams).colorNo).toBe('RED')
   })
-  it('档案读取失败不改变工序绑定，保存失败保留表单', async () => {
-    const w = await open(); await addPrint(w, '失败保留'); await chooseFilm(w)
-    films.filmDetail.mockRejectedValueOnce(new Error('档案读取失败'))
-    const selector = (w.findComponent(FilmBindingSelector).vm as any).$.setupState
-    await selector.chooseFilm(11)
-    expect(w.findComponent(FilmBindingSelector).props('filmId')).toBe(10)
+  it('链查询失败不改变工序绑定，保存失败保留表单', async () => {
+    const w = await open(); await addPrint(w, '失败保留')
+    await chooseChain(w, 20)
+    films.styleChains.mockRejectedValueOnce(new Error('样式链查询失败'))
+    const state = chainState(w)
+    await state.search('')
+    expect(w.findComponent(PrintChainSelector).props('filmId')).toBe(10)
     vi.mocked(productRouteApi.addProductRoute).mockRejectedValueOnce(new Error('保存失败'))
     await save(w); expect(printInput(w).element.value).toBe('失败保留')
   })

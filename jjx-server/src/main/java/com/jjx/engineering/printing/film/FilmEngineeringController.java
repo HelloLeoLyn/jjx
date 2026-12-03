@@ -15,6 +15,17 @@ public class FilmEngineeringController {
     private final FilmPlateService plates;
     private final FilmService films;
     private final ScreenService screens;
+    private final PrintChainService printChains;
+
+    /** 印刷链选择器：一行 = 网版/菲林/样式，样式做主表分页（任务码 dev-20261203-020）。 */
+    @GetMapping("/style-chains")
+    @SaCheckPermission("engineering:film:view")
+    public Result<Map<String, Object>> styleChains(@RequestParam(required = false) Long productId,
+                                                   @RequestParam(required = false) String keyword,
+                                                   @RequestParam(required = false) Integer pageNum,
+                                                   @RequestParam(required = false) Integer pageSize) {
+        return Result.success(printChains.page(productId, keyword, pageNum, pageSize));
+    }
     @GetMapping("/film-plates")
     @SaCheckPermission("engineering:film:view")
     public Result<List<Map<String,Object>>> candidates(@RequestParam long filmId,@RequestParam String filmStyleJson,

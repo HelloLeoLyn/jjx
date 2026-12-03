@@ -127,6 +127,8 @@ public class WorkSpecDocsetSnapshotService {
                 if(row.path("itemId").asLong()<=0)throw new BusinessException("印刷工序缺少稳定行ID，不能定版");
                 String raw=row.path("filmStyleJson").isTextual()?row.path("filmStyleJson").asText():row.path("filmStyleJson").toString();
                 var binding=filmBindings.frozen(row.path("filmId").asLong(),raw);
+                if(binding.path("styles").size()!=1)
+                    throw new BusinessException("印刷工序【"+row.path("processName").asText()+"】必须绑定一个菲林样式，不能发布生产规范");
                 String requirements=row.path("printRequirements").isObject()?row.path("printRequirements").toString():row.path("printRequirements").asText(null);
                 var item=json.createObjectNode();item.set("routingId",routing.path("routingId"));item.set("routingVersion",routing.path("routingVersion"));
                 item.set("routingItemId",row.path("itemId"));item.put("memberOrder",frozen.size()+1);
@@ -137,7 +139,7 @@ public class WorkSpecDocsetSnapshotService {
                 item.set("requirements",screenService.validateRequirements(filmBindings.requirements(binding,requirements)));
                 row.set("printingSnapshot",item.deepCopy());frozen.add(item);continue;
             }
-            com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
+            throw new BusinessException("印刷工序【"+row.path("processName").asText()+"】未绑定菲林样式，不能发布生产规范");
         }
         return frozen;
     }

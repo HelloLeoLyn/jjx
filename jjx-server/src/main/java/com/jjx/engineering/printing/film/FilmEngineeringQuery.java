@@ -76,6 +76,48 @@ public class FilmEngineeringQuery {
         for(var row:rows){var plate=labels.get(((Number)row.get("plateId")).longValue());row.put("plateNo",plate==null?null:plate.get("plateNo"));row.put("frameNo",plate==null?null:plate.get("frameNo"));row.put("artworkNo",null);row.put("versionNo",null);}
         return rows;
     }
+    public static final String STYLE_ACTIVE = "ACTIVE";
+    public static final String STYLE_DRAFT = "DRAFT";
+    public static final String STYLE_DISABLED = "DISABLED";
+
+    /** 路线印刷行的冻结绑定（提交/审批与缺版提醒共用）。 */
+    public List<Map<String,Object>> routingPrintRows(long routingId) {
+        return jdbc.queryForList("""
+            SELECT detail_id AS routingItemId,process_name AS processName,film_id AS filmId,
+                   film_style_json AS filmStyleJson,print_requirements AS printRequirements
+              FROM engineering_routing_item
+             WHERE routing_id=? AND major_category='PRINT' AND film_id IS NOT NULL
+             ORDER BY detail_id
+            """,routingId);
+    }
+
+    public Map<String,Object> routing(long routingId) {
+        var rows=jdbc.queryForList("""
+            SELECT routing_id AS routingId,routing_code AS routingCode,routing_version AS routingVersion,
+                   approve_status AS approveStatus
+              FROM engineering_routing WHERE routing_id=?
+            """,routingId);
+        return rows.isEmpty()?null:rows.getFirst();
+    }
+
+    /** 版放行后按样式反查受影响路线；JSON 有效性先判，避免脏快照报错。 */
+    public List<Long> routingIdsByStyles(Collection<Long> styleIds) {
+        if(styleIds==null || styleIds.isEmpty())return List.of();
+        var args=new ArrayList<Object>(styleIds);
+        return jdbc.queryForList("""
+            SELECT DISTINCT i.routing_id FROM engineering_routing_item i
+             WHERE i.major_category='PRINT' AND i.film_id IS NOT NULL AND JSON_VALID(i.film_style_json)
+               AND EXISTS (SELECT 1 FROM JSON_TABLE(i.film_style_json,'$.styles[*]'
+                     COLUMNS(style_id BIGINT PATH '$.styleId')) x WHERE x.style_id IN ("""
+                +FilmQuery.marks(styleIds.size())+"))",Long.class,args.toArray());
+    }
+
+    public List<Map<String,Object>> stylesByIds(Collection<Long> ids) {
+        if(ids==null || ids.isEmpty())return List.of();
+        return jdbc.queryForList("SELECT style_id AS styleId,style_no AS styleNo,status FROM style WHERE style_id IN ("
+                +FilmQuery.marks(ids.size())+")",ids.toArray());
+    }
+
     public boolean protectsAttachment(long attachmentId) {
         for(String sql:List.of("SELECT COUNT(*) FROM film WHERE design_file_id=?", "SELECT COUNT(*) FROM film_copy WHERE design_file_id=?", "SELECT COUNT(*) FROM style WHERE image_file_id=?")) {
             Long count=jdbc.queryForObject(sql,Long.class,attachmentId);

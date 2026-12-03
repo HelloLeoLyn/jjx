@@ -63,6 +63,10 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringQuery filmQuery;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.jjx.engineering.printing.film.FilmPlateService filmPlates;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.jjx.engineering.printing.film.RoutePlateDemandService routeDemand;
 
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.screen.ScreenService screenService;
@@ -673,9 +677,10 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
             throw new BusinessException(BusinessExceptionEnum.ROUTING_ALREADY_APPROVED);
         }
 
-        validateStoredPrintBindings(routingId);
+        validateStoredPrintBindings(routingId, true);
         routing.setApproveStatus(ApproveStatusEnum.PENDING.getValue());
         updateById(routing);
+        if (routeDemand != null) routeDemand.notify(routingId, "submit");
 
         log.info("提交审批成功: {}", routing.getRoutingCode());
         publishRoutingEvent("product.routing.submitted", routing);
@@ -693,9 +698,10 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
             throw new BusinessException(BusinessExceptionEnum.ROUTING_ALREADY_APPROVED);
         }
 
-        validateStoredPrintBindings(routingId);
+        validateStoredPrintBindings(routingId, false);
         routing.setApproveStatus(ApproveStatusEnum.APPROVED.getValue());
         updateById(routing);
+        if (routeDemand != null) routeDemand.notify(routingId, "approve");
 
         log.info("审批通过: {}", routing.getRoutingCode());
         publishRoutingEvent("product.routing.approved", routing);
@@ -987,8 +993,10 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         // workflow_seq = 组的出现顺序（1..N），process_order = 组内序号 ⇒ 唯一键 (routing_id, workflow_seq, process_order)。
         java.util.LinkedHashMap<String, Integer> workflowSeqByCategory = new java.util.LinkedHashMap<>();
         java.util.HashMap<String, Integer> nextOrderByCategory = new java.util.HashMap<>();
+        java.util.Set<Long> printStyles = new java.util.LinkedHashSet<>();
         for (EngineeringRoutingItemDTO dto : itemDTOs) {
             validateArtworkVersion(dto);
+            collectPrintStyles(dto, printStyles);
             // 父行（工序）
             EngineeringRoutingItem parent = buildItem(dto, routingId);
             String category = parent.getProcessCategory();
@@ -1017,19 +1025,87 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         }
     }
 
-    private void validateStoredPrintBindings(Long routingId) {
+    /**
+     * 提交/批准前复核冻结绑定（任务码 dev-20261203-020）：必须绑定且只绑一个启用样式、同路线不重复；
+     * 有档案例行重拍快照，避免草稿样式改动后沿用旧色号/目数。refresh=false 时只校验不写。
+     */
+    private void validateStoredPrintBindings(Long routingId, boolean refresh) {
         var rows = routingDetailMapper.selectList(new LambdaQueryWrapper<EngineeringRoutingItem>()
                 .eq(EngineeringRoutingItem::getRoutingId, routingId));
         List<EngineeringRoutingItemDTO> bindings = new ArrayList<>();
+        java.util.Set<Long> printStyles = new java.util.LinkedHashSet<>();
         for (var row : rows) {
-            if ("PRINT".equals(row.getMajorCategory()) && row.getFilmId()==null && row.getArtworkVersionId() == null)
-                throw new BusinessException("印刷工序必须绑定图案版本后才能提交或批准");
+            if ("PRINT".equals(row.getMajorCategory())) {
+                if (row.getFilmId() == null)
+                    throw new BusinessException("印刷工序【" + row.getProcessName() + "】必须绑定菲林样式后才能提交或批准");
+                collectPrintStyles(row.getFilmId(), row.getFilmStyleJson(), row.getProcessName(), printStyles);
+            }
             var dto = new EngineeringRoutingItemDTO();
             BeanUtil.copyProperties(row, dto);
             bindings.add(dto);
         }
         lockArtworkVersions(bindings);
         bindings.forEach(this::validateArtworkVersion);
+        requireStylesActive(printStyles);
+        if (refresh) refreshStoredSnapshots(rows, bindings);
+    }
+
+    /** 同一路线同一菲林样式只能出现一次；前端绕过勾选也在这里拒绝。 */
+    private void collectPrintStyles(EngineeringRoutingItemDTO dto, java.util.Set<Long> seen) {
+        if (dto == null) return;
+        if ("PRINT".equals(dto.getMajorCategory()) && dto.getFilmId() != null)
+            collectPrintStyles(dto.getFilmId(), dto.getFilmStyleJson(), dto.getProcessName(), seen);
+        if (dto.getChildren() != null) dto.getChildren().forEach(child -> collectPrintStyles(child, seen));
+    }
+
+    private void collectPrintStyles(Long filmId, String snapshotJson, String processName, java.util.Set<Long> seen) {
+        long styleId = boundStyleId(snapshotJson);
+        if (styleId <= 0)
+            throw new BusinessException("印刷工序【" + processName + "】必须且只能绑定一个菲林样式");
+        if (!seen.add(styleId))
+            throw new BusinessException("同一路线不能重复绑定同一菲林样式：" + processName);
+    }
+
+    private long boundStyleId(String snapshotJson) {
+        try {
+            JsonNode styles = ROUTING_DIFF_JSON.readTree(snapshotJson == null ? "{}" : snapshotJson).path("styles");
+            return styles.size() == 1 ? styles.get(0).path("styleId").asLong() : 0;
+        } catch (JsonProcessingException error) {
+            return 0;
+        }
+    }
+
+    /** 提交时只接受启用样式：草稿可保存，提交/批准前必须先启用。 */
+    private void requireStylesActive(java.util.Set<Long> styleIds) {
+        if (styleIds.isEmpty()) return;
+        var styles = filmQuery.stylesByIds(styleIds);
+        if (styles.size() < styleIds.size())
+            throw new BusinessException("印刷工序引用的菲林样式不存在，请重新选择");
+        for (var style : styles) {
+            String status = Objects.toString(style.get("status"), "");
+            if (!com.jjx.engineering.printing.film.FilmEngineeringQuery.STYLE_ACTIVE.equals(status))
+                throw new BusinessException("菲林样式【" + style.get("styleNo") + "】"
+                        + (com.jjx.engineering.printing.film.FilmEngineeringQuery.STYLE_DRAFT.equals(status) ? "还是草稿" : "已停用")
+                        + "，请先启用后再提交或批准");
+        }
+    }
+
+    /** 有档案的行按当前样式重拍快照并回写，保证色号/目数与启用后的样式一致。 */
+    private void refreshStoredSnapshots(List<EngineeringRoutingItem> stored, List<EngineeringRoutingItemDTO> validated) {
+        Map<Long, EngineeringRoutingItem> byId = new HashMap<>();
+        for (var row : stored) byId.put(row.getItemId(), row);
+        for (var dto : validated) {
+            var row = dto.getItemId() == null ? null : byId.get(dto.getItemId());
+            if (row == null) continue;
+            boolean changed = !Objects.equals(row.getFilmStyleJson(), dto.getFilmStyleJson())
+                    || !Objects.equals(row.getPrintRequirements(), dto.getPrintRequirements())
+                    || !Objects.equals(row.getArtworkVersionId(), dto.getArtworkVersionId());
+            if (!changed) continue;
+            row.setFilmStyleJson(dto.getFilmStyleJson());
+            row.setPrintRequirements(dto.getPrintRequirements());
+            row.setArtworkVersionId(dto.getArtworkVersionId());
+            routingDetailMapper.updateById(row);
+        }
     }
 
     private void lockArtworkVersions(List<EngineeringRoutingItemDTO> rows) {
@@ -1055,10 +1131,14 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         if (dto == null) return;
         if(dto.getFilmId()!=null) {
             var snapshot=filmBindings.capture(dto.getFilmId(),dto.getFilmStyleJson(),dto.getPrintRequirements());
+            if(snapshot.path("styles").size()!=1)
+                throw new BusinessException("一道印刷工序只能绑定一个菲林样式");
             dto.setFilmStyleJson(snapshot.toString());dto.setArtworkVersionId(null);
             dto.setPrintRequirements(filmBindings.requirements(snapshot,dto.getPrintRequirements()));
             screenService.validateRequirements(dto.getPrintRequirements());
-            if(dto.getDefaultPlateId()!=null)screenService.requireUsableFilmPlate(dto.getDefaultPlateId(),snapshot.toString(),dto.getPrintRequirements());
+            // 工程保存/提交只校验建议版覆盖样式；物理可用性由齐套和开工复核（dev-20261203-020）。
+            if(dto.getDefaultPlateId()!=null && filmPlates!=null)
+                filmPlates.requireCovers(dto.getDefaultPlateId(),snapshot);
             if(dto.getChildren()!=null)dto.getChildren().forEach(this::validateArtworkVersion);
             return;
         }
