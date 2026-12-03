@@ -1,0 +1,161 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, shallowMount } from '@vue/test-utils'
+import InkBatchPage from '../index.vue'
+import { InkSourceTypeEnum } from '@/enums/product/inkBatch'
+
+const mocks = vi.hoisted(() => ({
+  route: { query: {} as Record<string, string> },
+  samples: vi.fn(), list: vi.fn(), detail: vi.fn(), create: vi.fn(), update: vi.fn(), styles: vi.fn(),
+  message: { warning: vi.fn(), error: vi.fn(), success: vi.fn() },
+}))
+vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()), useRoute: () => mocks.route }))
+vi.mock('@/store/modules/user', () => ({ useUserStore: () => ({ hasPermission: () => true }) }))
+vi.mock('@/api/engineering/colorSample', () => ({ colorSampleApi: { list: mocks.samples } }))
+vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: mocks.list, detail: mocks.detail, create: mocks.create, update: mocks.update } }))
+vi.mock('@/api/inventory/material', () => ({ materialApi: { search: vi.fn() } }))
+vi.mock('@/api/product/film', () => ({ filmModelApi: { styles: mocks.styles } }))
+vi.mock('@/components/Selector/ProductSelector.vue', () => ({ default: { template: '<div/>' } }))
+vi.mock('@/components/printing/ColorCodePicker.vue', () => ({ default: { name: 'ColorCodePicker', props: ['modelValue'], emits: ['update:modelValue', 'pick'], template: '<div class="test-color-picker"/>' } }))
+vi.mock('element-plus', async original => ({ ...(await original<typeof import('element-plus')>()), ElMessage: mocks.message }))
+const wrappers: ReturnType<typeof shallowMount>[] = []
+function render() {
+  const w = shallowMount(InkBatchPage, { global: {
+    renderStubDefaultSlot: true, directives: { loading: () => {} },
+    stubs: {
+      ElDialog: { props: ['modelValue'], emits: ['closed'], template: '<section v-if="modelValue" data-dialog><slot/><slot name="footer"/></section>' },
+      ElCard: { template: '<article><slot name="header"/><slot/></article>' },
+      ElFormItem: { props: ['label'], template: '<label :data-field="label"><slot/></label>' },
+      ElInput: { props: ['modelValue'], emits: ['update:modelValue'], template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' },
+      ElButton: { emits: ['click'], template: '<button @click="$emit(\'click\')"><slot/></button>' },
+      ElTableColumn: { template: '<span/>' },
+    },
+  } })
+  wrappers.push(w); return w
+}
+const state = (w: ReturnType<typeof shallowMount>) => (w.vm as any).$.setupState
+function deferred() {
+  let resolve!: (value: any) => void
+  const promise = new Promise<any>(done => { resolve = done })
+  return { promise, resolve }
+}
+function pick(w: ReturnType<typeof shallowMount>, code: string, hex?: string | null) {
+  const picker = w.findComponent({ name: 'ColorCodePicker' })
+  picker.vm.$emit('update:modelValue', code)
+  picker.vm.$emit('pick', { code, hex })
+}
+beforeEach(() => {
+  vi.clearAllMocks(); mocks.route.query = {}
+  mocks.samples.mockReset().mockResolvedValue({ data: [{ code: 'RED', hex: '#C8102E' }] })
+  mocks.list.mockReset().mockResolvedValue({ data: { records: [], total: 0 } })
+  mocks.create.mockReset().mockResolvedValue({ data: {} })
+  mocks.detail.mockReset()
+})
+afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
+
+describe('油墨调配页面色号带出', () => {
+  it.each([InkSourceTypeEnum.PRODUCTION_ORDER.value, InkSourceTypeEnum.WORK_SPEC.value])('从%s预填打开即带出色样，保留来源资料', async sourceType => {
+    mocks.route.query = { create: '1', colorNo: 'RED', productId: '3', sourceId: '9', sourceNo: 'QA-SOURCE', sourceType }
+    const w = render(); await flushPromises(); const s = state(w)
+    expect(w.find('[data-dialog]').exists()).toBe(true)
+    expect(mocks.samples).toHaveBeenCalledWith({ keyword: 'RED', limit: 20 })
+    expect(s.form).toMatchObject({ colorNo: 'RED', colorSample: '#C8102E', productId: 3, sourceType, sourceId: 9, sourceNo: 'QA-SOURCE' })
+    expect(w.find('[data-field="色样"] input').element).toHaveProperty('value', '#C8102E')
+  })
+  it.each(['', '已有说明'])('选色号替换文字时追加说明，保留原说明=%s并随保存提交', async originalNote => {
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    await w.find('[data-field="色样"] input').setValue('客户样卡偏红')
+    await w.find('[data-field="色样说明"] input').setValue(originalNote)
+    pick(w, 'RED', '#c8102e'); await flushPromises()
+    const note = originalNote ? `${originalNote}\n客户样卡偏红` : '客户样卡偏红'
+    expect(s.form.colorSample).toBe('#c8102e'); expect(s.form.colorSampleNote).toBe(note)
+    Object.assign(s.form, { tankNo: 'QA010', worker: '测试员', mixedDate: '2026-12-03' })
+    await s.save()
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ colorSample: '#c8102e', colorSampleNote: note }))
+  })
+  it.each(['#C8102E', '#c8102e'])('已有合法色值%s在选样式和选色号时均不覆盖', async hex => {
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    Object.assign(s.form, { colorSample: hex, colorSampleNote: '已有说明' })
+    s.pickStyle({ colorNo: 'BLUE' }); pick(w, 'RED', '#000000'); await flushPromises()
+    expect(s.form.colorSample).toBe(hex); expect(s.form.colorSampleNote).toBe('已有说明')
+    expect(mocks.samples).not.toHaveBeenCalled()
+  })
+  it('选样式同样查询色卡并迁移文字，保留等待期间新增的说明', async () => {
+    const pending = deferred(); mocks.samples.mockReturnValueOnce(pending.promise)
+    const w = render(); const s = state(w); await s.open()
+    Object.assign(s.form, { colorSample: '客户实物', colorSampleNote: '旧说明' })
+    s.pickStyle({ colorNo: 'RED' }); s.form.colorSampleNote += '；新补充'
+    pending.resolve({ data: [{ code: 'RED', hex: '#C8102E' }] }); await flushPromises()
+    expect(s.form.colorSample).toBe('#C8102E'); expect(s.form.colorSampleNote).toBe('旧说明；新补充\n客户实物')
+  })
+  it.each(['', '客户手输值'])('没有匹配色卡保留原色样=%s，不改说明', async original => {
+    mocks.samples.mockResolvedValue({ data: [{ code: 'OTHER', hex: '#123456' }] })
+    const w = render(); const s = state(w); await s.open(); s.form.colorSample = original; s.form.colorSampleNote = '保留'
+    s.pickStyle({ colorNo: 'UNKNOWN' }); await flushPromises()
+    expect(s.form.colorSample).toBe(original); expect(s.form.colorSampleNote).toBe('保留'); expect(mocks.message.error).not.toHaveBeenCalled()
+  })
+  it.each(['#ABC', '#12345678', 'red'])('色卡返回非法颜色%s也不能写入色样', async hex => {
+    mocks.samples.mockResolvedValue({ data: [{ code: 'RED', hex }] })
+    const w = render(); const s = state(w); await s.open(); s.form.colorSample = '文字'
+    pick(w, 'RED', hex); await flushPromises()
+    expect(s.form.colorSample).toBe('文字'); expect(s.form.colorSampleNote).toBe('')
+  })
+  it('色卡接口失败静默保留手输内容，仍可保存', async () => {
+    mocks.samples.mockRejectedValue(new Error('offline'))
+    const w = render(); const s = state(w); await s.open()
+    Object.assign(s.form, { colorSample: '手输文字', colorSampleNote: '原说明', tankNo: 'QA010', worker: '测试员', mixedDate: '2026-12-03' })
+    s.pickStyle({ colorNo: 'RED' }); await flushPromises(); await s.save()
+    expect(mocks.message.error).not.toHaveBeenCalled()
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ colorSample: '手输文字', colorSampleNote: '原说明' }))
+  })
+  it('预填旧请求不能覆盖后来选样式的结果', async () => {
+    const old = deferred(), latest = deferred(); mocks.samples.mockReturnValueOnce(old.promise).mockReturnValueOnce(latest.promise)
+    mocks.route.query = { create: '1', colorNo: 'RED' }
+    const w = render(); const s = state(w); s.pickStyle({ colorNo: 'BLUE' })
+    latest.resolve({ data: [{ code: 'BLUE', hex: '#0000FF' }] }); await flushPromises()
+    old.resolve({ data: [{ code: 'RED', hex: '#FF0000' }] }); await flushPromises()
+    expect(s.form.colorNo).toBe('BLUE'); expect(s.form.colorSample).toBe('#0000FF')
+  })
+  it('同色号后发请求优先，旧响应先到也不能回填', async () => {
+    const old = deferred(), latest = deferred(); mocks.samples.mockReturnValueOnce(old.promise).mockReturnValueOnce(latest.promise)
+    const w = render(); const s = state(w); await s.open()
+    s.pickStyle({ colorNo: 'RED' }); pick(w, 'RED', null)
+    old.resolve({ data: [{ code: 'RED', hex: '#FF0000' }] }); await flushPromises(); expect(s.form.colorSample).toBe('')
+    latest.resolve({ data: [{ code: 'RED', hex: '#C8102E' }] }); await flushPromises(); expect(s.form.colorSample).toBe('#C8102E')
+  })
+  it('选色号异步响应不能覆盖随后触发的新预填', async () => {
+    const old = deferred(); mocks.samples.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ data: [{ code: 'BLUE', hex: '#0000FF' }] })
+    const w = render(); const s = state(w); await s.open(); pick(w, 'RED', null)
+    mocks.route.query = { create: '1', colorNo: 'BLUE' }; s.applyQueryPrefill(); await flushPromises()
+    old.resolve({ data: [{ code: 'RED', hex: '#FF0000' }] }); await flushPromises()
+    expect(s.form.colorNo).toBe('BLUE'); expect(s.form.colorSample).toBe('#0000FF')
+  })
+  it('等待期间清空色号时不接受旧取色响应', async () => {
+    const old = deferred(); mocks.samples.mockReturnValueOnce(old.promise)
+    const w = render(); const s = state(w); await s.open(); pick(w, 'RED', null)
+    w.findComponent({ name: 'ColorCodePicker' }).vm.$emit('update:modelValue', '')
+    old.resolve({ data: [{ code: 'RED', hex: '#FF0000' }] }); await flushPromises()
+    expect(s.form.colorNo).toBe(''); expect(s.form.colorSample).toBe('')
+  })
+  it('选色号已有颜色时使先前样式请求失效', async () => {
+    const old = deferred(); mocks.samples.mockReturnValueOnce(old.promise)
+    const w = render(); const s = state(w); await s.open(); s.pickStyle({ colorNo: 'RED' })
+    pick(w, 'BLUE', '#0000FF'); old.resolve({ data: [{ code: 'RED', hex: '#FF0000' }] }); await flushPromises()
+    expect(s.form.colorSample).toBe('#0000FF')
+  })
+  it.each(['#ABCDEF', '后来输入的文字'])('等待期间用户改色样为%s时不回填也不迁移旧文字', async manual => {
+    const old = deferred(); mocks.samples.mockReturnValueOnce(old.promise)
+    const w = render(); const s = state(w); await s.open(); s.form.colorSample = '原文字'; s.pickStyle({ colorNo: 'RED' }); s.form.colorSample = manual
+    old.resolve({ data: [{ code: 'RED', hex: '#FF0000' }] }); await flushPromises()
+    expect(s.form.colorSample).toBe(manual); expect(s.form.colorSampleNote).toBe('')
+  })
+  it.each(['close', 'reopen', 'unmount'])('%s后不接受旧表单请求，即使色号相同', async action => {
+    const old = deferred(); mocks.samples.mockReturnValueOnce(old.promise)
+    mocks.route.query = { create: '1', colorNo: 'RED' }
+    const w = render(); const s = state(w); const original = s.form
+    if (action === 'close') s.visible = false
+    else if (action === 'reopen') { await s.open(); s.form.colorNo = 'RED' }
+    else w.unmount()
+    old.resolve({ data: [{ code: 'RED', hex: '#FF0000' }] }); await flushPromises()
+    expect(original.colorSample).toBe(''); expect(s.form.colorSample).toBe('')
+  })
+})

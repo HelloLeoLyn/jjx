@@ -142,7 +142,7 @@ function onProductChange(_value: unknown, product: any) {
 }
 const colorHint = ref<{ type: 'success' | 'warning'; text: string } | null>(null)
 const stylePickerVisible = ref(false), styleKeyword = ref(''), styleLoading = ref(false), styleOptions = ref<any[]>([])
-let generation = 0, detailGeneration = 0, materialGeneration = 0
+let generation = 0, detailGeneration = 0, materialGeneration = 0, colorGeneration = 0
 async function load(value = 1) {
   const current = ++generation; page.value = value; loading.value = true; error.value = ''
   try { const response = await inkBatchApi.list({ keyword: keyword.value, pageNum: value, pageSize: 20 }); if (current === generation) { if (!response.data) throw new Error('查询未返回调配清单'); rows.value = response.data.records; total.value = response.data.total } }
@@ -185,18 +185,25 @@ async function searchStyles() {
 }
 function pickStyle(row: any) { form.value.colorNo = row.colorNo; stylePickerVisible.value = false; void checkColor(row.colorNo); void applyColorNo(row.colorNo); ElMessage.success(`已带入色号 ${row.colorNo}`) }
 
-/** 色号带出色样：色样已有值就不覆盖（以人工确认为准），只补空值。 */
-function onColorPick(sample: { hex?: string | null }) { if (!form.value.colorSample && sample.hex) form.value.colorSample = sample.hex }
+/** 三个取色入口共用：仅补合法色值，替换文字时保留到说明，不覆盖人工色值。 */
+function isHexColor(value: unknown): value is string { return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) }
+function onColorPick(sample: { code?: string; hex?: string | null }) { void applyColorNo(sample.code ?? form.value.colorNo, sample.hex) }
 
-/** 从样式带出色号时同步补色样；色卡取不到不影响保存。 */
-async function applyColorNo(colorNo?: string) {
-  const value = (colorNo || '').trim()
-  if (!value || form.value.colorSample) return
+async function applyColorNo(colorNo?: string, pickedHex?: string | null) {
+  const current = ++colorGeneration, target = form.value, detail = detailGeneration
+  const value = (colorNo || '').trim(), original = target.colorSample
+  if (!value || !visible.value || readOnly.value || isHexColor(original)) return
+  const apply = (hex: unknown) => {
+    if (!isHexColor(hex) || current !== colorGeneration || detail !== detailGeneration || form.value !== target
+      || !visible.value || readOnly.value || target.colorNo.trim() !== value || target.colorSample !== original) return
+    if (original) target.colorSampleNote = target.colorSampleNote ? `${target.colorSampleNote}\n${original}` : original
+    target.colorSample = hex
+  }
+  if (isHexColor(pickedHex)) { apply(pickedHex); return }
   try {
     const response = await colorSampleApi.list({ keyword: value, limit: 20 })
-    const hit = (response.data || []).find((item) => item.code === value)
-    if (hit?.hex) form.value.colorSample = hit.hex
-  } catch { /* 色卡不可用时保持手输结果 */ }
+    apply((response.data || []).find(item => item.code === value)?.hex)
+  } catch { /* 色卡不可用时保持原值，不影响保存。 */ }
 }
 async function checkColor(colorNo?: string) {
   const value = (colorNo || '').trim()
@@ -241,8 +248,9 @@ function applyQueryPrefill() {
   formError.value = ''
   visible.value = true
   void checkColor(form.value.colorNo)
+  void applyColorNo(form.value.colorNo)
 }
-onBeforeUnmount(() => { generation++; detailGeneration++; materialGeneration++ })
+onBeforeUnmount(() => { generation++; detailGeneration++; materialGeneration++; colorGeneration++ })
 </script>
 <style scoped>
 .batch-form { margin-top: 4px; }
