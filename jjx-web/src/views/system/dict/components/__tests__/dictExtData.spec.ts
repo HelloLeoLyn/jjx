@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isValidAbbr, parseAbbr, parseExtObject, withAbbr } from '../dictExtData'
+import { isValidAbbr, parseAbbr, parseExtObject, parseHex, withAbbr, withHex } from '../dictExtData'
 
 describe('品牌字典 ext_data.abbr 读写', () => {
   it('读取缩写：有 abbr 时返回；无/坏 JSON/非字符串时返回空串', () => {
@@ -34,5 +34,25 @@ describe('品牌字典 ext_data.abbr 读写', () => {
     expect(parseExtObject('')).toEqual({})
     expect(parseExtObject('[]')).toEqual({})
     expect(parseExtObject('{"abbr":"GC"}')).toEqual({ abbr: 'GC' })
+  })
+})
+
+describe('色号字典 ext_data.hex 读写', () => {
+  it('读取屏幕色值：只认 #RRGGBB，统一大写；缺失/坏值返回空串', () => {
+    expect(parseHex('{"hex":"#c8102e"}')).toBe('#C8102E')
+    expect(parseHex('{"hex":"#C8102E","abbr":"X"}')).toBe('#C8102E')
+    expect(parseHex('{}')).toBe('')
+    expect(parseHex(undefined)).toBe('')
+    expect(parseHex('not-json')).toBe('')
+    expect(parseHex('{"hex":"red"}')).toBe('')
+    expect(parseHex('{"hex":"#C8102"}')).toBe('')
+  })
+
+  it('写入屏幕色值：保留其它键；清空时删除 hex；无键不写 JSON', () => {
+    expect(withHex(undefined, '#c8102e')).toBe('{"hex":"#C8102E"}')
+    expect(withHex('{"abbr":"GC"}', '#000000')).toBe('{"abbr":"GC","hex":"#000000"}')
+    expect(withHex('{"hex":"#C8102E"}', '')).toBeUndefined()
+    expect(withHex('{"abbr":"GC"}', '')).toBe('{"abbr":"GC"}')
+    expect(withHex('{"hex":"#000000"}', 'red')).toBeUndefined()
   })
 })

@@ -21,6 +21,11 @@
       <el-table-column label="字典键" prop="itemKey" width="150" />
       <el-table-column label="字典值" prop="itemValue" width="180" />
       <el-table-column label="标签" prop="label" width="100" />
+      <el-table-column v-if="isColorDict" label="色样" width="80" align="center">
+        <template #default="{ row }">
+          <span :style="chipStyle(parseHex(row.extData))" />
+        </template>
+      </el-table-column>
       <el-table-column v-if="isBrandDict" label="缩写" width="110" align="center">
         <template #default="{ row }">{{ parseAbbr(row.extData) || '—' }}</template>
       </el-table-column>
@@ -86,6 +91,10 @@
         <el-form-item label="标签" prop="label">
           <el-input v-model="itemForm.label" placeholder="请输入标签(扩展)" maxlength="50" />
         </el-form-item>
+        <el-form-item v-if="isColorDict" label="屏幕色">
+          <el-color-picker v-model="colorHex" />
+          <span style="margin-left: 8px; color: var(--el-text-color-secondary); font-size: 12px">仅屏幕参考，实物以色卡/签样为准</span>
+        </el-form-item>
         <el-form-item v-if="isBrandDict" label="缩写">
           <el-input v-model="brandAbbr" placeholder="首字母大写缩写，如 CHL / GC（可留空）" maxlength="8" />
         </el-form-item>
@@ -143,7 +152,7 @@ import { ref, computed, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { dictApi } from '@/api/system/dict'
-import { isValidAbbr, parseAbbr, withAbbr } from './dictExtData'
+import { isValidAbbr, parseAbbr, parseHex, withAbbr, withHex } from './dictExtData'
 import type { SysDictItem, SysDictItemDTO } from '@/types/system/dict'
 import { CommonStatusEnum } from '@/enums/common/StatusEnum'
 
@@ -174,6 +183,16 @@ const isAttachmentType = computed(() => props.dictCode === 'attachment_document_
 /** 只对 brand 字典显示缩写列/输入；缩写存 ext_data.abbr，字典值与字典键不变。 */
 const isBrandDict = computed(() => props.dictCode === 'brand')
 const brandAbbr = ref('')
+
+// ===== 色号字典 engineering_color：ext_data(hex) 屏幕色值 =====
+/** 只对色号字典显示色样列/取色器；色号与实际存储值不变，屏幕色值仅供识别。 */
+const isColorDict = computed(() => props.dictCode === 'engineering_color')
+const colorHex = ref('')
+function chipStyle(hex: string) {
+  return hex
+    ? { display: 'inline-block', width: '16px', height: '16px', borderRadius: '3px', backgroundColor: hex, border: '1px solid var(--el-border-color)' }
+    : { display: 'inline-block', width: '16px', height: '16px', borderRadius: '3px', border: '1px dashed var(--el-border-color)' }
+}
 /** 可选来源（与后端 AttachmentSourcePolicy 白名单对齐） */
 const ATTACHMENT_SOURCES = [
   { value: 'product', label: '产品' },
@@ -290,6 +309,7 @@ const handleAdd = () => {
   extParent.value = ''
   extSources.value = []
   brandAbbr.value = ''
+  colorHex.value = ''
   loadCategoryOptions()
   itemDialogVisible.value = true
 }
@@ -312,6 +332,10 @@ const handleEdit = (row: SysDictItem) => {
   extSources.value = sources
   if (isBrandDict.value) {
     brandAbbr.value = parseAbbr(row.extData)
+    itemForm.value.extData = row.extData
+  }
+  if (isColorDict.value) {
+    colorHex.value = parseHex(row.extData)
     itemForm.value.extData = row.extData
   }
   loadCategoryOptions()
@@ -371,6 +395,10 @@ const submitItemForm = async () => {
         return
       }
       itemForm.value.extData = withAbbr(itemForm.value.extData, brandAbbr.value)
+    }
+    // 色号字典：ext_data.hex 屏幕色值；清空取色器即删除该键，不影响其它扩展字段
+    if (isColorDict.value) {
+      itemForm.value.extData = withHex(itemForm.value.extData, colorHex.value)
     }
     itemSubmitLoading.value = true
     try {

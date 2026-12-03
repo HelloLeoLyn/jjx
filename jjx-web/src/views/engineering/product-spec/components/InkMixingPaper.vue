@@ -22,7 +22,7 @@
         </tr>
         <tr v-for="row in 6" :key="row" class="material-row">
           <td v-if="row === 1" rowspan="2" class="color-label">色号 {{ record?.colorNo }}</td>
-          <td v-if="row === 3" rowspan="4" class="color-label">色样 {{ record?.colorSample }}<span v-if="/^#[0-9a-f]{6}$/i.test(record?.colorSample || '')" class="color-swatch" :style="{ backgroundColor: record?.colorSample }"></span></td>
+          <td v-if="row === 3" rowspan="4" class="color-label">色样 {{ record?.colorSample }}<span v-if="/^#[0-9a-f]{6}$/i.test(record?.colorSample || '')" class="color-swatch" :style="{ backgroundColor: record?.colorSample }"></span><span v-if="record?.colorSampleNote"> {{ record.colorSampleNote }}</span></td>
           <td>{{ record?.materials[row - 1]?.name }}</td><td>{{ record?.materials[row - 1]?.weight }}</td><td>{{ record?.materials[row - 1]?.percentage }}</td>
           <td v-if="row === 1" rowspan="6">{{ record?.tankNo }}</td>
           <td v-if="row === 1" rowspan="6">{{ record?.worker }}</td>

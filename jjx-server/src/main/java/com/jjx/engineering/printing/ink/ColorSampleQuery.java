@@ -1,0 +1,69 @@
+package com.jjx.engineering.printing.ink;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * 色卡只读查询（读模型）：色号字典 engineering_color + ext_data.hex。
+ *
+ * 色卡体系（RAL/Pantone/客户色卡）不另建表：色号本身就是字典项，
+ * 屏幕色值放字典项 ext_data.hex，由系统字典页维护，避免第二真源。
+ */
+@Repository
+@RequiredArgsConstructor
+public class ColorSampleQuery {
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper json;
+
+    /** 按色号/名称/分组/色值模糊匹配；keyword 为空取全部（按字典排序）。 */
+    public List<Map<String, Object>> list(String keyword, int limit) {
+        String kw = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
+        List<Map<String, Object>> rows = jdbc.query(
+                "SELECT item_value, label, remark, ext_data FROM sys_dict_item " +
+                        "WHERE dict_code = 'engineering_color' AND is_active = 1 AND deleted = 0 " +
+                        "ORDER BY sort_order, item_value",
+                (rs, i) -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("code", rs.getString("item_value"));
+                    row.put("label", rs.getString("label"));
+                    row.put("group", rs.getString("remark"));
+                    row.put("hex", hexOf(rs.getString("ext_data")));
+                    return row;
+                });
+        if (!kw.isEmpty()) {
+            rows.removeIf(row -> !matches(row, kw));
+        }
+        return rows.size() > limit ? rows.subList(0, limit) : rows;
+    }
+
+    private static boolean matches(Map<String, Object> row, String kw) {
+        for (Object value : row.values()) {
+            if (value != null && String.valueOf(value).toLowerCase(Locale.ROOT).contains(kw)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 只认 #RRGGBB；缺失或格式异常返回 null，前端显示为未设色。 */
+    private String hexOf(String extData) {
+        if (extData == null || extData.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode node = json.readTree(extData).path("hex");
+            String hex = node.asText("");
+            return hex.matches("^#[0-9A-Fa-f]{6}$") ? hex.toUpperCase(Locale.ROOT) : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+}
