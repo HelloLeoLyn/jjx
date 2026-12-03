@@ -26,6 +26,7 @@ import java.util.Set;
 public class PrintKitService {
 
     private final JdbcTemplate jdbc;
+    @org.springframework.beans.factory.annotation.Autowired private DieUsageWarningQuery dieUsageWarnings;
     private final com.fasterxml.jackson.databind.ObjectMapper json;
     private final ScreenService screenService;
     private final com.jjx.inventory.service.InventoryAlertService alertService;
@@ -163,14 +164,14 @@ public class PrintKitService {
 
     /** 刀模只提供产品关联资料提示，不把未关联直接认定为必需刀模缺失。 */
     private List<String> dieWarnings(long productId) {
-        var dies = jdbc.queryForList("""
-            SELECT d.die_no,d.status FROM engineering_resource_product_rel r
-            JOIN engineering_die d ON d.die_id=r.resource_id AND d.del_flag='0'
-            WHERE r.resource_type='DIE' AND r.product_id=? AND r.is_active=1 ORDER BY d.die_no
-            """, productId);
-        if (dies.isEmpty()) return List.of();
-        return dies.stream().filter(die -> !"AVAILABLE".equals(die.get("status")))
-                .map(die -> "刀模 " + die.get("die_no") + " 当前不可用，请核实；此提示不拦截网版齐套").toList();
+        var warnings = new ArrayList<String>();
+        for (var die : dieUsageWarnings.byProduct(productId)) {
+            if (!com.jjx.engineering.enums.EngineeringResourceEnums.DieStatus.AVAILABLE.name().equals(die.status()))
+                warnings.add("刀模 " + die.dieNo() + " 当前不可用，请核实；此提示不拦截网版齐套");
+            for (var usage : die.borrowed()) warnings.add("刀模 " + die.dieNo() + " 仍在借；借用人：" + usage.borrower()
+                    + "，预计归还：" + (usage.dueDate() == null ? "未填写" : usage.dueDate()) + "；此提示不拦截网版齐套");
+        }
+        return warnings;
     }
 
     /** 复查：重算并同步缺口台账（仍缺保留、满足关闭）。 */

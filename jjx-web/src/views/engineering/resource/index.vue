@@ -92,7 +92,7 @@
           <el-button v-hasPermi="['engineering:die-resource:edit']" link type="danger" @click="removeDrawing(row)">删除</el-button>
         </template></el-table-column>
       </el-table>
-      <p v-if="!drawingLoading && !drawings.length" class="muted">还没有图纸；支持图片、PDF、DWG 等，单个文件不超过 20MB。</p>
+      <p v-if="!drawingLoading && !drawings.length" class="muted">还没有图纸；支持图片、PDF、DWG 等，单个文件不超过 10MB。</p>
     </el-drawer>
 
     <el-drawer v-model="usageVisible" title="刀模使用记录" size="720px">
@@ -100,8 +100,9 @@
         <span class="muted">{{ usageDie?.die_no }} {{ usageDie?.die_name }}</span>
         <el-button v-if="usageDie?.status === DieStatusEnum.AVAILABLE.value" type="primary" size="small" v-hasPermi="['engineering:resource:maintain']" @click="openBorrow(usageDie)">领用</el-button>
       </div>
-      <el-table :data="usages" border v-loading="usageLoading">
-        <el-table-column label="状态" width="90"><template #default="{row}"><el-tag :type="DieUsageStatusEnum.getTagProps(row.status).type">{{ DieUsageStatusEnum.getLabel(row.status) }}</el-tag></template></el-table-column>
+      <el-checkbox v-model="onlyOverdue">仅看逾期</el-checkbox>
+      <el-table :data="filteredUsages" border v-loading="usageLoading">
+        <el-table-column label="状态" width="90"><template #default="{row}"><el-tag :type="DieUsageStatusEnum.getTagProps(row.status).type">{{ DieUsageStatusEnum.getLabel(row.status) }}</el-tag><el-tag v-if="isOverdue(row)" type="danger">逾期</el-tag></template></el-table-column>
         <el-table-column prop="borrower" label="领用人" width="100" />
         <el-table-column prop="borrow_time" label="领用时间" width="160" />
         <el-table-column prop="due_date" label="预计归还" width="110" />
@@ -118,7 +119,7 @@
       <template #footer><el-button @click="dieVisible=false">取消</el-button><el-button type="primary" @click="saveDie">保存</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="actionVisible" title="刀模维护" width="520px"><el-form label-width="90px"><el-form-item label="动作"><el-select v-model="actionForm.actionType"><el-option v-for="a in DieActionEnum.items" :key="a.value" :value="a.value" :label="a.label" /></el-select></el-form-item><el-form-item v-if="actionForm.actionType === DieActionEnum.REMAKE.value" label="新刀模编号" required><el-input v-model="actionForm.newDieNo" /></el-form-item><el-form-item label="说明"><el-input v-model="actionForm.description" type="textarea" /></el-form-item></el-form><template #footer><el-button @click="actionVisible=false">取消</el-button><el-button type="primary" @click="saveAction">确认</el-button></template></el-dialog>
+    <el-dialog v-model="actionVisible" title="刀模维护" width="520px"><el-form label-width="90px"><el-form-item label="动作"><el-select v-model="actionForm.actionType"><el-option v-for="a in DieActionEnum.items" :key="a.value" :value="a.value" :label="a.label" /></el-select></el-form-item><el-form-item v-if="actionForm.actionType === DieActionEnum.REMAKE.value" label="新刀模编号" required><el-input v-model="actionForm.newDieNo" /></el-form-item><el-form-item label="说明"><el-input v-model="actionForm.description" type="textarea" /></el-form-item></el-form><template #footer><el-button @click="actionVisible=false">取消</el-button><el-button type="primary" :loading="actionSaving" @click="saveAction">确认</el-button></template></el-dialog>
     <el-dialog v-model="importVisible" :title="importTitle" width="560px">
       <el-alert
         v-if="importResult"
@@ -135,12 +136,13 @@
       <template #footer><el-button type="primary" @click="importVisible = false">知道了</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="historyVisible" title="维护履历" width="760px"><el-table :data="history" border><el-table-column prop="operate_time" label="时间" width="170"/><el-table-column prop="action_type" label="动作" width="100"/><el-table-column prop="before_status" label="原状态" width="100"/><el-table-column prop="after_status" label="新状态" width="100"/><el-table-column prop="operator" label="操作人" width="100"/><el-table-column prop="description" label="说明" min-width="180"/></el-table></el-dialog>
+    <el-dialog v-model="historyVisible" title="维护履历" width="760px"><el-table :data="history" border><el-table-column prop="operate_time" label="时间" width="170"/><el-table-column label="动作" width="100"><template #default="{row}">{{ maintenanceActionLabel(row.action_type) }}</template></el-table-column><el-table-column label="原状态" width="100"><template #default="{row}">{{ resourceStatusLabel(row.before_status) }}</template></el-table-column><el-table-column label="新状态" width="100"><template #default="{row}">{{ resourceStatusLabel(row.after_status) }}</template></el-table-column><el-table-column prop="operator" label="操作人" width="100"/><el-table-column prop="description" label="说明" min-width="180"/></el-table></el-dialog>
     <el-dialog v-model="borrowVisible" title="刀模领用" width="520px">
+      <el-alert v-if="borrowDieRow && borrowDieRow.quantity == null" title="数量未登记：沿用现有领用规则，请核实实际数量。" type="warning" :closable="false" />
       <el-form label-width="90px">
         <el-form-item label="刀模"><span>{{ borrowDieRow?.die_no }} {{ borrowDieRow?.die_name }}</span></el-form-item>
         <el-form-item label="领用人" required><el-input v-model="borrowForm.borrower" placeholder="请输入领用人" /></el-form-item>
-        <el-form-item label="领用把数"><el-input-number v-model="borrowForm.quantity" :min="1" :max="99" /></el-form-item>
+        <el-form-item label="领用把数"><el-input-number v-model="borrowForm.quantity" :min="1" :max="borrowMaximum" :precision="0" /><span class="muted">刀模数量：{{ borrowDieRow?.quantity ?? '未登记' }}</span></el-form-item>
         <el-form-item label="预计归还"><el-date-picker v-model="borrowForm.dueDate" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
         <el-form-item label="工单/机台"><el-input v-model="borrowForm.orderNo" placeholder="可选，如 MO-... / 3#冲床" /></el-form-item>
         <el-form-item label="备注"><el-input v-model="borrowForm.remark" type="textarea" /></el-form-item>
@@ -151,14 +153,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
 import { download } from '@/utils/format'
 import { engineeringResourceApi as api } from '@/api/engineering/resource'
 import { searchProduct } from '@/api/product'
 import { attachmentApi } from '@/api/system/attachment'
-import { DieActionEnum, DieStatusEnum, DieUsageStatusEnum, ScreenFrameStatusEnum } from '@/enums/engineering/resource'
+import { DieActionEnum, DieStatusEnum, DieUsageStatusEnum, DieUsageActionEnum, ScreenFrameStatusEnum } from '@/enums/engineering/resource'
 import type { TableAction } from '@/components/common-ui/TableActionColumn/types'
 
 defineOptions({ name: 'EngineeringResource' })
@@ -171,7 +174,16 @@ let productSearchSeq=0
 const dieVisible=ref(false),actionVisible=ref(false),historyVisible=ref(false)
 const dieStatus=ref(''),dieExporting=ref(false)
 const usageVisible=ref(false),usages=ref<any[]>([]),usageDie=ref<any>(null),usageLoading=ref(false)
+const onlyOverdue=ref(false),today=ref(dayjs().format('YYYY-MM-DD')),actionSaving=ref(false)
+let dateClock: ReturnType<typeof setInterval> | undefined
+function isUnreturned(row:any){return row.status===DieUsageStatusEnum.BORROWED.value&&!row.return_time}
+function isOverdue(row:any){return isUnreturned(row)&&!!row.due_date&&String(row.due_date).slice(0,10)<today.value}
+const filteredUsages=computed(()=>onlyOverdue.value?usages.value.filter(isOverdue):usages.value)
+function maintenanceActionLabel(value:string){return DieUsageActionEnum.getItem(value)?.label||DieActionEnum.getItem(value)?.label||value}
+function resourceStatusLabel(value:string){return DieStatusEnum.getItem(value)?.label||ScreenFrameStatusEnum.getItem(value)?.label||value}
+
 const borrowVisible=ref(false),borrowSaving=ref(false),borrowDieRow=ref<any>(null),borrowForm=reactive<any>({borrower:'',quantity:1,dueDate:'',orderNo:'',remark:''})
+const borrowMaximum=computed(()=>borrowDieRow.value?.quantity==null?99:Math.max(1,Number(borrowDieRow.value.quantity)))
 const drawingVisible=ref(false),drawings=ref<any[]>([]),drawingDie=ref<any>(null),drawingLoading=ref(false),drawingUploading=ref(false)
 const dieForm=reactive<any>({productIds:[]}),actionForm=reactive<any>({actionType:DieActionEnum.REPAIR.value,description:'',newDieNo:''})
 const history=ref<any[]>([]),actionDieId=ref(0)
@@ -261,13 +273,32 @@ async function searchProducts(query:string){
 }
 async function openDie(row?:any){let linked:any[]=[];if(row){linked=dataOf(await api.products('DIE',row.die_id));mergeProducts(linked)}const ids=linked.map((x:any)=>Number(x.product_id??x.productId));Object.assign(dieForm,row?{dieId:row.die_id,dieNo:row.die_no,dieName:row.die_name,purpose:row.purpose,specification:row.specification,version:row.version,location:row.location,productIds:ids}:{dieId:null,dieNo:'',dieName:'',purpose:'',specification:'',version:'',location:'',productIds:[]});dieVisible.value=true}
 async function saveDie(){await api.saveDie(dieForm);ElMessage.success('已保存');dieVisible.value=false;load()}
-function openAction(row:any){actionDieId.value=row.die_id;Object.assign(actionForm,{actionType:DieActionEnum.REPAIR.value,description:'',newDieNo:''});actionVisible.value=true}
-async function saveAction(){await api.dieAction(actionDieId.value,actionForm);ElMessage.success('维护动作已记录');actionVisible.value=false;load()}
+let actionRequest=0
+async function openAction(row:any){
+  const request=++actionRequest
+  actionVisible.value=false
+  try{
+    const records=dataOf(await api.dieUsages(row.die_id))
+    if(request!==actionRequest)return
+    const active=records.filter(isUnreturned)
+    if(active.length){ElMessage.warning('刀模仍在借，不可维护；'+active.map((usage:any)=>`借用人：${usage.borrower}，预计归还：${usage.due_date||'未填写'}`).join('；'));return}
+    actionDieId.value=row.die_id
+    Object.assign(actionForm,{actionType:DieActionEnum.REPAIR.value,description:'',newDieNo:''})
+    actionVisible.value=true
+  }catch(e:any){if(request===actionRequest)ElMessage.error(e?.message||'无法核实刀模借用情况，请重试')}
+}
+async function saveAction(){
+  if(actionSaving.value)return
+  actionSaving.value=true
+  try{await api.dieAction(actionDieId.value,actionForm);ElMessage.success('维护动作已记录');actionVisible.value=false;await load()}
+  catch(e:any){ElMessage.error(e?.message||'维护失败')}
+  finally{actionSaving.value=false}
+}
 async function showHistory(type:string,id:number){history.value=dataOf(await api.maintenance(type,id));historyVisible.value=true}
 function handleFrameAction(key:string,row:any){if(key==='history')void showHistory('SCREEN_FRAME',row.frame_id)}
 function handleDieAction(key:string,row:any){
   if(key==='edit')void openDie(row)
-  if(key==='maintain')openAction(row)
+  if(key==='maintain')void openAction(row)
   if(key==='history')void showHistory('DIE',row.die_id)
   if(key==='usage')void showUsages(row)
   if(key==='drawing')void showDrawings(row)
@@ -283,7 +314,7 @@ async function showDrawings(row:any){
 async function uploadDrawing(options:any){
   const file=options?.file as File
   if(!file) return
-  if(file.size>20*1024*1024){ElMessage.warning('单个文件不能超过 20MB');return}
+  if(file.size>10*1024*1024){ElMessage.warning('单个文件不能超过 10MB');return}
   drawingUploading.value=true
   try{
     await attachmentApi.upload(file,'engineering_die',drawingDie.value.die_id,undefined,undefined,'DIE_DRAWING')
@@ -304,6 +335,8 @@ function fileSizeText(size:any){
   return `${(n/1024/1024).toFixed(1)} MB`
 }
 async function showUsages(row:any){
+  today.value=dayjs().format('YYYY-MM-DD')
+  if(usageDie.value?.die_id!==row.die_id)onlyOverdue.value=false
   usageDie.value=row; usageVisible.value=true; usageLoading.value=true
   try{ usages.value=dataOf(await api.dieUsages(row.die_id)) }
   finally{ usageLoading.value=false }
@@ -314,7 +347,10 @@ function openBorrow(row:any){
   borrowVisible.value=true
 }
 async function saveBorrow(){
+  if(borrowSaving.value)return
   if(!borrowForm.borrower.trim()){ElMessage.warning('请输入领用人');return}
+  if(!Number.isInteger(borrowForm.quantity)||borrowForm.quantity<1){ElMessage.warning('领用把数必须为正整数');return}
+  if(borrowDieRow.value?.quantity!=null&&borrowForm.quantity>Number(borrowDieRow.value.quantity)){ElMessage.warning(`领用把数不得超过刀模数量（${borrowDieRow.value.quantity}）`);return}
   borrowSaving.value=true
   try{
     await api.borrowDie(borrowDieRow.value.die_id,{...borrowForm,borrower:borrowForm.borrower.trim(),dueDate:borrowForm.dueDate||undefined})
@@ -330,7 +366,8 @@ async function doReturn(row:any){
   }catch(e:any){ElMessage.error(e?.message||'归还失败')}
 }
 watch(()=>route.name,()=>{keyword.value='';framePage.pageNum=1;diePage.pageNum=1;load()})
-onMounted(load)
+onMounted(()=>{void load();dateClock=setInterval(()=>{today.value=dayjs().format('YYYY-MM-DD')},60_000)})
+onBeforeUnmount(()=>{actionRequest++;if(dateClock)clearInterval(dateClock)})
 </script>
 
 <style scoped>.resource-page{padding:16px}.header,.toolbar{display:flex;align-items:center;gap:8px}.toolbar{margin-bottom:12px}.muted{color:#909399;font-size:12px;margin-left:8px}.err-list{max-height:240px;overflow:auto;color:#e6a23c;font-size:12px;line-height:20px}.usage-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}</style>

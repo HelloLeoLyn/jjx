@@ -14,23 +14,29 @@ import static org.mockito.ArgumentMatchers.*;
 
 class PrintKitServiceTest {
     final JdbcTemplate db=mock(JdbcTemplate.class);
+    final DieUsageWarningQuery dieWarnings=mock(DieUsageWarningQuery.class);
     final ScreenService screen=mock(ScreenService.class);
     final InventoryAlertService materials=mock(InventoryAlertService.class);
     final PrintKitService service=new PrintKitService(db,new ObjectMapper(),screen,materials,null);
+    final com.jjx.engineering.printing.film.FilmEngineeringService bindings=mock(com.jjx.engineering.printing.film.FilmEngineeringService.class);
+    final com.jjx.engineering.printing.film.FilmPlateService plates=mock(com.jjx.engineering.printing.film.FilmPlateService.class);
+    final com.jjx.engineering.printing.film.FilmEngineeringQuery films=mock(com.jjx.engineering.printing.film.FilmEngineeringQuery.class);
+    final com.fasterxml.jackson.databind.ObjectMapper json=new ObjectMapper();
+    java.util.function.BiFunction<com.fasterxml.jackson.databind.JsonNode,com.fasterxml.jackson.databind.JsonNode,List<Map<String,Object>>> evaluator=(binding,requirements)->
+            requirements.path("meshMin").asInt()>200?List.of():List.of(Map.of("plateId",1L));
     {
-        when(screen.usablePlateCounter(anyList())).thenAnswer(inv -> (java.util.function.BiFunction<Long,String,Integer>)
-                (id,requirements)->screen.countUsablePlate(id,requirements));
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"dieUsageWarnings",dieWarnings);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"filmBindings",bindings);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"filmPlates",plates);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"filmQuery",films);
+        when(dieWarnings.byProduct(2L)).thenReturn(List.of(new DieUsageWarningQuery.WarningSource("D1","MAINTENANCE",List.of())));
         when(db.queryForList(contains("FROM production_order"),eq(1L)))
                 .thenReturn(List.of(Map.of("orderId",1L,"orderNo","MO1","productId",2L,"specVersionId",3L)));
-        when(db.queryForList(contains("FROM engineering_resource_product_rel r"),eq(2L)))
-                .thenReturn(List.of(Map.of("die_no","D1","status","MAINTENANCE")));
-        // dev-20261201-018：缺片按「该版本图案是否已有覆盖它的可用实体片」判断，默认夹具给一张可用片。
-        when(db.queryForList(contains("FROM print_artwork_version WHERE version_id IN"),any(Object[].class)))
-                .thenReturn(List.of(Map.of("versionId",5L,"artworkId",7L)));
-        when(db.queryForList(contains("FROM print_film_copy_pattern"),any(Object[].class)))
-                .thenReturn(List.of(Map.of("artworkId",7L,"copyId",100L)));
-        when(db.queryForList(contains("FROM print_film_copy WHERE film_id IN"),eq(Long.class),any(Object[].class)))
-                .thenReturn(List.of(100L));
+        when(bindings.frozen(eq(5L),anyString())).thenAnswer(inv->json.readTree("{\"filmNo\":\"F1\",\"styles\":[{\"styleId\":11,\"styleNo\":\"S1\",\"name\":\"样式一\"}]}"));
+        when(plates.styleIds(any())).thenReturn(java.util.Set.of(11L));
+        when(plates.availableCopies(any())).thenReturn(java.util.Set.of(11L));
+        when(plates.evaluator()).thenAnswer(inv->evaluator);
+        when(screen.validateRequirements(anyString())).thenAnswer(inv->json.readTree((String)inv.getArgument(0)));
     }
 
     void snapshot(String raw) {
@@ -39,19 +45,15 @@ class PrintKitServiceTest {
     }
 
     @Test void requiredPlateGapBlocksButDieOnlyWarnsAndChecksFrozenRequirements() {
-        snapshot("""
-            {"printingItems":[{"routingItemId":10,"artworkVersionId":5,"artworkNo":"A1","requirements":{"meshMin":120}}]}
-            """);
-        when(screen.countUsablePlate(5,"{\"meshMin\":120}")).thenReturn(0);
+        snapshot("{\"printingItems\":[{\"routingItemId\":10,\"filmId\":5,\"filmStyleJson\":{},\"requirements\":{\"meshMin\":120}}]}");
+        evaluator=(binding,requirements)->List.of();
         assertEquals(false,service.orderKit(1).get("ok"));
-        when(screen.countUsablePlate(5,"{\"meshMin\":120}")).thenReturn(1);
+        evaluator=(binding,requirements)->List.of(Map.of("plateId",1L));
         var result=service.orderKit(1);
-        assertEquals(true,result.get("ok"));
-        assertEquals(true,result.get("verified"));
+        assertEquals(true,result.get("ok"));assertEquals(true,result.get("verified"));
         assertFalse(((List<?>)result.get("warnings")).isEmpty());
-        verify(screen,times(2)).countUsablePlate(5,"{\"meshMin\":120}");
-        verify(screen,never()).countUsablePlate(anyLong());
-        verify(screen,times(2)).usablePlateCounter(List.of(5L));
+        verify(screen,times(2)).validateRequirements("{\"meshMin\":120}");
+        verify(plates,times(2)).availableCopies(java.util.Set.of(11L));
     }
 
     @Test void absentOrInvalidSnapshotCannotPassOrCloseShortages() {
@@ -68,19 +70,19 @@ class PrintKitServiceTest {
 
     @Test void twentyProcessesReadCandidatesOnceAndRetainDifferentFrozenRequirements() {
         var items=new java.util.StringJoiner(",","{\"printingItems\":[","]}");
-        for(int i=1;i<=20;i++) items.add("{\"routingItemId\":"+i+",\"artworkVersionId\":5,\"requirements\":{\"meshMin\":"+(i<=10?120:300)+"}}");
+        for(int i=1;i<=20;i++) items.add("{\"routingItemId\":"+i+",\"filmId\":5,\"requirements\":{\"meshMin\":"+(i<=10?120:300)+"}}");
         snapshot(items.toString());
-        when(screen.usablePlateCounter(anyList())).thenReturn((id,requirements)->requirements.contains("300")?0:1);
+
         var result=service.orderKit(1);
-        assertEquals(20,((List<?>)result.get("checks")).size());
+        assertEquals(40,((List<?>)result.get("checks")).size());
         assertEquals(10,((List<?>)result.get("gaps")).size());
         assertEquals(false,result.get("ok"));
-        verify(screen,times(1)).usablePlateCounter(anyList());
-        verify(screen,never()).countUsablePlate(anyLong(),anyString());
+        verify(plates,times(1)).availableCopies(java.util.Set.of(11L));
     }
 
     @Test void shortageRegistersDurableBusinessIdentityAndDoesNotClaimNotificationSucceeded() {
-        snapshot("{\"printingItems\":[{\"routingItemId\":10,\"artworkVersionId\":5,\"requirements\":{}}]}");
+        snapshot("{\"printingItems\":[{\"routingItemId\":10,\"filmId\":5,\"requirements\":{}}]}");
+        evaluator=(binding,requirements)->List.of();
         var delivery=mock(com.jjx.event.PrintingEventDelivery.class);
         org.springframework.test.util.ReflectionTestUtils.setField(service,"printingEvents",delivery);
         when(db.queryForList(contains("SELECT id FROM print_kit_shortage"),eq(1L))).thenReturn(List.of(Map.of("id",9L)));
@@ -95,18 +97,16 @@ class PrintKitServiceTest {
     @Test void explicitEmptyPrintingListIsVerifiedNonPrintingAndNoProductLinksIsUnknown() {
         snapshot("{\"printingItems\":[]}");
         assertEquals(true,service.orderKit(1).get("ok"));
-        when(db.queryForList(contains("SELECT a.artwork_id"),eq(2L))).thenReturn(List.of());
+        when(films.productBindings(2L)).thenReturn(List.of());
         assertEquals(false,service.productPrecheck(2).get("ok"));
         assertEquals(false,service.productPrecheck(2).get("verified"));
-        when(db.queryForList(contains("FROM engineering_resource_product_rel r"),eq(2L))).thenReturn(List.of());
+        when(dieWarnings.byProduct(2L)).thenReturn(List.of());
         assertTrue(((List<?>)service.orderKit(1).get("warnings")).isEmpty());
     }
 
     @Test void missingCoveringCopyBecomesFilmCopyGap() {
-        snapshot("{\"printingItems\":[{\"routingItemId\":10,\"artworkVersionId\":5,\"artworkNo\":\"A1\",\"requirements\":{\"meshMin\":120}}]}");
-        when(screen.countUsablePlate(5,"{\"meshMin\":120}")).thenReturn(1);
-        when(db.queryForList(contains("FROM print_film_copy WHERE film_id IN"),eq(Long.class),any(Object[].class)))
-                .thenReturn(List.of());
+        snapshot("{\"printingItems\":[{\"routingItemId\":10,\"filmId\":5,\"requirements\":{\"meshMin\":120}}]}");
+        when(plates.availableCopies(any())).thenReturn(java.util.Set.of());
         var result=service.orderKit(1);
         var gaps=(List<?>)result.get("gaps");
         assertEquals(false,result.get("ok"));
@@ -116,8 +116,7 @@ class PrintKitServiceTest {
     @Test void productPrecheckIncludesInkAndQueryFailureCannotClaimReady() {
         var inks=mock(com.jjx.engineering.printing.ink.InkKitService.class);
         org.springframework.test.util.ReflectionTestUtils.setField(service,"inks",inks);
-        when(db.queryForList(contains("SELECT a.artwork_id"),eq(2L))).thenReturn(List.of(Map.of("versionId",5L,"artworkNo","A1")));
-        when(screen.countUsablePlate(5,null)).thenReturn(1);
+        when(films.productBindings(2L)).thenReturn(List.of(Map.of("filmId",5L,"filmStyleJson",Map.of(),"requirements",Map.of())));
         Map<String,Object> gap=Map.of("resourceType","INK","resourceCode","BLUE","gap",1);
         when(inks.checkProduct(2)).thenReturn(new com.jjx.engineering.printing.ink.InkKitService.Result(true,null,List.of(gap),List.of(gap)));
         var missing=service.productPrecheck(2);assertEquals(false,missing.get("ok"));assertEquals(true,missing.get("inkVerified"));
@@ -127,4 +126,34 @@ class PrintKitServiceTest {
         when(inks.checkProduct(2)).thenReturn(new com.jjx.engineering.printing.ink.InkKitService.Result(true,null,List.of(),List.of()));
         assertEquals(true,service.productPrecheck(2).get("ok"));
     }
+    @Test void borrowedAvailableDieWarnsWithoutBlockingOtherwiseReadyKitAndReturnRemovesWarning() {
+        snapshot("{\"printingItems\":[]}");
+        when(dieWarnings.byProduct(2)).thenReturn(List.of(new DieUsageWarningQuery.WarningSource("D1","AVAILABLE",
+                List.of(new DieUsageWarningQuery.Borrowed("张师傅",java.time.LocalDate.of(2026,12,5))))));
+        var result=service.orderKit(1);
+        assertEquals(true,result.get("ok"));assertEquals(true,result.get("verified"));
+        String warning=result.get("warnings").toString();
+        assertTrue(warning.contains("仍在借"));assertTrue(warning.contains("张师傅"));assertTrue(warning.contains("2026-12-05"));
+        assertTrue(warning.contains("不拦截网版齐套"));assertTrue(((List<?>)result.get("gaps")).isEmpty());
+        when(dieWarnings.byProduct(2)).thenReturn(List.of(new DieUsageWarningQuery.WarningSource("D1","AVAILABLE",List.of())));
+        assertTrue(((List<?>)service.orderKit(1).get("warnings")).isEmpty());
+    }
+
+    @Test void dieWarningReadModelUsesThreeBatchedSingleTableQueriesAndNoLiveStatusMutation() {
+        var query=new DieUsageWarningQuery(db);
+        when(db.queryForList(contains("SELECT resource_id FROM engineering_resource_product_rel"),eq(Long.class),eq(2L),eq("DIE")))
+                .thenReturn(List.of(11L,12L,11L));
+        when(db.queryForList(contains("SELECT die_id,die_no,status FROM engineering_die"),any(Object[].class)))
+                .thenReturn(List.of(Map.of("die_id",11L,"die_no","D1","status","AVAILABLE"),Map.of("die_id",12L,"die_no","D2","status","MAINTENANCE")));
+        when(db.queryForList(contains("SELECT die_id,borrower,due_date FROM engineering_die_usage"),any(Object[].class)))
+                .thenReturn(List.of(Map.of("die_id",11L,"borrower","借用甲","due_date",java.sql.Date.valueOf("2026-12-05"))));
+        var rows=query.byProduct(2);
+        assertEquals(2,rows.size());assertEquals("借用甲",rows.getFirst().borrowed().getFirst().borrower());assertTrue(rows.get(1).borrowed().isEmpty());
+        verify(db).queryForList(contains("SELECT die_id,die_no,status"),eq(11L),eq(12L));
+        verify(db).queryForList(contains("return_time IS NULL"),eq(11L),eq(12L),eq("BORROWED"));
+        verify(db,never()).update(anyString(),any(Object[].class));
+        when(db.queryForList(contains("SELECT resource_id FROM engineering_resource_product_rel"),eq(Long.class),eq(99L),eq("DIE"))).thenReturn(List.of());
+        assertTrue(query.byProduct(99).isEmpty());
+    }
+
 }

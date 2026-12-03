@@ -26,6 +26,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class EngineeringResourceService {
     private final JdbcTemplate jdbc;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.repository.EngineeringDieUsageRepository dieUsages;
 
     /**
      * 网框分页列表（2026-09-21 性能改造）：
@@ -254,15 +255,21 @@ public class EngineeringResourceService {
     @Transactional
     public Long actOnDie(Long dieId, Map<String, Object> body) {
         ActionType action = ActionType.valueOf(required(body, "actionType"));
-        Map<String, Object> die = jdbc.queryForMap("SELECT * FROM engineering_die WHERE die_id=? AND del_flag='0'", dieId);
-        DieStatus before = DieStatus.valueOf(String.valueOf(die.get("status")));
+        var die = dieUsages.lockDie(dieId);
+        DieStatus before = die.status();
         if (before == DieStatus.SCRAPPED || before == DieStatus.REPLACED)
             throw new BusinessException("已报废或已重做的刀模不可再维护");
+        if (action == ActionType.REPAIR || action == ActionType.STOP || action == ActionType.REMAKE || action == ActionType.SCRAP) {
+            var active = dieUsages.unreturned(dieId);
+            if (!active.isEmpty()) throw new BusinessException("刀模仍在借，不可维护；" + active.stream()
+                    .map(usage -> "借用人：" + usage.borrower() + "，预计归还：" + (usage.dueDate() == null ? "未填写" : usage.dueDate()))
+                    .collect(java.util.stream.Collectors.joining("；")));
+        }
         String description = text(body.get("description"));
         if (action == ActionType.REMAKE) {
             String newNo = required(body, "newDieNo");
-            Long successor = insertDie(newNo, text(die.get("die_name")), text(die.get("purpose")),
-                    text(die.get("specification")), text(die.get("version")), text(die.get("location")), dieId, description);
+            Long successor = insertDie(newNo, die.name(), die.purpose(),
+                    die.specification(), die.version(), die.location(), dieId, description);
             jdbc.update("INSERT INTO engineering_resource_product_rel(resource_type,resource_id,product_id,purpose,is_active,create_by) SELECT resource_type,?,product_id,purpose,is_active,? FROM engineering_resource_product_rel WHERE resource_type=? AND resource_id=? AND is_active=1",
                     successor, username(), ResourceType.DIE.name(), dieId);
             jdbc.update("UPDATE engineering_die SET status=?,update_by=? WHERE die_id=?", DieStatus.REPLACED.name(), username(), dieId);
@@ -337,55 +344,50 @@ public class EngineeringResourceService {
     @Transactional
     public Long borrowDie(Long dieId, Map<String, Object> body) {
         String borrower = required(body, "borrower");
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT status FROM engineering_die WHERE die_id=? AND del_flag='0' FOR UPDATE", dieId);
-        if (rows.isEmpty()) {
-            throw new BusinessException("刀模不存在：" + dieId);
-        }
-        String dieStatus = String.valueOf(rows.get(0).get("status"));
-        if (!DieStatus.AVAILABLE.name().equals(dieStatus)) {
-            throw new BusinessException("只有可用状态的刀模才能领用（当前：" + dieStatusLabel(dieStatus) + "）");
-        }
-        Integer active = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM engineering_die_usage WHERE die_id=? AND status=?",
-                Integer.class, dieId, DieUsageStatus.BORROWED.name());
-        if (active != null && active > 0) {
+        var die = dieUsages.lockDie(dieId);
+        if (die.status() != DieStatus.AVAILABLE)
+            throw new BusinessException("只有可用状态的刀模才能领用（当前：" + dieStatusLabel(die.status().name()) + "）");
+        if (!dieUsages.unreturned(dieId).isEmpty())
             throw new BusinessException("该刀模仍在借，请先登记归还");
+        int quantity;
+        try {
+            Object rawQuantity = body.get("quantity");
+            quantity = rawQuantity == null || String.valueOf(rawQuantity).isBlank() ? 1
+                    : new java.math.BigDecimal(String.valueOf(rawQuantity)).intValueExact();
+        } catch (NumberFormatException | ArithmeticException error) {
+            throw new BusinessException("领用把数必须为正整数");
         }
-        int quantity = intValue(body.get("quantity"), 1);
-        if (quantity < 1) {
-            throw new BusinessException("领用把数必须大于 0");
-        }
+        if (quantity < 1) throw new BusinessException("领用把数必须大于 0");
+        // Owner 选择A：数量为空保留原领用规则，不补写数量；已录数量严格校验上限。
+        if (die.quantity() != null && quantity > die.quantity())
+            throw new BusinessException("领用把数不得超过刀模数量（" + die.quantity() + "）");
         String orderNo = text(body.get("orderNo"));
         String remark = text(body.get("remark"));
         java.sql.Date due = parseDate(text(body.get("dueDate")));
-        KeyHolder key = new GeneratedKeyHolder();
-        jdbc.update(c -> {
-            PreparedStatement ps = c.prepareStatement(
-                    "INSERT INTO engineering_die_usage(die_id,borrower,borrow_time,due_date,quantity,order_no,remark,status,create_by) "
-                            + "VALUES(?,?,NOW(),?,?,?,?,?,?)", Statement.RETURN_GENERATED_KEYS);
-            ps.setLong(1, dieId);
-            ps.setString(2, borrower);
-            if (due == null) ps.setNull(3, java.sql.Types.DATE); else ps.setDate(3, due);
-            ps.setInt(4, quantity);
-            ps.setString(5, orderNo);
-            ps.setString(6, remark);
-            ps.setString(7, DieUsageStatus.BORROWED.name());
-            ps.setString(8, username());
-            return ps;
-        }, key);
-        return key.getKey().longValue();
+        long id = dieUsages.borrow(dieId, borrower, quantity, due == null ? null : due.toLocalDate(), orderNo, remark, username());
+        log(ResourceType.DIE, dieId, ActionType.BORROW, die.status().name(), die.status().name(), null, null,
+                usageDescription(id, borrower, quantity, due == null ? null : due.toLocalDate(), orderNo));
+        return id;
     }
 
     /** 归还刀模（dev-20261202-008）：只改本行，幂等失败提示。 */
     @Transactional
     public void returnDie(Long usageId) {
-        int updated = jdbc.update(
-                "UPDATE engineering_die_usage SET status=?,return_time=NOW(),returner=?,update_by=? WHERE usage_id=? AND status=?",
-                DieUsageStatus.RETURNED.name(), username(), username(), usageId, DieUsageStatus.BORROWED.name());
-        if (updated == 0) {
-            throw new BusinessException("该领用记录不存在或已归还");
-        }
+        // 初查只取父ID；随后先锁刀模，再锁使用记录，与维护/领用锁顺序一致。
+        var initial = dieUsages.findUsage(usageId, false);
+        var die = dieUsages.lockDie(initial.dieId());
+        var usage = dieUsages.findUsage(usageId, true);
+        if (!usage.unreturned()) throw new BusinessException("该领用记录不存在或已归还");
+        if (die.status() == DieStatus.SCRAPPED || die.status() == DieStatus.REPLACED)
+            throw new BusinessException("刀模已报废或已重做，不能登记归还；请核实刀模与领用记录");
+        if (!dieUsages.returnUsage(usageId, username())) throw new BusinessException("该领用记录不存在或已归还");
+        log(ResourceType.DIE, die.id(), ActionType.RETURN, die.status().name(), die.status().name(), null, null,
+                usageDescription(usage.id(), usage.borrower(), usage.quantity(), usage.dueDate(), usage.orderNo()));
+    }
+
+    private String usageDescription(long id, String borrower, int quantity, java.time.LocalDate dueDate, String orderNo) {
+        return truncate("使用记录#" + id + "；领用人：" + borrower + "；把数：" + quantity + "；预计归还："
+                + (dueDate == null ? "未填写" : dueDate) + (orderNo == null || orderNo.isBlank() ? "" : "；工单/机台：" + orderNo), 500);
     }
 
     private String truncate(String s, int max) {

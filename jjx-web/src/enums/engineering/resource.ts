@@ -53,6 +53,15 @@ export const DieActionEnum = createNamedEnum(
   { type: 'info' },
 )
 
+/** 维护履历中的借还动作；不加入刀模维护弹窗的动作选项。 */
+export const DieUsageActionEnum = createNamedEnum(
+  {
+    BORROW: { value: 'BORROW', label: '领用', tagProps: { type: 'warning' } },
+    RETURN: { value: 'RETURN', label: '归还', tagProps: { type: 'success' } },
+  },
+  { type: 'info' },
+)
+
 /** 印刷资源缺口台账状态（print_kit_shortage.status）。 */
 export const PrintKitShortageStatusEnum = createNamedEnum(
   {
