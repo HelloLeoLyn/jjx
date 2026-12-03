@@ -34,21 +34,17 @@
               <el-col :span="12"><el-form-item label="罐号" required><el-input v-model="form.tankNo" :disabled="!!editingId" maxlength="64" placeholder="一次调配一个罐号" /></el-form-item></el-col>
               <el-col :span="12">
                 <el-form-item label="色号" required>
-                  <div class="sample-row">
-                    <ColorCodePicker v-model="form.colorNo" :disabled="readOnly || saving || detailLoading" style="flex: 1" @pick="onColorPick" />
-                    <el-button :disabled="readOnly || saving || detailLoading" @click="openStylePicker">从样式选</el-button>
-                  </div>
+                  <el-input v-model="form.colorNo" maxlength="100" placeholder="可从样式带出">
+                    <template #append><el-button @click="openStylePicker">从样式选</el-button></template>
+                  </el-input>
                 </el-form-item>
               </el-col>
               <el-col :span="12">
                 <el-form-item label="色样">
                   <div class="sample-row">
-                    <el-input v-model="form.colorSample" maxlength="500" placeholder="屏幕色值；留空时按色号带出" />
+                    <el-input v-model="form.colorSample" maxlength="500" placeholder="色样说明或颜色值" />
                     <el-color-picker v-model="form.colorSample" />
                   </div>
-                </el-form-item>
-                <el-form-item label="色样说明">
-                  <el-input v-model="form.colorSampleNote" maxlength="500" placeholder="如：客户样卡偏红，实物以签样为准" />
                 </el-form-item>
               </el-col>
               <el-col :span="12"><el-form-item label="产品"><ProductSelector :model-value="form.productId ?? null" :disabled="readOnly || saving || detailLoading" style="width: 100%" @update:model-value="(value: any) => (form.productId = value ?? null)" @change="onProductChange" /></el-form-item></el-col>
@@ -125,12 +121,10 @@ import { materialApi } from '@/api/inventory/material'
 import { filmModelApi } from '@/api/product/film'
 import { InkBatchStatusEnum, InkSourceTypeEnum } from '@/enums/product/inkBatch'
 import ProductSelector from '@/components/Selector/ProductSelector.vue'
-import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
-import { colorSampleApi } from '@/api/engineering/colorSample'
 import { useUserStore } from '@/store/modules/user'
 import { useRoute } from 'vue-router'
 const user = useUserStore(), canEdit = computed(() => user.hasPermission('engineering:film:edit'))
-const empty = (): InkBatchSave => ({ tankNo: '', colorNo: '', colorSample: '', colorSampleNote: '', machineType: '', location: '', productId: null, sourceType: undefined, sourceId: undefined, sourceNo: '', sourceProcess: '', solvent: '', worker: '', mixedDate: '', remainingGrams: 0, status: InkBatchStatusEnum.AVAILABLE.value, materials: [{ name: '', weight: 1 }] })
+const empty = (): InkBatchSave => ({ tankNo: '', colorNo: '', colorSample: '', machineType: '', location: '', productId: null, sourceType: undefined, sourceId: undefined, sourceNo: '', sourceProcess: '', solvent: '', worker: '', mixedDate: '', remainingGrams: 0, status: InkBatchStatusEnum.AVAILABLE.value, materials: [{ name: '', weight: 1 }] })
 const form = ref(empty()), rows = ref<InkBatch[]>([]), history = ref<NonNullable<InkBatch['history']>>([])
 const route = useRoute()
 const keyword = ref(String(route.query.colorNo || '')), page = ref(1), total = ref(0), loading = ref(false), error = ref('')
@@ -183,21 +177,7 @@ async function searchStyles() {
   catch { styleOptions.value = [] }
   finally { styleLoading.value = false }
 }
-function pickStyle(row: any) { form.value.colorNo = row.colorNo; stylePickerVisible.value = false; void checkColor(row.colorNo); void applyColorNo(row.colorNo); ElMessage.success(`已带入色号 ${row.colorNo}`) }
-
-/** 色号带出色样：色样已有值就不覆盖（以人工确认为准），只补空值。 */
-function onColorPick(sample: { hex?: string | null }) { if (!form.value.colorSample && sample.hex) form.value.colorSample = sample.hex }
-
-/** 从样式带出色号时同步补色样；色卡取不到不影响保存。 */
-async function applyColorNo(colorNo?: string) {
-  const value = (colorNo || '').trim()
-  if (!value || form.value.colorSample) return
-  try {
-    const response = await colorSampleApi.list({ keyword: value, limit: 20 })
-    const hit = (response.data || []).find((item) => item.code === value)
-    if (hit?.hex) form.value.colorSample = hit.hex
-  } catch { /* 色卡不可用时保持手输结果 */ }
-}
+function pickStyle(row: any) { form.value.colorNo = row.colorNo; stylePickerVisible.value = false; void checkColor(row.colorNo); ElMessage.success(`已带入色号 ${row.colorNo}`) }
 async function checkColor(colorNo?: string) {
   const value = (colorNo || '').trim()
   if (!value) { colorHint.value = null; return }
