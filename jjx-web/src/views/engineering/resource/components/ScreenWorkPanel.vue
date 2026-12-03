@@ -131,7 +131,7 @@ const sourceVersionText = computed(() => {
 })
 const sourceFilmText = computed(() => selected.value?.filmNo || '未选择实体底片')
 const plateActionTitle = computed(() =>
-  plateAction.value === 'release' ? '网版放行' : plateAction.value === 'fail' ? '检验失败' : '洗版'
+  plateAction.value === 'release' ? '网版放行' : plateAction.value === 'fail' ? '检验失败' : '洗版' // case-gate-allow: 网版动作值，非质检结果
 )
 
 function newRequestId(): string {
@@ -174,7 +174,7 @@ async function submitCommand(kind: 'stretch' | 'clean' | 'plate' | 'plateAction'
       const plateRevision = Number(plateTarget.value?.revision ?? 0)
       const body = { ...command, expectedRevision: plateRevision }
       if (plateAction.value === 'release') await engineeringResourceApi.releasePrintPlate(plateId, body)
-      else if (plateAction.value === 'fail') await engineeringResourceApi.failPrintPlate(plateId, body)
+      else if (plateAction.value === 'fail') await engineeringResourceApi.failPrintPlate(plateId, body) // case-gate-allow: 网版动作值，非质检结果
       else await engineeringResourceApi.washPrintPlate(plateId, body)
     }
     ElMessage.success('操作成功')

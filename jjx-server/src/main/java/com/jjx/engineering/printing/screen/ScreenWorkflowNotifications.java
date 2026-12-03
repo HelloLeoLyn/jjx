@@ -24,7 +24,7 @@ public class ScreenWorkflowNotifications {
         else {
             delivery.complete(action.equals("release")?List.of("printing.plate.inspect","printing.plate.failed"):List.of("printing.plate.inspect"),plateId,actor);
             body.put("directOnly",true);body.put("receiverIds",db.queryForList("SELECT user_id FROM sys_user WHERE user_name=? AND status='0' AND del_flag='0'",Long.class,plate.get("create_by")));
-            delivery.queue(action.equals("fail")?"printing.plate.failed":"printing.plate.released",plateId,cycle,body);
+            delivery.queue(action.equals("fail")?"printing.plate.failed":"printing.plate.released",plateId,cycle,body); // case-gate-allow: 网版动作 release/fail，非质检结果
             if(action.equals("release")) {
                 if(plate.get("version_id")==null){filmDemand.released(plateId,cycle,plate.get("plate_no").toString(),actor);return;}
                 var versions=new LinkedHashSet<Long>();versions.add(((Number)plate.get("version_id")).longValue());

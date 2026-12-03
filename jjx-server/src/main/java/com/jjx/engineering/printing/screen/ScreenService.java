@@ -445,7 +445,7 @@ public class ScreenService {
         PlateStatus after;
         String description;
         Map<String,Object> preview=null;
-        if (action.equals("release") || action.equals("fail")) {
+        if (action.equals("release") || action.equals("fail")) { // case-gate-allow: 网版动作 release/fail，非质检结果
             required(c.inspection(),500,"检验记录");
             description=c.inspection();
             after=inspect(before,action.equals("release"));
