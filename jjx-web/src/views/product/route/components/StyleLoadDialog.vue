@@ -82,7 +82,7 @@ import { ElMessage } from 'element-plus'
 import { filmModelApi } from '@/api/product/film'
 import { StyleStatusEnum } from '@/enums/product/film'
 import { ScreenPlateStatusEnum } from '@/enums/engineering/resource'
-import { pickChainPerStyle, type PrintChainRow } from './printChain'
+import { pickChainPerStyle, sortChainsByStyleNo, type PrintChainRow } from './printChain'
 
 const props = defineProps<{
   modelValue: boolean
@@ -141,7 +141,7 @@ async function load() {
     })
     const data = response?.data || {}
     total.value = Number(data.total) || 0
-    options.value = pickChainPerStyle(data.records || [])
+    options.value = sortChainsByStyleNo(pickChainPerStyle(data.records || []))
     selected.value = []
   } catch (reason: any) {
     error.value = reason?.message || '样式链查询失败'

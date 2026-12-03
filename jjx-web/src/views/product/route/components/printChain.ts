@@ -67,6 +67,17 @@ export function pickChainPerStyle(records: PrintChainRow[]): PrintChainRow[] {
   return [...picked.values()]
 }
 
+/** 批量加载顺序：样式号升序（自然排序，ST-...-0002 在 0010 前），同号再按名称。 */
+export function sortChainsByStyleNo(rows: PrintChainRow[]): PrintChainRow[] {
+  return [...(rows || [])].sort((left, right) => {
+    const byNo = String(left.styleNo || '').localeCompare(String(right.styleNo || ''), 'zh-Hans-CN', {
+      numeric: true,
+    })
+    if (byNo !== 0) return byNo
+    return String(left.name || '').localeCompare(String(right.name || ''), 'zh-Hans-CN')
+  })
+}
+
 /** 版位 → 结构页签；版位是自由文本，按标签精确匹配或包含匹配，匹配不到返回空串。 */
 export function structureTabForPosition(position: string | null | undefined, tabs: StructureTab[]): string {
   const text = String(position || '').trim()

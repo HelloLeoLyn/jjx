@@ -221,20 +221,26 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         Set<EngineeringRoutingItem> retained = Collections.newSetFromMap(new IdentityHashMap<>());
         Map<String, Integer> workflowSeqByCategory = new LinkedHashMap<>();
         Map<String, Integer> nextOrderByCategory = new HashMap<>();
+        // 展示序号按「结构 + 大类」独立计数（面板装配 1..N、面板印刷 1..N），与执行顺序分开。
+        Map<String, Integer> displayOrderByGroup = new HashMap<>();
+        Map<Long, Integer> oldDisplayOrders = oldDisplayOrders(oldParents);
+        Map<Long, String> plateNos = new HashMap<>();
         for (int i = 0; i < newParents.size(); i++) {
             EngineeringRoutingItemDTO np = newParents.get(i);
             EngineeringRoutingItem normalized = buildItem(np, oldRouting.getRoutingId());
             String category = normalized.getProcessCategory();
             int workflowSeq = workflowSeqByCategory.computeIfAbsent(category, key -> workflowSeqByCategory.size() + 1);
             int order = nextOrderByCategory.merge(category, 1, Integer::sum);
+            int displayOrder = displayOrderByGroup.merge(displayGroupKey(np.getMajorCategory(), category), 1, Integer::sum);
             EngineeringRoutingItem op = matches.get(i);
-            String label = routingItemLabel(np.getProcessName(), category, order);
+            String label = routingItemLabel(np.getProcessName(), np.getMajorCategory(), category, displayOrder,
+                    styleInfo(np.getFilmStyleJson()));
             if (op == null) {
                 changes.add("新增" + label + hoursSuffix(np));
                 continue;
             }
             retained.add(op);
-            diffRoutingItemFields(changes, label, op, np);
+            diffRoutingItemFields(changes, label, op, np, plateNos);
             changeRecorder.diff(changes, label + " 顺序", op.getProcessOrder(), order);
             changeRecorder.diff(changes, label + " 分组顺序", op.getWorkflowSeq(), workflowSeq);
 
@@ -250,7 +256,7 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
                     changes.add(label + " 新增作业项:" + itemName(nc));
                 } else {
                     retainedChildren.add(oc);
-                    diffRoutingItemFields(changes, childLabel, oc, nc);
+                    diffRoutingItemFields(changes, childLabel, oc, nc, plateNos);
                     changeRecorder.diff(changes, childLabel + " 顺序", oldChildren.indexOf(oc) + 1, j + 1);
                 }
             }
@@ -260,9 +266,29 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         }
         for (EngineeringRoutingItem op : oldParents) {
             if (!retained.contains(op)) {
-                changes.add("移除" + routingItemLabel(op.getProcessName(), op.getProcessCategory(), op.getProcessOrder()));
+                Integer displayOrder = oldDisplayOrders.get(op.getItemId());
+                changes.add("移除" + routingItemLabel(op.getProcessName(), op.getMajorCategory(), op.getProcessCategory(),
+                        displayOrder == null ? op.getProcessOrder() : displayOrder, styleInfo(op.getFilmStyleJson())));
             }
         }
+    }
+
+    /** 旧行展示序号：同结构同大类内按 workflow_seq / process_order 顺序编号，与存储执行序号分离。 */
+    private Map<Long, Integer> oldDisplayOrders(List<EngineeringRoutingItem> parents) {
+        List<EngineeringRoutingItem> ordered = new ArrayList<>(parents);
+        ordered.sort(Comparator
+                .comparingInt((EngineeringRoutingItem item) -> item.getWorkflowSeq() == null ? 0 : item.getWorkflowSeq())
+                .thenComparingInt(item -> item.getProcessOrder() == null ? 0 : item.getProcessOrder())
+                .thenComparingLong(item -> item.getItemId() == null ? 0L : item.getItemId()));
+        Map<String, Integer> counters = new HashMap<>();
+        Map<Long, Integer> result = new HashMap<>();
+        for (var item : ordered)
+            result.put(item.getItemId(), counters.merge(displayGroupKey(item.getMajorCategory(), item.getProcessCategory()), 1, Integer::sum));
+        return result;
+    }
+
+    private String displayGroupKey(String majorCategory, String category) {
+        return Objects.toString(majorCategory, "ASSEMBLY") + "|" + Objects.toString(category, "");
     }
 
     private List<EngineeringRoutingItem> matchRoutingItems(List<EngineeringRoutingItem> oldItems,
@@ -285,7 +311,7 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
                         match = sameRoutingItemIdentity(previous, next);
                         if (match && pass == 1) {
                             List<String> fieldChanges = new ArrayList<>();
-                            diffRoutingItemFields(fieldChanges, "", previous, next);
+                            diffRoutingItemFields(fieldChanges, "", previous, next, null);
                             match = fieldChanges.isEmpty();
                         }
                     }
@@ -313,7 +339,8 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
     }
 
     private void diffRoutingItemFields(List<String> changes, String label,
-                                       EngineeringRoutingItem oldItem, EngineeringRoutingItemDTO dto) {
+                                       EngineeringRoutingItem oldItem, EngineeringRoutingItemDTO dto,
+                                       Map<Long, String> plateNos) {
         // 对新值应用与保存一致的空值/无效工序ID规范化，不比较临时ID、时间戳或标准工序展示字段。
         EngineeringRoutingItem next = buildItem(dto, oldItem.getRoutingId());
         changeRecorder.diff(changes, label + " 关联标准工序", oldItem.getProcessId(), next.getProcessId());
@@ -330,9 +357,12 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         diffText(changes, label + " 前置依赖名称", oldItem.getPreconditionDisplay(), next.getPreconditionDisplay());
         changeRecorder.diff(changes, label + " 可选", oldItem.getIsOptional(), next.getIsOptional());
         changeRecorder.diff(changes, label + " 图案版本", oldItem.getArtworkVersionId(), next.getArtworkVersionId());
-        changeRecorder.diff(changes, label + " 菲林档案", oldItem.getFilmId(), next.getFilmId());
-        diffText(changes, label + " 样式快照", oldItem.getFilmStyleJson(), next.getFilmStyleJson());
-        changeRecorder.diff(changes, label + " 建议网版", oldItem.getDefaultPlateId(), next.getDefaultPlateId());
+        StyleInfo beforeStyle = styleInfo(oldItem.getFilmStyleJson());
+        StyleInfo afterStyle = styleInfo(next.getFilmStyleJson());
+        diffText(changes, label + " 样式", styleText(beforeStyle), styleText(afterStyle));
+        diffText(changes, label + " 菲林档案", filmText(beforeStyle, oldItem.getFilmId()), filmText(afterStyle, next.getFilmId()));
+        diffText(changes, label + " 建议网版", plateText(oldItem.getDefaultPlateId(), plateNos),
+                plateText(next.getDefaultPlateId(), plateNos));
         diffText(changes, label + " 固定印刷要求", oldItem.getPrintRequirements(), next.getPrintRequirements());
         diffRoutingParameters(changes, label, oldItem.getCustomProcessParams(), next.getCustomProcessParams());
     }
@@ -399,13 +429,68 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         return value == null ? BigDecimal.ZERO : value;
     }
 
-    private String routingItemLabel(String name, String category, Integer order) {
+    /** 展示口径：印刷行标「面板印刷第N道」，装配仍「面板第N道」；有冻结样式时带样式号/名称/档案号。 */
+    private String routingItemLabel(String name, String majorCategory, String category, Integer order, StyleInfo info) {
         String categoryName = Arrays.stream(com.jjx.product.enums.ProcessCategoryEnum.values())
                 .filter(item -> Objects.equals(item.getCode(), category))
                 .map(com.jjx.product.enums.ProcessCategoryEnum::getLabel)
                 .findFirst().orElse(StringUtils.hasText(category) ? category : "未分类");
-        return "工序:" + (StringUtils.hasText(name) ? name : "工序")
-                + "（" + categoryName + "第" + order + "道）";
+        String groupName = "PRINT".equals(majorCategory) ? categoryName + "印刷" : categoryName;
+        StringBuilder label = new StringBuilder("工序:")
+                .append(StringUtils.hasText(name) ? name : "工序")
+                .append("（").append(groupName).append("第").append(order == null ? 0 : order).append("道");
+        String style = styleText(info);
+        if (style != null) {
+            label.append("，样式 ").append(style);
+            if (info.filmNo() != null) label.append(" · 菲林 ").append(info.filmNo());
+        }
+        return label.append("）").toString();
+    }
+
+    private record StyleInfo(String styleNo, String styleName, String filmNo) {}
+
+    /** 从冻结快照取样式/档案身份；历史行没有快照时返回空，退回旧文案。 */
+    private StyleInfo styleInfo(String filmStyleJson) {
+        if (!StringUtils.hasText(filmStyleJson)) return new StyleInfo(null, null, null);
+        try {
+            JsonNode node = ROUTING_DIFF_JSON.readTree(filmStyleJson);
+            if (node == null || !node.isObject()) return new StyleInfo(null, null, null);
+            JsonNode styles = node.path("styles");
+            JsonNode style = styles.isArray() && !styles.isEmpty() ? styles.get(0) : null;
+            return new StyleInfo(blankToNull(style == null ? null : style.path("styleNo").asText(null)),
+                    blankToNull(style == null ? null : style.path("name").asText(null)),
+                    blankToNull(node.path("filmNo").asText(null)));
+        } catch (JsonProcessingException error) {
+            return new StyleInfo(null, null, null);
+        }
+    }
+
+    private String blankToNull(String value) {
+        return StringUtils.hasText(value) ? value : null;
+    }
+
+    private String styleText(StyleInfo info) {
+        if (info == null || info.styleNo() == null) return null;
+        return info.styleName() == null ? info.styleNo() : info.styleNo() + " " + info.styleName();
+    }
+
+    private String filmText(StyleInfo info, Long filmId) {
+        if (info != null && info.filmNo() != null) return info.filmNo();
+        return filmId == null ? null : "档案#" + filmId;
+    }
+
+    /** 建议网版显示版号；匹配探测阶段传 null 只比较 ID，避免逐候选查库。 */
+    private String plateText(Long plateId, Map<Long, String> plateNos) {
+        if (plateId == null) return null;
+        if (plateNos == null) return String.valueOf(plateId);
+        return plateNos.computeIfAbsent(plateId, id -> {
+            try {
+                Map<String, Object> row = filmQuery.plateLabels(List.of(id)).get(id);
+                return row == null ? "网版#" + id : Objects.toString(row.get("plateNo"), "网版#" + id);
+            } catch (RuntimeException error) {
+                return "网版#" + id;
+            }
+        });
     }
 
     private String itemName(EngineeringRoutingItemDTO item) {
@@ -416,13 +501,13 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         return StringUtils.hasText(item.getProcessName()) ? item.getProcessName() : "工序";
     }
 
-    /** 新增工序后缀：custom 工时非空时带 （人工X/机器Y），否则空串 */
+    /** 新增工序后缀：只在工时大于 0 时带 （人工X/机器Y），0 与空都省略。 */
     private String hoursSuffix(EngineeringRoutingItemDTO it) {
         String suffix = "";
-        if (it.getCustomLaborHours() != null) {
+        if (it.getCustomLaborHours() != null && it.getCustomLaborHours().signum() > 0) {
             suffix += "人工" + it.getCustomLaborHours().stripTrailingZeros().toPlainString();
         }
-        if (it.getCustomMachineHours() != null) {
+        if (it.getCustomMachineHours() != null && it.getCustomMachineHours().signum() > 0) {
             suffix += (suffix.isEmpty() ? "" : "/") + "机器"
                     + it.getCustomMachineHours().stripTrailingZeros().toPlainString();
         }

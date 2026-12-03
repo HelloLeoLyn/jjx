@@ -5,6 +5,7 @@ import {
   chainStyleName,
   clearChainFields,
   pickChainPerStyle,
+  sortChainsByStyleNo,
   structureTabForPosition,
   type PrintChainRow,
 } from '../printChain'
@@ -35,6 +36,15 @@ describe('印刷链共用规则', () => {
     expect(picked).toHaveLength(2)
     expect(picked.find((item) => item.styleId === 20)?.plateId).toBe(42)
     expect(picked.find((item) => item.styleId === 21)?.plateId).toBeNull()
+  })
+
+  it('批量加载按样式号升序（自然排序）', () => {
+    const sorted = sortChainsByStyleNo([
+      row({ styleNo: 'ST-2612-0010', styleId: 30 }),
+      row({ styleNo: 'ST-2612-0002', styleId: 20 }),
+      row({ styleNo: 'ST-2612-0001', styleId: 21 }),
+    ])
+    expect(sorted.map((item) => item.styleNo)).toEqual(['ST-2612-0001', 'ST-2612-0002', 'ST-2612-0010'])
   })
 
   it('印序为空或仍是上一个样式名时带出样式名称，手填名不覆盖', () => {
