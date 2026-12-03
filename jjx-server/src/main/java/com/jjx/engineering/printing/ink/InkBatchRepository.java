@@ -19,8 +19,8 @@ public class InkBatchRepository {
     public record Batch(long id, int revision, InkBatchStatus status, ObjectNode content) {}
 
     public Batch lock(long id) {
-        List<Batch> rows = jdbc.query("SELECT batch_id,revision,status,content_json,tank_no,color_no,remaining_grams FROM ink_batch WHERE batch_id=? FOR UPDATE",
-            (rs, n) -> {var value=parse(rs.getString(4));value.put("tankNo",rs.getString(5));value.put("colorNo",rs.getString(6));value.put("status",rs.getString(3));value.put("remainingGrams",rs.getBigDecimal(7));return new Batch(rs.getLong(1),rs.getInt(2),InkBatchStatus.valueOf(rs.getString(3)),value);},id);
+        List<Batch> rows = jdbc.query("SELECT batch_id,revision,status,content_json,tank_no,color_no,remaining_grams,product_id,source_type,source_id,source_no,source_process FROM ink_batch WHERE batch_id=? FOR UPDATE",
+            (rs, n) -> {var value=parse(rs.getString(4));value.put("tankNo",rs.getString(5));value.put("colorNo",rs.getString(6));value.put("status",rs.getString(3));value.put("remainingGrams",rs.getBigDecimal(7));putLinkage(value,rs);return new Batch(rs.getLong(1),rs.getInt(2),InkBatchStatus.valueOf(rs.getString(3)),value);},id);
         if(rows.isEmpty()) throw new BusinessException(404,"油墨调配记录不存在");
         Batch batch=rows.getFirst();
         var materials=json.createArrayNode();
@@ -32,8 +32,10 @@ public class InkBatchRepository {
     }
 
     public long create(ObjectNode value, String actor) {
-        jdbc.update("INSERT INTO ink_batch(tank_no,color_no,status,remaining_grams,revision,content_json,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,1,?,?,?,NOW(3),NOW(3))",
-            value.path("tankNo").asText(),value.path("colorNo").asText(),value.path("status").asText(),value.path("remainingGrams").decimalValue(),metadata(value),actor,actor);
+        jdbc.update("INSERT INTO ink_batch(tank_no,color_no,product_id,source_type,source_id,source_no,source_process,status,remaining_grams,revision,content_json,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,NOW(3),NOW(3))",
+            value.path("tankNo").asText(),value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),
+            longOrNull(value,"sourceId"),textOrNull(value,"sourceNo"),textOrNull(value,"sourceProcess"),
+            value.path("status").asText(),value.path("remainingGrams").decimalValue(),metadata(value),actor,actor);
         Long id=jdbc.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
         if(id==null) throw new BusinessException("新建调配记录失败");
         saveMaterials(id,value.path("materials"));
@@ -41,8 +43,10 @@ public class InkBatchRepository {
     }
 
     public void update(Batch before,ObjectNode value,String actor) {
-        int changed=jdbc.update("UPDATE ink_batch SET color_no=?,status=?,remaining_grams=?,revision=revision+1,content_json=?,update_by=?,update_time=NOW(3) WHERE batch_id=? AND revision=?",
-            value.path("colorNo").asText(),value.path("status").asText(),value.path("remainingGrams").decimalValue(),metadata(value),actor,before.id(),before.revision());
+        int changed=jdbc.update("UPDATE ink_batch SET color_no=?,product_id=?,source_type=?,source_id=?,source_no=?,source_process=?,status=?,remaining_grams=?,revision=revision+1,content_json=?,update_by=?,update_time=NOW(3) WHERE batch_id=? AND revision=?",
+            value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),
+            longOrNull(value,"sourceId"),textOrNull(value,"sourceNo"),textOrNull(value,"sourceProcess"),
+            value.path("status").asText(),value.path("remainingGrams").decimalValue(),metadata(value),actor,before.id(),before.revision());
         if(changed!=1) throw new BusinessException(409,"调配记录已变化，请刷新后重试");
         jdbc.update("DELETE FROM ink_batch_material WHERE batch_id=?",before.id());
         saveMaterials(before.id(),value.path("materials"));
@@ -54,8 +58,26 @@ public class InkBatchRepository {
             id,++line,item.hasNonNull("materialId")?item.path("materialId").asLong():null,item.path("name").asText(),item.path("weight").decimalValue());
     }
 
+    /** 产品/来源列与 JSON 快照同读，前端只需一套字段。 */
+    static void putLinkage(ObjectNode value, java.sql.ResultSet rs) throws java.sql.SQLException {
+        if (rs.getObject(8) != null) value.put("productId", rs.getLong(8));
+        if (rs.getString(9) != null) value.put("sourceType", rs.getString(9));
+        if (rs.getObject(10) != null) value.put("sourceId", rs.getLong(10));
+        if (rs.getString(11) != null) value.put("sourceNo", rs.getString(11));
+        if (rs.getString(12) != null) value.put("sourceProcess", rs.getString(12));
+    }
+
+    private static Long longOrNull(ObjectNode value, String key) {
+        return value.hasNonNull(key) ? value.path(key).asLong() : null;
+    }
+
+    private static String textOrNull(ObjectNode value, String key) {
+        return value.hasNonNull(key) && !value.path(key).asText().isBlank() ? value.path(key).asText() : null;
+    }
+
     private String metadata(ObjectNode value) {
-        ObjectNode copy=value.deepCopy();copy.remove(java.util.List.of("materials","totalGrams","tankNo","colorNo","status","remainingGrams"));return copy.toString();
+        ObjectNode copy=value.deepCopy();copy.remove(java.util.List.of("materials","totalGrams","tankNo","colorNo","status","remainingGrams",
+                "productId","productName","sourceType","sourceId","sourceNo","sourceProcess"));return copy.toString();
     }
 
     private ObjectNode parse(String raw) {

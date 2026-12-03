@@ -55,6 +55,29 @@ public class InkBatchService {
         value.put("colorNo",color(text(input.colorNo(),100,"色号",true)));
         value.put("colorSample",text(input.colorSample(),500,"色样",false));
         value.put("machineType",text(input.machineType(),100,"机种",false));
+        // 114A：机种即产品；存 product_id，机种文本留作打印快照。
+        if(input.productId()!=null) {
+            if(input.productId()<=0) throw new BusinessException("产品无效");
+            String productName=query.productName(input.productId());
+            if(productName==null) throw new BusinessException("产品不存在或已删除");
+            value.put("productId",input.productId());
+            if(value.path("machineType").asText().isBlank()) value.put("machineType",productName);
+        }
+        // 115A：来源三类；工单/规范必须带来源单号，手工可空。
+        InkBatchCommands.SourceType sourceType=input.sourceType();
+        if(sourceType==null&&(input.sourceId()!=null||(input.sourceNo()!=null&&!input.sourceNo().isBlank())))
+            sourceType=InkBatchCommands.SourceType.MANUAL;
+        if(sourceType!=null) {
+            value.put("sourceType",sourceType.name());
+            if(input.sourceId()!=null) {
+                if(input.sourceId()<=0) throw new BusinessException("来源单据ID无效");
+                value.put("sourceId",input.sourceId());
+            }
+            String sourceNo=text(input.sourceNo(),64,"来源单号",sourceType!=InkBatchCommands.SourceType.MANUAL);
+            if(!sourceNo.isBlank()) value.put("sourceNo",sourceNo);
+            String sourceProcess=text(input.sourceProcess(),200,"印刷步骤",false);
+            if(!sourceProcess.isBlank()) value.put("sourceProcess",sourceProcess);
+        }
         value.put("solvent",text(input.solvent(),300,"溶剂",false));
         value.put("worker",text(input.worker(),100,"调墨员",true));
         if(input.mixedDate()==null) throw new BusinessException("请填写调墨日期");

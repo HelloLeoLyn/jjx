@@ -9,7 +9,10 @@
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
     <el-table :data="rows" v-loading="loading" border>
       <el-table-column prop="tankNo" label="罐号" /><el-table-column prop="colorNo" label="色号" />
-      <el-table-column prop="machineType" label="机种" /><el-table-column prop="worker" label="调墨员" />
+      <el-table-column prop="machineType" label="机种" />
+      <el-table-column label="产品" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ row.productName || '-' }}</template></el-table-column>
+      <el-table-column label="来源" min-width="150"><template #default="{ row }"><el-tag v-if="row.sourceType" :type="InkSourceTypeEnum.getTagProps(row.sourceType).type">{{ InkSourceTypeEnum.getLabel(row.sourceType) }}</el-tag><span v-if="row.sourceNo"> {{ row.sourceNo }}</span><span v-else>-</span></template></el-table-column>
+      <el-table-column prop="worker" label="调墨员" />
       <el-table-column prop="mixedDate" label="调墨日期" /><el-table-column prop="remainingGrams" label="剩余(g)" />
       <el-table-column label="状态"><template #default="{ row }"><el-tag :type="InkBatchStatusEnum.getTagProps(row.status).type">{{ InkBatchStatusEnum.getLabel(row.status) }}</el-tag></template></el-table-column>
       <el-table-column label="操作" min-width="230"><template #default="{ row }">
@@ -43,7 +46,8 @@
                   </div>
                 </el-form-item>
               </el-col>
-              <el-col :span="12"><el-form-item label="机种"><el-input v-model="form.machineType" maxlength="100" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="产品"><ProductSelector :model-value="form.productId ?? null" :disabled="readOnly || saving || detailLoading" style="width: 100%" @update:model-value="(value: any) => (form.productId = value ?? null)" @change="onProductChange" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="机种"><el-input v-model="form.machineType" maxlength="100" placeholder="默认取产品名称，可改" /></el-form-item></el-col>
               <el-col v-if="colorHint" :span="24"><el-alert :type="colorHint.type" :title="colorHint.text" :closable="false" show-icon /></el-col>
             </el-row>
           </el-card>
@@ -56,6 +60,15 @@
               <el-col :span="12"><el-form-item label="剩余(g)" required><el-input-number v-model="form.remainingGrams" :min="0" :precision="3" style="width: 100%" /></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="状态"><el-select v-model="form.status" style="width: 100%"><el-option v-for="item in InkBatchStatusEnum.items" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
               <el-col :span="24"><el-form-item label="溶剂说明"><el-input v-model="form.solvent" maxlength="300" /></el-form-item></el-col>
+            </el-row>
+          </el-card>
+
+          <el-card shadow="never" class="section">
+            <template #header>调配来源</template>
+            <el-row :gutter="20">
+              <el-col :span="12"><el-form-item label="来源类型"><el-select v-model="form.sourceType" clearable placeholder="不指定（按手工处理）" style="width: 100%"><el-option v-for="item in InkSourceTypeEnum.items" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="来源单号" :required="needSourceNo"><el-input v-model="form.sourceNo" maxlength="64" :placeholder="sourceNoPlaceholder" /></el-form-item></el-col>
+              <el-col :span="24"><el-form-item label="印刷步骤"><el-input v-model="form.sourceProcess" maxlength="200" placeholder="如：丝印-正面" /></el-form-item></el-col>
             </el-row>
           </el-card>
 
@@ -104,15 +117,21 @@ import type { AutocompleteFetchSuggestions } from 'element-plus'
 import { inkBatchApi, type InkBatch, type InkBatchSave, type InkMaterial } from '@/api/engineering/inkBatch'
 import { materialApi } from '@/api/inventory/material'
 import { filmModelApi } from '@/api/product/film'
-import { InkBatchStatusEnum } from '@/enums/product/inkBatch'
+import { InkBatchStatusEnum, InkSourceTypeEnum } from '@/enums/product/inkBatch'
+import ProductSelector from '@/components/Selector/ProductSelector.vue'
 import { useUserStore } from '@/store/modules/user'
 import { useRoute } from 'vue-router'
 const user = useUserStore(), canEdit = computed(() => user.hasPermission('engineering:film:edit'))
-const empty = (): InkBatchSave => ({ tankNo: '', colorNo: '', colorSample: '', machineType: '', solvent: '', worker: '', mixedDate: '', remainingGrams: 0, status: InkBatchStatusEnum.AVAILABLE.value, materials: [{ name: '', weight: 1 }] })
+const empty = (): InkBatchSave => ({ tankNo: '', colorNo: '', colorSample: '', machineType: '', productId: null, sourceType: undefined, sourceId: undefined, sourceNo: '', sourceProcess: '', solvent: '', worker: '', mixedDate: '', remainingGrams: 0, status: InkBatchStatusEnum.AVAILABLE.value, materials: [{ name: '', weight: 1 }] })
 const form = ref(empty()), rows = ref<InkBatch[]>([]), history = ref<NonNullable<InkBatch['history']>>([])
 const route = useRoute()
 const keyword = ref(String(route.query.colorNo || '')), page = ref(1), total = ref(0), loading = ref(false), error = ref('')
 const visible = ref(false), editingId = ref<number>(), readOnly = ref(false), saving = ref(false), detailLoading = ref(false), formError = ref('')
+const needSourceNo = computed(() => !!form.value.sourceType && form.value.sourceType !== InkSourceTypeEnum.MANUAL.value)
+const sourceNoPlaceholder = computed(() => (form.value.sourceType === InkSourceTypeEnum.PRODUCTION_ORDER.value ? '生产工单号' : form.value.sourceType === InkSourceTypeEnum.WORK_SPEC.value ? '作业规范版本号' : '可选，无来源时留空'))
+function onProductChange(_value: unknown, product: any) {
+  if (product?.productName && !form.value.machineType) form.value.machineType = product.productName
+}
 const colorHint = ref<{ type: 'success' | 'warning'; text: string } | null>(null)
 const stylePickerVisible = ref(false), styleKeyword = ref(''), styleLoading = ref(false), styleOptions = ref<any[]>([])
 let generation = 0, detailGeneration = 0, materialGeneration = 0
@@ -171,6 +190,7 @@ async function checkColor(colorNo?: string) {
 async function save() {
   if (saving.value || detailLoading.value) return
   if (!form.value.tankNo.trim() || !form.value.colorNo.trim() || !form.value.worker.trim() || !form.value.mixedDate) { ElMessage.warning('请填写罐号、色号、调墨员和日期'); return }
+  if (needSourceNo.value && !String(form.value.sourceNo || '').trim()) { ElMessage.warning('生产工单/作业规范来源必须填写来源单号'); return }
   saving.value = true
   try { if (editingId.value) await inkBatchApi.update(editingId.value, form.value); else await inkBatchApi.create(form.value); ElMessage.success('调配记录已保存'); visible.value = false; await load(page.value) }
   catch (cause) { ElMessage.error(cause instanceof Error ? cause.message : '保存失败') }

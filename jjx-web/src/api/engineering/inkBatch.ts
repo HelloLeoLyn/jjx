@@ -5,6 +5,8 @@ export interface InkMaterial { materialId?: number; name: string; weight: number
 export interface InkBatch {
   batchId: number; revision: number; tankNo: string; colorNo: string; colorSample: string
   machineType: string; solvent: string; worker: string; mixedDate: string; remainingGrams: number
+  productId?: number | null; productName?: string | null
+  sourceType?: string | null; sourceId?: number | null; sourceNo?: string | null; sourceProcess?: string | null
   status: string; totalGrams?: number; materials: InkMaterial[]
   history?: { by: string; at: string; reason: string; before?: Record<string, unknown>; after: Record<string, unknown> }[]
 }
