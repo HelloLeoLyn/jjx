@@ -60,12 +60,37 @@ describe('样式停用影响确认', () => {
     wrapper.unmount()
   })
 
+  it('草稿路线行可换绑并按 ROUTING_ITEM 提交', async () => {
+    api.disableImpact.mockResolvedValue({
+      data: {
+        style: { styleId: 5, styleNo: 'ST5', name: '正面', status: 'ACTIVE', revision: 2 },
+        productId: 1,
+        groups: [
+          { type: 'ROUTING_ITEM', label: '工艺路线', writable: true, items: [{ itemId: 27, filmId: 1, processName: '反印小保护膜', routeCode: 'R-1', routeVersion: 'V1.0', approveStatus: 1, isCurrent: 0, editable: true, allowedActions: ['KEEP', 'REBIND'], recommended: 'KEEP' }] },
+        ],
+        summary: { FILM: 0, FILM_COPY: 0, SCREEN_PLATE: 0, SPEC_VERSION: 0, ROUTING_ITEM: 1 },
+      },
+    })
+    const wrapper = mountDialog()
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    state.reason = '换绑测试'
+    state.setAction(state.data.groups[0].items[0], 'ROUTING_ITEM', 'REBIND')
+    state.setRebind(state.data.groups[0].items[0], 'ROUTING_ITEM', 9)
+    await state.submit()
+    expect(api.applyDisableImpact).toHaveBeenCalledWith(
+      5,
+      expect.objectContaining({ items: [{ type: 'ROUTING_ITEM', id: 27, action: 'REBIND', rebindStyleId: 9 }] }),
+    )
+    wrapper.unmount()
+  })
+
   it('选择换绑后按 requestId 提交并带原因', async () => {
     const wrapper = mountDialog()
     await flushPromises()
     const state = (wrapper.vm as any).$.setupState
     state.reason = '色号录错'
-    state.selection[1].rebindStyleId = 9
+    state.setRebind(state.data.groups[0].items[0], 'FILM', 9)
     await state.submit()
     expect(api.applyDisableImpact).toHaveBeenCalledWith(
       5,

@@ -30,7 +30,7 @@
           </h4>
           <el-table :data="group.items" size="small" border>
             <el-table-column label="编号" width="160">
-              <template #default="{ row }">{{ row.filmNo || row.copyNo || row.plateNo || row.versionNo || row.itemId }}</template>
+              <template #default="{ row }">{{ row.routeLabel || row.filmNo || row.copyNo || row.plateNo || row.versionNo || row.itemId }}</template>
             </el-table-column>
             <el-table-column label="名称/说明" min-width="160">
               <template #default="{ row }">{{ row.name || row.processName || row.detail || '-' }}</template>
@@ -38,17 +38,18 @@
             <el-table-column v-if="group.writable" label="处置" width="280">
               <template #default="{ row }">
                 <el-select
-                  :model-value="actionOf(row)"
+                  :model-value="actionOf(row, group.type)"
                   style="width: 100%"
-                  @update:model-value="(value: any) => setAction(row, value)"
+                  @update:model-value="(value: any) => setAction(row, group.type, value)"
                 >
                   <el-option v-for="item in row.allowedActions || ['KEEP']" :key="item" :value="item"
                     :label="item === 'KEEP' ? '保持引用' : '换绑到其它样式'" />
                 </el-select>
                 <el-select
-                  v-if="actionOf(row) === 'REBIND'"
-                  v-model="selection[row.filmId].rebindStyleId"
+                  v-if="actionOf(row, group.type) === 'REBIND'"
+                  :model-value="rebindOf(row, group.type)"
                   placeholder="选择目标样式"
+                  @update:model-value="(value: any) => setRebind(row, group.type, value)"
                   style="width: 100%; margin-top: 6px"
                   filterable
                 >
@@ -92,19 +93,37 @@ const error = ref('')
 const reason = ref('')
 const data = ref<any>(null)
 const candidates = ref<any[]>([])
-const selection = reactive<Record<number, { action: string; rebindStyleId?: number }>>({})
+const selection = reactive<Record<string, { action: string; rebindStyleId?: number }>>({})
+
+function rowId(row: any, type: string) {
+  return Number(type === 'ROUTING_ITEM' ? row.itemId : row.filmId)
+}
+
+function rowKey(row: any, type: string) {
+  return `${type}:${rowId(row, type)}`
+}
 
 const totalCount = computed(() => {
   const summary = data.value?.summary || {}
   return Object.values(summary).reduce((sum: number, value: any) => sum + Number(value || 0), 0)
 })
 
-function actionOf(row: any) {
-  return selection[row.filmId]?.action || row.recommended || 'KEEP'
+function actionOf(row: any, type: string) {
+  return selection[rowKey(row, type)]?.action || row.recommended || 'KEEP'
 }
 
-function setAction(row: any, action: string) {
-  selection[row.filmId] = { action, rebindStyleId: action === 'REBIND' ? selection[row.filmId]?.rebindStyleId : undefined }
+function setAction(row: any, type: string, action: string) {
+  const key = rowKey(row, type)
+  selection[key] = { action, rebindStyleId: action === 'REBIND' ? selection[key]?.rebindStyleId : undefined }
+}
+
+function rebindOf(row: any, type: string) {
+  return selection[rowKey(row, type)]?.rebindStyleId
+}
+
+function setRebind(row: any, type: string, value: number) {
+  const key = rowKey(row, type)
+  selection[key] = { action: 'REBIND', rebindStyleId: value }
 }
 
 function newRequestId() {
@@ -128,7 +147,7 @@ async function load() {
     for (const group of data.value.groups || []) {
       if (!group.writable) continue
       for (const item of group.items || []) {
-        selection[item.filmId] = { action: item.recommended || 'KEEP' }
+        selection[rowKey(item, group.type)] = { action: item.recommended || 'KEEP' }
       }
     }
     const styles: any = await filmModelApi.styles({ pageSize: 200 })
@@ -156,13 +175,13 @@ async function submit() {
   for (const group of data.value.groups || []) {
     if (!group.writable) continue
     for (const item of group.items || []) {
-      const action = actionOf(item)
-      const rebindStyleId = selection[item.filmId]?.rebindStyleId
+      const action = actionOf(item, group.type)
+      const rebindStyleId = rebindOf(item, group.type)
       if (action === 'REBIND' && !rebindStyleId) {
-        ElMessage.warning(`档案 ${item.filmNo} 尚未选择换绑目标样式`)
+        ElMessage.warning(`${group.label} ${item.filmNo || item.processName || item.itemId} 尚未选择换绑目标样式`)
         return
       }
-      items.push({ type: 'FILM', id: Number(item.filmId), action, rebindStyleId })
+      items.push({ type: group.type, id: rowId(item, group.type), action, rebindStyleId })
     }
   }
   saving.value = true

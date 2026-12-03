@@ -36,6 +36,13 @@ class StyleDisableImpactServiceTest {
                 json.readTree("{\"sources\":[{\"styles\":{\"styleIds\":[3,9]}}]}"), 7, "ST-7"));
     }
 
+    @Test void onlyDraftOrRejectedNonCurrentRouteIsEditable() {
+        assertTrue(StyleDisableImpactService.routeEditable(java.util.Map.of("approveStatus", 1, "isCurrent", 0)));
+        assertTrue(StyleDisableImpactService.routeEditable(java.util.Map.of("approveStatus", 4, "isCurrent", 0)));
+        assertFalse(StyleDisableImpactService.routeEditable(java.util.Map.of("approveStatus", 3, "isCurrent", 0)));
+        assertFalse(StyleDisableImpactService.routeEditable(java.util.Map.of("approveStatus", 1, "isCurrent", 1)));
+    }
+
     @Test void ignoresUnrelatedTextFields() throws Exception {
         assertFalse(StyleDisableImpactService.references(
                 json.readTree("{\"note\":\"ST-7\",\"colorNo\":\"7\"}"), 7, "ST-7"));

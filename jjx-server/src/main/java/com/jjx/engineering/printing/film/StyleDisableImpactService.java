@@ -2,6 +2,8 @@ package com.jjx.engineering.printing.film;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.system.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
@@ -87,9 +89,14 @@ public class StyleDisableImpactService {
             if (!references(parse(row.get("filmStyleJson")), styleId, styleNo)) continue;
             Map<String, Object> item = new LinkedHashMap<>(row);
             item.remove("filmStyleJson");
-            item.put("allowedActions", List.of("KEEP"));
+            item.remove("printRequirements");
+            boolean editable = routeEditable(row);
+            item.put("editable", editable);
+            item.put("routeLabel", Objects.toString(row.get("routingCode"), "") + " "
+                    + Objects.toString(row.get("routingVersion"), "") + "（" + routeState(row) + "）");
+            item.put("allowedActions", editable ? List.of("KEEP", "REBIND") : List.of("KEEP"));
             item.put("recommended", "KEEP");
-            item.put("detail", "路线版本引用，只读；如需替换请新建路线版本");
+            item.put("detail", editable ? "草稿路线，可换绑" : "已审批/现行路线，只读；如需替换请新建路线版本");
             routes.add(item);
         }
 
@@ -98,7 +105,7 @@ public class StyleDisableImpactService {
                 group("FILM_COPY", "实体片", false, copies),
                 group("SCREEN_PLATE", "网版", false, plates),
                 group("SPEC_VERSION", "规范版本", false, specs),
-                group("ROUTING_ITEM", "工艺路线", false, routes));
+                group("ROUTING_ITEM", "工艺路线", true, routes));
         Map<String, Integer> summary = new LinkedHashMap<>();
         summary.put("FILM", filmItems.size());
         summary.put("FILM_COPY", copies.size());
@@ -145,13 +152,28 @@ public class StyleDisableImpactService {
 
         Map<Long, String> actions = new LinkedHashMap<>();
         Map<Long, Long> rebinds = new LinkedHashMap<>();
+        Map<Long, Long> routeRebinds = new LinkedHashMap<>();
         if (input.items() != null) for (Item item : input.items()) {
             if (item == null || item.id() == null) continue;
             String type = Objects.toString(item.type(), "").toUpperCase(Locale.ROOT);
-            if (!"FILM".equals(type)) throw new BusinessException("只有档案支持处置动作");
-            if (!filmById.containsKey(item.id())) throw new BusinessException("档案不在该样式的影响范围内（filmId=" + item.id() + "）");
             String action = Objects.toString(item.action(), "KEEP").toUpperCase(Locale.ROOT);
             if (!ACTIONS.contains(action)) throw new BusinessException("处置动作只能是保持或换绑");
+            if ("ROUTING_ITEM".equals(type)) {
+                Map<String, Object> routeItem = query.routingItem(item.id());
+                if (routeItem == null) throw new BusinessException("工序行不存在（itemId=" + item.id() + "）");
+                if (!references(parse(routeItem.get("filmStyleJson")), styleId, styleNo))
+                    throw new BusinessException("工序行未引用该样式（itemId=" + item.id() + "）");
+                if (!routeEditable(routeItem)) throw new BusinessException("路线已审批或已现行，不能在此换绑（itemId=" + item.id() + "）");
+                if ("REBIND".equals(action)) {
+                    if (item.rebindStyleId() == null) throw new BusinessException("换绑必须选择目标样式");
+                    Long filmId = routeItem.get("filmId") instanceof Number number ? number.longValue() : null;
+                    validateRebindTarget(item.rebindStyleId(), styleProduct, filmId);
+                    routeRebinds.put(item.id(), item.rebindStyleId());
+                }
+                continue;
+            }
+            if (!"FILM".equals(type)) throw new BusinessException("不支持的处置对象类型：" + type);
+            if (!filmById.containsKey(item.id())) throw new BusinessException("档案不在该样式的影响范围内（filmId=" + item.id() + "）");
             actions.put(item.id(), action);
             if ("REBIND".equals(action)) {
                 if (item.rebindStyleId() == null) throw new BusinessException("换绑必须选择目标样式");
@@ -216,6 +238,16 @@ public class StyleDisableImpactService {
             applied.add(row);
         }
 
+        for (var entry : routeRebinds.entrySet()) {
+            rebindRouteItem(entry.getKey(), styleId, styleNo, entry.getValue(), user);
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("type", "ROUTING_ITEM");
+            row.put("itemId", entry.getKey());
+            row.put("action", "REBIND");
+            row.put("rebindStyleId", entry.getValue());
+            applied.add(row);
+        }
+
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("styleId", styleId);
         result.put("styleNo", styleNo);
@@ -257,6 +289,106 @@ public class StyleDisableImpactService {
     /** 递归查找引用：支持 styleId / styleNo / styleIds 三种写法（实现见 StyleRefs）。 */
     static boolean references(JsonNode node, long styleId, String styleNo) {
         return StyleRefs.references(node, styleId, styleNo);
+    }
+
+    private static String routeState(Map<String, Object> row) {
+        boolean current = row.get("isCurrent") instanceof Number number && number.intValue() == 1;
+        if (current) return "现行";
+        int status = row.get("approveStatus") instanceof Number number ? number.intValue() : 0;
+        return switch (status) {
+            case 1 -> "草稿";
+            case 2 -> "待审批";
+            case 3 -> "已批准";
+            case 4 -> "已拒绝";
+            case 5 -> "已取消";
+            default -> "未知";
+        };
+    }
+
+    /** 草稿/被拒且非现行的路线才允许在这里换绑。 */
+    static boolean routeEditable(Map<String, Object> row) {
+        if (row == null) return false;
+        boolean current = row.get("isCurrent") instanceof Number number && number.intValue() == 1;
+        if (current) return false;
+        int status = row.get("approveStatus") instanceof Number number ? number.intValue() : 0;
+        return status == 1 || status == 4;
+    }
+
+    private void validateRebindTarget(long targetStyleId, Long styleProduct, Long filmId) {
+        Map<String, Object> target = query.style(targetStyleId);
+        if (target == null) throw new BusinessException("换绑目标样式不存在（styleId=" + targetStyleId + "）");
+        if (!"ACTIVE".equals(Objects.toString(target.get("status"), "")))
+            throw new BusinessException("换绑目标样式未启用（styleId=" + targetStyleId + "）");
+        Long targetProduct = target.get("productId") instanceof Number number ? number.longValue() : null;
+        if (styleProduct != null && targetProduct != null && !styleProduct.equals(targetProduct))
+            throw new BusinessException("换绑目标与当前样式不属于同一产品");
+        if (filmId != null && filmId > 0 && !query.styleLinked(filmId, targetStyleId))
+            throw new BusinessException("换绑目标样式不在该工序所在档案内（filmId=" + filmId + "）");
+    }
+
+    private void rebindRouteItem(long itemId, long oldStyleId, String oldStyleNo, long targetStyleId, String user) {
+        Map<String, Object> row = query.routingItem(itemId);
+        if (row == null) throw new BusinessException("工序行不存在（itemId=" + itemId + "）");
+        if (!routeEditable(row)) throw new BusinessException("路线已审批或已现行，不能在此换绑（itemId=" + itemId + "）");
+        Map<String, Object> target = query.style(targetStyleId);
+        ObjectNode filmRoot = asObject(row.get("filmStyleJson"));
+        if (filmRoot == null) throw new BusinessException("工序行样式数据无法解析（itemId=" + itemId + "）");
+        boolean replaced = replaceStyleEntry(filmRoot.path("styles"), oldStyleId, oldStyleNo, target);
+        ObjectNode requestRoot = asObject(row.get("printRequirements"));
+        if (requestRoot != null) replaceStyleEntry(requestRoot.path("styles"), oldStyleId, oldStyleNo, target);
+        if (!replaced) throw new BusinessException("工序行未找到该样式引用（itemId=" + itemId + "）");
+        if (requestRoot != null) recomputeMesh(requestRoot, filmRoot.path("styles"));
+        jdbc.update("UPDATE engineering_routing_item SET film_style_json=?, print_requirements=?, update_time=NOW() WHERE detail_id=?",
+                filmRoot.toString(), requestRoot == null ? null : requestRoot.toString(), itemId);
+        jdbc.update("""
+                INSERT INTO engineering_resource_maintenance(resource_type,resource_id,action_type,before_status,after_status,
+                  successor_type,successor_id,description,operator)
+                VALUES('ROUTING_ITEM',?,'REBIND',?,'ACTIVE','STYLE',?,?,?)
+                """, itemId, oldStyleNo, targetStyleId, "停用样式换绑路线：工序行 " + itemId + " " + oldStyleNo + " → " + targetStyleId, user);
+    }
+
+    private static ObjectNode asObject(Object raw) {
+        JsonNode node = parse(raw);
+        if (node != null && node.isTextual()) node = parse(node.asText());
+        return node instanceof ObjectNode object ? object : null;
+    }
+
+    private static boolean replaceStyleEntry(JsonNode styles, long oldStyleId, String oldStyleNo, Map<String, Object> target) {
+        if (!(styles instanceof ArrayNode array)) return false;
+        boolean replaced = false;
+        for (JsonNode element : array) {
+            if (!(element instanceof ObjectNode object)) continue;
+            JsonNode idNode = object.get("styleId");
+            JsonNode noNode = object.get("styleNo");
+            boolean match = (idNode != null && idNode.isNumber() && idNode.asLong() == oldStyleId)
+                    || (noNode != null && noNode.isTextual() && oldStyleNo != null && oldStyleNo.equals(noNode.asText()));
+            if (!match) continue;
+            object.put("styleId", ((Number) target.get("styleId")).longValue());
+            object.put("styleNo", Objects.toString(target.get("styleNo"), ""));
+            if (target.get("name") != null) object.put("name", Objects.toString(target.get("name")));
+            String colorNo = Objects.toString(target.get("colorNo"), "");
+            if (object.has("colorNo")) object.put("colorNo", colorNo);
+            if (object.has("inkColor")) object.put("inkColor", colorNo);
+            if (target.get("mesh") instanceof Number mesh) object.put("mesh", mesh.intValue());
+            if (object.has("finish")) object.put("finish", target.get("finish") == null ? null : Objects.toString(target.get("finish")));
+            if (object.has("printSide")) object.put("printSide", target.get("printSide") == null ? null : Objects.toString(target.get("printSide")));
+            replaced = true;
+        }
+        return replaced;
+    }
+
+    private static void recomputeMesh(ObjectNode requestRoot, JsonNode filmStyles) {
+        int min = Integer.MAX_VALUE, max = Integer.MIN_VALUE;
+        for (JsonNode style : filmStyles) {
+            JsonNode mesh = style.get("mesh");
+            if (mesh == null || !mesh.isNumber()) continue;
+            int value = mesh.asInt();
+            min = Math.min(min, value);
+            max = Math.max(max, value);
+        }
+        if (min == Integer.MAX_VALUE) return;
+        requestRoot.put("meshMin", min);
+        requestRoot.put("meshMax", max);
     }
 
     private static String toJson(Object value) {

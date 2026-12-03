@@ -255,11 +255,26 @@ public class FilmQuery {
     List<Map<String, Object>> routingItemsReferencing(String styleNo, long styleId) {
         String no = styleNo == null ? "" : styleNo;
         return jdbc.queryForList("""
-            SELECT detail_id AS itemId, routing_id AS routingId, process_name AS processName, film_style_json AS filmStyleJson
-            FROM engineering_routing_item
-            WHERE film_style_json IS NOT NULL AND (film_style_json LIKE ? OR film_style_json LIKE ?)
-            ORDER BY detail_id
+            SELECT i.detail_id AS itemId, i.routing_id AS routingId, i.process_name AS processName,
+                   i.film_id AS filmId, i.film_style_json AS filmStyleJson, i.print_requirements AS printRequirements,
+                   r.routing_code AS routingCode, r.routing_version AS routingVersion,
+                   r.is_current AS isCurrent, r.approve_status AS approveStatus
+            FROM engineering_routing_item i JOIN engineering_routing r ON r.routing_id=i.routing_id
+            WHERE i.film_style_json IS NOT NULL AND (i.film_style_json LIKE ? OR i.film_style_json LIKE ?)
+            ORDER BY i.detail_id
             """, "%" + no + "%", "%" + styleId + "%");
+    }
+
+    Map<String, Object> routingItem(long itemId) {
+        var rows = jdbc.queryForList("""
+            SELECT i.detail_id AS itemId, i.routing_id AS routingId, i.process_name AS processName,
+                   i.film_id AS filmId, i.film_style_json AS filmStyleJson, i.print_requirements AS printRequirements,
+                   r.routing_code AS routingCode, r.routing_version AS routingVersion,
+                   r.is_current AS isCurrent, r.approve_status AS approveStatus
+            FROM engineering_routing_item i JOIN engineering_routing r ON r.routing_id=i.routing_id
+            WHERE i.detail_id=?
+            """, itemId);
+        return rows.isEmpty() ? null : rows.getFirst();
     }
 
     boolean styleLinked(long filmId, long styleId) {
