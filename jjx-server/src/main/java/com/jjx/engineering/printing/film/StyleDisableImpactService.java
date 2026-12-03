@@ -202,7 +202,7 @@ public class StyleDisableImpactService {
                 jdbc.update("""
                         INSERT INTO engineering_resource_maintenance(resource_type,resource_id,action_type,before_status,after_status,
                           description,operator)
-                        VALUES('FILM',?,'KEEP',?,?,'停用样式保留引用：' + ?,?)
+                        VALUES('FILM',?,'KEEP',?,?,CONCAT('停用样式保留引用：',?),?)
                         """, filmId, styleNo, styleNo, styleNo, user);
             }
             Map<String, Object> row = new LinkedHashMap<>();
