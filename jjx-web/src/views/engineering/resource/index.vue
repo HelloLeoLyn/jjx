@@ -83,24 +83,25 @@
       </template>
     </el-card>
 
-    <el-drawer v-model="drawingVisible" title="刀模图纸" size="640px">
+    <el-drawer v-model="drawingVisible" title="刀模图纸" direction="btt" size="60%">
       <div class="usage-head">
         <span class="muted">{{ drawingDie?.die_no }} {{ drawingDie?.die_name }}</span>
         <el-upload v-hasPermi="['engineering:die-resource:edit']" :show-file-list="false" :http-request="uploadDrawing">
           <el-button type="primary" size="small" :loading="drawingUploading">上传图纸</el-button>
         </el-upload>
       </div>
-      <el-table :data="drawings" border v-loading="drawingLoading">
-        <el-table-column prop="fileName" label="文件" min-width="220" show-overflow-tooltip />
-        <el-table-column label="大小" width="90"><template #default="{row}">{{ fileSizeText(row.fileSize) }}</template></el-table-column>
-        <el-table-column prop="createBy" label="上传人" width="100" />
-        <el-table-column prop="createTime" label="上传时间" width="160" />
-        <el-table-column label="操作" width="140"><template #default="{row}">
-          <el-button link type="primary" @click="openDrawing(row)">下载</el-button>
+      <el-table :data="drawingRows" border v-loading="drawingLoading">
+        <el-table-column prop="fileName" label="文件" min-width="320" show-overflow-tooltip />
+        <el-table-column label="大小" width="110"><template #default="{row}">{{ fileSizeText(row.fileSize) }}</template></el-table-column>
+        <el-table-column prop="createBy" label="上传人" width="110" />
+        <el-table-column prop="createTime" label="上传时间" width="170" />
+        <el-table-column label="操作" width="220"><template #default="{row}">
+          <el-button v-if="row.preview" link type="primary" @click="previewDrawing(row)">预览</el-button>
+          <el-button link type="primary" @click="downloadDrawing(row)">{{ row.pair ? '下载原图' : '下载' }}</el-button>
           <el-button v-hasPermi="['engineering:die-resource:edit']" link type="danger" @click="removeDrawing(row)">删除</el-button>
         </template></el-table-column>
       </el-table>
-      <p v-if="!drawingLoading && !drawings.length" class="muted">还没有图纸；支持图片、PDF、DWG 等，单个文件不超过 10MB。</p>
+      <p v-if="!drawingLoading && !drawingRows.length" class="muted">还没有图纸；支持图片、PDF、DWG 等，单个文件不超过 10MB。</p>
     </el-drawer>
 
     <el-drawer v-model="usageVisible" title="刀模使用记录" size="720px">
@@ -171,13 +172,14 @@
 import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import dayjs from 'dayjs'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { download } from '@/utils/format'
 import { engineeringResourceApi as api } from '@/api/engineering/resource'
 import { searchProduct } from '@/api/product'
 import { attachmentApi } from '@/api/system/attachment'
 import { DieActionEnum, DieStatusEnum, DieUsageStatusEnum, DieUsageActionEnum, ScreenFrameStatusEnum } from '@/enums/engineering/resource'
 import type { TableAction } from '@/components/common-ui/TableActionColumn/types'
+import { buildDieDrawingRows, type DieDrawingRow } from './drawingRows'
 
 defineOptions({ name: 'EngineeringResource' })
 const route=useRoute()
@@ -200,6 +202,7 @@ function resourceStatusLabel(value:string){return DieStatusEnum.getItem(value)?.
 const borrowVisible=ref(false),borrowSaving=ref(false),borrowDieRow=ref<any>(null),borrowForm=reactive<any>({borrower:'',quantity:1,dueDate:'',orderNo:'',remark:''})
 const borrowMaximum=computed(()=>borrowDieRow.value?.quantity==null?99:Math.max(1,Number(borrowDieRow.value.quantity)))
 const drawingVisible=ref(false),drawings=ref<any[]>([]),drawingDie=ref<any>(null),drawingLoading=ref(false),drawingUploading=ref(false)
+const drawingRows=computed(()=>buildDieDrawingRows(drawings.value))
 const dieForm=reactive<any>({machineModels:[]}),actionForm=reactive<any>({actionType:DieActionEnum.REPAIR.value,description:'',newDieNo:''})
 const history=ref<any[]>([]),actionDieId=ref(0)
 const frameActions:TableAction<any>[]=[
@@ -362,10 +365,19 @@ async function uploadDrawing(options:any){
   }catch(e:any){ElMessage.error(e?.message||'上传失败')}
   finally{drawingUploading.value=false}
 }
-function openDrawing(row:any){ window.open(attachmentApi.downloadUrl(row.id),'_blank') }
-async function removeDrawing(row:any){
-  try{ await attachmentApi.remove(row.id); ElMessage.success('已删除'); await showDrawings(drawingDie.value) }
-  catch(e:any){ElMessage.error(e?.message||'删除失败')}
+function previewDrawing(row:DieDrawingRow){ if(row.preview) window.open(attachmentApi.downloadUrl(row.preview.id),'_blank') }
+function downloadDrawing(row:DieDrawingRow){ const file=row.original||row.preview; if(file) window.open(attachmentApi.downloadUrl(file.id),'_blank') }
+async function removeDrawing(row:DieDrawingRow){
+  if(row.files.length>1){
+    try{
+      await ElMessageBox.confirm(`删除「${row.fileName}」时原图与预览会一起删除，确定删除？`,'删除图纸',{type:'warning',confirmButtonText:'删除',cancelButtonText:'取消'})
+    }catch{ return }
+  }
+  try{
+    for(const file of row.files) await attachmentApi.remove(file.id)
+    ElMessage.success('已删除')
+  }catch(e:any){ ElMessage.error(e?.message||'删除失败') }
+  finally{ await showDrawings(drawingDie.value) }
 }
 function fileSizeText(size:any){
   const n=Number(size||0)
