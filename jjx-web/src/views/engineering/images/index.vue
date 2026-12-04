@@ -122,13 +122,24 @@
                     }}<template v-if="current.assocNo"> · {{ current.assocNo }}</template>
                   </span>
                 </div>
-                <div class="preview-box">
-                  <el-image
+                <div
+                  class="preview-canvas"
+                  @wheel.prevent="onWheel"
+                  @pointerdown="onPointerDown"
+                  @pointermove="onPointerMove"
+                  @pointerup="onPointerUp"
+                  @pointerleave="onPointerUp"
+                  @dblclick="toggleFit"
+                >
+                  <img
                     v-if="current.image"
+                    :key="current.attachmentId"
                     :src="url(current)"
-                    fit="contain"
-                    :preview-src-list="[url(current)]"
-                    preview-teleported
+                    class="preview-img"
+                    :class="viewMode"
+                    :style="imageStyle"
+                    draggable="false"
+                    alt=""
                   />
                   <iframe v-else-if="isPdf(current)" :src="url(current)" title="PDF 预览" />
                   <div v-else class="no-preview">
@@ -136,6 +147,14 @@
                     <span>该格式不支持在线预览</span>
                     <el-button type="primary" link @click="download(current)">下载文件</el-button>
                   </div>
+                </div>
+                <div v-if="current.image" class="preview-toolbar">
+                  <el-button size="small" @click="fitView">适应窗口</el-button>
+                  <el-button size="small" @click="actualSize">1:1</el-button>
+                  <el-button size="small" @click="zoomBy(1.2)">＋</el-button>
+                  <el-button size="small" @click="zoomBy(1 / 1.2)">－</el-button>
+                  <el-button size="small" @click="openFull">全屏</el-button>
+                  <span class="zoom-text">{{ Math.round(scale * 100) }}%</span>
                 </div>
                 <div class="preview-meta">
                   <span>大小：{{ formatSize(current.fileSize) }}</span>
@@ -177,7 +196,13 @@
             </section>
           </div>
 
-          <el-table :data="rows" border size="small" class="image-table">
+          <div class="table-head">
+            <span>图片记录（{{ imageTotal }}）</span>
+            <el-button link type="primary" @click="tableVisible = !tableVisible">{{
+              tableVisible ? '收起列表' : '展开列表'
+            }}</el-button>
+          </div>
+          <el-table v-show="tableVisible" :data="rows" border size="small" height="220" class="image-table">
             <el-table-column prop="name" label="图片名称" min-width="220" show-overflow-tooltip />
             <el-table-column label="图片类型" width="150">
               <template #default="{ row }">
@@ -278,7 +303,7 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Document } from '@element-plus/icons-vue'
@@ -322,6 +347,18 @@ const imageTotal = ref(0)
 const imagePage = ref(1)
 const imageSize = 12
 const current = ref<EngineeringImage | null>(null)
+const tableVisible = ref(true)
+const viewMode = ref<'fit' | 'manual'>('fit')
+const scale = ref(1)
+const offsetX = ref(0)
+const offsetY = ref(0)
+const dragging = ref(false)
+let dragOrigin = { x: 0, y: 0, ox: 0, oy: 0 }
+const imageStyle = computed(() =>
+  viewMode.value === 'manual'
+    ? { transform: `translate(${offsetX.value}px, ${offsetY.value}px) scale(${scale.value})` }
+    : {}
+)
 const typeVisible = ref(false)
 const typeSaving = ref(false)
 const typeTarget = ref<EngineeringImage | null>(null)
@@ -516,6 +553,63 @@ async function submitUpload() {
     uploadSaving.value = false
   }
 }
+
+function fitView() {
+  viewMode.value = 'fit'
+  scale.value = 1
+  offsetX.value = 0
+  offsetY.value = 0
+  dragging.value = false
+}
+
+function actualSize() {
+  viewMode.value = 'manual'
+  scale.value = 1
+  offsetX.value = 0
+  offsetY.value = 0
+}
+
+function zoomBy(factor: number) {
+  viewMode.value = 'manual'
+  scale.value = Math.min(8, Math.max(0.1, scale.value * factor))
+}
+
+function onWheel(event: WheelEvent) {
+  if (!current.value?.image) return
+  viewMode.value = 'manual'
+  scale.value = Math.min(8, Math.max(0.1, scale.value * (event.deltaY < 0 ? 1.1 : 1 / 1.1)))
+}
+
+function onPointerDown(event: PointerEvent) {
+  if (viewMode.value !== 'manual' || !current.value?.image) return
+  dragging.value = true
+  dragOrigin = { x: event.clientX, y: event.clientY, ox: offsetX.value, oy: offsetY.value }
+  ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
+}
+
+function onPointerMove(event: PointerEvent) {
+  if (!dragging.value) return
+  offsetX.value = dragOrigin.ox + (event.clientX - dragOrigin.x)
+  offsetY.value = dragOrigin.oy + (event.clientY - dragOrigin.y)
+}
+
+function onPointerUp() {
+  dragging.value = false
+}
+
+function toggleFit() {
+  if (viewMode.value === 'fit') actualSize()
+  else fitView()
+}
+
+function openFull() {
+  if (current.value) window.open(url(current.value), '_blank')
+}
+
+watch(
+  () => current.value?.attachmentId,
+  () => fitView()
+)
 
 function pixelText(row: EngineeringImage) {
   if (!row.image || !row.width || !row.height) return '—'
@@ -744,5 +838,138 @@ onBeforeUnmount(() => {
 }
 .image-table {
   margin-top: 4px;
+}
+
+/* 1600 宽布局覆盖 */
+.image-workspace {
+  height: calc(100vh - 110px);
+  min-height: 640px;
+  display: flex;
+  flex-direction: column;
+}
+.workspace-layout {
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: 240px minmax(0, 1fr);
+  align-items: stretch;
+}
+.product-panel {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.product-list {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+.image-panel {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px;
+}
+.image-body {
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.preview-pane,
+.thumb-pane {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+}
+.preview-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: #1f2329;
+  border-radius: 6px;
+  touch-action: none;
+}
+.preview-img.fit {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+.preview-img.manual {
+  max-width: none;
+  max-height: none;
+  transform-origin: center center;
+  will-change: transform;
+  user-select: none;
+  cursor: grab;
+}
+.preview-canvas iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+}
+.preview-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.zoom-text {
+  margin-left: 4px;
+  font-size: 12px;
+  color: #8a97a9;
+}
+.thumb-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  overflow: auto;
+}
+.thumb img {
+  height: 92px;
+}
+.table-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 4px 0 6px;
+  font-size: 13px;
+  color: #5b6b7f;
+}
+@media (max-width: 1280px) {
+  .workspace-layout {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+  .image-body {
+    grid-template-columns: minmax(0, 1fr) 260px;
+  }
+  .thumb-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 960px) {
+  .workspace-layout {
+    grid-template-columns: 1fr;
+  }
+  .product-panel {
+    max-height: 260px;
+  }
+  .image-body {
+    grid-template-columns: 1fr;
+  }
+  .thumb-pane {
+    max-height: 260px;
+  }
 }
 </style>
