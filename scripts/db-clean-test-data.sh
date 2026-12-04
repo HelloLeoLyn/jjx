@@ -64,7 +64,7 @@ usage() {
 危险等级: 🟢 无参数/--domains=只读体检（不写库）／🔴 --execute 真清理（体检 → 校验手工备份 → 人工确认 → 执行）
 前置: --execute 必须在终端手工执行（agent/管道一律拒绝）；确认方式=手工输入库名 jjx_erp_db；BACKUP_DIR（默认仓库内 jjx-docs/sql/backups/）里要有今天的全库备份（或用 --backup 指定）；备份必须排除 hr_employee
 域参数: --domains <逗号分隔>，可选 purchase / inventory / quality；可组合，域模式不清理 sys_task
-印刷口径: 全量清理包含菲林主档/版本/实体片/申请、网框/绷网/网版及关联履历和附件引用；刀模保留；域模式不清印刷
+印刷口径: 全量清理包含菲林主档/版本/实体片/申请、网框/绷网/网版及关联履历和附件引用；刀模及刀模引用图保留，仅解除刀模附件上的旧产品ID/编码；域模式不清印刷、不解除产品关联
 保留口径: 库位、生产设备、门户语言配置在全量/域模式都保留，执行前后校验三表行数一致
 产品口径: 全量清理一律包含全部产品资料（分类/配置模型/选项 + 产品附件）及无业务引用的 PRODUCT 库存身份；不能区分正式与测试产品。--include-products 保留兼容、等价默认；域模式不含产品。
 用法:
@@ -363,7 +363,20 @@ fi
 
 check_retained_product_refs() {
   [ "$INCLUDE_PRODUCTS" -eq 1 ] || return 0
-  local refs t column n clear x blocked=0
+  local refs t column n clear x i ref_filter='' blocked=0
+  # dev-20261204-017：只排除实际计划中按来源整组删除的引用；其余来源继续阻断。
+  # 不按 document_type 放行，避免其他业务来源的“刀模图”绕过检查。
+  for i in "${!DELETE_TABLES[@]}"; do
+    [ "${DELETE_TABLES[$i]}" = "sys_attachment_ref" ] || continue
+    x="${DELETE_WHERES[$i]}"
+    if [[ "$x" == source_type\ =\ * || "$x" == source_type\ IN\ * ]]; then
+      ref_filter+=" AND NOT ($x)"
+    fi
+  done
+  n="$(db_count "SELECT COUNT(*) FROM (SELECT attachment_id,source_id FROM sys_attachment_ref WHERE source_type='engineering_die' AND deleted=0 AND source_id IS NOT NULL GROUP BY attachment_id,source_id HAVING COUNT(*)>1) AS die_ref_conflicts;")" || exit 1
+  [ "$n" -eq 0 ] || die "刀模附件解除产品关联后会发生有效引用唯一键冲突，未执行清理；请先核对重复引用"
+  n="$(db_count "SELECT COUNT(*) FROM sys_attachment_ref WHERE source_type='engineering_die' AND (product_id IS NOT NULL OR product_code IS NOT NULL);")" || exit 1
+  say "   刀模引用图保留：计划解除 $n 条刀模附件的旧产品关联（ID/编码），不删除图片或刀模引用"
   refs="$("${MYSQL[@]}" "$DB_NAME" -e "SELECT c.table_name,c.column_name FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema=c.table_schema AND t.table_name=c.table_name WHERE c.table_schema='$DB_NAME' AND t.table_type='BASE TABLE' AND c.column_name IN ('product_id','product_code') ORDER BY c.table_name,c.column_name;")" || die "读取产品引用结构失败，未执行清理"
   while IFS=$'\t' read -r t column; do
     [ -n "$t" ] || continue
@@ -375,10 +388,12 @@ check_retained_product_refs() {
       [ "$t" != "$x" ] || { clear=1; break; }
     done
     [ "$clear" -eq 0 ] || continue
+    x=''
+    [ "$t" != "sys_attachment_ref" ] || x="$ref_filter AND source_type <> 'engineering_die'"
     if [ "$column" = "product_id" ]; then
-      n="$(db_count "SELECT COUNT(*) FROM \`$t\` WHERE product_id IS NOT NULL AND product_id <> 0;")" || exit 1
+      n="$(db_count "SELECT COUNT(*) FROM \`$t\` WHERE product_id IS NOT NULL AND product_id <> 0$x;")" || exit 1
     else
-      n="$(db_count "SELECT COUNT(*) FROM \`$t\` WHERE product_code IS NOT NULL AND TRIM(product_code) <> '';")" || exit 1
+      n="$(db_count "SELECT COUNT(*) FROM \`$t\` WHERE product_code IS NOT NULL AND TRIM(product_code) <> ''$x;")" || exit 1
     fi
     if [ "$n" -gt 0 ]; then
       warn "   保留表 $t.$column 有 $n 条产品引用（包含已有悬空引用），不能清空产品"
@@ -392,7 +407,7 @@ check_retained_product_refs() {
     blocked=1
   fi
   [ "$blocked" -eq 0 ] || die "保留表的产品引用检查未通过，未执行清理；请先核对以上关联"
-  ok "产品引用检查通过：保留表无产品引用"
+  ok "产品引用检查通过：无未安排处理的保留表产品引用"
 }
 check_retained_product_refs
 
@@ -460,6 +475,7 @@ else
     BEGIN { n=split(allowed, a, ","); for (i=1; i<=n; i++) keep[a[i]]=1 }
     /^TRUNCATE[[:space:]]/ { t=$2; sub(/;$/, "", t); if (!keep[t]) next }
     /^DELETE[[:space:]]+FROM[[:space:]]/ { next }
+    /^UPDATE[[:space:]]+sys_attachment_ref[[:space:]]/ { next }
     /^DROP[[:space:]]+TRIGGER/ { next }
     /^CREATE[[:space:]]+TRIGGER/ { next }
     /^FOR[[:space:]]+EACH[[:space:]]+ROW/ { next }
@@ -515,6 +531,9 @@ if [ "$INCLUDE_PRODUCTS" -eq 1 ]; then
   REMAINING=$((REMAINING + n))
   [ "$REMAINING" -eq 0 ] || die "清理已执行，但产品残留核验失败；请检查引用保护保留的记录。执行记录见 $LOG"
   ok "产品清理核验通过：产品资料及产品库存身份均为零"
+  n="$(db_count "SELECT COUNT(*) FROM sys_attachment_ref WHERE source_type='engineering_die' AND (product_id IS NOT NULL OR product_code IS NOT NULL);")" || exit 1
+  [ "$n" -eq 0 ] || die "清理已执行，但刀模附件仍有旧产品关联；请核查。执行记录见 $LOG"
+  ok "刀模附件核验通过：旧产品关联已解除，刀模引用图按保留口径处理"
 fi
 
 # dev-20261125-005：全量及域模式均核对保留基础资料，不把清空误报为成功。

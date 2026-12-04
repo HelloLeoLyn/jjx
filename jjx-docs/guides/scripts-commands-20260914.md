@@ -115,7 +115,8 @@
 - 物料归类配置：`inventory_material_classify_rule`（迁移 308 的关键词归类规则）列入保留白名单，随物料分类保留，全量及域清理均不删除。
 - 基础资料保留（2026-11-25，dev-20261125-005）：`inventory_storage_location`（库位）、`production_equipment`（生产设备）、`portal_language_config`（门户语言配置）在全量及所有域模式都保留。预览展示三表保留行数，执行后校验行数与执行前一致；不一致返回非零，不能视为清理成功。此校验只证明行数未变化，不等于逐字段内容校验。
 - 产品口径（2026-10-13 起）：全量清理**一律包含产品资料**（`product_config_option`、`product_config_model`、`product`、`product_category`，随后清理无业务引用的 PRODUCT 库存身份，MATERIAL 身份保留），不再需要单独参数或单独执行；`--include-products` 保留兼容、等价默认，`--domains` 域模式下忽略（域模式不含产品）。清产品不能区分正式与测试产品。
-- 产品关联保护：预览及人工确认后检查保留表的 `product_id` / `product_code` 和产品相关标签关系，存在引用（含已有悬空引用）即中止；关联业务表先清，产品资料后清。查询失败即中止，显示数据库错误。启用后清理完核验四张产品表及 PRODUCT 库存身份均为零，并在执行日志记录 `include_products` / `domains`。
+- 产品关联保护：预览及人工确认后检查保留表的 `product_id` / `product_code` 和产品相关标签关系；附件引用排除实际清理计划中按来源整组删除的引用，避免作业规范等已安排删除的引用误阻断。刀模引用图、刀模附件关联行保留，仅在全量清产品时解除 `engineering_die` 来源引用上的旧产品 ID/编码（不按图纸类型豁免其他来源）；解除后存在有效引用唯一键冲突即中止，不合并或删除刀模引用。其他保留来源存在产品引用（含悬空引用）继续中止。关联业务表先清，产品资料后清；查询失败即中止并显示错误。执行后核验四张产品表及 PRODUCT 库存身份为零、刀模附件旧产品关联为零，日志记录 `include_products` / `domains`；域模式不解除刀模附件产品关联。（dev-20261204-017）
+- 刀模附件隔离回归：`python3 scripts/tests/test_clean_die_attachments.py -v`（🟡 仅写临时 SQLite 夹具，不连接业务库、不清理真实数据；前置 Python 3、bash；`--help` 查看测试参数）。覆盖已计划删除引用、刀模共用图片保留、旧产品关联解除、唯一键冲突阻断、查询失败和域模式保留。
 - 命令：
   - 体检（全量含产品）：`bash scripts/db-clean-test-data.sh`
   - 只体检三域：`bash scripts/db-clean-test-data.sh --domains purchase,inventory,quality`
