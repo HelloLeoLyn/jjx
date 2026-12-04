@@ -16,6 +16,31 @@ import java.time.format.DateTimeFormatter;
 @RequiredArgsConstructor
 public class ProductCodeGenerator {
 
+    /** 新格式与历史无横线/单横线格式共用严格结构位校验。 */
+    public static String normalizeStructuredCode(String code) {
+        if (code == null) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "^(?:([A-Za-z]{1,3})-(\\d{3,4})-([MSP][EWHO][OMP][OLCH])|([A-Za-z]{1,3})-?(\\d{3,4})([MSP][EWHO][OMP][OLCH]))$")
+                .matcher(code.trim());
+        if (!m.matches()) return null;
+        return m.group(1) != null ? m.group(1) + "-" + m.group(2) + "-" + m.group(3)
+                : m.group(4) + "-" + m.group(5) + "-" + m.group(6);
+    }
+
+    public static String machineModel(String code) {
+        String normalized = normalizeStructuredCode(code);
+        return normalized == null ? null : normalized.substring(0, normalized.lastIndexOf('-'));
+    }
+
+    private static String structuredOrOriginal(String code) {
+        String normalized = normalizeStructuredCode(code);
+        return normalized == null ? code : normalized;
+    }
+
+    private static String versionNumber(String version) {
+        return version != null && version.startsWith("V") ? version.substring(1) : version;
+    }
+
     private static final String PREFIX = "PROD";
     private final RedisSequenceService sequenceService;
 
@@ -50,7 +75,7 @@ public class ProductCodeGenerator {
      * @return BOM编码
      */
     public String generateBomCode(String productCode, String version) {
-        return String.format("BOM-%s-V%s", productCode, version);
+        return String.format("BOM-%s-V%s", structuredOrOriginal(productCode), versionNumber(version));
     }
 
     /**
@@ -60,7 +85,7 @@ public class ProductCodeGenerator {
      * @return 工艺路线编码
      */
     public String generateRouteCode(String productCode, String version) {
-        return String.format("ROUTE-%s-V%s", productCode, version);
+        return String.format("ROUTE-%s-V%s", structuredOrOriginal(productCode), versionNumber(version));
     }
 
     /**
@@ -72,9 +97,9 @@ public class ProductCodeGenerator {
      */
     public String generateInstanceCode(String productCode, String orderNo, int sequence) {
         if (orderNo != null && !orderNo.isEmpty()) {
-            return String.format("INST-%s-%s-%03d", productCode, orderNo, sequence);
+            return String.format("INST-%s-%s-%03d", structuredOrOriginal(productCode), orderNo, sequence);
         }
-        return String.format("INST-%s-%03d", productCode, sequence);
+        return String.format("INST-%s-%03d", structuredOrOriginal(productCode), sequence);
     }
 
     /**
@@ -83,6 +108,15 @@ public class ProductCodeGenerator {
      * @return 编码信息
      */
     public ProductCodeInfo parseProductCode(String productCode) {
+        String structured = normalizeStructuredCode(productCode);
+        if (structured != null) {
+            ProductCodeInfo info = new ProductCodeInfo();
+            String[] parts = structured.split("-");
+            info.setProductCode(structured);
+            info.setCategoryPrefix(parts[0]);
+            info.setSequence(Integer.parseInt(parts[1]));
+            return info;
+        }
         if (productCode == null || productCode.length() < 12) {
             return null;
         }
@@ -121,6 +155,7 @@ public class ProductCodeGenerator {
      * @return true: 格式正确, false: 格式错误
      */
     public boolean validateProductCode(String productCode) {
+        if (normalizeStructuredCode(productCode) != null) return true;
         if (productCode == null || productCode.length() < 12) {
             return false;
         }

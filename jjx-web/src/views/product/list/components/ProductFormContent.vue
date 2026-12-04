@@ -56,6 +56,9 @@
       @change="onCodeChange"
     />
 
+    <el-form-item label="机种号">
+      <el-input :model-value="parseProductCode(formData.productCode)?.machineModel || ''" readonly placeholder="由产品编码派生" />
+    </el-form-item>
     <!-- 产品编码由后端保存时生成（dev-20260918）：表单不显示，创建成功后提示里给出 -->
     <el-row :gutter="20">
       <el-col :span="12">
@@ -221,8 +224,12 @@ const rules = {
   categoryId: [{ required: true, message: '请选择产品分类', trigger: 'change' }],
   productCode: [
     { required: true, message: '请生成产品编码', trigger: 'blur' },
-    // 2026-08-10 DEV-772 补漏：客户简称1-3位 → 编码 9-10 位；2026-09-30 dev-20260930-011：序号可 4 位 → 放宽到 9-12 位
-    { pattern: /^[A-Za-z0-9]{9,12}$/, message: '编码格式不正确，请重新生成', trigger: 'blur' },
+    {
+      validator: (_rule: unknown, value: string, callback: (error?: Error) => void) => {
+        callback(parseProductCode(value) ? undefined : new Error('编码格式不正确，请重新生成'))
+      },
+      trigger: 'blur',
+    },
   ],
   productName: [{ required: true, message: '请输入产品名称', trigger: 'blur' }],
   codeCustomerId: [{ required: true, message: '请选择客户', trigger: 'change' }],

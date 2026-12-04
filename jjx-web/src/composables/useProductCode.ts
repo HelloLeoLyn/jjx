@@ -1,6 +1,6 @@
 // composables/useProductCode.ts
 // 产品编码生成统一逻辑（2026-08-12；2026-09-30 dev-20260930-011 加 4 位序号与反解）
-// 格式：客户简称(1~3位) + 序号(默认3位，超过999给4位) + 面板结构(2位) + 线路结构(2位)，如 JST001MEOO / JST1000MEOO
+// 格式：客户简称-序号-结构4位，如 JST-001-MEOO / JST-1000-MEOO
 // 统一校验（简称1-3位放行），输出可配置：'code' 只返回编码字符串 / 'object' 返回完整参数对象
 import { ref } from 'vue'
 
@@ -47,6 +47,7 @@ export interface ProductCodeState {
 export interface ProductCodeResult extends ProductCodeState {
   productCode: string
   customerShort: string
+  machineModel: string
   panelPart: string
   circuitPart: string
 }
@@ -55,6 +56,7 @@ export interface ProductCodeResult extends ProductCodeState {
 export interface ParsedProductCode extends ProductCodeState {
   productCode: string
   customerShort: string
+  machineModel: string
 }
 
 export interface UseProductCodeOptions {
@@ -99,14 +101,17 @@ export function composeProductCode(
   const panelPart = `${state.panelType || ''}${state.panelFeature || ''}`
   const circuitPart = `${state.circuitType || ''}${state.circuitFeature || ''}`
 
-  if (short.length < 1 || short.length > 3) return null
+  if (!/^[A-Za-z]{1,3}$/.test(short)) return null
   if (!serialNo) return null
   if (panelPart.length !== 2) return null
   if (circuitPart.length !== 2) return null
+  if (!PANEL_TYPE_VALUES.includes(state.panelType) || !PANEL_FEATURE_VALUES.includes(state.panelFeature)
+      || !CIRCUIT_TYPE_VALUES.includes(state.circuitType) || !CIRCUIT_FEATURE_VALUES.includes(state.circuitFeature)) return null
 
   return {
-    productCode: `${short}${serialNo}${panelPart}${circuitPart}`,
+    productCode: `${short}-${serialNo}-${panelPart}${circuitPart}`,
     customerShort: short,
+    machineModel: `${short}-${serialNo}`,
     serialNo,
     panelType: state.panelType,
     panelFeature: state.panelFeature,
@@ -119,20 +124,23 @@ export function composeProductCode(
 
 /**
  * 从产品编码反解构成要素（编辑回显，2026-09-30 dev-20260930-011）
- * 右起 4 位 = 面板结构/面板特征/线路类型/线路特征；其左侧连续数字段 = 序号（3~4 位）；
- * 再左侧 = 客户简称（1~3 位字母，可带一个 “-”，兼容历史档案编码 JTT-092MHMO）。
+ * 优先识别 简称-序号-结构4位，同时兼容 简称序号结构4位 与历史 简称-序号结构4位。
+ * 简称 1~3 位字母、序号 3~4 位数字，按完整格式匹配，不以横线固定位置截取下游编码。
  * 4 位结构位只要有一位不在合法集合里就返回 null —— 调用方留空让人重选，不猜。
  */
 export function parseProductCode(code?: string | null): ParsedProductCode | null {
   const c = (code || '').trim()
-  const matched = /^([A-Za-z]{1,3})-?(\d{3,4})([A-Za-z]{4})$/.exec(c)
+  const matched = /^(?:([A-Za-z]{1,3})-(\d{3,4})-([A-Za-z]{4})|([A-Za-z]{1,3})-?(\d{3,4})([A-Za-z]{4}))$/.exec(c)
   if (!matched) return null
-  const [, short, serial, tail] = matched
+  const short = matched[1] || matched[4]
+  const serial = matched[2] || matched[5]
+  const tail = matched[3] || matched[6]
   const [panelType, panelFeature, circuitType, circuitFeature] = tail.split('')
   const pick = (value: string, allowed: string) => (allowed.includes(value) ? value : '')
   const state: ParsedProductCode = {
     customerShort: short,
     productCode: c,
+    machineModel: `${short}-${normalizeSerial(serial)}`,
     serialNo: normalizeSerial(serial),
     panelType: pick(panelType, PANEL_TYPE_VALUES),
     panelFeature: pick(panelFeature, PANEL_FEATURE_VALUES),
@@ -152,7 +160,7 @@ export function missingHint(customerShort: string, state: ProductCodeState): str
   if (!normalizeSerial(state.serialNo)) return '请点击「取号」获取序号，或手填 1~4 位数字'
   if (!state.panelType || !state.panelFeature) return '请选择面板结构/特征'
   if (!state.circuitType || !state.circuitFeature) return '请选择线路类型/特征'
-  return '编码格式：客户简称(1~3位) + 序号(3~4位) + 面板结构(2位) + 线路结构(2位)'
+  return '编码格式：客户简称(1~3位)-序号(3~4位)-面板结构(2位)线路结构(2位)'
 }
 
 /**

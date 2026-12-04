@@ -435,7 +435,7 @@ const handleProductChange = (productId: number | null, product: any) => {
     resetSchemeContext()
     // 2026-09-15：清空产品时同步清掉回填字段——残留会让 productOptions 非空，
     // 且提交时 productCode/productName 与 productId 不一致
-    if (oldCode && formData.bomCode === `${oldCode}-BOM`) {
+    if (oldCode && (formData.bomCode === `${oldCode}-BOM` || formData.bomCode === defaultBomCode(oldCode, formData.bomVersion))) {
       formData.bomCode = ''
     }
     if (hasDefaultName) {
@@ -456,8 +456,17 @@ const handleProductChange = (productId: number | null, product: any) => {
     void fetchProductSchemeRevision(Number(product.productId))
   }
   if (hasDefaultName) formData.bomName = `${product.productCode}-BOM`
-  formData.bomCode = `${product.productCode}-BOM`
+  formData.bomCode = defaultBomCode(product.productCode, formData.bomVersion)
 }
+
+function defaultBomCode(code: string, version?: string) {
+  return `BOM-${code}-V${(version || 'V1.0').replace(/^V/, '')}`
+}
+watch(() => formData.bomVersion, (version, previous) => {
+  if (formData.productCode && formData.bomCode === defaultBomCode(formData.productCode, previous)) {
+    formData.bomCode = defaultBomCode(formData.productCode, version)
+  }
+})
 
 // ==================== 制造BOM方案（dev-20261111-005） ====================
 // 边界：采用只回填父 BOM 草稿行；主方案按 product×material 独立，只有用户显式调整才随父保存；

@@ -134,14 +134,13 @@ public class ProductController extends BaseController {
     public Result<ProductEditVO> edit(@Validated @RequestBody ProductDTO productDTO) {
         rejectInlinePrices(productDTO);
         productService.validateEditable(productDTO.getProductId());
-        if (!productService.checkProductCodeUnique(productDTO.getProductCode(), productDTO.getProductId())) {
-            return Result.error("修改产品'" + productDTO.getProductName() + "'失败，产品编码已存在");
-        }
         if (!productService.checkProductNameUnique(productDTO.getProductName(), productDTO.getProductId())) {
             return Result.error("修改产品'" + productDTO.getProductName() + "'失败，产品名称已存在");
         }
         Product product = new Product();
         org.springframework.beans.BeanUtils.copyProperties(productDTO, product, "basePrice", "costPrice");
+        productServiceImpl.prepareIdentity(product);
+        productDTO.setProductCode(product.getProductCode());
         // 变更明细必须在 updateById 之前采集（此时库里还是旧值）
         String detailMessage = productService.buildEditDetail(productDTO);
         boolean result = productService.updateById(product);

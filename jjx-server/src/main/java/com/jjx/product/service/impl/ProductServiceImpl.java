@@ -458,13 +458,57 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper,Product> imple
     }
 
 
+    /** 写模型：单表查询唯一机种号，不跨聚合 JOIN；机种号只由服务端编码派生。 */
+    public void prepareIdentity(Product product) {
+        if (product.getProductCode() == null) return; // 部分更新不触碰编码
+        String code = ProductCodeGenerator.normalizeStructuredCode(product.getProductCode());
+        if (code == null) {
+            Product old = product.getProductId() == null ? null : productMapper.selectById(product.getProductId());
+            if (old != null && Objects.equals(old.getProductCode(), product.getProductCode())) {
+                product.setMachineModel(null); // 无法解析的历史编码保留，不猜
+                return;
+            }
+            throw new BusinessException("产品编码格式应为 客户简称-序号-结构4位");
+        }
+        product.setProductCode(code);
+        product.setMachineModel(ProductCodeGenerator.machineModel(code));
+        LambdaQueryWrapper<Product> query = new LambdaQueryWrapper<>();
+        query.and(w -> w.eq(Product::getMachineModel, product.getMachineModel()).or().eq(Product::getProductCode, code));
+        if (product.getProductId() != null) query.ne(Product::getProductId, product.getProductId());
+        Product occupied = productMapper.selectOne(query.last("LIMIT 1"));
+        if (occupied != null) throw new BusinessException("编码或机种号 " + product.getMachineModel()
+                + " 已被产品 " + occupied.getProductCode() + "（" + occupied.getProductName() + "）占用");
+    }
+
+    @Override
+    public boolean save(Product product) {
+        prepareIdentity(product);
+        try {
+            return super.save(product);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            prepareIdentity(product); // 并发撞唯一索引后回查占用产品，返回业务提示
+            throw new BusinessException("产品编码或机种号已被占用：" + product.getProductCode());
+        }
+    }
+
+    @Override
+    public boolean updateById(Product product) {
+        prepareIdentity(product);
+        try {
+            return super.updateById(product);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            prepareIdentity(product);
+            throw new BusinessException("产品编码或机种号已被占用：" + product.getProductCode());
+        }
+    }
+
     @Override
     public Long addProduct(ProductDTO productDTO) {
         // 产品编码由后端生成（dev-20260918）：客户简称(1-3)+流水号(3)+面板结构(2)+线路结构(2)
         fillProductCodeIfAbsent(productDTO);
         // 这里需要实现新增产品的逻辑，包括校验、转换和保存
         if (StringUtils.isNotBlank(productDTO.getProductCode())&&!checkProductCodeUnique(productDTO.getProductCode(), null)) {
-            throw new BusinessException(BusinessExceptionEnum.PRODUCT_CODE_DUPLICATE);
+            throw new BusinessException("产品编码已被产品 " + describeProductByCode(productDTO.getProductCode()) + " 占用");
         }
         if (!checkProductNameUnique(productDTO.getProductName(), null)) {
             throw new BusinessException(BusinessExceptionEnum.PRODUCT_DUPLICATE);
@@ -619,7 +663,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper,Product> imple
         // dev-20260929-028 / dev-20260930-011：序号可由界面手填（1~4 位数字，≤3 位补 0）；留空则自动取号
         boolean manualSerial = StringUtils.isNotBlank(dto.getSerialNo());
         String serial = manualSerial ? normalizeSerial(dto.getSerialNo()) : productCodeService.nextSerial(short3);
-        String productCode = short3 + serial + panelPart + circuitPart;
+        String productCode = short3 + "-" + serial + "-" + panelPart + circuitPart;
         // 手填序号撞号（整条编码重复）时，直接告诉他这个号被哪个产品占了
         if (manualSerial && !checkProductCodeUnique(productCode, null)) {
             throw new BusinessException("客户「" + short3 + "」下序号 " + serial + " 已被产品 "
@@ -725,7 +769,8 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper,Product> imple
                                             Long customerId, String serialNo, String panelType,
                                             String panelFeature, String circuitType, String circuitFeature) {
         if (productCode == null || productCode.isBlank()) return null;
-        String code = productCode.trim();
+        String code = ProductCodeGenerator.normalizeStructuredCode(productCode);
+        if (code == null) throw new BusinessException("产品编码格式应为 客户简称-序号-结构4位");
         Product exist = productMapper.selectOne(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Product>()
                         .eq(Product::getProductCode, code).last("LIMIT 1"));
@@ -762,7 +807,13 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper,Product> imple
             p.setSpecJson(buildCodeSpecJson(serialNo, panelType, panelFeature, circuitType, circuitFeature));
         }
         p.setCreateBy(com.jjx.system.utils.SecurityUtils.getUsername());
-        productMapper.insert(p);
+        prepareIdentity(p);
+        try {
+            productMapper.insert(p);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            prepareIdentity(p);
+            throw new BusinessException("产品编码或机种号已被占用：" + p.getProductCode());
+        }
         // 自动建档也要记产品创建日志（询价/报价流程内触发，无 @Log 包裹）
         try {
             com.jjx.system.domain.entity.SysOperLog operLog = new com.jjx.system.domain.entity.SysOperLog();

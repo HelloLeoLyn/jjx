@@ -148,6 +148,9 @@
             }}</el-button>
           </template>
         </el-table-column>
+        <el-table-column label="机种号" align="center" width="140">
+          <template #default="scope">{{ scope.row.machineModel || '—' }}</template>
+        </el-table-column>
         <el-table-column label="产品名称" align="center" prop="productName" width="180" />
         <!-- <el-table-column label="产品分类" align="center" prop="categoryId" width="80">
           <template #default="scope">

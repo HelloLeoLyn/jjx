@@ -64,18 +64,31 @@ async function open() {
 }
 
 describe('产品编辑编码', () => {
+  it('表单校验接受新横线编码与历史格式，拒绝缺段编码', async () => {
+    await open()
+    const rules = wrapper.findComponent(Form).props('rules') as any
+    for (const code of ['YL-1025-PWOO', 'YL1025PWOO', 'YL-1025PWOO']) {
+      const callback = vi.fn()
+      rules.productCode[1].validator({}, code, callback)
+      expect(callback).toHaveBeenCalledWith(undefined)
+    }
+    const callback = vi.fn()
+    rules.productCode[1].validator({}, 'YL--1025-PWOO', callback)
+    expect(callback.mock.calls[0][0]).toBeInstanceOf(Error)
+  })
+
   it('恢复原前缀和四位序号，修改结构实时拼码且不取新号', async () => {
     const generator = await open()
     expect(generator.props('customerShort')).toBe('ABC')
     const state = generator.props('state')!
     expect(state.serialNo).toBe('1000')
-    expect(wrapper.vm.formData.productCode).toBe('ABC1000MEOO')
+    expect(wrapper.vm.formData.productCode).toBe('ABC-1000-MEOO')
     state.panelType = 'P'
     state.circuitFeature = 'C'
     await nextTick()
-    expect(wrapper.vm.formData.productCode).toBe('ABC1000PEOC')
+    expect(wrapper.vm.formData.productCode).toBe('ABC-1000-PEOC')
     await wrapper.vm.handleSubmit()
-    expect(api.edit).toHaveBeenCalledWith(expect.objectContaining({ productCode: 'ABC1000PEOC' }))
+    expect(api.edit).toHaveBeenCalledWith(expect.objectContaining({ productCode: 'ABC-1000-PEOC' }))
     expect(api.generateSerialNo).not.toHaveBeenCalled()
   })
 

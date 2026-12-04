@@ -17,6 +17,9 @@ public class ProductVo {
     /** 产品编码 */
     private String productCode;
 
+    /** 服务端从产品编码派生的唯一机种号。 */
+    private String machineModel;
+
     /** 产品名称 */
     private String productName;
 

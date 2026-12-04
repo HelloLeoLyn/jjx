@@ -43,7 +43,7 @@ public interface ProductMapper extends BaseMapper<Product> {
 
         /** product 表全部列（WHERE 片段加 p. 前缀，避免与 engineering_routing 等 JOIN 表列歧义，2026-08-13） */
         private static final String[] PRODUCT_COLUMNS = {
-                "product_id", "product_code", "product_name", "category_id", "customer_id", "customer_name",
+                "product_id", "product_code", "machine_model", "product_name", "category_id", "customer_id", "customer_name",
                 "product_type", "spec_json", "base_price", "cost_price", "min_order_qty", "lead_time",
                 "product_status", "from_source", "current_bom_id", "current_route_id", "create_by", "create_time",
                 "update_by", "update_time", "remark", "unit", "approve_remark", "current_bom_version",
@@ -65,6 +65,7 @@ public interface ProductMapper extends BaseMapper<Product> {
             sql.append("SELECT ");
             sql.append("p.product_id, ");
             sql.append("p.product_code, ");
+            sql.append("p.machine_model, ");
             sql.append("p.product_name, ");
             sql.append("p.category_id, ");
             sql.append("pc.category_name, ");

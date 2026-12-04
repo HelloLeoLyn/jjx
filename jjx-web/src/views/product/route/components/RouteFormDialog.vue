@@ -392,12 +392,21 @@ const resetForm = () => {
   editorRef.value?.setItems([])
 }
 
+function defaultRouteCode(code: string, version: string) {
+  return `ROUTE-${code}-V${(version || 'V1.0').replace(/^V/, '')}`
+}
+watch(() => formData.routingVersion, (version, previous) => {
+  if (formData.productCode && formData.routingCode === defaultRouteCode(formData.productCode, previous)) {
+    formData.routingCode = defaultRouteCode(formData.productCode, version)
+  }
+})
+
 const handleProductChange = (_value: any, product: ProductItem | null) => {
   if (product) {
     formData.productId = product.productId
     formData.productCode = product.productCode
     formData.productName = product.productName
-    formData.routingCode = product.productCode + '-ROUTING'
+    formData.routingCode = defaultRouteCode(product.productCode, 'V1.0')
     formData.routingName = product.productCode + '工艺路线'
     formData.routingVersion = 'V1.0'
   } else {

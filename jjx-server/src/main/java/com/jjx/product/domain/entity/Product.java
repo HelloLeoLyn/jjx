@@ -30,6 +30,9 @@ public class Product {
      */
     private String productCode;
 
+    /** 由产品编码前两段派生；唯一，可空，客户端不可指定。 */
+    private String machineModel;
+
     /**
      * 产品名称
      */

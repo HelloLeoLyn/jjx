@@ -14,6 +14,9 @@
           </el-form-item>
         </el-col>
         <el-col :span="12">
+          <el-form-item label="机种号">
+            <el-input :model-value="parseProductCode(form.productCode)?.machineModel || ''" readonly />
+          </el-form-item>
           <el-form-item label="产品名称" prop="productName">
             <el-input v-model="form.productName" placeholder="请输入产品名称" maxlength="100" />
           </el-form-item>
@@ -137,6 +140,7 @@
 </template>
 
 <script setup lang="ts">
+import { parseProductCode } from '@/composables/useProductCode'
 import { ref, reactive, watch, computed, nextTick } from 'vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import type { ProductFormData, ProductVo } from '@/types/product'

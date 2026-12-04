@@ -39,7 +39,7 @@ public class ProductCodeServiceImpl implements ProductCodeService {
         wrapper.likeRight(Product::getProductCode, likePrefix);
         // dev-20260929-028：① 去掉 LIMIT 500 —— 同客户产品超过 500 个时最大号会被漏看 → 取到重号；
         //   ② 只认「前缀 + 紧邻 3 位数字」这个流水号段，避免把别人家的号算进来。
-        Pattern serialPattern = Pattern.compile("^" + Pattern.quote(likePrefix) + "(\\d{3,})");
+        Pattern serialPattern = Pattern.compile("^" + Pattern.quote(likePrefix) + "-?(\\d{3,4})(?:-|[MSP])");
 
         int maxSerial = 0;
         try {

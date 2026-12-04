@@ -84,6 +84,7 @@ export interface ProductAttachment {
 export interface ProductItem {
   productId: number
   productCode: string
+  machineModel?: string | null
   productName: string
   categoryId: number
   categoryName: string
@@ -280,6 +281,7 @@ export interface ConfigSummary {
 export interface ProductOption {
   productId: number
   productCode: string
+  machineModel?: string | null
   productName: string
   specification: string
   unit: string
@@ -341,6 +343,7 @@ export interface WorkCenterOption {
 export interface ProductVo {
   productId: number
   productCode: string
+  machineModel?: string | null
   productName: string
   categoryId?: number
   categoryName?: string
