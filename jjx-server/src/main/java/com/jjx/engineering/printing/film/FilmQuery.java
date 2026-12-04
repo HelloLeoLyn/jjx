@@ -322,8 +322,10 @@ public class FilmQuery {
         return jdbc.queryForList("""
             SELECT r.film_id AS filmId, s.style_id AS styleId, s.style_no AS styleNo, s.name,
                    s.color_no AS colorNo, s.ink_no AS inkNo, s.ink_material_id AS inkMaterialId, s.print_side AS printSide,
-                   s.finish, s.mesh, s.status
+                   s.finish, s.mesh, s.status, s.product_id AS productId,
+                   p.product_code AS productCode, p.product_name AS productName
             FROM film_style_rel r JOIN style s ON s.style_id=r.style_id
+            LEFT JOIN product p ON p.product_id=s.product_id
             WHERE r.film_id IN (""" + marks(filmIds.size()) + ") ORDER BY s.style_no", filmIds.toArray());
     }
 

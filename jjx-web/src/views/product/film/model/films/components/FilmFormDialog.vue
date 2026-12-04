@@ -2,7 +2,7 @@
   <AppDialog
     :model-value="modelValue"
     :title="isEdit ? '编辑档案' : '新建档案'"
-    width="min(920px, 92vw)"
+    width="min(1180px, 96vw)"
     append-to-body
     destroy-on-close
     :close-on-click-modal="false"
@@ -37,6 +37,29 @@
               <template #default="{ row }">
                 <span v-if="row.styleId"><el-tag size="small" type="info">引用</el-tag> {{ row.styleNo }} {{ row.name }}</span>
                 <el-input v-else v-model="row.name" maxlength="200" placeholder="必填" />
+              </template>
+            </el-table-column>
+            <el-table-column label="产品" width="230">
+              <template #default="{ row }">
+                <span v-if="row.styleId" class="muted">{{ row.productCode || row.productName || '未关联' }}</span>
+                <el-select
+                  v-else
+                  v-model="row.productId"
+                  filterable
+                  remote
+                  clearable
+                  :remote-method="searchProducts"
+                  :loading="productsLoading"
+                  placeholder="搜索产品编码或名称"
+                  style="width: 100%"
+                >
+                  <el-option
+                    v-for="product in products"
+                    :key="product.productId"
+                    :value="product.productId"
+                    :label="`${product.productCode} ${product.productName}`"
+                  />
+                </el-select>
               </template>
             </el-table-column>
             <el-table-column label="色号" width="150">
@@ -192,6 +215,7 @@ import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { attachmentApi } from '@/api/system/attachment'
 import { filmModelApi } from '@/api/product/film'
+import { listProductPage, searchProduct } from '@/api/product'
 import { StyleStatusEnum } from '@/enums/product/film'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import StyleFormDialog from '../../components/StyleFormDialog.vue'
@@ -221,7 +245,28 @@ const form = reactive({
 })
 
 function emptyStyleRow() {
-  return { styleId: undefined as number | undefined, styleNo: '', name: '', colorNo: '', inkNo: '', inkMaterialId: undefined as number | undefined, printSide: '', finish: '', mesh: undefined as number | undefined, image: null as any }
+  return { styleId: undefined as number | undefined, styleNo: '', name: '', productId: undefined as number | undefined, productCode: '', productName: '', colorNo: '', inkNo: '', inkMaterialId: undefined as number | undefined, printSide: '', finish: '', mesh: undefined as number | undefined, image: null as any }
+}
+
+const products = ref<{ productId: number; productCode: string; productName: string }[]>([])
+const productsLoading = ref(false)
+let productSequence = 0
+let pinnedProducts: { productId: number; productCode: string; productName: string }[] = []
+async function searchProducts(keywordText = '') {
+  const sequence = ++productSequence
+  productsLoading.value = true
+  try {
+    const result: any = keywordText.trim()
+      ? await searchProduct(keywordText.trim())
+      : await listProductPage({ pageNum: 1, pageSize: 50 })
+    if (sequence !== productSequence) return
+    const rows = result?.data?.records || result?.data?.list || result?.data || []
+    products.value = [...new Map([...pinnedProducts, ...rows].map((row: any) => [Number(row.productId), row])).values()]
+  } catch (error: any) {
+    if (sequence === productSequence) ElMessage.error(error?.message || '产品选项加载失败')
+  } finally {
+    if (sequence === productSequence) productsLoading.value = false
+  }
 }
 const rows = ref<any[]>([])
 
@@ -257,6 +302,9 @@ async function prepare() {
       styleId: Number(style.styleId),
       styleNo: style.styleNo || '',
       name: style.name || '',
+      productId: style.productId ?? undefined,
+      productCode: style.productCode || '',
+      productName: style.productName || '',
       colorNo: style.colorNo || '',
       inkNo: style.inkNo || '',
       inkMaterialId: style.inkMaterialId ?? undefined,
@@ -299,6 +347,9 @@ function copyStyleRow(row: any) {
     colorNo: row.colorNo || '',
     inkNo: '',
     inkMaterialId: undefined,
+    productId: row.productId,
+    productCode: row.productCode || '',
+    productName: row.productName || '',
     printSide: row.printSide || '',
     finish: row.finish || '',
     mesh: row.mesh ?? undefined,
@@ -402,6 +453,7 @@ function stylePayload() {
         ? { styleId: Number(row.styleId) }
         : {
             name: String(row.name).trim(),
+            productId: row.productId || undefined,
             colorNo: row.colorNo?.trim() || undefined,
             printSide: row.printSide || undefined,
             finish: row.finish?.trim() || undefined,
@@ -431,6 +483,7 @@ async function uploadRowImages(targetRows: any[], orderedStyleIds: number[], don
     if (fileId)
       await filmModelApi.updateStyle(styleId, {
         name: String(row.name).trim(),
+        productId: row.productId || undefined,
         colorNo: row.colorNo?.trim() || undefined,
         printSide: row.printSide || undefined,
         finish: row.finish?.trim() || undefined,
