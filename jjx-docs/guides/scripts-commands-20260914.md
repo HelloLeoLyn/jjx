@@ -329,3 +329,21 @@ cd jjx-server && mvn -Dtest=PrintKitServiceTest -DfailIfNoTests=false test
 2）前端校验（`vue-tsc`、`vitest`）不受影响。
 3）判读线索：出现 `Mockito is currently self-attaching` 是正常提示；出现 `Could not modify all classes` 先查 JDK 版本，不要先怀疑被测代码。
 4）实测样例：`dev-20261127-004` 在 JDK 25 下 5 项报环境错，切到 21 后真实结果是 2 项断言失败，修完 10 项全过。
+
+
+## 刀模登记表图片补导（dev-20261204-003）
+
+`python3 scripts/die-register-images-import.py --help`：默认🟢只读预演；`--extract-only <目录>`或`--prepare`为🟡写文件，不执行SQL。前置：任务003刀模与机种关联已导入；读取当前库必须用jjx_ro。提取DrawingML原始图片对象，不依赖openpyxl对EMF的支持；按机种号定位唯一刀模，同刀模同原图内容去重，重复旧行、未导入机种及歧义关联图片单独留存。
+
+```bash
+python3 scripts/die-register-images-import.py --source <登记表.xlsx>
+python3 scripts/die-register-images-import.py --source <登记表.xlsx> --extract-only <原图目录>
+# Java辅助先生成EMF预览；POI与poi-scratchpad版本应一致（当前5.4.0）。
+javac -cp <POI依赖类路径> -d <classes目录> scripts/java/DieEmfPreview.java
+java -Djava.awt.headless=true -Xmx512m -cp <classes目录:POI依赖类路径> DieEmfPreview <原图目录> <预览目录>
+python3 scripts/die-register-images-import.py --source <登记表.xlsx> --prepare --rendered-dir <预览目录> --upload-root <实际附件根目录> --output-dir <图片及清单目录> --migration jjx-docs/sql/migrations/<NN>_die_register_images.sql
+# 🔴仅通过唯一入口落库；编号取账本/目录最大号+1，执行与备份遵守仓库规则。
+bash scripts/db-migrate.sh <NN>_die_register_images.sql --yes --task dev-20261204-003 --backup <手工备份.sql>
+```
+
+渲染依赖可由Maven获取`org.apache.poi:poi-scratchpad:5.4.0`并结合现有POI类路径。辅助只生成PNG，不改变EMF原件。prepare采用相同内容复用、不同内容拒绝覆盖策略；迁移仅新增`BOUND`附件及`active`的`engineering_die`/`DIE_DRAWING`引用，可重复核验，不恢复用户已删除附件。没有服务生命周期操作，没有自动备份。导出目录含图片清单Excel及未挂载图片ZIP。此补导为离线工具，现有标准模板/登记表网页文字导入保持原实现，新的表内图片需使用本工具补导。
