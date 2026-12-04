@@ -42,7 +42,7 @@ describe('shared product form persistence and order draft modes', () => {
     await w.vm.handleSubmit()
     expect(productApi.add).not.toHaveBeenCalled(); expect(productApi.edit).not.toHaveBeenCalled()
     const draft = w.emitted('draft-confirm')?.[0]?.[0] as any
-    expect(draft).toMatchObject({ customerId: 7, productCode: 'AA001MEOO', productName: 'New', minOrderQty: 7, leadTime: 10, remark: 'remark' })
+    expect(draft).toMatchObject({ customerId: 7, productCode: 'AA-001-MEOO', productName: 'New', minOrderQty: 7, leadTime: 10, remark: 'remark' })
     // dev-20261019-005：产品类型已隐藏，订单草稿回填不带 productType
     expect(draft).not.toHaveProperty('productType')
     w.unmount()

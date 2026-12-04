@@ -1241,6 +1241,9 @@ async function prefillFromSample(sampleId: number) {
     }
     const prodRes: any = await sampleOrderApi.getProducts(sampleId)
     const prods: any[] = prodRes?.data || []
+    // dev-20261018-015：头交货日只认明细预计交期最晚值（dev-20261029-003），
+    // 样品单自带的交货日必须落到每一行，否则转化页无法保存/等于丢弃样品交期。
+    const sampleDeliveryDate = fmtDate(s.deliveryDate) || null
     form.items = prods.map((p: any) => ({
       productId: p.productId ?? null,
       productCode: p.productCode || '',
@@ -1251,6 +1254,7 @@ async function prefillFromSample(sampleId: number) {
       unitPrice: Number(p.unitPrice ?? 0),
       amount: Number((p.quantity ?? 0) * (p.unitPrice ?? 0)),
       deliveryDays: null,
+      estimatedDeliveryDate: sampleDeliveryDate,
       customRequirements: '',
       customerMaterialNo: p.customerMaterialNo || '',
       lineRemark: p.lineRemark || '',

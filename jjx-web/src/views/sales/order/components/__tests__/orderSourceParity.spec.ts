@@ -334,9 +334,8 @@ describe('销售订单来源链路与 traceId 归属', () => {
     api.getProducts.mockResolvedValue({ data: [{ ...row(), unitPrice: 20, amount: 60 }] })
     const w = await mountOrderForm(false, { sampleOrderId: 21 })
     expect(w.vm.form.customerId).toBe(5)
-    // 样品带出的交货日不写入明细预计交期（见 orderProductEntryParity 同名说明），先补逐行日期再保存
-    w.vm.form.items.forEach((item: any) => { item.estimatedDeliveryDate = '2026-10-30' })
-    await nextTick()
+    // dev-20261018-015：样品单交货日回填到明细预计交期
+    expect(w.vm.form.items.every((item: any) => item.estimatedDeliveryDate === '2026-10-30')).toBe(true)
     const attachmentId = await upload(w, '转量产.pdf', orderOwnership())
     attachApi.listRefs.mockResolvedValue({
       data: [{ id: 951, attachmentId, sourceType: 'sales_order', sourceId: 99, deleted: false }],

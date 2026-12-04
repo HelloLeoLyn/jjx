@@ -29,6 +29,7 @@
 | 前端三 spec | `vitest run orderProductEntryParity orderAttachmentParity orderSourceParity` | 3 文件 40 例全过 |
 | 后端两测试 | `JAVA_HOME=…21 mvn -o -B -Dtest=OrderProductEntryParityTest,OrderAttachmentParityTest test` | 35 例全过（0 failure / 0 error） |
 | 类型 | `vue-tsc --noEmit` | 退出 0 |
+| 订单测试目录（追加修复后复跑） | `vitest run src/views/sales/order/components/__tests__/` | 11 文件 110 例全过 |
 | 枚举门禁 | `node scripts/check-status-magic-values.mjs` | 退出 0（基线 99，新增 0） |
 
 修复前后：前端 13 过 27 红 → 40 过；后端 24 过 11 红 → 35 过。
@@ -56,7 +57,7 @@
 
 ## 验收发现（未改生产代码，需决策）
 
-1）样品转量产不写明细预计交期：`OrderForm.prefillFromSample` 造行时不带 `estimatedDeliveryDate`，而 dev-20261029-003 后头交货日只认明细最晚值，导致转化页必须逐行手填日期才能保存；样品单自带的 `deliveryDate` 实际被丢弃（先写 `form.deliveryDate` 再被覆盖为空）。是否应回填样品交货日到明细，需产品确认。
+1）样品转量产交期（已修复，2026-12-04 同日追加）：修复前 `OrderForm.prefillFromSample` 造行时不带 `estimatedDeliveryDate`，而 dev-20261029-003 后头交货日只认明细最晚值，转化页必须逐行手填日期才能保存，样品单自带的 `deliveryDate` 被丢弃。现改为把样品单交货日回填到每一行 `estimatedDeliveryDate`（无值时为 null），并同步三处用例断言“回填后可直接保存”。
 2）产品附件中间弹窗入口不可达：`OrderForm` 里打开产品附件弹窗的按钮已被注释，`openProductAttachments` 只剩死代码；表单内产品级只能上传，看不到/移不掉已保存的产品附件。是否保留该入口需决策。
 3）四子卡流程性遗留：016 提交 `8b17ae0f` 改了白名单外的 `SampleOrderServiceImpl.java`（9 行）；2026-11-24 提交 `d89e5dae` 信息为 `mc`、无任务码并混入 5 个无关文件。均未在本轮处理。
 

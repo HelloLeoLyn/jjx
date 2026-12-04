@@ -272,11 +272,8 @@ describe('销售订单产品入口真实组件（API与附件/地址外设替身
     api.getItems.mockResolvedValue({ data: [{ ...product, unitPrice: 15 }] })
     const w = await form(false, { sampleOrderId: 21 })
     expect(w.vm.form.items.map(i => i.unitPrice)).toEqual([15, 20])
-    // 当前实现（dev-20261029-003）：头交货日只认明细预计交期最晚值；样品带出的交货日不写入明细，
-    // 因此保存前必须逐行补预计交期。此差异是否应回填样品交货日待产品确认。
-    expect(await w.vm.submitForm()).toBe(false)
-    expect(api.convertSample).not.toHaveBeenCalled()
-    w.vm.form.items.forEach((i: any) => { i.estimatedDeliveryDate = '2026-10-30' })
+    // dev-20261018-015：样品单交货日回填到明细预计交期，转化页无需逐行手填
+    expect(w.vm.form.items.map(i => i.estimatedDeliveryDate)).toEqual(['2026-10-30', '2026-10-30'])
     expect(await w.vm.submitForm()).toBe(true)
     expect(api.convertSample).toHaveBeenCalledWith(21, expect.objectContaining({ customerId: 5 }))
     expect(api.addOrder).not.toHaveBeenCalled()
@@ -317,9 +314,8 @@ describe('逐个入口挂载及保存路径', () => {
       const btn = Array.from(document.body.querySelectorAll('button')).find(b =>
         b.textContent?.replace(/\s/g, '') === (mode === 'edit' ? '保存' : '确认转量产')) as HTMLButtonElement
       if (mode === 'convert') {
-        // 同上：样品转量产需先补逐行预计交期才能通过保存校验
-        order.vm.form.items.forEach((i: any) => { i.estimatedDeliveryDate = '2026-10-30' })
-        await nextTick()
+        // dev-20261018-015：样品单交货日已回填到每行预计交期
+        expect(order.vm.form.items.every((i: any) => i.estimatedDeliveryDate === '2026-10-30')).toBe(true)
       }
       btn.click()
       await flushPromises()
@@ -334,9 +330,8 @@ describe('逐个入口挂载及保存路径', () => {
     await flushPromises()
     expect(w.findComponent(OrderForm).props('sampleOrderId')).toBe(21)
     const order = w.findComponent(OrderForm)
-    // 同上：样品转量产需先补逐行预计交期才能通过保存校验
-    order.vm.form.items.forEach((i: any) => { i.estimatedDeliveryDate = '2026-10-30' })
-    await nextTick()
+    // dev-20261018-015：样品单交货日已回填到每行预计交期
+    expect(order.vm.form.items.every((i: any) => i.estimatedDeliveryDate === '2026-10-30')).toBe(true)
     await w.findAll('button').find(b => b.text() === '确认转量产')!.trigger('click')
     await flushPromises()
     expect(api.convertSample).toHaveBeenCalledWith(21, expect.objectContaining({ customerId: 5 }))
