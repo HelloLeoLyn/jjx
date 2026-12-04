@@ -25,7 +25,7 @@
             <el-option
               v-for="item in products"
               :key="item.productId"
-              :label="`${item.productCode || ''} ${item.productName || ''}`.trim()"
+              :label="productLabel(item)"
               :value="item.productId"
             />
           </el-select>
@@ -319,6 +319,7 @@ import {
   RequirementDocumentTypeEnum,
   RequirementSupplyTypeEnum,
 } from '@/enums/production/requirementPlan'
+import { ProductStatusEnum } from '@/enums/product'
 import { useUserStore } from '@/store/modules/user'
 import RequirementExecutionDialog from './RequirementExecutionDialog.vue'
 
@@ -326,6 +327,7 @@ interface ProductOption {
   productId: number
   productCode?: string
   productName?: string
+  productStatus?: number | null
 }
 
 const user = useUserStore()
@@ -381,11 +383,18 @@ watch(
   { flush: 'sync' }
 )
 
+/** 需求计划允许开发中产品备料：与 BOM/路线页面一致使用 active 口径，并显示产品状态。 */
+function productLabel(item: ProductOption) {
+  const base = `${item.productCode || ''} ${item.productName || ''}`.trim()
+  const status = item.productStatus == null ? '' : ProductStatusEnum.getLabel(Number(item.productStatus))
+  return status ? `${base}（${status}）` : base
+}
+
 async function searchProducts(keyword: string) {
   if (!keyword) return
   searching.value = true
   try {
-    const response = await searchProduct(keyword)
+    const response = await searchProduct(keyword, undefined, 'active')
     products.value = ((response.data || []) as ProductOption[]).slice(0, 20)
   } catch {
     products.value = []
