@@ -51,7 +51,8 @@ public class EngineeringImageService {
             String name = Objects.toString(ref.get("displayName"), "");
             if (name.isBlank()) name = Objects.toString(ref.get("fileName"), "");
             chosen.putIfAbsent(id, new Row(id, name, type, refSource, productCode(product),
-                    number(ref.get("fileSize")), Objects.toString(ref.get("fileType"), ""),
+                    number(ref.get("fileSize")), integer(ref.get("imageWidth")), integer(ref.get("imageHeight")),
+                    Objects.toString(ref.get("fileType"), ""),
                     Objects.toString(ref.get("createdAt"), ""), "work_spec".equals(refSource) ? 0 : 1,
                     number(ref.get("sortOrder"))));
         }
@@ -66,7 +67,8 @@ public class EngineeringImageService {
                 if (id == null) continue;
                 String dieNo = dieNoById.getOrDefault(number(att.get("bizId")), "");
                 chosen.putIfAbsent(id, new Row(id, Objects.toString(att.get("fileName"), ""), TYPE_DIE, "die",
-                        dieNo, number(att.get("fileSize")), Objects.toString(att.get("fileType"), ""),
+                        dieNo, number(att.get("fileSize")), integer(att.get("imageWidth")), integer(att.get("imageHeight")),
+                        Objects.toString(att.get("fileType"), ""),
                         Objects.toString(att.get("createdAt"), ""), 2, null));
             }
         }
@@ -80,6 +82,7 @@ public class EngineeringImageService {
             if (att == null) continue;
             chosen.putIfAbsent(id, new Row(id, Objects.toString(att.get("fileName"), ""), TYPE_FILM, "film",
                     Objects.toString(film.get("filmNo"), ""), number(att.get("fileSize")),
+                    integer(att.get("imageWidth")), integer(att.get("imageHeight")),
                     Objects.toString(att.get("fileType"), ""), Objects.toString(att.get("createdAt"), ""), 3, null));
         }
         // 4) 样式图
@@ -92,6 +95,7 @@ public class EngineeringImageService {
             if (att == null) continue;
             chosen.putIfAbsent(id, new Row(id, Objects.toString(att.get("fileName"), ""), TYPE_STYLE, "style",
                     Objects.toString(style.get("styleNo"), ""), number(att.get("fileSize")),
+                    integer(att.get("imageWidth")), integer(att.get("imageHeight")),
                     Objects.toString(att.get("fileType"), ""), Objects.toString(att.get("createdAt"), ""), 4, null));
         }
 
@@ -108,7 +112,8 @@ public class EngineeringImageService {
             }
             String label = typeLabels.getOrDefault(row.type, row.type.isBlank() ? "未分类" : row.type);
             rows.add(new EngineeringImageVO(row.id, row.name, row.type, label, row.source,
-                    sourceLabel(row.source), row.assocNo, row.size, row.fileType, isImage(row.fileType, row.name),
+                    sourceLabel(row.source), row.assocNo, row.size, row.width, row.height, row.fileType,
+                    isImage(row.fileType, row.name),
                     row.createdAt));
         }
         rows.sort(Comparator.comparingInt((EngineeringImageVO row) -> priority(row.sourceType()))
@@ -182,6 +187,16 @@ public class EngineeringImageService {
         return value == null ? "" : value.trim();
     }
 
+    private static Integer integer(Object value) {
+        if (value instanceof Number n) return n.intValue();
+        if (value == null) return null;
+        try {
+            return Integer.parseInt(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     private static Long number(Object value) {
         if (value instanceof Number n) return n.longValue();
         if (value == null) return null;
@@ -193,6 +208,6 @@ public class EngineeringImageService {
     }
 
     private record Row(Long id, String name, String type, String source, String assocNo, Long size,
-                       String fileType, String createdAt, int priority, Long sortOrder) {
+                       Integer width, Integer height, String fileType, String createdAt, int priority, Long sortOrder) {
     }
 }

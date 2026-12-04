@@ -53,6 +53,12 @@ public class SysAttachment {
     @Schema(description = "文件用途：ORIGINAL=工程原稿，PRINT=预览打印件")
     private String fileRole;
 
+    @Schema(description = "图片宽度(px)")
+    private Integer imageWidth;
+
+    @Schema(description = "图片高度(px)")
+    private Integer imageHeight;
+
     @Schema(description = "是否现行版（同一图纸仅一个版本现行，该版本原稿和打印件同时现行）")
     private Integer isCurrent;
 

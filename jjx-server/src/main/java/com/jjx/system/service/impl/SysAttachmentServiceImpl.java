@@ -109,6 +109,7 @@ public class SysAttachmentServiceImpl extends ServiceImpl<SysAttachmentMapper, S
             throw new BusinessException("文件上传失败: " + e.getMessage());
         }
 
+        int[] imageSize = com.jjx.system.util.ImageDimensions.read(Paths.get(fullPath));
         // 保存记录
         SysAttachment attachment = new SysAttachment();
         attachment.setBizType(bizType);
@@ -122,6 +123,7 @@ public class SysAttachmentServiceImpl extends ServiceImpl<SysAttachmentMapper, S
         attachment.setFileSize(file.getSize());
         attachment.setFileType(file.getContentType());
         attachment.setSha256(sha256OfFile(Paths.get(fullPath)));
+        if (imageSize != null) { attachment.setImageWidth(imageSize[0]); attachment.setImageHeight(imageSize[1]); }
         // 新代码建档的附件标记为 BOUND（有业务归属/待建引用）；真历史行保持库默认 LEGACY 不动，
         // 这样「解绑后进入 30 天保留期」只作用于新上传，历史行继续按人工复核处理。
         attachment.setUploadState(AttachmentUploadState.BOUND);

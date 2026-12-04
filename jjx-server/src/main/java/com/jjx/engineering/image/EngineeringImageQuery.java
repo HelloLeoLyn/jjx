@@ -34,6 +34,7 @@ public class EngineeringImageQuery {
         return jdbc.queryForList(
                 "SELECT a.id AS attachmentId,r.document_type AS documentType,r.display_name AS displayName,"
                         + "a.file_name AS fileName,a.file_size AS fileSize,a.file_type AS fileType,"
+                        + "a.image_width AS imageWidth,a.image_height AS imageHeight,"
                         + "DATE_FORMAT(a.create_time,'%Y-%m-%d %H:%i') AS createdAt,r.source_type AS refSource,r.sort_order AS sortOrder "
                         + "FROM sys_attachment_ref r JOIN sys_attachment a ON a.id=r.attachment_id AND a.deleted=0 "
                         + "WHERE r.deleted=0 AND r.product_id=? AND r.source_type IN ('product','work_spec') "
@@ -69,6 +70,7 @@ public class EngineeringImageQuery {
         if (ids == null || ids.isEmpty()) return List.of();
         return jdbc.queryForList(
                 "SELECT id,file_name AS fileName,file_size AS fileSize,file_type AS fileType,"
+                        + "image_width AS imageWidth,image_height AS imageHeight,"
                         + "DATE_FORMAT(create_time,'%Y-%m-%d %H:%i') AS createdAt FROM sys_attachment "
                         + "WHERE deleted=0 AND id IN (" + marks(ids.size()) + ")", ids.toArray());
     }
@@ -77,6 +79,7 @@ public class EngineeringImageQuery {
         if (bizIds == null || bizIds.isEmpty()) return List.of();
         return jdbc.queryForList(
                 "SELECT id,biz_id AS bizId,file_name AS fileName,file_size AS fileSize,file_type AS fileType,"
+                        + "image_width AS imageWidth,image_height AS imageHeight,"
                         + "DATE_FORMAT(create_time,'%Y-%m-%d %H:%i') AS createdAt FROM sys_attachment "
                         + "WHERE deleted=0 AND biz_type=? AND biz_id IN (" + marks(bizIds.size()) + ") ORDER BY id",
                 concat(bizType, bizIds));

@@ -133,6 +133,7 @@
                 </div>
                 <div class="preview-meta">
                   <span>大小：{{ formatSize(current.fileSize) }}</span>
+                  <span v-if="current.image">像素：{{ pixelText(current) }}</span>
                   <span>创建：{{ current.createdAt || '—' }}</span>
                 </div>
               </template>
@@ -181,6 +182,9 @@
             <el-table-column prop="sourceLabel" label="来源" width="110" />
             <el-table-column label="文件大小" width="110">
               <template #default="{ row }">{{ formatSize(row.fileSize) }}</template>
+            </el-table-column>
+            <el-table-column label="宽×高" width="110">
+              <template #default="{ row }">{{ pixelText(row) }}</template>
             </el-table-column>
             <el-table-column label="操作" width="140" fixed="right">
               <template #default="{ row }">
@@ -372,6 +376,11 @@ function isPdf(row: EngineeringImage) {
 
 function download(row: EngineeringImage) {
   window.open(url(row), '_blank')
+}
+
+function pixelText(row: EngineeringImage) {
+  if (!row.image || !row.width || !row.height) return '—'
+  return `${row.width}×${row.height}`
 }
 
 function formatSize(size?: number) {

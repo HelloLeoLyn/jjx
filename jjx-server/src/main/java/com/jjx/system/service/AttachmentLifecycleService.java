@@ -122,6 +122,8 @@ public class AttachmentLifecycleService {
             }
         });
         SysAttachment file = new SysAttachment();
+        int[] imageSize = com.jjx.system.util.ImageDimensions.read(target);
+        if (imageSize != null) { file.setImageWidth(imageSize[0]); file.setImageHeight(imageSize[1]); }
         file.setFileName(name); file.setFilePath(relative); file.setFileSize(input.getSize());
         file.setFileType(input.getContentType()); file.setSha256(hash); file.setDeleted(false);
         file.setCategory(meta.category()); file.setDrawingNo(meta.drawingNo()); file.setDrawingName(meta.drawingName());

@@ -10,6 +10,8 @@ public record EngineeringImageVO(
         String sourceLabel,
         String assocNo,
         Long fileSize,
+        Integer width,
+        Integer height,
         String fileType,
         boolean image,
         String createdAt) {

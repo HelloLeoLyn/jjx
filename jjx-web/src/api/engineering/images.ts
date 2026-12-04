@@ -9,6 +9,8 @@ export interface EngineeringImage {
   sourceLabel: string
   assocNo: string
   fileSize: number
+  width: number | null
+  height: number | null
   fileType: string
   image: boolean
   createdAt: string
