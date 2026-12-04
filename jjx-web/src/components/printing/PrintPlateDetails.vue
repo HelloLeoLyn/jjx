@@ -7,15 +7,16 @@
         <el-button link type="primary" @click="load">重试</el-button>
       </el-alert>
       <el-alert v-if="row.printingSnapshot" title="以下为发布时记录的关联资料；未记录的信息不以当前资料补填。" type="info" :closable="false" />
+      <el-alert v-else-if="legacyBinding" title="这是旧印刷绑定，关联关系未核验，仅展示历史记录。请在本行的菲林档案选择器重新绑定；已发布规范需从工艺路线重新绑定后发布。" type="warning" :closable="false" />
       <el-alert v-else-if="!binding.defaultPlateId && binding.artworkVersionId" title="已选菲林版本样式，待关联网版；请在工艺路线印刷工序中补选网版后再发布生产规范。" type="warning" :closable="false" />
       <el-alert v-else-if="!binding.defaultPlateId && (legacy.filmNo || legacy.screenNo || legacy.plateNo)" title="尚未选择实体网版，历史文字记录的关联关系未核验。" type="info" :closable="false" />
       <el-alert v-else-if="source?.availability === false" title="当前网版已不符合使用条件，请重新选择可用网版。" type="warning" :closable="false" />
       <el-descriptions :column="2" border class="source-info">
         <el-descriptions-item label="网版">{{ source?.plateNo || binding.defaultPlateNo || (legacy.plateNo ? `历史记录：${legacy.plateNo}（未核验）` : '') || (binding.defaultPlateId ? `网版 #${binding.defaultPlateId}` : '未选择') }}</el-descriptions-item>
         <el-descriptions-item label="网版状态">{{ source?.plateStatus ? ScreenPlateStatusEnum.getLabel(source.plateStatus) : '未记录' }}</el-descriptions-item>
-        <el-descriptions-item label="菲林">{{ source?.artworkNo || binding.artworkNo || legacy.filmNo || '未记录' }}</el-descriptions-item>
-        <el-descriptions-item label="菲林版本">{{ source?.versionNo || binding.artworkVersionNo || (binding.artworkVersionId ? `版本 #${binding.artworkVersionId}` : '未记录') }}</el-descriptions-item>
-        <el-descriptions-item label="实物菲林编号">{{ source?.filmNo || '未记录' }}</el-descriptions-item>
+        <el-descriptions-item label="菲林">{{ filmLabel || source?.artworkNo || binding.artworkNo || legacy.filmNo || '未记录' }}</el-descriptions-item>
+        <el-descriptions-item v-if="!binding.filmId" label="菲林版本">{{ source?.versionNo || binding.artworkVersionNo || (binding.artworkVersionId ? `版本 #${binding.artworkVersionId}` : '未记录') }}</el-descriptions-item>
+        <el-descriptions-item label="实体底片编号">{{ copyLabel || source?.filmNo || '未记录' }}</el-descriptions-item>
         <el-descriptions-item label="网框">{{ source?.frameNo || binding.defaultFrameNo || legacy.screenNo || '未记录' }}</el-descriptions-item>
         <el-descriptions-item label="绷网记录">{{ source?.stretchId ? `#${source.stretchId}` : '未记录' }}</el-descriptions-item>
         <el-descriptions-item label="绷网时间">{{ source?.stretchTime || '未记录' }}</el-descriptions-item>
@@ -27,11 +28,11 @@
       </el-descriptions>
       <template v-if="showStyles">
       <el-divider content-position="left">工序样式</el-divider>
-      <ProcessStylesPicker :sources="plateSources" :model-value="styleRequirements" :readonly="readOnly || !!row.printingSnapshot" @update:model-value="v => emit('update:requirements', v)" />
+      <ProcessStylesPicker :sources="plateSources" :model-value="styleRequirements" :readonly="readOnly || !!row.printingSnapshot || legacyBinding" @update:model-value="v => emit('update:requirements', v)" />
       <p v-if="!plateSources.length">未记录样式，不从当前资料补推历史。</p>
       </template>
       <el-divider content-position="left">固定印刷要求（当前工序）</el-divider>
-      <template v-if="readOnly || row.printingSnapshot"><p>{{ printingRequirements(row) }}</p></template>
+      <template v-if="readOnly || row.printingSnapshot || legacyBinding"><p>{{ printingRequirements(row) }}</p></template>
       <el-form v-else label-width="110px" size="small">
         <p class="hint">按工序填写允许范围，网版的登记参数不会覆盖这些要求。</p>
         <el-form-item label="印刷位置"><el-input :model-value="requirement('position')" placeholder="印刷位置" @update:model-value="v => updateRequirement('position', v)" /></el-form-item>
@@ -57,7 +58,10 @@ const loading = ref(false)
 const error = ref('')
 const source = ref<PrintSearchRow>()
 const binding = computed(() => printingBinding(props.row))
+const legacyBinding = computed(() => !binding.value.filmId)
 const plateSources = computed(() => props.row.printingSnapshot ? ((props.row.printingSnapshot as any).plateSources || []) : readSources(source.value?.sourcesJson))
+const filmLabel = computed(() => plateSources.value.map((item: any) => [item.filmNo, item.filmName].filter(Boolean).join(' ')).filter(Boolean).join(' / '))
+const copyLabel = computed(() => plateSources.value.map((item: any) => item.copyNo).filter(Boolean).join(' / '))
 const styleRequirements = computed(() => props.row.printingSnapshot ? JSON.stringify((props.row.printingSnapshot as any).requirements || {}) : props.row.printRequirements)
 const legacy = computed(() => {
   if (props.row.printingSnapshot) return {}
@@ -70,7 +74,7 @@ async function load() {
   source.value = undefined
   error.value = ''
   loading.value = false
-  if (props.row.printingSnapshot || !binding.value.defaultPlateId) return
+  if (props.row.printingSnapshot || legacyBinding.value || !binding.value.defaultPlateId) return
   loading.value = true
   try {
     const response = await printingSearchApi.plate(Number(binding.value.defaultPlateId))
@@ -93,7 +97,7 @@ function updateRequirement(key: string, value: string) {
   else requirements[key] = key !== 'position' && Number.isFinite(Number(value)) ? Number(value) : value.trim()
   emit('update:requirements', JSON.stringify(requirements))
 }
-watch(() => [binding.value.defaultPlateId, props.row.printingSnapshot], () => { if (visible.value) void load() })
+watch(() => [binding.value.defaultPlateId, binding.value.filmId, props.row.printingSnapshot], () => { if (visible.value) void load() })
 watch(visible, value => { if (!value) { generation++; loading.value = false } })
 onBeforeUnmount(() => generation++)
 </script>

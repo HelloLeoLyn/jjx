@@ -11,11 +11,18 @@ const mountDetails = (row: any, readOnly = true) => {
   wrappers.push(wrapper)
   return wrapper
 }
-const row = () => ({ defaultPlateId: 4, defaultPlateNo: 'P4', artworkVersionId: 3, artworkNo: 'A1', artworkVersionNo: 'V2', printRequirements: '{"meshMin":100}' })
+const row = () => ({ filmId: 8, defaultPlateId: 4, defaultPlateNo: 'P4', artworkVersionId: 3, artworkNo: 'A1', artworkVersionNo: 'V2', printRequirements: '{"meshMin":100}' })
 const source = (id = 4) => ({ plateId: id, plateNo: `P${id}`, artworkNo: 'A1', versionNo: 'V2', filmNo: 'FILM-001', frameNo: 'F1', stretchId: 7, mesh: 305, tensionNCm: 22.5, plateStatus: 'RELEASED', availability: true })
 beforeEach(() => { vi.clearAllMocks(); vi.mocked(printingSearchApi.plate).mockResolvedValue({ data: source() } as any) })
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
 describe('网版关联资料', () => {
+  it('旧绑定只读展示并提示在当前行重新绑定，不请求已退役接口', async () => {
+    const wrapper = mountDetails({ ...row(), filmId: undefined }, false)
+    await wrapper.find('button').trigger('click'); await flushPromises()
+    expect(printingSearchApi.plate).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('菲林档案选择器重新绑定')
+    expect(wrapper.find('input').exists()).toBe(false)
+  })
   it('未选择时不查接口；打开详情后展示实体关联及工序要求，只读模式没有输入框', async () => {
     const empty = mountDetails({})
     expect(empty.text()).toBe('请先选择网版')

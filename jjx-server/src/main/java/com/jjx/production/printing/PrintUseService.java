@@ -24,7 +24,6 @@ public class PrintUseService {
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
-    private final com.jjx.engineering.printing.artwork.ArtworkService artworkService;
     private final com.jjx.engineering.printing.screen.ScreenService screenService;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;
 
@@ -59,10 +58,7 @@ public class PrintUseService {
                     plan=new Plan(null,row.hasNonNull("defaultPlateId")?row.path("defaultPlateId").asLong():null,
                             row.path("requirements").toString(),row.path("filmId").asLong(),bindingSnapshot.toString());continue;
                 }
-                com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
-                plan = new Plan(row.path("artworkVersionId").longValue(),
-                        row.hasNonNull("defaultPlateId") ? row.get("defaultPlateId").longValue() : null,
-                        row.get("requirements").toString());
+                throw new BusinessException(422,"该规范使用旧印刷绑定，请在工艺路线重新选择菲林档案与样式后发布规范");
             }
             if (plan == null) throw new BusinessException(422, "规范未包含该印刷工序，不能开工");
             return plan;
@@ -105,11 +101,7 @@ public class PrintUseService {
             throw new BusinessException(422, "用版指令与工单绑定的规范印刷要求不一致");
         Long plateVersion = plan.artworkVersionId();
         // 版本→框→版→执行；参数复核在写用版段之前，备用版不修改已发布规范。
-        if(plan.filmId()!=null) screenService.requireUsableFilmPlate(c.plateId(),plan.filmStyleJson(),plan.requirements());
-        else {
-            artworkService.requireUsableVersion(plateVersion);
-            screenService.requireUsablePlate(plateVersion, c.plateId(), plan.requirements());
-        }
+        screenService.requireUsableFilmPlate(c.plateId(),plan.filmStyleJson(),plan.requirements());
         screenService.requireAvailableForUse(c.plateId(),c.executionId(),null);
         if (!identity.equals(executionIdentity(c.executionId(), true)))
             throw new BusinessException(409, "工单印刷要求已变化，请刷新");

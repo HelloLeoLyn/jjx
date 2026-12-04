@@ -57,9 +57,6 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.inventory.mapper.InventoryMaterialMapper inventoryMaterialMapper;
 
-    /** 工程阶段允许草稿菲林版本；生产发布和使用沿用已发布/可用校验。 */
-    @org.springframework.beans.factory.annotation.Autowired
-    private com.jjx.engineering.printing.artwork.PrintStyleService printStyleService;
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringQuery filmQuery;
@@ -997,7 +994,6 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         return PageResult.build(voList,resultPage.getTotal());
     }
 
-
     /** 产出身份归一化：PRODUCT 兼容 productId；MATERIAL 校验启用物料档案。 */
     private void normalizeOutput(EngineeringRoutingDTO dto) {
         com.jjx.product.enums.ManufacturingOutputType type;
@@ -1202,10 +1198,7 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
     private void lockArtworkVersions(List<EngineeringRoutingItemDTO> rows) {
         TreeSet<Long> versions = new TreeSet<>();
         collectArtworkVersions(rows, versions);
-        for (Long id : versions) {
-            if (id <= 0) throw new BusinessException("图案版本无效");
-            printStyleService.requireEngineeringVersion(id);
-        }
+        if(!versions.isEmpty())throw new BusinessException("旧印刷绑定仅供历史查看，请在印刷工序的菲林档案选择器重新绑定");
     }
 
     private void collectArtworkVersions(List<EngineeringRoutingItemDTO> rows, Set<Long> versions) {
@@ -1236,20 +1229,9 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         }
         if ("PRINT".equals(dto.getMajorCategory()) && dto.getCustomProcessParams()!=null)
             printInkService.validateParams(dto.getCustomProcessParams());
-        Long versionId = dto.getArtworkVersionId();
-        if (versionId != null) {
-            if (versionId <= 0) throw new BusinessException("图案版本无效");
-        }
-        var required=screenService.validateRequirements(dto.getPrintRequirements());
-        if (required.has("styles") && dto.getDefaultPlateId()==null) {
-            if (versionId==null) throw new BusinessException("选择样式时必须明确菲林版本");
-            printStyleService.validateEngineeringStyles(versionId,required);
-        }
-        if (dto.getDefaultPlateId() != null) {
-            if (versionId == null || dto.getDefaultPlateId() <= 0) throw new BusinessException("默认网版必须绑定图案版本");
-            dto.setPrintRequirements(screenService.normalizeStyleRequirements(dto.getDefaultPlateId(),dto.getPrintRequirements()));
-            screenService.requireUsablePlate(versionId, dto.getDefaultPlateId(), dto.getPrintRequirements());
-        }
+        if(dto.getArtworkVersionId()!=null || dto.getDefaultPlateId()!=null)
+            throw new BusinessException("旧印刷绑定仅供历史查看，请在印刷工序的菲林档案选择器重新绑定");
+        screenService.validateRequirements(dto.getPrintRequirements());
         if (dto.getChildren() != null) {
             for (EngineeringRoutingItemDTO child : dto.getChildren()) {
                 validateArtworkVersion(child);

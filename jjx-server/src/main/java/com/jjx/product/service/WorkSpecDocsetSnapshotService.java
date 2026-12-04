@@ -64,8 +64,6 @@ public class WorkSpecDocsetSnapshotService {
     private final ProductCustomerDocumentService customerDocuments;
 
     @org.springframework.beans.factory.annotation.Autowired
-    private com.jjx.engineering.printing.artwork.ArtworkService artworkService;
-    @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.screen.ScreenService screenService;
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;

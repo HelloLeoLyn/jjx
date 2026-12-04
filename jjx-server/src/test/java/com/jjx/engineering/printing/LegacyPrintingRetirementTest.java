@@ -14,12 +14,13 @@ import static org.mockito.Mockito.*;
 
 class LegacyPrintingRetirementTest {
     @Test void internalLegacyReadsAndWritesFailBeforeTouchingDatabase() {
-        var db=mock(JdbcTemplate.class);var json=new ObjectMapper();
-        assertThrows(BusinessException.class,()->new ArtworkRepository(db,json).detail(1));
-        assertThrows(BusinessException.class,()->new FilmRequestService(db,json,null).list(1));
-        assertThrows(BusinessException.class,()->new FilmRequestService(db,json,null).execute(false,1,null));
-        assertThrows(BusinessException.class,()->new PrintStyleService(db,json).listForVersion(1));
-        verifyNoInteractions(db);
+        var controllers=List.of(new ArtworkController(),new FilmLayoutController(),new FilmRequestController(),new com.jjx.engineering.printing.screen.ScreenPlatePatternController(),new com.jjx.product.controller.FilmCreationController());
+        for(var controller:controllers)for(var method:controller.getClass().getDeclaredMethods()) {
+            assertEquals(0,method.getParameterCount());
+            var error=assertThrows(java.lang.reflect.InvocationTargetException.class,()->method.invoke(controller));
+            assertInstanceOf(BusinessException.class,error.getCause());
+            assertEquals(410,((BusinessException)error.getCause()).getCode());
+        }
     }
     @Test void retiredSourcesDenyReadWithoutRemovingNewAttachmentSourceKeys() {
         var db=mock(JdbcTemplate.class);var policy=new AttachmentSourcePolicy(db);
@@ -33,6 +34,7 @@ class LegacyPrintingRetirementTest {
         when(db.queryForList(contains("FROM product_work_spec_item"),eq(801L))).thenReturn(List.of(Map.of("snapshot_json","{\"printingItems\":[{\"routingItemId\":901,\"artworkVersionId\":12,\"requirements\":{}}]}")));
         var screens=mock(ScreenService.class);
         var kit=new PrintKitService(db,json,screens,mock(com.jjx.inventory.service.InventoryAlertService.class),mock(com.jjx.event.EventPublisher.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(kit,"dieUsageWarnings",mock(com.jjx.production.printing.kit.DieUsageWarningQuery.class));
         var result=kit.orderKit(601);assertEquals(false,result.get("verified"));assertEquals("RETIRED",result.get("bindingModel"));assertEquals(false,result.get("ok"));
         var guard=new PrintKitGuard(kit);assertThrows(BusinessException.class,()->guard.requireReadyForStart(601));
         verifyNoInteractions(screens);

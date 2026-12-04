@@ -1,151 +1,65 @@
 package com.jjx.engineering.printing.artwork;
-
 import cn.dev33.satoken.annotation.SaCheckPermission;
-import com.jjx.common.core.result.Result;
-import lombok.RequiredArgsConstructor;
-import java.util.Map;
 import org.springframework.web.bind.annotation.*;
-
+/** 旧地址的轻量兼容响应，不实例化旧模型服务，也不访问旧表。 */
 @RestController
 @RequestMapping("/engineering/printing")
-@RequiredArgsConstructor
 public class ArtworkController {
-    private final ArtworkRepository repository;
-    private final ArtworkService service;
-
-    @ExceptionHandler(cn.dev33.satoken.exception.NotPermissionException.class)
-    @ResponseStatus(org.springframework.http.HttpStatus.FORBIDDEN)
-    public Result<Void> denied() {
-        return Result.error(403,"无权执行此图案或底片操作");
-    }
-
-    @ExceptionHandler(ArtworkService.RevisionConflict.class)
-    @ResponseStatus(org.springframework.http.HttpStatus.CONFLICT)
-    public Result<Map<String,Object>> changed(ArtworkService.RevisionConflict error) {
-        Result<Map<String,Object>> result=Result.error(409,error.getMessage());
-        result.setData(Map.of("reasonCode","REVISION_CHANGED","revision",error.current));
-        return result;
-    }
-
     @GetMapping("/artworks")
     @SaCheckPermission("engineering:film:view")
-    public Result<Map<String, Object>> list(@RequestParam(required = false) String keyword,
-                                            @RequestParam(required = false) String family,
-                                            @RequestParam(required = false) String status,
-                                            @RequestParam(required = false) String latestStatus,
-                                            @RequestParam(defaultValue="false") boolean withoutVersion,
-                                            @RequestParam(defaultValue="false") boolean pendingOnly,
-                                            @RequestParam(defaultValue="false") boolean overdueOnly,
-                                            @RequestParam(defaultValue = "1") int pageNum,
-                                            @RequestParam(defaultValue = "20") int pageSize) {
-        int pn = Math.max(pageNum, 1);
-        int ps = Math.min(Math.max(pageSize, 1), 200);
-        return Result.success(repository.listArtworks(keyword,family,status,latestStatus,withoutVersion,pendingOnly,overdueOnly,pn,ps));
-    }
-
+    public void retired0() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @GetMapping("/artworks/{id}")
     @SaCheckPermission("engineering:film:view")
-    public Result<ArtworkView> detail(@PathVariable long id) {
-        return Result.success(repository.detail(id));
-    }
-
+    public void retired1() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @GetMapping("/versions/{id}/artwork-id")
     @SaCheckPermission("engineering:film:view")
-    public Result<Long> artworkIdForVersion(@PathVariable long id){return Result.success(repository.artworkIdForVersion(id));}
-
+    public void retired2() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @PostMapping("/artworks")
     @SaCheckPermission("engineering:film:edit")
-    public Result<Map<String,Object>> createArtwork(@RequestBody ArtworkCommands command) {
-        return Result.success(service.execute("createArtwork",0,command));
-    }
-
+    public void retired3() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @PutMapping("/artworks/{id}")
     @SaCheckPermission("engineering:film:edit")
-    public Result<Map<String,Object>> editArtwork(@PathVariable long id, @RequestBody ArtworkCommands command) {
-        return Result.success(service.execute("editArtwork",id,command));
-    }
-
+    public void retired4() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @PostMapping("/artworks/{id}/versions")
     @SaCheckPermission("engineering:film:edit")
-    public Result<Map<String,Object>> createVersion(@PathVariable long id, @RequestBody ArtworkCommands command) {
-        return Result.success(service.execute("createVersion",id,command));
-    }
-
+    public void retired5() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @GetMapping("/artworks/{id}/next-version")
     @SaCheckPermission("engineering:film:edit")
-    public Result<Map<String,Object>> nextVersion(@PathVariable long id) {
-        return Result.success(service.nextVersion(id));
-    }
-
+    public void retired6() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @PostMapping("/versions/{id}/revisions")
     @SaCheckPermission({"engineering:film:view","engineering:film:edit"})
-    public Result<Map<String,Object>> revise(@PathVariable long id,@RequestBody ArtworkDerivationCommand command) {
-        return Result.success(service.derive(id,command));
-    }
-
+    public void retired7() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @PostMapping("/versions/{id}/copies")
     @SaCheckPermission({"engineering:film:view","engineering:film:edit"})
-    public Result<Map<String,Object>> copy(@PathVariable long id,@RequestBody ArtworkDerivationCommand command) {
-        return Result.success(service.copy(id,command));
-    }
-
+    public void retired8() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @PutMapping("/versions/{id}")
     @SaCheckPermission("engineering:film:edit")
-    public Result<Map<String,Object>> editVersion(@PathVariable long id, @RequestBody ArtworkCommands command) {
-        return Result.success(service.execute("editVersion",id,command));
-    }
-
+    public void retired9() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @PostMapping("/versions/{id}/submit")
     @SaCheckPermission("engineering:film:submit")
-    public Result<Map<String,Object>> submit(@PathVariable long id, @RequestBody ArtworkCommands command) {
-        return Result.success(service.execute("submit",id,command));
-    }
-
+    public void retired10() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @PostMapping("/versions/{id}/approve")
     @SaCheckPermission("engineering:film:approve")
-    public Result<Map<String,Object>> approve(@PathVariable long id, @RequestBody ArtworkCommands command) {
-        return Result.success(service.execute("approve",id,command));
-    }
-
+    public void retired11() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @PostMapping("/versions/{id}/reject")
     @SaCheckPermission("engineering:film:reject")
-    public Result<Map<String,Object>> reject(@PathVariable long id, @RequestBody ArtworkCommands command) {
-        return Result.success(service.execute("reject",id,command));
-    }
-
+    public void retired12() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @PostMapping("/versions/{id}/release")
     @SaCheckPermission("engineering:film:release")
-    public Result<Map<String,Object>> release(@PathVariable long id, @RequestBody ArtworkCommands command) {
-        return Result.success(service.execute("release",id,command));
-    }
-
+    public void retired13() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @PostMapping("/versions/{id}/activate")
     @SaCheckPermission("engineering:film:release")
-    public Result<Map<String,Object>> activate(@PathVariable long id, @RequestBody ArtworkCommands command) {
-        return Result.success(service.execute("activate",id,command));
-    }
-
+    public void retired14() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @PostMapping("/versions/{id}/disable")
     @SaCheckPermission("engineering:film:disable")
-    public Result<Map<String,Object>> disable(@PathVariable long id, @RequestBody ArtworkCommands command) {
-        return Result.success(service.execute("disable",id,command));
-    }
-
+    public void retired15() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @PostMapping("/films/{id}/archive")
     @SaCheckPermission("engineering:film:archive")
-    public Result<Map<String,Object>> archive(@PathVariable long id, @RequestBody ArtworkCommands command) {
-        return Result.success(service.execute("archive",id,command));
-    }
-
+    public void retired16() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @PostMapping("/films/{id}/destroy")
     @SaCheckPermission("engineering:film:destroy")
-    public Result<Map<String,Object>> destroy(@PathVariable long id, @RequestBody ArtworkCommands command) {
-        return Result.success(service.execute("destroy",id,command));
-    }
-
+    public void retired17() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
     @GetMapping("/versions/{id}/impact")
     @SaCheckPermission("engineering:film:disable")
-    public Result<Map<String,Object>> impact(@PathVariable long id) {
-        return Result.success(service.impact(id));
-    }
+    public void retired18() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
 }

@@ -32,7 +32,6 @@ public class PrintKitService {
     private final com.jjx.inventory.service.InventoryAlertService alertService;
     private final com.jjx.event.EventPublisher eventPublisher;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.event.PrintingEventDelivery printingEvents;
-    @org.springframework.beans.factory.annotation.Autowired private KitStyleQuery styleQuery;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.ink.InkKitService inks;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmPlateService filmPlates;

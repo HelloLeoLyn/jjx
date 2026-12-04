@@ -6,6 +6,9 @@ import com.jjx.common.exception.BusinessException;
 public final class LegacyPrintingRetirement {
     private LegacyPrintingRetirement() {}
     public static void reject() {
-        throw new BusinessException(410, "旧印刷模型已退役，请使用菲林档案、样式与实体底片入口");
+        throw error();
+    }
+    public static BusinessException error() {
+        return new BusinessException(410, "旧印刷模型已退役，请使用菲林档案、样式与实体底片入口");
     }
 }

@@ -22,9 +22,8 @@ import static com.jjx.engineering.printing.screen.ScreenCommands.*;
 public class ScreenService {
 
     private final ScreenRepository repo;
-    @org.springframework.beans.factory.annotation.Autowired private ScreenPlatePatternService platePatterns;
     private final ObjectMapper json;
-    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.artwork.PrintStyleService styles;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.PrintingNumberService printingNumbers;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.framework.common.RedisSequenceService numbers;
     @org.springframework.beans.factory.annotation.Autowired private ScreenWorkflowNotifications workflowNotifications;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.artwork.PrintingResourceImpact resourceImpact;
@@ -47,59 +46,15 @@ public class ScreenService {
         }
     }
 
-    private com.fasterxml.jackson.databind.JsonNode sources(Map<String,Object> plate) {
-        return readSources(Objects.toString(plate.get("sourcesJson"),null));
-    }
-
     private com.fasterxml.jackson.databind.JsonNode readSources(String raw) {
         try { return raw==null ? json.createArrayNode() : json.readTree(raw); }
         catch (JsonProcessingException e) { throw new BusinessException(422,"网版来源格式异常"); }
     }
 
-    private void requireVersionInPlate(Map<String,Object> plate,long versionId) {
-        if (plate.get("versionId") instanceof Number n && n.longValue()==versionId) return;
-        for (var source:sources(plate)) if (source.path("versionId").asLong()==versionId) return;
-        throw new BusinessException(422,"网版未包含指定菲林版本");
-    }
-
-    private void lockSourceVersions(Map<String,Object> plate) {
-        java.util.TreeSet<Long> ids=new java.util.TreeSet<>();
-        for(var source:sources(plate)) if(source.path("versionId").asLong()>0) ids.add(source.path("versionId").asLong());
-        for(long id:ids) repo.one("SELECT status FROM print_artwork_version WHERE version_id=? FOR UPDATE",id);
-    }
-
-    private boolean selectedStylesMatch(com.fasterxml.jackson.databind.JsonNode required,String raw) {
-        var available=readSources(raw);
-        if (available.isEmpty()) return !required.has("styles");
-        if (!required.has("styles")) return false;
-        var keys=new java.util.HashSet<String>();
-        for (var source:available) for (var style:source.path("styles"))
-            keys.add(source.path("versionId").asLong()+":"+style.path("styleNo").asText());
-        for (var selected:required.path("styles")) if (!keys.contains(selected.path("versionId").asLong()+":"+selected.path("styleNo").asText())) return false;
-        return true;
-    }
-
-    private void requireSelectedStyles(com.fasterxml.jackson.databind.JsonNode required,Map<String,Object> plate) {
-        require(selectedStylesMatch(required,Objects.toString(plate.get("sourcesJson"),null)),"工序漏选样式，或所选样式不在该网版中");
-        for (var source:sources(plate)) {
-            var version=repo.one("SELECT status FROM print_artwork_version WHERE version_id=? FOR UPDATE",source.path("versionId").asLong());
-            require("RELEASED".equals(version.get("status")),"网版来源版本已停用");
-        }
-    }
-
     /** 自动带出只填缺失项；工序显式填写的色号（含空串）始终保留。 */
     @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
     public String normalizeStyleRequirements(long plateId,String raw) {
-        var required=validateRequirements(raw);
-        var plate=repo.plate(plateId,false);
-        requireSelectedStyles(required,plate);
-        for (var selected:required.path("styles")) {
-            if (selected.has("inkColor")) continue;
-            for (var source:sources(plate)) if(source.path("versionId").asLong()==selected.path("versionId").asLong())
-                for (var style:source.path("styles")) if(style.path("styleNo").equals(selected.path("styleNo")))
-                    ((com.fasterxml.jackson.databind.node.ObjectNode)selected).put("inkColor",style.path("inkColor").asText());
-        }
-        return required.toString();
+        throw new BusinessException(422,"旧印刷绑定仅供历史查看，请在工艺路线或打样印刷行选择菲林档案与样式");
     }
 
     /** 调用方先通过requireUsablePlate持有框/版锁，跨生产与打样串行检查同一实物。 */
@@ -162,34 +117,8 @@ public class ScreenService {
 
     @Transactional(readOnly=true)
     public UsablePlateComparison compareUsablePlates(List<Long> versionIds,Long excludedPlate,java.util.Set<Long> disabledVersions) {
-        if(!versionIds.isEmpty())com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
-        var requested=versionIds.stream().filter(Objects::nonNull).filter(id->id>0).distinct().toList();
-        var requestedSet=new java.util.HashSet<>(requested);
-        var grouped=new java.util.HashMap<Long,java.util.List<Map<String,Object>>>();
-        var remaining=new java.util.HashMap<Long,java.util.List<Map<String,Object>>>();
-        var candidates=repo.usablePlateCandidates(requested);
-        var covered=repo.releasedVersionsOfPlates(
-                candidates.stream().map(row->((Number)row.get("plate_id")).longValue()).distinct().toList());
-        for(var row:candidates) {
-            var identities=new java.util.HashSet<Long>();
-            identities.add(((Number)row.get("version_id")).longValue());
-            identities.addAll(covered.getOrDefault(((Number)row.get("plate_id")).longValue(),java.util.List.of()));
-            for(var source:readSources(Objects.toString(row.get("sources_json"),null))) identities.add(source.path("versionId").asLong());
-            boolean keep=(excludedPlate==null || ((Number)row.get("plate_id")).longValue()!=excludedPlate) && java.util.Collections.disjoint(identities,disabledVersions);
-            for(long id:identities) if(requestedSet.contains(id)) {
-                grouped.computeIfAbsent(id,key->new java.util.ArrayList<>()).add(row);
-                if(keep) remaining.computeIfAbsent(id,key->new java.util.ArrayList<>()).add(row);
-            }
-        }
-        return new UsablePlateComparison((versionId,requirements)->countCandidates(validateRequirements(requirements),grouped.getOrDefault(versionId,List.of())),
-            (versionId,requirements)->countCandidates(validateRequirements(requirements),remaining.getOrDefault(versionId,List.of())));
-    }
-
-    private int countCandidates(com.fasterxml.jackson.databind.JsonNode required,List<Map<String,Object>> candidates) {
-        return (int) candidates.stream()
-                .filter(row -> matchesRequirements(required, row.get("position"), row.get("mesh"), row.get("tension_n_cm")))
-                .filter(row -> selectedStylesMatch(required,Objects.toString(row.get("sources_json"),null)))
-                .count();
+        if(versionIds.isEmpty())return new UsablePlateComparison((id,requirements)->0,(id,requirements)->0);
+        throw new BusinessException(422,"旧印刷版本已退役，请使用菲林档案与样式重新绑定");
     }
 
     private boolean matchesRequirements(com.fasterxml.jackson.databind.JsonNode required,
@@ -208,24 +137,14 @@ public class ScreenService {
     /** 调用方先持有图案版本锁，再按版本→框→版顺序锁定。 */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void requireUsablePlate(long versionId, long plateId, String requirements) {
-        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
-        var required = validateRequirements(requirements);
-        var locked=lockPlateIdentity(versionId,plateId);
-        var frame=locked.frame();var plate=locked.plate();
-        requireSelectedStyles(required,plate);
-        conflict(!PlateStatus.RELEASED.name().equals(plate.get("status")), "默认网版尚未放行或已经结束");
-        conflict(!FrameStatus.READY.name().equals(frame.get("status")), "默认网版的网框不可用");
-        var stretch = repo.one("select mesh,tension_n_cm,qualified,end_time from print_frame_stretch where stretch_id=? and frame_id=? for update",
-                plate.get("stretchId"), plate.get("frameId"));
-        conflict(!Boolean.TRUE.equals(stretch.get("qualified")) && !Integer.valueOf(1).equals(stretch.get("qualified")), "默认网版的绷网未合格");
-        conflict(stretch.get("end_time") != null, "默认网版的绷网已结束");
-        conflict(!matchesRequirements(required, plate.get("position"), stretch.get("mesh"), stretch.get("tension_n_cm")),
-                "网版位置或工艺参数不符合要求");
+        throw new BusinessException(422,"旧印刷绑定仅供历史查看，请在工艺路线或打样印刷行选择菲林档案与样式");
     }
 
     /** 历史引用/幂等重放只锁身份，不把历史资源当前状态当成新领用条件。 */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
-    public void lockPlateReference(long versionId,long plateId) { com.jjx.engineering.printing.LegacyPrintingRetirement.reject(); lockPlateIdentity(versionId,plateId); }
+    public void lockPlateReference(long versionId,long plateId) {
+        throw new BusinessException(422,"旧印刷绑定仅供历史查看，请在工艺路线或打样印刷行选择菲林档案与样式");
+    }
 
     /** 新档案用版不伪造图案版本；仍采用框→版→绷网的既有锁序与参数判定。 */
     @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
@@ -248,17 +167,6 @@ public class ScreenService {
     private com.fasterxml.jackson.databind.JsonNode jsonValue(String raw) {
         try {var value=json.readTree(raw);require(value!=null && value.isObject() && value.path("styles").isArray() && !value.path("styles").isEmpty(),"缺少菲林样式快照");return value;}
         catch(JsonProcessingException e){throw new BusinessException(422,"菲林快照格式异常");}
-    }
-
-    private record PlateIdentity(Map<String,Object> frame,Map<String,Object> plate) {}
-    private PlateIdentity lockPlateIdentity(long versionId,long plateId) {
-        var identity = repo.plate(plateId, false);
-        requireVersionInPlate(identity,versionId);
-        lockSourceVersions(identity);
-        var frame = repo.frame(((Number) identity.get("frameId")).longValue(), true);
-        var plate = repo.plate(plateId, true);
-        requireVersionInPlate(plate,versionId);
-        return new PlateIdentity(frame,plate);
     }
 
     enum PlateStatus {
@@ -400,7 +308,7 @@ public class ScreenService {
                     repo.update("""
                         insert into print_frame_stretch(frame_id,mesh,tension_n_cm,material,qualified,stretch_time,create_by,stretch_no)
                         values (?,?,?,?,?,now(3),?,?)
-                        """,id,c.mesh(),c.tensionNcm(),c.material(),c.qualified(),operator,styles.next("BW",row.get("frameNo").toString()));
+                        """,id,c.mesh(),c.tensionNcm(),c.material(),c.qualified(),operator,printingNumbers.next("BW",row.get("frameNo").toString()));
                 }
                 case "maintain", "resume", "scrap" -> {
                     required(c.reason(),500,"原因");
@@ -436,7 +344,6 @@ public class ScreenService {
         var identity=repo.plate(id,false);
         long frame=((Number)identity.get("frameId")).longValue();
         if(identity.get("versionId")!=null)com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
-        if(identity.get("versionId")!=null) repo.one("select version_id from print_artwork_version where version_id=? for update",identity.get("versionId"));
         repo.frame(frame,true);
         var plate=repo.plate(id,true);
         int revision=((Number)plate.get("revision")).intValue();
@@ -477,44 +384,19 @@ public class ScreenService {
         require(c.frameId()!=null && c.stretchId()!=null,"缺少网框或绷网");
         boolean modern=filmPlates!=null && filmPlates.isFilmSource(c.sourcesJson());
         if(!modern)com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
-        var sources=c.sourcesJson()==null ? null : modern ? filmPlates.captureSources(c.sourcesJson()) : styles.captureSources(c.sourcesJson());
-        Long filmId=modern ? null : sources==null ? c.filmId() : sources.get(0).path("filmId").asLong();
-        require(modern || filmId!=null,"缺少实体菲林");
-        java.util.List<Long> mounted=java.util.List.of();
-        Long versionId=null;
-        boolean film=modern;
-        if(!modern) {
-        // dev-20261201-022：实体片不带版本，制版按「片的覆盖图案集合」建版。
-        java.util.List<Long> copyPatterns=repo.queryForList(
-                "select artwork_id from print_film_copy_pattern where copy_id=? order by artwork_id",Long.class,filmId);
-        require(!copyPatterns.isEmpty(),"该实体片没有记录覆盖图案，无法制版");
-        mounted=(c.artworkIds()==null||c.artworkIds().isEmpty())
-                ? copyPatterns : new java.util.ArrayList<>(new java.util.LinkedHashSet<>(c.artworkIds()));
-        for(Long artworkId:mounted) require(copyPatterns.contains(artworkId),"所选图案不在该实体片的覆盖范围内");
+        var sources=filmPlates.captureSources(c.sourcesJson());
         required(c.position(),100,"印刷位置");
-        versionId=sources==null ? c.versionId() : sources.get(0).path("versionId").asLong();
-        if(versionId==null) versionId=repo.queryForList(
-                "select default_version_id from print_artwork where artwork_id=?",Long.class,mounted.getFirst())
-                .stream().filter(java.util.Objects::nonNull).findFirst().orElse(null);
-        require(versionId!=null,"所选图案没有默认版本，请先维护版本");
-        var version=repo.one("select status from print_artwork_version where version_id=? for update",versionId);
-        require("RELEASED".equals(version.get("status")),"制版需要已发布的图案版本");
-        require(sources!=null || !styles.hasStyles(versionId),"该版本已定义样式，请明确制版来源和所选样式");
-        film=repo.exists("select film_id from print_film_copy where film_id=? and status IN ('AVAILABLE','REMAINING') for update",filmId);
-        }
-        if(modern) required(c.position(),100,"印刷位置");
         var frame=repo.frame(c.frameId(),true);
         String plateNo=c.plateNo();
         if(plateNo!=null && !plateNo.isBlank()) require(plateNo.length()<=80,"版号最多80字");
         checkRevision(c,((Number)frame.get("revision")).intValue());
         boolean stretch=repo.exists("select stretch_id from print_frame_stretch where open_frame_id=? and stretch_id=? and qualified=1 for update",c.frameId(),c.stretchId());
-        requirePlateCreation(FrameStatus.valueOf(frame.get("status").toString()),repo.occupied(c.frameId()),stretch,true,film);
+        requirePlateCreation(FrameStatus.valueOf(frame.get("status").toString()),repo.occupied(c.frameId()),stretch,true,true);
         if(plateNo==null || plateNo.isBlank())
             plateNo=numbers.generateBusinessNumberByTypeWithPrefix("print_plate",frame.get("frameNo")+"-","yyMMdd'-'",2);
-        long id=repo.createPlate(c.frameId(),plateNo,versionId,filmId,c.stretchId(),c.position(),operator,sources==null?null:sources.toString(),c.layout());
-        if (!modern && platePatterns!=null) platePatterns.register(id,mounted);
+        long id=repo.createPlate(c.frameId(),plateNo,null,null,c.stretchId(),c.position(),operator,sources==null?null:sources.toString(),c.layout());
         repo.update("update engineering_screen_frame set revision=revision+1 where frame_id=?",c.frameId());
         return new Change(id,null,c.reason(),Map.of("plateId",id,"status","PENDING","frameId",c.frameId(),"revision",0,
-                "artworkIds",mounted));
+                "styleIds",filmPlates.sourceStyleIds(sources.toString())));
     }
 }

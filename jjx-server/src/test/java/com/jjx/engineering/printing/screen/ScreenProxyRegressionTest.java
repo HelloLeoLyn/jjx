@@ -59,7 +59,7 @@ class ScreenProxyRegressionTest {
         @Bean ObjectMapper json() { return new ObjectMapper().findAndRegisterModules(); }
         @Bean ScreenRepository repository(JdbcTemplate jdbc) { return new ScreenRepository(jdbc); }
         @Bean ScreenService service(ScreenRepository repository, ObjectMapper json) { return new ScreenService(repository, json); }
-        @Bean com.jjx.engineering.printing.artwork.PrintStyleService styles(JdbcTemplate jdbc,ObjectMapper json) { return new com.jjx.engineering.printing.artwork.PrintStyleService(jdbc,json); }
+        @Bean com.jjx.engineering.printing.PrintingNumberService printingNumbers(JdbcTemplate jdbc) {return new com.jjx.engineering.printing.PrintingNumberService(new com.jjx.engineering.printing.PrintingNumberRepository(jdbc));}
         @Bean ScreenView view(ScreenRepository repository) { return new ScreenView(repository); }
     }
 

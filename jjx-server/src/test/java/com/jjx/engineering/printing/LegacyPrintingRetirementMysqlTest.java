@@ -46,8 +46,6 @@ class LegacyPrintingRetirementMysqlTest {
         var samples=mapper.selectByOrderAndRound(601L,1);
         assertEquals(1,samples.size());assertEquals(10L,samples.getFirst().getFilmId());assertNull(samples.getFirst().getArtworkVersionId());
         assertEquals(1,mapper.selectByOrderId(601L).size());
-        assertThrows(com.jjx.common.exception.BusinessException.class,()->mapper.planningVersion(1L,601L));
-        assertThrows(com.jjx.common.exception.BusinessException.class,()->mapper.lockArtworkVersion(1L));
     }
     @Test void newHardReferencesRemainProtectedWithoutLegacyTables() {
         var query=new FilmEngineeringQuery(db);

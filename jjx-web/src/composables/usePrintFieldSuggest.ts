@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { suggestSampleColors, suggestSampleInks } from '@/api/sales/sampleOrder'
 import { engineeringResourceApi } from '@/api/engineering/resource'
-import { filmApi } from '@/api/product/film'
+import { filmModelApi } from '@/api/product/film'
 import { ScreenFrameStatusEnum } from '@/enums/engineering/resource'
 
 /**
@@ -88,12 +88,12 @@ export async function suggestInks(query: string, cb: (items: PrintSuggestItem[])
 
 export async function suggestFilms(query: string, cb: (items: PrintSuggestItem[]) => void) {
   try {
-    const res: any = await filmApi.list({ keyword: query || undefined })
-    const list: any[] = res?.data?.records || res?.data || []
+    const res: any = await filmModelApi.films({ keyword: query || undefined, pageNum: 1, pageSize: 20 })
+    const list: any[] = res?.data?.records || []
     cb(
       list.slice(0, 20).map((f: any) => ({
-        value: f.filmCode,
-        hint: [f.filmName, f.filmTypeName, f.version].filter(Boolean).join(' '),
+        value: f.filmNo,
+        hint: f.name,
       }))
     )
   } catch {

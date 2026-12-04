@@ -21,6 +21,7 @@ public class PrintSearchRow {
     private String sourcesJson;
     private String layout;
     private String plateStatus;
+    private java.time.LocalDateTime washedTime;
     private Long frameId;
     private String frameNo;
     private String frameStatus;

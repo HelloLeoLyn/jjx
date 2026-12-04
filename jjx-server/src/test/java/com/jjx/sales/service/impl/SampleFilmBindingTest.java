@@ -2,7 +2,6 @@ package com.jjx.sales.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
-import com.jjx.engineering.printing.artwork.ArtworkService;
 import com.jjx.engineering.printing.film.FilmEngineeringService;
 import com.jjx.engineering.printing.screen.ScreenService;
 import com.jjx.sales.domain.entity.*;
@@ -25,14 +24,12 @@ class SampleFilmBindingTest {
     @Mock OrderMapper orders;
     @Mock SalesSampleProcessMapper processes;
     @Mock SalesSampleBomMapper materials;
-    @Mock ArtworkService artwork;
     @Mock ScreenService screens;
     @Mock FilmEngineeringService bindings;
     @Spy ObjectMapper json=new ObjectMapper().findAndRegisterModules();
     @InjectMocks SampleOrderServiceImpl service;
     final String frozen="{\"model\":\"FILM\",\"filmId\":10,\"filmNo\":\"FL10\",\"styles\":[{\"styleId\":20,\"styleNo\":\"ST20\",\"name\":\"原正面\",\"inkColor\":\"RED\"}]}";
     @BeforeEach void setup() {
-        ReflectionTestUtils.setField(service,"artworkService",artwork);
         ReflectionTestUtils.setField(service,"screenService",screens);
         ReflectionTestUtils.setField(service,"filmBindings",bindings);
     }
@@ -67,7 +64,7 @@ class SampleFilmBindingTest {
             assertEquals("P4",captured.path("plateNo").asText());assertEquals("operator",captured.path("operator").asText());
             assertEquals(4L,result.getActualPlateId());assertNull(result.getArtworkVersionId());assertNotNull(result.getStartTime());
         }
-        verifyNoInteractions(artwork);verify(processes,never()).lockArtworkVersion(anyLong());
+
         verify(bindings,never()).capture(anyLong(),any(),any());verify(processes).updateById(stored);
     }
     @Test void concurrentPlanChangeRejectsExecutionBeforeWritingItsActualPlate() throws Exception {
@@ -95,6 +92,6 @@ class SampleFilmBindingTest {
         var dto=new SampleProcessPlanDTO();dto.setItems(List.of(row));
         var error=assertThrows(BusinessException.class,()->service.saveProcessPlan(10L,dto));
         assertTrue(error.getMessage().contains("不可改写"));
-        verify(processes,never()).updateById(any(SalesSampleProcess.class));verify(processes,never()).deleteById(anyLong());verifyNoInteractions(artwork);
+        verify(processes,never()).updateById(any(SalesSampleProcess.class));verify(processes,never()).deleteById(anyLong());
     }
 }

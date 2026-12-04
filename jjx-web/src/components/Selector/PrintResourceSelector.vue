@@ -57,7 +57,7 @@ const props = withDefaults(
   }>(),
   {
     modelValue: null,
-    placeholder: '输入图案/菲林/网框/产品编号或名称搜索',
+    placeholder: '输入网框编号搜索',
     size: 'default',
     disabled: false,
     clearable: true,
@@ -76,7 +76,7 @@ watch(() => [props.executionId, props.specVersionId, props.routingItemId], searc
 const selectedId = computed<number | null>(() => {
   const mv = props.modelValue
   if (mv == null) return null
-  return typeof mv === 'object' ? Number((plateScene.value ? mv.plateId : mv.versionId) ?? 0) || null : Number(mv)
+  return typeof mv === 'object' ? Number((plateScene.value ? mv.plateId : mv.frameId) ?? 0) || null : Number(mv)
 })
 
 const displayValue = computed(() => {
@@ -89,7 +89,7 @@ const displayValue = computed(() => {
 const labelOf = (item: PrintSearchRow) => item.displayName || item.artworkNo || item.versionNo || ''
 
 function onSelect(item: PrintSearchRow) {
-  if (plateScene.value && (!item.plateId || (item.model !== 'FILM' && !item.versionId) || item.availability !== true)) {
+  if (plateScene.value && (!item.plateId || item.model !== 'FILM' || item.availability !== true)) {
     ElMessage.warning('请选择已放行且关联资料可用的网版')
     return
   }

@@ -2,7 +2,6 @@ package com.jjx.sales.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
-import com.jjx.engineering.printing.artwork.ArtworkService;
 import com.jjx.engineering.printing.screen.ScreenService;
 import com.jjx.sales.domain.entity.*;
 import com.jjx.sales.dto.save.*;
@@ -26,12 +25,10 @@ class SamplePrintingExecutionTest {
     @Mock OrderMapper orderMapper;
     @Mock SalesSampleProcessMapper sampleProcessMapper;
     @Mock SalesSampleBomMapper sampleBomMapper;
-    @Mock ArtworkService artworkService;
     @Mock ScreenService screenService;
     @Spy ObjectMapper objectMapper=new ObjectMapper().findAndRegisterModules();
     @InjectMocks SampleOrderServiceImpl service;
     @BeforeEach void injectSharedRules() {
-        ReflectionTestUtils.setField(service,"artworkService",artworkService);
         ReflectionTestUtils.setField(service,"screenService",screenService);
     }
 
@@ -45,40 +42,13 @@ class SamplePrintingExecutionTest {
     void selected(SalesSampleProcess row) {
         when(orderMapper.selectById(10L)).thenReturn(order());
         when(sampleProcessMapper.selectById(100L)).thenReturn(row);
-        when(sampleProcessMapper.lockArtworkVersion(200L)).thenReturn(200L);
     }
 
     @Test void firstExecutionCapturesActualPlateAndServerSnapshot() throws Exception {
-        var before=process(SampleProcessStatusEnum.PENDING);var stored=process(SampleProcessStatusEnum.PENDING);selected(before);
-        when(orderMapper.selectByIdForUpdate(10L)).thenReturn(order());when(sampleProcessMapper.selectForUpdate(100L)).thenReturn(stored);
-        when(sampleProcessMapper.lockSampleProfile(10L)).thenReturn(order());
-        when(sampleProcessMapper.planningVersion(200L,10L)).thenReturn(Map.of("artworkId",7L,"artworkNo","A7","versionNo","V2"));
-        when(sampleProcessMapper.executionPlate(4L)).thenReturn(Map.of("plateNo","PL4","frameNo","FR1","mesh",120));
-        var requirements=objectMapper.createObjectNode();when(screenService.validateRequirements(null)).thenReturn(requirements);
-        when(sampleProcessMapper.selectById(100L)).thenReturn(before,stored);
-        var dto=new SampleProcessItemStatusDTO();dto.setStatus(SampleProcessStatusEnum.IN_PROGRESS.getValue());dto.setActualPlateId(4L);
-        try(var security=mockStatic(SecurityUtils.class)) {
-            security.when(SecurityUtils::getUsername).thenReturn("operator");
-            var result=service.updateProcessItemStatus(10L,100L,dto);
-            assertEquals(4L,result.getActualPlateId());assertNotNull(result.getStartTime());
-            var snapshot=objectMapper.readTree(result.getExecutionSnapshot());
-            assertEquals("V2",snapshot.path("versionNo").asText());assertEquals("operator",snapshot.path("operator").asText());
-            assertEquals("PL4",snapshot.path("plateNo").asText());assertEquals(1,snapshot.path("roundNo").asInt());
-        }
-        var locks=inOrder(sampleProcessMapper,orderMapper);
-        locks.verify(sampleProcessMapper).lockArtworkVersion(200L);
-        locks.verify(orderMapper).selectByIdForUpdate(10L);
-        locks.verify(sampleProcessMapper).selectForUpdate(100L);
-        verify(sampleProcessMapper).updateById(stored);
-    }
-
-    @Test void occupiedPlateCannotStartAnotherSample() {
         var row=process(SampleProcessStatusEnum.PENDING);selected(row);
-        when(sampleProcessMapper.planningVersion(200L,10L)).thenReturn(Map.of("artworkId",7L));
-        doThrow(new BusinessException("该实体网版正在使用")).when(screenService).requireAvailableForUse(4L,null,100L);
-        var dto=new SampleProcessItemStatusDTO();dto.setActualPlateId(4L);dto.setStatus(SampleProcessStatusEnum.IN_PROGRESS.getValue());
-        assertThrows(BusinessException.class,()->service.updateProcessItemStatus(10L,100L,dto));
-        verify(sampleProcessMapper,never()).updateById(any(SalesSampleProcess.class));
+        var dto=new SampleProcessItemStatusDTO();dto.setStatus(SampleProcessStatusEnum.IN_PROGRESS.getValue());dto.setActualPlateId(4L);
+        var error=assertThrows(BusinessException.class,()->service.updateProcessItemStatus(10L,100L,dto));
+        assertTrue(error.getMessage().contains("菲林档案"));verify(sampleProcessMapper,never()).updateById(any(SalesSampleProcess.class));
     }
 
     @Test void completedReplayKeepsHistoricalSnapshotAndCannotChangePlate() {
@@ -96,7 +66,6 @@ class SamplePrintingExecutionTest {
         when(orderMapper.selectByIdForUpdate(10L)).thenReturn(order());
         when(sampleProcessMapper.lockSampleProfile(10L)).thenReturn(order());
         when(sampleProcessMapper.selectList(any())).thenReturn(List.of(old));
-        when(sampleProcessMapper.planningVersion(200L,10L)).thenReturn(Map.of("artworkId",7L));
         var item=new SampleProcessPlanDTO.Item();item.setProcessId(100L);item.setProcessName("改成组装");item.setMajorCategory("ASSEMBLY");item.setArtworkVersionId(200L);
         var dto=new SampleProcessPlanDTO();dto.setItems(List.of(item));
         assertThrows(BusinessException.class,()->service.saveProcessPlan(10L,dto));

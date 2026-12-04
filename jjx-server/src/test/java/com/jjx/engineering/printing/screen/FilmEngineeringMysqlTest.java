@@ -22,7 +22,7 @@ import static org.mockito.Mockito.*;
 @EnabledIfEnvironmentVariable(named="JJX_FILM_ENGINEERING_MYSQL",matches="1")
 class FilmEngineeringMysqlTest {
     static String schema;static JdbcTemplate admin;
-    static final List<String> TABLES=List.of("film","style","film_style_rel","film_copy","film_copy_style",
+    static final List<String> TABLES=List.of("product","film","style","film_style_rel","film_copy","film_copy_style",
         "engineering_screen_frame","print_frame_stretch","engineering_screen_plate","engineering_resource_maintenance","print_use_segment");
     JdbcTemplate db;DriverManagerDataSource dataSource;TransactionTemplate tx;ObjectMapper json=new ObjectMapper();
     FilmEngineeringService bindings;FilmPlateService plates;ScreenService screens;
@@ -38,7 +38,7 @@ class FilmEngineeringMysqlTest {
         original=original.replace("\\'", "'");
         admin.execute("ALTER TABLE "+schema+".engineering_screen_plate ADD CONSTRAINT chk_screen_plate_identity CHECK ("+original+")");
         var source=new DriverManagerDataSource("jdbc:mysql://127.0.0.1:3306/"+schema+"?useSSL=false&allowPublicKeyRetrieval=true","root",System.getenv().getOrDefault("DB_PASS","123456"));
-        Path migration=List.of(Path.of("jjx-docs/sql/migrations/427_printing_film_engineering_identity.sql"),Path.of("../jjx-docs/sql/migrations/427_printing_film_engineering_identity.sql"),Path.of("jjx-docs/sql/migrations/applied/427_printing_film_engineering_identity.sql"),Path.of("../jjx-docs/sql/migrations/applied/427_printing_film_engineering_identity.sql"))
+        Path migration=List.of(Path.of(System.getProperty("jjx.repo.root","."),"jjx-docs/sql/migrations/applied/427_printing_film_engineering_identity.sql"),Path.of("jjx-docs/sql/migrations/427_printing_film_engineering_identity.sql"),Path.of("../jjx-docs/sql/migrations/427_printing_film_engineering_identity.sql"),Path.of("jjx-docs/sql/migrations/applied/427_printing_film_engineering_identity.sql"),Path.of("../jjx-docs/sql/migrations/applied/427_printing_film_engineering_identity.sql"))
             .stream().filter(Files::isRegularFile).findFirst().orElseThrow();
         try(var connection=source.getConnection()){ScriptUtils.executeSqlScript(connection,new FileSystemResource(migration));}
     }
@@ -60,7 +60,7 @@ class FilmEngineeringMysqlTest {
         plates=new FilmPlateService(new FilmEngineeringQuery(db),repository,bindings,json);
         screens=new ScreenService(new ScreenRepository(db),json);ReflectionTestUtils.setField(screens,"filmPlates",plates);
         db.update("INSERT INTO film(film_id,film_no,name,status) VALUES(10,'FL10','设计档案','ACTIVE')");
-        db.update("INSERT INTO style(style_id,style_no,name,color_no,status) VALUES(20,'ST20','正面','RED','DRAFT'),(21,'ST21','背面','BLUE','DISABLED')");
+        db.update("INSERT INTO style(style_id,style_no,name,color_no,status) VALUES(20,'ST20','正面','RED','DRAFT'),(21,'ST21','背面','BLUE','DRAFT')");
         db.update("INSERT INTO film_style_rel(film_id,style_id) VALUES(10,20),(10,21)");
         db.update("INSERT INTO film_copy(copy_id,copy_no,film_id,status) VALUES(30,'FC30',10,'AVAILABLE')");
         db.update("INSERT INTO film_copy_style(copy_id,style_id) VALUES(30,20),(30,21)");
@@ -88,6 +88,8 @@ class FilmEngineeringMysqlTest {
         var selected=bindings.frozen(10,binding());assertEquals(1,plates.candidates(selected,json.createObjectNode()).size());
         var other=tx.execute(s->bindings.capture(10,"[{\"styleId\":21}]"));assertTrue(plates.candidates(other,json.createObjectNode()).isEmpty());
         assertTrue(plates.candidates(selected,json.createObjectNode().put("meshMin",101)).isEmpty());
+        db.update("UPDATE style SET status='DISABLED' WHERE style_id=21");
+        assertThrows(BusinessException.class,()->tx.execute(s->bindings.capture(10,"[{\"styleId\":21}]")));
     }
     @Test void missingCopyCoverageRejectsPlateCreationAndRollsBackAudit() {
         db.update("DELETE FROM film_copy_style WHERE style_id=20");
@@ -103,7 +105,7 @@ class FilmEngineeringMysqlTest {
         db.update("INSERT INTO product_work_spec_item VALUES(801,'DOCSET_JSON',?)",snapshot.toString());
         db.update("INSERT INTO production_order(order_id,order_no,product_id,work_spec_version_id) VALUES(601,'WO601',1,801)");
         db.update("INSERT INTO production_operation_execution VALUES(701,601,901,'PRINT')");
-        var use=new com.jjx.production.printing.PrintUseService(db,json,mock(com.jjx.engineering.printing.artwork.ArtworkService.class),screens);
+        var use=new com.jjx.production.printing.PrintUseService(db,json,screens);
         ReflectionTestUtils.setField(use,"filmBindings",bindings);
         ReflectionTestUtils.setField(use,"filmQuery",new FilmEngineeringQuery(db));
         try(var security=mockStatic(SecurityUtils.class)) {
@@ -168,7 +170,7 @@ class FilmEngineeringMysqlTest {
     @Test void concurrentExecutionsCannotOccupyTheSameNewPlate() throws Exception {
         long id=released();demand(601,"[{\"styleId\":20}]",100,com.jjx.production.enums.ProductionOrderStatusEnum.IN_PROGRESS.getValue(),false);
         db.update("INSERT INTO production_operation_execution VALUES(701,601,901,'PRINT'),(702,601,901,'PRINT')");
-        var use=new com.jjx.production.printing.PrintUseService(db,json,mock(com.jjx.engineering.printing.artwork.ArtworkService.class),screens);
+        var use=new com.jjx.production.printing.PrintUseService(db,json,screens);
         ReflectionTestUtils.setField(use,"filmBindings",bindings);
         ReflectionTestUtils.setField(use,"filmQuery",new FilmEngineeringQuery(db));
         var barrier=new java.util.concurrent.CountDownLatch(1);

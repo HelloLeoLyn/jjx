@@ -53,13 +53,11 @@ export interface PrintSearchParams {
   specVersionId?: number
   routingItemId?: number
   executionId?: number
-  boundVersionId?: number
-  boundStyleNo?: string
 }
 
 export const printingSearchApi = {
   plate(id: number) {
-    return request.get<R<PrintSearchRow>>(`/engineering/printing/search/plates/${id}`)
+    return request.get<R<PrintSearchRow>>(`/engineering/printing/plate-details/${id}`)
   },
   search(params: PrintSearchParams) {
     return request.get<R<PageResult<PrintSearchRow>>>('/engineering/printing/search', { params })

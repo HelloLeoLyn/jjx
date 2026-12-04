@@ -50,10 +50,7 @@
             <el-table-column label="实际实体版" min-width="240">
               <template #default="{ row }">
                 <FilmPlateSelector v-if="row.filmId && row.status === ProcessStatusEnum.TODO.value" :film-id="row.filmId" :film-style-json="row.filmStyleJson" :requirements="row.printRequirements" :model-value="row.selectedActualPlateId" :disabled="readonly || row.advancing" @select="resource => { row.selectedActualResource = resource; row.selectedActualPlateId = resource?.plateId ?? null }" />
-                <PrintResourceSelector scene="PLATE" v-else-if="row.status === ProcessStatusEnum.TODO.value" :disabled="readonly || row.advancing"
-                  :model-value="row.selectedActualResource ?? null"
-                  @select="resource => selectActualPlate(row, resource)"
-                  @clear="row.selectedActualResource = null; row.selectedActualPlateId = null" />
+                <span v-else-if="row.status === ProcessStatusEnum.TODO.value">请先在左侧选择菲林档案与样式</span>
                 <span>实际版：{{ row.actualPlateId ?? row.selectedActualPlateId ?? '未选' }}</span>
                 <div v-if="row.executionSnapshot">{{ executionSummary(row) }}</div>
               </template>
@@ -265,7 +262,6 @@
 import FilmBindingSelector from '@/components/printing/FilmBindingSelector.vue'
 import FilmPlateSelector from '@/components/printing/FilmPlateSelector.vue'
 import type { PrintSearchRow } from '@/api/engineering/printingSearch'
-import PrintResourceSelector from '@/components/Selector/PrintResourceSelector.vue'
 import PrintPlateDetails from '@/components/printing/PrintPlateDetails.vue'
 import { readSources, selectPlateStyles } from '@/components/printing/printStyles'
 import { ref, computed, watch } from 'vue'

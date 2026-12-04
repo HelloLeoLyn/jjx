@@ -18,25 +18,11 @@ public interface SalesSampleProcessMapper extends BaseMapper<SalesSampleProcess>
     @Select("SELECT * FROM sales_sample_process WHERE process_id=#{id} FOR UPDATE")
     SalesSampleProcess selectForUpdate(@Param("id") Long id);
 
-    default java.util.Map<String,Object> planningVersion(Long versionId,Long orderId) {
-        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
-        return null;
-    }
-
     @Select("SELECT p.plate_no AS plateNo,f.frame_no AS frameNo,p.version_id AS versionId,p.film_copy_id AS filmId,p.stretch_id AS stretchId,"
             + "s.mesh,s.tension_n_cm AS tensionNcm,p.position FROM engineering_screen_plate p "
             + "JOIN engineering_screen_frame f ON f.frame_id=p.frame_id "
             + "JOIN print_frame_stretch s ON s.stretch_id=p.stretch_id WHERE p.plate_id=#{plateId}")
     java.util.Map<String,Object> executionPlate(@Param("plateId") Long plateId);
-
-    @org.apache.ibatis.annotations.Insert("INSERT INTO engineering_resource_product_rel(resource_type,resource_id,product_id,is_active) "
-            + "VALUES('ARTWORK',#{artworkId},#{productId},1) ON DUPLICATE KEY UPDATE is_active=1")
-    int linkArtworkProduct(@Param("artworkId") Long artworkId,@Param("productId") Long productId);
-
-    default Long lockArtworkVersion(Long id) {
-        com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
-        return null;
-    }
 
     @Select("SELECT process_id FROM sales_sample_process WHERE actual_plate_id=#{plateId} AND status=#{activeStatus} AND process_id != #{processId} FOR UPDATE")
     List<Long> otherSampleUses(@Param("plateId") Long plateId,@Param("processId") Long processId,@Param("activeStatus") Integer activeStatus);

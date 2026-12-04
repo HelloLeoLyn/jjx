@@ -20,8 +20,14 @@ public class PrintSearchController {
 
     private final PrintSearchService service;
 
+    @GetMapping("/plate-details/{plateId}")
+    @SaCheckPermission("engineering:screen-resource:view")
+    public Result<PrintSearchRow> plateDetails(@PathVariable long plateId) {
+        return Result.success(service.plateDetails(plateId));
+    }
+
     @GetMapping("/search")
-    @Operation(summary = "按编号/名称多角度搜索图案版本、菲林、网版、网框")
+    @Operation(summary = "现用网框、网版搜索；生产场景按冻结菲林绑定限定候选")
     @SaCheckPermission("engineering:screen-resource:view")
     public Result<IPage<PrintSearchRow>> search(PrintSearchOption option) {
         return Result.success(service.search(option));

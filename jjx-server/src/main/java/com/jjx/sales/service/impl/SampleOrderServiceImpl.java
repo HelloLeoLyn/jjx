@@ -117,7 +117,6 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
     private final LogSaveService logSaveService;
     private final OperLogChangeRecorder changeRecorder;
     private final com.jjx.sales.mapper.CustomerMapper customerMapper;
-    @Autowired private com.jjx.engineering.printing.artwork.ArtworkService artworkService;
     @Autowired private com.jjx.engineering.printing.screen.ScreenService screenService;
     @Autowired private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;
     @Autowired private com.jjx.engineering.printing.film.FilmEngineeringQuery filmQuery;
@@ -2081,13 +2080,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
                 if (item.getFilmId()==null && item.getDefaultPlateId() != null && item.getArtworkVersionId() == null)
                     throw new BusinessException("建议网版必须关联图案版本");
             }
-            var versions = dto.getItems().stream().filter(item->item.getFilmId()==null).map(com.jjx.sales.dto.save.SampleProcessPlanDTO.Item::getArtworkVersionId)
-                    .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
-            for (Long versionId : versions) requireSamplePlanningVersion(versionId, current);
-            for (var item:dto.getItems()) if (item.getDefaultPlateId()!=null && !unchangedExecutedBinding(item,oldProcessMap.get(item.getProcessId())))
-                { if(item.getFilmId()!=null) {screenService.requireUsableFilmPlate(item.getDefaultPlateId(),item.getFilmStyleJson(),item.getPrintRequirements());continue;}
-                item.setPrintRequirements(screenService.normalizeStyleRequirements(item.getDefaultPlateId(),item.getPrintRequirements()));
-                screenService.requireUsablePlate(item.getArtworkVersionId(),item.getDefaultPlateId(),item.getPrintRequirements()); }
+            // 未执行的旧绑定已在持有单头锁前拒绝；已执行行保持原冻结记录。
             for (SalesSampleProcess old : oldPlan) {
                 if (!keptIds.contains(old.getProcessId())) {
                     if (hasSampleExecution(old)) throw new BusinessException("已执行工序不能删除，请保留本轮执行历史");
@@ -2190,18 +2183,12 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
                 .eq(SalesSampleProcess::getOrderId,orderId)).stream().filter(row->row.getProcessId()!=null)
                 .collect(Collectors.toMap(SalesSampleProcess::getProcessId,row->row));
         var pending=dto.getItems().stream().filter(row->!unchangedExecutedBinding(row,old.get(row.getProcessId()))).toList();
-        var versions=pending.stream().filter(row->row.getFilmId()==null && row.getDefaultPlateId()!=null)
-                .map(com.jjx.sales.dto.save.SampleProcessPlanDTO.Item::getArtworkVersionId)
-                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
-        for (Long id:versions) artworkService.requireUsableVersion(id);
+        if(pending.stream().anyMatch(row->row.getFilmId()==null && (row.getArtworkVersionId()!=null || row.getDefaultPlateId()!=null)))
+            throw new BusinessException("旧印刷绑定仅供历史查看，请在打样印刷行选择菲林档案与样式后保存");
         for (var row:pending) if (row.getFilmId()!=null) {
             var snapshot=filmBindings.capture(row.getFilmId(),row.getFilmStyleJson(),row.getPrintRequirements());row.setFilmStyleJson(snapshot.toString());
             row.setArtworkVersionId(null);row.setPrintRequirements(filmBindings.requirements(snapshot,row.getPrintRequirements()));
             if(row.getDefaultPlateId()!=null)screenService.requireUsableFilmPlate(row.getDefaultPlateId(),snapshot.toString(),row.getPrintRequirements());
-        } else if (row.getDefaultPlateId()!=null) {
-            if (row.getArtworkVersionId()==null) throw new BusinessException("建议网版必须关联图案版本");
-            row.setPrintRequirements(screenService.normalizeStyleRequirements(row.getDefaultPlateId(),row.getPrintRequirements()));
-            screenService.requireUsablePlate(row.getArtworkVersionId(),row.getDefaultPlateId(),row.getPrintRequirements());
         }
     }
 
@@ -2225,13 +2212,6 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
         return current;
     }
 
-    private java.util.Map<String,Object> requireSamplePlanningVersion(Long versionId, SalesOrder order) {
-        if (versionId == null || versionId <= 0) throw new BusinessException("图案版本无效");
-        var identity = sampleProcessMapper.planningVersion(versionId, order.getOrderId());
-        if (identity == null || identity.isEmpty()) throw new BusinessException("图案版本不存在或不属于本打样项目/产品");
-        return identity;
-    }
-
     /** 首次实际执行捕获身份与当时参数，后续洗版或默认版本变化不改写。 */
     private void captureSamplePrintingExecution(SalesSampleProcess record, SalesOrder order,
             com.jjx.sales.dto.save.SampleProcessItemStatusDTO dto) {
@@ -2252,21 +2232,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             try{record.setExecutionSnapshot(objectMapper.writeValueAsString(snapshot));}catch(com.fasterxml.jackson.core.JsonProcessingException e){throw new BusinessException("无法保存印刷执行快照");}
             record.setActualPlateId(dto.getActualPlateId());return;
         }
-        if (record.getArtworkVersionId() == null || dto.getActualPlateId() == null)
-            throw new BusinessException("印刷执行须明确图案版本及实际实体网版");
-        artworkService.requireUsableVersion(record.getArtworkVersionId());
-        var identity = requireSamplePlanningVersion(record.getArtworkVersionId(),order);
-        screenService.requireUsablePlate(record.getArtworkVersionId(),dto.getActualPlateId(),record.getPrintRequirements());
-        screenService.requireAvailableForUse(dto.getActualPlateId(),null,record.getProcessId());
-        var snapshot = new LinkedHashMap<String,Object>(sampleProcessMapper.executionPlate(dto.getActualPlateId()));
-        snapshot.putAll(identity);
-        snapshot.put("artworkVersionId",record.getArtworkVersionId()); snapshot.put("actualPlateId",dto.getActualPlateId());
-        snapshot.put("processId",record.getProcessId()); snapshot.put("roundNo",record.getRoundNo());
-        snapshot.put("requirements",screenService.validateRequirements(record.getPrintRequirements()));
-        snapshot.put("operator",SecurityUtils.getUsername()); snapshot.put("executedAt",LocalDateTime.now().toString());
-        try { record.setExecutionSnapshot(objectMapper.writeValueAsString(snapshot)); }
-        catch (com.fasterxml.jackson.core.JsonProcessingException e) { throw new BusinessException("无法保存印刷执行快照"); }
-        record.setActualPlateId(dto.getActualPlateId());
+        throw new BusinessException("请先在打样印刷行选择菲林档案与样式，再选择实际网版执行");
     }
 
     /**
@@ -2292,8 +2258,8 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             Long observedFilm=record.getFilmId();String observedStyles=record.getFilmStyleJson();
             Long observedVersion=record.getArtworkVersionId();
             String observedRequirements=record.getPrintRequirements();
-            if (observedFilm==null && (observedVersion==null || sampleProcessMapper.lockArtworkVersion(observedVersion)==null))
-                throw new BusinessException("印刷工序缺少有效图案版本");
+            if (observedFilm==null && !hasSampleExecution(record))
+                throw new BusinessException("请先在打样印刷行选择菲林档案与样式");
             if (record.getActualPlateId()==null) captureSamplePrintingExecution(record,current,dto);
             current=lockCurrentSample(orderId);
             record = sampleProcessMapper.selectForUpdate(processId);
@@ -2964,12 +2930,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
         try {
             requestHash=com.jjx.common.utils.Sha256Utils.ofText(objectMapper.writeValueAsString(List.of(processMappings,materialMappings)));
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) { throw new BusinessException("转移请求无效"); }
-        for (Long versionId : printingVersions) if (sampleProcessMapper.lockArtworkVersion(versionId)==null)
-            throw new BusinessException("图案版本不存在");
-        for (var pm:processMappings) if (pm.getFilmId()==null && pm.getDefaultPlateId()!=null) {
-            if (pm.getArtworkVersionId()==null) throw new BusinessException("建议网版缺少图案版本");
-            screenService.lockPlateReference(pm.getArtworkVersionId(),pm.getDefaultPlateId());
-        }
+        if(!printingVersions.isEmpty())throw new BusinessException("旧印刷绑定不能转产，请在打样印刷行选择菲林档案与样式");
         SalesOrder lockedSample=lockCurrentSample(orderId);
         if (SampleOrderStatusEnum.CLOSED.getValue().equals(lockedSample.getSampleStatus())
                 || SampleOrderStatusEnum.CANCELLED.getValue().equals(lockedSample.getSampleStatus()))
@@ -2977,7 +2938,6 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
         sampleOrder=lockedSample;
         var concurrentReplay=sampleTransferMapper.lockByRound(orderId,selectedRound.getRoundId());
         if (concurrentReplay!=null) return replayConfirmedTransfer(dto,concurrentReplay);
-        for (Long versionId : printingVersions) { artworkService.requireUsableVersion(versionId);requireSamplePlanningVersion(versionId,sampleOrder); }
         for (var pm:processMappings) if ("PRINT".equals(pm.getMajorCategory())) {
             if(pm.getFilmId()!=null) {
                 var snapshot=filmBindings.frozen(pm.getFilmId(),pm.getFilmStyleJson());pm.setArtworkVersionId(null);
@@ -2986,12 +2946,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
                 if(pm.getDefaultPlateId()!=null)screenService.requireUsableFilmPlate(pm.getDefaultPlateId(),snapshot.toString(),pm.getPrintRequirements());
                 continue;
             }
-            if (pm.getArtworkVersionId()==null) throw new BusinessException("正式转产的印刷工序必须绑定已发布图案版本");
-            screenService.validateRequirements(pm.getPrintRequirements());
-            if (pm.getDefaultPlateId()!=null) {
-                pm.setPrintRequirements(screenService.normalizeStyleRequirements(pm.getDefaultPlateId(),pm.getPrintRequirements()));
-                screenService.requireUsablePlate(pm.getArtworkVersionId(),pm.getDefaultPlateId(),pm.getPrintRequirements());
-            }
+            throw new BusinessException("正式转产的印刷工序必须在打样行绑定菲林档案与样式");
         }
 
         String transferNo = redisSequenceService.generateBusinessNumberByType(
@@ -3057,11 +3012,6 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
                 }
                 if (builtProductId == null) builtProductId = pid;
                 if (pid == null) continue;
-                for (Long versionId : printingVersions) {
-                    var identity=requireSamplePlanningVersion(versionId,sampleOrder);
-                    sampleProcessMapper.linkArtworkProduct(((Number)identity.get("artworkId")).longValue(),pid);
-                }
-
                 // ===== ② BOM 建档：版本化，明细来自前端物料映射 =====
                 com.jjx.engineering.domain.entity.EngineeringBom existBom = bomService.getOne(
                         new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.jjx.engineering.domain.entity.EngineeringBom>()
