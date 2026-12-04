@@ -36,4 +36,8 @@ export const engineeringImageApi = {
     pageNum?: number
     pageSize?: number
   }) => request.get('/engineering/images', { params }),
+  updateType: (productId: number, attachmentId: number, documentType: string) =>
+    request.put(`/engineering/images/${productId}/attachments/${attachmentId}/type`, { documentType }),
+  append: (productId: number, items: { attachmentId: number; documentType: string }[]) =>
+    request.post(`/engineering/images/${productId}/attachments`, { items }),
 }

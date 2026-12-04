@@ -170,7 +170,7 @@ public class ProductWorkSpecService {
         preserveProjectMaterials(previous, next);
 
         next.put("draftManaged", true);
-        requireOwner(old);
+        requireImageWrite(old, input);
         if (inkBatches != null) inkBatches.reconcileSpec(old, next);
         checkProjectMaterials(id, next, input.getSpec() == null ? null : input.getSpec().getProjectMaterialsAcknowledgement(), "保存");
         if (input.getPreparedById() != null && !Objects.equals(input.getPreparedById(), old.path("preparedById").asLong()))
@@ -190,7 +190,10 @@ public class ProductWorkSpecService {
                 if (!docType.isBlank() && mapper.engineeringType(docType) == 0) throw new BusinessException("工程图集只能使用工程技术资料类型");
                 SysAttachment file = attachments.selectActiveForUpdate(item.getAttachmentId());
                 if (file == null) throw new BusinessException("附件不存在或已删除");
-                draftAccess.checkRead(file);
+                boolean alreadyInDraft = false;
+                for (JsonNode oldEntry : old.path("draftAttachments"))
+                    if (oldEntry.path("attachmentId").asLong() == file.getId()) { alreadyInDraft = true; break; }
+                if (!(Boolean.TRUE.equals(input.getImageMaintenance()) && alreadyInDraft)) draftAccess.checkRead(file);
                 if (Boolean.TRUE.equals(item.getPrint()) && !previewable(file)) throw new BusinessException("打印清单只能选择图片或PDF");
                 AttachmentRefDTO ref = new AttachmentRefDTO();
                 ref.setAttachmentId(file.getId()); ref.setSourceType("work_spec"); ref.setSourceId(id); ref.setProductId(id); ref.setDocumentType(item.getDocumentType());
@@ -226,6 +229,69 @@ public class ProductWorkSpecService {
             recordOperation(id, "保存草稿", old, next);
         }
         return response(id, mapper.read(id));
+    }
+
+    /** 图片库专用：改草稿内某个附件的资料类型（engineering:drawing:edit）。 */
+    @Transactional(rollbackFor = Exception.class)
+    public ObjectNode updateImageAttachmentType(Long productId, Long attachmentId, String documentType) {
+        ObjectNode draft = get(productId);
+        if (!draft.path("draftManaged").asBoolean()) throw new BusinessException("请先在作业规范里制定规范");
+        List<ProductWorkSpecDraftDTO.File> files = draftFileList(draft);
+        boolean found = false;
+        for (ProductWorkSpecDraftDTO.File file : files) {
+            if (file.getAttachmentId().equals(attachmentId)) {
+                file.setDocumentType(documentType == null ? "" : documentType.trim());
+                found = true;
+                break;
+            }
+        }
+        if (!found) throw new BusinessException("该文件不在当前作业规范草稿中，不能在这里改类型");
+        return saveImageManifest(productId, draft, files);
+    }
+
+    /** 图片库专用：把已上传的附件追加进草稿（engineering:drawing:edit）。 */
+    @Transactional(rollbackFor = Exception.class)
+    public ObjectNode appendImageAttachments(Long productId, List<ProductWorkSpecDraftDTO.File> items) {
+        if (items == null || items.isEmpty()) throw new BusinessException("请选择要加入的文件");
+        ObjectNode draft = get(productId);
+        if (!draft.path("draftManaged").asBoolean()) throw new BusinessException("请先在作业规范里制定规范");
+        List<ProductWorkSpecDraftDTO.File> files = draftFileList(draft);
+        java.util.Set<Long> existing = new java.util.HashSet<>();
+        for (ProductWorkSpecDraftDTO.File file : files) existing.add(file.getAttachmentId());
+        for (ProductWorkSpecDraftDTO.File item : items) {
+            if (item.getAttachmentId() == null || !existing.add(item.getAttachmentId()))
+                throw new BusinessException("附件清单存在空项或重复文件");
+            item.setDocumentType(item.getDocumentType() == null ? "" : item.getDocumentType().trim());
+            files.add(item);
+        }
+        return saveImageManifest(productId, draft, files);
+    }
+
+    private ObjectNode saveImageManifest(Long productId, ObjectNode draft, List<ProductWorkSpecDraftDTO.File> files) {
+        ProductWorkSpecDraftDTO dto = new ProductWorkSpecDraftDTO();
+        dto.setRevision(draft.path("revision").asText());
+        dto.setAttachments(files);
+        dto.setImageMaintenance(true);
+        com.jjx.common.context.ImageMaintenanceContext.begin();
+        try {
+            return saveDraft(productId, dto);
+        } finally {
+            com.jjx.common.context.ImageMaintenanceContext.end();
+        }
+    }
+
+    private List<ProductWorkSpecDraftDTO.File> draftFileList(ObjectNode draft) {
+        List<ProductWorkSpecDraftDTO.File> files = new java.util.ArrayList<>();
+        for (JsonNode entry : draft.path("draftAttachments")) {
+            ProductWorkSpecDraftDTO.File file = new ProductWorkSpecDraftDTO.File();
+            file.setAttachmentId(entry.path("attachmentId").asLong());
+            file.setDocumentType(entry.path("documentType").asText(""));
+            file.setDisplayName(entry.path("displayName").asText(""));
+            file.setRemark(entry.path("remark").asText(""));
+            file.setPrint(entry.path("print").asBoolean(true));
+            files.add(file);
+        }
+        return files;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -962,6 +1028,19 @@ public class ProductWorkSpecService {
     }
 
     /** 显式制定后仅负责人可编辑；定版后需通过升级进入下一次制定。 */
+    /** 图片库维护：engineering:drawing:edit 可在未定版草稿上改附件，不要求是制定负责人。 */
+    private void requireImageWrite(ObjectNode data, ProductWorkSpecDraftDTO input) {
+        if (!Boolean.TRUE.equals(input.getImageMaintenance())) {
+            requireOwner(data);
+            return;
+        }
+        if (data.hasNonNull("finalizedVersionId")) throw new BusinessException("作业规范已定版，请先升级新版本");
+        if (!data.hasNonNull("preparedById") || data.path("preparedById").asLong() == 0)
+            throw new BusinessException("请先点击制定规范");
+        if (!cn.dev33.satoken.stp.StpUtil.hasPermission("engineering:drawing:edit"))
+            throw new BusinessException("无工程图片维护权限");
+    }
+
     private void requireOwner(ObjectNode data) {
         if (data.hasNonNull("finalizedVersionId")) throw new BusinessException("作业规范已定版，请先升级新版本");
         if (!data.hasNonNull("preparedById") || data.path("preparedById").asLong() == 0)

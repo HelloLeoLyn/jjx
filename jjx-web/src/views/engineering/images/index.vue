@@ -63,6 +63,12 @@
               <el-button size="small" type="primary" @click="libraryVisible = true"
                 >批量上传 / 维护</el-button
               >
+              <el-button
+                v-hasPermi="['engineering:drawing:edit']"
+                size="small"
+                @click="openUpload"
+                >上传工程图片</el-button
+              >
             </div>
           </div>
 
@@ -186,10 +192,18 @@
             <el-table-column label="宽×高" width="110">
               <template #default="{ row }">{{ pixelText(row) }}</template>
             </el-table-column>
-            <el-table-column label="操作" width="140" fixed="right">
+            <el-table-column label="操作" width="200" fixed="right">
               <template #default="{ row }">
                 <el-button link type="primary" @click="current = row">预览</el-button>
                 <el-button link type="primary" @click="download(row)">下载</el-button>
+                <el-button
+                  v-if="canEditType(row)"
+                  v-hasPermi="['engineering:drawing:edit']"
+                  link
+                  type="primary"
+                  @click="openType(row)"
+                  >改类型</el-button
+                >
               </template>
             </el-table-column>
           </el-table>
@@ -216,6 +230,50 @@
         @updated="loadImages(1)"
       />
     </el-dialog>
+
+    <el-dialog v-model="typeVisible" title="修改资料类型" width="420px" append-to-body>
+      <el-select v-model="typeValue" clearable placeholder="请选择资料类型" style="width: 100%">
+        <el-option v-for="type in types" :key="type.value" :label="type.label" :value="type.value" />
+      </el-select>
+      <template #footer>
+        <el-button @click="typeVisible = false">取消</el-button>
+        <el-button type="primary" :loading="typeSaving" @click="submitType">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="uploadVisible" title="上传工程图片" width="680px" append-to-body>
+      <el-upload
+        multiple
+        :auto-upload="false"
+        :show-file-list="false"
+        accept=".pdf,.jpg,.jpeg,.png,.gif,.webp,.bmp,.svg,.dwg,.dxf,.step,.stp,.ai,.psd,.cdr,.zip,.doc,.docx,.xls,.xlsx"
+        :on-change="onUploadFile"
+      >
+        <el-button type="primary">选择文件</el-button>
+        <span class="upload-tip">可多选；上传后按文件名预填类型，识别不出留空由人工选择</span>
+      </el-upload>
+      <el-table :data="uploadFiles" size="small" border style="margin-top: 10px">
+        <el-table-column prop="name" label="文件" min-width="220" show-overflow-tooltip />
+        <el-table-column label="资料类型" width="220">
+          <template #default="{ row }">
+            <el-select v-model="row.type" clearable placeholder="待归类" size="small" style="width: 100%">
+              <el-option v-for="type in types" :key="type.value" :label="type.label" :value="type.value" />
+            </el-select>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="80">
+          <template #default="{ $index }">
+            <el-button link type="danger" @click="uploadFiles.splice($index, 1)">移除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="uploadVisible = false">取消</el-button>
+        <el-button type="primary" :loading="uploadSaving" :disabled="!uploadFiles.length" @click="submitUpload"
+          >上传并加入草稿</el-button
+        >
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -228,6 +286,8 @@ import { getFullProduct, listProductPage } from '@/api/product'
 import ProductSelector from '@/components/Selector/ProductSelector.vue'
 import EngineeringDrawingLibrary from '../../drawing/components/EngineeringDrawingLibrary.vue'
 import { attachmentApi } from '@/api/system/attachment'
+import { attachmentRefApi } from '@/api/system/attachmentRef'
+import { classifyEngineeringFile } from '@/utils/engineeringImageType'
 import {
   engineeringImageApi,
   type EngineeringImage,
@@ -262,6 +322,13 @@ const imageTotal = ref(0)
 const imagePage = ref(1)
 const imageSize = 12
 const current = ref<EngineeringImage | null>(null)
+const typeVisible = ref(false)
+const typeSaving = ref(false)
+const typeTarget = ref<EngineeringImage | null>(null)
+const typeValue = ref('')
+const uploadVisible = ref(false)
+const uploadSaving = ref(false)
+const uploadFiles = ref<{ file: File; name: string; type: string }[]>([])
 
 const sourceOptions = [
   { value: 'work_spec', label: '作业规范' },
@@ -376,6 +443,78 @@ function isPdf(row: EngineeringImage) {
 
 function download(row: EngineeringImage) {
   window.open(url(row), '_blank')
+}
+
+function canEditType(row: EngineeringImage) {
+  return row.sourceType === 'work_spec' || row.sourceType === 'product'
+}
+
+function openType(row: EngineeringImage) {
+  typeTarget.value = row
+  typeValue.value = row.documentType || ''
+  typeVisible.value = true
+}
+
+async function submitType() {
+  if (!selected.value || !typeTarget.value) return
+  typeSaving.value = true
+  try {
+    await engineeringImageApi.updateType(
+      selected.value.productId,
+      typeTarget.value.attachmentId,
+      typeValue.value || ''
+    )
+    ElMessage.success('资料类型已更新')
+    typeVisible.value = false
+    await loadImages(imagePage.value)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '修改失败')
+  } finally {
+    typeSaving.value = false
+  }
+}
+
+function openUpload() {
+  uploadFiles.value = []
+  uploadVisible.value = true
+}
+
+function onUploadFile(file: any) {
+  const raw = file?.raw as File | undefined
+  if (!raw) return
+  const options = types.value.map((type) => ({ item_key: type.value, label: type.label }))
+  uploadFiles.value.push({
+    file: raw,
+    name: raw.name,
+    type: classifyEngineeringFile(raw.name, options),
+  })
+}
+
+function uploadRequestKey() {
+  return `img-${Date.now()}-${Math.random().toString(36).slice(2, 12)}-${Math.random().toString(36).slice(2, 12)}`
+}
+
+async function submitUpload() {
+  if (!selected.value || !uploadFiles.value.length) return
+  uploadSaving.value = true
+  try {
+    const items: { attachmentId: number; documentType: string }[] = []
+    for (const item of uploadFiles.value) {
+      const res: any = await attachmentRefApi.tempUpload(item.file, uploadRequestKey())
+      const id = Number(res?.data)
+      if (!id) throw new Error(`上传失败：${item.name}`)
+      items.push({ attachmentId: id, documentType: item.type || '' })
+    }
+    await engineeringImageApi.append(selected.value.productId, items)
+    ElMessage.success(`已上传 ${items.length} 个文件`)
+    uploadVisible.value = false
+    uploadFiles.value = []
+    await loadImages(1)
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '上传失败')
+  } finally {
+    uploadSaving.value = false
+  }
 }
 
 function pixelText(row: EngineeringImage) {

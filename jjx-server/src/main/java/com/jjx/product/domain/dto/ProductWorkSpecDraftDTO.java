@@ -15,11 +15,13 @@ public class ProductWorkSpecDraftDTO {
     private Boolean ownerTransferConfirmed;
     @Valid private ProductWorkSpecDTO spec;
     @Valid @Size(max = 500) private List<File> attachments;
+    /** 工程图片维护：允许 engineering:drawing:edit 在未定版草稿上增删/改类型，不要求是制定负责人。 */
+    private Boolean imageMaintenance;
 
     @Data
     public static class File {
         @NotNull @Positive private Long attachmentId;
-        @NotBlank @Size(max = 100) private String documentType;
+        @Size(max = 100) private String documentType;
         @Size(max = 255) private String displayName;
         @Size(max = 500) private String remark;
         private Boolean print;

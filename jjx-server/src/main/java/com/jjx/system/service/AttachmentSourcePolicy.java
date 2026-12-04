@@ -220,7 +220,9 @@ public class AttachmentSourcePolicy {
     public String check(String type, Long id, boolean write) {
         StpUtil.checkLogin();
         Source source = source(type);
-        if (source.permission() != null) {
+        boolean imageMaintenance = com.jjx.common.context.ImageMaintenanceContext.active()
+                && "work_spec".equals(canonical(type)) && StpUtil.hasPermission("engineering:drawing:edit");
+        if (source.permission() != null && !imageMaintenance) {
             StpUtil.checkPermission(permission(source, write));
         }
         if (id == null || id <= 0) throw new BusinessException("业务来源ID无效");
@@ -241,7 +243,9 @@ public class AttachmentSourcePolicy {
     public void checkProduct(String type, Long sourceId, Long productId) {
         if("print_artwork_version".equals(type))com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         if (productId == null) return;
-        check("product", productId, false);
+        boolean imageMaintenance = com.jjx.common.context.ImageMaintenanceContext.active()
+                && "work_spec".equals(canonical(type)) && StpUtil.hasPermission("engineering:drawing:edit");
+        if (!imageMaintenance) check("product", productId, false);
         Source source = source(type);
         if (source.productSql() == null) throw new BusinessException("该来源的产品关系尚未确认，不能指定productId");
         Long count = jdbc.queryForObject(source.productSql(), Long.class, sourceId, productId);
