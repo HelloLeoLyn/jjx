@@ -104,9 +104,11 @@ public class FilmEngineeringQuery {
     public List<Long> routingIdsByStyles(Collection<Long> styleIds) {
         if(styleIds==null || styleIds.isEmpty())return List.of();
         var args=new ArrayList<Object>(styleIds);
+        // 列本身是 JSON 类型，不再叠加 JSON_VALID：MySQL 8.4 下 JSON_VALID 与相关 JSON_TABLE 同用会返回空集
+        // （只读实测：带 JSON_VALID 0 行，去掉后正确返回受影响路线）。
         return jdbc.queryForList("""
             SELECT DISTINCT i.routing_id FROM engineering_routing_item i
-             WHERE i.major_category='PRINT' AND i.film_id IS NOT NULL AND JSON_VALID(i.film_style_json)
+             WHERE i.major_category='PRINT' AND i.film_id IS NOT NULL
                AND EXISTS (SELECT 1 FROM JSON_TABLE(i.film_style_json,'$.styles[*]'
                      COLUMNS(style_id BIGINT PATH '$.styleId')) x WHERE x.style_id IN ("""
                 +FilmQuery.marks(styleIds.size())+"))",Long.class,args.toArray());
