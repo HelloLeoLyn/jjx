@@ -1,0 +1,198 @@
+package com.jjx.engineering.image;
+
+import com.jjx.common.exception.BusinessException;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * 工程图片库：按产品汇总菲林图、样式图、刀模设计图、产品作业规范附件。
+ * 同一附件只输出一行；类型/排序/打印等业务元数据仍归各来源，不在这里改写。
+ */
+@Service
+@RequiredArgsConstructor
+public class EngineeringImageService {
+    private static final String TYPE_FILM = "FILM";
+    private static final String TYPE_STYLE = "FILM_STYLE_IMAGE";
+    private static final String TYPE_DIE = "DIE_DRAWING";
+
+    private final EngineeringImageQuery query;
+
+    public Map<String, Object> list(Long productId, String documentType, String source,
+                                    String keyword, Integer pageNum, Integer pageSize) {
+        if (productId == null) throw new BusinessException("请选择产品");
+        Map<String, Object> product = query.product(productId);
+        if (product == null) throw new BusinessException("产品不存在或已删除");
+
+        Map<String, String> typeLabels = new LinkedHashMap<>();
+        for (Map<String, Object> type : query.documentTypes()) {
+            typeLabels.put(String.valueOf(type.get("itemKey")), Objects.toString(type.get("label"), ""));
+        }
+        typeLabels.putIfAbsent(TYPE_STYLE, "菲林样式图");
+        typeLabels.putIfAbsent(TYPE_FILM, "菲林");
+        typeLabels.putIfAbsent(TYPE_DIE, "刀模设计图");
+
+        Map<Long, Row> chosen = new LinkedHashMap<>();
+        // 1) 作业规范/产品引用（优先级最高）
+        for (Map<String, Object> ref : query.refs(productId)) {
+            Long id = number(ref.get("attachmentId"));
+            if (id == null) continue;
+            String refSource = String.valueOf(ref.get("refSource"));
+            String type = Objects.toString(ref.get("documentType"), "");
+            String name = Objects.toString(ref.get("displayName"), "");
+            if (name.isBlank()) name = Objects.toString(ref.get("fileName"), "");
+            chosen.putIfAbsent(id, new Row(id, name, type, refSource, productCode(product),
+                    number(ref.get("fileSize")), Objects.toString(ref.get("fileType"), ""),
+                    Objects.toString(ref.get("createdAt"), ""), "work_spec".equals(refSource) ? 0 : 1,
+                    number(ref.get("sortOrder"))));
+        }
+        // 2) 刀模设计图
+        List<Map<String, Object>> dies = query.dies(productId, Objects.toString(product.get("machineModel"), ""));
+        if (!dies.isEmpty()) {
+            List<Long> dieIds = dies.stream().map(d -> number(d.get("dieId"))).filter(Objects::nonNull).toList();
+            Map<Long, String> dieNoById = new LinkedHashMap<>();
+            for (Map<String, Object> die : dies) dieNoById.put(number(die.get("dieId")), Objects.toString(die.get("dieNo"), ""));
+            for (Map<String, Object> att : query.attachmentsByBiz("engineering_die", dieIds)) {
+                Long id = number(att.get("id"));
+                if (id == null) continue;
+                String dieNo = dieNoById.getOrDefault(number(att.get("bizId")), "");
+                chosen.putIfAbsent(id, new Row(id, Objects.toString(att.get("fileName"), ""), TYPE_DIE, "die",
+                        dieNo, number(att.get("fileSize")), Objects.toString(att.get("fileType"), ""),
+                        Objects.toString(att.get("createdAt"), ""), 2, null));
+            }
+        }
+        // 3) 菲林设计图（经样式关联到产品）
+        List<Map<String, Object>> styles = query.styles(productId);
+        List<Long> styleIds = styles.stream().map(s -> number(s.get("styleId"))).filter(Objects::nonNull).toList();
+        for (Map<String, Object> film : query.films(styleIds)) {
+            Long id = number(film.get("fileId"));
+            if (id == null) continue;
+            Map<String, Object> att = attachmentMeta(List.of(id)).get(id);
+            if (att == null) continue;
+            chosen.putIfAbsent(id, new Row(id, Objects.toString(att.get("fileName"), ""), TYPE_FILM, "film",
+                    Objects.toString(film.get("filmNo"), ""), number(att.get("fileSize")),
+                    Objects.toString(att.get("fileType"), ""), Objects.toString(att.get("createdAt"), ""), 3, null));
+        }
+        // 4) 样式图
+        List<Long> styleFileIds = styles.stream().map(s -> number(s.get("fileId"))).filter(Objects::nonNull).toList();
+        Map<Long, Map<String, Object>> styleFiles = attachmentMeta(styleFileIds);
+        for (Map<String, Object> style : styles) {
+            Long id = number(style.get("fileId"));
+            if (id == null) continue;
+            Map<String, Object> att = styleFiles.get(id);
+            if (att == null) continue;
+            chosen.putIfAbsent(id, new Row(id, Objects.toString(att.get("fileName"), ""), TYPE_STYLE, "style",
+                    Objects.toString(style.get("styleNo"), ""), number(att.get("fileSize")),
+                    Objects.toString(att.get("fileType"), ""), Objects.toString(att.get("createdAt"), ""), 4, null));
+        }
+
+        String typeFilter = trim(documentType);
+        String sourceFilter = trim(source);
+        String word = trim(keyword).toLowerCase(Locale.ROOT);
+        List<EngineeringImageVO> rows = new ArrayList<>();
+        for (Row row : chosen.values()) {
+            if (!typeFilter.isEmpty() && !typeFilter.equals(row.type)) continue;
+            if (!sourceFilter.isEmpty() && !sourceFilter.equals(row.source)) continue;
+            if (!word.isEmpty()) {
+                String text = (row.name + " " + row.assocNo).toLowerCase(Locale.ROOT);
+                if (!text.contains(word)) continue;
+            }
+            String label = typeLabels.getOrDefault(row.type, row.type.isBlank() ? "未分类" : row.type);
+            rows.add(new EngineeringImageVO(row.id, row.name, row.type, label, row.source,
+                    sourceLabel(row.source), row.assocNo, row.size, row.fileType, isImage(row.fileType, row.name),
+                    row.createdAt));
+        }
+        rows.sort(Comparator.comparingInt((EngineeringImageVO row) -> priority(row.sourceType()))
+                .thenComparing(EngineeringImageVO::assocNo, Comparator.nullsLast(String::compareTo))
+                .thenComparing(EngineeringImageVO::name, Comparator.nullsLast(String::compareTo)));
+
+        int page = pageNum == null || pageNum < 1 ? 1 : pageNum;
+        int size = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 100);
+        int from = Math.min((page - 1) * size, rows.size());
+        int to = Math.min(from + size, rows.size());
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("productId", product.get("productId"));
+        result.put("productCode", product.get("productCode"));
+        result.put("machineModel", product.get("machineModel"));
+        result.put("types", typeLabels.entrySet().stream()
+                .map(e -> Map.of("value", e.getKey(), "label", e.getValue())).toList());
+        result.put("total", rows.size());
+        result.put("pageNum", page);
+        result.put("pageSize", size);
+        result.put("rows", rows.subList(from, to));
+        return result;
+    }
+
+    private Map<Long, Map<String, Object>> attachmentMeta(List<Long> ids) {
+        Map<Long, Map<String, Object>> out = new LinkedHashMap<>();
+        Set<Long> distinct = new LinkedHashSet<>(ids);
+        distinct.remove(null);
+        if (distinct.isEmpty()) return out;
+        for (Map<String, Object> att : query.attachments(new ArrayList<>(distinct))) {
+            Long id = number(att.get("id"));
+            if (id != null) out.put(id, att);
+        }
+        return out;
+    }
+
+    private static String productCode(Map<String, Object> product) {
+        return Objects.toString(product.get("productCode"), "");
+    }
+
+    private static String sourceLabel(String source) {
+        return switch (source) {
+            case "work_spec" -> "作业规范";
+            case "product" -> "产品图集";
+            case "die" -> "刀模";
+            case "film" -> "菲林";
+            case "style" -> "样式";
+            default -> source;
+        };
+    }
+
+    private static int priority(String source) {
+        return switch (source) {
+            case "work_spec" -> 0;
+            case "product" -> 1;
+            case "die" -> 2;
+            case "film" -> 3;
+            case "style" -> 4;
+            default -> 9;
+        };
+    }
+
+    private static boolean isImage(String fileType, String name) {
+        String mime = fileType == null ? "" : fileType.toLowerCase(Locale.ROOT);
+        if (mime.startsWith("image/")) return true;
+        String lower = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        return lower.matches(".*\\.(png|jpe?g|webp|gif|bmp|svg)$");
+    }
+
+    private static String trim(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    private static Long number(Object value) {
+        if (value instanceof Number n) return n.longValue();
+        if (value == null) return null;
+        try {
+            return Long.parseLong(String.valueOf(value));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private record Row(Long id, String name, String type, String source, String assocNo, Long size,
+                       String fileType, String createdAt, int priority, Long sortOrder) {
+    }
+}

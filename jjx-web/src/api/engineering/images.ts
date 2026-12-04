@@ -1,0 +1,37 @@
+import request from '@/utils/request'
+
+export interface EngineeringImage {
+  attachmentId: number
+  name: string
+  documentType: string
+  documentTypeLabel: string
+  sourceType: string
+  sourceLabel: string
+  assocNo: string
+  fileSize: number
+  fileType: string
+  image: boolean
+  createdAt: string
+}
+
+export interface EngineeringImagePage {
+  productId: number
+  productCode: string
+  machineModel: string
+  types: { value: string; label: string }[]
+  total: number
+  pageNum: number
+  pageSize: number
+  rows: EngineeringImage[]
+}
+
+export const engineeringImageApi = {
+  list: (params: {
+    productId: number
+    documentType?: string
+    source?: string
+    keyword?: string
+    pageNum?: number
+    pageSize?: number
+  }) => request.get('/engineering/images', { params }),
+}

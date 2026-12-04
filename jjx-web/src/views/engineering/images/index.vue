@@ -1,0 +1,576 @@
+<template>
+  <div class="app-container image-workspace">
+    <div class="workspace-heading">
+      <div>
+        <h2>工程图片</h2>
+        <p>按产品统一查看菲林图、样式图、刀模设计图与作业规范附件</p>
+      </div>
+    </div>
+
+    <div class="workspace-layout">
+      <aside class="product-panel">
+        <div class="panel-heading">
+          <strong>产品</strong>
+          <el-button link :disabled="productLoading" @click="loadProducts">刷新</el-button>
+        </div>
+        <ProductSelector
+          v-model="selectorProduct"
+          :options="selectorProduct ? [selectorProduct] : []"
+          allow-remote-with-options
+          status-scope="active"
+          :clearable="false"
+          placeholder="搜索产品名称 / 编码"
+          @change="onProductChange"
+        />
+        <div v-loading="productLoading" class="product-list">
+          <button
+            v-for="product in products"
+            :key="product.productId"
+            class="product-item"
+            :class="{ active: selected?.productId === product.productId }"
+            @click="choose(product)"
+          >
+            <span>{{ product.productName }}</span>
+            <small>{{ product.productCode }}</small>
+            <small v-if="product.machineModel" class="machine-model">{{ product.machineModel }}</small>
+          </button>
+          <el-empty
+            v-if="!productLoading && !products.length"
+            description="暂无产品"
+            :image-size="60"
+          />
+        </div>
+        <el-pagination
+          small
+          layout="prev, pager, next"
+          :pager-count="5"
+          :total="total"
+          :page-size="pageSize"
+          :current-page="pageNum"
+          @current-change="changePage"
+        />
+      </aside>
+
+      <main class="image-panel">
+        <template v-if="selected">
+          <div class="product-summary">
+            <div class="summary-title">
+              <h3>{{ selected.productName }}</h3>
+              <el-tag size="small" type="info">{{ selected.productCode }}</el-tag>
+              <el-tag v-if="selected.machineModel" size="small" type="success">{{
+                selected.machineModel
+              }}</el-tag>
+            </div>
+          </div>
+
+          <div class="filter-bar">
+            <el-select
+              v-model="typeFilter"
+              clearable
+              placeholder="全部图片类型"
+              style="width: 170px"
+              @change="search"
+            >
+              <el-option
+                v-for="type in types"
+                :key="type.value"
+                :label="type.label"
+                :value="type.value"
+              />
+            </el-select>
+            <el-select
+              v-model="sourceFilter"
+              clearable
+              placeholder="全部来源"
+              style="width: 140px"
+              @change="search"
+            >
+              <el-option
+                v-for="source in sourceOptions"
+                :key="source.value"
+                :label="source.label"
+                :value="source.value"
+              />
+            </el-select>
+            <el-input
+              v-model="keyword"
+              clearable
+              placeholder="图片名称 / 关联号"
+              style="width: 220px"
+              @keyup.enter="search"
+            />
+            <el-button type="primary" @click="search">查询</el-button>
+            <el-button @click="reset">重置</el-button>
+          </div>
+
+          <div v-loading="imageLoading" class="image-body">
+            <section class="preview-pane">
+              <template v-if="current">
+                <div class="preview-head">
+                  <strong>{{ current.name }}</strong>
+                  <span>
+                    {{ current.documentTypeLabel }} · {{ current.sourceLabel
+                    }}<template v-if="current.assocNo"> · {{ current.assocNo }}</template>
+                  </span>
+                </div>
+                <div class="preview-box">
+                  <el-image
+                    v-if="current.image"
+                    :src="url(current)"
+                    fit="contain"
+                    :preview-src-list="[url(current)]"
+                    preview-teleported
+                  />
+                  <iframe v-else-if="isPdf(current)" :src="url(current)" title="PDF 预览" />
+                  <div v-else class="no-preview">
+                    <el-icon :size="42"><Document /></el-icon>
+                    <span>该格式不支持在线预览</span>
+                    <el-button type="primary" link @click="download(current)">下载文件</el-button>
+                  </div>
+                </div>
+                <div class="preview-meta">
+                  <span>大小：{{ formatSize(current.fileSize) }}</span>
+                  <span>创建：{{ current.createdAt || '—' }}</span>
+                </div>
+              </template>
+              <el-empty v-else description="选择右侧图片查看" :image-size="80" />
+            </section>
+
+            <section class="thumb-pane">
+              <div class="thumb-head">
+                <strong>图片筛选结果</strong>
+                <span>共 {{ imageTotal }} 张</span>
+              </div>
+              <div class="thumb-grid">
+                <button
+                  v-for="row in rows"
+                  :key="row.attachmentId"
+                  class="thumb"
+                  :class="{ active: current?.attachmentId === row.attachmentId }"
+                  @click="current = row"
+                >
+                  <img v-if="row.image" :src="url(row)" :alt="row.name" loading="lazy" />
+                  <el-icon v-else :size="28"><Document /></el-icon>
+                  <span class="thumb-name">{{ row.name }}</span>
+                </button>
+                <el-empty v-if="!rows.length" description="暂无图片" :image-size="60" />
+              </div>
+              <el-pagination
+                small
+                layout="prev, pager, next"
+                :pager-count="5"
+                :total="imageTotal"
+                :page-size="imageSize"
+                :current-page="imagePage"
+                @current-change="changeImagePage"
+              />
+            </section>
+          </div>
+
+          <el-table :data="rows" border size="small" class="image-table">
+            <el-table-column prop="name" label="图片名称" min-width="220" show-overflow-tooltip />
+            <el-table-column label="图片类型" width="150">
+              <template #default="{ row }">
+                <el-tag size="small" type="info">{{ row.documentTypeLabel }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="assocNo" label="关联号" width="150" />
+            <el-table-column prop="sourceLabel" label="来源" width="110" />
+            <el-table-column label="文件大小" width="110">
+              <template #default="{ row }">{{ formatSize(row.fileSize) }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="140" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="current = row">预览</el-button>
+                <el-button link type="primary" @click="download(row)">下载</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </template>
+        <el-empty v-else description="从左侧选择产品" :image-size="100" />
+      </main>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { Document } from '@element-plus/icons-vue'
+import { getFullProduct, listProductPage } from '@/api/product'
+import ProductSelector from '@/components/Selector/ProductSelector.vue'
+import { attachmentApi } from '@/api/system/attachment'
+import {
+  engineeringImageApi,
+  type EngineeringImage,
+} from '@/api/engineering/images'
+
+defineOptions({ name: 'EngineeringImages' })
+
+interface ProductRow {
+  productId: number
+  productCode: string
+  productName: string
+  machineModel?: string
+}
+
+const route = useRoute()
+const products = ref<ProductRow[]>([])
+const selected = ref<ProductRow>()
+const selectorProduct = ref<any>(null)
+const productLoading = ref(false)
+const pageNum = ref(1)
+const pageSize = 15
+const total = ref(0)
+
+const rows = ref<EngineeringImage[]>([])
+const types = ref<{ value: string; label: string }[]>([])
+const typeFilter = ref('')
+const sourceFilter = ref('')
+const keyword = ref('')
+const imageLoading = ref(false)
+const imageTotal = ref(0)
+const imagePage = ref(1)
+const imageSize = 12
+const current = ref<EngineeringImage | null>(null)
+
+const sourceOptions = [
+  { value: 'work_spec', label: '作业规范' },
+  { value: 'product', label: '产品图集' },
+  { value: 'die', label: '刀模' },
+  { value: 'film', label: '菲林' },
+  { value: 'style', label: '样式' },
+]
+
+let listGeneration = 0
+let detailGeneration = 0
+let disposed = false
+
+async function loadProducts() {
+  const currentGeneration = ++listGeneration
+  productLoading.value = true
+  try {
+    const res = await listProductPage({ pageNum: pageNum.value, pageSize })
+    if (disposed || currentGeneration !== listGeneration) return
+    products.value = (res.data?.records || []) as ProductRow[]
+    total.value = Number(res.data?.total || 0)
+    if (!selected.value && products.value.length) choose(products.value[0])
+  } catch (error) {
+    if (currentGeneration === listGeneration && !disposed)
+      ElMessage.error(error instanceof Error ? error.message : '产品加载失败')
+  } finally {
+    if (currentGeneration === listGeneration && !disposed) productLoading.value = false
+  }
+}
+
+async function choose(product: Pick<ProductRow, 'productId'>) {
+  if (selected.value?.productId === product.productId) return
+  const generation = ++detailGeneration
+  try {
+    const res = await getFullProduct(product.productId)
+    if (disposed || generation !== detailGeneration) return
+    const detail = res.data?.product as any
+    if (!detail) throw new Error('产品不存在或已删除')
+    selected.value = detail
+    selectorProduct.value = detail
+    keyword.value = ''
+    typeFilter.value = ''
+    sourceFilter.value = ''
+    await loadImages(1)
+  } catch (error) {
+    if (generation === detailGeneration)
+      ElMessage.error(error instanceof Error ? error.message : '产品加载失败')
+  }
+}
+
+function onProductChange(_value: unknown, product: any) {
+  if (product) choose(product)
+}
+
+async function loadImages(page: number) {
+  if (!selected.value) return
+  imageLoading.value = true
+  try {
+    const res = await engineeringImageApi.list({
+      productId: selected.value.productId,
+      documentType: typeFilter.value || undefined,
+      source: sourceFilter.value || undefined,
+      keyword: keyword.value.trim() || undefined,
+      pageNum: page,
+      pageSize: imageSize,
+    })
+    const data = res.data || ({} as any)
+    types.value = data.types || []
+    rows.value = data.rows || []
+    imageTotal.value = Number(data.total || 0)
+    imagePage.value = Number(data.pageNum || page)
+    if (!rows.value.some((row) => row.attachmentId === current.value?.attachmentId))
+      current.value = rows.value[0] || null
+  } catch (error) {
+    rows.value = []
+    imageTotal.value = 0
+    current.value = null
+    ElMessage.error(error instanceof Error ? error.message : '图片加载失败')
+  } finally {
+    imageLoading.value = false
+  }
+}
+
+function search() {
+  loadImages(1)
+}
+
+function reset() {
+  typeFilter.value = ''
+  sourceFilter.value = ''
+  keyword.value = ''
+  loadImages(1)
+}
+
+function changeImagePage(page: number) {
+  loadImages(page)
+}
+
+function changePage(page: number) {
+  pageNum.value = page
+  loadProducts()
+}
+
+function url(row: EngineeringImage) {
+  return attachmentApi.downloadUrl(row.attachmentId)
+}
+
+function isPdf(row: EngineeringImage) {
+  const type = (row.fileType || '').toLowerCase()
+  return type.includes('pdf') || /\.pdf$/i.test(row.name || '')
+}
+
+function download(row: EngineeringImage) {
+  window.open(url(row), '_blank')
+}
+
+function formatSize(size?: number) {
+  if (!size || size <= 0) return '—'
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / 1024 / 1024).toFixed(1)} MB`
+}
+
+onMounted(() => {
+  loadProducts()
+  const id = Number(route.query.productId)
+  if (id) choose({ productId: id })
+})
+
+onBeforeUnmount(() => {
+  disposed = true
+  listGeneration++
+  detailGeneration++
+})
+</script>
+
+<style scoped>
+.image-workspace {
+  background: #f4f6fa;
+  min-height: calc(100vh - 105px);
+}
+.workspace-heading {
+  margin-bottom: 18px;
+}
+.workspace-heading h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: #2e3e54;
+}
+.workspace-heading p {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #8a97a9;
+}
+.workspace-layout {
+  display: grid;
+  grid-template-columns: 285px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.product-panel,
+.image-panel {
+  background: #fff;
+  border: 1px solid #e5eaf1;
+  border-radius: 8px;
+}
+.product-panel {
+  padding: 16px 14px;
+}
+.panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 4px 12px;
+  font-size: 14px;
+}
+.product-list {
+  margin: 12px 0;
+  max-height: 520px;
+  overflow: auto;
+}
+.product-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  margin-bottom: 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.product-item:hover {
+  background: #f5f8fc;
+}
+.product-item.active {
+  border-color: #409eff;
+  background: #ecf5ff;
+}
+.product-item span {
+  font-size: 13px;
+  color: #2e3e54;
+}
+.product-item small {
+  font-size: 11px;
+  color: #8a97a9;
+}
+.product-item .machine-model {
+  color: #67c23a;
+}
+.image-panel {
+  padding: 18px;
+  min-height: 640px;
+}
+.product-summary {
+  margin-bottom: 12px;
+}
+.summary-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.summary-title h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.image-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.preview-pane,
+.thumb-pane {
+  border: 1px solid #e5eaf1;
+  border-radius: 8px;
+  padding: 12px;
+  min-height: 380px;
+}
+.preview-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+.preview-head span {
+  font-size: 12px;
+  color: #8a97a9;
+}
+.preview-box {
+  height: 300px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fafbfd;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.preview-box :deep(.el-image) {
+  max-width: 100%;
+  max-height: 100%;
+}
+.preview-box iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.no-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: #8a97a9;
+  font-size: 13px;
+}
+.preview-meta {
+  display: flex;
+  gap: 16px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: #8a97a9;
+}
+.thumb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: #8a97a9;
+}
+.thumb-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 330px;
+  overflow: auto;
+}
+.thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid #e5eaf1;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+}
+.thumb:hover,
+.thumb.active {
+  border-color: #409eff;
+}
+.thumb img {
+  width: 100%;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: #f5f7fa;
+}
+.thumb-name {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: #5b6b7f;
+}
+.image-table {
+  margin-top: 4px;
+}
+</style>
