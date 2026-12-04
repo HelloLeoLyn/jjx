@@ -19,6 +19,10 @@
 5）`printResources.spec.ts` 删除两条旧来源上下文用例与 artwork mock；vue-router mock 改为保留原模块导出（路由表被间接引入后需要 createRouter）。
 6）生产 → 印刷齐套「去制版」跳转：新模型缺口仍带 `filmNo` 打开制版；旧图案版本缺口不再带 `versionId` 跳转（该参数已无接收方），改为提示到工艺路线按样式重绑。
 
+## 菜单物理删除（迁移 440）
+
+用户 2026-12-04 确认“物理删除”。迁移 440 删除 443 菲林片（旧）/444 菲林图案（旧）/445 菲林档案（旧）三条隐藏菜单及 12 条角色授权（角色 1/16/17/18 各 3 条）。前置：三菜单已由迁移 428 置为隐藏、对应页面已改为跳转；同一 `engineering:film:view` 已由 446 样式 / 447 菲林档案 / 448 实体底片 对四个角色授权。执行走 `scripts/db-migrate.sh`，前置备份 `jjx_erp_db_backup_20261204-1125.sql`；执行后核对：旧菜单 0 条、旧授权 0 条、新菜单 3 条、新授权 12 条。
+
 ## 验证
 
 1）`grep -rn 'engineering/printing/artworks\|/versions\|film-layouts\|film-requests\|screen-plates' jjx-web/src` 只剩路由 redirect 与旧 `/engineering/resources` 历史接口，无已退役印刷接口调用。
