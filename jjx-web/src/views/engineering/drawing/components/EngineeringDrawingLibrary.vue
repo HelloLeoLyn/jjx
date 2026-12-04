@@ -66,14 +66,6 @@
         @uploaded="uploaded"
       />
     </div>
-    <AttachmentManager
-      :session="draft.session"
-      title="工程附件"
-      source-type="work_spec"
-      default-category="ENGINEERING_DOC"
-      :source-no="productCode"
-      :show-ownership-filter="false"
-    />
     <el-table v-if="draft.files.value.length" :data="draft.files.value" size="small" border>
       <el-table-column type="index" label="顺序" width="65" />
       <el-table-column label="缩略图" width="72" align="center">
@@ -90,11 +82,13 @@
           <el-icon v-else :size="20"><Document /></el-icon>
         </template>
       </el-table-column>
-      <el-table-column label="文件" min-width="200"
-        ><template #default="{ row }">{{
-          row.displayName || row.fileName
-        }}</template></el-table-column
-      >
+      <el-table-column label="文件" min-width="200">
+        <template #default="{ row }">
+          <el-button link type="primary" :disabled="draft.busy.value" @click="openFile(row)">{{
+            row.displayName || row.fileName
+          }}</el-button>
+        </template>
+      </el-table-column>
       <el-table-column label="资料类型" min-width="190"
         ><template #default="{ row }">
           <el-select
@@ -130,6 +124,13 @@
           >
         </template></el-table-column
       >
+      <el-table-column v-if="canEditSpec" label="操作" width="90" align="center">
+        <template #default="{ row }">
+          <el-button link type="danger" :disabled="draft.busy.value" @click="removeFile(row)"
+            >移除</el-button
+          >
+        </template>
+      </el-table-column>
       <el-table-column v-if="canEditSpec" label="排序" width="130"
         ><template #default="{ row, $index }">
           <el-button
@@ -168,7 +169,6 @@ import { useUserStore } from '@/store/modules/user'
 import TraceTimeline from '@/components/TraceTimeline/index.vue'
 import type { PendingEntry } from '@/composables/useAttachmentRefs'
 import AttachmentUpload from '@/components/attachment/AttachmentUpload.vue'
-import AttachmentManager from '@/components/attachment/AttachmentManager.vue'
 import ProductWorkSpecVersionPanel from '../../product-spec/components/ProductWorkSpecVersionPanel.vue'
 import { useWorkSpecAttachmentSession } from '../../product-spec/components/useWorkSpecAttachmentSession'
 import { detectFileKind } from '../../product-spec/components/versionDocset'
@@ -204,6 +204,21 @@ const uploadBlockedReason = computed(() =>
 )
 function fileUrl(row: any) {
   return attachmentApi.downloadUrl(row.attachmentId)
+}
+function openFile(row: any) {
+  window.open(fileUrl(row), '_blank')
+}
+function removeFile(row: any) {
+  if (!canEditSpec.value) return
+  const ref = draft.session.refs.value.find((item: any) => item.attachmentId === row.attachmentId)
+  if (ref) {
+    draft.session.unbind(ref.id)
+    return
+  }
+  draft.session.pending.value = draft.session.pending.value.filter(
+    (item: any) => item.attachmentId !== row.attachmentId
+  )
+  draft.session.persist()
 }
 function fileKind(row: any) {
   return detectFileKind(row.fileName || '', row.fileType || '')
