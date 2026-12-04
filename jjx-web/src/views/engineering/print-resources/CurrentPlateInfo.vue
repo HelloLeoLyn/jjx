@@ -29,25 +29,6 @@
           <span>{{ style.name || style.styleNo }}</span><span class="muted">色号：{{ style.inkColor || '未记录' }}</span>
         </div>
       </div>
-      <template v-if="!filmModel">
-      <div class="section-head">覆盖图案（{{ patterns.length }}）</div>
-      <el-alert v-if="patternsError" :title="patternsError" type="error" :closable="false">
-        <el-button link type="primary" @click="loadPatterns">重试</el-button>
-      </el-alert>
-      <div v-else-if="patternsLoading" class="muted">正在读取覆盖图案…</div>
-      <template v-else>
-        <el-empty v-if="!patterns.length" description="该网版还没有挂图案，可在下方选择图案挂上" :image-size="48" />
-        <div v-else class="pattern-list">
-          <el-tag v-for="pattern in patterns" :key="pattern.artworkId" type="info" effect="plain" size="large">
-            {{ patternLabel(pattern) }}
-          </el-tag>
-        </div>
-      </template>
-      <div v-if="allowAttach && !filmModel" class="pattern-actions">
-        <el-button v-hasPermi="['engineering:resource:edit']" type="primary" plain @click="emit('attach')">挂图案</el-button>
-        <span class="muted">一张网版可挂多个图案；同一图案重复挂不会产生重复行。</span>
-      </div>
-      </template>
       <div class="section-head">网版作业 / 检验记录</div>
       <el-table :data="plate.history || []" size="small" border>
         <el-table-column label="动作" width="110"><template #default="{ row }">{{ actionLabel(row.actionType) }}</template></el-table-column>
@@ -61,21 +42,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { ScreenPlateStatusEnum } from '@/enums/engineering/resource'
 import { readSources } from '@/components/printing/printStyles'
-import { screenPlatePatternApi } from '@/api/product/film'
 
-/** 网版覆盖图案行：图案号 + 图案名称（dev-20261201-006 接口）。 */
-interface PlatePatternRow {
-  artworkId: number
-  artworkNo?: string | null
-  artworkName?: string | null
-  family?: string | null
-}
-
-const props = withDefaults(defineProps<{ plate: any; compact?: boolean; allowAttach?: boolean }>(), { compact: false, allowAttach: false })
-const emit = defineEmits<{ attach: [] }>()
+const props = withDefaults(defineProps<{ plate: any; compact?: boolean }>(), { compact: false })
 const parsed = computed(() => {
   try {
     const sources = readSources(props.plate.sourcesJson)
@@ -84,50 +55,11 @@ const parsed = computed(() => {
   } catch { return { sources: [], error: '菲林样式资料格式异常' } }
 })
 const sources = computed(() => parsed.value.sources)
-const filmModel = computed(() => sources.value.some(source => source.model === 'FILM'))
 const sourcesError = computed(() => parsed.value.error)
 function actionLabel(action: string) {
   return ({ create: '制版', release: '检验放行', fail: '检验不合格', wash: '洗版', scrap: '报废', clean: '清洁' } as Record<string, string>)[action] || action
 }
 
-const patterns = ref<PlatePatternRow[]>([])
-const patternsLoading = ref(false)
-const patternsError = ref('')
-let patternsGeneration = 0
-
-function patternLabel(pattern: PlatePatternRow) {
-  return [pattern.artworkNo || `图案 #${pattern.artworkId}`, pattern.artworkName].filter(Boolean).join(' · ')
-}
-
-/** 只读当前网版的覆盖图案；挂图案后由父组件调用 reload() 立即刷新。 */
-async function loadPatterns() {
-  const plateId = Number(props.plate?.plateId)
-  const current = ++patternsGeneration
-  if (props.compact || filmModel.value || !plateId) {
-    patterns.value = []
-    patternsLoading.value = false
-    patternsError.value = ''
-    return
-  }
-  patternsLoading.value = true
-  patternsError.value = ''
-  try {
-    const response: any = await screenPlatePatternApi.patterns(plateId)
-    if (current !== patternsGeneration) return
-    const rows = Array.isArray(response?.data) ? response.data : []
-    patterns.value = rows.filter((row: any) => Number(row?.artworkId) > 0)
-  } catch (error: any) {
-    if (current !== patternsGeneration) return
-    patterns.value = []
-    patternsError.value = error?.response?.data?.message || error?.message || '网版覆盖图案读取失败'
-  } finally {
-    if (current === patternsGeneration) patternsLoading.value = false
-  }
-}
-
-watch(() => [props.compact, props.plate?.plateId, props.plate?.revision], loadPatterns, { immediate: true })
-onBeforeUnmount(() => { patternsGeneration++ })
-defineExpose({ reload: loadPatterns, patterns })
 </script>
 
 <style scoped>
@@ -139,6 +71,4 @@ defineExpose({ reload: loadPatterns, patterns })
 .source-card { border: 1px solid var(--el-border-color-light); border-radius: 6px; padding: 12px; margin-bottom: 8px; }
 .style-row { display: flex; gap: 24px; margin-top: 8px; }
 .source-summary + .source-summary { margin-top: 6px; }
-.pattern-list { display: flex; flex-wrap: wrap; gap: 8px; }
-.pattern-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 10px; font-size: 12px; }
 </style>

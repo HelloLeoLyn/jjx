@@ -1,6 +1,5 @@
 import request from '@/utils/request'
 import type { AxiosPromise } from 'axios'
-import type { ArtworkCommand, ArtworkDerivationCommand, FilmRequestCommand } from '@/types/engineering/printingArtwork'
 
 // 菲林/薄膜管理API（对接 /engineering/films）
 export interface EngineeringFilm {
@@ -110,67 +109,6 @@ export const filmApi = {
   release(filmId: number): AxiosPromise<void> {
     return request.put(`/engineering/films/${filmId}/release`)
   },
-}
-
-/** P06 图案/版本/底片（新模型，dev-20261125-012） */
-export const printingArtworkApi = {
-  list: (params: { keyword?: string; family?: string; status?: string; latestStatus?: string; withoutVersion?: boolean; pendingOnly?: boolean; overdueOnly?: boolean; pageNum?: number; pageSize?: number }) =>
-    request.get('/engineering/printing/artworks', { params }),
-  detail: (id: number) => request.get(`/engineering/printing/artworks/${id}`),
-  artworkIdForVersion: (id:number) => request.get(`/engineering/printing/versions/${id}/artwork-id`),
-  create: (data: any) => request.post('/engineering/printing/artworks', data),
-  createWithInitialVersion: (data: ArtworkCommand) =>
-    request.post('/engineering/printing/artworks/with-initial-version', data),
-  edit: (id: number, data: any) => request.put(`/engineering/printing/artworks/${id}`, data),
-  createVersion: (id: number, data: any) => request.post(`/engineering/printing/artworks/${id}/versions`, data),
-  nextVersion: (id: number) => request.get(`/engineering/printing/artworks/${id}/next-version`),
-  revise: (id: number, data: ArtworkDerivationCommand) => request.post(`/engineering/printing/versions/${id}/revisions`, data),
-  copy: (id: number, data: ArtworkDerivationCommand) => request.post(`/engineering/printing/versions/${id}/copies`, data),
-  editVersion: (id: number, data: any) => request.put(`/engineering/printing/versions/${id}`, data),
-  submit: (id: number, data: any) => request.post(`/engineering/printing/versions/${id}/submit`, data),
-  approve: (id: number, data: any) => request.post(`/engineering/printing/versions/${id}/approve`, data),
-  reject: (id: number, data: any) => request.post(`/engineering/printing/versions/${id}/reject`, data),
-  release: (id: number, data: any) => request.post(`/engineering/printing/versions/${id}/release`, data),
-  activate: (id: number, data: any) => request.post(`/engineering/printing/versions/${id}/activate`, data),
-  disable: (id: number, data: any) => request.post(`/engineering/printing/versions/${id}/disable`, data),
-  listRequests: (artworkId: number) => request.get(`/engineering/printing/artworks/${artworkId}/film-requests`),
-  requestContext: (id:number) => request.get(`/engineering/printing/film-requests/${id}/context`),
-  applyFilmRequest: (filmId: number, data: FilmRequestCommand) => request.post(`/engineering/printing/film-layouts/${filmId}/film-requests`, data),
-  receiveFilmRequest: (requestId: number, data: FilmRequestCommand) => request.post(`/engineering/printing/film-requests/${requestId}/receipts`, data),
-  archiveFilm: (filmId: number, data: any) => request.post(`/engineering/printing/films/${filmId}/archive`, data),
-  destroyFilm: (filmId: number, data: any) => request.post(`/engineering/printing/films/${filmId}/destroy`, data),
-  impact: (versionId: number) => request.get(`/engineering/printing/versions/${versionId}/impact`),
-}
-
-/** 菲林号（拼版）与拆片（dev-20261201-005 后端接口） */
-export const filmLayoutApi = {
-  list: (params: { keyword?: string; status?: string; artworkId?: number }) =>
-    request.get('/engineering/printing/film-layouts', { params }),
-  detail: (filmId: number) => request.get(`/engineering/printing/film-layouts/${filmId}`),
-  copyPatterns: (filmId: number) => request.get(`/engineering/printing/film-copies/${filmId}/patterns`),
-  create: (data: { name?: string; remark?: string; artworkIds: number[] }) =>
-    request.post('/engineering/printing/film-layouts', data),
-  // 编辑拼版（dev-20261201-021）：expectedRevision 与 print_film.lock_version 比对，图案增减同步 print_film_pattern
-  update: (
-    filmId: number,
-    data: { name?: string; remark?: string; artworkIds: number[]; expectedRevision: number },
-  ) => request.put(`/engineering/printing/film-layouts/${filmId}`, data),
-  split: (
-    filmId: number,
-    data: {
-      expectedRevision: number
-      children: { filmNo?: string; location?: string; size?: string; artworkIds: number[] }[]
-    },
-  ) => request.post(`/engineering/printing/film-copies/${filmId}/split`, data),
-}
-
-/** 网版多图案与开工找版（dev-20261201-006 后端接口） */
-export const screenPlatePatternApi = {
-  patterns: (plateId: number) => request.get(`/engineering/printing/screen-plates/${plateId}/patterns`),
-  attach: (plateId: number, artworkIds: number[]) =>
-    request.post(`/engineering/printing/screen-plates/${plateId}/patterns`, { artworkIds }),
-  usable: (params: { artworkId: number; mesh?: number; printSide?: string }) =>
-    request.get('/engineering/printing/screen-plates/usable', { params }),
 }
 
 /** 局部操作记录（dev-20261129-007 后端接口） */

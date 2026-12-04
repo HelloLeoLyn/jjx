@@ -53,48 +53,10 @@ export const constantRoutes: RouteRecordRaw[] = [
       },
     ],
   },
-  {
-    // 菲林片列表（dev-20261201-001，前端先行）：菜单接入前用静态路由预览
-    path: '/product/film-sheets',
-    component: () => import('@/layout/index.vue'),
-    meta: { hidden: true },
-    children: [
-      {
-        path: '',
-        name: 'FilmSheets',
-        component: () => import('@/views/product/film/sheets/index.vue'),
-        meta: { hidden: true, title: '菲林片', permission: 'engineering:film:view' },
-      },
-    ],
-  },
-  {
-    // 菲林图案列表（dev-20261201-002，前端先行）：菜单接入前用静态路由预览
-    path: '/product/film-patterns',
-    component: () => import('@/layout/index.vue'),
-    meta: { hidden: true },
-    children: [
-      {
-        path: '',
-        name: 'FilmPatterns',
-        component: () => import('@/views/product/film/patterns/index.vue'),
-        meta: { hidden: true, title: '菲林图案', permission: 'engineering:film:view' },
-      },
-    ],
-  },
-  {
-    // 菲林拼版列表（dev-20261201-003，前端先行）：菜单接入前用静态路由预览
-    path: '/product/film-layouts',
-    component: () => import('@/layout/index.vue'),
-    meta: { hidden: true },
-    children: [
-      {
-        path: '',
-        name: 'FilmLayouts',
-        component: () => import('@/views/product/film/layouts/index.vue'),
-        meta: { hidden: true, title: '菲林拼版', permission: 'engineering:film:view' },
-      },
-    ],
-  },
+  // 旧印刷模型三页已退役（任务码 dev-20261204-005）：旧书签与历史链接转到菲林档案/实体底片，不再落到已删组件。
+  { path: '/product/film-sheets', redirect: (to) => ({ path: '/engineering/film-model-copies', query: to.query }) },
+  { path: '/product/film-patterns', redirect: (to) => ({ path: '/engineering/film-model-records', query: to.query }) },
+  { path: '/product/film-layouts', redirect: (to) => ({ path: '/engineering/film-model-records', query: to.query }) },
   {
     // 2026-09-29（dev-20260929-007）：单页工作台后，旧「来料检验单」子页改为重定向 ——
     // 历史链接/待办通知不失效，落到 /inventory/iqc 并自动选中该批次（附带原 action 参数）。

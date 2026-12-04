@@ -3,30 +3,20 @@ import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import PrintResources from '../index.vue'
 import FilmCopySelector from '@/components/printing/FilmCopySelector.vue'
-import { ArtworkVersionStatusEnum, FilmCopyStatusEnum } from '@/enums/product/film'
+import { FilmCopyStatusEnum } from '@/enums/product/film'
 import { ScreenFrameStatusEnum, ScreenPlateStatusEnum } from '@/enums/engineering/resource'
 
 const api=vi.hoisted(()=>({listPrintFrames:vi.fn(),getPrintFrame:vi.fn(),createPrintFrame:vi.fn(),stretchPrintFrame:vi.fn(),createPrintPlate:vi.fn(),getPrintPlate:vi.fn(),releasePrintPlate:vi.fn(),failPrintPlate:vi.fn(),washPrintPlate:vi.fn(),scrapPrintPlate:vi.fn(),printPlateImpact:vi.fn(),editPrintFrameRemark:vi.fn()}))
 const prompts=vi.hoisted(()=>({prompt:vi.fn()}))
-const artworks=vi.hoisted(()=>({detail:vi.fn()}))
 const messages=vi.hoisted(()=>({warning:vi.fn(),success:vi.fn(),error:vi.fn()}))
 const routing=vi.hoisted(()=>({current:undefined as any}))
 vi.mock('@/api/engineering/resource',()=>({engineeringResourceApi:api}))
-vi.mock('@/api/product/film',()=>({printingArtworkApi:artworks}))
 vi.mock('@/api/engineering/printingSearch',()=>({printingSearchApi:{search:vi.fn()}}))
-vi.mock('vue-router',()=>({useRoute:()=>routing.current}))
+vi.mock('vue-router',async importOriginal=>({...await importOriginal<typeof import('vue-router')>(),useRoute:()=>routing.current}))
 vi.mock('element-plus',async original=>({...await original<typeof import('element-plus')>(),ElMessage:messages,ElMessageBox:prompts}))
 
 vi.mock('@/components/common-ui/TableActionColumn/index.vue',()=>({default:{template:'<div/>'}}))
 const frame={frameId:5,frameNo:'WK-001',revision:2,status:ScreenFrameStatusEnum.READY.value,stretchId:7,plateId:null,stretches:[]}
-const artwork={artworkId:11,artworkNo:'PW-001',name:'真实菲林',versions:[
- {versionId:21,versionNo:'V1',stylesJson:JSON.stringify([{styleId:101,styleNo:'A',name:'正面',inkColor:'RED'},{styleId:102,styleNo:'B',name:'背面',inkColor:'BLUE'}]),status:ArtworkVersionStatusEnum.RELEASED.value},
- {versionId:22,versionNo:'V2',status:ArtworkVersionStatusEnum.DRAFT.value},
-],films:[
- {model:'FILM',copyId:31,filmId:11,filmNo:'FL-001',status:FilmCopyStatusEnum.AVAILABLE.value},
- {filmId:32,filmNo:'OTHER-VERSION',versionId:22,status:FilmCopyStatusEnum.AVAILABLE.value},
- {filmId:33,filmNo:'ARCHIVED',versionId:21,status:FilmCopyStatusEnum.ARCHIVED.value},
-]}
 function render() {return shallowMount(PrintResources,{global:{renderStubDefaultSlot:true,directives:{hasPermi:()=>{},loading:()=>{}},stubs:{FilmCopySelector:true,ElDialog:{template:'<aside><slot/><slot name="footer"/></aside>'},ElDrawer:{template:'<aside/>'},ElTable:{template:'<table/>',props:['data']},ElButton:{template:'<button @click="$emit(\'click\')"><slot/></button>'}}}})}
 beforeEach(()=>{
  vi.clearAllMocks();routing.current=reactive({query:{}})
@@ -40,7 +30,6 @@ beforeEach(()=>{
  api.printPlateImpact.mockResolvedValue({data:{plateRevision:3,impactToken:'a'.repeat(64),gaps:[{orderId:70,orderNo:'WO-070'}],orderIds:[70],unverified:[]}})
  api.washPrintPlate.mockResolvedValue({data:{plateId:41}});api.scrapPrintPlate.mockResolvedValue({data:{plateId:41}})
  prompts.prompt.mockResolvedValue({value:'  损坏  '})
- artworks.detail.mockImplementation(async()=>({data:artwork}))
 })
 describe('网版作业完整录入入口',()=>{
  it.each(['wash','scrap'] as const)('网版%s先预览新增缺版再确认，提交绑定原网版及影响凭证',async(action)=>{
@@ -146,21 +135,6 @@ describe('网版作业完整录入入口',()=>{
   const first=s.submitFrameCreate();await s.submitFrameCreate();expect(api.createPrintFrame).toHaveBeenCalledOnce()
   resolve({data:{frameId:5}});await first;w.unmount()
  })
- it('历史上下文不写旧版本，勾选新实体片后以新来源保存并保留部分样式',async()=>{
-  routing.current.query={artworkId:'11',versionId:'21'}
-  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
-  expect(s.carriedVersion).toMatchObject({artworkId:11,versionId:21,versionNo:'V1'})
-  await s.openPlate(frame);await flushPromises()
-  const selector=w.findComponent(FilmCopySelector)
-  expect(selector.exists()).toBe(true)
-  const sources=[{model:'FILM',copyId:31,filmId:11,filmNo:'FL-001',styles:[{styleId:101,styleNo:'A',name:'正面',inkColor:'RED'},{styleId:102,styleNo:'B',name:'背面',inkColor:'BLUE'}],styleNos:['A','B']},
-    {model:'FILM',copyId:41,filmId:12,filmNo:'FL-002',styles:[{styleId:103,styleNo:'C',name:'背面',inkColor:'BLACK'}],styleNos:['C']}]
-  selector.vm.$emit('update:modelValue',sources);await flushPromises();s.plateSources[0].styleNos=['A'];await s.submitPlate()
-  expect(api.createPrintPlate).toHaveBeenCalledWith(expect.objectContaining({frameId:5,stretchId:7,expectedRevision:2,
-    sourcesJson:JSON.stringify([{model:'FILM',copyId:31,styles:[{styleId:101}]},{model:'FILM',copyId:41,styles:[{styleId:103}]}])}))
-  expect(w.text()).not.toContain('加入本次制版')
-  expect(api.releasePrintPlate).not.toHaveBeenCalled();expect(messages.success).toHaveBeenCalledWith(expect.stringContaining('待另一位'));w.unmount()
- })
  it('样式加载中、未选菲林或某片没有样式时不提交',async()=>{
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState;await s.openPlate(frame);await flushPromises()
   await s.submitPlate();expect(api.createPrintPlate).not.toHaveBeenCalled()
@@ -182,14 +156,6 @@ describe('网版作业完整录入入口',()=>{
   api.getPrintFrame.mockResolvedValueOnce({data:{...frame,stretchId:null}});await s.openPlate(frame);expect(s.plateVisible).toBe(false)
   await s.openStretch(frame);Object.assign(s.stretchForm,{mesh:300,tensionNcm:20,material:'聚酯',qualified:true});await s.submitStretch()
   expect(api.stretchPrintFrame).toHaveBeenCalledWith(5,expect.objectContaining({expectedRevision:2,mesh:300,tensionNcm:20,material:'聚酯',qualified:true}));w.unmount()
- })
- it('草稿及非所属版本不被带入，来源切换迟到响应不能覆盖新来源',async()=>{
-  routing.current.query={artworkId:'11',versionId:'22'}
-  const w=render();await flushPromises();const s=(w.vm as any).$.setupState;expect(s.carriedVersion).toBe(null);expect(s.contextError).toContain('尚未发布')
-  let resolve!:(v:any)=>void;artworks.detail.mockReturnValueOnce(new Promise(done=>{resolve=done}))
-  routing.current.query={artworkId:'11',versionId:'21'};await flushPromises()
-  routing.current.query={artworkId:'11',versionId:'22'};await flushPromises();resolve({data:artwork});await flushPromises()
-  expect(s.carriedVersion).toBe(null);w.unmount()
  })
  it('检验放行沿用原权限，缺检验记录不提交，403失败保留输入和请求号',async()=>{
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState

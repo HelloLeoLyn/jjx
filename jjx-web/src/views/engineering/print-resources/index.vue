@@ -35,15 +35,13 @@
           <el-button type="primary" :icon="Search" @click="load(1)">查询</el-button>
           <el-button :icon="Refresh" @click="reset">重置</el-button>
           <el-button v-hasPermi="['engineering:resource:edit']" type="success" @click="openFrameCreate">新增网框</el-button>
-          <el-button v-hasPermi="['engineering:screen-resource:view']" @click="openUsablePlates">开工找版</el-button>
         </el-form-item>
       </el-form>
       <div class="tip">
         一行一个网框，展示框上当前网版。框体正常不代表网版已放行；洗版后可在同一网框重新制版。
+        按样式找可用网版请到「工艺路线」印刷工序选择；旧「开工找版」与「覆盖图案」已随旧印刷模型退役。
       </div>
-      <el-alert v-if="carriedVersion" :title="`当前菲林：${carriedVersion.artworkNo} / ${carriedVersion.versionNo}，打开制版后可直接勾选实体片`" type="info" :closable="false" style="margin-top:12px" />
       <el-alert v-if="carriedFilmNo" :title="`当前菲林档案：${carriedFilmNo}，制版时已按档案号筛选实体底片`" type="info" :closable="false" style="margin-top:12px" />
-      <el-alert v-if="contextError" :title="contextError" type="error" :closable="false" style="margin-top:12px" />
     </el-card>
 
     <el-card shadow="never">
@@ -147,7 +145,7 @@
           <div class="section-head">当前网版</div>
           <div v-if="detailPlateLoading" class="muted">正在读取当前网版…</div>
           <el-alert v-else-if="detailPlateError" :title="detailPlateError" type="error" :closable="false"><el-button link type="primary" @click="openDetail(detailTarget)">重新读取</el-button></el-alert>
-          <CurrentPlateInfo v-else-if="detailPlate" ref="detailPlateInfo" :plate="detailPlate" allow-attach @attach="openAttachPatterns" />
+          <CurrentPlateInfo v-else-if="detailPlate" ref="detailPlateInfo" :plate="detailPlate" />
           <el-empty v-else description="该网框当前没有网版，绷网合格后可制版" :image-size="56" />
           <div class="section-head">网框与当前绷网</div>
           <el-descriptions :column="2" border size="small">
@@ -265,52 +263,6 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="attachVisible" title="挂图案到网版" width="720px" destroy-on-close :show-close="!attachSaving" :close-on-click-modal="!attachSaving">
-      <el-alert v-if="attachError" :title="attachError" type="error" :closable="false" />
-      <el-input v-model="attachKeyword" clearable placeholder="搜索图案号、名称或关联产品，回车查询" aria-label="搜索图案" @keyup.enter="searchAttachArtworks" @clear="searchAttachArtworks" />
-        <div v-loading="attachLoading" class="attach-results" aria-label="图案搜索结果">
-          <el-checkbox-group v-model="attachSelected">
-            <div v-for="row in attachRows" :key="row.artworkId" class="attach-row">
-              <el-checkbox :value="row.artworkId" :disabled="attachSaving || attachedIds.has(row.artworkId)">
-                <span class="attach-no">{{ row.artworkNo || `图案 #${row.artworkId}` }}</span>
-                <span>{{ row.name || '未命名图案' }}</span>
-                <span class="muted">{{ row.family || '' }}</span>
-                <span v-if="attachedIds.has(row.artworkId)" class="muted">已挂</span>
-              </el-checkbox>
-            </div>
-          </el-checkbox-group>
-          <p v-if="!attachLoading && !attachRows.length" class="tip">没有匹配的图案，换个关键词试试。</p>
-        </div>
-        <p class="tip">已挂的图案置灰、不会重复提交；保存后详情里的覆盖图案立即刷新。</p>
-      <template #footer>
-        <el-button :disabled="attachSaving" @click="attachVisible = false">取消</el-button>
-        <el-button type="primary" :loading="attachSaving" @click="submitAttachPatterns">保存挂图案</el-button>
-      </template>
-    </el-dialog>
-
-    <el-dialog v-model="usableVisible" title="开工找版" width="760px" destroy-on-close>
-      <el-alert v-if="usableError" :title="usableError" type="error" :closable="false" />
-      <el-alert v-if="usableArtworkError" :title="usableArtworkError" type="warning" :closable="false" />
-      <el-form inline label-width="70px">
-          <el-form-item label="图案" required>
-            <el-select v-model="usableForm.artworkId" filterable remote clearable :remote-method="remoteArtworks" :loading="usableArtworkLoading" placeholder="搜索图案号或名称" style="width: 260px">
-              <el-option v-for="row in usableArtworks" :key="row.artworkId" :label="`${row.artworkNo || '图案 #' + row.artworkId} ${row.name || ''}`" :value="row.artworkId" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="目数"><el-input-number v-model="usableForm.mesh" :min="1" :precision="0" placeholder="可空" style="width: 130px" /></el-form-item>
-          <el-form-item label="印法"><el-input v-model="usableForm.printSide" maxlength="10" clearable placeholder="如 正印（可空）" style="width: 150px" /></el-form-item>
-          <el-form-item><el-button type="primary" :loading="usableLoading" :disabled="!usableForm.artworkId" @click="searchUsablePlates">查询可用网版</el-button></el-form-item>
-        </el-form>
-        <el-alert type="info" :closable="false" title="只返回已检验放行、在框、未洗版且绷网合格的网版；目数按当前绷网目数精确匹配，印法按版本样式印法精确匹配。" />
-        <el-table v-if="usableRows.length" :data="usableRows" border size="small" style="margin-top: 12px">
-          <el-table-column prop="plateNo" label="版号" min-width="150" />
-          <el-table-column prop="frameNo" label="框号" width="140" />
-          <el-table-column prop="mesh" label="目数" width="90" align="center" />
-          <el-table-column label="张力(N/cm)" width="110" align="center"><template #default="{ row }">{{ row.tensionNcm ?? '未记录' }}</template></el-table-column>
-          <el-table-column prop="position" label="印刷位置" min-width="120" />
-        </el-table>
-        <el-empty v-else-if="usableSearched && !usableLoading" :description="usableEmptyText" :image-size="64" />
-    </el-dialog>
   </div>
 </template>
 
@@ -322,37 +274,16 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Refresh } from '@element-plus/icons-vue'
 import { ScreenFrameStatusEnum, ScreenPlateStatusEnum } from '@/enums/engineering/resource'
-import { ArtworkVersionStatusEnum } from '@/enums/product/film'
 import { engineeringResourceApi } from '@/api/engineering/resource'
-import { filmLayoutApi, printingArtworkApi, screenPlatePatternApi } from '@/api/product/film'
 import FilmCopySelector from '@/components/printing/FilmCopySelector.vue'
 import CurrentPlateInfo from './CurrentPlateInfo.vue'
 import { useCurrentPlates } from './useCurrentPlates'
-import type { PrintSearchRow } from '@/api/engineering/printingSearch'
 import TableActionColumn from '@/components/common-ui/TableActionColumn/index.vue'
 import type { TableAction } from '@/components/common-ui/TableActionColumn/types'
 
 defineOptions({ name: 'PrintResources' })
 const route = useRoute()
 const carriedFilmNo = computed(() => typeof route.query.filmNo === 'string' ? route.query.filmNo : undefined)
-const carriedVersion = ref<PrintSearchRow | null>(null)
-const contextError = ref('')
-let contextGeneration = 0
-watch(() => [route.query.artworkId, route.query.versionId], async () => {
-  const generation = ++contextGeneration
-  carriedVersion.value = null; contextError.value = ''
-  const artworkId = Number(route.query.artworkId), versionId = Number(route.query.versionId)
-  if (!artworkId || !versionId) return
-  try {
-    const result: any = await printingArtworkApi.detail(artworkId)
-    if (generation !== contextGeneration) return
-    const version = result.data?.versions?.find((item: any) => item.versionId === versionId)
-    if (!version) throw new Error('来源菲林版本不存在，请重新从菲林管理进入')
-    if (version.status !== ArtworkVersionStatusEnum.RELEASED.value) throw new Error('来源菲林版本尚未发布或已停用')
-    carriedVersion.value = { artworkId, artworkNo: result.data.artworkNo, name: result.data.name, versionId, versionNo: version.versionNo }
-  } catch (error: any) { if (generation === contextGeneration) contextError.value = error.message || '来源菲林加载失败' }
-}, { immediate: true })
-
 const frameActions: TableAction<any>[] = [
   { key: 'inspect', label: '检验 / 放行', type: 'success', permission: 'engineering:screen-resource:release', visible: ({ row }) => !!row.plateId && (!currentPlates.states.value[row.plateId]?.plate || [ScreenPlateStatusEnum.PENDING.value, ScreenPlateStatusEnum.FAILED.value].some(status => status === currentPlates.states.value[row.plateId]?.plate.status)) },
   { key: 'plate', label: '制版', type: 'success', permission: 'engineering:resource:edit', visible: ({ row }) => !row.plateId && !!row.stretchId && row.status === ScreenFrameStatusEnum.READY.value },
@@ -475,8 +406,7 @@ const stretchForm = reactive<any>({
 })
 
 const plateVisible = ref(false)
-const plateForm = reactive({ plateNo: '', position: '', layout: '', artworkIds: [] as number[] })
-const plateArtworks = ref<{ artworkId: number; artworkNo?: string | null; artworkName?: string | null }[]>([])
+const plateForm = reactive({ plateNo: '', position: '', layout: '' })
 const plateSources = ref<any[]>([])
 const selectionLoading = ref(false)
 let stretchRequestId = '', plateRequestId = ''
@@ -666,7 +596,6 @@ async function openPlate(row: any) {
     return
   }
   plateSources.value = []; selectionLoading.value = false; plateForm.layout = ''
-  plateArtworks.value = []; plateForm.artworkIds = []
   plateForm.plateNo = ''
   plateForm.position = '居中'
   plateVisible.value = true
@@ -781,149 +710,6 @@ async function maintain(row: any, action: string) {
   }
 }
 
-const detailPlateInfo = ref<any>(null)
-
-const attachVisible = ref(false)
-const attachLoading = ref(false)
-const attachSaving = ref(false)
-const attachError = ref('')
-const attachKeyword = ref('')
-const attachRows = ref<any[]>([])
-const attachSelected = ref<number[]>([])
-const attachedIds = ref<Set<number>>(new Set())
-let attachPlateId = 0
-
-async function openAttachPatterns() {
-  if (!detailPlate.value?.plateId) return
-  attachPlateId = Number(detailPlate.value.plateId)
-  attachVisible.value = true
-  attachError.value = ''
-  attachKeyword.value = ''
-  attachSelected.value = []
-  attachRows.value = []
-  attachedIds.value = new Set()
-  await Promise.all([loadAttachedPatternIds(), searchAttachArtworks()])
-}
-
-async function loadAttachedPatternIds() {
-  try {
-    const response: any = await screenPlatePatternApi.patterns(attachPlateId)
-    const rows = Array.isArray(response?.data) ? response.data : []
-    attachedIds.value = new Set(rows.map((row: any) => Number(row?.artworkId)).filter((id: number) => id > 0))
-  } catch (error: any) {
-    attachError.value = error?.response?.data?.message || error?.message || '已挂图案读取失败'
-  }
-}
-
-async function searchAttachArtworks() {
-  attachLoading.value = true
-  attachError.value = ''
-  try {
-    const response: any = await printingArtworkApi.list({ keyword: attachKeyword.value.trim() || undefined, pageNum: 1, pageSize: 50 })
-    const rows = Array.isArray(response?.data?.records) ? response.data.records : []
-    attachRows.value = rows
-    attachSelected.value = attachSelected.value.filter((id: number) => rows.some((row: any) => Number(row?.artworkId) === id))
-  } catch (error: any) {
-    attachRows.value = []
-    attachError.value = error?.response?.data?.message || error?.message || '图案列表读取失败'
-  } finally {
-    attachLoading.value = false
-  }
-}
-
-async function submitAttachPatterns() {
-  if (attachSaving.value || !attachPlateId) return
-  const artworkIds = attachSelected.value.filter((id: number) => !attachedIds.value.has(id))
-  if (!artworkIds.length) return ElMessage.warning('请勾选至少一个尚未挂的图案')
-  attachSaving.value = true
-  attachError.value = ''
-  try {
-    const response: any = await screenPlatePatternApi.attach(attachPlateId, artworkIds)
-    const added = Number(response?.data?.added ?? artworkIds.length)
-    ElMessage.success(added > 0 ? `已挂 ${added} 个图案` : '所选图案此前已挂在该网版上，未新增')
-    attachVisible.value = false
-    await detailPlateInfo.value?.reload?.()
-  } catch (error: any) {
-    attachError.value = error?.response?.data?.message || error?.message || '挂图案失败，已选内容保留'
-  } finally {
-    attachSaving.value = false
-  }
-}
-
-const usableVisible = ref(false)
-const usableLoading = ref(false)
-const usableSearched = ref(false)
-const usableError = ref('')
-const usableRows = ref<any[]>([])
-const usableArtworks = ref<any[]>([])
-const usableArtworkLoading = ref(false)
-const usableArtworkError = ref('')
-const usableForm = reactive<{ artworkId: number | undefined; mesh: number | undefined; printSide: string }>({
-  artworkId: undefined,
-  mesh: undefined,
-  printSide: '',
-})
-let usableGeneration = 0
-
-const usableEmptyText = computed(() => {
-  const mesh = usableForm.mesh ? `目数 ${usableForm.mesh}` : '不限目数'
-  const side = usableForm.printSide.trim() ? `印法 ${usableForm.printSide.trim()}` : '不限印法'
-  return `该图案在${mesh}、${side}下没有可用网版：需网版已检验放行、在框、未洗版且绷网合格，可放宽目数或印法再查。`
-})
-
-function openUsablePlates() {
-  usableVisible.value = true
-  usableError.value = ''
-  usableArtworkError.value = ''
-  usableSearched.value = false
-  usableRows.value = []
-  Object.assign(usableForm, { artworkId: undefined, mesh: undefined, printSide: '' })
-  void searchUsableArtworks('')
-}
-
-async function searchUsableArtworks(keyword: string) {
-  usableArtworkLoading.value = true
-  usableArtworkError.value = ''
-  try {
-    const response: any = await printingArtworkApi.list({ keyword: keyword?.trim() || undefined, pageNum: 1, pageSize: 20 })
-    usableArtworks.value = Array.isArray(response?.data?.records) ? response.data.records : []
-  } catch (error: any) {
-    usableArtworks.value = []
-    usableArtworkError.value = error?.response?.data?.message || error?.message || '图案档案读取失败，无法按图案找版'
-  } finally {
-    usableArtworkLoading.value = false
-  }
-}
-
-function remoteArtworks(keyword: string) {
-  void searchUsableArtworks(keyword)
-}
-
-async function searchUsablePlates() {
-  const artworkId = Number(usableForm.artworkId)
-  if (!artworkId) return ElMessage.warning('请先选择图案')
-  const generation = ++usableGeneration
-  usableLoading.value = true
-  usableError.value = ''
-  usableRows.value = []
-  usableSearched.value = true
-  try {
-    const response: any = await screenPlatePatternApi.usable({
-      artworkId,
-      mesh: usableForm.mesh ?? undefined,
-      printSide: usableForm.printSide.trim() || undefined,
-    })
-    if (generation !== usableGeneration) return
-    usableRows.value = Array.isArray(response?.data) ? response.data : []
-  } catch (error: any) {
-    if (generation !== usableGeneration) return
-    usableRows.value = []
-    usableError.value = error?.response?.data?.message || error?.message || '开工找版查询失败，请重试'
-  } finally {
-    if (generation === usableGeneration) usableLoading.value = false
-  }
-}
-
 onMounted(() => load(1))
 </script>
 
@@ -945,8 +731,5 @@ onMounted(() => load(1))
   margin: 16px 0 8px;
   font-weight: 600;
 }
-.attach-results { margin-top: 8px; max-height: 260px; overflow-y: auto; border: 1px solid var(--el-border-color); border-radius: 4px; padding: 8px 12px; }
-.attach-row { padding: 2px 0; }
-.attach-no { font-weight: 600; margin-right: 8px; }
 
 </style>
