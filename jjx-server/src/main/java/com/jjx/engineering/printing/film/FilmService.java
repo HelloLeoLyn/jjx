@@ -339,6 +339,7 @@ public class FilmService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> updateStyle(long styleId, FilmCommands.StyleInput input) {
+        if (input.productId() == null) throw new BusinessException("样式必须关联产品");
         String user = requireUser();
         Map<String, Object> style = query.style(styleId);
         if (style == null) throw new BusinessException(404, "样式不存在");
@@ -537,6 +538,7 @@ public class FilmService {
     }
 
     private long createStyleInternal(FilmCommands.StyleInput input, String user) {
+        if (input.productId() == null) throw new BusinessException("新建样式必须选择产品");
         String name = optionalText(input.name(), 200, "样式名称");
         check(name != null, "请填写样式名称");
         if (input.mesh() != null) check(input.mesh() > 0, "目数必须大于 0");

@@ -501,8 +501,13 @@ async function save() {
   return saveEdit()
 }
 
+function firstMissingProductRow() {
+  return rows.value.find((row) => !row.styleId && String(row.name || '').trim() && !row.productId)
+}
+
 async function saveCreate() {
   if (!form.designFile) return ElMessage.warning('请上传完整菲林设计图')
+  if (form.kind === 'LEAF' && firstMissingProductRow()) return ElMessage.warning('新建样式必须选择产品')
   const leafStyles = form.kind === 'LEAF' ? stylePayload() : []
   if (form.kind === 'LEAF' && !leafStyles.length) return ElMessage.warning('没有样式的图案不能加入档案')
   if (form.kind === 'COMPOSITE' && form.childFilmIds.length < 2) return ElMessage.warning('组合至少选择两个成员')
@@ -532,6 +537,7 @@ async function saveCreate() {
 }
 
 async function saveEdit() {
+  if (firstMissingProductRow()) return ElMessage.warning('新建样式必须选择产品')
   const styles = stylePayload()
   if (!styles.length) return ElMessage.warning('没有样式的图案不能保留在档案中')
   saving.value = true

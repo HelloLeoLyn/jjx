@@ -236,6 +236,7 @@ function clearImage() {
 async function save() {
   if (saving.value) return
   if (!form.name.trim()) return ElMessage.warning('请填写样式名称')
+  if (!form.productId) return ElMessage.warning('请选择产品')
   saving.value = true
   try {
     const payload: any = {
