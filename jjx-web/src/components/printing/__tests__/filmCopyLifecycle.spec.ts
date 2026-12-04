@@ -4,6 +4,7 @@ import { defineComponent, h, KeepAlive, reactive, ref } from 'vue'
 import Films from '@/views/product/film/model/films/index.vue'
 import Copies from '@/views/product/film/model/copies/index.vue'
 import Timeline from '../FilmCopyTimeline.vue'
+import { attachmentApi } from '@/api/system/attachment'
 
 const api = vi.hoisted(() => ({
   films: vi.fn(),
@@ -15,6 +16,7 @@ const api = vi.hoisted(() => ({
   split: vi.fn(),
   copyTimeline: vi.fn(),
   copyAction: vi.fn(),
+  updateCopyMetadata: vi.fn(),
 }))
 const messages = vi.hoisted(() => ({ warning: vi.fn(), success: vi.fn(), error: vi.fn() }))
 const prompt = vi.hoisted(() => vi.fn())
@@ -59,8 +61,8 @@ const film = {
   copyCount: 1,
 }
 const pending = [
-  { copyId: 11, copyNo: 'FC11', status: 'REQUESTED', revision: 0 },
-  { copyId: 12, copyNo: 'FC12', status: 'REQUESTED', revision: 0 },
+  { copyId: 11, copyNo: 'FC11', filmId: 1, requestId: 1, requestNo: 'BR1', status: 'REQUESTED', revision: 0 },
+  { copyId: 12, copyNo: 'FC12', filmId: 1, requestId: 1, status: 'REQUESTED', revision: 0 },
 ]
 beforeEach(() => {
   vi.clearAllMocks()
@@ -70,7 +72,7 @@ beforeEach(() => {
   api.filmDetail.mockResolvedValue({
     data: {
       ...film,
-      copies: [...pending, { copyId: 13, copyNo: 'FC13', status: 'AVAILABLE', revision: 1 }],
+      copies: [...pending, { copyId: 13, copyNo: 'FC13', filmId: 1, status: 'AVAILABLE', revision: 1 }],
       requests: [
         { requestId: 1, requestNo: 'BR1', quantity: 2, status: 'PENDING' },
         { requestId: 2, requestNo: 'BR2', quantity: 1, status: 'PENDING' },
@@ -82,11 +84,12 @@ beforeEach(() => {
   api.issue.mockResolvedValue({ data: { copyIds: [11, 12] } })
   api.receive.mockResolvedValue({ data: {} })
   api.copyAction.mockResolvedValue({ data: {} })
+  api.updateCopyMetadata.mockResolvedValue({ data: {} })
   api.copies.mockResolvedValue({
     data: {
       records: [
-        { copyId: 11, copyNo: 'FC11', status: 'REQUESTED', revision: 0 },
-        { copyId: 13, copyNo: 'FC13', status: 'AVAILABLE', revision: 1 },
+        { copyId: 11, copyNo: 'FC11', filmId: 1, requestId: 1, requestNo: 'BR1', status: 'REQUESTED', revision: 0 },
+        { copyId: 13, copyNo: 'FC13', filmId: 1, status: 'AVAILABLE', revision: 1 },
         { copyId: 14, copyNo: 'FC14', status: 'CANCELLED', revision: 1 },
       ],
       total: 3,
@@ -94,7 +97,7 @@ beforeEach(() => {
   })
   api.copyTimeline.mockResolvedValue({
     data: {
-      copyId: 13,
+      copyId: 13, filmId: 1, revision: 1, styleIds: [11], contentSnapshot: { styles: [{ styleId: 11, styleNo: 'ST11' }] },
       copyNo: 'FC13',
       status: 'AVAILABLE',
       location: '柜A',
@@ -126,6 +129,136 @@ beforeEach(() => {
   prompt.mockResolvedValue({ value: '不再需要' })
 })
 describe('菲林片从申请开始管理', () => {
+  it('档案页只保留档案维护与跳转，不再提供实物写入口', async () => {
+    const wrapper = mount(Films, { global })
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    expect(state.openIssue).toBeUndefined()
+    expect(state.openReceive).toBeUndefined()
+    expect(state.openSplit).toBeUndefined()
+    const labels = wrapper.findAll('button').map(button => button.text())
+    for (const label of ['出片', '回片', '拆片', '申请出片']) expect(labels).not.toContain(label)
+    expect(labels).toContain('新建档案')
+    expect(labels).toContain('编辑')
+    wrapper.unmount()
+  })
+  it('申请出片预选当前档案，搜索和翻页由后端分页获取', async () => {
+    navigation.route.query = { filmId: '9', filmNo: 'FL9' }
+    api.filmDetail.mockResolvedValueOnce({ data: { ...film, filmId: 9, filmNo: 'FL9' } })
+    const wrapper = mount(Copies, { global })
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    await state.openIssue()
+    await flushPromises()
+    expect(state.issueForm.filmId).toBe(9)
+    expect(state.issueOptions.map((item: any) => item.filmId)).toContain(9)
+    state.searchIssueFilms('FL9')
+    await flushPromises()
+    expect(api.films).toHaveBeenLastCalledWith({ keyword: 'FL9', pageNum: 1, pageSize: 20 })
+    await state.loadIssueFilms(2)
+    expect(api.films).toHaveBeenLastCalledWith({ keyword: 'FL9', pageNum: 2, pageSize: 20 })
+    await state.saveIssue()
+    expect(api.issue).toHaveBeenCalledWith(9, expect.objectContaining({ quantity: 1 }))
+    wrapper.unmount()
+  })
+  it('片行回片自动定位申请并勾选本片，读取失败不能提交', async () => {
+    const wrapper = mount(Copies, { global })
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    await state.openReceive(pending[0])
+    expect(api.pendingCopies).toHaveBeenLastCalledWith(1, 1)
+    expect(state.receiveForm.copies.map((item: any) => item.selected)).toEqual([true, false])
+    expect(api.filmDetail).not.toHaveBeenCalled()
+    await state.saveReceive()
+    expect(api.receive.mock.calls[0][2].copies.map((item: any) => item.copyId)).toEqual([11])
+    api.pendingCopies.mockRejectedValueOnce(new Error('读取失败'))
+    await state.openReceive(pending[0])
+    await state.saveReceive()
+    expect(api.receive).toHaveBeenCalledTimes(1)
+    expect(state.receiveError).toBe('读取失败')
+    wrapper.unmount()
+  })
+  it('资料编辑读取新版本，原因必填，响应丢失后复用请求号重试', async () => {
+    const wrapper = mount(Copies, { global })
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    await state.openEditCopy({ copyId: 13, revision: 0 })
+    expect(state.editForm.expectedRevision).toBe(1)
+    await state.saveEditCopy()
+    expect(api.updateCopyMetadata).not.toHaveBeenCalled()
+    state.editForm.location = ' 柜B '
+    state.editForm.size = '200x300'
+    state.editForm.material = 'PET'
+    state.editForm.thicknessMm = 0.188
+    state.editForm.reason = ' 核对实物 '
+    api.updateCopyMetadata.mockRejectedValueOnce(new Error('响应丢失'))
+    await state.saveEditCopy()
+    await state.saveEditCopy()
+    const body = api.updateCopyMetadata.mock.calls[0][1]
+    expect(body).toMatchObject({ location: '柜B', size: '200x300', material: 'PET', thicknessMm: 0.188, reason: '核对实物', expectedRevision: 1 })
+    for (const field of ['copyNo', 'status', 'filmId', 'requestId', 'contentSnapshot']) expect(body).not.toHaveProperty(field)
+    expect(api.updateCopyMetadata.mock.calls[1][1].operationId).toBe(body.operationId)
+    expect(state.editVisible).toBe(false)
+    wrapper.unmount()
+  })
+  it('资料编辑关闭后忽略旧响应，终态或申请中的片不允许维护', async () => {
+    const wrapper = mount(Copies, { global })
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    for (const status of ['REQUESTED', 'CANCELLED', 'DESTROYED']) expect(state.canEditCopy({ status })).toBe(false)
+    let resolveOld: any
+    api.copyTimeline.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+    const old = state.openEditCopy({ copyId: 13 })
+    state.editVisible = false
+    await flushPromises()
+    resolveOld({ data: { copyId: 13, status: 'AVAILABLE', location: '旧资料' } })
+    await old
+    expect(state.editForm.location).toBe('')
+    api.copyTimeline.mockResolvedValueOnce({ data: { copyId: 13, status: 'DESTROYED' } })
+    await state.openEditCopy({ copyId: 13 })
+    state.editForm.reason = '修改'
+    await state.saveEditCopy()
+    expect(api.updateCopyMetadata).not.toHaveBeenCalled()
+    expect(state.editError).toContain('未销毁')
+    wrapper.unmount()
+  })
+  it('拆片固定当前母片且只列出剩余覆盖，失败重试不重复上传设计图', async () => {
+    api.copyTimeline.mockResolvedValueOnce({ data: {
+      copyId: 13, status: 'REMAINING', revision: 2, styleIds: [12],
+      contentSnapshot: { styles: [{ styleId: 11, styleNo: 'ST11' }, { styleId: 12, styleNo: 'ST12' }] },
+    } })
+    vi.mocked(attachmentApi.upload).mockResolvedValue({ data: 501 } as any)
+    api.split.mockRejectedValueOnce(new Error('响应丢失')).mockResolvedValueOnce({ data: {} })
+    const wrapper = mount(Copies, { global })
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    await state.openSplit({ filmId: 1, copyId: 13, copyNo: 'FC13' })
+    expect(state.splitForm.copyId).toBe(13)
+    expect(state.assignableStyles(0).map((row: any) => row.styleId)).toEqual([12])
+    state.splitForm.children[0].file = new File(['design'], 'child.png', { type: 'image/png' })
+    state.splitForm.children[0].styleIds = [12]
+    await state.saveSplit()
+    await state.saveSplit()
+    expect(attachmentApi.upload).toHaveBeenCalledTimes(1)
+    expect(api.split).toHaveBeenCalledWith(1, 13, expect.objectContaining({ expectedRevision: 2, children: [{ name: undefined, designFileId: 501, styleIds: [12] }] }))
+    expect(api.split.mock.calls[1][2].operationId).toBe(api.split.mock.calls[0][2].operationId)
+    wrapper.unmount()
+  })
+  it('履历显示四项资料变化及清空值，不把资料维护显示成状态转换', async () => {
+    api.copyTimeline.mockResolvedValue({ data: { copyId: 13, copyNo: 'FC13', status: 'AVAILABLE', events: [{
+      eventId: 1, action: 'UPDATE_INFO', beforeStatus: 'AVAILABLE', afterStatus: 'AVAILABLE', reason: '实物订正', operator: '甲',
+      snapshot: { before: { location: '柜A', size: '100', material: 'PET', thicknessMm: 0.125 }, after: { location: '柜B', size: '', material: null, thicknessMm: 0.188 } },
+    }] } })
+    const wrapper = mount(Timeline, { props: { modelValue: true, copyId: 13 }, global })
+    await flushPromises()
+    expect(wrapper.text()).toContain('资料维护')
+    expect(wrapper.text()).toContain('柜A → 柜B')
+    expect(wrapper.text()).toContain('PET → 未填写')
+    expect(wrapper.text()).toContain('100 → 未填写')
+    expect(wrapper.text()).toContain('0.125 → 0.188')
+    expect(wrapper.text()).not.toContain('可用 → 可用')
+    wrapper.unmount()
+  })
   it('菲林片数点击跳转到片列表，零条也能带档案条件跳转', async () => {
     const wrapper = mount(Films, { global })
     await flushPromises()
@@ -195,7 +328,7 @@ describe('菲林片从申请开始管理', () => {
     wrapper.unmount()
   })
   it('申请失败重试复用请求号，重新打开的新申请使用新号', async () => {
-    const wrapper = mount(Films, { global })
+    const wrapper = mount(Copies, { global })
     await flushPromises()
     const state = (wrapper.vm as any).$.setupState
     state.openIssue(film)
@@ -212,10 +345,10 @@ describe('菲林片从申请开始管理', () => {
     wrapper.unmount()
   })
   it('回片勾选已有固定片号，只提交选中片的ID与版本', async () => {
-    const wrapper = mount(Films, { global })
+    const wrapper = mount(Copies, { global })
     await flushPromises()
     const state = (wrapper.vm as any).$.setupState
-    await state.openReceive(film)
+    await state.openReceive({ ...film, ...pending[0] })
     state.receiveForm.requestId = 1
     await state.loadPendingCopies()
     state.receiveForm.copies[0].selected = true
@@ -239,23 +372,25 @@ describe('菲林片从申请开始管理', () => {
     wrapper.unmount()
   })
   it('没有勾选实际回片时不提交；申请中的片不进入拆片候选', async () => {
-    const wrapper = mount(Films, { global })
+    const wrapper = mount(Copies, { global })
     await flushPromises()
     const state = (wrapper.vm as any).$.setupState
-    await state.openReceive(film)
+    await state.openReceive({ ...film, ...pending[0] })
     state.receiveForm.requestId = 1
     await state.loadPendingCopies()
+    state.receiveForm.copies.forEach((copy: any) => { copy.selected = false })
     await state.saveReceive()
+    await state.openSplit({ ...film, copyId: 13 })
     expect(api.receive).not.toHaveBeenCalled()
     expect(messages.warning).toHaveBeenCalled()
     expect(state.splittableCopies.map((row: any) => row.copyId)).toEqual([13])
     wrapper.unmount()
   })
   it('切换申请后旧响应不能覆盖新的待回片列表', async () => {
-    const wrapper = mount(Films, { global })
+    const wrapper = mount(Copies, { global })
     await flushPromises()
     const state = (wrapper.vm as any).$.setupState
-    await state.openReceive(film)
+    await state.openReceive({ ...film, ...pending[0] })
     let resolveOld: any
     api.pendingCopies.mockImplementationOnce(
       () =>
@@ -276,10 +411,10 @@ describe('菲林片从申请开始管理', () => {
     wrapper.unmount()
   })
   it('关闭回片弹窗后晚到响应不回填', async () => {
-    const wrapper = mount(Films, { global })
+    const wrapper = mount(Copies, { global })
     await flushPromises()
     const state = (wrapper.vm as any).$.setupState
-    await state.openReceive(film)
+    await state.openReceive({ ...film, ...pending[0] })
     let resolveOld: any
     api.pendingCopies.mockImplementationOnce(
       () =>

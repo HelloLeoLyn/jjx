@@ -31,4 +31,10 @@ public class FilmCopyLifecycleController {
     public Result<?> action(@PathVariable long copyId, @RequestBody FilmCommands.CopyAction input) {
         return Result.success(service.action(copyId, input));
     }
+
+    @PutMapping("/film-copies/{copyId}/metadata")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<?> updateMetadata(@PathVariable long copyId, @RequestBody FilmCommands.CopyMetadata input) {
+        return Result.success(service.updateMetadata(copyId, input));
+    }
 }

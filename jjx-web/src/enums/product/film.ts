@@ -143,6 +143,7 @@ export const FilmCopyActionEnum = createNamedEnum(
   {
     REQUEST: { value: 'REQUEST', label: '申请建片', tagProps: { type: 'info' } },
     RECEIVE: { value: 'RECEIVE', label: '确认回片', tagProps: { type: 'success' } },
+    UPDATE_INFO: { value: 'UPDATE_INFO', label: '资料维护', tagProps: { type: 'primary' } },
     CANCEL: { value: 'CANCEL', label: '取消申请', tagProps: { type: 'info' } },
     ARCHIVE: { value: 'ARCHIVE', label: '封存', tagProps: { type: 'info' } },
     DESTROY: { value: 'DESTROY', label: '销毁', tagProps: { type: 'danger' } },

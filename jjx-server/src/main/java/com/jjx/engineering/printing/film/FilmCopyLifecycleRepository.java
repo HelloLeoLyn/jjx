@@ -144,6 +144,16 @@ public class FilmCopyLifecycleRepository {
         if (count != 1) throw new BusinessException(409, "菲林片状态已变化，请刷新");
     }
 
+    void updateMetadata(Copy before, FilmCommands.CopyMetadata input, String user) {
+        if (jdbc.update(
+                "UPDATE film_copy SET location=?,size=?,material=?,thickness_mm=?,"
+                        + "lock_version=lock_version+1,update_by=?,update_time=NOW(3)"
+                        + " WHERE copy_id=? AND lock_version=?",
+                input.location(), input.size(), input.material(), input.thicknessMm(),
+                user, before.id(), before.revision()) != 1)
+            throw new BusinessException(409, "菲林片资料已变化，请刷新");
+    }
+
     void transition(Copy before, FilmLifecycleEnums.CopyStatus target, String user) {
         if (jdbc.update(
                         "UPDATE film_copy SET"

@@ -223,6 +223,43 @@ public class FilmCopyLifecycleService {
         return result;
     }
 
+    /** 写模型：只由菲林片聚合仓储单表更新四项资料，履历与回执同事务提交。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> updateMetadata(long id, FilmCommands.CopyMetadata input) {
+        String user = user();
+        check(input != null && input.expectedRevision() != null, "缺少资料或版本");
+        String operation = required(input.operationId(), 64, "请求编号");
+        String reason = required(input.reason(), 300, "修改原因");
+        String location = input.location() == null ? null : input.location().trim();
+        String size = input.size() == null ? null : input.size().trim();
+        String material = input.material() == null ? null : input.material().trim();
+        optional(location, 200, "位置");
+        optional(size, 100, "尺寸");
+        optional(material, 200, "材质");
+        BigDecimal thickness = input.thicknessMm();
+        check(thickness == null || (thickness.signum() > 0
+                && thickness.stripTrailingZeros().scale() <= 3
+                && thickness.compareTo(new BigDecimal("9999999.999")) <= 0),
+                "厚度须大于0，最多3位小数且不能超过9999999.999mm");
+        var command = new FilmCommands.CopyMetadata(location, size, material, thickness,
+                input.expectedRevision(), reason, operation);
+        var locked = copies.lock(id);
+        String hash = hash(Action.UPDATE_INFO.name(), id, location, size, material, thickness,
+                input.expectedRevision(), reason);
+        var previous = replay(operation, hash);
+        if (previous != null) return previous;
+        var before = locked.state();
+        version(before, input.expectedRevision());
+        check(locked.status().physical() && locked.status() != CopyStatus.DESTROYED,
+                "只有已回片且未销毁的菲林片可以维护资料");
+        copies.updateMetadata(locked, command, user);
+        var result = state(id);
+        audit.lifecycleEvent(id, Action.UPDATE_INFO.name(), clean(before), result, reason, user, operation);
+        audit.lifecycleReceipt("FILM_COPY_OP", id, Action.UPDATE_INFO.name(), user,
+                operation, hash, result);
+        return result;
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> split(long filmId, long id, FilmCommands.Split input) {
         String user = user();

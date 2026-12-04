@@ -19,6 +19,9 @@
             data.request?.requestNo || (data.parentCopyId ? '由母片拆出' : '历史未关联')
           }}</el-descriptions-item>
           <el-descriptions-item label="存放位置">{{ data.location || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="尺寸">{{ data.size || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="材质">{{ data.material || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="厚度(mm)">{{ data.thicknessMm ?? '-' }}</el-descriptions-item>
           <el-descriptions-item label="母片"
             ><el-button
               v-if="data.parent?.copyId"
@@ -79,20 +82,16 @@
             placement="top"
           >
             <strong>{{ actions.getLabel(event.action) }}</strong>
-            <p v-if="event.beforeStatus || event.afterStatus">
+            <p v-if="(event.beforeStatus || event.afterStatus) && event.beforeStatus !== event.afterStatus">
               {{ event.beforeStatus ? statuses.getLabel(event.beforeStatus) : '未建档' }} →
               {{ event.afterStatus ? statuses.getLabel(event.afterStatus) : '-' }}
             </p>
             <p>{{ event.reason }} · {{ event.operator || '-' }}</p>
-            <p
-              v-if="
-                event.snapshot?.after?.location &&
-                event.snapshot?.before?.location !== event.snapshot?.after?.location
-              "
-            >
-              存放位置：{{ event.snapshot.before?.location || '未填写' }} →
-              {{ event.snapshot.after.location }}
-            </p>
+            <template v-for="field in metadataFields" :key="field.key">
+              <p v-if="event.snapshot?.after && (event.snapshot.before?.[field.key] ?? '') !== (event.snapshot.after[field.key] ?? '')">
+                {{ field.label }}：{{ metadataText(event.snapshot.before?.[field.key]) }} → {{ metadataText(event.snapshot.after[field.key]) }}
+              </p>
+            </template>
           </el-timeline-item>
         </el-timeline>
       </template>
@@ -105,6 +104,11 @@ import { filmModelApi } from '@/api/product/film'
 import { attachmentApi } from '@/api/system/attachment'
 import { FilmCopyActionEnum as actions, FilmCopyStatusEnum as statuses } from '@/enums/product/film'
 const props = defineProps<{ modelValue: boolean; copyId: number | null }>()
+const metadataFields = [
+  { key: 'location', label: '存放位置' }, { key: 'size', label: '尺寸' },
+  { key: 'material', label: '材质' }, { key: 'thicknessMm', label: '厚度(mm)' },
+]
+function metadataText(value: unknown) { return value == null || value === '' ? '未填写' : String(value) }
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
   (e: 'navigate', id: number): void

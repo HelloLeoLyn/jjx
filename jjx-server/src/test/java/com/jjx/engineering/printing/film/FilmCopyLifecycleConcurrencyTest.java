@@ -153,6 +153,37 @@ class FilmCopyLifecycleConcurrencyTest {
         race(true);
     }
 
+    @Test
+    void concurrentMetadataEditsUseTheSameCopyRevision() throws Exception {
+        try (var security = mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUsername).thenReturn("prepare");
+            receive("prepare-metadata");
+        }
+        var executor = Executors.newFixedThreadPool(2);
+        var start = new CountDownLatch(1);
+        try {
+            var futures = new ArrayList<Future<Boolean>>();
+            for (String location : List.of("柜B", "柜C")) futures.add(executor.submit(() -> {
+                assertTrue(start.await(5, TimeUnit.SECONDS));
+                try (var security = mockStatic(SecurityUtils.class)) {
+                    security.when(SecurityUtils::getUsername).thenReturn("concurrent-editor");
+                    try {
+                        tx.execute(s -> service.updateMetadata(1,
+                                new FilmCommands.CopyMetadata(location, null, null, null, 1, "移位", "edit-" + location)));
+                        return true;
+                    } catch (BusinessException e) { assertEquals(409, e.getCode()); return false; }
+                }
+            }));
+            start.countDown();
+            int successes = 0;
+            for (var future : futures) if (future.get(8, TimeUnit.SECONDS)) successes++;
+            assertEquals(1, successes);
+            assertEquals(2, db.queryForObject("SELECT lock_version FROM film_copy WHERE copy_id=1", Integer.class));
+            assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM engineering_resource_maintenance WHERE resource_type='FILM_COPY' AND action_type='UPDATE_INFO'", Integer.class));
+            assertEquals("AVAILABLE", db.queryForObject("SELECT status FROM film_copy WHERE copy_id=1", String.class));
+        } finally { executor.shutdownNow(); }
+    }
+
     private void race(boolean cancel) throws Exception {
         var executor = Executors.newFixedThreadPool(2);
         var start = new CountDownLatch(1);

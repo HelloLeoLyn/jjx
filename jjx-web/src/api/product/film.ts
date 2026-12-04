@@ -155,6 +155,8 @@ export const filmModelApi = {
   pendingCopies: (filmId: number, requestId: number) => request.get(`/engineering/printing/films/${filmId}/requests/${requestId}/pending-copies`),
   copyTimeline: (copyId: number) => request.get(`/engineering/printing/film-copies/${copyId}/timeline`),
   copyAction: (copyId: number, data: { action: string; expectedRevision: number; reason: string; operationId: string }) => request.post(`/engineering/printing/film-copies/${copyId}/actions`, data),
+  updateCopyMetadata: (copyId: number, data: { location?: string; size?: string; material?: string; thicknessMm?: number | null; expectedRevision: number; reason: string; operationId: string }) =>
+    request.put(`/engineering/printing/film-copies/${copyId}/metadata`, data),
   styles: (params: { keyword?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/styles', { params }),
   // 印刷链选择器（任务码 dev-20261203-020）：一行 = 网版/菲林/样式，样式做主表分页

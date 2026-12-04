@@ -51,7 +51,8 @@ class FilmCopyLifecycleTransactionTest {
                 "CREATE TEMPORARY TABLE style(style_id BIGINT PRIMARY KEY,style_no VARCHAR(64),name"
                     + " VARCHAR(100),color_no VARCHAR(100),ink_no VARCHAR(100),ink_material_id"
                     + " BIGINT,print_side VARCHAR(20),finish VARCHAR(100),mesh INT,status"
-                    + " VARCHAR(24)) ENGINE=InnoDB");
+                    + " VARCHAR(24),product_id BIGINT) ENGINE=InnoDB");
+        db.execute("CREATE TEMPORARY TABLE product(product_id BIGINT PRIMARY KEY,product_code VARCHAR(64),product_name VARCHAR(100)) ENGINE=InnoDB");
         db.execute(
                 "CREATE TEMPORARY TABLE film_style_rel(film_id BIGINT,style_id BIGINT,create_by"
                     + " VARCHAR(64),create_time DATETIME(3),PRIMARY KEY(film_id,style_id))"
@@ -492,5 +493,108 @@ class FilmCopyLifecycleTransactionTest {
         security.when(SecurityUtils::getUsername).thenReturn(null);
         assertEquals(
                 403, assertThrows(BusinessException.class, () -> issue(1, "anonymous")).getCode());
+    }
+
+    FilmCommands.CopyMetadata metadata(int revision, String operation) {
+        return new FilmCommands.CopyMetadata("柜B", "200x300", "PET新版", new BigDecimal("0.188"),
+                revision, "核对实物后订正", operation);
+    }
+
+    @Test
+    void metadataEditsFourFieldsButKeepsIdentitySnapshotStatusAndRequestProgress() {
+        var issued = issue(1, "metadata-issue");
+        long id = ids(issued).getFirst();
+        receive(request(issued), List.of(id), "metadata-arrival");
+        var before = query.copy(id);
+        var input = metadata(1, "metadata-save");
+        var result = tx.execute(s -> service.updateMetadata(id, input));
+        var after = query.copy(id);
+        assertEquals("柜B", after.get("location"));
+        assertEquals("200x300", after.get("size"));
+        assertEquals("PET新版", after.get("material"));
+        assertEquals(0, new BigDecimal("0.188").compareTo((BigDecimal) after.get("thicknessMm")));
+        for (String field : List.of("copyNo", "filmId", "requestId", "parentCopyId", "status", "designFileId", "receivedTime"))
+            assertEquals(before.get(field), after.get(field), field);
+        assertEquals(DisableImpactSupport.parse(before.get("contentSnapshot")), DisableImpactSupport.parse(after.get("contentSnapshot")));
+        assertEquals(List.of(11L, 12L), query.styleIds(id));
+        assertEquals("DONE", query.request(request(issued)).get("status"));
+        assertEquals(2, ((Number) result.get("revision")).intValue());
+        var event = query.events(id).getLast();
+        assertEquals("UPDATE_INFO", event.get("action"));
+        var snapshot = DisableImpactSupport.parse(event.get("snapshot"));
+        assertEquals("柜A", snapshot.path("before").path("location").asText());
+        assertEquals("柜B", snapshot.path("after").path("location").asText());
+        assertEquals("核对实物后订正", event.get("reason"));
+        tx.execute(s -> service.updateMetadata(id, input));
+        assertEquals(3, query.events(id).size(), "同一请求重试只追加一次履历");
+        assertEquals(2, ((Number) query.copy(id).get("revision")).intValue());
+        assertThrows(BusinessException.class, () -> tx.execute(s -> service.updateMetadata(id,
+                new FilmCommands.CopyMetadata("不同位置", null, null, null, 1, "原因", "metadata-save"))));
+    }
+
+    @Test
+    void metadataRejectsStaleUnknownPendingAndTerminalCopies() {
+        var issued = issue(1, "metadata-state");
+        long id = ids(issued).getFirst();
+        assertThrows(BusinessException.class, () -> tx.execute(s -> service.updateMetadata(id, metadata(0, "pending-edit"))));
+        receive(request(issued), List.of(id), "metadata-state-arrived");
+        assertEquals(409, assertThrows(BusinessException.class, () -> tx.execute(s -> service.updateMetadata(id, metadata(0, "stale-edit")))).getCode());
+        assertThrows(BusinessException.class, () -> tx.execute(s -> service.updateMetadata(99999, metadata(0, "unknown-edit"))));
+        action(id, "DESTROY", "metadata-destroy");
+        assertThrows(BusinessException.class, () -> tx.execute(s -> service.updateMetadata(id, metadata(2, "destroyed-edit"))));
+        var cancelled = issue(1, "metadata-cancelled");
+        long cancelledId = ids(cancelled).getFirst();
+        action(cancelledId, "CANCEL", "metadata-cancel");
+        assertThrows(BusinessException.class, () -> tx.execute(s -> service.updateMetadata(cancelledId, metadata(1, "cancelled-edit"))));
+    }
+
+    @Test
+    void metadataValidationAndControllerPermissionAreEnforced() throws Exception {
+        var issued = issue(1, "metadata-validation");
+        long id = ids(issued).getFirst();
+        receive(request(issued), List.of(id), "metadata-validation-arrived");
+        for (var thickness : List.of(BigDecimal.ZERO, new BigDecimal("-1"), new BigDecimal("0.1234"), new BigDecimal("10000000")))
+            assertThrows(BusinessException.class, () -> tx.execute(s -> service.updateMetadata(id,
+                    new FilmCommands.CopyMetadata("柜B", null, null, thickness, 1, "原因", "bad-thickness"))));
+        assertThrows(BusinessException.class, () -> tx.execute(s -> service.updateMetadata(id,
+                new FilmCommands.CopyMetadata("x".repeat(201), null, null, null, 1, "原因", "long-location"))));
+        assertThrows(BusinessException.class, () -> tx.execute(s -> service.updateMetadata(id,
+                new FilmCommands.CopyMetadata(null, null, null, null, 1, " ", "no-reason"))));
+        var permission = FilmCopyLifecycleController.class.getMethod("updateMetadata", long.class, FilmCommands.CopyMetadata.class)
+                .getAnnotation(cn.dev33.satoken.annotation.SaCheckPermission.class);
+        assertArrayEquals(new String[]{"engineering:film:edit"}, permission.value());
+        security.when(SecurityUtils::getUsername).thenReturn(null);
+        assertEquals(403, assertThrows(BusinessException.class, () -> tx.execute(s -> service.updateMetadata(id, metadata(1, "anonymous-edit")))).getCode());
+        assertEquals("柜A", query.copy(id).get("location"));
+    }
+
+    @Test
+    void metadataAuditOrReceiptFailureRollsBackFieldsRevisionAndEvent() {
+        var issued = issue(1, "metadata-rollback");
+        long id = ids(issued).getFirst();
+        receive(request(issued), List.of(id), "metadata-rollback-arrived");
+        for (String resource : List.of("FILM_COPY", "FILM_COPY_OP")) {
+            db.execute("ALTER TABLE engineering_resource_maintenance ADD CONSTRAINT block_metadata CHECK (resource_type <> '" + resource + "' OR action_type <> 'UPDATE_INFO')");
+            assertThrows(RuntimeException.class, () -> tx.execute(s -> service.updateMetadata(id, metadata(1, "fail-" + resource))));
+            assertEquals("柜A", query.copy(id).get("location"));
+            assertEquals(1, ((Number) query.copy(id).get("revision")).intValue());
+            assertEquals(2, query.events(id).size());
+            assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM engineering_resource_maintenance WHERE request_id=?", Integer.class, "fail-" + resource));
+            db.execute("ALTER TABLE engineering_resource_maintenance DROP CHECK block_metadata");
+        }
+    }
+
+    @Test
+    void archivedCopyCanUpdateStorageAndClearOptionalFieldsWithoutChangingState() {
+        var issued = issue(1, "metadata-archived");
+        long id = ids(issued).getFirst();
+        receive(request(issued), List.of(id), "metadata-archived-arrived");
+        action(id, "ARCHIVE", "metadata-archive");
+        tx.execute(s -> service.updateMetadata(id, new FilmCommands.CopyMetadata("封存柜", "", null, null, 2, "封存移位", "archived-edit")));
+        var after = query.copy(id);
+        assertEquals("ARCHIVED", after.get("status"));
+        assertEquals("封存柜", after.get("location"));
+        assertNull(after.get("thicknessMm"));
+        assertNull(after.get("material"));
     }
 }

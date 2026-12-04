@@ -28,7 +28,7 @@ public final class FilmCommands {
         public Issue(BigDecimal quantity,String unit,LocalDate dueDate,String remark){this(quantity,unit,dueDate,remark,null);}
     }
 
-    /** 回片登记：逐张生成实体片，覆盖样式 = 该档案（含组合成员）全部样式。 */
+    /** 回片登记：更新申请时已建档的原片号，保持申请时冻结的样式覆盖。 */
     public record CopyInput(String copyNo, String location, String size, String material, BigDecimal thicknessMm,Long copyId,Integer expectedRevision) {
         public CopyInput(String no,String location,String size,String material,BigDecimal thickness){this(no,location,size,material,thickness,null,null);}
     }
@@ -44,5 +44,9 @@ public final class FilmCommands {
         public Split(List<SplitChild> children){this(children,null,null);}
     }
     public record CopyAction(String action,Integer expectedRevision,String reason,String operationId) {}
+
+    /** 实物资料维护：身份、来源、状态及内容快照不接受客户端改写。 */
+    public record CopyMetadata(String location, String size, String material, BigDecimal thicknessMm,
+                               Integer expectedRevision, String reason, String operationId) {}
 
 }

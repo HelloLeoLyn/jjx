@@ -38,6 +38,7 @@ public final class FilmLifecycleEnums {
         CANCEL,
         ARCHIVE,
         DESTROY,
+        UPDATE_INFO,
         SPLIT,
         SPLIT_IN
     }
