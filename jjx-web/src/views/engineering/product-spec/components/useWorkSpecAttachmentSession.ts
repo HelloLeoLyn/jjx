@@ -248,11 +248,6 @@ export function createWorkSpecAttachmentSession(productId: Ref<number>, productC
       session.pending.value.filter((entry) => entry.state !== 'pending').length
     if (unfinished > 0)
       issues.push(`仍有 ${unfinished} 个附件上传未完成或尚未绑定，请等待完成或移除后再保存`)
-    const missing = files.value.filter((file) => !file.documentType)
-    if (missing.length)
-      issues.push(
-        `以下 ${missing.length} 个附件未选择资料类型：${workSpecAttachmentNames(missing.map(workSpecAttachmentName))}`
-      )
     if (files.value.length) {
       const active = new Set(engineeringTypes.value.map((type) => type.item_key))
       const invalid = files.value.filter(

@@ -296,6 +296,21 @@ public class WorkSpecDocsetSnapshotService {
         Map<Long, String> documentTypes = documentTypesOf(productId);
 
         if (spec.path("draftManaged").asBoolean()) {
+            // 待归类附件允许存草稿，但不得带病定版。
+            List<String> unclassified = new ArrayList<>();
+            for (JsonNode entry : spec.path("draftAttachments")) {
+                if (entry.path("documentType").asText("").isBlank()) {
+                    String name = entry.path("displayName").asText("");
+                    if (name.isBlank()) name = "附件" + entry.path("attachmentId").asLong();
+                    unclassified.add(name);
+                }
+            }
+            if (!unclassified.isEmpty()) {
+                String names = String.join("、", unclassified.subList(0, Math.min(5, unclassified.size())));
+                throw new BusinessException("定版失败：以下附件未归类：" + names
+                        + (unclassified.size() > 5 ? " 等 " + unclassified.size() + " 个" : "")
+                        + "，请先选择资料类型");
+            }
             for (JsonNode entry : spec.path("draftAttachments")) {
                 long attachmentId = entry.path("attachmentId").asLong();
                 SysAttachment att = attachmentMapper.selectActiveForUpdate(attachmentId);

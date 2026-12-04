@@ -185,7 +185,9 @@ public class ProductWorkSpecService {
             Set<Long> ids = new java.util.HashSet<>();
             for (var item : input.getAttachments()) {
                 if (item == null || item.getAttachmentId() == null || !ids.add(item.getAttachmentId())) throw new BusinessException("附件清单存在空项或重复文件");
-                if (mapper.engineeringType(item.getDocumentType()) == 0) throw new BusinessException("工程图集只能使用工程技术资料类型");
+                String docType = Objects.toString(item.getDocumentType(), "").trim();
+                // 允许空类型暂存（待归类），定版前由 WorkSpecDocsetSnapshotService 统一拦截。
+                if (!docType.isBlank() && mapper.engineeringType(docType) == 0) throw new BusinessException("工程图集只能使用工程技术资料类型");
                 SysAttachment file = attachments.selectActiveForUpdate(item.getAttachmentId());
                 if (file == null) throw new BusinessException("附件不存在或已删除");
                 draftAccess.checkRead(file);

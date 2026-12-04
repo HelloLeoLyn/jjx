@@ -658,25 +658,23 @@ describe('制定负责人锁（dev-20261020-013）', () => {
 })
 
 describe('保存前附件类型与待上传汇总校验（dev-20261020-025）', () => {
-  it('未选类型按文件名阻止保存；同一会话补选后直接保存，无需刷新', async () => {
+  it('未选类型允许存草稿；同一会话补选后继续保存，无需刷新', async () => {
     const { draft } = await setup()
     draft.session.setEdit(101, { documentType: null })
-    await expect(draft.save()).rejects.toThrow('以下 1 个附件未选择资料类型：1.pdf')
-    expect(api.saveDraft).not.toHaveBeenCalled()
-    draft.session.setEdit(101, { documentType: 'STRUCTURE_DRAWING' })
     await draft.save()
     expect(api.saveDraft).toHaveBeenCalledTimes(1)
+    draft.session.setEdit(101, { documentType: 'STRUCTURE_DRAWING' })
+    await draft.save()
+    expect(api.saveDraft).toHaveBeenCalledTimes(2)
     expect(draft.session.pendingCount.value).toBe(0)
   })
-  it('多条缺失一次性汇总：列出前5个文件名，其余只报等N个', async () => {
+  it('多条未归类也允许保存，不再按文件名阻止', async () => {
     const { draft } = await setup()
     for (let index = 0; index < 7; index += 1) {
       draft.register({ ...pending(10 + index), fileName: `p${index + 1}.pdf` })
     }
-    await expect(draft.save()).rejects.toThrow(
-      '以下 7 个附件未选择资料类型：p1.pdf、p2.pdf、p3.pdf、p4.pdf、p5.pdf 等 2 个'
-    )
-    expect(api.saveDraft).not.toHaveBeenCalled()
+    await draft.save()
+    expect(api.saveDraft).toHaveBeenCalledTimes(1)
   })
   it('类型停用或非工程技术资料时按文件名阻止，不调用保存接口', async () => {
     const { draft } = await setup()
