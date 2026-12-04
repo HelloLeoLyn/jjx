@@ -76,6 +76,20 @@
     />
     <el-table v-if="draft.files.value.length" :data="draft.files.value" size="small" border>
       <el-table-column type="index" label="顺序" width="65" />
+      <el-table-column label="缩略图" width="72" align="center">
+        <template #default="{ row }">
+          <el-image
+            v-if="fileKind(row) === 'image'"
+            :src="fileUrl(row)"
+            fit="cover"
+            style="width: 44px; height: 44px; border-radius: 4px"
+            :preview-src-list="[fileUrl(row)]"
+            preview-teleported
+          />
+          <span v-else-if="fileKind(row) === 'pdf'" class="thumb-pdf">PDF</span>
+          <el-icon v-else :size="20"><Document /></el-icon>
+        </template>
+      </el-table-column>
       <el-table-column label="文件" min-width="200"
         ><template #default="{ row }">{{
           row.displayName || row.fileName
@@ -159,6 +173,8 @@ import ProductWorkSpecVersionPanel from '../../product-spec/components/ProductWo
 import { useWorkSpecAttachmentSession } from '../../product-spec/components/useWorkSpecAttachmentSession'
 import { detectFileKind } from '../../product-spec/components/versionDocset'
 import { classifyEngineeringFile } from '@/utils/engineeringImageType'
+import { attachmentApi } from '@/api/system/attachment'
+import { Document } from '@element-plus/icons-vue'
 const props = withDefaults(
   defineProps<{
     productId: number
@@ -186,6 +202,12 @@ const uploadTypeAvailable = computed(() => types.value.length > 0)
 const uploadBlockedReason = computed(() =>
   uploadTypeAvailable.value ? '' : '资料类型不可用，暂不能上传'
 )
+function fileUrl(row: any) {
+  return attachmentApi.downloadUrl(row.attachmentId)
+}
+function fileKind(row: any) {
+  return detectFileKind(row.fileName || '', row.fileType || '')
+}
 const typeLabel = (value?: string | null) =>
   types.value.find((type) => type.value === value)?.label || value || '未选择'
 function setRowDocumentType(row: { attachmentId: number }, value: string | null) {
@@ -312,6 +334,15 @@ defineExpose({ save, dirty: draft.dirty, busy: draft.busy })
 .upload-type-hint {
   color: var(--el-color-warning);
   font-size: 13px;
+}
+.thumb-pdf {
+  display: inline-block;
+  padding: 2px 4px;
+  border: 1px solid #f56c6c;
+  border-radius: 3px;
+  color: #f56c6c;
+  font-size: 11px;
+  font-weight: 600;
 }
 .draft-library > p {
   color: var(--el-text-color-secondary);

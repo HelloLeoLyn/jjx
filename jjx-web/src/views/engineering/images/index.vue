@@ -266,7 +266,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="uploadVisible" title="上传工程图片" width="680px" append-to-body>
+    <el-dialog v-model="uploadVisible" title="上传工程图片" width="680px" append-to-body @closed="clearUploadFiles">
       <el-upload
         multiple
         :auto-upload="false"
@@ -278,6 +278,20 @@
         <span class="upload-tip">可多选；上传后按文件名预填类型，识别不出留空由人工选择</span>
       </el-upload>
       <el-table :data="uploadFiles" size="small" border style="margin-top: 10px">
+        <el-table-column label="预览" width="72" align="center">
+          <template #default="{ row }">
+            <el-image
+              v-if="fileIsImage(row.name)"
+              :src="row.preview"
+              fit="cover"
+              style="width: 40px; height: 40px; border-radius: 4px"
+              :preview-src-list="[row.preview]"
+              preview-teleported
+            />
+            <span v-else-if="fileIsPdf(row.name)" class="thumb-pdf">PDF</span>
+            <el-icon v-else :size="20"><Document /></el-icon>
+          </template>
+        </el-table-column>
         <el-table-column prop="name" label="文件" min-width="220" show-overflow-tooltip />
         <el-table-column label="资料类型" width="220">
           <template #default="{ row }">
@@ -288,7 +302,7 @@
         </el-table-column>
         <el-table-column label="操作" width="80">
           <template #default="{ $index }">
-            <el-button link type="danger" @click="uploadFiles.splice($index, 1)">移除</el-button>
+            <el-button link type="danger" @click="removeUpload($index)">移除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -366,7 +380,7 @@ const typeTarget = ref<EngineeringImage | null>(null)
 const typeValue = ref('')
 const uploadVisible = ref(false)
 const uploadSaving = ref(false)
-const uploadFiles = ref<{ file: File; name: string; type: string }[]>([])
+const uploadFiles = ref<{ file: File; name: string; type: string; preview: string }[]>([])
 
 const sourceOptions = [
   { value: 'work_spec', label: '作业规范' },
@@ -512,8 +526,23 @@ async function submitType() {
   }
 }
 
-function openUpload() {
+function fileIsImage(name: string) {
+  return /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name || '')
+}
+
+function fileIsPdf(name: string) {
+  return /\.pdf$/i.test(name || '')
+}
+
+function clearUploadFiles() {
+  for (const item of uploadFiles.value) {
+    if (item.preview) URL.revokeObjectURL(item.preview)
+  }
   uploadFiles.value = []
+}
+
+function openUpload() {
+  clearUploadFiles()
   uploadVisible.value = true
 }
 
@@ -525,7 +554,13 @@ function onUploadFile(file: any) {
     file: raw,
     name: raw.name,
     type: classifyEngineeringFile(raw.name, options),
+    preview: fileIsImage(raw.name) ? URL.createObjectURL(raw) : '',
   })
+}
+
+function removeUpload(index: number) {
+  const [removed] = uploadFiles.value.splice(index, 1)
+  if (removed?.preview) URL.revokeObjectURL(removed.preview)
 }
 
 function uploadRequestKey() {
@@ -546,7 +581,7 @@ async function submitUpload() {
     await engineeringImageApi.append(selected.value.productId, items)
     ElMessage.success(`已上传 ${items.length} 个文件`)
     uploadVisible.value = false
-    uploadFiles.value = []
+    clearUploadFiles()
     await loadImages(1)
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '上传失败')
@@ -972,5 +1007,14 @@ onBeforeUnmount(() => {
   .thumb-pane {
     max-height: 260px;
   }
+}
+.thumb-pdf {
+  display: inline-block;
+  padding: 2px 4px;
+  border: 1px solid #f56c6c;
+  border-radius: 3px;
+  color: #f56c6c;
+  font-size: 11px;
+  font-weight: 600;
 }
 </style>
