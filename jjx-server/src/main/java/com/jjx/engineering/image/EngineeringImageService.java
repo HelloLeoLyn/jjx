@@ -38,7 +38,11 @@ public class EngineeringImageService {
         for (Map<String, Object> type : query.documentTypes()) {
             String key = String.valueOf(type.get("itemKey"));
             typeLabels.put(key, Objects.toString(type.get("label"), ""));
-            if ("true".equalsIgnoreCase(Objects.toString(type.get("hidden"), ""))) hiddenTypes.add(key);
+            // hidden 由字典 ext_data(JSON 字符串 true) 改为表列(TINYINT 1/0)；两种取值都要认。
+            Object hiddenFlag = type.get("hidden");
+            String hiddenText = Objects.toString(hiddenFlag, "");
+            if (Boolean.TRUE.equals(hiddenFlag) || "1".equals(hiddenText) || "true".equalsIgnoreCase(hiddenText))
+                hiddenTypes.add(key);
         }
         typeLabels.putIfAbsent(TYPE_STYLE, "菲林样式图");
         typeLabels.putIfAbsent(TYPE_FILM, "菲林");

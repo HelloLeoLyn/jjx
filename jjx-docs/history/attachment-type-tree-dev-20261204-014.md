@@ -31,7 +31,7 @@
 
 1）新增实体/mapper/VO/DTO/控制器 `SysAttachmentTypeController`（`/system/attachment-type`：tree、sources、增、改、启停、删）。
 2）`AttachmentDocumentTypeService` 重写为树读写：`list/tree/validate/supports/labelOf` + 维护；写入即校验（父级必须是一级分类且启用、来源必须命中 `AttachmentSourcePolicy` 白名单、二级至少一个来源）；删除只允许无子级且无 `sys_attachment_ref.document_type` 引用。
-3）读路径改造 5 处：`AttachmentDisplayNameService.baseName`、`EngineeringImageQuery.documentTypes`、`ProductWorkSpecMapper.engineeringType/draftFiles`、`ProductCustomerDocumentService`。
+3）读路径改造 5 处：`AttachmentDisplayNameService.baseName`、`EngineeringImageQuery.documentTypes`、`ProductWorkSpecMapper.engineeringType/draftFiles`、`ProductCustomerDocumentService`；`EngineeringImageService` 的 hidden 解析同时兼容旧的 JSON `true` 与新的列值 1/0（否则 BOM 会重新出现在工程图集列表）。
 4）`SysDictService` 删除 4 处附件字典特判；`SysDictController` 新增维护列表接口（本卡同时保留上一卡的分页改动）。
 
 前端：
