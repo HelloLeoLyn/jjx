@@ -219,8 +219,6 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         List<EngineeringRoutingItemDTO> newParents = dto.getItems() == null ? List.of() : dto.getItems();
         List<EngineeringRoutingItem> matches = matchRoutingItems(oldParents, newParents);
         Set<EngineeringRoutingItem> retained = Collections.newSetFromMap(new IdentityHashMap<>());
-        Map<String, Integer> workflowSeqByCategory = new LinkedHashMap<>();
-        Map<String, Integer> nextOrderByCategory = new HashMap<>();
         // 展示序号按「结构 + 大类」独立计数（面板装配 1..N、面板印刷 1..N），与执行顺序分开。
         Map<String, Integer> displayOrderByGroup = new HashMap<>();
         Map<Long, Integer> oldDisplayOrders = oldDisplayOrders(oldParents);
@@ -229,8 +227,6 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
             EngineeringRoutingItemDTO np = newParents.get(i);
             EngineeringRoutingItem normalized = buildItem(np, oldRouting.getRoutingId());
             String category = normalized.getProcessCategory();
-            int workflowSeq = workflowSeqByCategory.computeIfAbsent(category, key -> workflowSeqByCategory.size() + 1);
-            int order = nextOrderByCategory.merge(category, 1, Integer::sum);
             int displayOrder = displayOrderByGroup.merge(displayGroupKey(np.getMajorCategory(), category), 1, Integer::sum);
             EngineeringRoutingItem op = matches.get(i);
             String label = routingItemLabel(np.getProcessName(), np.getMajorCategory(), category, displayOrder,
@@ -241,8 +237,9 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
             }
             retained.add(op);
             diffRoutingItemFields(changes, label, op, np, plateNos);
-            changeRecorder.diff(changes, label + " 顺序", op.getProcessOrder(), order);
-            changeRecorder.diff(changes, label + " 分组顺序", op.getWorkflowSeq(), workflowSeq);
+            Integer oldDisplayOrder = oldDisplayOrders.get(op.getItemId());
+            if (oldDisplayOrder != null && oldDisplayOrder.intValue() != displayOrder)
+                changeRecorder.diff(changes, label + " 展示顺序", oldDisplayOrder, displayOrder);
 
             List<EngineeringRoutingItem> oldChildren = oldChildByParent.getOrDefault(op.getItemId(), List.of());
             List<EngineeringRoutingItemDTO> newChildren = np.getChildren() == null ? List.of() : np.getChildren();
@@ -1135,6 +1132,15 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         if (refresh) refreshStoredSnapshots(rows, bindings);
     }
 
+    /** 工序结构 → 建议网版版位文案（面板/上线/下线/其他），空类别返回 null。 */
+    private String expectedPlatePosition(String processCategory) {
+        if (!StringUtils.hasText(processCategory)) return null;
+        return Arrays.stream(com.jjx.product.enums.ProcessCategoryEnum.values())
+                .filter(item -> Objects.equals(item.getCode(), processCategory))
+                .map(com.jjx.product.enums.ProcessCategoryEnum::getLabel)
+                .findFirst().orElse(null);
+    }
+
     /** 同一路线同一菲林样式只能出现一次；前端绕过勾选也在这里拒绝。 */
     private void collectPrintStyles(EngineeringRoutingItemDTO dto, java.util.Set<Long> seen) {
         if (dto == null) return;
@@ -1220,10 +1226,11 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
                 throw new BusinessException("一道印刷工序只能绑定一个菲林样式");
             dto.setFilmStyleJson(snapshot.toString());dto.setArtworkVersionId(null);
             dto.setPrintRequirements(filmBindings.requirements(snapshot,dto.getPrintRequirements()));
-            screenService.validateRequirements(dto.getPrintRequirements());
-            // 工程保存/提交只校验建议版覆盖样式；物理可用性由齐套和开工复核（dev-20261203-020）。
+            JsonNode requirements = screenService.validateRequirements(dto.getPrintRequirements());
+            // 工程保存/提交只做静态结构核对（覆盖样式 + 版位/目数/张力）；物理可用性由齐套和开工复核。
             if(dto.getDefaultPlateId()!=null && filmPlates!=null)
-                filmPlates.requireCovers(dto.getDefaultPlateId(),snapshot);
+                filmPlates.requireEngineeringCompatible(dto.getDefaultPlateId(),snapshot,requirements,
+                        expectedPlatePosition(dto.getProcessCategory()));
             if(dto.getChildren()!=null)dto.getChildren().forEach(this::validateArtworkVersion);
             return;
         }

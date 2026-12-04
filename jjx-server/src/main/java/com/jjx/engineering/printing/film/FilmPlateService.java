@@ -98,6 +98,61 @@ public class FilmPlateService {
         require(!needed.isEmpty() && covered.containsAll(needed),"建议网版未覆盖该印刷样式");
     }
 
+    /**
+     * 工程保存/提交的结构核对：版覆盖样式之外，再核对版位与工序结构、目数与张力是否落在工序要求内。
+     * 只看静态参数，不看版此刻能否领用（洗版/框维护由齐套与开工复核）。
+     */
+    @Transactional(readOnly=true)
+    public void requireEngineeringCompatible(long plateId, JsonNode snapshot, JsonNode requirements, String structurePosition) {
+        requireCovers(plateId, snapshot);
+        var plate = query.plates(plateId).getFirst();
+        String requiredPosition = requirements != null && requirements.hasNonNull("position")
+                && !requirements.path("position").asText().isBlank()
+                ? requirements.path("position").asText().trim()
+                : (structurePosition == null ? null : structurePosition.trim());
+        String platePosition = Objects.toString(plate.get("position"), "").trim();
+        if (requiredPosition != null && !requiredPosition.isBlank() && !platePosition.isBlank())
+            require(samePosition(platePosition, requiredPosition),
+                    "建议网版版位「" + platePosition + "」与工序结构「" + requiredPosition + "」不一致");
+        JsonNode meshMin = requirements == null ? null : requirements.get("meshMin");
+        JsonNode meshMax = requirements == null ? null : requirements.get("meshMax");
+        JsonNode tensionMin = requirements == null ? null : requirements.get("tensionMin");
+        JsonNode tensionMax = requirements == null ? null : requirements.get("tensionMax");
+        boolean needMesh = meshMin != null || meshMax != null;
+        boolean needTension = tensionMin != null || tensionMax != null;
+        if (!needMesh && !needTension) return;
+        long stretchId = number(plate.get("stretchId"));
+        var stretch = stretchId <= 0 ? null : query.stretches(List.of(stretchId)).stream().findFirst().orElse(null);
+        require(stretch != null, "建议网版缺少绷网记录，无法核对目数/张力");
+        if (needMesh) requireWithin("目数", decimal(stretch.get("mesh")), meshMin, meshMax);
+        if (needTension) requireWithin("张力", decimal(stretch.get("tensionNcm")), tensionMin, tensionMax);
+    }
+
+    private boolean samePosition(String platePosition, String requiredPosition) {
+        return platePosition.equals(requiredPosition) || platePosition.contains(requiredPosition)
+                || requiredPosition.contains(platePosition);
+    }
+
+    private java.math.BigDecimal decimal(Object value) {
+        if (value == null) return null;
+        try {
+            return new java.math.BigDecimal(value.toString());
+        } catch (NumberFormatException error) {
+            return null;
+        }
+    }
+
+    private void requireWithin(String label, java.math.BigDecimal actual, JsonNode minNode, JsonNode maxNode) {
+        if (actual == null) {
+            require(false, "建议网版缺少" + label + "记录，无法核对工序要求");
+            return;
+        }
+        if (minNode != null && minNode.isNumber())
+            require(actual.compareTo(minNode.decimalValue()) >= 0, "建议网版" + label + "「" + actual.toPlainString() + "」低于工序要求");
+        if (maxNode != null && maxNode.isNumber())
+            require(actual.compareTo(maxNode.decimalValue()) <= 0, "建议网版" + label + "「" + actual.toPlainString() + "」高于工序要求");
+    }
+
     @Transactional(readOnly=true)
     public List<Map<String,Object>> candidates(JsonNode snapshot,JsonNode requirements) {
         return evaluator().apply(snapshot,requirements);

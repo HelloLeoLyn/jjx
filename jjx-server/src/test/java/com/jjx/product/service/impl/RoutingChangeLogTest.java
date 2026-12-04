@@ -132,6 +132,22 @@ class RoutingChangeLogTest {
     }
 
     @Test
+    void reorderingPrintRowsLogsDisplayOrderOnly() {
+        when(mapper.selectByRoutingId(7L)).thenReturn(List.of(
+                printItem(3L, "反印小保护膜", 3, "ST-2612-0001", "反印小保护膜", "PF-2612-001", 40L),
+                printItem(4L, "反印大保护膜", 4, "ST-2612-0005", "反印大保护膜", "PF-2612-001", 40L)));
+
+        List<String> changes = diff(oldRouting(), routeDto(List.of(
+                printDto(4L, "反印大保护膜", "ST-2612-0005", "反印大保护膜", "PF-2612-001", 40L),
+                printDto(3L, "反印小保护膜", "ST-2612-0001", "反印小保护膜", "PF-2612-001", 40L))));
+
+        String joined = String.join("；", changes);
+        assertTrue(joined.contains("展示顺序:2→1"), joined);
+        assertFalse(joined.contains(" 顺序:"), joined);
+        assertFalse(joined.contains("分组顺序"), joined);
+    }
+
+    @Test
     void bindingChangeUsesReadableStyleFilmAndPlateNames() {
         when(mapper.selectByRoutingId(7L)).thenReturn(List.of(
                 printItem(5L, "反印黑色", 1, "ST-2612-0002", "反印黑色", "PF-2612-001", 40L)));
