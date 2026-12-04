@@ -20,12 +20,12 @@
         </el-form-item>
         <el-form-item label="状态">
           <el-select v-model="queryParams.orderStatus" placeholder="请选择" clearable style="width: 120px">
-            <el-option label="草稿" :value="0" />
-            <el-option label="待审批" :value="1" />
-            <el-option label="已批准" :value="2" />
-            <el-option label="已出库" :value="6" />
-            <el-option label="已完成" :value="10" />
-            <el-option label="已取消" :value="9" />
+            <el-option label="草稿" :value="TransferOrderStatusEnum.DRAFT.value" />
+            <el-option label="待审批" :value="TransferOrderStatusEnum.PENDING.value" />
+            <el-option label="已批准" :value="TransferOrderStatusEnum.APPROVED.value" />
+            <el-option label="已出库" :value="TransferOrderStatusEnum.OUT_CONFIRM.value" />
+            <el-option label="已完成" :value="TransferOrderStatusEnum.COMPLETED.value" />
+            <el-option label="已取消" :value="TransferOrderStatusEnum.CANCELLED.value" />
           </el-select>
         </el-form-item>
         <el-form-item>
@@ -39,7 +39,7 @@
     <el-card class="operation-card">
       <el-row :gutter="10">
         <el-col :span="1.5">
-          <el-button type="primary" @click="handleCreate">
+          <el-button v-hasPermi="['inventory:transfer:add']" type="primary" @click="handleCreate">
             <el-icon><Plus /></el-icon>新建调拨单
           </el-button>
         </el-col>
@@ -66,11 +66,11 @@
         <el-table-column label="目标仓库" prop="toWarehouseName" width="120" />
         <el-table-column label="总数量" width="100" align="right">
           <template #default="{ row }">
-            {{ formatNumber(row.totalQuantity) }}
+            {{ row.totalQuantity == null ? '—' : formatNumber(row.totalQuantity) }}
           </template>
         </el-table-column>
         <el-table-column label="总金额" width="120" align="right">
-          <template #default="{ row }"> ¥ {{ formatCurrency(row.totalAmount) }} </template>
+          <template #default="{ row }"> {{ row.totalAmount == null ? '—' : '¥ ' + formatCurrency(row.totalAmount) }} </template>
         </el-table-column>
         <el-table-column label="状态" width="100" align="center">
           <template #default="{ row }">
@@ -85,11 +85,11 @@
           <template #default="{ row }">
             <el-button link type="primary" @click="handleView(row)">详情</el-button>
             <el-button link type="info" @click="handlePrint(row)">打印</el-button>
-            <el-button v-if="row.orderStatus === 0" link type="primary" @click="handleSubmitApprove(row)">提交审批</el-button>
-            <el-button v-if="row.approveStatus === 1 && row.orderStatus === 1" link type="success" @click="handleApprove(row)">审批</el-button>
-            <el-button v-if="row.orderStatus === 2" link type="warning" v-hasPermi="['inventory:transfer:approve']" @click="handleConfirmOut(row)">确认调出</el-button>
-            <el-button v-if="row.orderStatus === 6" link type="success" v-hasPermi="['inventory:transfer:approve']" @click="handleConfirmIn(row)">确认调入</el-button>
-            <el-button v-if="row.orderStatus === 0 || row.orderStatus === 1" link type="danger" @click="handleCancel(row)">取消</el-button>
+            <el-button v-if="row.orderStatus === TransferOrderStatusEnum.DRAFT.value" link type="primary" @click="handleSubmitApprove(row)">提交审批</el-button>
+            <el-button v-hasPermi="['inventory:transfer:approve']" v-if="row.approveStatus === TransferOrderStatusEnum.PENDING.value && row.orderStatus === TransferOrderStatusEnum.PENDING.value" link type="success" @click="handleApprove(row)">审批</el-button>
+            <el-button v-if="row.orderStatus === TransferOrderStatusEnum.APPROVED.value" link type="warning" v-hasPermi="['inventory:transfer:approve']" @click="handleConfirmOut(row)">确认调出</el-button>
+            <el-button v-if="row.orderStatus === TransferOrderStatusEnum.OUT_CONFIRM.value" link type="success" v-hasPermi="['inventory:transfer:approve']" @click="handleConfirmIn(row)">确认调入</el-button>
+            <el-button v-if="row.orderStatus === TransferOrderStatusEnum.DRAFT.value || row.orderStatus === TransferOrderStatusEnum.PENDING.value" link type="danger" @click="handleCancel(row)">取消</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -104,7 +104,7 @@
     </el-card>
 
     <!-- 新建调拨单弹窗 -->
-    <el-dialog v-model="createVisible" title="新建调拨单" width="720px" destroy-on-close>
+    <el-dialog v-model="createVisible" title="新建调拨单" width="980px" destroy-on-close @closed="clearSelection">
       <el-form ref="createFormRef" :model="createForm" :rules="createRules" label-width="110px">
         <el-form-item label="调拨类型" prop="transferType">
           <el-select v-model="createForm.transferType" style="width: 100%">
@@ -123,6 +123,16 @@
             <el-option v-for="w in warehouseOptions" :key="w.warehouseId" :label="w.warehouseName" :value="String(w.warehouseId)" />
           </el-select>
         </el-form-item>
+        <el-form-item label="源末级库位" prop="fromLocationId">
+          <el-select v-model="createForm.fromLocationId" :loading="sourceLoading" @change="handleSourceLocationChange" placeholder="选择源仓库内的末级库位">
+            <el-option v-for="node in sourceLeaves" :key="node.locationId" :label="node.path" :value="String(node.locationId)" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="目标末级库位" prop="toLocationId">
+          <el-select v-model="createForm.toLocationId" :loading="targetLoading" placeholder="选择已有末级库位">
+            <el-option v-for="node in targetLeaves" :key="node.locationId" :label="node.path" :value="String(node.locationId)" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="调拨日期" prop="transferDate">
           <el-date-picker v-model="createForm.transferDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
         </el-form-item>
@@ -131,21 +141,17 @@
         </el-form-item>
         <el-form-item label="调拨明细">
           <el-table :data="createForm.items" border size="small" style="width: 100%">
-            <el-table-column label="物料" min-width="180">
+            <el-table-column label="源库存批次（物品 / 批号 / 卷号 / 库存行）" min-width="430">
               <template #default="{ row }">
-                <el-select v-model="row.materialId" filterable placeholder="选择物料" style="width: 100%" @change="(val: string) => handleMaterialChange(row, val)">
-                  <el-option
-                    v-for="m in materialOptions"
-                    :key="m.materialId"
-                    :label="`${m.materialName}${m.specification ? ' / ' + m.specification : ''}`"
-                    :value="String(m.materialId)"
-                  />
+                <el-select v-model="row.sourceStockItemId" :loading="batchesLoading" filterable placeholder="选择具体库存批次" style="width: 100%">
+                  <el-option v-for="batch in batchOptions" :key="batch.item_id" :value="String(batch.item_id)"
+                    :label="`${batch.material_code} ${batch.material_name} / ${batch.batch_no} / ${batch.roll_no || '非卷'} / #${batch.item_id} / 可用${Number(batch.quantity) - Number(batch.reserved_quantity)}${batch.unit}`" />
                 </el-select>
               </template>
             </el-table-column>
             <el-table-column label="数量" width="120">
               <template #default="{ row }">
-                <el-input-number v-model="row.quantity" :min="0" :precision="2" style="width: 100%" />
+                <el-input-number v-model="row.quantity" :min="0" :precision="4" style="width: 100%" />
               </template>
             </el-table-column>
             <el-table-column label="操作" width="60" align="center">
@@ -187,6 +193,9 @@
           <el-table-column label="数量" prop="quantity" width="80" align="right" />
           <el-table-column label="单位" prop="unit" width="60" align="center" />
           <el-table-column label="批次" prop="batchNo" width="100" />
+          <el-table-column label="源库存行" prop="sourceStockItemId" width="100" />
+          <el-table-column label="已调出" prop="outQuantity" width="90" />
+          <el-table-column label="已调入" prop="inQuantity" width="90" />
         </el-table>
       </template>
     </el-drawer>
@@ -198,12 +207,13 @@ defineOptions({
   name: 'TransferList',
 })
 
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { transferApi, type TransferVO } from '@/api/inventory/transfer'
 import { warehouseApi } from '@/api/inventory/warehouse'
-import { materialApi } from '@/api/inventory/material'
+import { TransferOrderStatusEnum, LocationStatusEnum } from '@/enums/inventory'
+import type { LocationNode, LocationBatch } from '@/types/inventory/location'
 import { formatCurrency, formatNumber } from '@/utils/format'
 
 // 查询参数
@@ -225,12 +235,32 @@ const createVisible = ref(false)
 const creating = ref(false)
 const createFormRef = ref()
 const warehouseOptions = ref<any[]>([])
-const materialOptions = ref<any[]>([])
+const sourceLeaves = ref<LocationNode[]>([])
+const targetLeaves = ref<LocationNode[]>([])
+const batchOptions = ref<LocationBatch[]>([])
+const sourceLoading = ref(false)
+const targetLoading = ref(false)
+const batchesLoading = ref(false)
+let sourceRequest = 0
+let targetRequest = 0
+let batchRequest = 0
+const availableLeaves = (nodes: LocationNode[], enabled = true): LocationNode[] => nodes.flatMap(node => {
+  const active = enabled && node.status === LocationStatusEnum.NORMAL.value
+  if (!active) return []
+  return node.leaf ? [node] : availableLeaves(node.children || [], active)
+})
+const clearSelection = () => {
+  sourceRequest++; targetRequest++; batchRequest++
+  sourceLeaves.value = []; targetLeaves.value = []; batchOptions.value = []
+  sourceLoading.value = false; targetLoading.value = false; batchesLoading.value = false
+}
 
 const createForm = reactive({
   transferType: 'normal',
   fromWarehouseId: '',
   toWarehouseId: '',
+  fromLocationId: '',
+  toLocationId: '',
   transferDate: '',
   remark: '',
   items: [] as any[],
@@ -240,6 +270,8 @@ const createRules = {
   transferType: [{ required: true, message: '请选择调拨类型', trigger: 'change' }],
   fromWarehouseId: [{ required: true, message: '请选择调出仓库', trigger: 'change' }],
   toWarehouseId: [{ required: true, message: '请选择调入仓库', trigger: 'change' }],
+  fromLocationId: [{ required: true, message: '请选择源末级库位', trigger: 'change' }],
+  toLocationId: [{ required: true, message: '请选择目标末级库位', trigger: 'change' }],
 }
 
 // 详情抽屉
@@ -291,12 +323,11 @@ const handleCreate = async () => {
   createForm.toWarehouseId = ''
   createForm.transferDate = ''
   createForm.remark = ''
-  createForm.items = [{ materialId: '', quantity: 0 }]
+  clearSelection()
+  createForm.fromLocationId = ''; createForm.toLocationId = ''
+  createForm.items = [{ sourceStockItemId: '', quantity: 0 }]
   if (warehouseOptions.value.length === 0) {
     await loadWarehouseOptions()
-  }
-  if (materialOptions.value.length === 0) {
-    await loadMaterialOptions()
   }
   createVisible.value = true
 }
@@ -310,34 +341,50 @@ const loadWarehouseOptions = async () => {
   }
 }
 
-const loadMaterialOptions = async () => {
+const handleFromWarehouseChange = async () => {
+  const request = ++sourceRequest
+  batchRequest++; batchOptions.value = []; sourceLeaves.value = []
+  createForm.fromLocationId = ''; createForm.items = []
+  batchesLoading.value = false
+  if (!createForm.fromWarehouseId) return
+  sourceLoading.value = true
   try {
-    const res = await materialApi.page({ pageNum: 1, pageSize: 500 } as any)
-    materialOptions.value = (res.data as any)?.records || res.data || []
-  } catch (error) {
-    console.error('加载物料失败:', error)
-  }
+    const res = await transferApi.locations(createForm.fromWarehouseId)
+    if (request === sourceRequest) sourceLeaves.value = availableLeaves(res.data || [])
+  } catch { if (request === sourceRequest) ElMessage.error('加载源库位失败') }
+  finally { if (request === sourceRequest) sourceLoading.value = false }
 }
-
-const handleFromWarehouseChange = () => {}
-const handleToWarehouseChange = () => {}
-
-const addMaterialRow = () => {
-  createForm.items.push({ materialId: '', quantity: 0 })
+const handleToWarehouseChange = async () => {
+  const request = ++targetRequest
+  targetLeaves.value = []; createForm.toLocationId = ''
+  if (!createForm.toWarehouseId) return
+  targetLoading.value = true
+  try {
+    const res = await transferApi.locations(createForm.toWarehouseId)
+    if (request === targetRequest) targetLeaves.value = availableLeaves(res.data || [])
+  } catch { if (request === targetRequest) ElMessage.error('加载目标库位失败') }
+  finally { if (request === targetRequest) targetLoading.value = false }
 }
-
-const handleMaterialChange = (row: any, materialId: string) => {
-  const mat = materialOptions.value.find((m) => String(m.materialId) === materialId)
-  if (mat) {
-    row.materialName = mat.materialName
-    row.materialCode = mat.materialCode
-  }
+const handleSourceLocationChange = async () => {
+  const request = ++batchRequest
+  batchOptions.value = []; createForm.items = []
+  if (!createForm.fromLocationId) return
+  batchesLoading.value = true
+  try {
+    const res = await transferApi.stockOptions(createForm.fromLocationId)
+    if (request === batchRequest) {
+      batchOptions.value = (res.data || []).filter(row => Number(row.quantity) > Number(row.reserved_quantity))
+      addMaterialRow()
+    }
+  } catch { if (request === batchRequest) ElMessage.error('加载库存批次失败') }
+  finally { if (request === batchRequest) batchesLoading.value = false }
 }
+const addMaterialRow = () => createForm.items.push({ sourceStockItemId: '', quantity: 0 })
 
 const handleCreateSubmit = async () => {
   const valid = await createFormRef.value.validate().catch(() => false)
   if (!valid) return
-  if (createForm.items.length === 0 || createForm.items.some((i) => !i.materialId || !i.quantity)) {
+  if (createForm.items.length === 0 || createForm.items.some((i) => !i.sourceStockItemId || !(i.quantity > 0))) {
     ElMessage.warning('请填写完整的调拨明细')
     return
   }
@@ -345,14 +392,14 @@ const handleCreateSubmit = async () => {
   try {
     const data = {
       transferType: createForm.transferType,
-      fromWarehouseId: Number(createForm.fromWarehouseId),
-      toWarehouseId: Number(createForm.toWarehouseId),
+      fromWarehouseId: createForm.fromWarehouseId,
+      toWarehouseId: createForm.toWarehouseId,
+      fromLocationId: createForm.fromLocationId,
+      toLocationId: createForm.toLocationId,
       transferDate: createForm.transferDate || undefined,
       remark: createForm.remark || undefined,
       items: createForm.items.map((i: any) => ({
-        materialId: Number(i.materialId),
-        materialCode: i.materialCode,
-        materialName: i.materialName,
+        sourceStockItemId: i.sourceStockItemId,
         quantity: i.quantity,
       })),
     }
@@ -389,7 +436,8 @@ const handlePrint = (row: TransferVO) => {
 const handleSubmitApprove = (row: TransferVO) => {
   ElMessageBox.confirm(`确定提交调拨单 ${row.transferNo} 审批吗？`, '提示', { type: 'warning' })
     .then(async () => {
-      await transferApi.submitApprove(row.transferId)
+      const result = await transferApi.submitApprove(row.transferId)
+      if (result.data !== true) { ElMessage.warning('单据状态已变化，本次未执行；请刷新后核对'); getList(); return }
       ElMessage.success('已提交审批')
       getList()
     })
@@ -399,7 +447,8 @@ const handleSubmitApprove = (row: TransferVO) => {
 const handleApprove = (row: TransferVO) => {
   ElMessageBox.confirm(`确定审批通过调拨单 ${row.transferNo} 吗？`, '提示', { type: 'warning' })
     .then(async () => {
-      await transferApi.approve(row.transferId, '审批通过')
+      const result = await transferApi.approve(row.transferId, '审批通过')
+      if (result.data !== true) { ElMessage.warning('单据状态已变化，本次未执行；请刷新后核对'); getList(); return }
       ElMessage.success('审批通过')
       getList()
     })
@@ -413,7 +462,8 @@ const handleConfirmOut = (row: TransferVO) => {
     { type: 'warning' }
   )
     .then(async () => {
-      await transferApi.confirmOut(row.transferId)
+      const result = await transferApi.confirmOut(row.transferId)
+      if (result.data !== true) { ElMessage.warning('单据状态已变化，本次未执行；请刷新后核对'); getList(); return }
       ElMessage.success('调出确认成功')
       getList()
     })
@@ -427,7 +477,8 @@ const handleConfirmIn = (row: TransferVO) => {
     { type: 'warning' }
   )
     .then(async () => {
-      await transferApi.confirmIn(row.transferId)
+      const result = await transferApi.confirmIn(row.transferId)
+      if (result.data !== true) { ElMessage.warning('单据状态已变化，本次未执行；请刷新后核对'); getList(); return }
       ElMessage.success('调入确认成功')
       getList()
     })
@@ -437,7 +488,8 @@ const handleConfirmIn = (row: TransferVO) => {
 const handleCancel = (row: TransferVO) => {
   ElMessageBox.confirm(`确定取消调拨单 ${row.transferNo} 吗？`, '取消确认', { type: 'warning' })
     .then(async () => {
-      await transferApi.cancel(row.transferId, '用户取消')
+      const result = await transferApi.cancel(row.transferId, '用户取消')
+      if (result.data !== true) { ElMessage.warning('单据状态已变化，本次未执行；请刷新后核对'); getList(); return }
       ElMessage.success('已取消')
       getList()
     })
@@ -455,36 +507,11 @@ const getTransferTypeTag = (type?: string): 'success' | 'warning' | 'info' | 'da
   return type ? map[type] : undefined
 }
 
-const STATUS_NAMES: Record<number, string> = {
-  0: '草稿',
-  1: '待审批',
-  2: '已批准',
-  3: '已驳回',
-  6: '已出库',
-  9: '已取消',
-  10: '已完成',
-  12: '调拨中',
-}
+const getStatusName = (status?: number) => status === undefined ? '-' : TransferOrderStatusEnum.getLabel(status)
+const getStatusTag = (status?: number) => status === undefined ? undefined : TransferOrderStatusEnum.getTagProps(status).type
+const getApproveStatusName = getStatusName
 
-const getStatusName = (status?: number) => (status !== undefined ? STATUS_NAMES[status] || String(status) : '-')
-
-const getStatusTag = (status?: number): 'success' | 'warning' | 'info' | 'danger' | undefined => {
-  const map: Record<number, any> = {
-    0: 'info',
-    1: 'warning',
-    2: 'success',
-    6: 'warning',
-    9: 'danger',
-    10: 'success',
-  }
-  return status !== undefined ? map[status] : undefined
-}
-
-const getApproveStatusName = (status?: number) => {
-  const map: Record<number, string> = { 0: '未提交', 1: '待审批', 2: '已通过', 3: '已驳回' }
-  return status !== undefined ? map[status] || String(status) : '-'
-}
-
+onBeforeUnmount(clearSelection)
 onMounted(() => {
   getList()
 })

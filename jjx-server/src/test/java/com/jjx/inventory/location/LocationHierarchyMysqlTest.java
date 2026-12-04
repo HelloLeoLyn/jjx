@@ -25,8 +25,8 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 /** 真 MySQL 会话临时表：正式位置、库存和流水均不写入；不启动服务。
- * MySQL 禁止一个 SQL 重复引用同一临时表，因此仅汇总 mapper 用单次扫描等价聚合替身；
- * 位置、批次、流水、移库单据、日志及事务回滚均执行真实 mapper SQL。
+ * 汇总已按物品+库位维护；本集使用真实汇总 mapper 单次扫描SQL。
+ * 位置、批次、汇总、流水、移库单据、日志及事务回滚均执行真实 mapper SQL。
  */
 @EnabledIfEnvironmentVariable(named="JJX_TEST_MYSQL",matches="1")
 class LocationHierarchyMysqlTest {
@@ -51,14 +51,13 @@ class LocationHierarchyMysqlTest {
         jdbc.update("INSERT INTO inventory_warehouse(warehouse_id,warehouse_code,warehouse_name,status) VALUES (1,'RAW','原料仓','0'),(2,'TMP','临时仓','0')");
         jdbc.update("INSERT INTO inventory_item(inventory_item_id,item_type,source_id,item_code,item_name,unit) VALUES (1,'material',1,'AUX001929','原料','M'),(2,'material',2,'PCS001','零件','PCS')");
         var configuration=new MybatisConfiguration();configuration.setMapUnderscoreToCamelCase(true);
-        for(Class<?> type:List.of(LocationHierarchyMapper.class,InventoryStorageLocationMapper.class,InventoryWarehouseMapper.class,InventoryStockItemMapper.class,InventoryItemMapper.class,InventoryTransactionMapper.class,InventoryTransferOrderMapper.class,InventoryTransferItemMapper.class,SysOperLogMapper.class))configuration.addMapper(type);
+        for(Class<?> type:List.of(LocationHierarchyMapper.class,InventoryStorageLocationMapper.class,InventoryWarehouseMapper.class,InventoryStockItemMapper.class,InventoryItemMapper.class,InventoryTransactionMapper.class,InventoryStockMapper.class,InventoryTransferOrderMapper.class,InventoryTransferItemMapper.class,SysOperLogMapper.class))configuration.addMapper(type);
         var bean=new MybatisSqlSessionFactoryBean();bean.setDataSource(ds);bean.setConfiguration(configuration);bean.setGlobalConfig(new GlobalConfig().setBanner(false));
         var session=new SqlSessionTemplate(bean.getObject());var tx=new DataSourceTransactionManager(ds);
         var locations=session.getMapper(InventoryStorageLocationMapper.class);var items=session.getMapper(InventoryItemMapper.class);
         var queries=session.getMapper(LocationHierarchyMapper.class);stockRows=session.getMapper(InventoryStockItemMapper.class);
         policy=new LocationHierarchyPolicy(queries,locations,items);
-        var summary=mock(InventoryStockMapper.class);
-        when(summary.refreshSummaryByInventoryItemId(anyLong())).thenAnswer(call->jdbc.update("INSERT INTO inventory_stock(inventory_item_id,material_id,material_code,material_name,total_quantity,total_reserved) SELECT inventory_item_id,MAX(material_id),MAX(material_code),MAX(material_name),SUM(quantity),SUM(reserved_quantity) FROM inventory_stock_item WHERE inventory_item_id=? GROUP BY inventory_item_id ON DUPLICATE KEY UPDATE total_quantity=VALUES(total_quantity),total_reserved=VALUES(total_reserved)",call.getArgument(0,Long.class)));
+        var summary=session.getMapper(InventoryStockMapper.class);
         var mutationTarget=new InventoryStockMutationServiceImpl(stockRows,summary,session.getMapper(InventoryTransactionMapper.class));mutationTarget.setLocationPolicy(policy);mutations=proxy(mutationTarget,tx);
         logRows=spy(session.getMapper(SysOperLogMapper.class));
         service=proxy(new LocationHierarchyService(queries,policy,locations,session.getMapper(InventoryWarehouseMapper.class),stockRows,items,mutations,session.getMapper(InventoryTransferOrderMapper.class),session.getMapper(InventoryTransferItemMapper.class),logRows,new ObjectMapper().findAndRegisterModules()),tx);
@@ -133,7 +132,7 @@ class LocationHierarchyMysqlTest {
         var parent=node("在印刷，贴膜房间",null);var stock=inbound(parent.getLocationId(),1,"10",false);
         var result=service.subdivide(parent.getLocationId(),request(List.of(draft("暂存分区A",null),draft("暂存分区B",null)),allocation(stock,0,"3"),allocation(stock,1,"7")),"Codex-test",1L,"Codex");
         assertNotNull(result.transferNo());assertEquals(3,count("inventory_storage_location"));assertEquals(5,count("inventory_transaction"));assertEquals(1,count("sys_oper_log"));assertEquals(2,count("inventory_transfer_item"));
-        quantity("10","SELECT SUM(quantity) FROM inventory_stock_item");quantity("10","SELECT SUM(quantity) FROM inventory_transaction");quantity("10","SELECT total_quantity FROM inventory_stock");
+        quantity("10","SELECT SUM(quantity) FROM inventory_stock_item");quantity("10","SELECT SUM(quantity) FROM inventory_transaction");quantity("10","SELECT SUM(total_quantity) FROM inventory_stock");
         quantity("0","SELECT quantity FROM inventory_stock_item WHERE item_id="+stock.getItemId());
         var destinations=jdbc.queryForList("SELECT * FROM inventory_stock_item WHERE quantity>0");assertEquals(2,destinations.size());
         for(var destination:destinations){assertEquals(stock.getBatchNo(),destination.get("batch_no"));assertEquals(889L,((Number)destination.get("source_inbound_item_id")).longValue());assertEquals(552L,((Number)destination.get("iqc_batch_id")).longValue());assertEquals(0,n("2.5").compareTo((BigDecimal)destination.get("unit_cost")));assertTrue(destination.get("measurement_snapshot").toString().contains("locationRegression"));assertNotNull(destination.get("production_date"));assertNotNull(destination.get("expiry_date"));}
@@ -164,7 +163,7 @@ class LocationHierarchyMysqlTest {
         doThrow(new BusinessException("日志失败")).when(logRows).insert(any(com.jjx.system.domain.entity.SysOperLog.class));
         assertThrows(BusinessException.class,()->service.subdivide(parent.getLocationId(),request(List.of(draft("回滚子位",null)),allocation(stock,0,"10")),"test",1L,"test"));
         assertEquals(1,count("inventory_storage_location"));assertEquals(1,count("inventory_transaction"));assertEquals(1,count("inventory_stock_item"));assertEquals(0,count("inventory_transfer_order"));assertEquals(0,count("inventory_transfer_item"));assertEquals(0,count("sys_oper_log"));
-        quantity("10","SELECT quantity FROM inventory_stock_item");quantity("10","SELECT total_quantity FROM inventory_stock");
+        quantity("10","SELECT quantity FROM inventory_stock_item");quantity("10","SELECT SUM(total_quantity) FROM inventory_stock");
     }
 
     @Test void batchStatusIsAtomicAndDefaultOrSummaryReferencesAreRetained(){

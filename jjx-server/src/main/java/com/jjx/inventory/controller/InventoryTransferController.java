@@ -6,6 +6,7 @@ import com.jjx.common.core.result.Result;
 import com.jjx.inventory.dto.query.TransferQueryDTO;
 import com.jjx.inventory.dto.vo.TransferVO;
 import com.jjx.inventory.service.InventoryTransferService;
+import com.jjx.system.utils.SecurityUtils;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.jjx.system.annotation.BusinessType;
 import com.jjx.system.annotation.Log;
@@ -27,6 +28,19 @@ import java.util.Map;
 public class InventoryTransferController {
 
     private final InventoryTransferService transferService;
+    private final com.jjx.inventory.location.LocationHierarchyService hierarchy;
+
+    @GetMapping("/locations")
+    @SaCheckPermission("inventory:transfer:add")
+    public Result<List<com.jjx.inventory.location.LocationHierarchyService.Node>> locations(@RequestParam Long warehouseId) {
+        return Result.success(hierarchy.tree(warehouseId));
+    }
+
+    @GetMapping("/stock-options")
+    @SaCheckPermission("inventory:transfer:add")
+    public Result<List<Map<String,Object>>> stockOptions(@RequestParam Long locationId) {
+        return Result.success(hierarchy.inventory(locationId));
+    }
 
     @GetMapping("/list")
     @Operation(summary = "分页查询调拨单")
@@ -63,10 +77,10 @@ public class InventoryTransferController {
     @Log(module = "调拨管理", businessType = BusinessType.APPROVE, bizType = "'transfer'", bizId = "#transferId", action = LogActions.TRANSFER_APPROVE)
     @SaCheckPermission("inventory:transfer:approve")
     public Result<Boolean> approve(@PathVariable Long transferId,
-                                   @RequestParam Long approverId,
-                                   @RequestParam String approverName,
+                                   @RequestParam(required = false) Long approverId,
+                                   @RequestParam(required = false) String approverName,
                                    @RequestParam(required = false) String remark) {
-        return Result.success(transferService.approve(transferId, approverId, approverName, remark));
+        return Result.success(transferService.approve(transferId, SecurityUtils.getUserId(), SecurityUtils.getDisplayName(), remark));
     }
 
     @PostMapping("/reject/{transferId}")
@@ -74,30 +88,30 @@ public class InventoryTransferController {
     @Log(module = "调拨管理", businessType = BusinessType.APPROVE, bizType = "'transfer'", bizId = "#transferId", action = LogActions.TRANSFER_REJECT)
     @SaCheckPermission("inventory:transfer:approve")
     public Result<Boolean> reject(@PathVariable Long transferId,
-                                  @RequestParam Long approverId,
-                                  @RequestParam String approverName,
+                                  @RequestParam(required = false) Long approverId,
+                                  @RequestParam(required = false) String approverName,
                                   @RequestParam String remark) {
-        return Result.success(transferService.reject(transferId, approverId, approverName, remark));
+        return Result.success(transferService.reject(transferId, SecurityUtils.getUserId(), SecurityUtils.getDisplayName(), remark));
     }
 
     @PostMapping("/confirm-out/{transferId}")
     @Operation(summary = "调出确认")
     @Log(module = "调拨管理", businessType = BusinessType.UPDATE, bizType = "'transfer'", bizId = "#transferId", action = LogActions.TRANSFER_CONFIRM_OUT)
-    @SaCheckPermission("inventory:transfer:edit")
+    @SaCheckPermission("inventory:transfer:approve")
     public Result<Boolean> confirmOut(@PathVariable Long transferId,
-                                      @RequestParam Long operatorId,
-                                      @RequestParam String operatorName) {
-        return Result.success(transferService.confirmOut(transferId, operatorId, operatorName));
+                                      @RequestParam(required = false) Long operatorId,
+                                      @RequestParam(required = false) String operatorName) {
+        return Result.success(transferService.confirmOut(transferId, SecurityUtils.getUserId(), SecurityUtils.getDisplayName()));
     }
 
     @PostMapping("/confirm-in/{transferId}")
     @Operation(summary = "调入确认")
     @Log(module = "调拨管理", businessType = BusinessType.UPDATE, bizType = "'transfer'", bizId = "#transferId", action = LogActions.TRANSFER_CONFIRM_IN)
-    @SaCheckPermission("inventory:transfer:edit")
+    @SaCheckPermission("inventory:transfer:approve")
     public Result<Boolean> confirmIn(@PathVariable Long transferId,
-                                     @RequestParam Long operatorId,
-                                     @RequestParam String operatorName) {
-        return Result.success(transferService.confirmIn(transferId, operatorId, operatorName));
+                                     @RequestParam(required = false) Long operatorId,
+                                     @RequestParam(required = false) String operatorName) {
+        return Result.success(transferService.confirmIn(transferId, SecurityUtils.getUserId(), SecurityUtils.getDisplayName()));
     }
 
     @PostMapping("/cancel/{transferId}")
@@ -105,7 +119,7 @@ public class InventoryTransferController {
     @Log(module = "调拨管理", businessType = BusinessType.UPDATE, bizType = "'transfer'", bizId = "#transferId", action = LogActions.TRANSFER_CANCEL)
     @SaCheckPermission("inventory:transfer:edit")
     public Result<Boolean> cancel(@PathVariable Long transferId,
-                                  @RequestParam String reason) {
+                                  @RequestParam(required = false, defaultValue = "用户取消") String reason) {
         return Result.success(transferService.cancel(transferId, reason));
     }
 

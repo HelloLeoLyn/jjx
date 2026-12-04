@@ -35,6 +35,12 @@ public class InventoryTransferItem extends BaseEntity {
     /** 调拨单ID */
     private Long transferId;
 
+    /** 用户明确选择的源库存行，旧单据为空时禁止猜测过账。 */
+    private Long sourceStockItemId;
+
+    /** 确认调出时冻结的来源和追溯信息，只由服务生成。 */
+    private String outboundSnapshot;
+
     /** 统一库存物品ID */
     private Long inventoryItemId;
 

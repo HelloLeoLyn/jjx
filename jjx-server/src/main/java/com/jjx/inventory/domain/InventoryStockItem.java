@@ -18,6 +18,9 @@ import java.time.LocalDateTime;
 @TableName("inventory_stock_item")
 public class InventoryStockItem implements Serializable {
 
+    /** 移库来源分隔键；历史行为空串，不改变原来源或数量。 */
+    private String lineageKey;
+
     /** 本批/本次计量参数快照；数量结存仍由流水唯一派生。 */
     private String measurementSnapshot;
 

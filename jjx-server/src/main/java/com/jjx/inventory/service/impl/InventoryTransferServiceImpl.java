@@ -48,6 +48,7 @@ public class InventoryTransferServiceImpl extends ServiceImpl<InventoryTransferO
         implements InventoryTransferService {
 
     private final InventoryTransferOrderMapper transferOrderMapper;
+    private final InventoryTransferStockService transferStocks;
     /** 2026-09-21（dev-20260921-013）：库存事件改手写 payload。 */
     private final com.jjx.event.EventPublisher eventPublisher;
     private final InventoryTransferItemMapper transferItemMapper;
@@ -142,9 +143,9 @@ public class InventoryTransferServiceImpl extends ServiceImpl<InventoryTransferO
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public Long create(Map<String, Object> params) {
-        log.info("创建调拨单: {}", params);
+        log.info("创建普通移库调拨单");
 
         // 1. 校验必有字段
         if (params.get("fromWarehouseId") == null) {
@@ -153,8 +154,8 @@ public class InventoryTransferServiceImpl extends ServiceImpl<InventoryTransferO
         if (params.get("toWarehouseId") == null) {
             throw new BusinessException("调入仓库不能为空");
         }
-        if (params.get("items") == null || ((List<?>) params.get("items")).isEmpty()) {
-            throw new BusinessException("调拨明细不能为空");
+        if (!(params.get("items") instanceof List<?> requestedItems) || requestedItems.isEmpty() || requestedItems.size() > 500) {
+            throw new BusinessException("请选择1至500条具体库存明细");
         }
 
         // 2. 解析基础字段
@@ -162,11 +163,12 @@ public class InventoryTransferServiceImpl extends ServiceImpl<InventoryTransferO
         String transferNo = (String) params.get("transferNo");
         if (transferNo == null || transferNo.isEmpty()) {
             // 自动生成调拨单号：TR + yyyyMMdd + 4位流水
-            transferNo = "TR" + LocalDate.now().toString().replace("-", "")
-                    + String.format("%04d", System.currentTimeMillis() % 10000);
+            transferNo = "TR" + java.util.UUID.randomUUID().toString().replace("-", "");
         }
+        if (transferNo.startsWith("LS")) throw new BusinessException("LS单号仅用于库位细分凭证");
         order.setTransferNo(transferNo);
         order.setTransferType((String) params.getOrDefault("transferType", "normal"));
+        if (!java.util.Set.of("normal", "location", "urgent").contains(order.getTransferType())) throw new BusinessException("调拨类型无效");
         order.setFromWarehouseId(Long.valueOf(params.get("fromWarehouseId").toString()));
         order.setToWarehouseId(Long.valueOf(params.get("toWarehouseId").toString()));
         if (params.get("fromLocationId") != null) {
@@ -190,6 +192,13 @@ public class InventoryTransferServiceImpl extends ServiceImpl<InventoryTransferO
         order.setOrderStatus(InventoryOrderStatusEnum.DRAFT.getValue());
         order.setRemark((String) params.get("remark"));
 
+        transferStocks.lockWarehouses(order.getFromWarehouseId(), order.getToWarehouseId());
+        transferStocks.requireLeaf(order.getFromWarehouseId(), order.getFromLocationId());
+        transferStocks.requireLeaf(order.getToWarehouseId(), order.getToLocationId());
+        if (order.getFromWarehouseId().equals(order.getToWarehouseId()) && order.getFromLocationId().equals(order.getToLocationId()))
+            throw new BusinessException("源库位和目标库位不能相同");
+        order.setApproveStatus(InventoryOrderStatusEnum.DRAFT.getValue());
+
         // 3. 解析明细列表
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> itemMaps = (List<Map<String, Object>>) params.get("items");
@@ -197,37 +206,14 @@ public class InventoryTransferServiceImpl extends ServiceImpl<InventoryTransferO
         BigDecimal totalQty = BigDecimal.ZERO;
         BigDecimal totalAmt = BigDecimal.ZERO;
 
+        var selected = new java.util.HashSet<Long>();
+        boolean unknownCost = false;
         for (Map<String, Object> itemMap : itemMaps) {
-            InventoryTransferItem item = new InventoryTransferItem();
-            if (itemMap.get("materialId") != null) {
-                item.setMaterialId(Long.valueOf(itemMap.get("materialId").toString()));
-            }
-            item.setMaterialCode((String) itemMap.get("materialCode"));
-            item.setMaterialName((String) itemMap.get("materialName"));
-            item.setSpecification((String) itemMap.get("specification"));
-            item.setUnit((String) itemMap.get("unit"));
-            if (itemMap.get("quantity") != null) {
-                item.setQuantity(new BigDecimal(itemMap.get("quantity").toString()));
-                totalQty = totalQty.add(item.getQuantity());
-            }
-            if (itemMap.get("unitCost") != null) {
-                item.setUnitCost(new BigDecimal(itemMap.get("unitCost").toString()));
-            }
-            if (itemMap.get("amount") != null) {
-                item.setAmount(new BigDecimal(itemMap.get("amount").toString()));
-                totalAmt = totalAmt.add(item.getAmount());
-            } else if (item.getQuantity() != null && item.getUnitCost() != null) {
-                item.setAmount(item.getQuantity().multiply(item.getUnitCost()));
-                totalAmt = totalAmt.add(item.getAmount());
-            }
-            item.setBatchNo((String) itemMap.get("batchNo"));
-            if (itemMap.get("fromLocationId") != null) {
-                item.setFromLocationId(Long.valueOf(itemMap.get("fromLocationId").toString()));
-            }
-            if (itemMap.get("toLocationId") != null) {
-                item.setToLocationId(Long.valueOf(itemMap.get("toLocationId").toString()));
-            }
-            item.setStatus(0);
+            InventoryTransferItem item = transferStocks.prepare(order, itemMap);
+            if (!selected.add(item.getSourceStockItemId())) throw new BusinessException("同一源库存行不能重复添加");
+            totalQty = totalQty.add(item.getQuantity());
+            if (item.getAmount() == null) unknownCost = true;
+            else totalAmt = totalAmt.add(item.getAmount());
             items.add(item);
         }
 
@@ -235,12 +221,16 @@ public class InventoryTransferServiceImpl extends ServiceImpl<InventoryTransferO
             throw new BusinessException("调拨明细不能为空");
         }
 
-        order.setTotalQuantity(totalQty);
-        order.setTotalAmount(totalAmt);
+        boolean mixedUnits = items.stream().map(InventoryTransferItem::getUnit).distinct().count() > 1;
+        order.setTotalQuantity(mixedUnits ? null : totalQty);
+        order.setTotalAmount(unknownCost ? null : totalAmt);
 
         // 4. 插入主记录
         transferOrderMapper.insert(order);
         Long transferId = order.getTransferId();
+        if ((unknownCost || mixedUnits) && transferOrderMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<InventoryTransferOrder>()
+                .eq("transfer_id", transferId).set(unknownCost, "total_amount", null).set(mixedUnits, "total_quantity", null)) != 1)
+            throw new BusinessException("保存未知成本或分单位数量失败");
 
         // 5. 插入明细
         for (InventoryTransferItem item : items) {
@@ -254,281 +244,93 @@ public class InventoryTransferServiceImpl extends ServiceImpl<InventoryTransferO
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public boolean submitApprove(Long transferId) {
-        InventoryTransferOrder order = transferOrderMapper.selectById(transferId);
-        com.jjx.inventory.location.LocationHierarchyService.requireMutableTransfer(order);
-        if (order == null) {
-            log.error("调拨单不存在: transferId={}", transferId);
-            return false;
-        }
-
+        var order = transferStocks.lockOrder(transferId);
+        if (!InventoryOrderStatusEnum.DRAFT.getValue().equals(order.getOrderStatus())) return false;
+        order.setOrderStatus(InventoryOrderStatusEnum.PENDING.getValue());
         order.setApproveStatus(InventoryOrderStatusEnum.PENDING.getValue());
-        boolean updated = transferOrderMapper.updateById(order) > 0;
-        if (updated) {
-            publishTransferEvent("inventory.transfer.submitted", order.getTransferId());
-        }
-        return updated;
+        saveTransition(order, "inventory.transfer.submitted");
+        return true;
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public boolean approve(Long transferId, Long approverId, String approverName, String remark) {
-        InventoryTransferOrder order = transferOrderMapper.selectById(transferId);
-        com.jjx.inventory.location.LocationHierarchyService.requireMutableTransfer(order);
-        if (order == null) {
-            log.error("调拨单不存在: transferId={}", transferId);
-            return false;
-        }
-
-        if (!InventoryOrderStatusEnum.PENDING.getValue().equals(order.getApproveStatus())) {
-            log.error("调拨单审批状态不正确，无法审批: transferId={}, status={}", transferId, order.getApproveStatus());
-            return false;
-        }
-
-        order.setApproveStatus(InventoryOrderStatusEnum.APPROVED.getValue());
-        order.setApproverId(approverId);
-        order.setApproverName(approverName);
-        order.setApproveRemark(remark);
-        order.setOrderStatus(InventoryOrderStatusEnum.APPROVED.getValue());
-        boolean updated = transferOrderMapper.updateById(order) > 0;
-        if (updated) {
-            publishTransferEvent("inventory.transfer.approved", order.getTransferId());
-        }
-        return updated;
+        return review(transferId, approverId, approverName, remark, true);
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public boolean reject(Long transferId, Long approverId, String approverName, String remark) {
-        InventoryTransferOrder order = transferOrderMapper.selectById(transferId);
-        com.jjx.inventory.location.LocationHierarchyService.requireMutableTransfer(order);
-        if (order == null) {
-            log.error("调拨单不存在: transferId={}", transferId);
-            return false;
-        }
+        return review(transferId, approverId, approverName, remark, false);
+    }
 
-        if (!InventoryOrderStatusEnum.PENDING.getValue().equals(order.getApproveStatus())) {
-            log.error("调拨单审批状态不正确，无法驳回: transferId={}, status={}", transferId, order.getApproveStatus());
-            return false;
-        }
-
-        order.setApproveStatus(InventoryOrderStatusEnum.REJECTED.getValue());
-        order.setApproverId(approverId);
-        order.setApproverName(approverName);
-        order.setApproveRemark(remark);
-        order.setOrderStatus(InventoryOrderStatusEnum.CANCELLED.getValue());
-        boolean updated = transferOrderMapper.updateById(order) > 0;
-        if (updated) {
-            publishTransferEvent("inventory.transfer.rejected", order.getTransferId());
-        }
-        return updated;
+    private boolean review(Long id, Long user, String name, String remark, boolean approved) {
+        var order = transferStocks.lockOrder(id);
+        if (!InventoryOrderStatusEnum.PENDING.getValue().equals(order.getOrderStatus())
+                || !InventoryOrderStatusEnum.PENDING.getValue().equals(order.getApproveStatus())) return false;
+        order.setApproveStatus((approved ? InventoryOrderStatusEnum.APPROVED : InventoryOrderStatusEnum.REJECTED).getValue());
+        order.setOrderStatus((approved ? InventoryOrderStatusEnum.APPROVED : InventoryOrderStatusEnum.CANCELLED).getValue());
+        order.setApproverId(user); order.setApproverName(name); order.setApproveRemark(remark); order.setApproveTime(LocalDateTime.now());
+        saveTransition(order, approved ? "inventory.transfer.approved" : "inventory.transfer.rejected");
+        return true;
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public boolean confirmOut(Long transferId, Long operatorId, String operatorName) {
-        InventoryTransferOrder order = transferOrderMapper.selectById(transferId);
-        com.jjx.inventory.location.LocationHierarchyService.requireMutableTransfer(order);
-        if (order == null) {
-            log.error("调拨单不存在: transferId={}", transferId);
-            return false;
-        }
-
-        // 校验状态：必须已审核
-        if (!InventoryOrderStatusEnum.APPROVED.getValue().equals(order.getApproveStatus())) {
-            log.error("调拨单审批状态不正确，无法调出: transferId={}, approveStatus={}", transferId, order.getApproveStatus());
-            return false;
-        }
-        if (!InventoryOrderStatusEnum.APPROVED.getValue().equals(order.getOrderStatus())) {
-            log.error("调拨单状态不正确，无法调出: transferId={}, orderStatus={}", transferId, order.getOrderStatus());
-            return false;
-        }
-
-        // 查询调拨明细
-        List<InventoryTransferItem> items = transferItemMapper.selectByTransferId(transferId);
-        if (items == null || items.isEmpty()) {
-            log.error("调拨单明细为空: transferId={}", transferId);
-            return false;
-        }
-
-        // 遍历明细，执行调出仓库出库（FIFO扣减）
-        for (InventoryTransferItem item : items) {
-            if (item.getQuantity() == null || item.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
-                continue;
-            }
-
-            BigDecimal remaining = item.getQuantity();
-
-            // 按FIFO顺序从调出仓库扣减库存
-            List<InventoryStockItem> fifoItems = stockItemMapper.selectActiveByMaterialAndWarehouse(
-                    item.getMaterialId(), order.getFromWarehouseId());
-
-            for (InventoryStockItem si : fifoItems) {
-                if (remaining.compareTo(BigDecimal.ZERO) <= 0) break;
-
-                BigDecimal available = si.getQuantity().subtract(si.getReservedQuantity());
-                if (available.compareTo(BigDecimal.ZERO) <= 0) continue;
-
-                BigDecimal deductQty = remaining.min(available);
-                applyTransferDelta(si, deductQty.negate(), order, item, "TRANSFER_OUT",
-                        operatorId, operatorName, "调拨出库确认");
-                remaining = remaining.subtract(deductQty);
-            }
-
-            if (remaining.compareTo(BigDecimal.ZERO) > 0) {
-                throw new BusinessException("物料[" + item.getMaterialCode() + "]在调出仓库库存不足，缺少: " + remaining);
-            }
-
-            // 更新明细的出库数量
-            transferItemMapper.updateOutQuantity(item.getItemId(), item.getQuantity(), order.getFromLocationId());
-        }
-
-        // 更新调拨单状态
-        order.setOrderStatus(InventoryOrderStatusEnum.OUT_CONFIRM.getValue());
-        order.setOutOperator(operatorName);
-        order.setOutTime(LocalDateTime.now());
-        transferOrderMapper.updateById(order);
-
-        // 使用Mapper中的confirmOut方法确保乐观锁
-        transferOrderMapper.confirmOut(transferId, operatorName);
-
-        log.info("调拨出库确认完成: transferId={}, operator={}", transferId, operatorName);
-        publishTransferEvent("inventory.transfer.confirmed_out", order.getTransferId());
+        var order = transferStocks.lockOrder(transferId);
+        if (!InventoryOrderStatusEnum.APPROVED.getValue().equals(order.getOrderStatus())
+                || !InventoryOrderStatusEnum.APPROVED.getValue().equals(order.getApproveStatus())) return false;
+        var items = requiredItems(transferId);
+        for (var item : items) transferStocks.out(order, item, operatorId, operatorName);
+        BigDecimal amount = items.stream().anyMatch(item -> item.getAmount() == null) ? null
+                : items.stream().map(InventoryTransferItem::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (transferOrderMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<InventoryTransferOrder>()
+                .eq("transfer_id", transferId).set("total_amount", amount)) != 1) throw new BusinessException("更新移库成本失败");
+        if (transferOrderMapper.confirmOut(transferId, operatorName, InventoryOrderStatusEnum.APPROVED.getValue(),
+                InventoryOrderStatusEnum.OUT_CONFIRM.getValue()) != 1) throw new BusinessException("调拨状态已变化，出库事务已回滚");
+        publishTransferEvent("inventory.transfer.confirmed_out", transferId);
         return true;
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public boolean confirmIn(Long transferId, Long operatorId, String operatorName) {
-        InventoryTransferOrder order = transferOrderMapper.selectById(transferId);
-        com.jjx.inventory.location.LocationHierarchyService.requireMutableTransfer(order);
-        if (order == null) {
-            log.error("调拨单不存在: transferId={}", transferId);
-            return false;
-        }
-
-        // 校验状态：必须已调出
-        if (!InventoryOrderStatusEnum.OUT_CONFIRM.getValue().equals(order.getOrderStatus())) {
-            log.error("调拨单状态不正确，无法调入: transferId={}, orderStatus={}", transferId, order.getOrderStatus());
-            return false;
-        }
-        if (order.getOutOperator() == null || order.getOutOperator().isEmpty()) {
-            log.error("调拨单尚未调出，无法调入: transferId={}", transferId);
-            return false;
-        }
-
-        // 查询调拨明细
-        List<InventoryTransferItem> items = transferItemMapper.selectByTransferId(transferId);
-        if (items == null || items.isEmpty()) {
-            log.error("调拨单明细为空: transferId={}", transferId);
-            return false;
-        }
-
-        // 遍历明细，执行调入仓库入库
-        for (InventoryTransferItem item : items) {
-            if (item.getQuantity() == null || item.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
-                continue;
-            }
-
-            // 在调入仓库创建库存明细记录
-            InventoryStockItem newStock = new InventoryStockItem();
-            newStock.setMaterialId(item.getMaterialId());
-            newStock.setMaterialCode(item.getMaterialCode());
-            newStock.setMaterialName(item.getMaterialName());
-            newStock.setWarehouseId(order.getToWarehouseId());
-            newStock.setLocationId(item.getToLocationId() != null ? item.getToLocationId() : order.getToLocationId());
-            newStock.setBatchNo(item.getBatchNo() != null ? item.getBatchNo() : LocalDate.now().toString());
-            InventoryStockItem sourceStock = stockItemMapper.selectOne(new LambdaQueryWrapper<InventoryStockItem>()
-                    .eq(InventoryStockItem::getMaterialId, item.getMaterialId())
-                    .eq(InventoryStockItem::getBatchNo, newStock.getBatchNo())
-                    .last("LIMIT 1"));
-            newStock.setInventoryItemId(item.getInventoryItemId() != null ? item.getInventoryItemId()
-                    : sourceStock == null ? null : sourceStock.getInventoryItemId());
-            newStock.setIqcBatchId(sourceStock == null ? null : sourceStock.getIqcBatchId());
-            InventoryStockItem targetStock = findTargetStock(newStock);
-            if (targetStock != null) newStock = targetStock;
-            newStock.setQuantity(BigDecimal.ZERO);
-            newStock.setReservedQuantity(BigDecimal.ZERO);
-            newStock.setUnitCost(item.getUnitCost());
-            newStock.setStatus(1);
-            applyTransferDelta(newStock, item.getQuantity(), order, item, "TRANSFER_IN",
-                    operatorId, operatorName, "调拨入库确认");
-
-            // 更新明细的入库数量
-            transferItemMapper.updateInQuantity(item.getItemId(), item.getQuantity(), order.getToLocationId());
-
-        }
-
-        // 更新调拨单状态为 completed
-        order.setOrderStatus(InventoryOrderStatusEnum.COMPLETED.getValue());
-        order.setInOperator(operatorName);
-        order.setInTime(LocalDateTime.now());
-        order.setActualDate(LocalDate.now());
-        transferOrderMapper.updateById(order);
-
-        // 使用Mapper中的confirmIn方法确保乐观锁
-        transferOrderMapper.confirmIn(transferId, operatorName);
-
-        log.info("调拨入库确认完成: transferId={}, operator={}", transferId, operatorName);
-        publishTransferEvent("inventory.transfer.confirmed_in", order.getTransferId());
+        var order = transferStocks.lockOrder(transferId);
+        if (!InventoryOrderStatusEnum.OUT_CONFIRM.getValue().equals(order.getOrderStatus())) return false;
+        for (var item : requiredItems(transferId)) transferStocks.in(order, item, operatorId, operatorName, false);
+        if (transferOrderMapper.confirmIn(transferId, operatorName, InventoryOrderStatusEnum.OUT_CONFIRM.getValue(),
+                InventoryOrderStatusEnum.COMPLETED.getValue()) != 1) throw new BusinessException("调拨状态已变化，入库事务已回滚");
+        publishTransferEvent("inventory.transfer.confirmed_in", transferId);
         return true;
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public boolean cancel(Long transferId, String reason) {
-        InventoryTransferOrder order = transferOrderMapper.selectById(transferId);
-        com.jjx.inventory.location.LocationHierarchyService.requireMutableTransfer(order);
-        if (order == null) {
-            log.error("调拨单不存在: transferId={}", transferId);
-            return false;
-        }
+        var order = transferStocks.lockOrder(transferId);
+        var state = InventoryOrderStatusEnum.getByValue(order.getOrderStatus());
+        if (state == InventoryOrderStatusEnum.CANCELLED) return false;
+        if (state == InventoryOrderStatusEnum.OUT_CONFIRM) {
+            for (var item : requiredItems(transferId)) transferStocks.in(order, item, SecurityUtils.getUserId(), SecurityUtils.getDisplayName(), true);
+        } else if (state != InventoryOrderStatusEnum.DRAFT && state != InventoryOrderStatusEnum.PENDING
+                && state != InventoryOrderStatusEnum.APPROVED) return false;
+        order.setOrderStatus(InventoryOrderStatusEnum.CANCELLED.getValue()); order.setRemark(reason);
+        saveTransition(order, "inventory.transfer.cancelled");
+        return true;
+    }
 
-        if (InventoryOrderStatusEnum.IN_CONFIRM.getValue().equals(order.getOrderStatus()) || InventoryOrderStatusEnum.CLOSED.getValue().equals(order.getOrderStatus())) {
-            log.error("已完成的调拨单无法取消: transferId={}", transferId);
-            return false;
-        }
+    private List<InventoryTransferItem> requiredItems(Long id) {
+        var items = transferItemMapper.selectByTransferId(id);
+        if (items == null || items.isEmpty()) throw new BusinessException("调拨单明细为空");
+        return items;
+    }
 
-        // 方案A（2026-08-06）：OUT_CONFIRM（已调出未调入）取消 → 回补源仓库存，避免库存凭空消失
-        if (InventoryOrderStatusEnum.OUT_CONFIRM.getValue().equals(order.getOrderStatus())) {
-            List<InventoryTransferItem> items = transferItemMapper.selectByTransferId(transferId);
-            if (items != null) {
-                for (InventoryTransferItem item : items) {
-                    if (item.getQuantity() == null || item.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
-                        continue;
-                    }
-                    // 回补源仓库存（新增一条库存明细）
-                    InventoryStockItem newStock = new InventoryStockItem();
-                    newStock.setMaterialId(item.getMaterialId());
-                    newStock.setMaterialCode(item.getMaterialCode());
-                    newStock.setMaterialName(item.getMaterialName());
-                    newStock.setWarehouseId(order.getFromWarehouseId());
-                    newStock.setLocationId(item.getFromLocationId() != null ? item.getFromLocationId() : order.getFromLocationId());
-                    newStock.setBatchNo(item.getBatchNo() != null ? item.getBatchNo() : LocalDate.now().toString());
-                    InventoryStockItem sourceStock = stockItemMapper.selectOne(new LambdaQueryWrapper<InventoryStockItem>()
-                            .eq(InventoryStockItem::getMaterialId, item.getMaterialId())
-                            .eq(InventoryStockItem::getBatchNo, newStock.getBatchNo())
-                            .last("LIMIT 1"));
-                    newStock.setInventoryItemId(item.getInventoryItemId() != null ? item.getInventoryItemId()
-                            : sourceStock == null ? null : sourceStock.getInventoryItemId());
-                    newStock.setIqcBatchId(sourceStock == null ? null : sourceStock.getIqcBatchId());
-                    InventoryStockItem targetStock = findTargetStock(newStock);
-                    if (targetStock != null) newStock = targetStock;
-                    newStock.setQuantity(BigDecimal.ZERO);
-                    newStock.setReservedQuantity(BigDecimal.ZERO);
-                    newStock.setUnitCost(item.getUnitCost());
-                    newStock.setStatus(1);
-                    applyTransferDelta(newStock, item.getQuantity(), order, item, "TRANSFER_CANCEL",
-                            SecurityUtils.getUserId(), SecurityUtils.getDisplayName(), "调拨取消回补源仓");
-                }
-            }
-        }
-
-        order.setOrderStatus(InventoryOrderStatusEnum.CANCELLED.getValue());
-        order.setRemark(reason);
-        boolean updated = transferOrderMapper.updateById(order) > 0;
-        if (updated) {
-            publishTransferEvent("inventory.transfer.cancelled", order.getTransferId());
-        }
-        return updated;
+    private void saveTransition(InventoryTransferOrder order, String event) {
+        if (transferOrderMapper.updateById(order) != 1) throw new BusinessException("保存调拨单状态失败");
+        publishTransferEvent(event, order.getTransferId());
     }
 
     @Override
@@ -539,33 +341,6 @@ public class InventoryTransferServiceImpl extends ServiceImpl<InventoryTransferO
                         .orderByAsc(InventoryTransferOrder::getCreateTime)
         );
         return convertToVOList(orders);
-    }
-
-    private void applyTransferDelta(InventoryStockItem stock, BigDecimal delta,
-                                    InventoryTransferOrder order, InventoryTransferItem item,
-                                    String transactionType, Long operatorId, String operatorName, String remark) {
-        InventoryTransaction tx = new InventoryTransaction();
-        tx.setTransactionType(transactionType);
-        tx.setSourceType("INVENTORY_TRANSFER");
-        tx.setSourceId(order.getTransferId());
-        tx.setSourceNo(order.getTransferNo());
-        tx.setUnitCost(item.getUnitCost());
-        tx.setOperatorId(operatorId != null ? operatorId : SecurityUtils.getUserId());
-        tx.setOperatorName(operatorName != null ? operatorName : SecurityUtils.getDisplayName());
-        tx.setRemark(remark);
-        stockMutationService.applyDelta(stock, delta, tx);
-    }
-
-    private InventoryStockItem findTargetStock(InventoryStockItem candidate) {
-        if (candidate.getInventoryItemId() == null) return null;
-        return stockItemMapper.selectOne(new LambdaQueryWrapper<InventoryStockItem>()
-                .eq(InventoryStockItem::getInventoryItemId, candidate.getInventoryItemId())
-                .eq(InventoryStockItem::getWarehouseId, candidate.getWarehouseId())
-                .eq(candidate.getLocationId() != null, InventoryStockItem::getLocationId, candidate.getLocationId())
-                .eq(InventoryStockItem::getBatchNo, candidate.getBatchNo())
-                .eq(InventoryStockItem::getStatus, 1)
-                .orderByAsc(InventoryStockItem::getItemId)
-                .last("LIMIT 1"));
     }
 
     @Override
@@ -580,15 +355,8 @@ public class InventoryTransferServiceImpl extends ServiceImpl<InventoryTransferO
 
     @Override
     public boolean updateStatus(Long transferId, Integer status) {
-        InventoryTransferOrder order = transferOrderMapper.selectById(transferId);
-        com.jjx.inventory.location.LocationHierarchyService.requireMutableTransfer(order);
-        if (order == null) {
-            log.error("调拨单不存在: transferId={}", transferId);
-            return false;
-        }
-
-        order.setOrderStatus(status);
-        return transferOrderMapper.updateById(order) > 0;
+        // 旧入口不得绕过审批、实物收发与事务校验，防止重开已过账凭证。
+        throw new BusinessException("请使用提交审批、审批、确认调出、确认调入或取消操作，不能直接修改调拨状态");
     }
 
     @Override
@@ -692,6 +460,10 @@ public class InventoryTransferServiceImpl extends ServiceImpl<InventoryTransferO
         TransferItemVO vo = new TransferItemVO();
         vo.setTransferItemId(item.getItemId());
         vo.setTransferId(item.getTransferId());
+        vo.setSourceStockItemId(item.getSourceStockItemId());
+        vo.setInventoryItemId(item.getInventoryItemId());
+        vo.setFromLocationId(item.getFromLocationId()); vo.setToLocationId(item.getToLocationId());
+        vo.setOutQuantity(item.getOutQuantity()); vo.setInQuantity(item.getInQuantity());
         vo.setMaterialId(item.getMaterialId());
         vo.setMaterialCode(item.getMaterialCode());
         vo.setMaterialName(item.getMaterialName());

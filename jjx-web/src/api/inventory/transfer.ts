@@ -1,5 +1,6 @@
 import request from '@/utils/request'
 import type { PageResult, R } from '@/types'
+import type { LocationNode, LocationBatch } from '@/types/inventory/location'
 
 // 调拨单查询参数
 export interface TransferQueryParams {
@@ -15,6 +16,12 @@ export interface TransferQueryParams {
 
 // 调拨单明细
 export interface TransferItemVO {
+  sourceStockItemId?: string
+  inventoryItemId?: string
+  fromLocationId?: string
+  toLocationId?: string
+  outQuantity?: number
+  inQuantity?: number
   transferItemId?: string
   materialId?: string
   materialCode?: string
@@ -66,6 +73,12 @@ export interface TransferVO {
 
 // 调拨单API
 export const transferApi = {
+  locations(warehouseId: string) {
+    return request.get<R<LocationNode[]>>('/inventory/transfer/locations', { params: { warehouseId } })
+  },
+  stockOptions(locationId: string) {
+    return request.get<R<LocationBatch[]>>('/inventory/transfer/stock-options', { params: { locationId } })
+  },
   // 分页查询
   list(params: TransferQueryParams) {
     return request.get<R<PageResult<TransferVO>>>('/inventory/transfer/list', { params })
@@ -113,7 +126,7 @@ export const transferApi = {
   // 取消
   cancel(transferId: string, remark?: string) {
     return request.post<R<boolean>>(`/inventory/transfer/cancel/${transferId}`, null, {
-      params: { remark },
+      params: { reason: remark },
     })
   },
 }

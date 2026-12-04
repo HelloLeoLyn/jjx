@@ -14,7 +14,9 @@ import static org.mockito.Mockito.*;
 class LocationSubdivisionTransferGuardTest {
     @Test void postedSubdivisionCannotReenterAnyGenericTransferLifecycle(){
         var orders=mock(InventoryTransferOrderMapper.class);var items=mock(InventoryTransferItemMapper.class);var mutations=mock(InventoryStockMutationService.class);
-        var service=new InventoryTransferServiceImpl(orders,mock(EventPublisher.class),items,mock(InventoryStockItemMapper.class),mock(InventoryStockMapper.class),mock(InventoryTransactionMapper.class),mutations,mock(InventoryWarehouseMapper.class),mock(InventoryStorageLocationMapper.class));
+        var transferStocks=mock(com.jjx.inventory.service.impl.InventoryTransferStockService.class);
+        when(transferStocks.lockOrder(7L)).thenAnswer(call->{LocationHierarchyService.requireMutableTransfer(orders.selectById(7L));return orders.selectById(7L);});
+        var service=new InventoryTransferServiceImpl(orders,transferStocks,mock(EventPublisher.class),items,mock(InventoryStockItemMapper.class),mock(InventoryStockMapper.class),mock(InventoryTransactionMapper.class),mutations,mock(InventoryWarehouseMapper.class),mock(InventoryStorageLocationMapper.class));
         var order=new InventoryTransferOrder();order.setTransferId(7L);order.setTransferType("location");order.setTransferNo("LS001");order.setOrderStatus(InventoryOrderStatusEnum.COMPLETED.getValue());when(orders.selectById(7L)).thenReturn(order);
         assertThrows(BusinessException.class,()->service.submitApprove(7L));
         assertThrows(BusinessException.class,()->service.approve(7L,1L,"test","重复审批"));

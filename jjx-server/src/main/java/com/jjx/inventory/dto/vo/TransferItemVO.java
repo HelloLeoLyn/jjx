@@ -11,6 +11,12 @@ import java.math.BigDecimal;
 public class TransferItemVO {
     private Long transferItemId;
     private Long transferId;
+    private Long sourceStockItemId;
+    private Long inventoryItemId;
+    private Long fromLocationId;
+    private Long toLocationId;
+    private BigDecimal outQuantity;
+    private BigDecimal inQuantity;
     private Long materialId;
     private String materialCode;
     private String materialName;
