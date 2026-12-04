@@ -158,6 +158,7 @@ import AttachmentManager from '@/components/attachment/AttachmentManager.vue'
 import ProductWorkSpecVersionPanel from '../../product-spec/components/ProductWorkSpecVersionPanel.vue'
 import { useWorkSpecAttachmentSession } from '../../product-spec/components/useWorkSpecAttachmentSession'
 import { detectFileKind } from '../../product-spec/components/versionDocset'
+import { classifyEngineeringFile } from '@/utils/engineeringImageType'
 const props = withDefaults(
   defineProps<{
     productId: number
@@ -220,8 +221,11 @@ function uploaded(payload: { pending: PendingEntry }) {
       ? payload.pending.sha256 === file.sha256
       : file.fileName === payload.pending.fileName && file.fileSize === payload.pending.fileSize
   )
-  // 上传后类型为空，由用户在清单行内选择；不默认结构图、不自动选第一项。
-  draft.register(payload.pending)
+  // 按文件名自动归类；识别不出留空，由用户在清单行内选择（不默认任何类型）。
+  draft.register(
+    payload.pending,
+    classifyEngineeringFile(payload.pending.fileName || '', draft.engineeringTypes.value)
+  )
   if (duplicate)
     ElMessage.info(
       payload.pending.sha256

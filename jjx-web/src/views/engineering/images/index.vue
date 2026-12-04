@@ -60,6 +60,9 @@
               <el-tag v-if="selected.machineModel" size="small" type="success">{{
                 selected.machineModel
               }}</el-tag>
+              <el-button size="small" type="primary" @click="libraryVisible = true"
+                >批量上传 / 维护</el-button
+              >
             </div>
           </div>
 
@@ -190,6 +193,25 @@
         <el-empty v-else description="从左侧选择产品" :image-size="100" />
       </main>
     </div>
+
+    <el-dialog
+      v-model="libraryVisible"
+      title="工程图纸维护"
+      width="92%"
+      top="4vh"
+      append-to-body
+      destroy-on-close
+    >
+      <EngineeringDrawingLibrary
+        v-if="libraryVisible && selected"
+        :key="selected.productId"
+        :product-id="selected.productId"
+        :product-code="selected.productCode"
+        :product-name="selected.productName"
+        :show-versions="false"
+        @updated="loadImages(1)"
+      />
+    </el-dialog>
   </div>
 </template>
 
@@ -200,6 +222,7 @@ import { ElMessage } from 'element-plus'
 import { Document } from '@element-plus/icons-vue'
 import { getFullProduct, listProductPage } from '@/api/product'
 import ProductSelector from '@/components/Selector/ProductSelector.vue'
+import EngineeringDrawingLibrary from '../../drawing/components/EngineeringDrawingLibrary.vue'
 import { attachmentApi } from '@/api/system/attachment'
 import {
   engineeringImageApi,
@@ -218,6 +241,7 @@ interface ProductRow {
 const route = useRoute()
 const products = ref<ProductRow[]>([])
 const selected = ref<ProductRow>()
+const libraryVisible = ref(false)
 const selectorProduct = ref<any>(null)
 const productLoading = ref(false)
 const pageNum = ref(1)
