@@ -21,6 +21,7 @@ import java.util.*;
 public class FilmCopyLifecycleService {
     private final FilmQuery films;
     private final FilmStyleImpactRepository filmLocks;
+    private final StyleDeletionRepository styleLocks;
     private final FilmCopyLifecycleRepository copies;
     private final FilmCopyLifecycleQuery query;
     private final FilmRequestRepository requests;
@@ -48,15 +49,45 @@ public class FilmCopyLifecycleService {
                         input.quantity().intValueExact(),
                         input.dueDate() == null ? null : input.dueDate().toString(),
                         input.remark());
-        filmLocks.lock(List.of(filmId));
         var previous = replay(operation, hash);
         if (previous != null) return previous;
+        var filmIds = new TreeSet<>(films.selfAndDescendants(filmId));
+        var links = films.issueStyleLinks(filmIds);
+        var styleIds = new TreeSet<Long>();
+        for (var link : links) styleIds.add(link.styleId());
+        // 与停用/换绑同序：样式主键升序 → 档案及关联。共享锁允许并行出片，阻止样式改写。
+        // 不能先锁档案再等样式，否则会与停用的“样式 → 档案”形成死锁环。
+        var statuses = styleLocks.lockStatuses(styleIds);
+        filmLocks.lock(filmIds);
+        previous = replay(operation, hash);
+        if (previous != null) return previous;
+        // 等待锁期间关联可能已换绑；不在持有档案锁时补锁新样式，明确拒绝后由调用方重试。
+        if (!filmIds.equals(new TreeSet<>(films.selfAndDescendants(filmId)))
+                || !links.equals(films.issueStyleLinks(filmIds)))
+            throw new BusinessException(409, "档案成员或样式关联已变化，请刷新后重新申请出片");
         var film = films.film(filmId);
         check(film != null, "菲林档案不存在");
         check(!"DISABLED".equals(film.get("status")), "菲林档案已停用");
         check(film.get("designFileId") != null, "请先上传设计图");
-        var snapshot = freeze(filmId, "REQUEST");
-        var styleIds = styleIds(snapshot);
+        var parents = new HashSet<Long>();
+        var linkedFilms = new HashSet<Long>();
+        var members = films.issueMembers(filmIds);
+        for (var member : members) {
+            Long parent = number(member.get("parentId"));
+            if (parent != null) parents.add(parent);
+        }
+        for (var link : links) linkedFilms.add(link.filmId());
+        var emptyMembers = members.stream()
+                .filter(member -> !parents.contains(number(member.get("filmId")))
+                        && !linkedFilms.contains(number(member.get("filmId"))))
+                .map(member -> Objects.toString(member.get("filmNo"), "") + " "
+                        + Objects.toString(member.get("name"), ""))
+                .toList();
+        check(emptyMembers.isEmpty(), "档案成员没有样式，不能申请出片：" + String.join("；", emptyMembers));
+        check(!styleIds.isEmpty(), "档案没有样式，不能申请出片");
+        var styles = films.issueStyles(styleIds);
+        requireEnabledIssueStyles(styleIds, statuses, styles);
+        var snapshot = freeze(film, styles, "REQUEST");
         long requestId =
                 requests.create(
                         filmId,
@@ -86,12 +117,7 @@ public class FilmCopyLifecycleService {
         result.put("filmId", filmId);
         result.put("copyIds", ids);
         result.put("status", RequestStatus.PENDING.name());
-        result.put(
-                "warnings",
-                films.stylesOfFilms(films.selfAndDescendants(filmId)).stream()
-                        .filter(s -> FilmEngineeringQuery.STYLE_DISABLED.equals(s.get("status")))
-                        .map(s -> "样式 " + s.get("styleNo") + " 已停用，本次申请保留历史引用")
-                        .toList());
+        result.put("warnings", List.of());
         audit.lifecycleReceipt(requestId, Action.REQUEST.name(), user, operation, hash, result);
         return result;
     }
@@ -440,9 +466,38 @@ public class FilmCopyLifecycleService {
         check(film != null, "菲林档案不存在");
         var styles = films.stylesOfFilms(films.selfAndDescendants(filmId));
         check(!styles.isEmpty(), "档案没有样式");
+        return freeze(film, styles, origin);
+    }
+
+    private void requireEnabledIssueStyles(Set<Long> ids, Map<Long, String> statuses,
+                                           List<Map<String, Object>> styles) {
+        var byId = new LinkedHashMap<Long, Map<String, Object>>();
+        for (var style : styles) byId.put(number(style.get("styleId")), style);
+        var problems = new ArrayList<String>();
+        for (long id : ids) {
+            var style = byId.get(id);
+            String status = statuses.get(id);
+            if (style == null || status == null) {
+                problems.add("样式 #" + id + "（关联失效，样式不存在）");
+            } else if (!FilmEngineeringQuery.STYLE_ACTIVE.equals(status)) {
+                String label = switch (status) {
+                    case FilmEngineeringQuery.STYLE_DRAFT -> "草稿";
+                    case FilmEngineeringQuery.STYLE_DISABLED -> "已停用";
+                    default -> "未知状态 " + status;
+                };
+                problems.add(Objects.toString(style.get("styleNo"), "#" + id) + " "
+                        + Objects.toString(style.get("name"), "") + "（" + label + "）");
+            }
+        }
+        check(problems.isEmpty(), "出片要求全部样式已启用：" + String.join("；", problems));
+    }
+
+    /** 历史回片/拆片也复用快照构造，但仅新申请校验当前启用状态。 */
+    private Map<String, Object> freeze(Map<String, Object> film, List<Map<String, Object>> styles,
+                                     String origin) {
         var frozen = new LinkedHashMap<String, Object>();
         frozen.put("origin", origin);
-        frozen.put("filmId", filmId);
+        frozen.put("filmId", film.get("filmId"));
         frozen.put("filmNo", film.get("filmNo"));
         frozen.put("designFileId", film.get("designFileId"));
         frozen.put(

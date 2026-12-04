@@ -28,6 +28,9 @@ class FilmCopyLifecycleTransactionTest {
     FilmCopyLifecycleService service;
     FilmCopyLifecycleQuery query;
     FilmPlateService plates;
+    FilmQuery films;
+    StyleDeletionRepository styleLocks;
+    RedisSequenceService sequence;
     org.mockito.MockedStatic<SecurityUtils> security;
 
     @BeforeEach
@@ -92,10 +95,11 @@ class FilmCopyLifecycleTransactionTest {
                 "INSERT INTO style(style_id,style_no,name,color_no,status)"
                     + " VALUES(11,'ST11','原样式','RED','ACTIVE'),(12,'ST12','第二样式','BLUE','ACTIVE')");
         db.update("INSERT INTO film_style_rel(film_id,style_id) VALUES(1,11),(1,12),(9,11)");
-        var films = spy(new FilmQuery(db));
+        films = spy(new FilmQuery(db));
         doReturn(List.of(1L)).when(films).selfAndDescendants(1);
         doReturn(List.of(9L)).when(films).selfAndDescendants(9);
-        var sequence = mock(RedisSequenceService.class);
+        sequence = mock(RedisSequenceService.class);
+        styleLocks = spy(new StyleDeletionRepository(db));
         var serial = new AtomicInteger();
         when(sequence.generateBusinessNumberByType(anyString(), anyString(), anyString(), anyInt()))
                 .thenAnswer(call -> call.getArgument(1) + String.valueOf(serial.incrementAndGet()));
@@ -104,6 +108,7 @@ class FilmCopyLifecycleTransactionTest {
                 new FilmCopyLifecycleService(
                         films,
                         new FilmStyleImpactRepository(db),
+                        styleLocks,
                         new FilmCopyLifecycleRepository(db),
                         query,
                         new FilmRequestRepository(db),
@@ -596,5 +601,122 @@ class FilmCopyLifecycleTransactionTest {
         assertEquals("封存柜", after.get("location"));
         assertNull(after.get("thicknessMm"));
         assertNull(after.get("material"));
+    }
+
+    void assertNoIssueWrites() {
+        for (String table : List.of("biz_request", "film_copy", "film_copy_style", "engineering_resource_maintenance"))
+            assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class), table);
+        verifyNoInteractions(sequence);
+    }
+
+    @Test
+    void issueRejectsDraftAndDisabledStylesWithNamesBeforeCreatingAnything() {
+        db.update("UPDATE style SET status='DRAFT' WHERE style_id=11");
+        db.update("UPDATE style SET status='DISABLED' WHERE style_id=12");
+        var error = assertThrows(BusinessException.class, () -> issue(2, "inactive-styles"));
+        assertEquals(422, error.getCode());
+        for (String text : List.of("ST11", "原样式", "草稿", "ST12", "第二样式", "已停用"))
+            assertTrue(error.getMessage().contains(text), text);
+        assertNoIssueWrites();
+    }
+
+    @Test
+    void enabledIssueKeepsSnapshotStyleNumberOrderIndependentOfLockIdOrder() {
+        db.update("UPDATE style SET style_no='ST99' WHERE style_id=11");
+        db.update("UPDATE style SET style_no='ST01' WHERE style_id=12");
+        var issued = issue(1, "style-number-order");
+        var snapshot = DisableImpactSupport.parse(query.copy(ids(issued).getFirst()).get("contentSnapshot"));
+        assertEquals("ST01", snapshot.path("styles").get(0).path("styleNo").asText());
+        assertEquals("ST99", snapshot.path("styles").get(1).path("styleNo").asText());
+    }
+
+    @Test
+    void issueRejectsMissingStyleWithoutFilteringOutItsRawAssociation() {
+        db.update("INSERT INTO film_style_rel(film_id,style_id) VALUES(1,999)");
+        var error = assertThrows(BusinessException.class, () -> issue(1, "missing-style"));
+        assertTrue(error.getMessage().contains("#999"));
+        assertTrue(error.getMessage().contains("关联失效"));
+        assertNoIssueWrites();
+    }
+
+    @Test
+    void issueRejectsAnUnknownStateAndAnArchiveWithoutStyles() {
+        db.update("UPDATE style SET status='UNKNOWN' WHERE style_id=11");
+        assertTrue(assertThrows(BusinessException.class, () -> issue(1, "unknown-style")).getMessage().contains("未知状态"));
+        db.update("DELETE FROM film_style_rel WHERE film_id=1");
+        assertTrue(assertThrows(BusinessException.class, () -> issue(1, "no-style")).getMessage().contains("没有样式"));
+        assertNoIssueWrites();
+    }
+
+    @Test
+    void combinedArchiveChecksAllMembersInsteadOfJustItsOwnStyles() {
+        db.update("UPDATE film SET parent_film_id=1 WHERE film_id=9");
+        db.update("DELETE FROM film_style_rel WHERE film_id=1");
+        db.update("INSERT INTO film_style_rel(film_id,style_id) VALUES(9,12)");
+        doReturn(List.of(1L, 9L)).when(films).selfAndDescendants(1);
+        db.update("UPDATE style SET status='DRAFT' WHERE style_id=12");
+        assertTrue(assertThrows(BusinessException.class, () -> issue(1, "combined-draft")).getMessage().contains("ST12"));
+        assertNoIssueWrites();
+        db.update("UPDATE style SET status='ACTIVE' WHERE style_id=12");
+        var issued = issue(1, "combined-ready");
+        assertEquals(List.of(11L, 12L), query.styleIds(ids(issued).getFirst()));
+        assertEquals(2, DisableImpactSupport.parse(query.copy(ids(issued).getFirst()).get("contentSnapshot")).path("styles").size());
+    }
+
+    @Test
+    void relationChangesAfterStyleLockRequireFreshPlanningAndRollBack() {
+        doAnswer(call -> {
+            var statuses = call.callRealMethod();
+            db.update("DELETE FROM film_style_rel WHERE film_id=1 AND style_id=12");
+            return statuses;
+        }).when(styleLocks).lockStatuses(anyCollection());
+        assertEquals(409, assertThrows(BusinessException.class, () -> issue(1, "changed-links")).getCode());
+        assertEquals(3, db.queryForObject("SELECT COUNT(*) FROM film_style_rel", Integer.class));
+        assertNoIssueWrites();
+    }
+
+    @Test
+    void combinedArchiveCannotHideAMemberWithNoStylesBehindAnotherActiveMember() {
+        db.update("UPDATE film SET parent_film_id=1 WHERE film_id=9");
+        db.update("DELETE FROM film_style_rel WHERE film_id=9");
+        doReturn(List.of(1L, 9L)).when(films).selfAndDescendants(1);
+        var error = assertThrows(BusinessException.class, () -> issue(1, "empty-member"));
+        assertTrue(error.getMessage().contains("FL9"));
+        assertTrue(error.getMessage().contains("没有样式"));
+        assertNoIssueWrites();
+    }
+
+    @Test
+    void combinedMembershipChangesDuringLockWaitCannotProduceAPartialSnapshot() {
+        doReturn(List.of(1L), List.of(1L, 9L)).when(films).selfAndDescendants(1);
+        assertEquals(409, assertThrows(BusinessException.class, () -> issue(1, "changed-members")).getCode());
+        assertNoIssueWrites();
+    }
+
+    @Test
+    void replayAndExistingReceiptKeepTheirFrozenIdentityAfterStyleIsDisabled() {
+        var issued = issue(2, "issued-before-disable");
+        var frozen = DisableImpactSupport.parse(query.copy(ids(issued).getFirst()).get("contentSnapshot"));
+        db.update("UPDATE style SET status='DISABLED' WHERE style_id=11");
+        var replay = issue(2, "issued-before-disable");
+        assertEquals(request(issued), request(replay));
+        assertThrows(BusinessException.class, () -> issue(1, "new-after-disable"));
+        receive(request(issued), ids(issued), "receive-after-disable");
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM biz_request", Integer.class));
+        assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM film_copy", Integer.class));
+        for (long id : ids(issued)) {
+            assertEquals("AVAILABLE", query.copy(id).get("status"));
+            assertEquals(frozen, DisableImpactSupport.parse(query.copy(id).get("contentSnapshot")));
+        }
+    }
+
+    @Test
+    void legacyReceiptDoesNotApplyTheNewIssueGateToHistoricalPendingCopies() {
+        db.update("INSERT INTO biz_request(request_id,request_no,biz_type,biz_id,quantity,status) VALUES(70,'OLD70','PRINT_FILM',1,1,'PENDING')");
+        db.update("INSERT INTO film_copy(copy_id,copy_no,film_id,request_id,status) VALUES(80,'OLD80',1,70,'REQUESTED')");
+        db.update("UPDATE style SET status='DISABLED' WHERE style_id=11");
+        receive(70, List.of(80L), "legacy-receive-disabled");
+        assertEquals("AVAILABLE", query.copy(80).get("status"));
+        assertEquals("LEGACY_RECEIPT_CONFIRMATION", DisableImpactSupport.parse(query.copy(80).get("contentSnapshot")).path("origin").asText());
     }
 }

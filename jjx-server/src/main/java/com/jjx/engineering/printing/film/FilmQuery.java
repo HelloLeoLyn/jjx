@@ -317,6 +317,33 @@ public class FilmQuery {
         return count == null ? 0L : count;
     }
 
+    /** 出片读模型：先读取原始关联，不能用 JOIN 将失效样式关联过滤掉。主键(film_id,style_id)。 */
+    record FilmStyleLink(long filmId, long styleId) {}
+
+    List<Map<String, Object>> issueMembers(Collection<Long> filmIds) {
+        if (filmIds.isEmpty()) return List.of();
+        return jdbc.queryForList("SELECT film_id AS filmId,film_no AS filmNo,name,parent_film_id AS parentId"
+                + " FROM film WHERE film_id IN (" + marks(filmIds.size()) + ") ORDER BY film_id", filmIds.toArray());
+    }
+
+    List<FilmStyleLink> issueStyleLinks(Collection<Long> filmIds) {
+        if (filmIds.isEmpty()) return List.of();
+        return jdbc.query("SELECT film_id,style_id FROM film_style_rel WHERE film_id IN ("
+                        + marks(filmIds.size()) + ") ORDER BY film_id,style_id",
+                (rs, n) -> new FilmStyleLink(rs.getLong("film_id"), rs.getLong("style_id")),
+                filmIds.toArray());
+    }
+
+    /** 样式聚合单表批量 IN；出片快照不需要跨聚合产品展示字段。按style主键读取。 */
+    List<Map<String, Object>> issueStyles(Collection<Long> styleIds) {
+        if (styleIds.isEmpty()) return List.of();
+        return jdbc.queryForList("""
+                SELECT style_id AS styleId,style_no AS styleNo,name,color_no AS colorNo,
+                       ink_no AS inkNo,ink_material_id AS inkMaterialId,print_side AS printSide,
+                       finish,mesh,status FROM style WHERE style_id IN (
+                """ + marks(styleIds.size()) + ") ORDER BY style_no,style_id", styleIds.toArray());
+    }
+
     List<Map<String, Object>> stylesOfFilms(Collection<Long> filmIds) {
         if (filmIds == null || filmIds.isEmpty()) return List.of();
         return jdbc.queryForList("""
