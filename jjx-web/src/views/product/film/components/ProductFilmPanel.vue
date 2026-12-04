@@ -8,6 +8,14 @@
       </el-tag>
     </el-divider>
 
+    <el-alert
+      v-if="!filmList.length"
+      type="info"
+      :closable="false"
+      show-icon
+      title="旧印刷模型已退役：产品菲林改在「工程管理 → 菲林档案 / 样式 / 实体底片」查看维护。"
+    />
+
     <!-- 菲林列表 -->
     <el-table
       v-if="filmList.length > 0"

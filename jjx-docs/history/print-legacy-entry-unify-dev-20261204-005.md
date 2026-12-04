@@ -23,6 +23,14 @@
 
 用户 2026-12-04 确认“物理删除”。迁移 440 删除 443 菲林片（旧）/444 菲林图案（旧）/445 菲林档案（旧）三条隐藏菜单及 12 条角色授权（角色 1/16/17/18 各 3 条）。前置：三菜单已由迁移 428 置为隐藏、对应页面已改为跳转；同一 `engineering:film:view` 已由 446 样式 / 447 菲林档案 / 448 实体底片 对四个角色授权。执行走 `scripts/db-migrate.sh`，前置备份 `jjx_erp_db_backup_20261204-1125.sql`；执行后核对：旧菜单 0 条、旧授权 0 条、新菜单 3 条、新授权 12 条。
 
+## 产品详情 410 复盘（2026-12-04 12:05）
+
+现象：收口后点产品详情仍弹 410。定位证据：应用日志 `logs/jjx-server.log` 12:05:31 记录 `业务异常: 410`，紧接 12:05:26 登录；该页唯一后端请求是 `GET /product/{id}/full`，其中 `EngineeringFilmServiceImpl.getFilmsByProductId` 仍调用 `ArtworkRepository.productVersions`，该方法第一行就是 `LegacyPrintingRetirement.reject()`，所以整个详情接口 410。
+
+修复：`getFilmsByProductId` / `getCurrentFilmsByProductId` 不再读取退役图案版本，直接返回空列表（旧表已下线，无数据可丢）；产品详情“菲林”页签改为提示“旧印刷模型已退役，产品菲林在工程管理 → 菲林档案/样式/实体底片查看维护”。同模块的其他旧接口（`/engineering/films` 列表、菲林联想）走 `engineering_film` 映射表，未受影响。
+
+验证：`mvn -o -q -DskipTests compile` 退出 0、`vue-tsc --noEmit` 退出 0；运行态需重建 jar 并重启后端后复验（本次未启停服务）。
+
 ## 验证
 
 1）`grep -rn 'engineering/printing/artworks\|/versions\|film-layouts\|film-requests\|screen-plates' jjx-web/src` 只剩路由 redirect 与旧 `/engineering/resources` 历史接口，无已退役印刷接口调用。

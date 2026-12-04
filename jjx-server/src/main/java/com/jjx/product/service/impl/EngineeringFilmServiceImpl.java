@@ -1,7 +1,5 @@
 package com.jjx.product.service.impl;
 
-import cn.dev33.satoken.stp.StpUtil;
-import com.jjx.engineering.printing.artwork.ArtworkRepository;
 import cn.hutool.core.bean.BeanUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.jjx.common.enums.ApproveStatusEnum;
@@ -19,18 +17,17 @@ import java.util.List;
 @RequiredArgsConstructor
 public class EngineeringFilmServiceImpl implements IEngineeringFilmService {
 
-    private final ArtworkRepository artworkRepository;
     private final EngineeringFilmMapper filmMapper;
     @Override
     public List<EngineeringFilmVO> getFilmsByProductId(Long productId) {
-        if (!StpUtil.hasPermission("engineering:film:view")) return List.of();
-        return artworkRepository.productVersions(productId, false);
+        // 旧印刷模型（图案/版本）已退役：产品菲林改在「菲林档案 / 样式 / 实体底片」维护，不再读退役表。
+        return List.of();
     }
 
     @Override
     public List<EngineeringFilmVO> getCurrentFilmsByProductId(Long productId) {
-        if (!StpUtil.hasPermission("engineering:film:view")) return List.of();
-        return artworkRepository.productVersions(productId, true);
+        // 同上：旧模型退役后产品级菲林列表不再由图案版本派生。
+        return List.of();
     }
 
     @Override
