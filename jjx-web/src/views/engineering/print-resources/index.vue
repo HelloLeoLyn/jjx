@@ -179,10 +179,20 @@
           </el-table>
           <div class="section-head">维护历史</div>
           <el-table :data="detail.history || []" size="small" border>
-            <el-table-column prop="actionType" label="动作" width="110" />
+            <el-table-column label="资源" min-width="180">
+              <template #default="{ row }">
+                <el-tag :type="row.resourceType === 'SCREEN_PLATE' ? 'success' : 'info'" size="small">
+                  {{ row.resourceType === 'SCREEN_PLATE' ? '网版' : '网框' }}
+                </el-tag>
+                <span style="margin-left: 6px">{{ row.resourceName || '-' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="动作" width="110">
+              <template #default="{ row }">{{ row.actionLabel || row.actionType }}</template>
+            </el-table-column>
             <el-table-column label="原状态" width="100"><template #default="{ row }">{{ statusLabel(row.beforeStatus) }}</template></el-table-column>
             <el-table-column label="新状态" width="100"><template #default="{ row }">{{ statusLabel(row.afterStatus) }}</template></el-table-column>
-            <el-table-column prop="description" label="说明" min-width="160" />
+            <el-table-column prop="description" label="说明" min-width="240" />
             <el-table-column prop="operator" label="操作人" width="100" />
             <el-table-column prop="operateTime" label="时间" width="160" />
           </el-table>

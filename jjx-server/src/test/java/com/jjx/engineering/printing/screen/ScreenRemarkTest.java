@@ -30,7 +30,7 @@ class ScreenRemarkTest {
         db.execute("CREATE TABLE engineering_screen_frame(frame_id BIGINT PRIMARY KEY,frame_no VARCHAR(50),frame_type VARCHAR(30),location VARCHAR(200),status VARCHAR(20),revision INT,remark VARCHAR(500),v2_registered INT,del_flag CHAR,update_by VARCHAR(64))");
         db.execute("CREATE TABLE engineering_resource_maintenance(maintenance_id BIGINT AUTO_INCREMENT PRIMARY KEY,resource_type VARCHAR(30),resource_id BIGINT,action_type VARCHAR(30),operator VARCHAR(64),request_id VARCHAR(64) UNIQUE,request_hash VARCHAR(64),result_snapshot VARCHAR(8000),before_status VARCHAR(20),after_status VARCHAR(20),description VARCHAR(500),operate_time TIMESTAMP)");
         db.execute("CREATE TABLE print_frame_stretch(stretch_id BIGINT,frame_id BIGINT,open_frame_id BIGINT,mesh INT,tension_n_cm DECIMAL(10,2),qualified INT,end_time TIMESTAMP,material VARCHAR(200),stretch_time TIMESTAMP)");
-        db.execute("CREATE TABLE engineering_screen_plate(plate_id BIGINT,occupied_frame_id BIGINT,frame_id BIGINT,version_id BIGINT,stretch_id BIGINT,v2_registered INT,status VARCHAR(20),washed_time TIMESTAMP,position VARCHAR(64))");
+        db.execute("CREATE TABLE engineering_screen_plate(plate_id BIGINT,occupied_frame_id BIGINT,frame_id BIGINT,plate_no VARCHAR(80),version_id BIGINT,stretch_id BIGINT,v2_registered INT,status VARCHAR(20),washed_time TIMESTAMP,position VARCHAR(64),sources_json VARCHAR(8000))");
         db.execute("CREATE TABLE print_artwork_version(version_id BIGINT,status VARCHAR(20))");
         db.update("INSERT INTO engineering_screen_frame VALUES(1,'K1','原型号','A架','READY',0,'旧备注',1,'0',NULL)");
         db.execute("ALTER TABLE engineering_screen_frame ADD frame_series VARCHAR(64)");
