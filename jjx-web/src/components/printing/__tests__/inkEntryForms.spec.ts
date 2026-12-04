@@ -167,24 +167,25 @@ describe('样式共用编辑器、删除与档案色号录入', () => {
       expect(dialog.find('button[aria-label="最大化"]').exists()).toBe(true)
       expect(s.form.name).toBe('未保存档案')
     })
-    it(`${mode}档案可以挑选任意状态样式，防重并提交样式ID`, async () => {
+    it(`${mode}档案只挑选可用样式：草稿/已启用可勾、停用不可勾，防重并提交样式ID`, async () => {
       const w = await film(mode), s = state(w)
       const options = [StyleStatusEnum.DRAFT.value, StyleStatusEnum.ACTIVE.value, StyleStatusEnum.DISABLED.value]
         .map((status, index) => ({ ...oldStyle(), styleId: 20 + index, status }))
       api.styles.mockResolvedValueOnce({ data: { records: options, total: 3 } })
       s.openStylePicker(); await flushPromises()
-      for (const row of s.pickRows) expect(s.canPickStyle(row)).toBe(true)
+      for (const row of s.pickRows) expect(s.canPickStyle(row)).toBe(row.status !== StyleStatusEnum.DISABLED.value)
       s.onPickSelection(s.pickRows); s.confirmPick(); await flushPromises()
       for (const row of options) expect(s.canPickStyle(row)).toBe(false)
+      expect(s.rows.filter((row: any) => row.styleId >= 20).map((row: any) => row.styleId)).toEqual([20, 21])
       s.onPickSelection(options); s.confirmPick(); await flushPromises()
-      expect(s.rows.filter((row: any) => row.styleId >= 20)).toHaveLength(3)
+      expect(s.rows.filter((row: any) => row.styleId >= 20)).toHaveLength(2)
       if (mode === 'create') {
         s.rows.splice(0, 1)
         s.form.designFile = new File(['design'], 'design.png', { type: 'image/png' })
       }
       await s.save()
       const payload = mode === 'create' ? api.createFilm.mock.calls[0][0] : api.updateFilm.mock.calls[0][1]
-      expect(payload.styles.filter((row: any) => row.styleId >= 20)).toEqual([{ styleId: 20 }, { styleId: 21 }, { styleId: 22 }])
+      expect(payload.styles.filter((row: any) => row.styleId >= 20)).toEqual([{ styleId: 20 }, { styleId: 21 }])
     })
   }
   it('样式新增与复制保留色号，新建请求不带旧油墨字段', async () => {
