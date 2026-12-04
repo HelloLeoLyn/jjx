@@ -32,7 +32,9 @@
           >
             <span>{{ product.productName }}</span>
             <small>{{ product.productCode }}</small>
-            <small v-if="product.machineModel" class="machine-model">{{ product.machineModel }}</small>
+            <small v-if="product.machineModel" class="machine-model">{{
+              product.machineModel
+            }}</small>
           </button>
           <el-empty
             v-if="!productLoading && !products.length"
@@ -63,10 +65,7 @@
               <el-button size="small" type="primary" @click="libraryVisible = true"
                 >批量上传 / 维护</el-button
               >
-              <el-button
-                v-hasPermi="['engineering:drawing:edit']"
-                size="small"
-                @click="openUpload"
+              <el-button v-hasPermi="['engineering:drawing:edit']" size="small" @click="openUpload"
                 >上传工程图片</el-button
               >
             </div>
@@ -202,7 +201,14 @@
               tableVisible ? '收起列表' : '展开列表'
             }}</el-button>
           </div>
-          <el-table v-show="tableVisible" :data="rows" border size="small" height="220" class="image-table">
+          <el-table
+            v-show="tableVisible"
+            :data="rows"
+            border
+            size="small"
+            height="220"
+            class="image-table"
+          >
             <el-table-column prop="name" label="图片名称" min-width="220" show-overflow-tooltip />
             <el-table-column label="图片类型" width="150">
               <template #default="{ row }">
@@ -258,7 +264,12 @@
 
     <el-dialog v-model="typeVisible" title="修改资料类型" width="420px" append-to-body>
       <el-select v-model="typeValue" clearable placeholder="请选择资料类型" style="width: 100%">
-        <el-option v-for="type in visibleTypes" :key="type.value" :label="type.label" :value="type.value" />
+        <el-option
+          v-for="type in visibleTypes"
+          :key="type.value"
+          :label="type.label"
+          :value="type.value"
+        />
       </el-select>
       <template #footer>
         <el-button @click="typeVisible = false">取消</el-button>
@@ -266,7 +277,13 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="uploadVisible" title="上传工程图片" width="680px" append-to-body @closed="clearUploadFiles">
+    <el-dialog
+      v-model="uploadVisible"
+      title="上传工程图片"
+      width="680px"
+      append-to-body
+      @closed="clearUploadFiles"
+    >
       <el-upload
         multiple
         :auto-upload="false"
@@ -295,8 +312,19 @@
         <el-table-column prop="name" label="文件" min-width="220" show-overflow-tooltip />
         <el-table-column label="资料类型" width="220">
           <template #default="{ row }">
-            <el-select v-model="row.type" clearable placeholder="待归类" size="small" style="width: 100%">
-              <el-option v-for="type in visibleTypes" :key="type.value" :label="type.label" :value="type.value" />
+            <el-select
+              v-model="row.type"
+              clearable
+              placeholder="待归类"
+              size="small"
+              style="width: 100%"
+            >
+              <el-option
+                v-for="type in visibleTypes"
+                :key="type.value"
+                :label="type.label"
+                :value="type.value"
+              />
             </el-select>
           </template>
         </el-table-column>
@@ -308,7 +336,11 @@
       </el-table>
       <template #footer>
         <el-button @click="uploadVisible = false">取消</el-button>
-        <el-button type="primary" :loading="uploadSaving" :disabled="!uploadFiles.length" @click="submitUpload"
+        <el-button
+          type="primary"
+          :loading="uploadSaving"
+          :disabled="!uploadFiles.length"
+          @click="submitUpload"
           >上传并加入草稿</el-button
         >
       </template>
@@ -327,10 +359,7 @@ import EngineeringDrawingLibrary from '../drawing/components/EngineeringDrawingL
 import { attachmentApi } from '@/api/system/attachment'
 import { attachmentRefApi } from '@/api/system/attachmentRef'
 import { classifyEngineeringFile } from '@/utils/engineeringImageType'
-import {
-  engineeringImageApi,
-  type EngineeringImage,
-} from '@/api/engineering/images'
+import { engineeringImageApi, type EngineeringImage } from '@/api/engineering/images'
 
 defineOptions({ name: 'EngineeringImages' })
 
@@ -549,7 +578,7 @@ function openUpload() {
 function onUploadFile(file: any) {
   const raw = file?.raw as File | undefined
   if (!raw) return
-  const options = visibleTypes.value.map((type) => ({ item_key: type.value, label: type.label }))
+  const options = visibleTypes.value.map((type) => ({ code: type.value, name: type.label }))
   uploadFiles.value.push({
     file: raw,
     name: raw.name,
@@ -929,7 +958,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: #1f2329;
+  background: rgb(234, 237, 241);
   border-radius: 6px;
   touch-action: none;
 }

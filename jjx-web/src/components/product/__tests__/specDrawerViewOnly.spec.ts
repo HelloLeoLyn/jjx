@@ -285,13 +285,12 @@ describe('抽屉只读/继续制定完整回归', () => {
     })
     vi.mocked(attachmentRefApi.documentTypes).mockResolvedValue({
       data: [
-        { dict_code: 'attachment_category', item_key: 'ENGINEERING_DOC', label: '工程技术资料' },
+        { code: 'ENGINEERING_DOC', name: '工程技术资料' },
         {
-          dict_code: 'attachment_document_type',
-          item_key: 'STRUCTURE_DRAWING',
-          label: '结构图',
-          is_active: 1,
-          ext_data: { parent: 'ENGINEERING_DOC' },
+          code: 'STRUCTURE_DRAWING',
+          name: '结构图',
+          isActive: 1,
+          parentCode: 'ENGINEERING_DOC',
         },
       ],
     } as any)

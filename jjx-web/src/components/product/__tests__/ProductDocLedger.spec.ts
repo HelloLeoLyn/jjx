@@ -29,10 +29,10 @@ import { AttachmentSourceTypeEnum } from '@/enums/system/AttachmentEnum'
 const api = vi.hoisted(() => ({ refsByProduct: vi.fn(), documentTypes: vi.fn(), previewUrlByRef: vi.fn(id => `preview/${id}`), downloadUrlByRef: vi.fn(id => `download/${id}`) }))
 vi.mock('@/api/system/attachmentRef', () => ({ attachmentRefApi: api }))
 const dictionary = [
-  { dict_code: 'attachment_category', item_key: 'ENG', label: '工程资料' },
-  { dict_code: 'attachment_category', item_key: 'CUS', label: '客户资料' },
-  { dict_code: 'attachment_document_type', item_key: 'DRAWING', label: '工程图纸', ext_data: { parent: 'ENG', sources: ['product'] } },
-  { dict_code: 'attachment_document_type', item_key: 'REQUIREMENT', label: '客户要求', ext_data: { parent: 'CUS', sources: ['product'] } },
+  { code: 'ENG', name: '工程资料' },
+  { code: 'CUS', name: '客户资料' },
+  { code: 'DRAWING', name: '工程图纸', parentCode: 'ENG', sources: ['product'] },
+  { code: 'REQUIREMENT', name: '客户要求', parentCode: 'CUS', sources: ['product'] },
 ]
 const files = [
   { id: 1, attachmentId: 10, sourceType: 'product', sourceId: 7, fileName: 'panel.pdf', documentType: 'DRAWING', productCode: 'AA001MEOO', fileSize: 1024 },

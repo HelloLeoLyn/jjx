@@ -195,7 +195,7 @@ const canEdit = computed(() => !props.viewOnly && user.hasPermission('product:ed
 const canEditSpec = computed(() => canEdit.value && draft.canWrite.value)
 // 两个工程入口均承接后端ENGINEERING_DOC有效字典；旧categories固定列表不再截断。
 const types = computed(() =>
-  draft.engineeringTypes.value.map((type) => ({ value: type.item_key, label: type.label }))
+  draft.engineeringTypes.value.map((type) => ({ value: type.code, label: type.name }))
 )
 // 上传不要求预选资料类型：上传后由清单逐行选择；未选不能保存、不落库。
 const uploadTypeAvailable = computed(() => types.value.length > 0)

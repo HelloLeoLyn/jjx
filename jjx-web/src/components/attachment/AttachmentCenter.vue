@@ -285,9 +285,7 @@ const refs = useAttachmentRefs({
 const selectableTypes = computed(() => {
   const allowed = props.allowedDocumentTypes
   if (!allowed?.length) return documentTypes.value
-  return documentTypes.value.filter(
-    (type) => type.dict_code === 'attachment_category' || allowed.includes(type.item_key)
-  )
+  return documentTypes.value.filter((type) => !type.parentCode || allowed.includes(type.code))
 })
 
 const {

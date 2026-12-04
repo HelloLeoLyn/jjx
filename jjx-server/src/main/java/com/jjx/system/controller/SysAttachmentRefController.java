@@ -147,5 +147,5 @@ public class SysAttachmentRefController {
     }
 
     @GetMapping("/document-types")
-    public Result<List<Map<String, Object>>> types() { return Result.success(types.list()); }
+    public Result<List<com.jjx.system.domain.vo.AttachmentTypeVO>> types() { return Result.success(types.list()); }
 }

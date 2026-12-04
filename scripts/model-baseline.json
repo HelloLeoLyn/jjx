@@ -1,6 +1,6 @@
 {
   "generatedAt": "2026-11-27",
-  "tableCountBaseline": 141,
+  "tableCountBaseline": 143,
   "tables": [
     "archive_production_quality_inspection",
     "archive_production_quality_inspection_item",
@@ -120,6 +120,8 @@
     "sales_sample_transfer",
     "sys_attachment",
     "sys_attachment_ref",
+    "sys_attachment_type",
+    "sys_attachment_type_source",
     "sys_config",
     "sys_dept",
     "sys_dict",

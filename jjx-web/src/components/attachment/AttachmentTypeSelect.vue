@@ -10,7 +10,7 @@
       :style="{ width: `${attachmentFields.documentType.width}px` }" :disabled="disabled"
       @update:model-value="changeType">
       <el-option-group v-for="g in secondaryGroupsFor(categoryValue)" :key="g.key" :label="g.label">
-        <el-option v-for="t in g.options" :key="t.item_key" :label="t.label" :value="t.item_key" />
+        <el-option v-for="t in g.options" :key="t.code" :label="t.name" :value="t.code" />
       </el-option-group>
     </el-select>
   </div>

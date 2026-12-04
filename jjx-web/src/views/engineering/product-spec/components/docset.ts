@@ -519,14 +519,8 @@ export async function loadDocset(productId: number): Promise<DocsetData> {
               throw new Error('未读取到资料类型字典')
             const parents = new Map(
               dictionary.data
-                .filter((type: any) => type.dict_code === 'attachment_document_type')
-                .map((type: any) => {
-                  const ext =
-                    typeof type.ext_data === 'string'
-                      ? parseSnapshotStrict(type.ext_data).value
-                      : type.ext_data
-                  return [type.item_key, ext?.parent]
-                })
+                .filter((type: any) => !!type.parentCode)
+                .map((type: any) => [type.code, type.parentCode])
             )
             // 只补入字典证实属于其它资料域的引用；停用/新增工程类型同样不得从当前refs补回。
             otherRefs = (r.data || []).filter((file: any) => {

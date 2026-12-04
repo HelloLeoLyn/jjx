@@ -46,6 +46,10 @@ export const AttachmentSourceTypeEnum = createEnum({
     { value: 'production_order', label: '生产工单', tagProps: { type: 'info' } },
     { value: 'material', label: '物料', tagProps: { type: 'info' } },
     { value: 'task', label: '任务', tagProps: { type: 'info' } },
+    { value: 'engineering_die', label: '刀模图纸', tagProps: { type: 'info' } },
+    { value: 'print_film', label: '印刷菲林', tagProps: { type: 'info' } },
+    { value: 'film-style', label: '样式图片', tagProps: { type: 'info' } },
+    { value: 'print_artwork_version', label: '旧版印前文件（历史）', tagProps: { type: 'info' } },
   ],
   defaultTag: { type: 'info' },
 })

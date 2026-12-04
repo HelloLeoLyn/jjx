@@ -260,10 +260,9 @@ describe('项目材料独立编辑', () => {
     vi.mocked(attachmentRefApi.documentTypes).mockResolvedValue({
       data: [
         {
-          dict_code: 'attachment_category',
-          item_key: 'ENGINEERING_DOC',
-          label: '工程技术资料',
-          is_active: 1,
+          code: 'ENGINEERING_DOC',
+          name: '工程技术资料',
+          isActive: 1,
         },
       ],
     } as any)

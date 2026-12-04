@@ -22,19 +22,19 @@ const filename = path.join(src, 'components/attachment/AttachmentRefList.vue')
 const cache = new Map()
 
 const documentTypes = [
-  { dict_code: 'attachment_category', item_key: 'BUSINESS_DOC', label: '商务资料', is_active: 1 },
-  { dict_code: 'attachment_category', item_key: 'CUSTOMER_DOC', label: '客户资料', is_active: 1 },
+  { code: 'BUSINESS_DOC', name: '商务资料', isActive: 1 },
+  { code: 'CUSTOMER_DOC', name: '客户资料', isActive: 1 },
   {
-    dict_code: 'attachment_document_type', item_key: 'SAMPLE_SEND_EVIDENCE', label: '送样凭证', is_active: 1,
-    ext_data: { parent: 'BUSINESS_DOC', sources: ['sample'] },
+    code: 'SAMPLE_SEND_EVIDENCE', name: '送样凭证', isActive: 1,
+    parentCode: 'BUSINESS_DOC', sources: ['sample'],
   },
   {
-    dict_code: 'attachment_document_type', item_key: 'SAMPLE_CUSTOMER_EVIDENCE', label: '客户反馈凭证', is_active: 1,
-    ext_data: { parent: 'CUSTOMER_DOC', sources: ['sample'] },
+    code: 'SAMPLE_CUSTOMER_EVIDENCE', name: '客户反馈凭证', isActive: 1,
+    parentCode: 'CUSTOMER_DOC', sources: ['sample'],
   },
   {
-    dict_code: 'attachment_document_type', item_key: 'SALES_QUOTATION_REVIEW_EVIDENCE', label: '报价审核凭证', is_active: 1,
-    ext_data: { parent: 'BUSINESS_DOC', sources: ['quotation'] },
+    code: 'SALES_QUOTATION_REVIEW_EVIDENCE', name: '报价审核凭证', isActive: 1,
+    parentCode: 'BUSINESS_DOC', sources: ['quotation'],
   },
 ]
 
@@ -106,10 +106,10 @@ async function render(props) {
     },
   })
   app.component('el-table-column', {
-    props: ['label'],
+    props: ['name'],
     setup(p, { slots }) {
       const rows = vue.inject('rows')
-      return () => vue.h('div', [p.label, ...rows.value.map((row) => slots.default?.({ row }))])
+      return () => vue.h('div', [p.name, ...rows.value.map((row) => slots.default?.({ row }))])
     },
   })
   for (const name of ['el-button', 'el-tag', 'el-tooltip', 'el-option', 'el-option-group']) {
@@ -141,13 +141,13 @@ test('候选类型按 source 过滤，送样凭证只出现在样品来源', () 
   const file = path.join(src, 'components/attachment/useAttachmentDocTypes.ts')
   const { useAttachmentDocTypes } = evaluate(fs.readFileSync(file, 'utf8'), file)
   const sample = useAttachmentDocTypes(vue.ref(documentTypes), () => 'sample')
-  const sampleKeys = sample.selectableTypes.value.map((t) => t.item_key)
+  const sampleKeys = sample.selectableTypes.value.map((t) => t.code)
   assert.ok(sampleKeys.includes('SAMPLE_SEND_EVIDENCE'))
   assert.ok(sampleKeys.includes('SAMPLE_CUSTOMER_EVIDENCE'))
   assert.equal(sampleKeys.includes('SALES_QUOTATION_REVIEW_EVIDENCE'), false)
 
   const quotation = useAttachmentDocTypes(vue.ref(documentTypes), () => 'quotation')
-  assert.equal(quotation.selectableTypes.value.some((t) => t.item_key === 'SAMPLE_SEND_EVIDENCE'), false)
+  assert.equal(quotation.selectableTypes.value.some((t) => t.code === 'SAMPLE_SEND_EVIDENCE'), false)
 })
 
 test('送样凭证归入商务资料一级，一级过滤只给本组类型', () => {
@@ -155,6 +155,6 @@ test('送样凭证归入商务资料一级，一级过滤只给本组类型', ()
   const { useAttachmentDocTypes } = evaluate(fs.readFileSync(file, 'utf8'), file)
   const sample = useAttachmentDocTypes(vue.ref(documentTypes), () => 'sample')
   assert.equal(sample.categoryKeyOfType('SAMPLE_SEND_EVIDENCE'), 'BUSINESS_DOC')
-  const business = sample.secondaryGroupsFor('BUSINESS_DOC').flatMap((g) => g.options.map((o) => o.item_key))
+  const business = sample.secondaryGroupsFor('BUSINESS_DOC').flatMap((g) => g.options.map((o) => o.code))
   assert.deepEqual(Array.from(business), ['SAMPLE_SEND_EVIDENCE'])
 })

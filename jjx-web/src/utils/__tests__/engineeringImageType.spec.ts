@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { classifyEngineeringFile } from '@/utils/engineeringImageType'
 
 const types = [
-  { item_key: 'STRUCTURE_DRAWING', label: '结构图' },
-  { item_key: 'PANEL_DRAWING', label: '面板图' },
-  { item_key: 'DIE_DRAWING', label: '刀模图' },
-  { item_key: 'DIE_PARAMETER_DRAWING', label: '刀模参数图' },
-  { item_key: 'FILM', label: '菲林' },
-  { item_key: 'PRINT_GUIDE', label: '印刷指导图' },
-  { item_key: 'BOM', label: 'BOM' },
+  { code: 'STRUCTURE_DRAWING', name: '结构图' },
+  { code: 'PANEL_DRAWING', name: '面板图' },
+  { code: 'DIE_DRAWING', name: '刀模图' },
+  { code: 'DIE_PARAMETER_DRAWING', name: '刀模参数图' },
+  { code: 'FILM', name: '菲林' },
+  { code: 'PRINT_GUIDE', name: '印刷指导图' },
+  { code: 'BOM', name: 'BOM' },
 ]
 
 describe('classifyEngineeringFile', () => {

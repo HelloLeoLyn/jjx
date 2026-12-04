@@ -309,6 +309,8 @@ fi
 RETAINED_TABLES=(
   sys_user sys_role sys_menu sys_role_menu sys_user_role sys_dept
   sys_config sys_dict sys_dict_item sys_event_config
+  # dev-20261204-014：公共附件类型树（一级/二级 + 可用来源），基础配置随字典保留
+  sys_attachment_type sys_attachment_type_source
   sys_attachment_ref
   sys_event_last_payload sys_event_var
   quality_template_registry

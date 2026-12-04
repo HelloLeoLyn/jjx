@@ -37,8 +37,6 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class AttachmentDisplayNameService {
     private static final Logger log = LoggerFactory.getLogger(AttachmentDisplayNameService.class);
-    private static final String CATEGORY = AttachmentDocumentTypeService.CATEGORY;
-    private static final String TYPE = AttachmentDocumentTypeService.TYPE;
     /** 产品 id 缺省占位：保持 P 前缀；0 不是合法产品 id，一眼看出"没有产品" */
     private static final String PRODUCT_PLACEHOLDER = "P0";
 
@@ -91,19 +89,15 @@ public class AttachmentDisplayNameService {
         if (source == null || source.isBlank() || sourceId == null) return null;
         if (documentType == null || documentType.isBlank()) return null;
         List<Map<String, Object>> rows = jdbc.queryForList(
-            "SELECT i.label, i.ext_data FROM sys_dict_item i JOIN sys_dict d ON d.dict_code=i.dict_code"
-                + " AND d.deleted=0 AND d.is_active=1 WHERE i.dict_code=? AND i.item_key=? AND i.deleted=0 AND i.is_active=1",
-            TYPE, documentType);
+            "SELECT t.type_name AS label, p.type_code AS parent FROM sys_attachment_type t"
+                + " JOIN sys_attachment_type p ON p.type_id=t.parent_id AND p.deleted=0"
+                + " WHERE t.type_code=? AND t.deleted=0 AND t.is_active=1",
+            documentType);
         if (rows.size() != 1) return null;
         Object label = rows.get(0).get("label");
         String second = label == null ? null : String.valueOf(label).trim();
-        String parent;
-        try {
-            JsonNode ext = json.readTree(String.valueOf(rows.get(0).get("ext_data")));
-            parent = ext != null && ext.path("parent").isTextual() ? ext.path("parent").asText() : null;
-        } catch (Exception ex) {
-            return null;
-        }
+        Object parentValue = rows.get(0).get("parent");
+        String parent = parentValue == null ? null : String.valueOf(parentValue);
         if (second == null || second.isEmpty() || parent == null || parent.isBlank()) return null;
         String sourceCode = SOURCE_CODE.getOrDefault(source, source.toUpperCase());
         return sourceCode + '-'

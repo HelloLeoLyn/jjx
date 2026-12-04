@@ -123,13 +123,12 @@ beforeEach(() => {
   api.get.mockResolvedValue({ data: saved() })
   api.documentTypes.mockResolvedValue({
     data: [
-      { dict_code: 'attachment_category', item_key: 'ENGINEERING_DOC', label: '工程技术资料' },
-      ...['STRUCTURE_DRAWING', 'PANEL_DRAWING', 'BOM', 'WORK_INSTRUCTION'].map((item_key) => ({
-        dict_code: 'attachment_document_type',
-        item_key,
-        label: item_key,
-        is_active: 1,
-        ext_data: { parent: 'ENGINEERING_DOC' },
+      { code: 'ENGINEERING_DOC', name: '工程技术资料' },
+      ...['STRUCTURE_DRAWING', 'PANEL_DRAWING', 'BOM', 'WORK_INSTRUCTION'].map((code) => ({
+        code,
+        name: code,
+        isActive: 1,
+        parentCode: 'ENGINEERING_DOC',
       })),
     ],
   })
@@ -536,8 +535,8 @@ describe('后端工程技术资料字典', () => {
   it('承接固定列表以外的有效二级类型，不放开其它父类；停用类型阻止保存且保留附件', async () => {
     api.documentTypes.mockResolvedValue({
       data: [
-        { dict_code: 'attachment_category', item_key: 'ENGINEERING_DOC', label: '工程技术资料' },
-        { dict_code: 'attachment_category', item_key: 'CUSTOMER_DOC', label: '客供资料' },
+        { code: 'ENGINEERING_DOC', name: '工程技术资料' },
+        { code: 'CUSTOMER_DOC', name: '客供资料' },
         ...[
           'STRUCTURE_DRAWING',
           'BOM',
@@ -547,37 +546,34 @@ describe('后端工程技术资料字典', () => {
           'PRINTING_PROCESS',
           'INK_MIXING_RECORD',
           'COLOR_CHECK',
-        ].map((item_key) => ({
-          dict_code: 'attachment_document_type',
-          item_key,
-          label: item_key,
-          is_active: 1,
-          ext_data: JSON.stringify({ parent: 'ENGINEERING_DOC' }),
+        ].map((code) => ({
+          code,
+          name: code,
+          isActive: 1,
+          parentCode: 'ENGINEERING_DOC',
         })),
         {
-          dict_code: 'attachment_document_type',
-          item_key: 'DISABLED_TYPE',
-          label: '已停用',
-          is_active: 0,
-          ext_data: { parent: 'ENGINEERING_DOC' },
+          code: 'DISABLED_TYPE',
+          name: '已停用',
+          isActive: 0,
+          parentCode: 'ENGINEERING_DOC',
         },
         {
-          dict_code: 'attachment_document_type',
-          item_key: 'CUSTOMER_ORIGINAL',
-          label: '客户资料',
-          is_active: 1,
-          ext_data: { parent: 'CUSTOMER_DOC' },
+          code: 'CUSTOMER_ORIGINAL',
+          name: '客户资料',
+          isActive: 1,
+          parentCode: 'CUSTOMER_DOC',
         },
       ],
     })
     const { draft } = await setup()
     await draft.session.loadDocumentTypes()
-    expect(draft.engineeringTypes.value.map((type) => type.item_key)).toContain('WORK_INSTRUCTION')
-    expect(draft.engineeringTypes.value.map((type) => type.item_key)).toContain('BOM')
-    expect(draft.engineeringTypes.value.map((type) => type.item_key)).not.toContain(
+    expect(draft.engineeringTypes.value.map((type) => type.code)).toContain('WORK_INSTRUCTION')
+    expect(draft.engineeringTypes.value.map((type) => type.code)).toContain('BOM')
+    expect(draft.engineeringTypes.value.map((type) => type.code)).not.toContain(
       'CUSTOMER_ORIGINAL'
     )
-    expect(draft.engineeringTypes.value.map((type) => type.item_key)).not.toContain('DISABLED_TYPE')
+    expect(draft.engineeringTypes.value.map((type) => type.code)).not.toContain('DISABLED_TYPE')
     draft.register(pending(), 'WORK_INSTRUCTION')
     await draft.save()
     expect(api.saveDraft).toHaveBeenCalledWith(

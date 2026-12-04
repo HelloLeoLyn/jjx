@@ -141,7 +141,7 @@ export function createWorkSpecAttachmentSession(productId: Ref<number>, productC
   const docTypes = useAttachmentDocTypes(session.documentTypes, () => 'work_spec')
   const engineeringTypes = computed(() =>
     docTypes.selectableTypes.value.filter(
-      (type) => docTypes.categoryKeyOfType(type.item_key) === 'ENGINEERING_DOC'
+      (type) => type.parentCode === 'ENGINEERING_DOC'
     )
   )
   session.loadDocumentTypes = async () => {
@@ -151,9 +151,7 @@ export function createWorkSpecAttachmentSession(productId: Ref<number>, productC
     session.documentTypes.value = response.data
     // 只保留后端ENGINEERING_DOC父类及其二级项；停用项仍保留用于显式识别失效类型。
     session.documentTypes.value = session.documentTypes.value.filter((type) =>
-      type.dict_code === 'attachment_category'
-        ? type.item_key === 'ENGINEERING_DOC'
-        : docTypes.categoryKeyOfType(type.item_key) === 'ENGINEERING_DOC'
+      type.parentCode ? type.parentCode === 'ENGINEERING_DOC' : type.code === 'ENGINEERING_DOC',
     )
     return session.documentTypes.value
   }
@@ -249,7 +247,7 @@ export function createWorkSpecAttachmentSession(productId: Ref<number>, productC
     if (unfinished > 0)
       issues.push(`仍有 ${unfinished} 个附件上传未完成或尚未绑定，请等待完成或移除后再保存`)
     if (files.value.length) {
-      const active = new Set(engineeringTypes.value.map((type) => type.item_key))
+      const active = new Set(engineeringTypes.value.map((type) => type.code))
       const invalid = files.value.filter(
         (file) => file.documentType && !active.has(file.documentType)
       )

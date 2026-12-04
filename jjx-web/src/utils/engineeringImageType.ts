@@ -6,9 +6,10 @@
  * 识别不出返回空串，由操作人员手工选择；不猜、不默认第一项。
  */
 export interface EngineeringDocTypeOption {
-  item_key?: string
-  itemKey?: string
-  label?: string
+  /** 类型编码（后端 sys_attachment_type.type_code） */
+  code?: string
+  /** 类型名称 */
+  name?: string
 }
 
 const ALIASES: Record<string, string[]> = {
@@ -51,9 +52,9 @@ export function classifyEngineeringFile(
   let bestKey = ''
   let bestLength = 0
   for (const type of types) {
-    const key = type.item_key || type.itemKey || ''
+    const key = type.code || ''
     if (!key) continue
-    const candidates = [type.label || '', key, ...(ALIASES[key] || [])]
+    const candidates = [type.name || '', key, ...(ALIASES[key] || [])]
     for (const candidate of candidates) {
       const alias = normalize(candidate)
       if (alias.length < 2) continue

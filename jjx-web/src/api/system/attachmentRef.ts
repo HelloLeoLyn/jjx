@@ -143,15 +143,21 @@ export interface AttachmentDuplicateItem {
   sha256?: string
 }
 
-/** 资料类型字典项（GET /refs/document-types） */
+/** 附件类型（GET /refs/document-types）：树形表的平铺投影，一级分类 parentCode 为空 */
 export interface AttachmentDocumentTypeItem {
-  dict_code: string
-  item_key: string
-  label: string
-  is_active?: number
-  /** 二级类型带 {"parent":"general","sources":["inquiry",...]} */
-  ext_data?: string | Record<string, unknown> | null
-  sort_order?: number
+  typeId?: number
+  /** 编码；一级分类与二级类型共用同一命名空间 */
+  code: string
+  name: string
+  /** 上级分类编码；一级分类为 null/undefined */
+  parentCode?: string | null
+  parentName?: string | null
+  /** 是否从上传类型下拉中隐藏 */
+  hidden?: boolean
+  isActive?: number
+  sortOrder?: number
+  /** 可用来源编码（仅二级类型） */
+  sources?: string[]
 }
 
 export const attachmentRefApi = {

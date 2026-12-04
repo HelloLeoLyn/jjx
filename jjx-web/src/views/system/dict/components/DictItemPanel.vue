@@ -29,12 +29,6 @@
       <el-table-column v-if="isBrandDict" label="缩写" width="110" align="center">
         <template #default="{ row }">{{ parseAbbr(row.extData) || '—' }}</template>
       </el-table-column>
-      <el-table-column v-if="isAttachmentType" label="一级分类" width="120">
-        <template #default="{ row }">{{ extSummary(row).parent }}</template>
-      </el-table-column>
-      <el-table-column v-if="isAttachmentType" label="来源(sources)" min-width="200">
-        <template #default="{ row }">{{ extSummary(row).sources }}</template>
-      </el-table-column>
       <el-table-column label="排序" prop="sortOrder" width="80" align="center" />
       <el-table-column label="状态" prop="isActive" width="80" align="center">
         <template #default="{ row }">
@@ -111,23 +105,6 @@
         <el-form-item v-if="isBrandDict" label="缩写">
           <el-input v-model="brandAbbr" placeholder="首字母大写缩写，如 CHL / GC（可留空）" maxlength="8" />
         </el-form-item>
-        <template v-if="isAttachmentType">
-          <el-form-item label="一级分类" required>
-            <el-select v-model="extParent" placeholder="请选择一级分类(parent)" style="width: 100%">
-              <el-option v-for="c in categoryOptions" :key="c.value" :label="c.label" :value="c.value" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="来源" required>
-            <el-select
-              v-model="extSources"
-              multiple
-              placeholder="请选择可用来源(sources)"
-              style="width: 100%"
-            >
-              <el-option v-for="s in ATTACHMENT_SOURCES" :key="s.value" :label="s.label" :value="s.value" />
-            </el-select>
-          </el-form-item>
-        </template>
         <el-form-item label="排序" prop="sortOrder">
           <el-input-number v-model="itemForm.sortOrder" :min="0" :max="9999" style="width: 100%" />
         </el-form-item>
@@ -205,10 +182,6 @@ const handlePageSizeChange = () => {
   pageNum.value = 1
 }
 
-// ===== 附件资料类型字典：ext_data(parent + sources) 结构化编辑（dev-20261013-007） =====
-/** 仅 attachment_document_type 使用 ext_data；其它字典项不显示 ext_data（避免裸编 JSON 写坏） */
-const isAttachmentType = computed(() => props.dictCode === 'attachment_document_type')
-
 // ===== 物料品牌字典：ext_data(abbr) 品牌缩写（dev-20261107-014） =====
 /** 只对 brand 字典显示缩写列/输入；缩写存 ext_data.abbr，字典值与字典键不变。 */
 const isBrandDict = computed(() => props.dictCode === 'brand')
@@ -223,55 +196,6 @@ function chipStyle(hex: string) {
     ? { display: 'inline-block', width: '16px', height: '16px', borderRadius: '3px', backgroundColor: hex, border: '1px solid var(--el-border-color)' }
     : { display: 'inline-block', width: '16px', height: '16px', borderRadius: '3px', border: '1px dashed var(--el-border-color)' }
 }
-/** 可选来源（与后端 AttachmentSourcePolicy 白名单对齐） */
-const ATTACHMENT_SOURCES = [
-  { value: 'product', label: '产品' },
-  { value: 'inquiry', label: '询价单' },
-  { value: 'quotation', label: '报价单' },
-  { value: 'sales_order', label: '销售订单' },
-  { value: 'sample', label: '样品单' },
-  { value: 'purchase_order', label: '采购订单' },
-  { value: 'purchase_payment', label: '付款凭证' },
-  { value: 'production_order', label: '生产工单' },
-  { value: 'material', label: '物料' },
-]
-const categoryOptions = ref<Array<{ value: string; label: string }>>([])
-const extParent = ref('')
-const extSources = ref<string[]>([])
-
-async function loadCategoryOptions() {
-  if (!isAttachmentType.value || categoryOptions.value.length) return
-  try {
-    const res = await dictApi.getItems('attachment_category')
-    categoryOptions.value = (res.data || [])
-      .filter((it: SysDictItem) => it.isActive === CommonStatusEnum.NORMAL.value)
-      .map((it: SysDictItem) => ({ value: it.itemKey, label: it.label || it.itemKey }))
-  } catch {
-    categoryOptions.value = []
-  }
-}
-
-function parseExtData(ext?: string): { parent: string; sources: string[] } {
-  if (!ext) return { parent: '', sources: [] }
-  try {
-    const o = JSON.parse(ext)
-    return {
-      parent: typeof o?.parent === 'string' ? o.parent : '',
-      sources: Array.isArray(o?.sources) ? o.sources.map((s: any) => String(s)) : [],
-    }
-  } catch {
-    return { parent: '', sources: [] }
-  }
-}
-
-function extSummary(row: SysDictItem) {
-  const { parent, sources } = parseExtData(row.extData)
-  const pLabel = categoryOptions.value.find((c) => c.value === parent)?.label || parent || '—'
-  const sLabel =
-    sources.map((s) => ATTACHMENT_SOURCES.find((o) => o.value === s)?.label || s).join('、') || '—'
-  return { parent: pLabel, sources: sLabel }
-}
-
 // 字典项表单
 const itemDialogVisible = ref(false)
 const itemDialogTitle = ref('')
@@ -323,7 +247,6 @@ watch([() => props.active, () => props.dictCode], ([active]) => {
     itemDialogVisible.value = false
     pageNum.value = 1
     getItemList()
-    loadCategoryOptions()
   }
 }, { immediate: true })
 
@@ -340,11 +263,8 @@ const handleAdd = () => {
     sortOrder: 0,
     isActive: CommonStatusEnum.NORMAL.value,
   }
-  extParent.value = ''
-  extSources.value = []
   brandAbbr.value = ''
   colorHex.value = ''
-  loadCategoryOptions()
   itemDialogVisible.value = true
 }
 
@@ -361,9 +281,6 @@ const handleEdit = (row: SysDictItem) => {
     sortOrder: row.sortOrder,
     isActive: row.isActive,
   }
-  const { parent, sources } = parseExtData(row.extData)
-  extParent.value = parent
-  extSources.value = sources
   if (isBrandDict.value) {
     brandAbbr.value = parseAbbr(row.extData)
     itemForm.value.extData = row.extData
@@ -372,7 +289,6 @@ const handleEdit = (row: SysDictItem) => {
     colorHex.value = parseHex(row.extData)
     itemForm.value.extData = row.extData
   }
-  loadCategoryOptions()
   itemDialogVisible.value = true
 }
 
@@ -407,21 +323,6 @@ const submitItemForm = async () => {
   if (!itemFormRef.value) return
   await itemFormRef.value.validate(async (valid) => {
     if (!valid) return
-    // 附件资料类型：ext_data(parent+sources) 必填校验（与后端 AttachmentDocumentTypeService 对齐）
-    if (isAttachmentType.value) {
-      if (!extParent.value) {
-        ElMessage.warning('请选择一级分类（parent）')
-        return
-      }
-      if (!extSources.value.length) {
-        ElMessage.warning('请至少选择一个来源（sources）')
-        return
-      }
-      itemForm.value.extData = JSON.stringify({
-        parent: extParent.value,
-        sources: extSources.value,
-      })
-    }
     // 品牌字典：ext_data.abbr（首字母大写缩写）；留空则不写，命名规则自动回落中文名
     if (isBrandDict.value) {
       if (!isValidAbbr(brandAbbr.value)) {

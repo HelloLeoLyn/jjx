@@ -20,7 +20,7 @@ public class ProductCustomerDocumentService {
                    r.id AS ref_id,r.source_type AS biz_type,r.source_id AS biz_id,
                    r.product_id,r.product_code,r.document_type AS customer_doc_type,
                    r.display_name,r.sort_order,r.update_time AS ref_update_time,
-                   COALESCE(dt.label,r.document_type) AS category,
+                   COALESCE(dt.type_name,r.document_type) AS category,
                    CASE r.source_type WHEN 'inquiry' THEN '询价单' WHEN 'quotation' THEN '报价单'
                         WHEN 'sales_order' THEN '销售订单' WHEN 'sample' THEN '样品单' END AS sourceType,
                    CASE r.source_type WHEN 'inquiry' THEN i.inquiry_no WHEN 'quotation' THEN q.quotation_no
@@ -30,8 +30,7 @@ public class ProductCustomerDocumentService {
               JOIN product p ON p.product_id=?
                    AND (r.product_id=p.product_id OR (r.product_id IS NULL AND r.product_code=p.product_code))
                    AND (NULLIF(r.product_code,'') IS NULL OR r.product_code=p.product_code)
-              LEFT JOIN sys_dict_item dt ON dt.dict_code='attachment_document_type'
-                   AND dt.item_key=r.document_type AND dt.deleted=0
+              LEFT JOIN sys_attachment_type dt ON dt.type_code=r.document_type AND dt.deleted=0
               LEFT JOIN sales_inquiry i ON r.source_type='inquiry' AND r.source_id=i.inquiry_id AND i.deleted=0
               LEFT JOIN sales_quotation q ON r.source_type='quotation' AND r.source_id=q.quotation_id AND q.deleted=0
               LEFT JOIN sales_order o ON r.source_type IN ('sales_order','sample') AND r.source_id=o.order_id AND o.deleted=0

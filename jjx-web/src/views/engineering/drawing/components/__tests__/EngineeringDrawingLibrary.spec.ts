@@ -94,13 +94,12 @@ beforeEach(() => {
   api.get.mockResolvedValue(response())
   api.documentTypes.mockResolvedValue({
     data: [
-      { dict_code: 'attachment_category', item_key: 'ENGINEERING_DOC', label: '工程技术资料' },
-      ...['STRUCTURE_DRAWING', 'PANEL_DRAWING', 'BOM', 'WORK_INSTRUCTION'].map((item_key) => ({
-        dict_code: 'attachment_document_type',
-        item_key,
-        label: item_key,
-        is_active: 1,
-        ext_data: { parent: 'ENGINEERING_DOC', sources: ['product', 'work_spec'] },
+      { code: 'ENGINEERING_DOC', name: '工程技术资料' },
+      ...['STRUCTURE_DRAWING', 'PANEL_DRAWING', 'BOM', 'WORK_INSTRUCTION'].map((code) => ({
+        code,
+        name: code,
+        isActive: 1,
+        parentCode: 'ENGINEERING_DOC', sources: ['product', 'work_spec'],
       })),
     ],
   })

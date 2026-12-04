@@ -24,10 +24,10 @@ public class EngineeringImageQuery {
     /** 工程技术资料二级类型（含停用，历史文件仍要能显示标签）。 */
     public List<Map<String, Object>> documentTypes() {
         return jdbc.queryForList(
-                "SELECT item_key AS itemKey,label,JSON_UNQUOTE(JSON_EXTRACT(ext_data,'$.hidden')) AS hidden "
-                        + "FROM sys_dict_item WHERE dict_code='attachment_document_type' "
-                        + "AND deleted=0 AND JSON_UNQUOTE(JSON_EXTRACT(ext_data,'$.parent'))='ENGINEERING_DOC' "
-                        + "ORDER BY sort_order,item_id");
+                "SELECT t.type_code AS itemKey,t.type_name AS label,t.hidden AS hidden "
+                        + "FROM sys_attachment_type t JOIN sys_attachment_type p "
+                        + "ON p.type_id=t.parent_id AND p.deleted=0 AND p.type_code='ENGINEERING_DOC' "
+                        + "WHERE t.deleted=0 ORDER BY t.sort_order,t.type_id");
     }
 
     /** 产品/作业规范引用：2 表 JOIN（引用 + 附件），均在同一附件聚合内。 */

@@ -428,16 +428,14 @@ describe('工程字典和冻结分栏实际出纸', () => {
     })
     currentApi.documentTypes.mockResolvedValue({
       data: [
-        ...['WORK_INSTRUCTION', 'BOM', 'DISABLED_ENGINEERING'].map((item_key) => ({
-          dict_code: 'attachment_document_type',
-          item_key,
-          is_active: item_key === 'DISABLED_ENGINEERING' ? 0 : 1,
-          ext_data: { parent: 'ENGINEERING_DOC' },
+        ...['WORK_INSTRUCTION', 'BOM', 'DISABLED_ENGINEERING'].map((code) => ({
+          code,
+          isActive: code === 'DISABLED_ENGINEERING' ? 0 : 1,
+          parentCode: 'ENGINEERING_DOC',
         })),
         {
-          dict_code: 'attachment_document_type',
-          item_key: 'CUSTOMER_ORIGINAL',
-          ext_data: JSON.stringify({ parent: 'CUSTOMER_DOC' }),
+          code: 'CUSTOMER_ORIGINAL',
+          parentCode: 'CUSTOMER_DOC',
         },
       ],
     })

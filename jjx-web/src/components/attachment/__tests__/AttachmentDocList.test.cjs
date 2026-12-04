@@ -19,8 +19,8 @@ function harness(params = {}, overrides = {}) {
     listRefs: (...args) => { calls.push(['refs', ...args]); return (overrides.refs || (() => result([])))(...args) },
     refsByProduct: id => { calls.push(['product', id]); return (overrides.product || (() => result([])))(id) },
     documentTypes: () => { calls.push(['types']); return result([
-      { dict_code: 'attachment_category', item_key: 'ENGINEERING', label: '工程' },
-      { dict_code: 'attachment_document_type', item_key: 'DRAWING', label: '图纸', ext_data: { parent: 'ENGINEERING' } },
+      { code: 'ENGINEERING', name: '工程' },
+      { code: 'DRAWING', name: '图纸', parentCode: 'ENGINEERING' },
     ]) },
     downloadUrlByRef: id => `/refs/${id}/download`, previewUrlByRef: id => `/refs/${id}/preview`,
   }
@@ -69,7 +69,7 @@ function harness(params = {}, overrides = {}) {
       : vue.createSSRApp({ render, setup: () => ({ ...vue.toRefs(props), ...state }) })
     app.component('AttachmentTable', state.AttachmentTable)
     app.component('el-table', { props: ['data', 'emptyText'], setup(p, { slots }) { vue.provide('rows', vue.computed(() => p.data)); return () => vue.h('div', [!p.data.length ? p.emptyText : '', slots.default?.()]) } })
-    app.component('el-table-column', { props: ['label'], setup(p, { slots }) { const rows = vue.inject('rows'); return () => vue.h('div', [p.label, ...rows.value.map(row => slots.default?.({ row }))]) } })
+    app.component('el-table-column', { props: ['name'], setup(p, { slots }) { const rows = vue.inject('rows'); return () => vue.h('div', [p.name, ...rows.value.map(row => slots.default?.({ row }))]) } })
     for (const name of ['el-button', 'el-tag', 'el-divider', 'el-tooltip', 'el-option', 'el-option-group']) app.component(name, { setup: (_, { slots }) => () => vue.h('span', slots.default?.()) })
     app.component('el-dialog', { render: () => null })
     app.component('AttachmentDetailInfo', { render: () => null })
@@ -218,13 +218,13 @@ test('只读表保留「展示文件名」列；可写表已撤该列与行内�
   const props = { rows: [row], pending: [], sourceType: 'inquiry', documentTypes: h.state.documentTypes.value, canEdit: false }
   const doc = await h.html(), readonly = await h.html(props), editable = await h.html({ ...props, canEdit: true })
   // 只读表（AttachmentDocList）：仍含「展示文件名」
-  for (const label of ['原文件名', '展示文件名', '来源类型', '来源单号', '产品编码', '一级类型', '二级类型', '状态', '操作']) {
-    assert.ok(doc.includes(label), label)
+  for (const name of ['原文件名', '展示文件名', '来源类型', '来源单号', '产品编码', '一级类型', '二级类型', '状态', '操作']) {
+    assert.ok(doc.includes(name), name)
   }
   // 可写表（AttachmentRefList，两模式）：八列，已撤「展示文件名」，无行内改名输入
   for (const html of [readonly, editable]) {
-    for (const label of ['原文件名', '来源类型', '来源单号', '产品编码', '一级类型', '二级类型', '状态', '操作']) {
-      assert.ok(html.includes(label), label)
+    for (const name of ['原文件名', '来源类型', '来源单号', '产品编码', '一级类型', '二级类型', '状态', '操作']) {
+      assert.ok(html.includes(name), name)
     }
     assert.doesNotMatch(html, /展示文件名/)
   }
