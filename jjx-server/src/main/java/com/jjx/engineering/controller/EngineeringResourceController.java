@@ -16,6 +16,8 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class EngineeringResourceController {
     private final EngineeringResourceService service;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.service.DieRegisterPlanner registerPlanner;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.service.DieRegisterImportService registerImporter;
 
     @GetMapping("/screen-frames") @SaCheckPermission("engineering:screen-resource:view")
     public Result<Map<String,Object>> frames(@RequestParam(required=false) String keyword,@RequestParam(required=false) String status,
@@ -66,6 +68,17 @@ public class EngineeringResourceController {
         List<com.jjx.engineering.domain.dto.DieImportDTO> rows =
                 com.jjx.common.utils.ExcelUtils.importExcel(file, com.jjx.engineering.domain.dto.DieImportDTO.class);
         return Result.success(service.importDies(rows));
+    }
+
+    @Operation(summary = "存放登记表预演/导入（独立入口，保留标准模板导入）")
+    @SaCheckPermission("engineering:die:import")
+    @PostMapping("/dies/import-register")
+    public Result<Map<String,Object>> importRegister(@RequestParam org.springframework.web.multipart.MultipartFile file,
+            @RequestParam(defaultValue="true") boolean preview) throws Exception {
+        try(var input=file.getInputStream()) {
+            var plan=registerPlanner.read(input);
+            return Result.success(preview?plan.summary():registerImporter.apply(plan,false,com.jjx.system.utils.SecurityUtils.getUsername()));
+        }
     }
 
     @GetMapping("/{type}/by-product/{productId}") @SaCheckPermission(value={"engineering:die-resource:view","engineering:screen-resource:view"},mode=SaMode.OR)

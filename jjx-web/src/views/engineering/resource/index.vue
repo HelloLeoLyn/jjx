@@ -5,7 +5,7 @@
         <div class="header">
           <span>{{ tab === 'SCREEN' ? '历史网版台账' : '刀模管理' }}</span>
           <template v-if="tab !== 'SCREEN'">
-            <el-input v-model="keyword" clearable placeholder="编号/名称/用途/位置/备注" style="width:240px" @keyup.enter="search" @clear="search" />
+            <el-input v-model="keyword" clearable placeholder="编号/机种号/详情/位置/备注" style="width:240px" @keyup.enter="search" @clear="search" />
             <el-select v-model="dieStatus" clearable placeholder="全部状态" style="width:130px" @change="search">
               <el-option v-for="o in DieStatusEnum.items" :key="o.value" :label="o.label" :value="o.value" />
             </el-select>
@@ -36,7 +36,7 @@
           <el-table-column label="状态" width="100"><template #default="{row}"><el-tag :type="ScreenFrameStatusEnum.getTagProps(row.status).type">{{ ScreenFrameStatusEnum.getLabel(row.status) }}</el-tag></template></el-table-column>
           <el-table-column prop="current_plate_no" label="当前版面" width="150" />
           <el-table-column prop="plate_content" label="版面内容" min-width="180" show-overflow-tooltip />
-          <el-table-column label="关联产品" min-width="220"><template #default="{row}">{{ refText(row.product_refs) }}</template></el-table-column>
+          <el-table-column label="机种号" min-width="220"><template #default="{row}">{{ row.machine_models?.join('；') || '-' }}</template></el-table-column>
           <el-table-column prop="location" label="位置" width="120" />
           <TableActionColumn :actions="frameActions" width="80" display="text" @action="handleFrameAction" />
         </el-table>
@@ -56,12 +56,16 @@
           >
             <el-button type="warning" :loading="dieImporting">导入刀模</el-button>
           </el-upload>
+          <el-upload v-hasPermi="['engineering:die:import']" :show-file-list="false" accept=".xlsx,.xls" :before-upload="previewRegister">
+            <el-button type="warning" :loading="dieImporting">存放登记表导入</el-button>
+          </el-upload>
           <el-button v-hasPermi="['engineering:die-resource:view']" :loading="dieExporting" @click="exportDies">导出台账</el-button>
           <span class="muted">支持 Excel 批量导入，按刀模编号自动新增/更新</span>
         </div>
         <el-table :data="dies" v-loading="loading" border>
           <el-table-column prop="die_no" label="刀模编号" width="130" />
           <el-table-column prop="die_name" label="名称" min-width="150" />
+          <el-table-column prop="detail" label="刀模详情" min-width="200" show-overflow-tooltip />
           <el-table-column prop="purpose" label="用途" min-width="130" />
           <el-table-column prop="specification" label="规格" min-width="160" show-overflow-tooltip />
           <el-table-column prop="version" label="版本" width="80" />
@@ -69,7 +73,7 @@
           <el-table-column label="借用状态" width="90"><template #default="{row}"><el-tag v-if="row.is_borrowed" :type="DieUsageStatusEnum.getTagProps(DieUsageStatusEnum.BORROWED.value).type">{{ DieUsageStatusEnum.getLabel(DieUsageStatusEnum.BORROWED.value) }}</el-tag><span v-else>-</span></template></el-table-column>
           <el-table-column label="借用人" min-width="110"><template #default="{row}">{{ row.is_borrowed ? row.current_borrower || '-' : '-' }}</template></el-table-column>
           <el-table-column label="预计归还" width="120"><template #default="{row}">{{ row.is_borrowed ? row.current_due_date || '-' : '-' }}</template></el-table-column>
-          <el-table-column label="关联产品" min-width="220"><template #default="{row}">{{ refText(row.product_refs) }}</template></el-table-column>
+          <el-table-column label="机种号" min-width="220"><template #default="{row}">{{ row.machine_models?.join('；') || '-' }}</template></el-table-column>
           <el-table-column prop="quantity" label="数量" width="80" />
           <el-table-column prop="stock_in_date" label="入库日期" width="120" />
           <el-table-column prop="location" label="位置" min-width="140" show-overflow-tooltip />
@@ -119,25 +123,32 @@
     </el-drawer>
 
     <el-dialog v-model="dieVisible" :title="dieForm.dieId ? '编辑刀模' : '新增刀模'" width="600px">
-      <el-form :model="dieForm" label-width="90px"><el-form-item label="刀模编号" required><el-input v-model="dieForm.dieNo" /></el-form-item><el-form-item label="名称" required><el-input v-model="dieForm.dieName" /></el-form-item><el-form-item label="用途"><el-input v-model="dieForm.purpose" /></el-form-item><el-form-item label="规格"><el-input v-model="dieForm.specification" type="textarea" /></el-form-item><el-form-item label="版本"><el-input v-model="dieForm.version" /></el-form-item><el-form-item label="位置"><el-input v-model="dieForm.location" /></el-form-item><el-form-item label="关联产品"><el-select v-model="dieForm.productIds" multiple filterable remote :remote-method="searchProducts" :loading="productsLoading" placeholder="输入至少 2 个字符搜索产品" style="width:100%"><el-option v-for="p in products" :key="p.productId" :value="p.productId" :label="productLabel(p)" /></el-select></el-form-item></el-form>
+      <el-form :model="dieForm" label-width="90px"><el-form-item label="刀模编号" required><el-input v-model="dieForm.dieNo" readonly placeholder="自动生成 DM-000001" /></el-form-item><el-form-item label="名称" required><el-input v-model="dieForm.dieName" /></el-form-item><el-form-item label="用途"><el-input v-model="dieForm.purpose" /></el-form-item><el-form-item label="规格"><el-input v-model="dieForm.specification" type="textarea" /></el-form-item><el-form-item label="版本"><el-input v-model="dieForm.version" /></el-form-item><el-form-item label="位置"><el-input v-model="dieForm.location" /></el-form-item><el-form-item label="刀模详情"><el-input v-model="dieForm.detail" type="textarea" maxlength="500" /></el-form-item><el-form-item label="备注"><el-input v-model="dieForm.remark" type="textarea" maxlength="500" /></el-form-item><el-form-item label="关联机种号"><el-select v-model="dieForm.machineModels" multiple filterable allow-create default-first-option remote :remote-method="searchProducts" :loading="productsLoading" placeholder="输入机种号回车，可关联尚未建档机种" style="width:100%"><el-option v-for="p in products.filter(p=>p.machineModel)" :key="p.machineModel" :value="p.machineModel" :label="p.machineModel" /></el-select></el-form-item></el-form>
       <template #footer><el-button @click="dieVisible=false">取消</el-button><el-button type="primary" @click="saveDie">保存</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="actionVisible" title="刀模维护" width="520px"><el-form label-width="90px"><el-form-item label="动作"><el-select v-model="actionForm.actionType"><el-option v-for="a in DieActionEnum.items" :key="a.value" :value="a.value" :label="a.label" /></el-select></el-form-item><el-form-item v-if="actionForm.actionType === DieActionEnum.REMAKE.value" label="新刀模编号" required><el-input v-model="actionForm.newDieNo" /></el-form-item><el-form-item label="说明"><el-input v-model="actionForm.description" type="textarea" /></el-form-item></el-form><template #footer><el-button @click="actionVisible=false">取消</el-button><el-button type="primary" :loading="actionSaving" @click="saveAction">确认</el-button></template></el-dialog>
+    <el-dialog v-model="actionVisible" title="刀模维护" width="520px"><el-form label-width="90px"><el-form-item label="动作"><el-select v-model="actionForm.actionType"><el-option v-for="a in DieActionEnum.items" :key="a.value" :value="a.value" :label="a.label" /></el-select></el-form-item><el-form-item v-if="actionForm.actionType === DieActionEnum.REMAKE.value" label="新刀模编号" required><el-input model-value="自动生成下一个DM编号" readonly /></el-form-item><el-form-item label="说明"><el-input v-model="actionForm.description" type="textarea" /></el-form-item></el-form><template #footer><el-button @click="actionVisible=false">取消</el-button><el-button type="primary" :loading="actionSaving" @click="saveAction">确认</el-button></template></el-dialog>
     <el-dialog v-model="importVisible" :title="importTitle" width="560px">
+      <template v-if="importResult?.groups != null">
+        <el-alert :title="`${registerPreview ? '预演' : '导入完成'}：${importResult.total}行，${importResult.groups}组刀模，${importResult.relations}条关联，错误${importResult.errors?.length || 0}条，跳过${importResult.skipped?.length || 0}行`" :type="importResult.failed ? 'warning' : 'success'" :closable="false" />
+        <el-table :data="registerIssues.slice((issuePage-1)*50,issuePage*50)" height="320" border style="margin-top:12px">
+          <el-table-column prop="kind" label="类型" width="70" /><el-table-column prop="line" label="Excel行" width="85" /><el-table-column prop="machineModel" label="机种号" width="130" /><el-table-column prop="reason" label="说明" min-width="240" />
+        </el-table>
+        <pagination v-if="registerIssues.length" v-model:page="issuePage" :limit="50" :total="registerIssues.length" />
+      </template>
       <el-alert
-        v-if="importResult"
+        v-if="importResult && importResult.groups == null"
         :type="importResult.failed > 0 ? 'warning' : 'success'"
         :closable="false"
         show-icon
         :title="`共 ${importResult.total} 行：新增 ${importResult.inserted} / 更新 ${importResult.updated}${importResult.plates != null ? ` / 版面 ${importResult.plates}` : ''} / 失败 ${importResult.failed}`"
         style="margin-bottom: 12px"
       />
-      <div v-if="importResult?.errors?.length">
+      <div v-if="importResult?.groups == null && importResult?.errors?.length">
         <p class="muted">失败明细（最多 20 条）：</p>
         <ul class="err-list"><li v-for="(e, i) in importResult.errors" :key="i">{{ e }}</li></ul>
       </div>
-      <template #footer><el-button type="primary" @click="importVisible = false">知道了</el-button></template>
+      <template #footer><el-button v-if="registerPreview && importResult?.groups > 0" type="warning" :loading="dieImporting" @click="confirmRegisterImport">确认导入明确组</el-button><el-button type="primary" @click="importVisible = false">关闭</el-button></template>
     </el-dialog>
 
     <el-dialog v-model="historyVisible" title="维护履历" width="760px"><el-table :data="history" border><el-table-column prop="operate_time" label="时间" width="170"/><el-table-column label="动作" width="100"><template #default="{row}">{{ maintenanceActionLabel(row.action_type) }}</template></el-table-column><el-table-column label="原状态" width="100"><template #default="{row}">{{ resourceStatusLabel(row.before_status) }}</template></el-table-column><el-table-column label="新状态" width="100"><template #default="{row}">{{ resourceStatusLabel(row.after_status) }}</template></el-table-column><el-table-column prop="operator" label="操作人" width="100"/><el-table-column prop="description" label="说明" min-width="180"/></el-table></el-dialog>
@@ -189,7 +200,7 @@ function resourceStatusLabel(value:string){return DieStatusEnum.getItem(value)?.
 const borrowVisible=ref(false),borrowSaving=ref(false),borrowDieRow=ref<any>(null),borrowForm=reactive<any>({borrower:'',quantity:1,dueDate:'',orderNo:'',remark:''})
 const borrowMaximum=computed(()=>borrowDieRow.value?.quantity==null?99:Math.max(1,Number(borrowDieRow.value.quantity)))
 const drawingVisible=ref(false),drawings=ref<any[]>([]),drawingDie=ref<any>(null),drawingLoading=ref(false),drawingUploading=ref(false)
-const dieForm=reactive<any>({productIds:[]}),actionForm=reactive<any>({actionType:DieActionEnum.REPAIR.value,description:'',newDieNo:''})
+const dieForm=reactive<any>({machineModels:[]}),actionForm=reactive<any>({actionType:DieActionEnum.REPAIR.value,description:'',newDieNo:''})
 const history=ref<any[]>([]),actionDieId=ref(0)
 const frameActions:TableAction<any>[]=[
   {key:'history',label:'履历',permission:'engineering:screen-resource:view'},
@@ -222,6 +233,7 @@ async function onDieFile(file:File){
   dieImporting.value=true
   try{
     const res:any=await api.importDies(file)
+    registerPreview.value=false
     importResult.value=res?.data||null
     importTitle.value='刀模导入结果'
     importVisible.value=true
@@ -231,6 +243,26 @@ async function onDieFile(file:File){
   }catch(e:any){ElMessage.error(e?.message||'导入失败')}
   finally{dieImporting.value=false}
   return false
+}
+const registerPreview=ref(false),registerFile=ref<File|null>(null),issuePage=ref(1)
+const registerIssues=computed(()=>[
+  ...(importResult.value?.errors||[]).map((x:any)=>({...x,kind:'错误'})),
+  ...(importResult.value?.warnings||[]).map((x:any)=>({...x,kind:'告警'})),
+  ...(importResult.value?.skipped||[]).map((x:any)=>({...x,kind:'跳过'})),
+])
+async function previewRegister(file:File){
+  dieImporting.value=true
+  try{const res:any=await api.importDieRegister(file,true);registerFile.value=file;registerPreview.value=true;issuePage.value=1;importResult.value=res?.data;importTitle.value='存放登记表预演';importVisible.value=true}
+  catch(e:any){ElMessage.error(e?.message||'预演失败')}
+  finally{dieImporting.value=false}
+  return false
+}
+async function confirmRegisterImport(){
+  if(!registerFile.value)return
+  dieImporting.value=true
+  try{const res:any=await api.importDieRegister(registerFile.value,false);importResult.value=res?.data;registerPreview.value=false;importTitle.value='存放登记表导入结果';await load()}
+  catch(e:any){ElMessage.error(e?.message||'导入失败')}
+  finally{dieImporting.value=false}
 }
 function dataOf(r:any){return r?.data ?? r ?? []}
 function refs(s?:string){return (s||'').split('||').filter(Boolean).map(x=>{const [id,...rest]=x.split(':');return {product_id:Number(id),product_code_name:rest.join(':')}})}
@@ -260,7 +292,7 @@ function search(){if(tab.value==='SCREEN')framePage.pageNum=1;else diePage.pageN
 function searchFrames(){framePage.pageNum=1;load()}
 function resetFrameQuery(){Object.assign(frameQuery,{frameNo:'',frameType:'',mesh:'',location:'',plateNo:'',content:'',productKeyword:'',status:''});framePage.pageNum=1;load()}
 function productLabel(p:any){return p.productCodeName||`${p.productCode||''} ${p.productName||''}`.trim()}
-function normalizeProduct(p:any){return {productId:Number(p.productId??p.product_id),productCode:p.productCode??p.product_code,productName:p.productName??p.product_name,productCodeName:p.productCodeName??p.product_code_name}}
+function normalizeProduct(p:any){return {productId:Number(p.productId??p.product_id),productCode:p.productCode??p.product_code,productName:p.productName??p.product_name,productCodeName:p.productCodeName??p.product_code_name,machineModel:p.machineModel??p.machine_model}}
 function mergeProducts(items:any[]){const merged=new Map(products.value.map(p=>[Number(p.productId),p]));items.map(normalizeProduct).filter(p=>Number.isFinite(p.productId)).forEach(p=>merged.set(p.productId,p));products.value=[...merged.values()]}
 async function searchProducts(query:string){
   const q=query.trim()
@@ -275,7 +307,11 @@ async function searchProducts(query:string){
     if(seq===productSearchSeq)mergeProducts(items)
   }finally{if(seq===productSearchSeq)productsLoading.value=false}
 }
-async function openDie(row?:any){let linked:any[]=[];if(row){linked=dataOf(await api.products('DIE',row.die_id));mergeProducts(linked)}const ids=linked.map((x:any)=>Number(x.product_id??x.productId));Object.assign(dieForm,row?{dieId:row.die_id,dieNo:row.die_no,dieName:row.die_name,purpose:row.purpose,specification:row.specification,version:row.version,location:row.location,productIds:ids}:{dieId:null,dieNo:'',dieName:'',purpose:'',specification:'',version:'',location:'',productIds:[]});dieVisible.value=true}
+async function openDie(row?:any){
+  const linked:any[]=row?dataOf(await api.products('DIE',row.die_id)):[]
+  Object.assign(dieForm,row?{dieId:row.die_id,dieNo:row.die_no,dieName:row.die_name,purpose:row.purpose,specification:row.specification,version:row.version,location:row.location,detail:row.detail,remark:row.remark,machineModels:linked.map(x=>x.machine_model).filter(Boolean)}:{dieId:null,dieNo:'',dieName:'',purpose:'',specification:'',version:'',location:'',detail:'',remark:'',machineModels:[]})
+  dieVisible.value=true
+}
 async function saveDie(){await api.saveDie(dieForm);ElMessage.success('已保存');dieVisible.value=false;load()}
 let actionRequest=0
 async function openAction(row:any){

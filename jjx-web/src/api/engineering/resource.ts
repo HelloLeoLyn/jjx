@@ -39,6 +39,11 @@ export const engineeringResourceApi = {
     fd.append('file', file)
     return request.post(`${base}/dies/import`, fd, { headers: { 'Content-Type': 'multipart/form-data' } })
   },
+  importDieRegister: (file: File, preview = true) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return request.post(`${base}/dies/import-register`, fd, { params: { preview } })
+  },
   products: (type: string, id: number) => request.get(`${base}/${type}/${id}/products`),
   /** 反查：某产品关联的工程资源（目前支持 DIE 刀模；dev-20260929-023） */
   byProduct: (type: string, productId: number) => request.get(`${base}/${type}/by-product/${productId}`),

@@ -23,9 +23,15 @@ import java.util.List;
 import java.util.Map;
 
 @Service
-@RequiredArgsConstructor
 public class EngineeringResourceService {
     private final JdbcTemplate jdbc;
+    private final com.jjx.engineering.repository.EngineeringDieModelRepository dieModels;
+    private final com.jjx.engineering.query.EngineeringDieModelQuery dieQuery;
+    public EngineeringResourceService(JdbcTemplate jdbc) {
+        this.jdbc=jdbc;
+        this.dieModels=new com.jjx.engineering.repository.EngineeringDieModelRepository(jdbc);
+        this.dieQuery=new com.jjx.engineering.query.EngineeringDieModelQuery(jdbc);
+    }
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.repository.EngineeringDieUsageRepository dieUsages;
 
     /**
@@ -127,27 +133,8 @@ public class EngineeringResourceService {
         int ps = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 200);
         List<Object> args = new ArrayList<>();
         String extra = dieFilter(keyword, status, onlyBorrowed, args);
-        String from = """
-            FROM engineering_die d
-            LEFT JOIN engineering_resource_product_rel pr ON pr.resource_type=? AND pr.resource_id=d.die_id AND pr.is_active=1
-            LEFT JOIN product p ON p.product_id=pr.product_id
-            WHERE d.del_flag='0'
-            """;
-        List<Object> countArgs = new ArrayList<>();
-        countArgs.add(ResourceType.DIE.name());
-        countArgs.addAll(args);
-        Integer total = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM engineering_die d WHERE d.del_flag='0'" + extra, Integer.class, args.toArray());
-        List<Object> pageArgs = new ArrayList<>();
-        String usageColumns = dieUsageColumns(pageArgs);
-        pageArgs.addAll(countArgs);
-        pageArgs.add(ps);
-        pageArgs.add((pn - 1) * ps);
-        List<Map<String, Object>> records = jdbc.queryForList("""
-                SELECT d.*,GROUP_CONCAT(DISTINCT CONCAT(pr.product_id, ':', p.product_code, ' ', p.product_name)
-                  ORDER BY p.product_code SEPARATOR '||') product_refs,
-                """ + usageColumns + from + extra + " GROUP BY d.die_id ORDER BY d.die_no LIMIT ? OFFSET ?",
-                pageArgs.toArray());
+        Integer total=dieQuery.count(extra,args);
+        List<Map<String,Object>> records=dieQuery.dieRows(extra,args,ps,(pn-1)*ps);
         Map<String, Object> result = new java.util.LinkedHashMap<>();
         for(var row:records) {
             Object value=row.get("is_borrowed");
@@ -159,37 +146,8 @@ public class EngineeringResourceService {
     }
 
     /** 刀模筛选条件（列表与导出共用）：返回 WHERE 之后片段，参数按顺序追加到 args。 */
-    private String dieFilter(String keyword, String status, Boolean onlyBorrowed, List<Object> args) {
-        StringBuilder extra = new StringBuilder();
-        if (keyword != null && !keyword.isBlank()) {
-            extra.append(" AND (d.die_no LIKE ? OR d.die_name LIKE ? OR d.purpose LIKE ? OR d.location LIKE ? OR d.remark LIKE ?)");
-            String like = "%" + keyword.trim() + "%";
-            for (int i = 0; i < 5; i++) {
-                args.add(like);
-            }
-        }
-        if (status != null && !status.isBlank()) {
-            DieStatus.valueOf(status);
-            extra.append(" AND d.status=?");
-            args.add(status);
-        }
-        if(Boolean.TRUE.equals(onlyBorrowed)) {
-            extra.append(" AND EXISTS (SELECT 1 FROM engineering_die_usage WHERE die_id=d.die_id AND ")
-                    .append(com.jjx.engineering.repository.EngineeringDieUsageRepository.UNRETURNED).append(")");
-            args.add(DieUsageStatus.BORROWED.name());
-        }
-        return extra.toString();
-    }
-
-    /** 列表读模型派生字段：复用017未归还谓词；索引(die_id,status)，不JOIN展开借用行。
-     * 历史存在多条未归还时，借用人和日期均取同一最新usage_id，刀模仍只返回一行。 */
-    private String dieUsageColumns(List<Object> args) {
-        String active=" FROM engineering_die_usage WHERE die_id=d.die_id AND "
-                +com.jjx.engineering.repository.EngineeringDieUsageRepository.UNRETURNED;
-        for(int i=0;i<3;i++)args.add(DieUsageStatus.BORROWED.name());
-        return "EXISTS (SELECT 1"+active+") AS is_borrowed,"
-                +"(SELECT borrower"+active+" ORDER BY usage_id DESC LIMIT 1) AS current_borrower,"
-                +"(SELECT due_date"+active+" ORDER BY usage_id DESC LIMIT 1) AS current_due_date ";
+    private String dieFilter(String keyword,String status,Boolean onlyBorrowed,List<Object> args) {
+        return dieQuery.filter(keyword,status,onlyBorrowed,args);
     }
 
     /**
@@ -204,17 +162,7 @@ public class EngineeringResourceService {
     public void exportDies(String keyword, String status, Boolean onlyBorrowed, jakarta.servlet.http.HttpServletResponse response) {
         List<Object> args = new ArrayList<>();
         String extra = dieFilter(keyword, status, onlyBorrowed, args);
-        List<Object> sqlArgs = new ArrayList<>();
-        sqlArgs.add(ResourceType.DIE.name());
-        sqlArgs.addAll(args);
-        List<Map<String, Object>> rows = jdbc.queryForList("""
-                SELECT d.*,GROUP_CONCAT(DISTINCT CONCAT(pr.product_id, ':', p.product_code, ' ', p.product_name)
-                  ORDER BY p.product_code SEPARATOR '||') product_refs
-                FROM engineering_die d
-                LEFT JOIN engineering_resource_product_rel pr ON pr.resource_type=? AND pr.resource_id=d.die_id AND pr.is_active=1
-                LEFT JOIN product p ON p.product_id=pr.product_id
-                WHERE d.del_flag='0'
-                """ + extra + " GROUP BY d.die_id ORDER BY d.die_no", sqlArgs.toArray());
+        List<Map<String,Object>> rows = dieQuery.dieRows(extra,args,null,null);
         if (rows.isEmpty()) {
             throw new BusinessException("导出数据为空");
         }
@@ -271,14 +219,20 @@ public class EngineeringResourceService {
     @Transactional
     public Long saveDie(Map<String, Object> body) {
         Long id = longValue(body.get("dieId"));
-        String no = required(body, "dieNo"); String name = required(body, "dieName");
+        String no = id==null ? dieModels.nextNumber() : dieModels.existingNumber(id); String name = text(body.get("dieName")); if(name==null||name.isBlank())name=no;
         if (id == null) {
             id = insertDie(no, name, text(body.get("purpose")), text(body.get("specification")), text(body.get("version")), text(body.get("location")), null, text(body.get("remark")));
         } else {
             jdbc.update("UPDATE engineering_die SET die_no=?,die_name=?,purpose=?,specification=?,version=?,location=?,remark=?,update_by=? WHERE die_id=? AND del_flag='0'",
                     no,name,text(body.get("purpose")),text(body.get("specification")),text(body.get("version")),text(body.get("location")),text(body.get("remark")),username(),id);
         }
-        syncProducts(ResourceType.DIE, id, productIds(body), text(body.get("purpose")));
+        if(body.containsKey("detail")) {
+            String detail=text(body.get("detail"));
+            if(detail!=null&&detail.length()>500)throw new BusinessException("刀模详情不能超过500字");
+            jdbc.update("UPDATE engineering_die SET detail=? WHERE die_id=?",detail,id);
+        }
+        if(body.containsKey("machineModels")) dieModels.replace(id,machineModels(body),text(body.get("purpose")),username());
+        else syncProducts(ResourceType.DIE, id, productIds(body), text(body.get("purpose")));
         return id;
     }
 
@@ -297,10 +251,11 @@ public class EngineeringResourceService {
         }
         String description = text(body.get("description"));
         if (action == ActionType.REMAKE) {
-            String newNo = required(body, "newDieNo");
+            String newNo = dieModels.nextNumber();
             Long successor = insertDie(newNo, die.name(), die.purpose(),
                     die.specification(), die.version(), die.location(), dieId, description);
-            jdbc.update("INSERT INTO engineering_resource_product_rel(resource_type,resource_id,product_id,purpose,is_active,create_by) SELECT resource_type,?,product_id,purpose,is_active,? FROM engineering_resource_product_rel WHERE resource_type=? AND resource_id=? AND is_active=1",
+            dieModels.copyDetail(dieId,successor);
+            jdbc.update("INSERT INTO engineering_resource_product_rel(resource_type,resource_id,product_id,machine_model,purpose,is_active,create_by) SELECT resource_type,?,product_id,machine_model,purpose,is_active,? FROM engineering_resource_product_rel WHERE resource_type=? AND resource_id=? AND is_active=1",
                     successor, username(), ResourceType.DIE.name(), dieId);
             jdbc.update("UPDATE engineering_die SET status=?,update_by=? WHERE die_id=?", DieStatus.REPLACED.name(), username(), dieId);
             log(ResourceType.DIE, dieId, action, before.name(), DieStatus.REPLACED.name(), ResourceType.DIE, successor, description);
@@ -320,7 +275,7 @@ public class EngineeringResourceService {
 
     public List<Map<String, Object>> products(String type, Long id) {
         ResourceType.valueOf(type);
-        return jdbc.queryForList("SELECT r.product_id,p.product_code,p.product_name,r.purpose FROM engineering_resource_product_rel r JOIN product p ON p.product_id=r.product_id WHERE r.resource_type=? AND r.resource_id=? AND r.is_active=1 ORDER BY p.product_code", type, id);
+        return dieQuery.products(type,id);
     }
 
     /**
@@ -329,11 +284,7 @@ public class EngineeringResourceService {
     public List<Map<String, Object>> resourcesByProduct(String type, Long productId) {
         ResourceType rt = ResourceType.valueOf(type);
         if (rt == ResourceType.DIE) {
-            return jdbc.queryForList("SELECT d.die_id AS resourceId,d.die_no AS resourceNo,d.die_name AS resourceName,"
-                    + " d.specification,d.version,d.location,d.status,r.purpose"
-                    + " FROM engineering_resource_product_rel r"
-                    + " JOIN engineering_die d ON d.die_id=r.resource_id AND d.del_flag='0'"
-                    + " WHERE r.resource_type='DIE' AND r.product_id=? AND r.is_active=1 ORDER BY d.die_no", productId);
+            return dieQuery.byProduct(productId);
         }
         return List.of();
     }
@@ -343,7 +294,8 @@ public class EngineeringResourceService {
         ResourceType resourceType = ResourceType.valueOf(type);
         if (resourceType != ResourceType.DIE)
             throw new BusinessException("菲林和网版的适用产品由图案关联确定");
-        syncProducts(resourceType, id, productIds(body), text(body.get("purpose")));
+        if(body.containsKey("machineModels")) dieModels.replace(id,machineModels(body),text(body.get("purpose")),username());
+        else syncProducts(resourceType, id, productIds(body), text(body.get("purpose")));
     }
 
     public List<Map<String, Object>> maintenance(String type, Long id) {
@@ -598,7 +550,13 @@ public class EngineeringResourceService {
         }, key); return key.getKey().longValue();
     }
 
+    private List<String> machineModels(Map<String,Object> body) {
+        Object raw=body.get("machineModels");if(!(raw instanceof List<?> list))throw new BusinessException("关联机种号格式错误");
+        List<String> models=list.stream().map(v->com.jjx.engineering.service.DieRegisterPlanner.normalize(String.valueOf(v))).filter(v->!v.isBlank()).distinct().toList();
+        if(models.stream().anyMatch(v->v.length()>50))throw new BusinessException("机种号不能超过50字符");return models;
+    }
     private void syncProducts(ResourceType type, Long id, List<Long> productIds, String purpose) {
+        if(type==ResourceType.DIE) {dieModels.replace(id,dieModels.modelsForProducts(productIds),purpose,username());return;}
         jdbc.update("UPDATE engineering_resource_product_rel SET is_active=0 WHERE resource_type=? AND resource_id=?", type.name(), id);
         for (Long productId : productIds) {
             Integer exists = jdbc.queryForObject("SELECT COUNT(*) FROM product WHERE product_id=?", Integer.class, productId);

@@ -33,11 +33,11 @@ class EngineeringDieListTest {
         db=new JdbcTemplate(source);
         for(String table:List.of("engineering_die","engineering_die_usage","engineering_resource_maintenance"))
             db.execute("CREATE TABLE "+table+" LIKE jjx_erp_db."+table);
-        db.execute("CREATE TABLE product(product_id BIGINT PRIMARY KEY,product_code VARCHAR(64),product_name VARCHAR(100))");
-        db.execute("CREATE TABLE engineering_resource_product_rel(resource_type VARCHAR(32),resource_id BIGINT,product_id BIGINT,is_active INT)");
+        db.execute("CREATE TABLE product(product_id BIGINT PRIMARY KEY,product_code VARCHAR(64),product_name VARCHAR(100),machine_model VARCHAR(50))");
+        db.execute("CREATE TABLE engineering_resource_product_rel(resource_type VARCHAR(32),resource_id BIGINT,product_id BIGINT,machine_model VARCHAR(50),is_active INT)");
         db.update("INSERT INTO engineering_die(die_id,die_no,die_name,status,quantity,del_flag) VALUES(1,'D01','刀模甲',?,3,'0'),(2,'D02','刀模乙',?,3,'0'),(3,'D03','刀模丙',?,3,'0'),(4,'D04','删除刀模',?,3,'1')",DieStatus.AVAILABLE.name(),DieStatus.AVAILABLE.name(),DieStatus.STOPPED.name(),DieStatus.AVAILABLE.name());
-        db.update("INSERT INTO product VALUES(11,'P11','产品甲'),(12,'P12','产品乙')");
-        db.update("INSERT INTO engineering_resource_product_rel VALUES('DIE',1,11,1),('DIE',1,12,1)");
+        db.update("INSERT INTO product VALUES(11,'P11','产品甲','P-011'),(12,'P12','产品乙','P-012')");
+        db.update("INSERT INTO engineering_resource_product_rel VALUES('DIE',1,11,'P-011',1),('DIE',1,12,'P-012',1)");
         service=new EngineeringResourceService(db);ReflectionTestUtils.setField(service,"dieUsages",new EngineeringDieUsageRepository(db));
         tx=new TransactionTemplate(new DataSourceTransactionManager(source));
     }
@@ -86,7 +86,7 @@ class EngineeringDieListTest {
         usage(2,1,"新借用",DieUsageStatus.BORROWED.name(),null,null);
         var page=service.pageDies(null,null,true,1,20);assertEquals(1,page.get("total"));assertEquals(1,rows(page).size());
         var row=rows(page).getFirst();assertEquals("新借用",row.get("current_borrower"));assertNull(row.get("current_due_date"));
-        assertTrue(row.get("product_refs").toString().contains("P11"));assertTrue(row.get("product_refs").toString().contains("P12"));
+        assertTrue(row.get("product_refs").toString().contains("P-011"));assertTrue(row.get("product_refs").toString().contains("P-012"));
     }
     @Test void filteredCountPaginationAndExportUseIdenticalBorrowedDefinition() throws Exception {
         usage(1,1,"甲",DieUsageStatus.BORROWED.name(),null,null);usage(2,3,"丙",DieUsageStatus.BORROWED.name(),null,null);
