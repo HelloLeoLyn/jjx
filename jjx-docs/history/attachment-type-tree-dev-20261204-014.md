@@ -56,6 +56,22 @@
 
 未执行原因：备份须用户手工完成；重启服务不能由实现过程自动顺带。
 
+## 回滚（仅在尚未重启、确认要退回旧实现时使用）
+
+迁移是"加法 + 逻辑下线"：新表独立、旧字典行只是 `deleted=1`。要退回旧实现，按相反顺序执行：
+
+```sql
+UPDATE sys_dict      SET deleted=0 WHERE dict_code IN ('attachment_category','attachment_document_type');
+UPDATE sys_dict_item SET deleted=0 WHERE dict_code IN ('attachment_category','attachment_document_type');
+DELETE rm FROM sys_role_menu rm JOIN sys_menu m ON m.menu_id=rm.menu_id
+ WHERE m.path='attachment-type' OR m.perms='system:attachment-type:edit';
+DELETE FROM sys_menu WHERE path='attachment-type' OR perms='system:attachment-type:edit';
+DROP TABLE sys_attachment_type_source;
+DROP TABLE sys_attachment_type;
+```
+
+记账回退不自动做：`sys_config` 里 `ops.schema.applied` 与 `ops.schema.file.450` 需人工删除对应记录，再回退代码提交。**迁移一旦执行，必须尽快重启后端**——运行中的旧包只读字典表，旧行下线后附件类型下拉会变空。
+
 ## 遗留
 
 1）读接口字段已改变（`item_key/label/ext_data` → `code/name/parentCode/sources`），本仓消费方已全部改造；仓库外调用方需同步。
