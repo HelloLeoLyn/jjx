@@ -437,12 +437,12 @@ function goMakePlate(row: KitShortage) {
     })
     return
   }
-  router.push({
-    path: '/engineering/print-resources',
-    query: /^(SCREEN_PLATE|FILM_COPY):STYLE:\d+$/.test(row.resourceKey || '')
-      ? { filmNo: row.resourceCode || undefined }
-      : { versionId: row.resourceKey || undefined },
-  })
+  if (!/^(SCREEN_PLATE|FILM_COPY):STYLE:\d+$/.test(row.resourceKey || '')) {
+    // 旧印刷模型的图案版本缺口已随模型退役（任务码 dev-20261204-005），不再带 versionId 跳到网版作业。
+    ElMessage.warning('该缺口来自旧印刷模型（图案版本），已退役；请在工艺路线印刷工序按样式重新绑定网版')
+    return
+  }
+  router.push({ path: '/engineering/print-resources', query: { filmNo: row.resourceCode || undefined } })
 }
 
 onMounted(() => {

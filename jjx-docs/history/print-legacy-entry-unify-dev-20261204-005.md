@@ -17,6 +17,7 @@
 3）旧菲林三页改为跳转页：菲林片 → 实体底片，菲林图案/菲林拼版 → 菲林档案；`/product/film-*` 三条静态路由改成同目标 redirect，旧书签不 404。
 4）删除只服务旧页的 9 个组件/composable、1 个打印死组件与 4 个对应 spec；`api/product/film.ts` 删除 `printingArtworkApi`、`filmLayoutApi`、`screenPlatePatternApi` 三组导出；`components.d.ts` 同步去掉 PrintFilmMultiSelector。
 5）`printResources.spec.ts` 删除两条旧来源上下文用例与 artwork mock；vue-router mock 改为保留原模块导出（路由表被间接引入后需要 createRouter）。
+6）生产 → 印刷齐套「去制版」跳转：新模型缺口仍带 `filmNo` 打开制版；旧图案版本缺口不再带 `versionId` 跳转（该参数已无接收方），改为提示到工艺路线按样式重绑。
 
 ## 验证
 
