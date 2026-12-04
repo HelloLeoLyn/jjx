@@ -5,6 +5,12 @@
       <el-button v-hasPermi="['engineering:routing:add']" type="primary" @click="add"
         >新增工艺路线</el-button
       >
+      <el-button
+        v-hasPermi="['engineering:film:view']"
+        style="margin-left: 8px"
+        @click="gapVisible = true"
+        >待晒版</el-button
+      >
       <el-table v-loading="loading" :data="rows" :row-key="rowKey" style="margin-top: 16px">
         <el-table-column prop="productCode" label="产品/对象编码" min-width="160" />
         <el-table-column prop="productName" label="产品/对象名称" min-width="160" />
@@ -94,6 +100,7 @@
       @approve="approvePass"
       @reject="approveReject"
     />
+    <RoutePlateGapDialog v-model="gapVisible" />
     <TraceTimeline v-model="traceVisible" biz-type="routing" :biz-id="String(traceId || '')" />
   </div>
 </template>
@@ -113,6 +120,7 @@ import RouteApproveDialog from './components/RouteApproveDialog.vue'
 import RouteSearch from './components/RouteSearch.vue'
 import RouteFormDialog from './components/RouteFormDialog.vue'
 import RouteDetailDialog from './components/RouteDetailDialog.vue'
+import RoutePlateGapDialog from './components/RoutePlateGapDialog.vue'
 import type { ProductQueryParams } from '@/types/product'
 import type { EngineeringRoutingVO } from '@/types/product/routing'
 type Version = EngineeringRoutingVO & { canSetCurrent: boolean }
@@ -143,6 +151,7 @@ const query = reactive({
   approveStatus: undefined as number | undefined,
 })
 const rows = ref<ProductRow[]>([])
+const gapVisible = ref(false)
 const total = ref(0)
 const loading = ref(false)
 let listRequest = 0

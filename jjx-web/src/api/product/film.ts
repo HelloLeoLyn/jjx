@@ -222,6 +222,9 @@ export const filmModelApi = {
   // 印刷链选择器（任务码 dev-20261203-020）：一行 = 网版/菲林/样式，样式做主表分页
   styleChains: (params: { productId?: number | null; keyword?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/style-chains', { params }),
+  // 待晒版汇总（任务码 dev-20261203-030）：当前已批准路线逐条重算缺口
+  routePlateGaps: (params: { productId?: number | null; keyword?: string; pageNum?: number; pageSize?: number }) =>
+    request.get('/engineering/printing/route-plate-gaps', { params }),
   disableImpact: (styleId: number) => request.get(`/engineering/printing/styles/${styleId}/disable-impact`),
   disableCandidates: (styleId: number, params: { type: string; objectId: number; keyword?: string; pageNum?: number; pageSize?: number; proposedTargetId?: number }) =>
     request.get(`/engineering/printing/styles/${styleId}/disable-impact/candidates`, { params }),

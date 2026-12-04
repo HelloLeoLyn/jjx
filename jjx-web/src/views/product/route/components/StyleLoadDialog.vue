@@ -18,6 +18,7 @@
         @clear="load"
       />
       <el-button :loading="loading" @click="load">查询</el-button>
+      <el-button :disabled="loading" @click="selectAll">全选可选</el-button>
       <span class="load-hint">勾选后每个样式生成一道印刷工序；已存在或无档案的样式不可选</span>
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" style="margin-bottom: 8px" />
@@ -29,6 +30,7 @@
       style="margin-bottom: 8px"
     />
     <el-table
+      ref="tableRef"
       v-loading="loading"
       :data="options"
       border
@@ -97,6 +99,7 @@ const error = ref('')
 const options = ref<PrintChainRow[]>([])
 const selected = ref<PrintChainRow[]>([])
 const total = ref(0)
+const tableRef = ref<any>()
 const existing = computed(() => props.existingStyleIds || [])
 
 function isExisting(row: PrintChainRow) {
@@ -120,6 +123,13 @@ function onSelection(rows: PrintChainRow[]) {
   selected.value = rows
 }
 
+/** 全选当前可加载行；已存在/无档案行仍不可选。 */
+function selectAll() {
+  const target = options.value.filter(canSelect)
+  target.forEach((row) => tableRef.value?.toggleRowSelection(row, true))
+  selected.value = target
+}
+
 function open() {
   selected.value = []
   void load()
@@ -137,7 +147,7 @@ async function load() {
       productId: props.productId,
       keyword: keyword.value.trim() || undefined,
       pageNum: 1,
-      pageSize: 50,
+      pageSize: 200,
     })
     const data = response?.data || {}
     total.value = Number(data.total) || 0

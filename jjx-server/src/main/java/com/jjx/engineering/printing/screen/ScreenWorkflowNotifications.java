@@ -17,14 +17,16 @@ public class ScreenWorkflowNotifications {
     private final JdbcTemplate db;private final PrintingEventDelivery delivery;private final PrintingDemandRecipients demand;private final ObjectMapper json;private final ScreenService screens;
     public ScreenWorkflowNotifications(JdbcTemplate db,PrintingEventDelivery delivery,PrintingDemandRecipients demand,ObjectMapper json,@Lazy ScreenService screens){this.db=db;this.delivery=delivery;this.demand=demand;this.json=json;this.screens=screens;}
     public void after(String action,long plateId,String cycle,String reason,String actor) {
-        if(!Set.of("create","fail","release").contains(action)) return;
+        if(!Set.of("create","fail","release","wash","scrap").contains(action)) return;
         var plate=db.queryForMap("SELECT plate_no,version_id,sources_json,create_by FROM engineering_screen_plate WHERE plate_id=?",plateId);
         var body=EventPublishSupport.payload("printing",plateId,plate.get("plate_no").toString());body.put("reason",Objects.toString(reason,""));
+        if(action.equals("wash")||action.equals("scrap")){filmDemand.resourceChanged(plateId,action,actor);return;}
         if(action.equals("create")) delivery.queue("printing.plate.inspect",plateId,cycle,body);
         else {
             delivery.complete(action.equals("release")?List.of("printing.plate.inspect","printing.plate.failed"):List.of("printing.plate.inspect"),plateId,actor);
             body.put("directOnly",true);body.put("receiverIds",db.queryForList("SELECT user_id FROM sys_user WHERE user_name=? AND status='0' AND del_flag='0'",Long.class,plate.get("create_by")));
             delivery.queue(action.equals("fail")?"printing.plate.failed":"printing.plate.released",plateId,cycle,body); // case-gate-allow: 网版动作 release/fail，非质检结果
+            if(action.equals("fail")) filmDemand.resourceChanged(plateId,"fail",actor);
             if(action.equals("release")) {
                 if(plate.get("version_id")==null){filmDemand.released(plateId,cycle,plate.get("plate_no").toString(),actor);return;}
                 var versions=new LinkedHashSet<Long>();versions.add(((Number)plate.get("version_id")).longValue());

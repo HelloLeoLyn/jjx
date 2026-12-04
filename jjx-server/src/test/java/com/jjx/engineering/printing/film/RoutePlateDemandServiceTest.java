@@ -99,6 +99,46 @@ class RoutePlateDemandServiceTest {
     }
 
     @Test
+    void disposalRequeuesWithResourceCycle() {
+        when(queries.routingIdsByStyles(anyCollection())).thenReturn(List.of(7L));
+        when(queries.routing(7L)).thenReturn(Map.of("routingCode", "RT7", "routingVersion", "V1"));
+        when(queries.routingPrintRows(7L)).thenReturn(List.of(printRow(1L, "正面", 10L, binding())));
+        when(plates.evaluator()).thenReturn(evaluator(List.of()));
+        when(chains.platesOfStyles(anyCollection())).thenReturn(List.of());
+
+        service.resourceChanged(List.of(20L), 40L, "wash", "operator");
+
+        verify(delivery).queue(eq(RoutePlateDemandService.EVENT), eq(7L), contains(":res:40:wash"), anyMap());
+        verify(delivery, never()).complete(anyList(), anyLong(), anyString());
+    }
+
+    @Test
+    void summaryListsApprovedRouteGapsWithStyleAndFilmLabels() {
+        Map<String, Object> route = new LinkedHashMap<>();
+        route.put("routingId", 7L);
+        route.put("routingCode", "RT7");
+        route.put("routingVersion", "V1");
+        route.put("productCode", "P1");
+        route.put("productName", "面板");
+        when(queries.routesForPlateGaps(any(), any())).thenReturn(List.of(route));
+        when(queries.routingPrintRows(7L)).thenReturn(List.of(printRow(1L, "正面", 10L, binding())));
+        when(plates.evaluator()).thenReturn(evaluator(List.of()));
+        when(chains.platesOfStyles(anyCollection())).thenReturn(List.of());
+
+        var result = service.summary(null, null, 1, 20);
+
+        assertEquals(1, result.get("total"));
+        @SuppressWarnings("unchecked")
+        var records = (List<Map<String, Object>>) result.get("records");
+        assertEquals(1, records.size());
+        assertEquals("ST20", records.get(0).get("styleNo"));
+        assertEquals("正面", records.get(0).get("styleName"));
+        assertEquals("FL10", records.get(0).get("filmNo"));
+        assertEquals("NO_PLATE", records.get(0).get("state"));
+        assertEquals("RT7", records.get(0).get("routingCode"));
+    }
+
+    @Test
     void publishSnapshotOnlyNotifiesEachRouteOnce() {
         when(queries.routing(7L)).thenReturn(Map.of("routingCode", "RT7", "routingVersion", "V1"));
         when(queries.routingPrintRows(7L)).thenReturn(List.of());

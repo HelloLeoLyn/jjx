@@ -616,6 +616,7 @@ function openStyleLoad() {
 function onStyleLoad(rows: PrintChainRow[]) {
   let added = 0
   let skipped = 0
+  let firstCategory = ''
   const seen = new Set(existingBoundStyleIds.value)
   for (const chain of rows || []) {
     const fields = buildChainFields(chain, null, '', '')
@@ -627,11 +628,13 @@ function onStyleLoad(rows: PrintChainRow[]) {
     Object.assign(row, fields)
     row.processName = fields.processName || chainStyleName(chain)
     row.processCategory = structureTabForPosition(chain.platePosition, PRINT_TABS) || printActiveTab.value
+    if (!firstCategory) firstCategory = row.processCategory
     row.customProcessParams = JSON.stringify({ printName: row.processName })
     printRows.value.push(row)
     seen.add(Number(chain.styleId))
     added += 1
   }
+  if (firstCategory) printActiveTab.value = firstCategory
   if (added) syncToParent()
   ElMessage[added ? 'success' : 'warning'](
     `已加载 ${added} 道印刷工序${skipped ? `，跳过 ${skipped} 项（已存在或无档案）` : ''}`

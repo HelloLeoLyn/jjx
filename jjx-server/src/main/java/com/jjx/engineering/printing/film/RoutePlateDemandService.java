@@ -48,6 +48,61 @@ public class RoutePlateDemandService {
             complete(routingId, operator());
             return;
         }
+        queue(routingId, source, gaps, route, null);
+    }
+
+    /**
+     * 网版洗版/报废/检验失败后重算受影响路线：缺版则按「处置事件」新周期再提醒，
+     * 周期带 plateId+action，避免与提交/发布时的旧周期去重后不再提醒。
+     */
+    public void resourceChanged(Collection<Long> styleIds, long plateId, String action, String actor) {
+        if (styleIds == null || styleIds.isEmpty()) return;
+        var evaluator = plates.evaluator();
+        for (long routingId : queries.routingIdsByStyles(styleIds)) {
+            var route = queries.routing(routingId);
+            if (route == null) continue;
+            try {
+                var gaps = gaps(routingId, evaluator);
+                if (!gaps.isEmpty()) queue(routingId, "resource", gaps, route, "res:" + plateId + ":" + action);
+            } catch (RuntimeException error) {
+                log.warn("路线待晒版重算跳过 routingId={}：{}", routingId, error.getMessage());
+            }
+        }
+    }
+
+    /** 待晒版汇总：当前已批准路线逐条重算缺口，分页返回（路线数有限，内存组装）。 */
+    public Map<String, Object> summary(Long productId, String keyword, Integer pageNum, Integer pageSize) {
+        int page = pageNum == null || pageNum < 1 ? 1 : pageNum;
+        int size = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 100);
+        var routes = queries.routesForPlateGaps(productId, keyword);
+        var evaluator = plates.evaluator();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (var route : routes) {
+            long routingId = ((Number) route.get("routingId")).longValue();
+            try {
+                for (var gap : gaps(routingId, evaluator)) {
+                    Map<String, Object> row = new LinkedHashMap<>(route);
+                    row.putAll(gap);
+                    rows.add(row);
+                }
+            } catch (RuntimeException error) {
+                log.warn("待晒版汇总跳过 routingId={}：{}", routingId, error.getMessage());
+            }
+        }
+        rows.sort(Comparator.comparing((Map<String, Object> row) -> Objects.toString(row.get("routingCode"), ""))
+                .thenComparing(row -> Objects.toString(row.get("styleNo"), "")));
+        int from = Math.min((page - 1) * size, rows.size());
+        int to = Math.min(from + size, rows.size());
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("records", new ArrayList<>(rows.subList(from, to)));
+        result.put("total", rows.size());
+        result.put("pageNum", page);
+        result.put("pageSize", size);
+        return result;
+    }
+
+    private void queue(long routingId, String source, List<Map<String, Object>> gaps,
+                       Map<String, Object> route, String extraCycle) {
         String styleNos = gaps.stream().map(gap -> Objects.toString(gap.get("styleNo"), ""))
                 .filter(no -> !no.isBlank()).distinct().collect(Collectors.joining("、"));
         Map<String, Object> body = EventPublishSupport.payload("printing", routingId,
@@ -59,7 +114,8 @@ public class RoutePlateDemandService {
         String fingerprint = gaps.stream().map(gap -> gap.get("styleId") + ":" + gap.get("state"))
                 .sorted().collect(Collectors.joining(","));
         String cycle = "route:" + routingId + ":" + Objects.toString(route.get("routingVersion"), "")
-                + ":" + Sha256Utils.ofText(fingerprint).substring(0, 16);
+                + ":" + Sha256Utils.ofText(fingerprint).substring(0, 16)
+                + (extraCycle == null ? "" : ":" + extraCycle);
         delivery.queue(EVENT, routingId, cycle, body);
     }
 
@@ -122,6 +178,8 @@ public class RoutePlateDemandService {
                 gap.put("processName", row.get("processName"));
                 gap.put("styleId", styleId);
                 gap.put("styleNo", style.path("styleNo").asText());
+                gap.put("styleName", style.path("name").asText(null));
+                gap.put("filmNo", binding.path("filmNo").asText(null));
                 gap.put("state", anyPlate ? "PLATE_NOT_READY" : "NO_PLATE");
                 result.add(gap);
             }

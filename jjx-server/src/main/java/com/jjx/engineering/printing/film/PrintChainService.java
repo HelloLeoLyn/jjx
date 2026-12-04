@@ -18,7 +18,7 @@ public class PrintChainService {
 
     public Map<String, Object> page(Long productId, String keyword, Integer pageNum, Integer pageSize) {
         int page = pageNum == null || pageNum < 1 ? 1 : pageNum;
-        int size = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 50);
+        int size = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 200);
         List<Long> plateHits = chains.styleIdsByPlateKeyword(keyword);
         List<Map<String, Object>> styles = chains.stylePage(productId, keyword, plateHits, size, (page - 1) * size);
         long total = chains.styleCount(productId, keyword, plateHits);

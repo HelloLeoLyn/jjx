@@ -112,6 +112,26 @@ public class FilmEngineeringQuery {
                 +FilmQuery.marks(styleIds.size())+"))",Long.class,args.toArray());
     }
 
+    /** 待晒版汇总：只取当前已批准路线（2 表，product 仅用于展示）。 */
+    public List<Map<String,Object>> routesForPlateGaps(Long productId,String keyword) {
+        StringBuilder sql=new StringBuilder("""
+            SELECT r.routing_id AS routingId,r.routing_code AS routingCode,r.routing_name AS routingName,
+                   r.routing_version AS routingVersion,r.product_id AS productId,
+                   p.product_code AS productCode,p.product_name AS productName
+              FROM engineering_routing r LEFT JOIN product p ON p.product_id=r.product_id
+             WHERE r.approve_status=? AND r.is_current=1
+            """);
+        List<Object> args=new ArrayList<>();
+        args.add(com.jjx.common.enums.ApproveStatusEnum.APPROVED.getValue());
+        if(productId!=null){sql.append(" AND r.product_id=?");args.add(productId);}
+        if(keyword!=null && !keyword.isBlank()){
+            sql.append(" AND (r.routing_code LIKE ? OR r.routing_name LIKE ? OR p.product_code LIKE ? OR p.product_name LIKE ?)");
+            String like="%"+keyword.trim()+"%";args.add(like);args.add(like);args.add(like);args.add(like);
+        }
+        sql.append(" ORDER BY r.routing_id DESC");
+        return jdbc.queryForList(sql.toString(),args.toArray());
+    }
+
     public List<Map<String,Object>> stylesByIds(Collection<Long> ids) {
         if(ids==null || ids.isEmpty())return List.of();
         return jdbc.queryForList("SELECT style_id AS styleId,style_no AS styleNo,status FROM style WHERE style_id IN ("

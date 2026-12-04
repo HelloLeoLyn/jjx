@@ -57,6 +57,13 @@ public class FilmDemandService {
         }
         if(routeDemand!=null) routeDemand.closedForStyles(required,actor);
     }
+    /** 网版洗版/报废/检验失败后，按该版覆盖的样式重算路线缺版提醒。 */
+    public void resourceChanged(long plateId,String action,String actor) {
+        var resource=query.plates(plateId);if(resource.isEmpty())return;
+        var styleIds=plates.sourceStyleIds(Objects.toString(resource.getFirst().get("sourcesJson"),null));
+        if(routeDemand!=null) routeDemand.resourceChanged(styleIds,plateId,action,actor);
+    }
+
     public Map<String,Object> impact(long plateId) {
         var resource=query.plates(plateId);if(resource.isEmpty())throw new com.jjx.common.exception.BusinessException("网版不存在");
         var required=plates.sourceStyleIds(Objects.toString(resource.getFirst().get("sourcesJson"),null));
