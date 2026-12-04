@@ -243,19 +243,19 @@ class OrderProductEntryParityTest {
     }
 
     @Test void newProductCreateAndEditUseRealCustomerDraftEntry() {
-        var i = item(null, " NEW "); i.setSpecification("行规格"); i.setSerialNo("001"); i.setPanelType("A");
+        var i = item(null, " AA-001-MEOO "); i.setSpecification("行规格"); i.setSerialNo("001"); i.setPanelType("A");
         long id = service.insertOrder(add(i)); long product = i.getProductId();
-        assertLinked(id, product, "NEW", "新产品", "行规格");
+        assertLinked(id, product, "AA-001-MEOO", "新产品", "行规格");
         var p = read("products", product, Product.class);
         assertEquals(ProductEnums.Status.DEVELOPING.getValue(), p.getProductStatus());
         assertEquals("sales_order", p.getFromSource()); assertTrue(p.getSpecJson().contains("001"));
-        var newLine = item(null, "NEW2"); newLine.setSpecification("新规格");
+        var newLine = item(null, "AA-002-MEOO"); newLine.setSpecification("新规格");
         assertTrue(service.updateOrder(edit(id, newLine)));
-        assertLinked(id, newLine.getProductId(), "NEW2", "新产品", "新规格");
+        assertLinked(id, newLine.getProductId(), "AA-002-MEOO", "新产品", "新规格");
         assertEquals(2, count("products"));
     }
     @Test void fullProductDraftIsCreatedInOrderTransactionAndRollsBackOnLineFailure() {
-        var line = item(null, "AA001MEOO"); line.setSerialNo("001"); line.setPanelType("M"); line.setPanelFeature("E"); line.setCircuitType("O"); line.setCircuitFeature("O");
+        var line = item(null, "AA-001-MEOO"); line.setSerialNo("001"); line.setPanelType("M"); line.setPanelFeature("E"); line.setCircuitType("O"); line.setCircuitFeature("O");
         var draft = new com.jjx.product.domain.dto.ProductDTO(); draft.setProductName("新产品");
         draft.setProductType("1"); draft.setMinOrderQty(7); draft.setLeadTime(10); draft.setRemark("product remark"); draft.setCustomerId(999L);
         line.setProductDraft(draft);
@@ -265,7 +265,7 @@ class OrderProductEntryParityTest {
         line.setProductId(null); failLineSave = false;
         long id = service.insertOrder(add(line)); var saved = read("products", line.getProductId(), Product.class);
         assertEquals(1L, saved.getCustomerId()); assertEquals(7, saved.getMinOrderQty()); assertEquals(10, saved.getLeadTime());
-        assertEquals("product remark", saved.getRemark()); assertEquals("AA001MEOO", saved.getProductCode());
+        assertEquals("product remark", saved.getRemark()); assertEquals("AA-001-MEOO", saved.getProductCode());
         assertThrows(BusinessException.class, () -> service.updateOrder(edit(id, line)));
         assertEquals(1, count("products"));
     }
@@ -290,7 +290,7 @@ class OrderProductEntryParityTest {
         archive(8, 1, true);
         assertThrows(BusinessException.class, () -> service.insertOrder(add(item(8L, "P8"), item(8L, "P8"))));
         assertEquals(0, count("orders")); assertEquals(0, count("lines"));
-        assertThrows(BusinessException.class, () -> service.insertOrder(add(item(null, "NEW1"), item(null, " new1 "))));
+        assertThrows(BusinessException.class, () -> service.insertOrder(add(item(null, "AA-003-MEOO"), item(null, " aa-003-meoo "))));
         assertEquals(1, count("products")); assertEquals(0, count("orders"));
         long id = service.insertOrder(add(item(8L, "P8")));
         assertThrows(BusinessException.class, () -> service.updateOrder(edit(id, item(8L, "P8"), item(8L, "P8"))));
@@ -307,9 +307,9 @@ class OrderProductEntryParityTest {
         for (var i : List.of(item(null, null), item(null, " "))) {
             assertThrows(BusinessException.class, () -> service.insertOrder(add(i)));
         }
-        var i = item(null, "NEW"); i.setProductName(" ");
+        var i = item(null, "AA-004-MEOO"); i.setProductName(" ");
         assertThrows(BusinessException.class, () -> service.insertOrder(add(i)));
-        var d = add(item(null, "NEW")); d.setCustomerId(null);
+        var d = add(item(null, "AA-004-MEOO")); d.setCustomerId(null);
         assertThrows(BusinessException.class, () -> service.insertOrder(d));
         assertEquals(0, count("orders")); assertEquals(0, count("products"));
     }
@@ -317,24 +317,24 @@ class OrderProductEntryParityTest {
         archive(8, 1, true); long id = service.insertOrder(add(item(8L, "P8")));
         String previous = encode(service.selectOrderById(id));
         failProductInsert = true;
-        assertThrows(BusinessException.class, () -> service.insertOrder(add(item(null, "NEW"))));
-        assertThrows(BusinessException.class, () -> service.updateOrder(edit(id, item(null, "NEW2"))));
+        assertThrows(BusinessException.class, () -> service.insertOrder(add(item(null, "AA-004-MEOO"))));
+        assertThrows(BusinessException.class, () -> service.updateOrder(edit(id, item(null, "AA-005-MEOO"))));
         assertEquals(1, count("orders")); assertEquals(1, count("products"));
         assertEquals(previous, encode(service.selectOrderById(id)));
     }
     @Test void nullCreationResultAndWrongReturnedIdentityRollback() {
         doReturn(null).when(productService).ensureDraftProduct(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
-        assertThrows(BusinessException.class, () -> service.insertOrder(add(item(null, "NEW"))));
+        assertThrows(BusinessException.class, () -> service.insertOrder(add(item(null, "AA-004-MEOO"))));
         assertEquals(0, count("orders"));
         archive(8, 1, false);
         doReturn(8L).when(productService).ensureDraftProduct(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
-        assertThrows(BusinessException.class, () -> service.insertOrder(add(item(null, "NEW"))));
+        assertThrows(BusinessException.class, () -> service.insertOrder(add(item(null, "AA-004-MEOO"))));
         assertEquals(0, count("orders"));
     }
     @Test void downstreamFailureRollsBackNewProductOrderAndReplacedLines() {
         archive(8, 1, true); long id = service.insertOrder(add(item(8L, "P8")));
         String previous = encode(service.selectOrderById(id)); failLineSave = true;
-        assertThrows(BusinessException.class, () -> service.updateOrder(edit(id, item(null, "NEW"))));
+        assertThrows(BusinessException.class, () -> service.updateOrder(edit(id, item(null, "AA-004-MEOO"))));
         assertEquals(1, count("products")); assertEquals(previous, encode(service.selectOrderById(id)));
     }
     @Test void historicalUnknownAmountsKeepTheirConfirmationGuard() {

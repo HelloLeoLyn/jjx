@@ -31,6 +31,9 @@ import com.jjx.sales.mapper.SalesOrderProductMapper;
 import com.jjx.sales.service.ICustomerService;
 import com.jjx.sales.service.IOrderService;
 import com.jjx.system.domain.dto.AttachmentRefDTO;
+import com.jjx.system.domain.entity.SysAttachment;
+import com.jjx.system.domain.entity.SysAttachmentRef;
+import com.jjx.system.domain.entity.SysOperLog;
 import com.jjx.system.domain.dto.AttachmentRefMetadataDTO;
 import com.jjx.system.mapper.SysAttachmentMapper;
 import com.jjx.system.mapper.SysAttachmentRefMapper;
@@ -145,6 +148,10 @@ class OrderAttachmentParityTest {
         // 实体字段与真实库同形（测试只声明主键，其余列按 TableInfo 补齐，避免手抄漏列）
         addEntityColumns(Product.class, "product");
         addEntityColumns(SalesOrderProduct.class, "sales_order_product");
+        // dev-20261022-002 起附件引用带来源操作日志列，按实体补齐避免手抄漏列
+        addEntityColumns(SysAttachment.class, "sys_attachment");
+        addEntityColumns(SysAttachmentRef.class, "sys_attachment_ref");
+        addEntityColumns(SysOperLog.class, "sys_oper_log");
 
         products = template.getMapper(ProductMapper.class);
         SalesOrderProductMapper lineMapper = template.getMapper(SalesOrderProductMapper.class);
@@ -525,12 +532,12 @@ class OrderAttachmentParityTest {
     @Test
     void newProductAndItsAttachmentSavedTogetherReadBackConsistent() {
         seedTempFile(900, "新产品图纸.pdf");
-        SalesOrderProductDTO item = item(null, "P-FRESH");
+        SalesOrderProductDTO item = item(null, "AA-010-MEOO");
         item.setProductName("新产品名称");
         item.setSerialNo("001");
 
         SalesOrderAddDTO dto = add(item);
-        dto.setAttachments(List.of(att(900, "PRODUCT_DRAWING", null, "P-FRESH")));
+        dto.setAttachments(List.of(att(900, "PRODUCT_DRAWING", null, "AA-010-MEOO")));
 
         Long orderId = service.insertOrder(dto);
         Long newProductId = item.getProductId();
@@ -538,10 +545,10 @@ class OrderAttachmentParityTest {
 
         Map<String, Object> reloaded = refRow(900);
         assertEquals(newProductId, ((Number) reloaded.get("product_id")).longValue());
-        assertEquals("P-FRESH", reloaded.get("product_code"));
+        assertEquals("AA-010-MEOO", reloaded.get("product_code"));
         assertEquals(newProductId, jdbc.queryForObject(
                 "SELECT product_id FROM sales_order_product WHERE order_id=?", Long.class, orderId));
-        assertEquals("P-FRESH", jdbc.queryForObject(
+        assertEquals("AA-010-MEOO", jdbc.queryForObject(
                 "SELECT product_code FROM product WHERE product_id=?", String.class, newProductId));
         assertEquals(1L, countRows("product"), "不应额外建档第二个产品");
         assertEquals(1L, logCount("附件新增"));
@@ -659,7 +666,8 @@ class OrderAttachmentParityTest {
                 "SELECT biz_type,oper_url,action,trace_id FROM sys_oper_log WHERE biz_id=? ORDER BY id",
                 String.valueOf(orderId));
         assertEquals(2, rows.size(), "本单业务流水 = 创建 + 一条附件新增，实际：" + rows);
-        assertEquals("order", rows.get(0).get("biz_type"));
+        // dev-20261022-003 起订单/附件流水统一写 sales_order（原 order 口径已收敛）
+        assertEquals("sales_order", rows.get(0).get("biz_type"));
         assertEquals(TRACE_ID, rows.get(0).get("trace_id"));
         assertEquals(TRACE_ID, rows.get(1).get("trace_id"), "附件流水与订单创建流水同链路（同一次订单业务流水）");
     }

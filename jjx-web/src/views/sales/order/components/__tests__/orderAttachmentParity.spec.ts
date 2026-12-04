@@ -46,7 +46,7 @@ vi.mock('element-plus/es/components/checkbox-group/style/css', () => ({}))
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { defineComponent, h, KeepAlive, nextTick, ref } from 'vue'
-import { ElDropdown, ElMessageBox, ElSelect } from 'element-plus'
+import { ElDropdown, ElMessageBox } from 'element-plus'
 import OrderForm from '../OrderForm.vue'
 import { orderOwnership, productOwnership } from '@/composables/useAttachmentSession'
 
@@ -160,6 +160,8 @@ const row = () => ({
   id: 71, orderId: 9, ...product, workSpecVersionId: 88,
   serialNo: '001', unit: 'PCS', quantity: 3, unitPrice: 12, amount: 36,
   deliveryDays: 7, customRequirements: '', customerMaterialNo: '客户料号', lineRemark: '行备注',
+  // dev-20261029-002/003：头交货日 = 明细预计交期最晚值，明细需带日期才能保存
+  estimatedDeliveryDate: '2026-10-30',
 })
 const data = () => ({
   orderId: 9, orderNo: 'SO9', customerId: 5, customerName: '客户',
@@ -215,10 +217,12 @@ async function form(edit = false, extra: Record<string, any> = {}) {
   return w
 }
 
-const uploadStub = (w: any) => w.findAllComponents({ name: 'AttachmentUploadStub' })
-  .find((upload: any) => upload.props('buttonText') === '上传订单附件')!
+const uploadStubs = (w: any) => w.findAllComponents({ name: 'AttachmentUploadStub' })
+// dev-20261019-003：订单表单只保留产品行内联上传，按行 ownership 定位；整单级上传在列表「确认凭证」弹窗。
+const inlineUpload = (w: any, productId = 11) =>
+  uploadStubs(w).find((upload: any) => upload.props('ownership')?.productId === productId)!
 const managerStub = (w: any) => w.findComponent({ name: 'AttachmentManagerStub' })
-const sessionOf = (w: any) => uploadStub(w).props('session')
+const sessionOf = (w: any) => uploadStubs(w)[0].props('session')
 
 async function upload(w: any, fileName: string, ownership: any) {
   const session = sessionOf(w)
@@ -228,22 +232,16 @@ async function upload(w: any, fileName: string, ownership: any) {
   return uploaded
 }
 
-async function pickOwnership(w: any, key: string) {
-  const select = w.findAllComponents(ElSelect).find((item: any) => item.props('modelValue') === 'order')
-  expect(select).toBeTruthy()
-  select!.vm.$emit('update:modelValue', key)
-  await nextTick()
-}
-
 describe('销售订单随单附件（真实会话 + 真实表单模板）', () => {
   it.each([false, true])('新增/编辑入口产品行直接上传，不打开中间弹窗（编辑=%s）', async (edit) => {
     const w = await form(edit)
-    const inline = w.findAllComponents({ name: 'AttachmentUploadStub' })
-      .find((upload: any) => upload.find('button').text() === '上传附件')!
+    const inline = inlineUpload(w, 11)
     expect(inline.props('session')).toBe(sessionOf(w))
     expect(inline.props('ownership')).toEqual(expect.objectContaining({
       kind: 'product', productId: 11, productCode: product.productCode,
     }))
+    // 行内按钮即上传触发器（文案「附件（N）」），点击不打开中间弹窗
+    expect(inline.find('button').text()).toContain('附件（')
     await inline.find('button').trigger('click')
     expect(w.findAllComponents({ name: 'AttachmentManagerStub' })).toHaveLength(1)
     const owner = inline.props('ownership')
@@ -268,20 +266,23 @@ describe('销售订单随单附件（真实会话 + 真实表单模板）', () =
     expect(api.convert).toHaveBeenLastCalledWith(31, expect.objectContaining({ sourceVersion: 'version31', order: expect.objectContaining({ customerId: 5, deliveryAddress: '地址' }) }))
     expect(api.addOrder).not.toHaveBeenCalled()
   })
-  it('产品行入口只显示本产品待保存附件，移除复用整单会话且不独立落定', async () => {
+  it('产品行入口按行固定归属，点击只触发上传、不打开中间弹窗也不独立落定', async () => {
     const w = await form()
     w.vm.form.items.push({ ...row(), id: 72, productId: 12, productCode: 'BB001MEOO' })
-    await upload(w, 'first.pdf', productOwnership({ rowKey: '71', productId: 11, productCode: product.productCode }))
-    await upload(w, 'second.pdf', productOwnership({ rowKey: '72', productId: 12, productCode: 'BB001MEOO' }))
-    const button = w.findAll('button').find((b: any) => b.text().startsWith('附件（'))!
-    expect(button.text()).toContain('1')
-    await button.trigger('click'); await flushPromises()
-    const managers = w.findAllComponents({ name: 'AttachmentManagerStub' })
-    expect(managers).toHaveLength(2)
-    const scoped = managers[1].props('session')
-    expect(scoped.pending.value.map((p: any) => p.fileName)).toEqual(['first.pdf'])
-    await scoped.removePending(scoped.pending.value[0].attachmentId); await flushPromises()
-    expect(sessionOf(w).pending.value.map((p: any) => p.fileName)).toEqual(['second.pdf'])
+    await nextTick()
+    const row1 = inlineUpload(w, 11)
+    const row2 = inlineUpload(w, 12)
+    expect(row1.props('ownership')).toMatchObject({ kind: 'product', productId: 11, key: 'product:11' })
+    expect(row2.props('ownership')).toMatchObject({ kind: 'product', productId: 12, key: 'product:12' })
+    await upload(w, 'first.pdf', row1.props('ownership'))
+    await upload(w, 'second.pdf', row2.props('ownership'))
+    expect(sessionOf(w).pending.value.map((p: any) => p.fileName)).toEqual(['first.pdf', 'second.pdf'])
+    expect(sessionOf(w).pending.value.map((p: any) => p.ownershipKey)).toEqual(['product:11', 'product:12'])
+    // 当前只有订单级 1 个附件管理块；产品附件中间弹窗的入口按钮已移除
+    expect(w.findAllComponents({ name: 'AttachmentManagerStub' })).toHaveLength(1)
+    await row1.find('button').trigger('click')
+    await flushPromises()
+    expect(w.findAllComponents({ name: 'AttachmentManagerStub' })).toHaveLength(1)
     expect(attachApi.createRef).not.toHaveBeenCalled()
   })
   it('整单级上传：待保存不冒充已归属，保存请求 productId/productCode 均为空', async () => {
@@ -290,7 +291,7 @@ describe('销售订单随单附件（真实会话 + 真实表单模板）', () =
     const session = sessionOf(w)
     expect(session.pending.value).toHaveLength(1)
     expect(session.refRows.value).toHaveLength(0)
-    expect(managerStub(w).props()).toMatchObject({ sourceType: 'sales_order', rowSave: false, batchSave: false })
+    expect(managerStub(w).props()).toMatchObject({ sourceType: 'sales_order' })
 
     expect(await w.vm.submitForm()).toBe(false)
     expect(api.addOrder).not.toHaveBeenCalled()
@@ -309,11 +310,10 @@ describe('销售订单随单附件（真实会话 + 真实表单模板）', () =
 
   it('产品级：上传归属固定到所选产品行，保存请求带 productId + productCode；失败保留、重试同一请求', async () => {
     const w = await form()
-    await pickOwnership(w, 'product:11')
-    expect(uploadStub(w).props('ownership')).toMatchObject({
-      key: 'product:11', productId: 11, productCode: 'AA001MEOO',
-    })
-    const { attachmentId } = await upload(w, '产品.pdf', uploadStub(w).props('ownership'))
+    const ownership = inlineUpload(w, 11).props('ownership')
+    expect(ownership).toMatchObject({ kind: 'product', productId: 11, productCode: 'AA001MEOO' })
+    const { attachmentId } = await upload(w, '产品.pdf', ownership)
+    expect(sessionOf(w).pending.value[0].ownershipKey).toBe('product:11')
     const session = sessionOf(w)
     session.pending.value[0].documentType = 'drawing'
 
@@ -365,6 +365,9 @@ describe('销售订单随单附件（真实会话 + 真实表单模板）', () =
     expect(api.addOrder).not.toHaveBeenCalled()
     expect(sessionOf(w).pending.value).toHaveLength(1)
 
+    // 另留一行有效明细（有预计交期），确保移除旧行后失败原因是附件归属缺失，而不是交期校验
+    w.vm.form.items.push({ ...row(), id: 73, productId: 13, productCode: 'CC001MEOO' })
+    await nextTick()
     w.vm.form.items.splice(0, 1)
     await nextTick()
     expect(await w.vm.submitForm()).toBe(false)

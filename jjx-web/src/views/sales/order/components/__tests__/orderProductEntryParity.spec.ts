@@ -95,6 +95,8 @@ const product = { productId: 11, productCode: 'AA001MEOO', productName: '已有�
 const row = () => ({ id: 71, orderId: 9, ...product, workSpecVersionId: 88,
   serialNo: '001', panelType: 'P', panelFeature: 'W', circuitType: 'M', circuitFeature: 'C',
   unit: 'PCS', quantity: 3, unitPrice: 12, amount: 36, deliveryDays: 7,
+  // dev-20261029-002/003：订单头交货日 = 明细预计交期最晚值，明细需带日期才能通过保存校验
+  estimatedDeliveryDate: '2026-10-30',
   customRequirements: '要求', customerMaterialNo: '客户料号', lineRemark: '行备注',
 })
 const data = () => ({ orderId: 9, customerId: 5, customerName: '客户', orderDate: '2026-10-18',
@@ -176,7 +178,7 @@ describe('销售订单产品入口真实组件（API与附件/地址外设替身
       await flushPromises()
       await generate(w)
       const item = w.vm.form.items[0]
-      expect(item).toMatchObject({ id: 71, productId: null, productCode: 'AA002MEOO', productName: '新产品', specification: expect.any(String),
+      expect(item).toMatchObject({ id: 71, productId: null, productCode: 'AA-002-MEOO', productName: '新产品', specification: expect.any(String),
         workSpecVersionId: null, serialNo: '002', panelType: 'M', panelFeature: 'E', circuitType: 'O', circuitFeature: 'O',
         quantity: 3, unitPrice: 12, deliveryDays: 7, customerMaterialNo: '客户料号', lineRemark: '行备注' })
       // dev-20261019-005：产品类型已从产品表单隐藏，草稿不携带 productType
@@ -205,7 +207,7 @@ describe('销售订单产品入口真实组件（API与附件/地址外设替身
         const sent = save.mock.calls.at(-1)![0]
         expect(sent).toMatchObject({ customerId: 5, deliveryAddress: '地址', totalQuantity: 3 })
         expect(sent.items[0]).toMatchObject({ id: 71, productId: fresh ? null : 11,
-          productCode: fresh ? 'AA002MEOO' : product.productCode, productName: fresh ? '新产品' : product.productName })
+          productCode: fresh ? 'AA-002-MEOO' : product.productCode, productName: fresh ? '新产品' : product.productName })
         if (fresh) expect(sent.items[0]).toMatchObject({ serialNo: '002', panelType: 'M', workSpecVersionId: null })
       })
     }
@@ -270,6 +272,11 @@ describe('销售订单产品入口真实组件（API与附件/地址外设替身
     api.getItems.mockResolvedValue({ data: [{ ...product, unitPrice: 15 }] })
     const w = await form(false, { sampleOrderId: 21 })
     expect(w.vm.form.items.map(i => i.unitPrice)).toEqual([15, 20])
+    // 当前实现（dev-20261029-003）：头交货日只认明细预计交期最晚值；样品带出的交货日不写入明细，
+    // 因此保存前必须逐行补预计交期。此差异是否应回填样品交货日待产品确认。
+    expect(await w.vm.submitForm()).toBe(false)
+    expect(api.convertSample).not.toHaveBeenCalled()
+    w.vm.form.items.forEach((i: any) => { i.estimatedDeliveryDate = '2026-10-30' })
     expect(await w.vm.submitForm()).toBe(true)
     expect(api.convertSample).toHaveBeenCalledWith(21, expect.objectContaining({ customerId: 5 }))
     expect(api.addOrder).not.toHaveBeenCalled()
@@ -309,6 +316,11 @@ describe('逐个入口挂载及保存路径', () => {
       await order.find('input[placeholder="请输入新产品名称"]').setValue('弹窗新产品')
       const btn = Array.from(document.body.querySelectorAll('button')).find(b =>
         b.textContent?.replace(/\s/g, '') === (mode === 'edit' ? '保存' : '确认转量产')) as HTMLButtonElement
+      if (mode === 'convert') {
+        // 同上：样品转量产需先补逐行预计交期才能通过保存校验
+        order.vm.form.items.forEach((i: any) => { i.estimatedDeliveryDate = '2026-10-30' })
+        await nextTick()
+      }
       btn.click()
       await flushPromises()
       expect(mode === 'edit' ? api.updateOrder : api.convertSample).toHaveBeenCalled()
@@ -321,6 +333,10 @@ describe('逐个入口挂载及保存路径', () => {
     wrappers.push(w)
     await flushPromises()
     expect(w.findComponent(OrderForm).props('sampleOrderId')).toBe(21)
+    const order = w.findComponent(OrderForm)
+    // 同上：样品转量产需先补逐行预计交期才能通过保存校验
+    order.vm.form.items.forEach((i: any) => { i.estimatedDeliveryDate = '2026-10-30' })
+    await nextTick()
     await w.findAll('button').find(b => b.text() === '确认转量产')!.trigger('click')
     await flushPromises()
     expect(api.convertSample).toHaveBeenCalledWith(21, expect.objectContaining({ customerId: 5 }))

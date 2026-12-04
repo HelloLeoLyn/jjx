@@ -190,6 +190,8 @@ const row = () => ({
   id: 71, orderId: 9, ...product, workSpecVersionId: 88,
   serialNo: '001', unit: 'PCS', quantity: 3, unitPrice: 12, amount: 36,
   deliveryDays: 7, customRequirements: '', customerMaterialNo: '客户料号', lineRemark: '行备注',
+  // dev-20261029-002/003：头交货日 = 明细预计交期最晚值，明细需带日期才能保存
+  estimatedDeliveryDate: '2026-10-30',
 })
 const orderData = (extra: Record<string, any> = {}) => ({
   orderId: 9, orderNo: 'SO9', customerId: 5, customerName: '客户',
@@ -276,11 +278,19 @@ describe('销售订单来源链路与 traceId 归属', () => {
     expect(api.updateOrder.mock.calls.at(-1)![0].items[0]).toMatchObject({
       estimatedDeliveryDate:'2026-12-10',
     })
+    // 当前契约（dev-20261029-003）：头交货日只认明细最晚值；唯一一行清空后整单无日期，保存被拦。
     w.vm.form.items[0].estimatedDeliveryDate=null
+    await nextTick()
+    expect(await w.vm.submitForm()).toBe(false)
+    expect(api.updateOrder).toHaveBeenCalledTimes(1)
+    // 另补一行带日期后，清空原行的预计交期可以保存，该行按空值提交。
+    w.vm.form.items.push({ ...row(), id: 72, productId: 12, productCode: 'BB001MEOO', estimatedDeliveryDate: '2026-11-01' })
+    await nextTick()
     expect(await w.vm.submitForm()).toBe(true)
     expect(api.updateOrder.mock.calls.at(-1)![0].items[0]).toMatchObject({
       estimatedDeliveryDate:null,
     })
+    expect(api.updateOrder.mock.calls.at(-1)![0].deliveryDate).toBe('2026-11-01')
   })
 
   it('报价转订单：编辑保存保留报价ID/明细版本/金额，附件按产品级落到本单，trace 不串单', async () => {
@@ -324,6 +334,9 @@ describe('销售订单来源链路与 traceId 归属', () => {
     api.getProducts.mockResolvedValue({ data: [{ ...row(), unitPrice: 20, amount: 60 }] })
     const w = await mountOrderForm(false, { sampleOrderId: 21 })
     expect(w.vm.form.customerId).toBe(5)
+    // 样品带出的交货日不写入明细预计交期（见 orderProductEntryParity 同名说明），先补逐行日期再保存
+    w.vm.form.items.forEach((item: any) => { item.estimatedDeliveryDate = '2026-10-30' })
+    await nextTick()
     const attachmentId = await upload(w, '转量产.pdf', orderOwnership())
     attachApi.listRefs.mockResolvedValue({
       data: [{ id: 951, attachmentId, sourceType: 'sales_order', sourceId: 99, deleted: false }],
