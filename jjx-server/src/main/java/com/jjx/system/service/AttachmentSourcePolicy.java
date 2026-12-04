@@ -45,7 +45,7 @@ public class AttachmentSourcePolicy {
 
     /**
      * 来源白名单——唯一真源。每新增一个来源只在此添加一条。
-     * 字典 {@code attachment_document_type.ext_data.sources} 的取值必须取自本表键集合（见 {@link #knownSourceTypes()}）。
+     * 附件类型可用来源（{@code sys_attachment_type_source.source_code}）的取值必须取自本表键集合（见 {@link #knownSourceTypes()}）。
      */
     private static final Map<String, Source> SOURCES = Map.ofEntries(
         // 字典仍识别旧来源类型；source()/canRead 在查询前拒绝旧来源。
@@ -151,7 +151,7 @@ public class AttachmentSourcePolicy {
             null, null, false))
     );
 
-    /** 来源清单唯一真源：字典 attachment_document_type.ext_data.sources 的取值必须落在此集合内。 */
+    /** 来源清单唯一真源：附件类型可挂的来源（sys_attachment_type_source.source_code）必须落在此集合内。 */
     /**
      * 来源单据的「唯一产品」：仅当该来源恰好关联一个产品时返回，否则 {@code null}（多产品/无产品一律不猜）。
      * 用途：建引用时兜底 product_code / product_id —— 口径「来源有产品就必须写全」（dev-20261015-027）。

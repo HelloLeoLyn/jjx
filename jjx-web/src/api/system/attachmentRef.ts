@@ -273,7 +273,7 @@ export const attachmentRefApi = {
     })
   },
 
-  /** 资料类型字典（一级 attachment_category + 二级 attachment_document_type） */
+  /** 附件类型树平铺（一级分类 parentCode 为空，二级类型带 sources） */
   documentTypes(): AxiosPromise<AttachmentDocumentTypeItem[]> {
     return request({ url: '/system/attachment/refs/document-types', method: 'get' })
   },

@@ -42,7 +42,7 @@ export function productFileCategoryLabel(category: string): string {
 }
 
 /**
- * 工程图集二级资料类型（attachment_document_type, parent=ENGINEERING_DOC）。
+ * 工程图集二级资料类型（sys_attachment_type, parentCode=ENGINEERING_DOC）。
  * 这份列表只作接口失败时的兜底；正常选项以 /system/attachment/refs/document-types 为准。
  */
 export const ENGINEERING_DOCUMENT_TYPES: { value: string; label: string }[] = [

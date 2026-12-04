@@ -119,7 +119,7 @@ export function attachmentSourceCode(source?: string | null): string {
 }
 
 /**
- * 一级资料分类编码 → 短码（仅供展示名拼装；**真源仍是字典** `attachment_category.item_key`，
+ * 一级资料分类编码 → 短码（仅供展示名拼装；**真源是** `sys_attachment_type.type_code`，
  * 这里只是一张"编码 → 短码"对照表，用来把名字写短）。未知编码回退原键，不静默为空。
  */
 export const ATTACHMENT_CATEGORY_CODE: Record<string, string> = {
@@ -130,7 +130,7 @@ export const ATTACHMENT_CATEGORY_CODE: Record<string, string> = {
   QUALITY_DOC: 'QUA',
 }
 
-/** 二级资料类型编码 → 短码（同上；真源是字典 attachment_document_type.item_key） */
+/** 二级资料类型编码 → 短码（同上；真源是 sys_attachment_type.type_code） */
 export const ATTACHMENT_DOCUMENT_TYPE_CODE: Record<string, string> = {
   CONTRACT: 'CT',
   ORDER_CONFIRMATION: 'OC',
