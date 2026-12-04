@@ -81,7 +81,7 @@
               @change="search"
             >
               <el-option
-                v-for="type in types"
+                v-for="type in visibleTypes"
                 :key="type.value"
                 :label="type.label"
                 :value="type.value"
@@ -258,7 +258,7 @@
 
     <el-dialog v-model="typeVisible" title="修改资料类型" width="420px" append-to-body>
       <el-select v-model="typeValue" clearable placeholder="请选择资料类型" style="width: 100%">
-        <el-option v-for="type in types" :key="type.value" :label="type.label" :value="type.value" />
+        <el-option v-for="type in visibleTypes" :key="type.value" :label="type.label" :value="type.value" />
       </el-select>
       <template #footer>
         <el-button @click="typeVisible = false">取消</el-button>
@@ -282,7 +282,7 @@
         <el-table-column label="资料类型" width="220">
           <template #default="{ row }">
             <el-select v-model="row.type" clearable placeholder="待归类" size="small" style="width: 100%">
-              <el-option v-for="type in types" :key="type.value" :label="type.label" :value="type.value" />
+              <el-option v-for="type in visibleTypes" :key="type.value" :label="type.label" :value="type.value" />
             </el-select>
           </template>
         </el-table-column>
@@ -338,7 +338,8 @@ const pageSize = 15
 const total = ref(0)
 
 const rows = ref<EngineeringImage[]>([])
-const types = ref<{ value: string; label: string }[]>([])
+const types = ref<{ value: string; label: string; hidden?: boolean }[]>([])
+const visibleTypes = computed(() => types.value.filter((type) => !type.hidden))
 const typeFilter = ref('')
 const sourceFilter = ref('')
 const keyword = ref('')
@@ -519,7 +520,7 @@ function openUpload() {
 function onUploadFile(file: any) {
   const raw = file?.raw as File | undefined
   if (!raw) return
-  const options = types.value.map((type) => ({ item_key: type.value, label: type.label }))
+  const options = visibleTypes.value.map((type) => ({ item_key: type.value, label: type.label }))
   uploadFiles.value.push({
     file: raw,
     name: raw.name,

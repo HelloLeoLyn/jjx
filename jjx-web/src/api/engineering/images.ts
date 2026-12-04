@@ -20,7 +20,7 @@ export interface EngineeringImagePage {
   productId: number
   productCode: string
   machineModel: string
-  types: { value: string; label: string }[]
+  types: { value: string; label: string; hidden?: boolean }[]
   total: number
   pageNum: number
   pageSize: number

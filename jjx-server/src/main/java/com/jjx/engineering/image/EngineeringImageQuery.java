@@ -24,7 +24,8 @@ public class EngineeringImageQuery {
     /** 工程技术资料二级类型（含停用，历史文件仍要能显示标签）。 */
     public List<Map<String, Object>> documentTypes() {
         return jdbc.queryForList(
-                "SELECT item_key AS itemKey,label FROM sys_dict_item WHERE dict_code='attachment_document_type' "
+                "SELECT item_key AS itemKey,label,JSON_UNQUOTE(JSON_EXTRACT(ext_data,'$.hidden')) AS hidden "
+                        + "FROM sys_dict_item WHERE dict_code='attachment_document_type' "
                         + "AND deleted=0 AND JSON_UNQUOTE(JSON_EXTRACT(ext_data,'$.parent'))='ENGINEERING_DOC' "
                         + "ORDER BY sort_order,item_id");
     }

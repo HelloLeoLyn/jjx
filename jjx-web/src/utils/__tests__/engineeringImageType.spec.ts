@@ -22,8 +22,9 @@ describe('classifyEngineeringFile', () => {
     expect(classifyEngineeringFile('P123_STRUCTURE.pdf', types)).toBe('STRUCTURE_DRAWING')
   })
 
-  it('多个命中取最长，DIE 参数图不被 DIE 图抢走', () => {
-    expect(classifyEngineeringFile('DIE_PARAMETER_01.pdf', types)).toBe('DIE_PARAMETER_DRAWING')
+  it('刀模参数图并入刀模图，外形尺寸图并入结构图', () => {
+    expect(classifyEngineeringFile('DIE_PARAMETER_01.pdf', types)).toBe('DIE_DRAWING')
+    expect(classifyEngineeringFile('外形尺寸图-01.pdf', types)).toBe('STRUCTURE_DRAWING')
   })
 
   it('二字英文短码不裸匹配，TEST 不命中结构图', () => {

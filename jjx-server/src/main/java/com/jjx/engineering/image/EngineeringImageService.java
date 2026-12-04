@@ -34,8 +34,11 @@ public class EngineeringImageService {
         if (product == null) throw new BusinessException("产品不存在或已删除");
 
         Map<String, String> typeLabels = new LinkedHashMap<>();
+        Set<String> hiddenTypes = new LinkedHashSet<>();
         for (Map<String, Object> type : query.documentTypes()) {
-            typeLabels.put(String.valueOf(type.get("itemKey")), Objects.toString(type.get("label"), ""));
+            String key = String.valueOf(type.get("itemKey"));
+            typeLabels.put(key, Objects.toString(type.get("label"), ""));
+            if ("true".equalsIgnoreCase(Objects.toString(type.get("hidden"), ""))) hiddenTypes.add(key);
         }
         typeLabels.putIfAbsent(TYPE_STYLE, "菲林样式图");
         typeLabels.putIfAbsent(TYPE_FILM, "菲林");
@@ -130,7 +133,13 @@ public class EngineeringImageService {
         result.put("productCode", product.get("productCode"));
         result.put("machineModel", product.get("machineModel"));
         result.put("types", typeLabels.entrySet().stream()
-                .map(e -> Map.of("value", e.getKey(), "label", e.getValue())).toList());
+                .map(e -> {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("value", e.getKey());
+                    item.put("label", e.getValue());
+                    item.put("hidden", hiddenTypes.contains(e.getKey()));
+                    return item;
+                }).toList());
         result.put("total", rows.size());
         result.put("pageNum", page);
         result.put("pageSize", size);
