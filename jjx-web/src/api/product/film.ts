@@ -188,7 +188,8 @@ export const filmModelApi = {
   styleEditable: (styleId: number) => request.get(`/engineering/printing/styles/${styleId}/editable`),
   deleteStyle: (styleId: number, expectedRevision: number) =>
     request.delete(`/engineering/printing/styles/${styleId}`, { params: { expectedRevision } }),
-  activateStyle: (styleId: number, data: { expectedRevision: number; reason: string }) => request.post(`/engineering/printing/styles/${styleId}/activate`, data),
+  /** 启用=定稿锁定；原因可选，留空时后端按「启用」记维护履历（dev-20261204-007）。 */
+  activateStyle: (styleId: number, data: { expectedRevision: number; reason?: string }) => request.post(`/engineering/printing/styles/${styleId}/activate`, data),
   disableStyle: (styleId: number) => request.post(`/engineering/printing/styles/${styleId}/disable`),
   copies: (params: { keyword?: string; status?: string; filmId?: number; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/film-copies', { params }),

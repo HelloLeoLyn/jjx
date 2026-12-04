@@ -311,9 +311,10 @@ public class FilmService {
     public Map<String,Object> activateStyle(long styleId,FilmCommands.Activate input){
         String user=requireUser();
         check(input!=null&&input.expectedRevision()!=null,"请刷新样式版本");
+        // 启用不再强制填写原因（dev-20261204-007）：留空时履历记「启用」，填了仍限 300 字。
         String reason=input.reason()==null?"":input.reason().trim();
-        check(!reason.isEmpty()&&reason.length()<=300,"启用原因必填且不超过300字");
-        styleDeletion.activate(styleId,input.expectedRevision(),reason,user);
+        check(reason.length()<=300,"启用原因不超过300字");
+        styleDeletion.activate(styleId,input.expectedRevision(),reason.isEmpty()?"启用":reason,user);
         return Map.of("styleId",styleId,"status",STATUS_ACTIVE,"revision",input.expectedRevision()+1);
     }
 

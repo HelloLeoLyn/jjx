@@ -373,4 +373,21 @@ class StyleDisableImpactTransactionTest {
                 () -> apply(input("unknown", List.of(item("FILM", 999, "KEEP", null)))));
         assertEquals("ACTIVE", query.style(1).get("status"));
     }
+
+    @Test
+    void activateWithoutReasonIsAllowedAndAuditedAsPlainActivate() {
+        db.update(
+                "INSERT INTO style(style_id,style_no,name,status,product_id)"
+                    + " VALUES(8,'ST8','无原因启用','DRAFT',8)");
+        tx.execute(s -> films.activateStyle(8, new FilmCommands.Activate(0, null)));
+        assertEquals("ACTIVE", query.style(8).get("status"));
+        assertEquals(
+                1,
+                db.queryForObject(
+                        "SELECT COUNT(*) FROM engineering_resource_maintenance WHERE resource_id=8"
+                            + " AND action_type='ACTIVATE' AND operator='disable-test'"
+                            + " AND description='启用'",
+                        Integer.class));
+    }
+
 }

@@ -9,12 +9,32 @@
           <el-button type="primary" :icon="Search" @click="load">查询</el-button>
           <el-button :icon="Refresh" @click="reset">重置</el-button>
           <el-button type="success" :icon="Plus" @click="openCreate">新增样式</el-button>
+          <el-button
+            v-hasPermi="['engineering:film:edit']"
+            type="primary"
+            plain
+            :loading="batchEnabling"
+            :disabled="!selectedRows.length || batchEnabling"
+            @click="batchEnable"
+          >
+            批量启用{{ selectedRows.length ? `（已选 ${selectedRows.length}）` : '' }}
+          </el-button>
         </el-form-item>
       </el-form>
     </el-card>
 
     <el-card shadow="never">
-      <el-table :data="rows" v-loading="loading" border stripe size="small">
+      <el-table
+        ref="tableRef"
+        :data="rows"
+        v-loading="loading"
+        border
+        stripe
+        size="small"
+        row-key="styleId"
+        @selection-change="onSelectionChange"
+      >
+        <el-table-column type="selection" width="44" align="center" :selectable="canEnable" />
         <el-table-column label="图片" width="80" align="center">
           <template #default="{ row }">
             <el-image
@@ -124,6 +144,9 @@ const total = ref(0)
 const styleEditor = ref<InstanceType<typeof StyleFormDialog> | null>(null)
 const disableDialog = ref(false)
 const disableStyleId = ref<number | null>(null)
+const tableRef = ref<any>(null)
+const selectedRows = ref<any[]>([])
+const batchEnabling = ref(false)
 
 async function load() {
   loading.value = true
@@ -131,6 +154,7 @@ async function load() {
     const result: any = await filmModelApi.styles({ keyword: keyword.value.trim() || undefined, pageNum: pageNum.value, pageSize: pageSize.value })
     rows.value = result?.data?.records || []
     total.value = Number(result?.data?.total || 0)
+    tableRef.value?.clearSelection()
   } catch (error: any) {
     rows.value = []
     ElMessage.error(error?.message || '样式加载失败')
@@ -156,22 +180,64 @@ async function changeStatus(row: any, target: 'ACTIVE' | 'DISABLED') {
     disableDialog.value = true
     return
   }
-  let reason = ''
   try {
-    const answer = await ElMessageBox.prompt('请填写启用原因；启用后样式内容将锁定。', '启用样式', {
-      inputType: 'textarea', inputValidator: (value: string) => !!value?.trim() && value.trim().length <= 300 || '原因必填且不超过300字',
+    await ElMessageBox.confirm(`启用后将锁定样式内容，确定启用「${row.styleNo} ${row.name}」？`, '启用样式', {
+      type: 'warning', confirmButtonText: '启用', cancelButtonText: '取消',
     })
-    reason = answer.value.trim()
   } catch {
     return
   }
   try {
-    await filmModelApi.activateStyle(Number(row.styleId), { expectedRevision: Number(row.revision), reason })
+    await filmModelApi.activateStyle(Number(row.styleId), { expectedRevision: Number(row.revision) })
     ElMessage.success('已启用')
     await load()
   } catch (error: any) {
     ElMessage.error(error?.message || '启用失败')
   }
+}
+
+/** 只有草稿和已停用的样式可启用，已启用的行不可勾选（批量入口同口径）。 */
+function canEnable(row: any) {
+  return row.status === statusEnum.DRAFT.value || row.status === statusEnum.DISABLED.value
+}
+
+function onSelectionChange(selection: any[]) {
+  selectedRows.value = selection
+}
+
+/** 批量启用：逐条串行调用单条启用接口，单条失败不影响其他条目。 */
+async function batchEnable() {
+  const rows = [...selectedRows.value]
+  if (!rows.length || batchEnabling.value) return
+  try {
+    await ElMessageBox.confirm(
+      `将启用选中的 ${rows.length} 个样式；启用后样式内容锁定，单条失败不影响其他条目。`,
+      '批量启用',
+      { type: 'warning', confirmButtonText: '批量启用', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  batchEnabling.value = true
+  const failed: string[] = []
+  try {
+    for (const row of rows) {
+      try {
+        await filmModelApi.activateStyle(Number(row.styleId), { expectedRevision: Number(row.revision) })
+      } catch (error: any) {
+        failed.push(`${row.styleNo || row.styleId}：${error?.message || '启用失败'}`)
+      }
+    }
+  } finally {
+    batchEnabling.value = false
+  }
+  if (failed.length) {
+    ElMessage.warning(`批量启用完成：成功 ${rows.length - failed.length} 条，失败 ${failed.length} 条（${failed.slice(0, 3).join('；')}${failed.length > 3 ? ' 等' : ''}）`)
+  } else {
+    ElMessage.success(`已启用 ${rows.length} 个样式`)
+  }
+  selectedRows.value = []
+  await load()
 }
 
 function canDelete(row: any) {
