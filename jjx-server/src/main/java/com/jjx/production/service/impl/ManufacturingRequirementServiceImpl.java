@@ -390,11 +390,18 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
         if (line.getMaterialId() == null) {
             throw new BusinessException(path + " 物料为空，不能计算需求");
         }
-        if (line.getModuleQty() == null || line.getModuleQty().signum() <= 0) {
-            throw new BusinessException(path + " 模数必须大于0");
-        }
-        if (line.getBaseQty() == null || line.getBaseQty().signum() <= 0) {
-            throw new BusinessException(path + " 基数必须大于0");
+        // 跳距行按 BOM 保存口径免模数/基数（dev-20261111-019），用量取保存时的 quantity。
+        boolean pitchRow = com.jjx.product.service.BomVersionRules.pitchRowExemptFromRatio(
+                line.getPitchMm(), line.getPcsPerPitch());
+        if (!pitchRow) {
+            if (line.getModuleQty() == null || line.getModuleQty().signum() <= 0) {
+                throw new BusinessException(path + " 模数必须大于0");
+            }
+            if (line.getBaseQty() == null || line.getBaseQty().signum() <= 0) {
+                throw new BusinessException(path + " 基数必须大于0");
+            }
+        } else if (line.getQuantity() == null || line.getQuantity().signum() < 0) {
+            throw new BusinessException(path + " 跳距行缺少保存用量，不能计算需求");
         }
         if (line.getLossRate() != null && line.getLossRate().signum() < 0) {
             throw new BusinessException(path + " 损耗率不能为负数");
@@ -460,7 +467,7 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
         for (ManufacturingDemandSnapshot.Line line : lines) {
             ExactQuantity theoretical = parentQty.multiply(
                     com.jjx.production.domain.model.BomConsumptionCalculator.theoretical(
-                            BigDecimal.ONE, line.getBaseQty(), line.getModuleQty(), null));
+                            BigDecimal.ONE, line.getBaseQty(), line.getModuleQty(), line.getQuantity()));
             ExactQuantity lossApplied = com.jjx.production.domain.model.BomConsumptionCalculator.lossApplied(
                     theoretical, line.getLossRate());
             UnitConversion conversion = graph.conversions.get(line.getItemId());

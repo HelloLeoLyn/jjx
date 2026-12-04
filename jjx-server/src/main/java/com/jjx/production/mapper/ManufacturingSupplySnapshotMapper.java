@@ -42,7 +42,7 @@ public interface ManufacturingSupplySnapshotMapper {
 
     /** loss_rate 按 BigDecimal 读取，避免旧实体 Integer 截断小数损耗（dev-20261111-006）。 */
     @Select("SELECT item_id, bom_id, parent_material_id, material_id, material_code, material_name, unit, " +
-            "module_qty, base_qty, loss_rate, min_issue_qty, source_type, sub_bom_id, " +
+            "module_qty, base_qty, quantity, pitch_mm, pcs_per_pitch, loss_rate, min_issue_qty, source_type, sub_bom_id, " +
             "unit_factor, unit_factor_basis, unit_factor_source, width_mm, length_mm, item_order, review_status " +
             "FROM engineering_bom_item WHERE bom_id = #{bomId} ORDER BY item_order, item_id")
     List<ManufacturingDemandSnapshot.Line> selectBomLines(@Param("bomId") Long bomId);

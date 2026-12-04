@@ -38,7 +38,9 @@ abstract class AbstractManufacturingRequirementConfirmationTest extends Abstract
 
     @BeforeEach void setupConfirmation() throws Exception {
         security=mockStatic(SecurityUtils.class);security.when(SecurityUtils::getUsername).thenReturn("bom023-test");
-        String sql=Files.readString(Path.of("/home/administrator/jjx/jjx-docs/sql/migrations/433_manufacturing_requirement_confirmation.sql"));
+        Path migration=Path.of("/home/administrator/jjx/jjx-docs/sql/migrations/433_manufacturing_requirement_confirmation.sql");
+        if(!Files.exists(migration))migration=Path.of("/home/administrator/jjx/jjx-docs/sql/migrations/applied/433_manufacturing_requirement_confirmation.sql");
+        String sql=Files.readString(migration);
         sql=sql.replaceAll("(?m)^--.*$","");
         if(!mysql())sql=sql.replaceAll("(?i) JSON", " VARCHAR(1000000)").replaceAll("(?s) ENGINE=InnoDB[^;]*", "");
         for(String statement:sql.split(";"))if(!statement.isBlank())db.execute(statement);

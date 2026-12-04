@@ -103,7 +103,8 @@ abstract class AbstractManufacturingRequirementTest {
         db.execute("CREATE TABLE engineering_bom_item(item_id BIGINT PRIMARY KEY, bom_id BIGINT, " +
                 "parent_material_id BIGINT, material_id BIGINT, material_code VARCHAR(50), " +
                 "material_name VARCHAR(200), unit VARCHAR(20), module_qty DECIMAL(12,4), " +
-                "base_qty DECIMAL(12,4), loss_rate DECIMAL(5,2), min_issue_qty DECIMAL(12,4), " +
+                "base_qty DECIMAL(12,4), quantity DECIMAL(12,4), pitch_mm DECIMAL(10,2), " +
+                "pcs_per_pitch INT, loss_rate DECIMAL(5,2), min_issue_qty DECIMAL(12,4), " +
                 "source_type VARCHAR(20), sub_bom_id BIGINT, unit_factor DECIMAL(18,8), " +
                 "unit_factor_basis VARCHAR(200), unit_factor_source VARCHAR(100), width_mm DECIMAL(10,2), " +
                 "length_mm DECIMAL(12,2), item_order INT, review_status TINYINT)");

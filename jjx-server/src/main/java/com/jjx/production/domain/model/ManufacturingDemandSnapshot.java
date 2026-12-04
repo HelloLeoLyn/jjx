@@ -42,6 +42,10 @@ public class ManufacturingDemandSnapshot {
         private String unit;
         private BigDecimal moduleQty;
         private BigDecimal baseQty;
+        /** 跳距行免模数/基数时，按 BOM 保存时的单位用量计算；普通行优先用 base/module。 */
+        private BigDecimal quantity;
+        private BigDecimal pitchMm;
+        private Integer pcsPerPitch;
         /** 库中 decimal(5,2)，单位是百分数。 */
         private BigDecimal lossRate;
         private BigDecimal minIssueQty;
