@@ -16,8 +16,8 @@
     </div>
 
     <!-- 字典项表格 -->
-    <el-table :data="itemList" border style="width: 100%" v-loading="loading">
-      <el-table-column label="序号" type="index" width="60" align="center" />
+    <el-table :data="pagedItems" border style="width: 100%" v-loading="loading">
+      <el-table-column label="序号" type="index" :index="indexMethod" width="60" align="center" />
       <el-table-column label="字典键" prop="itemKey" width="150" />
       <el-table-column label="字典值" prop="itemValue" width="180" />
       <el-table-column label="标签" prop="label" width="100" />
@@ -69,6 +69,19 @@
         </template>
       </el-table-column>
     </el-table>
+
+    <!-- 分页（前端分页：维护列表一次取全量，本地切片） -->
+    <div class="dict-item-pagination">
+      <el-pagination
+        v-model:current-page="pageNum"
+        v-model:page-size="pageSize"
+        :page-sizes="[10, 20, 50, 100]"
+        :total="itemList.length"
+        layout="total, sizes, prev, pager, next, jumper"
+        background
+        @size-change="handlePageSizeChange"
+      />
+    </div>
 
     <!-- 字典项表单对话框 -->
     <el-dialog :title="itemDialogTitle" v-model="itemDialogVisible" width="800px" append-to-body>
@@ -161,7 +174,7 @@ interface Props {
   active?: boolean
   dictCode: string
   readonly?: boolean
-  api?: Pick<typeof dictApi, 'getItems' | 'addItem' | 'updateItem' | 'removeItem' | 'changeItemStatus'>
+  api?: Pick<typeof dictApi, 'getManageItems' | 'addItem' | 'updateItem' | 'removeItem' | 'changeItemStatus'>
   permissions?: { add: string; edit: string; delete: string }
 }
 const props = withDefaults(defineProps<Props>(), {
@@ -174,6 +187,23 @@ const readonlyTip = '由后端枚举自动导入，页面显示以代码枚举�
 
 const loading = ref(false)
 const itemList = ref<SysDictItem[]>([])
+
+// ===== 分页（前端分页：维护列表按字典编码一次取全量，本地切片） =====
+const pageNum = ref(1)
+const pageSize = ref(10)
+const pagedItems = computed(() => {
+  const start = (pageNum.value - 1) * pageSize.value
+  return itemList.value.slice(start, start + pageSize.value)
+})
+const indexMethod = (index: number) => (pageNum.value - 1) * pageSize.value + index + 1
+/** 增删改后页数可能变少，把页码收回有效范围，避免停在空页 */
+const clampPage = () => {
+  const maxPage = Math.max(1, Math.ceil(itemList.value.length / pageSize.value))
+  if (pageNum.value > maxPage) pageNum.value = maxPage
+}
+const handlePageSizeChange = () => {
+  pageNum.value = 1
+}
 
 // ===== 附件资料类型字典：ext_data(parent + sources) 结构化编辑（dev-20261013-007） =====
 /** 仅 attachment_document_type 使用 ext_data；其它字典项不显示 ext_data（避免裸编 JSON 写坏） */
@@ -277,10 +307,13 @@ const getItemList = async () => {
   itemList.value = []
   loading.value = true
   try {
-    const res = await props.api.getItems(dictCode)
+    const res = await props.api.getManageItems(dictCode)
     if (dictCode === props.dictCode) itemList.value = res.data || []
   } finally {
-    if (dictCode === props.dictCode) loading.value = false
+    if (dictCode === props.dictCode) {
+      loading.value = false
+      clampPage()
+    }
   }
 }
 
@@ -288,6 +321,7 @@ const getItemList = async () => {
 watch([() => props.active, () => props.dictCode], ([active]) => {
   if (active) {
     itemDialogVisible.value = false
+    pageNum.value = 1
     getItemList()
     loadCategoryOptions()
   }
@@ -416,5 +450,12 @@ const submitItemForm = async () => {
     }
   })
 }
-
 </script>
+
+<style scoped>
+.dict-item-pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+</style>

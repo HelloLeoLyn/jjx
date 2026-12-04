@@ -90,6 +90,13 @@ public class SysDictController extends BaseController {
         return Result.success(dictService.selectActiveItemsByDictCode(dictCode));
     }
 
+    @Operation(summary = "查询字典项维护列表（含停用项，供字典项管理页面展示）")
+    @SaCheckPermission("system:dict:query")
+    @GetMapping("/items/{dictCode}")
+    public Result<List<SysDictItemVO>> getDictItemsForManage(@PathVariable String dictCode) {
+        return Result.success(dictService.selectAllItemsByDictCode(dictCode));
+    }
+
     @Operation(summary = "新增字典项")
     @SaCheckPermission("system:dict:add")
     @PostMapping("/item")

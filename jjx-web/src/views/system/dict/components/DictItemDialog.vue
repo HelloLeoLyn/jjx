@@ -2,7 +2,7 @@
   <el-dialog
     :title="`字典项管理 - ${dictName}`"
     v-model="visible"
-    width="800px"
+    width="1200px"
     append-to-body
     :before-close="handleCancel"
   >

@@ -197,6 +197,14 @@ public class SysDictService {
     }
 
     /**
+     * 根据字典编码查询字典项维护列表（含停用项，供管理页面分页展示）
+     * 停用项必须可见，否则停用后无法重新启用；维护列表不读下拉缓存，避免只拿到启用项快照。
+     */
+    public List<SysDictItemVO> selectAllItemsByDictCode(String dictCode) {
+        return dictItemConverter.toVOList(selectItemsByDictCode(dictCode));
+    }
+
+    /**
      * 根据字典编码查询启用的字典项列表（供前端下拉框使用，带Redis缓存）
      */
     @SuppressWarnings("unchecked")

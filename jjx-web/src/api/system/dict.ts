@@ -50,6 +50,11 @@ export const dictApi = {
     return request.get<R<SysDictItem[]>>(`/system/dict/code/${dictCode}`)
   },
 
+  /** 查询字典项维护列表（含停用项，供字典项管理页面使用） */
+  getManageItems(dictCode: string) {
+    return request.get<R<SysDictItem[]>>(`/system/dict/items/${dictCode}`)
+  },
+
   /** 新增字典项 */
   addItem(data: SysDictItemDTO) {
     return request.post<R<void>>('/system/dict/item', data)

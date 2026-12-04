@@ -28,7 +28,8 @@ const permissions = {
   delete: 'inventory:material:dict:edit',
 }
 const itemApi = {
-  getItems: (code: string) => materialMasterApi.dictionaryItems(code as MaterialDictionaryCode),
+  // 维护列表由物料字典接口返回，含停用项（停用后仍可重新启用）
+  getManageItems: (code: string) => materialMasterApi.dictionaryItems(code as MaterialDictionaryCode),
   addItem: (item: SysDictItemDTO) =>
     materialMasterApi.mutateDictionaryItem(activeCode.value, { action: 'CREATE', item }),
   updateItem: (itemId: number, item: SysDictItemDTO) =>
