@@ -10,6 +10,7 @@ import com.jjx.system.domain.entity.SysAttachment;
 import com.jjx.system.domain.vo.FileStatsVO;
 import com.jjx.system.enums.AttachmentUploadState;
 import com.jjx.system.mapper.SysAttachmentMapper;
+import com.jjx.system.mapper.FileStatsQueryMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -60,6 +61,7 @@ public class FileBackupService {
     private String backupBasePath;
 
     private final SysAttachmentMapper attachmentMapper;
+    private final FileStatsQueryMapper fileStatsQueryMapper;
     private final SysConfigService sysConfigService;
     private final NotificationService notificationService;
     private final ProductMapper productMapper;
@@ -112,6 +114,7 @@ public class FileBackupService {
         LocalDateTime todayStart = LocalDate.now().atStartOfDay();
         List<SysAttachment> todayList = attachmentMapper.selectList(
                 new LambdaQueryWrapper<SysAttachment>()
+                        .select(SysAttachment::getFilePath)
                         .ge(SysAttachment::getCreateTime, todayStart)
                         .orderByAsc(SysAttachment::getCreateTime));
         String dateStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd"));
@@ -150,22 +153,26 @@ public class FileBackupService {
     }
 
     public FileStatsVO.AlertResult runAlertCheck() {
-        FileStatsVO stats = stats();
-        String today = LocalDate.now().toString();
-        boolean dailyAlert = Boolean.TRUE.equals(stats.getDailyAlert());
-        boolean totalAlert = Boolean.TRUE.equals(stats.getTotalAlert());
+        LocalDate date = LocalDate.now();
+        long todaySize = fileStatsQueryMapper.addedSize(date.atStartOfDay(), AttachmentUploadState.PURGED);
+        double usedPercent = diskUsedPercent(Paths.get(uploadBasePath));
+        int dailyThreshold = dailyThresholdMB();
+        int totalThreshold = totalPercentThreshold();
+        String today = date.toString();
+        boolean dailyAlert = todaySize > dailyThreshold * 1024L * 1024L;
+        boolean totalAlert = usedPercent >= totalThreshold;
 
         if (dailyAlert && !today.equals(lastDailyAlertDate)) {
             lastDailyAlertDate = today;
             sendAlert("文件增长异常预警",
                     String.format("今日新增附件 %s，超过阈值 %dMB（sys_config: file.alert.daily_size），疑似大文件批量上传，请到「文件管理」页查看清理。",
-                            formatSize(stats.getTodayAddedSize()), dailyThresholdMB()));
+                            formatSize(todaySize), dailyThreshold));
         }
         if (totalAlert && !today.equals(lastTotalAlertDate)) {
             lastTotalAlertDate = today;
             sendAlert("存储空间预警",
-                    String.format("upload 目录磁盘总占用已达 %.1f%%（阈值 %d%%），请到「文件管理」页清理或迁移（sys_config: file.alert.total_percent）。",
-                            stats.getUsedPercent(), totalPercentThreshold()));
+                    String.format("upload 目录所在磁盘使用率已达 %.1f%%（阈值 %d%%），请检查该磁盘空间，并到「文件管理」页清理或迁移附件（sys_config: file.alert.total_percent）。",
+                            Math.round(usedPercent * 10) / 10.0, totalThreshold));
         }
         return new FileStatsVO.AlertResult(dailyAlert, totalAlert);
     }
@@ -197,14 +204,7 @@ public class FileBackupService {
         vo.setTotalCount(totalCount);
 
         // 磁盘占用率
-        double usedPercent = 0;
-        try {
-            FileStore store = Files.getFileStore(uploadRoot);
-            long totalSpace = store.getTotalSpace();
-            long usable = store.getUsableSpace();
-            usedPercent = totalSpace > 0 ? (totalSpace - usable) * 100.0 / totalSpace : 0;
-        } catch (IOException ignore) {
-        }
+        double usedPercent = diskUsedPercent(uploadRoot);
         vo.setUsedPercent(Math.round(usedPercent * 10) / 10.0);
 
         // 今日新增（数据库）
@@ -427,6 +427,17 @@ public class FileBackupService {
             return Paths.get(uploadBasePath, "backup");
         }
         return Paths.get(backupBasePath);
+    }
+
+    private double diskUsedPercent(Path uploadRoot) {
+        try {
+            FileStore store = Files.getFileStore(uploadRoot);
+            long totalSpace = store.getTotalSpace();
+            long usable = store.getUsableSpace();
+            return totalSpace > 0 ? (totalSpace - usable) * 100.0 / totalSpace : 0;
+        } catch (IOException ignore) {
+            return 0;
+        }
     }
 
     private long copyDirRecursive(Path srcRoot, Path destRoot, String excludeDir) {
