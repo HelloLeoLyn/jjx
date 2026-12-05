@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/** 建议网版保存前结构核对：版位、目数、张力（任务码 dev-20261203-029）。 */
+/** 建议网版保存前结构核对：版位不比较（dev-20261205-001），只核目数、张力（dev-20261203-029）。 */
 @ExtendWith(MockitoExtension.class)
 class FilmPlateCompatibilityTest {
     @Mock FilmEngineeringQuery query;
@@ -57,11 +57,10 @@ class FilmPlateCompatibilityTest {
     }
 
     @Test
-    void positionMismatchIsRejectedBeforeSaving() throws Exception {
+    void positionIsNotComparedBeforeSaving() throws Exception {
         givenPlate("上线");
-        var error = assertThrows(BusinessException.class,
-                () -> service.requireEngineeringCompatible(40L, snapshot(), json.readTree("{}"), "面板"));
-        assertTrue(error.getMessage().contains("版位"), error.getMessage());
+        assertDoesNotThrow(() -> service.requireEngineeringCompatible(40L, snapshot(),
+                json.readTree("{\"position\":\"居中\"}")));
         verify(query, never()).stretches(anyCollection());
     }
 
@@ -70,7 +69,7 @@ class FilmPlateCompatibilityTest {
         givenPlate("面板");
         givenStretch(180, "20");
         var error = assertThrows(BusinessException.class,
-                () -> service.requireEngineeringCompatible(40L, snapshot(), json.readTree("{\"meshMin\":200}"), "面板"));
+                () -> service.requireEngineeringCompatible(40L, snapshot(), json.readTree("{\"meshMin\":200}")));
         assertTrue(error.getMessage().contains("目数"), error.getMessage());
     }
 
@@ -80,7 +79,7 @@ class FilmPlateCompatibilityTest {
         givenStretch(200, "26");
         var error = assertThrows(BusinessException.class,
                 () -> service.requireEngineeringCompatible(40L, snapshot(),
-                        json.readTree("{\"tensionMin\":18,\"tensionMax\":24}"), "面板"));
+                        json.readTree("{\"tensionMin\":18,\"tensionMax\":24}")));
         assertTrue(error.getMessage().contains("张力"), error.getMessage());
     }
 
@@ -89,13 +88,13 @@ class FilmPlateCompatibilityTest {
         givenPlate("面板");
         givenStretch(200, "20");
         assertDoesNotThrow(() -> service.requireEngineeringCompatible(40L, snapshot(),
-                json.readTree("{\"meshMin\":200,\"meshMax\":220,\"tensionMin\":18,\"tensionMax\":24}"), "面板"));
+                json.readTree("{\"meshMin\":200,\"meshMax\":220,\"tensionMin\":18,\"tensionMax\":24}")));
     }
 
     @Test
     void noConstraintSkipsStretchRead() throws Exception {
         givenPlate("面板");
-        assertDoesNotThrow(() -> service.requireEngineeringCompatible(40L, snapshot(), json.readTree("{}"), null));
+        assertDoesNotThrow(() -> service.requireEngineeringCompatible(40L, snapshot(), json.readTree("{}")));
         verify(query, never()).stretches(anyCollection());
     }
 }

@@ -99,21 +99,15 @@ public class FilmPlateService {
     }
 
     /**
-     * 工程保存/提交的结构核对：版覆盖样式之外，再核对版位与工序结构、目数与张力是否落在工序要求内。
+     * 工程保存/提交的结构核对：版覆盖样式，目数与张力落在工序要求内；位置不比较（任务码 dev-20261205-001）。
+     * 网版登记的是「印刷位置」自由文本（制版默认「居中」，历史值为 MAIN 等），不是面板/上线/下线版位，
+     * 拿它比工序结构会误拦保存；位置仍由齐套与开工按印刷要求核对。
      * 只看静态参数，不看版此刻能否领用（洗版/框维护由齐套与开工复核）。
      */
     @Transactional(readOnly=true)
-    public void requireEngineeringCompatible(long plateId, JsonNode snapshot, JsonNode requirements, String structurePosition) {
+    public void requireEngineeringCompatible(long plateId, JsonNode snapshot, JsonNode requirements) {
         requireCovers(plateId, snapshot);
         var plate = query.plates(plateId).getFirst();
-        String requiredPosition = requirements != null && requirements.hasNonNull("position")
-                && !requirements.path("position").asText().isBlank()
-                ? requirements.path("position").asText().trim()
-                : (structurePosition == null ? null : structurePosition.trim());
-        String platePosition = Objects.toString(plate.get("position"), "").trim();
-        if (requiredPosition != null && !requiredPosition.isBlank() && !platePosition.isBlank())
-            require(samePosition(platePosition, requiredPosition),
-                    "建议网版版位「" + platePosition + "」与工序结构「" + requiredPosition + "」不一致");
         JsonNode meshMin = requirements == null ? null : requirements.get("meshMin");
         JsonNode meshMax = requirements == null ? null : requirements.get("meshMax");
         JsonNode tensionMin = requirements == null ? null : requirements.get("tensionMin");
@@ -126,11 +120,6 @@ public class FilmPlateService {
         require(stretch != null, "建议网版缺少绷网记录，无法核对目数/张力");
         if (needMesh) requireWithin("目数", decimal(stretch.get("mesh")), meshMin, meshMax);
         if (needTension) requireWithin("张力", decimal(stretch.get("tensionNcm")), tensionMin, tensionMax);
-    }
-
-    private boolean samePosition(String platePosition, String requiredPosition) {
-        return platePosition.equals(requiredPosition) || platePosition.contains(requiredPosition)
-                || requiredPosition.contains(platePosition);
     }
 
     private java.math.BigDecimal decimal(Object value) {

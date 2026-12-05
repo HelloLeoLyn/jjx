@@ -1128,15 +1128,6 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         if (refresh) refreshStoredSnapshots(rows, bindings);
     }
 
-    /** 工序结构 → 建议网版版位文案（面板/上线/下线/其他），空类别返回 null。 */
-    private String expectedPlatePosition(String processCategory) {
-        if (!StringUtils.hasText(processCategory)) return null;
-        return Arrays.stream(com.jjx.product.enums.ProcessCategoryEnum.values())
-                .filter(item -> Objects.equals(item.getCode(), processCategory))
-                .map(com.jjx.product.enums.ProcessCategoryEnum::getLabel)
-                .findFirst().orElse(null);
-    }
-
     /** 同一路线同一菲林样式只能出现一次；前端绕过勾选也在这里拒绝。 */
     private void collectPrintStyles(EngineeringRoutingItemDTO dto, java.util.Set<Long> seen) {
         if (dto == null) return;
@@ -1220,10 +1211,9 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
             dto.setFilmStyleJson(snapshot.toString());dto.setArtworkVersionId(null);
             dto.setPrintRequirements(filmBindings.requirements(snapshot,dto.getPrintRequirements()));
             JsonNode requirements = screenService.validateRequirements(dto.getPrintRequirements());
-            // 工程保存/提交只做静态结构核对（覆盖样式 + 版位/目数/张力）；物理可用性由齐套和开工复核。
+            // 工程保存/提交只做静态结构核对（覆盖样式 + 目数/张力）；版位不比较，物理可用性由齐套和开工复核。
             if(dto.getDefaultPlateId()!=null && filmPlates!=null)
-                filmPlates.requireEngineeringCompatible(dto.getDefaultPlateId(),snapshot,requirements,
-                        expectedPlatePosition(dto.getProcessCategory()));
+                filmPlates.requireEngineeringCompatible(dto.getDefaultPlateId(),snapshot,requirements);
             if(dto.getChildren()!=null)dto.getChildren().forEach(this::validateArtworkVersion);
             return;
         }
