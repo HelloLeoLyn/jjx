@@ -4,6 +4,8 @@ export interface DieFilterParams {
   keyword?: string
   status?: string
   onlyBorrowed?: boolean
+  /** true=只看已关联已建档产品的有效刀模；false=只看待关联（dev-20261205-020） */
+  effective?: boolean
 }
 
 const base = '/engineering/resources'
@@ -22,6 +24,12 @@ export const engineeringResourceApi = {
   /** 刀模台账导出（dev-20261202-006）：与列表同筛选口径 */
   exportDies: (params?: DieFilterParams) => request.get(`${base}/dies/export`, { params, responseType: 'blob' }),
   saveDie: (data: Record<string, unknown>) => request.post(`${base}/dies`, data),
+  /** 存量刀模手动关联已建档产品（dev-20261205-020）：不自动回填，由操作员逐个关联 */
+  associateDieProducts: (id: number, productIds: number[]) =>
+    request.post(`${base}/dies/${id}/products`, { productIds }),
+  /** 解除刀模与产品的关联（机种号保留为待关联） */
+  unlinkDieProduct: (id: number, productId: number) =>
+    request.post(`${base}/dies/${id}/products/${productId}/unlink`, {}),
   dieAction: (id: number, data: Record<string, unknown>) => request.post(`${base}/dies/${id}/actions`, data),
   /** 网版导入：下载模板（2026-09-21） */
   frameImportTemplate: () => request.get(`${base}/screen-frames/import-template`, { responseType: 'blob' }),

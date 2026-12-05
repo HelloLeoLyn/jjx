@@ -1,5 +1,6 @@
 package com.jjx.engineering.service;
 
+import com.jjx.common.exception.BusinessException;
 import com.jjx.engineering.controller.EngineeringResourceController;
 import com.jjx.engineering.enums.EngineeringResourceEnums.DieStatus;
 import com.jjx.engineering.enums.EngineeringResourceEnums.DieUsageStatus;
@@ -34,10 +35,10 @@ class EngineeringDieListTest {
         for(String table:List.of("engineering_die","engineering_die_usage","engineering_resource_maintenance"))
             db.execute("CREATE TABLE "+table+" LIKE jjx_erp_db."+table);
         db.execute("CREATE TABLE product(product_id BIGINT PRIMARY KEY,product_code VARCHAR(64),product_name VARCHAR(100),machine_model VARCHAR(50))");
-        db.execute("CREATE TABLE engineering_resource_product_rel(resource_type VARCHAR(32),resource_id BIGINT,product_id BIGINT,machine_model VARCHAR(50),is_active INT)");
+        db.execute("CREATE TABLE engineering_resource_product_rel(resource_type VARCHAR(32),resource_id BIGINT,product_id BIGINT,purpose VARCHAR(200),machine_model VARCHAR(50),is_active INT,create_by VARCHAR(64),update_by VARCHAR(64),update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,UNIQUE KEY uk_resource_machine(resource_type,resource_id,machine_model))");
         db.update("INSERT INTO engineering_die(die_id,die_no,die_name,status,quantity,del_flag) VALUES(1,'D01','刀模甲',?,3,'0'),(2,'D02','刀模乙',?,3,'0'),(3,'D03','刀模丙',?,3,'0'),(4,'D04','删除刀模',?,3,'1')",DieStatus.AVAILABLE.name(),DieStatus.AVAILABLE.name(),DieStatus.STOPPED.name(),DieStatus.AVAILABLE.name());
         db.update("INSERT INTO product VALUES(11,'P11','产品甲','P-011'),(12,'P12','产品乙','P-012')");
-        db.update("INSERT INTO engineering_resource_product_rel VALUES('DIE',1,11,'P-011',1),('DIE',1,12,'P-012',1)");
+        db.update("INSERT INTO engineering_resource_product_rel(resource_type,resource_id,product_id,machine_model,is_active) VALUES('DIE',1,11,'P-011',1),('DIE',1,12,'P-012',1)");
         service=new EngineeringResourceService(db);ReflectionTestUtils.setField(service,"dieUsages",new EngineeringDieUsageRepository(db));
         tx=new TransactionTemplate(new DataSourceTransactionManager(source));
     }
@@ -99,7 +100,60 @@ class EngineeringDieListTest {
     }
     @Test void controllerForwardsListAndExportFilter() {
         var target=mock(EngineeringResourceService.class);var controller=new EngineeringResourceController(target);var response=new MockHttpServletResponse();
-        controller.dies("D",DieStatus.AVAILABLE.name(),true,2,10);controller.exportDies("D",DieStatus.AVAILABLE.name(),true,response);
-        verify(target).pageDies("D",DieStatus.AVAILABLE.name(),true,2,10);verify(target).exportDies("D",DieStatus.AVAILABLE.name(),true,response);
+        controller.dies("D",DieStatus.AVAILABLE.name(),true,null,2,10);controller.exportDies("D",DieStatus.AVAILABLE.name(),true,response);
+        verify(target).pageDies("D",DieStatus.AVAILABLE.name(),true,null,2,10);verify(target).exportDies("D",DieStatus.AVAILABLE.name(),true,response);
+    }
+
+    @Test void effectiveFlagOnlyForDiesWithBuiltProduct() {
+        var byNo=new java.util.HashMap<String,Boolean>();
+        for(var row:rows(service.pageDies(null,null,false,1,20)))
+            byNo.put(String.valueOf(row.get("die_no")),Boolean.TRUE.equals(row.get("is_effective")));
+        assertEquals(Boolean.TRUE,byNo.get("D01"));
+        assertEquals(Boolean.FALSE,byNo.get("D02"));
+        var effective=rows(service.pageDies(null,null,null,true,1,20));
+        assertEquals(List.of("D01"),effective.stream().map(r->String.valueOf(r.get("die_no"))).toList());
+        var pending=rows(service.pageDies(null,null,null,false,1,20));
+        assertEquals(List.of("D02","D03"),pending.stream().map(r->String.valueOf(r.get("die_no"))).toList());
+    }
+
+    @Test void borrowRejectsDieWithoutBuiltProduct() {
+        try(var security=mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUsername).thenReturn("登记员");
+            var error=assertThrows(BusinessException.class,()->tx.execute(s->service.borrowDie(2L,Map.of("borrower","借用乙"))));
+            assertTrue(error.getMessage().contains("不是有效刀模"),error.getMessage());
+        }
+    }
+
+    @Test void createDieRequiresBuiltProduct() {
+        var body=new java.util.HashMap<String,Object>();
+        body.put("dieName","新刀模");body.put("machineModels",List.of("P-999"));
+        try(var security=mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUsername).thenReturn("登记员");
+            var error=assertThrows(BusinessException.class,()->tx.execute(s->service.saveDie(body)));
+            assertTrue(error.getMessage().contains("P-999"),error.getMessage());
+            body.put("machineModels",List.of("P-011"));
+            Long id=tx.execute(s->service.saveDie(body));
+            assertNotNull(id);
+            assertEquals(Integer.valueOf(11),db.queryForObject(
+                    "SELECT product_id FROM engineering_resource_product_rel WHERE resource_type='DIE' AND resource_id=?",Integer.class,id));
+        }
+        assertEquals(3,db.queryForObject("SELECT COUNT(*) FROM engineering_resource_product_rel WHERE resource_type='DIE'",Integer.class));
+    }
+
+    @Test void operatorCanAssociateAndUnlinkProductWithAudit() {
+        try(var security=mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUsername).thenReturn("登记员");
+            tx.executeWithoutResult(s->service.associateDieProducts(2L,Map.of("productIds",List.of(11))));
+            assertEquals(Integer.valueOf(11),db.queryForObject("SELECT product_id FROM engineering_resource_product_rel "
+                    + "WHERE resource_type='DIE' AND resource_id=2 AND machine_model='P-011'",Integer.class));
+            assertEquals(Integer.valueOf(1),db.queryForObject("SELECT COUNT(*) FROM engineering_resource_maintenance "
+                    + "WHERE resource_type='DIE' AND resource_id=2 AND action_type='LINK_PRODUCT'",Integer.class));
+            tx.executeWithoutResult(s->service.unlinkDieProduct(2L,11L));
+            assertEquals(Integer.valueOf(1),db.queryForObject("SELECT COUNT(*) FROM engineering_resource_product_rel "
+                    + "WHERE resource_type='DIE' AND resource_id=2 AND machine_model='P-011' AND product_id IS NULL",Integer.class));
+            assertEquals(Integer.valueOf(1),db.queryForObject("SELECT COUNT(*) FROM engineering_resource_maintenance "
+                    + "WHERE resource_type='DIE' AND resource_id=2 AND action_type='UNLINK_PRODUCT'",Integer.class));
+            assertThrows(BusinessException.class,()->tx.executeWithoutResult(s->service.unlinkDieProduct(2L,11L)));
+        }
     }
 }

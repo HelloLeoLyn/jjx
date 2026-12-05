@@ -20,6 +20,7 @@ import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
@@ -125,14 +126,18 @@ public class EngineeringResourceService {
      * 刀模分页列表（2026-09-21 性能改造）：老台账导入后 12,134 条，原全表返回 4.8MB JSON。
      */
     public Map<String, Object> pageDies(String keyword, String status, Integer pageNum, Integer pageSize) {
-        return pageDies(keyword,status,null,pageNum,pageSize);
+        return pageDies(keyword,status,null,null,pageNum,pageSize);
     }
 
     public Map<String, Object> pageDies(String keyword, String status, Boolean onlyBorrowed, Integer pageNum, Integer pageSize) {
+        return pageDies(keyword,status,onlyBorrowed,null,pageNum,pageSize);
+    }
+
+    public Map<String, Object> pageDies(String keyword, String status, Boolean onlyBorrowed, Boolean effective, Integer pageNum, Integer pageSize) {
         int pn = pageNum == null || pageNum < 1 ? 1 : pageNum;
         int ps = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 200);
         List<Object> args = new ArrayList<>();
-        String extra = dieFilter(keyword, status, onlyBorrowed, args);
+        String extra = dieFilter(keyword, status, onlyBorrowed, effective, args);
         Integer total=dieQuery.count(extra,args);
         List<Map<String,Object>> records=dieQuery.dieRows(extra,args,ps,(pn-1)*ps);
         Map<String, Object> result = new java.util.LinkedHashMap<>();
@@ -147,7 +152,12 @@ public class EngineeringResourceService {
 
     /** 刀模筛选条件（列表与导出共用）：返回 WHERE 之后片段，参数按顺序追加到 args。 */
     private String dieFilter(String keyword,String status,Boolean onlyBorrowed,List<Object> args) {
-        return dieQuery.filter(keyword,status,onlyBorrowed,args);
+        return dieQuery.filter(keyword,status,onlyBorrowed,null,args);
+    }
+
+    /** 有效口径：effective=true 只看已关联已建档产品的刀模，false 只看待关联（dev-20261205-020）。 */
+    private String dieFilter(String keyword,String status,Boolean onlyBorrowed,Boolean effective,List<Object> args) {
+        return dieQuery.filter(keyword,status,onlyBorrowed,effective,args);
     }
 
     /**
@@ -219,6 +229,7 @@ public class EngineeringResourceService {
     @Transactional
     public Long saveDie(Map<String, Object> body) {
         Long id = longValue(body.get("dieId"));
+        boolean creating = id == null;
         String no = id==null ? dieModels.nextNumber() : dieModels.existingNumber(id); String name = text(body.get("dieName")); if(name==null||name.isBlank())name=no;
         if (id == null) {
             id = insertDie(no, name, text(body.get("purpose")), text(body.get("specification")), text(body.get("version")), text(body.get("location")), null, text(body.get("remark")));
@@ -231,9 +242,59 @@ public class EngineeringResourceService {
             if(detail!=null&&detail.length()>500)throw new BusinessException("刀模详情不能超过500字");
             jdbc.update("UPDATE engineering_die SET detail=? WHERE die_id=?",detail,id);
         }
-        if(body.containsKey("machineModels")) dieModels.replace(id,machineModels(body),text(body.get("purpose")),username());
-        else syncProducts(ResourceType.DIE, id, productIds(body), text(body.get("purpose")));
+        if(body.containsKey("machineModels")) {
+            List<String> models = machineModels(body);
+            // 新建刀模的机种必须已建档为产品：机种↔产品一对一，产品未建档不允许新建（dev-20261205-020）。
+            if (creating) requireBuiltProducts(models);
+            dieModels.replace(id, models, text(body.get("purpose")), username());
+        } else if (creating) {
+            throw new BusinessException("新建刀模必须关联已建档产品（机种号）");
+        } else syncProducts(ResourceType.DIE, id, productIds(body), text(body.get("purpose")));
         return id;
+    }
+
+    /** 新建刀模前置校验：每个机种号都必须已有产品档案。 */
+    private void requireBuiltProducts(List<String> models) {
+        if (models.isEmpty()) throw new BusinessException("新建刀模必须关联已建档产品（机种号）");
+        Map<String, Long> built = dieModels.productIds(models);
+        List<String> missing = models.stream()
+                .filter(model -> !built.containsKey(model == null ? "" : model.toUpperCase(Locale.ROOT)))
+                .toList();
+        if (!missing.isEmpty())
+            throw new BusinessException("机种未建档，请先在产品档案建产品：" + String.join("、", missing));
+    }
+
+    /**
+     * 存量刀模手动关联已建档产品（dev-20261205-020）。
+     *
+     * <p>存量机种尚未建档时只保留机种号；产品建档后由操作员在刀模管理逐个关联，不做系统自动回填。</p>
+     */
+    @Transactional
+    public void associateDieProducts(Long dieId, Map<String, Object> body) {
+        var die = dieUsages.lockDie(dieId);
+        List<Long> productIds = productIds(body);
+        if (productIds.isEmpty()) throw new BusinessException("请选择要关联的产品");
+        List<String> linked = new ArrayList<>();
+        for (Long productId : productIds) {
+            if (productId == null) continue;
+            String model = dieModels.productModel(productId);
+            dieModels.associateProduct(dieId, productId, model, username());
+            linked.add(model);
+        }
+        if (linked.isEmpty()) throw new BusinessException("请选择要关联的产品");
+        log(ResourceType.DIE, dieId, ActionType.LINK_PRODUCT, die.status().name(), die.status().name(), null, null,
+                "关联产品（机种号）：" + String.join("、", linked));
+    }
+
+    /** 解除刀模与产品的关联：只清 product_id，机种号保留为待关联。 */
+    @Transactional
+    public void unlinkDieProduct(Long dieId, Long productId) {
+        var die = dieUsages.lockDie(dieId);
+        String model = dieModels.productModel(productId);
+        if (dieModels.detachProduct(dieId, productId, username()) == 0)
+            throw new BusinessException("该刀模未关联此产品");
+        log(ResourceType.DIE, dieId, ActionType.UNLINK_PRODUCT, die.status().name(), die.status().name(), null, null,
+                "解除产品关联（机种号）：" + model);
     }
 
     @Transactional
@@ -343,6 +404,9 @@ public class EngineeringResourceService {
         // Owner 选择A：数量为空保留原领用规则，不补写数量；已录数量严格校验上限。
         if (die.quantity() != null && quantity > die.quantity())
             throw new BusinessException("领用把数不得超过刀模数量（" + die.quantity() + "）");
+        // 只有关联了已建档产品的刀模才是有效刀模，未关联的不允许领用（dev-20261205-020）。
+        if (!dieModels.hasBuiltProduct(dieId))
+            throw new BusinessException("刀模未关联已建档产品，不是有效刀模，不能领用；请先在刀模管理关联产品");
         String orderNo = text(body.get("orderNo"));
         String remark = text(body.get("remark"));
         java.sql.Date due = parseDate(text(body.get("dueDate")));

@@ -29,11 +29,17 @@ public class EngineeringResourceController {
         return Result.success(service.pageFrames(keyword,status,frameNo,frameType,mesh,location,plateNo,content,productKeyword,pageNum,pageSize));}
     @GetMapping("/dies") @SaCheckPermission("engineering:die-resource:view")
     public Result<Map<String,Object>> dies(@RequestParam(required=false) String keyword,@RequestParam(required=false) String status,
-            @RequestParam(required=false) Boolean onlyBorrowed,
+            @RequestParam(required=false) Boolean onlyBorrowed,@RequestParam(required=false) Boolean effective,
             @RequestParam(required=false) Integer pageNum,@RequestParam(required=false) Integer pageSize){
-        return Result.success(service.pageDies(keyword,status,onlyBorrowed,pageNum,pageSize));}
+        return Result.success(service.pageDies(keyword,status,onlyBorrowed,effective,pageNum,pageSize));}
     @PostMapping("/dies") @SaCheckPermission("engineering:resource:edit")
     public Result<Long> saveDie(@RequestBody Map<String,Object> body){return Result.success(service.saveDie(body));}
+    @Operation(summary = "刀模手动关联已建档产品")
+    @PostMapping("/dies/{id}/products") @SaCheckPermission("engineering:resource:edit")
+    public Result<Void> associateDieProducts(@PathVariable Long id,@RequestBody Map<String,Object> body){service.associateDieProducts(id,body);return Result.success();}
+    @Operation(summary = "解除刀模与产品的关联（机种号保留）")
+    @PostMapping("/dies/{id}/products/{productId}/unlink") @SaCheckPermission("engineering:resource:edit")
+    public Result<Void> unlinkDieProduct(@PathVariable Long id,@PathVariable Long productId){service.unlinkDieProduct(id,productId);return Result.success();}
     @PostMapping("/dies/{id}/actions") @SaCheckPermission("engineering:resource:maintain")
     public Result<Long> dieAction(@PathVariable Long id,@RequestBody Map<String,Object> body){return Result.success(service.actOnDie(id,body));}
 

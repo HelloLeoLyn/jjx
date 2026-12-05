@@ -62,6 +62,31 @@ public class EngineeringDieModelRepository {
         }
         if(out.size()!=ids.size())throw new BusinessException("关联产品不存在");return out;
     }
+    /** 按产品ID取机种号；产品不存在或缺机种号即拒绝（机种↔产品一对一，dev-20261205-020）。 */
+    public String productModel(long productId) {
+        List<String> models = jdbc.queryForList("SELECT machine_model FROM product WHERE product_id=?", String.class, productId);
+        if (models.isEmpty()) throw new BusinessException("产品不存在：" + productId);
+        String model = models.get(0);
+        if (model == null || model.isBlank()) throw new BusinessException("产品未配置机种号：" + productId);
+        return model.trim();
+    }
+    /** 操作员手动关联产品：同机种号行有则回填 product_id，无则新增一条；机种号保持不变。 */
+    public void associateProduct(long die, long productId, String model, String operator) {
+        jdbc.update("INSERT INTO engineering_resource_product_rel(resource_type,resource_id,machine_model,product_id,is_active,create_by) "
+                + "VALUES('DIE',?,?,?,1,?) ON DUPLICATE KEY UPDATE product_id=VALUES(product_id),is_active=1,"
+                + "update_by=VALUES(create_by),update_time=NOW()", die, model, productId, operator);
+    }
+    /** 解除产品关联：只清 product_id，机种号行保留为「待关联」；返回受影响行数。 */
+    public int detachProduct(long die, long productId, String operator) {
+        return jdbc.update("UPDATE engineering_resource_product_rel SET product_id=NULL,update_by=?,update_time=NOW() "
+                + "WHERE resource_type='DIE' AND resource_id=? AND product_id=? AND is_active=1", operator, die, productId);
+    }
+    /** 有效刀模判定：存在 active 且已绑产品的关联（只有机种号不算）。 */
+    public boolean hasBuiltProduct(long dieId) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM engineering_resource_product_rel "
+                + "WHERE resource_type='DIE' AND resource_id=? AND is_active=1 AND product_id IS NOT NULL", Integer.class, dieId);
+        return n != null && n > 0;
+    }
     public String existingNumber(long id) {
         List<String> values=jdbc.queryForList("SELECT die_no FROM engineering_die WHERE die_id=? AND del_flag='0'",String.class,id);
         if(values.isEmpty())throw new BusinessException("刀模不存在");return values.get(0);

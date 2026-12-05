@@ -103,6 +103,7 @@ class EngineeringDieUsageServiceTest {
         assertThrows(BusinessException.class,()->service.borrowDie(1L,Map.of("borrower","借用甲","quantity",2)));
         verifyNoInteractions(db);
         when(repository.lockDie(1L)).thenReturn(die(DieStatus.AVAILABLE,3));
+        when(db.queryForObject(contains("engineering_resource_product_rel"),eq(Integer.class),any())).thenReturn(1);
         when(repository.borrow(eq(1L),eq("借用甲"),eq(1),isNull(),isNull(),isNull(),eq("登记员"))).thenReturn(7L);
         try(var actor=mockStatic(SecurityUtils.class)) {
             actor.when(SecurityUtils::getUsername).thenReturn("登记员");
@@ -118,6 +119,7 @@ class EngineeringDieUsageServiceTest {
             assertThrows(BusinessException.class,()->service.borrowDie(1L,Map.of("borrower","借用甲","quantity",1)));
         }
         when(repository.lockDie(1L)).thenReturn(die(DieStatus.AVAILABLE,null));
+        when(db.queryForObject(contains("engineering_resource_product_rel"),eq(Integer.class),any())).thenReturn(1);
         when(repository.borrow(eq(1L),eq("借用甲"),eq(2),isNull(),isNull(),isNull(),eq("登记员"))).thenReturn(8L);
         try(var actor=mockStatic(SecurityUtils.class)) {
             actor.when(SecurityUtils::getUsername).thenReturn("登记员");
@@ -141,6 +143,8 @@ class EngineeringDieUsageServiceTest {
             jdbc.execute("CREATE TEMPORARY TABLE engineering_die(die_id BIGINT PRIMARY KEY,die_no VARCHAR(64),die_name VARCHAR(100),purpose VARCHAR(100),specification VARCHAR(100),version VARCHAR(30),location VARCHAR(100),status VARCHAR(24),quantity INT,del_flag VARCHAR(1) DEFAULT '0',update_by VARCHAR(64))");
             jdbc.execute("CREATE TEMPORARY TABLE engineering_die_usage(usage_id BIGINT AUTO_INCREMENT PRIMARY KEY,die_id BIGINT,borrower VARCHAR(64),borrow_time DATETIME,due_date DATE,return_time DATETIME,returner VARCHAR(64),quantity INT,order_no VARCHAR(50),remark VARCHAR(500),status VARCHAR(20),create_by VARCHAR(64),update_by VARCHAR(64),INDEX idx_die_status(die_id,status))");
             jdbc.execute("CREATE TEMPORARY TABLE engineering_resource_maintenance(maintenance_id BIGINT AUTO_INCREMENT PRIMARY KEY,resource_type VARCHAR(20),resource_id BIGINT,action_type VARCHAR(20),before_status VARCHAR(20),after_status VARCHAR(20),successor_type VARCHAR(20),successor_id BIGINT,description VARCHAR(500),operator VARCHAR(64))");
+            jdbc.execute("CREATE TEMPORARY TABLE engineering_resource_product_rel(rel_id BIGINT AUTO_INCREMENT PRIMARY KEY,resource_type VARCHAR(20),resource_id BIGINT,product_id BIGINT,machine_model VARCHAR(50),is_active INT)");
+            jdbc.update("INSERT INTO engineering_resource_product_rel(resource_type,resource_id,product_id,machine_model,is_active) VALUES('DIE',1,11,'P-011',1)");
             jdbc.update("INSERT INTO engineering_die(die_id,die_no,die_name,status,quantity) VALUES(1,'D1','刀模一','AVAILABLE',3)");
             real=new EngineeringResourceService(jdbc);ReflectionTestUtils.setField(real,"dieUsages",new EngineeringDieUsageRepository(jdbc));
             tx=new TransactionTemplate(new DataSourceTransactionManager(source));
