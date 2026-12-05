@@ -9,7 +9,7 @@
             placeholder="产品编码"
             clearable
             style="width: 160px"
-            @keyup.enter="load"
+            @keyup.enter="search"
           />
         </el-form-item>
         <el-form-item label="产品名称">
@@ -18,11 +18,60 @@
             placeholder="产品名称"
             clearable
             style="width: 160px"
-            @keyup.enter="load"
+            @keyup.enter="search"
           />
         </el-form-item>
+        <el-form-item label="客户">
+          <el-select
+            v-model="query.customerId"
+            data-test="customer-filter"
+            placeholder="全部客户"
+            clearable
+            filterable
+            style="width: 180px"
+            @change="search"
+          >
+            <el-option
+              v-for="customer in customerOptions"
+              :key="customer.customerId"
+              :label="customer.customerName"
+              :value="customer.customerId"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="制定状态">
+          <el-select
+            v-model="query.specStatus"
+            data-test="spec-status"
+            placeholder="全部状态"
+            clearable
+            style="width: 140px"
+            @change="search"
+          >
+            <el-option
+              v-for="option in specStatusOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="制定负责人">
+          <el-select
+            v-model="query.owner"
+            data-test="owner-filter"
+            placeholder="全部负责人"
+            clearable
+            filterable
+            style="width: 170px"
+            @change="search"
+          >
+            <el-option label="待我制定" value="me" />
+            <el-option v-for="owner in ownerOptions" :key="owner.id" :label="owner.name" :value="owner.id" />
+          </el-select>
+        </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="load">查询</el-button>
+          <el-button type="primary" @click="search">查询</el-button>
           <el-button @click="reset">重置</el-button>
         </el-form-item>
       </el-form>
@@ -53,36 +102,43 @@
         </el-table-column>
         <el-table-column label="当前规范版本" width="170" align="center">
           <template #default="{ row }">
-            <el-button link type="primary" @click="openVersions(row)">
-              {{ versionInfoMap[Number(row.productId)]?.latestVersionNo || '未定版' }}
-            </el-button>
-            <el-tag
-              v-if="versionInfoMap[Number(row.productId)]?.basisChanged"
-              size="small"
-              type="danger"
-              effect="plain"
-              style="margin-left: 4px"
-              :title="`本版定版依据已变：${(versionInfoMap[Number(row.productId)]?.basisLabels || []).join('、') || 'BOM / 工艺路线 / 图纸 / 菲林样式'}`"
-              >依据已变</el-tag
-            >
-            <el-tag
-              v-if="versionInfoMap[Number(row.productId)]?.hasUnpublishedChanges"
-              size="small"
-              type="warning"
-              effect="plain"
-              style="margin-left: 4px"
-              >待定版改动</el-tag
-            >
+            <span v-if="statusLoading" class="muted">-</span>
+            <span v-else-if="isStatusUnknown(row)" class="status-unknown">状态未知</span>
+            <template v-else>
+              <el-button link type="primary" @click="openVersions(row)">
+                {{ versionInfoMap[Number(row.productId)]?.latestVersionNo || '未定版' }}
+              </el-button>
+              <el-tag
+                v-if="versionInfoMap[Number(row.productId)]?.basisChanged"
+                size="small"
+                type="danger"
+                effect="plain"
+                style="margin-left: 4px"
+                :title="`本版定版依据已变：${(versionInfoMap[Number(row.productId)]?.basisLabels || []).join('、') || 'BOM / 工艺路线 / 图纸 / 菲林样式'}`"
+                >依据已变</el-tag
+              >
+              <el-tag
+                v-if="versionInfoMap[Number(row.productId)]?.hasUnpublishedChanges"
+                size="small"
+                type="warning"
+                effect="plain"
+                style="margin-left: 4px"
+                >待定版改动</el-tag
+              >
+            </template>
           </template>
         </el-table-column>
         <el-table-column label="制定状态" width="100" align="center">
           <template #default="{ row }">
-            <el-tag size="small" :type="specStateType(row)">{{ specStateLabel(row) }}</el-tag>
+            <span v-if="statusLoading" class="muted">-</span>
+            <el-tag v-else size="small" :type="specStateTag(row)">{{ specStateLabel(row) }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="制定负责人" width="120" align="center">
           <template #default="{ row }">
-            {{ versionInfoMap[Number(row.productId)]?.preparedByName || '-' }}
+            <span v-if="statusLoading" class="muted">-</span>
+            <span v-else-if="statusLoadFailed" class="status-unknown">状态未知</span>
+            <span v-else>{{ versionInfoMap[Number(row.productId)]?.preparedByName || '-' }}</span>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="540" align="center" fixed="right">
@@ -127,7 +183,7 @@
       <pagination
         v-show="total > 0"
         :total="total"
-        v-model:page="query.current"
+        v-model:page="query.pageNum"
         v-model:limit="query.pageSize"
         @pagination="load"
       />
@@ -150,6 +206,7 @@
       </p>
       <el-select
         v-model="transferTarget"
+        data-test="transfer-owner"
         filterable
         placeholder="选择新的制定负责人"
         style="width: 100%"
@@ -213,8 +270,9 @@
 import { ref, reactive, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { listProductPage } from '@/api/product'
+import { customerApi } from '@/api/sales/customer'
 import { productWorkSpecApi } from '@/api/product/workSpec'
+import { WorkSpecDraftState } from '@/enums/product/workSpec'
 import { useUserStore } from '@/store/modules/user'
 import { usePermission } from '@/composables/usePermission'
 import ProductSpecDrawer from '@/components/product/ProductSpecDrawer.vue'
@@ -224,12 +282,28 @@ import type { ProductVo } from '@/types/product'
 
 defineOptions({ name: 'ProductSpec' })
 
+type OwnerFilter = 'me' | number | undefined
+
 const route = useRoute()
 const specDrawer = ref<InstanceType<typeof ProductSpecDrawer>>()
 const loading = ref(false)
 const rows = ref<ProductVo[]>([])
 const total = ref(0)
-const query = reactive({ productCode: '', productName: '', current: 1, pageSize: 20 })
+const query = reactive({
+  productCode: '',
+  productName: '',
+  customerId: undefined as number | undefined,
+  specStatus: undefined as string | undefined,
+  owner: undefined as OwnerFilter,
+  pageNum: 1,
+  pageSize: 20,
+})
+// 前置 dev-20261205-012 已交付「依据已变」字段，故筛选项可见；未交付时不应展示空结果选项。
+const specStatusOptions = WorkSpecDraftState.items.filter(
+  (item) => item.value !== WorkSpecDraftState.UNKNOWN.value
+)
+const customerOptions = ref<{ customerId: number; customerName: string }[]>([])
+const ownerOptions = ref<{ id: number; name: string }[]>([])
 const userStore = useUserStore()
 const { hasRole } = usePermission()
 
@@ -238,17 +312,30 @@ const versionsVisible = ref(false)
 const versionsRow = ref<any>(null)
 // 当前规范版本列（dev-20261011-027）
 const versionInfoMap = ref<Record<number, any>>({})
-async function loadVersionsStatus() {
+const statusLoading = ref(false)
+const statusLoadFailed = ref(false)
+let loadSeq = 0
+async function loadVersionsStatus(seq = loadSeq) {
   const ids = rows.value.map((r) => Number(r.productId)).filter((id) => !!id)
   versionInfoMap.value = {}
-  if (!ids.length) return
+  statusLoadFailed.value = false
+  if (!ids.length) {
+    statusLoading.value = false
+    return
+  }
+  statusLoading.value = true
   try {
     const res: any = await productWorkSpecApi.batchStatus(ids)
+    if (seq !== loadSeq) return
     const map: Record<number, any> = {}
     for (const item of res?.data || []) map[Number(item.productId)] = item
     versionInfoMap.value = map
   } catch {
-    /* 版本状态列失败不阻塞列表 */
+    if (seq !== loadSeq) return
+    // 状态接口失败只影响状态列：灰显「状态未知」，不能把未读到版本回退成「未定版」。
+    statusLoadFailed.value = true
+  } finally {
+    if (seq === loadSeq) statusLoading.value = false
   }
 }
 function openVersions(row: any) {
@@ -260,18 +347,27 @@ const claimingId = ref<number>()
 function specInfo(row: any) {
   return versionInfoMap.value[Number(row?.productId)]
 }
-function specStateLabel(row: any) {
-  const info = specInfo(row)
-  if (!info) return '-'
-  if (info.finalizedVersionId) return '已定版'
-  if (info.preparedById) return '制定中'
-  return '待制定'
+function isStatusUnknown(row: any) {
+  if (statusLoadFailed.value) return true
+  if (statusLoading.value) return false
+  return !specInfo(row)
 }
-function specStateType(row: any): 'success' | 'warning' | 'info' {
-  const state = specStateLabel(row)
-  if (state === '已定版') return 'success'
-  if (state === '制定中') return 'warning'
-  return 'info'
+function specState(row: any): string | null {
+  if (statusLoading.value) return null
+  if (isStatusUnknown(row)) return WorkSpecDraftState.UNKNOWN.value
+  const info = specInfo(row)
+  if (info.finalizedVersionId) return WorkSpecDraftState.FINALIZED.value
+  if (info.preparedById) return WorkSpecDraftState.PREPARING.value
+  return WorkSpecDraftState.UNPREPARED.value
+}
+function specStateLabel(row: any) {
+  const state = specState(row)
+  return state ? WorkSpecDraftState.getLabel(state) : '-'
+}
+function specStateTag(row: any): 'success' | 'warning' | 'info' | 'danger' {
+  const state = specState(row)
+  const type = state ? WorkSpecDraftState.getTagProps(state).type : 'info'
+  return (type || 'info') as 'success' | 'warning' | 'info' | 'danger'
 }
 function canClaimSpec(row: any) {
   const info = specInfo(row)
@@ -386,31 +482,78 @@ function openPreview(row: any) {
   previewRow.value = row
   previewVisible.value = true
 }
+
 async function publishVersion(row: any) {
   openVersions(row)
 }
 
+function filterParams() {
+  return {
+    status: query.specStatus,
+    preparedById: typeof query.owner === 'number' ? query.owner : undefined,
+    mine: query.owner === 'me',
+    customerId: query.customerId,
+    productCode: query.productCode || undefined,
+    productName: query.productName || undefined,
+    pageNum: query.pageNum,
+    pageSize: query.pageSize,
+  }
+}
+
 async function load() {
+  const seq = ++loadSeq
   loading.value = true
+  statusLoading.value = true
+  statusLoadFailed.value = false
+  versionInfoMap.value = {}
   try {
-    const res: any = await listProductPage(query as any)
+    // 筛选/分页全部在后端完成（任务码 dev-20261205-013），不拉全表到前端过滤。
+    const res: any = await productWorkSpecApi.filterPage(filterParams())
+    if (seq !== loadSeq) return
     const page = res?.data || {}
     rows.value = page.records || []
-    total.value = page.total || 0
-    await loadVersionsStatus()
+    total.value = Number(page.total || 0)
+    if (Array.isArray(page.owners)) ownerOptions.value = page.owners
+    await loadVersionsStatus(seq)
   } catch {
+    if (seq !== loadSeq) return
     rows.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (seq === loadSeq) {
+      loading.value = false
+      statusLoading.value = false
+    }
   }
+}
+
+// 筛选条件变化必须回到第 1 页并清空上一页数据，避免沿用旧结果。
+function search() {
+  query.pageNum = 1
+  rows.value = []
+  total.value = 0
+  load()
 }
 
 function reset() {
   query.productCode = ''
   query.productName = ''
-  query.current = 1
-  load()
+  query.customerId = undefined
+  query.specStatus = undefined
+  query.owner = undefined
+  search()
+}
+
+async function loadCustomerOptions() {
+  try {
+    const res: any = await customerApi.getCustomerDropdown()
+    customerOptions.value = (res?.data || []).map((customer: any) => ({
+      customerId: Number(customer.customerId),
+      customerName: customer.customerName,
+    }))
+  } catch {
+    /* 客户下拉失败不阻塞列表筛选 */
+  }
 }
 
 function openSpec(row: Pick<ProductVo, 'productId'>, readOnly = true) {
@@ -420,6 +563,7 @@ function openSpec(row: Pick<ProductVo, 'productId'>, readOnly = true) {
 // 兼容原有带 productId 的作业规范链接。
 onMounted(() => {
   load()
+  loadCustomerOptions()
   const id = Number(route.query.productId || 0)
   if (id) specDrawer.value?.open(id)
 })
@@ -436,5 +580,9 @@ onMounted(() => {
   margin: 0 0 10px;
   color: var(--el-text-color-secondary);
   font-size: 13px;
+}
+.status-unknown,
+.muted {
+  color: var(--el-text-color-placeholder);
 }
 </style>

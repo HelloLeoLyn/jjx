@@ -41,6 +41,8 @@ import { setupDirectives } from '@/directives'
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
+  filterPage: vi.fn(),
+  customerDropdown: vi.fn(),
   batchStatus: vi.fn(),
   claimWorkSpec: vi.fn(),
   transferWorkSpec: vi.fn(),
@@ -52,7 +54,10 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   auth: { userId: 7, roles: [] as string[], permissions: ['product:edit'] },
 }))
-vi.mock('@/api/product', () => ({ listProductPage: mocks.list }))
+vi.mock('@/api/product', () => ({ listProductPage: mocks.filterPage }))
+vi.mock('@/api/sales/customer', () => ({
+  customerApi: { getCustomerDropdown: mocks.customerDropdown },
+}))
 vi.mock('@/api/product/workSpec', () => ({ productWorkSpecApi: mocks }))
 vi.mock('@/store/modules/user', () => ({
   useUserStore: () => ({
@@ -105,9 +110,10 @@ beforeEach(() => {
   mocks.auth.roles = []
   mocks.auth.permissions = ['product:edit', 'product:work-spec:publish']
   info = { productId: 2 }
-  mocks.list.mockResolvedValue({
-    data: { records: [{ productId: 2, productCode: 'P2' }], total: 1 },
+  mocks.filterPage.mockResolvedValue({
+    data: { records: [{ productId: 2, productCode: 'P2' }], total: 1, owners: [] },
   })
+  mocks.customerDropdown.mockResolvedValue({ data: [] })
   mocks.batchStatus.mockImplementation(async () => ({ data: [info] }))
   mocks.confirm.mockResolvedValue(true)
   mocks.claimWorkSpec.mockResolvedValue({})
@@ -137,7 +143,7 @@ async function setup() {
         ElSelect: {
           props: ['modelValue', 'disabled'],
           emits: ['update:modelValue'],
-          template: `<select :disabled="disabled" @change="$emit('update:modelValue', Number($event.target.value))"><option value="">请选择</option><slot /></select>`,
+          template: `<select :disabled="disabled" @change="$emit('update:modelValue', $event.target.value === '' ? undefined : Number.isNaN(Number($event.target.value)) ? $event.target.value : Number($event.target.value))"><option value="">请选择</option><slot /></select>`,
         },
         ElOption: {
           props: ['value', 'label'],
@@ -209,7 +215,7 @@ describe('产品作业规范列表制定状态与操作', () => {
     await click('制定规范')
     expect(mocks.confirm).toHaveBeenCalledTimes(1)
     expect(mocks.claimWorkSpec).toHaveBeenCalledWith(2)
-    expect(mocks.list).toHaveBeenCalledTimes(2)
+    expect(mocks.filterPage).toHaveBeenCalledTimes(2)
     expect(mocks.batchStatus).toHaveBeenLastCalledWith([2])
     expectActions(['继续制定', '转交'])
     expect(mocks.open).toHaveBeenCalledWith(2, undefined, { readOnly: false })
@@ -225,7 +231,7 @@ describe('产品作业规范列表制定状态与操作', () => {
     mocks.claimWorkSpec.mockRejectedValueOnce(new Error('领取冲突'))
     await click('制定规范')
     expect(mocks.error).toHaveBeenCalledWith('领取冲突')
-    expect(mocks.list).toHaveBeenCalledTimes(2)
+    expect(mocks.filterPage).toHaveBeenCalledTimes(2)
     expect(mocks.open).not.toHaveBeenCalled()
   })
   it.each([
@@ -246,7 +252,7 @@ describe('产品作业规范列表制定状态与操作', () => {
     expect(button(reassign ? '确认改派' : '确认转交')!.attributes('disabled')).toBeDefined()
     if (!reassign)
       expect(wrapper.findAll('option').map((o) => o.attributes('value'))).not.toContain('7')
-    await wrapper.find('select').setValue('9')
+    await wrapper.find('[data-test="transfer-owner"]').setValue('9')
     if (fail) mocks.transferWorkSpec.mockRejectedValueOnce(new Error('revision冲突'))
     await click(reassign ? '确认改派' : '确认转交')
     expect(mocks.transferWorkSpec).toHaveBeenCalledWith(2, {
@@ -254,12 +260,44 @@ describe('产品作业规范列表制定状态与操作', () => {
       preparedById: 9,
       ownerTransferConfirmed: true,
     })
-    expect(mocks.list).toHaveBeenCalledTimes(2)
+    expect(mocks.filterPage).toHaveBeenCalledTimes(2)
     if (fail) expect(mocks.error).toHaveBeenCalledWith('revision冲突')
     else {
       expect(mocks.success).toHaveBeenCalledWith(reassign ? '已改派制定负责人' : '已转交制定负责人')
-      expect(wrapper.find('select').exists()).toBe(false)
+      expect(wrapper.find('[data-test="transfer-owner"]').exists()).toBe(false)
     }
+  })
+  it('筛选条件变化回到第 1 页并替换上一页数据', async () => {
+    await setup()
+    mocks.filterPage.mockResolvedValueOnce({
+      data: { records: [{ productId: 3, productCode: 'P3' }], total: 1, owners: [] },
+    })
+    await wrapper.find('[data-test="spec-status"]').setValue('FINALIZED')
+    await flushPromises()
+    expect(mocks.filterPage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 'FINALIZED', pageNum: 1, pageSize: 20 })
+    )
+    expect(wrapper.text()).not.toContain('P2')
+    expect(wrapper.text()).toContain('P3')
+  })
+  it('待我制定按当前用户在后端过滤', async () => {
+    await setup()
+    await wrapper.find('[data-test="owner-filter"]').setValue('me')
+    await flushPromises()
+    expect(mocks.filterPage).toHaveBeenLastCalledWith(
+      expect.objectContaining({ mine: true, preparedById: undefined, pageNum: 1 })
+    )
+  })
+  it('状态接口失败时灰显状态未知而不是未定版', async () => {
+    mocks.batchStatus.mockRejectedValueOnce(new Error('状态接口失败'))
+    await setup()
+    expect(wrapper.text()).toContain('状态未知')
+    expect(wrapper.text()).not.toContain('未定版')
+  })
+  it('提供依据已变与待我制定筛选项', async () => {
+    await setup()
+    expect(wrapper.text()).toContain('依据已变')
+    expect(wrapper.text()).toContain('待我制定')
   })
   it('转交候选负责人加载失败提示并关闭弹窗', async () => {
     info.preparedById = 7

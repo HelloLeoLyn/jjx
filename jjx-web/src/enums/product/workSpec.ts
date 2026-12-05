@@ -11,3 +11,19 @@ export const WorkSpecVersionStatus = createNamedEnum(
   },
   { type: 'info' }
 )
+
+/**
+ * 产品作业规范制定状态（任务码 dev-20261205-013）
+ * 由工作态 JSON 的 preparedById/finalizedVersionId 派生，不是 product_work_spec_version.status。
+ * UNKNOWN 仅用于状态接口读取失败时灰显，不参与后端筛选。
+ */
+export const WorkSpecDraftState = createNamedEnum(
+  {
+    UNPREPARED: { value: 'UNPREPARED', label: '待制定', tagProps: { type: 'info' } },
+    PREPARING: { value: 'PREPARING', label: '制定中', tagProps: { type: 'warning' } },
+    FINALIZED: { value: 'FINALIZED', label: '已定版', tagProps: { type: 'success' } },
+    BASIS_CHANGED: { value: 'BASIS_CHANGED', label: '依据已变', tagProps: { type: 'danger' } },
+    UNKNOWN: { value: 'UNKNOWN', label: '状态未知', tagProps: { type: 'info' } },
+  },
+  { type: 'info' }
+)

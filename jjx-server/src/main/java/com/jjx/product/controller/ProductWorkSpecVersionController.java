@@ -7,6 +7,7 @@ import com.jjx.product.domain.entity.ProductWorkSpecVersion;
 import com.jjx.product.service.ProductWorkSpecVersionService;
 import com.jjx.system.annotation.BusinessType;
 import com.jjx.system.annotation.Log;
+import com.jjx.system.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -73,6 +74,25 @@ public class ProductWorkSpecVersionController {
     @SaCheckPermission(value = {"product:spec:view", "engineering:spec:view"}, mode = SaMode.OR)
     public Result<List<Map<String, Object>>> statuses(@RequestParam("productIds") List<Long> productIds) {
         return Result.success(service.statuses(productIds));
+    }
+
+    /**
+     * 列表页：按制定状态、负责人、客户筛选并在后端分页（任务码 dev-20261205-013，只读）。
+     * 与 /product/page 分开，产品分页接口语义不变；响应含 records/total/owners。
+     */
+    @GetMapping("/work-spec/filter-page")
+    @SaCheckPermission(value = {"product:spec:view", "engineering:spec:view"}, mode = SaMode.OR)
+    public Result<Map<String, Object>> filterPage(@RequestParam(required = false) String status,
+                                                  @RequestParam(required = false) Long preparedById,
+                                                  @RequestParam(required = false, defaultValue = "false") boolean mine,
+                                                  @RequestParam(required = false) Long customerId,
+                                                  @RequestParam(required = false) String productCode,
+                                                  @RequestParam(required = false) String productName,
+                                                  @RequestParam(defaultValue = "1") int pageNum,
+                                                  @RequestParam(defaultValue = "20") int pageSize) {
+        Long ownerId = mine ? SecurityUtils.getUserId() : preparedById;
+        return Result.success(service.filterPage(status, ownerId, customerId,
+                productCode, productName, pageNum, pageSize));
     }
 
     /** 任意两个已发布版本的字段级比较（dev-20261011-028，只读）。 */

@@ -1,6 +1,7 @@
 package com.jjx.product.service;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.jjx.system.domain.entity.SysAttachmentRef;
 import com.jjx.system.mapper.SysAttachmentRefMapper;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -13,6 +14,7 @@ import com.jjx.engineering.domain.entity.EngineeringRoutingItem;
 import com.jjx.product.domain.entity.Product;
 import com.jjx.product.domain.entity.ProductWorkSpecItem;
 import com.jjx.product.domain.entity.ProductWorkSpecVersion;
+import com.jjx.product.domain.vo.ProductVo;
 import com.jjx.product.enums.WorkSpecResourceType;
 import com.jjx.product.mapper.EngineeringRoutingItemMapper;
 import com.jjx.product.mapper.ProductMapper;
@@ -26,6 +28,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -35,7 +38,9 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
@@ -50,6 +55,17 @@ public class ProductWorkSpecVersionService {
     /** 作业规范版本状态；新工单/新订单绑定只允许 PUBLISHED，历史读取按持久化 ID 不变。 */
     private static final String STATUS_PUBLISHED = "PUBLISHED";
     private static final String STATUS_RETIRED = "RETIRED";
+
+    /** 列表筛选的制定状态（任务码 dev-20261205-013）：与前端 WorkSpecDraftState 取值一致。 */
+    private static final String FILTER_UNPREPARED = "UNPREPARED";
+    private static final String FILTER_PREPARING = "PREPARING";
+    private static final String FILTER_FINALIZED = "FINALIZED";
+    private static final String FILTER_BASIS_CHANGED = "BASIS_CHANGED";
+    private static final Set<String> FILTER_STATUSES = Set.of(
+            FILTER_UNPREPARED, FILTER_PREPARING, FILTER_FINALIZED, FILTER_BASIS_CHANGED);
+
+    /** 制定状态派生值：工作态 JSON 的负责人/定版标记，列表筛选与展示共用同一口径。 */
+    private record DraftState(Long preparedById, String preparedByName, Long finalizedVersionId) {}
 
     @org.springframework.beans.factory.annotation.Autowired private ProductWorkSpecService draftService;
 
@@ -361,10 +377,7 @@ public class ProductWorkSpecVersionService {
         if (queryIds.isEmpty()) {
             return out;
         }
-        Map<Long, String> workSpecs = new HashMap<>();
-        for (Map<String, Object> spec : workSpecMapper.readBatch(queryIds)) {
-            workSpecs.put(((Number) spec.get("productId")).longValue(), (String) spec.get("workSpecJson"));
-        }
+        Map<Long, String> workSpecs = readWorkSpecs(queryIds);
         // 当前在用指针一次批量取（任务码 dev-20261205-012）：BOM/路线/图纸/菲林均以产品现行指针为准。
         Map<Long, Product> products = new HashMap<>();
         List<Product> productRows = productMapper.selectBatchIds(queryIds);
@@ -381,25 +394,10 @@ public class ProductWorkSpecVersionService {
             List<ProductWorkSpecItem> versionItems = latest == null ? List.of() : itemMapper.selectByVersionId(latest.getId());
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("productId", productId);
-            Long preparedById = null;
-            String preparedByName = null;
-            Long finalizedVersionId = null;
-            String raw = workSpecs.get(productId);
-            try {
-                if (raw != null && !raw.isBlank()) {
-                    JsonNode spec = json.readTree(raw);
-                    if (spec != null) {
-                        if (spec.path("preparedById").isNumber()) preparedById = spec.path("preparedById").asLong();
-                        if (spec.path("preparedByName").isTextual()) preparedByName = spec.path("preparedByName").asText();
-                        if (spec.path("finalizedVersionId").isNumber()) finalizedVersionId = spec.path("finalizedVersionId").asLong();
-                    }
-                }
-            } catch (Exception ignored) {
-                // 状态列失败不阻塞版本状态；无可读负责人时前端按待制定展示。
-            }
-            row.put("preparedById", preparedById);
-            row.put("preparedByName", preparedByName);
-            row.put("finalizedVersionId", finalizedVersionId);
+            DraftState draft = draftState(workSpecs.get(productId));
+            row.put("preparedById", draft.preparedById());
+            row.put("preparedByName", draft.preparedByName());
+            row.put("finalizedVersionId", draft.finalizedVersionId());
             if (latest == null) {
                 row.put("latestVersionId", null);
                 row.put("latestVersionNo", null);
@@ -412,7 +410,7 @@ public class ProductWorkSpecVersionService {
                 row.put("latestVersionNo", latest.getVersionNo());
                 row.put("latestPublishedAt", latest.getPublishedAt());
                 row.put("hasUnpublishedChanges", !compareSnapshots(
-                        parseSafe(specSnapshot(versionItems)), parseSafe(raw)).isEmpty());
+                        parseSafe(specSnapshot(versionItems)), parseSafe(workSpecs.get(productId))).isEmpty());
                 Map<String, Object> basis = basis(products.get(productId), versionItems, docsetJson(versionItems));
                 row.put("basisChanged", Boolean.TRUE.equals(basis.get("changed")));
                 row.put("basisLabels", changedBasisLabels(basis));
@@ -420,6 +418,179 @@ public class ProductWorkSpecVersionService {
             out.add(row);
         }
         return out;
+    }
+
+    /**
+     * 列表页筛选分页（任务码 dev-20261205-013）：按制定状态、负责人、客户在后端过滤并分页，
+     * 返回产品行、总数与负责人候选；不改变 /product/page 的产品分页语义。
+     * 制定状态与 statuses 同口径：已定版 = 工作态 finalizedVersionId；依据已变 = 最新已发布版本的
+     * 定版依据与产品当前在用版本不一致（复用 basis()，不另写比较口径）。
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> filterPage(String status, Long ownerId, Long customerId,
+                                          String productCode, String productName, int pageNum, int pageSize) {
+        String specStatus = status == null || status.isBlank() ? null : status.trim().toUpperCase(Locale.ROOT);
+        if (specStatus != null && !FILTER_STATUSES.contains(specStatus)) {
+            throw new BusinessException("不支持的制定状态筛选：" + status);
+        }
+        int size = Math.min(Math.max(pageSize, 1), 100);
+        int page = Math.max(pageNum, 1);
+
+        List<Product> candidates = productMapper.selectList(Wrappers.<Product>lambdaQuery()
+                .select(Product::getProductId)
+                .eq(customerId != null, Product::getCustomerId, customerId)
+                .like(StringUtils.hasText(productCode), Product::getProductCode, productCode)
+                .like(StringUtils.hasText(productName), Product::getProductName, productName)
+                .orderByDesc(Product::getCreateTime)
+                .orderByDesc(Product::getProductId));
+        List<Long> ids = candidates == null ? List.of() : candidates.stream()
+                .map(Product::getProductId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, String> workSpecs = readWorkSpecs(ids);
+        Map<Long, DraftState> states = new HashMap<>();
+        List<Map<String, Object>> owners = new ArrayList<>();
+        Set<Long> seenOwners = new HashSet<>();
+        List<Long> matched = new ArrayList<>();
+        for (Long id : ids) {
+            DraftState state = draftState(workSpecs.get(id));
+            states.put(id, state);
+            if (state.preparedById() != null && seenOwners.add(state.preparedById())) {
+                Map<String, Object> owner = new LinkedHashMap<>();
+                owner.put("id", state.preparedById());
+                owner.put("name", state.preparedByName() == null || state.preparedByName().isBlank()
+                        ? "用户#" + state.preparedById() : state.preparedByName());
+                owners.add(owner);
+            }
+            if (ownerId != null && !ownerId.equals(state.preparedById())) {
+                continue;
+            }
+            matched.add(id);
+        }
+        if (specStatus != null) {
+            matched = filterBySpecStatus(matched, states, specStatus);
+        }
+
+        int total = matched.size();
+        int from = (int) Math.min((long) (page - 1) * size, total);
+        int to = Math.min(from + size, total);
+        List<ProductVo> records = productRows(matched.subList(from, to));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("records", records);
+        result.put("total", total);
+        result.put("owners", owners);
+        return result;
+    }
+
+    /** 分批读取工作态 JSON，避免单条 IN 过长；返回 productId -> JSON。 */
+    private Map<Long, String> readWorkSpecs(List<Long> productIds) {
+        Map<Long, String> out = new HashMap<>();
+        if (productIds == null || productIds.isEmpty()) {
+            return out;
+        }
+        for (int i = 0; i < productIds.size(); i += 500) {
+            List<Long> chunk = productIds.subList(i, Math.min(i + 500, productIds.size()));
+            List<Map<String, Object>> rows = workSpecMapper.readBatch(chunk);
+            if (rows == null) {
+                continue;
+            }
+            for (Map<String, Object> row : rows) {
+                if (row.get("productId") instanceof Number number) {
+                    out.put(number.longValue(), (String) row.get("workSpecJson"));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 工作态 JSON → 制定状态派生值；读取失败按「未制定/无负责人」处理，由前端提示状态未知。 */
+    private DraftState draftState(String raw) {
+        Long preparedById = null;
+        String preparedByName = null;
+        Long finalizedVersionId = null;
+        if (raw != null && !raw.isBlank()) {
+            try {
+                JsonNode spec = json.readTree(raw);
+                if (spec != null) {
+                    if (spec.path("preparedById").isNumber()) preparedById = spec.path("preparedById").asLong();
+                    if (spec.path("preparedByName").isTextual()) preparedByName = spec.path("preparedByName").asText();
+                    if (spec.path("finalizedVersionId").isNumber()) finalizedVersionId = spec.path("finalizedVersionId").asLong();
+                }
+            } catch (Exception ignored) {
+                // 状态列失败不阻塞版本状态；前端按「状态未知」展示。
+            }
+        }
+        return new DraftState(preparedById, preparedByName, finalizedVersionId);
+    }
+
+    private List<Long> filterBySpecStatus(List<Long> ids, Map<Long, DraftState> states, String specStatus) {
+        if (FILTER_BASIS_CHANGED.equals(specStatus)) {
+            return basisChangedIds(ids);
+        }
+        return ids.stream().filter(id -> {
+            DraftState state = states.get(id);
+            if (state == null) {
+                return false;
+            }
+            return switch (specStatus) {
+                case FILTER_FINALIZED -> state.finalizedVersionId() != null;
+                case FILTER_PREPARING -> state.preparedById() != null && state.finalizedVersionId() == null;
+                default -> state.preparedById() == null && state.finalizedVersionId() == null;
+            };
+        }).toList();
+    }
+
+    /** 仅「依据已变」筛选需要逐产品比对定版依据；与 statuses 共用 basis()，不另写口径。 */
+    private List<Long> basisChangedIds(List<Long> ids) {
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Product> products = new HashMap<>();
+        List<Product> rows = productMapper.selectBatchIds(ids);
+        if (rows != null) {
+            for (Product product : rows) {
+                if (product != null && product.getProductId() != null) {
+                    products.put(product.getProductId(), product);
+                }
+            }
+        }
+        List<Long> changed = new ArrayList<>();
+        for (Long id : ids) {
+            ProductWorkSpecVersion latest = versionMapper.selectLatestPublished(id);
+            if (latest == null) {
+                continue;
+            }
+            List<ProductWorkSpecItem> items = itemMapper.selectByVersionId(latest.getId());
+            if (Boolean.TRUE.equals(basis(products.get(id), items, docsetJson(items)).get("changed"))) {
+                changed.add(id);
+            }
+        }
+        return changed;
+    }
+
+    /** 按筛选后的 ID 顺序回填产品展示行；复用产品读模型，不在本服务重复拼 SQL。 */
+    private List<ProductVo> productRows(List<Long> pageIds) {
+        if (pageIds.isEmpty()) {
+            return List.of();
+        }
+        Page<Product> page = new Page<>(1, pageIds.size());
+        Page<ProductVo> rows = productMapper.getProductFullPage(page,
+                Wrappers.<Product>lambdaQuery().in(Product::getProductId, pageIds));
+        Map<Long, ProductVo> byId = new HashMap<>();
+        if (rows != null && rows.getRecords() != null) {
+            for (ProductVo row : rows.getRecords()) {
+                if (row != null && row.getProductId() != null) {
+                    byId.put(row.getProductId(), row);
+                }
+            }
+        }
+        List<ProductVo> ordered = new ArrayList<>();
+        for (Long id : pageIds) {
+            ProductVo row = byId.get(id);
+            if (row != null) {
+                ordered.add(row);
+            }
+        }
+        return ordered;
     }
 
     /**
