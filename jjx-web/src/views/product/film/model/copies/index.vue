@@ -86,7 +86,16 @@
           <el-table-column label="本次回片" width="80"><template #default="{ row }"><el-checkbox v-model="row.selected" :disabled="saving" /></template></el-table-column>
           <el-table-column prop="copyNo" label="固定片号" min-width="160" />
           <el-table-column label="位置" min-width="110"><template #default="{ row }"><el-input v-model="row.location" :disabled="saving" placeholder="存放位置" /></template></el-table-column>
-          <el-table-column label="尺寸" min-width="110"><template #default="{ row }"><el-input v-model="row.size" :disabled="saving" placeholder="实际尺寸" /></template></el-table-column>
+          <el-table-column label="尺寸（长 × 宽，mm）" min-width="310">
+            <template #default="{ row }">
+              <div style="display: flex; align-items: center; gap: 6px">
+                <el-input-number v-model="row.lengthMm" :disabled="saving" :controls="false" placeholder="长" aria-label="回片长度（mm）" style="width: 120px" />
+                <span>×</span>
+                <el-input-number v-model="row.widthMm" :disabled="saving" :controls="false" placeholder="宽" aria-label="回片宽度（mm）" style="width: 120px" />
+                <span>mm</span>
+              </div>
+            </template>
+          </el-table-column>
           <el-table-column label="材质" min-width="110"><template #default="{ row }"><el-input v-model="row.material" :disabled="saving" /></template></el-table-column>
           <el-table-column label="厚度(mm)" width="140"><template #default="{ row }"><el-input-number v-model="row.thicknessMm" :disabled="saving" :min="0.001" :precision="3" controls-position="right" style="width:120px" /></template></el-table-column>
         </el-table>
@@ -367,6 +376,17 @@ async function saveReceive() {
   if (!receiveForm.requestId) return ElMessage.warning('请选择申请单')
   const copies = receiveForm.copies.filter((copy) => copy.selected)
   if (!copies.length) return ElMessage.warning('请勾选本次实际收到的菲林片')
+  for (const copy of copies) {
+    const hasLength = copy.lengthMm != null
+    const hasWidth = copy.widthMm != null
+    if (hasLength || hasWidth) {
+      if (!hasLength || !hasWidth || !Number.isFinite(copy.lengthMm) || !Number.isFinite(copy.widthMm)
+          || copy.lengthMm <= 0 || copy.widthMm <= 0) {
+        return ElMessage.warning('尺寸请同时填写大于0的长和宽，单位为mm')
+      }
+    }
+    copy.size = hasLength ? `${copy.lengthMm} × ${copy.widthMm} mm` : ''
+  }
   saving.value = true
   try {
     const body = { copies: copies.map((copy) => ({ copyId: Number(copy.copyId), expectedRevision: Number(copy.revision), copyNo: copy.copyNo, location: copy.location?.trim() || undefined, size: copy.size?.trim() || undefined, material: copy.material?.trim() || undefined, thicknessMm: copy.thicknessMm || undefined })) }
@@ -389,7 +409,7 @@ async function loadPendingCopies() {
   try {
     const result: any = await filmModelApi.pendingCopies(Number(current.value.filmId), receiveForm.requestId)
     if (generation !== receiveGeneration || !receiveVisible.value) return
-    receiveForm.copies = (result?.data?.copies || []).map((copy: any) => ({ ...copy, selected: Number(copy.copyId) === Number(current.value?.copyId), location: copy.location || '', size: '', material: '', thicknessMm: undefined }))
+    receiveForm.copies = (result?.data?.copies || []).map((copy: any) => ({ ...copy, selected: Number(copy.copyId) === Number(current.value?.copyId), location: copy.location || '', size: '', lengthMm: undefined, widthMm: undefined, material: '', thicknessMm: undefined }))
   } catch (cause) { if (generation === receiveGeneration) receiveError.value = cause instanceof Error ? cause.message : '待回片读取失败' }
   finally { if (generation === receiveGeneration) pendingLoading.value = false }
 }
