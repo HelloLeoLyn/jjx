@@ -22,6 +22,9 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.FileStore;
+import java.nio.file.FileVisitResult;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -154,7 +157,7 @@ public class FileBackupService {
 
     public FileStatsVO.AlertResult runAlertCheck() {
         LocalDate date = LocalDate.now();
-        long todaySize = fileStatsQueryMapper.addedSize(date.atStartOfDay(), AttachmentUploadState.PURGED);
+        long todaySize = fileStatsQueryMapper.addedSize(date.atStartOfDay(), date.plusDays(1).atStartOfDay(), AttachmentUploadState.PURGED);
         double usedPercent = diskUsedPercent(Paths.get(uploadBasePath));
         int dailyThreshold = dailyThresholdMB();
         int totalThreshold = totalPercentThreshold();
@@ -178,30 +181,50 @@ public class FileBackupService {
     }
 
     /** 文件统计（管理页用） */
-    public FileStatsVO stats() {        FileStatsVO vo = new FileStatsVO();
+    public FileStatsVO stats() {
+        LocalDate date = LocalDate.now();
+        LocalDateTime end = date.plusDays(1).atStartOfDay();
+        FileStatsVO vo = new FileStatsVO();
         Path uploadRoot = Paths.get(uploadBasePath);
 
         // 目录扫描：总大小/总数（排除 backup）。口径说明：本值是磁盘实际占用，PURGED 行字节已删，
         // 磁盘扫描天然不计入，无需按 upload_state 过滤。
-        long totalSize = 0, totalCount = 0;
+        long[] totals = new long[2];
+        Path defaultBackup = uploadRoot.toAbsolutePath().normalize().resolve("backup");
+        Path configuredBackup = backupRoot().toAbsolutePath().normalize();
         if (Files.exists(uploadRoot)) {
-            try (Stream<Path> stream = Files.walk(uploadRoot)) {
-                for (Path p : (Iterable<Path>) stream::iterator) {
-                    if (Files.isDirectory(p)) continue;
-                    Path rel = uploadRoot.relativize(p);
-                    if (rel.startsWith("backup")) continue;
-                    try {
-                        totalSize += Files.size(p);
-                        totalCount++;
-                    } catch (IOException ignore) {
+            try {
+                Files.walkFileTree(uploadRoot, new SimpleFileVisitor<Path>() {
+                    @Override
+                    public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                        Path absolute = dir.toAbsolutePath().normalize();
+                        return absolute.equals(defaultBackup) || absolute.equals(configuredBackup)
+                                ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
                     }
-                }
+                    @Override
+                    public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                        // 保留旧扫描对文件符号链接的处理，不遍历链接目录。
+                        if (!Files.isDirectory(file)) {
+                            try {
+                                totals[0] += Files.size(file);
+                                totals[1]++;
+                            } catch (IOException ignore) {
+                            }
+                        }
+                        return FileVisitResult.CONTINUE;
+                    }
+                    @Override
+                    public FileVisitResult visitFileFailed(Path file, IOException error) {
+                        log.warn("[文件管理] 无法读取文件: {}", file, error);
+                        return FileVisitResult.CONTINUE;
+                    }
+                });
             } catch (IOException e) {
                 log.warn("[文件管理] 扫描上传目录失败: {}", e.getMessage());
             }
         }
-        vo.setTotalSize(totalSize);
-        vo.setTotalCount(totalCount);
+        vo.setTotalSize(totals[0]);
+        vo.setTotalCount(totals[1]);
 
         // 磁盘占用率
         double usedPercent = diskUsedPercent(uploadRoot);
@@ -209,15 +232,15 @@ public class FileBackupService {
 
         // 今日新增（数据库）
         // 口径（dev-20261014-033）：已释放（PURGED）行的磁盘字节已删，不再计入「在用」统计，避免磁盘口径虚高。
-        LocalDateTime todayStart = LocalDate.now().atStartOfDay();
-        FileStatsVO.DailyStat today = fileStatsQueryMapper.addedSummary(todayStart, AttachmentUploadState.PURGED);
+        LocalDateTime todayStart = date.atStartOfDay();
+        FileStatsVO.DailyStat today = fileStatsQueryMapper.addedSummary(todayStart, end, AttachmentUploadState.PURGED);
         long todaySize = today.getSize();
         vo.setTodayAddedSize(todaySize);
         vo.setTodayAddedCount(today.getCount());
 
         // 近30天按日期
-        LocalDateTime monthAgo = LocalDate.now().minusDays(29).atStartOfDay();
-        vo.setDailyStats(fileStatsQueryMapper.dailyStats(monthAgo, AttachmentUploadState.PURGED));
+        LocalDateTime monthAgo = date.minusDays(29).atStartOfDay();
+        vo.setDailyStats(fileStatsQueryMapper.dailyStats(monthAgo, end, AttachmentUploadState.PURGED));
 
         // 按 bizType 统计 + 大文件 Top20（同样排除已释放 PURGED 行）
         Map<String, long[]> bizMap = new LinkedHashMap<>();
