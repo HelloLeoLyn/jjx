@@ -14,8 +14,9 @@ public class InkBatchController {
     private final InkBatchQuery query;
     @GetMapping @SaCheckPermission("engineering:film:view")
     public Result<Map<String,Object>> list(@RequestParam(required=false) String keyword,@RequestParam(required=false) String colorNo,
-        @RequestParam(defaultValue="false") boolean available,@RequestParam(defaultValue="1") int pageNum,@RequestParam(defaultValue="20") int pageSize) {
-        return Result.success(query.list(keyword,colorNo,available,Math.max(1,pageNum),Math.max(1,Math.min(100,pageSize))));
+        @RequestParam(defaultValue="false") boolean available,@RequestParam(required=false) Long productId,
+        @RequestParam(defaultValue="1") int pageNum,@RequestParam(defaultValue="20") int pageSize) {
+        return Result.success(query.list(keyword,colorNo,available,productId,Math.max(1,pageNum),Math.max(1,Math.min(100,pageSize))));
     }
     @GetMapping("/{id}") @SaCheckPermission("engineering:film:view")
     public Result<?> detail(@PathVariable long id) {return Result.success(query.detail(id));}

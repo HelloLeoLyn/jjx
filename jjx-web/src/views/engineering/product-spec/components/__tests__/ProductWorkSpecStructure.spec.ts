@@ -57,7 +57,7 @@ vi.mock('@/components/product/customer-doc/CustomerDocPanel.vue', () => ({
 vi.mock('@/components/product/ProductBasicInfo.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/product/ProductDocPanel.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('../ProductColorCheckPanel.vue', () => ({ default: { template: '<div />' } }))
-vi.mock('../InkMixingForm.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('../ProductInkBatchPanel.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/utils/request', () => ({ default: {} }))
 vi.mock('@/api/system/attachmentRef', () => ({
   attachmentRefApi: {

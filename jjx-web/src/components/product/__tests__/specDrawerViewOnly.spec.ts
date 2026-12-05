@@ -67,7 +67,7 @@ vi.mock('@/components/product/ProductSpecHeader.vue', () => ({ default: { templa
 vi.mock('@/views/engineering/product-spec/components/ProductWorkSpecVersionPanel.vue', () => ({
   default: { template: '<div />' },
 }))
-vi.mock('@/views/engineering/product-spec/components/InkMixingForm.vue', () => ({
+vi.mock('@/views/engineering/product-spec/components/ProductInkBatchPanel.vue', () => ({
   default: { template: '<div />' },
 }))
 vi.mock('@/views/engineering/product-spec/components/ProductSpecPreview.vue', () => ({

@@ -68,7 +68,7 @@ vi.mock('@/views/engineering/drawing/components/EngineeringDrawingLibrary.vue', 
   default: { template: '<div />' },
 }))
 vi.mock('../ProductWorkSpecVersionPanel.vue', () => ({ default: { template: '<div />' } }))
-vi.mock('../InkMixingForm.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('../ProductInkBatchPanel.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('../ProductSpecPreview.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('../StructureDrawingUpload.vue', () => ({
   default: {

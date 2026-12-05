@@ -5,10 +5,11 @@ import { InkSourceTypeEnum } from '@/enums/product/inkBatch'
 
 const mocks = vi.hoisted(() => ({
   route: { query: {} as Record<string, string> },
+  router: { push: vi.fn(), replace: vi.fn() },
   samples: vi.fn(), list: vi.fn(), detail: vi.fn(), create: vi.fn(), update: vi.fn(), styles: vi.fn(),
   message: { warning: vi.fn(), error: vi.fn(), success: vi.fn() },
 }))
-vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()), useRoute: () => mocks.route }))
+vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()), useRoute: () => mocks.route, useRouter: () => mocks.router }))
 vi.mock('@/store/modules/user', () => ({ useUserStore: () => ({ hasPermission: () => true }) }))
 vi.mock('@/api/engineering/colorSample', () => ({ colorSampleApi: { list: mocks.samples } }))
 vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: mocks.list, detail: mocks.detail, create: mocks.create, update: mocks.update } }))

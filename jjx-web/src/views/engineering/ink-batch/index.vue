@@ -1,6 +1,10 @@
 <template>
   <div class="app-container">
     <el-alert title="一次调配一个罐号；工单登记用墨会自动扣减剩余量，扣到0记为用完，其余情况可手工订正。溶剂说明不计入配方总重，需计量时录入原料行。" type="info" :closable="false" />
+    <el-alert v-if="productFilter" type="info" :closable="false" class="product-filter-tip">
+      当前仅显示产品{{ productFilterLabel }}的调配记录。
+      <el-button link type="primary" @click="clearProductFilter">查看全部</el-button>
+    </el-alert>
     <el-form inline @submit.prevent="load(1)">
       <el-form-item label="罐号/色号"><el-input v-model="keyword" clearable /></el-form-item>
       <el-button :loading="loading" @click="load(1)">查询</el-button>
@@ -117,7 +121,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { AutocompleteFetchSuggestions } from 'element-plus'
 import { inkBatchApi, type InkBatch, type InkBatchSave, type InkMaterial } from '@/api/engineering/inkBatch'
@@ -128,12 +132,21 @@ import ProductSelector from '@/components/Selector/ProductSelector.vue'
 import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
 import { colorSampleApi } from '@/api/engineering/colorSample'
 import { useUserStore } from '@/store/modules/user'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 const user = useUserStore(), canEdit = computed(() => user.hasPermission('engineering:film:edit'))
 const empty = (): InkBatchSave => ({ tankNo: '', colorNo: '', colorSample: '', colorSampleNote: '', machineType: '', location: '', productId: null, sourceType: undefined, sourceId: undefined, sourceNo: '', sourceProcess: '', solvent: '', worker: '', mixedDate: '', remainingGrams: 0, status: InkBatchStatusEnum.AVAILABLE.value, materials: [{ name: '', weight: 1 }] })
 const form = ref(empty()), rows = ref<InkBatch[]>([]), history = ref<NonNullable<InkBatch['history']>>([])
 const route = useRoute()
+const router = useRouter()
 const keyword = ref(String(route.query.colorNo || '')), page = ref(1), total = ref(0), loading = ref(false), error = ref('')
+const productFilter = ref<number | undefined>(Number(route.query.productId) > 0 ? Number(route.query.productId) : undefined)
+const productFilterName = computed(() => {
+  const value = route.query.productName
+  return Array.isArray(value) ? String(value[0] || '') : String(value || '')
+})
+const productFilterLabel = computed(() =>
+  productFilterName.value ? `「${productFilterName.value}」` : ` ID ${productFilter.value}`
+)
 const visible = ref(false), editingId = ref<number>(), readOnly = ref(false), saving = ref(false), detailLoading = ref(false), formError = ref('')
 const needSourceNo = computed(() => !!form.value.sourceType && form.value.sourceType !== InkSourceTypeEnum.MANUAL.value)
 const sourceNoPlaceholder = computed(() => (form.value.sourceType === InkSourceTypeEnum.PRODUCTION_ORDER.value ? '生产工单号' : form.value.sourceType === InkSourceTypeEnum.WORK_SPEC.value ? '作业规范版本号' : '可选，无来源时留空'))
@@ -145,10 +158,25 @@ const stylePickerVisible = ref(false), styleKeyword = ref(''), styleLoading = re
 let generation = 0, detailGeneration = 0, materialGeneration = 0, colorGeneration = 0
 async function load(value = 1) {
   const current = ++generation; page.value = value; loading.value = true; error.value = ''
-  try { const response = await inkBatchApi.list({ keyword: keyword.value, pageNum: value, pageSize: 20 }); if (current === generation) { if (!response.data) throw new Error('查询未返回调配清单'); rows.value = response.data.records; total.value = response.data.total } }
+  try { const response = await inkBatchApi.list({ keyword: keyword.value, productId: productFilter.value, pageNum: value, pageSize: 20 }); if (current === generation) { if (!response.data) throw new Error('查询未返回调配清单'); rows.value = response.data.records; total.value = response.data.total } }
   catch (cause) { if (current === generation) error.value = cause instanceof Error ? cause.message : '加载失败，请重试' }
   finally { if (current === generation) loading.value = false }
 }
+function clearProductFilter() {
+  productFilter.value = undefined
+  const query: LocationQueryRaw = { ...route.query }
+  delete query.productId
+  delete query.productName
+  void router.replace({ query })
+}
+watch(
+  () => route.query.productId,
+  (value) => {
+    const id = Number(value)
+    productFilter.value = Number.isFinite(id) && id > 0 ? id : undefined
+    void load(1)
+  }
+)
 async function open(row?: InkBatch, view = false, copying = false) {
   const current = ++detailGeneration; form.value = empty(); history.value = []; formError.value = ''; detailLoading.value = false; colorHint.value = null
   editingId.value = copying ? undefined : row?.batchId; readOnly.value = view; visible.value = true
@@ -253,6 +281,7 @@ function applyQueryPrefill() {
 onBeforeUnmount(() => { generation++; detailGeneration++; materialGeneration++; colorGeneration++ })
 </script>
 <style scoped>
+.product-filter-tip { margin: 8px 0; }
 .batch-form { margin-top: 4px; }
 .section { margin-bottom: 12px; }
 .section :deep(.el-card__header) { padding: 8px 14px; font-weight: 600; }

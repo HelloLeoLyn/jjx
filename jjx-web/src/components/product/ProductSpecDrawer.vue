@@ -369,15 +369,15 @@
             />
           </template>
 
-          <!-- ⑦ 油墨调配记录表 -->
+          <!-- ⑦ 油墨调配记录表：执行记录，只读关联工程管理/油墨调配；不随版本发布 -->
           <template v-else-if="tab.name === 'ink'">
-            <el-alert
-              type="info"
-              :closable="false"
-              class="tab-tip"
-              title="油墨调配记录表：按参考样张录入机种/色号/色样、原料名称、重量(g)、百分比、油墨罐号、调墨员、调墨日期、溶剂。"
+            <ProductInkBatchPanel
+              v-if="!selectedVersionId && productId && activeTab === 'ink'"
+              :key="`${productId}-ink`"
+              :product-id="productId"
+              :product-code="productCode"
+              :product-name="detail?.product?.productName || ''"
             />
-            <InkMixingForm v-if="productId && activeTab === 'ink'" :key="`${productId}-ink`" />
           </template>
 
           <!-- ⑧ 工程图集 -->
@@ -474,7 +474,7 @@ import type { WorkSpecIssueTarget } from '@/views/engineering/product-spec/compo
 import { useWorkSpecAttachmentSession } from '@/views/engineering/product-spec/components/useWorkSpecAttachmentSession'
 import ProductPrintSpecPanel from '@/views/engineering/product-spec/components/ProductPrintSpecPanel.vue'
 import ProductColorCheckPanel from '@/views/engineering/product-spec/components/ProductColorCheckPanel.vue'
-import InkMixingForm from '@/views/engineering/product-spec/components/InkMixingForm.vue'
+import ProductInkBatchPanel from '@/views/engineering/product-spec/components/ProductInkBatchPanel.vue'
 import { PRODUCT_SPEC_TABS } from '@/components/product/productSpecTabs'
 import type { ProductFullVO } from '@/types/product'
 import { sampleOrderApi } from '@/api/sales/sampleOrder'

@@ -12,7 +12,7 @@ export interface InkBatch {
 }
 export type InkBatchSave = Omit<InkBatch, 'batchId' | 'revision' | 'history'> & { expectedRevision?: number; reason?: string }
 export const inkBatchApi = {
-  list: (params: { keyword?: string; colorNo?: string; available?: boolean; pageNum?: number; pageSize?: number }) =>
+  list: (params: { keyword?: string; colorNo?: string; available?: boolean; productId?: number; pageNum?: number; pageSize?: number }) =>
     request.get<R<{ records: InkBatch[]; total: number }>>('/engineering/printing/ink-batches', { params }),
   detail: (id: number) => request.get<R<InkBatch>>(`/engineering/printing/ink-batches/${id}`),
   create: (value: InkBatchSave) => request.post<R<InkBatch>>('/engineering/printing/ink-batches', value),

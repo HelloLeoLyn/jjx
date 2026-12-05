@@ -9,19 +9,20 @@ import org.springframework.stereotype.Repository;
 
 import java.util.*;
 
-/** 读模型：单表查询、跨聚合批量 IN；color/status/remaining 使用复合索引。 */
+/** 读模型：单表查询、跨聚合批量 IN；color/status/remaining 使用复合索引，product_id 使用 idx_ink_batch_product。 */
 @Repository
 @RequiredArgsConstructor
 public class InkBatchQuery {
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
 
-    public Map<String,Object> list(String keyword,String colorNo,boolean available,int page,int size) {
+    public Map<String,Object> list(String keyword,String colorNo,boolean available,Long productId,int page,int size) {
         var args=new ArrayList<Object>();
         String where=" WHERE 1=1";
         if(keyword!=null&&!keyword.isBlank()) { where+=" AND (tank_no LIKE ? OR color_no LIKE ?)";args.add("%"+keyword.trim()+"%");args.add("%"+keyword.trim()+"%"); }
         if(colorNo!=null&&!colorNo.isBlank()) {where+=" AND color_no=?";args.add(InkBatchService.color(colorNo));}
         if(available) {where+=" AND status=? AND remaining_grams>0";args.add(InkBatchStatus.AVAILABLE.name());}
+        if(productId!=null&&productId>0) {where+=" AND product_id=?";args.add(productId);}
         Long total=jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch"+where,Long.class,args.toArray());
         args.add(size);args.add((page-1)*size);
         var records=jdbc.query("SELECT batch_id,revision,content_json,tank_no,color_no,status,remaining_grams,product_id,source_type,source_id,source_no,source_process FROM ink_batch"+where+" ORDER BY batch_id DESC LIMIT ? OFFSET ?",
