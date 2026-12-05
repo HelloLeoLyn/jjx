@@ -374,6 +374,7 @@ export const constantRoutes: RouteRecordRaw[] = [
     component: () => import('@/layout/index.vue'),
     meta: {
       title: '需求计划',
+      hidden: true,
     },
     children: [
       {
