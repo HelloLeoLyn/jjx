@@ -385,7 +385,8 @@ public class ScreenService {
         boolean modern=filmPlates!=null && filmPlates.isFilmSource(c.sourcesJson());
         if(!modern)com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         var sources=filmPlates.captureSources(c.sourcesJson());
-        required(c.position(),100,"印刷位置");
+        String position=c.position()==null || c.position().isBlank()?null:c.position().trim();
+        require(position==null || position.length()<=100,"印刷位置最多100字");
         var frame=repo.frame(c.frameId(),true);
         String plateNo=c.plateNo();
         if(plateNo!=null && !plateNo.isBlank()) require(plateNo.length()<=80,"版号最多80字");
@@ -394,7 +395,7 @@ public class ScreenService {
         requirePlateCreation(FrameStatus.valueOf(frame.get("status").toString()),repo.occupied(c.frameId()),stretch,true,true);
         if(plateNo==null || plateNo.isBlank())
             plateNo=numbers.generateBusinessNumberByTypeWithPrefix("print_plate",frame.get("frameNo")+"-","yyMMdd'-'",2);
-        long id=repo.createPlate(c.frameId(),plateNo,null,null,c.stretchId(),c.position(),operator,sources==null?null:sources.toString(),c.layout());
+        long id=repo.createPlate(c.frameId(),plateNo,null,null,c.stretchId(),position,operator,sources==null?null:sources.toString(),c.layout());
         repo.update("update engineering_screen_frame set revision=revision+1 where frame_id=?",c.frameId());
         return new Change(id,null,c.reason(),Map.of("plateId",id,"status","PENDING","frameId",c.frameId(),"revision",0,
                 "styleIds",filmPlates.sourceStyleIds(sources.toString())));

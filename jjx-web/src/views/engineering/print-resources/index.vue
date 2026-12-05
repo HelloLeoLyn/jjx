@@ -263,8 +263,8 @@
         <el-form-item label="版号"
           ><el-input v-model="plateForm.plateNo" maxlength="80" placeholder="留空自动生成（网框号-YYMMDD-##）"
         /></el-form-item>
-        <el-form-item label="印刷位置" required
-          ><el-input v-model="plateForm.position" maxlength="100"
+        <el-form-item label="印刷位置"
+          ><el-input v-model="plateForm.position" maxlength="100" placeholder="选填"
         /></el-form-item>
       </el-form>
       <template #footer>
@@ -607,7 +607,7 @@ async function openPlate(row: any) {
   }
   plateSources.value = []; selectionLoading.value = false; plateForm.layout = ''
   plateForm.plateNo = ''
-  plateForm.position = '居中'
+  plateForm.position = ''
   plateVisible.value = true
   plateRequestId = newRequestId()
 }
@@ -623,10 +623,6 @@ async function submitPlate() {
     ElMessage.warning('每张实体菲林至少选择一个样式')
     return
   }
-  if (!plateForm.position) {
-    ElMessage.warning('请填写印刷位置')
-    return
-  }
   submitting.value = true
   try {
     await engineeringResourceApi.createPrintPlate({
@@ -637,7 +633,7 @@ async function submitPlate() {
       sourcesJson: JSON.stringify(plateSources.value.map(source => ({ model: 'FILM', copyId: source.copyId, styles: source.styles.filter((style: any) => source.styleNos.includes(style.styleNo)).map((style: any) => ({ styleId: Number(style.styleId) })) }))),
       layout: plateForm.layout || undefined,
       plateNo: plateForm.plateNo.trim() || undefined,
-      position: plateForm.position,
+      position: plateForm.position.trim() || undefined,
     })
     ElMessage.success('制版已登记，待另一位有权限的操作员检验放行')
     plateVisible.value = false
