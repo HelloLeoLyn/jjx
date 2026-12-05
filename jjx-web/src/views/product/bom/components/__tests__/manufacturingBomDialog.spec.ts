@@ -1061,3 +1061,19 @@ describe('导入草稿和已存方案统一单选', () => {
     expect(mocks.updateManufacturingBom).toHaveBeenCalledWith(130, expect.anything())
   })
 })
+
+describe('未关联投入物料整行标红（dev-20261205-004）', () => {
+  it('导入/手工录入的未关联投入行整行红，关联档案后恢复', async () => {
+    const wrapper = await dialog()
+    const state = wrapper.vm as any
+    state.current.draft.items = [
+      item({ materialId: 0, materialCode: '', materialName: '', specification: '', unit: 'PCS', quantity: 0 }),
+    ]
+    await flushPromises()
+    expect(wrapper.findAll('tr.bom-row-unlinked')).toHaveLength(1)
+    state.current.draft.items[0].materialId = 109
+    state.current.draft.items[0].materialCode = 'RM000105'
+    await flushPromises()
+    expect(wrapper.findAll('tr.bom-row-unlinked')).toHaveLength(0)
+  })
+})

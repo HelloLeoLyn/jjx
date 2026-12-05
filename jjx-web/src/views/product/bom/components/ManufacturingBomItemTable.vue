@@ -15,7 +15,7 @@
     </div>
 
     <BomEntryTools :rows="rows" :readonly="readonly" :output-unit="outputUnit" :output-length-mm="outputLengthMm" @change="emit('update:modelValue', [...rows])" v-slot="{ resultFor, showConversions, showAdvanced, loading }">
-    <el-table :data="rows" border size="small" row-key="itemId" :row-class-name="({ row }: { row: EngineeringBomItem }) => unitMismatch(row) ? 'bom-row-error' : ''" class="manufacturing-item-grid">
+    <el-table :data="rows" border size="small" row-key="itemId" :row-class-name="rowClassName" class="manufacturing-item-grid">
       <el-table-column label="序号" width="50" align="center">
         <template #default="scope">{{ scope.$index + 1 }}</template>
       </el-table-column>
@@ -226,6 +226,12 @@ const emit = defineEmits<{
 }>()
 
 const rows = computed<EngineeringBomItem[]>(() => props.modelValue || [])
+
+/** 未关联物料档案（快速模式导入/手工原文）整行标红；单位不一致仍按错误红行（dev-20261205-004）。 */
+const rowClassName = ({ row }: { row: EngineeringBomItem }): string => {
+  if (!(Number(row.materialId) > 0)) return 'bom-row-unlinked'
+  return unitMismatch(row) ? 'bom-row-error' : ''
+}
 
 const baseUnitOptions = [
   { value: 'PCS', label: '个(PCS)' },
@@ -469,6 +475,7 @@ defineExpose({
 
 <style scoped>
 .manufacturing-item-grid :deep(tr.bom-row-error > td) { background:var(--el-color-danger-light-9);color:var(--el-color-danger); }
+.manufacturing-item-grid :deep(tr.bom-row-unlinked > td) { background:var(--el-color-danger-light-9);color:var(--el-color-danger); }
 .manufacturing-item-grid :deep(.el-input-number) { width: 100%; }
 .material-cell { display:flex;flex-direction:column;gap:4px; }
 .muted {font-size:11px;color:var(--el-text-color-secondary)}

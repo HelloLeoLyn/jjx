@@ -130,7 +130,11 @@
                 @click="emit('remove-layout-material', scope.row)"
                 >移除此制造BOM投入草稿</el-button
               >
-              <el-table :data="layoutMaterialDrafts[String(scope.row.itemId)]" border>
+              <el-table
+                :data="layoutMaterialDrafts[String(scope.row.itemId)]"
+                border
+                :row-class-name="draftRowClassName"
+              >
                 <el-table-column label="制造BOM投入物料" min-width="200">
                   <template #default="child">
                     <MaterialSelector
@@ -1321,13 +1325,21 @@ const handleSyncMaterials = async () => {
   }
 }
 
-/** 行标黄：未匹配（浅黄） / 多义待确认（深黄） */
+/** 未关联物料档案（快速模式导入/手工原文常见）：整行标红只作提示，不改变草稿保存规则。 */
+const isMaterialUnlinked = (row: EngineeringBomItem): boolean => !(Number(row.materialId) > 0)
+
+/** 制造BOM投入草稿行：未关联档案同样整行标红。 */
+const draftRowClassName = ({ row }: { row: BomLayoutMaterial }): string =>
+  Number(row.materialId) > 0 ? '' : 'bom-row-unlinked'
+
+/** 行样式优先级：校验错误 > 单位不一致 > 待移除 > 未关联 > 全量同步提示 */
 const rowClassName = ({ row }: { row: EngineeringBomItem }) => {
   if (errorRowKey.value != null && String(row.itemId) === String(errorRowKey.value)) {
     return 'bom-row-error'
   }
   if (unitMismatch(row)) return 'bom-row-error'
   if (isPendingRemove(row)) return 'bom-row-pending-remove'
+  if (isMaterialUnlinked(row)) return 'bom-row-unlinked'
   const flag = syncFlags.value[String(row.itemId)]
   if (flag === 'AMBIGUOUS') return 'bom-row-ambiguous'
   if (flag === 'NOT_FOUND') return 'bom-row-unmatched'
@@ -1663,6 +1675,16 @@ defineExpose({
 
   :deep(.el-table__body tr.bom-row-ambiguous > td) {
     background-color: #ffe7ba !important;
+  }
+
+  // 未关联物料档案：整行标红（快速模式导入/手工原文，dev-20261205-004）
+  :deep(.el-table__body tr.bom-row-unlinked > td) {
+    background-color: #fef0f0 !important;
+    color: #f56c6c;
+  }
+
+  :deep(.el-table__body tr.bom-row-unlinked) {
+    box-shadow: inset 3px 0 0 #f56c6c;
   }
 
   // 待移除行：整行置灰并禁用编辑（保留可见，等待审核员确认）

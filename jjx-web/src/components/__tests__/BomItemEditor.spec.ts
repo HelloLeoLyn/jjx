@@ -611,3 +611,39 @@ describe('导入子料草稿的生产BOM入口', () => {
     expect(state.items[0].subBomId).toBe(124)
   })
 })
+
+describe('未关联物料整行标红（dev-20261205-004）', () => {
+  it('未关联行（快速导入原文、新增空行）整行红，关联档案后恢复', () => {
+    const { state, row } = editor({ ...original, materialId: 0, materialCode: '', materialName: '' })
+    expect(state.rowClassName({ row })).toBe('bom-row-unlinked')
+    state.handleMaterialSelect(replacement, row)
+    expect(state.rowClassName({ row: state.items[0] })).toBe('')
+    state.handleMaterialClear(state.items[0])
+    expect(state.rowClassName({ row: state.items[0] })).toBe('bom-row-unlinked')
+  })
+
+  it('待移除行仍按待移除样式，不叠加未关联标红', () => {
+    const { state } = editor({ ...original, materialId: 0, materialCode: '' })
+    const pending = { ...state.items[0], reviewStatus: BomItemReviewStatusEnum.PENDING_REMOVE.value }
+    expect(state.rowClassName({ row: pending })).toBe('bom-row-pending-remove')
+  })
+
+  it('制造BOM投入草稿行未关联也整行红，关联档案后恢复', () => {
+    const draft = { materialName: '原料卷', pitchMm: 440, pcsPerPitch: 1 }
+    const { state } = editor({ ...original }, { layoutMaterialDrafts: { '1': [draft] } }, 'materialName', true)
+    expect(state.draftRowClassName({ row: draft })).toBe('bom-row-unlinked')
+    draft.materialId = 12
+    draft.materialCode = 'RM0012'
+    expect(state.draftRowClassName({ row: draft })).toBe('')
+  })
+
+  it('真实表格把未关联行渲染为红行，已关联行不染红', async () => {
+    const rows = [
+      { ...original, itemId: 1, materialId: 0, materialCode: '', materialName: '导入原文' },
+      { ...original, itemId: 2 },
+    ]
+    const { wrapper } = editor(rows[0], { modelValue: rows }, 'materialName', true, true)
+    await flushPromises()
+    expect(wrapper.findAll('tr.bom-row-unlinked')).toHaveLength(1)
+  })
+})
