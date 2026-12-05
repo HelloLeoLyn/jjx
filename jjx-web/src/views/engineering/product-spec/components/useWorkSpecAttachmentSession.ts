@@ -118,6 +118,19 @@ export function createWorkSpecAttachmentSession(
       ? !finalized.value && !pending.value
       : isOwner.value && !finalized.value && !pending.value
   )
+  /** 已定版后允许负责人或工程主管升级新草稿；升级后仍由负责人继续编辑。 */
+  const canUpgrade = computed(
+    () =>
+      ready.value &&
+      finalized.value &&
+      !pending.value &&
+      (isOwner.value ||
+        (user.hasPermission('engineering:spec:edit') &&
+          (user.roles.includes('engineering:all') ||
+            user.roles.includes('admin') ||
+            user.permissions.includes('*') ||
+            user.permissions.includes('*:*:*'))))
+  )
   const canClaim = computed(
     () =>
       ready.value &&
@@ -521,9 +534,17 @@ export function createWorkSpecAttachmentSession(
       if (current !== generation || id !== productId.value)
         throw new Error('升级期间产品已切换，请重新加载原产品草稿确认')
       accept(response.data)
+      return response
     } finally {
       if (current === generation) saving.value = false
     }
+  }
+  /** 只读态「升级新版本并编辑」的唯一入口：固定升级当前定版，避免再翻版本列表。 */
+  async function upgradeLatest() {
+    const versionId = spec.value.finalizedVersionId
+    if (!versionId || !canUpgrade.value)
+      throw new Error(readOnlyReason.value || '当前没有可升级的定版版本')
+    return upgrade(versionId)
   }
   function register(entry: PendingEntry, documentType?: string) {
     if (session.refs.value.some((row) => row.attachmentId === entry.attachmentId)) return
@@ -589,6 +610,7 @@ export function createWorkSpecAttachmentSession(
     owner,
     isOwner,
     canWrite,
+    canUpgrade,
     canClaim,
     canTransfer,
     transferLabel,
@@ -621,6 +643,7 @@ export function createWorkSpecAttachmentSession(
     validateBeforeSave,
     save,
     upgrade,
+    upgradeLatest,
     register,
     setDocumentType,
     move,
