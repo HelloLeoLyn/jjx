@@ -246,6 +246,24 @@ describe('生成领料单 - 预览确认', () => {
     expect(wrapper.findComponent({ name: 'ElInputNumber' }).props('modelValue')).toBe(8)
   })
 
+  it('未绑定 BOM 只提示不拦明细打印，明细加载失败才拦', async () => {
+    api.order.mockResolvedValue({ data: { bomId: null } })
+    const noBom = await open()
+    await button(noBom, '打印预览').trigger('click')
+    const noBomPrint = noBom.getComponent(PickPreviewPrintDialog)
+    expect(noBomPrint.props('detailWarning')).toContain('工单未绑定 BOM')
+    expect(noBomPrint.props('detailIncomplete')).toBe(false)
+
+    api.order.mockResolvedValue({ data: { bomId: 4 } })
+    api.bom.mockRejectedValue(new Error('读取失败'))
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const failed = await open()
+    await button(failed, '打印预览').trigger('click')
+    const failedPrint = failed.getComponent(PickPreviewPrintDialog)
+    expect(failedPrint.props('detailWarning')).toContain('明细加载失败')
+    expect(failedPrint.props('detailIncomplete')).toBe(true)
+  })
+
   it('补料模式下制造投入仍只读，提交保留补产数量、原因且不混入下层材料', async () => {
     api.preview.mockResolvedValue({
       data: [row({ materialId: 1976, bomItemId: 10, materialName: '3M9080' })],
@@ -311,7 +329,13 @@ describe('生成领料单 - 预览确认', () => {
 describe('领料单打印预览', () => {
   it('制造明细缺失时只允许一级汇总，恢复明细后可打印全部', async () => {
     const wrapper = shallowMount(PickPreviewPrintDialog, {
-      props: { modelValue: true, orderNo: 'WO7', rows: [row(), row({ depth: 1, materialName: '子料X' })], detailWarning: '明细缺失' },
+      props: {
+        modelValue: true,
+        orderNo: 'WO7',
+        rows: [row(), row({ depth: 1, materialName: '子料X' })],
+        detailWarning: '明细缺失',
+        detailIncomplete: true,
+      },
       global,
     })
     wrappers.push(wrapper)
@@ -325,7 +349,7 @@ describe('领料单打印预览', () => {
     expect(frame.attributes('srcdoc')).not.toContain('子料X')
     expect(button(wrapper, '打印').attributes('disabled')).toBeUndefined()
     mode.vm.$emit('update:modelValue', 'mode2')
-    await wrapper.setProps({ detailWarning: '' })
+    await wrapper.setProps({ detailWarning: '', detailIncomplete: false })
     await frame.trigger('load')
     expect(frame.attributes('srcdoc')).toContain('子料X')
     expect(button(wrapper, '打印').attributes('disabled')).toBeUndefined()

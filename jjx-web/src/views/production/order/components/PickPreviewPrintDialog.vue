@@ -57,7 +57,9 @@ import {
   normalizePickPrintColumns,
 } from './pickPreviewPrint'
 
-const props = defineProps<PickPreviewPrintData & { modelValue: boolean }>()
+const props = defineProps<
+  PickPreviewPrintData & { modelValue: boolean; detailIncomplete?: boolean }
+>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 const printFrame = ref<HTMLIFrameElement>()
 const ready = ref(false)
@@ -70,7 +72,8 @@ watch(selectedColumns, (keys) => {
   }
 })
 const printMode = ref<'mode1' | 'mode2'>('mode2')
-const detailBlocked = computed(() => printMode.value === 'mode2' && !!props.detailWarning)
+// 只有明细确实缺失（加载失败/部分失败）才拦明细打印；未绑定 BOM 只是提示，不能误拦。
+const detailBlocked = computed(() => printMode.value === 'mode2' && !!props.detailIncomplete)
 const printRows = computed(() => {
   const rows = props.rows || []
   if (printMode.value === 'mode2') return rows

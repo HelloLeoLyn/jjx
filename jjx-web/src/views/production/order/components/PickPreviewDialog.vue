@@ -275,6 +275,7 @@
       :planned-quantity="plannedQuantity"
       :rows="printRows"
       :detail-warning="treeWarning"
+      :detail-incomplete="detailIncomplete"
       :supplement-quantity="isSupplement ? supplementQuantity : undefined"
     />
     <template #footer>
@@ -407,6 +408,8 @@ const printVisible = ref(false)
 const treeNodes = ref<PickPreviewTreeNode[]>([])
 const collapsedRows = ref(new Set<string>())
 const treeWarning = ref('')
+/** 仅“明细确实缺失”时置 true（加载失败/部分失败）；未绑定 BOM 没有明细可缺，不拦打印。 */
+const detailIncomplete = ref(false)
 const treeLoading = ref(false)
 let treeGeneration = 0
 const displayTreeNodes = computed(() => {
@@ -463,6 +466,7 @@ async function loadTreeDetails(requestId = previewRequestId) {
   treeNodes.value = flatPickPreviewNodes(currentRows)
   collapsedRows.value = new Set()
   treeWarning.value = ''
+  detailIncomplete.value = false
   if (!currentRows.length) return
   if (currentRows.some((row: any) => row.rowKey)) {
     treeNodes.value = buildTreeFromFlat(currentRows)
@@ -488,9 +492,13 @@ async function loadTreeDetails(requestId = previewRequestId) {
     treeNodes.value = nodes
     if (flattenPickPreviewTree(nodes).some(({ node }) => node.error)) {
       treeWarning.value = '部分制造 BOM 明细未能展开，原因见对应材料行'
+      detailIncomplete.value = true
     }
   } catch (error) {
-    if (current()) treeWarning.value = '制造 BOM 明细加载失败，当前仅展示本层领料明细'
+    if (current()) {
+      treeWarning.value = '制造 BOM 明细加载失败，当前仅展示本层领料明细'
+      detailIncomplete.value = true
+    }
     console.warn('读取领料制造 BOM 明细失败:', error)
   } finally {
     if (generation === treeGeneration) treeLoading.value = false
@@ -577,6 +585,7 @@ async function loadPreview(preserveEditedQuantities = false) {
     rows.value = []
     treeNodes.value = []
     treeWarning.value = ''
+    detailIncomplete.value = false
     treeGeneration += 1
     treeLoading.value = false
     errorMsg.value = ''
