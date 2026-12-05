@@ -250,6 +250,19 @@ describe('父产品BOM：采用制造方案只回填草稿', () => {
 })
 
 describe('父保存：主方案只有显式调整才提交，并带 schemeRevision', () => {
+  it('产品BOM已移除当前物料时立即拒绝设主，不等保存后端才报错', async () => {
+    const { state } = await editingForm()
+    state.manufacturingRow = state.formData.items[0]
+    state.formData.items.splice(0)
+
+    state.handlePrimaryChange({ materialId: 349, bomId: 124 })
+
+    expect(state.schemeChoicesPayload()).toEqual([])
+    expect(mocks.warning).toHaveBeenCalledWith(
+      '产品BOM已不再使用该物料，请先添加明细并保存后再设置主方案'
+    )
+  })
+
   it('显式设主方案后父保存提交 schemeChoices(isPrimary=true) 与加载时的 revision', async () => {
     const { state } = await editingForm()
     state.handlePrimaryChange({ materialId: 349, bomId: 124 })

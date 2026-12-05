@@ -635,6 +635,31 @@ const handlePrimaryChange = (payload: { materialId: number; bomId: number }) => 
     ElMessage.warning('请先选择并保存产品，再设置主方案')
     return
   }
+  const currentItems = bomItemEditorRef.value?.getItems?.() ?? formData.items ?? []
+  const anchor = manufacturingRow.value
+  if (anchor) {
+    const anchorStillExists = currentItems.some(
+      (item: EngineeringBomItem) =>
+        !item.removeRequested &&
+        Number(item.itemId) === Number(anchor.itemId) &&
+        Number(item.materialId) === Number(anchor.materialId)
+    )
+    if (!anchorStillExists) {
+      ElMessage.warning('产品BOM已不再使用该物料，请先添加明细并保存后再设置主方案')
+      return
+    }
+  }
+  // 顶层方案必须对应产品 BOM 当前草稿中的有效明细；深层方案由制造窗口的显式引用链校验。
+  const isDeepChoice = anchor && Number(anchor.materialId) !== materialId
+  if (
+    !isDeepChoice &&
+    !currentItems.some(
+      (item: EngineeringBomItem) => !item.removeRequested && Number(item.materialId) === materialId
+    )
+  ) {
+    ElMessage.warning('产品BOM尚未使用该物料，请先添加明细并保存后再设置主方案')
+    return
+  }
   primaryChoices.value = { ...primaryChoices.value, [materialId]: { materialId, bomId } }
   recomputeDirty()
 }
