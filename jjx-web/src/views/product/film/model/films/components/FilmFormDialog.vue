@@ -256,8 +256,9 @@ async function searchProducts(keywordText = '') {
   const sequence = ++productSequence
   productsLoading.value = true
   try {
+    // 建档页统一用 active 口径（含开发中/待审核），否则未发布产品搜不到（dev-20261205-003）。
     const result: any = keywordText.trim()
-      ? await searchProduct(keywordText.trim())
+      ? await searchProduct(keywordText.trim(), undefined, 'active')
       : await listProductPage({ pageNum: 1, pageSize: 50 })
     if (sequence !== productSequence) return
     const rows = result?.data?.records || result?.data?.list || result?.data || []
@@ -506,26 +507,36 @@ function firstMissingProductRow() {
 }
 
 async function saveCreate() {
-  if (!form.designFile) return ElMessage.warning('请上传完整菲林设计图')
+  const designFile = form.designFile
+  if (!designFile) return ElMessage.warning('请上传完整菲林设计图')
   if (form.kind === 'LEAF' && firstMissingProductRow()) return ElMessage.warning('新建样式必须选择产品')
   const leafStyles = form.kind === 'LEAF' ? stylePayload() : []
   if (form.kind === 'LEAF' && !leafStyles.length) return ElMessage.warning('没有样式的图案不能加入档案')
   if (form.kind === 'COMPOSITE' && form.childFilmIds.length < 2) return ElMessage.warning('组合至少选择两个成员')
   saving.value = true
   try {
-    const created: any = await filmModelApi.createFilm({
+    // 档案、样式、设计图与样式图片一次提交：服务端同事务落库，任一步失败整单回滚，
+    // 不会留下“档案已建、图片没传完”的半成品，也不会因重试再建一张（dev-20261205-003）。
+    const body = new FormData()
+    body.append('command', JSON.stringify({
       filmNo: form.filmNo.trim() || undefined,
       name: form.name.trim() || undefined,
       styles: form.kind === 'LEAF' ? leafStyles : undefined,
       childFilmIds: form.kind === 'COMPOSITE' ? [...form.childFilmIds] : undefined,
-    })
-    const newFilmId = Number(created?.data?.filmId)
-    const styleIds: number[] = (created?.data?.styleIds || []).map((id: any) => Number(id))
-    if (form.kind === 'LEAF' && styleIds.length) await uploadRowImages(rows.value.filter((row) => !row.styleId), styleIds, 0)
-    if (newFilmId && form.designFile) {
-      const designFileId = await uploadDesign(newFilmId, form.designFile)
-      await filmModelApi.updateFilm(newFilmId, { name: form.name.trim() || undefined, designFileId, expectedRevision: 0 })
+    }))
+    body.append('design', designFile)
+    if (form.kind === 'LEAF') {
+      // 图片下标对应 command.styles 的行号；服务端按同一顺序取 styleIds 绑定。
+      const payloadRows = rows.value.filter((row) => row.styleId || (row.name && String(row.name).trim()))
+      const slots: number[] = []
+      payloadRows.forEach((row, index) => {
+        if (row.styleId || !row.image?.file) return
+        body.append('images', row.image.file)
+        slots.push(index)
+      })
+      body.append('imageSlots', JSON.stringify(slots))
     }
+    await filmModelApi.createFilmWithFiles(body)
     close()
     ElMessage.success('档案已创建')
     emit('saved')

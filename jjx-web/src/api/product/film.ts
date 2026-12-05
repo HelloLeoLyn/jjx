@@ -7,6 +7,18 @@ export const filmModelApi = {
   films: (params: { keyword?: string; status?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/films', { params }),
   filmDetail: (filmId: number) => request.get(`/engineering/printing/films/${filmId}`),
+  /** 新建档案（设计图 + 样式图片同一请求、同一事务，失败整单回滚）——dev-20261205-003。 */
+  createFilmWithFiles: (formData: FormData) =>
+    request.post('/engineering/printing/films/with-files', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 180000,
+    }),
+  /** 删除无引用的档案；有引用后端退回 409 并提示改用停用。 */
+  deleteFilm: (filmId: number, expectedRevision: number, reason?: string) =>
+    request.delete(`/engineering/printing/films/${filmId}`, { params: { expectedRevision, reason } }),
+  /** 启停档案：target = ACTIVE / DISABLED，原因可空但会留痕。 */
+  changeFilmStatus: (filmId: number, data: { target: string; expectedRevision: number; reason?: string }) =>
+    request.post(`/engineering/printing/films/${filmId}/status`, data),
   createFilm: (data: {
     filmNo?: string
     name?: string

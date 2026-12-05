@@ -57,6 +57,8 @@ export const attachmentApi = {
       method: 'post',
       data: formData,
       headers: { 'Content-Type': 'multipart/form-data' },
+      // 默认 10s 对图片上传偏短：服务端慢时前端先断开，会误报失败并诱发重复保存。
+      timeout: 60000,
     })
   },
 

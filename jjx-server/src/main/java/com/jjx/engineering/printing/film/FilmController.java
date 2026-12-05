@@ -1,10 +1,16 @@
 package com.jjx.engineering.printing.film;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.core.result.Result;
+import com.jjx.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -16,7 +22,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class FilmController {
     private final FilmService service;
+    private final FilmArchiveService archiveService;
     private final StyleDisableImpactService disableImpactService;
+    private final ObjectMapper objectMapper;
 
     @ExceptionHandler(cn.dev33.satoken.exception.NotPermissionException.class)
     @ResponseStatus(org.springframework.http.HttpStatus.FORBIDDEN)
@@ -131,6 +139,47 @@ public class FilmController {
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String, Object>> update(@PathVariable long filmId, @RequestBody FilmCommands.Update command) {
         return Result.success(service.update(filmId, command));
+    }
+
+    /**
+     * 新建档案（设计图 + 样式图片一次提交，事务内落库，失败整单回滚）——dev-20261205-003。
+     * command=档案 JSON；images 与 imageSlots 一一对应，slot 是 command.styles 里的行下标。
+     */
+    @PostMapping(value = "/films/with-files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Map<String, Object>> createWithFiles(
+            @RequestPart("command") String command,
+            @RequestPart(value = "design", required = false) MultipartFile design,
+            @RequestPart(value = "images", required = false) List<MultipartFile> images,
+            @RequestPart(value = "imageSlots", required = false) String imageSlots) {
+        FilmCommands.Create create;
+        List<Integer> slots;
+        try {
+            create = objectMapper.readValue(command, FilmCommands.Create.class);
+            slots = imageSlots == null || imageSlots.isBlank()
+                    ? List.of()
+                    : objectMapper.readValue(imageSlots, new TypeReference<List<Integer>>() {});
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new BusinessException(422, "档案参数格式错误");
+        }
+        return Result.success(archiveService.createWithFiles(create, design, images, slots));
+    }
+
+    /** 删除无引用的档案；有引用退回 409 并提示改用停用。 */
+    @DeleteMapping("/films/{filmId}")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Void> delete(@PathVariable long filmId, @RequestParam int expectedRevision,
+                               @RequestParam(required = false) String reason) {
+        archiveService.delete(filmId, expectedRevision, reason);
+        return Result.success();
+    }
+
+    /** 启停档案：只改状态并留痕，不动引用。 */
+    @PostMapping("/films/{filmId}/status")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Map<String, Object>> status(@PathVariable long filmId,
+                                              @RequestBody FilmCommands.StatusChange command) {
+        return Result.success(archiveService.changeStatus(filmId, command));
     }
 
     @PostMapping("/films/{filmId}/requests/{requestId}/receipts")

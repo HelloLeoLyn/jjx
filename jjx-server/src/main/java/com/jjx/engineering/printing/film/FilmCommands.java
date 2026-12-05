@@ -23,6 +23,9 @@ public final class FilmCommands {
     /** 编辑档案：只允许改名称、设计图与样式关联（组合成员固定，只能通过拆片变化）。 */
     public record Update(String name, Long designFileId, List<StyleInput> styles, int expectedRevision) {}
 
+    /** 档案启停：target 只接受 ACTIVE / DISABLED，原因可空但会留痕（dev-20261205-003）。 */
+    public record StatusChange(String target, Integer expectedRevision, String reason) {}
+
     /** 出片申请：biz_request(PRINT_FILM)。 */
     public record Issue(BigDecimal quantity, String unit, LocalDate dueDate, String remark,String operationId) {
         public Issue(BigDecimal quantity,String unit,LocalDate dueDate,String remark){this(quantity,unit,dueDate,remark,null);}

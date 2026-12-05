@@ -7,7 +7,8 @@ import StyleFormDialog from '@/views/product/film/model/components/StyleFormDial
 import InkInput from '../InkInput.vue'
 import { StyleStatusEnum } from '@/enums/product/film'
 const api = vi.hoisted(() => ({ styles: vi.fn(), films: vi.fn(), createStyle: vi.fn(), updateStyle: vi.fn(),
-  styleDetail: vi.fn(), styleEditable: vi.fn(), deleteStyle: vi.fn(), filmDetail: vi.fn(), createFilm: vi.fn(), updateFilm: vi.fn() }))
+  styleDetail: vi.fn(), styleEditable: vi.fn(), deleteStyle: vi.fn(), filmDetail: vi.fn(), createFilm: vi.fn(),
+  createFilmWithFiles: vi.fn(), deleteFilm: vi.fn(), changeFilmStatus: vi.fn(), updateFilm: vi.fn() }))
 const messages = vi.hoisted(() => ({ confirm: vi.fn(), success: vi.fn(), error: vi.fn(), warning: vi.fn() }))
 vi.mock('element-plus', async original => ({ ...await original<typeof import('element-plus')>(),
   ElMessageBox: { confirm: messages.confirm }, ElMessage: messages }))
@@ -20,7 +21,7 @@ const wrappers: ReturnType<typeof mount>[] = []
 const global = { directives: { loading: {}, hasPermi: {} }, stubs: { ElDialog: { props: ['modelValue', 'width'], template: '<aside v-if="modelValue"><slot name="header"/><slot/><slot name="footer"/></aside>' } } }
 const state = (w: ReturnType<typeof mount>) => (w.vm as any).$.setupState
 const editor = (w: ReturnType<typeof mount>) => state(w.findComponent(StyleFormDialog) as any)
-const oldStyle = () => ({ styleId: 5, styleNo: 'ST5', name: '正面', colorNo: 'RED', inkNo: ' 历史墨 ', inkMaterialId: 99, revision: 2, status: StyleStatusEnum.DRAFT.value })
+const oldStyle = () => ({ styleId: 5, styleNo: 'ST5', name: '正面', colorNo: 'RED', inkNo: ' 历史墨 ', inkMaterialId: 99, revision: 2, status: StyleStatusEnum.DRAFT.value, productId: 777 })
 beforeEach(() => {
   vi.clearAllMocks()
   vi.stubGlobal('URL', class extends globalThis.URL {
@@ -37,6 +38,7 @@ beforeEach(() => {
   api.updateStyle.mockResolvedValue({ data: {} })
   api.filmDetail.mockResolvedValue({ data: { filmId: 1, revision: 0, name: '档案', styles: [oldStyle()] } })
   api.createFilm.mockResolvedValue({ data: { filmId: 2, styleIds: [6] } })
+  api.createFilmWithFiles.mockResolvedValue({ data: { filmId: 2, styleIds: [6] } })
   api.updateFilm.mockResolvedValue({ data: { styleIds: [] } })
   attachment.upload.mockResolvedValue({ data: 70 })
 })
@@ -131,7 +133,7 @@ describe('样式共用编辑器、删除与档案色号录入', () => {
   it('共用表单校验名称，新增后上传失败的重试不重复建样式', async () => {
     const w = await styles(), s = state(w)
     s.openCreate(); await flushPromises()
-    const e = editor(w)
+    const e = editor(w); e.form.productId = 777
     await e.save(); expect(api.createStyle).not.toHaveBeenCalled()
     expect(messages.warning).toHaveBeenCalledWith('请填写样式名称')
     e.form.name = '带图片的新样式'
@@ -163,7 +165,7 @@ describe('样式共用编辑器、删除与档案色号录入', () => {
       expect(s.form.name).toBe('未保存档案')
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
       await flushPromises()
-      expect(dialog.findComponent(global.stubs.ElDialog).props('width')).toBe('min(920px, 92vw)')
+      expect(dialog.findComponent(global.stubs.ElDialog).props('width')).toBe('min(1180px, 96vw)')
       expect(dialog.find('button[aria-label="最大化"]').exists()).toBe(true)
       expect(s.form.name).toBe('未保存档案')
     })
@@ -184,13 +186,15 @@ describe('样式共用编辑器、删除与档案色号录入', () => {
         s.form.designFile = new File(['design'], 'design.png', { type: 'image/png' })
       }
       await s.save()
-      const payload = mode === 'create' ? api.createFilm.mock.calls[0][0] : api.updateFilm.mock.calls[0][1]
+      const payload = mode === 'create'
+        ? JSON.parse(String((api.createFilmWithFiles.mock.calls[0][0] as FormData).get('command')))
+        : api.updateFilm.mock.calls[0][1]
       expect(payload.styles.filter((row: any) => row.styleId >= 20)).toEqual([{ styleId: 20 }, { styleId: 21 }])
     })
   }
   it('样式新增与复制保留色号，新建请求不带旧油墨字段', async () => {
     const w = await styles(), s = state(w)
-    s.openCreate(); await flushPromises(); const e = editor(w); e.form.name = '新样式'; e.form.colorNo = 'BLUE'
+    s.openCreate(); await flushPromises(); const e = editor(w); e.form.name = '新样式'; e.form.colorNo = 'BLUE'; e.form.productId = 777
     expect(w.findComponent(InkInput).exists()).toBe(false)
     await e.save(); expect(api.createStyle).toHaveBeenLastCalledWith(expect.objectContaining({ name: '新样式', colorNo: 'BLUE' }))
     expect(api.createStyle.mock.calls.at(-1)![0]).not.toHaveProperty('inkMaterialId')
@@ -246,17 +250,23 @@ describe('样式共用编辑器、删除与档案色号录入', () => {
     expect(api.deleteStyle).toHaveBeenCalledTimes(1)
     finish({ data: null }); await first
   })
-  it('菲林新建复制样式及上传图片的后续保存都不继承旧油墨', async () => {
+  it('菲林新建把设计图与样式图片并入同一请求，不再逐行补传', async () => {
     const w = await film(), s = state(w)
     s.copyStyleRow(oldStyle()); s.rows.splice(0, 1)
+    s.rows[0].productId = 1
     s.form.designFile = new File(['design'], 'design.png', { type: 'image/png' })
     s.rows[0].image = { file: new File(['style'], 'style.png', { type: 'image/png' }) }
     await flushPromises(); expect(w.findComponent(InkInput).exists()).toBe(false)
     await s.save()
-    const payload = api.createFilm.mock.calls[0][0].styles[0]
+    const body = api.createFilmWithFiles.mock.calls[0][0] as FormData
+    const command = JSON.parse(String(body.get('command')))
+    const payload = command.styles[0]
     expect(payload.colorNo).toBe('RED'); expect(payload).not.toHaveProperty('inkNo'); expect(payload).not.toHaveProperty('inkMaterialId')
-    expect(api.updateStyle).toHaveBeenCalledWith(6, expect.objectContaining({ colorNo: 'RED', imageFileId: 70 }))
-    expect(api.updateStyle.mock.calls[0][1]).not.toHaveProperty('inkNo')
+    expect(body.get('design')).toBeInstanceOf(File)
+    expect(body.getAll('images')).toHaveLength(1)
+    expect(JSON.parse(String(body.get('imageSlots')))).toEqual([0])
+    expect(attachment.upload).not.toHaveBeenCalled()
+    expect(api.updateStyle).not.toHaveBeenCalled()
   })
   it('菲林档案编辑现有样式保留历史，新添样式只保存色号', async () => {
     const w = await film('edit'), s = state(w)
@@ -264,7 +274,7 @@ describe('样式共用编辑器、删除与档案色号录入', () => {
     expect(w.findComponent(InkInput).exists()).toBe(false); expect(w.findComponent(StyleFormDialog).text()).not.toContain('历史油墨记录')
     const e = editor(w); e.form.name = '改名'; await e.save()
     expect(api.updateStyle).toHaveBeenCalledWith(5, expect.objectContaining({ inkNo: ' 历史墨 ', inkMaterialId: 99 }))
-    s.addStyleRow(); s.rows[1].name = '背面'; s.rows[1].colorNo = 'BLUE'; await s.save()
+    s.addStyleRow(); s.rows[1].name = '背面'; s.rows[1].colorNo = 'BLUE'; s.rows[1].productId = 1; await s.save()
     expect(api.updateFilm).toHaveBeenCalledWith(1, expect.objectContaining({ styles: [{ styleId: 5 }, expect.objectContaining({ name: '背面', colorNo: 'BLUE' })] }))
     expect(api.updateFilm.mock.calls[0][1].styles[1]).not.toHaveProperty('inkNo')
   })

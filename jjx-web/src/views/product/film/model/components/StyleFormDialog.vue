@@ -138,7 +138,10 @@ async function searchProducts(keywordText = '') {
   const sequence = ++productSequence
   productsLoading.value = true
   try {
-    const result: any = keywordText.trim() ? await searchProduct(keywordText.trim()) : await listProductPage({ pageNum: 1, pageSize: 50 })
+    // 与档案表单同口径：未发布产品也要能选（dev-20261205-003）。
+    const result: any = keywordText.trim()
+      ? await searchProduct(keywordText.trim(), undefined, 'active')
+      : await listProductPage({ pageNum: 1, pageSize: 50 })
     if (sequence !== productSequence) return
     const rows = result?.data?.records || result?.data?.list || result?.data || []
     products.value = [...new Map([...pinnedProducts, ...rows].map(row => [Number(row.productId), row])).values()]

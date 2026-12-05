@@ -41,10 +41,14 @@
             <el-tag size="small" :type="statusEnum.getTagProps(row.status).type">{{ statusEnum.getLabel(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="150" align="center">
+        <el-table-column label="操作" width="240" align="center">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
             <el-button link type="primary" size="small" v-hasPermi="['engineering:film:edit']" :disabled="row.kind !== kindEnum.LEAF.value" @click="openEdit(row)">编辑</el-button>
+            <el-button link type="warning" size="small" v-hasPermi="['engineering:film:edit']" @click="toggleStatus(row)">
+              {{ row.status === statusEnum.DISABLED.value ? '启用' : '停用' }}
+            </el-button>
+            <el-button link type="danger" size="small" v-hasPermi="['engineering:film:edit']" :loading="removingId === Number(row.filmId)" @click="removeFilm(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -108,7 +112,7 @@
 /** 印刷档案列表（dev-20261202-003）：叶子与组合同一列表；实物操作统一进入实体底片页。 */
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { filmModelApi } from '@/api/product/film'
 import FilmFormDialog from './components/FilmFormDialog.vue'
@@ -135,6 +139,7 @@ const pageSize = ref(20)
 const total = ref(0)
 const memberOptions = ref<any[]>([])
 
+const removingId = ref<number | null>(null)
 const formVisible = ref(false)
 const formMode = ref<'create' | 'edit'>('create')
 const editFilm = ref<any>(null)
@@ -185,6 +190,64 @@ function openEdit(row: any) {
   formMode.value = 'edit'
   editFilm.value = row
   formVisible.value = true
+}
+
+/** 删除：只在无任何引用时由后端放行；有引用时退回 409，前端原样提示原因（dev-20261205-003）。 */
+async function removeFilm(row: any) {
+  if (removingId.value) return
+  try {
+    await ElMessageBox.confirm(
+      `确定删除档案「${row.filmNo}」？仅在无菲林片、出片申请、工艺路线等引用时可删除，删除后不可恢复。`,
+      '删除档案',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  removingId.value = Number(row.filmId)
+  try {
+    await filmModelApi.deleteFilm(Number(row.filmId), Number(row.revision ?? 0))
+    ElMessage.success('档案已删除')
+    if (rows.value.length === 1 && pageNum.value > 1) pageNum.value -= 1
+    await load()
+    await loadOptions()
+  } catch (error: any) {
+    ElMessage.error(error?.message || '档案删除失败')
+  } finally {
+    removingId.value = null
+  }
+}
+
+/** 停用/启用：只改状态并留痕，已有片与引用保留；停用后不再作为新绑定候选。 */
+async function toggleStatus(row: any) {
+  const disable = row.status !== statusEnum.DISABLED.value
+  let reason = ''
+  try {
+    const answer = await ElMessageBox.prompt(
+      disable ? '停用后不再作为新绑定候选，已有菲林片和引用保留。请填写原因（可空）。' : '启用后档案恢复为正常状态。请填写原因（可空）。',
+      disable ? '停用档案' : '启用档案',
+      {
+        inputType: 'textarea',
+        inputValidator: (value: string) => (value || '').length <= 300 || '原因不超过300字',
+        confirmButtonText: disable ? '停用' : '启用',
+        cancelButtonText: '取消',
+      },
+    )
+    reason = (answer.value || '').trim()
+  } catch {
+    return
+  }
+  try {
+    await filmModelApi.changeFilmStatus(Number(row.filmId), {
+      target: disable ? statusEnum.DISABLED.value : statusEnum.ACTIVE.value,
+      expectedRevision: Number(row.revision ?? 0),
+      reason,
+    })
+    ElMessage.success(disable ? '档案已停用' : '档案已启用')
+    await load()
+  } catch (error: any) {
+    ElMessage.error(error?.message || '档案状态更新失败')
+  }
 }
 
 async function onFormSaved() {
