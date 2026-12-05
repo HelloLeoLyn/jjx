@@ -41,6 +41,15 @@
       show-icon
       class="data-message"
     />
+    <!-- 依据新鲜度（dev-20261205-012）：最新定版快照引用的依据已不是当前在用版本 -->
+    <el-alert
+      v-if="basisChanged"
+      type="error"
+      :closable="false"
+      show-icon
+      class="data-message"
+      :title="`当前定版依据已变：${basisLabelText}。本页是工作态；定版快照仍按原样只读，请在版本维护查看本版与现行对照。`"
+    />
     <el-alert
       v-if="draftSession.readOnlyReason.value"
       :title="draftSession.readOnlyReason.value"
@@ -560,8 +569,16 @@ const props = withDefaults(
     productName: string
     /** 列表「作业规范」入口以只读查看打开；编辑走「制定规范/继续制定」。 */
     viewOnly?: boolean
+    /** 最新已发布版本的定版依据是否已变（dev-20261205-012）。 */
+    basisChanged?: boolean
+    basisLabels?: string[]
   }>(),
-  { viewOnly: false }
+  { viewOnly: false, basisChanged: false, basisLabels: () => [] }
+)
+const basisLabelText = computed(() =>
+  props.basisLabels && props.basisLabels.length
+    ? props.basisLabels.join('、')
+    : 'BOM / 工艺路线 / 图纸类附件 / 印刷行菲林样式'
 )
 const emit = defineEmits<{ busy: [value: boolean]; updated: []; locateIssue: [target: WorkSpecIssueTarget] }>()
 const inkRouter = useRouter()

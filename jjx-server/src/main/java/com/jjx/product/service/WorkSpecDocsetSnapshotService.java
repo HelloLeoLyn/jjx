@@ -263,6 +263,46 @@ public class WorkSpecDocsetSnapshotService {
             fileArray.add(frozen);
         }
 
+        // 定版依据引用（任务码 dev-20261205-012）：冻结发布时「当前在用」身份（产品指针 / 附件现行标记 + 哈希 /
+        // 印刷行菲林样式），供后续新鲜度比对；比对只读这些引用与产品现行指针，不回查「最新版本」。
+        ObjectNode basis = content.putObject("basis");
+        if (product.getCurrentBomId() != null) basis.put("bomId", product.getCurrentBomId());
+        putText(basis, "bomVersion", product.getCurrentBomVersion());
+        if (product.getCurrentRouteId() != null) basis.put("routingId", product.getCurrentRouteId());
+        putText(basis, "routingVersion", product.getCurrentRoutingVersion());
+        ArrayNode basisFiles = basis.putArray("files");
+        List<Long> basisFileIds = files.stream().filter(file -> !"icon".equals(file.section()))
+                .map(SnapshotFile::attachmentId).distinct().toList();
+        Map<Long, SysAttachment> basisAttachments = new HashMap<>();
+        if (!basisFileIds.isEmpty()) {
+            for (SysAttachment attachment : attachmentMapper.selectBatchIds(basisFileIds)) {
+                basisAttachments.put(attachment.getId(), attachment);
+            }
+        }
+        for (SnapshotFile file : files) {
+            if ("icon".equals(file.section())) continue;
+            SysAttachment attachment = basisAttachments.get(file.attachmentId());
+            ObjectNode ref = basisFiles.addObject();
+            ref.put("attachmentId", file.attachmentId());
+            putText(ref, "section", file.section());
+            putText(ref, "category", file.category());
+            putText(ref, "documentType", file.documentType());
+            putText(ref, "fileName", file.fileName());
+            putText(ref, "displayName", file.displayName());
+            putText(ref, "sha256", file.sha256());
+            ref.put("current", attachment != null && YesNoEnum.YES.getCode().equals(attachment.getIsCurrent()));
+            ref.put("released", attachment != null && YesNoEnum.YES.getCode().equals(attachment.getReleased()));
+        }
+        ArrayNode basisPrinting = basis.putArray("printing");
+        for (JsonNode item : printingItems) {
+            JsonNode binding = item.path("filmStyleJson");
+            ObjectNode ref = basisPrinting.addObject();
+            ref.put("routingItemId", item.path("routingItemId").asLong());
+            ref.put("filmId", item.path("filmId").asLong());
+            putText(ref, "filmNo", item.path("filmNo").asText(null));
+            ref.set("styles", binding.isObject() ? binding.path("styles").deepCopy() : json.createArrayNode());
+        }
+
         int bomItemCount = countNodes(bomNode);
         int routingItemCount = countNodes(routingNode);
         ObjectNode counts = content.putObject("counts");

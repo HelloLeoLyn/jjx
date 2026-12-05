@@ -53,7 +53,8 @@ class ProductWorkSpecVersionPublishTest {
         actor = mockStatic(SecurityUtils.class);
         actor.when(SecurityUtils::getUserId).thenReturn(7L);
         service = new ProductWorkSpecVersionService(workSpecMapper, productMapper, attachmentMapper,
-                versionMapper, itemMapper, docsetSnapshotService, attachmentRefMapper, new ObjectMapper());
+                versionMapper, itemMapper, docsetSnapshotService, attachmentRefMapper, new ObjectMapper(),
+                mock(com.jjx.product.mapper.EngineeringRoutingItemMapper.class));
     }
 
     private Product product() {

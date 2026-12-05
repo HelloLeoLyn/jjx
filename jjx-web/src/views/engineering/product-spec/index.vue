@@ -57,6 +57,15 @@
               {{ versionInfoMap[Number(row.productId)]?.latestVersionNo || '未定版' }}
             </el-button>
             <el-tag
+              v-if="versionInfoMap[Number(row.productId)]?.basisChanged"
+              size="small"
+              type="danger"
+              effect="plain"
+              style="margin-left: 4px"
+              :title="`本版定版依据已变：${(versionInfoMap[Number(row.productId)]?.basisLabels || []).join('、') || 'BOM / 工艺路线 / 图纸 / 菲林样式'}`"
+              >依据已变</el-tag
+            >
+            <el-tag
               v-if="versionInfoMap[Number(row.productId)]?.hasUnpublishedChanges"
               size="small"
               type="warning"

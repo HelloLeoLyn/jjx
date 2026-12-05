@@ -34,9 +34,18 @@
         <el-tab-pane
           v-for="tab in PRODUCT_SPEC_TABS"
           :key="tab.name"
-          :label="tab.label"
           :name="tab.name"
         >
+          <template #label>
+            <span class="spec-tab-label">
+              {{ tab.label }}
+              <span
+                v-if="tab.name === 'spec' && basisChanged"
+                class="spec-tab-dot"
+                :title="`定版依据已变：${changedBasisLabels.join('、') || 'BOM / 工艺路线 / 图纸 / 菲林样式'}`"
+              ></span>
+            </span>
+          </template>
           <!-- 未纳入本次发布：由注册表 notIncluded 统一渲染 -->
           <el-alert
             v-if="selectedVersionId && tab.notIncluded"
@@ -188,6 +197,8 @@
               :product-code="productCode"
               :product-name="detail?.product?.productName || ''"
               :view-only="specViewOnly"
+              :basis-changed="latestBasisChanged"
+              :basis-labels="latestBasisLabels"
               @busy="workSpecBusy = $event"
               @updated="refreshSpecSources"
               @locate-issue="locateWorkSpecIssue"
@@ -221,6 +232,32 @@
                 class="tab-tip"
                 :title="`正在查看发布版本 ${versionSnapshot?.version?.versionNo || ''}（只读快照，不可编辑）；客供资料请查看同名页签，旧版未收录时会明确提示。领料单、油墨、实际检测记录不属于规范快照。`"
               />
+              <!-- 依据新鲜度（dev-20261205-012）：只与「当前在用」版本比对，变化时红条 + 依据小表 -->
+              <el-alert
+                v-if="versionBasis?.changed"
+                type="error"
+                :closable="false"
+                show-icon
+                class="tab-tip"
+                title="依据已变：本版定版时引用的依据已不是当前在用版本（本页仍按定版快照只读展示）。"
+              />
+              <el-table
+                v-if="versionBasis?.changed"
+                :data="versionBasis.items"
+                size="small"
+                border
+                class="basis-table"
+                :row-class-name="basisRowClass"
+              >
+                <el-table-column prop="label" label="依据" min-width="190" show-overflow-tooltip />
+                <el-table-column label="本版（定版时）" width="130" align="center">
+                  <template #default="{ row }">{{ row.thisVersion || '-' }}</template>
+                </el-table-column>
+                <el-table-column label="现行（当前在用）" width="140" align="center">
+                  <template #default="{ row }">{{ row.currentVersion || '-' }}</template>
+                </el-table-column>
+                <el-table-column prop="detail" label="变化" min-width="260" show-overflow-tooltip />
+              </el-table>
               <el-descriptions v-if="versionSnapshot?.version" :column="2" border size="small">
                 <el-descriptions-item label="版本号">{{
                   versionSnapshot.version.versionNo
@@ -602,6 +639,8 @@ async function open(id: number, versionId?: number, options?: { readOnly?: boole
   const version = ++requestVersion
   activeTab.value = 'customer'
   selectedVersionId.value = 0
+  latestBasisChanged.value = false
+  latestBasisLabels.value = []
   resetVersionSnapshot()
   sampleOrders.value = []
   pickRecords.value = []
@@ -614,6 +653,7 @@ async function open(id: number, versionId?: number, options?: { readOnly?: boole
     if (version === requestVersion && specVisible.value) {
       detail.value = response.data
       await loadVersionOptions()
+      await loadLatestBasis()
       // 带版本号打开：定位到该发布版本只读（dev-20261011-029）
       if (versionId && version === requestVersion && specVisible.value) {
         selectedVersionId.value = versionId
@@ -697,13 +737,64 @@ const versionLoading = ref(false)
 const versionError = ref('')
 const specError = ref('')
 let snapshotRequest = 0
+// 依据新鲜度（dev-20261205-012）：版本快照引用与「当前在用」版本的对照结果。
+const versionBasis = ref<{ changed: boolean; items: any[] } | null>(null)
+const latestBasisChanged = ref(false)
+const latestBasisLabels = ref<string[]>([])
+const basisChanged = computed(
+  () => !!versionBasis.value?.changed || (!selectedVersionId.value && latestBasisChanged.value)
+)
+const changedBasisLabels = computed(() => {
+  if (!selectedVersionId.value) return latestBasisLabels.value
+  return (versionBasis.value?.items || [])
+    .filter((item: any) => item?.changed)
+    .map((item: any) => String(item?.label || ''))
+    .filter(Boolean)
+})
+function basisRowClass({ row }: { row: any }) {
+  return row?.changed ? 'basis-row-changed' : ''
+}
 
 function resetVersionSnapshot() {
   snapshotRequest++
   versionSnapshot.value = null
+  versionBasis.value = null
   versionLoading.value = false
   versionError.value = ''
   specError.value = ''
+}
+
+/** 列表最新已发布版本的依据状态（工作态红条与页签红点用）。 */
+async function loadLatestBasis() {
+  const id = productId.value
+  if (!id) {
+    latestBasisChanged.value = false
+    latestBasisLabels.value = []
+    return
+  }
+  try {
+    const res: any = await productWorkSpecApi.batchStatus([id])
+    const info = (res?.data || [])[0]
+    if (id !== productId.value) return
+    latestBasisChanged.value = !!info?.basisChanged
+    latestBasisLabels.value = Array.isArray(info?.basisLabels) ? info.basisLabels : []
+  } catch {
+    latestBasisChanged.value = false
+    latestBasisLabels.value = []
+  }
+}
+
+/** 某版本的依据对照（只读；失败不阻塞快照展示）。 */
+async function loadVersionBasis(versionId: number, request: number) {
+  try {
+    const res: any = await productWorkSpecApi.versionDiff(versionId)
+    if (request !== snapshotRequest) return
+    const basis = res?.data?.basis
+    versionBasis.value =
+      basis && Array.isArray(basis.items) ? { changed: !!basis.changed, items: basis.items } : null
+  } catch {
+    if (request === snapshotRequest) versionBasis.value = null
+  }
 }
 
 async function loadVersionOptions() {
@@ -721,6 +812,7 @@ async function loadVersionOptions() {
 async function versionSaved() {
   await refreshSpecSources()
   await loadVersionOptions()
+  await loadLatestBasis()
 }
 
 // Header只发出选择意图；守卫通过前不改变v-if，避免卸载正文局部输入。
@@ -743,6 +835,7 @@ async function applyVersionSelection() {
   versionLoading.value = true
   const request = snapshotRequest
   const requestedVersionId = selectedVersionId.value
+  void loadVersionBasis(requestedVersionId, request)
   try {
     const res: any = await productWorkSpecApi.getVersion(requestedVersionId)
     if (request !== snapshotRequest) return
@@ -858,6 +951,24 @@ defineExpose({ open })
 <style scoped>
 .spec-tabs {
   margin-top: 10px;
+}
+.spec-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.spec-tab-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--el-color-danger);
+}
+.basis-table {
+  margin-bottom: 10px;
+}
+.basis-table :deep(.el-table__row.basis-row-changed) {
+  color: var(--el-color-danger);
 }
 .tab-tip {
   margin-bottom: 10px;

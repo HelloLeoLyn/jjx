@@ -3,6 +3,8 @@ package com.jjx.engineering.printing.ink;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.product.domain.entity.ProductWorkSpecItem;
 import com.jjx.product.domain.entity.ProductWorkSpecVersion;
+import com.jjx.product.domain.entity.Product;
+import com.jjx.product.mapper.ProductMapper;
 import com.jjx.product.mapper.ProductWorkSpecItemMapper;
 import com.jjx.product.mapper.ProductWorkSpecMapper;
 import com.jjx.product.mapper.ProductWorkSpecVersionMapper;
@@ -15,7 +17,9 @@ import static org.mockito.Mockito.*;
 class InkSpecVersionTest {
     @Test void inkSnapshotChangesAreVisibleButLegacyVersionsDoNotClaimToHaveCapturedInk() {
         var items=mock(ProductWorkSpecItemMapper.class);var specs=mock(ProductWorkSpecMapper.class);var versions=mock(ProductWorkSpecVersionMapper.class);
-        var service=new ProductWorkSpecVersionService(specs,null,null,versions,items,null,null,new ObjectMapper());
+        var products=mock(ProductMapper.class);
+        when(products.selectById(2L)).thenReturn(new Product());
+        var service=new ProductWorkSpecVersionService(specs,products,null,versions,items,null,null,new ObjectMapper(),null);
         var version=new ProductWorkSpecVersion();version.setId(1L);version.setProductId(2L);version.setVersionNo("V1.0");
         when(versions.selectById(1L)).thenReturn(version);
         var item=new ProductWorkSpecItem();item.setResourceType("SPEC_JSON");item.setSnapshotJson("{\"inkBatches\":[]}");

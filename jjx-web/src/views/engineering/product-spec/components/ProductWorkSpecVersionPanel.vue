@@ -49,7 +49,20 @@
       :blocked="publishing || draft.busy.value" :locatable="canLocate"
       @locate="emit('locateIssue', $event)" />
     <el-table :data="versions" size="small" border v-loading="loading">
-      <el-table-column prop="versionNo" label="版本号" width="100" />
+      <el-table-column label="版本号" width="150">
+        <template #default="{ row }">
+          {{ row.versionNo }}
+          <el-tag
+            v-if="Number(row.id) === basisChangedVersionId"
+            size="small"
+            type="danger"
+            effect="plain"
+            style="margin-left: 4px"
+            :title="`本版定版依据已变：${basisChangedLabels.join('、') || 'BOM / 工艺路线 / 图纸 / 菲林样式'}`"
+            >依据已变</el-tag
+          >
+        </template>
+      </el-table-column>
       <el-table-column label="状态" width="90" align="center">
         <template #default="{ row }">
           <el-tag size="small" v-bind="WorkSpecVersionStatus.getTagProps(row.status)">{{
@@ -170,6 +183,31 @@
             ><span class="wsv-snap">{{ row.after || '（空）' }}</span></template
           >
         </el-table-column>
+      </el-table>
+      <!-- 依据新鲜度（dev-20261205-012）：只与当前在用版本比对，变化时才显示依据小表 -->
+      <el-alert
+        v-if="detailDiff.basis?.changed"
+        type="error"
+        :closable="false"
+        show-icon
+        style="margin-top: 10px"
+        title="依据已变：本版定版时引用的依据已不是当前在用版本（快照内容不变）。"
+      />
+      <el-table
+        v-if="detailDiff.basis?.changed"
+        :data="detailDiff.basis.items"
+        size="small"
+        border
+        style="margin-top: 8px"
+      >
+        <el-table-column prop="label" label="依据" min-width="190" show-overflow-tooltip />
+        <el-table-column label="本版（定版时）" width="130" align="center">
+          <template #default="{ row }">{{ row.thisVersion || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="现行（当前在用）" width="140" align="center">
+          <template #default="{ row }">{{ row.currentVersion || '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="detail" label="变化" min-width="240" show-overflow-tooltip />
       </el-table>
       <div class="wsv-tip">
         定版后内容不可改；完整快照包含客供资料、BOM、工艺路线与工程图。旧版仅保留当时已收录的正文和引用，缺项不会自动补入。
@@ -342,11 +380,33 @@ const publishing = ref(false)
 const detailVisible = ref(false)
 const detailVersion = ref<any>(null)
 const detailItems = ref<any[]>([])
-const detailDiff = ref<{ changed: boolean; fields: any[]; notIncluded: string[] }>({
+const detailDiff = ref<{
+  changed: boolean
+  fields: any[]
+  notIncluded: string[]
+  basis: { changed: boolean; items: any[] } | null
+}>({
   changed: false,
   fields: [],
   notIncluded: [],
+  basis: null,
 })
+
+// 依据新鲜度（dev-20261205-012）：最新已发布版本的依据状态，版本行显示「依据已变」。
+const basisChangedVersionId = ref<number | null>(null)
+const basisChangedLabels = ref<string[]>([])
+async function loadBasisStatus() {
+  if (!props.productId) return
+  try {
+    const res: any = await productWorkSpecApi.batchStatus([props.productId])
+    const info = (res?.data || [])[0]
+    basisChangedVersionId.value = info?.basisChanged ? Number(info.latestVersionId) : null
+    basisChangedLabels.value = Array.isArray(info?.basisLabels) ? info.basisLabels : []
+  } catch {
+    basisChangedVersionId.value = null
+    basisChangedLabels.value = []
+  }
+}
 
 // 版本比较（dev-20261011-028）：任意两个已定版版本
 const compareVisible = ref(false)
@@ -385,8 +445,11 @@ async function load() {
   try {
     const res: any = await productWorkSpecApi.listVersions(props.productId)
     versions.value = res?.data || []
+    await loadBasisStatus()
   } catch {
     versions.value = []
+    basisChangedVersionId.value = null
+    basisChangedLabels.value = []
   } finally {
     loading.value = false
   }
@@ -559,6 +622,7 @@ async function openDetail(row: any) {
       changed: false,
       fields: [],
       notIncluded: [...(complete ? [] : ['客供资料']), '领料单', '油墨', '实际检测记录'],
+      basis: null,
     }
     detailVisible.value = true
   }
@@ -569,6 +633,10 @@ async function openDetail(row: any) {
         changed: !!dres.data.changed,
         fields: dres.data.fields || [],
         notIncluded: dres.data.notIncluded || detailDiff.value.notIncluded,
+        basis:
+          dres.data.basis && Array.isArray(dres.data.basis.items)
+            ? { changed: !!dres.data.basis.changed, items: dres.data.basis.items }
+            : null,
       }
     }
   } catch {

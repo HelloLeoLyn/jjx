@@ -58,7 +58,8 @@ class WorkSpecMaterialVersionTest {
         versionMapper = session.getMapper(ProductWorkSpecVersionMapper.class);
         service = new ProductWorkSpecVersionService(mock(ProductWorkSpecMapper.class), mock(ProductMapper.class),
                 mock(SysAttachmentMapper.class), versionMapper, mock(ProductWorkSpecItemMapper.class),
-                mock(WorkSpecDocsetSnapshotService.class), mock(SysAttachmentRefMapper.class), new ObjectMapper());
+                mock(WorkSpecDocsetSnapshotService.class), mock(SysAttachmentRefMapper.class), new ObjectMapper(),
+                mock(com.jjx.product.mapper.EngineeringRoutingItemMapper.class));
     }
 
     private ProductWorkSpecVersion version(Long productId, String type, Long outputId, String versionNo) {

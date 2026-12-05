@@ -9,10 +9,12 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.enums.YesNoEnum;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.common.utils.Sha256Utils;
+import com.jjx.engineering.domain.entity.EngineeringRoutingItem;
 import com.jjx.product.domain.entity.Product;
 import com.jjx.product.domain.entity.ProductWorkSpecItem;
 import com.jjx.product.domain.entity.ProductWorkSpecVersion;
 import com.jjx.product.enums.WorkSpecResourceType;
+import com.jjx.product.mapper.EngineeringRoutingItemMapper;
 import com.jjx.product.mapper.ProductMapper;
 import com.jjx.product.mapper.ProductWorkSpecItemMapper;
 import com.jjx.product.mapper.ProductWorkSpecMapper;
@@ -27,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -59,6 +62,8 @@ public class ProductWorkSpecVersionService {
     /** 附件引用（dev-20261019-017）：图集条目补二级资料类型 documentType。 */
     private final SysAttachmentRefMapper attachmentRefMapper;
     private final ObjectMapper json;
+    /** 路线明细读取：印刷行菲林样式的「当前在用」基准（任务码 dev-20261205-012）。 */
+    private final EngineeringRoutingItemMapper routingItemMapper;
 
     /** 定版后按冻结印刷项复查路线待晒版（任务码 dev-20261203-020）。 */
     @org.springframework.beans.factory.annotation.Autowired
@@ -322,7 +327,8 @@ public class ProductWorkSpecVersionService {
         if (version == null) {
             throw new BusinessException("发布版本不存在: " + versionId);
         }
-        List<Map<String, Object>> fields = buildDiffFields(version);
+        List<ProductWorkSpecItem> items = itemMapper.selectByVersionId(versionId);
+        List<Map<String, Object>> fields = buildDiffFields(version, items);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("versionId", version.getId());
@@ -330,9 +336,11 @@ public class ProductWorkSpecVersionService {
         result.put("productId", version.getProductId());
         result.put("changed", !fields.isEmpty());
         result.put("fields", fields);
-        boolean hasFullSnapshot = itemMapper.selectByVersionId(versionId).stream()
+        boolean hasFullSnapshot = items.stream()
                 .anyMatch(item -> WorkSpecResourceType.DOCSET_JSON.getCode().equals(item.getResourceType()));
-        boolean inkIncluded=parseSafe(specSnapshot(versionId)).path("inkBatches").isArray();
+        boolean inkIncluded=parseSafe(specSnapshot(items)).path("inkBatches").isArray();
+        // 依据新鲜度（dev-20261205-012）：只与「当前在用」版本比对，不认最新已批准版本。
+        result.put("basis", basis(productMapper.selectById(version.getProductId()), items, docsetJson(items)));
         result.put("notIncluded", NOT_INCLUDED.stream()
                 .filter(label -> !(hasFullSnapshot && "客供资料".equals(label)))
                 .filter(label -> !(inkIncluded && "油墨".equals(label))).toList());
@@ -357,11 +365,20 @@ public class ProductWorkSpecVersionService {
         for (Map<String, Object> spec : workSpecMapper.readBatch(queryIds)) {
             workSpecs.put(((Number) spec.get("productId")).longValue(), (String) spec.get("workSpecJson"));
         }
+        // 当前在用指针一次批量取（任务码 dev-20261205-012）：BOM/路线/图纸/菲林均以产品现行指针为准。
+        Map<Long, Product> products = new HashMap<>();
+        List<Product> productRows = productMapper.selectBatchIds(queryIds);
+        if (productRows != null) {
+            for (Product product : productRows) {
+                if (product != null && product.getProductId() != null) products.put(product.getProductId(), product);
+            }
+        }
         for (Long productId : productIds) {
             if (productId == null) {
                 continue;
             }
             ProductWorkSpecVersion latest = versionMapper.selectLatestPublished(productId);
+            List<ProductWorkSpecItem> versionItems = latest == null ? List.of() : itemMapper.selectByVersionId(latest.getId());
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("productId", productId);
             Long preparedById = null;
@@ -388,12 +405,17 @@ public class ProductWorkSpecVersionService {
                 row.put("latestVersionNo", null);
                 row.put("latestPublishedAt", null);
                 row.put("hasUnpublishedChanges", false);
+                row.put("basisChanged", false);
+                row.put("basisLabels", List.of());
             } else {
                 row.put("latestVersionId", latest.getId());
                 row.put("latestVersionNo", latest.getVersionNo());
                 row.put("latestPublishedAt", latest.getPublishedAt());
                 row.put("hasUnpublishedChanges", !compareSnapshots(
-                        parseSafe(specSnapshot(latest.getId())), parseSafe(raw)).isEmpty());
+                        parseSafe(specSnapshot(versionItems)), parseSafe(raw)).isEmpty());
+                Map<String, Object> basis = basis(products.get(productId), versionItems, docsetJson(versionItems));
+                row.put("basisChanged", Boolean.TRUE.equals(basis.get("changed")));
+                row.put("basisLabels", changedBasisLabels(basis));
             }
             out.add(row);
         }
@@ -487,14 +509,18 @@ public class ProductWorkSpecVersionService {
     }
 
     /** 快照 vs 当前工作态的字段级差异（diff 与 statuses 共用）。 */
-    private List<Map<String, Object>> buildDiffFields(ProductWorkSpecVersion version) {
-        return compareSnapshots(parseSafe(specSnapshot(version.getId())),
+    private List<Map<String, Object>> buildDiffFields(ProductWorkSpecVersion version, List<ProductWorkSpecItem> items) {
+        return compareSnapshots(parseSafe(specSnapshot(items)),
                 parseSafe(workSpecMapper.read(version.getProductId())));
     }
 
     /** 取某发布版本的规范正文快照（SPEC_JSON 项）。 */
     private String specSnapshot(Long versionId) {
-        for (ProductWorkSpecItem item : itemMapper.selectByVersionId(versionId)) {
+        return specSnapshot(itemMapper.selectByVersionId(versionId));
+    }
+
+    private String specSnapshot(List<ProductWorkSpecItem> items) {
+        for (ProductWorkSpecItem item : items) {
             if (WorkSpecResourceType.SPEC_JSON.getCode().equals(item.getResourceType())) {
                 return item.getSnapshotJson();
             }
@@ -535,6 +561,356 @@ public class ProductWorkSpecVersionService {
             addDiff(fields, "分色检查·" + key, scc.path(key).get("result"), ccc.path(key).get("result"));
         }
         return fields;
+    }
+
+    // ==================== 依据新鲜度（任务码 dev-20261205-012） ====================
+
+    /**
+     * 定版快照引用的依据 vs 产品「当前在用」版本。
+     * 只认 product.current_bom_id/current_bom_version、product.current_route_id/current_routing_version、
+     * 图纸类附件（现行标记 + 哈希）与印刷行菲林样式；不读取最新已批准版本，
+     * 因此「新版本已出但未设为现行」不提示。
+     */
+    private Map<String, Object> basis(Product product, List<ProductWorkSpecItem> items, JsonNode docset) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (product != null) {
+            rows.add(basisBom(product, items, docset));
+            rows.add(basisRouting(product, items, docset));
+            rows.add(basisDrawings(product, items, docset));
+            rows.add(basisPrinting(product, docset));
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("changed", rows.stream().anyMatch(row -> Boolean.TRUE.equals(row.get("changed"))));
+        result.put("items", rows);
+        return result;
+    }
+
+    private Map<String, Object> basisBom(Product product, List<ProductWorkSpecItem> items, JsonNode docset) {
+        JsonNode ref = itemJson(items, WorkSpecResourceType.BOM.getCode());
+        Long snapshotId = longValue(ref.path("bomId"));
+        String snapshotVersion = textOrNull(ref.path("bomVersion"));
+        if (snapshotId == null) {
+            snapshotId = longValue(docset.path("bom").path("bomId"));
+            if (snapshotVersion == null) snapshotVersion = textOrNull(docset.path("product").path("currentBomVersion"));
+        }
+        Long currentId = product.getCurrentBomId();
+        String currentVersion = blankToNull(product.getCurrentBomVersion());
+        boolean changed = !java.util.Objects.equals(snapshotId, currentId)
+                || (snapshotVersion != null && currentVersion != null && !snapshotVersion.equals(currentVersion));
+        return basisRow("BOM", "BOM", snapshotId, snapshotVersion, currentId, currentVersion, changed,
+                "本版 BOM " + refText(snapshotId, snapshotVersion) + "；现行 BOM " + refText(currentId, currentVersion));
+    }
+
+    private Map<String, Object> basisRouting(Product product, List<ProductWorkSpecItem> items, JsonNode docset) {
+        JsonNode ref = itemJson(items, WorkSpecResourceType.ROUTING.getCode());
+        Long snapshotId = longValue(ref.path("routingId"));
+        String snapshotVersion = textOrNull(ref.path("routingVersion"));
+        if (snapshotId == null) {
+            snapshotId = longValue(docset.path("routing").path("routingId"));
+            if (snapshotVersion == null) snapshotVersion = textOrNull(docset.path("product").path("currentRoutingVersion"));
+        }
+        Long currentId = product.getCurrentRouteId();
+        String currentVersion = blankToNull(product.getCurrentRoutingVersion());
+        boolean changed = !java.util.Objects.equals(snapshotId, currentId)
+                || (snapshotVersion != null && currentVersion != null && !snapshotVersion.equals(currentVersion));
+        return basisRow("ROUTING", "工艺路线", snapshotId, snapshotVersion, currentId, currentVersion, changed,
+                "本版路线 " + refText(snapshotId, snapshotVersion) + "；现行路线 " + refText(currentId, currentVersion));
+    }
+
+    private Map<String, Object> basisDrawings(Product product, List<ProductWorkSpecItem> items, JsonNode docset) {
+        List<Map<String, Object>> referenced = referencedDrawingFiles(items, docset);
+        Map<Long, SysAttachment> attachments = referencedAttachments(referenced);
+        Map<Long, SysAttachment> library = productDrawingAttachments(product.getProductId());
+        List<String> added = new ArrayList<>();
+        List<String> removed = new ArrayList<>();
+        List<String> contentChanged = new ArrayList<>();
+        List<String> noLongerCurrent = new ArrayList<>();
+        List<String> becameCurrent = new ArrayList<>();
+        Set<Long> referencedIds = new HashSet<>();
+        for (Map<String, Object> file : referenced) {
+            Long attachmentId = file.get("attachmentId") instanceof Number number ? number.longValue() : null;
+            if (attachmentId == null) continue;
+            referencedIds.add(attachmentId);
+            String name = String.valueOf(file.get("name"));
+            SysAttachment attachment = attachments.get(attachmentId);
+            if (attachment == null) {
+                removed.add(name);
+                continue;
+            }
+            String snapshotHash = file.get("sha256") == null ? null : String.valueOf(file.get("sha256"));
+            if (snapshotHash != null && attachment.getSha256() != null
+                    && !snapshotHash.equalsIgnoreCase(attachment.getSha256())) {
+                contentChanged.add(name);
+            }
+            if (file.get("current") instanceof Boolean snapshotCurrent) {
+                boolean current = YesNoEnum.YES.getCode().equals(attachment.getIsCurrent());
+                if (snapshotCurrent && !current) noLongerCurrent.add(name);
+                if (!snapshotCurrent && current) becameCurrent.add(name);
+            }
+        }
+        for (SysAttachment attachment : library.values()) {
+            if (!YesNoEnum.YES.getCode().equals(attachment.getIsCurrent()) || referencedIds.contains(attachment.getId())) continue;
+            added.add(attachmentName(attachment));
+        }
+        Collections.sort(added);
+        Collections.sort(removed);
+        Collections.sort(contentChanged);
+        Collections.sort(noLongerCurrent);
+        Collections.sort(becameCurrent);
+        List<String> notes = new ArrayList<>();
+        if (!added.isEmpty()) notes.add("新增现行 " + added.size() + " 份（" + sampleNames(added) + "）");
+        if (!removed.isEmpty()) notes.add("已删除/移出 " + removed.size() + " 份（" + sampleNames(removed) + "）");
+        if (!contentChanged.isEmpty()) notes.add("内容变化 " + contentChanged.size() + " 份（" + sampleNames(contentChanged) + "）");
+        if (!noLongerCurrent.isEmpty()) notes.add("不再现行 " + noLongerCurrent.size() + " 份（" + sampleNames(noLongerCurrent) + "）");
+        if (!becameCurrent.isEmpty()) notes.add("改设现行 " + becameCurrent.size() + " 份（" + sampleNames(becameCurrent) + "）");
+        long currentCount = library.values().stream()
+                .filter(attachment -> YesNoEnum.YES.getCode().equals(attachment.getIsCurrent())).count();
+        boolean changed = !notes.isEmpty();
+        return basisRow("DRAWING", "图纸类（结构图/图集/客供/样品）", null, referenced.size() + " 份",
+                null, currentCount + " 份", changed, changed ? String.join("；", notes) : "与定版时一致");
+    }
+
+    /** 定版时引用的图纸文件：优先新版本冻结的 basis.files（带现行标记），旧版本回退 DOCSET files / DRAWING 条目。 */
+    private List<Map<String, Object>> referencedDrawingFiles(List<ProductWorkSpecItem> items, JsonNode docset) {
+        List<Map<String, Object>> files = new ArrayList<>();
+        JsonNode basisFiles = docset.path("basis").path("files");
+        if (basisFiles.isArray() && !basisFiles.isEmpty()) {
+            for (JsonNode file : basisFiles) {
+                Long attachmentId = longValue(file.path("attachmentId"));
+                if (attachmentId == null) continue;
+                files.add(drawingFileRef(attachmentId, textOrNull(file.path("displayName")),
+                        textOrNull(file.path("fileName")), textOrNull(file.path("category")),
+                        textOrNull(file.path("documentType")), textOrNull(file.path("sha256")),
+                        file.hasNonNull("current") ? file.path("current").asBoolean() : null));
+            }
+            return files;
+        }
+        JsonNode docsetFiles = docset.path("files");
+        if (docsetFiles.isArray() && !docsetFiles.isEmpty()) {
+            for (JsonNode file : docsetFiles) {
+                if ("icon".equals(file.path("section").asText(""))) continue;
+                Long attachmentId = longValue(file.path("attachmentId"));
+                if (attachmentId == null) continue;
+                files.add(drawingFileRef(attachmentId, textOrNull(file.path("displayName")),
+                        textOrNull(file.path("fileName")), textOrNull(file.path("category")),
+                        textOrNull(file.path("documentType")), textOrNull(file.path("sha256")), null));
+            }
+            return files;
+        }
+        for (ProductWorkSpecItem item : items) {
+            if (!WorkSpecResourceType.DRAWING.getCode().equals(item.getResourceType())) continue;
+            JsonNode ref = parseSafe(item.getSnapshotJson());
+            Long attachmentId = item.getSourceId() != null ? item.getSourceId() : longValue(ref.path("attachmentId"));
+            if (attachmentId == null) continue;
+            files.add(drawingFileRef(attachmentId, null, textOrNull(ref.path("fileName")),
+                    item.getOperationRef() != null ? item.getOperationRef() : textOrNull(ref.path("category")),
+                    textOrNull(ref.path("documentType")),
+                    item.getContentHash() != null ? item.getContentHash() : textOrNull(ref.path("sha256")), null));
+        }
+        return files;
+    }
+
+    private Map<String, Object> drawingFileRef(Long attachmentId, String displayName, String fileName, String category,
+                                               String documentType, String sha256, Boolean current) {
+        Map<String, Object> file = new LinkedHashMap<>();
+        file.put("attachmentId", attachmentId);
+        file.put("name", displayName != null ? displayName : fileName != null ? fileName : "附件#" + attachmentId);
+        file.put("category", category);
+        file.put("documentType", documentType);
+        file.put("sha256", sha256);
+        file.put("current", current);
+        return file;
+    }
+
+    /** 按附件 ID 取定版引用（不限类别/来源，避免草稿附件或客供来源被误判删除；逻辑删除的记录取不到即视为移除）。 */
+    private Map<Long, SysAttachment> referencedAttachments(List<Map<String, Object>> referenced) {
+        Map<Long, SysAttachment> attachments = new LinkedHashMap<>();
+        List<Long> ids = referenced.stream()
+                .map(file -> file.get("attachmentId") instanceof Number number ? number.longValue() : null)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return attachments;
+        for (SysAttachment attachment : attachmentMapper.selectBatchIds(ids)) {
+            attachments.put(attachment.getId(), attachment);
+        }
+        return attachments;
+    }
+
+    /** 产品文件库中的图纸/样品/客供附件（含非现行，用于识别定版引用是否被删除或改设现行）。 */
+    private Map<Long, SysAttachment> productDrawingAttachments(Long productId) {
+        Map<Long, SysAttachment> attachments = new LinkedHashMap<>();
+        if (productId == null) return attachments;
+        List<String> categories = new ArrayList<>(DRAWING_CATEGORIES);
+        categories.addAll(SAMPLE_FILE_CATEGORIES);
+        categories.addAll(WorkSpecDocsetSnapshotService.CUSTOMER_FILE_CATEGORIES);
+        for (SysAttachment attachment : attachmentMapper.selectList(Wrappers.<SysAttachment>lambdaQuery()
+                .eq(SysAttachment::getBizType, "product")
+                .eq(SysAttachment::getBizId, productId)
+                .in(SysAttachment::getCategory, categories)
+                .orderByAsc(SysAttachment::getId))) {
+            attachments.put(attachment.getId(), attachment);
+        }
+        return attachments;
+    }
+
+    private Map<String, Object> basisPrinting(Product product, JsonNode docset) {
+        List<Map<String, Object>> snapshotRows = snapshotPrintingRows(docset);
+        Map<Long, Map<String, Object>> currentRows = currentPrintingRows(product.getCurrentRouteId());
+        List<String> notes = new ArrayList<>();
+        Set<Long> matched = new HashSet<>();
+        for (Map<String, Object> row : snapshotRows) {
+            Long routingItemId = row.get("routingItemId") instanceof Number number ? number.longValue() : null;
+            if (routingItemId == null) continue;
+            matched.add(routingItemId);
+            Map<String, Object> current = currentRows.get(routingItemId);
+            if (current == null) {
+                notes.add("印刷行 #" + routingItemId + " 已不在现行路线");
+                continue;
+            }
+            boolean filmChanged = !java.util.Objects.equals(row.get("filmId"), current.get("filmId"));
+            boolean styleChanged = !String.valueOf(row.get("styleSignature")).equals(String.valueOf(current.get("styleSignature")));
+            if (filmChanged) notes.add("印刷行 #" + routingItemId + "：菲林 " + row.get("filmId") + "→" + current.get("filmId"));
+            else if (styleChanged) notes.add("印刷行 #" + routingItemId + "：菲林样式变化");
+        }
+        for (Long routingItemId : currentRows.keySet()) {
+            if (!matched.contains(routingItemId)) notes.add("现行路线新增印刷行 #" + routingItemId);
+        }
+        boolean changed = !notes.isEmpty();
+        String detail = changed
+                ? String.join("；", notes.subList(0, Math.min(4, notes.size()))) + (notes.size() > 4 ? " 等 " + notes.size() + " 处" : "")
+                : "与定版时一致";
+        return basisRow("FILM", "印刷行菲林样式", null, snapshotRows.size() + " 行", null, currentRows.size() + " 行", changed, detail);
+    }
+
+    private List<Map<String, Object>> snapshotPrintingRows(JsonNode docset) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        JsonNode basisPrinting = docset.path("basis").path("printing");
+        if (basisPrinting.isArray() && !basisPrinting.isEmpty()) {
+            for (JsonNode row : basisPrinting) {
+                rows.add(printingRow(longValue(row.path("routingItemId")), longValue(row.path("filmId")),
+                        styleSignature(row.path("styles"))));
+            }
+            return rows;
+        }
+        JsonNode items = docset.path("printingItems");
+        if (items.isArray()) {
+            for (JsonNode row : items) {
+                JsonNode binding = row.path("filmStyleJson");
+                JsonNode styles = binding.isObject() ? binding.path("styles") : row.path("controlledContent").path("styles");
+                rows.add(printingRow(longValue(row.path("routingItemId")), longValue(row.path("filmId")), styleSignature(styles)));
+            }
+        }
+        return rows;
+    }
+
+    private Map<String, Object> printingRow(Long routingItemId, Long filmId, String styleSignature) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("routingItemId", routingItemId);
+        row.put("filmId", filmId);
+        row.put("styleSignature", styleSignature);
+        return row;
+    }
+
+    /** 现行路线的印刷行（major_category=PRINT 且有菲林绑定）；不读取最新路线版本。 */
+    private Map<Long, Map<String, Object>> currentPrintingRows(Long routingId) {
+        Map<Long, Map<String, Object>> rows = new LinkedHashMap<>();
+        if (routingId == null || routingItemMapper == null) return rows;
+        for (EngineeringRoutingItem item : routingItemMapper.selectList(Wrappers.<EngineeringRoutingItem>lambdaQuery()
+                .eq(EngineeringRoutingItem::getRoutingId, routingId)
+                .eq(EngineeringRoutingItem::getMajorCategory, "PRINT")
+                .isNotNull(EngineeringRoutingItem::getFilmId)
+                .orderByAsc(EngineeringRoutingItem::getItemId))) {
+            if (item.getItemId() == null) continue;
+            rows.put(item.getItemId(), printingRow(item.getItemId(), item.getFilmId(),
+                    styleSignature(parseSafe(item.getFilmStyleJson()).path("styles"))));
+        }
+        return rows;
+    }
+
+    /** 菲林样式身份：样式ID|样式编号|色号，排序后比较，不受 JSON 字段顺序影响。 */
+    private String styleSignature(JsonNode styles) {
+        if (styles == null || !styles.isArray()) return "";
+        List<String> parts = new ArrayList<>();
+        for (JsonNode style : styles) {
+            parts.add(style.path("styleId").asText("") + "|" + style.path("styleNo").asText("")
+                    + "|" + style.path("inkColor").asText(""));
+        }
+        Collections.sort(parts);
+        return String.join(",", parts);
+    }
+
+    private JsonNode itemJson(List<ProductWorkSpecItem> items, String resourceType) {
+        for (ProductWorkSpecItem item : items) {
+            if (resourceType.equals(item.getResourceType())) return parseSafe(item.getSnapshotJson());
+        }
+        return json.missingNode();
+    }
+
+    private JsonNode docsetJson(List<ProductWorkSpecItem> items) {
+        return itemJson(items, WorkSpecResourceType.DOCSET_JSON.getCode());
+    }
+
+    private Map<String, Object> basisRow(String key, String label, Long snapshotRef, String snapshotVersion,
+                                         Long currentRef, String currentVersion, boolean changed, String detail) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("key", key);
+        row.put("label", label);
+        row.put("thisVersion", versionText(snapshotRef, snapshotVersion, "未关联"));
+        row.put("currentVersion", versionText(currentRef, currentVersion, "未设置"));
+        row.put("thisRef", snapshotRef);
+        row.put("currentRef", currentRef);
+        row.put("changed", changed);
+        row.put("detail", detail);
+        return row;
+    }
+
+    private String versionText(Long reference, String version, String empty) {
+        if (version != null) return version;
+        return reference == null ? empty : "#" + reference;
+    }
+
+    private String refText(Long reference, String version) {
+        if (reference == null && version == null) return "未关联";
+        StringBuilder text = new StringBuilder();
+        if (reference != null) text.append("#").append(reference);
+        if (version != null) {
+            if (text.length() > 0) text.append(" ");
+            text.append("（").append(version).append("）");
+        }
+        return text.toString();
+    }
+
+    private Long longValue(JsonNode node) {
+        return node != null && node.isNumber() && node.asLong() > 0 ? node.asLong() : null;
+    }
+
+    private String textOrNull(JsonNode node) {
+        return node == null || node.isMissingNode() || node.isNull() ? null : blankToNull(node.asText());
+    }
+
+    private String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    private String attachmentName(SysAttachment attachment) {
+        if (attachment.getDisplayName() != null && !attachment.getDisplayName().isBlank()) return attachment.getDisplayName();
+        if (attachment.getFileName() != null && !attachment.getFileName().isBlank()) return attachment.getFileName();
+        return "附件#" + attachment.getId();
+    }
+
+    private String sampleNames(List<String> names) {
+        return String.join("、", names.subList(0, Math.min(3, names.size()))) + (names.size() > 3 ? " 等" : "");
+    }
+
+    private List<String> changedBasisLabels(Map<String, Object> basis) {
+        List<String> labels = new ArrayList<>();
+        if (basis.get("items") instanceof List<?> rows) {
+            for (Object row : rows) {
+                if (row instanceof Map<?, ?> map && Boolean.TRUE.equals(map.get("changed"))) {
+                    labels.add(String.valueOf(map.get("label")));
+                }
+            }
+        }
+        return labels;
     }
 
     /** 发布版本详情（版本 + 条目） */

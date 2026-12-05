@@ -141,7 +141,7 @@ class WorkSpecDraftLifecycleTest {
         });
         when(mapper.versionProduct(anyLong())).thenAnswer(call -> db.queryForObject("SELECT COUNT(*) FROM version_record WHERE id=?",Long.class,call.getArgument(0,Long.class)) > 0 ? 1L : null);
         when(mapper.versionSnapshot(anyLong())).thenAnswer(call -> db.queryForObject("SELECT snapshot FROM version_record WHERE id=?",String.class,call.getArgument(0,Long.class)));
-        versions = new ProductWorkSpecVersionService(mapper, productMapper, attachments, versionMapper, items, snapshot, mock(SysAttachmentRefMapper.class), json);
+        versions = new ProductWorkSpecVersionService(mapper, productMapper, attachments, versionMapper, items, snapshot, mock(SysAttachmentRefMapper.class), json, mock(EngineeringRoutingItemMapper.class));
         ReflectionTestUtils.setField(versions, "draftService", drafts);
     }
     @AfterEach void close() { actor.close(); }

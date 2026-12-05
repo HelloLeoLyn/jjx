@@ -56,7 +56,7 @@ class ProductWorkSpecBatchStatusTest {
         items = mock(ProductWorkSpecItemMapper.class);
         service = new ProductWorkSpecVersionService(specs, mock(ProductMapper.class), mock(SysAttachmentMapper.class),
                 versions, items, mock(WorkSpecDocsetSnapshotService.class), mock(SysAttachmentRefMapper.class),
-                new ObjectMapper());
+                new ObjectMapper(), mock(EngineeringRoutingItemMapper.class));
     }
 
     private SqlSession newSession(JdbcDataSource ds) {
