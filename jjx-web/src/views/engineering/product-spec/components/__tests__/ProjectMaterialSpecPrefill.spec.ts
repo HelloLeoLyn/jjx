@@ -101,6 +101,7 @@ vi.mock('@/views/product/route/components/RouteFormDialog.vue', () => ({
 
 import Panel from '../ProductWorkSpecPanel.vue'
 import { normalizeWorkSpec, productWorkSpecApi } from '@/api/product/workSpec'
+import { attachmentRefApi } from '@/api/system/attachmentRef'
 import { loadDocset } from '../docset'
 
 const bomRow = {
@@ -224,6 +225,104 @@ describe('项目材料规格/模数/基数三列（dev-20261102-001）', () => {
     expect((specInput(wrapper).element as HTMLInputElement).value).toBe('人工规格 2模')
     await specInput(wrapper).setValue('')
     expect((specInput(wrapper).element as HTMLInputElement).value).toBe(bomRow.specification)
+    wrapper.unmount()
+  })
+})
+
+describe('项目材料刀模关联（dev-20261205-019）', () => {
+  async function mountDieEditing() {
+    const spec = normalizeWorkSpec({
+      revision: 'r1',
+      draftManaged: true,
+      preparedById: 7,
+      preparedByName: '工程甲',
+      projectMaterials: [
+        { ...bomRow, params: '', sortOrder: 0, dieLocation: '' },
+        { ...bomRow, materialCode: '01.JB.3M9080', materialName: '3M9080', params: '', sortOrder: 1, dieLocation: '' },
+      ],
+    })
+    vi.mocked(productWorkSpecApi.get).mockImplementation(async () => ({ data: { ...spec } }) as any)
+    vi.mocked(loadDocset).mockImplementation(async () => ({
+      product: {},
+      workSpec: normalizeWorkSpec(spec),
+      files: [],
+      bom: { bomId: 9, items: [bomRow, { ...bomRow, materialCode: '01.JB.3M9080', materialName: '3M9080' }] },
+      routing: { routingId: 11, items: [] },
+      warnings: [],
+    }))
+    const wrapper = mount(Panel, {
+      props: { productId: 2, productCode: 'P2', productName: '产品', viewOnly: false },
+      global: {
+        directives: { loading: () => {} },
+        stubs: {
+          ElDialog: { template: '<div><slot /></div>' },
+          StructureDrawingUpload: { template: '<div class="structure-stub" />' },
+          WorkSpecWorkflow: { template: '<div class="route-stub" />' },
+          ProductPrintSpecPanel: { template: '<div class="print-stub" />' },
+          BomFormDialog: { template: '<div />' },
+          RouteFormDialog: { template: '<div />' },
+        },
+      },
+    })
+    await flushPromises()
+    return wrapper
+  }
+  it('组内默认共用一把，行级可单独指定并改回共用', async () => {
+    const wrapper = await mountDieEditing()
+    await switchToOriginal(wrapper)
+    await materialSection(wrapper)
+      .findAll('.section-heading button')
+      .find((node: any) => node.text() === '编辑')!
+      .trigger('click')
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    state.diePickerIndex = 0
+    state.diePickerScope = 'group'
+    state.applyDie({ dieId: 5, dieNo: 'DM-001', dieName: '面板刀', location: 'A架一层' })
+    await flushPromises()
+    expect(state.dieRefAt(0)?.dieNo).toBe('DM-001')
+    expect(state.dieRefAt(1)?.dieNo).toBe('DM-001')
+    state.diePickerIndex = 1
+    state.diePickerScope = 'row'
+    state.applyDie({ dieId: 6, dieNo: 'DM-002', dieName: '背胶刀', location: 'B架二层' })
+    await flushPromises()
+    expect(state.dieRefAt(0)?.dieNo).toBe('DM-001')
+    expect(state.dieRefAt(1)?.dieNo).toBe('DM-002')
+    state.resetRowDie(1)
+    await flushPromises()
+    expect(state.dieRefAt(1)?.dieNo).toBe('DM-001')
+    wrapper.unmount()
+  })
+
+  it('保存时把刀模引用与位置写进规范，打印取位置不依赖台账', async () => {
+    vi.mocked(attachmentRefApi.documentTypes).mockResolvedValue({
+      data: [
+        { code: 'ENGINEERING_DOC', name: '工程技术资料' },
+        { code: 'STRUCTURE_DRAWING', name: '结构图', isActive: 1, parentCode: 'ENGINEERING_DOC' },
+      ],
+    } as any)
+    vi.mocked(productWorkSpecApi.saveDraft).mockResolvedValue({ data: normalizeWorkSpec({ revision: 'r2' }) } as any)
+    const wrapper = await mountDieEditing()
+    await switchToOriginal(wrapper)
+    await materialSection(wrapper)
+      .findAll('.section-heading button')
+      .find((node: any) => node.text() === '编辑')!
+      .trigger('click')
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    state.diePickerIndex = 0
+    state.diePickerScope = 'group'
+    state.applyDie({ dieId: 5, dieNo: 'DM-001', dieName: '面板刀', location: 'A架一层' })
+    await flushPromises()
+    await materialSection(wrapper)
+      .findAll('.section-heading button')
+      .find((node: any) => node.text() === '保存')!
+      .trigger('click')
+    await flushPromises()
+    const payload: any = vi.mocked(productWorkSpecApi.saveDraft).mock.calls.at(-1)![1]
+    expect(Object.values(payload.spec.dieRefs || {})).toHaveLength(1)
+    expect((payload.spec.dieRefs[Object.keys(payload.spec.dieRefs)[0]] as any).dieNo).toBe('DM-001')
+    expect(Object.values(payload.spec.dieLocation || {})).toContain('A架一层')
     wrapper.unmount()
   })
 })

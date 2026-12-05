@@ -318,21 +318,45 @@
               ><template #default="{ row }">{{ projectMaterialBase(row) }}</template></el-table-column
             >
 
-            <el-table-column label="刀模位置" min-width="130"
-              ><template #default="{ row }"
-                ><el-input
-                  v-if="projectMaterialDraft"
-                  v-model="row.dieLocation"
-                  maxlength="100"
-                /><span v-else>{{
-                  row.dieLocation ?? dieMap[dieLocationKey(row)] ?? '—'
-                }}</span></template
-              ></el-table-column
-            >
+            <el-table-column label="刀模" min-width="170">
+              <template #default="{ row, $index }">
+                <template v-if="projectMaterialDraft">
+                  <el-button link type="primary" :disabled="editing" @click="openDiePicker($index)">
+                    {{ dieRefAt($index)?.dieNo || '关联刀模' }}
+                  </el-button>
+                  <span v-if="dieRefAt($index)?.location" class="die-location">
+                    {{ dieRefAt($index)?.location }}
+                  </span>
+                  <el-button
+                    v-if="hasRowDieOverride($index)"
+                    link
+                    type="info"
+                    @click="resetRowDie($index)"
+                    >改回共用</el-button
+                  >
+                </template>
+                <template v-else>
+                  <el-button
+                    v-if="dieRefAt($index)"
+                    link
+                    type="primary"
+                    @click="showDieDetail(dieRefAt($index)!)"
+                    >{{ dieRefAt($index)?.dieNo }}</el-button
+                  >
+                  <span v-if="dieRefAt($index)?.location" class="die-location">
+                    {{ dieRefAt($index)?.location }}
+                  </span>
+                  <span v-else-if="!dieRefAt($index)">
+                    {{ row.dieLocation ?? dieMap[dieLocationKey(row)] ?? '—' }}
+                  </span>
+                </template>
+              </template>
+            </el-table-column>
             <el-table-column label="操作" width="330"
               ><template #default="{ row, $index }"
                 ><template v-if="projectMaterialDraft"
                   ><el-button link @click="addProjectMaterialGroup($index)">新增</el-button
+                  ><el-button link @click="openDiePicker($index, 'row')">单独指定刀模</el-button
                   ><el-button link @click="restoreProjectMaterialSpec(row)"
                     >恢复规格</el-button
                   ><el-button link type="danger" @click="projectMaterialDraft.splice($index, 1)"
@@ -521,6 +545,58 @@
       />
     </el-dialog>
 
+    <el-dialog
+      v-model="diePickerVisible"
+      title="关联刀模"
+      width="720px"
+      append-to-body
+      destroy-on-close
+    >
+      <el-input
+        v-model="diePickerKeyword"
+        placeholder="刀模编号 / 名称 / 位置"
+        clearable
+        style="width: 300px"
+        @keyup.enter="searchDies"
+      >
+        <template #append><el-button @click="searchDies">搜索</el-button></template>
+      </el-input>
+      <el-table
+        :data="diePickerRows"
+        v-loading="diePickerLoading"
+        size="small"
+        border
+        style="margin-top: 8px"
+        @row-click="applyDie"
+      >
+        <el-table-column prop="dieNo" label="编号" width="140" />
+        <el-table-column prop="dieName" label="名称" min-width="160" />
+        <el-table-column prop="location" label="位置" min-width="140" />
+        <el-table-column prop="status" label="状态" width="100" />
+      </el-table>
+    </el-dialog>
+    <el-dialog
+      v-model="dieDetailVisible"
+      title="刀模详情"
+      width="560px"
+      append-to-body
+      destroy-on-close
+    >
+      <el-descriptions v-if="dieDetailRow" :column="1" border size="small">
+        <el-descriptions-item label="刀模编号">{{ dieDetailRow.dieNo || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="刀模名称">{{ dieDetailRow.dieName || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="规格参数">{{
+          dieDetailRow.specification || '-'
+        }}</el-descriptions-item>
+        <el-descriptions-item label="版本">{{ dieDetailRow.version || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="数量">{{ dieDetailRow.quantity ?? '-' }}</el-descriptions-item>
+        <el-descriptions-item label="存放位置">{{
+          dieDetailRow.location || '-'
+        }}</el-descriptions-item>
+        <el-descriptions-item label="状态">{{ dieDetailRow.status || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="详情">{{ dieDetailRow.detail || '-' }}</el-descriptions-item>
+      </el-descriptions>
+    </el-dialog>
     <BomFormDialog
       v-if="data?.bom.bomId"
       v-model="bomVisible"
@@ -565,6 +641,7 @@ import { useWorkSpecAttachmentSession } from './useWorkSpecAttachmentSession'
 import ProductPrintSpecPanel from './ProductPrintSpecPanel.vue'
 import WorkSpecWorkflow from './WorkSpecWorkflow.vue'
 import BomFormDialog from '@/views/product/bom/components/BomFormDialog.vue'
+import { engineeringResourceApi } from '@/api/engineering/resource'
 import RouteFormDialog from '@/views/product/route/components/RouteFormDialog.vue'
 import WorkSpecIssuesPanel from './WorkSpecIssuesPanel.vue'
 import { buildWorkSpecIssues, type WorkSpecIssueTarget } from './workSpecIssues'
@@ -938,6 +1015,15 @@ async function saveProjectMaterials() {
         sortOrder: index,
       }))
     )
+    // 刀模引用（任务码 dev-20261205-019）：分组默认 + 行级覆盖随规范保存，同时把位置写回 dieLocation 供打印取数。
+    next.dieRefs = { ...(draftSession.spec.value.dieRefs || {}) }
+    next.dieRowRefs = { ...(draftSession.spec.value.dieRowRefs || {}) }
+    const locations: Record<string, string> = { ...(next.dieLocation || {}) }
+    projectMaterialRows.value.forEach((_row, index) => {
+      const ref = dieRefAt(index)
+      if (ref) locations[rowDieKey(index)] = ref.location || ''
+    })
+    next.dieLocation = locations
     await saveSpec(next)
     projectMaterialDraft.value = null
     await sourcesSaved()
@@ -955,6 +1041,118 @@ const dieRows = computed(() =>
 )
 const dieCurrentKeys = computed(() => new Set(bomRows.value.map((row) => dieLocationKey(row))))
 const dieMap = computed<Record<string, string>>(() => data.value?.workSpec.dieLocation || {})
+// 刀模关联（任务码 dev-20261205-019）：项目分组默认一把，行级可单独指定；同一把刀可被多组引用。
+const diePickerVisible = ref(false)
+const diePickerKeyword = ref('')
+const diePickerLoading = ref(false)
+const diePickerRows = ref<any[]>([])
+const diePickerScope = ref<'group' | 'row'>('group')
+const diePickerIndex = ref(0)
+const dieDetailVisible = ref(false)
+const dieDetailRow = ref<any>(null)
+function projectGroupKeyAt(index: number) {
+  const group: any = projectMaterialGroups.value[index]
+  return String(
+    group?.projectGroupKey ||
+      `${group?.processId ?? ''}|${group?.projectName || ''}|${group?.groupNo ?? ''}`
+  )
+}
+function rowDieKey(index: number) {
+  const row = projectMaterialRows.value[index]
+  return row ? dieLocationKey(row as any) : ''
+}
+function dieRefAt(index: number) {
+  const spec = draftSession.spec.value
+  const rowKey = rowDieKey(index)
+  const rowRef = rowKey ? (spec.dieRowRefs || {})[rowKey] : undefined
+  if (rowRef) return rowRef
+  return (spec.dieRefs || {})[projectGroupKeyAt(index)]
+}
+function hasRowDieOverride(index: number) {
+  const key = rowDieKey(index)
+  return !!key && !!draftSession.spec.value.dieRowRefs?.[key]
+}
+function openDiePicker(index: number, scope: 'group' | 'row' = 'group') {
+  if (!projectMaterialDraft.value) return
+  diePickerIndex.value = index
+  diePickerScope.value = scope
+  diePickerKeyword.value = ''
+  diePickerRows.value = []
+  diePickerVisible.value = true
+  void searchDies()
+}
+async function searchDies() {
+  diePickerLoading.value = true
+  try {
+    const res: any = await engineeringResourceApi.dies({
+      keyword: diePickerKeyword.value || undefined,
+      pageNum: 1,
+      pageSize: 20,
+    })
+    diePickerRows.value = res?.data?.records || []
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '刀模加载失败')
+  } finally {
+    diePickerLoading.value = false
+  }
+}
+function applyDie(row: any) {
+  const rows = projectMaterialDraft.value
+  if (!rows || !row) return
+  const spec = draftSession.spec.value
+  spec.dieRefs = { ...(spec.dieRefs || {}) }
+  spec.dieRowRefs = { ...(spec.dieRowRefs || {}) }
+  const index = diePickerIndex.value
+  const ref = {
+    dieId: Number(row.dieId),
+    dieNo: row.dieNo,
+    dieName: row.dieName,
+    location: row.location,
+  }
+  if (diePickerScope.value === 'row') {
+    spec.dieRowRefs[rowDieKey(index)] = ref
+    const target = rows[index]
+    if (target) target.dieLocation = row.location || ''
+  } else {
+    // 只有组级选择才改分组默认值；行级单独指定不得覆盖整组。
+    spec.dieRefs[projectGroupKeyAt(index)] = ref
+    const span = projectMaterialGroups.value[index]?.projectSpan || 1
+    for (let offset = 0; offset < span; offset++) {
+      const key = rowDieKey(index + offset)
+      if (key) delete spec.dieRowRefs[key]
+      const target = rows[index + offset]
+      if (target) target.dieLocation = row.location || ''
+    }
+  }
+  diePickerVisible.value = false
+}
+function resetRowDie(index: number) {
+  const spec = draftSession.spec.value
+  const key = rowDieKey(index)
+  if (!key) return
+  const next = { ...(spec.dieRowRefs || {}) }
+  delete next[key]
+  spec.dieRowRefs = next
+  const groupRef = (spec.dieRefs || {})[projectGroupKeyAt(index)]
+  const target = projectMaterialDraft.value?.[index]
+  if (target) target.dieLocation = groupRef?.location || ''
+}
+async function showDieDetail(ref: any) {
+  dieDetailRow.value = ref
+  dieDetailVisible.value = true
+  try {
+    const res: any = await engineeringResourceApi.dies({
+      keyword: ref?.dieNo || undefined,
+      pageNum: 1,
+      pageSize: 10,
+    })
+    const rows = res?.data?.records || []
+    const found = rows.find((row: any) => String(row.dieId) === String(ref?.dieId))
+    if (found) dieDetailRow.value = found
+  } catch {
+    // 拉取详情失败时保留已保存的编号/位置，不影响只读查看
+  }
+}
 const dieUnmatched = computed(() =>
   Object.entries(dieMap.value)
     .filter(([key, value]) => !dieCurrentKeys.value.has(key) && String(value || '').trim())
@@ -1657,5 +1855,10 @@ onBeforeUnmount(() => {
 }
 .project-material-project :deep(.el-input) {
   flex: 1;
+}
+.die-location {
+  margin-left: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 </style>

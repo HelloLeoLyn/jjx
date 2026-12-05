@@ -35,6 +35,14 @@ export interface ColorCheck {
   updatedAt?: string
 }
 export type DieLocationMap = Record<string, string>
+/** 项目材料关联的刀模（任务码 dev-20261205-019）：编号/名称/位置随规范存，不依赖台账实时值。 */
+export interface DieRef {
+  dieId: number
+  dieNo: string
+  dieName?: string
+  location?: string
+}
+export type DieRefMap = Record<string, DieRef>
 export interface WorkSpecAttachment {
   attachmentId: number
   documentType: string
@@ -161,6 +169,10 @@ export interface ProductWorkSpec {
   dieLocation: DieLocationMap
   /** 旧版多行文本（迁移前保留，保存时不丢）。 */
   dieLocationText?: string
+  /** 项目材料分组的默认刀模：groupKey → 刀模。 */
+  dieRefs?: DieRefMap
+  /** 行级单独指定：dieLocationKey → 刀模；未指定时跟随分组默认值。 */
+  dieRowRefs?: DieRefMap
   structureFileId: number | null
   changes: WorkSpecChange[]
   printRemarks: Record<string, string>
@@ -234,6 +246,8 @@ export function normalizeWorkSpec(
     engineeringRequirements: value.engineeringRequirements || '',
     requirementsColor: value.requirementsColor || '#ed00df',
     dieLocation: dieLocationMap(value.dieLocation),
+    dieRefs: value.dieRefs ? { ...value.dieRefs } : {},
+    dieRowRefs: value.dieRowRefs ? { ...value.dieRowRefs } : {},
     dieLocationText: typeof value.dieLocation === 'string' ? value.dieLocation : '',
     structureFileId: value.structureFileId ?? null,
     printRemarks: { ...(value.printRemarks || {}) },
