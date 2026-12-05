@@ -147,7 +147,7 @@ export const usePermissionStore = defineStore('permission', {
       const staticMenus: any[] = []
 
       for (const route of constantRoutes) {
-        if (route.meta?.hidden) continue
+        if (route.meta?.hidden || !route.meta?.title) continue
 
         const menu: any = {
           path: route.path,
