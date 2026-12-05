@@ -25,6 +25,10 @@ export interface BomLayoutDraft {
   baseQty: number
   unit: string
   materials: BomLayoutMaterial[]
+  /** 1A：规格及模数无法解析时按名称导入，加入草稿前必须补齐模数/基数。 */
+  needsCompletion?: boolean
+  /** 无法解析时的原单元格文本，供预览弹窗提示补录参照。 */
+  rawSpec?: string
 }
 
 const text = (value: unknown) => String(value ?? '').trim()
@@ -121,11 +125,35 @@ export function parseBomLayoutRows(rows: unknown[][]): BomLayoutDraft[] {
           pcsPerPitch: 1,
         })) : [],
       })
-    } catch (error) {
-      throw new Error(`Excel第${index + 1}行：${(error as Error).message}`)
+    } catch {
+      // 1A：单行规格及模数解析失败不再让整表失败，按名称导入并在预览弹窗标黄待补。
+      drafts.push({
+        sourceRow: index + 1,
+        materialName: name,
+        processName: text(row[col.process]),
+        specification: '',
+        moduleQty: 0,
+        baseQty: 0,
+        unit: text(row[col.unit]) || 'PCS',
+        materials: [],
+        needsCompletion: true,
+        rawSpec: raw,
+      })
     }
   }
   return drafts
+}
+
+/** 1A：模数或基数仍为 0/非法 → 视为待补，加入草稿前必须补齐。 */
+export function layoutDraftPending(
+  draft: Pick<BomLayoutDraft, 'moduleQty' | 'baseQty'>
+): boolean {
+  return !(Number(draft.moduleQty) > 0) || !(Number(draft.baseQty) > 0)
+}
+
+/** 待补行的 Excel 行号，用于弹窗提示与拦截信息。 */
+export function pendingLayoutRows(drafts: BomLayoutDraft[]): number[] {
+  return drafts.filter((draft) => layoutDraftPending(draft)).map((draft) => draft.sourceRow)
 }
 
 /** 方案B：每个Excel父行只生成一条产品BOM材料行，子料及其几何参数一律不复制。 */

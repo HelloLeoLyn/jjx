@@ -184,6 +184,14 @@
       :close-on-click-modal="false"
     >
       <p>产品 BOM 只保存用料行；仅带“跳”的行显示制造 BOM 投入明细，需独立另存。</p>
+      <el-alert
+        v-if="layoutPendingRows.length"
+        type="warning"
+        :closable="false"
+        show-icon
+        :title="`第 ${layoutPendingRows.join('、')} 行规格及模数无法解析，已按物料名称导入；请补齐模数/基数后再加入草稿。`"
+        style="margin-bottom: 8px"
+      />
       <el-table :data="layoutImportDrafts" row-key="sourceRow" border max-height="520"
         :expand-row-keys="layoutImportExpandedRows" :cell-style="layoutImportCellStyle"
         @expand-change="handleLayoutImportExpand">
@@ -216,16 +224,22 @@
           <template #default="scope"><el-input v-model="scope.row.materialName" maxlength="200" /></template>
         </el-table-column>
         <el-table-column label="规格" min-width="240">
-          <template #default="scope"><el-input v-model="scope.row.specification" maxlength="500" /></template>
+          <template #default="scope">
+            <el-input
+              v-model="scope.row.specification"
+              maxlength="500"
+              :placeholder="scope.row.rawSpec ? `原文：${scope.row.rawSpec}` : ''"
+            />
+          </template>
         </el-table-column>
         <el-table-column label="模数" width="170">
           <template #default="scope">
-            <el-input-number v-model="scope.row.moduleQty" :min="0.0001" :precision="4" :controls="false" />
+            <el-input-number v-model="scope.row.moduleQty" :min="0" :precision="4" :controls="false" />
           </template>
         </el-table-column>
         <el-table-column label="基数" width="170">
           <template #default="scope">
-            <el-input-number v-model="scope.row.baseQty" :min="0.0001" :precision="4" :controls="false" />
+            <el-input-number v-model="scope.row.baseQty" :min="0" :precision="4" :controls="false" />
           </template>
         </el-table-column>
       </el-table>
@@ -308,6 +322,8 @@ import {
   productBomItemsFromLayout,
   manufacturingItemsFromLayout,
   hasBomLayoutHeader,
+  layoutDraftPending,
+  pendingLayoutRows,
   type BomLayoutDraft,
   type BomLayoutMaterial,
 } from './bomLayoutImport'
@@ -348,9 +364,14 @@ const quickImportMode = ref(false)
 const layoutImportVisible = ref(false)
 const layoutImportDrafts = ref<BomLayoutDraft[]>([])
 const layoutImportExpandedRows = ref<string[]>([])
-const layoutImportCellStyle = ({ row, column }: { row: BomLayoutDraft; column: { type?: string } }) =>
-  column.type === 'expand' && !row.materials.length
-    ? { visibility: 'hidden' as const, pointerEvents: 'none' as const } : {}
+const layoutPendingRows = computed(() => pendingLayoutRows(layoutImportDrafts.value))
+const layoutImportCellStyle = ({ row, column }: { row: BomLayoutDraft; column: { type?: string } }) => {
+  if (column.type === 'expand' && !row.materials.length) {
+    return { visibility: 'hidden' as const, pointerEvents: 'none' as const }
+  }
+  // 1A：待补行标黄，补齐模数/基数后自动恢复。
+  return layoutDraftPending(row) ? { background: '#fdf6ec' as const } : {}
+}
 const handleLayoutImportExpand = (_row: BomLayoutDraft, expanded: BomLayoutDraft[] | boolean) => {
   if (Array.isArray(expanded)) layoutImportExpandedRows.value = expanded.filter((row) => row.materials.length).map((row) => String(row.sourceRow))
 }
@@ -928,6 +949,13 @@ const applyLayoutImport = () => {
     return
   }
   try {
+    const pendingRows = pendingLayoutRows(layoutImportDrafts.value)
+    if (pendingRows.length) {
+      ElMessage.warning(
+        `第 ${pendingRows.join('、')} 行规格及模数无法解析，请补齐模数/基数后再加入草稿；或点「取消导入」放弃本次`
+      )
+      return
+    }
     const items = productBomItemsFromLayout(layoutImportDrafts.value)
     if (!items.length) return
     const current = bomItemEditorRef.value?.getItems() || formData.items

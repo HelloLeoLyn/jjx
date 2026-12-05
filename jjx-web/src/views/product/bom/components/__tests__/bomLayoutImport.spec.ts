@@ -5,6 +5,7 @@ import {
   manufacturingItemsFromLayout,
   hasBomLayoutHeader,
   parseBomLayoutRows,
+  pendingLayoutRows,
 } from '../bomLayoutImport'
 
 const sample = [
@@ -155,17 +156,53 @@ describe('040 方案B：保留解析，父行保存与子料草稿分离', () =>
     expect(() => manufacturingItemsFromLayout(drafts[4].materials)).toThrow('搜索尚未确认')
   })
 
+  it.each(['4PIN/PCS', '4孔/PCS'])('%s 不再整表失败，按名称待补且规格留空', (raw) => {
+    const drafts = parseBomLayoutRows([
+      ['材料', '规格及模数'],
+      ['2.54mm母PIN', raw],
+    ])
+    expect(drafts).toHaveLength(1)
+    expect(drafts[0]).toMatchObject({
+      sourceRow: 2,
+      materialName: '2.54mm母PIN',
+      specification: '',
+      moduleQty: 0,
+      baseQty: 0,
+      needsCompletion: true,
+      rawSpec: raw,
+    })
+    expect(drafts[0].materials).toEqual([])
+    expect(pendingLayoutRows(drafts)).toEqual([2])
+    expect(() => productBomItemsFromLayout(drafts)).toThrow('模数')
+  })
+
   it.each(['无法解析', '205宽跳0mm=6PCS', '205宽跳440mm=0PCS', '0个/PCS', '3M=0PCS'])(
-    '%s 报明源行，不静默丢行',
+    '%s 记源行转为待补，不静默丢行',
     (raw) => {
-      expect(() =>
-        parseBomLayoutRows([
-          ['材料', '规格及模数'],
-          ['材料', raw],
-        ])
-      ).toThrow('Excel第2行')
+      const drafts = parseBomLayoutRows([
+        ['材料', '规格及模数'],
+        ['材料', raw],
+      ])
+      expect(drafts).toHaveLength(1)
+      expect(drafts[0]).toMatchObject({ sourceRow: 2, needsCompletion: true, rawSpec: raw })
+      expect(pendingLayoutRows(drafts)).toEqual([2])
     }
   )
+
+  it('补齐模数/基数后待补行恢复正常加入草稿', () => {
+    const drafts = parseBomLayoutRows([
+      ['材料', '规格及模数'],
+      ['2.54mm母PIN', '4PIN/PCS'],
+    ])
+    drafts[0].moduleQty = 1
+    drafts[0].baseQty = 4
+    expect(pendingLayoutRows(drafts)).toEqual([])
+    expect(productBomItemsFromLayout(drafts)[0]).toMatchObject({
+      materialName: '2.54mm母PIN',
+      moduleQty: 1,
+      baseQty: 4,
+    })
+  })
 
   it('草稿非法比例、宽度及非1的排版每跳片数均阻止加入', () => {
     const drafts = parseBomLayoutRows(sample)
