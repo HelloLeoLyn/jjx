@@ -69,7 +69,7 @@
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">明细</el-button>
           <el-button
-            v-hasPermi="['product:edit']"
+            v-hasPermi="['engineering:spec:edit']"
             link
             type="primary"
             :disabled="
@@ -322,7 +322,9 @@ async function showPublishFailure(cause: unknown) {
 }
 // 制定任务锁（dev-20261020-013）：定版仅负责人；升级由负责人或工程主管发起。
 const canStartUpgrade = computed(
-  () => draft.isOwner.value || (user.hasPermission('product:edit') && hasRole('engineering:all'))
+  () =>
+    draft.isOwner.value ||
+    (user.hasPermission('engineering:spec:edit') && hasRole('engineering:all'))
 )
 
 const RESOURCE_LABELS: Record<string, string> = {
@@ -401,11 +403,11 @@ async function publish() {
   try {
     // 保存失败必须中断；所有附件和正文共用服务端返回的revision。
     if (
-      !user.hasPermission('product:edit') &&
+      !user.hasPermission('engineering:spec:edit') &&
       (!draft.spec.value.draftManaged || draft.dirty.value)
     )
       throw new Error('请先由有编辑权限的人员保存规范草稿')
-    const saved = user.hasPermission('product:edit')
+    const saved = user.hasPermission('engineering:spec:edit')
       ? await draft.save()
       : { data: draft.spec.value }
     draft.confirming.value = true

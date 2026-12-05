@@ -625,7 +625,8 @@ async function blockInvalidAttachments(): Promise<boolean> {
 const user = useUserStore()
 // 制定任务锁（dev-20261020-013）：非负责人只能查看，隐藏保存/上传/排序/负责人入口。
 const canEdit = computed(
-  () => user.hasPermission('product:edit') && draftSession.canWrite.value && !props.viewOnly
+  () =>
+    user.hasPermission('engineering:spec:edit') && draftSession.canWrite.value && !props.viewOnly
 )
 async function ownerAction(transfer: boolean) {
   try {

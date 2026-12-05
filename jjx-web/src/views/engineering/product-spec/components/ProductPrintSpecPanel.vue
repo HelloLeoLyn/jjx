@@ -88,7 +88,13 @@ let loadGeneration = 0
 const currentWorkSpec = computed(() => props.workSpec ?? fetchedSpec.value)
 const currentRoutingItems = computed(() => props.routingItems ?? fetchedRoutingItems.value)
 const printRemarks = computed(() => currentWorkSpec.value?.printRemarks || {})
-const canEdit = computed(() => !props.readOnly && !!props.productId && !!currentWorkSpec.value && user.hasPermission('product:edit'))
+const canEdit = computed(
+  () =>
+    !props.readOnly &&
+    !!props.productId &&
+    !!currentWorkSpec.value &&
+    user.hasPermission('engineering:spec:edit')
+)
 const editorVisible = ref(false)
 const saving = ref(false)
 const draft = ref<Record<string, string>>({})

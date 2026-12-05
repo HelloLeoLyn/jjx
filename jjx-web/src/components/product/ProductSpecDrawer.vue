@@ -129,7 +129,7 @@
               :product-id="productId"
               title="样品资料"
               view-perm="product:view"
-              edit-perm="product:edit"
+              edit-perm="engineering:spec:edit"
             />
           </template>
 

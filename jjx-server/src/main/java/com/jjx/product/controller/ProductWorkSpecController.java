@@ -46,7 +46,7 @@ public class ProductWorkSpecController {
     public record MaterialAcknowledgement(@NotBlank String revision, @NotBlank String token, @NotBlank String action) {}
 
     @GetMapping("/change-sources")
-    @SaCheckPermission("product:edit")
+    @SaCheckPermission("engineering:spec:edit")
     public Result<ObjectNode> changeSources(@PathVariable Long productId, @RequestParam(required = false) Long before) {
         return Result.success(changes.list(productId, before));
     }
@@ -56,52 +56,52 @@ public class ProductWorkSpecController {
     public Result<ObjectNode> get(@PathVariable Long productId) { return Result.success(service.get(productId)); }
 
     @PutMapping("/print-remarks")
-    @SaCheckPermission("product:edit")
+    @SaCheckPermission("engineering:spec:edit")
     public Result<ObjectNode> savePrintRemarks(@PathVariable Long productId, @Validated @RequestBody PrintSpecRemarksDTO dto) {
         return Result.success(service.savePrintRemarks(productId, dto));
     }
 
     @GetMapping("/print-remarks/history")
-    @SaCheckPermission("product:edit")
+    @SaCheckPermission("engineering:spec:edit")
     public Result<ObjectNode> printRemarksHistory(@PathVariable Long productId, @RequestParam(required = false) Long before) {
         return Result.success(service.printRemarksHistory(productId, before));
     }
 
     @PutMapping("/color-check")
-    @SaCheckPermission("product:edit")
+    @SaCheckPermission("engineering:spec:edit")
     public Result<ObjectNode> saveColorCheck(@PathVariable Long productId, @Validated @RequestBody ColorCheckDTO dto) {
         return Result.success(service.saveColorCheck(productId, dto));
     }
 
     @PutMapping
-    @SaCheckPermission("product:edit")
+    @SaCheckPermission("engineering:spec:edit")
     @Log(module = "产品作业规范", businessType = BusinessType.UPDATE, bizType = "'product'", bizId = "#productId")
     public Result<ObjectNode> save(@PathVariable Long productId, @Validated @RequestBody ProductWorkSpecDTO dto) {
         return Result.success(service.save(productId, dto));
     }
 
     @PutMapping("/draft")
-    @SaCheckPermission("product:edit")
+    @SaCheckPermission("engineering:spec:edit")
     public Result<ObjectNode> saveDraft(@PathVariable Long productId, @Validated @RequestBody ProductWorkSpecDraftDTO dto) {
         return Result.success(service.saveDraft(productId, dto));
     }
     @PostMapping("/claim")
-    @SaCheckPermission("product:edit")
+    @SaCheckPermission("engineering:spec:edit")
     public Result<ObjectNode> claim(@PathVariable Long productId) { return Result.success(service.claim(productId)); }
 
     @PostMapping("/transfer")
-    @SaCheckPermission("product:edit")
+    @SaCheckPermission("engineering:spec:edit")
     public Result<ObjectNode> transfer(@PathVariable Long productId, @Validated @RequestBody ProductWorkSpecDraftDTO dto) {
         return Result.success(service.transfer(productId, dto));
     }
 
     @PostMapping("/draft/from-version")
-    @SaCheckPermission("product:edit")
+    @SaCheckPermission("engineering:spec:edit")
     public Result<ObjectNode> upgradeDraft(@PathVariable Long productId, @Validated @RequestBody ProductWorkSpecDraftDTO dto) {
         return Result.success(service.upgradeDraft(productId, dto));
     }
     @GetMapping("/responsible-users")
-    @SaCheckPermission("product:edit")
+    @SaCheckPermission("engineering:spec:edit")
     public Result<java.util.List<java.util.Map<String,Object>>> responsibleUsers() { return Result.success(service.responsibleUsers()); }
     /**
      * @deprecated 规范操作记录统一走 /api/trace/events + scope=work_spec；这里只转调同一查询，

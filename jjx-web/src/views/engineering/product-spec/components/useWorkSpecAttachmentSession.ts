@@ -81,7 +81,7 @@ export function createWorkSpecAttachmentSession(productId: Ref<number>, productC
     sourceId: productId,
     rowLevel: true,
     autoLoad: false,
-    editPerm: 'product:edit',
+    editPerm: 'engineering:spec:edit',
     viewPerm: 'product:view',
     locked: computed(() => loading.value || saving.value || confirming.value || !ready.value),
   })
@@ -96,14 +96,14 @@ export function createWorkSpecAttachmentSession(productId: Ref<number>, productC
       ready.value &&
       !spec.value.preparedById &&
       !finalized.value &&
-      user.hasPermission('product:edit')
+      user.hasPermission('engineering:spec:edit')
   )
   const canTransfer = computed(
     () =>
       ready.value &&
       !!spec.value.preparedById &&
       !finalized.value &&
-      user.hasPermission('product:edit') &&
+      user.hasPermission('engineering:spec:edit') &&
       (isOwner.value ||
         user.roles.includes('admin') ||
         user.roles.includes('engineering:all') ||

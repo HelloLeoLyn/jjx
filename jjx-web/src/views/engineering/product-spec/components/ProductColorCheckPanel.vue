@@ -50,7 +50,9 @@ const props = withDefaults(defineProps<{ productId: number; readOnly?: boolean }
 const emit = defineEmits<{ busy: [value: boolean]; updated: [] }>()
 const user = useUserStore()
 // 作业规范只读查看、非负责人或已定版时，分色检查表不得录入（dev-20261020-019）。
-const canEdit = computed(() => !props.readOnly && user.hasPermission('product:edit'))
+const canEdit = computed(
+  () => !props.readOnly && user.hasPermission('engineering:spec:edit')
+)
 const preview = ref<InstanceType<typeof ProductSpecPreview>>()
 const data = shallowRef<DocsetData>()
 const editorVisible = ref(false)
