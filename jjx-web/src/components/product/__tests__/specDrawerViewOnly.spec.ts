@@ -259,8 +259,9 @@ describe('抽屉只读/继续制定完整回归', () => {
       ]) {
         ;(wrapper.vm as any).$.setupState.activeTab = tab
         await flushPromises()
+        // 工程图集在产品资料统一维护，规范页始终只读（任务码 dev-20261205-016）。
         expect(wrapper.find('.' + probe + '-probe').attributes('data-readonly')).toBe(
-          String(readOnly)
+          probe === 'atlas' ? 'true' : String(readOnly)
         )
       }
     }

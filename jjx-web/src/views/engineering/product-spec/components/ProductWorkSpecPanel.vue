@@ -192,9 +192,15 @@
             </el-select>
             <div v-if="canEdit">
               <template v-if="projectMaterialDraft === null">
-                <el-button :disabled="editing" title="编辑原模式内容，方案模式由制造 BOM 提供" @click="startProjectMaterials">编辑</el-button>
                 <el-button
-                  v-if="!data.workSpec.projectMaterials"
+                  v-if="materialMode === MATERIAL_MODE_ORIGINAL"
+                  :disabled="editing"
+                  title="编辑原模式内容，方案模式由制造 BOM 提供"
+                  @click="startProjectMaterials"
+                  >编辑</el-button
+                >
+                <el-button
+                  v-if="materialMode === MATERIAL_MODE_ORIGINAL && !data.workSpec.projectMaterials"
                   :disabled="editing"
                   @click="importProjectMaterials"
                   >从 BOM 引入</el-button
@@ -216,6 +222,12 @@
               </template>
             </div>
           </div>
+          <el-alert
+            v-if="materialMode === MATERIAL_MODE_SCHEME"
+            title="方案模式下项目材料由制造 BOM 提供，本页只读；如需手工维护，请把上方模式切到「原模式」。"
+            type="info"
+            :closable="false"
+          />
           <el-alert
             v-if="!data.workSpec.projectMaterials"
             title="未建立项目材料，打印暂沿用 BOM；从 BOM 引入后不再自动同步，也不回写 BOM。"
@@ -339,12 +351,20 @@
           </el-table>
         </section>
         <div data-issue-target="routing">
+          <el-alert
+            type="info"
+            :closable="false"
+            show-icon
+            class="data-message"
+            title="作业流程来自工艺路线（只读）；工序顺序与做法请在工艺路线维护，本页不提供整单编辑。"
+          >
+            <el-button link type="primary" @click="goRoute">去工艺路线维护</el-button>
+          </el-alert>
           <WorkSpecWorkflow
             :items="data.routing.items || []"
             :routing-id="Number(data.routing.routingId) || undefined"
-            :editable="canEditRoute"
+            :editable="false"
             :busy="loading"
-            @edit="routeVisible = true"
           />
         </div>
         <section class="data-section">
@@ -807,6 +827,9 @@ function handleProjectMaterialSelect(
     processName: item.processName,
     icon: item.icon || '',
   })
+}
+function goRoute() {
+  inkRouter.push('/product/route')
 }
 function startProjectMaterials() {
   materialMode.value = MATERIAL_MODE_ORIGINAL

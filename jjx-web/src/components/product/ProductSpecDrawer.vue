@@ -10,6 +10,7 @@
   >
     <div v-loading="detailLoading" class="spec-body">
       <ProductSpecHeader
+        :meta="specMeta"
         :version-id="selectedVersionId"
         @update:version-id="selectVersion"
         :detail="detail"
@@ -67,11 +68,17 @@
               :initial-sections="['customer']"
               paper-only
             />
-            <CustomerDocPanel
-              v-else-if="!selectedVersionId && productId && productCode"
-              :product-id="productId"
-              :product-code="productCode"
-            />
+            <template v-else-if="!selectedVersionId && productId && productCode">
+              <el-alert
+                type="info"
+                :closable="false"
+                class="tab-tip"
+                title="客供资料在产品资料统一维护；这里只读展示，上传与删除请回产品资料入口。"
+              >
+                <el-button link type="primary" @click="goProductDoc">去产品资料维护</el-button>
+              </el-alert>
+              <CustomerDocPanel :product-id="productId" :product-code="productCode" readonly />
+            </template>
           </template>
 
           <!-- ② 样品：需求单与实物/确认资料统一入口 -->
@@ -131,12 +138,15 @@
               type="info"
               :closable="false"
               class="tab-tip"
-              title="样品实物照片 + 客户确认样品（工程上传）；与「客供资料」同一处理位置归集展示。"
-            />
+              title="样品实物照片 + 客户确认样品在产品资料统一维护；这里只读展示，上传与删除请回产品资料入口。"
+            >
+              <el-button link type="primary" @click="goProductDoc">去产品资料维护</el-button>
+            </el-alert>
             <ProductDocPanel
               v-if="productId"
               :product-id="productId"
               title="样品资料"
+              readonly
               view-perm="product:view"
               edit-perm="engineering:spec:edit"
             />
@@ -389,8 +399,17 @@
               :version-id="selectedVersionId"
               :initial-sections="['atlas', 'print']"
             />
+            <el-alert
+              v-if="!selectedVersionId && productCode"
+              type="info"
+              :closable="false"
+              class="tab-tip"
+              title="工程图集在「工程图纸」统一维护；这里只读展示，上传、设现行与删除请回工程图纸入口。"
+            >
+              <el-button link type="primary" @click="goDrawing">去工程图集维护</el-button>
+            </el-alert>
             <EngineeringDrawingLibrary
-              v-else-if="!selectedVersionId && productCode"
+              v-if="!selectedVersionId && productCode"
               :key="`${productId}-atlas`"
               :active="activeTab === 'atlas'"
               :product-id="productId"
@@ -398,7 +417,7 @@
               :product-name="detail?.product?.productName || ''"
               :categories="ENGINEERING_DOCUMENT_TYPE_CODES"
               :show-versions="false"
-              :view-only="specViewOnly"
+              :view-only="true"
               @busy="drawingBusy = $event"
             />
           </template>
@@ -465,9 +484,56 @@ import { OutboundTypeEnum, OutboundOrderStatusEnum } from '@/enums/inventory'
 import type { SampleOrder } from '@/types/sales/sampleOrder'
 import type { ProductPickRow } from '@/types/inventory/outbound'
 import { productWorkSpecApi, normalizeWorkSpec, embossFields } from '@/api/product/workSpec'
+import { WorkSpecDraftState, WorkSpecVersionStatus } from '@/enums/product/workSpec'
 import { productRouteApi } from '@/api/product/routing'
 import { useUserStore } from '@/store/modules/user'
+import { useRouter } from 'vue-router'
 const user = useUserStore()
+const router = useRouter()
+// 页头展示（任务码 dev-20261205-016）：状态/负责人/定版信息/依据摘要，数据来自 batchStatus 与版本列表。
+const latestStatusInfo = ref<any>({})
+const specMeta = computed(() => {
+  const info = latestStatusInfo.value || {}
+  let state: string = WorkSpecDraftState.UNPREPARED.value
+  if (info.pendingVersionNo) state = WorkSpecDraftState.PENDING_REVIEW.value
+  else if (info.finalizedVersionId) state = WorkSpecDraftState.FINALIZED.value
+  else if (info.preparedById) state = WorkSpecDraftState.PREPARING.value
+  if (latestBasisChanged.value && state === WorkSpecDraftState.FINALIZED.value)
+    state = WorkSpecDraftState.BASIS_CHANGED.value
+  const published = (versionOptions.value || []).filter(
+    (version: any) => version.status === WorkSpecVersionStatus.PUBLISHED.value
+  )
+  const bom = detail.value?.bom
+    ? `${detail.value.bom.bomCode || ''} ${detail.value.bom.bomVersion || ''}`.trim()
+    : ''
+  const route = detail.value?.routing
+    ? `${detail.value.routing.routingCode || ''} ${detail.value.routing.routingVersion || ''}`.trim()
+    : ''
+  const basis =
+    [bom ? `BOM ${bom}` : '', route ? `工艺路线 ${route}` : ''].filter(Boolean).join(' · ') || '-'
+  return {
+    state: WorkSpecDraftState.getLabel(state),
+    stateType: (WorkSpecDraftState.getTagProps(state).type || 'info') as
+      | 'success'
+      | 'primary'
+      | 'info'
+      | 'warning'
+      | 'danger',
+    owner: info.preparedByName || '未指定',
+    finalizedBy: published[0]?.publishedBy || '-',
+    finalizedAt: published[0]?.publishedAt || '-',
+    basis,
+    basisChanged: latestBasisChanged.value,
+    basisLabels: latestBasisLabels.value,
+  }
+})
+/** 产品资料与工程图集在各自模块维护，本页只读并给跳转。 */
+function goProductDoc() {
+  router.push({ path: '/product/list', query: { productCode: productCode.value } })
+}
+function goDrawing() {
+  router.push('/engineering/drawing')
+}
 
 function dieText(spec: any): string {
   const values = Object.values(spec?.dieLocation || {}).filter(Boolean)
@@ -776,6 +842,7 @@ async function loadLatestBasis() {
     const res: any = await productWorkSpecApi.batchStatus([id])
     const info = (res?.data || [])[0]
     if (id !== productId.value) return
+    latestStatusInfo.value = info || {}
     latestBasisChanged.value = !!info?.basisChanged
     latestBasisLabels.value = Array.isArray(info?.basisLabels) ? info.basisLabels : []
   } catch {
