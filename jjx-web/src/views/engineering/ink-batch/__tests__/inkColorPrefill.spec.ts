@@ -6,7 +6,7 @@ import { InkSourceTypeEnum } from '@/enums/product/inkBatch'
 const mocks = vi.hoisted(() => ({
   route: { query: {} as Record<string, string> },
   router: { push: vi.fn(), replace: vi.fn() },
-  samples: vi.fn(), list: vi.fn(), detail: vi.fn(), create: vi.fn(), update: vi.fn(), styles: vi.fn(),
+  samples: vi.fn(), list: vi.fn(), detail: vi.fn(), create: vi.fn(), update: vi.fn(), styles: vi.fn(), productInfo: vi.fn(),
   message: { warning: vi.fn(), error: vi.fn(), success: vi.fn() },
 }))
 vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()), useRoute: () => mocks.route, useRouter: () => mocks.router }))
@@ -15,6 +15,7 @@ vi.mock('@/api/engineering/colorSample', () => ({ colorSampleApi: { list: mocks.
 vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: mocks.list, detail: mocks.detail, create: mocks.create, update: mocks.update } }))
 vi.mock('@/api/inventory/material', () => ({ materialApi: { search: vi.fn() } }))
 vi.mock('@/api/product/film', () => ({ filmModelApi: { styles: mocks.styles } }))
+vi.mock('@/api/product', () => ({ productApi: { info: mocks.productInfo } }))
 vi.mock('@/components/Selector/ProductSelector.vue', () => ({ default: { template: '<div/>' } }))
 vi.mock('@/components/printing/ColorCodePicker.vue', () => ({ default: { name: 'ColorCodePicker', props: ['modelValue'], emits: ['update:modelValue', 'pick'], template: '<div class="test-color-picker"/>' } }))
 vi.mock('element-plus', async original => ({ ...(await original<typeof import('element-plus')>()), ElMessage: mocks.message }))
@@ -50,6 +51,7 @@ beforeEach(() => {
   mocks.list.mockReset().mockResolvedValue({ data: { records: [], total: 0 } })
   mocks.create.mockReset().mockResolvedValue({ data: {} })
   mocks.detail.mockReset()
+  mocks.productInfo.mockReset().mockResolvedValue({ data: { productId: 3, productCode: 'P003', productName: '产品三', machineModel: 'M-003' } })
 })
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
 
@@ -59,8 +61,33 @@ describe('油墨调配页面色号带出', () => {
     const w = render(); await flushPromises(); const s = state(w)
     expect(w.find('[data-dialog]').exists()).toBe(true)
     expect(mocks.samples).toHaveBeenCalledWith({ keyword: 'RED', limit: 20 })
-    expect(s.form).toMatchObject({ colorNo: 'RED', colorSample: '#C8102E', productId: 3, sourceType, sourceId: 9, sourceNo: 'QA-SOURCE' })
+    expect(s.form).toMatchObject({ colorNo: 'RED', colorSample: '#C8102E', productId: 3, machineType: 'M-003', sourceType, sourceId: 9, sourceNo: 'QA-SOURCE' })
+    expect(s.productOptions[0].productName).toBe('产品三')
     expect(w.find('[data-field="色样"] input').element).toHaveProperty('value', '#C8102E')
+  })
+  it('从样式选色号时带入关联产品与机种', async () => {
+    const w = render(); const s = state(w); await s.open()
+    s.pickStyle({ colorNo: 'RED', productId: 3 }); await flushPromises()
+    expect(s.form).toMatchObject({ colorNo: 'RED', productId: 3, machineType: 'M-003' })
+    expect(s.productOptions[0].productName).toBe('产品三')
+  })
+  it('换产品后旧产品请求不能覆盖', async () => {
+    const pending = deferred(); mocks.productInfo.mockReturnValueOnce(pending.promise)
+    const w = render(); const s = state(w); await s.open()
+    s.pickStyle({ colorNo: 'RED', productId: 3 })
+    expect(mocks.productInfo).toHaveBeenCalledWith(3)
+    s.onProductChange(4, { productId: 4, productName: '产品四', machineModel: 'M-004' })
+    s.form.productId = 4
+    pending.resolve({ data: { productId: 3, productName: '产品三', machineModel: 'M-003' } })
+    await flushPromises()
+    expect(s.form).toMatchObject({ colorNo: 'RED', productId: 4, machineType: 'M-004' })
+  })
+  it('从无关联产品的样式选色号时保留已选产品', async () => {
+    const w = render(); const s = state(w); await s.open()
+    s.form.productId = 3; s.form.machineType = '手动机种'
+    s.pickStyle({ colorNo: 'BLUE', productId: null }); await flushPromises()
+    expect(s.form).toMatchObject({ colorNo: 'BLUE', productId: 3, machineType: '手动机种' })
+    expect(mocks.productInfo).not.toHaveBeenCalled()
   })
   it.each(['', '已有说明'])('选色号替换文字时追加说明，保留原说明=%s并随保存提交', async originalNote => {
     const w = render(); const s = state(w); await s.open(); await flushPromises()

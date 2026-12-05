@@ -55,8 +55,8 @@
                   <el-input v-model="form.colorSampleNote" maxlength="500" placeholder="如：客户样卡偏红，实物以签样为准" />
                 </el-form-item>
               </el-col>
-              <el-col :span="12"><el-form-item label="产品"><ProductSelector :model-value="form.productId ?? null" :disabled="readOnly || saving || detailLoading" style="width: 100%" @update:model-value="(value: any) => (form.productId = value ?? null)" @change="onProductChange" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="机种"><el-input v-model="form.machineType" maxlength="100" placeholder="默认取产品名称，可改" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="产品"><ProductSelector :model-value="form.productId ?? null" valueType="productId" status-scope="active" allow-remote-with-options :options="productOptions" :disabled="readOnly || saving || detailLoading" style="width: 100%" @update:model-value="(value: number | null) => (form.productId = value ?? null)" @change="onProductChange" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="机种"><el-input v-model="form.machineType" maxlength="100" placeholder="选择产品后带入机种，可改" /></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="存放位置"><el-input v-model="form.location" maxlength="200" placeholder="如：油墨柜 A-2 层" /></el-form-item></el-col>
               <el-col v-if="colorHint" :span="24"><el-alert :type="colorHint.type" :title="colorHint.text" :closable="false" show-icon /></el-col>
             </el-row>
@@ -103,7 +103,7 @@
           <div v-for="(entry, index) in history" :key="index"><strong>{{ entry.at }} · {{ entry.by }} · {{ entry.reason }}</strong><pre>{{ JSON.stringify(entry, null, 2) }}</pre></div>
         </el-collapse-item></el-collapse>
       </div>
-      <template #footer><el-button :disabled="saving" @click="visible = false">关闭</el-button><el-button v-if="!readOnly" type="primary" :disabled="detailLoading || !!formError" :loading="saving" @click="save">保存</el-button></template>
+      <template #footer><el-button :disabled="saving" @click="visible = false">关闭</el-button><el-button v-if="!readOnly" type="primary" :disabled="detailLoading || productLoading || !!formError" :loading="saving" @click="save">保存</el-button></template>
     </el-dialog>
 
     <el-dialog v-model="stylePickerVisible" title="从样式选择色号" width="720px" append-to-body>
@@ -125,6 +125,8 @@ import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { AutocompleteFetchSuggestions } from 'element-plus'
 import { inkBatchApi, type InkBatch, type InkBatchSave, type InkMaterial } from '@/api/engineering/inkBatch'
+import type { ProductItem } from '@/types/product'
+import { productApi } from '@/api/product'
 import { materialApi } from '@/api/inventory/material'
 import { filmModelApi } from '@/api/product/film'
 import { InkBatchStatusEnum, InkSourceTypeEnum } from '@/enums/product/inkBatch'
@@ -136,6 +138,7 @@ import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 const user = useUserStore(), canEdit = computed(() => user.hasPermission('engineering:film:edit'))
 const empty = (): InkBatchSave => ({ tankNo: '', colorNo: '', colorSample: '', colorSampleNote: '', machineType: '', location: '', productId: null, sourceType: undefined, sourceId: undefined, sourceNo: '', sourceProcess: '', solvent: '', worker: '', mixedDate: '', remainingGrams: 0, status: InkBatchStatusEnum.AVAILABLE.value, materials: [{ name: '', weight: 1 }] })
 const form = ref(empty()), rows = ref<InkBatch[]>([]), history = ref<NonNullable<InkBatch['history']>>([])
+const productOptions = ref<ProductItem[]>([]), productLoading = ref(false)
 const route = useRoute()
 const router = useRouter()
 const keyword = ref(String(route.query.colorNo || '')), page = ref(1), total = ref(0), loading = ref(false), error = ref('')
@@ -150,12 +153,37 @@ const productFilterLabel = computed(() =>
 const visible = ref(false), editingId = ref<number>(), readOnly = ref(false), saving = ref(false), detailLoading = ref(false), formError = ref('')
 const needSourceNo = computed(() => !!form.value.sourceType && form.value.sourceType !== InkSourceTypeEnum.MANUAL.value)
 const sourceNoPlaceholder = computed(() => (form.value.sourceType === InkSourceTypeEnum.PRODUCTION_ORDER.value ? '生产工单号' : form.value.sourceType === InkSourceTypeEnum.WORK_SPEC.value ? '作业规范版本号' : '可选，无来源时留空'))
-function onProductChange(_value: unknown, product: any) {
-  if (product?.productName && !form.value.machineType) form.value.machineType = product.productName
+function onProductChange(_value: unknown, product: ProductItem | null) {
+  productGeneration++
+  productLoading.value = false
+  productOptions.value = product ? [product] : []
+  form.value.machineType = product?.machineModel || ''
+}
+async function loadLinkedProduct(productId: number) {
+  const target = form.value, current = ++productGeneration
+  productLoading.value = true
+  try {
+    const response = await productApi.info(productId)
+    if (current !== productGeneration || !visible.value || form.value !== target) return
+    const product = response.data as ProductItem | null
+    if (!product || product.productId !== productId) throw new Error('产品不存在')
+    target.productId = product.productId
+    target.machineType = product.machineModel || ''
+    productOptions.value = [product]
+  } catch {
+    if (current === productGeneration && visible.value && form.value === target) {
+      target.productId = null
+      target.machineType = ''
+      productOptions.value = []
+      ElMessage.warning('产品信息加载失败，请重新选择产品')
+    }
+  } finally {
+    if (current === productGeneration) productLoading.value = false
+  }
 }
 const colorHint = ref<{ type: 'success' | 'warning'; text: string } | null>(null)
 const stylePickerVisible = ref(false), styleKeyword = ref(''), styleLoading = ref(false), styleOptions = ref<any[]>([])
-let generation = 0, detailGeneration = 0, materialGeneration = 0, colorGeneration = 0
+let generation = 0, detailGeneration = 0, materialGeneration = 0, colorGeneration = 0, productGeneration = 0
 async function load(value = 1) {
   const current = ++generation; page.value = value; loading.value = true; error.value = ''
   try { const response = await inkBatchApi.list({ keyword: keyword.value, productId: productFilter.value, pageNum: value, pageSize: 20 }); if (current === generation) { if (!response.data) throw new Error('查询未返回调配清单'); rows.value = response.data.records; total.value = response.data.total } }
@@ -179,6 +207,7 @@ watch(
 )
 async function open(row?: InkBatch, view = false, copying = false) {
   const current = ++detailGeneration; form.value = empty(); history.value = []; formError.value = ''; detailLoading.value = false; colorHint.value = null
+  productGeneration++; productLoading.value = false; productOptions.value = []
   editingId.value = copying ? undefined : row?.batchId; readOnly.value = view; visible.value = true
   if (!row) return
   detailLoading.value = true
@@ -211,7 +240,15 @@ async function searchStyles() {
   catch { styleOptions.value = [] }
   finally { styleLoading.value = false }
 }
-function pickStyle(row: any) { form.value.colorNo = row.colorNo; stylePickerVisible.value = false; void checkColor(row.colorNo); void applyColorNo(row.colorNo); ElMessage.success(`已带入色号 ${row.colorNo}`) }
+function pickStyle(row: any) {
+  form.value.colorNo = row.colorNo
+  stylePickerVisible.value = false
+  void checkColor(row.colorNo)
+  void applyColorNo(row.colorNo)
+  const productId = Number(row.productId)
+  if (Number.isInteger(productId) && productId > 0) void loadLinkedProduct(productId)
+  ElMessage.success(`已带入色号 ${row.colorNo}`)
+}
 
 /** 三个取色入口共用：仅补合法色值，替换文字时保留到说明，不覆盖人工色值。 */
 function isHexColor(value: unknown): value is string { return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) }
@@ -262,9 +299,14 @@ onMounted(() => {
 function applyQueryPrefill() {
   const q = route.query
   if (!q || q.create !== '1') return
+  productGeneration++; productLoading.value = false; productOptions.value = []
   form.value = empty()
   form.value.colorNo = String(q.colorNo || '')
-  form.value.productId = q.productId ? Number(q.productId) : null
+  const productId = Number(q.productId)
+  if (Number.isInteger(productId) && productId > 0) {
+    form.value.productId = productId
+    void loadLinkedProduct(productId)
+  }
   const sourceType = String(q.sourceType || '')
   if (Object.values(InkSourceTypeEnum.items).some((item) => item.value === sourceType)) form.value.sourceType = sourceType
   form.value.sourceId = q.sourceId ? Number(q.sourceId) : undefined
@@ -278,7 +320,7 @@ function applyQueryPrefill() {
   void checkColor(form.value.colorNo)
   void applyColorNo(form.value.colorNo)
 }
-onBeforeUnmount(() => { generation++; detailGeneration++; materialGeneration++; colorGeneration++ })
+onBeforeUnmount(() => { generation++; detailGeneration++; materialGeneration++; colorGeneration++; productGeneration++ })
 </script>
 <style scoped>
 .product-filter-tip { margin: 8px 0; }
