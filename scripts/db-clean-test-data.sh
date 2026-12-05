@@ -390,6 +390,9 @@ check_retained_product_refs() {
     [ "$clear" -eq 0 ] || continue
     x=''
     [ "$t" != "sys_attachment_ref" ] || x="$ref_filter AND source_type <> 'engineering_die'"
+    # dev-20261205-005：DIE 机种关联已移出 TRUNCATE 组（机种号随刀模保留），其 product_id 由计划内 UPDATE 置空，
+    # 不按「保留表仍有产品引用」阻断产品清理；非 DIE 行仍由 DELETE 清掉。
+    [ "$t" != "engineering_resource_product_rel" ] || continue
     if [ "$column" = "product_id" ]; then
       n="$(db_count "SELECT COUNT(*) FROM \`$t\` WHERE product_id IS NOT NULL AND product_id <> 0$x;")" || exit 1
     else
@@ -418,6 +421,10 @@ for t in "${RETAINED_INFRA_TABLES[@]}"; do
   RETAINED_INFRA_COUNTS+=("$n")
   say "   $t: $n 行（保留）"
 done
+
+# dev-20261205-005：刀模机种关联是刀模台账的业务键（机种号），清理前后必须一致。
+DIE_REL_BEFORE="$(db_count "SELECT COUNT(*) FROM engineering_resource_product_rel WHERE resource_type='DIE';")" || exit 1
+say "刀模机种关联: ${DIE_REL_BEFORE} 条（保留，不清理；非 DIE 关联照清）"
 
 if [ "$EXECUTE" -eq 0 ]; then
   say ""
@@ -535,6 +542,12 @@ if [ "$INCLUDE_PRODUCTS" -eq 1 ]; then
   [ "$n" -eq 0 ] || die "清理已执行，但刀模附件仍有旧产品关联；请核查。执行记录见 $LOG"
   ok "刀模附件核验通过：旧产品关联已解除，刀模引用图按保留口径处理"
 fi
+
+# dev-20261205-005：刀模机种关联不得被清理（DIE 行保留机种号，非 DIE 行才删）。
+DIE_REL_AFTER="$(db_count "SELECT COUNT(*) FROM engineering_resource_product_rel WHERE resource_type='DIE';")" || exit 1
+say "刀模机种关联核验: ${DIE_REL_BEFORE} → ${DIE_REL_AFTER} 条（期望不变）"
+[ "$DIE_REL_AFTER" = "$DIE_REL_BEFORE" ] || die "清理已执行，但刀模机种关联条数发生变化；请核查清理范围。执行记录见 $LOG"
+ok "刀模机种关联核验通过：机种号随刀模台账保留"
 
 # dev-20261125-005：全量及域模式均核对保留基础资料，不把清空误报为成功。
 RETAINED_INFRA_CHANGED=0

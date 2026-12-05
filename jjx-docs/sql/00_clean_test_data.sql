@@ -18,6 +18,9 @@ DELIMITER ;
 -- v30 变更（2026-12-03，dev-20261203-018）：迁移 430 退役 8 张 print_* 旧表，本脚本 TRUNCATE 与第 13 节计数同步移除。
 -- v31 变更（2026-12-03，dev-20261202-023）：迁移 433 新增制造需求确认/分配/执行三表 → 第 7 节按子表在前补 TRUNCATE，第 13 节补 3 项应为 0。
 -- v32 变更（2026-12-04，dev-20261204-017）：刀模引用图和刀模引用行继续保留；全量清产品前仅解除刀模附件的旧产品ID/编码。
+-- v33 变更（2026-12-05，dev-20261205-005）：engineering_resource_product_rel 不再整表 TRUNCATE；
+--   DIE 行（刀模↔机种号，machine_model）随刀模台账保留，只解除旧产品ID；非 DIE 行照旧删除。
+--   起因：2026-12-04 一次清理把 7815 条机种关联全清掉，刀模还在却查不出是哪个机种的。
 -- v29 变更（2026-12-01，收口 dev-20261201-004/005/006 建表时漏掉的清理归属）：
 --   印刷域 5 张新表补入第 4 节清理，保留口径未变：
 --     print_style（迁移 404，菲林样式按版本独立存储）、print_film / print_film_pattern /
@@ -304,7 +307,10 @@ TRUNCATE print_frame_stretch;
 TRUNCATE engineering_screen_frame;
 
 -- 产品关联随既有产品清理策略清空，避免产品ID重用后错挂旧资源。
-TRUNCATE engineering_resource_product_rel;
+-- v33：DIE 机种关联是刀模台账的业务键（7815 条，其中 7814 条没有产品ID），不能跟着测试数据一起清。
+--   按资源类型分段：DIE 行保留（machine_model 机种号不动），非 DIE 行照旧删除；
+--   DIE 行的旧产品ID由第 11 节产品块解除（置空），避免产品ID复用后错挂。
+DELETE FROM engineering_resource_product_rel WHERE resource_type <> 'DIE';
 
 TRUNCATE engineering_routing_item;
 
@@ -523,6 +529,8 @@ TRUNCATE sales_sample_order;
 -- 刀模图归属仍为 engineering_die/source_id；清空旧产品上下文，防产品ID或编码复用错挂。
 -- 仅脚本全量含产品时激活；域模式及直接运行本SQL均不解除产品关联。
 -- INCLUDE_PRODUCTS: UPDATE sys_attachment_ref SET product_id=NULL,product_code=NULL,update_by='clean-test-data',update_time=NOW() WHERE source_type='engineering_die' AND (product_id IS NOT NULL OR product_code IS NOT NULL);
+-- v33：刀模机种关联行保留机种号，只解除旧产品ID（产品ID归零后，新产品复用同一ID也不会错挂）。
+-- INCLUDE_PRODUCTS: UPDATE engineering_resource_product_rel SET product_id=NULL,update_by='clean-test-data',update_time=NOW() WHERE resource_type='DIE' AND product_id IS NOT NULL;
 -- INCLUDE_PRODUCTS: TRUNCATE product_config_option;
 -- INCLUDE_PRODUCTS: TRUNCATE product_config_model;
 -- INCLUDE_PRODUCTS: TRUNCATE product;
@@ -558,6 +566,7 @@ DELETE FROM inventory_item WHERE item_type = 'PRODUCT' AND NOT EXISTS (SELECT 1 
 -- 人事基础档案：hr_employee（员工档案）/ hr_dept_mapping（导入部门映射）
 -- 历史配置备份：sys_event_config_bak_20260814（迁移 241 退役，当前 0 行）
 -- 工装台账：engineering_die（刀模实体）仍保留。
+-- 刀模机种号：engineering_resource_product_rel 的 DIE 行随刀模保留（machine_model 不清，v33/dev-20261205-005）；非 DIE 行照清。
 -- 印刷资源已按dev-20261128-009改入第4节清理：engineering_screen_frame / engineering_screen_plate /
 -- print_frame_stretch / engineering_screen_plate_pattern。
 -- 旧模型 print_artwork / print_artwork_version / print_style / print_film / print_film_pattern /
@@ -607,6 +616,7 @@ UNION ALL SELECT 'print_frame_stretch', COUNT(*) FROM print_frame_stretch
 UNION ALL SELECT 'engineering_screen_frame', COUNT(*) FROM engineering_screen_frame
 UNION ALL SELECT 'engineering_resource_maintenance', COUNT(*) FROM engineering_resource_maintenance
 UNION ALL SELECT 'engineering_archive_import', COUNT(*) FROM engineering_archive_import
+UNION ALL SELECT 'engineering_resource_product_rel_non_die', COUNT(*) FROM engineering_resource_product_rel WHERE resource_type <> 'DIE'
 UNION ALL SELECT 'bom_change_request_item', COUNT(*) FROM bom_change_request_item
 UNION ALL SELECT 'bom_change_request', COUNT(*) FROM bom_change_request
 UNION ALL SELECT 'sys_number_sequence', COUNT(*) FROM sys_number_sequence

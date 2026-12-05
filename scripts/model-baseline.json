@@ -398,6 +398,13 @@
       "date": "2026-12-03",
       "proposalLink": "jjx-docs/history/bom-requirement-implementation-dev-20261202-023.md",
       "reason": "用户审批14允许三表方案及库存预留衔接，仅先交代码与迁移草案，正式DDL需另授权；独立需求幂等、按量分配及执行单据追溯，不能伪造销售订单。"
+    },
+    {
+      "table": "v_die_machine_model",
+      "taskCode": "dev-20261205-005",
+      "date": "2026-12-05",
+      "proposalLink": "jjx-docs/history/die-machine-model-relation-restore-dev-20261205-005.md",
+      "reason": "只读视图（非基础表、不落数据）：机种号只在 engineering_resource_product_rel，直接看 engineering_die 看不出刀模属于哪个机种；视图给 DBA/排查一条直读通道，写入仍只走关联表，不构成第二真源。"
     }
   ],
   "typeSuffixAllowlist": [

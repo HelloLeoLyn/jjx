@@ -332,6 +332,14 @@ cd jjx-server && mvn -Dtest=PrintKitServiceTest -DfailIfNoTests=false test
 4）实测样例：`dev-20261127-004` 在 JDK 25 下 5 项报环境错，切到 21 后真实结果是 2 项断言失败，修完 10 项全过。
 
 
+## 刀模机种关联体检与清理口径（dev-20261205-005）
+
+🟢只读：`bash scripts/check-die-relation.sh`，或 `cd jjx-web && npm run check:die-relation`（已接入 `npm run validate`）。判定：有刀模但 DIE 关联为 0、存在悬空关联、存在空机种号 → 退出码 1；无有效机种的刀模只警告并列出前 10 个 DM 编号。
+
+口径：机种号在 `engineering_resource_product_rel.machine_model`，不在 `engineering_die`；直读用只读视图 `v_die_machine_model`（迁移 452）。`engineering_resource_product_rel` 不再整表 TRUNCATE——DIE 行随刀模保留，全量含产品时只解除其 product_id；非 DIE 行照清。`db-clean-test-data.sh` 预览阶段打印「刀模机种关联: N 条（保留）」，执行后比对条数，变化即中止。
+
+历史关联只能走迁移 451 的守卫流程回填（刀模=6407 且 DIE 关联=0，回填后校验 7815 条与悬空 0），不要手工拼 INSERT；刀模一旦重建、DM 编号变化，回填数据会整体悬空，必须重填并重新核对。
+
 ## 刀模登记表图片补导（dev-20261204-003）
 
 `python3 scripts/die-register-images-import.py --help`：默认🟢只读预演；`--extract-only <目录>`或`--prepare`为🟡写文件，不执行SQL。前置：任务003刀模与机种关联已导入；读取当前库必须用jjx_ro。提取DrawingML原始图片对象，不依赖openpyxl对EMF的支持；按机种号定位唯一刀模，同刀模同原图内容去重，重复旧行、未导入机种及歧义关联图片单独留存。
