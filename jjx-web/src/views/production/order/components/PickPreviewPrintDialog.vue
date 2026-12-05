@@ -2,7 +2,7 @@
   <el-dialog
     :model-value="modelValue"
     title="领料单 - 打印预览"
-    width="900px"
+    width="min(900px, 96vw)"
     append-to-body
     destroy-on-close
     @update:model-value="emit('update:modelValue', $event)"
@@ -27,6 +27,7 @@
         </el-checkbox-group>
       </el-popover>
       <span v-if="!selectedColumns.length">请至少选择一列打印内容</span>
+      <span v-if="detailBlocked">明细不完整，请返回重试或选择一级汇总。</span>
     </div>
     <iframe
       ref="printFrame"
@@ -37,7 +38,7 @@
     />
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">关闭</el-button>
-      <el-button type="primary" :disabled="!ready || !selectedColumns.length" @click="handlePrint"
+      <el-button type="primary" :disabled="!ready || !selectedColumns.length || detailBlocked" @click="handlePrint"
         >打印</el-button
       >
     </template>
@@ -69,11 +70,12 @@ watch(selectedColumns, (keys) => {
   }
 })
 const printMode = ref<'mode1' | 'mode2'>('mode2')
+const detailBlocked = computed(() => printMode.value === 'mode2' && !!props.detailWarning)
 const printRows = computed(() => {
   const rows = props.rows || []
   if (printMode.value === 'mode2') return rows
   // 模式一：只打一级汇总；没有层级信息时按全部处理
-  return rows.filter((row) => !row.level || row.level === 1)
+  return rows.filter((row) => row.depth != null ? row.depth === 0 : !row.level || row.level === 1)
 })
 const printHtml = computed(() =>
   buildPickPreviewHtml({ ...props, rows: printRows.value, visibleColumns: selectedColumns.value })
@@ -83,7 +85,7 @@ watch(printHtml, () => {
 })
 
 function handlePrint() {
-  if (!ready.value || !selectedColumns.value.length || !printFrame.value?.contentWindow) return
+  if (detailBlocked.value || !ready.value || !selectedColumns.value.length || !printFrame.value?.contentWindow) return
   printFrame.value.contentWindow.focus()
   printFrame.value.contentWindow.print()
 }
@@ -91,6 +93,7 @@ function handlePrint() {
 
 <style scoped>
 .print-columns {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 12px;

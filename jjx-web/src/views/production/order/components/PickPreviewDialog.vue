@@ -2,7 +2,7 @@
   <el-dialog
     :model-value="modelValue"
     :title="dialogTitle"
-    width="1200px"
+    width="min(1200px, 96vw)"
     append-to-body
     class="pick-preview-dialog"
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
@@ -245,7 +245,7 @@
           />
         </div>
         <div class="doc-summary">
-          共 {{ previewRows.length }} 行 · 替代 {{ substituteCount }} 行
+          共 {{ printRows.length }} 行 · 缺料 {{ shortageCount }} 行 · 替代 {{ substituteCount }} 行
         </div>
         <div class="doc-tip">
           <span>💡 实发数量可调整（0 ~ 库存数量）；主料领不足时，替代料由系统按短缺自动补足。</span>
@@ -554,7 +554,8 @@ function childFormula(r: PickPreviewRow): string {
   const ratioText = Number(ratio.toFixed(4)).toString()
   return `(${fmtNum(parent.qtyNeeded)} − ${fmtNum(parent.qtyPick)}) × ${ratioText} = ${fmtNum(r.qtyNeeded)} ${r.unit || ''}`
 }
-const substituteCount = computed(() => previewRows.value.filter((r) => r.substitute).length)
+const shortageCount = computed(() => printRows.value.filter((r) => r.insufficient).length)
+const substituteCount = computed(() => printRows.value.filter((r) => r.substitute).length)
 
 function resetPickQuantities() {
   for (const r of rows.value) {
@@ -808,11 +809,13 @@ async function handleConfirm() {
 </style>
 <style scoped>
 .preview-body {
+  overflow-x: auto;
   max-height: 70vh;
   overflow-y: auto;
   padding: 4px;
 }
 .a4-preview {
+  min-width: 680px;
   background: #fff;
   border: 1px solid #dcdfe6;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);

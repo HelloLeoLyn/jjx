@@ -94,6 +94,17 @@ afterEach(() => {
 })
 
 describe('生成领料单 - 预览确认', () => {
+  it('缺料按行统计，包含制造子行并与替代行分别计数', async () => {
+    api.preview.mockResolvedValue({ data: [
+      row({ rowKey: 'a', insufficient: false }),
+      row({ rowKey: 'b', parentRowKey: 'a', insufficient: true }),
+      row({ rowKey: 'c', substitute: true }),
+    ] })
+    const wrapper = await open()
+    expect(wrapper.get('.doc-summary').text()).toBe('共 3 行 · 缺料 1 行 · 替代 1 行')
+    await wrapper.get('.tree-toggle').trigger('click')
+    expect(wrapper.get('.doc-summary').text()).toContain('缺料 1 行')
+  })
   it('保留规格列并显示完整四位精度的模数/基数，空表合并全部十列', async () => {
     const wrapper = await open()
     const headers = wrapper.findAll('th').map((node) => node.text())
@@ -298,6 +309,27 @@ describe('生成领料单 - 预览确认', () => {
 })
 
 describe('领料单打印预览', () => {
+  it('制造明细缺失时只允许一级汇总，恢复明细后可打印全部', async () => {
+    const wrapper = shallowMount(PickPreviewPrintDialog, {
+      props: { modelValue: true, orderNo: 'WO7', rows: [row(), row({ depth: 1, materialName: '子料X' })], detailWarning: '明细缺失' },
+      global,
+    })
+    wrappers.push(wrapper)
+    const frame = wrapper.get('iframe')
+    await frame.trigger('load')
+    expect(button(wrapper, '打印').attributes('disabled')).toBeDefined()
+    const mode = wrapper.getComponent({ name: 'ElRadioGroup' })
+    mode.vm.$emit('update:modelValue', 'mode1')
+    await flushPromises()
+    await frame.trigger('load')
+    expect(frame.attributes('srcdoc')).not.toContain('子料X')
+    expect(button(wrapper, '打印').attributes('disabled')).toBeUndefined()
+    mode.vm.$emit('update:modelValue', 'mode2')
+    await wrapper.setProps({ detailWarning: '' })
+    await frame.trigger('load')
+    expect(frame.attributes('srcdoc')).toContain('子料X')
+    expect(button(wrapper, '打印').attributes('disabled')).toBeUndefined()
+  })
   it('仅在纸张加载后调用独立iframe打印，更新数据后重新等待加载', async () => {
     const wrapper = shallowMount(PickPreviewPrintDialog, {
       props: { modelValue: true, orderNo: 'WO7', rows: [row()] },
