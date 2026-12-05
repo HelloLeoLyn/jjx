@@ -74,7 +74,8 @@ Quick rules:
   → gate it with `npm run check:docs` (run from `jjx-web/`); it is part of `npm run validate`. Existing debt lives in `scripts/docs-baseline.json` and may only shrink (`--write-baseline` to narrow).
 - 表级 guard 备份只在**批量/破坏性订正**前做（登记任务、改一行状态不做）：命名 `<表域>_<topic>_YYYYMMDD-HHmm.sql`、放 `jjx-docs/sql/backups/`、**只留最新一份**；不再维护 `backup-index.tsv`。
 - Commit message: `type(scope): 中文描述（任务码 dev-YYYYMMDD-NNN）`; never mix unrelated files.
-- **Task completion = auto-commit (2026-09-23 user rule, all agents)**: a finished task (code/scripts/docs, self-checks green) is **committed and pushed by its author without waiting for user approval** — the message must carry that task's code (hook-enforced) and contain only that task's files (no other session's WIP). **Right after the commit, set `sys_task.status=2` (待审核)** and record change list + commit hash + verification + leftovers in `remark`/`description`. Overrides only when the user explicitly says "don't commit / analysis only".
+- **Task completion = auto-commit (2026-09-23 user rule, all agents)**: a finished task (code/scripts/docs, self-checks green) is **committed by its author without waiting for user approval**（**push 由用户执行**，见下一条）— the message must carry that task's code (hook-enforced) and contain only that task's files (no other session's WIP). **Right after the commit, set `sys_task.status=2` (待审核)** and record change list + commit hash + verification + leftovers in `remark`/`description`. Overrides only when the user explicitly says "don't commit / analysis only".
+- **Push 由用户执行 (2026-12-05 user rule, all agents; 覆盖 CONVENTIONS §5「由执行者直接 commit + push」中的 push 部分)**: 任务完成并自检通过后，agent 只做本地 `git commit`，**不要 `git push`**，除非用户当次明确说“推/推送”。提交后在聊天报告与 `sys_task.remark` 里写「本地提交 <hash>，push 由用户执行」；推送失败、网络或 SSH 不通都不是阻塞项——不重试、不改远端配置、不找替代通道，等用户推送。
 - NEVER `git reset --hard` / `git clean` / `git push -f`. Files under `jjx-docs/sql/` (except legacy `backups/`) and `jjx-docs/standards/` must not be deleted or moved. Legacy tracked backups may be removed only in an explicit cleanup task.
 - Scratch/temp files: `/tmp` or repo `.tmp/` (gitignored), clean same day.
 - **Git gates (hooks)**: run `bash scripts/install-hooks.sh` **once per clone** (sets `core.hooksPath=scripts/hooks`).
@@ -96,7 +97,7 @@ Every task's closing report in chat uses this fixed 6-line template, line-by-lin
 
 ```text
 任务码：dev-YYYYMMDD-NNN
-提交：<hash>（已 push）
+提交：<hash>（本地提交；push 由用户执行）
 改：<N 个源文件，一句话>
 验：mvn / vue-tsc / check:docs / 基线 → 全过（没跑写未跑）
 DB：<迁移NN / 表 / 权限>（无则写 无）
