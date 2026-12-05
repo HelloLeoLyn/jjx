@@ -234,8 +234,8 @@ public class ProductWorkSpecService {
     /** 图片库专用：改草稿内某个附件的资料类型（engineering:drawing:edit）。 */
     @Transactional(rollbackFor = Exception.class)
     public ObjectNode updateImageAttachmentType(Long productId, Long attachmentId, String documentType) {
+        // 任务码 dev-20261204-021：上传不再要求先制定规范；文件先进工作态清单，制定规范时自动带上。
         ObjectNode draft = get(productId);
-        if (!draft.path("draftManaged").asBoolean()) throw new BusinessException("请先在作业规范里制定规范");
         List<ProductWorkSpecDraftDTO.File> files = draftFileList(draft);
         boolean found = false;
         for (ProductWorkSpecDraftDTO.File file : files) {
@@ -253,8 +253,8 @@ public class ProductWorkSpecService {
     @Transactional(rollbackFor = Exception.class)
     public ObjectNode appendImageAttachments(Long productId, List<ProductWorkSpecDraftDTO.File> items) {
         if (items == null || items.isEmpty()) throw new BusinessException("请选择要加入的文件");
+        // 任务码 dev-20261204-021：上传不再要求先制定规范。
         ObjectNode draft = get(productId);
-        if (!draft.path("draftManaged").asBoolean()) throw new BusinessException("请先在作业规范里制定规范");
         List<ProductWorkSpecDraftDTO.File> files = draftFileList(draft);
         java.util.Set<Long> existing = new java.util.HashSet<>();
         for (ProductWorkSpecDraftDTO.File file : files) existing.add(file.getAttachmentId());
@@ -1035,8 +1035,7 @@ public class ProductWorkSpecService {
             return;
         }
         if (data.hasNonNull("finalizedVersionId")) throw new BusinessException("作业规范已定版，请先升级新版本");
-        if (!data.hasNonNull("preparedById") || data.path("preparedById").asLong() == 0)
-            throw new BusinessException("请先点击制定规范");
+        // 任务码 dev-20261204-021：工程图片维护不再要求已有制定负责人，只要求工程图片权限。
         if (!cn.dev33.satoken.stp.StpUtil.hasPermission("engineering:drawing:edit"))
             throw new BusinessException("无工程图片维护权限");
     }
