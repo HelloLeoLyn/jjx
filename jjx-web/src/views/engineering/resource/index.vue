@@ -28,6 +28,16 @@
               />
             </el-select>
             <el-checkbox v-model="onlyBorrowed" @change="search">只看在借</el-checkbox>
+            <el-select
+              v-model="dieEffective"
+              clearable
+              placeholder="有效/待关联"
+              style="width: 130px"
+              @change="search"
+            >
+              <el-option label="有效刀模" value="1" />
+              <el-option label="待关联" value="0" />
+            </el-select>
             <el-button type="primary" @click="search">查询</el-button>
           </template>
         </div>
@@ -182,6 +192,16 @@
             ><template #default="{ row }">{{
               row.machine_models?.join('；') || '-'
             }}</template></el-table-column
+          >
+          <el-table-column label="有效" width="96"
+            ><template #default="{ row }"
+              ><el-tooltip
+                v-if="!row.is_effective"
+                content="机种未关联已建档产品，不是有效刀模，不能领用"
+                placement="top"
+                ><el-tag type="warning">待关联</el-tag></el-tooltip
+              ><el-tag v-else type="success">有效</el-tag></template
+            ></el-table-column
           >
           <el-table-column prop="quantity" label="数量" width="80" />
           <el-table-column prop="location" label="位置" min-width="140" show-overflow-tooltip />
@@ -341,27 +361,84 @@
           ><el-input v-model="dieForm.detail" type="textarea" maxlength="500" /></el-form-item
         ><el-form-item label="备注"
           ><el-input v-model="dieForm.remark" type="textarea" maxlength="500" /></el-form-item
-        ><el-form-item label="关联机种号"
+        ><el-form-item label="关联产品" required
           ><el-select
             v-model="dieForm.machineModels"
             multiple
             filterable
-            allow-create
-            default-first-option
             remote
             :remote-method="searchProducts"
             :loading="productsLoading"
-            placeholder="输入机种号回车，可关联尚未建档机种"
+            placeholder="搜索并选择已建档产品（机种号）"
             style="width: 100%"
             ><el-option
               v-for="p in products.filter((p) => p.machineModel)"
               :key="p.machineModel"
               :value="p.machineModel"
-              :label="p.machineModel" /></el-select></el-form-item
+              :label="`${p.machineModel}  ${p.productCode || ''}`" /></el-select
+          ><div class="muted">
+            机种与产品一对一：未建档的机种不出现在这里，请先到产品档案建产品，再回来关联。
+          </div></el-form-item
       ></el-form>
       <template #footer
         ><el-button @click="dieVisible = false">取消</el-button
         ><el-button type="primary" @click="saveDie">保存</el-button></template
+      >
+    </el-dialog>
+
+    <el-dialog v-model="linkVisible" title="关联产品（机种号）" width="640px">
+      <el-alert
+        type="info"
+        :closable="false"
+        title="只有关联已建档产品的刀模才是有效刀模；待关联刀模不能领用。关联与解除都会写入维护履历。"
+      />
+      <div class="toolbar" style="margin: 12px 0">
+        <el-select
+          v-model="linkSelected"
+          multiple
+          filterable
+          remote
+          :remote-method="searchProducts"
+          :loading="productsLoading"
+          placeholder="搜索已建档产品（机种号，至少 2 个字）"
+          style="width: 380px"
+          ><el-option
+            v-for="p in products.filter((p) => p.machineModel)"
+            :key="p.productId"
+            :value="p.productId"
+            :label="`${p.machineModel}  ${p.productCode || ''}`"
+        /></el-select>
+        <el-button type="primary" :loading="linkSaving" @click="saveLink">关联</el-button>
+      </div>
+      <el-table :data="linkRows" border max-height="320">
+        <el-table-column label="机种号" width="140"
+          ><template #default="{ row }">{{ row.machine_model || '-' }}</template></el-table-column
+        >
+        <el-table-column label="产品" min-width="240"
+          ><template #default="{ row }">{{
+            row.product_code ? `${row.product_code} ${row.product_name || ''}` : '未建档（待关联）'
+          }}</template></el-table-column
+        >
+        <el-table-column label="状态" width="96"
+          ><template #default="{ row }"
+            ><el-tag v-if="row.product_id" type="success">已关联</el-tag
+            ><el-tag v-else type="warning">待关联</el-tag></template
+          ></el-table-column
+        >
+        <el-table-column label="操作" width="90"
+          ><template #default="{ row }"
+            ><el-button
+              v-if="row.product_id"
+              link
+              type="danger"
+              @click="unlinkProduct(row)"
+              >解除</el-button
+            ><span v-else>-</span></template
+          ></el-table-column
+        >
+      </el-table>
+      <template #footer
+        ><el-button @click="linkVisible = false">关闭</el-button></template
       >
     </el-dialog>
 
@@ -586,7 +663,13 @@ const drawingVisible = ref(false),
   drawingUploading = ref(false)
 const drawingRows = computed(() => buildDieDrawingRows(drawings.value))
 const dieForm = reactive<any>({ machineModels: [] }),
-  actionForm = reactive<any>({
+  dieEffective = ref(''),
+  linkVisible = ref(false),
+  linkDie = ref<any>(null),
+  linkRows = ref<any[]>([]),
+  linkSelected = ref<number[]>([]),
+  linkSaving = ref(false)
+const actionForm = reactive<any>({
     actionType: DieActionEnum.REPAIR.value,
     description: '',
     newDieNo: '',
@@ -606,13 +689,16 @@ const dieActions: TableAction<any>[] = [
     visible: ({ row }) =>
       row.status !== DieStatusEnum.SCRAPPED.value && row.status !== DieStatusEnum.REPLACED.value,
   },
+  { key: 'link', label: '关联产品', permission: 'engineering:resource:edit' },
   { key: 'usage', label: '使用记录' },
   { key: 'drawing', label: '图纸' },
   {
     key: 'borrow',
     label: '领用',
     permission: 'engineering:resource:maintain',
-    visible: ({ row }) => row.status === DieStatusEnum.AVAILABLE.value,
+    // 待关联刀模不是有效刀模，后端也会拒绝领用（dev-20261205-022）
+    visible: ({ row }) =>
+      row.status === DieStatusEnum.AVAILABLE.value && Boolean(row.is_effective),
   },
   { key: 'history', label: '履历' },
 ]
@@ -636,6 +722,7 @@ async function exportDies() {
       keyword: keyword.value || undefined,
       status: dieStatus.value || undefined,
       onlyBorrowed: onlyBorrowed.value,
+      effective: effectiveParam(),
     })
     download(res.data, `刀模台账_${new Date().toISOString().slice(0, 10)}.xlsx`)
   } catch (e: any) {
@@ -764,6 +851,7 @@ async function load() {
         keyword: keyword.value || undefined,
         status: dieStatus.value || undefined,
         onlyBorrowed: onlyBorrowed.value,
+        effective: effectiveParam(),
         pageNum: diePage.pageNum,
         pageSize: diePage.pageSize,
       })
@@ -873,7 +961,15 @@ async function openDie(row?: any) {
   )
   dieVisible.value = true
 }
+/** 有效筛选：''=全部，'1'=有效，'0'=待关联。 */
+function effectiveParam() {
+  return dieEffective.value === '' ? undefined : dieEffective.value === '1'
+}
 async function saveDie() {
+  if (!dieForm.machineModels?.length) {
+    ElMessage.warning('请先选择已建档产品（机种号）；未建档机种请先在产品档案建产品')
+    return
+  }
   await api.saveDie(dieForm)
   ElMessage.success('已保存')
   dieVisible.value = false
@@ -923,6 +1019,45 @@ async function saveAction() {
     actionSaving.value = false
   }
 }
+/** 存量刀模手动关联已建档产品（dev-20261205-022）：不做自动回填，由操作员逐个关联。 */
+async function openLink(row: any) {
+  linkDie.value = row
+  linkSelected.value = []
+  linkVisible.value = true
+  await refreshLinks()
+}
+async function refreshLinks() {
+  if (!linkDie.value) return
+  linkRows.value = dataOf(await api.products('DIE', linkDie.value.die_id)) as any[]
+}
+async function saveLink() {
+  if (!linkSelected.value.length) {
+    ElMessage.warning('请先选择要关联的产品')
+    return
+  }
+  linkSaving.value = true
+  try {
+    await api.associateDieProducts(linkDie.value.die_id, linkSelected.value)
+    ElMessage.success('已关联')
+    linkSelected.value = []
+    await refreshLinks()
+    await load()
+  } catch (e: any) {
+    ElMessage.error(e?.message || '关联失败')
+  } finally {
+    linkSaving.value = false
+  }
+}
+async function unlinkProduct(row: any) {
+  try {
+    await api.unlinkDieProduct(linkDie.value.die_id, row.product_id)
+    ElMessage.success('已解除关联，机种号保留为待关联')
+    await refreshLinks()
+    await load()
+  } catch (e: any) {
+    ElMessage.error(e?.message || '解除失败')
+  }
+}
 async function showHistory(type: string, id: number) {
   history.value = dataOf(await api.maintenance(type, id))
   historyVisible.value = true
@@ -932,6 +1067,7 @@ function handleFrameAction(key: string, row: any) {
 }
 function handleDieAction(key: string, row: any) {
   if (key === 'edit') void openDie(row)
+  if (key === 'link') void openLink(row)
   if (key === 'maintain') void openAction(row)
   if (key === 'history') void showHistory('DIE', row.die_id)
   if (key === 'usage') void showUsages(row)
