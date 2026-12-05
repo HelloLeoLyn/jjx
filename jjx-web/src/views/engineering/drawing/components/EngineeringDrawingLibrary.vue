@@ -86,14 +86,17 @@
       <el-table-column type="index" label="顺序" width="65" />
       <el-table-column label="缩略图" width="72" align="center">
         <template #default="{ row }">
-          <el-image
-            v-if="fileKind(row) === 'image'"
-            :src="fileUrl(row)"
-            fit="cover"
-            style="width: 44px; height: 44px; border-radius: 4px"
-            :preview-src-list="[fileUrl(row)]"
-            preview-teleported
-          />
+          <template v-if="fileKind(row) === 'image'">
+            <el-image
+              v-if="thumbOf(row)"
+              :src="thumbOf(row)"
+              fit="cover"
+              style="width: 44px; height: 44px; border-radius: 4px"
+              :preview-src-list="[fileUrl(row)]"
+              preview-teleported
+            />
+            <el-icon v-else :size="20"><Document /></el-icon>
+          </template>
           <span v-else-if="fileKind(row) === 'pdf'" class="thumb-pdf">PDF</span>
           <el-icon v-else :size="20"><Document /></el-icon>
         </template>
@@ -197,6 +200,7 @@ import { useWorkSpecAttachmentSession } from '../../product-spec/components/useW
 import { detectFileKind } from '../../product-spec/components/versionDocset'
 import { classifyEngineeringFile } from '@/utils/engineeringImageType'
 import { attachmentApi } from '@/api/system/attachment'
+import { useImageThumbnails } from '@/composables/useImageThumbnails'
 import { Document } from '@element-plus/icons-vue'
 const props = withDefaults(
   defineProps<{
@@ -239,6 +243,11 @@ const uploadBlockedReason = computed(() =>
 )
 function fileUrl(row: any) {
   return attachmentApi.downloadUrl(row.attachmentId)
+}
+const { urlOf: thumbUrl } = useImageThumbnails(160)
+/** 清单行只渲染 160px 缩略图，原图只在打开文件/大图预览时加载。 */
+function thumbOf(row: any) {
+  return thumbUrl(Number(row.attachmentId), 160)
 }
 function openFile(row: any) {
   window.open(fileUrl(row), '_blank')

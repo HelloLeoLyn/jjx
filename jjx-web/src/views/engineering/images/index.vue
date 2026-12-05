@@ -128,9 +128,9 @@
                   @dblclick="toggleFit"
                 >
                   <img
-                    v-if="current.image"
+                    v-if="current.image && previewSrc"
                     :key="current.attachmentId"
-                    :src="url(current)"
+                    :src="previewSrc"
                     class="preview-img"
                     :class="viewMode"
                     :style="imageStyle"
@@ -174,7 +174,12 @@
                   :class="{ active: current?.attachmentId === row.attachmentId }"
                   @click="current = row"
                 >
-                  <img v-if="row.image" :src="url(row)" :alt="row.name" loading="lazy" />
+                  <img
+                    v-if="row.image && thumbnailOf(row)"
+                    :src="thumbnailOf(row)"
+                    :alt="row.name"
+                    loading="lazy"
+                  />
                   <el-icon v-else :size="28"><Document /></el-icon>
                   <span class="thumb-name">{{ row.name }}</span>
                 </button>
@@ -265,6 +270,7 @@ import ProductSelector from '@/components/Selector/ProductSelector.vue'
 import EngineeringDrawingLibrary from '../drawing/components/EngineeringDrawingLibrary.vue'
 import { attachmentApi } from '@/api/system/attachment'
 import { engineeringImageApi, type EngineeringImage } from '@/api/engineering/images'
+import { useImageThumbnails } from '@/composables/useImageThumbnails'
 
 defineOptions({ name: 'EngineeringImages' })
 
@@ -298,6 +304,10 @@ const imageSize = 12
 const current = ref<EngineeringImage | null>(null)
 const tableVisible = ref(true)
 const viewMode = ref<'fit' | 'manual'>('fit')
+/** 1:1 才加载原图；默认用 2048px 降采样图，拖动/缩放才不卡。 */
+const previewFull = ref(false)
+const { urlOf: thumbnailUrl } = useImageThumbnails(320)
+const { urlOf: previewUrl } = useImageThumbnails(2048)
 const scale = ref(1)
 const offsetX = ref(0)
 const offsetY = ref(0)
@@ -413,6 +423,14 @@ function changePage(page: number) {
 function url(row: EngineeringImage) {
   return attachmentApi.downloadUrl(row.attachmentId)
 }
+function thumbnailOf(row: EngineeringImage) {
+  return thumbnailUrl(row.attachmentId, 320, row.width || undefined)
+}
+const previewSrc = computed(() => {
+  if (!current.value) return ''
+  if (previewFull.value) return url(current.value)
+  return previewUrl(current.value.attachmentId, 2048, current.value.width || undefined)
+})
 
 function isPdf(row: EngineeringImage) {
   const type = (row.fileType || '').toLowerCase()
@@ -424,6 +442,7 @@ function download(row: EngineeringImage) {
 }
 
 function fitView() {
+  previewFull.value = false
   viewMode.value = 'fit'
   scale.value = 1
   offsetX.value = 0
@@ -432,6 +451,7 @@ function fitView() {
 }
 
 function actualSize() {
+  previewFull.value = true
   viewMode.value = 'manual'
   scale.value = 1
   offsetX.value = 0
