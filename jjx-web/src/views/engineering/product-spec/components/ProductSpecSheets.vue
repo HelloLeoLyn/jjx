@@ -10,7 +10,7 @@
         <div v-if="page.flowHtml" class="measured-page" v-html="workSpecFlowPageHtml(page.flowHtml, pageIndex, pages.length)" />
         <div v-else-if="page.flowPending" class="layout-pending">正在按 A4 测量分页…</div>
         <WorkSpecPaper v-else-if="page.kind === 'spec'" ref="workPapers" @overflow="emit('layout', page.key, $event)" :data="data" :page="page" :page-index="pageIndex" :page-count="pages.length" :structure-image="structureImage" :structure-caption="structureCaption" :font-settings="fontSettings" :cell-fonts="cellFonts" :spec-template="specTemplate" :generate-overflow-appendix="generateOverflowAppendix" :hidden-blocks="hiddenBlocks" />
-        <InkMixingPaper v-else-if="page.kind === 'ink'" :product-code="data.product.productCode" :records="page.inkRecords" :ink-data="page.inkData" />
+        <InkMixingPaper v-else-if="page.kind === 'ink'" :product-code="data.product.productCode" :records="page.inkRecords" />
         <article v-else class="paper-form" :class="{ 'appendix-form': page.kind === 'spec-details' && page.section === 'spec' }">
           <header v-if="page.section !== 'customer' && page.section !== 'atlas'" class="paper-heading">
             <h1>{{ page.title }}<small v-if="page.continuation">（续）</small></h1>

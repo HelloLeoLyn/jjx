@@ -36,6 +36,22 @@ class InkBatchMysqlTest {
     InkBatchCommands.Save input(String tank,InkBatchStatus status,BigDecimal remaining,int revision) {
         return new InkBatchCommands.Save(tank,"C1","#000000","","A","油墨柜A-2",null,null,null,null,null,"溶剂","测试员",LocalDate.of(2026,12,2),remaining,status,revision,"盘点纠正",List.of(new InkBatchCommands.Material(null,"原料一",BigDecimal.ONE),new InkBatchCommands.Material(null,"原料二",new BigDecimal("2"))));
     }
+    @Test void printRecordsKeepProductOrderAndCompleteMaterials() {
+        jdbc.execute("CREATE TEMPORARY TABLE product(product_id BIGINT PRIMARY KEY,product_name VARCHAR(100))");
+        jdbc.update("INSERT INTO product VALUES(3,'产品三'),(4,'产品四')");
+        String content="{\"machineType\":\"M3\",\"colorSample\":\"#abc123\",\"worker\":\"张三\",\"mixedDate\":\"2026-12-05\",\"solvent\":\"油\"}";
+        jdbc.update("INSERT INTO ink_batch(batch_id,tank_no,color_no,product_id,status,remaining_grams,revision,content_json) VALUES(1,'T1','C1',3,'AVAILABLE',10,1,?)",content);
+        jdbc.update("INSERT INTO ink_batch(batch_id,tank_no,color_no,product_id,status,remaining_grams,revision,content_json) VALUES(2,'T2','C2',3,'AVAILABLE',10,1,?)",content);
+        jdbc.update("INSERT INTO ink_batch(batch_id,tank_no,color_no,product_id,status,remaining_grams,revision,content_json) VALUES(3,'T3','C3',4,'AVAILABLE',10,1,?)",content);
+        jdbc.update("INSERT INTO ink_batch_material(batch_id,line_no,material_name,weight_grams) VALUES(1,1,'原料一',1),(1,2,'原料二',2),(2,1,'原料三',3)");
+        var rows=query.printRecords(3);
+        assertEquals(List.of(1L,2L),rows.stream().map(row->row.path("batchId").asLong()).toList());
+        assertEquals(2,rows.getFirst().path("materials").size());
+        assertEquals(0,rows.getFirst().path("totalGrams").decimalValue().compareTo(new BigDecimal("3")));
+        assertEquals("产品三",rows.getFirst().path("productName").asText());
+        assertEquals(1,rows.get(1).path("materials").size());
+        assertTrue(query.printRecords(5).isEmpty());
+    }
     @Test void uniqueTankRecipeAndAuditPersistAndStaleRevisionCannotOverwrite() throws Exception {
         var first=service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.TEN,0));long id=first.path("batchId").asLong();
         assertEquals(2,first.path("materials").size());assertEquals("油墨柜A-2",first.path("location").asText());assertEquals(1,query.available(Set.of("C1")).get("C1"));

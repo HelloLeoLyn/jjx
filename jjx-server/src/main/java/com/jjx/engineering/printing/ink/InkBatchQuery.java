@@ -2,6 +2,7 @@ package com.jjx.engineering.printing.ink;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.jjx.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -40,6 +41,30 @@ public class InkBatchQuery {
         InkBatchRecipe.enrich(value,materials);
         fillProductNames(java.util.List.of(value));
         return value;
+    }
+
+    /** 打印读模型：按产品索引查调配记录，再批量 IN 读取原料，不逐罐回表。 */
+    public List<ObjectNode> printRecords(long productId) {
+        var records=jdbc.query("SELECT batch_id,revision,content_json,tank_no,color_no,status,remaining_grams,product_id,source_type,source_id,source_no,source_process FROM ink_batch WHERE product_id=? ORDER BY batch_id",
+            (rs,n)->read(rs),productId);
+        if(records.isEmpty()) return records;
+        var materials=new HashMap<Long,ArrayNode>();
+        var ids=new ArrayList<Object>();
+        for(var record:records) {
+            long id=record.path("batchId").asLong();
+            ids.add(id);
+            materials.put(id,json.createArrayNode());
+        }
+        jdbc.query("SELECT batch_id,material_id,material_name,weight_grams FROM ink_batch_material WHERE batch_id IN ("+marks(ids.size())+") ORDER BY batch_id,line_no",
+            rs->{
+                var item=materials.get(rs.getLong(1)).addObject();
+                if(rs.getObject(2)!=null) item.put("materialId",rs.getLong(2));
+                item.put("name",rs.getString(3));
+                item.put("weight",rs.getBigDecimal(4));
+            },ids.toArray());
+        for(var record:records) InkBatchRecipe.enrich(record,materials.get(record.path("batchId").asLong()));
+        fillProductNames(records);
+        return records;
     }
 
     /** 单个产品名（机种快照用，单表查询）。 */

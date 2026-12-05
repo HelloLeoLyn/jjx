@@ -5,6 +5,8 @@ import com.jjx.common.core.result.Result;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 import java.util.Map;
+import java.util.List;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 @RestController
 @RequestMapping("/engineering/printing/ink-batches")
@@ -17,6 +19,11 @@ public class InkBatchController {
         @RequestParam(defaultValue="false") boolean available,@RequestParam(required=false) Long productId,
         @RequestParam(defaultValue="1") int pageNum,@RequestParam(defaultValue="20") int pageSize) {
         return Result.success(query.list(keyword,colorNo,available,productId,Math.max(1,pageNum),Math.max(1,Math.min(100,pageSize))));
+    }
+    @GetMapping("/print-records") @SaCheckPermission("engineering:film:view")
+    public Result<List<ObjectNode>> printRecords(@RequestParam long productId) {
+        if(productId<=0) throw new com.jjx.common.exception.BusinessException("产品无效");
+        return Result.success(query.printRecords(productId));
     }
     @GetMapping("/{id}") @SaCheckPermission("engineering:film:view")
     public Result<?> detail(@PathVariable long id) {return Result.success(query.detail(id));}

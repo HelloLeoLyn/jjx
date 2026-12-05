@@ -1,4 +1,5 @@
 import type { InkUsage } from '@/api/engineering/inkUsage'
+import type { InkBatch } from '@/api/engineering/inkBatch'
 import { printingColor } from './workSpecProcessRows'
 import { attachmentApi } from '@/api/system/attachment'
 import { attachmentRefApi } from '@/api/system/attachmentRef'
@@ -164,6 +165,7 @@ function inkRowPages<T>(rows: T[], cells: (row: T) => [unknown, number][]): T[][
 }
 
 export interface DocsetData extends MaterialModeData {
+  inkRecords?: InkBatch[]
   inkUsage?: { orderId: number; records: InkUsage[] }
   published?: boolean
   product: Record<string, any>
@@ -202,6 +204,56 @@ export interface DocPage {
   changeLines?: PaperTextLine[]
   detailLines?: PaperTextLine[]
   emptyMessage?: string
+}
+
+/** 色号占两行；色样至少占三行，原料超过时继续向下排。 */
+export function inkRecordRowCount(record?: InkBatch): number {
+  const sample = `${record?.colorSample || ''} ${record?.colorSampleNote || ''}`
+  const sampleRows = Math.max(3, Math.ceil(inkTextUnits(sample) / 18) + 1)
+  return Math.max(2 + sampleRows, record?.materials?.length || 0)
+}
+
+function inkTextUnits(value: string): number {
+  return Array.from(value).reduce((sum, char) => sum + (/[^\x00-\x7f]/.test(char) ? 2 : 1), 0)
+}
+
+function inkRecordHeightMm(record: InkBatch): number {
+  const materialMm = (record.materials || []).reduce((sum, item) =>
+    sum + 5 * Math.max(1, Math.ceil(inkTextUnits(item.name || '') / 24)), 0)
+  return 11 + Math.max(inkRecordRowCount(record) * 5, materialMm)
+}
+
+/** 油墨表按实际原料行高顺排；超过纸张可用高度时才续页。 */
+export function inkRecordPages(records: InkBatch[]): InkBatch[][] {
+  const pages: InkBatch[][] = [[]]
+  let usedMm = 0
+  const pageMm = 235
+  for (const record of records) {
+    const materials = record.materials || []
+    const parts: InkBatch[] = []
+    if (!materials.length) parts.push({ ...record, materials: [] })
+    else {
+      let chunk: typeof materials = []
+      for (const item of materials) {
+        const candidate = { ...record, materials: [...chunk, item] }
+        if (chunk.length && inkRecordHeightMm(candidate) > pageMm) {
+          parts.push({ ...record, materials: chunk })
+          chunk = [item]
+        } else chunk.push(item)
+      }
+      if (chunk.length) parts.push({ ...record, materials: chunk })
+    }
+    for (const part of parts) {
+      const heightMm = inkRecordHeightMm(part)
+      if ((usedMm + heightMm > pageMm || pages[pages.length - 1].length >= 5) && pages[pages.length - 1].length) {
+        pages.push([])
+        usedMm = 0
+      }
+      pages[pages.length - 1].push(part)
+      usedMm += heightMm
+    }
+  }
+  return pages
 }
 export interface PaperTextLine {
   text: string
@@ -920,19 +972,8 @@ export function makePages(
           })
         )
     } else if (section.key === 'ink') {
-      // 历史罐快照只读兼容，不作为工单用墨或无工单需求的来源。
-      const context = data.inkUsage
-      const requirements = inkColorRequirements(data.routing.items || [])
-      const totalGrams = context ? inkUsageTotal(context.records) : undefined
-      const title = context ? '油墨调配记录表' : '色号需求表'
-      if (context) {
-        const chunks = inkRowPages(context.records, row => [[row.tankNo, 18], [row.colorNo, 18], [row.grams, 16], [row.usedBy, 18], [row.usedAt, 30]])
-        chunks.forEach((usages, i) => pages.push({ key: `ink:${i}`, section: 'ink', title, kind: 'ink',
-          inkData: { orderId: context.orderId, usages, totalGrams } }))
-      } else {
-        const chunks = inkRowPages(requirements, row => [[row.processName, 46], [row.colorNo, 46]])
-        chunks.forEach((requirements, i) => pages.push({ key: `ink:${i}`, section: 'ink', title, kind: 'ink', inkData: { requirements } }))
-      }
+      const groups = inkRecordPages(data.inkRecords ?? data.workSpec.inkBatches ?? [])
+      groups.forEach((inkRecords, i) => pages.push({ key: `ink:${i}`, section: 'ink', title: '油墨调配记录表', kind: 'ink', inkRecords }))
     } else if (section.key === 'color') {
       // 分色检查表：电子表纸张固定一张（未填写也可预览空白），历史附件排其后。
       pages.push({ key: 'color', section: 'color', title: '规范分色检查表', kind: 'color' })
