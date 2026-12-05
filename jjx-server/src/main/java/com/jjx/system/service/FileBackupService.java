@@ -210,49 +210,22 @@ public class FileBackupService {
         // 今日新增（数据库）
         // 口径（dev-20261014-033）：已释放（PURGED）行的磁盘字节已删，不再计入「在用」统计，避免磁盘口径虚高。
         LocalDateTime todayStart = LocalDate.now().atStartOfDay();
-        List<SysAttachment> todayList = attachmentMapper.selectList(
-                new LambdaQueryWrapper<SysAttachment>()
-                        .ge(SysAttachment::getCreateTime, todayStart)
-                        .ne(SysAttachment::getUploadState, AttachmentUploadState.PURGED));
-        long todaySize = todayList.stream()
-                .mapToLong(a -> a.getFileSize() == null ? 0 : a.getFileSize()).sum();
+        FileStatsVO.DailyStat today = fileStatsQueryMapper.addedSummary(todayStart, AttachmentUploadState.PURGED);
+        long todaySize = today.getSize();
         vo.setTodayAddedSize(todaySize);
-        vo.setTodayAddedCount((long) todayList.size());
+        vo.setTodayAddedCount(today.getCount());
 
         // 近30天按日期
         LocalDateTime monthAgo = LocalDate.now().minusDays(29).atStartOfDay();
-        List<SysAttachment> monthList = attachmentMapper.selectList(
-                new LambdaQueryWrapper<SysAttachment>()
-                        .ge(SysAttachment::getCreateTime, monthAgo)
-                        .ne(SysAttachment::getUploadState, AttachmentUploadState.PURGED));
-        Map<String, long[]> dateMap = new LinkedHashMap<>();
-        for (SysAttachment a : monthList) {
-            String d = a.getCreateTime() == null ? "未知" : a.getCreateTime().toLocalDate().toString();
-            long[] v = dateMap.computeIfAbsent(d, k -> new long[2]);
-            v[0]++;
-            v[1] += a.getFileSize() == null ? 0 : a.getFileSize();
-        }
-        List<FileStatsVO.DailyStat> dailyStats = new ArrayList<>();
-        dateMap.forEach((d, v) -> {
-            FileStatsVO.DailyStat ds = new FileStatsVO.DailyStat();
-            ds.setDate(d);
-            ds.setCount(v[0]);
-            ds.setSize(v[1]);
-            dailyStats.add(ds);
-        });
-        dailyStats.sort(Comparator.comparing(FileStatsVO.DailyStat::getDate));
-        vo.setDailyStats(dailyStats);
+        vo.setDailyStats(fileStatsQueryMapper.dailyStats(monthAgo, AttachmentUploadState.PURGED));
 
         // 按 bizType 统计 + 大文件 Top20（同样排除已释放 PURGED 行）
-        List<SysAttachment> all = attachmentMapper.selectList(
-                new LambdaQueryWrapper<SysAttachment>()
-                        .ne(SysAttachment::getUploadState, AttachmentUploadState.PURGED));
         Map<String, long[]> bizMap = new LinkedHashMap<>();
-        for (SysAttachment a : all) {
+        for (FileStatsVO.BizTypeStat a : fileStatsQueryMapper.bizStats(AttachmentUploadState.PURGED)) {
             String b = a.getBizType() == null || a.getBizType().isBlank() ? "未分类" : a.getBizType();
             long[] v = bizMap.computeIfAbsent(b, k -> new long[2]);
-            v[0]++;
-            v[1] += a.getFileSize() == null ? 0 : a.getFileSize();
+            v[0] += a.getCount();
+            v[1] += a.getSize();
         }
         List<FileStatsVO.BizTypeStat> bizStats = new ArrayList<>();
         bizMap.forEach((b, v) -> {
@@ -265,8 +238,12 @@ public class FileBackupService {
         bizStats.sort(Comparator.comparing(FileStatsVO.BizTypeStat::getSize).reversed());
         vo.setBizTypeStats(bizStats);
 
-        all.sort(Comparator.comparing(a -> a.getFileSize() == null ? 0L : a.getFileSize(), Comparator.reverseOrder()));
-        vo.setTopFiles(all.size() > 20 ? new ArrayList<>(all.subList(0, 20)) : all);
+        vo.setTopFiles(attachmentMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<SysAttachment>()
+                        .ne("upload_state", AttachmentUploadState.PURGED)
+                        .orderByDesc("COALESCE(file_size, 0)")
+                        .orderByAsc("id")
+                        .last("LIMIT 20")));
 
         // 预警状态
         vo.setDailyAlert(todaySize > dailyThresholdMB() * 1024L * 1024L);
