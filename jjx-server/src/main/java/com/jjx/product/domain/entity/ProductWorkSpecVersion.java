@@ -52,6 +52,16 @@ public class ProductWorkSpecVersion {
 
     private String publishedBy;
 
+    /** 审核人（任务码 dev-20261205-014）：审核通过或驳回时记录，编制人仍看 publishedBy。 */
+    private String reviewedBy;
+
+    /** 审核时间（通过或驳回）；通过时与 publishedAt 同时写入。 */
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime reviewedAt;
+
+    /** 驳回理由（仅 REJECTED 版本有值）。 */
+    private String rejectReason;
+
     private String createBy;
 
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")

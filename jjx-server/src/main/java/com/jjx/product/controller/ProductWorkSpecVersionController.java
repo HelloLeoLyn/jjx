@@ -25,13 +25,38 @@ public class ProductWorkSpecVersionController {
 
     private final ProductWorkSpecVersionService service;
 
-    @PostMapping("/{productId}/work-spec/publish")
-    @SaCheckPermission("product:work-spec:publish")
-    @Log(module = "产品作业规范", action = "发布规范版本", businessType = BusinessType.UPDATE, bizType = "'product'", bizId = "#productId")
-    public Result<ProductWorkSpecVersion> publish(@PathVariable Long productId,
-                                                  @RequestParam(required = false) String changeSummary,
-                                                  @RequestParam(required = false) String revision) {
-        return Result.success(service.publish(productId, changeSummary, revision));
+    /** 提交定版（任务码 dev-20261205-014）：生成待审核版本，审核通过才生效；一步发布入口已下线。 */
+    @PostMapping("/{productId}/work-spec/submit")
+    @SaCheckPermission("engineering:spec:edit")
+    @Log(module = "产品作业规范", action = "提交规范定版", businessType = BusinessType.UPDATE, bizType = "'product'", bizId = "#productId")
+    public Result<ProductWorkSpecVersion> submit(@PathVariable Long productId,
+                                                 @RequestParam String changeSummary,
+                                                 @RequestParam(required = false) String revision) {
+        return Result.success(service.submit(productId, changeSummary, revision));
+    }
+
+    /** 提交前检查（任务码 dev-20261205-014）：阻断项与本次依据摘要，只读。 */
+    @GetMapping("/{productId}/work-spec/precheck")
+    @SaCheckPermission(value = {"product:spec:view", "engineering:spec:view"}, mode = SaMode.OR)
+    public Result<Map<String, Object>> precheck(@PathVariable Long productId) {
+        return Result.success(service.precheck(productId));
+    }
+
+    /** 审核通过（任务码 dev-20261205-014）：只有 engineering:review / product:review / admin 角色可操作。 */
+    @PostMapping("/work-spec/versions/{versionId}/approve")
+    @SaCheckPermission("engineering:spec:edit")
+    @Log(module = "产品作业规范", action = "审核通过规范版本", businessType = BusinessType.UPDATE, bizType = "'product'", bizId = "#result.data.productId")
+    public Result<ProductWorkSpecVersion> approve(@PathVariable Long versionId) {
+        return Result.success(service.approve(versionId));
+    }
+
+    /** 审核驳回（任务码 dev-20261205-014）：必填理由，版本置 REJECTED，草稿恢复可编辑。 */
+    @PostMapping("/work-spec/versions/{versionId}/reject")
+    @SaCheckPermission("engineering:spec:edit")
+    @Log(module = "产品作业规范", action = "驳回规范版本", businessType = BusinessType.UPDATE, bizType = "'product'", bizId = "#result.data.productId")
+    public Result<ProductWorkSpecVersion> reject(@PathVariable Long versionId,
+                                                 @RequestParam String reason) {
+        return Result.success(service.reject(versionId, reason));
     }
 
     @GetMapping("/{productId}/work-spec/versions")

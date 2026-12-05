@@ -8,6 +8,8 @@ export const WorkSpecVersionStatus = createNamedEnum(
   {
     PUBLISHED: { value: 'PUBLISHED', label: '已发布', tagProps: { type: 'success' } },
     RETIRED: { value: 'RETIRED', label: '已停用', tagProps: { type: 'info' } },
+    PENDING: { value: 'PENDING', label: '待审核', tagProps: { type: 'warning' } },
+    REJECTED: { value: 'REJECTED', label: '已驳回', tagProps: { type: 'danger' } },
   },
   { type: 'info' }
 )
@@ -22,6 +24,7 @@ export const WorkSpecDraftState = createNamedEnum(
     UNPREPARED: { value: 'UNPREPARED', label: '待制定', tagProps: { type: 'info' } },
     PREPARING: { value: 'PREPARING', label: '制定中', tagProps: { type: 'warning' } },
     FINALIZED: { value: 'FINALIZED', label: '已定版', tagProps: { type: 'success' } },
+    PENDING_REVIEW: { value: 'PENDING_REVIEW', label: '待审核', tagProps: { type: 'warning' } },
     BASIS_CHANGED: { value: 'BASIS_CHANGED', label: '依据已变', tagProps: { type: 'danger' } },
     UNKNOWN: { value: 'UNKNOWN', label: '状态未知', tagProps: { type: 'info' } },
   },

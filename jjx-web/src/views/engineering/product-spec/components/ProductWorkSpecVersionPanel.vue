@@ -6,14 +6,14 @@
         <div>
           <el-button
             v-if="draft.canWrite.value"
-            v-hasPermi="['product:work-spec:publish']"
+            v-hasPermi="['engineering:spec:edit']"
             type="primary"
             size="small"
-            :loading="publishing"
+            :loading="submitting"
             :disabled="blocked || draft.busy.value || !draft.ready.value || !draft.canWrite.value"
-            :title="draft.isOwner.value ? '' : '只有当前制定负责人可以定版'"
-            @click="publish"
-            >定版</el-button
+            :title="draft.isOwner.value ? '' : '只有当前制定负责人可以提交定版'"
+            @click="openSubmit"
+            >提交定版</el-button
           >
           <el-button size="small" :disabled="versions.length < 2" @click="openCompare"
             >版本比较</el-button
@@ -31,6 +31,23 @@
       show-icon
       class="wsv-tip"
     />
+    <el-alert
+      v-if="pendingVersion"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="wsv-tip"
+      :title="`已提交定版 ${pendingVersion.versionNo}，等待审核；审核通过前规范不可修改。`"
+    >
+      <template v-if="canReview">
+        <el-button size="small" type="primary" :loading="reviewing" @click="approvePending"
+          >审核通过</el-button
+        >
+        <el-button size="small" type="danger" :loading="reviewing" @click="rejectPending"
+          >驳回</el-button
+        >
+      </template>
+    </el-alert>
     <el-alert
       v-if="draft.conflict.value"
       :title="draft.error.value"
@@ -76,8 +93,10 @@
         min-width="180"
         show-overflow-tooltip
       />
-      <el-table-column prop="publishedBy" label="定版人" width="100" align="center" />
-      <el-table-column prop="publishedAt" label="定版时间" width="160" align="center" />
+      <el-table-column prop="publishedBy" label="编制人" width="100" align="center" />
+      <el-table-column prop="reviewedBy" label="审核人" width="100" align="center" />
+      <el-table-column prop="reviewedAt" label="审核时间" width="160" align="center" />
+      <el-table-column prop="publishedAt" label="生效时间" width="160" align="center" />
       <el-table-column label="操作" width="330" align="center">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">明细</el-button>
@@ -298,16 +317,75 @@
         选择两个已定版版本后点「比较」。A 为基准（左），B 为对照（右）。
       </div>
     </el-dialog>
+    <el-dialog
+      v-model="submitVisible"
+      title="提交定版"
+      width="640px"
+      append-to-body
+      destroy-on-close
+    >
+      <el-alert v-if="precheckLoading" type="info" :closable="false" title="正在检查提交条件…" />
+      <template v-else>
+        <el-alert
+          v-for="item in precheck.basis"
+          :key="item.label"
+          type="info"
+          :closable="false"
+          class="wsv-tip"
+          :title="`本次依据：${item.label} ${item.value}`"
+        />
+        <el-alert
+          v-if="precheck.blockers.length"
+          type="error"
+          :closable="false"
+          class="wsv-tip"
+          :title="`提交前还有 ${precheck.blockers.length} 项未满足`"
+        >
+          <div v-for="(item, index) in precheck.blockers" :key="index">
+            {{ index + 1 }}）{{ item }}
+          </div>
+        </el-alert>
+        <el-form label-width="90px" style="margin-top: 10px">
+          <el-form-item label="修订说明" required>
+            <el-input
+              v-model="submitForm.changeSummary"
+              type="textarea"
+              :rows="2"
+              maxlength="200"
+              show-word-limit
+              placeholder="如：冲型压力 80→85"
+            />
+          </el-form-item>
+          <el-form-item label="发行单位" required>
+            <el-input v-model="submitForm.issueUnit" maxlength="100" />
+          </el-form-item>
+          <el-form-item label="发行日期" required>
+            <el-date-picker v-model="submitForm.issueDate" type="date" value-format="YYYY-MM-DD" />
+          </el-form-item>
+        </el-form>
+      </template>
+      <template #footer>
+        <el-button :disabled="submitting" @click="submitVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="submitting"
+          :disabled="
+            precheckLoading || precheck.blockers.length > 0 || !submitForm.changeSummary.trim()
+          "
+          @click="confirmSubmit"
+          >提交定版</el-button
+        >
+      </template>
+    </el-dialog>
   </el-card>
 </template>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
+import { computed, getCurrentInstance, onBeforeUnmount, onMounted, reactive, ref, toRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { productWorkSpecApi } from '@/api/product/workSpec'
 import { WorkSpecVersionStatus } from '@/enums/product/workSpec'
 import { useWorkSpecAttachmentSession } from './useWorkSpecAttachmentSession'
-import { parseDocsetSnapshot, detectFileKind } from './versionDocset'
 import { useUserStore } from '@/store/modules/user'
 import { usePermission } from '@/composables/usePermission'
 import WorkSpecIssuesPanel from './WorkSpecIssuesPanel.vue'
@@ -455,97 +533,146 @@ async function load() {
   }
 }
 
-async function publish() {
-  if (props.blocked || publishing.value || draft.busy.value || !draft.ready.value) return
+const submitVisible = ref(false)
+const precheckLoading = ref(false)
+const submitting = ref(false)
+const reviewing = ref(false)
+const precheck = ref<{ blockers: string[]; basis: { label: string; value: string }[] }>({
+  blockers: [],
+  basis: [],
+})
+const submitForm = reactive({ changeSummary: '', issueUnit: '工程部', issueDate: '' })
+// 两步审核（任务码 dev-20261205-014）：待审核版本与审核入口。
+const pendingVersion = computed(
+  () => versions.value.find((row: any) => row.status === WorkSpecVersionStatus.PENDING.value) || null
+)
+const canReview = computed(
+  () => hasRole('engineering:review') || hasRole('product:review') || hasRole('admin')
+)
+function todayText() {
+  const now = new Date()
+  const pad = (value: number) => String(value).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
+async function openSubmit() {
+  if (props.blocked || submitting.value || draft.busy.value || !draft.ready.value) return
   if (!draft.canWrite.value) {
-    ElMessage.warning(draft.readOnlyReason.value + '；只有当前制定负责人可以定版')
-    await showPublishFailure(draft.readOnlyReason.value + '；只有当前制定负责人可以定版')
+    ElMessage.warning(draft.readOnlyReason.value + '；只有当前制定负责人可以提交定版')
+    await showPublishFailure(draft.readOnlyReason.value + '；只有当前制定负责人可以提交定版')
     return
   }
-  publishing.value = true
+  const spec = draft.spec.value
+  submitForm.changeSummary = ''
+  submitForm.issueUnit = spec.issueUnit || '工程部'
+  submitForm.issueDate = spec.issueDate || todayText()
+  submitVisible.value = true
+  precheckLoading.value = true
   try {
-    // 保存失败必须中断；所有附件和正文共用服务端返回的revision。
-    if (
-      !user.hasPermission('engineering:spec:edit') &&
-      (!draft.spec.value.draftManaged || draft.dirty.value)
-    )
-      throw new Error('请先由有编辑权限的人员保存规范草稿')
-    const saved = user.hasPermission('engineering:spec:edit')
-      ? await draft.save()
-      : { data: draft.spec.value }
-    draft.confirming.value = true
-    const final = saved.data
-    const listed = await productWorkSpecApi.listVersions(props.productId)
-    const baseId = final.basedOnVersionId || final.finalizedVersionId || listed.data?.[0]?.id
-    let previous: { attachmentId: number; fileName: string; displayName?: string }[] = []
-    if (baseId) {
-      const response = await productWorkSpecApi.getVersion(baseId)
-      const complete = response.data?.items?.find(
-        (item: any) => item.resourceType === 'DOCSET_JSON'
-      )
-      if (!complete) throw new Error('基版缺少完整快照，无法确认附件差异')
-      previous = parseDocsetSnapshot(complete.snapshotJson).files
+    const res: any = await productWorkSpecApi.precheckSubmit(props.productId)
+    precheck.value = {
+      blockers: res?.data?.blockers || [],
+      basis: res?.data?.basis || [],
     }
-    const current = final.draftFiles || []
-    const label = (file: { displayName?: string | null; fileName: string }) =>
-      file.displayName || file.fileName
-    const currentIds = new Set(current.map((file: any) => file.attachmentId))
-    const oldIds = new Set(previous.map((file) => file.attachmentId))
-    const added = current.filter((file: any) => !oldIds.has(file.attachmentId)).map(label)
-    const removed = previous.filter((file) => !currentIds.has(file.attachmentId)).map(label)
-    const selected = new Map(
-      (final.draftAttachments || []).map((file: any) => [file.attachmentId, file.print !== false])
-    )
-    const printable = current.filter(
-      (file: any) =>
-        selected.get(file.attachmentId) && detectFileKind(file.fileName, file.fileType) !== 'other'
-    )
-    // managed定版服务端将PRINT_GUIDE固化到print，其余工程资料固化到atlas；栏目内保持manifest顺序。
-    const printOrder = [
-      ['印刷规范', printable.filter((file: any) => file.documentType === 'PRINT_GUIDE')],
-      ['工程图集', printable.filter((file: any) => file.documentType !== 'PRINT_GUIDE')],
-    ]
-      .map(
-        ([section, files]) =>
-          `${section}：${(files as typeof current).map(label).join(' → ') || '无'}`
-      )
-      .join('；')
-    const { value } = await ElMessageBox.prompt(
-      `${baseId ? '相对基版' : '首次定版，全新清单'}：新增 ${added.length}（${added.join('、') || '无'}），移除 ${removed.length}（${removed.join('、') || '无'}）。栏目内打印顺序：${printOrder}。修订说明可留空。`,
-      '规范定版',
-      {
-        inputPlaceholder: '如：冲型压力 80→85',
-        inputValue: '',
-        confirmButtonText: '定版',
-        cancelButtonText: '取消',
-      }
-    )
-    const res: any = await productWorkSpecApi.publishVersion(
+  } catch (error: any) {
+    precheck.value = { blockers: [error?.message || '提交前检查失败'], basis: [] }
+  } finally {
+    precheckLoading.value = false
+  }
+}
+async function confirmSubmit() {
+  if (submitting.value || precheck.value.blockers.length) return
+  if (!submitForm.changeSummary.trim()) {
+    ElMessage.warning('请填写修订说明')
+    return
+  }
+  submitting.value = true
+  try {
+    // 发行单位/日期属于规范正文，先随草稿保存，再用最新 revision 提交，避免两套口径。
+    await draft.save({
+      ...draft.spec.value,
+      issueUnit: submitForm.issueUnit.trim(),
+      issueDate: submitForm.issueDate,
+    })
+    const res: any = await productWorkSpecApi.submitVersion(
       props.productId,
-      value || undefined,
-      saved.data.revision
+      submitForm.changeSummary.trim(),
+      draft.spec.value.revision
     )
     if (res?.code === 200) {
       issueGeneration++
       failureMessages.value = []
-      ElMessage.success(`已定版 ${res.data?.versionNo || ''}`)
+      ElMessage.success(`已提交定版 ${res.data?.versionNo || ''}，等待审核`)
+      submitVisible.value = false
       await load()
-      draft.confirming.value = false
       await draft.load()
       emit('updated')
     }
-  } catch (e: any) {
-    if (/revision|冲突|其他入口修改|草稿已变化/i.test(e?.message || '')) {
+  } catch (error: any) {
+    if (/revision|冲突|其他入口修改|草稿已变化/i.test(error?.message || '')) {
       draft.conflict.value = true
       draft.error.value = '草稿已被其他入口修改，请比较后重新应用或放弃重读。'
     }
-    if (e !== 'cancel' && e !== 'close') {
-      ElMessage.error(e?.message || '定版失败')
-      await showPublishFailure(e)
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(error?.message || '提交定版失败')
+      await showPublishFailure(error)
     }
   } finally {
-    draft.confirming.value = false
-    publishing.value = false
+    submitting.value = false
+  }
+}
+async function approvePending() {
+  if (!pendingVersion.value || reviewing.value) return
+  try {
+    await ElMessageBox.confirm(
+      `审核通过 ${pendingVersion.value.versionNo} 后立即生效，工单可绑定该版本。确认通过？`,
+      '审核通过',
+      { type: 'warning', confirmButtonText: '审核通过', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  reviewing.value = true
+  try {
+    const res: any = await productWorkSpecApi.approveVersion(pendingVersion.value.id)
+    if (res?.code === 200) {
+      ElMessage.success('已审核通过')
+      await load()
+      await draft.load()
+      emit('updated')
+    }
+  } catch (error: any) {
+    ElMessage.error(error?.message || '审核失败')
+  } finally {
+    reviewing.value = false
+  }
+}
+async function rejectPending() {
+  if (!pendingVersion.value || reviewing.value) return
+  let reason = ''
+  try {
+    const result = await ElMessageBox.prompt('驳回后草稿回到可编辑状态，请填写理由（必填）。', '驳回定版', {
+      inputPlaceholder: '如：BOM 尚未设为现行',
+      inputValidator: (value: string) => (value && value.trim() ? true : '请填写驳回理由'),
+      confirmButtonText: '驳回',
+      cancelButtonText: '取消',
+    })
+    reason = result.value.trim()
+  } catch {
+    return
+  }
+  reviewing.value = true
+  try {
+    const res: any = await productWorkSpecApi.rejectVersion(pendingVersion.value.id, reason)
+    if (res?.code === 200) {
+      ElMessage.success('已驳回')
+      await load()
+      await draft.load()
+      emit('updated')
+    }
+  } catch (error: any) {
+    ElMessage.error(error?.message || '驳回失败')
+  } finally {
+    reviewing.value = false
   }
 }
 
@@ -558,7 +685,9 @@ async function recover(discard: boolean) {
       ElMessage.error(cause instanceof Error ? cause.message : '冲突恢复失败，改动已保留')
   }
 }
-watch(publishing, (value) => emit('busy', value), { flush: 'sync' })
+watch([publishing, submitting, reviewing], (values) => emit('busy', values.some(Boolean)), {
+  flush: 'sync',
+})
 
 async function upgrade(row: any) {
   if (props.blocked || publishing.value || draft.busy.value || draft.dirty.value) return

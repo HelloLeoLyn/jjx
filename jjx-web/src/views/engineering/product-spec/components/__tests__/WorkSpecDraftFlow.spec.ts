@@ -32,6 +32,10 @@ const api = vi.hoisted(() => ({
   upgradeDraft: vi.fn(),
   listVersions: vi.fn(),
   publishVersion: vi.fn(),
+  precheckSubmit: vi.fn(),
+  submitVersion: vi.fn(),
+  approveVersion: vi.fn(),
+  rejectVersion: vi.fn(),
   listRefs: vi.fn(),
   documentTypes: vi.fn(),
   removeRef: vi.fn(),
@@ -45,7 +49,7 @@ const messages = vi.hoisted(() => ({
   prompt: vi.fn(),
   confirm: vi.fn(),
 }))
-const auth = vi.hoisted(() => ({ edit: true }))
+const auth = vi.hoisted(() => ({ edit: true, roles: [] as string[] }))
 vi.mock('element-plus', async (original) => ({
   ...(await original<typeof import('element-plus')>()),
   ElMessage: messages,
@@ -57,8 +61,9 @@ vi.mock('@/store/modules/user', () => ({
     permissions: auth.edit
       ? ['*']
       : ['product:view', 'product:spec:view', 'product:work-spec:publish'],
-    roles: [],
-    hasPermission: (permission: string) => permission !== 'product:edit' || auth.edit,
+    roles: auth.roles,
+    hasPermission: (permission: string) =>
+      !['product:edit', 'engineering:spec:edit'].includes(permission) || auth.edit,
   }),
 }))
 vi.mock('@/api/product/workSpec', async (original) => ({
@@ -135,6 +140,10 @@ beforeEach(() => {
   api.listRefs.mockResolvedValue({ data: [] })
   api.listVersions.mockResolvedValue({ data: [] })
   api.publishVersion.mockResolvedValue({ code: 200, data: { id: 10, versionNo: 'V1.0' } })
+  api.precheckSubmit.mockResolvedValue({ data: { blockers: [], basis: [] } })
+  api.submitVersion.mockResolvedValue({ code: 200, data: { id: 11, versionNo: 'V1.0' } })
+  api.approveVersion.mockResolvedValue({ code: 200, data: { id: 11, versionNo: 'V1.0' } })
+  api.rejectVersion.mockResolvedValue({ code: 200, data: { id: 11, versionNo: 'V1.0' } })
   messages.prompt.mockResolvedValue({ value: '' })
   messages.confirm.mockResolvedValue(true)
   api.saveDraft.mockImplementation(async (_id, body) => ({
@@ -150,89 +159,39 @@ beforeEach(() => {
 })
 afterEach(() => wrappers.splice(0).forEach((wrapper) => wrapper.unmount()))
 describe('作业规范统一草稿会话', () => {
-  it('保存检查失败时不定版；问题清单留在页面，查看失败仍保留原原因', async () => {
-    const wrapper = mount(VersionPanel, { props: { productId: 42 }, global: {
-      directives: { hasPermi: () => {}, loading: () => {} },
-      stubs: { ElTable: { template: '<div />' } },
-    } })
-    wrappers.push(wrapper)
-    await flushPromises()
-    const state = (wrapper.vm as any).$.setupState
-    api.saveDraft.mockRejectedValueOnce(new Error('结构图 文件A.pdf 已失效'))
-    api.get.mockRejectedValueOnce({ response: { status: 403 } })
-    await state.publish()
-    expect(api.publishVersion).not.toHaveBeenCalled()
-    expect(state.publishIssues.map((issue: any) => issue.reason).join('；')).toContain('文件A.pdf 已失效')
-    expect(state.publishIssues.map((issue: any) => issue.reason).join('；')).toContain('HTTP 403')
-    expect(state.contextReady).toBe(false)
-    expect(state.draft.spec.value.revision).toBe('r1')
-    await wrapper.setProps({ productId: 43 })
-    expect(state.publishIssues).toHaveLength(0)
-  })
-  it('仅有定版权限的人可以定版已保存草稿，无需取得编辑权限', async () => {
-    auth.edit = false
-    const wrapper = mount(VersionPanel, {
-      props: { productId: 42 },
-      global: {
-        directives: { hasPermi: () => {}, loading: () => {} },
-        stubs: { ElTable: { template: '<div />' } },
-      },
+  it('提交前检查有阻断项时不提交', async () => {
+    api.precheckSubmit.mockResolvedValueOnce({
+      data: { blockers: ['该产品没有现行 BOM，不能提交定版'], basis: [] },
     })
-    wrappers.push(wrapper)
-    await flushPromises()
-    const state = (wrapper.vm as any).$.setupState
-    expect(state.draft.session.canEdit.value).toBe(false)
-    await state.publish()
-    expect(api.saveDraft).not.toHaveBeenCalled()
-    expect(api.publishVersion).toHaveBeenCalledWith(42, undefined, 'r1')
-    expect(messages.success).toHaveBeenCalled()
+    const state = await versionPanel()
+    await state.openSubmit()
+    expect(state.precheck.blockers).toHaveLength(1)
+    await state.confirmSubmit()
+    expect(api.submitVersion).not.toHaveBeenCalled()
   })
-  it('先完整保存再用返回revision定版，快速连点不重复提交', async () => {
-    let finish!: (value: any) => void
-    api.saveDraft.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve
-        })
-    )
-    const wrapper = mount(VersionPanel, {
-      props: { productId: 42 },
-      global: {
-        directives: { hasPermi: () => {}, loading: () => {} },
-        stubs: { ElTable: { template: '<div />' } },
-      },
-    })
-    wrappers.push(wrapper)
-    await flushPromises()
-    const state = (wrapper.vm as any).$.setupState
-    const publishing = state.publish()
-    await flushPromises()
-    await state.publish()
+  it('提交定版先保存草稿，再用保存返回的 revision 提交，快速连点只提交一次', async () => {
+    api.saveDraft.mockResolvedValueOnce({ data: saved([1, 2], 'saved-r2') })
+    const state = await versionPanel()
+    await state.openSubmit()
+    state.submitForm.changeSummary = '冲型压力 80→85'
+    const submitting = state.confirmSubmit()
+    await state.confirmSubmit()
+    await submitting
     expect(api.saveDraft).toHaveBeenCalledTimes(1)
-    expect(api.publishVersion).not.toHaveBeenCalled()
-    finish({ data: saved([1, 2], 'saved-r2') })
-    await publishing
-    expect(api.publishVersion).toHaveBeenCalledWith(42, undefined, 'saved-r2')
-    expect(messages.success).toHaveBeenCalled()
+    expect(api.submitVersion).toHaveBeenCalledTimes(1)
+    expect(api.submitVersion).toHaveBeenCalledWith(42, '冲型压力 80→85', 'saved-r2')
   })
-  it('草稿保存失败中断定版并保留待保存附件', async () => {
-    const wrapper = mount(VersionPanel, {
-      props: { productId: 42 },
-      global: {
-        directives: { hasPermi: () => {}, loading: () => {} },
-        stubs: { ElTable: { template: '<div />' } },
-      },
-    })
-    wrappers.push(wrapper)
-    await flushPromises()
-    const state = (wrapper.vm as any).$.setupState
-    state.draft.register(pending(), 'STRUCTURE_DRAWING')
+  it('修订说明为空或草稿保存失败都不提交定版', async () => {
+    const state = await versionPanel()
+    await state.openSubmit()
+    state.submitForm.changeSummary = '   '
+    await state.confirmSubmit()
+    expect(api.submitVersion).not.toHaveBeenCalled()
+    state.submitForm.changeSummary = '修订'
     api.saveDraft.mockRejectedValueOnce(new Error('save conflict'))
-    await state.publish()
-    expect(api.publishVersion).not.toHaveBeenCalled()
-    expect(messages.prompt).not.toHaveBeenCalled()
-    expect(state.draft.session.pendingCount.value).toBe(1)
-    expect(state.publishing).toBe(false)
+    await state.confirmSubmit()
+    expect(api.submitVersion).not.toHaveBeenCalled()
+    expect(state.submitting).toBe(false)
   })
   it('移除仅暂存，新增/改类型/清空备注/打印/排序一并保存最终集合', async () => {
     const { draft } = await setup()
@@ -408,59 +367,37 @@ async function versionPanel() {
   await flushPromises()
   return (wrapper.vm as any).$.setupState
 }
-describe('定版差异使用已保存草稿与冻结基版', () => {
-  it.each(['先保存再定版', '重开后定版'])('%s仍列出新增C、移除A和真实顺序', async (scenario) => {
-    api.listVersions.mockResolvedValue({ data: [{ id: 10 }] })
-    api.getVersion.mockResolvedValue(snapshot([1, 2]))
-    if (scenario === '重开后定版') api.get.mockResolvedValue({ data: saved([2, 3]) })
-    const state = await versionPanel()
-    if (scenario === '先保存再定版') {
-      await state.draft.session.unbind(101)
-      state.draft.register(pending(), 'STRUCTURE_DRAWING')
-      await state.draft.save()
-    }
-    expect(state.draft.session.pendingCount.value).toBe(0)
-    await state.publish()
-    expect(messages.prompt).toHaveBeenCalledWith(
-      expect.stringContaining('新增 1（3.pdf），移除 1（1.pdf）'),
-      '规范定版',
-      expect.objectContaining({ confirmButtonText: '定版' })
-    )
-    expect(messages.prompt.mock.calls[0][0]).toContain('工程图集：2.pdf → 3.pdf')
-    expect(api.publishVersion).toHaveBeenCalledWith(42, undefined, 'r2')
+describe('提交定版与两步审核（dev-20261205-014）', () => {
+  beforeEach(() => {
+    auth.roles = ['engineering:review']
   })
-  it('第一次定版列全新清单；定版等待期间发出busy且冻结附件编辑', async () => {
+  it('待审核版本对有审核角色的用户可审核通过', async () => {
+    api.listVersions.mockResolvedValue({
+      data: [{ id: 11, versionNo: 'V1.0', status: 'PENDING' }],
+    })
     const state = await versionPanel()
-    let finish!: (value: any) => void
-    messages.prompt.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve
-        })
-    )
-    const publish = state.publish()
-    await flushPromises()
-    expect(messages.prompt.mock.calls[0][0]).toContain(
-      '首次定版，全新清单：新增 2（1.pdf、2.pdf），移除 0（无）'
-    )
-    expect(state.draft.session.canEdit.value).toBe(false)
-    expect(state.draft.busy.value).toBe(true)
-    finish({ value: '' })
-    await publish
-    expect(state.draft.busy.value).toBe(false)
+    expect(state.pendingVersion.versionNo).toBe('V1.0')
+    expect(state.canReview).toBe(true)
+    await state.approvePending()
+    expect(api.approveVersion).toHaveBeenCalledWith(11)
+    expect(messages.success).toHaveBeenCalled()
   })
-  it('仅重排、无变化重试都不会伪报附件增删', async () => {
-    api.listVersions.mockResolvedValue({ data: [{ id: 10 }] })
-    api.getVersion.mockResolvedValue(snapshot([1, 2]))
+  it('驳回必须填写理由，提交理由后调用驳回接口', async () => {
+    api.listVersions.mockResolvedValue({
+      data: [{ id: 11, versionNo: 'V1.0', status: 'PENDING' }],
+    })
+    messages.prompt.mockResolvedValueOnce({ value: 'BOM 尚未设为现行' })
     const state = await versionPanel()
-    state.draft.move(2, -1)
-    api.get.mockResolvedValue({ data: saved([2, 1], 'r2') })
-    await state.publish()
-    await state.publish()
-    for (const call of messages.prompt.mock.calls) {
-      expect(call[0]).toContain('新增 0（无），移除 0（无）')
-      expect(call[0]).toContain('工程图集：2.pdf → 1.pdf')
-    }
+    await state.rejectPending()
+    expect(api.rejectVersion).toHaveBeenCalledWith(11, 'BOM 尚未设为现行')
+  })
+  it('没有审核角色的用户看不到审核入口', async () => {
+    auth.roles = []
+    api.listVersions.mockResolvedValue({
+      data: [{ id: 11, versionNo: 'V1.0', status: 'PENDING' }],
+    })
+    const state = await versionPanel()
+    expect(state.canReview).toBe(false)
   })
 })
 describe('持续严格revision冲突恢复', () => {

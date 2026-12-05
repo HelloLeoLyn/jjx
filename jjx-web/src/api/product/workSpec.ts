@@ -1,6 +1,6 @@
 import request from '@/utils/request'
 import type { InkBatch } from '@/api/engineering/inkBatch'
-import { ElMessageBox, ElMessage } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
 
 export interface WorkSpecChangeSource {
   id: number
@@ -146,6 +146,12 @@ export interface ProductWorkSpec {
   basedOnVersionId?: number
   finalizedVersionId?: number
   finalizedFromRevision?: string
+  /** 两步审核（任务码 dev-20261205-014）：待审核版本与驳回信息由服务端维护，保存草稿时不回传。 */
+  pendingVersionId?: number
+  pendingVersionNo?: string
+  rejectReason?: string
+  rejectedVersionNo?: string
+  rejectedAt?: string
   revision: string
   sourceRevision: string
   emboss: Record<string, string>
@@ -215,6 +221,11 @@ export function normalizeWorkSpec(
     basedOnVersionId: value.basedOnVersionId,
     finalizedVersionId: value.finalizedVersionId,
     finalizedFromRevision: value.finalizedFromRevision,
+    pendingVersionId: value.pendingVersionId,
+    pendingVersionNo: value.pendingVersionNo,
+    rejectReason: value.rejectReason,
+    rejectedVersionNo: value.rejectedVersionNo,
+    rejectedAt: value.rejectedAt,
     revision: value.revision || '',
     sourceRevision: value.sourceRevision || '',
     emboss: Object.fromEntries(
@@ -262,6 +273,11 @@ export function workSpecContent(value: ProductWorkSpec) {
     basedOnVersionId,
     finalizedVersionId,
     finalizedFromRevision,
+    pendingVersionId,
+    pendingVersionNo,
+    rejectReason,
+    rejectedVersionNo,
+    rejectedAt,
     projectMaterialsCheck,
     projectMaterialsAcknowledgement,
     ...content
@@ -366,16 +382,20 @@ export const productWorkSpecApi = {
     request.get('/product/' + id + '/work-spec/print-remarks/history', { params: { before } }),
   saveColorCheck: (id: number, revision: string, items: Record<string, ColorCheckItemValue>) =>
     request.put('/product/' + id + '/work-spec/color-check', { revision, items }),
-  // 发布版本（dev-20261011-008）
-  publishVersion: async (id: number, changeSummary?: string, revision?: string) => {
-    const current = normalizeWorkSpec((await productWorkSpecApi.get(id)).data)
-    if (revision && revision !== current.revision) throw new Error('草稿已变化，请重新加载后定版')
-    for (const warning of current.inkWarnings || []) ElMessage.warning(warning)
-    const accepted = await acknowledgeProjectMaterials(id, current, '定版')
-    return request.post('/product/' + id + '/work-spec/publish', null, {
-      params: { changeSummary, revision: accepted.revision },
-    })
-  },
+  // 提交定版（任务码 dev-20261205-014）：生成待审核版本，审核通过才生效。
+  submitVersion: (id: number, changeSummary: string, revision: string) =>
+    request.post('/product/' + id + '/work-spec/submit', null, {
+      params: { changeSummary, revision },
+    }),
+  // 提交前检查：阻断项 + 本次依据摘要（服务端口径）。
+  precheckSubmit: (id: number) => request.get('/product/' + id + '/work-spec/precheck'),
+  // 审核通过 / 驳回：仅 engineering:review / product:review / admin 角色可用。
+  approveVersion: (versionId: number) =>
+    request.post('/product/work-spec/versions/' + versionId + '/approve'),
+  rejectVersion: (versionId: number, reason: string) =>
+    request.post('/product/work-spec/versions/' + versionId + '/reject', null, {
+      params: { reason },
+    }),
   listVersions: (id: number) => request.get('/product/' + id + '/work-spec/versions'),
   getVersion: (versionId: number) => request.get('/product/work-spec/versions/' + versionId),
   versionDiff: (versionId: number) =>

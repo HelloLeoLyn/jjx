@@ -55,17 +55,23 @@ public class ProductWorkSpecVersionService {
     /** 作业规范版本状态；新工单/新订单绑定只允许 PUBLISHED，历史读取按持久化 ID 不变。 */
     private static final String STATUS_PUBLISHED = "PUBLISHED";
     private static final String STATUS_RETIRED = "RETIRED";
+    /** 两步审核（任务码 dev-20261205-014）：待审核 / 已驳回。 */
+    private static final String STATUS_PENDING = "PENDING";
+    private static final String STATUS_REJECTED = "REJECTED";
 
     /** 列表筛选的制定状态（任务码 dev-20261205-013）：与前端 WorkSpecDraftState 取值一致。 */
     private static final String FILTER_UNPREPARED = "UNPREPARED";
     private static final String FILTER_PREPARING = "PREPARING";
     private static final String FILTER_FINALIZED = "FINALIZED";
+    private static final String FILTER_PENDING_REVIEW = "PENDING_REVIEW";
     private static final String FILTER_BASIS_CHANGED = "BASIS_CHANGED";
     private static final Set<String> FILTER_STATUSES = Set.of(
-            FILTER_UNPREPARED, FILTER_PREPARING, FILTER_FINALIZED, FILTER_BASIS_CHANGED);
+            FILTER_UNPREPARED, FILTER_PREPARING, FILTER_FINALIZED, FILTER_PENDING_REVIEW,
+            FILTER_BASIS_CHANGED);
 
     /** 制定状态派生值：工作态 JSON 的负责人/定版标记，列表筛选与展示共用同一口径。 */
-    private record DraftState(Long preparedById, String preparedByName, Long finalizedVersionId) {}
+    private record DraftState(Long preparedById, String preparedByName, Long finalizedVersionId,
+                              Long pendingVersionId, String pendingVersionNo) {}
 
     @org.springframework.beans.factory.annotation.Autowired private ProductWorkSpecService draftService;
 
@@ -108,7 +114,7 @@ public class ProductWorkSpecVersionService {
     private static final List<String> NOT_INCLUDED = List.of(
             "客供资料", "领料单", "油墨", "实际检测记录");
 
-    /** 发布新版本（产品内串行，避免并发产生重复版本号/混合快照）。 */
+    /** 兼容入口：一步定版（仅内部与历史测试使用；HTTP 入口已改为 submit + approve）。 */
     @Transactional(rollbackFor = Exception.class)
     public ProductWorkSpecVersion publish(Long productId, String changeSummary) {
         return publish(productId, changeSummary, null);
@@ -116,6 +122,20 @@ public class ProductWorkSpecVersionService {
 
     @Transactional(rollbackFor = Exception.class)
     public ProductWorkSpecVersion publish(Long productId, String changeSummary, String revision) {
+        return createVersion(productId, changeSummary, revision, STATUS_PUBLISHED);
+    }
+
+    /** 提交定版（任务码 dev-20261205-014）：负责人提交后生成待审核版本，审核通过才生效。 */
+    @Transactional(rollbackFor = Exception.class)
+    public ProductWorkSpecVersion submit(Long productId, String changeSummary, String revision) {
+        if (changeSummary == null || changeSummary.isBlank())
+            throw new BusinessException("请填写修订说明");
+        if (pendingVersion(productId) != null)
+            throw new BusinessException("已有待审核的定版，请等待审核或由审核人驳回");
+        return createVersion(productId, changeSummary, revision, STATUS_PENDING);
+    }
+
+    private ProductWorkSpecVersion createVersion(Long productId, String changeSummary, String revision, String status) {
         if (workSpecMapper.lock(productId) == null) {
             throw new BusinessException("产品不存在: " + productId);
         }
@@ -147,6 +167,18 @@ public class ProductWorkSpecVersionService {
         }
 
         if (draft.hasNonNull("projectMaterials")) draftService.requireProjectMaterialsAcknowledged(productId, draft, "定版");
+
+        // 提交定版的前置（任务码 dev-20261205-014）：无现行 BOM / 工艺路线硬拦；发行信息必填。
+        if (STATUS_PENDING.equals(status)) {
+            if (product.getCurrentBomId() == null)
+                throw new BusinessException("该产品没有现行 BOM，不能提交定版；请先在 BOM 管理设为现行");
+            if (product.getCurrentRouteId() == null)
+                throw new BusinessException("该产品没有现行工艺路线，不能提交定版；请先在工艺路线设为现行");
+            if (draft.path("issueUnit").asText("").isBlank())
+                throw new BusinessException("请填写发行单位");
+            if (draft.path("issueDate").asText("").isBlank())
+                throw new BusinessException("请填写发行日期");
+        }
 
         int seq = Math.toIntExact(versionMapper.selectCount(
                 Wrappers.<ProductWorkSpecVersion>lambdaQuery()
@@ -230,10 +262,10 @@ public class ProductWorkSpecVersionService {
         version.setOutputType("PRODUCT");
         version.setOutputId(productId);
         version.setVersionNo(versionNo);
-        version.setStatus(STATUS_PUBLISHED);
+        version.setStatus(status);
         version.setChangeSummary(changeSummary);
         version.setManifestHash(sha256(manifest));
-        version.setPublishedAt(publishedAt);
+        version.setPublishedAt(STATUS_PUBLISHED.equals(status) ? publishedAt : null);
         version.setPublishedBy(displayName());
         if (draft.hasNonNull("basedOnVersionId")) version.setBasedOnVersionId(draft.path("basedOnVersionId").asLong());
         version.setDeleted(0);
@@ -244,11 +276,151 @@ public class ProductWorkSpecVersionService {
             itemMapper.insert(item);
         }
         if (managed) {
-            ObjectNode finalized = draft.deepCopy(); finalized.put("finalizedVersionId", version.getId()); finalized.put("finalizedFromRevision", revision);
-            workSpecMapper.write(productId, finalized.toString());
-            draftService.recordOperation(productId, "定版 " + versionNo, draft, finalized);
+            ObjectNode next = draft.deepCopy();
+            if (STATUS_PENDING.equals(status)) {
+                next.put("pendingVersionId", version.getId());
+                next.put("pendingVersionNo", versionNo);
+                next.put("pendingRevision", revision == null ? "" : revision);
+                next.remove("rejectReason");
+                next.remove("rejectedVersionNo");
+                next.remove("rejectedAt");
+                workSpecMapper.write(productId, next.toString());
+                draftService.recordOperation(productId, "提交定版 " + versionNo, draft, next);
+            } else {
+                next.put("finalizedVersionId", version.getId());
+                next.put("finalizedFromRevision", revision);
+                workSpecMapper.write(productId, next.toString());
+                draftService.recordOperation(productId, "定版 " + versionNo, draft, next);
+            }
         }
         return version;
+    }
+
+    /** 提交前的服务端检查（任务码 dev-20261205-014）：阻断项与本次依据摘要；提交接口仍会重复校验。 */
+    @Transactional(readOnly = true)
+    public Map<String, Object> precheck(Long productId) {
+        Product product = productMapper.selectById(productId);
+        if (product == null) throw new BusinessException("产品不存在: " + productId);
+        String raw = workSpecMapper.read(productId);
+        ObjectNode draft = (ObjectNode) parseSafe(raw == null || raw.isBlank() ? "{}" : raw);
+        List<String> blockers = new ArrayList<>();
+        Long preparedById = draft.path("preparedById").isNumber() ? draft.path("preparedById").asLong() : null;
+        if (preparedById == null) blockers.add("尚未点击「制定规范」，没有制定负责人");
+        else if (!java.util.Objects.equals(preparedById, SecurityUtils.getUserId()))
+            blockers.add("只有当前制定负责人可以提交定版");
+        if (preparedById != null && draft.path("preparedByName").asText("").isBlank())
+            blockers.add("请先保存编制负责人");
+        if (product.getCurrentBomId() == null) blockers.add("该产品没有现行 BOM，不能提交定版");
+        if (product.getCurrentRouteId() == null) blockers.add("该产品没有现行工艺路线，不能提交定版");
+        if (draft.path("issueUnit").asText("").isBlank()) blockers.add("请填写发行单位");
+        if (draft.path("issueDate").asText("").isBlank()) blockers.add("请填写发行日期");
+        if (draft.hasNonNull("projectMaterials")) {
+            try {
+                draftService.requireProjectMaterialsAcknowledged(productId, draft, "定版");
+            } catch (BusinessException e) {
+                blockers.add(e.getMessage());
+            }
+        }
+        ProductWorkSpecVersion pending = pendingVersion(productId);
+        if (pending != null) blockers.add("已有待审核版本 " + pending.getVersionNo());
+        List<Map<String, Object>> basis = new ArrayList<>();
+        basis.add(basisValue("BOM", versionText(product.getCurrentBomId(), product.getCurrentBomVersion(), "无现行 BOM")));
+        basis.add(basisValue("工艺路线", versionText(product.getCurrentRouteId(), product.getCurrentRoutingVersion(), "无现行工艺路线")));
+        basis.add(basisValue("图纸", draft.path("draftAttachments").size() + " 张"));
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("blockers", blockers);
+        result.put("basis", basis);
+        return result;
+    }
+
+    private Map<String, Object> basisValue(String label, String value) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("label", label);
+        row.put("value", value);
+        return row;
+    }
+
+    /** 待审核版本（同一产品最多一条）。 */
+    private ProductWorkSpecVersion pendingVersion(Long productId) {
+        List<ProductWorkSpecVersion> rows = versionMapper.selectList(Wrappers.<ProductWorkSpecVersion>lambdaQuery()
+                .eq(ProductWorkSpecVersion::getProductId, productId)
+                .eq(ProductWorkSpecVersion::getStatus, STATUS_PENDING)
+                .last("LIMIT 1"));
+        return rows == null || rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** 审核通过（PENDING → PUBLISHED）：记录审核人/时间并冻结草稿。 */
+    @Transactional(rollbackFor = Exception.class)
+    public ProductWorkSpecVersion approve(Long versionId) {
+        requireReviewer();
+        ProductWorkSpecVersion version = versionMapper.selectById(versionId);
+        if (version == null) throw new BusinessException("版本不存在: " + versionId);
+        if (!STATUS_PENDING.equals(version.getStatus()))
+            throw new BusinessException("该版本不是待审核状态，不能审核通过");
+        Long productId = version.getProductId();
+        if (workSpecMapper.lock(productId) == null) throw new BusinessException("产品不存在: " + productId);
+        String raw = workSpecMapper.read(productId);
+        ObjectNode draft = (ObjectNode) parseSafe(raw == null || raw.isBlank() ? "{}" : raw);
+        if (!draft.hasNonNull("pendingVersionId") || draft.path("pendingVersionId").asLong() != versionId)
+            throw new BusinessException("待审核版本与当前草稿不一致，请驳回后重新提交");
+        List<ProductWorkSpecItem> items = itemMapper.selectByVersionId(versionId);
+        if (!compareSnapshots(parseSafe(specSnapshot(items)), parseSafe(raw)).isEmpty())
+            throw new BusinessException("待审核期间草稿已变化，请驳回后重新提交");
+        LocalDateTime now = LocalDateTime.now();
+        version.setStatus(STATUS_PUBLISHED);
+        version.setPublishedAt(now);
+        version.setReviewedBy(displayName());
+        version.setReviewedAt(now);
+        versionMapper.updateById(version);
+        ObjectNode next = draft.deepCopy();
+        next.put("finalizedVersionId", versionId);
+        next.put("finalizedFromRevision", draft.path("pendingRevision").asText(""));
+        clearPending(next);
+        workSpecMapper.write(productId, next.toString());
+        draftService.recordOperation(productId, "审核通过 " + version.getVersionNo(), draft, next);
+        return version;
+    }
+
+    /** 审核驳回（PENDING → REJECTED）：理由写版本行与工作态，草稿恢复可编辑。 */
+    @Transactional(rollbackFor = Exception.class)
+    public ProductWorkSpecVersion reject(Long versionId, String reason) {
+        requireReviewer();
+        if (reason == null || reason.isBlank()) throw new BusinessException("请填写驳回理由");
+        ProductWorkSpecVersion version = versionMapper.selectById(versionId);
+        if (version == null) throw new BusinessException("版本不存在: " + versionId);
+        if (!STATUS_PENDING.equals(version.getStatus()))
+            throw new BusinessException("该版本不是待审核状态，不能驳回");
+        Long productId = version.getProductId();
+        if (workSpecMapper.lock(productId) == null) throw new BusinessException("产品不存在: " + productId);
+        String raw = workSpecMapper.read(productId);
+        ObjectNode draft = (ObjectNode) parseSafe(raw == null || raw.isBlank() ? "{}" : raw);
+        LocalDateTime now = LocalDateTime.now();
+        version.setStatus(STATUS_REJECTED);
+        version.setReviewedBy(displayName());
+        version.setReviewedAt(now);
+        version.setRejectReason(reason);
+        versionMapper.updateById(version);
+        ObjectNode next = draft.deepCopy();
+        clearPending(next);
+        next.put("rejectReason", reason);
+        next.put("rejectedVersionNo", version.getVersionNo());
+        next.put("rejectedAt", now.toString());
+        workSpecMapper.write(productId, next.toString());
+        draftService.recordOperation(productId, "驳回 " + version.getVersionNo(), draft, next);
+        return version;
+    }
+
+    private void clearPending(ObjectNode draft) {
+        draft.remove("pendingVersionId");
+        draft.remove("pendingVersionNo");
+        draft.remove("pendingRevision");
+    }
+
+    private void requireReviewer() {
+        boolean reviewer = SecurityUtils.hasRole("engineering:review")
+                || SecurityUtils.hasRole("product:review")
+                || SecurityUtils.hasRole("admin");
+        if (!reviewer) throw new BusinessException("只有审核人（engineering:review）可以审核定版");
     }
 
     /** 某产品的发布版本列表（新→旧） */
@@ -322,6 +494,9 @@ public class ProductWorkSpecVersionService {
         }
         if (target.equals(version.getStatus())) {
             throw new BusinessException(alreadyMessage);
+        }
+        if (STATUS_PENDING.equals(version.getStatus()) || STATUS_REJECTED.equals(version.getStatus())) {
+            throw new BusinessException("待审核或已驳回的版本不能停用或恢复");
         }
         version.setStatus(target);
         version.setUpdateBy(displayName());
@@ -398,6 +573,8 @@ public class ProductWorkSpecVersionService {
             row.put("preparedById", draft.preparedById());
             row.put("preparedByName", draft.preparedByName());
             row.put("finalizedVersionId", draft.finalizedVersionId());
+            row.put("pendingVersionId", draft.pendingVersionId());
+            row.put("pendingVersionNo", draft.pendingVersionNo());
             if (latest == null) {
                 row.put("latestVersionId", null);
                 row.put("latestVersionNo", null);
@@ -507,6 +684,8 @@ public class ProductWorkSpecVersionService {
         Long preparedById = null;
         String preparedByName = null;
         Long finalizedVersionId = null;
+        Long pendingVersionId = null;
+        String pendingVersionNo = null;
         if (raw != null && !raw.isBlank()) {
             try {
                 JsonNode spec = json.readTree(raw);
@@ -514,12 +693,14 @@ public class ProductWorkSpecVersionService {
                     if (spec.path("preparedById").isNumber()) preparedById = spec.path("preparedById").asLong();
                     if (spec.path("preparedByName").isTextual()) preparedByName = spec.path("preparedByName").asText();
                     if (spec.path("finalizedVersionId").isNumber()) finalizedVersionId = spec.path("finalizedVersionId").asLong();
+                    if (spec.path("pendingVersionId").isNumber()) pendingVersionId = spec.path("pendingVersionId").asLong();
+                    if (spec.path("pendingVersionNo").isTextual()) pendingVersionNo = spec.path("pendingVersionNo").asText();
                 }
             } catch (Exception ignored) {
                 // 状态列失败不阻塞版本状态；前端按「状态未知」展示。
             }
         }
-        return new DraftState(preparedById, preparedByName, finalizedVersionId);
+        return new DraftState(preparedById, preparedByName, finalizedVersionId, pendingVersionId, pendingVersionNo);
     }
 
     private List<Long> filterBySpecStatus(List<Long> ids, Map<Long, DraftState> states, String specStatus) {
@@ -533,7 +714,9 @@ public class ProductWorkSpecVersionService {
             }
             return switch (specStatus) {
                 case FILTER_FINALIZED -> state.finalizedVersionId() != null;
-                case FILTER_PREPARING -> state.preparedById() != null && state.finalizedVersionId() == null;
+                case FILTER_PENDING_REVIEW -> state.pendingVersionId() != null && state.finalizedVersionId() == null;
+                case FILTER_PREPARING -> state.preparedById() != null && state.finalizedVersionId() == null
+                        && state.pendingVersionId() == null;
                 default -> state.preparedById() == null && state.finalizedVersionId() == null;
             };
         }).toList();

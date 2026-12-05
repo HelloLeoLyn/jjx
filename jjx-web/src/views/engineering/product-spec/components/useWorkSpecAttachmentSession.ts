@@ -87,15 +87,18 @@ export function createWorkSpecAttachmentSession(productId: Ref<number>, productC
   })
   // 状态由定版标记和负责人派生，复用既有版本枚举之外不引入状态码。
   const finalized = computed(() => !!spec.value.finalizedVersionId)
+  /** 两步审核（任务码 dev-20261205-014）：已提交待审核期间草稿只读。 */
+  const pending = computed(() => !!spec.value.pendingVersionId)
   const isOwner = computed(
     () => !!spec.value.preparedById && spec.value.preparedById === user.userId
   )
-  const canWrite = computed(() => isOwner.value && !finalized.value)
+  const canWrite = computed(() => isOwner.value && !finalized.value && !pending.value)
   const canClaim = computed(
     () =>
       ready.value &&
       !spec.value.preparedById &&
       !finalized.value &&
+      !pending.value &&
       user.hasPermission('engineering:spec:edit')
   )
   const canTransfer = computed(
@@ -112,11 +115,19 @@ export function createWorkSpecAttachmentSession(productId: Ref<number>, productC
   )
   const transferLabel = computed(() => (isOwner.value ? '转交' : '改派'))
   const stateLabel = computed(() =>
-    finalized.value ? '已定版' : spec.value.preparedById ? '制定中' : '待制定'
+    finalized.value
+      ? '已定版'
+      : pending.value
+        ? '待审核'
+        : spec.value.preparedById
+          ? '制定中'
+          : '待制定'
   )
   const ownerLabel = computed(() => spec.value.preparedByName || '未指定')
   const readOnlyReason = computed(() =>
-    finalized.value
+    pending.value
+      ? `已提交定版${spec.value.pendingVersionNo ? ' ' + spec.value.pendingVersionNo : ''}，审核通过前不能修改；被驳回后可继续编辑`
+      : finalized.value
       ? '作业规范已定版，请升级新版本后修改'
       : !spec.value.preparedById
         ? '作业规范待制定，请有权限的用户点击制定规范'
@@ -555,6 +566,7 @@ export function createWorkSpecAttachmentSession(productId: Ref<number>, productC
     transferLabel,
     stateLabel,
     finalized,
+    pending,
     claim: () => ownershipAction(),
     transfer,
     ownerLabel,

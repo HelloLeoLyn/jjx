@@ -356,6 +356,7 @@ function specState(row: any): string | null {
   if (statusLoading.value) return null
   if (isStatusUnknown(row)) return WorkSpecDraftState.UNKNOWN.value
   const info = specInfo(row)
+  if (info.pendingVersionNo) return WorkSpecDraftState.PENDING_REVIEW.value
   if (info.finalizedVersionId) return WorkSpecDraftState.FINALIZED.value
   if (info.preparedById) return WorkSpecDraftState.PREPARING.value
   return WorkSpecDraftState.UNPREPARED.value

@@ -1,0 +1,195 @@
+package com.jjx.product.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jjx.common.exception.BusinessException;
+import com.jjx.common.utils.Sha256Utils;
+import com.jjx.product.domain.entity.Product;
+import com.jjx.product.domain.entity.ProductWorkSpecItem;
+import com.jjx.product.domain.entity.ProductWorkSpecVersion;
+import com.jjx.product.mapper.EngineeringRoutingItemMapper;
+import com.jjx.product.mapper.ProductMapper;
+import com.jjx.product.mapper.ProductWorkSpecItemMapper;
+import com.jjx.product.mapper.ProductWorkSpecMapper;
+import com.jjx.product.mapper.ProductWorkSpecVersionMapper;
+import com.jjx.system.mapper.SysAttachmentMapper;
+import com.jjx.system.mapper.SysAttachmentRefMapper;
+import com.jjx.system.utils.SecurityUtils;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.MockedStatic;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
+
+/**
+ * 定版两步审核（任务码 dev-20261205-014）：
+ * 提交生成 PENDING 并冻结快照、审核通过才 PUBLISHED、驳回置 REJECTED 并恢复草稿可编辑；
+ * 无现行 BOM/工艺路线时提交被硬拦。
+ */
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class ProductWorkSpecVersionReviewTest {
+
+    @Mock ProductWorkSpecMapper workSpecMapper;
+    @Mock ProductMapper productMapper;
+    @Mock SysAttachmentMapper attachmentMapper;
+    @Mock ProductWorkSpecVersionMapper versionMapper;
+    @Mock ProductWorkSpecItemMapper itemMapper;
+    @Mock WorkSpecDocsetSnapshotService docsetSnapshotService;
+    @Mock SysAttachmentRefMapper attachmentRefMapper;
+    @Mock ProductWorkSpecService draftService;
+
+    ProductWorkSpecVersionService service;
+    MockedStatic<SecurityUtils> actor;
+    ObjectMapper json = new ObjectMapper();
+
+    @AfterEach void closeActor() { actor.close(); }
+
+    @BeforeEach
+    void setUp() {
+        actor = mockStatic(SecurityUtils.class);
+        actor.when(SecurityUtils::getUserId).thenReturn(7L);
+        actor.when(SecurityUtils::getRealName).thenReturn("审核员甲");
+        actor.when(() -> SecurityUtils.hasRole(anyString()))
+                .thenAnswer(inv -> "engineering:review".equals(inv.getArgument(0)));
+        service = new ProductWorkSpecVersionService(workSpecMapper, productMapper, attachmentMapper,
+                versionMapper, itemMapper, docsetSnapshotService, attachmentRefMapper, json,
+                mock(EngineeringRoutingItemMapper.class));
+        ReflectionTestUtils.setField(service, "draftService", draftService);
+    }
+
+    private Product product(boolean withRoute) {
+        Product product = new Product();
+        product.setProductId(3L);
+        product.setProductCode("YL1025PWOO");
+        product.setProductName("面膜异形提手");
+        product.setCurrentBomId(1L);
+        product.setCurrentBomVersion("V1.0");
+        if (withRoute) {
+            product.setCurrentRouteId(2L);
+            product.setCurrentRoutingVersion("V1.0");
+        }
+        return product;
+    }
+
+    private void stubSnapshot() {
+        when(docsetSnapshotService.build(any(), anyString(), any(), any(), any())).thenReturn(
+                new WorkSpecDocsetSnapshotService.DocsetSnapshot("{\"schemaVersion\":1}", "manifest-hash",
+                        List.of(), List.of(), 0, 0));
+    }
+
+    private String draftRaw(boolean withPending) {
+        String base = "{\"preparedById\":7,\"preparedByName\":\"工程甲\",\"draftManaged\":true,"
+                + "\"issueUnit\":\"工程部\",\"issueDate\":\"2026-12-05\"";
+        return withPending
+                ? base + ",\"pendingVersionId\":11,\"pendingVersionNo\":\"V1.0\",\"pendingRevision\":\"rev-1\"}"
+                : base + "}";
+    }
+
+    private void stubSubmitBase(boolean withRoute) {
+        when(workSpecMapper.lock(3L)).thenReturn(new HashMap<>(Map.of("product_id", 3L)));
+        when(productMapper.selectById(3L)).thenReturn(product(withRoute));
+        when(attachmentMapper.selectList(any())).thenReturn(List.of());
+        when(versionMapper.selectCount(any())).thenReturn(0L);
+        stubSnapshot();
+    }
+
+    @Test
+    void submitCreatesPendingVersionAndFreezesDraft() {
+        stubSubmitBase(true);
+        String raw = draftRaw(false);
+        when(workSpecMapper.read(3L)).thenReturn(raw);
+
+        ProductWorkSpecVersion version = service.submit(3L, "冲型压力 80→85", Sha256Utils.ofText(raw));
+
+        assertEquals("PENDING", version.getStatus());
+        assertNull(version.getPublishedAt());
+        assertEquals("审核员甲", version.getPublishedBy());
+        ArgumentCaptor<String> written = ArgumentCaptor.forClass(String.class);
+        verify(workSpecMapper).write(eq(3L), written.capture());
+        assertTrue(written.getValue().contains("\"pendingVersionId\""));
+        assertFalse(written.getValue().contains("finalizedVersionId"));
+        verify(itemMapper, atLeastOnce()).insert(any(ProductWorkSpecItem.class));
+    }
+
+    @Test
+    void submitRejectedWhenProductHasNoCurrentRoute() {
+        stubSubmitBase(false);
+        String raw = draftRaw(false);
+        when(workSpecMapper.read(3L)).thenReturn(raw);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.submit(3L, "冲型压力 80→85", Sha256Utils.ofText(raw)));
+        assertTrue(error.getMessage().contains("工艺路线"));
+        verify(versionMapper, never()).insert(any(ProductWorkSpecVersion.class));
+    }
+
+    @Test
+    void approvePublishesPendingVersionAndFinalizesDraft() {
+        ProductWorkSpecVersion pending = new ProductWorkSpecVersion();
+        pending.setId(11L);
+        pending.setProductId(3L);
+        pending.setVersionNo("V1.0");
+        pending.setStatus("PENDING");
+        when(versionMapper.selectById(11L)).thenReturn(pending);
+        when(workSpecMapper.lock(3L)).thenReturn(new HashMap<>(Map.of("product_id", 3L)));
+        String raw = draftRaw(true);
+        when(workSpecMapper.read(3L)).thenReturn(raw);
+        ProductWorkSpecItem item = new ProductWorkSpecItem();
+        item.setResourceType("SPEC_JSON");
+        item.setSnapshotJson("{\"preparedById\":7,\"preparedByName\":\"工程甲\"}");
+        when(itemMapper.selectByVersionId(11L)).thenReturn(List.of(item));
+
+        ProductWorkSpecVersion approved = service.approve(11L);
+
+        assertEquals("PUBLISHED", approved.getStatus());
+        assertEquals("审核员甲", approved.getReviewedBy());
+        assertNotNull(approved.getPublishedAt());
+        ArgumentCaptor<String> written = ArgumentCaptor.forClass(String.class);
+        verify(workSpecMapper).write(eq(3L), written.capture());
+        assertTrue(written.getValue().contains("\"finalizedVersionId\":11"));
+        assertFalse(written.getValue().contains("pendingVersionId"));
+    }
+
+    @Test
+    void rejectRestoresDraftAndKeepsReason() {
+        ProductWorkSpecVersion pending = new ProductWorkSpecVersion();
+        pending.setId(11L);
+        pending.setProductId(3L);
+        pending.setVersionNo("V1.0");
+        pending.setStatus("PENDING");
+        when(versionMapper.selectById(11L)).thenReturn(pending);
+        when(workSpecMapper.lock(3L)).thenReturn(new HashMap<>(Map.of("product_id", 3L)));
+        when(workSpecMapper.read(3L)).thenReturn(draftRaw(true));
+
+        ProductWorkSpecVersion rejected = service.reject(11L, "BOM 尚未设为现行");
+
+        assertEquals("REJECTED", rejected.getStatus());
+        assertEquals("BOM 尚未设为现行", rejected.getRejectReason());
+        ArgumentCaptor<String> written = ArgumentCaptor.forClass(String.class);
+        verify(workSpecMapper).write(eq(3L), written.capture());
+        assertTrue(written.getValue().contains("BOM 尚未设为现行"));
+        assertFalse(written.getValue().contains("pendingVersionId"));
+    }
+
+    @Test
+    void approveRequiresReviewerRole() {
+        actor.when(() -> SecurityUtils.hasRole(anyString())).thenReturn(false);
+        BusinessException error = assertThrows(BusinessException.class, () -> service.approve(11L));
+        assertTrue(error.getMessage().contains("审核人"));
+    }
+}
