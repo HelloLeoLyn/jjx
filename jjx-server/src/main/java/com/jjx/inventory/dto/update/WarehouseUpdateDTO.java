@@ -17,4 +17,6 @@ public class WarehouseUpdateDTO {
     private String contactPhone;
     private Integer sortOrder;
     private String status;
+    /** 备注（表 inventory_warehouse.remark） */
+    private String remark;
 }

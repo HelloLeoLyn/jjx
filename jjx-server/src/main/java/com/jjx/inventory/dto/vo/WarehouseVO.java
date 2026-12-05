@@ -19,6 +19,7 @@ public class WarehouseVO {
     private String contactPhone;
     private Integer sortOrder;
     private String status;
+    private String remark;
     private String createBy;
     private String createByName;
     private LocalDateTime createTime;
