@@ -19,6 +19,7 @@ import {
   type WorkSpecAttachment,
 } from '@/api/product/workSpec'
 import { ElMessageBox, ElSelect, ElOption } from 'element-plus'
+import { WorkSpecDraftState } from '@/enums/product/workSpec'
 import request from '@/utils/request'
 import { useUserStore } from '@/store/modules/user'
 import { useAttachmentDocTypes } from '@/components/attachment/useAttachmentDocTypes'
@@ -49,16 +50,35 @@ export interface WorkSpecSaveCheck {
   message: string
 }
 
+/** 会话选项：图片库维护用 engineering:drawing:edit 且只提交附件清单（dev-20261205-020）。 */
+export interface WorkSpecSessionOptions {
+  /** 可编辑权限点；默认作业规范的 engineering:spec:edit。 */
+  editPerm?: string
+  /** 图片库维护：不要求是制定负责人，保存只提交附件清单。 */
+  imageMaintenance?: boolean
+}
+
 /** 每个产品容器一份会话；正文、结构图和图集共享完整草稿保存边界。 */
-export function useWorkSpecAttachmentSession(productId: Ref<number>, productCode: Ref<string>) {
-  const inherited = inject(key, undefined)
+export function useWorkSpecAttachmentSession(
+  productId: Ref<number>,
+  productCode: Ref<string>,
+  options: WorkSpecSessionOptions = {}
+) {
+  // 图片库维护是独立入口，既不继承也不占用作业规范容器的共享会话。
+  const standalone = !!(options.editPerm || options.imageMaintenance)
+  const inherited = standalone ? undefined : inject(key, undefined)
   if (inherited) return inherited
-  const draft = createWorkSpecAttachmentSession(productId, productCode)
-  provide(key, draft)
+  const draft = createWorkSpecAttachmentSession(productId, productCode, options)
+  if (!standalone) provide(key, draft)
   return draft
 }
 
-export function createWorkSpecAttachmentSession(productId: Ref<number>, productCode: Ref<string>) {
+export function createWorkSpecAttachmentSession(
+  productId: Ref<number>,
+  productCode: Ref<string>,
+  options: WorkSpecSessionOptions = {}
+) {
+  const imageMaintenance = options.imageMaintenance === true
   const spec = ref<ProductWorkSpec>(normalizeWorkSpec())
   const user = useUserStore()
   const loading = ref(false)
@@ -81,7 +101,7 @@ export function createWorkSpecAttachmentSession(productId: Ref<number>, productC
     sourceId: productId,
     rowLevel: true,
     autoLoad: false,
-    editPerm: 'engineering:spec:edit',
+    editPerm: options.editPerm || 'engineering:spec:edit',
     viewPerm: 'product:view',
     locked: computed(() => loading.value || saving.value || confirming.value || !ready.value),
   })
@@ -92,7 +112,12 @@ export function createWorkSpecAttachmentSession(productId: Ref<number>, productC
   const isOwner = computed(
     () => !!spec.value.preparedById && spec.value.preparedById === user.userId
   )
-  const canWrite = computed(() => isOwner.value && !finalized.value && !pending.value)
+  // 图片库维护：engineering:drawing:edit 即可改附件，不要求是制定负责人（dev-20261205-020）。
+  const canWrite = computed(() =>
+    imageMaintenance
+      ? !finalized.value && !pending.value
+      : isOwner.value && !finalized.value && !pending.value
+  )
   const canClaim = computed(
     () =>
       ready.value &&
@@ -114,15 +139,17 @@ export function createWorkSpecAttachmentSession(productId: Ref<number>, productC
         user.permissions.includes('*:*:*'))
   )
   const transferLabel = computed(() => (isOwner.value ? '转交' : '改派'))
-  const stateLabel = computed(() =>
+  const draftState = computed(() =>
     finalized.value
-      ? '已定版'
+      ? WorkSpecDraftState.FINALIZED
       : pending.value
-        ? '待审核'
+        ? WorkSpecDraftState.PENDING_REVIEW
         : spec.value.preparedById
-          ? '制定中'
-          : '待制定'
+          ? WorkSpecDraftState.PREPARING
+          : WorkSpecDraftState.UNPREPARED
   )
+  const stateLabel = computed(() => WorkSpecDraftState.getLabel(draftState.value.value))
+  const stateTagType = computed(() => WorkSpecDraftState.getTagProps(draftState.value.value).type)
   const ownerLabel = computed(() => spec.value.preparedByName || '未指定')
   const readOnlyReason = computed(() =>
     pending.value
@@ -130,8 +157,8 @@ export function createWorkSpecAttachmentSession(productId: Ref<number>, productC
       : finalized.value
       ? '作业规范已定版，请升级新版本后修改'
       : !spec.value.preparedById
-        ? '作业规范待制定，请有权限的用户点击制定规范'
-        : isOwner.value
+        ? '作业规范待制定，需先由有作业规范编辑权限的同事制定规范'
+        : imageMaintenance || isOwner.value
           ? ''
           : `当前由 ${ownerLabel.value} 制定，你只能查看`
   )
@@ -240,7 +267,7 @@ export function createWorkSpecAttachmentSession(productId: Ref<number>, productC
     options: { refreshTypes?: boolean } = {}
   ): Promise<WorkSpecSaveCheck> {
     if (!ready.value) return { ok: false, message: '草稿尚未就绪，请稍后重试' }
-    if (!isOwner.value)
+    if (!imageMaintenance && !isOwner.value)
       return { ok: false, message: readOnlyReason.value || '当前不是制定负责人，不能保存' }
     if (!session.canEdit.value) return { ok: false, message: '无草稿编辑权限' }
     if (options.refreshTypes || !session.documentTypes.value.length) {
@@ -330,6 +357,7 @@ export function createWorkSpecAttachmentSession(productId: Ref<number>, productC
         preparedById: spec.value.preparedById,
         spec: content ? workSpecContent(content) : undefined,
         attachments: manifest.value,
+        imageMaintenance: imageMaintenance || undefined,
       }
       const response = await productWorkSpecApi.saveDraft(
         id,
@@ -565,6 +593,9 @@ export function createWorkSpecAttachmentSession(productId: Ref<number>, productC
     canTransfer,
     transferLabel,
     stateLabel,
+    stateTagType,
+    draftState,
+    imageMaintenance,
     finalized,
     pending,
     claim: () => ownershipAction(),

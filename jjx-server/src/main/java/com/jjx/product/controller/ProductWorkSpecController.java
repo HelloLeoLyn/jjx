@@ -2,6 +2,7 @@ package com.jjx.product.controller;
 
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import cn.dev33.satoken.annotation.SaMode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.core.result.Result;
 import com.jjx.product.domain.dto.ProductWorkSpecDTO;
@@ -81,7 +82,7 @@ public class ProductWorkSpecController {
     }
 
     @PutMapping("/draft")
-    @SaCheckPermission("engineering:spec:edit")
+    @SaCheckPermission(value = {"engineering:spec:edit", "engineering:drawing:edit"}, mode = SaMode.OR)
     public Result<ObjectNode> saveDraft(@PathVariable Long productId, @Validated @RequestBody ProductWorkSpecDraftDTO dto) {
         return Result.success(service.saveDraft(productId, dto));
     }

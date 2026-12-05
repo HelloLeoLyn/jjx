@@ -361,6 +361,8 @@ export const productWorkSpecApi = {
       preparedById?: number
       spec?: ReturnType<typeof workSpecContent>
       attachments: WorkSpecAttachment[]
+      /** 图片库维护（engineering:drawing:edit）：只提交附件清单，后端按该标记放宽负责人校验。 */
+      imageMaintenance?: boolean
     }
   ) => {
     return (async () => {

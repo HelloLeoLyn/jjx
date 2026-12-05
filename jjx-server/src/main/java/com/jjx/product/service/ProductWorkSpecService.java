@@ -155,13 +155,28 @@ public class ProductWorkSpecService {
     @Transactional(rollbackFor = Exception.class)
     public ObjectNode saveDraft(Long id, ProductWorkSpecDraftDTO input) {
         // 本次保存创建的附件引用日志跟随作业规范模块，不改产品模块其它附件日志。
-        return AttachmentRefOperationLogRecorder.withModule(WORK_SPEC_MODULE, () -> doSaveDraft(id, input));
+        return AttachmentRefOperationLogRecorder.withModule(WORK_SPEC_MODULE, () -> {
+            // 图片库维护（engineering:drawing:edit）只放宽本次保存内 work_spec 来源的附件权限，不改变其它入口。
+            if (!Boolean.TRUE.equals(input.getImageMaintenance())) return doSaveDraft(id, input);
+            com.jjx.common.context.ImageMaintenanceContext.begin();
+            try {
+                return doSaveDraft(id, input);
+            } finally {
+                com.jjx.common.context.ImageMaintenanceContext.end();
+            }
+        });
     }
 
     private ObjectNode doSaveDraft(Long id, ProductWorkSpecDraftDTO input) {
         String previous = raw(lock(id));
         checkRevision(input.getRevision(), previous);
         ObjectNode old = parse(previous);
+        // 待审核期间草稿只读：作业规范保存与图片库维护两个入口都在这里拦（dev-20261205-020）。
+        if (old.hasNonNull("pendingVersionId"))
+            throw new BusinessException("作业规范已提交审核，审核通过前不能修改草稿附件");
+        // 图片库维护只提交附件清单，不接受正文，避免借用该入口改作业规范正文。
+        boolean imageMaintenance = Boolean.TRUE.equals(input.getImageMaintenance());
+        if (imageMaintenance) input.setSpec(null);
         ObjectNode next = input.getSpec() == null ? old.deepCopy() : json.valueToTree(input.getSpec());
         next.remove(List.of("revision", "confirmedBy", "confirmedAt", "confirmedSource"));
         for (String key : List.of("printRemarks", "colorCheck", "basedOnVersionId", "finalizedVersionId", "finalizedFromRevision"))
@@ -171,8 +186,11 @@ public class ProductWorkSpecService {
 
         next.put("draftManaged", true);
         requireImageWrite(old, input);
-        if (inkBatches != null) inkBatches.reconcileSpec(old, next);
-        checkProjectMaterials(id, next, input.getSpec() == null ? null : input.getSpec().getProjectMaterialsAcknowledgement(), "保存");
+        // 图片库维护只动附件，不触发正文侧的墨水批次重算与项目材料确认门槛。
+        if (!imageMaintenance) {
+            if (inkBatches != null) inkBatches.reconcileSpec(old, next);
+            checkProjectMaterials(id, next, input.getSpec() == null ? null : input.getSpec().getProjectMaterialsAcknowledgement(), "保存");
+        }
         if (input.getPreparedById() != null && !Objects.equals(input.getPreparedById(), old.path("preparedById").asLong()))
             throw new BusinessException("请使用转交/改派操作变更负责人");
         next.set("preparedById", old.get("preparedById"));
@@ -229,69 +247,6 @@ public class ProductWorkSpecService {
             recordOperation(id, "保存草稿", old, next);
         }
         return response(id, mapper.read(id));
-    }
-
-    /** 图片库专用：改草稿内某个附件的资料类型（engineering:drawing:edit）。 */
-    @Transactional(rollbackFor = Exception.class)
-    public ObjectNode updateImageAttachmentType(Long productId, Long attachmentId, String documentType) {
-        // 任务码 dev-20261204-021：上传不再要求先制定规范；文件先进工作态清单，制定规范时自动带上。
-        ObjectNode draft = get(productId);
-        List<ProductWorkSpecDraftDTO.File> files = draftFileList(draft);
-        boolean found = false;
-        for (ProductWorkSpecDraftDTO.File file : files) {
-            if (file.getAttachmentId().equals(attachmentId)) {
-                file.setDocumentType(documentType == null ? "" : documentType.trim());
-                found = true;
-                break;
-            }
-        }
-        if (!found) throw new BusinessException("该文件不在当前作业规范草稿中，不能在这里改类型");
-        return saveImageManifest(productId, draft, files);
-    }
-
-    /** 图片库专用：把已上传的附件追加进草稿（engineering:drawing:edit）。 */
-    @Transactional(rollbackFor = Exception.class)
-    public ObjectNode appendImageAttachments(Long productId, List<ProductWorkSpecDraftDTO.File> items) {
-        if (items == null || items.isEmpty()) throw new BusinessException("请选择要加入的文件");
-        // 任务码 dev-20261204-021：上传不再要求先制定规范。
-        ObjectNode draft = get(productId);
-        List<ProductWorkSpecDraftDTO.File> files = draftFileList(draft);
-        java.util.Set<Long> existing = new java.util.HashSet<>();
-        for (ProductWorkSpecDraftDTO.File file : files) existing.add(file.getAttachmentId());
-        for (ProductWorkSpecDraftDTO.File item : items) {
-            if (item.getAttachmentId() == null || !existing.add(item.getAttachmentId()))
-                throw new BusinessException("附件清单存在空项或重复文件");
-            item.setDocumentType(item.getDocumentType() == null ? "" : item.getDocumentType().trim());
-            files.add(item);
-        }
-        return saveImageManifest(productId, draft, files);
-    }
-
-    private ObjectNode saveImageManifest(Long productId, ObjectNode draft, List<ProductWorkSpecDraftDTO.File> files) {
-        ProductWorkSpecDraftDTO dto = new ProductWorkSpecDraftDTO();
-        dto.setRevision(draft.path("revision").asText());
-        dto.setAttachments(files);
-        dto.setImageMaintenance(true);
-        com.jjx.common.context.ImageMaintenanceContext.begin();
-        try {
-            return saveDraft(productId, dto);
-        } finally {
-            com.jjx.common.context.ImageMaintenanceContext.end();
-        }
-    }
-
-    private List<ProductWorkSpecDraftDTO.File> draftFileList(ObjectNode draft) {
-        List<ProductWorkSpecDraftDTO.File> files = new java.util.ArrayList<>();
-        for (JsonNode entry : draft.path("draftAttachments")) {
-            ProductWorkSpecDraftDTO.File file = new ProductWorkSpecDraftDTO.File();
-            file.setAttachmentId(entry.path("attachmentId").asLong());
-            file.setDocumentType(entry.path("documentType").asText(""));
-            file.setDisplayName(entry.path("displayName").asText(""));
-            file.setRemark(entry.path("remark").asText(""));
-            file.setPrint(entry.path("print").asBoolean(true));
-            files.add(file);
-        }
-        return files;
     }
 
     @Transactional(rollbackFor = Exception.class)

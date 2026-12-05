@@ -527,4 +527,28 @@ class WorkSpecDraftLifecycleTest {
         assertThrows(BusinessException.class, () -> tx.execute(status -> drafts.saveDraft(1L,stale)));
         assertEquals(before,mapper.read(1L));
     }
+    @Test void pendingReviewBlocksDraftAttachmentChanges() throws Exception {
+        save(11L);
+        ObjectNode value = (ObjectNode) json.readTree(mapper.read(1L));
+        value.put("pendingVersionId", 1L);
+        value.put("pendingVersionNo", "V1");
+        mapper.write(1L, value.toString());
+        var input = input(11L);
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> tx.execute(status -> drafts.saveDraft(1L, input)));
+        assertTrue(error.getMessage().contains("审核"), error.getMessage());
+    }
+
+    @Test void imageMaintenanceSavesAttachmentsWithoutBeingOwner() throws Exception {
+        save(11L);
+        actor.when(SecurityUtils::getUserId).thenReturn(8L);
+        try (var permission = mockStatic(cn.dev33.satoken.stp.StpUtil.class)) {
+            permission.when(() -> cn.dev33.satoken.stp.StpUtil.hasPermission("engineering:drawing:edit")).thenReturn(true);
+            var input = input(11L, 12L);
+            input.setImageMaintenance(true);
+            tx.execute(status -> drafts.saveDraft(1L, input));
+        }
+        assertEquals(2, count("draft_ref"));
+        assertEquals(7L, json.readTree(mapper.read(1L)).path("preparedById").asLong());
+    }
 }

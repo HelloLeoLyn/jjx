@@ -19,10 +19,9 @@
       show-icon
     />
     <div class="draft-actions">
-      <el-tag
-        :type="draft.spec.value.finalizedVersionId && !draft.dirty.value ? 'success' : 'warning'"
-        >{{ draft.stateLabel.value }}</el-tag
-      >
+      <el-tag :type="draft.dirty.value ? 'warning' : draft.stateTagType.value">{{
+        draft.stateLabel.value
+      }}</el-tag>
       <span>制定负责人</span>
       <span>{{ draft.ownerLabel.value }}</span>
       <el-button
@@ -44,14 +43,29 @@
         :loading="draft.saving.value"
         :disabled="!draft.ready.value || draft.busy.value"
         @click="save"
-        >保存草稿</el-button
+        >{{ isImageLibrary ? '保存' : '保存草稿' }}</el-button
       >
       <el-button :disabled="draft.busy.value" @click="history">操作记录</el-button>
       <el-button v-if="draft.dirty.value" :disabled="draft.busy.value" @click="cancel"
         >取消未保存改动</el-button
       >
     </div>
-    <p>附件随作业规范一起定版。新版移除附件不会删除旧版文件。</p>
+    <el-alert
+      v-if="isImageLibrary && draft.ready.value && !draft.spec.value.preparedById && !draft.canClaim.value"
+      type="info"
+      :closable="false"
+      show-icon
+      title="该产品还没有制定作业规范负责人，需先由有作业规范编辑权限的同事制定规范，之后才能在这里维护图片。"
+    >
+      <el-button link type="primary" @click="goWorkSpec">去产品作业规范</el-button>
+    </el-alert>
+    <p>
+      {{
+        isImageLibrary
+          ? '图片加入作业规范草稿，点「保存」后才生效；新版移除附件不会删除旧版文件。'
+          : '附件随作业规范一起定版。新版移除附件不会删除旧版文件。'
+      }}
+    </p>
     <div v-if="canEditSpec" class="draft-actions">
       <span v-if="!uploadTypeAvailable" class="upload-type-hint"
         >资料类型不可用，暂不能上传，请重试加载</span
@@ -63,6 +77,8 @@
         :blocked-reason="uploadBlockedReason"
         :accept="acceptedFiles"
         :max-size-m-b="100"
+        :drop-zone="isImageLibrary"
+        :tip="isImageLibrary ? '可多选或把文件拖进来；上传后先加入清单，点「保存」才生效' : ''"
         @uploaded="uploaded"
       />
     </div>
@@ -87,6 +103,12 @@
           <el-button link type="primary" :disabled="draft.busy.value" @click="openFile(row)">{{
             row.displayName || row.fileName
           }}</el-button>
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" width="92" align="center">
+        <template #default="{ row }">
+          <el-tag v-if="isPending(row.attachmentId)" size="small" type="warning">待保存</el-tag>
+          <el-tag v-else size="small" type="success">已保存</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="资料类型" min-width="190"
@@ -165,6 +187,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useRouter } from 'vue-router'
 import { useUserStore } from '@/store/modules/user'
 import TraceTimeline from '@/components/TraceTimeline/index.vue'
 import type { PendingEntry } from '@/composables/useAttachmentRefs'
@@ -185,13 +208,25 @@ const props = withDefaults(
     showVersions?: boolean
     /** 列表「作业规范」入口以只读查看打开；编辑走「制定规范/继续制定」。 */
     viewOnly?: boolean
+    /** 工程图片页的图片库维护入口：按 engineering:drawing:edit 授权，只提交附件清单（dev-20261205-020）。 */
+    mode?: 'work-spec' | 'image-library'
   }>(),
-  { showVersions: true, viewOnly: false }
+  { showVersions: true, viewOnly: false, mode: 'work-spec' }
 )
 const emit = defineEmits<{ busy: [value: boolean]; loaded: [files: any[]]; updated: [] }>()
-const draft = useWorkSpecAttachmentSession(toRef(props, 'productId'), toRef(props, 'productCode'))
+const isImageLibrary = props.mode === 'image-library'
+const draft = useWorkSpecAttachmentSession(
+  toRef(props, 'productId'),
+  toRef(props, 'productCode'),
+  isImageLibrary ? { editPerm: 'engineering:drawing:edit', imageMaintenance: true } : {}
+)
 const user = useUserStore()
-const canEdit = computed(() => !props.viewOnly && user.hasPermission('product:edit'))
+const router = useRouter()
+const canEdit = computed(
+  () =>
+    !props.viewOnly &&
+    user.hasPermission(isImageLibrary ? 'engineering:drawing:edit' : 'product:edit')
+)
 const canEditSpec = computed(() => canEdit.value && draft.canWrite.value)
 // 两个工程入口均承接后端ENGINEERING_DOC有效字典；旧categories固定列表不再截断。
 const types = computed(() =>
@@ -222,6 +257,13 @@ function removeFile(row: any) {
 }
 function fileKind(row: any) {
   return detectFileKind(row.fileName || '', row.fileType || '')
+}
+/** 已上传但还没随草稿保存的文件（图片库维护用它显示待保存状态）。 */
+function isPending(attachmentId: number) {
+  return draft.session.pending.value.some((item: any) => item.attachmentId === attachmentId)
+}
+function goWorkSpec() {
+  router.push('/product/spec')
 }
 const typeLabel = (value?: string | null) =>
   types.value.find((type) => type.value === value)?.label || value || '未选择'
