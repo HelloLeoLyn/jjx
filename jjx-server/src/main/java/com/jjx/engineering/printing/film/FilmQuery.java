@@ -129,6 +129,49 @@ public class FilmQuery {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
+    /** 样式启用读模型：各归属单表读取，逐项给出缺失内容。 */
+    List<String> styleActivationIssues(long styleId) {
+        var issues = new ArrayList<String>();
+        var style = style(styleId);
+        if (style == null) return List.of("样式不存在");
+        if (Objects.toString(style.get("name"), "").isBlank()) issues.add("样式名称未填写");
+        if (Objects.toString(style.get("colorNo"), "").isBlank()) issues.add("色号未填写");
+        if (!(style.get("mesh") instanceof Number mesh) || mesh.intValue() <= 0) issues.add("目数未填写");
+        Object productId = style.get("productId");
+        if (!(productId instanceof Number product)) issues.add("未关联产品");
+        else {
+            var products = jdbc.queryForList("SELECT machine_model,product_status FROM product WHERE product_id=?", product.longValue());
+            if (products.isEmpty()) issues.add("关联产品不存在");
+            else {
+                var row = products.getFirst();
+                if (Objects.toString(row.get("machine_model"), "").isBlank()) issues.add("产品机种未填写");
+                int status = ((Number) row.get("product_status")).intValue();
+                if (status == com.jjx.product.enums.ProductEnums.Status.OBSOLETE.getValue()
+                        || status == com.jjx.product.enums.ProductEnums.Status.CANCELLED.getValue())
+                    issues.add("关联产品已停产或取消");
+            }
+        }
+        Object imageId = style.get("imageFileId");
+        if (!(imageId instanceof Number image)) issues.add("样式图片未上传");
+        else {
+            var files = jdbc.queryForList("SELECT biz_type,biz_id,file_type,deleted,upload_state FROM sys_attachment WHERE id=?", image.longValue());
+            if (files.isEmpty() || ((Number) files.getFirst().get("deleted")).intValue() != 0
+                    || !Objects.toString(files.getFirst().get("file_type"), "").startsWith("image/")
+                    || !"BOUND".equals(Objects.toString(files.getFirst().get("upload_state"), ""))
+                    || !"film-style".equals(Objects.toString(files.getFirst().get("biz_type"), ""))
+                    || !(files.getFirst().get("biz_id") instanceof Number owner && owner.longValue() == styleId))
+                issues.add("样式图片无效，请重新上传");
+        }
+        var filmIds = filmIdsOfStyle(styleId);
+        if (filmIds.isEmpty()) issues.add("未关联菲林档案");
+        else {
+            var statuses = jdbc.queryForList("SELECT status FROM film WHERE film_id IN (" + marks(filmIds.size()) + ")", filmIds.toArray());
+            if (statuses.stream().noneMatch(row -> "ACTIVE".equals(row.get("status"))))
+                issues.add("关联菲林档案均不可用");
+        }
+        return issues;
+    }
+
     List<Map<String, Object>> productsByIds(Collection<Long> productIds) {
         if (productIds == null || productIds.isEmpty()) return List.of();
         return jdbc.queryForList("SELECT product_id AS productId, product_code AS productCode, product_name AS productName "

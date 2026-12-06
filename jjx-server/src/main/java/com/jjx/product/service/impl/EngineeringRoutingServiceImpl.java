@@ -59,6 +59,8 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
 
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.jjx.engineering.printing.film.FilmService filmService;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringQuery filmQuery;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.jjx.engineering.printing.film.FilmPlateService filmPlates;
@@ -137,7 +139,7 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
 
         // 保存明细
         if (dto.getItems() != null && !dto.getItems().isEmpty()) {
-            saveItems(routing.getRoutingId(), dto.getItems());
+            saveItems(routing.getRoutingId(), dto.getItems(), Set.of());
             calculateHours(routing.getRoutingId());
         }
 
@@ -180,9 +182,10 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
             BeanUtil.copyProperties(dto, routing);
             routing.setUpdateTime(LocalDateTime.now());
             updateById(routing);
+            Set<Long> ownedDraftStyles = routeDraftStyleIds(routing.getRoutingId());
             routingDetailMapper.deleteByRoutingId(routing.getRoutingId());
             if (dto.getItems() != null && !dto.getItems().isEmpty()) {
-                saveItems(routing.getRoutingId(), dto.getItems());
+                saveItems(routing.getRoutingId(), dto.getItems(), ownedDraftStyles);
                 calculateHours(routing.getRoutingId());
             }
             log.info("更新工艺路线成功: {}", routing.getRoutingCode());
@@ -557,7 +560,7 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
 
         // 4. 明细写入新版本
         if (dto.getItems() != null && !dto.getItems().isEmpty()) {
-            saveItems(newRouting.getRoutingId(), dto.getItems());
+            saveItems(newRouting.getRoutingId(), dto.getItems(), routeDraftStyleIds(oldRouting.getRoutingId()));
             calculateHours(newRouting.getRoutingId());
         }
 
@@ -1061,9 +1064,10 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
      * 保存明细（支持组合工序）
      * 前端传的 groupId 是临时负数，需要替换为真实ID
      */
-    private void saveItems(Long routingId, List<EngineeringRoutingItemDTO> itemDTOs) {
+    private void saveItems(Long routingId, List<EngineeringRoutingItemDTO> itemDTOs, Set<Long> ownedDraftStyles) {
         if (itemDTOs == null || itemDTOs.isEmpty()) return;
         lockArtworkVersions(itemDTOs);
+        EngineeringRouting route = routingMapper.selectById(routingId);
 
         // 2026-09-05 父子结构落库：每个 dto = 一道工序（父行），children = 组合作业项（子行）
         // 兼容旧平铺数据：无 children 的行作为单作业父行直接落（process_id 自带）
@@ -1073,6 +1077,7 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         java.util.HashMap<String, Integer> nextOrderByCategory = new java.util.HashMap<>();
         java.util.Set<Long> printStyles = new java.util.LinkedHashSet<>();
         for (EngineeringRoutingItemDTO dto : itemDTOs) {
+            ensureManualPrintStyle(dto, route == null ? null : route.getProductId(), ownedDraftStyles);
             validateArtworkVersion(dto);
             collectPrintStyles(dto, printStyles);
             // 父行（工序）
@@ -1131,9 +1136,72 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
     /** 同一路线同一菲林样式只能出现一次；前端绕过勾选也在这里拒绝。 */
     private void collectPrintStyles(EngineeringRoutingItemDTO dto, java.util.Set<Long> seen) {
         if (dto == null) return;
-        if ("PRINT".equals(dto.getMajorCategory()) && dto.getFilmId() != null)
+        if ("PRINT".equals(dto.getMajorCategory()) && boundStyleId(dto.getFilmStyleJson()) > 0)
             collectPrintStyles(dto.getFilmId(), dto.getFilmStyleJson(), dto.getProcessName(), seen);
         if (dto.getChildren() != null) dto.getChildren().forEach(child -> collectPrintStyles(child, seen));
+    }
+
+    /** 手录行只生成草稿样式，不创建菲林档案；后续选择链时改用正式菲林快照。 */
+    private Set<Long> routeDraftStyleIds(Long routingId) {
+        Set<Long> ids = new HashSet<>();
+        for (var row : routingDetailMapper.selectList(new LambdaQueryWrapper<EngineeringRoutingItem>()
+                .eq(EngineeringRoutingItem::getRoutingId, routingId))) {
+            try {
+                JsonNode snapshot = ROUTING_DIFF_JSON.readTree(row.getFilmStyleJson() == null ? "{}" : row.getFilmStyleJson());
+                if (snapshot != null && "ROUTE_DRAFT".equals(snapshot.path("model").asText())) {
+                    long id = boundStyleId(row.getFilmStyleJson());
+                    if (id > 0) ids.add(id);
+                }
+            } catch (JsonProcessingException error) {
+                throw new BusinessException("已保存的菲林样式快照格式错误，请刷新路线");
+            }
+        }
+        return ids;
+    }
+
+    private void ensureManualPrintStyle(EngineeringRoutingItemDTO dto, Long productId, Set<Long> ownedDraftStyles) {
+        if (!"PRINT".equals(dto.getMajorCategory()) || dto.getFilmId() != null) return;
+        // 物料产出路线没有产品身份；沿用原草稿保存行为，由现有提交校验要求正式菲林绑定。
+        if (productId == null) return;
+        JsonNode previous;
+        try {
+            previous = ROUTING_DIFF_JSON.readTree(dto.getFilmStyleJson() == null ? "{}" : dto.getFilmStyleJson());
+        } catch (JsonProcessingException error) {
+            throw new BusinessException("菲林样式快照格式错误");
+        }
+        if (previous == null || !previous.isObject()) throw new BusinessException("菲林样式快照格式错误");
+        String model = previous.path("model").asText();
+        if (!model.isEmpty() && !"ROUTE_DRAFT".equals(model)) return;
+        Long styleId = "ROUTE_DRAFT".equals(model) ? previous.path("styles").path(0).path("styleId").asLong(0) : 0L;
+        if (styleId > 0 && !ownedDraftStyles.contains(styleId))
+            throw new BusinessException("手录菲林样式不属于当前工艺路线，请刷新后重试");
+        Integer revision = "ROUTE_DRAFT".equals(model)
+                ? previous.path("styles").path(0).path("revision").asInt(-1) : null;
+        String color = printColor(dto);
+        var style = filmService.ensureRouteDraftStyle(styleId, productId, dto.getProcessName(), color, revision);
+        var snapshot = ROUTING_DIFF_JSON.createObjectNode();
+        snapshot.put("model", "ROUTE_DRAFT");
+        var entry = snapshot.putArray("styles").addObject();
+        entry.put("styleId", ((Number) style.get("styleId")).longValue());
+        entry.put("styleNo", Objects.toString(style.get("styleNo"), ""));
+        entry.put("name", Objects.toString(style.get("name"), ""));
+        entry.put("colorNo", Objects.toString(style.get("colorNo"), ""));
+        entry.put("inkColor", Objects.toString(style.get("colorNo"), ""));
+        entry.put("revision", ((Number) style.get("revision")).intValue());
+        dto.setFilmStyleJson(snapshot.toString());
+    }
+
+    private String printColor(EngineeringRoutingItemDTO dto) {
+        try {
+            JsonNode requirements = ROUTING_DIFF_JSON.readTree(dto.getPrintRequirements() == null ? "{}" : dto.getPrintRequirements());
+            JsonNode styles = requirements.path("styles");
+            if (styles.isArray() && styles.size() == 1 && styles.get(0).has("inkColor"))
+                return styles.get(0).path("inkColor").asText("");
+            JsonNode params = ROUTING_DIFF_JSON.readTree(dto.getCustomProcessParams() == null ? "{}" : dto.getCustomProcessParams());
+            return params.path("colorNo").asText("");
+        } catch (JsonProcessingException error) {
+            throw new BusinessException("印刷色号数据格式错误");
+        }
     }
 
     private void collectPrintStyles(Long filmId, String snapshotJson, String processName, java.util.Set<Long> seen) {

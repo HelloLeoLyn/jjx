@@ -1,12 +1,13 @@
 <template>
-  <el-button v-if="hasBinding" link type="primary" size="small" @click="open">查看详情</el-button>
-  <span v-else class="empty">请先选择网版</span>
+  <el-button v-if="showTrigger && hasBinding" link type="primary" size="small" @click="open">查看详情</el-button>
+  <span v-else-if="showTrigger" class="empty">请先选择网版</span>
   <el-dialog v-model="visible" title="网版关联资料" width="760px" append-to-body destroy-on-close>
     <div v-loading="loading">
       <el-alert v-if="error" :title="error" type="error" :closable="false">
         <el-button link type="primary" @click="load">重试</el-button>
       </el-alert>
       <el-alert v-if="row.printingSnapshot" title="以下为发布时记录的关联资料；未记录的信息不以当前资料补填。" type="info" :closable="false" />
+      <el-alert v-else-if="draftBinding" title="这是手工录入后生成的草稿样式；关联菲林档案并在工序中选择后，才能提交工艺路线。" type="info" :closable="false" />
       <el-alert v-else-if="legacyBinding" title="这是旧印刷绑定，关联关系未核验，仅展示历史记录。请在本行的菲林档案选择器重新绑定；已发布规范需从工艺路线重新绑定后发布。" type="warning" :closable="false" />
       <el-alert v-else-if="!binding.defaultPlateId && binding.artworkVersionId" title="已选菲林版本样式，待关联网版；请在工艺路线印刷工序中补选网版后再发布生产规范。" type="warning" :closable="false" />
       <el-alert v-else-if="!binding.defaultPlateId && (legacy.filmNo || legacy.screenNo || legacy.plateNo)" title="尚未选择实体网版，历史文字记录的关联关系未核验。" type="info" :closable="false" />
@@ -14,7 +15,8 @@
       <el-descriptions :column="2" border class="source-info">
         <el-descriptions-item label="网版">{{ source?.plateNo || binding.defaultPlateNo || (legacy.plateNo ? `历史记录：${legacy.plateNo}（未核验）` : '') || (binding.defaultPlateId ? `网版 #${binding.defaultPlateId}` : '未选择') }}</el-descriptions-item>
         <el-descriptions-item label="网版状态">{{ source?.plateStatus ? ScreenPlateStatusEnum.getLabel(source.plateStatus) : '未记录' }}</el-descriptions-item>
-        <el-descriptions-item label="菲林">{{ filmLabel || source?.artworkNo || binding.artworkNo || legacy.filmNo || '未记录' }}</el-descriptions-item>
+        <el-descriptions-item label="菲林">{{ binding.filmId ? printingIdentity(row) : filmLabel || source?.artworkNo || binding.artworkNo || legacy.filmNo || (draftBinding ? '待关联菲林' : '未记录') }}</el-descriptions-item>
+        <el-descriptions-item v-if="draftBinding" label="草稿样式">{{ draftStyleNo }}</el-descriptions-item>
         <el-descriptions-item v-if="!binding.filmId" label="菲林版本">{{ source?.versionNo || binding.artworkVersionNo || (binding.artworkVersionId ? `版本 #${binding.artworkVersionId}` : '未记录') }}</el-descriptions-item>
         <el-descriptions-item label="实体底片编号">{{ copyLabel || source?.filmNo || '未记录' }}</el-descriptions-item>
         <el-descriptions-item label="网框">{{ source?.frameNo || binding.defaultFrameNo || legacy.screenNo || '未记录' }}</el-descriptions-item>
@@ -50,15 +52,21 @@ import ProcessStylesPicker from './ProcessStylesPicker.vue'
 import { readSources } from './printStyles'
 import { printingSearchApi, type PrintSearchRow } from '@/api/engineering/printingSearch'
 import { ScreenPlateStatusEnum } from '@/enums/engineering/resource'
-import { printingBinding, printingRequirements, type SpecProcessRow } from '@/views/engineering/product-spec/components/workSpecProcessRows'
-const props = withDefaults(defineProps<{ row: SpecProcessRow; readOnly?: boolean; showStyles?: boolean }>(), { readOnly: true, showStyles: true })
+import { printingBinding, printingIdentity, printingRequirements, type SpecProcessRow } from '@/views/engineering/product-spec/components/workSpecProcessRows'
+const props = withDefaults(defineProps<{ row: SpecProcessRow; readOnly?: boolean; showStyles?: boolean; showTrigger?: boolean }>(), { readOnly: true, showStyles: true, showTrigger: true })
 const emit = defineEmits<{ 'update:requirements': [value: string] }>()
 const visible = ref(false)
 const loading = ref(false)
 const error = ref('')
 const source = ref<PrintSearchRow>()
 const binding = computed(() => printingBinding(props.row))
-const legacyBinding = computed(() => !binding.value.filmId)
+const draftBinding = computed(() => {
+  try { return JSON.parse(props.row.filmStyleJson || '{}')?.model === 'ROUTE_DRAFT' } catch { return false }
+})
+const draftStyleNo = computed(() => {
+  try { return JSON.parse(props.row.filmStyleJson || '{}')?.styles?.[0]?.styleNo || '未生成' } catch { return '未生成' }
+})
+const legacyBinding = computed(() => !binding.value.filmId && !draftBinding.value)
 const plateSources = computed(() => props.row.printingSnapshot ? ((props.row.printingSnapshot as any).plateSources || []) : readSources(source.value?.sourcesJson))
 const filmLabel = computed(() => plateSources.value.map((item: any) => [item.filmNo, item.filmName].filter(Boolean).join(' ')).filter(Boolean).join(' / '))
 const copyLabel = computed(() => plateSources.value.map((item: any) => item.copyNo).filter(Boolean).join(' / '))
@@ -86,6 +94,7 @@ async function load() {
   } finally { if (current === generation) loading.value = false }
 }
 function open() { visible.value = true; void load() }
+defineExpose({ open })
 function requirement(key: string) {
   try { return String(JSON.parse(props.row.printRequirements || '{}')?.[key] ?? '') } catch { return '' }
 }

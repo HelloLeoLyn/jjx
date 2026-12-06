@@ -42,7 +42,7 @@ class StyleDisableImpactTransactionTest {
         query = new FilmQuery(db);
         root = new StyleDeletionRepository(db);
         db.execute(
-                "CREATE TEMPORARY TABLE style(style_id BIGINT PRIMARY KEY,style_no VARCHAR(64),name"
+                "CREATE TEMPORARY TABLE style(style_id BIGINT AUTO_INCREMENT PRIMARY KEY,style_no VARCHAR(64),name"
                     + " VARCHAR(100),status VARCHAR(24),lock_version INT DEFAULT 0,product_id"
                     + " BIGINT,image_file_id BIGINT,color_no VARCHAR(100),ink_no"
                     + " VARCHAR(100),ink_material_id BIGINT,print_side VARCHAR(20),finish"
@@ -56,6 +56,8 @@ class StyleDisableImpactTransactionTest {
                 "CREATE TEMPORARY TABLE film_style_rel(film_id BIGINT,style_id BIGINT,create_by"
                     + " VARCHAR(64),create_time DATETIME(3),PRIMARY KEY(film_id,style_id))"
                     + " ENGINE=InnoDB");
+        db.execute("CREATE TEMPORARY TABLE product(product_id BIGINT PRIMARY KEY,machine_model VARCHAR(64),product_status INT) ENGINE=InnoDB");
+        db.execute("CREATE TEMPORARY TABLE sys_attachment(id BIGINT PRIMARY KEY,biz_type VARCHAR(50),biz_id BIGINT,file_type VARCHAR(100),deleted INT,upload_state VARCHAR(24)) ENGINE=InnoDB");
         db.execute(
                 "CREATE TEMPORARY TABLE film_copy(copy_id BIGINT PRIMARY KEY,copy_no"
                     + " VARCHAR(64),film_id BIGINT,status VARCHAR(24),location VARCHAR(100))"
@@ -97,6 +99,8 @@ class StyleDisableImpactTransactionTest {
                 "INSERT INTO film(film_id,film_no,name,status)"
                     + " VALUES(10,'F10','多样式','ACTIVE'),(11,'F11','单样式','ACTIVE')");
         db.update("INSERT INTO film_style_rel(film_id,style_id) VALUES(10,1),(10,2),(11,1)");
+        db.update("INSERT INTO product VALUES(7,'MODEL-7',1),(8,'MODEL-8',1)");
+        db.update("INSERT INTO sys_attachment VALUES(70,'film-style',7,'image/png',0,'BOUND'),(80,'film-style',8,'image/png',0,'BOUND')");
         db.update("INSERT INTO engineering_routing VALUES(20,'R20','V1',0,1),(21,'R21','V1',1,3)");
         String snapshot =
                 "{\"model\":\"FILM\",\"filmId\":10,\"styles\":[{\"styleId\":1,\"styleNo\":\"ST1\",\"name\":\"旧样式\",\"mesh\":100}]}";
@@ -122,7 +126,10 @@ class StyleDisableImpactTransactionTest {
                                 new ReadonlyStyleDisableImpactProvider("SPEC_VERSION", "规范", query),
                                 new RoutingStyleDisableImpactProvider(
                                         query, new RoutingStyleImpactRepository(db))));
-        films = new FilmService(db, mock(RedisSequenceService.class), query, root);
+        var numbers = mock(RedisSequenceService.class);
+        when(numbers.generateBusinessNumberByType(anyString(), anyString(), anyString(), anyInt()))
+                .thenReturn("ST-ROUTE-TEST");
+        films = new FilmService(db, numbers, query, root);
         security = mockStatic(SecurityUtils.class);
         security.when(SecurityUtils::getUsername).thenReturn("disable-test");
     }
@@ -340,8 +347,9 @@ class StyleDisableImpactTransactionTest {
     @Test
     void draftCanBeDisabledAndReenabledWithAuditedReason() {
         db.update(
-                "INSERT INTO style(style_id,style_no,name,status,product_id)"
-                    + " VALUES(7,'ST7','草稿','DRAFT',7)");
+                "INSERT INTO style(style_id,style_no,name,status,product_id,color_no,mesh,image_file_id)"
+                    + " VALUES(7,'ST7','草稿','DRAFT',7,'RED',200,70)");
+        db.update("INSERT INTO film_style_rel(film_id,style_id) VALUES(10,7)");
         tx.execute(
                 s ->
                         service.apply(
@@ -377,8 +385,9 @@ class StyleDisableImpactTransactionTest {
     @Test
     void activateWithoutReasonIsAllowedAndAuditedAsPlainActivate() {
         db.update(
-                "INSERT INTO style(style_id,style_no,name,status,product_id)"
-                    + " VALUES(8,'ST8','无原因启用','DRAFT',8)");
+                "INSERT INTO style(style_id,style_no,name,status,product_id,color_no,mesh,image_file_id)"
+                    + " VALUES(8,'ST8','无原因启用','DRAFT',8,'BLUE',200,80)");
+        db.update("INSERT INTO film_style_rel(film_id,style_id) VALUES(10,8)");
         tx.execute(s -> films.activateStyle(8, new FilmCommands.Activate(0, null)));
         assertEquals("ACTIVE", query.style(8).get("status"));
         assertEquals(
@@ -388,6 +397,54 @@ class StyleDisableImpactTransactionTest {
                             + " AND action_type='ACTIVATE' AND operator='disable-test'"
                             + " AND description='启用'",
                         Integer.class));
+    }
+
+    @Test
+    void incompleteStyleCannotActivateOrWriteAudit() {
+        db.update("INSERT INTO style(style_id,style_no,name,status,product_id) VALUES(9,'ST9','未补齐','DRAFT',7)");
+        var error = assertThrows(BusinessException.class,
+                () -> tx.execute(s -> films.activateStyle(9, new FilmCommands.Activate(0, null))));
+        assertTrue(error.getMessage().contains("色号未填写"));
+        assertTrue(error.getMessage().contains("样式图片未上传"));
+        assertTrue(error.getMessage().contains("未关联菲林档案"));
+        assertEquals("DRAFT", query.style(9).get("status"));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM engineering_resource_maintenance WHERE resource_id=9", Integer.class));
+    }
+
+    @Test
+    void activeStyleImageCannotBeReplacedThroughUpdate() {
+        var edit = new FilmCommands.StyleInput(null, "旧样式", "RED", null, null, null,
+                100, 70L, 7L, List.of(10L, 11L), "ACTIVE", 0, false, null);
+        var error = assertThrows(BusinessException.class,
+                () -> tx.execute(s -> films.updateStyle(1, edit)));
+        assertTrue(error.getMessage().contains("图片不可更换"));
+        assertNull(query.style(1).get("imageFileId"));
+    }
+
+    @Test
+    void anotherStylesImageCannotActivateDraft() {
+        db.update("INSERT INTO style(style_id,style_no,name,status,product_id,color_no,mesh,image_file_id)"
+                + " VALUES(10,'ST10','借图草稿','DRAFT',7,'RED',200,70)");
+        db.update("INSERT INTO film_style_rel(film_id,style_id) VALUES(10,10)");
+        var error = assertThrows(BusinessException.class,
+                () -> tx.execute(s -> films.activateStyle(10, new FilmCommands.Activate(0, null))));
+        assertTrue(error.getMessage().contains("样式图片无效"));
+        assertEquals("DRAFT", query.style(10).get("status"));
+    }
+
+    @Test
+    void manualRouteStyleIsCreatedOnceAndDraftUpdateKeepsItsId() {
+        var created = tx.execute(s -> films.ensureRouteDraftStyle(null, 7L, "面板印刷", "RED", null));
+        long id = ((Number) created.get("styleId")).longValue();
+        assertEquals("DRAFT", created.get("status"));
+        assertEquals("ST-ROUTE-TEST", created.get("styleNo"));
+        var updated = tx.execute(s -> films.ensureRouteDraftStyle(id, 7L, "面板丝印", "BLUE", 0));
+        assertEquals(id, ((Number) updated.get("styleId")).longValue());
+        assertEquals(1, ((Number) updated.get("revision")).intValue());
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM style WHERE style_id=?", Integer.class, id));
+        assertEquals("BLUE", query.style(id).get("colorNo"));
+        var repeated = tx.execute(s -> films.ensureRouteDraftStyle(id, 7L, "面板丝印", "BLUE", 0));
+        assertEquals(1, ((Number) repeated.get("revision")).intValue());
     }
 
 }

@@ -279,6 +279,41 @@ public class FilmService {
         return result;
     }
 
+    /** 路线手录印刷行的草稿样式；调用方的路线事务同时提交或回滚。 */
+    public Map<String, Object> ensureRouteDraftStyle(Long styleId, Long productId, String name,
+                                                      String colorNo, Integer expectedRevision) {
+        check(productId != null && productId > 0, "手录印刷工序须关联产品，才能生成菲林样式");
+        String styleName = optionalText(name, 200, "样式名称");
+        check(styleName != null, "印刷工序名称不能为空");
+        String color = optionalText(colorNo, 100, "色号");
+        if (styleId == null || styleId <= 0) {
+            return createStyle(new FilmCommands.StyleInput(null, styleName, color, null, null, null,
+                    null, null, productId, List.of(), null, null, null, null));
+        }
+        var locked = styleDeletion.lock(styleId);
+        if (locked == null) throw new BusinessException(404, "手录菲林样式不存在，请刷新路线");
+        var before = query.style(styleId);
+        check(before.get("productId") instanceof Number product
+                && product.longValue() == productId, "手录菲林样式与当前产品不一致");
+        boolean changed = !Objects.equals(styleName, Objects.toString(before.get("name"), null))
+                || !Objects.equals(color, Objects.toString(before.get("colorNo"), null));
+        if (changed) {
+            check(STYLE_DRAFT.equals(locked.status()), "样式已启用或停用，请另建样式后再修改印刷内容");
+            check(query.copyCoverageOfStyle(styleId) == 0
+                    && query.plateRefCountOfStyle(Objects.toString(before.get("styleNo"), "")) == 0,
+                    "样式已被实体片或网版引用，不能从工艺路线修改名称或色号");
+            check(expectedRevision != null && expectedRevision == locked.revision(),
+                    "菲林样式已变化，请刷新路线后重试");
+            String user = requireUser();
+            jdbc.update("UPDATE style SET name=?,color_no=?,lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE style_id=?",
+                    styleName, color, user, styleId);
+            recordStyleChange(styleId, before, query.style(styleId), query.filmIdsOfStyle(styleId), user);
+        }
+        var result = new LinkedHashMap<>(query.style(styleId));
+        result.put("filmIds", query.filmIdsOfStyle(styleId));
+        return result;
+    }
+
     /** 编辑前判定：列表不做逐行校验，点编辑时调一次。 */
     @Transactional(readOnly = true)
     public Map<String, Object> styleEditable(long styleId) {
@@ -314,7 +349,13 @@ public class FilmService {
         // 启用不再强制填写原因（dev-20261204-007）：留空时履历记「启用」，填了仍限 300 字。
         String reason=input.reason()==null?"":input.reason().trim();
         check(reason.length()<=300,"启用原因不超过300字");
-        styleDeletion.activate(styleId,input.expectedRevision(),reason.isEmpty()?"启用":reason,user);
+        var locked = styleDeletion.lock(styleId);
+        if (locked == null) throw new BusinessException(404, "样式不存在，请刷新列表");
+        if (locked.revision() != input.expectedRevision()) throw new BusinessException(409, "样式已变化，请刷新后重试");
+        if (STATUS_ACTIVE.equals(locked.status())) throw new BusinessException(409, "样式已启用");
+        var issues = query.styleActivationIssues(styleId);
+        if (!issues.isEmpty()) throw new BusinessException(422, "菲林样式不能启用：" + String.join("；", issues));
+        styleDeletion.activateLocked(locked,reason.isEmpty()?"启用":reason,user);
         return Map.of("styleId",styleId,"status",STATUS_ACTIVE,"revision",input.expectedRevision()+1);
     }
 
@@ -360,6 +401,9 @@ public class FilmService {
         boolean referenced = query.copyCoverageOfStyle(styleId) > 0
                 || query.plateRefCountOfStyle(Objects.toString(style.get("styleNo"), "")) > 0;
         boolean active = STATUS_ACTIVE.equals(Objects.toString(style.get("status"), ""));
+        boolean imageChanged = (clearImage && style.get("imageFileId") != null)
+                || (input.imageFileId() != null && !input.imageFileId().equals(
+                        style.get("imageFileId") instanceof Number imageNumber ? imageNumber.longValue() : null));
         boolean identityChanged = changed(name, style.get("name"))
                 || changed(input.colorNo(), style.get("colorNo"))
                 || changed(input.inkNo(), style.get("inkNo"))
@@ -368,7 +412,8 @@ public class FilmService {
                 || changed(input.finish(), style.get("finish"))
                 || changed(input.mesh(), style.get("mesh"));
         if (active) check(!identityChanged, "样式已启用，不可修改；请停用后另建新样式");
-        else if (referenced) check(!identityChanged, "样式已被实体片或网版引用，身份字段不可修改；请停用后另建新样式");
+        if (active) check(!imageChanged, "样式已启用，图片不可更换；请另建新样式");
+        if (!active && referenced) check(!identityChanged, "样式已被实体片或网版引用，身份字段不可修改；请停用后另建新样式");
         // 启用后不允许退回草稿，只能停用并另建，避免绕过锁。
         check(!(active && STYLE_DRAFT.equals(Objects.toString(status, ""))), "启用后不能退回草稿，请停用后另建");
         jdbc.update("""

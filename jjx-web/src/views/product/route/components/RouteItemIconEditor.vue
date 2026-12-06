@@ -316,12 +316,12 @@
                       @update:model-value="(value: string) => setPrintColor(row, value)"
                   /></template>
                 </el-table-column>
-                <el-table-column label="可用油墨罐" min-width="220">
+                <!-- <el-table-column label="可用油墨罐" min-width="220">
                   <template #default="{ row }">
                     <ProcessInkAvailability :requirements="row.printRequirements" :film-style-json="row.filmStyleJson" :color-no="getPrintParam(row, 'colorNo')" />
                     <small v-if="getPrintParam(row, 'inkNo')">历史油墨记录：{{ getPrintParam(row, 'inkNo') }}（只读）</small>
                   </template>
-                </el-table-column>
+                </el-table-column> -->
                 <el-table-column label="网版 / 菲林 / 样式" min-width="280">
                   <template #default="{ row }">
                     <PrintChainSelector
@@ -332,23 +332,10 @@
                       :plate-id="row.defaultPlateId"
                       :plate-no="row.defaultPlateNo"
                       :product-id="productId"
-                      :legacy-label="[row.artworkNo, row.artworkVersionNo].filter(Boolean).join(' / ')"
-                      @change="patch => onFilmBindingChange(row, patch)"
-                    />
-                  </template>
-                </el-table-column>
-                <el-table-column label="关联资料" width="110" align="center">
-                  <template #default="{ row }">
-                    <PrintPlateDetails v-if="!row.filmId"
-                      :row="row"
-                      :read-only="false"
-                      :show-styles="false"
-                      @update:requirements="
-                        (value: string) => {
-                          row.printRequirements = value
-                          syncToParent()
-                        }
+                      :legacy-label="
+                        [row.artworkNo, row.artworkVersionNo].filter(Boolean).join(' / ')
                       "
+                      @change="(patch) => onFilmBindingChange(row, patch)"
                     />
                   </template>
                 </el-table-column>
@@ -378,9 +365,9 @@
                     />
                   </template>
                 </el-table-column>
-                <el-table-column label="操作" min-width="150" align="center">
+                <el-table-column label="操作" min-width="210" align="center">
                   <template #default="{ row }">
-                    <el-button
+                    <!-- <el-button
                       size="small"
                       link
                       icon="Top"
@@ -395,6 +382,22 @@
                       :disabled="isLastPrint(row)"
                       @click="movePrintRow(row, 1)"
                       >下移</el-button
+                    > -->
+                    <el-button
+                      size="small"
+                      link
+                      type="primary"
+                      icon="View"
+                      @click="openPrintDetails(row)"
+                      >详情</el-button
+                    >
+                    <el-button
+                      size="small"
+                      link
+                      type="primary"
+                      icon="FolderOpened"
+                      @click="openStyleAttachment(row)"
+                      >附件</el-button
                     >
                     <el-button
                       size="small"
@@ -425,6 +428,16 @@
       :existing-style-ids="existingBoundStyleIds"
       @load="onStyleLoad"
     />
+    <PrintPlateDetails
+      v-if="detailRow"
+      ref="printDetailsRef"
+      :row="detailRow"
+      :read-only="false"
+      :show-styles="false"
+      :show-trigger="false"
+      @update:requirements="updateDetailRequirements"
+    />
+    <StyleFormDialog v-if="attachmentRow" ref="styleAttachmentRef" image-only @saved="onStyleAttachmentSaved" />
 
     <!-- 作业说明弹窗：仅新增带作业说明的工序时使用；图标点击默认不弹层 -->
     <el-dialog v-model="indexDialogVisible" title="填写作业说明" width="380px" append-to-body>
@@ -465,6 +478,9 @@ import { ElMessage } from 'element-plus'
 import ProcessInkAvailability from '@/components/printing/ProcessInkAvailability.vue'
 import { Search } from '@element-plus/icons-vue'
 import PrintPlateDetails from '@/components/printing/PrintPlateDetails.vue'
+import StyleFormDialog from '@/views/product/film/model/components/StyleFormDialog.vue'
+import { filmModelApi } from '@/api/product/film'
+import { StyleStatusEnum } from '@/enums/product/film'
 import type { PrintSearchRow } from '@/api/engineering/printingSearch'
 import type { StandardProcessOption } from '@/types/product'
 import type { EngineeringRoutingItemVO } from '@/types/product/routing'
@@ -536,6 +552,47 @@ const searchKeyword = ref('')
 const majorCategoryTab = ref<'ASSEMBLY' | 'PRINT'>('ASSEMBLY')
 /** 印刷工序行（majorCategory=PRINT，参数存 customProcessParams JSON） */
 const printRows = ref<EngineeringRoutingItemVO[]>([])
+const detailRow = ref<EngineeringRoutingItemVO | null>(null)
+const printDetailsRef = ref<InstanceType<typeof PrintPlateDetails>>()
+const styleAttachmentRef = ref<InstanceType<typeof StyleFormDialog>>()
+const attachmentRow = ref<EngineeringRoutingItemVO | null>(null)
+
+async function openPrintDetails(row: EngineeringRoutingItemVO) {
+  detailRow.value = row
+  await nextTick()
+  printDetailsRef.value?.open()
+}
+function updateDetailRequirements(value: string) {
+  if (!detailRow.value) return
+  detailRow.value.printRequirements = value
+  syncToParent()
+}
+async function openStyleAttachment(row: EngineeringRoutingItemVO) {
+  const styleId = boundStyleId(row.filmStyleJson)
+  if (!styleId) return ElMessage.warning('请先保存工艺路线，生成菲林样式后再上传图片')
+  try {
+    const response = await filmModelApi.styleDetail(styleId)
+    if (response.data?.status !== StyleStatusEnum.DRAFT.value)
+      return ElMessage.warning('样式已启用或停用，图片已锁定；请复制新样式后维护')
+    attachmentRow.value = row
+    await nextTick()
+    await styleAttachmentRef.value?.openEdit({ styleId })
+  } catch (error: any) {
+    ElMessage.error(error?.message || '样式加载失败')
+  }
+}
+function onStyleAttachmentSaved(style: any) {
+  if (!attachmentRow.value || boundStyleId(attachmentRow.value.filmStyleJson) !== Number(style.styleId)) return
+  const snapshot = JSON.parse(attachmentRow.value.filmStyleJson || '{}')
+  if (snapshot.model === 'ROUTE_DRAFT' && snapshot.styles?.length === 1) {
+    snapshot.styles[0] = { ...snapshot.styles[0], name: style.name, colorNo: style.colorNo,
+      inkColor: style.colorNo, revision: style.revision }
+    attachmentRow.value.filmStyleJson = JSON.stringify(snapshot)
+    attachmentRow.value.processName = style.name
+    setPrintColor(attachmentRow.value, style.colorNo || '')
+  }
+  attachmentRow.value = null
+}
 
 /** 印刷子结构 Tabs（业务上印刷按结构分：面板/上线/下线/未分类，与打样一致，2026-08-12） */
 const PRINT_TABS = ROUTE_STRUCTURE_TABS
@@ -626,7 +683,8 @@ function onStyleLoad(rows: PrintChainRow[]) {
     const row = createPrintRow()
     Object.assign(row, fields)
     row.processName = fields.processName || chainStyleName(chain)
-    row.processCategory = structureTabForPosition(chain.platePosition, PRINT_TABS) || printActiveTab.value
+    row.processCategory =
+      structureTabForPosition(chain.platePosition, PRINT_TABS) || printActiveTab.value
     if (!firstCategory) firstCategory = row.processCategory
     row.customProcessParams = JSON.stringify({ printName: row.processName })
     printRows.value.push(row)
@@ -662,7 +720,9 @@ function setPrintParam(row: any, key: string, val: string | number | null) {
 function getPrintColor(row: any): string {
   const styles = JSON.parse(row.printRequirements || '{}').styles || []
   return styles.length === 1
-    ? (Object.prototype.hasOwnProperty.call(styles[0], 'inkColor') ? String(styles[0].inkColor ?? '') : getPrintParam(row, 'colorNo'))
+    ? Object.prototype.hasOwnProperty.call(styles[0], 'inkColor')
+      ? String(styles[0].inkColor ?? '')
+      : getPrintParam(row, 'colorNo')
     : getPrintParam(row, 'colorNo')
 }
 function setPrintColor(row: any, value: string) {

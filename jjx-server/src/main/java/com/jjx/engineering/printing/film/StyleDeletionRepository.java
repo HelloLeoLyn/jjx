@@ -33,15 +33,12 @@ public class StyleDeletionRepository implements DisableImpactCoordinator.Root {
         int updated=jdbc.update("UPDATE style SET status='DISABLED',lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE style_id=? AND lock_version=?",user,source.id(),source.revision());
         if(updated!=1)throw new BusinessException(409,"样式已变化，请刷新后重试");
     }
-    void activate(long id,int expectedRevision,String reason,String user) {
-        var source=lock(id,java.util.List.of());
-        if(source.revision()!=expectedRevision)throw new BusinessException(409,"样式已变化，请刷新后重试");
-        if(FilmService.STATUS_ACTIVE.equals(source.status()))throw new BusinessException(409,"样式已启用");
-        jdbc.update("UPDATE style SET status='ACTIVE',lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE style_id=?",user,id);
+    void activateLocked(Style source,String reason,String user) {
+        jdbc.update("UPDATE style SET status='ACTIVE',lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE style_id=?",user,source.id());
         jdbc.update("""
             INSERT INTO engineering_resource_maintenance(resource_type,resource_id,action_type,before_status,after_status,operator,description,batch_request_id,result_snapshot)
             VALUES('STYLE',?,'ACTIVATE',?,'ACTIVE',?,?,?,?)
-            """,id,source.status(),user,reason,java.util.UUID.randomUUID().toString(),MaintenanceAuditRepository.json(java.util.Map.of("before",source,"afterStatus","ACTIVE","afterRevision",expectedRevision+1)));
+            """,source.id(),source.status(),user,reason,java.util.UUID.randomUUID().toString(),MaintenanceAuditRepository.json(java.util.Map.of("before",source,"afterStatus","ACTIVE","afterRevision",source.revision()+1)));
     }
 
     public record Style(long id, String styleNo, String status, int revision) {}

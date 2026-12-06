@@ -18,6 +18,7 @@
             <el-button v-if="imagePreview" link type="danger" @click="clearImage">移除</el-button>
           </div>
         </el-form-item>
+        <template v-if="!imageOnly">
         <el-form-item label="名称" required><el-input v-model="form.name" maxlength="200" /></el-form-item>
         <el-form-item label="色号">
           <PrintFieldAutocomplete v-model="form.colorNo" field="colorNo" width="100%" />
@@ -61,6 +62,7 @@
             <el-option v-for="film in films" :key="film.filmId" :value="film.filmId" :label="`${film.filmNo} ${film.name || ''}`" />
           </el-select>
         </el-form-item>
+        </template>
       </el-form>
       <template #footer>
         <el-button :disabled="saving" @click="dialogVisible = false">取消</el-button>
@@ -79,6 +81,7 @@ import { attachmentApi } from '@/api/system/attachment'
 import { listProductPage, searchProduct } from '@/api/product'
 import { StyleStatusEnum } from '@/enums/product/film'
 import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vue'
+const props = withDefaults(defineProps<{ imageOnly?: boolean }>(), { imageOnly: false })
 const emit = defineEmits<{ saved: [style: any, previousFilmIds: number[]] }>()
 const statusEnum = StyleStatusEnum
 const saving = ref(false)
@@ -190,11 +193,13 @@ async function openEdit(row: any) {
   dialogVisible.value = false
   try {
     const [detail, editable]: any[] = await Promise.all([
-      filmModelApi.styleDetail(Number(row.styleId)), filmModelApi.styleEditable(Number(row.styleId)),
+      filmModelApi.styleDetail(Number(row.styleId)),
+      props.imageOnly ? Promise.resolve({ data: { editable: true } }) : filmModelApi.styleEditable(Number(row.styleId)),
     ])
     if (sequence !== openSequence) return
     const style = detail?.data
     if (!style || Number(style.styleId) !== Number(row.styleId)) throw new Error('样式详情不完整，请刷新后重试')
+    if (props.imageOnly && style.status !== StyleStatusEnum.DRAFT.value) throw new Error('样式已启用或停用，图片不可更换')
     if (!editable?.data?.editable) {
       try {
         await ElMessageBox.confirm(editable?.data?.reason || '该样式当前不可编辑', '不可编辑', {
@@ -220,6 +225,7 @@ defineExpose({ openCreate, openEdit, copyAsNew, dismiss })
 function onFileChange(file: any) {
   const raw: File | undefined = file?.raw
   if (!raw) return
+  if (!raw.type.startsWith('image/')) return ElMessage.warning('请选择图片文件')
   if (raw.size > 10 * 1024 * 1024) return ElMessage.warning('图片不能超过 10MB')
   releasePreview()
   pendingImage.value = raw

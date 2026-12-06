@@ -35,6 +35,7 @@
       >
     </div>
     <small v-else-if="!filmId && legacyLabel" class="chain-legacy">历史绑定：{{ legacyLabel }}</small>
+    <small v-if="!filmId && draftStyleNo" class="chain-legacy">草稿样式 {{ draftStyleNo }}，关联菲林后请在这里选择</small>
     <small v-if="error" class="chain-error">{{ error }}</small>
   </div>
 </template>
@@ -74,6 +75,7 @@ const snapshot = computed<any>(() => parseChainSnapshot(props.filmStyleJson))
 const styles = computed<any[]>(() => snapshotStyles(props.filmStyleJson))
 const styleCount = computed(() => styles.value.length)
 const multiStyle = computed(() => styles.value.length > 1)
+const draftStyleNo = computed(() => snapshot.value?.model === 'ROUTE_DRAFT' ? String(styles.value[0]?.styleNo || '') : '')
 /** 当前已绑样式名，用于判断印序是否仍等于上一次自动带出的名字。 */
 const currentStyleName = computed(() => {
   const style = styles.value[0]
