@@ -1,5 +1,10 @@
 <template>
-  <el-dialog v-model="visible" title="物料详情" width="min(1000px, calc(100vw - 24px))" append-to-body>
+  <el-dialog
+    v-model="visible"
+    title="物料详情"
+    width="min(1000px, calc(100vw - 24px))"
+    append-to-body
+  >
     <el-skeleton v-if="loading" :rows="8" animated />
     <template v-else-if="material">
       <el-descriptions title="基本信息" :column="2" border size="small">
@@ -9,7 +14,9 @@
         <el-descriptions-item label="物料名称">{{
           text(material.materialName)
         }}</el-descriptions-item>
-        <el-descriptions-item label="主要供应商">{{ text(material.supplierName) }}</el-descriptions-item>
+        <el-descriptions-item label="主要供应商">{{
+          text(material.supplierName)
+        }}</el-descriptions-item>
         <el-descriptions-item label="品类">{{ categoryName }}</el-descriptions-item>
         <el-descriptions-item label="大类">{{ materialTypeText }}</el-descriptions-item>
         <el-descriptions-item label="材料">{{ text(material.materialGrade) }}</el-descriptions-item>
@@ -33,9 +40,17 @@
         <el-descriptions-item label="规格" :span="2">{{
           text(material.specification)
         }}</el-descriptions-item>
-        <el-descriptions-item label="实物单位">{{ measurementPolicy?.physicalUnit || '未配置' }}</el-descriptions-item>
-        <el-descriptions-item label="采购（计价）单位">{{ measurementPolicy?.priceUnit || '未配置' }}</el-descriptions-item>
-        <el-descriptions-item label="换算方式" :span="2">{{ measurementPolicy ? MeasurementModeEnum.getLabel(measurementPolicy.mode) : '未配置（现有库存单位：' + text(material.unit) + '）' }}</el-descriptions-item>
+        <el-descriptions-item label="实物单位">{{
+          measurementPolicy?.physicalUnit || '未配置'
+        }}</el-descriptions-item>
+        <el-descriptions-item label="计价单位">{{
+          measurementPolicy?.priceUnit || '未配置'
+        }}</el-descriptions-item>
+        <el-descriptions-item label="换算方式" :span="2">{{
+          measurementPolicy
+            ? MeasurementModeEnum.getLabel(measurementPolicy.mode)
+            : '未配置（现有库存单位：' + text(material.unit) + '）'
+        }}</el-descriptions-item>
         <el-descriptions-item label="状态">
           <el-tag :type="statusTag.type" size="small">{{ statusTag.label }}</el-tag>
         </el-descriptions-item>
@@ -59,7 +74,11 @@
       </el-descriptions>
 
       <el-descriptions title="备注 / 说明" :column="1" border size="small" class="detail-block">
-        <el-descriptions-item label="物料备注及迁移来源"><div class="remark-text" data-test="material-remark">{{ text(material.remark) }}</div></el-descriptions-item>
+        <el-descriptions-item label="物料备注及迁移来源"
+          ><div class="remark-text" data-test="material-remark">
+            {{ text(material.remark) }}
+          </div></el-descriptions-item
+        >
       </el-descriptions>
 
       <el-descriptions
@@ -75,16 +94,50 @@
         }}</el-descriptions-item>
       </el-descriptions>
 
-      <el-alert v-if="stockError" :title="stockError" type="warning" :closable="false" class="detail-block" />
-      <el-descriptions v-if="canViewStock" title="库存（全部仓库）" :column="3" border size="small" class="detail-block">
-        <el-descriptions-item label="当前库存">{{ liveQuantity(stock?.physicalQuantity ?? stock?.totalQuantity, stock?.physicalQuantity == null ? stock?.unit : stock?.physicalUnit) }}</el-descriptions-item>
-        <el-descriptions-item label="可用库存">{{ liveQuantity(stock?.availablePhysicalQuantity ?? stock?.availableQuantity, stock?.availablePhysicalQuantity == null ? stock?.unit : stock?.physicalUnit) }}</el-descriptions-item>
-        <el-descriptions-item label="预留库存">{{ liveQuantity(stock?.reservedPhysicalQuantity ?? stock?.totalReserved, stock?.reservedPhysicalQuantity == null ? stock?.unit : stock?.physicalUnit) }}</el-descriptions-item>
+      <el-alert
+        v-if="stockError"
+        :title="stockError"
+        type="warning"
+        :closable="false"
+        class="detail-block"
+      />
+      <el-descriptions
+        v-if="canViewStock"
+        title="库存（全部仓库）"
+        :column="3"
+        border
+        size="small"
+        class="detail-block"
+      >
+        <el-descriptions-item label="当前库存">{{
+          liveQuantity(
+            stock?.physicalQuantity ?? stock?.totalQuantity,
+            stock?.physicalQuantity == null ? stock?.unit : stock?.physicalUnit
+          )
+        }}</el-descriptions-item>
+        <el-descriptions-item label="可用库存">{{
+          liveQuantity(
+            stock?.availablePhysicalQuantity ?? stock?.availableQuantity,
+            stock?.availablePhysicalQuantity == null ? stock?.unit : stock?.physicalUnit
+          )
+        }}</el-descriptions-item>
+        <el-descriptions-item label="预留库存">{{
+          liveQuantity(
+            stock?.reservedPhysicalQuantity ?? stock?.totalReserved,
+            stock?.reservedPhysicalQuantity == null ? stock?.unit : stock?.physicalUnit
+          )
+        }}</el-descriptions-item>
       </el-descriptions>
       <el-descriptions title="库存设置" :column="3" border size="small" class="detail-block">
-        <el-descriptions-item label="在途库存（档案记录）">{{ stockQuantity(material.inTransitStock) }}</el-descriptions-item>
-        <el-descriptions-item label="安全库存">{{ stockQuantity(material.safeStock) }}</el-descriptions-item>
-        <el-descriptions-item label="最高库存">{{ stockQuantity(material.maxStock) }}</el-descriptions-item>
+        <el-descriptions-item label="在途库存（档案记录）">{{
+          stockQuantity(material.inTransitStock)
+        }}</el-descriptions-item>
+        <el-descriptions-item label="安全库存">{{
+          stockQuantity(material.safeStock)
+        }}</el-descriptions-item>
+        <el-descriptions-item label="最高库存">{{
+          stockQuantity(material.maxStock)
+        }}</el-descriptions-item>
         <el-descriptions-item label="再订货点">{{
           stockQuantity(material.reorderPoint)
         }}</el-descriptions-item>
@@ -119,11 +172,18 @@
     <el-empty v-else description="未找到物料信息" />
 
     <template #footer>
-      <el-button v-if="material && canEdit" data-test="edit-material" @click="editVisible = true">编辑物料</el-button>
+      <el-button v-if="material && canEdit" data-test="edit-material" @click="editVisible = true"
+        >编辑物料</el-button
+      >
       <el-button type="primary" @click="visible = false">关闭</el-button>
     </template>
   </el-dialog>
-  <MaterialMasterFormDialog v-if="editVisible && material && canEdit" v-model="editVisible" :material-id="material.materialId" @success="handleEdited" />
+  <MaterialMasterFormDialog
+    v-if="editVisible && material && canEdit"
+    v-model="editVisible"
+    :material-id="material.materialId"
+    @success="handleEdited"
+  />
 </template>
 
 <script setup lang="ts">
@@ -135,10 +195,7 @@ import { usePermission } from '@/composables/usePermission'
 import MaterialMasterFormDialog from './MaterialMasterFormDialog.vue'
 import { materialApi } from '@/api/inventory/material'
 import { MaterialStatusEnum } from '@/enums/inventory/MaterialEnum'
-import {
-  loadMaterialCategoryOptions,
-  type MaterialCategoryOption,
-} from './materialMasterFields'
+import { loadMaterialCategoryOptions, type MaterialCategoryOption } from './materialMasterFields'
 import type {
   MaterialMasterRecord,
   MaterialMasterDetail,
@@ -171,7 +228,8 @@ const canViewStock = computed(() => hasPermission('inventory:stock:view'))
 const editVisible = ref(false)
 const stock = ref<StockVO | null>(null)
 const stockError = ref('')
-const liveQuantity = (value?: number | null, unit?: string | null) => value == null ? '—' : `${num(value)} ${unit || ''}`.trim()
+const liveQuantity = (value?: number | null, unit?: string | null) =>
+  value == null ? '—' : `${num(value)} ${unit || ''}`.trim()
 const handleEdited = async () => {
   editVisible.value = false
   emit('changed')
@@ -187,10 +245,15 @@ const loading = ref(false)
 const material = ref<MaterialMasterRecord | null>(null)
 const masterDetail = ref<MaterialMasterDetail | null>(null)
 const dictionaries = ref<MaterialDictionaries>({})
-const stockQuantity = (value?: number | null) => `${num(value)} ${material.value?.unit || ''}`.trim()
-const measurementPolicy = computed(() => readMeasurementPolicy(material.value?.measurementPolicyJson))
+const stockQuantity = (value?: number | null) =>
+  `${num(value)} ${material.value?.unit || ''}`.trim()
+const measurementPolicy = computed(() =>
+  readMeasurementPolicy(material.value?.measurementPolicyJson)
+)
 let detailRequest = 0
-onBeforeUnmount(() => { detailRequest++ })
+onBeforeUnmount(() => {
+  detailRequest++
+})
 const dictionaryText = (dict: string, value?: string | null) =>
   dictionaries.value[dict]?.find((o) => o.code === value)?.label || text(value)
 const attributeRows = computed(() => {
@@ -207,9 +270,15 @@ const attributeRows = computed(() => {
       : []
   })
 })
-const dimensionText = computed(() => material.value
-  ? renderMaterialDimensions(material.value, parseMaterialSize(material.value.size)?.round === true, masterDetail.value?.configuration?.schema.spec_pattern?.fields || []) || text(material.value.size)
-  : '-')
+const dimensionText = computed(() =>
+  material.value
+    ? renderMaterialDimensions(
+        material.value,
+        parseMaterialSize(material.value.size)?.round === true,
+        masterDetail.value?.configuration?.schema.spec_pattern?.fields || []
+      ) || text(material.value.size)
+    : '-'
+)
 const categoryOptions = ref<MaterialCategoryOption[]>([])
 
 const text = (value: unknown) => {
@@ -241,9 +310,12 @@ const categoryName = computed(
     '-'
 )
 
-const materialTypeText = computed(() =>
-  masterDetail.value?.configuration?.path[0]?.categoryName || material.value?.categoryRootName ||
-  category.value?.categoryRootName || '未归类'
+const materialTypeText = computed(
+  () =>
+    masterDetail.value?.configuration?.path[0]?.categoryName ||
+    material.value?.categoryRootName ||
+    category.value?.categoryRootName ||
+    '未归类'
 )
 
 const statusTag = computed(() => {
@@ -259,8 +331,11 @@ const statusTag = computed(() => {
 })
 
 const loadCategoryOptions = async () => {
-  try { categoryOptions.value = await loadMaterialCategoryOptions() }
-  catch { categoryOptions.value = [] }
+  try {
+    categoryOptions.value = await loadMaterialCategoryOptions()
+  } catch {
+    categoryOptions.value = []
+  }
 }
 
 const loadDetail = async (materialId: number) => {
@@ -272,11 +347,15 @@ const loadDetail = async (materialId: number) => {
   stock.value = null
   stockError.value = ''
   const stockRequest = canViewStock.value
-    ? stockApi.getByMaterial(String(materialId)).then(res => {
-      if (request === detailRequest) stock.value = res.data || null
-    }).catch(() => {
-      if (request === detailRequest) stockError.value = '库存数量暂时读取失败，可关闭详情后重试'
-    }) : Promise.resolve()
+    ? stockApi
+        .getByMaterial(String(materialId))
+        .then((res) => {
+          if (request === detailRequest) stock.value = res.data || null
+        })
+        .catch(() => {
+          if (request === detailRequest) stockError.value = '库存数量暂时读取失败，可关闭详情后重试'
+        })
+    : Promise.resolve()
   try {
     const [res, detail, dict] = await Promise.all([
       materialApi.getInfo(String(materialId)),

@@ -155,16 +155,45 @@
                 /></el-select> </el-form-item
             ></el-col>
           </el-row>
-          <MaterialMeasurementPolicyEditor v-model="form.measurementPolicy" :units="dictionaries.unit || []" :default-unit="form.unit" />
+          <MaterialMeasurementPolicyEditor
+            v-model="form.measurementPolicy"
+            :units="dictionaries.unit || []"
+            :default-unit="form.unit"
+          />
           <el-form-item v-if="form.measurementPolicy" label="换算试算">
-            <el-input-number v-model="measurementQuantity" :min="0" :precision="4" style="width: 135px" />
+            <el-input-number
+              v-model="measurementQuantity"
+              :min="0"
+              :precision="4"
+              style="width: 135px"
+            />
             <span style="margin: 0 8px">{{ form.measurementPolicy.physicalUnit }}</span>
-            <template v-if="form.measurementPolicy.mode === MeasurementModeEnum.MEASURED_WEIGHT.value">
-              <el-input-number v-model="measurementWeight" :min="0" :precision="4" style="width: 135px" /> KG净重
+            <template
+              v-if="form.measurementPolicy.mode === MeasurementModeEnum.MEASURED_WEIGHT.value"
+            >
+              <el-input-number
+                v-model="measurementWeight"
+                :min="0"
+                :precision="4"
+                style="width: 135px"
+              />
+              KG净重
             </template>
-            <el-button :loading="measurementLoading" style="margin-left: 8px" @click="previewMeasurement">试算</el-button>
-            <div v-if="measurementPreview" style="width: 100%">{{ measurementPreview.physicalQuantity }} {{ measurementPreview.physicalUnit }} = {{ measurementPreview.priceQuantity }} {{ measurementPreview.priceUnit }}；{{ measurementPreview.formula }}</div>
-            <div v-if="measurementError" style="width: 100%; color: var(--el-color-danger)">{{ measurementError }}</div>
+            <el-button
+              :loading="measurementLoading"
+              style="margin-left: 8px"
+              @click="previewMeasurement"
+              >试算</el-button
+            >
+            <div v-if="measurementPreview" style="width: 100%">
+              {{ measurementPreview.physicalQuantity }} {{ measurementPreview.physicalUnit }} =
+              {{ measurementPreview.priceQuantity }} {{ measurementPreview.priceUnit }}；{{
+                measurementPreview.formula
+              }}
+            </div>
+            <div v-if="measurementError" style="width: 100%; color: var(--el-color-danger)">
+              {{ measurementError }}
+            </div>
           </el-form-item>
           <el-form-item label="尺寸">
             <MaterialSizeEditor
@@ -217,7 +246,12 @@
             <el-collapse-item title="库存、采购与保质期参数" name="parameters">
               <el-row :gutter="16">
                 <el-col v-for="field in numericFields" :key="field.key" :span="12">
-                  <el-form-item :label="field.key === 'standardPrice' && form.measurementPolicy ? `${field.label}/${form.measurementPolicy.priceUnit}` : field.label"
+                  <el-form-item
+                    :label="
+                      field.key === 'standardPrice' && form.measurementPolicy
+                        ? `${field.label}/${form.measurementPolicy.priceUnit}`
+                        : field.label
+                    "
                     ><el-input-number
                       v-model="form[field.key]"
                       :min="0"
@@ -299,7 +333,11 @@
               @blur="onModelBlur"
             >
               <template v-if="canRegenerateModel" #append>
-                <el-button data-test="material-model-regenerate" :disabled="saving || configurationLoading || !!loadError" @click="regenerateModel">
+                <el-button
+                  data-test="material-model-regenerate"
+                  :disabled="saving || configurationLoading || !!loadError"
+                  @click="regenerateModel"
+                >
                   {{ form.materialId ? '按规则重算' : '重新生成' }}
                 </el-button>
               </template>
@@ -393,7 +431,7 @@ import { materialMeasurementApi } from '@/api/inventory/measurement'
 import { MeasurementModeEnum } from '@/enums/inventory/MeasurementEnum'
 import type { MeasurementResult } from '@/types/inventory/measurement'
 import SupplierSelector from '@/components/Selector/SupplierSelector.vue'
-import { emptyMaterialSize, parseMaterialSize, renderMaterialDimensions } from './materialSize'
+import { emptyMaterialSize, parseMaterialSize2, renderMaterialDimensions } from './materialSize'
 import type { MaterialSizeValue } from './materialSize'
 import {
   applyCopySource,
@@ -427,10 +465,12 @@ const props = defineProps<{
   }
 }>()
 const { hasPermission } = usePermission()
-const canEditMaterial = computed(() =>
-  !props.readonly && hasPermission(
-    props.materialId ? Permissions.INVENTORY_MATERIAL_EDIT : Permissions.INVENTORY_MATERIAL_ADD
-  )
+const canEditMaterial = computed(
+  () =>
+    !props.readonly &&
+    hasPermission(
+      props.materialId ? Permissions.INVENTORY_MATERIAL_EDIT : Permissions.INVENTORY_MATERIAL_ADD
+    )
 )
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
@@ -455,12 +495,24 @@ const measurementPreview = ref<MeasurementResult>()
 const measurementError = ref('')
 const measurementLoading = ref(false)
 let measurementRequest = 0
-watch(() => [props.modelValue, form.measurementPolicy, form.widthMm, form.lengthMm, form.grammage, measurementQuantity.value, measurementWeight.value], () => {
-  measurementRequest++
-  measurementPreview.value = undefined
-  measurementError.value = ''
-  measurementLoading.value = false
-}, { deep: true })
+watch(
+  () => [
+    props.modelValue,
+    form.measurementPolicy,
+    form.widthMm,
+    form.lengthMm,
+    form.grammage,
+    measurementQuantity.value,
+    measurementWeight.value,
+  ],
+  () => {
+    measurementRequest++
+    measurementPreview.value = undefined
+    measurementError.value = ''
+    measurementLoading.value = false
+  },
+  { deep: true }
+)
 async function previewMeasurement() {
   if (!form.measurementPolicy) return
   const request = ++measurementRequest
@@ -469,12 +521,21 @@ async function previewMeasurement() {
   try {
     const response = await materialMeasurementApi.preview({
       policy: { ...form.measurementPolicy },
-      actual: { physicalQuantity: measurementQuantity.value, widthMm: form.widthMm, lengthMm: form.lengthMm,
-        grammage: form.grammage, actualWeightKg: form.measurementPolicy.mode === MeasurementModeEnum.MEASURED_WEIGHT.value ? measurementWeight.value : null },
+      actual: {
+        physicalQuantity: measurementQuantity.value,
+        widthMm: form.widthMm,
+        lengthMm: form.lengthMm,
+        grammage: form.grammage,
+        actualWeightKg:
+          form.measurementPolicy.mode === MeasurementModeEnum.MEASURED_WEIGHT.value
+            ? measurementWeight.value
+            : null,
+      },
     })
     if (request === measurementRequest) measurementPreview.value = response.data ?? undefined
   } catch (error) {
-    if (request === measurementRequest) measurementError.value = error instanceof Error ? error.message : '换算试算失败'
+    if (request === measurementRequest)
+      measurementError.value = error instanceof Error ? error.message : '换算试算失败'
   } finally {
     if (request === measurementRequest) measurementLoading.value = false
   }
@@ -542,7 +603,7 @@ async function searchReferenceMaterials(value: string) {
 }
 function applySimplePresetDimensions() {
   if (!props.presetData?.specification?.trim()) return
-  const parsed = parseMaterialSize(props.presetData?.specification)
+  const parsed = parseMaterialSize2(props.presetData?.specification)
   if (!parsed) return
   if (parsed.width) form.widthMm = Number(parsed.width)
   if (parsed.length) form.lengthMm = Number(parsed.length)
@@ -574,8 +635,10 @@ async function selectReferenceMaterial(id: number) {
     configuration.value = detail.configuration
     requiredFields.value = requiredResponse.data
     const category = categories.value.find((item) => item.categoryId === form.categoryId)
-    parentCategoryId.value = category?.parentId != null && hasChildren(category.parentId)
-      ? category.parentId : (form.categoryId ?? null)
+    parentCategoryId.value =
+      category?.parentId != null && hasChildren(category.parentId)
+        ? category.parentId
+        : (form.categoryId ?? null)
     copySourceName.value = detail.material.materialName || ''
     referenceMaterialId.value = id
     modelManual.value = false
@@ -660,13 +723,13 @@ const modelPatternFields = computed(() => configuration.value?.schema.model_patt
 const modelBasisText = computed(() => {
   if (!modelPatternFields.value.length) return ''
   const prefix = configuration.value?.category?.modelPrefix || ''
-  return [prefix ? '前缀 ' + prefix : '', modelPatternFields.value.join(' + ')].filter(Boolean).join('，')
+  return [prefix ? '前缀 ' + prefix : '', modelPatternFields.value.join(' + ')]
+    .filter(Boolean)
+    .join('，')
 })
 const canRegenerateModel = computed(() => canEditMaterial.value)
 /** 只有新建态能「恢复自动生成」：编辑态永不自动重算，避免历史型号被悄悄改掉。 */
-const canRestoreAutoModel = computed(
-  () => !form.materialId && modelPatternFields.value.length > 0
-)
+const canRestoreAutoModel = computed(() => !form.materialId && modelPatternFields.value.length > 0)
 /** 撤销入口只在「当前值与回退点不同」时出现，避免无意义的按钮。 */
 const canRevertModel = computed(() => {
   const baseline = form.materialId ? modelBaseline.value : modelAutoValue.value
@@ -705,14 +768,19 @@ async function onModelBlur() {
   }
 }
 async function regenerateModel() {
-  if (!canEditMaterial.value || saving.value || configurationLoading.value || loadError.value) return
+  if (!canEditMaterial.value || saving.value || configurationLoading.value || loadError.value)
+    return
   if (!modelPatternFields.value.length) {
     ElMessage.info(form.categoryId ? '该品类未配置型号规则，请手工填写型号' : '请先选择品类')
     return
   }
   if (form.materialId) {
     try {
-      await ElMessageBox.confirm('按当前品类型号规则重算型号？保存后仍会校验唯一性。', '按规则重算型号', { type: 'warning' })
+      await ElMessageBox.confirm(
+        '按当前品类型号规则重算型号？保存后仍会校验唯一性。',
+        '按规则重算型号',
+        { type: 'warning' }
+      )
     } catch {
       return
     }
@@ -948,10 +1016,12 @@ const autoName = computed(() => ruleName.value || previewMasterName(form, dictio
 const nameRevertValue = computed(() =>
   form.materialId
     ? nameBaseline.value
-    : nameUndo.value?.manual ? nameUndo.value.value : autoName.value
+    : nameUndo.value?.manual
+      ? nameUndo.value.value
+      : autoName.value
 )
-const canRevertName = computed(() =>
-  !!(form.materialId || nameUndo.value) && form.materialName !== nameRevertValue.value
+const canRevertName = computed(
+  () => !!(form.materialId || nameUndo.value) && form.materialName !== nameRevertValue.value
 )
 
 function revertName() {
@@ -964,13 +1034,17 @@ function revertName() {
 
 const hasNameRule = computed(() => !!configuration.value?.schema.name_pattern?.fields.length)
 async function restoreAutoName() {
-  if (!canEditMaterial.value || saving.value || configurationLoading.value || loadError.value) return
+  if (!canEditMaterial.value || saving.value || configurationLoading.value || loadError.value)
+    return
   if (!form.categoryId) return void ElMessage.info('请先选择品类')
   if (hasNameRule.value) {
     const currentSession = session
     const categoryId = form.categoryId
     try {
-      const response = await materialMasterApi.renderNaming(categoryId, { ...modelDraft(), model: form.model })
+      const response = await materialMasterApi.renderNaming(categoryId, {
+        ...modelDraft(),
+        model: form.model,
+      })
       if (currentSession !== session || categoryId !== form.categoryId || !visible.value) return
       ruleName.value = response.data || ''
     } catch (error) {
@@ -1191,7 +1265,8 @@ async function save() {
     (form.nameManual ? '' : ruleName.value || '').trim() ||
     effectiveMasterName(form, dictionaries.value).trim()
   if (!finalName) return void ElMessage.warning('请填写名称，或先选择材料/型号/颜色自动生成')
-  if (!form.unit && !form.measurementPolicy) return void ElMessage.warning('请选择库存单位或配置双单位')
+  if (!form.unit && !form.measurementPolicy)
+    return void ElMessage.warning('请选择库存单位或配置双单位')
   if (!props.materialId && !form.materialId) {
     if (!requiredFields.value) return void ElMessage.warning('必填字段尚未加载，请重新选择品类')
     const values: Record<Exclude<MaterialRequiredFieldKey, 'material_grade'>, string> = {
