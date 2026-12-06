@@ -28,7 +28,7 @@ export const PRODUCT_SPEC_TABS: ProductSpecTab[] = [
     notIncluded: '未纳入本次发布：领料单为执行记录，不随发布版本快照。',
   },
   { name: 'spec', label: '作业规范' },
-  { name: 'atlas', label: '工程图集' },
+  { name: 'atlas', label: '工程图片' },
   {
     name: 'ink',
     label: '油墨调配记录表',

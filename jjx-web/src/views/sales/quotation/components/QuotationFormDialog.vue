@@ -119,7 +119,7 @@
         <el-table-column label="序号" type="index" width="60" align="center" />
         <el-table-column label="产品编码" prop="productCode" width="170">
           <template #default="scope">
-            <el-form-item class="detail-validation" tabindex="-1" :data-validation-target="fieldKey(scope.row, 'productCode')" :error="errorFor(fieldKey(scope.row, 'productCode'))">
+            <el-form-item class="detail-validation" label-width="0" tabindex="-1" :data-validation-target="fieldKey(scope.row, 'productCode')" :error="errorFor(fieldKey(scope.row, 'productCode'))">
               <el-select
                 v-model="scope.row.productCode"
                 placeholder="选择已有产品"
@@ -143,7 +143,7 @@
         </el-table-column>
         <el-table-column label="产品名称" prop="productName" width="180">
           <template #default="scope">
-            <el-form-item class="detail-validation" tabindex="-1" :data-validation-target="fieldKey(scope.row, 'productName')" :error="errorFor(fieldKey(scope.row, 'productName'))">
+            <el-form-item class="detail-validation" label-width="0" tabindex="-1" :data-validation-target="fieldKey(scope.row, 'productName')" :error="errorFor(fieldKey(scope.row, 'productName'))">
               <el-input
                 v-model="scope.row.productName"
                 placeholder="产品名称"
@@ -154,7 +154,7 @@
         </el-table-column>
         <el-table-column label="数量" prop="quantity" width="120">
           <template #default="scope">
-            <el-form-item class="detail-validation" tabindex="-1" :data-validation-target="fieldKey(scope.row, 'quantity')" :error="errorFor(fieldKey(scope.row, 'quantity'))">
+            <el-form-item class="detail-validation" label-width="0" tabindex="-1" :data-validation-target="fieldKey(scope.row, 'quantity')" :error="errorFor(fieldKey(scope.row, 'quantity'))">
               <el-input-number
                 v-model="scope.row.quantity"
                 :min="1"
@@ -168,7 +168,7 @@
         </el-table-column>
         <el-table-column label="单价" prop="unitPrice" width="150">
           <template #default="scope">
-            <el-form-item class="detail-validation" tabindex="-1" :data-validation-target="fieldKey(scope.row, 'unitPrice')" :error="errorFor(fieldKey(scope.row, 'unitPrice'))">
+            <el-form-item class="detail-validation" label-width="0" tabindex="-1" :data-validation-target="fieldKey(scope.row, 'unitPrice')" :error="errorFor(fieldKey(scope.row, 'unitPrice'))">
               <el-input-number
                 v-model="scope.row.unitPrice"
                 :min="0"

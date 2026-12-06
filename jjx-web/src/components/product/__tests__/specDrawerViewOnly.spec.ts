@@ -238,7 +238,7 @@ describe('抽屉只读/继续制定完整回归', () => {
             props: ['viewOnly'],
             template: '<div class="body-probe" :data-readonly="String(viewOnly)" />',
           },
-          EngineeringDrawingLibrary: {
+          EngineeringImages: {
             props: ['viewOnly'],
             template: '<div class="atlas-probe" :data-readonly="String(viewOnly)" />',
           },
@@ -259,7 +259,7 @@ describe('抽屉只读/继续制定完整回归', () => {
       ]) {
         ;(wrapper.vm as any).$.setupState.activeTab = tab
         await flushPromises()
-        // 工程图集在产品资料统一维护，规范页始终只读（任务码 dev-20261205-016）。
+        // 工程图片在工程管理维护，规范页始终只读。
         expect(wrapper.find('.' + probe + '-probe').attributes('data-readonly')).toBe(
           probe === 'atlas' ? 'true' : String(readOnly)
         )

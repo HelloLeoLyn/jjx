@@ -67,6 +67,9 @@ class WorkSpecDocsetSnapshotServiceTest {
     void setUp() {
         service = new WorkSpecDocsetSnapshotService(bomService, routingService, workSpecService,
                 attachmentMapper, processMapper, jdbc, json, customerDocuments);
+        var images = org.mockito.Mockito.mock(com.jjx.engineering.image.EngineeringImageService.class);
+        lenient().when(images.allImages(anyLong())).thenReturn(List.of());
+        ReflectionTestUtils.setField(service, "engineeringImages", images);
         ReflectionTestUtils.setField(service, "uploadBasePath", tempDir.toString());
         ReflectionTestUtils.setField(service, "iconAssetsDir", tempDir.resolve("icons").toString());
         // 默认：正文（未批准、无结构图）、无候选附件、令牌查询空。

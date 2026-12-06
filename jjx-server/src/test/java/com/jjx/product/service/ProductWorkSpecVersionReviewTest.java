@@ -32,6 +32,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
@@ -52,6 +53,7 @@ class ProductWorkSpecVersionReviewTest {
     @Mock WorkSpecDocsetSnapshotService docsetSnapshotService;
     @Mock SysAttachmentRefMapper attachmentRefMapper;
     @Mock ProductWorkSpecService draftService;
+    @Mock com.jjx.engineering.image.EngineeringImageService images;
 
     ProductWorkSpecVersionService service;
     MockedStatic<SecurityUtils> actor;
@@ -70,6 +72,9 @@ class ProductWorkSpecVersionReviewTest {
                 versionMapper, itemMapper, docsetSnapshotService, attachmentRefMapper, json,
                 mock(EngineeringRoutingItemMapper.class));
         ReflectionTestUtils.setField(service, "draftService", draftService);
+        when(images.list(anyLong(), any(), any(), any(), any(), any())).thenReturn(Map.of(
+                "missingRequired", List.of(), "missingOptional", List.of("爆炸图", "客供资料图")));
+        ReflectionTestUtils.setField(service, "engineeringImages", images);
     }
 
     private Product product(boolean withRoute) {
@@ -135,6 +140,23 @@ class ProductWorkSpecVersionReviewTest {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.submit(3L, "冲型压力 80→85", Sha256Utils.ofText(raw)));
         assertTrue(error.getMessage().contains("工艺路线"));
+        verify(versionMapper, never()).insert(any(ProductWorkSpecVersion.class));
+    }
+
+    @Test
+    void submitRejectsMissingRequiredImageAndOptionalImagesOnlyWarn() {
+        stubSubmitBase(true);
+        String raw = draftRaw(false);
+        when(workSpecMapper.read(3L)).thenReturn(raw);
+        when(images.list(anyLong(), any(), any(), any(), any(), any())).thenReturn(Map.of(
+                "missingRequired", List.of("正视图"), "missingOptional", List.of("爆炸图", "客供资料图")));
+
+        Map<String, Object> check = service.precheck(3L);
+        assertTrue(((List<?>) check.get("blockers")).toString().contains("正视图"));
+        assertEquals(2, ((List<?>) check.get("warnings")).size());
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.submit(3L, "补工程图片", Sha256Utils.ofText(raw)));
+        assertTrue(error.getMessage().contains("正视图"));
         verify(versionMapper, never()).insert(any(ProductWorkSpecVersion.class));
     }
 

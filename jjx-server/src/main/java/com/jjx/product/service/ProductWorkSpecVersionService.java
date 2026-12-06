@@ -81,6 +81,8 @@ public class ProductWorkSpecVersionService {
     private final ProductWorkSpecVersionMapper versionMapper;
     private final ProductWorkSpecItemMapper itemMapper;
     private final WorkSpecDocsetSnapshotService docsetSnapshotService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.jjx.engineering.image.EngineeringImageService engineeringImages;
     /** 附件引用（dev-20261019-017）：图集条目补二级资料类型 documentType。 */
     private final SysAttachmentRefMapper attachmentRefMapper;
     private final ObjectMapper json;
@@ -170,6 +172,7 @@ public class ProductWorkSpecVersionService {
 
         // 提交定版的前置（任务码 dev-20261205-014）：无现行 BOM / 工艺路线硬拦；发行信息必填。
         if (STATUS_PENDING.equals(status)) {
+            requireEngineeringImages(productId);
             if (product.getCurrentBomId() == null)
                 throw new BusinessException("该产品没有现行 BOM，不能提交定版；请先在 BOM 管理设为现行");
             if (product.getCurrentRouteId() == null)
@@ -312,6 +315,8 @@ public class ProductWorkSpecVersionService {
             blockers.add("请先保存编制负责人");
         if (product.getCurrentBomId() == null) blockers.add("该产品没有现行 BOM，不能提交定版");
         if (product.getCurrentRouteId() == null) blockers.add("该产品没有现行工艺路线，不能提交定版");
+        Map<String, List<String>> imageCheck = engineeringImageCheck(productId);
+        blockers.addAll(imageCheck.get("blockers"));
         if (draft.path("issueUnit").asText("").isBlank()) blockers.add("请填写发行单位");
         if (draft.path("issueDate").asText("").isBlank()) blockers.add("请填写发行日期");
         if (draft.hasNonNull("projectMaterials")) {
@@ -329,8 +334,29 @@ public class ProductWorkSpecVersionService {
         basis.add(basisValue("图纸", draft.path("draftAttachments").size() + " 张"));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("blockers", blockers);
+        result.put("warnings", imageCheck.get("warnings"));
         result.put("basis", basis);
         return result;
+    }
+
+    private Map<String, List<String>> engineeringImageCheck(Long productId) {
+        // 与工程图片页使用同一份产品图片汇集结果；仅图片计入，PDF 等附件不替代必需图。
+        @SuppressWarnings("unchecked")
+        Map<String, Object> imageData = engineeringImages.list(productId, null, null, null, 1, 1);
+        @SuppressWarnings("unchecked")
+        List<String> required = (List<String>) imageData.get("missingRequired");
+        @SuppressWarnings("unchecked")
+        List<String> optional = (List<String>) imageData.get("missingOptional");
+        List<String> blockers = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
+        for (String name : required) blockers.add("缺少必需工程图片：" + name);
+        for (String name : optional) warnings.add("尚无" + name + "，可继续提交定版");
+        return Map.of("blockers", blockers, "warnings", warnings);
+    }
+
+    private void requireEngineeringImages(Long productId) {
+        List<String> blockers = engineeringImageCheck(productId).get("blockers");
+        if (!blockers.isEmpty()) throw new BusinessException(String.join("；", blockers));
     }
 
     private Map<String, Object> basisValue(String label, String value) {

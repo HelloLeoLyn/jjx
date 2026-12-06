@@ -24,6 +24,11 @@ public class EngineeringImageService {
     private static final String TYPE_FILM = "FILM";
     private static final String TYPE_STYLE = "FILM_STYLE_IMAGE";
     private static final String TYPE_DIE = "DIE_DRAWING";
+    private static final List<Map.Entry<String, String>> REQUIRED_IMAGES = List.of(
+            Map.entry("STRUCTURE_DRAWING", "结构图"), Map.entry("FRONT_VIEW", "正视图"),
+            Map.entry("DIE_DRAWING", "刀模图"), Map.entry("FILM_STYLE_IMAGE", "菲林样式图"));
+    private static final List<Map.Entry<String, String>> OPTIONAL_IMAGES = List.of(
+            Map.entry("EXPLODED_VIEW", "爆炸图"), Map.entry("CUSTOMER_SOURCE_IMAGE", "客供资料图"));
 
     private final EngineeringImageQuery query;
 
@@ -109,6 +114,9 @@ public class EngineeringImageService {
         String typeFilter = trim(documentType);
         String sourceFilter = trim(source);
         String word = trim(keyword).toLowerCase(Locale.ROOT);
+        List<String> imageTypes = chosen.values().stream()
+                .filter(row -> isImage(row.fileType, row.name))
+                .map(Row::type).filter(type -> !type.isBlank()).distinct().toList();
         List<EngineeringImageVO> rows = new ArrayList<>();
         for (Row row : chosen.values()) {
             if (!typeFilter.isEmpty() && !typeFilter.equals(row.type)) continue;
@@ -144,11 +152,31 @@ public class EngineeringImageService {
                     item.put("hidden", hiddenTypes.contains(e.getKey()));
                     return item;
                 }).toList());
+        result.put("imageTypes", imageTypes);
+        result.put("missingRequired", missingImages(REQUIRED_IMAGES, imageTypes));
+        result.put("missingOptional", missingImages(OPTIONAL_IMAGES, imageTypes));
         result.put("total", rows.size());
         result.put("pageNum", page);
         result.put("pageSize", size);
         result.put("rows", rows.subList(from, to));
         return result;
+    }
+
+    /** 定版附件清单使用工程图片页同一汇集规则，完整读取分页结果。 */
+    public List<EngineeringImageVO> allImages(Long productId) {
+        List<EngineeringImageVO> images = new ArrayList<>();
+        for (int page = 1; ; page++) {
+            Map<String, Object> result = list(productId, null, null, null, page, 100);
+            @SuppressWarnings("unchecked")
+            List<EngineeringImageVO> rows = (List<EngineeringImageVO>) result.get("rows");
+            images.addAll(rows);
+            if (images.size() >= ((Number) result.get("total")).intValue() || rows.isEmpty()) return images;
+        }
+    }
+
+    private static List<String> missingImages(List<Map.Entry<String, String>> expected, List<String> available) {
+        return expected.stream().filter(type -> !available.contains(type.getKey()))
+                .map(Map.Entry::getValue).toList();
     }
 
     private Map<Long, Map<String, Object>> attachmentMeta(List<Long> ids) {

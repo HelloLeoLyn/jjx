@@ -48,14 +48,12 @@ function sequence(group: PrintGroup, index: number) { return (props.page.continu
 function value(row: Record<string, any> | null, key: string): string {
   if (!row) return ''
   if (key === 'colorNo') return printingColor(row) ?? ''
-  // 纸张展示只读取已有资料；历史快照不从当前工序或资源台账补值。
+  // 网版放置区只展示网框台账的存放位置；没有位置就留空。
   const source = printingBinding(row)
   const params = printParams(source)
   if (key === 'name') return String(source.processName ?? params.printName ?? '')
   if (key === 'screenNo') {
-    if (source.defaultPlateId || source.defaultPlateNo || source.defaultFrameNo)
-      return [source.defaultPlateNo || (source.defaultPlateId ? `#${source.defaultPlateId}` : ''), source.defaultFrameNo].filter(Boolean).join(' / ')
-    return String(params.screenNo ?? params.plateNo ?? '')
+    return String(source.frameLocation ?? '')
   }
   return String(params[key] ?? '')
 }

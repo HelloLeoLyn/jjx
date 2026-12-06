@@ -28,6 +28,17 @@ public class ProductWorkSpecController {
     private final ProductWorkSpecService service;
     private final ProductWorkSpecChangeService changes;
     private final TraceService traceService;
+    private final com.jjx.product.query.ScreenFrameLocationQuery frameLocations;
+
+    @GetMapping("/frame-locations")
+    @SaCheckLogin
+    public Result<java.util.Map<String, String>> frameLocations(@PathVariable Long productId,
+            @RequestParam String frameNos) {
+        java.util.List<String> numbers = java.util.Arrays.stream(frameNos.split(","))
+                .map(String::trim).filter(value -> !value.isEmpty()).distinct().toList();
+        if (numbers.size() > 100) throw new com.jjx.common.exception.BusinessException("网框数量超出打印上限");
+        return Result.success(frameLocations.locations(numbers));
+    }
 
     /** 只读预检：不持久化、不改 BOM。 */
     @PostMapping("/project-materials/check")

@@ -59,6 +59,9 @@ export const ENGINEERING_DOCUMENT_TYPES: { value: string; label: string }[] = [
   { value: 'DIE_PARAMETER_DRAWING', label: '刀模参数图' },
   { value: 'ENGINEERING_DRAWING', label: '工程图' },
   { value: 'DIE_DRAWING', label: '刀模图' },
+  { value: 'FRONT_VIEW', label: '正视图' },
+  { value: 'EXPLODED_VIEW', label: '爆炸图' },
+  { value: 'CUSTOMER_SOURCE_IMAGE', label: '客供资料图' },
 ]
 
 /** 工程图集默认二级类型编码范围（上传/筛选/分组共用）。 */

@@ -380,7 +380,7 @@
             />
           </template>
 
-          <!-- ⑧ 工程图集 -->
+          <!-- ⑧ 工程图片 -->
           <template v-else-if="tab.name === 'atlas'">
             <el-alert
               type="info"
@@ -399,27 +399,16 @@
               :version-id="selectedVersionId"
               :initial-sections="['atlas', 'print']"
             />
-            <el-alert
-              v-if="!selectedVersionId && productCode"
-              type="info"
-              :closable="false"
-              class="tab-tip"
-              title="工程图集在「工程图纸」统一维护；这里只读展示，上传、设现行与删除请回工程图纸入口。"
-            >
-              <el-button link type="primary" @click="goDrawing">去工程图集维护</el-button>
-            </el-alert>
-            <EngineeringDrawingLibrary
+            <EngineeringImages
               v-if="!selectedVersionId && productCode"
               :key="`${productId}-atlas`"
-              :active="activeTab === 'atlas'"
-              :product-id="productId"
-              :product-code="productCode"
-              :product-name="detail?.product?.productName || ''"
-              :categories="ENGINEERING_DOCUMENT_TYPE_CODES"
-              :show-versions="false"
+              :fixed-product-id="productId"
               :view-only="true"
               @busy="drawingBusy = $event"
             />
+            <el-button v-if="!selectedVersionId && productId" link type="primary" @click="goImages">
+              去工程图片维护
+            </el-button>
           </template>
 
           <!-- ⑨ 分色检查表 -->
@@ -465,8 +454,7 @@ import { getFullProduct } from '@/api/product'
 import ProductDocPanel from '@/components/product/ProductDocPanel.vue'
 import ProductSpecHeader from '@/components/product/ProductSpecHeader.vue'
 import CustomerDocPanel from '@/components/product/customer-doc/CustomerDocPanel.vue'
-import EngineeringDrawingLibrary from '@/views/engineering/drawing/components/EngineeringDrawingLibrary.vue'
-import { ENGINEERING_DOCUMENT_TYPE_CODES } from '@/components/product/productFileCategories'
+import EngineeringImages from '@/views/engineering/images/index.vue'
 import ProductSpecPreview from '@/views/engineering/product-spec/components/ProductSpecPreview.vue'
 import ProductWorkSpecPanel from '@/views/engineering/product-spec/components/ProductWorkSpecPanel.vue'
 import ProductWorkSpecVersionPanel from '@/views/engineering/product-spec/components/ProductWorkSpecVersionPanel.vue'
@@ -527,12 +515,12 @@ const specMeta = computed(() => {
     basisLabels: latestBasisLabels.value,
   }
 })
-/** 产品资料与工程图集在各自模块维护，本页只读并给跳转。 */
+/** 产品资料在产品列表维护。 */
 function goProductDoc() {
   router.push({ path: '/product/list', query: { productCode: productCode.value } })
 }
-function goDrawing() {
-  router.push('/engineering/drawing')
+function goImages() {
+  router.push({ path: '/engineering/images', query: { productId: String(productId.value) } })
 }
 
 function dieText(spec: any): string {

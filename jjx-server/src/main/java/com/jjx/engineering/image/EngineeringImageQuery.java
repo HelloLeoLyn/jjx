@@ -38,7 +38,8 @@ public class EngineeringImageQuery {
                         + "a.image_width AS imageWidth,a.image_height AS imageHeight,"
                         + "DATE_FORMAT(a.create_time,'%Y-%m-%d %H:%i') AS createdAt,r.source_type AS refSource,r.sort_order AS sortOrder "
                         + "FROM sys_attachment_ref r JOIN sys_attachment a ON a.id=r.attachment_id AND a.deleted=0 "
-                        + "WHERE r.deleted=0 AND r.product_id=? AND r.source_type IN ('product','work_spec') "
+                        + "WHERE r.deleted=0 AND (r.ref_state IS NULL OR r.ref_state<>'draft') AND r.product_id=? "
+                        + "AND r.source_type IN ('product','work_spec') "
                         + "ORDER BY r.sort_order,r.id", productId);
     }
 

@@ -67,6 +67,8 @@ public class WorkSpecDocsetSnapshotService {
     private com.jjx.engineering.printing.screen.ScreenService screenService;
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.film.FilmEngineeringService filmBindings;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.jjx.engineering.image.EngineeringImageService engineeringImages;
 
     @Value("${file.upload.path:./upload}")
     private String uploadBasePath;
@@ -429,6 +431,13 @@ public class WorkSpecDocsetSnapshotService {
                     file.documentType(), file.fileName(), (String) row.get("display_name"), file.version(), file.drawingNo(),
                     file.fileRole(), file.mime(), file.size(), file.sha256(), file.source(),
                     (String) row.get("customer_doc_type"), row.get("sort_order") instanceof Number n ? n.intValue() : null));
+        }
+        // 工程图片中由刀模、菲林、样式台账提供的图片也随新版本收录；已选中的产品附件不重复。
+        for (var image : engineeringImages.allImages(productId)) {
+            if (!image.image() || chosen.containsKey(image.attachmentId())) continue;
+            SysAttachment att = attachmentMapper.selectById(image.attachmentId());
+            if (att == null) throw new BusinessException("发布失败：工程图片附件不存在，ID=" + image.attachmentId());
+            add(chosen, buildFile(att, "engineering-images", false, image.documentType()).withSection("atlas"));
         }
         return new ArrayList<>(chosen.values());
     }

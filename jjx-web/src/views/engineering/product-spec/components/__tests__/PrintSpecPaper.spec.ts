@@ -26,16 +26,16 @@ describe('印刷规范五栏纸张', () => {
       artworkVersionId: 10, artworkNo: '不应打印的图案', printRequirements: '{"meshMin":100}' })
     expect(w.findAll('th').map(th => th.text())).toEqual(['□ 面板印序', '色号', '油墨放置区', '网版放置区', '备注'])
     expect(w.findAll('col')).toHaveLength(5)
-    expect(values(w)).toEqual(['1. YL1025-F011', 'C001', 'XX', '框01', '整组要求'])
+    expect(values(w)).toEqual(['1. YL1025-F011', 'C001', 'XX', '', '整组要求'])
     expect(w.text()).not.toContain('图案版本'); expect(w.text()).not.toContain('100')
     expect(w.find('.group-remark').attributes('rowspan')).toBe('2')
     expect(w.findAll('tbody tr')).toHaveLength(2)
   })
-  it('当前样式读取工序手改色号，网版身份保留，显式空色号不回退旧值', async () => {
-    const row = { processName: '手改印序', customProcessParams: '{"inkNo":"INK-1","colorNo":"过期色号"}', defaultPlateId: 3, defaultPlateNo: 'P3', defaultFrameNo: 'F3',
+  it('当前样式读取工序色号，网版放置区仅显示网框位置', async () => {
+    const row = { processName: '手改印序', customProcessParams: '{"inkNo":"INK-1","colorNo":"过期色号"}', defaultPlateId: 3, defaultPlateNo: 'P3', defaultFrameNo: 'F3', frameLocation: 'A001',
       printRequirements: JSON.stringify({ styles: [{ versionId: 1, styleNo: 'S1', inkColor: 'LOCAL' }] }) }
     const w = render(row)
-    expect(values(w)).toEqual(['1. 手改印序', 'LOCAL', 'INK-1', 'P3 / F3', '整组要求'])
+    expect(values(w)).toEqual(['1. 手改印序', 'LOCAL', 'INK-1', 'A001', '整组要求'])
     row.printRequirements = JSON.stringify({ styles: [{ versionId: 1, styleNo: 'S1', inkColor: '' }] })
     await w.setProps({ page: { ...w.props('page'), groups: [{ ...w.props('page').groups![0], rows: [row] }] } })
     expect(values(w)[1]).toBe('')
@@ -44,8 +44,8 @@ describe('印刷规范五栏纸张', () => {
     const current = { processName: '当前名', customProcessParams: '{"inkNo":"当前油墨","screenNo":"当前框"}', defaultPlateNo: '当前版',
       printRequirements: '{"styles":[{"inkColor":"当前色"}]}' }
     const w = render({ ...current, printingSnapshot: { processName: '历史名', customProcessParams: '{"inkNo":"旧油墨"}', defaultPlateId: 2,
-      defaultPlateNo: '旧版', defaultFrameNo: '旧框', requirements: { styles: [{ inkColor: '旧色' }] } } })
-    expect(values(w)).toEqual(['1. 历史名', '旧色', '旧油墨', '旧版 / 旧框', '整组要求'])
+      defaultPlateNo: '旧版', defaultFrameNo: '旧框', frameLocation: 'B002', requirements: { styles: [{ inkColor: '旧色' }] } } })
+    expect(values(w)).toEqual(['1. 历史名', '旧色', '旧油墨', 'B002', '整组要求'])
     expect(w.text()).not.toContain('当前')
     const missing = render({ ...current, printingSnapshot: {} })
     expect(values(missing).slice(0, 4)).toEqual(['1.', '', '', ''])

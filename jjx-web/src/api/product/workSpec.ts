@@ -380,6 +380,8 @@ export const productWorkSpecApi = {
   history: (id: number, before?: number) =>
     request.get('/product/' + id + '/work-spec/history', { params: { before } }),
   get: (id: number) => request.get('/product/' + id + '/work-spec'),
+  frameLocations: (id: number, frameNos: string[]) =>
+    request.get('/product/' + id + '/work-spec/frame-locations', { params: { frameNos: frameNos.join(',') } }),
   save: async (id: number, value: ProductWorkSpec) => {
     await checkProjectMaterialsBeforeSave(id, value)
     return request.put('/product/' + id + '/work-spec', {

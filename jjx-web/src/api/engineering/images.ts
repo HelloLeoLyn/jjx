@@ -21,6 +21,9 @@ export interface EngineeringImagePage {
   productCode: string
   machineModel: string
   types: { value: string; label: string; hidden?: boolean }[]
+  imageTypes: string[]
+  missingRequired: string[]
+  missingOptional: string[]
   total: number
   pageNum: number
   pageSize: number

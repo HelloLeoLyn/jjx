@@ -345,6 +345,15 @@
             {{ index + 1 }}）{{ item }}
           </div>
         </el-alert>
+        <el-alert
+          v-if="precheck.warnings.length"
+          type="warning"
+          :closable="false"
+          class="wsv-tip"
+          title="以下图片可补充，当前不阻断提交"
+        >
+          <div v-for="(item, index) in precheck.warnings" :key="index">{{ item }}</div>
+        </el-alert>
         <el-form label-width="90px" style="margin-top: 10px">
           <el-form-item label="修订说明" required>
             <el-input
@@ -537,8 +546,9 @@ const submitVisible = ref(false)
 const precheckLoading = ref(false)
 const submitting = ref(false)
 const reviewing = ref(false)
-const precheck = ref<{ blockers: string[]; basis: { label: string; value: string }[] }>({
+const precheck = ref<{ blockers: string[]; warnings: string[]; basis: { label: string; value: string }[] }>({
   blockers: [],
+  warnings: [],
   basis: [],
 })
 const submitForm = reactive({ changeSummary: '', issueUnit: '工程部', issueDate: '' })
@@ -571,10 +581,11 @@ async function openSubmit() {
     const res: any = await productWorkSpecApi.precheckSubmit(props.productId)
     precheck.value = {
       blockers: res?.data?.blockers || [],
+      warnings: res?.data?.warnings || [],
       basis: res?.data?.basis || [],
     }
   } catch (error: any) {
-    precheck.value = { blockers: [error?.message || '提交前检查失败'], basis: [] }
+    precheck.value = { blockers: [error?.message || '提交前检查失败'], warnings: [], basis: [] }
   } finally {
     precheckLoading.value = false
   }

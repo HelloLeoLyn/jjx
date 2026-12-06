@@ -512,6 +512,29 @@ const canPrint = computed(
     !requestedFiles.value.some((file) => fileErrors.value[file.key])
 )
 
+async function loadFrameLocations(result: DocsetData) {
+  if (!selectedSections.value.includes('print')) return
+  const rows: Record<string, any>[] = []
+  const collect = (items: Record<string, any>[]) => {
+    for (const row of items) {
+      rows.push(row)
+      if (Array.isArray(row.children)) collect(row.children)
+    }
+  }
+  collect(result.routing.items || [])
+  const frameNos = [...new Set(rows.map(row => String((row.printingSnapshot || row).defaultFrameNo || '').trim()).filter(Boolean))]
+  if (!frameNos.length) return
+  const locations: Record<string, string> = {}
+  for (let start = 0; start < frameNos.length; start += 100) {
+    const response: any = await productWorkSpecApi.frameLocations(props.productId, frameNos.slice(start, start + 100))
+    Object.assign(locations, response.data || {})
+  }
+  for (const row of rows) {
+    const source = row.printingSnapshot || row
+    source.frameLocation = locations[String(source.defaultFrameNo || '').trim()] || ''
+  }
+}
+
 function releaseImages() {
   Object.values(images.value)
     .flat()
@@ -537,6 +560,7 @@ async function load() {
           props.productName
         )
       : await loadDocset(props.productId)
+    await loadFrameLocations(result)
     if (selectedSections.value.includes('ink')) {
       const response = await inkBatchApi.printRecords(props.productId)
       if (!Array.isArray(response.data) || response.data.some(record => Number(record.productId) !== props.productId))

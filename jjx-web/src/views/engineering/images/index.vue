@@ -1,6 +1,6 @@
 <template>
-  <div class="app-container image-workspace">
-    <div class="workspace-heading">
+  <div class="app-container image-workspace" :class="{ embedded: !!fixedProductId }">
+    <div v-if="!fixedProductId" class="workspace-heading">
       <div>
         <h2>工程图片</h2>
         <p>按产品统一查看菲林图、样式图、刀模设计图与作业规范附件</p>
@@ -8,7 +8,7 @@
     </div>
 
     <div class="workspace-layout">
-      <aside class="product-panel">
+      <aside v-if="!fixedProductId" class="product-panel">
         <div class="panel-heading">
           <strong>产品</strong>
           <el-button link :disabled="productLoading" @click="loadProducts">刷新</el-button>
@@ -62,11 +62,25 @@
               <el-tag v-if="selected.machineModel" size="small" type="success">{{
                 selected.machineModel
               }}</el-tag>
-              <el-button size="small" type="primary" @click="libraryVisible = true"
+              <el-button v-if="!viewOnly" size="small" type="primary" @click="libraryVisible = true"
                 >工程图片维护</el-button
               >
             </div>
           </div>
+          <el-alert
+            v-if="imageReady && missingRequired.length"
+            type="error"
+            :closable="false"
+            class="image-check"
+            :title="`必需图片缺失：${missingRequired.join('、')}`"
+          />
+          <el-alert
+            v-if="imageReady && missingOptional.length"
+            type="warning"
+            :closable="false"
+            class="image-check"
+            :title="`建议补充：${missingOptional.join('、')}（可继续提交定版）`"
+          />
 
           <div class="filter-bar">
             <el-select
@@ -253,6 +267,7 @@
         :product-name="selected.productName"
         :show-versions="false"
         mode="image-library"
+        @busy="emit('busy', $event)"
         @updated="loadImages(1)"
       />
     </el-dialog>
@@ -273,6 +288,10 @@ import { engineeringImageApi, type EngineeringImage } from '@/api/engineering/im
 import { useImageThumbnails } from '@/composables/useImageThumbnails'
 
 defineOptions({ name: 'EngineeringImages' })
+const props = defineProps<{ fixedProductId?: number; viewOnly?: boolean }>()
+const emit = defineEmits<{ busy: [value: boolean] }>()
+const fixedProductId = computed(() => props.fixedProductId)
+const viewOnly = computed(() => props.viewOnly)
 
 interface ProductRow {
   productId: number
@@ -293,11 +312,14 @@ const total = ref(0)
 
 const rows = ref<EngineeringImage[]>([])
 const types = ref<{ value: string; label: string; hidden?: boolean }[]>([])
+const missingRequired = ref<string[]>([])
+const missingOptional = ref<string[]>([])
 const visibleTypes = computed(() => types.value.filter((type) => !type.hidden))
 const typeFilter = ref('')
 const sourceFilter = ref('')
 const keyword = ref('')
 const imageLoading = ref(false)
+const imageReady = ref(false)
 const imageTotal = ref(0)
 const imagePage = ref(1)
 const imageSize = 12
@@ -374,6 +396,7 @@ function onProductChange(_value: unknown, product: any) {
 async function loadImages(page: number) {
   if (!selected.value) return
   imageLoading.value = true
+  imageReady.value = false
   try {
     const res = await engineeringImageApi.list({
       productId: selected.value.productId,
@@ -385,13 +408,18 @@ async function loadImages(page: number) {
     })
     const data = res.data || ({} as any)
     types.value = data.types || []
+    missingRequired.value = data.missingRequired || []
+    missingOptional.value = data.missingOptional || []
     rows.value = data.rows || []
     imageTotal.value = Number(data.total || 0)
     imagePage.value = Number(data.pageNum || page)
+    imageReady.value = true
     if (!rows.value.some((row) => row.attachmentId === current.value?.attachmentId))
       current.value = rows.value[0] || null
   } catch (error) {
     rows.value = []
+    missingRequired.value = []
+    missingOptional.value = []
     imageTotal.value = 0
     current.value = null
     ElMessage.error(error instanceof Error ? error.message : '图片加载失败')
@@ -513,8 +541,11 @@ function formatSize(size?: number) {
 }
 
 onMounted(() => {
-  loadProducts()
-  const id = Number(route.query.productId)
+  if (!fixedProductId.value) loadProducts()
+  const id = fixedProductId.value || Number(route.query.productId)
+  if (id) choose({ productId: id })
+})
+watch(fixedProductId, id => {
   if (id) choose({ productId: id })
 })
 
@@ -608,6 +639,9 @@ onBeforeUnmount(() => {
 }
 .product-summary {
   margin-bottom: 12px;
+}
+.image-check {
+  margin-bottom: 8px;
 }
 .summary-title {
   display: flex;
@@ -735,6 +769,14 @@ onBeforeUnmount(() => {
   min-height: 640px;
   display: flex;
   flex-direction: column;
+}
+.image-workspace.embedded {
+  height: 680px;
+  min-height: 0;
+  padding: 0;
+}
+.embedded .workspace-layout {
+  grid-template-columns: minmax(0, 1fr);
 }
 .workspace-layout {
   flex: 1;
