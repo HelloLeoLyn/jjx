@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   renderModel: vi.fn(),
   checkModel: vi.fn(),
   detail: vi.fn(),
+  page: vi.fn(),
   save: vi.fn(),
   tags: vi.fn(),
   success: vi.fn(),
@@ -45,7 +46,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/composables/usePermission', () => ({ usePermission: () => ({ hasPermission: mocks.hasPermission }) }))
 vi.mock('@/api/inventory/materialMaster', () => ({ materialMasterApi: mocks }))
 vi.mock('@/api/inventory/measurement', () => ({ materialMeasurementApi: { preview: mocks.measurementPreview } }))
-vi.mock('@/api/inventory/material', () => ({ materialApi: { getTags: mocks.tags } }))
+vi.mock('@/api/inventory/material', () => ({ materialApi: { getTags: mocks.tags, page: mocks.page } }))
 vi.mock('element-plus', async (importOriginal) => ({
   ...await importOriginal<typeof import('element-plus')>(),
   ElMessage: { success: mocks.success, error: mocks.error, warning: mocks.warning, info: mocks.info },
@@ -102,7 +103,7 @@ const config = (id: number, name: string): MaterialMasterConfiguration => ({
     fields: [],
   },
 })
-const create = (props: { materialId?: number; copyFromId?: number; fromBom?: boolean; readonly?: boolean } = {}) =>
+const create = (props: { materialId?: number; copyFromId?: number; fromBom?: boolean; readonly?: boolean; presetData?: { materialName?: string; specification?: string; unit?: string } } = {}) =>
   mount(MaterialMasterFormDialog, {
     props: { modelValue: true, ...props },
     global: {
@@ -142,6 +143,7 @@ beforeEach(() => {
     data: { material_meta: [{ code: 'PC', label: 'PC' }], unit: [{ code: 'M', label: '米' }] },
   })
   mocks.tags.mockResolvedValue({ data: [] })
+  mocks.page.mockResolvedValue({ data: { records: [] } })
   mocks.requiredFields.mockResolvedValue({ data: { material_grade: false, model: false, color: false, specification: false, brand: false } })
   mocks.renderSpec.mockResolvedValue({ data: '300mm' })
   mocks.renderModel.mockResolvedValue({ data: 'PC-300' })
@@ -151,6 +153,91 @@ beforeEach(() => {
   )
   mocks.save.mockResolvedValue({
     data: { materialId: 100, materialCode: 'RM100', materialName: '测试物料' },
+  })
+})
+
+describe('新增物料参考建档', () => {
+  const referenceConfig = (): MaterialMasterConfiguration => {
+    const base = config(3, 'PET')
+    return { ...base, schema: { ...base.schema,
+      fields: [{ key: 'surface', label: '表面', type: 'string', required: false }],
+    } }
+  }
+  const reference = () => ({ data: {
+    material: {
+      materialId: 81, materialCode: 'RM081', materialName: '现有PET片材', categoryId: 3,
+      materialMeta: 'PET', materialForm: 'SHEET', unit: 'M', widthMm: 200, lengthMm: 300,
+      thicknessMm: 0.2, color: '透明', model: 'OLD-81',
+    },
+    attributes: { surface: '哑面' }, tags: [], configuration: referenceConfig(),
+  } })
+
+  it('按名称搜索并带入参考档案，保留本次名称和 BOM 简单尺寸，保存为新物料', async () => {
+    mocks.page.mockResolvedValue({ data: { records: [{ materialId: 81, materialCode: 'RM081', materialName: '现有PET片材', specification: '200*300mm' }] } })
+    mocks.detail.mockResolvedValue(reference())
+    const wrapper = create({ fromBom: true, presetData: { materialName: '新PET片材', specification: '340*305mm', unit: 'M' } })
+    try {
+      await flushPromises()
+      const state = (wrapper.vm as any).$.setupState
+      await state.searchReferenceMaterials('PET')
+      expect(mocks.page).toHaveBeenCalledWith({ pageNum: 1, pageSize: 20, materialName: 'PET' })
+      expect(state.referenceCandidates).toHaveLength(1)
+      await state.selectReferenceMaterial(81)
+      await flushPromises()
+      expect(state.form).toMatchObject({
+        materialId: undefined, materialCode: undefined, materialName: '新PET片材',
+        categoryId: 3, materialMeta: 'PET', color: '透明', unit: 'M',
+        widthMm: 340, lengthMm: 305, thicknessMm: 0.2,
+        attributeJson: { surface: '哑面' },
+      })
+      expect(state.form.model).toBe('')
+      await wrapper.findAll('button').find((button) => button.text() === '保存物料')!.trigger('click')
+      await flushPromises()
+      expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({
+        materialId: undefined, materialName: '新PET片材', widthMm: 340, lengthMm: 305,
+        attributeJson: { surface: '哑面' },
+      }))
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('复杂 BOM 规格不推断尺寸，参考物料尺寸保留供人工修改', async () => {
+    mocks.detail.mockResolvedValue(reference())
+    const wrapper = create({ fromBom: true, presetData: { materialName: '新片材', specification: 'PET 340*305mm' } })
+    try {
+      await flushPromises()
+      const state = (wrapper.vm as any).$.setupState
+      expect(state.form.widthMm).toBeNull()
+      await state.selectReferenceMaterial(81)
+      await flushPromises()
+      expect(state.form).toMatchObject({ widthMm: 200, lengthMm: 300, thicknessMm: 0.2 })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('普通新增未填写名称时沿用参考物料名称和尺寸', async () => {
+    mocks.detail.mockResolvedValue(reference())
+    const wrapper = create()
+    try {
+      await flushPromises()
+      const state = (wrapper.vm as any).$.setupState
+      await state.selectReferenceMaterial(81)
+      await flushPromises()
+      expect(state.form).toMatchObject({ materialId: undefined, materialName: '现有PET片材',
+        widthMm: 200, lengthMm: 300, thicknessMm: 0.2, attributeJson: { surface: '哑面' } })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('编辑物料不出现参考建档入口', async () => {
+    mocks.detail.mockResolvedValue(reference())
+    const wrapper = create({ materialId: 81 })
+    await flushPromises()
+    expect(wrapper.find('[data-test="reference-material"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 })
 
@@ -622,8 +709,8 @@ describe('复制回显与常驻规则按钮（dev-20261110-009）', () => {
       await flushPromises()
       const state = stateOf(wrapper)
       expect(state.parentCategoryId).toBe(2)
-      expect(wrapper.findAllComponents(Select)[0].props('modelValue')).toBe(2)
-      expect(wrapper.findAllComponents(Select)[1].props('modelValue')).toBe(4)
+      expect(wrapper.findAllComponents(Select)[1].props('modelValue')).toBe(2)
+      expect(wrapper.findAllComponents(Select)[2].props('modelValue')).toBe(4)
       expect(state.configuration.schema.model_pattern.fields).toEqual(['meta'])
       expect(state.form.attributeJson).toEqual({ surface: 'matte' })
       expect(mocks.requiredFields).toHaveBeenCalledWith(4)

@@ -18,6 +18,27 @@
     <div v-if="!loading">
       <el-form ref="formRef" :model="form" label-width="120px" class="master-form master-layout">
         <section class="master-fields" aria-label="物料录入依据">
+          <el-form-item v-if="!materialId && canEditMaterial" label="参考已有物料">
+            <el-select
+              :model-value="referenceMaterialId ?? undefined"
+              filterable
+              remote
+              :remote-method="searchReferenceMaterials"
+              :loading="referenceLoading"
+              :disabled="loading || referenceApplying || saving"
+              placeholder="输入现有物料名称，选择后带入档案供修改"
+              style="width: 100%"
+              data-test="reference-material"
+              @change="selectReferenceMaterial"
+            >
+              <el-option
+                v-for="material in referenceCandidates"
+                :key="material.materialId"
+                :value="material.materialId"
+                :label="`${material.materialName} / ${material.materialCode} / ${material.specification || '无规格'}`"
+              />
+            </el-select>
+          </el-form-item>
           <!-- 品类 + 子类两级（dev-20261104-008）：只有该品类存在子类时才出现第二个选择器，落库只存子类 id -->
           <el-form-item label="品类" required>
             <el-select
@@ -488,9 +509,85 @@ const specBasisLabel = computed(() => {
 })
 const loadError = ref('')
 const copySourceName = ref('')
+const referenceMaterialId = ref<number | null>(null)
+const referenceCandidates = ref<InventoryMaterial[]>([])
+const referenceLoading = ref(false)
+const referenceApplying = ref(false)
+let referenceSearchRequest = 0
+let referenceApplyRequest = 0
 const expanded = ref<string[]>([])
 let session = 0
 let categoryRequest = 0
+async function searchReferenceMaterials(value: string) {
+  const keyword = value.trim()
+  const request = ++referenceSearchRequest
+  if (!keyword) {
+    referenceCandidates.value = []
+    referenceLoading.value = false
+    return
+  }
+  referenceLoading.value = true
+  try {
+    const response = await materialApi.page({ pageNum: 1, pageSize: 20, materialName: keyword })
+    if (request === referenceSearchRequest && visible.value)
+      referenceCandidates.value = response.data?.records || []
+  } catch (error) {
+    if (request === referenceSearchRequest && visible.value) {
+      referenceCandidates.value = []
+      ElMessage.error(error instanceof Error ? error.message : '搜索参考物料失败')
+    }
+  } finally {
+    if (request === referenceSearchRequest) referenceLoading.value = false
+  }
+}
+function applySimplePresetDimensions() {
+  if (!props.presetData?.specification?.trim()) return
+  const parsed = parseMaterialSize(props.presetData?.specification)
+  if (!parsed) return
+  if (parsed.width) form.widthMm = Number(parsed.width)
+  if (parsed.length) form.lengthMm = Number(parsed.length)
+  if (parsed.thickness) form.thicknessMm = Number(parsed.thickness)
+  if (parsed.round) form.lengthMm = null
+}
+async function selectReferenceMaterial(id: number) {
+  if (!id || props.materialId || !canEditMaterial.value) return
+  const request = ++referenceApplyRequest
+  const currentSession = session
+  referenceApplying.value = true
+  try {
+    const response = await materialMasterApi.detail(id)
+    if (request !== referenceApplyRequest || currentSession !== session || !visible.value) return
+    const detail = response.data
+    if (!detail?.configuration || !detail.material.categoryId)
+      throw new Error('参考物料缺少品类模板，无法带入')
+    const requiredResponse = await materialMasterApi.requiredFields(detail.material.categoryId)
+    if (request !== referenceApplyRequest || currentSession !== session || !visible.value) return
+    if (!requiredResponse.data) throw new Error('参考物料必填规则加载失败')
+    const currentName = form.materialName
+    categoryRequest++
+    modelRequest++
+    applyCopySource(form, detail)
+    form.materialName = currentName.trim() || detail.material.materialName || ''
+    form.nameManual = Boolean(form.materialName.trim())
+    // BOM 行仅在规格为简单尺寸时覆盖参考物料的尺寸，其余属性仍取参考档案。
+    if (props.fromBom) applySimplePresetDimensions()
+    configuration.value = detail.configuration
+    requiredFields.value = requiredResponse.data
+    const category = categories.value.find((item) => item.categoryId === form.categoryId)
+    parentCategoryId.value = category?.parentId != null && hasChildren(category.parentId)
+      ? category.parentId : (form.categoryId ?? null)
+    copySourceName.value = detail.material.materialName || ''
+    referenceMaterialId.value = id
+    modelManual.value = false
+    modelDuplicate.value = null
+    modelAutoValue.value = ''
+  } catch (error) {
+    if (request === referenceApplyRequest && currentSession === session && visible.value)
+      ElMessage.error(error instanceof Error ? error.message : '带入参考物料失败')
+  } finally {
+    if (request === referenceApplyRequest) referenceApplying.value = false
+  }
+}
 const leafCategories = computed(() => categories.value.filter((c) => c.selectable))
 /** 品类下拉：可选叶子 + 有子类的父级（第 4 级子类只在子类下拉里出现）。 */
 const parentCategoryId = ref<number | null>(null)
@@ -708,6 +805,8 @@ watch(
   }
 )
 onBeforeUnmount(() => {
+  referenceSearchRequest++
+  referenceApplyRequest++
   modelRequest++
   if (modelTimer) clearTimeout(modelTimer)
   if (ruleTimer) clearTimeout(ruleTimer)
@@ -953,6 +1052,12 @@ async function selectCategory(id: number) {
 }
 
 async function initialize() {
+  referenceSearchRequest++
+  referenceApplyRequest++
+  referenceMaterialId.value = null
+  referenceCandidates.value = []
+  referenceLoading.value = false
+  referenceApplying.value = false
   sizeValid.value = true
   nameBaseline.value = ''
   nameUndo.value = null
@@ -1028,17 +1133,8 @@ async function initialize() {
       }
       form.unit = props.presetData.unit || ''
       form.supplierName = props.presetData.supplierName || ''
-      // BOM 行的规格（如 340*305mm）解析到宽/长/厚/单位（dev-20261029-016）
-      if (props.presetData.specification) {
-        const parsedSpec = parseMaterialSize(props.presetData.specification)
-        if (parsedSpec) {
-          Object.assign(form, {
-            widthMm: parsedSpec.width ? Number(parsedSpec.width) : null,
-            lengthMm: parsedSpec.length ? Number(parsedSpec.length) : null,
-            thicknessMm: parsedSpec.thickness ? Number(parsedSpec.thickness) : null,
-          })
-        }
-      }
+      // 只解析 BOM 行中可明确识别的简单尺寸；复杂规格保留原文，不猜属性。
+      applySimplePresetDimensions()
     }
     // 编辑和复制共用回显口径，不触发品类切换以免清空带入的属性。
     const self = categories.value.find((c) => c.categoryId === form.categoryId)
@@ -1171,6 +1267,8 @@ watch(
     else {
       session++
       categoryRequest++
+      referenceSearchRequest++
+      referenceApplyRequest++
     }
   },
   { immediate: true }
