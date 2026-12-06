@@ -155,7 +155,7 @@ public class FilmQuery {
         if (!(imageId instanceof Number image)) issues.add("样式图片未上传");
         else {
             var files = jdbc.queryForList("SELECT biz_type,biz_id,file_type,deleted,upload_state FROM sys_attachment WHERE id=?", image.longValue());
-            if (files.isEmpty() || ((Number) files.getFirst().get("deleted")).intValue() != 0
+            if (files.isEmpty() || attachmentDeleted(files.getFirst().get("deleted"))
                     || !Objects.toString(files.getFirst().get("file_type"), "").startsWith("image/")
                     || !"BOUND".equals(Objects.toString(files.getFirst().get("upload_state"), ""))
                     || !"film-style".equals(Objects.toString(files.getFirst().get("biz_type"), ""))
@@ -170,6 +170,13 @@ public class FilmQuery {
                 issues.add("关联菲林档案均不可用");
         }
         return issues;
+    }
+
+    /** MySQL tinyint(1) 的 JDBC 回值可能是 Boolean，也可能是 Number。未知值按无效附件处理。 */
+    private static boolean attachmentDeleted(Object value) {
+        if (value instanceof Boolean deleted) return deleted;
+        if (value instanceof Number deleted) return deleted.intValue() != 0;
+        return true;
     }
 
     List<Map<String, Object>> productsByIds(Collection<Long> productIds) {
