@@ -16,17 +16,6 @@ export const PRODUCT_SPEC_TABS: ProductSpecTab[] = [
     name: 'customer',
     label: '客供资料',
   },
-  {
-    name: 'sample',
-    label: '样品',
-    notIncluded:
-      '未纳入本次发布：样品需求单仅为当前执行记录，不随发布版本快照（样品资料随版本发布）。',
-  },
-  {
-    name: 'pick-order',
-    label: '领料单',
-    notIncluded: '未纳入本次发布：领料单为执行记录，不随发布版本快照。',
-  },
   { name: 'spec', label: '作业规范' },
   { name: 'atlas', label: '工程图片' },
   {

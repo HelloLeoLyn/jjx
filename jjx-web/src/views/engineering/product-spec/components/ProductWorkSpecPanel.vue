@@ -71,10 +71,22 @@
       :issues="sourceIssues" :context="issueContext" :can-view="user.hasPermission('product:view')"
       :blocked="loading || editing" locatable @locate="locateIssue"
     />
+
+    <div class="spec-anchor-nav">
+      <span class="spec-anchor-label">目录</span>
+      <el-button
+        v-for="item in SPEC_ANCHORS"
+        :key="item.key"
+        link
+        type="primary"
+        @click="scrollToSection(item.key)"
+        >{{ item.label }}</el-button
+      >
+    </div>
     <div v-loading="loading" class="data-sections">
       <template v-if="data">
         <section class="spec-top">
-          <div class="spec-top-col" data-issue-target="structure">
+          <div class="spec-top-col" data-issue-target="structure" data-spec-anchor="structure">
             <div class="section-heading">
               <h3>结构图</h3>
               <el-button
@@ -122,7 +134,7 @@
               {{ structurePreviewError }}
             </p>
           </div>
-          <div class="spec-top-col">
+          <div class="spec-top-col" data-spec-anchor="emboss">
             <div class="section-heading">
               <h3>凹凸条件</h3>
               <el-button
@@ -158,7 +170,7 @@
               </el-descriptions-item>
             </el-descriptions>
           </div>
-          <div class="spec-top-col">
+          <div class="spec-top-col" data-spec-anchor="note">
             <div class="section-heading">
               <h3>备注</h3>
               <div v-if="noteDraft === null">
@@ -183,7 +195,7 @@
             <p v-else class="multiline">{{ data.workSpec.engineeringRequirements || '未填写' }}</p>
           </div>
         </section>
-        <section class="data-section" data-issue-target="materials">
+        <section class="data-section" data-issue-target="materials" data-spec-anchor="materials">
           <div class="section-heading">
             <h3>项目材料</h3>
             <el-select v-model="materialMode" aria-label="项目材料模式" style="width: 145px" :disabled="projectMaterialDraft !== null">
@@ -374,7 +386,7 @@
             >
           </el-table>
         </section>
-        <div data-issue-target="routing">
+        <div data-issue-target="routing" data-spec-anchor="routing">
           <el-alert
             type="info"
             :closable="false"
@@ -420,7 +432,7 @@
           @busy="printSpecBusy = $event"
           @updated="printRemarksSaved"
         />
-        <section class="data-section">
+        <section class="data-section" data-spec-anchor="issuance">
           <div class="section-heading">
             <h3>变更内容 · 发行单位</h3>
             <div v-if="!issuanceDraft">
@@ -695,6 +707,20 @@ function goCreateInkBatch() {
   })
 }
 const panelRoot = ref<HTMLElement>()
+/** 正文锚点（任务码 dev-20261207-008）：长正文按节跳转，不拆页签。 */
+const SPEC_ANCHORS = [
+  { key: 'structure', label: '结构图' },
+  { key: 'emboss', label: '凹凸条件' },
+  { key: 'note', label: '备注' },
+  { key: 'materials', label: '项目材料' },
+  { key: 'routing', label: '作业流程' },
+  { key: 'issuance', label: '变更发行' },
+]
+function scrollToSection(key: string) {
+  panelRoot.value
+    ?.querySelector<HTMLElement>(`[data-spec-anchor="${key}"]`)
+    ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 const issueContext = computed(() => ({
   productId: props.productId, productCode: props.productCode, productName: props.productName,
   bom: data.value?.bom, routing: data.value?.routing,
@@ -1860,5 +1886,17 @@ onBeforeUnmount(() => {
   margin-left: 6px;
   color: var(--el-text-color-secondary);
   font-size: 12px;
+}
+.spec-anchor-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin: 6px 0 4px;
+}
+.spec-anchor-label {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  margin-right: 4px;
 }
 </style>
