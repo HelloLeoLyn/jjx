@@ -3,6 +3,7 @@ package com.jjx.engineering.printing.film;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -31,23 +32,143 @@ public class FilmPlateService {
         for(var item:ordered) {
             long copyId=item.path("copyId").asLong();require(copyId>0 && seen.add(copyId),"实体底片ID无效或重复");
             repository.lockCopy(copyId);
-            var copies=query.copies(List.of(copyId));require(copies.size()==1,"实体底片不存在");
-            var copy=copies.getFirst();require(Set.of("AVAILABLE","REMAINING").contains(copy.get("status")),"实体底片不可用");
+            var copy=query.copySnapshot(copyId);require(copy!=null,"实体底片不存在");
+            require(Set.of("AVAILABLE","REMAINING").contains(Objects.toString(copy.get("status"),"")),"实体底片不可用");
             var coverage=new HashSet<>(query.stylesOfCopy(copyId));
             var selected=item.path("styles");require(selected.isArray() && !selected.isEmpty(),"每张底片至少选择一个样式");
-            for(var style:selected)require(coverage.contains(style.path("styleId").asLong()),"样式不在该实体底片覆盖范围内");
-            var snapshot=bindings.capture(((Number)copy.get("filmId")).longValue(),selected.toString());
-            snapshot.put("copyId",copyId);snapshot.put("copyNo",Objects.toString(copy.get("copyNo"),""));
-            result.add(snapshot);
+            Set<Long> styleIds=new LinkedHashSet<>();
+            for(var style:selected) {
+                long styleId=style.path("styleId").asLong();
+                require(coverage.contains(styleId),"样式不在该实体底片覆盖范围内");
+                require(styleIds.add(styleId),"样式不能重复选择");
+            }
+            var source=sourceOf(copy,styleIds);
+            source.put("copyId",copyId);source.put("copyNo",Objects.toString(copy.get("copyNo"),""));
+            result.add(source);
         }
         return result;
     }
+
+    /** 来源取实体片申请时冻结的快照：版本片写版本身份，历史 FILM 片保留历史样式，不追当前档案。 */
+    private ObjectNode sourceOf(Map<String,Object> copy,Set<Long> styleIds) {
+        JsonNode frozen=bindings.parse(Objects.toString(copy.get("contentSnapshot"),null));
+        ObjectNode source;
+        if(frozen!=null && frozen.isObject() && FilmVersionSnapshot.MODEL.equals(frozen.path("model").asText()))
+            source=versionSource(copy,frozen,styleIds);
+        else if(frozen!=null && frozen.isObject())
+            source=legacySource(copy,frozen,styleIds);
+        else
+            source=fallbackSource(copy,styleIds);
+        return source;
+    }
+
+    private ObjectNode versionSource(Map<String,Object> copy,JsonNode frozen,Set<Long> styleIds) {
+        long filmId=((Number)copy.get("filmId")).longValue();
+        long versionId=frozen.path("versionId").asLong(),masterId=frozen.path("masterId").asLong();
+        int versionNo=frozen.path("versionNo").asInt();
+        require(versionId>0 && versionNo>0 && masterId>0,"实体底片版本身份缺失");
+        var film=query.film(filmId);require(film!=null,"实体底片所属档案不存在");
+        ObjectNode out=json.createObjectNode();
+        out.put("model","FILM").put("sourceModel","FILM_VERSION");
+        out.put("filmId",filmId);
+        out.put("filmNo",Objects.toString(film.get("filmNo"),""));
+        out.put("filmName",Objects.toString(film.get("filmName"),""));
+        out.set("designFileId",copy.get("designFileId")!=null
+                ? json.valueToTree(copy.get("designFileId")) : designOf(frozen,film));
+        out.put("filmVersionId",versionId).put("filmVersionNo",versionNo).put("masterId",masterId);
+        out.put("productId",frozen.path("productId").asLong());
+        ArrayNode styles=out.putArray("styles");
+        for(var style:frozen.path("styles")) if(styleIds.contains(style.path("styleId").asLong())) styles.add(style.deepCopy());
+        require(styles.size()==styleIds.size(),"版本快照缺少所选样式");
+        // 下游统一按 FILM 来源解释；这里只增加版本身份，不改样式身份。
+        bindings.frozen(filmId,out.toString());
+        return out;
+    }
+
+    private ObjectNode legacySource(Map<String,Object> copy,JsonNode frozen,Set<Long> styleIds) {
+        long filmId=((Number)copy.get("filmId")).longValue();
+        ObjectNode out=json.createObjectNode();
+        out.put("model","FILM").put("sourceModel","FILM");
+        out.put("filmId",filmId);
+        out.put("filmNo",frozen.path("filmNo").asText(""));
+        out.put("filmName",frozen.path("filmName").asText(""));
+        out.set("designFileId",copy.get("designFileId")!=null
+                ? json.valueToTree(copy.get("designFileId")) : designOf(frozen,query.film(filmId)));
+        out.set("revision",frozen.path("revision").deepCopy());
+        ArrayNode styles=out.putArray("styles");
+        for(var style:frozen.path("styles")) {
+            long styleId=style.path("styleId").asLong();
+            if(!styleIds.contains(styleId)) continue;
+            ObjectNode row=style.deepCopy();
+            if(!row.hasNonNull("inkColor")) row.put("inkColor",Objects.toString(row.path("colorNo").asText(""),""));
+            require(!row.path("styleNo").asText().isBlank() && row.path("inkColor").isTextual(),"历史快照样式身份缺失");
+            styles.add(row);
+        }
+        require(styles.size()==styleIds.size(),"历史快照缺少所选样式");
+        bindings.frozen(filmId,out.toString());
+        return out;
+    }
+
+    private ObjectNode fallbackSource(Map<String,Object> copy,Set<Long> styleIds) {
+        long filmId=((Number)copy.get("filmId")).longValue();
+        String selected=styleIds.stream().sorted().map(id->"{\"styleId\":"+id+"}")
+                .collect(java.util.stream.Collectors.joining(",","[","]"));
+        ObjectNode out=bindings.capture(filmId,selected);
+        out.put("sourceModel","LEGACY_CAPTURE");
+        return out;
+    }
+
+    private JsonNode designOf(JsonNode frozen,Map<String,Object> film) {
+        var design=frozen.path("sourceFilm").path("designFileId");
+        if(design.isNumber() && design.asLong()>0) return design;
+        var top=frozen.path("designFileId");
+        if(top.isNumber() && top.asLong()>0) return top;
+        return json.valueToTree(film==null?null:film.get("designFileId"));
+    }
+
     @Transactional(readOnly=true)
     public Map<String,Object> copyDetail(long id) {
-        var copies=query.copies(List.of(id));require(copies.size()==1,"实体底片不存在");
-        var result=new LinkedHashMap<>(copies.getFirst());
-        result.put("styleIds",query.stylesOfCopy(id));return result;
+        var copy=query.copySnapshot(id);require(copy!=null,"实体底片不存在");
+        long filmId=((Number)copy.get("filmId")).longValue();
+        var film=query.film(filmId);
+        var coverage=new LinkedHashSet<>(query.stylesOfCopy(id));
+        JsonNode frozen=bindings.parse(Objects.toString(copy.get("contentSnapshot"),null));
+        List<Map<String,Object>> styles=new ArrayList<>();
+        Long versionId=null;Integer versionNo=null;
+        if(frozen!=null && frozen.isObject() && FilmVersionSnapshot.MODEL.equals(frozen.path("model").asText())) {
+            versionId=frozen.path("versionId").asLong();versionNo=frozen.path("versionNo").asInt();
+            for(var style:frozen.path("styles")) if(coverage.contains(style.path("styleId").asLong())) styles.add(styleRow(style));
+        } else if(frozen!=null && frozen.isObject()) {
+            for(var style:frozen.path("styles")) {
+                if(!coverage.contains(style.path("styleId").asLong())) continue;
+                ObjectNode row=style.deepCopy();
+                if(!row.hasNonNull("inkColor")) row.put("inkColor",Objects.toString(row.path("colorNo").asText(""),""));
+                styles.add(styleRow(row));
+            }
+        } else {
+            // 历史片缺少快照：按当前档案样式展示；前端另标记历史缺失，不伪造历史来源。
+            for(var style:query.styles(query.styleIdsOfFilm(filmId)))
+                if(coverage.contains(((Number)style.get("styleId")).longValue())) styles.add(style);
+        }
+        var result=new LinkedHashMap<String,Object>();
+        result.put("copyId",copy.get("copyId"));
+        result.put("copyNo",copy.get("copyNo"));
+        result.put("filmId",filmId);
+        result.put("status",copy.get("status"));
+        result.put("revision",copy.get("revision"));
+        result.put("designFileId",copy.get("designFileId"));
+        result.put("filmVersionId",versionId);
+        result.put("filmVersionNo",versionNo);
+        result.put("versionSource",versionId!=null?"FILM_VERSION":"FILM");
+        result.put("film",film);
+        result.put("styles",styles);
+        return result;
     }
+
+    private Map<String,Object> styleRow(JsonNode style) {
+        return json.convertValue(style,new com.fasterxml.jackson.core.type.TypeReference<Map<String,Object>>(){});
+    }
+
     private long number(Object raw) { return raw instanceof Number n?n.longValue():0; }
     @Transactional(readOnly=true)
     public Set<Long> availableCopies(Set<Long> styles) {

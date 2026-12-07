@@ -251,7 +251,7 @@
           <el-collapse v-else class="selected-films">
             <el-collapse-item v-for="source in plateSources" :key="source.copyId" :name="source.copyId">
               <template #title><div class="selected-film-heading">
-                <span>{{ source.filmNo }} · {{ source.copyNo }}</span>
+                <span>{{ source.filmNo }} · {{ source.copyNo }}<template v-if="source.filmVersionNo"> · V{{ source.filmVersionNo }}</template></span>
                 <span class="tip">已选 {{ source.styleNos?.length || 0 }}/{{ source.styles.length }} 个样式</span>
                 <el-button link type="danger" :disabled="submitting" @click.stop="plateSources = plateSources.filter(item => item.copyId !== source.copyId)">移除</el-button>
               </div></template>

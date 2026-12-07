@@ -26,6 +26,13 @@
         <el-table-column prop="copyNo" label="菲林片编号" width="150" />
         <el-table-column prop="filmNo" label="所属档案" width="150" />
         <el-table-column prop="filmName" label="档案名称" min-width="150" show-overflow-tooltip />
+        <el-table-column label="菲林版本" width="110" align="center">
+          <template #default="{ row }">
+            <span v-if="row.filmVersionNo">V{{ row.filmVersionNo }}</span>
+            <span v-else-if="row.filmVersionId">#{{ row.filmVersionId }}</span>
+            <span v-else>历史</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="requestNo" label="出片申请号" width="160"><template #default="{ row }">{{ row.requestNo || (row.parentCopyId ? '拆片生成' : '-') }}</template></el-table-column>
         <el-table-column label="状态" width="110" align="center">
           <template #default="{ row }">
@@ -62,6 +69,19 @@
             <el-option v-for="film in issueOptions" :key="film.filmId" :value="Number(film.filmId)" :label="`${film.filmNo} ${film.name || ''}`" :disabled="!canIssue(film)" />
           </el-select>
           <el-pagination small :current-page="issuePage" :page-size="20" :total="issueTotal" layout="prev, pager, next" @current-change="loadIssueFilms" />
+        </el-form-item>
+        <el-form-item v-if="issueVersions.length" label="菲林版本">
+          <el-select v-model="issueForm.versionId" clearable placeholder="不指定（按档案全部样式）" style="width:100%" :disabled="saving || issueVersionLoading" @change="selectIssueVersion">
+            <el-option v-for="version in issueVersions" :key="version.versionId" :value="Number(version.versionId)" :label="`V${version.versionNo} · ${versionStatusEnum.getLabel(version.status)}`" :disabled="version.status === versionStatusEnum.DRAFT.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="issueForm.versionId" label="版本样式" required>
+          <div v-loading="issueVersionLoading" class="version-styles">
+            <el-checkbox-group v-model="issueForm.styleIds" :disabled="saving">
+              <el-checkbox v-for="style in issueVersionStyles" :key="style.styleId" :value="Number(style.styleId)">{{ style.styleNo }} {{ style.name || '' }}</el-checkbox>
+            </el-checkbox-group>
+            <span v-if="!issueVersionStyles.length && !issueVersionLoading" class="muted">该版本没有可出片样式</span>
+          </div>
         </el-form-item>
         <el-form-item label="数量" required><el-input-number v-model="issueForm.quantity" :min="1" :max="5000" :precision="0" :step-strictly="true" /></el-form-item>
         <el-form-item label="单位"><el-input v-model="issueForm.unit" readonly /></el-form-item>
@@ -159,14 +179,15 @@ import { computed, onActivated, onBeforeUnmount, onDeactivated, reactive, ref, w
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
-import { filmModelApi } from '@/api/product/film'
-import { FilmCopyStatusEnum, FilmRecordStatusEnum, FilmCopyActionEnum as actions } from '@/enums/product/film'
+import { filmModelApi, filmVersionApi } from '@/api/product/film'
+import { FilmCopyStatusEnum, FilmRecordStatusEnum, FilmVersionStatusEnum, FilmCopyActionEnum as actions } from '@/enums/product/film'
 import { attachmentApi } from '@/api/system/attachment'
 import FilmCopyTimeline from '@/components/printing/FilmCopyTimeline.vue'
 
 defineOptions({ name: 'FilmCopies' })
 
 const statusEnum = FilmCopyStatusEnum
+const versionStatusEnum = FilmVersionStatusEnum
 const route = useRoute(), router = useRouter()
 const filmId = ref<number | undefined>()
 const filmLabel = ref('')
@@ -181,7 +202,51 @@ const acting = ref<number | null>(null), timelineVisible = ref(false), timelineI
 const saving = ref(false)
 const current = ref<any>(null), detail = ref<any>(null)
 const issueVisible = ref(false)
-const issueForm = reactive({ filmId: undefined as number | undefined, quantity: 1, unit: '张', dueDate: '', remark: '' })
+const issueForm = reactive({
+  filmId: undefined as number | undefined,
+  versionId: undefined as number | undefined,
+  styleIds: [] as number[],
+  quantity: 1,
+  unit: '张',
+  dueDate: '',
+  remark: '',
+})
+const issueVersions = ref<any[]>([]), issueVersionStyles = ref<any[]>([]), issueVersionLoading = ref(false)
+let issueVersionGeneration = 0
+/** 版本列表按档案读取；样式与版本身份由版本详情提供，避免拿当前档案样式冒充历史版本。 */
+async function loadIssueVersions(filmId?: number) {
+  const generation = ++issueVersionGeneration
+  issueVersions.value = []; issueVersionStyles.value = []
+  issueForm.versionId = undefined; issueForm.styleIds = []
+  if (!filmId) return
+  issueVersionLoading.value = true
+  try {
+    const response: any = await filmModelApi.versionsByFilm(Number(filmId))
+    if (generation === issueVersionGeneration) issueVersions.value = response?.data || []
+  } catch {
+    if (generation === issueVersionGeneration) issueVersions.value = []
+  } finally {
+    if (generation === issueVersionGeneration) issueVersionLoading.value = false
+  }
+}
+async function selectIssueVersion(versionId?: number) {
+  issueForm.styleIds = []; issueVersionStyles.value = []
+  if (!versionId) return
+  const version = issueVersions.value.find(row => Number(row.versionId) === Number(versionId))
+  if (!version) return
+  const generation = ++issueVersionGeneration
+  issueVersionLoading.value = true
+  try {
+    const response: any = await filmVersionApi.detail(Number(version.productId), Number(versionId))
+    if (generation !== issueVersionGeneration) return
+    issueVersionStyles.value = (response?.data?.content?.styles || []) as any[]
+    issueForm.styleIds = issueVersionStyles.value.map((style: any) => Number(style.styleId))
+  } catch (cause) {
+    if (generation === issueVersionGeneration) ElMessage.error(cause instanceof Error ? cause.message : '版本样式读取失败')
+  } finally {
+    if (generation === issueVersionGeneration) issueVersionLoading.value = false
+  }
+}
 
 const receiveVisible = ref(false)
 const receiveForm = reactive({ requestId: undefined as number | undefined, copies: [] as any[] })
@@ -233,13 +298,18 @@ async function loadIssueFilms(page = 1) {
   } finally { if (generation === issueGeneration) issueOptionsLoading.value = false }
 }
 function searchIssueFilms(word: string) { issueKeyword.value = word.trim(); void loadIssueFilms(1) }
-function selectIssueFilm(id: number) { issueSelectionGeneration++; issueSelectedFilm.value = issueOptions.value.find(film => Number(film.filmId) === Number(id)) || null }
+function selectIssueFilm(id: number) {
+  issueSelectionGeneration++
+  issueSelectedFilm.value = issueOptions.value.find(film => Number(film.filmId) === Number(id)) || null
+  void loadIssueVersions(Number(id))
+}
 async function openIssue(row?: any) {
   resetOperations('issue')
-  Object.assign(issueForm, { filmId: row?.filmId ?? filmId.value, quantity: 1, unit: '张', dueDate: '', remark: '' })
+  Object.assign(issueForm, { filmId: row?.filmId ?? filmId.value, versionId: undefined, styleIds: [], quantity: 1, unit: '张', dueDate: '', remark: '' })
   issueSelectedFilm.value = row || null
   issueFilms.value = []; issueKeyword.value = ''
   issueVisible.value = true
+  void loadIssueVersions(issueForm.filmId)
   const selectedId = issueForm.filmId
   const generation = ++issueSelectionGeneration
   void loadIssueFilms(1)
@@ -250,20 +320,30 @@ async function openIssue(row?: any) {
     } catch (cause) { if (issueVisible.value && generation === issueSelectionGeneration) ElMessage.error(cause instanceof Error ? cause.message : '档案读取失败') }
   }
 }
-watch(issueVisible, visible => { if (!visible) { issueGeneration++; issueSelectionGeneration++; issueOptionsLoading.value = false } })
+watch(issueVisible, visible => {
+  if (!visible) {
+    issueGeneration++; issueSelectionGeneration++; issueVersionGeneration++
+    issueOptionsLoading.value = false
+    issueVersions.value = []; issueVersionStyles.value = []
+  }
+})
 
 async function saveIssue() {
   if (saving.value) return
   if (!issueForm.filmId) return ElMessage.warning('请选择所属档案')
   saving.value = true
   try {
-    const body = {
+  const body = {
       quantity: issueForm.quantity,
       unit: issueForm.unit.trim() || undefined,
       dueDate: issueForm.dueDate || undefined,
       remark: issueForm.remark.trim() || undefined,
     }
-    const response: any = await filmModelApi.issue(Number(issueForm.filmId), { ...body, operationId: operationFor('issue', [issueForm.filmId, body]) })
+    const styleIds = [...issueForm.styleIds].sort((left, right) => left - right)
+    if (issueForm.versionId && !styleIds.length) return ElMessage.warning('按版本出片至少要选择一个样式')
+    const response: any = issueForm.versionId
+      ? await filmModelApi.issueVersion(Number(issueForm.filmId), Number(issueForm.versionId), { ...body, styleIds, operationId: operationFor('issue', [issueForm.filmId, issueForm.versionId, body, styleIds]) })
+      : await filmModelApi.issue(Number(issueForm.filmId), { ...body, operationId: operationFor('issue', [issueForm.filmId, body]) })
     issueVisible.value = false
     ElMessage.success('出片申请已提交')
     if (response?.data?.warnings?.length) ElMessage.warning(response.data.warnings.join('；'))

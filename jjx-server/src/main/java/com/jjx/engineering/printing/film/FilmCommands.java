@@ -31,6 +31,14 @@ public final class FilmCommands {
         public Issue(BigDecimal quantity,String unit,LocalDate dueDate,String remark){this(quantity,unit,dueDate,remark,null);}
     }
 
+    /** 按菲林版本出片：版本身份与所选样式同事务冻结，实体片来源记录版本（任务码 dev-20261207-005）。 */
+    public record IssueVersion(BigDecimal quantity, String unit, LocalDate dueDate, String remark,
+                               List<Long> styleIds, String operationId) {
+        public IssueVersion(BigDecimal quantity, LocalDate dueDate, List<Long> styleIds) {
+            this(quantity, "张", dueDate, null, styleIds, null);
+        }
+    }
+
     /** 回片登记：更新申请时已建档的原片号，保持申请时冻结的样式覆盖。 */
     public record CopyInput(String copyNo, String location, String size, String material, BigDecimal thicknessMm,Long copyId,Integer expectedRevision) {
         public CopyInput(String no,String location,String size,String material,BigDecimal thickness){this(no,location,size,material,thickness,null,null);}

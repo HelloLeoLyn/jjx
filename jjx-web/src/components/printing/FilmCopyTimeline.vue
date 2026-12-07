@@ -44,10 +44,11 @@
         />
         <template v-if="data.contentSnapshot">
           <p>
-            本片内容：{{ data.contentSnapshot.filmNo || '-' }}
+            本片内容：{{ snapshotFilmNo(data.contentSnapshot) }}
+            <span v-if="data.contentSnapshot.model === 'FILM_VERSION'" class="version-identity">V{{ data.contentSnapshot.versionNo }}（版本快照）</span>
             <a
-              v-if="data.contentSnapshot.designFileId"
-              :href="attachmentApi.downloadUrl(data.contentSnapshot.designFileId)"
+              v-if="snapshotDesignId(data.contentSnapshot)"
+              :href="attachmentApi.downloadUrl(snapshotDesignId(data.contentSnapshot))"
               target="_blank"
               rel="noopener"
               >查看设计图</a
@@ -109,6 +110,9 @@ const metadataFields = [
   { key: 'material', label: '材质' }, { key: 'thicknessMm', label: '厚度(mm)' },
 ]
 function metadataText(value: unknown) { return value == null || value === '' ? '未填写' : String(value) }
+/** 版本快照的来源在 sourceFilm 下，历史 FILM 快照在顶层；两者都只读展示。 */
+function snapshotFilmNo(snapshot: any) { return snapshot?.sourceFilm?.filmNo || snapshot?.filmNo || '-' }
+function snapshotDesignId(snapshot: any) { return snapshot?.sourceFilm?.designFileId || snapshot?.designFileId || data.value?.designFileId || null }
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
   (e: 'navigate', id: number): void
@@ -151,3 +155,6 @@ onBeforeUnmount(() => {
   serial++
 })
 </script>
+<style scoped>
+.version-identity { margin-left: 8px; color: var(--el-text-color-secondary); font-size: 12px; }
+</style>

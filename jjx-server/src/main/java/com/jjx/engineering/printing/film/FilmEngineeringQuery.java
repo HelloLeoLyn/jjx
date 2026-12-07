@@ -33,6 +33,30 @@ public class FilmEngineeringQuery {
     List<Long> stylesOfCopy(long id) {
         return jdbc.queryForList("SELECT style_id FROM film_copy_style WHERE copy_id=? ORDER BY style_id",Long.class,id);
     }
+    /** 出片来源实体片：单表按主键读，包含申请时冻结的内容快照与版本身份。 */
+    Map<String,Object> copySnapshot(long id) {
+        var rows=jdbc.queryForList("""
+            SELECT copy_id AS copyId,copy_no AS copyNo,film_id AS filmId,status,
+                   lock_version AS revision,design_file_id AS designFileId,film_version_id AS filmVersionId,
+                   content_snapshot AS contentSnapshot
+              FROM film_copy WHERE copy_id=?
+            """,id);
+        return rows.isEmpty()?null:rows.getFirst();
+    }
+    Map<String,Object> film(long id) {
+        var rows=jdbc.queryForList("SELECT film_id AS filmId,film_no AS filmNo,name AS filmName,"
+                + "design_file_id AS designFileId,status FROM film WHERE film_id=?",id);
+        return rows.isEmpty()?null:rows.getFirst();
+    }
+    List<Long> styleIdsOfFilm(long filmId) {
+        return jdbc.queryForList("SELECT style_id FROM film_style_rel WHERE film_id=? ORDER BY style_id",Long.class,filmId);
+    }
+    List<Map<String,Object>> styles(Collection<Long> ids) {
+        if(ids.isEmpty())return List.of();
+        return jdbc.queryForList("SELECT style_id AS styleId,style_no AS styleNo,name,color_no AS colorNo,"
+                + "color_no AS inkColor,print_side AS printSide,finish,mesh FROM style WHERE style_id IN ("
+                +FilmQuery.marks(ids.size())+") ORDER BY style_id",ids.toArray());
+    }
     public List<Map<String,Object>> productBindings(long productId) {
         var products=jdbc.queryForList("SELECT current_route_id FROM product WHERE product_id=?",Long.class,productId);
         if(products.isEmpty() || products.getFirst()==null)return List.of();

@@ -22,7 +22,7 @@ import static org.mockito.Mockito.*;
 @EnabledIfEnvironmentVariable(named="JJX_FILM_ENGINEERING_MYSQL",matches="1")
 class FilmEngineeringMysqlTest {
     static String schema;static JdbcTemplate admin;
-    static final List<String> TABLES=List.of("product","film","style","film_style_rel","film_copy","film_copy_style",
+    static final List<String> TABLES=List.of("product","film","style","film_style_rel","film_master","film_version","film_copy","film_copy_style",
         "engineering_screen_frame","print_frame_stretch","engineering_screen_plate","engineering_resource_maintenance","print_use_segment");
     JdbcTemplate db;DriverManagerDataSource dataSource;TransactionTemplate tx;ObjectMapper json=new ObjectMapper();
     FilmEngineeringService bindings;FilmPlateService plates;ScreenService screens;
@@ -41,6 +41,10 @@ class FilmEngineeringMysqlTest {
         Path migration=List.of(Path.of(System.getProperty("jjx.repo.root","."),"jjx-docs/sql/migrations/applied/427_printing_film_engineering_identity.sql"),Path.of("jjx-docs/sql/migrations/427_printing_film_engineering_identity.sql"),Path.of("../jjx-docs/sql/migrations/427_printing_film_engineering_identity.sql"),Path.of("jjx-docs/sql/migrations/applied/427_printing_film_engineering_identity.sql"),Path.of("../jjx-docs/sql/migrations/applied/427_printing_film_engineering_identity.sql"))
             .stream().filter(Files::isRegularFile).findFirst().orElseThrow();
         try(var connection=source.getConnection()){ScriptUtils.executeSqlScript(connection,new FileSystemResource(migration));}
+        // 457 只写不执行；测试隔离 schema 需要显式应用，否则新代码读 film_version_id 会报列不存在。
+        Path versionMigration=List.of(Path.of(System.getProperty("jjx.repo.root","."),"jjx-docs/sql/migrations/457_film_copy_version_identity.sql"),Path.of("jjx-docs/sql/migrations/457_film_copy_version_identity.sql"),Path.of("../jjx-docs/sql/migrations/457_film_copy_version_identity.sql"),Path.of("jjx-docs/sql/migrations/applied/457_film_copy_version_identity.sql"),Path.of("../jjx-docs/sql/migrations/applied/457_film_copy_version_identity.sql"))
+            .stream().filter(Files::isRegularFile).findFirst().orElseThrow();
+        try(var connection=source.getConnection()){ScriptUtils.executeSqlScript(connection,new FileSystemResource(versionMigration));}
     }
     @AfterAll static void cleanupSchema() {if(admin!=null && schema!=null && schema.matches("jjx_print011_test_[0-9a-f]{32}"))admin.execute("DROP DATABASE "+schema);}
     @BeforeEach void setup() {

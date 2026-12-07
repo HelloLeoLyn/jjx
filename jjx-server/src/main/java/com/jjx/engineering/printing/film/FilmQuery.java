@@ -424,6 +424,8 @@ public class FilmQuery {
             SELECT c.copy_id AS copyId, c.copy_no AS copyNo, c.status, c.location,
                    c.parent_copy_id AS parentCopyId, c.lock_version AS revision,c.request_id AS requestId,
                    c.create_time AS createTime,c.received_time AS receivedTime,
+                   c.film_version_id AS filmVersionId,
+                   JSON_UNQUOTE(JSON_EXTRACT(c.content_snapshot,'$.versionNo')) AS filmVersionNo,
                    f.film_id AS filmId, f.film_no AS filmNo, f.name AS filmName
             FROM film_copy c JOIN film f ON f.film_id=c.film_id WHERE 1=1
             """);

@@ -42,7 +42,7 @@ class FilmCopyLifecycleConcurrencyTest {
                     + " VARCHAR(64),update_time DATETIME(3))");
         db.execute(
                 "CREATE TABLE film_copy(copy_id BIGINT AUTO_INCREMENT PRIMARY KEY,copy_no VARCHAR(64),film_id"
-                    + " BIGINT,request_id BIGINT,parent_copy_id BIGINT,design_file_id BIGINT,status"
+                    + " BIGINT,request_id BIGINT,parent_copy_id BIGINT,design_file_id BIGINT,film_version_id BIGINT,status"
                     + " VARCHAR(24),location VARCHAR(200),size VARCHAR(100),material"
                     + " VARCHAR(200),thickness_mm DECIMAL(10,3),lock_version INT DEFAULT"
                     + " 0,content_snapshot VARCHAR(10000),received_time DATETIME(3),create_time"
@@ -75,7 +75,8 @@ class FilmCopyLifecycleConcurrencyTest {
                         new FilmRequestRepository(db),
                         new FilmSplitRepository(db),
                         new MaintenanceAuditRepository(db),
-                        mock(RedisSequenceService.class));
+                        mock(RedisSequenceService.class),
+                        mock(FilmVersionService.class));
     }
 
     @AfterEach
@@ -238,7 +239,7 @@ class FilmCopyLifecycleConcurrencyTest {
         service = new FilmCopyLifecycleService(query, issueFilms, issueStyles,
                 new FilmCopyLifecycleRepository(db), new FilmCopyLifecycleQuery(db),
                 new FilmRequestRepository(db), new FilmSplitRepository(db),
-                new MaintenanceAuditRepository(db), numbers);
+                new MaintenanceAuditRepository(db), numbers, mock(FilmVersionService.class));
     }
 
     Map<Long, String> h2LockedStatuses(Collection<Long> ids) {

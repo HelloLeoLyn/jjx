@@ -37,6 +37,12 @@ public class FilmRequestRepository {
     }
 
     long create(long filmId, String no, FilmCommands.Issue input, String user) {
+        return create(filmId,no,input.quantity(),input.dueDate(),input.remark(),user);
+    }
+
+    /** 出片申请只保存数量/交期/说明；版本身份落实体片与快照，不写第二真源。 */
+    long create(long filmId, String no, java.math.BigDecimal quantity, java.time.LocalDate dueDate,
+                String remark, String user) {
         var key = new GeneratedKeyHolder();
         jdbc.update(
                 connection -> {
@@ -49,10 +55,10 @@ public class FilmRequestRepository {
                     ps.setString(1, no);
                     ps.setString(2, FilmService.BIZ_TYPE);
                     ps.setLong(3, filmId);
-                    ps.setBigDecimal(4, input.quantity());
-                    ps.setObject(5, input.dueDate());
+                    ps.setBigDecimal(4, quantity);
+                    ps.setObject(5, dueDate);
                     ps.setString(6, FilmLifecycleEnums.RequestStatus.PENDING.name());
-                    ps.setString(7, input.remark());
+                    ps.setString(7, remark);
                     ps.setString(8, user);
                     return ps;
                 },

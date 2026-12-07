@@ -27,6 +27,7 @@ public class FilmCopyLifecycleRepository {
             FilmLifecycleEnums.CopyStatus status,
             int revision,
             Long designId,
+            Long filmVersionId,
             Object snapshot,
             String location,
             String size,
@@ -43,6 +44,7 @@ public class FilmCopyLifecycleRepository {
             row.put("status", status.name());
             row.put("revision", revision);
             row.put("designFileId", designId);
+            row.put("filmVersionId", filmVersionId);
             row.put("contentSnapshot", snapshot);
             row.put("location", location);
             row.put("size", size);
@@ -57,7 +59,7 @@ public class FilmCopyLifecycleRepository {
         var rows =
                 jdbc.query(
                         "SELECT"
-                            + " copy_id,copy_no,film_id,request_id,parent_copy_id,status,location,size,material,thickness_mm,lock_version,design_file_id,content_snapshot,received_time"
+                            + " copy_id,copy_no,film_id,request_id,parent_copy_id,status,location,size,material,thickness_mm,lock_version,design_file_id,film_version_id,content_snapshot,received_time"
                             + " FROM film_copy WHERE copy_id=? FOR UPDATE",
                         (rs, n) ->
                                 new Copy(
@@ -70,6 +72,7 @@ public class FilmCopyLifecycleRepository {
                                                 rs.getString("status")),
                                         rs.getInt("lock_version"),
                                         (Long) rs.getObject("design_file_id"),
+                                        (Long) rs.getObject("film_version_id"),
                                         rs.getObject("content_snapshot"),
                                         rs.getString("location"),
                                         rs.getString("size"),
@@ -89,6 +92,7 @@ public class FilmCopyLifecycleRepository {
             Long designId,
             Object snapshot,
             FilmLifecycleEnums.CopyStatus status,
+            Long filmVersionId,
             String user) {
         var key = new GeneratedKeyHolder();
         jdbc.update(
@@ -96,18 +100,19 @@ public class FilmCopyLifecycleRepository {
                     var ps =
                             connection.prepareStatement(
                                     "INSERT INTO"
-                                        + " film_copy(copy_no,film_id,request_id,parent_copy_id,design_file_id,content_snapshot,status,create_by,create_time)"
-                                        + " VALUES(?,?,?,?,?,?,?,?,NOW(3))",
+                                        + " film_copy(copy_no,film_id,request_id,parent_copy_id,design_file_id,film_version_id,content_snapshot,status,create_by,create_time)"
+                                        + " VALUES(?,?,?,?,?,?,?,?,?,NOW(3))",
                                     Statement.RETURN_GENERATED_KEYS);
                     ps.setString(1, no);
                     ps.setLong(2, filmId);
                     ps.setObject(3, requestId);
                     ps.setObject(4, parentId);
                     ps.setObject(5, designId);
+                    ps.setObject(6, filmVersionId);
                     ps.setString(
-                            6, snapshot == null ? null : MaintenanceAuditRepository.json(snapshot));
-                    ps.setString(7, status.name());
-                    ps.setString(8, user);
+                            7, snapshot == null ? null : MaintenanceAuditRepository.json(snapshot));
+                    ps.setString(8, status.name());
+                    ps.setString(9, user);
                     return ps;
                 },
                 key);

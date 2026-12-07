@@ -1,5 +1,5 @@
 export interface FilmStyle { styleId?: number; styleNo?: string; name: string; inkColor: string; inkNo?: string | null; inkMaterialId?: number | null }
-export interface PlateSource { model?: string; copyId?: number; copyNo?: string; filmName?: string; artworkNo?: string; artworkName?: string; versionNo?: string; filmId: number; filmNo: string; versionId?: number; styleNos?: string[]; styles: FilmStyle[] }
+export interface PlateSource { model?: string; sourceModel?: string; copyId?: number; copyNo?: string; filmName?: string; artworkNo?: string; artworkName?: string; versionNo?: string; filmVersionId?: number; filmVersionNo?: number; filmId: number; filmNo: string; versionId?: number; styleNos?: string[]; styles: FilmStyle[] }
 export interface ProcessStyle { styleId?: number; versionId?: number; styleNo: string; inkColor?: string }
 export function readStyles(raw?: string | null): FilmStyle[] {
   if (!raw) return []

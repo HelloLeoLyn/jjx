@@ -468,6 +468,9 @@ public class FilmService {
 
     /** 申请、回片与拆片统一交由逐片生命周期服务维护。 */
     public Map<String,Object> issue(long filmId,FilmCommands.Issue command){return copyLifecycle.issue(filmId,command);}
+    /** 按菲林版本与所选样式出片；版本身份冻结进实体片来源（dev-20261207-005）。 */
+    public Map<String,Object> issueVersion(long filmId,long versionId,FilmCommands.IssueVersion command){
+        return copyLifecycle.issueVersion(filmId,versionId,command);}
     public Map<String,Object> receive(long filmId,long requestId,FilmCommands.Receive command){return copyLifecycle.receive(filmId,requestId,command);}
     public Map<String,Object> split(long filmId,long copyId,FilmCommands.Split command){return copyLifecycle.split(filmId,copyId,command);}
 

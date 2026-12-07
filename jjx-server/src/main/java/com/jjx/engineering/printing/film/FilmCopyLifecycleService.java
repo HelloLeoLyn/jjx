@@ -13,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.*;
 
 /** 同一片身份贯穿申请到终态；业务变动、申请进度、追加履历同事务。 */
@@ -28,87 +29,123 @@ public class FilmCopyLifecycleService {
     private final FilmSplitRepository splitFilms;
     private final MaintenanceAuditRepository audit;
     private final RedisSequenceService numbers;
+    private final FilmVersionService versions;
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> issue(long filmId, FilmCommands.Issue input) {
-        String user = user();
         check(input != null, "缺少申请内容");
-        String operation = required(input.operationId(), 64, "请求编号");
+        return issue(filmId, null, input.quantity(), input.unit(), input.dueDate(), input.remark(),
+                input.operationId(), null);
+    }
+
+    /** 出片（dev-20261207-005）：版本与所选样式同事务冻结，来源快照写入版本身份，绝不追最新。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> issueVersion(long filmId, long versionId, FilmCommands.IssueVersion input) {
+        check(input != null, "缺少申请内容");
+        return issue(filmId, versionId, input.quantity(), input.unit(), input.dueDate(), input.remark(),
+                input.operationId(), input.styleIds());
+    }
+
+    private Map<String, Object> issue(long filmId, Long versionId, BigDecimal quantity, String unit,
+                                      LocalDate dueDate, String remark, String operationId,
+                                      List<Long> requestedStyles) {
+        String user = user();
         check(
-                input.quantity() != null
-                        && input.quantity().signum() > 0
-                        && input.quantity().compareTo(BigDecimal.valueOf(5000)) <= 0
-                        && input.quantity().stripTrailingZeros().scale() <= 0,
+                quantity != null
+                        && quantity.signum() > 0
+                        && quantity.compareTo(BigDecimal.valueOf(5000)) <= 0
+                        && quantity.stripTrailingZeros().scale() <= 0,
                 "申请数量必须为1至5000的整数张");
-        check(input.unit() == null || "张".equals(input.unit().trim()), "按张管理的菲林片单位只能是张");
-        optional(input.remark(), 500, "说明");
-        String hash =
-                hash(
-                        "REQUEST",
-                        filmId,
-                        input.quantity().intValueExact(),
-                        input.dueDate() == null ? null : input.dueDate().toString(),
-                        input.remark());
+        check(unit == null || "张".equals(unit.trim()), "按张管理的菲林片单位只能是张");
+        optional(remark, 500, "说明");
+        String operation = required(operationId, 64, "请求编号");
+        List<Long> requested = versionId == null ? null : orderedStyles(requestedStyles);
+        String hash = versionId == null
+                ? hash("REQUEST", filmId, quantity.intValueExact(),
+                        dueDate == null ? null : dueDate.toString(), remark)
+                : hash("REQUEST_VERSION", filmId, versionId, quantity.intValueExact(),
+                        dueDate == null ? null : dueDate.toString(), remark, requested);
         var previous = replay(operation, hash);
         if (previous != null) return previous;
-        var filmIds = new TreeSet<>(films.selfAndDescendants(filmId));
-        var links = films.issueStyleLinks(filmIds);
+
+        Map<String, Object> film;
+        Object snapshot;
+        Long designFileId;
         var styleIds = new TreeSet<Long>();
-        for (var link : links) styleIds.add(link.styleId());
-        // 与停用/换绑同序：样式主键升序 → 档案及关联。共享锁允许并行出片，阻止样式改写。
-        // 不能先锁档案再等样式，否则会与停用的“样式 → 档案”形成死锁环。
-        var statuses = styleLocks.lockStatuses(styleIds);
-        filmLocks.lock(filmIds);
-        previous = replay(operation, hash);
-        if (previous != null) return previous;
-        // 等待锁期间关联可能已换绑；不在持有档案锁时补锁新样式，明确拒绝后由调用方重试。
-        if (!filmIds.equals(new TreeSet<>(films.selfAndDescendants(filmId)))
-                || !links.equals(films.issueStyleLinks(filmIds)))
-            throw new BusinessException(409, "档案成员或样式关联已变化，请刷新后重新申请出片");
-        var film = films.film(filmId);
-        check(film != null, "菲林档案不存在");
-        check(!"DISABLED".equals(film.get("status")), "菲林档案已停用");
-        check(film.get("designFileId") != null, "请先上传设计图");
-        var parents = new HashSet<Long>();
-        var linkedFilms = new HashSet<Long>();
-        var members = films.issueMembers(filmIds);
-        for (var member : members) {
-            Long parent = number(member.get("parentId"));
-            if (parent != null) parents.add(parent);
+        if (versionId == null) {
+            var filmIds = new TreeSet<>(films.selfAndDescendants(filmId));
+            var links = films.issueStyleLinks(filmIds);
+            for (var link : links) styleIds.add(link.styleId());
+            // 与停用/换绑同序：样式主键升序 → 档案及关联。共享锁允许并行出片，阻止样式改写。
+            // 不能先锁档案再等样式，否则会与停用的“样式 → 档案”形成死锁环。
+            var statuses = styleLocks.lockStatuses(styleIds);
+            filmLocks.lock(filmIds);
+            previous = replay(operation, hash);
+            if (previous != null) return previous;
+            // 等待锁期间关联可能已换绑；不在持有档案锁时补锁新样式，明确拒绝后由调用方重试。
+            if (!filmIds.equals(new TreeSet<>(films.selfAndDescendants(filmId)))
+                    || !links.equals(films.issueStyleLinks(filmIds)))
+                throw new BusinessException(409, "档案成员或样式关联已变化，请刷新后重新申请出片");
+            film = films.film(filmId);
+            check(film != null, "菲林档案不存在");
+            check(!"DISABLED".equals(film.get("status")), "菲林档案已停用");
+            check(film.get("designFileId") != null, "请先上传设计图");
+            var parents = new HashSet<Long>();
+            var linkedFilms = new HashSet<Long>();
+            var members = films.issueMembers(filmIds);
+            for (var member : members) {
+                Long parent = number(member.get("parentId"));
+                if (parent != null) parents.add(parent);
+            }
+            for (var link : links) linkedFilms.add(link.filmId());
+            var emptyMembers = members.stream()
+                    .filter(member -> !parents.contains(number(member.get("filmId")))
+                            && !linkedFilms.contains(number(member.get("filmId"))))
+                    .map(member -> Objects.toString(member.get("filmNo"), "") + " "
+                            + Objects.toString(member.get("name"), ""))
+                    .toList();
+            check(emptyMembers.isEmpty(), "档案成员没有样式，不能申请出片：" + String.join("；", emptyMembers));
+            check(!styleIds.isEmpty(), "档案没有样式，不能申请出片");
+            var styles = films.issueStyles(styleIds);
+            requireEnabledIssueStyles(styleIds, statuses, styles);
+            snapshot = freeze(film, styles, "REQUEST");
+            designFileId = number(film.get("designFileId"));
+        } else {
+            long productId = versions.productOf(versionId);
+            var frozen = versions.freezeVersion(productId, versionId, requested);
+            check(frozen.path("sourceFilm").isObject(), "该菲林版本未绑定来源档案，不能出片");
+            check(frozen.path("sourceFilm").path("filmId").asLong() == filmId, "菲林版本不属于该档案");
+            for (var style : frozen.path("styles")) styleIds.add(style.path("styleId").asLong());
+            // 锁序：版本主档（freezeVersion 内锁）→ 样式 → 档案，与版本发布一致，避免与停用/换绑成环。
+            var statuses = styleLocks.lockStatuses(styleIds);
+            filmLocks.lock(List.of(filmId));
+            previous = replay(operation, hash);
+            if (previous != null) return previous;
+            film = films.film(filmId);
+            check(film != null, "菲林档案不存在");
+            check(!"DISABLED".equals(film.get("status")), "菲林档案已停用");
+            var styles = films.issueStyles(styleIds);
+            requireEnabledIssueStyles(styleIds, statuses, styles);
+            Long frozenDesign = frozen.path("sourceFilm").path("designFileId").isNumber()
+                    ? frozen.path("sourceFilm").path("designFileId").asLong() : null;
+            designFileId = frozenDesign != null && frozenDesign > 0
+                    ? frozenDesign : number(film.get("designFileId"));
+            check(designFileId != null, "请先上传设计图");
+            snapshot = frozen;
         }
-        for (var link : links) linkedFilms.add(link.filmId());
-        var emptyMembers = members.stream()
-                .filter(member -> !parents.contains(number(member.get("filmId")))
-                        && !linkedFilms.contains(number(member.get("filmId"))))
-                .map(member -> Objects.toString(member.get("filmNo"), "") + " "
-                        + Objects.toString(member.get("name"), ""))
-                .toList();
-        check(emptyMembers.isEmpty(), "档案成员没有样式，不能申请出片：" + String.join("；", emptyMembers));
-        check(!styleIds.isEmpty(), "档案没有样式，不能申请出片");
-        var styles = films.issueStyles(styleIds);
-        requireEnabledIssueStyles(styleIds, statuses, styles);
-        var snapshot = freeze(film, styles, "REQUEST");
-        long requestId =
-                requests.create(
-                        filmId,
-                        numbers.generateBusinessNumberByType("PRINT_REQUEST", "BR-", "yyMM'-'", 4),
-                        input,
-                        user);
+
+        long requestId = requests.create(
+                filmId,
+                numbers.generateBusinessNumberByType("PRINT_REQUEST", "BR-", "yyMM'-'", 4),
+                quantity, dueDate, remark, user);
         var ids = new ArrayList<Long>();
-        for (int index = 0; index < input.quantity().intValueExact(); index++) {
-            long id =
-                    copies.create(
-                            numbers.generateBusinessNumberByType("PRINT_COPY", "FC-", "yyMM'-'", 4),
-                            filmId,
-                            requestId,
-                            null,
-                            number(film.get("designFileId")),
-                            snapshot,
-                            CopyStatus.REQUESTED,
-                            user);
+        for (int index = 0; index < quantity.intValueExact(); index++) {
+            long id = copies.create(
+                    numbers.generateBusinessNumberByType("PRINT_COPY", "FC-", "yyMM'-'", 4),
+                    filmId, requestId, null, designFileId, snapshot,
+                    CopyStatus.REQUESTED, versionId, user);
             copies.cover(id, styleIds, user);
-            audit.lifecycleEvent(
-                    id, Action.REQUEST.name(), Map.of(), state(id), "提交出片申请", user, operation);
+            audit.lifecycleEvent(id, Action.REQUEST.name(), Map.of(), state(id), "提交出片申请", user, operation);
             ids.add(id);
         }
         var result = new LinkedHashMap<String, Object>();
@@ -118,8 +155,21 @@ public class FilmCopyLifecycleService {
         result.put("copyIds", ids);
         result.put("status", RequestStatus.PENDING.name());
         result.put("warnings", List.of());
+        if (versionId != null) {
+            result.put("filmVersionId", versionId);
+            result.put("styles", new ArrayList<>(styleIds));
+        }
         audit.lifecycleReceipt(requestId, Action.REQUEST.name(), user, operation, hash, result);
         return result;
+    }
+
+    /** 版本样式集合：去重、排序后作为幂等摘要与冻结请求，顺序不同不产生新申请。 */
+    private static List<Long> orderedStyles(List<Long> raw) {
+        check(raw != null && !raw.isEmpty() && raw.size() <= 100, "请选择1至100个样式");
+        check(raw.stream().allMatch(id -> id != null && id > 0), "样式ID无效");
+        var sorted = raw.stream().sorted().toList();
+        check(new HashSet<>(sorted).size() == sorted.size(), "样式不能重复");
+        return sorted;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
@@ -331,6 +381,7 @@ public class FilmCopyLifecycleService {
                                     freeze(filmId, "LEGACY_SPLIT_CONFIRMATION")));
         var childIds = new ArrayList<Long>();
         var filmIds = new ArrayList<Long>();
+        Long motherVersion = number(before.get("filmVersionId"));
         for (var child : input.children()) {
             String childNo =
                     numbers.generateBusinessNumberByType("PRINT_FILM", "FL-", "yyMM'-'", 4);
@@ -356,6 +407,7 @@ public class FilmCopyLifecycleService {
                             child.designFileId(),
                             frozen,
                             CopyStatus.AVAILABLE,
+                            motherVersion,
                             user);
             copies.cover(childId, child.styleIds(), user);
             copies.removeCoverage(id, child.styleIds());

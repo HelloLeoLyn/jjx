@@ -37,6 +37,14 @@ export const filmModelApi = {
   ) => request.put(`/engineering/printing/films/${filmId}`, data),
   issue: (filmId: number, data: { quantity: number; unit?: string; dueDate?: string; remark?: string; operationId: string }) =>
     request.post(`/engineering/printing/films/${filmId}/requests`, data),
+  /** 按菲林版本与所选样式出片：版本身份写入实体片来源（dev-20261207-005）。 */
+  issueVersion: (
+    filmId: number,
+    versionId: number,
+    data: { quantity: number; unit?: string; dueDate?: string; remark?: string; styleIds: number[]; operationId: string },
+  ) => request.post(`/engineering/printing/films/${filmId}/film-versions/${versionId}/requests`, data),
+  /** 某档案的可出片版本列表；样式由版本详情读取。 */
+  versionsByFilm: (filmId: number) => request.get(`/engineering/printing/films/${filmId}/film-versions`),
   receive: (
     filmId: number,
     requestId: number,

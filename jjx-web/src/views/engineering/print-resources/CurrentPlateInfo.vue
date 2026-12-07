@@ -4,7 +4,7 @@
       <span v-if="sourcesError" class="error">{{ sourcesError }}</span>
       <span v-else-if="!sources.length" class="muted">未记录菲林样式</span>
       <div v-for="source in sources" :key="source.copyId || source.filmId" class="source-summary">
-        <strong>{{ source.copyNo || source.filmNo || '片号未记录' }}</strong>
+        <strong>{{ source.copyNo || source.filmNo || '片号未记录' }}<span v-if="source.filmVersionNo" class="source-version">V{{ source.filmVersionNo }}</span></strong>
         <div>{{ source.styles.map(style => style.name || style.styleNo).join(' / ') || '未记录样式' }}</div>
       </div>
     </template>
@@ -23,8 +23,8 @@
       <el-alert v-if="sourcesError" :title="sourcesError" type="error" :closable="false" />
       <el-empty v-else-if="!sources.length" description="该网版未记录菲林样式" :image-size="48" />
       <div v-for="source in sources" :key="source.copyId || source.filmId" class="source-card">
-        <strong>{{ source.copyNo || source.filmNo || '片号未记录' }}</strong>
-        <span class="source-version">{{ [source.artworkNo, source.versionNo].filter(Boolean).join(' / ') }}</span>
+        <strong>{{ source.copyNo || source.filmNo || '片号未记录' }}<span v-if="source.filmVersionNo" class="source-version">V{{ source.filmVersionNo }}</span></strong>
+        <span class="source-version">{{ [source.artworkNo, source.versionNo || (source.filmVersionNo ? `V${source.filmVersionNo}` : '')].filter(Boolean).join(' / ') }}</span>
         <div v-for="style in source.styles" :key="style.styleNo" class="style-row">
           <span>{{ style.name || style.styleNo }}</span><span class="muted">色号：{{ style.inkColor || '未记录' }}</span>
         </div>

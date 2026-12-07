@@ -75,6 +75,18 @@ public class FilmVersionService {
         repository.touched(master,user());
         return repository.version(versionId);
     }
+    /** 出片005解析版本所属产品；版本不存在返回404，不猜默认主档。 */
+    @Transactional(readOnly=true)
+    public long productOf(long versionId) {
+        Long product=query.productId(versionId);
+        if(product==null) throw new BusinessException(404,"菲林版本不存在");
+        return product;
+    }
+    /** 按来源档案列出该档案的版本，供菲林片页按版本出片（只读）。 */
+    @Transactional(readOnly=true)
+    public List<Map<String,Object>> byFilm(long filmId) {
+        return query.versionsOfFilm(filmId);
+    }
     /** 路线004在自己的保存/提交事务内调用；锁主档直到调用者事务结束。 */
     @Transactional(propagation=Propagation.MANDATORY)
     public ObjectNode freezeCurrent(long productId,List<Long> styleIds) {

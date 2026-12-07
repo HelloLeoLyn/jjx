@@ -12,17 +12,20 @@ const api = vi.hoisted(() => ({
   filmDetail: vi.fn(),
   pendingCopies: vi.fn(),
   issue: vi.fn(),
+  issueVersion: vi.fn(),
+  versionsByFilm: vi.fn(),
   receive: vi.fn(),
   split: vi.fn(),
   copyTimeline: vi.fn(),
   copyAction: vi.fn(),
   updateCopyMetadata: vi.fn(),
 }))
+const versionApi = vi.hoisted(() => ({ detail: vi.fn() }))
 const messages = vi.hoisted(() => ({ warning: vi.fn(), success: vi.fn(), error: vi.fn() }))
 const prompt = vi.hoisted(() => vi.fn())
 const navigation = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), route: null as any }))
 vi.mock('vue-router', () => ({ useRoute: () => navigation.route, useRouter: () => navigation }))
-vi.mock('@/api/product/film', () => ({ filmModelApi: api }))
+vi.mock('@/api/product/film', () => ({ filmModelApi: api, filmVersionApi: versionApi }))
 vi.mock('@/api/system/attachment', () => ({
   attachmentApi: { downloadUrl: (id: number) => `/attachment/${id}`, upload: vi.fn() },
 }))
@@ -82,6 +85,9 @@ beforeEach(() => {
   })
   api.pendingCopies.mockResolvedValue({ data: { copies: pending } })
   api.issue.mockResolvedValue({ data: { copyIds: [11, 12] } })
+  api.issueVersion.mockResolvedValue({ data: { copyIds: [31] } })
+  api.versionsByFilm.mockResolvedValue({ data: [] })
+  versionApi.detail.mockResolvedValue({ data: { content: { styles: [] } } })
   api.receive.mockResolvedValue({ data: {} })
   api.copyAction.mockResolvedValue({ data: {} })
   api.updateCopyMetadata.mockResolvedValue({ data: {} })
@@ -159,6 +165,28 @@ describe('菲林片从申请开始管理', () => {
     expect(api.films).toHaveBeenLastCalledWith({ keyword: 'FL9', pageNum: 2, pageSize: 20 })
     await state.saveIssue()
     expect(api.issue).toHaveBeenCalledWith(9, expect.objectContaining({ quantity: 1 }))
+    wrapper.unmount()
+  })
+  it('按版本出片：先读版本列表与版本样式，只提交版本内所选样式', async () => {
+    const wrapper = mount(Copies, { global })
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    api.versionsByFilm.mockResolvedValue({ data: [{ versionId: 7, versionNo: 3, status: 'PUBLISHED', productId: 1 }] })
+    versionApi.detail.mockResolvedValue({
+      data: { content: { styles: [{ styleId: 11, styleNo: 'ST11', name: '正面' }, { styleId: 12, styleNo: 'ST12', name: '背面' }] } },
+    })
+    await state.openIssue(film)
+    await flushPromises()
+    expect(api.versionsByFilm).toHaveBeenCalledWith(1)
+    expect(state.issueVersions.map((row: any) => row.versionId)).toEqual([7])
+    state.issueForm.versionId = 7
+    await state.selectIssueVersion(7)
+    await flushPromises()
+    expect(versionApi.detail).toHaveBeenCalledWith(1, 7)
+    expect(state.issueForm.styleIds).toEqual([11, 12])
+    await state.saveIssue()
+    expect(api.issueVersion).toHaveBeenCalledWith(1, 7, expect.objectContaining({ styleIds: [11, 12], quantity: 1 }))
+    expect(api.issue).not.toHaveBeenCalled()
     wrapper.unmount()
   })
   it('片行回片自动定位申请并勾选本片，读取失败不能提交', async () => {

@@ -26,8 +26,10 @@ async function load(ids:number[]) {
       const old=props.modelValue.find(row=>Number(row.copyId)===id);if(old)return old
       const response:any=await filmModelApi.copyEngineering(id);const copy=response?.data
       if(!copy || !copy.styles?.length)throw new Error('实体底片未记录覆盖样式')
-      return {model:'FILM',copyId:id,copyNo:copy.copyNo,filmId:copy.filmId,filmNo:copy.film?.filmNo,styles:copy.styles,
-        styleNos:copy.styles.map((style:any)=>style.styleNo)}
+      return {model:'FILM',sourceModel:copy.versionSource,copyId:id,copyNo:copy.copyNo,filmId:copy.filmId,filmNo:copy.film?.filmNo,
+        filmVersionId:copy.filmVersionId,filmVersionNo:copy.filmVersionNo,
+        versionNo:copy.filmVersionNo?`V${copy.filmVersionNo}`:undefined,
+        styles:copy.styles,styleNos:copy.styles.map((style:any)=>style.styleNo)}
     }))
     if(current===generation)emit('update:modelValue',rows)
   } catch(reason:any){if(current===generation){selected.value=props.modelValue.map(row=>Number(row.copyId));error.value=reason?.message||'底片覆盖样式读取失败'}}

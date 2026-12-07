@@ -13,7 +13,7 @@ import java.util.*;
 public class FilmEngineeringController {
     private final FilmEngineeringService bindings;
     private final FilmPlateService plates;
-    private final FilmService films;
+    private final FilmVersionService filmVersions;
     private final ScreenService screens;
     private final PrintChainService printChains;
     private final RoutePlateDemandService routeDemand;
@@ -43,13 +43,17 @@ public class FilmEngineeringController {
         return Result.success(routeDemand.summary(productId, keyword, pageNum, pageSize));
     }
 
+    /** 按档案列出该档案的菲林版本，供菲林片页按版本 + 样式出片（只读）。 */
+    @GetMapping("/films/{filmId}/film-versions")
+    @SaCheckPermission("engineering:film:view")
+    public Result<List<Map<String,Object>>> filmVersions(@PathVariable long filmId) {
+        return Result.success(filmVersions.byFilm(filmId));
+    }
+
+    /** 实体片来源：以申请时冻结的版本快照为准，不让新版本改写历史样式与版本身份。 */
     @GetMapping("/film-copies/{copyId}/engineering")
     @SaCheckPermission("engineering:film:view")
     public Result<Map<String,Object>> copy(@PathVariable long copyId) {
-        var copy=plates.copyDetail(copyId);
-        var film=films.detail(((Number)copy.get("filmId")).longValue());
-        var ids=new HashSet<>((List<?>)copy.get("styleIds"));
-        var styles=((List<?>)film.get("styles")).stream().filter(value->value instanceof Map<?,?> row && ids.contains(((Number)row.get("styleId")).longValue())).toList();
-        var result=new LinkedHashMap<>(copy);result.put("film",film);result.put("styles",styles);return Result.success(result);
+        return Result.success(plates.copyDetail(copyId));
     }
 }

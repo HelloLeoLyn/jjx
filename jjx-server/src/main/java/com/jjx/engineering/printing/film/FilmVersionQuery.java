@@ -31,6 +31,22 @@ public class FilmVersionQuery {
                 OR JSON_EXTRACT(content_snapshot,'$.sourceFilm.designFileId')=CAST(? AS JSON)
             """,Long.class,id.toString(),id.toString())>0;
     }
+    /** 版本 → 产品：同一版本聚合内（film_version/film_master）单次读取，出片解析产品用。 */
+    public Long productId(long versionId) {
+        var rows=jdbc.queryForList("SELECT m.product_id FROM film_version v JOIN film_master m"
+                + " ON m.master_id=v.master_id WHERE v.version_id=?",Long.class,versionId);
+        return rows.isEmpty()?null:rows.getFirst();
+    }
+    /** 按来源档案列出该产品的全部版本；版本身份冻结在 content_snapshot，不追最新。 */
+    public List<Map<String,Object>> versionsOfFilm(long filmId) {
+        return jdbc.queryForList("""
+            SELECT version_id AS versionId,version_no AS versionNo,status,revision,
+                   JSON_UNQUOTE(JSON_EXTRACT(content_snapshot,'$.productId')) AS productId
+              FROM film_version
+             WHERE JSON_UNQUOTE(JSON_EXTRACT(content_snapshot,'$.sourceFilm.filmId'))=CAST(? AS CHAR)
+             ORDER BY version_no DESC
+            """,filmId);
+    }
     public List<Map<String,Object>> versions(long masterId,int limit,int offset) {
         return jdbc.queryForList("SELECT version_id AS versionId,version_no AS versionNo,status,revision,"
                 + "create_by AS createBy,create_time AS createTime,published_by AS publishedBy,published_time AS publishedTime"

@@ -201,4 +201,12 @@ public class FilmController {
     public Result<Map<String, Object>> issue(@PathVariable long filmId, @RequestBody FilmCommands.Issue command) {
         return Result.success(service.issue(filmId, command));
     }
+
+    /** 按菲林版本与所选样式出片（dev-20261207-005）：版本身份写入实体片来源，绝不追最新。 */
+    @PostMapping("/films/{filmId}/film-versions/{versionId}/requests")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Map<String, Object>> issueVersion(@PathVariable long filmId, @PathVariable long versionId,
+                                                    @RequestBody FilmCommands.IssueVersion command) {
+        return Result.success(service.issueVersion(filmId, versionId, command));
+    }
 }
