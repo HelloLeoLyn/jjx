@@ -116,15 +116,24 @@ describe('变更需求（接真接口）', () => {
     expect(state.picked.map((module: string) => ChangeModuleEnum.getLabel(module))).toEqual(['BOM'])
   })
 
-  it('保存时只带出填了变更对象的行', () => {
-    const wrapper = mountForm()
+  it('保存时只带出有内容的行，整单说明一并带出', () => {
+    const wrapper = mountForm([])
     const state = stateOf(wrapper)
-    state.addRow('BOM')
+    state.remark = '按客户 V3 改色号，BOM 加 M1'
     state.save('draft')
-    const events = wrapper.emitted('save')
-    const payload = events?.[0]?.[0] as { mode: string; rows: unknown[] }
+    let events = wrapper.emitted('save')
+    let payload = events?.[0]?.[0] as { mode: string; rows: unknown[]; remark: string }
     expect(payload.mode).toBe('draft')
-    expect(payload.rows).toHaveLength(3)
+    expect(payload.rows).toHaveLength(0)
+    expect(payload.remark).toContain('M1')
+
+    state.addRow('BOM')
+    state.rows[state.rows.length - 1].newValue = '加 M1 屏蔽层，位置 P2'
+    state.save('submit')
+    events = wrapper.emitted('save')
+    payload = events?.[1]?.[0] as { mode: string; rows: unknown[] }
+    expect(payload.mode).toBe('submit')
+    expect(payload.rows).toHaveLength(1)
   })
 
   it('影响提示随勾选变化，网版归菲林不单列', () => {

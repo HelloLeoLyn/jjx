@@ -93,22 +93,16 @@
               filterable
               allow-create
               default-first-option
-              placeholder="选择或输入"
+              placeholder="可选，选择或输入"
             >
               <el-option v-for="target in targetsOf(module)" :key="target" :label="target" :value="target" />
             </el-select>
           </template>
         </el-table-column>
-        <el-table-column label="字段" width="110">
-          <template #default="{ row }">
-            <el-select v-model="row.field" size="small" filterable allow-create placeholder="字段">
-              <el-option v-for="field in fieldsOf(module)" :key="field" :label="field" :value="field" />
-            </el-select>
-          </template>
-        </el-table-column>
+
         <el-table-column label="变更内容" min-width="220">
           <template #default="{ row }">
-            <el-input v-model="row.newValue" size="small" placeholder="填新值，例如：用量 1、位置 P2" />
+            <el-input v-model="row.newValue" size="small" placeholder="写清楚改成什么，例如：色号 SILVER-2、目数 100" />
           </template>
         </el-table-column>
         <el-table-column label="备注" width="160">
@@ -122,6 +116,23 @@
           </template>
         </el-table-column>
       </el-table>
+    </el-card>
+
+    <el-card shadow="never" class="cr-section">
+      <template #header>
+        <div class="cr-section-head">
+          <span class="cr-section-title">整单变更说明</span>
+          <span class="cr-muted">不拆行时只写这里；明细和说明至少填一样</span>
+        </div>
+      </template>
+      <el-input
+        v-model="remark"
+        type="textarea"
+        :rows="3"
+        maxlength="500"
+        show-word-limit
+        placeholder="例如：按客户 V3 图纸改色号与目数；BOM 增加 M1 屏蔽层；冲形改一次冲断"
+      />
     </el-card>
 
     <el-card shadow="never" class="cr-section">
@@ -170,7 +181,9 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   back: []
-  save: [payload: { mode: 'draft' | 'submit'; modules: ChangeModule[]; rows: ChangeRow[] }]
+  save: [
+    payload: { mode: 'draft' | 'submit'; modules: ChangeModule[]; rows: ChangeRow[]; remark: string },
+  ]
 }>()
 
 const head = computed(() => props.context?.sampleOrder || {})
@@ -182,6 +195,7 @@ const drawingVersion = computed(() => {
 
 const picked = ref<ChangeModule[]>(defaultModules())
 const rows = ref<ChangeRow[]>(props.initialRows ? props.initialRows.map((row) => ({ ...row })) : [])
+const remark = ref('')
 
 const activeModules = computed<ChangeModule[]>(() =>
   CHANGE_MODULE_ORDER.filter((module) => picked.value.includes(module))
@@ -217,14 +231,6 @@ function targetsOf(module: ChangeModule): string[] {
   return ['材料表', '加工要求', '印刷参数', '检验要求']
 }
 
-function fieldsOf(module: ChangeModule): string[] {
-  if (module === 'BOM') return ['数量', '位置', '物料']
-  if (module === 'ROUTING') return ['步骤', '参数', '顺序']
-  if (module === 'FILM') return ['色号', '印法', '目数', '表面效果', '图片']
-  if (module === 'DRAWING') return ['版本', '附件']
-  return ['内容']
-}
-
 function rowsOf(module: ChangeModule): ChangeRow[] {
   return rows.value.filter((row) => row.module === module)
 }
@@ -250,15 +256,18 @@ function save(mode: 'draft' | 'submit') {
     ElMessage.warning('请至少勾选一个变更模块')
     return
   }
-  const filled = rows.value.filter((row) => row.targetLabel && row.targetLabel.trim())
-  if (!filled.length) {
-    ElMessage.warning('请至少录入一条变更明细（变更对象必填）')
+  const filled = rows.value.filter(
+    (row) => (row.targetLabel || '').trim() || (row.newValue || '').trim() || (row.remark || '').trim()
+  )
+  if (!filled.length && !remark.value.trim()) {
+    ElMessage.warning('请录入变更明细，或写整单变更说明')
     return
   }
   emit('save', {
     mode,
     modules: [...picked.value],
     rows: filled.map((row) => ({ ...row })),
+    remark: remark.value.trim(),
   })
 }
 </script>

@@ -89,14 +89,15 @@ public class ChangeRequestService {
         saveRows(requirementId, rows);
     }
 
-    /** 提交：至少一条明细才能提交；状态流转沿用 ECN-lite 的 submit。 */
+    /** 提交：明细或整单说明至少有一项；状态流转沿用 ECN-lite 的 submit。 */
     @Transactional(rollbackFor = Exception.class)
     public void submit(Long requirementId) {
-        require(requirementId);
+        BizRequirement header = require(requirementId);
         Long count = itemMapper.selectCount(new LambdaQueryWrapper<BizRequirementItem>()
                 .eq(BizRequirementItem::getRequirementId, requirementId));
-        if (count == null || count == 0) {
-            throw new BusinessException(422, "变更需求没有明细，不能提交");
+        boolean noItem = count == null || count == 0;
+        if (noItem && blank(header.getDescription())) {
+            throw new BusinessException(422, "变更需求既没有明细也没有说明，不能提交");
         }
         requirements.submit(requirementId);
     }
@@ -288,24 +289,46 @@ public class ChangeRequestService {
         }
     }
 
+    /** 明细可空：不拆行时整单只写变更说明（dev-20261207-021 收口 2026-12-08）。 */
     private List<ChangeRequestSaveDTO.Item> rows(ChangeRequestSaveDTO dto) {
-        if (dto == null || dto.getRows() == null || dto.getRows().isEmpty()) {
-            throw new BusinessException(422, "请至少录入一条变更明细");
-        }
         List<ChangeRequestSaveDTO.Item> rows = new ArrayList<>();
-        for (ChangeRequestSaveDTO.Item row : dto.getRows()) {
-            if (row == null || row.getModule() == null || !MODULES.contains(row.getModule())) {
-                throw new BusinessException(422, "变更模块无效（BOM/ROUTING/FILM/DRAWING/SPEC）");
+        if (dto != null && dto.getRows() != null) {
+            for (ChangeRequestSaveDTO.Item row : dto.getRows()) {
+                if (row == null) continue;
+                if (row.getModule() == null || !MODULES.contains(row.getModule())) {
+                    throw new BusinessException(422, "变更模块无效（BOM/ROUTING/FILM/DRAWING/SPEC）");
+                }
+                if (row.getAction() == null || !ACTIONS.contains(row.getAction())) {
+                    throw new BusinessException(422, "变更动作无效（ADD/UPDATE/REMOVE）");
+                }
+                boolean empty = blank(row.getTargetLabel()) && blank(row.getNewValue()) && blank(row.getRemark());
+                if (empty) continue;
+                if (blank(row.getTargetLabel())) {
+                    row.setTargetLabel(moduleLabel(row.getModule()) + " 一项");
+                }
+                rows.add(row);
             }
-            if (row.getAction() == null || !ACTIONS.contains(row.getAction())) {
-                throw new BusinessException(422, "变更动作无效（ADD/UPDATE/REMOVE）");
-            }
-            if (row.getTargetLabel() == null || row.getTargetLabel().isBlank()) {
-                throw new BusinessException(422, "每条明细都要有变更对象");
-            }
-            rows.add(row);
+        }
+        boolean noRemark = dto == null || blank(dto.getRemark());
+        if (rows.isEmpty() && noRemark) {
+            throw new BusinessException(422, "请录入变更明细，或填写整单变更说明");
         }
         return rows;
+    }
+
+    private static boolean blank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static String moduleLabel(String module) {
+        return switch (module) {
+            case "BOM" -> "BOM";
+            case "ROUTING" -> "工艺路线";
+            case "FILM" -> "菲林";
+            case "DRAWING" -> "图纸";
+            case "SPEC" -> "作业规范";
+            default -> module;
+        };
     }
 
     private BizRequirement require(Long requirementId) {
@@ -323,23 +346,32 @@ public class ChangeRequestService {
         Set<String> modules = new LinkedHashSet<>();
         rows.forEach(row -> modules.add(row.getModule()));
         String product = productName == null || productName.isBlank() ? "" : productName + " ";
-        return trim("变更需求 " + (orderNo == null ? "" : orderNo + " ") + product + String.join("/", modules), 200);
+        String scope = modules.isEmpty() ? "整单说明" : String.join("/", modules);
+        return trim("变更需求 " + (orderNo == null ? "" : orderNo + " ") + product + scope, 200);
     }
 
     private String description(ChangeRequestSaveDTO dto, List<ChangeRequestSaveDTO.Item> rows) {
         StringBuilder text = new StringBuilder();
         for (ChangeRequestSaveDTO.Item row : rows) {
-            text.append(row.getModule()).append(' ').append(row.getAction()).append(' ')
+            text.append(moduleLabel(row.getModule())).append(' ').append(actionLabel(row.getAction())).append(' ')
                     .append(row.getTargetLabel());
-            if (row.getField() != null && !row.getField().isBlank()) text.append(' ').append(row.getField());
             if (row.getNewValue() != null && !row.getNewValue().isBlank()) text.append(": ").append(row.getNewValue());
             if (row.getRemark() != null && !row.getRemark().isBlank()) text.append("（").append(row.getRemark()).append("）");
             text.append('\n');
         }
         if (dto != null && dto.getRemark() != null && !dto.getRemark().isBlank()) {
-            text.append("备注：").append(dto.getRemark());
+            text.append(rows.isEmpty() ? "" : "说明：").append(dto.getRemark());
         }
-        return text.toString();
+        return text.toString().trim();
+    }
+
+    private static String actionLabel(String action) {
+        return switch (action) {
+            case "ADD" -> "新增";
+            case "UPDATE" -> "修改";
+            case "REMOVE" -> "删除";
+            default -> action;
+        };
     }
 
     private List<String> modules(List<BizRequirementItem> items) {

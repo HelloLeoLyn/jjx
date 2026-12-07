@@ -200,17 +200,22 @@ function backToList() {
   void loadList()
 }
 
-async function handleSave(payload: { mode: 'draft' | 'submit'; modules: ChangeModule[]; rows: ChangeRow[] }) {
+async function handleSave(payload: {
+  mode: 'draft' | 'submit'
+  modules: ChangeModule[]
+  rows: ChangeRow[]
+  remark: string
+}) {
   if (!orderId.value) return
   saving.value = true
   try {
     const body = {
       orderId: orderId.value,
+      remark: payload.remark || undefined,
       rows: payload.rows.map((row) => ({
         module: row.module,
         action: row.action,
         targetLabel: row.targetLabel,
-        field: row.field,
         newValue: row.newValue,
         remark: row.remark,
       })),
