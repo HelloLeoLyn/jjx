@@ -85,20 +85,6 @@
             </el-select>
           </template>
         </el-table-column>
-        <el-table-column label="变更对象" width="190">
-          <template #default="{ row }">
-            <el-select
-              v-model="row.targetLabel"
-              size="small"
-              filterable
-              allow-create
-              default-first-option
-              placeholder="可选，选择或输入"
-            >
-              <el-option v-for="target in targetsOf(module)" :key="target" :label="target" :value="target" />
-            </el-select>
-          </template>
-        </el-table-column>
 
         <el-table-column label="变更内容" min-width="220">
           <template #default="{ row }">
@@ -206,29 +192,6 @@ function defaultModules(): ChangeModule[] {
   const seen = new Set((props.initialRows || []).map((row) => row.module))
   if (seen.size) return CHANGE_MODULE_ORDER.filter((module) => seen.has(module))
   return ['BOM', 'ROUTING', 'FILM']
-}
-
-function targetsOf(module: ChangeModule): string[] {
-  const context = props.context
-  if (module === 'BOM') {
-    const names = (context.bom?.items || []).map((item) => item.material_name || item.material_code || '')
-    return [...names.filter(Boolean), '新增物料']
-  }
-  if (module === 'ROUTING') {
-    const names = (context.routing?.steps || []).map((step) => step.process_name || '')
-    return [...names.filter(Boolean), '新增工序']
-  }
-  if (module === 'FILM') {
-    const names = (context.film?.styles || []).map((style) => style.name || style.styleNo || '')
-    return [...names.filter(Boolean), '新增样式']
-  }
-  if (module === 'DRAWING') {
-    return [
-      ...(context.drawings || []).map((drawing) => `${drawing.drawing_no || ''} ${drawing.drawing_name || ''}`.trim()),
-      '新增图纸',
-    ]
-  }
-  return ['材料表', '加工要求', '印刷参数', '检验要求']
 }
 
 function rowsOf(module: ChangeModule): ChangeRow[] {

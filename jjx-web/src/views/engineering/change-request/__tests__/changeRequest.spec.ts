@@ -92,13 +92,17 @@ describe('变更需求（接真接口）', () => {
     expect(state.rows[0].targetLabel).toContain('铝箔')
   })
 
-  it('变更对象选项来自现行资料，不是写死的', () => {
+  it('行内不再要求填变更对象', async () => {
     const wrapper = mountForm([])
     const state = stateOf(wrapper)
-    expect(state.targetsOf('BOM')).toContain('PET 薄膜')
-    expect(state.targetsOf('ROUTING')).toContain('冲形')
-    expect(state.targetsOf('FILM')).toContain('正面-哑黑')
-    expect(state.targetsOf('DRAWING')).toContain('DWG-101 外形尺寸图')
+    state.addRow('BOM')
+    await nextTick()
+    expect(wrapper.html()).not.toContain('变更对象')
+    state.rows[state.rows.length - 1].newValue = '加 M1 屏蔽层'
+    state.save('draft')
+    const payload = wrapper.emitted('save')?.[0]?.[0] as { rows: Array<{ targetLabel: string }> }
+    expect(payload.rows).toHaveLength(1)
+    expect(payload.rows[0].targetLabel).toBe('')
   })
 
   it('加行、删行与模块收起', async () => {
