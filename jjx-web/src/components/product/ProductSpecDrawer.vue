@@ -623,10 +623,12 @@ function tabSignal(name: string): { status: 'ok' | 'missing' | 'na'; tip: string
       : { status: 'missing', tip: '缺项：本版没有客供资料' }
   }
   if (name === 'atlas') {
-    const count = files.filter((file: any) => file.section === 'atlas').length
-    return count
-      ? { status: 'ok', tip: `工程图片 ${count} 份` }
-      : { status: 'missing', tip: '缺项：本版没有工程图片' }
+    // 爆炸图必查；客供资料图不在这里算（客供资料有独立页签）。
+    const drawings = files.filter((file: any) => file.section === 'atlas')
+    if (!drawings.length) return { status: 'missing', tip: '缺项：本版没有工程图片' }
+    if (!drawings.some((file: any) => file.documentType === 'EXPLODED_VIEW'))
+      return { status: 'missing', tip: `缺项：爆炸图（现有 ${drawings.length} 份工程图）` }
+    return { status: 'ok', tip: `工程图片 ${drawings.length} 份（含爆炸图）` }
   }
   const spec = draftSession.spec.value
   const missing: string[] = []
