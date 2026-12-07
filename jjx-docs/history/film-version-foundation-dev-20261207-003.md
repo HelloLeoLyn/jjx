@@ -47,10 +47,10 @@
 1）`mvn -o -DskipTests compile`：BUILD SUCCESS。
 2）`mvn -o test -Dtest='FilmVersionServiceTest,FilmVersionMysqlTest'`：19 项全过（11 + 8）。
 3）`node scripts/check-docs.mjs`：通过（本文件带 BOM 并登记 INDEX）。
-4）未启停服务、未对目标库执行迁移 455。
+4）迁移 455 于 2026-12-07 16:45 经 `scripts/db-migrate.sh` 执行、记账并归档（备份 `jjx-docs/sql/backups/jjx_erp_db_backup_20261207-1456.sql`，SHA256 7551bf08…）：库内 `film_master` 1 行（产品 1）、`film_version` 1 行（v1 `PUBLISHED`、3 个样式、来源档案 PF-2612-001）；`film`/`style`/`film_style_rel` 未变；建表闸与表数基线复核通过。未启停服务。
 
 ## 遗留
 
-1）迁移 455 未在目标库执行：`ops.schema.applied` 只到 452、缺 453/454，与卡面 preflight 红一致；按卡面「先隔离实现和验证」的口径留待验收后由用户或后续卡执行 `db-migrate.sh`（需先手工备份）。
+1）453/454 仍未执行（属其他任务卡），455 已应用并归档；后续卡按已应用 455 的表结构开发，不要再重复执行 455。
 2）前端版本维护页不在本卡范围（本卡只交付后端能力与 API）；004 路线卡、005 实物卡按 `versionId` 接入 `freezeVersion`，006 做收口验收。
 3）旧档案「多档案 → 全草稿」的产品需人工选定发布版本，无自动挑版本逻辑。
