@@ -33,6 +33,11 @@ public class SalesSampleOrder {
     private String engineeringNote;
     private String engineeringAcceptor;
     private Date engineeringAcceptTime;
+    /** 派单：被派单的工程人员（dev-20261207-020） */
+    private Long dispatchToId;
+    private String dispatchToName;
+    private String dispatchBy;
+    private LocalDateTime dispatchTime;
     private String rejectReason;
     private String currentProcess;
     private BigDecimal sampleCost;

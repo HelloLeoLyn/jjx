@@ -239,6 +239,7 @@
     />
 
     <SamplePickDialog ref="samplePickDialog" @preview-loaded="getList" />
+    <DispatchDialog v-model="dispatchVisible" :order="dispatchOrder" @saved="afterDispatchSaved" />
   </div>
 </template>
 
@@ -257,6 +258,7 @@ import { useUserStore } from '@/store/modules/user'
 import { sampleOrderApi } from '@/api/sales/sampleOrder'
 import { orderApi } from '@/api/sales/order'
 import SamplePickDialog from './components/SamplePickDialog.vue'
+import DispatchDialog from './components/DispatchDialog.vue'
 import SampleReturnDialog from '@/views/engineering/sample-workbench/components/SampleReturnDialog.vue'
 import type { SampleOrderQueryParams } from '@/api/sales/sampleOrder'
 import { quotationApi } from '@/api/sales/quotation'
@@ -277,6 +279,7 @@ defineOptions({ name: 'SalesSampleOrder' })
 
 const router = useRouter()
 const route = useRoute()
+const userStore = useUserStore()
 
 // ==================== 数据 ====================
 const loading = ref(false)
@@ -1017,6 +1020,28 @@ function openSamplePick(row: any) {
   return samplePickDialog.value?.open(row)
 }
 
+/* 派单给工程（dev-20261207-020）：只登记被派人，不改主状态；被派人才能发起变更需求 */
+const dispatchVisible = ref(false)
+const dispatchOrder = ref<any>(null)
+function openDispatch(row: any) {
+  dispatchOrder.value = row
+  dispatchVisible.value = true
+}
+function afterDispatchSaved() {
+  void getList()
+}
+function canDispatch(row: any): boolean {
+  return !!row?.orderId && row?.convertedOrderId == null
+}
+function canStartChangeRequest(row: any): boolean {
+  if (!row?.orderId || row?.dispatchToId == null) return false
+  const me = userStore.userId
+  return !!me && Number(row.dispatchToId) === Number(me)
+}
+function goChangeRequest(row: any) {
+  void router.push({ path: '/engineering/change-request', query: { orderNo: row?.orderNo || '' } })
+}
+
 const returnVisible = ref(false)
 const pickCostVisible = ref(false)
 const pickCostOrder = ref<any>(null)
@@ -1085,6 +1110,20 @@ const sampleActions: TableAction<any>[] = [
     type: 'success',
     permission: 'sales:sample:engineering',
     visible: ({ row }) => canGoWorkbench(row),
+  },
+  {
+    key: 'dispatch',
+    label: ({ row }) => (row?.dispatchToName ? '改派' : '派单'),
+    type: 'primary',
+    permission: 'sales:sample:dispatch',
+    visible: ({ row }) => canDispatch(row),
+  },
+  {
+    key: 'changeRequest',
+    label: '发起变更需求',
+    type: 'warning',
+    permission: 'engineering:change:add',
+    visible: ({ row }) => canStartChangeRequest(row),
   },
 
   {
@@ -1162,6 +1201,8 @@ const handleSampleAction = (key: string, row: any) => {
     confirm: () => void handleConfirm(row),
     reject: () => void handleRejectSample(row),
     convert: () => void handleConvert(row),
+    dispatch: () => openDispatch(row),
+    changeRequest: () => goChangeRequest(row),
     restart: () => void handleRestart(row),
   }
   handlers[key]?.()

@@ -1763,6 +1763,93 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
     }
 
     /**
+     * 派单给工程人员（dev-20261207-020）：只写被派人/派单人/时间，不改 sample_status，可改派。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public SalesOrder dispatchEngineering(Long orderId, Long toUserId, String toName) {
+        if (!SecurityUtils.hasPermission("sales:sample:dispatch")) {
+            throw new BusinessException(403, "无权派单");
+        }
+        SalesOrder current = orderMapper.selectById(orderId);
+        if (current == null || java.util.Objects.equals(current.getDeleted(), 1)) {
+            throw new BusinessException("样品单不存在");
+        }
+        if (current.getConvertedOrderId() != null) {
+            throw new BusinessException("样品单已转量产，不能再派单");
+        }
+        if (toUserId == null || toUserId <= 0) {
+            throw new BusinessException("请选择被派单的工程人员");
+        }
+        String name = toName == null ? "" : toName.trim();
+        if (name.isEmpty()) {
+            throw new BusinessException("被派单人员姓名不能为空");
+        }
+        SalesSampleOrder profile = sampleOrderMapper.selectByOrderId(orderId);
+        if (profile == null) {
+            throw new BusinessException("样品单扩展信息不存在");
+        }
+        String operator = SecurityUtils.getRealName();
+        if (operator == null || operator.isBlank()) {
+            operator = SecurityUtils.getUsername();
+        }
+        profile.setDispatchToId(toUserId);
+        profile.setDispatchToName(name);
+        profile.setDispatchBy(operator);
+        profile.setDispatchTime(java.time.LocalDateTime.now());
+        sampleOrderMapper.updateById(profile);
+        log.info("样品单[{}] 派单给 {}（{}）", current.getOrderNo(), name, operator);
+        return orderMapper.selectById(orderId);
+    }
+
+    /**
+     * 撤回派单：清空被派人，不影响接单与打样状态。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public SalesOrder cancelDispatch(Long orderId) {
+        if (!SecurityUtils.hasPermission("sales:sample:dispatch")) {
+            throw new BusinessException(403, "无权撤回派单");
+        }
+        SalesSampleOrder profile = sampleOrderMapper.selectByOrderId(orderId);
+        if (profile == null) {
+            throw new BusinessException("样品单不存在");
+        }
+        profile.setDispatchToId(null);
+        profile.setDispatchToName(null);
+        profile.setDispatchBy(null);
+        profile.setDispatchTime(null);
+        sampleOrderMapper.updateById(profile);
+        return orderMapper.selectById(orderId);
+    }
+
+    /**
+     * 变更需求发起门禁：当前登录人必须是被派单人，派单方（主管）可代办。
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public void requireDispatchedForChange(Long orderId) {
+        if (!SecurityUtils.hasPermission("engineering:change:add")) {
+            throw new BusinessException(403, "无权发起变更需求");
+        }
+        SalesSampleOrder profile = sampleOrderMapper.selectByOrderId(orderId);
+        if (profile == null) {
+            throw new BusinessException("样品单不存在");
+        }
+        if (profile.getDispatchToId() == null) {
+            throw new BusinessException(422, "该样品单尚未派单给工程，不能发起变更需求");
+        }
+        Long me = SecurityUtils.getUserId();
+        if (me != null && me.equals(profile.getDispatchToId())) {
+            return;
+        }
+        if (SecurityUtils.hasPermission("sales:sample:dispatch")) {
+            return;
+        }
+        throw new BusinessException(403, "只有被派单的工程人员才能发起变更需求");
+    }
+
+    /**
      * 工程拒单（回退到待审核，销售可改单重提）
      */
     @Override
@@ -4468,6 +4555,10 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             order.setConvertOrderTime(profile.getConvertOrderTime());
             order.setFormalVersion(profile.getFormalVersion());
             order.setLastTransferTime(profile.getLastTransferTime());
+            order.setDispatchToId(profile.getDispatchToId());
+            order.setDispatchToName(profile.getDispatchToName());
+            order.setDispatchBy(profile.getDispatchBy());
+            order.setDispatchTime(profile.getDispatchTime());
             order.setSampleProductId(profile.getProductId());
             order.setSampleProductCode(profile.getProductCode());
             order.setSampleProductName(profile.getProductName());

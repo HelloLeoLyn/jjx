@@ -212,6 +212,23 @@ public class SalesOrder extends BaseEntity {
     @TableField(exist = false)
     private Long convertedOrderId;
 
+    /** 派单给工程的人员ID（dev-20261207-020，来自 sales_sample_order） */
+    @TableField(exist = false)
+    private Long dispatchToId;
+
+    /** 被派单的工程人员姓名快照 */
+    @TableField(exist = false)
+    private String dispatchToName;
+
+    /** 派单人 */
+    @TableField(exist = false)
+    private String dispatchBy;
+
+    /** 派单时间 */
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    @TableField(exist = false)
+    private LocalDateTime dispatchTime;
+
     /**
      * 转量产时间
      */

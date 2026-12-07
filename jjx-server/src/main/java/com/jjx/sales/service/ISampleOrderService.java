@@ -109,6 +109,21 @@ public interface ISampleOrderService {
     SalesOrder acceptEngineering(Long orderId);
 
     /**
+     * 派单给工程人员（dev-20261207-020）：只写被派人/派单人/时间，不改 sample_status，可改派。
+     */
+    SalesOrder dispatchEngineering(Long orderId, Long toUserId, String toName);
+
+    /**
+     * 撤回派单：清空被派人，不影响接单与打样状态。
+     */
+    SalesOrder cancelDispatch(Long orderId);
+
+    /**
+     * 变更需求发起门禁：当前登录人必须是被派单人（工程主管可代办），否则拒绝。
+     */
+    void requireDispatchedForChange(Long orderId);
+
+    /**
      * 工程拒单（工程打样中状态，需拒单原因）
      */
     SalesOrder rejectEngineering(Long orderId, String rejectReason);

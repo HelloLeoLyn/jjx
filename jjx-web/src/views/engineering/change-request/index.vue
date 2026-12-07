@@ -66,7 +66,7 @@
     <template v-else>
       <div class="cr-backline">
         <el-button link type="primary" @click="backToList">← 返回列表</el-button>
-        <span class="cr-muted">发起变更需求 · 来源 {{ demoRequirement.orderNo }}</span>
+        <span class="cr-muted">发起变更需求 · 来源 {{ sourceOrderNo || demoRequirement.orderNo }}</span>
       </div>
       <ChangeRequestForm
         :requirement="demoRequirement"
@@ -81,11 +81,14 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useRoute } from 'vue-router'
 import ChangeRequestForm from './components/ChangeRequestForm.vue'
 import { ChangeModuleEnum, ChangeRequestStatusEnum, type ChangeModule } from './enums'
 import { demoEngineering, demoRequirement, rqSamples, type ChangeRow } from './mock'
 
-const view = ref<'list' | 'create'>('list')
+const route = useRoute() as unknown as { query?: Record<string, any> } | undefined
+const sourceOrderNo = ref(String(route?.query?.orderNo || ''))
+const view = ref<'list' | 'create'>(sourceOrderNo.value ? 'create' : 'list')
 
 function startCreate() {
   view.value = 'create'
