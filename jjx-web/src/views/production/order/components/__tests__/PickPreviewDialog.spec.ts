@@ -95,25 +95,27 @@ afterEach(() => {
 
 describe('生成领料单 - 预览确认', () => {
   it('缺料按行统计，包含制造子行并与替代行分别计数', async () => {
-    api.preview.mockResolvedValue({ data: [
-      row({ rowKey: 'a', insufficient: false }),
-      row({ rowKey: 'b', parentRowKey: 'a', insufficient: true }),
-      row({ rowKey: 'c', substitute: true }),
-    ] })
+    api.preview.mockResolvedValue({
+      data: [
+        row({ rowKey: 'a', insufficient: false }),
+        row({ rowKey: 'b', parentRowKey: 'a', insufficient: true }),
+        row({ rowKey: 'c', substitute: true }),
+      ],
+    })
     const wrapper = await open()
     expect(wrapper.get('.doc-summary').text()).toBe('共 3 行 · 缺料 1 行 · 替代 1 行')
     await wrapper.get('.tree-toggle').trigger('click')
     expect(wrapper.get('.doc-summary').text()).toContain('缺料 1 行')
   })
-  it('保留规格列并显示完整四位精度的模数/基数，空表合并全部十列', async () => {
+  it('保留规格列并显示完整四位精度的模数/基数，空表合并全部十一列', async () => {
     const wrapper = await open()
     const headers = wrapper.findAll('th').map((node) => node.text())
     expect(headers).toContain('规格')
-    expect(headers).toContain('模数/基数')
-    expect(wrapper.text()).toContain('1.2345 / 0.0025')
+    expect(headers).toContain('跳距/模数/基数')
+    expect(wrapper.text()).toContain('1.2345/0.0025')
     api.preview.mockResolvedValue({ data: [] })
     const empty = await open()
-    expect(empty.get('td').attributes('colspan')).toBe('10')
+    expect(empty.get('td').attributes('colspan')).toBe('11')
     expect(button(empty, '打印预览').attributes('disabled')).toBeDefined()
   })
 
@@ -137,13 +139,17 @@ describe('生成领料单 - 预览确认', () => {
       await flushPromises()
       await button(wrapper, mode === 'first' ? '确认生成领料单' : '确认追加领料单').trigger('click')
       await flushPromises()
-      expect(mode === 'first' ? api.create : api.append).toHaveBeenCalledWith(7, [
-        {
-          materialId: 11,
-          quantity: 3,
-          ...(mode === 'append' ? { materialCode: 'M11', materialName: '胶片' } : {}),
-        },
-      ])
+      expect(mode === 'first' ? api.create : api.append).toHaveBeenCalledWith(
+        7,
+        [
+          {
+            materialId: 11,
+            quantity: 3,
+            ...(mode === 'append' ? { materialCode: 'M11', materialName: '胶片' } : {}),
+          },
+        ],
+        ...(mode === 'first' ? [undefined] : [])
+      )
     }
   )
 
@@ -205,7 +211,7 @@ describe('生成领料单 - 预览确认', () => {
       expect(wrapper.findAll('tbody tr')).toHaveLength(2)
       expect(wrapper.findAllComponents({ name: 'ElInputNumber' })).toHaveLength(1)
       expect(wrapper.text()).toContain('3M9080A')
-      expect(wrapper.text()).toContain('- / -')
+      expect(wrapper.findAll('tbody tr')[1].text()).toContain('1/1')
       await wrapper.get('.tree-toggle').trigger('click')
       expect(wrapper.findAll('tbody tr')).toHaveLength(1)
       const input = wrapper.findComponent({ name: 'ElInputNumber' })
