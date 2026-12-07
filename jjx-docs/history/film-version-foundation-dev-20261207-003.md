@@ -47,7 +47,7 @@
 1）`mvn -o -DskipTests compile`：BUILD SUCCESS。
 2）`mvn -o test -Dtest='FilmVersionServiceTest,FilmVersionMysqlTest'`：19 项全过（11 + 8）。
 3）`node scripts/check-docs.mjs`：通过（本文件带 BOM 并登记 INDEX）。
-4）迁移 455 于 2026-12-07 16:45 经 `scripts/db-migrate.sh` 执行、记账并归档（备份 `jjx-docs/sql/backups/jjx_erp_db_backup_20261207-1456.sql`，SHA256 7551bf08…）：库内 `film_master` 1 行（产品 1）、`film_version` 1 行（v1 `PUBLISHED`、3 个样式、来源档案 PF-2612-001）；`film`/`style`/`film_style_rel` 未变；建表闸与表数基线复核通过。未启停服务。
+4）迁移 455 于 2026-12-07 16:41 经 `scripts/db-migrate.sh` 执行、记账并归档（备份 `jjx-docs/sql/backups/jjx_erp_db_backup_20261207-1456.sql`，SHA256 7551bf08…）：库内 `film_master` 1 行（产品 1）、`film_version` 1 行（v1 `PUBLISHED`、3 个样式、来源档案 PF-2612-001）；`film`/`style`/`film_style_rel` 未变；建表闸与表数基线复核通过。未启停服务。
 
 ## 遗留
 
