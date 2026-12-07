@@ -22,21 +22,26 @@
     <el-form ref="formRef" :model="formData" :rules="rules" label-width="100px">
       <el-row>
         <el-col :span="12">
-          <el-form-item label="报价类型" prop="quotationType">
-            <el-radio-group v-model="formData.quotationType">
-              <el-radio :value="1" border>标准品</el-radio>
-              <el-radio :value="2" border>样品</el-radio>
-            </el-radio-group>
-          </el-form-item>
-        </el-col>
-        <el-col :span="12">
-          <el-form-item label="客户" prop="customerId" data-validation-target="customerId" :error="errorFor('customerId')">
+          <el-form-item
+            label="客户"
+            prop="customerId"
+            data-validation-target="customerId"
+            :error="errorFor('customerId')"
+          >
             <CustomerSelector
               v-model="formData.customerId"
               value-type="customerId"
               placeholder="请选择客户"
               @change="onCustomerChange"
             />
+          </el-form-item>
+        </el-col>
+        <el-col :span="12">
+          <el-form-item label="报价类型" prop="quotationType">
+            <el-radio-group v-model="formData.quotationType">
+              <el-radio :value="1" border>标准品</el-radio>
+              <el-radio :value="2" border>样品</el-radio>
+            </el-radio-group>
           </el-form-item>
         </el-col>
       </el-row>
@@ -57,7 +62,12 @@
       </el-row>
       <el-row>
         <el-col :span="12">
-          <el-form-item label="报价日期" prop="quotationDate" data-validation-target="quotationDate" :error="errorFor('quotationDate')">
+          <el-form-item
+            label="报价日期"
+            prop="quotationDate"
+            data-validation-target="quotationDate"
+            :error="errorFor('quotationDate')"
+          >
             <el-date-picker
               v-model="formData.quotationDate"
               type="date"
@@ -68,7 +78,12 @@
           </el-form-item>
         </el-col>
         <el-col :span="12">
-          <el-form-item label="有效期至" prop="validUntil" data-validation-target="validUntil" :error="errorFor('validUntil')">
+          <el-form-item
+            label="有效期至"
+            prop="validUntil"
+            data-validation-target="validUntil"
+            :error="errorFor('validUntil')"
+          >
             <el-date-picker
               v-model="formData.validUntil"
               type="date"
@@ -81,7 +96,12 @@
       </el-row>
       <el-row>
         <el-col :span="12">
-          <el-form-item label="币种" prop="currency" data-validation-target="currency" :error="errorFor('currency')">
+          <el-form-item
+            label="币种"
+            prop="currency"
+            data-validation-target="currency"
+            :error="errorFor('currency')"
+          >
             <el-select
               v-model="formData.currency"
               placeholder="请选择币种"
@@ -115,11 +135,24 @@
       <!-- 报价明细表格 -->
       <el-divider content-position="left">报价明细</el-divider>
       <p v-if="errorFor('items')" class="validation-error">{{ errorFor('items') }}</p>
-      <el-table :data="formData.items" :row-key="rowKey" data-validation-target="items" tabindex="-1" border style="width: 100%; margin-bottom: 10px">
+      <el-table
+        :data="formData.items"
+        :row-key="rowKey"
+        data-validation-target="items"
+        tabindex="-1"
+        border
+        style="width: 100%; margin-bottom: 10px"
+      >
         <el-table-column label="序号" type="index" width="60" align="center" />
         <el-table-column label="产品编码" prop="productCode" width="170">
           <template #default="scope">
-            <el-form-item class="detail-validation" label-width="0" tabindex="-1" :data-validation-target="fieldKey(scope.row, 'productCode')" :error="errorFor(fieldKey(scope.row, 'productCode'))">
+            <el-form-item
+              class="detail-validation"
+              label-width="0"
+              tabindex="-1"
+              :data-validation-target="fieldKey(scope.row, 'productCode')"
+              :error="errorFor(fieldKey(scope.row, 'productCode'))"
+            >
               <el-select
                 v-model="scope.row.productCode"
                 placeholder="选择已有产品"
@@ -143,7 +176,13 @@
         </el-table-column>
         <el-table-column label="产品名称" prop="productName" width="180">
           <template #default="scope">
-            <el-form-item class="detail-validation" label-width="0" tabindex="-1" :data-validation-target="fieldKey(scope.row, 'productName')" :error="errorFor(fieldKey(scope.row, 'productName'))">
+            <el-form-item
+              class="detail-validation"
+              label-width="0"
+              tabindex="-1"
+              :data-validation-target="fieldKey(scope.row, 'productName')"
+              :error="errorFor(fieldKey(scope.row, 'productName'))"
+            >
               <el-input
                 v-model="scope.row.productName"
                 placeholder="产品名称"
@@ -154,7 +193,13 @@
         </el-table-column>
         <el-table-column label="数量" prop="quantity" width="120">
           <template #default="scope">
-            <el-form-item class="detail-validation" label-width="0" tabindex="-1" :data-validation-target="fieldKey(scope.row, 'quantity')" :error="errorFor(fieldKey(scope.row, 'quantity'))">
+            <el-form-item
+              class="detail-validation"
+              label-width="0"
+              tabindex="-1"
+              :data-validation-target="fieldKey(scope.row, 'quantity')"
+              :error="errorFor(fieldKey(scope.row, 'quantity'))"
+            >
               <el-input-number
                 v-model="scope.row.quantity"
                 :min="1"
@@ -168,7 +213,13 @@
         </el-table-column>
         <el-table-column label="单价" prop="unitPrice" width="150">
           <template #default="scope">
-            <el-form-item class="detail-validation" label-width="0" tabindex="-1" :data-validation-target="fieldKey(scope.row, 'unitPrice')" :error="errorFor(fieldKey(scope.row, 'unitPrice'))">
+            <el-form-item
+              class="detail-validation"
+              label-width="0"
+              tabindex="-1"
+              :data-validation-target="fieldKey(scope.row, 'unitPrice')"
+              :error="errorFor(fieldKey(scope.row, 'unitPrice'))"
+            >
               <el-input-number
                 v-model="scope.row.unitPrice"
                 :min="0"
@@ -187,7 +238,9 @@
         </el-table-column>
         <el-table-column label="交期(天)" width="110" align="center">
           <template #default="scope">
-            <span :title="'按 预计交期 − 报价日期 推算'">{{ deliveryDaysOf(scope.row) ?? '-' }}</span>
+            <span :title="'按 预计交期 − 报价日期 推算'">{{
+              deliveryDaysOf(scope.row) ?? '-'
+            }}</span>
           </template>
         </el-table-column>
         <el-table-column label="预计交期" prop="estimatedDeliveryDate" width="180">
@@ -342,7 +395,9 @@
     </el-form>
     <template #footer>
       <div class="dialog-footer">
-        <el-button type="primary" :loading="saving || validating" @click="handleSubmit">保 存</el-button>
+        <el-button type="primary" :loading="saving || validating" @click="handleSubmit"
+          >保 存</el-button
+        >
         <el-button @click="handleClose">关 闭</el-button>
       </div>
     </template>
@@ -393,7 +448,10 @@ import QuotationCodeGenDialog from './QuotationCodeGenDialog.vue'
 import AttachmentUpload from '@/components/attachment/AttachmentUpload.vue'
 import AttachmentManager from '@/components/attachment/AttachmentManager.vue'
 import { productOwnership, type AttachmentSession } from '@/composables/useAttachmentSession'
-import { useQuotationValidation, type QuotationValidationIssue } from '../composables/useQuotationValidation'
+import {
+  useQuotationValidation,
+  type QuotationValidationIssue,
+} from '../composables/useQuotationValidation'
 import type { ProductCodeState, ProductCodeResult } from '@/composables/useProductCode'
 
 const props = defineProps<{
@@ -437,7 +495,8 @@ function deliveryDaysOf(row: any): number | null {
   const base = props.formData?.quotationDate
   if (!estimated || !base) return null
   const days = Math.round(
-    (new Date(`${estimated}T00:00:00`).getTime() - new Date(`${base}T00:00:00`).getTime()) / 86400000
+    (new Date(`${estimated}T00:00:00`).getTime() - new Date(`${base}T00:00:00`).getTime()) /
+      86400000
   )
   return days > 0 ? days : null
 }
@@ -501,14 +560,27 @@ const foreignCurrencyDisplay = computed(() => {
   return (props.formData.finalAmount / props.formData.exchangeRate).toFixed(2)
 })
 
-const { attempted, rules, issues, rowKey, fieldKey, errorFor, reset: resetValidation } =
-  useQuotationValidation(() => props.formData, () => props.session)
+const {
+  attempted,
+  rules,
+  issues,
+  rowKey,
+  fieldKey,
+  errorFor,
+  reset: resetValidation,
+} = useQuotationValidation(
+  () => props.formData,
+  () => props.session
+)
 
 const attachmentManagerRef = ref<InstanceType<typeof AttachmentManager>>()
-const attachmentTypeErrors = computed(() => Object.fromEntries(
-  issues.value.filter(issue => issue.attachmentId !== undefined)
-    .map(issue => [issue.attachmentId!, issue.message])
-))
+const attachmentTypeErrors = computed(() =>
+  Object.fromEntries(
+    issues.value
+      .filter((issue) => issue.attachmentId !== undefined)
+      .map((issue) => [issue.attachmentId!, issue.message])
+  )
+)
 
 async function locateIssue(issue: QuotationValidationIssue) {
   await nextTick()
@@ -517,11 +589,14 @@ async function locateIssue(issue: QuotationValidationIssue) {
     return
   }
   const root = formRef.value?.$el as HTMLElement | undefined
-  const target = Array.from(root?.querySelectorAll<HTMLElement>('[data-validation-target]') || [])
-    .find(element => element.dataset.validationTarget === issue.key)
+  const target = Array.from(
+    root?.querySelectorAll<HTMLElement>('[data-validation-target]') || []
+  ).find((element) => element.dataset.validationTarget === issue.key)
   if (!target) return
   target.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'smooth' })
-  const control = target.querySelector<HTMLElement>('input:not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), button:not([disabled]), [tabindex="0"]')
+  const control = target.querySelector<HTMLElement>(
+    'input:not([disabled]):not([readonly]), textarea:not([disabled]):not([readonly]), button:not([disabled]), [tabindex="0"]'
+  )
   ;(control || target).focus({ preventScroll: true })
 }
 
@@ -769,7 +844,10 @@ defineExpose({
   padding: 12px 16px;
   margin-bottom: 16px;
 }
-.validation-summary ul { margin: 8px 0 0; padding-left: 20px; }
+.validation-summary ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
 .validation-summary button {
   background: none;
   border: 0;
@@ -779,9 +857,15 @@ defineExpose({
   padding: 4px 0;
   text-decoration: underline;
 }
-.validation-error { color: var(--el-color-danger); }
-.detail-validation { margin: 0; }
-.detail-validation.is-error { margin-bottom: 22px; }
+.validation-error {
+  color: var(--el-color-danger);
+}
+.detail-validation {
+  margin: 0;
+}
+.detail-validation.is-error {
+  margin-bottom: 22px;
+}
 
 /* 金额汇总：统一对齐口径（2026-09-22 用户反馈「有些居中有些居左」）
    el-input-number 默认 text-align:center，而同区块里 readonly 的 el-input 是左对齐 →
