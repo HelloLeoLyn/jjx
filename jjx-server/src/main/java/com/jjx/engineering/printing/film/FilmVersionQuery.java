@@ -1,0 +1,56 @@
+package com.jjx.engineering.printing.film;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import java.util.*;
+
+/** 读模型：product_id 唯一键定位主档，master_id/version_no 联合索引分页；素材按主键批量读。 */
+@Repository
+@RequiredArgsConstructor
+public class FilmVersionQuery {
+    private final JdbcTemplate jdbc;
+    public void requireFile(Object value,String bizType,long bizId,boolean imageOnly) {
+        FilmVersionSnapshot.require(value instanceof Number,"样式图片未上传");
+        var rows=jdbc.queryForList("SELECT biz_type,biz_id,file_type,deleted,upload_state FROM sys_attachment WHERE id=? FOR SHARE",
+                ((Number)value).longValue());
+        FilmVersionSnapshot.require(!rows.isEmpty(),"版本图片不存在");
+        var row=rows.getFirst();
+        Object deleted=row.get("deleted");
+        boolean live=Boolean.FALSE.equals(deleted) || deleted instanceof Number n && n.intValue()==0;
+        FilmVersionSnapshot.require(live && "BOUND".equals(row.get("upload_state"))
+                && bizType.equals(row.get("biz_type")) && row.get("biz_id") instanceof Number owner && owner.longValue()==bizId
+                && (!imageOnly || Objects.toString(row.get("file_type"),"").startsWith("image/")),"版本附件无效或归属不符");
+    }
+    /** 只读附件硬引用；包含草稿和历史版本，解除原素材关系也不能删除冻结图片。 */
+    public boolean referencesAttachment(Long id) {
+        if(id==null) return false;
+        return jdbc.queryForObject("""
+            SELECT COUNT(*) FROM film_version
+             WHERE JSON_CONTAINS(JSON_EXTRACT(content_snapshot,'$.styles[*].imageFileId'),CAST(? AS JSON))
+                OR JSON_EXTRACT(content_snapshot,'$.sourceFilm.designFileId')=CAST(? AS JSON)
+            """,Long.class,id.toString(),id.toString())>0;
+    }
+    public List<Map<String,Object>> versions(long masterId,int limit,int offset) {
+        return jdbc.queryForList("SELECT version_id AS versionId,version_no AS versionNo,status,revision,"
+                + "create_by AS createBy,create_time AS createTime,published_by AS publishedBy,published_time AS publishedTime"
+                + " FROM film_version WHERE master_id=? ORDER BY version_no DESC LIMIT ? OFFSET ?",masterId,limit,offset);
+    }
+    public long count(long masterId) {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM film_version WHERE master_id=?",Long.class,masterId);
+    }
+    public List<Map<String,Object>> styles(List<Long> ids) {
+        return jdbc.queryForList("SELECT style_id AS styleId,style_no AS styleNo,name,product_id AS productId,"
+                + "color_no AS colorNo,print_side AS printSide,finish,mesh,image_file_id AS imageFileId,status,"
+                + "lock_version AS revision FROM style WHERE style_id IN (" + FilmQuery.marks(ids.size()) + ") ORDER BY style_id FOR SHARE",
+                ids.toArray());
+    }
+    public Map<String,Object> film(long id) {
+        var rows=jdbc.queryForList("SELECT film_id AS filmId,film_no AS filmNo,name AS filmName,design_file_id AS designFileId,"
+                + "design_source_json AS designSourceJson,status,lock_version AS revision FROM film WHERE film_id=? FOR SHARE",id);
+        return rows.isEmpty()?null:rows.getFirst();
+    }
+    public List<Long> linkedStyles(long filmId) {
+        return jdbc.queryForList("SELECT style_id FROM film_style_rel WHERE film_id=? ORDER BY style_id FOR SHARE",Long.class,filmId);
+    }
+}

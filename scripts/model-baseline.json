@@ -148,6 +148,20 @@
   ],
   "approvedNewTables": [
     {
+      "table": "film_master",
+      "taskCode": "dev-20261207-003",
+      "date": "2026-12-07",
+      "proposalLink": "jjx-docs/history/film-version-foundation-dev-20261207-003.md",
+      "reason": "用户批准每产品唯一菲林主档；旧film包含多产品组合和实物来源，无法兼任稳定产品身份；唯一产品约束与版本聚合锁。"
+    },
+    {
+      "table": "film_version",
+      "taskCode": "dev-20261207-003",
+      "date": "2026-12-07",
+      "proposalLink": "jjx-docs/history/film-version-foundation-dev-20261207-003.md",
+      "reason": "用户批准多版本多样式模型；独立发布生命周期、不可变内容、主档1:N版本和唯一有效版本约束，下游按版本ID引用。"
+    },
+    {
       "table": "inventory_material_classify_rule",
       "taskCode": "dev-20261024-004",
       "date": "2026-10-24",

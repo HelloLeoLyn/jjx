@@ -370,3 +370,5 @@
 | dev-20261107-011 | guanchang-material-import-dev-20261107-011.md | 贯昌17条板材已预检导入：PC5/压克力12，品牌非必填留空，尺寸按系统默认mm并核对厚度顺序；逐行查库/API回查、库存不变，供应商仅名称未关联ID |
 
 | dev-20261117-002 | purchase-processing-disposition-dev-20261117-002.md | 采购加工终端按需建档与独立处置事实：新表准入、兼容、幂等/损耗结算与验证边界 |
+
+| dev-20261207-003 | film-version-foundation-dev-20261207-003.md | 菲林版本基础：film_master 每产品唯一、film_version 发布后不可变并靠生成列保证每主档唯一已发布；迁移 455 回填旧档案（多档案留草稿）、freezeVersion 只按显式版本冻结供 004/005；19 项定向测试全过，455 未在目标库执行 |

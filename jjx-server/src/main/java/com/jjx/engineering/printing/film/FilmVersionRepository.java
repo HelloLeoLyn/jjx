@@ -1,0 +1,66 @@
+package com.jjx.engineering.printing.film;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Repository;
+import static com.jjx.engineering.printing.film.FilmVersionModels.*;
+
+/** 写聚合：主档行锁串行化取版本号、编辑与发布；所有 SQL 单表，无跨聚合 JOIN。 */
+@Repository
+@RequiredArgsConstructor
+public class FilmVersionRepository {
+    private final JdbcTemplate jdbc;
+    public boolean productExists(long id) {
+        return !jdbc.queryForList("SELECT product_id FROM product WHERE product_id=?", id).isEmpty();
+    }
+    public Master master(long productId, boolean lock) {
+        var rows = jdbc.query("SELECT master_id,product_id,revision FROM film_master WHERE product_id=?"
+                + (lock ? " FOR UPDATE" : ""), (rs, n) -> new Master(rs.getLong(1), rs.getLong(2), rs.getInt(3)), productId);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+    public void createMaster(long productId, String user) {
+        jdbc.update("INSERT INTO film_master(product_id,create_by,create_time) VALUES(?,?,CURRENT_TIMESTAMP(3))",
+                productId, user);
+    }
+    public Version version(long id) {
+        var rows = jdbc.query("SELECT version_id,master_id,version_no,status,content_snapshot,revision"
+                + " FROM film_version WHERE version_id=?",
+                (rs,n) -> new Version(rs.getLong(1),rs.getLong(2),rs.getInt(3),Status.valueOf(rs.getString(4)),
+                        rs.getString(5),rs.getInt(6)),id);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+    public Version current(long masterId) {
+        var ids = jdbc.queryForList("SELECT version_id FROM film_version WHERE master_id=? AND status=?",
+                Long.class,masterId,Status.PUBLISHED.name());
+        return ids.isEmpty() ? null : version(ids.getFirst());
+    }
+    public int nextNumber(long masterId) {
+        return jdbc.queryForObject("SELECT COALESCE(MAX(version_no),0)+1 FROM film_version WHERE master_id=?",Integer.class,masterId);
+    }
+    public long insert(long masterId,int no,String snapshot,String user) {
+        var key = new org.springframework.jdbc.support.GeneratedKeyHolder();
+        jdbc.update(connection -> {
+            var stmt = connection.prepareStatement("INSERT INTO film_version(master_id,version_no,status,"
+                    + "content_snapshot,create_by,create_time) VALUES(?,?,?,?,?,CURRENT_TIMESTAMP(3))",
+                    java.sql.Statement.RETURN_GENERATED_KEYS);
+            stmt.setLong(1,masterId); stmt.setInt(2,no); stmt.setString(3,Status.DRAFT.name());
+            stmt.setString(4,snapshot); stmt.setString(5,user); return stmt;
+        },key);
+        return key.getKey().longValue();
+    }
+    public void touched(Master master,String user) {
+        jdbc.update("UPDATE film_master SET revision=revision+1,update_by=?,update_time=CURRENT_TIMESTAMP(3) WHERE master_id=?",
+                user,master.masterId());
+    }
+    public int updateDraft(Version version,String snapshot,String user) {
+        return jdbc.update("UPDATE film_version SET content_snapshot=?,revision=revision+1,update_by=?,"
+                + "update_time=CURRENT_TIMESTAMP(3) WHERE version_id=? AND revision=? AND status=?",
+                snapshot,user,version.versionId(),version.revision(),Status.DRAFT.name());
+    }
+    public void publish(Version version,String user) {
+        jdbc.update("UPDATE film_version SET status=?,revision=revision+1,update_by=?,update_time=CURRENT_TIMESTAMP(3)"
+                + " WHERE master_id=? AND status=?",Status.SUPERSEDED.name(),user,version.masterId(),Status.PUBLISHED.name());
+        jdbc.update("UPDATE film_version SET status=?,revision=revision+1,published_by=?,published_time=CURRENT_TIMESTAMP(3)"
+                + " WHERE version_id=?",Status.PUBLISHED.name(),user,version.versionId());
+    }
+}

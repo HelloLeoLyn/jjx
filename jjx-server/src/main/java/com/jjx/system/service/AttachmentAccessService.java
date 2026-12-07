@@ -21,6 +21,7 @@ public class AttachmentAccessService {
     private final JdbcTemplate jdbc;
 
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringQuery filmQuery;
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmVersionQuery filmVersions;
 
     public void checkRead(SysAttachment file) {
         StpUtil.checkLogin();
@@ -31,6 +32,8 @@ public class AttachmentAccessService {
     public boolean canRead(SysAttachment file) {
         if (file == null || Boolean.TRUE.equals(file.getDeleted()) || !StpUtil.isLogin()) return false;
         if (file.getUploadState() == AttachmentUploadState.ASSET) return ProcessIconService.isIcon(file);
+        if (filmVersions!=null && StpUtil.hasPermission("engineering:film:view")
+                && filmVersions.referencesAttachment(file.getId())) return true;
         // 解除草稿关联后的定版文件仍通过版本查看权限读取，不依赖上传人或临时保留时钟。
         if (file.getUploadState() != AttachmentUploadState.TEMP && canReadWorkSpecVersion(file.getId())) return true;
         if (file.getUploadState() == AttachmentUploadState.TEMP || file.getUploadState() == AttachmentUploadState.ORPHAN)
@@ -63,6 +66,7 @@ public class AttachmentAccessService {
         // 它**不构成附件身份证明**：时间匹配不等于内容一致；身份一致需要绑定时的内容指纹（sha256），
         // 现表未存该字段，故此类引用仍需人工复核（见 jjx-docs/history 的对账清单）。
         if (filmQuery!=null && filmQuery.protectsAttachment(file.getId())) return true;
+        if (filmVersions!=null && filmVersions.referencesAttachment(file.getId())) return true;
         Long hard = jdbc.queryForObject("SELECT (SELECT COUNT(*) FROM product_work_spec_item WHERE resource_type IN ('DRAWING','DOCSET_FILE') AND source_id=?) + (SELECT COUNT(*) FROM quality_template_registry q WHERE q.file_id=? AND (SELECT a2.create_time FROM sys_attachment a2 WHERE a2.id=q.file_id) <= q.create_time) + (SELECT COUNT(*) FROM engineering_film WHERE file_id=?) + (SELECT COUNT(*) FROM product WHERE JSON_UNQUOTE(JSON_EXTRACT(work_spec_json,'$.structureFileId'))=?)",
             Long.class, file.getId(), file.getId(), file.getId(), String.valueOf(file.getId()));
         if (hard != null && hard > 0) return true;

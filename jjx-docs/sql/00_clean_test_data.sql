@@ -284,6 +284,10 @@ TRUNCATE engineering_screen_plate;
 -- dev-20261202-003：印刷三对象模型（迁移 413）新表纳入全量清理；关系表先于主档。
 TRUNCATE film_copy_style;
 
+-- dev-20261207-003：版本先于产品主档清理，冻结版本不遗留复用ID引用。
+TRUNCATE film_version;
+TRUNCATE film_master;
+
 TRUNCATE film_style_rel;
 
 TRUNCATE film_copy;
