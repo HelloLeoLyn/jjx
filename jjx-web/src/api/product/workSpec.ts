@@ -173,6 +173,8 @@ export interface ProductWorkSpec {
   dieRefs?: DieRefMap
   /** 行级单独指定：dieLocationKey → 刀模；未指定时跟随分组默认值。 */
   dieRowRefs?: DieRefMap
+  /** 页签“不适用”标记（任务码 dev-20261207-008）：customer/spec/atlas → 标记人/时间。 */
+  notApplicable?: Record<string, { by?: string; at?: string }>
   structureFileId: number | null
   changes: WorkSpecChange[]
   printRemarks: Record<string, string>
@@ -248,6 +250,7 @@ export function normalizeWorkSpec(
     dieLocation: dieLocationMap(value.dieLocation),
     dieRefs: value.dieRefs ? { ...value.dieRefs } : {},
     dieRowRefs: value.dieRowRefs ? { ...value.dieRowRefs } : {},
+    notApplicable: value.notApplicable ? { ...value.notApplicable } : {},
     dieLocationText: typeof value.dieLocation === 'string' ? value.dieLocation : '',
     structureFileId: value.structureFileId ?? null,
     printRemarks: { ...(value.printRemarks || {}) },

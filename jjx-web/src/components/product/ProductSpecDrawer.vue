@@ -30,6 +30,22 @@
         </el-alert>
       </div>
 
+      <div v-if="notApplicableTab" class="na-bar">
+        <span class="na-text">{{
+          naOf(activeTab)
+            ? `本页已标记不适用（${naOf(activeTab)?.by || '-'}）`
+            : '本页内容是否不适用？不适用的页签不参与完整度提示。'
+        }}</span>
+        <el-button
+          v-if="canMarkNotApplicable"
+          link
+          type="primary"
+          :loading="naSaving"
+          @click="toggleNotApplicable"
+          >{{ naOf(activeTab) ? '取消不适用' : '标记不适用' }}</el-button
+        >
+      </div>
+
       <ProductSpecHeader
         :meta="specMeta"
         :version-id="selectedVersionId"
@@ -65,6 +81,12 @@
                 v-if="tab.name === 'spec' && basisChanged"
                 class="spec-tab-dot"
                 :title="`定版依据已变：${changedBasisLabels.join('、') || 'BOM / 工艺路线 / 图纸 / 菲林样式'}`"
+              ></span>
+              <span
+                v-if="tabSignal(tab.name)"
+                class="spec-tab-status"
+                :class="'is-' + tabSignal(tab.name)!.status"
+                :title="tabSignal(tab.name)!.tip"
               ></span>
             </span>
           </template>
@@ -353,7 +375,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onBeforeUnmount, nextTick } from 'vue'
+import { ref, shallowRef, computed, watch, onBeforeUnmount, nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getFullProduct } from '@/api/product'
 import ProductDocPanel from '@/components/product/ProductDocPanel.vue'
@@ -371,6 +393,7 @@ import ProductInkBatchPanel from '@/views/engineering/product-spec/components/Pr
 import { PRODUCT_SPEC_TABS } from '@/components/product/productSpecTabs'
 import type { ProductFullVO } from '@/types/product'
 import { productWorkSpecApi, normalizeWorkSpec, embossFields } from '@/api/product/workSpec'
+import { loadDocset, type DocsetData } from '@/views/engineering/product-spec/components/docset'
 import { WorkSpecDraftState, WorkSpecVersionStatus } from '@/enums/product/workSpec'
 import { productRouteApi } from '@/api/product/routing'
 import { useUserStore } from '@/store/modules/user'
@@ -570,6 +593,72 @@ const productId = computed(() => Number(detail.value?.product?.productId || 0))
 const draftSession = useWorkSpecAttachmentSession(productId, productCode)
 // 附件草稿未保存时（任务码 dev-20261207-007）：允许进入抽屉，在顶部直接保存或放弃，不再靠离场守卫死锁。
 const attachmentDraftDirty = computed(() => !!draftSession?.dirty?.value)
+// 页签完整度与“不适用”（任务码 dev-20261207-008）：数据取抽屉同一份 docset，避免两套口径。
+const NOT_APPLICABLE_TABS = ['customer', 'spec', 'atlas']
+const docset = shallowRef<DocsetData>()
+const naSaving = ref(false)
+async function loadDocsetForTabs() {
+  const id = productId.value
+  if (!id) return
+  try {
+    const loaded = await loadDocset(id)
+    if (id === productId.value) docset.value = loaded
+  } catch {
+    docset.value = undefined
+  }
+}
+function naOf(tab: string) {
+  return (draftSession.spec.value.notApplicable || {})[tab]
+}
+const notApplicableTab = computed(() => NOT_APPLICABLE_TABS.includes(activeTab.value))
+const canMarkNotApplicable = computed(() => draftSession.canWrite.value)
+function tabSignal(name: string): { status: 'ok' | 'missing' | 'na'; tip: string } | null {
+  if (!NOT_APPLICABLE_TABS.includes(name)) return null
+  if (naOf(name)) return { status: 'na', tip: '已标记不适用' }
+  const files = docset.value?.files || []
+  if (name === 'customer') {
+    const count = files.filter((file: any) => file.section === 'customer').length
+    return count
+      ? { status: 'ok', tip: `客供资料 ${count} 份` }
+      : { status: 'missing', tip: '缺项：本版没有客供资料' }
+  }
+  if (name === 'atlas') {
+    const count = files.filter((file: any) => file.section === 'atlas').length
+    return count
+      ? { status: 'ok', tip: `工程图片 ${count} 份` }
+      : { status: 'missing', tip: '缺项：本版没有工程图片' }
+  }
+  const spec = draftSession.spec.value
+  const missing: string[] = []
+  if (!spec.structureFileId) missing.push('结构图')
+  if (!(spec.projectMaterials && spec.projectMaterials.length)) missing.push('项目材料')
+  if (!((docset.value?.routing?.items || []) as any[]).length) missing.push('作业流程')
+  if (!spec.issueUnit || !spec.issueDate) missing.push('发行单位/日期')
+  return missing.length
+    ? { status: 'missing', tip: `缺项：${missing.join('、')}` }
+    : { status: 'ok', tip: '内容完整' }
+}
+async function toggleNotApplicable() {
+  if (!canMarkNotApplicable.value || naSaving.value) return
+  const tab = activeTab.value
+  const map = { ...(draftSession.spec.value.notApplicable || {}) }
+  if (map[tab]) delete map[tab]
+  else
+    map[tab] = {
+      by: (user as any).nickName || (user as any).userName || String(user.userId || ''),
+      at: new Date().toISOString(),
+    }
+  draftSession.spec.value.notApplicable = map
+  naSaving.value = true
+  try {
+    await draftSession.save()
+    ElMessage.success(map[tab] ? '已标记不适用' : '已取消不适用')
+  } catch (error: any) {
+    ElMessage.error(error?.message || '标记保存失败')
+  } finally {
+    naSaving.value = false
+  }
+}
 const attachmentSaving = ref(false)
 async function saveAttachmentDraft() {
   if (attachmentSaving.value) return
@@ -603,7 +692,10 @@ async function refreshSpecSources() {
   const id = productId.value
   try {
     const response = await getFullProduct(id)
-    if (version === requestVersion && specVisible.value) detail.value = response.data
+    if (version === requestVersion && specVisible.value) {
+      detail.value = response.data
+      await loadDocsetForTabs()
+    }
   } catch (e) {
     if (version === requestVersion && specVisible.value)
       ElMessage.error(e instanceof Error ? e.message : '产品资料刷新失败')
@@ -639,6 +731,7 @@ async function open(id: number, versionId?: number, options?: { readOnly?: boole
       detail.value = response.data
       await loadVersionOptions()
       await loadLatestBasis()
+      await loadDocsetForTabs()
       // 带版本号打开：定位到该发布版本只读（dev-20261011-029）
       if (versionId && version === requestVersion && specVisible.value) {
         selectedVersionId.value = versionId
@@ -920,5 +1013,31 @@ defineExpose({ open })
 }
 .draft-bar {
   margin: 8px 0;
+}
+.spec-tab-status {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 4px;
+  border-radius: 50%;
+  vertical-align: middle;
+  background: var(--el-color-info);
+}
+.spec-tab-status.is-ok {
+  background: var(--el-color-success);
+}
+.spec-tab-status.is-missing {
+  background: var(--el-color-warning);
+}
+.spec-tab-status.is-na {
+  background: var(--el-color-info);
+}
+.na-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 </style>
