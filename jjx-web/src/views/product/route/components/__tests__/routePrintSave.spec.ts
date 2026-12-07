@@ -155,7 +155,9 @@ describe('印刷链单选与历史回读', () => {
     await w.setProps({ modelValue: false }); await w.setProps({ routingId: 77, modelValue: true }); await flushPromises()
     const selector = w.findComponent(PrintChainSelector)
     expect(selector.props('filmId')).toBe(10)
-    expect(selector.props('plateId')).toBe(40)
+    // 路线选择器不再带网版必选入参；建议网版仍作为行字段保存，由齐套/开工自动匹配实际网版。
+    expect(selector.props('plateId')).toBeUndefined()
+    expect(selector.props('plateNo')).toBeUndefined()
     expect(JSON.parse(selector.props('filmStyleJson')! as string).styles[0].styleId).toBe(20)
   })
   it('印序为空时选链带出样式名称，手填印序不被覆盖', async () => {

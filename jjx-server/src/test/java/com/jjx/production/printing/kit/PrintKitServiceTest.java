@@ -29,6 +29,7 @@ class PrintKitServiceTest {
         org.springframework.test.util.ReflectionTestUtils.setField(service,"filmBindings",bindings);
         org.springframework.test.util.ReflectionTestUtils.setField(service,"filmPlates",plates);
         org.springframework.test.util.ReflectionTestUtils.setField(service,"filmQuery",films);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"plateMatch",new PrintPlateMatchService(json));
         when(dieWarnings.byProduct(2L)).thenReturn(List.of(new DieUsageWarningQuery.WarningSource("D1","MAINTENANCE",List.of())));
         when(db.queryForList(contains("FROM production_order"),eq(1L)))
                 .thenReturn(List.of(Map.of("orderId",1L,"orderNo","MO1","productId",2L,"specVersionId",3L)));
@@ -111,6 +112,74 @@ class PrintKitServiceTest {
         var gaps=(List<?>)result.get("gaps");
         assertEquals(false,result.get("ok"));
         assertTrue(gaps.stream().anyMatch(item->"FILM_COPY".equals(((Map<?,?>)item).get("resourceType"))));
+    }
+
+
+    /** 冻结版本命中同版本已放行网版：唯一候选直接采用，并在核对项回传版本身份。 */
+    @Test void versionedRouteAdoptsUniquePlateOfFrozenVersion() {
+        snapshot("{\"printingItems\":[{\"routingItemId\":10,\"filmId\":5,\"filmStyleJson\":{\"versionId\":2,\"versionNo\":2},\"requirements\":{}}]}");
+        when(bindings.frozen(eq(5L),anyString())).thenAnswer(inv->json.readTree(
+                "{\"filmNo\":\"F1\",\"versionId\":2,\"versionNo\":2,\"styles\":[{\"styleId\":11,\"styleNo\":\"S1\",\"name\":\"样式一\"}]}"));
+        evaluator=(binding,requirements)->List.of(Map.of("plateId",7L,"plateNo","PL7",
+                "sourcesJson","[{\"filmVersionId\":2,\"filmVersionNo\":2,\"styles\":[{\"styleId\":11}]}]"));
+        var result=service.orderKit(1);
+        assertEquals(true,result.get("ok"));
+        var screen=((List<?>)result.get("checks")).stream().map(item->(Map<?,?>)item)
+                .filter(item->"SCREEN_PLATE".equals(item.get("resourceType"))).findFirst().orElseThrow();
+        assertEquals(1,screen.get("available"));assertEquals(7L,((Number)screen.get("plateId")).longValue());
+        assertEquals("PL7",screen.get("plateNo"));assertEquals("UNIQUE",screen.get("selection"));
+        assertEquals(2,screen.get("plateVersionNo"));assertEquals("FILM_VERSION",screen.get("versionSource"));
+    }
+
+    /** 只有其他版本或来源版本未记录的网版时不得静默采用，缺口要说明原因并阻断开工。 */
+    @Test void versionedRouteRejectsOtherVersionAndUnversionedPlates() {
+        snapshot("{\"printingItems\":[{\"routingItemId\":10,\"filmId\":5,\"filmStyleJson\":{\"versionId\":2,\"versionNo\":2},\"requirements\":{}}]}");
+        when(bindings.frozen(eq(5L),anyString())).thenAnswer(inv->json.readTree(
+                "{\"filmNo\":\"F1\",\"versionId\":2,\"versionNo\":2,\"styles\":[{\"styleId\":11,\"styleNo\":\"S1\",\"name\":\"样式一\"}]}"));
+        evaluator=(binding,requirements)->List.of(
+                Map.of("plateId",3L,"plateNo","PL3","sourcesJson","[{\"filmVersionId\":1,\"styles\":[{\"styleId\":11}]}]"),
+                Map.of("plateId",4L,"plateNo","PL4","sourcesJson","[{\"styles\":[{\"styleId\":11}]}]"));
+        var result=service.orderKit(1);
+        assertEquals(false,result.get("ok"));
+        var gap=((List<?>)result.get("gaps")).stream().map(item->(Map<?,?>)item)
+                .filter(item->"SCREEN_PLATE".equals(item.get("resourceType"))).findFirst().orElseThrow();
+        assertEquals("VERSION_MISMATCH",gap.get("state"));
+        assertEquals(2,gap.get("candidateCount"));assertEquals(1,gap.get("versionMismatchCount"));assertEquals(1,gap.get("versionUnknownCount"));
+        assertTrue(String.valueOf(gap.get("reason")).contains("未自动采用"));
+        // 缺版阻断开工，消息指明版本不一致而不是笼统缺版。
+        var guard=new PrintKitGuard(service);
+        org.springframework.test.util.ReflectionTestUtils.setField(guard,"inks",null);
+        org.springframework.test.util.ReflectionTestUtils.setField(guard,"styleGate",null);
+        var error=assertThrows(BusinessException.class,()->guard.requireReadyForStart(1));
+        assertTrue(error.getMessage().contains("其他版本"));
+    }
+
+    /** 多候选按「覆盖样式最少、登记最早」固定规则取一张，并回传规则与候选数。 */
+    @Test void multipleCandidatesUseDeterministicRule() {
+        snapshot("{\"printingItems\":[{\"routingItemId\":10,\"filmId\":5,\"filmStyleJson\":{\"versionId\":2,\"versionNo\":2},\"requirements\":{}}]}");
+        when(bindings.frozen(eq(5L),anyString())).thenAnswer(inv->json.readTree(
+                "{\"filmNo\":\"F1\",\"versionId\":2,\"versionNo\":2,\"styles\":[{\"styleId\":11,\"styleNo\":\"S1\",\"name\":\"样式一\"}]}"));
+        evaluator=(binding,requirements)->List.of(
+                Map.of("plateId",9L,"plateNo","PL9","sourcesJson","[{\"filmVersionId\":2,\"styles\":[{\"styleId\":11},{\"styleId\":12}]}]"),
+                Map.of("plateId",8L,"plateNo","PL8","sourcesJson","[{\"filmVersionId\":2,\"styles\":[{\"styleId\":11}]}]"));
+        var result=service.orderKit(1);
+        var screen=((List<?>)result.get("checks")).stream().map(item->(Map<?,?>)item)
+                .filter(item->"SCREEN_PLATE".equals(item.get("resourceType"))).findFirst().orElseThrow();
+        assertEquals(8L,((Number)screen.get("plateId")).longValue());
+        assertEquals("RULE",screen.get("selection"));assertEquals(2,screen.get("candidateCount"));
+    }
+
+    /** 历史路线没有冻结版本：按原样式快照解释，仍可采用当前已放行版，不报错也不伪造版本。 */
+    @Test void legacyRouteStillExplainsByStyleWithoutVersion() {
+        snapshot("{\"printingItems\":[{\"routingItemId\":10,\"filmId\":5,\"filmStyleJson\":{},\"requirements\":{}}]}");
+        evaluator=(binding,requirements)->List.of(Map.of("plateId",1L,"plateNo","PL1",
+                "sourcesJson","[{\"filmVersionId\":1,\"styles\":[{\"styleId\":11}]}]"));
+        var result=service.orderKit(1);
+        assertEquals(true,result.get("ok"));
+        var screen=((List<?>)result.get("checks")).stream().map(item->(Map<?,?>)item)
+                .filter(item->"SCREEN_PLATE".equals(item.get("resourceType"))).findFirst().orElseThrow();
+        assertEquals(1,screen.get("available"));assertEquals("LEGACY_BINDING",screen.get("versionSource"));
+        assertEquals(null,screen.get("filmVersionId"));
     }
 
     @Test void productPrecheckIncludesInkAndQueryFailureCannotClaimReady() {

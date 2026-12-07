@@ -37,7 +37,7 @@
       >
     </div>
     <small v-else-if="hasStyle" class="chain-hint-text">
-      提交/审批时按样式自动冻结当前已发布菲林版本；网版为建议值，非提交必填
+      提交/审批时按样式自动冻结当前已发布菲林版本；网版由齐套/开工按冻结版本+样式自动匹配，非提交必填
     </small>
     <small v-else-if="legacyLabel" class="chain-legacy">历史绑定：{{ legacyLabel }}</small>
     <small v-if="!hasStyle && draftStyleNo" class="chain-legacy"
@@ -64,8 +64,6 @@ const props = defineProps<{
   filmStyleJson?: string | null
   requirements?: string | null
   processName?: string | null
-  plateId?: number | null
-  plateNo?: string | null
   productId?: number | null
   disabled?: boolean
   legacyLabel?: string
@@ -102,8 +100,10 @@ const modelKey = computed(() => currentKey.value)
 const frozenVersionNo = computed(() => {
   const versionNo = Number(props.filmVersionNo) || 0
   if (versionNo > 0) return versionNo
-  if (snapshot.value?.model === 'FILM_VERSION') return Number(snapshot.value.versionNo) || 0
-  return 0
+  // 004 冻结在 FILM 快照里，历史 FILM 快照没有 versionId，不显示伪造版本。
+  const snapshotNo = Number(snapshot.value?.versionNo) || 0
+  const snapshotId = Number(snapshot.value?.versionId) || 0
+  return snapshotId > 0 && snapshotNo > 0 ? snapshotNo : 0
 })
 
 function parseRequirements(): any {

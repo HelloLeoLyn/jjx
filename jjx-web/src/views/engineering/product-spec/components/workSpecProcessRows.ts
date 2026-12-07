@@ -63,6 +63,24 @@ export function printingRequirements(row: SpecProcessRow): string {
     (value.tensionMin != null || value.tensionMax != null) && `张力 ${value.tensionMin ?? '不限'}—${value.tensionMax ?? '不限'} N/cm`,
   ].filter(Boolean).join('；') || '未限定参数'
 }
+/** 冻结的菲林版本号：004 起写在 FILM 快照的 versionId/versionNo；历史绑定没有版本，不补造。 */
+export function printingVersion(row: SpecProcessRow): string {
+  const binding = printingBinding(row)
+  let snapshot: any = null
+  try {
+    const raw = binding.filmStyleJson
+    snapshot = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null
+  } catch {
+    snapshot = null
+  }
+  const versionNo = Number(snapshot?.versionNo ?? binding.filmVersionNo ?? 0)
+  if (versionNo > 0) return `V${versionNo}`
+  if (snapshot?.model === 'STYLE' || snapshot?.model === 'ROUTE_DRAFT') return '待提交冻结'
+  if (binding.filmId) return '历史绑定（未冻结版本）'
+  if (binding.artworkVersionId) return String(binding.artworkVersionNo || `图案版本 #${binding.artworkVersionId}`)
+  return '未绑定'
+}
+
 export function printingPlate(row: SpecProcessRow): string {
   const binding = printingBinding(row)
   if (binding.defaultPlateId) return `${binding.defaultPlateNo || binding.defaultPlateId} / ${binding.defaultFrameNo || '框号未记录'}`
@@ -72,7 +90,8 @@ export function printingPlate(row: SpecProcessRow): string {
       if (legacy?.screenNo || legacy?.plateNo) return `历史记录：${legacy.plateNo || '版号未记录'} / ${legacy.screenNo || '框号未记录'}（未核验）`
     } catch { /* 无法解析的历史文本不补造身份。 */ }
   }
-  return '未指定建议网版'
+  // 网版不是提交必填：齐套/开工按冻结版本+样式自动匹配已放行网版。
+  return '齐套时按版本+样式自动匹配'
 }
 
 export function processRowsForGroup(

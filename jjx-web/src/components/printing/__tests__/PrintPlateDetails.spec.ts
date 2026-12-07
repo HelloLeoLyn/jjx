@@ -25,7 +25,7 @@ describe('网版关联资料', () => {
   })
   it('未选择时不查接口；打开详情后展示实体关联及工序要求，只读模式没有输入框', async () => {
     const empty = mountDetails({})
-    expect(empty.text()).toBe('请先选择网版')
+    expect(empty.text()).toBe('齐套时自动匹配网版')
     expect(printingSearchApi.plate).not.toHaveBeenCalled()
     const wrapper = mountDetails(row())
     await wrapper.find('button').trigger('click'); await flushPromises()
@@ -61,6 +61,19 @@ describe('网版关联资料', () => {
     expect(printingSearchApi.plate).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('历史版'); expect(wrapper.text()).toContain('历史菲林'); expect(wrapper.text()).toContain('20 N/cm')
     expect(wrapper.text()).not.toContain('FILM-001')
+  })
+  it('已按样式冻结版本时提示网版由齐套自动匹配，不要求提交前选网版', async () => {
+    const wrapper = mountDetails({ filmId: 8, filmStyleJson: '{\"model\":\"FILM\",\"filmId\":8,\"versionId\":5,\"versionNo\":3,\"styles\":[{\"styleId\":1,\"styleNo\":\"ST1\",\"inkColor\":\"RED\"}]}', printRequirements: '{}' })
+    await wrapper.find('button').trigger('click'); await flushPromises()
+    expect(wrapper.text()).toContain('V3')
+    expect(wrapper.text()).toContain('非提交必填')
+    expect(wrapper.text()).toContain('齐套时按版本+样式自动匹配')
+  })
+  it('历史 FILM 绑定没有冻结版本时明确“历史绑定”，不伪造版本号', async () => {
+    const wrapper = mountDetails({ filmId: 8, filmStyleJson: '{\"model\":\"FILM\",\"filmId\":8,\"styles\":[{\"styleId\":1,\"styleNo\":\"ST1\",\"inkColor\":\"RED\"}]}' })
+    await wrapper.find('button').trigger('click'); await flushPromises()
+    expect(wrapper.text()).toContain('历史绑定（未冻结版本）')
+    expect(wrapper.text()).not.toMatch(/V\d/)
   })
   it('保留仅有旧版号的历史文字，明确未核验，不自动推造实体关联', async () => {
     const wrapper = mountDetails({ customProcessParams: '{"plateNo":"旧版面"}' })

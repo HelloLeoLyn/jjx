@@ -329,8 +329,6 @@
                       :film-style-json="row.filmStyleJson"
                       :requirements="row.printRequirements"
                       :process-name="row.processName"
-                      :plate-id="row.defaultPlateId"
-                      :plate-no="row.defaultPlateNo"
                       :product-id="productId"
                       :film-version-id="row.filmVersionId"
                       :film-version-no="row.filmVersionNo"

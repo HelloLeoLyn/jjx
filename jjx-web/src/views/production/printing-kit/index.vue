@@ -82,6 +82,16 @@
           <el-table-column label="资源" prop="resourceName" width="150" />
           <el-table-column label="需要" prop="need" width="90" align="center" />
           <el-table-column label="可用" prop="available" width="80" align="center" />
+          <el-table-column label="冻结版本" width="100" align="center"><template #default="{ row }">{{ row.filmVersionNo ? `V${row.filmVersionNo}` : row.versionSource === 'LEGACY_BINDING' ? '历史绑定' : '-' }}</template></el-table-column>
+          <el-table-column label="匹配网版" min-width="170" show-overflow-tooltip>
+            <template #default="{ row }">
+              <template v-if="row.resourceType === 'SCREEN_PLATE'">
+                <span v-if="row.plateNo">{{ row.plateNo }}<small v-if="row.selection === 'RULE'">（多候选采用）</small></span>
+                <span v-else class="tip">{{ row.reason || '无可用网版' }}</span>
+              </template>
+              <span v-else class="tip">-</span>
+            </template>
+          </el-table-column>
           <el-table-column label="缺口" width="90" align="center">
             <template #default="{ row }">
               <el-tag :type="row.gap ? 'danger' : 'success'" size="small">

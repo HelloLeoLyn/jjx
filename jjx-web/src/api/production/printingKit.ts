@@ -15,6 +15,24 @@ export interface KitCheckItem {
   available?: number
   gap?: number
   unit?: string | null
+  styleId?: number | null
+  styleNo?: string | null
+  /** 路线冻结的菲林版本（历史绑定为空）。 */
+  filmVersionId?: number | null
+  filmVersionNo?: number | null
+  versionSource?: 'FILM_VERSION' | 'LEGACY_BINDING' | string | null
+  /** 自动匹配到的已放行网版（唯一候选或按固定规则采用）。 */
+  plateId?: number | null
+  plateNo?: string | null
+  plateVersionId?: number | null
+  plateVersionNo?: number | null
+  candidateCount?: number
+  versionMatchedCount?: number
+  selection?: 'UNIQUE' | 'RULE' | string | null
+  selectionNote?: string | null
+  /** 缺口分类：NO_PLATE / VERSION_MISMATCH。 */
+  state?: string | null
+  reason?: string | null
 }
 
 export interface KitResult {

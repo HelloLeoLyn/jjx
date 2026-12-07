@@ -41,14 +41,21 @@ public class PrintKitGuard {
         }
         Object raw = result.get("gaps");
         if (!(raw instanceof List<?> gaps) || gaps.isEmpty()) return;
-        int screen = 0, film = 0;
+        int screen = 0, film = 0, versionMismatch = 0;
         for (Object item : gaps) {
             if (!(item instanceof Map<?, ?> gap)) continue;
             Object type = gap.get("resourceType");
-            if ("SCREEN_PLATE".equals(type)) screen++;
-            else if ("FILM_COPY".equals(type)) film++;
+            if ("SCREEN_PLATE".equals(type)) {
+                screen++;
+                if ("VERSION_MISMATCH".equals(gap.get("state"))) versionMismatch++;
+            } else if ("FILM_COPY".equals(type)) film++;
         }
-        if (screen + film > 0)
-            throw new BusinessException(409, "印刷资料不齐（样式口径）：缺网版覆盖的样式 " + screen + " 个、缺可用菲林片的样式 " + film + " 个，请先补齐再开工");
+        if (screen + film > 0) {
+            // 有版但与冻结版本不符也必须阻断：明确提示而不是静默采用其他版本或最新版本。
+            String mismatch = versionMismatch > 0
+                    ? "（其中 " + versionMismatch + " 个仅存在其他版本或来源版本未记录的网版，未自动采用）" : "";
+            throw new BusinessException(409, "印刷资料不齐（样式口径）：缺网版覆盖的样式 " + screen + " 个"
+                    + mismatch + "、缺可用菲林片的样式 " + film + " 个，请先补齐再开工");
+        }
     }
 }

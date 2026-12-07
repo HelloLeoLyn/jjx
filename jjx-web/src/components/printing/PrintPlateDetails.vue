@@ -1,6 +1,6 @@
 <template>
   <el-button v-if="showTrigger && hasBinding" link type="primary" size="small" @click="open">查看详情</el-button>
-  <span v-else-if="showTrigger" class="empty">请先选择网版</span>
+  <span v-else-if="showTrigger" class="empty">齐套时自动匹配网版</span>
   <el-dialog v-model="visible" title="网版关联资料" width="760px" append-to-body destroy-on-close>
     <div v-loading="loading">
       <el-alert v-if="error" :title="error" type="error" :closable="false">
@@ -9,15 +9,15 @@
       <el-alert v-if="row.printingSnapshot" title="以下为发布时记录的关联资料；未记录的信息不以当前资料补填。" type="info" :closable="false" />
       <el-alert v-else-if="draftBinding" title="这是手工录入后生成的草稿样式；关联菲林档案并在工序中选择后，才能提交工艺路线。" type="info" :closable="false" />
       <el-alert v-else-if="legacyBinding" title="这是旧印刷绑定，关联关系未核验，仅展示历史记录。请在本行的菲林档案选择器重新绑定；已发布规范需从工艺路线重新绑定后发布。" type="warning" :closable="false" />
-      <el-alert v-else-if="!binding.defaultPlateId && binding.artworkVersionId" title="已选菲林版本样式，待关联网版；请在工艺路线印刷工序中补选网版后再发布生产规范。" type="warning" :closable="false" />
+      <el-alert v-else-if="!binding.defaultPlateId && frozenVersionNo" :title="`已按样式绑定菲林版本 V${frozenVersionNo}；网版由齐套/开工按冻结版本+样式自动匹配，非提交必填。`" type="info" :closable="false" />
       <el-alert v-else-if="!binding.defaultPlateId && (legacy.filmNo || legacy.screenNo || legacy.plateNo)" title="尚未选择实体网版，历史文字记录的关联关系未核验。" type="info" :closable="false" />
       <el-alert v-else-if="source?.availability === false" title="当前网版已不符合使用条件，请重新选择可用网版。" type="warning" :closable="false" />
       <el-descriptions :column="2" border class="source-info">
-        <el-descriptions-item label="网版">{{ source?.plateNo || binding.defaultPlateNo || (legacy.plateNo ? `历史记录：${legacy.plateNo}（未核验）` : '') || (binding.defaultPlateId ? `网版 #${binding.defaultPlateId}` : '未选择') }}</el-descriptions-item>
+        <el-descriptions-item label="网版">{{ source?.plateNo || binding.defaultPlateNo || (legacy.plateNo ? `历史记录：${legacy.plateNo}（未核验）` : '') || (binding.defaultPlateId ? `网版 #${binding.defaultPlateId}` : '齐套时按版本+样式自动匹配') }}</el-descriptions-item>
         <el-descriptions-item label="网版状态">{{ source?.plateStatus ? ScreenPlateStatusEnum.getLabel(source.plateStatus) : '未记录' }}</el-descriptions-item>
         <el-descriptions-item label="菲林">{{ binding.filmId ? printingIdentity(row) : filmLabel || source?.artworkNo || binding.artworkNo || legacy.filmNo || (draftBinding ? '待关联菲林' : '未记录') }}</el-descriptions-item>
         <el-descriptions-item v-if="draftBinding" label="草稿样式">{{ draftStyleNo }}</el-descriptions-item>
-        <el-descriptions-item v-if="!binding.filmId" label="菲林版本">{{ source?.versionNo || binding.artworkVersionNo || (binding.artworkVersionId ? `版本 #${binding.artworkVersionId}` : '未记录') }}</el-descriptions-item>
+        <el-descriptions-item label="菲林版本">{{ frozenVersionNo ? `V${frozenVersionNo}` : binding.filmId ? '历史绑定（未冻结版本）' : source?.versionNo || binding.artworkVersionNo || (binding.artworkVersionId ? `版本 #${binding.artworkVersionId}` : '未记录') }}</el-descriptions-item>
         <el-descriptions-item label="实体底片编号">{{ copyLabel || source?.filmNo || '未记录' }}</el-descriptions-item>
         <el-descriptions-item label="网框">{{ source?.frameNo || binding.defaultFrameNo || legacy.screenNo || '未记录' }}</el-descriptions-item>
         <el-descriptions-item label="绷网记录">{{ source?.stretchId ? `#${source.stretchId}` : '未记录' }}</el-descriptions-item>
@@ -75,7 +75,17 @@ const legacy = computed(() => {
   if (props.row.printingSnapshot) return {}
   try { return JSON.parse(props.row.customProcessParams || '{}') || {} } catch { return {} }
 })
-const hasBinding = computed(() => !!(binding.value.defaultPlateId || binding.value.artworkVersionId || binding.value.printRequirements || binding.value.requirements || legacy.value.filmNo || legacy.value.screenNo || legacy.value.plateNo))
+const frozenVersionNo = computed(() => {
+  try {
+    const raw = props.row.filmStyleJson
+    const snapshot = raw ? (typeof raw === 'string' ? JSON.parse(raw) : raw) : null
+    const versionNo = Number(snapshot?.versionNo ?? props.row.filmVersionNo ?? 0)
+    return versionNo > 0 ? versionNo : 0
+  } catch {
+    return Number(props.row.filmVersionNo) || 0
+  }
+})
+const hasBinding = computed(() => !!(binding.value.defaultPlateId || binding.value.filmId || frozenVersionNo.value || binding.value.printRequirements || binding.value.requirements || legacy.value.filmNo || legacy.value.screenNo || legacy.value.plateNo))
 let generation = 0
 async function load() {
   const current = ++generation

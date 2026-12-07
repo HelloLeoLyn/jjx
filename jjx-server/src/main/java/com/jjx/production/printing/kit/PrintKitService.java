@@ -37,6 +37,7 @@ public class PrintKitService {
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmPlateService filmPlates;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringQuery filmQuery;
     @org.springframework.beans.factory.annotation.Autowired private StyleGateService styleGate;
+    @org.springframework.beans.factory.annotation.Autowired private PrintPlateMatchService plateMatch;
 
     /** 产品级预检：产品关联图案的生效版本是否有可用网版。不冒充工单确认。 */
     public Map<String, Object> productPrecheck(long productId) {
@@ -144,19 +145,55 @@ public class PrintKitService {
         for(var row:rows) {
             var binding=bindings.get(index++);var raw=row.path("requirements");
             var requirements=screenService.validateRequirements(raw.isTextual()?raw.asText():raw.toString());
+            long requiredVersionId=binding.path("versionId").asLong(0);
+            int requiredVersionNo=binding.path("versionNo").asInt(0);
             for(var style:binding.path("styles")) {
                 long id=style.path("styleId").asLong();var single=binding.deepCopy();single.putArray("styles").add(style);
-                int boards=evaluator.apply(single,requirements).size();
+                // 候选唯一直接采用；多候选按固定规则取一张并回传候选数；历史绑定保持按样式解释。
+                var match=plateMatch==null?null:plateMatch.match(single,requirements,evaluator);
                 for(String type:List.of("SCREEN_PLATE","FILM_COPY")) {
-                    boolean available=type.equals("SCREEN_PLATE")?boards>0:copies.contains(id);
+                    boolean available;
+                    if(type.equals("SCREEN_PLATE")) available=match!=null?match.matched():!evaluator.apply(single,requirements).isEmpty();
+                    else available=copies.contains(id);
                     var item=new LinkedHashMap<String,Object>();item.put("resourceType",type);item.put("routingItemId",row.path("routingItemId").asLong());
                     item.put("processName",row.path("processName").asText());item.put("styleId",id);item.put("styleNo",style.path("styleNo").asText());
                     item.put("resourceKey",type+":STYLE:"+id);item.put("resourceCode",binding.path("filmNo").asText());
                     item.put("resourceName",style.path("name").asText());item.put("need",1);item.put("available",available?1:0);item.put("gap",available?0:1);item.put("unit","项");
+                    if(requiredVersionId>0)item.put("filmVersionId",requiredVersionId);
+                    if(requiredVersionNo>0)item.put("filmVersionNo",requiredVersionNo);
+                    if(type.equals("SCREEN_PLATE")&&match!=null) {
+                        item.put("versionSource",requiredVersionId>0?"FILM_VERSION":"LEGACY_BINDING");
+                        item.put("candidateCount",match.candidateCount());
+                        item.put("versionMatchedCount",match.versionMatchedCount());
+                        item.put("versionMismatchCount",match.mismatchCount());
+                        item.put("versionUnknownCount",match.unknownVersionCount());
+                        if(match.matched()) {
+                            item.put("plateId",match.plate().get("plateId"));item.put("plateNo",match.plate().get("plateNo"));
+                            item.put("plateVersionId",match.plateVersionId());item.put("plateVersionNo",match.plateVersionNo());
+                            item.put("selection",match.versionMatchedCount()>1?"RULE":"UNIQUE");
+                            item.put("selectionNote",match.versionMatchedCount()>1?"多候选按「覆盖样式最少、登记最早」采用":"候选唯一直接采用");
+                        } else {
+                            item.put("state",match.state());item.put("reason",plateGapReason(match,requiredVersionNo));
+                        }
+                    }
                     checks.add(item);if(!available)gaps.add(item);
                 }
             }
         }
+    }
+
+    /** 缺版原因：区分「完全没有可用版」和「有版但来源版本不一致」，避免把其他版本静默当成可用。 */
+    private String plateGapReason(PrintPlateMatchService.Match match,int requiredVersionNo) {
+        if(match==null||match.candidateCount()==0)return "没有已放行的可用网版";
+        if("VERSION_MISMATCH".equals(match.state())) {
+            StringBuilder reason=new StringBuilder("已有 ").append(match.candidateCount()).append(" 个可用网版，但来源版本与路线冻结版本");
+            if(requiredVersionNo>0)reason.append(" V").append(requiredVersionNo);
+            reason.append(" 不一致（其他版本 ").append(match.mismatchCount())
+                    .append(" 个、来源版本未记录 ").append(match.unknownVersionCount())
+                    .append(" 个），未自动采用；请按冻结版本出片晒版");
+            return reason.toString();
+        }
+        return "没有已放行的可用网版";
     }
 
     /** 批量 IN 的占位符，避免在 SQL 里拼字符串值。 */
