@@ -41,10 +41,20 @@
             <el-tag size="small" :type="statusEnum.getTagProps(row.status).type">{{ statusEnum.getLabel(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="300" align="center">
+        <el-table-column label="操作" width="360" align="center">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
             <el-button link type="primary" size="small" v-hasPermi="['engineering:film:view']" @click="openVersions(row)">版本</el-button>
+            <el-button
+              link
+              type="primary"
+              size="small"
+              v-hasPermi="['engineering:film:edit']"
+              :disabled="row.kind !== kindEnum.LEAF.value || row.status !== statusEnum.ACTIVE.value"
+              @click="openColorWizard(row)"
+            >
+              改色
+            </el-button>
             <el-button link type="primary" size="small" v-hasPermi="['engineering:film:edit']" :disabled="row.kind !== kindEnum.LEAF.value" @click="openEdit(row)">编辑</el-button>
             <el-button link type="warning" size="small" v-hasPermi="['engineering:film:edit']" @click="toggleStatus(row)">
               {{ row.status === statusEnum.DISABLED.value ? '启用' : '停用' }}
@@ -72,6 +82,8 @@
     />
 
     <FilmVersionDrawer v-model="versionVisible" :film-id="versionFilm?.filmId" :film-no="versionFilm?.filmNo" />
+
+    <FilmColorChangeWizard v-model="colorWizardVisible" :film="colorWizardFilm" @saved="onColorWizardSaved" />
 
     <el-drawer v-model="detailVisible" title="档案详情" size="620px">
       <template v-if="detail">
@@ -120,6 +132,7 @@ import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { filmModelApi } from '@/api/product/film'
 import FilmFormDialog from './components/FilmFormDialog.vue'
 import FilmVersionDrawer from './components/FilmVersionDrawer.vue'
+import FilmColorChangeWizard from './components/FilmColorChangeWizard.vue'
 import { BizRequestStatusEnum, FilmCopyStatusEnum, FilmKindEnum, FilmRecordStatusEnum } from '@/enums/product/film'
 
 defineOptions({ name: 'FilmRecords' })
@@ -156,9 +169,23 @@ const current = ref<any>(null)
 const versionVisible = ref(false)
 const versionFilm = ref<any>(null)
 
+/** 改色向导：只对已启用的单图案档案开放；规则不允许原地改，必须新建样式 + 新版本（dev-20261207-013）。 */
+const colorWizardVisible = ref(false)
+const colorWizardFilm = ref<any>(null)
+
 function openVersions(row: any) {
   versionFilm.value = row
   versionVisible.value = true
+}
+
+function openColorWizard(row: any) {
+  colorWizardFilm.value = row
+  colorWizardVisible.value = true
+}
+
+async function onColorWizardSaved() {
+  await load()
+  await loadOptions()
 }
 
 
