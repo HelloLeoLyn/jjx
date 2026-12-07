@@ -1241,6 +1241,94 @@ export function buildTraceTree(productId: string): TraceNode[] {
 }
 
 /* ------------------------------------------------------------------ */
+/* 新建菲林（原型，dev-20261208-001）：一张表单建主档 + 首版 V1        */
+/* ------------------------------------------------------------------ */
+
+/** 可选产品池：演示「尚未建立菲林」的产品 */
+export const FILM_CANDIDATE_PRODUCTS = [
+  { code: 'P-2612-003', name: '抽屉盒', category: '彩盒' },
+  { code: 'P-2612-004', name: '手提袋', category: '纸袋' },
+] as const
+
+export interface NewFilmStyleInput {
+  name: string
+  colorNo: string
+  printMethod: string
+  surface: string
+  mesh: number
+}
+
+export interface NewFilmInput {
+  productCode: string
+  productName: string
+  category: string
+  filmName: string
+  styleRows: NewFilmStyleInput[]
+}
+
+function nextStyleSeq(): number {
+  return (
+    filmCenterStore.styles.reduce((max, style) => {
+      const value = Number(style.id.replace(/\D/g, ''))
+      return Number.isFinite(value) ? Math.max(max, value) : max
+    }, 0) + 1
+  )
+}
+
+/**
+ * 新建菲林：产品 → 主档（filmNo）→ 首版 V1（PUBLISHED）→ 样式行（全部生效指向 V1）。
+ * 原型只写模块内状态，不调后端；空校验与后端建单口径一致（至少一个样式行、名称必填）。
+ */
+export function createDemoFilm(input: NewFilmInput): FilmProduct {
+  const code = (input.productCode || '').trim()
+  if (!code) throw new Error('请选择产品')
+  if (filmCenterStore.products.some((product) => product.id === code)) {
+    throw new Error('该产品已有菲林档案')
+  }
+  const rows = (input.styleRows || []).filter((row) => (row.name || '').trim())
+  if (!rows.length) throw new Error('至少录一个样式行，样式名称必填')
+
+  const seq = filmCenterStore.products.length + 1
+  const product: FilmProduct = {
+    id: code,
+    code,
+    name: input.productName,
+    filmNo: `FL-2612-${String(seq).padStart(3, '0')}`,
+    category: input.category,
+    updatedAt: nowStamp(),
+  }
+  filmCenterStore.products.push(product)
+  filmCenterStore.versions.push({
+    id: `${code}-V1`,
+    productId: code,
+    versionNo: 1,
+    status: VersionState.PUBLISHED.value,
+    note: `首次建档：${rows.length} 个样式行 V1`,
+    createdAt: nowStamp(),
+    changeIds: [],
+  })
+  let styleSeq = nextStyleSeq()
+  for (const row of rows) {
+    const styleNo = `ST-2612-${String(styleSeq++).slice(-4)}`
+    filmCenterStore.styles.push({
+      id: styleNo,
+      productId: code,
+      styleNo,
+      name: row.name.trim(),
+      colorNo: (row.colorNo || '').trim(),
+      printMethod: row.printMethod || '丝印',
+      surface: (row.surface || '').trim(),
+      mesh: Number(row.mesh) > 0 ? Number(row.mesh) : 0,
+      status: StyleState.EFFECTIVE.value,
+      effectiveVersion: 1,
+      image: demoFilmImage(row.colorNo || '9001', row.colorNo || row.name),
+      updatedAt: nowStamp(),
+    })
+  }
+  return product
+}
+
+/* ------------------------------------------------------------------ */
 /* 演示数据统计（页面头卡 / 工具提示）                                  */
 /* ------------------------------------------------------------------ */
 

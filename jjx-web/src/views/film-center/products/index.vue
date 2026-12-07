@@ -9,7 +9,10 @@
     <div class="ledger-layout">
       <el-card shadow="never" class="product-card">
         <template #header>
-          <div class="card-title">产品 <span class="muted">演示 2 个</span></div>
+          <div class="card-title">
+            产品 <span class="muted">演示 {{ products.length }} 个</span>
+            <el-button link type="primary" size="small" class="new-film-btn" @click="openCreate">+ 新建菲林</el-button>
+          </div>
         </template>
         <div class="product-list">
           <div
@@ -138,16 +141,96 @@
         </el-card>
       </div>
     </div>
+
+    <el-dialog
+      v-model="createVisible"
+      title="新建菲林"
+      width="760px"
+      append-to-body
+      :close-on-click-modal="false"
+    >
+      <el-form label-width="88px">
+        <el-form-item label="产品" required>
+          <el-select
+            v-model="form.productCode"
+            filterable
+            placeholder="选一个尚未建立菲林的产品"
+            style="width: 100%"
+            @change="onProductChange"
+          >
+            <el-option
+              v-for="candidate in candidates"
+              :key="candidate.code"
+              :label="`${candidate.code} ${candidate.name}`"
+              :value="candidate.code"
+              :disabled="hasFilm(candidate.code)"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="菲林名称">
+          <el-input v-model="form.filmName" maxlength="100" placeholder="默认取产品名称" />
+        </el-form-item>
+        <el-form-item label="样式行" required>
+          <el-table :data="form.rows" size="small" border row-key="key" class="create-style-table">
+            <el-table-column label="样式名称" min-width="130">
+              <template #default="{ row }">
+                <el-input v-model="row.name" size="small" placeholder="必填，例如：覆黑" />
+              </template>
+            </el-table-column>
+            <el-table-column label="色号" width="110">
+              <template #default="{ row }">
+                <el-input v-model="row.colorNo" size="small" placeholder="如 9001" />
+              </template>
+            </el-table-column>
+            <el-table-column label="印法" width="110">
+              <template #default="{ row }">
+                <el-select v-model="row.printMethod" size="small">
+                  <el-option label="丝印" value="丝印" />
+                  <el-option label="柯印" value="柯印" />
+                  <el-option label="烫金" value="烫金" />
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column label="目数" width="100">
+              <template #default="{ row }">
+                <el-input-number v-model="row.mesh" size="small" :min="0" :max="10000" controls-position="right" />
+              </template>
+            </el-table-column>
+            <el-table-column label="表面效果" width="120">
+              <template #default="{ row }">
+                <el-input v-model="row.surface" size="small" placeholder="哑光/亮光" />
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="64" align="center">
+              <template #default="{ $index }">
+                <el-button link type="danger" size="small" @click="removeStyleRow($index)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-button link type="primary" class="create-add-row" @click="addStyleRow">+ 加一行</el-button>
+        </el-form-item>
+      </el-form>
+      <p class="table-note">
+        原型：建档后生成菲林主档与首版 V1，所有样式行的生效版本都指向 V1；不写库、不调后端。
+      </p>
+      <template #footer>
+        <el-button @click="createVisible = false">取消</el-button>
+        <el-button type="primary" @click="submitCreate">建档并发布 V1</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import DemoValue from '../components/DemoValue.vue'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
 import {
+  FILM_CANDIDATE_PRODUCTS,
   availableCopiesForStyle,
   availablePlatesForStyle,
+  createDemoFilm,
   filmCenterStore,
   openChangeForStyle,
   productById,
@@ -193,7 +276,76 @@ function openDetail(style: FilmStyle) {
   go('/film-center/styles')
 }
 
-defineExpose({ selectProduct, openChange, openIssue, openDetail })
+/* 新建菲林（原型 dev-20261208-001）：一张表单建主档 + 首版 V1，不写库 */
+const candidates = FILM_CANDIDATE_PRODUCTS
+const createVisible = ref(false)
+const form = reactive({
+  productCode: '',
+  filmName: '',
+  rows: [] as { key: number; name: string; colorNo: string; printMethod: string; surface: string; mesh: number }[],
+})
+let rowSeq = 0
+
+function hasFilm(productCode: string): boolean {
+  return filmCenterStore.products.some((product) => product.id === productCode)
+}
+
+function addStyleRow() {
+  rowSeq += 1
+  form.rows.push({ key: rowSeq, name: '', colorNo: '', printMethod: '丝印', surface: '', mesh: 300 })
+}
+
+function removeStyleRow(index: number) {
+  form.rows.splice(index, 1)
+}
+
+function openCreate() {
+  form.productCode = ''
+  form.filmName = ''
+  form.rows = []
+  addStyleRow()
+  createVisible.value = true
+}
+
+function onProductChange(productCode: string) {
+  const candidate = candidates.find((item) => item.code === productCode)
+  form.filmName = candidate ? candidate.name : ''
+}
+
+function submitCreate() {
+  if (!form.productCode) {
+    ElMessage.warning('请选择产品')
+    return
+  }
+  const candidate = candidates.find((item) => item.code === form.productCode)
+  if (!candidate) {
+    ElMessage.warning('请选择产品')
+    return
+  }
+  try {
+    const product = createDemoFilm({
+      productCode: candidate.code,
+      productName: candidate.name,
+      category: candidate.category,
+      filmName: form.filmName || candidate.name,
+      styleRows: form.rows.map((row) => ({
+        name: row.name,
+        colorNo: row.colorNo,
+        printMethod: row.printMethod,
+        surface: row.surface,
+        mesh: row.mesh,
+      })),
+    })
+    ElMessage.success(`已建档：${product.filmNo}，首版 V1 已发布`)
+    selectedProductId.value = product.id
+    filmCenterStore.ui.focusProductId = product.id
+    createVisible.value = false
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '建档失败')
+  }
+}
+
+defineExpose({ selectProduct, openChange, openIssue, openDetail, openCreate, submitCreate })
 </script>
 
 <style scoped>
@@ -210,6 +362,13 @@ defineExpose({ selectProduct, openChange, openIssue, openDetail })
 .card-title {
   font-weight: 600;
   color: #303133;
+}
+.new-film-btn {
+  float: right;
+  font-weight: 400;
+}
+.create-add-row {
+  margin-top: 6px;
 }
 .card-hint,
 .table-note {

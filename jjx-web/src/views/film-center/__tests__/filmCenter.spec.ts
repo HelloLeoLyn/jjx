@@ -23,6 +23,8 @@ import {
   issueFilmCopies,
   plateFromCopy,
   productCopies,
+  productStyles,
+  publishedVersionNo,
   resetFilmDemoData,
   styleById,
 } from '../mock'
@@ -214,5 +216,52 @@ describe('菲林中心原型', () => {
       expect(wrapper.text()).toContain('原型 · 演示数据')
       wrapper.unmount()
     }
+  })
+
+  it('新建菲林：一张表单建主档与首版 V1，样式行全部指向 V1', async () => {
+    const wrapper = mountPage(Products)
+    const state = stateOf(wrapper)
+    state.openCreate()
+    await nextTick()
+    expect(state.createVisible).toBe(true)
+
+    state.form.productCode = 'P-2612-003'
+    state.onProductChange('P-2612-003')
+    expect(state.form.filmName).toBe('抽屉盒')
+    state.form.rows[0].name = '覆黑'
+    state.form.rows[0].colorNo = '9001'
+    state.addStyleRow()
+    state.form.rows[1].name = '覆红'
+    state.form.rows[1].colorNo = '9002'
+
+    state.submitCreate()
+    await nextTick()
+
+    const created = filmCenterStore.products.find((product) => product.id === 'P-2612-003')
+    expect(created).toBeTruthy()
+    expect(created?.filmNo).toBe('FL-2612-003')
+    expect(productStyles('P-2612-003')).toHaveLength(2)
+    expect(productStyles('P-2612-003').every((style) => style.effectiveVersion === 1)).toBe(true)
+    expect(publishedVersionNo('P-2612-003')).toBe(1)
+    expect(state.selectedProductId).toBe('P-2612-003')
+  })
+
+  it('新建菲林：没选产品或没有样式行时拒绝建档', async () => {
+    const wrapper = mountPage(Products)
+    const state = stateOf(wrapper)
+    const before = filmCenterStore.products.length
+
+    state.openCreate()
+    state.form.productCode = ''
+    state.submitCreate()
+    expect(filmCenterStore.products.length).toBe(before)
+
+    state.form.productCode = 'P-2612-004'
+    state.onProductChange('P-2612-004')
+    state.form.rows.forEach((row: { name: string }) => {
+      row.name = ''
+    })
+    state.submitCreate()
+    expect(filmCenterStore.products.length).toBe(before)
   })
 })
