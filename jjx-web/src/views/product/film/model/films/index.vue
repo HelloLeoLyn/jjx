@@ -41,9 +41,10 @@
             <el-tag size="small" :type="statusEnum.getTagProps(row.status).type">{{ statusEnum.getLabel(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="240" align="center">
+        <el-table-column label="操作" width="300" align="center">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="openDetail(row)">详情</el-button>
+            <el-button link type="primary" size="small" v-hasPermi="['engineering:film:view']" @click="openVersions(row)">版本</el-button>
             <el-button link type="primary" size="small" v-hasPermi="['engineering:film:edit']" :disabled="row.kind !== kindEnum.LEAF.value" @click="openEdit(row)">编辑</el-button>
             <el-button link type="warning" size="small" v-hasPermi="['engineering:film:edit']" @click="toggleStatus(row)">
               {{ row.status === statusEnum.DISABLED.value ? '启用' : '停用' }}
@@ -69,6 +70,8 @@
       :member-options="memberOptions"
       @saved="onFormSaved"
     />
+
+    <FilmVersionDrawer v-model="versionVisible" :film-id="versionFilm?.filmId" :film-no="versionFilm?.filmNo" />
 
     <el-drawer v-model="detailVisible" title="档案详情" size="620px">
       <template v-if="detail">
@@ -116,6 +119,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { filmModelApi } from '@/api/product/film'
 import FilmFormDialog from './components/FilmFormDialog.vue'
+import FilmVersionDrawer from './components/FilmVersionDrawer.vue'
 import { BizRequestStatusEnum, FilmCopyStatusEnum, FilmKindEnum, FilmRecordStatusEnum } from '@/enums/product/film'
 
 defineOptions({ name: 'FilmRecords' })
@@ -147,6 +151,15 @@ const editFilm = ref<any>(null)
 const detailVisible = ref(false)
 const detail = ref<any>(null)
 const current = ref<any>(null)
+
+/** 版本入口：版本主档按产品唯一，产品由档案关联样式在抽屉内反查（dev-20261207-009）。 */
+const versionVisible = ref(false)
+const versionFilm = ref<any>(null)
+
+function openVersions(row: any) {
+  versionFilm.value = row
+  versionVisible.value = true
+}
 
 
 async function load() {

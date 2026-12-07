@@ -34,7 +34,14 @@
 
       <el-table-column label="版本" prop="version" width="80" align="center" />
 
-      <el-table-column label="当前版本" prop="isCurrentName" width="100" align="center" />
+      <el-table-column label="当前版本" width="130" align="center">
+        <template #default="{ row }">
+          <el-tag v-if="publishedVersion(row.productId)" size="small" type="success">
+            已发布 V{{ publishedVersion(row.productId) }}
+          </el-tag>
+          <span v-else class="muted">未发布</span>
+        </template>
+      </el-table-column>
 
       <el-table-column label="尺寸" prop="filmSize" width="120" />
 
@@ -79,8 +86,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { parseTime } from '@/utils/format'
+import { filmVersionApi } from '@/api/product/film'
+import { FilmVersionStatusEnum } from '@/enums/product/film'
 import type { ProductFullVO } from '@/types/product'
 
 /**
@@ -105,6 +114,37 @@ const props = withDefaults(defineProps<Props>(), {
  * 菲林列表
  */
 const filmList = computed<ProductFilm[]>(() => props.films ?? [])
+
+/** 每个产品的已发布菲林版本号：productId → versionNo。 */
+const publishedByProduct = ref<Record<number, number>>({})
+const productIds = computed(() =>
+  [...new Set(filmList.value.map((film) => Number(film.productId)).filter((id) => id > 0))],
+)
+
+function publishedVersion(productId?: number) {
+  return productId ? publishedByProduct.value[Number(productId)] : undefined
+}
+
+/** 「当前版本」对齐产品菲林主档：显示已发布版本号；无主档或未发布时明确显示未发布。 */
+async function loadPublishedVersions() {
+  const result: Record<number, number> = {}
+  await Promise.all(
+    productIds.value.map(async (id) => {
+      try {
+        const response: any = await filmVersionApi.versions(id, { pageNum: 1, pageSize: 50 })
+        const published = ((response?.data?.records || []) as any[]).find(
+          (row) => row.status === FilmVersionStatusEnum.PUBLISHED.value,
+        )
+        if (published) result[id] = Number(published.versionNo)
+      } catch {
+        // 未建主档或读取失败：该产品保持「未发布」，不阻断产品详情页。
+      }
+    }),
+  )
+  publishedByProduct.value = result
+}
+
+watch(productIds, () => { void loadPublishedVersions() }, { immediate: true })
 </script>
 
 <style scoped lang="scss">
@@ -125,5 +165,10 @@ const filmList = computed<ProductFilm[]>(() => props.films ?? [])
   padding: 20px;
   text-align: center;
   color: #909399;
+}
+
+.muted {
+  color: #909399;
+  font-size: 12px;
 }
 </style>

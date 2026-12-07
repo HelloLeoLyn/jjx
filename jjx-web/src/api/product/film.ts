@@ -91,3 +91,28 @@ export const filmModelApi = {
   copies: (params: { keyword?: string; status?: string; filmId?: number; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/film-copies', { params }),
 }
+
+/** 产品菲林版本协议（FilmVersionController，dev-20261207-003 契约；任务码 dev-20261207-009）。 */
+export interface FilmVersionDraftPayload {
+  sourceFilmId?: number | null
+  styleIds: number[]
+  expectedRevision: number
+}
+
+export const filmVersionApi = {
+  /** 建主档：幂等，已存在时直接返回既有主档。 */
+  createMaster: (productId: number) => request.post(`/engineering/printing/products/${productId}/film-master`),
+  versions: (productId: number, params: { pageNum?: number; pageSize?: number }) =>
+    request.get(`/engineering/printing/products/${productId}/film-master/versions`, { params }),
+  detail: (productId: number, versionId: number) =>
+    request.get(`/engineering/printing/products/${productId}/film-master/versions/${versionId}`),
+  /** 新建草稿：expectedRevision 是主档 revision。 */
+  createDraft: (productId: number, data: FilmVersionDraftPayload) =>
+    request.post(`/engineering/printing/products/${productId}/film-master/versions`, data),
+  /** 改草稿：expectedRevision 是版本 revision。 */
+  updateDraft: (productId: number, versionId: number, data: FilmVersionDraftPayload) =>
+    request.put(`/engineering/printing/products/${productId}/film-master/versions/${versionId}`, data),
+  /** 发布：expectedRevision 是版本 revision；后端重算快照，样式或设计资料变化时拒绝。 */
+  publish: (productId: number, versionId: number, data: { expectedRevision: number }) =>
+    request.post(`/engineering/printing/products/${productId}/film-master/versions/${versionId}/publish`, data),
+}

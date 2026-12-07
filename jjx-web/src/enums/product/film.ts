@@ -67,6 +67,19 @@ export const ArtworkVersionStatusEnum = createNamedEnum(
   { type: 'info' },
 )
 
+/**
+ * 产品菲林版本状态（film_version.status，后端 FilmVersionModels.Status）
+ * 每个产品一个菲林主档，同一主档最多一个已发布版本；发新版本时旧版本自动置为「已被取代」。
+ */
+export const FilmVersionStatusEnum = createNamedEnum(
+  {
+    DRAFT: { value: 'DRAFT', label: '草稿', tagProps: { type: 'info' } },
+    PUBLISHED: { value: 'PUBLISHED', label: '已发布', tagProps: { type: 'success' } },
+    SUPERSEDED: { value: 'SUPERSEDED', label: '已被取代', tagProps: { type: 'info' } },
+  },
+  { type: 'info' },
+)
+
 /** 菲林片实物状态（print_film_copy.status，P03 后端既定状态） */
 export const FilmCopyStatusEnum = createNamedEnum(
   {
