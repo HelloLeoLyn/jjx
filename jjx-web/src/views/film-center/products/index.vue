@@ -11,7 +11,10 @@
         <template #header>
           <div class="card-title">
             产品 <span class="muted">演示 {{ products.length }} 个</span>
-            <el-button link type="primary" size="small" class="new-film-btn" @click="openCreate">+ 新建菲林</el-button>
+            <span class="card-title-actions">
+              <el-button link type="primary" size="small" @click="openEditFilm">编辑菲林</el-button>
+              <el-button link type="primary" size="small" @click="openCreate">+ 新建菲林</el-button>
+            </span>
           </div>
         </template>
         <div class="product-list">
@@ -127,8 +130,10 @@
                 />
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="186" fixed="right">
+            <el-table-column label="操作" width="268" fixed="right">
               <template #default="{ row }">
+                <el-button link type="primary" @click.stop="openStyleEdit(row)">编辑</el-button>
+                <el-button link type="primary" @click.stop="copyStyleRow(row)">复制</el-button>
                 <el-button link type="primary" @click.stop="openChange(row)">改色</el-button>
                 <el-button link type="success" @click.stop="openIssue(row)">出片</el-button>
                 <el-button link @click.stop="openDetail(row)">详情</el-button>
@@ -170,7 +175,20 @@
         <el-form-item label="菲林名称">
           <el-input v-model="form.filmName" maxlength="100" placeholder="默认取产品名称" />
         </el-form-item>
-        <el-form-item label="样式行" required>
+        <el-form-item label="完整设计图" required>
+          <div class="design-image">
+            <el-image v-if="form.designImage" :src="form.designImage" fit="contain" class="design-thumb" />
+            <label class="upload-btn">
+              {{ form.designImage ? '重新上传' : '选择设计图' }}
+              <input type="file" accept="image/*" class="hidden-file" @change="onDesignImage($event)" />
+            </label>
+            <el-button v-if="form.designImage" link type="danger" size="small" @click="form.designImage = ''">
+              移除
+            </el-button>
+            <span class="muted">母图必填；色版图案可从母图裁剪（下一版做）</span>
+          </div>
+        </el-form-item>
+        <el-form-item label="色版行" required>
           <el-table :data="form.rows" size="small" border row-key="key" class="create-style-table">
             <el-table-column label="样式名称" min-width="130">
               <template #default="{ row }">
@@ -201,8 +219,21 @@
                 <el-input v-model="row.surface" size="small" placeholder="哑光/亮光" />
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="64" align="center">
-              <template #default="{ $index }">
+            <el-table-column label="色版图案" width="128" align="center">
+              <template #default="{ row }">
+                <div class="plate-image">
+                  <el-image v-if="row.image" :src="row.image" fit="contain" class="plate-thumb" />
+                  <label class="upload-btn">
+                    {{ row.image ? '换图' : '上传' }}
+                    <input type="file" accept="image/*" class="hidden-file" @change="onRowImage(row, $event)" />
+                  </label>
+                  <el-button v-if="row.image" link type="danger" size="small" @click="row.image = ''">移除</el-button>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="110" align="center">
+              <template #default="{ row, $index }">
+                <el-button link type="primary" size="small" @click="copyRow(row)">复制</el-button>
                 <el-button link type="danger" size="small" @click="removeStyleRow($index)">删除</el-button>
               </template>
             </el-table-column>
@@ -218,6 +249,68 @@
         <el-button type="primary" @click="submitCreate">建档并发布 V1</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="styleEditVisible" title="编辑色版" width="560px" append-to-body :close-on-click-modal="false">
+      <el-form label-width="88px">
+        <el-form-item label="色版名称" required>
+          <el-input v-model="styleEditForm.name" maxlength="100" />
+        </el-form-item>
+        <el-form-item label="色号">
+          <el-input v-model="styleEditForm.colorNo" maxlength="50" />
+        </el-form-item>
+        <el-form-item label="印法">
+          <el-select v-model="styleEditForm.printMethod" style="width: 100%">
+            <el-option label="丝印" value="丝印" />
+            <el-option label="柯印" value="柯印" />
+            <el-option label="烫金" value="烫金" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="目数">
+          <el-input-number v-model="styleEditForm.mesh" :min="0" :max="10000" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="表面效果">
+          <el-input v-model="styleEditForm.surface" maxlength="100" />
+        </el-form-item>
+        <el-form-item label="色版图案">
+          <div class="plate-image">
+            <el-image v-if="styleEditForm.image" :src="styleEditForm.image" fit="contain" class="plate-thumb" />
+            <label class="upload-btn">
+              {{ styleEditForm.image ? '换图' : '上传' }}
+              <input type="file" accept="image/*" class="hidden-file" @change="onStyleEditImage($event)" />
+            </label>
+          </div>
+        </el-form-item>
+      </el-form>
+      <p class="table-note">原型：编辑只改当前行的主数据与图案，不产生新版本；改版要走变更单。</p>
+      <template #footer>
+        <el-button @click="styleEditVisible = false">取消</el-button>
+        <el-button type="primary" @click="submitStyleEdit">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="filmEditVisible" title="编辑菲林" width="560px" append-to-body :close-on-click-modal="false">
+      <el-form label-width="88px">
+        <el-form-item label="菲林名称">
+          <el-input v-model="filmEditForm.name" maxlength="100" />
+        </el-form-item>
+        <el-form-item label="类别">
+          <el-input v-model="filmEditForm.category" maxlength="50" />
+        </el-form-item>
+        <el-form-item label="完整设计图">
+          <div class="design-image">
+            <el-image v-if="filmEditForm.designImage" :src="filmEditForm.designImage" fit="contain" class="design-thumb" />
+            <label class="upload-btn">
+              {{ filmEditForm.designImage ? '重新上传' : '选择设计图' }}
+              <input type="file" accept="image/*" class="hidden-file" @change="onEditDesignImage($event)" />
+            </label>
+          </div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="filmEditVisible = false">取消</el-button>
+        <el-button type="primary" @click="submitFilmEdit">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -230,12 +323,15 @@ import {
   FILM_CANDIDATE_PRODUCTS,
   availableCopiesForStyle,
   availablePlatesForStyle,
+  copyDemoStyle,
   createDemoFilm,
   filmCenterStore,
   openChangeForStyle,
   productById,
   productStyles,
   productSummary,
+  updateDemoFilm,
+  updateDemoStyle,
 } from '../mock'
 import type { FilmStyle } from '../mock'
 import { FilmCenterStyleStateEnum as styleStateEnum } from '../enums'
@@ -282,7 +378,16 @@ const createVisible = ref(false)
 const form = reactive({
   productCode: '',
   filmName: '',
-  rows: [] as { key: number; name: string; colorNo: string; printMethod: string; surface: string; mesh: number }[],
+  designImage: '',
+  rows: [] as {
+    key: number
+    name: string
+    colorNo: string
+    printMethod: string
+    surface: string
+    mesh: number
+    image: string
+  }[],
 })
 let rowSeq = 0
 
@@ -292,7 +397,44 @@ function hasFilm(productCode: string): boolean {
 
 function addStyleRow() {
   rowSeq += 1
-  form.rows.push({ key: rowSeq, name: '', colorNo: '', printMethod: '丝印', surface: '', mesh: 300 })
+  form.rows.push({ key: rowSeq, name: '', colorNo: '', printMethod: '丝印', surface: '', mesh: 300, image: '' })
+}
+
+function copyRow(row: { key: number; name: string; colorNo: string; printMethod: string; surface: string; mesh: number; image: string }) {
+  rowSeq += 1
+  form.rows.push({ ...row, key: rowSeq, name: `${row.name || '色版'}副本` })
+}
+
+/** 本地选图 → dataURL（原型不真上传）。 */
+function readImage(file: File | undefined, apply: (value: string) => void) {
+  if (!file) return
+  const reader = new FileReader()
+  reader.onload = () => apply(String(reader.result || ''))
+  reader.readAsDataURL(file)
+}
+
+function onDesignImage(event: Event) {
+  readImage((event.target as HTMLInputElement).files?.[0], (value) => {
+    form.designImage = value
+  })
+}
+
+function onRowImage(row: { image: string }, event: Event) {
+  readImage((event.target as HTMLInputElement).files?.[0], (value) => {
+    row.image = value
+  })
+}
+
+function onStyleEditImage(event: Event) {
+  readImage((event.target as HTMLInputElement).files?.[0], (value) => {
+    styleEditForm.image = value
+  })
+}
+
+function onEditDesignImage(event: Event) {
+  readImage((event.target as HTMLInputElement).files?.[0], (value) => {
+    filmEditForm.designImage = value
+  })
 }
 
 function removeStyleRow(index: number) {
@@ -302,6 +444,7 @@ function removeStyleRow(index: number) {
 function openCreate() {
   form.productCode = ''
   form.filmName = ''
+  form.designImage = ''
   form.rows = []
   addStyleRow()
   createVisible.value = true
@@ -328,12 +471,14 @@ function submitCreate() {
       productName: candidate.name,
       category: candidate.category,
       filmName: form.filmName || candidate.name,
+      designImage: form.designImage,
       styleRows: form.rows.map((row) => ({
         name: row.name,
         colorNo: row.colorNo,
         printMethod: row.printMethod,
         surface: row.surface,
         mesh: row.mesh,
+        image: row.image,
       })),
     })
     ElMessage.success(`已建档：${product.filmNo}，首版 V1 已发布`)
@@ -345,7 +490,101 @@ function submitCreate() {
   }
 }
 
-defineExpose({ selectProduct, openChange, openIssue, openDetail, openCreate, submitCreate })
+/* 编辑色版（原型）：只改主数据与图案，不产生新版本 */
+const styleEditVisible = ref(false)
+const styleEditForm = reactive({
+  styleId: '',
+  name: '',
+  colorNo: '',
+  printMethod: '丝印',
+  mesh: 300,
+  surface: '',
+  image: '',
+})
+
+function openStyleEdit(style: FilmStyle) {
+  styleEditForm.styleId = style.id
+  styleEditForm.name = style.name
+  styleEditForm.colorNo = style.colorNo
+  styleEditForm.printMethod = style.printMethod || '丝印'
+  styleEditForm.mesh = style.mesh
+  styleEditForm.surface = style.surface || ''
+  styleEditForm.image = style.image
+  styleEditVisible.value = true
+}
+
+function submitStyleEdit() {
+  try {
+    updateDemoStyle(styleEditForm.styleId, {
+      name: styleEditForm.name,
+      colorNo: styleEditForm.colorNo,
+      printMethod: styleEditForm.printMethod,
+      surface: styleEditForm.surface,
+      mesh: styleEditForm.mesh,
+      image: styleEditForm.image,
+    })
+    ElMessage.success('色版已更新')
+    styleEditVisible.value = false
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '保存失败')
+  }
+}
+
+function copyStyleRow(style: FilmStyle) {
+  try {
+    const copy = copyDemoStyle(style.id)
+    ElMessage.success(`已复制为 ${copy.styleNo}`)
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '复制失败')
+  }
+}
+
+/* 编辑菲林（原型）：名称/类别/母图 */
+const filmEditVisible = ref(false)
+const filmEditForm = reactive({ name: '', category: '', designImage: '' })
+
+function openEditFilm() {
+  const current = product.value
+  if (!current) {
+    ElMessage.warning('请先选择产品')
+    return
+  }
+  filmEditForm.name = current.name
+  filmEditForm.category = current.category
+  filmEditForm.designImage = current.designImage || ''
+  filmEditVisible.value = true
+}
+
+function submitFilmEdit() {
+  const current = product.value
+  if (!current) return
+  try {
+    updateDemoFilm(current.id, {
+      name: filmEditForm.name,
+      category: filmEditForm.category,
+      designImage: filmEditForm.designImage || undefined,
+    })
+    ElMessage.success('菲林已更新')
+    filmEditVisible.value = false
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '保存失败')
+  }
+}
+
+defineExpose({
+  selectProduct,
+  openChange,
+  openIssue,
+  openDetail,
+  openCreate,
+  submitCreate,
+  openStyleEdit,
+  submitStyleEdit,
+  copyStyleRow,
+  openEditFilm,
+  submitFilmEdit,
+  copyRow,
+})
 </script>
 
 <style scoped>
@@ -366,6 +605,37 @@ defineExpose({ selectProduct, openChange, openIssue, openDetail, openCreate, sub
 .new-film-btn {
   float: right;
   font-weight: 400;
+}
+.card-title-actions {
+  float: right;
+  font-weight: 400;
+}
+.design-image,
+.plate-image {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.design-thumb {
+  width: 96px;
+  height: 64px;
+  border: 1px solid #ebeef5;
+  border-radius: 4px;
+}
+.plate-thumb {
+  width: 40px;
+  height: 40px;
+  border: 1px solid #ebeef5;
+  border-radius: 4px;
+}
+.upload-btn {
+  color: var(--el-color-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.hidden-file {
+  display: none;
 }
 .create-add-row {
   margin-top: 6px;

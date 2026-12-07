@@ -22,6 +22,7 @@ import {
   filmCenterStore,
   issueFilmCopies,
   plateFromCopy,
+  productById,
   productCopies,
   productStyles,
   publishedVersionNo,
@@ -218,21 +219,25 @@ describe('菲林中心原型', () => {
     }
   })
 
-  it('新建菲林：一张表单建主档与首版 V1，样式行全部指向 V1', async () => {
+  it('新建菲林：一张表单建主档与首版 V1，色版行全部指向 V1', async () => {
     const wrapper = mountPage(Products)
     const state = stateOf(wrapper)
     state.openCreate()
     await nextTick()
     expect(state.createVisible).toBe(true)
 
+    const image = 'data:image/png;base64,AAAA'
     state.form.productCode = 'P-2612-003'
     state.onProductChange('P-2612-003')
     expect(state.form.filmName).toBe('抽屉盒')
+    state.form.designImage = image
     state.form.rows[0].name = '覆黑'
     state.form.rows[0].colorNo = '9001'
+    state.form.rows[0].image = image
     state.addStyleRow()
     state.form.rows[1].name = '覆红'
-    state.form.rows[1].colorNo = '9002'
+    state.form.rows[1].image = image
+    state.copyRow(state.form.rows[0])
 
     state.submitCreate()
     await nextTick()
@@ -240,16 +245,19 @@ describe('菲林中心原型', () => {
     const created = filmCenterStore.products.find((product) => product.id === 'P-2612-003')
     expect(created).toBeTruthy()
     expect(created?.filmNo).toBe('FL-2612-003')
-    expect(productStyles('P-2612-003')).toHaveLength(2)
+    expect(created?.designImage).toBe(image)
+    expect(productStyles('P-2612-003')).toHaveLength(3)
     expect(productStyles('P-2612-003').every((style) => style.effectiveVersion === 1)).toBe(true)
+    expect(productStyles('P-2612-003').every((style) => style.image === image)).toBe(true)
     expect(publishedVersionNo('P-2612-003')).toBe(1)
     expect(state.selectedProductId).toBe('P-2612-003')
   })
 
-  it('新建菲林：没选产品或没有样式行时拒绝建档', async () => {
+  it('新建菲林：缺产品、缺母图、缺色版图案、缺名称时都拒绝建档', async () => {
     const wrapper = mountPage(Products)
     const state = stateOf(wrapper)
     const before = filmCenterStore.products.length
+    const image = 'data:image/png;base64,AAAA'
 
     state.openCreate()
     state.form.productCode = ''
@@ -258,10 +266,60 @@ describe('菲林中心原型', () => {
 
     state.form.productCode = 'P-2612-004'
     state.onProductChange('P-2612-004')
-    state.form.rows.forEach((row: { name: string }) => {
-      row.name = ''
-    })
+    state.form.rows[0].name = '覆黑'
+    state.form.rows[0].image = image
     state.submitCreate()
     expect(filmCenterStore.products.length).toBe(before)
+
+    state.form.designImage = image
+    state.form.rows[0].name = ''
+    state.submitCreate()
+    expect(filmCenterStore.products.length).toBe(before)
+
+    state.form.rows[0].name = '覆黑'
+    state.form.rows[0].image = ''
+    state.submitCreate()
+    expect(filmCenterStore.products.length).toBe(before)
+  })
+
+  it('编辑色版与编辑菲林只改主数据，不产生新版本', async () => {
+    const wrapper = mountPage(Products)
+    const state = stateOf(wrapper)
+    const style = productStyles('P-2612-001')[0]
+    const versionBefore = productStyles('P-2612-001')[0].effectiveVersion
+
+    state.openStyleEdit(style)
+    state.styleEditForm.name = '覆黑改'
+    state.styleEditForm.mesh = 260
+    state.submitStyleEdit()
+    await nextTick()
+    expect(styleById(style.id)?.name).toBe('覆黑改')
+    expect(styleById(style.id)?.mesh).toBe(260)
+    expect(styleById(style.id)?.effectiveVersion).toBe(versionBefore)
+
+    const product = filmCenterStore.products.find((item) => item.id === 'P-2612-001')!
+    state.openEditFilm()
+    state.filmEditForm.name = '覆膜盒（改）'
+    state.filmEditForm.designImage = 'data:image/png;base64,BBBB'
+    state.submitFilmEdit()
+    await nextTick()
+    expect(productById('P-2612-001')?.name).toBe('覆膜盒（改）')
+    expect(productById('P-2612-001')?.designImage).toBe('data:image/png;base64,BBBB')
+    expect(product.id).toBe('P-2612-001')
+  })
+
+  it('复制色版行：新增一行、生效版本继承原行', async () => {
+    const wrapper = mountPage(Products)
+    const state = stateOf(wrapper)
+    const before = productStyles('P-2612-001').length
+    const source = productStyles('P-2612-001')[0]
+
+    state.copyStyleRow(source)
+    await nextTick()
+    const styles = productStyles('P-2612-001')
+    expect(styles).toHaveLength(before + 1)
+    const copy = styles[styles.length - 1]
+    expect(copy.effectiveVersion).toBe(source.effectiveVersion)
+    expect(copy.name).toContain('副本')
   })
 })

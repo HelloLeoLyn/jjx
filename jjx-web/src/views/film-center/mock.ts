@@ -22,6 +22,8 @@ export interface FilmProduct {
   filmNo: string
   category: string
   updatedAt: string
+  /** 完整设计图（母图，原型用 dataURL） */
+  designImage?: string
 }
 
 export interface FilmVersion {
@@ -1256,6 +1258,8 @@ export interface NewFilmStyleInput {
   printMethod: string
   surface: string
   mesh: number
+  /** 色版图案（原型用 dataURL，真接口用附件ID） */
+  image: string
 }
 
 export interface NewFilmInput {
@@ -1263,6 +1267,8 @@ export interface NewFilmInput {
   productName: string
   category: string
   filmName: string
+  /** 完整设计图（母图），必填 */
+  designImage: string
   styleRows: NewFilmStyleInput[]
 }
 
@@ -1285,8 +1291,10 @@ export function createDemoFilm(input: NewFilmInput): FilmProduct {
   if (filmCenterStore.products.some((product) => product.id === code)) {
     throw new Error('该产品已有菲林档案')
   }
+  if (!input.designImage) throw new Error('请上传完整设计图')
   const rows = (input.styleRows || []).filter((row) => (row.name || '').trim())
-  if (!rows.length) throw new Error('至少录一个样式行，样式名称必填')
+  if (!rows.length) throw new Error('至少录一个色版行，名称必填')
+  if (rows.some((row) => !row.image)) throw new Error('每个色版都要上传图案')
 
   const seq = filmCenterStore.products.length + 1
   const product: FilmProduct = {
@@ -1296,6 +1304,7 @@ export function createDemoFilm(input: NewFilmInput): FilmProduct {
     filmNo: `FL-2612-${String(seq).padStart(3, '0')}`,
     category: input.category,
     updatedAt: nowStamp(),
+    designImage: input.designImage,
   }
   filmCenterStore.products.push(product)
   filmCenterStore.versions.push({
@@ -1303,7 +1312,7 @@ export function createDemoFilm(input: NewFilmInput): FilmProduct {
     productId: code,
     versionNo: 1,
     status: VersionState.PUBLISHED.value,
-    note: `首次建档：${rows.length} 个样式行 V1`,
+    note: `首次建档：${rows.length} 个色版行 V1`,
     createdAt: nowStamp(),
     changeIds: [],
   })
@@ -1321,11 +1330,67 @@ export function createDemoFilm(input: NewFilmInput): FilmProduct {
       mesh: Number(row.mesh) > 0 ? Number(row.mesh) : 0,
       status: StyleState.EFFECTIVE.value,
       effectiveVersion: 1,
-      image: demoFilmImage(row.colorNo || '9001', row.colorNo || row.name),
+      image: row.image,
       updatedAt: nowStamp(),
     })
   }
   return product
+}
+
+/** 编辑菲林基本信息（名称/类别/母图），不改版本与生效口径。 */
+export function updateDemoFilm(
+  productId: string,
+  patch: { name?: string; category?: string; designImage?: string }
+): FilmProduct {
+  const product = filmCenterStore.products.find((item) => item.id === productId)
+  if (!product) throw new Error('菲林不存在')
+  if (patch.name !== undefined) {
+    if (!patch.name.trim()) throw new Error('菲林名称不能为空')
+    product.name = patch.name.trim()
+  }
+  if (patch.category !== undefined) product.category = patch.category.trim()
+  if (patch.designImage !== undefined) product.designImage = patch.designImage
+  product.updatedAt = nowStamp()
+  return product
+}
+
+/** 编辑已有色版行（名称/色号/印法/目数/表面效果/图案），不产生新版本。 */
+export function updateDemoStyle(
+  styleId: string,
+  patch: { name?: string; colorNo?: string; printMethod?: string; surface?: string; mesh?: number; image?: string }
+): FilmStyle {
+  const style = filmCenterStore.styles.find((item) => item.id === styleId)
+  if (!style) throw new Error('色版不存在')
+  if (patch.name !== undefined) {
+    if (!patch.name.trim()) throw new Error('色版名称不能为空')
+    style.name = patch.name.trim()
+  }
+  if (patch.colorNo !== undefined) style.colorNo = patch.colorNo.trim()
+  if (patch.printMethod !== undefined) style.printMethod = patch.printMethod
+  if (patch.surface !== undefined) style.surface = patch.surface.trim()
+  if (patch.mesh !== undefined) style.mesh = Number(patch.mesh) > 0 ? Number(patch.mesh) : 0
+  if (patch.image !== undefined) {
+    if (!patch.image) throw new Error('色版图案不能为空')
+    style.image = patch.image
+  }
+  style.updatedAt = nowStamp()
+  return style
+}
+
+/** 复制色版：同产品新增一行，生效版本与状态继承原行。 */
+export function copyDemoStyle(styleId: string): FilmStyle {
+  const source = filmCenterStore.styles.find((item) => item.id === styleId)
+  if (!source) throw new Error('色版不存在')
+  const styleNo = `ST-2612-${String(nextStyleSeq()).slice(-4)}`
+  const copy: FilmStyle = {
+    ...source,
+    id: styleNo,
+    styleNo,
+    name: `${source.name}副本`,
+    updatedAt: nowStamp(),
+  }
+  filmCenterStore.styles.push(copy)
+  return copy
 }
 
 /* ------------------------------------------------------------------ */
