@@ -172,7 +172,7 @@ public class ChangeRequestService {
         Map<String, Object> result = new LinkedHashMap<>();
         var sample = jdbc.queryForList("SELECT o.order_no,o.customer_name,o.customer_id,"
                 + "s.product_id,s.product_code,s.product_name,s.sample_qty,s.engineering_note,s.dispatch_to_id,"
-                + "s.dispatch_to_name,s.dispatch_by,s.dispatch_time,s.convert_order_id "
+                + "s.dispatch_to_name,s.dispatch_by,s.dispatch_time,s.converted_order_id "
                 + "FROM sales_order o LEFT JOIN sales_sample_order s ON s.order_id=o.order_id AND s.deleted=0 "
                 + "WHERE o.order_id=? AND o.deleted=0", orderId);
         if (sample.isEmpty()) throw new BusinessException(404, "样品需求单不存在");
