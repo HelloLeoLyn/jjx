@@ -4,42 +4,45 @@
       <template #header>
         <div class="cr-section-head">
           <span class="cr-section-title">需求单信息（系统带出，只读）</span>
-          <el-tag type="warning" effect="plain">原型 · 演示数据</el-tag>
         </div>
       </template>
       <el-descriptions :column="3" border size="small">
-        <el-descriptions-item label="样品需求单">{{ requirement.orderNo }}</el-descriptions-item>
-        <el-descriptions-item label="客户">{{ requirement.customer }}</el-descriptions-item>
+        <el-descriptions-item label="样品需求单">{{ head.order_no || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="客户">{{ head.customer_name || '—' }}</el-descriptions-item>
         <el-descriptions-item label="产品">
-          {{ requirement.productCode }} {{ requirement.productName }}
+          {{ head.product_code || '—' }} {{ head.product_name || '' }}
         </el-descriptions-item>
-        <el-descriptions-item label="数量">{{ requirement.quantity }}</el-descriptions-item>
-        <el-descriptions-item label="期望交期">{{ requirement.dueDate }}</el-descriptions-item>
-        <el-descriptions-item label="派单">已派单给 张工（演示）</el-descriptions-item>
+        <el-descriptions-item label="数量">{{ head.sample_qty ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item label="派单">
+          {{ head.dispatch_to_name || '未派单' }}
+          <span v-if="head.dispatch_by" class="cr-muted">（{{ head.dispatch_by }}）</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="客户">{{ head.customer_name || '—' }}</el-descriptions-item>
       </el-descriptions>
 
       <div class="cr-block">
         <div class="cr-sub-title">客供资料</div>
-        <div class="cr-tags">
-          <el-tag v-for="doc in requirement.customerDocs" :key="doc.id" effect="plain" type="info">
-            {{ doc.typeLabel }} · {{ doc.name }} · {{ doc.version }}
+        <div v-if="context.customerDocs?.length" class="cr-tags">
+          <el-tag v-for="doc in context.customerDocs" :key="doc.id" effect="plain" type="info">
+            {{ doc.drawing_no || doc.file_name || doc.display_name }} {{ doc.version || '' }}
           </el-tag>
         </div>
+        <div v-else class="cr-muted">该样品单还没有挂客供资料</div>
       </div>
 
       <div class="cr-block">
         <div class="cr-sub-title">技术要求</div>
-        <p class="cr-text">{{ requirement.techRequirement }}</p>
+        <p class="cr-text">{{ head.engineering_note || '（未填写）' }}</p>
       </div>
 
       <div class="cr-block">
         <div class="cr-sub-title">现行工程资料（只读带出）</div>
         <div class="cr-tags">
-          <el-tag effect="plain">BOM {{ engineering.bomVersion }}</el-tag>
-          <el-tag effect="plain">工艺路线 {{ engineering.routingVersion }}</el-tag>
-          <el-tag effect="plain">菲林 {{ engineering.filmVersion }}</el-tag>
-          <el-tag effect="plain">图纸 {{ engineering.drawingVersion }}</el-tag>
-          <el-tag effect="plain">作业规范 {{ engineering.specVersion }}</el-tag>
+          <el-tag effect="plain">BOM {{ context.bom?.version || '无现行版本' }}</el-tag>
+          <el-tag effect="plain">工艺路线 {{ context.routing?.version || '无现行版本' }}</el-tag>
+          <el-tag effect="plain">菲林 {{ context.film?.version || '无已发布版本' }}</el-tag>
+          <el-tag effect="plain">图纸 {{ drawingVersion }}</el-tag>
+          <el-tag effect="plain">作业规范 {{ context.spec?.version_no || '无现行版本' }}</el-tag>
         </div>
       </div>
     </el-card>
@@ -70,7 +73,7 @@
         </div>
       </template>
       <el-table :data="rowsOf(module)" size="small" border row-key="key" empty-text="还没有录入，点右上「添加一行」">
-        <el-table-column label="动作" width="110">
+        <el-table-column label="动作" width="100">
           <template #default="{ row }">
             <el-select v-model="row.action" size="small">
               <el-option
@@ -85,35 +88,35 @@
         <el-table-column label="变更对象" width="190">
           <template #default="{ row }">
             <el-select
-              v-model="row.target"
+              v-model="row.targetLabel"
               size="small"
               filterable
               allow-create
               default-first-option
               placeholder="选择或输入"
             >
-              <el-option v-for="target in MODULE_TARGETS[module]" :key="target" :label="target" :value="target" />
+              <el-option v-for="target in targetsOf(module)" :key="target" :label="target" :value="target" />
             </el-select>
           </template>
         </el-table-column>
-        <el-table-column label="字段" width="120">
+        <el-table-column label="字段" width="110">
           <template #default="{ row }">
             <el-select v-model="row.field" size="small" filterable allow-create placeholder="字段">
-              <el-option v-for="field in MODULE_FIELDS[module]" :key="field" :label="field" :value="field" />
+              <el-option v-for="field in fieldsOf(module)" :key="field" :label="field" :value="field" />
             </el-select>
           </template>
         </el-table-column>
         <el-table-column label="变更内容" min-width="220">
           <template #default="{ row }">
-            <el-input v-model="row.value" size="small" placeholder="填新值，例如：用量 1、位置 P2" />
+            <el-input v-model="row.newValue" size="small" placeholder="填新值，例如：用量 1、位置 P2" />
           </template>
         </el-table-column>
-        <el-table-column label="备注" width="180">
+        <el-table-column label="备注" width="160">
           <template #default="{ row }">
             <el-input v-model="row.remark" size="small" placeholder="依据或说明" />
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="70" align="center">
+        <el-table-column label="操作" width="64" align="center">
           <template #default="{ row }">
             <el-button link type="danger" size="small" @click="removeRow(row.key)">删除</el-button>
           </template>
@@ -140,8 +143,8 @@
 
     <div class="cr-actions">
       <el-button @click="emit('back')">返回</el-button>
-      <el-button @click="save('draft')">保存草稿</el-button>
-      <el-button type="primary" @click="save('submit')">提交（进待执行）</el-button>
+      <el-button :loading="saving" @click="save('draft')">保存草稿</el-button>
+      <el-button type="primary" :loading="saving" @click="save('submit')">提交</el-button>
     </div>
   </div>
 </template>
@@ -156,63 +159,107 @@ import {
   ImpactLevelEnum,
   type ChangeModule,
 } from '../enums'
-import {
-  MODULE_FIELDS,
-  MODULE_TARGETS,
-  demoChangeRows,
-  impactHints,
-  nextRowKey,
-  type ChangeRow,
-  type CurrentEngineering,
-  type ImpactHint,
-  type SampleRequirement,
-} from '../mock'
+import { impactHints, nextRowKey } from '../impact'
+import type { ChangeContext, ChangeRow } from '../types'
 
-defineProps<{
-  requirement: SampleRequirement
-  engineering: CurrentEngineering
+const props = defineProps<{
+  context: ChangeContext
+  initialRows?: ChangeRow[]
+  saving?: boolean
 }>()
 
 const emit = defineEmits<{
   back: []
-  saved: [payload: { action: 'draft' | 'submit'; modules: ChangeModule[]; rows: ChangeRow[] }]
+  save: [payload: { mode: 'draft' | 'submit'; modules: ChangeModule[]; rows: ChangeRow[] }]
 }>()
 
-const picked = ref<ChangeModule[]>(['BOM', 'ROUTING', 'FILM'])
-const rows = ref<ChangeRow[]>(demoChangeRows())
+const head = computed(() => props.context?.sampleOrder || {})
+const drawingVersion = computed(() => {
+  const drawings = props.context?.drawings || []
+  const current = drawings.find((row) => Number(row.is_current) === 1) || drawings[0]
+  return current?.version || '无现行版本'
+})
+
+const picked = ref<ChangeModule[]>(defaultModules())
+const rows = ref<ChangeRow[]>(props.initialRows ? props.initialRows.map((row) => ({ ...row })) : [])
 
 const activeModules = computed<ChangeModule[]>(() =>
   CHANGE_MODULE_ORDER.filter((module) => picked.value.includes(module))
 )
-const hints = computed<ImpactHint[]>(() => impactHints(picked.value, rows.value))
+const hints = computed(() => impactHints(picked.value, rows.value))
+
+function defaultModules(): ChangeModule[] {
+  const seen = new Set((props.initialRows || []).map((row) => row.module))
+  if (seen.size) return CHANGE_MODULE_ORDER.filter((module) => seen.has(module))
+  return ['BOM', 'ROUTING', 'FILM']
+}
+
+function targetsOf(module: ChangeModule): string[] {
+  const context = props.context
+  if (module === 'BOM') {
+    const names = (context.bom?.items || []).map((item) => item.material_name || item.material_code || '')
+    return [...names.filter(Boolean), '新增物料']
+  }
+  if (module === 'ROUTING') {
+    const names = (context.routing?.steps || []).map((step) => step.process_name || '')
+    return [...names.filter(Boolean), '新增工序']
+  }
+  if (module === 'FILM') {
+    const names = (context.film?.styles || []).map((style) => style.name || style.styleNo || '')
+    return [...names.filter(Boolean), '新增样式']
+  }
+  if (module === 'DRAWING') {
+    return [
+      ...(context.drawings || []).map((drawing) => `${drawing.drawing_no || ''} ${drawing.drawing_name || ''}`.trim()),
+      '新增图纸',
+    ]
+  }
+  return ['材料表', '加工要求', '印刷参数', '检验要求']
+}
+
+function fieldsOf(module: ChangeModule): string[] {
+  if (module === 'BOM') return ['数量', '位置', '物料']
+  if (module === 'ROUTING') return ['步骤', '参数', '顺序']
+  if (module === 'FILM') return ['色号', '印法', '目数', '表面效果', '图片']
+  if (module === 'DRAWING') return ['版本', '附件']
+  return ['内容']
+}
 
 function rowsOf(module: ChangeModule): ChangeRow[] {
   return rows.value.filter((row) => row.module === module)
 }
 
 function addRow(module: ChangeModule) {
-  rows.value.push({ key: nextRowKey(), module, action: 'ADD', target: '', field: '', value: '', remark: '' })
+  rows.value.push({
+    key: nextRowKey(),
+    module,
+    action: 'ADD',
+    targetLabel: '',
+    field: '',
+    newValue: '',
+    remark: '',
+  })
 }
 
 function removeRow(key: string) {
   rows.value = rows.value.filter((row) => row.key !== key)
 }
 
-function save(action: 'draft' | 'submit') {
+function save(mode: 'draft' | 'submit') {
   if (!picked.value.length) {
     ElMessage.warning('请至少勾选一个变更模块')
     return
   }
-  if (!rows.value.length) {
-    ElMessage.warning('请至少录入一条变更明细')
+  const filled = rows.value.filter((row) => row.targetLabel && row.targetLabel.trim())
+  if (!filled.length) {
+    ElMessage.warning('请至少录入一条变更明细（变更对象必填）')
     return
   }
-  emit('saved', {
-    action,
+  emit('save', {
+    mode,
     modules: [...picked.value],
-    rows: rows.value.map((row) => ({ ...row })),
+    rows: filled.map((row) => ({ ...row })),
   })
-  ElMessage.success(action === 'draft' ? '已保存草稿（演示）' : '已提交，进入待执行（演示）')
 }
 </script>
 

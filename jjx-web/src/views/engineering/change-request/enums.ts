@@ -31,18 +31,19 @@ export const ChangeActionEnum = createNamedEnum(
 )
 export type ChangeAction = 'ADD' | 'UPDATE' | 'REMOVE'
 
-/** 变更需求单状态：首版无会签审核，提交即待执行 */
-export const ChangeRequestStatusEnum = createNamedEnum(
+/** 变更需求单状态：对齐 biz_requirement.requirement_status（1草稿/2评审中/3已通过/4执行中/5已关闭/6已驳回） */
+export const RequirementStatusEnum = createNamedEnum(
   {
-    DRAFT: { value: 'DRAFT', label: '草稿', tagProps: { type: 'info' } },
-    PENDING: { value: 'PENDING', label: '待执行', tagProps: { type: 'warning' } },
-    EXECUTING: { value: 'EXECUTING', label: '执行中', tagProps: { type: 'primary' } },
-    EFFECTIVE: { value: 'EFFECTIVE', label: '已生效', tagProps: { type: 'success' } },
-    CLOSED: { value: 'CLOSED', label: '已关闭', tagProps: { type: 'info' } },
+    DRAFT: { value: 1, label: '草稿', tagProps: { type: 'info' } },
+    REVIEWING: { value: 2, label: '评审中', tagProps: { type: 'warning' } },
+    APPROVED: { value: 3, label: '已通过', tagProps: { type: 'primary' } },
+    EXECUTING: { value: 4, label: '执行中', tagProps: { type: 'primary' } },
+    CLOSED: { value: 5, label: '已关闭', tagProps: { type: 'success' } },
+    REJECTED: { value: 6, label: '已驳回', tagProps: { type: 'danger' } },
   },
   { type: 'info' }
 )
-export type ChangeRequestStatus = 'DRAFT' | 'PENDING' | 'EXECUTING' | 'EFFECTIVE' | 'CLOSED'
+export type RequirementStatus = 1 | 2 | 3 | 4 | 5 | 6
 
 /** 影响提示等级 */
 export const ImpactLevelEnum = createNamedEnum(

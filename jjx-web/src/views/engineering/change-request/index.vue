@@ -9,10 +9,9 @@
           </el-breadcrumb>
           <h2 class="cr-page-title">变更需求</h2>
           <p class="cr-page-desc">
-            工程人员看样品需求单的客供资料与技术要求，勾选要变更的工程资料并录入变更内容；先出原型看效果，不接后端。
+            工程人员按样品需求单的客供资料与技术要求，勾选要变更的工程资料并录入变更内容；入口在样品需求单操作栏，被派单的工程人员才可发起。
           </p>
         </div>
-        <el-tag type="warning" effect="plain" class="cr-proto-tag">原型 · 演示数据</el-tag>
       </div>
     </el-card>
 
@@ -21,17 +20,24 @@
         <template #header>
           <div class="cr-list-head">
             <span class="cr-title">变更需求单</span>
-            <el-button type="primary" @click="startCreate">发起变更需求</el-button>
+            <div class="cr-tools">
+              <el-input
+                v-model="keyword"
+                size="small"
+                placeholder="单号 / 样品单号 / 标题"
+                clearable
+                style="width: 220px"
+                @keyup.enter="loadList"
+              />
+              <el-button size="small" @click="loadList">查询</el-button>
+            </div>
           </div>
         </template>
-        <p class="cr-muted">
-          演示：真实入口在「样品需求单」列表操作栏；只有被派单的工程人员可见，后端同样校验。
-        </p>
-        <el-table :data="rqSamples" border size="small" row-key="code">
-          <el-table-column prop="code" label="变更需求单" width="140" />
-          <el-table-column prop="sourceOrder" label="来源样品需求单" width="170" />
-          <el-table-column prop="product" label="产品" min-width="200" />
-          <el-table-column label="变更模块" width="260">
+        <p class="cr-muted">发起入口在样品需求单列表操作栏的「发起变更需求」；这里只做查询与草稿编辑。</p>
+        <el-table v-loading="loading" :data="records" border size="small" row-key="requirementId">
+          <el-table-column prop="requirementNo" label="变更需求单" width="150" />
+          <el-table-column prop="sourceOrderNo" label="来源样品需求单" width="160" />
+          <el-table-column label="变更模块" min-width="220">
             <template #default="{ row }">
               <el-tag
                 v-for="module in row.modules"
@@ -43,71 +49,200 @@
               >
                 {{ ChangeModuleEnum.getLabel(module) }}
               </el-tag>
+              <span class="cr-muted">{{ row.itemCount }} 行</span>
             </template>
           </el-table-column>
           <el-table-column label="状态" width="100">
             <template #default="{ row }">
-              <el-tag size="small" :type="ChangeRequestStatusEnum.getTagProps(row.status).type">
-                {{ ChangeRequestStatusEnum.getLabel(row.status) }}
+              <el-tag size="small" :type="RequirementStatusEnum.getTagProps(row.status).type">
+                {{ RequirementStatusEnum.getLabel(row.status) }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="applicant" label="申请人" width="90" />
-          <el-table-column prop="createdAt" label="创建时间" width="150" />
-          <el-table-column label="操作" width="120" align="center">
-            <template #default>
-              <el-button link type="primary" size="small" @click="openDetail">查看（演示）</el-button>
+          <el-table-column prop="applicantName" label="申请人" width="100" />
+          <el-table-column prop="createTime" label="创建时间" width="170" />
+          <el-table-column label="操作" width="90" align="center">
+            <template #default="{ row }">
+              <el-button
+                v-if="Number(row.status) === RequirementStatusEnum.DRAFT.value"
+                link
+                type="primary"
+                size="small"
+                @click="openEdit(row)"
+              >
+                编辑
+              </el-button>
+              <span v-else class="cr-muted">—</span>
             </template>
           </el-table-column>
         </el-table>
+        <div class="cr-pager">
+          <el-pagination
+            v-model:current-page="pageNum"
+            :page-size="pageSize"
+            :total="total"
+            layout="total, prev, pager, next"
+            small
+            @current-change="loadList"
+          />
+        </div>
       </el-card>
     </template>
 
     <template v-else>
       <div class="cr-backline">
         <el-button link type="primary" @click="backToList">← 返回列表</el-button>
-        <span class="cr-muted">发起变更需求 · 来源 {{ sourceOrderNo || demoRequirement.orderNo }}</span>
+        <span class="cr-muted">
+          发起变更需求 · 来源 {{ context?.sampleOrder?.order_no || '' }}
+          <span v-if="editingId">（编辑 {{ editingId }}）</span>
+        </span>
       </div>
       <ChangeRequestForm
-        :requirement="demoRequirement"
-        :engineering="demoEngineering"
+        v-if="context"
+        :context="context"
+        :initial-rows="initialRows"
+        :saving="saving"
         @back="backToList"
-        @saved="onSaved"
+        @save="handleSave"
       />
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRoute } from 'vue-router'
 import ChangeRequestForm from './components/ChangeRequestForm.vue'
-import { ChangeModuleEnum, ChangeRequestStatusEnum, type ChangeModule } from './enums'
-import { demoEngineering, demoRequirement, rqSamples, type ChangeRow } from './mock'
+import { ChangeModuleEnum, RequirementStatusEnum, type ChangeModule } from './enums'
+import { changeRequestApi } from '@/api/engineering/changeRequest'
+import type { ChangeContext, ChangeRow } from './types'
 
 const route = useRoute() as unknown as { query?: Record<string, any> } | undefined
-const sourceOrderNo = ref(String(route?.query?.orderNo || ''))
-const view = ref<'list' | 'create'>(sourceOrderNo.value ? 'create' : 'list')
 
-function startCreate() {
-  view.value = 'create'
+const view = ref<'list' | 'create'>('list')
+const loading = ref(false)
+const saving = ref(false)
+const records = ref<Record<string, any>[]>([])
+const total = ref(0)
+const keyword = ref('')
+const pageNum = ref(1)
+const pageSize = ref(20)
+const context = ref<ChangeContext | null>(null)
+const initialRows = ref<ChangeRow[]>([])
+const editingId = ref<number | null>(null)
+const orderId = ref<number>(Number(route?.query?.orderId || 0))
+
+async function loadList() {
+  loading.value = true
+  try {
+    const result: any = await changeRequestApi.page({
+      pageNum: pageNum.value,
+      pageSize: pageSize.value,
+      keyword: keyword.value || undefined,
+    })
+    records.value = result?.data?.records || []
+    total.value = Number(result?.data?.total || 0)
+  } catch (error: any) {
+    ElMessage.error(error?.message || '加载变更需求失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function startCreate() {
+  if (!orderId.value) {
+    ElMessage.warning('请从样品需求单操作栏的「发起变更需求」进入')
+    return
+  }
+  loading.value = true
+  try {
+    const result: any = await changeRequestApi.context(orderId.value)
+    context.value = result?.data || null
+    initialRows.value = []
+    editingId.value = null
+    view.value = 'create'
+  } catch (error: any) {
+    ElMessage.error(error?.message || '读取现行工程资料失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function openEdit(row: Record<string, any>) {
+  loading.value = true
+  try {
+    const detail: any = await changeRequestApi.detail(Number(row.requirementId))
+    const requirement = detail?.data?.requirement || {}
+    orderId.value = Number(requirement.bizId || 0)
+    const ctx: any = await changeRequestApi.context(orderId.value)
+    context.value = ctx?.data || null
+    initialRows.value = (detail?.data?.items || []).map((item: Record<string, any>) => ({
+      key: `item-${item.itemId}`,
+      module: item.module as ChangeModule,
+      action: item.action,
+      targetLabel: item.targetLabel || '',
+      field: item.field || '',
+      newValue: item.newValue || '',
+      remark: item.remark || '',
+    }))
+    editingId.value = Number(row.requirementId)
+    view.value = 'create'
+  } catch (error: any) {
+    ElMessage.error(error?.message || '读取变更需求失败')
+  } finally {
+    loading.value = false
+  }
 }
 
 function backToList() {
   view.value = 'list'
+  void loadList()
 }
 
-function openDetail() {
-  ElMessage.info('原型：详情页未实现，先看列表与发起录入页')
+async function handleSave(payload: { mode: 'draft' | 'submit'; modules: ChangeModule[]; rows: ChangeRow[] }) {
+  if (!orderId.value) return
+  saving.value = true
+  try {
+    const body = {
+      orderId: orderId.value,
+      rows: payload.rows.map((row) => ({
+        module: row.module,
+        action: row.action,
+        targetLabel: row.targetLabel,
+        field: row.field,
+        newValue: row.newValue,
+        remark: row.remark,
+      })),
+    }
+    let requirementId = editingId.value
+    if (requirementId) {
+      await changeRequestApi.update(requirementId, body as never)
+    } else {
+      const created: any = await changeRequestApi.create(body as never)
+      requirementId = Number(created?.data || 0)
+      editingId.value = requirementId || null
+    }
+    if (payload.mode === 'submit' && requirementId) {
+      await changeRequestApi.submit(requirementId)
+    }
+    ElMessage.success(payload.mode === 'submit' ? '已提交' : '已保存草稿')
+    view.value = 'list'
+    await loadList()
+  } catch (error: any) {
+    ElMessage.error(error?.message || '保存变更需求失败')
+  } finally {
+    saving.value = false
+  }
 }
 
-function onSaved(payload: { action: 'draft' | 'submit'; modules: ChangeModule[]; rows: ChangeRow[] }) {
-  ElMessage.success(
-    `${payload.action === 'draft' ? '已保存草稿' : '已提交，进入待执行'}（演示）：${payload.modules.length} 个模块 / ${payload.rows.length} 行`
-  )
-  view.value = 'list'
-}
+onMounted(() => {
+  if (orderId.value) {
+    void startCreate()
+  } else {
+    void loadList()
+  }
+})
 </script>
 
 <style scoped>
@@ -116,17 +251,11 @@ function onSaved(payload: { action: 'draft' | 'submit'; modules: ChangeModule[];
   flex-direction: column;
   gap: 12px;
 }
-.cr-header {
-  margin-bottom: 0;
-}
 .cr-head-row {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-}
-.cr-head-main {
-  min-width: 0;
 }
 .cr-page-title {
   margin: 8px 0 4px;
@@ -140,14 +269,15 @@ function onSaved(payload: { action: 'draft' | 'submit'; modules: ChangeModule[];
   font-size: 12px;
   line-height: 20px;
 }
-.cr-proto-tag {
-  flex: none;
-  margin-top: 4px;
-}
 .cr-list-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
+}
+.cr-tools {
+  display: flex;
+  gap: 8px;
 }
 .cr-title {
   font-size: 15px;
@@ -165,5 +295,10 @@ function onSaved(payload: { action: 'draft' | 'submit'; modules: ChangeModule[];
   display: flex;
   align-items: center;
   gap: 10px;
+}
+.cr-pager {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 10px;
 }
 </style>

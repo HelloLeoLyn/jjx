@@ -1039,7 +1039,10 @@ function canStartChangeRequest(row: any): boolean {
   return !!me && Number(row.dispatchToId) === Number(me)
 }
 function goChangeRequest(row: any) {
-  void router.push({ path: '/engineering/change-request', query: { orderNo: row?.orderNo || '' } })
+  void router.push({
+    path: '/engineering/change-request',
+    query: { orderId: String(row?.orderId || ''), orderNo: row?.orderNo || '' },
+  })
 }
 
 const returnVisible = ref(false)
