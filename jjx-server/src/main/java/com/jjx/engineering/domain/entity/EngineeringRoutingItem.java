@@ -124,6 +124,12 @@ public class EngineeringRoutingItem {
     private Long filmId;
     /** 该印刷行的样式集合快照 JSON（可空）。 */
     private String filmStyleJson;
+    /** 提交/审批时冻结的菲林版本ID；草稿与历史行为空（dev-20261207-004）。 */
+    private Long filmVersionId;
+    /** 冻结菲林版本号，展示用；版本快照才是真源。 */
+    private Integer filmVersionNo;
+    /** 冻结的 FILM_VERSION 快照（model/versionId/versionNo/styles）。 */
+    private String filmVersionJson;
     /** 工程建议版可空；实际生产用版单独记录。 */
     private Long defaultPlateId;
     /** 独立印刷要求 JSON：position、meshMin/Max、tensionMin/Max（N/cm）。 */

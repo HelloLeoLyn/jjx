@@ -218,20 +218,21 @@ describe('印刷链单选与历史回读', () => {
     expect(saved.styles[0]).toMatchObject({ styleId: 21, inkColor: 'BLUE' })
     expect(stored.items[0].defaultPlateId ?? null).toBeNull()
   })
-  it('未挂档案的样式不可绑定；草稿且未晒版可选可保存', async () => {
+  it('未挂档案的样式也可只选样式，保存为 STYLE 快照；草稿未晒版同样可保存', async () => {
     const w = await open(); await addPrint(w, '草稿未晒版')
     const state = chainState(w)
     await state.search('')
     state.apply(state.options.find((item: any) => item.styleId === 22))
-    await nextTick()
-    expect(w.findComponent(PrintChainSelector).props('filmId') ?? null).toBeNull()
-    expect(state.error).toContain('菲林档案')
-    state.apply(state.options.find((item: any) => item.styleId === 21))
     await nextTick(); await flushPromises()
+    expect(state.error).toBe('')
+    expect(w.findComponent(PrintChainSelector).props('filmId') ?? null).toBeNull()
     await save(w)
-    expect(stored.items[0]).toMatchObject({ filmId: 10 })
+    expect(stored.items[0].filmId ?? null).toBeNull()
     expect(stored.items[0].defaultPlateId ?? null).toBeNull()
-    expect(JSON.parse(stored.items[0].filmStyleJson).styles[0].styleId).toBe(21)
+    expect(JSON.parse(stored.items[0].filmStyleJson)).toMatchObject({
+      model: 'STYLE',
+      styles: [{ styleId: 22 }],
+    })
   })
   it('历史行不改绑时按旧字段保存，改选新链后清除旧身份', async () => {
     stored = { routingId: 77, productId: 1, routingVersion: 'V1', items: [{ itemId: 8, processName: '历史印序', majorCategory: 'PRINT', processCategory: 'PANEL', artworkVersionId: 3, artworkNo: 'A1', artworkVersionNo: 'V2', printRequirements: '{}' }] }

@@ -89,7 +89,9 @@ export function structureTabForPosition(position: string | null | undefined, tab
 }
 
 /**
- * 一条链 → 印刷行字段。requirements 用于保留既有目数/张力/位置；
+ * 一条链 → 印刷行字段（任务码 dev-20261207-004：路线印刷行只选样式）。
+ * 有档案时保留 FILM 形状供旧消费方读取；无档案样式也可绑定，写 STYLE 快照，
+ * 提交/审批时由后端按样式冻结菲林版本。requirements 保留既有目数/张力/位置；
  * processName 仅在该行为空或仍等于上一个样式名时替换，手填名不覆盖。
  */
 export function buildChainFields(
@@ -99,7 +101,7 @@ export function buildChainFields(
   currentStyleName?: string | null,
   options: { autoName?: boolean } = {}
 ): Record<string, any> | null {
-  if (!row?.filmId) return null
+  if (!row?.styleId) return null
   const style = {
     styleId: row.styleId,
     styleNo: row.styleNo,
@@ -110,14 +112,16 @@ export function buildChainFields(
     finish: row.finish ?? null,
     mesh: row.mesh ?? null,
   }
-  const binding = {
-    model: 'FILM',
-    filmId: row.filmId,
-    filmNo: row.filmNo ?? null,
-    filmName: row.filmName ?? null,
-    designFileId: row.designFileId ?? null,
-    styles: [style],
-  }
+  const binding: Record<string, any> = row.filmId
+    ? {
+        model: 'FILM',
+        filmId: row.filmId,
+        filmNo: row.filmNo ?? null,
+        filmName: row.filmName ?? null,
+        designFileId: row.designFileId ?? null,
+        styles: [style],
+      }
+    : { model: 'STYLE', styles: [style] }
   let parsed: any = {}
   try {
     parsed = requirements ? JSON.parse(requirements) : {}
@@ -166,4 +170,13 @@ export function clearChainFields(rawStyleName?: string | null, processName?: str
   const autoName = String(rawStyleName || '').trim()
   if (name && autoName && name === autoName) fields.processName = ''
   return fields
+}
+
+/** 行快照里的冻结版本身份；草稿/历史 FILM 快照返回 null。 */
+export function snapshotVersion(raw?: string | null): { versionId: number; versionNo: number } | null {
+  const snapshot = parseChainSnapshot(raw)
+  if (!snapshot || snapshot.model !== 'FILM_VERSION') return null
+  const versionId = Number(snapshot.versionId) || 0
+  const versionNo = Number(snapshot.versionNo) || 0
+  return versionId > 0 && versionNo > 0 ? { versionId, versionNo } : null
 }

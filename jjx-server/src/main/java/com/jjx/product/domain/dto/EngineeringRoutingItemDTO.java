@@ -118,6 +118,10 @@ public class EngineeringRoutingItemDTO {
     private Long filmId;
     /** 该印刷行的样式集合快照 JSON（可空）。 */
     private String filmStyleJson;
+    /** 冻结的菲林版本（提交/审批时由服务端写入，保存时忽略客户端值）。 */
+    private Long filmVersionId;
+    private Integer filmVersionNo;
+    private String filmVersionJson;
     private Long defaultPlateId;
     private String printRequirements;
 

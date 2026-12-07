@@ -322,7 +322,7 @@
                     <small v-if="getPrintParam(row, 'inkNo')">历史油墨记录：{{ getPrintParam(row, 'inkNo') }}（只读）</small>
                   </template>
                 </el-table-column> -->
-                <el-table-column label="网版 / 菲林 / 样式" min-width="280">
+                <el-table-column label="菲林样式（提交时冻结版本）" min-width="280">
                   <template #default="{ row }">
                     <PrintChainSelector
                       :film-id="row.filmId"
@@ -332,6 +332,8 @@
                       :plate-id="row.defaultPlateId"
                       :plate-no="row.defaultPlateNo"
                       :product-id="productId"
+                      :film-version-id="row.filmVersionId"
+                      :film-version-no="row.filmVersionNo"
                       :legacy-label="
                         [row.artworkNo, row.artworkVersionNo].filter(Boolean).join(' / ')
                       "
@@ -657,7 +659,7 @@ function addPrintRow() {
   printRows.value.push(createPrintRow())
 }
 
-/** 从样式加载弹窗：勾选样式一次生成多道工序；已存在/无档案跳过。 */
+/** 从样式加载弹窗：勾选样式一次生成多道工序；已存在/缺少样式ID跳过；无档案样式也可加载（提交时冻结版本）。 */
 const styleLoadVisible = ref(false)
 const existingBoundStyleIds = computed(() =>
   printRows.value.map((row) => boundStyleId(row.filmStyleJson)).filter((id) => id > 0)
@@ -694,7 +696,7 @@ function onStyleLoad(rows: PrintChainRow[]) {
   if (firstCategory) printActiveTab.value = firstCategory
   if (added) syncToParent()
   ElMessage[added ? 'success' : 'warning'](
-    `已加载 ${added} 道印刷工序${skipped ? `，跳过 ${skipped} 项（已存在或无档案）` : ''}`
+    `已加载 ${added} 道印刷工序${skipped ? `，跳过 ${skipped} 项（已存在或缺少样式）` : ''}`
   )
 }
 

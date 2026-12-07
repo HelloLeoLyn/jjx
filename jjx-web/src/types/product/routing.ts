@@ -147,6 +147,10 @@ export interface EngineeringRoutingItemVO {
   /** 印刷工序绑定的图案版本（P08，dev-20261125-014） */
   filmId?: number | null
   filmStyleJson?: string | null
+  /** 提交/审批时冻结的菲林版本（草稿与历史行为空） */
+  filmVersionId?: number | null
+  filmVersionNo?: number | null
+  filmVersionJson?: string | null
   artworkVersionId?: number | null
   artworkNo?: string | null
   artworkName?: string | null
@@ -213,6 +217,10 @@ export interface EngineeringRoutingItemDTO {
   /** 印刷工序绑定的图案版本（P08，dev-20261125-014） */
   filmId?: number | null
   filmStyleJson?: string | null
+  /** 服务端冻结字段：保存时忽略客户端值 */
+  filmVersionId?: number | null
+  filmVersionNo?: number | null
+  filmVersionJson?: string | null
   artworkVersionId?: number | null
   parentId?: number | null
   children?: EngineeringRoutingItemDTO[]

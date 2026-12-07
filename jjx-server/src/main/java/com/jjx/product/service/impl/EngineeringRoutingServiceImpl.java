@@ -66,6 +66,12 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
     private com.jjx.engineering.printing.film.FilmPlateService filmPlates;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.jjx.engineering.printing.film.RoutePlateDemandService routeDemand;
+    /** 印刷行按样式冻结菲林版本（任务码 dev-20261207-004）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.jjx.product.service.RoutingFilmFreezeService routingFilmFreeze;
+    /** 样式归属/状态复核（只读，和菲林版本发布共用样式表）。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.jjx.engineering.printing.film.FilmVersionQuery filmVersions;
 
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.screen.ScreenService screenService;
@@ -645,6 +651,9 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
             newDetail.setItemId(null);
             newDetail.setRoutingId(newRoutingId);
             newDetail.setParentId(null);
+            newDetail.setFilmVersionId(null);
+            newDetail.setFilmVersionNo(null);
+            newDetail.setFilmVersionJson(null);
             mapper.insert(newDetail);
             idMap.put(detail.getItemId(), newDetail.getItemId());
             newDetails.add(newDetail);
@@ -759,7 +768,7 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
             throw new BusinessException(BusinessExceptionEnum.ROUTING_ALREADY_APPROVED);
         }
 
-        validateStoredPrintBindings(routingId, true);
+        freezeStoredPrintBindings(routingId, true);
         routing.setApproveStatus(ApproveStatusEnum.PENDING.getValue());
         updateById(routing);
         if (routeDemand != null) routeDemand.notify(routingId, "submit");
@@ -780,7 +789,7 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
             throw new BusinessException(BusinessExceptionEnum.ROUTING_ALREADY_APPROVED);
         }
 
-        validateStoredPrintBindings(routingId, false);
+        freezeStoredPrintBindings(routingId, false);
         routing.setApproveStatus(ApproveStatusEnum.APPROVED.getValue());
         updateById(routing);
         if (routeDemand != null) routeDemand.notify(routingId, "approve");
@@ -1078,6 +1087,7 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         java.util.Set<Long> printStyles = new java.util.LinkedHashSet<>();
         for (EngineeringRoutingItemDTO dto : itemDTOs) {
             ensureManualPrintStyle(dto, route == null ? null : route.getProductId(), ownedDraftStyles);
+            validateSelectedPrintStyle(dto, route == null ? null : route.getProductId());
             validateArtworkVersion(dto);
             collectPrintStyles(dto, printStyles);
             // 父行（工序）
@@ -1109,28 +1119,113 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
     }
 
     /**
-     * 提交/批准前复核冻结绑定（任务码 dev-20261203-020）：必须绑定且只绑一个启用样式、同路线不重复；
-     * 有档案例行重拍快照，避免草稿样式改动后沿用旧色号/目数。refresh=false 时只校验不写。
+     * 提交/批准时冻结印刷行的菲林版本（任务码 dev-20261207-004）：
+     * 提交按当前已发布版本重新推导并冻结；批准只复核行上已冻结的版本，绝不追最新。
+     * 旧 PENDING 行缺少版本身份时在批准时补冻结，历史已批准行不进入本方法。
      */
-    private void validateStoredPrintBindings(Long routingId, boolean refresh) {
+    private void freezeStoredPrintBindings(Long routingId, boolean submit) {
+        if (routingFilmFreeze == null)
+            throw new BusinessException("菲林版本冻结服务不可用，请稍后重试");
+        var route = getById(routingId);
+        if (route == null) throw new BusinessException(BusinessExceptionEnum.ROUTING_NOT_FOUND);
+        long productId = routingProductId(route);
         var rows = routingDetailMapper.selectList(new LambdaQueryWrapper<EngineeringRoutingItem>()
                 .eq(EngineeringRoutingItem::getRoutingId, routingId));
-        List<EngineeringRoutingItemDTO> bindings = new ArrayList<>();
         java.util.Set<Long> printStyles = new java.util.LinkedHashSet<>();
         for (var row : rows) {
-            if ("PRINT".equals(row.getMajorCategory())) {
-                if (row.getFilmId() == null)
-                    throw new BusinessException("印刷工序【" + row.getProcessName() + "】必须绑定菲林样式后才能提交或批准");
-                collectPrintStyles(row.getFilmId(), row.getFilmStyleJson(), row.getProcessName(), printStyles);
+            if (!"PRINT".equals(row.getMajorCategory())) continue;
+            long styleId = requirePrintStyle(row);
+            printStyles.add(styleId);
+            com.jjx.product.service.RoutingFilmFreezeService.Frozen frozen;
+            if (!submit && row.getFilmVersionId() != null) {
+                frozen = routingFilmFreeze.verify(productId, row.getFilmVersionId(), styleId,
+                        row.getFilmVersionJson(), row.getFilmId());
+            } else {
+                frozen = routingFilmFreeze.freeze(productId, styleId, row.getFilmId());
             }
-            var dto = new EngineeringRoutingItemDTO();
-            BeanUtil.copyProperties(row, dto);
-            bindings.add(dto);
+            row.setFilmVersionId(frozen.versionId());
+            row.setFilmVersionNo(frozen.versionNo());
+            row.setFilmVersionJson(frozen.version().toString());
+            row.setFilmStyleJson(frozen.styles().toString());
+            row.setFilmId(frozen.filmId());
+            row.setPrintRequirements(filmBindings.requirements(frozen.styles(), row.getPrintRequirements()));
+            if (routingDetailMapper.updateById(row) != 1)
+                throw new BusinessException(409, "路线工序已变化，请刷新后重试");
         }
-        lockArtworkVersions(bindings);
-        bindings.forEach(this::validateArtworkVersion);
         requireStylesActive(printStyles);
-        if (refresh) refreshStoredSnapshots(rows, bindings);
+    }
+
+    /** 提交前预览将冻结的版本号；与提交使用同一推导规则，不可推导时直接报错阻断。 */
+    @Override
+    public List<Map<String, Object>> previewPrintFreeze(Long routingId) {
+        if (routingFilmFreeze == null)
+            throw new BusinessException("菲林版本冻结服务不可用，请稍后重试");
+        var route = getById(routingId);
+        if (route == null) throw new BusinessException(BusinessExceptionEnum.ROUTING_NOT_FOUND);
+        long productId = routingProductId(route);
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (var row : routingDetailMapper.selectList(new LambdaQueryWrapper<EngineeringRoutingItem>()
+                .eq(EngineeringRoutingItem::getRoutingId, routingId))) {
+            if (!"PRINT".equals(row.getMajorCategory())) continue;
+            long styleId = requirePrintStyle(row);
+            var choice = routingFilmFreeze.choose(productId, styleId);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("itemId", row.getItemId());
+            item.put("processName", row.getProcessName());
+            item.put("styleId", styleId);
+            item.put("styleNo", snapshotStyleNo(row.getFilmStyleJson()));
+            item.put("versionId", choice.versionId());
+            item.put("versionNo", choice.versionNo());
+            result.add(item);
+        }
+        return result;
+    }
+
+    private long routingProductId(EngineeringRouting route) {
+        String type = com.jjx.product.enums.ManufacturingOutputType.normalize(route.getOutputType()).name();
+        if (!com.jjx.product.enums.ManufacturingOutputType.PRODUCT.name().equals(type)) {
+            throw new BusinessException(422, "物料产出路线没有产品菲林主档，不能冻结菲林版本");
+        }
+        Long id = route.getOutputId() != null ? route.getOutputId() : route.getProductId();
+        if (id == null || id <= 0) throw new BusinessException(422, "路线缺少产品身份，不能冻结菲林版本");
+        return id;
+    }
+
+    private long requirePrintStyle(EngineeringRoutingItem row) {
+        long styleId = boundStyleId(row.getFilmStyleJson());
+        if (styleId <= 0)
+            throw new BusinessException(422, "印刷工序【" + row.getProcessName() + "】必须选择一个菲林样式后才能提交或批准");
+        return styleId;
+    }
+
+    private String snapshotStyleNo(String snapshotJson) {
+        try {
+            var styles = ROUTING_DIFF_JSON.readTree(snapshotJson == null ? "{}" : snapshotJson).path("styles");
+            return styles.size() == 1 ? styles.get(0).path("styleNo").asText(null) : null;
+        } catch (JsonProcessingException error) {
+            return null;
+        }
+    }
+
+    /** 草稿只校验所选样式存在、归属当前产品且未停用；版本冻结留到提交/批准。 */
+    private void validateSelectedPrintStyle(EngineeringRoutingItemDTO dto, Long productId) {
+        if (dto == null) return;
+        if ("PRINT".equals(dto.getMajorCategory())) {
+            long styleId = boundStyleId(dto.getFilmStyleJson());
+            if (styleId > 0) {
+                var styles = filmVersions.styles(List.of(styleId));
+                if (styles.isEmpty())
+                    throw new BusinessException(422, "印刷工序引用的菲林样式不存在，请重新选择");
+                var style = styles.getFirst();
+                Object owner = style.get("productId");
+                if (productId != null && owner instanceof Number number && number.longValue() != productId)
+                    throw new BusinessException(422, "印刷工序引用的菲林样式不属于当前产品，请重新选择");
+                if (com.jjx.engineering.printing.film.FilmEngineeringQuery.STYLE_DISABLED
+                        .equals(Objects.toString(style.get("status"), "")))
+                    throw new BusinessException(422, "菲林样式【" + style.get("styleNo") + "】已停用，请重新选择");
+            }
+        }
+        if (dto.getChildren() != null) dto.getChildren().forEach(child -> validateSelectedPrintStyle(child, productId));
     }
 
     /** 同一路线同一菲林样式只能出现一次；前端绕过勾选也在这里拒绝。 */
@@ -1236,24 +1331,6 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         }
     }
 
-    /** 有档案的行按当前样式重拍快照并回写，保证色号/目数与启用后的样式一致。 */
-    private void refreshStoredSnapshots(List<EngineeringRoutingItem> stored, List<EngineeringRoutingItemDTO> validated) {
-        Map<Long, EngineeringRoutingItem> byId = new HashMap<>();
-        for (var row : stored) byId.put(row.getItemId(), row);
-        for (var dto : validated) {
-            var row = dto.getItemId() == null ? null : byId.get(dto.getItemId());
-            if (row == null) continue;
-            boolean changed = !Objects.equals(row.getFilmStyleJson(), dto.getFilmStyleJson())
-                    || !Objects.equals(row.getPrintRequirements(), dto.getPrintRequirements())
-                    || !Objects.equals(row.getArtworkVersionId(), dto.getArtworkVersionId());
-            if (!changed) continue;
-            row.setFilmStyleJson(dto.getFilmStyleJson());
-            row.setPrintRequirements(dto.getPrintRequirements());
-            row.setArtworkVersionId(dto.getArtworkVersionId());
-            routingDetailMapper.updateById(row);
-        }
-    }
-
     private void lockArtworkVersions(List<EngineeringRoutingItemDTO> rows) {
         TreeSet<Long> versions = new TreeSet<>();
         collectArtworkVersions(rows, versions);
@@ -1287,8 +1364,9 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         }
         if ("PRINT".equals(dto.getMajorCategory()) && dto.getCustomProcessParams()!=null)
             printInkService.validateParams(dto.getCustomProcessParams());
-        if(dto.getArtworkVersionId()!=null || dto.getDefaultPlateId()!=null)
-            throw new BusinessException("旧印刷绑定仅供历史查看，请在印刷工序的菲林档案选择器重新绑定");
+        if(dto.getArtworkVersionId()!=null)
+            throw new BusinessException("旧印刷绑定仅供历史查看，请在印刷工序的菲林样式选择器重新绑定");
+        // 网版只是建议值：没有菲林档案时也允许保留/清空，提交不要求必填。
         screenService.validateRequirements(dto.getPrintRequirements());
         if (dto.getChildren() != null) {
             for (EngineeringRoutingItemDTO child : dto.getChildren()) {
@@ -1316,6 +1394,10 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         item.setItemId(null);       // 新增模式
         item.setRoutingId(routingId);
         item.setProcessOrder(null); // 由调用方决定
+        // 版本身份只由提交/审批冻结写入，客户端保存不得伪造。
+        item.setFilmVersionId(null);
+        item.setFilmVersionNo(null);
+        item.setFilmVersionJson(null);
 
         // processId 无效(0/null)时置 null, 避免外键约束失败(fk_routing_detail_process)
         if (item.getProcessId() != null && item.getProcessId() <= 0) {

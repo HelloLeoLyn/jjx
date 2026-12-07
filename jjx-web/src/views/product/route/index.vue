@@ -105,7 +105,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { ref, reactive, onMounted, computed } from 'vue'
+import { ref, reactive, onMounted, computed, h } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/utils/request'
@@ -332,7 +332,20 @@ const handleVersionAction = async (key: string, row: VersionMaintenanceRow) => {
       return
     }
     if (key === 'submit') {
-      await ElMessageBox.confirm(`提交 ${row.version} 审核？`, '提交审核')
+      // 提交前先按样式推导将冻结的菲林版本；不可推导时后端直接报错阻断。
+      const preview = await productRouteApi.getPrintFreezePreview(row.id)
+      const lines = (preview.data || []).map(
+        (item) =>
+          `${item.processName || '印刷工序'}：${item.styleNo || `样式#${item.styleId}`} → 菲林版本 V${item.versionNo}`
+      )
+      const message = h('div', [
+        h('div', `提交 ${row.version} 审核？`),
+        lines.length
+          ? h('div', { style: 'margin-top:8px;color:#909399' }, '提交后将冻结以下菲林版本：')
+          : null,
+        ...lines.map((line) => h('div', { style: 'margin-top:4px' }, line)),
+      ])
+      await ElMessageBox.confirm(message, '提交审核', { type: 'warning' })
       await productRouteApi.submitProductRoute(row.id)
     } else if (key === 'setCurrent') {
       await ElMessageBox.confirm(`将 ${row.version} 设为当前版本？`, '设置当前版本', {

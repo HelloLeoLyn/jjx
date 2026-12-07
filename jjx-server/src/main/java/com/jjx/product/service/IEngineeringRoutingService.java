@@ -40,6 +40,9 @@ public interface IEngineeringRoutingService extends IService<EngineeringRouting>
      */
     EngineeringRoutingVO updateRouting(EngineeringRoutingDTO dto);
 
+    /** 预览提交将冻结的菲林版本（提交与预览同一推导规则）。 */
+    List<Map<String, Object>> previewPrintFreeze(Long routingId);
+
     /**
      * 复制工艺路线为新版本
      */

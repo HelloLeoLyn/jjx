@@ -22,6 +22,7 @@ import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 产品工艺路线控制器
@@ -179,6 +180,14 @@ public class EngineeringRoutingController {
     }
 
     // ==================== 审批流程 ====================
+
+    @Operation(summary = "预览提交将冻结的菲林版本")
+    @GetMapping("/{routingId}/print-freeze-preview")
+    @SaCheckPermission("engineering:routing:view")
+    public Result<List<Map<String, Object>>> previewPrintFreeze(
+            @Parameter(description = "路线ID", required = true) @PathVariable @NotNull Long routingId) {
+        return Result.success(routingService.previewPrintFreeze(routingId));
+    }
 
     @Operation(summary = "提交审批")
     @PostMapping("/{routingId}/submit")

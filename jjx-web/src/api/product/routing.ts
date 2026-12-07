@@ -97,6 +97,16 @@ export const productRouteApi = {
   },
 
   /**
+   * 提交前预览将冻结的菲林版本
+   * 对应后端 GET /engineering/routings/{routingId}/print-freeze-preview
+   */
+  getPrintFreezePreview(routingId: number) {
+    return request.get<
+      R<Array<{ itemId: number; processName?: string; styleId: number; styleNo?: string; versionId: number; versionNo: number }>>
+    >(`/engineering/routings/${routingId}/print-freeze-preview`)
+  },
+
+  /**
    * 提交审批
    * 对应后端 POST /engineering/routings/{routingId}/submit
    */

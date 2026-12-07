@@ -22,6 +22,10 @@ public class EngineeringRoutingItemVO {
     private Long filmId;
     /** 新模型绑定：该行使用的样式快照 JSON（可空）。 */
     private String filmStyleJson;
+    /** 提交/审批时冻结的菲林版本（草稿与历史行为空）。 */
+    private Long filmVersionId;
+    private Integer filmVersionNo;
+    private String filmVersionJson;
 
     private Long itemId;
     private Long routingId;

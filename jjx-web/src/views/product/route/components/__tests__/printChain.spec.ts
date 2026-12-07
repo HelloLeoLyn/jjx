@@ -5,6 +5,7 @@ import {
   chainStyleName,
   clearChainFields,
   pickChainPerStyle,
+  snapshotVersion,
   sortChainsByStyleNo,
   structureTabForPosition,
   type PrintChainRow,
@@ -81,6 +82,26 @@ describe('印刷链共用规则', () => {
     expect(structureTabForPosition('上线印刷', tabs)).toBe('UPLINE')
     expect(structureTabForPosition('其它', tabs)).toBe('')
     expect(structureTabForPosition(null, tabs)).toBe('')
+  })
+
+  it('无档案样式也生成单样式快照（提交时按样式冻结版本）', () => {
+    const fields = buildChainFields(row({ filmId: null, filmNo: null, plateId: null, plateNo: null }), '{}', '', '')!
+    const binding = JSON.parse(fields.filmStyleJson)
+    expect(binding.model).toBe('STYLE')
+    expect(binding.filmId).toBeUndefined()
+    expect(binding.styles).toHaveLength(1)
+    expect(fields.filmId).toBeNull()
+    expect(fields.defaultPlateId).toBeNull()
+    expect(buildChainFields(row({ styleId: 0 }), '{}', '', '')).toBeNull()
+  })
+
+  it('从行快照读取已冻结的版本号，草稿/旧快照返回 null', () => {
+    expect(snapshotVersion('{"model":"FILM_VERSION","versionId":5,"versionNo":2}')).toEqual({
+      versionId: 5,
+      versionNo: 2,
+    })
+    expect(snapshotVersion('{"model":"FILM","filmId":10,"styles":[]}')).toBeNull()
+    expect(snapshotVersion(null)).toBeNull()
   })
 
   it('绑定样式 ID 只认单一样式，多样式或空快照返回 0', () => {

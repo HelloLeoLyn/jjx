@@ -19,7 +19,7 @@
       />
       <el-button :loading="loading" @click="load">查询</el-button>
       <el-button :disabled="loading" @click="selectAll">全选可选</el-button>
-      <span class="load-hint">勾选后每个样式生成一道印刷工序；已存在或无档案的样式不可选</span>
+      <span class="load-hint">勾选后每个样式生成一道印刷工序；已存在的样式不可选，无档案样式提交时按样式冻结版本</span>
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" style="margin-bottom: 8px" />
     <el-alert
@@ -61,7 +61,7 @@
       <el-table-column label="提示" min-width="150">
         <template #default="{ row }">
           <span v-if="isExisting(row)" class="load-warn">路线已有该样式</span>
-          <span v-else-if="!row.filmId" class="load-warn">未挂档案</span>
+          <span v-else-if="!row.filmId" class="load-warn">未挂档案（提交时按样式冻结版本）</span>
           <span v-else-if="!row.plateId" class="load-warn">未晒版（可先加载）</span>
         </template>
       </el-table-column>
@@ -107,7 +107,7 @@ function isExisting(row: PrintChainRow) {
 }
 
 function canSelect(row: PrintChainRow) {
-  return !!row.filmId && !isExisting(row)
+  return !!row.styleId && !isExisting(row)
 }
 
 function plateText(row: PrintChainRow) {
@@ -123,7 +123,7 @@ function onSelection(rows: PrintChainRow[]) {
   selected.value = rows
 }
 
-/** 全选当前可加载行；已存在/无档案行仍不可选。 */
+/** 全选当前可加载行；已存在/缺少样式ID的行不可选。 */
 function selectAll() {
   const target = options.value.filter(canSelect)
   target.forEach((row) => tableRef.value?.toggleRowSelection(row, true))
