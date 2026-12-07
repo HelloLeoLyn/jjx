@@ -96,7 +96,7 @@
             </el-table-column>
             <el-table-column label="样式图片" width="120" align="center">
               <template #default="{ row }">
-                <span v-if="row.styleId" class="muted">随样式</span>
+                <el-button v-if="row.styleId" link type="primary" size="small" @click="previewStyleImage(row)">随样式</el-button>
                 <div v-else class="row-image">
                   <el-image
                     v-if="row.image"
@@ -141,7 +141,7 @@
   </AppDialog>
 
   <el-dialog v-model="batchVisible" title="批量上传样式图片" width="760px" append-to-body destroy-on-close>
-    <el-alert type="info" :closable="false" show-icon title="先选图片，再为每张图选择归属的样式行；一张图可以同时归给多行。" />
+    <el-alert type="info" :closable="false" show-icon title="先选图片，再为每张图选择归属的样式行；一张图可以同时归给多行，一个样式行只能归一张图。" />
     <el-upload :auto-upload="false" :show-file-list="false" accept="image/*" multiple :on-change="onBatchFiles">
       <el-button :icon="Plus">选择图片（可多选）</el-button>
     </el-upload>
@@ -151,9 +151,15 @@
       </el-table-column>
       <el-table-column prop="name" label="文件名" min-width="160" show-overflow-tooltip />
       <el-table-column label="归属样式行" min-width="260">
-        <template #default="{ row }">
+        <template #default="{ row, $index }">
           <el-select v-model="row.rows" multiple collapse-tags placeholder="选择样式行" style="width: 100%">
-            <el-option v-for="(style, index) in rows" :key="index" :value="index" :label="style.name || `第 ${index + 1} 行（未填名称）`" />
+            <el-option
+              v-for="(style, index) in rows"
+              :key="index"
+              :value="index"
+              :label="batchStyleLabel(style, index, $index)"
+              :disabled="batchStyleOwner(index) !== undefined && batchStyleOwner(index) !== $index"
+            />
           </el-select>
         </template>
       </el-table-column>
@@ -166,6 +172,8 @@
       <el-button type="primary" @click="applyBatchImages">应用到样式行</el-button>
     </template>
   </el-dialog>
+
+  <el-image-viewer v-if="styleImageViewerUrl" :url-list="[styleImageViewerUrl]" teleported @close="styleImageViewerUrl = ''" />
 
   <el-dialog v-model="pickVisible" title="从样式库挑选" width="820px" append-to-body destroy-on-close>
     <el-alert type="info" :closable="false" show-icon title="挑中的样式以「引用」行加入表格，字段不可改；同一档案里一个样式只能出现一次。" />
@@ -377,6 +385,32 @@ function applyBatchImages() {
   }
   batchVisible.value = false
   ElMessage.success('已把图片应用到选中的样式行')
+}
+
+/** 一个样式行只能挂一张图：已被某张图占用时，其他图片的下拉里置灰；删掉该图即自动释放。 */
+function batchStyleOwner(styleIndex: number) {
+  const owner = batchItems.value.findIndex((item) => item.rows.includes(styleIndex))
+  return owner >= 0 ? owner : undefined
+}
+function batchStyleLabel(style: any, index: number, current: number) {
+  const base = style.name || `第 ${index + 1} 行（未填名称）`
+  const owner = batchStyleOwner(index)
+  if (owner === undefined || owner === current) return base
+  return `${base}（已被 ${batchItems.value[owner].name} 占用）`
+}
+
+/** 引用行的图片随样式库走：点「随样式」查看该样式的样式图片。 */
+const styleImageViewerUrl = ref('')
+async function previewStyleImage(row: any) {
+  if (!row?.styleId) return
+  try {
+    const result: any = await filmModelApi.styleDetail(Number(row.styleId))
+    const fileId = Number(result?.data?.imageFileId || 0)
+    if (!fileId) return ElMessage.info('该样式还未上传样式图片')
+    styleImageViewerUrl.value = attachmentApi.downloadUrl(fileId)
+  } catch (error: any) {
+    ElMessage.error(error?.message || '样式图片加载失败')
+  }
 }
 
 // 从样式库挑选：不限制启用状态，同一档案不重复加入。
