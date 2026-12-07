@@ -480,21 +480,23 @@ function onStyleSaved(style: any, previousFilmIds: number[]) {
   else rows.value.push(row)
 }
 
+function stylePayloadRows() {
+  return rows.value.filter((row) => row.styleId || (row.name && String(row.name).trim()))
+}
+
 function stylePayload() {
-  return rows.value
-    .filter((row) => row.styleId || (row.name && String(row.name).trim()))
-    .map((row) =>
-      row.styleId
-        ? { styleId: Number(row.styleId) }
-        : {
-            name: String(row.name).trim(),
-            productId: row.productId || undefined,
-            colorNo: row.colorNo?.trim() || undefined,
-            printSide: row.printSide || undefined,
-            finish: row.finish?.trim() || undefined,
-            mesh: row.mesh || undefined,
-          },
-    )
+  return stylePayloadRows().map((row) =>
+    row.styleId
+      ? { styleId: Number(row.styleId) }
+      : {
+          name: String(row.name).trim(),
+          productId: row.productId || undefined,
+          colorNo: row.colorNo?.trim() || undefined,
+          printSide: row.printSide || undefined,
+          finish: row.finish?.trim() || undefined,
+          mesh: row.mesh || undefined,
+        },
+  )
 }
 
 async function uploadDesign(targetFilmId: number, file: File) {
@@ -502,32 +504,50 @@ async function uploadDesign(targetFilmId: number, file: File) {
   return Number(uploaded?.data)
 }
 
-/** 图片只能在样式建好后上传：同一张图归多行时只上传一次、共用同一附件 ID。 */
-async function uploadRowImages(targetRows: any[], orderedStyleIds: number[], done: number) {
-  const uploaded = new Map<any, number>()
-  for (let index = 0; index < targetRows.length; index += 1) {
-    const row: any = targetRows[index]
-    const styleId = orderedStyleIds[index + done]
-    if (!row?.image || !styleId || row.styleId) continue
-    let fileId = uploaded.get(row.image)
-    if (!fileId) {
-      const result: any = await attachmentApi.upload(row.image.file, 'film-style', styleId)
-      fileId = Number(result?.data || 0)
-      if (fileId) uploaded.set(row.image, fileId)
-    }
-    if (fileId)
+/**
+ * 保存后按行绑定图片：保存接口按入参顺序返回 styleIds，行号一一对应，不再按「新建行」重新数字。
+ * revision 取该行当前值再用——写死 0 会被判「样式已变化」；已启用/停用的样式按规则不能换图，跳过并提示。
+ */
+async function bindRowImages(styleIds: number[], includeNewRows: boolean) {
+  const payloadRows = stylePayloadRows()
+  const skipped: string[] = []
+  const failed: string[] = []
+  for (let index = 0; index < payloadRows.length; index += 1) {
+    const row: any = payloadRows[index]
+    const styleId = Number(styleIds[index] || 0)
+    if (!row?.image?.file || !styleId) continue
+    if (!includeNewRows && !row.styleId) continue // 新建行的图片由建档接口同事务绑定
+    try {
+      const detail: any = await filmModelApi.styleDetail(styleId)
+      const style = detail?.data || {}
+      if (style.status !== styleStatusEnum.DRAFT.value) {
+        skipped.push(`${style.styleNo || row.name}（${styleStatusEnum.getLabel(style.status)}）`)
+        continue
+      }
+      const uploaded: any = await attachmentApi.upload(row.image.file, 'film-style', styleId)
+      const fileId = Number(uploaded?.data || 0)
+      if (!fileId) {
+        failed.push(style.styleNo || row.name)
+        continue
+      }
       await filmModelApi.updateStyle(styleId, {
-        name: String(row.name).trim(),
-        productId: row.productId || undefined,
-        colorNo: row.colorNo?.trim() || undefined,
-        printSide: row.printSide || undefined,
-        finish: row.finish?.trim() || undefined,
-        mesh: row.mesh || undefined,
+        name: style.name,
+        productId: style.productId ?? undefined,
+        colorNo: style.colorNo ?? undefined,
+        inkNo: style.inkNo ?? undefined,
+        inkMaterialId: style.inkMaterialId ?? undefined,
+        printSide: style.printSide ?? undefined,
+        finish: style.finish ?? undefined,
+        mesh: style.mesh ?? undefined,
         imageFileId: fileId,
-        clearImage: false,
-        expectedRevision: 0,
+        expectedRevision: Number(style.revision ?? 0),
       })
+    } catch (error: any) {
+      failed.push(`${row.name || styleId}（${error?.message || '上传失败'}）`)
+    }
   }
+  if (skipped.length) ElMessage.warning(`以下样式已启用或停用，图片不能更换：${skipped.join('、')}`)
+  if (failed.length) ElMessage.error(`以下样式的图片没存上，请重试：${failed.join('、')}`)
 }
 
 async function save() {
@@ -561,7 +581,7 @@ async function saveCreate() {
     body.append('design', designFile)
     if (form.kind === 'LEAF') {
       // 图片下标对应 command.styles 的行号；服务端按同一顺序取 styleIds 绑定。
-      const payloadRows = rows.value.filter((row) => row.styleId || (row.name && String(row.name).trim()))
+      const payloadRows = stylePayloadRows()
       const slots: number[] = []
       payloadRows.forEach((row, index) => {
         if (row.styleId || !row.image?.file) return
@@ -570,7 +590,8 @@ async function saveCreate() {
       })
       body.append('imageSlots', JSON.stringify(slots))
     }
-    await filmModelApi.createFilmWithFiles(body)
+    const created: any = await filmModelApi.createFilmWithFiles(body)
+    await bindRowImages((created?.data?.styleIds || []).map((id: any) => Number(id)), false)
     close()
     ElMessage.success('档案已创建')
     emit('saved')
@@ -595,9 +616,8 @@ async function saveEdit() {
       styles,
       expectedRevision: revision.value,
     })
-    // 编辑时新建行的图片：update 只返回新建样式的 styleIds（按入参顺序）。
-    const createdIds: number[] = (updated?.data?.styleIds || []).map((id: any) => Number(id))
-    if (createdIds.length) await uploadRowImages(rows.value.filter((row) => !row.styleId && row.name), createdIds, 0)
+    // 图片按行绑定：update 按入参顺序返回全部样式的 styleIds（含引用行），与行号一一对应。
+    await bindRowImages((updated?.data?.styleIds || []).map((id: any) => Number(id)), true)
     close()
     ElMessage.success('档案已保存')
     emit('saved')
