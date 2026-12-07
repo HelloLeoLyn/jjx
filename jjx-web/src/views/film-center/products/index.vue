@@ -147,22 +147,14 @@
       </div>
     </div>
 
-    <el-dialog
+    <AppDialog
       v-model="createVisible"
-      :fullscreen="createFullscreen"
-      width="1080px"
+      title="新建菲林"
+      width="min(1180px, 96vw)"
       append-to-body
       :close-on-click-modal="false"
     >
-      <template #header>
-        <div class="dialog-head">
-          <span class="dialog-title">新建菲林</span>
-          <el-button link type="primary" size="small" @click="createFullscreen = !createFullscreen">
-            {{ createFullscreen ? '还原' : '最大化' }}
-          </el-button>
-        </div>
-      </template>
-      <el-form label-width="88px">
+      <el-form label-width="110px">
         <el-form-item label="产品" required>
           <el-select
             v-model="form.productCode"
@@ -256,24 +248,15 @@
         <el-button @click="createVisible = false">取消</el-button>
         <el-button type="primary" @click="submitCreate">建档并发布 V1</el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
 
-    <el-dialog
+    <AppDialog
       v-model="styleEditVisible"
-      :fullscreen="styleEditFullscreen"
-      width="720px"
+      title="编辑色版"
       append-to-body
       :close-on-click-modal="false"
     >
-      <template #header>
-        <div class="dialog-head">
-          <span class="dialog-title">编辑色版</span>
-          <el-button link type="primary" size="small" @click="styleEditFullscreen = !styleEditFullscreen">
-            {{ styleEditFullscreen ? '还原' : '最大化' }}
-          </el-button>
-        </div>
-      </template>
-      <el-form label-width="88px">
+      <el-form label-width="110px">
         <el-form-item label="色版名称" required>
           <el-input v-model="styleEditForm.name" maxlength="100" />
         </el-form-item>
@@ -308,24 +291,15 @@
         <el-button @click="styleEditVisible = false">取消</el-button>
         <el-button type="primary" @click="submitStyleEdit">保存</el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
 
-    <el-dialog
+    <AppDialog
       v-model="filmEditVisible"
-      :fullscreen="filmEditFullscreen"
-      width="720px"
+      title="编辑菲林"
       append-to-body
       :close-on-click-modal="false"
     >
-      <template #header>
-        <div class="dialog-head">
-          <span class="dialog-title">编辑菲林</span>
-          <el-button link type="primary" size="small" @click="filmEditFullscreen = !filmEditFullscreen">
-            {{ filmEditFullscreen ? '还原' : '最大化' }}
-          </el-button>
-        </div>
-      </template>
-      <el-form label-width="88px">
+      <el-form label-width="110px">
         <el-form-item label="菲林名称">
           <el-input v-model="filmEditForm.name" maxlength="100" />
         </el-form-item>
@@ -346,7 +320,7 @@
         <el-button @click="filmEditVisible = false">取消</el-button>
         <el-button type="primary" @click="submitFilmEdit">保存</el-button>
       </template>
-    </el-dialog>
+    </AppDialog>
   </div>
 </template>
 
@@ -355,6 +329,7 @@ import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import DemoValue from '../components/DemoValue.vue'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
+import AppDialog from '@/components/common-ui/AppDialog.vue'
 import {
   FILM_CANDIDATE_PRODUCTS,
   availableCopiesForStyle,
@@ -411,7 +386,6 @@ function openDetail(style: FilmStyle) {
 /* 新建菲林（原型 dev-20261208-001）：一张表单建主档 + 首版 V1，不写库 */
 const candidates = FILM_CANDIDATE_PRODUCTS
 const createVisible = ref(false)
-const createFullscreen = ref(false)
 const form = reactive({
   productCode: '',
   filmName: '',
@@ -529,7 +503,6 @@ function submitCreate() {
 
 /* 编辑色版（原型）：只改主数据与图案，不产生新版本 */
 const styleEditVisible = ref(false)
-const styleEditFullscreen = ref(false)
 const styleEditForm = reactive({
   styleId: '',
   name: '',
@@ -579,7 +552,6 @@ function copyStyleRow(style: FilmStyle) {
 
 /* 编辑菲林（原型）：名称/类别/母图 */
 const filmEditVisible = ref(false)
-const filmEditFullscreen = ref(false)
 const filmEditForm = reactive({ name: '', category: '', designImage: '' })
 
 function openEditFilm() {
@@ -648,16 +620,6 @@ defineExpose({
 .card-title-actions {
   float: right;
   font-weight: 400;
-}
-.dialog-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.dialog-title {
-  font-weight: 600;
-  color: #303133;
 }
 .design-image,
 .plate-image {
