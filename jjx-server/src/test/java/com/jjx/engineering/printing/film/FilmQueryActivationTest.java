@@ -17,11 +17,16 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class FilmQueryActivationTest {
-    private List<String> activationIssues(Object deleted) {
+    private List<String> activationIssues(Object deleted, boolean omitMeshAndFilm) {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        Map<String, Object> style = new HashMap<>();
+        style.put("name", "正面");
+        style.put("colorNo", "黑色");
+        if (!omitMeshAndFilm) style.put("mesh", 300);
+        style.put("productId", 5L);
+        style.put("imageFileId", 88L);
         when(jdbc.queryForList(contains("FROM style WHERE style_id=?"), eq(11L)))
-                .thenReturn(List.of(Map.of("name", "正面", "colorNo", "黑色", "mesh", 300,
-                        "productId", 5L, "imageFileId", 88L)));
+                .thenReturn(List.of(style));
         when(jdbc.queryForList(contains("FROM product WHERE product_id=?"), eq(5L)))
                 .thenReturn(List.of(Map.of("machine_model", "YL-001",
                         "product_status", ProductEnums.Status.RELEASED.getValue())));
@@ -34,21 +39,25 @@ class FilmQueryActivationTest {
         when(jdbc.queryForList(contains("FROM sys_attachment WHERE id=?"), eq(88L)))
                 .thenReturn(List.of(attachment));
         when(jdbc.queryForList(anyString(), eq(Long.class), eq(11L)))
-                .thenReturn(List.of(21L));
+                .thenReturn(omitMeshAndFilm ? List.of() : List.of(21L));
         when(jdbc.queryForList(contains("FROM film WHERE film_id IN"), eq(21L)))
                 .thenReturn(List.of(Map.of("status", "ACTIVE")));
         return new FilmQuery(jdbc).styleActivationIssues(11L);
     }
 
     @Test void activeImageAcceptsJdbcBooleanAndNumericZero() {
-        assertTrue(activationIssues(false).isEmpty());
-        assertTrue(activationIssues(0).isEmpty());
+        assertTrue(activationIssues(false, false).isEmpty());
+        assertTrue(activationIssues(0, false).isEmpty());
+    }
+
+    @Test void meshAndFilmAssociationAreOptionalForActivation() {
+        assertTrue(activationIssues(false, true).isEmpty());
     }
 
     @Test void deletedOrUnknownImageStillBlocksActivation() {
         var invalid = List.of("样式图片无效，请重新上传");
-        assertEquals(invalid, activationIssues(true));
-        assertEquals(invalid, activationIssues(1));
-        assertEquals(invalid, activationIssues(null));
+        assertEquals(invalid, activationIssues(true, false));
+        assertEquals(invalid, activationIssues(1, false));
+        assertEquals(invalid, activationIssues(null, false));
     }
 }

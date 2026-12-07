@@ -406,7 +406,8 @@ class StyleDisableImpactTransactionTest {
                 () -> tx.execute(s -> films.activateStyle(9, new FilmCommands.Activate(0, null))));
         assertTrue(error.getMessage().contains("色号未填写"));
         assertTrue(error.getMessage().contains("样式图片未上传"));
-        assertTrue(error.getMessage().contains("未关联菲林档案"));
+        assertFalse(error.getMessage().contains("目数未填写"));
+        assertFalse(error.getMessage().contains("未关联菲林档案"));
         assertEquals("DRAFT", query.style(9).get("status"));
         assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM engineering_resource_maintenance WHERE resource_id=9", Integer.class));
     }

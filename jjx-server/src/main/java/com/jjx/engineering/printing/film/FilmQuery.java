@@ -136,7 +136,6 @@ public class FilmQuery {
         if (style == null) return List.of("样式不存在");
         if (Objects.toString(style.get("name"), "").isBlank()) issues.add("样式名称未填写");
         if (Objects.toString(style.get("colorNo"), "").isBlank()) issues.add("色号未填写");
-        if (!(style.get("mesh") instanceof Number mesh) || mesh.intValue() <= 0) issues.add("目数未填写");
         Object productId = style.get("productId");
         if (!(productId instanceof Number product)) issues.add("未关联产品");
         else {
@@ -163,8 +162,7 @@ public class FilmQuery {
                 issues.add("样式图片无效，请重新上传");
         }
         var filmIds = filmIdsOfStyle(styleId);
-        if (filmIds.isEmpty()) issues.add("未关联菲林档案");
-        else {
+        if (!filmIds.isEmpty()) {
             var statuses = jdbc.queryForList("SELECT status FROM film WHERE film_id IN (" + marks(filmIds.size()) + ")", filmIds.toArray());
             if (statuses.stream().noneMatch(row -> "ACTIVE".equals(row.get("status"))))
                 issues.add("关联菲林档案均不可用");
