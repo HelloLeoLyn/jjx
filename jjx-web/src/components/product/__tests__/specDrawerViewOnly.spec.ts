@@ -43,14 +43,15 @@ import { loadDocset, renderFile } from '@/views/engineering/product-spec/compone
 
 const auth = vi.hoisted(() => ({
   userId: 7,
-  perms: ['product:edit', 'engineering:bom:edit', 'engineering:routing:edit'],
+  perms: ['product:edit', 'engineering:spec:edit', 'engineering:bom:edit', 'engineering:routing:edit'],
 }))
 vi.mock('@/store/modules/user', () => ({
   useUserStore: () => ({
     userId: auth.userId,
     permissions: ['*'],
     roles: [],
-    hasPermission: (permission: string) => auth.perms.includes(permission),
+    hasPermission: (permission: string) =>
+      auth.perms.includes('*') || auth.perms.includes(permission),
   }),
 }))
 vi.mock('@/api/product', () => ({
@@ -140,7 +141,7 @@ const wrappers: any[] = []
 beforeEach(() => {
   vi.clearAllMocks()
   auth.userId = 7
-  auth.perms = ['product:edit', 'engineering:bom:edit', 'engineering:routing:edit']
+  auth.perms = ['product:edit', 'engineering:spec:edit', 'engineering:bom:edit', 'engineering:routing:edit']
   localStorage.clear()
   vi.stubGlobal('crypto', {})
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
@@ -207,8 +208,10 @@ describe('抽屉只读/继续制定完整回归', () => {
     expect(wrapper.find('.route-stub').attributes('data-editable')).toBe('false')
     expect(wrapper.find('.print-stub').attributes('data-readonly')).toBe('true')
     await wrapper.setProps({ viewOnly: false })
-    expect(editButtons(wrapper)).toHaveLength(5)
-    expect(wrapper.find('.route-stub').attributes('data-editable')).toBe('true')
+    // 项目材料「编辑」只在原模式出现（任务码 dev-20261205-016），方案模式默认不可编辑。
+    expect(editButtons(wrapper)).toHaveLength(4)
+    // 工艺路线在规范页始终只读，只给「去工艺路线维护」。
+    expect(wrapper.find('.route-stub').attributes('data-editable')).toBe('false')
     expect(wrapper.find('.print-stub').attributes('data-readonly')).toBe('false')
     await wrapper.find('.spec-top-col .section-heading button').trigger('click')
     expect(wrapper.find('.structure-stub').attributes('data-editable')).toBe('true')

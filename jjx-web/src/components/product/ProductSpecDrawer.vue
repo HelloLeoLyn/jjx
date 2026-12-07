@@ -9,6 +9,27 @@
     :before-close="closeSpec"
   >
     <div v-loading="detailLoading" class="spec-body">
+      <div v-if="attachmentDraftDirty" class="draft-bar">
+        <el-alert
+          type="warning"
+          :closable="false"
+          show-icon
+          title="工程附件草稿有未保存修改：保存后才会随规范生效，也可以放弃改动。"
+        >
+          <el-button
+            type="primary"
+            size="small"
+            :loading="attachmentSaving"
+            :disabled="attachmentSaving"
+            @click="saveAttachmentDraft"
+            >保存草稿</el-button
+          >
+          <el-button size="small" :disabled="attachmentSaving" @click="discardAttachmentDraft"
+            >放弃改动</el-button
+          >
+        </el-alert>
+      </div>
+
       <ProductSpecHeader
         :meta="specMeta"
         :version-id="selectedVersionId"
@@ -559,13 +580,20 @@ function collectSpecGuardStates(): SpecGuardState[] {
       reasons: ['工程附件草稿正在上传/保存'],
     })
   } else if (draftSession.dirty.value) {
-    // 草稿没有单独的“放弃”API，硬拦并提示先在作业规范内保存，避免切走静默丢失。
+    // 任务码 dev-20261207-007：附件草稿可保存也可放弃，不再硬拦。
     states.push({
       area: '工程附件草稿',
       dirty: true,
       busy: false,
-      hardBlock: true,
-      reasons: ['工程附件草稿有未保存修改，请先在作业规范内保存'],
+      reasons: ['工程附件草稿有未保存修改'],
+      saveIfDirty: async () => {
+        await saveAttachmentDraft()
+        return !draftSession.dirty.value
+      },
+      discardIfDirty: () => {
+        draftSession.session.pending.value = []
+        void draftSession.load(true)
+      },
     })
   }
   if (drawingBusy.value) {
@@ -662,6 +690,34 @@ const productCode = computed(() => detail.value?.product?.productCode || '')
 
 const productId = computed(() => Number(detail.value?.product?.productId || 0))
 const draftSession = useWorkSpecAttachmentSession(productId, productCode)
+// 附件草稿未保存时（任务码 dev-20261207-007）：允许进入抽屉，在顶部直接保存或放弃，不再靠离场守卫死锁。
+const attachmentDraftDirty = computed(() => !!draftSession?.dirty?.value)
+const attachmentSaving = ref(false)
+async function saveAttachmentDraft() {
+  if (attachmentSaving.value) return
+  attachmentSaving.value = true
+  try {
+    await draftSession.save()
+    ElMessage.success('工程附件草稿已保存')
+  } catch (error: any) {
+    ElMessage.error(error?.message || '保存失败，请稍后重试')
+  } finally {
+    attachmentSaving.value = false
+  }
+}
+async function discardAttachmentDraft() {
+  try {
+    await ElMessageBox.confirm('放弃未保存的附件增删、排序与类型改动？', '放弃改动', {
+      type: 'warning',
+      confirmButtonText: '放弃',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  draftSession.session.pending.value = []
+  await draftSession.load(true)
+}
 let requestVersion = 0
 async function refreshSpecSources() {
   if (!productId.value) return
@@ -681,7 +737,6 @@ async function open(id: number, versionId?: number, options?: { readOnly?: boole
   if (
     versionBusy.value ||
     draftSession.busy.value ||
-    draftSession.dirty.value ||
     drawingBusy.value ||
     workSpecBusy.value ||
     colorCheckBusy.value
@@ -1037,5 +1092,8 @@ defineExpose({ open })
   color: #909399;
   font-size: 12px;
   margin: 6px 0 2px;
+}
+.draft-bar {
+  margin: 8px 0;
 }
 </style>
