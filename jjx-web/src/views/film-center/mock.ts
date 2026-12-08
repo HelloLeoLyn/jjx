@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import type { FilmInkHistoryItem } from '@/api/product/film'
 import {
   FilmCenterChangeStatusEnum as ChangeStatus,
   FilmCenterCopyStateEnum as CopyState,
@@ -1390,10 +1391,15 @@ export interface NewFilmStyleInput {
   mesh: number
   /** 色版图案（原型用 dataURL，真接口用附件ID） */
   image: string
+  /** 油墨：可从该色号历史油墨一键填入，不自动改已有输入 */
+  inkNo?: string
 }
 
 export interface FilmDraftStyle extends NewFilmStyleInput {
   key: number
+  /** 按色号查到的历史油墨（只读参考，不参与保存快照） */
+  inkHistory?: FilmInkHistoryItem[]
+  inkLoading?: boolean
 }
 
 export interface FilmBatchImage {

@@ -32,6 +32,10 @@
 .film-input-dialog .el-dialog__body .table-note { font-size: 15px; line-height: 24px; }
 .film-input-dialog .create-add-row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
 .film-input-dialog .create-add-row .el-button + .el-button { margin-left: 0; }
+/* 历史油墨下拉项：油墨名 + 最近使用时间（浮层在 body，用独立 popper 类）。 */
+.film-ink-history-popover .el-dropdown-menu__item { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 260px; }
+.film-ink-history-popover .ink-history-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.film-ink-history-popover .ink-history-meta { color: var(--el-text-color-secondary); font-size: 13px; white-space: nowrap; }
 /* 下拉浮层传送到 body，使用独立类名承接同一套操作尺寸。 */
 .film-input-options .el-select-dropdown__item {
   font-size: 16px;

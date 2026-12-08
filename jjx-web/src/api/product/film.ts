@@ -1,8 +1,19 @@
 import request from '@/utils/request'
+import type { R } from '@/types'
+
+/** 新建菲林按色号带出的历史油墨（只读；任务码 dev-20261208-125）。 */
+export interface FilmInkHistoryItem {
+  batchId: number
+  tankNo: string
+  inkNo: string
+  usedAt: string
+}
 
 /** 菲林档案、样式与实体底片 API。 */
 export const filmModelApi = {
   filmPlates: (params: { filmId: number; filmStyleJson: string; requirements?: string }) => request.get('/engineering/printing/film-plates', { params }),
+  /** 色号历史油墨：精确匹配，最多 5 条；无记录返回空数组。 */
+  inkHistory: (colorNo: string) => request.get<R<FilmInkHistoryItem[]>>('/engineering/printing/film-ink-history', { params: { colorNo } }),
   copyEngineering: (copyId: number) => request.get(`/engineering/printing/film-copies/${copyId}/engineering`),
   films: (params: { keyword?: string; status?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/films', { params }),

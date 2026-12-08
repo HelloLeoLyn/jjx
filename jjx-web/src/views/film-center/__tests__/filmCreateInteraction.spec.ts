@@ -10,9 +10,10 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 const api = vi.hoisted(() => ({
   createProductArchive: vi.fn(),
   listProductPage: vi.fn(),
+  inkHistory: vi.fn(),
 }))
 vi.mock('@/api/product/film', () => ({
-  filmModelApi: { createProductArchive: api.createProductArchive },
+  filmModelApi: { createProductArchive: api.createProductArchive, inkHistory: api.inkHistory },
 }))
 vi.mock('@/api/product', () => ({ listProductPage: api.listProductPage }))
 
@@ -24,6 +25,7 @@ beforeEach(() => {
   api.createProductArchive.mockResolvedValue({
     data: { filmId: 10, filmNo: 'FL-2612-0001', versionNo: 1, status: 'PUBLISHED' },
   })
+  api.inkHistory.mockReset().mockResolvedValue({ data: [] })
 })
 
 function openCreate() {
@@ -94,6 +96,7 @@ describe('新建菲林上传与色版表格', () => {
     await selectImage(uploads[1].find('input[type="file"]'), '覆黑.png')
     await vi.waitFor(() => expect(state.form.rows[0].image).toBeTruthy())
     expect(uploads[1].text()).toContain('已选：覆黑.png')
+    state.form.rows[0].inkNo = '黑墨'
     await state.submitCreate()
 
     expect(api.createProductArchive).toHaveBeenCalledTimes(1)
@@ -101,11 +104,40 @@ describe('新建菲林上传与色版表格', () => {
     expect(JSON.parse(String(body.get('command')))).toMatchObject({
       productId: 1,
       filmName: '抽屉盒',
-      styles: [{ name: '覆黑', colorNo: '9001', printSide: '丝印', mesh: 300 }],
+      styles: [{ name: '覆黑', colorNo: '9001', inkNo: '黑墨', printSide: '丝印', mesh: 300 }],
     })
     expect(body.get('design')).toBeInstanceOf(File)
     expect(body.getAll('images')).toHaveLength(1)
     expect(body.get('imageSlots')).toBe('[0]')
+    wrapper.unmount()
+  })
+
+  it('按色号带出历史油墨并可一键填入；改色号刷新，空色号不发请求且无记录不报错', async () => {
+    const { wrapper, state } = openCreate()
+    await nextTick()
+    await flushPromises()
+    const row = state.form.rows[0]
+    api.inkHistory.mockResolvedValueOnce({
+      data: [{ batchId: 7, tankNo: 'T-07', inkNo: '黑墨、调墨油', usedAt: '2026-12-08 09:00' }],
+    })
+    row.colorNo = '9001'
+    await state.loadInkHistory(row)
+    expect(api.inkHistory).toHaveBeenLastCalledWith('9001')
+    expect(row.inkHistory).toHaveLength(1)
+
+    state.applyInk(row, '黑墨、调墨油')
+    expect(row.inkNo).toBe('黑墨、调墨油')
+
+    api.inkHistory.mockResolvedValueOnce({ data: [] })
+    row.colorNo = '9002'
+    await state.loadInkHistory(row)
+    expect(row.inkHistory).toEqual([])
+    expect(row.inkLoading).toBe(false)
+
+    const calls = api.inkHistory.mock.calls.length
+    row.colorNo = '   '
+    await state.loadInkHistory(row)
+    expect(api.inkHistory.mock.calls.length).toBe(calls)
     wrapper.unmount()
   })
 })

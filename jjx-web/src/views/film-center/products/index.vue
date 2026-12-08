@@ -356,11 +356,36 @@
             </el-table-column>
             <el-table-column label="色号" min-width="110">
               <template #default="{ row }">
-                <el-input v-model="row.colorNo" size="large" placeholder="如 9001" />
+                <el-input v-model="row.colorNo" size="large" placeholder="如 9001" @change="loadInkHistory(row)" />
               </template>
             </el-table-column>
             <el-table-column label="历史油墨记录" width="115">
-              <template #default>-</template>
+              <template #default="{ row }">
+                <el-dropdown
+                  v-if="row.inkHistory?.length"
+                  trigger="click"
+                  popper-class="film-ink-history-popover"
+                  @command="applyInk(row, $event)"
+                >
+                  <span class="ink-history-current is-pickable" :title="row.inkNo || ''">
+                    {{ row.inkNo || '选择' }}
+                  </span>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item
+                        v-for="item in row.inkHistory"
+                        :key="`${item.batchId}-${item.inkNo}`"
+                        :command="item.inkNo"
+                      >
+                        <span class="ink-history-name">{{ item.inkNo }}</span>
+                        <span class="ink-history-meta">{{ item.usedAt }}</span>
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+                <span v-else-if="row.inkLoading" class="muted">…</span>
+                <span v-else class="ink-history-current" :title="row.inkNo || ''">{{ row.inkNo || '—' }}</span>
+              </template>
             </el-table-column>
             <el-table-column label="印法" min-width="110">
               <template #default="{ row }">
@@ -683,8 +708,10 @@ function pickStyles(ids: string[]) {
   try {
     for (const id of ids) {
       if (added.has(id)) continue
-      form.rows.push({ ...copyFilmStyleInput(id), key: ++rowSeq })
+      const row: FilmDraftStyle = { ...copyFilmStyleInput(id), key: ++rowSeq }
+      form.rows.push(row)
       added.add(id)
+      void loadInkHistory(row)
     }
   } catch (error: any) {
     ElMessage.warning(error?.message || '挑选色版失败')
@@ -708,12 +735,44 @@ function hasFilm(productCode: string): boolean {
 
 function addStyleRow() {
   rowSeq += 1
-  form.rows.push({ key: rowSeq, name: '', colorNo: '', printMethod: '丝印', surface: '', mesh: 300, image: '' })
+  form.rows.push({ key: rowSeq, name: '', colorNo: '', inkNo: '', printMethod: '丝印', surface: '', mesh: 300, image: '' })
 }
 
 function copyRow(row: FilmDraftStyle) {
   rowSeq += 1
-  form.rows.push({ ...row, styleId: undefined, key: rowSeq, name: `${row.name || '色版'}副本` })
+  form.rows.push({
+    ...row,
+    styleId: undefined,
+    key: rowSeq,
+    name: `${row.name || '色版'}副本`,
+    inkHistory: row.inkHistory ? [...row.inkHistory] : undefined,
+  })
+}
+
+/** 历史油墨：按色号精确取最近 5 条；只展示与一键填入，空色号不发请求、无记录不报错。 */
+const inkRequestSeq = new Map<number, number>()
+
+async function loadInkHistory(row: FilmDraftStyle) {
+  const colorNo = (row.colorNo || '').trim()
+  const seq = (inkRequestSeq.get(row.key) || 0) + 1
+  inkRequestSeq.set(row.key, seq)
+  row.inkHistory = []
+  row.inkLoading = false
+  if (!colorNo) return
+  row.inkLoading = true
+  try {
+    const result: any = await filmModelApi.inkHistory(colorNo)
+    if (inkRequestSeq.get(row.key) !== seq) return
+    row.inkHistory = Array.isArray(result?.data) ? result.data : []
+  } catch {
+    if (inkRequestSeq.get(row.key) === seq) row.inkHistory = []
+  } finally {
+    if (inkRequestSeq.get(row.key) === seq) row.inkLoading = false
+  }
+}
+
+function applyInk(row: FilmDraftStyle, inkNo: string) {
+  row.inkNo = inkNo || ''
 }
 
 function removeStyleRow(index: number) {
@@ -789,6 +848,7 @@ async function submitCreate() {
       styles: rows.map((row) => ({
         name: row.name.trim(),
         colorNo: row.colorNo.trim(),
+        inkNo: row.inkNo?.trim() || undefined,
         printSide: row.printMethod || undefined,
         finish: row.surface.trim() || undefined,
         mesh: Number(row.mesh) > 0 ? Number(row.mesh) : undefined,
@@ -1005,6 +1065,8 @@ defineExpose({
   margin-left: 0;
 }
 .create-style-table { width: 100%; min-width: 0; }
+.ink-history-current { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+.ink-history-current.is-pickable { color: var(--el-color-primary); cursor: pointer; }
 .create-style-table :deep(.el-input),
 .create-style-table :deep(.el-select),
 .create-style-table :deep(.el-input-number) { width: 100%; }

@@ -17,6 +17,7 @@ public class FilmEngineeringController {
     private final ScreenService screens;
     private final PrintChainService printChains;
     private final RoutePlateDemandService routeDemand;
+    private final FilmInkHistoryQuery inkHistoryQuery;
 
     /** 印刷链选择器：一行 = 网版/菲林/样式，样式做主表分页（任务码 dev-20261203-020）。 */
     @GetMapping("/style-chains")
@@ -41,6 +42,13 @@ public class FilmEngineeringController {
                                                       @RequestParam(required = false) Integer pageNum,
                                                       @RequestParam(required = false) Integer pageSize) {
         return Result.success(routeDemand.summary(productId, keyword, pageNum, pageSize));
+    }
+
+    /** 新建菲林录色号时带出该色号历史用过的油墨（只读，精确匹配，最多 5 条；任务码 dev-20261208-125）。 */
+    @GetMapping("/film-ink-history")
+    @SaCheckPermission("engineering:film:view")
+    public Result<List<Map<String, Object>>> filmInkHistory(@RequestParam String colorNo) {
+        return Result.success(inkHistoryQuery.recentByColor(colorNo, 5));
     }
 
     /** 按档案列出该档案的菲林版本，供菲林片页按版本 + 样式出片（只读）。 */
