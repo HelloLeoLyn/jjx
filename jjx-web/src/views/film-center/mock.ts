@@ -1391,6 +1391,8 @@ export interface NewFilmStyleInput {
   mesh: number
   /** 色版图案（原型用 dataURL，真接口用附件ID） */
   image: string
+  /** 已落库的图案附件ID；新建草稿为空，删除图片时一并清空（dev-20261208-132） */
+  imageFileId?: number | null
   /** 油墨：可从该色号历史油墨一键填入，不自动改已有输入 */
   inkNo?: string
 }

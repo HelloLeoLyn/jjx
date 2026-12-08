@@ -1,5 +1,26 @@
 <template>
   <el-table :data="rows" size="large" border row-key="key" class="create-style-table">
+    <el-table-column label="图片预览" width="76" align="center">
+      <template #default="{ row }">
+        <div v-if="row.image" class="style-image-preview">
+          <el-image
+            :src="row.image"
+            :preview-src-list="[row.image]"
+            preview-teleported
+            fit="cover"
+            class="style-thumb"
+          />
+          <button
+            type="button"
+            class="style-thumb-remove"
+            title="删除图片"
+            aria-label="删除图片"
+            @click.stop="emit('remove-image', row)"
+          >×</button>
+        </div>
+        <span v-else class="muted">未上传</span>
+      </template>
+    </el-table-column>
     <el-table-column label="名称" min-width="165">
       <template #default="{ row }">
         <el-tag v-if="row.styleId" size="large" type="info">库中复制</el-tag>
@@ -58,31 +79,39 @@
         <el-input-number v-model="row.mesh" size="large" :min="0" :max="10000" controls-position="right" style="width: 100%" />
       </template>
     </el-table-column>
-    <el-table-column label="色版图片" width="140" align="center">
-      <template #default="{ row }">
-        <FilmImageUpload :key="`upload-${row.key}-${row.imageRevision || 0}`" v-model="row.image" compact />
-        <el-button v-if="showCrop" link type="primary" size="small" :disabled="!designImage || disabled" @click="emit('crop', row)">从母图裁剪</el-button>
-      </template>
-    </el-table-column>
-    <el-table-column v-if="showActions" label="操作" width="130" align="center">
+    <el-table-column label="操作" width="200" align="center">
       <template #default="{ row, $index }">
-        <el-button link type="primary" size="large" @click="emit('copy', row)">复制</el-button>
-        <el-button link type="danger" size="large" @click="emit('remove', $index)">删除</el-button>
+        <FilmStyleImageActions
+          :key="`image-${row.key}-${row.imageRevision || 0}`"
+          :model-value="row.image"
+          :disabled="disabled"
+          @update:model-value="row.image = $event"
+          @preview="previewImage = row.image"
+          @remove="emit('remove-image', row)"
+        />
+        <el-button v-if="showCrop" link type="primary" size="small" :disabled="!designImage || disabled" @click="emit('crop', row)">从母图裁剪</el-button>
+        <template v-if="showActions">
+          <el-button link type="primary" size="small" @click="emit('copy', row)">复制</el-button>
+          <el-button link type="danger" size="small" @click="emit('remove', $index)">删行</el-button>
+        </template>
       </template>
     </el-table-column>
   </el-table>
+  <el-image-viewer v-if="previewImage" :url-list="[previewImage]" teleported @close="previewImage = ''" />
 </template>
 
 <script setup lang="ts">
-import FilmImageUpload from './FilmImageUpload.vue'
+import { ref } from 'vue'
+import FilmStyleImageActions from './FilmStyleImageActions.vue'
 import type { FilmDraftStyle } from '../mock'
 
-/** imageRevision 只用于换 key 重挂载上传组件，跟随页面既有写法存在行对象上。 */
+/** imageRevision 只用于换 key 重挂载图片操作组件，跟随页面既有写法存在行对象上。 */
 export type FilmStyleEditorRow = FilmDraftStyle & { imageRevision?: number }
 
 /**
  * 新建菲林 / 新建色版行共用的色版行编辑表格（任务码 dev-20261208-135）。
- * 行字段与操作全部交给父级处理：图片读取、历史油墨、母图裁剪、复制删除都不在这里落库。
+ * 任务码 dev-20261208-132：图片预览独立成第一列且只读，上传/换图/删除/预览收进「操作」列组件，
+ * 缩略图右上角 × 与操作列删除共用父级清理逻辑。行字段与操作全部交给父级处理，不在这里落库。
  */
 withDefaults(defineProps<{
   rows: FilmStyleEditorRow[]
@@ -95,10 +124,13 @@ withDefaults(defineProps<{
 const emit = defineEmits<{
   copy: [row: FilmStyleEditorRow]
   remove: [index: number]
+  'remove-image': [row: FilmStyleEditorRow]
   crop: [row: FilmStyleEditorRow]
   'color-change': [row: FilmStyleEditorRow]
   ink: [row: FilmStyleEditorRow, inkNo: string]
 }>()
+
+const previewImage = ref('')
 </script>
 
 <style scoped>
@@ -108,5 +140,23 @@ const emit = defineEmits<{
 .create-style-table :deep(.el-input-number) { width: 100%; }
 .ink-history-current { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
 .ink-history-current.is-pickable { color: var(--el-color-primary); cursor: pointer; }
+.style-image-preview { position: relative; width: 48px; height: 48px; margin: 0 auto; }
+.style-thumb { width: 48px; height: 48px; border-radius: 4px; border: 1px solid var(--el-border-color-light); }
+.style-thumb-remove {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--el-color-danger);
+  color: #fff;
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.style-thumb-remove:hover { background: var(--el-color-danger-dark-2); }
 .muted { color: #909399; font-size: 12px; }
 </style>

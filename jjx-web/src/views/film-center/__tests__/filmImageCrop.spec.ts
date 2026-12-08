@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CropDialog from '../components/FilmImageCropDialog.vue'
 import Products from '../products/index.vue'
-import FilmImageUpload from '../components/FilmImageUpload.vue'
+import FilmStyleImageActions from '../components/FilmStyleImageActions.vue'
 import type { FilmCropResult } from '../components/filmImageCrop'
 
 vi.mock('vue-router', () => ({
@@ -305,7 +305,7 @@ describe('新建菲林裁剪接线与随单上传', () => {
       onload: (() => void) | null = null
       readAsDataURL() { pending = this }
     })
-    const input = wrapper.findAllComponents(FilmImageUpload).at(-1)!.find('input[type="file"]')
+    const input = wrapper.findAllComponents(FilmStyleImageActions).at(-1)!.find('input[type="file"]')
     Object.defineProperty(input.element, 'files', { value: [new File(['old'], '旧图.png', { type: 'image/png' })], configurable: true })
     await input.trigger('change')
     vi.stubGlobal('FileReader', NativeReader)

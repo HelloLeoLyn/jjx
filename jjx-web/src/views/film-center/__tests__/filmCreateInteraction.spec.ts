@@ -1,8 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ElMessage } from 'element-plus'
 import Products from '../products/index.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
+import FilmStyleImageActions from '../components/FilmStyleImageActions.vue'
 import { resetFilmDemoData } from '../mock'
 
 vi.mock('vue-router', () => ({
@@ -62,8 +64,8 @@ describe('新建菲林上传与色版表格', () => {
     const table = dialog.find('.create-style-table')
     const columns = table.findAllComponents({ name: 'ElTableColumn' })
     expect(columns.map((column) => [column.props('label'), column.props('width') || column.props('minWidth')])).toEqual([
-      ['名称', '165'], ['色号', '110'], ['历史油墨记录', '115'], ['印法', '110'],
-      ['表面效果', '120'], ['目数', '120'], ['色版图片', '140'], ['操作', '130'],
+      ['图片预览', '76'], ['名称', '165'], ['色号', '110'], ['历史油墨记录', '115'], ['印法', '110'],
+      ['表面效果', '120'], ['目数', '120'], ['操作', '200'],
     ])
     const tableComponent = dialog.findComponent({ name: 'ElTable' })
     expect(tableComponent.props('fit')).not.toBe(false)
@@ -85,9 +87,12 @@ describe('新建菲林上传与色版表格', () => {
     state.onProductChange('P-2612-003')
     state.form.rows[0].name = '覆黑'
     await flushPromises()
-    const uploads = wrapper.find('[aria-label="新建菲林"]').findAllComponents(FilmImageUpload)
-    expect(uploads).toHaveLength(2)
-    await selectImage(uploads[0].find('input[type="file"]'), '母图.png')
+    const dialog = wrapper.find('[aria-label="新建菲林"]')
+    const designUpload = dialog.findAllComponents(FilmImageUpload)
+    expect(designUpload).toHaveLength(1)
+    const rowUploads = dialog.findAllComponents(FilmStyleImageActions)
+    expect(rowUploads).toHaveLength(1)
+    await selectImage(designUpload[0].find('input[type="file"]'), '母图.png')
     await vi.waitFor(() => expect(state.form.designImage).toBeTruthy())
 
     await state.submitCreate()
@@ -97,9 +102,9 @@ describe('新建菲林上传与色版表格', () => {
     await state.submitCreate()
     expect(api.createProductArchive).not.toHaveBeenCalled()
 
-    await selectImage(uploads[1].find('input[type="file"]'), '覆黑.png')
+    await selectImage(rowUploads[0].find('input[type="file"]'), '覆黑.png')
     await vi.waitFor(() => expect(state.form.rows[0].image).toBeTruthy())
-    expect(uploads[1].text()).toContain('已选：覆黑.png')
+    expect(dialog.find('.style-thumb').exists()).toBe(true)
     state.form.rows[0].inkNo = '黑墨'
     await state.submitCreate()
 
@@ -113,6 +118,35 @@ describe('新建菲林上传与色版表格', () => {
     expect(body.get('design')).toBeInstanceOf(File)
     expect(body.getAll('images')).toHaveLength(1)
     expect(body.get('imageSlots')).toBe('[0]')
+    wrapper.unmount()
+  })
+
+  it('图片预览独立在第一列且只读，图片操作收在操作列；点缩略图 × 清空该行图片并提示', async () => {
+    const success = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({} as any))
+    const { wrapper, state } = openCreate()
+    await nextTick()
+    await flushPromises()
+    const dialog = wrapper.find('[aria-label="新建菲林"]')
+    const table = dialog.find('.create-style-table')
+    const cells = table.find('.el-table__row').findAll('td')
+    expect(cells[0].text()).toContain('未上传')
+    expect(cells[0].findAll('input[type="file"]')).toHaveLength(0)
+    expect(cells[0].findAll('button').map((item) => item.text())).not.toContain('上传')
+    expect(cells[cells.length - 1].text()).toContain('上传')
+    expect(cells[cells.length - 1].text()).toContain('预览')
+    expect(cells[cells.length - 1].text()).toContain('删除')
+
+    const actions = dialog.findAllComponents(FilmStyleImageActions)
+    await selectImage(actions[0].find('input[type="file"]'), '覆黑.png')
+    await vi.waitFor(() => expect(state.form.rows[0].image).toBeTruthy())
+    expect(table.find('.style-thumb').exists()).toBe(true)
+
+    state.form.rows[0].imageFileId = 601
+    await table.find('.style-thumb-remove').trigger('click')
+    expect(state.form.rows[0].image).toBe('')
+    expect(state.form.rows[0].imageFileId).toBeNull()
+    expect(success).toHaveBeenCalledWith('已删除该行色版图片，可重新上传')
+    expect(table.find('.style-thumb').exists()).toBe(false)
     wrapper.unmount()
   })
 

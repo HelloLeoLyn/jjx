@@ -3,7 +3,7 @@ import { nextTick } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ElMessage } from 'element-plus'
 import Products from '../products/index.vue'
-import FilmImageUpload from '../components/FilmImageUpload.vue'
+import FilmStyleImageActions from '../components/FilmStyleImageActions.vue'
 
 /**
  * 已有菲林规范「新建色版行」页级用例（任务码 dev-20261208-135）。
@@ -151,8 +151,8 @@ describe('台账新建色版行（dev-20261208-135）', () => {
     const table = dialog.find('.create-style-table')
     expect(table.exists()).toBe(true)
     expect(table.text()).toContain('色号')
-    expect(table.text()).toContain('色版图片')
-    expect(dialog.findAllComponents(FilmImageUpload)).toHaveLength(1)
+    expect(table.text()).toContain('图片预览')
+    expect(dialog.findAllComponents(FilmStyleImageActions)).toHaveLength(1)
     expect(table.text()).not.toContain('复制')
     expect(table.text()).not.toContain('从母图裁剪')
 

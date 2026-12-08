@@ -268,6 +268,7 @@
             @copy="copyRow"
             @remove="removeStyleRow"
             @crop="openCrop"
+            @remove-image="removeStyleImage"
             @color-change="loadInkHistory"
             @ink="applyInk"
           />
@@ -683,6 +684,15 @@ async function loadInkHistory(row: FilmDraftStyle) {
 
 function applyInk(row: FilmDraftStyle, inkNo: string) {
   row.inkNo = inkNo || ''
+}
+
+/* 任务码 dev-20261208-132：删除某行色版图片（操作列删除或缩略图右上角 ×），
+   清空该行 imageFileId 与本地图案，批量分配记录一并失效，提示后由用户重新上传。 */
+function removeStyleImage(row: FilmDraftStyle) {
+  row.image = ''
+  row.imageFileId = null
+  batchApplied = batchApplied.filter((item) => item.rowKey !== row.key)
+  ElMessage.success('已删除该行色版图片，可重新上传')
 }
 
 function removeStyleRow(index: number) {
