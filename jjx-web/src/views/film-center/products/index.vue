@@ -117,7 +117,10 @@
             </el-table-column>
             <el-table-column label="操作" width="180" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" @click.stop="openChange(row)">发起变更</el-button>
+                <el-button v-if="isSelectableStyle(row)" link type="primary" @click.stop="openChange(row)">发起变更</el-button>
+                <el-button v-if="isSelectableStyle(row)" link type="warning" @click.stop="openDisableImpact(row)">停用</el-button>
+                <el-button v-if="isDisabledStyle(row)" link type="primary" @click.stop="openActivate(row)">启用</el-button>
+                <el-button v-if="!isVoidStyle(row)" link type="danger" @click.stop="openVoidStyle(row)">作废</el-button>
                 <el-button link @click.stop="openDetail(row)">详情</el-button>
               </template>
             </el-table-column>
@@ -162,6 +165,63 @@
         </el-descriptions>
       </template>
     </el-drawer>
+
+    <AppDialog
+      v-model="statusVisible"
+      :title="statusTitle"
+      width="min(560px, 94vw)"
+      append-to-body
+      :close-on-click-modal="false"
+      destroy-on-close
+    >
+      <template v-if="statusTarget">
+        <el-alert
+          v-if="statusAction === styleActionEnum.VOID.value"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="作废不可逆：作废后不能启用、不能编辑，记录与历史位置保留。"
+          class="status-alert"
+        />
+        <p v-else class="table-note">启用后该色版行重新可用于新建路线与出片；历史记录不变。</p>
+        <el-descriptions :column="2" border size="small" class="status-target">
+          <el-descriptions-item label="色版号">{{ statusTarget.styleNo }}</el-descriptions-item>
+          <el-descriptions-item label="名称">{{ statusTarget.name || '—' }}</el-descriptions-item>
+        </el-descriptions>
+        <el-form label-width="90px" class="status-form">
+          <el-form-item
+            :label="statusAction === styleActionEnum.ACTIVATE.value ? '启用原因' : '作废原因'"
+            :required="statusAction === styleActionEnum.VOID.value"
+          >
+            <el-input
+              v-model="statusReason"
+              type="textarea"
+              :rows="3"
+              maxlength="300"
+              show-word-limit
+              :placeholder="statusAction === styleActionEnum.VOID.value ? '必填：写清楚为什么作废，作废后不可启用' : '可选：写清启用原因'"
+            />
+          </el-form-item>
+        </el-form>
+      </template>
+      <template #footer>
+        <el-button :disabled="statusSaving" @click="statusVisible = false">取消</el-button>
+        <el-button
+          :type="statusAction === styleActionEnum.VOID.value ? 'danger' : 'primary'"
+          :loading="statusSaving"
+          @click="submitStyleStatus"
+        >
+          {{ statusConfirmLabel }}
+        </el-button>
+      </template>
+    </AppDialog>
+
+    <StyleDisableImpactDialog
+      v-if="disableStyleId"
+      v-model="disableVisible"
+      :style-id="disableStyleId"
+      @applied="onDisableApplied"
+    />
 
     <AppDialog
       class="film-input-dialog"
@@ -311,10 +371,12 @@ import FilmStylePickerDialog from '../components/FilmStylePickerDialog.vue'
 import FilmBatchImagesDialog from '../components/FilmBatchImagesDialog.vue'
 import FilmImageCropDialog from '../components/FilmImageCropDialog.vue'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
+import StyleDisableImpactDialog from '@/components/printing/StyleDisableImpactDialog.vue'
 import { listProductPage } from '@/api/product'
 import { filmModelApi } from '@/api/product/film'
 import { attachmentApi } from '@/api/system/attachment'
 import { StyleStatusEnum as styleStateEnum } from '@/enums/product/film'
+import { FilmCenterStyleActionEnum as styleActionEnum } from '../enums'
 import { applyFilmBatchImages, copyFilmStyleInput, filmCenterStore } from '../mock'
 import type { FilmBatchApplied, FilmBatchImage, FilmDraftStyle } from '../mock'
 import type { FilmCropResult } from '../components/filmImageCrop'
@@ -434,6 +496,78 @@ function openPrintSpec() {
 }
 
 function openChange(_row: LedgerStyle) { go('/biz/requirement') }
+
+/* 色版行 启用 / 停用（影响预检）/ 作废（终态），任务码 dev-20261208-131：
+   恢复 122 的三组行操作，接 130 的真实台账与既有生命周期接口，不再回退 mock。 */
+const statusVisible = ref(false)
+const statusTarget = ref<LedgerStyle | null>(null)
+const statusAction = ref('')
+const statusReason = ref('')
+const statusSaving = ref(false)
+const disableVisible = ref(false)
+const disableStyleId = ref<number | null>(null)
+const statusTitle = computed(() => (statusAction.value === styleActionEnum.VOID.value ? '作废色版行' : '启用色版行'))
+const statusConfirmLabel = computed(() => (statusAction.value === styleActionEnum.VOID.value ? '确认作废（不可逆）' : '确认启用'))
+
+/** 可见性只引用既有枚举：停用与作废都是终态，不再提供变更（编辑）入口。 */
+function isVoidStyle(row: LedgerStyle): boolean { return row.status === styleStateEnum.VOID.value }
+function isDisabledStyle(row: LedgerStyle): boolean { return row.status === styleStateEnum.DISABLED.value }
+function isSelectableStyle(row: LedgerStyle): boolean { return !isVoidStyle(row) && !isDisabledStyle(row) }
+
+/** 台账接口不返回行 revision，启用/作废都要 expectedRevision，提交前按行读取样式详情。 */
+async function styleRevision(styleId: number): Promise<number> {
+  const result: any = await filmModelApi.styleDetail(styleId)
+  const revision = Number(result?.data?.revision)
+  if (!Number.isInteger(revision)) throw new Error('色版行版本读取失败，请刷新重试')
+  return revision
+}
+
+function openStyleStatus(row: LedgerStyle, action: string) {
+  statusTarget.value = row
+  statusAction.value = action
+  statusReason.value = ''
+  statusVisible.value = true
+}
+
+/** 启用只对停用态开放；成功后重拉台账，状态与按钮一起变。 */
+function openActivate(row: LedgerStyle) { openStyleStatus(row, styleActionEnum.ACTIVATE.value) }
+
+/** 作废是终态：必须填原因，作废后不能启用、不能编辑。 */
+function openVoidStyle(row: LedgerStyle) { openStyleStatus(row, styleActionEnum.VOID.value) }
+
+/** 停用先看影响预检：已出片/已晒版等关联项逐项确认，取消不改任何状态。 */
+function openDisableImpact(row: LedgerStyle) {
+  disableStyleId.value = row.styleId
+  disableVisible.value = true
+}
+
+async function onDisableApplied() {
+  disableVisible.value = false
+  await refreshStyles()
+}
+
+async function submitStyleStatus() {
+  const row = statusTarget.value
+  if (!row || statusSaving.value) return
+  const reason = statusReason.value.trim()
+  const voiding = statusAction.value === styleActionEnum.VOID.value
+  if (voiding && !reason) { ElMessage.warning('请填写作废原因'); return }
+  if (reason.length > 300) { ElMessage.warning('原因不超过 300 字'); return }
+  statusSaving.value = true
+  try {
+    const expectedRevision = await styleRevision(row.styleId)
+    if (voiding) await filmModelApi.voidStyle(row.styleId, { expectedRevision, reason })
+    else await filmModelApi.activateStyle(row.styleId, { expectedRevision, reason: reason || undefined })
+    ElMessage.success(`${styleActionEnum.getLabel(statusAction.value)}成功：${row.styleNo}`)
+    statusVisible.value = false
+    statusTarget.value = null
+    await refreshStyles()
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '操作失败')
+  } finally {
+    statusSaving.value = false
+  }
+}
 
 function openIssue(row: any) {
   const styleId = String(row.styleId ?? row.id ?? '')
@@ -706,6 +840,14 @@ onMounted(() => { void loadProducts() })
 defineExpose({
   selectProduct,
   openChange,
+  openDisableImpact,
+  openActivate,
+  openVoidStyle,
+  submitStyleStatus,
+  onDisableApplied,
+  isVoidStyle,
+  isDisabledStyle,
+  isSelectableStyle,
   openIssue,
   openDetail,
   openStyleDetail,
@@ -759,6 +901,10 @@ defineExpose({
 :deep(.el-form-item__label) { flex-shrink: 0; }
 .create-add-row {
   margin-top: 6px;
+}
+.status-alert,
+.status-target {
+  margin-bottom: 12px;
 }
 .card-hint,
 .table-note {

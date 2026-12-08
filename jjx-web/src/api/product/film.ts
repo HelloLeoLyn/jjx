@@ -116,6 +116,9 @@ export const filmModelApi = {
   /** 启用=定稿锁定；原因可选，留空时后端按「启用」记维护履历（dev-20261204-007）。 */
   activateStyle: (styleId: number, data: { expectedRevision: number; reason?: string }) => request.post(`/engineering/printing/styles/${styleId}/activate`, data),
   disableStyle: (styleId: number) => request.post(`/engineering/printing/styles/${styleId}/disable`),
+  /** 作废色版行（dev-20261208-122）：终态不可逆，原因必填并进入维护履历。 */
+  voidStyle: (styleId: number, data: { expectedRevision: number; reason: string }) =>
+    request.post(`/engineering/printing/styles/${styleId}/void`, data),
   copies: (params: { keyword?: string; status?: string; filmId?: number; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/film-copies', { params }),
 }
