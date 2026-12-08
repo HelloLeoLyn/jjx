@@ -23,6 +23,7 @@ import java.util.Map;
 public class FilmController {
     private final FilmService service;
     private final FilmArchiveService archiveService;
+    private final FilmProductArchiveService productArchiveService;
     private final StyleDisableImpactService disableImpactService;
     private final ObjectMapper objectMapper;
 
@@ -163,6 +164,30 @@ public class FilmController {
             throw new BusinessException(422, "档案参数格式错误");
         }
         return Result.success(archiveService.createWithFiles(create, design, images, slots));
+    }
+
+    /**
+     * 产品菲林聚合建单（dev-20261208-121）：一次事务建叶子档案、主档、首版 V1(PUBLISHED)、色版行与图案附件。
+     * command=产品与色版行 JSON；images 与 imageSlots 一一对应，slot 是 command.styles 的行下标。
+     */
+    @PostMapping(value = "/films/product-archive", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Map<String, Object>> createProductArchive(
+            @RequestPart("command") String command,
+            @RequestPart(value = "design", required = false) MultipartFile design,
+            @RequestPart(value = "images", required = false) List<MultipartFile> images,
+            @RequestPart(value = "imageSlots", required = false) String imageSlots) {
+        FilmCommands.ProductArchive input;
+        List<Integer> slots;
+        try {
+            input = objectMapper.readValue(command, FilmCommands.ProductArchive.class);
+            slots = imageSlots == null || imageSlots.isBlank()
+                    ? List.of()
+                    : objectMapper.readValue(imageSlots, new TypeReference<List<Integer>>() {});
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new BusinessException(422, "建档参数格式错误");
+        }
+        return Result.success(productArchiveService.create(input, design, images, slots));
     }
 
     /** 删除无引用的档案；有引用退回 409 并提示改用停用。 */

@@ -13,6 +13,12 @@ export const filmModelApi = {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 180000,
     }),
+  /** 产品菲林聚合建单：一次提交落档案+主档+首版 V1+色版行+图案附件（dev-20261208-121）。 */
+  createProductArchive: (formData: FormData) =>
+    request.post('/engineering/printing/films/product-archive', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 180000,
+    }),
   /** 删除无引用的档案；有引用后端退回 409 并提示改用停用。 */
   deleteFilm: (filmId: number, expectedRevision: number, reason?: string) =>
     request.delete(`/engineering/printing/films/${filmId}`, { params: { expectedRevision, reason } }),

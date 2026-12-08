@@ -38,6 +38,11 @@ public class FilmVersionRepository {
     public int nextNumber(long masterId) {
         return jdbc.queryForObject("SELECT COALESCE(MAX(version_no),0)+1 FROM film_version WHERE master_id=?",Integer.class,masterId);
     }
+    /** 聚合建档不允许回退到已有主档：重复时直接抛出，由调用方转 409。 */
+    public void createMasterStrict(long productId,String user) {
+        jdbc.update("INSERT INTO film_master(product_id,create_by,create_time) VALUES(?,?,CURRENT_TIMESTAMP(3))",
+                productId,user);
+    }
     public long insert(long masterId,int no,String snapshot,String user) {
         var key = new org.springframework.jdbc.support.GeneratedKeyHolder();
         jdbc.update(connection -> {

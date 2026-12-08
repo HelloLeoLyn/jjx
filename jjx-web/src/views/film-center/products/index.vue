@@ -238,6 +238,7 @@
             popper-class="film-input-options"
             v-model="form.productCode"
             filterable
+            :loading="candidatesLoading"
             placeholder="选一个尚未建立菲林的产品"
             style="width: 100%"
             @change="onProductChange"
@@ -314,13 +315,14 @@
         </el-form-item>
       </el-form>
       <p class="table-note">
-        原型：建档后生成菲林主档与首版 V1，所有色版行的生效版本都指向 V1；不写库、不调后端。
+        建档后真实生成菲林档案、主档与首版 V1（PUBLISHED），所有色版行的生效指针都指向 V1；
+        设计图与色版图案随单上传，任一步失败整单回滚。
       </p>
       <FilmStylePickerDialog v-model="pickVisible" :selected-ids="pickedStyleIds" @pick="pickStyles" />
       <FilmBatchImagesDialog v-model="batchVisible" :rows="form.rows" :images="batchImages" @apply="applyBatchImages" />
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
-        <el-button type="primary" @click="submitCreate">建档并发布 V1</el-button>
+        <el-button type="primary" :loading="saving" @click="submitCreate">建档并发布 V1</el-button>
       </template>
     </AppDialog>
 
@@ -398,14 +400,14 @@ import FilmImageUpload from '../components/FilmImageUpload.vue'
 import FilmStylePickerDialog from '../components/FilmStylePickerDialog.vue'
 import FilmBatchImagesDialog from '../components/FilmBatchImagesDialog.vue'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
+import { listProductPage } from '@/api/product'
+import { filmModelApi } from '@/api/product/film'
 import {
-  FILM_CANDIDATE_PRODUCTS,
   applyFilmBatchImages,
   availableCopiesForStyle,
   availablePlatesForStyle,
   copyDemoStyle,
   copyFilmStyleInput,
-  createDemoFilm,
   createDemoStyle,
   filmCenterStore,
   changeNoForStyle,
@@ -520,8 +522,29 @@ function openIssue(style: FilmStyle) {
 
 function openDetail(style: FilmStyle) { openStyleDetail(style) }
 
-/* 新建菲林（原型 dev-20261208-001）：一张表单建主档 + 首版 V1，不写库 */
-const candidates = FILM_CANDIDATE_PRODUCTS
+/* 新建菲林（dev-20261208-121）：一张表单真实建档并发布首版 V1 */
+interface ProductCandidate { productId: number; code: string; name: string }
+const candidates = ref<ProductCandidate[]>([])
+const candidatesLoading = ref(false)
+const saving = ref(false)
+async function loadCandidates() {
+  candidatesLoading.value = true
+  try {
+    const result: any = await listProductPage({ pageNum: 1, pageSize: 50 })
+    const rows = result?.data?.records || result?.data?.list || []
+    candidates.value = rows
+      .map((row: any) => ({
+        productId: Number(row.productId),
+        code: String(row.productCode || ''),
+        name: String(row.productName || ''),
+      }))
+      .filter((item: ProductCandidate) => item.productId > 0 && item.code)
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '产品选项加载失败')
+  } finally {
+    candidatesLoading.value = false
+  }
+}
 const createVisible = ref(false)
 const form = reactive({
   productCode: '',
@@ -595,46 +618,81 @@ function openCreate() {
   form.rows = []
   addStyleRow()
   createVisible.value = true
+  void loadCandidates()
 }
 
 function onProductChange(productCode: string) {
-  const candidate = candidates.find((item) => item.code === productCode)
+  const candidate = candidates.value.find((item) => item.code === productCode)
   form.filmName = candidate ? candidate.name : ''
 }
 
-function submitCreate() {
+/** 图片对话框交回的是 dataURL；真接口需要 File 才能同一请求上传。 */
+function fileFromDataUrl(dataUrl: string, name: string): File {
+  const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
+  if (!match) throw new Error('图片读取失败，请重新选择')
+  const mime = match[1] || 'image/png'
+  const binary = atob(match[2])
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+  return new File([bytes], name, { type: mime })
+}
+
+async function submitCreate() {
+  if (saving.value) return
   if (!form.productCode) {
     ElMessage.warning('请选择产品')
     return
   }
-  const candidate = candidates.find((item) => item.code === form.productCode)
+  const candidate = candidates.value.find((item) => item.code === form.productCode)
   if (!candidate) {
     ElMessage.warning('请选择产品')
     return
   }
+  if (!form.designImage) {
+    ElMessage.warning('请上传完整设计图')
+    return
+  }
+  // 完全空白的行不参与建档；有任何字段就要满足必填项。
+  const rows = form.rows.filter((row) => row.name.trim() || row.colorNo.trim() || row.image)
+  if (!rows.length) {
+    ElMessage.warning('至少录一个色版行')
+    return
+  }
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]
+    if (!row.name.trim()) { ElMessage.warning(`第 ${index + 1} 行请填写色版名称`); return }
+    if (!row.colorNo.trim()) { ElMessage.warning(`第 ${index + 1} 行请填写色号`); return }
+    if (!row.image) { ElMessage.warning(`第 ${index + 1} 行请上传色版图案`); return }
+  }
+  saving.value = true
   try {
-    const product = createDemoFilm({
-      productCode: candidate.code,
-      productName: candidate.name,
-      category: candidate.category,
-      filmName: form.filmName || candidate.name,
-      designImage: form.designImage,
-      styleRows: form.rows.map((row) => ({
-        styleId: row.styleId,
-        name: row.name,
-        colorNo: row.colorNo,
-        printMethod: row.printMethod,
-        surface: row.surface,
-        mesh: row.mesh,
-        image: row.image,
+    const body = new FormData()
+    body.append('command', JSON.stringify({
+      productId: candidate.productId,
+      filmName: form.filmName.trim() || undefined,
+      styles: rows.map((row) => ({
+        name: row.name.trim(),
+        colorNo: row.colorNo.trim(),
+        printSide: row.printMethod || undefined,
+        finish: row.surface.trim() || undefined,
+        mesh: Number(row.mesh) > 0 ? Number(row.mesh) : undefined,
       })),
+    }))
+    body.append('design', fileFromDataUrl(form.designImage, 'design.png'))
+    const slots: number[] = []
+    rows.forEach((row, index) => {
+      body.append('images', fileFromDataUrl(row.image, `style-${index + 1}.png`))
+      slots.push(index)
     })
-    ElMessage.success(`已建档：${product.filmNo}，首版 V1 已发布`)
-    selectedProductId.value = product.id
-    filmCenterStore.ui.focusProductId = product.id
+    body.append('imageSlots', JSON.stringify(slots))
+    const result: any = await filmModelApi.createProductArchive(body)
+    const data = result?.data || {}
+    ElMessage.success(`已建档：${data.filmNo || ''}，首版 V1 已发布`)
     createVisible.value = false
   } catch (error: any) {
     ElMessage.warning(error?.message || '建档失败')
+  } finally {
+    saving.value = false
   }
 }
 

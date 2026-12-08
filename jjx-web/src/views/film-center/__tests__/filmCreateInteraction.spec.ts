@@ -3,11 +3,28 @@ import { nextTick } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Products from '../products/index.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
-import { filmCenterStore, productStyles, resetFilmDemoData } from '../mock'
+import { resetFilmDemoData } from '../mock'
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 
-beforeEach(resetFilmDemoData)
+const api = vi.hoisted(() => ({
+  createProductArchive: vi.fn(),
+  listProductPage: vi.fn(),
+}))
+vi.mock('@/api/product/film', () => ({
+  filmModelApi: { createProductArchive: api.createProductArchive },
+}))
+vi.mock('@/api/product', () => ({ listProductPage: api.listProductPage }))
+
+beforeEach(() => {
+  resetFilmDemoData()
+  api.listProductPage.mockResolvedValue({
+    data: { records: [{ productId: 1, productCode: 'P-2612-003', productName: '抽屉盒' }] },
+  })
+  api.createProductArchive.mockResolvedValue({
+    data: { filmId: 10, filmNo: 'FL-2612-0001', versionNo: 1, status: 'PUBLISHED' },
+  })
+})
 
 function openCreate() {
   const wrapper = mount(Products, { global: { stubs: {
@@ -34,6 +51,7 @@ describe('新建菲林上传与色版表格', () => {
   it('色版行表格按弹性列宽铺满，表内不出现产品列，标签保留110px', async () => {
     const { wrapper } = openCreate()
     await nextTick()
+    await flushPromises()
     const dialog = wrapper.find('[aria-label="新建菲林"]')
     const table = dialog.find('.create-style-table')
     const columns = table.findAllComponents({ name: 'ElTableColumn' })
@@ -52,9 +70,11 @@ describe('新建菲林上传与色版表格', () => {
     wrapper.unmount()
   })
 
-  it('母图和行图选完显示文件名；换图、移除、复制后按现有校验建档', async () => {
+  it('缺色号或缺图案不发请求；齐备后按真实聚合接口提交一次', async () => {
     const { wrapper, state } = openCreate()
     await nextTick()
+    await flushPromises()
+    expect(state.candidates).toHaveLength(1)
     state.form.productCode = 'P-2612-003'
     state.onProductChange('P-2612-003')
     state.form.rows[0].name = '覆黑'
@@ -62,24 +82,30 @@ describe('新建菲林上传与色版表格', () => {
     const uploads = wrapper.find('[aria-label="新建菲林"]').findAllComponents(FilmImageUpload)
     expect(uploads).toHaveLength(2)
     await selectImage(uploads[0].find('input[type="file"]'), '母图.png')
-    await selectImage(uploads[1].find('input[type="file"]'), '覆黑.png')
-    await vi.waitFor(() => expect(state.form.designImage && state.form.rows[0].image).toBeTruthy())
-    expect(uploads[0].text()).toContain('已选：母图.png')
-    expect(uploads[1].text()).toContain('已选：覆黑.png')
+    await vi.waitFor(() => expect(state.form.designImage).toBeTruthy())
 
-    await uploads[1].findAll('button').find((button) => button.text() === '移除')!.trigger('click')
-    state.submitCreate()
-    expect(filmCenterStore.products.some((product) => product.id === 'P-2612-003')).toBe(false)
-    await selectImage(uploads[1].find('input[type="file"]'), '覆黑换图.png')
+    await state.submitCreate()
+    expect(api.createProductArchive).not.toHaveBeenCalled()
+
+    state.form.rows[0].colorNo = '9001'
+    await state.submitCreate()
+    expect(api.createProductArchive).not.toHaveBeenCalled()
+
+    await selectImage(uploads[1].find('input[type="file"]'), '覆黑.png')
     await vi.waitFor(() => expect(state.form.rows[0].image).toBeTruthy())
-    expect(uploads[1].text()).toContain('已选：覆黑换图.png')
-    state.copyRow(state.form.rows[0])
-    state.submitCreate()
-    expect(productStyles('P-2612-003')).toHaveLength(2)
-    expect(productStyles('P-2612-003').every((row) => row.image === state.form.rows[0].image)).toBe(true)
-    expect(filmCenterStore.products.filter((product) => product.id === 'P-2612-003')).toHaveLength(1)
-    state.submitCreate()
-    expect(filmCenterStore.products.filter((product) => product.id === 'P-2612-003')).toHaveLength(1)
+    expect(uploads[1].text()).toContain('已选：覆黑.png')
+    await state.submitCreate()
+
+    expect(api.createProductArchive).toHaveBeenCalledTimes(1)
+    const body = api.createProductArchive.mock.calls[0][0] as FormData
+    expect(JSON.parse(String(body.get('command')))).toMatchObject({
+      productId: 1,
+      filmName: '抽屉盒',
+      styles: [{ name: '覆黑', colorNo: '9001', printSide: '丝印', mesh: 300 }],
+    })
+    expect(body.get('design')).toBeInstanceOf(File)
+    expect(body.getAll('images')).toHaveLength(1)
+    expect(body.get('imageSlots')).toBe('[0]')
     wrapper.unmount()
   })
 })

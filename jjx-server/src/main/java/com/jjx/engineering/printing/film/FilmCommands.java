@@ -20,6 +20,13 @@ public final class FilmCommands {
     public record Create(String filmNo, String name, Long designFileId, List<StyleInput> styles,
                          List<Long> childFilmIds) {}
 
+    /** 产品菲林聚合建单（dev-20261208-121）：一次提交建档案、主档、首版 V1 与色版行。 */
+    public record ProductArchive(Long productId, String filmName, List<StyleRow> styles) {}
+
+    /** styleId 为空=新建色版行；非空=复用本产品已有色版行，跨产品一律拒绝。 */
+    public record StyleRow(Long styleId, String name, String colorNo, String inkNo,
+                           String printSide, String finish, Integer mesh) {}
+
     /** 编辑档案：只允许改名称、设计图与样式关联（组合成员固定，只能通过拆片变化）。 */
     public record Update(String name, Long designFileId, List<StyleInput> styles, int expectedRevision) {}
 
