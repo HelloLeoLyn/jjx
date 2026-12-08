@@ -86,8 +86,9 @@
         </el-table-column>
         <el-table-column label="申请人" prop="applicantName" width="90" align="center" />
         <el-table-column label="创建时间" prop="createTime" width="160" align="center" />
-        <el-table-column label="操作" width="290" align="center" fixed="right">
+        <el-table-column label="操作" width="340" align="center" fixed="right">
           <template #default="{ row }">
+            <el-button link type="primary" icon="DocumentCopy" @click="handleCopy(row)">复制</el-button>
             <el-button v-if="canEdit(row)" link type="primary" icon="Edit" @click="handleEdit(row)">编辑</el-button>
             <el-button v-if="row.requirementStatus === RequirementStatusEnum.DRAFT.value" link type="warning" icon="Upload" @click="handleSubmit(row)">提交</el-button>
             <el-button v-if="row.requirementStatus === RequirementStatusEnum.REVIEWING.value" link type="warning" icon="Stamp" @click="openApproval(row)">审核</el-button>
@@ -270,6 +271,22 @@ function handleAdd() {
   editingId.value = null
   editingRow.value = null
   dialogTitle.value = '新增需求'
+  dialogVisible.value = true
+}
+
+function handleCopy(row: any) {
+  editingId.value = null
+  editingRow.value = {
+    ...row,
+    requirementId: undefined,
+    requirementNo: undefined,
+    requirementStatus: undefined,
+    reviewerName: undefined,
+    reviewRemark: undefined,
+    executeBy: undefined,
+    executeResult: undefined,
+  }
+  dialogTitle.value = `复制需求（源 ${row.requirementNo}）`
   dialogVisible.value = true
 }
 
