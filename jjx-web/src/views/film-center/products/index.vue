@@ -165,6 +165,27 @@
           <el-descriptions-item label="可用底片">{{ drawerStyle.availableCopyCount }}</el-descriptions-item>
           <el-descriptions-item label="可用网版">{{ drawerStyle.availablePlateCount }}</el-descriptions-item>
         </el-descriptions>
+
+        <div class="style-history">
+          <div class="style-history-title">状态记录</div>
+          <div v-loading="styleHistoryLoading" class="style-history-body">
+            <el-empty v-if="!styleHistory.length" description="暂无记录" :image-size="56" />
+            <el-timeline v-else>
+              <el-timeline-item
+                v-for="record in styleHistory"
+                :key="record.maintenanceId"
+                :timestamp="styleHistoryTime(record)"
+                placement="top"
+              >
+                <div class="style-history-line">
+                  <el-tag size="small" effect="plain">{{ styleActionLabel(record.actionType) }}</el-tag>
+                  <span class="style-history-operator">{{ record.operator || '—' }}</span>
+                </div>
+                <div v-if="record.description" class="style-history-desc">{{ record.description }}</div>
+              </el-timeline-item>
+            </el-timeline>
+          </div>
+        </div>
       </template>
     </el-drawer>
 
@@ -620,10 +641,45 @@ function openIssue(row: any) {
 
 const drawerVisible = ref(false)
 const drawerStyle = ref<LedgerStyle | null>(null)
+/** 色版行操作记录（dev-20261208-154）：只读履历，不写库 */
+const styleHistory = ref<Record<string, any>[]>([])
+const styleHistoryLoading = ref(false)
+const STYLE_ACTION_LABELS: Record<string, string> = {
+  ACTIVATE: '启用',
+  VOID: '作废',
+  DISABLE: '停用',
+  disableStyle: '停用',
+  updateStyle: '编辑',
+  deleteStyle: '删除',
+}
+
+function styleActionLabel(action: unknown): string {
+  const key = String(action || '')
+  return STYLE_ACTION_LABELS[key] || key || '操作'
+}
+
+function styleHistoryTime(row: Record<string, any>): string {
+  return String(row.operateTime || '').replace('T', ' ').slice(0, 19)
+}
+
+async function loadStyleHistory(styleId: number): Promise<void> {
+  styleHistory.value = []
+  if (!styleId) return
+  styleHistoryLoading.value = true
+  try {
+    const result: any = await filmModelApi.styleHistory(styleId, 1, 20)
+    styleHistory.value = result?.data?.records || []
+  } catch {
+    styleHistory.value = []
+  } finally {
+    styleHistoryLoading.value = false
+  }
+}
 
 function openStyleDetail(row: LedgerStyle) {
   drawerStyle.value = row
   drawerVisible.value = true
+  void loadStyleHistory(Number(row.styleId))
 }
 
 function openDetail(row: LedgerStyle) { openStyleDetail(row) }
@@ -1352,6 +1408,33 @@ defineExpose({
 .style-ledger-card {
   margin-bottom: 4px;
   min-height: 180px;
+}
+.style-history {
+  margin-top: 14px;
+}
+.style-history-title {
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #303133;
+}
+.style-history-body {
+  min-height: 60px;
+}
+.style-history-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.style-history-operator {
+  color: #606266;
+  font-size: 12px;
+}
+.style-history-desc {
+  margin-top: 4px;
+  color: #909399;
+  font-size: 12px;
+  line-height: 18px;
 }
 .style-ledger-card :deep(.el-table__row) {
   cursor: pointer;

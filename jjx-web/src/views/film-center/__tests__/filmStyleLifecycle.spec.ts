@@ -26,6 +26,7 @@ const api = vi.hoisted(() => ({
   disableCandidates: vi.fn(),
   applyDisableImpact: vi.fn(),
   inkHistory: vi.fn(),
+  styleHistory: vi.fn(),
 }))
 
 vi.mock('@/api/product', async (importOriginal) => ({
@@ -262,6 +263,35 @@ describe('色版行启用 / 停用 / 作废（dev-20261208-131）', () => {
     expect(api.activateStyle).toHaveBeenCalledWith(2, { expectedRevision: 9, reason: '恢复生产' })
     expect(rowOf(wrapper, 'ST-2').text()).toContain('已启用')
     expect(rowButtons(wrapper, 'ST-2')).toEqual(['停用', '作废', '详情'])
+
+    wrapper.unmount()
+  })
+
+  it('色版详情展示状态记录时间线，没有记录时显示暂无记录（dev-20261208-154）', async () => {
+    const wrapper = await mountPage()
+    api.styleHistory.mockResolvedValue({
+      data: {
+        records: [
+          {
+            maintenanceId: 2,
+            actionType: 'VOID',
+            operator: '张工',
+            description: '该色号不再生产',
+            operateTime: '2026-12-08T10:00:00',
+          },
+        ],
+      },
+    })
+    await clickRowButton(wrapper, 'ST-2', '详情')
+    await flushPromises()
+
+    expect(api.styleHistory).toHaveBeenCalledWith(2, 1, 20)
+    const state = stateOf(wrapper)
+    expect(state.styleHistory).toHaveLength(1)
+    expect(state.styleHistory[0].actionType).toBe('VOID')
+    expect(state.styleHistory[0].operator).toBe('张工')
+    expect(state.styleHistoryTime(state.styleHistory[0])).toBe('2026-12-08 10:00:00')
+    expect(state.styleActionLabel('VOID')).toBe('作废')
 
     wrapper.unmount()
   })
