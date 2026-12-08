@@ -17,8 +17,9 @@ public class PrintChainQuery {
     private final JdbcTemplate jdbc;
 
     private StringBuilder conditions(StringBuilder sql, List<Object> args, Long productId, String keyword, Collection<Long> plateHitStyleIds) {
-        sql.append(" AND s.status<>?");
+        sql.append(" AND s.status NOT IN (?,?)");
         args.add(FilmEngineeringQuery.STYLE_DISABLED);
+        args.add(FilmEngineeringQuery.STYLE_VOID);
         if (productId != null) {
             sql.append(" AND (s.product_id=? OR s.product_id IS NULL)");
             args.add(productId);

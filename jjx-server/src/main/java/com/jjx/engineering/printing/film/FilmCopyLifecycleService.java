@@ -535,6 +535,7 @@ public class FilmCopyLifecycleService {
                 String label = switch (status) {
                     case FilmEngineeringQuery.STYLE_DRAFT -> "草稿";
                     case FilmEngineeringQuery.STYLE_DISABLED -> "已停用";
+                    case FilmEngineeringQuery.STYLE_VOID -> "已作废";
                     default -> "未知状态 " + status;
                 };
                 problems.add(Objects.toString(style.get("styleNo"), "#" + id) + " "

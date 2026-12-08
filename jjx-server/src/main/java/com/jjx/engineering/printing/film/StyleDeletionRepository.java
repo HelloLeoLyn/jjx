@@ -30,15 +30,34 @@ public class StyleDeletionRepository implements DisableImpactCoordinator.Root {
         return load(id);
     }
     @Override public void disable(DisableImpactCoordinator.Source source,String user) {
-        int updated=jdbc.update("UPDATE style SET status='DISABLED',lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE style_id=? AND lock_version=?",user,source.id(),source.revision());
-        if(updated!=1)throw new BusinessException(409,"样式已变化，请刷新后重试");
+        int updated=jdbc.update("UPDATE style SET status='DISABLED',lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE style_id=? AND lock_version=? AND status<>?",user,source.id(),source.revision(),FilmEngineeringQuery.STYLE_VOID);
+        if(updated!=1)throw new BusinessException(409,"样式已变化或已作废，请刷新后重试");
     }
     void activateLocked(Style source,String reason,String user) {
-        jdbc.update("UPDATE style SET status='ACTIVE',lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE style_id=?",user,source.id());
+        int updated=jdbc.update("UPDATE style SET status='ACTIVE',lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE style_id=? AND status<>?",user,source.id(),FilmEngineeringQuery.STYLE_VOID);
+        if(updated!=1)throw new BusinessException(409,"色版行已作废或不存在，不可启用");
         jdbc.update("""
             INSERT INTO engineering_resource_maintenance(resource_type,resource_id,action_type,before_status,after_status,operator,description,batch_request_id,result_snapshot)
             VALUES('STYLE',?,'ACTIVATE',?,'ACTIVE',?,?,?,?)
             """,source.id(),source.status(),user,reason,java.util.UUID.randomUUID().toString(),MaintenanceAuditRepository.json(java.util.Map.of("before",source,"afterStatus","ACTIVE","afterRevision",source.revision()+1)));
+    }
+
+    /** 作废写模型：终态更新 + 维护履历，记录谁、何时、原因；不做删除、不碰版本与指针。 */
+    void voidLocked(Style source, String reason, String user) {
+        int updated = jdbc.update("UPDATE style SET status=?,lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE style_id=? AND lock_version=? AND status<>?",
+                FilmEngineeringQuery.STYLE_VOID, user, source.id(), source.revision(), FilmEngineeringQuery.STYLE_VOID);
+        if (updated != 1) throw new BusinessException(409, "色版行已变化，请刷新后重试");
+        var detail = new java.util.LinkedHashMap<String, Object>();
+        detail.put("styleNo", source.styleNo());
+        detail.put("beforeStatus", source.status());
+        detail.put("afterStatus", FilmEngineeringQuery.STYLE_VOID);
+        detail.put("reason", reason);
+        jdbc.update("""
+            INSERT INTO engineering_resource_maintenance(resource_type,resource_id,action_type,before_status,after_status,
+                operator,description,batch_request_id,result_snapshot)
+            VALUES('STYLE',?,'VOID',?,?,?,?,?,?)
+            """, source.id(), source.status(), FilmEngineeringQuery.STYLE_VOID, user, reason,
+                java.util.UUID.randomUUID().toString(), MaintenanceAuditRepository.json(detail));
     }
 
     public record Style(long id, String styleNo, String status, int revision) {}

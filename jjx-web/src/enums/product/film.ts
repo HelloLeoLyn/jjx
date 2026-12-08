@@ -128,16 +128,28 @@ export const FilmRecordStatusEnum = createNamedEnum(
 )
 
 /**
- * 印刷样式状态：新建默认草稿；启用后内容锁定；停用不可编辑，可填写原因后重新启用。
+ * 印刷样式（色版行）状态：新建默认草稿；启用后内容锁定；停用不可编辑，可填写原因后重新启用；
+ * 作废（dev-20261208-122）是终态，不可启用、不可编辑，只保留历史记录。
  */
 export const StyleStatusEnum = createNamedEnum(
   {
     DRAFT: { value: 'DRAFT', label: '草稿', tagProps: { type: 'info' } },
     ACTIVE: { value: 'ACTIVE', label: '已启用', tagProps: { type: 'success' } },
     DISABLED: { value: 'DISABLED', label: '已停用', tagProps: { type: 'danger' } },
+    VOID: { value: 'VOID', label: '已作废', tagProps: { type: 'danger' } },
   },
   { type: 'info' },
 )
+
+/** 新建档案/路线绑定可选状态：草稿与启用；停用、作废不再进入新绑定（后端 FilmEngineeringQuery.bindable）。 */
+export const FILM_STYLE_BINDABLE_STATUSES: readonly string[] = [
+  StyleStatusEnum.DRAFT.value,
+  StyleStatusEnum.ACTIVE.value,
+]
+
+export function isFilmStyleBindable(status: string): boolean {
+  return FILM_STYLE_BINDABLE_STATUSES.includes(status)
+}
 
 /** 系统级申请单状态（biz_request.status） */
 export const BizRequestStatusEnum = createNamedEnum(

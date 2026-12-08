@@ -103,6 +103,13 @@ public class FilmEngineeringQuery {
     public static final String STYLE_ACTIVE = "ACTIVE";
     public static final String STYLE_DRAFT = "DRAFT";
     public static final String STYLE_DISABLED = "DISABLED";
+    /** 作废（任务码 dev-20261208-122）：终态，不可再启用；历史版本、路线与实物记录保留。 */
+    public static final String STYLE_VOID = "VOID";
+
+    /** 新建档案/路线可选：草稿与启用可用；停用、作废不能再进入新绑定。 */
+    public static boolean bindable(String status) {
+        return !STYLE_DISABLED.equals(status) && !STYLE_VOID.equals(status);
+    }
 
     /** 路线印刷行的冻结绑定（提交/审批与缺版提醒共用）。 */
     public List<Map<String,Object>> routingPrintRows(long routingId) {

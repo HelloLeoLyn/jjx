@@ -94,6 +94,14 @@ public class FilmController {
         return Result.success(service.changeStyleStatus(styleId, "DISABLED"));
     }
 
+    /** 作废色版行（dev-20261208-122）：终态不可逆，原因与操作人进入维护履历。 */
+    @PostMapping("/styles/{styleId}/void")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Map<String, Object>> voidStyle(@PathVariable long styleId,
+                                                 @RequestBody FilmCommands.VoidStyle command) {
+        return Result.success(service.voidStyle(styleId, command));
+    }
+
     /** 停用影响预览（dev-20261202-017 阶段一）：五组关联对象，只读。 */
     @GetMapping("/styles/{styleId}/disable-impact")
     @SaCheckPermission("engineering:film:view")

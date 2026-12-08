@@ -321,10 +321,12 @@ public class FilmService {
         if (style == null) throw new BusinessException(404, "样式不存在");
         String status = Objects.toString(style.get("status"), "");
         boolean active = STATUS_ACTIVE.equals(status);
-        boolean disabled = "DISABLED".equals(status);
+        boolean disabled = FilmEngineeringQuery.STYLE_DISABLED.equals(status);
+        boolean voided = FilmEngineeringQuery.STYLE_VOID.equals(status);
         boolean referenced = query.copyCoverageOfStyle(styleId) > 0
                 || query.plateRefCountOfStyle(Objects.toString(style.get("styleNo"), "")) > 0;
-        String reason = active ? "样式已启用，不可修改；请停用后另建"
+        String reason = voided ? "色版行已作废，不可修改；请新建替代色版"
+                : active ? "样式已启用，不可修改；请停用后另建"
                 : disabled ? "样式已停用，不可修改；请新建替代样式"
                 : referenced ? "样式已被实体片或网版引用，不可修改；请复制为新样式"
                 : null;
@@ -352,11 +354,34 @@ public class FilmService {
         var locked = styleDeletion.lock(styleId);
         if (locked == null) throw new BusinessException(404, "样式不存在，请刷新列表");
         if (locked.revision() != input.expectedRevision()) throw new BusinessException(409, "样式已变化，请刷新后重试");
+        if (FilmEngineeringQuery.STYLE_VOID.equals(locked.status()))
+            throw new BusinessException(409, "色版行已作废，不可启用");
         if (STATUS_ACTIVE.equals(locked.status())) throw new BusinessException(409, "样式已启用");
         var issues = query.styleActivationIssues(styleId);
         if (!issues.isEmpty()) throw new BusinessException(422, "菲林样式不能启用：" + String.join("；", issues));
         styleDeletion.activateLocked(locked,reason.isEmpty()?"启用":reason,user);
         return Map.of("styleId",styleId,"status",STATUS_ACTIVE,"revision",input.expectedRevision()+1);
+    }
+
+    /**
+     * 作废色版行（dev-20261208-122）：终态不可逆，只改 status 并写维护履历；
+     * 已发布版本快照、film_style_current 指针、历史路线与底片/网版可用性一律不动。
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> voidStyle(long styleId, FilmCommands.VoidStyle command) {
+        String user = requireUser();
+        check(command != null && command.expectedRevision() != null, "请刷新色版行版本");
+        String reason = command.reason() == null ? "" : command.reason().trim();
+        check(!reason.isEmpty(), "请填写作废原因");
+        check(reason.length() <= 300, "作废原因不超过300字");
+        var locked = styleDeletion.lock(styleId);
+        if (locked == null) throw new BusinessException(404, "色版行不存在，请刷新列表");
+        if (FilmEngineeringQuery.STYLE_VOID.equals(locked.status()))
+            throw new BusinessException(409, "色版行已作废，不可重复作废");
+        check(locked.revision() == command.expectedRevision(), "色版行已变化，请刷新后重试");
+        styleDeletion.voidLocked(locked, reason, user);
+        return Map.of("styleId", styleId, "status", FilmEngineeringQuery.STYLE_VOID,
+                "revision", locked.revision() + 1);
     }
 
     /** 删除规则只在后端维护；行锁与外键保护并发启用、关联及删除。 */
@@ -384,7 +409,8 @@ public class FilmService {
         String user = requireUser();
         Map<String, Object> style = query.style(styleId);
         if (style == null) throw new BusinessException(404, "样式不存在");
-        check(!"DISABLED".equals(Objects.toString(style.get("status"), "")), "样式已停用，不可编辑；请重新启用或另建新样式");
+        check(!FilmEngineeringQuery.STYLE_VOID.equals(Objects.toString(style.get("status"), "")), "色版行已作废，不可编辑");
+        check(!FilmEngineeringQuery.STYLE_DISABLED.equals(Objects.toString(style.get("status"), "")), "样式已停用，不可编辑；请重新启用或另建新样式");
         check(input != null, "缺少样式信息");
         int revision = ((Number) style.get("revision")).intValue();
         check(input.expectedRevision() != null && input.expectedRevision() == revision, "样式已变化，请刷新后重试");
@@ -571,7 +597,7 @@ public class FilmService {
             if (input.styleId() != null) {
                 String styleStatus = statuses.get(input.styleId());
                 check(styleStatus != null, "样式不存在：" + input.styleId());
-                check(!FilmEngineeringQuery.STYLE_DISABLED.equals(styleStatus),"停用样式不能用于新增档案关联："+input.styleId());
+                check(FilmEngineeringQuery.bindable(styleStatus),"停用或作废样式不能用于新增档案关联："+input.styleId());
                 styleId = input.styleId();
             } else {
                 styleId = createStyleInternal(input, user);

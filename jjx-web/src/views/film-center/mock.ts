@@ -7,9 +7,11 @@ import {
   FilmCenterImpactJudgmentEnum as Judgment,
   FilmCenterKitMatchEnum as KitMatch,
   FilmCenterPlateStateEnum as PlateState,
+  FilmCenterStyleActionEnum as StyleAction,
   FilmCenterStyleStateEnum as StyleState,
   FilmCenterVersionStateEnum as VersionState,
   FilmCenterWorkOrderStateEnum as WorkOrderState,
+  isStyleSelectable,
 } from './enums'
 
 /* ------------------------------------------------------------------ */
@@ -54,6 +56,18 @@ export interface FilmStyle {
   previousName?: string
   previousColorNo?: string
   updatedAt: string
+}
+
+export interface FilmStyleLifecycle {
+  id: string
+  styleId: string
+  /** 对应 FilmCenterStyleActionEnum：ACTIVATE / DISABLE / VOID */
+  action: string
+  fromStatus: string
+  toStatus: string
+  operator: string
+  at: string
+  reason: string
 }
 
 export interface FilmChangeLine {
@@ -168,6 +182,8 @@ export interface FilmCenterState {
   plates: FilmPlate[]
   routes: FilmRoute[]
   workOrders: FilmWorkOrder[]
+  /** 色版行状态履历（演示）：谁、何时、原因；作废后仍可查。 */
+  styleLifecycle: FilmStyleLifecycle[]
   ui: FilmCenterUiState
 }
 
@@ -552,6 +568,7 @@ function createFilmCenterSeed(): FilmCenterState {
         styleIds: ['ST-2612-0101', 'ST-2612-0102'],
       },
     ],
+    styleLifecycle: [],
     ui: {
       focusProductId: 'P-2612-001',
       focusStyleId: 'ST-2612-0001',
@@ -1601,6 +1618,105 @@ export function createDemoStyle(productId: string): FilmStyle {
     updatedAt: nowStamp(),
   }
   filmCenterStore.styles.push(style)
+  return style
+}
+
+/* ------------------------------------------------------------------ */
+/* 色版行状态与生命周期（dev-20261208-122）                             */
+/* ------------------------------------------------------------------ */
+
+export const FILM_CENTER_DEMO_OPERATOR = '演示操作员'
+
+/** 演示环境没有登录上下文；状态履历统一记演示操作员，真实操作人以接口为准。 */
+function recordStyleLifecycle(style: FilmStyle, action: string, fromStatus: string, toStatus: string, reason: string) {
+  filmCenterStore.styleLifecycle.push({
+    id: `SL-${nowStamp()}-${filmCenterStore.styleLifecycle.length + 1}`,
+    styleId: style.id,
+    action,
+    fromStatus,
+    toStatus,
+    operator: FILM_CENTER_DEMO_OPERATOR,
+    at: nowStamp(),
+    reason: reason.trim() || '—',
+  })
+}
+
+/** 某色版行的状态记录，最新在前。 */
+export function styleLifecycleOf(styleId: string): FilmStyleLifecycle[] {
+  return filmCenterStore.styleLifecycle
+    .filter((row) => row.styleId === styleId)
+    .slice()
+    .reverse()
+}
+
+export interface StyleDisableImpact {
+  style: FilmStyle
+  copies: FilmCopy[]
+  plates: FilmPlate[]
+  routes: FilmRoute[]
+  workOrders: FilmWorkOrder[]
+}
+
+/** 停用影响预检（演示）：已出片底片、已晒版网版、历史路线与在制/待产工单，只读提示，不自动换绑。 */
+export function styleDisableImpact(styleId: string): StyleDisableImpact {
+  const style = styleById(styleId)
+  if (!style) throw new Error('色版不存在')
+  const covered = (item: FilmCopy | FilmPlate) => item.covers.some((cover) => cover.styleId === styleId)
+  return {
+    style,
+    copies: filmCenterStore.copies.filter(covered),
+    plates: filmCenterStore.plates.filter(covered),
+    routes: filmCenterStore.routes.filter(
+      (route) => route.productId === style.productId && route.styleIds.includes(styleId)
+    ),
+    workOrders: filmCenterStore.workOrders.filter(
+      (order) => order.productId === style.productId && order.styleIds.includes(styleId)
+    ),
+  }
+}
+
+/** 新建路线/出片可选色版：停用与作废不再出现，历史路线仍保留原引用。 */
+export function newRouteStyles(productId: string): FilmStyle[] {
+  return productStyles(productId).filter((style) => isStyleSelectable(style.status))
+}
+
+/** 停用（演示）：历史版本、路线与实物关系保留，不自动换绑。 */
+export function disableDemoStyle(styleId: string, reason: string): FilmStyle {
+  const style = styleById(styleId)
+  if (!style) throw new Error('色版不存在')
+  if (style.status === StyleState.VOID.value) throw new Error('色版行已作废，不能停用')
+  if (style.status === StyleState.DISABLED.value) throw new Error('色版行已停用')
+  const from = style.status
+  style.status = StyleState.DISABLED.value
+  style.updatedAt = nowStamp()
+  recordStyleLifecycle(style, StyleAction.DISABLE.value, from, style.status, reason)
+  return style
+}
+
+/** 启用（演示）：只允许已停用的行，作废是终态。 */
+export function activateDemoStyle(styleId: string, reason = ''): FilmStyle {
+  const style = styleById(styleId)
+  if (!style) throw new Error('色版不存在')
+  if (style.status === StyleState.VOID.value) throw new Error('色版行已作废，不可启用')
+  if (style.status !== StyleState.DISABLED.value) throw new Error('只有已停用的色版行可以启用')
+  const from = style.status
+  style.status = StyleState.EFFECTIVE.value
+  style.updatedAt = nowStamp()
+  recordStyleLifecycle(style, StyleAction.ACTIVATE.value, from, style.status, reason)
+  return style
+}
+
+/** 作废（演示）：终态不可逆，必须填写原因并写入状态记录。 */
+export function voidDemoStyle(styleId: string, reason: string): FilmStyle {
+  const style = styleById(styleId)
+  if (!style) throw new Error('色版不存在')
+  if (style.status === StyleState.VOID.value) throw new Error('色版行已作废，不可重复作废')
+  const text = (reason || '').trim()
+  if (!text) throw new Error('请填写作废原因')
+  const from = style.status
+  style.status = StyleState.VOID.value
+  style.updatedAt = nowStamp()
+  recordStyleLifecycle(style, StyleAction.VOID.value, from, style.status, text)
   return style
 }
 

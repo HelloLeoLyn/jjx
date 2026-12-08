@@ -31,6 +31,7 @@ public class StyleDisableImpactService {
     }
 
     public Map<String, Object> preview(long id) {
+        requireDisableable(root.load(id));
         var result = coordinator.preview(root, id, providers());
         var resource = (Map<?, ?>) result.get("resource");
         result.put(
@@ -48,6 +49,7 @@ public class StyleDisableImpactService {
     }
 
     public Map<String, Object> apply(long id, Apply input) {
+        requireDisableable(root.load(id));
         if (input == null) throw new BusinessException("停用内容不能为空");
         var items =
                 input.items() == null
@@ -77,6 +79,12 @@ public class StyleDisableImpactService {
         result.put("styleId", result.get("resourceId"));
         result.put("styleNo", result.get("resourceNo"));
         return result;
+    }
+
+    /** 作废是终态：不允许再走停用/换绑；停用必须先看影响预检。 */
+    private static void requireDisableable(DisableImpactCoordinator.Source source) {
+        if (FilmEngineeringQuery.STYLE_VOID.equals(source.status()))
+            throw new BusinessException(409, "色版行已作废，不能再停用或换绑");
     }
 
     public Map<String, Object> candidates(

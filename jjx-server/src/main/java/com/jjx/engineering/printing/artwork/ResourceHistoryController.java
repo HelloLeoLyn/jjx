@@ -21,7 +21,8 @@ import java.util.Set;
 public class ResourceHistoryController {
     /** 允许查询的资源类型白名单，避免任意 type 扫描履历表。 */
     private static final Set<String> TYPES = Set.of(
-            "ARTWORK", "ARTWORK_VERSION", "FILM", "FILM_COPY", "FILM_REQUEST", "SCREEN_PLATE", "SCREEN_FRAME");
+            "ARTWORK", "ARTWORK_VERSION", "FILM", "FILM_COPY", "FILM_REQUEST", "SCREEN_PLATE", "SCREEN_FRAME",
+            "STYLE");
 
     private final ResourceHistoryQuery query;
 

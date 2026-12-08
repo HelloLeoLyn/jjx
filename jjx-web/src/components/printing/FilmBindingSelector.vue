@@ -6,7 +6,7 @@
     </el-select>
     <small v-if="!filmId && legacyLabel">历史绑定：{{ legacyLabel }}</small>
     <el-checkbox-group v-if="styles.length" v-model="selected" :disabled="disabled" @change="publish">
-      <el-checkbox v-for="style in styles" :key="style.styleId" :value="style.styleId" :disabled="style.status === StyleStatusEnum.DISABLED.value">{{ style.styleNo }} {{ style.name }} · {{ style.inkColor ?? style.colorNo }}{{ style.status === StyleStatusEnum.DISABLED.value ? '（已停用）' : '' }}</el-checkbox>
+      <el-checkbox v-for="style in styles" :key="style.styleId" :value="style.styleId" :disabled="!isFilmStyleBindable(style.status)">{{ style.styleNo }} {{ style.name }} · {{ style.inkColor ?? style.colorNo }}{{ isFilmStyleBindable(style.status) ? '' : `（${StyleStatusEnum.getLabel(style.status)}）` }}</el-checkbox>
     </el-checkbox-group>
     <small v-if="error" class="error">{{ error }}</small>
     <FilmPlateSelector v-if="filmId && filmStyleJson" :film-id="filmId" :film-style-json="filmStyleJson" :requirements="requirements" :model-value="plateId" :plate-no="plateNo" :disabled="disabled" @select="choosePlate" />
@@ -15,7 +15,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { filmModelApi } from '@/api/product/film'
-import { StyleStatusEnum } from '@/enums/product/film'
+import { isFilmStyleBindable, StyleStatusEnum } from '@/enums/product/film'
 import FilmPlateSelector from './FilmPlateSelector.vue'
 const props = defineProps<{ filmId?: number | null; filmStyleJson?: string | null; requirements?: string | null; plateId?: number | null; plateNo?: string | null; disabled?: boolean; legacyLabel?: string }>()
 const emit = defineEmits<{ change: [patch: any] }>()
@@ -56,7 +56,7 @@ async function chooseFilm(id: number | null | undefined) {
     if (current !== generation) return
     const film = response?.data
     if (!film || Number(film.filmId) !== id || !film.styles?.length) throw new Error('档案没有可选择的样式')
-    styles.value = film.styles.filter((style: any) => style.status !== StyleStatusEnum.DISABLED.value).map((style: any) => ({ ...style, inkColor: style.colorNo || '' }))
+    styles.value = film.styles.filter((style: any) => isFilmStyleBindable(style.status)).map((style: any) => ({ ...style, inkColor: style.colorNo || '' }))
     if (!styles.value.length) throw new Error('该档案没有未停用的可选样式')
     selected.value = styles.value.map(row => Number(row.styleId))
     snapshot.value = { model: 'FILM', filmId: id, filmNo: film.filmNo, filmName: film.name, designFileId: film.designFileId, styles: [] }

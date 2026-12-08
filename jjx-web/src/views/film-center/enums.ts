@@ -9,16 +9,37 @@ import { createNamedEnum } from '@/enums/base'
  * 页面只允许引用具名成员，禁止裸数字 / 裸字符串判断。
  */
 
-/** 色版行状态 */
+/** 色版行状态；作废（dev-20261208-122）为终态，不可逆。 */
 export const FilmCenterStyleStateEnum = createNamedEnum(
   {
     EFFECTIVE: { value: 'EFFECTIVE', label: '已生效', tagProps: { type: 'success' } },
     CHANGING: { value: 'CHANGING', label: '变更中', tagProps: { type: 'warning' } },
     DISABLED: { value: 'DISABLED', label: '已停用', tagProps: { type: 'info' } },
+    VOID: { value: 'VOID', label: '已作废', tagProps: { type: 'danger' } },
   },
   { type: 'info' }
 )
-export type FilmCenterStyleState = 'EFFECTIVE' | 'CHANGING' | 'DISABLED'
+export type FilmCenterStyleState = 'EFFECTIVE' | 'CHANGING' | 'DISABLED' | 'VOID'
+
+/** 新建路线/出片可选状态：已生效与变更中；停用、作废不可选（历史引用不受影响）。 */
+const UNSELECTABLE_STYLE_STATES: readonly string[] = [
+  FilmCenterStyleStateEnum.DISABLED.value,
+  FilmCenterStyleStateEnum.VOID.value,
+]
+export function isStyleSelectable(status: string): boolean {
+  return !UNSELECTABLE_STYLE_STATES.includes(status)
+}
+
+/** 色版行状态动作；UI 展示只引用具名成员。 */
+export const FilmCenterStyleActionEnum = createNamedEnum(
+  {
+    ACTIVATE: { value: 'ACTIVATE', label: '启用', tagProps: { type: 'success' } },
+    DISABLE: { value: 'DISABLE', label: '停用', tagProps: { type: 'info' } },
+    VOID: { value: 'VOID', label: '作废', tagProps: { type: 'danger' } },
+  },
+  { type: 'info' }
+)
+export type FilmCenterStyleAction = 'ACTIVATE' | 'DISABLE' | 'VOID'
 
 /** 菲林产品版本状态 */
 export const FilmCenterVersionStateEnum = createNamedEnum(

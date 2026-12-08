@@ -10,6 +10,9 @@ public final class FilmCommands {
 
     public record Activate(Integer expectedRevision,String reason) {}
 
+    /** 作废色版行（任务码 dev-20261208-122）：终态不可逆，原因与操作人写入维护履历。 */
+    public record VoidStyle(Integer expectedRevision,String reason) {}
+
     /** 新建样式：给了 styleId 复用已有，否则按字段新建（编号由后端生成）。 */
     public record StyleInput(Long styleId, String name, String colorNo, String inkNo,
                              String printSide, String finish, Integer mesh,

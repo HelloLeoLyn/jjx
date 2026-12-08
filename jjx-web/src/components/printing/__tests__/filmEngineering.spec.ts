@@ -19,13 +19,16 @@ beforeEach(()=>{
 afterEach(()=>wrappers.splice(0).forEach(w=>w.unmount()))
 function render(component:any,props:any={}){const w=mount(component,{props});wrappers.push(w);return w}
 describe('档案样式工程绑定',()=>{
- it('选档案生成可用样式集合：草稿可选、停用样式不参与且旧身份清空',async()=>{
-  const w=render(FilmBindingSelector);await flushPromises();await state(w).chooseFilm(10)
+ it('选档案生成可用样式集合：草稿可选、停用/作废样式不参与且旧身份清空',async()=>{
+  const w=render(FilmBindingSelector);await flushPromises()
+  api.filmDetail.mockResolvedValueOnce({data:{...film(),styles:[...film().styles,{styleId:22,styleNo:'ST22',name:'作废',colorNo:'GREEN',status:'VOID'}]}})
+  await state(w).chooseFilm(10)
   const patch=w.emitted('change')!.at(-1)![0] as any
   expect(patch.artworkVersionId).toBeNull();expect(patch.filmId).toBe(10)
   const styles=JSON.parse(patch.filmStyleJson).styles
   expect(styles.map((row:any)=>row.styleId)).toEqual([20])
   expect(styles.map((row:any)=>row.styleNo)).not.toContain('ST21')
+  expect(styles.map((row:any)=>row.styleNo)).not.toContain('ST22')
   expect(JSON.parse(patch.printRequirements).styles[0]).not.toHaveProperty('versionId')
  })
  it('改样式保留同身份显式空色号和固定要求，清空时不恢复旧版本',async()=>{
