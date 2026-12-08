@@ -287,6 +287,8 @@ TRUNCATE engineering_screen_plate;
 TRUNCATE film_copy_style;
 
 -- dev-20261207-003：版本先于产品主档清理，冻结版本不遗留复用ID引用。
+-- dev-20261208-016：色版行级指针（迁移 460）依赖版本，先于版本清理。
+TRUNCATE film_style_current;
 TRUNCATE film_version;
 TRUNCATE film_master;
 

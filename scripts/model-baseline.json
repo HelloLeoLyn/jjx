@@ -148,6 +148,20 @@
   ],
   "approvedNewTables": [
     {
+      "table": "film_style_current",
+      "taskCode": "dev-20261208-016",
+      "date": "2026-12-08",
+      "proposalLink": "jjx-docs/sql/migrations/applied/460_film_style_effective_pointer.sql",
+      "reason": "色版行级生效指针（迁移 460 已执行并记账）：每个 style 一条当前生效版本，发布按行比对写指针；属业务派生表，随菲林版本清理，不另建第二真源。"
+    },
+    {
+      "table": "biz_requirement_item",
+      "taskCode": "dev-20261207-021",
+      "date": "2026-12-07",
+      "proposalLink": "jjx-docs/sql/migrations/applied/459_biz_requirement_item.sql",
+      "reason": "变更需求明细表（迁移 459 已执行并记账）：一行只表达一个对象的变更，单头复用 biz_requirement；事后补登记 approvedNewTables。"
+    },
+    {
       "table": "film_master",
       "taskCode": "dev-20261207-003",
       "date": "2026-12-07",
