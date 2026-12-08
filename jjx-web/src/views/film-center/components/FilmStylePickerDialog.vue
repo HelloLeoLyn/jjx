@@ -1,13 +1,13 @@
 <template>
-  <AppDialog v-model="visible" title="从色版库挑选" width="min(960px, 96vw)" append-to-body destroy-on-close>
+  <AppDialog class="film-input-dialog" v-model="visible" title="从色版库挑选" width="min(960px, 96vw)" append-to-body destroy-on-close>
     <p class="hint">复制主数据与图案到当前产品；可在表格中修改，不影响来源色版。已加入的色版不能重复挑选。</p>
-    <el-form inline @submit.prevent>
+    <el-form size="large" inline @submit.prevent>
       <el-form-item label="关键字">
         <el-input v-model="keyword" clearable placeholder="色版号 / 名称 / 色号 / 产品" style="width: 280px" />
       </el-form-item>
     </el-form>
-    <el-table :data="library" row-key="id" border size="small" @selection-change="onSelection">
-      <el-table-column type="selection" width="46" :selectable="canPick" />
+    <el-table :data="library" row-key="id" border size="large" @selection-change="onSelection">
+      <el-table-column type="selection" width="64" :selectable="canPick" />
       <el-table-column prop="styleNo" label="色版号" width="140" />
       <el-table-column prop="name" label="名称" min-width="140" />
       <el-table-column prop="colorNo" label="色号" width="100" />
@@ -16,7 +16,7 @@
       </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }">
-          <el-tag size="small" :type="styleStateEnum.getTagProps(row.status).type">{{ styleStateEnum.getLabel(row.status) }}</el-tag>
+          <el-tag size="large" :type="styleStateEnum.getTagProps(row.status).type">{{ styleStateEnum.getLabel(row.status) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="已在表格" width="100">
@@ -31,6 +31,7 @@
 </template>
 
 <script setup lang="ts">
+import './filmFormControls.css'
 import { computed, ref, watch } from 'vue'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import { FilmCenterStyleStateEnum as styleStateEnum } from '../enums'

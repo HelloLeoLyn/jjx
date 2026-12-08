@@ -31,15 +31,15 @@ async function selectImage(input: any, name: string) {
 }
 
 describe('新建菲林上传与色版表格', () => {
-  it('列序和宽度沿用旧交互，表内不出现产品列，标签保留110px', async () => {
+  it('保留列序并加宽大字号控件，表内不出现产品列，标签保留110px', async () => {
     const { wrapper } = openCreate()
     await nextTick()
     const dialog = wrapper.find('[aria-label="新建菲林"]')
     const table = dialog.find('.create-style-table')
     const columns = table.findAllComponents({ name: 'ElTableColumn' })
     expect(columns.map((column) => [column.props('label'), column.props('width') || column.props('minWidth')])).toEqual([
-      ['名称', '150'], ['色号', '150'], ['历史油墨记录', '170'], ['印法', '100'],
-      ['表面效果', '110'], ['目数', '110'], ['色版图片', '120'], ['操作', '160'],
+      ['名称', '180'], ['色号', '160'], ['历史油墨记录', '170'], ['印法', '140'],
+      ['表面效果', '140'], ['目数', '140'], ['色版图片', '200'], ['操作', '180'],
     ])
     expect(dialog.text()).not.toContain('样式')
     expect(dialog.find('.el-form-item__label').attributes('style')).toContain('110px')

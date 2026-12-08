@@ -1,0 +1,42 @@
+/* 只调整新建菲林及其挑选/分图弹窗的操作尺寸，不改变弹窗外框。 */
+.film-input-dialog {
+  --el-font-size-base: 16px;
+  --el-font-size-small: 15px;
+  --el-component-size: 40px;
+  --el-component-size-small: 40px;
+  --el-component-size-large: 40px;
+  font-size: 16px;
+}
+.film-input-dialog .el-form-item { margin-bottom: 20px; }
+.film-input-dialog .el-form-item__label { font-size: 16px; line-height: 40px; flex-shrink: 0; }
+.film-input-dialog .el-form-item__content { min-width: 0; }
+.film-input-dialog .el-input__wrapper,
+.film-input-dialog .el-select__wrapper { min-height: 40px; box-sizing: border-box; }
+.film-input-dialog .el-input__inner,
+.film-input-dialog .el-select__wrapper,
+.film-input-dialog .el-select__input { font-size: 16px; }
+.film-input-dialog .el-button { min-height: 40px; font-size: 16px; }
+.film-input-dialog .el-button.is-link { padding: 8px; }
+.film-input-dialog .el-table { --el-table-font-size: 16px; }
+.film-input-dialog .el-table__cell { padding: 12px 0; }
+.film-input-dialog .el-table .cell { line-height: 24px; }
+.film-input-dialog .el-tag { font-size: 14px; min-height: 28px; }
+.film-input-dialog .el-checkbox { min-width: 32px; min-height: 40px; justify-content: center; }
+.film-input-dialog .el-dialog__body .film-image-upload.compact .image-preview { width: 64px; height: 64px; }
+.film-input-dialog .film-image-upload .picked { font-size: 15px; line-height: 24px; }
+.film-input-dialog .batch-image-table .preview { width: 64px; height: 64px; }
+.film-input-dialog .el-dialog__body .hint,
+.film-input-dialog .el-dialog__body .muted,
+.film-input-dialog .el-dialog__body .table-note { font-size: 15px; line-height: 24px; }
+.film-input-dialog .create-add-row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+.film-input-dialog .create-add-row .el-button + .el-button { margin-left: 0; }
+/* 下拉浮层传送到 body，使用独立类名承接同一套操作尺寸。 */
+.film-input-options .el-select-dropdown__item {
+  font-size: 16px;
+  min-height: 40px;
+  height: auto;
+  line-height: 24px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  white-space: normal;
+}

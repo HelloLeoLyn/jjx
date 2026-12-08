@@ -221,6 +221,7 @@
     </el-drawer>
 
     <AppDialog
+      class="film-input-dialog"
       v-model="createVisible"
       title="新建菲林"
       width="min(1180px, 96vw)"
@@ -228,9 +229,10 @@
       :close-on-click-modal="false"
       destroy-on-close
     >
-      <el-form label-width="110px">
+      <el-form size="large" label-width="110px">
         <el-form-item label="产品" required>
           <el-select
+            popper-class="film-input-options"
             v-model="form.productCode"
             filterable
             placeholder="选一个尚未建立菲林的产品"
@@ -255,56 +257,56 @@
           </FilmImageUpload>
         </el-form-item>
         <el-form-item label="色版行" required>
-          <el-table :data="form.rows" size="small" border row-key="key" class="create-style-table" :fit="false">
-            <el-table-column label="名称" min-width="150">
+          <el-table :data="form.rows" size="large" border row-key="key" class="create-style-table" :fit="false" scrollbar-always-on>
+            <el-table-column label="名称" min-width="180">
               <template #default="{ row }">
-                <el-tag v-if="row.styleId" size="small" type="info">库中复制</el-tag>
-                <el-input v-model="row.name" size="small" placeholder="必填，例如：覆黑" />
+                <el-tag v-if="row.styleId" size="large" type="info">库中复制</el-tag>
+                <el-input v-model="row.name" size="large" placeholder="必填，例如：覆黑" />
               </template>
             </el-table-column>
-            <el-table-column label="色号" width="150">
+            <el-table-column label="色号" width="160">
               <template #default="{ row }">
-                <el-input v-model="row.colorNo" size="small" placeholder="如 9001" />
+                <el-input v-model="row.colorNo" size="large" placeholder="如 9001" />
               </template>
             </el-table-column>
             <el-table-column label="历史油墨记录" width="170">
               <template #default>-</template>
             </el-table-column>
-            <el-table-column label="印法" width="100">
+            <el-table-column label="印法" width="140">
               <template #default="{ row }">
-                <el-select v-model="row.printMethod" size="small">
+                <el-select popper-class="film-input-options" v-model="row.printMethod" size="large">
                   <el-option label="丝印" value="丝印" />
                   <el-option label="柯印" value="柯印" />
                   <el-option label="烫金" value="烫金" />
                 </el-select>
               </template>
             </el-table-column>
-            <el-table-column label="表面效果" width="110">
+            <el-table-column label="表面效果" width="140">
               <template #default="{ row }">
-                <el-input v-model="row.surface" size="small" placeholder="哑光/亮光" />
+                <el-input v-model="row.surface" size="large" placeholder="哑光/亮光" />
               </template>
             </el-table-column>
-            <el-table-column label="目数" width="110">
+            <el-table-column label="目数" width="140">
               <template #default="{ row }">
-                <el-input-number v-model="row.mesh" size="small" :min="0" :max="10000" controls-position="right" style="width: 100%" />
+                <el-input-number v-model="row.mesh" size="large" :min="0" :max="10000" controls-position="right" style="width: 100%" />
               </template>
             </el-table-column>
-            <el-table-column label="色版图片" width="120" align="center">
+            <el-table-column label="色版图片" width="200" align="center">
               <template #default="{ row }">
                 <FilmImageUpload v-model="row.image" compact />
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="160" align="center">
+            <el-table-column label="操作" width="180" align="center">
               <template #default="{ row, $index }">
-                <el-button link type="primary" size="small" @click="copyRow(row)">复制</el-button>
-                <el-button link type="danger" size="small" @click="removeStyleRow($index)">删除</el-button>
+                <el-button link type="primary" size="large" @click="copyRow(row)">复制</el-button>
+                <el-button link type="danger" size="large" @click="removeStyleRow($index)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
           <div class="create-add-row">
-            <el-button size="small" @click="addStyleRow">+ 加一行</el-button>
-            <el-button size="small" @click="pickVisible = true">从色版库挑选</el-button>
-            <el-button size="small" @click="batchVisible = true">批量上传图片</el-button>
+            <el-button size="large" @click="addStyleRow">+ 加一行</el-button>
+            <el-button size="large" @click="pickVisible = true">从色版库挑选</el-button>
+            <el-button size="large" @click="batchVisible = true">批量上传图片</el-button>
           </div>
         </el-form-item>
       </el-form>
@@ -384,6 +386,7 @@
 </template>
 
 <script setup lang="ts">
+import '../components/filmFormControls.css'
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import DemoValue from '../components/DemoValue.vue'
