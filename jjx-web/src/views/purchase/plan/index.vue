@@ -205,23 +205,22 @@
       </el-descriptions>
       <el-form label-width="130px" :disabled="draftLoading || adding">
         <el-form-item label="本次采购物料">
-          <el-select
+          <!-- 公共物料选择器：内置 400ms 防抖、过期请求丢弃、失败内联重试（dev-20261208-136） -->
+          <MaterialSelector
             v-model="addMaterialId"
-            filterable
-            remote
-            :remote-method="searchMaterials"
-            :loading="materialSearching"
+            value-type="materialId"
+            show-material-code
+            size="default"
+            :allow-create="false"
+            :clearable="false"
+            :material-id="addMaterialId ?? undefined"
+            :material-name="materialDisplayName"
+            :material-code="materialDisplayCode"
+            :specification="materialDisplaySpec"
+            :disabled="draftLoading || adding"
             placeholder="搜索编码 / 名称 / 规格"
-            style="width: 100%"
-            @change="selectMaterial"
-          >
-            <el-option
-              v-for="m in materialOptions"
-              :key="m.materialId"
-              :value="m.materialId"
-              :label="`${m.materialCode} · ${m.supplierMaterialName || m.materialName} · ${m.specification || ''}`"
-            />
-          </el-select>
+            @change="onMaterialChange"
+          />
         </el-form-item>
         <template v-if="draft && !draftLoading">
           <el-form-item label="本次供应商" required>
@@ -533,9 +532,9 @@ import type { PlanGroup } from './groupPlanRows'
 import { entryNumber, entrySpecification } from '@/api/purchase/orderEntry'
 import type { PurchaseUnitOption } from '@/api/purchase/orderEntry'
 import { alertApi } from '@/api/inventory/alert'
-import { materialApi } from '@/api/inventory/material'
 import type { InventoryMaterial } from '@/types/inventory/material'
 import SupplierSelector from '@/components/Selector/SupplierSelector.vue'
+import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
 import type { PurchaseSupplier } from '@/types/purchase'
 import { PurchasePlanSchemeStatusEnum } from '@/enums/purchase/plan'
 import MaterialDetailDialog from '@/components/inventory/MaterialDetailDialog.vue'
@@ -549,8 +548,7 @@ const loadingSuggestions = ref(false),
   showAddMaterial = ref(false),
   adding = ref(false)
 const addMaterialId = ref<number | null>(null),
-  materialOptions = ref<InventoryMaterial[]>([]),
-  materialSearching = ref(false)
+  selectedMaterial = ref<InventoryMaterial>()
 const sourcePlan = ref<PlanRow>()
 const draftPreview = ref<PlanSchemePreview>()
 const expectedDeliveryDate = ref('')
@@ -579,7 +577,6 @@ const route = useRoute()
 let disposed = false,
   draftEpoch = 0,
   pricingVersion = 0,
-  searchVersion = 0,
   nextKey = 0
 let orderSources: PlanRow[] = []
 const contextVersions = new WeakMap<PlanRow, number>()
@@ -801,25 +798,11 @@ async function loadSuggestions() {
     loadingSuggestions.value = false
   }
 }
-async function searchMaterials(keyword: string) {
-  const v = ++searchVersion
-  if (!keyword) {
-    materialOptions.value = []
-    return
-  }
-  materialSearching.value = true
-  try {
-    const r = await materialApi.search({ keyword, pageNum: 1, pageSize: 20 } as any)
-    if (!disposed && v === searchVersion) materialOptions.value = r.data?.records || []
-  } catch {
-    if (v === searchVersion) ElMessage.error('物料搜索失败，请重试')
-  } finally {
-    if (v === searchVersion) materialSearching.value = false
-  }
-}
+
 function invalidateDraft() {
   ++draftEpoch
   ++pricingVersion
+  selectedMaterial.value = undefined
   draftLoading.value = false
   draftPricing.value = false
   draftPreview.value = undefined
@@ -832,7 +815,6 @@ function openAdd() {
   addMaterialId.value = null
   draft.value = undefined
   draftError.value = ''
-  materialOptions.value = []
   showAddMaterial.value = true
 }
 async function selectMaterial(id: number | null) {
@@ -865,6 +847,19 @@ async function selectMaterial(id: number | null) {
     if (epoch === draftEpoch) draftLoading.value = false
   }
 }
+const materialDisplayName = computed(
+  () => draft.value?.materialName || selectedMaterial.value?.materialName || ''
+)
+const materialDisplayCode = computed(
+  () => draft.value?.materialCode || selectedMaterial.value?.materialCode || ''
+)
+const materialDisplaySpec = computed(
+  () => draft.value?.materialSpec || selectedMaterial.value?.specification || ''
+)
+function onMaterialChange(id: number | null, material: InventoryMaterial | null) {
+  selectedMaterial.value = material || undefined
+  void selectMaterial(id)
+}
 async function openEdit(row: PlanRow) {
   invalidateDraft()
   editingKey.value = row.key
@@ -873,14 +868,6 @@ async function openEdit(row: PlanRow) {
   expectedDeliveryDate.value = row.procurement?.expectedDeliveryDate || row.needDate || ''
   addMaterialId.value = purchase.materialId!
   draftError.value = ''
-  materialOptions.value = [
-    {
-      materialId: purchase.materialId,
-      materialCode: purchase.materialCode,
-      materialName: purchase.materialName,
-      specification: purchase.materialSpec,
-    } as InventoryMaterial,
-  ]
   draft.value = clone({ ...purchase, procurement: undefined })
   showAddMaterial.value = true
   // 库存/档案重新读取；编辑时不丢弃草稿，也不让旧余额伪装成最新余额。
@@ -1315,7 +1302,6 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true
   invalidateDraft()
-  ++searchVersion
 })
 </script>
 <style scoped>
