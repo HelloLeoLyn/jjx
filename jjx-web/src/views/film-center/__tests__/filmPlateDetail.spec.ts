@@ -20,6 +20,8 @@ const api = vi.hoisted(() => ({
   scrapPlate: vi.fn(),
   plateImpact: vi.fn(),
   plateDetail: vi.fn(),
+  releasePlate: vi.fn(),
+  failPlate: vi.fn(),
 }))
 
 vi.mock('@/api/product', async (importOriginal) => ({
@@ -45,6 +47,8 @@ vi.mock('@/api/engineering/resource', async (importOriginal) => {
       scrapPrintPlate: api.scrapPlate,
       printPlateImpact: api.plateImpact,
       getPrintPlate: api.plateDetail,
+      releasePrintPlate: api.releasePlate,
+      failPrintPlate: api.failPlate,
     },
   }
 })
@@ -211,6 +215,29 @@ describe('网版页接真实后端', () => {
     expect(state.detailCovers[0].versionLabel).toBe('V6')
     expect(state.traceChains[0]).toMatchObject({ copyNo: 'FC-2612-0001', versionLabel: 'V6' })
     expect(state.historyItems).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('待检验网版可放行或判不合格，检验记录必填并带版本号', async () => {
+    const wrapper = mount(Plates, { global })
+    await flushPromises()
+    const state = stateOf(wrapper)
+
+    expect(state.canInspect('PENDING')).toBe(true)
+    expect(state.canInspect('RELEASED')).toBe(false)
+    state.openInspect({ plateId: 9, plateNo: 'PL-9', status: 'PENDING', revision: 2 })
+    await state.submitInspect()
+    expect(api.releasePlate).not.toHaveBeenCalled()
+
+    state.inspectForm.inspection = ' 对位、线条合格 '
+    await state.submitInspect()
+    expect(api.releasePlate).toHaveBeenCalledWith(9, expect.objectContaining({ expectedRevision: 2, inspection: '对位、线条合格' }))
+
+    state.openInspect({ plateId: 9, plateNo: 'PL-9', status: 'PENDING', revision: 2 })
+    state.inspectForm.passed = false
+    state.inspectForm.inspection = '图案缺损'
+    await state.submitInspect()
+    expect(api.failPlate).toHaveBeenCalledWith(9, expect.objectContaining({ inspection: '图案缺损' }))
     wrapper.unmount()
   })
 })

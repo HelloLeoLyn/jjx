@@ -2,8 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import PrintResources from '../index.vue'
-import FilmCopySelector from '@/components/printing/FilmCopySelector.vue'
-import { FilmCopyStatusEnum } from '@/enums/product/film'
 import { ScreenFrameStatusEnum, ScreenPlateStatusEnum } from '@/enums/engineering/resource'
 
 const api=vi.hoisted(()=>({listPrintFrames:vi.fn(),getPrintFrame:vi.fn(),createPrintFrame:vi.fn(),stretchPrintFrame:vi.fn(),createPrintPlate:vi.fn(),getPrintPlate:vi.fn(),releasePrintPlate:vi.fn(),failPrintPlate:vi.fn(),washPrintPlate:vi.fn(),scrapPrintPlate:vi.fn(),printPlateImpact:vi.fn(),editPrintFrameRemark:vi.fn()}))
@@ -31,27 +29,7 @@ beforeEach(()=>{
  api.washPrintPlate.mockResolvedValue({data:{plateId:41}});api.scrapPrintPlate.mockResolvedValue({data:{plateId:41}})
  prompts.prompt.mockResolvedValue({value:'  损坏  '})
 })
-describe('网版作业完整录入入口',()=>{
- it.each(['wash','scrap'] as const)('网版%s先预览新增缺版再确认，提交绑定原网版及影响凭证',async(action)=>{
-  api.getPrintFrame.mockResolvedValue({data:{...frame,plateId:41}})
-  api.getPrintPlate.mockResolvedValue({data:{plateId:41,frameId:5,revision:3}})
-  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
-  await s.wash(frame,action)
-  expect(prompts.prompt).toHaveBeenCalledWith(expect.stringContaining('WO-070'),expect.any(String),expect.any(Object))
-  expect(api.printPlateImpact.mock.invocationCallOrder[0]).toBeLessThan(prompts.prompt.mock.invocationCallOrder[0])
-  expect(action==='wash'?api.washPrintPlate:api.scrapPrintPlate).toHaveBeenCalledWith(41,expect.objectContaining({expectedRevision:3,impactToken:'a'.repeat(64),reason:'损坏'}))
-  expect(action==='wash'?api.scrapPrintPlate:api.washPrintPlate).not.toHaveBeenCalled();w.unmount()
- })
- it('取消处置或网版身份不一致时不发送洗版命令',async()=>{
-  api.getPrintFrame.mockResolvedValue({data:{...frame,plateId:41}})
-  api.getPrintPlate.mockResolvedValue({data:{plateId:41,frameId:5,revision:3}})
-  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
-  prompts.prompt.mockRejectedValueOnce('cancel');await s.wash(frame)
-  expect(api.washPrintPlate).not.toHaveBeenCalled()
-  api.getPrintPlate.mockResolvedValueOnce({data:{plateId:41,frameId:999,revision:3}});await s.wash(frame)
-  expect(prompts.prompt).toHaveBeenCalledOnce();expect(messages.error).toHaveBeenCalledWith(expect.stringContaining('身份已变化'))
-  expect(api.washPrintPlate).not.toHaveBeenCalled();w.unmount()
- })
+describe('网框与绷网维护入口（制版/放行/洗版已归菲林中心网版）',()=>{
  it('通知按实体网版ID显示指定历史网版，查看不会自动放行',async()=>{
   api.getPrintPlate.mockResolvedValueOnce({data:{plateId:42,frameId:5,plateNo:'OLD-PLATE',status:ScreenPlateStatusEnum.WASHED.value,history:[]}})
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState;await s.openNotifiedPlate('42')
@@ -87,13 +65,11 @@ describe('网版作业完整录入入口',()=>{
   expect(s.statusLabel(ScreenFrameStatusEnum.READY.value)).toBe('正常')
   expect(s.currentPlates.states.value[41].plate.status).toBe(ScreenPlateStatusEnum.PENDING.value)
   expect(s.currentPlates.stretches.value[5].stretch.tensionNcm).toBe(20)
-  const visible=(key:string,row:any)=>s.frameActions.find((a:any)=>a.key===key).visible({row})
-  expect(visible('inspect',{plateId:41})).toBe(true)
-  expect(visible('plate',{...frame,plateId:41})).toBe(false)
-  expect(visible('stretch',{...frame,plateId:41})).toBe(false)
-  s.currentPlates.states.value[41].plate.status=ScreenPlateStatusEnum.RELEASED.value
-  expect(visible('inspect',{plateId:41})).toBe(false)
-  expect(visible('wash',{plateId:41})).toBe(true);w.unmount()
+  const action=(key:string)=>s.frameActions.find((a:any)=>a.key===key)
+  expect(action('plate')).toBeUndefined()
+  expect(action('inspect')).toBeUndefined()
+  expect(action('wash')).toBeUndefined()
+  expect(action('stretch').visible({row:{...frame,plateId:41}})).toBe(false);w.unmount()
  })
  it('详情优先当前版，失败保留框体且可重试；切换网框忽略旧网版响应',async()=>{
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState
@@ -135,44 +111,10 @@ describe('网版作业完整录入入口',()=>{
   const first=s.submitFrameCreate();await s.submitFrameCreate();expect(api.createPrintFrame).toHaveBeenCalledOnce()
   resolve({data:{frameId:5}});await first;w.unmount()
  })
- it('样式加载中、未选菲林或某片没有样式时不提交',async()=>{
-  const w=render();await flushPromises();const s=(w.vm as any).$.setupState;await s.openPlate(frame);await flushPromises()
-  await s.submitPlate();expect(api.createPrintPlate).not.toHaveBeenCalled()
-  const selector=w.findComponent(FilmCopySelector)
-  selector.vm.$emit('update:modelValue',[{model:'FILM',copyId:31,filmId:11,styleNos:['A'],styles:[]}]);selector.vm.$emit('loading',true);await flushPromises()
-  await s.submitPlate();expect(api.createPrintPlate).not.toHaveBeenCalled()
-  selector.vm.$emit('loading',false);await flushPromises();s.plateSources[0].styleNos=[];await s.submitPlate();expect(api.createPrintPlate).not.toHaveBeenCalled();w.unmount()
- })
- it('保存失败保留已选片和样式，重试沿用请求号',async()=>{
-  const w=render();await flushPromises();const s=(w.vm as any).$.setupState;await s.openPlate(frame);await flushPromises()
-  w.findComponent(FilmCopySelector).vm.$emit('update:modelValue',[{model:'FILM',copyId:31,filmId:11,filmNo:'FL-001',styleNos:['A'],styles:[{styleId:101,styleNo:'A',name:'正面',inkColor:'RED'}]}]);await flushPromises()
-  api.createPrintPlate.mockRejectedValueOnce(new Error('保存连接失败'));await s.submitPlate()
-  expect(s.plateVisible).toBe(true);expect(s.plateSources[0].styleNos).toEqual(['A'])
-  const command=api.createPrintPlate.mock.calls[0][0];await s.submitPlate()
-  expect(api.createPrintPlate.mock.calls[1][0]).toEqual(command);expect(s.plateVisible).toBe(false);w.unmount()
- })
- it('未绷网不能打开制版，绷网命令带实际数据及合格结论',async()=>{
+ it('未绷网不影响打开绷网表单，绷网命令带实际数据及合格结论',async()=>{
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState
-  api.getPrintFrame.mockResolvedValueOnce({data:{...frame,stretchId:null}});await s.openPlate(frame);expect(s.plateVisible).toBe(false)
-  await s.openStretch(frame);Object.assign(s.stretchForm,{mesh:300,tensionNcm:20,material:'聚酯',qualified:true});await s.submitStretch()
+  api.getPrintFrame.mockResolvedValueOnce({data:{...frame,stretchId:null}});await s.openStretch(frame)
+  Object.assign(s.stretchForm,{mesh:300,tensionNcm:20,material:'聚酯',qualified:true});await s.submitStretch()
   expect(api.stretchPrintFrame).toHaveBeenCalledWith(5,expect.objectContaining({expectedRevision:2,mesh:300,tensionNcm:20,material:'聚酯',qualified:true}));w.unmount()
- })
- it('检验放行沿用原权限，缺检验记录不提交，403失败保留输入和请求号',async()=>{
-  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
-  expect(s.frameActions.find((a:any)=>a.key==='inspect').permission).toBe('engineering:screen-resource:release')
-  expect(s.frameActions.find((a:any)=>a.key==='inspect').visible({row:{plateId:null}})).toBe(false)
-  await s.openInspection({plateId:41});await s.submitInspection();expect(api.releasePrintPlate).not.toHaveBeenCalled()
-  s.inspectionForm.inspection=' 对位、线条检验合格 '
-  api.releasePrintPlate.mockRejectedValueOnce(new Error('制版人不能放行本人制版'));await s.submitInspection()
-  expect(s.inspectionVisible).toBe(true);expect(s.inspectionError).toContain('不能放行');expect(s.inspectionForm.inspection).toContain('对位')
-  const first=api.releasePrintPlate.mock.calls[0][1];await s.submitInspection()
-  expect(api.releasePrintPlate).toHaveBeenLastCalledWith(41,first);expect(first).toMatchObject({expectedRevision:3,inspection:'对位、线条检验合格'});expect(s.inspectionVisible).toBe(false);w.unmount()
- })
- it('不合格走fail接口，已放行版不重复检验',async()=>{
-  const w=render();await flushPromises();const s=(w.vm as any).$.setupState;await s.openInspection({plateId:41})
-  Object.assign(s.inspectionForm,{passed:false,inspection:'图案缺损'});await s.submitInspection()
-  expect(api.failPrintPlate).toHaveBeenCalledWith(41,expect.objectContaining({inspection:'图案缺损'}));expect(api.releasePrintPlate).not.toHaveBeenCalled()
-  api.getPrintPlate.mockResolvedValueOnce({data:{plateId:41,status:ScreenPlateStatusEnum.RELEASED.value,revision:4}})
-  await s.openInspection({plateId:41});expect(s.canInspect).toBe(false);await s.submitInspection();expect(api.failPrintPlate).toHaveBeenCalledOnce();w.unmount()
  })
 })

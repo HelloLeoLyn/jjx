@@ -248,6 +248,7 @@ import {
 import { inkBatchApi, type InkBatch } from '@/api/engineering/inkBatch'
 import { inkUsageApi, type InkUsage } from '@/api/engineering/inkUsage'
 import PrintDialog from '@/components/PrintDialog/index.vue'
+import { filmCenterStore } from '@/views/film-center/mock'
 
 defineOptions({ name: 'PrintingKit' })
 
@@ -448,11 +449,13 @@ function goMakePlate(row: KitShortage) {
     return
   }
   if (!/^(SCREEN_PLATE|FILM_COPY):STYLE:\d+$/.test(row.resourceKey || '')) {
-    // 旧印刷模型的图案版本缺口已随模型退役（任务码 dev-20261204-005），不再带 versionId 跳到网版作业。
+    // 旧印刷模型的图案版本缺口已随模型退役（任务码 dev-20261204-005）。
     ElMessage.warning('该缺口来自旧印刷模型（图案版本），已退役；请在工艺路线印刷工序按样式重新绑定网版')
     return
   }
-  router.push({ path: '/engineering/print-resources', query: { filmNo: row.resourceCode || undefined } })
+  // 制版/晒版已归菲林中心「网版」（任务码 dev-20261208-164）：带上档案号预选可用底片。
+  filmCenterStore.ui.focusFilmNo = row.resourceCode || ''
+  router.push({ path: '/film-center/plates' })
 }
 
 onMounted(() => {

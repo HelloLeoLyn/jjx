@@ -168,6 +168,8 @@ export interface FilmCenterUiState {
   focusStyleId: string
   focusChangeId: string
   focusCopyId: string
+  /** 从齐套/工单跳到网版页时预选该档案的可用底片（dev-20261208-164）。 */
+  focusFilmNo: string
   pendingChangeStyleId: string
   pendingIssueStyleId: string
   lastIssuedCopyIds: string[]
@@ -575,6 +577,7 @@ function createFilmCenterSeed(): FilmCenterState {
       focusStyleId: 'ST-2612-0001',
       focusChangeId: 'C-2612-001',
       focusCopyId: 'CP-2612-0001',
+      focusFilmNo: '',
       pendingIssueStyleId: '',
       pendingChangeStyleId: '',
       lastIssuedCopyIds: [],

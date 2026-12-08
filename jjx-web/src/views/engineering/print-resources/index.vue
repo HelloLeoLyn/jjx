@@ -38,10 +38,10 @@
         </el-form-item>
       </el-form>
       <div class="tip">
-        一行一个网框，展示框上当前网版。框体正常不代表网版已放行；洗版后可在同一网框重新制版。
-        按样式找可用网版请到「工艺路线」印刷工序选择；旧「开工找版」与「覆盖图案」已随旧印刷模型退役。
+        一行一个网框，展示框上当前网版；本页只维护网框与绷网。制版（晒版）、检验放行、洗版/报废请到「菲林中心 → 网版」办理。
+        框体正常不代表网版已放行；按样式找可用网版请到「工艺路线」印刷工序选择。
       </div>
-      <el-alert v-if="carriedFilmNo" :title="`当前菲林档案：${carriedFilmNo}，制版时已按档案号筛选实体底片`" type="info" :closable="false" style="margin-top:12px" />
+      <el-alert v-if="carriedFilmNo" :title="`当前菲林档案：${carriedFilmNo}，制版请到「菲林中心 → 网版」按档案筛选底片`" type="info" :closable="false" style="margin-top:12px" />
     </el-card>
 
     <el-card shadow="never">
@@ -122,20 +122,8 @@
       <template #footer><el-button :disabled="submitting" @click="frameCreateVisible=false">取消</el-button><el-button type="primary" :loading="submitting" @click="submitFrameCreate">保存网框</el-button></template>
     </el-dialog>
 
-    <el-dialog v-model="inspectionVisible" title="网版检验 / 放行" width="600px" destroy-on-close :show-close="!submitting" :close-on-click-modal="!submitting" :close-on-press-escape="!submitting">
-      <el-alert v-if="inspectionError" :title="inspectionError" type="error" :closable="false" />
-      <el-form label-width="90px" :disabled="submitting || !canInspect">
-        <el-form-item label="网版">{{ inspectionForm.plateNo }}（{{ ScreenPlateStatusEnum.getLabel(inspectionForm.status) }}）</el-form-item>
-        <el-form-item label="检验结果"><el-radio-group v-model="inspectionForm.passed"><el-radio :value="true">合格，放行</el-radio><el-radio :value="false">不合格</el-radio></el-radio-group></el-form-item>
-        <el-form-item label="检验记录" required><el-input v-model="inspectionForm.inspection" type="textarea" :rows="4" maxlength="500" placeholder="填写实际检验结果" /></el-form-item>
-      </el-form>
-      <p class="tip">放行须由具有检验放行权限的另一位操作员完成，制版人不能放行本人制版。</p>
-      <template #footer><el-button :disabled="submitting" @click="inspectionVisible=false">关闭</el-button><el-button type="primary" :disabled="!canInspect" :loading="submitting" @click="submitInspection">确认检验结果</el-button></template>
-    </el-dialog>
-
     <el-drawer v-model="noticeVisible" size="min(940px,96vw)" title="通知对应网版" destroy-on-close>
-      <div v-loading="noticeLoading"><el-alert v-if="noticeError" :title="noticeError" type="error" :closable="false" /><CurrentPlateInfo v-if="noticePlate" :plate="noticePlate" />
-      <el-button v-if="noticePlate && [ScreenPlateStatusEnum.PENDING.value,ScreenPlateStatusEnum.FAILED.value].includes(noticePlate.status)" v-hasPermi="['engineering:screen-resource:release']" @click="openInspection(noticePlate)">办理检验</el-button></div>
+      <div v-loading="noticeLoading"><el-alert v-if="noticeError" :title="noticeError" type="error" :closable="false" /><CurrentPlateInfo v-if="noticePlate" :plate="noticePlate" /></div>
     </el-drawer>
     <el-drawer v-model="detailVisible" size="min(940px, 96vw)" title="网框与当前网版" destroy-on-close>
       <div v-loading="detailLoading">
@@ -241,38 +229,6 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="plateVisible" title="制版" width="800px" append-to-body>
-      <el-form label-width="110px">
-        <el-form-item label="选择菲林" required>
-          <FilmCopySelector v-if="plateVisible" v-model="plateSources" :film-no="carriedFilmNo" :disabled="submitting" @loading="selectionLoading = $event" />
-        </el-form-item>
-        <el-form-item :label="`已选菲林（${plateSources.length}）`">
-          <div v-if="!plateSources.length" class="tip">勾选上方搜索结果即可加入。</div>
-          <el-collapse v-else class="selected-films">
-            <el-collapse-item v-for="source in plateSources" :key="source.copyId" :name="source.copyId">
-              <template #title><div class="selected-film-heading">
-                <span>{{ source.filmNo }} · {{ source.copyNo }}<template v-if="source.filmVersionNo"> · V{{ source.filmVersionNo }}</template></span>
-                <span class="tip">已选 {{ source.styleNos?.length || 0 }}/{{ source.styles.length }} 个样式</span>
-                <el-button link type="danger" :disabled="submitting" @click.stop="plateSources = plateSources.filter(item => item.copyId !== source.copyId)">移除</el-button>
-              </div></template>
-              <el-checkbox-group v-model="source.styleNos" :disabled="submitting"><el-checkbox v-for="style in source.styles" :key="style.styleNo" :value="style.styleNo">{{ style.styleNo }} {{ style.name }} · {{ style.inkColor }}</el-checkbox></el-checkbox-group>
-            </el-collapse-item>
-          </el-collapse>
-        </el-form-item>
-        <el-form-item label="实际制版排布"><el-input v-model="plateForm.layout" type="textarea" maxlength="2000" placeholder="记录实际排布，与菲林样式定义分开" /></el-form-item>
-        <el-form-item label="版号"
-          ><el-input v-model="plateForm.plateNo" maxlength="80" placeholder="留空自动生成（网框号-YYMMDD-##）"
-        /></el-form-item>
-        <el-form-item label="印刷位置"
-          ><el-input v-model="plateForm.position" maxlength="100" placeholder="选填"
-        /></el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="plateVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" :disabled="selectionLoading" @click="submitPlate">确认制版</el-button>
-      </template>
-    </el-dialog>
-
   </div>
 </template>
 
@@ -285,7 +241,6 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Refresh } from '@element-plus/icons-vue'
 import { ScreenFrameStatusEnum, ScreenPlateStatusEnum } from '@/enums/engineering/resource'
 import { engineeringResourceApi } from '@/api/engineering/resource'
-import FilmCopySelector from '@/components/printing/FilmCopySelector.vue'
 import CurrentPlateInfo from './CurrentPlateInfo.vue'
 import { useCurrentPlates } from './useCurrentPlates'
 import TableActionColumn from '@/components/common-ui/TableActionColumn/index.vue'
@@ -295,11 +250,7 @@ defineOptions({ name: 'PrintResources' })
 const route = useRoute()
 const carriedFilmNo = computed(() => typeof route.query.filmNo === 'string' ? route.query.filmNo : undefined)
 const frameActions: TableAction<any>[] = [
-  { key: 'inspect', label: '检验 / 放行', type: 'success', permission: 'engineering:screen-resource:release', visible: ({ row }) => !!row.plateId && (!currentPlates.states.value[row.plateId]?.plate || [ScreenPlateStatusEnum.PENDING.value, ScreenPlateStatusEnum.FAILED.value].some(status => status === currentPlates.states.value[row.plateId]?.plate.status)) },
-  { key: 'plate', label: '制版', type: 'success', permission: 'engineering:resource:edit', visible: ({ row }) => !row.plateId && !!row.stretchId && row.status === ScreenFrameStatusEnum.READY.value },
   { key: 'stretch', label: '绷网', type: 'primary', permission: 'engineering:resource:maintain', visible: ({ row }) => !row.plateId && row.status === ScreenFrameStatusEnum.READY.value },
-  { key: 'wash', label: '洗版', type: 'warning', permission: 'engineering:screen-resource:wash', visible: ({ row }) => !!row.plateId },
-  { key: 'plateScrap', label: '报废网版', type: 'danger', permission: 'engineering:resource:maintain', visible: ({ row }) => !!row.plateId },
   { key: 'remark', label: '编辑备注', type: 'primary', permission: 'engineering:resource:edit' },
   { key: 'maintain', label: '送修', type: 'info', permission: 'engineering:resource:maintain', visible: ({ row }) => !row.plateId && row.status === ScreenFrameStatusEnum.READY.value },
   { key: 'resume', label: '恢复使用', type: 'info', permission: 'engineering:resource:maintain', visible: ({ row }) => row.status === ScreenFrameStatusEnum.MAINTENANCE.value },
@@ -310,10 +261,6 @@ function handleFrameAction(key: string, row: any) {
   switch (key) {
     case 'remark': return openRemark(row)
     case 'stretch': return openStretch(row)
-    case 'plate': return openPlate(row)
-    case 'inspect': return openInspection(row)
-    case 'wash': return wash(row)
-    case 'plateScrap': return wash(row,'scrap')
     case 'maintain':
     case 'resume':
     case 'scrap': return maintain(row, key)
@@ -369,33 +316,6 @@ async function submitFrameCreate() {
   finally { submitting.value = false }
 }
 
-const inspectionVisible = ref(false), inspectionError = ref('')
-const inspectionForm = reactive({ plateId: 0, plateNo: '', status: '', revision: 0, passed: true, inspection: '' })
-let inspectionRequestId = ''
-const canInspect = computed(() => [ScreenPlateStatusEnum.PENDING.value, ScreenPlateStatusEnum.FAILED.value].some(status => status === inspectionForm.status))
-async function openInspection(row: any) {
-  if (submitting.value || !row.plateId) return
-  try {
-    const result: any = await engineeringResourceApi.getPrintPlate(Number(row.plateId))
-    const plate = result.data
-    Object.assign(inspectionForm, { plateId: plate.plateId, plateNo: plate.plateNo, status: plate.status, revision: plate.revision, passed: true, inspection: '' })
-    inspectionError.value = ''; inspectionRequestId = newRequestId(); inspectionVisible.value = true
-  } catch { /* 拦截器已提示 */ }
-}
-async function submitInspection() {
-  if (submitting.value || !canInspect.value) return
-  if (!inspectionForm.inspection.trim()) return ElMessage.warning('请填写实际检验记录')
-  submitting.value = true; inspectionError.value = ''
-  const command = { requestId: inspectionRequestId, expectedRevision: inspectionForm.revision, inspection: inspectionForm.inspection.trim() }
-  try {
-    if (inspectionForm.passed) await engineeringResourceApi.releasePrintPlate(inspectionForm.plateId, command)
-    else await engineeringResourceApi.failPrintPlate(inspectionForm.plateId, command)
-    inspectionVisible.value = false; ElMessage.success(inspectionForm.passed ? '网版已检验放行' : '已登记检验不合格'); await load()
-    if(noticeVisible.value && Number(noticePlate.value?.plateId)===inspectionForm.plateId) await openNotifiedPlate(inspectionForm.plateId)
-  } catch (error: any) { inspectionError.value = error.response?.data?.message || error.message || '检验保存失败，输入已保留' }
-  finally { submitting.value = false }
-}
-
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref<any>(null)
@@ -415,12 +335,7 @@ const stretchForm = reactive<any>({
   qualified: true,
 })
 
-const plateVisible = ref(false)
-const plateForm = reactive({ plateNo: '', position: '', layout: '' })
-const plateSources = ref<any[]>([])
-const selectionLoading = ref(false)
-let stretchRequestId = '', plateRequestId = ''
-
+let stretchRequestId = ''
 const remarkVisible = ref(false)
 const remarkForm = reactive({ frameId: 0, frameNo: '', revision: 0, remark: '' })
 let remarkRequestId = ''
@@ -587,101 +502,6 @@ async function submitStretch() {
     /* 拦截器已提示 */
   } finally {
     submitting.value = false
-  }
-}
-
-async function openPlate(row: any) {
-  if (submitting.value) return
-  try {
-    await loadFrame(row)
-  } catch {
-    return
-  }
-  if (!currentFrame?.stretchId) {
-    ElMessage.warning('该网框没有进行中的绷网，请先绷网')
-    return
-  }
-  if (currentFrame?.plateId) {
-    ElMessage.warning('该网框已有在用网版，请先洗版')
-    return
-  }
-  plateSources.value = []; selectionLoading.value = false; plateForm.layout = ''
-  plateForm.plateNo = ''
-  plateForm.position = ''
-  plateVisible.value = true
-  plateRequestId = newRequestId()
-}
-
-async function submitPlate() {
-  if (submitting.value || selectionLoading.value) return
-  if (!currentFrame || !plateSources.value.length) {
-    ElMessage.warning('请至少勾选一张实体菲林')
-    return
-  }
-  if (plateSources.value.some(source => !source.copyId || !source.styles?.length || !source.styleNos?.length
-    || source.styleNos.some((no: string) => !source.styles.some((style: any) => style.styleNo === no)))) {
-    ElMessage.warning('每张实体菲林至少选择一个样式')
-    return
-  }
-  submitting.value = true
-  try {
-    await engineeringResourceApi.createPrintPlate({
-      requestId: plateRequestId,
-      expectedRevision: Number(currentFrame.revision ?? 0),
-      frameId: Number(currentFrame.frameId),
-      stretchId: Number(currentFrame.stretchId),
-      sourcesJson: JSON.stringify(plateSources.value.map(source => ({ model: 'FILM', copyId: source.copyId, styles: source.styles.filter((style: any) => source.styleNos.includes(style.styleNo)).map((style: any) => ({ styleId: Number(style.styleId) })) }))),
-      layout: plateForm.layout || undefined,
-      plateNo: plateForm.plateNo.trim() || undefined,
-      position: plateForm.position.trim() || undefined,
-    })
-    ElMessage.success('制版已登记，待另一位有权限的操作员检验放行')
-    plateVisible.value = false
-    await load()
-  } catch {
-    /* 拦截器已提示 */
-  } finally {
-    submitting.value = false
-  }
-}
-
-async function wash(row: any,action:'wash'|'scrap'='wash') {
-  const label=action==='wash'?'洗版':'报废网版'
-  let frame:any,plate:any,impact:any
-  try {
-    frame=await loadFrame(row)
-    if(!frame?.plateId){ElMessage.warning('该网框当前没有网版');return}
-    plate=(await engineeringResourceApi.getPrintPlate(Number(frame.plateId))).data
-    if(Number(plate?.plateId)!==Number(frame.plateId) || Number(plate?.frameId)!==Number(row.frameId)) throw new Error('处置网版身份已变化，请刷新')
-    impact=(await engineeringResourceApi.printPlateImpact(Number(plate.plateId))).data
-    if(impact?.plateRevision!=null && Number(impact.plateRevision)!==Number(plate.revision)) throw new Error('网版资料已变化，请重新预览')
-  } catch(failure:any) {
-    ElMessage.error(failure?.message || '处置影响读取失败')
-    return
-  }
-  let reason = ''
-  try {
-    const orders=Array.from(new Set((impact?.gaps || []).map((gap:any)=>gap.orderNo))).join('、')
-    const summary=`计入合格备用版后，新增缺版工单 ${impact?.orderIds?.length || 0} 张${orders?`（${orders}）`:''}；${impact?.unverified?.length || 0} 道工序要求无法核对。`
-    const { value } = await ElMessageBox.prompt(`${summary} 请填写${label}原因`, label, {
-      inputPlaceholder: label+'原因（必填）',
-      inputValidator: (v: string) => (v && v.trim() ? true : '原因不能为空'),
-    })
-    reason = value.trim()
-  } catch {
-    return
-  }
-  try {
-    await (action==='wash'?engineeringResourceApi.washPrintPlate:engineeringResourceApi.scrapPrintPlate)(Number(plate.plateId), {
-      requestId: newRequestId(),
-      expectedRevision: Number(plate.revision ?? 0),
-      impactToken:impact?.impactToken,
-      reason,
-    })
-    ElMessage.success(label+'已办理，网框释放')
-    await load()
-  } catch(failure:any) {
-    ElMessage.error(failure?.response?.data?.message || failure?.message || '处置失败，请重新预览')
   }
 }
 

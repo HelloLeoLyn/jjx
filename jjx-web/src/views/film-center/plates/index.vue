@@ -101,9 +101,10 @@
         <el-table-column label="放行时间" width="170">
           <template #default="{ row }">{{ row.releasedTime || '—' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="190" fixed="right">
+        <el-table-column label="操作" width="240" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+            <el-button v-if="canInspect(row.status)" v-hasPermi="['engineering:screen-resource:release']" link type="warning" @click="openInspect(row)">检验</el-button>
             <el-button v-if="canRetire(row.status)" link @click="changePlate(row, 'wash')">洗版</el-button>
             <el-button v-if="canRetire(row.status)" link type="danger" @click="changePlate(row, 'scrap')">报废</el-button>
           </template>
@@ -181,11 +182,31 @@
         <p v-if="!historyItems.length" class="muted">暂无状态变更记录。</p>
       </template>
     </el-drawer>
+
+    <el-dialog v-model="inspectVisible" title="网版检验 / 放行" width="560px" append-to-body destroy-on-close>
+      <el-form label-width="90px">
+        <el-form-item label="网版">{{ inspectForm.plateNo }}（{{ plateStatusEnum.getLabel(inspectForm.status) }}）</el-form-item>
+        <el-form-item label="检验结果">
+          <el-radio-group v-model="inspectForm.passed">
+            <el-radio :value="true">合格，放行</el-radio>
+            <el-radio :value="false">不合格</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="检验记录" required>
+          <el-input v-model="inspectForm.inspection" type="textarea" :rows="4" maxlength="500" placeholder="填写实际检验结果" />
+        </el-form-item>
+      </el-form>
+      <p class="muted">制版人不能放行本人制版，放行须由另一位有检验放行权限的操作员完成。</p>
+      <template #footer>
+        <el-button @click="inspectVisible = false">取消</el-button>
+        <el-button type="primary" :loading="inspecting" @click="submitInspect">确认检验结果</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
 import { listProductPage } from '@/api/product'
@@ -204,6 +225,7 @@ interface CopyRow {
   copyNo: string
   status: string
   filmId: number
+  filmNo?: string | null
   filmVersionNo?: number | null
   /** 拼版片来源（dev-20261208-163）：filmId 为空，以拼版号标识来源。 */
   impositionNo?: string | null
@@ -290,6 +312,51 @@ function canRetire(status: string): boolean {
   return RETIRABLE_PLATE_STATUSES.includes(status)
 }
 
+/** 检验放行（dev-20261208-164）：待检验/检验不合格可由有释放权限的另一位操作员办理。 */
+const INSPECTABLE_PLATE_STATUSES: readonly string[] = [plateStatusEnum.PENDING.value, plateStatusEnum.FAILED.value]
+function canInspect(status: string): boolean {
+  return INSPECTABLE_PLATE_STATUSES.includes(status)
+}
+
+const inspectVisible = ref(false)
+const inspecting = ref(false)
+const inspectForm = reactive({ plateId: 0, plateNo: '', status: '', revision: 0, passed: true, inspection: '' })
+
+function openInspect(row: PlateWithSources) {
+  Object.assign(inspectForm, {
+    plateId: Number(row.plateId),
+    plateNo: row.plateNo,
+    status: row.status,
+    revision: Number(row.revision ?? 0),
+    passed: true,
+    inspection: '',
+  })
+  inspectVisible.value = true
+}
+
+async function submitInspect() {
+  if (inspecting.value) return
+  const inspection = inspectForm.inspection.trim()
+  if (!inspection) {
+    ElMessage.warning('请填写实际检验记录')
+    return
+  }
+  inspecting.value = true
+  try {
+    const command = { requestId: newOperationId(), expectedRevision: inspectForm.revision, inspection }
+    if (inspectForm.passed) await engineeringResourceApi.releasePrintPlate(inspectForm.plateId, command)
+    else await engineeringResourceApi.failPrintPlate(inspectForm.plateId, command)
+    ElMessage.success(inspectForm.passed ? '网版已检验放行' : '已登记检验不合格')
+    inspectVisible.value = false
+    await loadPlates()
+    if (detailPlate.value?.plateId === inspectForm.plateId) await loadDetail(inspectForm.plateId)
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.message || error?.message || '检验保存失败')
+  } finally {
+    inspecting.value = false
+  }
+}
+
 function newOperationId(): string {
   return 'fp-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
 }
@@ -299,6 +366,7 @@ function normalizeCopy(row: any): CopyRow {
     ...row,
     copyId: Number(row.copyId),
     filmId: Number(row.filmId),
+    filmNo: row.filmNo ? String(row.filmNo) : null,
     filmVersionNo: row.filmVersionNo != null && row.filmVersionNo !== '' ? Number(row.filmVersionNo) : null,
     impositionNo: row.impositionNo ? String(row.impositionNo) : null,
     covers: Array.isArray(row.covers)
@@ -591,6 +659,14 @@ onMounted(async () => {
   const focus = Number(filmCenterStore.ui.focusProductId || 0)
   if (focus) selectedProductId.value = focus
   await Promise.all([loadProducts(), loadCopies(), loadFrames(), loadPlates()])
+  // 从齐套等入口带档案号进来时（dev-20261208-164），预选该档案的可用底片，直接进入晒版。
+  const filmNo = String(filmCenterStore.ui.focusFilmNo || '')
+  filmCenterStore.ui.focusFilmNo = ''
+  if (filmNo) {
+    selectedProductId.value = ''
+    const target = availableCopies.value.find((copy) => copy.filmNo === filmNo)
+    if (target) selectedCopyId.value = target.copyId
+  }
 })
 
 defineExpose({
