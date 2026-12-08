@@ -1011,7 +1011,7 @@ describe('导入草稿和已存方案统一单选', () => {
     expect(mocks.updateManufacturingBom).not.toHaveBeenCalled()
     expect(mocks.adoptManufacturingBom).not.toHaveBeenCalled()
   })
-  it('已关联原方案时仍提供导入草稿，切换后可明确另存并采用新方案', async () => {
+  it('已关联原方案时仍提供导入草稿；内容与已有方案一致时不新建版本、直接采用该方案（dev-20261208-157）', async () => {
     mocks.manufacturingOptions.mockResolvedValue({ data: [scheme()] })
     mocks.listEngineeringBomItem.mockResolvedValue({ data: [item()] })
     const wrapper = await dialog({ subBomId: 124, initialItems: [item({ itemId: -1 })], draftOriginKey: 'origin-linked' })
@@ -1021,12 +1021,10 @@ describe('导入草稿和已存方案统一单选', () => {
     await state.selectImportDraft(); await flushPromises()
     expect(state.current.draft.bomId).toBeNull()
     expect(await state.saveAndAdopt()).toBe(true)
-    expect(mocks.saveManufacturingBom).toHaveBeenCalledOnce()
+    // 内容与 124 一致：不新建版本，直接采用已有方案
+    expect(mocks.saveManufacturingBom).not.toHaveBeenCalled()
     expect(mocks.updateManufacturingBom).not.toHaveBeenCalled()
-    expect(wrapper.emitted('draft-saved')?.[0]?.[0]).toEqual({ materialId: 349, bomId: 130, originKey: 'origin-linked' })
-    expect(state.schemeRows.some((row: any) => row.temporary === 'import')).toBe(false)
-    expect(state.schemeRows.filter((row: any) => row.bomId === 130)).toHaveLength(1)
-    expect(state.selectedSchemeKey).toBe('saved:130')
+    expect(state.current.draft.bomId).toBe(124)
   })
   it('采用已有方案不保存导入草稿、不清除父页导入内容，关闭前保护已修改的隐藏草稿', async () => {
     mocks.manufacturingOptions.mockResolvedValue({ data: [scheme()] })

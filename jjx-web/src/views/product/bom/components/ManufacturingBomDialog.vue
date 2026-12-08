@@ -78,6 +78,12 @@
         >
         <span class="scheme-hint">候选为已保存的生产BOM；保存与采用都不会自动审核或生效。</span>
       </div>
+      <div v-if="showSchemeHint" class="scheme-hint match-hint">
+        已找到 {{ current.options.length }} 个已保存方案，最匹配：{{ bestSchemeLabel }}
+        <el-button link type="primary" size="small" :disabled="actionBusy" @click="loadBestScheme"
+          >载入该方案</el-button
+        >
+      </div>
       <el-table
         :data="schemeRows"
         size="small"
@@ -116,6 +122,12 @@
           </template>
         </el-table-column>
         <el-table-column label="投入行数" prop="itemCount" width="90" align="center" />
+        <el-table-column label="匹配原因" width="100">
+          <template #default="scope">
+            <span v-if="scope.row.temporary">—</span>
+            <span v-else>{{ schemeMatchReason(scope.row) }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="主方案" width="90" align="center">
           <template #default="scope">
             <el-tag
@@ -277,6 +289,7 @@ import { productBomApi } from '@/api/product/bom'
 import { materialApi } from '@/api/inventory/material'
 import ManufacturingBomPath from './ManufacturingBomPath.vue'
 import ManufacturingBomItemTable from './ManufacturingBomItemTable.vue'
+import { itemsFingerprint, pickBestScheme, schemeMatchReason } from './manufacturingBomMatch'
 import { useBomEditSession, isContentConflict } from '../composables/useBomEditSession'
 
 /** 产出物料身份（来自父 BOM 行的物料，不从分组/规格猜）。 */
@@ -615,6 +628,16 @@ const schemeRows = computed<SchemeRow[]>(() => {
   return rows
 })
 
+/** 自动匹配：主方案 → 当前版本 → 已批准 → 最近生效（dev-20261208-157） */
+const bestScheme = computed(() => pickBestScheme(current.value.options))
+const bestSchemeLabel = computed(() => {
+  const scheme = bestScheme.value
+  if (!scheme) return ''
+  return `${scheme.bomCode} ${scheme.bomVersion}（${schemeMatchReason(scheme)}）`
+})
+/** 有导入草稿且存在已保存方案时，提示可一键载入 */
+const showSchemeHint = computed(() => isImportDraft.value && current.value.options.length > 0 && !!bestScheme.value)
+
 const hasProductContext = computed(() => Number(props.productId) > 0)
 /**
  * 权限矩阵（沿用既有 BOM 权限枚举）：
@@ -848,8 +871,7 @@ const loadFrame = async (frame: Frame): Promise<void> => {
   loading.value = true
   try {
     await refreshOptions(frame)
-    const preferred =
-      frame.subBomId ?? frame.options.find((option) => Number(option.bomId) > 0)?.bomId ?? null
+    const preferred = frame.subBomId ?? pickBestScheme(frame.options)?.bomId ?? null
     if (preferred) await loadScheme(frame, preferred)
     else resetDraft(frame)
   } catch (error) {
@@ -960,6 +982,13 @@ const selectSchemeByBomId = async (bomId: number): Promise<void> => {
     loading.value = false
     switchingScheme.value = false
   }
+}
+
+/** 载入自动匹配到的最优方案（主方案优先）。 */
+const loadBestScheme = async (): Promise<void> => {
+  const scheme = bestScheme.value
+  if (!scheme) return
+  await selectSchemeByBomId(Number(scheme.bomId))
 }
 
 const selectImportDraft = async (): Promise<void> => {
@@ -1183,6 +1212,25 @@ const validateDraft = (): string => {
   return ''
 }
 
+/** 保存前比对：与某个已保存方案的投入行内容完全一致时返回该方案（dev-20261208-157）。 */
+const findSameSavedScheme = async (frame: Frame): Promise<ManufacturingScheme | null> => {
+  const total = frame.draft.items.length
+  const candidates = frame.options.filter(
+    (option) => Number(option.bomId) > 0 && (option.itemCount === undefined || Number(option.itemCount) === total)
+  )
+  if (!candidates.length) return null
+  const fingerprint = itemsFingerprint(frame.draft.items)
+  for (const option of candidates) {
+    try {
+      const response = await productBomApi.listEngineeringBomItem(Number(option.bomId))
+      if (itemsFingerprint((response?.data || []).map(normalizeItem)) === fingerprint) return option
+    } catch (error) {
+      console.error('比对已保存方案失败:', error)
+    }
+  }
+  return null
+}
+
 const saveScheme = async (): Promise<boolean> => {
   if (!editable.value || saving.value) return false
   // 只读（占用失败/编辑权失效）不得保存
@@ -1199,6 +1247,16 @@ const saveScheme = async (): Promise<boolean> => {
   }
   saving.value = true
   try {
+    // 内容与已有方案一致时不新建版本，直接载入该方案（后续采用沿用已有方案）（dev-20261208-157）
+    if (isNewScheme) {
+      const same = await findSameSavedScheme(frame)
+      if (same) {
+        saving.value = false
+        await loadScheme(frame, Number(same.bomId))
+        ElMessage.info(`内容与已保存方案 ${same.bomCode} ${same.bomVersion} 一致，已直接采用该方案，不新建版本`)
+        return true
+      }
+    }
     const payload = buildPayload()
     const response = frame.draft.bomId
       ? await productBomApi.updateManufacturingBom(frame.draft.bomId, payload)
@@ -1572,6 +1630,14 @@ defineExpose({
 .scheme-hint {
   font-size: 12px;
   color: var(--el-text-color-secondary, #909399);
+}
+
+.match-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  color: var(--el-color-primary, #409eff);
 }
 
 .dialog-footer {
