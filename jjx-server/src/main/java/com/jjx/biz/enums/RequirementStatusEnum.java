@@ -6,7 +6,7 @@ import lombok.Getter;
 
 /**
  * 业务需求单状态
- * 1草稿 → 2评审中 → 3已通过 → 4执行中 → 5已关闭
+ * 1草稿 → 2评审中 → 3已通过(会签通过、待执行) → 4执行中 → 7已生效 → 5已关闭
  *                ↘ 6已驳回
  */
 @Getter
@@ -17,7 +17,8 @@ public enum RequirementStatusEnum implements BizStatusEnum {
     APPROVED(3, "已通过"),
     EXECUTING(4, "执行中"),
     CLOSED(5, "已关闭"),
-    REJECTED(6, "已驳回");
+    REJECTED(6, "已驳回"),
+    EFFECTIVE(7, "已生效");
 
     private final Integer value;
     private final String label;

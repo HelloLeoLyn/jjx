@@ -15,6 +15,7 @@ public final class LogActions {
     public static final String REQ_COUNTERSIGN = "四部门会签";
     public static final String REQ_UPGRADE = "变更升版";
     public static final String REQ_EXECUTE = "开始执行";
+    public static final String REQ_EFFECTIVE = "确认生效";
     public static final String REQ_CLOSE = "关闭需求单";
     public static final String BOM_CREATE = "新增BOM";
     public static final String BOM_EDIT = "修改BOM";

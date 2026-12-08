@@ -53,7 +53,16 @@ public class BizRequirement {
     /** 关联业务单号/编码(冗余展示) */
     private String bizNo;
 
-    /** 状态: 1草稿/2评审中/3已通过/4执行中/5已关闭/6已驳回 */
+    /** 指派给（用户ID） */
+    private Long assigneeId;
+
+    /** 指派人姓名（冗余展示） */
+    private String assigneeName;
+
+    /** 指派时间 */
+    private LocalDateTime assignTime;
+
+    /** 状态: 1草稿/2评审中/3已通过(会签通过、待执行)/4执行中/5已关闭/6已驳回/7已生效 */
     private Integer requirementStatus;
 
     // ===== ECN 扩展（type=CHANGE 工程变更）=====

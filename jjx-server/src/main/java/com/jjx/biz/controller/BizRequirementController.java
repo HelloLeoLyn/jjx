@@ -198,6 +198,15 @@ public class BizRequirementController extends BaseController {
         return Result.success();
     }
 
+    @Operation(summary = "确认生效（执行中→已生效）")
+    @Log(module = "业务需求管理", businessType = BusinessType.UPDATE, bizId = "#requirementId", action = LogActions.REQ_EFFECTIVE)
+    @SaCheckPermission("biz:requirement:edit")
+    @PutMapping("/effective/{requirementId}")
+    public Result<Void> effective(@PathVariable Long requirementId) {
+        requirementService.markEffective(requirementId);
+        return Result.success();
+    }
+
     @Operation(summary = "关闭（登记执行结果）")
     @Log(module = "业务需求管理", businessType = BusinessType.UPDATE, bizId = "#requirementId", detail = "#result", action = LogActions.REQ_CLOSE)
     @SaCheckPermission("biz:requirement:edit")

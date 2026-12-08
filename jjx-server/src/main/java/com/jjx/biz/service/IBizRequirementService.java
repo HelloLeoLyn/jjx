@@ -31,7 +31,10 @@ public interface IBizRequirementService {
     /** 开始执行：已通过(3) → 执行中(4) */
     void startExecute(Long requirementId);
 
-    /** 关闭：执行中(4) → 已关闭(5)，登记执行结果 */
+    /** 确认生效：执行中(4) → 已生效(7)，表示变更已落到业务表 */
+    void markEffective(Long requirementId);
+
+    /** 关闭：执行中(4)/已生效(7) → 已关闭(5)，登记执行结果 */
     void closeRequirement(Long requirementId, String result);
 
     /** 变更升版：CHANGE 且关联产品时，复制产品当前 BOM/工艺路线为新版本（新版本 DRAFT 非当前，待工程编辑审批） */

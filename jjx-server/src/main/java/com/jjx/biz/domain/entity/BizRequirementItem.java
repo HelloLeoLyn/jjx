@@ -24,8 +24,12 @@ public class BizRequirementItem {
     /** MATERIAL/PROCESS/STYLE/DRAWING/SPEC_ITEM */
     private String targetType;
     private Long targetId;
+    /** REPLACE 时替换到的目标ID */
+    private Long replaceTargetId;
     private String targetLabel;
     private String field;
+    /** 变更前值（UPDATE/REPLACE 时记录） */
+    private String oldValue;
     private String newValue;
     private String remark;
     private Integer sortOrder;

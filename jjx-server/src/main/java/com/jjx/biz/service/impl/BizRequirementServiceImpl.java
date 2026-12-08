@@ -104,6 +104,9 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
         if (requirement.getTitle() == null || requirement.getTitle().isBlank()) {
             throw new BusinessException("需求标题不能为空");
         }
+        if (StringUtils.isBlank(requirement.getBizType()) || requirement.getBizId() == null) {
+            throw new BusinessException("需求来源不能为空（业务类型与业务ID必填）");
+        }
         requirement.setRequirementNo(redisSequenceService.generateBusinessNumberByType(
                 "biz_requirement", "RQ", "yyMMdd", 3));
         if (requirement.getRequirementType() == null || requirement.getRequirementType().isBlank()) {
@@ -127,6 +130,9 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
         }
         if (requirement.getCurrentRound() == null) {
             requirement.setCurrentRound(0);
+        }
+        if (requirement.getAssigneeId() != null && requirement.getAssignTime() == null) {
+            requirement.setAssignTime(LocalDateTime.now());
         }
         requirementMapper.insert(requirement);
         return requirement.getRequirementId();
@@ -171,6 +177,12 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
     public void submit(Long requirementId) {
         BizRequirement exist = requirementMapper.selectById(requirementId);
         if (exist == null) throw new BusinessException("需求单不存在");
+        if (StringUtils.isBlank(exist.getBizType()) || exist.getBizId() == null) {
+            throw new BusinessException("需求单未关联来源，不能提交");
+        }
+        if (exist.getAssigneeId() == null) {
+            throw new BusinessException("需求单未指派，不能提交");
+        }
         if (!RequirementStatusEnum.DRAFT.getValue().equals(exist.getRequirementStatus())) {
             throw new BusinessException("仅草稿可提交评审");
         }
@@ -288,11 +300,27 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void closeRequirement(Long requirementId, String result) {
+    public void markEffective(Long requirementId) {
         BizRequirement exist = requirementMapper.selectById(requirementId);
         if (exist == null) throw new BusinessException("需求单不存在");
         if (!RequirementStatusEnum.EXECUTING.getValue().equals(exist.getRequirementStatus())) {
-            throw new BusinessException("仅执行中的需求单可关闭");
+            throw new BusinessException("仅执行中的需求单可置为已生效");
+        }
+        BizRequirement upd = new BizRequirement();
+        upd.setRequirementId(requirementId);
+        upd.setRequirementStatus(RequirementStatusEnum.EFFECTIVE.getValue());
+        requirementMapper.updateById(upd);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void closeRequirement(Long requirementId, String result) {
+        BizRequirement exist = requirementMapper.selectById(requirementId);
+        if (exist == null) throw new BusinessException("需求单不存在");
+        boolean closable = RequirementStatusEnum.EXECUTING.getValue().equals(exist.getRequirementStatus())
+                || RequirementStatusEnum.EFFECTIVE.getValue().equals(exist.getRequirementStatus());
+        if (!closable) {
+            throw new BusinessException("仅执行中/已生效的需求单可关闭");
         }
         BizRequirement upd = new BizRequirement();
         upd.setRequirementId(requirementId);
