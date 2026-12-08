@@ -142,7 +142,8 @@ describe('实际表格和打印',()=>{
     const headers=w.findAll('th');const pricingIndex=headers.findIndex(h=>h.text()==='计价数量')
     const cells=w.findAll('tbody tr')[0].findAll('td')
     expect(cells[pricingIndex].text()).toContain('366');expect(cells[pricingIndex].find('input').exists()).toBe(false)
-    expect(w.findAll('.el-select').length).toBeGreaterThanOrEqual(3)
+    // 物料列已换成公共 MaterialSelector（el-input），行内可见下拉只剩采购单位与报价单位（dev-20261208-143）。
+    expect(w.findAll('.el-select').length).toBeGreaterThanOrEqual(2)
   })
   it('打印承接采购与计价两组数量单位、四位单价和多行采购说明',()=>{
     const w=mount(PurchaseItemsPrintTable,{props:{items:[{...row(),unitPrice:3.564,purchaseQuantity:4,priceQuantity:240,amount:855.36,purchaseRemark:'第一卷分切\n余料交回'}]}});wrappers.push(w)

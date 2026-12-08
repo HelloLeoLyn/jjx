@@ -108,7 +108,10 @@
       </div>
 
       <!-- ④ 事件预告：通知谁 / 派什么任务（配置了 impact 自然语言说明时隐藏，避免技术信息） -->
-      <div v-if="!operation?.impact && previewEvents.length" class="op-section">
+      <div
+        v-if="!operation?.impact && !operation?.suppressEventPreview && previewEvents.length"
+        class="op-section"
+      >
         <div class="op-section-title">本次操作将触发</div>
         <div class="op-events">
           <div v-for="evt in previewEvents" :key="evt.eventCode" class="op-event-item">
@@ -256,7 +259,9 @@ const previewEvents = computed(() => {
       }
       const roleNames = roleIds.map((id: number) => roleMapCache?.[id] || `角色${id}`)
       // 标题模板 {bizId} → 单据号
-      const title = (evt.title || '').replace(/\{bizId\}/g, props.bizNo || '')
+      const title = (evt.title || '')
+        .replace(/\{bizId\}/g, props.bizNo || '')
+        .replace(/\{bizNo\}/g, props.bizNo || '')
       return { ...evt, roleNames, title }
     })
 })

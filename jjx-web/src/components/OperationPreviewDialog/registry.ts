@@ -76,6 +76,8 @@ export interface OperationDef {
   events?: string[]
   /** 自然语言业务影响说明（纯文案，展示时不带任何技术信息；配置后替代技术事件预告区） */
   impact?: string
+  /** 审批类操作不展示技术事件预告：通知谁、派什么任务属于配置端信息（dev-20261208-143） */
+  suppressEventPreview?: boolean
   /** 成功提示文案，默认 `${name}成功` */
   successText?: string
   /** 确认后执行的真实接口调用 */
@@ -498,7 +500,8 @@ export const purchaseOperations: OperationDef[] = [
     bizType: 'purchase_order',
     name: '提交审核',
     fromStatus: [1],
-    toStatus: 3,
+    toStatus: 2,
+    suppressEventPreview: true,
     events: ['purchase.submitted'],
     api: ({ bizId }) => purchaseOrderApi.submitOrder(Number(bizId)),
   },
@@ -506,8 +509,9 @@ export const purchaseOperations: OperationDef[] = [
     key: 'purchase.approve',
     bizType: 'purchase_order',
     name: '审核通过',
-    fromStatus: [3],
-    toStatus: 4,
+    fromStatus: [2],
+    toStatus: 3,
+    suppressEventPreview: true,
     fields: [
       {
         key: 'approvalComment',
@@ -536,8 +540,9 @@ export const purchaseOperations: OperationDef[] = [
     key: 'purchase.reject',
     bizType: 'purchase_order',
     name: '审核驳回',
-    fromStatus: [3],
-    toStatus: 5,
+    fromStatus: [2],
+    toStatus: 4,
+    suppressEventPreview: true,
     fields: [
       {
         key: 'approvalComment',
@@ -567,8 +572,9 @@ export const purchaseOperations: OperationDef[] = [
     key: 'purchase.cancel',
     bizType: 'purchase_order',
     name: '取消订单',
-    fromStatus: [1, 3, 5],
-    toStatus: 2,
+    fromStatus: [1, 4],
+    toStatus: 5,
+    suppressEventPreview: true,
     fields: [
       {
         key: 'reason',
