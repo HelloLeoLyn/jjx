@@ -260,22 +260,22 @@
           </FilmImageUpload>
         </el-form-item>
         <el-form-item label="色版行" required>
-          <el-table :data="form.rows" size="large" border row-key="key" class="create-style-table" :fit="false" scrollbar-always-on>
-            <el-table-column label="名称" min-width="180">
+          <el-table :data="form.rows" size="large" border row-key="key" class="create-style-table">
+            <el-table-column label="名称" min-width="165">
               <template #default="{ row }">
                 <el-tag v-if="row.styleId" size="large" type="info">库中复制</el-tag>
                 <el-input v-model="row.name" size="large" placeholder="必填，例如：覆黑" />
               </template>
             </el-table-column>
-            <el-table-column label="色号" width="160">
+            <el-table-column label="色号" min-width="110">
               <template #default="{ row }">
                 <el-input v-model="row.colorNo" size="large" placeholder="如 9001" />
               </template>
             </el-table-column>
-            <el-table-column label="历史油墨记录" width="170">
+            <el-table-column label="历史油墨记录" width="115">
               <template #default>-</template>
             </el-table-column>
-            <el-table-column label="印法" width="140">
+            <el-table-column label="印法" min-width="110">
               <template #default="{ row }">
                 <el-select popper-class="film-input-options" v-model="row.printMethod" size="large">
                   <el-option label="丝印" value="丝印" />
@@ -284,22 +284,22 @@
                 </el-select>
               </template>
             </el-table-column>
-            <el-table-column label="表面效果" width="140">
+            <el-table-column label="表面效果" min-width="120">
               <template #default="{ row }">
                 <el-input v-model="row.surface" size="large" placeholder="哑光/亮光" />
               </template>
             </el-table-column>
-            <el-table-column label="目数" width="140">
+            <el-table-column label="目数" min-width="120">
               <template #default="{ row }">
                 <el-input-number v-model="row.mesh" size="large" :min="0" :max="10000" controls-position="right" style="width: 100%" />
               </template>
             </el-table-column>
-            <el-table-column label="色版图片" width="200" align="center">
+            <el-table-column label="色版图片" width="140" align="center">
               <template #default="{ row }">
                 <FilmImageUpload v-model="row.image" compact />
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="180" align="center">
+            <el-table-column label="操作" width="130" align="center">
               <template #default="{ row, $index }">
                 <el-button link type="primary" size="large" @click="copyRow(row)">复制</el-button>
                 <el-button link type="danger" size="large" @click="removeStyleRow($index)">删除</el-button>
@@ -764,6 +764,9 @@ defineExpose({
   margin-left: 0;
 }
 .create-style-table { width: 100%; min-width: 0; }
+.create-style-table :deep(.el-input),
+.create-style-table :deep(.el-select),
+.create-style-table :deep(.el-input-number) { width: 100%; }
 :deep(.el-form-item__content) { min-width: 0; }
 :deep(.el-form-item__label) { flex-shrink: 0; }
 .create-add-row {

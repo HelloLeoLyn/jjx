@@ -31,16 +31,22 @@ async function selectImage(input: any, name: string) {
 }
 
 describe('新建菲林上传与色版表格', () => {
-  it('保留列序并加宽大字号控件，表内不出现产品列，标签保留110px', async () => {
+  it('色版行表格按弹性列宽铺满，表内不出现产品列，标签保留110px', async () => {
     const { wrapper } = openCreate()
     await nextTick()
     const dialog = wrapper.find('[aria-label="新建菲林"]')
     const table = dialog.find('.create-style-table')
     const columns = table.findAllComponents({ name: 'ElTableColumn' })
     expect(columns.map((column) => [column.props('label'), column.props('width') || column.props('minWidth')])).toEqual([
-      ['名称', '180'], ['色号', '160'], ['历史油墨记录', '170'], ['印法', '140'],
-      ['表面效果', '140'], ['目数', '140'], ['色版图片', '200'], ['操作', '180'],
+      ['名称', '165'], ['色号', '110'], ['历史油墨记录', '115'], ['印法', '110'],
+      ['表面效果', '120'], ['目数', '120'], ['色版图片', '140'], ['操作', '130'],
     ])
+    const tableComponent = dialog.findComponent({ name: 'ElTable' })
+    expect(tableComponent.props('fit')).not.toBe(false)
+    expect(tableComponent.props('scrollbarAlwaysOn')).toBe(false)
+    expect(columns.filter((column) => column.props('minWidth')).map((column) => column.props('label')))
+      .toEqual(['名称', '色号', '印法', '表面效果', '目数'])
+    expect(table.attributes('scrollbar-always-on')).toBeUndefined()
     expect(dialog.text()).not.toContain('样式')
     expect(dialog.find('.el-form-item__label').attributes('style')).toContain('110px')
     wrapper.unmount()

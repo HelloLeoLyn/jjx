@@ -20,6 +20,8 @@
 .film-input-dialog .el-table { --el-table-font-size: 16px; }
 .film-input-dialog .el-table__cell { padding: 12px 0; }
 .film-input-dialog .el-table .cell { line-height: 24px; }
+/* 新建菲林色版行表格：列内控件铺满，横向留白收紧，配合弹性列宽铺满弹窗。 */
+.film-input-dialog .create-style-table .cell { padding: 0 6px; }
 .film-input-dialog .el-tag { font-size: 14px; min-height: 28px; }
 .film-input-dialog .el-checkbox { min-width: 32px; min-height: 40px; justify-content: center; }
 .film-input-dialog .el-dialog__body .film-image-upload.compact .image-preview { width: 64px; height: 64px; }
