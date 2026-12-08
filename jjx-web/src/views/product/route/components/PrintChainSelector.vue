@@ -39,9 +39,6 @@
     <div v-else-if="selectedVersionNo" class="chain-frozen">
       <el-tag size="small" type="info" effect="plain">该行生效版本 V{{ selectedVersionNo }}</el-tag>
     </div>
-    <small v-else-if="hasStyle" class="chain-hint-text">
-      提交/审批时按样式自动冻结当前已发布菲林版本；网版由齐套/开工按冻结版本+样式自动匹配，非提交必填
-    </small>
     <small v-else-if="legacyLabel" class="chain-legacy">历史绑定：{{ legacyLabel }}</small>
     <small v-if="!hasStyle && draftStyleNo" class="chain-legacy"
       >草稿样式 {{ draftStyleNo }}，提交前请选择正式菲林样式</small
@@ -221,11 +218,6 @@ watch(
 }
 .chain-frozen {
   margin-top: 4px;
-}
-.chain-hint-text {
-  display: block;
-  margin-top: 4px;
-  color: var(--el-text-color-secondary);
 }
 .chain-legacy {
   color: var(--el-text-color-secondary);
