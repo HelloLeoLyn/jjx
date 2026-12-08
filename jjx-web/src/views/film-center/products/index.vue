@@ -1087,6 +1087,17 @@ async function publishDraft() {
     ElMessage.success(`定版发布成功：V${data.versionNo || ''}，${data.changedRowCount || 0} 行换版${skipped > 0 ? `，已跳过 ${skipped} 行已作废色版` : ''}`)
     editVisible.value = false
     await refreshStyles()
+    const routes = Array.isArray(data.affectedRoutes) ? data.affectedRoutes : []
+    if (routes.length) {
+      const text = routes
+        .map((route: any) => `${route.routingCode || `#${route.routingId}`} ${route.routingName || ''}`.trim())
+        .join('、')
+      await ElMessageBox.alert(
+        `以下已提交/已批准的路线引用了变化色版，历史快照不变，请按需重新提交审批：${text}`,
+        '受影响路线',
+        { confirmButtonText: '知道了' },
+      )
+    }
   } catch (error: any) {
     if (!apiErrorShown(error)) ElMessage.warning(error?.message || '定版发布失败')
   } finally {

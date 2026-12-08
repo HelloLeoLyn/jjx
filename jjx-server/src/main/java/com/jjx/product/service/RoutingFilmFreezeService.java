@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.engineering.printing.film.PrintChainQuery;
+import com.jjx.engineering.printing.film.FilmEngineeringQuery;
+import com.jjx.engineering.printing.film.FilmVersionModels;
 import com.jjx.engineering.printing.film.FilmVersionModels.EffectiveVersion;
 import com.jjx.engineering.printing.film.FilmVersionRepository;
 import com.jjx.engineering.printing.film.FilmVersionService;
@@ -40,18 +42,25 @@ public class RoutingFilmFreezeService {
     /** 预览提交将冻结的版本；不锁库、不写行。 */
     public Choice choose(long productId, long styleId) {
         requireProduct(productId);
-        if (masters.master(productId, false) == null)
+        var master = masters.master(productId, false);
+        if (master == null)
             throw new BusinessException(422, "产品尚未建立菲林主档，无法冻结菲林版本");
-        return choice(versions.effectiveVersion(productId, styleId));
+        ensureActive(styleId);
+        var effective = versions.effectiveVersion(productId, styleId);
+        ensureNoDraftChange(master, styleId, effective.versionId());
+        return choice(effective);
     }
 
     /** 提交时冻结：先锁产品主档，再按样式取行级生效版本；与并发发布串行。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public Frozen freeze(long productId, long styleId, Long currentFilmId) {
         requireProduct(productId);
-        if (masters.master(productId, true) == null)
+        var master = masters.master(productId, true);
+        if (master == null)
             throw new BusinessException(422, "产品尚未建立菲林主档，无法冻结菲林版本");
+        ensureActive(styleId);
         var choice = choice(versions.effectiveVersion(productId, styleId));
+        ensureNoDraftChange(master, styleId, choice.versionId());
         var snapshot = versions.freezeVersion(productId, choice.versionId(), List.of(styleId));
         return frozen(snapshot, choice.versionId(), choice.versionNo(), styleId, currentFilmId);
     }
@@ -60,6 +69,11 @@ public class RoutingFilmFreezeService {
     @Transactional(propagation = Propagation.MANDATORY)
     public Frozen verify(long productId, long versionId, long styleId, String storedJson, Long currentFilmId) {
         requireProduct(productId);
+        var master = masters.master(productId, false);
+        if (master == null)
+            throw new BusinessException(422, "产品尚未建立菲林主档，无法冻结菲林版本");
+        ensureActive(styleId);
+        ensureNoDraftChange(master, styleId, versionId);
         var fresh = versions.freezeVersion(productId, versionId, List.of(styleId));
         if (storedJson == null || storedJson.isBlank())
             throw new BusinessException(422, "路线印刷行缺少冻结的菲林版本快照，请重新提交");
@@ -72,6 +86,25 @@ public class RoutingFilmFreezeService {
         if (!snapshots.same(stored, fresh))
             throw new BusinessException(422, "路线印刷行冻结的菲林版本内容已变化，请重新提交");
         return frozen(fresh, versionId, fresh.path("versionNo").asInt(), styleId, currentFilmId);
+    }
+
+    /** 作废/停用行不参与新路线冻结；DRAFT 行没有已发布版本，会在 effectiveVersion 处被拦下。 */
+    private void ensureActive(long styleId) {
+        String status = masters.styleStatus(styleId);
+        if (!FilmEngineeringQuery.STYLE_ACTIVE.equals(status))
+            throw new BusinessException(422, "色版行已停用或作废，不能冻结菲林版本");
+    }
+
+    /** 草稿行内容与目标已发布版本不一致时，路线不能冻结：路线只认已定版内容。 */
+    private void ensureNoDraftChange(FilmVersionModels.Master master, long styleId, long versionId) {
+        var draft = masters.draft(master.masterId());
+        if (draft == null) return;
+        var target = masters.version(versionId);
+        if (target == null) return;
+        var draftRow = snapshots.stylesById(snapshots.parse(draft.contentSnapshot())).get(styleId);
+        var targetRow = snapshots.stylesById(snapshots.parse(target.contentSnapshot())).get(styleId);
+        if (draftRow == null || targetRow == null || !snapshots.sameStyle(targetRow, draftRow))
+            throw new BusinessException(422, "该色版有未定版修改，请先定版发布再提交路线");
     }
 
     private Choice choice(EffectiveVersion effective) {

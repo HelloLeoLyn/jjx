@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { ElMessage } from 'element-plus'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Products from '../products/index.vue'
+import { ElMessageBox } from 'element-plus'
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -177,6 +178,25 @@ describe('规范编辑：攒着改，定版才发版（dev-20261208-137）', () 
 
     warning.mockRestore()
     success.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('定版后提示受影响路线清单，不自动改历史路线', async () => {
+    const alert = vi.spyOn(ElMessageBox, 'alert').mockResolvedValue('confirm' as any)
+    api.publishDraft.mockResolvedValue({ data: {
+      versionNo: 2, changedRowCount: 1, affectedRoutes: [
+        { routingId: 100, routingCode: 'RT100', routingName: '待审路线', approveStatus: 2 },
+      ],
+    } })
+    const { wrapper } = await page()
+    await button(wrapper, '编辑规范').trigger('click')
+    await flushPromises()
+    await button(wrapper, '定版发布').trigger('click')
+    await flushPromises()
+
+    expect(alert).toHaveBeenCalledTimes(1)
+    expect(String(alert.mock.calls[0][0])).toContain('RT100')
+    expect(String(alert.mock.calls[0][0])).toContain('历史快照不变')
     wrapper.unmount()
   })
 

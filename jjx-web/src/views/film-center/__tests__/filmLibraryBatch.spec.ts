@@ -16,14 +16,14 @@ vi.mock('vue-router', () => ({
   createWebHistory: () => ({}),
 }))
 
-const api = vi.hoisted(() => ({ listProductPage: vi.fn(), createProductArchive: vi.fn(), archivedProductIds: vi.fn() }))
+const api = vi.hoisted(() => ({ listProductPage: vi.fn(), createProductArchive: vi.fn(), archivedProductIds: vi.fn(), productFilmLedger: vi.fn() }))
 vi.mock('@/api/product', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/product')>()),
   listProductPage: api.listProductPage,
 }))
 vi.mock('@/api/product/film', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/product/film')>()
-  return { ...actual, filmModelApi: { ...actual.filmModelApi, createProductArchive: api.createProductArchive, archivedProductIds: api.archivedProductIds, inkHistory: vi.fn().mockResolvedValue({ data: [] }) } }
+  return { ...actual, filmModelApi: { ...actual.filmModelApi, createProductArchive: api.createProductArchive, archivedProductIds: api.archivedProductIds, productFilmLedger: api.productFilmLedger, inkHistory: vi.fn().mockResolvedValue({ data: [] }) } }
 })
 beforeEach(() => {
   resetFilmDemoData()
@@ -34,6 +34,11 @@ beforeEach(() => {
     data: { filmNo: 'FL-2612-003', versionNo: 1, status: 'PUBLISHED' },
   })
   api.archivedProductIds.mockReset().mockResolvedValue({ data: [] })
+  api.productFilmLedger.mockReset().mockResolvedValue({ data: {
+    product: { productId: 1, productCode: 'P-2612-003', productName: '抽屉盒' },
+    hasArchive: false, master: null, currentVersion: null, draftVersion: null, styles: [],
+    summary: { styleCount: 0, availableCopyCount: 0, availablePlateCount: 0 },
+  } })
 })
 const global = { stubs: {
   AppDialog: {
@@ -173,7 +178,9 @@ describe('批量图片逐张按稳定行标识分配', () => {
     await flushPromises()
     let batch = wrapper.findComponent(FilmBatchImagesDialog)
     await selectFiles(batch, ['黑.png', '红.png'])
-    await vi.waitFor(() => expect(stateOf(batch).items.every((item: FilmBatchImage) => item.image)).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await flushPromises()
+    expect(stateOf(batch).items.every((item: FilmBatchImage) => item.image)).toBe(true)
     expect(stateOf(batch).items).toHaveLength(2)
     expect(batch.text()).toContain('黑.png')
     let selects = batch.findAllComponents({ name: 'ElSelect' })

@@ -36,6 +36,12 @@ public class FilmVersionRepository {
         return ids.isEmpty() ? null : version(ids.getFirst());
     }
     /** 同主档最近一份草稿；一产品同时只允许一份草稿。 */
+    /** 色版行当前状态；路线冻结前必须为 ACTIVE。 */
+    public String styleStatus(long styleId) {
+        var rows = jdbc.queryForList("SELECT status FROM style WHERE style_id=?", String.class, styleId);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
     public Version draft(long masterId) {
         var ids = jdbc.queryForList("SELECT version_id FROM film_version WHERE master_id=? AND status=? ORDER BY version_id DESC LIMIT 1",
                 Long.class, masterId, Status.DRAFT.name());

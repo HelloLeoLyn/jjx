@@ -8,7 +8,7 @@ import { productRouteApi } from '@/api/product/routing'
 import { printingSearchApi } from '@/api/engineering/printingSearch'
 import { ElMessageBox } from 'element-plus'
 // 任务码 dev-20261203-020：印刷工序改「网版/菲林/样式」链式单选，接口换 styleChains。
-const films = vi.hoisted(() => ({ films: vi.fn(), filmDetail: vi.fn(), filmPlates: vi.fn(), styleChains: vi.fn() }))
+const films = vi.hoisted(() => ({ films: vi.fn(), filmDetail: vi.fn(), filmPlates: vi.fn(), styleChains: vi.fn(), routeFilmStyles: vi.fn() }))
 vi.mock('@/api/product/film', () => ({ filmModelApi: films }))
 vi.mock('element-plus', async original => ({ ...await original<typeof import('element-plus')>(),
   ElMessage: { warning: vi.fn(), error: vi.fn(), success: vi.fn() } }))
@@ -61,8 +61,13 @@ beforeEach(() => {
   films.filmPlates.mockResolvedValue({ data: [{ plateId: 40, plateNo: 'P40', frameNo: 'FR40', mesh: 100 }] })
   films.styleChains.mockResolvedValue({ data: { records: [
     { styleId: 20, styleNo: 'ST20', name: '正面', colorNo: 'RED', mesh: 200, status: 'ACTIVE', filmId: 10, filmNo: 'FL10', filmName: '设计档案', designFileId: 5, plateId: 40, plateNo: 'P40', plateStatus: 'RELEASED', plateUsable: true },
-    { styleId: 21, styleNo: 'ST21', name: '背面', colorNo: 'BLUE', mesh: 200, status: 'DRAFT', filmId: 10, filmNo: 'FL10', filmName: '设计档案', plateId: null, plateStatus: null, plateUsable: null },
-    { styleId: 22, styleNo: 'ST22', name: '未挂档案', colorNo: 'GREEN', status: 'DRAFT', filmId: null, plateId: null },
+    { styleId: 21, styleNo: 'ST21', name: '背面', colorNo: 'BLUE', mesh: 200, status: 'ACTIVE', filmId: 10, filmNo: 'FL10', filmName: '设计档案', plateId: null, plateStatus: null, plateUsable: null },
+    { styleId: 22, styleNo: 'ST22', name: '未挂档案', colorNo: 'GREEN', status: 'ACTIVE', filmId: null, plateId: null },
+  ] } })
+  films.routeFilmStyles.mockResolvedValue({ data: { records: [
+    { styleId: 20, styleNo: 'ST20', name: '正面', colorNo: 'RED', mesh: 200, status: 'ACTIVE', effectiveVersionId: 101, effectiveVersionNo: 1, filmId: 10, filmNo: 'FL10', filmName: '设计档案', designFileId: 5 },
+    { styleId: 21, styleNo: 'ST21', name: '背面', colorNo: 'BLUE', mesh: 200, status: 'ACTIVE', effectiveVersionId: 102, effectiveVersionNo: 2, filmId: 10, filmNo: 'FL10', filmName: '设计档案' },
+    { styleId: 22, styleNo: 'ST22', name: '未挂档案', colorNo: 'GREEN', status: 'ACTIVE', effectiveVersionId: 103, effectiveVersionNo: 1, filmId: null },
   ] } })
   vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm')
   vi.mocked(printingSearchApi.plate).mockImplementation(async id => ({ data: { plateId: id, plateNo: `P${id}`, frameNo: 'F1', mesh: 200, tensionNCm: 22, availability: true } }) as any)
@@ -147,9 +152,13 @@ const printInput = (wrapper: ReturnType<typeof mount>) =>
 describe('印刷链单选与历史回读', () => {
   it('选中「网版/菲林/样式」整条链后只保存一个样式，重开仍显示同一条链', async () => {
     const w = await open(); await addPrint(w, '人工印序')
-    await chooseChain(w, 20)
+    const state = await chooseChain(w, 20)
+    expect(state.options.find((item: any) => item.styleId === 20).effectiveVersionNo).toBe(1)
+    expect(state.selectedVersionNo).toBe(1)
+    expect(w.text()).toContain('该行生效版本 V1')
     await save(w)
-    expect(stored.items[0]).toMatchObject({ filmId: 10, defaultPlateId: 40, processName: '人工印序' })
+    expect(stored.items[0]).toMatchObject({ filmId: 10, processName: '人工印序' })
+    expect(stored.items[0].defaultPlateId ?? null).toBeNull()
     expect(stored.items[0].artworkVersionId ?? null).toBeNull()
     expect(JSON.parse(stored.items[0].filmStyleJson)).toMatchObject({ filmNo: 'FL10', styles: [{ styleId: 20 }] })
     await w.setProps({ modelValue: false }); await w.setProps({ routingId: 77, modelValue: true }); await flushPromises()
@@ -257,7 +266,7 @@ describe('印刷链单选与历史回读', () => {
   it('链查询失败不改变工序绑定，保存失败保留表单', async () => {
     const w = await open(); await addPrint(w, '失败保留')
     await chooseChain(w, 20)
-    films.styleChains.mockRejectedValueOnce(new Error('样式链查询失败'))
+    films.routeFilmStyles.mockRejectedValueOnce(new Error('样式查询失败'))
     const state = chainState(w)
     await state.search('')
     expect(w.findComponent(PrintChainSelector).props('filmId')).toBe(10)

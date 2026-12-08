@@ -37,7 +37,8 @@ import static org.mockito.Mockito.*;
 @Timeout(120)
 @EnabledIfEnvironmentVariable(named = "JJX_FILM_DRAFT_MYSQL", matches = "1")
 class FilmDraftMysqlTest {
-    static final List<String> BASE_TABLES = List.of("product", "film", "style", "film_style_rel", "sys_attachment");
+    static final List<String> BASE_TABLES = List.of("product", "film", "style", "film_style_rel", "sys_attachment",
+        "engineering_routing", "engineering_routing_item");
     static String schema;
     static JdbcTemplate admin, db;
     static TransactionTemplate tx;
@@ -88,7 +89,7 @@ class FilmDraftMysqlTest {
         archiveService = new FilmProductArchiveService(new FilmProductArchiveRepository(db), versionRepository,
             versionService, attachments, numbers);
         draftService = new FilmDraftService(new FilmProductArchiveRepository(db), versionRepository,
-            versionQuery, snapshot, attachments, numbers);
+            versionQuery, snapshot, attachments, numbers, new FilmAffectedRouteQuery(db));
         tx = new TransactionTemplate(new DataSourceTransactionManager(db.getDataSource()));
         security = mockStatic(SecurityUtils.class);
         security.when(SecurityUtils::getUsername).thenReturn("draft-test");

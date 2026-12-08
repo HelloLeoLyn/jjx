@@ -18,6 +18,17 @@ public class FilmEngineeringController {
     private final PrintChainService printChains;
     private final RoutePlateDemandService routeDemand;
     private final FilmInkHistoryQuery inkHistoryQuery;
+    private final FilmRouteStyleService routeStyles;
+
+    /** 工艺路线印刷行选择器（dev-20261208-151）：仅本产品 ACTIVE、至少发布过的色版行；带行级生效版本 Vn。 */
+    @GetMapping("/route-film-styles")
+    @SaCheckPermission("engineering:film:view")
+    public Result<Map<String, Object>> routeFilmStyles(@RequestParam(required = false) Long productId,
+                                                       @RequestParam(required = false) String keyword,
+                                                       @RequestParam(required = false) Integer pageNum,
+                                                       @RequestParam(required = false) Integer pageSize) {
+        return Result.success(routeStyles.page(productId, keyword, pageNum, pageSize));
+    }
 
     /** 印刷链选择器：一行 = 网版/菲林/样式，样式做主表分页（任务码 dev-20261203-020）。 */
     @GetMapping("/style-chains")

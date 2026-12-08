@@ -36,6 +36,9 @@
         >已冻结菲林版本 V{{ frozenVersionNo }}</el-tag
       >
     </div>
+    <div v-else-if="selectedVersionNo" class="chain-frozen">
+      <el-tag size="small" type="info" effect="plain">该行生效版本 V{{ selectedVersionNo }}</el-tag>
+    </div>
     <small v-else-if="hasStyle" class="chain-hint-text">
       提交/审批时按样式自动冻结当前已发布菲林版本；网版由齐套/开工按冻结版本+样式自动匹配，非提交必填
     </small>
@@ -76,6 +79,7 @@ const emit = defineEmits<{ change: [patch: any] }>()
 const options = ref<PrintChainRow[]>([])
 const loading = ref(false)
 const error = ref('')
+const selectedVersionNo = ref(0)
 let searchToken = 0
 
 const snapshot = computed<any>(() => parseChainSnapshot(props.filmStyleJson))
@@ -122,6 +126,7 @@ function styleText(row: PrintChainRow) {
   const extra: string[] = []
   if (row.colorNo) extra.push(String(row.colorNo))
   if (row.mesh) extra.push(`${row.mesh}目`)
+  if (row.effectiveVersionNo) extra.push(`V${row.effectiveVersionNo}`)
   if (row.status === StyleStatusEnum.DRAFT.value) extra.push('草稿')
   return extra.length ? `${parts} · ${extra.join(' · ')}` : parts
 }
@@ -135,7 +140,7 @@ async function search(keyword = '') {
   loading.value = true
   error.value = ''
   try {
-    const response: any = await filmModelApi.styleChains({
+    const response: any = await filmModelApi.routeFilmStyles({
       productId: props.productId ?? undefined,
       keyword: keyword.trim() || undefined,
       pageNum: 1,
@@ -166,6 +171,7 @@ function apply(row: PrintChainRow) {
     error.value = '该样式已停用，请选择其它样式'
     return
   }
+  selectedVersionNo.value = Number(row.effectiveVersionNo) || 0
   const fields = buildChainFields(row, props.requirements, props.processName, currentStyleName.value)
   if (!fields) {
     error.value = '该样式缺少样式ID，请刷新后重试'
@@ -176,6 +182,7 @@ function apply(row: PrintChainRow) {
 }
 
 function clearSelection() {
+  selectedVersionNo.value = 0
   const requirements = parseRequirements()
   delete requirements.styles
   emit('change', {

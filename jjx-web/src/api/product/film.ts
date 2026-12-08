@@ -179,6 +179,9 @@ export const filmModelApi = {
     request.put(`/engineering/printing/film-copies/${copyId}/metadata`, data),
   styles: (params: { keyword?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/styles', { params }),
+  /** 工艺路线印刷行选择器：仅本产品 ACTIVE、至少发布过的色版行，带生效版本 Vn（dev-20261208-151）。 */
+  routeFilmStyles: (params: { productId?: number | null; keyword?: string; pageNum?: number; pageSize?: number }) =>
+    request.get('/engineering/printing/route-film-styles', { params }),
   // 印刷链选择器（任务码 dev-20261203-020）：一行 = 网版/菲林/样式，样式做主表分页
   styleChains: (params: { productId?: number | null; keyword?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/style-chains', { params }),

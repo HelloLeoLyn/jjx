@@ -21,6 +21,8 @@ export interface PrintChainRow {
   plateStatus?: string | null
   plateUsable?: boolean | null
   platePosition?: string | null
+  effectiveVersionId?: number | null
+  effectiveVersionNo?: number | null
 }
 
 export interface StructureTab {

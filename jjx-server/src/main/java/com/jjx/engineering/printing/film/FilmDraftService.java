@@ -39,6 +39,7 @@ public class FilmDraftService {
     private final FilmVersionSnapshot snapshots;
     private final ISysAttachmentService attachments;
     private final RedisSequenceService numbers;
+    private final FilmAffectedRouteQuery affectedRoutes;
 
     /** 打开编辑：已有草稿直接返回，否则按最新发布版复制一份 DRAFT（版本号先占下一位，放弃即删除）。 */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
@@ -230,12 +231,16 @@ public class FilmDraftService {
         versionRepository.publish(draft, user);
         Map<Long, Long> pointers = versionRepository.stylePointers(master.masterId());
         Map<Long, Long> targets = new LinkedHashMap<>();
+        List<Long> changedStyleIds = new ArrayList<>();
         int changed = 0;
         for (Map.Entry<Long, JsonNode> entry : draftStyles.entrySet()) {
             long styleId = entry.getKey();
             JsonNode beforeRow = publishedStyles.get(styleId);
             boolean unchanged = beforeRow != null && snapshots.sameStyle(beforeRow, entry.getValue());
-            if (!unchanged) changed += 1;
+            if (!unchanged) {
+                changed += 1;
+                changedStyleIds.add(styleId);
+            }
             targets.put(styleId, unchanged
                     ? pointers.getOrDefault(styleId, published.versionId()) : draft.versionId());
         }
@@ -254,6 +259,9 @@ public class FilmDraftService {
         data.put("changedRowCount", changed);
         data.put("voidedRowCount", voided.size());
         data.put("skippedVoidCount", skipped.size());
+        List<Long> affectedStyleIds = new ArrayList<>(changedStyleIds);
+        affectedStyleIds.addAll(voided);
+        data.put("affectedRoutes", affectedRoutes.byStyleIds(affectedStyleIds));
         return data;
     }
 
