@@ -17,9 +17,10 @@ const api = vi.hoisted(() => ({
   createProductArchive: vi.fn(),
   listProductPage: vi.fn(),
   inkHistory: vi.fn(),
+  archivedProductIds: vi.fn(),
 }))
 vi.mock('@/api/product/film', () => ({
-  filmModelApi: { createProductArchive: api.createProductArchive, inkHistory: api.inkHistory },
+  filmModelApi: { createProductArchive: api.createProductArchive, inkHistory: api.inkHistory, archivedProductIds: api.archivedProductIds },
 }))
 vi.mock('@/api/product', () => ({ listProductPage: api.listProductPage }))
 
@@ -32,6 +33,7 @@ beforeEach(() => {
     data: { filmId: 10, filmNo: 'FL-2612-0001', versionNo: 1, status: 'PUBLISHED' },
   })
   api.inkHistory.mockReset().mockResolvedValue({ data: [] })
+  api.archivedProductIds.mockReset().mockResolvedValue({ data: [] })
 })
 
 function openCreate() {

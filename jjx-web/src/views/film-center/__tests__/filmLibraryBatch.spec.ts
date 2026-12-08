@@ -16,14 +16,14 @@ vi.mock('vue-router', () => ({
   createWebHistory: () => ({}),
 }))
 
-const api = vi.hoisted(() => ({ listProductPage: vi.fn(), createProductArchive: vi.fn() }))
+const api = vi.hoisted(() => ({ listProductPage: vi.fn(), createProductArchive: vi.fn(), archivedProductIds: vi.fn() }))
 vi.mock('@/api/product', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/product')>()),
   listProductPage: api.listProductPage,
 }))
 vi.mock('@/api/product/film', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/product/film')>()
-  return { ...actual, filmModelApi: { ...actual.filmModelApi, createProductArchive: api.createProductArchive, inkHistory: vi.fn().mockResolvedValue({ data: [] }) } }
+  return { ...actual, filmModelApi: { ...actual.filmModelApi, createProductArchive: api.createProductArchive, archivedProductIds: api.archivedProductIds, inkHistory: vi.fn().mockResolvedValue({ data: [] }) } }
 })
 beforeEach(() => {
   resetFilmDemoData()
@@ -33,6 +33,7 @@ beforeEach(() => {
   api.createProductArchive.mockReset().mockResolvedValue({
     data: { filmNo: 'FL-2612-003', versionNo: 1, status: 'PUBLISHED' },
   })
+  api.archivedProductIds.mockReset().mockResolvedValue({ data: [] })
 })
 const global = { stubs: {
   AppDialog: {

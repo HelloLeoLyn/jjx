@@ -49,6 +49,13 @@ public class FilmController {
         return Result.success(service.list(keyword, status, pageNum, pageSize));
     }
 
+    /** 已建档产品ID批量查询（任务码 dev-20261208-134）：前端新建菲林候选过滤，避免逐产品判断。 */
+    @GetMapping("/films/archive-product-ids")
+    @SaCheckPermission("engineering:film:view")
+    public Result<List<Long>> archivedProductIds() {
+        return Result.success(ledgerService.archivedProductIds());
+    }
+
     @GetMapping("/films/{filmId}")
     @SaCheckPermission("engineering:film:view")
     public Result<Map<String, Object>> detail(@PathVariable long filmId) {

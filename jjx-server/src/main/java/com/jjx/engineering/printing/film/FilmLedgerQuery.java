@@ -25,6 +25,18 @@ public class FilmLedgerQuery {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
+    /** 已建档产品ID（任务码 dev-20261208-134）：建主档或历史叶子档案都算，只读批量判断。 */
+    List<Long> archivedProductIds() {
+        return jdbc.queryForList("""
+            SELECT product_id FROM film_master
+            UNION
+            SELECT s.product_id
+              FROM style s
+              JOIN film_style_rel r ON r.style_id=s.style_id
+              JOIN film f ON f.film_id=r.film_id AND f.parent_film_id IS NULL
+            """, Long.class);
+    }
+
     Map<String, Object> master(long productId) {
         var rows = jdbc.queryForList("SELECT master_id AS masterId,product_id AS productId,revision"
                 + " FROM film_master WHERE product_id=?", productId);

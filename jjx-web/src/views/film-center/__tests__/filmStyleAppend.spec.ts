@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
   productFilmLedger: vi.fn(),
   appendStyleRow: vi.fn(),
   inkHistory: vi.fn(),
+  archivedProductIds: vi.fn(),
 }))
 
 vi.mock('@/api/product', async (importOriginal) => ({
@@ -131,6 +132,7 @@ beforeEach(() => {
   })
   api.productFilmLedger.mockImplementation(() => Promise.resolve({ data: ledger() }))
   api.inkHistory.mockResolvedValue({ data: [] })
+  api.archivedProductIds.mockReset().mockResolvedValue({ data: [] })
 })
 
 describe('台账新建色版行（dev-20261208-135）', () => {

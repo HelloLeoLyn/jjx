@@ -10,9 +10,9 @@ vi.mock('vue-router', () => ({
   createRouter: () => ({ push: vi.fn(), replace: vi.fn(), beforeEach: vi.fn(), afterEach: vi.fn(), onError: vi.fn() }),
   createWebHistory: () => ({}),
 }))
-const api = vi.hoisted(() => ({ createProductArchive: vi.fn(), listProductPage: vi.fn(), inkHistory: vi.fn(), productFilmLedger: vi.fn() }))
+const api = vi.hoisted(() => ({ createProductArchive: vi.fn(), listProductPage: vi.fn(), inkHistory: vi.fn(), productFilmLedger: vi.fn(), archivedProductIds: vi.fn() }))
 vi.mock('@/api/product', () => ({ listProductPage: api.listProductPage }))
-vi.mock('@/api/product/film', () => ({ filmModelApi: { createProductArchive: api.createProductArchive, inkHistory: api.inkHistory, productFilmLedger: api.productFilmLedger } }))
+vi.mock('@/api/product/film', () => ({ filmModelApi: { createProductArchive: api.createProductArchive, inkHistory: api.inkHistory, productFilmLedger: api.productFilmLedger, archivedProductIds: api.archivedProductIds } }))
 
 const MOTHER = 'data:image/png;base64,TU9USEVS'
 const loads: { source: string; complete: () => void; fail: () => void }[] = []
@@ -28,6 +28,7 @@ beforeEach(() => {
   api.listProductPage.mockResolvedValue({ data: { records: [{ productId: 1, productCode: 'P-2612-003', productName: '抽屉盒' }] } })
   api.inkHistory.mockResolvedValue({ data: [] })
   api.productFilmLedger.mockResolvedValue({ data: { product: { productId: 1, productCode: 'P-2612-003', productName: '抽屉盒' }, hasArchive: false, styles: [], summary: { styleCount: 0, availableCopyCount: 0, availablePlateCount: 0 } } })
+  api.archivedProductIds.mockResolvedValue({ data: [] })
   api.createProductArchive.mockResolvedValue({ data: { filmNo: 'FL-1', styleIds: [501, 502], imageFileIds: [601, 602] } })
   loads.length = 0
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as never)

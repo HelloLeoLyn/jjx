@@ -13,14 +13,15 @@
       :auto-upload="false"
       :show-file-list="false"
       accept="image/*"
+      :disabled="disabled"
       :on-change="onChange"
     >
-      <el-button :link="compact" type="primary" :size="compact ? 'small' : 'default'">
+      <el-button :link="compact" type="primary" :size="compact ? 'small' : 'default'" :disabled="disabled">
         {{ modelValue ? replaceLabel : chooseLabel }}
       </el-button>
     </el-upload>
     <span v-if="fileName" class="picked" :title="fileName">已选：{{ fileName }}</span>
-    <el-button v-if="modelValue || fileName" link type="danger" size="small" @click="remove">移除</el-button>
+    <el-button v-if="modelValue || fileName" link type="danger" size="small" :disabled="disabled" @click="remove">移除</el-button>
     <slot />
   </div>
 </template>
@@ -33,9 +34,10 @@ import type { UploadFile, UploadInstance } from 'element-plus'
 const props = withDefaults(defineProps<{
   modelValue: string
   compact?: boolean
+  disabled?: boolean
   chooseLabel?: string
   replaceLabel?: string
-}>(), { compact: false, chooseLabel: '上传', replaceLabel: '换图' })
+}>(), { compact: false, disabled: false, chooseLabel: '上传', replaceLabel: '换图' })
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const upload = ref<UploadInstance>()
 const fileName = ref('')
@@ -43,6 +45,7 @@ let selection = 0
 
 // 图片仍只保存在前端 mock；序号防止移除、换图或关闭弹窗后旧读取结果回填。
 function onChange(file: UploadFile) {
+  if (props.disabled) return
   const raw = file.raw
   if (!raw) return
   upload.value?.clearFiles()

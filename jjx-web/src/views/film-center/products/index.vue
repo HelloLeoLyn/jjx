@@ -251,12 +251,20 @@
               :value="candidate.code"
             />
           </el-select>
+          <el-alert
+            v-if="selectedArchivedProduct"
+            class="archive-alert"
+            type="error"
+            :closable="false"
+            show-icon
+            :title="`${selectedArchivedProduct.code} ${selectedArchivedProduct.name}：${ARCHIVED_PRODUCT_MESSAGE}；请到右侧色版明细继续维护。`"
+          />
         </el-form-item>
         <el-form-item label="菲林名称">
-          <el-input v-model="form.filmName" maxlength="100" placeholder="默认取产品名称" />
+          <el-input v-model="form.filmName" maxlength="100" :disabled="!!selectedArchivedProduct" placeholder="默认取产品名称" />
         </el-form-item>
         <el-form-item label="完整设计图" required>
-          <FilmImageUpload v-model="form.designImage" choose-label="选择设计图" replace-label="重新上传">
+          <FilmImageUpload v-model="form.designImage" :disabled="!!selectedArchivedProduct" choose-label="选择设计图" replace-label="重新上传">
             <span class="muted">母图必填；可对每个色版从母图框选裁剪图案</span>
           </FilmImageUpload>
         </el-form-item>
@@ -264,7 +272,7 @@
           <FilmStyleRowsEditor
             :rows="form.rows"
             :design-image="form.designImage"
-            :disabled="saving"
+            :disabled="saving || !!selectedArchivedProduct"
             @copy="copyRow"
             @remove="removeStyleRow"
             @crop="openCrop"
@@ -273,9 +281,9 @@
             @ink="applyInk"
           />
           <div class="create-add-row">
-            <el-button size="large" @click="addStyleRow">+ 加一行</el-button>
-            <el-button size="large" @click="pickVisible = true">从色版库挑选</el-button>
-            <el-button size="large" @click="batchVisible = true">批量上传图片</el-button>
+            <el-button size="large" :disabled="!!selectedArchivedProduct" @click="addStyleRow">+ 加一行</el-button>
+            <el-button size="large" :disabled="!!selectedArchivedProduct" @click="pickVisible = true">从色版库挑选</el-button>
+            <el-button size="large" :disabled="!!selectedArchivedProduct" @click="batchVisible = true">批量上传图片</el-button>
           </div>
         </el-form-item>
       </el-form>
@@ -295,7 +303,7 @@
       />
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="submitCreate">建档并发布 V1</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!!selectedArchivedProduct" @click="submitCreate">建档并发布 V1</el-button>
       </template>
     </AppDialog>
 
@@ -562,9 +570,14 @@ function openStyleDetail(row: LedgerStyle) {
 
 function openDetail(row: LedgerStyle) { openStyleDetail(row) }
 
-/* 新建菲林：一次提交落真实档案、主档、首版 V1、色版行与附件。 */
+/* 新建菲林：一次提交落真实档案、主档、首版 V1、色版行与附件。
+   dev-20261208-134：打开弹窗时按后端批量返回的已建档产品过滤候选，不对全量产品逐条请求；
+   强制带入已建档产品时立即红字提示并禁用录入区与提交，后端 409 仍作最终兜底。 */
 interface ProductCandidate { productId: number; code: string; name: string }
-const candidates = ref<ProductCandidate[]>([])
+const ARCHIVED_PRODUCT_MESSAGE = '该产品已建立菲林规范，不能重复建档'
+const allCandidates = ref<ProductCandidate[]>([])
+const archivedProductIds = ref<Set<number>>(new Set())
+const candidates = computed(() => allCandidates.value.filter((item) => !archivedProductIds.value.has(item.productId)))
 const candidatesLoading = ref(false)
 const saving = ref(false)
 const createVisible = ref(false)
@@ -573,6 +586,10 @@ const form = reactive({
   filmName: '',
   designImage: '',
   rows: [] as FilmDraftStyle[],
+})
+const selectedArchivedProduct = computed(() => {
+  const candidate = allCandidates.value.find((item) => item.code === form.productCode)
+  return candidate && archivedProductIds.value.has(candidate.productId) ? candidate : null
 })
 let rowSeq = 0
 const pickVisible = ref(false)
@@ -598,17 +615,29 @@ async function loadCandidates() {
   try {
     const result: any = await listProductPage({ pageNum: 1, pageSize: 200 })
     const rows = result?.data?.records || result?.data?.list || []
-    candidates.value = rows
+    allCandidates.value = rows
       .map((row: any) => ({
         productId: Number(row.productId),
         code: String(row.productCode || ''),
         name: String(row.productName || ''),
       }))
       .filter((row: ProductCandidate) => row.productId > 0 && row.code)
+    await loadArchivedProductIds()
   } catch (error: any) {
     ElMessage.warning(error?.message || '产品选项加载失败')
   } finally {
     candidatesLoading.value = false
+  }
+}
+
+/** 已建档产品由后端一次批量返回；查询失败时保留全量候选，由建档接口 409 兜底，不逐产品补查。 */
+async function loadArchivedProductIds() {
+  try {
+    const result: any = await filmModelApi.archivedProductIds()
+    const ids = Array.isArray(result?.data) ? result.data.map(Number) : []
+    archivedProductIds.value = new Set(ids.filter((id: number) => Number.isInteger(id) && id > 0))
+  } catch {
+    archivedProductIds.value = new Set()
   }
 }
 
@@ -627,7 +656,8 @@ async function openCreate(prefillProductId?: number) {
   createVisible.value = true
   await loadCandidates()
   if (prefillProductId) {
-    const candidate = candidates.value.find((item) => item.productId === prefillProductId)
+    // 强制带入（如台账空态入口）也要识别已建档产品：候选里没有，仍要提示并锁住录入区。
+    const candidate = allCandidates.value.find((item) => item.productId === prefillProductId)
     if (candidate) {
       form.productCode = candidate.code
       onProductChange(candidate.code)
@@ -636,7 +666,7 @@ async function openCreate(prefillProductId?: number) {
 }
 
 function onProductChange(productCode: string) {
-  const candidate = candidates.value.find((item) => item.code === productCode)
+  const candidate = allCandidates.value.find((item) => item.code === productCode)
   form.filmName = candidate ? candidate.name : ''
 }
 
@@ -777,6 +807,8 @@ function fileFromDataUrl(dataUrl: string, name: string): File {
 async function submitCreate() {
   if (saving.value) return
   if (!form.productCode) { ElMessage.warning('请选择产品'); return }
+  // 已建档产品在打开弹窗时就被过滤/锁定；这里再拦一次，提交被拒只给这一条提示。
+  if (selectedArchivedProduct.value) { ElMessage.warning(ARCHIVED_PRODUCT_MESSAGE); return }
   const candidate = candidates.value.find((item) => item.code === form.productCode)
   if (!candidate) { ElMessage.warning('请选择产品'); return }
   if (!form.designImage) { ElMessage.warning('请上传完整设计图'); return }
@@ -956,6 +988,9 @@ defineExpose({
 :deep(.el-form-item__label) { flex-shrink: 0; }
 .create-add-row {
   margin-top: 6px;
+}
+.archive-alert {
+  margin-top: 8px;
 }
 .status-alert,
 .status-target {

@@ -44,7 +44,7 @@ vi.mock('@/api/product', async (importOriginal) => ({
 }))
 vi.mock('@/api/product/film', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/product/film')>()
-  return { ...actual, filmModelApi: { ...actual.filmModelApi, createProductArchive: api.createProductArchive, inkHistory: vi.fn().mockResolvedValue({ data: [] }), productFilmLedger: api.productFilmLedger } }
+  return { ...actual, filmModelApi: { ...actual.filmModelApi, createProductArchive: api.createProductArchive, archivedProductIds: vi.fn().mockResolvedValue({ data: [] }), inkHistory: vi.fn().mockResolvedValue({ data: [] }), productFilmLedger: api.productFilmLedger } }
 })
 
 const global = {

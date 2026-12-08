@@ -24,12 +24,12 @@
     <el-table-column label="名称" min-width="165">
       <template #default="{ row }">
         <el-tag v-if="row.styleId" size="large" type="info">库中复制</el-tag>
-        <el-input v-model="row.name" size="large" placeholder="必填，例如：覆黑" />
+        <el-input v-model="row.name" size="large" :disabled="disabled" placeholder="必填，例如：覆黑" />
       </template>
     </el-table-column>
     <el-table-column label="色号" min-width="110">
       <template #default="{ row }">
-        <el-input v-model="row.colorNo" size="large" placeholder="如 9001" @change="emit('color-change', row)" />
+        <el-input v-model="row.colorNo" size="large" :disabled="disabled" placeholder="如 9001" @change="emit('color-change', row)" />
       </template>
     </el-table-column>
     <el-table-column label="历史油墨记录" width="115">
@@ -37,6 +37,7 @@
         <el-dropdown
           v-if="row.inkHistory?.length"
           trigger="click"
+          :disabled="disabled"
           popper-class="film-ink-history-popover"
           @command="emit('ink', row, $event)"
         >
@@ -62,7 +63,7 @@
     </el-table-column>
     <el-table-column label="印法" min-width="110">
       <template #default="{ row }">
-        <el-select popper-class="film-input-options" v-model="row.printMethod" size="large">
+        <el-select popper-class="film-input-options" v-model="row.printMethod" size="large" :disabled="disabled">
           <el-option label="丝印" value="丝印" />
           <el-option label="柯印" value="柯印" />
           <el-option label="烫金" value="烫金" />
@@ -71,12 +72,12 @@
     </el-table-column>
     <el-table-column label="表面效果" min-width="120">
       <template #default="{ row }">
-        <el-input v-model="row.surface" size="large" placeholder="哑光/亮光" />
+        <el-input v-model="row.surface" size="large" :disabled="disabled" placeholder="哑光/亮光" />
       </template>
     </el-table-column>
     <el-table-column label="目数" min-width="120">
       <template #default="{ row }">
-        <el-input-number v-model="row.mesh" size="large" :min="0" :max="10000" controls-position="right" style="width: 100%" />
+        <el-input-number v-model="row.mesh" size="large" :min="0" :max="10000" :disabled="disabled" controls-position="right" style="width: 100%" />
       </template>
     </el-table-column>
     <el-table-column label="操作" width="200" align="center">
@@ -91,8 +92,8 @@
         />
         <el-button v-if="showCrop" link type="primary" size="small" :disabled="!designImage || disabled" @click="emit('crop', row)">从母图裁剪</el-button>
         <template v-if="showActions">
-          <el-button link type="primary" size="small" @click="emit('copy', row)">复制</el-button>
-          <el-button link type="danger" size="small" @click="emit('remove', $index)">删行</el-button>
+          <el-button link type="primary" size="small" :disabled="disabled" @click="emit('copy', row)">复制</el-button>
+          <el-button link type="danger" size="small" :disabled="disabled" @click="emit('remove', $index)">删行</el-button>
         </template>
       </template>
     </el-table-column>

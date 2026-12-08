@@ -27,6 +27,8 @@ export const filmModelApi = {
   /** 产品菲林台账：只读返回主档/当前版本/色版行与可用片版统计（dev-20261208-130）。 */
   productFilmLedger: (productId: number) =>
     request.get(`/engineering/printing/products/${productId}/film-ledger`),
+  /** 已建档产品ID批量查询（dev-20261208-134）：新建菲林候选过滤，不逐产品请求。 */
+  archivedProductIds: () => request.get<R<number[]>>('/engineering/printing/films/archive-product-ids'),
   /** 产品菲林聚合建单：一次提交落档案+主档+首版 V1+色版行+图案附件（dev-20261208-121）。 */
   createProductArchive: (formData: FormData) =>
     request.post('/engineering/printing/films/product-archive', formData, {

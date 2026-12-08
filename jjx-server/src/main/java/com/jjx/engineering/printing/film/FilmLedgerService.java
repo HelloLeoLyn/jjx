@@ -19,6 +19,12 @@ import java.util.Map;
 public class FilmLedgerService {
     private final FilmLedgerQuery query;
 
+    /** 已建档产品ID批量查询（任务码 dev-20261208-134）：新建菲林候选过滤用，不逐产品请求。 */
+    @Transactional(readOnly = true)
+    public List<Long> archivedProductIds() {
+        return query.archivedProductIds();
+    }
+
     @Transactional(readOnly = true)
     public Map<String, Object> ledger(long productId) {
         Map<String, Object> product = query.product(productId);
