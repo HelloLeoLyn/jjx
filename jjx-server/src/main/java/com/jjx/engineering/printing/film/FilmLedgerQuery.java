@@ -56,6 +56,17 @@ public class FilmLedgerQuery {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
+    /** 未发布草稿：一主档至多一份，台账头卡与“编辑中”状态用。 */
+    Map<String, Object> draft(long masterId) {
+        var rows = jdbc.queryForList("""
+            SELECT version_id AS versionId, version_no AS versionNo, revision,
+                   JSON_LENGTH(content_snapshot,'$.styles') AS styleCount
+              FROM film_version WHERE master_id=? AND status='DRAFT'
+             ORDER BY version_id DESC LIMIT 1
+            """, masterId);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
     /** 色版行 = 产品 style + 行级生效指针 + 指针版本号；三表 JOIN 均在主键/唯一键上。 */
     List<Map<String, Object>> styles(long masterId, long productId) {
         return jdbc.queryForList("""

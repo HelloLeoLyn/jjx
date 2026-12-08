@@ -50,9 +50,11 @@
           <template #header>
             <div class="card-title">
               色版明细 <span class="muted">共 {{ styles.length }} 行</span>
-              <span v-if="currentVersionText" class="muted version-text">{{ currentVersionText }}</span>
+              <span class="muted version-text">{{ latestVersionText }}</span>
+              <span v-if="hasDraft" class="muted version-text edit-text">编辑中（未发布）</span>
               <span class="card-title-actions">
-                <el-button size="small" type="primary" @click="openAppendStyle">新建色版行</el-button>
+                <el-button size="small" type="primary" @click="openEditSpec">编辑规范</el-button>
+                <el-button size="small" @click="openVersions">版本</el-button>
                 <el-button size="small" @click="refreshStyles">刷新</el-button>
                 <el-button size="small" type="success" @click="openPrintSpec">查看印刷规范</el-button>
               </span>
@@ -118,7 +120,6 @@
             </el-table-column>
             <el-table-column label="操作" width="180" fixed="right">
               <template #default="{ row }">
-                <el-button v-if="isSelectableStyle(row)" link type="primary" @click.stop="openChange(row)">发起变更</el-button>
                 <el-button v-if="isSelectableStyle(row)" link type="warning" @click.stop="openDisableImpact(row)">停用</el-button>
                 <el-button v-if="isDisabledStyle(row)" link type="primary" @click.stop="openActivate(row)">启用</el-button>
                 <el-button v-if="!isVoidStyle(row)" link type="danger" @click.stop="openVoidStyle(row)">作废</el-button>
@@ -309,56 +310,120 @@
 
     <AppDialog
       class="film-input-dialog"
-      v-model="appendVisible"
-      title="新建色版行"
-      width="min(980px, 96vw)"
+      v-model="editVisible"
+      title="编辑规范"
+      width="min(1180px, 96vw)"
       append-to-body
       :close-on-click-modal="false"
       destroy-on-close
     >
       <el-form size="large" label-width="110px">
-        <el-form-item label="产品">
-          <span>{{ appendProductText }}</span>
+        <el-form-item label="菲林名称">
+          <el-input v-model="editForm.filmName" maxlength="200" placeholder="默认取产品名称" />
+        </el-form-item>
+        <el-form-item label="完整设计图">
+          <FilmImageUpload v-model="editForm.designImage" choose-label="选择设计图" replace-label="重新上传" @update:model-value="onEditDesign" />
         </el-form-item>
         <el-form-item label="色版行" required>
           <FilmStyleRowsEditor
-            :rows="appendForm.rows"
-            :disabled="appendSaving"
-            :show-actions="false"
-            :show-crop="false"
+            :rows="editForm.rows"
+            :design-image="editForm.designImage"
+            :disabled="editSaving"
+            @copy="copyEditRow"
+            @remove="removeEditRow"
+            @crop="openCrop"
+            @remove-image="removeEditImage"
             @color-change="loadInkHistory"
             @ink="applyInk"
           />
+          <div class="create-add-row">
+            <el-button size="large" :disabled="editSaving" @click="addEditRow">+ 加一行</el-button>
+          </div>
         </el-form-item>
       </el-form>
       <p class="table-note">
-        提交后在当前已发布版本的内容上追加该行并发布新版本：只有新行的生效指针指向新版本，
-        已有行（含已作废行）的状态与生效指针保持不变。
+        所有修改只写入草稿：连续加行/改行版本号不变；点「定版发布」版本号才 +1，
+        且只更新内容变化行的生效指针；放弃草稿后回到最新发布版。
       </p>
+      <FilmImageCropDialog
+        :model-value="cropVisible"
+        :source="editForm.designImage"
+        :row-key="cropRowKey"
+        :row-label="cropRowLabel"
+        @update:model-value="onCropVisibility"
+        @confirm="applyCrop"
+      />
       <template #footer>
-        <el-button @click="appendVisible = false">取消</el-button>
-        <el-button type="primary" :loading="appendSaving" @click="submitAppend">新增并发布</el-button>
+        <el-button :disabled="editSaving" @click="editVisible = false">取消</el-button>
+        <el-button v-if="hasDraft" :disabled="editSaving" @click="discardDraft">放弃草稿</el-button>
+        <el-button :loading="editSaving" @click="saveDraft">保存草稿</el-button>
+        <el-button type="primary" :loading="editSaving" @click="publishDraft">定版发布</el-button>
       </template>
     </AppDialog>
+
+    <el-drawer v-model="versionVisible" title="版本" size="760px" class="version-drawer">
+      <el-table :data="versionRows" size="small" border row-key="versionId">
+        <el-table-column label="版本" width="100">
+          <template #default="{ row }">V{{ row.versionNo }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="110">
+          <template #default="{ row }">
+            <el-tag size="small" :type="versionStatusEnum.getTagProps(row.status).type">
+              {{ versionStatusEnum.getLabel(row.status) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="styleCount" label="行数" width="80" align="center" />
+        <el-table-column label="发布时间" min-width="150">
+          <template #default="{ row }">{{ row.publishedTime || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="110" align="center">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="viewVersion(row)">查看内容</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-drawer>
+
+    <el-dialog v-model="versionDetailVisible" title="版本内容" width="min(900px, 96vw)" append-to-body>
+      <el-descriptions :column="3" border size="small" v-if="versionDetail">
+        <el-descriptions-item label="版本">V{{ versionDetail.versionNo }}</el-descriptions-item>
+        <el-descriptions-item label="状态">
+          <el-tag size="small" :type="versionStatusEnum.getTagProps(versionDetail.status).type">
+            {{ versionStatusEnum.getLabel(versionDetail.status) }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="行数">{{ versionDetail.content?.styles?.length || 0 }}</el-descriptions-item>
+      </el-descriptions>
+      <el-table :data="versionDetail?.content?.styles || []" size="small" border class="version-content-table">
+        <el-table-column prop="styleNo" label="色版号" width="150" />
+        <el-table-column prop="name" label="名称" min-width="120" />
+        <el-table-column prop="colorNo" label="色号" width="100" />
+        <el-table-column prop="printSide" label="印法" width="90" />
+        <el-table-column prop="finish" label="表面效果" width="110" />
+        <el-table-column prop="mesh" label="目数" width="80" align="center" />
+      </el-table>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import '../components/filmFormControls.css'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
 import FilmStylePickerDialog from '../components/FilmStylePickerDialog.vue'
 import FilmBatchImagesDialog from '../components/FilmBatchImagesDialog.vue'
 import FilmImageCropDialog from '../components/FilmImageCropDialog.vue'
 import FilmStyleRowsEditor from '../components/FilmStyleRowsEditor.vue'
+import type { FilmStyleEditorRow } from '../components/FilmStyleRowsEditor.vue'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import StyleDisableImpactDialog from '@/components/printing/StyleDisableImpactDialog.vue'
 import { listProductPage } from '@/api/product'
-import { filmModelApi } from '@/api/product/film'
+import { filmModelApi, filmVersionApi } from '@/api/product/film'
 import { attachmentApi } from '@/api/system/attachment'
-import { StyleStatusEnum as styleStateEnum } from '@/enums/product/film'
+import { FilmVersionStatusEnum as versionStatusEnum, StyleStatusEnum as styleStateEnum } from '@/enums/product/film'
 import { FilmCenterStyleActionEnum as styleActionEnum } from '../enums'
 import { applyFilmBatchImages, copyFilmStyleInput, filmCenterStore } from '../mock'
 import type { FilmBatchApplied, FilmBatchImage, FilmDraftStyle } from '../mock'
@@ -388,6 +453,7 @@ interface Ledger {
   filmNo?: string | null
   master: any
   currentVersion: any
+  draftVersion?: any
   styles: LedgerStyle[]
   summary: { styleCount: number; availableCopyCount: number; availablePlateCount: number }
 }
@@ -401,10 +467,11 @@ const ledgerLoading = ref(false)
 let ledgerSeq = 0
 
 const styles = computed(() => ledger.value?.styles ?? [])
-const currentVersionText = computed(() => {
+const latestVersionText = computed(() => {
   const version = ledger.value?.currentVersion
-  return version ? `当前生效 V${version.versionNo}` : '尚未发布'
+  return version ? `最新版本 V${version.versionNo}（已发布）` : '尚未发布'
 })
+const hasDraft = computed(() => Boolean(ledger.value?.draftVersion))
 
 async function loadProducts(preferredProductId?: number) {
   productsLoading.value = true
@@ -605,8 +672,9 @@ watch(() => form.rows.some((row) => String(row.key) === String(cropRowKey.value)
   if (!present) onCropVisibility(false)
 })
 const cropRowLabel = computed(() => {
-  const row = form.rows.find((item) => String(item.key) === String(cropRowKey.value))
-  return row?.name || (row ? `第 ${form.rows.indexOf(row) + 1} 行` : '当前行')
+  const rows = editVisible.value ? editForm.rows : form.rows
+  const row = rows.find((item) => String(item.key) === String(cropRowKey.value))
+  return row?.name || (row ? `第 ${rows.indexOf(row) + 1} 行` : '当前行')
 })
 const pickedStyleIds = computed(() => form.rows.flatMap((row) => row.styleId ? [row.styleId] : []))
 
@@ -735,26 +803,32 @@ function removeStyleRow(index: number) {
 }
 
 function openCrop(row: FilmDraftStyle) {
-  if (!createVisible.value || saving.value || !form.rows.some((item) => item.key === row.key)) return
-  if (!form.designImage) {
+  const editing = editVisible.value && editForm.rows.some((item) => item.key === row.key)
+  const creating = createVisible.value && form.rows.some((item) => item.key === row.key)
+  if ((!editing && !creating) || saving.value || editSaving.value) return
+  const source = editing ? editForm.designImage : form.designImage
+  if (!source) {
     ElMessage.warning('请先上传完整设计图')
     return
   }
   onCropVisibility(false)
-  cropImageKeys[String(row.key)] = form.designImage
+  cropImageKeys[String(row.key)] = source
   cropRowKey.value = row.key
   cropVisible.value = true
 }
 
 /** 只允许回填当前目标行，且母图必须是打开裁剪时的同一张；旧结果与迟到读取都丢弃。 */
 function applyCrop(result: FilmCropResult) {
-  if (!createVisible.value || saving.value || !cropVisible.value) return
-  const row = form.rows.find((item) => String(item.key) === String(result.rowKey))
+  if ((!createVisible.value && !editVisible.value) || saving.value || editSaving.value || !cropVisible.value) return
+  const editing = editVisible.value && editForm.rows.some((item) => String(item.key) === String(result.rowKey))
+  const rows: any[] = editing ? editForm.rows : form.rows
+  const row = rows.find((item) => String(item.key) === String(result.rowKey))
+  const source = editing ? editForm.designImage : form.designImage
   const currentSource = cropRowKey.value !== null && String(cropRowKey.value) === String(result.rowKey)
     ? cropImageKeys[String(result.rowKey)]
     : undefined
   // 迟到或失效的结果完全忽略，不能关闭另一个色版正在使用的裁剪窗口。
-  if (!row || currentSource !== form.designImage || result.source !== form.designImage || !result.image.startsWith('data:image/png;base64,')) return
+  if (!row || currentSource !== source || result.source !== source || !result.image.startsWith('data:image/png;base64,')) return
   // 换 key 重挂载上传组件，作废裁剪前尚未读完的手动选图。
   const target = row as FilmDraftStyle & { imageRevision?: number }
   target.imageRevision = (target.imageRevision || 0) + 1
@@ -855,66 +929,220 @@ async function submitCreate() {
   }
 }
 
-/* 新建色版行（dev-20261208-135）：已有规范的产品从台账增补一行，基于当前已发布版本发布新版本。 */
-const appendVisible = ref(false)
-const appendSaving = ref(false)
-const appendForm = reactive({ rows: [] as FilmDraftStyle[] })
-const appendProductText = computed(() => {
-  const product = ledger.value?.product
-  return product ? `${product.productCode} ${product.productName}`.trim() : ''
+/* 编辑规范（dev-20261208-137）：所有改动只写 film_version DRAFT，定版发布才 +1 版本。 */
+type EditRow = FilmStyleEditorRow & { styleNo?: string; originalImage?: string }
+const editVisible = ref(false)
+const editSaving = ref(false)
+const editForm = reactive({
+  versionId: 0,
+  versionNo: 0,
+  revision: 0,
+  filmName: '',
+  designFileId: null as number | null,
+  designImage: '',
+  designChanged: false,
+  rows: [] as EditRow[],
 })
+let editRowSeq = 0
 
-function openAppendStyle() {
-  const current = ledger.value
-  if (!current?.hasArchive || !current.currentVersion?.versionId) {
-    ElMessage.warning('该产品还没有已发布菲林版本，请先新建菲林')
-    return
+watch(editVisible, (visible) => { if (!visible) onCropVisibility(false) })
+watch(() => editForm.designImage, () => onCropVisibility(false))
+
+function editRowFromDraft(style: any): EditRow {
+  const image = style.imageFileId ? attachmentApi.downloadUrl(Number(style.imageFileId)) : ''
+  return {
+    key: ++editRowSeq,
+    styleId: String(style.styleId),
+    styleNo: style.styleNo,
+    name: style.name || '',
+    colorNo: style.colorNo || '',
+    inkNo: style.inkNo || '',
+    printMethod: style.printSide || '丝印',
+    surface: style.finish || '',
+    mesh: Number(style.mesh) || 0,
+    image,
+    originalImage: image,
   }
-  appendForm.rows = [newDraftStyle()]
-  appendVisible.value = true
 }
 
-async function submitAppend() {
-  if (appendSaving.value) return
-  const current = ledger.value
-  const row = appendForm.rows[0]
-  if (!current?.hasArchive || !current.currentVersion?.versionId) {
-    ElMessage.warning('请先刷新台账')
-    return
-  }
-  if (!row) { ElMessage.warning('请录入色版行'); return }
-  if (!row.name.trim()) { ElMessage.warning('请填写色版名称'); return }
-  if (!row.colorNo.trim()) { ElMessage.warning('请填写色号'); return }
-  if (!row.image) { ElMessage.warning('请上传色版图案'); return }
-  const expectedRevision = Number(current.master?.revision)
-  if (!Number.isInteger(expectedRevision)) {
-    ElMessage.warning('菲林主档版本读取失败，请刷新台账')
-    return
-  }
-  appendSaving.value = true
+function applyDraft(data: any) {
+  editForm.versionId = Number(data?.versionId) || 0
+  editForm.versionNo = Number(data?.versionNo) || 0
+  editForm.revision = Number(data?.revision) || 0
+  editForm.filmName = String(data?.filmName || ledger.value?.product.productName || '')
+  editForm.designFileId = data?.designFileId == null ? null : Number(data.designFileId)
+  editForm.designImage = editForm.designFileId ? attachmentApi.downloadUrl(editForm.designFileId) : ''
+  editForm.designChanged = false
+  editForm.rows = (Array.isArray(data?.styles) ? data.styles : []).map((style: any) => editRowFromDraft(style))
+}
+
+async function openEditSpec() {
+  if (!selectedProductId.value) { ElMessage.warning('请先选择产品'); return }
+  editSaving.value = true
   try {
-    const body = new FormData()
-    body.append('command', JSON.stringify({
-      productId: current.product.productId,
+    const result: any = await filmModelApi.ensureDraft(selectedProductId.value)
+    applyDraft(result?.data || {})
+    editVisible.value = true
+    await refreshStyles()
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '草稿打开失败')
+  } finally {
+    editSaving.value = false
+  }
+}
+
+function onEditDesign(value: string) {
+  editForm.designImage = value
+  editForm.designChanged = true
+}
+
+function addEditRow() {
+  editRowSeq += 1
+  editForm.rows.push({ key: editRowSeq, name: '', colorNo: '', inkNo: '', printMethod: '丝印', surface: '', mesh: 300, image: '' })
+}
+
+function copyEditRow(row: EditRow) {
+  editRowSeq += 1
+  editForm.rows.push({ ...row, styleId: undefined, styleNo: undefined, key: editRowSeq, name: `${row.name || '色版'}副本`, imageRevision: undefined })
+}
+
+function removeEditRow(index: number) {
+  const removed = editForm.rows.splice(index, 1)[0]
+  if (!removed) return
+  delete cropImageKeys[String(removed.key)]
+  if (String(cropRowKey.value) === String(removed.key)) cropVisible.value = false
+}
+
+function removeEditImage(row: EditRow) {
+  row.image = ''
+  row.imageRevision = (row.imageRevision || 0) + 1
+}
+
+function editImageChanged(row: EditRow): boolean {
+  if (!row.styleId) return Boolean(row.image)
+  return Boolean(row.image) && row.image !== row.originalImage
+}
+
+async function persistDraft() {
+  if (!selectedProductId.value) throw new Error('请先选择产品')
+  const rows = editForm.rows.filter((row) => row.name.trim() || row.colorNo.trim() || row.image)
+  if (!rows.length) throw new Error('至少保留一个色版行')
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]
+    if (!row.name.trim()) throw new Error(`第 ${index + 1} 行请填写色版名称`)
+    if (!row.colorNo.trim()) throw new Error(`第 ${index + 1} 行请填写色号`)
+    if (!row.styleId && !row.image) throw new Error(`第 ${index + 1} 行请上传色版图案`)
+  }
+  const body = new FormData()
+  body.append('command', JSON.stringify({
+    filmName: editForm.filmName.trim() || undefined,
+    designFileId: editForm.designFileId,
+    styles: rows.map((row) => ({
+      styleId: row.styleId ? Number(row.styleId) : undefined,
       name: row.name.trim(),
       colorNo: row.colorNo.trim(),
       inkNo: row.inkNo?.trim() || undefined,
       printSide: row.printMethod || undefined,
       finish: row.surface.trim() || undefined,
       mesh: Number(row.mesh) > 0 ? Number(row.mesh) : undefined,
-      expectedRevision,
-      expectedVersionId: current.currentVersion.versionId,
-    }))
-    body.append('image', fileFromDataUrl(row.image, 'style.png'))
-    const result: any = await filmModelApi.appendStyleRow(body)
+    })),
+    expectedRevision: editForm.revision,
+  }))
+  if (editForm.designChanged && editForm.designImage) {
+    body.append('design', fileFromDataUrl(editForm.designImage, 'design.png'))
+  }
+  const slots: number[] = []
+  rows.forEach((row, index) => {
+    if (!editImageChanged(row)) return
+    body.append('images', fileFromDataUrl(row.image, `row-${index + 1}.png`))
+    slots.push(index)
+  })
+  body.append('imageSlots', JSON.stringify(slots))
+  const result: any = await filmModelApi.saveDraft(selectedProductId.value, body)
+  applyDraft(result?.data || {})
+  await refreshStyles()
+  return result?.data || {}
+}
+
+async function saveDraft() {
+  if (editSaving.value) return
+  editSaving.value = true
+  try {
+    await persistDraft()
+    ElMessage.success('草稿已保存，版本号未变')
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '草稿保存失败')
+  } finally {
+    editSaving.value = false
+  }
+}
+
+async function publishDraft() {
+  if (editSaving.value || !selectedProductId.value) return
+  editSaving.value = true
+  try {
+    const saved = await persistDraft()
+    const result: any = await filmModelApi.publishDraft(selectedProductId.value, { expectedRevision: saved.revision })
     const data = result?.data || {}
-    ElMessage.success(`已新增色版行 ${data.styleNo || ''}，V${data.versionNo || ''} 已发布`)
-    appendVisible.value = false
+    ElMessage.success(`定版发布成功：V${data.versionNo || ''}，${data.changedRowCount || 0} 行换版`)
+    editVisible.value = false
     await refreshStyles()
   } catch (error: any) {
-    ElMessage.warning(error?.message || '新增色版行失败')
+    ElMessage.warning(error?.message || '定版发布失败')
   } finally {
-    appendSaving.value = false
+    editSaving.value = false
+  }
+}
+
+async function discardDraft() {
+  if (!selectedProductId.value || editSaving.value) return
+  try {
+    await ElMessageBox.confirm('放弃后所有未发布修改都会丢失，已发布版本与行级指针不变。', '放弃草稿', {
+      type: 'warning', confirmButtonText: '放弃草稿', cancelButtonText: '继续编辑',
+    })
+  } catch { return }
+  editSaving.value = true
+  try {
+    await filmModelApi.discardDraft(selectedProductId.value)
+    ElMessage.success('草稿已放弃')
+    editVisible.value = false
+    await refreshStyles()
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '放弃草稿失败')
+  } finally {
+    editSaving.value = false
+  }
+}
+
+/* 版本抽屉：已发布与草稿都列出，行数取版本快照 styles 长度。 */
+const versionVisible = ref(false)
+const versionLoading = ref(false)
+const versionRows = ref<any[]>([])
+const versionDetailVisible = ref(false)
+const versionDetail = ref<any>(null)
+
+async function openVersions() {
+  if (!selectedProductId.value) return
+  versionVisible.value = true
+  versionLoading.value = true
+  try {
+    const result: any = await filmVersionApi.versions(selectedProductId.value, { pageNum: 1, pageSize: 50 })
+    versionRows.value = result?.data?.records || []
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '版本列表加载失败')
+  } finally {
+    versionLoading.value = false
+  }
+}
+
+async function viewVersion(row: any) {
+  if (!selectedProductId.value) return
+  try {
+    const result: any = await filmVersionApi.detail(selectedProductId.value, Number(row.versionId))
+    versionDetail.value = result?.data || null
+    versionDetailVisible.value = true
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '版本内容加载失败')
   }
 }
 
@@ -936,10 +1164,14 @@ defineExpose({
   openStyleDetail,
   openCreate,
   submitCreate,
-  openAppendStyle,
-  submitAppend,
-  appendForm,
-  appendVisible,
+  openEditSpec,
+  saveDraft,
+  publishDraft,
+  discardDraft,
+  openVersions,
+  viewVersion,
+  editForm,
+  editVisible,
   refreshStyles,
   openPrintSpec,
   addStyleRow,

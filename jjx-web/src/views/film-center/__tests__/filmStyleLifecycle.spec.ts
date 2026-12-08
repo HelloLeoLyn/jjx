@@ -156,7 +156,7 @@ describe('色版行启用 / 停用 / 作废（dev-20261208-131）', () => {
   it('行操作按既有状态枚举显示：启用只在停用态，停用/作废只在未终结行', async () => {
     const wrapper = await mountPage()
 
-    expect(rowButtons(wrapper, 'ST-1')).toEqual(['发起变更', '停用', '作废', '详情'])
+    expect(rowButtons(wrapper, 'ST-1')).toEqual(['停用', '作废', '详情'])
     expect(rowButtons(wrapper, 'ST-2')).toEqual(['启用', '作废', '详情'])
     expect(rowButtons(wrapper, 'ST-3')).toEqual(['详情'])
     expect(rowOf(wrapper, 'ST-3').text()).toContain('已作废')
@@ -179,7 +179,7 @@ describe('色版行启用 / 停用 / 作废（dev-20261208-131）', () => {
     await clickButton(wrapper, '取消')
     expect(api.applyDisableImpact).not.toHaveBeenCalled()
     expect(stateOf(wrapper).disableVisible).toBe(false)
-    expect(rowButtons(wrapper, 'ST-1')).toEqual(['发起变更', '停用', '作废', '详情'])
+    expect(rowButtons(wrapper, 'ST-1')).toEqual(['停用', '作废', '详情'])
     expect(rowOf(wrapper, 'ST-1').text()).toContain('已启用')
 
     wrapper.unmount()
@@ -261,7 +261,7 @@ describe('色版行启用 / 停用 / 作废（dev-20261208-131）', () => {
 
     expect(api.activateStyle).toHaveBeenCalledWith(2, { expectedRevision: 9, reason: '恢复生产' })
     expect(rowOf(wrapper, 'ST-2').text()).toContain('已启用')
-    expect(rowButtons(wrapper, 'ST-2')).toEqual(['发起变更', '停用', '作废', '详情'])
+    expect(rowButtons(wrapper, 'ST-2')).toEqual(['停用', '作废', '详情'])
 
     wrapper.unmount()
   })

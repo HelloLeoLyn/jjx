@@ -37,6 +37,7 @@ public class FilmLedgerService {
             result.put("hasArchive", false);
             result.put("master", null);
             result.put("currentVersion", null);
+            result.put("draftVersion", null);
             result.put("filmId", null);
             result.put("filmNo", null);
             result.put("styles", List.of());
@@ -60,6 +61,7 @@ public class FilmLedgerService {
         result.put("hasArchive", true);
         result.put("master", master);
         result.put("currentVersion", currentVersion);
+        result.put("draftVersion", query.draft(masterId));
         result.put("filmId", currentVersion == null ? null : currentVersion.get("filmId"));
         result.put("filmNo", currentVersion == null ? null : currentVersion.get("filmNo"));
         result.put("styles", styles);

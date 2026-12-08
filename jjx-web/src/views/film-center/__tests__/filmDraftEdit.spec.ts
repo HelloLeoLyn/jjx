@@ -1,0 +1,175 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import Products from '../products/index.vue'
+
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  createRouter: () => ({ push: vi.fn(), replace: vi.fn(), beforeEach: vi.fn(), afterEach: vi.fn(), onError: vi.fn() }),
+  createWebHistory: () => ({}),
+}))
+
+const api = vi.hoisted(() => ({
+  listProductPage: vi.fn(),
+  productFilmLedger: vi.fn(),
+  ensureDraft: vi.fn(),
+  saveDraft: vi.fn(),
+  publishDraft: vi.fn(),
+  discardDraft: vi.fn(),
+  versions: vi.fn(),
+  versionDetail: vi.fn(),
+}))
+vi.mock('@/api/product', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/product')>()),
+  listProductPage: api.listProductPage,
+}))
+vi.mock('@/api/product/film', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/product/film')>()
+  return {
+    ...actual,
+    filmVersionApi: { ...actual.filmVersionApi, versions: api.versions, detail: api.versionDetail },
+    filmModelApi: {
+      ...actual.filmModelApi,
+      productFilmLedger: api.productFilmLedger,
+      ensureDraft: api.ensureDraft,
+      saveDraft: api.saveDraft,
+      publishDraft: api.publishDraft,
+      discardDraft: api.discardDraft,
+      inkHistory: vi.fn().mockResolvedValue({ data: [] }),
+      archivedProductIds: vi.fn().mockResolvedValue({ data: [] }),
+    },
+  }
+})
+
+const global = {
+  stubs: {
+    AppDialog: {
+      props: ['modelValue', 'title'],
+      template: '<section v-if="modelValue" :aria-label="title"><slot /><slot name="footer" /></section>',
+    },
+    ElDrawer: { props: ['modelValue'], template: '<section v-if="modelValue"><slot /></section>' },
+    ElDialog: { props: ['modelValue'], template: '<section v-if="modelValue"><slot /></section>' },
+  },
+}
+
+function styleRow(styleId: number, styleNo: string, versionNo: number, status = 'ACTIVE') {
+  return {
+    styleId, styleNo, name: styleNo === 'ST-1' ? '覆黑' : '烫金', colorNo: styleNo === 'ST-1' ? '9001' : '9002',
+    printSide: '丝印', finish: '哑光', mesh: 300, status, imageFileId: null,
+    effectiveVersionId: 10 + versionNo, effectiveVersionNo: versionNo, availableCopyCount: 0, availablePlateCount: 0,
+  }
+}
+
+function ledger(hasDraft = false) {
+  return {
+    product: { productId: 1, productCode: 'P-1', productName: '抽屉盒' },
+    hasArchive: true, filmNo: 'FL-1', master: { masterId: 1, revision: 4 },
+    currentVersion: { versionId: 10, versionNo: 1, status: 'PUBLISHED' },
+    draftVersion: hasDraft ? { versionId: 11, versionNo: 2, revision: 0, styleCount: 2 } : null,
+    styles: [styleRow(1, 'ST-1', 1), styleRow(2, 'ST-2', 1)],
+    summary: { styleCount: 2, availableCopyCount: 0, availablePlateCount: 0 },
+  }
+}
+
+function draftData(revision = 0) {
+  return {
+    versionId: 11, versionNo: 2, revision, status: 'DRAFT', filmName: '抽屉盒菲林', designFileId: null,
+    styles: [
+      { styleId: 1, styleNo: 'ST-1', name: '覆黑', colorNo: '9001', inkNo: null, printSide: '丝印', finish: '哑光', mesh: 300, imageFileId: null },
+      { styleId: 3, styleNo: 'ST-3', name: '压纹', colorNo: '9010', inkNo: null, printSide: '丝印', finish: '哑光', mesh: 300, imageFileId: 9001 },
+    ],
+    styleCount: 2,
+  }
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  api.listProductPage.mockResolvedValue({ data: { records: [{ productId: 1, productCode: 'P-1', productName: '抽屉盒' }] } })
+  api.productFilmLedger.mockResolvedValue({ data: ledger(false) })
+  api.ensureDraft.mockResolvedValue({ data: draftData() })
+  api.saveDraft.mockResolvedValue({ data: draftData(1) })
+  api.publishDraft.mockResolvedValue({ data: { versionNo: 2, changedRowCount: 2, styleCount: 2 } })
+  api.discardDraft.mockResolvedValue({ data: { versionId: 11 } })
+  api.versions.mockResolvedValue({ data: { records: [
+    { versionId: 10, versionNo: 1, status: 'PUBLISHED', styleCount: 2, publishedTime: '2026-12-08 10:00:00' },
+    { versionId: 11, versionNo: 2, status: 'DRAFT', styleCount: 2, publishedTime: null },
+  ] } })
+  api.versionDetail.mockResolvedValue({ data: { versionId: 10, versionNo: 1, status: 'PUBLISHED', content: { styles: [
+    { styleNo: 'ST-1', name: '覆黑', colorNo: '9001' }, { styleNo: 'ST-2', name: '烫金', colorNo: '9002' },
+  ] } } })
+})
+
+async function page() {
+  const wrapper = mount(Products as never, { global })
+  await flushPromises()
+  const state = (wrapper.vm as any).$.setupState
+  return { wrapper, state }
+}
+
+function button(wrapper: any, label: string) {
+  return wrapper.findAll('button').find((item: any) => item.text() === label)
+}
+
+describe('规范编辑：攒着改，定版才发版（dev-20261208-137）', () => {
+  it('行上不再出现发起变更，头卡口径分已发布与编辑中', async () => {
+    const { wrapper } = await page()
+    expect(wrapper.text()).toContain('最新版本 V1（已发布）')
+    expect(wrapper.text()).not.toContain('编辑中（未发布）')
+    expect(wrapper.findAll('.style-ledger-table button').map((item: any) => item.text())).not.toContain('发起变更')
+    expect(button(wrapper, '编辑规范')).toBeTruthy()
+    expect(button(wrapper, '版本')).toBeTruthy()
+    wrapper.unmount()
+  })
+
+  it('编辑规范打开草稿，保存只写草稿，定版才发版', async () => {
+    const { wrapper, state } = await page()
+    await button(wrapper, '编辑规范').trigger('click')
+    await flushPromises()
+
+    expect(api.ensureDraft).toHaveBeenCalledWith(1)
+    expect(state.editVisible).toBe(true)
+    expect(state.editForm.rows).toHaveLength(2)
+    expect(wrapper.text()).toContain('所有修改只写入草稿')
+
+    state.addEditRow()
+    const added = state.editForm.rows[2]
+    added.name = '局部光油'
+    added.colorNo = '9011'
+    added.image = 'data:image/png;base64,AAAA'
+    await flushPromises()
+    await button(wrapper, '保存草稿').trigger('click')
+    await flushPromises()
+
+    expect(api.saveDraft).toHaveBeenCalledTimes(1)
+    const body = api.saveDraft.mock.calls[0][1] as FormData
+    const command = JSON.parse(String(body.get('command')))
+    expect(command.styles).toHaveLength(3)
+    expect(command.expectedRevision).toBe(0)
+    expect(body.get('imageSlots')).toBe('[2]')
+    expect(api.publishDraft).not.toHaveBeenCalled()
+
+    await button(wrapper, '定版发布').trigger('click')
+    await flushPromises()
+    expect(api.saveDraft).toHaveBeenCalledTimes(2)
+    expect(api.publishDraft).toHaveBeenCalledWith(1, { expectedRevision: 1 })
+    expect(state.editVisible).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('有草稿时头卡显示编辑中，版本抽屉列出行数与内容', async () => {
+    api.productFilmLedger.mockResolvedValue({ data: ledger(true) })
+    const { wrapper } = await page()
+    expect(wrapper.text()).toContain('编辑中（未发布）')
+
+    await button(wrapper, '版本').trigger('click')
+    await flushPromises()
+    expect(api.versions).toHaveBeenCalledWith(1, { pageNum: 1, pageSize: 50 })
+    expect(wrapper.text()).toContain('V2')
+    expect(wrapper.text()).toContain('草稿')
+
+    await button(wrapper, '查看内容').trigger('click')
+    await flushPromises()
+    expect(api.versionDetail).toHaveBeenCalledWith(1, 10)
+    expect(wrapper.text()).toContain('覆黑')
+    wrapper.unmount()
+  })
+})

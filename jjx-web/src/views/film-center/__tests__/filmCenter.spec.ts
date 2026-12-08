@@ -134,7 +134,7 @@ describe('菲林中心原型', () => {
     expect(rows[0].text()).toContain('V1')
     expect(rows[1].text()).toContain('ST-2')
     expect(rows[1].text()).toContain('V2')
-    expect(wrapper.text()).toContain('当前生效 V2')
+    expect(wrapper.text()).toContain('最新版本 V2（已发布）')
     expect(wrapper.text()).toContain('菲林 FL-2612-003 · 2 个色版行')
   })
 

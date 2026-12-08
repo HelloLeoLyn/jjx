@@ -72,6 +72,7 @@ public class FilmVersionQuery {
     }
     public List<Map<String,Object>> versions(long masterId,int limit,int offset) {
         return jdbc.queryForList("SELECT version_id AS versionId,version_no AS versionNo,status,revision,"
+                + "JSON_LENGTH(content_snapshot,'$.styles') AS styleCount,"
                 + "create_by AS createBy,create_time AS createTime,published_by AS publishedBy,published_time AS publishedTime"
                 + " FROM film_version WHERE master_id=? ORDER BY version_no DESC LIMIT ? OFFSET ?",masterId,limit,offset);
     }

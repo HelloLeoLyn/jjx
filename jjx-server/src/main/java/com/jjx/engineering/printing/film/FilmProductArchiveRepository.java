@@ -85,6 +85,18 @@ public class FilmProductArchiveRepository {
             """, filmId, styleId, user);
     }
 
+    void unlink(long filmId, long styleId) {
+        jdbc.update("DELETE FROM film_style_rel WHERE film_id=? AND style_id=?", filmId, styleId);
+    }
+    /** 仅用于草稿里新建、从未发布的色版行。 */
+    int deleteDraftStyle(long styleId) {
+        return jdbc.update("DELETE FROM style WHERE style_id=?", styleId);
+    }
+    String styleNo(long styleId) {
+        var rows = jdbc.queryForList("SELECT style_no FROM style WHERE style_id=?", String.class, styleId);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
     void bindDesign(long filmId, long fileId, String user) {
         jdbc.update("""
             UPDATE film SET design_file_id=?, lock_version=lock_version+1, update_by=?, update_time=NOW(3)

@@ -35,6 +35,34 @@ public class FilmVersionRepository {
                 Long.class,masterId,Status.PUBLISHED.name());
         return ids.isEmpty() ? null : version(ids.getFirst());
     }
+    /** 同主档最近一份草稿；一产品同时只允许一份草稿。 */
+    public Version draft(long masterId) {
+        var ids = jdbc.queryForList("SELECT version_id FROM film_version WHERE master_id=? AND status=? ORDER BY version_id DESC LIMIT 1",
+                Long.class, masterId, Status.DRAFT.name());
+        return ids.isEmpty() ? null : version(ids.getFirst());
+    }
+    public int deleteDraft(long versionId) {
+        return jdbc.update("DELETE FROM film_version WHERE version_id=? AND status=?", versionId, Status.DRAFT.name());
+    }
+    public void deletePointer(long masterId,long styleId) {
+        jdbc.update("DELETE FROM film_style_current WHERE master_id=? AND style_id=?", masterId, styleId);
+    }
+    /** 定版时把草稿行写回 style 当前主数据；已发布版本的快照不动。 */
+    public void applyStyle(long styleId,String name,String colorNo,String inkNo,String printSide,
+                           String finish,Integer mesh,Long imageFileId,String user) {
+        jdbc.update("UPDATE style SET name=?,color_no=?,ink_no=?,print_side=?,finish=?,mesh=?,"
+                        + "image_file_id=?,status=?,lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE style_id=?",
+                name,colorNo,inkNo,printSide,finish,mesh,imageFileId,FilmService.STATUS_ACTIVE,user,styleId);
+    }
+    public void voidStyle(long styleId,String user) {
+        jdbc.update("UPDATE style SET status=?,lock_version=lock_version+1,update_by=?,update_time=NOW(3) "
+                + "WHERE style_id=? AND status<>?", FilmEngineeringQuery.STYLE_VOID,user,styleId,FilmEngineeringQuery.STYLE_VOID);
+    }
+    public void updateFilmHeader(long filmId,String name,Long designFileId,String user) {
+        jdbc.update("UPDATE film SET name=?,design_file_id=?,lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE film_id=?",
+                name,designFileId,user,filmId);
+    }
+
     public int nextNumber(long masterId) {
         return jdbc.queryForObject("SELECT COALESCE(MAX(version_no),0)+1 FROM film_version WHERE master_id=?",Integer.class,masterId);
     }

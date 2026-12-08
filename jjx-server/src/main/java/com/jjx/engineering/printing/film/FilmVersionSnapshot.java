@@ -81,11 +81,40 @@ public class FilmVersionSnapshot {
         return result;
     }
 
+    public void appendStyleRow(ObjectNode target,Map<String,Object> row) {
+        appendRow(target.withArray("styles"),row);
+    }
+
     private void appendRow(com.fasterxml.jackson.databind.node.ArrayNode styles,Map<String,Object> source) {
         var style=styles.addObject();
         for(String key:STYLE_KEYS) style.set(key,json.valueToTree(source.get(key)));
         style.put("inkColor",Objects.toString(source.get("colorNo"),""));
     }
+    /** 草稿保存：按 styleId 就地覆盖行字段，不新增字段。 */
+    public void updateStyle(ObjectNode content,long styleId,Map<String,Object> row) {
+        for(JsonNode node:content.withArray("styles")) {
+            if(node.path("styleId").asLong()!=styleId) continue;
+            ObjectNode target=(ObjectNode)node;
+            for(String key:STYLE_KEYS) if(row.containsKey(key)) target.set(key,json.valueToTree(row.get(key)));
+            target.put("inkColor",Objects.toString(row.get("colorNo"),""));
+            return;
+        }
+        require(false,"草稿里没有该色版行");
+    }
+    /** 草稿作废行：从快照移除，发布时才将 style 置为 VOID。 */
+    public boolean removeStyle(ObjectNode content,long styleId) {
+        var styles=content.withArray("styles");
+        for(int index=0;index<styles.size();index+=1)
+            if(styles.get(index).path("styleId").asLong()==styleId) { styles.remove(index); return true; }
+        return false;
+    }
+    /** 草稿表头：名称与设计图只改 sourceFilm 快照，发布时才写 film 表。 */
+    public void header(ObjectNode content,String filmName,Long designFileId) {
+        ObjectNode source=content.with("sourceFilm");
+        if(filmName!=null) source.put("filmName",filmName);
+        if(designFileId!=null) source.set("designFileId",json.valueToTree(designFileId));
+    }
+
     public ObjectNode freeze(FilmVersionModels.Master master,FilmVersionModels.Version version,List<Long> requested) {
         ObjectNode content=parse(version.contentSnapshot());
         require(content.path("productId").asLong()==master.productId(),"菲林版本产品身份不一致");

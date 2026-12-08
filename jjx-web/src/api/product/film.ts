@@ -24,6 +24,18 @@ export const filmModelApi = {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 180000,
     }),
+  /** 打开草稿：有草稿返回，否则按最新发布版复制一份 DRAFT（dev-20261208-137）。 */
+  ensureDraft: (productId: number) => request.post(`/engineering/printing/products/${productId}/film-master/draft`),
+  draftDetail: (productId: number) => request.get(`/engineering/printing/products/${productId}/film-master/draft`),
+  /** 草稿全量保存（multipart）；版本号不变。 */
+  saveDraft: (productId: number, formData: FormData) =>
+    request.put(`/engineering/printing/products/${productId}/film-master/draft`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }, timeout: 180000,
+    }),
+  publishDraft: (productId: number, data: { expectedRevision: number }) =>
+    request.post(`/engineering/printing/products/${productId}/film-master/draft/publish`, data),
+  discardDraft: (productId: number) =>
+    request.delete(`/engineering/printing/products/${productId}/film-master/draft`),
   /** 产品菲林台账：只读返回主档/当前版本/色版行与可用片版统计（dev-20261208-130）。 */
   productFilmLedger: (productId: number) =>
     request.get(`/engineering/printing/products/${productId}/film-ledger`),

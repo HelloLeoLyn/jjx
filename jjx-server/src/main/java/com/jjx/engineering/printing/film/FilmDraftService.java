@@ -1,0 +1,416 @@
+package com.jjx.engineering.printing.film;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.jjx.common.exception.BusinessException;
+import com.jjx.framework.common.RedisSequenceService;
+import com.jjx.system.service.ISysAttachmentService;
+import com.jjx.system.utils.SecurityUtils;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * 菲林规范草稿（任务码 dev-20261208-137）：在 film_version 上复用 DRAFT 版本攒着改，
+ * 加行/改行/作废行/改名/换设计图都只写草稿内容；只有定版发布才把草稿转 PUBLISHED、版本号 +1，
+ * 并按行比对只更新内容变化行的 film_style_current 指针。已发布快照与表结构都不改。
+ */
+@Service
+@RequiredArgsConstructor
+public class FilmDraftService {
+    static final String BIZ_DESIGN = "print_film";
+    static final String BIZ_STYLE_IMAGE = "film-style";
+
+    private final FilmProductArchiveRepository archiveRepository;
+    private final FilmVersionRepository versionRepository;
+    private final FilmVersionQuery versionQuery;
+    private final FilmVersionSnapshot snapshots;
+    private final ISysAttachmentService attachments;
+    private final RedisSequenceService numbers;
+
+    /** 打开编辑：已有草稿直接返回，否则按最新发布版复制一份 DRAFT（版本号先占下一位，放弃即删除）。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> ensure(long productId) {
+        String user = requireUser();
+        FilmVersionModels.Master master = lockMaster(productId);
+        return draftInfo(ensureLocked(master, user));
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> read(long productId) {
+        FilmVersionModels.Master master = versionRepository.master(productId, false);
+        if (master == null) throw new BusinessException(404, "该产品还没有菲林规范");
+        FilmVersionModels.Version draft = versionRepository.draft(master.masterId());
+        if (draft == null) throw new BusinessException(404, "当前没有编辑中的草稿");
+        return draftInfo(draft);
+    }
+
+    /** 整份草稿保存：表头与色版行一次性写入 DRAFT；行数可增可减，版本号不变。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> save(long productId, FilmCommands.DraftSave command, MultipartFile design,
+                                    List<MultipartFile> images, List<Integer> imageSlots) {
+        String user = requireUser();
+        check(command != null, "缺少草稿内容");
+        FilmVersionModels.Master master = lockMaster(productId);
+        FilmVersionModels.Version draft = ensureLocked(master, user);
+        FilmVersionModels.Version published = versionRepository.current(master.masterId());
+        check(published != null, "该产品还没有已发布菲林版本");
+        if (command.expectedRevision() == null || command.expectedRevision() != draft.revision())
+            throw new BusinessException(409, "草稿已变化，请刷新后重试");
+
+        ObjectNode draftContent = snapshots.parse(draft.contentSnapshot());
+        ObjectNode publishedContent = snapshots.parse(published.contentSnapshot());
+        Map<Long, JsonNode> draftStyles = snapshots.stylesById(draftContent);
+        Map<Long, JsonNode> publishedStyles = snapshots.stylesById(publishedContent);
+        Map<Integer, MultipartFile> rowImages = slotMap(command.styles() == null ? 0 : command.styles().size(),
+                images, imageSlots);
+
+        long filmId = filmId(draftContent);
+        check(filmId > 0, "草稿缺少设计来源档案");
+        Long designFileId = draftContent.path("sourceFilm").path("designFileId").isNumber()
+                ? draftContent.path("sourceFilm").path("designFileId").asLong() : null;
+        if (design != null && !design.isEmpty()) {
+            long publishedDesign = publishedContent.path("sourceFilm").path("designFileId").asLong(0);
+            if (designFileId != null && designFileId != publishedDesign) attachments.deleteAttachment(designFileId);
+            designFileId = attachments.uploadAttachment(design, BIZ_DESIGN, filmId, null);
+        } else if (command.designFileId() != null) {
+            designFileId = command.designFileId();
+        }
+        if (designFileId != null) versionQuery.requireFile(designFileId, BIZ_DESIGN, filmId, false);
+
+        ObjectNode next = draftContent.deepCopy();
+        next.putArray("styles");
+        Set<Long> kept = new LinkedHashSet<>();
+        List<FilmCommands.DraftStyle> rows = command.styles() == null ? List.of() : command.styles();
+        check(rows.size() <= 100, "色版行最多 100 行");
+        for (int index = 0; index < rows.size(); index += 1) {
+            FilmCommands.DraftStyle input = rows.get(index);
+            check(input != null, "色版行不能为空");
+            String name = required(input.name(), 200, "色版名称");
+            String colorNo = required(input.colorNo(), 100, "色号");
+            String inkNo = optional(input.inkNo(), 200, "油墨");
+            String printSide = optional(input.printSide(), 10, "印法");
+            String finish = optional(input.finish(), 100, "表面效果");
+            check(input.mesh() == null || input.mesh() > 0, "目数必须大于 0");
+            if (input.styleId() == null) {
+                MultipartFile image = rowImages.get(index);
+                check(image != null, "第 " + (index + 1) + " 行请上传色版图案");
+                String styleNo = numbers.generateBusinessNumberByType("PRINT_STYLE", "ST-", "yyMM'-'", 4);
+                long styleId = archiveRepository.createStyle(productId, styleNo, name, colorNo, inkNo,
+                        printSide, finish, input.mesh(), user);
+                long imageFileId = attachments.uploadAttachment(image, BIZ_STYLE_IMAGE, styleId, null);
+                archiveRepository.link(filmId, styleId, user);
+                snapshots.appendStyleRow(next, styleRow(styleId, styleNo, productId, name, colorNo, inkNo,
+                        printSide, finish, input.mesh(), imageFileId, 0));
+                kept.add(styleId);
+                continue;
+            }
+            long styleId = input.styleId();
+            JsonNode base = draftStyles.get(styleId);
+            check(base != null, "草稿里没有该色版行：" + styleId);
+            check(kept.add(styleId), "色版行不能重复：" + styleId);
+            String styleNo = base.path("styleNo").asText();
+            long imageFileId = base.path("imageFileId").isNumber() ? base.path("imageFileId").asLong() : 0;
+            MultipartFile replacement = rowImages.get(index);
+            if (replacement != null) {
+                long publishedImage = publishedStyles.containsKey(styleId)
+                        && publishedStyles.get(styleId).path("imageFileId").isNumber()
+                        ? publishedStyles.get(styleId).path("imageFileId").asLong() : 0;
+                if (imageFileId > 0 && imageFileId != publishedImage) attachments.deleteAttachment(imageFileId);
+                imageFileId = attachments.uploadAttachment(replacement, BIZ_STYLE_IMAGE, styleId, null);
+            }
+            check(imageFileId > 0, "色版行缺少图案：" + styleNo);
+            snapshots.appendStyleRow(next, styleRow(styleId, styleNo, productId, name, colorNo, inkNo,
+                    printSide, finish, input.mesh(), imageFileId, base.path("revision").asInt(0)));
+        }
+
+        // 草稿里被删掉的行：本次草稿新建的直接清掉；已发布过的保留 style，定版时再置 VOID。
+        for (Map.Entry<Long, JsonNode> entry : draftStyles.entrySet()) {
+            long styleId = entry.getKey();
+            if (kept.contains(styleId)) continue;
+            if (!publishedStyles.containsKey(styleId)) {
+                long imageFileId = entry.getValue().path("imageFileId").asLong(0);
+                if (imageFileId > 0) attachments.deleteAttachment(imageFileId);
+                archiveRepository.unlink(filmId, styleId);
+                archiveRepository.deleteDraftStyle(styleId);
+            }
+        }
+
+        String filmName = command.filmName() == null ? null : optionalText(command.filmName(), 200, "菲林名称");
+        snapshots.header(next, filmName, designFileId);
+        check(versionRepository.updateDraft(draft, next.toString(), user) == 1, "草稿已变化，请刷新后重试");
+        FilmVersionModels.Version saved = versionRepository.version(draft.versionId());
+        check(saved != null, "草稿保存失败");
+        return draftInfo(saved);
+    }
+
+    /** 定版发布：草稿转 PUBLISHED，版本号 +1，并把草稿内容写回 style/film 主数据与行级指针。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> publish(long productId, FilmCommands.DraftPublish command) {
+        String user = requireUser();
+        check(command != null && command.expectedRevision() != null, "请刷新草稿后重试");
+        FilmVersionModels.Master master = lockMaster(productId);
+        FilmVersionModels.Version draft = versionRepository.draft(master.masterId());
+        if (draft == null) throw new BusinessException(409, "当前没有可发布的草稿");
+        if (command.expectedRevision() != draft.revision())
+            throw new BusinessException(409, "草稿已变化，请刷新后重试");
+        FilmVersionModels.Version published = versionRepository.current(master.masterId());
+        check(published != null, "该产品还没有已发布菲林版本");
+
+        ObjectNode content = snapshots.parse(draft.contentSnapshot());
+        ObjectNode previous = snapshots.parse(published.contentSnapshot());
+        Map<Long, JsonNode> draftStyles = snapshots.stylesById(content);
+        Map<Long, JsonNode> publishedStyles = snapshots.stylesById(previous);
+        check(content.path("productId").asLong() == productId, "草稿产品身份不一致");
+        check(!draftStyles.isEmpty(), "至少保留一个色版行才能定版");
+        long filmId = filmId(content);
+        check(filmId > 0, "草稿缺少设计来源档案");
+
+        for (Map.Entry<Long, JsonNode> entry : draftStyles.entrySet()) {
+            long styleId = entry.getKey();
+            JsonNode row = entry.getValue();
+            Map<String, Object> style = versionQuery.styles(List.of(styleId)).stream().findFirst().orElse(null);
+            check(style != null, "色版行不存在：" + styleId);
+            check(style.get("productId") instanceof Number owner && owner.longValue() == productId,
+                    "色版行不属于当前产品：" + styleId);
+            check(!FilmEngineeringQuery.STYLE_VOID.equals(Objects.toString(style.get("status"), null)),
+                    "已作废色版行不能发布：" + styleId);
+            check(row.path("imageFileId").isNumber(), "色版行缺少图案：" + styleId);
+            versionQuery.requireFile(row.path("imageFileId").asLong(), BIZ_STYLE_IMAGE, styleId, true);
+            versionRepository.applyStyle(styleId, text(row, "name"), text(row, "colorNo"), text(row, "inkNo"),
+                    text(row, "printSide"), text(row, "finish"), number(row, "mesh"),
+                    row.path("imageFileId").asLong(), user);
+        }
+        Long designFileId = content.path("sourceFilm").path("designFileId").isNumber()
+                ? content.path("sourceFilm").path("designFileId").asLong() : null;
+        if (designFileId != null) versionQuery.requireFile(designFileId, BIZ_DESIGN, filmId, false);
+        versionRepository.updateFilmHeader(filmId, text(content.path("sourceFilm"), "filmName"), designFileId, user);
+
+        List<Long> voided = new ArrayList<>();
+        for (Long styleId : publishedStyles.keySet()) {
+            if (draftStyles.containsKey(styleId)) continue;
+            voided.add(styleId);
+            versionRepository.voidStyle(styleId, user);
+            versionRepository.deletePointer(master.masterId(), styleId);
+            archiveRepository.unlink(filmId, styleId);
+        }
+
+        versionRepository.publish(draft, user);
+        Map<Long, Long> pointers = versionRepository.stylePointers(master.masterId());
+        Map<Long, Long> targets = new LinkedHashMap<>();
+        int changed = 0;
+        for (Map.Entry<Long, JsonNode> entry : draftStyles.entrySet()) {
+            long styleId = entry.getKey();
+            JsonNode beforeRow = publishedStyles.get(styleId);
+            boolean unchanged = beforeRow != null && snapshots.sameStyle(beforeRow, entry.getValue());
+            if (!unchanged) changed += 1;
+            targets.put(styleId, unchanged
+                    ? pointers.getOrDefault(styleId, published.versionId()) : draft.versionId());
+        }
+        versionRepository.pointStyles(master.masterId(), targets, user);
+        versionRepository.touched(master, user);
+        FilmVersionModels.Version result = versionRepository.version(draft.versionId());
+        check(result != null, "定版发布失败");
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("productId", productId);
+        data.put("masterId", master.masterId());
+        data.put("versionId", result.versionId());
+        data.put("versionNo", result.versionNo());
+        data.put("status", result.status().name());
+        data.put("styleCount", draftStyles.size());
+        data.put("changedRowCount", changed);
+        data.put("voidedRowCount", voided.size());
+        return data;
+    }
+
+    /** 放弃草稿：删除草稿版本与本次新建/换图的附件、色版行；已发布版本与指针一律不动。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> discard(long productId) {
+        FilmVersionModels.Master master = lockMaster(productId);
+        FilmVersionModels.Version draft = versionRepository.draft(master.masterId());
+        if (draft == null) throw new BusinessException(404, "当前没有编辑中的草稿");
+        FilmVersionModels.Version published = versionRepository.current(master.masterId());
+        ObjectNode draftContent = snapshots.parse(draft.contentSnapshot());
+        ObjectNode publishedContent = published == null ? null : snapshots.parse(published.contentSnapshot());
+        Map<Long, JsonNode> draftStyles = snapshots.stylesById(draftContent);
+        Map<Long, JsonNode> publishedStyles = publishedContent == null ? Map.of() : snapshots.stylesById(publishedContent);
+        long filmId = filmId(draftContent);
+        for (Map.Entry<Long, JsonNode> entry : draftStyles.entrySet()) {
+            long styleId = entry.getKey();
+            long imageFileId = entry.getValue().path("imageFileId").asLong(0);
+            if (!publishedStyles.containsKey(styleId)) {
+                if (imageFileId > 0) attachments.deleteAttachment(imageFileId);
+                if (filmId > 0) archiveRepository.unlink(filmId, styleId);
+                archiveRepository.deleteDraftStyle(styleId);
+            } else {
+                long publishedImage = publishedStyles.get(styleId).path("imageFileId").asLong(0);
+                if (imageFileId > 0 && imageFileId != publishedImage) attachments.deleteAttachment(imageFileId);
+            }
+        }
+        long designFileId = draftContent.path("sourceFilm").path("designFileId").asLong(0);
+        long publishedDesign = publishedContent == null ? 0 : publishedContent.path("sourceFilm").path("designFileId").asLong(0);
+        if (designFileId > 0 && designFileId != publishedDesign) attachments.deleteAttachment(designFileId);
+        check(versionRepository.deleteDraft(draft.versionId()) == 1, "草稿已变化，请刷新后重试");
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("productId", productId);
+        data.put("discardedVersionId", draft.versionId());
+        data.put("versionNo", published == null ? null : published.versionNo());
+        return data;
+    }
+
+    /** 135 的“加一行”改为只进草稿：保留原接口，但不再发布新版本。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> appendDraftRow(FilmCommands.AppendStyle command, MultipartFile image) {
+        String user = requireUser();
+        check(command != null, "缺少色版行信息");
+        long productId = command.productId() == null ? 0 : command.productId();
+        check(productId > 0, "请选择产品");
+        check(image != null && !image.isEmpty(), "请上传色版图案");
+        String name = required(command.name(), 200, "色版名称");
+        String colorNo = required(command.colorNo(), 100, "色号");
+        String inkNo = optional(command.inkNo(), 200, "油墨");
+        String printSide = optional(command.printSide(), 10, "印法");
+        String finish = optional(command.finish(), 100, "表面效果");
+        check(command.mesh() == null || command.mesh() > 0, "目数必须大于 0");
+        FilmVersionModels.Master master = lockMaster(productId);
+        FilmVersionModels.Version current = versionRepository.current(master.masterId());
+        check(current != null, "该产品还没有已发布菲林版本");
+        if (command.expectedVersionId() != null && command.expectedVersionId() != current.versionId())
+            throw new BusinessException(409, "当前已发布版本已变化，请刷新后重试");
+        FilmVersionModels.Version draft = ensureLocked(master, user);
+        ObjectNode content = snapshots.parse(draft.contentSnapshot());
+        check(snapshots.stylesById(content).size() < 100, "色版行最多 100 行");
+        long filmId = filmId(content);
+        String styleNo = numbers.generateBusinessNumberByType("PRINT_STYLE", "ST-", "yyMM'-'", 4);
+        long styleId = archiveRepository.createStyle(productId, styleNo, name, colorNo, inkNo,
+                printSide, finish, command.mesh(), user);
+        long imageFileId = attachments.uploadAttachment(image, BIZ_STYLE_IMAGE, styleId, null);
+        archiveRepository.link(filmId, styleId, user);
+        snapshots.appendStyleRow(content, styleRow(styleId, styleNo, productId, name, colorNo, inkNo,
+                printSide, finish, command.mesh(), imageFileId, 0));
+        check(versionRepository.updateDraft(draft, content.toString(), user) == 1, "草稿已变化，请刷新后重试");
+        FilmVersionModels.Version saved = versionRepository.version(draft.versionId());
+        Map<String, Object> data = draftInfo(saved);
+        data.put("styleId", styleId);
+        data.put("styleNo", styleNo);
+        data.put("imageFileId", imageFileId);
+        return data;
+    }
+
+    private FilmVersionModels.Version ensureLocked(FilmVersionModels.Master master, String user) {
+        FilmVersionModels.Version existing = versionRepository.draft(master.masterId());
+        if (existing != null) return existing;
+        FilmVersionModels.Version published = versionRepository.current(master.masterId());
+        if (published == null) throw new BusinessException(409, "该产品还没有已发布菲林版本，请先发布首版");
+        ObjectNode content = snapshots.parse(published.contentSnapshot()).deepCopy();
+        int versionNo = versionRepository.nextNumber(master.masterId());
+        long id = versionRepository.insert(master.masterId(), versionNo, content.toString(), user);
+        FilmVersionModels.Version created = versionRepository.version(id);
+        check(created != null, "草稿创建失败");
+        return created;
+    }
+
+    private Map<String, Object> draftInfo(FilmVersionModels.Version draft) {
+        ObjectNode content = snapshots.parse(draft.contentSnapshot());
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("versionId", draft.versionId());
+        data.put("versionNo", draft.versionNo());
+        data.put("revision", draft.revision());
+        data.put("status", draft.status().name());
+        data.put("filmName", content.path("sourceFilm").path("filmName").asText(null));
+        data.put("designFileId", content.path("sourceFilm").path("designFileId").isNumber()
+                ? content.path("sourceFilm").path("designFileId").asLong() : null);
+        data.put("styles", content.path("styles"));
+        data.put("styleCount", content.path("styles").size());
+        return data;
+    }
+
+    private FilmVersionModels.Master lockMaster(long productId) {
+        FilmVersionModels.Master master = versionRepository.master(productId, true);
+        if (master == null) throw new BusinessException(409, "该产品还没有菲林规范，请先新建菲林");
+        return master;
+    }
+
+    private static long filmId(ObjectNode content) {
+        return content.path("sourceFilm").path("filmId").asLong(0);
+    }
+
+    private static Map<String, Object> styleRow(long styleId, String styleNo, long productId, String name,
+                                                 String colorNo, String inkNo, String printSide, String finish,
+                                                 Integer mesh, long imageFileId, int revision) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("styleId", styleId);
+        row.put("styleNo", styleNo);
+        row.put("name", name);
+        row.put("productId", productId);
+        row.put("colorNo", colorNo);
+        row.put("printSide", printSide);
+        row.put("finish", finish);
+        row.put("mesh", mesh);
+        row.put("imageFileId", imageFileId);
+        row.put("revision", revision);
+        return row;
+    }
+
+    private static Map<Integer, MultipartFile> slotMap(int rowCount, List<MultipartFile> images, List<Integer> slots) {
+        List<MultipartFile> files = images == null ? List.of() : images;
+        List<Integer> positions = slots == null ? List.of() : slots;
+        check(files.size() == positions.size(), "色版图片与行号不匹配，请刷新后重试");
+        Map<Integer, MultipartFile> result = new LinkedHashMap<>();
+        for (int index = 0; index < files.size(); index += 1) {
+            MultipartFile file = files.get(index);
+            Integer slot = positions.get(index);
+            check(file != null && !file.isEmpty(), "色版图片不能为空");
+            check(slot != null && slot >= 0 && slot < rowCount, "色版图片与行号不匹配，请刷新后重试");
+            check(result.put(slot, file) == null, "一个色版行只能上传一张图案");
+        }
+        return result;
+    }
+
+    private static String text(JsonNode node, String key) {
+        return node.path(key).isTextual() ? node.path(key).asText() : null;
+    }
+
+    private static Integer number(JsonNode node, String key) {
+        return node.path(key).isNumber() ? node.path(key).asInt() : null;
+    }
+
+    private static String requireUser() {
+        String user = SecurityUtils.getUsername();
+        if (user == null || user.isBlank()) throw new BusinessException(403, "无法确认当前操作人");
+        return user;
+    }
+
+    private static String required(String value, int max, String label) {
+        String text = optionalText(value, max, label);
+        check(text != null, "请填写" + label);
+        return text;
+    }
+
+    private static String optional(String value, int max, String label) {
+        return optionalText(value, max, label);
+    }
+
+    private static String optionalText(String value, int max, String label) {
+        if (value == null) return null;
+        String text = value.trim();
+        check(text.length() <= max, label + "最多 " + max + " 字");
+        return text.isEmpty() ? null : text;
+    }
+
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new BusinessException(422, message);
+    }
+}

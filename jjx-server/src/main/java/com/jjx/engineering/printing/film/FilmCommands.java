@@ -26,10 +26,19 @@ public final class FilmCommands {
     /** 产品菲林聚合建单（dev-20261208-121）：一次提交建档案、主档、首版 V1 与色版行。 */
     public record ProductArchive(Long productId, String filmName, List<StyleRow> styles) {}
 
-    /** 增补色版行（dev-20261208-135）：只新增一行，基于当前已发布版本发布新版本。 */
+    /** 增补色版行（dev-20261208-135 / 137）：只往草稿里加一行，不发布。 */
     public record AppendStyle(Long productId, String name, String colorNo, String inkNo,
                               String printSide, String finish, Integer mesh,
                               Integer expectedRevision, Long expectedVersionId) {}
+
+    /** 草稿全量保存（dev-20261208-137）：表头与色版行一次写入 DRAFT，版本号不变。 */
+    public record DraftSave(String filmName, Long designFileId, List<DraftStyle> styles, Integer expectedRevision) {}
+
+    /** styles 中 styleId 为空表示新增行；少于现有草稿行即视为作废。 */
+    public record DraftStyle(Long styleId, String name, String colorNo, String inkNo,
+                             String printSide, String finish, Integer mesh) {}
+
+    public record DraftPublish(Integer expectedRevision) {}
 
     /** styleId 为空=新建色版行；非空=复用本产品已有色版行，跨产品一律拒绝。 */
     public record StyleRow(Long styleId, String name, String colorNo, String inkNo,
