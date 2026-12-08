@@ -241,6 +241,8 @@ TRUNCATE biz_requirement_approval;
 
 TRUNCATE biz_requirement;
 
+TRUNCATE biz_requirement_item;
+
 -- ==================== 3. 产品模块（v14 起产品档案转为保留） ====================
 -- 产品实例属业务数据：清
 TRUNCATE product_instance;
