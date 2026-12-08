@@ -33,6 +33,12 @@ export const filmModelApi = {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 180000,
     }),
+  /** 已有规范增补色版行：新建行+图案，基于当前已发布版本建新版本并发布（dev-20261208-135）。 */
+  appendStyleRow: (formData: FormData) =>
+    request.post('/engineering/printing/films/product-archive/styles', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 180000,
+    }),
   /** 删除无引用的档案；有引用后端退回 409 并提示改用停用。 */
   deleteFilm: (filmId: number, expectedRevision: number, reason?: string) =>
     request.delete(`/engineering/printing/films/${filmId}`, { params: { expectedRevision, reason } }),

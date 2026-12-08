@@ -69,6 +69,13 @@ public class FilmVersionRepository {
         jdbc.update("UPDATE film_version SET status=?,revision=revision+1,published_by=?,published_time=CURRENT_TIMESTAMP(3)"
                 + " WHERE version_id=?",Status.PUBLISHED.name(),user,version.versionId());
     }
+    /** 当前行级指针快照；增补色版行时未变的行按它保持原版本。 */
+    public Map<Long,Long> stylePointers(long masterId) {
+        Map<Long,Long> result=new LinkedHashMap<>();
+        var rows=jdbc.queryForList("SELECT style_id,version_id FROM film_style_current WHERE master_id=?",masterId);
+        for(var row:rows) result.put(((Number)row.get("style_id")).longValue(),((Number)row.get("version_id")).longValue());
+        return result;
+    }
     /** 发布事务内写行级指针：版本未变不刷新 changed_at/changed_by，换版才记最近一次换版。 */
     public void pointStyles(long masterId,Map<Long,Long> styleVersions,String user) {
         String sql="INSERT INTO film_style_current(style_id,master_id,version_id,changed_at,changed_by)"

@@ -62,17 +62,29 @@ public class FilmVersionSnapshot {
         return value == null || value.isNull() || value.isMissingNode() ? null : value;
     }
 
+    /** 色版行在快照里的固定键；增补行与新建版本共用同一结构，不新增字段。 */
+    private static final List<String> STYLE_KEYS = List.of("styleId","styleNo","name","productId","colorNo",
+            "printSide","finish","mesh","imageFileId","revision");
+
     public ObjectNode content(long productId,List<Map<String,Object>> rows,Map<String,Object> film) {
         ObjectNode result=json.createObjectNode().put("schemaVersion",SCHEMA).put("productId",productId);
         if(film!=null) result.set("sourceFilm",json.valueToTree(film));
         var styles=result.putArray("styles");
-        for(var source:rows) {
-            var style=styles.addObject();
-            for(String key:List.of("styleId","styleNo","name","productId","colorNo","printSide","finish","mesh","imageFileId","revision"))
-                style.set(key,json.valueToTree(source.get(key)));
-            style.put("inkColor",Objects.toString(source.get("colorNo"),""));
-        }
+        for(var source:rows) appendRow(styles,source);
         return result;
+    }
+
+    /** 增补色版行（dev-20261208-135）：在已发布内容后追加一行，既有行原样保留。 */
+    public ObjectNode appendStyle(ObjectNode base,Map<String,Object> row) {
+        ObjectNode result=base.deepCopy();
+        appendRow(result.withArray("styles"),row);
+        return result;
+    }
+
+    private void appendRow(com.fasterxml.jackson.databind.node.ArrayNode styles,Map<String,Object> source) {
+        var style=styles.addObject();
+        for(String key:STYLE_KEYS) style.set(key,json.valueToTree(source.get(key)));
+        style.put("inkColor",Objects.toString(source.get("colorNo"),""));
     }
     public ObjectNode freeze(FilmVersionModels.Master master,FilmVersionModels.Version version,List<Long> requested) {
         ObjectNode content=parse(version.contentSnapshot());

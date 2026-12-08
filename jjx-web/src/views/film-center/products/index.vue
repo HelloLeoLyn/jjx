@@ -52,6 +52,7 @@
               色版明细 <span class="muted">共 {{ styles.length }} 行</span>
               <span v-if="currentVersionText" class="muted version-text">{{ currentVersionText }}</span>
               <span class="card-title-actions">
+                <el-button size="small" type="primary" @click="openAppendStyle">新建色版行</el-button>
                 <el-button size="small" @click="refreshStyles">刷新</el-button>
                 <el-button size="small" type="success" @click="openPrintSpec">查看印刷规范</el-button>
               </span>
@@ -260,78 +261,16 @@
           </FilmImageUpload>
         </el-form-item>
         <el-form-item label="色版行" required>
-          <el-table :data="form.rows" size="large" border row-key="key" class="create-style-table">
-            <el-table-column label="名称" min-width="165">
-              <template #default="{ row }">
-                <el-tag v-if="row.styleId" size="large" type="info">库中复制</el-tag>
-                <el-input v-model="row.name" size="large" placeholder="必填，例如：覆黑" />
-              </template>
-            </el-table-column>
-            <el-table-column label="色号" min-width="110">
-              <template #default="{ row }">
-                <el-input v-model="row.colorNo" size="large" placeholder="如 9001" @change="loadInkHistory(row)" />
-              </template>
-            </el-table-column>
-            <el-table-column label="历史油墨记录" width="115">
-              <template #default="{ row }">
-                <el-dropdown
-                  v-if="row.inkHistory?.length"
-                  trigger="click"
-                  popper-class="film-ink-history-popover"
-                  @command="applyInk(row, $event)"
-                >
-                  <span class="ink-history-current is-pickable" :title="row.inkNo || ''">
-                    {{ row.inkNo || '选择' }}
-                  </span>
-                  <template #dropdown>
-                    <el-dropdown-menu>
-                      <el-dropdown-item
-                        v-for="item in row.inkHistory"
-                        :key="`${item.batchId}-${item.inkNo}`"
-                        :command="item.inkNo"
-                      >
-                        <span class="ink-history-name">{{ item.inkNo }}</span>
-                        <span class="ink-history-meta">{{ item.usedAt }}</span>
-                      </el-dropdown-item>
-                    </el-dropdown-menu>
-                  </template>
-                </el-dropdown>
-                <span v-else-if="row.inkLoading" class="muted">…</span>
-                <span v-else class="ink-history-current" :title="row.inkNo || ''">{{ row.inkNo || '—' }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="印法" min-width="110">
-              <template #default="{ row }">
-                <el-select popper-class="film-input-options" v-model="row.printMethod" size="large">
-                  <el-option label="丝印" value="丝印" />
-                  <el-option label="柯印" value="柯印" />
-                  <el-option label="烫金" value="烫金" />
-                </el-select>
-              </template>
-            </el-table-column>
-            <el-table-column label="表面效果" min-width="120">
-              <template #default="{ row }">
-                <el-input v-model="row.surface" size="large" placeholder="哑光/亮光" />
-              </template>
-            </el-table-column>
-            <el-table-column label="目数" min-width="120">
-              <template #default="{ row }">
-                <el-input-number v-model="row.mesh" size="large" :min="0" :max="10000" controls-position="right" style="width: 100%" />
-              </template>
-            </el-table-column>
-            <el-table-column label="色版图片" width="140" align="center">
-              <template #default="{ row }">
-                <FilmImageUpload :key="`upload-${row.key}-${row.imageRevision || 0}`" v-model="row.image" compact />
-                <el-button link type="primary" size="small" :disabled="!form.designImage || saving" @click="openCrop(row)">从母图裁剪</el-button>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="130" align="center">
-              <template #default="{ row, $index }">
-                <el-button link type="primary" size="large" @click="copyRow(row)">复制</el-button>
-                <el-button link type="danger" size="large" @click="removeStyleRow($index)">删除</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
+          <FilmStyleRowsEditor
+            :rows="form.rows"
+            :design-image="form.designImage"
+            :disabled="saving"
+            @copy="copyRow"
+            @remove="removeStyleRow"
+            @crop="openCrop"
+            @color-change="loadInkHistory"
+            @ink="applyInk"
+          />
           <div class="create-add-row">
             <el-button size="large" @click="addStyleRow">+ 加一行</el-button>
             <el-button size="large" @click="pickVisible = true">从色版库挑选</el-button>
@@ -358,6 +297,40 @@
         <el-button type="primary" :loading="saving" @click="submitCreate">建档并发布 V1</el-button>
       </template>
     </AppDialog>
+
+    <AppDialog
+      class="film-input-dialog"
+      v-model="appendVisible"
+      title="新建色版行"
+      width="min(980px, 96vw)"
+      append-to-body
+      :close-on-click-modal="false"
+      destroy-on-close
+    >
+      <el-form size="large" label-width="110px">
+        <el-form-item label="产品">
+          <span>{{ appendProductText }}</span>
+        </el-form-item>
+        <el-form-item label="色版行" required>
+          <FilmStyleRowsEditor
+            :rows="appendForm.rows"
+            :disabled="appendSaving"
+            :show-actions="false"
+            :show-crop="false"
+            @color-change="loadInkHistory"
+            @ink="applyInk"
+          />
+        </el-form-item>
+      </el-form>
+      <p class="table-note">
+        提交后在当前已发布版本的内容上追加该行并发布新版本：只有新行的生效指针指向新版本，
+        已有行（含已作废行）的状态与生效指针保持不变。
+      </p>
+      <template #footer>
+        <el-button @click="appendVisible = false">取消</el-button>
+        <el-button type="primary" :loading="appendSaving" @click="submitAppend">新增并发布</el-button>
+      </template>
+    </AppDialog>
   </div>
 </template>
 
@@ -370,6 +343,7 @@ import FilmImageUpload from '../components/FilmImageUpload.vue'
 import FilmStylePickerDialog from '../components/FilmStylePickerDialog.vue'
 import FilmBatchImagesDialog from '../components/FilmBatchImagesDialog.vue'
 import FilmImageCropDialog from '../components/FilmImageCropDialog.vue'
+import FilmStyleRowsEditor from '../components/FilmStyleRowsEditor.vue'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import StyleDisableImpactDialog from '@/components/printing/StyleDisableImpactDialog.vue'
 import { listProductPage } from '@/api/product'
@@ -665,9 +639,13 @@ function onProductChange(productCode: string) {
   form.filmName = candidate ? candidate.name : ''
 }
 
-function addStyleRow() {
+function newDraftStyle(): FilmDraftStyle {
   rowSeq += 1
-  form.rows.push({ key: rowSeq, name: '', colorNo: '', inkNo: '', printMethod: '丝印', surface: '', mesh: 300, image: '' })
+  return { key: rowSeq, name: '', colorNo: '', inkNo: '', printMethod: '丝印', surface: '', mesh: 300, image: '' }
+}
+
+function addStyleRow() {
+  form.rows.push(newDraftStyle())
 }
 
 function copyRow(row: FilmDraftStyle) {
@@ -835,6 +813,69 @@ async function submitCreate() {
   }
 }
 
+/* 新建色版行（dev-20261208-135）：已有规范的产品从台账增补一行，基于当前已发布版本发布新版本。 */
+const appendVisible = ref(false)
+const appendSaving = ref(false)
+const appendForm = reactive({ rows: [] as FilmDraftStyle[] })
+const appendProductText = computed(() => {
+  const product = ledger.value?.product
+  return product ? `${product.productCode} ${product.productName}`.trim() : ''
+})
+
+function openAppendStyle() {
+  const current = ledger.value
+  if (!current?.hasArchive || !current.currentVersion?.versionId) {
+    ElMessage.warning('该产品还没有已发布菲林版本，请先新建菲林')
+    return
+  }
+  appendForm.rows = [newDraftStyle()]
+  appendVisible.value = true
+}
+
+async function submitAppend() {
+  if (appendSaving.value) return
+  const current = ledger.value
+  const row = appendForm.rows[0]
+  if (!current?.hasArchive || !current.currentVersion?.versionId) {
+    ElMessage.warning('请先刷新台账')
+    return
+  }
+  if (!row) { ElMessage.warning('请录入色版行'); return }
+  if (!row.name.trim()) { ElMessage.warning('请填写色版名称'); return }
+  if (!row.colorNo.trim()) { ElMessage.warning('请填写色号'); return }
+  if (!row.image) { ElMessage.warning('请上传色版图案'); return }
+  const expectedRevision = Number(current.master?.revision)
+  if (!Number.isInteger(expectedRevision)) {
+    ElMessage.warning('菲林主档版本读取失败，请刷新台账')
+    return
+  }
+  appendSaving.value = true
+  try {
+    const body = new FormData()
+    body.append('command', JSON.stringify({
+      productId: current.product.productId,
+      name: row.name.trim(),
+      colorNo: row.colorNo.trim(),
+      inkNo: row.inkNo?.trim() || undefined,
+      printSide: row.printMethod || undefined,
+      finish: row.surface.trim() || undefined,
+      mesh: Number(row.mesh) > 0 ? Number(row.mesh) : undefined,
+      expectedRevision,
+      expectedVersionId: current.currentVersion.versionId,
+    }))
+    body.append('image', fileFromDataUrl(row.image, 'style.png'))
+    const result: any = await filmModelApi.appendStyleRow(body)
+    const data = result?.data || {}
+    ElMessage.success(`已新增色版行 ${data.styleNo || ''}，V${data.versionNo || ''} 已发布`)
+    appendVisible.value = false
+    await refreshStyles()
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '新增色版行失败')
+  } finally {
+    appendSaving.value = false
+  }
+}
+
 onMounted(() => { void loadProducts() })
 
 defineExpose({
@@ -853,6 +894,10 @@ defineExpose({
   openStyleDetail,
   openCreate,
   submitCreate,
+  openAppendStyle,
+  submitAppend,
+  appendForm,
+  appendVisible,
   refreshStyles,
   openPrintSpec,
   addStyleRow,

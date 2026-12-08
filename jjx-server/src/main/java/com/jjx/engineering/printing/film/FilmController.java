@@ -24,6 +24,7 @@ public class FilmController {
     private final FilmService service;
     private final FilmArchiveService archiveService;
     private final FilmProductArchiveService productArchiveService;
+    private final FilmStyleAppendService styleAppendService;
     private final FilmLedgerService ledgerService;
     private final StyleDisableImpactService disableImpactService;
     private final ObjectMapper objectMapper;
@@ -204,6 +205,24 @@ public class FilmController {
             throw new BusinessException(422, "建档参数格式错误");
         }
         return Result.success(productArchiveService.create(input, design, images, slots));
+    }
+
+    /**
+     * 已有菲林规范增补色版行（dev-20261208-135）：一次事务新建色版行与图案，基于当前已发布版本
+     * 追加该行生成新版本并发布；未变的行沿用原行级指针，已作废行不改状态。
+     */
+    @PostMapping(value = "/films/product-archive/styles", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Map<String, Object>> appendProductArchiveStyle(
+            @RequestPart("command") String command,
+            @RequestPart(value = "image", required = false) MultipartFile image) {
+        FilmCommands.AppendStyle input;
+        try {
+            input = objectMapper.readValue(command, FilmCommands.AppendStyle.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new BusinessException(422, "色版行参数格式错误");
+        }
+        return Result.success(styleAppendService.append(input, image));
     }
 
     /** 删除无引用的档案；有引用退回 409 并提示改用停用。 */
