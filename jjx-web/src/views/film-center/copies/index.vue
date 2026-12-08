@@ -191,7 +191,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
 import { listProductPage } from '@/api/product'
@@ -440,15 +440,7 @@ async function submitIssue() {
   }
   issueSubmitting.value = true
   try {
-    const result: any = await filmModelApi.issueVersion(issueFilmId.value, issueVersionId.value, {
-      quantity,
-      styleIds,
-      operationId: newOperationId(),
-      remark: issueRemark.value.trim() || undefined,
-    })
-    const data = result?.data || {}
-    const copyIds: number[] = Array.isArray(data.copyIds) ? data.copyIds.map(Number) : []
-    ElMessage.success(`已出片 ${copyIds.length || quantity} 张${data.requestNo ? `（${data.requestNo}）` : ''}`)
+    const copyIds = await sendIssue(styleIds, quantity, false)
     issueVisible.value = false
     issueQuantity.value = 1
     issueRemark.value = ''
@@ -456,10 +448,56 @@ async function submitIssue() {
     const first = copies.value.find((row) => copyIds.includes(row.copyId))
     if (first) await openDetail(first)
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.message || error?.message || '出片失败')
+    const message = error?.response?.data?.message || error?.message || ''
+    // 重复出片（dev-20261208-160）：同版本同色版已有可用底片，确认原因后强制出片
+    if (String(message).includes('已存在可用底片')) {
+      try {
+        const { value } = await ElMessageBox.prompt(message, '已存在可用底片', {
+          confirmButtonText: '仍要出片',
+          cancelButtonText: '取消',
+          inputPlaceholder: '填重出原因（必填，200 字内）',
+          inputValidator: (text: string) => (String(text || '').trim() ? true : '请填写重出原因'),
+        })
+        const copyIds = await sendIssue(styleIds, quantity, true, String(value || '').trim())
+        issueVisible.value = false
+        issueQuantity.value = 1
+        issueRemark.value = ''
+        await loadCopies()
+        const first = copies.value.find((row) => copyIds.includes(row.copyId))
+        if (first) await openDetail(first)
+      } catch (inner: any) {
+        if (inner !== 'cancel' && inner !== 'close') {
+          ElMessage.error(inner?.response?.data?.message || inner?.message || '出片失败')
+        }
+      }
+    } else {
+      ElMessage.error(message || '出片失败')
+    }
   } finally {
     issueSubmitting.value = false
   }
+}
+
+/** 调出片接口；force=true 时带原因强制重出，返回新片ID。 */
+async function sendIssue(
+  styleIds: number[],
+  quantity: number,
+  force: boolean,
+  forceReason?: string
+): Promise<number[]> {
+  if (!issueFilmId.value || !issueVersionId.value) return []
+  const result: any = await filmModelApi.issueVersion(issueFilmId.value, issueVersionId.value, {
+    quantity,
+    styleIds,
+    operationId: newOperationId(),
+    remark: issueRemark.value.trim() || undefined,
+    force,
+    forceReason,
+  })
+  const data = result?.data || {}
+  const copyIds: number[] = Array.isArray(data.copyIds) ? data.copyIds.map(Number) : []
+  ElMessage.success(`已出片 ${copyIds.length || quantity} 张${data.requestNo ? `（${data.requestNo}）` : ''}`)
+  return copyIds
 }
 
 /* ---------- 列表详情 ---------- */

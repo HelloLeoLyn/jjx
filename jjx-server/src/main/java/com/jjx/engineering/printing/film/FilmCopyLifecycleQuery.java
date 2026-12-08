@@ -24,8 +24,21 @@ public class FilmCopyLifecycleQuery {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
-    List<Long> styleIds(long id) {
+    /**
+     * 同档案同版本、仍可用的底片及其覆盖色版（dev-20261208-160 重复出片提示）。
+     * 聚合内两表：film_copy 驱动、film_copy_style 明细，均按 copy_id 主键/索引关联。
+     */
+    List<Map<String, Object>> availableCopiesWithStyles(long filmId, long versionId) {
         return jdbc.queryForList(
+                "SELECT c.copy_id AS copyId,c.copy_no AS copyNo,c.status AS status,"
+                        + "GROUP_CONCAT(cs.style_id ORDER BY cs.style_id) AS styleIds "
+                        + "FROM film_copy c JOIN film_copy_style cs ON cs.copy_id=c.copy_id "
+                        + "WHERE c.film_id=? AND c.film_version_id=? AND c.status IN ('AVAILABLE','REMAINING') "
+                        + "GROUP BY c.copy_id,c.copy_no,c.status",
+                filmId, versionId);
+    }
+
+    List<Long> styleIds(long id) {        return jdbc.queryForList(
                 "SELECT style_id FROM film_copy_style WHERE copy_id=? ORDER BY style_id",
                 Long.class,
                 id);

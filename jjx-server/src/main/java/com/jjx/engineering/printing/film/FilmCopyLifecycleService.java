@@ -42,8 +42,37 @@ public class FilmCopyLifecycleService {
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> issueVersion(long filmId, long versionId, FilmCommands.IssueVersion input) {
         check(input != null, "缺少申请内容");
-        return issue(filmId, versionId, input.quantity(), input.unit(), input.dueDate(), input.remark(),
+        // 重复出片防重（dev-20261208-160）：同档案同版本同色版已有可用底片时拦下，确需重出必须填原因
+        List<Long> requested = orderedStyles(input.styleIds());
+        boolean force = Boolean.TRUE.equals(input.force());
+        String forceReason = input.forceReason() == null ? null : input.forceReason().trim();
+        if (force) {
+            check(forceReason != null && !forceReason.isBlank() && forceReason.length() <= 200,
+                    "强制重复出片必须填写原因（200字内）");
+        } else if (requested != null && !requested.isEmpty()) {
+            String target = styleKey(requested);
+            for (var row : query.availableCopiesWithStyles(filmId, versionId)) {
+                if (target.equals(Objects.toString(row.get("styleIds"), ""))) {
+                    throw new BusinessException(409, "已存在可用底片 " + Objects.toString(row.get("copyNo"), "")
+                            + "（同版本、同色版）；确需重出请填写原因后强制出片");
+                }
+            }
+        }
+        String remark = input.remark();
+        if (force && forceReason != null) {
+            remark = (remark == null || remark.isBlank() ? "" : remark + "；") + "强制重复出片：" + forceReason;
+        }
+        return issue(filmId, versionId, input.quantity(), input.unit(), input.dueDate(), remark,
                 input.operationId(), input.styleIds());
+    }
+
+    private static String styleKey(List<Long> styleIds) {
+        var builder = new StringBuilder();
+        for (Long styleId : styleIds) {
+            if (builder.length() > 0) builder.append(',');
+            builder.append(styleId);
+        }
+        return builder.toString();
     }
 
     private Map<String, Object> issue(long filmId, Long versionId, BigDecimal quantity, String unit,

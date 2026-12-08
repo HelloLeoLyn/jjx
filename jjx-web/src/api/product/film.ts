@@ -158,7 +158,7 @@ export const filmModelApi = {
   issueVersion: (
     filmId: number,
     versionId: number,
-    data: { quantity: number; unit?: string; dueDate?: string; remark?: string; styleIds: number[]; operationId: string },
+    data: { quantity: number; unit?: string; dueDate?: string; remark?: string; styleIds: number[]; operationId: string; force?: boolean; forceReason?: string },
   ) => request.post(`/engineering/printing/films/${filmId}/film-versions/${versionId}/requests`, data),
   /** 某档案的可出片版本列表；样式由版本详情读取。 */
   versionsByFilm: (filmId: number) => request.get(`/engineering/printing/films/${filmId}/film-versions`),

@@ -57,9 +57,14 @@ public final class FilmCommands {
 
     /** 按菲林版本出片：版本身份与所选样式同事务冻结，实体片来源记录版本（任务码 dev-20261207-005）。 */
     public record IssueVersion(BigDecimal quantity, String unit, LocalDate dueDate, String remark,
-                               List<Long> styleIds, String operationId) {
+                               List<Long> styleIds, String operationId, Boolean force, String forceReason) {
+        public IssueVersion(BigDecimal quantity, String unit, LocalDate dueDate, String remark,
+                            List<Long> styleIds, String operationId) {
+            this(quantity, unit, dueDate, remark, styleIds, operationId, null, null);
+        }
+
         public IssueVersion(BigDecimal quantity, LocalDate dueDate, List<Long> styleIds) {
-            this(quantity, "张", dueDate, null, styleIds, null);
+            this(quantity, "张", dueDate, null, styleIds, null, null, null);
         }
     }
 
