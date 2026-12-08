@@ -385,24 +385,13 @@
       </el-table>
     </el-drawer>
 
-    <el-dialog v-model="versionDetailVisible" title="版本内容" width="min(900px, 96vw)" append-to-body>
-      <el-descriptions :column="3" border size="small" v-if="versionDetail">
-        <el-descriptions-item label="版本">V{{ versionDetail.versionNo }}</el-descriptions-item>
-        <el-descriptions-item label="状态">
-          <el-tag size="small" :type="versionStatusEnum.getTagProps(versionDetail.status).type">
-            {{ versionStatusEnum.getLabel(versionDetail.status) }}
-          </el-tag>
-        </el-descriptions-item>
-        <el-descriptions-item label="行数">{{ versionDetail.content?.styles?.length || 0 }}</el-descriptions-item>
-      </el-descriptions>
-      <el-table :data="versionDetail?.content?.styles || []" size="small" border class="version-content-table">
-        <el-table-column prop="styleNo" label="色版号" width="150" />
-        <el-table-column prop="name" label="名称" min-width="120" />
-        <el-table-column prop="colorNo" label="色号" width="100" />
-        <el-table-column prop="printSide" label="印法" width="90" />
-        <el-table-column prop="finish" label="表面效果" width="110" />
-        <el-table-column prop="mesh" label="目数" width="80" align="center" />
-      </el-table>
+    <el-dialog v-model="versionDetailVisible" title="版本内容" width="min(1100px, 96vw)" append-to-body>
+      <FilmVersionDetail
+        v-if="versionDetail"
+        :detail="versionDetail"
+        :previous="versionPrevious"
+        :compare-state="versionCompareState"
+      />
     </el-dialog>
   </div>
 </template>
@@ -418,6 +407,8 @@ import FilmBatchImagesDialog from '../components/FilmBatchImagesDialog.vue'
 import FilmImageCropDialog from '../components/FilmImageCropDialog.vue'
 import FilmStyleRowsEditor from '../components/FilmStyleRowsEditor.vue'
 import type { FilmStyleEditorRow } from '../components/FilmStyleRowsEditor.vue'
+import FilmVersionDetail from '../components/FilmVersionDetail.vue'
+import type { FilmVersionDetailData, FilmVersionPrevious } from '../components/filmVersionDiff'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import StyleDisableImpactDialog from '@/components/printing/StyleDisableImpactDialog.vue'
 import { listProductPage } from '@/api/product'
@@ -1128,7 +1119,10 @@ const versionVisible = ref(false)
 const versionLoading = ref(false)
 const versionRows = ref<any[]>([])
 const versionDetailVisible = ref(false)
-const versionDetail = ref<any>(null)
+const versionDetail = ref<FilmVersionDetailData | null>(null)
+const versionPrevious = ref<FilmVersionPrevious | null>(null)
+const versionCompareState = ref<'first' | 'ready' | 'unavailable'>('first')
+let versionDetailSeq = 0
 
 async function openVersions() {
   if (!selectedProductId.value) return
@@ -1144,13 +1138,77 @@ async function openVersions() {
   }
 }
 
+/** 版本列表按版本号倒序；取当前版本之前最近的一版作为对比基准。 */
+async function previousVersionRow(row: any): Promise<any | null> {
+  if (!versionRows.value.length && selectedProductId.value) {
+    const result: any = await filmVersionApi.versions(selectedProductId.value, { pageNum: 1, pageSize: 50 })
+    versionRows.value = result?.data?.records || []
+  }
+  const versionNo = Number(row.versionNo)
+  if (!Number.isFinite(versionNo)) return null
+  return versionRows.value
+    .filter((item) => Number(item.versionNo) < versionNo)
+    .sort((left, right) => Number(right.versionNo) - Number(left.versionNo))[0] || null
+}
+
+/** 详情接口返回 { master, version, content }；发布人/时间详情缺省时回退版本列表行。 */
 async function viewVersion(row: any) {
   if (!selectedProductId.value) return
+  const productId = selectedProductId.value
+  const seq = ++versionDetailSeq
   try {
-    const result: any = await filmVersionApi.detail(selectedProductId.value, Number(row.versionId))
-    versionDetail.value = result?.data || null
+    const result: any = await filmVersionApi.detail(productId, Number(row.versionId))
+    if (seq !== versionDetailSeq) return
+    const data = result?.data || {}
+    const version = data.version || {}
+    const styles = Array.isArray(data.content?.styles) ? data.content.styles : []
+    versionDetail.value = {
+      versionId: Number(version.versionId ?? row.versionId),
+      versionNo: Number(version.versionNo ?? row.versionNo),
+      status: String(version.status ?? row.status ?? ''),
+      publishedBy: version.publishedBy ?? row.publishedBy ?? null,
+      publishedTime: version.publishedTime ?? row.publishedTime ?? null,
+      styles,
+    }
+    versionPrevious.value = null
+    versionCompareState.value = 'first'
+    let previous: any | null = null
+    try {
+      previous = await previousVersionRow(row)
+    } catch {
+      if (seq !== versionDetailSeq) return
+      versionCompareState.value = 'unavailable'
+      versionDetailVisible.value = true
+      return
+    }
+    if (seq !== versionDetailSeq) return
+    if (!previous) {
+      // 版本号从 1 连续递增：V1 才是首版，取不到更早版本只能降级提示。
+      versionCompareState.value = Number(row.versionNo) > 1 ? 'unavailable' : 'first'
+      versionDetailVisible.value = true
+      return
+    }
+    try {
+      const previousResult: any = await filmVersionApi.detail(productId, Number(previous.versionId))
+      if (seq !== versionDetailSeq) return
+      const previousData = previousResult?.data || {}
+      const previousStyles = previousData.content?.styles
+      if (Array.isArray(previousStyles) && previousStyles.length) {
+        versionPrevious.value = {
+          versionNo: Number(previousData.version?.versionNo ?? previous.versionNo),
+          styles: previousStyles,
+        }
+        versionCompareState.value = 'ready'
+      } else {
+        versionCompareState.value = 'unavailable'
+      }
+    } catch {
+      if (seq !== versionDetailSeq) return
+      versionCompareState.value = 'unavailable'
+    }
     versionDetailVisible.value = true
   } catch (error: any) {
+    if (seq !== versionDetailSeq) return
     ElMessage.warning(error?.message || '版本内容加载失败')
   }
 }
