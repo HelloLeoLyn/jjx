@@ -29,6 +29,8 @@ const props = withDefaults(
   defineProps<{
     type: string
     modelValue?: number | null
+    /** 编辑回显用：来源单号（新建时为空） */
+    initialNo?: string
     disabled?: boolean
     placeholder?: string
   }>(),
@@ -67,11 +69,25 @@ function onChange(value: number | null) {
 
 watch(
   () => props.type,
-  () => {
+  (_value, oldValue) => {
+    if (oldValue === undefined) {
+      void search('')
+      return
+    }
     options.value = []
     emit('update:modelValue', null)
     emit('selected', null)
     void search('')
+  },
+  { immediate: true }
+)
+
+watch(
+  () => props.modelValue,
+  (id) => {
+    if (id == null || !props.initialNo) return
+    if (options.value.some((row) => Number(row.id) === Number(id))) return
+    options.value = [{ id, no: props.initialNo, label: '' }, ...options.value]
   },
   { immediate: true }
 )

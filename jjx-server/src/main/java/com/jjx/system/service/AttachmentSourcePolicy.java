@@ -55,6 +55,11 @@ public class AttachmentSourcePolicy {
             "SELECT product_id FROM product WHERE product_code=?",
             "SELECT COUNT(*) FROM product WHERE product_id=? AND product_id=?",
             null, false)),
+        // 业务需求单附件（dev-20261208-148）：单据附件类，写权限 :edit、读 :view；需求单可能未关联产品，不校验产品归属。
+        Map.entry("biz_requirement", new Source("biz:requirement",
+            "SELECT requirement_no FROM biz_requirement WHERE requirement_id=? AND deleted=0",
+            "SELECT requirement_id FROM biz_requirement WHERE requirement_no=? AND deleted=0",
+            null, null, false)),
         Map.entry("product", new Source("product",
             "SELECT product_code FROM product WHERE product_id=?",
             "SELECT product_id FROM product WHERE product_code=?",

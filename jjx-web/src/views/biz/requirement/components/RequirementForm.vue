@@ -64,6 +64,7 @@
               <RequirementSourcePicker
                 v-model="form.bizId"
                 :type="form.sourceType"
+                :initial-no="form.bizNo"
                 :disabled="scene === 'engineering'"
                 @selected="onSourceSelected"
               />
@@ -108,13 +109,11 @@
 
         <el-form-item label="资料">
           <AttachmentUploader
-            v-if="localId"
             ref="uploaderRef"
             :biz-id="localId"
             biz-type="biz_requirement"
-            tip="图纸、客诉、照片等，可多选"
+            tip="图纸、客诉、照片等，可多选；新建时先选好，保存后自动上传"
           />
-          <span v-else class="req-muted">先保存草稿，再回来上传资料</span>
         </el-form-item>
 
         <el-form-item label="要求" prop="description">
@@ -409,12 +408,16 @@ async function save(mode: 'draft' | 'submit') {
       remark: form.remark || null,
     }
     let requirementId = localId.value
+    const isNew = !requirementId
     if (requirementId) {
       await updateRequirement({ ...payload, requirementId })
     } else {
       const created: any = await createRequirement(payload)
       requirementId = Number(created?.data || 0)
       localId.value = requirementId || null
+    }
+    if (isNew && requirementId) {
+      await uploaderRef.value?.flushPending?.(requirementId)
     }
     if (!requirementId) throw new Error('保存失败：未返回需求单号')
     if (props.scene === 'engineering') {
