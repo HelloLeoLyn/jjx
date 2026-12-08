@@ -5,7 +5,9 @@ import {
   FilmCenterEffectiveModeEnum as EffectiveMode,
   FilmCenterImpactJudgmentEnum as Judgment,
   FilmCenterKitMatchEnum as KitMatch,
+  FilmCenterPlateMarkEnum as PlateMark,
   FilmCenterPlateStateEnum as PlateState,
+  FilmCenterSpecGroupEnum as SpecGroup,
   FilmCenterStyleStateEnum as StyleState,
   FilmCenterVersionStateEnum as VersionState,
   FilmCenterWorkOrderStateEnum as WorkOrderState,
@@ -21,6 +23,8 @@ export interface FilmProduct {
   name: string
   filmNo: string
   category: string
+  /** 演示用 ERP 产品主键：跳作业规范 / 打印带参用；真接口应取产品档案的 productId */
+  erpProductId?: number
   updatedAt: string
   /** 完整设计图（母图，原型用 dataURL） */
   designImage?: string
@@ -143,6 +147,8 @@ export interface FilmCenterState {
   plates: FilmPlate[]
   routes: FilmRoute[]
   workOrders: FilmWorkOrder[]
+  specs: FilmPrintSpec[]
+  specRows: FilmSpecRow[]
   ui: FilmCenterUiState
 }
 
@@ -211,6 +217,7 @@ function createFilmCenterSeed(): FilmCenterState {
         name: '覆膜盒',
         filmNo: 'FL-2612-001',
         category: '彩盒',
+        erpProductId: 21001,
         updatedAt: '2026-12-01 14:30:00',
       },
       {
@@ -219,6 +226,7 @@ function createFilmCenterSeed(): FilmCenterState {
         name: '天地盖',
         filmNo: 'FL-2612-002',
         category: '礼盒',
+        erpProductId: 21002,
         updatedAt: '2026-11-28 16:10:00',
       },
     ],
@@ -522,6 +530,235 @@ function createFilmCenterSeed(): FilmCenterState {
         status: WorkOrderState.IN_PROGRESS.value,
         dueDate: '2026-12-15',
         styleIds: ['ST-2612-0101', 'ST-2612-0102'],
+      },
+    ],
+    specs: [
+      {
+        id: 'SPEC-P-2612-001',
+        productId: 'P-2612-001',
+        name: '81-0787',
+        no: 'JTT-1003MEML',
+        issuedAt: '2026-06-10',
+        revision: 'A/1',
+        pageNo: 2,
+        pageTotal: 8,
+        notes: [
+          '除 7731C 参照 JTT-810，其它颜色参照 JTT-732',
+          '颜色印刷公差 ≤3.0，要打色差值',
+          '颜色要套准，注意大小边',
+          '注意遮蔽力，需强遮光',
+          '灯孔隐藏式',
+        ],
+        revisions: [
+          {
+            revision: 'A',
+            at: '2026-03-12',
+            changeNo: 'TC-2603-006',
+            note: '初版发行：反印 9 色 + 导光 2 色（打样通过）',
+            current: false,
+          },
+          {
+            revision: 'A/1',
+            at: '2026-06-10',
+            changeNo: 'ECN-2605-018',
+            note: '定版：反印 10 色 + 导光 2 色，补 7731C 与覆黑点',
+            current: true,
+          },
+        ],
+      },
+    ],
+    specRows: [
+      {
+        id: 'SR-0001',
+        specId: 'SPEC-P-2612-001',
+        group: SpecGroup.REVERSE.value,
+        plateNo: '1',
+        printOrder: 1,
+        colorNo: '9092',
+        inkName: '反印黑色',
+        inkArea: '',
+        screenArea: '',
+        marks: [],
+        versionNo: 'A/1',
+        copies: 1,
+        plates: 1,
+        remark: '',
+      },
+      {
+        id: 'SR-0002',
+        specId: 'SPEC-P-2612-001',
+        group: SpecGroup.REVERSE.value,
+        plateNo: '2',
+        printOrder: 2,
+        colorNo: 'Pantone Blue 072C',
+        inkName: '反印蓝',
+        inkArea: 'E4-10-4',
+        screenArea: 'JTT-732 F0537',
+        marks: [PlateMark.PASTE.value, PlateMark.SHARED.value],
+        versionNo: 'A/1',
+        copies: 1,
+        plates: 1,
+        remark: '',
+      },
+      {
+        id: 'SR-0003',
+        specId: 'SPEC-P-2612-001',
+        group: SpecGroup.REVERSE.value,
+        plateNo: '3',
+        printOrder: 3,
+        colorNo: 'RAL 7016',
+        inkName: '反印深灰',
+        inkArea: 'E10-10-4',
+        screenArea: 'JTT-732 F0536',
+        marks: [PlateMark.PASTE.value, PlateMark.SHARED.value],
+        versionNo: 'A/1',
+        copies: 1,
+        plates: 1,
+        remark: '',
+      },
+      {
+        id: 'SR-0004',
+        specId: 'SPEC-P-2612-001',
+        group: SpecGroup.REVERSE.value,
+        plateNo: '4',
+        printOrder: 4,
+        colorNo: 'Pantone Cool Gray 6C',
+        inkName: '反印灰',
+        inkArea: 'F8-6-4',
+        screenArea: 'JTT-810 F1059',
+        marks: [PlateMark.HIDDEN.value, PlateMark.SHARED.value],
+        versionNo: 'A/1',
+        copies: 1,
+        plates: 1,
+        remark: '隐藏式',
+      },
+      {
+        id: 'SR-0005',
+        specId: 'SPEC-P-2612-001',
+        group: SpecGroup.REVERSE.value,
+        plateNo: '5',
+        printOrder: 5,
+        colorNo: 'Pantone 1797C',
+        inkName: '反印红',
+        inkArea: 'E5-11-1',
+        screenArea: 'JTT-810 C0021',
+        marks: [PlateMark.SHARED.value],
+        versionNo: 'A/1',
+        copies: 1,
+        plates: 1,
+        remark: '',
+      },
+      {
+        id: 'SR-0006',
+        specId: 'SPEC-P-2612-001',
+        group: SpecGroup.REVERSE.value,
+        plateNo: '6',
+        printOrder: 6,
+        colorNo: 'Pantone 7731C',
+        inkName: '反印绿',
+        inkArea: 'E6-3-2',
+        screenArea: 'JTT-810 A0650',
+        marks: [PlateMark.SHARED.value],
+        versionNo: 'A/1',
+        copies: 1,
+        plates: 1,
+        remark: '参照 JTT-810',
+      },
+      {
+        id: 'SR-0007',
+        specId: 'SPEC-P-2612-001',
+        group: SpecGroup.REVERSE.value,
+        plateNo: '7',
+        printOrder: 7,
+        colorNo: '9007',
+        inkName: '反印覆白',
+        inkArea: '',
+        screenArea: '',
+        marks: [PlateMark.SHARED.value],
+        versionNo: 'A/1',
+        copies: 1,
+        plates: 1,
+        remark: '共版',
+      },
+      {
+        id: 'SR-0008',
+        specId: 'SPEC-P-2612-001',
+        group: SpecGroup.REVERSE.value,
+        plateNo: '8',
+        printOrder: 8,
+        colorNo: '9092',
+        inkName: '反印覆黑',
+        inkArea: '',
+        screenArea: '',
+        marks: [],
+        versionNo: 'A/1',
+        copies: 1,
+        plates: 1,
+        remark: '',
+      },
+      {
+        id: 'SR-0009',
+        specId: 'SPEC-P-2612-001',
+        group: SpecGroup.REVERSE.value,
+        plateNo: '9',
+        printOrder: 9,
+        colorNo: 'C3-9-3',
+        inkName: '反印透明白',
+        inkArea: '',
+        screenArea: '',
+        marks: [],
+        versionNo: 'A/1',
+        copies: 1,
+        plates: 1,
+        remark: '',
+      },
+      {
+        id: 'SR-0010',
+        specId: 'SPEC-P-2612-001',
+        group: SpecGroup.REVERSE.value,
+        plateNo: '10',
+        printOrder: 10,
+        colorNo: '',
+        inkName: '反印覆黑点',
+        inkArea: '',
+        screenArea: '',
+        marks: [],
+        versionNo: 'A/1',
+        copies: 1,
+        plates: 1,
+        remark: '',
+      },
+      {
+        id: 'SR-0011',
+        specId: 'SPEC-P-2612-001',
+        group: SpecGroup.LIGHT_GUIDE.value,
+        plateNo: '11',
+        printOrder: 1,
+        colorNo: '',
+        inkName: '反印导光油',
+        inkArea: '',
+        screenArea: '',
+        marks: [PlateMark.LIGHT_GUIDE.value],
+        versionNo: 'A/1',
+        copies: 1,
+        plates: 1,
+        remark: '',
+      },
+      {
+        id: 'SR-0012',
+        specId: 'SPEC-P-2612-001',
+        group: SpecGroup.LIGHT_GUIDE.value,
+        plateNo: '12',
+        printOrder: 2,
+        colorNo: '3M7533',
+        inkName: '反印水胶',
+        inkArea: '',
+        screenArea: '',
+        marks: [PlateMark.LIGHT_GUIDE.value],
+        versionNo: 'A/1',
+        copies: 1,
+        plates: 1,
+        remark: '',
       },
     ],
     ui: {
@@ -1303,6 +1540,7 @@ export function createDemoFilm(input: NewFilmInput): FilmProduct {
     name: input.productName,
     filmNo: `FL-2612-${String(seq).padStart(3, '0')}`,
     category: input.category,
+    erpProductId: Number(code.replace(/\D/g, '')) || undefined,
     updatedAt: nowStamp(),
     designImage: input.designImage,
   }
@@ -1413,4 +1651,285 @@ export function productSummary(productId: string) {
     draftChanges,
     styleCount: styles.length,
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* 印刷规范（文档层，dev-20261208-013）：产品 → 规范 → 色版行          */
+/* 文档层与实物层（拼版/底片/晒版/网版）分离：一色一行、一色一版；     */
+/* 修订号只服务文档修订与变更，不随实物层升版。                        */
+/* ------------------------------------------------------------------ */
+
+/** 规范修订记录。 */
+export interface FilmSpecRevision {
+  revision: string
+  at: string
+  changeNo: string
+  note: string
+  current: boolean
+}
+
+/** 印刷规范头：一个产品一份，字段对齐纸质规范单（名称/编号/发行日期/修订/页次）。 */
+export interface FilmPrintSpec {
+  id: string
+  productId: string
+  /** 规范名称，如 81-0787 */
+  name: string
+  /** 规范编号，如 JTT-1003MEML */
+  no: string
+  /** 发行日期 YYYY-MM-DD */
+  issuedAt: string
+  /** 修订号，如 A/1 */
+  revision: string
+  pageNo: number
+  pageTotal: number
+  notes: string[]
+  revisions: FilmSpecRevision[]
+  /** 已发起、尚未定版的下一修订号（演示口径） */
+  pendingRevision?: string
+}
+
+/** 色版行可直接编辑的字段（页面内联编辑用）。 */
+export type EditableSpecRowField =
+  | 'plateNo'
+  | 'printOrder'
+  | 'colorNo'
+  | 'inkName'
+  | 'inkArea'
+  | 'screenArea'
+  | 'marks'
+  | 'versionNo'
+  | 'copies'
+  | 'plates'
+  | 'remark'
+
+/** 色版行：一色一行、一色一版；中文只做展示，键统一英文。 */
+export interface FilmSpecRow {
+  id: string
+  specId: string
+  /** 分组：反印 / 导光片印序 / △ 印序，见 FilmCenterSpecGroupEnum */
+  group: string
+  plateNo: string
+  printOrder: number
+  colorNo: string
+  inkName: string
+  inkArea: string
+  screenArea: string
+  /** 工艺标记，可多选，见 FilmCenterPlateMarkEnum */
+  marks: string[]
+  versionNo: string
+  copies: number
+  plates: number
+  remark: string
+}
+
+export function specById(specId: string): FilmPrintSpec | undefined {
+  return filmCenterStore.specs.find((row) => row.id === specId)
+}
+
+/** 一个产品一份规范；没有规范返回 undefined（页面走空态）。 */
+export function productSpec(productId: string): FilmPrintSpec | undefined {
+  return filmCenterStore.specs.find((row) => row.productId === productId)
+}
+
+export function specGroupOrder(group: string): number {
+  const groups: string[] = [SpecGroup.REVERSE.value, SpecGroup.LIGHT_GUIDE.value, SpecGroup.TRIANGLE.value]
+  const index = groups.indexOf(group)
+  return index < 0 ? groups.length : index
+}
+
+export function specRowsOf(specId: string): FilmSpecRow[] {
+  return filmCenterStore.specRows
+    .filter((row) => row.specId === specId)
+    .slice()
+    .sort((left, right) => {
+      const groupDiff = specGroupOrder(left.group) - specGroupOrder(right.group)
+      return groupDiff !== 0 ? groupDiff : left.printOrder - right.printOrder
+    })
+}
+
+export function productSpecRows(productId: string): FilmSpecRow[] {
+  const spec = productSpec(productId)
+  return spec ? specRowsOf(spec.id) : []
+}
+
+export function specRowById(rowId: string): FilmSpecRow | undefined {
+  return filmCenterStore.specRows.find((row) => row.id === rowId)
+}
+
+/** 内联编辑保存：只改色版行当前值，不自动升修订（升版走「发起变更」）。 */
+export function updateSpecRow(
+  rowId: string,
+  patch: Partial<Omit<FilmSpecRow, 'id' | 'specId'>>
+): FilmSpecRow {
+  const row = specRowById(rowId)
+  if (!row) throw new Error('色版行不存在')
+  Object.assign(row, patch)
+  return row
+}
+
+function nextSpecRowId(): string {
+  const max = filmCenterStore.specRows.reduce((acc, row) => {
+    const value = Number(row.id.replace(/\D/g, ''))
+    return Number.isFinite(value) ? Math.max(acc, value) : acc
+  }, 0)
+  return `SR-${String(max + 1).padStart(4, '0')}`
+}
+
+function blankSpecRow(spec: FilmPrintSpec, group: string, printOrder: number): FilmSpecRow {
+  const count = filmCenterStore.specRows.filter((row) => row.specId === spec.id).length
+  return {
+    id: nextSpecRowId(),
+    specId: spec.id,
+    group,
+    plateNo: String(count + 1),
+    printOrder,
+    colorNo: '',
+    inkName: '',
+    inkArea: '',
+    screenArea: '',
+    marks: [],
+    versionNo: spec.revision,
+    copies: 0,
+    plates: 0,
+    remark: '',
+  }
+}
+
+/** 「新建色版」：在指定分组末尾追加一行空色版，印序顺延。 */
+export function createSpecRow(specId: string, group = SpecGroup.REVERSE.value): FilmSpecRow {
+  const spec = specById(specId)
+  if (!spec) throw new Error('规范不存在')
+  const groupRows = specRowsOf(specId).filter((row) => row.group === group)
+  const printOrder = groupRows.length ? Math.max(...groupRows.map((row) => row.printOrder)) + 1 : 1
+  const row = blankSpecRow(spec, group, printOrder)
+  filmCenterStore.specRows.push(row)
+  return row
+}
+
+/** 「插入行」：插到当前行后面，同组后续印序顺延。 */
+export function insertSpecRowAfter(rowId: string): FilmSpecRow {
+  const current = specRowById(rowId)
+  if (!current) throw new Error('色版行不存在')
+  const spec = specById(current.specId)
+  if (!spec) throw new Error('规范不存在')
+  specRowsOf(current.specId)
+    .filter((item) => item.group === current.group && item.printOrder > current.printOrder)
+    .forEach((item) => {
+      item.printOrder += 1
+    })
+  const row = blankSpecRow(spec, current.group, current.printOrder + 1)
+  const index = filmCenterStore.specRows.findIndex((item) => item.id === current.id)
+  filmCenterStore.specRows.splice(index + 1, 0, row)
+  return row
+}
+
+/** 「删除行」：删掉后同组印序重排，保持连续。 */
+export function removeSpecRow(rowId: string): void {
+  const row = specRowById(rowId)
+  if (!row) throw new Error('色版行不存在')
+  const index = filmCenterStore.specRows.findIndex((item) => item.id === rowId)
+  filmCenterStore.specRows.splice(index, 1)
+  specRowsOf(row.specId)
+    .filter((item) => item.group === row.group)
+    .forEach((item, seq) => {
+      item.printOrder = seq + 1
+    })
+}
+
+export interface NewFilmSpecInput {
+  name: string
+  no: string
+  issuedAt: string
+  revision: string
+  pageNo: number
+  pageTotal: number
+}
+
+/** 空态「新建规范」：建规范头（页次从 1/1 起），色版行由「新建色版」逐行录。 */
+export function createDemoSpec(productId: string, input: NewFilmSpecInput): FilmPrintSpec {
+  const product = productById(productId)
+  if (!product) throw new Error('产品不存在')
+  if (productSpec(productId)) throw new Error('该产品已有印刷规范')
+  if (!input.name.trim()) throw new Error('请填写规范名称')
+  if (!input.no.trim()) throw new Error('请填写规范编号')
+  const issuedAt = input.issuedAt || nowStamp().slice(0, 10)
+  const revision = input.revision.trim() || 'A/1'
+  const spec: FilmPrintSpec = {
+    id: `SPEC-${productId}`,
+    productId,
+    name: input.name.trim(),
+    no: input.no.trim(),
+    issuedAt,
+    revision,
+    pageNo: Number(input.pageNo) || 1,
+    pageTotal: Number(input.pageTotal) || 1,
+    notes: [],
+    revisions: [
+      { revision, at: issuedAt, changeNo: '—', note: '首次发行（演示）', current: true },
+    ],
+  }
+  filmCenterStore.specs.push(spec)
+  filmCenterStore.ui.focusProductId = productId
+  return spec
+}
+
+/** 编辑规范头：名称/编号/发行日期/修订/页次，不改色版行。 */
+export function updateDemoSpec(specId: string, patch: Partial<NewFilmSpecInput>): FilmPrintSpec {
+  const spec = specById(specId)
+  if (!spec) throw new Error('规范不存在')
+  if (patch.name !== undefined) {
+    if (!patch.name.trim()) throw new Error('规范名称不能为空')
+    spec.name = patch.name.trim()
+  }
+  if (patch.no !== undefined) {
+    if (!patch.no.trim()) throw new Error('规范编号不能为空')
+    spec.no = patch.no.trim()
+  }
+  if (patch.issuedAt !== undefined) spec.issuedAt = patch.issuedAt
+  if (patch.revision !== undefined) {
+    if (!patch.revision.trim()) throw new Error('修订号不能为空')
+    spec.revision = patch.revision.trim()
+  }
+  if (patch.pageNo !== undefined) spec.pageNo = Number(patch.pageNo) || 1
+  if (patch.pageTotal !== undefined) spec.pageTotal = Number(patch.pageTotal) || 1
+  return spec
+}
+
+function nextRevision(revision: string): string {
+  const [base, seq] = revision.split('/')
+  const num = Number(seq)
+  return `${base}/${Number.isFinite(num) ? num + 1 : 1}`
+}
+
+/** 「发起变更」：只标记待定版修订号，真正升版待后端变更单能力。 */
+export function startSpecRevision(specId: string): FilmPrintSpec {
+  const spec = specById(specId)
+  if (!spec) throw new Error('规范不存在')
+  spec.pendingRevision = nextRevision(spec.revision)
+  return spec
+}
+
+export interface SpecRowPhysicalSummary {
+  copies: FilmCopy[]
+  plates: FilmPlate[]
+}
+
+/** 行详情「关联底片 / 关联网版」演示摘要：按同产品实物层记录轮取，真关联待后端。 */
+export function specRowPhysicalSummary(row: FilmSpecRow): SpecRowPhysicalSummary {
+  const spec = specById(row.specId)
+  if (!spec) return { copies: [], plates: [] }
+  const allCopies = productCopies(spec.productId)
+  const allPlates = productPlates(spec.productId)
+  const copyOffset = allCopies.length ? (row.printOrder - 1) % allCopies.length : 0
+  const plateOffset = allPlates.length ? (row.printOrder - 1) % allPlates.length : 0
+  return {
+    copies: allCopies.slice(copyOffset, copyOffset + Math.max(0, row.copies)),
+    plates: allPlates.slice(plateOffset, plateOffset + Math.max(0, row.plates)),
+  }
+}
+
+/** 行详情的版本历史：文档修订记录（不是实物层版本）。 */
+export function specRowVersionHistory(row: FilmSpecRow): FilmSpecRevision[] {
+  const spec = specById(row.specId)
+  return spec ? spec.revisions : []
 }

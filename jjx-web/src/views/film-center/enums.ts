@@ -105,3 +105,27 @@ export const FilmCenterWorkOrderStateEnum = createNamedEnum(
   { type: 'info' }
 )
 export type FilmCenterWorkOrderState = 'IN_PROGRESS' | 'PLANNED'
+
+/** 印刷规范色版行分组（文档层，对齐纸质规范单：反印 / 导光片印序 / △ 印序） */
+export const FilmCenterSpecGroupEnum = createNamedEnum(
+  {
+    REVERSE: { value: 'REVERSE', label: '反印', tagProps: { type: 'primary' } },
+    LIGHT_GUIDE: { value: 'LIGHT_GUIDE', label: '导光片印序', tagProps: { type: 'success' } },
+    TRIANGLE: { value: 'TRIANGLE', label: '△ 印序', tagProps: { type: 'warning' } },
+  },
+  { type: 'info' }
+)
+export type FilmCenterSpecGroup = 'REVERSE' | 'LIGHT_GUIDE' | 'TRIANGLE'
+
+/** 色版行工艺标记（可多选，纸质规范单上的贴版/共版/隐藏式等） */
+export const FilmCenterPlateMarkEnum = createNamedEnum(
+  {
+    PASTE: { value: 'PASTE', label: '贴版', tagProps: { type: 'primary' } },
+    SHARED: { value: 'SHARED', label: '共版', tagProps: { type: 'success' } },
+    HIDDEN: { value: 'HIDDEN', label: '隐藏式', tagProps: { type: 'info' } },
+    LIGHT_GUIDE: { value: 'LIGHT_GUIDE', label: '导光', tagProps: { type: 'warning' } },
+    TRIAL: { value: 'TRIAL', label: '试效果', tagProps: { type: 'danger' } },
+  },
+  { type: 'info' }
+)
+export type FilmCenterPlateMark = 'PASTE' | 'SHARED' | 'HIDDEN' | 'LIGHT_GUIDE' | 'TRIAL'

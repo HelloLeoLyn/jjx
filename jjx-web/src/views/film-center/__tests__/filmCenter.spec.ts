@@ -15,6 +15,7 @@ import {
   FilmCenterEffectiveModeEnum,
   FilmCenterImpactJudgmentEnum,
   FilmCenterKitMatchEnum,
+  FilmCenterSpecGroupEnum,
 } from '../enums'
 import {
   buildTraceTree,
@@ -24,9 +25,11 @@ import {
   plateFromCopy,
   productById,
   productCopies,
+  productSpec,
   productStyles,
   publishedVersionNo,
   resetFilmDemoData,
+  specRowById,
   styleById,
 } from '../mock'
 import type { TraceNode } from '../mock'
@@ -71,18 +74,24 @@ beforeEach(() => {
 })
 
 describe('菲林中心原型', () => {
-  it('台账渲染 4 个样式行，并可从改色入口预选该行跳到变更单', async () => {
+  it('台账渲染 12 个色版行（10 行反印），并可从改色入口预选该行跳到变更单', async () => {
     const wrapper = mountPage(Products)
     const state = stateOf(wrapper)
     await nextTick()
     await nextTick()
 
-    expect(wrapper.findAll('.el-table__row')).toHaveLength(4)
+    expect(wrapper.findAll('.spec-plate-table .el-table__row')).toHaveLength(12)
+    expect(state.specRows).toHaveLength(12)
+    expect(
+      state.specRows.filter((row: any) => row.group === FilmCenterSpecGroupEnum.REVERSE.value)
+    ).toHaveLength(10)
+    expect(wrapper.text()).toContain('81-0787')
+    expect(wrapper.text()).toContain('JTT-1003MEML')
+    expect(wrapper.text()).toContain('原型 · 演示数据')
+
     expect(state.styles).toHaveLength(4)
     expect(state.styles.filter((row: any) => row.effectiveVersion === 1)).toHaveLength(3)
     expect(state.styles.find((row: any) => row.styleNo === 'ST-2612-0003')?.effectiveVersion).toBe(2)
-    expect(wrapper.text()).toContain('ST-2612-0001')
-    expect(wrapper.text()).toContain('原型 · 演示数据')
 
     const changeButton = wrapper
       .findAll('button')
@@ -321,5 +330,73 @@ describe('菲林中心原型', () => {
     const copy = styles[styles.length - 1]
     expect(copy.effectiveVersion).toBe(source.effectiveVersion)
     expect(copy.name).toContain('副本')
+  })
+})
+
+describe('产品菲林台账 · 文档层（dev-20261208-013）', () => {
+  it('点色版行单元格直接编辑，失焦后写回 mock', async () => {
+    const wrapper = mountPage(Products)
+    await nextTick()
+    await nextTick()
+
+    const target = filmCenterStore.specRows.find((row) => row.colorNo === 'Pantone Blue 072C')!
+    const cell = wrapper.findAll('.spec-cell').find((item) => item.text() === 'Pantone Blue 072C')
+    expect(cell).toBeTruthy()
+    await cell!.trigger('click')
+    await nextTick()
+
+    const input = wrapper.find('.spec-cell-input')
+    expect(input.exists()).toBe(true)
+    await input.setValue('Pantone 300C')
+    await input.trigger('blur')
+    await nextTick()
+
+    expect(specRowById(target.id)?.colorNo).toBe('Pantone 300C')
+    expect(wrapper.text()).toContain('Pantone 300C')
+  })
+
+  it('「查看印刷规范」带产品主键跳作业规范页', async () => {
+    const wrapper = mountPage(Products)
+    await nextTick()
+
+    const jump = wrapper.findAll('button').find((button) => button.text().includes('查看印刷规范'))
+    expect(jump).toBeTruthy()
+    await jump!.trigger('click')
+
+    expect(push).toHaveBeenCalledWith('/engineering/product-spec?productId=21001')
+  })
+
+  it('没有规范的产品走空态，新建规范后写回 mock 并渲染头卡', async () => {
+    const wrapper = mountPage(Products)
+    const state = stateOf(wrapper)
+    state.selectProduct('P-2612-002')
+    await nextTick()
+
+    expect(wrapper.text()).toContain('该产品还没有印刷规范')
+    expect(productSpec('P-2612-002')).toBeUndefined()
+
+    state.openSpecForm('create')
+    state.specForm.name = '81-0800'
+    state.specForm.no = 'JTT-1003MEML-2'
+    state.submitSpecForm()
+    await nextTick()
+
+    const created = productSpec('P-2612-002')
+    expect(created?.no).toBe('JTT-1003MEML-2')
+    expect(created?.revision).toBe('A/1')
+    expect(wrapper.text()).toContain('81-0800')
+  })
+
+  it('发起变更只标记待定版修订，不直接改当前修订', async () => {
+    const wrapper = mountPage(Products)
+    const state = stateOf(wrapper)
+    await nextTick()
+
+    state.startRevision()
+    await nextTick()
+
+    expect(productSpec('P-2612-001')?.pendingRevision).toBe('A/2')
+    expect(productSpec('P-2612-001')?.revision).toBe('A/1')
+    expect(wrapper.text()).toContain('修订中 A/2')
   })
 })
