@@ -89,6 +89,18 @@ public class ScreenController {
         return Result.success(service.execute(true,id,"clean",command));
     }
 
+    /** film-center 网版列表（任务码 dev-20261208-149）：只读分页，按状态/关键字筛选。 */
+    @GetMapping("/plates")
+    @SaCheckPermission("engineering:screen-resource:view")
+    public Result<Map<String,Object>> listPlates(@RequestParam(required = false) String keyword,
+                                                 @RequestParam(required = false) String status,
+                                                 @RequestParam(defaultValue = "1") int pageNum,
+                                                 @RequestParam(defaultValue = "20") int pageSize) {
+        int pn = Math.max(pageNum, 1);
+        int ps = Math.min(Math.max(pageSize, 1), 200);
+        return Result.success(repository.listPlates(keyword, status, pn, ps));
+    }
+
     @GetMapping("/plates/{id}")
     @SaCheckPermission("engineering:screen-resource:view")
     public Result<Map<String,Object>> getPlate(@PathVariable long id) {

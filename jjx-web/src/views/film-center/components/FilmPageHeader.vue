@@ -9,7 +9,6 @@
         <h2 class="film-page-title">{{ title }}</h2>
         <p class="film-page-desc">{{ desc }}</p>
       </div>
-      <el-tag type="warning" effect="plain" class="film-proto-tag">原型 · 演示数据</el-tag>
     </div>
     <div class="film-nav">
       <el-button
@@ -63,10 +62,6 @@ const { go } = useFilmCenterNav()
   color: #909399;
   font-size: 12px;
   line-height: 20px;
-}
-.film-proto-tag {
-  flex: none;
-  margin-top: 4px;
 }
 .film-nav {
   display: flex;

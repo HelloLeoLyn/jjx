@@ -9,6 +9,83 @@ export interface FilmInkHistoryItem {
   usedAt: string
 }
 
+/** 网版实际覆盖色版（来源快照 styles[]，dev-20261208-149）。 */
+export interface FilmPlateSourceStyle {
+  styleId: number
+  styleNo: string
+  name?: string
+  colorNo?: string
+  inkColor?: string
+  productId?: number
+}
+
+/** 网版来源：一张版可含多张实体底片，各自记录本次实际覆盖色版。 */
+export interface FilmPlateSource {
+  copyId: number
+  copyNo: string
+  filmId?: number
+  filmNo?: string
+  filmName?: string
+  filmVersionId?: number
+  filmVersionNo?: number
+  productId?: number
+  styles: FilmPlateSourceStyle[]
+}
+
+/** 实体网版行（GET /engineering/printing/plates）：来源身份在 sources_json，新模型 version_id 为空。 */
+export interface FilmPlateRow {
+  plateId: number
+  plateNo: string
+  frameId: number
+  frameNo?: string
+  stretchId?: number
+  position?: string
+  status: string
+  sourcesJson?: string | null
+  releasedBy?: string | null
+  releasedTime?: string | null
+  washedTime?: string | null
+  endReason?: string | null
+  revision: number
+  createBy?: string | null
+  createTime?: string | null
+}
+
+/** 解析网版来源快照；格式异常时返回空数组，页面按「来源缺失」展示，不伪造覆盖。 */
+export function parseFilmPlateSources(row: { sourcesJson?: string | null } | null | undefined): FilmPlateSource[] {
+  if (!row?.sourcesJson) return []
+  try {
+    const parsed = JSON.parse(row.sourcesJson)
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((item: any) => item && Number(item.copyId) > 0)
+      .map((item: any) => ({
+        copyId: Number(item.copyId),
+        copyNo: String(item.copyNo || ''),
+        filmId: item.filmId != null ? Number(item.filmId) : undefined,
+        filmNo: item.filmNo != null ? String(item.filmNo) : undefined,
+        filmName: item.filmName != null ? String(item.filmName) : undefined,
+        filmVersionId: item.filmVersionId != null ? Number(item.filmVersionId) : undefined,
+        filmVersionNo: item.filmVersionNo != null ? Number(item.filmVersionNo) : undefined,
+        productId: item.productId != null ? Number(item.productId) : undefined,
+        styles: Array.isArray(item.styles)
+          ? item.styles
+              .filter((style: any) => Number(style?.styleId) > 0)
+              .map((style: any) => ({
+                styleId: Number(style.styleId),
+                styleNo: String(style.styleNo || ''),
+                name: style.name ?? undefined,
+                colorNo: style.colorNo ?? undefined,
+                inkColor: style.inkColor ?? undefined,
+                productId: style.productId != null ? Number(style.productId) : undefined,
+              }))
+          : [],
+      }))
+  } catch {
+    return []
+  }
+}
+
 /** 菲林档案、样式与实体底片 API。 */
 export const filmModelApi = {
   filmPlates: (params: { filmId: number; filmStyleJson: string; requirements?: string }) => request.get('/engineering/printing/film-plates', { params }),
@@ -141,6 +218,9 @@ export const filmModelApi = {
     request.post(`/engineering/printing/styles/${styleId}/void`, data),
   copies: (params: { keyword?: string; status?: string; filmId?: number; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/film-copies', { params }),
+  /** 实体网版列表（任务码 dev-20261208-149）：film-center 只读分页，按状态/关键字筛选。 */
+  plates: (params: { keyword?: string; status?: string; pageNum?: number; pageSize?: number }) =>
+    request.get('/engineering/printing/plates', { params }),
 }
 
 /** 产品菲林版本协议（FilmVersionController，dev-20261207-003 契约；任务码 dev-20261207-009）。 */

@@ -218,6 +218,20 @@ class FilmCopyLifecycleTransactionTest {
     }
 
     @Test
+    void copyListReturnsCoveredStylesForFilmCenter() {
+        var issued = issue(1, "covers");
+        long copyId = ids(issued).getFirst();
+        var rows = films.coversOfCopies(List.of(copyId)).get(copyId);
+        assertNotNull(rows);
+        assertEquals(2, rows.size());
+        assertEquals(List.of("ST11", "ST12"), rows.stream().map(row -> row.get("styleNo")).toList());
+        assertEquals(Set.of(11L, 12L), rows.stream()
+                .map(row -> ((Number) row.get("styleId")).longValue())
+                .collect(java.util.stream.Collectors.toSet()));
+        assertTrue(films.coversOfCopies(List.of()).isEmpty());
+    }
+
+    @Test
     void copyListAndPaginationTotalUseExactArchiveWithOptionalExistingFilters() {
         issue(3, "filter-one");
         tx.execute(s -> service.issue(9,

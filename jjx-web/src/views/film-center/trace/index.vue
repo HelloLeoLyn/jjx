@@ -2,30 +2,31 @@
   <div class="app-container film-center-page">
     <FilmPageHeader
       title="整链追溯"
-      desc="产品 → 色版行 → 版本/变更 → 拼版 → 底片 → 网版，一条链点到底；点任一节点看该层摘要。"
+      desc="按产品把真实底片与网版串成一条链：产品 → 版本 → 色版行 → 底片 → 网版；点任一节点看该层真实数据。"
       active="trace"
     />
 
     <el-card shadow="never" class="selector-card">
       <div class="selector-line">
         <span class="selector-label">产品</span>
-        <el-select v-model="selectedProductId" style="width: 280px" @change="onProductChange">
+        <el-select v-model="selectedProductId" filterable style="width: 280px" placeholder="选择产品" @change="onProductChange">
           <el-option
             v-for="product in products"
-            :key="product.id"
-            :label="`${product.code} ${product.name}`"
-            :value="product.id"
+            :key="product.productId"
+            :label="`${product.productCode} ${product.productName}`"
+            :value="product.productId"
           />
         </el-select>
-        <span class="muted">演示值：树由 mock 的版本、变更、底片、网版覆盖关系实时拼装</span>
+        <span class="muted">链路由底片来源版本与网版来源快照实时组装。</span>
       </div>
     </el-card>
 
-    <el-row :gutter="14">
+    <el-row :gutter="14" v-loading="loading">
       <el-col :span="11">
         <el-card shadow="never" class="tree-card">
           <template #header><div class="card-title">追溯树 <span class="muted">点节点看摘要</span></div></template>
           <el-tree
+            v-if="tree.length"
             :key="treeKey"
             :data="tree"
             node-key="key"
@@ -35,6 +36,9 @@
             :expand-on-click-node="false"
             @node-click="onNodeClick"
           />
+          <p v-else class="muted">
+            {{ !selectedProductId ? '请选择产品。' : ledger && !ledger.hasArchive ? '该产品还没有菲林规范，请先在产品菲林页建档发布。' : '该产品暂无真实底片/网版链路。' }}
+          </p>
         </el-card>
       </el-col>
       <el-col :span="13">
@@ -42,7 +46,7 @@
           <template #header>
             <div class="card-title">
               节点摘要
-              <el-tag v-if="displayNode" size="small" type="info" class="kind-tag">{{ kindLabel(displayNode.kind) }}</el-tag>
+              <el-tag v-if="displayNode" size="small" type="info" class="kind-tag">{{ KIND_LABELS[displayNode.kind] }}</el-tag>
             </div>
           </template>
           <template v-if="displayNode">
@@ -57,31 +61,25 @@
         </el-card>
 
         <el-card shadow="never">
-          <template #header><div class="card-title">变更时间线</div></template>
+          <template #header><div class="card-title">版本</div></template>
           <el-timeline>
             <el-timeline-item
-              v-for="change in changes"
-              :key="change.id"
-              :timestamp="change.appliedAt || change.createdAt"
+              v-for="version in versions"
+              :key="version.versionId"
+              :timestamp="version.publishedTime || version.createTime || ''"
               placement="top"
-              :type="change.appliedAt ? 'primary' : 'info'"
+              :type="version.status === versionStatusEnum.PUBLISHED.value ? 'primary' : 'info'"
             >
               <div class="timeline-row">
-                <span class="change-no">{{ change.no }}</span>
-                <span>{{ change.title }}</span>
-                <el-tag size="small" :type="changeStatusEnum.getTagProps(change.status).type">
-                  {{ changeStatusEnum.getLabel(change.status) }}
+                <span class="version-no">V{{ version.versionNo }}</span>
+                <el-tag size="small" :type="versionStatusEnum.getTagProps(version.status).type">
+                  {{ versionStatusEnum.getLabel(version.status) || version.status }}
                 </el-tag>
-                <el-tag size="small" :type="effectiveModeEnum.getTagProps(change.mode).type">
-                  {{ effectiveModeEnum.getLabel(change.mode) }}
-                </el-tag>
-              </div>
-              <div class="muted">
-                {{ change.lines.length }} 行 · {{ change.initiator }}
+                <span class="muted">底片 {{ copiesOfVersion(version.versionId).length }} 张</span>
               </div>
             </el-timeline-item>
           </el-timeline>
-          <p v-if="!changes.length" class="muted">暂无变更单</p>
+          <p v-if="!versions.length" class="muted">该产品暂无菲林版本。</p>
         </el-card>
       </el-col>
     </el-row>
@@ -89,48 +87,333 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
-import {
-  FilmCenterChangeStatusEnum as changeStatusEnum,
-  FilmCenterEffectiveModeEnum as effectiveModeEnum,
-} from '../enums'
-import { buildTraceTree, filmCenterStore, productChanges } from '../mock'
-import type { TraceNode, TraceNodeKind } from '../mock'
+import { listProductPage } from '@/api/product'
+import { filmModelApi, filmVersionApi, parseFilmPlateSources } from '@/api/product/film'
+import type { FilmPlateRow, FilmPlateSource } from '@/api/product/film'
+import { FilmCopyStatusEnum as copyStatusEnum, FilmVersionStatusEnum as versionStatusEnum } from '@/enums/product/film'
+import { ScreenPlateStatusEnum as plateStatusEnum } from '@/enums/engineering/resource'
+import { filmCenterStore } from '../mock'
 
-const products = computed(() => filmCenterStore.products)
-const selectedProductId = ref(filmCenterStore.ui.focusProductId || filmCenterStore.products[0]?.id || '')
-const tree = computed(() => buildTraceTree(selectedProductId.value))
-const treeKey = computed(() => selectedProductId.value)
-const selectedNode = ref<TraceNode | null>(null)
-const displayNode = computed(() => selectedNode.value || tree.value[0])
-const changes = computed(() => productChanges(selectedProductId.value))
+type TraceKind = 'product' | 'version' | 'style' | 'copy' | 'plate'
+interface TraceNode {
+  key: string
+  label: string
+  kind: TraceKind
+  refId: number | string
+  detail: { label: string; value: string }[]
+  children: TraceNode[]
+}
+interface ProductLite { productId: number; productCode: string; productName: string }
+interface CopyCover { styleId: number; styleNo?: string; name?: string | null; colorNo?: string | null; productId?: number }
+interface CopyRow {
+  copyId: number
+  copyNo: string
+  status: string
+  filmId: number
+  filmVersionId?: number | null
+  filmVersionNo?: number | null
+  requestNo?: string | null
+  receivedTime?: string | null
+  createTime?: string | null
+  covers: CopyCover[]
+}
+interface VersionRow { versionId: number; versionNo: number; status: string; publishedTime?: string | null; createTime?: string | null; styleCount?: number }
+interface PlateWithSources extends FilmPlateRow { sources: FilmPlateSource[] }
 
-const KIND_LABELS: Record<TraceNodeKind, string> = {
+const KIND_LABELS: Record<TraceKind, string> = {
   product: '产品',
-  film: '菲林',
-  style: '色版行',
   version: '版本',
-  change: '变更单',
-  imposition: '拼版',
+  style: '色版行',
   copy: '底片',
   plate: '网版',
 }
 
-function kindLabel(kind: TraceNodeKind): string {
-  return KIND_LABELS[kind]
+const products = ref<ProductLite[]>([])
+const selectedProductId = ref<number | null>(null)
+const ledger = ref<any>(null)
+const copies = ref<CopyRow[]>([])
+const versions = ref<VersionRow[]>([])
+const plates = ref<PlateWithSources[]>([])
+const loading = ref(false)
+const selectedNode = ref<TraceNode | null>(null)
+
+const treeKey = computed(() => selectedProductId.value ?? 0)
+
+const productPlates = computed(() =>
+  plates.value.filter((plate) =>
+    plate.sources.some(
+      (source) =>
+        source.productId === selectedProductId.value ||
+        source.styles.some((style) => style.productId === selectedProductId.value),
+    ),
+  ),
+)
+
+const versionGroups = computed(() => {
+  const groups = new Map<number, { versionId: number; versionNo: number; status: string; styleIds: Set<number>; copies: CopyRow[]; publishedTime?: string | null; createTime?: string | null }>()
+  for (const version of versions.value) {
+    groups.set(version.versionId, {
+      versionId: version.versionId,
+      versionNo: version.versionNo,
+      status: version.status,
+      styleIds: new Set<number>(),
+      copies: [],
+      publishedTime: version.publishedTime,
+      createTime: version.createTime,
+    })
+  }
+  const currentId = ledger.value?.currentVersion?.versionId != null ? Number(ledger.value.currentVersion.versionId) : null
+  if (currentId) {
+    const group = groups.get(currentId)
+    if (group && ledger.value?.styles) for (const style of ledger.value.styles) group.styleIds.add(Number(style.styleId))
+  }
+  for (const copy of copies.value) {
+    const versionId = copy.filmVersionId ?? 0
+    let group = groups.get(versionId)
+    if (!group) {
+      group = { versionId: 0, versionNo: 0, status: '', styleIds: new Set<number>(), copies: [] }
+      groups.set(versionId, group)
+    }
+    group.copies.push(copy)
+    for (const cover of copy.covers) group.styleIds.add(cover.styleId)
+  }
+  return Array.from(groups.values()).sort((left, right) => right.versionNo - left.versionNo)
+})
+
+function findStyle(styleId: number): { styleNo: string; name: string; colorNo: string } {
+  const fromLedger = (ledger.value?.styles || []).find((row: any) => Number(row.styleId) === styleId)
+  if (fromLedger) return { styleNo: String(fromLedger.styleNo || ''), name: String(fromLedger.name || ''), colorNo: String(fromLedger.colorNo || '') }
+  for (const copy of copies.value) {
+    const cover = copy.covers.find((row) => row.styleId === styleId)
+    if (cover) return { styleNo: String(cover.styleNo || ''), name: String(cover.name || ''), colorNo: String(cover.colorNo || '') }
+  }
+  for (const plate of plates.value) {
+    for (const source of plate.sources) {
+      const style = source.styles.find((row) => row.styleId === styleId)
+      if (style) return { styleNo: String(style.styleNo || ''), name: String(style.name || ''), colorNo: String(style.colorNo || '') }
+    }
+  }
+  return { styleNo: `#${styleId}`, name: '', colorNo: '' }
+}
+
+function plateCoversLabel(plate: PlateWithSources): string {
+  return Array.from(
+    new Set(plate.sources.flatMap((source) => source.styles.map((style) => style.styleNo || `#${style.styleId}`))),
+  ).join('、')
+}
+
+function buildTree(): TraceNode[] {
+  const product = ledger.value?.product
+  if (!product || !ledger.value?.hasArchive) return []
+  const root: TraceNode = {
+    key: `product-${product.productId}`,
+    kind: 'product',
+    refId: product.productId,
+    label: `${product.productCode} ${product.productName}`,
+    detail: [
+      { label: '产品编码', value: String(product.productCode || '—') },
+      { label: '产品名称', value: String(product.productName || '—') },
+      { label: '菲林号', value: String(ledger.value?.filmNo || '—') },
+      { label: '版本数', value: String(versions.value.length) },
+      { label: '底片数', value: String(copies.value.length) },
+      { label: '网版数', value: String(productPlates.value.length) },
+    ],
+    children: [],
+  }
+  for (const group of versionGroups.value) {
+    const versionLabel = group.versionId ? `V${group.versionNo}` : '历史片（无版本）'
+    const versionNode: TraceNode = {
+      key: `version-${group.versionId}`,
+      kind: 'version',
+      refId: group.versionId,
+      label: `${versionLabel}${group.status ? ` · ${versionStatusEnum.getLabel(group.status) || group.status}` : ''}`,
+      detail: [
+        { label: '版本', value: versionLabel },
+        { label: '状态', value: group.status ? versionStatusEnum.getLabel(group.status) || group.status : '历史片无版本' },
+        { label: '色版行', value: String(group.styleIds.size) },
+        { label: '底片', value: String(group.copies.length) },
+        { label: '发布/创建', value: String(group.publishedTime || group.createTime || '—') },
+      ],
+      children: [],
+    }
+    const styleIds = Array.from(group.styleIds).sort((left, right) => left - right)
+    for (const styleId of styleIds) {
+      const style = findStyle(styleId)
+      const styleCopies = group.copies.filter((copy) => copy.covers.some((cover) => cover.styleId === styleId))
+      const styleNode: TraceNode = {
+        key: `style-${group.versionId}-${styleId}`,
+        kind: 'style',
+        refId: styleId,
+        label: `${style.styleNo} ${style.name}`.trim(),
+        detail: [
+          { label: '色版号', value: style.styleNo || `#${styleId}` },
+          { label: '名称', value: style.name || '—' },
+          { label: '色号', value: style.colorNo || '—' },
+          { label: '来源版本', value: versionLabel },
+          { label: '底片', value: String(styleCopies.length) },
+        ],
+        children: [],
+      }
+      for (const copy of styleCopies) {
+        const copyPlates = productPlates.value.filter((plate) =>
+          plate.sources.some(
+            (source) => source.copyId === copy.copyId && source.styles.some((row) => row.styleId === styleId),
+          ),
+        )
+        const copyNode: TraceNode = {
+          key: `copy-${copy.copyId}-${styleId}`,
+          kind: 'copy',
+          refId: copy.copyId,
+          label: `${copy.copyNo}${copyPlates.length ? ` · ${copyPlates.length} 块网版` : ' · 未晒版'}`,
+          detail: [
+            { label: '片号', value: copy.copyNo },
+            { label: '状态', value: copyStatusEnum.getLabel(copy.status) || copy.status },
+            { label: '来源版本', value: copy.filmVersionNo ? `V${copy.filmVersionNo}` : '历史片无版本' },
+            { label: '请求单', value: copy.requestNo || '—' },
+            { label: '覆盖色版', value: copy.covers.map((cover) => cover.styleNo || `#${cover.styleId}`).join('、') || '—' },
+            { label: '回片时间', value: copy.receivedTime || '—' },
+            { label: '登记时间', value: copy.createTime || '—' },
+          ],
+          children: [],
+        }
+        for (const plate of copyPlates) {
+          copyNode.children.push({
+            key: `plate-${plate.plateId}-${copy.copyId}-${styleId}`,
+            kind: 'plate',
+            refId: plate.plateId,
+            label: `${plate.plateNo} · ${plateStatusEnum.getLabel(plate.status) || plate.status}`,
+            detail: [
+              { label: '网版号', value: plate.plateNo },
+              { label: '状态', value: plateStatusEnum.getLabel(plate.status) || plate.status },
+              { label: '网框', value: String(plate.frameNo || plate.frameId) },
+              { label: '印刷位置', value: plate.position || '—' },
+              { label: '放行时间', value: plate.releasedTime || '—' },
+              { label: '洗版时间', value: plate.washedTime || '—' },
+              { label: '实际覆盖色版', value: plateCoversLabel(plate) || '—' },
+              { label: '来源底片', value: Array.from(new Set(plate.sources.map((source) => source.copyNo))).join('、') || '—' },
+            ],
+            children: [],
+          })
+        }
+        styleNode.children.push(copyNode)
+      }
+      versionNode.children.push(styleNode)
+    }
+    root.children.push(versionNode)
+  }
+  return [root]
+}
+
+const tree = computed<TraceNode[]>(() => buildTree())
+const displayNode = computed<TraceNode | null>(() => selectedNode.value || tree.value[0] || null)
+
+function copiesOfVersion(versionId: number): CopyRow[] {
+  return copies.value.filter((copy) => (copy.filmVersionId ?? 0) === versionId)
 }
 
 function onNodeClick(node: TraceNode) {
   selectedNode.value = node
 }
 
-function onProductChange() {
-  filmCenterStore.ui.focusProductId = selectedProductId.value
-  selectedNode.value = null
+function findNode(nodes: TraceNode[], predicate: (node: TraceNode) => boolean): TraceNode | null {
+  for (const node of nodes) {
+    if (predicate(node)) return node
+    const found = findNode(node.children, predicate)
+    if (found) return found
+  }
+  return null
 }
 
-defineExpose({ selectedProductId, tree, changes, displayNode, onNodeClick, onProductChange })
+async function loadProducts() {
+  try {
+    const result: any = await listProductPage({ pageNum: 1, pageSize: 200 })
+    const rows = result?.data?.records || result?.data?.list || []
+    products.value = rows
+      .map((row: any) => ({
+        productId: Number(row.productId),
+        productCode: String(row.productCode || ''),
+        productName: String(row.productName || ''),
+      }))
+      .filter((row: ProductLite) => row.productId > 0)
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '产品列表加载失败')
+  }
+}
+
+function normalizeCopy(row: any): CopyRow {
+  return {
+    ...row,
+    copyId: Number(row.copyId),
+    filmId: Number(row.filmId),
+    filmVersionId: row.filmVersionId != null ? Number(row.filmVersionId) : null,
+    filmVersionNo: row.filmVersionNo != null && row.filmVersionNo !== '' ? Number(row.filmVersionNo) : null,
+    covers: Array.isArray(row.covers)
+      ? row.covers.map((cover: any) => ({ ...cover, styleId: Number(cover.styleId), productId: cover.productId != null ? Number(cover.productId) : undefined }))
+      : [],
+  }
+}
+
+async function loadProduct(productId: number) {
+  loading.value = true
+  selectedNode.value = null
+  try {
+    const ledgerResult: any = await filmModelApi.productFilmLedger(productId)
+    ledger.value = ledgerResult?.data || null
+    if (!ledger.value?.hasArchive) {
+      versions.value = []
+      copies.value = []
+      plates.value = []
+      return
+    }
+    const filmId = ledger.value?.filmId != null ? Number(ledger.value.filmId) : null
+    const [versionResult, copyResult, plateResult]: any[] = await Promise.all([
+      filmVersionApi.versions(productId, { pageNum: 1, pageSize: 100 }),
+      filmModelApi.copies(filmId ? { filmId, pageNum: 1, pageSize: 100 } : { pageNum: 1, pageSize: 100 }),
+      filmModelApi.plates({ pageNum: 1, pageSize: 200 }),
+    ])
+    versions.value = (versionResult?.data?.records || []).map((row: any) => ({
+      versionId: Number(row.versionId),
+      versionNo: Number(row.versionNo),
+      status: String(row.status),
+      styleCount: row.styleCount != null ? Number(row.styleCount) : undefined,
+      publishedTime: row.publishedTime ?? null,
+      createTime: row.createTime ?? null,
+    }))
+    copies.value = (copyResult?.data?.records || []).map(normalizeCopy)
+    plates.value = ((plateResult?.data?.records || []) as FilmPlateRow[]).map((row) => ({ ...row, sources: parseFilmPlateSources(row) }))
+  } catch (error: any) {
+    ledger.value = null
+    versions.value = []
+    copies.value = []
+    plates.value = []
+    ElMessage.warning(error?.message || '整链数据加载失败')
+  } finally {
+    loading.value = false
+  }
+  const focusCopyId = Number(filmCenterStore.ui.focusCopyId || 0)
+  if (focusCopyId) {
+    const node = findNode(tree.value, (item) => item.kind === 'copy' && Number(item.refId) === focusCopyId)
+    if (node) selectedNode.value = node
+  }
+}
+
+function onProductChange() {
+  filmCenterStore.ui.focusProductId = selectedProductId.value ? String(selectedProductId.value) : ''
+  if (selectedProductId.value) void loadProduct(selectedProductId.value)
+}
+
+onMounted(async () => {
+  await loadProducts()
+  const focus = Number(filmCenterStore.ui.focusProductId || 0)
+  const target = products.value.some((row) => row.productId === focus) ? focus : products.value[0]?.productId ?? null
+  selectedProductId.value = target
+  if (target) await loadProduct(target)
+})
+
+defineExpose({ selectedProductId, products, tree, versions, ledger, displayNode, onNodeClick, onProductChange })
 </script>
 
 <style scoped>
@@ -170,7 +453,7 @@ defineExpose({ selectedProductId, tree, changes, displayNode, onNodeClick, onPro
   gap: 8px;
   flex-wrap: wrap;
 }
-.change-no {
+.version-no {
   font-weight: 600;
   color: #303133;
 }

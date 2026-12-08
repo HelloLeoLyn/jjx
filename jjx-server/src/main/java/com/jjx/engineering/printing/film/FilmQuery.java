@@ -478,13 +478,24 @@ public class FilmQuery {
         return count == null ? 0L : count;
     }
 
-    Map<Long, Integer> copyStyleCounts(Collection<Long> copyIds) {
-        Map<Long, Integer> found = new LinkedHashMap<>();
+    /**
+     * 实体片覆盖色版（任务码 dev-20261208-149）：列表直接回填覆盖色版与所属产品。
+     * 读模型三表 JOIN：film_copy_style（PK copy_id,style_id）→ style（PK）→ product（PK），
+     * 只在 copy_id IN 的有限集合上关联；用于列表展示，不做任何写入。
+     */
+    Map<Long, List<Map<String, Object>>> coversOfCopies(Collection<Long> copyIds) {
+        Map<Long, List<Map<String, Object>>> found = new LinkedHashMap<>();
         if (copyIds == null || copyIds.isEmpty()) return found;
-        for (Map<String, Object> row : jdbc.queryForList(
-                "SELECT copy_id AS copyId, COUNT(*) AS c FROM film_copy_style WHERE copy_id IN ("
-                        + marks(copyIds.size()) + ") GROUP BY copy_id", copyIds.toArray()))
-            found.put(((Number) row.get("copyId")).longValue(), ((Number) row.get("c")).intValue());
+        for (Map<String, Object> row : jdbc.queryForList("""
+                SELECT cs.copy_id AS copyId, s.style_id AS styleId, s.style_no AS styleNo, s.name,
+                       s.color_no AS colorNo, s.product_id AS productId,
+                       p.product_code AS productCode, p.product_name AS productName
+                  FROM film_copy_style cs
+                  JOIN style s ON s.style_id=cs.style_id
+                  LEFT JOIN product p ON p.product_id=s.product_id
+                 WHERE cs.copy_id IN (""" + marks(copyIds.size()) + ") ORDER BY cs.copy_id, s.style_no",
+                copyIds.toArray()))
+            found.computeIfAbsent(((Number) row.get("copyId")).longValue(), key -> new ArrayList<>()).add(row);
         return found;
     }
 

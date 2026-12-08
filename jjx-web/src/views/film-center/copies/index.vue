@@ -2,33 +2,82 @@
   <div class="app-container film-center-page">
     <FilmPageHeader
       title="底片"
-      desc="按色版行或拼版出片；覆盖色版可跨产品，来源版本与变更记录随片保存。列表可筛选，详情可追溯已晒网版。"
+      desc="按版本 + 所选色版行出片；覆盖色版写入实体片来源，列表与详情可追溯来源版本、请求单与已晒网版。"
       active="copies"
     />
 
-    <el-button type="primary" class="issue-button" @click="issueVisible = true">新建底片 / 出片</el-button>
+    <el-button type="primary" class="issue-button" :loading="issueLoading" @click="openIssue">新建底片 / 出片</el-button>
     <AppDialog v-model="issueVisible" title="底片出片" width="min(1180px, 96vw)" destroy-on-close>
-      <FilmIssuePanel @created="onIssued" />
+      <div v-loading="issueLoading">
+        <el-form label-width="96px" class="issue-form">
+          <el-form-item label="产品">
+            <el-select v-model="issueProductId" filterable placeholder="选择产品" style="width: 320px" @change="onIssueProductChange">
+              <el-option
+                v-for="product in products"
+                :key="product.productId"
+                :label="`${product.productCode} ${product.productName}`"
+                :value="product.productId"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="来源版本">
+            <el-select v-model="issueVersionId" placeholder="选择已发布版本" style="width: 320px" :disabled="!issueVersions.length" @change="onIssueVersionChange">
+              <el-option
+                v-for="version in issueVersions"
+                :key="version.versionId"
+                :label="`V${version.versionNo} · ${versionStatusEnum.getLabel(version.status)}`"
+                :value="version.versionId"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="出片数量">
+            <el-input-number v-model="issueQuantity" :min="1" :max="5000" controls-position="right" />
+            <span class="muted unit">张</span>
+          </el-form-item>
+          <el-form-item label="说明">
+            <el-input v-model="issueRemark" maxlength="500" show-word-limit placeholder="选填" style="width: 420px" />
+          </el-form-item>
+        </el-form>
+        <template v-if="issueStyles.length">
+          <div class="cover-title">本次覆盖色版（按实际选择写入实体片来源，未勾选的不出片）</div>
+          <el-checkbox-group v-model="issueSelectedStyles" class="issue-covers">
+            <el-checkbox v-for="style in issueStyles" :key="style.styleId" :value="style.styleId">
+              {{ style.styleNo }} {{ style.name }}
+              <span class="muted">{{ style.colorNo }}</span>
+            </el-checkbox>
+          </el-checkbox-group>
+        </template>
+        <p v-else-if="!issueLoading" class="muted">
+          {{ issueProductId ? '该产品暂无可出片的已发布版本，请先在产品菲林页建档发布。' : '请选择产品。' }}
+        </p>
+      </div>
+      <template #footer>
+        <el-button :disabled="issueSubmitting" @click="issueVisible = false">取消</el-button>
+        <el-button type="primary" :loading="issueSubmitting" :disabled="!issueFilmId || !issueSelectedStyles.length" @click="submitIssue">
+          按版本出片
+        </el-button>
+      </template>
     </AppDialog>
+
     <el-card shadow="never" class="filter-card">
       <el-form inline>
         <el-form-item label="产品">
-          <el-select v-model="productFilter" clearable placeholder="全部产品" style="width: 240px">
+          <el-select v-model="productFilter" clearable filterable placeholder="全部产品" style="width: 240px">
             <el-option
               v-for="product in products"
-              :key="product.id"
-              :label="`${product.code} ${product.name}`"
-              :value="product.id"
+              :key="product.productId"
+              :label="`${product.productCode} ${product.productName}`"
+              :value="product.productId"
             />
           </el-select>
         </el-form-item>
         <el-form-item label="状态">
-          <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 140px">
-            <el-option v-for="item in copyStateEnum.items" :key="item.value" :label="item.label" :value="item.value" />
+          <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 150px">
+            <el-option v-for="item in copyStatusEnum.items" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
         </el-form-item>
         <el-form-item label="关键字">
-          <el-input v-model="keyword" clearable placeholder="片号 / 色版号" style="width: 200px" />
+          <el-input v-model="keyword" clearable placeholder="片号 / 色版号 / 请求单" style="width: 220px" />
         </el-form-item>
         <el-form-item>
           <el-button @click="reset">重置</el-button>
@@ -36,106 +85,102 @@
       </el-form>
     </el-card>
 
-    <el-card shadow="never">
+    <el-card shadow="never" v-loading="loading">
       <template #header>
-        <div class="card-title">底片列表 <span class="muted">共 {{ filtered.length }} 张（演示）</span></div>
+        <div class="card-title">
+          底片列表 <span class="muted">共 {{ filtered.length }} 张<span v-if="copiesTotal > copies.length">（最近 {{ copies.length }} / {{ copiesTotal }}）</span></span>
+        </div>
       </template>
-      <el-table :data="filtered" border stripe size="small" row-key="id">
-        <el-table-column prop="no" label="片号" width="140" />
+      <el-table :data="filtered" border stripe size="small" row-key="copyId">
+        <el-table-column prop="copyNo" label="片号" width="150" />
         <el-table-column label="产品" width="150">
           <template #default="{ row }">{{ coveredProductLabel(row.covers) }}</template>
         </el-table-column>
-        <el-table-column label="覆盖色版" min-width="280">
+        <el-table-column label="覆盖色版" min-width="290">
           <template #default="{ row }">
             <div class="cover-list">
-              <el-tag v-for="cover in row.covers" :key="`${row.id}-${cover.styleId}`" size="small" class="cover-tag">
-                {{ styleName(cover.styleId) }} · V{{ cover.versionNo }}
+              <el-tag v-for="cover in row.covers" :key="`${row.copyId}-${cover.styleId}`" size="small" class="cover-tag">
+                {{ cover.styleNo || `#${cover.styleId}` }}
+                <template v-if="row.filmVersionNo"> · V{{ row.filmVersionNo }}</template>
               </el-tag>
+              <span v-if="!row.covers.length" class="muted">未记录覆盖色版</span>
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="版本" width="88" align="center">
-          <template #default="{ row }">{{ copyVersionLabel(row) }}</template>
+        <el-table-column label="来源版本" width="100" align="center">
+          <template #default="{ row }">{{ row.filmVersionNo ? `V${row.filmVersionNo}` : '—' }}</template>
         </el-table-column>
-        <el-table-column label="来源" min-width="210">
+        <el-table-column label="请求单" width="160">
+          <template #default="{ row }">{{ row.requestNo || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="100" align="center">
           <template #default="{ row }">
-            <span>{{ row.sourceLabel }}</span>
-            <el-tag v-if="row.sourceChangeNo" size="small" type="warning" class="change-tag">
-              {{ row.sourceChangeNo }}
+            <el-tag size="small" :type="copyStatusEnum.getTagProps(row.status).type">
+              {{ copyStatusEnum.getLabel(row.status) || row.status }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="82" align="center">
-          <template #default="{ row }">
-            <el-tag size="small" :type="copyStateEnum.getTagProps(row.status).type">
-              {{ copyStateEnum.getLabel(row.status) }}
-            </el-tag>
-          </template>
+        <el-table-column label="登记时间" width="160">
+          <template #default="{ row }">{{ row.createTime || '—' }}</template>
         </el-table-column>
-        <el-table-column prop="createdAt" label="登记时间" width="160" />
-        <el-table-column label="操作" width="100" fixed="right">
+        <el-table-column label="操作" width="90" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDetail(row)">详情</el-button>
           </template>
         </el-table-column>
       </el-table>
-      <p class="table-note">
-        演示值：状态、位置、来源均为 mock；「本次新增」由出片页写入模块内状态，刷新后回到种子数据。
+      <p v-if="!loading && !filtered.length" class="muted empty">
+        没有符合条件的底片；可用「新建底片 / 出片」按版本与所选色版行出片。
       </p>
     </el-card>
 
-    <el-drawer v-model="detailVisible" title="底片详情" size="600px" append-to-body>
+    <el-drawer v-model="detailVisible" title="底片详情" size="640px" append-to-body destroy-on-close>
       <template v-if="activeCopy">
-        <el-descriptions :column="2" border size="small">
-          <el-descriptions-item label="片号">{{ activeCopy.no }}</el-descriptions-item>
+        <el-descriptions :column="2" border size="small" v-loading="detailLoading">
+          <el-descriptions-item label="片号">{{ activeCopy.copyNo }}</el-descriptions-item>
           <el-descriptions-item label="状态">
-            <el-tag size="small" :type="copyStateEnum.getTagProps(activeCopy.status).type">
-              {{ copyStateEnum.getLabel(activeCopy.status) }}
+            <el-tag size="small" :type="copyStatusEnum.getTagProps(activeCopy.status).type">
+              {{ copyStatusEnum.getLabel(activeCopy.status) || activeCopy.status }}
             </el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="产品">{{ coveredProductLabel(activeCopy.covers) }}</el-descriptions-item>
-          <el-descriptions-item label="存放位置">{{ activeCopy.location }}</el-descriptions-item>
-          <el-descriptions-item label="来源" :span="2">{{ activeCopy.sourceLabel }}</el-descriptions-item>
-          <el-descriptions-item v-if="activeCopy.sourceChangeNo" label="来源变更单" :span="2">
-            {{ activeCopy.sourceChangeNo }}
-          </el-descriptions-item>
-          <el-descriptions-item label="登记时间" :span="2">{{ activeCopy.createdAt }}</el-descriptions-item>
+          <el-descriptions-item label="来源版本">{{ detailVersionLabel }}</el-descriptions-item>
+          <el-descriptions-item label="来源档案">{{ detailFilmLabel }}</el-descriptions-item>
+          <el-descriptions-item label="请求单">{{ activeCopy.requestNo || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="登记时间">{{ activeCopy.createTime || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="回片时间">{{ activeCopy.receivedTime || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="存放位置">{{ activeCopy.location || '—' }}</el-descriptions-item>
         </el-descriptions>
 
         <h4>覆盖色版行</h4>
-        <el-table :data="activeCopy.covers" size="small" border>
-          <el-table-column label="色版号" width="132">
-            <template #default="{ row }">{{ styleById(row.styleId)?.styleNo || row.styleId }}</template>
-          </el-table-column>
-          <el-table-column label="名称" width="110">
-            <template #default="{ row }">{{ styleById(row.styleId)?.name || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="色号" width="90">
-            <template #default="{ row }">{{ styleById(row.styleId)?.colorNo || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="版本" width="76" align="center">
-            <template #default="{ row }">V{{ row.versionNo }}</template>
-          </el-table-column>
-          <el-table-column label="来源变更单">
-            <template #default="{ row }">{{ changeNoFor(row.styleId, row.versionNo) }}</template>
-          </el-table-column>
+        <el-table :data="detailCovers" size="small" border>
+          <el-table-column prop="productLabel" label="产品" min-width="130" />
+          <el-table-column prop="styleNo" label="色版号" width="120" />
+          <el-table-column prop="name" label="名称" width="110" />
+          <el-table-column prop="colorNo" label="色号" width="90" />
+          <el-table-column prop="versionLabel" label="版本" width="76" align="center" />
         </el-table>
+        <p v-if="!detailCovers.length" class="muted">未记录覆盖色版（历史片缺少来源快照）。</p>
 
         <h4>已晒网版</h4>
-        <el-table :data="copyPlates" size="small" border>
-          <el-table-column prop="no" label="网版号" width="140" />
-          <el-table-column label="状态" width="96">
+        <el-table :data="copyPlates" size="small" border v-loading="platesLoading">
+          <el-table-column prop="plateNo" label="网版号" width="150" />
+          <el-table-column label="状态" width="110">
             <template #default="{ row }">
-              <el-tag size="small" :type="plateStateEnum.getTagProps(row.status).type">
-                {{ plateStateEnum.getLabel(row.status) }}
+              <el-tag size="small" :type="plateStatusEnum.getTagProps(row.status).type">
+                {{ plateStatusEnum.getLabel(row.status) || row.status }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="createdAt" label="晒版时间" />
+          <el-table-column label="实际覆盖色版" min-width="180">
+            <template #default="{ row }">{{ row.coveredStyleLabels.join('、') || '—' }}</template>
+          </el-table-column>
         </el-table>
-        <p v-if="!copyPlates.length" class="muted">尚未用这张片晒版。</p>
+        <p v-if="!platesLoading && !copyPlates.length" class="muted">尚未用这张片晒版。</p>
 
         <div class="drawer-actions">
+          <el-button v-if="activeCopy.status === copyStatusEnum.REQUESTED.value" type="primary" :loading="receiving" @click="receiveCopy">
+            确认回片
+          </el-button>
           <el-button type="primary" plain @click="openTrace">整链追溯</el-button>
           <el-button @click="goPlates">去晒版</el-button>
         </div>
@@ -145,77 +190,379 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
-import FilmIssuePanel from '../components/FilmIssuePanel.vue'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
-import {
-  FilmCenterCopyStateEnum as copyStateEnum,
-  FilmCenterPlateStateEnum as plateStateEnum,
-} from '../enums'
-import {
-  copyVersionLabel,
-  coveredProductIds,
-  coveredProductLabel,
-  filmCenterStore,
-  productById,
-  styleById,
-} from '../mock'
-import type { FilmCopy } from '../mock'
+import { listProductPage } from '@/api/product'
+import { filmModelApi, filmVersionApi, parseFilmPlateSources } from '@/api/product/film'
+import type { FilmPlateRow, FilmPlateSource } from '@/api/product/film'
+import { FilmCopyStatusEnum as copyStatusEnum, FilmVersionStatusEnum as versionStatusEnum } from '@/enums/product/film'
+import { ScreenPlateStatusEnum as plateStatusEnum } from '@/enums/engineering/resource'
+import { filmCenterStore } from '../mock'
 import { useFilmCenterNav } from '../nav'
 
-const { go } = useFilmCenterNav()
-const issueVisible = ref(!!filmCenterStore.ui.pendingIssueStyleId)
-watch(() => filmCenterStore.ui.pendingIssueStyleId, (id) => { if (id) issueVisible.value = true })
-function onIssued(copy: FilmCopy) {
-  issueVisible.value = false
-  activeCopyId.value = copy.id
-  productFilter.value = ''
+interface ProductLite { productId: number; productCode: string; productName: string }
+interface CopyCover {
+  styleId: number
+  styleNo?: string
+  name?: string | null
+  colorNo?: string | null
+  productId?: number
+  productCode?: string | null
+  productName?: string | null
 }
-const products = computed(() => filmCenterStore.products)
-const productFilter = ref(filmCenterStore.ui.focusProductId || '')
+interface CopyRow {
+  copyId: number
+  copyNo: string
+  status: string
+  location?: string | null
+  filmId: number
+  filmNo?: string | null
+  filmName?: string | null
+  filmVersionId?: number | null
+  filmVersionNo?: number | null
+  requestId?: number | null
+  requestNo?: string | null
+  revision: number
+  createTime?: string | null
+  receivedTime?: string | null
+  covers: CopyCover[]
+}
+interface IssueVersion { versionId: number; versionNo: number; status: string }
+interface IssueStyle { styleId: number; styleNo: string; name: string; colorNo: string }
+interface PlateWithSources extends FilmPlateRow { sources: FilmPlateSource[]; coveredStyleLabels: string[] }
+
+const PAGE_SIZE = 100
+const { go } = useFilmCenterNav()
+
+const products = ref<ProductLite[]>([])
+const copies = ref<CopyRow[]>([])
+const copiesTotal = ref(0)
+const loading = ref(false)
+const productFilter = ref<number | ''>('')
 const statusFilter = ref('')
 const keyword = ref('')
-const detailVisible = ref(false)
-const activeCopyId = ref('')
+const pendingStyleId = ref(Number(filmCenterStore.ui.pendingIssueStyleId || 0) || 0)
+filmCenterStore.ui.pendingIssueStyleId = ''
 
 const filtered = computed(() =>
-  filmCenterStore.copies.filter((copy) => {
-    if (productFilter.value && !coveredProductIds(copy.covers).includes(productFilter.value)) return false
-    if (statusFilter.value && copy.status !== statusFilter.value) return false
-    if (keyword.value.trim()) {
-      const text = keyword.value.trim().toLowerCase()
-      const styleText = copy.covers.map((cover) => styleById(cover.styleId)?.styleNo || '').join(' ')
-      if (!`${copy.no} ${styleText}`.toLowerCase().includes(text)) return false
-    }
-    return true
+  copies.value.filter((row) => {
+    if (productFilter.value && !row.covers.some((cover) => cover.productId === productFilter.value)) return false
+    if (statusFilter.value && row.status !== statusFilter.value) return false
+    const text = keyword.value.trim().toLowerCase()
+    if (!text) return true
+    const styleText = row.covers.map((cover) => cover.styleNo || '').join(' ')
+    return `${row.copyNo} ${row.requestNo || ''} ${styleText}`.toLowerCase().includes(text)
   })
 )
 
-const activeCopy = computed(() => filmCenterStore.copies.find((copy) => copy.id === activeCopyId.value))
-const copyPlates = computed(() =>
-  activeCopy.value ? filmCenterStore.plates.filter((plate) => plate.copyId === activeCopy.value?.id) : []
-)
-
-function productLabel(productId: string): string {
-  const product = productById(productId)
-  return product ? `${product.code} ${product.name}` : productId
+function productLabelOf(productId?: number): string {
+  if (!productId) return '—'
+  const product = products.value.find((row) => row.productId === productId)
+  return product ? `${product.productCode} ${product.productName}` : `#${productId}`
 }
 
-function styleName(styleId: string): string {
-  return styleById(styleId)?.styleNo || styleId
+function coverProductLabel(cover: CopyCover): string {
+  if (cover.productCode || cover.productName) return [cover.productCode, cover.productName].filter(Boolean).join(' ')
+  return productLabelOf(cover.productId)
 }
 
-function changeNoFor(styleId: string, versionNo: number): string {
-  const change = filmCenterStore.changes.find(
-    (row) => row.lines.some((line) => line.styleId === styleId && line.newVersion === versionNo)
-  )
-  return change?.no || '—'
+function coveredProductLabel(covers: CopyCover[]): string {
+  const labels = Array.from(new Set(covers.map((cover) => coverProductLabel(cover)).filter((label) => label && label !== '—')))
+  return labels.length ? labels.join(' / ') : '—'
 }
 
-function openDetail(copy: FilmCopy) {
-  activeCopyId.value = copy.id
+function normalizeCopy(row: any): CopyRow {
+  return {
+    ...row,
+    copyId: Number(row.copyId),
+    filmId: Number(row.filmId),
+    filmVersionId: row.filmVersionId != null ? Number(row.filmVersionId) : null,
+    filmVersionNo: row.filmVersionNo != null && row.filmVersionNo !== '' ? Number(row.filmVersionNo) : null,
+    revision: Number(row.revision ?? 0),
+    covers: Array.isArray(row.covers)
+      ? row.covers.map((cover: any) => ({
+          ...cover,
+          styleId: Number(cover.styleId),
+          productId: cover.productId != null ? Number(cover.productId) : undefined,
+        }))
+      : [],
+  }
+}
+
+async function loadProducts() {
+  try {
+    const result: any = await listProductPage({ pageNum: 1, pageSize: 200 })
+    const rows = result?.data?.records || result?.data?.list || []
+    products.value = rows
+      .map((row: any) => ({
+        productId: Number(row.productId),
+        productCode: String(row.productCode || ''),
+        productName: String(row.productName || ''),
+      }))
+      .filter((row: ProductLite) => row.productId > 0)
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '产品列表加载失败')
+  }
+}
+
+async function loadCopies() {
+  loading.value = true
+  try {
+    const result: any = await filmModelApi.copies({ pageNum: 1, pageSize: PAGE_SIZE })
+    copies.value = (result?.data?.records || []).map(normalizeCopy)
+    copiesTotal.value = Number(result?.data?.total || 0)
+  } catch (error: any) {
+    copies.value = []
+    copiesTotal.value = 0
+    ElMessage.warning(error?.message || '底片列表加载失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+/* ---------- 出片：版本 + 所选色版行 ---------- */
+const issueVisible = ref(false)
+const issueLoading = ref(false)
+const issueSubmitting = ref(false)
+const issueProductId = ref<number | null>(null)
+const issueVersions = ref<IssueVersion[]>([])
+const issueVersionId = ref<number | null>(null)
+const issueStyles = ref<IssueStyle[]>([])
+const issueSelectedStyles = ref<number[]>([])
+const issueQuantity = ref(1)
+const issueRemark = ref('')
+const issueFilmId = ref<number | null>(null)
+
+function newOperationId(): string {
+  return 'fc-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
+}
+
+async function openIssue() {
+  issueVisible.value = true
+  issueLoading.value = true
+  try {
+    if (!products.value.length) await loadProducts()
+    const focus = Number(filmCenterStore.ui.focusProductId || 0)
+    const preferred = products.value.some((row) => row.productId === focus) ? focus : products.value[0]?.productId ?? null
+    issueProductId.value = preferred
+    const preset = pendingStyleId.value
+    pendingStyleId.value = 0
+    await loadIssueVersions(preferred, preset)
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '出片数据加载失败')
+  } finally {
+    issueLoading.value = false
+  }
+}
+
+async function loadIssueVersions(productId: number | null, presetStyleId = 0) {
+  issueVersions.value = []
+  issueVersionId.value = null
+  issueStyles.value = []
+  issueSelectedStyles.value = []
+  issueFilmId.value = null
+  if (!productId) return
+  const ledgerResult: any = await filmModelApi.productFilmLedger(productId)
+  const ledger = ledgerResult?.data || null
+  if (!ledger?.hasArchive) return
+  const versionResult: any = await filmVersionApi.versions(productId, { pageNum: 1, pageSize: 50 })
+  const versions = (versionResult?.data?.records || []).filter((row: any) => row.status !== versionStatusEnum.DRAFT.value)
+  issueVersions.value = versions.map((row: any) => ({
+    versionId: Number(row.versionId),
+    versionNo: Number(row.versionNo),
+    status: String(row.status),
+  }))
+  const current = ledger.currentVersion?.versionId != null ? Number(ledger.currentVersion.versionId) : null
+  const target = current && issueVersions.value.some((row) => row.versionId === current) ? current : issueVersions.value[0]?.versionId ?? null
+  issueVersionId.value = target
+  await loadIssueStyles(presetStyleId)
+}
+
+async function loadIssueStyles(presetStyleId = 0) {
+  issueStyles.value = []
+  issueSelectedStyles.value = []
+  issueFilmId.value = null
+  if (!issueProductId.value || !issueVersionId.value) return
+  const result: any = await filmVersionApi.detail(issueProductId.value, issueVersionId.value)
+  const content = result?.data?.content || {}
+  const sourceFilmId = Number(content?.sourceFilm?.filmId || 0)
+  issueFilmId.value = sourceFilmId > 0 ? sourceFilmId : null
+  issueStyles.value = (content.styles || []).map((row: any) => ({
+    styleId: Number(row.styleId),
+    styleNo: String(row.styleNo || ''),
+    name: String(row.name || ''),
+    colorNo: String(row.colorNo || row.inkColor || ''),
+  }))
+  issueSelectedStyles.value =
+    presetStyleId && issueStyles.value.some((row) => row.styleId === presetStyleId)
+      ? [presetStyleId]
+      : issueStyles.value.map((row) => row.styleId)
+}
+
+async function onIssueProductChange() {
+  issueLoading.value = true
+  try {
+    await loadIssueVersions(issueProductId.value)
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '版本加载失败')
+  } finally {
+    issueLoading.value = false
+  }
+}
+
+async function onIssueVersionChange() {
+  issueLoading.value = true
+  try {
+    await loadIssueStyles()
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '版本色版行加载失败')
+  } finally {
+    issueLoading.value = false
+  }
+}
+
+async function submitIssue() {
+  if (!issueFilmId.value || !issueVersionId.value) {
+    ElMessage.warning('请选择可出片的已发布版本')
+    return
+  }
+  const styleIds = [...issueSelectedStyles.value].sort((left, right) => left - right)
+  if (!styleIds.length) {
+    ElMessage.warning('请至少选择一个色版行')
+    return
+  }
+  const quantity = Number(issueQuantity.value)
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 5000) {
+    ElMessage.warning('出片数量必须为 1 至 5000 的整数张')
+    return
+  }
+  issueSubmitting.value = true
+  try {
+    const result: any = await filmModelApi.issueVersion(issueFilmId.value, issueVersionId.value, {
+      quantity,
+      styleIds,
+      operationId: newOperationId(),
+      remark: issueRemark.value.trim() || undefined,
+    })
+    const data = result?.data || {}
+    const copyIds: number[] = Array.isArray(data.copyIds) ? data.copyIds.map(Number) : []
+    ElMessage.success(`已出片 ${copyIds.length || quantity} 张${data.requestNo ? `（${data.requestNo}）` : ''}`)
+    issueVisible.value = false
+    issueQuantity.value = 1
+    issueRemark.value = ''
+    await loadCopies()
+    const first = copies.value.find((row) => copyIds.includes(row.copyId))
+    if (first) await openDetail(first)
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.message || error?.message || '出片失败')
+  } finally {
+    issueSubmitting.value = false
+  }
+}
+
+/* ---------- 列表详情 ---------- */
+const detailVisible = ref(false)
+const activeCopyId = ref<number | null>(null)
+const detail = ref<any>(null)
+const detailLoading = ref(false)
+const receiving = ref(false)
+const copyPlates = ref<PlateWithSources[]>([])
+const platesLoading = ref(false)
+const activeCopy = computed(() => copies.value.find((row) => row.copyId === activeCopyId.value) || null)
+const detailVersionLabel = computed(() => {
+  const versionNo = detail.value?.filmVersionNo ?? activeCopy.value?.filmVersionNo
+  return versionNo ? `V${versionNo}` : detail.value?.versionSource === 'FILM' ? '历史档案（无版本）' : '—'
+})
+const detailFilmLabel = computed(() => {
+  const film = detail.value?.film
+  const filmNo = film?.filmNo || activeCopy.value?.filmNo
+  const filmName = film?.filmName || film?.name || activeCopy.value?.filmName
+  return [filmNo, filmName].filter(Boolean).join(' ') || '—'
+})
+const detailCovers = computed(() => {
+  const copy = activeCopy.value
+  if (!copy) return []
+  const styles = Array.isArray(detail.value?.styles) && detail.value.styles.length ? detail.value.styles : copy.covers
+  return styles.map((style: any) => {
+    const styleId = Number(style.styleId)
+    const cover = copy.covers.find((row) => row.styleId === styleId)
+    return {
+      key: String(styleId),
+      styleId,
+      styleNo: style.styleNo || cover?.styleNo || `#${styleId}`,
+      name: style.name || cover?.name || '—',
+      colorNo: style.colorNo || style.inkColor || cover?.colorNo || '—',
+      productLabel: cover ? coverProductLabel(cover) : '—',
+      versionLabel: copy.filmVersionNo ? `V${copy.filmVersionNo}` : '—',
+    }
+  })
+})
+
+async function openDetail(row: CopyRow) {
+  activeCopyId.value = row.copyId
   detailVisible.value = true
+  await Promise.all([loadCopyDetail(row.copyId), loadCopyPlates(row.copyId)])
+}
+
+async function loadCopyDetail(copyId: number) {
+  detailLoading.value = true
+  detail.value = null
+  try {
+    const result: any = await filmModelApi.copyEngineering(copyId)
+    if (activeCopyId.value !== copyId) return
+    detail.value = result?.data || null
+  } catch (error: any) {
+    if (activeCopyId.value === copyId) ElMessage.warning(error?.message || '底片详情加载失败')
+  } finally {
+    if (activeCopyId.value === copyId) detailLoading.value = false
+  }
+}
+
+async function loadCopyPlates(copyId: number) {
+  platesLoading.value = true
+  try {
+    const result: any = await filmModelApi.plates({ pageNum: 1, pageSize: 200 })
+    copyPlates.value = ((result?.data?.records || []) as FilmPlateRow[])
+      .map((row) => {
+        const sources = parseFilmPlateSources(row)
+        const matched = sources.filter((source) => source.copyId === copyId)
+        const coveredStyleLabels = Array.from(
+          new Set(matched.flatMap((source) => source.styles.map((style) => style.styleNo || `#${style.styleId}`))),
+        )
+        return { ...row, sources, coveredStyleLabels }
+      })
+      .filter((row) => row.sources.some((source) => source.copyId === copyId))
+  } catch {
+    copyPlates.value = []
+  } finally {
+    platesLoading.value = false
+  }
+}
+
+async function receiveCopy() {
+  const copy = activeCopy.value
+  if (!copy) return
+  if (!copy.requestId) {
+    ElMessage.warning('该底片没有关联出片申请，无法回片')
+    return
+  }
+  receiving.value = true
+  try {
+    await filmModelApi.receive(copy.filmId, Number(copy.requestId), {
+      operationId: newOperationId(),
+      copies: [{ copyId: copy.copyId, expectedRevision: copy.revision }],
+    })
+    ElMessage.success('已确认回片，可通过晒版使用这张底片')
+    await loadCopies()
+    await loadCopyDetail(copy.copyId)
+    await loadCopyPlates(copy.copyId)
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.message || error?.message || '回片失败')
+  } finally {
+    receiving.value = false
+  }
 }
 
 function reset() {
@@ -225,24 +572,79 @@ function reset() {
 }
 
 function openTrace() {
-  if (!activeCopy.value) return
-  filmCenterStore.ui.focusProductId = coveredProductIds(activeCopy.value.covers)[0] || ''
-  filmCenterStore.ui.focusCopyId = activeCopy.value.id
+  const copy = activeCopy.value
+  if (!copy) return
+  filmCenterStore.ui.focusProductId = String(copy.covers[0]?.productId || '')
+  filmCenterStore.ui.focusCopyId = String(copy.copyId)
+  detailVisible.value = false
   go('/film-center/trace')
 }
 
 function goPlates() {
-  if (!activeCopy.value) return
-  filmCenterStore.ui.focusProductId = coveredProductIds(activeCopy.value.covers)[0] || ''
-  filmCenterStore.ui.focusCopyId = activeCopy.value.id
+  const copy = activeCopy.value
+  if (!copy) return
+  filmCenterStore.ui.focusProductId = String(copy.covers[0]?.productId || '')
+  filmCenterStore.ui.focusCopyId = String(copy.copyId)
+  detailVisible.value = false
   go('/film-center/plates')
 }
 
-defineExpose({ productFilter, statusFilter, keyword, filtered, openDetail, activeCopy })
+onMounted(async () => {
+  const focus = Number(filmCenterStore.ui.focusProductId || 0)
+  if (focus) productFilter.value = focus
+  await Promise.all([loadProducts(), loadCopies()])
+  if (pendingStyleId.value) await openIssue()
+})
+
+defineExpose({
+  products,
+  copies,
+  productFilter,
+  statusFilter,
+  keyword,
+  filtered,
+  issueVisible,
+  issueProductId,
+  issueVersions,
+  issueVersionId,
+  issueStyles,
+  issueSelectedStyles,
+  issueFilmId,
+  detailVisible,
+  detail,
+  detailVersionLabel,
+  detailFilmLabel,
+  activeCopy,
+  detailCovers,
+  copyPlates,
+  openIssue,
+  loadIssueVersions,
+  submitIssue,
+  openDetail,
+  receiveCopy,
+})
 </script>
 
 <style scoped>
-.issue-button { margin-bottom: 16px; }
+.issue-button {
+  margin-bottom: 16px;
+}
+.issue-form {
+  margin-bottom: 8px;
+}
+.unit {
+  margin-left: 8px;
+}
+.cover-title {
+  margin: 6px 0 10px;
+  font-weight: 600;
+  color: #303133;
+}
+.issue-covers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
 .filter-card {
   margin-bottom: 14px;
 }
@@ -258,15 +660,6 @@ defineExpose({ productFilter, statusFilter, keyword, filtered, openDetail, activ
 .cover-tag {
   margin: 0;
 }
-.change-tag {
-  margin-left: 6px;
-}
-.table-note {
-  margin: 10px 0 0;
-  color: #909399;
-  font-size: 12px;
-  line-height: 18px;
-}
 h4 {
   margin: 18px 0 8px;
   font-weight: 600;
@@ -275,6 +668,9 @@ h4 {
 .muted {
   color: #909399;
   font-size: 12px;
+}
+.empty {
+  margin: 12px 0 0;
 }
 .drawer-actions {
   display: flex;

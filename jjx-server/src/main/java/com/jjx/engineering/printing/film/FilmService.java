@@ -477,11 +477,14 @@ public class FilmService {
         List<Map<String, Object>> rows = query.copies(keyword, status, filmId, size, (page - 1) * size);
         List<Long> ids = new ArrayList<>();
         for (Map<String, Object> row : rows) ids.add(((Number) row.get("copyId")).longValue());
-        Map<Long, Integer> styles = query.copyStyleCounts(ids);
+        Map<Long, List<Map<String, Object>>> covers = query.coversOfCopies(ids);
         List<Map<String, Object>> records = new ArrayList<>(rows.size());
         for (Map<String, Object> row : rows) {
             Map<String, Object> item = new LinkedHashMap<>(row);
-            item.put("styleCount", styles.getOrDefault(((Number) row.get("copyId")).longValue(), 0));
+            List<Map<String, Object>> styles = covers.get(((Number) row.get("copyId")).longValue());
+            if (styles == null) styles = List.of();
+            item.put("covers", styles);
+            item.put("styleCount", styles.size());
             records.add(item);
         }
         Map<String, Object> result = new LinkedHashMap<>();

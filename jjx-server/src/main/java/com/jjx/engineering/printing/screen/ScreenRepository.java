@@ -4,10 +4,7 @@ import com.jjx.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
 @Repository
 @RequiredArgsConstructor
@@ -63,6 +60,52 @@ class ScreenRepository {
             released_time releasedTime,washed_time washedTime,end_reason endReason,create_by createdBy,sources_json sourcesJson,layout
             from engineering_screen_plate where plate_id=? and v2_registered=1
             """ + (lock ? " for update" : ""), id);
+    }
+
+    private static String marks(int size) {
+        return size <= 0 ? "" : "?" + ",?".repeat(size - 1);
+    }
+
+    /**
+     * film-center 网版列表（任务码 dev-20261208-149）：只读，仅实体底片来源的 v2 网版。
+     * 主表按状态/关键字过滤后分页，网框编号按主键批量 IN 回填，不做跨聚合 JOIN。
+     */
+    Map<String,Object> listPlates(String keyword,String status,int pageNum,int pageSize) {
+        StringBuilder where = new StringBuilder(
+                " WHERE v2_registered=1 AND version_id IS NULL AND sources_json IS NOT NULL"
+                + " AND JSON_UNQUOTE(JSON_EXTRACT(sources_json,'$[0].model'))='FILM'");
+        List<Object> args = new ArrayList<>();
+        if (keyword != null && !keyword.isBlank()) {
+            where.append(" AND (plate_no LIKE ? OR CAST(sources_json AS CHAR) LIKE ?)");
+            String like = "%" + keyword.trim() + "%";
+            args.add(like);
+            args.add(like);
+        }
+        if (status != null && !status.isBlank()) {
+            where.append(" AND status=?");
+            args.add(status);
+        }
+        Integer total = db.queryForObject("SELECT COUNT(*) FROM engineering_screen_plate" + where, Integer.class, args.toArray());
+        List<Object> pageArgs = new ArrayList<>(args);
+        pageArgs.add(pageSize);
+        pageArgs.add((pageNum - 1) * pageSize);
+        var rows = db.queryForList("""
+            SELECT plate_id AS plateId, plate_no AS plateNo, frame_id AS frameId, stretch_id AS stretchId,
+                   position, status, sources_json AS sourcesJson, released_by AS releasedBy,
+                   released_time AS releasedTime, washed_time AS washedTime, end_reason AS endReason,
+                   revision, create_by AS createdBy, create_time AS createTime
+              FROM engineering_screen_plate
+            """ + where + " ORDER BY plate_id DESC LIMIT ? OFFSET ?", pageArgs.toArray());
+        var frameIds = rows.stream().map(row -> row.get("frameId")).filter(Objects::nonNull).distinct().toList();
+        Map<Long,Object> frameNos = new HashMap<>();
+        if (!frameIds.isEmpty())
+            for (var frame : db.queryForList("SELECT frame_id AS frameId,frame_no AS frameNo FROM engineering_screen_frame WHERE frame_id IN (" + marks(frameIds.size()) + ")", frameIds.toArray()))
+                frameNos.put(((Number) frame.get("frameId")).longValue(), frame.get("frameNo"));
+        for (var row : rows) row.put("frameNo", frameNos.get(((Number) row.get("frameId")).longValue()));
+        Map<String,Object> result = new LinkedHashMap<>();
+        result.put("records", rows);
+        result.put("total", total == null ? 0 : total);
+        return result;
     }
 
     /** P07/M1：新模型网框分页列表（只读，仅 v2_registered=1）。 */

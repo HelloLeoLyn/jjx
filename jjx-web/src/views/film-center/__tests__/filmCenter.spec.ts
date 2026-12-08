@@ -37,14 +37,44 @@ vi.mock('vue-router', () => ({
   createWebHistory: () => ({}),
 }))
 
-const api = vi.hoisted(() => ({ listProductPage: vi.fn(), createProductArchive: vi.fn(), productFilmLedger: vi.fn() }))
+const api = vi.hoisted(() => ({
+  listProductPage: vi.fn(),
+  createProductArchive: vi.fn(),
+  productFilmLedger: vi.fn(),
+  copies: vi.fn(),
+  plates: vi.fn(),
+  copyEngineering: vi.fn(),
+  versions: vi.fn(),
+  versionDetail: vi.fn(),
+  frames: vi.fn(),
+}))
 vi.mock('@/api/product', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/product')>()),
   listProductPage: api.listProductPage,
 }))
 vi.mock('@/api/product/film', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/product/film')>()
-  return { ...actual, filmModelApi: { ...actual.filmModelApi, createProductArchive: api.createProductArchive, archivedProductIds: vi.fn().mockResolvedValue({ data: [] }), inkHistory: vi.fn().mockResolvedValue({ data: [] }), productFilmLedger: api.productFilmLedger } }
+  return {
+    ...actual,
+    filmModelApi: {
+      ...actual.filmModelApi,
+      createProductArchive: api.createProductArchive,
+      archivedProductIds: vi.fn().mockResolvedValue({ data: [] }),
+      inkHistory: vi.fn().mockResolvedValue({ data: [] }),
+      productFilmLedger: api.productFilmLedger,
+      copies: api.copies,
+      plates: api.plates,
+      copyEngineering: api.copyEngineering,
+    },
+    filmVersionApi: { ...actual.filmVersionApi, versions: api.versions, detail: api.versionDetail },
+  }
+})
+vi.mock('@/api/engineering/resource', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/engineering/resource')>()
+  return {
+    ...actual,
+    engineeringResourceApi: { ...actual.engineeringResourceApi, listPrintFrames: api.frames },
+  }
 })
 
 const global = {
@@ -114,6 +144,12 @@ beforeEach(() => {
     data: { productId: 1, filmNo: 'FL-2612-003', versionNo: 1, status: 'PUBLISHED' },
   })
   api.productFilmLedger.mockReset().mockImplementation((productId: number) => Promise.resolve({ data: ledger(productId) }))
+  api.copies.mockReset().mockResolvedValue({ data: { records: [], total: 0 } })
+  api.plates.mockReset().mockResolvedValue({ data: { records: [], total: 0 } })
+  api.copyEngineering.mockReset().mockResolvedValue({ data: null })
+  api.versions.mockReset().mockResolvedValue({ data: { records: [] } })
+  api.versionDetail.mockReset().mockResolvedValue({ data: { content: { styles: [] } } })
+  api.frames.mockReset().mockResolvedValue({ data: { records: [], total: 0 } })
 })
 
 describe('菲林中心原型', () => {
@@ -284,13 +320,12 @@ describe('菲林中心原型', () => {
     expect(changeNode?.refId).toBe('C-2612-001')
   })
 
-  it('4 个原型页面均可挂载且右上角带「原型 · 演示数据」标记', async () => {
+  it('四页均可挂载且不再显示「原型 · 演示数据」标记', async () => {
     const pages = [Products, Copies, Plates, Trace]
     for (const page of pages) {
       const wrapper = mountPage(page)
-      await nextTick()
-      expect(wrapper.text()).toContain('原型 · 演示数据')
-      expect(wrapper.text()).not.toContain('样式')
+      await flushPromises()
+      expect(wrapper.text()).not.toContain('原型 · 演示数据')
       wrapper.unmount()
     }
   })

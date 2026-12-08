@@ -1,170 +1,216 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ElMessageBox } from 'element-plus'
 import Plates from '../plates/index.vue'
-import { FilmCenterPlateStateEnum as PlateState } from '../enums'
-import { filmCenterStore, resetFilmDemoData } from '../mock'
 
 const push = vi.hoisted(() => vi.fn())
-vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push }),
+  createRouter: () => ({ push: vi.fn(), replace: vi.fn(), beforeEach: vi.fn(), afterEach: vi.fn(), onError: vi.fn() }),
+  createWebHistory: () => ({}),
+}))
+
+const api = vi.hoisted(() => ({
+  listProductPage: vi.fn(),
+  copies: vi.fn(),
+  plates: vi.fn(),
+  frames: vi.fn(),
+  createPlate: vi.fn(),
+  washPlate: vi.fn(),
+  scrapPlate: vi.fn(),
+  plateImpact: vi.fn(),
+  plateDetail: vi.fn(),
+}))
+
+vi.mock('@/api/product', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/product')>()),
+  listProductPage: api.listProductPage,
+}))
+vi.mock('@/api/product/film', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/product/film')>()
+  return {
+    ...actual,
+    filmModelApi: { ...actual.filmModelApi, copies: api.copies, plates: api.plates },
+  }
+})
+vi.mock('@/api/engineering/resource', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/engineering/resource')>()
+  return {
+    ...actual,
+    engineeringResourceApi: {
+      ...actual.engineeringResourceApi,
+      listPrintFrames: api.frames,
+      createPrintPlate: api.createPlate,
+      washPrintPlate: api.washPlate,
+      scrapPrintPlate: api.scrapPlate,
+      printPlateImpact: api.plateImpact,
+      getPrintPlate: api.plateDetail,
+    },
+  }
+})
 
 const global = {
   stubs: {
-    ElDrawer: {
-      props: ['modelValue', 'title'],
-      template: '<section v-if="modelValue" class="plate-drawer"><h3>{{ title }}</h3><slot /></section>',
-    },
+    ElDrawer: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
   },
 }
 
-function stateOf(wrapper: ReturnType<typeof mount>): any {
-  return (wrapper.vm as any).$.setupState
+function stateOf(wrapper: any): any {
+  return wrapper.vm.$.setupState
 }
 
-async function mountPlates() {
-  const wrapper = mount(Plates, { global })
-  await flushPromises()
-  return wrapper
+const plateSources = [
+  {
+    model: 'FILM',
+    copyId: 5,
+    copyNo: 'FC-2612-0001',
+    filmId: 1,
+    filmNo: 'FL-1',
+    filmName: '抽屉盒',
+    filmVersionId: 12,
+    filmVersionNo: 6,
+    productId: 1,
+    styles: [{ styleId: 11, styleNo: 'ST-11', name: '覆黑', colorNo: 'PANTONE-1', productId: 1 }],
+  },
+]
+
+function plateRow(overrides: Record<string, unknown> = {}) {
+  return {
+    plateId: 9,
+    plateNo: 'PL-2612-0001',
+    frameId: 7,
+    frameNo: 'F-7',
+    stretchId: 33,
+    position: '居中',
+    status: 'RELEASED',
+    sourcesJson: JSON.stringify(plateSources),
+    releasedBy: '张三',
+    releasedTime: '2026-12-08 12:00:00',
+    washedTime: null,
+    endReason: null,
+    revision: 2,
+    createBy: '李四',
+    createTime: '2026-12-08 11:00:00',
+    ...overrides,
+  }
 }
 
-function rowByText(wrapper: ReturnType<typeof mount>, text: string) {
-  return wrapper.findAll('.el-table__body .el-table__row').find((row) => row.text().includes(text))
+const availableCopy = {
+  copyId: 5,
+  copyNo: 'FC-2612-0001',
+  status: 'AVAILABLE',
+  filmId: 1,
+  filmVersionNo: 6,
+  covers: [
+    { styleId: 11, styleNo: 'ST-11', name: '覆黑', colorNo: 'PANTONE-1', productId: 1, productCode: 'P-001', productName: '抽屉盒' },
+    { styleId: 12, styleNo: 'ST-12', name: '烫金', colorNo: 'PANTONE-2', productId: 1, productCode: 'P-001', productName: '抽屉盒' },
+  ],
 }
 
-async function clickButton(wrapper: ReturnType<typeof mount>, text: string, label: string) {
-  const row = rowByText(wrapper, text)
-  expect(row).toBeTruthy()
-  const button = row!.findAll('button').find((item) => item.text() === label)
-  expect(button).toBeTruthy()
-  await button!.trigger('click')
+const frameRow = {
+  frameId: 7,
+  frameNo: 'F-7',
+  frameType: '网框',
+  revision: 3,
+  currentPlate: null,
+  currentStretch: { stretchId: 33, mesh: 300, tensionNcm: 20, qualified: true },
 }
 
 beforeEach(() => {
-  resetFilmDemoData()
   push.mockClear()
+  api.listProductPage.mockReset().mockResolvedValue({
+    data: { records: [{ productId: 1, productCode: 'P-001', productName: '抽屉盒' }] },
+  })
+  api.copies.mockReset().mockResolvedValue({ data: { records: [availableCopy], total: 1 } })
+  api.plates.mockReset().mockResolvedValue({ data: { records: [plateRow()], total: 1 } })
+  api.frames.mockReset().mockResolvedValue({ data: { records: [frameRow], total: 1 } })
+  api.createPlate.mockReset().mockResolvedValue({ data: { plateId: 10, plateNo: 'PL-NEW', status: 'PENDING' } })
+  api.washPlate.mockReset().mockResolvedValue({ data: { plateId: 9, status: 'WASHED' } })
+  api.scrapPlate.mockReset().mockResolvedValue({ data: { plateId: 9, status: 'SCRAPPED' } })
+  api.plateImpact.mockReset().mockResolvedValue({
+    data: { gaps: [], orderIds: [], unverified: [], impactToken: 'tok', plateRevision: 2 },
+  })
+  api.plateDetail.mockReset().mockResolvedValue({
+    data: {
+      ...plateRow(),
+      history: [
+        { actionLabel: '制版', description: '制版 PL-2612-0001', operateTime: '2026-12-08 11:00:00', afterStatus: 'PENDING' },
+        { actionLabel: '检验放行', description: '复检合格', operateTime: '2026-12-08 12:00:00', afterStatus: 'RELEASED' },
+      ],
+    },
+  })
 })
 
-describe('网版页定稿', () => {
+describe('网版页接真实后端', () => {
   it('列表显示网版号、覆盖色版、来源底片、状态与放行时间', async () => {
-    const wrapper = await mountPlates()
-    const headers = wrapper.findAll('.el-table__header th').map((th) => th.text())
-    for (const label of ['网版号', '覆盖色版', '来源底片', '状态', '放行时间']) {
-      expect(headers).toContain(label)
-    }
-    const plate = filmCenterStore.plates.find((row) => row.no === 'PL-2612-0001')!
-    expect(wrapper.text()).toContain(plate.no)
-    expect(wrapper.text()).toContain(plate.copyId)
-    expect(wrapper.text()).toContain(plate.releasedAt!)
-    wrapper.unmount()
-  })
-
-  it('详情抽屉显示覆盖色版、来源底片与版本、网版到变更单追溯链', async () => {
-    const wrapper = await mountPlates()
-    await clickButton(wrapper, 'PL-2612-0003', '详情')
+    const wrapper = mount(Plates, { global })
     await flushPromises()
 
-    const drawer = wrapper.find('.plate-drawer')
-    expect(drawer.exists()).toBe(true)
-    const text = drawer.text()
-    expect(text).toContain('网版详情')
-    expect(text).toContain('PL-2612-0003')
-    expect(text).toContain('覆盖色版')
-    expect(text).toContain('ST-2612-0003')
-    expect(text).toContain('深灰')
-    expect(text).toContain('CP-2612-0002')
-    expect(text).toContain('V2')
-    expect(text).toContain('C-2612-001')
-    expect(text).toContain('追溯链')
-    expect(text).toContain('网版 → 底片 → 色版行 → 版本/变更单')
+    expect(api.plates).toHaveBeenCalledTimes(1)
+    const text = wrapper.text()
+    expect(text).toContain('PL-2612-0001')
+    expect(text).toContain('ST-11')
+    expect(text).toContain('FC-2612-0001')
+    expect(text).toContain('已放行')
+    expect(text).toContain('2026-12-08 12:00:00')
+    expect(text).not.toContain('演示')
     wrapper.unmount()
   })
 
-  it('详情可跳到整链追溯并预选产品与来源底片', async () => {
-    const wrapper = await mountPlates()
-    await clickButton(wrapper, 'PL-2612-0001', '详情')
+  it('从可用底片晒版：来源写入所选色版，晒版位置默认居中', async () => {
+    const wrapper = mount(Plates, { global })
     await flushPromises()
-    await wrapper.find('.detail-trace-link').trigger('click')
-
-    expect(push).toHaveBeenCalledWith('/film-center/trace')
-    expect(filmCenterStore.ui.focusCopyId).toBe('CP-2612-0001')
-    expect(wrapper.vm.$.setupState.detailVisible).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('勾选实际覆盖色版生成网版，超出来源底片范围的色版被拒绝', async () => {
-    const wrapper = await mountPlates()
     const state = stateOf(wrapper)
-    const copy = filmCenterStore.copies.find((row) => row.no === 'CP-2612-0001')!
-    expect(state.selectedCopyId).toBe(copy.id)
-    expect(wrapper.findAll('.actual-covers .el-checkbox')).toHaveLength(copy.covers.length)
+    expect(state.availableCopies).toHaveLength(1)
+    expect(state.actualStyleIds).toEqual([11, 12])
 
-    const before = filmCenterStore.plates.length
-    state.actualStyleIds = ['ST-2612-0004']
-    state.expose()
+    state.actualStyleIds = [11]
+    state.selectedFrameId = 7
+    await state.expose()
     await flushPromises()
-    expect(filmCenterStore.plates).toHaveLength(before)
 
-    state.actualStyleIds = ['ST-2612-0002']
-    state.expose()
-    await flushPromises()
-    const created = filmCenterStore.plates[0]
-    expect(created.covers.map((row) => row.styleId)).toEqual(['ST-2612-0002'])
-    expect(filmCenterStore.plates).toHaveLength(before + 1)
+    expect(api.createPlate).toHaveBeenCalledTimes(1)
+    const payload = api.createPlate.mock.calls[0][0]
+    expect(payload.frameId).toBe(7)
+    expect(payload.stretchId).toBe(33)
+    expect(payload.position).toBe('居中')
+    expect(payload.requestId).toBeTruthy()
+    expect(JSON.parse(payload.sourcesJson)).toEqual([{ model: 'FILM', copyId: 5, styles: [{ styleId: 11 }] }])
     wrapper.unmount()
   })
 
-  it('洗版与报废只改状态，来源底片、覆盖色版与放行时间保持不变', async () => {
-    const wrapper = await mountPlates()
-    const plate = filmCenterStore.plates.find((row) => row.no === 'PL-2612-0001')!
-    const snapshot = JSON.stringify({
-      covers: plate.covers,
-      copyId: plate.copyId,
-      createdAt: plate.createdAt,
-      releasedAt: plate.releasedAt,
-    })
-
-    await clickButton(wrapper, plate.no, '洗版')
+  it('洗版只提交状态动作，不动来源与放行时间', async () => {
+    vi.spyOn(ElMessageBox, 'prompt').mockResolvedValue({ value: '换版洗版' } as any)
+    const wrapper = mount(Plates, { global })
     await flushPromises()
-    expect(plate.status).toBe(PlateState.WASHED.value)
-    expect(rowByText(wrapper, plate.no)!.text()).toContain('已洗版')
-    expect(
-      JSON.stringify({
-        covers: plate.covers,
-        copyId: plate.copyId,
-        createdAt: plate.createdAt,
-        releasedAt: plate.releasedAt,
-      })
-    ).toBe(snapshot)
+    const state = stateOf(wrapper)
 
-    await clickButton(wrapper, plate.no, '报废')
+    await state.changePlate(state.filtered[0], 'wash')
     await flushPromises()
-    expect(plate.status).toBe(PlateState.SCRAPPED.value)
-    expect(plate.history?.map((event) => event.to)).toEqual([PlateState.WASHED.value, PlateState.SCRAPPED.value])
-    expect(plate.washedAt).toBeTruthy()
-    expect(plate.scrappedAt).toBeTruthy()
-    expect(
-      JSON.stringify({
-        covers: plate.covers,
-        copyId: plate.copyId,
-        createdAt: plate.createdAt,
-        releasedAt: plate.releasedAt,
-      })
-    ).toBe(snapshot)
+
+    expect(api.washPlate).toHaveBeenCalledTimes(1)
+    const [plateId, payload] = api.washPlate.mock.calls[0]
+    expect(plateId).toBe(9)
+    expect(Object.keys(payload).sort()).toEqual(['expectedRevision', 'impactToken', 'reason', 'requestId'])
+    expect(payload).toMatchObject({ reason: '换版洗版', expectedRevision: 2, impactToken: 'tok' })
+    expect(api.scrapPlate).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
-  it('洗版后详情仍显示原放行时间与来源底片，并记录状态变更', async () => {
-    const wrapper = await mountPlates()
-    const plate = filmCenterStore.plates.find((row) => row.no === 'PL-2612-0002')!
-    await clickButton(wrapper, plate.no, '洗版')
+  it('详情显示实际覆盖色版、来源底片版本与状态记录', async () => {
+    const wrapper = mount(Plates, { global })
     await flushPromises()
-    await clickButton(wrapper, plate.no, '详情')
+    const state = stateOf(wrapper)
+
+    await state.openDetail(state.filtered[0])
     await flushPromises()
 
-    const text = wrapper.find('.plate-drawer').text()
-    expect(text).toContain(plate.releasedAt!)
-    expect(text).toContain(plate.copyId)
-    expect(text).toContain('已洗版')
-    expect(text).toContain('洗版时间')
+    expect(api.plateDetail).toHaveBeenCalledWith(9)
+    expect(state.detailCovers).toHaveLength(1)
+    expect(state.detailCovers[0].styleNo).toBe('ST-11')
+    expect(state.detailCovers[0].versionLabel).toBe('V6')
+    expect(state.traceChains[0]).toMatchObject({ copyNo: 'FC-2612-0001', versionLabel: 'V6' })
+    expect(state.historyItems).toHaveLength(2)
     wrapper.unmount()
   })
 })
