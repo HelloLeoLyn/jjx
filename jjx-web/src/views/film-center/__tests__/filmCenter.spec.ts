@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import Products from '../products/index.vue'
 import Issue from '../components/FilmIssuePanel.vue'
@@ -31,7 +31,21 @@ import type { TraceNode } from '../mock'
 
 const push = vi.hoisted(() => vi.fn())
 
-vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push }),
+  createRouter: () => ({ push: vi.fn(), replace: vi.fn(), beforeEach: vi.fn(), afterEach: vi.fn(), onError: vi.fn() }),
+  createWebHistory: () => ({}),
+}))
+
+const api = vi.hoisted(() => ({ listProductPage: vi.fn(), createProductArchive: vi.fn() }))
+vi.mock('@/api/product', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/product')>()),
+  listProductPage: api.listProductPage,
+}))
+vi.mock('@/api/product/film', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/product/film')>()
+  return { ...actual, filmModelApi: { ...actual.filmModelApi, createProductArchive: api.createProductArchive } }
+})
 
 const global = {
   stubs: {
@@ -66,6 +80,12 @@ function findNode(nodes: TraceNode[], kind: string): TraceNode | undefined {
 beforeEach(() => {
   resetFilmDemoData()
   push.mockClear()
+  api.listProductPage.mockReset().mockResolvedValue({
+    data: { records: [{ productId: 1, productCode: 'P-2612-003', productName: '抽屉盒' }] },
+  })
+  api.createProductArchive.mockReset().mockResolvedValue({
+    data: { filmNo: 'FL-2612-003', versionNo: 1, status: 'PUBLISHED' },
+  })
 })
 
 describe('菲林中心原型', () => {
@@ -260,7 +280,7 @@ describe('菲林中心原型', () => {
     const wrapper = mountPage(Products)
     const state = stateOf(wrapper)
     state.openCreate()
-    await nextTick()
+    await flushPromises()
     expect(state.createVisible).toBe(true)
 
     const image = 'data:image/png;base64,AAAA'
@@ -273,21 +293,22 @@ describe('菲林中心原型', () => {
     state.form.rows[0].image = image
     state.addStyleRow()
     state.form.rows[1].name = '覆红'
+    state.form.rows[1].colorNo = '9002'
     state.form.rows[1].image = image
     state.copyRow(state.form.rows[0])
 
-    state.submitCreate()
-    await nextTick()
+    await state.submitCreate()
 
-    const created = filmCenterStore.products.find((product) => product.id === 'P-2612-003')
-    expect(created).toBeTruthy()
-    expect(created?.filmNo).toBe('FL-2612-003')
-    expect(created?.designImage).toBe(image)
-    expect(productStyles('P-2612-003')).toHaveLength(3)
-    expect(productStyles('P-2612-003').every((style) => style.effectiveVersion === 1)).toBe(true)
-    expect(productStyles('P-2612-003').every((style) => style.image === image)).toBe(true)
-    expect(publishedVersionNo('P-2612-003')).toBe(1)
-    expect(state.selectedProductId).toBe('P-2612-003')
+    expect(api.createProductArchive).toHaveBeenCalledTimes(1)
+    const body = api.createProductArchive.mock.calls[0][0] as FormData
+    expect(JSON.parse(String(body.get('command')))).toMatchObject({
+      productId: 1,
+      filmName: '抽屉盒',
+      styles: [{ name: '覆黑', colorNo: '9001' }, { name: '覆红', colorNo: '9002' }, { name: '覆黑副本', colorNo: '9001' }],
+    })
+    expect(body.getAll('images')).toHaveLength(3)
+    expect(body.get('imageSlots')).toBe('[0,1,2]')
+    expect(state.createVisible).toBe(false)
   })
 
   it('新建菲林：缺产品、缺母图、缺色版图案、缺名称时都拒绝建档', async () => {

@@ -13,7 +13,11 @@ import {
 } from '../mock'
 import type { FilmLayoutRow, TraceNode } from '../mock'
 const push = vi.hoisted(() => vi.fn())
-vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push }),
+  createRouter: () => ({ push: vi.fn(), replace: vi.fn(), beforeEach: vi.fn(), afterEach: vi.fn(), onError: vi.fn() }),
+  createWebHistory: () => ({}),
+}))
 const global = { stubs: {
   AppDialog: { props: ['modelValue', 'title'], template: '<section v-if="modelValue" :aria-label="title"><slot /><slot name="footer" /></section>' },
   ElDrawer: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },

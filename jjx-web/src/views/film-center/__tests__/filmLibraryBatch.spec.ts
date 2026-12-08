@@ -10,8 +10,30 @@ import {
 } from '../mock'
 import type { FilmBatchImage, FilmDraftStyle } from '../mock'
 
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
-beforeEach(resetFilmDemoData)
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  createRouter: () => ({ push: vi.fn(), replace: vi.fn(), beforeEach: vi.fn(), afterEach: vi.fn(), onError: vi.fn() }),
+  createWebHistory: () => ({}),
+}))
+
+const api = vi.hoisted(() => ({ listProductPage: vi.fn(), createProductArchive: vi.fn() }))
+vi.mock('@/api/product', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/product')>()),
+  listProductPage: api.listProductPage,
+}))
+vi.mock('@/api/product/film', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/product/film')>()
+  return { ...actual, filmModelApi: { ...actual.filmModelApi, createProductArchive: api.createProductArchive } }
+})
+beforeEach(() => {
+  resetFilmDemoData()
+  api.listProductPage.mockReset().mockResolvedValue({
+    data: { records: [{ productId: 1, productCode: 'P-2612-003', productName: '抽屉盒' }] },
+  })
+  api.createProductArchive.mockReset().mockResolvedValue({
+    data: { filmNo: 'FL-2612-003', versionNo: 1, status: 'PUBLISHED' },
+  })
+})
 const global = { stubs: {
   AppDialog: {
     props: ['modelValue', 'title'],
@@ -139,10 +161,12 @@ describe('批量图片逐张按稳定行标识分配', () => {
     const { wrapper, state } = await page()
     state.form.productCode = 'P-2612-003'
     state.onProductChange('P-2612-003')
-    state.form.designImage = 'mother'
+    state.form.designImage = 'data:image/png;base64,AAAA'
     state.form.rows[0].name = '黑'
+    state.form.rows[0].colorNo = '9001'
     state.addStyleRow()
     state.form.rows[1].name = '红'
+    state.form.rows[1].colorNo = '9002'
     const [keyA, keyB] = state.form.rows.map((row: FilmDraftStyle) => row.key)
     await button(wrapper, '批量上传图片').trigger('click')
     await flushPromises()
@@ -179,8 +203,12 @@ describe('批量图片逐张按稳定行标识分配', () => {
     selects[1].vm.$emit('update:modelValue', [keyB])
     await button(batch, '应用到色版行').trigger('click')
     expect(state.form.rows.map((row: FilmDraftStyle) => row.image)).toEqual([black, red])
-    state.submitCreate()
-    expect(productStyles('P-2612-003').map((row) => row.image)).toEqual([black, red])
+    await state.submitCreate()
+    expect(api.createProductArchive).toHaveBeenCalledTimes(1)
+    const body = api.createProductArchive.mock.calls[0][0] as FormData
+    expect(JSON.parse(String(body.get('command'))).styles).toHaveLength(2)
+    expect(body.getAll('images')).toHaveLength(2)
+    expect(body.get('imageSlots')).toBe('[0,1]')
     wrapper.unmount()
   })
 })
