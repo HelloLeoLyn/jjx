@@ -54,20 +54,14 @@
           </template>
         </el-table-column>
         <el-table-column label="标题" prop="title" min-width="220" show-overflow-tooltip />
-        <el-table-column label="变更类型" width="100" align="center">
+        <el-table-column label="来源单据" width="190">
           <template #default="{ row }">
-            <span v-if="row.requirementType === 'CHANGE' && row.changeType">{{ changeTypeLabel(row.changeType) }}</span>
+            <span v-if="row.bizNo">{{ sourceDocLabel(row) }}</span>
             <span v-else style="color:#c0c4cc">-</span>
           </template>
         </el-table-column>
-        <el-table-column label="关联业务" width="140">
-          <template #default="{ row }">
-            <span v-if="row.bizNo">{{ row.bizType }}:{{ row.bizNo }}</span>
-            <span v-else style="color:#c0c4cc">-</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="来源" width="80" align="center">
-          <template #default="{ row }">{{ sourceLabel(row.source) }}</template>
+        <el-table-column label="指派给" width="100" align="center">
+          <template #default="{ row }">{{ row.assigneeName || '-' }}</template>
         </el-table-column>
         <el-table-column label="状态" width="90" align="center">
           <template #default="{ row }">
@@ -111,14 +105,13 @@
         <el-descriptions-item label="状态">
           <el-tag :type="statusTag(detail.requirementStatus)" size="small">{{ statusLabel(detail.requirementStatus) }}</el-tag>
         </el-descriptions-item>
-        <el-descriptions-item label="来源">{{ sourceLabel(detail.source) }}</el-descriptions-item>
+        <el-descriptions-item label="来源单据">{{ detail.bizNo ? sourceDocLabel(detail) : '-' }}</el-descriptions-item>
+        <el-descriptions-item label="指派给">{{ detail.assigneeName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="标题" :span="2">{{ detail.title }}</el-descriptions-item>
         <el-descriptions-item label="描述" :span="2">{{ detail.description || '-' }}</el-descriptions-item>
         <template v-if="detail.requirementType === 'CHANGE'">
-          <el-descriptions-item label="变更类型">{{ changeTypeLabel(detail.changeType) || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="是否需要打样">{{ detail.needResample === 1 ? '是' : '否' }}</el-descriptions-item>
           <el-descriptions-item label="切入方式">{{ detail.cutoverMode === 'IMMEDIATE' ? '立即切入' : detail.cutoverMode === 'BATCH' ? '按批切换' : '-' }}</el-descriptions-item>
-          <el-descriptions-item label="是否重打样">{{ detail.needResample === 1 ? '是' : '否' }}</el-descriptions-item>
-          <el-descriptions-item label="版本">{{ detail.versionBefore || '-' }} → {{ detail.versionAfter || '-' }}</el-descriptions-item>
         </template>
         <el-descriptions-item label="申请人">{{ detail.applicantName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="期望完成">{{ detail.expectDate || '-' }}</el-descriptions-item>
@@ -129,6 +122,25 @@
         <el-descriptions-item label="关闭时间">{{ detail.closeTime || '-' }}</el-descriptions-item>
         <el-descriptions-item label="备注" :span="2">{{ detail.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
+      <el-table
+        v-if="detail?.requirementType === 'CHANGE'"
+        :data="detailItems"
+        border
+        size="small"
+        style="margin-top: 12px"
+        empty-text="工程还没录变更明细"
+      >
+        <el-table-column label="模块" width="90">
+          <template #default="{ row }">{{ moduleLabel(row.module) }}</template>
+        </el-table-column>
+        <el-table-column label="动作" width="70">
+          <template #default="{ row }">{{ actionLabel(row.action) }}</template>
+        </el-table-column>
+        <el-table-column label="对象" prop="targetLabel" min-width="120" />
+        <el-table-column label="原值" prop="oldValue" min-width="90" />
+        <el-table-column label="改成" prop="newValue" min-width="140" />
+        <el-table-column label="依据" prop="remark" min-width="100" />
+      </el-table>
       <template #footer>
         <el-button v-if="detail?.requirementType === 'CHANGE'" type="primary" icon="Printer" @click="handlePrint(detail)">打印变更通知</el-button>
         <el-button
@@ -157,30 +169,15 @@ import { RequirementStatusEnum } from '@/enums/biz/RequirementEnum'
 import {
   pageRequirement, getRequirement,
   removeRequirement, submitRequirement, executeRequirement, closeRequirement, upgradeRequirement,
-  markRequirementEffective, listRequirementTypes, listRequirementStatuses,
+  markRequirementEffective, listRequirementItems, listRequirementTypes, listRequirementStatuses,
 } from '@/api/biz/requirement'
 import RequirementForm from './components/RequirementForm.vue'
+import { ChangeActionEnum, ChangeModuleEnum } from '@/views/engineering/change-request/enums'
 
 // ===== 状态选项 =====
 const typeOptions = ref<{ value: string; label: string }[]>([])
 const statusOptions = ref<{ value: number; label: string }[]>([])
 const typeTab = ref('')
-const sourceOptions = [
-  { value: 'CUSTOMER', label: '客户' },
-  { value: 'SALES', label: '销售' },
-  { value: 'QUALITY', label: '品质' },
-  { value: 'ENGINEERING', label: '工程' },
-  { value: 'PRODUCTION', label: '生产' },
-  { value: 'MANAGEMENT', label: '管理' },
-  { value: 'OTHER', label: '其他' },
-]
-const changeTypeOptions = [
-  { value: 'DESIGN', label: '设计改版' },
-  { value: 'PROCESS', label: '工艺调整' },
-  { value: 'MATERIAL', label: '材料变更' },
-  { value: 'DRAWING', label: '图纸更新' },
-  { value: 'OTHER', label: '其他' },
-]
 
 type TagType = 'danger' | 'success' | 'warning' | 'info' | 'primary'
 function typeLabel(v?: string) { return typeOptions.value.find(t => t.value === v)?.label || v || '-' }
@@ -191,8 +188,18 @@ function statusLabel(v?: number) { return statusOptions.value.find(s => s.value 
 function statusTag(v?: number): TagType {
   return ({ 1: 'info', 2: 'warning', 3: 'success', 4: 'primary', 5: 'info', 6: 'danger', 7: 'success' } as Record<number, TagType>)[v || 0] || 'info'
 }
-function sourceLabel(v?: string) { return sourceOptions.find(s => s.value === v)?.label || v || '-' }
-function changeTypeLabel(v?: string) { return changeTypeOptions.find(c => c.value === v)?.label || v || '-' }
+const SOURCE_DOC_LABELS: Record<string, string> = {
+  product: '产品',
+  quotation: '报价单',
+  sales_order: '销售订单',
+  sample_order: '打样单',
+}
+function sourceDocLabel(row: Record<string, any>) {
+  const type = row?.bizType || ''
+  return row?.bizNo ? `${SOURCE_DOC_LABELS[type] || type}: ${row.bizNo}` : '-'
+}
+function moduleLabel(v?: string) { return v ? ChangeModuleEnum.getLabel(v as never) : '-' }
+function actionLabel(v?: string) { return v ? ChangeActionEnum.getLabel(v as never) : '-' }
 
 // ===== 列表 =====
 const loading = ref(false)
@@ -232,6 +239,7 @@ const editingId = ref<number | null>(null)
 const editingRow = ref<Record<string, any> | null>(null)
 const detailVisible = ref(false)
 const detail = ref<any>(null)
+const detailItems = ref<Record<string, any>[]>([])
 
 function handleAdd() {
   editingId.value = null
@@ -256,7 +264,14 @@ function onSaved() {
 async function handleView(row: any) {
   const res: any = await getRequirement(row.requirementId)
   detail.value = res.data
+  detailItems.value = []
   detailVisible.value = true
+  try {
+    const items: any = await listRequirementItems(row.requirementId)
+    detailItems.value = Array.isArray(items?.data) ? items.data : []
+  } catch {
+    detailItems.value = []
+  }
 }
 
 // ===== 操作 =====
