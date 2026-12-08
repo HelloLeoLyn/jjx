@@ -2,7 +2,7 @@
   <div class="app-container film-center-page">
     <FilmPageHeader
       title="出片"
-      desc="选产品 → 勾样式行（可多选）→ 选版本 → 生成实体片。只出勾选行；一张片可以覆盖多行，后续晒版按覆盖样式走。"
+      desc="选产品 → 勾色版行（可多选）→ 选版本 → 生成实体片。只出勾选行；一张片可以覆盖多行，后续晒版按覆盖色版走。"
       active="issue"
     />
 
@@ -29,7 +29,7 @@
     <el-card shadow="never" class="style-card">
       <template #header>
         <div class="card-head">
-          <span class="card-title">样式行 <span class="muted">已选 {{ selectedCount }} 行</span></span>
+          <span class="card-title">色版行 <span class="muted">已选 {{ selectedCount }} 行</span></span>
           <div class="card-actions">
             <el-button link type="primary" @click="selectAll">全选</el-button>
             <el-button link @click="clearSelection">清空</el-button>
@@ -51,7 +51,7 @@
             <el-image :src="row.image" fit="cover" class="thumb" />
           </template>
         </el-table-column>
-        <el-table-column prop="styleNo" label="样式号" width="132" />
+        <el-table-column prop="styleNo" label="色版号" width="132" />
         <el-table-column prop="name" label="名称" width="100" />
         <el-table-column prop="colorNo" label="色号" width="88" />
         <el-table-column prop="printMethod" label="印法" width="76" />
@@ -90,7 +90,7 @@
             <el-tag v-if="lastIssued.includes(row.id)" size="small" type="success" class="new-tag">本次新增</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="覆盖样式" min-width="260">
+        <el-table-column label="覆盖色版" min-width="260">
           <template #default="{ row }">
             <el-tag v-for="cover in row.covers" :key="`${row.id}-${cover.styleId}`" size="small" class="cover-tag">
               {{ styleById(cover.styleId)?.styleNo || cover.styleId }} · V{{ cover.versionNo }}

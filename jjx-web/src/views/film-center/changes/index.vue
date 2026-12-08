@@ -2,7 +2,7 @@
   <div class="app-container film-center-page">
     <FilmPageHeader
       title="变更单"
-      desc="一次改色只影响被选中的样式行；生效方式支持「立即切换」和「旧料用完」。提交后版本指针在台账按行变化。"
+      desc="一次改色只影响被选中的色版行；生效方式支持「立即切换」和「旧料用完」。提交后版本指针在台账按行变化。"
       active="changes"
     />
 
@@ -66,8 +66,8 @@
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="样式行" required>
-          <el-select v-model="form.styleId" placeholder="选择样式行" style="width: 100%" @change="onStyleChange">
+        <el-form-item label="色版行" required>
+          <el-select v-model="form.styleId" placeholder="选择色版行" style="width: 100%" @change="onStyleChange">
             <el-option
               v-for="style in formStyles"
               :key="style.id"
@@ -84,7 +84,7 @@
             <el-tag size="small">{{ selectedStyle.colorNo }}</el-tag>
             <span class="muted">{{ selectedStyle.name }} · V{{ selectedStyle.effectiveVersion }}</span>
           </template>
-          <span v-else class="muted">先选择样式行</span>
+          <span v-else class="muted">先选择色版行</span>
         </el-form-item>
         <el-form-item label="新色号" required>
           <el-input v-model="form.newColorNo" maxlength="12" placeholder="如 9012" style="width: 220px" />
@@ -125,7 +125,7 @@
             </el-descriptions>
             <p class="preview-reason">{{ preview.reason }}</p>
           </div>
-          <span v-else class="muted">选择样式行后显示影响面</span>
+          <span v-else class="muted">选择色版行后显示影响面</span>
         </el-form-item>
         <el-form-item label="提交后版本">
           <template v-if="selectedStyle">
@@ -200,7 +200,7 @@ const preview = computed(() => {
       workOrders: [],
       plates: [],
       judgment: judgmentEnum.REMAKE.value,
-      reason: '选择样式行后显示影响面',
+      reason: '选择色版行后显示影响面',
     }
   }
   const routes = filmCenterStore.routes.filter(
@@ -281,7 +281,7 @@ function onStyleChange() {
 function submit(applyNow: boolean) {
   const style = selectedStyle.value
   if (!style) {
-    ElMessage.warning('请选择样式行')
+    ElMessage.warning('请选择色版行')
     return
   }
   if (!form.newColorNo.trim()) {

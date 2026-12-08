@@ -3,13 +3,13 @@ import { createNamedEnum } from '@/enums/base'
 /**
  * 菲林中心原型专用状态枚举（dev-20261207-015）。
  *
- * 说明：原型演示「样式行 → 版本 → 变更 → 实体片 → 网版」整链，
+ * 说明：原型演示「色版行 → 版本 → 变更 → 实体片 → 网版」整链，
  * 其中变更状态、生效方式、实体片状态、网版状态、齐套判定等均为原型
  * 口径，后端尚无一一对应的正式枚举，因此集中放在本模块内，
  * 页面只允许引用具名成员，禁止裸数字 / 裸字符串判断。
  */
 
-/** 样式行状态 */
+/** 色版行状态 */
 export const FilmCenterStyleStateEnum = createNamedEnum(
   {
     EFFECTIVE: { value: 'EFFECTIVE', label: '已生效', tagProps: { type: 'success' } },

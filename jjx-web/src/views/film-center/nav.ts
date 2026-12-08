@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 /** 菲林中心 9 个页面的导航顺序（与 lead 插菜单的 order_num 一致）。 */
 export const FILM_CENTER_MENUS = [
   { key: 'products', label: '菲林台账', path: '/film-center/products' },
-  { key: 'styles', label: '样式明细', path: '/film-center/styles' },
+  { key: 'styles', label: '色版明细', path: '/film-center/styles' },
   { key: 'changes', label: '变更单', path: '/film-center/changes' },
   { key: 'impact', label: '影响面', path: '/film-center/impact' },
   { key: 'issue', label: '出片', path: '/film-center/issue' },

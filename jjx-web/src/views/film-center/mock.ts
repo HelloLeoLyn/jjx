@@ -236,7 +236,7 @@ function createFilmCenterSeed(): FilmCenterState {
         productId: 'P-2612-001',
         versionNo: 1,
         status: VersionState.PUBLISHED.value,
-        note: '初始版本：4 个样式行全部 V1',
+        note: '初始版本：4 个色版行全部 V1',
         createdAt: '2026-11-18 09:00:00',
         changeIds: [],
       },
@@ -245,7 +245,7 @@ function createFilmCenterSeed(): FilmCenterState {
         productId: 'P-2612-001',
         versionNo: 2,
         status: VersionState.PUBLISHED.value,
-        note: '按样式行生效：仅 ST-2612-0003 切到 V2',
+        note: '按色版行生效：仅 ST-2612-0003 切到 V2',
         createdAt: '2026-12-01 14:30:00',
         changeIds: ['C-2612-001'],
       },
@@ -254,7 +254,7 @@ function createFilmCenterSeed(): FilmCenterState {
         productId: 'P-2612-002',
         versionNo: 1,
         status: VersionState.PUBLISHED.value,
-        note: '初始版本：2 个样式行 V1',
+        note: '初始版本：2 个色版行 V1',
         createdAt: '2026-11-20 10:00:00',
         changeIds: [],
       },
@@ -1044,7 +1044,7 @@ export function kitMatches(productId: string): KitMatchRow[] {
         kind: KitMatch.UNIQUE.value,
         plate,
         candidates,
-        reason: `唯一匹配：${plate.no} 覆盖 ${plate.covers.length} 个样式，版本 V${requiredVersion}`,
+        reason: `唯一匹配：${plate.no} 覆盖 ${plate.covers.length} 个色版，版本 V${requiredVersion}`,
       }
     }
     if (candidates.length > 1) {
@@ -1055,7 +1055,7 @@ export function kitMatches(productId: string): KitMatchRow[] {
         kind: KitMatch.RULE.value,
         plate,
         candidates,
-        reason: `多候选（${candidates.map((row) => row.no).join('、')}）：按「覆盖样式最少 + 登记最早」选 ${plate.no}（覆盖 ${plate.covers.length} 个样式）`,
+        reason: `多候选（${candidates.map((row) => row.no).join('、')}）：按「覆盖色版最少 + 登记最早」选 ${plate.no}（覆盖 ${plate.covers.length} 个色版）`,
       }
     }
 
@@ -1099,7 +1099,7 @@ export function kitMatches(productId: string): KitMatchRow[] {
         requiredVersion,
         kind: KitMatch.GAP.value,
         candidates: [],
-        reason: `样式 ${style.styleNo} 需要 V${requiredVersion} 的片：有实体片 ${usableAtRequired[0].no}，但 ${washed.no} 已洗版，需重新晒版`,
+        reason: `色版 ${style.styleNo} 需要 V${requiredVersion} 的片：有实体片 ${usableAtRequired[0].no}，但 ${washed.no} 已洗版，需重新晒版`,
       }
     }
     if (scrappedAtRequired) {
@@ -1108,7 +1108,7 @@ export function kitMatches(productId: string): KitMatchRow[] {
         requiredVersion,
         kind: KitMatch.GAP.value,
         candidates: [],
-        reason: `样式 ${style.styleNo} 需要 V${requiredVersion} 的片：旧片 ${scrappedAtRequired.no} 已用完（报废），需重出`,
+        reason: `色版 ${style.styleNo} 需要 V${requiredVersion} 的片：旧片 ${scrappedAtRequired.no} 已用完（报废），需重出`,
       }
     }
     if (useUpChange && oldCopy) {
@@ -1117,7 +1117,7 @@ export function kitMatches(productId: string): KitMatchRow[] {
         requiredVersion,
         kind: KitMatch.GAP.value,
         candidates: [],
-        reason: `样式 ${style.styleNo} 需要 V${requiredVersion} 的片：V${oldVersion} 旧片 ${oldCopy.no} 可用，但无可用旧网版，需晒版后沿用`,
+        reason: `色版 ${style.styleNo} 需要 V${requiredVersion} 的片：V${oldVersion} 旧片 ${oldCopy.no} 可用，但无可用旧网版，需晒版后沿用`,
       }
     }
     const immediate = changes.find(
@@ -1131,7 +1131,7 @@ export function kitMatches(productId: string): KitMatchRow[] {
       requiredVersion,
       kind: KitMatch.GAP.value,
       candidates: [],
-      reason: `样式 ${style.styleNo} 需要 V${requiredVersion} 的片：无可用实体片${immediate ? '（变更立即切换，旧片不可沿用）' : ''}，需重出`,
+      reason: `色版 ${style.styleNo} 需要 V${requiredVersion} 的片：无可用实体片${immediate ? '（变更立即切换，旧片不可沿用）' : ''}，需重出`,
     }
   })
 }
@@ -1173,10 +1173,10 @@ function nextChangeNo(): string {
 }
 
 export function issueFilmCopies(input: IssueFilmInput): FilmCopy {
-  if (!input.styleIds.length) throw new Error('请至少勾选一个样式行')
+  if (!input.styleIds.length) throw new Error('请至少勾选一个色版行')
   const covers = input.styleIds.map((styleId) => {
     const style = styleById(styleId)
-    if (!style || style.productId !== input.productId) throw new Error('样式行不属于当前产品')
+    if (!style || style.productId !== input.productId) throw new Error('色版行不属于当前产品')
     const versionNo =
       input.versionMode === 'ROW' ? style.effectiveVersion : Number(input.versionMode.slice(1))
     return { styleId, versionNo }
@@ -1245,7 +1245,7 @@ export function draftChangeForStyle(styleId: string): FilmChange | undefined {
 
 export function submitStyleChange(input: SubmitChangeInput): FilmChange {
   const style = styleById(input.styleId)
-  if (!style) throw new Error('未找到样式行')
+  if (!style) throw new Error('未找到色版行')
   const colorNo = input.newColorNo.trim()
   if (!colorNo) throw new Error('请填写新色号')
   const versionNo = latestVersionNo(style.productId)
@@ -1305,7 +1305,7 @@ export function submitStyleChange(input: SubmitChangeInput): FilmChange {
   return change
 }
 
-/** 台账「改色」入口：记录待预选样式行，由变更单页读取。 */
+/** 台账「改色」入口：记录待预选色版行，由变更单页读取。 */
 export function openChangeForStyle(styleId: string) {
   const style = styleById(styleId)
   if (!style) return
@@ -1366,7 +1366,7 @@ export function buildTraceTree(productId: string): TraceNode[] {
                 { label: '网版号', value: plate.no },
                 { label: '状态', value: PlateState.getLabel(plate.status) },
                 { label: '来源实体片', value: copy.no },
-                { label: '覆盖样式', value: plate.covers.map((cover) => styleLabel(cover.styleId)).join('、') },
+                { label: '覆盖色版', value: plate.covers.map((cover) => styleLabel(cover.styleId)).join('、') },
                 { label: '晒版时间', value: plate.createdAt },
                 { label: '洗版时间', value: plate.washedAt || '—' },
               ],
@@ -1382,7 +1382,7 @@ export function buildTraceTree(productId: string): TraceNode[] {
               { label: '状态', value: CopyState.getLabel(copy.status) },
               { label: '来源', value: copy.sourceLabel },
               { label: '变更单', value: copy.sourceChangeNo || '—' },
-              { label: '覆盖样式', value: copy.covers.map((cover) => `${styleLabel(cover.styleId)} V${cover.versionNo}`).join('、') },
+              { label: '覆盖色版', value: copy.covers.map((cover) => `${styleLabel(cover.styleId)} V${cover.versionNo}`).join('、') },
               { label: '登记时间', value: copy.createdAt },
             ],
             children: copyChildren,
@@ -1434,7 +1434,7 @@ export function buildTraceTree(productId: string): TraceNode[] {
       kind: 'style',
       refId: style.id,
       detail: [
-        { label: '样式号', value: style.styleNo },
+        { label: '色版号', value: style.styleNo },
         { label: '名称', value: style.name },
         { label: '色号', value: style.colorNo },
         { label: '印法', value: style.printMethod },
@@ -1456,7 +1456,7 @@ export function buildTraceTree(productId: string): TraceNode[] {
       { label: '菲林编号', value: product.filmNo },
       { label: '产品', value: `${product.code} ${product.name}` },
       { label: '版本数', value: `${versions.length} 个` },
-      { label: '样式行', value: `${styles.length} 行` },
+      { label: '色版行', value: `${styles.length} 行` },
     ],
     children: filmChildren,
   }
@@ -1471,7 +1471,7 @@ export function buildTraceTree(productId: string): TraceNode[] {
         { label: '产品', value: `${product.code} ${product.name}` },
         { label: '菲林编号', value: product.filmNo },
         { label: '当前生效版本', value: `V${publishedVersionNo(product.id)}（按行生效）` },
-        { label: '样式行', value: `${styles.length} 行` },
+        { label: '色版行', value: `${styles.length} 行` },
         { label: '最近更新', value: product.updatedAt },
       ],
       children: [filmNode],
@@ -1519,8 +1519,8 @@ function nextStyleSeq(): number {
 }
 
 /**
- * 新建菲林：产品 → 主档（filmNo）→ 首版 V1（PUBLISHED）→ 样式行（全部生效指向 V1）。
- * 原型只写模块内状态，不调后端；空校验与后端建单口径一致（至少一个样式行、名称必填）。
+ * 新建菲林：产品 → 主档（filmNo）→ 首版 V1（PUBLISHED）→ 色版行（全部生效指向 V1）。
+ * 原型只写模块内状态，不调后端；空校验与后端建单口径一致（至少一个色版行、名称必填）。
  */
 export function createDemoFilm(input: NewFilmInput): FilmProduct {
   const code = (input.productCode || '').trim()

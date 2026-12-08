@@ -2,7 +2,7 @@
   <div class="app-container film-center-page">
     <FilmPageHeader
       title="整链追溯"
-      desc="产品 → 菲林 → 样式行 → 版本 → 变更单 → 实体片 → 网版，一条链点到底；点任一节点看该层摘要。"
+      desc="产品 → 菲林 → 色版行 → 版本 → 变更单 → 实体片 → 网版，一条链点到底；点任一节点看该层摘要。"
       active="trace"
     />
 
@@ -109,7 +109,7 @@ const changes = computed(() => productChanges(selectedProductId.value))
 const KIND_LABELS: Record<TraceNodeKind, string> = {
   product: '产品',
   film: '菲林',
-  style: '样式行',
+  style: '色版行',
   version: '版本',
   change: '变更单',
   copy: '实体片',

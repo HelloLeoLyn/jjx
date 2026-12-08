@@ -28,7 +28,7 @@
             <div class="product-code">{{ item.code }}</div>
             <div class="product-name">{{ item.name }}</div>
             <div class="product-meta">
-              菲林 {{ item.filmNo }} · {{ styleCount(item.id) }} 个样式行 ·
+              菲林 {{ item.filmNo }} · {{ styleCount(item.id) }} 个色版行 ·
               {{ specRowCount(item.id) }} 个色版行
             </div>
           </div>
@@ -234,10 +234,10 @@
             </el-card>
           </el-tab-pane>
 
-          <el-tab-pane label="样式明细（015 演示）" name="styles">
+          <el-tab-pane label="色版明细（015 演示）" name="styles">
             <el-card shadow="never">
               <template #header>
-                <div class="card-title">样式明细 <span class="muted">共 {{ summary.styleCount }} 行</span></div>
+                <div class="card-title">色版明细 <span class="muted">共 {{ summary.styleCount }} 行</span></div>
               </template>
               <el-table :data="styles" border stripe size="small" row-key="id" @row-click="openDetail">
                 <el-table-column label="缩略图" width="72" align="center">
@@ -251,7 +251,7 @@
                     />
                   </template>
                 </el-table-column>
-                <el-table-column prop="styleNo" label="样式号" width="132" />
+                <el-table-column prop="styleNo" label="色版号" width="132" />
                 <el-table-column label="名称" min-width="96">
                   <template #default="{ row }">
                     <div>{{ row.name }}</div>
@@ -310,8 +310,8 @@
                 </el-table-column>
               </el-table>
               <p class="table-note">
-                015 原型保留页签：样式行是旧的「一行一图」口径，仅供联调变更/出片/齐套；
-                文档层以「印刷规范 · 色版行」为准。点「改色」会带着该样式行跳到变更单新建。
+                015 原型保留页签：色版行是旧的「一行一图」口径，仅供联调变更/出片/齐套；
+                文档层以「印刷规范 · 色版行」为准。点「改色」会带着该色版行跳到变更单新建。
               </p>
             </el-card>
           </el-tab-pane>
@@ -452,6 +452,7 @@
       width="min(1180px, 96vw)"
       append-to-body
       :close-on-click-modal="false"
+      destroy-on-close
     >
       <el-form label-width="110px">
         <el-form-item label="产品" required>
@@ -475,31 +476,26 @@
           <el-input v-model="form.filmName" maxlength="100" placeholder="默认取产品名称" />
         </el-form-item>
         <el-form-item label="完整设计图" required>
-          <div class="design-image">
-            <el-image v-if="form.designImage" :src="form.designImage" fit="contain" class="design-thumb" />
-            <label class="upload-btn">
-              {{ form.designImage ? '重新上传' : '选择设计图' }}
-              <input type="file" accept="image/*" class="hidden-file" @change="onDesignImage($event)" />
-            </label>
-            <el-button v-if="form.designImage" link type="danger" size="small" @click="form.designImage = ''">
-              移除
-            </el-button>
+          <FilmImageUpload v-model="form.designImage" choose-label="选择设计图" replace-label="重新上传">
             <span class="muted">母图必填；色版图案可从母图裁剪（下一版做）</span>
-          </div>
+          </FilmImageUpload>
         </el-form-item>
         <el-form-item label="色版行" required>
-          <el-table :data="form.rows" size="small" border row-key="key" class="create-style-table">
-            <el-table-column label="样式名称" min-width="130">
+          <el-table :data="form.rows" size="small" border row-key="key" class="create-style-table" :fit="false">
+            <el-table-column label="名称" min-width="150">
               <template #default="{ row }">
                 <el-input v-model="row.name" size="small" placeholder="必填，例如：覆黑" />
               </template>
             </el-table-column>
-            <el-table-column label="色号" width="110">
+            <el-table-column label="色号" width="150">
               <template #default="{ row }">
                 <el-input v-model="row.colorNo" size="small" placeholder="如 9001" />
               </template>
             </el-table-column>
-            <el-table-column label="印法" width="110">
+            <el-table-column label="历史油墨记录" width="170">
+              <template #default>-</template>
+            </el-table-column>
+            <el-table-column label="印法" width="100">
               <template #default="{ row }">
                 <el-select v-model="row.printMethod" size="small">
                   <el-option label="丝印" value="丝印" />
@@ -508,29 +504,22 @@
                 </el-select>
               </template>
             </el-table-column>
-            <el-table-column label="目数" width="100">
-              <template #default="{ row }">
-                <el-input-number v-model="row.mesh" size="small" :min="0" :max="10000" controls-position="right" />
-              </template>
-            </el-table-column>
-            <el-table-column label="表面效果" width="120">
+            <el-table-column label="表面效果" width="110">
               <template #default="{ row }">
                 <el-input v-model="row.surface" size="small" placeholder="哑光/亮光" />
               </template>
             </el-table-column>
-            <el-table-column label="色版图案" width="128" align="center">
+            <el-table-column label="目数" width="110">
               <template #default="{ row }">
-                <div class="plate-image">
-                  <el-image v-if="row.image" :src="row.image" fit="contain" class="plate-thumb" />
-                  <label class="upload-btn">
-                    {{ row.image ? '换图' : '上传' }}
-                    <input type="file" accept="image/*" class="hidden-file" @change="onRowImage(row, $event)" />
-                  </label>
-                  <el-button v-if="row.image" link type="danger" size="small" @click="row.image = ''">移除</el-button>
-                </div>
+                <el-input-number v-model="row.mesh" size="small" :min="0" :max="10000" controls-position="right" style="width: 100%" />
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="110" align="center">
+            <el-table-column label="色版图片" width="120" align="center">
+              <template #default="{ row }">
+                <FilmImageUpload v-model="row.image" compact />
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="160" align="center">
               <template #default="{ row, $index }">
                 <el-button link type="primary" size="small" @click="copyRow(row)">复制</el-button>
                 <el-button link type="danger" size="small" @click="removeStyleRow($index)">删除</el-button>
@@ -541,7 +530,7 @@
         </el-form-item>
       </el-form>
       <p class="table-note">
-        原型：建档后生成菲林主档与首版 V1，所有样式行的生效版本都指向 V1；不写库、不调后端。
+        原型：建档后生成菲林主档与首版 V1，所有色版行的生效版本都指向 V1；不写库、不调后端。
         新建的产品默认没有印刷规范，右侧走「新建规范」空态。
       </p>
       <template #footer>
@@ -555,6 +544,7 @@
       title="编辑色版"
       append-to-body
       :close-on-click-modal="false"
+      destroy-on-close
     >
       <el-form label-width="110px">
         <el-form-item label="色版名称" required>
@@ -577,13 +567,7 @@
           <el-input v-model="styleEditForm.surface" maxlength="100" />
         </el-form-item>
         <el-form-item label="色版图案">
-          <div class="plate-image">
-            <el-image v-if="styleEditForm.image" :src="styleEditForm.image" fit="contain" class="plate-thumb" />
-            <label class="upload-btn">
-              {{ styleEditForm.image ? '换图' : '上传' }}
-              <input type="file" accept="image/*" class="hidden-file" @change="onStyleEditImage($event)" />
-            </label>
-          </div>
+          <FilmImageUpload v-model="styleEditForm.image" compact />
         </el-form-item>
       </el-form>
       <p class="table-note">原型：编辑只改当前行的主数据与图案，不产生新版本；改版要走变更单。</p>
@@ -598,6 +582,7 @@
       title="编辑菲林"
       append-to-body
       :close-on-click-modal="false"
+      destroy-on-close
     >
       <el-form label-width="110px">
         <el-form-item label="菲林名称">
@@ -607,13 +592,7 @@
           <el-input v-model="filmEditForm.category" maxlength="50" />
         </el-form-item>
         <el-form-item label="完整设计图">
-          <div class="design-image">
-            <el-image v-if="filmEditForm.designImage" :src="filmEditForm.designImage" fit="contain" class="design-thumb" />
-            <label class="upload-btn">
-              {{ filmEditForm.designImage ? '重新上传' : '选择设计图' }}
-              <input type="file" accept="image/*" class="hidden-file" @change="onEditDesignImage($event)" />
-            </label>
-          </div>
+          <FilmImageUpload v-model="filmEditForm.designImage" choose-label="选择设计图" replace-label="重新上传" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -630,6 +609,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import DemoValue from '../components/DemoValue.vue'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
 import SpecCellEditor from '../components/SpecCellEditor.vue'
+import FilmImageUpload from '../components/FilmImageUpload.vue'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import {
   FILM_CANDIDATE_PRODUCTS,
@@ -894,38 +874,6 @@ function copyRow(row: { key: number; name: string; colorNo: string; printMethod:
   form.rows.push({ ...row, key: rowSeq, name: `${row.name || '色版'}副本` })
 }
 
-/** 本地选图 → dataURL（原型不真上传）。 */
-function readImage(file: File | undefined, apply: (value: string) => void) {
-  if (!file) return
-  const reader = new FileReader()
-  reader.onload = () => apply(String(reader.result || ''))
-  reader.readAsDataURL(file)
-}
-
-function onDesignImage(event: Event) {
-  readImage((event.target as HTMLInputElement).files?.[0], (value) => {
-    form.designImage = value
-  })
-}
-
-function onRowImage(row: { image: string }, event: Event) {
-  readImage((event.target as HTMLInputElement).files?.[0], (value) => {
-    row.image = value
-  })
-}
-
-function onStyleEditImage(event: Event) {
-  readImage((event.target as HTMLInputElement).files?.[0], (value) => {
-    styleEditForm.image = value
-  })
-}
-
-function onEditDesignImage(event: Event) {
-  readImage((event.target as HTMLInputElement).files?.[0], (value) => {
-    filmEditForm.designImage = value
-  })
-}
-
 function removeStyleRow(index: number) {
   form.rows.splice(index, 1)
 }
@@ -1105,33 +1053,9 @@ defineExpose({
   float: right;
   font-weight: 400;
 }
-.design-image,
-.plate-image {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.design-thumb {
-  width: 96px;
-  height: 64px;
-  border: 1px solid #ebeef5;
-  border-radius: 4px;
-}
-.plate-thumb {
-  width: 40px;
-  height: 40px;
-  border: 1px solid #ebeef5;
-  border-radius: 4px;
-}
-.upload-btn {
-  color: var(--el-color-primary);
-  font-size: 12px;
-  cursor: pointer;
-}
-.hidden-file {
-  display: none;
-}
+.create-style-table { width: 100%; min-width: 0; }
+:deep(.el-form-item__content) { min-width: 0; }
+:deep(.el-form-item__label) { flex-shrink: 0; }
 .create-add-row {
   margin-top: 6px;
 }

@@ -2,7 +2,7 @@
   <div class="app-container film-center-page">
     <FilmPageHeader
       title="实体片"
-      desc="实体片来源 = 样式行 + 版本 +（可选）变更单。列表可按产品和状态筛选，详情能看到覆盖了哪些样式、能晒出哪些网版。"
+      desc="实体片来源 = 色版行 + 版本 +（可选）变更单。列表可按产品和状态筛选，详情能看到覆盖了哪些色版、能晒出哪些网版。"
       active="copies"
     />
 
@@ -24,7 +24,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="关键字">
-          <el-input v-model="keyword" clearable placeholder="片号 / 样式号" style="width: 200px" />
+          <el-input v-model="keyword" clearable placeholder="片号 / 色版号" style="width: 200px" />
         </el-form-item>
         <el-form-item>
           <el-button @click="reset">重置</el-button>
@@ -41,7 +41,7 @@
         <el-table-column label="产品" width="150">
           <template #default="{ row }">{{ productLabel(row.productId) }}</template>
         </el-table-column>
-        <el-table-column label="覆盖样式" min-width="280">
+        <el-table-column label="覆盖色版" min-width="280">
           <template #default="{ row }">
             <div class="cover-list">
               <el-tag v-for="cover in row.covers" :key="`${row.id}-${cover.styleId}`" size="small" class="cover-tag">
@@ -98,9 +98,9 @@
           <el-descriptions-item label="登记时间" :span="2">{{ activeCopy.createdAt }}</el-descriptions-item>
         </el-descriptions>
 
-        <h4>覆盖样式行</h4>
+        <h4>覆盖色版行</h4>
         <el-table :data="activeCopy.covers" size="small" border>
-          <el-table-column label="样式号" width="132">
+          <el-table-column label="色版号" width="132">
             <template #default="{ row }">{{ styleById(row.styleId)?.styleNo || row.styleId }}</template>
           </el-table-column>
           <el-table-column label="名称" width="110">

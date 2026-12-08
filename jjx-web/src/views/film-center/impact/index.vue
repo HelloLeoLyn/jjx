@@ -17,7 +17,7 @@
             :value="change.id"
           />
         </el-select>
-        <span class="muted">演示值：影响面按 mock 路线/工单/网版的覆盖样式关联</span>
+        <span class="muted">演示值：影响面按 mock 路线/工单/网版的覆盖色版关联</span>
       </div>
     </el-card>
 
@@ -96,7 +96,7 @@
           </div>
         </template>
         <el-table :data="impact.judgments" border stripe size="small">
-          <el-table-column label="样式行" width="150">
+          <el-table-column label="色版行" width="150">
             <template #default="{ row }">{{ row.style?.styleNo || row.line.styleId }}</template>
           </el-table-column>
           <el-table-column label="名称" width="110">

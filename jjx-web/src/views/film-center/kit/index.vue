@@ -2,7 +2,7 @@
   <div class="app-container film-center-page">
     <FilmPageHeader
       title="齐套匹配"
-      desc="选产品，按每个样式行的「生效版本」匹配网版。单候选直接放行；多候选按覆盖样式最少 + 登记最早；旧料用完的旧片可沿用，否则记缺口并说明原因。"
+      desc="选产品，按每个色版行的「生效版本」匹配网版。单候选直接放行；多候选按覆盖色版最少 + 登记最早；旧料用完的旧片可沿用，否则记缺口并说明原因。"
       active="kit"
     />
 
@@ -27,7 +27,7 @@
 
     <el-alert type="info" :closable="false" class="rule-alert">
       <template #title>
-        匹配口径：UNIQUE=唯一匹配；RULE=多候选（覆盖样式最少优先，其次登记最早）；旧片沿用=变更「旧料用完」且旧网版可用；缺口=无可用片/网版，需重出或重新晒版。
+        匹配口径：UNIQUE=唯一匹配；RULE=多候选（覆盖色版最少优先，其次登记最早）；旧片沿用=变更「旧料用完」且旧网版可用；缺口=无可用片/网版，需重出或重新晒版。
       </template>
     </el-alert>
 
@@ -38,7 +38,7 @@
         </div>
       </template>
       <el-table :data="matches" border stripe size="small">
-        <el-table-column label="样式号" width="132">
+        <el-table-column label="色版号" width="132">
           <template #default="{ row }">{{ row.style.styleNo }}</template>
         </el-table-column>
         <el-table-column label="名称" width="100">

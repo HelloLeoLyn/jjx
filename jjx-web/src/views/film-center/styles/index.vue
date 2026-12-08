@@ -1,8 +1,8 @@
 <template>
   <div class="app-container film-center-page">
     <FilmPageHeader
-      title="样式明细"
-      desc="选中一个样式行，看它的版本历史、关联实体片与关联网版；版本按行推进，同一产品其它行可以仍在旧版本。"
+      title="色版明细"
+      desc="选中一个色版行，看它的版本历史、关联实体片与关联网版；版本按行推进，同一产品其它行可以仍在旧版本。"
       active="styles"
     />
 
@@ -17,7 +17,7 @@
             :value="product.id"
           />
         </el-select>
-        <div class="side-head side-head-gap">样式行</div>
+        <div class="side-head side-head-gap">色版行</div>
         <div class="style-list">
           <div
             v-for="style in styles"
@@ -50,7 +50,7 @@
             </div>
           </div>
           <el-descriptions :column="4" border size="small">
-            <el-descriptions-item label="样式号">{{ selectedStyle.styleNo }}</el-descriptions-item>
+            <el-descriptions-item label="色版号">{{ selectedStyle.styleNo }}</el-descriptions-item>
             <el-descriptions-item label="名称">
               {{ selectedStyle.name }}
               <span v-if="selectedStyle.previousName" class="muted">（原 {{ selectedStyle.previousName }}）</span>

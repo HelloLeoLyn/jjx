@@ -165,7 +165,7 @@ describe('菲林中心原型', () => {
     const rule = state.matches[1]
     expect(rule.candidates).toHaveLength(2)
     expect(rule.plate.no).toBe('PL-2612-0002')
-    expect(rule.reason).toContain('覆盖样式最少')
+    expect(rule.reason).toContain('覆盖色版最少')
 
     const carry = state.matches[2]
     expect(carry.plate.no).toBe('PL-2612-0001')
@@ -224,6 +224,7 @@ describe('菲林中心原型', () => {
       const wrapper = mountPage(page)
       await nextTick()
       expect(wrapper.text()).toContain('原型 · 演示数据')
+      expect(wrapper.text()).not.toContain('样式')
       wrapper.unmount()
     }
   })

@@ -2,7 +2,7 @@
   <div class="app-container film-center-page">
     <FilmPageHeader
       title="晒版与网版"
-      desc="从「可用」实体片晒版，网版继承实体片的覆盖样式；网版状态区分已放行 / 已洗版 / 报废，可回查整链。"
+      desc="从「可用」实体片晒版，网版继承实体片的覆盖色版；网版状态区分已放行 / 已洗版 / 报废，可回查整链。"
       active="plates"
     />
 
@@ -58,7 +58,7 @@
         <el-table-column label="产品" width="150">
           <template #default="{ row }">{{ productLabel(row.productId) }}</template>
         </el-table-column>
-        <el-table-column label="覆盖样式" min-width="280">
+        <el-table-column label="覆盖色版" min-width="280">
           <template #default="{ row }">
             <el-tag v-for="cover in row.covers" :key="`${row.id}-${cover.styleId}`" size="small" class="cover-tag">
               {{ styleLabel(cover.styleId) }} · V{{ cover.versionNo }}
@@ -157,7 +157,7 @@ function expose() {
   }
   try {
     const plate = plateFromCopy(selectedCopy.value.id)
-    ElMessage.success(`已晒版 ${plate.no}，覆盖 ${plate.covers.length} 个样式`)
+    ElMessage.success(`已晒版 ${plate.no}，覆盖 ${plate.covers.length} 个色版`)
   } catch (error) {
     ElMessage.error((error as Error).message)
   }
