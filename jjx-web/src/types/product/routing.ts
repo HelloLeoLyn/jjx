@@ -40,6 +40,10 @@ export interface ProductRouteFormData {
   bumpVersion?: boolean
   /** 变更说明 */
   changeNote?: string
+  /** 生效日期（YYYY-MM-DD，dev-20261208-159） */
+  effectiveDate?: string
+  /** 失效日期（YYYY-MM-DD，留空表示不限） */
+  expiryDate?: string
   description?: string
   remark?: string
   items: EngineeringRoutingItemVO[]
@@ -67,6 +71,10 @@ export interface EngineeringRoutingVO {
   isCurrentName: string
   approveStatus: number
   approveStatusName: string
+  /** 生效日期（YYYY-MM-DD，dev-20261208-159） */
+  effectiveDate?: string | null
+  /** 失效日期 */
+  expiryDate?: string | null
   totalLaborHours: number
   totalMachineHours: number
   processCount: number

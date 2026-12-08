@@ -1,7 +1,9 @@
 package com.jjx.product.domain.dto;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
 import lombok.Data;
 
+import java.util.Date;
 import java.util.List;
 
 @Data
@@ -64,6 +66,14 @@ public class EngineeringRoutingDTO {
      * 路线说明
      */
     private String description;
+
+    /** 生效日期（dev-20261208-159） */
+    @JsonFormat(pattern = "yyyy-MM-dd")
+    private Date effectiveDate;
+
+    /** 失效日期 */
+    @JsonFormat(pattern = "yyyy-MM-dd")
+    private Date expiryDate;
 
     /**
      * 备注

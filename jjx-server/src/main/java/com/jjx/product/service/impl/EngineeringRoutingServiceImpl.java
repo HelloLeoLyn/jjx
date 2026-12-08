@@ -948,6 +948,8 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
                     .filter(r -> ApproveStatusEnum.APPROVED.getValue().equals(r.getApproveStatus()))
                     .findFirst().ifPresent(current -> {
                         row.setCurrentId(current.getRoutingId()); row.setCurrentVersion(current.getRoutingVersion());
+                        // 当前版本的生效日期（dev-20261208-159）
+                        row.setCurrentEffectiveDate(current.getEffectiveDate());
                     });
         }
         return PageResult.of(page, page.getRecords());

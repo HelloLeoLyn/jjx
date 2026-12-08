@@ -73,6 +73,30 @@
         </el-row>
         <el-row :gutter="20">
           <el-col :span="12">
+            <el-form-item label="生效日期" prop="effectiveDate">
+              <el-date-picker
+                v-model="formData.effectiveDate"
+                type="date"
+                value-format="YYYY-MM-DD"
+                placeholder="留空表示不限"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="失效日期" prop="expiryDate">
+              <el-date-picker
+                v-model="formData.expiryDate"
+                type="date"
+                value-format="YYYY-MM-DD"
+                placeholder="留空表示不限"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="12">
             <el-form-item label="路线说明" prop="description">
               <el-input
                 v-model="formData.description"
@@ -202,6 +226,8 @@ const formData = reactive<ProductRouteFormData>({
   productCode: '',
   productName: '',
   routingVersion: '',
+  effectiveDate: '',
+  expiryDate: '',
   description: '',
   remark: '',
   items: [],
@@ -381,6 +407,8 @@ const resetForm = () => {
     version: undefined,
     parentRoutingId: undefined,
     sourceSampleId: undefined,
+    effectiveDate: '',
+    expiryDate: '',
     description: '',
     remark: '',
     items: [],
@@ -453,6 +481,8 @@ const loadRouteDetail = async (silentError = false) => {
       version: detail.version,
       parentRoutingId: detail.parentRoutingId,
       sourceSampleId: detail.sourceSampleId,
+      effectiveDate: detail.effectiveDate || '',
+      expiryDate: detail.expiryDate || '',
       description: detail.description,
       remark: detail.remark,
       items,

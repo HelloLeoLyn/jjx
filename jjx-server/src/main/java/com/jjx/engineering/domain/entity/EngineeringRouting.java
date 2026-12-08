@@ -10,6 +10,7 @@ import lombok.Data;
 import lombok.EqualsAndHashCode;
 
 import java.math.BigDecimal;
+import java.util.Date;
 import java.util.List;
 
 /**
@@ -83,6 +84,12 @@ public class EngineeringRouting extends BaseEntity {
      * 审核状态: 1草稿,2待审批,3已批准,4已驳回
      */
     private Integer approveStatus;
+
+    /** 生效日期（dev-20261208-159：与 BOM 对齐，支持按日期生效） */
+    private Date effectiveDate;
+
+    /** 失效日期 */
+    private Date expiryDate;
 
     /**
      * 总人工工时
