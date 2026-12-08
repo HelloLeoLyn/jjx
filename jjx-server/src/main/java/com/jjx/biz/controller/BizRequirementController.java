@@ -165,15 +165,14 @@ public class BizRequirementController extends BaseController {
         return Result.success();
     }
 
-    @Operation(summary = "四部门会签（同意/不同意+意见）")
+    @Operation(summary = "审核（一人通过即通过）")
     @Log(module = "业务需求管理", businessType = BusinessType.UPDATE, bizId = "#requirementId", detail = "#approved ? '同意' : '不同意'", action = LogActions.REQ_COUNTERSIGN)
     @SaCheckPermission("biz:requirement:approve")
     @PutMapping("/approval/{requirementId}")
     public Result<com.jjx.biz.domain.entity.BizRequirement> approval(@PathVariable Long requirementId,
-                                                                     @RequestParam String role,
                                                                      @RequestParam Boolean approved,
                                                                      @RequestParam(required = false) String comment) {
-        return Result.success(requirementService.signApproval(requirementId, role, approved, comment));
+        return Result.success(requirementService.signApproval(requirementId, approved, comment));
     }
 
     @Operation(summary = "会签记录（全部轮次）")

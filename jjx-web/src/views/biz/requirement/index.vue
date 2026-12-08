@@ -90,7 +90,7 @@
           <template #default="{ row }">
             <el-button v-if="canEdit(row)" link type="primary" icon="Edit" @click="handleEdit(row)">编辑</el-button>
             <el-button v-if="row.requirementStatus === RequirementStatusEnum.DRAFT.value" link type="warning" icon="Upload" @click="handleSubmit(row)">提交</el-button>
-            <el-button v-if="row.requirementStatus === RequirementStatusEnum.REVIEWING.value" link type="warning" icon="Stamp" @click="openApproval(row)">会签</el-button>
+            <el-button v-if="row.requirementStatus === RequirementStatusEnum.REVIEWING.value" link type="warning" icon="Stamp" @click="openApproval(row)">审核</el-button>
             <el-button v-if="row.requirementStatus === RequirementStatusEnum.APPROVED.value" link type="primary" icon="CaretRight" @click="handleExecute(row)">执行</el-button>
             <el-button v-if="row.requirementStatus === RequirementStatusEnum.EXECUTING.value" link type="success" icon="Select" @click="handleEffective(row)">生效</el-button>
             <el-button v-if="row.requirementStatus === RequirementStatusEnum.EXECUTING.value" link type="info" icon="Finished" @click="handleClose(row)">关闭</el-button>

@@ -23,8 +23,8 @@ public interface IBizRequirementService {
     /** 提交评审：草稿 → 评审中(2)，会签轮次 +1，通知四部门会签 */
     void submit(Long requirementId);
 
-    /** 四部门会签：任一不同意→驳回(6)；全部同意→自动通过(3)。返回最新需求单 */
-    BizRequirement signApproval(Long requirementId, String approvalRole, boolean approved, String comment);
+    /** 审核：一人通过即通过(3)，不同意即驳回(6)。返回最新需求单 */
+    BizRequirement signApproval(Long requirementId, boolean approved, String comment);
 
     /** 会签记录（全部轮次） */
     List<BizRequirementApproval> listApprovals(Long requirementId);

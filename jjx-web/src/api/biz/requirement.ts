@@ -61,12 +61,12 @@ export function submitRequirement(requirementId: number) {
   })
 }
 
-/** 四部门会签（同意/不同意+意见） */
-export function signApproval(requirementId: number, role: string, approved: boolean, comment?: string) {
+/** 审核（一人通过即通过；不同意即驳回） */
+export function signApproval(requirementId: number, approved: boolean, comment?: string) {
   return request({
     url: `/biz/requirement/approval/${requirementId}`,
     method: 'put',
-    params: { role, approved, comment },
+    params: { approved, comment },
   })
 }
 

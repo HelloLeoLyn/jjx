@@ -19,8 +19,6 @@ import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.product.domain.vo.EngineeringRoutingVO;
 import com.jjx.product.service.IEngineeringBomService;
 import com.jjx.product.service.IEngineeringRoutingService;
-import com.jjx.system.domain.entity.SysUserRole;
-import com.jjx.system.mapper.SysUserRoleMapper;
 import com.jjx.system.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -46,17 +44,6 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class BizRequirementServiceImpl implements IBizRequirementService {
 
-    /** 会签四部门（QR-030）→ 可签系统角色 */
-    private static final Map<String, List<Long>> APPROVAL_ROLE_IDS = new HashMap<>();
-
-    static {
-        APPROVAL_ROLE_IDS.put("ENGINEERING", List.of(17L));          // 工程部 → engineering:ops
-        APPROVAL_ROLE_IDS.put("MAKING", List.of(28L));               // 制造部 → production:all
-        APPROVAL_ROLE_IDS.put("PURCHASE", List.of(26L, 23L));        // 采购/仓库 → purchase:ops / inventory:ops
-        APPROVAL_ROLE_IDS.put("QUALITY", List.of(29L));              // 品管部 → production:ops（暂无品管角色，生产中心代签）
-    }
-
-    private static final List<String> APPROVAL_ROLES = new ArrayList<>(APPROVAL_ROLE_IDS.keySet());
 
     /** 明细模块与动作（与 biz_requirement_item 注释一致；REPLACE 为 dev-20261208-111 新增） */
     private static final Set<String> ITEM_MODULES = Set.of("BOM", "ROUTING", "FILM", "DRAWING", "SPEC");
@@ -65,7 +52,6 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
     private final BizRequirementMapper requirementMapper;
     private final BizRequirementApprovalMapper approvalMapper;
     private final BizRequirementItemMapper itemMapper;
-    private final SysUserRoleMapper userRoleMapper;
     private final RedisSequenceService redisSequenceService;
     private final EventPublisher eventPublisher;
     private final IEngineeringBomService bomService;
@@ -214,78 +200,40 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public BizRequirement signApproval(Long requirementId, String approvalRole, boolean approved, String comment) {
+    public BizRequirement signApproval(Long requirementId, boolean approved, String comment) {
         BizRequirement exist = requirementMapper.selectById(requirementId);
         if (exist == null) throw new BusinessException("需求单不存在");
         if (!RequirementStatusEnum.REVIEWING.getValue().equals(exist.getRequirementStatus())) {
-            throw new BusinessException("仅评审中的需求单可会签");
+            throw new BusinessException("仅评审中的需求单可审核");
         }
-        if (approvalRole == null || !APPROVAL_ROLES.contains(approvalRole)) {
-            throw new BusinessException("未知会签部门: " + approvalRole);
-        }
-        // 部门权限校验：当前用户角色需命中该部门映射角色
         Long userId = SecurityUtils.getUserId();
-        List<Long> myRoleIds = userRoleMapper.selectList(
-                        new LambdaQueryWrapper<SysUserRole>().eq(SysUserRole::getUserId, userId))
-                .stream().map(SysUserRole::getRoleId).toList();
-        boolean allowed = APPROVAL_ROLE_IDS.get(approvalRole).stream().anyMatch(myRoleIds::contains);
-        if (!allowed) {
-            throw new BusinessException("当前账号无权代表该部门会签");
-        }
+        String userName = currentUserName();
         int round = exist.getCurrentRound() == null ? 1 : exist.getCurrentRound();
-        // 本轮该部门已签 → 覆盖改签；否则新增
-        BizRequirementApproval existAp = approvalMapper.selectOne(new LambdaQueryWrapper<BizRequirementApproval>()
-                .eq(BizRequirementApproval::getRequirementId, requirementId)
-                .eq(BizRequirementApproval::getRoundNo, round)
-                .eq(BizRequirementApproval::getApprovalRole, approvalRole));
-        BizRequirementApproval ap = existAp != null ? existAp : new BizRequirementApproval();
+        // 一人通过即通过（dev-20261208-150）：审批记录只留痕，不再按部门累计
+        BizRequirementApproval ap = new BizRequirementApproval();
         ap.setRequirementId(requirementId);
         ap.setRoundNo(round);
-        ap.setApprovalRole(approvalRole);
+        ap.setApprovalRole("APPROVER");
         ap.setApprovalUserId(userId);
-        ap.setApprovalUserName(currentUserName());
+        ap.setApprovalUserName(userName);
         ap.setApproveResult(approved ? 1 : 2);
-        ap.setComment(comment);
+        ap.setComment(comment == null ? null : comment.trim());
         ap.setApproveTime(LocalDateTime.now());
-        if (existAp != null) {
-            approvalMapper.updateById(ap);
-        } else {
-            approvalMapper.insert(ap);
-        }
-        // 流转判定：任一部门不同意 → 驳回；四部门全部同意 → 自动通过
-        if (!approved) {
-            BizRequirement upd = new BizRequirement();
-            upd.setRequirementId(requirementId);
-            upd.setRequirementStatus(RequirementStatusEnum.REJECTED.getValue());
-            upd.setReviewerId(userId);
-            upd.setReviewerName(currentUserName());
-            upd.setReviewTime(LocalDateTime.now());
-            upd.setReviewRemark("会签驳回(" + approvalRole + "): " + (comment == null ? "" : comment.trim()));
-            requirementMapper.updateById(upd);
-            fireEvent("biz.requirement.rejected", exist, exist.getApplicantId(),
-                    "会签部门[" + approvalRole + "]不同意：" + (comment == null ? "" : comment.trim()));
-        } else {
-            List<BizRequirementApproval> roundList = approvalMapper.selectList(new LambdaQueryWrapper<BizRequirementApproval>()
-                    .eq(BizRequirementApproval::getRequirementId, requirementId)
-                    .eq(BizRequirementApproval::getRoundNo, round));
-            Set<String> agreedRoles = new HashSet<>();
-            for (BizRequirementApproval a : roundList) {
-                if (a.getApproveResult() != null && a.getApproveResult() == 1) {
-                    agreedRoles.add(a.getApprovalRole());
-                }
-            }
-            if (agreedRoles.containsAll(APPROVAL_ROLES)) {
-                BizRequirement upd = new BizRequirement();
-                upd.setRequirementId(requirementId);
-                upd.setRequirementStatus(RequirementStatusEnum.APPROVED.getValue());
-                upd.setReviewerId(userId);
-                upd.setReviewerName(currentUserName());
-                upd.setReviewTime(LocalDateTime.now());
-                upd.setReviewRemark("四部门会签全部通过");
-                requirementMapper.updateById(upd);
-                fireEvent("biz.requirement.approved", exist, exist.getApplicantId(), null);
-            }
-        }
+        approvalMapper.insert(ap);
+
+        BizRequirement upd = new BizRequirement();
+        upd.setRequirementId(requirementId);
+        upd.setReviewerId(userId);
+        upd.setReviewerName(userName);
+        upd.setReviewTime(LocalDateTime.now());
+        String suffix = comment == null || comment.isBlank() ? "" : "：" + comment.trim();
+        upd.setReviewRemark((approved ? "审核通过" : "审核驳回") + suffix);
+        upd.setRequirementStatus(approved
+                ? RequirementStatusEnum.APPROVED.getValue()
+                : RequirementStatusEnum.REJECTED.getValue());
+        requirementMapper.updateById(upd);
+        fireEvent(approved ? "biz.requirement.approved" : "biz.requirement.rejected",
+                exist, exist.getApplicantId(), comment);
         return requirementMapper.selectById(requirementId);
     }
 
