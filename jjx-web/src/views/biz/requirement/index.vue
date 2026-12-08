@@ -33,6 +33,16 @@
             <el-option v-for="s in statusOptions" :key="s.value" :label="s.label" :value="s.value" />
           </el-select>
         </el-form-item>
+        <el-form-item label="业务类型">
+          <el-select v-model="queryParams.bizCategory" placeholder="全部" clearable style="width: 130px">
+            <el-option
+              v-for="d in bizCategoryOptions"
+              :key="d.itemValue"
+              :label="d.label || d.itemValue"
+              :value="d.itemValue"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item>
           <el-button type="primary" icon="Search" @click="handleSearch">搜索</el-button>
           <el-button icon="Refresh" @click="handleReset">重置</el-button>
@@ -54,6 +64,12 @@
           </template>
         </el-table-column>
         <el-table-column label="标题" prop="title" min-width="220" show-overflow-tooltip />
+        <el-table-column label="业务类型" width="110" align="center">
+          <template #default="{ row }">
+            <span v-if="row.requirementType === 'CHANGE' && row.bizCategory">{{ bizCategoryLabel(row.bizCategory) }}</span>
+            <span v-else style="color:#c0c4cc">-</span>
+          </template>
+        </el-table-column>
         <el-table-column label="来源单据" width="190">
           <template #default="{ row }">
             <span v-if="row.bizNo">{{ sourceDocLabel(row) }}</span>
@@ -105,6 +121,7 @@
         <el-descriptions-item label="状态">
           <el-tag :type="statusTag(detail.requirementStatus)" size="small">{{ statusLabel(detail.requirementStatus) }}</el-tag>
         </el-descriptions-item>
+        <el-descriptions-item label="业务类型">{{ bizCategoryLabel(detail.bizCategory) }}</el-descriptions-item>
         <el-descriptions-item label="来源单据">{{ detail.bizNo ? sourceDocLabel(detail) : '-' }}</el-descriptions-item>
         <el-descriptions-item label="指派给">{{ detail.assigneeName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="标题" :span="2">{{ detail.title }}</el-descriptions-item>
@@ -166,6 +183,7 @@ import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import ApprovalDialog from './components/ApprovalDialog.vue'
 import { RequirementStatusEnum } from '@/enums/biz/RequirementEnum'
+import { useDict } from '@/composables/useDict'
 import {
   pageRequirement, getRequirement,
   removeRequirement, submitRequirement, executeRequirement, closeRequirement, upgradeRequirement,
@@ -178,6 +196,7 @@ import { ChangeActionEnum, ChangeModuleEnum } from '@/views/engineering/change-r
 const typeOptions = ref<{ value: string; label: string }[]>([])
 const statusOptions = ref<{ value: number; label: string }[]>([])
 const typeTab = ref('')
+const { options: bizCategoryOptions } = useDict('requirement_biz_category')
 
 type TagType = 'danger' | 'success' | 'warning' | 'info' | 'primary'
 function typeLabel(v?: string) { return typeOptions.value.find(t => t.value === v)?.label || v || '-' }
@@ -198,6 +217,11 @@ function sourceDocLabel(row: Record<string, any>) {
   const type = row?.bizType || ''
   return row?.bizNo ? `${SOURCE_DOC_LABELS[type] || type}: ${row.bizNo}` : '-'
 }
+function bizCategoryLabel(v?: string) {
+  if (!v) return '-'
+  const item = bizCategoryOptions.value.find((d) => d.itemValue === v)
+  return item?.label || v
+}
 function moduleLabel(v?: string) { return v ? ChangeModuleEnum.getLabel(v as never) : '-' }
 function actionLabel(v?: string) { return v ? ChangeActionEnum.getLabel(v as never) : '-' }
 
@@ -208,6 +232,7 @@ const total = ref(0)
 const queryParams = reactive({
   pageNum: 1, pageSize: 10,
   requirementNo: '', title: '', requirementStatus: undefined as number | undefined,
+  bizCategory: undefined as string | undefined,
 })
 
 async function getList() {
@@ -227,7 +252,7 @@ async function getList() {
 }
 function handleSearch() { queryParams.pageNum = 1; getList() }
 function handleReset() {
-  Object.assign(queryParams, { pageNum: 1, pageSize: 10, requirementNo: '', title: '', requirementStatus: undefined })
+  Object.assign(queryParams, { pageNum: 1, pageSize: 10, requirementNo: '', title: '', requirementStatus: undefined, bizCategory: undefined })
   typeTab.value = ''
   getList()
 }

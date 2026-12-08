@@ -95,6 +95,7 @@ describe('需求单表单（业务/工程两态）', () => {
     Object.assign(state.form, {
       bizId: 7,
       bizNo: 'PCB-1234',
+      bizCategory: 'SPEC',
       assigneeId: 3,
       description: '色号从 SILVER-1 改成 SILVER-2',
     })
@@ -107,6 +108,7 @@ describe('需求单表单（业务/工程两态）', () => {
     expect(payload.bizType).toBe('product')
     expect(payload.bizId).toBe(7)
     expect(payload.assigneeId).toBe(3)
+    expect(payload.bizCategory).toBe('SPEC')
     expect(payload.title).toContain('PCB-1234')
   })
 })

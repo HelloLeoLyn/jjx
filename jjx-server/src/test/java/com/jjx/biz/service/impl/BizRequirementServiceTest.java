@@ -54,6 +54,7 @@ class BizRequirementServiceTest {
         row.setBizType("product");
         row.setBizId(100L);
         row.setBizNo("P-2612-001");
+        row.setBizCategory("SPEC");
         row.setAssigneeId(assigneeId);
         row.setRequirementStatus(status);
         row.setCurrentRound(0);

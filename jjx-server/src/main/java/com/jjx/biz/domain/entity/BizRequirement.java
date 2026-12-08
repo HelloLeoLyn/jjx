@@ -74,6 +74,8 @@ public class BizRequirement {
 
     /** 是否重打样: 0否/1是 */
     private Integer needResample;
+    /** 变更业务类型：SPEC规格/PACKAGING包装/PRICE价格/DELIVERY交期/ENGINEERING工程资料/OTHER其他 */
+    private String bizCategory;
 
     /** 变更前版本(BOM/路线) */
     private String versionBefore;

@@ -35,6 +35,17 @@
           <el-input v-model="form.title" maxlength="200" show-word-limit placeholder="不填则按来源单号自动生成" />
         </el-form-item>
 
+        <el-form-item v-if="form.requirementType === 'CHANGE'" label="业务类型" prop="bizCategory">
+          <el-select v-model="form.bizCategory" clearable style="width: 100%" placeholder="这次是哪类业务先变：产品规格/包装/价格/交期/工程资料">
+            <el-option
+              v-for="d in bizCategoryOptions"
+              :key="d.itemValue"
+              :label="d.label || d.itemValue"
+              :value="d.itemValue"
+            />
+          </el-select>
+        </el-form-item>
+
         <el-row :gutter="12">
           <el-col :span="12">
             <el-form-item label="来源类型" prop="sourceType">
@@ -240,6 +251,7 @@ const emit = defineEmits<{
 }>()
 
 const { options: sourceTypeOptions } = useDict('requirement_source_type')
+const { options: bizCategoryOptions } = useDict('requirement_biz_category')
 
 const formRef = ref<FormInstance>()
 const uploaderRef = ref<{ flushPending: (bizId: number) => Promise<void> } | null>(null)
@@ -251,6 +263,7 @@ const typeOptions = ref<{ value: string; label: string }[]>([])
 const form = reactive<Record<string, any>>({
   requirementType: 'CHANGE',
   title: '',
+  bizCategory: '',
   sourceType: '',
   bizId: null as number | null,
   bizNo: '',
@@ -271,6 +284,15 @@ const rules: FormRules = {
   bizId: [{ required: true, message: '请选择来源单', trigger: 'change' }],
   assigneeId: [{ required: true, message: '请选择指派给谁', trigger: 'change' }],
   description: [{ required: true, message: '请填写要求', trigger: 'blur' }],
+  bizCategory: [
+    {
+      validator: (_rule: unknown, value: string, callback: (error?: Error) => void) => {
+        if (form.requirementType === 'CHANGE' && !value) callback(new Error('请选择业务类型'))
+        else callback()
+      },
+      trigger: 'change',
+    },
+  ],
 }
 
 const statusLabel = computed(() => {
@@ -320,6 +342,7 @@ function onAssigneeChange(user: Record<string, any> | null) {
 function initFromInitial() {
   const r = props.initial || {}
   form.requirementType = r.requirementType || 'CHANGE'
+  form.bizCategory = r.bizCategory || ''
   form.title = r.title || ''
   form.sourceType = r.bizType || ''
   form.bizId = r.bizId ?? null
@@ -376,6 +399,7 @@ async function save(mode: 'draft' | 'submit') {
       urgency: form.urgency,
       expectDate: form.expectDate || null,
       needResample: form.needResample,
+      bizCategory: form.requirementType === 'CHANGE' ? form.bizCategory : null,
       bizType: form.sourceType,
       bizId: form.bizId,
       bizNo: form.bizNo || null,

@@ -81,6 +81,7 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
             wrapper.like(StringUtils.isNotBlank(query.getTitle()), BizRequirement::getTitle, query.getTitle());
             wrapper.eq(StringUtils.isNotBlank(query.getSource()), BizRequirement::getSource, query.getSource());
             wrapper.eq(StringUtils.isNotBlank(query.getChangeType()), BizRequirement::getChangeType, query.getChangeType());
+            wrapper.eq(StringUtils.isNotBlank(query.getBizCategory()), BizRequirement::getBizCategory, query.getBizCategory());
             wrapper.eq(query.getAssigneeId() != null, BizRequirement::getAssigneeId, query.getAssigneeId());
             if (StringUtils.isNotBlank(query.getBizNo())) {
                 wrapper.and(w -> w.like(BizRequirement::getBizNo, query.getBizNo())
@@ -114,6 +115,9 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
         }
         if (StringUtils.isBlank(requirement.getBizType()) || requirement.getBizId() == null) {
             throw new BusinessException("需求来源不能为空（业务类型与业务ID必填）");
+        }
+        if ("CHANGE".equals(requirement.getRequirementType()) && StringUtils.isBlank(requirement.getBizCategory())) {
+            throw new BusinessException("变更类需求请选择变更业务类型");
         }
         requirement.setRequirementNo(redisSequenceService.generateBusinessNumberByType(
                 "biz_requirement", "RQ", "yyMMdd", 3));
@@ -190,6 +194,9 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
         }
         if (exist.getAssigneeId() == null) {
             throw new BusinessException("需求单未指派，不能提交");
+        }
+        if ("CHANGE".equals(exist.getRequirementType()) && StringUtils.isBlank(exist.getBizCategory())) {
+            throw new BusinessException("变更类需求未选业务类型，不能提交");
         }
         if (!RequirementStatusEnum.DRAFT.getValue().equals(exist.getRequirementStatus())) {
             throw new BusinessException("仅草稿可提交评审");
