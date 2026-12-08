@@ -134,7 +134,7 @@
 
       <el-divider content-position="left">订单明细</el-divider>
 
-      <PurchaseItemTable v-if="!formLoading"
+      <PurchaseItemTable v-if="!formLoading" ref="itemTableRef"
         :items="form.items" :materials="supplierMaterials" :supplier-id="form.supplierId"
         :material-locked="!!props.planSeed" :material-loading="materialLoading" :units="unitOptions" :currency="form.currency" :disabled="submitting || formLoading || loadFailed"
         @material-change="handleMaterialChange" @search="searchSupplierMaterials"
@@ -185,7 +185,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, watch, onBeforeUnmount, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
 import { MeasurementModeEnum } from '@/enums/inventory/MeasurementEnum'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -204,6 +204,7 @@ import SupplierSelector from '@/components/Selector/SupplierSelector.vue'
 import MaterialDetailDialog from '@/components/inventory/MaterialDetailDialog.vue'
 import { Search } from '@element-plus/icons-vue'
 import PurchaseItemTable from './PurchaseItemTable.vue'
+import { needsRollLength } from './rollLengthNeed'
 import { getPurchaseMaterialDefault, getPurchaseUnitOptions, savePurchaseMaterialDefault } from '@/api/purchase/orderEntry'
 import type { PurchaseEntryItem as OrderItem, PurchaseUnitOption } from '@/api/purchase/orderEntry'
 
@@ -240,6 +241,7 @@ const emit = defineEmits<{
 }>()
 
 const formRef = ref<FormInstance>()
+const itemTableRef = ref<{ expandRow: (index: number) => void }>()
 const formLoading = ref(false)
 const loadFailed = ref(false)
 const unitOptions = ref<PurchaseUnitOption[]>([])
@@ -610,6 +612,11 @@ async function calculateRowTotal(index: number, showInputError = false): Promise
     if (showInputError) item.pricingError = '请填写大于0的采购数量'
     return false
   }
+  if (needsRollLength(item)) {
+    item.pricingLoading = false
+    item.pricingError = '请填写每卷长度(m)'
+    return false
+  }
   const current = () => !disposed && !closed && epoch === formEpoch && form.items.includes(item) && pricingVersions.get(item) === version
   try {
     const response = await previewOrderPricing({ orderId: props.orderId, items: [{ ...item }] })
@@ -695,6 +702,15 @@ const handleSubmit = async () => {
     if (!valid) return
     if (form.items.some(item => item.taxRate == null)) {
       ElMessage.warning('历史订单未记录行税率，请展开明细确认税率后保存')
+      return
+    }
+    const missingRollIndex = form.items.findIndex(needsRollLength)
+    if (missingRollIndex >= 0) {
+      const missingRow = form.items[missingRollIndex]
+      itemTableRef.value?.expandRow(missingRollIndex)
+      await nextTick()
+      document.querySelector<HTMLElement>('.purchase-entry-table .is-missing')?.scrollIntoView({ block: 'center' })
+      ElMessage.warning(`第 ${missingRollIndex + 1} 行${missingRow.materialCode ? '「' + missingRow.materialCode + '」' : ''}按卷采购，请填每卷长度(m)`)
       return
     }
     if (form.items.some(item => item.defaultError)) { ElMessage.warning('采购约定读取失败，请展开明细重新读取后保存'); return }

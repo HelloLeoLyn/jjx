@@ -1,12 +1,12 @@
 <template>
-  <el-table :data="items" border class="purchase-entry-table" :row-key="rowKey">
+  <el-table :data="items" border class="purchase-entry-table" :row-key="rowKey" :expand-row-keys="expandedKeys" @expand-change="onExpandChange">
     <el-table-column type="expand" width="36">
       <template #default="{ row, $index }">
         <div class="entry-details">
           <div class="entry-basis">
             <template v-if="usesRoll(row)">
-              <label>每卷长度(m)</label>
-              <el-input-number v-model="row.rollLengthM" :disabled="disabled || row.defaultLoading" :min="0.0001" :precision="4" :controls="false" @change="emit('pricing', $index)" />
+              <label :class="{ 'basis-required': needsRollLength(row) }">每卷长度(m)<span v-if="needsRollLength(row)" class="required-hint">必填</span></label>
+              <el-input-number v-model="row.rollLengthM" class="roll-length-input" :class="{ 'is-missing': needsRollLength(row) }" :disabled="disabled || row.defaultLoading" :min="0.0001" :precision="4" :controls="false" aria-label="每卷长度(米)" @change="emit('pricing', $index)" />
               <label>卷宽(mm)</label>
               <el-input-number v-model="row.rollWidthMm" :disabled="disabled || row.defaultLoading || Number(row.archiveWidthMm) > 0" :min="0.01" :precision="2" :controls="false" @change="emit('pricing', $index)" />
             </template>
@@ -79,7 +79,7 @@
       <template #default="{ row, $index }"><el-select v-model="row.purchaseUnit" :disabled="disabled || row.defaultLoading" aria-label="采购单位" @change="emit('unitChange', $index)"><el-option v-for="unit in optionsFor(row)" :key="unit.value" :label="unit.label" :value="unit.value" /></el-select></template>
     </el-table-column>
     <el-table-column label="计价数量" width="115" align="right">
-      <template #default="{ row }"><strong>{{ row.pricingLoading || row.pricingError ? '—' : entryNumber(row.priceQuantity, 12) }}</strong></template>
+      <template #default="{ row }"><span v-if="needsRollLength(row)" class="qty-missing" title="按卷采购，展开明细填写每卷长度(m)">待填卷长</span><strong v-else>{{ row.pricingLoading || row.pricingError ? '—' : entryNumber(row.priceQuantity, 12) }}</strong></template>
     </el-table-column>
     <el-table-column label="报价单位" width="90">
       <template #default="{ row, $index }"><el-select v-model="row.priceUnit" :disabled="disabled || row.defaultLoading" aria-label="报价单位" @change="emit('pricing', $index)"><el-option v-for="unit in optionsFor(row)" :key="unit.value" :label="unit.label" :value="unit.value" /></el-select><small class="muted">{{ currency || 'CNY' }}/{{ unitLabel(row.priceUnit) }}</small></template>
@@ -96,6 +96,8 @@
   </el-table>
 </template>
 <script setup lang="ts">
+import { ref } from 'vue'
+import { needsRollLength } from './rollLengthNeed'
 import PurchaseProcessingEditor from './PurchaseProcessingEditor.vue'
 import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
 import type { PurchaseEntryItem, PurchaseUnitOption } from '@/api/purchase/orderEntry'
@@ -129,7 +131,21 @@ function measurementPolicy(row: PurchaseEntryItem): MeasurementPolicy | undefine
 const measurementMode = (row: PurchaseEntryItem) => measurementPolicy(row)?.mode
 const usesRoll = (row: PurchaseEntryItem) => measurementPolicy(row)?.physicalUnit === 'ROLL' || row.purchaseUnit === 'ROLL' || row.priceUnit === 'ROLL'
 const usesPieceArea = (row: PurchaseEntryItem) => [row.unit, row.purchaseUnit, row.priceUnit].some(u => u === 'PCS' || u === 'SHEET') && [row.unit, row.purchaseUnit, row.priceUnit].includes('㎡')
+
+const expandedKeys = ref<string[]>([])
+const onExpandChange = (_row: PurchaseEntryItem, expandedRows: PurchaseEntryItem[]) => {
+  expandedKeys.value = expandedRows.map(row => rowKey(row))
+}
+/** 保存校验定位用：按行号展开，不影响其他行。 */
+function expandRow(index: number) {
+  const row = props.items[index]
+  if (!row) return
+  const key = rowKey(row)
+  if (!expandedKeys.value.includes(key)) expandedKeys.value = [...expandedKeys.value, key]
+}
+defineExpose({ expandRow })
 </script>
 <style scoped>
 .purchase-entry-table{margin-bottom:16px}.purchase-entry-table :deep(.el-input-number),.purchase-entry-table :deep(.el-select){width:100%}.entry-details{padding:12px 20px}.entry-basis{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px;font-size:13px}.entry-basis :deep(.el-input-number){width:120px}.material-subtitle{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--el-text-color-secondary)}.material-subtitle .el-button{font-size:12px}.entry-error{color:var(--el-color-danger);font-size:12px;white-space:normal;margin:5px 0}.material-option{display:flex;gap:12px;justify-content:space-between}.material-option small,.muted{font-size:12px;color:var(--el-text-color-secondary)}
+.basis-required{color:var(--el-color-danger);font-weight:600}.required-hint{margin-left:4px;font-size:12px;color:var(--el-color-danger)}.roll-length-input.is-missing :deep(.el-input__wrapper){box-shadow:0 0 0 1px var(--el-color-danger) inset}.qty-missing{color:var(--el-color-danger);font-size:12px;white-space:nowrap}
 </style>
