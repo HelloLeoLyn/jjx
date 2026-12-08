@@ -5,10 +5,12 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.jjx.biz.domain.entity.BizRequirement;
 import com.jjx.biz.domain.entity.BizRequirementApproval;
+import com.jjx.biz.domain.entity.BizRequirementItem;
 import com.jjx.biz.domain.query.BizRequirementQuery;
 import com.jjx.biz.enums.RequirementStatusEnum;
 import com.jjx.biz.mapper.BizRequirementApprovalMapper;
 import com.jjx.biz.mapper.BizRequirementMapper;
+import com.jjx.biz.mapper.BizRequirementItemMapper;
 import com.jjx.biz.service.IBizRequirementService;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.engineering.domain.entity.EngineeringBom;
@@ -56,8 +58,13 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
 
     private static final List<String> APPROVAL_ROLES = new ArrayList<>(APPROVAL_ROLE_IDS.keySet());
 
+    /** 明细模块与动作（与 biz_requirement_item 注释一致；REPLACE 为 dev-20261208-111 新增） */
+    private static final Set<String> ITEM_MODULES = Set.of("BOM", "ROUTING", "FILM", "DRAWING", "SPEC");
+    private static final Set<String> ITEM_ACTIONS = Set.of("ADD", "UPDATE", "REMOVE", "REPLACE");
+
     private final BizRequirementMapper requirementMapper;
     private final BizRequirementApprovalMapper approvalMapper;
+    private final BizRequirementItemMapper itemMapper;
     private final SysUserRoleMapper userRoleMapper;
     private final RedisSequenceService redisSequenceService;
     private final EventPublisher eventPublisher;
@@ -74,6 +81,7 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
             wrapper.like(StringUtils.isNotBlank(query.getTitle()), BizRequirement::getTitle, query.getTitle());
             wrapper.eq(StringUtils.isNotBlank(query.getSource()), BizRequirement::getSource, query.getSource());
             wrapper.eq(StringUtils.isNotBlank(query.getChangeType()), BizRequirement::getChangeType, query.getChangeType());
+            wrapper.eq(query.getAssigneeId() != null, BizRequirement::getAssigneeId, query.getAssigneeId());
             if (StringUtils.isNotBlank(query.getBizNo())) {
                 wrapper.and(w -> w.like(BizRequirement::getBizNo, query.getBizNo())
                         .or().like(BizRequirement::getRequirementNo, query.getBizNo()));
@@ -339,6 +347,46 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
             return name;
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    @Override
+    public List<BizRequirementItem> listItems(Long requirementId) {
+        if (requirementId == null) return new ArrayList<>();
+        return itemMapper.selectList(new LambdaQueryWrapper<BizRequirementItem>()
+                .eq(BizRequirementItem::getRequirementId, requirementId)
+                .orderByAsc(BizRequirementItem::getSortOrder)
+                .orderByAsc(BizRequirementItem::getItemId));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void saveItems(Long requirementId, List<BizRequirementItem> items) {
+        BizRequirement exist = requirementMapper.selectById(requirementId);
+        if (exist == null) throw new BusinessException("需求单不存在");
+        Integer st = exist.getRequirementStatus();
+        if (!RequirementStatusEnum.DRAFT.getValue().equals(st)
+                && !RequirementStatusEnum.REJECTED.getValue().equals(st)) {
+            throw new BusinessException("仅草稿或已驳回的需求可编辑明细");
+        }
+        itemMapper.delete(new LambdaQueryWrapper<BizRequirementItem>()
+                .eq(BizRequirementItem::getRequirementId, requirementId));
+        if (items == null || items.isEmpty()) return;
+        int sort = 0;
+        String user = currentUserName();
+        for (BizRequirementItem row : items) {
+            if (row == null) continue;
+            if (row.getModule() == null || !ITEM_MODULES.contains(row.getModule())) {
+                throw new BusinessException("变更模块无效（BOM/ROUTING/FILM/DRAWING/SPEC）");
+            }
+            if (row.getAction() == null || !ITEM_ACTIONS.contains(row.getAction())) {
+                throw new BusinessException("变更动作无效（ADD/UPDATE/REMOVE/REPLACE）");
+            }
+            row.setItemId(null);
+            row.setRequirementId(requirementId);
+            row.setSortOrder(sort++);
+            row.setCreateBy(user);
+            itemMapper.insert(row);
         }
     }
 

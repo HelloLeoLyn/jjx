@@ -4,10 +4,12 @@ import com.jjx.common.constant.LogActions;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.jjx.biz.domain.entity.BizRequirement;
+import com.jjx.biz.domain.entity.BizRequirementItem;
 import com.jjx.biz.domain.query.BizRequirementQuery;
 import com.jjx.biz.enums.RequirementStatusEnum;
 import com.jjx.biz.enums.RequirementTypeEnum;
 import com.jjx.biz.service.IBizRequirementService;
+import com.jjx.biz.service.RequirementSourceQuery;
 import com.jjx.common.core.page.PageResult;
 import com.jjx.common.core.result.Result;
 import com.jjx.common.exception.BusinessException;
@@ -45,6 +47,7 @@ import java.util.Map;
 public class BizRequirementController extends BaseController {
 
     private final IBizRequirementService requirementService;
+    private final RequirementSourceQuery sourceQuery;
 
     @Operation(summary = "分页查询需求单")
     @SaCheckPermission("biz:requirement:view")
@@ -215,6 +218,31 @@ public class BizRequirementController extends BaseController {
                               @RequestParam(required = false) String result) {
         requirementService.closeRequirement(requirementId, result);
         return Result.success();
+    }
+
+    @Operation(summary = "需求明细列表")
+    @SaCheckPermission("biz:requirement:view")
+    @GetMapping("/{requirementId}/items")
+    public Result<List<BizRequirementItem>> items(@PathVariable Long requirementId) {
+        return Result.success(requirementService.listItems(requirementId));
+    }
+
+    @Operation(summary = "保存需求明细（整体替换，仅草稿/已驳回）")
+    @Log(module = "业务需求管理", businessType = BusinessType.UPDATE, bizId = "#requirementId", action = LogActions.REQ_EDIT)
+    @SaCheckPermission("biz:requirement:edit")
+    @PutMapping("/{requirementId}/items")
+    public Result<Void> saveItems(@PathVariable Long requirementId,
+                                  @RequestBody List<BizRequirementItem> items) {
+        requirementService.saveItems(requirementId, items);
+        return Result.success();
+    }
+
+    @Operation(summary = "来源单据搜索（按来源类型，单表查询）")
+    @SaCheckPermission("biz:requirement:view")
+    @GetMapping("/source-options")
+    public Result<List<Map<String, Object>>> sourceOptions(@RequestParam String type,
+                                                           @RequestParam(required = false) String keyword) {
+        return Result.success(sourceQuery.search(type, keyword));
     }
 
     @Operation(summary = "需求类型选项")

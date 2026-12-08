@@ -9,6 +9,7 @@ export const RequirementStatusEnum = createNamedEnum(
     EXECUTING: { value: 4, label: '执行中', tagProps: { type: 'primary' } },
     CLOSED: { value: 5, label: '已关闭', tagProps: { type: 'info' } },
     REJECTED: { value: 6, label: '已驳回', tagProps: { type: 'danger' } },
+    EFFECTIVE: { value: 7, label: '已生效', tagProps: { type: 'success' } },
   },
   { type: 'info' }
 )

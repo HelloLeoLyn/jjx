@@ -26,10 +26,11 @@ export const ChangeActionEnum = createNamedEnum(
     ADD: { value: 'ADD', label: '新增', tagProps: { type: 'success' } },
     UPDATE: { value: 'UPDATE', label: '修改', tagProps: { type: 'warning' } },
     REMOVE: { value: 'REMOVE', label: '删除', tagProps: { type: 'danger' } },
+    REPLACE: { value: 'REPLACE', label: '替换', tagProps: { type: 'warning' } },
   },
   { type: 'info' }
 )
-export type ChangeAction = 'ADD' | 'UPDATE' | 'REMOVE'
+export type ChangeAction = 'ADD' | 'UPDATE' | 'REMOVE' | 'REPLACE'
 
 /** 变更需求单状态：对齐 biz_requirement.requirement_status（1草稿/2评审中/3已通过/4执行中/5已关闭/6已驳回） */
 export const RequirementStatusEnum = createNamedEnum(
@@ -40,10 +41,11 @@ export const RequirementStatusEnum = createNamedEnum(
     EXECUTING: { value: 4, label: '执行中', tagProps: { type: 'primary' } },
     CLOSED: { value: 5, label: '已关闭', tagProps: { type: 'success' } },
     REJECTED: { value: 6, label: '已驳回', tagProps: { type: 'danger' } },
+    EFFECTIVE: { value: 7, label: '已生效', tagProps: { type: 'success' } },
   },
   { type: 'info' }
 )
-export type RequirementStatus = 1 | 2 | 3 | 4 | 5 | 6
+export type RequirementStatus = 1 | 2 | 3 | 4 | 5 | 6 | 7
 
 /** 影响提示等级 */
 export const ImpactLevelEnum = createNamedEnum(

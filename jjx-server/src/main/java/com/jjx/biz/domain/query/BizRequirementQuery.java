@@ -16,6 +16,8 @@ public class BizRequirementQuery {
     private String source;
     private String bizNo;
     private String changeType;
+    /** 指派给（被处理人）；“待我处理”按当前用户过滤 */
+    private Long assigneeId;
     private LocalDate startDate;
     private LocalDate endDate;
 }

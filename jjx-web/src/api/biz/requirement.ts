@@ -104,6 +104,40 @@ export function upgradeRequirement(requirementId: number, newVersion: string) {
   })
 }
 
+/** 需求明细列表 */
+export function listRequirementItems(requirementId: number) {
+  return request({
+    url: `/biz/requirement/${requirementId}/items`,
+    method: 'get',
+  })
+}
+
+/** 保存需求明细（整体替换，仅草稿/已驳回） */
+export function saveRequirementItems(requirementId: number, items: Record<string, unknown>[]) {
+  return request({
+    url: `/biz/requirement/${requirementId}/items`,
+    method: 'put',
+    data: items,
+  })
+}
+
+/** 确认生效（执行中 → 已生效） */
+export function markRequirementEffective(requirementId: number) {
+  return request({
+    url: `/biz/requirement/effective/${requirementId}`,
+    method: 'put',
+  })
+}
+
+/** 来源单据搜索（按来源类型，单表查询） */
+export function searchRequirementSource(type: string, keyword?: string) {
+  return request({
+    url: '/biz/requirement/source-options',
+    method: 'get',
+    params: { type, keyword },
+  })
+}
+
 /** 需求类型选项 */
 export function listRequirementTypes() {
   return request({

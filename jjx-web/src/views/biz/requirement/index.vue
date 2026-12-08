@@ -82,6 +82,7 @@
             <el-button v-if="row.requirementStatus === RequirementStatusEnum.DRAFT.value" link type="warning" icon="Upload" @click="handleSubmit(row)">提交</el-button>
             <el-button v-if="row.requirementStatus === RequirementStatusEnum.REVIEWING.value" link type="warning" icon="Stamp" @click="openApproval(row)">会签</el-button>
             <el-button v-if="row.requirementStatus === RequirementStatusEnum.APPROVED.value" link type="primary" icon="CaretRight" @click="handleExecute(row)">执行</el-button>
+            <el-button v-if="row.requirementStatus === RequirementStatusEnum.EXECUTING.value" link type="success" icon="Select" @click="handleEffective(row)">生效</el-button>
             <el-button v-if="row.requirementStatus === RequirementStatusEnum.EXECUTING.value" link type="info" icon="Finished" @click="handleClose(row)">关闭</el-button>
             <el-button v-if="canDelete(row)" link type="danger" icon="Delete" @click="handleDelete(row)">删除</el-button>
           </template>
@@ -90,118 +91,16 @@
       <pagination v-show="total > 0" :total="total" v-model:page="queryParams.pageNum" v-model:limit="queryParams.pageSize" @pagination="getList" />
     </el-card>
 
-    <!-- 新增/编辑弹窗 -->
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="720px" append-to-body destroy-on-close @close="resetForm">
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
-        <el-row>
-          <el-col :span="12">
-            <el-form-item label="需求类型" prop="requirementType">
-              <el-select v-model="form.requirementType" style="width: 100%">
-                <el-option v-for="t in typeOptions" :key="t.value" :label="t.label" :value="t.value" />
-              </el-select>
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="来源" prop="source">
-              <el-select v-model="form.source" style="width: 100%">
-                <el-option v-for="s in sourceOptions" :key="s.value" :label="s.label" :value="s.value" />
-              </el-select>
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-form-item label="标题" prop="title">
-          <el-input v-model="form.title" placeholder="一句话描述需求/变更内容" maxlength="200" show-word-limit />
-        </el-form-item>
-        <el-form-item label="需求描述" prop="description">
-          <el-input v-model="form.description" type="textarea" :rows="4" placeholder="详细描述：变更前是什么、要改成什么、为什么" maxlength="2000" show-word-limit />
-        </el-form-item>
-
-        <!-- ECN 扩展（仅变更类型展示） -->
-        <template v-if="form.requirementType === 'CHANGE'">
-          <el-divider content-position="left">工程变更信息（ECN）</el-divider>
-          <el-row>
-            <el-col :span="12">
-              <el-form-item label="变更类型">
-                <el-select v-model="form.changeType" clearable style="width: 100%">
-                  <el-option v-for="c in changeTypeOptions" :key="c.value" :label="c.label" :value="c.value" />
-                </el-select>
-              </el-form-item>
-            </el-col>
-            <el-col :span="12">
-              <el-form-item label="切入方式">
-                <el-select v-model="form.cutoverMode" clearable style="width: 100%">
-                  <el-option label="立即切入" value="IMMEDIATE" />
-                  <el-option label="按批切换" value="BATCH" />
-                </el-select>
-              </el-form-item>
-            </el-col>
-          </el-row>
-          <el-row>
-            <el-col :span="12">
-              <el-form-item label="是否重打样">
-                <el-radio-group v-model="form.needResample">
-                  <el-radio :value="1">是</el-radio>
-                  <el-radio :value="0">否</el-radio>
-                </el-radio-group>
-              </el-form-item>
-            </el-col>
-            <el-col :span="12">
-              <el-form-item label="关联产品">
-                <el-select
-                  v-model="form.bizId"
-                  filterable
-                  clearable
-                  placeholder="选择变更影响的产品（升版 BOM/工艺用）"
-                  style="width: 100%"
-                  @change="onProductChange"
-                >
-                  <el-option v-for="p in productOptions" :key="p.productId" :label="p.productCode" :value="p.productId">
-                    <span>{{ p.productCode }}</span>
-                    <span style="float: right; color: #909399">{{ p.productName }}</span>
-                  </el-option>
-                </el-select>
-              </el-form-item>
-            </el-col>
-          </el-row>
-          <el-row>
-            <el-col :span="12">
-              <el-form-item label="变更前版本">
-                <el-input v-model="form.versionBefore" placeholder="如 V1.0" style="width: 100%" />
-              </el-form-item>
-            </el-col>
-            <el-col :span="12">
-              <el-form-item label="变更后版本">
-                <el-input v-model="form.versionAfter" placeholder="如 V2.0" style="width: 100%" />
-              </el-form-item>
-            </el-col>
-          </el-row>
-        </template>
-
-        <el-row>
-          <el-col :span="12">
-            <el-form-item label="紧急度">
-              <el-select v-model="form.urgency" style="width: 100%">
-                <el-option label="紧急" value="urgent" />
-                <el-option label="高" value="high" />
-                <el-option label="普通" value="normal" />
-                <el-option label="低" value="low" />
-              </el-select>
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="期望完成">
-              <el-date-picker v-model="form.expectDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" placeholder="期望完成日期" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-form-item label="备注">
-          <el-input v-model="form.remark" type="textarea" :rows="2" maxlength="500" show-word-limit />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button type="primary" @click="handleSave">保 存</el-button>
-        <el-button @click="dialogVisible = false">取 消</el-button>
-      </template>
+    <!-- 新增/编辑弹窗：业务只提需求，工程内容在被派人处理页 -->
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="900px" append-to-body destroy-on-close>
+      <RequirementForm
+        v-if="dialogVisible"
+        scene="biz"
+        :requirement-id="editingId"
+        :initial="editingRow"
+        @saved="onSaved"
+        @cancel="dialogVisible = false"
+      />
     </el-dialog>
 
     <!-- 详情弹窗 -->
@@ -253,15 +152,14 @@ defineOptions({ name: 'Requirement' })
 
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import type { FormInstance, FormRules } from 'element-plus'
 import ApprovalDialog from './components/ApprovalDialog.vue'
 import { RequirementStatusEnum } from '@/enums/biz/RequirementEnum'
 import {
-  pageRequirement, getRequirement, createRequirement, updateRequirement,
+  pageRequirement, getRequirement,
   removeRequirement, submitRequirement, executeRequirement, closeRequirement, upgradeRequirement,
-  listRequirementTypes, listRequirementStatuses,
+  markRequirementEffective, listRequirementTypes, listRequirementStatuses,
 } from '@/api/biz/requirement'
-import { listProduct } from '@/api/product'
+import RequirementForm from './components/RequirementForm.vue'
 
 // ===== 状态选项 =====
 const typeOptions = ref<{ value: string; label: string }[]>([])
@@ -291,7 +189,7 @@ function typeTag(v?: string): TagType {
 }
 function statusLabel(v?: number) { return statusOptions.value.find(s => s.value === v)?.label || '-' }
 function statusTag(v?: number): TagType {
-  return ({ 1: 'info', 2: 'warning', 3: 'success', 4: 'primary', 5: 'info', 6: 'danger' } as Record<number, TagType>)[v || 0] || 'info'
+  return ({ 1: 'info', 2: 'warning', 3: 'success', 4: 'primary', 5: 'info', 6: 'danger', 7: 'success' } as Record<number, TagType>)[v || 0] || 'info'
 }
 function sourceLabel(v?: string) { return sourceOptions.find(s => s.value === v)?.label || v || '-' }
 function changeTypeLabel(v?: string) { return changeTypeOptions.find(c => c.value === v)?.label || v || '-' }
@@ -327,68 +225,31 @@ function handleReset() {
   getList()
 }
 
-// ===== 表单 =====
+// ===== 新增/编辑（共用 RequirementForm，scene=biz） =====
 const dialogVisible = ref(false)
 const dialogTitle = ref('新增需求')
-const formRef = ref<FormInstance>()
+const editingId = ref<number | null>(null)
+const editingRow = ref<Record<string, any> | null>(null)
 const detailVisible = ref(false)
 const detail = ref<any>(null)
 
-const form = reactive<any>({
-  requirementId: undefined, requirementType: 'CHANGE', title: '', description: '',
-  source: 'ENGINEERING', urgency: 'normal', expectDate: '',
-  changeType: '', cutoverMode: '', needResample: 0, versionBefore: '', versionAfter: '',
-  bizType: '', bizId: undefined, bizNo: '', remark: '',
-})
-
-const rules: FormRules = {
-  requirementType: [{ required: true, message: '请选择需求类型', trigger: 'change' }],
-  title: [{ required: true, message: '请输入标题', trigger: 'blur' }],
-}
-
-function resetForm() {
-  Object.assign(form, {
-    requirementId: undefined, requirementType: 'CHANGE', title: '', description: '',
-    source: 'ENGINEERING', urgency: 'normal', expectDate: '',
-    changeType: '', cutoverMode: '', needResample: 0, versionBefore: '', versionAfter: '',
-    bizType: '', bizId: undefined, bizNo: '', remark: '',
-  })
-}
-
 function handleAdd() {
-  resetForm()
+  editingId.value = null
+  editingRow.value = null
   dialogTitle.value = '新增需求'
   dialogVisible.value = true
 }
 
 function handleEdit(row: any) {
-  Object.assign(form, {
-    ...row,
-    expectDate: row.expectDate || '',
-  })
+  editingId.value = Number(row.requirementId)
+  editingRow.value = { ...row }
   dialogTitle.value = `编辑需求【${row.requirementNo}】`
   dialogVisible.value = true
 }
 
-async function handleSave() {
-  await formRef.value?.validate().catch(() => Promise.reject())
-  if (form.requirementType === 'CHANGE' && !form.changeType) {
-    ElMessage.warning('变更类型需求请选择变更类型')
-    return
-  }
-  try {
-    if (form.requirementId) {
-      await updateRequirement(form)
-      ElMessage.success('保存成功')
-    } else {
-      await createRequirement(form)
-      ElMessage.success('新增成功')
-    }
-    dialogVisible.value = false
-    getList()
-  } catch (e: any) {
-    ElMessage.error(e?.message || '保存失败')
-  }
+function onSaved() {
+  dialogVisible.value = false
+  getList()
 }
 
 // ===== 详情 =====
@@ -426,6 +287,13 @@ function handleExecute(row: any) {
     .catch(() => {})
 }
 
+function handleEffective(row: any) {
+  ElMessageBox.confirm(`确认「${row.requirementNo}」的变更已落到业务表并置为已生效？`, '确认生效', { type: 'warning' })
+    .then(() => markRequirementEffective(row.requirementId))
+    .then(() => { ElMessage.success('已置为已生效'); getList() })
+    .catch(() => {})
+}
+
 function handleClose(row: any) {
   ElMessageBox.prompt('请输入执行结果（可留空）', '关闭需求单', {
     inputPlaceholder: '执行结果/完成情况',
@@ -446,28 +314,6 @@ function handleDelete(row: any) {
 // 打印变更通知（QR-030）
 function handlePrint(row: any) {
   window.open(`/print/requirement/${row.requirementId}`, '_blank')
-}
-
-// ===== 关联产品（变更升版用） =====
-const productOptions = ref<any[]>([])
-async function loadProducts() {
-  if (productOptions.value.length > 0) return
-  try {
-    const res: any = await listProduct({ pageNum: 1, pageSize: 500 })
-    productOptions.value = Array.isArray(res?.data) ? res.data : []
-  } catch {
-    productOptions.value = []
-  }
-}
-function onProductChange(id?: number) {
-  const p = productOptions.value.find((x) => x.productId === id)
-  if (p) {
-    form.bizType = 'product'
-    form.bizNo = p.productCode
-  } else {
-    form.bizType = ''
-    form.bizNo = ''
-  }
 }
 
 // ===== 变更升版（复制 BOM/工艺路线新版本） =====
@@ -500,7 +346,6 @@ onMounted(async () => {
   const [t, s] = await Promise.all([listRequirementTypes(), listRequirementStatuses()])
   typeOptions.value = (t as any).data || []
   statusOptions.value = (s as any).data || []
-  loadProducts()
   getList()
 })
 </script>
