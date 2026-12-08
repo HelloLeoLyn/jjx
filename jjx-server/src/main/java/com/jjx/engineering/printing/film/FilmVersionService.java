@@ -1,9 +1,11 @@
 package com.jjx.engineering.printing.film;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.system.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
@@ -14,6 +16,7 @@ import static com.jjx.engineering.printing.film.FilmVersionSnapshot.require;
 /** 唯一规则在后端；主档锁顺序固定，已发布内容不接受任何覆盖写入。 */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 @Transactional(isolation=Isolation.READ_COMMITTED,rollbackFor=Exception.class)
 public class FilmVersionService {
     private final FilmVersionRepository repository;
@@ -71,9 +74,52 @@ public class FilmVersionService {
         Long source=content.has("sourceFilm")?content.path("sourceFilm").path("filmId").asLong():null;
         var fresh=build(productId,new Draft(source,ids,null));
         require(snapshots.same(content,fresh),"版本草稿的样式或设计资料已变化，请重新保存后发布");
+        // 行级生效：发布前取上一已发布版本，逐 styleId 比对行身份；未变的行继续沿用旧版本。
+        var previous=repository.current(master.masterId());
+        var previousContent=previous==null?null:snapshots.parse(previous.contentSnapshot());
         repository.publish(version,user());
+        pointStyles(master,previous,previousContent,version,content);
         repository.touched(master,user());
         return repository.version(versionId);
+    }
+    /** 指针与发布同一事务：变化/新增行指向新版本，未变行保持上一已发布版本。 */
+    private void pointStyles(Master master,Version previous,ObjectNode previousContent,Version version,ObjectNode content) {
+        var previousStyles=previousContent==null?Map.<Long,JsonNode>of():snapshots.stylesById(previousContent);
+        Map<Long,Long> targets=new LinkedHashMap<>();
+        snapshots.stylesById(content).forEach((styleId,row)->{
+            boolean unchanged=previous!=null && snapshots.sameStyle(previousStyles.get(styleId),row);
+            targets.put(styleId,unchanged?previous.versionId():version.versionId());
+        });
+        repository.pointStyles(master.masterId(),targets,user());
+    }
+    /**
+     * 读接口：按样式取当前生效版本，返回 versionId/versionNo。
+     * 优先行级指针；没有指针时回退到“该样式所在的 PUBLISHED 版本”并记录来源，不抛 500。
+     */
+    @Transactional(readOnly=true)
+    public EffectiveVersion effectiveVersion(long productId,long styleId) {
+        require(productId>0 && styleId>0,"产品与样式ID无效");
+        var master=master(productId,false);
+        var pointer=query.effectiveVersion(master.masterId(),styleId);
+        if(pointer!=null) return effective(pointer,EffectiveSource.POINTER);
+        var published=query.publishedVersionsForStyle(master.masterId(),styleId);
+        if(published.isEmpty())
+            throw new BusinessException(422,"菲林样式【"+label(styleId)+"】没有已发布菲林版本，请先发布版本后再提交");
+        if(published.size()>1)
+            throw new BusinessException(422,"菲林样式【"+label(styleId)+"】命中 "+published.size()
+                    +" 个已发布菲林版本，无法自动推导唯一版本，请先收敛版本");
+        var row=published.getFirst();
+        log.info("菲林样式 {}({}) 无行级生效指针，回退到已发布版本 versionId={} versionNo={}",
+                styleId,label(styleId),row.get("versionId"),row.get("versionNo"));
+        return effective(row,EffectiveSource.PUBLISHED_FALLBACK);
+    }
+    private EffectiveVersion effective(Map<String,Object> row,EffectiveSource source) {
+        return new EffectiveVersion(((Number)row.get("versionId")).longValue(),
+                ((Number)row.get("versionNo")).intValue(),source);
+    }
+    private String label(long styleId) {
+        String no=query.styleNo(styleId);
+        return no==null||no.isBlank()?"#"+styleId:no;
     }
     /** 出片005解析版本所属产品；版本不存在返回404，不猜默认主档。 */
     @Transactional(readOnly=true)

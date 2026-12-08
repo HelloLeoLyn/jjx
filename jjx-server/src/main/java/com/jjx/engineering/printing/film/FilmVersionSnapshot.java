@@ -29,6 +29,39 @@ public class FilmVersionSnapshot {
         try { return saved.equals(json.readTree(fresh.toString())); }
         catch (com.fasterxml.jackson.core.JsonProcessingException e) { throw new BusinessException(422,"菲林版本快照格式错误"); }
     }
+    /** 行身份字段：这些不变即视为同一色版内容，发布时不必换版；revision 只是行锁版本，不参与比对。 */
+    private static final List<String> STYLE_IDENTITY = List.of("styleNo", "name", "colorNo", "printSide",
+            "finish", "mesh", "imageFileId", "inkColor");
+
+    /** 按 styleId 取快照行，供发布逐行比对；非法 styleId 直接忽略。 */
+    public Map<Long, JsonNode> stylesById(ObjectNode content) {
+        Map<Long, JsonNode> styles = new LinkedHashMap<>();
+        content.path("styles").forEach(row -> {
+            long styleId = row.path("styleId").asLong();
+            if (styleId > 0) styles.put(styleId, row);
+        });
+        return styles;
+    }
+
+    /** 上一版没有该样式（null）一律视为变化；数字按数值比较，避免 IntNode/LongNode 误判。 */
+    public boolean sameStyle(JsonNode previous, JsonNode current) {
+        if (previous == null || current == null) return false;
+        for (String key : STYLE_IDENTITY)
+            if (!sameValue(previous.path(key), current.path(key))) return false;
+        return true;
+    }
+
+    private boolean sameValue(JsonNode left, JsonNode right) {
+        JsonNode a = blank(left), b = blank(right);
+        if (a == null || b == null) return a == b;
+        if (a.isNumber() && b.isNumber()) return a.decimalValue().compareTo(b.decimalValue()) == 0;
+        return a.equals(b);
+    }
+
+    private JsonNode blank(JsonNode value) {
+        return value == null || value.isNull() || value.isMissingNode() ? null : value;
+    }
+
     public ObjectNode content(long productId,List<Map<String,Object>> rows,Map<String,Object> film) {
         ObjectNode result=json.createObjectNode().put("schemaVersion",SCHEMA).put("productId",productId);
         if(film!=null) result.set("sourceFilm",json.valueToTree(film));

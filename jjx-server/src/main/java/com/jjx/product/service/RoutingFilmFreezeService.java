@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.engineering.printing.film.PrintChainQuery;
+import com.jjx.engineering.printing.film.FilmVersionModels.EffectiveVersion;
 import com.jjx.engineering.printing.film.FilmVersionRepository;
 import com.jjx.engineering.printing.film.FilmVersionService;
 import com.jjx.engineering.printing.film.FilmVersionSnapshot;
@@ -18,16 +19,14 @@ import java.util.Objects;
 
 /**
  * 工艺路线印刷行的菲林版本冻结（任务码 dev-20261207-004）。
- * 唯一样式 → 产品主档下唯一已发布版本；多候选/无已发布版本一律明确阻断，绝不猜版本。
- * 冻结只在调用方事务内执行；审批只复核既有版本，不追最新。
+ * 样式 → 产品主档下的行级生效版本：优先 film_style_current 指针，无指针时回退该样式的 PUBLISHED 版本；
+ * 多候选/无已发布版本一律明确阻断，绝不猜版本。冻结只在调用方事务内执行；审批只复核既有版本，不追最新。
  */
 @Service
 @RequiredArgsConstructor
 public class RoutingFilmFreezeService {
     private final FilmVersionService versions;
     private final FilmVersionRepository masters;
-    private final RoutingFilmVersionQuery versionQuery;
-    private final com.jjx.engineering.printing.film.FilmVersionQuery filmVersions;
     private final FilmVersionSnapshot snapshots;
     private final PrintChainQuery chains;
     private final ObjectMapper json;
@@ -41,32 +40,18 @@ public class RoutingFilmFreezeService {
     /** 预览提交将冻结的版本；不锁库、不写行。 */
     public Choice choose(long productId, long styleId) {
         requireProduct(productId);
-        var master = masters.master(productId, false);
-        if (master == null)
+        if (masters.master(productId, false) == null)
             throw new BusinessException(422, "产品尚未建立菲林主档，无法冻结菲林版本");
-        var candidates = versionQuery.publishedVersionsForStyle(master.masterId(), styleId);
-        if (candidates.isEmpty())
-            throw new BusinessException(422, "菲林样式【" + styleLabel(styleId) + "】没有已发布菲林版本，请先发布版本后再提交");
-        if (candidates.size() > 1)
-            throw new BusinessException(422, "菲林样式【" + styleLabel(styleId) + "】命中 " + candidates.size()
-                    + " 个已发布菲林版本，无法自动推导唯一版本，请先收敛版本");
-        return choice(candidates.getFirst());
+        return choice(versions.effectiveVersion(productId, styleId));
     }
 
-    /** 提交时冻结：先锁产品主档，再选当前已发布版本；与并发发布串行。 */
+    /** 提交时冻结：先锁产品主档，再按样式取行级生效版本；与并发发布串行。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public Frozen freeze(long productId, long styleId, Long currentFilmId) {
         requireProduct(productId);
-        var master = masters.master(productId, true);
-        if (master == null)
+        if (masters.master(productId, true) == null)
             throw new BusinessException(422, "产品尚未建立菲林主档，无法冻结菲林版本");
-        var candidates = versionQuery.publishedVersionsForStyle(master.masterId(), styleId);
-        if (candidates.isEmpty())
-            throw new BusinessException(422, "菲林样式【" + styleLabel(styleId) + "】没有已发布菲林版本，请先发布版本后再提交");
-        if (candidates.size() > 1)
-            throw new BusinessException(422, "菲林样式【" + styleLabel(styleId) + "】命中 " + candidates.size()
-                    + " 个已发布菲林版本，无法自动推导唯一版本，请先收敛版本");
-        var choice = choice(candidates.getFirst());
+        var choice = choice(versions.effectiveVersion(productId, styleId));
         var snapshot = versions.freezeVersion(productId, choice.versionId(), List.of(styleId));
         return frozen(snapshot, choice.versionId(), choice.versionNo(), styleId, currentFilmId);
     }
@@ -89,8 +74,8 @@ public class RoutingFilmFreezeService {
         return frozen(fresh, versionId, fresh.path("versionNo").asInt(), styleId, currentFilmId);
     }
 
-    private Choice choice(Map<String, Object> row) {
-        return new Choice(((Number) row.get("versionId")).longValue(), ((Number) row.get("versionNo")).intValue());
+    private Choice choice(EffectiveVersion effective) {
+        return new Choice(effective.versionId(), effective.versionNo());
     }
 
     /**
@@ -145,16 +130,6 @@ public class RoutingFilmFreezeService {
 
     private void putText(ObjectNode node, String key, String value) {
         if (value != null && !value.isBlank()) node.put(key, value);
-    }
-
-    private String styleLabel(long styleId) {
-        try {
-            var rows = filmVersions.styles(List.of(styleId));
-            if (!rows.isEmpty()) return Objects.toString(rows.getFirst().get("styleNo"), "#" + styleId);
-        } catch (RuntimeException ignored) {
-            // 仅用于错误提示：查不到样式时退回ID，不掩盖真正的冻结异常。
-        }
-        return "#" + styleId;
     }
 
     private void requireProduct(long productId) {

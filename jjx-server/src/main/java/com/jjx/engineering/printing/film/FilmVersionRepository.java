@@ -3,6 +3,7 @@ package com.jjx.engineering.printing.film;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import java.util.*;
 import static com.jjx.engineering.printing.film.FilmVersionModels.*;
 
 /** 写聚合：主档行锁串行化取版本号、编辑与发布；所有 SQL 单表，无跨聚合 JOIN。 */
@@ -62,5 +63,16 @@ public class FilmVersionRepository {
                 + " WHERE master_id=? AND status=?",Status.SUPERSEDED.name(),user,version.masterId(),Status.PUBLISHED.name());
         jdbc.update("UPDATE film_version SET status=?,revision=revision+1,published_by=?,published_time=CURRENT_TIMESTAMP(3)"
                 + " WHERE version_id=?",Status.PUBLISHED.name(),user,version.versionId());
+    }
+    /** 发布事务内写行级指针：版本未变不刷新 changed_at/changed_by，换版才记最近一次换版。 */
+    public void pointStyles(long masterId,Map<Long,Long> styleVersions,String user) {
+        String sql="INSERT INTO film_style_current(style_id,master_id,version_id,changed_at,changed_by)"
+                + " VALUES(?,?,?,CURRENT_TIMESTAMP(3),?) AS incoming"
+                + " ON DUPLICATE KEY UPDATE"
+                + " changed_at=IF(film_style_current.version_id<>incoming.version_id,incoming.changed_at,film_style_current.changed_at),"
+                + " changed_by=IF(film_style_current.version_id<>incoming.version_id,incoming.changed_by,film_style_current.changed_by),"
+                + " version_id=incoming.version_id,master_id=incoming.master_id";
+        for(var entry:styleVersions.entrySet())
+            jdbc.update(sql,entry.getKey(),masterId,entry.getValue(),user);
     }
 }

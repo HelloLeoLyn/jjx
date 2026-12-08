@@ -30,7 +30,6 @@ import com.jjx.engineering.printing.screen.ScreenRepository;
 import com.jjx.engineering.printing.screen.ScreenService;
 import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.product.service.RoutingFilmFreezeService;
-import com.jjx.product.service.RoutingFilmVersionQuery;
 import com.jjx.product.service.WorkSpecDocsetSnapshotService;
 import com.jjx.production.printing.kit.PrintKitGuard;
 import com.jjx.production.printing.kit.PrintKitService;
@@ -40,12 +39,16 @@ import com.jjx.system.utils.SecurityUtils;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -65,7 +68,7 @@ import static org.mockito.Mockito.*;
 @EnabledIfEnvironmentVariable(named = "JJX_PRINT_CHAIN_MYSQL", matches = "1")
 class PrintChainAutoMatchMysqlTest {
     static final List<String> TABLES = List.of(
-            "engineering_resource_maintenance", "print_use_segment", "sales_sample_process",
+            "film_style_current", "engineering_resource_maintenance", "print_use_segment", "sales_sample_process",
             "engineering_screen_plate", "engineering_screen_frame", "print_frame_stretch",
             "film_copy_style", "film_copy", "biz_request", "film_version", "film_master",
             "film_style_rel", "style", "film", "product", "sys_attachment",
@@ -101,12 +104,29 @@ class PrintChainAutoMatchMysqlTest {
                 System.getenv().getOrDefault("DB_PASS", "123456")));
         admin.execute("CREATE DATABASE " + schema + " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
         for (String table : TABLES)
-            admin.execute("CREATE TABLE " + schema + "." + table + " LIKE jjx_erp_db." + table);
+            if (!"film_style_current".equals(table)) // 新表由迁移 460 建，正式库尚未执行时测试也能独立搭库
+                admin.execute("CREATE TABLE " + schema + "." + table + " LIKE jjx_erp_db." + table);
         dataSource = new DriverManagerDataSource(
                 "jdbc:mysql://127.0.0.1:3306/" + schema + "?useSSL=false&allowPublicKeyRetrieval=true",
                 System.getenv().getOrDefault("DB_USER", "root"),
                 System.getenv().getOrDefault("DB_PASS", "123456"));
+        // 行级生效指针表：连跑两次迁移，确保建表与回填幂等。
+        var migrationSource = new JdbcTemplate(dataSource);
+        for (int run = 0; run < 2; run++)
+            try (var connection = migrationSource.getDataSource().getConnection()) {
+                ScriptUtils.executeSqlScript(connection, new FileSystemResource(migrationFile()));
+            }
         security = mockStatic(SecurityUtils.class);
+    }
+
+    static Path migrationFile() {
+        for (Path base : List.of(Path.of(System.getProperty("jjx.repo.root", "..")), Path.of(".."), Path.of(".")))
+            for (String file : List.of("jjx-docs/sql/migrations/460_film_style_effective_pointer.sql",
+                    "jjx-docs/sql/migrations/applied/460_film_style_effective_pointer.sql")) {
+                Path path = base.resolve(file).normalize();
+                if (Files.isRegularFile(path)) return path;
+            }
+        throw new IllegalStateException("找不到迁移文件 460_film_style_effective_pointer.sql");
     }
 
     @AfterAll
@@ -148,8 +168,8 @@ class PrintChainAutoMatchMysqlTest {
         plates = new FilmPlateService(new FilmEngineeringQuery(db), engineeringRepository, bindings, json);
         screens = new ScreenService(new ScreenRepository(db), json);
         ReflectionTestUtils.setField(screens, "filmPlates", plates);
-        freeze = new RoutingFilmFreezeService(versions, versionRepository, new RoutingFilmVersionQuery(db),
-                new FilmVersionQuery(db), new FilmVersionSnapshot(json), new PrintChainQuery(db), json);
+        freeze = new RoutingFilmFreezeService(versions, versionRepository, new FilmVersionSnapshot(json),
+                new PrintChainQuery(db), json);
         snapshots = new WorkSpecDocsetSnapshotService(null, null, null, null, null, db, json, null);
         ReflectionTestUtils.setField(snapshots, "filmBindings", bindings);
         ReflectionTestUtils.setField(snapshots, "screenService", screens);
@@ -243,6 +263,8 @@ class PrintChainAutoMatchMysqlTest {
         long v1Plate = createAndReleasePlate(40L, 50L, issueCopy(v1, List.of(1L)), 1, "PL-V1");
 
         // 发布 V2 并把它冻结到另一条路线；V1 路线不得因此改判，也不得静默采用 V2 网版。
+        // 行级生效下只有样式内容真变了，指针才会换到 V2；这里先改样式 1 的色号。
+        db.update("UPDATE style SET color_no='NAVY' WHERE style_id=1");
         var draft2 = tx.execute(s -> versions.create(1, new FilmVersionModels.Draft(10L, List.of(1L), 2)));
         v2 = draft2.versionId();
         tx.execute(s -> versions.publish(1, v2, new FilmVersionModels.Revision(draft2.revision())));

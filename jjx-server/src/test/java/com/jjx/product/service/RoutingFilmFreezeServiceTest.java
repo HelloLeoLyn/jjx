@@ -39,7 +39,8 @@ class RoutingFilmFreezeServiceTest {
             "jdbc:mysql://127.0.0.1:3306/jjx_erp_db?useSSL=false&allowPublicKeyRetrieval=true",
             System.getenv().getOrDefault("DB_USER", "root"), System.getenv().getOrDefault("DB_PASS", "123456")), true);
         db = new JdbcTemplate(source);
-        for (String table : List.of("product", "film_master", "film_version", "style", "film", "film_style_rel"))
+        for (String table : List.of("product", "film_master", "film_version", "film_style_current", "style",
+                "film", "film_style_rel"))
             db.execute("DROP TEMPORARY TABLE IF EXISTS " + table);
         db.execute("CREATE TEMPORARY TABLE product(product_id BIGINT NOT NULL PRIMARY KEY)");
         db.execute("""
@@ -58,6 +59,11 @@ class RoutingFilmFreezeServiceTest {
                 create_by VARCHAR(64) NULL, create_time DATETIME(3) NULL, update_by VARCHAR(64) NULL,
                 update_time DATETIME(3) NULL, published_by VARCHAR(64) NULL, published_time DATETIME(3) NULL,
                 UNIQUE KEY uk_film_version_number(master_id,version_no))
+            """);
+        db.execute("""
+            CREATE TEMPORARY TABLE film_style_current(
+                style_id BIGINT NOT NULL PRIMARY KEY, master_id BIGINT NOT NULL, version_id BIGINT NOT NULL,
+                changed_at DATETIME(3) NULL, changed_by VARCHAR(64) NULL)
             """);
         db.execute("""
             CREATE TEMPORARY TABLE style(
@@ -87,8 +93,7 @@ class RoutingFilmFreezeServiceTest {
         var versions = new FilmVersionService(new FilmVersionRepository(db), new FilmVersionQuery(db),
             new FilmVersionSnapshot(mapper));
         service = new RoutingFilmFreezeService(versions, new FilmVersionRepository(db),
-            new RoutingFilmVersionQuery(db), new FilmVersionQuery(db), new FilmVersionSnapshot(mapper),
-            new PrintChainQuery(db), mapper);
+            new FilmVersionSnapshot(mapper), new PrintChainQuery(db), mapper);
         tx = new TransactionTemplate(new DataSourceTransactionManager(source));
     }
 

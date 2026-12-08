@@ -31,6 +31,29 @@ public class FilmVersionQuery {
                 OR JSON_EXTRACT(content_snapshot,'$.sourceFilm.designFileId')=CAST(? AS JSON)
             """,Long.class,id.toString(),id.toString())>0;
     }
+    /** 行级生效指针：版本号需要 JOIN film_version 单表（version_id 有外键索引）；无指针返回 null 由调用方回退。 */
+    public Map<String,Object> effectiveVersion(long masterId,long styleId) {
+        var rows=jdbc.queryForList("""
+            SELECT c.version_id AS versionId,v.version_no AS versionNo
+              FROM film_style_current c
+              JOIN film_version v ON v.version_id=c.version_id AND v.master_id=c.master_id
+             WHERE c.master_id=? AND c.style_id=?
+               AND v.status IN ('PUBLISHED','SUPERSEDED')
+            """,masterId,styleId);
+        return rows.isEmpty()?null:rows.getFirst();
+    }
+    /** 回退用：该主档下包含指定样式的已发布版本（每主档唯一约束保证至多一条），无指针时使用。 */
+    public List<Map<String,Object>> publishedVersionsForStyle(long masterId,long styleId) {
+        return jdbc.queryForList("SELECT version_id AS versionId,version_no AS versionNo"
+                + " FROM film_version WHERE master_id=? AND status='PUBLISHED'"
+                + " AND JSON_CONTAINS(content_snapshot->'$.styles[*].styleId',CAST(? AS JSON))"
+                + " ORDER BY version_no", masterId, Long.toString(styleId));
+    }
+    /** 错误提示用色版号；查不到退回 #ID，不掩盖真正的生效版本异常。 */
+    public String styleNo(long styleId) {
+        var rows=jdbc.queryForList("SELECT style_no FROM style WHERE style_id=?",String.class,styleId);
+        return rows.isEmpty()?null:rows.getFirst();
+    }
     /** 版本 → 产品：同一版本聚合内（film_version/film_master）单次读取，出片解析产品用。 */
     public Long productId(long versionId) {
         var rows=jdbc.queryForList("SELECT m.product_id FROM film_version v JOIN film_master m"

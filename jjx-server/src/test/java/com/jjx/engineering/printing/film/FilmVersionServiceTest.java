@@ -33,8 +33,8 @@ class FilmVersionServiceTest {
             "jdbc:mysql://127.0.0.1:3306/jjx_erp_db?useSSL=false&allowPublicKeyRetrieval=true",
             System.getenv().getOrDefault("DB_USER", "root"), System.getenv().getOrDefault("DB_PASS", "123456")), true);
         db = new JdbcTemplate(source);
-        for (String table : List.of("product", "film_master", "film_version", "style", "film",
-                "film_style_rel", "sys_attachment"))
+        for (String table : List.of("product", "film_master", "film_version", "film_style_current", "style",
+                "film", "film_style_rel", "sys_attachment"))
             db.execute("DROP TEMPORARY TABLE IF EXISTS " + table);
         db.execute("""
             CREATE TEMPORARY TABLE product(product_id BIGINT NOT NULL PRIMARY KEY)
@@ -57,6 +57,11 @@ class FilmVersionServiceTest {
                 UNIQUE KEY uk_film_version_number(master_id,version_no),
                 UNIQUE KEY uk_film_version_active(active_master_id),
                 UNIQUE KEY uk_film_version_legacy(legacy_film_id))
+            """);
+        db.execute("""
+            CREATE TEMPORARY TABLE film_style_current(
+                style_id BIGINT NOT NULL PRIMARY KEY, master_id BIGINT NOT NULL, version_id BIGINT NOT NULL,
+                changed_at DATETIME(3) NULL, changed_by VARCHAR(64) NULL)
             """);
         db.execute("""
             CREATE TEMPORARY TABLE style(

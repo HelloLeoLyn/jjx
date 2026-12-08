@@ -42,7 +42,7 @@ class EngineeringRoutingPrintFreezeTest {
         long verifyVersionId;
 
         FakeFreeze() {
-            super(null, null, null, null, null, null, new ObjectMapper());
+            super(null, null, null, null, new ObjectMapper());
         }
 
         @Override

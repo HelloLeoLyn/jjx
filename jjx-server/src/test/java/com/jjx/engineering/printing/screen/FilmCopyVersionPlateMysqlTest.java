@@ -37,7 +37,7 @@ import static org.mockito.Mockito.*;
 @EnabledIfEnvironmentVariable(named = "JJX_FILM_COPY_VERSION_MYSQL", matches = "1")
 class FilmCopyVersionPlateMysqlTest {
     static final List<String> TABLES = List.of(
-            "engineering_resource_maintenance", "engineering_screen_plate", "engineering_screen_frame",
+            "film_style_current", "engineering_resource_maintenance", "engineering_screen_plate", "engineering_screen_frame",
             "print_frame_stretch", "print_use_segment", "sales_sample_process",
             "film_copy_style", "film_copy", "biz_request", "film_version", "film_master",
             "film_style_rel", "style", "film", "product", "sys_attachment");
@@ -64,29 +64,30 @@ class FilmCopyVersionPlateMysqlTest {
                 System.getenv().getOrDefault("DB_PASS", "123456")));
         admin.execute("CREATE DATABASE " + schema + " CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
         for (String table : TABLES)
-            admin.execute("CREATE TABLE " + schema + "." + table + " LIKE jjx_erp_db." + table);
+            if (!"film_style_current".equals(table)) // 由迁移 460 建表，不依赖正式库已执行
+                admin.execute("CREATE TABLE " + schema + "." + table + " LIKE jjx_erp_db." + table);
         dataSource = new DriverManagerDataSource(
                 "jdbc:mysql://127.0.0.1:3306/" + schema + "?useSSL=false&allowPublicKeyRetrieval=true",
                 System.getenv().getOrDefault("DB_USER", "root"),
                 System.getenv().getOrDefault("DB_PASS", "123456"));
-        // 迁移 457 只写不执行，这里在隔离 schema 上连跑两次，顺带验证幂等。
-        Path migration = migrationFile();
+        // 迁移 457/460 只写不执行，这里在隔离 schema 上各连跑两次，顺带验证幂等。
         var source = new JdbcTemplate(dataSource);
-        for (int run = 0; run < 2; run++)
-            try (var connection = source.getDataSource().getConnection()) {
-                ScriptUtils.executeSqlScript(connection, new FileSystemResource(migration));
-            }
+        for (String name : List.of("457_film_copy_version_identity.sql", "460_film_style_effective_pointer.sql"))
+            for (int run = 0; run < 2; run++)
+                try (var connection = source.getDataSource().getConnection()) {
+                    ScriptUtils.executeSqlScript(connection, new FileSystemResource(migrationFile(name)));
+                }
         security = mockStatic(SecurityUtils.class);
     }
 
-    static Path migrationFile() {
+    static Path migrationFile(String name) {
         for (Path base : List.of(Path.of(System.getProperty("jjx.repo.root", "..")), Path.of(".."), Path.of(".")))
-            for (String file : List.of("jjx-docs/sql/migrations/457_film_copy_version_identity.sql",
-                    "jjx-docs/sql/migrations/applied/457_film_copy_version_identity.sql")) {
+            for (String file : List.of("jjx-docs/sql/migrations/" + name,
+                    "jjx-docs/sql/migrations/applied/" + name)) {
                 Path path = base.resolve(file).normalize();
                 if (Files.isRegularFile(path)) return path;
             }
-        throw new IllegalStateException("找不到迁移文件 457_film_copy_version_identity.sql");
+        throw new IllegalStateException("找不到迁移文件 " + name);
     }
 
     @AfterAll
