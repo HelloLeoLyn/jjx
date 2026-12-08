@@ -17,6 +17,8 @@ export interface FilmPlateSourceStyle {
   colorNo?: string
   inkColor?: string
   productId?: number
+  /** 拼版片来源（dev-20261208-163）：一行一个来源版本，拼版片没有统一的 filmVersionNo。 */
+  versionNo?: number
 }
 
 /** 网版来源：一张版可含多张实体底片，各自记录本次实际覆盖色版。 */
@@ -125,6 +127,7 @@ export function parseFilmPlateSources(row: { sourcesJson?: string | null } | nul
                 colorNo: style.colorNo ?? undefined,
                 inkColor: style.inkColor ?? undefined,
                 productId: style.productId != null ? Number(style.productId) : undefined,
+                versionNo: style.versionNo != null ? Number(style.versionNo) : undefined,
               }))
           : [],
       }))
@@ -209,6 +212,11 @@ export const filmModelApi = {
   ) => request.post(`/engineering/printing/films/${filmId}/film-versions/${versionId}/requests`, data),
   /** 某档案的可出片版本列表；样式由版本详情读取。 */
   versionsByFilm: (filmId: number) => request.get(`/engineering/printing/films/${filmId}/film-versions`),
+  /** 色版行操作记录（启用/停用/作废/编辑），只读单表查询（dev-20261208-154）。 */
+  styleHistory: (styleId: number, pageNum = 1, pageSize = 20) =>
+    request.get(`/engineering/printing/resource-history`, {
+      params: { resourceType: 'STYLE', resourceId: styleId, pageNum, pageSize },
+    }),
   /** 拼版分页（dev-20261208-160）：status=ACTIVE 供出片候选；productId 供追溯筛覆盖该产品的拼版。 */
   impositions: (params: { keyword?: string; status?: string; productId?: number; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/film-impositions', { params }),

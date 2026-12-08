@@ -25,7 +25,7 @@
               v-for="copy in availableCopies"
               :key="copy.copyId"
               :value="copy.copyId"
-              :label="`${copy.copyNo} · ${coveredProductLabel(copy.covers)} · ${copy.filmVersionNo ? `V${copy.filmVersionNo}` : '历史片'}`"
+              :label="`${copy.copyNo} · ${coveredProductLabel(copy.covers)} · ${copy.impositionNo ? `拼版 ${copy.impositionNo}` : copy.filmVersionNo ? `V${copy.filmVersionNo}` : '历史片'}`"
             />
           </el-select>
         </el-form-item>
@@ -149,10 +149,12 @@
         <el-table :data="detailSources" border size="small">
           <el-table-column prop="copyNo" label="底片号" width="150" />
           <el-table-column label="来源档案" min-width="160">
-            <template #default="{ row }">{{ [row.filmNo, row.filmName].filter(Boolean).join(' ') || '—' }}</template>
+            <template #default="{ row }">
+              {{ row.impositionNo ? `拼版 ${row.impositionNo}${row.impositionName ? ' ' + row.impositionName : ''}` : [row.filmNo, row.filmName].filter(Boolean).join(' ') || '—' }}
+            </template>
           </el-table-column>
           <el-table-column label="来源版本" width="90" align="center">
-            <template #default="{ row }">{{ row.filmVersionNo ? `V${row.filmVersionNo}` : '历史片' }}</template>
+            <template #default="{ row }">{{ row.impositionNo ? '逐行版本' : row.filmVersionNo ? `V${row.filmVersionNo}` : '历史片' }}</template>
           </el-table-column>
           <el-table-column label="实际覆盖色版" min-width="180">
             <template #default="{ row }">{{ row.styleLabels.join('、') || '—' }}</template>
@@ -203,6 +205,8 @@ interface CopyRow {
   status: string
   filmId: number
   filmVersionNo?: number | null
+  /** 拼版片来源（dev-20261208-163）：filmId 为空，以拼版号标识来源。 */
+  impositionNo?: string | null
   covers: CopyCover[]
 }
 interface CoverTag { key: string; label: string; styleId: number; productId?: number; versionNo?: number }
@@ -296,6 +300,7 @@ function normalizeCopy(row: any): CopyRow {
     copyId: Number(row.copyId),
     filmId: Number(row.filmId),
     filmVersionNo: row.filmVersionNo != null && row.filmVersionNo !== '' ? Number(row.filmVersionNo) : null,
+    impositionNo: row.impositionNo ? String(row.impositionNo) : null,
     covers: Array.isArray(row.covers)
       ? row.covers.map((cover: any) => ({
           ...cover,
@@ -459,7 +464,7 @@ const detailCovers = computed(() => {
         styleNo: style.styleNo || `#${style.styleId}`,
         name: style.name || '—',
         colorNo: style.colorNo || style.inkColor || '—',
-        versionLabel: source.filmVersionNo ? `V${source.filmVersionNo}` : '历史片',
+        versionLabel: style.versionNo ? `V${style.versionNo}` : source.filmVersionNo ? `V${source.filmVersionNo}` : '历史片',
       })
     }
   }
@@ -477,7 +482,7 @@ const traceChains = computed(() => {
         copyNo: source.copyNo || `#${source.copyId}`,
         styleNo: style.styleNo || `#${style.styleId}`,
         styleName: style.name || '',
-        versionLabel: source.filmVersionNo ? `V${source.filmVersionNo}` : '历史片',
+        versionLabel: style.versionNo ? `V${style.versionNo}` : source.filmVersionNo ? `V${source.filmVersionNo}` : '历史片',
       })
     }
   }
