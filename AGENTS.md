@@ -130,6 +130,13 @@ Before writing any new feature, decide where the logic belongs; do not add a bac
 - **One implementation per rule:** never compute the same value in both layers. Pick the layer, and say so in the commit/remark so the next agent does not add the second copy.
 - **Unsure:** ask the owner one short question with a recommendation before coding — do not guess.
 
+## Shared components first（公共组件优先，2026-12-08 user rule，dev-20261208-145）
+
+- 写任何表单控件前先查 `jjx-web/src/components/`：人员选择用 `system/UserSelect`（远程搜用户名/昵称、按 ID 回显），附件用 `AttachmentUploader`，多执行人选人用 `OperatorPicker`，产品分类用 `ProductCategorySelect`，状态/枚举用 `StatusSelect`/`EnumSelect`。已有现成组件却自拼，不算“实现”，算缺陷。
+- 禁止在页面里自拼 `el-select` + 全量接口拉列表来代替公共选择器（已踩过：自拼用户下拉、标签取不存在的 `realName`，界面显示成用户 ID）。显示名统一按组件口径 `nickName || userName`。
+- 公共组件不够用就扩展它并补用例，不允许在页面里复制一份；确实要新建时，在提交说明和任务 remark 里写明为什么不能用现成的。
+- 提交前 grep 一遍 `jjx-web/src/components/` 确认没有重复造轮子；同类控件第二次出现时，先抽成公共组件再用。
+
 ## Tool failure and recovery rules
 
 - `sys_task.remark` is `varchar(500)`: check `CHAR_LENGTH` before writing and query it again afterward. Never suppress database errors with `2>/dev/null` or an empty catch.
