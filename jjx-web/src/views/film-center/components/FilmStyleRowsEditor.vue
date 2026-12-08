@@ -10,13 +10,6 @@
             fit="cover"
             class="style-thumb"
           />
-          <button
-            type="button"
-            class="style-thumb-remove"
-            title="删除图片"
-            aria-label="删除图片"
-            @click.stop="emit('remove-image', row)"
-          >×</button>
         </div>
         <span v-else class="muted">未上传</span>
       </template>
@@ -86,11 +79,12 @@
           :key="`image-${row.key}-${row.imageRevision || 0}`"
           :model-value="row.image"
           :disabled="disabled"
+          :can-crop="showCrop && Boolean(designImage)"
           @update:model-value="row.image = $event"
           @preview="previewImage = row.image"
           @remove="emit('remove-image', row)"
+          @crop="emit('crop', row)"
         />
-        <el-button v-if="showCrop" link type="primary" size="small" :disabled="!designImage || disabled" @click="emit('crop', row)">从母图裁剪</el-button>
         <template v-if="showActions">
           <el-button link type="primary" size="small" :disabled="disabled" @click="emit('copy', row)">复制</el-button>
           <el-button link type="danger" size="small" :disabled="disabled" @click="emit('remove', $index)">删行</el-button>
@@ -111,8 +105,8 @@ export type FilmStyleEditorRow = FilmDraftStyle & { imageRevision?: number }
 
 /**
  * 新建菲林 / 新建色版行共用的色版行编辑表格（任务码 dev-20261208-135）。
- * 任务码 dev-20261208-132：图片预览独立成第一列且只读，上传/换图/删除/预览收进「操作」列组件，
- * 缩略图右上角 × 与操作列删除共用父级清理逻辑。行字段与操作全部交给父级处理，不在这里落库。
+ * 任务码 dev-20261208-141：图片预览列只读；上传/换图/预览/删除/裁剪收进「图片」单入口菜单，
+ * 操作列只保留 图片 / 复制 / 删行。行字段与操作全部交给父级处理，不在这里落库。
  */
 withDefaults(defineProps<{
   rows: FilmStyleEditorRow[]
@@ -136,6 +130,9 @@ const previewImage = ref('')
 
 <style scoped>
 .create-style-table { width: 100%; min-width: 0; }
+/* 操作列的图片菜单浮层不能被单元格裁掉。 */
+.create-style-table :deep(.el-table__cell),
+.create-style-table :deep(.cell) { overflow: visible; }
 .create-style-table :deep(.el-input),
 .create-style-table :deep(.el-select),
 .create-style-table :deep(.el-input-number) { width: 100%; }

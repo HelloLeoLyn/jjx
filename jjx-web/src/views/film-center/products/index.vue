@@ -789,6 +789,7 @@ function applyInk(row: FilmDraftStyle, inkNo: string) {
 function removeStyleImage(row: FilmDraftStyle) {
   row.image = ''
   row.imageFileId = null
+  ;(row as any).imageRevision = ((row as any).imageRevision || 0) + 1
   batchApplied = batchApplied.filter((item) => item.rowKey !== row.key)
   ElMessage.success('已删除该行色版图片，可重新上传')
 }
@@ -1015,7 +1016,9 @@ function removeEditRow(index: number) {
 
 function removeEditImage(row: EditRow) {
   row.image = ''
+  row.imageFileId = null
   row.imageRevision = (row.imageRevision || 0) + 1
+  ElMessage.success('已删除该行色版图片，可重新上传')
 }
 
 function editImageChanged(row: EditRow): boolean {

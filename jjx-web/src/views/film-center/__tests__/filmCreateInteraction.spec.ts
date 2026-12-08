@@ -123,7 +123,7 @@ describe('新建菲林上传与色版表格', () => {
     wrapper.unmount()
   })
 
-  it('图片预览独立在第一列且只读，图片操作收在操作列；点缩略图 × 清空该行图片并提示', async () => {
+  it('操作列只保留图片/复制/删行；图片菜单四项按状态禁用，删除清空图片并提示', async () => {
     const success = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({} as any))
     const { wrapper, state } = openCreate()
     await nextTick()
@@ -133,22 +133,40 @@ describe('新建菲林上传与色版表格', () => {
     const cells = table.find('.el-table__row').findAll('td')
     expect(cells[0].text()).toContain('未上传')
     expect(cells[0].findAll('input[type="file"]')).toHaveLength(0)
-    expect(cells[0].findAll('button').map((item) => item.text())).not.toContain('上传')
-    expect(cells[cells.length - 1].text()).toContain('上传')
-    expect(cells[cells.length - 1].text()).toContain('预览')
-    expect(cells[cells.length - 1].text()).toContain('删除')
+    expect(cells[0].findAll('button')).toHaveLength(0)
+
+    const operationCell = cells[cells.length - 1]
+    expect(operationCell.findAll('button').filter((item) => item.isVisible()).map((item) => item.text()))
+      .toEqual(['图片', '复制', '删行'])
+    const menu = operationCell.find('.image-menu')
+    expect(menu.exists()).toBe(true)
+    expect(operationCell.find('.image-menu').attributes('style') || '').toContain('display: none')
+
+    await operationCell.findAll('button').find((item) => item.text() === '图片')!.trigger('click')
+    await nextTick()
+    const openMenu = operationCell.find('.image-menu')
+    expect(openMenu.attributes('style') || '').not.toContain('display: none')
+    const items = openMenu.findAll('.image-menu-item')
+    expect(items.map((item) => item.text())).toEqual(['上传或换图', '预览', '删除', '从母图裁剪'])
+    expect(items[1].attributes('disabled')).toBeDefined()
+    expect(items[2].attributes('disabled')).toBeDefined()
 
     const actions = dialog.findAllComponents(FilmStyleImageActions)
     await selectImage(actions[0].find('input[type="file"]'), '覆黑.png')
     await vi.waitFor(() => expect(state.form.rows[0].image).toBeTruthy())
     expect(table.find('.style-thumb').exists()).toBe(true)
 
+    await operationCell.findAll('button').find((item) => item.text() === '图片')!.trigger('click')
+    const enabled = operationCell.findAll('.image-menu-item')
+    expect(enabled[1].attributes('disabled')).toBeUndefined()
+    expect(enabled[2].attributes('disabled')).toBeUndefined()
     state.form.rows[0].imageFileId = 601
-    await table.find('.style-thumb-remove').trigger('click')
+    await enabled[2].trigger('click')
     expect(state.form.rows[0].image).toBe('')
     expect(state.form.rows[0].imageFileId).toBeNull()
     expect(success).toHaveBeenCalledWith('已删除该行色版图片，可重新上传')
     expect(table.find('.style-thumb').exists()).toBe(false)
+    expect(menu.isVisible()).toBe(false)
     wrapper.unmount()
   })
 
