@@ -1,7 +1,7 @@
 <template>
   <div class="app-container film-center-page">
     <FilmPageHeader
-      title="产品菲林台账"
+      title="产品菲林"
       desc="一个产品一份菲林台账：左侧选产品，右侧一张色版明细表。一色一行、一色一版；改过的行保留原名/原色号。点行查看版本历史与关联底片、网版。"
       active="products"
     />
@@ -30,7 +30,7 @@
             <div class="product-meta">菲林 {{ item.filmNo }} · {{ styleCount(item.id) }} 个色版行</div>
           </div>
         </div>
-        <p class="card-hint">演示数据：产品、色版、实体片与网版均为本地 mock，不查询后端。</p>
+        <p class="card-hint">演示数据：产品、色版、底片与网版均为本地 mock，不查询后端。</p>
       </el-card>
 
       <div v-if="product" class="ledger-main">
@@ -97,11 +97,11 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="可用实体片" width="94" align="center">
+            <el-table-column label="可用底片" width="94" align="center">
               <template #default="{ row }">
                 <DemoValue
                   :text="availableCopiesForStyle(row).length"
-                  tip="演示值：mock 中状态=可用、且覆盖该行当前版本的实体片数量"
+                  tip="演示值：mock 中状态=可用、且覆盖该行当前版本的底片数量"
                 />
               </template>
             </el-table-column>
@@ -113,18 +113,21 @@
                 />
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="268" fixed="right">
+            <el-table-column label="变更单号" width="150">
+              <template #default="{ row }">{{ changeNoForStyle(row.id, row.effectiveVersion) || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="300" fixed="right">
               <template #default="{ row }">
                 <el-button link type="primary" @click.stop="openStyleEdit(row)">编辑</el-button>
                 <el-button link type="primary" @click.stop="copyStyleRow(row)">复制</el-button>
-                <el-button link type="primary" @click.stop="openChange(row)">改色</el-button>
+                <el-button link type="primary" @click.stop="openChange(row)">发起变更</el-button>
                 <el-button link type="success" @click.stop="openIssue(row)">出片</el-button>
                 <el-button link @click.stop="openDetail(row)">详情</el-button>
               </template>
             </el-table-column>
           </el-table>
           <p class="table-note">
-            演示口径：色版行按生效版本出片；「可用实体片 / 可用网版」按当前生效版本统计。点行打开右侧抽屉看版本历史与关联底片、网版。
+            演示口径：色版行按生效版本出片；「可用底片 / 可用网版」按当前生效版本统计。点行打开右侧抽屉看版本历史与关联底片、网版。
           </p>
         </el-card>
       </div>
@@ -405,7 +408,7 @@ import {
   createDemoFilm,
   createDemoStyle,
   filmCenterStore,
-  openChangeForStyle,
+  changeNoForStyle,
   productById,
   productStyles,
   styleVersionHistory,
@@ -505,23 +508,17 @@ function plateCoverVersion(plate: FilmPlate): string {
   )
 }
 
-/** 台账改色入口：只记录预选行，改色由变更单页完成。 */
-function openChange(style: FilmStyle) {
-  openChangeForStyle(style.id)
-  go('/film-center/changes')
-}
+/** 变更业务由统一需求管理承接，菲林中心只保留入口。 */
+function openChange(_style: FilmStyle) { go('/biz/requirement') }
 
 function openIssue(style: FilmStyle) {
+  filmCenterStore.ui.pendingIssueStyleId = style.id
   filmCenterStore.ui.focusProductId = style.productId
   filmCenterStore.ui.focusStyleId = style.id
-  go('/film-center/issue')
+  go('/film-center/copies')
 }
 
-function openDetail(style: FilmStyle) {
-  filmCenterStore.ui.focusProductId = style.productId
-  filmCenterStore.ui.focusStyleId = style.id
-  go('/film-center/styles')
-}
+function openDetail(style: FilmStyle) { openStyleDetail(style) }
 
 /* 新建菲林（原型 dev-20261208-001）：一张表单建主档 + 首版 V1，不写库 */
 const candidates = FILM_CANDIDATE_PRODUCTS

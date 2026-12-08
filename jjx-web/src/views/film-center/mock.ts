@@ -2,6 +2,7 @@ import { reactive } from 'vue'
 import {
   FilmCenterChangeStatusEnum as ChangeStatus,
   FilmCenterCopyStateEnum as CopyState,
+  FilmCenterCopySourceEnum as CopySource,
   FilmCenterEffectiveModeEnum as EffectiveMode,
   FilmCenterImpactJudgmentEnum as Judgment,
   FilmCenterKitMatchEnum as KitMatch,
@@ -82,12 +83,30 @@ export interface FilmChange {
 export interface FilmCopyCover {
   styleId: string
   versionNo: number
+  sourceChangeNo?: string
+}
+
+export interface FilmLayoutRow extends FilmCopyCover {
+  x: number
+  y: number
+  rotation: number
+}
+
+export interface FilmImposition {
+  id: string
+  no: string
+  name: string
+  covers: FilmLayoutRow[]
+  createdAt: string
 }
 
 export interface FilmCopy {
   id: string
   no: string
+  /** 仅兼容历史种子；新底片不以单个产品作为归属，产品由 covers 派生。 */
   productId: string
+  sourceType?: string
+  impositionId?: string
   covers: FilmCopyCover[]
   status: string
   sourceLabel: string
@@ -106,6 +125,8 @@ export interface FilmPlate {
   createdAt: string
   releasedAt?: string
   washedAt?: string
+  scrappedAt?: string
+  history?: { from: string; to: string; at: string }[]
 }
 
 export interface FilmRoute {
@@ -133,6 +154,7 @@ export interface FilmCenterUiState {
   focusChangeId: string
   focusCopyId: string
   pendingChangeStyleId: string
+  pendingIssueStyleId: string
   lastIssuedCopyIds: string[]
 }
 
@@ -141,6 +163,7 @@ export interface FilmCenterState {
   versions: FilmVersion[]
   styles: FilmStyle[]
   changes: FilmChange[]
+  impositions: FilmImposition[]
   copies: FilmCopy[]
   plates: FilmPlate[]
   routes: FilmRoute[]
@@ -206,6 +229,7 @@ export function nowStamp(): string {
 
 function createFilmCenterSeed(): FilmCenterState {
   return {
+    impositions: [],
     products: [
       {
         id: 'P-2612-001',
@@ -533,6 +557,7 @@ function createFilmCenterSeed(): FilmCenterState {
       focusStyleId: 'ST-2612-0001',
       focusChangeId: 'C-2612-001',
       focusCopyId: 'CP-2612-0001',
+      pendingIssueStyleId: '',
       pendingChangeStyleId: '',
       lastIssuedCopyIds: [],
     },
@@ -587,11 +612,11 @@ export function productChanges(productId?: string): FilmChange[] {
 }
 
 export function productCopies(productId: string): FilmCopy[] {
-  return filmCenterStore.copies.filter((row) => row.productId === productId)
+  return filmCenterStore.copies.filter((row) => coveredProductIds(row.covers).includes(productId))
 }
 
 export function productPlates(productId: string): FilmPlate[] {
-  return filmCenterStore.plates.filter((row) => row.productId === productId)
+  return filmCenterStore.plates.filter((row) => coveredProductIds(row.covers).includes(productId))
 }
 
 export function latestVersionNo(productId: string): number {
@@ -866,7 +891,7 @@ export function kitMatches(productId: string): KitMatchRow[] {
         requiredVersion,
         kind: KitMatch.GAP.value,
         candidates: [],
-        reason: `色版 ${style.styleNo} 需要 V${requiredVersion} 的片：有实体片 ${usableAtRequired[0].no}，但 ${washed.no} 已洗版，需重新晒版`,
+        reason: `色版 ${style.styleNo} 需要 V${requiredVersion} 的片：有底片 ${usableAtRequired[0].no}，但 ${washed.no} 已洗版，需重新晒版`,
       }
     }
     if (scrappedAtRequired) {
@@ -898,7 +923,7 @@ export function kitMatches(productId: string): KitMatchRow[] {
       requiredVersion,
       kind: KitMatch.GAP.value,
       candidates: [],
-      reason: `色版 ${style.styleNo} 需要 V${requiredVersion} 的片：无可用实体片${immediate ? '（变更立即切换，旧片不可沿用）' : ''}，需重出`,
+      reason: `色版 ${style.styleNo} 需要 V${requiredVersion} 的片：无可用底片${immediate ? '（变更立即切换，旧片不可沿用）' : ''}，需重出`,
     }
   })
 }
@@ -939,55 +964,124 @@ function nextChangeNo(): string {
   return `C-2612-${String(max + 1).padStart(3, '0')}`
 }
 
+/** 实物可覆盖多个产品，产品仅由色版集合派生。 */
+export function coveredProductIds(covers: FilmCopyCover[]): string[] {
+  return [...new Set(covers.map((cover) => styleById(cover.styleId)?.productId).filter((id): id is string => !!id))]
+}
+
+export function coveredProductLabel(covers: FilmCopyCover[]): string {
+  return coveredProductIds(covers).map((id) => productById(id)?.name || id).join('、')
+}
+
+export function changeNoForStyle(styleId: string, versionNo: number): string {
+  return filmCenterStore.changes.find((change) =>
+    change.status === ChangeStatus.EFFECTIVE.value &&
+    change.lines.some((line) => line.styleId === styleId && line.newVersion === versionNo)
+  )?.no || ''
+}
+
+function validateCovers(covers: FilmCopyCover[]) {
+  if (!covers.length) throw new Error('请至少选择一个色版行')
+  if (new Set(covers.map((row) => row.styleId)).size !== covers.length) throw new Error('色版行不能重复')
+  for (const cover of covers) {
+    const style = styleById(cover.styleId)
+    if (!style) throw new Error('色版行不存在')
+    if (style.status === StyleState.DISABLED.value) throw new Error('已停用色版不能出片')
+    const version = versionByNo(style.productId, cover.versionNo)
+    if (!version || version.status !== VersionState.PUBLISHED.value) throw new Error('来源版本不存在或尚未发布')
+  }
+}
+
+export function createFilmImposition(name: string, rows: FilmLayoutRow[]): FilmImposition {
+  if (!name.trim()) throw new Error('请填写拼版名称')
+  validateCovers(rows)
+  if (rows.some((row) => ![row.x, row.y, row.rotation].every(Number.isFinite) || row.x < 0 || row.y < 0 || row.rotation < 0 || row.rotation >= 360)) {
+    throw new Error('版面坐标必须为非负数，旋转角度需在0至360度之间')
+  }
+  const no = `IM-2612-${String(filmCenterStore.impositions.length + 1).padStart(4, '0')}`
+  const imposition: FilmImposition = {
+    id: no, no, name: name.trim(), createdAt: nowStamp(),
+    covers: rows.map((row) => ({ ...row, sourceChangeNo: changeNoForStyle(row.styleId, row.versionNo) })),
+  }
+  filmCenterStore.impositions.unshift(imposition)
+  return imposition
+}
+
+function createPhysicalCopy(covers: FilmCopyCover[], sourceType: string, imposition?: FilmImposition): FilmCopy {
+  validateCovers(covers)
+  const no = nextCopyNo()
+  const snapshot = covers.map((row) => ({ ...row }))
+  const changes = [...new Set(snapshot.map((row) => row.sourceChangeNo).filter(Boolean))]
+  const copy: FilmCopy = {
+    id: no, no, productId: '', sourceType, impositionId: imposition?.id,
+    covers: snapshot, status: CopyState.AVAILABLE.value,
+    sourceLabel: imposition ? `拼版 ${imposition.no} · ${imposition.name}` : `色版行出片（${covers.length} 行）`,
+    sourceChangeNo: changes.length === 1 ? changes[0] : undefined,
+    location: 'A 架 · 待上架', createdAt: nowStamp(),
+  }
+  filmCenterStore.copies.unshift(copy)
+  filmCenterStore.ui.lastIssuedCopyIds = [copy.id]
+  filmCenterStore.ui.focusProductId = coveredProductIds(copy.covers)[0] || ''
+  filmCenterStore.ui.focusCopyId = copy.id
+  return copy
+}
+
 export function issueFilmCopies(input: IssueFilmInput): FilmCopy {
   if (!input.styleIds.length) throw new Error('请至少勾选一个色版行')
   const covers = input.styleIds.map((styleId) => {
     const style = styleById(styleId)
     if (!style || style.productId !== input.productId) throw new Error('色版行不属于当前产品')
-    const versionNo =
-      input.versionMode === 'ROW' ? style.effectiveVersion : Number(input.versionMode.slice(1))
-    return { styleId, versionNo }
+    const versionNo = input.versionMode === 'ROW' ? style.effectiveVersion : Number(input.versionMode.slice(1))
+    return { styleId, versionNo, sourceChangeNo: changeNoForStyle(styleId, versionNo) }
   })
-  const now = nowStamp()
-  const copyNo = nextCopyNo()
-  const copy: FilmCopy = {
-    id: copyNo,
-    no: copyNo,
-    productId: input.productId,
-    covers,
-    status: CopyState.AVAILABLE.value,
-    sourceLabel:
-      input.versionMode === 'ROW'
-        ? `出片 · 按行生效版本（${covers.length} 行）`
-        : `出片 · 指定 ${input.versionMode}（${covers.length} 行）`,
-    location: 'A 架 · 待上架',
-    createdAt: now,
-  }
-  filmCenterStore.copies.unshift(copy)
-  filmCenterStore.ui.lastIssuedCopyIds = [copy.id]
-  filmCenterStore.ui.focusProductId = input.productId
-  return copy
+  return createPhysicalCopy(covers, CopySource.STYLE_ROWS.value)
 }
 
-export function plateFromCopy(copyId: string): FilmPlate {
+export function issueFromImposition(impositionId: string): FilmCopy {
+  const imposition = filmCenterStore.impositions.find((row) => row.id === impositionId)
+  if (!imposition) throw new Error('请选择已有拼版')
+  return createPhysicalCopy(imposition.covers, CopySource.IMPOSITION.value, imposition)
+}
+
+export function plateFromCopy(copyId: string, actualStyleIds?: string[]): FilmPlate {
   const copy = copyById(copyId)
-  if (!copy) throw new Error('未找到实体片')
-  if (copy.status !== CopyState.AVAILABLE.value) throw new Error('只有「可用」实体片才能晒版')
+  if (!copy) throw new Error('未找到底片')
+  if (copy.status !== CopyState.AVAILABLE.value) throw new Error('只有「可用」底片才能晒版')
+  const ids = actualStyleIds ?? copy.covers.map((cover) => cover.styleId)
+  if (!ids.length) throw new Error('请勾选本次实际覆盖的色版')
+  if (new Set(ids).size !== ids.length || ids.some((id) => !copy.covers.some((cover) => cover.styleId === id))) {
+    throw new Error('实际覆盖色版必须属于来源底片且不能重复')
+  }
   const now = nowStamp()
-  const plateNo = nextPlateNo()
+  const no = nextPlateNo()
   const plate: FilmPlate = {
-    id: plateNo,
-    no: plateNo,
-    productId: copy.productId,
-    copyId: copy.id,
-    covers: copy.covers.map((cover) => ({ ...cover })),
-    status: PlateState.RELEASED.value,
-    createdAt: now,
-    releasedAt: now,
+    id: no, no, productId: '', copyId: copy.id,
+    covers: copy.covers.filter((cover) => ids.includes(cover.styleId)).map((cover) => ({ ...cover })),
+    status: PlateState.RELEASED.value, createdAt: now, releasedAt: now, history: [],
   }
   filmCenterStore.plates.unshift(plate)
-  filmCenterStore.ui.focusProductId = copy.productId
+  filmCenterStore.ui.focusProductId = coveredProductIds(plate.covers)[0] || ''
   filmCenterStore.ui.focusCopyId = copy.id
+  return plate
+}
+
+export function washFilmPlate(plateId: string): FilmPlate {
+  const plate = filmCenterStore.plates.find((row) => row.id === plateId)
+  if (!plate || plate.status !== PlateState.RELEASED.value) throw new Error('只有已放行网版可以洗版')
+  const at = nowStamp()
+  plate.history = [...(plate.history || []), { from: plate.status, to: PlateState.WASHED.value, at }]
+  plate.status = PlateState.WASHED.value
+  plate.washedAt = at
+  return plate
+}
+
+export function scrapFilmPlate(plateId: string): FilmPlate {
+  const plate = filmCenterStore.plates.find((row) => row.id === plateId)
+  if (!plate || (plate.status !== PlateState.RELEASED.value && plate.status !== PlateState.WASHED.value)) throw new Error('该网版不能报废')
+  const at = nowStamp()
+  plate.history = [...(plate.history || []), { from: plate.status, to: PlateState.SCRAPPED.value, at }]
+  plate.status = PlateState.SCRAPPED.value
+  plate.scrappedAt = at
   return plate
 }
 
@@ -1085,7 +1179,7 @@ export function openChangeForStyle(styleId: string) {
 /* 整链追溯                                                            */
 /* ------------------------------------------------------------------ */
 
-export type TraceNodeKind = 'product' | 'film' | 'style' | 'version' | 'change' | 'copy' | 'plate'
+export type TraceNodeKind = 'product' | 'film' | 'style' | 'version' | 'change' | 'imposition' | 'copy' | 'plate'
 
 export interface TraceNode {
   key: string
@@ -1107,7 +1201,7 @@ export function buildTraceTree(productId: string): TraceNode[] {
 
   const filmChildren: TraceNode[] = styles.map((style) => {
     const versionNodes: TraceNode[] = versions
-      .filter((version) => version.versionNo <= style.effectiveVersion)
+      .filter((version) => version.versionNo <= style.effectiveVersion || copies.some((copy) => copy.covers.some((cover) => cover.styleId === style.id && cover.versionNo === version.versionNo)))
       .map((version) => {
         const change = changes.find(
           (row) =>
@@ -1132,16 +1226,18 @@ export function buildTraceTree(productId: string): TraceNode[] {
               detail: [
                 { label: '网版号', value: plate.no },
                 { label: '状态', value: PlateState.getLabel(plate.status) },
-                { label: '来源实体片', value: copy.no },
+                { label: '来源底片', value: copy.no },
                 { label: '覆盖色版', value: plate.covers.map((cover) => styleLabel(cover.styleId)).join('、') },
                 { label: '晒版时间', value: plate.createdAt },
                 { label: '洗版时间', value: plate.washedAt || '—' },
+                { label: '报废时间', value: plate.scrappedAt || '—' },
+                { label: '操作履历', value: (plate.history || []).map((item) => `${PlateState.getLabel(item.from)}→${PlateState.getLabel(item.to)} ${item.at}`).join('；') || '—' },
               ],
               children: [],
             }))
-          return {
+          const node: TraceNode = {
             key: `copy-${copy.id}-${style.id}-V${version.versionNo}`,
-            label: `实体片 ${copy.no} · ${CopyState.getLabel(copy.status)}`,
+            label: `底片 ${copy.no} · ${CopyState.getLabel(copy.status)}`,
             kind: 'copy',
             refId: copy.id,
             detail: [
@@ -1154,12 +1250,23 @@ export function buildTraceTree(productId: string): TraceNode[] {
             ],
             children: copyChildren,
           }
+          const imposition = filmCenterStore.impositions.find((row) => row.id === copy.impositionId)
+          if (!imposition) return node
+          return {
+            key: `imposition-${imposition.id}-${style.id}-V${version.versionNo}-${copy.id}`,
+            kind: 'imposition', refId: imposition.id, label: `拼版 ${imposition.no} ${imposition.name}`,
+            detail: [
+              { label: '拼版号', value: imposition.no },
+              { label: '来源产品', value: coveredProductLabel(imposition.covers) },
+              { label: '版面位置', value: imposition.covers.map((row) => `${styleLabel(row.styleId)} V${row.versionNo} (${row.x},${row.y}) ${row.rotation}°`).join('；') },
+            ], children: [node],
+          }
         }
         const relatedCopies = copies.filter((copy) =>
           copy.covers.some((cover) => cover.styleId === style.id && cover.versionNo === version.versionNo)
         )
         if (change) {
-          const changeCopies = relatedCopies.filter((copy) => copy.sourceChangeNo === change.no)
+          const changeCopies = relatedCopies.filter((copy) => (copy.sourceChangeNo === change.no || copy.covers.some((cover) => cover.styleId === style.id && cover.sourceChangeNo === change.no)))
           children.push({
             key: `change-${change.id}-${style.id}-V${version.versionNo}`,
             label: `变更单 ${change.no}`,
@@ -1177,7 +1284,7 @@ export function buildTraceTree(productId: string): TraceNode[] {
           })
         }
         relatedCopies
-          .filter((copy) => !change || copy.sourceChangeNo !== change.no)
+          .filter((copy) => !change || !(copy.sourceChangeNo === change.no || copy.covers.some((cover) => cover.styleId === style.id && cover.sourceChangeNo === change.no)))
           .forEach((copy) => children.push(copyNodeFor(copy)))
         return {
           key: `version-${style.id}-V${version.versionNo}`,

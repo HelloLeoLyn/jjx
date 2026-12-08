@@ -2,11 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import Products from '../products/index.vue'
-import Changes from '../changes/index.vue'
-import Issue from '../issue/index.vue'
-import Kit from '../kit/index.vue'
-import Styles from '../styles/index.vue'
-import Impact from '../impact/index.vue'
+import Issue from '../components/FilmIssuePanel.vue'
 import Copies from '../copies/index.vue'
 import Plates from '../plates/index.vue'
 import Trace from '../trace/index.vue'
@@ -21,6 +17,8 @@ import {
   changeImpact,
   filmCenterStore,
   issueFilmCopies,
+  kitMatches,
+  submitStyleChange,
   plateFromCopy,
   productById,
   productCopies,
@@ -71,7 +69,7 @@ beforeEach(() => {
 })
 
 describe('菲林中心原型', () => {
-  it('产品菲林台账只有一张 12 列色版明细表，无标签页与规范字段', async () => {
+  it('产品菲林台账只有一张 13 列色版明细表，无标签页与规范字段', async () => {
     const wrapper = mountPage(Products)
     await nextTick()
     await nextTick()
@@ -81,7 +79,7 @@ describe('菲林中心原型', () => {
 
     const table = wrapper.find('.style-ledger-table')
     const columns = table.findAllComponents({ name: 'ElTableColumn' })
-    expect(columns).toHaveLength(12)
+    expect(columns).toHaveLength(13)
     expect(columns.map((column) => column.props('label'))).toEqual([
       '缩略图',
       '色版号',
@@ -92,8 +90,9 @@ describe('菲林中心原型', () => {
       '目数',
       '状态',
       '生效版本',
-      '可用实体片',
+      '可用底片',
       '可用网版',
+      '变更单号',
       '操作',
     ])
 
@@ -108,12 +107,12 @@ describe('菲林中心原型', () => {
     expect(pageText).toContain('原 9001')
 
     const actionLabels = wrapper.findAll('.style-ledger-table button').map((button) => button.text())
-    for (const label of ['编辑', '复制', '改色', '出片', '详情']) {
+    for (const label of ['编辑', '复制', '发起变更', '出片', '详情']) {
       expect(actionLabels).toContain(label)
     }
   })
 
-  it('工具栏可新建色版，改色入口预选当前行并跳到变更单', async () => {
+  it('工具栏可新建色版，发起变更跳到统一需求管理', async () => {
     const wrapper = mountPage(Products)
     const state = stateOf(wrapper)
     await nextTick()
@@ -127,12 +126,11 @@ describe('菲林中心原型', () => {
 
     const changeButton = wrapper
       .findAll('.style-ledger-table button')
-      .find((button) => button.text() === '改色')
+      .find((button) => button.text() === '发起变更')
     expect(changeButton).toBeTruthy()
     await changeButton!.trigger('click')
 
-    expect(filmCenterStore.ui.pendingChangeStyleId).toBe('ST-2612-0001')
-    expect(push).toHaveBeenCalledWith('/film-center/changes')
+    expect(push).toHaveBeenCalledWith('/biz/requirement')
   })
 
   it('点色版行打开抽屉，展示版本历史与关联底片、关联网版', async () => {
@@ -163,31 +161,7 @@ describe('菲林中心原型', () => {
     expect(push).toHaveBeenCalledWith('/engineering/product-spec?productId=21001')
   })
 
-  it('提交变更并立即生效后，只有目标行切到 V2，其它行保持原版本', async () => {
-    filmCenterStore.ui.pendingChangeStyleId = 'ST-2612-0001'
-    const wrapper = mountPage(Changes)
-    const state = stateOf(wrapper)
-    await nextTick()
-
-    expect(state.form.styleId).toBe('ST-2612-0001')
-    expect(state.form.newColorNo).toBe('9012')
-    state.form.newColorNo = '9013'
-    state.form.mode = FilmCenterEffectiveModeEnum.IMMEDIATE.value
-    state.submit(true)
-    await nextTick()
-
-    expect(styleById('ST-2612-0001')?.effectiveVersion).toBe(2)
-    expect(styleById('ST-2612-0001')?.colorNo).toBe('9013')
-    expect(styleById('ST-2612-0002')?.effectiveVersion).toBe(1)
-    expect(styleById('ST-2612-0004')?.effectiveVersion).toBe(1)
-
-    const change = filmCenterStore.changes.find((row) => row.no === 'C-2612-002')
-    expect(change?.status).toBe(FilmCenterChangeStatusEnum.EFFECTIVE.value)
-    expect(change?.mode).toBe(FilmCenterEffectiveModeEnum.IMMEDIATE.value)
-    expect(state.rows.some((row: any) => row.no === 'C-2612-002')).toBe(true)
-  })
-
-  it('出片页勾选 2 行只生成一条覆盖这 2 行的实体片', async () => {
+  it('出片面板勾选2行只生成一张覆盖这2行的底片', async () => {
     const wrapper = mountPage(Issue)
     const state = stateOf(wrapper)
     await nextTick()
@@ -206,15 +180,12 @@ describe('菲林中心原型', () => {
     expect(created.covers.map((row) => row.styleId).sort()).toEqual(['ST-2612-0002', 'ST-2612-0004'])
     expect(created.covers.every((row) => row.versionNo === 1)).toBe(true)
     expect(filmCenterStore.ui.lastIssuedCopyIds).toContain(created.id)
-    expect(wrapper.text()).toContain(created.no)
+    expect(wrapper.emitted('created')?.[0]?.[0]).toEqual(created)
   })
 
   it('齐套匹配覆盖 UNIQUE / RULE / 旧片沿用 / 缺口 并给出具体原因', async () => {
-    const wrapper = mountPage(Kit)
-    const state = stateOf(wrapper)
-    await nextTick()
-
-    const kinds = state.matches.map((row: any) => row.kind)
+    const matches = kitMatches('P-2612-001')
+    const kinds = matches.map((row: any) => row.kind)
     expect(kinds).toEqual([
       FilmCenterKitMatchEnum.UNIQUE.value,
       FilmCenterKitMatchEnum.RULE.value,
@@ -222,19 +193,18 @@ describe('菲林中心原型', () => {
       FilmCenterKitMatchEnum.GAP.value,
     ])
 
-    const rule = state.matches[1]
+    const rule = matches[1]
     expect(rule.candidates).toHaveLength(2)
     expect(rule.plate.no).toBe('PL-2612-0002')
     expect(rule.reason).toContain('覆盖色版最少')
 
-    const carry = state.matches[2]
+    const carry = matches[2]
     expect(carry.plate.no).toBe('PL-2612-0001')
     expect(carry.reason).toContain('旧料用完')
 
-    const gap = state.matches[3]
+    const gap = matches[3]
     expect(gap.reason).toContain('需要 V1 的片')
     expect(gap.reason).toContain('需重出')
-    expect(wrapper.text()).toContain('原型 · 演示数据')
   })
 
   it('出片 2 行后晒版，新网版进入齐套候选并补齐缺口', async () => {
@@ -247,14 +217,11 @@ describe('菲林中心原型', () => {
 
     expect(plate.covers).toHaveLength(2)
     expect(plate.status).toBe('RELEASED')
-    const wrapper = mountPage(Kit)
-    const state = stateOf(wrapper)
-    await nextTick()
-
-    const row4 = state.matches.find((row: any) => row.style.id === 'ST-2612-0004')
+    const matches = kitMatches('P-2612-001')
+    const row4 = matches.find((row: any) => row.style.id === 'ST-2612-0004')
     expect(row4.kind).toBe(FilmCenterKitMatchEnum.UNIQUE.value)
     expect(row4.plate.no).toBe(plate.no)
-    expect(state.matches.find((row: any) => row.style.id === 'ST-2612-0002').candidates.length).toBe(3)
+    expect(matches.find((row: any) => row.style.id === 'ST-2612-0002').candidates.length).toBe(3)
   })
 
   it('影响面按生效方式判定旧片，追溯树覆盖产品到网版全部层级', async () => {
@@ -278,8 +245,8 @@ describe('菲林中心原型', () => {
     expect(changeNode?.refId).toBe('C-2612-001')
   })
 
-  it('9 个原型页面均可挂载且右上角带「原型 · 演示数据」标记', async () => {
-    const pages = [Products, Styles, Changes, Impact, Issue, Copies, Plates, Kit, Trace]
+  it('4 个原型页面均可挂载且右上角带「原型 · 演示数据」标记', async () => {
+    const pages = [Products, Copies, Plates, Trace]
     for (const page of pages) {
       const wrapper = mountPage(page)
       await nextTick()

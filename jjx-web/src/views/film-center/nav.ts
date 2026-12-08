@@ -1,16 +1,11 @@
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 
-/** 菲林中心 9 个页面的导航顺序（与 lead 插菜单的 order_num 一致）。 */
+/** 定稿四页；侧栏旧菜单在121/122验收前由lead保留。 */
 export const FILM_CENTER_MENUS = [
-  { key: 'products', label: '菲林台账', path: '/film-center/products' },
-  { key: 'styles', label: '色版明细', path: '/film-center/styles' },
-  { key: 'changes', label: '变更单', path: '/film-center/changes' },
-  { key: 'impact', label: '影响面', path: '/film-center/impact' },
-  { key: 'issue', label: '出片', path: '/film-center/issue' },
-  { key: 'copies', label: '实体片', path: '/film-center/copies' },
-  { key: 'plates', label: '晒版与网版', path: '/film-center/plates' },
-  { key: 'kit', label: '齐套匹配', path: '/film-center/kit' },
+  { key: 'products', label: '产品菲林', path: '/film-center/products' },
+  { key: 'copies', label: '底片', path: '/film-center/copies' },
+  { key: 'plates', label: '网版', path: '/film-center/plates' },
   { key: 'trace', label: '整链追溯', path: '/film-center/trace' },
 ] as const
 

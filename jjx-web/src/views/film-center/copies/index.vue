@@ -1,11 +1,15 @@
 <template>
   <div class="app-container film-center-page">
     <FilmPageHeader
-      title="实体片"
-      desc="实体片来源 = 色版行 + 版本 +（可选）变更单。列表可按产品和状态筛选，详情能看到覆盖了哪些色版、能晒出哪些网版。"
+      title="底片"
+      desc="按色版行或拼版出片；覆盖色版可跨产品，来源版本与变更记录随片保存。列表可筛选，详情可追溯已晒网版。"
       active="copies"
     />
 
+    <el-button type="primary" class="issue-button" @click="issueVisible = true">新建底片 / 出片</el-button>
+    <AppDialog v-model="issueVisible" title="底片出片" width="min(1180px, 96vw)" destroy-on-close>
+      <FilmIssuePanel @created="onIssued" />
+    </AppDialog>
     <el-card shadow="never" class="filter-card">
       <el-form inline>
         <el-form-item label="产品">
@@ -34,12 +38,12 @@
 
     <el-card shadow="never">
       <template #header>
-        <div class="card-title">实体片列表 <span class="muted">共 {{ filtered.length }} 张（演示）</span></div>
+        <div class="card-title">底片列表 <span class="muted">共 {{ filtered.length }} 张（演示）</span></div>
       </template>
       <el-table :data="filtered" border stripe size="small" row-key="id">
         <el-table-column prop="no" label="片号" width="140" />
         <el-table-column label="产品" width="150">
-          <template #default="{ row }">{{ productLabel(row.productId) }}</template>
+          <template #default="{ row }">{{ coveredProductLabel(row.covers) }}</template>
         </el-table-column>
         <el-table-column label="覆盖色版" min-width="280">
           <template #default="{ row }">
@@ -80,7 +84,7 @@
       </p>
     </el-card>
 
-    <el-drawer v-model="detailVisible" title="实体片详情" size="600px" append-to-body>
+    <el-drawer v-model="detailVisible" title="底片详情" size="600px" append-to-body>
       <template v-if="activeCopy">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="片号">{{ activeCopy.no }}</el-descriptions-item>
@@ -89,7 +93,7 @@
               {{ copyStateEnum.getLabel(activeCopy.status) }}
             </el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="产品">{{ productLabel(activeCopy.productId) }}</el-descriptions-item>
+          <el-descriptions-item label="产品">{{ coveredProductLabel(activeCopy.covers) }}</el-descriptions-item>
           <el-descriptions-item label="存放位置">{{ activeCopy.location }}</el-descriptions-item>
           <el-descriptions-item label="来源" :span="2">{{ activeCopy.sourceLabel }}</el-descriptions-item>
           <el-descriptions-item v-if="activeCopy.sourceChangeNo" label="来源变更单" :span="2">
@@ -141,7 +145,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import AppDialog from '@/components/common-ui/AppDialog.vue'
+import FilmIssuePanel from '../components/FilmIssuePanel.vue'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
 import {
   FilmCenterCopyStateEnum as copyStateEnum,
@@ -149,6 +155,8 @@ import {
 } from '../enums'
 import {
   copyVersionLabel,
+  coveredProductIds,
+  coveredProductLabel,
   filmCenterStore,
   productById,
   styleById,
@@ -157,6 +165,13 @@ import type { FilmCopy } from '../mock'
 import { useFilmCenterNav } from '../nav'
 
 const { go } = useFilmCenterNav()
+const issueVisible = ref(!!filmCenterStore.ui.pendingIssueStyleId)
+watch(() => filmCenterStore.ui.pendingIssueStyleId, (id) => { if (id) issueVisible.value = true })
+function onIssued(copy: FilmCopy) {
+  issueVisible.value = false
+  activeCopyId.value = copy.id
+  productFilter.value = ''
+}
 const products = computed(() => filmCenterStore.products)
 const productFilter = ref(filmCenterStore.ui.focusProductId || '')
 const statusFilter = ref('')
@@ -166,7 +181,7 @@ const activeCopyId = ref('')
 
 const filtered = computed(() =>
   filmCenterStore.copies.filter((copy) => {
-    if (productFilter.value && copy.productId !== productFilter.value) return false
+    if (productFilter.value && !coveredProductIds(copy.covers).includes(productFilter.value)) return false
     if (statusFilter.value && copy.status !== statusFilter.value) return false
     if (keyword.value.trim()) {
       const text = keyword.value.trim().toLowerCase()
@@ -211,14 +226,14 @@ function reset() {
 
 function openTrace() {
   if (!activeCopy.value) return
-  filmCenterStore.ui.focusProductId = activeCopy.value.productId
+  filmCenterStore.ui.focusProductId = coveredProductIds(activeCopy.value.covers)[0] || ''
   filmCenterStore.ui.focusCopyId = activeCopy.value.id
   go('/film-center/trace')
 }
 
 function goPlates() {
   if (!activeCopy.value) return
-  filmCenterStore.ui.focusProductId = activeCopy.value.productId
+  filmCenterStore.ui.focusProductId = coveredProductIds(activeCopy.value.covers)[0] || ''
   filmCenterStore.ui.focusCopyId = activeCopy.value.id
   go('/film-center/plates')
 }
@@ -227,6 +242,7 @@ defineExpose({ productFilter, statusFilter, keyword, filtered, openDetail, activ
 </script>
 
 <style scoped>
+.issue-button { margin-bottom: 16px; }
 .filter-card {
   margin-bottom: 14px;
 }

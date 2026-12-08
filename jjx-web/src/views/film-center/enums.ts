@@ -105,3 +105,9 @@ export const FilmCenterWorkOrderStateEnum = createNamedEnum(
   { type: 'info' }
 )
 export type FilmCenterWorkOrderState = 'IN_PROGRESS' | 'PLANNED'
+
+/** 底片出片来源（拼版不是单独页面）。 */
+export const FilmCenterCopySourceEnum = createNamedEnum({
+  STYLE_ROWS: { value: 'STYLE_ROWS', label: '色版行出片', tagProps: { type: 'info' } },
+  IMPOSITION: { value: 'IMPOSITION', label: '拼版出片', tagProps: { type: 'primary' } },
+}, { type: 'info' })

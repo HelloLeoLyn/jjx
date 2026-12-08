@@ -2,7 +2,7 @@
   <div class="app-container film-center-page">
     <FilmPageHeader
       title="整链追溯"
-      desc="产品 → 菲林 → 色版行 → 版本 → 变更单 → 实体片 → 网版，一条链点到底；点任一节点看该层摘要。"
+      desc="产品 → 色版行 → 版本/变更 → 拼版 → 底片 → 网版，一条链点到底；点任一节点看该层摘要。"
       active="trace"
     />
 
@@ -17,7 +17,7 @@
             :value="product.id"
           />
         </el-select>
-        <span class="muted">演示值：树由 mock 的版本、变更、实体片、网版覆盖关系实时拼装</span>
+        <span class="muted">演示值：树由 mock 的版本、变更、底片、网版覆盖关系实时拼装</span>
       </div>
     </el-card>
 
@@ -112,7 +112,8 @@ const KIND_LABELS: Record<TraceNodeKind, string> = {
   style: '色版行',
   version: '版本',
   change: '变更单',
-  copy: '实体片',
+  imposition: '拼版',
+  copy: '底片',
   plate: '网版',
 }
 

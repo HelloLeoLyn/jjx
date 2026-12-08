@@ -1,225 +1,95 @@
 <template>
   <div class="app-container film-center-page">
-    <FilmPageHeader
-      title="晒版与网版"
-      desc="从「可用」实体片晒版，网版继承实体片的覆盖色版；网版状态区分已放行 / 已洗版 / 报废，可回查整链。"
-      active="plates"
-    />
-
+    <FilmPageHeader title="网版" desc="从可用底片晒版，勾选本次实际覆盖的色版；支持跨产品共版。洗版与报废保留来源版本及历史覆盖记录。" active="plates" />
     <el-card shadow="never" class="expose-card">
-      <template #header>
-        <div class="card-title">从实体片晒版</div>
+      <template #header><strong>从底片晒版</strong></template>
+      <el-form inline>
+        <el-form-item label="产品筛选">
+          <el-select v-model="selectedProductId" clearable placeholder="全部产品" style="width: 240px" @change="onProductChange">
+            <el-option v-for="product in products" :key="product.id" :label="`${product.code} ${product.name}`" :value="product.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="可用底片">
+          <el-select v-model="selectedCopyId" style="width: 360px" placeholder="选择可用底片">
+            <el-option v-for="copy in availableCopies" :key="copy.id" :value="copy.id" :label="`${copy.no} · ${coveredProductLabel(copy.covers)} · ${copyVersionLabel(copy)}`" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template v-if="selectedCopy">
+        <p>本次实际覆盖色版（仅允许选择来源底片中的色版）</p>
+        <el-checkbox-group v-model="actualStyleIds" class="actual-covers">
+          <el-checkbox v-for="cover in selectedCopy.covers" :key="cover.styleId" :value="cover.styleId">{{ productById(styleById(cover.styleId)?.productId || '')?.name }} · {{ styleLabel(cover.styleId) }} · V{{ cover.versionNo }}</el-checkbox>
+        </el-checkbox-group>
+        <el-button type="primary" :disabled="!actualStyleIds.length" @click="expose">晒版并记录实际覆盖</el-button>
       </template>
-      <div class="expose-line">
-        <span class="field-label">产品</span>
-        <el-select v-model="selectedProductId" style="width: 240px" @change="onProductChange">
-          <el-option
-            v-for="product in products"
-            :key="product.id"
-            :label="`${product.code} ${product.name}`"
-            :value="product.id"
-          />
-        </el-select>
-        <span class="field-label">可用实体片</span>
-        <el-select v-model="selectedCopyId" style="width: 340px" placeholder="选择可用实体片">
-          <el-option
-            v-for="copy in availableCopies"
-            :key="copy.id"
-            :label="`${copy.no} · 覆盖 ${copy.covers.length} 行 · ${copyVersionLabel(copy)}`"
-            :value="copy.id"
-          />
-        </el-select>
-        <el-button type="primary" :icon="Plus" :disabled="!selectedCopy" @click="expose">晒版</el-button>
-      </div>
-      <div v-if="selectedCopy" class="coverage-preview">
-        <span class="field-label">将覆盖</span>
-        <el-tag v-for="cover in selectedCopy.covers" :key="`${selectedCopy.id}-${cover.styleId}`" size="small" class="cover-tag">
-          {{ styleLabel(cover.styleId) }} · V{{ cover.versionNo }}
-        </el-tag>
-        <span class="muted">来源片 {{ selectedCopy.no }}</span>
-      </div>
-      <p v-if="!availableCopies.length" class="muted">当前产品没有「可用」实体片，请先去出片页生成。</p>
+      <p v-else>暂无可用底片，请在底片页出片。</p>
     </el-card>
-
     <el-card shadow="never">
       <template #header>
-        <div class="card-head">
-          <span class="card-title">网版列表 <span class="muted">共 {{ filtered.length }} 块（演示）</span></span>
-          <div class="filters">
-            <el-select v-model="statusFilter" clearable placeholder="全部状态" size="small" style="width: 130px">
-              <el-option v-for="item in plateStateEnum.items" :key="item.value" :label="item.label" :value="item.value" />
-            </el-select>
-            <el-input v-model="keyword" clearable size="small" placeholder="网版号 / 来源片" style="width: 180px" />
-          </div>
+        <div class="list-head"><strong>网版列表 · {{ filtered.length }} 块</strong>
+          <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 150px"><el-option v-for="item in plateEnum.items" :key="item.value" :label="item.label" :value="item.value" /></el-select>
+          <el-input v-model="keyword" clearable placeholder="网版号 / 来源底片" style="width: 240px" />
         </div>
       </template>
-      <el-table :data="filtered" border stripe size="small" row-key="id">
-        <el-table-column prop="no" label="网版号" width="140" />
-        <el-table-column label="产品" width="150">
-          <template #default="{ row }">{{ productLabel(row.productId) }}</template>
-        </el-table-column>
-        <el-table-column label="覆盖色版" min-width="280">
-          <template #default="{ row }">
-            <el-tag v-for="cover in row.covers" :key="`${row.id}-${cover.styleId}`" size="small" class="cover-tag">
-              {{ styleLabel(cover.styleId) }} · V{{ cover.versionNo }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="copyId" label="来源实体片" width="132" />
-        <el-table-column label="状态" width="88" align="center">
-          <template #default="{ row }">
-            <el-tag size="small" :type="plateStateEnum.getTagProps(row.status).type">
-              {{ plateStateEnum.getLabel(row.status) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="晒版 / 洗版时间" width="190">
-          <template #default="{ row }">
-            <div>{{ row.createdAt }}</div>
-            <div v-if="row.washedAt" class="muted">洗版 {{ row.washedAt }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="110" fixed="right">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="openTrace(row)">追溯链</el-button>
-          </template>
-        </el-table-column>
+      <el-table :data="filtered" border row-key="id">
+        <el-table-column prop="no" label="网版号" width="150" />
+        <el-table-column label="覆盖产品" min-width="140"><template #default="{ row }">{{ coveredProductLabel(row.covers) }}</template></el-table-column>
+        <el-table-column label="实际覆盖色版与来源版本" min-width="250"><template #default="{ row }"><div v-for="cover in row.covers" :key="cover.styleId">{{ styleLabel(cover.styleId) }} · V{{ cover.versionNo }} <span v-if="cover.sourceChangeNo">· {{ cover.sourceChangeNo }}</span></div></template></el-table-column>
+        <el-table-column prop="copyId" label="来源底片" width="150" />
+        <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag :type="plateEnum.getTagProps(row.status).type">{{ plateEnum.getLabel(row.status) }}</el-tag></template></el-table-column>
+        <el-table-column label="操作历史" min-width="230"><template #default="{ row }"><div>晒版 {{ row.createdAt }}</div><div v-for="(event, index) in row.history || []" :key="index">{{ plateEnum.getLabel(event.from) }} → {{ plateEnum.getLabel(event.to) }} {{ event.at }}</div><div v-if="row.washedAt && !row.history?.length">洗版 {{ row.washedAt }}</div></template></el-table-column>
+        <el-table-column label="操作" width="220" fixed="right"><template #default="{ row }">
+          <el-button v-if="row.status === plateEnum.RELEASED.value" link @click="changePlate(row, plateEnum.WASHED.value)">洗版</el-button>
+          <el-button v-if="row.status !== plateEnum.SCRAPPED.value" link type="danger" @click="changePlate(row, plateEnum.SCRAPPED.value)">报废</el-button>
+          <el-button link type="primary" @click="openTrace(row)">追溯链</el-button>
+        </template></el-table-column>
       </el-table>
-      <p class="table-note">
-        演示值：晒版只写 mock；新网版会立即出现在齐套匹配的候选里；已洗版/报废不参与匹配。
-      </p>
+      <p class="hint">原型：晒版、洗版、报废仅写 mock；已洗版或报废的网版不参与可用匹配，历史覆盖色版不删除。</p>
     </el-card>
   </div>
 </template>
-
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
-import { FilmCenterCopyStateEnum as copyStateEnum, FilmCenterPlateStateEnum as plateStateEnum } from '../enums'
-import {
-  copyVersionLabel,
-  filmCenterStore,
-  plateFromCopy,
-  productById,
-  styleLabel,
-} from '../mock'
+import { FilmCenterCopyStateEnum as copyEnum, FilmCenterPlateStateEnum as plateEnum } from '../enums'
+import { copyVersionLabel, coveredProductIds, coveredProductLabel, filmCenterStore, plateFromCopy, productById, scrapFilmPlate, styleById, styleLabel, washFilmPlate } from '../mock'
 import type { FilmPlate } from '../mock'
 import { useFilmCenterNav } from '../nav'
-
 const { go } = useFilmCenterNav()
 const products = computed(() => filmCenterStore.products)
-const selectedProductId = ref(filmCenterStore.ui.focusProductId || filmCenterStore.products[0]?.id || '')
-const availableCopies = computed(() =>
-  filmCenterStore.copies.filter(
-    (copy) => copy.productId === selectedProductId.value && copy.status === copyStateEnum.AVAILABLE.value
-  )
-)
-const initialCopy =
-  filmCenterStore.copies.find(
-    (copy) =>
-      copy.id === filmCenterStore.ui.focusCopyId &&
-      copy.productId === selectedProductId.value &&
-      copy.status === copyStateEnum.AVAILABLE.value
-  ) || availableCopies.value[0]
-const selectedCopyId = ref(initialCopy?.id || '')
+const selectedProductId = ref('')
+const availableCopies = computed(() => filmCenterStore.copies.filter((copy) => copy.status === copyEnum.AVAILABLE.value && (!selectedProductId.value || coveredProductIds(copy.covers).includes(selectedProductId.value))))
+const selectedCopyId = ref(availableCopies.value.find((row) => row.id === filmCenterStore.ui.focusCopyId)?.id || availableCopies.value[0]?.id || '')
+const selectedCopy = computed(() => availableCopies.value.find((copy) => copy.id === selectedCopyId.value))
+const actualStyleIds = ref<string[]>([])
+watch(selectedCopy, (copy) => { actualStyleIds.value = copy?.covers.map((cover) => cover.styleId) || [] }, { immediate: true })
 const statusFilter = ref('')
 const keyword = ref('')
-
-const selectedCopy = computed(() => filmCenterStore.copies.find((copy) => copy.id === selectedCopyId.value))
-const filtered = computed(() =>
-  filmCenterStore.plates.filter((plate) => {
-    if (plate.productId !== selectedProductId.value) return false
-    if (statusFilter.value && plate.status !== statusFilter.value) return false
-    if (keyword.value.trim()) {
-      const text = keyword.value.trim().toLowerCase()
-      if (!`${plate.no} ${plate.copyId}`.toLowerCase().includes(text)) return false
-    }
-    return true
-  })
-)
-
-function onProductChange() {
-  selectedCopyId.value = availableCopies.value[0]?.id || ''
-  filmCenterStore.ui.focusProductId = selectedProductId.value
-}
-
-function productLabel(productId: string): string {
-  const product = productById(productId)
-  return product ? `${product.code} ${product.name}` : productId
-}
-
+const filtered = computed(() => filmCenterStore.plates.filter((plate) => {
+  if (selectedProductId.value && !coveredProductIds(plate.covers).includes(selectedProductId.value)) return false
+  if (statusFilter.value && plate.status !== statusFilter.value) return false
+  return `${plate.no} ${plate.copyId}`.toLowerCase().includes(keyword.value.trim().toLowerCase())
+}))
+function onProductChange() { selectedCopyId.value = availableCopies.value[0]?.id || '' }
 function expose() {
-  if (!selectedCopy.value) {
-    ElMessage.warning('请选择可用实体片')
-    return
-  }
-  try {
-    const plate = plateFromCopy(selectedCopy.value.id)
-    ElMessage.success(`已晒版 ${plate.no}，覆盖 ${plate.covers.length} 个色版`)
-  } catch (error) {
-    ElMessage.error((error as Error).message)
-  }
+  if (!selectedCopy.value) return ElMessage.warning('请选择可用底片')
+  try { const plate = plateFromCopy(selectedCopy.value.id, actualStyleIds.value); ElMessage.success(`已晒版 ${plate.no}，实际覆盖 ${plate.covers.length} 行`) }
+  catch (error: any) { ElMessage.warning(error.message) }
 }
-
+function changePlate(plate: FilmPlate, target: string) {
+  try { target === plateEnum.WASHED.value ? washFilmPlate(plate.id) : scrapFilmPlate(plate.id); ElMessage.success('网版状态及历史已记录') }
+  catch (error: any) { ElMessage.warning(error.message) }
+}
 function openTrace(plate: FilmPlate) {
-  filmCenterStore.ui.focusProductId = plate.productId
+  filmCenterStore.ui.focusProductId = coveredProductIds(plate.covers)[0] || ''
   filmCenterStore.ui.focusCopyId = plate.copyId
   go('/film-center/trace')
 }
-
-defineExpose({ selectedProductId, selectedCopyId, availableCopies, filtered, expose, onProductChange })
 </script>
-
 <style scoped>
-.expose-card {
-  margin-bottom: 14px;
-}
-.expose-line {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.field-label {
-  font-weight: 600;
-  color: #303133;
-}
-.coverage-preview {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed #ebeef5;
-}
-.cover-tag {
-  margin: 0;
-}
-.card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-.filters {
-  display: flex;
-  gap: 8px;
-}
-.card-title {
-  font-weight: 600;
-  color: #303133;
-}
-.table-note {
-  margin: 10px 0 0;
-  color: #909399;
-  font-size: 12px;
-  line-height: 18px;
-}
-.muted {
-  color: #909399;
-  font-size: 12px;
-}
+.expose-card { margin-bottom: 16px; }
+.actual-covers { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.list-head { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+.hint { color: var(--el-text-color-secondary); line-height: 24px; }
 </style>
