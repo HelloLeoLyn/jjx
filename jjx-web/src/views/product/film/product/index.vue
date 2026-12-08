@@ -77,11 +77,6 @@
             >
               建立菲林
             </el-button>
-            <el-tooltip content="变更单待后端一起做" placement="top">
-              <span class="action-wrap">
-                <el-button v-hasPermi="['engineering:film:edit']" disabled>发起变更</el-button>
-              </span>
-            </el-tooltip>
           </div>
         </div>
 
