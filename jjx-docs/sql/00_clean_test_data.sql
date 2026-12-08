@@ -1,4 +1,4 @@
-﻿DELIMITER //
+DELIMITER //
 DROP PROCEDURE IF EXISTS assert_clean_test_target//
 CREATE PROCEDURE assert_clean_test_target()
 BEGIN
@@ -286,6 +286,9 @@ TRUNCATE engineering_screen_plate;
 -- dev-20261202-003：印刷三对象模型（迁移 413）新表纳入全量清理；关系表先于主档。
 TRUNCATE film_copy_style;
 
+-- dev-20261208-160：菲林拼版（迁移 466）先清行与引用拼版的底片，再清拼版主档。
+TRUNCATE film_imposition_line;
+
 -- dev-20261207-003：版本先于产品主档清理，冻结版本不遗留复用ID引用。
 -- dev-20261208-016：色版行级指针（迁移 460）依赖版本，先于版本清理。
 TRUNCATE film_style_current;
@@ -295,6 +298,9 @@ TRUNCATE film_master;
 TRUNCATE film_style_rel;
 
 TRUNCATE film_copy;
+
+-- dev-20261208-160：拼版主档在引用它的 film_copy 之后清理。
+TRUNCATE film_imposition;
 
 TRUNCATE biz_request;
 

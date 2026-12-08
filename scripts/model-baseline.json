@@ -433,6 +433,20 @@
       "date": "2026-12-05",
       "proposalLink": "jjx-docs/history/die-machine-model-relation-restore-dev-20261205-005.md",
       "reason": "只读视图（非基础表、不落数据）：机种号只在 engineering_resource_product_rel，直接看 engineering_die 看不出刀模属于哪个机种；视图给 DBA/排查一条直读通道，写入仍只走关联表，不构成第二真源。"
+    },
+    {
+      "table": "film_imposition",
+      "taskCode": "dev-20261208-160",
+      "date": "2026-12-08",
+      "proposalLink": "jjx-docs/sql/migrations/applied/466_film_imposition.sql",
+      "reason": "菲林拼版主档（迁移 466）：拼版是独立实物对象（跨产品色版行 + 版面位置，有 ACTIVE/DISABLED 状态与乐观锁），会被拼版行与 film_copy.imposition_id 引用；用户 2026-12-08 在任务卡 dev-20261208-160 口径 2 拍板新增。"
+    },
+    {
+      "table": "film_imposition_line",
+      "taskCode": "dev-20261208-160",
+      "date": "2026-12-08",
+      "proposalLink": "jjx-docs/sql/migrations/applied/466_film_imposition.sql",
+      "reason": "菲林拼版行（迁移 466）：一行 = 产品色版行 + 来源版本 + 版面位置，需要 (imposition_id,style_id) 唯一约束与版本外键，属拼版聚合内明细，无法压进配置/字典；用户 2026-12-08 任务卡 dev-20261208-160 口径 2 拍板。"
     }
   ],
   "typeSuffixAllowlist": [

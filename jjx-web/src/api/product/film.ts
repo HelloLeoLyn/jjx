@@ -29,7 +29,51 @@ export interface FilmPlateSource {
   filmVersionId?: number
   filmVersionNo?: number
   productId?: number
+  /** 拼版片来源（dev-20261208-160）：filmId 为空，来源是拼版号 + 各行自己的版本。 */
+  impositionId?: number
+  impositionNo?: string
+  impositionName?: string
   styles: FilmPlateSourceStyle[]
+}
+
+/** 拼版行（dev-20261208-160）：色版行 + 来源版本 + 版面位置。 */
+export interface FilmImpositionLine {
+  lineId: number
+  impositionId: number
+  styleId: number
+  filmVersionId: number
+  versionNo: number
+  x: number
+  y: number
+  rotation: number
+  sortNo: number
+  styleNo?: string | null
+  name?: string | null
+  colorNo?: string | null
+  printSide?: string | null
+  finish?: string | null
+  mesh?: number | null
+  styleStatus?: string | null
+  productId?: number
+  productCode?: string | null
+  productName?: string | null
+}
+
+/** 拼版（GET /engineering/printing/film-impositions）：跨产品色版行 + 版面位置；出片按行冻结版本。 */
+export interface FilmImpositionRow {
+  impositionId: number
+  impositionNo: string
+  name?: string | null
+  status: string
+  revision: number
+  remark?: string | null
+  lineCount?: number
+  productCount?: number
+  productLabels?: string
+  createBy?: string | null
+  createTime?: string | null
+  lines?: FilmImpositionLine[]
+  products?: { productId: number; productCode: string; productName: string }[]
 }
 
 /** 实体网版行（GET /engineering/printing/plates）：来源身份在 sources_json，新模型 version_id 为空。 */
@@ -68,6 +112,9 @@ export function parseFilmPlateSources(row: { sourcesJson?: string | null } | nul
         filmVersionId: item.filmVersionId != null ? Number(item.filmVersionId) : undefined,
         filmVersionNo: item.filmVersionNo != null ? Number(item.filmVersionNo) : undefined,
         productId: item.productId != null ? Number(item.productId) : undefined,
+        impositionId: item.impositionId != null ? Number(item.impositionId) : undefined,
+        impositionNo: item.impositionNo != null ? String(item.impositionNo) : undefined,
+        impositionName: item.impositionName != null ? String(item.impositionName) : undefined,
         styles: Array.isArray(item.styles)
           ? item.styles
               .filter((style: any) => Number(style?.styleId) > 0)
@@ -162,6 +209,35 @@ export const filmModelApi = {
   ) => request.post(`/engineering/printing/films/${filmId}/film-versions/${versionId}/requests`, data),
   /** 某档案的可出片版本列表；样式由版本详情读取。 */
   versionsByFilm: (filmId: number) => request.get(`/engineering/printing/films/${filmId}/film-versions`),
+  /** 拼版分页（dev-20261208-160）：status=ACTIVE 供出片候选；productId 供追溯筛覆盖该产品的拼版。 */
+  impositions: (params: { keyword?: string; status?: string; productId?: number; pageNum?: number; pageSize?: number }) =>
+    request.get('/engineering/printing/film-impositions', { params }),
+  /** 拼版详情：头 + 行（产品色版行、来源版本、版面位置）。 */
+  impositionDetail: (impositionId: number) => request.get(`/engineering/printing/film-impositions/${impositionId}`),
+  /** 新建拼版：一次落拼版号 IM-YYMM-#### 与全部行。 */
+  createImposition: (data: {
+    name?: string
+    remark?: string
+    lines: { styleId: number; filmVersionId: number; x?: number; y?: number; rotation?: number; sortNo?: number }[]
+  }) => request.post('/engineering/printing/film-impositions', data),
+  /** 编辑拼版：整体替换行；已出片快照不受影响。 */
+  updateImposition: (
+    impositionId: number,
+    data: {
+      name?: string
+      remark?: string
+      expectedRevision: number
+      lines: { styleId: number; filmVersionId: number; x?: number; y?: number; rotation?: number; sortNo?: number }[]
+    },
+  ) => request.put(`/engineering/printing/film-impositions/${impositionId}`, data),
+  /** 拼版启停：target = ACTIVE / DISABLED，停用后不能再出片。 */
+  changeImpositionStatus: (impositionId: number, data: { target: string; expectedRevision: number; reason?: string }) =>
+    request.post(`/engineering/printing/film-impositions/${impositionId}/status`, data),
+  /** 按拼版出片：一次生成 quantity 张，每张覆盖拼版全部行，每行按自己的版本冻结（dev-20261208-160）。 */
+  issueImposition: (
+    impositionId: number,
+    data: { quantity: number; unit?: string; dueDate?: string; remark?: string; operationId: string; force?: boolean; forceReason?: string },
+  ) => request.post(`/engineering/printing/film-impositions/${impositionId}/requests`, data),
   receive: (
     filmId: number,
     requestId: number,
@@ -219,7 +295,7 @@ export const filmModelApi = {
   /** 作废色版行（dev-20261208-122）：终态不可逆，原因必填并进入维护履历。 */
   voidStyle: (styleId: number, data: { expectedRevision: number; reason: string }) =>
     request.post(`/engineering/printing/styles/${styleId}/void`, data),
-  copies: (params: { keyword?: string; status?: string; filmId?: number; pageNum?: number; pageSize?: number }) =>
+  copies: (params: { keyword?: string; status?: string; filmId?: number; impositionId?: number; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/film-copies', { params }),
   /** 实体网版列表（任务码 dev-20261208-149）：film-center 只读分页，按状态/关键字筛选。 */
   plates: (params: { keyword?: string; status?: string; pageNum?: number; pageSize?: number }) =>

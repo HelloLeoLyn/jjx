@@ -470,11 +470,16 @@ public class FilmService {
         return result;
     }
 
+    /**
+     * 底片列表：单产品片与拼版片同表读取；拼版片 film_id 为空，档案与拼版号由 LEFT JOIN 回填。
+     * impositionId 只用于追溯页按拼版取片，普通列表不传。
+     */
     @Transactional(readOnly = true)
-    public Map<String, Object> copies(String keyword, String status, Long filmId, Integer pageNum, Integer pageSize) {
+    public Map<String, Object> copies(String keyword, String status, Long filmId, Long impositionId,
+                                      Integer pageNum, Integer pageSize) {
         int page = pageNum == null || pageNum < 1 ? 1 : pageNum;
         int size = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 100);
-        List<Map<String, Object>> rows = query.copies(keyword, status, filmId, size, (page - 1) * size);
+        List<Map<String, Object>> rows = query.copies(keyword, status, filmId, impositionId, size, (page - 1) * size);
         List<Long> ids = new ArrayList<>();
         for (Map<String, Object> row : rows) ids.add(((Number) row.get("copyId")).longValue());
         Map<Long, List<Map<String, Object>>> covers = query.coversOfCopies(ids);
@@ -489,7 +494,7 @@ public class FilmService {
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("records", records);
-        result.put("total", query.copyCountAll(keyword, status, filmId));
+        result.put("total", query.copyCountAll(keyword, status, filmId, impositionId));
         result.put("pageNum", page);
         result.put("pageSize", size);
         return result;

@@ -49,17 +49,54 @@ public class FilmPlateService {
         return result;
     }
 
-    /** 来源取实体片申请时冻结的快照：版本片写版本身份，历史 FILM 片保留历史样式，不追当前档案。 */
+    /** 来源取实体片申请时冻结的快照：版本片写版本身份，拼版片写拼版身份，历史 FILM 片保留历史样式。 */
     private ObjectNode sourceOf(Map<String,Object> copy,Set<Long> styleIds) {
         JsonNode frozen=bindings.parse(Objects.toString(copy.get("contentSnapshot"),null));
         ObjectNode source;
-        if(frozen!=null && frozen.isObject() && FilmVersionSnapshot.MODEL.equals(frozen.path("model").asText()))
+        if(copy.get("impositionId")!=null)
+            source=impositionSource(copy,frozen,styleIds);
+        else if(frozen!=null && frozen.isObject() && FilmVersionSnapshot.MODEL.equals(frozen.path("model").asText()))
             source=versionSource(copy,frozen,styleIds);
         else if(frozen!=null && frozen.isObject())
             source=legacySource(copy,frozen,styleIds);
         else
             source=fallbackSource(copy,styleIds);
         return source;
+    }
+
+    /**
+     * 拼版片来源（dev-20261208-160）：一张片覆盖多个产品的色版行，film_id 为空，
+     * 版本身份在 styles[] 每行上；公共字段只在全部所选行一致时写入，混排留空。
+     * model 仍是 FILM（网版/晒版下游按 FILM 解释来源），额外带 impositionId / impositionNo。
+     */
+    private ObjectNode impositionSource(Map<String,Object> copy,JsonNode frozen,Set<Long> styleIds) {
+        require(frozen!=null && frozen.isObject()
+                && FilmImpositionService.MODEL.equals(frozen.path("model").asText()),"拼版片来源快照缺失");
+        ObjectNode out=json.createObjectNode();
+        out.put("model","FILM").put("sourceModel",FilmImpositionService.MODEL);
+        out.put("impositionId",frozen.path("impositionId").asLong());
+        out.put("impositionNo",frozen.path("impositionNo").asText(""));
+        out.put("impositionName",frozen.path("impositionName").asText(""));
+        ArrayNode styles=out.putArray("styles");
+        Set<Long> products=new LinkedHashSet<>(),versions=new LinkedHashSet<>(),designs=new LinkedHashSet<>();
+        for(var line:frozen.path("lines")) {
+            long styleId=line.path("styleId").asLong();
+            if(!styleIds.contains(styleId)) continue;
+            styles.add(line.deepCopy());
+            products.add(line.path("productId").asLong());
+            versions.add(line.path("filmVersionId").asLong());
+            designs.add(line.path("designFileId").asLong());
+        }
+        require(styles.size()==styleIds.size(),"拼版快照缺少所选样式");
+        if(products.size()==1) out.put("productId",products.iterator().next());
+        if(versions.size()==1) {
+            out.put("filmVersionId",versions.iterator().next());
+            long versionId=versions.iterator().next();
+            for(var line:frozen.path("lines"))
+                if(line.path("filmVersionId").asLong()==versionId) { out.put("filmVersionNo",line.path("versionNo").asInt()); break; }
+        }
+        if(designs.size()==1 && designs.iterator().next()>0) out.put("designFileId",designs.iterator().next());
+        return out;
     }
 
     private ObjectNode versionSource(Map<String,Object> copy,JsonNode frozen,Set<Long> styleIds) {
@@ -129,10 +166,12 @@ public class FilmPlateService {
     @Transactional(readOnly=true)
     public Map<String,Object> copyDetail(long id) {
         var copy=query.copySnapshot(id);require(copy!=null,"实体底片不存在");
+        JsonNode frozenSnapshot=bindings.parse(Objects.toString(copy.get("contentSnapshot"),null));
+        if(copy.get("impositionId")!=null) return impositionDetail(copy,frozenSnapshot);
         long filmId=((Number)copy.get("filmId")).longValue();
         var film=query.film(filmId);
         var coverage=new LinkedHashSet<>(query.stylesOfCopy(id));
-        JsonNode frozen=bindings.parse(Objects.toString(copy.get("contentSnapshot"),null));
+        JsonNode frozen=frozenSnapshot;
         List<Map<String,Object>> styles=new ArrayList<>();
         Long versionId=null;Integer versionNo=null;
         if(frozen!=null && frozen.isObject() && FilmVersionSnapshot.MODEL.equals(frozen.path("model").asText())) {
@@ -161,6 +200,42 @@ public class FilmPlateService {
         result.put("filmVersionNo",versionNo);
         result.put("versionSource",versionId!=null?"FILM_VERSION":"FILM");
         result.put("film",film);
+        result.put("styles",styles);
+        return result;
+    }
+
+    /**
+     * 拼版片详情（dev-20261208-160）：film 为空，来源是拼版号 + 各行自己的版本；
+     * 覆盖色版只列本片实际覆盖（可在拼版后被拆/改，历史片仍以快照为准）。
+     */
+    private Map<String,Object> impositionDetail(Map<String,Object> copy,JsonNode frozen) {
+        require(frozen!=null && frozen.isObject()
+                && FilmImpositionService.MODEL.equals(frozen.path("model").asText()),"拼版片来源快照缺失");
+        long copyId=((Number)copy.get("copyId")).longValue();
+        var coverage=new LinkedHashSet<>(query.stylesOfCopy(copyId));
+        List<Map<String,Object>> styles=new ArrayList<>();
+        Set<Long> products=new LinkedHashSet<>();
+        for(var line:frozen.path("lines")) {
+            long styleId=line.path("styleId").asLong();
+            if(!coverage.contains(styleId)) continue;
+            styles.add(styleRow(line));
+            products.add(line.path("productId").asLong());
+        }
+        var result=new LinkedHashMap<String,Object>();
+        result.put("copyId",copy.get("copyId"));
+        result.put("copyNo",copy.get("copyNo"));
+        result.put("filmId",null);
+        result.put("status",copy.get("status"));
+        result.put("revision",copy.get("revision"));
+        result.put("designFileId",copy.get("designFileId"));
+        result.put("filmVersionId",null);
+        result.put("filmVersionNo",null);
+        result.put("versionSource",FilmImpositionService.MODEL);
+        result.put("impositionId",frozen.path("impositionId").asLong());
+        result.put("impositionNo",frozen.path("impositionNo").asText(""));
+        result.put("impositionName",frozen.path("impositionName").asText(""));
+        result.put("productCount",products.size());
+        result.put("film",null);
         result.put("styles",styles);
         return result;
     }

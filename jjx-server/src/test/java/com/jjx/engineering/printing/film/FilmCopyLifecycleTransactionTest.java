@@ -69,7 +69,7 @@ class FilmCopyLifecycleTransactionTest {
                     + " DATETIME(3)) ENGINE=InnoDB");
         db.execute(
                 "CREATE TEMPORARY TABLE film_copy(copy_id BIGINT AUTO_INCREMENT PRIMARY KEY,copy_no"
-                    + " VARCHAR(64) UNIQUE,film_id BIGINT,request_id BIGINT,parent_copy_id"
+                    + " VARCHAR(64) UNIQUE,film_id BIGINT,imposition_id BIGINT,request_id BIGINT,parent_copy_id"
                     + " BIGINT,design_file_id BIGINT,film_version_id BIGINT,design_source_json JSON,status"
                     + " VARCHAR(24),location VARCHAR(200),size VARCHAR(100),material"
                     + " VARCHAR(200),thickness_mm DECIMAL(10,3),lock_version INT DEFAULT"

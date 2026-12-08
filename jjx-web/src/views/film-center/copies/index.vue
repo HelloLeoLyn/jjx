@@ -10,51 +10,117 @@
     <AppDialog v-model="issueVisible" title="底片出片" width="min(1180px, 96vw)" destroy-on-close>
       <div v-loading="issueLoading">
         <el-form label-width="96px" class="issue-form">
-          <el-form-item label="产品">
-            <el-select v-model="issueProductId" filterable placeholder="选择产品" style="width: 320px" @change="onIssueProductChange">
-              <el-option
-                v-for="product in products"
-                :key="product.productId"
-                :label="`${product.productCode} ${product.productName}`"
-                :value="product.productId"
-              />
-            </el-select>
+          <el-form-item label="出片方式">
+            <el-radio-group v-model="issueMode" @change="onIssueModeChange">
+              <el-radio-button value="version">按产品版本</el-radio-button>
+              <el-radio-button value="imposition">按拼版</el-radio-button>
+            </el-radio-group>
           </el-form-item>
-          <el-form-item label="来源版本">
-            <el-select v-model="issueVersionId" placeholder="选择已发布版本" style="width: 320px" :disabled="!issueVersions.length" @change="onIssueVersionChange">
-              <el-option
-                v-for="version in issueVersions"
-                :key="version.versionId"
-                :label="`V${version.versionNo} · ${versionStatusEnum.getLabel(version.status)}`"
-                :value="version.versionId"
-              />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="出片数量">
-            <el-input-number v-model="issueQuantity" :min="1" :max="5000" controls-position="right" />
-            <span class="muted unit">张</span>
-          </el-form-item>
-          <el-form-item label="说明">
-            <el-input v-model="issueRemark" maxlength="500" show-word-limit placeholder="选填" style="width: 420px" />
-          </el-form-item>
+          <template v-if="issueMode === 'version'">
+            <el-form-item label="产品">
+              <el-select v-model="issueProductId" filterable placeholder="选择产品" style="width: 320px" @change="onIssueProductChange">
+                <el-option
+                  v-for="product in products"
+                  :key="product.productId"
+                  :label="`${product.productCode} ${product.productName}`"
+                  :value="product.productId"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="来源版本">
+              <el-select v-model="issueVersionId" placeholder="选择已发布版本" style="width: 320px" :disabled="!issueVersions.length" @change="onIssueVersionChange">
+                <el-option
+                  v-for="version in issueVersions"
+                  :key="version.versionId"
+                  :label="`V${version.versionNo} · ${versionStatusEnum.getLabel(version.status)}`"
+                  :value="version.versionId"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="出片数量">
+              <el-input-number v-model="issueQuantity" :min="1" :max="5000" controls-position="right" />
+              <span class="muted unit">张</span>
+            </el-form-item>
+            <el-form-item label="说明">
+              <el-input v-model="issueRemark" maxlength="500" show-word-limit placeholder="选填" style="width: 420px" />
+            </el-form-item>
+          </template>
+          <template v-else>
+            <el-form-item label="拼版">
+              <el-select v-model="issueImpositionId" filterable placeholder="选择启用中的拼版" style="width: 420px" @change="onIssueImpositionChange">
+                <el-option
+                  v-for="item in impositions"
+                  :key="item.impositionId"
+                  :label="impositionLabel(item)"
+                  :value="item.impositionId"
+                />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="出片数量">
+              <el-input-number v-model="issueQuantity" :min="1" :max="5000" controls-position="right" />
+              <span class="muted unit">张</span>
+            </el-form-item>
+            <el-form-item label="说明">
+              <el-input v-model="issueRemark" maxlength="500" show-word-limit placeholder="选填" style="width: 420px" />
+            </el-form-item>
+          </template>
         </el-form>
-        <template v-if="issueStyles.length">
-          <div class="cover-title">本次覆盖色版（按实际选择写入实体片来源，未勾选的不出片）</div>
-          <el-checkbox-group v-model="issueSelectedStyles" class="issue-covers">
-            <el-checkbox v-for="style in issueStyles" :key="style.styleId" :value="style.styleId">
-              {{ style.styleNo }} {{ style.name }}
-              <span class="muted">{{ style.colorNo }}</span>
-            </el-checkbox>
-          </el-checkbox-group>
+        <template v-if="issueMode === 'version'">
+          <template v-if="issueStyles.length">
+            <div class="cover-title">本次覆盖色版（按实际选择写入实体片来源，未勾选的不出片）</div>
+            <el-checkbox-group v-model="issueSelectedStyles" class="issue-covers">
+              <el-checkbox v-for="style in issueStyles" :key="style.styleId" :value="style.styleId">
+                {{ style.styleNo }} {{ style.name }}
+                <span class="muted">{{ style.colorNo }}</span>
+              </el-checkbox>
+            </el-checkbox-group>
+          </template>
+          <p v-else-if="!issueLoading" class="muted">
+            {{ issueProductId ? '该产品暂无可出片的已发布版本，请先在产品菲林页建档发布。' : '请选择产品。' }}
+          </p>
         </template>
-        <p v-else-if="!issueLoading" class="muted">
-          {{ issueProductId ? '该产品暂无可出片的已发布版本，请先在产品菲林页建档发布。' : '请选择产品。' }}
-        </p>
+        <template v-else>
+          <div v-if="issueImposition" class="cover-title">
+            拼版覆盖（{{ issueImpositionLines.length }} 行 / {{ issueImposition.productCount || 0 }} 个产品）：出片时每行按自己的版本冻结，之后改色/升版不改写已出片
+          </div>
+          <el-table v-if="issueImpositionLines.length" :data="issueImpositionLines" size="small" border class="imposition-lines">
+            <el-table-column label="产品" min-width="150">
+              <template #default="{ row }">{{ [row.productCode, row.productName].filter(Boolean).join(' ') || '—' }}</template>
+            </el-table-column>
+            <el-table-column prop="styleNo" label="色版号" width="120" />
+            <el-table-column prop="name" label="名称" width="110" />
+            <el-table-column prop="colorNo" label="色号" width="110" />
+            <el-table-column label="版本" width="80" align="center">
+              <template #default="{ row }">V{{ row.versionNo }}</template>
+            </el-table-column>
+            <el-table-column label="版面位置" width="140">
+              <template #default="{ row }">x{{ row.x }} / y{{ row.y }} / {{ row.rotation }}°</template>
+            </el-table-column>
+          </el-table>
+          <p v-else-if="!issueLoading" class="muted">
+            {{ issueImpositionId ? '该拼版暂无可出片的色版行。' : '请选择拼版；拼版把多个产品的色版行组合成一张底片。' }}
+          </p>
+        </template>
       </div>
       <template #footer>
         <el-button :disabled="issueSubmitting" @click="issueVisible = false">取消</el-button>
-        <el-button type="primary" :loading="issueSubmitting" :disabled="!issueFilmId || !issueSelectedStyles.length" @click="submitIssue">
+        <el-button
+          v-if="issueMode === 'version'"
+          type="primary"
+          :loading="issueSubmitting"
+          :disabled="!issueFilmId || !issueSelectedStyles.length"
+          @click="submitIssue"
+        >
           按版本出片
+        </el-button>
+        <el-button
+          v-else
+          type="primary"
+          :loading="issueSubmitting"
+          :disabled="!issueImpositionId || !issueImpositionLines.length"
+          @click="submitImpositionIssue"
+        >
+          按拼版出片
         </el-button>
       </template>
     </AppDialog>
@@ -96,6 +162,15 @@
         <el-table-column label="产品" width="150">
           <template #default="{ row }">{{ coveredProductLabel(row.covers) }}</template>
         </el-table-column>
+        <el-table-column label="拼版" width="150">
+          <template #default="{ row }">
+            <template v-if="row.impositionNo">
+              <span>{{ row.impositionNo }}</span>
+              <span v-if="row.impositionName" class="muted block">{{ row.impositionName }}</span>
+            </template>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="覆盖色版" min-width="290">
           <template #default="{ row }">
             <div class="cover-list">
@@ -108,7 +183,10 @@
           </template>
         </el-table-column>
         <el-table-column label="来源版本" width="100" align="center">
-          <template #default="{ row }">{{ row.filmVersionNo ? `V${row.filmVersionNo}` : '—' }}</template>
+          <template #default="{ row }">
+            <template v-if="row.impositionNo">拼版</template>
+            <template v-else>{{ row.filmVersionNo ? `V${row.filmVersionNo}` : '—' }}</template>
+          </template>
         </el-table-column>
         <el-table-column label="请求单" width="160">
           <template #default="{ row }">{{ row.requestNo || '—' }}</template>
@@ -144,6 +222,7 @@
             </el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="来源版本">{{ detailVersionLabel }}</el-descriptions-item>
+          <el-descriptions-item v-if="detailImpositionLabel" label="拼版">{{ detailImpositionLabel }}</el-descriptions-item>
           <el-descriptions-item label="来源档案">{{ detailFilmLabel }}</el-descriptions-item>
           <el-descriptions-item label="请求单">{{ activeCopy.requestNo || '—' }}</el-descriptions-item>
           <el-descriptions-item label="登记时间">{{ activeCopy.createTime || '—' }}</el-descriptions-item>
@@ -171,6 +250,9 @@
               </el-tag>
             </template>
           </el-table-column>
+          <el-table-column label="拼版号" width="140">
+            <template #default="{ row }">{{ row.impositionNos.join('、') || '—' }}</template>
+          </el-table-column>
           <el-table-column label="实际覆盖色版" min-width="180">
             <template #default="{ row }">{{ row.coveredStyleLabels.join('、') || '—' }}</template>
           </el-table-column>
@@ -196,7 +278,7 @@ import AppDialog from '@/components/common-ui/AppDialog.vue'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
 import { listProductPage } from '@/api/product'
 import { filmModelApi, filmVersionApi, parseFilmPlateSources } from '@/api/product/film'
-import type { FilmPlateRow, FilmPlateSource } from '@/api/product/film'
+import type { FilmImpositionRow, FilmPlateRow, FilmPlateSource } from '@/api/product/film'
 import { FilmCopyStatusEnum as copyStatusEnum, FilmVersionStatusEnum as versionStatusEnum } from '@/enums/product/film'
 import { ScreenPlateStatusEnum as plateStatusEnum } from '@/enums/engineering/resource'
 import { filmCenterStore } from '../mock'
@@ -217,11 +299,14 @@ interface CopyRow {
   copyNo: string
   status: string
   location?: string | null
-  filmId: number
+  filmId?: number | null
   filmNo?: string | null
   filmName?: string | null
   filmVersionId?: number | null
   filmVersionNo?: number | null
+  impositionId?: number | null
+  impositionNo?: string | null
+  impositionName?: string | null
   requestId?: number | null
   requestNo?: string | null
   revision: number
@@ -231,7 +316,19 @@ interface CopyRow {
 }
 interface IssueVersion { versionId: number; versionNo: number; status: string }
 interface IssueStyle { styleId: number; styleNo: string; name: string; colorNo: string }
-interface PlateWithSources extends FilmPlateRow { sources: FilmPlateSource[]; coveredStyleLabels: string[] }
+interface IssueImposition {
+  impositionId: number
+  impositionNo: string
+  name?: string | null
+  productCount?: number
+  productLabels?: string
+  lines?: any[]
+}
+interface PlateWithSources extends FilmPlateRow {
+  sources: FilmPlateSource[]
+  coveredStyleLabels: string[]
+  impositionNos: string[]
+}
 
 const PAGE_SIZE = 100
 const { go } = useFilmCenterNav()
@@ -253,7 +350,7 @@ const filtered = computed(() =>
     const text = keyword.value.trim().toLowerCase()
     if (!text) return true
     const styleText = row.covers.map((cover) => cover.styleNo || '').join(' ')
-    return `${row.copyNo} ${row.requestNo || ''} ${styleText}`.toLowerCase().includes(text)
+    return `${row.copyNo} ${row.requestNo || ''} ${row.impositionNo || ''} ${styleText}`.toLowerCase().includes(text)
   })
 )
 
@@ -277,9 +374,12 @@ function normalizeCopy(row: any): CopyRow {
   return {
     ...row,
     copyId: Number(row.copyId),
-    filmId: Number(row.filmId),
+    filmId: row.filmId != null ? Number(row.filmId) : null,
     filmVersionId: row.filmVersionId != null ? Number(row.filmVersionId) : null,
     filmVersionNo: row.filmVersionNo != null && row.filmVersionNo !== '' ? Number(row.filmVersionNo) : null,
+    impositionId: row.impositionId != null ? Number(row.impositionId) : null,
+    impositionNo: row.impositionNo || null,
+    impositionName: row.impositionName || null,
     revision: Number(row.revision ?? 0),
     covers: Array.isArray(row.covers)
       ? row.covers.map((cover: any) => ({
@@ -326,6 +426,7 @@ async function loadCopies() {
 const issueVisible = ref(false)
 const issueLoading = ref(false)
 const issueSubmitting = ref(false)
+const issueMode = ref<'version' | 'imposition'>('version')
 const issueProductId = ref<number | null>(null)
 const issueVersions = ref<IssueVersion[]>([])
 const issueVersionId = ref<number | null>(null)
@@ -334,6 +435,19 @@ const issueSelectedStyles = ref<number[]>([])
 const issueQuantity = ref(1)
 const issueRemark = ref('')
 const issueFilmId = ref<number | null>(null)
+
+/* ---------- 出片：按拼版（dev-20261208-160） ---------- */
+const impositions = ref<FilmImpositionRow[]>([])
+const issueImpositionId = ref<number | null>(null)
+const issueImposition = ref<any>(null)
+const issueImpositionLines = computed<any[]>(() =>
+  Array.isArray(issueImposition.value?.lines) ? issueImposition.value!.lines : [],
+)
+
+function impositionLabel(row: FilmImpositionRow): string {
+  const name = row.name ? ` ${row.name}` : ''
+  return `${row.impositionNo}${name} · ${row.productCount ?? 0} 产品 / ${row.lineCount ?? 0} 行`
+}
 
 function newOperationId(): string {
   return 'fc-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
@@ -349,9 +463,53 @@ async function openIssue() {
     issueProductId.value = preferred
     const preset = pendingStyleId.value
     pendingStyleId.value = 0
-    await loadIssueVersions(preferred, preset)
+    if (preset) issueMode.value = 'version'
+    await Promise.all([loadIssueVersions(preferred, preset), loadImpositions()])
   } catch (error: any) {
     ElMessage.warning(error?.message || '出片数据加载失败')
+  } finally {
+    issueLoading.value = false
+  }
+}
+
+/** 出片方式切换：按拼版时只依赖拼版候选，不再要求产品版本。 */
+async function onIssueModeChange() {
+  issueLoading.value = true
+  try {
+    if (issueMode.value === 'imposition' && !impositions.value.length) await loadImpositions()
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '拼版候选加载失败')
+  } finally {
+    issueLoading.value = false
+  }
+}
+
+/** 拼版候选：只取启用中的拼版；出片时每行按自己的版本冻结。 */
+async function loadImpositions() {
+  const result: any = await filmModelApi.impositions({ status: 'ACTIVE', pageNum: 1, pageSize: 100 })
+  impositions.value = (result?.data?.records || []).map((row: any) => ({
+    ...row,
+    impositionId: Number(row.impositionId),
+    impositionNo: String(row.impositionNo || ''),
+    revision: Number(row.revision ?? 0),
+    lineCount: Number(row.lineCount ?? 0),
+    productCount: Number(row.productCount ?? 0),
+  }))
+  if (!impositions.value.some((row) => row.impositionId === issueImpositionId.value)) {
+    issueImpositionId.value = null
+    issueImposition.value = null
+  }
+}
+
+async function onIssueImpositionChange() {
+  issueImposition.value = null
+  if (!issueImpositionId.value) return
+  issueLoading.value = true
+  try {
+    const result: any = await filmModelApi.impositionDetail(issueImpositionId.value)
+    issueImposition.value = result?.data || null
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '拼版明细加载失败')
   } finally {
     issueLoading.value = false
   }
@@ -500,6 +658,77 @@ async function sendIssue(
   return copyIds
 }
 
+/** 按拼版出片（dev-20261208-160）：一次生成 quantity 张，每张覆盖拼版全部行。 */
+async function submitImpositionIssue() {
+  if (!issueImpositionId.value) {
+    ElMessage.warning('请选择拼版')
+    return
+  }
+  if (!issueImpositionLines.value.length) {
+    ElMessage.warning('该拼版没有可出片的色版行')
+    return
+  }
+  const quantity = Number(issueQuantity.value)
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 5000) {
+    ElMessage.warning('出片数量必须为 1 至 5000 的整数张')
+    return
+  }
+  issueSubmitting.value = true
+  try {
+    const copyIds = await sendImpositionIssue(quantity, false)
+    await afterIssued(copyIds)
+  } catch (error: any) {
+    const message = error?.response?.data?.message || error?.message || ''
+    // 重复出片：同拼版同版本组合已有可用底片，确认原因后强制出片
+    if (String(message).includes('已存在可用底片')) {
+      try {
+        const { value } = await ElMessageBox.prompt(message, '已存在可用底片', {
+          confirmButtonText: '仍要出片',
+          cancelButtonText: '取消',
+          inputPlaceholder: '填重出原因（必填，200 字内）',
+          inputValidator: (text: string) => (String(text || '').trim() ? true : '请填写重出原因'),
+        })
+        const copyIds = await sendImpositionIssue(quantity, true, String(value || '').trim())
+        await afterIssued(copyIds)
+      } catch (inner: any) {
+        if (inner !== 'cancel' && inner !== 'close') {
+          ElMessage.error(inner?.response?.data?.message || inner?.message || '出片失败')
+        }
+      }
+    } else {
+      ElMessage.error(message || '出片失败')
+    }
+  } finally {
+    issueSubmitting.value = false
+  }
+}
+
+async function sendImpositionIssue(quantity: number, force: boolean, forceReason?: string): Promise<number[]> {
+  if (!issueImpositionId.value) return []
+  const result: any = await filmModelApi.issueImposition(issueImpositionId.value, {
+    quantity,
+    operationId: newOperationId(),
+    remark: issueRemark.value.trim() || undefined,
+    force,
+    forceReason,
+  })
+  const data = result?.data || {}
+  const copyIds: number[] = Array.isArray(data.copyIds) ? data.copyIds.map(Number) : []
+  ElMessage.success(
+    `已按拼版 ${data.impositionNo || ''} 出片 ${copyIds.length || quantity} 张（覆盖 ${data.styleCount ?? 0} 个色版行）`,
+  )
+  return copyIds
+}
+
+async function afterIssued(copyIds: number[]) {
+  issueVisible.value = false
+  issueQuantity.value = 1
+  issueRemark.value = ''
+  await loadCopies()
+  const first = copies.value.find((row) => copyIds.includes(row.copyId))
+  if (first) await openDetail(first)
+}
+
 /* ---------- 列表详情 ---------- */
 const detailVisible = ref(false)
 const activeCopyId = ref<number | null>(null)
@@ -509,11 +738,19 @@ const receiving = ref(false)
 const copyPlates = ref<PlateWithSources[]>([])
 const platesLoading = ref(false)
 const activeCopy = computed(() => copies.value.find((row) => row.copyId === activeCopyId.value) || null)
+const detailImpositionLabel = computed(() => {
+  const impositionNo = detail.value?.impositionNo || activeCopy.value?.impositionNo
+  if (!impositionNo) return ''
+  const name = detail.value?.impositionName || activeCopy.value?.impositionName
+  return [impositionNo, name].filter(Boolean).join(' ')
+})
 const detailVersionLabel = computed(() => {
+  if (detailImpositionLabel.value) return '拼版（各行自带版本）'
   const versionNo = detail.value?.filmVersionNo ?? activeCopy.value?.filmVersionNo
   return versionNo ? `V${versionNo}` : detail.value?.versionSource === 'FILM' ? '历史档案（无版本）' : '—'
 })
 const detailFilmLabel = computed(() => {
+  if (detailImpositionLabel.value) return '—（拼版片，无单一档案）'
   const film = detail.value?.film
   const filmNo = film?.filmNo || activeCopy.value?.filmNo
   const filmName = film?.filmName || film?.name || activeCopy.value?.filmName
@@ -526,6 +763,8 @@ const detailCovers = computed(() => {
   return styles.map((style: any) => {
     const styleId = Number(style.styleId)
     const cover = copy.covers.find((row) => row.styleId === styleId)
+    // 拼版片每行版本不同：优先用详情快照里的行版本号，单产品片沿用整片版本。
+    const versionNo = style.versionNo != null ? Number(style.versionNo) : copy.filmVersionNo
     return {
       key: String(styleId),
       styleId,
@@ -533,7 +772,7 @@ const detailCovers = computed(() => {
       name: style.name || cover?.name || '—',
       colorNo: style.colorNo || style.inkColor || cover?.colorNo || '—',
       productLabel: cover ? coverProductLabel(cover) : '—',
-      versionLabel: copy.filmVersionNo ? `V${copy.filmVersionNo}` : '—',
+      versionLabel: versionNo ? `V${versionNo}` : '—',
     }
   })
 })
@@ -569,7 +808,10 @@ async function loadCopyPlates(copyId: number) {
         const coveredStyleLabels = Array.from(
           new Set(matched.flatMap((source) => source.styles.map((style) => style.styleNo || `#${style.styleId}`))),
         )
-        return { ...row, sources, coveredStyleLabels }
+        const impositionNos = Array.from(
+          new Set(matched.map((source) => source.impositionNo).filter((no): no is string => !!no)),
+        )
+        return { ...row, sources, coveredStyleLabels, impositionNos }
       })
       .filter((row) => row.sources.some((source) => source.copyId === copyId))
   } catch {
@@ -584,6 +826,10 @@ async function receiveCopy() {
   if (!copy) return
   if (!copy.requestId) {
     ElMessage.warning('该底片没有关联出片申请，无法回片')
+    return
+  }
+  if (!copy.filmId) {
+    ElMessage.warning('拼版片出片即实物可用，不走单产品回片流程')
     return
   }
   receiving.value = true
@@ -642,22 +888,31 @@ defineExpose({
   keyword,
   filtered,
   issueVisible,
+  issueMode,
   issueProductId,
   issueVersions,
   issueVersionId,
   issueStyles,
   issueSelectedStyles,
   issueFilmId,
+  impositions,
+  issueImpositionId,
+  issueImposition,
+  issueImpositionLines,
   detailVisible,
   detail,
   detailVersionLabel,
   detailFilmLabel,
+  detailImpositionLabel,
   activeCopy,
   detailCovers,
   copyPlates,
   openIssue,
   loadIssueVersions,
+  loadImpositions,
+  onIssueImpositionChange,
   submitIssue,
+  submitImpositionIssue,
   openDetail,
   receiveCopy,
 })
@@ -694,6 +949,12 @@ defineExpose({
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+.block {
+  display: block;
+}
+.imposition-lines {
+  margin-bottom: 8px;
 }
 .cover-tag {
   margin: 0;

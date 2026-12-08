@@ -97,7 +97,7 @@ import { FilmCopyStatusEnum as copyStatusEnum, FilmVersionStatusEnum as versionS
 import { ScreenPlateStatusEnum as plateStatusEnum } from '@/enums/engineering/resource'
 import { filmCenterStore } from '../mock'
 
-type TraceKind = 'product' | 'version' | 'style' | 'copy' | 'plate'
+type TraceKind = 'product' | 'version' | 'style' | 'copy' | 'plate' | 'imposition'
 interface TraceNode {
   key: string
   label: string
@@ -112,15 +112,27 @@ interface CopyRow {
   copyId: number
   copyNo: string
   status: string
-  filmId: number
+  filmId?: number | null
   filmVersionId?: number | null
   filmVersionNo?: number | null
+  impositionId?: number | null
+  impositionNo?: string | null
+  impositionName?: string | null
   requestNo?: string | null
   receivedTime?: string | null
   createTime?: string | null
   covers: CopyCover[]
 }
 interface VersionRow { versionId: number; versionNo: number; status: string; publishedTime?: string | null; createTime?: string | null; styleCount?: number }
+interface ImpositionRow {
+  impositionId: number
+  impositionNo: string
+  name?: string | null
+  productCount?: number
+  productLabels?: string
+  lineCount?: number
+  lines?: any[]
+}
 interface PlateWithSources extends FilmPlateRow { sources: FilmPlateSource[] }
 
 const KIND_LABELS: Record<TraceKind, string> = {
@@ -129,6 +141,7 @@ const KIND_LABELS: Record<TraceKind, string> = {
   style: '色版行',
   copy: '底片',
   plate: '网版',
+  imposition: '拼版',
 }
 
 const products = ref<ProductLite[]>([])
@@ -137,6 +150,9 @@ const ledger = ref<any>(null)
 const copies = ref<CopyRow[]>([])
 const versions = ref<VersionRow[]>([])
 const plates = ref<PlateWithSources[]>([])
+/** 拼版（dev-20261208-160）：覆盖本产品的拼版及其底片；拼版片 filmId 为空，不能按 filmId 取。 */
+const impositions = ref<ImpositionRow[]>([])
+const impositionCopies = ref<CopyRow[]>([])
 const loading = ref(false)
 const selectedNode = ref<TraceNode | null>(null)
 
@@ -219,6 +235,8 @@ function buildTree(): TraceNode[] {
       { label: '菲林号', value: String(ledger.value?.filmNo || '—') },
       { label: '版本数', value: String(versions.value.length) },
       { label: '底片数', value: String(copies.value.length) },
+      { label: '拼版数', value: String(impositions.value.length) },
+      { label: '拼版底片', value: String(impositionCopies.value.length) },
       { label: '网版数', value: String(productPlates.value.length) },
     ],
     children: [],
@@ -279,32 +297,88 @@ function buildTree(): TraceNode[] {
           ],
           children: [],
         }
-        for (const plate of copyPlates) {
-          copyNode.children.push({
-            key: `plate-${plate.plateId}-${copy.copyId}-${styleId}`,
-            kind: 'plate',
-            refId: plate.plateId,
-            label: `${plate.plateNo} · ${plateStatusEnum.getLabel(plate.status) || plate.status}`,
-            detail: [
-              { label: '网版号', value: plate.plateNo },
-              { label: '状态', value: plateStatusEnum.getLabel(plate.status) || plate.status },
-              { label: '网框', value: String(plate.frameNo || plate.frameId) },
-              { label: '印刷位置', value: plate.position || '—' },
-              { label: '放行时间', value: plate.releasedTime || '—' },
-              { label: '洗版时间', value: plate.washedTime || '—' },
-              { label: '实际覆盖色版', value: plateCoversLabel(plate) || '—' },
-              { label: '来源底片', value: Array.from(new Set(plate.sources.map((source) => source.copyNo))).join('、') || '—' },
-            ],
-            children: [],
-          })
-        }
+        for (const plate of copyPlates)
+          copyNode.children.push(plateNode(plate, `plate-${plate.plateId}-${copy.copyId}-${styleId}`))
         styleNode.children.push(copyNode)
       }
       versionNode.children.push(styleNode)
     }
     root.children.push(versionNode)
   }
+  // 拼版节点（dev-20261208-160）：拼版片 filmId 为空，不能按产品档案取，按覆盖本产品的拼版带出。
+  for (const imposition of impositions.value) {
+    const impositionCopyRows = impositionCopies.value.filter(
+      (copy) => copy.impositionId === imposition.impositionId,
+    )
+    const impositionNode: TraceNode = {
+      key: `imposition-${imposition.impositionId}`,
+      kind: 'imposition',
+      refId: imposition.impositionId,
+      label: `${imposition.impositionNo}${imposition.name ? ` ${imposition.name}` : ''} · 拼版`,
+      detail: [
+        { label: '拼版号', value: imposition.impositionNo },
+        { label: '名称', value: imposition.name || '—' },
+        { label: '覆盖产品', value: imposition.productLabels || String(imposition.productCount ?? 0) },
+        { label: '覆盖行', value: String(imposition.lineCount ?? imposition.lines?.length ?? 0) },
+        { label: '底片', value: String(impositionCopyRows.length) },
+      ],
+      children: [],
+    }
+    for (const copy of impositionCopyRows) {
+      const copyPlates = productPlates.value.filter((plate) =>
+        plate.sources.some(
+          (source) =>
+            source.copyId === copy.copyId &&
+            source.styles.some((row) => row.productId === selectedProductId.value),
+        ),
+      )
+      const lineVersions = (imposition.lines || [])
+        .map((line: any) => `${line.styleNo || `#${line.styleId}`} V${line.versionNo}`)
+        .join('、')
+      const copyNode: TraceNode = {
+        key: `imposition-copy-${copy.copyId}`,
+        kind: 'copy',
+        refId: copy.copyId,
+        label: `${copy.copyNo}${copyPlates.length ? ` · ${copyPlates.length} 块网版` : ' · 未晒版'}`,
+        detail: [
+          { label: '片号', value: copy.copyNo },
+          { label: '状态', value: copyStatusEnum.getLabel(copy.status) || copy.status },
+          { label: '拼版', value: imposition.impositionNo },
+          { label: '各行版本（出片时冻结）', value: lineVersions || '—' },
+          { label: '本产品覆盖色版', value: copy.covers.map((cover) => cover.styleNo || `#${cover.styleId}`).join('、') || '—' },
+          { label: '登记时间', value: copy.createTime || '—' },
+        ],
+        children: [],
+      }
+      for (const plate of copyPlates)
+        copyNode.children.push(plateNode(plate, `plate-${plate.plateId}-${copy.copyId}-imp`))
+      impositionNode.children.push(copyNode)
+    }
+    root.children.push(impositionNode)
+  }
   return [root]
+}
+
+/** 网版节点：单产品链与拼版链共用一套展示字段（同一实现，不复制第二份）。 */
+function plateNode(plate: PlateWithSources, key: string): TraceNode {
+  return {
+    key,
+    kind: 'plate',
+    refId: plate.plateId,
+    label: `${plate.plateNo} · ${plateStatusEnum.getLabel(plate.status) || plate.status}`,
+    detail: [
+      { label: '网版号', value: plate.plateNo },
+      { label: '状态', value: plateStatusEnum.getLabel(plate.status) || plate.status },
+      { label: '网框', value: String(plate.frameNo || plate.frameId) },
+      { label: '印刷位置', value: plate.position || '—' },
+      { label: '放行时间', value: plate.releasedTime || '—' },
+      { label: '洗版时间', value: plate.washedTime || '—' },
+      { label: '实际覆盖色版', value: plateCoversLabel(plate) || '—' },
+      { label: '来源底片', value: Array.from(new Set(plate.sources.map((source) => source.copyNo))).join('、') || '—' },
+      { label: '来源拼版', value: Array.from(new Set(plate.sources.map((source) => source.impositionNo).filter(Boolean))).join('、') || '—' },
+    ],
+    children: [],
+  }
 }
 
 const tree = computed<TraceNode[]>(() => buildTree())
@@ -347,9 +421,12 @@ function normalizeCopy(row: any): CopyRow {
   return {
     ...row,
     copyId: Number(row.copyId),
-    filmId: Number(row.filmId),
+    filmId: row.filmId != null ? Number(row.filmId) : null,
     filmVersionId: row.filmVersionId != null ? Number(row.filmVersionId) : null,
     filmVersionNo: row.filmVersionNo != null && row.filmVersionNo !== '' ? Number(row.filmVersionNo) : null,
+    impositionId: row.impositionId != null ? Number(row.impositionId) : null,
+    impositionNo: row.impositionNo || null,
+    impositionName: row.impositionName || null,
     covers: Array.isArray(row.covers)
       ? row.covers.map((cover: any) => ({ ...cover, styleId: Number(cover.styleId), productId: cover.productId != null ? Number(cover.productId) : undefined }))
       : [],
@@ -366,6 +443,8 @@ async function loadProduct(productId: number) {
       versions.value = []
       copies.value = []
       plates.value = []
+      impositions.value = []
+      impositionCopies.value = []
       return
     }
     const filmId = ledger.value?.filmId != null ? Number(ledger.value.filmId) : null
@@ -384,11 +463,20 @@ async function loadProduct(productId: number) {
     }))
     copies.value = (copyResult?.data?.records || []).map(normalizeCopy)
     plates.value = ((plateResult?.data?.records || []) as FilmPlateRow[]).map((row) => ({ ...row, sources: parseFilmPlateSources(row) }))
+    // 拼版是补充链路（dev-20261208-160）：读取失败只清拼版节点，不拖垮单产品追溯链。
+    try {
+      await loadImpositions(productId)
+    } catch {
+      impositions.value = []
+      impositionCopies.value = []
+    }
   } catch (error: any) {
     ledger.value = null
     versions.value = []
     copies.value = []
     plates.value = []
+    impositions.value = []
+    impositionCopies.value = []
     ElMessage.warning(error?.message || '整链数据加载失败')
   } finally {
     loading.value = false
@@ -398,6 +486,31 @@ async function loadProduct(productId: number) {
     const node = findNode(tree.value, (item) => item.kind === 'copy' && Number(item.refId) === focusCopyId)
     if (node) selectedNode.value = node
   }
+}
+
+async function loadImpositions(productId: number) {
+  const result: any = await filmModelApi.impositions({ productId, pageNum: 1, pageSize: 100 })
+  const impositionRows: ImpositionRow[] = (result?.data?.records || []).map((row: any) => ({
+    impositionId: Number(row.impositionId),
+    impositionNo: String(row.impositionNo || ''),
+    name: row.name ?? null,
+    productCount: Number(row.productCount ?? 0),
+    productLabels: row.productLabels || '',
+    lineCount: Number(row.lineCount ?? 0),
+  }))
+  const details = await Promise.all(
+    impositionRows.map((row) => filmModelApi.impositionDetail(row.impositionId).catch(() => null)),
+  )
+  impositionRows.forEach((row, index) => {
+    row.lines = (details[index] as any)?.data?.lines || []
+  })
+  const copyLists: any[] = await Promise.all(
+    impositionRows.map((row) =>
+      filmModelApi.copies({ impositionId: row.impositionId, pageNum: 1, pageSize: 100 }).catch(() => null),
+    ),
+  )
+  impositions.value = impositionRows
+  impositionCopies.value = copyLists.flatMap((list) => (list?.data?.records || []).map(normalizeCopy))
 }
 
 function onProductChange() {
@@ -413,7 +526,18 @@ onMounted(async () => {
   if (target) await loadProduct(target)
 })
 
-defineExpose({ selectedProductId, products, tree, versions, ledger, displayNode, onNodeClick, onProductChange })
+defineExpose({
+  selectedProductId,
+  products,
+  tree,
+  versions,
+  ledger,
+  displayNode,
+  impositions,
+  impositionCopies,
+  onNodeClick,
+  onProductChange,
+})
 </script>
 
 <style scoped>

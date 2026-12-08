@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   copies: vi.fn(),
   plates: vi.fn(),
   versions: vi.fn(),
+  impositions: vi.fn(),
 }))
 
 vi.mock('@/api/product', async (importOriginal) => ({
@@ -25,7 +26,13 @@ vi.mock('@/api/product/film', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/product/film')>()
   return {
     ...actual,
-    filmModelApi: { ...actual.filmModelApi, productFilmLedger: api.productFilmLedger, copies: api.copies, plates: api.plates },
+    filmModelApi: {
+      ...actual.filmModelApi,
+      productFilmLedger: api.productFilmLedger,
+      copies: api.copies,
+      plates: api.plates,
+      impositions: api.impositions,
+    },
     filmVersionApi: { ...actual.filmVersionApi, versions: api.versions },
   }
 })
@@ -112,6 +119,8 @@ beforeEach(() => {
   })
   api.productFilmLedger.mockReset().mockResolvedValue({ data: ledger })
   api.copies.mockReset().mockResolvedValue({ data: { records: [copyRow], total: 1 } })
+  // 拼版是补充链路（dev-20261208-160）：本用例只验单产品链，拼版返回空。
+  api.impositions.mockReset().mockResolvedValue({ data: { records: [], total: 0 } })
   api.plates.mockReset().mockResolvedValue({ data: { records: [plateRow()], total: 1 } })
   api.versions.mockReset().mockResolvedValue({
     data: { records: [{ versionId: 12, versionNo: 6, status: 'PUBLISHED', styleCount: 2, publishedTime: '2026-12-08 09:00:00' }] },

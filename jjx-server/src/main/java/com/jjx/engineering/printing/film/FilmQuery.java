@@ -419,20 +419,37 @@ public class FilmQuery {
         return jdbc.queryForList("SELECT film_id FROM film WHERE parent_film_id=?", Long.class, filmId);
     }
 
+    /**
+     * 底片列表读模型（3 表）：film_copy 驱动，LEFT JOIN film / film_imposition。
+     * 拼版片 film_id 为空（迁移 466），必须 LEFT JOIN 才不漏片；关联列分别是 film、film_imposition 主键。
+     */
     List<Map<String, Object>> copies(String keyword, String status, Long filmId, int pageSize, int offset) {
+        return copies(keyword, status, filmId, null, pageSize, offset);
+    }
+
+    List<Map<String, Object>> copies(String keyword, String status, Long filmId, Long impositionId,
+                                     int pageSize, int offset) {
         StringBuilder sql = new StringBuilder("""
             SELECT c.copy_id AS copyId, c.copy_no AS copyNo, c.status, c.location,
                    c.parent_copy_id AS parentCopyId, c.lock_version AS revision,c.request_id AS requestId,
                    c.create_time AS createTime,c.received_time AS receivedTime,
                    c.film_version_id AS filmVersionId,
                    JSON_UNQUOTE(JSON_EXTRACT(c.content_snapshot,'$.versionNo')) AS filmVersionNo,
-                   f.film_id AS filmId, f.film_no AS filmNo, f.name AS filmName
-            FROM film_copy c JOIN film f ON f.film_id=c.film_id WHERE 1=1
+                   f.film_id AS filmId, f.film_no AS filmNo, f.name AS filmName,
+                   i.imposition_id AS impositionId, i.imposition_no AS impositionNo,
+                   i.name AS impositionName
+            FROM film_copy c
+            LEFT JOIN film f ON f.film_id=c.film_id
+            LEFT JOIN film_imposition i ON i.imposition_id=c.imposition_id
+            WHERE 1=1
             """);
         List<Object> args = new ArrayList<>();
         if (keyword != null && !keyword.isBlank()) {
-            sql.append(" AND (c.copy_no LIKE ? OR f.film_no LIKE ? OR f.name LIKE ?)");
+            sql.append(" AND (c.copy_no LIKE ? OR f.film_no LIKE ? OR f.name LIKE ?"
+                    + " OR i.imposition_no LIKE ? OR i.name LIKE ?)");
             String like = "%" + keyword.trim() + "%";
+            args.add(like);
+            args.add(like);
             args.add(like);
             args.add(like);
             args.add(like);
@@ -444,6 +461,10 @@ public class FilmQuery {
         if (filmId != null) {
             sql.append(" AND c.film_id=?");
             args.add(filmId);
+        }
+        if (impositionId != null) {
+            sql.append(" AND c.imposition_id=?");
+            args.add(impositionId);
         }
         sql.append(" ORDER BY c.copy_id DESC LIMIT ? OFFSET ?");
         args.add(pageSize);
@@ -457,11 +478,24 @@ public class FilmQuery {
     }
 
     long copyCountAll(String keyword, String status, Long filmId) {
-        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM film_copy c JOIN film f ON f.film_id=c.film_id WHERE 1=1");
+        return copyCountAll(keyword, status, filmId, null);
+    }
+
+    long copyCountAll(String keyword, String status, Long filmId, Long impositionId) {
+        // 与列表同口径：LEFT JOIN，拼版片不漏、单产品片不受影响。
+        StringBuilder sql = new StringBuilder("""
+            SELECT COUNT(*) FROM film_copy c
+            LEFT JOIN film f ON f.film_id=c.film_id
+            LEFT JOIN film_imposition i ON i.imposition_id=c.imposition_id
+            WHERE 1=1
+            """);
         List<Object> args = new ArrayList<>();
         if (keyword != null && !keyword.isBlank()) {
-            sql.append(" AND (c.copy_no LIKE ? OR f.film_no LIKE ? OR f.name LIKE ?)");
+            sql.append(" AND (c.copy_no LIKE ? OR f.film_no LIKE ? OR f.name LIKE ?"
+                    + " OR i.imposition_no LIKE ? OR i.name LIKE ?)");
             String like = "%" + keyword.trim() + "%";
+            args.add(like);
+            args.add(like);
             args.add(like);
             args.add(like);
             args.add(like);
@@ -473,6 +507,10 @@ public class FilmQuery {
         if (filmId != null) {
             sql.append(" AND c.film_id=?");
             args.add(filmId);
+        }
+        if (impositionId != null) {
+            sql.append(" AND c.imposition_id=?");
+            args.add(impositionId);
         }
         Long count = jdbc.queryForObject(sql.toString(), Long.class, args.toArray());
         return count == null ? 0L : count;

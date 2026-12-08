@@ -36,7 +36,7 @@ public class FilmEngineeringQuery {
     /** 出片来源实体片：单表按主键读，包含申请时冻结的内容快照与版本身份。 */
     Map<String,Object> copySnapshot(long id) {
         var rows=jdbc.queryForList("""
-            SELECT copy_id AS copyId,copy_no AS copyNo,film_id AS filmId,status,
+            SELECT copy_id AS copyId,copy_no AS copyNo,film_id AS filmId,imposition_id AS impositionId,status,
                    lock_version AS revision,design_file_id AS designFileId,film_version_id AS filmVersionId,
                    content_snapshot AS contentSnapshot
               FROM film_copy WHERE copy_id=?

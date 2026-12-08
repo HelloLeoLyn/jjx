@@ -40,7 +40,9 @@ public final class FilmLifecycleEnums {
         DESTROY,
         UPDATE_INFO,
         SPLIT,
-        SPLIT_IN
+        SPLIT_IN,
+        /** 按拼版出片（dev-20261208-160）：拼版片出片即实物可用，来源是拼版 + 各行版本快照。 */
+        ISSUE_BY_IMPOSITION
     }
 
     public static final Set<String> USABLE =
