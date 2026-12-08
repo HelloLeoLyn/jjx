@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import com.jjx.common.exception.BusinessException;
 import com.jjx.framework.common.RedisSequenceService;
+import com.jjx.system.service.ISysAttachmentService;
 import com.jjx.system.utils.SecurityUtils;
 
 import org.junit.jupiter.api.*;
@@ -73,10 +74,10 @@ class FilmCopyLifecycleConcurrencyTest {
                         new FilmCopyLifecycleRepository(db),
                         new FilmCopyLifecycleQuery(db),
                         new FilmRequestRepository(db),
-                        new FilmSplitRepository(db),
                         new MaintenanceAuditRepository(db),
                         mock(RedisSequenceService.class),
-                        mock(FilmVersionService.class));
+                        mock(FilmVersionService.class),
+                        mock(ISysAttachmentService.class));
     }
 
     @AfterEach
@@ -238,8 +239,9 @@ class FilmCopyLifecycleConcurrencyTest {
                 .thenAnswer(call -> call.getArgument(1) + String.valueOf(serial.incrementAndGet()));
         service = new FilmCopyLifecycleService(query, issueFilms, issueStyles,
                 new FilmCopyLifecycleRepository(db), new FilmCopyLifecycleQuery(db),
-                new FilmRequestRepository(db), new FilmSplitRepository(db),
-                new MaintenanceAuditRepository(db), numbers, mock(FilmVersionService.class));
+                new FilmRequestRepository(db),
+                new MaintenanceAuditRepository(db), numbers, mock(FilmVersionService.class),
+                mock(ISysAttachmentService.class));
     }
 
     Map<Long, String> h2LockedStatuses(Collection<Long> ids) {

@@ -15,7 +15,6 @@ import com.jjx.engineering.printing.film.FilmEngineeringService;
 import com.jjx.engineering.printing.film.FilmPlateService;
 import com.jjx.engineering.printing.film.FilmQuery;
 import com.jjx.engineering.printing.film.FilmRequestRepository;
-import com.jjx.engineering.printing.film.FilmSplitRepository;
 import com.jjx.engineering.printing.film.FilmStyleImpactRepository;
 import com.jjx.engineering.printing.film.FilmVersionQuery;
 import com.jjx.engineering.printing.film.FilmVersionRepository;
@@ -33,6 +32,7 @@ import com.jjx.product.service.RoutingFilmFreezeService;
 import com.jjx.product.service.WorkSpecDocsetSnapshotService;
 import com.jjx.production.printing.kit.PrintKitGuard;
 import com.jjx.production.printing.kit.PrintKitService;
+import com.jjx.system.service.ISysAttachmentService;
 import com.jjx.production.printing.kit.PrintPlateMatchService;
 import com.jjx.production.printing.kit.StyleGateService;
 import com.jjx.system.utils.SecurityUtils;
@@ -163,7 +163,7 @@ class PrintChainAutoMatchMysqlTest {
         copies = new FilmCopyLifecycleService(filmQuery, new FilmStyleImpactRepository(db),
                 new StyleDeletionRepository(db), new FilmCopyLifecycleRepository(db),
                 new FilmCopyLifecycleQuery(db), new FilmRequestRepository(db),
-                new FilmSplitRepository(db), new MaintenanceAuditRepository(db), sequence, versions);
+                new MaintenanceAuditRepository(db), sequence, versions, mock(ISysAttachmentService.class));
         bindings = new FilmEngineeringService(filmQuery, engineeringRepository, json);
         plates = new FilmPlateService(new FilmEngineeringQuery(db), engineeringRepository, bindings, json);
         screens = new ScreenService(new ScreenRepository(db), json);

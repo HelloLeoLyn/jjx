@@ -77,8 +77,18 @@ public final class FilmCommands {
         public Receive(Long id,List<CopyInput> copies){this(id,copies,null);}
     }
 
-    /** 拆片：一个子档案一张设计图 + 一组样式；样式不可跨子档案重复。 */
-    public record SplitChild(String name, Long designFileId, String designSource, List<Long> styleIds) {}
+    /**
+     * 实物拆片子片（dev-20261209-002）：一组覆盖色版 + 可选子片图。
+     * designFileId 为已上传附件（老入口沿用）；designImage 为在线裁剪/本地上传的 data URL，
+     * 拆分时由后端挂到子片自己的 film_copy.design_file_id；两者都空表示「未裁剪/无图」。
+     */
+    public record SplitChild(String name, Long designFileId, String designSource, String designImage,
+                             List<Long> styleIds) {
+        /** 兼容老调用方（不含内嵌图片）。 */
+        public SplitChild(String name, Long designFileId, String designSource, List<Long> styleIds) {
+            this(name, designFileId, designSource, null, styleIds);
+        }
+    }
 
     public record Split(List<SplitChild> children,Integer expectedRevision,String operationId) {
         public Split(List<SplitChild> children){this(children,null,null);}

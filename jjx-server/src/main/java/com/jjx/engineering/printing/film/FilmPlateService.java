@@ -95,7 +95,9 @@ public class FilmPlateService {
             for(var line:frozen.path("lines"))
                 if(line.path("filmVersionId").asLong()==versionId) { out.put("filmVersionNo",line.path("versionNo").asInt()); break; }
         }
-        if(designs.size()==1 && designs.iterator().next()>0) out.put("designFileId",designs.iterator().next());
+        // 实物拆片子片有自己的裁剪/上传图时优先用它；无子片图才回退到各行一致的来源设计图。
+        if(copy.get("designFileId")!=null) out.set("designFileId",json.valueToTree(copy.get("designFileId")));
+        else if(designs.size()==1 && designs.iterator().next()>0) out.put("designFileId",designs.iterator().next());
         return out;
     }
 

@@ -32,6 +32,13 @@ public class FilmCopyLifecycleController {
         return Result.success(service.action(copyId, input));
     }
 
+    /** 实物拆片（dev-20261209-002）：不依赖 film_id，拼版片也可拆；子片不再自动建 film 档案。 */
+    @PostMapping("/film-copies/{copyId}/split")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<?> split(@PathVariable long copyId, @RequestBody FilmCommands.Split input) {
+        return Result.success(service.split(copyId, input));
+    }
+
     @PutMapping("/film-copies/{copyId}/metadata")
     @SaCheckPermission("engineering:film:edit")
     public Result<?> updateMetadata(@PathVariable long copyId, @RequestBody FilmCommands.CopyMetadata input) {

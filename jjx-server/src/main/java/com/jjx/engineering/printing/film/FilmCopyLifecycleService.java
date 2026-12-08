@@ -3,16 +3,24 @@ package com.jjx.engineering.printing.film;
 import static com.jjx.engineering.printing.film.FilmLifecycleEnums.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.framework.common.RedisSequenceService;
+import com.jjx.system.service.ISysAttachmentService;
 import com.jjx.system.utils.SecurityUtils;
 
 import lombok.RequiredArgsConstructor;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
+import java.nio.file.Files;
 import java.time.LocalDate;
 import java.util.*;
 
@@ -26,10 +34,10 @@ public class FilmCopyLifecycleService {
     private final FilmCopyLifecycleRepository copies;
     private final FilmCopyLifecycleQuery query;
     private final FilmRequestRepository requests;
-    private final FilmSplitRepository splitFilms;
     private final MaintenanceAuditRepository audit;
     private final RedisSequenceService numbers;
     private final FilmVersionService versions;
+    private final ISysAttachmentService attachments;
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> issue(long filmId, FilmCommands.Issue input) {
@@ -365,79 +373,91 @@ public class FilmCopyLifecycleService {
         return result;
     }
 
+    /** 实物层拆分（dev-20261209-002）：不校验档案归属，拼版片（film_id 为空）同样可拆。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> split(long id, FilmCommands.Split input) {
+        return splitPhysical(null, id, input);
+    }
+
+    /**
+     * 兼容老入口 /films/{filmId}/copies/{copyId}/split：filmId 只参与幂等指纹，不再校验归属；
+     * 子片不再自动建 film 档案，档案层（film / film_style_rel）保持不变。
+     */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> split(long filmId, long id, FilmCommands.Split input) {
+        return splitPhysical(filmId, id, input);
+    }
+
+    private Map<String, Object> splitPhysical(Long filmId, long id, FilmCommands.Split input) {
         String user = user();
         check(
                 input != null
                         && input.expectedRevision() != null
                         && input.children() != null
-                        && !input.children().isEmpty(),
-                "缺少拆片内容或版本");
+                        && !input.children().isEmpty()
+                        && input.children().size() <= 50,
+                "缺少拆片内容或版本（子片1至50张）");
         String operation = required(input.operationId(), 64, "请求编号");
-        filmLocks.lock(List.of(filmId));
         var locked = copies.lock(id);
         var before = locked.state();
         String hash = hash("SPLIT", filmId, id, input.expectedRevision(), input.children());
         var previous = replay(operation, hash);
         if (previous != null) return previous;
-        check(Objects.equals(number(before.get("filmId")), filmId), "菲林片不属于该档案");
         version(before, input.expectedRevision());
         check(CopyStatus.valueOf((String) before.get("status")).usable(), "只有可用或剩余可用的片可以拆片");
-        var covered = new HashSet<>(query.styleIds(id));
+        var covered = new LinkedHashSet<>(query.styleIds(id));
+        check(!covered.isEmpty(), "母片没有覆盖色版，不能拆片");
         before.put("styleIds", new ArrayList<>(covered));
+
         var used = new HashSet<Long>();
-        for (var child : input.children()) {
-            check(
-                    child != null
-                            && child.designFileId() != null
-                            && child.styleIds() != null
-                            && !child.styleIds().isEmpty(),
-                    "子档案设计图与样式必填");
-            optional(child.name(), 200, "子档案名称");
-            if (child.designSource() != null)
-                check(DisableImpactSupport.parse(child.designSource()) != null, "子档案设计图来源格式不合法");
+        var images = new ArrayList<DataUrlImage>(input.children().size());
+        for (int index = 0; index < input.children().size(); index++) {
+            var child = input.children().get(index);
+            check(child != null && child.styleIds() != null && !child.styleIds().isEmpty(),
+                    "子片必须至少分配一个色版");
+            optional(child.name(), 200, "子片名称");
+            check(child.designFileId() == null || child.designFileId() > 0, "子片图附件ID无效");
+            check(child.designFileId() == null || child.designImage() == null,
+                    "子片图只能选择裁剪/上传或已有附件之一");
+            check(child.designSource() == null || child.designFileId() != null || child.designImage() != null,
+                    "子片图来源缺少图");
+            if (child.designSource() != null) {
+                optional(child.designSource(), 1000, "子片图来源");
+                JsonNode source = DisableImpactSupport.parse(child.designSource());
+                check(source != null && source.isObject(), "子片图来源格式不合法");
+            }
+            images.add(child.designImage() == null ? null : DataUrlImage.parse(child.designImage(), index));
             for (var style : child.styleIds())
-                check(
-                        style != null && covered.contains(style) && used.add(style),
-                        "拆片样式必须属于母片剩余覆盖且不能重复分配");
+                check(style != null && covered.contains(style) && used.add(style),
+                        "拆片色版必须属于母片覆盖且不能重复分配");
         }
+
         JsonNode original = DisableImpactSupport.parse(before.get("contentSnapshot"));
+        Long motherFilmId = number(before.get("filmId"));
+        if (original == null && motherFilmId != null)
+            original = DisableImpactSupport.parse(MaintenanceAuditRepository.json(
+                    freeze(motherFilmId, "LEGACY_SPLIT_CONFIRMATION")));
         if (original == null)
-            original =
-                    DisableImpactSupport.parse(
-                            MaintenanceAuditRepository.json(
-                                    freeze(filmId, "LEGACY_SPLIT_CONFIRMATION")));
+            original = DisableImpactSupport.parse("{\"origin\":\"SPLIT\",\"styles\":[]}");
+        check(original != null && original.isObject(), "母片内容快照格式不合法");
+
         var childIds = new ArrayList<Long>();
-        var filmIds = new ArrayList<Long>();
         Long motherVersion = number(before.get("filmVersionId"));
-        for (var child : input.children()) {
-            String childNo =
-                    numbers.generateBusinessNumberByType("PRINT_FILM", "FL-", "yyMM'-'", 4);
-            long childFilm = splitFilms.createChild(filmId, childNo, child, user);
-            filmIds.add(childFilm);
-            var frozen = original.deepCopy();
-            var object = (com.fasterxml.jackson.databind.node.ObjectNode) frozen;
-            object.put("origin", "SPLIT");
-            object.put("filmId", childFilm);
-            object.put("filmNo", childNo);
-            object.put("designFileId", child.designFileId());
-            object.put("parentCopyId", id);
-            var styles = object.putArray("styles");
-            for (var style : original.path("styles"))
-                if (child.styleIds().contains(style.path("styleId").asLong()))
-                    styles.add(style.deepCopy());
-            long childId =
-                    copies.create(
-                            numbers.generateBusinessNumberByType("PRINT_COPY", "FC-", "yyMM'-'", 4),
-                            childFilm,
-                            null,
-                            id,
-                            child.designFileId(),
-                            frozen,
-                            CopyStatus.AVAILABLE,
-                            motherVersion,
-                            user);
+        var motherImposition = number(before.get("impositionId"));
+        for (int index = 0; index < input.children().size(); index++) {
+            var child = input.children().get(index);
+            String childNo = numbers.generateBusinessNumberByType("PRINT_COPY", "FC-", "yyMM'-'", 4);
+            long childId = copies.createSplitCopy(childNo, motherFilmId, motherImposition, id,
+                    childSnapshot(original, id, child.styleIds(), null, null),
+                    CopyStatus.AVAILABLE, motherVersion, user);
+            Long designFileId = child.designFileId();
+            if (designFileId == null && images.get(index) != null)
+                designFileId = attachments.uploadAttachment(
+                        images.get(index).multipart(childNo), "film_copy", childId, null);
+            String designSource = designFileId == null ? null : child.designSource();
+            if (designFileId != null)
+                copies.bindSplitDesign(childId, designFileId, designSource,
+                        childSnapshot(original, id, child.styleIds(), designFileId, designSource), user);
             copies.cover(childId, child.styleIds(), user);
             copies.removeCoverage(id, child.styleIds());
             audit.lifecycleEvent(
@@ -445,7 +465,7 @@ public class FilmCopyLifecycleService {
                     Action.SPLIT_IN.name(),
                     Map.of(),
                     state(childId),
-                    "由母片 " + before.get("copyNo") + " 拆片生成",
+                    "由母片 " + before.get("copyNo") + " 实物拆片生成",
                     user,
                     operation);
             childIds.add(childId);
@@ -466,10 +486,87 @@ public class FilmCopyLifecycleService {
         result.put("motherCopyId", id);
         result.put("motherStatus", target.name());
         result.put("childCopyIds", childIds);
-        result.put("childFilmIds", filmIds);
         audit.lifecycleReceipt(
                 "FILM_COPY_OP", id, Action.SPLIT.name(), user, operation, hash, result);
         return result;
+    }
+
+    /** 子片快照：沿用母片来源身份，只保留本子片覆盖行；子片图与来源写在快照和 film_copy 列上。 */
+    private Object childSnapshot(JsonNode original, long motherCopyId, List<Long> styleIds,
+                                 Long designFileId, String designSource) {
+        ObjectNode frozen = (ObjectNode) original.deepCopy();
+        frozen.put("origin", "SPLIT");
+        frozen.put("parentCopyId", motherCopyId);
+        if (designFileId == null) frozen.putNull("designFileId");
+        else frozen.put("designFileId", designFileId);
+        if (designSource == null) frozen.remove("designSource");
+        else frozen.set("designSource", DisableImpactSupport.parse(designSource));
+        filterCoverage(frozen, "lines", styleIds);
+        filterCoverage(frozen, "styles", styleIds);
+        return frozen;
+    }
+
+    private static void filterCoverage(ObjectNode frozen, String field, Collection<Long> styleIds) {
+        if (!frozen.has(field)) return;
+        ArrayNode keep = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
+        for (var row : frozen.path(field))
+            if (styleIds.contains(row.path("styleId").asLong())) keep.add(row.deepCopy());
+        frozen.set(field, keep);
+    }
+
+    /** 只接受图片 data URL（PNG/JPG/TIFF）；大小沿用通用附件上限。 */
+    private record DataUrlImage(byte[] bytes, String contentType, String extension) {
+        static DataUrlImage parse(String raw, int index) {
+            String label = "第" + (index + 1) + "个子片图";
+            check(raw != null && raw.startsWith("data:image/"), label + "格式不合法");
+            int comma = raw.indexOf(',');
+            int semicolon = raw.indexOf(';');
+            check(comma > 0 && semicolon > 0 && semicolon < comma
+                    && raw.substring(0, comma).toLowerCase(Locale.ROOT).endsWith(";base64"),
+                    label + "必须是 base64 图片");
+            String mime = raw.substring(5, semicolon).toLowerCase(Locale.ROOT);
+            String extension = switch (mime) {
+                case "image/png" -> "png";
+                case "image/jpeg", "image/jpg" -> "jpg";
+                case "image/tiff", "image/tif" -> "tiff";
+                default -> null;
+            };
+            check(extension != null, label + "只接受 PNG/JPG/TIFF 图片");
+            byte[] bytes;
+            try {
+                bytes = Base64.getDecoder().decode(raw.substring(comma + 1));
+            } catch (IllegalArgumentException error) {
+                throw new BusinessException(422, label + "不是有效的 base64 图片");
+            }
+            check(bytes.length > 0 && bytes.length <= 10 * 1024 * 1024,
+                    label + "不能超过10MB");
+            return new DataUrlImage(bytes, mime, extension);
+        }
+
+        MultipartFile multipart(String copyNo) {
+            return new InMemoryMultipartFile(copyNo + "." + extension, contentType, bytes);
+        }
+    }
+
+    private static final class InMemoryMultipartFile implements MultipartFile {
+        private final String filename;
+        private final String contentType;
+        private final byte[] bytes;
+
+        private InMemoryMultipartFile(String filename, String contentType, byte[] bytes) {
+            this.filename = filename;
+            this.contentType = contentType;
+            this.bytes = bytes;
+        }
+
+        @Override public String getName() { return "file"; }
+        @Override public String getOriginalFilename() { return filename; }
+        @Override public String getContentType() { return contentType; }
+        @Override public boolean isEmpty() { return bytes.length == 0; }
+        @Override public long getSize() { return bytes.length; }
+        @Override public byte[] getBytes() { return bytes; }
+        @Override public InputStream getInputStream() { return new java.io.ByteArrayInputStream(bytes); }
+        @Override public void transferTo(File dest) throws IOException { Files.write(dest.toPath(), bytes); }
     }
 
     @Transactional(readOnly = true)
@@ -623,6 +720,8 @@ public class FilmCopyLifecycleService {
         if (input == null) return new LinkedHashMap<>();
         var row = new LinkedHashMap<>(input);
         row.put("contentSnapshot", DisableImpactSupport.parse(input.get("contentSnapshot")));
+        // 子片图来源（dev-20261209-002）：母图附件ID + 裁剪区域 / 本地上传；无图时为空。
+        row.put("designSource", DisableImpactSupport.parse(input.get("designSourceJson")));
         row.put("legacySnapshotMissing", input.get("contentSnapshot") == null);
         for (var key : new ArrayList<>(row.keySet()))
             if (row.get(key) instanceof java.time.temporal.TemporalAccessor

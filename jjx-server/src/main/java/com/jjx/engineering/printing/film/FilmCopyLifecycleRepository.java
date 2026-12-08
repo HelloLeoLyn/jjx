@@ -98,7 +98,32 @@ public class FilmCopyLifecycleRepository {
             FilmLifecycleEnums.CopyStatus status,
             Long filmVersionId,
             String user) {
-        return insert(no, filmId, null, requestId, parentId, designId, snapshot, status, filmVersionId, user);
+        return insert(no, filmId, null, requestId, parentId, designId, null, snapshot, status, filmVersionId, user);
+    }
+
+    /**
+     * 实物拆片子片（dev-20261209-002）：film_id / imposition_id 继承母片来源身份（可空），
+     * 不建子档案、不写 film_style_rel；子片图与 design_source_json 由拆片服务随后挂接。
+     */
+    long createSplitCopy(
+            String no,
+            Long filmId,
+            Long impositionId,
+            long parentCopyId,
+            Object snapshot,
+            FilmLifecycleEnums.CopyStatus status,
+            Long filmVersionId,
+            String user) {
+        return insert(no, filmId, impositionId, null, parentCopyId, null, null, snapshot, status,
+                filmVersionId, user);
+    }
+
+    /** 子片图挂接：只改子片自己的 design_file_id / design_source_json / 快照，不动母片或档案。 */
+    void bindSplitDesign(long copyId, long designFileId, String designSource, Object snapshot, String user) {
+        jdbc.update(
+                "UPDATE film_copy SET design_file_id=?,design_source_json=?,content_snapshot=?,"
+                        + "update_by=?,update_time=NOW(3) WHERE copy_id=?",
+                designFileId, designSource, MaintenanceAuditRepository.json(snapshot), user, copyId);
     }
 
     /**
@@ -112,7 +137,7 @@ public class FilmCopyLifecycleRepository {
             Object snapshot,
             FilmLifecycleEnums.CopyStatus status,
             String user) {
-        return insert(no, null, impositionId, null, null, designId, snapshot, status, null, user);
+        return insert(no, null, impositionId, null, null, designId, null, snapshot, status, null, user);
     }
 
     private long insert(
@@ -122,6 +147,7 @@ public class FilmCopyLifecycleRepository {
             Long requestId,
             Long parentId,
             Long designId,
+            String designSource,
             Object snapshot,
             FilmLifecycleEnums.CopyStatus status,
             Long filmVersionId,
@@ -132,8 +158,8 @@ public class FilmCopyLifecycleRepository {
                     var ps =
                             connection.prepareStatement(
                                     "INSERT INTO"
-                                        + " film_copy(copy_no,film_id,imposition_id,request_id,parent_copy_id,design_file_id,film_version_id,content_snapshot,status,create_by,create_time)"
-                                        + " VALUES(?,?,?,?,?,?,?,?,?,?,NOW(3))",
+                                        + " film_copy(copy_no,film_id,imposition_id,request_id,parent_copy_id,design_file_id,design_source_json,film_version_id,content_snapshot,status,create_by,create_time)"
+                                        + " VALUES(?,?,?,?,?,?,?,?,?,?,?,NOW(3))",
                                     Statement.RETURN_GENERATED_KEYS);
                     ps.setString(1, no);
                     ps.setObject(2, filmId);
@@ -141,11 +167,12 @@ public class FilmCopyLifecycleRepository {
                     ps.setObject(4, requestId);
                     ps.setObject(5, parentId);
                     ps.setObject(6, designId);
-                    ps.setObject(7, filmVersionId);
+                    ps.setString(7, designSource);
+                    ps.setObject(8, filmVersionId);
                     ps.setString(
-                            8, snapshot == null ? null : MaintenanceAuditRepository.json(snapshot));
-                    ps.setString(9, status.name());
-                    ps.setString(10, user);
+                            9, snapshot == null ? null : MaintenanceAuditRepository.json(snapshot));
+                    ps.setString(10, status.name());
+                    ps.setString(11, user);
                     return ps;
                 },
                 key);

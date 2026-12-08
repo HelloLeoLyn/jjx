@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.framework.common.RedisSequenceService;
+import com.jjx.system.service.ISysAttachmentService;
 import com.jjx.system.utils.SecurityUtils;
 
 import org.junit.jupiter.api.*;
@@ -112,10 +113,10 @@ class FilmCopyLifecycleTransactionTest {
                         new FilmCopyLifecycleRepository(db),
                         query,
                         new FilmRequestRepository(db),
-                        new FilmSplitRepository(db),
                         new MaintenanceAuditRepository(db),
                         sequence,
-                        mock(FilmVersionService.class));
+                        mock(FilmVersionService.class),
+                        mock(ISysAttachmentService.class));
         plates =
                 new FilmPlateService(
                         new FilmEngineeringQuery(db),

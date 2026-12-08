@@ -12,7 +12,7 @@
       ref="upload"
       :auto-upload="false"
       :show-file-list="false"
-      accept="image/*"
+      :accept="accept"
       :disabled="disabled"
       :on-change="onChange"
     >
@@ -37,7 +37,9 @@ const props = withDefaults(defineProps<{
   disabled?: boolean
   chooseLabel?: string
   replaceLabel?: string
-}>(), { compact: false, disabled: false, chooseLabel: '上传', replaceLabel: '换图' })
+  /** 可接受的图片类型；默认任意图片，拆片子片图只收 PNG/JPG/TIFF。 */
+  accept?: string
+}>(), { compact: false, disabled: false, chooseLabel: '上传', replaceLabel: '换图', accept: 'image/*' })
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const upload = ref<UploadInstance>()
 const fileName = ref('')

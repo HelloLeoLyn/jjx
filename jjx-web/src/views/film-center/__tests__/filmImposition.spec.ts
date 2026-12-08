@@ -143,6 +143,9 @@ beforeEach(() => {
     data: {
       copyNo: 'FC-2612-0009',
       filmId: null,
+      status: 'AVAILABLE',
+      revision: 0,
+      designFileId: 501,
       filmVersionNo: null,
       versionSource: 'FILM_IMPOSITION',
       impositionId: 7,
@@ -294,6 +297,20 @@ describe('底片页按拼版出片', () => {
     expect(state.detailVersionLabel).toBe('拼版（各行自带版本）')
     expect(state.detailFilmLabel).toContain('拼版片')
     expect(state.detailCovers.map((row: any) => row.versionLabel)).toEqual(['V2', 'V2', 'V1', 'V3', 'V3'])
+    wrapper.unmount()
+  })
+
+  it('拼版片列表提供拆片入口，打开实物拆片弹窗', async () => {
+    const wrapper = mount(Copies, { global })
+    await flushPromises()
+    const state = stateOf(wrapper)
+
+    expect(state.canSplit(state.copies[0])).toBe(true)
+    state.openSplit(state.copies[0])
+    await flushPromises()
+    expect(state.splitVisible).toBe(true)
+    expect(state.splitCopy.filmId).toBeNull()
+    expect(state.splitCopy.impositionNo).toBe('IM-2612-0001')
     wrapper.unmount()
   })
 

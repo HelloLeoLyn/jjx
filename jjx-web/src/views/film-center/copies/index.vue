@@ -15,6 +15,7 @@
       :products="products"
       @changed="onImpositionChanged"
     />
+    <FilmSplitDialog v-model="splitVisible" :copy="splitCopy" @split="onSplitDone" />
     <AppDialog v-model="issueVisible" title="底片出片" width="min(1180px, 96vw)" destroy-on-close>
       <div v-loading="issueLoading">
         <el-form label-width="96px" class="issue-form">
@@ -238,9 +239,10 @@
         <el-table-column label="登记时间" width="160">
           <template #default="{ row }">{{ row.createTime || '—' }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="90" fixed="right">
+        <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+            <el-button v-if="canSplit(row)" link type="warning" @click="openSplit(row)">拆片</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -323,6 +325,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
 import FilmImpositionMaintenanceDialog from '../components/FilmImpositionMaintenanceDialog.vue'
+import FilmSplitDialog from '../components/FilmSplitDialog.vue'
 import { attachmentApi } from '@/api/system/attachment'
 import { listProductPage } from '@/api/product'
 import { filmModelApi, filmVersionApi, parseFilmPlateSources } from '@/api/product/film'
@@ -524,6 +527,26 @@ const maintenanceVisible = ref(false)
 
 function openMaintenance() {
   maintenanceVisible.value = true
+}
+
+/* ---------- 拆片（dev-20261209-002）：实物层，拼版片也可拆 ---------- */
+const splitVisible = ref(false)
+const splitCopy = ref<CopyRow | null>(null)
+
+function canSplit(row: CopyRow): boolean {
+  return [copyStatusEnum.AVAILABLE.value, copyStatusEnum.REMAINING.value].some((status) => status === row.status)
+}
+
+function openSplit(row: CopyRow) {
+  splitCopy.value = row
+  splitVisible.value = true
+}
+
+async function onSplitDone(result: any) {
+  const childIds = Array.isArray(result?.childCopyIds) ? result.childCopyIds.map(Number) : []
+  await loadCopies()
+  const first = copies.value.find((row) => childIds.includes(row.copyId))
+  if (first) await openDetail(first)
 }
 
 function impositionLabel(row: FilmImpositionRow): string {
@@ -1015,6 +1038,8 @@ defineExpose({
   issueImpositionDesignLabel,
   issueImpositionCanIssue,
   maintenanceVisible,
+  splitVisible,
+  splitCopy,
   detailVisible,
   detail,
   detailVersionLabel,
@@ -1025,6 +1050,9 @@ defineExpose({
   copyPlates,
   openIssue,
   openMaintenance,
+  canSplit,
+  openSplit,
+  onSplitDone,
   loadIssueVersions,
   loadImpositions,
   onIssueImpositionChange,

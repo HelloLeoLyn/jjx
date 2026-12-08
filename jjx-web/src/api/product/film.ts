@@ -271,11 +271,24 @@ export const filmModelApi = {
     requestId: number,
     data: { operationId: string; copies: { copyId: number; expectedRevision: number; copyNo?: string; location?: string; size?: string; material?: string; thicknessMm?: number }[] },
   ) => request.post(`/engineering/printing/films/${filmId}/requests/${requestId}/receipts`, data),
+  /** 老入口（按档案拆片）：仍保留，后端已收敛为实物层拆分。 */
   split: (
     filmId: number,
     copyId: number,
     data: { operationId: string; expectedRevision: number; children: { name?: string; designFileId: number; designSource?: string; styleIds: number[] }[] },
   ) => request.post(`/engineering/printing/films/${filmId}/copies/${copyId}/split`, data),
+  /**
+   * 实物层拆片（dev-20261209-002）：不依赖 film_id，拼版片也可拆；
+   * 子片图可用 designImage（data URL）内嵌裁剪/上传结果，无图也允许。
+   */
+  splitPhysical: (
+    copyId: number,
+    data: {
+      operationId: string
+      expectedRevision: number
+      children: { name?: string; designImage?: string; designSource?: string; styleIds: number[] }[]
+    },
+  ) => request.post(`/engineering/printing/film-copies/${copyId}/split`, data),
   pendingCopies: (filmId: number, requestId: number) => request.get(`/engineering/printing/films/${filmId}/requests/${requestId}/pending-copies`),
   copyTimeline: (copyId: number) => request.get(`/engineering/printing/film-copies/${copyId}/timeline`),
   copyAction: (copyId: number, data: { action: string; expectedRevision: number; reason: string; operationId: string }) => request.post(`/engineering/printing/film-copies/${copyId}/actions`, data),
