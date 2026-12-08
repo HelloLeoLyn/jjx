@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ElMessage } from 'element-plus'
@@ -55,6 +55,21 @@ async function selectImage(input: any, name: string) {
   })
   await input.trigger('change')
   await flushPromises()
+}
+
+/** 图片菜单是 teleported 浮层，内容挂在 body 上；关闭后 popper 由 v-show 置 display:none。 */
+function imageMenuPopper(): HTMLElement | null {
+  return document.body.querySelector('.film-style-image-menu') as HTMLElement | null
+}
+
+function menuItems(): HTMLElement[] {
+  const popper = imageMenuPopper()
+  if (!popper || popper.style.display === 'none') return []
+  return Array.from(popper.querySelectorAll('.image-menu-item')) as HTMLElement[]
+}
+
+function menuOpen(): boolean {
+  return menuItems().length > 0
 }
 
 describe('新建菲林上传与色版表格', () => {
@@ -123,7 +138,7 @@ describe('新建菲林上传与色版表格', () => {
     wrapper.unmount()
   })
 
-  it('操作列只保留图片/复制/删行；图片菜单四项按状态禁用，删除清空图片并提示', async () => {
+  it('操作列只保留图片/复制/删行；图片菜单浮层四项按状态禁用，删除清空图片并提示', async () => {
     const success = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({} as any))
     const { wrapper, state } = openCreate()
     await nextTick()
@@ -138,35 +153,41 @@ describe('新建菲林上传与色版表格', () => {
     const operationCell = cells[cells.length - 1]
     expect(operationCell.findAll('button').filter((item) => item.isVisible()).map((item) => item.text()))
       .toEqual(['图片', '复制', '删行'])
-    const menu = operationCell.find('.image-menu')
-    expect(menu.exists()).toBe(true)
-    expect(operationCell.find('.image-menu').attributes('style') || '').toContain('display: none')
+    expect(menuOpen()).toBe(false)
 
-    await operationCell.findAll('button').find((item) => item.text() === '图片')!.trigger('click')
-    await nextTick()
-    const openMenu = operationCell.find('.image-menu')
-    expect(openMenu.attributes('style') || '').not.toContain('display: none')
-    const items = openMenu.findAll('.image-menu-item')
-    expect(items.map((item) => item.text())).toEqual(['上传或换图', '预览', '删除', '从母图裁剪'])
-    expect(items[1].attributes('disabled')).toBeDefined()
-    expect(items[2].attributes('disabled')).toBeDefined()
+    const imageButton = () => operationCell.findAll('button').find((item) => item.text() === '图片')!
+    await imageButton().trigger('click')
+    await flushPromises()
+    await vi.waitFor(() => expect(menuItems()).toHaveLength(4))
+    expect(menuItems().map((item) => item.textContent?.trim()))
+      .toEqual(['上传或换图', '预览', '删除', '从母图裁剪'])
+    expect(menuItems()[1].hasAttribute('disabled')).toBe(true)
+    expect(menuItems()[2].hasAttribute('disabled')).toBe(true)
+    expect(menuItems()[3].hasAttribute('disabled')).toBe(true)
+    // 浮层挂在 body 上、不在表格单元格内 → 不会被单元格裁切
+    expect(operationCell.element.contains(menuItems()[0])).toBe(false)
 
     const actions = dialog.findAllComponents(FilmStyleImageActions)
     await selectImage(actions[0].find('input[type="file"]'), '覆黑.png')
     await vi.waitFor(() => expect(state.form.rows[0].image).toBeTruthy())
     expect(table.find('.style-thumb').exists()).toBe(true)
 
-    await operationCell.findAll('button').find((item) => item.text() === '图片')!.trigger('click')
-    const enabled = operationCell.findAll('.image-menu-item')
-    expect(enabled[1].attributes('disabled')).toBeUndefined()
-    expect(enabled[2].attributes('disabled')).toBeUndefined()
+    // 上传后行内换 key 可能重挂载组件、菜单随之关闭，按需重新打开
+    if (!menuOpen()) {
+      await imageButton().trigger('click')
+      await flushPromises()
+    }
+    await vi.waitFor(() => expect(menuItems()).toHaveLength(4))
+    expect(menuItems()[1].hasAttribute('disabled')).toBe(false)
+    expect(menuItems()[2].hasAttribute('disabled')).toBe(false)
     state.form.rows[0].imageFileId = 601
-    await enabled[2].trigger('click')
+    await new DOMWrapper(menuItems()[2]).trigger('click')
+    await flushPromises()
     expect(state.form.rows[0].image).toBe('')
     expect(state.form.rows[0].imageFileId).toBeNull()
     expect(success).toHaveBeenCalledWith('已删除该行色版图片，可重新上传')
     expect(table.find('.style-thumb').exists()).toBe(false)
-    expect(menu.isVisible()).toBe(false)
+    await vi.waitFor(() => expect(menuOpen()).toBe(false))
     wrapper.unmount()
   })
 

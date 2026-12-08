@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CropDialog from '../components/FilmImageCropDialog.vue'
 import Products from '../products/index.vue'
@@ -71,6 +71,15 @@ async function select(wrapper: any) {
   await flushPromises()
 }
 function button(wrapper: any, label: string) { return wrapper.findAll('button').find((item: any) => item.text() === label)! }
+/** 图片菜单现在是 teleported 浮层：先点「图片」打开，再从 body 上取菜单项。 */
+async function imageMenuItem(wrapper: any, label: string) {
+  await button(wrapper, '图片').trigger('click')
+  await vi.waitFor(() => expect(document.body.querySelectorAll('.image-menu-item')).toHaveLength(4))
+  const items = Array.from(document.body.querySelectorAll('.image-menu-item')) as HTMLElement[]
+  const target = items.find((item) => item.textContent?.trim() === label)
+  expect(target).toBeTruthy()
+  return new DOMWrapper(target as HTMLElement)
+}
 
 describe('母图canvas裁剪', () => {
   it('缩放画布的框选映射到原图像素，显示预览；确认携带固定行标识与新PNG数据', async () => {
@@ -188,7 +197,10 @@ async function fileText(file: File): Promise<string> {
 describe('新建菲林裁剪接线与随单上传', () => {
   it('无母图禁用；取消、切换目标后旧结果、换母图后旧结果均不改行图或发建档请求', async () => {
     const { wrapper, state } = await createPage()
-    expect(button(wrapper, '从母图裁剪').attributes('disabled')).toBeDefined()
+    expect((await imageMenuItem(wrapper, '从母图裁剪')).attributes('disabled')).toBeDefined()
+    // 关掉浮层，避免影响本用例后续对表格的操作
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
     const first = state.form.rows[0]
     first.image = '原行图'
     state.openCrop(first)
