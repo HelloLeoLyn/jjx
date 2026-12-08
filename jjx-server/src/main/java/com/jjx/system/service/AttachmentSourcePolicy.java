@@ -149,6 +149,12 @@ public class AttachmentSourcePolicy {
             "SELECT film_no FROM film WHERE film_id=?",
             "SELECT film_id FROM film WHERE film_no=?",
             null, null, false)),
+        // 拼版图（dev-20261209-001）：ID 实为 film_imposition.imposition_id；沿用 engineering:film 权限点，
+        // 写 :edit、读 :view，不新增权限。附件随拼版保留，换图新增附件、不删旧图。
+        Map.entry("film_imposition", new Source("engineering:film",
+            "SELECT imposition_no FROM film_imposition WHERE imposition_id=?",
+            "SELECT imposition_id FROM film_imposition WHERE imposition_no=?",
+            null, null, false)),
         // 样式图片（新模型 style，dev-20261202-013/014）：ID 实为 style.style_id；沿用 engineering:film 权限点。
         Map.entry("film-style", new Source("engineering:film",
             "SELECT style_no FROM style WHERE style_id=?",

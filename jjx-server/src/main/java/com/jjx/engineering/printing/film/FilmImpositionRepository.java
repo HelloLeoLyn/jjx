@@ -18,7 +18,8 @@ import java.util.*;
 public class FilmImpositionRepository {
     private final JdbcTemplate jdbc;
 
-    public record Imposition(long id, String no, String name, String status, int revision, String remark) {
+    public record Imposition(long id, String no, String name, String status, int revision, String remark,
+                             Long designFileId, String designFingerprint) {
         Map<String, Object> state() {
             var row = new LinkedHashMap<String, Object>();
             row.put("impositionId", id);
@@ -27,6 +28,8 @@ public class FilmImpositionRepository {
             row.put("status", status);
             row.put("revision", revision);
             row.put("remark", remark);
+            row.put("designFileId", designFileId);
+            row.put("designFingerprint", designFingerprint);
             return row;
         }
     }
@@ -56,11 +59,13 @@ public class FilmImpositionRepository {
 
     Imposition lock(long id) {
         var rows = jdbc.query(
-                "SELECT imposition_id,imposition_no,name,status,lock_version,remark"
+                "SELECT imposition_id,imposition_no,name,status,lock_version,remark,"
+                        + "design_file_id,design_fingerprint"
                         + " FROM film_imposition WHERE imposition_id=? FOR UPDATE",
                 (rs, n) -> new Imposition(rs.getLong("imposition_id"), rs.getString("imposition_no"),
                         rs.getString("name"), rs.getString("status"), rs.getInt("lock_version"),
-                        rs.getString("remark")),
+                        rs.getString("remark"), (Long) rs.getObject("design_file_id"),
+                        rs.getString("design_fingerprint")),
                 id);
         if (rows.isEmpty()) throw new BusinessException(404, "拼版不存在");
         return rows.getFirst();
@@ -84,6 +89,16 @@ public class FilmImpositionRepository {
                             + " VALUES(?,?,?,?,?,?,?,?,?,NOW(3))",
                     impositionId, line.styleId(), line.filmVersionId(), line.versionNo(),
                     line.x(), line.y(), line.rotation(), line.sortNo(), user);
+    }
+
+    /** 绑定拼版图：附件ID和绑定当刻的版式指纹一起落库；换图只改这两列，旧附件记录保留。 */
+    void bindDesign(Imposition before, long designFileId, String fingerprint, String user) {
+        if (jdbc.update(
+                        "UPDATE film_imposition SET design_file_id=?,design_fingerprint=?,"
+                                + "lock_version=lock_version+1,update_by=?,update_time=NOW(3)"
+                                + " WHERE imposition_id=? AND lock_version=?",
+                        designFileId, fingerprint, user, before.id(), before.revision())
+                != 1) throw new BusinessException(409, "拼版已变化，请刷新");
     }
 
     void changeStatus(Imposition before, String target, String user) {

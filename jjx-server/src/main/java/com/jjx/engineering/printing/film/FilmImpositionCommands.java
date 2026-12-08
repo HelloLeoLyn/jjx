@@ -21,6 +21,12 @@ public final class FilmImpositionCommands {
     /** 拼版启停：target 只接受 ACTIVE / DISABLED，停用后不能再出片但历史片保留。 */
     public record Status(String target, Integer expectedRevision, String reason) {}
 
+    /**
+     * 绑定拼版图（dev-20261209-001）：文件先走通用附件上传（bizType=film_imposition、bizId=拼版ID），
+     * 再按附件ID绑定；绑定即记录当前版式指纹。换图新增附件，不覆盖旧图。
+     */
+    public record Design(Long attachmentId, Integer expectedRevision, String reason) {}
+
     /** 按拼版出片：一次生成 quantity 张实体片，每张覆盖拼版全部行；force 仅用于确认重出。 */
     public record Issue(BigDecimal quantity, String unit, LocalDate dueDate, String remark,
                         String operationId, Boolean force, String forceReason) {

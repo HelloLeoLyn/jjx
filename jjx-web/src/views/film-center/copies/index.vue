@@ -6,7 +6,15 @@
       active="copies"
     />
 
-    <el-button type="primary" class="issue-button" :loading="issueLoading" @click="openIssue">新建底片 / 出片</el-button>
+    <div class="page-actions">
+      <el-button type="primary" class="issue-button" :loading="issueLoading" @click="openIssue">新建底片 / 出片</el-button>
+      <el-button class="issue-button" @click="openMaintenance">拼版维护</el-button>
+    </div>
+    <FilmImpositionMaintenanceDialog
+      v-model="maintenanceVisible"
+      :products="products"
+      @changed="onImpositionChanged"
+    />
     <AppDialog v-model="issueVisible" title="底片出片" width="min(1180px, 96vw)" destroy-on-close>
       <div v-loading="issueLoading">
         <el-form label-width="96px" class="issue-form">
@@ -55,6 +63,35 @@
                   :value="item.impositionId"
                 />
               </el-select>
+            </el-form-item>
+            <el-form-item v-if="issueImposition" label="拼版图">
+              <div class="issue-design">
+                <el-image
+                  v-if="issueImpositionDesignUrl"
+                  :src="issueImpositionDesignUrl"
+                  :preview-src-list="[issueImpositionDesignUrl]"
+                  preview-teleported
+                  fit="contain"
+                  class="issue-design-image"
+                />
+                <div v-else class="issue-design-image issue-design-empty">{{ issueImpositionDesignLabel }}</div>
+                <div class="issue-design-meta">
+                  <el-tag size="small" :type="designStatusEnum.getTagProps(issueImpositionDesignStatus).type">
+                    {{ issueImpositionDesignLabel }}
+                  </el-tag>
+                  <span v-if="issueImposition?.designWidth" class="muted">
+                    {{ issueImposition.designWidth }} × {{ issueImposition.designHeight }} px（仅供核对，不阻断）
+                  </span>
+                  <span v-if="issueImposition?.designName" class="muted">{{ issueImposition.designName }}</span>
+                </div>
+              </div>
+              <p v-if="issueImpositionDesignStatus === designStatusEnum.NONE.value" class="danger-text">
+                该拼版还没有拼版图，已禁止出片；请到「拼版维护」上传与当前版式一致的 PNG/JPG/TIFF 图片。
+              </p>
+              <p v-else-if="issueImpositionDesignStatus === designStatusEnum.STALE.value" class="danger-text">
+                拼版图与当前版式不一致（待更新），已禁止出片；请到「拼版维护」重新上传后再出片。
+              </p>
+              <p v-else class="muted">将使用这张拼版图出片，并写入实体片自己的设计图。</p>
             </el-form-item>
             <el-form-item label="出片数量">
               <el-input-number v-model="issueQuantity" :min="1" :max="5000" controls-position="right" />
@@ -117,7 +154,7 @@
           v-else
           type="primary"
           :loading="issueSubmitting"
-          :disabled="!issueImpositionId || !issueImpositionLines.length"
+          :disabled="!issueImpositionCanIssue"
           @click="submitImpositionIssue"
         >
           按拼版出片
@@ -223,6 +260,15 @@
           </el-descriptions-item>
           <el-descriptions-item label="来源版本">{{ detailVersionLabel }}</el-descriptions-item>
           <el-descriptions-item v-if="detailImpositionLabel" label="拼版">{{ detailImpositionLabel }}</el-descriptions-item>
+          <el-descriptions-item v-if="detailDesignUrl" label="设计图 / 拼版图">
+            <el-image
+              :src="detailDesignUrl"
+              :preview-src-list="[detailDesignUrl]"
+              preview-teleported
+              fit="contain"
+              class="detail-design-image"
+            />
+          </el-descriptions-item>
           <el-descriptions-item label="来源档案">{{ detailFilmLabel }}</el-descriptions-item>
           <el-descriptions-item label="请求单">{{ activeCopy.requestNo || '—' }}</el-descriptions-item>
           <el-descriptions-item label="登记时间">{{ activeCopy.createTime || '—' }}</el-descriptions-item>
@@ -276,10 +322,17 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
+import FilmImpositionMaintenanceDialog from '../components/FilmImpositionMaintenanceDialog.vue'
+import { attachmentApi } from '@/api/system/attachment'
 import { listProductPage } from '@/api/product'
 import { filmModelApi, filmVersionApi, parseFilmPlateSources } from '@/api/product/film'
 import type { FilmImpositionRow, FilmPlateRow, FilmPlateSource } from '@/api/product/film'
-import { FilmCopyStatusEnum as copyStatusEnum, FilmVersionStatusEnum as versionStatusEnum } from '@/enums/product/film'
+import {
+  FilmCopyStatusEnum as copyStatusEnum,
+  FilmImpositionDesignStatusEnum as designStatusEnum,
+  FilmImpositionStatusEnum as impositionStatusEnum,
+  FilmVersionStatusEnum as versionStatusEnum,
+} from '@/enums/product/film'
 import { ScreenPlateStatusEnum as plateStatusEnum } from '@/enums/engineering/resource'
 import { filmCenterStore } from '../mock'
 import { useFilmCenterNav } from '../nav'
@@ -307,6 +360,7 @@ interface CopyRow {
   impositionId?: number | null
   impositionNo?: string | null
   impositionName?: string | null
+  designFileId?: number | null
   requestId?: number | null
   requestNo?: string | null
   revision: number
@@ -380,6 +434,7 @@ function normalizeCopy(row: any): CopyRow {
     impositionId: row.impositionId != null ? Number(row.impositionId) : null,
     impositionNo: row.impositionNo || null,
     impositionName: row.impositionName || null,
+    designFileId: row.designFileId != null ? Number(row.designFileId) : null,
     revision: Number(row.revision ?? 0),
     covers: Array.isArray(row.covers)
       ? row.covers.map((cover: any) => ({
@@ -443,10 +498,39 @@ const issueImposition = ref<any>(null)
 const issueImpositionLines = computed<any[]>(() =>
   Array.isArray(issueImposition.value?.lines) ? issueImposition.value!.lines : [],
 )
+/** 拼版图状态（dev-20261209-001）：无图 / 待更新时禁止出片，后端同样 409 拦截。 */
+const issueImpositionDesignStatus = computed(() =>
+  String(issueImposition.value?.designStatus || designStatusEnum.NONE.value),
+)
+const issueImpositionDesignLabel = computed(() => designStatusEnum.getLabel(issueImpositionDesignStatus.value))
+const issueImpositionDesignUrl = computed(() => {
+  const fileId = issueImposition.value?.designFileId
+  if (!fileId) return ''
+  const name = String(issueImposition.value?.designName || '')
+  const type = String(issueImposition.value?.designContentType || '')
+  // 浏览器不渲染 TIFF：只显示状态与文件名，不伪造预览。
+  if (name && !/\.(png|jpe?g)$/i.test(name)) return ''
+  if (type && !['image/png', 'image/jpeg', 'image/jpg'].includes(type)) return ''
+  return attachmentApi.downloadUrl(Number(fileId))
+})
+const issueImpositionCanIssue = computed(() =>
+  !!issueImpositionId.value
+  && issueImpositionLines.value.length > 0
+  && issueImpositionDesignStatus.value === designStatusEnum.OK.value,
+)
+
+/* ---------- 拼版维护（dev-20261209-001） ---------- */
+const maintenanceVisible = ref(false)
+
+function openMaintenance() {
+  maintenanceVisible.value = true
+}
 
 function impositionLabel(row: FilmImpositionRow): string {
   const name = row.name ? ` ${row.name}` : ''
-  return `${row.impositionNo}${name} · ${row.productCount ?? 0} 产品 / ${row.lineCount ?? 0} 行`
+  const status = String(row.designStatus || designStatusEnum.NONE.value)
+  const designHint = status === designStatusEnum.OK.value ? '' : ` · ${designStatusEnum.getLabel(status)}`
+  return `${row.impositionNo}${name} · ${row.productCount ?? 0} 产品 / ${row.lineCount ?? 0} 行${designHint}`
 }
 
 function newOperationId(): string {
@@ -486,7 +570,11 @@ async function onIssueModeChange() {
 
 /** 拼版候选：只取启用中的拼版；出片时每行按自己的版本冻结。 */
 async function loadImpositions() {
-  const result: any = await filmModelApi.impositions({ status: 'ACTIVE', pageNum: 1, pageSize: 100 })
+  const result: any = await filmModelApi.impositions({
+    status: impositionStatusEnum.ACTIVE.value,
+    pageNum: 1,
+    pageSize: 100,
+  })
   impositions.value = (result?.data?.records || []).map((row: any) => ({
     ...row,
     impositionId: Number(row.impositionId),
@@ -494,10 +582,23 @@ async function loadImpositions() {
     revision: Number(row.revision ?? 0),
     lineCount: Number(row.lineCount ?? 0),
     productCount: Number(row.productCount ?? 0),
+    designStatus: String(row.designStatus || designStatusEnum.NONE.value),
+    designFileId: row.designFileId != null ? Number(row.designFileId) : null,
+    designFingerprint: row.designFingerprint ?? null,
   }))
   if (!impositions.value.some((row) => row.impositionId === issueImpositionId.value)) {
     issueImpositionId.value = null
     issueImposition.value = null
+  }
+}
+
+/** 拼版维护返回后刷新候选；当前选中的拼版重新取详情（图片/指纹可能已变）。 */
+async function onImpositionChanged() {
+  try {
+    await loadImpositions()
+    if (issueImpositionId.value) await onIssueImpositionChange()
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '拼版候选刷新失败')
   }
 }
 
@@ -668,6 +769,12 @@ async function submitImpositionIssue() {
     ElMessage.warning('该拼版没有可出片的色版行')
     return
   }
+  if (issueImpositionDesignStatus.value !== designStatusEnum.OK.value) {
+    ElMessage.warning(issueImpositionDesignStatus.value === designStatusEnum.NONE.value
+      ? '该拼版还没有拼版图，不能出片；请先上传拼版图'
+      : '拼版图与当前版式不一致（待更新），不能出片；请重新上传后再出片')
+    return
+  }
   const quantity = Number(issueQuantity.value)
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 5000) {
     ElMessage.warning('出片数量必须为 1 至 5000 的整数张')
@@ -755,6 +862,11 @@ const detailFilmLabel = computed(() => {
   const filmNo = film?.filmNo || activeCopy.value?.filmNo
   const filmName = film?.filmName || film?.name || activeCopy.value?.filmName
   return [filmNo, filmName].filter(Boolean).join(' ') || '—'
+})
+/** 实体片自己的设计图/拼版图（film_copy.design_file_id）：出片时由拼版图写入。 */
+const detailDesignUrl = computed(() => {
+  const fileId = detail.value?.designFileId ?? activeCopy.value?.designFileId
+  return fileId ? attachmentApi.downloadUrl(Number(fileId)) : ''
 })
 const detailCovers = computed(() => {
   const copy = activeCopy.value
@@ -899,6 +1011,10 @@ defineExpose({
   issueImpositionId,
   issueImposition,
   issueImpositionLines,
+  issueImpositionDesignStatus,
+  issueImpositionDesignLabel,
+  issueImpositionCanIssue,
+  maintenanceVisible,
   detailVisible,
   detail,
   detailVersionLabel,
@@ -908,19 +1024,64 @@ defineExpose({
   detailCovers,
   copyPlates,
   openIssue,
+  openMaintenance,
   loadIssueVersions,
   loadImpositions,
   onIssueImpositionChange,
+  onImpositionChanged,
   submitIssue,
   submitImpositionIssue,
   openDetail,
   receiveCopy,
+  detailDesignUrl,
 })
 </script>
 
 <style scoped>
+.page-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .issue-button {
   margin-bottom: 16px;
+}
+.issue-design {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.issue-design-image {
+  width: 132px;
+  height: 96px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 4px;
+  background: var(--el-fill-color-lighter);
+}
+.issue-design-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+.issue-design-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.detail-design-image {
+  width: 120px;
+  height: 86px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 4px;
+}
+.danger-text {
+  width: 100%;
+  margin: 4px 0 0;
+  color: var(--el-color-danger);
+  font-size: 12px;
+  line-height: 18px;
 }
 .issue-form {
   margin-bottom: 8px;

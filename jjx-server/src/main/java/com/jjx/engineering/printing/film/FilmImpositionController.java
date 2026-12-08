@@ -59,6 +59,17 @@ public class FilmImpositionController {
         return Result.success(service.changeStatus(impositionId, command));
     }
 
+    /**
+     * 绑定/更换拼版图（dev-20261209-001）：文件先经 /system/attachment/upload 上传
+     * （bizType=film_imposition、bizId=拼版ID），这里只按附件ID绑定并记录版式指纹；换图不覆盖旧图。
+     */
+    @PostMapping("/film-impositions/{impositionId}/design")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Map<String, Object>> design(@PathVariable long impositionId,
+                                              @RequestBody FilmImpositionCommands.Design command) {
+        return Result.success(service.bindDesign(impositionId, command));
+    }
+
     /** 按拼版出片：一次生成 quantity 张实体片，每张覆盖拼版全部行，每行按自己的版本冻结。 */
     @PostMapping("/film-impositions/{impositionId}/requests")
     @SaCheckPermission("engineering:film:edit")

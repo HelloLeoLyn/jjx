@@ -74,6 +74,18 @@ export interface FilmImpositionRow {
   productLabels?: string
   createBy?: string | null
   createTime?: string | null
+  /** 拼版图附件ID（dev-20261209-001）；出片时写入实体片自己的 design_file_id。 */
+  designFileId?: number | null
+  /** 绑定拼版图时的版式指纹；与当前行重算值不一致即待更新。 */
+  designFingerprint?: string | null
+  /** NONE 无图 / STALE 待更新 / OK 已就绪，后端派生。 */
+  designStatus?: string
+  designPendingUpdate?: boolean
+  /** 详情附带的图片元数据，只用于尺寸提示，不阻断。 */
+  designName?: string | null
+  designWidth?: number | null
+  designHeight?: number | null
+  designContentType?: string | null
   lines?: FilmImpositionLine[]
   products?: { productId: number; productCode: string; productName: string }[]
 }
@@ -241,6 +253,14 @@ export const filmModelApi = {
   /** 拼版启停：target = ACTIVE / DISABLED，停用后不能再出片。 */
   changeImpositionStatus: (impositionId: number, data: { target: string; expectedRevision: number; reason?: string }) =>
     request.post(`/engineering/printing/film-impositions/${impositionId}/status`, data),
+  /**
+   * 绑定/更换拼版图（dev-20261209-001）：文件先经 /system/attachment/upload 上传
+   * （bizType=film_imposition、bizId=拼版ID），这里只传附件ID；后端记录当前版式指纹，换图不覆盖旧图。
+   */
+  bindImpositionDesign: (
+    impositionId: number,
+    data: { attachmentId: number; expectedRevision?: number; reason?: string },
+  ) => request.post(`/engineering/printing/film-impositions/${impositionId}/design`, data),
   /** 按拼版出片：一次生成 quantity 张，每张覆盖拼版全部行，每行按自己的版本冻结（dev-20261208-160）。 */
   issueImposition: (
     impositionId: number,

@@ -70,6 +70,24 @@ class AttachmentSourcePolicyTest {
         }
     }
     @Test
+    void filmImpositionDesignUsesFilmPermissions() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForList(contains("FROM film_imposition"), eq(String.class), eq(7L)))
+                .thenReturn(List.of("IM-2612-0001"));
+        AttachmentSourcePolicy policy = new AttachmentSourcePolicy(jdbc);
+        try (MockedStatic<StpUtil> auth = mockStatic(StpUtil.class)) {
+            auth.when(StpUtil::isLogin).thenReturn(true);
+            assertEquals("IM-2612-0001", policy.check("film_imposition", 7L, true));
+            auth.verify(() -> StpUtil.checkPermission("engineering:film:edit"));
+            assertEquals("IM-2612-0001", policy.check("film_imposition", 7L, false));
+            auth.verify(() -> StpUtil.checkPermission("engineering:film:view"));
+            assertFalse(policy.canRead("film_imposition", 7L));
+            auth.when(() -> StpUtil.hasPermission("engineering:film:view")).thenReturn(true);
+            assertTrue(policy.canRead("film_imposition", 7L));
+        }
+    }
+
+    @Test
     void receiptUsesDocumentPermissionsAndPurchaseInboundIdentity() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         when(jdbc.queryForList(contains("source_type='PURCHASE'"), eq(String.class), eq(88L)))

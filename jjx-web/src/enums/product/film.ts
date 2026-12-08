@@ -141,6 +141,28 @@ export const StyleStatusEnum = createNamedEnum(
   { type: 'info' },
 )
 
+/** 拼版启停状态（film_imposition.status，dev-20261208-160）：停用后不能再出片，历史片保留。 */
+export const FilmImpositionStatusEnum = createNamedEnum(
+  {
+    ACTIVE: { value: 'ACTIVE', label: '启用', tagProps: { type: 'success' } },
+    DISABLED: { value: 'DISABLED', label: '停用', tagProps: { type: 'info' } },
+  },
+  { type: 'info' },
+)
+
+/**
+ * 拼版图状态（dev-20261209-001）：后端按 design_fingerprint 与当前版式重算比对派生。
+ * NONE 无图；STALE 图已绑定但版式已变化（待更新）；OK 图与当前版式一致，可出片。
+ */
+export const FilmImpositionDesignStatusEnum = createNamedEnum(
+  {
+    NONE: { value: 'NONE', label: '无图', tagProps: { type: 'danger' } },
+    STALE: { value: 'STALE', label: '待更新', tagProps: { type: 'warning' } },
+    OK: { value: 'OK', label: '已就绪', tagProps: { type: 'success' } },
+  },
+  { type: 'info' },
+)
+
 /** 新建档案/路线绑定可选状态：草稿与启用；停用、作废不再进入新绑定（后端 FilmEngineeringQuery.bindable）。 */
 export const FILM_STYLE_BINDABLE_STATUSES: readonly string[] = [
   StyleStatusEnum.DRAFT.value,

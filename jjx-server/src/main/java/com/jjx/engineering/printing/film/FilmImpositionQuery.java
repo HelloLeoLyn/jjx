@@ -43,7 +43,9 @@ public class FilmImpositionQuery {
         pageArgs.add(offset);
         var rows = jdbc.queryForList("""
             SELECT i.imposition_id AS impositionId,i.imposition_no AS impositionNo,i.name,i.status,
-                   i.lock_version AS revision,i.remark,i.create_by AS createBy,i.create_time AS createTime
+                   i.lock_version AS revision,i.remark,i.design_file_id AS designFileId,
+                   i.design_fingerprint AS designFingerprint,i.create_by AS createBy,
+                   i.create_time AS createTime
               FROM film_imposition i
             """ + where + " ORDER BY i.imposition_id DESC LIMIT ? OFFSET ?", pageArgs.toArray());
         enrich(rows);
@@ -57,8 +59,9 @@ public class FilmImpositionQuery {
     Map<String, Object> header(long id) {
         var rows = jdbc.queryForList("""
             SELECT imposition_id AS impositionId,imposition_no AS impositionNo,name,status,
-                   lock_version AS revision,remark,create_by AS createBy,create_time AS createTime,
-                   update_by AS updateBy,update_time AS updateTime
+                   lock_version AS revision,remark,design_file_id AS designFileId,
+                   design_fingerprint AS designFingerprint,create_by AS createBy,
+                   create_time AS createTime,update_by AS updateBy,update_time AS updateTime
               FROM film_imposition WHERE imposition_id=?
             """, id);
         return rows.isEmpty() ? null : rows.getFirst();
@@ -101,6 +104,20 @@ public class FilmImpositionQuery {
               LEFT JOIN product p ON p.product_id=s.product_id
              WHERE l.imposition_id=? ORDER BY l.sort_no,l.line_id
             """, impositionId);
+    }
+
+    /**
+     * 版式指纹用行（dev-20261209-001）：只读 film_imposition_line 单表，按拼版ID批量 IN；
+     * 列表页一次取当页全部行，避免逐拼版查询。字段与 fingerprint 口径一一对应。
+     */
+    List<Map<String, Object>> layoutLines(java.util.Collection<Long> impositionIds) {
+        if (impositionIds == null || impositionIds.isEmpty()) return List.of();
+        return jdbc.queryForList("""
+            SELECT imposition_id AS impositionId,line_id AS lineId,style_id AS styleId,
+                   film_version_id AS filmVersionId,x,y,rotation,sort_no AS sortNo
+              FROM film_imposition_line
+             WHERE imposition_id IN (""" + FilmQuery.marks(impositionIds.size())
+                + ") ORDER BY imposition_id,sort_no,line_id", impositionIds.toArray());
     }
 
     /** 可用底片快照：重复出片判定按「行身份 + 版本」签名比对，历史片快照不被当前拼版行改写。 */

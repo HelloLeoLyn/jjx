@@ -76,6 +76,8 @@ const impositionRow = {
   lineCount: 5,
   productCount: 2,
   productLabels: 'YL-001-MEOO 抽屉盒 / YL-002-MEOO 手提袋',
+  designFileId: 501,
+  designStatus: 'OK',
 }
 
 function cover(styleId: number, styleNo: string, productId: number, productCode: string, productName: string) {
@@ -96,6 +98,7 @@ function impositionCopyRow(overrides: Record<string, unknown> = {}) {
     impositionId: 7,
     impositionNo: 'IM-2612-0001',
     impositionName: '双产品拼版',
+    designFileId: 501,
     requestId: null,
     requestNo: null,
     revision: 0,
@@ -163,7 +166,15 @@ beforeEach(() => {
   })
   api.impositions.mockReset().mockResolvedValue({ data: { records: [impositionRow], total: 1 } })
   api.impositionDetail.mockReset().mockResolvedValue({
-    data: { ...impositionRow, lines: impositionLines },
+    data: {
+      ...impositionRow,
+      designFileId: 501,
+      designStatus: 'OK',
+      designName: '拼版图.png',
+      designWidth: 1200,
+      designHeight: 800,
+      lines: impositionLines,
+    },
   })
   api.versions.mockReset().mockResolvedValue({ data: { records: [{ versionId: 12, versionNo: 6, status: 'PUBLISHED' }] } })
   api.versionDetail.mockReset().mockResolvedValue({
@@ -214,6 +225,54 @@ describe('底片页按拼版出片', () => {
     expect(payload.operationId).toBeTruthy()
     expect(payload.styleIds).toBeUndefined()
     expect(api.issueVersion).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('拼版无图时禁用出片并明确提示先上传', async () => {
+    api.impositionDetail.mockResolvedValue({
+      data: { ...impositionRow, designFileId: null, designStatus: 'NONE', lines: impositionLines },
+    })
+    const wrapper = mount(Copies, { global })
+    await flushPromises()
+    const state = stateOf(wrapper)
+
+    await state.openIssue()
+    await flushPromises()
+    state.issueMode = 'imposition'
+    state.issueImpositionId = 7
+    await state.onIssueImpositionChange()
+    await flushPromises()
+
+    expect(state.issueImpositionDesignStatus).toBe('NONE')
+    expect(state.issueImpositionCanIssue).toBe(false)
+    expect(wrapper.text()).toContain('该拼版还没有拼版图')
+    await state.submitImpositionIssue()
+    await flushPromises()
+    expect(api.issueImposition).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('版式指纹不一致（待更新）时禁用出片并提示重传', async () => {
+    api.impositionDetail.mockResolvedValue({
+      data: { ...impositionRow, designFileId: 501, designStatus: 'STALE', lines: impositionLines },
+    })
+    const wrapper = mount(Copies, { global })
+    await flushPromises()
+    const state = stateOf(wrapper)
+
+    await state.openIssue()
+    await flushPromises()
+    state.issueMode = 'imposition'
+    state.issueImpositionId = 7
+    await state.onIssueImpositionChange()
+    await flushPromises()
+
+    expect(state.issueImpositionDesignStatus).toBe('STALE')
+    expect(state.issueImpositionCanIssue).toBe(false)
+    expect(wrapper.text()).toContain('待更新')
+    await state.submitImpositionIssue()
+    await flushPromises()
+    expect(api.issueImposition).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

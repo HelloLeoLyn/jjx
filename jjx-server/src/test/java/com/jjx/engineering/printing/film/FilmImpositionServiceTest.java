@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.framework.common.RedisSequenceService;
+import com.jjx.system.domain.entity.SysAttachment;
+import com.jjx.system.service.ISysAttachmentService;
 import com.jjx.system.utils.SecurityUtils;
 
 import org.junit.jupiter.api.*;
@@ -32,8 +34,11 @@ class FilmImpositionServiceTest {
     private StyleDeletionRepository styleLocks;
     private MaintenanceAuditRepository audit;
     private RedisSequenceService numbers;
+    private ISysAttachmentService attachments;
     private FilmImpositionService service;
     private MockedStatic<SecurityUtils> security;
+
+    private static final long DESIGN_FILE = 7001L;
 
     @BeforeEach
     void setUp() {
@@ -44,12 +49,14 @@ class FilmImpositionServiceTest {
         styleLocks = mock(StyleDeletionRepository.class);
         audit = mock(MaintenanceAuditRepository.class);
         numbers = mock(RedisSequenceService.class);
-        service = new FilmImpositionService(impositions, query, copies, versions, styleLocks, audit, numbers);
+        attachments = mock(ISysAttachmentService.class);
+        service = new FilmImpositionService(impositions, query, copies, versions, styleLocks, audit, numbers,
+                attachments);
         security = mockStatic(SecurityUtils.class);
         security.when(SecurityUtils::getUsername).thenReturn("tester");
         when(audit.receipt(anyString())).thenReturn(null);
         when(impositions.lock(7L)).thenReturn(new FilmImpositionRepository.Imposition(
-                7L, "IM-2612-0001", "双产品拼版", "ACTIVE", 0, null));
+                7L, "IM-2612-0001", "双产品拼版", "ACTIVE", 0, null, null, null));
         when(styleLocks.lockStatuses(anyCollection())).thenReturn(Map.of(
                 11L, "ACTIVE", 12L, "ACTIVE", 13L, "ACTIVE", 21L, "ACTIVE", 22L, "ACTIVE"));
         when(numbers.generateBusinessNumberByType(anyString(), anyString(), anyString(), anyInt()))
@@ -73,6 +80,13 @@ class FilmImpositionServiceTest {
                 line(3, 13, 31, 2, 1, "ST-13", "YL-001-MEOO", "抽屉盒", 160),
                 line(4, 21, 32, 3, 2, "ST-21", "YL-002-MEOO", "手提袋", 0),
                 line(5, 22, 32, 3, 2, "ST-22", "YL-002-MEOO", "手提袋", 80)));
+    }
+
+    /** 拼版图已绑定且指纹与当前行一致：出片前置条件。 */
+    private void stubDesign() {
+        String fingerprint = FilmImpositionService.designFingerprint(query.lines(7L));
+        when(impositions.lock(7L)).thenReturn(new FilmImpositionRepository.Imposition(
+                7L, "IM-2612-0001", "双产品拼版", "ACTIVE", 0, null, DESIGN_FILE, fingerprint));
     }
 
     private static Map<String, Object> line(long lineId, long styleId, long versionId, int versionNo,
@@ -133,6 +147,7 @@ class FilmImpositionServiceTest {
     @Test
     void issueFreezesEachLineVersionAndCoversEveryStyle() throws Exception {
         stubLines();
+        stubDesign();
         when(query.usableCopies(7L)).thenReturn(List.of());
 
         var result = service.issue(7L, issue("op-1", 2));
@@ -150,11 +165,12 @@ class FilmImpositionServiceTest {
 
         var snapshot = ArgumentCaptor.forClass(Object.class);
         verify(copies, times(2)).createImpositionCopy(anyString(), eq(7L),
-                eq(null), snapshot.capture(), eq(FilmLifecycleEnums.CopyStatus.AVAILABLE), eq("tester"));
+                eq(DESIGN_FILE), snapshot.capture(), eq(FilmLifecycleEnums.CopyStatus.AVAILABLE), eq("tester"));
         var frozen = JSON.readTree(MaintenanceAuditRepository.json(snapshot.getValue()));
         assertEquals("FILM_IMPOSITION", frozen.path("model").asText());
         assertEquals(7, frozen.path("impositionId").asLong());
         assertEquals("IM-2612-0001", frozen.path("impositionNo").asText());
+        assertEquals(DESIGN_FILE, frozen.path("designFileId").asLong());
         assertEquals(SIGNATURE, frozen.path("linesSignature").asText());
         var lines = frozen.path("lines");
         assertEquals(5, lines.size());
@@ -175,6 +191,7 @@ class FilmImpositionServiceTest {
     @Test
     void sameSignatureNeedsForceReasonBeforeReissue() throws Exception {
         stubLines();
+        stubDesign();
         String snapshot = MaintenanceAuditRepository.json(Map.of("linesSignature", SIGNATURE));
         when(query.usableCopies(7L)).thenReturn(List.of(
                 Map.of("copyNo", "FC-2612-0009", "contentSnapshot", snapshot)));
@@ -196,6 +213,7 @@ class FilmImpositionServiceTest {
     @Test
     void sameOperationIdReplaysPreviousResult() {
         stubLines();
+        stubDesign();
         when(query.usableCopies(7L)).thenReturn(List.of());
         var first = service.issue(7L, issue("op-5", 1));
         assertEquals(List.of(900L), first.get("copyIds"));
@@ -214,7 +232,7 @@ class FilmImpositionServiceTest {
     @Test
     void disabledImpositionCannotIssue() {
         when(impositions.lock(7L)).thenReturn(new FilmImpositionRepository.Imposition(
-                7L, "IM-2612-0001", "双产品拼版", "DISABLED", 1, null));
+                7L, "IM-2612-0001", "双产品拼版", "DISABLED", 1, null, null, null));
         var error = assertThrows(BusinessException.class, () -> service.issue(7L, issue("op-6", 1)));
         assertTrue(error.getMessage().contains("拼版已停用"));
         verify(copies, never()).createImpositionCopy(anyString(), anyLong(), any(), any(), any(), anyString());
@@ -231,7 +249,10 @@ class FilmImpositionServiceTest {
         assertTrue(duplicate.getMessage().contains("不能重复加入拼版"));
 
         when(impositions.create(anyString(), any(), any(), eq("tester"))).thenReturn(7L);
-        when(query.detail(7L)).thenReturn(Map.of("impositionId", 7L, "impositionNo", "IM-2612-0001"));
+        var createdDetail = new LinkedHashMap<String, Object>();
+        createdDetail.put("impositionId", 7L);
+        createdDetail.put("impositionNo", "IM-2612-0001");
+        when(query.detail(7L)).thenReturn(createdDetail);
         var created = service.create(new FilmImpositionCommands.Save("双产品拼版", "说明", List.of(
                 new FilmImpositionCommands.LineInput(21L, 32L, new BigDecimal("12.5"), BigDecimal.ZERO, 90, 2),
                 new FilmImpositionCommands.LineInput(11L, 31L, BigDecimal.ZERO, new BigDecimal("9"), null, 1)), null));
@@ -249,6 +270,103 @@ class FilmImpositionServiceTest {
         var second = (FilmImpositionRepository.Line) lines.getValue().get(1);
         assertEquals(90, second.rotation());
         assertEquals(0, new BigDecimal("12.5").compareTo(second.x()));
+    }
+
+    @Test
+    void issueRequiresDesignImage() {
+        stubLines();
+        when(query.usableCopies(7L)).thenReturn(List.of());
+        var error = assertThrows(BusinessException.class, () -> service.issue(7L, issue("op-no-design", 1)));
+        assertEquals(409, error.getCode());
+        assertTrue(error.getMessage().contains("请先上传拼版图"));
+        verify(copies, never()).createImpositionCopy(anyString(), anyLong(), any(), any(), any(), anyString());
+    }
+
+    @Test
+    void issueBlocksWhenDesignFingerprintDoesNotMatchCurrentLayout() {
+        stubLines();
+        when(query.usableCopies(7L)).thenReturn(List.of());
+        when(impositions.lock(7L)).thenReturn(new FilmImpositionRepository.Imposition(
+                7L, "IM-2612-0001", "双产品拼版", "ACTIVE", 0, null, DESIGN_FILE,
+                "0000000000000000000000000000000000000000000000000000000000000000"));
+        var error = assertThrows(BusinessException.class, () -> service.issue(7L, issue("op-stale", 1)));
+        assertEquals(409, error.getCode());
+        assertTrue(error.getMessage().contains("待更新"));
+        verify(copies, never()).createImpositionCopy(anyString(), anyLong(), any(), any(), any(), anyString());
+    }
+
+    @Test
+    void designStatusIsDerivedFromStoredFingerprint() {
+        stubLines();
+        var lines = query.lines(7L);
+        String current = FilmImpositionService.designFingerprint(lines);
+        assertEquals("NONE", FilmImpositionService.designStatus(null, null, lines));
+        assertEquals("STALE", FilmImpositionService.designStatus(DESIGN_FILE, null, lines));
+        assertEquals("STALE", FilmImpositionService.designStatus(DESIGN_FILE, "old", lines));
+        assertEquals("OK", FilmImpositionService.designStatus(DESIGN_FILE, current, lines));
+    }
+
+    @Test
+    void bindDesignStoresCurrentFingerprintAndAuditsOldAndNewAttachment() {
+        stubLines();
+        var file = new SysAttachment();
+        file.setId(501L);
+        file.setBizType("film_imposition");
+        file.setBizId(7L);
+        file.setFileName("拼版图.png");
+        file.setFileType("image/png");
+        when(attachments.getById(501L)).thenReturn(file);
+        String fingerprint = FilmImpositionService.designFingerprint(query.lines(7L));
+        var detail = new LinkedHashMap<String, Object>();
+        detail.put("impositionId", 7L);
+        detail.put("impositionNo", "IM-2612-0001");
+        detail.put("designFileId", 501L);
+        detail.put("designFingerprint", fingerprint);
+        when(query.detail(7L)).thenReturn(detail);
+
+        var result = service.bindDesign(7L, new FilmImpositionCommands.Design(501L, 0, "客户改版"));
+
+        assertEquals(501L, result.get("designFileId"));
+        verify(impositions).bindDesign(any(FilmImpositionRepository.Imposition.class), eq(501L),
+                eq(fingerprint), eq("tester"));
+        verify(audit).object(eq("FILM_IMPOSITION"), eq(7L), eq("DESIGN_UPLOAD"), anyMap(), anyMap(),
+                contains("旧附件 无 → 新附件 #501"), eq("tester"), isNull());
+    }
+
+    @Test
+    void bindDesignRequiresReasonWhenReplacingExistingImage() {
+        stubLines();
+        when(impositions.lock(7L)).thenReturn(new FilmImpositionRepository.Imposition(
+                7L, "IM-2612-0001", "双产品拼版", "ACTIVE", 0, null, 501L, "old"));
+        var file = new SysAttachment();
+        file.setId(502L);
+        file.setBizType("film_imposition");
+        file.setBizId(7L);
+        file.setFileName("拼版图2.png");
+        file.setFileType("image/png");
+        when(attachments.getById(502L)).thenReturn(file);
+
+        var error = assertThrows(BusinessException.class,
+                () -> service.bindDesign(7L, new FilmImpositionCommands.Design(502L, 0, " ")));
+        assertTrue(error.getMessage().contains("换图必须填写原因"));
+        verify(impositions, never()).bindDesign(any(), anyLong(), anyString(), anyString());
+    }
+
+    @Test
+    void bindDesignRejectsNonImageAttachment() {
+        stubLines();
+        var file = new SysAttachment();
+        file.setId(502L);
+        file.setBizType("film_imposition");
+        file.setBizId(7L);
+        file.setFileName("拼版图.pdf");
+        file.setFileType("application/pdf");
+        when(attachments.getById(502L)).thenReturn(file);
+
+        var error = assertThrows(BusinessException.class,
+                () -> service.bindDesign(7L, new FilmImpositionCommands.Design(502L, 0, null)));
+        assertTrue(error.getMessage().contains("PNG/JPG/TIFF"));
+        verify(impositions, never()).bindDesign(any(), anyLong(), anyString(), anyString());
     }
 
     @Test

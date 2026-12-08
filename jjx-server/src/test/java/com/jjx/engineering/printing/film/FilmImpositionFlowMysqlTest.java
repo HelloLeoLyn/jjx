@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.framework.common.RedisSequenceService;
+import com.jjx.system.service.ISysAttachmentService;
 import com.jjx.system.utils.SecurityUtils;
 
 import org.junit.jupiter.api.*;
@@ -59,8 +60,12 @@ class FilmImpositionFlowMysqlTest {
                 url + schema + "?useSSL=false&allowPublicKeyRetrieval=true",
                 System.getenv().getOrDefault("DB_USER", "root"),
                 System.getenv().getOrDefault("DB_PASS", "123456")));
-        try (var connection = db.getDataSource().getConnection()) {
-            ScriptUtils.executeSqlScript(connection, new FileSystemResource(migrationFile()));
+        for (String migration : List.of("466_film_imposition.sql", "467_film_imposition_design.sql")) {
+            Path path = migrationFile(migration);
+            if (path == null) continue;
+            try (var connection = db.getDataSource().getConnection()) {
+                ScriptUtils.executeSqlScript(connection, new FileSystemResource(path));
+            }
         }
         // 两个产品：YL-001-MEOO 三个色版行、YL-002-MEOO 四个色版行（拼版取其中两行）。
         db.update("INSERT INTO product(product_id,product_code,product_name) VALUES"
@@ -94,7 +99,8 @@ class FilmImpositionFlowMysqlTest {
                 new FilmVersionSnapshot(JSON));
         service = new FilmImpositionService(new FilmImpositionRepository(db), new FilmImpositionQuery(db),
                 new FilmCopyLifecycleRepository(db), versions, new StyleDeletionRepository(db),
-                new MaintenanceAuditRepository(db), numbers);
+                new MaintenanceAuditRepository(db), numbers, mock(ISysAttachmentService.class));
+        bindDesignFingerprint();
         plates = new FilmPlateService(new FilmEngineeringQuery(db), repository,
                 new FilmEngineeringService(new FilmQuery(db), repository, JSON), JSON);
     }
@@ -128,15 +134,22 @@ class FilmImpositionFlowMysqlTest {
                 + " VALUES(?,?,?,?,?,'tester')", versionId, masterId, versionNo, status, content.toString());
     }
 
-    static Path migrationFile() {
-        List<String> files = List.of("jjx-docs/sql/migrations/466_film_imposition.sql",
-                "jjx-docs/sql/migrations/applied/466_film_imposition.sql");
+    /** 拼版图已上传且指纹与当前行一致；测试直接写两列，模拟上传绑定结果。 */
+    static void bindDesignFingerprint() {
+        String fingerprint = FilmImpositionService.designFingerprint(new FilmImpositionQuery(db).lines(7L));
+        db.update("UPDATE film_imposition SET design_file_id=?,design_fingerprint=? WHERE imposition_id=7",
+                9001L, fingerprint);
+    }
+
+    static Path migrationFile(String name) {
+        List<String> files = List.of("jjx-docs/sql/migrations/" + name,
+                "jjx-docs/sql/migrations/applied/" + name);
         for (Path base : List.of(Path.of(System.getProperty("jjx.repo.root", ".")), Path.of(".."), Path.of(".")))
             for (String file : files) {
                 Path path = base.resolve(file).normalize();
                 if (Files.isRegularFile(path)) return path;
             }
-        throw new IllegalStateException("找不到迁移文件 466_film_imposition.sql");
+        return null;
     }
 
     @AfterAll
@@ -156,9 +169,10 @@ class FilmImpositionFlowMysqlTest {
         assertEquals(2L, issued.get("productCount"));
         long firstCopy = ((List<Long>) issued.get("copyIds")).getFirst();
 
-        var copy = db.queryForMap("SELECT film_id,imposition_id,status,content_snapshot FROM film_copy WHERE copy_id=?", firstCopy);
+        var copy = db.queryForMap("SELECT film_id,imposition_id,design_file_id,status,content_snapshot FROM film_copy WHERE copy_id=?", firstCopy);
         assertNull(copy.get("film_id"));
         assertEquals(7L, ((Number) copy.get("imposition_id")).longValue());
+        assertEquals(9001L, ((Number) copy.get("design_file_id")).longValue());
         assertEquals("AVAILABLE", copy.get("status"));
         var firstSnapshot = JSON.readTree(String.valueOf(copy.get("content_snapshot")));
         var lines = firstSnapshot.path("lines");
@@ -191,6 +205,11 @@ class FilmImpositionFlowMysqlTest {
         db.update("UPDATE film_version SET status='SUPERSEDED' WHERE version_id=32");
         insertVersion(33, 52, 4, "PUBLISHED", 2, 102, "FL-102", List.of(21L, 22L, 23L, 24L));
         db.update("UPDATE film_imposition_line SET film_version_id=33,version_no=4 WHERE imposition_id=7 AND style_id=21");
+        // 版式变了、拼版图还是旧图：必须 409 拦下，不允许用旧图出片。
+        var stale = assertThrows(com.jjx.common.exception.BusinessException.class, () -> service.issue(7L,
+                new FilmImpositionCommands.Issue(BigDecimal.ONE, "张", null, "旧图", "op-B0", null, null)));
+        assertTrue(stale.getMessage().contains("待更新"));
+        bindDesignFingerprint();
         var reissued = service.issue(7L, new FilmImpositionCommands.Issue(
                 BigDecimal.ONE, "张", null, "升版后重出", "op-B", null, null));
         long secondCopy = ((List<Long>) reissued.get("copyIds")).getFirst();

@@ -5,6 +5,8 @@ import static com.jjx.engineering.printing.film.FilmLifecycleEnums.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.framework.common.RedisSequenceService;
+import com.jjx.system.domain.entity.SysAttachment;
+import com.jjx.system.service.ISysAttachmentService;
 import com.jjx.system.utils.SecurityUtils;
 
 import lombok.RequiredArgsConstructor;
@@ -20,6 +22,7 @@ import java.util.*;
  * 菲林拼版（任务码 dev-20261208-160）：拼版属实物层，行 = 产品色版行 + 来源版本 + 版面位置。
  * 按拼版出片时每行冻结自己的已发布版本；之后改色/升版不改写已出片（快照自包含，不追最新）。
  * 出片防重口径与单产品版本出片一致（dev-20261208-160）：同拼版同版本组合已有可用底片时拦截，确需重出须填原因。
+ * 拼版图（dev-20261209-001）：每张拼版维护一张图，保存/出片按版式指纹重算比对；出片强制有图且一致，图写入 film_copy。
  */
 @Service
 @RequiredArgsConstructor
@@ -30,6 +33,9 @@ public class FilmImpositionService {
     static final String BIZ_TYPE = "PRINT_IMPOSITION";
     private static final int MAX_LINES = 50;
 
+    /** 拼版图状态（派生，不落库）：NONE=无图；STALE=图已绑定但当前版式与指纹不一致（待更新）；OK=可出片。 */
+    enum DesignStatus { NONE, OK, STALE }
+
     private final FilmImpositionRepository impositions;
     private final FilmImpositionQuery query;
     private final FilmCopyLifecycleRepository copies;
@@ -37,6 +43,10 @@ public class FilmImpositionService {
     private final StyleDeletionRepository styleLocks;
     private final MaintenanceAuditRepository audit;
     private final RedisSequenceService numbers;
+    private final ISysAttachmentService attachments;
+
+    /** 拼版图业务来源（通用附件表 biz_type）；权限沿用 engineering:film:edit / view。 */
+    static final String DESIGN_BIZ_TYPE = "film_imposition";
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> create(FilmImpositionCommands.Save input) {
@@ -49,7 +59,7 @@ public class FilmImpositionService {
                 numbers.generateBusinessNumberByType("PRINT_IMPOSITION", "IM-", "yyMM'-'", 4),
                 name, remark, user);
         impositions.replaceLines(id, lines, user);
-        return query.detail(id);
+        return detail(id);
     }
 
     /** 编辑拼版：整体替换行；已出片快照不受影响（快照自带行身份与版本号）。 */
@@ -64,7 +74,7 @@ public class FilmImpositionService {
         var lines = validatedLines(input.lines());
         impositions.updateHeader(before, name, remark, user);
         impositions.replaceLines(id, lines, user);
-        return query.detail(id);
+        return detail(id);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
@@ -83,12 +93,53 @@ public class FilmImpositionService {
         return result;
     }
 
+    /**
+     * 绑定/更换拼版图（dev-20261209-001）：文件已由通用附件上传（bizType=film_imposition、bizId=拼版ID）；
+     * 绑定当刻把当前版式指纹写入 design_fingerprint，之后保存拼版或出片都按同一口径重算比对。
+     * 换图只新增附件、不删除旧图，并在维护履历记录旧/新附件ID、操作人、时间与原因。
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> bindDesign(long id, FilmImpositionCommands.Design input) {
+        check(input != null && input.attachmentId() != null && input.attachmentId() > 0, "请先上传拼版图");
+        String user = user();
+        var before = impositions.lock(id);
+        if (input.expectedRevision() != null) revision(input.expectedRevision(), before.revision());
+        var rows = query.lines(id);
+        check(!rows.isEmpty(), "拼版没有色版行，不能绑定拼版图");
+        SysAttachment file = attachments.getById(input.attachmentId());
+        check(file != null && !Boolean.TRUE.equals(file.getDeleted()), "拼版图附件不存在，请重新上传");
+        check(DESIGN_BIZ_TYPE.equals(file.getBizType()) && file.getBizId() != null && file.getBizId() == id,
+                "拼版图附件不属于该拼版");
+        requireDesignImage(file);
+        String fingerprint = designFingerprint(rows);
+        String reason = text(input.reason(), 200, "换图原因");
+        if (before.designFileId() != null) check(reason != null, "换图必须填写原因");
+        impositions.bindDesign(before, file.getId(), fingerprint, user);
+
+        var beforeState = new LinkedHashMap<String, Object>();
+        beforeState.put("designFileId", before.designFileId());
+        beforeState.put("designFingerprint", before.designFingerprint());
+        var afterState = new LinkedHashMap<String, Object>();
+        afterState.put("designFileId", file.getId());
+        afterState.put("designFingerprint", fingerprint);
+        String description = (before.designFileId() == null ? "上传拼版图" : "更换拼版图")
+                + "：旧附件 " + (before.designFileId() == null ? "无" : "#" + before.designFileId())
+                + " → 新附件 #" + file.getId()
+                + (reason == null ? "（未填原因）" : "；原因：" + reason);
+        audit.object("FILM_IMPOSITION", id,
+                before.designFileId() == null ? "DESIGN_UPLOAD" : "DESIGN_REPLACE",
+                beforeState, afterState, description, user, null);
+        return detail(id);
+    }
+
     @Transactional(readOnly = true)
     public Map<String, Object> page(String keyword, String status, Long productId, Integer pageNum,
                                     Integer pageSize) {
         int page = pageNum == null || pageNum < 1 ? 1 : pageNum;
         int size = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 100);
-        var result = new LinkedHashMap<>(query.page(keyword, status, productId, size, (page - 1) * size));
+        var pageResult = query.page(keyword, status, productId, size, (page - 1) * size);
+        decorateDesign(pageResult);
+        var result = new LinkedHashMap<>(pageResult);
         result.put("pageNum", page);
         result.put("pageSize", size);
         return result;
@@ -98,6 +149,8 @@ public class FilmImpositionService {
     public Map<String, Object> detail(long id) {
         var detail = query.detail(id);
         if (detail == null) throw new BusinessException(404, "拼版不存在");
+        decorateDesign(detail, linesOf(detail));
+        attachDesignMetadata(detail);
         return detail;
     }
 
@@ -144,13 +197,21 @@ public class FilmImpositionService {
         if (again != null) return again;
         requireIssueable(rows, statuses);
 
+        // 出片强制校验拼版图（dev-20261209-001）：无图或图记录指纹与当前版式不一致直接 409，不允许用旧图出片。
+        if (imposition.designFileId() == null)
+            throw new BusinessException(409, "该拼版还没有上传拼版图，不能出片；请先上传拼版图（与当前版式一致）");
+        String currentFingerprint = designFingerprint(rows);
+        if (!currentFingerprint.equals(imposition.designFingerprint()))
+            throw new BusinessException(409,
+                    "拼版图与当前版式不一致（待更新），不能出片；请重新上传拼版图后再出片");
+
         if (!force) {
             String conflict = conflictCopy(impositionId, signature);
             check(conflict == null,
                     "已存在可用底片 " + Objects.toString(conflict, "") + "（同拼版、同版本组合）；确需重出请填写原因后强制出片");
         }
 
-        Long designFileId = sharedDesignFile(frozen);
+        Long designFileId = imposition.designFileId();
         var snapshot = snapshot(imposition, frozen, signature);
         var ids = new ArrayList<Long>();
         for (int index = 0; index < input.quantity().intValueExact(); index++) {
@@ -176,6 +237,7 @@ public class FilmImpositionService {
         result.put("styleCount", styleIds.size());
         result.put("productCount", frozen.stream()
                 .map(line -> line.get("productId")).filter(Objects::nonNull).distinct().count());
+        result.put("designFileId", designFileId);
         result.put("linesSignature", signature);
         audit.lifecycleReceipt("FILM_IMPOSITION", impositionId, "ISSUE", user, operation, hash, result);
         return result;
@@ -322,20 +384,112 @@ public class FilmImpositionService {
         snapshot.put("impositionId", imposition.id());
         snapshot.put("impositionNo", imposition.no());
         snapshot.put("impositionName", imposition.name());
+        snapshot.put("designFileId", imposition.designFileId());
         snapshot.put("linesSignature", signature);
         snapshot.put("lines", lines);
         return snapshot;
     }
 
-    private Long sharedDesignFile(List<Map<String, Object>> lines) {
-        Long shared = null;
+    /** 列表页：一次取当页全部拼版的行，按指纹算「无图/待更新/已就绪」，不逐拼版查询。 */
+    @SuppressWarnings("unchecked")
+    private void decorateDesign(Map<String, Object> pageResult) {
+        Object value = pageResult.get("records");
+        if (!(value instanceof List<?> records) || records.isEmpty()) return;
+        var rows = new ArrayList<Map<String, Object>>();
+        for (Object item : records) if (item instanceof Map<?, ?> row) rows.add((Map<String, Object>) row);
+        var ids = new ArrayList<Long>();
+        for (var row : rows) ids.add(((Number) row.get("impositionId")).longValue());
+        var byImposition = new LinkedHashMap<Long, List<Map<String, Object>>>();
+        for (var line : query.layoutLines(ids))
+            byImposition.computeIfAbsent(((Number) line.get("impositionId")).longValue(), key -> new ArrayList<>())
+                    .add(line);
+        for (var row : rows)
+            decorateDesign(row, byImposition.getOrDefault(
+                    ((Number) row.get("impositionId")).longValue(), List.of()));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> linesOf(Map<String, Object> detail) {
+        Object value = detail.get("lines");
+        return value instanceof List<?> ? (List<Map<String, Object>>) value : List.of();
+    }
+
+    /** 行/详情统一派生：无图优先；有图但已存指纹为空或与当前版式不一致 → 待更新。 */
+    private static void decorateDesign(Map<String, Object> row, List<Map<String, Object>> lines) {
+        String status = designStatus(row.get("designFileId"),
+                row.get("designFingerprint") == null ? null : Objects.toString(row.get("designFingerprint")), lines);
+        row.put("designStatus", status);
+        row.put("designPendingUpdate", DesignStatus.STALE.name().equals(status));
+    }
+
+    static String designStatus(Object designFileId, String storedFingerprint, List<Map<String, Object>> lines) {
+        if (!(designFileId instanceof Number number) || number.longValue() <= 0)
+            return DesignStatus.NONE.name();
+        if (storedFingerprint == null || storedFingerprint.isBlank())
+            return DesignStatus.STALE.name();
+        return storedFingerprint.equals(designFingerprint(lines))
+                ? DesignStatus.OK.name() : DesignStatus.STALE.name();
+    }
+
+    /**
+     * 版式指纹（唯一口径）：行色版 style_id + 各行版本 film_version_id + 位置 x/y + 旋转 rotation + 排序 sort_no。
+     * 位置统一保留 2 位小数；按 (sort_no, style_id, film_version_id) 排序后 SHA-256，保存与出片共用。
+     */
+    static String designFingerprint(List<Map<String, Object>> lines) {
+        var canonical = new ArrayList<Map<String, Object>>();
         for (var line : lines) {
-            Object value = line.get("designFileId");
-            if (!(value instanceof Number number)) return null;
-            if (shared == null) shared = number.longValue();
-            else if (shared != number.longValue()) return null;
+            var item = new LinkedHashMap<String, Object>();
+            item.put("styleId", longValue(line.get("styleId")));
+            item.put("filmVersionId", longValue(line.get("filmVersionId")));
+            item.put("x", decimalText(line.get("x")));
+            item.put("y", decimalText(line.get("y")));
+            item.put("rotation", intValue(line.get("rotation")));
+            item.put("sortNo", intValue(line.get("sortNo")));
+            canonical.add(item);
         }
-        return shared;
+        canonical.sort(Comparator.<Map<String, Object>>comparingLong(item -> longValue(item.get("sortNo")))
+                .thenComparingLong(item -> longValue(item.get("styleId")))
+                .thenComparingLong(item -> longValue(item.get("filmVersionId"))));
+        return DisableImpactSupport.sha256(MaintenanceAuditRepository.json(canonical));
+    }
+
+    /** 只收图片（png/jpg/tiff）；尺寸/分辨率不阻断，文件大小沿用通用附件上限。 */
+    private static void requireDesignImage(SysAttachment file) {
+        String name = Objects.toString(file.getFileName(), "").toLowerCase(Locale.ROOT);
+        int dot = name.lastIndexOf('.');
+        String extension = dot < 0 ? "" : name.substring(dot + 1);
+        check(Set.of("png", "jpg", "jpeg", "tif", "tiff").contains(extension),
+                "拼版图只接受 PNG/JPG/TIFF 图片");
+        String type = Objects.toString(file.getFileType(), "").toLowerCase(Locale.ROOT);
+        check(type.isEmpty() || type.startsWith("image/"), "拼版图只接受图片文件");
+    }
+
+    /** 详情带出图片文件名/像素尺寸供提示；只按附件主键读一行，不参与列表。 */
+    private void attachDesignMetadata(Map<String, Object> detail) {
+        if (!(detail.get("designFileId") instanceof Number number) || number.longValue() <= 0) return;
+        SysAttachment file = attachments.getById(number.longValue());
+        if (file == null) return;
+        detail.put("designName", file.getFileName());
+        detail.put("designWidth", file.getImageWidth());
+        detail.put("designHeight", file.getImageHeight());
+        detail.put("designContentType", file.getFileType());
+    }
+
+    private static long longValue(Object value) {
+        return value instanceof Number number ? number.longValue() : 0L;
+    }
+
+    private static int intValue(Object value) {
+        return value instanceof Number number ? number.intValue() : 0;
+    }
+
+    private static String decimalText(Object value) {
+        if (value == null) return "0.00";
+        try {
+            return new BigDecimal(value.toString()).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
+        } catch (NumberFormatException error) {
+            throw new BusinessException("拼版行位置格式不正确");
+        }
     }
 
     private static BigDecimal position(BigDecimal value, String label) {

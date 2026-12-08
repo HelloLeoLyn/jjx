@@ -5,6 +5,7 @@
     :file-list="fileList"
     :before-upload="beforeUpload"
     :multiple="multiple"
+    :disabled="disabled"
     list-type="text"
   >
     <el-button type="primary" size="small">
@@ -29,6 +30,7 @@ import request from '@/utils/request'
  * 模式：有 bizId → 立即上传；无 bizId（新建单据）→ 暂存，保存后调 flushPending() 批量上传
  * 职责只做「上传」，列表展示请配合 AttachmentDocList（只读）/ AttachmentCenter
  */
+defineOptions({ name: 'AttachmentUploader' })
 const props = withDefaults(defineProps<{
   bizType: string
   /** 有值时立即上传；新建单据传 null，保存后调 flushPending */
@@ -44,6 +46,8 @@ const props = withDefaults(defineProps<{
   tip?: string
   /** 允许的扩展名列表（如 ['.pdf','.jpg']），不传不校验 */
   accept?: string[]
+  /** 外部业务前置条件未满足时禁用选择（如换图必须先填原因） */
+  disabled?: boolean
 }>(), {
   bizId: null,
   traceId: '',
@@ -55,6 +59,7 @@ const props = withDefaults(defineProps<{
   buttonText: '上传附件',
   tip: '',
   accept: () => [],
+  disabled: false,
 })
 
 const emit = defineEmits<{
