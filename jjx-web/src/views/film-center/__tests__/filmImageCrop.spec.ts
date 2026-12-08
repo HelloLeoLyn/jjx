@@ -10,9 +10,9 @@ vi.mock('vue-router', () => ({
   createRouter: () => ({ push: vi.fn(), replace: vi.fn(), beforeEach: vi.fn(), afterEach: vi.fn(), onError: vi.fn() }),
   createWebHistory: () => ({}),
 }))
-const api = vi.hoisted(() => ({ createProductArchive: vi.fn(), listProductPage: vi.fn(), inkHistory: vi.fn() }))
+const api = vi.hoisted(() => ({ createProductArchive: vi.fn(), listProductPage: vi.fn(), inkHistory: vi.fn(), productFilmLedger: vi.fn() }))
 vi.mock('@/api/product', () => ({ listProductPage: api.listProductPage }))
-vi.mock('@/api/product/film', () => ({ filmModelApi: { createProductArchive: api.createProductArchive, inkHistory: api.inkHistory } }))
+vi.mock('@/api/product/film', () => ({ filmModelApi: { createProductArchive: api.createProductArchive, inkHistory: api.inkHistory, productFilmLedger: api.productFilmLedger } }))
 
 const MOTHER = 'data:image/png;base64,TU9USEVS'
 const loads: { source: string; complete: () => void; fail: () => void }[] = []
@@ -27,6 +27,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   api.listProductPage.mockResolvedValue({ data: { records: [{ productId: 1, productCode: 'P-2612-003', productName: '抽屉盒' }] } })
   api.inkHistory.mockResolvedValue({ data: [] })
+  api.productFilmLedger.mockResolvedValue({ data: { product: { productId: 1, productCode: 'P-2612-003', productName: '抽屉盒' }, hasArchive: false, styles: [], summary: { styleCount: 0, availableCopyCount: 0, availablePlateCount: 0 } } })
   api.createProductArchive.mockResolvedValue({ data: { filmNo: 'FL-1', styleIds: [501, 502], imageFileIds: [601, 602] } })
   loads.length = 0
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as never)
@@ -208,6 +209,8 @@ describe('新建菲林裁剪接线与随单上传', () => {
     state.applyCrop({ rowKey: first.key, source: MOTHER, image: 'data:image/png;base64,T0xE', rect: { x: 0, y: 0, width: 1, height: 1 } })
     expect(first.image).toBe('原行图')
     expect(second.image).toBe('第二行原图')
+    expect(state.cropVisible).toBe(true)
+    expect(state.cropRowKey).toBe(second.key)
     state.form.designImage = 'data:image/png;base64,TkVX'
     await flushPromises()
     state.applyCrop({ rowKey: second.key, source: MOTHER, image: 'data:image/png;base64,T0xE', rect: { x: 0, y: 0, width: 1, height: 1 } })
@@ -318,6 +321,61 @@ describe('新建菲林裁剪接线与随单上传', () => {
     expect(atob(confirmed.split(',')[1])).toBe('CROP-400x200')
     expect(wrapper.text()).not.toContain('已选：旧图.png')
     expect(api.createProductArchive).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+
+describe('裁剪会话退出与保存边界', () => {
+  it('关闭新建弹窗或更换母图后，迟到的裁剪结果不能改动原行图', async () => {
+    const { wrapper, state } = await createPage()
+    const row = state.form.rows[0]
+    row.image = '原图'
+    state.form.designImage = MOTHER
+    await flushPromises()
+    state.openCrop(row)
+    await flushPromises()
+    const stale = { rowKey: row.key, source: MOTHER, image: 'data:image/png;base64,TkVX', rect: { x: 0, y: 0, width: 1, height: 1 } }
+    state.createVisible = false
+    await flushPromises()
+    state.applyCrop(stale)
+    expect(row.image).toBe('原图')
+    expect(state.cropVisible).toBe(false)
+    expect(state.cropRowKey).toBeNull()
+    state.createVisible = true
+    await flushPromises()
+    state.openCrop(row)
+    await flushPromises()
+    state.form.designImage = 'data:image/png;base64,TkVX'
+    await flushPromises()
+    expect(state.cropVisible).toBe(false)
+    expect(state.cropRowKey).toBeNull()
+    state.applyCrop(stale)
+    expect(row.image).toBe('原图')
+    expect(api.createProductArchive).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('建档请求一旦发出就关闭裁剪会话，迟到结果与再次打开不能改写已提交图案', async () => {
+    const { wrapper, state } = await createPage()
+    state.form.productCode = 'P-2612-003'
+    state.form.designImage = MOTHER
+    const row = state.form.rows[0]
+    Object.assign(row, { name: '覆黑', colorNo: '9001', image: 'data:image/png;base64,T0xE' })
+    await flushPromises()
+    state.openCrop(row)
+    await flushPromises()
+    let release!: (value: unknown) => void
+    api.createProductArchive.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+    const pending = state.submitCreate()
+    expect(state.saving).toBe(true)
+    state.applyCrop({ rowKey: row.key, source: MOTHER, image: 'data:image/png;base64,TkVX', rect: { x: 0, y: 0, width: 1, height: 1 } })
+    state.openCrop(row)
+    expect(row.image).toBe('data:image/png;base64,T0xE')
+    expect(state.cropVisible).toBe(false)
+    release({ data: { productId: 1, filmNo: 'FL-1' } })
+    await pending
+    expect(api.createProductArchive).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 })

@@ -262,7 +262,7 @@
             <el-table-column label="色版图片" width="140" align="center">
               <template #default="{ row }">
                 <FilmImageUpload :key="`upload-${row.key}-${row.imageRevision || 0}`" v-model="row.image" compact />
-                <el-button link type="primary" size="small" :disabled="!form.designImage" @click="openCrop(row)">从母图裁剪</el-button>
+                <el-button link type="primary" size="small" :disabled="!form.designImage || saving" @click="openCrop(row)">从母图裁剪</el-button>
               </template>
             </el-table-column>
             <el-table-column label="操作" width="130" align="center">
@@ -303,7 +303,7 @@
 
 <script setup lang="ts">
 import '../components/filmFormControls.css'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
@@ -473,6 +473,11 @@ let batchApplied: FilmBatchApplied[] = []
 const cropVisible = ref(false)
 const cropRowKey = ref<number | string | null>(null)
 const cropImageKeys = reactive<Record<string, string>>({})
+watch(createVisible, (visible) => { if (!visible) onCropVisibility(false) })
+watch(() => form.designImage, () => onCropVisibility(false))
+watch(() => form.rows.some((row) => String(row.key) === String(cropRowKey.value)), (present) => {
+  if (!present) onCropVisibility(false)
+})
 const cropRowLabel = computed(() => {
   const row = form.rows.find((item) => String(item.key) === String(cropRowKey.value))
   return row?.name || (row ? `第 ${form.rows.indexOf(row) + 1} 行` : '当前行')
@@ -499,6 +504,8 @@ async function loadCandidates() {
 }
 
 async function openCreate(prefillProductId?: number) {
+  onCropVisibility(false)
+  for (const key of Object.keys(cropImageKeys)) delete cropImageKeys[key]
   pickVisible.value = false
   batchVisible.value = false
   batchImages.value = []
@@ -572,33 +579,35 @@ function removeStyleRow(index: number) {
   for (const image of batchImages.value) image.rowKeys = image.rowKeys.filter((key) => key !== removed.key)
   batchApplied = batchApplied.filter((item) => item.rowKey !== removed.key)
   delete cropImageKeys[String(removed.key)]
-  if (String(cropRowKey.value) === String(removed.key)) cropVisible.value = false
+  if (String(cropRowKey.value) === String(removed.key)) onCropVisibility(false)
 }
 
 function openCrop(row: FilmDraftStyle) {
+  if (!createVisible.value || saving.value || !form.rows.some((item) => item.key === row.key)) return
   if (!form.designImage) {
     ElMessage.warning('请先上传完整设计图')
     return
   }
+  onCropVisibility(false)
   cropImageKeys[String(row.key)] = form.designImage
   cropRowKey.value = row.key
   cropVisible.value = true
 }
 
 /** 只允许回填当前目标行，且母图必须是打开裁剪时的同一张；旧结果与迟到读取都丢弃。 */
-async function applyCrop(result: FilmCropResult) {
+function applyCrop(result: FilmCropResult) {
+  if (!createVisible.value || saving.value || !cropVisible.value) return
   const row = form.rows.find((item) => String(item.key) === String(result.rowKey))
   const currentSource = cropRowKey.value !== null && String(cropRowKey.value) === String(result.rowKey)
     ? cropImageKeys[String(result.rowKey)]
     : undefined
-  if (row && currentSource === form.designImage && result.source === form.designImage) {
-    // 换 key 重挂载上传组件：旧实例卸载时递增选择序号，作废裁剪前尚未读完的手动选图。
-    ;(row as any).imageRevision = ((row as any).imageRevision || 0) + 1
-    row.image = result.image
-  }
-  cropVisible.value = false
-  if (cropRowKey.value !== null) delete cropImageKeys[String(cropRowKey.value)]
-  cropRowKey.value = null
+  // 迟到或失效的结果完全忽略，不能关闭另一个色版正在使用的裁剪窗口。
+  if (!row || currentSource !== form.designImage || result.source !== form.designImage || !result.image.startsWith('data:image/png;base64,')) return
+  // 换 key 重挂载上传组件，作废裁剪前尚未读完的手动选图。
+  const target = row as FilmDraftStyle & { imageRevision?: number }
+  target.imageRevision = (target.imageRevision || 0) + 1
+  row.image = result.image
+  onCropVisibility(false)
 }
 
 function onCropVisibility(value: boolean) {
@@ -657,6 +666,7 @@ async function submitCreate() {
     if (!row.colorNo.trim()) { ElMessage.warning(`第 ${index + 1} 行请填写色号`); return }
     if (!row.image) { ElMessage.warning(`第 ${index + 1} 行请上传色版图案`); return }
   }
+  onCropVisibility(false)
   saving.value = true
   try {
     const body = new FormData()
