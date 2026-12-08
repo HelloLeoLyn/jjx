@@ -986,7 +986,7 @@ async function openEditSpec() {
     editVisible.value = true
     await refreshStyles()
   } catch (error: any) {
-    ElMessage.warning(error?.message || '草稿打开失败')
+    if (!apiErrorShown(error)) ElMessage.warning(error?.message || '草稿打开失败')
   } finally {
     editSaving.value = false
   }
@@ -1067,6 +1067,11 @@ async function persistDraft() {
   return result?.data || {}
 }
 
+/** 请求层已统一弹过错误提示；这里只补客户端校验错误，避免同一次失败红、黄两条。 */
+function apiErrorShown(error: any): boolean {
+  return Boolean(error?.bizCode || error?.response || error?.isAxiosError)
+}
+
 async function saveDraft() {
   if (editSaving.value) return
   editSaving.value = true
@@ -1074,7 +1079,7 @@ async function saveDraft() {
     await persistDraft()
     ElMessage.success('草稿已保存，版本号未变')
   } catch (error: any) {
-    ElMessage.warning(error?.message || '草稿保存失败')
+    if (!apiErrorShown(error)) ElMessage.warning(error?.message || '草稿保存失败')
   } finally {
     editSaving.value = false
   }
@@ -1087,11 +1092,12 @@ async function publishDraft() {
     const saved = await persistDraft()
     const result: any = await filmModelApi.publishDraft(selectedProductId.value, { expectedRevision: saved.revision })
     const data = result?.data || {}
-    ElMessage.success(`定版发布成功：V${data.versionNo || ''}，${data.changedRowCount || 0} 行换版`)
+    const skipped = Number(data.skippedVoidCount) || 0
+    ElMessage.success(`定版发布成功：V${data.versionNo || ''}，${data.changedRowCount || 0} 行换版${skipped > 0 ? `，已跳过 ${skipped} 行已作废色版` : ''}`)
     editVisible.value = false
     await refreshStyles()
   } catch (error: any) {
-    ElMessage.warning(error?.message || '定版发布失败')
+    if (!apiErrorShown(error)) ElMessage.warning(error?.message || '定版发布失败')
   } finally {
     editSaving.value = false
   }
@@ -1111,7 +1117,7 @@ async function discardDraft() {
     editVisible.value = false
     await refreshStyles()
   } catch (error: any) {
-    ElMessage.warning(error?.message || '放弃草稿失败')
+    if (!apiErrorShown(error)) ElMessage.warning(error?.message || '放弃草稿失败')
   } finally {
     editSaving.value = false
   }

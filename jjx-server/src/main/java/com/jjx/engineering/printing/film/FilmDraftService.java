@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -173,6 +174,23 @@ public class FilmDraftService {
         Map<Long, JsonNode> draftStyles = snapshots.stylesById(content);
         Map<Long, JsonNode> publishedStyles = snapshots.stylesById(previous);
         check(content.path("productId").asLong() == productId, "草稿产品身份不一致");
+
+        Set<Long> styleIds = new LinkedHashSet<>(draftStyles.keySet());
+        styleIds.addAll(publishedStyles.keySet());
+        Map<Long, String> statuses = styleStatuses(styleIds);
+
+        // 编辑期间被作废的行：发布前自动剔除并落回草稿快照；已作废行不重复置终态，历史指针与关联不动。
+        List<Long> skipped = new ArrayList<>();
+        for (Long styleId : new ArrayList<>(draftStyles.keySet())) {
+            if (!FilmEngineeringQuery.STYLE_VOID.equals(statuses.get(styleId))) continue;
+            snapshots.removeStyle(content, styleId);
+            draftStyles.remove(styleId);
+            publishedStyles.remove(styleId);
+            skipped.add(styleId);
+        }
+        if (!skipped.isEmpty()) {
+            check(versionRepository.updateDraft(draft, content.toString(), user) == 1, "草稿已变化，请刷新后重试");
+        }
         check(!draftStyles.isEmpty(), "至少保留一个色版行才能定版");
         long filmId = filmId(content);
         check(filmId > 0, "草稿缺少设计来源档案");
@@ -184,8 +202,9 @@ public class FilmDraftService {
             check(style != null, "色版行不存在：" + styleId);
             check(style.get("productId") instanceof Number owner && owner.longValue() == productId,
                     "色版行不属于当前产品：" + styleId);
-            check(!FilmEngineeringQuery.STYLE_VOID.equals(Objects.toString(style.get("status"), null)),
-                    "已作废色版行不能发布：" + styleId);
+            String status = Objects.toString(style.get("status"), null);
+            // 发布校验只对草稿/启用状态的行生效；停用等状态沿用原行，不重校验，也不回写成启用。
+            if (!FilmEngineeringQuery.STYLE_DRAFT.equals(status) && !FilmEngineeringQuery.STYLE_ACTIVE.equals(status)) continue;
             check(row.path("imageFileId").isNumber(), "色版行缺少图案：" + styleId);
             versionQuery.requireFile(row.path("imageFileId").asLong(), BIZ_STYLE_IMAGE, styleId, true);
             versionRepository.applyStyle(styleId, text(row, "name"), text(row, "colorNo"), text(row, "inkNo"),
@@ -200,6 +219,8 @@ public class FilmDraftService {
         List<Long> voided = new ArrayList<>();
         for (Long styleId : publishedStyles.keySet()) {
             if (draftStyles.containsKey(styleId)) continue;
+            // 已被外部作废的行保留历史指针与关联（dev-20261208-122 口径），这里不再重复置终态。
+            if (FilmEngineeringQuery.STYLE_VOID.equals(statuses.get(styleId))) continue;
             voided.add(styleId);
             versionRepository.voidStyle(styleId, user);
             versionRepository.deletePointer(master.masterId(), styleId);
@@ -232,6 +253,7 @@ public class FilmDraftService {
         data.put("styleCount", draftStyles.size());
         data.put("changedRowCount", changed);
         data.put("voidedRowCount", voided.size());
+        data.put("skippedVoidCount", skipped.size());
         return data;
     }
 
@@ -315,6 +337,8 @@ public class FilmDraftService {
         FilmVersionModels.Version published = versionRepository.current(master.masterId());
         if (published == null) throw new BusinessException(409, "该产品还没有已发布菲林版本，请先发布首版");
         ObjectNode content = snapshots.parse(published.contentSnapshot()).deepCopy();
+        // 历史发布快照可能包含之后才作废的行；新草稿只从当前非作废行开始，历史版本快照不动。
+        dropVoidRows(content);
         int versionNo = versionRepository.nextNumber(master.masterId());
         long id = versionRepository.insert(master.masterId(), versionNo, content.toString(), user);
         FilmVersionModels.Version created = versionRepository.version(id);
@@ -345,6 +369,26 @@ public class FilmDraftService {
 
     private static long filmId(ObjectNode content) {
         return content.path("sourceFilm").path("filmId").asLong(0);
+    }
+
+    /** 当前色版行状态；一次批量 IN 查询，供草稿生成与发布复用。 */
+    private Map<Long, String> styleStatuses(Collection<Long> ids) {
+        Map<Long, String> result = new LinkedHashMap<>();
+        if (ids.isEmpty()) return result;
+        for (Map<String, Object> style : versionQuery.styles(new ArrayList<>(ids)))
+            result.put(((Number) style.get("styleId")).longValue(), Objects.toString(style.get("status"), null));
+        return result;
+    }
+
+    /** 从快照剔除当前已作废的色版行；只改草稿/新版本内容，历史版本快照不动。 */
+    private void dropVoidRows(ObjectNode content) {
+        Map<Long, JsonNode> rows = snapshots.stylesById(content);
+        if (rows.isEmpty()) return;
+        Map<Long, String> statuses = styleStatuses(rows.keySet());
+        for (Long styleId : new ArrayList<>(rows.keySet())) {
+            if (!FilmEngineeringQuery.STYLE_VOID.equals(statuses.get(styleId))) continue;
+            snapshots.removeStyle(content, styleId);
+        }
     }
 
     private static Map<String, Object> styleRow(long styleId, String styleNo, long productId, String name,

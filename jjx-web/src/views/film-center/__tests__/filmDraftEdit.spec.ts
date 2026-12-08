@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { ElMessage } from 'element-plus'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Products from '../products/index.vue'
 
@@ -152,6 +153,30 @@ describe('规范编辑：攒着改，定版才发版（dev-20261208-137）', () 
     expect(api.saveDraft).toHaveBeenCalledTimes(2)
     expect(api.publishDraft).toHaveBeenCalledWith(1, { expectedRevision: 1 })
     expect(state.editVisible).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('发布失败不重复弹提示；跳过作废行在成功文案中说明', async () => {
+    const warning = vi.spyOn(ElMessage, 'warning')
+    const success = vi.spyOn(ElMessage, 'success')
+    const { wrapper, state } = await page()
+    await button(wrapper, '编辑规范').trigger('click')
+    await flushPromises()
+
+    api.publishDraft.mockRejectedValueOnce(Object.assign(new Error('已作废色版行不能发布：1'), { bizCode: 422 }))
+    await button(wrapper, '定版发布').trigger('click')
+    await flushPromises()
+    expect(warning).not.toHaveBeenCalled()
+    expect(state.editVisible).toBe(true)
+
+    api.publishDraft.mockResolvedValueOnce({ data: { versionNo: 2, changedRowCount: 1, skippedVoidCount: 2 } })
+    await button(wrapper, '定版发布').trigger('click')
+    await flushPromises()
+    expect(success).toHaveBeenCalledWith(expect.stringContaining('已跳过 2 行已作废色版'))
+    expect(state.editVisible).toBe(false)
+
+    warning.mockRestore()
+    success.mockRestore()
     wrapper.unmount()
   })
 

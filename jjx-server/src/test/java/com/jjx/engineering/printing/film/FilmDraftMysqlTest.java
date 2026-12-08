@@ -321,6 +321,68 @@ class FilmDraftMysqlTest {
     }
 
     @Test
+    void draftCreationSkipsRowsAlreadyVoidedAndKeepsPublishedHistory() {
+        var archive = seed();
+        long v1 = ((Number) archive.get("versionId")).longValue();
+        List<?> styleIds = (List<?>) archive.get("styleIds");
+        long second = ((Number) styleIds.get(1)).longValue();
+        db.update("UPDATE style SET status='VOID' WHERE style_id=?", second);
+
+        var draft = ensure();
+        assertEquals(1, ((Number) draft.get("styleCount")).intValue(), "草稿不再带入已作废行");
+        assertEquals(1, ((JsonNode) draft.get("styles")).size());
+        assertEquals(2, snapshot(v1).path("styles").size(), "历史版本快照不动");
+        assertEquals(v1, pointers().get(second), "作废行历史指针保留");
+
+        var published = publish(((Number) draft.get("revision")).intValue());
+        assertEquals(2, ((Number) published.get("versionNo")).intValue());
+        assertEquals(1, ((Number) published.get("styleCount")).intValue());
+        assertEquals(1, snapshot(currentVersionId()).path("styles").size());
+        assertEquals(0, ((Number) published.get("voidedRowCount")).intValue(), "已作废行不重复置终态");
+        assertEquals(0, ((Number) published.get("skippedVoidCount")).intValue());
+        assertEquals(v1, pointers().get(second), "已作废行历史指针不删");
+        assertEquals("VOID", db.queryForObject("SELECT status FROM style WHERE style_id=?", String.class, second));
+    }
+
+    @Test
+    void publishSkipsRowVoidedDuringEditingAndReportsCount() {
+        var archive = seed();
+        long v1 = ((Number) archive.get("versionId")).longValue();
+        List<?> styleIds = (List<?>) archive.get("styleIds");
+        long second = ((Number) styleIds.get(1)).longValue();
+        var draft = ensure();
+        assertEquals(2, ((Number) draft.get("styleCount")).intValue());
+
+        db.update("UPDATE style SET status='VOID' WHERE style_id=?", second);
+        var published = publish(((Number) draft.get("revision")).intValue());
+
+        assertEquals(2, ((Number) published.get("versionNo")).intValue());
+        assertEquals(1, ((Number) published.get("styleCount")).intValue());
+        assertEquals(1, ((Number) published.get("skippedVoidCount")).intValue(), "发布前自动剔除并计数");
+        assertEquals(0, ((Number) published.get("voidedRowCount")).intValue(), "作废行不重复置终态");
+        assertEquals(1, snapshot(currentVersionId()).path("styles").size(), "新版本不含作废行");
+        assertEquals(v1, pointers().get(second), "作废行历史指针保留");
+        assertEquals("VOID", db.queryForObject("SELECT status FROM style WHERE style_id=?", String.class, second));
+    }
+
+    @Test
+    void publishDoesNotReactivateDisabledRow() {
+        var archive = seed();
+        List<?> styleIds = (List<?>) archive.get("styleIds");
+        long second = ((Number) styleIds.get(1)).longValue();
+        var draft = ensure();
+        db.update("UPDATE style SET status='DISABLED' WHERE style_id=?", second);
+
+        var published = publish(((Number) draft.get("revision")).intValue());
+
+        assertEquals(2, ((Number) published.get("versionNo")).intValue());
+        assertEquals("DISABLED", db.queryForObject("SELECT status FROM style WHERE style_id=?", String.class, second),
+                "发布不把停用行回写成启用");
+        assertEquals(2, snapshot(currentVersionId()).path("styles").size(), "停用行沿用原内容");
+        assertEquals(0, ((Number) published.get("skippedVoidCount")).intValue());
+    }
+
+    @Test
     void appendEndpointWritesDraftOnlyAndDiscardLeavesPublishedData() {
         var archive = seed();
         long v1 = ((Number) archive.get("versionId")).longValue();
