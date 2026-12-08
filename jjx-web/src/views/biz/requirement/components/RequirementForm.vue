@@ -68,14 +68,7 @@
           </el-col>
           <el-col :span="12">
             <el-form-item label="指派给" prop="assigneeId">
-              <el-select v-model="form.assigneeId" filterable clearable style="width: 100%" @change="onAssigneeChange">
-                <el-option
-                  v-for="u in users"
-                  :key="u.userId"
-                  :label="u.realName || u.username"
-                  :value="u.userId"
-                />
-              </el-select>
+              <UserSelect v-model="form.assigneeId" @change="onAssigneeChange" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -210,6 +203,7 @@ import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import RequirementSourcePicker from './RequirementSourcePicker.vue'
 import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
+import UserSelect from '@/components/system/UserSelect.vue'
 import { useDict } from '@/composables/useDict'
 import { RequirementStatusEnum } from '@/enums/biz/RequirementEnum'
 import {
@@ -226,7 +220,6 @@ import {
   submitRequirement,
   updateRequirement,
 } from '@/api/biz/requirement'
-import { userApi } from '@/api/system/user'
 
 defineOptions({ name: 'RequirementForm' })
 
@@ -254,7 +247,6 @@ const savingInner = ref(false)
 const saving = computed(() => props.saving || savingInner.value)
 const localId = ref<number | null>(props.requirementId ?? null)
 const typeOptions = ref<{ value: string; label: string }[]>([])
-const users = ref<Record<string, any>[]>([])
 
 const form = reactive<Record<string, any>>({
   requirementType: 'CHANGE',
@@ -321,9 +313,8 @@ function onSourceSelected(row: Record<string, any> | null) {
   form.customerName = row?.label || ''
 }
 
-function onAssigneeChange(userId: number | null) {
-  const user = users.value.find((u) => Number(u.userId) === Number(userId))
-  form.assigneeName = user ? user.realName || user.username || '' : ''
+function onAssigneeChange(user: Record<string, any> | null) {
+  form.assigneeName = user ? user.nickName || user.userName || '' : ''
 }
 
 function initFromInitial() {
@@ -454,12 +445,6 @@ onMounted(async () => {
     typeOptions.value = Array.isArray(res?.data) ? res.data : []
   } catch {
     typeOptions.value = []
-  }
-  try {
-    const res: any = await userApi.list({ pageNum: 1, pageSize: 200 } as any)
-    users.value = res?.data?.records || []
-  } catch {
-    users.value = []
   }
   if (!rows.value.length) initRows([])
 })
