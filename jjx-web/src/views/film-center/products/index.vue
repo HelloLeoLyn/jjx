@@ -2,7 +2,7 @@
   <div class="app-container film-center-page">
     <FilmPageHeader
       title="产品菲林台账"
-      desc="一个产品一份印刷规范：左侧选产品，右侧看规范头卡与色版行。一色一行、一色一版；点单元格直接改，失焦保存到演示 mock。文档层（规范/色版行）与实物层（拼版/底片/晒版/网版）分离。"
+      desc="一个产品一份菲林台账：左侧选产品，右侧一张色版明细表。一色一行、一色一版；改过的行保留原名/原色号。点行查看版本历史与关联底片、网版。"
       active="products"
     />
 
@@ -27,424 +27,198 @@
           >
             <div class="product-code">{{ item.code }}</div>
             <div class="product-name">{{ item.name }}</div>
-            <div class="product-meta">
-              菲林 {{ item.filmNo }} · {{ styleCount(item.id) }} 个色版行 ·
-              {{ specRowCount(item.id) }} 个色版行
-            </div>
+            <div class="product-meta">菲林 {{ item.filmNo }} · {{ styleCount(item.id) }} 个色版行</div>
           </div>
         </div>
-        <p class="card-hint">演示数据：产品、规范、色版行均为本地 mock，不查询后端。</p>
+        <p class="card-hint">演示数据：产品、色版、实体片与网版均为本地 mock，不查询后端。</p>
       </el-card>
 
       <div v-if="product" class="ledger-main">
-        <el-tabs v-model="activeTab" class="ledger-tabs">
-          <el-tab-pane label="印刷规范 · 色版行" name="spec">
-            <template v-if="spec">
-              <el-card shadow="never" class="spec-head-card">
-                <div class="head-top">
-                  <div class="head-main">
-                    <div class="head-title">{{ spec.name }}</div>
-                    <div class="head-sub">
-                      编号 {{ spec.no }} · 发行日期 {{ spec.issuedAt }} · 修订
-                      <b>{{ spec.revision }}</b> · 第 {{ spec.pageNo }} 页 共 {{ spec.pageTotal }} 页
-                    </div>
-                  </div>
-                  <div class="head-actions">
-                    <el-tag v-if="spec.pendingRevision" type="warning" effect="plain">
-                      修订中 {{ spec.pendingRevision }}
-                    </el-tag>
-                    <el-button size="small" @click="openSpecForm('edit')">编辑规范</el-button>
-                    <el-button size="small" @click="printSpec">打印规范</el-button>
-                    <el-button size="small" @click="startRevision">发起变更</el-button>
-                    <el-button size="small" type="primary" @click="addSpecRow">新建色版</el-button>
-                    <el-button size="small" type="success" @click="openPrintSpec">查看印刷规范</el-button>
-                  </div>
-                </div>
-                <el-descriptions :column="5" border size="small" class="head-desc">
-                  <el-descriptions-item label="名称">{{ spec.name }}</el-descriptions-item>
-                  <el-descriptions-item label="编号">{{ spec.no }}</el-descriptions-item>
-                  <el-descriptions-item label="发行日期">{{ spec.issuedAt }}</el-descriptions-item>
-                  <el-descriptions-item label="修订">{{ spec.revision }}</el-descriptions-item>
-                  <el-descriptions-item label="页次">
-                    {{ spec.pageNo }}/{{ spec.pageTotal }} 页
-                  </el-descriptions-item>
-                </el-descriptions>
-                <p class="head-note">
-                  一色一行、一色一版；点色版行单元格直接改，失焦保存到演示 mock。
-                  <el-tooltip
-                    content="修订号只服务文档修订与变更；拼版/底片/晒版/网版属于实物层，各自维护，不随文档修订自动升版。"
-                  >
-                    <span class="dashed">为什么文档层和实物层分开？</span>
-                  </el-tooltip>
-                </p>
-                <ul v-if="spec.notes.length" class="spec-notes">
-                  <li v-for="(note, index) in spec.notes" :key="index">{{ index + 1 }}. {{ note }}</li>
-                </ul>
-              </el-card>
-
-              <el-card shadow="never" class="plate-card">
-                <template #header>
-                  <div class="card-title">
-                    色版行
-                    <span class="muted">
-                      共 {{ specRows.length }} 行（反印 {{ reverseRows.length }} · 导光
-                      {{ lightGuideRows.length }}）
-                    </span>
-                    <span class="card-title-actions">
-                      <el-button link type="primary" size="small" @click="addSpecRow">+ 新建色版</el-button>
-                    </span>
-                  </div>
-                </template>
-                <el-table
-                  :data="specRows"
-                  border
-                  size="small"
-                  row-key="id"
-                  class="spec-plate-table"
-                  :row-class-name="specRowClass"
-                >
-                  <el-table-column label="编号" width="92" align="center">
-                    <template #default="{ row }">
-                      <SpecCellEditor
-                        :model-value="row.plateNo"
-                        @save="(value) => saveSpecCell(row, 'plateNo', value)"
-                      />
-                      <div class="group-label">{{ groupLabel(row.group) }}</div>
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="印序" width="70" align="center">
-                    <template #default="{ row }">
-                      <SpecCellEditor
-                        :model-value="row.printOrder"
-                        numeric
-                        @save="(value) => saveSpecCell(row, 'printOrder', value)"
-                      />
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="色号" width="156">
-                    <template #default="{ row }">
-                      <SpecCellEditor
-                        :model-value="row.colorNo"
-                        @save="(value) => saveSpecCell(row, 'colorNo', value)"
-                      />
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="油墨" min-width="118">
-                    <template #default="{ row }">
-                      <SpecCellEditor
-                        :model-value="row.inkName"
-                        @save="(value) => saveSpecCell(row, 'inkName', value)"
-                      />
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="油墨放置区" width="112" align="center">
-                    <template #default="{ row }">
-                      <SpecCellEditor
-                        :model-value="row.inkArea"
-                        @save="(value) => saveSpecCell(row, 'inkArea', value)"
-                      />
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="印刷位置/网版放置区" min-width="152">
-                    <template #default="{ row }">
-                      <SpecCellEditor
-                        :model-value="row.screenArea"
-                        @save="(value) => saveSpecCell(row, 'screenArea', value)"
-                      />
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="工艺标记" width="212">
-                    <template #default="{ row }">
-                      <el-select
-                        :model-value="row.marks"
-                        multiple
-                        collapse-tags
-                        collapse-tags-tooltip
-                        size="small"
-                        placeholder="选择标记"
-                        class="mark-select"
-                        @update:model-value="(value) => saveSpecCell(row, 'marks', value as string[])"
-                      >
-                        <el-option
-                          v-for="item in plateMarkOptions"
-                          :key="item.value"
-                          :label="item.label"
-                          :value="item.value"
-                        />
-                      </el-select>
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="生效版本" width="92" align="center">
-                    <template #default="{ row }">
-                      <SpecCellEditor
-                        :model-value="row.versionNo"
-                        @save="(value) => saveSpecCell(row, 'versionNo', value)"
-                      />
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="实物（底片/网版数）" width="150" align="center">
-                    <template #default="{ row }">
-                      <span class="physical-cell">
-                        <SpecCellEditor
-                          :model-value="row.copies"
-                          numeric
-                          @save="(value) => saveSpecCell(row, 'copies', value)"
-                        />
-                        底片 /
-                        <SpecCellEditor
-                          :model-value="row.plates"
-                          numeric
-                          @save="(value) => saveSpecCell(row, 'plates', value)"
-                        />
-                        网版
-                      </span>
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="备注" min-width="140">
-                    <template #default="{ row }">
-                      <SpecCellEditor
-                        :model-value="row.remark"
-                        @save="(value) => saveSpecCell(row, 'remark', value)"
-                      />
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="操作" width="248" fixed="right">
-                    <template #default="{ row }">
-                      <el-button link type="primary" @click="insertRow(row)">插入行</el-button>
-                      <el-button link type="danger" @click="removeRow(row)">删除行</el-button>
-                      <el-button link type="warning" @click="startRevision">发起变更</el-button>
-                      <el-button link @click="openRowDetail(row)">详情</el-button>
-                    </template>
-                  </el-table-column>
-                </el-table>
-                <p class="table-note">
-                  演示口径：点单元格直接编辑，失焦写回 mock；「生效版本」是文档修订号（如 A/1），与实物层版本无关。
-                  插入/删除行只动当前色版行，不产生新修订。
-                </p>
-              </el-card>
-            </template>
-
-            <el-card v-else shadow="never">
-              <el-empty description="该产品还没有印刷规范">
-                <el-button type="primary" @click="openSpecForm('create')">新建规范</el-button>
-              </el-empty>
-              <p class="table-note empty-note">
-                新建规范后按「新建色版」逐行录一色一行；实物层（拼版/底片/晒版/网版）不在本页维护。
-              </p>
-            </el-card>
-          </el-tab-pane>
-
-          <el-tab-pane label="色版明细（015 演示）" name="styles">
-            <el-card shadow="never">
-              <template #header>
-                <div class="card-title">色版明细 <span class="muted">共 {{ summary.styleCount }} 行</span></div>
+        <el-card shadow="never" class="style-ledger-card">
+          <template #header>
+            <div class="card-title">
+              色版明细 <span class="muted">共 {{ styles.length }} 行</span>
+              <span class="card-title-actions">
+                <el-button size="small" @click="addStyle">新建色版</el-button>
+                <el-button size="small" @click="refreshStyles">刷新</el-button>
+                <el-button size="small" type="success" @click="openPrintSpec">查看印刷规范</el-button>
+              </span>
+            </div>
+          </template>
+          <el-table
+            :data="styles"
+            border
+            stripe
+            size="small"
+            row-key="id"
+            class="style-ledger-table"
+            @row-click="openStyleDetail"
+          >
+            <el-table-column label="缩略图" width="72" align="center">
+              <template #default="{ row }">
+                <el-image
+                  :src="row.image"
+                  :preview-src-list="[row.image]"
+                  preview-teleported
+                  fit="cover"
+                  class="thumb"
+                />
               </template>
-              <el-table :data="styles" border stripe size="small" row-key="id" @row-click="openDetail">
-                <el-table-column label="缩略图" width="72" align="center">
-                  <template #default="{ row }">
-                    <el-image
-                      :src="row.image"
-                      :preview-src-list="[row.image]"
-                      preview-teleported
-                      fit="cover"
-                      class="thumb"
-                    />
-                  </template>
-                </el-table-column>
-                <el-table-column prop="styleNo" label="色版号" width="132" />
-                <el-table-column label="名称" min-width="96">
-                  <template #default="{ row }">
-                    <div>{{ row.name }}</div>
-                    <div v-if="row.previousName" class="muted">原 {{ row.previousName }}</div>
-                  </template>
-                </el-table-column>
-                <el-table-column label="色号" width="96">
-                  <template #default="{ row }">
-                    <div>{{ row.colorNo }}</div>
-                    <div v-if="row.previousColorNo" class="muted">原 {{ row.previousColorNo }}</div>
-                  </template>
-                </el-table-column>
-                <el-table-column prop="printMethod" label="印法" width="72" />
-                <el-table-column prop="surface" label="表面效果" width="88" />
-                <el-table-column label="目数" width="72" align="center">
-                  <template #default="{ row }">{{ row.mesh }} 目</template>
-                </el-table-column>
-                <el-table-column label="状态" width="86" align="center">
-                  <template #default="{ row }">
-                    <el-tag size="small" :type="styleStateEnum.getTagProps(row.status).type">
-                      {{ styleStateEnum.getLabel(row.status) }}
-                    </el-tag>
-                  </template>
-                </el-table-column>
-                <el-table-column label="生效版本" width="86" align="center">
-                  <template #default="{ row }">
-                    <el-tag size="small" :type="row.effectiveVersion > 1 ? 'warning' : 'info'">
-                      V{{ row.effectiveVersion }}
-                    </el-tag>
-                  </template>
-                </el-table-column>
-                <el-table-column label="可用实体片" width="94" align="center">
-                  <template #default="{ row }">
-                    <DemoValue
-                      :text="availableCopiesForStyle(row).length"
-                      tip="演示值：mock 中状态=可用、且覆盖该行当前版本的实体片数量"
-                    />
-                  </template>
-                </el-table-column>
-                <el-table-column label="可用网版" width="86" align="center">
-                  <template #default="{ row }">
-                    <DemoValue
-                      :text="availablePlatesForStyle(row).length"
-                      tip="演示值：mock 中状态=已放行、且覆盖该行当前版本的网版数量"
-                    />
-                  </template>
-                </el-table-column>
-                <el-table-column label="操作" width="268" fixed="right">
-                  <template #default="{ row }">
-                    <el-button link type="primary" @click.stop="openStyleEdit(row)">编辑</el-button>
-                    <el-button link type="primary" @click.stop="copyStyleRow(row)">复制</el-button>
-                    <el-button link type="primary" @click.stop="openChange(row)">改色</el-button>
-                    <el-button link type="success" @click.stop="openIssue(row)">出片</el-button>
-                    <el-button link @click.stop="openDetail(row)">详情</el-button>
-                  </template>
-                </el-table-column>
-              </el-table>
-              <p class="table-note">
-                015 原型保留页签：色版行是旧的「一行一图」口径，仅供联调变更/出片/齐套；
-                文档层以「印刷规范 · 色版行」为准。点「改色」会带着该色版行跳到变更单新建。
-              </p>
-            </el-card>
-          </el-tab-pane>
-        </el-tabs>
+            </el-table-column>
+            <el-table-column prop="styleNo" label="色版号" width="132" />
+            <el-table-column label="名称" min-width="96">
+              <template #default="{ row }">
+                <div>{{ row.name }}</div>
+                <div v-if="row.previousName" class="muted">原 {{ row.previousName }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="色号" width="96">
+              <template #default="{ row }">
+                <div>{{ row.colorNo }}</div>
+                <div v-if="row.previousColorNo" class="muted">原 {{ row.previousColorNo }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="printMethod" label="印法" width="72" />
+            <el-table-column prop="surface" label="表面效果" width="88" />
+            <el-table-column label="目数" width="72" align="center">
+              <template #default="{ row }">{{ row.mesh }} 目</template>
+            </el-table-column>
+            <el-table-column label="状态" width="86" align="center">
+              <template #default="{ row }">
+                <el-tag size="small" :type="styleStateEnum.getTagProps(row.status).type">
+                  {{ styleStateEnum.getLabel(row.status) }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="生效版本" width="86" align="center">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.effectiveVersion > 1 ? 'warning' : 'info'">
+                  V{{ row.effectiveVersion }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="可用实体片" width="94" align="center">
+              <template #default="{ row }">
+                <DemoValue
+                  :text="availableCopiesForStyle(row).length"
+                  tip="演示值：mock 中状态=可用、且覆盖该行当前版本的实体片数量"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="可用网版" width="86" align="center">
+              <template #default="{ row }">
+                <DemoValue
+                  :text="availablePlatesForStyle(row).length"
+                  tip="演示值：mock 中状态=已放行、且覆盖该行当前版本的网版数量"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="268" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" @click.stop="openStyleEdit(row)">编辑</el-button>
+                <el-button link type="primary" @click.stop="copyStyleRow(row)">复制</el-button>
+                <el-button link type="primary" @click.stop="openChange(row)">改色</el-button>
+                <el-button link type="success" @click.stop="openIssue(row)">出片</el-button>
+                <el-button link @click.stop="openDetail(row)">详情</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <p class="table-note">
+            演示口径：色版行按生效版本出片；「可用实体片 / 可用网版」按当前生效版本统计。点行打开右侧抽屉看版本历史与关联底片、网版。
+          </p>
+        </el-card>
       </div>
     </div>
 
-    <el-drawer v-model="drawerVisible" title="色版行详情" size="560px" class="spec-row-drawer">
-      <template v-if="drawerRow">
+    <el-drawer v-model="drawerVisible" title="色版详情" size="560px" class="style-detail-drawer">
+      <template v-if="drawerStyle">
         <el-descriptions :column="2" border size="small">
-          <el-descriptions-item label="编号">{{ drawerRow.plateNo }}</el-descriptions-item>
-          <el-descriptions-item label="分组">{{ groupLabel(drawerRow.group) }}</el-descriptions-item>
-          <el-descriptions-item label="印序">{{ drawerRow.printOrder }}</el-descriptions-item>
-          <el-descriptions-item label="生效版本">{{ drawerRow.versionNo }}</el-descriptions-item>
-          <el-descriptions-item label="色号">{{ drawerRow.colorNo || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="油墨">{{ drawerRow.inkName || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="油墨放置区">{{ drawerRow.inkArea || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="网版放置区">{{ drawerRow.screenArea || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="工艺标记" :span="2">
-            <el-tag
-              v-for="mark in drawerRow.marks"
-              :key="mark"
-              size="small"
-              class="mark-tag"
-              :type="plateMarkEnum.getTagProps(mark).type"
-            >
-              {{ plateMarkEnum.getLabel(mark) }}
+          <el-descriptions-item label="色版号">{{ drawerStyle.styleNo }}</el-descriptions-item>
+          <el-descriptions-item label="名称">
+            {{ drawerStyle.name }}
+            <span v-if="drawerStyle.previousName" class="muted">（原 {{ drawerStyle.previousName }}）</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="色号">
+            {{ drawerStyle.colorNo || '—' }}
+            <span v-if="drawerStyle.previousColorNo" class="muted">（原 {{ drawerStyle.previousColorNo }}）</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="印法">{{ drawerStyle.printMethod }}</el-descriptions-item>
+          <el-descriptions-item label="表面效果">{{ drawerStyle.surface || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="目数">{{ drawerStyle.mesh }} 目</el-descriptions-item>
+          <el-descriptions-item label="状态">
+            <el-tag size="small" :type="styleStateEnum.getTagProps(drawerStyle.status).type">
+              {{ styleStateEnum.getLabel(drawerStyle.status) }}
             </el-tag>
-            <span v-if="!drawerRow.marks.length" class="muted">无</span>
           </el-descriptions-item>
-          <el-descriptions-item label="实物" :span="2">
-            {{ drawerRow.copies }} 张底片 / {{ drawerRow.plates }} 张网版
+          <el-descriptions-item label="生效版本">
+            <el-tag size="small" :type="drawerStyle.effectiveVersion > 1 ? 'warning' : 'info'">
+              V{{ drawerStyle.effectiveVersion }}
+            </el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="备注" :span="2">{{ drawerRow.remark || '—' }}</el-descriptions-item>
         </el-descriptions>
 
         <div class="drawer-section">
-          <div class="drawer-title">版本历史（文档修订）</div>
+          <div class="drawer-title">版本历史</div>
           <el-timeline>
             <el-timeline-item
               v-for="item in drawerHistory"
-              :key="item.revision"
+              :key="item.versionNo"
               :timestamp="item.at"
               placement="top"
               :type="item.current ? 'primary' : 'info'"
             >
               <div class="timeline-row">
-                <strong>{{ item.revision }}</strong>
-                <el-tag v-if="item.current" size="small" type="success">当前</el-tag>
-                <el-tag v-else size="small" type="info">历史</el-tag>
+                <el-tag size="small" :type="item.current ? 'success' : 'info'">V{{ item.versionNo }}</el-tag>
+                <strong>{{ item.title }}</strong>
+                <el-tag v-if="item.current" size="small" type="warning">当前生效</el-tag>
               </div>
-              <div class="muted">{{ item.changeNo }} · {{ item.note }}</div>
+              <div class="muted">
+                色号 {{ item.colorNo }}
+                <template v-if="item.changeNo"> · 变更单 {{ item.changeNo }}</template>
+              </div>
             </el-timeline-item>
           </el-timeline>
-          <p v-if="!drawerHistory.length" class="muted">暂无修订记录</p>
+          <p v-if="!drawerHistory.length" class="muted">暂无版本记录</p>
         </div>
 
         <div class="drawer-section">
           <div class="drawer-title">
-            关联底片 <span class="muted">{{ drawerPhysical.copies.length }} 张</span>
+            关联底片 <span class="muted">{{ drawerCopies.length }} 张</span>
           </div>
-          <el-table :data="drawerPhysical.copies" size="small" border>
+          <el-table :data="drawerCopies" size="small" border>
             <el-table-column prop="no" label="片号" width="126" />
+            <el-table-column label="覆盖版本" width="90" align="center">
+              <template #default="{ row }">{{ copyCoverVersion(row) }}</template>
+            </el-table-column>
             <el-table-column label="状态" width="82" align="center">
               <template #default="{ row }">{{ copyStateEnum.getLabel(row.status) }}</template>
             </el-table-column>
-            <el-table-column label="覆盖版本">
-              <template #default="{ row }">{{ copyVersionLabel(row) }}</template>
-            </el-table-column>
           </el-table>
-          <p v-if="!drawerPhysical.copies.length" class="muted">暂无关联底片</p>
+          <p v-if="!drawerCopies.length" class="muted">暂无关联底片</p>
         </div>
 
         <div class="drawer-section">
           <div class="drawer-title">
-            关联网版 <span class="muted">{{ drawerPhysical.plates.length }} 张</span>
+            关联网版 <span class="muted">{{ drawerPlates.length }} 张</span>
           </div>
-          <el-table :data="drawerPhysical.plates" size="small" border>
+          <el-table :data="drawerPlates" size="small" border>
             <el-table-column prop="no" label="网版号" width="126" />
+            <el-table-column label="覆盖版本" width="90" align="center">
+              <template #default="{ row }">{{ plateCoverVersion(row) }}</template>
+            </el-table-column>
             <el-table-column label="状态" width="92" align="center">
               <template #default="{ row }">{{ plateStateEnum.getLabel(row.status) }}</template>
             </el-table-column>
             <el-table-column prop="createdAt" label="晒版时间" />
           </el-table>
-          <p v-if="!drawerPhysical.plates.length" class="muted">暂无关联网版</p>
+          <p v-if="!drawerPlates.length" class="muted">暂无关联网版</p>
         </div>
 
         <p class="table-note">
-          演示摘要：关联底片/网版按同产品实物层记录轮取；真实「色版行 ↔ 底片/网版」关系需后端按行建关系。
+          演示摘要：关联底片/网版按色版行覆盖关系汇总；真实「色版行 ↔ 底片/网版」关系需后端按行建关系。
         </p>
       </template>
     </el-drawer>
-
-    <AppDialog
-      v-model="specFormVisible"
-      :title="specFormMode === 'create' ? '新建印刷规范' : '编辑印刷规范'"
-      width="min(720px, 96vw)"
-      append-to-body
-      :close-on-click-modal="false"
-    >
-      <el-form label-width="110px">
-        <el-form-item label="名称" required>
-          <el-input v-model="specForm.name" maxlength="100" placeholder="如 81-0787" />
-        </el-form-item>
-        <el-form-item label="编号" required>
-          <el-input v-model="specForm.no" maxlength="100" placeholder="如 JTT-1003MEML" />
-        </el-form-item>
-        <el-form-item label="发行日期">
-          <el-input v-model="specForm.issuedAt" maxlength="10" placeholder="YYYY-MM-DD" />
-        </el-form-item>
-        <el-form-item label="修订">
-          <el-input v-model="specForm.revision" maxlength="20" placeholder="如 A/1" />
-        </el-form-item>
-        <el-form-item label="页次">
-          <div class="page-range">
-            第
-            <el-input-number v-model="specForm.pageNo" :min="1" :max="999" controls-position="right" />
-            页 共
-            <el-input-number v-model="specForm.pageTotal" :min="1" :max="999" controls-position="right" />
-            页
-          </div>
-        </el-form-item>
-      </el-form>
-      <p class="table-note">
-        演示：规范头只存 mock；新建后色版行从空开始，用「新建色版」逐行录。修订号只服务文档修订与变更。
-      </p>
-      <template #footer>
-        <el-button @click="specFormVisible = false">取消</el-button>
-        <el-button type="primary" @click="submitSpecForm">
-          {{ specFormMode === 'create' ? '新建规范' : '保存' }}
-        </el-button>
-      </template>
-    </AppDialog>
 
     <AppDialog
       v-model="createVisible"
@@ -536,7 +310,6 @@
       </el-form>
       <p class="table-note">
         原型：建档后生成菲林主档与首版 V1，所有色版行的生效版本都指向 V1；不写库、不调后端。
-        新建的产品默认没有印刷规范，右侧走「新建规范」空态。
       </p>
       <FilmStylePickerDialog v-model="pickVisible" :selected-ids="pickedStyleIds" @pick="pickStyles" />
       <FilmBatchImagesDialog v-model="batchVisible" :rows="form.rows" :images="batchImages" @apply="applyBatchImages" />
@@ -612,10 +385,9 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import DemoValue from '../components/DemoValue.vue'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
-import SpecCellEditor from '../components/SpecCellEditor.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
 import FilmStylePickerDialog from '../components/FilmStylePickerDialog.vue'
 import FilmBatchImagesDialog from '../components/FilmBatchImagesDialog.vue'
@@ -627,33 +399,20 @@ import {
   availablePlatesForStyle,
   copyDemoStyle,
   copyFilmStyleInput,
-  copyVersionLabel,
   createDemoFilm,
-  createDemoSpec,
-  createSpecRow,
+  createDemoStyle,
   filmCenterStore,
-  insertSpecRowAfter,
   openChangeForStyle,
   productById,
-  productSpec,
-  productSpecRows,
   productStyles,
-  productSummary,
-  removeSpecRow,
-  specRowPhysicalSummary,
-  specRowVersionHistory,
-  startSpecRevision,
+  styleVersionHistory,
   updateDemoFilm,
-  updateDemoSpec,
   updateDemoStyle,
-  updateSpecRow,
 } from '../mock'
-import type { EditableSpecRowField, FilmBatchApplied, FilmBatchImage, FilmDraftStyle, FilmSpecRow, FilmStyle } from '../mock'
+import type { FilmBatchApplied, FilmBatchImage, FilmCopy, FilmDraftStyle, FilmPlate, FilmStyle } from '../mock'
 import {
   FilmCenterCopyStateEnum as copyStateEnum,
-  FilmCenterPlateMarkEnum as plateMarkEnum,
   FilmCenterPlateStateEnum as plateStateEnum,
-  FilmCenterSpecGroupEnum as specGroupEnum,
   FilmCenterStyleStateEnum as styleStateEnum,
 } from '../enums'
 import { useFilmCenterNav } from '../nav'
@@ -661,28 +420,12 @@ import { useFilmCenterNav } from '../nav'
 const { go } = useFilmCenterNav()
 const products = computed(() => filmCenterStore.products)
 const selectedProductId = ref(filmCenterStore.ui.focusProductId || filmCenterStore.products[0]?.id || '')
-const activeTab = ref('spec')
 
 const product = computed(() => productById(selectedProductId.value))
-const spec = computed(() => productSpec(selectedProductId.value))
-const specRows = computed(() => productSpecRows(selectedProductId.value))
-const reverseRows = computed(() =>
-  specRows.value.filter((row) => row.group === specGroupEnum.REVERSE.value)
-)
-const lightGuideRows = computed(() =>
-  specRows.value.filter((row) => row.group === specGroupEnum.LIGHT_GUIDE.value)
-)
 const styles = computed(() => productStyles(selectedProductId.value))
-const summary = computed(() => productSummary(selectedProductId.value))
-
-const plateMarkOptions = plateMarkEnum.items
 
 function styleCount(productId: string): number {
   return productStyles(productId).length
-}
-
-function specRowCount(productId: string): number {
-  return productSpecRows(productId).length
 }
 
 function selectProduct(productId: string) {
@@ -690,75 +433,18 @@ function selectProduct(productId: string) {
   filmCenterStore.ui.focusProductId = productId
 }
 
-function groupLabel(group: string): string {
-  return specGroupEnum.getLabel(group)
-}
-
-function specRowClass({ row }: { row: FilmSpecRow }): string {
-  return `spec-row-${row.group.toLowerCase()}`
-}
-
-/** 内联编辑统一保存入口：数值字段在单元格组件里已转成 number。 */
-function saveSpecCell(
-  row: FilmSpecRow,
-  field: EditableSpecRowField,
-  value: string | number | string[]
-) {
+/* 工具栏：新建色版 / 刷新（演示只动模块内 mock） */
+function addStyle() {
   try {
-    updateSpecRow(row.id, { [field]: value } as Partial<Omit<FilmSpecRow, 'id' | 'specId'>>)
-  } catch (error: any) {
-    ElMessage.warning(error?.message || '保存失败')
-  }
-}
-
-function addSpecRow() {
-  if (!spec.value) {
-    openSpecForm('create')
-    return
-  }
-  try {
-    const row = createSpecRow(spec.value.id)
-    ElMessage.success(`已新增色版行 ${row.plateNo}`)
+    const row = createDemoStyle(selectedProductId.value)
+    ElMessage.success(`已新增色版 ${row.styleNo}`)
   } catch (error: any) {
     ElMessage.warning(error?.message || '新建色版失败')
   }
 }
 
-function insertRow(row: FilmSpecRow) {
-  try {
-    const created = insertSpecRowAfter(row.id)
-    ElMessage.success(`已插入色版行 ${created.plateNo}`)
-  } catch (error: any) {
-    ElMessage.warning(error?.message || '插入失败')
-  }
-}
-
-function removeRow(row: FilmSpecRow) {
-  ElMessageBox.confirm(
-    `删除色版行「${row.plateNo} ${row.inkName || row.colorNo}」？删除后同组印序自动重排。`,
-    '删除色版行',
-    { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
-  )
-    .then(() => {
-      removeSpecRow(row.id)
-      ElMessage.success('已删除色版行')
-    })
-    .catch(() => {
-      /* 取消删除 */
-    })
-}
-
-function startRevision() {
-  if (!spec.value) {
-    ElMessage.warning('请先新建规范')
-    return
-  }
-  try {
-    const updated = startSpecRevision(spec.value.id)
-    ElMessage.success(`已发起变更：待定版修订 ${updated.pendingRevision}（演示，不写库）`)
-  } catch (error: any) {
-    ElMessage.warning(error?.message || '发起变更失败')
-  }
+function refreshStyles() {
+  ElMessage.success(`已刷新色版明细（${styles.value.length} 行，演示数据）`)
 }
 
 /* 跳作业规范：印刷规范属于产品作业规范的一部分，复用工程模块页面与打印路由。 */
@@ -772,66 +458,48 @@ function openPrintSpec() {
   go(`/engineering/product-spec?productId=${erpProductNo.value}`)
 }
 
-function printSpec() {
-  if (!erpProductNo.value) {
-    ElMessage.warning('演示：该产品没有 ERP 产品主键，无法打印规范')
-    return
-  }
-  go(`/print/product-spec/${erpProductNo.value}`)
-}
-
-/* 规范头：新建 / 编辑（演示只存 mock） */
-const specFormVisible = ref(false)
-const specFormMode = ref<'create' | 'edit'>('edit')
-const specForm = reactive({
-  name: '',
-  no: '',
-  issuedAt: '',
-  revision: '',
-  pageNo: 1,
-  pageTotal: 1,
+/* 行详情抽屉：版本历史 + 关联底片/网版 */
+const drawerVisible = ref(false)
+const drawerStyle = ref<FilmStyle | null>(null)
+const drawerHistory = computed(() =>
+  drawerStyle.value ? styleVersionHistory(drawerStyle.value).slice().reverse() : []
+)
+const drawerCopies = computed<FilmCopy[]>(() => {
+  const style = drawerStyle.value
+  if (!style) return []
+  return filmCenterStore.copies.filter((copy) => copy.covers.some((cover) => cover.styleId === style.id))
+})
+const drawerPlates = computed<FilmPlate[]>(() => {
+  const style = drawerStyle.value
+  if (!style) return []
+  return filmCenterStore.plates.filter((plate) => plate.covers.some((cover) => cover.styleId === style.id))
 })
 
-function openSpecForm(mode: 'create' | 'edit') {
-  specFormMode.value = mode
-  const current = spec.value
-  specForm.name = current?.name || product.value?.name || ''
-  specForm.no = current?.no || ''
-  specForm.issuedAt = current?.issuedAt || new Date().toISOString().slice(0, 10)
-  specForm.revision = current?.revision || 'A/1'
-  specForm.pageNo = current?.pageNo || 1
-  specForm.pageTotal = current?.pageTotal || 1
-  specFormVisible.value = true
-}
-
-function submitSpecForm() {
-  try {
-    if (specFormMode.value === 'create') {
-      const created = createDemoSpec(selectedProductId.value, { ...specForm })
-      ElMessage.success(`已新建规范 ${created.no}`)
-    } else if (spec.value) {
-      updateDemoSpec(spec.value.id, { ...specForm })
-      ElMessage.success('规范已更新')
-    }
-    specFormVisible.value = false
-  } catch (error: any) {
-    ElMessage.warning(error?.message || '保存失败')
-  }
-}
-
-/* 色版行详情抽屉：版本历史 + 关联底片/网版（mock 摘要） */
-const drawerVisible = ref(false)
-const drawerRow = ref<FilmSpecRow | null>(null)
-const drawerHistory = computed(() =>
-  drawerRow.value ? specRowVersionHistory(drawerRow.value) : []
-)
-const drawerPhysical = computed(() =>
-  drawerRow.value ? specRowPhysicalSummary(drawerRow.value) : { copies: [], plates: [] }
-)
-
-function openRowDetail(row: FilmSpecRow) {
-  drawerRow.value = row
+function openStyleDetail(style: FilmStyle) {
+  drawerStyle.value = style
   drawerVisible.value = true
+}
+
+function copyCoverVersion(copy: FilmCopy): string {
+  const style = drawerStyle.value
+  if (!style) return '—'
+  return (
+    copy.covers
+      .filter((cover) => cover.styleId === style.id)
+      .map((cover) => `V${cover.versionNo}`)
+      .join(' / ') || '—'
+  )
+}
+
+function plateCoverVersion(plate: FilmPlate): string {
+  const style = drawerStyle.value
+  if (!style) return '—'
+  return (
+    plate.covers
+      .filter((cover) => cover.styleId === style.id)
+      .map((cover) => `V${cover.versionNo}`)
+      .join(' / ') || '—'
+  )
 }
 
 /** 台账改色入口：只记录预选行，改色由变更单页完成。 */
@@ -1056,6 +724,7 @@ defineExpose({
   openChange,
   openIssue,
   openDetail,
+  openStyleDetail,
   openCreate,
   submitCreate,
   openStyleEdit,
@@ -1064,16 +733,9 @@ defineExpose({
   openEditFilm,
   submitFilmEdit,
   copyRow,
-  saveSpecCell,
-  addSpecRow,
-  insertRow,
-  removeRow,
-  startRevision,
+  addStyle,
+  refreshStyles,
   openPrintSpec,
-  printSpec,
-  openSpecForm,
-  submitSpecForm,
-  openRowDetail,
 })
 </script>
 
@@ -1094,7 +756,12 @@ defineExpose({
 }
 .card-title-actions {
   float: right;
+  display: inline-flex;
+  gap: 8px;
   font-weight: 400;
+}
+.card-title-actions .el-button + .el-button {
+  margin-left: 0;
 }
 .create-style-table { width: 100%; min-width: 0; }
 :deep(.el-form-item__content) { min-width: 0; }
@@ -1108,9 +775,6 @@ defineExpose({
   color: #909399;
   font-size: 12px;
   line-height: 18px;
-}
-.empty-note {
-  text-align: center;
 }
 .product-list {
   display: flex;
@@ -1148,98 +812,11 @@ defineExpose({
 .ledger-main {
   min-width: 0;
 }
-.ledger-tabs {
-  margin-top: -6px;
-}
-.spec-head-card {
-  margin-bottom: 14px;
-}
-.head-top {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-.head-main {
-  min-width: 0;
-}
-.head-title {
-  font-size: 20px;
-  font-weight: 600;
-  color: #303133;
-  letter-spacing: 1px;
-}
-.head-sub {
-  margin-top: 4px;
-  color: #606266;
-  font-size: 13px;
-}
-.head-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.head-actions .el-button + .el-button {
-  margin-left: 0;
-}
-.head-note {
-  margin: 10px 0 0;
-  color: #606266;
-  font-size: 12px;
-  line-height: 18px;
-}
-.spec-notes {
-  margin: 8px 0 0;
-  padding-left: 18px;
-  color: #909399;
-  font-size: 12px;
-  line-height: 20px;
-}
-.plate-card {
+.style-ledger-card {
   margin-bottom: 4px;
 }
-.spec-plate-table :deep(.group-label) {
-  margin-top: 2px;
-  color: #a8abb2;
-  font-size: 11px;
-  line-height: 14px;
-}
-.spec-plate-table :deep(.spec-row-light_guide) {
-  background: #fdfaf3;
-}
-.spec-plate-table :deep(.cell) {
-  padding-top: 4px;
-  padding-bottom: 4px;
-}
-.mark-select {
-  width: 100%;
-}
-.mark-select :deep(.el-select__wrapper) {
-  min-height: 26px;
-  font-size: 12px;
-}
-.physical-cell {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  color: #606266;
-  white-space: nowrap;
-}
-.physical-cell :deep(.spec-cell) {
-  min-width: 22px;
-  text-align: center;
-}
-.page-range {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.page-range :deep(.el-input-number) {
-  width: 110px;
+.style-ledger-card :deep(.el-table__row) {
+  cursor: pointer;
 }
 .drawer-section {
   margin-top: 16px;
@@ -1248,9 +825,6 @@ defineExpose({
   margin-bottom: 8px;
   font-weight: 600;
   color: #303133;
-}
-.mark-tag {
-  margin: 0 6px 4px 0;
 }
 .timeline-row {
   display: flex;
@@ -1265,9 +839,5 @@ defineExpose({
 .muted {
   color: #909399;
   font-size: 12px;
-}
-.dashed {
-  border-bottom: 1px dashed #c0c4cc;
-  cursor: help;
 }
 </style>
