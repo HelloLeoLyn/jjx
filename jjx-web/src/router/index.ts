@@ -53,10 +53,8 @@ export const constantRoutes: RouteRecordRaw[] = [
       },
     ],
   },
-  // 旧印刷模型三页已退役（任务码 dev-20261204-005）：旧书签与历史链接转到菲林档案/实体底片，不再落到已删组件。
-  { path: '/product/film-sheets', redirect: (to) => ({ path: '/engineering/film-model-copies', query: to.query }) },
-  { path: '/product/film-patterns', redirect: (to) => ({ path: '/engineering/film-model-records', query: to.query }) },
-  { path: '/product/film-layouts', redirect: (to) => ({ path: '/engineering/film-model-records', query: to.query }) },
+  // 旧印刷模型三页与旧菲林档案/实体底片页已退役（任务码 dev-20261208-153）：
+  // 菲林中心只保留 产品菲林/底片/网版/整链追溯，旧地址不再做兼容重定向。
   {
     // 2026-09-29（dev-20260929-007）：单页工作台后，旧「来料检验单」子页改为重定向 ——
     // 历史链接/待办通知不失效，落到 /inventory/iqc 并自动选中该批次（附带原 action 参数）。
