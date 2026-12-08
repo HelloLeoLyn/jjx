@@ -61,7 +61,7 @@
       <p v-else class="muted">
         {{ availableCopies.length ? '请选择可用底片。' : '暂无可用底片；请先在底片页出片并确认回片。' }}
       </p>
-      <p v-if="!frames.length" class="muted">暂无可用的空网框；请先在印刷资源页新建网框并绷网。</p>
+      <p v-if="!frames.length" class="muted">暂无可用的空网框；请先在「工程管理 → 网框与绷网」新建网框并绷网。</p>
     </el-card>
 
     <el-card shadow="never" v-loading="loading">
