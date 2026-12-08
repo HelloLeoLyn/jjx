@@ -24,12 +24,20 @@ public class FilmController {
     private final FilmService service;
     private final FilmArchiveService archiveService;
     private final FilmProductArchiveService productArchiveService;
+    private final FilmLedgerService ledgerService;
     private final StyleDisableImpactService disableImpactService;
     private final ObjectMapper objectMapper;
 
     @ExceptionHandler(cn.dev33.satoken.exception.NotPermissionException.class)
     @ResponseStatus(org.springframework.http.HttpStatus.FORBIDDEN)
     public Result<Void> denied() { return Result.error(403, "无权维护印刷档案"); }
+
+    /** 产品菲林台账（dev-20261208-130）：只读返回主档、当前版本、色版行与可用片/版统计。 */
+    @GetMapping("/products/{productId}/film-ledger")
+    @SaCheckPermission("engineering:film:view")
+    public Result<Map<String, Object>> productFilmLedger(@PathVariable long productId) {
+        return Result.success(ledgerService.ledger(productId));
+    }
 
     @GetMapping("/films")
     @SaCheckPermission("engineering:film:view")

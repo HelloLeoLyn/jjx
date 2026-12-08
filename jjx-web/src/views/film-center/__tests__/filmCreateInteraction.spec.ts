@@ -5,7 +5,11 @@ import Products from '../products/index.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
 import { resetFilmDemoData } from '../mock'
 
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  createRouter: () => ({ push: vi.fn(), replace: vi.fn(), beforeEach: vi.fn(), afterEach: vi.fn(), onError: vi.fn() }),
+  createWebHistory: () => ({}),
+}))
 
 const api = vi.hoisted(() => ({
   createProductArchive: vi.fn(),

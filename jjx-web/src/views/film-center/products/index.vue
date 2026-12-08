@@ -196,7 +196,7 @@
         </el-form-item>
         <el-form-item label="完整设计图" required>
           <FilmImageUpload v-model="form.designImage" choose-label="选择设计图" replace-label="重新上传">
-            <span class="muted">母图必填；色版图案可从母图裁剪（下一版做）</span>
+            <span class="muted">母图必填；可对每个色版从母图框选裁剪图案</span>
           </FilmImageUpload>
         </el-form-item>
         <el-form-item label="色版行" required>
@@ -209,11 +209,36 @@
             </el-table-column>
             <el-table-column label="色号" min-width="110">
               <template #default="{ row }">
-                <el-input v-model="row.colorNo" size="large" placeholder="如 9001" />
+                <el-input v-model="row.colorNo" size="large" placeholder="如 9001" @change="loadInkHistory(row)" />
               </template>
             </el-table-column>
             <el-table-column label="历史油墨记录" width="115">
-              <template #default>-</template>
+              <template #default="{ row }">
+                <el-dropdown
+                  v-if="row.inkHistory?.length"
+                  trigger="click"
+                  popper-class="film-ink-history-popover"
+                  @command="applyInk(row, $event)"
+                >
+                  <span class="ink-history-current is-pickable" :title="row.inkNo || ''">
+                    {{ row.inkNo || '选择' }}
+                  </span>
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item
+                        v-for="item in row.inkHistory"
+                        :key="`${item.batchId}-${item.inkNo}`"
+                        :command="item.inkNo"
+                      >
+                        <span class="ink-history-name">{{ item.inkNo }}</span>
+                        <span class="ink-history-meta">{{ item.usedAt }}</span>
+                      </el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+                <span v-else-if="row.inkLoading" class="muted">…</span>
+                <span v-else class="ink-history-current" :title="row.inkNo || ''">{{ row.inkNo || '—' }}</span>
+              </template>
             </el-table-column>
             <el-table-column label="印法" min-width="110">
               <template #default="{ row }">
@@ -236,7 +261,8 @@
             </el-table-column>
             <el-table-column label="色版图片" width="140" align="center">
               <template #default="{ row }">
-                <FilmImageUpload v-model="row.image" compact />
+                <FilmImageUpload :key="`upload-${row.key}-${row.imageRevision || 0}`" v-model="row.image" compact />
+                <el-button link type="primary" size="small" :disabled="!form.designImage" @click="openCrop(row)">从母图裁剪</el-button>
               </template>
             </el-table-column>
             <el-table-column label="操作" width="130" align="center">
@@ -259,6 +285,14 @@
       </p>
       <FilmStylePickerDialog v-model="pickVisible" :selected-ids="pickedStyleIds" @pick="pickStyles" />
       <FilmBatchImagesDialog v-model="batchVisible" :rows="form.rows" :images="batchImages" @apply="applyBatchImages" />
+      <FilmImageCropDialog
+        :model-value="cropVisible"
+        :source="form.designImage"
+        :row-key="cropRowKey"
+        :row-label="cropRowLabel"
+        @update:model-value="onCropVisibility"
+        @confirm="applyCrop"
+      />
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="submitCreate">建档并发布 V1</el-button>
@@ -275,6 +309,7 @@ import FilmPageHeader from '../components/FilmPageHeader.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
 import FilmStylePickerDialog from '../components/FilmStylePickerDialog.vue'
 import FilmBatchImagesDialog from '../components/FilmBatchImagesDialog.vue'
+import FilmImageCropDialog from '../components/FilmImageCropDialog.vue'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import { listProductPage } from '@/api/product'
 import { filmModelApi } from '@/api/product/film'
@@ -282,6 +317,7 @@ import { attachmentApi } from '@/api/system/attachment'
 import { StyleStatusEnum as styleStateEnum } from '@/enums/product/film'
 import { applyFilmBatchImages, copyFilmStyleInput, filmCenterStore } from '../mock'
 import type { FilmBatchApplied, FilmBatchImage, FilmDraftStyle } from '../mock'
+import type { FilmCropResult } from '../components/filmImageCrop'
 import { useFilmCenterNav } from '../nav'
 
 interface ProductLite { productId: number; productCode: string; productName: string }
@@ -399,10 +435,11 @@ function openPrintSpec() {
 
 function openChange(_row: LedgerStyle) { go('/biz/requirement') }
 
-function openIssue(row: LedgerStyle) {
-  filmCenterStore.ui.pendingIssueStyleId = String(row.styleId)
-  filmCenterStore.ui.focusProductId = String(selectedProductId.value || '')
-  filmCenterStore.ui.focusStyleId = String(row.styleId)
+function openIssue(row: any) {
+  const styleId = String(row.styleId ?? row.id ?? '')
+  filmCenterStore.ui.pendingIssueStyleId = styleId
+  filmCenterStore.ui.focusProductId = String(row.productId ?? selectedProductId.value ?? '')
+  filmCenterStore.ui.focusStyleId = styleId
   go('/film-center/copies')
 }
 
@@ -433,6 +470,13 @@ const pickVisible = ref(false)
 const batchVisible = ref(false)
 const batchImages = ref<FilmBatchImage[]>([])
 let batchApplied: FilmBatchApplied[] = []
+const cropVisible = ref(false)
+const cropRowKey = ref<number | string | null>(null)
+const cropImageKeys = reactive<Record<string, string>>({})
+const cropRowLabel = computed(() => {
+  const row = form.rows.find((item) => String(item.key) === String(cropRowKey.value))
+  return row?.name || (row ? `第 ${form.rows.indexOf(row) + 1} 行` : '当前行')
+})
 const pickedStyleIds = computed(() => form.rows.flatMap((row) => row.styleId ? [row.styleId] : []))
 
 async function loadCandidates() {
@@ -482,12 +526,44 @@ function onProductChange(productCode: string) {
 
 function addStyleRow() {
   rowSeq += 1
-  form.rows.push({ key: rowSeq, name: '', colorNo: '', printMethod: '丝印', surface: '', mesh: 300, image: '' })
+  form.rows.push({ key: rowSeq, name: '', colorNo: '', inkNo: '', printMethod: '丝印', surface: '', mesh: 300, image: '' })
 }
 
 function copyRow(row: FilmDraftStyle) {
   rowSeq += 1
-  form.rows.push({ ...row, styleId: undefined, key: rowSeq, name: `${row.name || '色版'}副本` })
+  form.rows.push({
+    ...row,
+    styleId: undefined,
+    key: rowSeq,
+    name: `${row.name || '色版'}副本`,
+    inkHistory: row.inkHistory ? [...row.inkHistory] : undefined,
+  })
+}
+
+/** 历史油墨：按色号精确取最近 5 条；只展示与一键填入，空色号不发请求、无记录不报错。 */
+const inkRequestSeq = new Map<number, number>()
+
+async function loadInkHistory(row: FilmDraftStyle) {
+  const colorNo = (row.colorNo || '').trim()
+  const seq = (inkRequestSeq.get(row.key) || 0) + 1
+  inkRequestSeq.set(row.key, seq)
+  row.inkHistory = []
+  row.inkLoading = false
+  if (!colorNo) return
+  row.inkLoading = true
+  try {
+    const result: any = await filmModelApi.inkHistory(colorNo)
+    if (inkRequestSeq.get(row.key) !== seq) return
+    row.inkHistory = Array.isArray(result?.data) ? result.data : []
+  } catch {
+    if (inkRequestSeq.get(row.key) === seq) row.inkHistory = []
+  } finally {
+    if (inkRequestSeq.get(row.key) === seq) row.inkLoading = false
+  }
+}
+
+function applyInk(row: FilmDraftStyle, inkNo: string) {
+  row.inkNo = inkNo || ''
 }
 
 function removeStyleRow(index: number) {
@@ -495,6 +571,42 @@ function removeStyleRow(index: number) {
   if (!removed) return
   for (const image of batchImages.value) image.rowKeys = image.rowKeys.filter((key) => key !== removed.key)
   batchApplied = batchApplied.filter((item) => item.rowKey !== removed.key)
+  delete cropImageKeys[String(removed.key)]
+  if (String(cropRowKey.value) === String(removed.key)) cropVisible.value = false
+}
+
+function openCrop(row: FilmDraftStyle) {
+  if (!form.designImage) {
+    ElMessage.warning('请先上传完整设计图')
+    return
+  }
+  cropImageKeys[String(row.key)] = form.designImage
+  cropRowKey.value = row.key
+  cropVisible.value = true
+}
+
+/** 只允许回填当前目标行，且母图必须是打开裁剪时的同一张；旧结果与迟到读取都丢弃。 */
+async function applyCrop(result: FilmCropResult) {
+  const row = form.rows.find((item) => String(item.key) === String(result.rowKey))
+  const currentSource = cropRowKey.value !== null && String(cropRowKey.value) === String(result.rowKey)
+    ? cropImageKeys[String(result.rowKey)]
+    : undefined
+  if (row && currentSource === form.designImage && result.source === form.designImage) {
+    // 换 key 重挂载上传组件：旧实例卸载时递增选择序号，作废裁剪前尚未读完的手动选图。
+    ;(row as any).imageRevision = ((row as any).imageRevision || 0) + 1
+    row.image = result.image
+  }
+  cropVisible.value = false
+  if (cropRowKey.value !== null) delete cropImageKeys[String(cropRowKey.value)]
+  cropRowKey.value = null
+}
+
+function onCropVisibility(value: boolean) {
+  cropVisible.value = value
+  if (!value && cropRowKey.value !== null) {
+    delete cropImageKeys[String(cropRowKey.value)]
+    cropRowKey.value = null
+  }
 }
 
 function pickStyles(ids: string[]) {
@@ -554,6 +666,7 @@ async function submitCreate() {
       styles: rows.map((row) => ({
         name: row.name.trim(),
         colorNo: row.colorNo.trim(),
+        inkNo: row.inkNo?.trim() || undefined,
         printSide: row.printMethod || undefined,
         finish: row.surface.trim() || undefined,
         mesh: Number(row.mesh) > 0 ? Number(row.mesh) : undefined,
@@ -627,6 +740,8 @@ defineExpose({
   font-weight: 400;
 }
 .create-style-table { width: 100%; min-width: 0; }
+.ink-history-current { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+.ink-history-current.is-pickable { color: var(--el-color-primary); cursor: pointer; }
 .create-style-table :deep(.el-input),
 .create-style-table :deep(.el-select),
 .create-style-table :deep(.el-input-number) { width: 100%; }

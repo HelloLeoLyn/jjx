@@ -24,6 +24,9 @@ export const filmModelApi = {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 180000,
     }),
+  /** 产品菲林台账：只读返回主档/当前版本/色版行与可用片版统计（dev-20261208-130）。 */
+  productFilmLedger: (productId: number) =>
+    request.get(`/engineering/printing/products/${productId}/film-ledger`),
   /** 产品菲林聚合建单：一次提交落档案+主档+首版 V1+色版行+图案附件（dev-20261208-121）。 */
   createProductArchive: (formData: FormData) =>
     request.post('/engineering/printing/films/product-archive', formData, {

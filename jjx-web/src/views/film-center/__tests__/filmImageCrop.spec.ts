@@ -5,7 +5,11 @@ import Products from '../products/index.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
 import type { FilmCropResult } from '../components/filmImageCrop'
 
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  createRouter: () => ({ push: vi.fn(), replace: vi.fn(), beforeEach: vi.fn(), afterEach: vi.fn(), onError: vi.fn() }),
+  createWebHistory: () => ({}),
+}))
 const api = vi.hoisted(() => ({ createProductArchive: vi.fn(), listProductPage: vi.fn(), inkHistory: vi.fn() }))
 vi.mock('@/api/product', () => ({ listProductPage: api.listProductPage }))
 vi.mock('@/api/product/film', () => ({ filmModelApi: { createProductArchive: api.createProductArchive, inkHistory: api.inkHistory } }))
