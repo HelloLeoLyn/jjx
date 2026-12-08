@@ -1490,6 +1490,8 @@ export const FILM_CANDIDATE_PRODUCTS = [
 ] as const
 
 export interface NewFilmStyleInput {
+  /** 复制来源标识，仅用于表单防重复；保存时生成本产品独立色版行。 */
+  styleId?: string
   name: string
   colorNo: string
   printMethod: string
@@ -1497,6 +1499,78 @@ export interface NewFilmStyleInput {
   mesh: number
   /** 色版图案（原型用 dataURL，真接口用附件ID） */
   image: string
+}
+
+export interface FilmDraftStyle extends NewFilmStyleInput {
+  key: number
+}
+
+export interface FilmBatchImage {
+  key: number
+  name: string
+  image: string
+  rowKeys: number[]
+}
+
+export interface FilmBatchApplied {
+  rowKey: number
+  previousImage: string
+  image: string
+}
+
+/** 色版库使用现有主数据作为复制来源，不创建第二份库记录。 */
+export function searchFilmStyleLibrary(keyword = ''): FilmStyle[] {
+  const query = keyword.trim().toLocaleLowerCase()
+  return filmCenterStore.styles.filter((style) => {
+    const product = productById(style.productId)
+    return [style.styleNo, style.name, style.colorNo, product?.code, product?.name]
+      .some((value) => value?.toLocaleLowerCase().includes(query))
+  })
+}
+
+export function copyFilmStyleInput(styleId: string): NewFilmStyleInput {
+  const source = styleById(styleId)
+  if (!source) throw new Error('色版不存在')
+  if (source.status === StyleState.DISABLED.value) throw new Error('已停用色版不能挑选')
+  return {
+    styleId: source.id,
+    name: source.name,
+    colorNo: source.colorNo,
+    printMethod: source.printMethod,
+    surface: source.surface,
+    mesh: source.mesh,
+    image: source.image,
+  }
+}
+
+/** 一次校验后再应用；行标识不依赖位置，重分配恢复上次图片，保留用户后来手动换的图。 */
+export function applyFilmBatchImages(
+  rows: FilmDraftStyle[],
+  images: FilmBatchImage[],
+  previous: FilmBatchApplied[] = []
+): FilmBatchApplied[] {
+  const byKey = new Map(rows.map((row) => [row.key, row]))
+  const baseImages = new Map(rows.map((row) => [row.key, row.image]))
+  for (const applied of previous) {
+    if (baseImages.get(applied.rowKey) === applied.image) {
+      baseImages.set(applied.rowKey, applied.previousImage)
+    }
+  }
+  const assigned = new Set<number>()
+  const next: FilmBatchApplied[] = []
+  for (const image of images) {
+    if (image.rowKeys.length && !image.image) throw new Error('图片尚未读取完成，请稍后再应用')
+    for (const key of image.rowKeys) {
+      if (!byKey.has(key)) throw new Error('归属色版行已删除，请重新分配')
+      if (assigned.has(key)) throw new Error('一个色版行只能分配一张图片')
+      assigned.add(key)
+      next.push({ rowKey: key, previousImage: baseImages.get(key) || '', image: image.image })
+    }
+  }
+  // 所有归属都有效后才修改草稿，失败不留下半次分配。
+  for (const row of rows) row.image = baseImages.get(row.key) || ''
+  for (const item of next) byKey.get(item.rowKey)!.image = item.image
+  return next
 }
 
 export interface NewFilmInput {
@@ -1532,6 +1606,8 @@ export function createDemoFilm(input: NewFilmInput): FilmProduct {
   const rows = (input.styleRows || []).filter((row) => (row.name || '').trim())
   if (!rows.length) throw new Error('至少录一个色版行，名称必填')
   if (rows.some((row) => !row.image)) throw new Error('每个色版都要上传图案')
+  const sources = rows.map((row) => row.styleId).filter(Boolean)
+  if (new Set(sources).size !== sources.length) throw new Error('同一来源色版不能重复加入表格')
 
   const seq = filmCenterStore.products.length + 1
   const product: FilmProduct = {

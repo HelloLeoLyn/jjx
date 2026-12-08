@@ -484,6 +484,7 @@
           <el-table :data="form.rows" size="small" border row-key="key" class="create-style-table" :fit="false">
             <el-table-column label="名称" min-width="150">
               <template #default="{ row }">
+                <el-tag v-if="row.styleId" size="small" type="info">库中复制</el-tag>
                 <el-input v-model="row.name" size="small" placeholder="必填，例如：覆黑" />
               </template>
             </el-table-column>
@@ -526,13 +527,19 @@
               </template>
             </el-table-column>
           </el-table>
-          <el-button link type="primary" class="create-add-row" @click="addStyleRow">+ 加一行</el-button>
+          <div class="create-add-row">
+            <el-button size="small" @click="addStyleRow">+ 加一行</el-button>
+            <el-button size="small" @click="pickVisible = true">从色版库挑选</el-button>
+            <el-button size="small" @click="batchVisible = true">批量上传图片</el-button>
+          </div>
         </el-form-item>
       </el-form>
       <p class="table-note">
         原型：建档后生成菲林主档与首版 V1，所有色版行的生效版本都指向 V1；不写库、不调后端。
         新建的产品默认没有印刷规范，右侧走「新建规范」空态。
       </p>
+      <FilmStylePickerDialog v-model="pickVisible" :selected-ids="pickedStyleIds" @pick="pickStyles" />
+      <FilmBatchImagesDialog v-model="batchVisible" :rows="form.rows" :images="batchImages" @apply="applyBatchImages" />
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
         <el-button type="primary" @click="submitCreate">建档并发布 V1</el-button>
@@ -604,18 +611,22 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import DemoValue from '../components/DemoValue.vue'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
 import SpecCellEditor from '../components/SpecCellEditor.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
+import FilmStylePickerDialog from '../components/FilmStylePickerDialog.vue'
+import FilmBatchImagesDialog from '../components/FilmBatchImagesDialog.vue'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import {
   FILM_CANDIDATE_PRODUCTS,
+  applyFilmBatchImages,
   availableCopiesForStyle,
   availablePlatesForStyle,
   copyDemoStyle,
+  copyFilmStyleInput,
   copyVersionLabel,
   createDemoFilm,
   createDemoSpec,
@@ -637,7 +648,7 @@ import {
   updateDemoStyle,
   updateSpecRow,
 } from '../mock'
-import type { EditableSpecRowField, FilmSpecRow, FilmStyle } from '../mock'
+import type { EditableSpecRowField, FilmBatchApplied, FilmBatchImage, FilmDraftStyle, FilmSpecRow, FilmStyle } from '../mock'
 import {
   FilmCenterCopyStateEnum as copyStateEnum,
   FilmCenterPlateMarkEnum as plateMarkEnum,
@@ -848,17 +859,41 @@ const form = reactive({
   productCode: '',
   filmName: '',
   designImage: '',
-  rows: [] as {
-    key: number
-    name: string
-    colorNo: string
-    printMethod: string
-    surface: string
-    mesh: number
-    image: string
-  }[],
+  rows: [] as FilmDraftStyle[],
 })
 let rowSeq = 0
+const pickVisible = ref(false)
+const batchVisible = ref(false)
+const batchImages = ref<FilmBatchImage[]>([])
+let batchApplied: FilmBatchApplied[] = []
+const pickedStyleIds = computed(() => form.rows.flatMap((row) => row.styleId ? [row.styleId] : []))
+watch(createVisible, (open) => {
+  if (!open) { pickVisible.value = false; batchVisible.value = false }
+})
+
+function pickStyles(ids: string[]) {
+  const added = new Set(pickedStyleIds.value)
+  try {
+    for (const id of ids) {
+      if (added.has(id)) continue
+      form.rows.push({ ...copyFilmStyleInput(id), key: ++rowSeq })
+      added.add(id)
+    }
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '挑选色版失败')
+  }
+}
+
+function applyBatchImages(images: FilmBatchImage[]) {
+  try {
+    batchApplied = applyFilmBatchImages(form.rows, images, batchApplied)
+    batchImages.value = images.map((item) => ({ ...item, rowKeys: [...item.rowKeys] }))
+    batchVisible.value = false
+    ElMessage.success('已按指定行应用图片；可重新打开批量上传修改归属')
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '分配失败')
+  }
+}
 
 function hasFilm(productCode: string): boolean {
   return filmCenterStore.products.some((product) => product.id === productCode)
@@ -869,16 +904,23 @@ function addStyleRow() {
   form.rows.push({ key: rowSeq, name: '', colorNo: '', printMethod: '丝印', surface: '', mesh: 300, image: '' })
 }
 
-function copyRow(row: { key: number; name: string; colorNo: string; printMethod: string; surface: string; mesh: number; image: string }) {
+function copyRow(row: FilmDraftStyle) {
   rowSeq += 1
-  form.rows.push({ ...row, key: rowSeq, name: `${row.name || '色版'}副本` })
+  form.rows.push({ ...row, styleId: undefined, key: rowSeq, name: `${row.name || '色版'}副本` })
 }
 
 function removeStyleRow(index: number) {
-  form.rows.splice(index, 1)
+  const removed = form.rows.splice(index, 1)[0]
+  if (!removed) return
+  for (const image of batchImages.value) image.rowKeys = image.rowKeys.filter((key) => key !== removed.key)
+  batchApplied = batchApplied.filter((item) => item.rowKey !== removed.key)
 }
 
 function openCreate() {
+  pickVisible.value = false
+  batchVisible.value = false
+  batchImages.value = []
+  batchApplied = []
   form.productCode = ''
   form.filmName = ''
   form.designImage = ''
@@ -910,6 +952,7 @@ function submitCreate() {
       filmName: form.filmName || candidate.name,
       designImage: form.designImage,
       styleRows: form.rows.map((row) => ({
+        styleId: row.styleId,
         name: row.name,
         colorNo: row.colorNo,
         printMethod: row.printMethod,
