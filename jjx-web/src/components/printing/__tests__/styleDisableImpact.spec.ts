@@ -20,15 +20,25 @@ const preview = {
   summary: { FILM: 1, FILM_COPY: 0, SCREEN_PLATE: 0, SPEC_VERSION: 0, ROUTING_ITEM: 0 },
 }
 
+/**
+ * 真实 el-dialog 在「挂载时 modelValue 已是 true」时只在 onMounted 里把自己打开，
+ * 不会 emit open（Element Plus use-dialog 的 emit 只发生在 modelValue 变化的 watcher 里）。
+ * 台账页用 v-if + v-model 挂载，因此这里刻意不再伪造 open 事件，否则用例会掩盖
+ * 任务码 dev-20261208-133 的空白弹窗缺陷。
+ */
 const globalConfig = {
   directives: { loading: {} },
   stubs: {
-    ElDialog: { props: ['modelValue'], emits: ['open'], template: '<aside v-if="modelValue"><slot/><slot name="footer"/></aside>', mounted() { this.$emit('open') } },
+    ElDialog: { props: ['modelValue'], template: '<aside v-if="modelValue"><slot/><slot name="footer"/></aside>' },
   },
 }
 
 function mountDialog() {
   return mount(Dialog, { props: { modelValue: true, styleId: 5 }, global: globalConfig })
+}
+
+function buttonByText(wrapper: any, text: string) {
+  return wrapper.findAll('button').find((button: any) => button.text().includes(text))
 }
 
 beforeEach(() => {
@@ -46,6 +56,87 @@ describe('样式停用影响确认', () => {
     expect(wrapper.text()).toContain('ST5')
     expect(wrapper.text()).toContain('档案（1）')
     expect(wrapper.text()).toContain('实体片（0）')
+    wrapper.unmount()
+  })
+
+  it('真实数据渲染样式号与状态、影响分组和停用原因输入', async () => {
+    const wrapper = mountDialog()
+    await flushPromises()
+    expect(wrapper.text()).toContain('ST5 · 已启用')
+    expect(wrapper.text()).toContain('共 1 项影响')
+    expect(wrapper.text()).toContain('档案（1）')
+    expect(wrapper.find('textarea').exists()).toBe(true)
+    expect(buttonByText(wrapper, '确认停用')!.attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('0 项影响仍渲染分组、无影响项与原因输入', async () => {
+    api.disableImpact.mockResolvedValue({ data: { ...preview, groups: preview.groups.map((group) => ({ ...group, items: [] })) } })
+    const wrapper = mountDialog()
+    await flushPromises()
+    expect(wrapper.text()).toContain('共 0 项影响')
+    expect(wrapper.text()).toContain('ST5 · 已启用')
+    expect(wrapper.text()).toContain('档案（0）')
+    expect(wrapper.text()).toContain('无影响项')
+    expect(wrapper.find('textarea').exists()).toBe(true)
+    expect(buttonByText(wrapper, '确认停用')!.attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('预览失败展示错误信息与重试按钮，重试后渲染内容', async () => {
+    api.disableImpact.mockRejectedValueOnce(new Error('网络断开，请稍后重试'))
+    const wrapper = mountDialog()
+    await flushPromises()
+    expect(wrapper.text()).toContain('网络断开，请稍后重试')
+    expect(buttonByText(wrapper, '确认停用')!.attributes('disabled')).toBeDefined()
+    api.disableImpact.mockResolvedValueOnce({ data: preview })
+    await buttonByText(wrapper, '重试')!.trigger('click')
+    await flushPromises()
+    expect(api.disableImpact).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('ST5 · 已启用')
+    expect(buttonByText(wrapper, '确认停用')!.attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('加载中显示加载态并禁用确认停用', async () => {
+    let resolvePreview: any
+    api.disableImpact.mockImplementationOnce(() => new Promise((resolve) => { resolvePreview = resolve }))
+    const wrapper = mountDialog()
+    await flushPromises()
+    expect(wrapper.text()).toContain('正在加载停用影响')
+    expect(buttonByText(wrapper, '确认停用')!.attributes('disabled')).toBeDefined()
+    resolvePreview({ data: preview })
+    await flushPromises()
+    expect(wrapper.text()).toContain('ST5 · 已启用')
+    expect(buttonByText(wrapper, '确认停用')!.attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('styleId 缺失（字段名不符）时给出明确提示且不请求预览', async () => {
+    for (const styleId of [null, undefined]) {
+      const wrapper = mount(Dialog, { props: { modelValue: true, styleId: styleId as any }, global: globalConfig })
+      await flushPromises()
+      expect(api.disableImpact).not.toHaveBeenCalled()
+      expect(wrapper.text()).toContain('缺少色版行标识（styleId）')
+      expect(buttonByText(wrapper, '重试')).toBeTruthy()
+      // 重试也不能退回空白弹窗
+      await buttonByText(wrapper, '重试')!.trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('缺少色版行标识（styleId）')
+      wrapper.unmount()
+    }
+  })
+
+  it('关闭后再次打开会重新拉预览，不依赖 open 事件', async () => {
+    const wrapper = mountDialog()
+    await flushPromises()
+    await wrapper.setProps({ modelValue: false })
+    await flushPromises()
+    api.disableImpact.mockResolvedValueOnce({ data: { ...preview, style: { ...preview.style, styleNo: 'ST6' } } })
+    await wrapper.setProps({ modelValue: true })
+    await flushPromises()
+    expect(api.disableImpact).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('ST6')
     wrapper.unmount()
   })
 

@@ -1,16 +1,22 @@
 <template>
   <el-dialog :model-value="modelValue" :title="title || '停用影响确认'" width="min(980px, 96vw)" append-to-body
     :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving"
-    @update:model-value="emit('update:modelValue', $event)" @open="load" @closed="invalidate">
+    @update:model-value="emit('update:modelValue', $event)" @closed="invalidate">
     <div v-loading="loading">
-      <el-alert v-if="error" type="error" :title="error" :closable="false" />
-      <template v-if="data">
+      <!-- 任务码 dev-20261208-133：正文按「加载中 / 失败 / 有数据 / 兜底」四选一渲染，
+           任何状态都不能再出现只剩 footer 按钮的空白弹窗。 -->
+      <el-alert v-if="loading" type="info" :closable="false" show-icon title="正在加载停用影响…" />
+      <template v-else-if="error">
+        <el-alert type="error" :title="error" :closable="false" show-icon />
+        <div class="dialog-feedback"><el-button plain type="primary" @click="load">重试</el-button></div>
+      </template>
+      <template v-else-if="data">
         <el-alert type="warning" :closable="false" show-icon :title="`停用后不可用于新的业务引用；共 ${totalCount} 项影响，请逐项确认`" />
-        <p>{{ data.style?.styleNo }} · {{ statusEnum.getLabel(data.style?.status) }}</p>
+        <p class="style-line">{{ styleLine }}</p>
         <el-alert v-if="!data.productId" type="info" title="该样式未关联产品，换绑候选不限制产品。" :closable="false" />
-        <div v-for="group in data.groups" :key="group.type" class="impact-group">
-          <h4>{{ group.label }}（{{ group.items.length }}）</h4>
-          <el-table :data="group.items" size="small" border>
+        <div v-for="group in groups" :key="group.type" class="impact-group">
+          <h4>{{ group.label || group.type }}（{{ group.items.length }}）</h4>
+          <el-table v-if="group.items.length" :data="group.items" size="small" border>
             <el-table-column prop="no" label="编号" min-width="150" />
             <el-table-column label="名称/说明" min-width="220"><template #default="{ row }">
               <div>{{ row.name || row.processName || '-' }}</div><small>{{ row.detail }}</small>
@@ -43,10 +49,16 @@
               <template v-else><el-tag size="small" type="info">只读保留</el-tag></template>
             </template></el-table-column>
           </el-table>
+          <p v-else class="impact-empty">无影响项</p>
         </div>
+        <el-alert v-if="!groups.length" type="info" :closable="false" show-icon title="该色版行没有可处置的关联项（无影响项），填写原因后即可停用。" />
         <el-form label-width="90px" style="margin-top:12px"><el-form-item label="停用原因" required>
           <el-input v-model="reason" :disabled="saving" maxlength="300" type="textarea" :rows="2" placeholder="请填写停用原因" />
         </el-form-item></el-form>
+      </template>
+      <template v-else>
+        <el-alert type="info" :closable="false" show-icon title="暂无停用影响数据，请点击「重试」重新加载" />
+        <div class="dialog-feedback"><el-button plain type="primary" @click="load">重试</el-button></div>
       </template>
     </div>
     <template #footer><el-button :disabled="saving" @click="emit('update:modelValue', false)">取消</el-button>
@@ -72,7 +84,14 @@ const candidates = reactive<Record<string, Candidates>>({})
 let generation = 0, requestId = '', requestSignature = ''
 const api = () => props.adapter || { preview: filmModelApi.disableImpact, candidates: filmModelApi.disableCandidates, apply: filmModelApi.applyDisableImpact }
 const rowKey = (row: any, type: string) => `${type}:${row.id}`
-const totalCount = computed(() => (data.value?.groups || []).reduce((sum: number, group: any) => sum + group.items.length, 0))
+const groups = computed<any[]>(() => (Array.isArray(data.value?.groups) ? data.value.groups : []))
+const totalCount = computed(() => groups.value.reduce((sum: number, group: any) => sum + group.items.length, 0))
+const styleLine = computed(() => {
+  const style = data.value?.style
+  if (!style) return '样式信息缺失（接口未返回 style）'
+  const no = style.styleNo || `样式 #${style.styleId ?? '—'}`
+  return `${no} · ${statusEnum.getLabel(style.status)}`
+})
 const actionOf = (row: any, type: string) => selection[rowKey(row, type)]?.action || row.recommended || 'KEEP'
 const rebindOf = (row: any, type: string) => selection[rowKey(row, type)]?.rebindStyleId
 function candidateState(row: any, type: string): Candidates {
@@ -102,20 +121,35 @@ async function searchCandidates(row: any, type: string, keyword = '', page = 1) 
 function newRequestId() { return globalThis.crypto?.randomUUID?.() || `disable-${Date.now()}-${Math.random().toString(16).slice(2)}` }
 function invalidate() { generation++; loading.value = false; data.value = null }
 async function load() {
-  if (!props.styleId) return
   const current = ++generation
-  loading.value = true; error.value = ''; data.value = null; reason.value = ''; requestId = ''; requestSignature = ''
+  const styleId = Number(props.styleId)
+  loading.value = false; error.value = ''; data.value = null; reason.value = ''; requestId = ''; requestSignature = ''
   Object.keys(selection).forEach(key => delete selection[key]); Object.keys(candidates).forEach(key => delete candidates[key])
+  // 缺 id 或字段名不符时必须给出可读提示，不能静默返回留下空白弹窗。
+  if (props.styleId == null || props.styleId === ('' as any)) {
+    error.value = '缺少色版行标识（styleId），无法加载停用影响；请从色版明细行重新打开，或刷新台账后重试'
+    return
+  }
+  if (!Number.isInteger(styleId) || styleId <= 0) {
+    error.value = `色版行标识无效（styleId=${String(props.styleId)}），无法加载停用影响；请刷新台账后重试`
+    return
+  }
+  loading.value = true
   try {
-    const result = await api().preview(Number(props.styleId))
+    const result = await api().preview(styleId)
     if (current !== generation || !props.modelValue) return
-    if (!result?.data) throw new Error('预览未返回影响数据')
-    data.value = result.data
-    for (const group of data.value.groups || []) for (const row of group.items || []) {
+    if (!result?.data) throw new Error('预览未返回影响数据，请重试')
+    const payload = result.data
+    payload.groups = (Array.isArray(payload.groups) ? payload.groups : []).map((group: any) => ({ ...group, items: Array.isArray(group.items) ? group.items : [] }))
+    data.value = payload
+    for (const group of payload.groups) for (const row of group.items) {
       selection[rowKey(row, group.type)] = { action: row.recommended || 'KEEP', touched: false }
     }
-  } catch (cause) { if (current === generation) error.value = cause instanceof Error ? cause.message : '影响预览失败，请重试' }
-  finally { if (current === generation) loading.value = false }
+  } catch (cause) {
+    if (current !== generation) return
+    data.value = null
+    error.value = cause instanceof Error ? cause.message : '影响预览失败，请重试'
+  } finally { if (current === generation) loading.value = false }
 }
 async function submit() {
   if (!data.value || saving.value || loading.value || error.value) return
@@ -139,12 +173,19 @@ async function submit() {
   } catch (cause) { if (current === generation) ElMessage.error(cause instanceof Error ? cause.message : '停用失败，可重试') }
   finally { saving.value = false }
 }
-watch(() => props.modelValue, value => { if (!value) invalidate() })
-watch(() => props.styleId, () => { if (props.modelValue) void load() })
+// el-dialog 在「挂载时 modelValue 已为 true」的情况下只把自己打开、不再 emit open，
+// 所以拉取必须由 modelValue/styleId 的 watcher 驱动（任务码 dev-20261208-133）。
+watch([() => props.modelValue, () => props.styleId], ([visible]) => {
+  if (!visible) { invalidate(); return }
+  void load()
+}, { immediate: true })
 onBeforeUnmount(invalidate)
 </script>
 <style scoped>
 .impact-group { margin-top:14px; }
 .impact-group h4 { margin:0 0 6px; }
+.style-line { margin:10px 0 0; font-weight:600; }
+.impact-empty { margin:0; color:var(--el-text-color-secondary); }
+.dialog-feedback { margin-top:12px; }
 .error { color:var(--el-color-danger); }
 </style>
