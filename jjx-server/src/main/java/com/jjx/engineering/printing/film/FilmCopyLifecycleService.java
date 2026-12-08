@@ -373,6 +373,72 @@ public class FilmCopyLifecycleService {
         return result;
     }
 
+    /**
+     * 子片换图（dev-20261209-003）：文件先经通用附件上传（bizType=film_copy、bizId=子片ID），
+     * 这里只改子片自己的 design_file_id / design_source_json / 快照；旧附件保留并写维护履历。
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> bindDesign(long id, FilmCommands.CopyDesign input) {
+        check(input != null && input.attachmentId() != null && input.attachmentId() > 0, "请先上传子片图");
+        String user = user();
+        var locked = copies.lock(id);
+        var before = query.copy(id);
+        check(before != null, "菲林片不存在");
+        if (input.expectedRevision() != null) version(before, input.expectedRevision());
+        check(locked.status().usable(), "只有可用或剩余可用的片可以更换子片图");
+        var file = attachments.getById(input.attachmentId());
+        check(file != null && !Boolean.TRUE.equals(file.getDeleted()), "子片图附件不存在，请重新上传");
+        check("film_copy".equals(file.getBizType()) && file.getBizId() != null && file.getBizId() == id,
+                "子片图附件不属于该菲林片");
+        requireCopyDesignImage(file);
+        String designSource = input.designSource() == null ? null : input.designSource().trim();
+        if (designSource != null && designSource.isEmpty()) designSource = null;
+        if (designSource != null) {
+            optional(designSource, 1000, "子片图来源");
+            JsonNode source = DisableImpactSupport.parse(designSource);
+            check(source != null && source.isObject(), "子片图来源格式不合法");
+        }
+        String reason = input.reason() == null ? null : input.reason().trim();
+        if (reason != null && reason.isEmpty()) reason = null;
+        optional(reason, 300, "换图原因");
+        if (before.get("designFileId") != null) check(reason != null, "换图必须填写原因");
+
+        JsonNode snapshot = DisableImpactSupport.parse(before.get("contentSnapshot"));
+        ObjectNode frozen = snapshot != null && snapshot.isObject()
+                ? (ObjectNode) snapshot.deepCopy()
+                : (ObjectNode) DisableImpactSupport.parse("{}");
+        frozen.put("designFileId", file.getId());
+        if (designSource == null) frozen.remove("designSource");
+        else frozen.set("designSource", DisableImpactSupport.parse(designSource));
+        copies.bindCopyDesign(locked, file.getId(), designSource, frozen, user);
+
+        var beforeState = new LinkedHashMap<String, Object>();
+        beforeState.put("designFileId", before.get("designFileId"));
+        beforeState.put("designSource", before.get("designSource"));
+        var afterState = new LinkedHashMap<String, Object>();
+        afterState.put("designFileId", file.getId());
+        afterState.put("designSource", DisableImpactSupport.parse(designSource));
+        String description = (before.get("designFileId") == null ? "上传子片图" : "更换子片图")
+                + "：旧附件 " + (before.get("designFileId") == null ? "无" : "#" + before.get("designFileId"))
+                + " → 新附件 #" + file.getId()
+                + (reason == null ? "（未填原因）" : "；原因：" + reason);
+        audit.object("FILM_COPY", id,
+                before.get("designFileId") == null ? "DESIGN_UPLOAD" : "DESIGN_REPLACE",
+                beforeState, afterState, description, user, null);
+        return state(id);
+    }
+
+    /** 子片图只收 PNG/JPG/TIFF；尺寸/分辨率不阻断。 */
+    private static void requireCopyDesignImage(com.jjx.system.domain.entity.SysAttachment file) {
+        String name = Objects.toString(file.getFileName(), "").toLowerCase(Locale.ROOT);
+        int dot = name.lastIndexOf('.');
+        String extension = dot < 0 ? "" : name.substring(dot + 1);
+        check(Set.of("png", "jpg", "jpeg", "tif", "tiff").contains(extension),
+                "子片图只接受 PNG/JPG/TIFF 图片");
+        String type = Objects.toString(file.getFileType(), "").toLowerCase(Locale.ROOT);
+        check(type.isEmpty() || type.startsWith("image/"), "子片图只接受图片文件");
+    }
+
     /** 实物层拆分（dev-20261209-002）：不校验档案归属，拼版片（film_id 为空）同样可拆。 */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> split(long id, FilmCommands.Split input) {

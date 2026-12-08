@@ -116,10 +116,12 @@ class FilmImpositionMysqlTest {
         assertEquals(901L, ((Number) imposition.get("copyId")).longValue());
         assertEquals("IM-2612-0001", imposition.get("impositionNo"));
         assertEquals(7L, ((Number) imposition.get("impositionId")).longValue());
+        assertEquals("IMPOSITION", imposition.get("sourceType"));
         assertNull(imposition.get("filmId"));
         var single = rows.getLast();
         assertEquals(900L, ((Number) single.get("copyId")).longValue());
         assertEquals("FL-101", single.get("filmNo"));
+        assertEquals("FILM", single.get("sourceType"));
         assertNull(single.get("impositionNo"));
         assertEquals(2L, query.copyCountAll(null, null, null));
     }

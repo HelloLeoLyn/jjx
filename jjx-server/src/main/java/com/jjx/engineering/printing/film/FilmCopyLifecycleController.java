@@ -32,6 +32,13 @@ public class FilmCopyLifecycleController {
         return Result.success(service.action(copyId, input));
     }
 
+    /** 子片换图（dev-20261209-003）：附件已按 bizType=film_copy 上传；换图保留旧附件并记维护履历。 */
+    @PostMapping("/film-copies/{copyId}/design")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<?> design(@PathVariable long copyId, @RequestBody FilmCommands.CopyDesign input) {
+        return Result.success(service.bindDesign(copyId, input));
+    }
+
     /** 实物拆片（dev-20261209-002）：不依赖 film_id，拼版片也可拆；子片不再自动建 film 档案。 */
     @PostMapping("/film-copies/{copyId}/split")
     @SaCheckPermission("engineering:film:edit")

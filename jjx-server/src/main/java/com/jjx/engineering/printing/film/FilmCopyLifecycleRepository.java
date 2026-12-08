@@ -126,6 +126,17 @@ public class FilmCopyLifecycleRepository {
                 designFileId, designSource, MaintenanceAuditRepository.json(snapshot), user, copyId);
     }
 
+    /** 子片换图：乐观锁更新实物片的图与来源，旧附件记录保留。 */
+    void bindCopyDesign(Copy before, long designFileId, String designSource, Object snapshot, String user) {
+        if (jdbc.update(
+                        "UPDATE film_copy SET design_file_id=?,design_source_json=?,content_snapshot=?,"
+                                + "lock_version=lock_version+1,update_by=?,update_time=NOW(3)"
+                                + " WHERE copy_id=? AND lock_version=?",
+                        designFileId, designSource, MaintenanceAuditRepository.json(snapshot), user,
+                        before.id(), before.revision())
+                != 1) throw new BusinessException(409, "菲林片已变化，请刷新");
+    }
+
     /**
      * 拼版出片建片（任务码 dev-20261208-160）：film_id 为空，来源由 imposition_id + 各 film_version 快照表达；
      * 覆盖色版仍写入 film_copy_style，供晒版按实际子集取用。

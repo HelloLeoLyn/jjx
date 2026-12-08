@@ -197,6 +197,7 @@ public class FilmPlateService {
         result.put("filmId",filmId);
         result.put("status",copy.get("status"));
         result.put("revision",copy.get("revision"));
+        result.put("sourceType","FILM");
         result.put("designFileId",copy.get("designFileId"));
         result.put("filmVersionId",versionId);
         result.put("filmVersionNo",versionNo);
@@ -229,6 +230,7 @@ public class FilmPlateService {
         result.put("filmId",null);
         result.put("status",copy.get("status"));
         result.put("revision",copy.get("revision"));
+        result.put("sourceType","IMPOSITION");
         result.put("designFileId",copy.get("designFileId"));
         result.put("filmVersionId",null);
         result.put("filmVersionNo",null);

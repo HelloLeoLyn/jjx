@@ -294,6 +294,11 @@ export const filmModelApi = {
   copyAction: (copyId: number, data: { action: string; expectedRevision: number; reason: string; operationId: string }) => request.post(`/engineering/printing/film-copies/${copyId}/actions`, data),
   updateCopyMetadata: (copyId: number, data: { location?: string; size?: string; material?: string; thicknessMm?: number | null; expectedRevision: number; reason: string; operationId: string }) =>
     request.put(`/engineering/printing/film-copies/${copyId}/metadata`, data),
+  /** 拆片子片换图（dev-20261209-003）：附件先按 bizType=film_copy 上传，换图保留旧图并记履历。 */
+  bindCopyDesign: (
+    copyId: number,
+    data: { attachmentId: number; designSource?: string; expectedRevision?: number; reason?: string },
+  ) => request.post(`/engineering/printing/film-copies/${copyId}/design`, data),
   styles: (params: { keyword?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/styles', { params }),
   /** 工艺路线印刷行选择器：仅本产品 ACTIVE、至少发布过的色版行，带生效版本 Vn（dev-20261208-151）。 */

@@ -200,11 +200,16 @@
         <el-table-column label="产品" width="150">
           <template #default="{ row }">{{ coveredProductLabel(row.covers) }}</template>
         </el-table-column>
-        <el-table-column label="拼版" width="150">
+        <el-table-column label="档案" width="190">
           <template #default="{ row }">
             <template v-if="row.impositionNo">
               <span>{{ row.impositionNo }}</span>
+              <el-tag size="small" type="primary" class="source-tag">拼版</el-tag>
               <span v-if="row.impositionName" class="muted block">{{ row.impositionName }}</span>
+            </template>
+            <template v-else-if="row.filmNo || row.filmName">
+              <span>{{ row.filmNo || '—' }}</span>
+              <span v-if="row.filmName" class="muted block">{{ row.filmName }}</span>
             </template>
             <span v-else class="muted">—</span>
           </template>
@@ -261,7 +266,9 @@
             </el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="来源版本">{{ detailVersionLabel }}</el-descriptions-item>
-          <el-descriptions-item v-if="detailImpositionLabel" label="拼版">{{ detailImpositionLabel }}</el-descriptions-item>
+          <el-descriptions-item label="来源">
+            <el-tag size="small" :type="detailSourceLabel === '拼版' ? 'primary' : 'info'">{{ detailSourceLabel }}</el-tag>
+          </el-descriptions-item>
           <el-descriptions-item v-if="detailDesignUrl" label="设计图 / 拼版图">
             <el-image
               :src="detailDesignUrl"
@@ -271,12 +278,36 @@
               class="detail-design-image"
             />
           </el-descriptions-item>
-          <el-descriptions-item label="来源档案">{{ detailFilmLabel }}</el-descriptions-item>
+          <el-descriptions-item label="所属档案">{{ detailFilmLabel }}</el-descriptions-item>
           <el-descriptions-item label="请求单">{{ activeCopy.requestNo || '—' }}</el-descriptions-item>
           <el-descriptions-item label="登记时间">{{ activeCopy.createTime || '—' }}</el-descriptions-item>
           <el-descriptions-item label="回片时间">{{ activeCopy.receivedTime || '—' }}</el-descriptions-item>
           <el-descriptions-item label="存放位置">{{ activeCopy.location || '—' }}</el-descriptions-item>
         </el-descriptions>
+
+        <div v-if="activeCopy.parentCopyId" class="copy-design-edit">
+          <h4>子片图</h4>
+          <p class="muted">换图会新增附件并保留旧图，旧/新附件 ID、操作人、时间与原因记入维护履历。</p>
+          <el-input
+            v-if="hasCopyDesign"
+            v-model="copyDesignReason"
+            maxlength="200"
+            show-word-limit
+            placeholder="换图原因（换图必填）"
+            class="copy-design-reason"
+          />
+          <AttachmentUploader
+            :key="`${activeCopy.copyId}-${detail?.designFileId || 'none'}`"
+            biz-type="film_copy"
+            :biz-id="activeCopy.copyId"
+            :multiple="false"
+            :accept="['.png', '.jpg', '.jpeg', '.tiff', '.tif']"
+            :disabled="hasCopyDesign && !copyDesignReason.trim()"
+            :button-text="hasCopyDesign ? '更换子片图' : '上传子片图'"
+            tip="只收 PNG/JPG/TIFF，大小沿用附件上限 10MB"
+            @success="onCopyDesignUploaded"
+          />
+        </div>
 
         <h4>覆盖色版行</h4>
         <el-table :data="detailCovers" size="small" border>
@@ -323,6 +354,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
+import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
 import FilmPageHeader from '../components/FilmPageHeader.vue'
 import FilmImpositionMaintenanceDialog from '../components/FilmImpositionMaintenanceDialog.vue'
 import FilmSplitDialog from '../components/FilmSplitDialog.vue'
@@ -358,6 +390,7 @@ interface CopyRow {
   filmId?: number | null
   filmNo?: string | null
   filmName?: string | null
+  parentCopyId?: number | null
   filmVersionId?: number | null
   filmVersionNo?: number | null
   impositionId?: number | null
@@ -432,6 +465,7 @@ function normalizeCopy(row: any): CopyRow {
     ...row,
     copyId: Number(row.copyId),
     filmId: row.filmId != null ? Number(row.filmId) : null,
+    parentCopyId: row.parentCopyId != null ? Number(row.parentCopyId) : null,
     filmVersionId: row.filmVersionId != null ? Number(row.filmVersionId) : null,
     filmVersionNo: row.filmVersionNo != null && row.filmVersionNo !== '' ? Number(row.filmVersionNo) : null,
     impositionId: row.impositionId != null ? Number(row.impositionId) : null,
@@ -865,6 +899,7 @@ const activeCopyId = ref<number | null>(null)
 const detail = ref<any>(null)
 const detailLoading = ref(false)
 const receiving = ref(false)
+const copyDesignReason = ref('')
 const copyPlates = ref<PlateWithSources[]>([])
 const platesLoading = ref(false)
 const activeCopy = computed(() => copies.value.find((row) => row.copyId === activeCopyId.value) || null)
@@ -880,12 +915,15 @@ const detailVersionLabel = computed(() => {
   return versionNo ? `V${versionNo}` : detail.value?.versionSource === 'FILM' ? '历史档案（无版本）' : '—'
 })
 const detailFilmLabel = computed(() => {
-  if (detailImpositionLabel.value) return '—（拼版片，无单一档案）'
+  // 拼版片 film_id 为空属正常：所属档案位置显示拼版号，来源另标「拼版」。
+  if (detailImpositionLabel.value) return detailImpositionLabel.value
   const film = detail.value?.film
   const filmNo = film?.filmNo || activeCopy.value?.filmNo
   const filmName = film?.filmName || film?.name || activeCopy.value?.filmName
   return [filmNo, filmName].filter(Boolean).join(' ') || '—'
 })
+const detailSourceLabel = computed(() => detailImpositionLabel.value ? '拼版' : '档案')
+const hasCopyDesign = computed(() => Boolean(detail.value?.designFileId ?? activeCopy.value?.designFileId))
 /** 实体片自己的设计图/拼版图（film_copy.design_file_id）：出片时由拼版图写入。 */
 const detailDesignUrl = computed(() => {
   const fileId = detail.value?.designFileId ?? activeCopy.value?.designFileId
@@ -914,6 +952,7 @@ const detailCovers = computed(() => {
 
 async function openDetail(row: CopyRow) {
   activeCopyId.value = row.copyId
+  copyDesignReason.value = ''
   detailVisible.value = true
   await Promise.all([loadCopyDetail(row.copyId), loadCopyPlates(row.copyId)])
 }
@@ -953,6 +992,30 @@ async function loadCopyPlates(copyId: number) {
     copyPlates.value = []
   } finally {
     platesLoading.value = false
+  }
+}
+
+/** 拆片子片换图（dev-20261209-003）：附件已上传，按附件ID绑定并刷新详情。 */
+async function onCopyDesignUploaded(attachmentId: number) {
+  const copy = activeCopy.value
+  if (!copy) return
+  const reason = copyDesignReason.value.trim()
+  if (hasCopyDesign.value && !reason) {
+    ElMessage.warning('换图必须填写原因')
+    return
+  }
+  try {
+    await filmModelApi.bindCopyDesign(copy.copyId, {
+      attachmentId: Number(attachmentId),
+      expectedRevision: Number(detail.value?.revision ?? copy.revision),
+      reason: reason || undefined,
+    })
+    copyDesignReason.value = ''
+    ElMessage.success('子片图已更新，旧图保留')
+    await loadCopies()
+    await loadCopyDetail(copy.copyId)
+  } catch (error: any) {
+    ElMessage.error(error?.response?.data?.message || error?.message || '子片图更换失败')
   }
 }
 
@@ -1045,6 +1108,9 @@ defineExpose({
   detailVersionLabel,
   detailFilmLabel,
   detailImpositionLabel,
+  detailSourceLabel,
+  hasCopyDesign,
+  copyDesignReason,
   activeCopy,
   detailCovers,
   copyPlates,
@@ -1061,6 +1127,7 @@ defineExpose({
   submitImpositionIssue,
   openDetail,
   receiveCopy,
+  onCopyDesignUploaded,
   detailDesignUrl,
 })
 </script>
@@ -1147,6 +1214,19 @@ defineExpose({
 }
 .cover-tag {
   margin: 0;
+}
+.source-tag {
+  margin-left: 6px;
+}
+.copy-design-edit {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 6px;
+}
+.copy-design-reason {
+  max-width: 360px;
+  margin-bottom: 8px;
 }
 h4 {
   margin: 18px 0 8px;

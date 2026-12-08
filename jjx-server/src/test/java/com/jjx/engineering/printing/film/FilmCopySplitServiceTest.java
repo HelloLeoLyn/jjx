@@ -7,6 +7,7 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.framework.common.RedisSequenceService;
+import com.jjx.system.domain.entity.SysAttachment;
 import com.jjx.system.service.ISysAttachmentService;
 import com.jjx.system.utils.SecurityUtils;
 
@@ -152,6 +153,48 @@ class FilmCopySplitServiceTest {
                 new FilmCommands.Split(List.of(new FilmCommands.SplitChild("子片", null, null, List.of(11L))),
                         0, "op-requested")));
         assertTrue(error.getMessage().contains("只有可用或剩余可用"));
+    }
+
+    @Test
+    void childCopyDesignReplacementRecordsOldAndNewAttachment() {
+        var before = copyRow(9L, "FC-2612-0009", "AVAILABLE", 2);
+        before.put("designFileId", 501L);
+        before.put("designSourceJson", "{\"source\":\"CROP\"}");
+        when(query.copy(9L)).thenReturn(before);
+        var file = new SysAttachment();
+        file.setId(555L);
+        file.setBizType("film_copy");
+        file.setBizId(9L);
+        file.setFileName("子片换图.png");
+        file.setFileType("image/png");
+        when(attachments.getById(555L)).thenReturn(file);
+
+        service.bindDesign(9L, new FilmCommands.CopyDesign(
+                555L, "{\"source\":\"UPLOAD\"}", 2, "客户换图"));
+
+        verify(copies).bindCopyDesign(any(FilmCopyLifecycleRepository.Copy.class), eq(555L),
+                eq("{\"source\":\"UPLOAD\"}"), any(), eq("tester"));
+        verify(audit).object(eq("FILM_COPY"), eq(9L), eq("DESIGN_REPLACE"), anyMap(), anyMap(),
+                contains("旧附件 #501 → 新附件 #555"), eq("tester"), isNull());
+    }
+
+    @Test
+    void childCopyDesignRejectsNonImageAttachment() {
+        var before = copyRow(9L, "FC-2612-0009", "AVAILABLE", 2);
+        before.put("designFileId", 501L);
+        when(query.copy(9L)).thenReturn(before);
+        var file = new SysAttachment();
+        file.setId(556L);
+        file.setBizType("film_copy");
+        file.setBizId(9L);
+        file.setFileName("子片.pdf");
+        file.setFileType("application/pdf");
+        when(attachments.getById(556L)).thenReturn(file);
+
+        var error = assertThrows(BusinessException.class,
+                () -> service.bindDesign(9L, new FilmCommands.CopyDesign(556L, null, 2, "换图")));
+        assertTrue(error.getMessage().contains("PNG/JPG/TIFF"));
+        verify(copies, never()).bindCopyDesign(any(), anyLong(), any(), any(), anyString());
     }
 
     @Test

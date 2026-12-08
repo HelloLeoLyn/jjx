@@ -52,7 +52,7 @@ public class FilmCopyLifecycleQuery {
                             + " parentCopyId,status,location,size,material,thickness_mm AS"
                             + " thicknessMm,lock_version AS revision,design_file_id AS"
                             + " designFileId,design_source_json AS designSourceJson,film_version_id AS filmVersionId,imposition_id AS"
-                            + " impositionId,content_snapshot AS"
+                            + " impositionId,CASE WHEN imposition_id IS NOT NULL THEN 'IMPOSITION' ELSE 'FILM' END AS sourceType,content_snapshot AS"
                             + " contentSnapshot,received_time AS"
                             + " receivedTime,create_time AS createTime FROM film_copy WHERE"
                             + " copy_id=?",

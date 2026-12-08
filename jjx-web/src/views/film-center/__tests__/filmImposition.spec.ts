@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   copies: vi.fn(),
   plates: vi.fn(),
   copyEngineering: vi.fn(),
+  bindCopyDesign: vi.fn(),
   issueVersion: vi.fn(),
   issueImposition: vi.fn(),
   impositions: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('@/api/product/film', async (importOriginal) => {
       copies: api.copies,
       plates: api.plates,
       copyEngineering: api.copyEngineering,
+      bindCopyDesign: api.bindCopyDesign,
       issueVersion: api.issueVersion,
       issueImposition: api.issueImposition,
       impositions: api.impositions,
@@ -114,6 +116,32 @@ function impositionCopyRow(overrides: Record<string, unknown> = {}) {
   }
 }
 
+/** 单产品片：filmId/filmNo 正常，来源不是拼版。 */
+function singleCopyRow(overrides: Record<string, unknown> = {}) {
+  return {
+    copyId: 10,
+    copyNo: 'FC-2612-0010',
+    status: 'AVAILABLE',
+    filmId: 1,
+    filmNo: 'FL-1',
+    filmName: '抽屉盒档案',
+    filmVersionId: 12,
+    filmVersionNo: 6,
+    impositionId: null,
+    impositionNo: null,
+    impositionName: null,
+    designFileId: null,
+    requestId: null,
+    requestNo: null,
+    parentCopyId: null,
+    revision: 0,
+    createTime: '2026-12-08 22:00:00',
+    receivedTime: null,
+    covers: [cover(11, 'ST-11', 1, 'YL-001-MEOO', '抽屉盒')],
+    ...overrides,
+  }
+}
+
 const ledger = {
   hasArchive: true,
   product: { productId: 1, productCode: 'YL-001-MEOO', productName: '抽屉盒' },
@@ -163,6 +191,7 @@ beforeEach(() => {
       })),
     },
   })
+  api.bindCopyDesign.mockReset().mockResolvedValue({ data: { copyId: 10 } })
   api.issueVersion.mockReset().mockResolvedValue({ data: { copyIds: [9] } })
   api.issueImposition.mockReset().mockResolvedValue({
     data: { impositionNo: 'IM-2612-0001', copyIds: [9], styleCount: 5, productCount: 2 },
@@ -295,8 +324,80 @@ describe('底片页按拼版出片', () => {
     await flushPromises()
     expect(state.detailImpositionLabel).toContain('IM-2612-0001')
     expect(state.detailVersionLabel).toBe('拼版（各行自带版本）')
-    expect(state.detailFilmLabel).toContain('拼版片')
+    expect(state.detailFilmLabel).toBe('IM-2612-0001 双产品拼版')
+    expect(state.detailSourceLabel).toBe('拼版')
     expect(state.detailCovers.map((row: any) => row.versionLabel)).toEqual(['V2', 'V2', 'V1', 'V3', 'V3'])
+    wrapper.unmount()
+  })
+
+  it('单产品片档案列显示档案号与名称，来源仍为档案', async () => {
+    api.copies.mockResolvedValue({ data: { records: [singleCopyRow()], total: 1 } })
+    api.copyEngineering.mockResolvedValue({
+      data: {
+        copyNo: 'FC-2612-0010',
+        filmId: 1,
+        status: 'AVAILABLE',
+        revision: 0,
+        designFileId: null,
+        filmVersionId: 12,
+        filmVersionNo: 6,
+        versionSource: 'FILM_VERSION',
+        film: { filmNo: 'FL-1', filmName: '抽屉盒档案' },
+        styles: [{ styleId: 11, styleNo: 'ST-11', name: '覆黑', colorNo: 'PANTONE-1' }],
+      },
+    })
+    const wrapper = mount(Copies, { global })
+    await flushPromises()
+    const state = stateOf(wrapper)
+
+    expect(wrapper.text()).toContain('FL-1')
+    expect(wrapper.text()).toContain('抽屉盒档案')
+    await state.openDetail(state.copies[0])
+    await flushPromises()
+    expect(state.detailFilmLabel).toBe('FL-1 抽屉盒档案')
+    expect(state.detailSourceLabel).toBe('档案')
+    expect(state.detailImpositionLabel).toBe('')
+    wrapper.unmount()
+  })
+
+  it('拆片子片可更换子片图，提交旧/新图与原因', async () => {
+    api.copies.mockResolvedValue({
+      data: {
+        records: [singleCopyRow({ copyId: 11, copyNo: 'FC-2612-0011', parentCopyId: 9, designFileId: 501 })],
+        total: 1,
+      },
+    })
+    api.copyEngineering.mockResolvedValue({
+      data: {
+        copyNo: 'FC-2612-0011',
+        filmId: 1,
+        status: 'AVAILABLE',
+        revision: 2,
+        designFileId: 501,
+        filmVersionId: 12,
+        filmVersionNo: 6,
+        versionSource: 'FILM_VERSION',
+        film: { filmNo: 'FL-1', filmName: '抽屉盒档案' },
+        styles: [{ styleId: 11, styleNo: 'ST-11', name: '覆黑', colorNo: 'PANTONE-1' }],
+      },
+    })
+    const wrapper = mount(Copies, { global })
+    await flushPromises()
+    const state = stateOf(wrapper)
+    await state.openDetail(state.copies[0])
+    await flushPromises()
+
+    expect(state.activeCopy.parentCopyId).toBe(9)
+    expect(state.hasCopyDesign).toBe(true)
+    state.copyDesignReason = '客户换图'
+    await state.onCopyDesignUploaded(555)
+    await flushPromises()
+
+    expect(api.bindCopyDesign).toHaveBeenCalledWith(11, {
+      attachmentId: 555,
+      expectedRevision: 2,
+      reason: '客户换图',
+    })
     wrapper.unmount()
   })
 

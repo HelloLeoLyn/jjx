@@ -437,7 +437,8 @@ public class FilmQuery {
                    JSON_UNQUOTE(JSON_EXTRACT(c.content_snapshot,'$.versionNo')) AS filmVersionNo,
                    f.film_id AS filmId, f.film_no AS filmNo, f.name AS filmName,
                    i.imposition_id AS impositionId, i.imposition_no AS impositionNo,
-                   i.name AS impositionName
+                   i.name AS impositionName,
+                   CASE WHEN c.imposition_id IS NOT NULL THEN 'IMPOSITION' ELSE 'FILM' END AS sourceType
             FROM film_copy c
             LEFT JOIN film f ON f.film_id=c.film_id
             LEFT JOIN film_imposition i ON i.imposition_id=c.imposition_id

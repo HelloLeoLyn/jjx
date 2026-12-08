@@ -99,4 +99,10 @@ public final class FilmCommands {
     public record CopyMetadata(String location, String size, String material, BigDecimal thicknessMm,
                                Integer expectedRevision, String reason, String operationId) {}
 
+    /**
+     * 子片图更换（dev-20261209-003）：附件先经 /system/attachment/upload 上传（bizType=film_copy），
+     * 这里只按附件ID绑定；换图新增附件、旧图保留，并记维护履历。
+     */
+    public record CopyDesign(Long attachmentId, String designSource, Integer expectedRevision, String reason) {}
+
 }
