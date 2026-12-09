@@ -77,6 +77,16 @@ const plateSources = [
     productId: 1,
     styles: [{ styleId: 11, styleNo: 'ST-11', name: '覆黑', colorNo: 'PANTONE-1', productId: 1 }],
   },
+  {
+    model: 'FILM',
+    copyId: 6,
+    copyNo: 'FC-2612-0002',
+    impositionId: 3,
+    impositionNo: 'IM-1',
+    impositionName: '双拼',
+    productId: 1,
+    styles: [{ styleId: 12, styleNo: 'ST-12', name: '烫金', colorNo: 'PANTONE-2', productId: 1 }],
+  },
 ]
 
 function plateRow(overrides: Record<string, unknown> = {}) {
@@ -147,7 +157,7 @@ beforeEach(() => {
 })
 
 describe('网版页接真实后端', () => {
-  it('列表显示网版号、覆盖色版、来源底片、状态与放行时间', async () => {
+  it('列表显示网版号、多张来源底片、覆盖色版、状态与放行时间', async () => {
     const wrapper = mount(Plates, { global })
     await flushPromises()
 
@@ -156,6 +166,7 @@ describe('网版页接真实后端', () => {
     expect(text).toContain('PL-2612-0001')
     expect(text).toContain('ST-11')
     expect(text).toContain('FC-2612-0001')
+    expect(text).toContain('FC-2612-0002')
     expect(text).toContain('已放行')
     expect(text).toContain('2026-12-08 12:00:00')
     expect(text).not.toContain('演示')
@@ -194,7 +205,7 @@ describe('网版页接真实后端', () => {
     wrapper.unmount()
   })
 
-  it('详情显示实际覆盖色版、来源底片版本与状态记录', async () => {
+  it('详情显示全部来源底片、实际覆盖色版、版本与状态记录', async () => {
     const wrapper = mount(Plates, { global })
     await flushPromises()
     const state = stateOf(wrapper)
@@ -207,6 +218,9 @@ describe('网版页接真实后端', () => {
     const text = wrapper.text()
     expect(text).toContain('ST-11')
     expect(text).toContain('FC-2612-0001')
+    expect(text).toContain('FC-2612-0002')
+    expect(text).toContain('IM-1')
+    expect(text).toContain('ST-12')
     expect(text).toContain('V6')
     expect(text).toContain('检验放行')
     wrapper.unmount()

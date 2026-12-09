@@ -139,15 +139,96 @@ describe('网框与绷网维护入口（制版在网框行，检验/洗版在菲
   const row={...frame,currentStretch:{stretchId:7,qualified:true}}
   await s.openMake(row);await flushPromises()
   expect(s.makeVisible).toBe(true)
-  expect(s.makeCopyId).toBe(5)
+  expect(s.makeCopyIds).toEqual([5])
   expect(s.makeStyleIds).toEqual([11,12])
-  s.makeStyleIds=[11]
+  s.makeSelections[5]=[11]
   await s.submitMake()
   expect(api.createPrintPlate).toHaveBeenCalledTimes(1)
   const payload=api.createPrintPlate.mock.calls[0][0]
   expect(payload).toMatchObject({frameId:5,stretchId:7,position:'居中'})
   expect(JSON.parse(payload.sourcesJson)).toEqual([{model:'FILM',copyId:5,styles:[{styleId:11}]}])
   expect(s.makeVisible).toBe(false)
+  w.unmount()
+ })
+ it('制版弹窗加宽到 1000–1100px，覆盖色版清单独立成固定高度滚动区',async()=>{
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
+  api.getPrintFrame.mockResolvedValueOnce({data:{...frame,stretchId:7,stretches:[{stretchId:7,mesh:300,tensionNcm:20,qualified:true}]}})
+  await s.openMake({...frame,currentStretch:{stretchId:7,qualified:true}});await flushPromises()
+  const dialogs=w.findAll('aside').filter(node=>node.attributes('width')!==undefined)
+  expect(dialogs.some(node=>node.attributes('width')==='1060px')).toBe(true)
+  const panel=w.find('.make-covers-panel')
+  expect(panel.exists()).toBe(true)
+  expect(panel.attributes('role')).toBe('group')
+  expect(w.find('.make-body').exists()).toBe(true)
+  expect(w.find('.make-footer').exists()).toBe(true)
+  w.unmount()
+ })
+ it('多底片按片分组、默认全选，逐行取消只提交勾选行，覆盖行取并集',async()=>{
+  filmApi.copies.mockResolvedValueOnce({data:{records:[
+   {copyId:5,copyNo:'FC-1',status:'AVAILABLE',size:'300 × 200 mm',filmId:1,filmNo:'FL-1',filmVersionId:11,filmVersionNo:1,covers:[{styleId:11,styleNo:'ST-11',name:'正面',colorNo:'RED'},{styleId:12,styleNo:'ST-12',name:'背面',colorNo:'BLUE'}]},
+   {copyId:6,copyNo:'FC-2',status:'AVAILABLE',size:'300 × 200 mm',filmId:1,filmNo:'FL-1',filmVersionId:11,filmVersionNo:1,covers:[{styleId:13,styleNo:'ST-13',name:'烫金',colorNo:'GOLD'}]},
+  ]}})
+  api.getPrintFrame.mockResolvedValueOnce({data:{...frame,stretchId:7,stretches:[{stretchId:7,mesh:300,tensionNcm:20,qualified:true}]}})
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
+  await s.openMake({...frame,currentStretch:{stretchId:7,qualified:true}});await flushPromises()
+  s.makeCopyIds=[5,6];s.syncMakeSelections()
+  expect(s.makeGroups.map((group:any)=>group.copyId)).toEqual([5,6])
+  expect(s.makeGroups.every((group:any)=>group.allSelected)).toBe(true)
+  expect(s.makeGroups.map((group:any)=>group.sizeLabel)).toEqual(['300 × 200 mm','300 × 200 mm'])
+  expect(s.makeStyleIds).toEqual([11,12,13])
+  expect(s.makeMismatch).toBe(null)
+  s.makeSelections[5]=[11]
+  expect(s.makeStyleIds).toEqual([11,13])
+  expect(s.makeSelectedRowCount).toBe(2)
+  await s.submitMake()
+  expect(api.createPrintPlate).toHaveBeenCalledTimes(1)
+  expect(JSON.parse(api.createPrintPlate.mock.calls[0][0].sourcesJson)).toEqual([
+   {model:'FILM',copyId:5,styles:[{styleId:11}]},
+   {model:'FILM',copyId:6,styles:[{styleId:13}]},
+  ])
+  w.unmount()
+ })
+ it('整张底片色版全部取消时不写入来源，只保留实际勾选片',async()=>{
+  filmApi.copies.mockResolvedValueOnce({data:{records:[
+   {copyId:5,copyNo:'FC-1',status:'AVAILABLE',filmId:1,filmNo:'FL-1',filmVersionNo:1,covers:[{styleId:11,styleNo:'ST-11'}]},
+   {copyId:6,copyNo:'FC-2',status:'AVAILABLE',filmId:1,filmNo:'FL-1',filmVersionNo:1,covers:[{styleId:12,styleNo:'ST-12'}]},
+  ]}})
+  api.getPrintFrame.mockResolvedValueOnce({data:{...frame,stretchId:7,stretches:[{stretchId:7,mesh:300,tensionNcm:20,qualified:true}]}})
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
+  await s.openMake({...frame,currentStretch:{stretchId:7,qualified:true}});await flushPromises()
+  s.makeCopyIds=[5,6];s.syncMakeSelections()
+  s.makeSelections[6]=[]
+  await s.submitMake()
+  expect(JSON.parse(api.createPrintPlate.mock.calls[0][0].sourcesJson)).toEqual([{model:'FILM',copyId:5,styles:[{styleId:11}]}])
+  w.unmount()
+ })
+ it('底片尺寸/版式不一致时醒目提醒但允许继续提交',async()=>{
+  filmApi.copies.mockResolvedValueOnce({data:{records:[
+   {copyId:5,copyNo:'FC-1',status:'AVAILABLE',size:'300 × 200 mm',impositionId:1,impositionNo:'IM-1',covers:[{styleId:11,styleNo:'ST-11'}]},
+   {copyId:6,copyNo:'FC-2',status:'AVAILABLE',size:'400 × 300 mm',impositionId:2,impositionNo:'IM-2',covers:[{styleId:12,styleNo:'ST-12'}]},
+  ]}})
+  api.getPrintFrame.mockResolvedValueOnce({data:{...frame,stretchId:7,stretches:[{stretchId:7,mesh:300,tensionNcm:20,qualified:true}]}})
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
+  await s.openMake({...frame,currentStretch:{stretchId:7,qualified:true}});await flushPromises()
+  s.makeCopyIds=[5,6];s.syncMakeSelections()
+  expect(s.makeMismatch).toContain('尺寸 300 × 200 mm / 400 × 300 mm')
+  expect(s.makeMismatch).toContain('版式 拼版 IM-1 / 拼版 IM-2')
+  expect(s.makeMismatch).toContain('不会拦截提交')
+  await s.submitMake()
+  expect(api.createPrintPlate).toHaveBeenCalledTimes(1)
+  expect(JSON.parse(api.createPrintPlate.mock.calls[0][0].sourcesJson)).toHaveLength(2)
+  w.unmount()
+ })
+ it('只列可用/剩余可用底片，待回片不进入候选',async()=>{
+  filmApi.copies.mockResolvedValueOnce({data:{records:[
+   {copyId:5,copyNo:'FC-1',status:'AVAILABLE',covers:[{styleId:11,styleNo:'ST-11'}]},
+   {copyId:6,copyNo:'FC-2',status:'PENDING',covers:[{styleId:12,styleNo:'ST-12'}]},
+   {copyId:7,copyNo:'FC-3',status:'REMAINING',covers:[{styleId:13,styleNo:'ST-13'}]},
+  ]}})
+  api.getPrintFrame.mockResolvedValueOnce({data:{...frame,stretchId:7,stretches:[{stretchId:7,mesh:300,tensionNcm:20,qualified:true}]}})
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
+  await s.openMake({...frame,currentStretch:{stretchId:7,qualified:true}});await flushPromises()
+  expect(s.makeCopies.map((copy:any)=>copy.copyId)).toEqual([5,7])
   w.unmount()
  })
 })

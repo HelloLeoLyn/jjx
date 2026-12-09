@@ -275,6 +275,44 @@ class FilmCopyVersionPlateMysqlTest {
     }
 
     @Test
+    void plateWithMultipleFilmsStoresEveryCopyIdAndWashKeepsThem() {
+        var first = issue(v1, List.of(1L), "op-multi-a");
+        var second = issue(v1, List.of(2L), "op-multi-b");
+        long copyA = copyId(first), copyB = copyId(second);
+        assertNotEquals(copyA, copyB);
+        long requestA = ((Number) ((Map<?, ?>) first).get("requestId")).longValue();
+        long requestB = ((Number) ((Map<?, ?>) second).get("requestId")).longValue();
+        tx.execute(s -> copies.receive(10, requestA, new FilmCommands.Receive(null, List.of(
+                new FilmCommands.CopyInput(null, "柜A", "300 × 200 mm", null, null, copyA, 0)), "op-recv-a")));
+        tx.execute(s -> copies.receive(10, requestB, new FilmCommands.Receive(null, List.of(
+                new FilmCommands.CopyInput(null, "柜B", "300 × 200 mm", null, null, copyB, 0)), "op-recv-b")));
+        assertEquals("AVAILABLE", db.queryForObject("SELECT status FROM film_copy WHERE copy_id=?", String.class, copyA));
+        assertEquals("300 × 200 mm", db.queryForObject("SELECT size FROM film_copy WHERE copy_id=?", String.class, copyA));
+        db.update("INSERT INTO engineering_screen_frame(frame_id,frame_no,status,v2_registered,del_flag) VALUES(41,'FR41','READY',1,'0')");
+        db.update("INSERT INTO print_frame_stretch(stretch_id,frame_id,mesh,tension_n_cm,qualified,stretch_time) VALUES(51,41,200,20,1,NOW(3))");
+        long low = Math.min(copyA, copyB), high = Math.max(copyA, copyB);
+        String sources = "[{\"model\":\"FILM\",\"copyId\":" + low + ",\"styles\":[{\"styleId\":1}]},"
+                + "{\"model\":\"FILM\",\"copyId\":" + high + ",\"styles\":[{\"styleId\":2}]}]";
+        var created = plateAction("maker", 0, "create", command(0, Map.of(
+                "frameId", 41, "stretchId", 51, "position", "面板", "plateNo", "P-MULTI",
+                "sourcesJson", sources)));
+        long plateId = ((Number) created.get("plateId")).longValue();
+        String stored = db.queryForObject("SELECT sources_json FROM engineering_screen_plate WHERE plate_id=?", String.class, plateId);
+        JsonNode captured = read(stored);
+        assertEquals(2, captured.size());
+        assertEquals(low, captured.get(0).path("copyId").asLong());
+        assertEquals(1, captured.get(0).path("styles").get(0).path("styleId").asLong());
+        assertEquals(high, captured.get(1).path("copyId").asLong());
+        assertEquals(2, captured.get(1).path("styles").get(0).path("styleId").asLong());
+        plateAction("inspector", plateId, "release", command(0, Map.of("inspection", "检验通过")));
+        plateAction("washer", plateId, "wash", command(1, Map.of("reason", "换版洗版")));
+        assertEquals(stored, db.queryForObject("SELECT sources_json FROM engineering_screen_plate WHERE plate_id=?", String.class, plateId));
+        assertEquals(2, read(db.queryForObject("SELECT sources_json FROM engineering_screen_plate WHERE plate_id=?", String.class, plateId)).size());
+        assertEquals("AVAILABLE", db.queryForObject("SELECT status FROM film_copy WHERE copy_id=?", String.class, copyA));
+        assertEquals("AVAILABLE", db.queryForObject("SELECT status FROM film_copy WHERE copy_id=?", String.class, copyB));
+    }
+
+    @Test
     void concurrentSameOperationCreatesOneRequest() throws Exception {
         var manager = new DataSourceTransactionManager(dataSource);
         var concurrent = new TransactionTemplate(manager);

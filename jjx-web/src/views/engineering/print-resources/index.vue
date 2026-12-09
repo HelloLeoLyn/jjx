@@ -229,8 +229,8 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="makeVisible" title="制版（从底片晒版）" width="760px" append-to-body destroy-on-close :close-on-click-modal="!makeSubmitting">
-      <div v-loading="makeLoading">
+    <el-dialog v-model="makeVisible" title="制版（从底片晒版）" width="1060px" class="make-dialog" append-to-body destroy-on-close :close-on-click-modal="!makeSubmitting">
+      <div v-loading="makeLoading" class="make-body">
         <el-alert v-if="makeError" :title="makeError" type="error" :closable="false" />
         <el-descriptions :column="3" border size="small" class="make-frame">
           <el-descriptions-item label="网框">{{ makeTarget?.frameNo || '—' }}</el-descriptions-item>
@@ -239,26 +239,71 @@
         </el-descriptions>
         <el-form label-width="96px" class="make-form">
           <el-form-item label="可用底片" required>
-            <el-select v-model="makeCopyId" filterable style="width: 100%" placeholder="选择可用底片" @change="onMakeCopyChange">
+            <el-select
+              v-model="makeCopyIds"
+              multiple
+              filterable
+              collapse-tags
+              collapse-tags-tooltip
+              style="width: 100%"
+              placeholder="选择一张或多张可用底片"
+              aria-label="可用底片"
+              @change="syncMakeSelections"
+            >
               <el-option v-for="copy in makeCopies" :key="copy.copyId" :value="copy.copyId" :label="makeCopyLabel(copy)" />
             </el-select>
+            <p class="muted make-hint">只列「可用 / 剩余可用」状态的底片；可多选，下面按底片分组列出各自的覆盖色版。</p>
           </el-form-item>
           <el-form-item label="覆盖色版" required>
-            <el-checkbox-group v-model="makeStyleIds" class="make-covers">
-              <el-checkbox v-for="cover in makeCovers" :key="cover.styleId" :value="cover.styleId">
-                {{ cover.styleNo || `#${cover.styleId}` }} {{ cover.name || '' }}
-                <span class="muted">{{ cover.colorNo || '—' }}</span>
-              </el-checkbox>
-            </el-checkbox-group>
-            <p v-if="!makeCovers.length" class="muted">所选底片没有覆盖色版。</p>
+            <div class="make-covers-wrap">
+              <el-alert
+                v-if="makeMismatch"
+                type="warning"
+                show-icon
+                :closable="false"
+                class="make-mismatch"
+                title="所选底片尺寸/版式不一致，请确认套晒对位"
+                :description="makeMismatch"
+              />
+              <div class="make-covers-panel" role="group" aria-label="覆盖色版清单">
+                <el-empty v-if="!makeGroups.length" description="请选择可用底片" :image-size="48" />
+                <div v-for="group in makeGroups" :key="group.copyId" class="make-cover-group">
+                  <div class="make-cover-group-head">
+                    <el-checkbox
+                      :model-value="group.allSelected"
+                      :indeterminate="group.indeterminate"
+                      @change="(checked: any) => toggleMakeGroup(group.copyId, checked)"
+                    >全选本片</el-checkbox>
+                    <span class="make-cover-title">{{ group.copyNo }}</span>
+                    <span class="muted">{{ group.sizeLabel }}</span>
+                    <span class="muted">{{ group.layoutLabel }}</span>
+                    <span class="muted make-cover-count">已选 {{ group.selectedCount }}/{{ group.covers.length }} 行</span>
+                  </div>
+                  <el-checkbox-group v-model="makeSelections[group.copyId]" class="make-cover-rows">
+                    <el-checkbox v-for="cover in group.covers" :key="cover.styleId" :value="cover.styleId" class="make-cover-row">
+                      <span class="make-cover-style">{{ cover.styleNo || `#${cover.styleId}` }}</span>
+                      <span>{{ cover.name || '' }}</span>
+                      <span class="muted">{{ cover.colorNo || '—' }}</span>
+                    </el-checkbox>
+                  </el-checkbox-group>
+                  <p v-if="!group.covers.length" class="muted">该底片没有覆盖色版，不会写入来源。</p>
+                </div>
+              </div>
+              <p class="muted make-hint">共选 {{ makeGroups.length }} 张底片、{{ makeSelectedRowCount }} 行色版；未勾选的行不计入网版，整张未勾选的底片不会写入来源。</p>
+            </div>
           </el-form-item>
           <el-form-item label="印刷位置"><el-input v-model="makePosition" maxlength="100" placeholder="默认居中" /></el-form-item>
           <el-form-item label="版号"><el-input v-model="makePlateNo" maxlength="80" placeholder="留空自动生成" /></el-form-item>
         </el-form>
       </div>
       <template #footer>
-        <el-button :disabled="makeSubmitting" @click="makeVisible = false">取消</el-button>
-        <el-button type="primary" :loading="makeSubmitting" :disabled="!makeCopyId || !makeStyleIds.length" @click="submitMake">提交制版</el-button>
+        <div class="make-footer">
+          <span class="muted">已选 {{ makeGroups.length }} 张底片 · {{ makeSelectedRowCount }} 行色版</span>
+          <div>
+            <el-button :disabled="makeSubmitting" @click="makeVisible = false">取消</el-button>
+            <el-button type="primary" :loading="makeSubmitting" :disabled="!makeCopyIds.length || !makeStyleIds.length" @click="submitMake">提交制版</el-button>
+          </div>
+        </div>
       </template>
     </el-dialog>
 
@@ -576,7 +621,7 @@ async function maintain(row: any, action: string) {
   }
 }
 
-/* ---------- 制版（dev-20261209-016）：网框行发起，复用现有晒版接口 ---------- */
+/* ---------- 制版（dev-20261209-016 → dev-20261209-021）：网框行发起，复用现有晒版接口 ---------- */
 const makeVisible = ref(false)
 const makeLoading = ref(false)
 const makeSubmitting = ref(false)
@@ -584,17 +629,86 @@ const makeError = ref('')
 const makeTarget = ref<any>(null)
 const makeFrame = ref<any>(null)
 const makeCopies = ref<any[]>([])
-const makeCopyId = ref<number | ''>('')
-const makeStyleIds = ref<number[]>([])
+/** 一次可选多张底片；覆盖行按底片各自勾选，未勾选的行与整张未勾选底片都不写入来源。 */
+const makeCopyIds = ref<number[]>([])
+const makeSelections = ref<Record<number, number[]>>({})
 const makePosition = ref('')
 const makePlateNo = ref('')
 const USABLE_COPY_STATUSES: readonly string[] = [copyStatusEnum.AVAILABLE.value, copyStatusEnum.REMAINING.value]
-const makeCopy = computed(() => makeCopies.value.find((copy) => copy.copyId === makeCopyId.value) || null)
-const makeCovers = computed<any[]>(() => (Array.isArray(makeCopy.value?.covers) ? makeCopy.value!.covers : []))
 const makeStretch = computed(() => {
   const frame = makeFrame.value
   if (!frame) return makeTarget.value?.currentStretch || null
   return (frame.stretches || []).find((item: any) => Number(item.stretchId) === Number(frame.stretchId)) || null
+})
+
+function makeCoversOf(copy: any): any[] {
+  return Array.isArray(copy?.covers) ? copy.covers : []
+}
+function makeSizeText(copy: any): string {
+  return String(copy?.size || '').trim()
+}
+/** 尺寸归一：× / * / X 视为同一写法并折叠空白；未登记尺寸返回空串，不参与一致性比较。 */
+function makeSizeKey(copy: any): string {
+  return makeSizeText(copy).replace(/\s+/g, ' ').replace(/[×*Xx]/g, 'x').toLowerCase()
+}
+/** 版式身份：拼版片按拼版，版本片按档案+版本；历史片没有身份，返回空串不参与比较。 */
+function makeLayoutKey(copy: any): string {
+  if (copy?.impositionId) return `IMPOSITION:${copy.impositionId}`
+  if (copy?.filmId) return `FILM:${copy.filmId}:${copy.filmVersionId ?? copy.filmVersionNo ?? ''}`
+  return ''
+}
+function makeLayoutLabel(copy: any): string {
+  if (copy?.impositionId) return `拼版 ${copy.impositionNo || `#${copy.impositionId}`}`
+  if (copy?.filmId) return `${copy.filmNo ? `底片 ${copy.filmNo}` : `底片 #${copy.filmId}`}${copy.filmVersionNo ? ` V${copy.filmVersionNo}` : ''}`
+  return '版式未记录'
+}
+
+const makeSelectedCopies = computed(() =>
+  makeCopies.value.filter((copy) => makeCopyIds.value.includes(Number(copy.copyId))),
+)
+const makeGroups = computed(() => makeSelectedCopies.value.map((copy) => {
+  const copyId = Number(copy.copyId)
+  const covers = makeCoversOf(copy)
+  const selected = makeSelections.value[copyId] || []
+  const selectedCount = covers.filter((cover) => selected.includes(Number(cover.styleId))).length
+  return {
+    copyId,
+    copyNo: String(copy.copyNo || `#${copyId}`),
+    sizeLabel: makeSizeText(copy) || '尺寸未记录',
+    layoutLabel: makeLayoutLabel(copy),
+    covers,
+    selectedCount,
+    allSelected: covers.length > 0 && selectedCount === covers.length,
+    indeterminate: selectedCount > 0 && selectedCount < covers.length,
+  }
+}))
+const makeSelectedRowCount = computed(() => makeGroups.value.reduce((sum, group) => sum + group.selectedCount, 0))
+/** 覆盖行 = 所选底片已勾选行的并集；整张未勾选底片不贡献行。 */
+const makeStyleIds = computed<number[]>(() => {
+  const ids = new Set<number>()
+  for (const group of makeGroups.value) {
+    const selected = makeSelections.value[group.copyId] || []
+    for (const cover of group.covers) if (selected.includes(Number(cover.styleId))) ids.add(Number(cover.styleId))
+  }
+  return [...ids].sort((left, right) => left - right)
+})
+/** 尺寸/版式不一致只提醒，不拦截提交；两项都没有可比数据时返回 null。 */
+const makeMismatch = computed(() => {
+  const copies = makeSelectedCopies.value
+  if (copies.length < 2) return null
+  const sizes = new Map<string, string>()
+  const layouts = new Map<string, string>()
+  for (const copy of copies) {
+    const size = makeSizeKey(copy)
+    if (size) sizes.set(size, makeSizeText(copy))
+    const layout = makeLayoutKey(copy)
+    if (layout) layouts.set(layout, makeLayoutLabel(copy))
+  }
+  const parts: string[] = []
+  if (sizes.size > 1) parts.push(`尺寸 ${[...sizes.values()].join(' / ')}`)
+  if (layouts.size > 1) parts.push(`版式 ${[...layouts.values()].join(' / ')}`)
+  if (!parts.length) return null
+  return `${parts.join('；')}。不会拦截提交，请操作人员确认套晒对位后再提交。`
 })
 
 /** 框必须空闲、状态正常且绷网合格；返回空串表示可制版。 */
@@ -608,15 +722,30 @@ function makeBlockReason(row: any): string {
 }
 
 function makeCopyLabel(copy: any): string {
-  const products = Array.from(new Set((copy.covers || [])
+  const products = Array.from(new Set(makeCoversOf(copy)
     .map((cover: any) => cover.productCode || cover.productName)
     .filter(Boolean))).join(' / ')
   const source = copy.impositionNo ? `拼版 ${copy.impositionNo}` : copy.filmVersionNo ? `V${copy.filmVersionNo}` : '历史片'
-  return `${copy.copyNo} · ${products || '—'} · ${source}`
+  const size = makeSizeText(copy)
+  return `${copy.copyNo}${size ? ` · ${size}` : ''} · ${products || '—'} · ${source}`
 }
 
-function onMakeCopyChange() {
-  makeStyleIds.value = makeCovers.value.map((cover) => Number(cover.styleId))
+/** 底片增删时同步覆盖行：新选底片默认全选，移除底片丢弃其勾选，已勾选底片保留人工取消结果。 */
+function syncMakeSelections() {
+  const selected = new Set(makeCopyIds.value.map(Number))
+  for (const key of Object.keys(makeSelections.value))
+    if (!selected.has(Number(key))) delete makeSelections.value[Number(key)]
+  for (const copy of makeCopies.value) {
+    const copyId = Number(copy.copyId)
+    if (!selected.has(copyId)) continue
+    if (!makeSelections.value[copyId])
+      makeSelections.value[copyId] = makeCoversOf(copy).map((cover) => Number(cover.styleId))
+  }
+}
+
+function toggleMakeGroup(copyId: number, checked: boolean) {
+  const group = makeGroups.value.find((item) => item.copyId === copyId)
+  if (group) makeSelections.value[copyId] = checked ? group.covers.map((cover) => Number(cover.styleId)) : []
 }
 
 async function openMake(row: any) {
@@ -631,8 +760,8 @@ async function openMake(row: any) {
   makeError.value = ''
   makeFrame.value = null
   makeCopies.value = []
-  makeCopyId.value = ''
-  makeStyleIds.value = []
+  makeCopyIds.value = []
+  makeSelections.value = {}
   makePosition.value = ''
   makePlateNo.value = ''
   try {
@@ -645,8 +774,9 @@ async function openMake(row: any) {
     makeCopies.value = records.filter((copy: any) => USABLE_COPY_STATUSES.includes(copy.status))
     const carried = String(carriedFilmNo.value || '')
     const preferred = carried ? makeCopies.value.find((copy) => String(copy.filmNo || '') === carried) : null
-    makeCopyId.value = preferred?.copyId ?? makeCopies.value[0]?.copyId ?? ''
-    onMakeCopyChange()
+    const initial = preferred || makeCopies.value[0]
+    makeCopyIds.value = initial ? [Number(initial.copyId)] : []
+    syncMakeSelections()
     if (!makeCopies.value.length) makeError.value = '暂无可用底片；请先在底片页出片并确认回片'
   } catch (error: any) {
     makeError.value = error?.message || '制版数据加载失败'
@@ -658,8 +788,11 @@ async function openMake(row: any) {
 async function submitMake() {
   if (makeSubmitting.value) return
   const frame = makeFrame.value
-  const copy = makeCopy.value
-  if (!frame || !copy) {
+  if (!frame) {
+    ElMessage.warning('制版数据尚未加载完成')
+    return
+  }
+  if (!makeCopyIds.value.length) {
     ElMessage.warning('请选择可用底片')
     return
   }
@@ -672,8 +805,17 @@ async function submitMake() {
     ElMessage.warning('绷网未合格，不能制版')
     return
   }
-  const styleIds = [...makeStyleIds.value].sort((left, right) => left - right)
-  if (!styleIds.length) {
+  // 每张底片只提交本组实际勾选的行；整组未勾选的底片不写入来源（sources_json 仍是数组）。
+  const sources = makeGroups.value
+    .map((group) => ({
+      copyId: group.copyId,
+      styleIds: group.covers
+        .map((cover) => Number(cover.styleId))
+        .filter((styleId) => (makeSelections.value[group.copyId] || []).includes(styleId))
+        .sort((left, right) => left - right),
+    }))
+    .filter((group) => group.styleIds.length)
+  if (!sources.length) {
     ElMessage.warning('请至少勾选一个覆盖色版')
     return
   }
@@ -687,7 +829,11 @@ async function submitMake() {
       stretchId: Number(stretch.stretchId),
       plateNo: makePlateNo.value.trim() || undefined,
       position: makePosition.value.trim() || '居中',
-      sourcesJson: JSON.stringify([{ model: 'FILM', copyId: copy.copyId, styles: styleIds.map((styleId) => ({ styleId })) }]),
+      sourcesJson: JSON.stringify(sources.map((group) => ({
+        model: 'FILM',
+        copyId: group.copyId,
+        styles: group.styleIds.map((styleId) => ({ styleId })),
+      }))),
     })
     const created = result?.data || {}
     ElMessage.success(`已制版 ${created.plateNo || ''}，待检验放行`)
@@ -718,7 +864,30 @@ onMounted(() => load(1))
   font-size: 12px;
 }
 .make-frame { margin-bottom: 14px; }
-.make-covers { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.make-covers-wrap { width: 100%; }
+.make-covers-panel {
+  height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 6px;
+  padding: 8px 12px;
+  background: var(--el-fill-color-blank);
+}
+.make-cover-group + .make-cover-group {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--el-border-color-lighter);
+}
+.make-cover-group-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 4px; }
+.make-cover-title { font-weight: 600; }
+.make-cover-count { margin-left: auto; }
+.make-cover-rows { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+.make-cover-row { margin-right: 0; }
+.make-cover-style { font-weight: 500; margin-right: 4px; }
+.make-mismatch { margin-bottom: 10px; }
+.make-hint { margin: 4px 0 0; }
+.make-body { max-height: calc(100vh - 260px); overflow-y: auto; }
+.make-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
 .section-head {
   margin: 16px 0 8px;
   font-weight: 600;

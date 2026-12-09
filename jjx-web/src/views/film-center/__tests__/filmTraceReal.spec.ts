@@ -177,6 +177,36 @@ describe('追溯页用真实底片与网版组装链路', () => {
     wrapper.unmount()
   })
 
+  it('一块网版有多张来源底片时，追溯详情列出全部底片号与覆盖行', async () => {
+    const multiSources = [
+      ...JSON.parse(plateRow().sourcesJson),
+      {
+        model: 'FILM',
+        copyId: 6,
+        copyNo: 'FC-2612-0002',
+        filmId: 2,
+        filmNo: 'FL-2',
+        filmVersionId: 13,
+        filmVersionNo: 2,
+        productId: 1,
+        styles: [{ styleId: 12, styleNo: 'ST-12', name: '烫金', colorNo: 'PANTONE-2', productId: 1 }],
+      },
+    ]
+    api.plates.mockResolvedValue({
+      data: { records: [plateRow({ sourcesJson: JSON.stringify(multiSources) })], total: 1 },
+    })
+    const wrapper = mount(Trace, { global })
+    await flushPromises()
+    const plateNode = flatten(stateOf(wrapper).tree).find((node) => node.kind === 'plate')
+
+    const detail = (label: string) => plateNode.detail.find((item: any) => item.label === label)?.value
+    expect(detail('来源底片')).toContain('FC-2612-0001')
+    expect(detail('来源底片')).toContain('FC-2612-0002')
+    expect(detail('实际覆盖色版')).toContain('ST-11')
+    expect(detail('实际覆盖色版')).toContain('ST-12')
+    wrapper.unmount()
+  })
+
   it('产品无菲林规范时显示空态而不是演示数据', async () => {
     api.productFilmLedger.mockResolvedValue({ data: { hasArchive: false, product: { productId: 1, productCode: 'P-001', productName: '抽屉盒' }, styles: [] } })
     api.copies.mockResolvedValue({ data: { records: [], total: 0 } })

@@ -433,7 +433,7 @@ public class FilmQuery {
             SELECT c.copy_id AS copyId, c.copy_no AS copyNo, c.status, c.location,
                    c.parent_copy_id AS parentCopyId, c.lock_version AS revision,c.request_id AS requestId,
                    c.create_time AS createTime,c.create_by AS createBy,
-                   c.received_time AS receivedTime,
+                   c.received_time AS receivedTime, c.size AS size,
                    c.film_version_id AS filmVersionId,
                    JSON_UNQUOTE(JSON_EXTRACT(c.content_snapshot,'$.versionNo')) AS filmVersionNo,
                    c.design_source_json AS designSourceJson,
