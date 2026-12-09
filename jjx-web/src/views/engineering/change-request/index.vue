@@ -67,6 +67,7 @@
       </div>
       <RequirementForm
         v-if="current"
+        :key="current.requirementId"
         scene="engineering"
         :requirement-id="current.requirementId"
         :initial="current"
@@ -78,16 +79,20 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/modules/user'
 import RequirementForm from '@/views/biz/requirement/components/RequirementForm.vue'
 import { RequirementStatusEnum } from '@/enums/biz/RequirementEnum'
-import { pageRequirement } from '@/api/biz/requirement'
+import { getRequirement, pageRequirement } from '@/api/biz/requirement'
 
 defineOptions({ name: 'ChangeRequest' })
 
 const userStore = useUserStore()
+const route = useRoute()
+const router = useRouter()
+let processRequest = 0
 
 const view = ref<'list' | 'process'>('list')
 const tab = ref<'mine' | 'all'>('mine')
@@ -154,19 +159,66 @@ function handleSearch() {
 }
 
 function openProcess(row: Record<string, any>) {
+  resetProcess()
   current.value = { ...row }
   view.value = 'process'
 }
 
-function backToList() {
+function resetProcess() {
+  processRequest += 1
   view.value = 'list'
   current.value = null
-  void loadList()
 }
 
-onMounted(() => {
-  void loadList()
-})
+async function backToList() {
+  resetProcess()
+  if ('requirementId' in route.query) {
+    const query = { ...route.query }
+    delete query.requirementId
+    await router.replace({ path: route.path, query, hash: route.hash })
+  } else {
+    void loadList()
+  }
+}
+
+watch(
+  () => [route.path, route.query.requirementId] as const,
+  async ([path, requirementId], _previous, onCleanup) => {
+    let cancelled = false
+    onCleanup(() => { cancelled = true })
+    resetProcess()
+    if (path !== '/engineering/change-request') return
+    if (requirementId == null) {
+      void loadList()
+      return
+    }
+    const request = processRequest
+    try {
+      if (
+        typeof requirementId !== 'string' ||
+        !/^[1-9]\d*$/.test(requirementId) ||
+        !Number.isSafeInteger(Number(requirementId))
+      ) {
+        throw new Error('需求单号无效')
+      }
+      const res: any = await getRequirement(Number(requirementId))
+      if (cancelled || request !== processRequest) return
+      if (res?.code !== 200 || !res.data?.requirementId) {
+        throw new Error(res?.msg || '加载需求失败，需求不存在或无权访问')
+      }
+      current.value = res.data
+      view.value = 'process'
+    } catch (error: any) {
+      if (cancelled || request !== processRequest) return
+      ElMessage.error(error?.message || '加载需求失败')
+      await backToList()
+    }
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(resetProcess)
+
 </script>
 
 <style scoped>

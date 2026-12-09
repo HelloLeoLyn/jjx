@@ -89,6 +89,7 @@
         <el-table-column label="操作" width="340" align="center" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" icon="DocumentCopy" @click="handleCopy(row)">复制</el-button>
+            <el-button v-if="canProcess(row)" link type="primary" @click="handleProcess(row)">处理</el-button>
             <el-button v-if="canEdit(row)" link type="primary" icon="Edit" @click="handleEdit(row)">编辑</el-button>
             <el-button v-if="row.requirementStatus === RequirementStatusEnum.DRAFT.value" link type="warning" icon="Upload" @click="handleSubmit(row)">提交</el-button>
             <el-button v-if="row.requirementStatus === RequirementStatusEnum.REVIEWING.value" link type="warning" icon="Stamp" @click="openApproval(row)">审核</el-button>
@@ -181,6 +182,8 @@
 defineOptions({ name: 'Requirement' })
 
 import { ref, reactive, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { useUserStore } from '@/store/modules/user'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import ApprovalDialog from './components/ApprovalDialog.vue'
 import { RequirementStatusEnum } from '@/enums/biz/RequirementEnum'
@@ -192,6 +195,9 @@ import {
 } from '@/api/biz/requirement'
 import RequirementForm from './components/RequirementForm.vue'
 import { ChangeActionEnum, ChangeModuleEnum } from '@/views/engineering/change-request/enums'
+
+const router = useRouter()
+const userStore = useUserStore()
 
 // ===== 状态选项 =====
 const typeOptions = ref<{ value: string; label: string }[]>([])
@@ -317,6 +323,16 @@ async function handleView(row: any) {
 }
 
 // ===== 操作 =====
+function canProcess(row: any) {
+  return canEdit(row) && row.assigneeId != null && userStore.userId != null &&
+    String(row.assigneeId) === String(userStore.userId)
+}
+function handleProcess(row: any) {
+  void router.push({
+    path: '/engineering/change-request',
+    query: { requirementId: String(row.requirementId) },
+  })
+}
 function canEdit(row: any) { return row.requirementStatus === RequirementStatusEnum.DRAFT.value || row.requirementStatus === RequirementStatusEnum.REJECTED.value }
 function canDelete(row: any) { return row.requirementStatus === RequirementStatusEnum.DRAFT.value }
 
