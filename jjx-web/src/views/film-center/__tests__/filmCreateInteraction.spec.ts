@@ -72,6 +72,16 @@ function menuOpen(): boolean {
   return menuItems().length > 0
 }
 
+/**
+ * el-popover 的展开走 show-after 计时器 + 下一轮渲染，flushPromises 之后再等一个宏任务
+ * 才是确定的可见状态；不再用 vi.waitFor 的 1s 墙钟轮询做唯一同步（同
+ * filmImageMenu.spec.ts，任务码 dev-20261209-015）。
+ */
+async function settleMenu() {
+  await flushPromises()
+  await new Promise<void>((resolve) => setTimeout(resolve, 0))
+}
+
 describe('新建菲林上传与色版表格', () => {
   it('色版行表格按弹性列宽铺满，表内不出现产品列，标签保留110px', async () => {
     const { wrapper } = openCreate()
@@ -81,7 +91,7 @@ describe('新建菲林上传与色版表格', () => {
     const table = dialog.find('.create-style-table')
     const columns = table.findAllComponents({ name: 'ElTableColumn' })
     expect(columns.map((column) => [column.props('label'), column.props('width') || column.props('minWidth')])).toEqual([
-      ['图片预览', '76'], ['名称', '165'], ['色号', '110'], ['历史油墨记录', '115'], ['印法', '110'],
+      ['预览', '76'], ['名称', '165'], ['色号', '110'], ['历史油墨记录', '115'], ['印法', '110'],
       ['表面效果', '120'], ['目数', '120'], ['操作', '200'],
     ])
     const tableComponent = dialog.findComponent({ name: 'ElTable' })
@@ -158,7 +168,8 @@ describe('新建菲林上传与色版表格', () => {
     const imageButton = () => operationCell.findAll('button').find((item) => item.text() === '图片')!
     await imageButton().trigger('click')
     await flushPromises()
-    await vi.waitFor(() => expect(menuItems()).toHaveLength(4))
+    await settleMenu()
+    expect(menuItems()).toHaveLength(4)
     expect(menuItems().map((item) => item.textContent?.trim()))
       .toEqual(['上传或换图', '预览', '删除', '从母图裁剪'])
     expect(menuItems()[1].hasAttribute('disabled')).toBe(true)
@@ -177,7 +188,8 @@ describe('新建菲林上传与色版表格', () => {
       await imageButton().trigger('click')
       await flushPromises()
     }
-    await vi.waitFor(() => expect(menuItems()).toHaveLength(4))
+    await settleMenu()
+    expect(menuItems()).toHaveLength(4)
     expect(menuItems()[1].hasAttribute('disabled')).toBe(false)
     expect(menuItems()[2].hasAttribute('disabled')).toBe(false)
     state.form.rows[0].imageFileId = 601
@@ -187,7 +199,8 @@ describe('新建菲林上传与色版表格', () => {
     expect(state.form.rows[0].imageFileId).toBeNull()
     expect(success).toHaveBeenCalledWith('已删除该行色版图片，可重新上传')
     expect(table.find('.style-thumb').exists()).toBe(false)
-    await vi.waitFor(() => expect(menuOpen()).toBe(false))
+    await flushPromises()
+    expect(menuOpen()).toBe(false)
     wrapper.unmount()
   })
 

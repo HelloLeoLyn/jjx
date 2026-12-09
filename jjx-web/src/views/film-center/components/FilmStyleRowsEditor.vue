@@ -1,6 +1,6 @@
 <template>
   <el-table :data="rows" size="large" border row-key="key" class="create-style-table">
-    <el-table-column label="图片预览" width="76" align="center">
+    <el-table-column label="预览" width="76" align="center">
       <template #default="{ row }">
         <div v-if="row.image" class="style-image-preview">
           <el-image

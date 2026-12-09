@@ -35,14 +35,32 @@ function menuOpen(): boolean {
   return menuItems().length > 0
 }
 
+/**
+ * el-popover 的展开是两段异步：点击后 `show-after` 计时器（0ms）到点才把 open 置真，
+ * 下一轮微任务渲染 popper 并 teleport 到 body。实测 `trigger('click')` + flushPromises
+ * 之后 popper 还没进 DOM，需要再等一个宏任务；这个顺序是确定的，不依赖墙钟。
+ *
+ * 旧写法只用 `vi.waitFor`（默认 1s 预算 / 50ms 间隔）做唯一同步，而 popper 首次挂载在
+ * jsdom 里实测就要 ~80ms，负载高时到秒级（任务码 dev-20261209-015 报的 5.3s 超时与
+ * 38s 挂起即出现在这种时间敏感路径上，空载未能复现）。改为按事件顺序等待后，用例不再
+ * 以墙钟预算判定，装得慢也只是慢，不会判红。
+ */
+async function settleMenu() {
+  await flushPromises()
+  await new Promise<void>((resolve) => setTimeout(resolve, 0))
+}
+
 async function openMenu(wrapper: VueWrapper) {
   await wrapper.get('button').trigger('click')
-  await flushPromises()
-  await vi.waitFor(() => expect(menuItems()).toHaveLength(4))
+  await settleMenu()
+  expect(menuItems()).toHaveLength(4)
 }
 
 async function expectMenuClosed() {
-  await vi.waitFor(() => expect(menuOpen()).toBe(false))
+  // 主动 closeMenu() 直接置 v-show display:none；点外部则要等 el-popover 的
+  // hide-after 计时器（0ms，仍是宏任务）才关，故统一等一个宏任务，不做墙钟轮询。
+  await settleMenu()
+  expect(menuOpen()).toBe(false)
 }
 
 async function clickItem(index: number) {
