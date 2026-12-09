@@ -75,8 +75,7 @@ function printRow(wrapper: any) {
   return page?.groups.flatMap((group: any) => group.rows).find((row: any) => row.routingItemId === 5)
 }
 
-describe('印刷规范网版放置区按色版带出', () => {
-  it('多候选默认最新放行的一版，切换后纸张跟着变', async () => {
+describe('印刷规范网版放置区按色版带出', () => {  it('多候选默认最新放行的一版，切换后纸张跟着变', async () => {
     mocks.load.mockResolvedValue(fixture())
     mocks.plates.mockResolvedValue({
       data: [
@@ -101,5 +100,23 @@ describe('印刷规范网版放置区按色版带出', () => {
     state.applyPlateChoice(state.plateChoices[0], 1)
     await nextTick()
     expect(printRow(wrapper).printingSnapshot.frameLocation).toBe('A001 / A区')
+  })
+
+  it('详情预览按 paged 显示翻页条，默认单页、可切连续滚动', async () => {
+    mocks.load.mockResolvedValue(fixture())
+    mocks.plates.mockResolvedValue({ data: [] })
+    const wrapper = mount(ProductSpecPreview, {
+      props: { productId: 1, initialSections: ['spec', 'print'], initialTemplate: 'A', paged: true },
+      global: { stubs: { ProductSpecSheets: SheetsStub } },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    expect(wrapper.find('.paper-pager').exists()).toBe(true)
+    expect(wrapper.find('.paper-pager').text()).toContain('1 / ')
+    expect(wrapper.find('.paper-stage').classes()).toContain('paged-mode')
+    const state = (wrapper.vm as any).$.setupState
+    state.continuousScroll = true
+    await nextTick()
+    expect(wrapper.find('.paper-stage').classes()).not.toContain('paged-mode')
   })
 })

@@ -56,6 +56,12 @@
       class="preview-message no-print"
     />
     <el-alert v-for="message in materialWarnings" :key="message" :title="message" type="warning" :closable="false" class="preview-message no-print" />
+    <div v-if="paged && pages.length" class="paper-pager no-print">
+      <el-button size="small" :disabled="currentPage <= 1" @click="gotoPage(currentPage - 1)">上一页</el-button>
+      <span class="pager-count">{{ currentPage }} / {{ pages.length }}</span>
+      <el-button size="small" :disabled="currentPage >= pages.length" @click="gotoPage(currentPage + 1)">下一页</el-button>
+      <el-checkbox v-model="continuousScroll" size="small">连续滚动</el-checkbox>
+    </div>
     <template v-if="paperOnly">
       <el-alert
         v-for="file in failedFiles"
@@ -171,7 +177,7 @@
         </el-checkbox-group>
         <div class="nav-foot">已选 {{ selectedSections.length }} 项 · {{ pages.length }} 页</div>
       </aside>
-      <main class="paper-stage" @click="selectPaperCell" @keydown="selectPaperCell">
+      <main ref="stageRef" class="paper-stage" :class="{ 'paged-mode': paged && !continuousScroll }" @click="selectPaperCell" @keydown="selectPaperCell" @scroll.passive="onStageScroll">
         <div v-if="pendingCount" class="render-progress no-print">
           正在展开附件，还有 {{ pendingCount }} 个文件…
         </div>
@@ -339,6 +345,8 @@ const props = withDefaults(
     initialCellFontSettings?: string
     initialTemplate?: WorkSpecTemplate
     initialHiddenBlocks?: string
+    /** 详情页预览：默认一页一屏翻页，可切连续滚动（dev-20261210-003）。 */
+    paged?: boolean
   }>(),
   { standalone: false, autoPrint: false, paperOnly: false }
 )
@@ -389,6 +397,36 @@ const generateOverflowAppendix = ref(
   props.standalone && new URLSearchParams(window.location.search).get('generateOverflowAppendix') === '1'
 )
 const zoom = ref(props.paperOnly ? 100 : 80)
+const continuousScroll = ref(false)
+const currentPage = ref(1)
+const stageRef = ref<HTMLElement>()
+
+async function gotoPage(page: number) {
+  const total = pages.value.length
+  if (!total) return
+  currentPage.value = Math.min(Math.max(1, page), total)
+  await nextTick()
+  const stage = stageRef.value
+  const wrap = stage?.querySelectorAll<HTMLElement>('.a4-canvas-wrap')[currentPage.value - 1]
+  if (!stage || !wrap) return
+  const top = wrap.getBoundingClientRect().top - stage.getBoundingClientRect().top + stage.scrollTop
+  stage.scrollTo({ top: Math.max(0, top - 8), behavior: 'smooth' })
+}
+
+/** 单页翻页模式下，滚动停止后按最靠上的一页回写页码。 */
+function onStageScroll() {
+  if (!props.paged || continuousScroll.value) return
+  const stage = stageRef.value
+  if (!stage) return
+  const wraps = Array.from(stage.querySelectorAll<HTMLElement>('.a4-canvas-wrap'))
+  const stageTop = stage.getBoundingClientRect().top
+  let index = 1
+  wraps.forEach((wrap, position) => {
+    if (wrap.getBoundingClientRect().top - stageTop <= 40) index = position + 1
+  })
+  currentPage.value = index
+}
+
 const fontSettings = ref<WorkSpecFontSettings>(parseWorkSpecFontSettings(props.initialFontSettings))
 const cellFonts = ref<WorkSpecCellFonts>(parseWorkSpecCellFonts(props.initialCellFontSettings))
 const selectedCell = ref<{ key: string; label: string; text: string; defaultSize: number }>()
@@ -853,6 +891,10 @@ watch(() => selectedSections.value.includes('ink'), enabled => {
 defineExpose({ reload: load })
 watch(requestedFiles, expandFiles)
 watch(selectedTemplate, () => { overflow.value = {} })
+watch(() => pages.value.length, () => {
+  currentPage.value = 1
+  if (stageRef.value) stageRef.value.scrollTop = 0
+})
 watch(
   [fontSettings, cellFonts],
   () => {
@@ -1069,6 +1111,29 @@ onBeforeUnmount(() => {
   overflow: auto;
   padding: 26px 32px 40px;
   min-width: 0;
+}
+/* 详情页预览：一页一屏翻页（dev-20261210-003）。 */
+.paper-stage.paged-mode {
+  scroll-snap-type: y mandatory;
+}
+.paper-stage.paged-mode :deep(.a4-canvas-wrap) {
+  scroll-snap-align: start;
+  scroll-margin-top: 10px;
+}
+.paper-pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  background: #fff;
+  border: 1px solid #e0e5ed;
+  border-bottom: 0;
+}
+.paper-pager .pager-count {
+  min-width: 64px;
+  text-align: center;
+  font-size: 13px;
+  color: #5b6b7f;
 }
 .font-panel {
   width: 185px;

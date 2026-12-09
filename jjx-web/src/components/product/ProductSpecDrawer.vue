@@ -68,7 +68,12 @@
         @locate-issue="locateWorkSpecIssue"
       />
 
-      <el-tabs v-model="activeTab" class="spec-tabs" :before-leave="beforeSpecTabLeave">
+      <!-- 详情（按版本只读）：快照 / 预览两个视图（dev-20261210-003） -->
+      <el-radio-group v-if="selectedVersionId" v-model="detailView" size="small" class="detail-switch">
+        <el-radio-button value="snapshot">快照</el-radio-button>
+        <el-radio-button value="preview">预览</el-radio-button>
+      </el-radio-group>
+      <el-tabs v-show="!selectedVersionId || detailView === 'snapshot'" v-model="activeTab" class="spec-tabs" :before-leave="beforeSpecTabLeave">
         <el-tab-pane
           v-for="tab in PRODUCT_SPEC_TABS"
           :key="tab.name"
@@ -345,6 +350,17 @@
           </template>
         </el-tab-pane>
       </el-tabs>
+
+      <!-- 详情-预览：按当前版本出纸，一页一屏翻页（dev-20261210-003） -->
+      <ProductSpecPreview
+        v-if="selectedVersionId && detailView === 'preview' && productId"
+        :key="`detail-preview-${productId}-${selectedVersionId}`"
+        :product-id="productId"
+        :version-id="selectedVersionId"
+        :product-code="productCode"
+        :product-name="detail?.product?.productName || ''"
+        paged
+      />
     </div>
   </el-drawer>
 
@@ -562,6 +578,8 @@ async function beforeSpecTabLeave() {
 const detailLoading = ref(false)
 const detail = ref<ProductFullVO | null>(null)
 const activeTab = ref('customer')
+// 详情视图：快照 / 预览（dev-20261210-003）；只在选中历史版本时出现。
+const detailView = ref<'snapshot' | 'preview'>('snapshot')
 async function locateWorkSpecIssue(target: WorkSpecIssueTarget) {
   // 定位只切换当前产品页签；不触发离场“保存”动作，也不接管草稿。
   if (collectSpecGuardStates().some((state) => state.dirty || state.busy || state.hardBlock)) {
@@ -709,6 +727,7 @@ async function open(id: number, versionId?: number, options?: { readOnly?: boole
   specViewOnly.value = options?.readOnly === true
   const version = ++requestVersion
   activeTab.value = 'customer'
+  detailView.value = 'snapshot'
   selectedVersionId.value = 0
   latestBasisChanged.value = false
   latestBasisLabels.value = []
@@ -847,6 +866,7 @@ function selectVersion(versionId: number) {
     return
   }
   selectedVersionId.value = versionId
+  detailView.value = 'snapshot'
 }
 
 async function applyVersionSelection() {
@@ -971,6 +991,10 @@ defineExpose({ open })
 <style scoped>
 .spec-tabs {
   margin-top: 10px;
+}
+/* 详情视图切换：快照 / 预览（dev-20261210-003） */
+.detail-switch {
+  margin-top: 8px;
 }
 .spec-tab-label {
   display: inline-flex;
