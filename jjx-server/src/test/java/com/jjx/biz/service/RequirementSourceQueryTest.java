@@ -6,6 +6,7 @@ import com.jjx.sales.domain.entity.SalesSampleOrder;
 import com.jjx.sales.mapper.SalesOrderProductMapper;
 import com.jjx.sales.mapper.SalesQuotationItemMapper;
 import com.jjx.sales.mapper.SalesSampleOrderMapper;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -26,6 +27,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class RequirementSourceQueryTest {
 
+    @Mock JdbcTemplate jdbc;
     @Mock SalesSampleOrderMapper sampleOrderMapper;
     @Mock SalesOrderProductMapper orderProductMapper;
     @Mock SalesQuotationItemMapper quotationItemMapper;
@@ -42,6 +44,14 @@ class RequirementSourceQueryTest {
         SalesQuotationItem row = new SalesQuotationItem();
         row.setProductId(productId);
         return row;
+    }
+
+    @Test
+    void productSourceRowsCarryTheirOwnProductId() {
+        when(jdbc.queryForList(any(String.class), any(Object[].class)))
+                .thenReturn(List.of(new java.util.HashMap<>(java.util.Map.of("id", 5L, "no", "P-1"))));
+        java.util.List<java.util.Map<String, Object>> rows = query.search("product", "P");
+        assertEquals(5L, ((Number) rows.get(0).get("product_id")).longValue());
     }
 
     @Test

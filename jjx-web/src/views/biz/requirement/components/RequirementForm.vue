@@ -10,18 +10,6 @@
         </div>
       </template>
 
-      <el-form label-width="100px" class="req-product-form">
-        <el-form-item label="产品">
-          <ProductPicker
-            v-model="form.productId"
-            :disabled="!canEditDraft"
-            value-type="productId"
-            placeholder="来源单能唯一带出时自动带；多产品请手动选择"
-          />
-          <div class="req-hint">销售单/报价单含多个产品时不会自动带出，请在此选择；保存后落到本单 product_id。</div>
-        </el-form-item>
-      </el-form>
-
       <el-form ref="formRef" :model="form" :rules="rules" label-width="100px" :disabled="scene === 'engineering' || !canEditDraft">
         <el-row :gutter="12">
           <el-col :span="12">
@@ -83,6 +71,16 @@
             </el-form-item>
           </el-col>
         </el-row>
+
+        <el-form-item label="产品">
+          <ProductPicker
+            v-model="form.productId"
+            :disabled="!canEditDraft || form.sourceType === 'product' || sourceProductId != null"
+            value-type="productId"
+            :placeholder="productHint"
+          />
+          <div class="req-hint">{{ productHint }}</div>
+        </el-form-item>
 
         <el-row :gutter="12">
           <el-col :span="12">
@@ -211,6 +209,7 @@
       </el-card>
     </el-card>
 
+    <div v-if="canEditDraft && missingFields.length" class="req-hint">还差：{{ missingFields.join('、') }}</div>
     <div v-if="canEditDraft && submitHint" class="req-hint">{{ submitHint }}</div>
     <div v-if="canSupplement" class="req-hint">评审中已有明细只读；仅本单指派人可补录新明细，保存后仍保持评审中。</div>
     <div class="req-actions">
@@ -346,6 +345,20 @@ interface Row {
 const rows = ref<Row[]>([])
 let rowSeq = 0
 const pendingRows = computed(() => rows.value.filter((row) => !row.persisted))
+const sourceProductId = ref<number | null>(null)
+const productHint = computed(() => {
+  if (!form.bizId) return '先选来源单，产品会自动带出'
+  if (form.sourceType === 'product' || sourceProductId.value != null) return '已按来源单带出产品'
+  return '来源单含多个产品，请手动选择'
+})
+const missingFields = computed(() => {
+  const list: string[] = []
+  if (!form.sourceType || form.bizId == null) list.push('来源单')
+  if (form.requirementType === 'CHANGE' && !form.bizCategory) list.push('业务类型')
+  if (form.assigneeId == null) list.push('指派给')
+  if (!(form.description || '').trim()) list.push('要求')
+  return list
+})
 const submitHint = computed(() => {
   if (form.requirementType !== 'CHANGE') return ''
   if (itemsLoading.value) return '正在加载变更明细，请稍后提交'
@@ -383,6 +396,9 @@ function removeRow(key: string) {
 function onSourceSelected(row: Record<string, any> | null) {
   form.bizNo = row?.no || ''
   form.customerName = row?.label || ''
+  const productId = row?.product_id == null ? null : Number(row.product_id)
+  sourceProductId.value = productId
+  form.productId = productId
 }
 
 function onAssigneeChange(user: Record<string, any> | null) {
@@ -398,6 +414,7 @@ function initFromInitial() {
   form.bizId = r.bizId ?? null
   form.bizNo = r.bizNo || ''
   form.productId = r.productId ?? null
+  sourceProductId.value = r.productId ?? null
   form.assigneeId = r.assigneeId ?? null
   form.assigneeName = r.assigneeName || ''
   form.urgency = r.urgency || 'normal'

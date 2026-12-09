@@ -337,3 +337,25 @@ describe('变更单先录明细和评审补录', () => {
     expect(wrapper.findAll('button').find((button) => button.text() === '提交')!.attributes('disabled')).toBeUndefined()
   })
 })
+
+describe('产品按来源带出', () => {
+  it('来源返回唯一产品时自动填入并提示，多产品时提示手选', async () => {
+    const wrapper = mountForm('biz')
+    await flushPromises()
+    const state = wrapper.vm as unknown as { form: Record<string, any> }
+    const picker = wrapper.findComponent({ name: 'RequirementSourcePicker' })
+    state.form.sourceType = 'quotation'
+    await nextTick()
+    picker.vm.$emit('update:modelValue', 7)
+    picker.vm.$emit('selected', { id: 7, no: 'QT1', label: '友隆', product_id: 88 })
+    await nextTick()
+    expect(state.form.productId).toBe(88)
+    expect(wrapper.text()).toContain('已按来源单带出产品')
+
+    picker.vm.$emit('update:modelValue', 8)
+    picker.vm.$emit('selected', { id: 8, no: 'QT2', label: '友隆', product_id: null })
+    await nextTick()
+    expect(state.form.productId).toBeNull()
+    expect(wrapper.text()).toContain('来源单含多个产品')
+  })
+})
