@@ -133,7 +133,7 @@
           <div class="section-head">当前网版</div>
           <div v-if="detailPlateLoading" class="muted">正在读取当前网版…</div>
           <el-alert v-else-if="detailPlateError" :title="detailPlateError" type="error" :closable="false"><el-button link type="primary" @click="openDetail(detailTarget)">重新读取</el-button></el-alert>
-          <CurrentPlateInfo v-else-if="detailPlate" ref="detailPlateInfo" :plate="detailPlate" />
+          <ScreenPlateDetail v-else-if="detailPlate" :plate="detailPlate" :loading="detailPlateLoading" />
           <el-empty v-else description="该网框当前没有网版，绷网合格后可制版" :image-size="56" />
           <div class="section-head">网框与当前绷网</div>
           <el-descriptions :column="2" border size="small">
@@ -277,6 +277,7 @@ import { FilmCopyStatusEnum as copyStatusEnum } from '@/enums/product/film'
 import { engineeringResourceApi } from '@/api/engineering/resource'
 import { filmModelApi } from '@/api/product/film'
 import CurrentPlateInfo from './CurrentPlateInfo.vue'
+import ScreenPlateDetail from '@/components/printing/ScreenPlateDetail.vue'
 import { useCurrentPlates } from './useCurrentPlates'
 import TableActionColumn from '@/components/common-ui/TableActionColumn/index.vue'
 import type { TableAction } from '@/components/common-ui/TableActionColumn/types'

@@ -203,11 +203,12 @@ describe('网版页接真实后端', () => {
     await flushPromises()
 
     expect(api.plateDetail).toHaveBeenCalledWith(9)
-    expect(state.detailCovers).toHaveLength(1)
-    expect(state.detailCovers[0].styleNo).toBe('ST-11')
-    expect(state.detailCovers[0].versionLabel).toBe('V6')
-    expect(state.traceChains[0]).toMatchObject({ copyNo: 'FC-2612-0001', versionLabel: 'V6' })
-    expect(state.historyItems).toHaveLength(2)
+    expect(wrapper.findComponent({ name: 'ScreenPlateDetail' }).exists()).toBe(true)
+    const text = wrapper.text()
+    expect(text).toContain('ST-11')
+    expect(text).toContain('FC-2612-0001')
+    expect(text).toContain('V6')
+    expect(text).toContain('检验放行')
     wrapper.unmount()
   })
 

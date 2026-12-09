@@ -61,73 +61,14 @@
     </el-tabs>
 
     <el-drawer v-model="detailVisible" title="网版详情" size="720px" destroy-on-close append-to-body>
-      <template v-if="detailPlate">
-        <div class="detail-head">
-          <span class="detail-no">{{ detailPlate.plateNo }}</span>
-          <el-tag :type="plateStatusEnum.getTagProps(detailPlate.status).type">
-            {{ plateStatusEnum.getLabel(detailPlate.status) || detailPlate.status }}
-          </el-tag>
-          <el-button link type="primary" class="detail-trace-link" @click="openTrace">在整链追溯中查看</el-button>
-        </div>
-
-        <el-descriptions :column="2" border size="small" class="detail-block" v-loading="detailLoading">
-          <el-descriptions-item label="网版号">{{ detailPlate.plateNo }}</el-descriptions-item>
-          <el-descriptions-item label="状态">{{ plateStatusEnum.getLabel(detailPlate.status) || detailPlate.status }}</el-descriptions-item>
-          <el-descriptions-item label="覆盖产品">{{ plateProductLabel(detailPlate) }}</el-descriptions-item>
-          <el-descriptions-item label="网框">{{ detailPlate.frameNo || detailPlate.frameId }}</el-descriptions-item>
-          <el-descriptions-item label="印刷位置">{{ detailPlate.position || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="晒版时间">{{ detailPlate.createTime || activePlate?.createTime || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="放行人">{{ detailPlate.releasedBy || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="放行时间">{{ detailPlate.releasedTime || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="洗版时间">{{ detailPlate.washedTime || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="结束原因">{{ detailPlate.endReason || '—' }}</el-descriptions-item>
-        </el-descriptions>
-
-        <div class="detail-title">覆盖色版（本次实际覆盖 {{ detailCovers.length }} 行）</div>
-        <el-table :data="detailCovers" border size="small">
-          <el-table-column prop="productLabel" label="产品" min-width="140" />
-          <el-table-column prop="styleNo" label="色版号" width="120" />
-          <el-table-column prop="name" label="名称" width="100" />
-          <el-table-column prop="colorNo" label="色号" width="90" />
-          <el-table-column prop="versionLabel" label="来源版本" width="90" align="center" />
-        </el-table>
-        <p v-if="!detailCovers.length" class="muted">来源快照缺失，无法解析覆盖色版。</p>
-
-        <div class="detail-title">来源底片</div>
-        <el-table :data="detailSources" border size="small">
-          <el-table-column prop="copyNo" label="底片号" width="150" />
-          <el-table-column label="来源档案" min-width="160">
-            <template #default="{ row }">
-              {{ row.impositionNo ? `拼版 ${row.impositionNo}${row.impositionName ? ' ' + row.impositionName : ''}` : [row.filmNo, row.filmName].filter(Boolean).join(' ') || '—' }}
-            </template>
-          </el-table-column>
-          <el-table-column label="来源版本" width="90" align="center">
-            <template #default="{ row }">{{ row.impositionNo ? '逐行版本' : row.filmVersionNo ? `V${row.filmVersionNo}` : '历史片' }}</template>
-          </el-table-column>
-          <el-table-column label="实际覆盖色版" min-width="180">
-            <template #default="{ row }">{{ row.styleLabels.join('、') || '—' }}</template>
-          </el-table-column>
-        </el-table>
-
-        <div class="detail-title">追溯链（网版 → 底片 → 色版行 → 版本）</div>
-        <div v-for="chain in traceChains" :key="chain.key" class="trace-chain">
-          <el-tag type="success" effect="plain">{{ detailPlate.plateNo }}</el-tag>
-          <span class="arrow">→</span>
-          <el-tag type="primary" effect="plain">{{ chain.copyNo }}</el-tag>
-          <span class="arrow">→</span>
-          <el-tag type="warning" effect="plain">{{ chain.styleNo }} {{ chain.styleName }}</el-tag>
-          <span class="arrow">→</span>
-          <el-tag effect="plain">{{ chain.versionLabel }}</el-tag>
-        </div>
-
-        <div class="detail-title">状态变更记录</div>
-        <el-timeline>
-          <el-timeline-item v-for="(item, index) in historyItems" :key="index" :timestamp="item.at" :type="item.type">
-            {{ item.label }}
-          </el-timeline-item>
-        </el-timeline>
-        <p v-if="!historyItems.length" class="muted">暂无状态变更记录。</p>
-      </template>
+      <ScreenPlateDetail
+        v-if="detailPlate"
+        :plate="detailPlate"
+        :loading="detailLoading"
+        :product-label-fn="productLabelOf"
+        show-trace-link
+        @trace="openTrace"
+      />
     </el-drawer>
 
     <el-dialog v-model="inspectVisible" title="网版检验 / 放行" width="560px" append-to-body destroy-on-close>
@@ -164,6 +105,7 @@ import { ScreenPlateStatusEnum as plateStatusEnum } from '@/enums/engineering/re
 import { filmCenterStore } from '../mock'
 import { useFilmCenterNav } from '../nav'
 import PrintResources from '@/views/engineering/print-resources/index.vue'
+import ScreenPlateDetail from '@/components/printing/ScreenPlateDetail.vue'
 
 interface ProductLite { productId: number; productCode: string; productName: string }
 interface CoverTag { key: string; label: string; styleId: number; productId?: number; versionNo?: number }
@@ -172,7 +114,6 @@ interface PlateWithSources extends FilmPlateRow {
   coverTags: CoverTag[]
   sourceCopyNos: string[]
 }
-interface IssueSourceRow extends FilmPlateSource { styleLabels: string[] }
 
 const RETIRABLE_PLATE_STATUSES: readonly string[] = [
   plateStatusEnum.PENDING.value,
@@ -321,61 +262,6 @@ const detailPlate = ref<PlateWithSources | null>(null)
 const activePlate = ref<PlateWithSources | null>(null)
 const detailLoading = ref(false)
 
-const detailSources = computed<IssueSourceRow[]>(() => {
-  const plate = detailPlate.value
-  if (!plate) return []
-  return plate.sources.map((source) => ({
-    ...source,
-    styleLabels: source.styles.map((style) => style.styleNo || `#${style.styleId}`),
-  }))
-})
-
-const detailCovers = computed(() => {
-  const plate = detailPlate.value
-  if (!plate) return []
-  const rows: { key: string; productLabel: string; styleNo: string; name: string; colorNo: string; versionLabel: string }[] = []
-  for (const source of plate.sources) {
-    for (const style of source.styles) {
-      rows.push({
-        key: `${source.copyId}-${style.styleId}`,
-        productLabel: productLabelOf(style.productId ?? source.productId),
-        styleNo: style.styleNo || `#${style.styleId}`,
-        name: style.name || '—',
-        colorNo: style.colorNo || style.inkColor || '—',
-        versionLabel: style.versionNo ? `V${style.versionNo}` : source.filmVersionNo ? `V${source.filmVersionNo}` : '历史片',
-      })
-    }
-  }
-  return rows
-})
-
-const traceChains = computed(() => {
-  const plate = detailPlate.value
-  if (!plate) return []
-  const chains: { key: string; copyNo: string; styleNo: string; styleName: string; versionLabel: string }[] = []
-  for (const source of plate.sources) {
-    for (const style of source.styles) {
-      chains.push({
-        key: `${source.copyId}-${style.styleId}`,
-        copyNo: source.copyNo || `#${source.copyId}`,
-        styleNo: style.styleNo || `#${style.styleId}`,
-        styleName: style.name || '',
-        versionLabel: style.versionNo ? `V${style.versionNo}` : source.filmVersionNo ? `V${source.filmVersionNo}` : '历史片',
-      })
-    }
-  }
-  return chains
-})
-
-const historyItems = computed(() => {
-  const history = (detailPlate.value as any)?.history || []
-  return history.map((event: any) => ({
-    at: event.operateTime || '',
-    label: `${event.actionLabel || event.actionType || '动作'}${event.description ? `：${event.description}` : ''}`,
-    type: event.afterStatus === plateStatusEnum.SCRAPPED.value ? 'danger' : event.afterStatus === plateStatusEnum.WASHED.value ? 'info' : 'success',
-  }))
-})
-
 async function openDetail(row: PlateWithSources) {
   activePlate.value = row
   detailVisible.value = true
@@ -478,9 +364,6 @@ defineExpose({
   filtered,
   detailVisible,
   detailPlate,
-  detailCovers,
-  traceChains,
-  historyItems,
   loadPlates,
   openDetail,
   changePlate,
@@ -510,38 +393,5 @@ defineExpose({
 }
 .empty {
   margin: 12px 0 0;
-}
-.detail-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-.detail-no {
-  font-size: 16px;
-  font-weight: 600;
-  color: #303133;
-}
-.detail-trace-link {
-  margin-left: auto;
-}
-.detail-block {
-  margin-bottom: 14px;
-}
-.detail-title {
-  margin: 16px 0 8px;
-  font-weight: 600;
-  color: #303133;
-}
-.trace-chain {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-bottom: 8px;
-}
-.arrow {
-  color: #c0c4cc;
 }
 </style>
