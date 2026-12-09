@@ -89,6 +89,7 @@ public class ProductWorkSpecService {
         next.remove(List.of("revision", "projectMaterialsAcknowledgement"));
         preserveProjectMaterials(oldRaw, next);
         ObjectNode oldContent = parse(oldRaw).deepCopy();
+        preserveJsonObjects(oldContent, next);
         requireOwner(oldContent);
         if (inkBatches != null) inkBatches.reconcileSpec(oldContent, next);
         checkProjectMaterials(id, next, dto.getProjectMaterialsAcknowledgement(), "保存");
@@ -183,6 +184,7 @@ public class ProductWorkSpecService {
             if (old.has(key)) next.set(key, old.get(key).deepCopy());
         next.remove("projectMaterialsAcknowledgement");
         preserveProjectMaterials(previous, next);
+        preserveJsonObjects(old, next);
 
         next.put("draftManaged", true);
         requireImageWrite(old, input);
@@ -736,6 +738,18 @@ public class ProductWorkSpecService {
         if (old.has("projectMaterialsAcknowledgements")) next.set("projectMaterialsAcknowledgements", old.get("projectMaterialsAcknowledgements").deepCopy());
     }
 
+    /** 按 key 记录的 JSON 对象：本次未传或 null 沿用旧内容，显式 {} 才清空，旧内容也没有时不写 null 键（dev-20261209-027）。 */
+    private static final List<String> JSON_OBJECT_FIELDS = List.of("dieRefs", "dieRowRefs", "notApplicable");
+
+    private void preserveJsonObjects(ObjectNode old, ObjectNode next) {
+        for (String key : JSON_OBJECT_FIELDS) {
+            JsonNode incoming = next.get(key);
+            if (incoming != null && !incoming.isNull()) continue;
+            if (old.hasNonNull(key)) next.set(key, old.get(key).deepCopy());
+            else next.remove(key);
+        }
+    }
+
     /** 仅转换副本，不回写历史快照。旧平铺只合并连续同项目，重复项目重新编号。 */
     public static JsonNode normalizeProjectMaterials(JsonNode input) {
         if (input == null || !input.isArray()) return input;
@@ -1133,10 +1147,18 @@ public class ProductWorkSpecService {
             if (change == null) throw new BusinessException("变更记录格式错误");
             color(change.getColor());
         });
+        requireObject(dto.getDieRefs(), 1000, "项目材料默认刀模");
+        requireObject(dto.getDieRowRefs(), 1000, "刀模行级指定");
+        requireObject(dto.getNotApplicable(), 100, "页签不适用标记");
         if (dto.getStructureFileId() != null) structure(id, dto.getStructureFileId());
     }
     private void color(String value) {
         if (value != null && !value.isBlank() && !COLORS.contains(value)) throw new BusinessException("不支持的文字颜色");
+    }
+    private void requireObject(JsonNode value, int maxEntries, String label) {
+        if (value == null || value.isNull()) return;
+        if (!value.isObject()) throw new BusinessException(label + "必须按 key 记录为对象");
+        if (value.size() > maxEntries) throw new BusinessException(label + "最多 " + maxEntries + " 条");
     }
     private SysAttachment structure(Long id, Long fileId) {
         SysAttachment file = attachments.selectById(fileId);

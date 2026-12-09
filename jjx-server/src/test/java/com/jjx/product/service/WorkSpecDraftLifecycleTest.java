@@ -551,4 +551,95 @@ class WorkSpecDraftLifecycleTest {
         assertEquals(2, count("draft_ref"));
         assertEquals(7L, json.readTree(mapper.read(1L)).path("preparedById").asLong());
     }
+
+    /** dev-20261209-027：三字段可按前端契约绑定并落库；未传沿用旧值、显式 {} 清空。 */
+    @Test void jsonObjectFieldsBindPersistAndFollowPreserveThenClearContract() throws Exception {
+        save(11L);
+        // A) 用生产 WebConfig 的 ObjectMapper（仍开启 FAIL_ON_UNKNOWN_PROPERTIES）绑定前端真实载荷；
+        //    修复前这里就是 400 Unrecognized field "dieRefs"。
+        var converters = new java.util.ArrayList<org.springframework.http.converter.HttpMessageConverter<?>>();
+        new com.jjx.framework.config.WebConfig().configureMessageConverters(converters);
+        ObjectMapper http = ((org.springframework.http.converter.json.MappingJackson2HttpMessageConverter) converters.get(0)).getObjectMapper();
+        String payload = """
+                {"revision":"x","engineeringRequirements":"带三字段的正文",
+                 "dieRefs":{"7|面板|1":{"dieId":3,"dieNo":"DM-001","location":"A-01"}},
+                 "dieRowRefs":{"M5||":{"dieId":4,"dieNo":"DM-002","location":"B-02"}},
+                 "notApplicable":{"customer":{"by":"工程甲","at":"2026-12-09T10:00:00"}}}
+                """;
+        var spec = http.readValue(payload, com.jjx.product.domain.dto.ProductWorkSpecDTO.class);
+        var first = input(11L);
+        first.setSpec(spec);
+        ObjectNode saved = tx.execute(status -> drafts.saveDraft(1L, first));
+        assertEquals("DM-001", saved.path("dieRefs").path("7|面板|1").path("dieNo").asText());
+        assertEquals("A-01", saved.path("dieRefs").path("7|面板|1").path("location").asText());
+        assertEquals("DM-002", saved.path("dieRowRefs").path("M5||").path("dieNo").asText());
+        assertEquals("工程甲", saved.path("notApplicable").path("customer").path("by").asText());
+        var stored = json.readTree(mapper.read(1L));
+        assertEquals("DM-001", stored.path("dieRefs").path("7|面板|1").path("dieNo").asText());
+        assertEquals("B-02", stored.path("dieRowRefs").path("M5||").path("location").asText());
+        assertEquals("2026-12-09T10:00:00", stored.path("notApplicable").path("customer").path("at").asText());
+        // A+C 的前提：严格反序列化没有被放宽，未知字段仍然拒绝。
+        assertThrows(com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException.class,
+                () -> http.readValue("{\"unknownField\":1}", com.jjx.product.domain.dto.ProductWorkSpecDTO.class));
+
+        // B) 再保存一次且三字段都不传：库里旧值不被清空。
+        var omit = input(11L);
+        var body = new com.jjx.product.domain.dto.ProductWorkSpecDTO();
+        body.setEngineeringRequirements("改正文");
+        omit.setSpec(body);
+        tx.execute(status -> drafts.saveDraft(1L, omit));
+        var kept = json.readTree(mapper.read(1L));
+        assertEquals("DM-001", kept.path("dieRefs").path("7|面板|1").path("dieNo").asText());
+        assertEquals("DM-002", kept.path("dieRowRefs").path("M5||").path("dieNo").asText());
+        assertEquals("工程甲", kept.path("notApplicable").path("customer").path("by").asText());
+
+        // C) 显式传 {}：旧值被清空；把「未传」当「清空」会在此前一步被 B 拦住。
+        var clear = input(11L);
+        var empty = new com.jjx.product.domain.dto.ProductWorkSpecDTO();
+        empty.setDieRefs(json.createObjectNode());
+        empty.setDieRowRefs(json.createObjectNode());
+        empty.setNotApplicable(json.createObjectNode());
+        clear.setSpec(empty);
+        tx.execute(status -> drafts.saveDraft(1L, clear));
+        var cleared = json.readTree(mapper.read(1L));
+        assertTrue(cleared.path("dieRefs").isObject());
+        assertEquals(0, cleared.path("dieRefs").size());
+        assertEquals(0, cleared.path("dieRowRefs").size());
+        assertEquals(0, cleared.path("notApplicable").size());
+    }
+
+    /** dev-20261209-027：整单保存（PUT /work-spec）同样「未传沿用、{}清空」，且首次未传不写 null 键。 */
+    @Test void specSavePreservesJsonObjectsWhenOmittedAndClearsOnEmptyObject() throws Exception {
+        tx.execute(status -> drafts.claim(1L));
+        var plain = new com.jjx.product.domain.dto.ProductWorkSpecDTO();
+        plain.setRevision(drafts.get(1L).path("revision").asText());
+        plain.setEngineeringRequirements("正文");
+        tx.execute(status -> drafts.save(1L, plain));
+        assertFalse(mapper.read(1L).contains("dieRefs"), "未传且旧内容也没有时不写 null 键");
+        assertFalse(mapper.read(1L).contains("notApplicable"), "未传且旧内容也没有时不写 null 键");
+
+        var withRefs = new com.jjx.product.domain.dto.ProductWorkSpecDTO();
+        withRefs.setRevision(drafts.get(1L).path("revision").asText());
+        withRefs.setDieRefs(json.readTree("{\"7|面板|1\":{\"dieId\":3,\"dieNo\":\"DM-001\"}}"));
+        withRefs.setNotApplicable(json.readTree("{\"atlas\":{\"by\":\"工程甲\"}}"));
+        ObjectNode saved = tx.execute(status -> drafts.save(1L, withRefs));
+        assertEquals("DM-001", saved.path("dieRefs").path("7|面板|1").path("dieNo").asText());
+        assertEquals("工程甲", saved.path("notApplicable").path("atlas").path("by").asText());
+
+        var omit = new com.jjx.product.domain.dto.ProductWorkSpecDTO();
+        omit.setRevision(drafts.get(1L).path("revision").asText());
+        omit.setEngineeringRequirements("正文2");
+        tx.execute(status -> drafts.save(1L, omit));
+        var kept = json.readTree(mapper.read(1L));
+        assertEquals("DM-001", kept.path("dieRefs").path("7|面板|1").path("dieNo").asText());
+        assertEquals("工程甲", kept.path("notApplicable").path("atlas").path("by").asText());
+
+        var clear = new com.jjx.product.domain.dto.ProductWorkSpecDTO();
+        clear.setRevision(drafts.get(1L).path("revision").asText());
+        clear.setDieRefs(json.createObjectNode());
+        tx.execute(status -> drafts.save(1L, clear));
+        var cleared = json.readTree(mapper.read(1L));
+        assertEquals(0, cleared.path("dieRefs").size());
+        assertEquals("工程甲", cleared.path("notApplicable").path("atlas").path("by").asText());
+    }
 }

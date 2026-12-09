@@ -57,6 +57,12 @@ public class ProductWorkSpecDTO {
     @Size(max = 20) private String requirementsColor;
     /** Legacy text or BOM-row keyed object; both must remain readable. */
     private JsonNode dieLocation;
+    /** 项目材料分组的默认刀模：groupKey → 刀模快照。 */
+    private JsonNode dieRefs;
+    /** 行级单独指定：dieLocationKey → 刀模；未指定时跟随分组默认值。 */
+    private JsonNode dieRowRefs;
+    /** 页签“不适用”标记：页签 key → 标记人/时间。 */
+    private JsonNode notApplicable;
     private Long structureFileId;
     @Valid @Size(max = 100) private List<Change> changes = new ArrayList<>();
     @Size(max = 100) private String issueUnit;
