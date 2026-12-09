@@ -19,6 +19,16 @@ public class FilmEngineeringController {
     private final RoutePlateDemandService routeDemand;
     private final FilmInkHistoryQuery inkHistoryQuery;
     private final FilmRouteStyleService routeStyles;
+    private final FilmStyleLibraryService styleLibrary;
+
+    /** 色版库挑选（任务码 dev-20261209-011）：跨产品按色版号/名称/色号/产品分页查色版行，带真实状态与草稿改动标记。 */
+    @GetMapping("/film-style-library")
+    @SaCheckPermission("engineering:film:view")
+    public Result<Map<String, Object>> filmStyleLibrary(@RequestParam(required = false) String keyword,
+                                                       @RequestParam(required = false) Integer pageNum,
+                                                       @RequestParam(required = false) Integer pageSize) {
+        return Result.success(styleLibrary.page(keyword, pageNum, pageSize));
+    }
 
     /** 工艺路线印刷行选择器（dev-20261208-151）：仅本产品 ACTIVE、至少发布过的色版行；带行级生效版本 Vn。 */
     @GetMapping("/route-film-styles")

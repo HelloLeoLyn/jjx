@@ -148,6 +148,34 @@ export function parseFilmPlateSources(row: { sourcesJson?: string | null } | nul
   }
 }
 
+/** 色版库挑选行（GET /engineering/printing/film-style-library，任务码 dev-20261209-011）。 */
+export interface FilmStyleLibraryRow {
+  styleId: number
+  styleNo: string
+  name?: string | null
+  colorNo?: string | null
+  inkNo?: string | null
+  printSide?: string | null
+  finish?: string | null
+  mesh?: number | null
+  /** 真实状态：DRAFT / ACTIVE / DISABLED / VOID（StyleStatusEnum）。 */
+  status: string
+  imageFileId?: number | null
+  productId?: number | null
+  productCode?: string | null
+  productName?: string | null
+  /** 来源产品存在未定版草稿改动：true=变更中，false=已生效。 */
+  draftChanged?: boolean
+}
+
+/** 色版库分页结果。 */
+export interface FilmStyleLibraryPage {
+  records: FilmStyleLibraryRow[]
+  total: number
+  pageNum: number
+  pageSize: number
+}
+
 /** 菲林档案、样式与实体底片 API。 */
 export const filmModelApi = {
   filmPlates: (params: { filmId: number; filmStyleJson: string; requirements?: string }) => request.get('/engineering/printing/film-plates', { params }),
@@ -307,6 +335,9 @@ export const filmModelApi = {
   ) => request.post(`/engineering/printing/film-copies/${copyId}/design`, data),
   styles: (params: { keyword?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/styles', { params }),
+  /** 色版库挑选：跨产品按色版号/名称/色号/产品分页查色版行，带真实状态与草稿改动标记（dev-20261209-011）。 */
+  styleLibrary: (params: { keyword?: string; pageNum?: number; pageSize?: number }) =>
+    request.get<R<FilmStyleLibraryPage>>('/engineering/printing/film-style-library', { params }),
   /** 工艺路线印刷行选择器：仅本产品 ACTIVE、至少发布过的色版行，带生效版本 Vn（dev-20261208-151）。 */
   routeFilmStyles: (params: { productId?: number | null; keyword?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/route-film-styles', { params }),
@@ -377,4 +408,20 @@ export const filmVersionApi = {
   /** 发布：expectedRevision 是版本 revision；后端重算快照，样式或设计资料变化时拒绝。 */
   publish: (productId: number, versionId: number, data: { expectedRevision: number }) =>
     request.post(`/engineering/printing/products/${productId}/film-master/versions/${versionId}/publish`, data),
+}
+
+/**
+ * 读取来源色版图案并转成 dataURL（任务码 dev-20261209-011）：复制到当前产品时按现有上传链路重新上传，
+ * 不共享来源 imageFileId（附件归属来源色版行）。读取失败返回空串，由调用方提示手动上传。
+ */
+export async function loadStyleImage(imageFileId?: number | null): Promise<string> {
+  if (!imageFileId) return ''
+  const blob = await request.get<Blob>(`/system/attachment/download/${Number(imageFileId)}`, { responseType: 'blob' })
+  if (!(blob instanceof Blob)) return ''
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(new Error('色版图案读取失败'))
+    reader.readAsDataURL(blob)
+  })
 }

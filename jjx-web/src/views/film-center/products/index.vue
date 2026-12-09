@@ -433,11 +433,12 @@ import type { FilmVersionDetailData, FilmVersionPrevious } from '../components/f
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import StyleDisableImpactDialog from '@/components/printing/StyleDisableImpactDialog.vue'
 import { listProductPage } from '@/api/product'
-import { filmModelApi, filmVersionApi } from '@/api/product/film'
+import { filmModelApi, filmVersionApi, loadStyleImage } from '@/api/product/film'
+import type { FilmStyleLibraryRow } from '@/api/product/film'
 import { attachmentApi } from '@/api/system/attachment'
 import { FilmVersionStatusEnum as versionStatusEnum, StyleStatusEnum as styleStateEnum } from '@/enums/product/film'
 import { FilmCenterStyleActionEnum as styleActionEnum } from '../enums'
-import { applyFilmBatchImages, copyFilmStyleInput, filmCenterStore } from '../mock'
+import { applyFilmBatchImages, filmCenterStore } from '../mock'
 import type { FilmBatchApplied, FilmBatchImage, FilmDraftStyle } from '../mock'
 import type { FilmCropResult } from '../components/filmImageCrop'
 import { useFilmCenterNav } from '../nav'
@@ -723,7 +724,15 @@ const cropRowLabel = computed(() => {
   const row = rows.find((item) => String(item.key) === String(cropRowKey.value))
   return row?.name || (row ? `第 ${rows.indexOf(row) + 1} 行` : '当前行')
 })
-const pickedStyleIds = computed(() => form.rows.flatMap((row) => row.styleId ? [row.styleId] : []))
+/* 任务码 dev-20261209-011：挑选用真实色版行，表单行按新建行提交。
+   来源 styleId 只留在本映射里用于「已加入不能重复挑」，绝不写进表单行（后端非空 styleId = 复用本产品已有行）。 */
+const sourceStyleIds = new Map<number, number>()
+/** 正在复制图案的行；提交前必须读完，避免把空图当已上传。 */
+const patternLoading = new Set<number>()
+const pickedStyleIds = computed(() => form.rows.flatMap((row) => {
+  const sourceId = sourceStyleIds.get(row.key)
+  return sourceId ? [sourceId] : []
+}))
 
 async function loadCandidates() {
   candidatesLoading.value = true
@@ -766,6 +775,7 @@ async function openCreate(prefillProductId?: number) {
   form.productCode = ''
   form.filmName = ''
   form.designImage = ''
+  sourceStyleIds.clear()
   form.rows = []
   addStyleRow()
   createVisible.value = true
@@ -844,6 +854,7 @@ function removeStyleImage(row: FilmDraftStyle) {
 function removeStyleRow(index: number) {
   const removed = form.rows.splice(index, 1)[0]
   if (!removed) return
+  sourceStyleIds.delete(removed.key)
   for (const image of batchImages.value) image.rowKeys = image.rowKeys.filter((key) => key !== removed.key)
   batchApplied = batchApplied.filter((item) => item.rowKey !== removed.key)
   delete cropImageKeys[String(removed.key)]
@@ -892,17 +903,40 @@ function onCropVisibility(value: boolean) {
   }
 }
 
-function pickStyles(ids: string[]) {
+/** 从色版库加入：只复制主数据与图案，按新建行提交；来源色版不改写，同一条不能重复加入。 */
+async function pickStyles(picked: FilmStyleLibraryRow[]) {
+  if (!picked.length) return
   const added = new Set(pickedStyleIds.value)
-  try {
-    for (const id of ids) {
-      if (added.has(id)) continue
-      form.rows.push({ ...copyFilmStyleInput(id), key: ++rowSeq })
-      added.add(id)
+  const copies: { row: FilmDraftStyle; source: FilmStyleLibraryRow }[] = []
+  for (const source of picked) {
+    if (!source.styleId || added.has(source.styleId)) continue
+    rowSeq += 1
+    const row: FilmDraftStyle = {
+      key: rowSeq,
+      name: source.name || '',
+      colorNo: source.colorNo || '',
+      inkNo: source.inkNo || '',
+      printMethod: source.printSide || '丝印',
+      surface: source.finish || '',
+      mesh: Number(source.mesh) > 0 ? Number(source.mesh) : 300,
+      image: '',
     }
-  } catch (error: any) {
-    ElMessage.warning(error?.message || '挑选色版失败')
+    sourceStyleIds.set(row.key, source.styleId)
+    form.rows.push(row)
+    added.add(source.styleId)
+    copies.push({ row, source })
   }
+  await Promise.all(copies.map(async ({ row, source }) => {
+    patternLoading.add(row.key)
+    try {
+      row.image = await loadStyleImage(source.imageFileId)
+      if (!row.image && source.imageFileId) ElMessage.warning(`「${source.styleNo}」图案读取失败，请重新上传`)
+    } catch {
+      ElMessage.warning(`「${source.styleNo}」图案读取失败，请重新上传`)
+    } finally {
+      patternLoading.delete(row.key)
+    }
+  }))
 }
 
 function applyBatchImages(images: FilmBatchImage[]) {
@@ -934,6 +968,7 @@ async function submitCreate() {
   const candidate = candidates.value.find((item) => item.code === form.productCode)
   if (!candidate) { ElMessage.warning('请选择产品'); return }
   if (!form.designImage) { ElMessage.warning('请上传完整设计图'); return }
+  if (patternLoading.size) { ElMessage.warning('色版图案还在读取中，请稍候再提交'); return }
   const rows = form.rows.filter((row) => row.name.trim() || row.colorNo.trim() || row.image)
   if (!rows.length) { ElMessage.warning('至少录一个色版行'); return }
   for (let index = 0; index < rows.length; index += 1) {

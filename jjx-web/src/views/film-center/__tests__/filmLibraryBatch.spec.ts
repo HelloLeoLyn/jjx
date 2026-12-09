@@ -3,12 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Products from '../products/index.vue'
 import FilmStylePickerDialog from '../components/FilmStylePickerDialog.vue'
 import FilmBatchImagesDialog from '../components/FilmBatchImagesDialog.vue'
-import { FilmCenterStyleStateEnum as StyleState } from '../enums'
-import {
-  applyFilmBatchImages, copyFilmStyleInput, createDemoFilm, filmCenterStore,
-  productStyles, resetFilmDemoData, searchFilmStyleLibrary,
-} from '../mock'
+import { applyFilmBatchImages, resetFilmDemoData } from '../mock'
 import type { FilmBatchImage, FilmDraftStyle } from '../mock'
+import type { FilmStyleLibraryRow } from '@/api/product/film'
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -16,24 +13,52 @@ vi.mock('vue-router', () => ({
   createWebHistory: () => ({}),
 }))
 
-const api = vi.hoisted(() => ({ listProductPage: vi.fn(), createProductArchive: vi.fn(), archivedProductIds: vi.fn(), productFilmLedger: vi.fn() }))
+const api = vi.hoisted(() => ({
+  listProductPage: vi.fn(), createProductArchive: vi.fn(), archivedProductIds: vi.fn(),
+  productFilmLedger: vi.fn(), styleLibrary: vi.fn(), loadStyleImage: vi.fn(),
+}))
 vi.mock('@/api/product', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/product')>()),
   listProductPage: api.listProductPage,
 }))
 vi.mock('@/api/product/film', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/product/film')>()
-  return { ...actual, filmModelApi: { ...actual.filmModelApi, createProductArchive: api.createProductArchive, archivedProductIds: api.archivedProductIds, productFilmLedger: api.productFilmLedger, inkHistory: vi.fn().mockResolvedValue({ data: [] }) } }
+  return {
+    ...actual,
+    loadStyleImage: api.loadStyleImage,
+    filmModelApi: {
+      ...actual.filmModelApi,
+      createProductArchive: api.createProductArchive,
+      archivedProductIds: api.archivedProductIds,
+      productFilmLedger: api.productFilmLedger,
+      styleLibrary: api.styleLibrary,
+      inkHistory: vi.fn().mockResolvedValue({ data: [] }),
+    },
+  }
 })
+
+/** 真实色版库分页返回：色号/名称/图案/来源产品/真实状态/草稿改动，均来自后端读模型。 */
+const LIBRARY: FilmStyleLibraryRow[] = [
+  { styleId: 4, styleNo: 'ST-2612-0004', name: '反印黑色', colorNo: '9001', inkNo: 'INK-01',
+    printSide: '反印', finish: '哑光', mesh: 300, status: 'ACTIVE', imageFileId: 8646,
+    productId: 1, productCode: 'YL-001-MEOO', productName: 'YL001', draftChanged: false },
+  { styleId: 5, styleNo: 'ST-2612-0005', name: '反印银色', colorNo: '9011', inkNo: '',
+    printSide: '反印', finish: '亮光', mesh: 350, status: 'DISABLED', imageFileId: 8647,
+    productId: 1, productCode: 'YL-001-MEOO', productName: 'YL001', draftChanged: true },
+]
+const PATTERN = 'data:image/png;base64,UEFUVEVSTg=='
+
 beforeEach(() => {
   resetFilmDemoData()
   api.listProductPage.mockReset().mockResolvedValue({
     data: { records: [{ productId: 1, productCode: 'P-2612-003', productName: '抽屉盒' }] },
   })
   api.createProductArchive.mockReset().mockResolvedValue({
-    data: { filmNo: 'FL-2612-003', versionNo: 1, status: 'PUBLISHED' },
+    data: { productId: 1, filmNo: 'FL-2612-003', versionNo: 1, status: 'PUBLISHED' },
   })
   api.archivedProductIds.mockReset().mockResolvedValue({ data: [] })
+  api.styleLibrary.mockReset().mockResolvedValue({ data: { records: LIBRARY, total: 2, pageNum: 1, pageSize: 10 } })
+  api.loadStyleImage.mockReset().mockResolvedValue(PATTERN)
   api.productFilmLedger.mockReset().mockResolvedValue({ data: {
     product: { productId: 1, productCode: 'P-2612-003', productName: '抽屉盒' },
     hasArchive: false, master: null, currentVersion: null, draftVersion: null, styles: [],
@@ -75,70 +100,94 @@ function image(key: number, rowKeys: number[], value = `image-${key}`): FilmBatc
   return { key, name: `${key}.png`, image: value, rowKeys }
 }
 
-describe('色版库复制到产品表单', () => {
-  it('按色版号、名称、色号和产品查找，只复制主数据/图案，不带来源版本或改写库', () => {
-    const source = filmCenterStore.styles[0]
-    const snapshot = JSON.stringify(filmCenterStore)
-    expect(searchFilmStyleLibrary(source.styleNo.toLowerCase()).map((item) => item.id)).toContain(source.id)
-    expect(searchFilmStyleLibrary(source.name).map((item) => item.id)).toContain(source.id)
-    expect(searchFilmStyleLibrary(source.colorNo).map((item) => item.id)).toContain(source.id)
-    expect(searchFilmStyleLibrary(source.productId).map((item) => item.id)).toContain(source.id)
-    expect(searchFilmStyleLibrary('没有这个色版')).toHaveLength(0)
-    const copied = copyFilmStyleInput(source.id)
-    expect(copied.image).toBe(source.image)
-    expect(copied).not.toHaveProperty('effectiveVersion')
-    expect(copied).not.toHaveProperty('productId')
-    copied.name = '本产品改名'
-    expect(JSON.stringify(filmCenterStore)).toBe(snapshot)
-  })
-
-  it('关键字搜索、状态标签、已加入标记与防重复挑选在弹窗中生效', async () => {
+describe('色版库挑选读真实数据', () => {
+  it('弹窗按关键字查跨产品接口，展示来源产品、真实状态、变更标记与已加入', async () => {
     const { wrapper, state } = await page()
-    const source = filmCenterStore.styles[0]
-    filmCenterStore.styles[1].status = StyleState.DISABLED.value
-    const before = filmCenterStore.styles.length
     await button(wrapper, '从色版库挑选').trigger('click')
     await flushPromises()
-    let picker = wrapper.findComponent(FilmStylePickerDialog)
+    const picker = wrapper.findComponent(FilmStylePickerDialog)
+    expect(api.styleLibrary).toHaveBeenCalledTimes(1)
+    expect(api.styleLibrary).toHaveBeenLastCalledWith({ keyword: undefined, pageNum: 1, pageSize: 10 })
+    // 来源产品、真实状态（启用/停用）与草稿改动派生（已生效/变更中）都来自接口字段
+    expect(picker.text()).toContain('YL-001-MEOO')
+    expect(picker.text()).toContain('已启用')
     expect(picker.text()).toContain('已停用')
-    const disabled = picker.findAll('tr').find((row) => row.text().includes(filmCenterStore.styles[1].styleNo))!
+    expect(picker.text()).toContain('已生效')
+    expect(picker.text()).toContain('变更中')
+
+    const rows = picker.findAll('tr')
+    const disabled = rows.find((row) => row.text().includes('ST-2612-0005'))!
     expect(disabled.find('input[type="checkbox"]').attributes('disabled')).toBeDefined()
-    await picker.find('input[placeholder="色版号 / 名称 / 色号 / 产品"]').setValue(source.styleNo)
+    const active = rows.find((row) => row.text().includes('ST-2612-0004'))!
+    expect(active.find('input[type="checkbox"]').attributes('disabled')).toBeUndefined()
+
+    await picker.find('input[placeholder="色版号 / 名称 / 色号 / 产品"]').setValue('反印银')
     await flushPromises()
-    expect(picker.findAll('.el-table__row')).toHaveLength(1)
+    await button(picker, '搜索').trigger('click')
+    await flushPromises()
+    expect(api.styleLibrary).toHaveBeenLastCalledWith({ keyword: '反印银', pageNum: 1, pageSize: 10 })
+
+    // 勾选后加入：行内是复制的主数据与图案，来源 styleId 不写进表单
     await picker.find('.el-table__body input[type="checkbox"]').setValue(true)
     await button(picker, '加入表格').trigger('click')
-    expect(state.form.rows.filter((row: FilmDraftStyle) => row.styleId === source.id)).toHaveLength(1)
-    expect(filmCenterStore.styles).toHaveLength(before)
-    state.pickStyles([source.id, source.id])
-    expect(state.form.rows.filter((row: FilmDraftStyle) => row.styleId === source.id)).toHaveLength(1)
-    await button(wrapper, '从色版库挑选').trigger('click')
     await flushPromises()
-    picker = wrapper.findComponent(FilmStylePickerDialog)
-    const added = picker.findAll('tr').find((row) => row.text().includes(source.styleNo))!
-    expect(added.text()).toContain('已加入')
-    expect(added.find('input[type="checkbox"]').attributes('disabled')).toBeDefined()
+    const added = state.form.rows.find((row: FilmDraftStyle) => row.name === '反印黑色')
+    expect(added).toBeTruthy()
+    expect(added.colorNo).toBe('9001')
+    expect(added.inkNo).toBe('INK-01')
+    expect(added.printMethod).toBe('反印')
+    expect(added.surface).toBe('哑光')
+    expect(added.mesh).toBe(300)
+    expect(added.image).toBe(PATTERN)
+    expect(added.styleId).toBeUndefined()
+    expect(state.pickedStyleIds).toEqual([4])
     wrapper.unmount()
   })
 
-  it('提交只生成当前产品的独立色版行，来源保持不变；重复来源整单拒绝', () => {
-    const source = filmCenterStore.styles[0]
-    const sourceBefore = JSON.stringify(source)
-    const copied = copyFilmStyleInput(source.id)
-    const input = {
-      productCode: 'P-2612-003', productName: '抽屉盒', category: '盒', filmName: '抽屉盒',
-      designImage: 'mother', styleRows: [copied, copied],
-    }
-    const count = filmCenterStore.styles.length
-    expect(() => createDemoFilm(input)).toThrow('同一来源色版不能重复加入')
-    expect(filmCenterStore.styles).toHaveLength(count)
-    createDemoFilm({ ...input, styleRows: [{ ...copied, name: '本产品色版' }] })
-    const created = productStyles(input.productCode)
-    expect(created).toHaveLength(1)
-    expect(created[0].id).not.toBe(source.id)
-    expect(created[0].image).toBe(source.image)
-    expect(created[0].effectiveVersion).toBe(1)
-    expect(JSON.stringify(source)).toBe(sourceBefore)
+  it('同一条不能重复挑：重复加入被忽略，已加入的行在弹窗里不能再勾选', async () => {
+    const { wrapper, state } = await page()
+    await state.pickStyles([LIBRARY[0], LIBRARY[0]])
+    await flushPromises()
+    expect(state.form.rows.filter((row: FilmDraftStyle) => row.name === '反印黑色')).toHaveLength(1)
+    expect(state.pickedStyleIds).toEqual([4])
+
+    await button(wrapper, '从色版库挑选').trigger('click')
+    await flushPromises()
+    const picker = wrapper.findComponent(FilmStylePickerDialog)
+    const added = picker.findAll('tr').find((row) => row.text().includes('ST-2612-0004'))!
+    expect(added.text()).toContain('已加入')
+    expect(added.find('input[type="checkbox"]').attributes('disabled')).toBeDefined()
+
+    await state.pickStyles([LIBRARY[0]])
+    await flushPromises()
+    expect(state.form.rows.filter((row: FilmDraftStyle) => row.name === '反印黑色')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('复制行按新建行提交：command 不带来源 styleId，图案走现有上传链路', async () => {
+    const { wrapper, state } = await page()
+    state.form.productCode = 'P-2612-003'
+    state.onProductChange('P-2612-003')
+    state.form.designImage = 'data:image/png;base64,AAAA'
+    state.form.rows[0].name = '黑'
+    state.form.rows[0].colorNo = '9001'
+    state.form.rows[0].image = 'data:image/png;base64,AAAA'
+    await state.pickStyles([LIBRARY[0]])
+    await flushPromises()
+
+    await state.submitCreate()
+    await flushPromises()
+    expect(api.createProductArchive).toHaveBeenCalledTimes(1)
+    const body = api.createProductArchive.mock.calls[0][0] as FormData
+    const command = JSON.parse(String(body.get('command')))
+    expect(command.styles).toHaveLength(2)
+    expect(command.styles.every((row: any) => !('styleId' in row) && !('sourceStyleId' in row))).toBe(true)
+    expect(command.styles[1]).toMatchObject({
+      name: '反印黑色', colorNo: '9001', inkNo: 'INK-01', printSide: '反印', finish: '哑光', mesh: 300,
+    })
+    expect(body.getAll('images')).toHaveLength(2)
+    expect(body.get('imageSlots')).toBe('[0,1]')
+    wrapper.unmount()
   })
 })
 
