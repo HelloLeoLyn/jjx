@@ -57,10 +57,13 @@ public class RequirementSourceQuery {
                     "SELECT order_id id, order_no no, customer_name label, '' sub "
                             + "FROM sales_order WHERE deleted = 0 AND order_no LIKE ? "
                             + "ORDER BY order_id DESC LIMIT 20", like);
+            // 打样单号在 sales_order.order_no（sales_sample_order 与 sales_order 一对一，order_id 为主键）；
+            // 读模型允许按主键一跳，不能用 source_no 冒充单号（dev-20261209-010）。
             case "sample_order" -> jdbc.queryForList(
-                    "SELECT order_id id, source_no no, product_name label, '' sub "
-                            + "FROM sales_sample_order WHERE deleted = 0 AND source_no LIKE ? "
-                            + "ORDER BY order_id DESC LIMIT 20", like);
+                    "SELECT s.order_id id, o.order_no no, s.product_name label, '' sub "
+                            + "FROM sales_sample_order s JOIN sales_order o ON o.order_id = s.order_id "
+                            + "WHERE s.deleted = 0 AND o.deleted = 0 AND o.order_no LIKE ? "
+                            + "ORDER BY s.order_id DESC LIMIT 20", like);
             default -> new ArrayList<>();
         };
     }
