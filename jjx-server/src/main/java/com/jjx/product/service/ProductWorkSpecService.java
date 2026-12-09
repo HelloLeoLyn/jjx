@@ -52,6 +52,7 @@ public class ProductWorkSpecService {
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.ink.InkKitService inkKit;
     @org.springframework.beans.factory.annotation.Autowired private WorkSpecMaterialSchemeService materialSchemes;
     @org.springframework.beans.factory.annotation.Autowired private AttachmentRefService draftRefs;
+    @org.springframework.beans.factory.annotation.Autowired(required = false) private WorkSpecDraftRowService draftRows;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.system.service.AttachmentDocumentTypeService docTypes;
     @org.springframework.beans.factory.annotation.Autowired private AttachmentAccessService draftAccess;
     private static final Set<String> EMBOSS_KEYS = Set.of("setupHeight", "requiredHeight", "upperTemperature", "lowerTemperature", "pressTime", "holdTime");
@@ -76,7 +77,18 @@ public class ProductWorkSpecService {
             ProcessCategoryEnum.PANEL, ProcessCategoryEnum.UP_LINE, ProcessCategoryEnum.DOWN_LINE);
 
     public ObjectNode get(Long id) {
-        return response(id, mapper.read(id));
+        String raw = mapper.read(id);
+        if (draftRows != null && (raw == null || raw.isBlank())) {
+            // 无草稿/待审核：按最新已发布版本只读展示（任务 dev-20261210-003）。
+            var published = draftRows.latestPublished(id);
+            if (published != null) {
+                ObjectNode snapshot = parse(String.valueOf(published.get("specJson")));
+                snapshot.put("finalizedVersionId", ((Number) published.get("versionId")).longValue());
+                snapshot.put("finalizedVersionNo", String.valueOf(published.get("versionNo")));
+                return response(id, snapshot.toString());
+            }
+        }
+        return response(id, raw);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -119,9 +131,22 @@ public class ProductWorkSpecService {
         ObjectNode before = parse(raw(lock(id)));
         Long actor = SecurityUtils.getUserId();
         String name = responsibleName(actor);
-        if (mapper.claim(id, actor, name) != 1)
+        if (draftRows == null) {
+            if (mapper.claim(id, actor, name) != 1)
+                throw new BusinessException("已被他人制定或已定版，请重新加载作业规范");
+            ObjectNode afterLegacy = parse(mapper.read(id));
+            recordOperation(id, "制定规范", before, afterLegacy);
+            return response(id, mapper.read(id));
+        }
+        if (before.hasNonNull("preparedById") || draftRows.activeRowId(id) != null || draftRows.hasPublished(id))
             throw new BusinessException("已被他人制定或已定版，请重新加载作业规范");
-        ObjectNode after = parse(mapper.read(id));
+        // 草稿改为版本行（dev-20261210-003）：认领时建 DRAFT 行，后续保存直接写该行。
+        draftRows.ensureDraft(id, null, SecurityUtils.getUsername());
+        ObjectNode after = before.deepCopy();
+        after.put("preparedById", actor);
+        after.put("preparedByName", name);
+        after.put("draftManaged", true);
+        mapper.write(id, after.toString());
         recordOperation(id, "制定规范", before, after);
         return response(id, mapper.read(id));
     }
@@ -265,6 +290,8 @@ public class ProductWorkSpecService {
         source.remove(List.of("revision", "sourceRevision", "sourceData", "draftFiles", "approved", "confirmedAt", "confirmedBy", "confirmedSource", "finalizedVersionId", "finalizedFromRevision"));
         // 已保存草稿包含修订内容时不覆盖；调用方需先处理现有草稿。
         ObjectNode old = parse(previous);
+        if (draftRows != null && draftRows.activeRowId(id) != null)
+            throw new BusinessException("当前已有未定版草稿，请先处理当前草稿");
         if (old.path("draftManaged").asBoolean() && !old.hasNonNull("finalizedVersionId")) throw new BusinessException("当前已有未定版草稿，请先处理当前草稿");
         if (old.path("draftManaged").asBoolean() && old.hasNonNull("preparedById")
                 && !Objects.equals(old.path("preparedById").asLong(), SecurityUtils.getUserId()) && !canAssignOwner())
@@ -289,6 +316,8 @@ public class ProductWorkSpecService {
         for (JsonNode entry : old.path("draftAttachments"))
             if (!selected.contains(entry.path("attachmentId").asLong())) draftRefs.detachWorkSpecFile(id, entry.path("attachmentId").asLong());
         syncDraftAttachmentNames(source, draftFilesById(id));
+        // 升级=复制源版本条目生成 DRAFT 行（dev-20261210-003），正文随后写入该行。
+        if (draftRows != null) draftRows.ensureDraft(id, input.getBaseVersionId(), SecurityUtils.getUsername());
         mapper.write(id, source.toString());
         recordOperation(id, "从旧版升级", old, source);
         return response(id, mapper.read(id));
@@ -1039,6 +1068,15 @@ public class ProductWorkSpecService {
     private Map<String, Object> lock(Long id) {
         Map<String, Object> row = mapper.lock(id);
         if (row == null) throw new BusinessException("产品不存在");
+        // 草稿/待审核以版本行正文为准（dev-20261210-003）。
+        if (draftRows != null) {
+            String active = mapper.readDraft(id);
+            if (active != null) {
+                Map<String, Object> merged = new java.util.HashMap<>(row);
+                merged.put("work_spec_json", active);
+                return merged;
+            }
+        }
         return row;
     }
     private String raw(Map<String, Object> row) {

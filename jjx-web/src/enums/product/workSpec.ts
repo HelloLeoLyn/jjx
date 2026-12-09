@@ -7,6 +7,7 @@ import { createNamedEnum } from '@/enums/base'
 export const WorkSpecVersionStatus = createNamedEnum(
   {
     PUBLISHED: { value: 'PUBLISHED', label: '已发布', tagProps: { type: 'success' } },
+    DRAFT: { value: 'DRAFT', label: '草稿', tagProps: { type: 'primary' } },
     RETIRED: { value: 'RETIRED', label: '已停用', tagProps: { type: 'info' } },
     PENDING: { value: 'PENDING', label: '待审核', tagProps: { type: 'warning' } },
     REJECTED: { value: 'REJECTED', label: '已驳回', tagProps: { type: 'danger' } },

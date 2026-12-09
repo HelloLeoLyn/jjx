@@ -46,12 +46,28 @@ public interface ProductWorkSpecMapper {
         """)
     List<Map<String, Object>> readBatchLegacy(@Param("productIds") List<Long> productIds);
 
+    @Select("""
+        <script>
+        SELECT v.product_id AS productId, CAST(i.snapshot_json AS CHAR) AS workSpecJson
+        FROM product_work_spec_version v
+        JOIN product_work_spec_item i ON i.spec_version_id=v.id AND i.resource_type='SPEC_JSON'
+        WHERE v.status='PUBLISHED' AND v.deleted=0 AND v.product_id IN
+        <foreach collection="productIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </script>
+        """)
+    List<Map<String, Object>> readBatchPublished(@Param("productIds") List<Long> productIds);
+
     default List<Map<String, Object>> readBatch(List<Long> productIds) {
         Map<Long, String> merged = new java.util.LinkedHashMap<>();
         for (Map<String, Object> row : readBatchDraft(productIds)) {
             Object id = row.get("productId");
             Object value = row.get("workSpecJson");
             if (id instanceof Number number && value != null) merged.put(number.longValue(), String.valueOf(value));
+        }
+        for (Map<String, Object> row : readBatchPublished(productIds)) {
+            Object id = row.get("productId");
+            Object value = row.get("workSpecJson");
+            if (id instanceof Number number && value != null) merged.putIfAbsent(number.longValue(), String.valueOf(value));
         }
         for (Map<String, Object> row : readBatchLegacy(productIds)) {
             Object id = row.get("productId");

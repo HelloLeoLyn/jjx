@@ -83,6 +83,8 @@ public class ProductWorkSpecVersionService {
     private final WorkSpecDocsetSnapshotService docsetSnapshotService;
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.image.EngineeringImageService engineeringImages;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private WorkSpecDraftRowService draftRows;
     /** 附件引用（dev-20261019-017）：图集条目补二级资料类型 documentType。 */
     private final SysAttachmentRefMapper attachmentRefMapper;
     private final ObjectMapper json;
@@ -183,10 +185,19 @@ public class ProductWorkSpecVersionService {
                 throw new BusinessException("请填写发行日期");
         }
 
-        int seq = Math.toIntExact(versionMapper.selectCount(
-                Wrappers.<ProductWorkSpecVersion>lambdaQuery()
-                        .eq(ProductWorkSpecVersion::getProductId, productId))) + 1;
-        String versionNo = "V" + seq + ".0";
+        Long draftRowId = draftRows == null ? null : draftRows.draftRowId(productId);
+        String versionNo;
+        if (draftRowId != null) {
+            ProductWorkSpecVersion draftRow = versionMapper.selectById(draftRowId);
+            if (draftRow == null || draftRow.getVersionNo() == null)
+                throw new BusinessException("草稿版本行不存在，请刷新后重试");
+            versionNo = draftRow.getVersionNo();
+        } else {
+            int seq = Math.toIntExact(versionMapper.selectCount(
+                    Wrappers.<ProductWorkSpecVersion>lambdaQuery()
+                            .eq(ProductWorkSpecVersion::getProductId, productId))) + 1;
+            versionNo = "V" + seq + ".0";
+        }
 
         List<ProductWorkSpecItem> items = new ArrayList<>();
         // 新定版仅冻结色号需求；不修改原草稿或历史发布版本。
@@ -260,19 +271,35 @@ public class ProductWorkSpecVersionService {
                         + "|" + (i.getContentHash() == null ? "" : i.getContentHash()))
                 .collect(Collectors.joining("\n"));
 
-        ProductWorkSpecVersion version = new ProductWorkSpecVersion();
-        version.setProductId(productId);
-        version.setOutputType("PRODUCT");
-        version.setOutputId(productId);
-        version.setVersionNo(versionNo);
-        version.setStatus(status);
-        version.setChangeSummary(changeSummary);
-        version.setManifestHash(sha256(manifest));
-        version.setPublishedAt(STATUS_PUBLISHED.equals(status) ? publishedAt : null);
-        version.setPublishedBy(displayName());
-        if (draft.hasNonNull("basedOnVersionId")) version.setBasedOnVersionId(draft.path("basedOnVersionId").asLong());
-        version.setDeleted(0);
-        versionMapper.insert(version);
+        ProductWorkSpecVersion version;
+        if (draftRowId != null) {
+            // 草稿改为版本行（dev-20261210-003）：提交=冻结同一条行，不再新建行。
+            version = versionMapper.selectById(draftRowId);
+            version.setOutputType("PRODUCT");
+            version.setOutputId(productId);
+            version.setChangeSummary(changeSummary);
+            version.setManifestHash(sha256(manifest));
+            version.setPublishedAt(STATUS_PUBLISHED.equals(status) ? publishedAt : null);
+            version.setPublishedBy(displayName());
+            if (draft.hasNonNull("basedOnVersionId")) version.setBasedOnVersionId(draft.path("basedOnVersionId").asLong());
+            versionMapper.updateById(version);
+            itemMapper.delete(Wrappers.<ProductWorkSpecItem>lambdaQuery()
+                    .eq(ProductWorkSpecItem::getSpecVersionId, draftRowId));
+        } else {
+            version = new ProductWorkSpecVersion();
+            version.setProductId(productId);
+            version.setOutputType("PRODUCT");
+            version.setOutputId(productId);
+            version.setVersionNo(versionNo);
+            version.setStatus(status);
+            version.setChangeSummary(changeSummary);
+            version.setManifestHash(sha256(manifest));
+            version.setPublishedAt(STATUS_PUBLISHED.equals(status) ? publishedAt : null);
+            version.setPublishedBy(displayName());
+            if (draft.hasNonNull("basedOnVersionId")) version.setBasedOnVersionId(draft.path("basedOnVersionId").asLong());
+            version.setDeleted(0);
+            versionMapper.insert(version);
+        }
 
         for (ProductWorkSpecItem item : items) {
             item.setSpecVersionId(version.getId());
@@ -296,10 +323,13 @@ public class ProductWorkSpecVersionService {
                 draftService.recordOperation(productId, "定版 " + versionNo, draft, next);
             }
         }
+        // 草稿行先保留 DRAFT 让正文写入该行，最后再切提交/发布状态（dev-20261210-003）。
+        if (draftRowId != null) {
+            version.setStatus(status);
+            versionMapper.updateById(version);
+        }
         return version;
     }
-
-    /** 提交前的服务端检查（任务码 dev-20261205-014）：阻断项与本次依据摘要；提交接口仍会重复校验。 */
     @Transactional(readOnly = true)
     public Map<String, Object> precheck(Long productId) {
         Product product = productMapper.selectById(productId);
@@ -397,12 +427,13 @@ public class ProductWorkSpecVersionService {
         version.setPublishedAt(now);
         version.setReviewedBy(displayName());
         version.setReviewedAt(now);
-        versionMapper.updateById(version);
         ObjectNode next = draft.deepCopy();
         next.put("finalizedVersionId", versionId);
         next.put("finalizedFromRevision", draft.path("pendingRevision").asText(""));
         clearPending(next);
+        // 行模型下先写正文（此时仍 PENDING），再切 PUBLISHED（dev-20261210-003）。
         workSpecMapper.write(productId, next.toString());
+        versionMapper.updateById(version);
         draftService.recordOperation(productId, "审核通过 " + version.getVersionNo(), draft, next);
         return version;
     }
@@ -421,17 +452,18 @@ public class ProductWorkSpecVersionService {
         String raw = workSpecMapper.read(productId);
         ObjectNode draft = (ObjectNode) parseSafe(raw == null || raw.isBlank() ? "{}" : raw);
         LocalDateTime now = LocalDateTime.now();
-        version.setStatus(STATUS_REJECTED);
         version.setReviewedBy(displayName());
         version.setReviewedAt(now);
         version.setRejectReason(reason);
-        versionMapper.updateById(version);
         ObjectNode next = draft.deepCopy();
         clearPending(next);
         next.put("rejectReason", reason);
         next.put("rejectedVersionNo", version.getVersionNo());
         next.put("rejectedAt", now.toString());
         workSpecMapper.write(productId, next.toString());
+        // 行模型：驳回回到同一条 DRAFT 行继续编辑；旧流程仍置 REJECTED。
+        version.setStatus(draftRows != null && draftRows.activeRowId(productId) != null ? "DRAFT" : STATUS_REJECTED);
+        versionMapper.updateById(version);
         draftService.recordOperation(productId, "驳回 " + version.getVersionNo(), draft, next);
         return version;
     }
