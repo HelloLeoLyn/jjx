@@ -1,11 +1,5 @@
 <template>
   <div class="app-container film-center-page">
-    <FilmPageHeader
-      title="网版"
-      desc="网版台账：按来源底片与覆盖色版追溯；检验、洗版与报废在本页办理，制版在「工程管理 → 网框与绷网」按网框发起。"
-      active="plates"
-    />
-
     <el-card shadow="never" v-loading="loading">
       <template #header>
         <div class="list-head">
@@ -153,7 +147,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import FilmPageHeader from '../components/FilmPageHeader.vue'
 import { listProductPage } from '@/api/product'
 import { filmModelApi, parseFilmPlateSources } from '@/api/product/film'
 import type { FilmPlateRow, FilmPlateSource } from '@/api/product/film'

@@ -1,11 +1,5 @@
 <template>
   <div class="app-container film-center-page">
-    <FilmPageHeader
-      title="底片"
-      desc="出片申请 → 出片登记 → 回片登记 → 可用；未回片的底片不能用于晒版与齐套，追溯可查三段人与时间。"
-      active="copies"
-    />
-
     <div class="page-actions">
       <el-button type="primary" class="issue-button" :loading="issueLoading" @click="openIssue"
         >出片申请</el-button
@@ -394,7 +388,6 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
-import FilmPageHeader from '../components/FilmPageHeader.vue'
 import FilmSplitDialog from '../components/FilmSplitDialog.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
 import { attachmentApi } from '@/api/system/attachment'

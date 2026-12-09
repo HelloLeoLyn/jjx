@@ -1,11 +1,5 @@
 <template>
   <div class="app-container film-center-page">
-    <FilmPageHeader
-      title="产品菲林"
-      desc="一个产品一张菲林：左侧选产品，右侧按行查看真实主档、当前版本与色版明细；色版行按行级指针取生效版本，可用片/版按状态统计。"
-      active="products"
-    />
-
     <div class="ledger-layout">
       <el-card shadow="never" class="product-card" v-loading="productsLoading">
         <template #header>
@@ -421,7 +415,6 @@
 import '../components/filmFormControls.css'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import FilmPageHeader from '../components/FilmPageHeader.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
 import FilmStylePickerDialog from '../components/FilmStylePickerDialog.vue'
 import FilmBatchImagesDialog from '../components/FilmBatchImagesDialog.vue'

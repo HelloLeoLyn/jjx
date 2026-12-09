@@ -1,11 +1,5 @@
 <template>
   <div class="app-container film-center-page">
-    <FilmPageHeader
-      title="整链追溯"
-      desc="按产品把真实底片与网版串成一条链：产品 → 版本 → 色版行 → 底片 → 网版；点任一节点看该层真实数据。"
-      active="trace"
-    />
-
     <el-card shadow="never" class="selector-card">
       <div class="selector-line">
         <span class="selector-label">产品</span>
@@ -89,7 +83,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import FilmPageHeader from '../components/FilmPageHeader.vue'
 import { listProductPage } from '@/api/product'
 import { filmModelApi, filmVersionApi, parseFilmPlateSources } from '@/api/product/film'
 import type { FilmPlateRow, FilmPlateSource } from '@/api/product/film'
