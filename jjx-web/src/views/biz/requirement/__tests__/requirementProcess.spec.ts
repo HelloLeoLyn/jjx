@@ -240,3 +240,18 @@ describe('工程处理页 query 打开需求', () => {
     expect(wrapper.text()).toContain('待我处理')
   })
 })
+
+describe('变更需求页新增入口', () => {
+  it('点新增变更打开空表单：工程态、无单号、不请求详情', async () => {
+    const { wrapper } = await setupPage(ChangeRequest, path)
+    const button = wrapper.findAll('el-button-stub').find((item) => item.text().includes('新增变更'))
+    expect(button).toBeTruthy()
+    await button!.trigger('click')
+    await flushPromises()
+    const form = processForm(wrapper)
+    expect(form.exists()).toBe(true)
+    expect(form.props('scene')).toBe('engineering')
+    expect(form.props('requirementId')).toBeUndefined()
+    expect(mocks.get).not.toHaveBeenCalled()
+  })
+})

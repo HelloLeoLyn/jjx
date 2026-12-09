@@ -19,6 +19,7 @@
               @keyup.enter="handleSearch"
             />
             <el-button size="small" @click="handleSearch">查询</el-button>
+            <el-button size="small" type="primary" v-hasPermi="['biz:requirement:add']" @click="startCreate">+ 新增变更</el-button>
           </div>
         </div>
 
@@ -63,6 +64,19 @@
       </el-card>
     </template>
 
+    <template v-else-if="view === 'create'">
+      <div class="cr-backline">
+        <el-button link type="primary" @click="backToList">← 返回列表</el-button>
+        <span class="cr-muted">新增变更（工程自提）</span>
+      </div>
+      <RequirementForm
+        scene="engineering"
+        :initial="createInitial"
+        @saved="backToList"
+        @cancel="backToList"
+      />
+    </template>
+
     <template v-else>
       <div class="cr-backline">
         <el-button link type="primary" @click="backToList">← 返回列表</el-button>
@@ -98,7 +112,7 @@ const route = useRoute()
 const router = useRouter()
 let processRequest = 0
 
-const view = ref<'list' | 'process'>('list')
+const view = ref<'list' | 'process' | 'create'>('list')
 const tab = ref<'mine' | 'all'>('mine')
 const loading = ref(false)
 const rows = ref<Record<string, any>[]>([])
@@ -107,6 +121,7 @@ const keyword = ref('')
 const pageNum = ref(1)
 const pageSize = ref(20)
 const current = ref<Record<string, any> | null>(null)
+const createInitial = ref<Record<string, any> | null>(null)
 
 const SOURCE_LABELS: Record<string, string> = {
   product: '产品',
@@ -163,6 +178,16 @@ function handleSearch() {
   void loadList()
 }
 
+function startCreate() {
+  resetProcess()
+  createInitial.value = {
+    requirementType: 'CHANGE',
+    assigneeId: userStore.userId ?? null,
+    assigneeName: userStore.nickName || userStore.userName || null,
+  }
+  view.value = 'create'
+}
+
 function openProcess(row: Record<string, any>) {
   resetProcess()
   current.value = { ...row }
@@ -173,6 +198,7 @@ function resetProcess() {
   processRequest += 1
   view.value = 'list'
   current.value = null
+  createInitial.value = null
 }
 
 async function backToList() {

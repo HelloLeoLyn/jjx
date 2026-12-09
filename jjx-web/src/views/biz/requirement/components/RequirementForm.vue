@@ -3,18 +3,18 @@
     <el-card shadow="never" class="req-block">
       <template #header>
         <div class="req-head">
-          <span class="req-title">{{ scene === 'engineering' ? '需求单（业务填写，只读）' : '需求信息' }}</span>
+          <span class="req-title">{{ headerReadonly ? '需求单（业务填写，只读）' : '需求信息' }}</span>
           <span v-if="initial?.requirementNo" class="req-muted">
             {{ initial.requirementNo }} · {{ statusLabel }}
           </span>
         </div>
       </template>
 
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="100px" :disabled="scene === 'engineering' || !canEditDraft">
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="100px" :disabled="headerReadonly || !canEditDraft">
         <el-row :gutter="12">
           <el-col :span="12">
             <el-form-item label="类型" prop="requirementType">
-              <el-select v-model="form.requirementType" :disabled="scene === 'engineering'" style="width: 100%">
+              <el-select v-model="form.requirementType" :disabled="headerReadonly" style="width: 100%">
                 <el-option v-for="t in typeOptions" :key="t.value" :label="t.label" :value="t.value" />
               </el-select>
             </el-form-item>
@@ -65,7 +65,7 @@
                 v-model="form.bizId"
                 :type="form.sourceType"
                 :initial-no="form.bizNo"
-                :disabled="scene === 'engineering'"
+                :disabled="headerReadonly"
                 @selected="onSourceSelected"
               />
             </el-form-item>
@@ -317,6 +317,7 @@ const statusLabel = computed(() => {
   return st == null ? '' : RequirementStatusEnum.getLabel(Number(st))
 })
 
+const headerReadonly = computed(() => props.scene === 'engineering' && props.requirementId != null)
 const requirementStatus = computed(() => Number(props.initial?.requirementStatus ?? RequirementStatusEnum.DRAFT.value))
 const canEditDraft = computed(() =>
   requirementStatus.value === RequirementStatusEnum.DRAFT.value ||
