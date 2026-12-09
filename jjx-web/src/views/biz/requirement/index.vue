@@ -164,6 +164,23 @@
         <el-table-column label="改成" prop="newValue" min-width="140" />
         <el-table-column label="依据" prop="remark" min-width="100" />
       </el-table>
+      <el-divider content-position="left">附件</el-divider>
+      <el-table v-if="attachments.length" :data="attachments" size="small" border>
+        <el-table-column label="文件" min-width="220">
+          <template #default="{ row }">
+            <el-link type="primary" underline="never" @click="downloadAttachment(row)">{{ row.fileName }}</el-link>
+          </template>
+        </el-table-column>
+        <el-table-column prop="createBy" label="上传人" width="100" align="center" />
+        <el-table-column prop="createTime" label="上传时间" width="160" align="center" />
+        <el-table-column label="操作" width="80" align="center">
+          <template #default="{ row }">
+            <el-button v-hasPermi="['biz:requirement:edit']" link type="danger" @click="removeAttachment(row)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <p v-else class="req-empty">暂无附件</p>
+
       <template #footer>
         <el-button v-if="detail?.requirementType === 'CHANGE'" type="primary" icon="Printer" @click="handlePrint(detail)">打印变更通知</el-button>
         <el-button
@@ -198,6 +215,7 @@ import {
   markRequirementEffective, listRequirementItems, listRequirementTypes, listRequirementStatuses,
 } from '@/api/biz/requirement'
 import RequirementForm from './components/RequirementForm.vue'
+import { attachmentApi } from '@/api/system/attachment'
 import { ensureProductLabels, productLabel } from '@/composables/useProductLabel'
 import { ChangeActionEnum, ChangeModuleEnum } from '@/views/engineering/change-request/enums'
 
@@ -278,6 +296,7 @@ const editingRow = ref<Record<string, any> | null>(null)
 const detailVisible = ref(false)
 const detail = ref<any>(null)
 const detailItems = ref<Record<string, any>[]>([])
+const attachments = ref<Record<string, any>[]>([])
 
 function handleAdd() {
   editingId.value = null
@@ -327,6 +346,31 @@ async function handleView(row: any) {
   } catch {
     detailItems.value = []
   }
+  await loadAttachments(row.requirementId)
+}
+
+async function loadAttachments(requirementId: number) {
+  attachments.value = []
+  try {
+    const res: any = await attachmentApi.list('biz_requirement', requirementId)
+    attachments.value = Array.isArray(res?.data) ? res.data : []
+  } catch {
+    attachments.value = []
+  }
+}
+
+function downloadAttachment(row: any) {
+  window.open(attachmentApi.downloadUrl(Number(row.id || row.attachmentId)), '_blank')
+}
+
+function removeAttachment(row: any) {
+  ElMessageBox.confirm(`确认删除附件「${row.fileName}」？`, '删除附件', { type: 'warning' })
+    .then(() => attachmentApi.remove(Number(row.id)))
+    .then(() => {
+      ElMessage.success('已删除')
+      if (detail.value?.requirementId) void loadAttachments(detail.value.requirementId)
+    })
+    .catch(() => {})
 }
 
 // ===== 操作 =====
@@ -431,6 +475,7 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.req-empty { color: #909399; font-size: 12px; margin: 4px 0 0; }
 .head-card { margin-bottom: 12px; }
 .head-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .page-title { font-size: 16px; font-weight: 600; }
