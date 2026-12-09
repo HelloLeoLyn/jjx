@@ -67,7 +67,12 @@
             @change="search"
           >
             <el-option label="待我制定" value="me" />
-            <el-option v-for="owner in ownerOptions" :key="owner.id" :label="owner.name" :value="owner.id" />
+            <el-option
+              v-for="owner in ownerOptions"
+              :key="owner.id"
+              :label="owner.name"
+              :value="owner.id"
+            />
           </el-select>
         </el-form-item>
         <el-form-item>
@@ -141,7 +146,7 @@
             <span v-else>{{ versionInfoMap[Number(row.productId)]?.preparedByName || '-' }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="540" align="center" fixed="right">
+        <el-table-column label="操作" min-width="280" align="center" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="canContinueSpec(row)"
@@ -235,7 +240,7 @@
     <el-dialog
       v-model="versionsVisible"
       :title="`版本维护 - ${versionsRow?.productCode || ''}`"
-      width="1200px"
+      width="1400px"
       top="6vh"
       append-to-body
       destroy-on-close

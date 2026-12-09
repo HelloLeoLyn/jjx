@@ -61,10 +61,16 @@
         >放弃并重读</el-button
       >
     </el-alert>
-    <WorkSpecIssuesPanel :issues="publishIssues" :context="issueContext" title="定版未完成"
-      :can-view="user.hasPermission('product:view')" :context-ready="contextReady"
-      :blocked="publishing || draft.busy.value" :locatable="canLocate"
-      @locate="emit('locateIssue', $event)" />
+    <WorkSpecIssuesPanel
+      :issues="publishIssues"
+      :context="issueContext"
+      title="定版未完成"
+      :can-view="user.hasPermission('product:view')"
+      :context-ready="contextReady"
+      :blocked="publishing || draft.busy.value"
+      :locatable="canLocate"
+      @locate="emit('locateIssue', $event)"
+    />
     <el-table :data="versions" size="small" border v-loading="loading">
       <el-table-column label="版本号" width="150">
         <template #default="{ row }">
@@ -78,15 +84,12 @@
             :title="`本版定版依据已变：${basisChangedLabels.join('、') || 'BOM / 工艺路线 / 图纸 / 菲林样式'}`"
             >依据已变</el-tag
           >
-        </template>
-      </el-table-column>
-      <el-table-column label="状态" width="90" align="center">
-        <template #default="{ row }">
           <el-tag size="small" v-bind="WorkSpecVersionStatus.getTagProps(row.status)">{{
             WorkSpecVersionStatus.getLabel(row.status)
           }}</el-tag>
         </template>
       </el-table-column>
+
       <el-table-column
         prop="changeSummary"
         label="修订说明"
@@ -390,7 +393,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance, onBeforeUnmount, onMounted, reactive, ref, toRef, watch } from 'vue'
+import {
+  computed,
+  getCurrentInstance,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  toRef,
+  watch,
+} from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { productWorkSpecApi } from '@/api/product/workSpec'
 import { WorkSpecVersionStatus } from '@/enums/product/workSpec'
@@ -398,7 +410,12 @@ import { useWorkSpecAttachmentSession } from './useWorkSpecAttachmentSession'
 import { useUserStore } from '@/store/modules/user'
 import { usePermission } from '@/composables/usePermission'
 import WorkSpecIssuesPanel from './WorkSpecIssuesPanel.vue'
-import { buildWorkSpecIssues, workSpecIssueMessage, type WorkSpecIssueContext, type WorkSpecIssueTarget } from './workSpecIssues'
+import {
+  buildWorkSpecIssues,
+  workSpecIssueMessage,
+  type WorkSpecIssueContext,
+  type WorkSpecIssueTarget,
+} from './workSpecIssues'
 
 const props = withDefaults(
   defineProps<{ productId: number; showFullPage?: boolean; blocked?: boolean }>(),
@@ -436,8 +453,12 @@ async function showPublishFailure(cause: unknown) {
     if (!response.data) throw new Error('未取得作业规范资料')
     const source = response.data.sourceData || {}
     issueContext.value = {
-      productId, productCode: source.product?.productCode, productName: source.product?.productName,
-      bom: source.bom, routing: source.routing, files: response.data.draftFiles || [],
+      productId,
+      productCode: source.product?.productCode,
+      productName: source.product?.productName,
+      bom: source.bom,
+      routing: source.routing,
+      files: response.data.draftFiles || [],
     }
     contextReady.value = true
   } catch (error) {
@@ -546,7 +567,11 @@ const submitVisible = ref(false)
 const precheckLoading = ref(false)
 const submitting = ref(false)
 const reviewing = ref(false)
-const precheck = ref<{ blockers: string[]; warnings: string[]; basis: { label: string; value: string }[] }>({
+const precheck = ref<{
+  blockers: string[]
+  warnings: string[]
+  basis: { label: string; value: string }[]
+}>({
   blockers: [],
   warnings: [],
   basis: [],
@@ -554,7 +579,8 @@ const precheck = ref<{ blockers: string[]; warnings: string[]; basis: { label: s
 const submitForm = reactive({ changeSummary: '', issueUnit: '工程部', issueDate: '' })
 // 两步审核（任务码 dev-20261205-014）：待审核版本与审核入口。
 const pendingVersion = computed(
-  () => versions.value.find((row: any) => row.status === WorkSpecVersionStatus.PENDING.value) || null
+  () =>
+    versions.value.find((row: any) => row.status === WorkSpecVersionStatus.PENDING.value) || null
 )
 const canReview = computed(
   () => hasRole('engineering:review') || hasRole('product:review') || hasRole('admin')
@@ -661,12 +687,16 @@ async function rejectPending() {
   if (!pendingVersion.value || reviewing.value) return
   let reason = ''
   try {
-    const result = await ElMessageBox.prompt('驳回后草稿回到可编辑状态，请填写理由（必填）。', '驳回定版', {
-      inputPlaceholder: '如：BOM 尚未设为现行',
-      inputValidator: (value: string) => (value && value.trim() ? true : '请填写驳回理由'),
-      confirmButtonText: '驳回',
-      cancelButtonText: '取消',
-    })
+    const result = await ElMessageBox.prompt(
+      '驳回后草稿回到可编辑状态，请填写理由（必填）。',
+      '驳回定版',
+      {
+        inputPlaceholder: '如：BOM 尚未设为现行',
+        inputValidator: (value: string) => (value && value.trim() ? true : '请填写驳回理由'),
+        confirmButtonText: '驳回',
+        cancelButtonText: '取消',
+      }
+    )
     reason = result.value.trim()
   } catch {
     return
@@ -797,14 +827,19 @@ defineExpose({
 })
 
 onMounted(load)
-onBeforeUnmount(() => { issueGeneration++ })
-watch(() => props.productId, () => {
+onBeforeUnmount(() => {
   issueGeneration++
-  failureMessages.value = []
-  contextReady.value = false
-  issueContext.value = { productId: props.productId }
-  void load()
 })
+watch(
+  () => props.productId,
+  () => {
+    issueGeneration++
+    failureMessages.value = []
+    contextReady.value = false
+    issueContext.value = { productId: props.productId }
+    void load()
+  }
+)
 </script>
 
 <style scoped>
