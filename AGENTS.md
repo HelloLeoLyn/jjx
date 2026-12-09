@@ -155,4 +155,4 @@ Before writing any new feature, decide where the logic belongs; do not add a bac
 - **跑前看负载**：`uptime` 的 load 超过核数×1.5，或 `free -g` 可用内存低于 2G 时，不开构建。
 - **`vue-tsc` 不并发**：全项目类型检查接近一次编译成本，只在改动共享组件 / 类型时跑，且排在最后单独跑。
 - **Maven 小堆、别 clean**：`MAVEN_OPTS='-Xmx768m' mvn -o ...`；避免 `mvn clean` 触发全量重编译。
-- **崩了先重启 WSL**：`wsl --shutdown` 清掉残留 java / node 进程再进。当前 `.wslconfig` 未设 `memory` / `processors`（走 WSL2 默认，约宿主内存 50% + 全部核心），因此上面这些软约束是防止压垮机器的唯一防线。
+- **崩了先重启 WSL**：`wsl --shutdown` 清掉残留 java / node 进程再进。2026-12-09 已按用户确认在 `.wslconfig` 设 `memory=12GB`、`processors=8`、`swap=8GB`（改后需 `wsl --shutdown` 生效）；即便有了硬上限，上面这些软约束仍是第一道防线。
