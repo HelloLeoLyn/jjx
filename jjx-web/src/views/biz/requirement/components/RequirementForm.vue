@@ -10,6 +10,17 @@
         </div>
       </template>
 
+      <el-form label-width="100px" class="req-product-form">
+        <el-form-item label="产品">
+          <ProductPicker
+            v-model="form.productId"
+            value-type="productId"
+            placeholder="来源单能唯一带出时自动带；多产品请手动选择"
+          />
+          <div class="req-hint">销售单/报价单含多个产品时不会自动带出，请在此选择；保存后落到本单 product_id。</div>
+        </el-form-item>
+      </el-form>
+
       <el-form ref="formRef" :model="form" :rules="rules" label-width="100px" :disabled="scene === 'engineering'">
         <el-row :gutter="12">
           <el-col :span="12">
@@ -214,6 +225,7 @@ import type { FormInstance, FormRules } from 'element-plus'
 import RequirementSourcePicker from './RequirementSourcePicker.vue'
 import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
 import UserSelect from '@/components/system/UserSelect.vue'
+import ProductPicker from '@/components/Selector/ProductPicker.vue'
 import { useDict } from '@/composables/useDict'
 import { RequirementStatusEnum } from '@/enums/biz/RequirementEnum'
 import {
@@ -266,6 +278,7 @@ const form = reactive<Record<string, any>>({
   sourceType: '',
   bizId: null as number | null,
   bizNo: '',
+  productId: null as number | null,
   customerName: '',
   assigneeId: null as number | null,
   assigneeName: '',
@@ -346,6 +359,7 @@ function initFromInitial() {
   form.sourceType = r.bizType || ''
   form.bizId = r.bizId ?? null
   form.bizNo = r.bizNo || ''
+  form.productId = r.productId ?? null
   form.assigneeId = r.assigneeId ?? null
   form.assigneeName = r.assigneeName || ''
   form.urgency = r.urgency || 'normal'
@@ -402,6 +416,7 @@ async function save(mode: 'draft' | 'submit') {
       bizType: form.sourceType,
       bizId: form.bizId,
       bizNo: form.bizNo || null,
+      productId: form.productId,
       assigneeId: form.assigneeId,
       assigneeName: form.assigneeName || null,
       cutoverMode: form.cutoverMode || null,
@@ -502,6 +517,12 @@ defineExpose({ form, rows, save })
 .req-muted {
   color: #909399;
   font-size: 12px;
+}
+.req-hint {
+  margin-top: 4px;
+  color: #909399;
+  font-size: 12px;
+  line-height: 18px;
 }
 .req-modules {
   margin: 4px 0 12px;

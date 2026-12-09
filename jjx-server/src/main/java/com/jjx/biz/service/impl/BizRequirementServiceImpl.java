@@ -12,6 +12,7 @@ import com.jjx.biz.mapper.BizRequirementApprovalMapper;
 import com.jjx.biz.mapper.BizRequirementMapper;
 import com.jjx.biz.mapper.BizRequirementItemMapper;
 import com.jjx.biz.service.IBizRequirementService;
+import com.jjx.biz.service.RequirementSourceQuery;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.engineering.domain.entity.EngineeringBom;
 import com.jjx.event.EventPublisher;
@@ -53,6 +54,7 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
     private final BizRequirementApprovalMapper approvalMapper;
     private final BizRequirementItemMapper itemMapper;
     private final RedisSequenceService redisSequenceService;
+    private final RequirementSourceQuery requirementSourceQuery;
     private final EventPublisher eventPublisher;
     private final IEngineeringBomService bomService;
     private final IEngineeringRoutingService routingService;
@@ -105,6 +107,13 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
         if ("CHANGE".equals(requirement.getRequirementType()) && StringUtils.isBlank(requirement.getBizCategory())) {
             throw new BusinessException("变更类需求请选择变更业务类型");
         }
+        Long sourceProductId = resolveSourceProduct(requirement.getBizType(), requirement.getBizId());
+        if (sourceProductId != null) {
+            if (requirement.getProductId() != null && !sourceProductId.equals(requirement.getProductId())) {
+                throw new BusinessException("所选产品与来源单不一致，不能挂到别的产品");
+            }
+            requirement.setProductId(sourceProductId);
+        }
         requirement.setRequirementNo(redisSequenceService.generateBusinessNumberByType(
                 "biz_requirement", "RQ", "yyMMdd", 3));
         if (requirement.getRequirementType() == null || requirement.getRequirementType().isBlank()) {
@@ -153,6 +162,12 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
         // 驳回后编辑保存 → 回到草稿（可重新提交进入下一会签轮次）
         if (RequirementStatusEnum.REJECTED.getValue().equals(exist.getRequirementStatus())) {
             requirement.setRequirementStatus(RequirementStatusEnum.DRAFT.getValue());
+        }
+        if (requirement.getProductId() != null) {
+            Long sourceProductId = resolveSourceProduct(exist.getBizType(), exist.getBizId());
+            if (sourceProductId != null && !sourceProductId.equals(requirement.getProductId())) {
+                throw new BusinessException("所选产品与来源单不一致，不能挂到别的产品");
+            }
         }
         requirementMapper.updateById(requirement);
     }
@@ -291,6 +306,15 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
         upd.setExecuteResult(result == null || result.isBlank() ? null : result.trim());
         upd.setCloseTime(LocalDateTime.now());
         requirementMapper.updateById(upd);
+    }
+
+    private Long resolveSourceProduct(String bizType, Long bizId) {
+        try {
+            return requirementSourceQuery.resolveProductId(bizType, bizId);
+        } catch (Exception e) {
+            log.warn("需求单来源产品解析失败: bizType={}, bizId={}, err={}", bizType, bizId, e.getMessage());
+            return null;
+        }
     }
 
     private String currentUserName() {

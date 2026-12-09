@@ -10,6 +10,7 @@ const itemsMock = vi.hoisted(() => vi.fn())
 const saveItemsMock = vi.hoisted(() => vi.fn())
 const typesMock = vi.hoisted(() => vi.fn())
 const usersMock = vi.hoisted(() => vi.fn())
+const productInfoMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api/biz/requirement', () => ({
   createRequirement: createMock,
@@ -22,6 +23,8 @@ vi.mock('@/api/biz/requirement', () => ({
 }))
 
 vi.mock('@/api/system/user', () => ({ userApi: { list: usersMock } }))
+
+vi.mock('@/api/product', () => ({ productApi: { info: productInfoMock, search: vi.fn() } }))
 
 vi.mock('@/composables/useDict', () => ({
   useDict: () => ({
@@ -52,8 +55,8 @@ beforeAll(() => {
   itemsMock.mockResolvedValue({ data: [] })
 })
 
-function mountForm(scene: 'biz' | 'engineering' = 'biz') {
-  return mount(RequirementForm as never, { props: { scene } })
+function mountForm(scene: 'biz' | 'engineering' = 'biz', initial: Record<string, any> | null = null) {
+  return mount(RequirementForm as never, { props: { scene, initial } })
 }
 
 describe('需求单表单（业务/工程两态）', () => {
@@ -79,6 +82,49 @@ describe('需求单表单（业务/工程两态）', () => {
     await (wrapper.vm as unknown as { save: (m: string) => Promise<void> }).save('submit')
     await flushPromises()
     expect(createMock).not.toHaveBeenCalled()
+  })
+
+  it('产品随保存落到 productId', async () => {
+    productInfoMock.mockResolvedValue({
+      code: 200,
+      data: { productId: 55, productCode: 'P-55', productName: '测试产品' },
+    })
+    createMock.mockResolvedValue({ data: 99 })
+    const wrapper = mountForm('biz')
+    await flushPromises()
+    const state = wrapper.vm as unknown as {
+      form: Record<string, any>
+      save: (m: string) => Promise<void>
+    }
+    state.form.requirementType = 'CHANGE'
+    state.form.sourceType = 'product'
+    await nextTick()
+    Object.assign(state.form, {
+      bizId: 7,
+      bizNo: 'PCB-1234',
+      bizCategory: 'SPEC',
+      assigneeId: 3,
+      description: '色号从 SILVER-1 改成 SILVER-2',
+      productId: 55,
+    })
+    await state.save('draft')
+    await flushPromises()
+
+    expect(createMock).toHaveBeenCalledTimes(1)
+    expect(createMock.mock.calls[0][0].productId).toBe(55)
+  })
+
+  it('处理页回显产品编码与名称', async () => {
+    productInfoMock.mockResolvedValue({
+      code: 200,
+      data: { productId: 55, productCode: 'P-2612-001', productName: '覆膜盒' },
+    })
+    const wrapper = mountForm('engineering', { productId: 55 })
+    await flushPromises()
+    await nextTick()
+
+    expect(wrapper.text()).toContain('P-2612-001')
+    expect(wrapper.text()).toContain('覆膜盒')
   })
 
   it('填好来源与指派后保存草稿，按来源单据落库', async () => {

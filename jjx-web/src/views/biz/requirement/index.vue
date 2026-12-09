@@ -76,6 +76,9 @@
             <span v-else style="color:#c0c4cc">-</span>
           </template>
         </el-table-column>
+        <el-table-column label="产品" min-width="150">
+          <template #default="{ row }">{{ productLabel(row.productId) }}</template>
+        </el-table-column>
         <el-table-column label="指派给" width="100" align="center">
           <template #default="{ row }">{{ row.assigneeName || '-' }}</template>
         </el-table-column>
@@ -125,6 +128,7 @@
         </el-descriptions-item>
         <el-descriptions-item label="业务类型">{{ bizCategoryLabel(detail.bizCategory) }}</el-descriptions-item>
         <el-descriptions-item label="来源单据">{{ detail.bizNo ? sourceDocLabel(detail) : '-' }}</el-descriptions-item>
+        <el-descriptions-item label="产品">{{ productLabel(detail.productId) }}</el-descriptions-item>
         <el-descriptions-item label="指派给">{{ detail.assigneeName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="标题" :span="2">{{ detail.title }}</el-descriptions-item>
         <el-descriptions-item label="描述" :span="2">{{ detail.description || '-' }}</el-descriptions-item>
@@ -194,6 +198,7 @@ import {
   markRequirementEffective, listRequirementItems, listRequirementTypes, listRequirementStatuses,
 } from '@/api/biz/requirement'
 import RequirementForm from './components/RequirementForm.vue'
+import { ensureProductLabels, productLabel } from '@/composables/useProductLabel'
 import { ChangeActionEnum, ChangeModuleEnum } from '@/views/engineering/change-request/enums'
 
 const router = useRouter()
@@ -252,6 +257,7 @@ async function getList() {
     if (res.code === 200) {
       list.value = res.data?.records || []
       total.value = Number(res.data?.total || 0)
+      void ensureProductLabels(list.value.map((row) => row.productId))
     }
   } finally {
     loading.value = false
@@ -312,6 +318,7 @@ function onSaved() {
 async function handleView(row: any) {
   const res: any = await getRequirement(row.requirementId)
   detail.value = res.data
+  void ensureProductLabels([detail.value?.productId])
   detailItems.value = []
   detailVisible.value = true
   try {

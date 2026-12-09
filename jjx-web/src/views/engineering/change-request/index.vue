@@ -33,6 +33,9 @@
           <el-table-column label="来源" width="190">
             <template #default="{ row }">{{ sourceLabel(row) }}</template>
           </el-table-column>
+          <el-table-column label="产品" min-width="150">
+            <template #default="{ row }">{{ productLabel(row.productId) }}</template>
+          </el-table-column>
           <el-table-column label="状态" width="92" align="center">
             <template #default="{ row }">
               <el-tag size="small" :type="statusTag(row.requirementStatus)">
@@ -86,6 +89,7 @@ import { useUserStore } from '@/store/modules/user'
 import RequirementForm from '@/views/biz/requirement/components/RequirementForm.vue'
 import { RequirementStatusEnum } from '@/enums/biz/RequirementEnum'
 import { getRequirement, pageRequirement } from '@/api/biz/requirement'
+import { ensureProductLabels, productLabel } from '@/composables/useProductLabel'
 
 defineOptions({ name: 'ChangeRequest' })
 
@@ -146,6 +150,7 @@ async function loadList() {
     const res: any = await pageRequirement(params)
     rows.value = res?.data?.records || []
     total.value = Number(res?.data?.total || 0)
+    void ensureProductLabels(rows.value.map((row) => row.productId))
   } catch (error: any) {
     ElMessage.error(error?.message || '加载变更需求失败')
   } finally {

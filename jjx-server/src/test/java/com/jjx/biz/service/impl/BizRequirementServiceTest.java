@@ -4,7 +4,9 @@ import com.jjx.biz.domain.entity.BizRequirement;
 import com.jjx.biz.domain.entity.BizRequirementItem;
 import com.jjx.biz.enums.RequirementStatusEnum;
 import com.jjx.biz.mapper.BizRequirementApprovalMapper;
+import com.jjx.biz.mapper.BizRequirementItemMapper;
 import com.jjx.biz.mapper.BizRequirementMapper;
+import com.jjx.biz.service.RequirementSourceQuery;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.event.EventPublisher;
 import com.jjx.framework.common.RedisSequenceService;
@@ -38,7 +40,9 @@ class BizRequirementServiceTest {
     @Mock BizRequirementMapper requirementMapper;
     @Mock BizRequirementApprovalMapper approvalMapper;
     @Mock SysUserRoleMapper userRoleMapper;
+    @Mock BizRequirementItemMapper itemMapper;
     @Mock RedisSequenceService redisSequenceService;
+    @Mock RequirementSourceQuery requirementSourceQuery;
     @Mock EventPublisher eventPublisher;
     @Mock IEngineeringBomService bomService;
     @Mock IEngineeringRoutingService routingService;
@@ -188,6 +192,62 @@ class BizRequirementServiceTest {
         when(requirementMapper.selectById(7L)).thenReturn(requirement(RequirementStatusEnum.APPROVED.getValue(), 9L));
 
         assertThrows(BusinessException.class, () -> service.closeRequirement(7L, "x"));
+        verify(requirementMapper, never()).updateById(any(BizRequirement.class));
+    }
+
+    @Test
+    void createResolvesProductFromSourceWhenMissing() {
+        when(redisSequenceService.generateBusinessNumberByType(anyString(), anyString(), anyString(), anyInt()))
+                .thenReturn("RQ-261209-001");
+        when(requirementSourceQuery.resolveProductId("product", 100L)).thenReturn(55L);
+        BizRequirement row = requirement(null, 9L);
+        row.setApplicantId(1L);
+        row.setRequirementId(102L);
+
+        service.create(row);
+
+        assertEquals(Long.valueOf(55L), row.getProductId());
+        verify(requirementSourceQuery).resolveProductId("product", 100L);
+    }
+
+    @Test
+    void createKeepsManualProductWhenSourceHasNoUniqueProduct() {
+        when(redisSequenceService.generateBusinessNumberByType(anyString(), anyString(), anyString(), anyInt()))
+                .thenReturn("RQ-261209-002");
+        when(requirementSourceQuery.resolveProductId("product", 100L)).thenReturn(null);
+        BizRequirement row = requirement(null, 9L);
+        row.setProductId(66L);
+        row.setApplicantId(1L);
+        row.setRequirementId(103L);
+
+        service.create(row);
+
+        assertEquals(Long.valueOf(66L), row.getProductId());
+        verify(requirementSourceQuery).resolveProductId("product", 100L);
+    }
+
+    @Test
+    void createRejectsProductThatDiffersFromSource() {
+        when(requirementSourceQuery.resolveProductId("product", 100L)).thenReturn(55L);
+        BizRequirement row = requirement(null, 9L);
+        row.setProductId(66L);
+        row.setApplicantId(1L);
+        row.setRequirementId(104L);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.create(row));
+        assertTrue(ex.getMessage().contains("来源单"));
+        verify(requirementMapper, never()).insert(any(BizRequirement.class));
+    }
+
+    @Test
+    void updateRejectsProductThatDiffersFromSource() {
+        when(requirementMapper.selectById(7L)).thenReturn(requirement(RequirementStatusEnum.DRAFT.getValue(), 9L));
+        when(requirementSourceQuery.resolveProductId("product", 100L)).thenReturn(55L);
+        BizRequirement update = requirement(RequirementStatusEnum.DRAFT.getValue(), 9L);
+        update.setProductId(66L);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.update(update));
+        assertTrue(ex.getMessage().contains("来源单"));
         verify(requirementMapper, never()).updateById(any(BizRequirement.class));
     }
 

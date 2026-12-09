@@ -53,6 +53,9 @@ public class BizRequirement {
     /** 关联业务单号/编码(冗余展示) */
     private String bizNo;
 
+    /** 产品ID（来源单解析或处理页选择；只存这一处） */
+    private Long productId;
+
     /** 指派给（用户ID） */
     private Long assigneeId;
 
