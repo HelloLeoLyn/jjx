@@ -73,7 +73,7 @@ class ProductWorkSpecVersionReviewTest {
                 mock(EngineeringRoutingItemMapper.class));
         ReflectionTestUtils.setField(service, "draftService", draftService);
         when(images.list(anyLong(), any(), any(), any(), any(), any())).thenReturn(Map.of(
-                "missingRequired", List.of(), "missingOptional", List.of("爆炸图", "客供资料图")));
+                "missingRequired", List.of(), "missingOptional", List.of("爆炸图")));
         ReflectionTestUtils.setField(service, "engineeringImages", images);
     }
 
@@ -149,11 +149,11 @@ class ProductWorkSpecVersionReviewTest {
         String raw = draftRaw(false);
         when(workSpecMapper.read(3L)).thenReturn(raw);
         when(images.list(anyLong(), any(), any(), any(), any(), any())).thenReturn(Map.of(
-                "missingRequired", List.of("正视图"), "missingOptional", List.of("爆炸图", "客供资料图")));
+                "missingRequired", List.of("正视图"), "missingOptional", List.of("爆炸图")));
 
         Map<String, Object> check = service.precheck(3L);
         assertTrue(((List<?>) check.get("blockers")).toString().contains("正视图"));
-        assertEquals(2, ((List<?>) check.get("warnings")).size());
+        assertEquals(1, ((List<?>) check.get("warnings")).size());
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.submit(3L, "补工程图片", Sha256Utils.ofText(raw)));
         assertTrue(error.getMessage().contains("正视图"));

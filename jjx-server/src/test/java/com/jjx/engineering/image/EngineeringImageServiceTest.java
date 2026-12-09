@@ -27,6 +27,6 @@ class EngineeringImageServiceTest {
         Map<String, Object> filtered = service.list(7L, "DIE_DRAWING", null, null, 1, 20);
         assertEquals(0, filtered.get("total"));
         assertEquals(List.of("正视图", "刀模图", "菲林样式图"), filtered.get("missingRequired"));
-        assertEquals(List.of("爆炸图", "客供资料图"), filtered.get("missingOptional"));
+        assertEquals(List.of("爆炸图"), filtered.get("missingOptional"));
     }
 }

@@ -27,8 +27,9 @@ public class EngineeringImageService {
     private static final List<Map.Entry<String, String>> REQUIRED_IMAGES = List.of(
             Map.entry("STRUCTURE_DRAWING", "结构图"), Map.entry("FRONT_VIEW", "正视图"),
             Map.entry("DIE_DRAWING", "刀模图"), Map.entry("FILM_STYLE_IMAGE", "菲林样式图"));
+    /** 客供资料图不在工程图片页检查（客供资料由“客供资料”页签单独维护），任务 dev-20261209-035。 */
     private static final List<Map.Entry<String, String>> OPTIONAL_IMAGES = List.of(
-            Map.entry("EXPLODED_VIEW", "爆炸图"), Map.entry("CUSTOMER_SOURCE_IMAGE", "客供资料图"));
+            Map.entry("EXPLODED_VIEW", "爆炸图"));
 
     private final EngineeringImageQuery query;
 
