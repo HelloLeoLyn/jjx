@@ -62,9 +62,9 @@
         <div class="design-block">
           <div class="design-preview">
             <el-image
-              v-if="previewUrl"
-              :src="previewUrl"
-              :preview-src-list="[previewUrl]"
+              v-if="displayPreview"
+              :src="displayPreview"
+              :preview-src-list="[displayPreview]"
               preview-teleported
               fit="contain"
               class="design-image"
@@ -73,46 +73,43 @@
           </div>
           <div class="design-meta">
             <div class="design-status-line">
-              <el-tag size="small" :type="designEnum.getTagProps(editing.designStatus).type">
-                {{ designTagLabel }}
-              </el-tag>
-              <span v-if="editing.designName" class="muted">{{ editing.designName }}</span>
-              <span v-if="editing.designWidth" class="muted">
+              <el-tag size="small" :type="designBadge.type">{{ designBadge.label }}</el-tag>
+              <span v-if="designFile" class="muted">{{ designFile.name }}</span>
+              <span v-else-if="editing.designName" class="muted">{{ editing.designName }}</span>
+              <span v-if="!designFile && editing.designWidth" class="muted">
                 {{ editing.designWidth }} × {{ editing.designHeight }} px（仅供核对，不阻断出片）
               </span>
             </div>
-            <p v-if="editing.designStatus === designEnum.NONE.value" class="danger-text">
-              该拼版还没有拼版图，不能出片；请上传与当前版式一致的 PNG/JPG/TIFF 图片。
+            <p v-if="designFile" class="muted">
+              已选图，保存拼版时会自动上传并绑定；保存前可换图或清除。
+            </p>
+            <p v-else-if="editing.designStatus === designEnum.NONE.value" class="danger-text">
+              该拼版还没有拼版图，不能出片；请选择与当前版式一致的 PNG/JPG/TIFF 图片，保存时一起绑定。
             </p>
             <p v-else-if="editing.designStatus === designEnum.STALE.value" class="danger-text">
-              拼版图与当前版式不一致（待更新），不能出片；请重新上传后再出片。
+              拼版图与当前版式不一致（待更新），不能出片；请重新选图后保存。
             </p>
             <p v-else class="muted">拼版图与当前版式一致，可以出片；出片时会把这张图写入实体片自己的设计图。</p>
-            <template v-if="editing.impositionId">
-              <el-input
-                v-if="editing.designFileId"
-                v-model="designReason"
-                maxlength="200"
-                show-word-limit
-                placeholder="换图原因（换图必填，会记入维护履历）"
-                class="design-reason"
-              />
-              <AttachmentUploader
-                :key="uploaderKey"
-                biz-type="film_imposition"
-                :biz-id="editing.impositionId"
-                :multiple="false"
-                :accept="DESIGN_ACCEPT"
-                :disabled="!!editing.designFileId && !designReason.trim()"
-                :button-text="editing.designFileId ? '更换拼版图' : '上传拼版图'"
-                tip="只收 PNG/JPG/TIFF，大小沿用附件上限 10MB；换图新增附件、旧图保留"
-                @success="onDesignUploaded"
-              />
-              <p v-if="editing.designFileId && !designReason.trim()" class="muted">
-                换图前先填写原因，避免无原因替换。
-              </p>
-            </template>
-            <p v-else class="muted">先保存拼版，保存后即可上传拼版图。</p>
+            <el-input
+              v-if="editing.designFileId"
+              v-model="designReason"
+              maxlength="200"
+              show-word-limit
+              placeholder="换图原因（换图必填，会记入维护履历）"
+              class="design-reason"
+            />
+            <FilmImageUpload
+              v-model="designPreview"
+              :accept="DESIGN_ACCEPT.join(',')"
+              :choose-label="hasDesign ? '换图' : '选图'"
+              :replace-label="hasDesign ? '换图' : '选图'"
+              @select="onDesignSelected"
+              @update:model-value="onDesignPreviewChanged"
+            />
+            <p v-if="editing.designFileId && !designReason.trim()" class="muted">
+              换图前先填写原因，避免无原因替换。
+            </p>
+            <p v-if="bindError" class="danger-text">{{ bindError }}</p>
           </div>
         </div>
 
@@ -181,6 +178,15 @@
         </el-table>
 
         <div class="editor-footer">
+          <input
+            ref="quickPicker"
+            type="file"
+            class="quick-picker"
+            :accept="DESIGN_ACCEPT.join(',')"
+            @change="onQuickPick"
+          />
+          <el-button v-if="!hasDesign" :loading="saving" @click="pickAndSave">选图并保存</el-button>
+          <el-button v-if="pendingBind" type="warning" :loading="saving" @click="retryBind">重试绑定</el-button>
           <el-button @click="cancelEdit">取消</el-button>
           <el-button type="primary" :loading="saving" :disabled="!lines.length" @click="save">保存拼版</el-button>
         </div>
@@ -193,7 +199,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
-import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
+import FilmImageUpload from './FilmImageUpload.vue'
 import { attachmentApi } from '@/api/system/attachment'
 import { filmModelApi } from '@/api/product/film'
 import type { FilmImpositionRow } from '@/api/product/film'
@@ -232,12 +238,20 @@ const editing = ref<any>(null)
 const lines = ref<LineDraft[]>([])
 const form = ref({ name: '', remark: '' })
 const designReason = ref('')
+const designFile = ref<File | null>(null)
+const designPreview = ref('')
+const pendingBind = ref<{ impositionId: number; revision: number; attachmentId?: number; reason?: string } | null>(null)
+const bindError = ref('')
+const quickPicker = ref<HTMLInputElement>()
 const pickerProductId = ref<number | null>(null)
 const pickerStyles = ref<any[]>([])
 const picked = ref<any[]>([])
 
 const designTagLabel = computed(() => designEnum.getLabel(editing.value?.designStatus || designEnum.NONE.value))
-const uploaderKey = computed(() => `${editing.value?.impositionId || 'new'}-${editing.value?.designFileId || 'none'}`)
+const designBadge = computed(() => designFile.value
+  ? { type: 'primary' as const, label: '已选图（保存时绑定）' }
+  : { type: designEnum.getTagProps(editing.value?.designStatus || designEnum.NONE.value).type, label: designTagLabel.value })
+const hasDesign = computed(() => !!editing.value?.designFileId || !!designFile.value)
 const previewUrl = computed(() => {
   const fileId = editing.value?.designFileId
   if (!fileId) return ''
@@ -248,6 +262,7 @@ const previewUrl = computed(() => {
   if (type && !['image/png', 'image/jpeg', 'image/jpg'].includes(type)) return ''
   return attachmentApi.downloadUrl(Number(fileId))
 })
+const displayPreview = computed(() => designPreview.value || previewUrl.value)
 
 watch(() => props.modelValue, (open) => {
   if (open) void openDialog()
@@ -263,6 +278,10 @@ function reset() {
   lines.value = []
   form.value = { name: '', remark: '' }
   designReason.value = ''
+  designFile.value = null
+  designPreview.value = ''
+  pendingBind.value = null
+  bindError.value = ''
   pickerProductId.value = null
   pickerStyles.value = []
   picked.value = []
@@ -290,6 +309,10 @@ async function loadRows() {
 
 function startCreate() {
   designReason.value = ''
+  designFile.value = null
+  designPreview.value = ''
+  pendingBind.value = null
+  bindError.value = ''
   editing.value = {
     impositionId: null,
     impositionNo: '',
@@ -308,6 +331,10 @@ function startCreate() {
 async function edit(row: FilmImpositionRow) {
   try {
     designReason.value = ''
+    designFile.value = null
+    designPreview.value = ''
+    pendingBind.value = null
+    bindError.value = ''
     const result: any = await filmModelApi.impositionDetail(row.impositionId)
     applyDetail(result?.data)
   } catch (error: any) {
@@ -405,6 +432,13 @@ async function save() {
     ElMessage.warning('拼版行缺少色版或来源版本')
     return
   }
+  const selectedFile = designFile.value
+  if (selectedFile && editing.value?.designFileId && !designReason.value.trim()) {
+    ElMessage.warning('换图必须填写原因')
+    return
+  }
+  pendingBind.value = null
+  bindError.value = ''
   const payload = {
     name: form.value.name.trim() || undefined,
     remark: form.value.remark.trim() || undefined,
@@ -418,6 +452,7 @@ async function save() {
     })),
   }
   saving.value = true
+  let detail: any
   try {
     const result: any = editing.value?.impositionId
       ? await filmModelApi.updateImposition(editing.value.impositionId, {
@@ -425,45 +460,139 @@ async function save() {
           expectedRevision: Number(editing.value.revision),
         })
       : await filmModelApi.createImposition(payload)
-    const detail = result?.data
+    detail = result?.data
     applyDetail(detail)
     await loadRows()
     emit('changed')
-    if (detail?.designStatus === designEnum.STALE.value) {
-      ElMessage.warning('版式已变化：拼版图待更新，请重新上传后再出片')
-    } else if (detail?.designStatus === designEnum.NONE.value) {
-      ElMessage.success('拼版已保存；请上传拼版图后再出片')
-    } else {
-      ElMessage.success('拼版已保存')
-    }
   } catch (error: any) {
     ElMessage.error(error?.response?.data?.message || error?.message || '拼版保存失败')
+    saving.value = false
+    return
+  }
+
+  if (selectedFile && detail?.impositionId) {
+    let attachmentId: number | undefined
+    try {
+      attachmentId = await uploadDesignFile(selectedFile, Number(detail.impositionId))
+      const bound: any = await filmModelApi.bindImpositionDesign(Number(detail.impositionId), {
+        attachmentId,
+        expectedRevision: Number(detail.revision),
+        reason: designReason.value.trim() || undefined,
+      })
+      applyDetail(bound?.data)
+      designFile.value = null
+      designPreview.value = ''
+      designReason.value = ''
+      pendingBind.value = null
+      bindError.value = ''
+      ElMessage.success('拼版与拼版图已保存')
+    } catch (error: any) {
+      pendingBind.value = {
+        impositionId: Number(detail.impositionId),
+        revision: Number(detail.revision),
+        attachmentId,
+        reason: designReason.value.trim() || undefined,
+      }
+      bindError.value = `拼版已保存，但拼版图未绑定：${error?.response?.data?.message || error?.message || '请重试'}`
+      ElMessage.error('拼版已保存，但拼版图未绑定')
+    } finally {
+      saving.value = false
+    }
+    return
+  }
+
+  if (detail?.designStatus === designEnum.STALE.value) {
+    ElMessage.warning('版式已变化：拼版图待更新，请重新选图后保存')
+  } else if (detail?.designStatus === designEnum.NONE.value) {
+    ElMessage.success('拼版已保存；请选图并保存后再出片')
+  } else {
+    ElMessage.success('拼版已保存')
+  }
+  saving.value = false
+}
+
+async function uploadDesignFile(file: File, impositionId: number): Promise<number> {
+  const result: any = await attachmentApi.upload(file, 'film_imposition', impositionId)
+  const attachmentId = Number(result?.data)
+  if (!attachmentId) throw new Error('拼版图上传未返回附件ID')
+  return attachmentId
+}
+
+async function retryBind() {
+  const pending = pendingBind.value
+  if (!pending) return
+  saving.value = true
+  try {
+    let attachmentId = pending.attachmentId
+    if (!attachmentId) {
+      if (!designFile.value) throw new Error('已选图丢失，请重新选图后保存')
+      attachmentId = await uploadDesignFile(designFile.value, pending.impositionId)
+      pending.attachmentId = attachmentId
+    }
+    const bound: any = await filmModelApi.bindImpositionDesign(pending.impositionId, {
+      attachmentId,
+      expectedRevision: pending.revision,
+      reason: pending.reason,
+    })
+    applyDetail(bound?.data)
+    pendingBind.value = null
+    bindError.value = ''
+    designFile.value = null
+    designPreview.value = ''
+    designReason.value = ''
+    await loadRows()
+    emit('changed')
+    ElMessage.success('拼版图已绑定')
+  } catch (error: any) {
+    bindError.value = `拼版已保存，但拼版图未绑定：${error?.response?.data?.message || error?.message || '请重试'}`
+    ElMessage.error('重试绑定失败')
   } finally {
     saving.value = false
   }
 }
 
-async function onDesignUploaded(attachmentId: number) {
-  if (!editing.value?.impositionId) return
-  const reason = designReason.value.trim()
-  if (editing.value.designFileId && !reason) {
-    ElMessage.warning('换图必须填写原因')
+function onDesignSelected(file: File) {
+  designFile.value = file
+  pendingBind.value = null
+  bindError.value = ''
+}
+
+function onDesignPreviewChanged(value: string) {
+  designPreview.value = value
+  if (!value) designFile.value = null
+}
+
+function pickAndSave() {
+  if (!lines.value.length) {
+    ElMessage.warning('请至少加入一个色版行')
     return
   }
+  quickPicker.value?.click()
+}
+
+async function onQuickPick(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
   try {
-    const result: any = await filmModelApi.bindImpositionDesign(editing.value.impositionId, {
-      attachmentId: Number(attachmentId),
-      expectedRevision: Number(editing.value.revision),
-      reason: reason || undefined,
-    })
-    applyDetail(result?.data)
-    designReason.value = ''
-    await loadRows()
-    emit('changed')
-    ElMessage.success('拼版图已更新')
+    designPreview.value = await readFileAsDataUrl(file)
+    designFile.value = file
+    pendingBind.value = null
+    bindError.value = ''
+    await save()
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.message || error?.message || '拼版图绑定失败')
+    ElMessage.warning(error?.message || '图片读取失败，请重新选择')
   }
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(new Error('图片读取失败，请重新选择'))
+    reader.readAsDataURL(file)
+  })
 }
 
 async function toggleStatus(row: FilmImpositionRow) {
@@ -499,7 +628,11 @@ async function toggleStatus(row: FilmImpositionRow) {
   }
 }
 
-defineExpose({ rows, editing, lines, form, previewUrl, loadRows, edit, startCreate, save, onDesignUploaded, addPicked })
+defineExpose({
+  rows, editing, lines, form, previewUrl, displayPreview, designFile, designPreview,
+  designBadge, hasDesign, pendingBind, bindError, loadRows, edit, startCreate, save,
+  retryBind, onDesignSelected, onDesignPreviewChanged, pickAndSave, onQuickPick, addPicked,
+})
 </script>
 
 <style scoped>
@@ -517,6 +650,7 @@ defineExpose({ rows, editing, lines, form, previewUrl, loadRows, edit, startCrea
 .line-table { margin-bottom: 4px; }
 .picker-form { margin-bottom: 0; }
 .editor-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.quick-picker { display: none; }
 .danger-text { color: var(--el-color-danger); font-size: 12px; margin: 0; }
 .muted { color: var(--el-text-color-secondary); font-size: 12px; }
 h4 { margin: 8px 0 4px; font-weight: 600; color: var(--el-text-color-primary); }

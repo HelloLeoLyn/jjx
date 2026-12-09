@@ -40,7 +40,7 @@ const props = withDefaults(defineProps<{
   /** 可接受的图片类型；默认任意图片，拆片子片图只收 PNG/JPG/TIFF。 */
   accept?: string
 }>(), { compact: false, disabled: false, chooseLabel: '上传', replaceLabel: '换图', accept: 'image/*' })
-const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
+const emit = defineEmits<{ 'update:modelValue': [value: string]; select: [file: File] }>()
 const upload = ref<UploadInstance>()
 const fileName = ref('')
 let selection = 0
@@ -50,6 +50,7 @@ function onChange(file: UploadFile) {
   if (props.disabled) return
   const raw = file.raw
   if (!raw) return
+  emit('select', raw)
   upload.value?.clearFiles()
   const current = ++selection
   const reader = new FileReader()
