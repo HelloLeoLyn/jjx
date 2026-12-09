@@ -200,7 +200,9 @@
         </el-col>
       </el-row>
       <el-divider content-position="left">公司地址</el-divider>
-      <p class="text-xs text-gray-500 mb-2">新增客户填写的地址会自动加入地址簿，首条地址设为默认收货地址。</p>
+      <p class="text-xs text-gray-500 mb-2">
+        新增客户填写的地址会自动加入地址簿，首条地址设为默认收货地址。
+      </p>
       <el-row :gutter="8">
         <el-col :span="12">
           <el-form-item label="国家/地区" prop="country">
@@ -398,12 +400,10 @@ const rules = reactive<FormRules>({
   contactPerson: [
     { max: 50, message: '联系人姓名长度不能超过50个字符', trigger: 'blur', required: true },
   ],
-  contactPhone: [
-    { validator: validateContactPhone, trigger: 'blur' },
-  ],
+  contactPhone: [{ validator: validateContactPhone, trigger: 'blur' }],
   contactEmail: [
     { validator: validateEmail, trigger: 'blur' },
-    { max: 100, message: '联系邮箱长度不能超过100个字符', trigger: 'blur', required: true },
+    { max: 100, message: '联系邮箱长度不能超过100个字符', trigger: 'blur' },
   ],
   fax: [
     { validator: validateFax, trigger: 'blur' },
