@@ -112,15 +112,8 @@
               paper-only
             />
             <template v-else-if="!selectedVersionId && productId && productCode">
-              <el-alert
-                type="info"
-                :closable="false"
-                class="tab-tip"
-                title="客供资料在产品资料统一维护；这里只读展示，上传与删除请回产品资料入口。"
-              >
-                <el-button link type="primary" @click="goProductDoc">去产品资料维护</el-button>
-              </el-alert>
-              <CustomerDocPanel :product-id="productId" :product-code="productCode" readonly />
+              <!-- 客供资料：本页可直接上传/移除（dev-20261209-034），不再要求回产品资料入口 -->
+              <CustomerDocPanel :product-id="productId" :product-code="productCode" />
             </template>
           </template>
 
@@ -438,9 +431,6 @@ const specMeta = computed(() => {
   }
 })
 /** 产品资料在产品列表维护。 */
-function goProductDoc() {
-  router.push({ path: '/product/list', query: { productCode: productCode.value } })
-}
 function goImages() {
   router.push({ path: '/engineering/images', query: { productId: String(productId.value) } })
 }
