@@ -22,6 +22,8 @@ class PrintPlateSearchTest {
         db.execute("CREATE TEMPORARY TABLE print_frame_stretch(stretch_id BIGINT PRIMARY KEY,frame_id BIGINT,stretch_time DATETIME(3),material VARCHAR(100),mesh INT,tension_n_cm DECIMAL(8,2),qualified TINYINT(1),end_time DATETIME(3))");
         db.execute("CREATE TEMPORARY TABLE engineering_screen_plate(plate_id BIGINT PRIMARY KEY,plate_no VARCHAR(80),frame_id BIGINT,stretch_id BIGINT,status VARCHAR(20),position VARCHAR(80),sources_json JSON,layout VARCHAR(100),washed_time DATETIME(3),v2_registered INT,version_id BIGINT)");
         db.execute("CREATE TEMPORARY TABLE sys_number_sequence(sequence_key VARCHAR(100),period_key VARCHAR(20),current_value BIGINT,create_time DATETIME,update_time DATETIME,PRIMARY KEY(sequence_key,period_key))");
+        db.execute("CREATE TEMPORARY TABLE style(style_id BIGINT PRIMARY KEY,image_file_id BIGINT)");
+        db.update("INSERT INTO style VALUES(9,501)");
         db.update("INSERT INTO engineering_screen_frame VALUES(1,'F1','A','READY','0'),(2,'F2','A','MAINTENANCE','0')");
         db.update("INSERT INTO print_frame_stretch VALUES(10,1,NOW(),'PET',200,22.5,1,NULL),(20,2,NOW(),'PET',200,22.5,1,NULL)");
         db.update("INSERT INTO engineering_screen_plate VALUES(100,'P100',1,10,'RELEASED','正面','[{\"model\":\"FILM\",\"filmId\":8,\"filmNo\":\"FL8\",\"styles\":[{\"styleId\":9}]}]','双拼',NULL,1,NULL),(200,'P200',2,20,'RELEASED','正面','[{\"model\":\"FILM\"}]',NULL,NULL,1,NULL),(300,'旧版',1,10,'RELEASED','正面','[{\"versionId\":7}]',NULL,NULL,1,7)");
@@ -33,6 +35,7 @@ class PrintPlateSearchTest {
         assertEquals("FILM",row.getModel());assertEquals("F1",row.getFrameNo());assertEquals(200,row.getMesh());
         assertEquals("PET",row.getStretchMaterial());assertEquals("双拼",row.getLayout());assertTrue(row.getAvailability());
         assertNull(row.getVersionId());assertTrue(row.getSourcesJson().contains("FL8"));
+        assertEquals(501L,row.getStyleImages().get(9L));
     }
     @Test void currentSearchPagesAndMatchesFrameNumber() {
         var option=new PrintSearchOption();option.setQ("F1");option.setScene("PLATE");option.setPageSize(1);

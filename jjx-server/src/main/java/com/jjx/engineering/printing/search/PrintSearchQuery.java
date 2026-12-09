@@ -1,6 +1,8 @@
 package com.jjx.engineering.printing.search;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.BeanPropertyRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -12,6 +14,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class PrintSearchQuery {
     private final JdbcTemplate jdbc;
+    private static final ObjectMapper JSON = new ObjectMapper();
     private static final String FIELDS="plate_id,plate_no,frame_id,stretch_id,status AS plate_status,position,sources_json,layout,washed_time";
     private static final String MODERN="v2_registered=1 AND version_id IS NULL AND "
             +"JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(sources_json),sources_json,'[]'),'$[0].model'))='FILM'";
@@ -76,6 +79,42 @@ public class PrintSearchQuery {
             if(!"RELEASED".equals(row.getPlateStatus()) || row.getWashedTime()!=null)reasons.add("PLATE_NOT_RELEASED");
             row.setAvailability(reasons.isEmpty());row.setReasonCodes(reasons);row.setMatchedType("PLATE");row.setMatchedCode(row.getPlateNo());
             row.setDisplayName(row.getPlateNo()+" / 网框 "+Objects.toString(row.getFrameNo(),"未记录"));
+        }
+        fillStyleImages(rows);
+    }
+
+    /** 覆盖色版的色版图：从来源快照取 styleId，单表 IN 批量读 style.image_file_id，不改表结构。 */
+    private void fillStyleImages(List<PrintSearchRow> rows) {
+        Set<Long> allIds=new LinkedHashSet<>();
+        for(var row:rows) allIds.addAll(styleIds(row.getSourcesJson()));
+        if(allIds.isEmpty()) return;
+        Map<Long,Long> images=new HashMap<>();
+        jdbc.query("SELECT style_id,image_file_id FROM style WHERE style_id IN ("+marks(allIds.size())+")",rs->{
+            Object file=rs.getObject(2);
+            if(file!=null)images.put(rs.getLong(1),((Number)file).longValue());
+        },allIds.toArray());
+        for(var row:rows) {
+            Map<Long,Long> own=new LinkedHashMap<>();
+            for(Long styleId:styleIds(row.getSourcesJson())) {
+                Long fileId=images.get(styleId);
+                if(fileId!=null)own.put(styleId,fileId);
+            }
+            row.setStyleImages(own);
+        }
+    }
+
+    private static List<Long> styleIds(String sourcesJson) {
+        if(sourcesJson==null || sourcesJson.isBlank())return List.of();
+        try {
+            JsonNode sources=JSON.readTree(sourcesJson);
+            if(!sources.isArray())return List.of();
+            Set<Long> ids=new LinkedHashSet<>();
+            for(JsonNode source:sources)
+                for(JsonNode style:source.path("styles"))
+                    if(style.path("styleId").isIntegralNumber() && style.path("styleId").asLong()>0)ids.add(style.path("styleId").asLong());
+            return new ArrayList<>(ids);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            return List.of();
         }
     }
 }

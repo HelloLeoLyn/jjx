@@ -50,4 +50,6 @@ public class PrintSearchRow {
     private String inkColor;
     private String inkNo;
     private Long inkMaterialId;
+    /** 覆盖色版的色版图附件ID：styleId → attachmentId；只读，供网版关联资料展示。 */
+    private java.util.Map<Long,Long> styleImages;
 }

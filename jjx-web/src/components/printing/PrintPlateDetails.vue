@@ -28,6 +28,16 @@
         <el-descriptions-item label="实际制版排布">{{ source?.layout || (row.printingSnapshot as any)?.plateLayout || '未记录' }}</el-descriptions-item>
         <el-descriptions-item label="网版位置">{{ source?.position || '未记录' }}</el-descriptions-item>
       </el-descriptions>
+      <template v-if="styleImageRows.length">
+        <el-divider content-position="left">覆盖色版图</el-divider>
+        <div class="style-image-list">
+          <div v-for="image in styleImageRows" :key="image.key" class="style-image-item">
+            <el-image v-if="image.url" :src="image.url" :preview-src-list="[image.url]" preview-teleported fit="contain" class="style-image" />
+            <div v-else class="style-image empty">未维护色版图</div>
+            <span class="style-image-label">{{ image.label }}</span>
+          </div>
+        </div>
+      </template>
       <template v-if="showStyles">
       <el-divider content-position="left">工序样式</el-divider>
       <ProcessStylesPicker :sources="plateSources" :model-value="styleRequirements" :readonly="readOnly || !!row.printingSnapshot || legacyBinding" @update:model-value="v => emit('update:requirements', v)" />
@@ -53,6 +63,7 @@ import { readSources } from './printStyles'
 import { printingSearchApi, type PrintSearchRow } from '@/api/engineering/printingSearch'
 import { ScreenPlateStatusEnum } from '@/enums/engineering/resource'
 import { printingBinding, printingIdentity, printingRequirements, type SpecProcessRow } from '@/views/engineering/product-spec/components/workSpecProcessRows'
+import { attachmentApi } from '@/api/system/attachment'
 const props = withDefaults(defineProps<{ row: SpecProcessRow; readOnly?: boolean; showStyles?: boolean; showTrigger?: boolean }>(), { readOnly: true, showStyles: true, showTrigger: true })
 const emit = defineEmits<{ 'update:requirements': [value: string] }>()
 const visible = ref(false)
@@ -70,6 +81,24 @@ const legacyBinding = computed(() => !binding.value.filmId && !draftBinding.valu
 const plateSources = computed(() => props.row.printingSnapshot ? ((props.row.printingSnapshot as any).plateSources || []) : readSources(source.value?.sourcesJson))
 const filmLabel = computed(() => plateSources.value.map((item: any) => [item.filmNo, item.filmName].filter(Boolean).join(' ')).filter(Boolean).join(' / '))
 const copyLabel = computed(() => plateSources.value.map((item: any) => item.copyNo).filter(Boolean).join(' / '))
+const styleImageRows = computed(() => {
+  if (!source.value) return []
+  const images = source.value.styleImages || {}
+  const rows: { key: string; label: string; url: string }[] = []
+  for (const item of plateSources.value) {
+    for (const style of item.styles || []) {
+      const styleId = Number((style as any).styleId || 0)
+      if (!styleId) continue
+      const fileId = Number(images[String(styleId)] || (style as any).imageFileId || 0)
+      rows.push({
+        key: `${item.copyNo || item.filmNo || 'source'}-${styleId}`,
+        label: `${style.styleNo || ''} ${style.name || ''}`.trim() || `#${styleId}`,
+        url: fileId ? attachmentApi.downloadUrl(fileId) : '',
+      })
+    }
+  }
+  return rows
+})
 const styleRequirements = computed(() => props.row.printingSnapshot ? JSON.stringify((props.row.printingSnapshot as any).requirements || {}) : props.row.printRequirements)
 const legacy = computed(() => {
   if (props.row.printingSnapshot) return {}
@@ -125,4 +154,9 @@ onBeforeUnmount(() => generation++)
 .empty, .hint { color: var(--el-text-color-secondary); font-size: 12px; }
 .source-info { margin-top: 12px; }
 .range { display: flex; align-items: center; gap: 8px; width: 100%; }
+.style-image-list { display: flex; flex-wrap: wrap; gap: 12px; }
+.style-image-item { width: 132px; display: flex; flex-direction: column; gap: 6px; align-items: center; }
+.style-image { width: 132px; height: 132px; border: 1px solid var(--el-border-color-light); border-radius: 6px; background: var(--el-fill-color-lighter); }
+.style-image.empty { display: flex; align-items: center; justify-content: center; color: var(--el-text-color-secondary); font-size: 12px; }
+.style-image-label { font-size: 12px; color: var(--el-text-color-secondary); text-align: center; }
 </style>

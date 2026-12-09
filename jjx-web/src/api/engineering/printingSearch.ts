@@ -41,6 +41,8 @@ export interface PrintSearchRow {
   inkColor?: string
   inkNo?: string | null
   inkMaterialId?: number | null
+  /** 覆盖色版的色版图附件ID：styleId → attachmentId（只读，网版关联资料展示用）。 */
+  styleImages?: Record<string, number>
 }
 
 export interface PrintSearchParams {

@@ -82,6 +82,15 @@ describe('网版关联资料', () => {
     expect(wrapper.text()).toContain('关联关系未核验')
     expect(printingSearchApi.plate).not.toHaveBeenCalled()
   })
+  it('展示覆盖色版图，缺图的色版明确提示，不伪造图片', async () => {
+    vi.mocked(printingSearchApi.plate).mockResolvedValueOnce({ data: { ...source(), sourcesJson: JSON.stringify([{ model: 'FILM', copyId: 31, copyNo: 'FC-1', filmNo: 'FILM-001', styles: [{ styleId: 9, styleNo: 'ST1', name: '正面' }, { styleId: 10, styleNo: 'ST2', name: '背面' }] }]), styleImages: { '9': 501 } } as any })
+    const wrapper = mountDetails(row())
+    await wrapper.find('button').trigger('click'); await flushPromises()
+    expect(wrapper.text()).toContain('覆盖色版图')
+    expect(wrapper.text()).toContain('ST1 正面')
+    expect(wrapper.text()).toContain('未维护色版图')
+    expect(wrapper.find('img').attributes('src')).toContain('/system/attachment/download/501')
+  })
   it('关闭弹窗后晚到结果不能带入下一次打开', async () => {
     let resolveOld!: (value: any) => void
     vi.mocked(printingSearchApi.plate).mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }) as any)
