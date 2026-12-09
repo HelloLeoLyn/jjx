@@ -152,6 +152,19 @@ public class ProductWorkSpecService {
     }
 
     @Transactional(rollbackFor = Exception.class)
+    public void discardDraft(Long id) {
+        if (draftRows == null) throw new BusinessException("当前版本不支持放弃草稿");
+        ObjectNode before = parse(raw(lock(id)));
+        if (draftRows.draftRowId(id) == null) throw new BusinessException("当前没有未定版草稿");
+        if (!Objects.equals(before.path("preparedById").asLong(), SecurityUtils.getUserId()) && !canAssignOwner())
+            throw new BusinessException("只有当前制定负责人或工程主管可以放弃草稿");
+        draftRows.discardDraft(id);
+        ObjectNode after = json.createObjectNode();
+        after.put("draftManaged", false);
+        recordOperation(id, "放弃草稿", before, after);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     public ObjectNode transfer(Long id, ProductWorkSpecDraftDTO input) {
         String previous = raw(lock(id));
         checkRevision(input.getRevision(), previous);

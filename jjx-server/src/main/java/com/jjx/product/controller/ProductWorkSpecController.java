@@ -112,6 +112,14 @@ public class ProductWorkSpecController {
     public Result<ObjectNode> upgradeDraft(@PathVariable Long productId, @Validated @RequestBody ProductWorkSpecDraftDTO dto) {
         return Result.success(service.upgradeDraft(productId, dto));
     }
+
+    /** 放弃草稿：只删 DRAFT 版本行，已发布版本不动（dev-20261210-003）。 */
+    @DeleteMapping("/draft")
+    @SaCheckPermission("engineering:spec:edit")
+    public Result<Void> discardDraft(@PathVariable Long productId) {
+        service.discardDraft(productId);
+        return Result.success();
+    }
     @GetMapping("/responsible-users")
     @SaCheckPermission("engineering:spec:edit")
     public Result<java.util.List<java.util.Map<String,Object>>> responsibleUsers() { return Result.success(service.responsibleUsers()); }

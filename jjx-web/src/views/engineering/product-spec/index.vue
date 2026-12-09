@@ -250,6 +250,7 @@
         :product-id="Number(versionsRow.productId)"
         show-full-page
         @open-version="openVersionFullPage"
+        @continue-draft="onContinueDraft"
         @updated="loadVersionsStatus"
       />
     </el-dialog>
@@ -480,6 +481,12 @@ function openVersionFullPage(versionId: number) {
   const productId = Number(versionsRow.value?.productId)
   versionsVisible.value = false
   if (productId && versionId) specDrawer.value?.open(productId, versionId)
+}
+// 继续编辑草稿（dev-20261210-003）：关版本维护弹窗，直接打开作业规范抽屉编辑态。
+function onContinueDraft() {
+  const target = versionsRow.value
+  versionsVisible.value = false
+  if (target) openSpec(target, false)
 }
 // 预览 / 打印文档集（列表操作栏；dev-20261011-028）
 const previewVisible = ref(false)

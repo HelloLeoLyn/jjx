@@ -379,6 +379,8 @@ export const productWorkSpecApi = {
   },
   upgradeDraft: (id: number, revision: string, baseVersionId: number) =>
     request.post('/product/' + id + '/work-spec/draft/from-version', { revision, baseVersionId }),
+  /** 放弃草稿：删除 DRAFT 版本行，已发布版本不动（dev-20261210-003）。 */
+  discardDraft: (id: number) => request.delete('/product/' + id + '/work-spec/draft'),
   responsibleUsers: (id: number) => request.get('/product/' + id + '/work-spec/responsible-users'),
   history: (id: number, before?: number) =>
     request.get('/product/' + id + '/work-spec/history', { params: { before } }),

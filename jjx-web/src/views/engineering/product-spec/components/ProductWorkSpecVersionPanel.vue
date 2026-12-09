@@ -102,7 +102,7 @@
       <el-table-column prop="publishedAt" label="生效时间" width="160" align="center" />
       <el-table-column label="操作" width="330" align="center">
         <template #default="{ row }">
-          <el-button link type="primary" @click="openDetail(row)">明细</el-button>
+          <el-button link type="primary" @click="openDetail(row)">快照</el-button>
           <el-button
             v-hasPermi="['engineering:spec:edit']"
             link
@@ -426,6 +426,7 @@ const props = withDefaults(
 // 整页查看（dev-20261011-029）：由父页打开作业规范抽屉并定位到该版本（只读）
 const emit = defineEmits<{
   (e: 'openVersion', versionId: number): void
+  (e: 'continueDraft', row: any): void
   (e: 'updated'): void
   (e: 'busy', value: boolean): void
   (e: 'locateIssue', target: WorkSpecIssueTarget): void
@@ -779,6 +780,33 @@ async function restoreVersion(row: any) {
     }
   } catch (e: any) {
     ElMessage.error(e?.message || '恢复失败')
+  }
+}
+
+// 草稿行（dev-20261210-003）：草稿与定版同构，继续编辑由父页打开作业规范抽屉。
+function continueDraft(row: any) {
+  emit('continueDraft', row)
+}
+
+async function discardDraftRow(row: any) {
+  try {
+    await ElMessageBox.confirm(
+      `放弃草稿 ${row.versionNo}？草稿内容与未提交的修改会删除，已发布版本不受影响。`,
+      '放弃草稿',
+      { type: 'warning', confirmButtonText: '放弃', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  try {
+    const res: any = await productWorkSpecApi.discardDraft(props.productId)
+    if (res?.code === 200) {
+      ElMessage.success('草稿已放弃')
+      await load()
+      emit('updated')
+    }
+  } catch (e: any) {
+    ElMessage.error(e?.message || '放弃草稿失败')
   }
 }
 
