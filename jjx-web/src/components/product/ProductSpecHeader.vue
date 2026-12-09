@@ -23,6 +23,7 @@
     </div>
     <div class="spec-head-actions">
       <el-select
+        v-if="!hideVersionSelect"
         :model-value="versionId"
         size="small"
         style="width: 150px; margin-right: 8px"
@@ -63,6 +64,8 @@ const props = withDefaults(
     versions?: any[]
     versionId?: number
     loading?: boolean
+    /** 编辑页隐藏版本切换（dev-20261210-003：详情与编辑拆开后，编辑页只编辑工作态）。 */
+    hideVersionSelect?: boolean
     /** 页头状态与依据（任务码 dev-20261205-016）：由抽屉汇总后传入，组件不自行查库。 */
     meta?: {
       state?: string
@@ -80,6 +83,7 @@ const props = withDefaults(
     versions: () => [],
     versionId: 0,
     loading: false,
+    hideVersionSelect: false,
     meta: () => ({}),
   }
 )

@@ -91,8 +91,15 @@ public class ProductWorkSpecService {
         return response(id, raw);
     }
 
+    /** 只有草稿（DRAFT 版本行）可编辑（dev-20261210-003）；旧模型（无草稿行服务）不拦。 */
+    private void requireDraftRow(Long id) {
+        if (draftRows != null && draftRows.draftRowId(id) == null)
+            throw new BusinessException("当前没有未定版草稿，请先从已定版版本升级");
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public ObjectNode save(Long id, ProductWorkSpecDTO dto) {
+        requireDraftRow(id);
         Map<String, Object> row = lock(id);
         String oldRaw = raw(row);
         checkRevision(dto.getRevision(), oldRaw);
@@ -207,6 +214,7 @@ public class ProductWorkSpecService {
     }
 
     private ObjectNode doSaveDraft(Long id, ProductWorkSpecDraftDTO input) {
+        requireDraftRow(id);
         String previous = raw(lock(id));
         checkRevision(input.getRevision(), previous);
         ObjectNode old = parse(previous);
@@ -638,6 +646,7 @@ public class ProductWorkSpecService {
 
     @Transactional(rollbackFor = Exception.class)
     public ObjectNode savePrintRemarks(Long id, PrintSpecRemarksDTO dto) {
+        requireDraftRow(id);
         String oldRaw = raw(lock(id));
         checkRevision(dto.getRevision(), oldRaw);
         requireOwner(parse(oldRaw));
@@ -686,6 +695,7 @@ public class ProductWorkSpecService {
 
     @Transactional(rollbackFor = Exception.class)
     public ObjectNode saveColorCheck(Long id, ColorCheckDTO dto) {
+        requireDraftRow(id);
         String oldRaw = raw(lock(id));
         checkRevision(dto.getRevision(), oldRaw);
         requireOwner(parse(oldRaw));

@@ -195,6 +195,7 @@
     </el-card>
 
     <ProductSpecDrawer ref="specDrawer" />
+    <ProductSpecDetail ref="specDetail" />
 
     <!-- 转交/改派制定负责人（dev-20261020-018） -->
     <el-dialog
@@ -282,6 +283,7 @@ import { WorkSpecDraftState } from '@/enums/product/workSpec'
 import { useUserStore } from '@/store/modules/user'
 import { usePermission } from '@/composables/usePermission'
 import ProductSpecDrawer from '@/components/product/ProductSpecDrawer.vue'
+import ProductSpecDetail from '@/components/product/ProductSpecDetail.vue'
 import ProductWorkSpecVersionPanel from './components/ProductWorkSpecVersionPanel.vue'
 import ProductSpecPreview from './components/ProductSpecPreview.vue'
 import type { ProductVo } from '@/types/product'
@@ -292,6 +294,7 @@ type OwnerFilter = 'me' | number | undefined
 
 const route = useRoute()
 const specDrawer = ref<InstanceType<typeof ProductSpecDrawer>>()
+const specDetail = ref<InstanceType<typeof ProductSpecDetail>>()
 const loading = ref(false)
 const rows = ref<ProductVo[]>([])
 const total = ref(0)
@@ -480,7 +483,7 @@ async function claimSpec(row: any) {
 function openVersionFullPage(versionId: number) {
   const productId = Number(versionsRow.value?.productId)
   versionsVisible.value = false
-  if (productId && versionId) specDrawer.value?.open(productId, versionId)
+  if (productId && versionId) specDetail.value?.open(productId, versionId)
 }
 // 继续编辑草稿（dev-20261210-003）：关版本维护弹窗，直接打开作业规范抽屉编辑态。
 function onContinueDraft() {
