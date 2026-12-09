@@ -20,7 +20,4 @@ public class FilmLayoutController {
     @PutMapping("/film-layouts/{filmId}")
     @SaCheckPermission("engineering:film:edit")
     public void retired4() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
-    @PostMapping("/film-copies/{filmId}/split")
-    @SaCheckPermission("engineering:film:edit")
-    public void retired5() {throw com.jjx.engineering.printing.LegacyPrintingRetirement.error();}
 }
