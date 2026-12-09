@@ -11,9 +11,32 @@ public interface ProductWorkSpecMapper {
     int exists(Long id);
 
     @Select("SELECT CAST(work_spec_json AS CHAR) FROM product WHERE product_id = #{id}")
-    String read(Long id);
+    String readLegacy(@Param("id") Long id);
+
+    /** 草稿/待审核版本行的正文快照（dev-20261210-003：草稿改为版本行，与定版同构）。 */
+    @Select("SELECT CAST(i.snapshot_json AS CHAR) FROM product_work_spec_version v "
+        + "JOIN product_work_spec_item i ON i.spec_version_id=v.id AND i.resource_type='SPEC_JSON' "
+        + "WHERE v.product_id=#{id} AND v.status IN ('DRAFT','PENDING') AND v.deleted=0 "
+        + "ORDER BY v.id DESC LIMIT 1")
+    String readDraft(@Param("id") Long id);
+
+    default String read(Long id) {
+        String draft = readDraft(id);
+        return draft != null ? draft : readLegacy(id);
+    }
 
     /** 列表一次读取当前工作态，调用方须传入非空产品 ID 集合。 */
+    @Select("""
+        <script>
+        SELECT v.product_id AS productId, CAST(i.snapshot_json AS CHAR) AS workSpecJson
+        FROM product_work_spec_version v
+        JOIN product_work_spec_item i ON i.spec_version_id=v.id AND i.resource_type='SPEC_JSON'
+        WHERE v.status IN ('DRAFT','PENDING') AND v.deleted=0 AND v.product_id IN
+        <foreach collection="productIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </script>
+        """)
+    List<Map<String, Object>> readBatchDraft(@Param("productIds") List<Long> productIds);
+
     @Select("""
         <script>
         SELECT product_id AS productId, CAST(work_spec_json AS CHAR) AS workSpecJson
@@ -21,13 +44,40 @@ public interface ProductWorkSpecMapper {
         <foreach collection="productIds" item="id" open="(" separator="," close=")">#{id}</foreach>
         </script>
         """)
-    List<Map<String, Object>> readBatch(@Param("productIds") List<Long> productIds);
+    List<Map<String, Object>> readBatchLegacy(@Param("productIds") List<Long> productIds);
+
+    default List<Map<String, Object>> readBatch(List<Long> productIds) {
+        Map<Long, String> merged = new java.util.LinkedHashMap<>();
+        for (Map<String, Object> row : readBatchDraft(productIds)) {
+            Object id = row.get("productId");
+            Object value = row.get("workSpecJson");
+            if (id instanceof Number number && value != null) merged.put(number.longValue(), String.valueOf(value));
+        }
+        for (Map<String, Object> row : readBatchLegacy(productIds)) {
+            Object id = row.get("productId");
+            Object value = row.get("workSpecJson");
+            if (id instanceof Number number && value != null) merged.putIfAbsent(number.longValue(), String.valueOf(value));
+        }
+        List<Map<String, Object>> result = new java.util.ArrayList<>();
+        merged.forEach((id, value) -> result.add(Map.of("productId", id, "workSpecJson", value)));
+        return result;
+    }
 
     @Select("SELECT product_id, work_spec_json FROM product WHERE product_id = #{id} FOR UPDATE")
     Map<String, Object> lock(Long id);
 
+    @Update("UPDATE product_work_spec_item i JOIN product_work_spec_version v ON v.id=i.spec_version_id "
+        + "SET i.snapshot_json=#{json} "
+        + "WHERE v.product_id=#{id} AND v.status IN ('DRAFT','PENDING') AND v.deleted=0 AND i.resource_type='SPEC_JSON'")
+    int writeDraft(@Param("id") Long id, @Param("json") String json);
+
     @Update("UPDATE product SET work_spec_json = #{json} WHERE product_id = #{id}")
-    int write(@Param("id") Long id, @Param("json") String json);
+    int writeLegacy(@Param("id") Long id, @Param("json") String json);
+
+    default int write(Long id, String json) {
+        int updated = writeDraft(id, json);
+        return updated > 0 ? updated : writeLegacy(id, json);
+    }
 
     /** JSON_SET only touches ownership; the predicate is the atomic claim gate. */
     @Update("""
