@@ -14,6 +14,7 @@
         <el-form-item label="产品">
           <ProductPicker
             v-model="form.productId"
+            :disabled="!canEditDraft"
             value-type="productId"
             placeholder="来源单能唯一带出时自动带；多产品请手动选择"
           />
@@ -21,7 +22,7 @@
         </el-form-item>
       </el-form>
 
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="100px" :disabled="scene === 'engineering'">
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="100px" :disabled="scene === 'engineering' || !canEditDraft">
         <el-row :gutter="12">
           <el-col :span="12">
             <el-form-item label="类型" prop="requirementType">
@@ -151,7 +152,7 @@
         </div>
       </template>
 
-      <el-form label-width="100px">
+      <el-form label-width="100px" :disabled="!canEditDraft">
         <el-form-item label="切入方式">
           <el-select v-model="form.cutoverMode" clearable style="width: 240px" placeholder="立即切入 / 按批切换">
             <el-option label="立即切入" value="IMMEDIATE" />
@@ -160,7 +161,7 @@
         </el-form-item>
       </el-form>
 
-      <el-checkbox-group v-model="picked" class="req-modules">
+      <el-checkbox-group v-model="picked" class="req-modules" :disabled="!itemsEditable">
         <el-checkbox-button v-for="m in CHANGE_MODULE_ORDER" :key="m" :value="m">
           {{ ChangeModuleEnum.getLabel(m) }}
         </el-checkbox-button>
@@ -170,50 +171,53 @@
         <template #header>
           <div class="req-head">
             <span class="req-title">{{ ChangeModuleEnum.getLabel(m) }}</span>
-            <el-button link type="primary" @click="addRow(m)">+ 添加一行</el-button>
+            <el-button v-if="itemsEditable" link type="primary" @click="addRow(m)">+ 添加一行</el-button>
           </div>
         </template>
         <el-table :data="rowsOf(m)" size="small" border row-key="key" empty-text="还没有录入，点右上「添加一行」">
           <el-table-column label="动作" width="110">
             <template #default="{ row }">
-              <el-select v-model="row.action" size="small">
+              <el-select v-model="row.action" size="small" :disabled="rowReadonly(row)">
                 <el-option v-for="a in ChangeActionEnum.items" :key="a.value" :label="a.label" :value="a.value" />
               </el-select>
             </template>
           </el-table-column>
           <el-table-column :label="targetColumnLabel" min-width="160">
             <template #default="{ row }">
-              <el-input v-model="row.targetLabel" size="small" placeholder="对象名称（可空）" />
+              <el-input v-model="row.targetLabel" size="small" :disabled="rowReadonly(row)" placeholder="对象名称（可空）" />
             </template>
           </el-table-column>
           <el-table-column v-if="hasOldColumn" label="原值" min-width="140">
             <template #default="{ row }">
-              <el-input v-model="row.oldValue" size="small" placeholder="变更前" />
+              <el-input v-model="row.oldValue" size="small" :disabled="rowReadonly(row)" placeholder="变更前" />
             </template>
           </el-table-column>
           <el-table-column label="改成" min-width="180">
             <template #default="{ row }">
-              <el-input v-model="row.newValue" size="small" placeholder="写清楚改成什么" />
+              <el-input v-model="row.newValue" size="small" :disabled="rowReadonly(row)" placeholder="写清楚改成什么" />
             </template>
           </el-table-column>
           <el-table-column label="依据" width="150">
             <template #default="{ row }">
-              <el-input v-model="row.remark" size="small" placeholder="依据/说明" />
+              <el-input v-model="row.remark" size="small" :disabled="rowReadonly(row)" placeholder="依据/说明" />
             </template>
           </el-table-column>
           <el-table-column label="操作" width="64" align="center">
             <template #default="{ row }">
-              <el-button link type="danger" @click="removeRow(row.key)">删除</el-button>
+              <el-button v-if="!rowReadonly(row)" link type="danger" @click="removeRow(row.key)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
       </el-card>
     </el-card>
 
+    <div v-if="canEditDraft && submitHint" class="req-hint">{{ submitHint }}</div>
+    <div v-if="canSupplement" class="req-hint">评审中已有明细只读；仅本单指派人可补录新明细，保存后仍保持评审中。</div>
     <div class="req-actions">
       <el-button @click="emit('cancel')">取消</el-button>
-      <el-button :loading="saving" @click="save('draft')">保存草稿</el-button>
-      <el-button type="primary" :loading="saving" @click="save('submit')">提交</el-button>
+      <el-button v-if="canEditDraft" :loading="saving" @click="save('draft')">保存草稿</el-button>
+      <el-button v-if="canEditDraft" type="primary" :loading="saving" :disabled="!!submitHint" @click="save('submit')">提交</el-button>
+      <el-button v-if="canSupplement" type="primary" :loading="saving" :disabled="!pendingRows.length || itemsLoading || itemsLoadFailed" @click="save('draft')">保存补录</el-button>
     </div>
   </div>
 </template>
@@ -227,6 +231,7 @@ import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
 import UserSelect from '@/components/system/UserSelect.vue'
 import ProductPicker from '@/components/Selector/ProductPicker.vue'
 import { useDict } from '@/composables/useDict'
+import { useUserStore } from '@/store/modules/user'
 import { RequirementStatusEnum } from '@/enums/biz/RequirementEnum'
 import {
   ChangeActionEnum,
@@ -264,6 +269,7 @@ const emit = defineEmits<{
 const { options: sourceTypeOptions } = useDict('requirement_source_type')
 const { options: bizCategoryOptions } = useDict('requirement_biz_category')
 
+const userStore = useUserStore()
 const formRef = ref<FormInstance>()
 const uploaderRef = ref<{ flushPending: (bizId: number) => Promise<void> } | null>(null)
 const savingInner = ref(false)
@@ -312,9 +318,24 @@ const statusLabel = computed(() => {
   return st == null ? '' : RequirementStatusEnum.getLabel(Number(st))
 })
 
+const requirementStatus = computed(() => Number(props.initial?.requirementStatus ?? RequirementStatusEnum.DRAFT.value))
+const canEditDraft = computed(() =>
+  requirementStatus.value === RequirementStatusEnum.DRAFT.value ||
+  requirementStatus.value === RequirementStatusEnum.REJECTED.value
+)
+const canSupplement = computed(() =>
+  props.scene === 'engineering' &&
+  requirementStatus.value === RequirementStatusEnum.REVIEWING.value &&
+  userStore.userId != null && form.assigneeId != null &&
+  String(userStore.userId) === String(form.assigneeId)
+)
+const itemsEditable = computed(() => props.scene === 'engineering' && (canEditDraft.value || canSupplement.value))
+const itemsLoading = ref(false)
+const itemsLoadFailed = ref(false)
 const picked = ref<ChangeModule[]>([])
 interface Row {
   key: string
+  persisted: boolean
   module: ChangeModule
   action: string
   targetLabel: string
@@ -324,6 +345,22 @@ interface Row {
 }
 const rows = ref<Row[]>([])
 let rowSeq = 0
+const pendingRows = computed(() => rows.value.filter((row) => !row.persisted))
+const submitHint = computed(() => {
+  if (form.requirementType !== 'CHANGE') return ''
+  if (itemsLoading.value) return '正在加载变更明细，请稍后提交'
+  if (itemsLoadFailed.value) return '明细加载失败，请重新打开需求后再提交'
+  if (!rows.value.length) {
+    return props.scene === 'engineering'
+      ? '请先录明细再提交：“要求”不算变更明细，至少录入一条变更明细。'
+      : '请先录明细再提交：“要求”不算变更明细，请先保存草稿，由指派人在工程处理页录入明细。'
+  }
+  return ''
+})
+
+function rowReadonly(row: Row) {
+  return !itemsEditable.value || (canSupplement.value && row.persisted)
+}
 
 const activeModules = computed(() => CHANGE_MODULE_ORDER.filter((m) => picked.value.includes(m)))
 const hasOldColumn = computed(() => rows.value.some((row) => row.action !== 'ADD'))
@@ -334,12 +371,13 @@ function rowsOf(module: ChangeModule) {
 }
 
 function addRow(module: ChangeModule) {
+  if (!itemsEditable.value) return
   rowSeq += 1
-  rows.value.push({ key: `row-${rowSeq}`, module, action: 'ADD', targetLabel: '', oldValue: '', newValue: '', remark: '' })
+  rows.value.push({ key: `row-${rowSeq}`, persisted: false, module, action: 'ADD', targetLabel: '', oldValue: '', newValue: '', remark: '' })
 }
 
 function removeRow(key: string) {
-  rows.value = rows.value.filter((row) => row.key !== key)
+  rows.value = rows.value.filter((row) => row.key !== key || rowReadonly(row))
 }
 
 function onSourceSelected(row: Record<string, any> | null) {
@@ -374,6 +412,7 @@ function initFromInitial() {
 function initRows(items: Record<string, any>[]) {
   rows.value = (items || []).map((item, index) => ({
     key: `item-${index}`,
+    persisted: true,
     module: item.module as ChangeModule,
     action: item.action || 'ADD',
     targetLabel: item.targetLabel || '',
@@ -386,11 +425,17 @@ function initRows(items: Record<string, any>[]) {
 }
 
 async function loadItems(requirementId: number) {
+  itemsLoading.value = true
+  itemsLoadFailed.value = false
   try {
     const res: any = await listRequirementItems(requirementId)
     initRows(Array.isArray(res?.data) ? res.data : [])
   } catch {
     initRows([])
+    itemsLoadFailed.value = true
+    ElMessage.error('明细加载失败，请重新打开需求')
+  } finally {
+    itemsLoading.value = false
   }
 }
 
@@ -400,11 +445,42 @@ function autoTitle() {
   return text ? `${prefix} ${text}` : prefix
 }
 
+function itemPayload(row: Row) {
+  return {
+    module: row.module,
+    action: row.action,
+    targetLabel: row.targetLabel || null,
+    oldValue: row.oldValue || null,
+    newValue: row.newValue || null,
+    remark: row.remark || null,
+  }
+}
+
 async function save(mode: 'draft' | 'submit') {
-  const valid = await formRef.value?.validate().catch(() => false)
-  if (valid === false) return
+  if (!canEditDraft.value && !canSupplement.value) {
+    ElMessage.error('当前状态不可保存；评审中仅指派人可补录明细')
+    return
+  }
+  if (canSupplement.value) {
+    if (mode !== 'draft' || !localId.value || !pendingRows.value.length || itemsLoading.value || itemsLoadFailed.value) return
+  } else {
+    if (mode === 'submit' && submitHint.value) {
+      ElMessage.warning(submitHint.value)
+      return
+    }
+    const valid = await formRef.value?.validate().catch(() => false)
+    if (valid === false) return
+  }
   savingInner.value = true
   try {
+    if (canSupplement.value && localId.value) {
+      const appendedRows = [...pendingRows.value]
+      await saveRequirementItems(localId.value, appendedRows.map(itemPayload))
+      appendedRows.forEach((row) => { row.persisted = true })
+      ElMessage.success('已保存补录，仍处于评审中')
+      emit('saved', { requirementId: localId.value, mode: 'draft' })
+      return
+    }
     const payload: Record<string, unknown> = {
       requirementType: form.requirementType,
       title: form.title?.trim() || autoTitle(),
@@ -436,14 +512,7 @@ async function save(mode: 'draft' | 'submit') {
     }
     if (!requirementId) throw new Error('保存失败：未返回需求单号')
     if (props.scene === 'engineering') {
-      const rowsPayload = rows.value.map((row) => ({
-        module: row.module,
-        action: row.action,
-        targetLabel: row.targetLabel || null,
-        oldValue: row.oldValue || null,
-        newValue: row.newValue || null,
-        remark: row.remark || null,
-      }))
+      const rowsPayload = rows.value.map(itemPayload)
       await saveRequirementItems(requirementId, rowsPayload)
     }
     if (mode === 'submit') {

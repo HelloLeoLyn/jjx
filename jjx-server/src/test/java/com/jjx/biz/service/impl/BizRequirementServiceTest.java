@@ -13,8 +13,14 @@ import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.product.service.IEngineeringBomService;
 import com.jjx.product.service.IEngineeringRoutingService;
 import com.jjx.system.mapper.SysUserRoleMapper;
+import com.jjx.system.utils.SecurityUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.List;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -28,6 +34,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -138,6 +146,7 @@ class BizRequirementServiceTest {
     @Test
     void submitMovesAssignedDraftToReviewing() {
         when(requirementMapper.selectById(7L)).thenReturn(requirement(RequirementStatusEnum.DRAFT.getValue(), 9L));
+        when(itemMapper.selectCount(any())).thenReturn(1L);
 
         service.submit(7L);
 
@@ -260,4 +269,166 @@ class BizRequirementServiceTest {
         assertEquals("V1", item.getOldValue());
         assertEquals(Long.valueOf(88L), item.getReplaceTargetId());
     }
+    @ParameterizedTest
+    @EnumSource(value = RequirementStatusEnum.class, names = {"DRAFT", "REJECTED"})
+    void submitRejectsChangeWithoutItemsEvenWithDescription(RequirementStatusEnum status) {
+        BizRequirement row = requirement(status.getValue(), 9L);
+        row.setDescription("整单说明不能替代明细");
+        when(requirementMapper.selectById(7L)).thenReturn(row);
+        when(itemMapper.selectCount(any())).thenReturn(0L);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.submit(7L));
+
+        assertTrue(ex.getMessage().contains("先录明细"));
+        assertEquals(status.getValue(), row.getRequirementStatus());
+        verify(requirementMapper, never()).updateById(any(BizRequirement.class));
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void submitRejectedChangeWithItemsStartsNextReviewRound() {
+        BizRequirement row = requirement(RequirementStatusEnum.REJECTED.getValue(), 9L);
+        row.setCurrentRound(2);
+        when(requirementMapper.selectById(7L)).thenReturn(row);
+        when(itemMapper.selectCount(any())).thenReturn(1L);
+
+        service.submit(7L);
+
+        BizRequirement update = capturedUpdate();
+        assertEquals(RequirementStatusEnum.REVIEWING.getValue(), update.getRequirementStatus());
+        assertEquals(3, update.getCurrentRound());
+    }
+
+    @Test
+    void submitNonChangeDoesNotRequireItems() {
+        BizRequirement row = requirement(RequirementStatusEnum.DRAFT.getValue(), 9L);
+        row.setRequirementType("ISSUE");
+        when(requirementMapper.selectById(7L)).thenReturn(row);
+
+        service.submit(7L);
+
+        assertEquals(RequirementStatusEnum.REVIEWING.getValue(), capturedUpdate().getRequirementStatus());
+        verifyNoInteractions(itemMapper);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RequirementStatusEnum.class, names = {"REVIEWING", "APPROVED", "EXECUTING", "CLOSED", "EFFECTIVE"})
+    void submitRejectsOtherStates(RequirementStatusEnum status) {
+        when(requirementMapper.selectById(7L)).thenReturn(requirement(status.getValue(), 9L));
+
+        assertThrows(BusinessException.class, () -> service.submit(7L));
+
+        verify(requirementMapper, never()).updateById(any(BizRequirement.class));
+        verifyNoInteractions(itemMapper, eventPublisher);
+    }
+
+    private BizRequirementItem newItem() {
+        BizRequirementItem item = new BizRequirementItem();
+        item.setModule("BOM");
+        item.setAction("ADD");
+        item.setNewValue("补录材料");
+        item.setCreateBy("伪造创建人");
+        return item;
+    }
+
+    @Test
+    void reviewingAssigneeAppendsItemsAndStampsCreatorWithoutReplacingExistingItems() {
+        BizRequirement row = requirement(RequirementStatusEnum.REVIEWING.getValue(), 9L);
+        when(requirementMapper.selectById(7L)).thenReturn(row);
+        when(itemMapper.selectCount(any())).thenReturn(2L);
+        BizRequirementItem item = newItem();
+        try (var security = mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUserId).thenReturn(9L);
+            security.when(SecurityUtils::getRealName).thenReturn("被指派工程师");
+
+            service.saveItems(7L, List.of(item));
+        }
+
+        verify(itemMapper).insert(item);
+        verify(itemMapper, never()).delete(any());
+        verify(requirementMapper, never()).updateById(any(BizRequirement.class));
+        assertEquals(7L, item.getRequirementId());
+        assertEquals(2, item.getSortOrder());
+        assertEquals("被指派工程师", item.getCreateBy());
+        assertEquals(RequirementStatusEnum.REVIEWING.getValue(), row.getRequirementStatus());
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {7L, 10L})
+    void reviewingNonAssigneeIncludingApproverGetsForbidden(long userId) {
+        when(requirementMapper.selectById(7L)).thenReturn(requirement(RequirementStatusEnum.REVIEWING.getValue(), 9L));
+        try (var security = mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUserId).thenReturn(userId);
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> service.saveItems(7L, List.of(newItem())));
+
+            assertEquals(403, ex.getCode());
+            assertTrue(ex.getMessage().contains("仅指派人"));
+        }
+        verifyNoInteractions(itemMapper);
+    }
+
+    @Test
+    void reviewingUnassignedRequirementCannotBeSupplemented() {
+        when(requirementMapper.selectById(7L)).thenReturn(requirement(RequirementStatusEnum.REVIEWING.getValue(), null));
+        try (var security = mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUserId).thenReturn(9L);
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> service.saveItems(7L, List.of(newItem())));
+            assertEquals(403, ex.getCode());
+        }
+        verifyNoInteractions(itemMapper);
+    }
+
+    @Test
+    void reviewingCannotOverwriteExistingItem() {
+        when(requirementMapper.selectById(7L)).thenReturn(requirement(RequirementStatusEnum.REVIEWING.getValue(), 9L));
+        BizRequirementItem item = newItem();
+        item.setItemId(11L);
+        try (var security = mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUserId).thenReturn(9L);
+            BusinessException ex = assertThrows(BusinessException.class, () -> service.saveItems(7L, List.of(item)));
+            assertTrue(ex.getMessage().contains("不能修改已录明细"));
+        }
+        verifyNoInteractions(itemMapper);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RequirementStatusEnum.class, names = {"APPROVED", "EXECUTING", "CLOSED", "EFFECTIVE"})
+    void saveItemsRejectsLaterStates(RequirementStatusEnum status) {
+        when(requirementMapper.selectById(7L)).thenReturn(requirement(status.getValue(), 9L));
+
+        assertThrows(BusinessException.class, () -> service.saveItems(7L, List.of(newItem())));
+
+        verifyNoInteractions(itemMapper);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = RequirementStatusEnum.class, names = {"DRAFT", "REJECTED"})
+    void draftAndRejectedStillReplaceAllItems(RequirementStatusEnum status) {
+        when(requirementMapper.selectById(7L)).thenReturn(requirement(status.getValue(), 9L));
+        BizRequirementItem item = newItem();
+        try (var security = mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getRealName).thenReturn("工程师");
+            service.saveItems(7L, List.of(item));
+        }
+        verify(itemMapper).delete(any());
+        verify(itemMapper).insert(item);
+        assertEquals(0, item.getSortOrder());
+        assertEquals("工程师", item.getCreateBy());
+    }
+
+    @Test
+    void reviewingValidatesWholeBatchBeforeInsertingAnything() {
+        when(requirementMapper.selectById(7L)).thenReturn(requirement(RequirementStatusEnum.REVIEWING.getValue(), 9L));
+        BizRequirementItem invalid = newItem();
+        invalid.setModule("INVALID");
+        try (var security = mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUserId).thenReturn(9L);
+            assertThrows(BusinessException.class, () -> service.saveItems(7L, List.of(newItem(), invalid)));
+        }
+        verifyNoInteractions(itemMapper);
+    }
+
 }

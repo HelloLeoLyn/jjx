@@ -14,6 +14,7 @@ import com.jjx.biz.mapper.BizRequirementItemMapper;
 import com.jjx.biz.service.IBizRequirementService;
 import com.jjx.biz.service.RequirementSourceQuery;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.common.exception.BusinessExceptionEnum;
 import com.jjx.engineering.domain.entity.EngineeringBom;
 import com.jjx.event.EventPublisher;
 import com.jjx.framework.common.RedisSequenceService;
@@ -199,8 +200,14 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
         if ("CHANGE".equals(exist.getRequirementType()) && StringUtils.isBlank(exist.getBizCategory())) {
             throw new BusinessException("变更类需求未选业务类型，不能提交");
         }
-        if (!RequirementStatusEnum.DRAFT.getValue().equals(exist.getRequirementStatus())) {
-            throw new BusinessException("仅草稿可提交评审");
+        if (!RequirementStatusEnum.DRAFT.getValue().equals(exist.getRequirementStatus())
+                && !RequirementStatusEnum.REJECTED.getValue().equals(exist.getRequirementStatus())) {
+            throw new BusinessException("仅草稿或已驳回的需求可提交评审");
+        }
+        if ("CHANGE".equals(exist.getRequirementType())
+                && itemMapper.selectCount(new LambdaQueryWrapper<BizRequirementItem>()
+                        .eq(BizRequirementItem::getRequirementId, requirementId)) == 0) {
+            throw new BusinessException("请先录明细再提交：变更单至少需要一条变更明细，要求不算明细");
         }
         int round = (exist.getCurrentRound() == null ? 0 : exist.getCurrentRound()) + 1;
         BizRequirement upd = new BizRequirement();
@@ -344,23 +351,43 @@ public class BizRequirementServiceImpl implements IBizRequirementService {
         BizRequirement exist = requirementMapper.selectById(requirementId);
         if (exist == null) throw new BusinessException("需求单不存在");
         Integer st = exist.getRequirementStatus();
-        if (!RequirementStatusEnum.DRAFT.getValue().equals(st)
+        boolean supplement = RequirementStatusEnum.REVIEWING.getValue().equals(st);
+        if (supplement) {
+            Long userId = SecurityUtils.getUserId();
+            if (userId == null || !userId.equals(exist.getAssigneeId())) {
+                throw new BusinessException(BusinessExceptionEnum.NO_PERMISSION, "评审中仅指派人可补录明细");
+            }
+        } else if (!RequirementStatusEnum.DRAFT.getValue().equals(st)
                 && !RequirementStatusEnum.REJECTED.getValue().equals(st)) {
-            throw new BusinessException("仅草稿或已驳回的需求可编辑明细");
+            throw new BusinessException("仅草稿/已驳回可编辑明细；评审中仅指派人可补录");
         }
-        itemMapper.delete(new LambdaQueryWrapper<BizRequirementItem>()
-                .eq(BizRequirementItem::getRequirementId, requirementId));
-        if (items == null || items.isEmpty()) return;
+        // 先验证整批数据；评审中只追加，保留已有明细及其创建人。
+        if (items != null) {
+            for (BizRequirementItem row : items) {
+                if (row == null) continue;
+                if (supplement && row.getItemId() != null) {
+                    throw new BusinessException("评审中仅可补录新明细，不能修改已录明细");
+                }
+                if (row.getModule() == null || !ITEM_MODULES.contains(row.getModule())) {
+                    throw new BusinessException("变更模块无效（BOM/ROUTING/FILM/DRAWING/SPEC）");
+                }
+                if (row.getAction() == null || !ITEM_ACTIONS.contains(row.getAction())) {
+                    throw new BusinessException("变更动作无效（ADD/UPDATE/REMOVE/REPLACE）");
+                }
+            }
+        }
         int sort = 0;
+        if (supplement) {
+            sort = Math.toIntExact(itemMapper.selectCount(new LambdaQueryWrapper<BizRequirementItem>()
+                    .eq(BizRequirementItem::getRequirementId, requirementId)));
+        } else {
+            itemMapper.delete(new LambdaQueryWrapper<BizRequirementItem>()
+                    .eq(BizRequirementItem::getRequirementId, requirementId));
+        }
+        if (items == null || items.isEmpty()) return;
         String user = currentUserName();
         for (BizRequirementItem row : items) {
             if (row == null) continue;
-            if (row.getModule() == null || !ITEM_MODULES.contains(row.getModule())) {
-                throw new BusinessException("变更模块无效（BOM/ROUTING/FILM/DRAWING/SPEC）");
-            }
-            if (row.getAction() == null || !ITEM_ACTIONS.contains(row.getAction())) {
-                throw new BusinessException("变更动作无效（ADD/UPDATE/REMOVE/REPLACE）");
-            }
             row.setItemId(null);
             row.setRequirementId(requirementId);
             row.setSortOrder(sort++);
