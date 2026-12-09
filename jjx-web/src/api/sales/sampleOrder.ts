@@ -510,18 +510,4 @@ export const sampleOrderApi = {
     })
   },
 
-  // ===== 派单给工程（dev-20261207-020）：只登记被派人，不改主状态 =====
-  dispatchEngineering(orderId: number, toUserId: number, toName: string) {
-    return request<R<Record<string, unknown>>>({
-      url: `/sales/sample-order/dispatch/${orderId}`,
-      method: 'put',
-      params: { toUserId, toName },
-    })
-  },
-  cancelDispatch(orderId: number) {
-    return request<R<Record<string, unknown>>>({
-      url: `/sales/sample-order/dispatch-cancel/${orderId}`,
-      method: 'put',
-    })
-  },
 }

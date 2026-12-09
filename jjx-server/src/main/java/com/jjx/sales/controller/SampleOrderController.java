@@ -402,41 +402,6 @@ public class SampleOrderController extends BaseController {
     }
 
     /**
-     * 派单给工程人员（dev-20261207-020）：不改主状态，只登记被派人/派单人/时间，可改派。
-     */
-    @Operation(summary = "派单给工程人员")
-    @Log(module = "样品单管理", businessType = BusinessType.UPDATE, bizType = "'sample'", bizId = "#orderId", action = LogActions.SAMPLE_ENG_START)
-    @SaCheckPermission("sales:sample:dispatch")
-    @PutMapping("/dispatch/{orderId}")
-    public Result<SalesOrder> dispatchEngineering(@PathVariable Long orderId,
-                                                  @RequestParam Long toUserId,
-                                                  @RequestParam(required = false) String toName) {
-        return Result.success(sampleOrderService.dispatchEngineering(orderId, toUserId, toName));
-    }
-
-    /**
-     * 撤回派单：清空被派人，不影响接单与打样状态。
-     */
-    @Operation(summary = "撤回派单")
-    @Log(module = "样品单管理", businessType = BusinessType.UPDATE, bizType = "'sample'", bizId = "#orderId", action = LogActions.SAMPLE_ENG_START)
-    @SaCheckPermission("sales:sample:dispatch")
-    @PutMapping("/dispatch-cancel/{orderId}")
-    public Result<SalesOrder> cancelDispatch(@PathVariable Long orderId) {
-        return Result.success(sampleOrderService.cancelDispatch(orderId));
-    }
-
-    /**
-     * 变更需求发起门禁：供变更需求建单接口复用，非被派人（且非派单方）拒绝。
-     */
-    @Operation(summary = "校验当前用户可发起变更需求")
-    @SaCheckPermission("engineering:change:add")
-    @GetMapping("/change-permission/{orderId}")
-    public Result<Void> checkChangePermission(@PathVariable Long orderId) {
-        sampleOrderService.requireDispatchedForChange(orderId);
-        return Result.success();
-    }
-
-    /**
      * 工程拒单
      */
     @Operation(summary = "工程拒单")
