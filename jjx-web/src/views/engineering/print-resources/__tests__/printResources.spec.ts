@@ -6,10 +6,12 @@ import { ScreenFrameStatusEnum, ScreenPlateStatusEnum } from '@/enums/engineerin
 
 const api=vi.hoisted(()=>({listPrintFrames:vi.fn(),getPrintFrame:vi.fn(),createPrintFrame:vi.fn(),stretchPrintFrame:vi.fn(),createPrintPlate:vi.fn(),getPrintPlate:vi.fn(),releasePrintPlate:vi.fn(),failPrintPlate:vi.fn(),washPrintPlate:vi.fn(),scrapPrintPlate:vi.fn(),printPlateImpact:vi.fn(),editPrintFrameRemark:vi.fn()}))
 const prompts=vi.hoisted(()=>({prompt:vi.fn()}))
+const filmApi=vi.hoisted(()=>({copies:vi.fn()}))
 const messages=vi.hoisted(()=>({warning:vi.fn(),success:vi.fn(),error:vi.fn()}))
 const routing=vi.hoisted(()=>({current:undefined as any}))
 vi.mock('@/api/engineering/resource',()=>({engineeringResourceApi:api}))
 vi.mock('@/api/engineering/printingSearch',()=>({printingSearchApi:{search:vi.fn()}}))
+vi.mock('@/api/product/film',async importOriginal=>({...await importOriginal<typeof import('@/api/product/film')>(),filmModelApi:{...(await importOriginal<typeof import('@/api/product/film')>()).filmModelApi,copies:filmApi.copies}}))
 vi.mock('vue-router',async importOriginal=>({...await importOriginal<typeof import('vue-router')>(),useRoute:()=>routing.current}))
 vi.mock('element-plus',async original=>({...await original<typeof import('element-plus')>(),ElMessage:messages,ElMessageBox:prompts}))
 
@@ -28,8 +30,9 @@ beforeEach(()=>{
  api.printPlateImpact.mockResolvedValue({data:{plateRevision:3,impactToken:'a'.repeat(64),gaps:[{orderId:70,orderNo:'WO-070'}],orderIds:[70],unverified:[]}})
  api.washPrintPlate.mockResolvedValue({data:{plateId:41}});api.scrapPrintPlate.mockResolvedValue({data:{plateId:41}})
  prompts.prompt.mockResolvedValue({value:'  损坏  '})
+ filmApi.copies.mockResolvedValue({data:{records:[{copyId:5,copyNo:'FC-1',status:'AVAILABLE',filmNo:'FL-1',filmVersionNo:1,impositionNo:null,covers:[{styleId:11,styleNo:'ST-11',name:'正面',colorNo:'RED'},{styleId:12,styleNo:'ST-12',name:'背面',colorNo:'BLUE'}]}]}})
 })
-describe('网框与绷网维护入口（制版/放行/洗版已归菲林中心网版）',()=>{
+describe('网框与绷网维护入口（制版在网框行，检验/洗版在菲林中心网版）',()=>{
  it('通知按实体网版ID显示指定历史网版，查看不会自动放行',async()=>{
   api.getPrintPlate.mockResolvedValueOnce({data:{plateId:42,frameId:5,plateNo:'OLD-PLATE',status:ScreenPlateStatusEnum.WASHED.value,history:[]}})
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState;await s.openNotifiedPlate('42')
@@ -116,5 +119,35 @@ describe('网框与绷网维护入口（制版/放行/洗版已归菲林中心�
   api.getPrintFrame.mockResolvedValueOnce({data:{...frame,stretchId:null}});await s.openStretch(frame)
   Object.assign(s.stretchForm,{mesh:300,tensionNcm:20,material:'聚酯',qualified:true});await s.submitStretch()
   expect(api.stretchPrintFrame).toHaveBeenCalledWith(5,expect.objectContaining({expectedRevision:2,mesh:300,tensionNcm:20,material:'聚酯',qualified:true}));w.unmount()
+ })
+
+ it('制版动作带独立权限码；已有网版/未绷网/绷网不合格时置灰并给原因',async()=>{
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
+  const action=s.frameActions.find((a:any)=>a.key==='make')
+  expect(action.permission).toBe('engineering:screen-resource:make')
+  const base={...frame,currentStretch:{stretchId:7,qualified:true}}
+  expect(action.disabled({row:{...base,currentStretch:undefined}})).toBe(true)
+  expect(action.disabledReason({row:{...base,currentStretch:undefined}})).toContain('还没有绷网')
+  expect(action.disabledReason({row:{...base,currentStretch:{stretchId:7,qualified:false}}})).toContain('绷网未合格')
+  expect(action.disabledReason({row:{...base,plateId:41}})).toContain('已有当前网版')
+  expect(action.disabled({row:base})).toBe(false)
+  w.unmount()
+ })
+ it('网框行制版：默认全选底片覆盖色版，提交按实际勾选写来源并刷新当前网版',async()=>{
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
+  api.getPrintFrame.mockResolvedValueOnce({data:{...frame,stretchId:7,stretches:[{stretchId:7,mesh:300,tensionNcm:20,qualified:true}]}})
+  const row={...frame,currentStretch:{stretchId:7,qualified:true}}
+  await s.openMake(row);await flushPromises()
+  expect(s.makeVisible).toBe(true)
+  expect(s.makeCopyId).toBe(5)
+  expect(s.makeStyleIds).toEqual([11,12])
+  s.makeStyleIds=[11]
+  await s.submitMake()
+  expect(api.createPrintPlate).toHaveBeenCalledTimes(1)
+  const payload=api.createPrintPlate.mock.calls[0][0]
+  expect(payload).toMatchObject({frameId:5,stretchId:7,position:'居中'})
+  expect(JSON.parse(payload.sourcesJson)).toEqual([{model:'FILM',copyId:5,styles:[{styleId:11}]}])
+  expect(s.makeVisible).toBe(false)
+  w.unmount()
  })
 })

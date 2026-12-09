@@ -161,25 +161,14 @@ describe('网版页接真实后端', () => {
     wrapper.unmount()
   })
 
-  it('从可用底片晒版：来源写入所选色版，晒版位置默认居中', async () => {
+  it('不再提供晒版表单与常驻提示，制版入口只在网框页', async () => {
     const wrapper = mount(Plates, { global })
     await flushPromises()
+    expect(wrapper.text()).not.toContain('从底片晒版')
+    expect(wrapper.text()).not.toContain('晒版并记录实际覆盖')
     const state = stateOf(wrapper)
-    expect(state.availableCopies).toHaveLength(1)
-    expect(state.actualStyleIds).toEqual([11, 12])
-
-    state.actualStyleIds = [11]
-    state.selectedFrameId = 7
-    await state.expose()
-    await flushPromises()
-
-    expect(api.createPlate).toHaveBeenCalledTimes(1)
-    const payload = api.createPlate.mock.calls[0][0]
-    expect(payload.frameId).toBe(7)
-    expect(payload.stretchId).toBe(33)
-    expect(payload.position).toBe('居中')
-    expect(payload.requestId).toBeTruthy()
-    expect(JSON.parse(payload.sourcesJson)).toEqual([{ model: 'FILM', copyId: 5, styles: [{ styleId: 11 }] }])
+    expect(state.expose).toBeUndefined()
+    expect(state.selectedFrameId).toBeUndefined()
     wrapper.unmount()
   })
 

@@ -2,67 +2,9 @@
   <div class="app-container film-center-page">
     <FilmPageHeader
       title="网版"
-      desc="从可用底片晒版，勾选本次实际覆盖的色版；洗版与报废只改状态，来源底片、覆盖色版与放行时间保持不变。"
+      desc="网版台账：按来源底片与覆盖色版追溯；检验、洗版与报废在本页办理，制版在「工程管理 → 网框与绷网」按网框发起。"
       active="plates"
     />
-
-    <el-card shadow="never" class="expose-card">
-      <template #header><strong>从底片晒版</strong></template>
-      <el-form inline>
-        <el-form-item label="产品筛选">
-          <el-select v-model="selectedProductId" clearable filterable placeholder="全部产品" style="width: 240px" @change="onProductChange">
-            <el-option
-              v-for="product in products"
-              :key="product.productId"
-              :label="`${product.productCode} ${product.productName}`"
-              :value="product.productId"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="可用底片">
-          <el-select v-model="selectedCopyId" style="width: 380px" placeholder="选择可用底片">
-            <el-option
-              v-for="copy in availableCopies"
-              :key="copy.copyId"
-              :value="copy.copyId"
-              :label="`${copy.copyNo} · ${coveredProductLabel(copy.covers)} · ${copy.impositionNo ? `拼版 ${copy.impositionNo}` : copy.filmVersionNo ? `V${copy.filmVersionNo}` : '历史片'}`"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="空闲网框">
-          <el-select v-model="selectedFrameId" style="width: 340px" placeholder="选择空闲且绷网合格的网框">
-            <el-option
-              v-for="frame in frames"
-              :key="frame.frameId"
-              :value="frame.frameId"
-              :label="`${frame.frameNo} · ${frame.frameType || '网框'} · ${frame.currentStretch?.mesh ?? '-'}目 / ${frame.currentStretch?.tensionNcm ?? '-'} N/cm`"
-            />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="印刷位置">
-          <el-input v-model="position" maxlength="100" placeholder="默认居中" style="width: 180px" />
-        </el-form-item>
-        <el-form-item label="版号">
-          <el-input v-model="plateNo" maxlength="80" placeholder="留空自动生成" style="width: 180px" />
-        </el-form-item>
-      </el-form>
-      <template v-if="selectedCopy">
-        <p class="cover-title">本次实际覆盖色版（仅允许选择来源底片中的色版，未勾选的不计入网版）</p>
-        <el-checkbox-group v-model="actualStyleIds" class="actual-covers">
-          <el-checkbox v-for="cover in selectedCopy.covers" :key="cover.styleId" :value="cover.styleId">
-            {{ cover.styleNo || `#${cover.styleId}` }}
-            <span class="muted">{{ productLabelOf(cover.productId) }} · {{ cover.colorNo || '—' }}</span>
-          </el-checkbox>
-        </el-checkbox-group>
-        <el-button type="primary" :loading="exposing" :disabled="!actualStyleIds.length || !selectedFrameId" @click="expose">
-          晒版并记录实际覆盖
-        </el-button>
-      </template>
-      <p v-else class="muted">
-        {{ availableCopies.length ? '请选择可用底片。' : '暂无可用底片；请先在底片页出片并确认回片。' }}
-      </p>
-      <p v-if="!frames.length" class="muted">暂无可用的空网框；请先在「工程管理 → 网框与绷网」新建网框并绷网。</p>
-    </el-card>
 
     <el-card shadow="never" v-loading="loading">
       <template #header>
@@ -72,6 +14,9 @@
             <el-option v-for="item in plateStatusEnum.items" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
           <el-input v-model="keyword" clearable placeholder="网版号 / 来源底片" style="width: 220px" @keyup.enter="loadPlates" @clear="loadPlates" />
+          <el-select v-model="selectedProductId" clearable filterable placeholder="全部产品" style="width: 220px">
+            <el-option v-for="product in products" :key="product.productId" :label="`${product.productCode} ${product.productName}`" :value="product.productId" />
+          </el-select>
           <el-button @click="loadPlates">查询</el-button>
         </div>
       </template>
@@ -110,7 +55,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <p v-if="!loading && !filtered.length" class="muted empty">暂无网版；可用上方「从底片晒版」生成。</p>
+      <p v-if="!loading && !filtered.length" class="muted empty">暂无网版；请在工程管理「网框与绷网」的网框行「制版」生成。</p>
     </el-card>
 
     <el-drawer v-model="detailVisible" title="网版详情" size="720px" destroy-on-close append-to-body>
@@ -213,24 +158,11 @@ import { listProductPage } from '@/api/product'
 import { filmModelApi, parseFilmPlateSources } from '@/api/product/film'
 import type { FilmPlateRow, FilmPlateSource } from '@/api/product/film'
 import { engineeringResourceApi } from '@/api/engineering/resource'
-import { FilmCopyStatusEnum as copyStatusEnum } from '@/enums/product/film'
 import { ScreenPlateStatusEnum as plateStatusEnum } from '@/enums/engineering/resource'
 import { filmCenterStore } from '../mock'
 import { useFilmCenterNav } from '../nav'
 
 interface ProductLite { productId: number; productCode: string; productName: string }
-interface CopyCover { styleId: number; styleNo?: string; name?: string | null; colorNo?: string | null; productId?: number; productCode?: string | null; productName?: string | null }
-interface CopyRow {
-  copyId: number
-  copyNo: string
-  status: string
-  filmId: number
-  filmNo?: string | null
-  filmVersionNo?: number | null
-  /** 拼版片来源（dev-20261208-163）：filmId 为空，以拼版号标识来源。 */
-  impositionNo?: string | null
-  covers: CopyCover[]
-}
 interface CoverTag { key: string; label: string; styleId: number; productId?: number; versionNo?: number }
 interface PlateWithSources extends FilmPlateRow {
   sources: FilmPlateSource[]
@@ -244,59 +176,24 @@ const RETIRABLE_PLATE_STATUSES: readonly string[] = [
   plateStatusEnum.FAILED.value,
   plateStatusEnum.RELEASED.value,
 ]
-const USABLE_COPY_STATUSES: readonly string[] = [copyStatusEnum.AVAILABLE.value, copyStatusEnum.REMAINING.value]
-
 const { go } = useFilmCenterNav()
 const products = ref<ProductLite[]>([])
-const copies = ref<CopyRow[]>([])
-const frames = ref<any[]>([])
 const plates = ref<PlateWithSources[]>([])
 const loading = ref(false)
-const exposing = ref(false)
 
 const selectedProductId = ref<number | ''>('')
-const selectedCopyId = ref<number | ''>('')
-const selectedFrameId = ref<number | ''>('')
-const actualStyleIds = ref<number[]>([])
-const position = ref('')
-const plateNo = ref('')
 
 const statusFilter = ref('')
 const keyword = ref('')
 
-const availableCopies = computed(() =>
-  copies.value.filter(
-    (copy) =>
-      USABLE_COPY_STATUSES.includes(copy.status) &&
-      (!selectedProductId.value || copy.covers.some((cover) => cover.productId === selectedProductId.value)),
-  ),
-)
-const selectedCopy = computed(() => availableCopies.value.find((copy) => copy.copyId === selectedCopyId.value) || null)
 const filtered = computed(() =>
   plates.value.filter((plate) => !selectedProductId.value || plate.sources.some((source) => source.productId === selectedProductId.value)),
 )
-
-watch(selectedCopy, (copy) => {
-  actualStyleIds.value = copy ? copy.covers.map((cover) => cover.styleId) : []
-})
 
 function productLabelOf(productId?: number): string {
   if (!productId) return '—'
   const product = products.value.find((row) => row.productId === productId)
   return product ? `${product.productCode} ${product.productName}` : `#${productId}`
-}
-
-function coveredProductLabel(covers: CopyCover[]): string {
-  const labels = Array.from(
-    new Set(
-      covers.map((cover) =>
-        cover.productCode || cover.productName
-          ? [cover.productCode, cover.productName].filter(Boolean).join(' ')
-          : productLabelOf(cover.productId),
-      ),
-    ),
-  ).filter((label) => label && label !== '—')
-  return labels.length ? labels.join(' / ') : '—'
 }
 
 function plateProductLabel(plate: PlateWithSources): string {
@@ -361,24 +258,6 @@ function newOperationId(): string {
   return 'fp-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
 }
 
-function normalizeCopy(row: any): CopyRow {
-  return {
-    ...row,
-    copyId: Number(row.copyId),
-    filmId: Number(row.filmId),
-    filmNo: row.filmNo ? String(row.filmNo) : null,
-    filmVersionNo: row.filmVersionNo != null && row.filmVersionNo !== '' ? Number(row.filmVersionNo) : null,
-    impositionNo: row.impositionNo ? String(row.impositionNo) : null,
-    covers: Array.isArray(row.covers)
-      ? row.covers.map((cover: any) => ({
-          ...cover,
-          styleId: Number(cover.styleId),
-          productId: cover.productId != null ? Number(cover.productId) : undefined,
-        }))
-      : [],
-  }
-}
-
 async function loadProducts() {
   try {
     const result: any = await listProductPage({ pageNum: 1, pageSize: 200 })
@@ -392,33 +271,6 @@ async function loadProducts() {
       .filter((row: ProductLite) => row.productId > 0)
   } catch (error: any) {
     ElMessage.warning(error?.message || '产品列表加载失败')
-  }
-}
-
-async function loadCopies() {
-  try {
-    const result: any = await filmModelApi.copies({ pageNum: 1, pageSize: 100 })
-    copies.value = (result?.data?.records || []).map(normalizeCopy)
-    const focusCopyId = Number(filmCenterStore.ui.focusCopyId || 0)
-    if (focusCopyId && availableCopies.value.some((copy) => copy.copyId === focusCopyId)) selectedCopyId.value = focusCopyId
-    else if (!availableCopies.value.some((copy) => copy.copyId === selectedCopyId.value)) selectedCopyId.value = availableCopies.value[0]?.copyId ?? ''
-  } catch (error: any) {
-    copies.value = []
-    ElMessage.warning(error?.message || '底片列表加载失败')
-  }
-}
-
-async function loadFrames() {
-  try {
-    const result: any = await engineeringResourceApi.listPrintFrames({ emptyOnly: true, pageNum: 1, pageSize: 200 })
-    frames.value = ((result?.data?.records || []) as any[]).filter(
-      (frame) => frame.currentStretch?.stretchId && !frame.currentPlate,
-    )
-    if (!frames.value.some((frame) => frame.frameId === selectedFrameId.value)) {
-      selectedFrameId.value = frames.value[0]?.frameId ?? ''
-    }
-  } catch {
-    frames.value = []
   }
 }
 
@@ -454,54 +306,6 @@ async function loadPlates() {
     ElMessage.warning(error?.message || '网版列表加载失败')
   } finally {
     loading.value = false
-  }
-}
-
-function onProductChange() {
-  selectedCopyId.value = availableCopies.value[0]?.copyId ?? ''
-}
-
-async function expose() {
-  const copy = selectedCopy.value
-  if (!copy) {
-    ElMessage.warning('请选择可用底片')
-    return
-  }
-  const styleIds = [...actualStyleIds.value].sort((left, right) => left - right)
-  if (!styleIds.length) {
-    ElMessage.warning('请至少勾选一个本次实际覆盖的色版')
-    return
-  }
-  const frame = frames.value.find((row) => Number(row.frameId) === Number(selectedFrameId.value))
-  if (!frame?.currentStretch?.stretchId) {
-    ElMessage.warning('请选择已绷网的空闲网框')
-    return
-  }
-  if (!frame.currentStretch.qualified) {
-    ElMessage.warning('该网框的绷网未合格，不能制版')
-    return
-  }
-  exposing.value = true
-  try {
-    const result: any = await engineeringResourceApi.createPrintPlate({
-      requestId: newOperationId(),
-      expectedRevision: Number(frame.revision ?? 0),
-      frameId: Number(frame.frameId),
-      stretchId: Number(frame.currentStretch.stretchId),
-      plateNo: plateNo.value.trim() || undefined,
-      position: position.value.trim() || '居中',
-      sourcesJson: JSON.stringify([{ model: 'FILM', copyId: copy.copyId, styles: styleIds.map((styleId) => ({ styleId })) }]),
-    })
-    const created = result?.data || {}
-    ElMessage.success(`已晒版 ${created.plateNo || ''}，实际覆盖 ${styleIds.length} 行，待检验放行`)
-    actualStyleIds.value = []
-    plateNo.value = ''
-    position.value = ''
-    await Promise.all([loadPlates(), loadFrames(), loadCopies()])
-  } catch (error: any) {
-    ElMessage.error(error?.response?.data?.message || error?.message || '晒版失败')
-  } finally {
-    exposing.value = false
   }
 }
 
@@ -658,35 +462,19 @@ function openTrace() {
 onMounted(async () => {
   const focus = Number(filmCenterStore.ui.focusProductId || 0)
   if (focus) selectedProductId.value = focus
-  await Promise.all([loadProducts(), loadCopies(), loadFrames(), loadPlates()])
-  // 从齐套等入口带档案号进来时（dev-20261208-164），预选该档案的可用底片，直接进入晒版。
-  const filmNo = String(filmCenterStore.ui.focusFilmNo || '')
-  filmCenterStore.ui.focusFilmNo = ''
-  if (filmNo) {
-    selectedProductId.value = ''
-    const target = availableCopies.value.find((copy) => copy.filmNo === filmNo)
-    if (target) selectedCopyId.value = target.copyId
-  }
+  await Promise.all([loadProducts(), loadPlates()])
 })
 
 defineExpose({
   products,
-  copies,
-  availableCopies,
   selectedProductId,
-  selectedCopyId,
-  selectedFrameId,
-  actualStyleIds,
-  frames,
   filtered,
   detailVisible,
   detailPlate,
   detailCovers,
   traceChains,
   historyItems,
-  onProductChange,
   loadPlates,
-  expose,
   openDetail,
   changePlate,
   openTrace,
@@ -694,20 +482,6 @@ defineExpose({
 </script>
 
 <style scoped>
-.expose-card {
-  margin-bottom: 16px;
-}
-.cover-title {
-  margin: 6px 0 10px;
-  font-weight: 600;
-  color: #303133;
-}
-.actual-covers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-  margin-bottom: 16px;
-}
 .list-head {
   display: flex;
   flex-wrap: wrap;

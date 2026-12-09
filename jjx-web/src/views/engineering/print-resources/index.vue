@@ -38,10 +38,10 @@
         </el-form-item>
       </el-form>
       <div class="tip">
-        一行一个网框，展示框上当前网版；本页只维护网框与绷网。制版（晒版）、检验放行、洗版/报废请到「菲林中心 → 网版」办理。
+        一行一个网框，展示框上当前网版；制版（从底片晒版）在本页网框行办理，检验放行、洗版/报废在「菲林中心 → 网版」办理。
         框体正常不代表网版已放行；按样式找可用网版请到「工艺路线」印刷工序选择。
       </div>
-      <el-alert v-if="carriedFilmNo" :title="`当前菲林档案：${carriedFilmNo}，制版请到「菲林中心 → 网版」按档案筛选底片`" type="info" :closable="false" style="margin-top:12px" />
+      <el-alert v-if="carriedFilmNo" :title="`当前菲林档案：${carriedFilmNo}；点网框行「制版」会优先预选该档案的可用底片`" type="info" :closable="false" style="margin-top:12px" />
     </el-card>
 
     <el-card shadow="never">
@@ -229,6 +229,39 @@
       </template>
     </el-dialog>
 
+    <el-dialog v-model="makeVisible" title="制版（从底片晒版）" width="760px" append-to-body destroy-on-close :close-on-click-modal="!makeSubmitting">
+      <div v-loading="makeLoading">
+        <el-alert v-if="makeError" :title="makeError" type="error" :closable="false" />
+        <el-descriptions :column="3" border size="small" class="make-frame">
+          <el-descriptions-item label="网框">{{ makeTarget?.frameNo || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="目数">{{ makeStretch?.mesh ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item label="张力">{{ makeStretch?.tensionNcm != null ? `${makeStretch.tensionNcm} N/cm` : '—' }}</el-descriptions-item>
+        </el-descriptions>
+        <el-form label-width="96px" class="make-form">
+          <el-form-item label="可用底片" required>
+            <el-select v-model="makeCopyId" filterable style="width: 100%" placeholder="选择可用底片" @change="onMakeCopyChange">
+              <el-option v-for="copy in makeCopies" :key="copy.copyId" :value="copy.copyId" :label="makeCopyLabel(copy)" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="覆盖色版" required>
+            <el-checkbox-group v-model="makeStyleIds" class="make-covers">
+              <el-checkbox v-for="cover in makeCovers" :key="cover.styleId" :value="cover.styleId">
+                {{ cover.styleNo || `#${cover.styleId}` }} {{ cover.name || '' }}
+                <span class="muted">{{ cover.colorNo || '—' }}</span>
+              </el-checkbox>
+            </el-checkbox-group>
+            <p v-if="!makeCovers.length" class="muted">所选底片没有覆盖色版。</p>
+          </el-form-item>
+          <el-form-item label="印刷位置"><el-input v-model="makePosition" maxlength="100" placeholder="默认居中" /></el-form-item>
+          <el-form-item label="版号"><el-input v-model="makePlateNo" maxlength="80" placeholder="留空自动生成" /></el-form-item>
+        </el-form>
+      </div>
+      <template #footer>
+        <el-button :disabled="makeSubmitting" @click="makeVisible = false">取消</el-button>
+        <el-button type="primary" :loading="makeSubmitting" :disabled="!makeCopyId || !makeStyleIds.length" @click="submitMake">提交制版</el-button>
+      </template>
+    </el-dialog>
+
   </div>
 </template>
 
@@ -240,7 +273,9 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Refresh } from '@element-plus/icons-vue'
 import { ScreenFrameStatusEnum, ScreenPlateStatusEnum } from '@/enums/engineering/resource'
+import { FilmCopyStatusEnum as copyStatusEnum } from '@/enums/product/film'
 import { engineeringResourceApi } from '@/api/engineering/resource'
+import { filmModelApi } from '@/api/product/film'
 import CurrentPlateInfo from './CurrentPlateInfo.vue'
 import { useCurrentPlates } from './useCurrentPlates'
 import TableActionColumn from '@/components/common-ui/TableActionColumn/index.vue'
@@ -250,6 +285,9 @@ defineOptions({ name: 'PrintResources' })
 const route = useRoute()
 const carriedFilmNo = computed(() => typeof route.query.filmNo === 'string' ? route.query.filmNo : undefined)
 const frameActions: TableAction<any>[] = [
+  { key: 'make', label: '制版', type: 'primary', permission: 'engineering:screen-resource:make', order: -1,
+    disabled: ({ row }) => Boolean(makeBlockReason(row)),
+    disabledReason: ({ row }) => makeBlockReason(row) },
   { key: 'stretch', label: '绷网', type: 'primary', permission: 'engineering:resource:maintain', visible: ({ row }) => !row.plateId && row.status === ScreenFrameStatusEnum.READY.value },
   { key: 'remark', label: '编辑备注', type: 'primary', permission: 'engineering:resource:edit' },
   { key: 'maintain', label: '送修', type: 'info', permission: 'engineering:resource:maintain', visible: ({ row }) => !row.plateId && row.status === ScreenFrameStatusEnum.READY.value },
@@ -260,6 +298,7 @@ const frameActions: TableAction<any>[] = [
 function handleFrameAction(key: string, row: any) {
   switch (key) {
     case 'remark': return openRemark(row)
+    case 'make': return openMake(row)
     case 'stretch': return openStretch(row)
     case 'maintain':
     case 'resume':
@@ -536,6 +575,130 @@ async function maintain(row: any, action: string) {
   }
 }
 
+/* ---------- 制版（dev-20261209-016）：网框行发起，复用现有晒版接口 ---------- */
+const makeVisible = ref(false)
+const makeLoading = ref(false)
+const makeSubmitting = ref(false)
+const makeError = ref('')
+const makeTarget = ref<any>(null)
+const makeFrame = ref<any>(null)
+const makeCopies = ref<any[]>([])
+const makeCopyId = ref<number | ''>('')
+const makeStyleIds = ref<number[]>([])
+const makePosition = ref('')
+const makePlateNo = ref('')
+const USABLE_COPY_STATUSES: readonly string[] = [copyStatusEnum.AVAILABLE.value, copyStatusEnum.REMAINING.value]
+const makeCopy = computed(() => makeCopies.value.find((copy) => copy.copyId === makeCopyId.value) || null)
+const makeCovers = computed<any[]>(() => (Array.isArray(makeCopy.value?.covers) ? makeCopy.value!.covers : []))
+const makeStretch = computed(() => {
+  const frame = makeFrame.value
+  if (!frame) return makeTarget.value?.currentStretch || null
+  return (frame.stretches || []).find((item: any) => Number(item.stretchId) === Number(frame.stretchId)) || null
+})
+
+/** 框必须空闲、状态正常且绷网合格；返回空串表示可制版。 */
+function makeBlockReason(row: any): string {
+  if (row.currentPlate || row.plateId) return '该网框已有当前网版，不能制版'
+  if (row.status !== ScreenFrameStatusEnum.READY.value) return '网框不在正常状态，不能制版'
+  const stretch = row.currentStretch
+  if (!stretch?.stretchId) return '该网框还没有绷网，不能制版'
+  if (!(stretch.qualified === true || Number(stretch.qualified) === 1)) return '绷网未合格，不能制版'
+  return ''
+}
+
+function makeCopyLabel(copy: any): string {
+  const products = Array.from(new Set((copy.covers || [])
+    .map((cover: any) => cover.productCode || cover.productName)
+    .filter(Boolean))).join(' / ')
+  const source = copy.impositionNo ? `拼版 ${copy.impositionNo}` : copy.filmVersionNo ? `V${copy.filmVersionNo}` : '历史片'
+  return `${copy.copyNo} · ${products || '—'} · ${source}`
+}
+
+function onMakeCopyChange() {
+  makeStyleIds.value = makeCovers.value.map((cover) => Number(cover.styleId))
+}
+
+async function openMake(row: any) {
+  const reason = makeBlockReason(row)
+  if (reason) {
+    ElMessage.warning(reason)
+    return
+  }
+  makeTarget.value = row
+  makeVisible.value = true
+  makeLoading.value = true
+  makeError.value = ''
+  makeFrame.value = null
+  makeCopies.value = []
+  makeCopyId.value = ''
+  makeStyleIds.value = []
+  makePosition.value = ''
+  makePlateNo.value = ''
+  try {
+    const [frameResult, copyResult]: any[] = await Promise.all([
+      engineeringResourceApi.getPrintFrame(row.frameId),
+      filmModelApi.copies({ pageNum: 1, pageSize: 100 }),
+    ])
+    makeFrame.value = frameResult?.data || null
+    const records = copyResult?.data?.records || []
+    makeCopies.value = records.filter((copy: any) => USABLE_COPY_STATUSES.includes(copy.status))
+    const carried = String(carriedFilmNo.value || '')
+    const preferred = carried ? makeCopies.value.find((copy) => String(copy.filmNo || '') === carried) : null
+    makeCopyId.value = preferred?.copyId ?? makeCopies.value[0]?.copyId ?? ''
+    onMakeCopyChange()
+    if (!makeCopies.value.length) makeError.value = '暂无可用底片；请先在底片页出片并确认回片'
+  } catch (error: any) {
+    makeError.value = error?.message || '制版数据加载失败'
+  } finally {
+    makeLoading.value = false
+  }
+}
+
+async function submitMake() {
+  if (makeSubmitting.value) return
+  const frame = makeFrame.value
+  const copy = makeCopy.value
+  if (!frame || !copy) {
+    ElMessage.warning('请选择可用底片')
+    return
+  }
+  const stretch = makeStretch.value
+  if (!stretch?.stretchId) {
+    ElMessage.warning('该网框还没有绷网，不能制版')
+    return
+  }
+  if (!(stretch.qualified === true || Number(stretch.qualified) === 1)) {
+    ElMessage.warning('绷网未合格，不能制版')
+    return
+  }
+  const styleIds = [...makeStyleIds.value].sort((left, right) => left - right)
+  if (!styleIds.length) {
+    ElMessage.warning('请至少勾选一个覆盖色版')
+    return
+  }
+  makeSubmitting.value = true
+  makeError.value = ''
+  try {
+    const result: any = await engineeringResourceApi.createPrintPlate({
+      requestId: newRequestId(),
+      expectedRevision: Number(frame.revision ?? makeTarget.value?.revision ?? 0),
+      frameId: Number(makeTarget.value.frameId),
+      stretchId: Number(stretch.stretchId),
+      plateNo: makePlateNo.value.trim() || undefined,
+      position: makePosition.value.trim() || '居中',
+      sourcesJson: JSON.stringify([{ model: 'FILM', copyId: copy.copyId, styles: styleIds.map((styleId) => ({ styleId })) }]),
+    })
+    const created = result?.data || {}
+    ElMessage.success(`已制版 ${created.plateNo || ''}，待检验放行`)
+    makeVisible.value = false
+    await load(page.pageNum)
+  } catch (error: any) {
+    makeError.value = error?.response?.data?.message || error?.message || '制版失败'
+  } finally {
+    makeSubmitting.value = false
+  }
+}
+
 onMounted(() => load(1))
 </script>
 
@@ -553,6 +716,8 @@ onMounted(() => load(1))
   color: #909399;
   font-size: 12px;
 }
+.make-frame { margin-bottom: 14px; }
+.make-covers { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .section-head {
   margin: 16px 0 8px;
   font-weight: 600;
