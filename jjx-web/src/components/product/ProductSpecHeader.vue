@@ -30,7 +30,7 @@
         title="查看发布版本快照（只读）"
         @update:model-value="(val: number) => emit('update:versionId', val)"
       >
-        <el-option label="工作态" :value="0" />
+        <el-option v-if="!hideWorkState" label="工作态" :value="0" />
         <el-option
         v-for="v in versions"
         :key="v.id"
@@ -66,6 +66,8 @@ const props = withDefaults(
     loading?: boolean
     /** 编辑页隐藏版本切换（dev-20261210-003：详情与编辑拆开后，编辑页只编辑工作态）。 */
     hideVersionSelect?: boolean
+    /** 详情页隐藏“工作态”选项，只列已发布版本（dev-20261210-005）。 */
+    hideWorkState?: boolean
     /** 页头状态与依据（任务码 dev-20261205-016）：由抽屉汇总后传入，组件不自行查库。 */
     meta?: {
       state?: string
@@ -84,6 +86,7 @@ const props = withDefaults(
     versionId: 0,
     loading: false,
     hideVersionSelect: false,
+    hideWorkState: false,
     meta: () => ({}),
   }
 )

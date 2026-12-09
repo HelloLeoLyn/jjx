@@ -53,6 +53,7 @@
         :detail="detail"
         :product-id="productId"
         :versions="versionOptions"
+        hide-work-state
         :loading="detailLoading"
         @preview="openExport"
       />
@@ -847,7 +848,10 @@ async function loadVersionOptions() {
   if (!productId.value) return
   try {
     const res: any = await productWorkSpecApi.listVersions(productId.value)
-    versionOptions.value = res?.data || []
+    // 详情只列已发布版本；草稿/待审核不是可查看的历史快照（dev-20261210-005）。
+    versionOptions.value = (res?.data || []).filter(
+      (item: any) => item.status === 'PUBLISHED' || item.status === 'RETIRED'
+    )
   } catch {
     versionOptions.value = []
   }

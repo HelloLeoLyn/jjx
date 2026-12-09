@@ -102,37 +102,50 @@
       <el-table-column prop="publishedAt" label="生效时间" width="160" align="center" />
       <el-table-column label="操作" width="330" align="center">
         <template #default="{ row }">
-          <el-button link type="primary" @click="openDetail(row)">快照</el-button>
-          <el-button
-            v-hasPermi="['engineering:spec:edit']"
-            link
-            type="primary"
-            :disabled="
-              blocked || draft.busy.value || draft.dirty.value || publishing || !canStartUpgrade
-            "
-            :title="canStartUpgrade ? '' : '只有当前制定负责人或工程主管可以升级'"
-            @click="upgrade(row)"
-            >从此版升级</el-button
-          >
-          <el-button v-if="showFullPage" link type="primary" @click="emit('openVersion', row.id)"
-            >整页查看</el-button
-          >
-          <el-button
-            v-if="row.status === WorkSpecVersionStatus.RETIRED.value"
-            v-hasPermi="['product:work-spec:publish']"
-            link
-            type="primary"
-            @click="restoreVersion(row)"
-            >恢复</el-button
-          >
-          <el-button
-            v-else
-            v-hasPermi="['product:work-spec:publish']"
-            link
-            type="danger"
-            @click="retireVersion(row)"
-            >停用</el-button
-          >
+          <template v-if="row.status === WorkSpecVersionStatus.DRAFT.value">
+            <el-button link type="primary" @click="continueDraft(row)">继续编辑</el-button>
+            <el-button
+              v-hasPermi="['engineering:spec:edit']"
+              link
+              type="danger"
+              :disabled="blocked || draft.busy.value || draft.dirty.value || publishing"
+              @click="discardDraftRow(row)"
+              >放弃草稿</el-button
+            >
+          </template>
+          <template v-else>
+            <el-button link type="primary" @click="openDetail(row)">快照</el-button>
+            <el-button
+              v-hasPermi="['engineering:spec:edit']"
+              link
+              type="primary"
+              :disabled="
+                blocked || draft.busy.value || draft.dirty.value || publishing || !canStartUpgrade
+              "
+              :title="canStartUpgrade ? '' : '只有当前制定负责人或工程主管可以升级'"
+              @click="upgrade(row)"
+              >从此版升级</el-button
+            >
+            <el-button v-if="showFullPage" link type="primary" @click="emit('openVersion', row.id)"
+              >整页查看</el-button
+            >
+            <el-button
+              v-if="row.status === WorkSpecVersionStatus.RETIRED.value"
+              v-hasPermi="['product:work-spec:publish']"
+              link
+              type="primary"
+              @click="restoreVersion(row)"
+              >恢复</el-button
+            >
+            <el-button
+              v-else
+              v-hasPermi="['product:work-spec:publish']"
+              link
+              type="danger"
+              @click="retireVersion(row)"
+              >停用</el-button
+            >
+          </template>
         </template>
       </el-table-column>
       <template #empty>尚未定版</template>
