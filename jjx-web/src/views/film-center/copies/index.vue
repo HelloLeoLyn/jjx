@@ -906,6 +906,23 @@ defineExpose({
 .issue-form {
   margin-bottom: 8px;
 }
+/* 产品分组与表单内容列对齐（label-width 96px）；窄屏只换行，不横向滚动。 */
+.issue-product-group {
+  margin-left: 96px;
+  margin-bottom: 18px;
+  min-width: 0;
+}
+.issue-product-group:last-child {
+  margin-bottom: 0;
+}
+.issue-product-group .el-checkbox-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+.issue-product-group :deep(.el-checkbox) {
+  margin-right: 0;
+}
 .unit {
   margin-left: 8px;
 }
