@@ -19,8 +19,8 @@ public class InkBatchRepository {
     public record Batch(long id, int revision, InkBatchStatus status, ObjectNode content) {}
 
     public Batch lock(long id) {
-        List<Batch> rows = jdbc.query("SELECT batch_id,revision,status,content_json,tank_no,color_no,remaining_grams,product_id,source_type,source_id,source_no,source_process FROM ink_batch WHERE batch_id=? FOR UPDATE",
-            (rs, n) -> {var value=parse(rs.getString(4));value.put("tankNo",rs.getString(5));value.put("colorNo",rs.getString(6));value.put("status",rs.getString(3));value.put("remainingGrams",rs.getBigDecimal(7));putLinkage(value,rs);return new Batch(rs.getLong(1),rs.getInt(2),InkBatchStatus.valueOf(rs.getString(3)),value);},id);
+        List<Batch> rows = jdbc.query("SELECT batch_id,revision,status,content_json,tank_no,color_no,remaining_grams,product_id,source_type,source_id,source_no,source_process,batch_no FROM ink_batch WHERE batch_id=? FOR UPDATE",
+            (rs, n) -> {var value=parse(rs.getString(4));value.put("tankNo",rs.getString(5));value.put("colorNo",rs.getString(6));value.put("status",rs.getString(3));value.put("remainingGrams",rs.getBigDecimal(7));if(rs.getString(13)!=null)value.put("batchNo",rs.getString(13));putLinkage(value,rs);return new Batch(rs.getLong(1),rs.getInt(2),InkBatchStatus.valueOf(rs.getString(3)),value);},id);
         if(rows.isEmpty()) throw new BusinessException(404,"油墨调配记录不存在");
         Batch batch=rows.getFirst();
         var materials=json.createArrayNode();
@@ -32,8 +32,8 @@ public class InkBatchRepository {
     }
 
     public long create(ObjectNode value, String actor) {
-        jdbc.update("INSERT INTO ink_batch(tank_no,color_no,product_id,source_type,source_id,source_no,source_process,status,remaining_grams,revision,content_json,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?,NOW(3),NOW(3))",
-            value.path("tankNo").asText(),value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),
+        jdbc.update("INSERT INTO ink_batch(tank_no,batch_no,color_no,product_id,source_type,source_id,source_no,source_process,status,remaining_grams,revision,content_json,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?,NOW(3),NOW(3))",
+            value.path("tankNo").asText(),value.path("batchNo").asText(),value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),
             longOrNull(value,"sourceId"),textOrNull(value,"sourceNo"),textOrNull(value,"sourceProcess"),
             value.path("status").asText(),value.path("remainingGrams").decimalValue(),metadata(value),actor,actor);
         Long id=jdbc.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
@@ -76,7 +76,7 @@ public class InkBatchRepository {
     }
 
     private String metadata(ObjectNode value) {
-        ObjectNode copy=value.deepCopy();copy.remove(java.util.List.of("materials","totalGrams","tankNo","colorNo","status","remainingGrams",
+        ObjectNode copy=value.deepCopy();copy.remove(java.util.List.of("materials","totalGrams","tankNo","batchNo","colorNo","status","remainingGrams",
                 "productId","productName","sourceType","sourceId","sourceNo","sourceProcess"));return copy.toString();
     }
 

@@ -1,20 +1,20 @@
 <template>
   <div class="app-container">
-    <el-alert title="一次调配一个罐号；工单登记用墨会自动扣减剩余量，扣到0记为用完，其余情况可手工订正。溶剂说明不计入配方总重，需计量时录入原料行。" type="info" :closable="false" />
+    <el-alert title="一次调配一个油墨位置；工单登记用墨会自动扣减剩余量，扣到0记为用完，其余情况可手工订正。溶剂说明不计入配方总重，需计量时录入原料行。" type="info" :closable="false" />
     <el-alert v-if="productFilter" type="info" :closable="false" class="product-filter-tip">
       当前仅显示产品{{ productFilterLabel }}的调配记录。
       <el-button link type="primary" @click="clearProductFilter">查看全部</el-button>
     </el-alert>
     <el-form inline @submit.prevent="load(1)">
-      <el-form-item label="罐号/色号"><el-input v-model="keyword" clearable /></el-form-item>
+      <el-form-item label="油墨位置/色号"><el-input v-model="keyword" clearable /></el-form-item>
       <el-button :loading="loading" @click="load(1)">查询</el-button>
       <el-button v-if="canEdit" type="primary" @click="open()">新建调配</el-button>
     </el-form>
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
     <el-table :data="rows" v-loading="loading" border>
-      <el-table-column prop="tankNo" label="罐号" /><el-table-column prop="colorNo" label="色号" />
+      <el-table-column prop="batchNo" label="调配单号" width="140" />
+      <el-table-column prop="tankNo" label="油墨位置" /><el-table-column prop="colorNo" label="色号" />
       <el-table-column prop="machineType" label="机种" />
-      <el-table-column prop="location" label="存放位置" width="140" show-overflow-tooltip />
       <el-table-column label="产品" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ row.productName || '-' }}</template></el-table-column>
       <el-table-column label="来源" min-width="150"><template #default="{ row }"><el-tag v-if="row.sourceType" :type="InkSourceTypeEnum.getTagProps(row.sourceType).type">{{ InkSourceTypeEnum.getLabel(row.sourceType) }}</el-tag><span v-if="row.sourceNo"> {{ row.sourceNo }}</span><span v-else>-</span></template></el-table-column>
       <el-table-column prop="worker" label="调墨员" />
@@ -35,7 +35,12 @@
           <el-card shadow="never" class="section">
             <template #header>基本信息</template>
             <el-row :gutter="20">
-              <el-col :span="12"><el-form-item label="罐号" required><el-input v-model="form.tankNo" :disabled="!!editingId" maxlength="64" placeholder="一次调配一个罐号" /></el-form-item></el-col>
+              <el-col v-if="editingId" :span="12"><el-form-item label="调配单号"><el-input :model-value="currentBatchNo" disabled /></el-form-item></el-col>
+              <el-col :span="12">
+                <el-form-item label="油墨位置" required>
+                  <el-autocomplete v-model="form.tankNo" :fetch-suggestions="fetchLocations" :disabled="!!editingId" maxlength="64" clearable style="width: 100%" placeholder="选择最近使用的位置，或直接输入新位置" />
+                </el-form-item>
+              </el-col>
               <el-col :span="12">
                 <el-form-item label="色号" required>
                   <div class="sample-row">
@@ -57,7 +62,6 @@
               </el-col>
               <el-col :span="12"><el-form-item label="产品"><ProductSelector :model-value="form.productId ?? null" valueType="productId" status-scope="active" allow-remote-with-options :options="productOptions" :disabled="readOnly || saving || detailLoading" style="width: 100%" @update:model-value="(value: number | null) => (form.productId = value ?? null)" @change="onProductChange" /></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="机种"><el-input v-model="form.machineType" maxlength="100" placeholder="选择产品后带入机种，可改" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="存放位置"><el-input v-model="form.location" maxlength="200" placeholder="如：油墨柜 A-2 层" /></el-form-item></el-col>
               <el-col v-if="colorHint" :span="24"><el-alert :type="colorHint.type" :title="colorHint.text" :closable="false" show-icon /></el-col>
             </el-row>
           </el-card>
@@ -136,7 +140,7 @@ import { colorSampleApi } from '@/api/engineering/colorSample'
 import { useUserStore } from '@/store/modules/user'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 const user = useUserStore(), canEdit = computed(() => user.hasPermission('engineering:film:edit'))
-const empty = (): InkBatchSave => ({ tankNo: '', colorNo: '', colorSample: '', colorSampleNote: '', machineType: '', location: '', productId: null, sourceType: undefined, sourceId: undefined, sourceNo: '', sourceProcess: '', solvent: '', worker: '', mixedDate: '', remainingGrams: 0, status: InkBatchStatusEnum.AVAILABLE.value, materials: [{ name: '', weight: 1 }] })
+const empty = (): InkBatchSave => ({ tankNo: '', colorNo: '', colorSample: '', colorSampleNote: '', machineType: '', productId: null, sourceType: undefined, sourceId: undefined, sourceNo: '', sourceProcess: '', solvent: '', worker: '', mixedDate: '', remainingGrams: 0, status: InkBatchStatusEnum.AVAILABLE.value, materials: [{ name: '', weight: 1 }] })
 const form = ref(empty()), rows = ref<InkBatch[]>([]), history = ref<NonNullable<InkBatch['history']>>([])
 const productOptions = ref<ProductItem[]>([]), productLoading = ref(false)
 const route = useRoute()
@@ -150,7 +154,7 @@ const productFilterName = computed(() => {
 const productFilterLabel = computed(() =>
   productFilterName.value ? `「${productFilterName.value}」` : ` ID ${productFilter.value}`
 )
-const visible = ref(false), editingId = ref<number>(), readOnly = ref(false), saving = ref(false), detailLoading = ref(false), formError = ref('')
+const visible = ref(false), editingId = ref<number>(), readOnly = ref(false), saving = ref(false), detailLoading = ref(false), formError = ref(''), currentBatchNo = ref('')
 const needSourceNo = computed(() => !!form.value.sourceType && form.value.sourceType !== InkSourceTypeEnum.MANUAL.value)
 const sourceNoPlaceholder = computed(() => (form.value.sourceType === InkSourceTypeEnum.PRODUCTION_ORDER.value ? '生产工单号' : form.value.sourceType === InkSourceTypeEnum.WORK_SPEC.value ? '作业规范版本号' : '可选，无来源时留空'))
 function onProductChange(_value: unknown, product: ProductItem | null) {
@@ -206,7 +210,7 @@ watch(
   }
 )
 async function open(row?: InkBatch, view = false, copying = false) {
-  const current = ++detailGeneration; form.value = empty(); history.value = []; formError.value = ''; detailLoading.value = false; colorHint.value = null
+  const current = ++detailGeneration; form.value = empty(); history.value = []; formError.value = ''; detailLoading.value = false; colorHint.value = null; currentBatchNo.value = ''
   productGeneration++; productLoading.value = false; productOptions.value = []
   editingId.value = copying ? undefined : row?.batchId; readOnly.value = view; visible.value = true
   if (!row) return
@@ -216,8 +220,11 @@ async function open(row?: InkBatch, view = false, copying = false) {
     if (current !== detailGeneration || !visible.value) return
     if (!response.data) throw new Error('调配记录不存在')
     const { batchId, revision, history: audit, ...content } = response.data
+    currentBatchNo.value = response.data.batchNo || ''
+    delete content.location
+    delete content.batchNo
     form.value = { ...content, expectedRevision: revision, reason: '' }; history.value = audit || []
-    if (copying) { form.value.tankNo = ''; form.value.mixedDate = ''; form.value.worker = ''; form.value.location = ''; form.value.expectedRevision = undefined; form.value.status = InkBatchStatusEnum.AVAILABLE.value; form.value.remainingGrams = 0; history.value = [] }
+    if (copying) { form.value.tankNo = ''; currentBatchNo.value = ''; form.value.mixedDate = ''; form.value.worker = ''; form.value.expectedRevision = undefined; form.value.status = InkBatchStatusEnum.AVAILABLE.value; form.value.remainingGrams = 0; history.value = [] }
     void checkColor(form.value.colorNo)
   } catch (cause) { if (current === detailGeneration) formError.value = cause instanceof Error ? cause.message : '读取失败，请关闭后重试' }
   finally { if (current === detailGeneration) detailLoading.value = false }
@@ -231,6 +238,14 @@ async function searchMaterials(query: string, done: (items: any[]) => void) {
     if (current !== materialGeneration) return
     done((response.data?.records || []).map((item: any) => ({ ...item, value: `${item.materialName}（${item.materialCode}）` })))
   } catch { if (current === materialGeneration) done([]) }
+}
+const fetchLocations: AutocompleteFetchSuggestions = (query, done) => { void searchLocations(query, done) }
+async function searchLocations(query: string, done: (items: any[]) => void) {
+  const keyword = query.trim()
+  try {
+    const response = await inkBatchApi.locations()
+    done((response.data || []).map(value => ({ value })).filter((item: { value: string }) => !keyword || item.value.includes(keyword)))
+  } catch { done([]) }
 }
 function selectMaterial(row: InkMaterial, material: any) { row.materialId = material.materialId; row.name = material.materialName }
 function openStylePicker() { stylePickerVisible.value = true; styleKeyword.value = form.value.colorNo || ''; void searchStyles() }
@@ -277,13 +292,13 @@ async function checkColor(colorNo?: string) {
     const response = await inkBatchApi.list({ keyword: value, pageNum: 1, pageSize: 50 })
     const available = (response.data?.records || []).filter((item: InkBatch) => item.colorNo === value && item.status === InkBatchStatusEnum.AVAILABLE.value && Number(item.remainingGrams) > 0)
     colorHint.value = available.length
-      ? { type: 'success', text: `该色号已有 ${available.length} 罐可用油墨：${available.map((item: InkBatch) => item.tankNo).join('、')}` }
+      ? { type: 'success', text: `该色号已有 ${available.length} 个可用油墨位置：${available.map((item: InkBatch) => item.tankNo).join('、')}` }
       : { type: 'warning', text: '该色号暂无可用油墨，不影响本单保存与生产规范展示' }
   } catch { colorHint.value = null }
 }
 async function save() {
   if (saving.value || detailLoading.value) return
-  if (!form.value.tankNo.trim() || !form.value.colorNo.trim() || !form.value.worker.trim() || !form.value.mixedDate) { ElMessage.warning('请填写罐号、色号、调墨员和日期'); return }
+  if (!form.value.tankNo.trim() || !form.value.colorNo.trim() || !form.value.worker.trim() || !form.value.mixedDate) { ElMessage.warning('请填写油墨位置、色号、调墨员和日期'); return }
   if (needSourceNo.value && !String(form.value.sourceNo || '').trim()) { ElMessage.warning('生产工单/作业规范来源必须填写来源单号'); return }
   saving.value = true
   try { if (editingId.value) await inkBatchApi.update(editingId.value, form.value); else await inkBatchApi.create(form.value); ElMessage.success('调配记录已保存'); visible.value = false; await load(page.value) }

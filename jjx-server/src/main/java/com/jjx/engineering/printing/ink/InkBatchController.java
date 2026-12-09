@@ -25,6 +25,10 @@ public class InkBatchController {
         if(productId<=0) throw new com.jjx.common.exception.BusinessException("产品无效");
         return Result.success(query.printRecords(productId));
     }
+    @GetMapping("/locations") @SaCheckPermission("engineering:film:view")
+    public Result<List<String>> recentLocations(@RequestParam(defaultValue="20") int limit) {
+        return Result.success(query.recentLocations(limit));
+    }
     @GetMapping("/{id}") @SaCheckPermission("engineering:film:view")
     public Result<?> detail(@PathVariable long id) {return Result.success(query.detail(id));}
     @PostMapping @SaCheckPermission("engineering:film:edit")

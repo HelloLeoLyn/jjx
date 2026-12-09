@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.system.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
@@ -11,7 +12,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 @Service
@@ -20,25 +23,39 @@ public class InkBatchService {
     private final InkBatchRepository repository;
     private final InkBatchQuery query;
     private final ObjectMapper json;
+    private final RedisSequenceService sequences;
 
     public static String color(String value) {return value==null?"":value.trim().toUpperCase(Locale.ROOT);}
 
     @Transactional(rollbackFor=Exception.class)
     public ObjectNode create(InkBatchCommands.Save input) {
         ObjectNode value=normalize(input,json.createObjectNode());
+        value.put("batchNo",nextBatchNo());
         audit(value,null,input.reason());
         try {return query.detail(repository.create(value,SecurityUtils.getUsername()));}
-        catch(DuplicateKeyException error) {throw new BusinessException("罐号已存在，请使用新的罐号");}
+        catch(DuplicateKeyException error) {
+            String detail=error.getMessage()==null?"":error.getMessage();
+            if(detail.contains("uk_ink_batch_tank")) throw new BusinessException("油墨位置已存在，请使用新的油墨位置");
+            throw new BusinessException("调配单号生成冲突，请重试");
+        }
+    }
+
+    /** 调配单号沿用业务编号序列：INK- + yyMM + '-' + 4 位月流水；存量按最大号+1 兜底，创建后只读。 */
+    String nextBatchNo() {
+        String prefix="INK-"+LocalDate.now().format(DateTimeFormatter.ofPattern("yyMM"))+"-";
+        long floor=query.nextBatchSequenceFloor(prefix);
+        return sequences.generateBusinessNumberByType("INK_BATCH","INK-","yyMM'-'",4,floor);
     }
 
     @Transactional(rollbackFor=Exception.class)
     public ObjectNode update(long id,InkBatchCommands.Save input) {
         var before=repository.lock(id);
         if(input.expectedRevision()==null||input.expectedRevision()!=before.revision()) throw new BusinessException(409,"调配记录已变化，请刷新后重试");
-        if(before.status()==InkBatchStatus.VOID) throw new BusinessException("已作废调配记录不能修改，请另建新罐");
+        if(before.status()==InkBatchStatus.VOID) throw new BusinessException("已作废调配记录不能修改，请另建新调配记录");
         if(input.reason()==null||input.reason().isBlank()) throw new BusinessException("请填写修改原因");
         ObjectNode value=normalize(input,before.content());
-        if(!value.path("tankNo").asText().equals(before.content().path("tankNo").asText())) throw new BusinessException("罐号不能修改，复制配方请新建罐号");
+        value.put("batchNo",before.content().path("batchNo").asText());
+        if(!value.path("tankNo").asText().equals(before.content().path("tankNo").asText())) throw new BusinessException("油墨位置不能修改，如需换位置请新建调配记录");
         audit(value,before.content(),input.reason());
         repository.update(before,value,SecurityUtils.getUsername());
         return query.detail(id);
@@ -51,13 +68,12 @@ public class InkBatchService {
     private ObjectNode normalize(InkBatchCommands.Save input,JsonNode previous) {
         if(input==null) throw new BusinessException("调配内容不能为空");
         ObjectNode value=json.createObjectNode();
-        value.put("tankNo",text(input.tankNo(),64,"罐号",true));
+        value.put("tankNo",text(input.tankNo(),64,"油墨位置",true));
         value.put("colorNo",color(text(input.colorNo(),100,"色号",true)));
         value.put("colorSample",text(input.colorSample(),500,"色样",false));
         // 色样拆两栏：colorSample 只存屏幕色值/图片地址；说明单独存，自动带出色值时不会冲掉说明。
         value.put("colorSampleNote",text(input.colorSampleNote(),500,"色样说明",false));
         value.put("machineType",text(input.machineType(),100,"机种",false));
-        value.put("location",text(input.location(),200,"存放位置",false));
         // 114A：机种即产品；存 product_id，机种文本留作打印快照。
         if(input.productId()!=null) {
             if(input.productId()<=0) throw new BusinessException("产品无效");

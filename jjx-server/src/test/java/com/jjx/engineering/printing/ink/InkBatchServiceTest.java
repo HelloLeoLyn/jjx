@@ -2,21 +2,24 @@ package com.jjx.engineering.printing.ink;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.framework.common.RedisSequenceService;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class InkBatchServiceTest {
     final ObjectMapper json=new ObjectMapper();
     final InkBatchRepository repository=mock(InkBatchRepository.class);
     final InkBatchQuery query=mock(InkBatchQuery.class);
-    final InkBatchService service=new InkBatchService(repository,query,json);
+    final RedisSequenceService sequences=mock(RedisSequenceService.class);
+    final InkBatchService service=new InkBatchService(repository,query,json,sequences);
     InkBatchCommands.Save input(BigDecimal remaining,InkBatchStatus status,List<InkBatchCommands.Material> materials) {
-        return new InkBatchCommands.Save("T01"," c001 ","#112233","","A","油墨柜A-1",null,null,null,null,null,"溶剂说明","调墨员",LocalDate.of(2026,12,2),remaining,status,1,"纠正",materials);
+        return new InkBatchCommands.Save("T01"," c001 ","#112233","","A",null,null,null,null,null,"溶剂说明","调墨员",LocalDate.of(2026,12,2),remaining,status,1,"纠正",materials);
     }
     List<InkBatchCommands.Material> recipe() {return List.of(new InkBatchCommands.Material(null,"黑墨",new BigDecimal("1")),new InkBatchCommands.Material(null,"白墨",new BigDecimal("2")));}
     @Test void recipeHasOneCalculationAndZeroRemainingIsExhausted() {
@@ -32,6 +35,18 @@ class InkBatchServiceTest {
         assertThrows(BusinessException.class,()->service.normalize(input(BigDecimal.ONE,null,List.of(new InkBatchCommands.Material(null,"原料",BigDecimal.ZERO)))));
         when(query.materialNames(Set.of(99L))).thenReturn(Map.of());
         assertThrows(BusinessException.class,()->service.normalize(input(BigDecimal.ONE,null,List.of(new InkBatchCommands.Material(99L,"伪造物料",BigDecimal.ONE)))));
+    }
+    @Test void blankOilLocationIsRejectedAndLegacyLocationIsNotPersisted() {
+        var blank=new InkBatchCommands.Save("  ","C1","","","",null,null,null,null,null,"","调墨员",LocalDate.of(2026,12,2),BigDecimal.ONE,null,1,"纠正",recipe());
+        var error=assertThrows(BusinessException.class,()->service.normalize(blank));
+        assertTrue(error.getMessage().contains("油墨位置"));
+        assertFalse(service.normalize(input(BigDecimal.ONE,null,recipe())).has("location"));
+    }
+    @Test void batchNoComesFromBusinessNumberSequenceAfterExistingFloor() {
+        when(query.nextBatchSequenceFloor(anyString())).thenReturn(8L);
+        when(sequences.generateBusinessNumberByType(anyString(),anyString(),anyString(),anyInt(),anyLong())).thenReturn("INK-2612-0008");
+        assertEquals("INK-2612-0008",service.nextBatchNo());
+        verify(sequences).generateBusinessNumberByType("INK_BATCH","INK-","yyMM'-'",4,8L);
     }
     @Test void specSaveIgnoresNewSelectionAndDoesNotInheritLegacyTanks() throws Exception {
         var old=json.readTree("{\"inkBatches\":[{\"batchId\":1,\"tankNo\":\"历史罐\"}]}");

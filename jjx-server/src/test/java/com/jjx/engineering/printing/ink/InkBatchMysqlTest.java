@@ -2,6 +2,7 @@ package com.jjx.engineering.printing.ink;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.system.utils.SecurityUtils;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -12,6 +13,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 /** 真实MySQL连接内临时表，不修改正式业务表/库存；连接关闭自动销毁。 */
@@ -21,20 +23,25 @@ class InkBatchMysqlTest {
     JdbcTemplate jdbc;
     InkBatchService service;
     InkBatchQuery query;
+    RedisSequenceService sequences;
     ObjectMapper json=new ObjectMapper();
     org.mockito.MockedStatic<SecurityUtils> security;
     @BeforeEach void setup() throws Exception {
         source=new SingleConnectionDataSource(DriverManager.getConnection("jdbc:mysql://127.0.0.1:3306/jjx_erp_db?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8",System.getenv().getOrDefault("DB_USER","root"),System.getenv().getOrDefault("DB_PASS","123456")),true);
         jdbc=new JdbcTemplate(source);
-        jdbc.execute("CREATE TEMPORARY TABLE ink_batch(batch_id BIGINT AUTO_INCREMENT PRIMARY KEY,tank_no VARCHAR(64) UNIQUE,color_no VARCHAR(100),product_id BIGINT,source_type VARCHAR(24),source_id BIGINT,source_no VARCHAR(64),source_process VARCHAR(200),status VARCHAR(24),remaining_grams DECIMAL(15,3),revision INT,content_json JSON,create_by VARCHAR(64),update_by VARCHAR(64),create_time DATETIME(3),update_time DATETIME(3)) COLLATE utf8mb4_unicode_ci");
+        jdbc.execute("CREATE TEMPORARY TABLE ink_batch(batch_id BIGINT AUTO_INCREMENT PRIMARY KEY,tank_no VARCHAR(64) UNIQUE,batch_no VARCHAR(32) UNIQUE,color_no VARCHAR(100),product_id BIGINT,source_type VARCHAR(24),source_id BIGINT,source_no VARCHAR(64),source_process VARCHAR(200),status VARCHAR(24),remaining_grams DECIMAL(15,3),revision INT,content_json JSON,create_by VARCHAR(64),update_by VARCHAR(64),create_time DATETIME(3),update_time DATETIME(3)) COLLATE utf8mb4_unicode_ci");
         jdbc.execute("CREATE TEMPORARY TABLE ink_batch_material(id BIGINT AUTO_INCREMENT PRIMARY KEY,batch_id BIGINT,line_no INT,material_id BIGINT,material_name VARCHAR(200),weight_grams DECIMAL(15,3),UNIQUE(batch_id,line_no))");
-        query=new InkBatchQuery(jdbc,json);service=new InkBatchService(new InkBatchRepository(jdbc,json),query,json);
+        sequences=mock(RedisSequenceService.class);
+        var nextNumber=new java.util.concurrent.atomic.AtomicInteger();
+        when(sequences.generateBusinessNumberByType(anyString(),anyString(),anyString(),anyInt(),anyLong()))
+            .thenAnswer(call->String.format("INK-2612-%04d",nextNumber.incrementAndGet()));
+        query=new InkBatchQuery(jdbc,json);service=new InkBatchService(new InkBatchRepository(jdbc,json),query,json,sequences);
         security=mockStatic(SecurityUtils.class);security.when(SecurityUtils::getUsername).thenReturn("ink-test");
         security.when(()->SecurityUtils.hasPermission("engineering:film:view")).thenReturn(true);
     }
     @AfterEach void close() {if(security!=null)security.close();if(source!=null)source.destroy();}
     InkBatchCommands.Save input(String tank,InkBatchStatus status,BigDecimal remaining,int revision) {
-        return new InkBatchCommands.Save(tank,"C1","#000000","","A","油墨柜A-2",null,null,null,null,null,"溶剂","测试员",LocalDate.of(2026,12,2),remaining,status,revision,"盘点纠正",List.of(new InkBatchCommands.Material(null,"原料一",BigDecimal.ONE),new InkBatchCommands.Material(null,"原料二",new BigDecimal("2"))));
+        return new InkBatchCommands.Save(tank,"C1","#000000","","A",null,null,null,null,null,"溶剂","测试员",LocalDate.of(2026,12,2),remaining,status,revision,"盘点纠正",List.of(new InkBatchCommands.Material(null,"原料一",BigDecimal.ONE),new InkBatchCommands.Material(null,"原料二",new BigDecimal("2"))));
     }
     @Test void printRecordsKeepProductOrderAndCompleteMaterials() {
         jdbc.execute("CREATE TEMPORARY TABLE product(product_id BIGINT PRIMARY KEY,product_name VARCHAR(100))");
@@ -54,14 +61,27 @@ class InkBatchMysqlTest {
     }
     @Test void uniqueTankRecipeAndAuditPersistAndStaleRevisionCannotOverwrite() throws Exception {
         var first=service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.TEN,0));long id=first.path("batchId").asLong();
-        assertEquals(2,first.path("materials").size());assertEquals("油墨柜A-2",first.path("location").asText());assertEquals(1,query.available(Set.of("C1")).get("C1"));
+        assertEquals(2,first.path("materials").size());assertEquals("INK-2612-0001",first.path("batchNo").asText());assertFalse(first.has("location"));assertEquals(1,query.available(Set.of("C1")).get("C1"));
         assertThrows(BusinessException.class,()->service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.TEN,0)));
         var updated=service.update(id,input("T1",InkBatchStatus.EXHAUSTED,BigDecimal.ZERO,1));
+        assertEquals("INK-2612-0001",updated.path("batchNo").asText());assertFalse(updated.has("location"));
         assertEquals(2,updated.path("revision").asInt());assertEquals(2,updated.path("history").size());assertTrue(query.available(Set.of("C1")).isEmpty());
         assertThrows(BusinessException.class,()->service.update(id,input("T1",InkBatchStatus.AVAILABLE,BigDecimal.ONE,1)));
         assertThrows(BusinessException.class,()->service.update(id,input("OTHER",InkBatchStatus.AVAILABLE,BigDecimal.ONE,2)));
         assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch_material WHERE batch_id=?",Integer.class,id));
         assertFalse(json.readTree(jdbc.queryForObject("SELECT content_json FROM ink_batch WHERE batch_id=?",String.class,id)).has("materials"));
+    }
+    @Test void blankOilLocationIsRejectedAndBatchNoCannotChangeOnUpdate() {
+        var first=service.create(input("T9",InkBatchStatus.AVAILABLE,BigDecimal.ONE,0));long id=first.path("batchId").asLong();
+        assertThrows(BusinessException.class,()->service.create(input("   ",InkBatchStatus.AVAILABLE,BigDecimal.ONE,0)));
+        var updated=service.update(id,input("T9",InkBatchStatus.EXHAUSTED,BigDecimal.ZERO,1));
+        assertEquals(first.path("batchNo").asText(),updated.path("batchNo").asText());
+        assertEquals(first.path("batchNo").asText(),jdbc.queryForObject("SELECT batch_no FROM ink_batch WHERE batch_id=?",String.class,id));
+    }
+    @Test void recentLocationsListsLatestPositions() {
+        service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.ONE,0));
+        service.create(input("T2",InkBatchStatus.AVAILABLE,BigDecimal.ONE,0));
+        assertEquals(List.of("T2","T1"),query.recentLocations(10));
     }
     @Test void specSaveNeverBindsTanksAndAlternativeStillSatisfiesColorDemand() throws Exception {
         var first=service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.ONE,0));long id=first.path("batchId").asLong();

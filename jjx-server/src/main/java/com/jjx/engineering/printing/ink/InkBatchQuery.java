@@ -26,7 +26,7 @@ public class InkBatchQuery {
         if(productId!=null&&productId>0) {where+=" AND product_id=?";args.add(productId);}
         Long total=jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch"+where,Long.class,args.toArray());
         args.add(size);args.add((page-1)*size);
-        var records=jdbc.query("SELECT batch_id,revision,content_json,tank_no,color_no,status,remaining_grams,product_id,source_type,source_id,source_no,source_process FROM ink_batch"+where+" ORDER BY batch_id DESC LIMIT ? OFFSET ?",
+        var records=jdbc.query("SELECT batch_id,revision,content_json,tank_no,color_no,status,remaining_grams,product_id,source_type,source_id,source_no,source_process,batch_no FROM ink_batch"+where+" ORDER BY batch_id DESC LIMIT ? OFFSET ?",
             (rs,n)-> read(rs),args.toArray());
         records.forEach(value->value.remove("history"));
         fillProductNames(records);
@@ -34,7 +34,7 @@ public class InkBatchQuery {
     }
 
     public ObjectNode detail(long id) {
-        var rows=jdbc.query("SELECT batch_id,revision,content_json,tank_no,color_no,status,remaining_grams,product_id,source_type,source_id,source_no,source_process FROM ink_batch WHERE batch_id=?",(rs,n)->read(rs),id);
+        var rows=jdbc.query("SELECT batch_id,revision,content_json,tank_no,color_no,status,remaining_grams,product_id,source_type,source_id,source_no,source_process,batch_no FROM ink_batch WHERE batch_id=?",(rs,n)->read(rs),id);
         if(rows.isEmpty()) throw new BusinessException(404,"油墨调配记录不存在");
         var value=rows.getFirst();var materials=json.createArrayNode();
         jdbc.query("SELECT material_id,material_name,weight_grams FROM ink_batch_material WHERE batch_id=? ORDER BY line_no",rs->{var item=materials.addObject();if(rs.getObject(1)!=null)item.put("materialId",rs.getLong(1));item.put("name",rs.getString(2));item.put("weight",rs.getBigDecimal(3));},id);
@@ -45,7 +45,7 @@ public class InkBatchQuery {
 
     /** 打印读模型：按产品索引查调配记录，再批量 IN 读取原料，不逐罐回表。 */
     public List<ObjectNode> printRecords(long productId) {
-        var records=jdbc.query("SELECT batch_id,revision,content_json,tank_no,color_no,status,remaining_grams,product_id,source_type,source_id,source_no,source_process FROM ink_batch WHERE product_id=? ORDER BY batch_id",
+        var records=jdbc.query("SELECT batch_id,revision,content_json,tank_no,color_no,status,remaining_grams,product_id,source_type,source_id,source_no,source_process,batch_no FROM ink_batch WHERE product_id=? ORDER BY batch_id",
             (rs,n)->read(rs),productId);
         if(records.isEmpty()) return records;
         var materials=new HashMap<Long,ArrayNode>();
@@ -65,6 +65,17 @@ public class InkBatchQuery {
         for(var record:records) InkBatchRecipe.enrich(record,materials.get(record.path("batchId").asLong()));
         fillProductNames(records);
         return records;
+    }
+
+    /** 存量兜底：当前月份已有单号的最大流水+1；空表返回 0，交由编号规则从 1 起。 */
+    public long nextBatchSequenceFloor(String prefix) {
+        Long max=jdbc.queryForObject("SELECT MAX(CAST(SUBSTRING_INDEX(batch_no,'-',-1) AS UNSIGNED)) FROM ink_batch WHERE batch_no LIKE ?",Long.class,prefix+"%");
+        return max==null?0L:max+1;
+    }
+
+    /** 最近使用的油墨位置：只查主表，按最近一次调配倒序。 */
+    public java.util.List<String> recentLocations(int limit) {
+        return jdbc.queryForList("SELECT tank_no FROM ink_batch GROUP BY tank_no ORDER BY MAX(batch_id) DESC LIMIT ?",String.class,Math.max(1,Math.min(50,limit)));
     }
 
     /** 单个产品名（机种快照用，单表查询）。 */
@@ -150,7 +161,7 @@ public class InkBatchQuery {
 
     private static String marks(int size) { return String.join(",",Collections.nCopies(size,"?")); }
     private ObjectNode read(java.sql.ResultSet rs) throws java.sql.SQLException {
-        var value=parse(rs.getString(3));value.put("batchId",rs.getLong(1));value.put("revision",rs.getInt(2));value.put("tankNo",rs.getString(4));value.put("colorNo",rs.getString(5));value.put("status",rs.getString(6));value.put("remainingGrams",rs.getBigDecimal(7));InkBatchRepository.putLinkage(value,rs);return value;
+        var value=parse(rs.getString(3));value.put("batchId",rs.getLong(1));value.put("revision",rs.getInt(2));value.put("tankNo",rs.getString(4));value.put("colorNo",rs.getString(5));value.put("status",rs.getString(6));value.put("remainingGrams",rs.getBigDecimal(7));if(rs.getString(13)!=null)value.put("batchNo",rs.getString(13));InkBatchRepository.putLinkage(value,rs);return value;
     }
     private ObjectNode parse(String raw) {
         try { return (ObjectNode)json.readTree(raw); }

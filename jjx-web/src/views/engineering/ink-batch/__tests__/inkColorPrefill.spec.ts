@@ -6,13 +6,13 @@ import { InkSourceTypeEnum } from '@/enums/product/inkBatch'
 const mocks = vi.hoisted(() => ({
   route: { query: {} as Record<string, string> },
   router: { push: vi.fn(), replace: vi.fn() },
-  samples: vi.fn(), list: vi.fn(), detail: vi.fn(), create: vi.fn(), update: vi.fn(), styles: vi.fn(), productInfo: vi.fn(),
+  samples: vi.fn(), list: vi.fn(), detail: vi.fn(), create: vi.fn(), update: vi.fn(), locations: vi.fn(), styles: vi.fn(), productInfo: vi.fn(),
   message: { warning: vi.fn(), error: vi.fn(), success: vi.fn() },
 }))
 vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()), useRoute: () => mocks.route, useRouter: () => mocks.router }))
 vi.mock('@/store/modules/user', () => ({ useUserStore: () => ({ hasPermission: () => true }) }))
 vi.mock('@/api/engineering/colorSample', () => ({ colorSampleApi: { list: mocks.samples } }))
-vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: mocks.list, detail: mocks.detail, create: mocks.create, update: mocks.update } }))
+vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: mocks.list, detail: mocks.detail, create: mocks.create, update: mocks.update, locations: mocks.locations } }))
 vi.mock('@/api/inventory/material', () => ({ materialApi: { search: vi.fn() } }))
 vi.mock('@/api/product/film', () => ({ filmModelApi: { styles: mocks.styles } }))
 vi.mock('@/api/product', () => ({ productApi: { info: mocks.productInfo } }))
@@ -51,6 +51,7 @@ beforeEach(() => {
   mocks.list.mockReset().mockResolvedValue({ data: { records: [], total: 0 } })
   mocks.create.mockReset().mockResolvedValue({ data: {} })
   mocks.detail.mockReset()
+  mocks.locations.mockReset().mockResolvedValue({ data: ['A-1 油墨柜', 'B-2 层板'] })
   mocks.productInfo.mockReset().mockResolvedValue({ data: { productId: 3, productCode: 'P003', productName: '产品三', machineModel: 'M-003' } })
 })
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
@@ -185,5 +186,26 @@ describe('油墨调配页面色号带出', () => {
     else w.unmount()
     old.resolve({ data: [{ code: 'RED', hex: '#FF0000' }] }); await flushPromises()
     expect(original.colorSample).toBe(''); expect(s.form.colorSample).toBe('')
+  })
+
+  it('油墨位置下拉列出最近使用并支持手输新位置，保存不再带旧存放位置', async () => {
+    const w = render(); const s = state(w); await s.open()
+    const items: any[] = []
+    await s.searchLocations('A', (rows: any[]) => items.push(...rows))
+    expect(mocks.locations).toHaveBeenCalled()
+    expect(items.map(item => item.value)).toEqual(['A-1 油墨柜'])
+    Object.assign(s.form, { colorNo: 'C1', tankNo: '新位置C-3', worker: '测试员', mixedDate: '2026-12-03' })
+    await s.save()
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ tankNo: '新位置C-3' }))
+    expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('location')
+  })
+  it('详情显示只读调配单号', async () => {
+    mocks.detail.mockResolvedValue({ data: {
+      batchId: 9, revision: 1, batchNo: 'INK-2612-0009', tankNo: 'T1', colorNo: 'C1', colorSample: '', machineType: '',
+      solvent: '', worker: '测试员', mixedDate: '2026-12-01', remainingGrams: 1, status: 'AVAILABLE', materials: [{ name: '原料一', weight: 1 }],
+    } })
+    const w = render(); const s = state(w)
+    await s.open({ batchId: 9 } as any, true); await flushPromises()
+    expect(s.currentBatchNo).toBe('INK-2612-0009')
   })
 })
