@@ -376,7 +376,6 @@
 
         <div class="drawer-actions">
           <el-button type="primary" plain @click="openTrace">整链追溯</el-button>
-          <el-button @click="goPlates">去晒版</el-button>
         </div>
       </template>
     </el-drawer>
@@ -1009,15 +1008,6 @@ function openTrace() {
   filmCenterStore.ui.focusCopyId = String(copy.copyId)
   detailVisible.value = false
   go('/film-center/trace')
-}
-
-function goPlates() {
-  const copy = activeCopy.value
-  if (!copy) return
-  filmCenterStore.ui.focusProductId = String(copy.covers[0]?.productId || '')
-  filmCenterStore.ui.focusCopyId = String(copy.copyId)
-  detailVisible.value = false
-  go('/film-center/plates')
 }
 
 onMounted(async () => {
