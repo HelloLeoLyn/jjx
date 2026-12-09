@@ -69,7 +69,7 @@
           <el-card shadow="never" class="section">
             <template #header>调配信息</template>
             <el-row :gutter="20">
-              <el-col :span="12"><el-form-item label="调墨员" required><el-input v-model="form.worker" maxlength="100" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="调墨员" required><el-input v-model="form.worker" maxlength="100" disabled title="当前操作员，不可修改" /></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="调墨日期" required><el-date-picker v-model="form.mixedDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="剩余(g)" required><el-input-number v-model="form.remainingGrams" :min="0" :precision="3" style="width: 100%" /></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="状态"><el-select v-model="form.status" style="width: 100%"><el-option v-for="item in InkBatchStatusEnum.items" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
@@ -140,7 +140,15 @@ import { colorSampleApi } from '@/api/engineering/colorSample'
 import { useUserStore } from '@/store/modules/user'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 const user = useUserStore(), canEdit = computed(() => user.hasPermission('engineering:film:edit'))
-const empty = (): InkBatchSave => ({ tankNo: '', colorNo: '', colorSample: '', colorSampleNote: '', machineType: '', productId: null, sourceType: undefined, sourceId: undefined, sourceNo: '', sourceProcess: '', solvent: '', worker: '', mixedDate: '', remainingGrams: 0, status: InkBatchStatusEnum.AVAILABLE.value, materials: [{ name: '', weight: 1 }] })
+function todayText() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+/** 调墨员固定为当前登录人，弹窗里不可改（任务 dev-20261209-038）。 */
+function currentOperator() {
+  return user.nickName || user.userName || ''
+}
+const empty = (): InkBatchSave => ({ tankNo: '', colorNo: '', colorSample: '', colorSampleNote: '', machineType: '', productId: null, sourceType: undefined, sourceId: undefined, sourceNo: '', sourceProcess: '', solvent: '', worker: currentOperator(), mixedDate: todayText(), remainingGrams: 0, status: InkBatchStatusEnum.AVAILABLE.value, materials: [{ name: '', weight: 1 }] })
 const form = ref(empty()), rows = ref<InkBatch[]>([]), history = ref<NonNullable<InkBatch['history']>>([])
 const productOptions = ref<ProductItem[]>([]), productLoading = ref(false)
 const route = useRoute()
@@ -224,7 +232,7 @@ async function open(row?: InkBatch, view = false, copying = false) {
     delete content.location
     delete content.batchNo
     form.value = { ...content, expectedRevision: revision, reason: '' }; history.value = audit || []
-    if (copying) { form.value.tankNo = ''; currentBatchNo.value = ''; form.value.mixedDate = ''; form.value.worker = ''; form.value.expectedRevision = undefined; form.value.status = InkBatchStatusEnum.AVAILABLE.value; form.value.remainingGrams = 0; history.value = [] }
+    if (copying) { form.value.tankNo = ''; currentBatchNo.value = ''; form.value.mixedDate = todayText(); form.value.worker = currentOperator(); form.value.expectedRevision = undefined; form.value.status = InkBatchStatusEnum.AVAILABLE.value; form.value.remainingGrams = 0; history.value = [] }
     void checkColor(form.value.colorNo)
   } catch (cause) { if (current === detailGeneration) formError.value = cause instanceof Error ? cause.message : '读取失败，请关闭后重试' }
   finally { if (current === detailGeneration) detailLoading.value = false }

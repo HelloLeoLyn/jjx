@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   message: { warning: vi.fn(), error: vi.fn(), success: vi.fn() },
 }))
 vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()), useRoute: () => mocks.route, useRouter: () => mocks.router }))
-vi.mock('@/store/modules/user', () => ({ useUserStore: () => ({ hasPermission: () => true }) }))
+vi.mock('@/store/modules/user', () => ({ useUserStore: () => ({ hasPermission: () => true, nickName: '张三', userName: 'zhangsan' }) }))
 vi.mock('@/api/engineering/colorSample', () => ({ colorSampleApi: { list: mocks.samples } }))
 vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: mocks.list, detail: mocks.detail, create: mocks.create, update: mocks.update, locations: mocks.locations } }))
 vi.mock('@/api/inventory/material', () => ({ materialApi: { search: vi.fn() } }))
@@ -57,6 +57,11 @@ beforeEach(() => {
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
 
 describe('油墨调配页面色号带出', () => {
+  it('新建时调墨员默认当前操作员、调墨日期默认当天', async () => {
+    const w = render(); const s = state(w); await s.open()
+    expect(s.form.worker).toBe('张三')
+    expect(s.form.mixedDate).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+  })
   it.each([InkSourceTypeEnum.PRODUCTION_ORDER.value, InkSourceTypeEnum.WORK_SPEC.value])('从%s预填打开即带出色样，保留来源资料', async sourceType => {
     mocks.route.query = { create: '1', colorNo: 'RED', productId: '3', sourceId: '9', sourceNo: 'QA-SOURCE', sourceType }
     const w = render(); await flushPromises(); const s = state(w)
