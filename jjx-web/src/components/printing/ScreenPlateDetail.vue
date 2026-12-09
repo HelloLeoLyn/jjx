@@ -22,14 +22,7 @@
     </el-descriptions>
 
     <div class="detail-title">覆盖色版（本次实际覆盖 {{ covers.length }} 行）</div>
-    <el-table :data="covers" border size="small">
-      <el-table-column prop="productLabel" label="产品" min-width="140" />
-      <el-table-column prop="styleNo" label="色版号" width="120" />
-      <el-table-column prop="name" label="名称" width="100" />
-      <el-table-column prop="colorNo" label="色号" width="90" />
-      <el-table-column prop="versionLabel" label="来源版本" width="90" align="center" />
-    </el-table>
-    <p v-if="!covers.length" class="muted">来源快照缺失，无法解析覆盖色版。</p>
+    <CoverageStyleTable :rows="covers" version-label="来源版本" empty-text="来源快照缺失，无法解析覆盖色版。" />
 
     <div class="detail-title">来源底片</div>
     <el-table :data="sourceRows" border size="small">
@@ -71,6 +64,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { ScreenPlateStatusEnum } from '@/enums/engineering/resource'
+import CoverageStyleTable from './CoverageStyleTable.vue'
 
 const props = withDefaults(defineProps<{
   plate: any

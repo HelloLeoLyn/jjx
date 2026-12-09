@@ -346,14 +346,7 @@
         </div>
 
         <h4>覆盖色版行</h4>
-        <el-table :data="detailCovers" size="small" border>
-          <el-table-column prop="productLabel" label="产品" min-width="130" />
-          <el-table-column prop="styleNo" label="色版号" width="120" />
-          <el-table-column prop="name" label="名称" width="110" />
-          <el-table-column prop="colorNo" label="色号" width="90" />
-          <el-table-column prop="versionLabel" label="版本" width="76" align="center" />
-        </el-table>
-        <p v-if="!detailCovers.length" class="muted">未记录覆盖色版（历史片缺少来源快照）。</p>
+        <CoverageStyleTable :rows="detailCovers" />
 
         <h4>已晒网版</h4>
         <el-table :data="copyPlates" size="small" border v-loading="platesLoading">
@@ -386,6 +379,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
+import CoverageStyleTable from '@/components/printing/CoverageStyleTable.vue'
 import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
 import FilmSplitDialog from '../components/FilmSplitDialog.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
