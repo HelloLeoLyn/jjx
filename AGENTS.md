@@ -145,3 +145,14 @@ Before writing any new feature, decide where the logic belongs; do not add a bac
 ## Proposals do not override user rules
 
 - An agent proposal, even when approved for implementation, does not silently replace an earlier explicit user rule. Before changing `jjx-docs/standards/CONVENTIONS.md` or another policy source, inspect the rule's history and state any conflict with the existing user rule explicitly for approval.
+
+## 构建与验收资源规矩（2026-12-09 用户定；dev-20261209-022）
+
+2026-12-09 下午多会话同时构建 + 一次全量 vitest + 全项目 vue-tsc 叠加，WSL 被压到 load≈95 并失联（`0x8007274c`）。以下规矩对所有 agent 生效。
+
+- **构建串行**：同一台机器同一时刻只允许一个 Maven 构建；`vitest` 与 `mvn` 不并发。构建命令包一层锁：`flock /tmp/jjx-build.lock bash -c '...'`，让并发进程排队而不是抢内存。
+- **自检 / 验收只跑定向**：`mvn -o test -Dtest=<类名>`、`npx vitest run <具体路径>`。禁止在自检或验收里随手跑全量；全量只在一个明确窗口里由一个人跑一次。
+- **跑前看负载**：`uptime` 的 load 超过核数×1.5，或 `free -g` 可用内存低于 2G 时，不开构建。
+- **`vue-tsc` 不并发**：全项目类型检查接近一次编译成本，只在改动共享组件 / 类型时跑，且排在最后单独跑。
+- **Maven 小堆、别 clean**：`MAVEN_OPTS='-Xmx768m' mvn -o ...`；避免 `mvn clean` 触发全量重编译。
+- **崩了先重启 WSL**：`wsl --shutdown` 清掉残留 java / node 进程再进。当前 `.wslconfig` 未设 `memory` / `processors`（走 WSL2 默认，约宿主内存 50% + 全部核心），因此上面这些软约束是防止压垮机器的唯一防线。
