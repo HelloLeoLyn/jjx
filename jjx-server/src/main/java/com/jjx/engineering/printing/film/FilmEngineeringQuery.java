@@ -38,7 +38,7 @@ public class FilmEngineeringQuery {
         var rows=jdbc.queryForList("""
             SELECT copy_id AS copyId,copy_no AS copyNo,film_id AS filmId,imposition_id AS impositionId,status,
                    lock_version AS revision,design_file_id AS designFileId,film_version_id AS filmVersionId,
-                   content_snapshot AS contentSnapshot
+                   design_source_json AS designSourceJson,content_snapshot AS contentSnapshot
               FROM film_copy WHERE copy_id=?
             """,id);
         return rows.isEmpty()?null:rows.getFirst();

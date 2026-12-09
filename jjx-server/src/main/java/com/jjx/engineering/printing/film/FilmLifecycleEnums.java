@@ -41,7 +41,9 @@ public final class FilmLifecycleEnums {
         UPDATE_INFO,
         SPLIT,
         SPLIT_IN,
-        /** 按拼版出片（dev-20261208-160）：拼版片出片即实物可用，来源是拼版 + 各行版本快照。 */
+        /** 底片出片单一流程（dev-20261208-165）：出片即实物可用，来源是逐行版本快照。 */
+        ISSUE,
+        /** 按拼版出片（dev-20261208-160）：已停用入口，历史片仍保留该动作。 */
         ISSUE_BY_IMPOSITION
     }
 

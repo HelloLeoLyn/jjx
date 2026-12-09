@@ -50,6 +50,12 @@ public final class FilmCommands {
     /** 档案启停：target 只接受 ACTIVE / DISABLED，原因可空但会留痕（dev-20261205-003）。 */
     public record StatusChange(String target, Integer expectedRevision, String reason) {}
 
+    /** 底片出片单一流程（dev-20261208-165）：多产品多行；每行按自己的生效版本冻结。 */
+    public record MultiIssueProduct(Long productId, List<Long> styleIds) {}
+
+    public record MultiIssue(List<MultiIssueProduct> products, BigDecimal quantity, String unit,
+                             LocalDate dueDate, String remark, String operationId) {}
+
     /** 出片申请：biz_request(PRINT_FILM)。 */
     public record Issue(BigDecimal quantity, String unit, LocalDate dueDate, String remark,String operationId) {
         public Issue(BigDecimal quantity,String unit,LocalDate dueDate,String remark){this(quantity,unit,dueDate,remark,null);}

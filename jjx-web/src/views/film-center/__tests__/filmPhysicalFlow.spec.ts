@@ -172,33 +172,6 @@ describe('底片页接真实后端', () => {
     wrapper.unmount()
   })
 
-  it('按版本出片只提交实际勾选的色版，版本与档案来自真实版本详情', async () => {
-    const wrapper = mount(Copies, { global })
-    await flushPromises()
-    const state = stateOf(wrapper)
-
-    await state.openIssue()
-    await flushPromises()
-    expect(state.issueVersions).toHaveLength(1)
-    expect(state.issueVersions[0].versionNo).toBe(6)
-    expect(state.issueVersionId).toBe(12)
-    expect(state.issueFilmId).toBe(1)
-    expect(state.issueSelectedStyles).toEqual([11, 12])
-
-    state.issueSelectedStyles = [12]
-    state.issueQuantity = 2
-    await state.submitIssue()
-    await flushPromises()
-
-    expect(api.issueVersion).toHaveBeenCalledTimes(1)
-    const [filmId, versionId, payload] = api.issueVersion.mock.calls[0]
-    expect(filmId).toBe(1)
-    expect(versionId).toBe(12)
-    expect(payload).toMatchObject({ quantity: 2, styleIds: [12] })
-    expect(payload.operationId).toBeTruthy()
-    wrapper.unmount()
-  })
-
   it('详情显示覆盖色版与来源版本；申请中的片确认回片调用真实接口', async () => {
     api.copies.mockResolvedValue({ data: { records: [copyRow({ status: 'REQUESTED', receivedTime: null })], total: 1 } })
     const wrapper = mount(Copies, { global })

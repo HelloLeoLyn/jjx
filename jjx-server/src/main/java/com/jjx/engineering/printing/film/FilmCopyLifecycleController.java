@@ -2,17 +2,37 @@ package com.jjx.engineering.printing.film;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.core.result.Result;
+import com.jjx.common.exception.BusinessException;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 @RestController
 @RequestMapping("/engineering/printing")
 @RequiredArgsConstructor
 public class FilmCopyLifecycleController {
     private final FilmCopyLifecycleService service;
+    private final FilmMultiIssueService multiIssue;
+    private final ObjectMapper objectMapper;
+
+    /** 底片出片单一流程（dev-20261208-165）：多产品多行 + 可选本次底片图；单产品全选可直接取档案设计图。 */
+    @PostMapping(value = "/film-copies/issue", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @SaCheckPermission("engineering:film:edit")
+    public Result<?> issue(@RequestPart("command") String command,
+                           @RequestPart(value = "design", required = false) MultipartFile design) {
+        FilmCommands.MultiIssue input;
+        try {
+            input = objectMapper.readValue(command, FilmCommands.MultiIssue.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new BusinessException(422, "出片参数格式错误");
+        }
+        return Result.success(multiIssue.issue(input, design));
+    }
 
     @GetMapping("/film-copies/{copyId}/timeline")
     @SaCheckPermission("engineering:film:view")

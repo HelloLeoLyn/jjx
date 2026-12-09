@@ -118,6 +118,7 @@ interface CopyRow {
   impositionId?: number | null
   impositionNo?: string | null
   impositionName?: string | null
+  designSourceJson?: any
   requestNo?: string | null
   receivedTime?: string | null
   createTime?: string | null
@@ -290,6 +291,7 @@ function buildTree(): TraceNode[] {
             { label: '片号', value: copy.copyNo },
             { label: '状态', value: copyStatusEnum.getLabel(copy.status) || copy.status },
             { label: '来源版本', value: copy.filmVersionNo ? `V${copy.filmVersionNo}` : '历史片无版本' },
+            { label: '底片图来源', value: copyDesignSourceLabel(copy) },
             { label: '请求单', value: copy.requestNo || '—' },
             { label: '覆盖色版', value: copy.covers.map((cover) => cover.styleNo || `#${cover.styleId}`).join('、') || '—' },
             { label: '回片时间', value: copy.receivedTime || '—' },
@@ -346,6 +348,7 @@ function buildTree(): TraceNode[] {
           { label: '拼版', value: imposition.impositionNo },
           { label: '各行版本（出片时冻结）', value: lineVersions || '—' },
           { label: '本产品覆盖色版', value: copy.covers.map((cover) => cover.styleNo || `#${cover.styleId}`).join('、') || '—' },
+          { label: '底片图来源', value: copyDesignSourceLabel(copy) },
           { label: '登记时间', value: copy.createTime || '—' },
         ],
         children: [],
@@ -417,6 +420,14 @@ async function loadProducts() {
   }
 }
 
+function copyDesignSourceLabel(copy: CopyRow): string {
+  const code = copy.designSourceJson?.source
+  if (code === 'ARCHIVE') return '档案设计图'
+  if (code === 'UPLOAD') return '本次上传'
+  if (code === 'CROP') return '母图裁剪'
+  return code ? String(code) : '—'
+}
+
 function normalizeCopy(row: any): CopyRow {
   return {
     ...row,
@@ -427,6 +438,7 @@ function normalizeCopy(row: any): CopyRow {
     impositionId: row.impositionId != null ? Number(row.impositionId) : null,
     impositionNo: row.impositionNo || null,
     impositionName: row.impositionName || null,
+    designSourceJson: row.designSourceJson || null,
     covers: Array.isArray(row.covers)
       ? row.covers.map((cover: any) => ({ ...cover, styleId: Number(cover.styleId), productId: cover.productId != null ? Number(cover.productId) : undefined }))
       : [],

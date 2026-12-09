@@ -55,6 +55,8 @@ public class FilmPlateService {
         ObjectNode source;
         if(copy.get("impositionId")!=null)
             source=impositionSource(copy,frozen,styleIds);
+        else if(frozen!=null && frozen.isObject() && FilmMultiIssueService.MODEL.equals(frozen.path("model").asText()))
+            source=multiIssueSource(copy,frozen,styleIds);
         else if(frozen!=null && frozen.isObject() && FilmVersionSnapshot.MODEL.equals(frozen.path("model").asText()))
             source=versionSource(copy,frozen,styleIds);
         else if(frozen!=null && frozen.isObject())
@@ -98,6 +100,41 @@ public class FilmPlateService {
         // 实物拆片子片有自己的裁剪/上传图时优先用它；无子片图才回退到各行一致的来源设计图。
         if(copy.get("designFileId")!=null) out.set("designFileId",json.valueToTree(copy.get("designFileId")));
         else if(designs.size()==1 && designs.iterator().next()>0) out.put("designFileId",designs.iterator().next());
+        return out;
+    }
+
+    /** 底片出片单一流程（dev-20261208-165）：多产品片 film_id 可空，版本身份在每行上。 */
+    private ObjectNode multiIssueSource(Map<String,Object> copy,JsonNode frozen,Set<Long> styleIds) {
+        ObjectNode out=json.createObjectNode();
+        out.put("model","FILM").put("sourceModel",FilmMultiIssueService.MODEL);
+        if(copy.get("filmId")!=null) {
+            var film=query.film(((Number)copy.get("filmId")).longValue());
+            if(film!=null) {
+                out.put("filmId",((Number)copy.get("filmId")).longValue());
+                out.put("filmNo",Objects.toString(film.get("filmNo"),""));
+                out.put("filmName",Objects.toString(film.get("filmName"),""));
+            }
+        }
+        if(frozen.path("productId").isNumber()) out.put("productId",frozen.path("productId").asLong());
+        if(copy.get("designFileId")!=null) out.set("designFileId",json.valueToTree(copy.get("designFileId")));
+        else out.set("designFileId",json.nullNode());
+        ArrayNode styles=out.putArray("styles");
+        Set<Long> versions=new LinkedHashSet<>(),products=new LinkedHashSet<>();
+        for(var style:frozen.path("styles")) {
+            long styleId=style.path("styleId").asLong();
+            if(!styleIds.contains(styleId)) continue;
+            styles.add(style.deepCopy());
+            versions.add(style.path("filmVersionId").asLong());
+            products.add(style.path("productId").asLong());
+        }
+        require(styles.size()==styleIds.size(),"出片快照缺少所选样式");
+        if(versions.size()==1) {
+            long versionId=versions.iterator().next();
+            out.put("filmVersionId",versionId);
+            for(var style:frozen.path("styles"))
+                if(style.path("filmVersionId").asLong()==versionId) { out.put("filmVersionNo",style.path("versionNo").asInt()); break; }
+        }
+        if(products.size()==1) out.put("productId",products.iterator().next());
         return out;
     }
 
@@ -170,6 +207,9 @@ public class FilmPlateService {
         var copy=query.copySnapshot(id);require(copy!=null,"实体底片不存在");
         JsonNode frozenSnapshot=bindings.parse(Objects.toString(copy.get("contentSnapshot"),null));
         if(copy.get("impositionId")!=null) return impositionDetail(copy,frozenSnapshot);
+        if(frozenSnapshot!=null && frozenSnapshot.isObject()
+                && FilmMultiIssueService.MODEL.equals(frozenSnapshot.path("model").asText()))
+            return multiIssueDetail(copy,frozenSnapshot);
         long filmId=((Number)copy.get("filmId")).longValue();
         var film=query.film(filmId);
         var coverage=new LinkedHashSet<>(query.stylesOfCopy(id));
@@ -203,6 +243,7 @@ public class FilmPlateService {
         result.put("filmVersionNo",versionNo);
         result.put("versionSource",versionId!=null?"FILM_VERSION":"FILM");
         result.put("film",film);
+        result.put("designSource",designSource(copy));
         result.put("styles",styles);
         return result;
     }
@@ -242,6 +283,47 @@ public class FilmPlateService {
         result.put("film",null);
         result.put("styles",styles);
         return result;
+    }
+
+    /** 底片出片单一流程详情（dev-20261208-165）：film_id 可空，图来源与逐行版本来自快照。 */
+    private Map<String,Object> multiIssueDetail(Map<String,Object> copy,JsonNode frozen) {
+        long copyId=((Number)copy.get("copyId")).longValue();
+        var coverage=new LinkedHashSet<>(query.stylesOfCopy(copyId));
+        List<Map<String,Object>> styles=new ArrayList<>();
+        Set<Long> versions=new LinkedHashSet<>();
+        for(var style:frozen.path("styles")) {
+            if(!coverage.contains(style.path("styleId").asLong())) continue;
+            styles.add(styleRow(style));
+            versions.add(style.path("filmVersionId").asLong());
+        }
+        Long filmId=copy.get("filmId") instanceof Number n?n.longValue():null;
+        var result=new LinkedHashMap<String,Object>();
+        result.put("copyId",copy.get("copyId"));
+        result.put("copyNo",copy.get("copyNo"));
+        result.put("filmId",filmId);
+        result.put("status",copy.get("status"));
+        result.put("revision",copy.get("revision"));
+        result.put("sourceType",FilmMultiIssueService.MODEL);
+        result.put("designFileId",copy.get("designFileId"));
+        result.put("designSource",designSource(copy));
+        if(versions.size()==1) {
+            long versionId=versions.iterator().next();
+            result.put("filmVersionId",versionId);
+            for(var style:frozen.path("styles"))
+                if(style.path("filmVersionId").asLong()==versionId) { result.put("filmVersionNo",style.path("versionNo").asInt()); break; }
+        } else {
+            result.put("filmVersionId",null);
+            result.put("filmVersionNo",null);
+        }
+        result.put("versionSource",FilmMultiIssueService.MODEL);
+        result.put("film",filmId==null?null:query.film(filmId));
+        result.put("styles",styles);
+        return result;
+    }
+
+    private JsonNode designSource(Map<String,Object> copy) {
+        JsonNode raw=bindings.parse(Objects.toString(copy.get("designSourceJson"),null));
+        return raw==null?json.nullNode():raw;
     }
 
     private Map<String,Object> styleRow(JsonNode style) {

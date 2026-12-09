@@ -3,6 +3,7 @@ package com.jjx.engineering.printing.film;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 
 import com.jjx.common.core.result.Result;
+import com.jjx.common.exception.BusinessException;
 
 import lombok.RequiredArgsConstructor;
 
@@ -41,7 +42,7 @@ public class FilmImpositionController {
     @PostMapping("/film-impositions")
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String, Object>> create(@RequestBody FilmImpositionCommands.Save command) {
-        return Result.success(service.create(command));
+        throw disabled();
     }
 
     /** 编辑拼版：整体替换行；已出片快照不受影响。 */
@@ -49,14 +50,14 @@ public class FilmImpositionController {
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String, Object>> update(@PathVariable long impositionId,
                                               @RequestBody FilmImpositionCommands.Save command) {
-        return Result.success(service.update(impositionId, command));
+        throw disabled();
     }
 
     @PostMapping("/film-impositions/{impositionId}/status")
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String, Object>> status(@PathVariable long impositionId,
                                               @RequestBody FilmImpositionCommands.Status command) {
-        return Result.success(service.changeStatus(impositionId, command));
+        throw disabled();
     }
 
     /**
@@ -67,7 +68,7 @@ public class FilmImpositionController {
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String, Object>> design(@PathVariable long impositionId,
                                               @RequestBody FilmImpositionCommands.Design command) {
-        return Result.success(service.bindDesign(impositionId, command));
+        throw disabled();
     }
 
     /** 按拼版出片：一次生成 quantity 张实体片，每张覆盖拼版全部行，每行按自己的版本冻结。 */
@@ -75,6 +76,11 @@ public class FilmImpositionController {
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String, Object>> issue(@PathVariable long impositionId,
                                              @RequestBody FilmImpositionCommands.Issue command) {
-        return Result.success(service.issue(impositionId, command));
+        throw disabled();
+    }
+
+    /** 拼版写入口已停用（dev-20261208-165），历史数据保留只读。 */
+    private static BusinessException disabled() {
+        return new BusinessException(410, "拼版维护已停用，出片请使用「新建底片 / 出片」单一流程");
     }
 }

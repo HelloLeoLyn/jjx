@@ -435,6 +435,7 @@ public class FilmQuery {
                    c.create_time AS createTime,c.received_time AS receivedTime,
                    c.film_version_id AS filmVersionId,
                    JSON_UNQUOTE(JSON_EXTRACT(c.content_snapshot,'$.versionNo')) AS filmVersionNo,
+                   c.design_source_json AS designSourceJson,
                    f.film_id AS filmId, f.film_no AS filmNo, f.name AS filmName,
                    i.imposition_id AS impositionId, i.imposition_no AS impositionNo,
                    i.name AS impositionName,

@@ -137,6 +137,27 @@ public class FilmCopyLifecycleRepository {
                 != 1) throw new BusinessException(409, "菲林片已变化，请刷新");
     }
 
+    /** 底片出片单一流程（dev-20261208-165）：film_id 可空（多产品），来源由逐行版本快照表达。 */
+    long createIssueCopy(
+            String no,
+            Long filmId,
+            Long designId,
+            String designSource,
+            Object snapshot,
+            FilmLifecycleEnums.CopyStatus status,
+            Long filmVersionId,
+            String user) {
+        return insert(no, filmId, null, null, null, designId, designSource, snapshot, status, filmVersionId, user);
+    }
+
+    /** 出片后挂接本次底片图与来源；同一附件可被同批多张片引用。 */
+    void bindIssueDesign(long copyId, long designFileId, String designSource, Object snapshot, String user) {
+        jdbc.update(
+                "UPDATE film_copy SET design_file_id=?,design_source_json=?,content_snapshot=?,"
+                        + "lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE copy_id=?",
+                designFileId, designSource, MaintenanceAuditRepository.json(snapshot), user, copyId);
+    }
+
     /**
      * 拼版出片建片（任务码 dev-20261208-160）：film_id 为空，来源由 imposition_id + 各 film_version 快照表达；
      * 覆盖色版仍写入 film_copy_style，供晒版按实际子集取用。

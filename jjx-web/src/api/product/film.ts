@@ -216,6 +216,12 @@ export const filmModelApi = {
   ) => request.put(`/engineering/printing/films/${filmId}`, data),
   issue: (filmId: number, data: { quantity: number; unit?: string; dueDate?: string; remark?: string; operationId: string }) =>
     request.post(`/engineering/printing/films/${filmId}/requests`, data),
+  /** 底片出片单一流程（dev-20261208-165）：多产品多行 + 可选本次底片图，一次生成底片。 */
+  multiIssue: (formData: FormData) =>
+    request.post('/engineering/printing/film-copies/issue', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 180000,
+    }),
   /** 按菲林版本与所选样式出片：版本身份写入实体片来源（dev-20261207-005）。 */
   issueVersion: (
     filmId: number,
