@@ -25,6 +25,9 @@
         >
           生成工程内容附页
         </el-checkbox>
+        <el-button v-if="!paperOnly && plateChoices.length" @click="plateDialogVisible = true"
+          >网版选择</el-button
+        >
         <el-button text @click="zoom = Math.max(50, zoom - 10)">−</el-button><span>{{ zoom }}%</span
         ><el-button text @click="zoom = Math.min(120, zoom + 10)">＋</el-button
         ><el-button @click="load">重新加载</el-button
@@ -243,12 +246,42 @@
     </div>
   </div>
   <ProductFilePreview v-model="attachmentPreviewVisible" :file="attachmentPreviewFile" />
+  <el-dialog v-model="plateDialogVisible" title="网版放置区（按色版）" width="680px" append-to-body>
+    <el-alert
+      type="info"
+      :closable="false"
+      title="默认取最新放行的一版；同一色版有多张已放行网版时可切换，打印按当前选择。"
+    />
+    <el-table :data="plateChoices" size="small" border class="plate-choice-table">
+      <el-table-column prop="label" label="工序" min-width="140" />
+      <el-table-column prop="colorNo" label="色号" width="100" />
+      <el-table-column label="网版 / 框号 / 位置" min-width="280">
+        <template #default="{ row }">
+          <el-select
+            :model-value="row.selectedPlateId"
+            size="small"
+            style="width: 100%"
+            @update:model-value="(value: number) => applyPlateChoice(row, value)"
+          >
+            <el-option
+              v-for="candidate in row.candidates"
+              :key="candidate.plateId"
+              :label="plateLabel(candidate)"
+              :value="candidate.plateId"
+            />
+          </el-select>
+        </template>
+      </el-table-column>
+    </el-table>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { productWorkSpecApi, normalizeWorkSpec, acknowledgeProjectMaterials } from '@/api/product/workSpec'
+import { filmModelApi } from '@/api/product/film'
+import { printingColor } from './workSpecProcessRows'
 import { inkBatchApi } from '@/api/engineering/inkBatch'
 import PrintToolbar from '@/components/print/PrintToolbar.vue'
 import ProductFilePreview from '@/components/product/ProductFilePreview.vue'
@@ -530,6 +563,94 @@ async function loadFrameLocations(result: DocsetData) {
   }
 }
 
+interface PlateChoice {
+  key: string
+  label: string
+  colorNo: string
+  candidates: Record<string, any>[]
+  selectedPlateId: number | null
+  source: Record<string, any>
+}
+const plateChoices = ref<PlateChoice[]>([])
+const plateDialogVisible = ref(false)
+function plateSource(row: Record<string, any>) {
+  return (row.printingSnapshot || row) as Record<string, any>
+}
+function plateRowKey(row: Record<string, any>) {
+  return String(row.routingItemId ?? row.detailId ?? `${row.processCategory || ''}|${row.processName || ''}`)
+}
+function plateLabel(candidate: Record<string, any>) {
+  return (
+    [candidate.plateNo, candidate.frameNo, candidate.frameLocation].filter(Boolean).join(' / ') ||
+    `网版 #${candidate.plateId}`
+  )
+}
+function applyPlateChoice(choice: PlateChoice, plateId: number) {
+  const candidate = choice.candidates.find((item) => Number(item.plateId) === Number(plateId))
+  if (!candidate) return
+  choice.selectedPlateId = Number(candidate.plateId)
+  choice.source.frameLocation = [candidate.frameNo, candidate.frameLocation].filter(Boolean).join(' / ')
+  // 纸张按 displayData 计算，替换顶层引用触发重排，让打印跟着当前选择走。
+  data.value = data.value ? { ...data.value } : data.value
+}
+
+/**
+ * 网版放置区按色版自动带出（任务 dev-20261209-039）：
+ * 用工序冻结的菲林版本 + 样式查已放行网版候选；多候选默认最新放行的一版，可在“网版选择”里切换。
+ */
+async function loadPrintPlates(result: DocsetData) {
+  plateChoices.value = []
+  if (!selectedSections.value.includes('print')) return
+  const rows: Record<string, any>[] = []
+  const collect = (items: Record<string, any>[]) => {
+    for (const row of items) {
+      rows.push(row)
+      if (Array.isArray(row.children)) collect(row.children)
+    }
+  }
+  collect(result.routing.items || [])
+  const choices: PlateChoice[] = []
+  for (const row of rows) {
+    const source = plateSource(row)
+    const filmId = Number(source.filmId || 0)
+    const raw = source.filmStyleJson
+    if (!filmId || raw == null) continue
+    const rawRequirements = source.requirements ?? source.printRequirements ?? row.requirements
+    let candidates: Record<string, any>[] = []
+    try {
+      const response: any = await filmModelApi.filmPlates({
+        filmId,
+        filmStyleJson: typeof raw === 'string' ? raw : JSON.stringify(raw),
+        requirements:
+          rawRequirements == null
+            ? undefined
+            : typeof rawRequirements === 'string'
+              ? rawRequirements
+              : JSON.stringify(rawRequirements),
+      })
+      candidates = Array.isArray(response.data) ? response.data : []
+    } catch {
+      candidates = []
+    }
+    if (!candidates.length) continue
+    candidates = [...candidates].sort(
+      (a, b) =>
+        String(b.releasedTime || '').localeCompare(String(a.releasedTime || '')) ||
+        Number(b.plateId) - Number(a.plateId)
+    )
+    source.frameLocation = [candidates[0].frameNo, candidates[0].frameLocation].filter(Boolean).join(' / ')
+    choices.push({
+      key: plateRowKey(row),
+      label: String(source.printName || row.processName || ''),
+      colorNo: printingColor(row) || '',
+      candidates,
+      selectedPlateId: Number(candidates[0].plateId),
+      source,
+    })
+  }
+  plateChoices.value = choices
+}
+
 function releaseImages() {
   Object.values(images.value)
     .flat()
@@ -556,6 +677,7 @@ async function load() {
         )
       : await loadDocset(props.productId)
     await loadFrameLocations(result)
+    await loadPrintPlates(result)
     if (selectedSections.value.includes('ink')) {
       const response = await inkBatchApi.printRecords(props.productId)
       if (!Array.isArray(response.data) || response.data.some(record => Number(record.productId) !== props.productId))

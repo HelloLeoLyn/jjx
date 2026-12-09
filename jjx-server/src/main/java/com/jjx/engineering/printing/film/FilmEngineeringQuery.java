@@ -11,12 +11,12 @@ import java.util.*;
 public class FilmEngineeringQuery {
     private final JdbcTemplate jdbc;
     List<Map<String,Object>> plates(Long id) {
-        return jdbc.queryForList("SELECT plate_id AS plateId,plate_no AS plateNo,frame_id AS frameId,stretch_id AS stretchId,position,status,washed_time AS washedTime,sources_json AS sourcesJson FROM engineering_screen_plate WHERE v2_registered=1 AND version_id IS NULL AND sources_json IS NOT NULL"
+        return jdbc.queryForList("SELECT plate_id AS plateId,plate_no AS plateNo,frame_id AS frameId,stretch_id AS stretchId,position,status,washed_time AS washedTime,released_time AS releasedTime,sources_json AS sourcesJson FROM engineering_screen_plate WHERE v2_registered=1 AND version_id IS NULL AND sources_json IS NOT NULL"
                 +(id==null ? " AND status='RELEASED' AND washed_time IS NULL" : " AND plate_id=?")+" ORDER BY plate_id",id==null ? new Object[0] : new Object[]{id});
     }
     List<Map<String,Object>> frames(Collection<Long> ids) {
         if(ids.isEmpty())return List.of();
-        return jdbc.queryForList("SELECT frame_id AS frameId,frame_no AS frameNo,status,del_flag AS delFlag FROM engineering_screen_frame WHERE frame_id IN ("+FilmQuery.marks(ids.size())+")",ids.toArray());
+        return jdbc.queryForList("SELECT frame_id AS frameId,frame_no AS frameNo,location,status,del_flag AS delFlag FROM engineering_screen_frame WHERE frame_id IN ("+FilmQuery.marks(ids.size())+")",ids.toArray());
     }
     List<Map<String,Object>> stretches(Collection<Long> ids) {
         if(ids.isEmpty())return List.of();

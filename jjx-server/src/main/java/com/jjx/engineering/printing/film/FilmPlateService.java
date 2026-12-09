@@ -464,7 +464,7 @@ public class FilmPlateService {
             var frame=frames.get(number(plate.get("frameId")));var stretch=stretches.get(number(plate.get("stretchId")));
             if(frame==null || stretch==null || !"READY".equals(frame.get("status")) || !"0".equals(Objects.toString(frame.get("delFlag"),"0")))continue;
             if(stretch.get("endTime")!=null || !(Boolean.TRUE.equals(stretch.get("qualified")) || Integer.valueOf(1).equals(stretch.get("qualified"))))continue;
-            var candidate=new LinkedHashMap<>(plate);candidate.put("frameNo",frame.get("frameNo"));candidate.put("mesh",stretch.get("mesh"));
+            var candidate=new LinkedHashMap<>(plate);candidate.put("frameNo",frame.get("frameNo"));candidate.put("frameLocation",frame.get("location"));candidate.put("mesh",stretch.get("mesh"));
             candidate.put("tensionNcm",stretch.get("tensionNcm"));candidate.put("availability",true);eligible.add(candidate);
         }
         return (snapshot,requirements)-> {
