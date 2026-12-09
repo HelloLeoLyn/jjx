@@ -17,12 +17,23 @@
     <el-table-column label="名称" min-width="165">
       <template #default="{ row }">
         <el-tag v-if="row.styleId" size="large" type="info">库中复制</el-tag>
-        <el-input v-model="row.name" size="large" :disabled="disabled" placeholder="必填，例如：覆黑" />
+        <el-input
+          v-model="row.name"
+          size="large"
+          :disabled="disabled"
+          placeholder="必填，例如：覆黑"
+        />
       </template>
     </el-table-column>
     <el-table-column label="色号" min-width="110">
       <template #default="{ row }">
-        <el-input v-model="row.colorNo" size="large" :disabled="disabled" placeholder="如 9001" @change="emit('color-change', row)" />
+        <el-input
+          v-model="row.colorNo"
+          size="large"
+          :disabled="disabled"
+          placeholder="如 9001"
+          @change="emit('color-change', row)"
+        />
       </template>
     </el-table-column>
     <el-table-column label="历史油墨记录" width="115">
@@ -51,12 +62,19 @@
           </template>
         </el-dropdown>
         <span v-else-if="row.inkLoading" class="muted">…</span>
-        <span v-else class="ink-history-current" :title="row.inkNo || ''">{{ row.inkNo || '—' }}</span>
+        <span v-else class="ink-history-current" :title="row.inkNo || ''">{{
+          row.inkNo || '—'
+        }}</span>
       </template>
     </el-table-column>
     <el-table-column label="印法" min-width="110">
       <template #default="{ row }">
-        <el-select popper-class="film-input-options" v-model="row.printMethod" size="large" :disabled="disabled">
+        <el-select
+          popper-class="film-input-options"
+          v-model="row.printMethod"
+          size="large"
+          :disabled="disabled"
+        >
           <el-option label="丝印" value="丝印" />
           <el-option label="柯印" value="柯印" />
           <el-option label="烫金" value="烫金" />
@@ -70,7 +88,15 @@
     </el-table-column>
     <el-table-column label="目数" min-width="120">
       <template #default="{ row }">
-        <el-input-number v-model="row.mesh" size="large" :min="0" :max="10000" :disabled="disabled" controls-position="right" style="width: 100%" />
+        <el-input-number
+          v-model="row.mesh"
+          size="large"
+          :min="0"
+          :max="10000"
+          :disabled="disabled"
+          controls-position="right"
+          style="width: 100%"
+        />
       </template>
     </el-table-column>
     <el-table-column label="操作" width="200" align="center">
@@ -86,13 +112,32 @@
           @crop="emit('crop', row)"
         />
         <template v-if="showActions">
-          <el-button link type="primary" size="small" :disabled="disabled" @click="emit('copy', row)">复制</el-button>
-          <el-button link type="danger" size="small" :disabled="disabled" @click="emit('remove', $index)">删行</el-button>
+          <el-button
+            link
+            type="primary"
+            size="small"
+            :disabled="disabled"
+            @click="emit('copy', row)"
+            >复制</el-button
+          >
+          <el-button
+            link
+            type="danger"
+            size="small"
+            :disabled="disabled"
+            @click="emit('remove', $index)"
+            >删行</el-button
+          >
         </template>
       </template>
     </el-table-column>
   </el-table>
-  <el-image-viewer v-if="previewImage" :url-list="[previewImage]" teleported @close="previewImage = ''" />
+  <el-image-viewer
+    v-if="previewImage"
+    :url-list="[previewImage]"
+    teleported
+    @close="previewImage = ''"
+  />
 </template>
 
 <script setup lang="ts">
@@ -108,13 +153,16 @@ export type FilmStyleEditorRow = FilmDraftStyle & { imageRevision?: number }
  * 任务码 dev-20261208-141：图片预览列只读；上传/换图/预览/删除/裁剪收进「图片」单入口菜单，
  * 操作列只保留 图片 / 复制 / 删行。行字段与操作全部交给父级处理，不在这里落库。
  */
-withDefaults(defineProps<{
-  rows: FilmStyleEditorRow[]
-  designImage?: string
-  disabled?: boolean
-  showActions?: boolean
-  showCrop?: boolean
-}>(), { designImage: '', disabled: false, showActions: true, showCrop: true })
+withDefaults(
+  defineProps<{
+    rows: FilmStyleEditorRow[]
+    designImage?: string
+    disabled?: boolean
+    showActions?: boolean
+    showCrop?: boolean
+  }>(),
+  { designImage: '', disabled: false, showActions: true, showCrop: true }
+)
 
 const emit = defineEmits<{
   copy: [row: FilmStyleEditorRow]
@@ -129,17 +177,44 @@ const previewImage = ref('')
 </script>
 
 <style scoped>
-.create-style-table { width: 100%; min-width: 0; }
+.create-style-table {
+  width: 100%;
+  min-width: 0;
+}
 /* 操作列的图片菜单浮层不能被单元格裁掉。 */
 .create-style-table :deep(.el-table__cell),
-.create-style-table :deep(.cell) { overflow: visible; }
+.create-style-table :deep(.cell) {
+  overflow: visible;
+}
 .create-style-table :deep(.el-input),
 .create-style-table :deep(.el-select),
-.create-style-table :deep(.el-input-number) { width: 100%; }
-.ink-history-current { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
-.ink-history-current.is-pickable { color: var(--el-color-primary); cursor: pointer; }
-.style-image-preview { position: relative; width: 48px; height: 48px; margin: 0 auto; }
-.style-thumb { width: 48px; height: 48px; border-radius: 4px; border: 1px solid var(--el-border-color-light); }
+.create-style-table :deep(.el-input-number) {
+  width: 100%;
+}
+.ink-history-current {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.ink-history-current.is-pickable {
+  color: var(--el-color-primary);
+  cursor: pointer;
+}
+.style-image-preview {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  margin: 0 auto;
+}
+.style-thumb {
+  width: 48px;
+  height: 48px;
+  border-radius: 4px;
+  border: 1px solid var(--el-border-color-light);
+}
 .style-thumb-remove {
   position: absolute;
   top: -7px;
@@ -155,6 +230,11 @@ const previewImage = ref('')
   line-height: 18px;
   cursor: pointer;
 }
-.style-thumb-remove:hover { background: var(--el-color-danger-dark-2); }
-.muted { color: #909399; font-size: 12px; }
+.style-thumb-remove:hover {
+  background: var(--el-color-danger-dark-2);
+}
+.muted {
+  color: #909399;
+  font-size: 12px;
+}
 </style>

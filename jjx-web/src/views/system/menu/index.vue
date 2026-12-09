@@ -44,7 +44,7 @@
           style="width: 100%"
         >
           <!-- 菜单名称列 -->
-          <el-table-column prop="menuName" label="菜单名称" min-width="120">
+          <el-table-column prop="menuName" label="菜单名称" min-width="150">
             <template #default="{ row }">
               <span>{{ row.menuName }}</span>
             </template>
@@ -60,7 +60,13 @@
           <!-- 排序列 -->
           <el-table-column prop="orderNum" label="排序" width="80" align="center" />
           <el-table-column prop="path" label="路由地址" min-width="180" show-overflow-tooltip />
-          <el-table-column prop="redirect" label="重定向" min-width="140" align="center" show-overflow-tooltip />
+          <el-table-column
+            prop="redirect"
+            label="重定向"
+            min-width="140"
+            align="center"
+            show-overflow-tooltip
+          />
           <!-- 权限标识列 -->
           <el-table-column prop="perms" label="权限标识" min-width="150">
             <template #default="{ row }">
