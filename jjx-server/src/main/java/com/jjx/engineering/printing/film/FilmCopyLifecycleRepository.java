@@ -137,17 +137,21 @@ public class FilmCopyLifecycleRepository {
                 != 1) throw new BusinessException(409, "菲林片已变化，请刷新");
     }
 
-    /** 底片出片单一流程（dev-20261208-165）：film_id 可空（多产品），来源由逐行版本快照表达。 */
+    /**
+     * 出片申请建片（dev-20261208-165 / dev-20261209-013）：film_id 可空（多产品），
+     * 归属 biz_request 申请单；来源由逐行版本快照表达，状态从「待出片」开始。
+     */
     long createIssueCopy(
             String no,
             Long filmId,
+            Long requestId,
             Long designId,
             String designSource,
             Object snapshot,
             FilmLifecycleEnums.CopyStatus status,
             Long filmVersionId,
             String user) {
-        return insert(no, filmId, null, null, null, designId, designSource, snapshot, status, filmVersionId, user);
+        return insert(no, filmId, null, requestId, null, designId, designSource, snapshot, status, filmVersionId, user);
     }
 
     /** 出片后挂接本次底片图与来源；同一附件可被同批多张片引用。 */
@@ -223,20 +227,33 @@ public class FilmCopyLifecycleRepository {
     }
 
     void receive(Copy before, FilmCommands.CopyInput input, Object snapshot, String user) {
+        receive(before, input.location(), input.size(), input.material(), input.thicknessMm(),
+                snapshot, FilmLifecycleEnums.CopyStatus.REQUESTED, user);
+    }
+
+    /** 单张回片登记（dev-20261209-013）：从待回片 ISSUED 收口到 AVAILABLE，字段口径与 005 一致。 */
+    void receive(Copy before, FilmCommands.CopyReceipt input, Object snapshot, String user) {
+        receive(before, input.location(), input.size(), input.material(), input.thicknessMm(),
+                snapshot, FilmLifecycleEnums.CopyStatus.ISSUED, user);
+    }
+
+    private void receive(Copy before, String location, String size, String material,
+                         BigDecimal thickness, Object snapshot,
+                         FilmLifecycleEnums.CopyStatus from, String user) {
         int count =
                 jdbc.update(
                         "UPDATE film_copy SET"
                             + " status=?,location=?,size=?,material=?,thickness_mm=?,content_snapshot=?,received_time=NOW(3),lock_version=lock_version+1,update_by=?,update_time=NOW(3)"
                             + " WHERE copy_id=? AND status=? AND lock_version=?",
                         FilmLifecycleEnums.CopyStatus.AVAILABLE.name(),
-                        input.location(),
-                        input.size(),
-                        input.material(),
-                        input.thicknessMm(),
+                        location,
+                        size,
+                        material,
+                        thickness,
                         MaintenanceAuditRepository.json(snapshot),
                         user,
                         before.id(),
-                        FilmLifecycleEnums.CopyStatus.REQUESTED.name(),
+                        from.name(),
                         before.revision());
         if (count != 1) throw new BusinessException(409, "菲林片状态已变化，请刷新");
     }

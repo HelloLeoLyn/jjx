@@ -244,12 +244,31 @@ export const filmModelApi = {
   ) => request.put(`/engineering/printing/films/${filmId}`, data),
   issue: (filmId: number, data: { quantity: number; unit?: string; dueDate?: string; remark?: string; operationId: string }) =>
     request.post(`/engineering/printing/films/${filmId}/requests`, data),
-  /** 底片出片单一流程（dev-20261208-165）：多产品多行 + 可选本次底片图，一次生成底片。 */
-  multiIssue: (formData: FormData) =>
+  /**
+   * 出片申请（dev-20261209-013）：多产品多行 + 可选本次底片图，只生成「待出片」记录，
+   * 不生成可用底片；出片、回片由行操作分别登记。
+   */
+  applyIssue: (formData: FormData) =>
     request.post('/engineering/printing/film-copies/issue', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 180000,
     }),
+  /** 出片登记（dev-20261209-013）：纯登记动作，待出片 → 待回片。 */
+  issueCopy: (copyId: number, data: { expectedRevision: number; operationId: string }) =>
+    request.post(`/engineering/printing/film-copies/${copyId}/issue`, data),
+  /** 单张回片登记（dev-20261209-013）：待回片 → 可用；字段与 005 回片一致。 */
+  receiveCopy: (
+    copyId: number,
+    data: {
+      copyNo?: string
+      location?: string
+      size?: string
+      material?: string
+      thicknessMm?: number
+      expectedRevision: number
+      operationId: string
+    },
+  ) => request.post(`/engineering/printing/film-copies/${copyId}/receipt`, data),
   /** 按菲林版本与所选样式出片：版本身份写入实体片来源（dev-20261207-005）。 */
   issueVersion: (
     filmId: number,

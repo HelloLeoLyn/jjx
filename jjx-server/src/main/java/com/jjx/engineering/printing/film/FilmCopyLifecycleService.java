@@ -281,6 +281,73 @@ public class FilmCopyLifecycleService {
         return result;
     }
 
+    /**
+     * 出片登记（dev-20261209-013）：纯登记动作，只把「待出片」推进到「待回片」；
+     * 不驱动外部系统、不新建片、不产生可用底片。出片时间与操作人写维护履历。
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> issueCopy(long id, FilmCommands.CopyIssue input) {
+        String user = user();
+        check(input != null && input.expectedRevision() != null, "缺少操作或版本");
+        String operation = required(input.operationId(), 64, "请求编号");
+        var locked = copies.lock(id);
+        var before = locked.state();
+        String hash = hash(Action.ISSUE.name(), id, input.expectedRevision());
+        var previous = replay(operation, hash);
+        if (previous != null) return previous;
+        version(before, input.expectedRevision());
+        check(CopyStatus.REQUESTED.name().equals(before.get("status")),
+                "只有待出片的底片可以登记出片");
+        copies.transition(locked, CopyStatus.ISSUED, user);
+        var result = state(id);
+        audit.lifecycleEvent(id, Action.ISSUE.name(), clean(before), result,
+                "登记出片（片子已做出来）", user, operation);
+        audit.lifecycleReceipt("FILM_COPY_OP", id, Action.ISSUE.name(), user, operation, hash, result);
+        return result;
+    }
+
+    /**
+     * 单张回片登记（dev-20261209-013）：字段口径与 005 一致，片号保持申请时的身份；
+     * 待回片 → 可用，回片时间与操作人写 film_copy.received_time 与维护履历。
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> receiveCopy(long id, FilmCommands.CopyReceipt input) {
+        String user = user();
+        check(input != null && input.expectedRevision() != null, "缺少回片资料或版本");
+        String operation = required(input.operationId(), 64, "请求编号");
+        Optional.ofNullable(input.location()).ifPresent(value -> optional(value, 200, "位置"));
+        Optional.ofNullable(input.size()).ifPresent(value -> optional(value, 100, "尺寸"));
+        Optional.ofNullable(input.material()).ifPresent(value -> optional(value, 200, "材质"));
+        check(input.thicknessMm() == null || (input.thicknessMm().signum() > 0
+                && input.thicknessMm().stripTrailingZeros().scale() <= 3
+                && input.thicknessMm().compareTo(new BigDecimal("9999999.999")) <= 0),
+                "厚度须大于0，最多3位小数且不能超过9999999.999mm");
+        // 锁序与 005 回片一致：先申请单后片，避免与按申请批回收片成环。
+        Long requestId = query.requestId(id);
+        FilmRequestRepository.Request request = requestId == null ? null : requests.lock(requestId);
+        var locked = copies.lock(id);
+        String hash = hash("RECEIPT", id, input.copyNo(), input.location(), input.size(),
+                input.material(), input.thicknessMm(), input.expectedRevision());
+        var previous = replay(operation, hash);
+        if (previous != null) return previous;
+        var before = locked.state();
+        version(before, input.expectedRevision());
+        check(CopyStatus.ISSUED.name().equals(before.get("status")),
+                "只有待回片的底片可以登记回片");
+        check(input.copyNo() == null || input.copyNo().isBlank()
+                        || input.copyNo().equals(before.get("copyNo")),
+                "片号已经确定，回片不能更换片号");
+        JsonNode snapshot = DisableImpactSupport.parse(before.get("contentSnapshot"));
+        copies.receive(locked, input, snapshot, user);
+        var result = state(id);
+        audit.lifecycleEvent(id, Action.RECEIVE.name(), clean(before), result,
+                "登记回片，转可用", user, operation);
+        if (request != null) result.put("request", progress(request, user));
+        audit.lifecycleReceipt(requestId == null ? "FILM_COPY_OP" : "FILM_REQUEST",
+                requestId == null ? id : requestId, Action.RECEIVE.name(), user, operation, hash, result);
+        return result;
+    }
+
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> action(long id, FilmCommands.CopyAction input) {
         String user = user();
@@ -680,7 +747,8 @@ public class FilmCopyLifecycleService {
         long
                 pending =
                         rows.stream()
-                                .filter(r -> CopyStatus.REQUESTED.name().equals(r.get("status")))
+                                .filter(r -> CopyStatus.REQUESTED.name().equals(r.get("status"))
+                                        || CopyStatus.ISSUED.name().equals(r.get("status")))
                                 .count(),
                 cancelled =
                         rows.stream()

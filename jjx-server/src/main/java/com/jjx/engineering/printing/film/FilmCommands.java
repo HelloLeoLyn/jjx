@@ -50,11 +50,21 @@ public final class FilmCommands {
     /** 档案启停：target 只接受 ACTIVE / DISABLED，原因可空但会留痕（dev-20261205-003）。 */
     public record StatusChange(String target, Integer expectedRevision, String reason) {}
 
-    /** 底片出片单一流程（dev-20261208-165）：多产品多行；每行按自己的生效版本冻结。 */
+    /**
+     * 出片申请（dev-20261208-165 起多产品多行，dev-20261209-013 起提交只生成「待出片」）：
+     * 每行按自己的生效版本冻结，返回 biz_request(PRINT_FILM) 申请单与逐张片身份。
+     */
     public record MultiIssueProduct(Long productId, List<Long> styleIds) {}
 
     public record MultiIssue(List<MultiIssueProduct> products, BigDecimal quantity, String unit,
                              LocalDate dueDate, String remark, String operationId) {}
+
+    /** 出片登记（dev-20261209-013）：纯登记动作，不驱动外部系统；待出片 → 待回片。 */
+    public record CopyIssue(Integer expectedRevision, String operationId) {}
+
+    /** 单张回片登记（dev-20261209-013）：字段与 005 回片一致，片号保持申请时身份不可改。 */
+    public record CopyReceipt(String copyNo, String location, String size, String material,
+                              BigDecimal thicknessMm, Integer expectedRevision, String operationId) {}
 
     /** 出片申请：biz_request(PRINT_FILM)。 */
     public record Issue(BigDecimal quantity, String unit, LocalDate dueDate, String remark,String operationId) {

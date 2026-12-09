@@ -20,7 +20,10 @@ public class FilmCopyLifecycleController {
     private final FilmMultiIssueService multiIssue;
     private final ObjectMapper objectMapper;
 
-    /** 底片出片单一流程（dev-20261208-165）：多产品多行 + 可选本次底片图；单产品全选可直接取档案设计图。 */
+    /**
+     * 出片申请（dev-20261209-013）：多产品多行 + 可选本次底片图，生成 biz_request(PRINT_FILM)
+     * 与逐张片身份，状态「待出片」；不生成可用底片。单产品全选可直接取档案设计图。
+     */
     @PostMapping(value = "/film-copies/issue", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @SaCheckPermission("engineering:film:edit")
     public Result<?> issue(@RequestPart("command") String command,
@@ -29,9 +32,23 @@ public class FilmCopyLifecycleController {
         try {
             input = objectMapper.readValue(command, FilmCommands.MultiIssue.class);
         } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
-            throw new BusinessException(422, "出片参数格式错误");
+            throw new BusinessException(422, "出片申请参数格式错误");
         }
-        return Result.success(multiIssue.issue(input, design));
+        return Result.success(multiIssue.apply(input, design));
+    }
+
+    /** 出片登记（dev-20261209-013）：纯登记动作，待出片 → 待回片；不驱动外部系统。 */
+    @PostMapping("/film-copies/{copyId}/issue")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<?> issueCopy(@PathVariable long copyId, @RequestBody FilmCommands.CopyIssue input) {
+        return Result.success(service.issueCopy(copyId, input));
+    }
+
+    /** 单张回片登记（dev-20261209-013）：录片号/尺寸/材质/厚度/位置，待回片 → 可用。 */
+    @PostMapping("/film-copies/{copyId}/receipt")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<?> receiveCopy(@PathVariable long copyId, @RequestBody FilmCommands.CopyReceipt input) {
+        return Result.success(service.receiveCopy(copyId, input));
     }
 
     @GetMapping("/film-copies/{copyId}/timeline")

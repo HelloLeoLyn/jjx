@@ -26,9 +26,10 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
- * 底片出片单一流程（任务码 dev-20261208-165）：多产品多色版行一次提交，每行按自己的
- * film_style_current 生效版本冻结；单产品且当前发布版本行全选时直接用档案设计图，
- * 其余情况必须上传本次底片图。设计图来源写入 film_copy.design_source_json，历史片不动。
+ * 出片申请（dev-20261208-165 多产品多行；dev-20261209-013 恢复三段式）：一次提交落
+ * biz_request(PRINT_FILM) 申请单与逐张片身份，状态「待出片」；每行按自己的
+ * film_style_current 生效版本冻结。单产品且当前发布版本行全选时直接用档案设计图，
+ * 其余情况必须上传本次底片图。出片与回片是后续两个登记动作，不在这里完成。
  */
 @Service
 @RequiredArgsConstructor
@@ -42,13 +43,15 @@ public class FilmMultiIssueService {
     private final FilmVersionQuery versionQuery;
     private final FilmVersionSnapshot snapshots;
     private final StyleDeletionRepository styleLocks;
+    private final FilmRequestRepository requests;
     private final FilmCopyLifecycleRepository copies;
     private final MaintenanceAuditRepository audit;
     private final RedisSequenceService numbers;
     private final ISysAttachmentService attachments;
 
+    /** 出片申请：只登记申请与片身份（待出片），不生成可用底片。 */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
-    public Map<String, Object> issue(FilmCommands.MultiIssue input, MultipartFile design) {
+    public Map<String, Object> apply(FilmCommands.MultiIssue input, MultipartFile design) {
         check(input != null && input.products() != null
                 && !input.products().isEmpty() && input.products().size() <= MAX_PRODUCTS,
                 "请选择1至" + MAX_PRODUCTS + "个产品");
@@ -148,6 +151,10 @@ public class FilmMultiIssueService {
 
         Long filmIdOut = single ? archiveFilmId : null;
         Long sharedVersionId = usedVersions.size() == 1 ? usedVersions.keySet().iterator().next() : null;
+        // 出片申请单：多产品片没有单一档案，biz_id 记 0，来源仍由逐行快照表达。
+        String requestNo = numbers.generateBusinessNumberByType("PRINT_REQUEST", "BR-", "yyMM'-'", 4);
+        long requestId = requests.create(filmIdOut == null ? 0L : filmIdOut, requestNo, quantity,
+                input.dueDate(), remark, user);
         List<Long> copyIds = new ArrayList<>();
         Long designFileId = archiveDesignId;
         Map<String, Object> designSource = fullSelect
@@ -160,10 +167,10 @@ public class FilmMultiIssueService {
         for (int index = 0; index < count; index += 1) {
             long copyId = copies.createIssueCopy(
                     numbers.generateBusinessNumberByType("PRINT_COPY", "FC-", "yyMM'-'", 4),
-                    filmIdOut, designFileId,
+                    filmIdOut, requestId, designFileId,
                     fullSelect ? designSourceJson : null,
                     fullSelect ? snapshot : null,
-                    FilmLifecycleEnums.CopyStatus.AVAILABLE,
+                    FilmLifecycleEnums.CopyStatus.REQUESTED,
                     single && sharedVersionId != null ? sharedVersionId : null, user);
             copyIds.add(copyId);
         }
@@ -180,21 +187,23 @@ public class FilmMultiIssueService {
             copies.cover(copyId, allStyles, user);
             Map<String, Object> after = new LinkedHashMap<>();
             after.put("copyId", copyId);
-            after.put("status", FilmLifecycleEnums.CopyStatus.AVAILABLE.name());
+            after.put("status", FilmLifecycleEnums.CopyStatus.REQUESTED.name());
             after.put("styleCount", allStyles.size());
             after.put("designSource", designSource);
-            audit.lifecycleEvent(copyId, FilmLifecycleEnums.Action.ISSUE.name(), Map.of(), after,
-                    "底片出片（" + allStyles.size() + " 行）", user, operation);
+            audit.lifecycleEvent(copyId, FilmLifecycleEnums.Action.REQUEST.name(), Map.of(), after,
+                    "提交出片申请（" + allStyles.size() + " 行）", user, operation);
         }
         Map<String, Object> result = new LinkedHashMap<>();
+        result.put("requestId", requestId);
+        result.put("requestNo", requestNo);
         result.put("copyIds", copyIds);
         result.put("quantity", copyIds.size());
-        result.put("status", FilmLifecycleEnums.CopyStatus.AVAILABLE.name());
+        result.put("status", FilmLifecycleEnums.CopyStatus.REQUESTED.name());
         result.put("styleCount", allStyles.size());
         result.put("productCount", selected.size());
         result.put("designFileId", designFileId);
         result.put("designSource", designSource);
-        audit.lifecycleReceipt("FILM_MULTI_ISSUE", copyIds.getFirst(), "ISSUE", user, operation, hash, result);
+        audit.lifecycleReceipt("FILM_REQUEST", requestId, "REQUEST", user, operation, hash, result);
         return result;
     }
 

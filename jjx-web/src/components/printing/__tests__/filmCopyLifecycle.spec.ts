@@ -463,7 +463,7 @@ describe('菲林片从申请开始管理', () => {
     const wrapper = mount(Copies, { global })
     await flushPromises()
     const rows = wrapper.findAll('.el-table__body tbody tr')
-    expect(rows[0].text()).toContain('申请中')
+    expect(rows[0].text()).toContain('待出片')
     expect(rows[0].text()).toContain('取消申请')
     expect(rows[0].text()).not.toContain('封存')
     expect(rows[1].text()).toContain('封存')
@@ -497,7 +497,7 @@ describe('菲林片从申请开始管理', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('申请建片')
     expect(wrapper.text()).toContain('确认回片')
-    expect(wrapper.text()).toContain('申请中 → 可用')
+    expect(wrapper.text()).toContain('待出片 → 可用')
     await wrapper
       .findAll('button')
       .find((button) => button.text() === '母片FC1')!

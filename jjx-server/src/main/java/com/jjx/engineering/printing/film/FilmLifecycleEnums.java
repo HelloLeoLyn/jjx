@@ -7,7 +7,10 @@ public final class FilmLifecycleEnums {
     private FilmLifecycleEnums() {}
 
     public enum CopyStatus {
+        /** 已提交出片申请：片身份与冻结内容已建，实物尚未做出来（待出片）。 */
         REQUESTED,
+        /** 出片已登记（片子已做出来），等待回片登记（待回片）。 */
+        ISSUED,
         AVAILABLE,
         REMAINING,
         EXHAUSTED,
@@ -15,12 +18,19 @@ public final class FilmLifecycleEnums {
         DESTROYED,
         CANCELLED;
 
+        /** 可用 = 已回片登记；待出片/待回片都不得用于晒版与齐套。 */
         public boolean usable() {
             return this == AVAILABLE || this == REMAINING;
         }
 
+        /** 实物层：登记出片后才有实物；待出片与已取消不算实物。 */
         public boolean physical() {
             return this != REQUESTED && this != CANCELLED;
+        }
+
+        /** 待回片：出片已登记、回片登记前不可用。 */
+        public boolean awaitingReceipt() {
+            return this == ISSUED;
         }
     }
 
@@ -41,7 +51,7 @@ public final class FilmLifecycleEnums {
         UPDATE_INFO,
         SPLIT,
         SPLIT_IN,
-        /** 底片出片单一流程（dev-20261208-165）：出片即实物可用，来源是逐行版本快照。 */
+        /** 出片登记（dev-20261209-013）：纯登记动作，登记后片从待出片转待回片。 */
         ISSUE,
         /** 按拼版出片（dev-20261208-160）：已停用入口，历史片仍保留该动作。 */
         ISSUE_BY_IMPOSITION

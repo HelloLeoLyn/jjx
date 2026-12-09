@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ElMessageBox } from 'element-plus'
 import Copies from '../copies/index.vue'
 
 const push = vi.hoisted(() => vi.fn())
@@ -15,8 +16,9 @@ const api = vi.hoisted(() => ({
   copies: vi.fn(),
   plates: vi.fn(),
   copyEngineering: vi.fn(),
-  issueVersion: vi.fn(),
-  receive: vi.fn(),
+  applyIssue: vi.fn(),
+  issueCopy: vi.fn(),
+  receiveCopy: vi.fn(),
   versions: vi.fn(),
   versionDetail: vi.fn(),
   frames: vi.fn(),
@@ -36,8 +38,9 @@ vi.mock('@/api/product/film', async (importOriginal) => {
       copies: api.copies,
       plates: api.plates,
       copyEngineering: api.copyEngineering,
-      issueVersion: api.issueVersion,
-      receive: api.receive,
+      applyIssue: api.applyIssue,
+      issueCopy: api.issueCopy,
+      receiveCopy: api.receiveCopy,
     },
     filmVersionApi: { ...actual.filmVersionApi, versions: api.versions, detail: api.versionDetail },
   }
@@ -121,8 +124,9 @@ beforeEach(() => {
       ],
     },
   })
-  api.issueVersion.mockReset().mockResolvedValue({ data: { copyIds: [5], requestNo: 'BR-2' } })
-  api.receive.mockReset().mockResolvedValue({ data: { status: 'DONE' } })
+  api.applyIssue.mockReset().mockResolvedValue({ data: { requestId: 4, requestNo: 'BR-2', copyIds: [6], styleCount: 2 } })
+  api.issueCopy.mockReset().mockResolvedValue({ data: { copyId: 5, status: 'ISSUED' } })
+  api.receiveCopy.mockReset().mockResolvedValue({ data: { copyId: 5, status: 'AVAILABLE' } })
   api.versions.mockReset().mockResolvedValue({
     data: { records: [{ versionId: 12, versionNo: 6, status: 'PUBLISHED', revision: 0 }] },
   })
@@ -172,25 +176,81 @@ describe('底片页接真实后端', () => {
     wrapper.unmount()
   })
 
-  it('详情显示覆盖色版与来源版本；申请中的片确认回片调用真实接口', async () => {
+  it('待出片只给「出片」，登记出片走真实接口并转待回片', async () => {
     api.copies.mockResolvedValue({ data: { records: [copyRow({ status: 'REQUESTED', receivedTime: null })], total: 1 } })
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
     const wrapper = mount(Copies, { global })
     await flushPromises()
     const state = stateOf(wrapper)
+
+    expect(wrapper.text()).toContain('待出片')
+    expect(wrapper.text()).toContain('出片')
+    expect(state.receiveVisible).toBe(false)
+    expect(wrapper.text()).not.toContain('拆片')
+
+    await state.issueCopy(state.copies[0])
+    await flushPromises()
+    expect(api.issueCopy).toHaveBeenCalledTimes(1)
+    const [copyId, payload] = api.issueCopy.mock.calls[0]
+    expect(copyId).toBe(5)
+    expect(payload.expectedRevision).toBe(1)
+    expect(payload.operationId).toBeTruthy()
+    confirm.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('待回片弹框录片号/尺寸/材质/厚度/位置，提交调用单张回片接口转可用', async () => {
+    api.copies.mockResolvedValue({ data: { records: [copyRow({ status: 'ISSUED', receivedTime: null })], total: 1 } })
+    const wrapper = mount(Copies, { global })
+    await flushPromises()
+    const state = stateOf(wrapper)
+
+    expect(wrapper.text()).toContain('待回片')
+    expect(wrapper.text()).not.toContain('拆片')
+
+    state.openReceive(state.copies[0])
+    await flushPromises()
+    expect(state.receiveVisible).toBe(true)
+    expect(state.receiveTarget.copyNo).toBe('FC-2612-0001')
+    expect(wrapper.text()).toContain('回片登记')
+    expect(wrapper.text()).toContain('厚度(mm)')
+
+    state.receiveForm = {
+      size: '300 × 200 mm',
+      material: 'PET',
+      thicknessMm: 0.125,
+      location: '底片柜 A-01',
+    }
+    await state.submitReceive()
+    await flushPromises()
+    expect(api.receiveCopy).toHaveBeenCalledTimes(1)
+    const [copyId, payload] = api.receiveCopy.mock.calls[0]
+    expect(copyId).toBe(5)
+    expect(payload).toMatchObject({
+      copyNo: 'FC-2612-0001',
+      size: '300 × 200 mm',
+      material: 'PET',
+      thicknessMm: 0.125,
+      location: '底片柜 A-01',
+      expectedRevision: 1,
+    })
+    wrapper.unmount()
+  })
+
+  it('详情显示覆盖色版与来源版本，可用片才给拆片与详情', async () => {
+    const wrapper = mount(Copies, { global })
+    await flushPromises()
+    const state = stateOf(wrapper)
+
+    expect(wrapper.text()).toContain('可用')
+    expect(wrapper.text()).toContain('拆片')
+    expect(wrapper.text()).toContain('详情')
 
     await state.openDetail(state.copies[0])
     await flushPromises()
     expect(state.detailCovers).toHaveLength(2)
     expect(state.detailCovers.map((row: any) => row.styleNo)).toEqual(['ST-11', 'ST-12'])
     expect(state.detailVersionLabel).toBe('V6')
-
-    await state.receiveCopy()
-    await flushPromises()
-    expect(api.receive).toHaveBeenCalledTimes(1)
-    const [filmId, requestId, payload] = api.receive.mock.calls[0]
-    expect(filmId).toBe(1)
-    expect(requestId).toBe(3)
-    expect(payload.copies).toEqual([{ copyId: 5, expectedRevision: 1 }])
     wrapper.unmount()
   })
 

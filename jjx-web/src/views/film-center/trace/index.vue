@@ -121,7 +121,11 @@ interface CopyRow {
   designSourceJson?: any
   requestNo?: string | null
   receivedTime?: string | null
+  receivedBy?: string | null
+  issuedTime?: string | null
+  issuedBy?: string | null
   createTime?: string | null
+  createBy?: string | null
   covers: CopyCover[]
 }
 interface VersionRow { versionId: number; versionNo: number; status: string; publishedTime?: string | null; createTime?: string | null; styleCount?: number }
@@ -294,8 +298,9 @@ function buildTree(): TraceNode[] {
             { label: '底片图来源', value: copyDesignSourceLabel(copy) },
             { label: '请求单', value: copy.requestNo || '—' },
             { label: '覆盖色版', value: copy.covers.map((cover) => cover.styleNo || `#${cover.styleId}`).join('、') || '—' },
-            { label: '回片时间', value: copy.receivedTime || '—' },
-            { label: '登记时间', value: copy.createTime || '—' },
+            { label: '申请（人/时间）', value: stageLabel(copy.createTime, copy.createBy) },
+            { label: '出片（人/时间）', value: stageLabel(copy.issuedTime, copy.issuedBy) },
+            { label: '回片（人/时间）', value: stageLabel(copy.receivedTime, copy.receivedBy) },
           ],
           children: [],
         }
@@ -349,7 +354,9 @@ function buildTree(): TraceNode[] {
           { label: '各行版本（出片时冻结）', value: lineVersions || '—' },
           { label: '本产品覆盖色版', value: copy.covers.map((cover) => cover.styleNo || `#${cover.styleId}`).join('、') || '—' },
           { label: '底片图来源', value: copyDesignSourceLabel(copy) },
-          { label: '登记时间', value: copy.createTime || '—' },
+          { label: '申请（人/时间）', value: stageLabel(copy.createTime, copy.createBy) },
+          { label: '出片（人/时间）', value: stageLabel(copy.issuedTime, copy.issuedBy) },
+          { label: '回片（人/时间）', value: stageLabel(copy.receivedTime, copy.receivedBy) },
         ],
         children: [],
       }
@@ -418,6 +425,14 @@ async function loadProducts() {
   } catch (error: any) {
     ElMessage.warning(error?.message || '产品列表加载失败')
   }
+}
+
+/** 追溯三段（dev-20261209-013）：申请 → 出片 → 回片 分别显示时间与操作人。 */
+function stageLabel(time?: string | null, by?: string | null): string {
+  const when = String(time || '').trim()
+  const who = String(by || '').trim()
+  if (!when && !who) return '—'
+  return [when, who].filter(Boolean).join(' · ')
 }
 
 function copyDesignSourceLabel(copy: CopyRow): string {

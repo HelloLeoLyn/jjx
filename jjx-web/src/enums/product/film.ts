@@ -80,13 +80,17 @@ export const FilmVersionStatusEnum = createNamedEnum(
   { type: 'info' },
 )
 
-/** 菲林片实物状态（print_film_copy.status，P03 后端既定状态） */
+/**
+ * 菲林片实物状态（film_copy.status，后端 FilmLifecycleEnums.CopyStatus）
+ * 三段式（dev-20261209-013）：待出片（已申请）→ 待回片（出片已登记）→ 可用（回片已登记）；报废为终态。
+ */
 export const FilmCopyStatusEnum = createNamedEnum(
   {
-    REQUESTED: { value: 'REQUESTED', label: '申请中', tagProps: { type: 'warning' } },
+    REQUESTED: { value: 'REQUESTED', label: '待出片', tagProps: { type: 'warning' } },
+    ISSUED: { value: 'ISSUED', label: '待回片', tagProps: { type: 'warning' } },
     AVAILABLE: { value: 'AVAILABLE', label: '可用', tagProps: { type: 'success' } },
     ARCHIVED: { value: 'ARCHIVED', label: '已封存', tagProps: { type: 'info' } },
-    DESTROYED: { value: 'DESTROYED', label: '已销毁', tagProps: { type: 'danger' } },
+    DESTROYED: { value: 'DESTROYED', label: '报废', tagProps: { type: 'danger' } },
     REMAINING: { value: 'REMAINING', label: '剩余可用', tagProps: { type: 'warning' } },
     EXHAUSTED: { value: 'EXHAUSTED', label: '已拆尽', tagProps: { type: 'info' } },
     CANCELLED: { value: 'CANCELLED', label: '已取消', tagProps: { type: 'info' } },

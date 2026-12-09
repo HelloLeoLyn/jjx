@@ -432,7 +432,8 @@ public class FilmQuery {
         StringBuilder sql = new StringBuilder("""
             SELECT c.copy_id AS copyId, c.copy_no AS copyNo, c.status, c.location,
                    c.parent_copy_id AS parentCopyId, c.lock_version AS revision,c.request_id AS requestId,
-                   c.create_time AS createTime,c.received_time AS receivedTime,
+                   c.create_time AS createTime,c.create_by AS createBy,
+                   c.received_time AS receivedTime,
                    c.film_version_id AS filmVersionId,
                    JSON_UNQUOTE(JSON_EXTRACT(c.content_snapshot,'$.versionNo')) AS filmVersionNo,
                    c.design_source_json AS designSourceJson,
@@ -476,6 +477,28 @@ public class FilmQuery {
         var labels=new HashMap<Long,Object>();
         if(!requestIds.isEmpty())for(var row:jdbc.queryForList("SELECT request_id AS requestId,request_no AS requestNo FROM biz_request WHERE request_id IN ("+marks(requestIds.size())+")",requestIds.toArray()))labels.put(((Number)row.get("requestId")).longValue(),row.get("requestNo"));
         for(var row:rows)row.put("requestNo",row.get("requestId") instanceof Number n?labels.get(n.longValue()):null);
+        // 追溯三段（dev-20261209-013）：申请=create_time/create_by，出片与回片取维护履历的
+        // 操作人与时间（单表按 copy_id 批量 IN，读模型只组装，不做跨聚合 JOIN）。
+        var ids=rows.stream().map(row->((Number)row.get("copyId")).longValue()).toList();
+        if(!ids.isEmpty()) {
+            var events=jdbc.queryForList(
+                    "SELECT resource_id AS copyId,action_type AS action,operator,operate_time AS time"
+                        + " FROM engineering_resource_maintenance WHERE resource_type='FILM_COPY'"
+                        + " AND action_type IN ('ISSUE','RECEIVE') AND resource_id IN ("+marks(ids.size())+")"
+                        + " ORDER BY maintenance_id", ids.toArray());
+            for(var event:events) {
+                long copyId=((Number)event.get("copyId")).longValue();
+                for(var row:rows) {
+                    if(((Number)row.get("copyId")).longValue()!=copyId) continue;
+                    if("ISSUE".equals(event.get("action"))) {
+                        row.put("issuedTime",event.get("time"));
+                        row.put("issuedBy",event.get("operator"));
+                    } else {
+                        row.put("receivedBy",event.get("operator"));
+                    }
+                }
+            }
+        }
         return rows;
     }
 

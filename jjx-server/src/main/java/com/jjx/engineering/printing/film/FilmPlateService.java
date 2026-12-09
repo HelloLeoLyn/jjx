@@ -33,7 +33,11 @@ public class FilmPlateService {
             long copyId=item.path("copyId").asLong();require(copyId>0 && seen.add(copyId),"实体底片ID无效或重复");
             repository.lockCopy(copyId);
             var copy=query.copySnapshot(copyId);require(copy!=null,"实体底片不存在");
-            require(Set.of("AVAILABLE","REMAINING").contains(Objects.toString(copy.get("status"),"")),"实体底片不可用");
+            // 晒版只吃已回片登记的实物片（dev-20261209-013）：待出片/待回片一律按真实状态拦截。
+            String copyStatus=Objects.toString(copy.get("status"),"");
+            require(Set.of("AVAILABLE","REMAINING").contains(copyStatus),
+                    "实体底片 " + Objects.toString(copy.get("copyNo"),"") + " 尚未回片（"
+                            + copyStatusLabel(copyStatus) + "），不能用于晒版");
             var coverage=new HashSet<>(query.stylesOfCopy(copyId));
             var selected=item.path("styles");require(selected.isArray() && !selected.isEmpty(),"每张底片至少选择一个样式");
             Set<Long> styleIds=new LinkedHashSet<>();
@@ -331,6 +335,16 @@ public class FilmPlateService {
     }
 
     private long number(Object raw) { return raw instanceof Number n?n.longValue():0; }
+    private static String copyStatusLabel(String status) {
+        return switch (Objects.toString(status,"")) {
+            case "REQUESTED" -> "待出片";
+            case "ISSUED" -> "待回片";
+            case "CANCELLED" -> "已取消";
+            case "DESTROYED" -> "报废";
+            case "ARCHIVED" -> "已封存";
+            default -> "当前状态 " + status;
+        };
+    }
     @Transactional(readOnly=true)
     public Set<Long> availableCopies(Set<Long> styles) {
         var links=query.copyStyles(styles);Set<Long> copyIds=new LinkedHashSet<>();
@@ -345,7 +359,16 @@ public class FilmPlateService {
         var needed=styleIds(snapshot);var links=query.copyStyles(needed);
         Set<Long> ids=new TreeSet<>();links.forEach(row->ids.add(number(row.get("copyId"))));
         for(long id:ids)repository.lockCopy(id);
-        require(availableCopies(needed).containsAll(needed),"工序样式缺少可用实体底片，不能用版");
+        if(!availableCopies(needed).containsAll(needed)) {
+            // 齐套/用版只认可用底片（dev-20261209-013）：待出片/待回片必须给出明确原因。
+            long pending=query.copies(ids).stream().filter(copy->{
+                String status=Objects.toString(copy.get("status"),"");
+                return "REQUESTED".equals(status) || "ISSUED".equals(status);
+            }).count();
+            require(false,pending>0
+                    ? "存在未回片底片（待出片/待回片 "+pending+" 张），齐套/用版必须有已回片的可用底片"
+                    : "工序样式缺少可用实体底片，不能用版");
+        }
     }
     public Set<Long> styleIds(JsonNode snapshot) {
         Set<Long> ids=new LinkedHashSet<>();for(var style:snapshot.path("styles"))ids.add(style.path("styleId").asLong());return ids;

@@ -14,7 +14,7 @@ const api = vi.hoisted(() => ({
   listProductPage: vi.fn(),
   productFilmLedger: vi.fn(),
   archivedProductIds: vi.fn(),
-  multiIssue: vi.fn(),
+  applyIssue: vi.fn(),
   copies: vi.fn(),
   plates: vi.fn(),
   copyEngineering: vi.fn(),
@@ -32,7 +32,7 @@ vi.mock('@/api/product/film', async (importOriginal) => {
       ...actual.filmModelApi,
       productFilmLedger: api.productFilmLedger,
       archivedProductIds: api.archivedProductIds,
-      multiIssue: api.multiIssue,
+      applyIssue: api.applyIssue,
       copies: api.copies,
       plates: api.plates,
       copyEngineering: api.copyEngineering,
@@ -79,7 +79,7 @@ beforeEach(() => {
     productId === 1
       ? { data: ledger([styleRow(11), styleRow(12), styleRow(13, 'DISABLED')]) }
       : { data: ledger([styleRow(21)]) })
-  api.multiIssue.mockResolvedValue({ data: { copyIds: [99], styleCount: 2 } })
+  api.applyIssue.mockResolvedValue({ data: { requestId: 7, requestNo: 'BR-1', copyIds: [99], styleCount: 2 } })
 })
 
 async function page() {
@@ -88,7 +88,7 @@ async function page() {
   return { wrapper, state: (wrapper.vm as any).$.setupState }
 }
 
-describe('底片出片单一流程（dev-20261208-165）', () => {
+describe('出片申请只生成待出片记录（dev-20261209-013）', () => {
   it('单产品全选自动使用档案设计图，提交不带上传图', async () => {
     const { wrapper, state } = await page()
     await state.openIssue()
@@ -104,8 +104,8 @@ describe('底片出片单一流程（dev-20261208-165）', () => {
 
     await state.submitIssue()
     await flushPromises()
-    expect(api.multiIssue).toHaveBeenCalledTimes(1)
-    const body = api.multiIssue.mock.calls[0][0] as FormData
+    expect(api.applyIssue).toHaveBeenCalledTimes(1)
+    const body = api.applyIssue.mock.calls[0][0] as FormData
     expect(JSON.parse(String(body.get('command')))).toMatchObject({
       products: [{ productId: 1, styleIds: [11, 12] }], quantity: 1, unit: '张',
     })
@@ -126,12 +126,12 @@ describe('底片出片单一流程（dev-20261208-165）', () => {
     const warning = vi.spyOn(ElMessage, 'warning')
     await state.submitIssue()
     expect(warning).toHaveBeenCalledWith('请上传本次出片的底片图')
-    expect(api.multiIssue).not.toHaveBeenCalled()
+    expect(api.applyIssue).not.toHaveBeenCalled()
 
     state.issueDesignImage = 'data:image/png;base64,AAAA'
     await state.submitIssue()
     await flushPromises()
-    const body = api.multiIssue.mock.calls[0][0] as FormData
+    const body = api.applyIssue.mock.calls[0][0] as FormData
     expect(body.get('design')).toBeInstanceOf(File)
     warning.mockRestore()
     wrapper.unmount()
@@ -150,7 +150,7 @@ describe('底片出片单一流程（dev-20261208-165）', () => {
     state.issueDesignImage = 'data:image/png;base64,AAAA'
     await state.submitIssue()
     await flushPromises()
-    const command = JSON.parse(String((api.multiIssue.mock.calls[0][0] as FormData).get('command')))
+    const command = JSON.parse(String((api.applyIssue.mock.calls[0][0] as FormData).get('command')))
     expect(command.products).toEqual([
       { productId: 1, styleIds: [11, 12] },
       { productId: 2, styleIds: [21] },

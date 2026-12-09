@@ -74,7 +74,11 @@ const copyRow = {
   requestNo: 'BR-1',
   revision: 1,
   createTime: '2026-12-08 10:00:00',
+  createBy: '李四',
+  issuedTime: '2026-12-08 10:30:00',
+  issuedBy: '王五',
   receivedTime: '2026-12-08 11:00:00',
+  receivedBy: '赵六',
   covers: [
     { styleId: 11, styleNo: 'ST-11', name: '覆黑', colorNo: 'PANTONE-1', productId: 1 },
     { styleId: 12, styleNo: 'ST-12', name: '烫金', colorNo: 'PANTONE-2', productId: 1 },
@@ -147,6 +151,10 @@ describe('追溯页用真实底片与网版组装链路', () => {
     expect(plateNode.refId).toBe(9)
     expect(plateNode.label).toContain('PL-2612-0001')
     expect(plateNode.label).toContain('已放行')
+    const detail = (label: string) => copyNode.detail.find((item: any) => item.label === label)?.value
+    expect(detail('申请（人/时间）')).toBe('2026-12-08 10:00:00 · 李四')
+    expect(detail('出片（人/时间）')).toBe('2026-12-08 10:30:00 · 王五')
+    expect(detail('回片（人/时间）')).toBe('2026-12-08 11:00:00 · 赵六')
     expect(wrapper.text()).toContain('版本')
     wrapper.unmount()
   })

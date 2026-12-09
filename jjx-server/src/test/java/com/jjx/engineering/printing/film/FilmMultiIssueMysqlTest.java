@@ -39,7 +39,7 @@ import static org.mockito.Mockito.*;
 @EnabledIfEnvironmentVariable(named = "JJX_FILM_MULTI_ISSUE_MYSQL", matches = "1")
 class FilmMultiIssueMysqlTest {
     static final List<String> BASE_TABLES = List.of("product", "film", "style", "film_style_rel", "sys_attachment",
-        "film_copy", "film_copy_style", "engineering_resource_maintenance",
+        "biz_request", "film_copy", "film_copy_style", "engineering_resource_maintenance",
         "engineering_routing_item", "engineering_routing");
     static String schema;
     static JdbcTemplate admin, db;
@@ -92,7 +92,8 @@ class FilmMultiIssueMysqlTest {
         draftService = new FilmDraftService(new FilmProductArchiveRepository(db), versionRepository,
             versionQuery, snapshot, attachments, numbers, new FilmAffectedRouteQuery(db));
         issueService = new FilmMultiIssueService(versionRepository, versionQuery, snapshot,
-            new StyleDeletionRepository(db), new FilmCopyLifecycleRepository(db),
+            new StyleDeletionRepository(db), new FilmRequestRepository(db),
+            new FilmCopyLifecycleRepository(db),
             new MaintenanceAuditRepository(db), numbers, attachments);
         tx = new TransactionTemplate(new DataSourceTransactionManager(db.getDataSource()));
         security = mockStatic(SecurityUtils.class);
@@ -104,7 +105,7 @@ class FilmMultiIssueMysqlTest {
         fileIds.set(900000);
         sequence.set(0);
         db.execute("SET FOREIGN_KEY_CHECKS=0");
-        for (String table : List.of("film_copy_style", "film_copy", "film_style_current", "film_version",
+        for (String table : List.of("film_copy_style", "film_copy", "biz_request", "film_style_current", "film_version",
                 "film_master", "film_style_rel", "film", "style", "sys_attachment",
                 "engineering_resource_maintenance", "product"))
             db.update("DELETE FROM " + table);
@@ -160,7 +161,7 @@ class FilmMultiIssueMysqlTest {
     }
 
     Map<String, Object> issue(List<FilmCommands.MultiIssueProduct> products, MultipartFile design, String operation) {
-        return tx.execute(status -> issueService.issue(
+        return tx.execute(status -> issueService.apply(
             new FilmCommands.MultiIssue(products, BigDecimal.ONE, "张", null, null, operation), design));
     }
 
@@ -198,11 +199,16 @@ class FilmMultiIssueMysqlTest {
         assertEquals(1, copyIds.size());
         long copyId = copyIds.getFirst().longValue();
         Map<String, Object> copy = db.queryForMap(
-            "SELECT film_id,design_file_id,film_version_id,status FROM film_copy WHERE copy_id=?", copyId);
+            "SELECT film_id,design_file_id,film_version_id,status,request_id FROM film_copy WHERE copy_id=?", copyId);
         assertEquals(filmId, ((Number) copy.get("film_id")).longValue());
         assertEquals(archiveDesign, ((Number) copy.get("design_file_id")).longValue());
         assertEquals(versionId, ((Number) copy.get("film_version_id")).longValue());
-        assertEquals("AVAILABLE", copy.get("status"));
+        assertEquals("REQUESTED", copy.get("status"));
+        long requestId = ((Number) copy.get("request_id")).longValue();
+        Map<String, Object> request = db.queryForMap(
+            "SELECT biz_type,status,quantity FROM biz_request WHERE request_id=?", requestId);
+        assertEquals("PRINT_FILM", request.get("biz_type"));
+        assertEquals("PENDING", request.get("status"));
         assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM film_copy_style WHERE copy_id=?",
             Integer.class, copyId).intValue());
 
@@ -252,7 +258,7 @@ class FilmMultiIssueMysqlTest {
             "SELECT film_id,design_file_id,status FROM film_copy WHERE copy_id=?", copyId);
         assertNull(copy.get("film_id"));
         long designFileId = ((Number) copy.get("design_file_id")).longValue();
-        assertEquals("AVAILABLE", copy.get("status"));
+        assertEquals("REQUESTED", copy.get("status"));
         assertEquals(2, db.queryForObject("SELECT COUNT(*) FROM film_copy_style WHERE copy_id=?",
             Integer.class, copyId).intValue());
         assertEquals("film_copy", db.queryForObject("SELECT biz_type FROM sys_attachment WHERE id=?",
