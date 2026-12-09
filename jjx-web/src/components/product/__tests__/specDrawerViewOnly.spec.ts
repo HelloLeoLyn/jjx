@@ -208,8 +208,8 @@ describe('抽屉只读/继续制定完整回归', () => {
     expect(wrapper.find('.route-stub').attributes('data-editable')).toBe('false')
     expect(wrapper.find('.print-stub').attributes('data-readonly')).toBe('true')
     await wrapper.setProps({ viewOnly: false })
-    // 项目材料「编辑」只在原模式出现（任务码 dev-20261205-016），方案模式默认不可编辑。
-    expect(editButtons(wrapper)).toHaveLength(4)
+    // 项目材料「编辑」常显（任务 dev-20261209-036 取消方案/原双模式），只读时随 viewOnly 隐藏，共 5 处。
+    expect(editButtons(wrapper)).toHaveLength(5)
     // 工艺路线在规范页始终只读，只给「去工艺路线维护」。
     expect(wrapper.find('.route-stub').attributes('data-editable')).toBe('false')
     expect(wrapper.find('.print-stub').attributes('data-readonly')).toBe('false')

@@ -184,7 +184,7 @@ async function preview(initialCellFontSettings?: string) {
   return wrapper
 }
 describe('预览默认模板', () => {
-  it('方案/原模式切换同步纸张材料，打印新窗口携带当前模式，原始内容不变', async () => {
+  it('项目材料固定原模式：纸张按原模式展示，打印新窗口携带 original，原始 BOM 不变', async () => {
     const source = fixture()
     source.bom.items = [{ materialId: 355, materialName: '裁好PET', specification: '66×185mm', moduleQty: 1, baseQty: 1 }]
     source.materialSchemes = { byItem: {}, byMaterial: { 355: { items: [{ materialName: 'PET原料', specification: '205mm*440mm', moduleQty: 6, baseQty: 1 }] } } }
@@ -192,30 +192,24 @@ describe('预览默认模板', () => {
     const wrapper = mount(ProductSpecPreview, { props: { productId: 42, initialSections: ['spec'], initialTemplate: 'A' }, global: { stubs: { ProductSpecSheets: SheetsStub } } })
     wrappers.push(wrapper); await flushPromises()
     const sheets = wrapper.findComponent(SheetsStub)
-    expect(sheets.props('pages')[0].rows[0]).toMatchObject({ materialName: '裁好PET', specification: '205mm宽切66mm*185mm', moduleQty: 1, baseQty: 1, workSpecCombinedSpec: '205mm宽切66mm*185mm=1PCS' })
-    const mode = wrapper.findAllComponents({ name: 'ElSelect' }).find(node => node.props('ariaLabel') === '项目材料模式')!
-    expect(mode).toBeTruthy()
-    await mode.vm.$emit('update:modelValue', 'original'); await flushPromises()
-    expect(sheets.props('pages')[0].rows[0]).toMatchObject({ materialName: '裁好PET', moduleQty: 1 })
+    expect(sheets.props('pages')[0].rows[0]).toMatchObject({ materialName: '裁好PET', specification: '66×185mm', moduleQty: 1, baseQty: 1, workSpecCombinedSpec: '66×185mm=1PCS' })
+    // 双模式下拉已删除（任务 dev-20261209-036），预览不允许再切方案模式。
+    expect(wrapper.findAllComponents({ name: 'ElSelect' }).some(node => node.props('ariaLabel') === '项目材料模式')).toBe(false)
     sheets.vm.$emit('layout', 'spec-0', []); await flushPromises()
     const open = vi.spyOn(window, 'open').mockImplementation(() => null)
     await wrapper.findAll('button').find(node => node.text() === '打印所选文档')!.trigger('click')
     expect(open).toHaveBeenCalledTimes(1)
     expect(new URL(String(open.mock.calls[0][0]), 'http://localhost').searchParams.get('materialMode')).toBe('original')
-    await mode.vm.$emit('update:modelValue', 'scheme'); await flushPromises()
-    expect(sheets.props('pages')[0].rows[0].moduleQty).toBe(1)
     expect(source.bom.items[0].materialName).toBe('裁好PET')
   })
 
-  it('旧定版未冻结方案时保持原模式且不允许切到当前方案', async () => {
+  it('旧定版未冻结方案时按原模式展示历史材料', async () => {
     const source = fixture(); source.published = true
     source.bom.items = [{ materialName: '历史材料', specification: '历史规格' }]
     mocks.load.mockResolvedValue(source)
     const wrapper = mount(ProductSpecPreview, { props: { productId: 42, versionId: 7, initialSections: ['spec'], initialTemplate: 'A' }, global: { stubs: { ProductSpecSheets: SheetsStub } } })
     wrappers.push(wrapper); await flushPromises()
-    const mode = wrapper.findAllComponents({ name: 'ElSelect' }).find(node => node.props('ariaLabel') === '项目材料模式')!
-    expect(mode.props('modelValue')).toBe('original')
-    expect(mode.props('disabled')).toBe(true)
+    expect(wrapper.findAllComponents({ name: 'ElSelect' }).some(node => node.props('ariaLabel') === '项目材料模式')).toBe(false)
     expect(wrapper.findComponent(SheetsStub).props('pages')[0].rows[0].materialName).toBe('历史材料')
   })
   it('未指定模板时打印预览给纸张传 B 版（dev-20261031-006）', async () => {

@@ -198,21 +198,16 @@
         <section class="data-section" data-issue-target="materials" data-spec-anchor="materials">
           <div class="section-heading">
             <h3>项目材料</h3>
-            <el-select v-model="materialMode" aria-label="项目材料模式" style="width: 145px" :disabled="projectMaterialDraft !== null">
-              <el-option label="方案模式" :value="MATERIAL_MODE_SCHEME" />
-              <el-option label="原模式" :value="MATERIAL_MODE_ORIGINAL" />
-            </el-select>
             <div v-if="canEdit">
               <template v-if="projectMaterialDraft === null">
                 <el-button
-                  v-if="materialMode === MATERIAL_MODE_ORIGINAL"
                   :disabled="editing"
-                  title="编辑原模式内容，方案模式由制造 BOM 提供"
+                  title="编辑项目材料内容"
                   @click="startProjectMaterials"
                   >编辑</el-button
                 >
                 <el-button
-                  v-if="materialMode === MATERIAL_MODE_ORIGINAL && !data.workSpec.projectMaterials"
+                  v-if="!data.workSpec.projectMaterials"
                   :disabled="editing"
                   @click="importProjectMaterials"
                   >从 BOM 引入</el-button
@@ -234,12 +229,6 @@
               </template>
             </div>
           </div>
-          <el-alert
-            v-if="materialMode === MATERIAL_MODE_SCHEME"
-            title="方案模式下项目材料由制造 BOM 提供，本页只读；如需手工维护，请把上方模式切到「原模式」。"
-            type="info"
-            :closable="false"
-          />
           <el-alert
             v-if="!data.workSpec.projectMaterials"
             title="未建立项目材料，打印暂沿用 BOM；从 BOM 引入后不再自动同步，也不回写 BOM。"
@@ -553,7 +542,6 @@
         v-if="previewVisible"
         :product-id="productId"
         :initial-sections="['spec', 'print']"
-        :initial-material-mode="materialMode"
       />
     </el-dialog>
 
@@ -647,7 +635,7 @@ import {
 import SvgIcon from '@/components/SvgIcon/index.vue'
 import StandardProcessSelector from '@/components/Selector/StandardProcessSelector.vue'
 import ProductSpecPreview from './ProductSpecPreview.vue'
-import { MATERIAL_MODE_SCHEME, MATERIAL_MODE_ORIGINAL, materialModeRows, materialModeWarnings, type WorkSpecMaterialMode } from './workSpecMaterialMode'
+import { MATERIAL_MODE_ORIGINAL, materialModeRows, materialModeWarnings } from './workSpecMaterialMode'
 import StructureDrawingUpload from './StructureDrawingUpload.vue'
 import { useWorkSpecAttachmentSession } from './useWorkSpecAttachmentSession'
 import ProductPrintSpecPanel from './ProductPrintSpecPanel.vue'
@@ -869,8 +857,9 @@ watch(structureFile, () => {
   void loadStructureImage()
 })
 const bomRows = computed(() => flattenedBom(data.value?.bom.items))
-const materialMode = ref<WorkSpecMaterialMode>(MATERIAL_MODE_SCHEME)
-const materialWarnings = computed(() => data.value ? materialModeWarnings({ ...data.value, materialMode: materialMode.value }) : [])
+/** 项目材料固定原模式（任务 dev-20261209-036）：界面不再提供方案/原模式切换。 */
+const materialMode = MATERIAL_MODE_ORIGINAL
+const materialWarnings = computed(() => data.value ? materialModeWarnings({ ...data.value, materialMode }) : [])
 const projectMaterialDraft = ref<ProjectMaterial[] | null>(null)
 const projectMaterialSaving = ref(false)
 const projectMaterialRows = computed(
@@ -878,7 +867,7 @@ const projectMaterialRows = computed(
     projectMaterialDraft.value ??
     materialModeRows((data.value?.workSpec.projectMaterials
       ? flattenProjectMaterials(data.value.workSpec.projectMaterials)
-      : bomRows.value), { ...data.value, materialMode: materialMode.value }, 'B')
+      : bomRows.value), { ...data.value, materialMode }, 'B')
 )
 const projectMaterialGroups = computed(() =>
   projectMaterialDraft.value !== null || data.value?.workSpec.projectMaterials !== undefined
@@ -935,7 +924,6 @@ function goRoute() {
   inkRouter.push('/product/route')
 }
 function startProjectMaterials() {
-  materialMode.value = MATERIAL_MODE_ORIGINAL
   // 未建立/空项目材料时用当前 BOM 行初始化，避免“查看有数据、点编辑变空表”。
   const source = data.value?.workSpec.projectMaterials
   if (!source || !source.length) {

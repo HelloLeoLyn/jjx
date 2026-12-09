@@ -159,38 +159,25 @@ const rowCells = (wrapper: any) =>
   materialSection(wrapper).find('.el-table__body-wrapper tbody tr').findAll('td')
 const specInput = (wrapper: any) => rowCells(wrapper)[3].find('input')
 const cellText = (wrapper: any, index: number) => rowCells(wrapper)[index].text()
-/** 方案模式只读（dev-20261205-016）：手工维护项目材料前先切到原模式。 */
-async function switchToOriginal(wrapper: any) {
-  const mode = wrapper
-    .findAllComponents({ name: 'ElSelect' })
-    .find((node: any) => node.props('ariaLabel') === '项目材料模式')!
-  await mode.vm.$emit('update:modelValue', 'original')
+/** 项目材料固定原模式（任务 dev-20261209-036）：编辑入口常显，不再需要切模式。 */
+async function switchToOriginal(_wrapper: any) {
   await flushPromises()
 }
 
 describe('项目材料规格/模数/基数三列（dev-20261102-001）', () => {
-  it('B版缺少明确裁片尺寸时保留原材料和比例，切模式不写库，编辑保持原始内容', async () => {
+  it('B版缺少明确裁片尺寸时保留原材料和比例，编辑保持原始内容且不写库', async () => {
     const wrapper = await mountEditing(true)
     expect(cellText(wrapper, 2)).toContain(bomRow.materialName)
     expect(cellText(wrapper, 3)).toContain(bomRow.specification)
     expect(cellText(wrapper, 4)).toBe('1')
     expect(cellText(wrapper, 5)).toBe('1')
     expect(materialSection(wrapper).text()).not.toContain('BOM 已移除')
-    const mode = wrapper.findAllComponents({ name: 'ElSelect' }).find(node => node.props('ariaLabel') === '项目材料模式')!
-    await mode.vm.$emit('update:modelValue', 'original'); await flushPromises()
-    expect(cellText(wrapper, 2)).toContain(bomRow.materialName)
-    expect(cellText(wrapper, 4)).toBe('1')
-    await mode.vm.$emit('update:modelValue', 'scheme'); await flushPromises()
-    expect(cellText(wrapper, 2)).toContain(bomRow.materialName)
-    // 方案模式只读（任务码 dev-20261205-016）：编辑入口只在原模式出现，方案模式无此按钮。
+    // 双模式下拉已删除（任务 dev-20261209-036）：编辑入口常显，方案/原模式不再切换。
     expect(
-      materialSection(wrapper).findAll('.section-heading button').some((node: any) => node.text() === '编辑')
+      wrapper.findAllComponents({ name: 'ElSelect' }).some((node: any) => node.props('ariaLabel') === '项目材料模式')
     ).toBe(false)
-    await mode.vm.$emit('update:modelValue', 'original'); await flushPromises()
     await materialSection(wrapper).findAll('.section-heading button').find((node: any) => node.text() === '编辑')!.trigger('click')
     await flushPromises()
-    expect(mode.props('modelValue')).toBe('original')
-    expect(mode.props('disabled')).toBe(true)
     expect((specInput(wrapper).element as HTMLInputElement).value).toBe(bomRow.specification)
     expect(productWorkSpecApi.saveDraft).not.toHaveBeenCalled()
     wrapper.unmount()
