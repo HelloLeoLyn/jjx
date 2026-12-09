@@ -6,6 +6,7 @@ import Plates from '../plates/index.vue'
 const push = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push }),
+  useRoute: () => ({ query: {} }),
   createRouter: () => ({ push: vi.fn(), replace: vi.fn(), beforeEach: vi.fn(), afterEach: vi.fn(), onError: vi.fn() }),
   createWebHistory: () => ({}),
 }))
@@ -169,6 +170,9 @@ describe('网版页接真实后端', () => {
     const state = stateOf(wrapper)
     expect(state.expose).toBeUndefined()
     expect(state.selectedFrameId).toBeUndefined()
+    expect(wrapper.text()).toContain('网框与绷网')
+    expect(state.activeTab).toBe('plates')
+    state.activeTab = 'plates'
     wrapper.unmount()
   })
 

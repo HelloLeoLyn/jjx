@@ -1,5 +1,7 @@
 <template>
   <div class="app-container film-center-page">
+    <el-tabs v-model="activeTab" class="screen-tabs">
+      <el-tab-pane label="网版" name="plates">
     <el-card shadow="never" v-loading="loading">
       <template #header>
         <div class="list-head">
@@ -49,8 +51,14 @@
           </template>
         </el-table-column>
       </el-table>
-      <p v-if="!loading && !filtered.length" class="muted empty">暂无网版；请在工程管理「网框与绷网」的网框行「制版」生成。</p>
+      <p v-if="!loading && !filtered.length" class="muted empty">暂无网版；请切到「网框与绷网」页签，在网框行「制版」生成。</p>
     </el-card>
+
+      </el-tab-pane>
+      <el-tab-pane label="网框与绷网" name="frame" lazy>
+        <PrintResources v-if="activeTab === 'frame'" />
+      </el-tab-pane>
+    </el-tabs>
 
     <el-drawer v-model="detailVisible" title="网版详情" size="720px" destroy-on-close append-to-body>
       <template v-if="detailPlate">
@@ -146,6 +154,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { listProductPage } from '@/api/product'
 import { filmModelApi, parseFilmPlateSources } from '@/api/product/film'
@@ -154,6 +163,7 @@ import { engineeringResourceApi } from '@/api/engineering/resource'
 import { ScreenPlateStatusEnum as plateStatusEnum } from '@/enums/engineering/resource'
 import { filmCenterStore } from '../mock'
 import { useFilmCenterNav } from '../nav'
+import PrintResources from '@/views/engineering/print-resources/index.vue'
 
 interface ProductLite { productId: number; productCode: string; productName: string }
 interface CoverTag { key: string; label: string; styleId: number; productId?: number; versionNo?: number }
@@ -170,6 +180,9 @@ const RETIRABLE_PLATE_STATUSES: readonly string[] = [
   plateStatusEnum.RELEASED.value,
 ]
 const { go } = useFilmCenterNav()
+const route = useRoute()
+/** 网版/网框合并入口：默认网版页签，?tab=frame 直达网框与绷网。 */
+const activeTab = ref(route.query.tab === 'frame' ? 'frame' : 'plates')
 const products = ref<ProductLite[]>([])
 const plates = ref<PlateWithSources[]>([])
 const loading = ref(false)
@@ -459,6 +472,7 @@ onMounted(async () => {
 })
 
 defineExpose({
+  activeTab,
   products,
   selectedProductId,
   filtered,
@@ -475,6 +489,7 @@ defineExpose({
 </script>
 
 <style scoped>
+.screen-tabs { margin-bottom: 4px; }
 .list-head {
   display: flex;
   flex-wrap: wrap;
