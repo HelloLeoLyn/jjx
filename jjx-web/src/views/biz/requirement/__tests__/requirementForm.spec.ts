@@ -82,8 +82,16 @@ describe('需求单表单（业务/工程两态）', () => {
     expect(wrapper.findAll('.req-title').map((title) => title.text())).not.toContain('工程处理')
   })
 
-  it('工程态显示工程处理区与五个模块', async () => {
+  it('工程自提新建时不显示工程处理区，提交按钮不出现', async () => {
     const wrapper = mountForm('engineering')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('工程处理')
+    expect(wrapper.findAll('button').some((button) => button.text() === '提交')).toBe(false)
+    expect(wrapper.text()).toContain('先保存草稿，再到「待我处理」录入工程明细后提交')
+  })
+
+  it('工程态显示工程处理区与五个模块', async () => {
+    const wrapper = mountForm('engineering', existingRequirement())
     await flushPromises()
     expect(wrapper.text()).toContain('工程处理')
     for (const label of ['BOM', '工艺路线', '菲林', '图纸', '作业规范']) {

@@ -142,7 +142,7 @@
       </el-form>
     </el-card>
 
-    <el-card v-if="scene === 'engineering'" shadow="never" class="req-block">
+    <el-card v-if="showEngineeringBlock" shadow="never" class="req-block">
       <template #header>
         <div class="req-head">
           <span class="req-title">工程处理</span>
@@ -215,7 +215,7 @@
     <div class="req-actions">
       <el-button @click="emit('cancel')">取消</el-button>
       <el-button v-if="canEditDraft" :loading="saving" @click="save('draft')">保存草稿</el-button>
-      <el-button v-if="canEditDraft" type="primary" :loading="saving" :disabled="!!submitHint" @click="save('submit')">提交</el-button>
+      <el-button v-if="canEditDraft && (scene === 'biz' || showEngineeringBlock)" type="primary" :loading="saving" :disabled="!!submitHint" @click="save('submit')">提交</el-button>
       <el-button v-if="canSupplement" type="primary" :loading="saving" :disabled="!pendingRows.length || itemsLoading || itemsLoadFailed" @click="save('draft')">保存补录</el-button>
     </div>
   </div>
@@ -318,6 +318,7 @@ const statusLabel = computed(() => {
 })
 
 const headerReadonly = computed(() => props.scene === 'engineering' && props.requirementId != null)
+const showEngineeringBlock = computed(() => props.scene === 'engineering' && localId.value != null)
 const requirementStatus = computed(() => Number(props.initial?.requirementStatus ?? RequirementStatusEnum.DRAFT.value))
 const canEditDraft = computed(() =>
   requirementStatus.value === RequirementStatusEnum.DRAFT.value ||
@@ -362,6 +363,7 @@ const missingFields = computed(() => {
 })
 const submitHint = computed(() => {
   if (form.requirementType !== 'CHANGE') return ''
+  if (props.scene === 'engineering' && localId.value == null) return '先保存草稿，再到「待我处理」录入工程明细后提交'
   if (itemsLoading.value) return '正在加载变更明细，请稍后提交'
   if (itemsLoadFailed.value) return '明细加载失败，请重新打开需求后再提交'
   if (!rows.value.length) {
