@@ -941,7 +941,7 @@ export function makePages(
           continuation: i,
           showFilm,
           groups: groups
-            .filter((group) => group.value || group.rows.length)
+            .filter((group) => group.rows.length > 0)
             .map((group) => ({
               ...group,
               rows: group.rows.slice(i * group.capacity, (i + 1) * group.capacity),

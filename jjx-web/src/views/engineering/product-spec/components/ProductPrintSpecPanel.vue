@@ -7,8 +7,8 @@
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false">
       <el-button link type="primary" @click="loadData">重新加载</el-button>
     </el-alert>
-    <el-tabs v-model="printTab">
-      <el-tab-pane v-for="group in printGroups" :key="group.value" :name="group.value" :label="group.label">
+    <el-tabs v-if="visiblePrintGroups.length" v-model="printTab">
+      <el-tab-pane v-for="group in visiblePrintGroups" :key="group.value" :name="group.value" :label="group.label">
         <el-table :data="group.rows" border size="small" :empty-text="`暂无${group.label}印刷工序`">
           <el-table-column :label="`${group.label}印序`" min-width="180"><template #default="{ row, $index }">{{ $index + 1 }}. {{ row.processName ?? printParams(row).printName ?? '' }}<div v-if="row.workInstruction" class="print-instruction">{{ row.workInstruction }}</div></template></el-table-column>
           <el-table-column label="色号" min-width="100"><template #default="{ row }">{{ printingColor(row) ?? '-' }}</template></el-table-column>
@@ -36,6 +36,7 @@
         <div v-if="currentWorkSpec" class="print-group"><strong>{{ group.label }}备注</strong><p>{{ printRemarks[group.value] || '未填写' }}</p></div>
       </el-tab-pane>
     </el-tabs>
+    <el-empty v-else description="暂无印刷工序" :image-size="60" />
     <el-button v-if="canEdit" link type="primary" @click="openHistory">备注修改记录</el-button>
 
     <el-dialog v-model="editorVisible" title="印刷规范 · 整组备注" width="720px" append-to-body destroy-on-close :close-on-click-modal="false" :before-close="closeEditor">
@@ -132,6 +133,8 @@ watch(
   },
   { immediate: true }
 )
+/** 屏上只列有印序行的组（dev-20261210-016）：与纸面同一口径，空组不出页签。 */
+const visiblePrintGroups = computed(() => printGroups.value.filter((group) => group.rows.length))
 const printRows = computed(() => printGroups.value.flatMap(group => group.rows))
 const showFilm = computed(() => printRows.value.some(row => String(printParams(row).filmNo ?? '').length > 0))
 
