@@ -389,6 +389,7 @@ import type { ProductFullVO } from '@/types/product'
 import { productWorkSpecApi, normalizeWorkSpec, embossFields } from '@/api/product/workSpec'
 import { loadDocset, type DocsetData } from '@/views/engineering/product-spec/components/docset'
 import { WorkSpecDraftState, WorkSpecVersionStatus } from '@/enums/product/workSpec'
+import { specStateTagType } from '@/utils/workSpecStateColor'
 import { productRouteApi } from '@/api/product/routing'
 import { useUserStore } from '@/store/modules/user'
 import { useRouter } from 'vue-router'
@@ -417,12 +418,7 @@ const specMeta = computed(() => {
     [bom ? `BOM ${bom}` : '', route ? `工艺路线 ${route}` : ''].filter(Boolean).join(' · ') || '-'
   return {
     state: WorkSpecDraftState.getLabel(state),
-    stateType: (WorkSpecDraftState.getTagProps(state).type || 'info') as
-      | 'success'
-      | 'primary'
-      | 'info'
-      | 'warning'
-      | 'danger',
+    stateType: specStateTagType(state),
     owner: info.preparedByName || '未指定',
     finalizedBy: published[0]?.publishedBy || '-',
     finalizedAt: published[0]?.publishedAt || '-',

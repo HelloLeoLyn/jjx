@@ -20,6 +20,7 @@ import {
 } from '@/api/product/workSpec'
 import { ElMessageBox, ElSelect, ElOption } from 'element-plus'
 import { WorkSpecDraftState } from '@/enums/product/workSpec'
+import { specStateTagType } from '@/utils/workSpecStateColor'
 import request from '@/utils/request'
 import { useUserStore } from '@/store/modules/user'
 import { useAttachmentDocTypes } from '@/components/attachment/useAttachmentDocTypes'
@@ -162,7 +163,7 @@ export function createWorkSpecAttachmentSession(
           : WorkSpecDraftState.UNPREPARED
   )
   const stateLabel = computed(() => WorkSpecDraftState.getLabel(draftState.value.value))
-  const stateTagType = computed(() => WorkSpecDraftState.getTagProps(draftState.value.value).type)
+  const stateTagType = computed(() => specStateTagType(draftState.value.value))
   const ownerLabel = computed(() => spec.value.preparedByName || '未指定')
   const readOnlyReason = computed(() =>
     pending.value

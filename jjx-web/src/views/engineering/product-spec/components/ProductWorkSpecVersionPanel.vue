@@ -84,7 +84,7 @@
             :title="`本版定版依据已变：${basisChangedLabels.join('、') || 'BOM / 工艺路线 / 图纸 / 菲林样式'}`"
             >依据已变</el-tag
           >
-          <el-tag size="small" v-bind="WorkSpecVersionStatus.getTagProps(row.status)">{{
+          <el-tag size="small" :type="specVersionTagType(row.status)">{{
             WorkSpecVersionStatus.getLabel(row.status)
           }}</el-tag>
         </template>
@@ -419,6 +419,7 @@ import {
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { productWorkSpecApi } from '@/api/product/workSpec'
 import { WorkSpecVersionStatus } from '@/enums/product/workSpec'
+import { specVersionTagType } from '@/utils/workSpecStateColor'
 import { useWorkSpecAttachmentSession } from './useWorkSpecAttachmentSession'
 import { useUserStore } from '@/store/modules/user'
 import { usePermission } from '@/composables/usePermission'

@@ -19,9 +19,8 @@
       show-icon
     />
     <div class="draft-actions">
-      <el-tag :type="draft.dirty.value ? 'warning' : draft.stateTagType.value">{{
-        draft.stateLabel.value
-      }}</el-tag>
+      <el-tag :type="draft.stateTagType.value">{{ draft.stateLabel.value }}</el-tag>
+      <el-tag v-if="draft.dirty.value" type="warning" effect="plain">有未保存改动</el-tag>
       <span>制定负责人</span>
       <span>{{ draft.ownerLabel.value }}</span>
       <el-button

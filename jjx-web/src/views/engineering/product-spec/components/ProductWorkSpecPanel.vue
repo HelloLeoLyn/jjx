@@ -5,12 +5,15 @@
       <div class="owner-status">
         <el-tag
           size="small"
-          :type="
-            draftSession.spec.value.finalizedVersionId && !draftSession.dirty.value
-              ? 'success'
-              : 'warning'
-          "
+          :type="draftSession.spec.value.finalizedVersionId ? 'success' : 'info'"
           >{{ draftSession.stateLabel.value }}</el-tag
+        >
+        <el-tag
+          v-if="draftSession.dirty.value && !viewOnly"
+          size="small"
+          type="warning"
+          effect="plain"
+          >有未保存改动</el-tag
         >
         <span>制定负责人：{{ draftSession.ownerLabel.value }}</span>
         <el-button
