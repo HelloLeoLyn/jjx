@@ -49,10 +49,10 @@ export function useAttachmentDocTypes(
     return t ? t.name : code
   }
 
-  /** 本来源可选的二级：启用 + 未 hidden + sources 含本来源 */
+  /** 本来源可选的二级：启用 + 未 hidden + 非历史 + sources 含本来源 */
   const selectableTypes = computed(() =>
     documentTypes.value.filter((t) => {
-      if (!t.parentCode || t.isActive !== 1 || t.hidden) return false
+      if (!t.parentCode || t.isActive !== 1 || t.hidden || t.legacy === 1) return false
       const sources = t.sources
       if (!Array.isArray(sources)) return true
       return sources.includes(source())

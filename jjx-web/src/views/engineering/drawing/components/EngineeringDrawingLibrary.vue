@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <section class="draft-library" v-loading="draft.loading.value">
     <el-alert v-if="draft.error.value" :title="draft.error.value" type="error" :closable="false">
       <template v-if="draft.conflict.value">
@@ -287,7 +287,19 @@ function goWorkSpec() {
 const typeLabel = (value?: string | null) =>
   types.value.find((type) => type.value === value)?.label || value || '未选择'
 function setRowDocumentType(row: { attachmentId: number }, value: string | null) {
-  draft.setDocumentType(row.attachmentId, value || '')
+  const code = value || ''
+  if (code) {
+    const rule = draft.engineeringTypes.value.find((type: any) => type.code === code)
+    const same = draft.files.value.find(
+      (file: any) => file.documentType === code && file.attachmentId !== row.attachmentId
+    )
+    if (same && rule?.dupPolicy === 'BLOCK') {
+      ElMessage.error(`已存在同类型图片「${same.displayName || same.fileName}」，该类型只允许一张`)
+      return
+    }
+    if (same && rule?.dupPolicy === 'WARN') ElMessage.warning('已有同类型图片，请确认是否重复')
+  }
+  draft.setDocumentType(row.attachmentId, code)
 }
 const acceptedFiles = [
   '.pdf',
@@ -314,16 +326,26 @@ const acceptedFiles = [
   '.xlsx',
 ]
 function uploaded(payload: { pending: PendingEntry }) {
+  const classified = classifyEngineeringFile(
+    payload.pending.fileName || '',
+    draft.engineeringTypes.value
+  )
+  if (classified) {
+    const rule = draft.engineeringTypes.value.find((type: any) => type.code === classified)
+    const same = draft.files.value.find((file: any) => file.documentType === classified)
+    if (same && rule?.dupPolicy === 'BLOCK') {
+      ElMessage.error(`已存在同类型图片「${same.displayName || same.fileName}」，该类型只允许一张`)
+      return
+    }
+    if (same && rule?.dupPolicy === 'WARN') ElMessage.warning('已有同类型图片，请确认是否重复')
+  }
   const duplicate = draft.files.value.some((file) =>
     payload.pending.sha256 && file.sha256
       ? payload.pending.sha256 === file.sha256
       : file.fileName === payload.pending.fileName && file.fileSize === payload.pending.fileSize
   )
   // 按文件名自动归类；识别不出留空，由用户在清单行内选择（不默认任何类型）。
-  draft.register(
-    payload.pending,
-    classifyEngineeringFile(payload.pending.fileName || '', draft.engineeringTypes.value)
-  )
+  draft.register(payload.pending, classified)
   if (duplicate)
     ElMessage.info(
       payload.pending.sha256

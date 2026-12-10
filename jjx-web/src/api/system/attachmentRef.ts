@@ -159,6 +159,26 @@ export interface AttachmentDocumentTypeItem {
   sortOrder?: number
   /** 可用来源编码（仅二级类型） */
   sources?: string[]
+  /** 图片大类（刀模设计/面板/上线/下线） */
+  categoryName?: string | null
+  /** 子图类型 */
+  subTypeName?: string | null
+  /** 必填判定分组号 */
+  groupNo?: number | null
+  /** REQUIRED / GROUP_ANY / OPTIONAL */
+  requiredLevel?: string | null
+  /** 同类型是否允许多张 */
+  allowMulti?: number | null
+  /** BLOCK / WARN / NONE */
+  dupPolicy?: string | null
+  /** 默认勾选打印 */
+  defaultPrint?: number | null
+  /** ATLAS / PRINT_SPEC / WORK_SPEC / CUSTOMER */
+  printModule?: string | null
+  /** 模块内位置 */
+  printPosition?: number | null
+  /** 历史类型，不再新增 */
+  legacy?: number | null
 }
 
 export const attachmentRefApi = {

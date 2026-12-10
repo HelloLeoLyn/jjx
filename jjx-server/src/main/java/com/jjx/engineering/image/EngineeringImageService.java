@@ -35,10 +35,12 @@ public class EngineeringImageService {
 
         Map<String, String> typeLabels = new LinkedHashMap<>();
         Set<String> hiddenTypes = new LinkedHashSet<>();
+        Set<String> legacyTypes = new LinkedHashSet<>();
         List<Map<String, Object>> typeRules = query.documentTypes();
         for (Map<String, Object> type : typeRules) {
             String key = String.valueOf(type.get("itemKey"));
             typeLabels.put(key, Objects.toString(type.get("label"), ""));
+            if (integer(type.get("legacy")) != null && integer(type.get("legacy")) == 1) legacyTypes.add(key);
             // hidden 由字典 ext_data(JSON 字符串 true) 改为表列(TINYINT 1/0)；两种取值都要认。
             Object hiddenFlag = type.get("hidden");
             String hiddenText = Objects.toString(hiddenFlag, "");
@@ -146,6 +148,7 @@ public class EngineeringImageService {
                     item.put("value", e.getKey());
                     item.put("label", e.getValue());
                     item.put("hidden", hiddenTypes.contains(e.getKey()));
+                    item.put("legacy", legacyTypes.contains(e.getKey()));
                     return item;
                 }).toList());
         result.put("imageTypes", imageTypes);

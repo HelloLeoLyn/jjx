@@ -53,7 +53,10 @@ public class AttachmentDocumentTypeService {
                     parent == null ? null : parent.getTypeCode(),
                     parent == null ? null : parent.getTypeName(),
                     isHidden(t), t.getIsActive(), t.getSortOrder(),
-                    sources.getOrDefault(t.getTypeId(), List.of())));
+                    sources.getOrDefault(t.getTypeId(), List.of()),
+                    t.getCategoryName(), t.getSubTypeName(), t.getGroupNo(), t.getRequiredLevel(),
+                    t.getAllowMulti(), t.getDupPolicy(), t.getDefaultPrint(), t.getPrintModule(),
+                    t.getPrintPosition(), t.getLegacy()));
         }
         return rows;
     }

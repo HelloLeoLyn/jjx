@@ -94,6 +94,22 @@ beforeEach(() => {
         isActive: 1,
         parentCode: 'ENGINEERING_DOC', sources: ['product', 'work_spec'],
       })),
+      {
+        code: 'EXPLODED_VIEW',
+        name: '爆炸图',
+        isActive: 1,
+        parentCode: 'ENGINEERING_DOC',
+        sources: ['product', 'work_spec'],
+        dupPolicy: 'BLOCK',
+      },
+      {
+        code: 'LEGACY_TEST',
+        name: '历史图',
+        isActive: 1,
+        legacy: 1,
+        parentCode: 'ENGINEERING_DOC',
+        sources: ['product', 'work_spec'],
+      },
     ],
   })
   api.listRefs.mockResolvedValue({ data: [] })
@@ -127,7 +143,7 @@ describe('工程图集采用作业规范草稿', () => {
     expect(draft.session.refs.value.map((r: any) => r.sourceType)).toEqual(['product', 'work_spec'])
     // 新上传会话走 work_spec（原 AttachmentManager 已随单入口重构移除，改从会话状态断言）。
     expect(draft.session.sourceType.value).toBe('work_spec')
-    expect(draft.engineeringTypes.value.length).toBe(4)
+    expect(draft.engineeringTypes.value.length).toBe(5)
     expect(draft.engineeringTypes.value.every((type: any) => type.parentCode === 'ENGINEERING_DOC')).toBe(true)
   })
   it('按内容hash提示同内容异名重复，同名异内容不误报', async () => {
@@ -342,6 +358,19 @@ describe('工程图集先上传后选择资料类型', () => {
       'PANEL_DRAWING',
       'PANEL_DRAWING',
     ])
+  })
+  it('历史类型不出现在可选类型里，同类型重复选按拦截策略生效', async () => {
+    const w = await setup()
+    const state = (w.vm as any).$.setupState
+    expect(state.types.map((type: any) => type.value)).not.toContain('LEGACY_TEST')
+    await w.get('.upload-stub').trigger('click')
+    await flushPromises()
+    state.setRowDocumentType({ attachmentId: 3 }, 'EXPLODED_VIEW')
+    state.setRowDocumentType({ attachmentId: 1 }, 'EXPLODED_VIEW')
+    expect(messages.error).toHaveBeenCalledWith(expect.stringContaining('只允许一张'))
+    expect(
+      state.draft.files.value.find((file: any) => file.attachmentId === 1).documentType
+    ).toBe('STRUCTURE_DRAWING')
   })
   it('字典不可用：上传禁用并提示，不能上传', async () => {
     api.documentTypes.mockRejectedValueOnce(new Error('字典不可用'))

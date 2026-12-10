@@ -333,10 +333,10 @@ const pageSize = 15
 const total = ref(0)
 
 const rows = ref<EngineeringImage[]>([])
-const types = ref<{ value: string; label: string; hidden?: boolean }[]>([])
+const types = ref<{ value: string; label: string; hidden?: boolean; legacy?: boolean }[]>([])
 const missingRequired = ref<string[]>([])
 const missingOptional = ref<string[]>([])
-const visibleTypes = computed(() => types.value.filter((type) => !type.hidden))
+const visibleTypes = computed(() => types.value.filter((type) => !type.hidden && !type.legacy))
 const typeFilter = ref('')
 const sourceFilter = ref('')
 const keyword = ref('')

@@ -22,6 +22,36 @@ public class SysAttachmentType {
 
     private String typeName;
 
+    /** 图片大类（刀模设计/面板/上线/下线），简单类型为空 */
+    private String categoryName;
+
+    /** 子图类型（印刷主图/正视图/反视图/设计图等） */
+    private String subTypeName;
+
+    /** 必填判定分组号；空 = 产品级 */
+    private Integer groupNo;
+
+    /** REQUIRED / GROUP_ANY / OPTIONAL */
+    private String requiredLevel;
+
+    /** 同类型是否允许多张 */
+    private Integer allowMulti;
+
+    /** BLOCK / WARN / NONE */
+    private String dupPolicy;
+
+    /** 默认勾选打印 */
+    private Integer defaultPrint;
+
+    /** ATLAS / PRINT_SPEC / WORK_SPEC / CUSTOMER */
+    private String printModule;
+
+    /** 模块内位置；印刷规范为组内位置 */
+    private Integer printPosition;
+
+    /** 历史类型，不再新增 */
+    private Integer legacy;
+
     private Integer sortOrder;
 
     private Integer isActive;
