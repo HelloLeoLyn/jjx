@@ -54,3 +54,4 @@
 2026-12-09 10:35 清理测试数据 由 Hermes Agent 执行 | 库 jjx_erp_db | 脚本 00_clean_test_data.sql | TRUNCATE 116 张(196 行) + DELETE 9 条 | 备份 jjx_erp_db_backup_20261209-1033.sql md5=09184c7e5eaabbd7183aa039e832b025 | include_products=1 domains=all
 2026-12-09 20:27 清理测试数据 由 Hermes Agent 执行 | 库 jjx_erp_db | 脚本 00_clean_test_data.sql | TRUNCATE 116 张(271 行) + DELETE 8 条 | 备份 jjx_erp_db_backup_20261209-2010_before-commit-20261209.sql md5=7ab47b81b5237fca41cd55f74537e306 | include_products=1 domains=all
 2026-12-10 10:09 清理测试数据 由 Hermes Agent 执行 | 库 jjx_erp_db | 脚本 00_clean_test_data.sql | TRUNCATE 116 张(209 行) + DELETE 21 条 | 备份 jjx_erp_db_backup_20261210-0139.sql md5=95869bd4eb5287ab256e572c996438c1 | include_products=1 domains=all
+2026-12-10 22:53 清理测试数据 由 Hermes Agent 执行 | 库 jjx_erp_db | 脚本 00_clean_test_data.sql | TRUNCATE 116 张(225 行) + DELETE 16 条 | 备份 jjx_erp_db_backup_20261210-2241.sql md5=1e3d88a819d56b717812bcb8d6b1d551 | include_products=1 domains=all
