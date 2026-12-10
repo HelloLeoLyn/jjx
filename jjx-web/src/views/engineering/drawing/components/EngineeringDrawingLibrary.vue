@@ -213,23 +213,34 @@ const props = withDefaults(
     viewOnly?: boolean
     /** 工程图片页的图片库维护入口：按 engineering:drawing:edit 授权，只提交附件清单（dev-20261205-020）。 */
     mode?: 'work-spec' | 'image-library'
+    /** owner：作业规范制定人经 spec:edit 维护，保存走负责人校验；drawing：按工程图片权限维护（dev-20261210-013）。 */
+    maintenanceMode?: 'owner' | 'drawing'
   }>(),
-  { showVersions: true, viewOnly: false, mode: 'work-spec' }
+  { showVersions: true, viewOnly: false, mode: 'work-spec', maintenanceMode: 'drawing' }
 )
 const emit = defineEmits<{ busy: [value: boolean]; loaded: [files: any[]]; updated: [] }>()
 const isImageLibrary = props.mode === 'image-library'
 const draft = useWorkSpecAttachmentSession(
   toRef(props, 'productId'),
   toRef(props, 'productCode'),
-  isImageLibrary ? { editPerm: 'engineering:drawing:edit', imageMaintenance: true } : {}
+  isImageLibrary
+    ? {
+        editPerm:
+          props.maintenanceMode === 'owner' ? 'engineering:spec:edit' : 'engineering:drawing:edit',
+        imageMaintenance: props.maintenanceMode !== 'owner',
+      }
+    : {}
 )
 const user = useUserStore()
 const router = useRouter()
-const canEdit = computed(
-  () =>
-    !props.viewOnly &&
-    user.hasPermission(isImageLibrary ? 'engineering:drawing:edit' : 'product:edit')
-)
+const canEdit = computed(() => {
+  if (props.viewOnly) return false
+  if (!isImageLibrary) return user.hasPermission('product:edit')
+  return (
+    user.hasPermission('engineering:drawing:edit') ||
+    (props.maintenanceMode === 'owner' && user.hasPermission('engineering:spec:edit'))
+  )
+})
 const canEditSpec = computed(() => canEdit.value && draft.canWrite.value)
 // 两个工程入口均承接后端ENGINEERING_DOC有效字典；旧categories固定列表不再截断。
 const types = computed(() =>

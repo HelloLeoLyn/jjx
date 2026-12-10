@@ -262,9 +262,9 @@ describe('抽屉只读/继续制定完整回归', () => {
       ]) {
         ;(wrapper.vm as any).$.setupState.activeTab = tab
         await flushPromises()
-        // 工程图片在工程管理维护，规范页始终只读。
+        // 工程图片就地维护（dev-20261210-013）：只读打开时仍只读，可编辑时随只读标记放开。
         expect(wrapper.find('.' + probe + '-probe').attributes('data-readonly')).toBe(
-          probe === 'atlas' ? 'true' : String(readOnly)
+          String(readOnly)
         )
       }
     }

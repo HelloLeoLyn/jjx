@@ -324,12 +324,14 @@
               v-if="!selectedVersionId && productCode"
               :key="`${productId}-atlas`"
               :fixed-product-id="productId"
-              :view-only="true"
+              :view-only="!canMaintainImages"
+              :maintenance-mode="imageMaintenanceMode"
+              :maintain-blocked-reason="
+                draftSession.dirty.value ? '请先保存或取消当前改动，再维护工程图片' : ''
+              "
               @busy="drawingBusy = $event"
+              @updated="onAtlasImagesUpdated"
             />
-            <el-button v-if="!selectedVersionId && productId" link type="primary" @click="goImages">
-              去工程图片维护
-            </el-button>
           </template>
 
           <!-- ⑨ 分色检查表 -->
@@ -393,9 +395,7 @@ import { specStateTagType } from '@/utils/workSpecStateColor'
 import { atlasSignal, useEngineeringImageCheck } from '@/composables/useEngineeringImageCheck'
 import { productRouteApi } from '@/api/product/routing'
 import { useUserStore } from '@/store/modules/user'
-import { useRouter } from 'vue-router'
 const user = useUserStore()
-const router = useRouter()
 // 页头展示（任务码 dev-20261205-016）：状态/负责人/定版信息/依据摘要，数据来自 batchStatus 与版本列表。
 const latestStatusInfo = ref<any>({})
 const specMeta = computed(() => {
@@ -428,9 +428,23 @@ const specMeta = computed(() => {
     basisLabels: latestBasisLabels.value,
   }
 })
-/** 产品资料在产品列表维护。 */
-function goImages() {
-  router.push({ path: '/engineering/images', query: { productId: String(productId.value) } })
+/** 工程图片就地维护（dev-20261210-013）：drawing:edit 直接维护；制定人用 spec:edit 走负责人路径。 */
+const canMaintainImages = computed(
+  () =>
+    !specViewOnly.value &&
+    (draftSession.canWrite.value || user.hasPermission('engineering:drawing:edit'))
+)
+const imageMaintenanceMode = computed<'owner' | 'drawing'>(() =>
+  user.hasPermission('engineering:drawing:edit') ? 'drawing' : 'owner'
+)
+async function onAtlasImagesUpdated() {
+  // 图片库保存后重读草稿，避免抽屉里的旧附件清单在下一次保存时把新图片覆盖掉。
+  if (draftSession.dirty.value) {
+    ElMessage.warning('工程图片已保存；当前规范有未保存改动，请先保存后再刷新附件清单')
+    return
+  }
+  await draftSession.load()
+  await refreshSpecSources()
 }
 
 function dieText(spec: any): string {

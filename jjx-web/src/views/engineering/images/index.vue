@@ -62,9 +62,22 @@
               <el-tag v-if="selected.machineModel" size="small" type="success">{{
                 selected.machineModel
               }}</el-tag>
-              <el-button v-if="!viewOnly" size="small" type="primary" @click="libraryVisible = true"
-                >工程图片维护</el-button
+              <el-tooltip
+                v-if="!viewOnly"
+                :disabled="!maintainBlockedReason"
+                :content="maintainBlockedReason"
+                placement="bottom"
               >
+                <span>
+                  <el-button
+                    size="small"
+                    type="primary"
+                    :disabled="!!maintainBlockedReason"
+                    @click="libraryVisible = true"
+                    >工程图片维护</el-button
+                  >
+                </span>
+              </el-tooltip>
             </div>
           </div>
           <el-alert
@@ -264,8 +277,9 @@
         :product-name="selected.productName"
         :show-versions="false"
         mode="image-library"
+        :maintenance-mode="maintenanceMode"
         @busy="emit('busy', $event)"
-        @updated="loadImages(1)"
+        @updated="onLibraryUpdated"
       />
     </el-dialog>
   </div>
@@ -284,10 +298,23 @@ import { engineeringImageApi, type EngineeringImage } from '@/api/engineering/im
 import { useImageThumbnails } from '@/composables/useImageThumbnails'
 
 defineOptions({ name: 'EngineeringImages' })
-const props = defineProps<{ fixedProductId?: number; viewOnly?: boolean }>()
-const emit = defineEmits<{ busy: [value: boolean] }>()
+const props = defineProps<{
+  fixedProductId?: number
+  viewOnly?: boolean
+  /** 维护权限口径：owner = 作业规范制定人走 spec:edit；drawing = 工程图片权限走 drawing:edit。 */
+  maintenanceMode?: 'owner' | 'drawing'
+  /** 非空时禁用「工程图片维护」入口，并以此文案提示原因。 */
+  maintainBlockedReason?: string
+}>()
+const emit = defineEmits<{ busy: [value: boolean]; updated: [] }>()
 const fixedProductId = computed(() => props.fixedProductId)
 const viewOnly = computed(() => props.viewOnly)
+const maintenanceMode = computed(() => props.maintenanceMode || 'drawing')
+const maintainBlockedReason = computed(() => props.maintainBlockedReason || '')
+function onLibraryUpdated() {
+  void loadImages(1)
+  emit('updated')
+}
 
 interface ProductRow {
   productId: number
