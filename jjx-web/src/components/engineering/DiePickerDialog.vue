@@ -42,6 +42,16 @@
       @current-change="onPick"
       @row-dblclick="onPickAndConfirm"
     >
+      <el-table-column width="52" align="center">
+        <template #default="{ row }">
+          <el-radio
+            class="die-picker-radio"
+            :model-value="selectedDieNo"
+            :value="row.dieNo"
+            @change="onPick(row)"
+          />
+        </template>
+      </el-table-column>
       <el-table-column prop="dieNo" label="编号" width="150" show-overflow-tooltip />
       <el-table-column prop="dieName" label="名称" min-width="180" show-overflow-tooltip />
       <el-table-column prop="location" label="位置" min-width="150" show-overflow-tooltip />
@@ -72,7 +82,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { engineeringResourceApi } from '@/api/engineering/resource'
 import { DieStatusEnum } from '@/enums/engineering/resource'
@@ -92,6 +102,7 @@ const rows = ref<DieOption[]>([])
 const total = ref(0)
 const loading = ref(false)
 const selected = ref<DieOption | null>(null)
+const selectedDieNo = computed(() => selected.value?.dieNo || '')
 const pageNum = ref(1)
 const pageSize = ref(20)
 let request = 0

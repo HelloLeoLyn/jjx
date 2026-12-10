@@ -62,7 +62,15 @@ vi.mock('@/api/system/attachment', () => ({
 }))
 vi.mock('@/api/engineering/resource', () => ({
   engineeringResourceApi: {
-    dies: vi.fn().mockResolvedValue({ data: { records: [], total: 0 } }),
+    dies: vi.fn().mockResolvedValue({
+      data: {
+        total: 2,
+        records: [
+          { die_id: 5, die_no: 'DM-001', die_name: '面板刀', location: 'A架一层', status: 'AVAILABLE' },
+          { die_id: 6, die_no: 'DM-002', die_name: '背胶刀', location: 'B架二层', status: 'AVAILABLE' },
+        ],
+      },
+    }),
   },
 }))
 vi.mock('@/api/product/workSpec', async (original) => ({
@@ -351,6 +359,13 @@ describe('项目材料刀模关联（dev-20261210-009）', () => {
     expect(current.exists()).toBe(true)
     expect(current.text()).toContain('DM-001')
     expect(current.text()).toContain('已选刀模')
+    // 列表带单选按钮：点选另一把，顶部已选区同步。
+    await flushPromises()
+    const radios = wrapper.findAll('.die-picker-radio input')
+    expect(radios).toHaveLength(2)
+    await radios[1].trigger('change')
+    await flushPromises()
+    expect(wrapper.find('.die-picker-current').text()).toContain('DM-002')
     wrapper.unmount()
   })
 
