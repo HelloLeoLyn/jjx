@@ -390,6 +390,7 @@ import { productWorkSpecApi, normalizeWorkSpec, embossFields } from '@/api/produ
 import { loadDocset, type DocsetData } from '@/views/engineering/product-spec/components/docset'
 import { WorkSpecDraftState, WorkSpecVersionStatus } from '@/enums/product/workSpec'
 import { specStateTagType } from '@/utils/workSpecStateColor'
+import { atlasSignal, useEngineeringImageCheck } from '@/composables/useEngineeringImageCheck'
 import { productRouteApi } from '@/api/product/routing'
 import { useUserStore } from '@/store/modules/user'
 import { useRouter } from 'vue-router'
@@ -585,10 +586,12 @@ const attachmentDraftDirty = computed(() => !!draftSession?.dirty?.value)
 // 页签完整度与“不适用”（任务码 dev-20261207-008）：数据取抽屉同一份 docset，避免两套口径。
 const NOT_APPLICABLE_TABS = ['customer', 'spec', 'atlas']
 const docset = shallowRef<DocsetData>()
+const { check: imageCheck, reload: reloadImageCheck } = useEngineeringImageCheck(productId)
 const naSaving = ref(false)
 async function loadDocsetForTabs() {
   const id = productId.value
   if (!id) return
+  void reloadImageCheck()
   try {
     const loaded = await loadDocset(id)
     if (id === productId.value) docset.value = loaded
@@ -612,12 +615,8 @@ function tabSignal(name: string): { status: 'ok' | 'missing' | 'na'; tip: string
       : { status: 'missing', tip: '缺项：本版没有客供资料' }
   }
   if (name === 'atlas') {
-    // 爆炸图必查；客供资料图不在这里算（客供资料有独立页签）。
-    const drawings = files.filter((file: any) => file.section === 'atlas')
-    if (!drawings.length) return { status: 'missing', tip: '缺项：本版没有工程图片' }
-    if (!drawings.some((file: any) => file.documentType === 'EXPLODED_VIEW'))
-      return { status: 'missing', tip: `缺项：爆炸图（现有 ${drawings.length} 份工程图）` }
-    return { status: 'ok', tip: `工程图片 ${drawings.length} 份（含爆炸图）` }
+    // 与服务端 missingRequired 同一口径（dev-20261210-011）；爆炸图等建议项不改变圆点颜色。
+    return atlasSignal(imageCheck.value)
   }
   const spec = draftSession.spec.value
   const missing: string[] = []

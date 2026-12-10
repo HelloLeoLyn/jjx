@@ -251,7 +251,7 @@
     <el-dialog
       v-model="libraryVisible"
       title="工程图片维护"
-      width="92%"
+      width="clamp(1080px, 92vw, 1400px)"
       top="4vh"
       append-to-body
       destroy-on-close
