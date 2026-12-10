@@ -13,8 +13,8 @@
         <span class="die-picker-current-no">{{ selected.dieNo }}</span>
         <span v-if="selected.dieName" class="die-picker-current-name">{{ selected.dieName }}</span>
         <span class="die-picker-current-location">{{ selected.location || '未填写位置' }}</span>
-        <el-tag :type="DieStatusEnum.getTagProps(selected.status).type" size="small">{{
-          DieStatusEnum.getLabel(selected.status)
+        <el-tag :type="DieStatusEnum.getTagProps(selected.status ?? '').type" size="small">{{
+          DieStatusEnum.getLabel(selected.status ?? '')
         }}</el-tag>
       </template>
       <span v-else class="die-picker-hint">未选择，在下方列表点选一把刀模</span>
