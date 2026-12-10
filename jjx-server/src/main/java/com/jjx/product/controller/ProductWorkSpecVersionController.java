@@ -32,6 +32,12 @@ public class ProductWorkSpecVersionController {
     public Result<ProductWorkSpecVersion> submit(@PathVariable Long productId,
                                                  @RequestParam String changeSummary,
                                                  @RequestParam(required = false) String revision) {
+        // 与页签圆点共用同一份 precheck：HTTP 提交入口不再另算一套。
+        Map<String, Object> readiness = service.precheck(productId);
+        @SuppressWarnings("unchecked")
+        List<String> blockers = (List<String>) readiness.getOrDefault("blockers", List.of());
+        if (!blockers.isEmpty())
+            throw new com.jjx.common.exception.BusinessException(String.join("；", blockers));
         return Result.success(service.submit(productId, changeSummary, revision));
     }
 

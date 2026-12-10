@@ -38,6 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
@@ -73,6 +74,8 @@ public class ProductWorkSpecService {
     private final ObjectMapper json;
     private final ProductWorkSpecChangeService changeService;
     private final SysOperLogMapper operLogs;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.jjx.system.service.ProductCustomerDocumentService customerDocuments;
     private static final List<ProcessCategoryEnum> PRINT_GROUPS = List.of(
             ProcessCategoryEnum.PANEL, ProcessCategoryEnum.UP_LINE, ProcessCategoryEnum.DOWN_LINE);
 
@@ -117,6 +120,9 @@ public class ProductWorkSpecService {
         if (oldContent.has("printRemarks")) next.set("printRemarks", oldContent.get("printRemarks").deepCopy());
         // 分色检查表同样由专用入口维护；通用保存不得覆盖或清空。
         if (oldContent.has("colorCheck")) next.set("colorCheck", oldContent.get("colorCheck").deepCopy());
+        // 客供定版打印由专用入口维护；通用保存未显式提交时不得清空。
+        if (!next.hasNonNull("customerPrintAttachmentIds") && oldContent.hasNonNull("customerPrintAttachmentIds"))
+            next.set("customerPrintAttachmentIds", oldContent.get("customerPrintAttachmentIds").deepCopy());
         for (String key : List.of("draftManaged", "draftAttachments", "preparedById", "preparedByName", "basedOnVersionId", "finalizedVersionId", "finalizedFromRevision"))
             if (oldContent.has(key)) next.set(key, oldContent.get(key).deepCopy());
         changeService.attachSources(id, oldContent, next);
@@ -228,6 +234,8 @@ public class ProductWorkSpecService {
         next.remove(List.of("revision", "confirmedBy", "confirmedAt", "confirmedSource"));
         for (String key : List.of("printRemarks", "colorCheck", "basedOnVersionId", "finalizedVersionId", "finalizedFromRevision"))
             if (old.has(key)) next.set(key, old.get(key).deepCopy());
+        if (!next.hasNonNull("customerPrintAttachmentIds") && old.hasNonNull("customerPrintAttachmentIds"))
+            next.set("customerPrintAttachmentIds", old.get("customerPrintAttachmentIds").deepCopy());
         next.remove("projectMaterialsAcknowledgement");
         preserveProjectMaterials(previous, next);
         preserveJsonObjects(old, next);
@@ -690,6 +698,33 @@ public class ProductWorkSpecService {
         log.setStatus(YesNoEnum.YES.getCode());
         // 与备注同事务，写日志失败即回滚，不走可丢失的异步通道。
         operLogs.insert(log);
+        return response(id, mapper.read(id));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public ObjectNode saveCustomerPrint(Long id, String revision, List<Long> attachmentIds) {
+        requireDraftRow(id);
+        String previous = raw(lock(id));
+        checkRevision(revision, previous);
+        ObjectNode before = parse(previous);
+        requireOwner(before);
+        Set<Long> valid = new HashSet<>();
+        for (Map<String, Object> row : customerDocuments.list(id)) {
+            Object value = row.get("id");
+            if (value instanceof Number number) valid.add(number.longValue());
+        }
+        List<Long> selected = attachmentIds == null ? List.of()
+                : attachmentIds.stream().filter(Objects::nonNull).distinct().sorted().toList();
+        for (Long attachmentId : selected)
+            if (!valid.contains(attachmentId)) throw new BusinessException("客供资料不存在或不属于该产品");
+        ObjectNode next = before.deepCopy();
+        var array = next.putArray("customerPrintAttachmentIds");
+        selected.forEach(array::add);
+        if (before.path("customerPrintAttachmentIds").equals(array)) return response(id, previous);
+        beginEdit(before, next);
+        next.remove(List.of("confirmedBy", "confirmedAt", "confirmedSource"));
+        mapper.write(id, next.toString());
+        recordOperation(id, "保存客供资料定版打印选择", before, next);
         return response(id, mapper.read(id));
     }
 

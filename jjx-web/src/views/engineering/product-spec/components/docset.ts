@@ -550,7 +550,7 @@ export async function loadDocset(productId: number): Promise<DocsetData> {
       label: '客供资料',
       run: async () => {
         const r: any = await attachmentApi.customerDocs(productId)
-        appendFiles(data, r.data || [], true)
+        appendFiles(data, r.data || [], true, new Set(data.workSpec.customerPrintAttachmentIds || []))
       },
     },
     {
@@ -625,7 +625,7 @@ export async function loadDocset(productId: number): Promise<DocsetData> {
   if (!data.workSpec.draftManaged) data.files.sort((a, b) => a.id - b.id)
   return data
 }
-function appendFiles(data: DocsetData, rows: any[], customer: boolean) {
+function appendFiles(data: DocsetData, rows: any[], customer: boolean, customerPrintIds?: Set<number>) {
   for (const row of rows) {
     const id = Number(row.id)
     if (!id || data.files.some((file) => file.id === id)) continue
@@ -653,7 +653,7 @@ function appendFiles(data: DocsetData, rows: any[], customer: boolean) {
       fileRole: row.fileRole,
       isCurrent: row.isCurrent,
       released: row.released,
-      printSelected: row.printSelected,
+      printSelected: customer ? !!customerPrintIds?.has(id) : row.printSelected,
       draftManaged: row.draftManaged,
     })
   }

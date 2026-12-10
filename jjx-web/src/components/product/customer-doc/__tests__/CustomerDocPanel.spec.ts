@@ -3,9 +3,14 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 import CustomerDocPanel from '../CustomerDocPanel.vue'
 import { attachmentApi } from '@/api/system/attachment'
+import { productWorkSpecApi } from '@/api/product/workSpec'
 
 vi.mock('@/api/system/attachment', () => ({ attachmentApi: { customerDocs: vi.fn(), downloadUrl: (id: number) => `/dl/${id}` } }))
 vi.mock('@/api/system/attachmentRef', () => ({ attachmentRefApi: { unbind: vi.fn() } }))
+vi.mock('@/api/product/workSpec', () => ({
+  normalizeWorkSpec: (value: any) => ({ revision: value?.revision || '', ...value }),
+  productWorkSpecApi: { get: vi.fn(), listVersions: vi.fn(), saveCustomerPrint: vi.fn() },
+}))
 
 const rows = () => [
   {
@@ -33,7 +38,7 @@ const rows = () => [
 
 const UploadStub = defineComponent({
   name: 'AttachmentCenter',
-  props: ['sourceType', 'sourceId', 'variant', 'editPerm', 'viewPerm', 'title'],
+  props: ['sourceType', 'sourceId', 'sourceNo', 'variant', 'editPerm', 'viewPerm', 'title'],
   template: '<div class="upload-stub">上传区</div>',
 })
 
@@ -50,6 +55,16 @@ function mountPanel(props: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(attachmentApi.customerDocs).mockResolvedValue({ data: rows() } as any)
+  vi.mocked(productWorkSpecApi.get).mockResolvedValue({
+    data: { revision: 'r1', customerPrintAttachmentIds: [] },
+  } as any)
+  vi.mocked(productWorkSpecApi.listVersions).mockResolvedValue({
+    data: [{ status: 'DRAFT', versionNo: 'V1.0' }],
+  } as any)
+  vi.mocked(productWorkSpecApi.saveCustomerPrint).mockImplementation(
+    async (_id: number, _revision: string, ids: number[]) =>
+      ({ data: { revision: 'r2', customerPrintAttachmentIds: ids } }) as any
+  )
 })
 
 describe('客供资料面板', () => {
@@ -72,6 +87,19 @@ describe('客供资料面板', () => {
 
     const buttons = wrapper.findAll('button').map((b) => b.text())
     expect(buttons.filter((label) => label === '移除')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('勾选定版打印自动保存，上传来源单号带当前草稿版本', async () => {
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect(wrapper.findComponent(UploadStub).props('sourceNo')).toBe('P3 V1.0')
+    const checkbox = wrapper.findAll('input[type="checkbox"]')[0]
+    await checkbox.setValue(true)
+    await flushPromises()
+
+    expect(productWorkSpecApi.saveCustomerPrint).toHaveBeenCalledWith(3, 'r1', [100])
     wrapper.unmount()
   })
 

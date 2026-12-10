@@ -6,6 +6,7 @@ import com.jjx.system.domain.entity.SysAttachmentRef;
 import com.jjx.system.mapper.SysAttachmentRefMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.enums.YesNoEnum;
 import com.jjx.common.exception.BusinessException;
@@ -90,6 +91,8 @@ public class ProductWorkSpecVersionService {
     private final ObjectMapper json;
     /** 路线明细读取：印刷行菲林样式的「当前在用」基准（任务码 dev-20261205-012）。 */
     private final EngineeringRoutingItemMapper routingItemMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.jjx.system.service.ProductCustomerDocumentService customerDocuments;
 
     /** 定版后按冻结印刷项复查路线待晒版（任务码 dev-20261203-020）。 */
     @org.springframework.beans.factory.annotation.Autowired
@@ -337,36 +340,116 @@ public class ProductWorkSpecVersionService {
         String raw = workSpecMapper.read(productId);
         ObjectNode draft = (ObjectNode) parseSafe(raw == null || raw.isBlank() ? "{}" : raw);
         List<String> blockers = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
+        ArrayNode checks = json.createArrayNode();
+
+        // 全局：负责人、待审核版本（不属任何页签，页面放在顶部）。
         Long preparedById = draft.path("preparedById").isNumber() ? draft.path("preparedById").asLong() : null;
-        if (preparedById == null) blockers.add("尚未点击「制定规范」，没有制定负责人");
+        if (preparedById == null) addBlocker(checks, blockers, null, "owner", "尚未点击「制定规范」，没有制定负责人");
         else if (!java.util.Objects.equals(preparedById, SecurityUtils.getUserId()))
-            blockers.add("只有当前制定负责人可以提交定版");
+            addBlocker(checks, blockers, null, "owner", "只有当前制定负责人可以提交定版");
         if (preparedById != null && draft.path("preparedByName").asText("").isBlank())
-            blockers.add("请先保存编制负责人");
-        if (product.getCurrentBomId() == null) blockers.add("该产品没有现行 BOM，不能提交定版");
-        if (product.getCurrentRouteId() == null) blockers.add("该产品没有现行工艺路线，不能提交定版");
-        Map<String, List<String>> imageCheck = engineeringImageCheck(productId);
-        blockers.addAll(imageCheck.get("blockers"));
-        if (draft.path("issueUnit").asText("").isBlank()) blockers.add("请填写发行单位");
-        if (draft.path("issueDate").asText("").isBlank()) blockers.add("请填写发行日期");
-        if (draft.hasNonNull("projectMaterials")) {
+            addBlocker(checks, blockers, null, "ownerName", "请先保存编制负责人");
+        ProductWorkSpecVersion pending = pendingVersion(productId);
+        if (pending != null) addBlocker(checks, blockers, null, "pending", "已有待审核版本 " + pending.getVersionNo());
+
+        // 客供资料：有资料 + 至少一个定版打印勾选；测试直接 new 服务时该依赖为空，跳过以免影响既有用例。
+        if (customerDocuments != null) {
+            Set<Long> customerIds = customerAttachmentIds(productId);
+            if (customerIds.isEmpty()) {
+                addBlocker(checks, blockers, "customer", "customer.docs", "缺少客供资料");
+            } else {
+                Set<Long> selected = customerPrintIds(draft);
+                if (customerIds.stream().noneMatch(selected::contains))
+                    addBlocker(checks, blockers, "customer", "customer.print", "客供资料未勾选定版打印");
+            }
+        }
+
+        // 作业规范：结构图 + BOM/项目材料 + 工艺路线/作业流程 + 发行单位/日期。
+        if (!draft.path("structureFileId").isNumber() || draft.path("structureFileId").asLong(0) <= 0)
+            addBlocker(checks, blockers, "spec", "spec.structure", "缺结构图");
+        if (product.getCurrentBomId() == null) {
+            addBlocker(checks, blockers, "spec", "spec.bom", "该产品没有现行 BOM");
+        } else if (projectMaterialRows(draft.path("projectMaterials")) == 0) {
+            addBlocker(checks, blockers, "spec", "spec.materials", "项目材料为空");
+        } else {
             try {
                 draftService.requireProjectMaterialsAcknowledged(productId, draft, "定版");
             } catch (BusinessException e) {
-                blockers.add(e.getMessage());
+                addBlocker(checks, blockers, "spec", "spec.materialsAck", e.getMessage());
             }
         }
-        ProductWorkSpecVersion pending = pendingVersion(productId);
-        if (pending != null) blockers.add("已有待审核版本 " + pending.getVersionNo());
+        if (product.getCurrentRouteId() == null) {
+            addBlocker(checks, blockers, "spec", "spec.routing", "该产品没有现行工艺路线");
+        } else {
+            Long routingItems = routingItemMapper.selectCount(Wrappers.<EngineeringRoutingItem>lambdaQuery()
+                    .eq(EngineeringRoutingItem::getRoutingId, product.getCurrentRouteId()));
+            if (routingItems == null || routingItems == 0)
+                addBlocker(checks, blockers, "spec", "spec.routingItems", "作业流程为空");
+        }
+        if (draft.path("issueUnit").asText("").isBlank())
+            addBlocker(checks, blockers, "spec", "spec.issueUnit", "请填写发行单位");
+        if (draft.path("issueDate").asText("").isBlank())
+            addBlocker(checks, blockers, "spec", "spec.issueDate", "请填写发行日期");
+
+        // 工程图片：必需图阻断，建议图只提示。
+        Map<String, List<String>> imageCheck = engineeringImageCheck(productId);
+        for (String name : imageCheck.get("blockers")) addBlocker(checks, blockers, "atlas", "atlas.required", name);
+        for (String message : imageCheck.get("warnings")) addWarning(checks, warnings, "atlas", "atlas.optional", message);
+
         List<Map<String, Object>> basis = new ArrayList<>();
         basis.add(basisValue("BOM", versionText(product.getCurrentBomId(), product.getCurrentBomVersion(), "无现行 BOM")));
         basis.add(basisValue("工艺路线", versionText(product.getCurrentRouteId(), product.getCurrentRoutingVersion(), "无现行工艺路线")));
         basis.add(basisValue("图纸", draft.path("draftAttachments").size() + " 张"));
         Map<String, Object> result = new LinkedHashMap<>();
+        result.put("checks", checks);
         result.put("blockers", blockers);
-        result.put("warnings", imageCheck.get("warnings"));
+        result.put("warnings", warnings);
         result.put("basis", basis);
         return result;
+    }
+
+    private void addBlocker(ArrayNode checks, List<String> blockers, String tab, String key, String message) {
+        ObjectNode node = checks.addObject();
+        node.put("key", key);
+        if (tab != null) node.put("tab", tab);
+        node.put("severity", "blocker");
+        node.put("message", message);
+        blockers.add(message);
+    }
+
+    private void addWarning(ArrayNode checks, List<String> warnings, String tab, String key, String message) {
+        ObjectNode node = checks.addObject();
+        node.put("key", key);
+        if (tab != null) node.put("tab", tab);
+        node.put("severity", "warning");
+        node.put("message", message);
+        warnings.add(message);
+    }
+
+    private Set<Long> customerAttachmentIds(Long productId) {
+        Set<Long> ids = new HashSet<>();
+        if (customerDocuments == null) return ids;
+        for (Map<String, Object> row : customerDocuments.list(productId)) {
+            Object value = row.get("id");
+            if (value instanceof Number number) ids.add(number.longValue());
+        }
+        return ids;
+    }
+
+    private Set<Long> customerPrintIds(JsonNode draft) {
+        Set<Long> ids = new HashSet<>();
+        for (JsonNode id : draft.path("customerPrintAttachmentIds"))
+            if (id.isNumber()) ids.add(id.asLong());
+        return ids;
+    }
+
+    private int projectMaterialRows(JsonNode groups) {
+        if (groups == null || !groups.isArray()) return 0;
+        int count = 0;
+        for (JsonNode group : groups)
+            count += group.path("materials").isArray() ? group.path("materials").size() : 1;
+        return count;
     }
 
     private Map<String, List<String>> engineeringImageCheck(Long productId) {

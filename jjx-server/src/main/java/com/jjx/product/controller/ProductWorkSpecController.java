@@ -20,6 +20,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 @RestController
 @RequestMapping("/product/{productId}/work-spec")
@@ -84,6 +85,13 @@ public class ProductWorkSpecController {
     public Result<ObjectNode> saveColorCheck(@PathVariable Long productId, @Validated @RequestBody ColorCheckDTO dto) {
         return Result.success(service.saveColorCheck(productId, dto));
     }
+
+    @PutMapping("/customer-print")
+    @SaCheckPermission("engineering:spec:edit")
+    public Result<ObjectNode> saveCustomerPrint(@PathVariable Long productId, @Validated @RequestBody CustomerPrintDTO dto) {
+        return Result.success(service.saveCustomerPrint(productId, dto.revision(), dto.attachmentIds()));
+    }
+    public record CustomerPrintDTO(@NotBlank String revision, @Size(max = 1000) java.util.List<Long> attachmentIds) {}
 
     @PutMapping
     @SaCheckPermission("engineering:spec:edit")

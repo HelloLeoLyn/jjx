@@ -63,6 +63,8 @@ public class ProductWorkSpecDTO {
     private JsonNode dieRowRefs;
     /** 页签“不适用”标记：页签 key → 标记人/时间。 */
     private JsonNode notApplicable;
+    /** 客供资料定版打印选择（附件 ID）；缺省保存时保留旧值，空数组表示全部不勾。 */
+    @Size(max = 1000) private List<Long> customerPrintAttachmentIds;
     private Long structureFileId;
     @Valid @Size(max = 100) private List<Change> changes = new ArrayList<>();
     @Size(max = 100) private String issueUnit;

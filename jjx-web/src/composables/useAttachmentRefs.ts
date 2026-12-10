@@ -72,6 +72,8 @@ export interface UseAttachmentRefsOptions {
   productId?: Ref<number | null | undefined> | number | null
   /** 行级附件归属：产品编码（内部字段，S5 dev-20261013-043）；为空=不归属产品 */
   productCode?: Ref<string | null | undefined> | string | null
+  /** 来源单号（客供资料记录“产品作业规范 + 版本”）；为空=不写 */
+  sourceNo?: Ref<string | null | undefined> | string | null
   /** 可选图纸元数据（dev-20261014-029，019 方案B）：非空时随 TEMP 上传写入 sys_attachment 图纸列；
    *  不传/null = 不写这些列，行为与改造前一致，不影响其它来源。 */
   drawingMeta?: Ref<AttachmentDrawingMetadata | null | undefined> | AttachmentDrawingMetadata | null
@@ -691,6 +693,7 @@ export function useAttachmentRefs(options: UseAttachmentRefsOptions) {
         sourceId: sourceId.value,
         productId: productId.value,
         productCode: entry.productCode ?? productCode.value,
+        sourceNo: unwrap(options.sourceNo, null),
         documentType: requiredType,
         displayName: meta?.displayName ?? null,
         remark: meta?.remark ?? null,
@@ -850,6 +853,7 @@ export async function flushStoredQueue(opts: {
   draftId: string
   sourceId: number
   productCode?: string | null
+  sourceNo?: string | null
 }): Promise<{ bound: number; failed: number; remaining: number }> {
   const source = canonicalAttachmentSource(opts.sourceType)
   const prefix = `${STORAGE_PREFIX}:${opts.userId ?? 'anonymous'}:${source}:`
@@ -886,6 +890,7 @@ export async function flushStoredQueue(opts: {
           sourceType: source,
           sourceId: opts.sourceId,
           productCode: e.productCode ? String(e.productCode) : opts.productCode ?? null,
+          sourceNo: opts.sourceNo ?? null,
           documentType: e.documentType ?? null,
           displayName: e.displayName ?? null,
         })

@@ -45,7 +45,11 @@ public class AttachmentRefService {
     @Transactional(rollbackFor = Exception.class)
     public Long create(AttachmentRefDTO request) {
         String source = sources.canonical(request.getSourceType());
-        String sourceNo = sources.check(source, request.getSourceId(), true);
+        String checkedSourceNo = sources.check(source, request.getSourceId(), true);
+        String requestedSourceNo = optional(request.getSourceNo(), 64);
+        String sourceNo = "product".equals(source) && requestedSourceNo != null
+                ? requestedSourceNo
+                : checkedSourceNo;
         if ("print_artwork_version".equals(source)) com.jjx.engineering.printing.LegacyPrintingRetirement.reject();
         // 归属收口（dev-20261015-027）：前端可能只传编码或都没传 —— 来源唯一产品时后端兜底写全（多产品/无产品不猜）
         Long productId = request.getProductId();

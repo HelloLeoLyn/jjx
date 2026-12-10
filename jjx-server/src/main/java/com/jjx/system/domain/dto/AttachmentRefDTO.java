@@ -16,6 +16,9 @@ public class AttachmentRefDTO {
     /** 行级附件归属：产品编码（内部字段；不建产品档案。S5 dev-20261013-043） */
     @Size(max = 64)
     private String productCode;
+    /** 来源单号：仅 product 来源允许覆盖；客供资料记“产品编码 + 版本”。 */
+    @Size(max = 64)
+    private String sourceNo;
     @Size(max = 100)
     private String documentType;
     @Size(max = 255)

@@ -223,9 +223,9 @@ describe('抽屉只读/继续制定完整回归', () => {
     })
     wrappers.push(wrapper)
     await flushPromises()
-    expect(wrapper.text()).not.toContain('填写检查表')
+    expect(wrapper.findAll('.result-picker')).toHaveLength(0)
     await wrapper.setProps({ readOnly: false })
-    expect(wrapper.text()).toContain('填写检查表')
+    expect(wrapper.findAll('.result-picker')).toHaveLength(25)
   })
   it('抽屉只读标记向正文/图集/分色透传，重新打开继续制定后恢复', async () => {
     const wrapper = mount(Drawer, {

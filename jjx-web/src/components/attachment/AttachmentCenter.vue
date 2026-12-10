@@ -278,6 +278,7 @@ const refs = useAttachmentRefs({
   editPerm: toRef(props, 'editPerm'),
   productId: toRef(props, 'productId'),
   productCode: toRef(props, 'productCode'),
+  sourceNo: toRef(props, 'sourceNo'),
   drawingMeta: toRef(props, 'drawingMeta'),
 })
 /** 本入口可选的二级资料类型：调用方白名单收敛；不传=字典+来源过滤后的全部（dev-20261029-005）

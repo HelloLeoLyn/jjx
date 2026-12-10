@@ -64,7 +64,13 @@ public class ProductCustomerDocumentService {
                    r.product_id,r.product_code,r.document_type AS customer_doc_type,
                    r.display_name,r.sort_order,r.update_time AS ref_update_time,
                    COALESCE(dt.type_name,r.document_type) AS category,
-                   '产品资料' AS sourceType,CAST(NULL AS CHAR) AS sourceNo
+                   CASE WHEN r.source_no IS NOT NULL AND r.source_no <> ''
+                             AND r.source_no <> COALESCE((SELECT product_code FROM product
+                                     WHERE product_id=COALESCE(r.product_id,r.source_id)), '')
+                        THEN '产品作业规范' ELSE '产品资料' END AS sourceType,
+                   CASE WHEN r.source_no <> COALESCE((SELECT product_code FROM product
+                             WHERE product_id=COALESCE(r.product_id,r.source_id)), '')
+                        THEN r.source_no ELSE NULL END AS sourceNo
               FROM sys_attachment_ref r
               JOIN sys_attachment a ON a.id=r.attachment_id AND a.deleted=0
               JOIN sys_attachment_type dt ON dt.type_code=r.document_type AND dt.deleted=0

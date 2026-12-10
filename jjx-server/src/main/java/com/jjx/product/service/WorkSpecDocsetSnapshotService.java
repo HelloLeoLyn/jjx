@@ -29,6 +29,7 @@ import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -256,10 +257,16 @@ public class WorkSpecDocsetSnapshotService {
         ObjectNode iconsNode = content.putObject("icons");
         for (IconRef ref : icons.values()) iconsNode.set(ref.value(), json.valueToTree(ref));
 
+        Set<Long> customerPrintIds = new HashSet<>();
+        if (spec.path("customerPrintAttachmentIds").isArray())
+            for (JsonNode id : spec.path("customerPrintAttachmentIds"))
+                if (id.isNumber()) customerPrintIds.add(id.asLong());
         ArrayNode fileArray = content.putArray("files");
         for (SnapshotFile file : files) {
             ObjectNode frozen = json.valueToTree(file);
-            if (spec.path("draftManaged").asBoolean()) for (JsonNode entry : spec.path("draftAttachments")) {
+            if ("customer".equals(file.section()))
+                frozen.put("printSelected", customerPrintIds.contains(file.attachmentId()));
+            else if (spec.path("draftManaged").asBoolean()) for (JsonNode entry : spec.path("draftAttachments")) {
                 if (entry.path("attachmentId").asLong() == file.attachmentId()) frozen.put("printSelected", entry.path("print").asBoolean());
             }
             fileArray.add(frozen);

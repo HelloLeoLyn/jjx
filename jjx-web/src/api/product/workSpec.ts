@@ -175,6 +175,11 @@ export interface ProductWorkSpec {
   dieRowRefs?: DieRefMap
   /** 页签“不适用”标记（任务码 dev-20261207-008）：customer/spec/atlas → 标记人/时间。 */
   notApplicable?: Record<string, { by?: string; at?: string }>
+  /** 客供资料定版打印选择（附件 id）；缺省=未勾选。 */
+  customerPrintAttachmentIds?: number[]
+  /** 草稿/版本号（客供上传来源单号用）。 */
+  versionNo?: string
+  specVersionNo?: string
   structureFileId: number | null
   changes: WorkSpecChange[]
   printRemarks: Record<string, string>
@@ -255,6 +260,9 @@ export function normalizeWorkSpec(
     structureFileId: value.structureFileId ?? null,
     printRemarks: { ...(value.printRemarks || {}) },
     colorCheck: normalizeColorCheck(value.colorCheck),
+    customerPrintAttachmentIds: value.customerPrintAttachmentIds
+      ? [...value.customerPrintAttachmentIds]
+      : undefined,
     changes: (value.changes || []).map((row) => ({
       date: row.date || null,
       text: row.text || '',
@@ -405,6 +413,8 @@ export const productWorkSpecApi = {
     request.get('/product/' + id + '/work-spec/print-remarks/history', { params: { before } }),
   saveColorCheck: (id: number, revision: string, items: Record<string, ColorCheckItemValue>) =>
     request.put('/product/' + id + '/work-spec/color-check', { revision, items }),
+  saveCustomerPrint: (id: number, revision: string, attachmentIds: number[]) =>
+    request.put('/product/' + id + '/work-spec/customer-print', { revision, attachmentIds }),
   // 提交定版（任务码 dev-20261205-014）：生成待审核版本，审核通过才生效。
   submitVersion: (id: number, changeSummary: string, revision: string) =>
     request.post('/product/' + id + '/work-spec/submit', null, {

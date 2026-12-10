@@ -118,7 +118,7 @@
                 <el-checkbox
                   :value="file.key"
                   :label="file.key"
-                  :disabled="!canPrintDocumentFile(file)"
+                  :disabled="!canPrintDocumentFile(file) || file.section === 'customer'"
                   ><span
                     :title="
                       file.originalName && file.originalName !== file.name

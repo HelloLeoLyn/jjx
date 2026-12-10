@@ -30,7 +30,7 @@ class ProductCustomerDocumentServiceTest {
                 + "file_size BIGINT,file_type VARCHAR(64),sha256 VARCHAR(64),version VARCHAR(64),create_by VARCHAR(64),"
                 + "create_time TIMESTAMP,update_time TIMESTAMP,deleted INT DEFAULT 0,customer_product_code VARCHAR(64))");
         jdbc.execute("CREATE TABLE sys_attachment_ref(id BIGINT PRIMARY KEY,attachment_id BIGINT,source_type VARCHAR(32),"
-                + "source_id BIGINT,product_id BIGINT,product_code VARCHAR(64),document_type VARCHAR(100),"
+                + "source_id BIGINT,product_id BIGINT,product_code VARCHAR(64),source_no VARCHAR(64),document_type VARCHAR(100),"
                 + "display_name VARCHAR(255),sort_order INT,update_time TIMESTAMP,deleted INT DEFAULT 0,"
                 + "ref_state VARCHAR(20) DEFAULT 'active')");
         jdbc.execute("CREATE TABLE sys_dict_item(dict_code VARCHAR(64),item_key VARCHAR(100),label VARCHAR(100),deleted INT DEFAULT 0)");
@@ -132,6 +132,16 @@ class ProductCustomerDocumentServiceTest {
         assertNull(row.get("sourceNo"));
         assertEquals("客户图纸", row.get("category"));
         assertEquals("product-ref-2", row.get("display_name"));
+    }
+
+    @Test
+    void productUploadedCustomerDocWithSourceNoShowsWorkSpecSource() {
+        jdbc.update("INSERT INTO sys_attachment(id,file_name,create_time) VALUES(8,'spec.pdf',CURRENT_TIMESTAMP)");
+        jdbc.update("INSERT INTO sys_attachment_ref(id,attachment_id,source_type,source_id,product_id,product_code,source_no,document_type,display_name,sort_order)"
+                + " VALUES(8,8,'product',1,1,NULL,'P1 V1.0','CUSTOMER_DRAWING','spec-ref',0)");
+        var row = service.list(1L).stream().filter(r -> ((Number) r.get("id")).longValue() == 8L).findFirst().orElseThrow();
+        assertEquals("产品作业规范", row.get("sourceType"));
+        assertEquals("P1 V1.0", row.get("sourceNo"));
     }
 
     @Test

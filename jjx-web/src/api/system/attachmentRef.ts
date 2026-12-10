@@ -111,6 +111,7 @@ export interface AttachmentRefCreateBody {
   sourceId: number
   productId?: number | null
   productCode?: string | null
+  sourceNo?: string | null
   documentType?: string | null
   displayName?: string | null
   remark?: string | null
