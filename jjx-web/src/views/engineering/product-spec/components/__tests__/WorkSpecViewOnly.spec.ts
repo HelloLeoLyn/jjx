@@ -361,14 +361,20 @@ describe('分色检查表只读', () => {
     return wrapper
   }
 
-  it('只读时不出现填写检查表入口', async () => {
+  it('只读时不出现四态录入控件与保存入口', async () => {
+    auth.perms = [...auth.perms, 'engineering:spec:edit']
     const wrapper = await mountColor(true)
-    expect(wrapper.text()).not.toContain('填写检查表')
+    expect(wrapper.findAll('.result-picker')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('保存')
   })
 
-  it('可编辑时保留填写检查表入口', async () => {
+  it('可编辑时每项都有四态选择并显示完成度与保存入口', async () => {
+    auth.perms = [...auth.perms, 'engineering:spec:edit']
     const wrapper = await mountColor(false)
-    expect(wrapper.text()).toContain('填写检查表')
+    expect(wrapper.findAll('.result-picker')).toHaveLength(25)
+    expect(wrapper.text()).toContain('已查 0/25')
+    expect(wrapper.text()).toContain('保存')
+    expect(wrapper.text()).toContain('预览 / 打印')
   })
 
   it('抽屉只读/非负责人时向分色面板透传只读，制定负责人可编辑时关闭只读', async () => {
