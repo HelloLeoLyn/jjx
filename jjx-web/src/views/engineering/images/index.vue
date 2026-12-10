@@ -142,7 +142,7 @@
                   @dblclick="toggleFit"
                 >
                   <img
-                    v-if="current.image && previewSrc"
+                    v-if="canShowImage(current) && previewSrc"
                     :key="current.attachmentId"
                     :src="previewSrc"
                     class="preview-img"
@@ -158,7 +158,7 @@
                     <el-button type="primary" link @click="download(current)">下载文件</el-button>
                   </div>
                 </div>
-                <div v-if="current.image" class="preview-toolbar">
+                <div v-if="canShowImage(current)" class="preview-toolbar">
                   <el-button size="small" @click="fitView">适应窗口</el-button>
                   <el-button size="small" @click="actualSize">1:1</el-button>
                   <el-button size="small" @click="zoomBy(1.2)">＋</el-button>
@@ -168,36 +168,68 @@
                 </div>
                 <div class="preview-meta">
                   <span>大小：{{ formatSize(current.fileSize) }}</span>
-                  <span v-if="current.image">像素：{{ pixelText(current) }}</span>
+                  <span v-if="canShowImage(current)">像素：{{ pixelText(current) }}</span>
                   <span>创建：{{ current.createdAt || '—' }}</span>
                 </div>
               </template>
               <el-empty v-else description="选择右侧图片查看" :image-size="80" />
             </section>
 
-            <section class="thumb-pane">
-              <div class="thumb-head">
-                <strong>图片筛选结果</strong>
-                <span>共 {{ imageTotal }} 张</span>
+            <section class="list-pane">
+              <div class="list-head">
+                <strong>图片记录（{{ imageTotal }}）</strong>
               </div>
-              <div class="thumb-grid">
-                <button
-                  v-for="row in rows"
-                  :key="row.attachmentId"
-                  class="thumb"
-                  :class="{ active: current?.attachmentId === row.attachmentId }"
-                  @click="current = row"
+              <div class="list-table">
+                <el-table
+                  :data="rows"
+                  border
+                  size="small"
+                  height="100%"
+                  class="image-table"
+                  row-key="attachmentId"
+                  highlight-current-row
+                  :current-row-key="current?.attachmentId"
+                  @row-click="selectRow"
                 >
-                  <img
-                    v-if="row.image && thumbnailOf(row)"
-                    :src="thumbnailOf(row)"
-                    :alt="row.name"
-                    loading="lazy"
+                  <el-table-column label="小图" width="56" align="center">
+                    <template #default="{ row }">
+                      <img
+                        v-if="canShowImage(row) && thumbnailOf(row)"
+                        :src="thumbnailOf(row)"
+                        :alt="row.name"
+                        class="row-thumb"
+                        loading="lazy"
+                      />
+                      <el-icon v-else :size="20" class="row-thumb-empty"><Document /></el-icon>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="图片名称" min-width="148">
+                    <template #default="{ row }">
+                      <div class="name-main" :title="row.name">{{ row.name }}</div>
+                      <div class="name-sub">
+                        {{ row.sourceLabel }} · {{ formatSize(row.fileSize) }}
+                        <template v-if="pixelText(row) !== '—'"> · {{ pixelText(row) }}</template>
+                      </div>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="类型" width="96">
+                    <template #default="{ row }">
+                      <el-tag size="small" type="info">{{ row.documentTypeLabel }}</el-tag>
+                    </template>
+                  </el-table-column>
+                  <el-table-column
+                    prop="assocNo"
+                    label="关联号"
+                    width="100"
+                    show-overflow-tooltip
                   />
-                  <el-icon v-else :size="28"><Document /></el-icon>
-                  <span class="thumb-name">{{ row.name }}</span>
-                </button>
-                <el-empty v-if="!rows.length" description="暂无图片" :image-size="60" />
+                  <el-table-column label="操作" width="92">
+                    <template #default="{ row }">
+                      <el-button link type="primary" @click.stop="selectRow(row)">预览</el-button>
+                      <el-button link type="primary" @click.stop="download(row)">下载</el-button>
+                    </template>
+                  </el-table-column>
+                </el-table>
               </div>
               <el-pagination
                 small
@@ -206,46 +238,11 @@
                 :total="imageTotal"
                 :page-size="imageSize"
                 :current-page="imagePage"
+                class="list-pagination"
                 @current-change="changeImagePage"
               />
             </section>
           </div>
-
-          <div class="table-head">
-            <span>图片记录（{{ imageTotal }}）</span>
-            <el-button link type="primary" @click="tableVisible = !tableVisible">{{
-              tableVisible ? '收起列表' : '展开列表'
-            }}</el-button>
-          </div>
-          <el-table
-            v-show="tableVisible"
-            :data="rows"
-            border
-            size="small"
-            height="220"
-            class="image-table"
-          >
-            <el-table-column prop="name" label="图片名称" min-width="220" show-overflow-tooltip />
-            <el-table-column label="图片类型" width="150">
-              <template #default="{ row }">
-                <el-tag size="small" type="info">{{ row.documentTypeLabel }}</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column prop="assocNo" label="关联号" width="150" />
-            <el-table-column prop="sourceLabel" label="来源" width="110" />
-            <el-table-column label="文件大小" width="110">
-              <template #default="{ row }">{{ formatSize(row.fileSize) }}</template>
-            </el-table-column>
-            <el-table-column label="宽×高" width="110">
-              <template #default="{ row }">{{ pixelText(row) }}</template>
-            </el-table-column>
-            <el-table-column label="操作" width="120" fixed="right">
-              <template #default="{ row }">
-                <el-button link type="primary" @click="current = row">预览</el-button>
-                <el-button link type="primary" @click="download(row)">下载</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
         </template>
         <el-empty v-else description="从左侧选择产品" :image-size="100" />
       </main>
@@ -271,7 +268,6 @@
         @updated="loadImages(1)"
       />
     </el-dialog>
-
   </div>
 </template>
 
@@ -324,7 +320,6 @@ const imageTotal = ref(0)
 const imagePage = ref(1)
 const imageSize = 12
 const current = ref<EngineeringImage | null>(null)
-const tableVisible = ref(true)
 const viewMode = ref<'fit' | 'manual'>('fit')
 /** 1:1 才加载原图；默认用 2048px 降采样图，拖动/缩放才不卡。 */
 const previewFull = ref(false)
@@ -448,6 +443,27 @@ function changePage(page: number) {
   loadProducts()
 }
 
+const INLINE_IMAGE_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/bmp',
+])
+const INLINE_IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp)$/i
+
+/** 与后端内联白名单一致：EMF 等浏览器不支持的格式不进入 <img>。 */
+function canShowImage(row?: EngineeringImage | null) {
+  if (!row?.image) return false
+  const mime = (row.fileType || '').toLowerCase()
+  if (mime) return INLINE_IMAGE_TYPES.has(mime)
+  return INLINE_IMAGE_EXT.test(row.name || '')
+}
+
+function selectRow(row: EngineeringImage) {
+  current.value = row
+}
+
 function url(row: EngineeringImage) {
   return attachmentApi.downloadUrl(row.attachmentId)
 }
@@ -492,13 +508,13 @@ function zoomBy(factor: number) {
 }
 
 function onWheel(event: WheelEvent) {
-  if (!current.value?.image) return
+  if (!canShowImage(current.value)) return
   viewMode.value = 'manual'
   scale.value = Math.min(8, Math.max(0.1, scale.value * (event.deltaY < 0 ? 1.1 : 1 / 1.1)))
 }
 
 function onPointerDown(event: PointerEvent) {
-  if (viewMode.value !== 'manual' || !current.value?.image) return
+  if (viewMode.value !== 'manual' || !canShowImage(current.value)) return
   dragging.value = true
   dragOrigin = { x: event.clientX, y: event.clientY, ox: offsetX.value, oy: offsetY.value }
   ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
@@ -545,7 +561,7 @@ onMounted(() => {
   const id = fixedProductId.value || Number(route.query.productId)
   if (id) choose({ productId: id })
 })
-watch(fixedProductId, id => {
+watch(fixedProductId, (id) => {
   if (id) choose({ productId: id })
 })
 
@@ -660,12 +676,12 @@ onBeforeUnmount(() => {
 }
 .image-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 380px;
+  grid-template-columns: minmax(0, 1fr) 520px;
   gap: 14px;
-  margin-bottom: 14px;
+  margin-bottom: 0;
 }
 .preview-pane,
-.thumb-pane {
+.list-pane {
   border: 1px solid #e5eaf1;
   border-radius: 8px;
   padding: 12px;
@@ -714,54 +730,6 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: #8a97a9;
 }
-.thumb-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
-  font-size: 13px;
-  color: #8a97a9;
-}
-.thumb-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-  max-height: 330px;
-  overflow: auto;
-}
-.thumb {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 6px;
-  border: 1px solid #e5eaf1;
-  border-radius: 6px;
-  background: #fff;
-  cursor: pointer;
-}
-.thumb:hover,
-.thumb.active {
-  border-color: #409eff;
-}
-.thumb img {
-  width: 100%;
-  height: 72px;
-  object-fit: cover;
-  border-radius: 4px;
-  background: #f5f7fa;
-}
-.thumb-name {
-  width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  color: #5b6b7f;
-}
-.image-table {
-  margin-top: 4px;
-}
 
 /* 1600 宽布局覆盖 */
 .image-workspace {
@@ -805,12 +773,12 @@ onBeforeUnmount(() => {
 .image-body {
   flex: 1;
   min-height: 0;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) 520px;
   gap: 12px;
-  margin-bottom: 10px;
+  margin-bottom: 0;
 }
 .preview-pane,
-.thumb-pane {
+.list-pane {
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -860,33 +828,12 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: #8a97a9;
 }
-.thumb-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  flex: 1;
-  min-height: 0;
-  max-height: none;
-  overflow: auto;
-}
-.thumb img {
-  height: 92px;
-}
-.table-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 4px 0 6px;
-  font-size: 13px;
-  color: #5b6b7f;
-}
 @media (max-width: 1280px) {
   .workspace-layout {
     grid-template-columns: 200px minmax(0, 1fr);
   }
   .image-body {
-    grid-template-columns: minmax(0, 1fr) 260px;
-  }
-  .thumb-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr) 420px;
   }
 }
 @media (max-width: 960px) {
@@ -899,17 +846,56 @@ onBeforeUnmount(() => {
   .image-body {
     grid-template-columns: 1fr;
   }
-  .thumb-pane {
-    max-height: 260px;
+  .preview-canvas {
+    min-height: 260px;
+  }
+  .list-pane {
+    max-height: 380px;
   }
 }
-.thumb-pdf {
-  display: inline-block;
-  padding: 2px 4px;
-  border: 1px solid #f56c6c;
-  border-radius: 3px;
-  color: #f56c6c;
+.list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 13px;
+  color: #5b6b7f;
+}
+.list-table {
+  flex: 1;
+  min-height: 0;
+}
+.list-table :deep(.el-table) {
+  height: 100%;
+}
+.list-pagination {
+  margin-top: 8px;
+  justify-content: center;
+}
+.row-thumb {
+  display: block;
+  width: 40px;
+  height: 40px;
+  margin: 0 auto;
+  border-radius: 4px;
+  object-fit: cover;
+  background: #f5f7fa;
+}
+.row-thumb-empty {
+  color: #a8b3c2;
+}
+.name-main {
+  overflow: hidden;
+  color: #2e3e54;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.name-sub {
+  overflow: hidden;
+  color: #8a97a9;
   font-size: 11px;
-  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>
