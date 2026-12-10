@@ -319,4 +319,22 @@ describe('项目材料刀模关联（dev-20261210-009）', () => {
     expect(Object.values(payload.spec.dieLocation || {})).toContain('A架一层')
     wrapper.unmount()
   })
+
+  it('编辑态刀模入口可点，不被项目材料编辑锁禁用', async () => {
+    const wrapper = await mountDieEditing()
+    await switchToOriginal(wrapper)
+    await materialSection(wrapper)
+      .findAll('.section-heading button')
+      .find((node: any) => node.text() === '编辑')!
+      .trigger('click')
+    await flushPromises()
+    // 编辑态列序：勾选框(0) 序号(1) 项目(2) 材料(3) 规格(4) 模数(5) 基数(6) 刀模(7)。
+    const dieCell = rowCells(wrapper).at(7)!
+    const associate = dieCell.findAll('button').find((node: any) => node.text() === '关联')
+    expect(associate).toBeTruthy()
+    expect(associate!.attributes('disabled')).toBeUndefined()
+    await associate!.trigger('click')
+    expect((wrapper.vm as any).$.setupState.diePickerVisible).toBe(true)
+    wrapper.unmount()
+  })
 })

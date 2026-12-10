@@ -344,7 +344,6 @@
                     <el-button
                       link
                       type="primary"
-                      :disabled="editing"
                       @click="openDiePicker($index, 'row')"
                       >{{ dieRefAt($index)!.dieNo }}</el-button
                     >
@@ -355,12 +354,7 @@
                       >×</el-button
                     >
                   </template>
-                  <el-button
-                    v-else
-                    link
-                    type="primary"
-                    :disabled="editing"
-                    @click="openDiePicker($index, 'row')"
+                  <el-button v-else link type="primary" @click="openDiePicker($index, 'row')"
                     >关联</el-button
                   >
                 </template>
