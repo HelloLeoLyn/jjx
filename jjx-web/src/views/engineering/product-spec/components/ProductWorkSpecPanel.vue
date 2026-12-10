@@ -566,7 +566,12 @@
       />
     </el-dialog>
 
-    <DiePickerDialog v-model="diePickerVisible" :title="diePickerTitle" @pick="applyDie" />
+    <DiePickerDialog
+      v-model="diePickerVisible"
+      :title="diePickerTitle"
+      :current="diePickerCurrent"
+      @pick="applyDie"
+    />
     <el-dialog
       v-model="dieDetailVisible"
       title="刀模详情"
@@ -1100,6 +1105,21 @@ const diePickerTitle = computed(() =>
     ? `关联刀模（已选 ${selectedRowIndexes.value.size} 行）`
     : '关联刀模'
 )
+/** 打开弹窗时带入的当前已选刀模：行级取该行；批量取所选行的公共值，不一致视为未选。 */
+const diePickerCurrent = computed<DieOption | null>(() => {
+  const targets =
+    diePickerScope.value === 'batch' ? [...selectedRowIndexes.value] : [diePickerIndex.value]
+  const refs = targets.map((index) => dieRefAt(index)).filter((ref) => !!ref)
+  if (!refs.length) return null
+  const first = refs[0]
+  if (refs.some((ref) => ref.dieNo !== first.dieNo)) return null
+  return {
+    dieId: first.dieId,
+    dieNo: first.dieNo,
+    dieName: first.dieName || '',
+    location: first.location || '',
+  }
+})
 function dieSnapshot(die: DieOption) {
   return {
     dieId: die.dieId,

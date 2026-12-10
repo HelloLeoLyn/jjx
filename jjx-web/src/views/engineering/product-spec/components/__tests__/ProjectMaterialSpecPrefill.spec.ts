@@ -60,6 +60,11 @@ vi.mock('@/api/system/attachmentRef', () => ({
 vi.mock('@/api/system/attachment', () => ({
   attachmentApi: { list: vi.fn().mockResolvedValue({ data: [] }) },
 }))
+vi.mock('@/api/engineering/resource', () => ({
+  engineeringResourceApi: {
+    dies: vi.fn().mockResolvedValue({ data: { records: [], total: 0 } }),
+  },
+}))
 vi.mock('@/api/product/workSpec', async (original) => ({
   ...(await original<typeof import('@/api/product/workSpec')>()),
   productWorkSpecApi: {
@@ -317,6 +322,35 @@ describe('项目材料刀模关联（dev-20261210-009）', () => {
     expect(refs.every((ref) => ref.dieNo === 'DM-001')).toBe(true)
     expect(payload.spec.dieRefs || {}).toEqual({})
     expect(Object.values(payload.spec.dieLocation || {})).toContain('A架一层')
+    wrapper.unmount()
+  })
+
+  it('已选刀模可再次点击选择，弹窗顶部带入当前已选值', async () => {
+    const wrapper = await mountDieEditing()
+    await switchToOriginal(wrapper)
+    await materialSection(wrapper)
+      .findAll('.section-heading button')
+      .find((node: any) => node.text() === '编辑')!
+      .trigger('click')
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    state.openDiePicker(0, 'row')
+    state.applyDie({ dieId: 5, dieNo: 'DM-001', dieName: '面板刀', location: 'A架一层' })
+    await flushPromises()
+    // 已选刀模是主链接：可点、无 disabled。
+    const dieCell = rowCells(wrapper).at(7)!
+    const dieLink = dieCell.findAll('button').find((node: any) => node.text() === 'DM-001')
+    expect(dieLink).toBeTruthy()
+    expect(dieLink!.attributes('disabled')).toBeUndefined()
+    expect(dieLink!.classes()).toContain('el-button--primary')
+    await dieLink!.trigger('click')
+    expect(state.diePickerVisible).toBe(true)
+    expect(state.diePickerCurrent?.dieNo).toBe('DM-001')
+    // 弹窗顶部「已选刀模」显示当前值，点击可重新选择。
+    const current = wrapper.find('.die-picker-current')
+    expect(current.exists()).toBe(true)
+    expect(current.text()).toContain('DM-001')
+    expect(current.text()).toContain('已选刀模')
     wrapper.unmount()
   })
 
