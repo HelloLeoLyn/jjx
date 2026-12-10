@@ -281,7 +281,11 @@ public class ProductWorkSpecService {
                 ObjectNode entry = manifest.addObject();
                 entry.put("attachmentId", file.getId()); entry.put("documentType", item.getDocumentType());
                 entry.put("remark", Objects.toString(item.getRemark(), "")); entry.put("sortOrder", manifest.size() - 1);
-                entry.put("print", item.getPrint() == null ? previewable(file) : item.getPrint());
+                // 默认打印读类型规则（产品彩图/确认图为 false），无规则或非图片/PDF 时回退原有判断。
+                Integer typeDefaultPrint = docType.isBlank() ? null : mapper.typeDefaultPrint(docType);
+                entry.put("print", item.getPrint() != null
+                        ? item.getPrint()
+                        : previewable(file) && (typeDefaultPrint == null || typeDefaultPrint == 1));
                 entry.put("sha256", Objects.toString(file.getSha256(), ""));
             }
             for (JsonNode item : old.path("draftAttachments")) {

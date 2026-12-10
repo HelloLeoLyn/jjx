@@ -122,6 +122,13 @@ public interface ProductWorkSpecMapper {
         """)
     int engineeringType(@Param("type") String type);
 
+    /** 图片新规则：该类型的默认打印开关（dev-20261210-030）；无规则返回 null，由调用方回退。 */
+    @Select("""
+        SELECT t.default_print FROM sys_attachment_type t
+        WHERE t.type_code=#{type} AND t.deleted=0 AND t.is_active=1 LIMIT 1
+        """)
+    Integer typeDefaultPrint(@Param("type") String type);
+
     @Select("""
         SELECT r.id AS refId,r.source_type AS sourceType,r.attachment_id AS attachmentId,r.document_type AS documentType,
           r.display_name AS displayName,r.remark,r.sort_order AS sortOrder,
