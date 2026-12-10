@@ -211,8 +211,25 @@ describe('版本打印清单（dev-20261019-021）', () => {
     expect(orderedPrintFiles(files, ['2', '1', '3']).map((file) => file.id)).toEqual([3, 2])
     expect(files).toHaveLength(3)
   })
-  it('旧版不打印PDF仍有预览和下载，打印窗口保持versionId和冻结顺序', async () => {
+  it('按图片类型的打印模块与位置排序，未配置类型保持录入顺序', () => {
     const files = [
+      drawing(1, { documentType: 'CONFIRM_DRAWING' }),
+      drawing(2, { documentType: 'STRUCTURE_DRAWING' }),
+      drawing(3, { documentType: 'EXPLODED_VIEW' }),
+      drawing(4, { documentType: 'PRODUCT_COLOR_IMAGE' }),
+      drawing(5, { documentType: 'LEGACY_UNKNOWN' }),
+    ]
+    const rules = {
+      PRODUCT_COLOR_IMAGE: { module: 'ATLAS', position: 1 },
+      EXPLODED_VIEW: { module: 'ATLAS', position: 2 },
+      STRUCTURE_DRAWING: { module: 'WORK_SPEC', position: 1 },
+      CONFIRM_DRAWING: { module: 'ATLAS', position: 18 },
+    }
+    expect(orderedPrintFiles(files, ['1', '2', '3', '4', '5'], rules).map((file) => file.id)).toEqual([
+      4, 3, 1, 2, 5,
+    ])
+  })
+  it('旧版不打印PDF仍有预览和下载，打印窗口保持versionId和冻结顺序', async () => {    const files = [
       drawing(3, { published: true, printSelected: true }),
       drawing(1, { published: true, printSelected: false }),
       drawing(2, { published: true, printSelected: true }),

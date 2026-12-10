@@ -71,14 +71,51 @@ export function canPrintDocumentFile(file: DocFile): boolean {
         file.released === DrawingReleaseFlagEnum.RELEASED.value))
   )
 }
-export function orderedPrintFiles(files: DocFile[], keys: string[]): DocFile[] {
+export interface PrintRule {
+  module: string
+  position: number
+}
+
+const PRINT_MODULE_RANK: Record<string, number> = {
+  ATLAS: 0,
+  PRINT_SPEC: 1,
+  WORK_SPEC: 2,
+  CUSTOMER: 3,
+}
+
+/**
+ * 打印顺序（dev-20261210-030）：按图片类型的“打印模块 + 模块内位置”排；
+ * 无规则的旧类型排最后，同位置保持录入顺序；发布快照仍按冻结的清单顺序。
+ */
+export function orderedPrintFiles(
+  files: DocFile[],
+  keys: string[],
+  rules?: Record<string, PrintRule>
+): DocFile[] {
   const byKey = new Map(files.map((file) => [file.key, file]))
   const selected = [...new Set(keys)]
     .map((key) => byKey.get(key))
     .filter((file): file is DocFile => !!file && canPrintDocumentFile(file))
-  return files.some((file) => file.published && typeof file.printSelected === 'boolean')
-    ? selected.sort((a, b) => files.indexOf(a) - files.indexOf(b))
-    : selected
+  if (files.some((file) => file.published && typeof file.printSelected === 'boolean'))
+    return selected.sort((a, b) => files.indexOf(a) - files.indexOf(b))
+  if (!rules) return selected
+  const rank = (file: DocFile) => {
+    const rule = file.documentType ? rules[file.documentType] : undefined
+    return rule ? PRINT_MODULE_RANK[rule.module] ?? 9 : 9
+  }
+  const position = (file: DocFile) => {
+    const rule = file.documentType ? rules[file.documentType] : undefined
+    return rule?.position ?? Number.MAX_SAFE_INTEGER
+  }
+  return selected
+    .map((file, index) => ({ file, index }))
+    .sort(
+      (a, b) =>
+        rank(a.file) - rank(b.file) ||
+        position(a.file) - position(b.file) ||
+        a.index - b.index
+    )
+    .map((item) => item.file)
 }
 /** 一个图纸版本仅默认选打印件；没有打印件时才允许可预览的原稿。 */
 export function defaultDocumentFiles(files: DocFile[]): DocFile[] {
@@ -173,6 +210,8 @@ export interface DocsetData extends MaterialModeData {
   routing: Record<string, any>
   workSpec: ProductWorkSpec
   files: DocFile[]
+  /** 图片类型 → 打印模块/位置；来自资料类型字典（dev-20261210-030）。 */
+  printRules?: Record<string, PrintRule>
   warnings: string[]
   unavailableSections?: Record<string, string>
 }
@@ -194,6 +233,9 @@ export interface DocPage {
     value?: string
     capacity?: number
     remark?: string
+    /** 印刷规范每组表后图区（dev-20261210-030）：第1位主图、第2位色版图。 */
+    printImage?: FileImage
+    colorImage?: FileImage
   }[]
   showFilm?: boolean
   image?: FileImage
@@ -513,6 +555,20 @@ export async function loadDocset(productId: number): Promise<DocsetData> {
     files: [],
     warnings: [],
   }
+  try {
+    const dictionary: any = await attachmentRefApi.documentTypes()
+    const rules: Record<string, PrintRule> = {}
+    for (const type of dictionary.data || []) {
+      if (!type.code || !type.printModule) continue
+      rules[type.code] = {
+        module: type.printModule,
+        position: Number(type.printPosition ?? 999),
+      }
+    }
+    data.printRules = rules
+  } catch {
+    data.warnings.push('打印顺序规则不可用，按录入顺序出纸')
+  }
   const jobs = [
     {
       label: '材料项目图标',
@@ -815,7 +871,7 @@ export function makePages(
   generateOverflowAppendix = false
 ): DocPage[] {
   const pages: DocPage[] = []
-  const printFiles = orderedPrintFiles(data.files, fileIds)
+  const printFiles = orderedPrintFiles(data.files, fileIds, data.printRules)
   const all = flatten(data.routing.items || [])
   const printRows = all.filter((row) => row.majorCategory === 'PRINT')
   const assembly = data.routing.items || []
@@ -932,6 +988,19 @@ export function makePages(
         ...groups.map((group, j) => Math.ceil(group.rows.length / printCapacities[j]))
       )
       const showFilm = printRows.some((row) => String(printParams(row).filmNo ?? '').length > 0)
+      // 每组图区：主图按类型归组，色版图暂按产品级复用（组级色版图待菲林映射，见 030 remark）。
+      const printFileList = printFiles.filter((file) => file.section === 'print')
+      const mainImageOf = (type: string) => {
+        const file = printFileList.find((item) => item.documentType === type)
+        return file ? images[file.key]?.[0] : undefined
+      }
+      const colorFile = printFileList.find((item) => item.documentType === 'FILM_STYLE_IMAGE')
+      const colorImage = colorFile ? images[colorFile.key]?.[0] : undefined
+      const mainImages: Record<string, FileImage | undefined> = {
+        PANEL: mainImageOf('PRINT_MAIN_PANEL'),
+        UP_LINE: mainImageOf('PRINT_MAIN_UP_LINE'),
+        DOWN_LINE: mainImageOf('PRINT_MAIN_DOWN_LINE'),
+      }
       for (let i = 0; i < count; i++)
         pages.push({
           key: `print-${i}`,
@@ -945,6 +1014,8 @@ export function makePages(
             .map((group) => ({
               ...group,
               rows: group.rows.slice(i * group.capacity, (i + 1) * group.capacity),
+              printImage: mainImages[group.value || ''],
+              colorImage,
             })),
         })
       const details = pages

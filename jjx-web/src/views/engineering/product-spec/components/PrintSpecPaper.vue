@@ -1,6 +1,7 @@
 <template>
   <div ref="paper" class="print-spec-paper">
-    <table v-for="group in page.groups" :key="group.label" class="print-grid">
+    <template v-for="group in page.groups" :key="group.label">
+      <table class="print-grid">
       <colgroup>
         <col style="width:31%" />
         <col style="width:17%" />
@@ -23,7 +24,18 @@
           </td>
         </tr>
       </tbody>
-    </table>
+      </table>
+      <div v-if="group.printImage || group.colorImage" class="group-images">
+      <figure v-if="group.printImage" class="group-image">
+        <img :src="group.printImage.url" alt="印刷主图" />
+        <figcaption>印刷主图</figcaption>
+      </figure>
+      <figure v-if="group.colorImage" class="group-image">
+        <img :src="group.colorImage.url" alt="色版图" />
+        <figcaption>色版图</figcaption>
+      </figure>
+      </div>
+    </template>
   </div>
 </template>
 
@@ -71,4 +83,8 @@ defineExpose({ measure })
 .group-remark { vertical-align:top; }
 .remark-text { line-height:20px; white-space:pre-wrap; overflow-wrap:anywhere; overflow:hidden; position:relative; }
 [data-overflowing]::after { content:'续见附页'; position:absolute; bottom:0; right:0; background:#fff; padding-left:3px; color:#555; font-size:9px; line-height:12px; }
+.group-images { display:flex; gap:8mm; margin:2mm 0 4mm; page-break-inside:avoid; }
+.group-image { flex:1; margin:0; text-align:center; }
+.group-image img { display:block; max-width:100%; max-height:90mm; object-fit:contain; margin:0 auto; }
+.group-image figcaption { font-size:10px; line-height:14px; color:#555; margin-top:2px; }
 </style>

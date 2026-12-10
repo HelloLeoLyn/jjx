@@ -510,9 +510,11 @@ const defaultFileKeys = computed(
   () => new Set(defaultDocumentFiles(data.value?.files || []).map((file) => file.key))
 )
 const visibleFiles = computed(() =>
-  orderedPrintFiles(data.value?.files || [], selectedFiles.value).filter((file) =>
-    selectedSections.value.includes(file.section)
-  )
+  orderedPrintFiles(
+    data.value?.files || [],
+    selectedFiles.value,
+    data.value?.printRules
+  ).filter((file) => selectedSections.value.includes(file.section))
 )
 const requestedFiles = computed(() => {
   const files = [...visibleFiles.value]
@@ -729,7 +731,7 @@ async function load() {
         : props.initialFiles
     selectedFiles.value = (
       initialKeys
-        ? orderedPrintFiles(result.files, initialKeys)
+        ? orderedPrintFiles(result.files, initialKeys, result.printRules)
         : defaultDocumentFiles(result.files)
     ).map((file) => file.key)
     data.value = result
