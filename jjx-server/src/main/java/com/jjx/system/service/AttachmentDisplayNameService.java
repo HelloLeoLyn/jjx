@@ -19,6 +19,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -89,7 +90,8 @@ public class AttachmentDisplayNameService {
         if (source == null || source.isBlank() || sourceId == null) return null;
         if (documentType == null || documentType.isBlank()) return null;
         List<Map<String, Object>> rows = jdbc.queryForList(
-            "SELECT t.type_name AS label, p.type_code AS parent FROM sys_attachment_type t"
+            "SELECT t.type_name AS label, t.category_name AS category, t.sub_type_name AS subType,"
+                + " p.type_code AS parent FROM sys_attachment_type t"
                 + " JOIN sys_attachment_type p ON p.type_id=t.parent_id AND p.deleted=0"
                 + " WHERE t.type_code=? AND t.deleted=0 AND t.is_active=1",
             documentType);
@@ -99,6 +101,17 @@ public class AttachmentDisplayNameService {
         Object parentValue = rows.get(0).get("parent");
         String parent = parentValue == null ? null : String.valueOf(parentValue);
         if (second == null || second.isEmpty() || parent == null || parent.isBlank()) return null;
+        // 作业规范图片（dev-20261210-030）：只改这个来源的命名，用“机种号-类型[-子类型]”作基名，
+        // 全局 AttachmentDisplayNameService 方案保持不变，避免影响报价/订单等附件。
+        if ("work_spec".equals(source) && "ENGINEERING_DOC".equals(parent)) {
+            String machineModel = machineModelOf(productId);
+            if (machineModel != null && !machineModel.isBlank()) {
+                String category = Objects.toString(rows.get(0).get("category"), "").trim();
+                String subType = Objects.toString(rows.get(0).get("subType"), "").trim();
+                String labelPart = category.isEmpty() ? second : subType.isEmpty() ? category : category + "-" + subType;
+                return machineModel + "-" + labelPart;
+            }
+        }
         String sourceCode = SOURCE_CODE.getOrDefault(source, source.toUpperCase());
         return sourceCode + '-'
             + sourceId + '-'
@@ -108,8 +121,20 @@ public class AttachmentDisplayNameService {
             + second;
     }
 
-    public String numbered(String baseName, int sequence) {
-        if (baseName == null || sequence < 1) return null;
+    /** 作业规范图片命名用的产品机种号；读不到时回退全局命名。 */
+    private String machineModelOf(Long productId) {
+        if (productId == null) return null;
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT machine_model FROM product WHERE product_id=?", productId);
+            return rows.isEmpty() ? null : Objects.toString(rows.get(0).get("machine_model"), null);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to read machine model for attachment display name, productId={}", productId, ex);
+            return null;
+        }
+    }
+
+    public String numbered(String baseName, int sequence) {        if (baseName == null || sequence < 1) return null;
         return baseName + '-' + String.format(java.util.Locale.ROOT, "%02d", sequence);
     }
 

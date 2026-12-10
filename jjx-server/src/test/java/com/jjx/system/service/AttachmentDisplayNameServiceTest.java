@@ -28,7 +28,7 @@ class AttachmentDisplayNameServiceTest {
         jdbc = mock(JdbcTemplate.class);
         service = new AttachmentDisplayNameService(jdbc, new ObjectMapper());
         when(jdbc.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(
-            Map.of("label", "客户图纸", "ext_data", "{\"parent\":\"CUSTOMER_DOC\"}")));
+            Map.of("label", "客户图纸", "parent", "CUSTOMER_DOC")));
         base = "INQ-3-P7-CUS-CD-客户图纸";
     }
 
@@ -95,6 +95,22 @@ class AttachmentDisplayNameServiceTest {
         verify(jdbc, times(2)).queryForObject(startsWith("SELECT RELEASE_LOCK"), eq(Integer.class), anyString());
     }
 
+    @Test
+    void workSpecImagesUseMachineModelAndSubTypeName() {
+        JdbcTemplate local = mock(JdbcTemplate.class);
+        AttachmentDisplayNameService names = new AttachmentDisplayNameService(local, new ObjectMapper());
+        when(local.queryForList(startsWith("SELECT t.type_name"), any(Object[].class))).thenReturn(List.of(
+            Map.of("label", "刀模设计·正面刀锋图", "category", "刀模设计", "subType", "正面刀锋图",
+                "parent", "ENGINEERING_DOC")));
+        when(local.queryForList(startsWith("SELECT machine_model"), any(Object[].class)))
+            .thenReturn(List.of(Map.of("machine_model", "YL-001")));
+
+        String specBase = names.baseName("work_spec", 5L, 7L, "DIE_DESIGN_FRONT_EDGE");
+
+        assertEquals("YL-001-刀模设计-正面刀锋图", specBase);
+        assertEquals("YL-001-刀模设计-正面刀锋图-01", names.numbered(specBase, 1));
+    }
+
     private record Row(Long id, String displayName) {}
 
     private static class StubJdbcTemplate extends JdbcTemplate {
@@ -104,7 +120,7 @@ class AttachmentDisplayNameServiceTest {
 
         @Override
         public List<Map<String, Object>> queryForList(String sql, Object... args) {
-            return List.of(Map.of("label", "客户图纸", "ext_data", "{\"parent\":\"CUSTOMER_DOC\"}"));
+            return List.of(Map.of("label", "客户图纸", "parent", "CUSTOMER_DOC"));
         }
 
         @Override
