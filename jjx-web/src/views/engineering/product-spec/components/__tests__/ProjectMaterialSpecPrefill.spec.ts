@@ -157,7 +157,8 @@ const materialSection = (wrapper: any) =>
 
 const rowCells = (wrapper: any) =>
   materialSection(wrapper).find('.el-table__body-wrapper tbody tr').findAll('td')
-const specInput = (wrapper: any) => rowCells(wrapper)[3].find('input')
+/** 编辑态第 0 列是勾选框，规格列顺延到第 4 列。 */
+const specInput = (wrapper: any) => rowCells(wrapper)[4].find('input')
 const cellText = (wrapper: any, index: number) => rowCells(wrapper)[index].text()
 /** 项目材料固定原模式（任务 dev-20261209-036）：编辑入口常显，不再需要切模式。 */
 async function switchToOriginal(_wrapper: any) {
@@ -194,8 +195,9 @@ describe('项目材料规格/模数/基数三列（dev-20261102-001）', () => {
     await flushPromises()
     const input = specInput(wrapper)
     expect((input.element as HTMLInputElement).value).toBe(expected)
-    expect(cellText(wrapper, 4)).toBe('1')
+    // 编辑态多一列勾选框：模数/基数整体后移一位。
     expect(cellText(wrapper, 5)).toBe('1')
+    expect(cellText(wrapper, 6)).toBe('1')
     expect(materialSection(wrapper).text()).not.toContain('规格及模数')
     wrapper.unmount()
   })
@@ -216,7 +218,7 @@ describe('项目材料规格/模数/基数三列（dev-20261102-001）', () => {
   })
 })
 
-describe('项目材料刀模关联（dev-20261205-019）', () => {
+describe('项目材料刀模关联（dev-20261210-009）', () => {
   async function mountDieEditing() {
     const spec = normalizeWorkSpec({
       revision: 'r1',
@@ -254,7 +256,7 @@ describe('项目材料刀模关联（dev-20261205-019）', () => {
     await flushPromises()
     return wrapper
   }
-  it('组内默认共用一把，行级可单独指定并改回共用', async () => {
+  it('勾选多行批量关联一把刀，单行可改选并可清除', async () => {
     const wrapper = await mountDieEditing()
     await switchToOriginal(wrapper)
     await materialSection(wrapper)
@@ -263,21 +265,24 @@ describe('项目材料刀模关联（dev-20261205-019）', () => {
       .trigger('click')
     await flushPromises()
     const state = (wrapper.vm as any).$.setupState
-    state.diePickerIndex = 0
-    state.diePickerScope = 'group'
+    // 多选 → 顶部「关联刀模」→ 一次应用到所选行。
+    state.toggleAllRows(true)
+    state.openBatchDiePicker()
     state.applyDie({ dieId: 5, dieNo: 'DM-001', dieName: '面板刀', location: 'A架一层' })
     await flushPromises()
+    expect((state.selectedRowIndexes as Set<number>).size).toBe(0)
     expect(state.dieRefAt(0)?.dieNo).toBe('DM-001')
     expect(state.dieRefAt(1)?.dieNo).toBe('DM-001')
-    state.diePickerIndex = 1
-    state.diePickerScope = 'row'
+    // 行内改选只影响这一行。
+    state.openDiePicker(1, 'row')
     state.applyDie({ dieId: 6, dieNo: 'DM-002', dieName: '背胶刀', location: 'B架二层' })
     await flushPromises()
     expect(state.dieRefAt(0)?.dieNo).toBe('DM-001')
     expect(state.dieRefAt(1)?.dieNo).toBe('DM-002')
-    state.resetRowDie(1)
+    // × 清除后回到未关联。
+    state.clearRowDie(1)
     await flushPromises()
-    expect(state.dieRefAt(1)?.dieNo).toBe('DM-001')
+    expect(state.dieRefAt(1)).toBeFalsy()
     wrapper.unmount()
   })
 
@@ -297,8 +302,8 @@ describe('项目材料刀模关联（dev-20261205-019）', () => {
       .trigger('click')
     await flushPromises()
     const state = (wrapper.vm as any).$.setupState
-    state.diePickerIndex = 0
-    state.diePickerScope = 'group'
+    state.toggleAllRows(true)
+    state.openBatchDiePicker()
     state.applyDie({ dieId: 5, dieNo: 'DM-001', dieName: '面板刀', location: 'A架一层' })
     await flushPromises()
     await materialSection(wrapper)
@@ -307,8 +312,10 @@ describe('项目材料刀模关联（dev-20261205-019）', () => {
       .trigger('click')
     await flushPromises()
     const payload: any = vi.mocked(productWorkSpecApi.saveDraft).mock.calls.at(-1)![1]
-    expect(Object.values(payload.spec.dieRefs || {})).toHaveLength(1)
-    expect((payload.spec.dieRefs[Object.keys(payload.spec.dieRefs)[0]] as any).dieNo).toBe('DM-001')
+    const refs = Object.values(payload.spec.dieRowRefs || {}) as any[]
+    expect(refs).toHaveLength(2)
+    expect(refs.every((ref) => ref.dieNo === 'DM-001')).toBe(true)
+    expect(payload.spec.dieRefs || {}).toEqual({})
     expect(Object.values(payload.spec.dieLocation || {})).toContain('A架一层')
     wrapper.unmount()
   })
