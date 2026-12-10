@@ -54,8 +54,8 @@ export function resolveJump(
       '/inventory/alert',
     ],
     [(code) => code.startsWith('product.routing.'), '/engineering/route'],
-    // 旧菲林档案页退役，菲林事件落到菲林中心「产品菲林」（dev-20261208-153）
-    [(code) => code.startsWith('product.film.'), '/film-center/products'],
+    // 旧菲林档案页退役，菲林事件落到工程管理「产品菲林」（dev-20261208-153）
+    [(code) => code.startsWith('product.film.'), '/engineering/products'],
     [(code) => code.startsWith('quality.iqc.'), '/inventory/iqc'],
     ...(['iqc', 'fqc', 'oqc'] as const).map((type): [(code: string) => boolean, string] => [
       (code) =>

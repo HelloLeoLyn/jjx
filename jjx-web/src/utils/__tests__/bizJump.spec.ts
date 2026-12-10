@@ -7,8 +7,8 @@ describe('工程管理资源菜单跳转', () => {
       path: `/engineering/${page}`, query: { versionId: '12' }, hash: '#detail',
     })
   })
-  it('旧菲林事件改落菲林中心「产品菲林」，不再指旧档案页（dev-20261208-153）', () => {
-    expect(resolveJump('product.film.approved', 12)?.path).toBe('/film-center/products')
+  it('旧菲林事件改落工程管理「产品菲林」，不再指旧档案页（dev-20261208-153）', () => {
+    expect(resolveJump('product.film.approved', 12)?.path).toBe('/engineering/products')
   })
   it('不改写其他模块地址，仍拒绝外站链接', () => {
     expect(resolveJump('legacy', 12, '/engineering/resource/other')?.path).toBe('/engineering/resource/other')

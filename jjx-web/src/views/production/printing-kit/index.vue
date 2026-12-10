@@ -455,7 +455,7 @@ function goMakePlate(row: KitShortage) {
   }
   // 制版/晒版已归菲林中心「网版」（任务码 dev-20261208-164）：带上档案号预选可用底片。
   filmCenterStore.ui.focusFilmNo = row.resourceCode || ''
-  router.push({ path: '/film-center/plates' })
+  router.push({ path: '/engineering/plates' })
 }
 
 onMounted(() => {
