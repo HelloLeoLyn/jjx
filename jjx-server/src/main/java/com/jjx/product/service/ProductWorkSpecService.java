@@ -53,6 +53,7 @@ public class ProductWorkSpecService {
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.ink.InkKitService inkKit;
     @org.springframework.beans.factory.annotation.Autowired private WorkSpecMaterialSchemeService materialSchemes;
     @org.springframework.beans.factory.annotation.Autowired private AttachmentRefService draftRefs;
+    @org.springframework.beans.factory.annotation.Autowired(required = false) private com.jjx.system.service.AttachmentDisplayNameService displayNames;
     @org.springframework.beans.factory.annotation.Autowired(required = false) private WorkSpecDraftRowService draftRows;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.system.service.AttachmentDocumentTypeService docTypes;
     @org.springframework.beans.factory.annotation.Autowired private AttachmentAccessService draftAccess;
@@ -257,6 +258,7 @@ public class ProductWorkSpecService {
         } else {
             var manifest = next.putArray("draftAttachments");
             Set<Long> ids = new java.util.HashSet<>();
+            Map<String, Integer> nameSeq = new java.util.LinkedHashMap<>();
             for (var item : input.getAttachments()) {
                 if (item == null || item.getAttachmentId() == null || !ids.add(item.getAttachmentId())) throw new BusinessException("附件清单存在空项或重复文件");
                 String docType = Objects.toString(item.getDocumentType(), "").trim();
@@ -286,6 +288,14 @@ public class ProductWorkSpecService {
                 entry.put("print", item.getPrint() != null
                         ? item.getPrint()
                         : previewable(file) && (typeDefaultPrint == null || typeDefaultPrint == 1));
+                // 作业规范图片展示名：机种号-类型[-子类型]-序号；只填空名，不覆盖人工命名。
+                if (!docType.isBlank() && displayNames != null) {
+                    String base = displayNames.workSpecImageBase(id, docType);
+                    if (base != null) {
+                        String name = displayNames.numbered(base, nameSeq.merge(docType, 1, Integer::sum));
+                        if (name != null) mapper.fillWorkSpecDisplayName(id, file.getId(), name, "work_spec");
+                    }
+                }
                 entry.put("sha256", Objects.toString(file.getSha256(), ""));
             }
             for (JsonNode item : old.path("draftAttachments")) {

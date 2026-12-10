@@ -129,6 +129,15 @@ public interface ProductWorkSpecMapper {
         """)
     Integer typeDefaultPrint(@Param("type") String type);
 
+    /** 作业规范图片展示名落库：只填空名，不覆盖人工命名（dev-20261211-002）。 */
+    @Update("""
+        UPDATE sys_attachment_ref SET display_name=#{name},update_by=#{operator},update_time=NOW()
+        WHERE product_id=#{productId} AND attachment_id=#{attachmentId} AND source_type='work_spec'
+          AND deleted=0 AND (display_name IS NULL OR display_name='')
+        """)
+    int fillWorkSpecDisplayName(@Param("productId") Long productId, @Param("attachmentId") Long attachmentId,
+                                @Param("name") String name, @Param("operator") String operator);
+
     @Select("""
         SELECT r.id AS refId,r.source_type AS sourceType,r.attachment_id AS attachmentId,r.document_type AS documentType,
           r.display_name AS displayName,r.remark,r.sort_order AS sortOrder,

@@ -104,13 +104,8 @@ public class AttachmentDisplayNameService {
         // 作业规范图片（dev-20261210-030）：只改这个来源的命名，用“机种号-类型[-子类型]”作基名，
         // 全局 AttachmentDisplayNameService 方案保持不变，避免影响报价/订单等附件。
         if ("work_spec".equals(source) && "ENGINEERING_DOC".equals(parent)) {
-            String machineModel = machineModelOf(productId);
-            if (machineModel != null && !machineModel.isBlank()) {
-                String category = Objects.toString(rows.get(0).get("category"), "").trim();
-                String subType = Objects.toString(rows.get(0).get("subType"), "").trim();
-                String labelPart = category.isEmpty() ? second : subType.isEmpty() ? category : category + "-" + subType;
-                return machineModel + "-" + labelPart;
-            }
+            String workSpecBase = workSpecImageBase(productId, documentType, second);
+            if (workSpecBase != null) return workSpecBase;
         }
         String sourceCode = SOURCE_CODE.getOrDefault(source, source.toUpperCase());
         return sourceCode + '-'
@@ -132,6 +127,28 @@ public class AttachmentDisplayNameService {
             log.warn("Failed to read machine model for attachment display name, productId={}", productId, ex);
             return null;
         }
+    }
+
+    /** 作业规范图片基名：机种号-大类[-子类型]；类型或机种缺失返回 null。 */
+    public String workSpecImageBase(Long productId, String documentType) {
+        return workSpecImageBase(productId, documentType, null);
+    }
+
+    private String workSpecImageBase(Long productId, String documentType, String fallbackLabel) {
+        if (productId == null || documentType == null || documentType.isBlank()) return null;
+        List<Map<String, Object>> rows = jdbc.queryForList(
+            "SELECT t.type_name AS label, t.category_name AS category, t.sub_type_name AS subType"
+                + " FROM sys_attachment_type t WHERE t.type_code=? AND t.deleted=0 AND t.is_active=1 LIMIT 1",
+            documentType);
+        if (rows.isEmpty()) return null;
+        String second = Objects.toString(rows.get(0).get("label"), "").trim();
+        if (second.isEmpty()) second = fallbackLabel == null ? "" : fallbackLabel.trim();
+        String machineModel = machineModelOf(productId);
+        if (machineModel == null || machineModel.isBlank()) return null;
+        String category = Objects.toString(rows.get(0).get("category"), "").trim();
+        String subType = Objects.toString(rows.get(0).get("subType"), "").trim();
+        String labelPart = category.isEmpty() ? second : subType.isEmpty() ? category : category + "-" + subType;
+        return labelPart.isEmpty() ? null : machineModel + "-" + labelPart;
     }
 
     public String numbered(String baseName, int sequence) {        if (baseName == null || sequence < 1) return null;
