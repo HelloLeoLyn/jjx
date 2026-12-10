@@ -739,7 +739,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
 }
 .image-workspace.embedded {
-  height: 680px;
+  height: 780px;
   min-height: 0;
   padding: 0;
 }
@@ -774,6 +774,7 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   grid-template-columns: minmax(0, 1fr) 520px;
+  grid-template-rows: minmax(0, 1fr);
   gap: 12px;
   margin-bottom: 0;
 }
