@@ -29,7 +29,7 @@ class InkBatchMysqlTest {
     @BeforeEach void setup() throws Exception {
         source=new SingleConnectionDataSource(DriverManager.getConnection("jdbc:mysql://127.0.0.1:3306/jjx_erp_db?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8",System.getenv().getOrDefault("DB_USER","root"),System.getenv().getOrDefault("DB_PASS","123456")),true);
         jdbc=new JdbcTemplate(source);
-        jdbc.execute("CREATE TEMPORARY TABLE ink_batch(batch_id BIGINT AUTO_INCREMENT PRIMARY KEY,tank_no VARCHAR(64) UNIQUE,batch_no VARCHAR(32) UNIQUE,color_no VARCHAR(100),product_id BIGINT,source_type VARCHAR(24),source_id BIGINT,source_no VARCHAR(64),source_process VARCHAR(200),status VARCHAR(24),remaining_grams DECIMAL(15,3),revision INT,content_json JSON,create_by VARCHAR(64),update_by VARCHAR(64),create_time DATETIME(3),update_time DATETIME(3)) COLLATE utf8mb4_unicode_ci");
+        jdbc.execute("CREATE TEMPORARY TABLE ink_batch(batch_id BIGINT AUTO_INCREMENT PRIMARY KEY,tank_no VARCHAR(64),batch_no VARCHAR(32) UNIQUE,color_no VARCHAR(100),product_id BIGINT,source_type VARCHAR(24),source_id BIGINT,source_no VARCHAR(64),source_process VARCHAR(200),status VARCHAR(24),remaining_grams DECIMAL(15,3),revision INT,content_json JSON,create_by VARCHAR(64),update_by VARCHAR(64),create_time DATETIME(3),update_time DATETIME(3),KEY idx_ink_batch_tank(tank_no)) COLLATE utf8mb4_unicode_ci");
         jdbc.execute("CREATE TEMPORARY TABLE ink_batch_material(id BIGINT AUTO_INCREMENT PRIMARY KEY,batch_id BIGINT,line_no INT,material_id BIGINT,material_name VARCHAR(200),weight_grams DECIMAL(15,3),UNIQUE(batch_id,line_no))");
         sequences=mock(RedisSequenceService.class);
         var nextNumber=new java.util.concurrent.atomic.AtomicInteger();
@@ -157,5 +157,30 @@ class InkBatchMysqlTest {
         jdbc.update("UPDATE engineering_routing_item SET print_requirements=? WHERE detail_id=11","{\"styles\":[{\"inkColor\":\"OTHER\"}]}");
         assertEquals("OTHER",kit.checkProduct(2).gaps().getFirst().get("resourceCode"));
         jdbc.update("UPDATE product SET current_route_id=NULL WHERE product_id=2");assertFalse(kit.checkProduct(2).verified());
+    }
+
+    /** 同位置换墨：旧批次用完后可再建新批次，但同一时刻只能有一个可用批次（dev-20261209-029）。 */
+    @Test void sameTankAllowsNewBatchOnlyAfterPreviousIsNoLongerAvailable() {
+        var first=service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.TEN,0));long firstId=first.path("batchId").asLong();
+        var duplicate=assertThrows(BusinessException.class,()->service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.TEN,0)));
+        assertTrue(duplicate.getMessage().contains("可用批次"));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch WHERE tank_no='T1'",Integer.class));
+        service.update(firstId,input("T1",InkBatchStatus.EXHAUSTED,BigDecimal.ZERO,1));
+        var second=service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.ONE,0));
+        assertTrue(second.path("batchId").asLong()>firstId);
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch WHERE tank_no='T1'",Integer.class));
+        var reactivate=assertThrows(BusinessException.class,()->service.update(firstId,input("T1",InkBatchStatus.AVAILABLE,BigDecimal.ONE,2)));
+        assertTrue(reactivate.getMessage().contains("可用批次"));
+    }
+
+    /** 作废同样释放位置；历史批次可继续留存，编辑自身可用批次不受排他检查影响。 */
+    @Test void voidedBatchFreesTankAndSelfEditStaysAllowed() {
+        var first=service.create(input("T2",InkBatchStatus.AVAILABLE,BigDecimal.TEN,0));long firstId=first.path("batchId").asLong();
+        service.update(firstId,input("T2",InkBatchStatus.VOID,BigDecimal.TEN,1));
+        var second=service.create(input("T2",InkBatchStatus.AVAILABLE,BigDecimal.ONE,0));long secondId=second.path("batchId").asLong();
+        service.create(input("T2",InkBatchStatus.EXHAUSTED,BigDecimal.ZERO,0));
+        var edited=service.update(secondId,input("T2",InkBatchStatus.AVAILABLE,new BigDecimal("2"),1));
+        assertEquals("AVAILABLE",edited.path("status").asText());
+        assertEquals(3,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch WHERE tank_no='T2'",Integer.class));
     }
 }

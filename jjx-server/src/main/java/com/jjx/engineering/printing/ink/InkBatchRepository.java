@@ -31,6 +31,19 @@ public class InkBatchRepository {
         return batch;
     }
 
+    /**
+     * 同位置可用批次检查：锁住该位置已有的可用行；无可用行时由 idx_ink_batch_tank 间隙锁
+     * 串行化并发建批（InnoDB REPEATABLE READ），保证同一位置最多一个 AVAILABLE。
+     */
+    public boolean hasAvailableBatch(String tankNo, Long excludeBatchId) {
+        String sql = "SELECT batch_id FROM ink_batch WHERE tank_no=? AND status=?";
+        if (excludeBatchId == null) {
+            return !jdbc.queryForList(sql + " FOR UPDATE", Long.class, tankNo, InkBatchStatus.AVAILABLE.name()).isEmpty();
+        }
+        return !jdbc.queryForList(sql + " AND batch_id<>? FOR UPDATE", Long.class, tankNo,
+            InkBatchStatus.AVAILABLE.name(), excludeBatchId).isEmpty();
+    }
+
     public long create(ObjectNode value, String actor) {
         jdbc.update("INSERT INTO ink_batch(tank_no,batch_no,color_no,product_id,source_type,source_id,source_no,source_process,status,remaining_grams,revision,content_json,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?,NOW(3),NOW(3))",
             value.path("tankNo").asText(),value.path("batchNo").asText(),value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),

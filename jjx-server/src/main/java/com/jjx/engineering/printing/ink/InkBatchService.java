@@ -7,6 +7,7 @@ import com.jjx.common.exception.BusinessException;
 import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.system.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,13 +31,18 @@ public class InkBatchService {
     @Transactional(rollbackFor=Exception.class)
     public ObjectNode create(InkBatchCommands.Save input) {
         ObjectNode value=normalize(input,json.createObjectNode());
-        value.put("batchNo",nextBatchNo());
-        audit(value,null,input.reason());
-        try {return query.detail(repository.create(value,SecurityUtils.getUsername()));}
-        catch(DuplicateKeyException error) {
-            String detail=error.getMessage()==null?"":error.getMessage();
-            if(detail.contains("uk_ink_batch_tank")) throw new BusinessException("油墨位置已存在，请使用新的油墨位置");
+        try {
+            // 同位置只允许一个可用批次；用完/作废的历史批次不再占用罐号。
+            if(InkBatchStatus.AVAILABLE.name().equals(value.path("status").asText())
+                &&repository.hasAvailableBatch(value.path("tankNo").asText(),null))
+                throw new BusinessException("该油墨位置已有可用批次，请先作废或用完后再新建");
+            value.put("batchNo",nextBatchNo());
+            audit(value,null,input.reason());
+            return query.detail(repository.create(value,SecurityUtils.getUsername()));
+        } catch(DuplicateKeyException error) {
             throw new BusinessException("调配单号生成冲突，请重试");
+        } catch(ConcurrencyFailureException error) {
+            throw new BusinessException("该油墨位置正在被其他操作占用，请稍后重试");
         }
     }
 
@@ -56,9 +62,17 @@ public class InkBatchService {
         ObjectNode value=normalize(input,before.content());
         value.put("batchNo",before.content().path("batchNo").asText());
         if(!value.path("tankNo").asText().equals(before.content().path("tankNo").asText())) throw new BusinessException("油墨位置不能修改，如需换位置请新建调配记录");
-        audit(value,before.content(),input.reason());
-        repository.update(before,value,SecurityUtils.getUsername());
-        return query.detail(id);
+        try {
+            // 历史批次改回可用时，同样要保证同位置没有其他可用批次。
+            if(InkBatchStatus.AVAILABLE.name().equals(value.path("status").asText())
+                &&repository.hasAvailableBatch(value.path("tankNo").asText(),before.id()))
+                throw new BusinessException("该油墨位置已有其他可用批次，请先作废或用完后再改为可用");
+            audit(value,before.content(),input.reason());
+            repository.update(before,value,SecurityUtils.getUsername());
+            return query.detail(id);
+        } catch(ConcurrencyFailureException error) {
+            throw new BusinessException("该油墨位置正在被其他操作占用，请稍后重试");
+        }
     }
 
     ObjectNode normalize(InkBatchCommands.Save input) {
