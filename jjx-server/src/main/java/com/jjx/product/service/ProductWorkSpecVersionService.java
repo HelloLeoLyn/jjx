@@ -463,6 +463,11 @@ public class ProductWorkSpecVersionService {
         List<String> blockers = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         for (String name : required) blockers.add("缺少必需工程图片：" + name);
+        // 客供资料图不在工程图片页的缺项里（该页不提示），定版预检补一条（dev-20261210-029）。
+        @SuppressWarnings("unchecked")
+        List<String> imageTypes = (List<String>) imageData.get("imageTypes");
+        if (imageTypes != null && !imageTypes.contains("CUSTOMER_SOURCE_IMAGE"))
+            blockers.add("缺少必需工程图片：客供资料图");
         for (String name : optional) warnings.add("尚无" + name + "，可继续提交定版");
         return Map.of("blockers", blockers, "warnings", warnings);
     }

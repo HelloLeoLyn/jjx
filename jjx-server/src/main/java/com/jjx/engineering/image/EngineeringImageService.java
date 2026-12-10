@@ -24,12 +24,6 @@ public class EngineeringImageService {
     private static final String TYPE_FILM = "FILM";
     private static final String TYPE_STYLE = "FILM_STYLE_IMAGE";
     private static final String TYPE_DIE = "DIE_DRAWING";
-    private static final List<Map.Entry<String, String>> REQUIRED_IMAGES = List.of(
-            Map.entry("STRUCTURE_DRAWING", "结构图"), Map.entry("FRONT_VIEW", "正视图"),
-            Map.entry("DIE_DRAWING", "刀模图"), Map.entry("FILM_STYLE_IMAGE", "菲林样式图"));
-    /** 客供资料图不在工程图片页检查（客供资料由“客供资料”页签单独维护），任务 dev-20261209-035。 */
-    private static final List<Map.Entry<String, String>> OPTIONAL_IMAGES = List.of(
-            Map.entry("EXPLODED_VIEW", "爆炸图"));
 
     private final EngineeringImageQuery query;
 
@@ -41,7 +35,8 @@ public class EngineeringImageService {
 
         Map<String, String> typeLabels = new LinkedHashMap<>();
         Set<String> hiddenTypes = new LinkedHashSet<>();
-        for (Map<String, Object> type : query.documentTypes()) {
+        List<Map<String, Object>> typeRules = query.documentTypes();
+        for (Map<String, Object> type : typeRules) {
             String key = String.valueOf(type.get("itemKey"));
             typeLabels.put(key, Objects.toString(type.get("label"), ""));
             // hidden 由字典 ext_data(JSON 字符串 true) 改为表列(TINYINT 1/0)；两种取值都要认。
@@ -154,8 +149,9 @@ public class EngineeringImageService {
                     return item;
                 }).toList());
         result.put("imageTypes", imageTypes);
-        result.put("missingRequired", missingImages(REQUIRED_IMAGES, imageTypes));
-        result.put("missingOptional", missingImages(OPTIONAL_IMAGES, imageTypes));
+        result.put("missingRequired",
+                missingRequired(typeRules, imageTypes, productId, !dies.isEmpty(), !styles.isEmpty()));
+        result.put("missingOptional", List.of());
         result.put("total", rows.size());
         result.put("pageNum", page);
         result.put("pageSize", size);
@@ -175,9 +171,61 @@ public class EngineeringImageService {
         }
     }
 
-    private static List<String> missingImages(List<Map.Entry<String, String>> expected, List<String> available) {
-        return expected.stream().filter(type -> !available.contains(type.getKey()))
-                .map(Map.Entry::getValue).toList();
+    /**
+     * 新图片规则（dev-20261210-029）：组存在才校验该组；REQUIRED 逐类型判定，
+     * GROUP_ANY 组内任一子类型有图即通过；产品级（无组）始终校验。
+     */
+    private List<String> missingRequired(List<Map<String, Object>> rules, List<String> available,
+                                         long productId, boolean hasDies, boolean hasStyles) {
+        Set<String> availableSet = new LinkedHashSet<>(available);
+        Set<Integer> exists = new LinkedHashSet<>(Set.of(1, 2, 8, 9));
+        for (String category : query.routeCategories(productId)) {
+            if ("PANEL".equals(category)) {
+                exists.add(10);
+                exists.add(11);
+            } else if ("UP_LINE".equals(category)) {
+                exists.add(14);
+                exists.add(15);
+            } else if ("DOWN_LINE".equals(category)) {
+                exists.add(18);
+                exists.add(19);
+            }
+        }
+        if (hasDies) exists.add(3);
+        if (hasStyles) exists.add(7);
+
+        List<String> missing = new ArrayList<>();
+        Map<Integer, List<String>> groupTypes = new LinkedHashMap<>();
+        Map<Integer, Map<String, Object>> groupRules = new LinkedHashMap<>();
+        for (Map<String, Object> rule : rules) {
+            if (integer(rule.get("legacy")) != null && integer(rule.get("legacy")) == 1) continue;
+            Integer group = integer(rule.get("groupNo"));
+            String code = Objects.toString(rule.get("itemKey"), "");
+            String level = Objects.toString(rule.get("requiredLevel"), "OPTIONAL");
+            // 客供资料图归“客供资料”页签校验，不在工程图片页提示（dev-20261209-035 口径保留）。
+            if ("CUSTOMER".equals(Objects.toString(rule.get("printModule"), ""))) continue;
+            if (group != null && group > 0 && !exists.contains(group)) continue;
+            if ("GROUP_ANY".equals(level)) {
+                groupTypes.computeIfAbsent(group, key -> new ArrayList<>()).add(code);
+                groupRules.putIfAbsent(group, rule);
+            } else if ("REQUIRED".equals(level) && !availableSet.contains(code)) {
+                missing.add(labelOf(rule));
+            }
+        }
+        for (Map.Entry<Integer, List<String>> entry : groupTypes.entrySet()) {
+            if (entry.getValue().stream().anyMatch(availableSet::contains)) continue;
+            Map<String, Object> rule = groupRules.get(entry.getKey());
+            String category = Objects.toString(rule.get("categoryName"), "");
+            missing.add(category.isBlank() ? "同组图片至少一张" : category + "组内图片至少一张");
+        }
+        return missing;
+    }
+
+    private static String labelOf(Map<String, Object> rule) {
+        String category = Objects.toString(rule.get("categoryName"), "");
+        String subType = Objects.toString(rule.get("subTypeName"), "");
+        if (!category.isBlank() && !subType.isBlank()) return category + "·" + subType;
+        return Objects.toString(rule.get("label"), Objects.toString(rule.get("itemKey"), ""));
     }
 
     private Map<Long, Map<String, Object>> attachmentMeta(List<Long> ids) {

@@ -21,13 +21,26 @@ public class EngineeringImageQuery {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
-    /** 工程技术资料二级类型（含停用，历史文件仍要能显示标签）。 */
+    /** 工程技术资料二级类型（含停用，历史文件仍要能显示标签）；带新图片规则字段。 */
     public List<Map<String, Object>> documentTypes() {
         return jdbc.queryForList(
-                "SELECT t.type_code AS itemKey,t.type_name AS label,t.hidden AS hidden "
+                "SELECT t.type_code AS itemKey,t.type_name AS label,t.hidden AS hidden,"
+                        + "t.category_name AS categoryName,t.sub_type_name AS subTypeName,t.group_no AS groupNo,"
+                        + "t.required_level AS requiredLevel,t.allow_multi AS allowMulti,t.dup_policy AS dupPolicy,"
+                        + "t.default_print AS defaultPrint,t.print_module AS printModule,t.print_position AS printPosition,"
+                        + "t.legacy AS legacy "
                         + "FROM sys_attachment_type t JOIN sys_attachment_type p "
                         + "ON p.type_id=t.parent_id AND p.deleted=0 AND p.type_code='ENGINEERING_DOC' "
                         + "WHERE t.deleted=0 ORDER BY t.sort_order,t.type_id");
+    }
+
+    /** 产品当前工艺路线里实际存在的印刷组（PANEL/UP_LINE/DOWN_LINE）。 */
+    public List<String> routeCategories(long productId) {
+        return jdbc.queryForList(
+                "SELECT DISTINCT i.process_category AS category "
+                        + "FROM engineering_routing r JOIN engineering_routing_item i ON i.routing_id=r.routing_id "
+                        + "WHERE r.product_id=? AND r.is_current=1 "
+                        + "AND i.process_category IS NOT NULL AND i.process_category<>''", String.class, productId);
     }
 
     /** 产品/作业规范引用：2 表 JOIN（引用 + 附件），均在同一附件聚合内。 */
