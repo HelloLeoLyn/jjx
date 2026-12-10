@@ -238,7 +238,6 @@
                   />
                   <el-table-column label="操作" width="92">
                     <template #default="{ row }">
-                      <el-button link type="primary" @click.stop="selectRow(row)">预览</el-button>
                       <el-button link type="primary" @click.stop="download(row)">下载</el-button>
                     </template>
                   </el-table-column>
@@ -766,7 +765,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
 }
 .image-workspace.embedded {
-  height: 780px;
+  height: 880px;
   min-height: 0;
   padding: 0;
 }
@@ -800,7 +799,7 @@ onBeforeUnmount(() => {
 .image-body {
   flex: 1;
   min-height: 0;
-  grid-template-columns: minmax(0, 1fr) 520px;
+  grid-template-columns: minmax(0, 1fr) 800px;
   grid-template-rows: minmax(0, 1fr);
   gap: 12px;
   margin-bottom: 0;
