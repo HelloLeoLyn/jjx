@@ -325,11 +325,9 @@ describe('抽屉只读/继续制定完整回归', () => {
     wrappers.push(wrapper)
     await flushPromises()
     expect(wrapper.find('.upload-stub').exists()).toBe(true)
-    expect(wrapper.find('.upload-stub').attributes('disabled')).toBeDefined()
-    const state = (wrapper.vm as any).$.setupState
-    state.uploadType = 'STRUCTURE_DRAWING'
-    await flushPromises()
+    // 先上传后选类型（dev-20261020-024）：字典可用即可上传，不再要求先选类型。
     expect(wrapper.find('.upload-stub').attributes('disabled')).toBeUndefined()
+    const state = (wrapper.vm as any).$.setupState
     expect(checks().every((c) => c.attributes('disabled') === undefined)).toBe(true)
     expect(wrapper.text()).toContain('上移')
     await wrapper

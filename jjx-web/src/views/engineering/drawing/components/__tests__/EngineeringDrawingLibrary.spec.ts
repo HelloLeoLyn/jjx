@@ -1,4 +1,4 @@
-﻿vi.mock('element-plus/es/components/base/style/css', () => ({}))
+vi.mock('element-plus/es/components/base/style/css', () => ({}))
 vi.mock('element-plus/es/components/loading/style/css', () => ({}))
 vi.mock('element-plus/es/components/message/style/css', () => ({}))
 vi.mock('element-plus/es/components/message-box/style/css', () => ({}))
@@ -54,13 +54,6 @@ vi.mock('@/components/attachment/AttachmentUpload.vue', () => ({
     props: ['session', 'ownership', 'disabled', 'blockedReason'],
     template:
       "<button class=\"upload-stub\" :disabled=\"disabled\" :data-blocked-reason=\"blockedReason\" @click=\"$emit('uploaded',{pending:{attachmentId:3,requestKey:'request-0000000001',fileName:'new.pdf',fileSize:3,state:'pending',createdAt:'2026-10-19'}})\">上传附件</button>",
-  },
-}))
-vi.mock('@/components/attachment/AttachmentManager.vue', () => ({
-  default: {
-    props: ['session'],
-    template:
-      '<div class="manager-stub"><button v-for="row in session.refs.value" :key="row.id" class="remove-stub" @click="session.unbind(row.id)">移除{{row.fileName}}</button></div>',
   },
 }))
 vi.mock('@/views/engineering/product-spec/components/ProductWorkSpecVersionPanel.vue', () => ({
@@ -132,9 +125,10 @@ describe('工程图集采用作业规范草稿', () => {
     const w = await setup()
     const draft = (w.vm as any).$.setupState.draft
     expect(draft.session.refs.value.map((r: any) => r.sourceType)).toEqual(['product', 'work_spec'])
-    expect(w.find('.manager-stub').attributes('source-type')).toBe('work_spec')
-    expect(w.find('.manager-stub').attributes('default-category')).toBe('ENGINEERING_DOC')
+    // 新上传会话走 work_spec（原 AttachmentManager 已随单入口重构移除，改从会话状态断言）。
+    expect(draft.session.sourceType.value).toBe('work_spec')
     expect(draft.engineeringTypes.value.length).toBe(4)
+    expect(draft.engineeringTypes.value.every((type: any) => type.parentCode === 'ENGINEERING_DOC')).toBe(true)
   })
   it('按内容hash提示同内容异名重复，同名异内容不误报', async () => {
     const w = await setup()
@@ -170,7 +164,10 @@ describe('工程图集采用作业规范草稿', () => {
   it('新上传与管理组件共享会话，移除暂存，保存使用完整最终清单', async () => {
     const w = await setup()
     const state = (w.vm as any).$.setupState
-    await w.get('.remove-stub').trigger('click')
+    // 附件清单改为表格行内“移除”（原 AttachmentManager 的 .remove-stub 已移除）。
+    const removeFirst = w.findAll('button').find((button) => button.text() === '移除')
+    expect(removeFirst).toBeTruthy()
+    await removeFirst!.trigger('click')
     await w.get('.upload-stub').trigger('click')
     await flushPromises()
     state.setRowDocumentType({ attachmentId: 3 }, 'STRUCTURE_DRAWING')
@@ -296,31 +293,43 @@ describe('工程图集先上传后选择资料类型', () => {
     expect(sent.find((file: any) => file.attachmentId === 3).documentType).toBe('PANEL_DRAWING')
     expect(sent.find((file: any) => file.attachmentId === 4).documentType).toBe('WORK_INSTRUCTION')
   })
-  it('保存入口与作业规范面板共用同一汇总校验：补选后同一会话直接保存成功', async () => {
+  it('待归类附件允许先存草稿，补选类型后按所选类型提交', async () => {
     const w = await setup()
     const state = (w.vm as any).$.setupState
     await w.get('.upload-stub').trigger('click')
     await flushPromises()
+    // 存草稿允许待归类附件（dev-20261204-004：允许待归类附件存草稿，定版时才拦）。
     const check = await state.draft.validateBeforeSave()
-    expect(check.ok).toBe(false)
-    expect(check.message).toContain('以下 1 个附件未选择资料类型：new.pdf')
-    await state.save()
-    expect(messages.error).toHaveBeenCalledWith(check.message)
-    expect(api.saveDraft).not.toHaveBeenCalled()
-    expect(messages.success).not.toHaveBeenCalled()
-    state.setRowDocumentType({ attachmentId: 3 }, 'PANEL_DRAWING')
+    expect(check.ok).toBe(true)
     await state.save()
     expect(api.saveDraft).toHaveBeenCalledTimes(1)
+    expect(
+      api.saveDraft.mock.calls[0][1].attachments.find((file: any) => file.attachmentId === 3)
+        .documentType || ''
+    ).toBe('')
+    expect(messages.success).toHaveBeenCalledWith('草稿已保存')
+    state.setRowDocumentType({ attachmentId: 3 }, 'PANEL_DRAWING')
+    await state.save()
+    expect(api.saveDraft).toHaveBeenCalledTimes(2)
+    expect(
+      api.saveDraft.mock.calls[1][1].attachments.find((file: any) => file.attachmentId === 3)
+        .documentType
+    ).toBe('PANEL_DRAWING')
     expect(messages.success).toHaveBeenCalledWith('草稿已保存')
   })
-  it('任一行未选类型时阻止保存，提示中列出文件名且不调用保存接口', async () => {
+  it('资料类型已停用（不在工程字典内）时阻止保存，提示列出文件名且不调用保存接口', async () => {
     const w = await setup()
     const state = (w.vm as any).$.setupState
     await w.get('.upload-stub').trigger('click')
     await flushPromises()
+    state.setRowDocumentType({ attachmentId: 3 }, 'RETIRED_TYPE')
+    const check = await state.draft.validateBeforeSave()
+    expect(check.ok).toBe(false)
+    expect(check.message).toContain('资料类型已停用或非工程技术资料')
+    expect(check.message).toContain('new.pdf')
     await state.save()
     expect(api.saveDraft).not.toHaveBeenCalled()
-    expect(messages.error).toHaveBeenCalledWith(expect.stringContaining('new.pdf'))
+    expect(messages.error).toHaveBeenCalledWith(expect.stringContaining('停用'))
     expect(messages.success).not.toHaveBeenCalled()
   })
   it('切换产品重新加载后，类型按服务端保存值恢复', async () => {

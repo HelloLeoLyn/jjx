@@ -43,7 +43,7 @@ import { loadDocset, renderFile } from '../docset'
 
 const auth = vi.hoisted(() => ({
   userId: 7,
-  perms: ['product:edit', 'engineering:bom:edit', 'engineering:routing:edit'],
+  perms: ['product:edit', 'engineering:spec:edit', 'engineering:bom:edit', 'engineering:routing:edit'],
 }))
 vi.mock('@/store/modules/user', () => ({
   useUserStore: () => ({
@@ -137,7 +137,7 @@ const wrappers: any[] = []
 beforeEach(() => {
   vi.clearAllMocks()
   auth.userId = 7
-  auth.perms = ['product:edit', 'engineering:bom:edit', 'engineering:routing:edit']
+  auth.perms = ['product:edit', 'engineering:spec:edit', 'engineering:bom:edit', 'engineering:routing:edit']
   localStorage.clear()
   vi.stubGlobal('crypto', {})
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
@@ -226,7 +226,8 @@ describe('作业规范只读模式覆盖正文外编辑入口', () => {
     const wrapper = await mountPanel(false)
     // 结构图、项目材料、备注、变更内容 · 发行单位等现有编辑入口
     expect(editButtons(wrapper)).toHaveLength(5)
-    expect(wrapper.find('.route-stub').attributes('data-editable')).toBe('true')
+    // 工艺路线在规范页始终只读（页面只给「去工艺路线维护」），可编辑态也不放开。
+    expect(wrapper.find('.route-stub').attributes('data-editable')).toBe('false')
     expect(wrapper.find('.print-stub').attributes('data-readonly')).toBe('false')
     expect(wrapper.find('.structure-stub').attributes('data-editable')).toBe('false')
     await wrapper.find('.spec-top-col .section-heading button').trigger('click')
@@ -303,6 +304,7 @@ describe('项目材料独立编辑', () => {
       section()
         .findAll('.el-table__body-wrapper .el-input__inner')
         .filter((_, index) => index % 2 === 0)
+    const rows = () => section().findAll('.el-table__body-wrapper tbody tr')
     await action('编辑').trigger('click')
     await flushPromises()
     await paramsInputs()[0].setValue('人工规格\n2模')
@@ -317,10 +319,11 @@ describe('项目材料独立编辑', () => {
     await paramsInputs()[0].setValue('人工规格\n2模')
     await action('新增').trigger('click')
     await flushPromises()
-    expect(paramsInputs()).toHaveLength(3)
+    // 新增行先落成空行（未选项目/材料），以表格行数验证增删，不依赖输入框渲染数量。
+    expect(rows()).toHaveLength(3)
     await action('删除').trigger('click')
     await flushPromises()
-    expect(paramsInputs()).toHaveLength(2)
+    expect(rows()).toHaveLength(2)
     await action('下移').trigger('click')
     await flushPromises()
     await paramsInputs()[0].setValue('胶参数')
