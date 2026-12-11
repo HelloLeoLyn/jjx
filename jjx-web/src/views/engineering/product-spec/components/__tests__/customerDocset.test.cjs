@@ -44,12 +44,14 @@ function snapshot() {
   return { schemaVersion: 1, productCode: 'YL1025PWOO', productName: '冻结名称', spec: { structureFileId: 40 }, bom: { items: [] }, routing: { items: [] }, files, counts: { files: files.length } }
 }
 
-test('完整版本只读快照：客供一页、工程图五页；客户页签与整套预览同源', async () => {
+test('完整版本只读快照：客供一页、工程图三页（结构图改由规范页出纸）；客户页签与整套预览同源', async () => {
   const d = setup([{ resourceType: 'DOCSET_JSON', snapshotJson: JSON.stringify(snapshot()) }])
   const data = await d.loadDocsetForVersion(3, 3, '当前编码', '当前名称')
   assert.equal(data.product.productName, '冻结名称')
   const selected = d.defaultDocumentFiles(data.files)
   assert.equal(selected.length, 6)
+  // 结构图仍留在文件记录里（工程图片页照旧可见），只是工程图集不再出纸（dev-20261211-027）。
+  assert.equal(selected.filter(f => f.category === '结构图').length, 2)
   const customer = selected.find(f => f.id === 36)
   assert.equal(customer.name, '客户确认稿')
   assert.equal(customer.originalName, '客供稿.jpg')
@@ -58,7 +60,7 @@ test('完整版本只读快照：客供一页、工程图五页；客户页签�
   const ids = selected.map(f => f.key)
   const all = d.makePages(data, d.documentSections.map(s => s.key), ids, images)
   assert.equal(all.filter(p => p.section === 'customer' && p.kind === 'image').length, 1)
-  assert.equal(all.filter(p => p.section === 'atlas' && p.kind === 'image').length, 5)
+  assert.equal(all.filter(p => p.section === 'atlas' && p.kind === 'image').length, 3)
   const customerOnly = d.makePages(data, ['customer'], ids, images)
   assert.equal(customerOnly.length, 1)
   assert.equal(customerOnly[0].file.id, 36)

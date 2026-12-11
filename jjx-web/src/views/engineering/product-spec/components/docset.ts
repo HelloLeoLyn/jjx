@@ -58,6 +58,17 @@ export function isEngineeringFile(file: DocFile): boolean {
   // 图种退役后以二级类型分栏（atlas）为准；无类型的旧数据不得默认落工程图集。
   return file.productFile && (!!file.drawingNo || file.section === 'atlas')
 }
+/**
+ * 结构图（dev-20261211-027）：新数据按二级类型 ENG_STR；历史数据可能是 STRUCTURE_DRAWING
+ * 或只有中文图种「结构图」。判定口径与作业规范结构图选择一致。
+ */
+export function isStructureDrawingFile(file: Pick<DocFile, 'documentType' | 'category'>): boolean {
+  return (
+    file.documentType === 'ENG_STR' ||
+    file.documentType === 'STRUCTURE_DRAWING' ||
+    file.category === '结构图'
+  )
+}
 /** 正式打印按文件下发集合准入；补入的未下发成员不得混入。历史快照自带当时集合。 */
 export function canPrintDocumentFile(file: DocFile): boolean {
   if (file.printSelected === false) return false
@@ -1082,7 +1093,12 @@ export function makePages(
           })
         )
     } else {
-      const files = printFiles.filter((file) => file.section === section.key)
+      const sectionFiles = printFiles.filter((file) => file.section === section.key)
+      // 结构图只在「产品作业规范」第 1 位出纸（dev-20261211-027）；工程图集预览与打印不再重复出图。
+      const files =
+        section.key === 'atlas'
+          ? sectionFiles.filter((file) => !isStructureDrawingFile(file))
+          : sectionFiles
       for (const file of files)
         (images[file.key] || []).forEach((image, i) =>
           pages.push({
@@ -1094,7 +1110,8 @@ export function makePages(
             image,
           })
         )
-      if (!files.length)
+      // 图集只剩结构图时，结构图已随规范出纸，不再补空白图集页；真正无文件的图集仍保留空页。
+      if (!files.length && (section.key !== 'atlas' || !sectionFiles.length))
         pages.push({
           key: `${section.key}-empty`,
           section: section.key,

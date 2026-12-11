@@ -77,6 +77,15 @@ function drawing(id: number, overrides: Partial<DocFile> = {}): DocFile {
   }
 }
 const image = { url: 'data:image/png;base64,test', width: 10, height: 10 }
+/** 工程图集里的非结构图（面板图），用于打印顺序/出纸用例。 */
+function panel(id: number, overrides: Partial<DocFile> = {}): DocFile {
+  return drawing(id, {
+    category: '面板图',
+    documentType: 'ENG_PNL_DV',
+    drawingNo: 'P1-PNL',
+    ...overrides,
+  })
+}
 
 describe('版本打印清单（dev-20261019-021）', () => {
   it('旧非托管结构图仍保留原有下发保护', async () => {
@@ -230,9 +239,9 @@ describe('版本打印清单（dev-20261019-021）', () => {
     ])
   })
   it('旧版不打印PDF仍有预览和下载，打印窗口保持versionId和冻结顺序', async () => {    const files = [
-      drawing(3, { published: true, printSelected: true }),
-      drawing(1, { published: true, printSelected: false }),
-      drawing(2, { published: true, printSelected: true }),
+      panel(3, { published: true, printSelected: true }),
+      panel(1, { published: true, printSelected: false }),
+      panel(2, { published: true, printSelected: true }),
     ]
     mocks.loadVersion.mockResolvedValue({
       product: {},
@@ -286,10 +295,10 @@ describe('版本打印清单（dev-20261019-021）', () => {
 
   it('正式出纸遵守所选顺序，并再次剔除未下发文件和历史工作态', () => {
     const files = [
-      drawing(1),
-      drawing(2),
-      drawing(3, { released: 0 }),
-      drawing(4, { isCurrent: 0 }),
+      panel(1),
+      panel(2),
+      panel(3, { released: 0 }),
+      panel(4, { isCurrent: 0 }),
     ]
     const data = {
       product: {},
@@ -322,7 +331,7 @@ describe('版本打印清单（dev-20261019-021）', () => {
   })
 
   it('打印清单可操作排序，顺序经打印窗口参数保留，未下发成员不能勾选', async () => {
-    const files = [drawing(1), drawing(2), drawing(3, { released: 0 })]
+    const files = [panel(1), panel(2), panel(3, { released: 0 })]
     mocks.load.mockResolvedValue({
       product: {},
       bom: {},
@@ -470,5 +479,105 @@ describe('工程字典和冻结分栏实际出纸', () => {
     const unavailable = await actual.loadDocset(42)
     expect(unavailable.files.map((file) => file.id)).toEqual([1])
     expect(unavailable.warnings.join()).toContain('字典不可用')
+  })
+})
+
+describe('结构图只在作业规范出纸（dev-20261211-027）', () => {
+  const structure = drawing(1, { category: '结构图', documentType: 'ENG_STR' })
+  const panelFile = drawing(2, { category: '面板图', documentType: 'ENG_PNL_DV', drawingNo: 'P1-PNL' })
+  const lineFile = drawing(3, { category: '线路图', documentType: 'ENG_UPR_FV', drawingNo: 'P1-UPR' })
+  const images = { '1': [image], '2': [image], '3': [image] }
+
+  it('makePages：atlas 分页剔除结构图，面板/线路图照常，spec 分页仍生成', () => {
+    const data = {
+      product: {},
+      bom: { items: [] },
+      routing: { items: [] },
+      workSpec: normalizeWorkSpec({ structureFileId: 1 }),
+      files: [structure, panelFile, lineFile],
+      warnings: [],
+    } as DocsetData
+    const pages = makePages(data, ['spec', 'atlas'], ['1', '2', '3'], images)
+    expect(pages.some((page) => page.kind === 'spec')).toBe(true)
+    expect(
+      pages.filter((page) => page.kind === 'image').map((page) => [page.file?.id, page.section])
+    ).toEqual([
+      [2, 'atlas'],
+      [3, 'atlas'],
+    ])
+  })
+
+  it('图集只剩结构图时不再补空白图集页', () => {
+    const data = {
+      product: {},
+      bom: { items: [] },
+      routing: { items: [] },
+      workSpec: normalizeWorkSpec({ structureFileId: 1 }),
+      files: [structure],
+      warnings: [],
+    } as DocsetData
+    expect(makePages(data, ['atlas'], ['1'], images)).toEqual([])
+  })
+
+  it('已发布版本快照的 atlas 分页同样不含结构图，其它图种照常', () => {
+    const snapshot = buildDocsetFromSnapshot(
+      42,
+      JSON.stringify({
+        schemaVersion: 1,
+        spec: { structureFileId: 1 },
+        counts: { files: 3 },
+        files: [
+          {
+            attachmentId: 1,
+            fileName: '1.pdf',
+            section: 'atlas',
+            category: '结构图',
+            printSelected: true,
+          },
+          {
+            attachmentId: 2,
+            fileName: '2.pdf',
+            section: 'atlas',
+            category: '面板图',
+            printSelected: true,
+          },
+          {
+            attachmentId: 3,
+            fileName: '3.pdf',
+            section: 'atlas',
+            category: '线路图',
+            printSelected: true,
+          },
+        ],
+      })
+    )
+    expect(snapshot.files.every((file) => file.section === 'atlas')).toBe(true)
+    expect(
+      makePages(snapshot, ['atlas'], ['1', '2', '3'], images).map((page) => page.file?.id)
+    ).toEqual([2, 3])
+  })
+
+  it('预览 pages：规范页仍带结构图，工程图集不再出现结构图（预览与打印同源）', async () => {
+    mocks.load.mockResolvedValue({
+      product: {},
+      bom: { items: [] },
+      routing: { items: [] },
+      workSpec: normalizeWorkSpec({ structureFileId: 1 }),
+      files: [structure, panelFile],
+      warnings: [],
+    })
+    mocks.renderFile.mockClear()
+    mocks.renderFile.mockResolvedValue([image])
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
+    const wrapper = mount(ProductSpecPreview, {
+      props: { productId: 42, initialSections: ['spec', 'atlas'], initialTemplate: 'A' },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    // 作业规范第 1 位的结构图仍按 structureFileId 提供
+    expect(state.structureImage).toBe(image.url)
+    const atlasPages = state.pages.filter((page: any) => page.section === 'atlas')
+    expect(atlasPages.map((page: any) => [page.kind, page.file?.id])).toEqual([['image', 2]])
   })
 })
