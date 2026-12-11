@@ -325,7 +325,9 @@ public class ProductWorkSpecService {
     }
 
     private ObjectNode doUpgradeDraft(Long id, ProductWorkSpecDraftDTO input) {
-        String previous = raw(lock(id)); checkRevision(input.getRevision(), previous);
+        String previous = raw(lock(id));
+        // 无草稿正文（已发布版本直接升级）没有可保护的编辑内容；revision 来自 get 合成快照，不能拿空串比对。
+        if (previous != null && !previous.isBlank()) checkRevision(input.getRevision(), previous);
         if (input.getBaseVersionId() == null || !Objects.equals(id, mapper.versionProduct(input.getBaseVersionId()))) throw new BusinessException("请选择本产品的定版版本");
         ObjectNode snapshot = parse(mapper.versionSnapshot(input.getBaseVersionId()));
         if (!snapshot.path("spec").isObject() || !snapshot.path("files").isArray()) throw new BusinessException("该版本缺少完整快照，不能复制为草稿");

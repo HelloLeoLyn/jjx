@@ -283,6 +283,26 @@ class WorkSpecDraftLifecycleTest {
         assertEquals(frozen, mapper.versionSnapshot(version));
     }
 
+    @Test void upgradeFromPublishedVersionWithEmptyMainJsonSkipsRevisionCheck() throws Exception {
+        save(11L);
+        ProductWorkSpecVersion version = publish();
+        String snapshot = db.queryForObject("SELECT snapshot FROM version_record WHERE id=?", String.class, version.getId());
+        String specJson = json.readTree(snapshot).path("spec").toString();
+        db.update("UPDATE product SET work_spec_json=NULL WHERE product_id=1");
+        var draftRows = mock(WorkSpecDraftRowService.class);
+        when(draftRows.activeRowId(1L)).thenReturn(null);
+        when(draftRows.latestPublished(1L)).thenReturn(Map.of(
+                "versionId", version.getId(), "versionNo", "V1.0", "specJson", specJson));
+        ReflectionTestUtils.setField(drafts, "draftRows", draftRows);
+
+        var request = new ProductWorkSpecDraftDTO();
+        request.setBaseVersionId(version.getId());
+        request.setRevision("stale-revision");
+        ObjectNode result = tx.execute(status -> drafts.upgradeDraft(1L, request));
+        assertTrue(result.path("draftManaged").asBoolean());
+        assertEquals(version.getId(), result.path("basedOnVersionId").asLong());
+    }
+
     @Test void explicitClaimAndTransferAndNoOpDoNotProduceExtraHistory() {
         ObjectNode first = save(11L,12L); assertEquals("工程甲",first.path("preparedByName").asText());
         // 保存草稿主流水归入「产品作业规范」，不再写历史模块名。
