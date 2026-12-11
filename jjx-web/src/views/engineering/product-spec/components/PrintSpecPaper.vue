@@ -25,14 +25,10 @@
         </tr>
       </tbody>
       </table>
-      <div v-if="group.printImage || group.colorImage" class="group-images">
-      <figure v-if="group.printImage" class="group-image">
-        <img :src="group.printImage.url" alt="印刷主图" />
-        <figcaption>印刷主图</figcaption>
-      </figure>
-      <figure v-if="group.colorImage" class="group-image">
-        <img :src="group.colorImage.url" alt="色版图" />
-        <figcaption>色版图</figcaption>
+      <div v-if="groupImages(group).length" class="group-images">
+      <figure v-for="(image, index) in groupImages(group)" :key="index" class="group-image">
+        <img :src="image.url" :alt="image.caption" />
+        <figcaption>{{ image.caption }}</figcaption>
       </figure>
       </div>
     </template>
@@ -57,6 +53,13 @@ function padded(group: PrintGroup): (Record<string, any> | null)[] {
   return Array.from({ length: group.capacity || 1 }, (_, i) => group.rows[i] || null)
 }
 function sequence(group: PrintGroup, index: number) { return (props.page.continuation || 0) * (group.capacity || 1) + index + 1 }
+/** 图区按数据出列表（dev-20261210-018）：图注随数据给，逐行色版图接上后不用改模板。 */
+function groupImages(group: PrintGroup): { url: string; caption: string }[] {
+  const images: { url: string; caption: string }[] = []
+  if (group.printImage) images.push({ url: group.printImage.url, caption: '印刷主图' })
+  if (group.colorImage) images.push({ url: group.colorImage.url, caption: '色版图' })
+  return images
+}
 function value(row: Record<string, any> | null, key: string): string {
   if (!row) return ''
   if (key === 'colorNo') return printingColor(row) ?? ''
@@ -83,7 +86,7 @@ defineExpose({ measure })
 .group-remark { vertical-align:top; }
 .remark-text { line-height:20px; white-space:pre-wrap; overflow-wrap:anywhere; overflow:hidden; position:relative; }
 [data-overflowing]::after { content:'续见附页'; position:absolute; bottom:0; right:0; background:#fff; padding-left:3px; color:#555; font-size:9px; line-height:12px; }
-.group-images { display:flex; gap:8mm; margin:2mm 0 4mm; page-break-inside:avoid; }
+.group-images { display:flex; gap:8mm; margin:2mm 0 4mm; page-break-inside:avoid; break-inside:avoid; }
 .group-image { flex:1; margin:0; text-align:center; }
 .group-image img { display:block; max-width:100%; max-height:90mm; object-fit:contain; margin:0 auto; }
 .group-image figcaption { font-size:10px; line-height:14px; color:#555; margin-top:2px; }
