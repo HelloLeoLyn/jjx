@@ -25,6 +25,7 @@ import {
 } from '@/api/product/workSpec'
 import { productBomApi } from '@/api/product/bom'
 import { productRouteApi } from '@/api/product/routing'
+import { engineeringResourceApi } from '@/api/engineering/resource'
 import type { FileImage } from '@/components/product/productFilePreviewUtils'
 import { composeMaterialSpec, isZeroSpec, plainText } from '@/utils/materialSpec'
 import { bomGroupRows } from '@/utils/bomGroups'
@@ -477,6 +478,51 @@ export function dieLocationRows(
     (row, index) => (map && map[dieLocationKey(row)]) || (legacy[index] || '').trim()
   )
 }
+
+/**
+ * 草稿打印按 dieRowRefs 的 dieId 回查刀模台账当前库位，回填 dieLocation（dev-20261211-040）。
+ * 只对草稿调用；已发布版本仍用冻结快照。查不到/接口失败保留原快照并给 warning。
+ */
+export async function enrichDieLocationsFromLedger(
+  workSpec: ProductWorkSpec,
+  warnings: string[] = []
+): Promise<void> {
+  const refs = Object.entries(workSpec.dieRowRefs || {})
+  if (!refs.length) return
+  const uniqueDies = new Map<number, string>()
+  for (const [, ref] of refs) {
+    const dieId = Number(ref?.dieId)
+    const dieNo = String(ref?.dieNo || '').trim()
+    if (Number.isFinite(dieId) && dieId > 0 && dieNo) uniqueDies.set(dieId, dieNo)
+  }
+  if (!uniqueDies.size) return
+  const locations = new Map<number, string>()
+  await Promise.all(
+    [...uniqueDies].map(async ([dieId, dieNo]) => {
+      try {
+        const response: any = await engineeringResourceApi.dies({
+          keyword: dieNo,
+          pageNum: 1,
+          pageSize: 10,
+        })
+        const records: any[] = Array.isArray(response?.data?.records) ? response.data.records : []
+        const found = records.find((row) => Number(row.dieId ?? row.die_id) === dieId)
+        if (found) locations.set(dieId, String(found.location ?? ''))
+      } catch {
+        warnings.push(`刀模 ${dieNo} 位置读取失败，打印沿用规范快照`)
+      }
+    })
+  )
+  if (!locations.size) return
+  const map: Record<string, string> = { ...(workSpec.dieLocation || {}) }
+  for (const [key, ref] of refs) {
+    const location = locations.get(Number(ref?.dieId))
+    if (location === undefined) continue
+    map[key] = location
+    ref.location = location
+  }
+  workSpec.dieLocation = map
+}
 function specText(data: DocsetData) {
   return {
     engineeringNotes: data.workSpec.engineeringRequirements,
@@ -686,6 +732,13 @@ export async function loadDocset(productId: number): Promise<DocsetData> {
               : undefined,
         }))
         appendFiles(data, rows, false)
+      },
+    },
+    {
+      label: '刀模位置',
+      run: async () => {
+        // 草稿打印按行级刀模关联查询台账当前库位；已发布版本走 loadDocsetForVersion，不经过这里。
+        await enrichDieLocationsFromLedger(data.workSpec, data.warnings)
       },
     },
   ]

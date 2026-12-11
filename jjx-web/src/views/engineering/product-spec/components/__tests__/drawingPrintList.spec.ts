@@ -8,6 +8,7 @@ import {
   makePages,
   orderedPrintFiles,
   buildDocsetFromSnapshot,
+  enrichDieLocationsFromLedger,
   type DocFile,
   type DocsetData,
 } from '../docset'
@@ -36,6 +37,8 @@ vi.mock('@/api/product/workSpec', async (original) => ({
 }))
 vi.mock('@/api/system/attachmentRef', () => ({ attachmentRefApi: currentApi }))
 vi.mock('@/api/system/attachment', () => ({ attachmentApi: currentApi }))
+const dieApi = vi.hoisted(() => ({ dies: vi.fn() }))
+vi.mock('@/api/engineering/resource', () => ({ engineeringResourceApi: dieApi }))
 const mocks = vi.hoisted(() => ({ load: vi.fn(), loadVersion: vi.fn(), renderFile: vi.fn() }))
 vi.mock('../docset', async (original) => ({
   ...(await original<typeof import('../docset')>()),
@@ -579,5 +582,25 @@ describe('结构图只在作业规范出纸（dev-20261211-027）', () => {
     expect(state.structureImage).toBe(image.url)
     const atlasPages = state.pages.filter((page: any) => page.section === 'atlas')
     expect(atlasPages.map((page: any) => [page.kind, page.file?.id])).toEqual([['image', 2]])
+  })
+})
+
+describe('草稿打印刀模位置回查台账', () => {
+  it('dieRowRefs 有 dieId、dieLocation 为空时回填当前库位', async () => {
+    dieApi.dies.mockResolvedValue({
+      data: {
+        records: [{ dieId: 32461, dieNo: 'DM-000001', location: 'DM-A1F1G1-001' }],
+      },
+    })
+    const workSpec: any = {
+      dieLocation: { 'RM001970||': '' },
+      dieRowRefs: { 'RM001970||': { dieId: 32461, dieNo: 'DM-000001', location: '' } },
+    }
+    const warnings: string[] = []
+    await enrichDieLocationsFromLedger(workSpec, warnings)
+    expect(workSpec.dieLocation['RM001970||']).toBe('DM-A1F1G1-001')
+    expect(workSpec.dieRowRefs['RM001970||'].location).toBe('DM-A1F1G1-001')
+    expect(dieApi.dies).toHaveBeenCalledWith(expect.objectContaining({ keyword: 'DM-000001' }))
+    expect(warnings).toEqual([])
   })
 })
