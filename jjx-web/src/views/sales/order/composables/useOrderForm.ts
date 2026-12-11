@@ -12,6 +12,7 @@ import { productApi } from '@/api/product'
 import type { ProductCodeResult } from '@/composables/useProductCode'
 import { useDict } from '@/composables/useDict'
 import { duplicateOrderProduct } from './orderProductRules'
+import { firstFieldErrorMessage, toastOffset } from './orderFormFeedback'
 
 /** 历史单金额保护基线（dev-20261008-015）：未确认时汇总冻结为原单值，取消改动即回退。 */
 type ProtectedAmountBaseline = {
@@ -726,7 +727,15 @@ export function useOrderForm(options: UseOrderFormOptions = {}) {
 
     try {
       await orderFormRef.value.validate()
-    } catch {
+    } catch (error) {
+      // 页面很长，字段红字常在视口外：提交时兜底弹一条居中提示（dev-20261211-014）。
+      const message = firstFieldErrorMessage(error)
+      ElMessage.error({
+        message: message ? `请检查表单：${message}` : '请检查表单填写',
+        offset: toastOffset(),
+        duration: 4000,
+        grouping: true,
+      })
       return false
     }
 
