@@ -57,4 +57,22 @@ describe('印刷规范五栏纸张', () => {
     expect(w.find('.cell-text').attributes('data-overflow-title')).toBe('面板印刷第3道 · 印序')
     ;(w.vm as any).measure(); expect(measure).toHaveBeenCalledTimes(1)
   })
+  it('图区按 plates 列表出主图与逐行色版图，空列表不占位', () => {
+    const plates = [
+      { url: '/api/system/attachment/download/9000', caption: '印刷主图' },
+      { url: '/api/system/attachment/download/9001', caption: '1. 反印覆黑' },
+      { url: '/api/system/attachment/download/9002', caption: '1. 反印覆黑' },
+    ]
+    const w = render({ processName: '反印覆黑' }, {
+      groups: [{ label: '面板', symbol: '□', capacity: 2, rows: [{ processName: '反印覆黑' }], remark: '', plates }],
+    })
+    expect(w.findAll('.group-image figcaption').map((node) => node.text())).toEqual([
+      '印刷主图', '1. 反印覆黑', '1. 反印覆黑',
+    ])
+    expect(w.findAll('.group-image img').map((node) => node.attributes('src'))).toEqual(plates.map((plate) => plate.url))
+    const empty = render({ processName: '反印覆黑' }, {
+      groups: [{ label: '面板', symbol: '□', capacity: 2, rows: [{ processName: '反印覆黑' }], remark: '', plates: [] }],
+    })
+    expect(empty.find('.group-images').exists()).toBe(false)
+  })
 })

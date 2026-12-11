@@ -1,6 +1,6 @@
 import type { InkUsage } from '@/api/engineering/inkUsage'
 import type { InkBatch } from '@/api/engineering/inkBatch'
-import { printingColor } from './workSpecProcessRows'
+import { printingColor, printingRowName, printingStyleImageIds } from './workSpecProcessRows'
 import { attachmentApi } from '@/api/system/attachment'
 import { attachmentRefApi } from '@/api/system/attachmentRef'
 import { standardProcessApi } from '@/api/product/standardProcess'
@@ -233,9 +233,11 @@ export interface DocPage {
     value?: string
     capacity?: number
     remark?: string
-    /** 印刷规范每组表后图区（dev-20261210-030）：第1位主图、第2位色版图。 */
+    /** 印刷规范每组表后图区（dev-20261210-030）；旧字段保留兼容。 */
     printImage?: FileImage
     colorImage?: FileImage
+    /** 图区列表（dev-20261211-018）：主图在首位，其后按本页印序行出各自色版图。 */
+    plates?: { url: string; caption: string }[]
   }[]
   showFilm?: boolean
   image?: FileImage
@@ -988,18 +990,24 @@ export function makePages(
         ...groups.map((group, j) => Math.ceil(group.rows.length / printCapacities[j]))
       )
       const showFilm = printRows.some((row) => String(printParams(row).filmNo ?? '').length > 0)
-      // 每组图区：主图按类型归组，色版图暂按产品级复用（组级色版图待菲林映射，见 030 remark）。
+      // 每组图区（dev-20261211-018）：第 1 张主图（仅首页），其后按本页印序行出各自色版图。
       const printFileList = printFiles.filter((file) => file.section === 'print')
       const mainImageOf = (type: string) => {
         const file = printFileList.find((item) => item.documentType === type)
         return file ? images[file.key]?.[0] : undefined
       }
-      const colorFile = printFileList.find((item) => item.documentType === 'ENG_PLATE')
-      const colorImage = colorFile ? images[colorFile.key]?.[0] : undefined
       const mainImages: Record<string, FileImage | undefined> = {
         PANEL: mainImageOf('ENG_PNL_PM'),
         UP_LINE: mainImageOf('ENG_UPR_PM'),
         DOWN_LINE: mainImageOf('ENG_LWR_PM'),
+      }
+      // 图注序号与表内印序一致：continuation * capacity + 行下标 + 1。
+      const rowImages = (row: Record<string, any>, sequence: number) => {
+        const name = printingRowName(row)
+        return printingStyleImageIds(row).map((fileId) => ({
+          url: attachmentApi.downloadUrl(fileId),
+          caption: `${sequence}.${name ? ` ${name}` : ''}`,
+        }))
       }
       for (let i = 0; i < count; i++)
         pages.push({
@@ -1011,13 +1019,20 @@ export function makePages(
           showFilm,
           groups: groups
             .filter((group) => group.rows.length > 0)
-            .map((group) => ({
-              ...group,
-              rows: group.rows.slice(i * group.capacity, (i + 1) * group.capacity),
-              // 图区只在该组第一页出现（dev-20261211-010）：续页只出表，不重复图片。
-              printImage: i === 0 ? mainImages[group.value || ''] : undefined,
-              colorImage: i === 0 ? colorImage : undefined,
-            })),
+            .map((group) => {
+              const capacity = group.capacity || 1
+              const rows = group.rows.slice(i * capacity, (i + 1) * capacity)
+              const mainImage = i === 0 ? mainImages[group.value || ''] : undefined
+              return {
+                ...group,
+                rows,
+                // 主图只随本组首页出；续页只出本页行对应的色版图，不重复主图。
+                plates: [
+                  ...(mainImage ? [{ url: mainImage.url, caption: '印刷主图' }] : []),
+                  ...rows.flatMap((row, index) => rowImages(row, i * capacity + index + 1)),
+                ],
+              }
+            }),
         })
       const details = pages
         .filter((page) => page.kind === 'print')

@@ -43,6 +43,49 @@ export function printingColor(row: SpecProcessRow): string | undefined {
     return '色号未核验'
   }
 }
+/** 纸张「印序」名称：发布快照优先，空值不拿当前版面补。 */
+export function printingRowName(row: SpecProcessRow): string {
+  const binding = printingBinding(row)
+  const params = snapshotValue(binding.customProcessParams) || {}
+  return String(binding.processName ?? params.printName ?? '')
+}
+
+function snapshotValue(raw: unknown): Record<string, any> | undefined {
+  if (raw == null || raw === '') return undefined
+  try {
+    const value = typeof raw === 'string' ? JSON.parse(raw) : raw
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+    return value as Record<string, any>
+  } catch {
+    return undefined
+  }
+}
+
+function snapshotImageIds(snapshot: Record<string, any> | undefined): number[] | undefined {
+  if (!snapshot || !Array.isArray(snapshot.styles)) return undefined
+  return snapshot.styles
+    .map((style: unknown) => Number(snapshotValue(style)?.imageFileId ?? 0))
+    .filter((id) => Number.isFinite(id) && id > 0)
+}
+
+/**
+ * 该印刷行的色版图 fileId，按 filmStyleJson.styles 数组顺序返回（dev-20261211-018）。
+ * 行上没有 filmStyleJson 时，回退 printRequirements 里的同名快照；
+ * 无图、无 imageFileId 的样式直接跳过，不在纸张上占位。
+ */
+export function printingStyleImageIds(row: SpecProcessRow): number[] {
+  const binding = printingBinding(row)
+  const direct = snapshotImageIds(snapshotValue(binding.filmStyleJson))
+  if (direct) return direct
+  const requirements = snapshotValue(binding.requirements ?? binding.printRequirements)
+  if (!requirements) return []
+  return (
+    snapshotImageIds(snapshotValue(requirements.filmStyleJson)) ??
+    snapshotImageIds(requirements) ??
+    []
+  )
+}
+
 export function printingIdentity(row: SpecProcessRow): string {
   const binding = printingBinding(row)
   if (binding.filmId) {

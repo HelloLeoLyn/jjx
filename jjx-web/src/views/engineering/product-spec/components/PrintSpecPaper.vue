@@ -39,7 +39,7 @@
 import { ref } from 'vue'
 import { printParams, type DocPage, type PaperTextLine } from './docset'
 import { useWorkSpecOverflow } from './useWorkSpecOverflow'
-import { printingBinding, printingColor } from './workSpecProcessRows'
+import { printingBinding, printingColor, printingRowName } from './workSpecProcessRows'
 
 const props = defineProps<{ page: DocPage }>()
 const emit = defineEmits<{ overflow: [lines: PaperTextLine[]] }>()
@@ -53,8 +53,9 @@ function padded(group: PrintGroup): (Record<string, any> | null)[] {
   return Array.from({ length: group.capacity || 1 }, (_, i) => group.rows[i] || null)
 }
 function sequence(group: PrintGroup, index: number) { return (props.page.continuation || 0) * (group.capacity || 1) + index + 1 }
-/** 图区按数据出列表（dev-20261210-018）：图注随数据给，逐行色版图接上后不用改模板。 */
+/** 图区按数据出列表（dev-20261211-018）：主图在第 1 张，其后是本页各印序行的色版图；无图不占位。 */
 function groupImages(group: PrintGroup): { url: string; caption: string }[] {
+  if (group.plates) return group.plates
   const images: { url: string; caption: string }[] = []
   if (group.printImage) images.push({ url: group.printImage.url, caption: '印刷主图' })
   if (group.colorImage) images.push({ url: group.colorImage.url, caption: '色版图' })
@@ -66,7 +67,7 @@ function value(row: Record<string, any> | null, key: string): string {
   // 网版放置区只展示网框台账的存放位置；没有位置就留空。
   const source = printingBinding(row)
   const params = printParams(source)
-  if (key === 'name') return String(source.processName ?? params.printName ?? '')
+  if (key === 'name') return printingRowName(row)
   if (key === 'screenNo') {
     return String(source.frameLocation ?? '')
   }

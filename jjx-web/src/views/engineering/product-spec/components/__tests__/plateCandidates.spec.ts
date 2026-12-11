@@ -3,7 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, nextTick } from 'vue'
 import ProductSpecPreview from '../ProductSpecPreview.vue'
 import { normalizeWorkSpec } from '@/api/product/workSpec'
-import type { DocsetData } from '../docset'
+import { makePages, type DocFile, type DocsetData } from '../docset'
 
 const mocks = vi.hoisted(() => ({ load: vi.fn(), plates: vi.fn() }))
 
@@ -118,5 +118,46 @@ describe('印刷规范网版放置区按色版带出', () => {  it('多候选默
     state.continuousScroll = true
     await nextTick()
     expect(wrapper.find('.paper-stage').classes()).not.toContain('paged-mode')
+  })
+
+  it('印刷表后按印序行出逐行色版图，主图只在首页且缺图行跳过', () => {
+    const image = { url: 'blob:panel-main', width: 10, height: 10 }
+    const printFile: DocFile = {
+      key: 'panel-main', id: 900, name: 'panel.png', category: 'ENG_PNL_PM',
+      documentType: 'ENG_PNL_PM', section: 'print', kind: 'image', productFile: false,
+    }
+    const base = { majorCategory: 'PRINT', processCategory: 'PANEL' }
+    const rows = [
+      { ...base, routingItemId: 1, processName: '反印覆黑', filmStyleJson: JSON.stringify({ model: 'FILM', filmId: 1, styles: [
+        { styleId: 1, styleNo: 'ST-1', name: '反印覆黑', colorNo: '9001', imageFileId: 8701 },
+        { styleId: 2, styleNo: 'ST-2', name: '反印覆黑', colorNo: '9002', imageFileId: 8702 },
+      ] }) },
+      { ...base, routingItemId: 2, processName: '无图', filmStyleJson: JSON.stringify({ model: 'FILM', filmId: 1, styles: [{ styleId: 3, styleNo: 'ST-3', imageFileId: null }] }) },
+      { ...base, routingItemId: 3, processName: '无快照' },
+      ...Array.from({ length: 9 }, (_, index) => ({
+        ...base, routingItemId: 10 + index, processName: `印序${index + 4}`,
+        filmStyleJson: JSON.stringify({ model: 'FILM', filmId: 1, styles: [{ styleId: 10 + index, styleNo: `ST-${10 + index}`, imageFileId: 8800 + index }] }),
+      })),
+      { ...base, routingItemId: 30, processName: '续页行', filmStyleJson: JSON.stringify({ model: 'FILM', filmId: 1, styles: [{ styleId: 30, styleNo: 'ST-30', imageFileId: 8900 }] }) },
+    ]
+    const data = { ...fixture(), routing: { items: rows }, files: [printFile] }
+    const pages = makePages(data, ['print'], [printFile.key], { [printFile.key]: [image] })
+    const printed = pages.filter((page) => page.kind === 'print')
+    expect(printed).toHaveLength(2)
+    const first = printed[0].groups!.find((group) => group.value === 'PANEL')!
+    expect(first.plates!.map((plate) => plate.caption)).toEqual([
+      '印刷主图',
+      '1. 反印覆黑',
+      '1. 反印覆黑',
+      ...Array.from({ length: 9 }, (_, index) => `${index + 4}. 印序${index + 4}`),
+    ])
+    expect(first.plates!.slice(1, 3).map((plate) => plate.url)).toEqual([
+      expect.stringContaining('/system/attachment/download/8701'),
+      expect.stringContaining('/system/attachment/download/8702'),
+    ])
+    expect(first.plates!.some((plate) => plate.caption.includes('无图') || plate.caption.includes('无快照'))).toBe(false)
+    const second = printed[1].groups!.find((group) => group.value === 'PANEL')!
+    expect(second.plates!.map((plate) => plate.caption)).toEqual(['13. 续页行'])
+    expect(second.plates!.some((plate) => plate.caption === '印刷主图')).toBe(false)
   })
 })
