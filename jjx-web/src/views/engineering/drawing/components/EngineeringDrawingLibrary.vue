@@ -264,14 +264,8 @@ function openFile(row: any) {
 }
 function removeFile(row: any) {
   if (!canEditSpec.value) return
-  const ref = draft.session.refs.value.find((item: any) => item.attachmentId === row.attachmentId)
-  if (ref) {
-    draft.session.unbind(ref.id)
-    return
-  }
-  draft.session.pending.value = draft.session.pending.value.filter(
-    (item: any) => item.attachmentId !== row.attachmentId
-  )
+  // 按 attachmentId 移除，不依赖 refId；没有 ref 的行也不会因 id=undefined 连带删除整表。
+  draft.removeByAttachment(Number(row.attachmentId))
   draft.session.persist()
 }
 function fileKind(row: any) {

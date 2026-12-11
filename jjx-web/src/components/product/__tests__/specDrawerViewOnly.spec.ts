@@ -339,4 +339,56 @@ describe('抽屉只读/继续制定完整回归', () => {
     expect(state.draft.prints[2]).toBe(false)
     expect(productWorkSpecApi.saveDraft).not.toHaveBeenCalled()
   })
+  it('移除缺少 refId 的行只删当前行，不隐藏整表', async () => {
+    spec = normalizeWorkSpec({
+      revision: 'r1',
+      draftManaged: true,
+      preparedById: 7,
+      draftAttachments: [1, 2, 3].map((attachmentId) => ({
+        attachmentId,
+        documentType: 'STRUCTURE_DRAWING',
+        print: true,
+      })),
+      draftFiles: [1, 2, 3].map((attachmentId, sortOrder) => ({
+        attachmentId,
+        documentType: 'STRUCTURE_DRAWING',
+        fileName: attachmentId + '.pdf',
+        sortOrder,
+      })),
+    } as any)
+    vi.mocked(attachmentRefApi.documentTypes).mockResolvedValue({
+      data: [
+        { code: 'ENGINEERING_DOC', name: '工程技术资料' },
+        {
+          code: 'STRUCTURE_DRAWING',
+          name: '结构图',
+          isActive: 1,
+          parentCode: 'ENGINEERING_DOC',
+        },
+      ],
+    } as any)
+    const wrapper = mount(Library, {
+      props: {
+        productId: 2,
+        productCode: 'P2',
+        productName: '产品',
+        viewOnly: false,
+        showVersions: false,
+        active: true,
+      },
+      global: {
+        directives: { loading: () => {} },
+        stubs: { ElDialog: { template: '<div />' } },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    expect(wrapper.findAll('.el-table__row')).toHaveLength(3)
+    const remove = wrapper.findAll('button').filter((button) => button.text() === '移除')
+    expect(remove).toHaveLength(3)
+    await remove[1].trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.el-table__row')).toHaveLength(2)
+    expect((wrapper.vm as any).$.setupState.draft.dirty.value).toBe(true)
+  })
 })

@@ -323,7 +323,8 @@ export function createWorkSpecAttachmentSession(
       prints[entry.attachmentId] = entry.print !== false
     session.refs.value = (spec.value.draftFiles || []).map((file, index) => ({
       ...file,
-      id: file.refId,
+      // 缺 refId 的 legacy/来源行也要有唯一 id；否则 unbind 按 id 过滤会把整表删掉。
+      id: file.refId ?? -file.attachmentId,
       sourceType: (file as typeof file & { sourceType?: string }).sourceType || 'product',
       sourceId: productId.value,
       productId: productId.value,
@@ -603,6 +604,16 @@ export function createWorkSpecAttachmentSession(
   onBeforeUnmount(() => {
     generation++
   })
+  /** 按附件移除一行（不依赖 refId）：兼容没有 ref 的 legacy/来源图片，避免 id=undefined 误删整表。 */
+  function removeByAttachment(attachmentId: number) {
+    const id = Number(attachmentId)
+    const rows = session.refs.value.filter((row) => Number(row.attachmentId) === id)
+    rows.forEach((row) => session.clearEdit(row.id))
+    if (!removed.value.includes(id)) removed.value.push(id)
+    session.refs.value = session.refs.value.filter((row) => Number(row.attachmentId) !== id)
+    session.pending.value = session.pending.value.filter((row) => Number(row.attachmentId) !== id)
+  }
+
   return {
     session,
     ownership,
@@ -646,6 +657,7 @@ export function createWorkSpecAttachmentSession(
     upgrade,
     upgradeLatest,
     register,
+    removeByAttachment,
     setDocumentType,
     move,
     adopt,
