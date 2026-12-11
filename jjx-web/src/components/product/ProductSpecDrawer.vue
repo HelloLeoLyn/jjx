@@ -89,6 +89,14 @@
             class="tab-tip"
             :title="`本页签未就绪：${activeTabChecks.map((check) => check.message).join('；')}`"
           />
+          <el-alert
+            v-if="activeTabWarnings.length"
+            type="warning"
+            :closable="false"
+            show-icon
+            class="tab-tip"
+            :title="`本页签提示：${activeTabWarnings.map((check) => check.message).join('；')}`"
+          />
 
           <!-- ① 客供资料 -->
           <template v-if="tab.name === 'customer'">
@@ -609,6 +617,10 @@ const globalReadiness = computed(() =>
 )
 const activeTabChecks = computed(() =>
   readinessChecks.value.filter((check) => check.tab === activeTab.value && check.severity === 'blocker')
+)
+// 警示项只影响圆点颜色时用户看不到原因（dev-20261211-036），页签内一并列出。
+const activeTabWarnings = computed(() =>
+  readinessChecks.value.filter((check) => check.tab === activeTab.value && check.severity === 'warning')
 )
 type TabSignal = { status: 'ok' | 'missing' | 'warn'; tip: string }
 function tabSignal(name: string): TabSignal | null {
