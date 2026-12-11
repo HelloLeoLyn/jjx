@@ -469,9 +469,19 @@ const specMeta = computed(() => {
     : ''
   const basis =
     [bom ? `BOM ${bom}` : '', route ? `工艺路线 ${route}` : ''].filter(Boolean).join(' · ') || '-'
+  const versions = versionOptions.value || []
+  const currentVersion = Number(selectedVersionId.value)
+    ? versions.find((version: any) => Number(version.id) === Number(selectedVersionId.value))
+    : versions.find((version: any) => version.status === WorkSpecVersionStatus.PENDING.value) ||
+      versions.find((version: any) => version.status === WorkSpecVersionStatus.DRAFT.value) ||
+      published[0]
+  const version = currentVersion
+    ? `${currentVersion.versionNo || ''}（${WorkSpecVersionStatus.getLabel(currentVersion.status)}）`
+    : '-'
   return {
     state: WorkSpecDraftState.getLabel(state),
     stateType: specStateTagType(state),
+    version,
     owner: info.preparedByName || '未指定',
     finalizedBy: published[0]?.publishedBy || '-',
     finalizedAt: published[0]?.publishedAt || '-',

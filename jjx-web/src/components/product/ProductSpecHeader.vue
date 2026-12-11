@@ -5,6 +5,7 @@
       <el-descriptions :column="5" border size="small" class="spec-meta">
         <el-descriptions-item label="规范状态">
           <el-tag size="small" :type="meta.stateType || 'info'">{{ meta.state || '-' }}</el-tag>
+          <span v-if="meta.version" class="spec-version">{{ meta.version }}</span>
           <el-tag
             v-if="meta.basisChanged"
             size="small"
@@ -78,6 +79,8 @@ const props = withDefaults(
     /** 页头状态与依据（任务码 dev-20261205-016）：由抽屉汇总后传入，组件不自行查库。 */
     meta?: {
       state?: string
+      /** 当前查看/编辑的规范版本，如 V2.0（草稿）；没有版本时显示空。 */
+      version?: string
       stateType?: 'success' | 'primary' | 'info' | 'warning' | 'danger'
       owner?: string
       finalizedBy?: string
@@ -129,6 +132,11 @@ const emit = defineEmits<{
 }
 .spec-meta {
   margin-top: 8px;
+}
+.spec-version {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .spec-head-actions {
   flex-shrink: 0;
