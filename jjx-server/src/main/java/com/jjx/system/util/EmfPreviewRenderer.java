@@ -13,13 +13,17 @@ import java.io.InputStream;
 
 /**
  * EMF 光栅化预览（dev-20261210-007）。
- * 与 scripts/java/DieEmfPreview.java 同一口径：白底、抗锯齿、最大边 4096、PNG 输出；
+ * 与 scripts/java/DieEmfPreview.java 同一口径：白底、抗锯齿、PNG 输出；
+ * 预览尺寸按业务确认的源样张比例输出，不再按 EMF frame 拉高或放大到 4096。
  * 只生成派生预览，不修改原图，也不决定业务归属。
  */
 public final class EmfPreviewRenderer {
-    /** 预览最大边（与补导脚本一致，避免超大 EMF 撑爆堆）。 */
-    public static final int MAX_EDGE = 4096;
-    private static final double MAX_SCALE = 4.0;
+    /** 预览目标宽度；高度按源样张 484×36 的比例（约 13.44:1）计算。 */
+    public static final int PREVIEW_WIDTH = 1600;
+    /** 业务确认的源样张比例：484×36；只按内容比例，不用 EMF frame 的 8.24:1。 */
+    private static final double PREVIEW_ASPECT = 484.0 / 36.0;
+    /** 预览目标高度（1600÷13.44≈119）。 */
+    public static final int PREVIEW_HEIGHT = Math.max(1, (int) Math.round(PREVIEW_WIDTH / PREVIEW_ASPECT));
 
     private EmfPreviewRenderer() {
     }
@@ -32,12 +36,8 @@ public final class EmfPreviewRenderer {
     /** 渲染 PNG 字节；失败由调用方兜底，不能阻断原图上传。 */
     public static byte[] renderPng(InputStream input) throws Exception {
         HemfPicture picture = new HemfPicture(input);
-        Rectangle2D bounds = picture.getBounds();
-        if (bounds.getWidth() <= 0 || bounds.getHeight() <= 0)
-            throw new IllegalArgumentException("EMF bounds empty");
-        double scale = Math.min(MAX_SCALE, MAX_EDGE / Math.max(bounds.getWidth(), bounds.getHeight()));
-        int width = Math.max(1, (int) Math.ceil(bounds.getWidth() * scale));
-        int height = Math.max(1, (int) Math.ceil(bounds.getHeight() * scale));
+        int width = PREVIEW_WIDTH;
+        int height = PREVIEW_HEIGHT;
         BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         Graphics2D graphics = image.createGraphics();
         try {

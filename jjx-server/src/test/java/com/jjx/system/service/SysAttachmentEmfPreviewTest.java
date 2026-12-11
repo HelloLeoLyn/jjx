@@ -95,8 +95,8 @@ class SysAttachmentEmfPreviewTest {
         assertEquals((long) bytes.length, preview.getFileSize());
         var image = ImageIO.read(png.toFile());
         assertNotNull(image);
-        assertTrue(image.getWidth() > 0 && image.getWidth() <= EmfPreviewRenderer.MAX_EDGE);
-        assertTrue(image.getHeight() > 0 && image.getHeight() <= EmfPreviewRenderer.MAX_EDGE);
+        assertEquals(EmfPreviewRenderer.PREVIEW_WIDTH, image.getWidth());
+        assertEquals(EmfPreviewRenderer.PREVIEW_HEIGHT, image.getHeight());
     }
 
     @Test
