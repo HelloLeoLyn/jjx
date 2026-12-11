@@ -596,7 +596,10 @@ type TabSignal = { status: 'ok' | 'missing' | 'warn' | 'na'; tip: string }
 function tabSignal(name: string): TabSignal | null {
   if (!readinessReady.value) return null
   const own = readinessChecks.value.filter((check) => check.tab === name)
-  if (!own.length) return { status: 'na', tip: '暂无校验项' }
+  if (!own.length)
+    return ['customer', 'spec', 'atlas'].includes(name)
+      ? { status: 'ok', tip: '内容完整' }
+      : { status: 'na', tip: '暂无校验项' }
   const blockers = own.filter((check) => check.severity === 'blocker')
   if (blockers.length)
     return { status: 'missing', tip: `阻断：${blockers.map((check) => check.message).join('；')}` }

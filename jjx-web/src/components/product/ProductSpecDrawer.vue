@@ -704,8 +704,11 @@ type TabSignal = { status: 'ok' | 'missing' | 'warn' | 'na'; tip: string }
 function tabSignal(name: string): TabSignal | null {
   if (!readinessReady.value) return null
   const own = readinessChecks.value.filter((check) => check.tab === name)
-  // 没有校验项 = 灰色“暂无校验项”，不能当绿色通过（dev-20261211-037）。
-  if (!own.length) return { status: 'na', tip: '暂无校验项' }
+  // 没有校验项：客供/作业规范/工程图片的规则恒定存在，缺 check 即已满足；油墨/分色才按“未开始”给灰（dev-20261211-037）。
+  if (!own.length)
+    return ['customer', 'spec', 'atlas'].includes(name)
+      ? { status: 'ok', tip: '内容完整' }
+      : { status: 'na', tip: '暂无校验项' }
   const blockers = own.filter((check) => check.severity === 'blocker')
   if (blockers.length)
     return { status: 'missing', tip: `阻断：${blockers.map((check) => check.message).join('；')}` }
