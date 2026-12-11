@@ -458,6 +458,7 @@
 import {
   computed,
   getCurrentInstance,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   reactive,
@@ -481,9 +482,16 @@ import {
 } from './workSpecIssues'
 
 const props = withDefaults(
-  defineProps<{ productId: number; showFullPage?: boolean; blocked?: boolean }>(),
+  defineProps<{
+    productId: number
+    showFullPage?: boolean
+    blocked?: boolean
+    /** 抽屉「提交定版」入口打开时，加载完成后直接弹提交对话框（dev-20261211-038）。 */
+    autoSubmit?: boolean
+  }>(),
   {
     showFullPage: false,
+    autoSubmit: false,
   }
 )
 // 整页查看（dev-20261011-029）：由父页打开作业规范抽屉并定位到该版本（只读）
@@ -493,6 +501,7 @@ const emit = defineEmits<{
   (e: 'updated'): void
   (e: 'busy', value: boolean): void
   (e: 'locateIssue', target: WorkSpecIssueTarget): void
+  (e: 'autoSubmitDone'): void
 }>()
 const draft = useWorkSpecAttachmentSession(toRef(props, 'productId'), ref(''))
 const user = useUserStore()
@@ -921,6 +930,30 @@ defineExpose({
 })
 
 onMounted(load)
+// 抽屉入口传入 autoSubmit：等草稿就绪后只消费一次，避免关闭再打开被反复弹出（dev-20261211-038）。
+const autoSubmitPending = ref(false)
+watch(
+  () => props.autoSubmit,
+  (value) => {
+    if (value) autoSubmitPending.value = true
+  },
+  { immediate: true }
+)
+watch(
+  [autoSubmitPending, () => draft.ready.value],
+  () => {
+    if (autoSubmitPending.value && draft.ready.value) void consumeAutoSubmit()
+  },
+  { immediate: true, flush: 'post' }
+)
+async function consumeAutoSubmit() {
+  if (!autoSubmitPending.value) return
+  autoSubmitPending.value = false
+  emit('autoSubmitDone')
+  await nextTick()
+  if (!draft.canWrite.value) return
+  await openSubmit()
+}
 onBeforeUnmount(() => {
   issueGeneration++
 })

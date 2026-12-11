@@ -7,8 +7,15 @@
     destroy-on-close
     append-to-body
     :before-close="closeSpec"
+    @opened="setupCompactObserver"
+    @closed="teardownCompactObserver"
   >
-    <div v-loading="detailLoading" class="spec-body">
+    <div
+      ref="specBodyRef"
+      v-loading="detailLoading"
+      class="spec-body"
+      :class="{ 'is-compact': compactStuck }"
+    >
       <div v-if="attachmentDraftDirty" class="draft-bar">
         <el-alert
           type="warning"
@@ -38,6 +45,38 @@
         :title="`提交定版前需先处理：${globalReadiness.map((check) => check.message).join('；')}`"
       />
 
+      <div class="spec-compact-slot">
+        <div v-if="compactStuck" class="spec-compact-bar">
+          <div class="spec-compact-main">
+            <span class="spec-compact-code">{{ productCode }}</span>
+            <span v-if="detail?.product?.productName" class="spec-compact-name">
+              {{ detail.product.productName }}
+            </span>
+            <el-tag size="small" :type="specMeta.stateType || 'info'">{{ specMeta.state }}</el-tag>
+            <el-tag v-if="specMeta.basisChanged" size="small" type="danger" effect="plain"
+              >依据已变</el-tag
+            >
+            <span v-if="globalReadiness.length" class="spec-compact-blockers"
+              >{{ globalReadiness.length }} 项未就绪</span
+            >
+          </div>
+          <div class="spec-compact-actions">
+            <el-button size="small" :disabled="detailLoading || !productId" @click="openExport"
+              >预览</el-button
+            >
+            <el-button
+              v-if="showSubmit"
+              size="small"
+              type="primary"
+              :disabled="submitDisabled"
+              :title="submitTitle"
+              @click="requestFinalize"
+              >提交定版</el-button
+            >
+          </div>
+        </div>
+      </div>
+
       <ProductSpecHeader
         :meta="specMeta"
         :version-id="selectedVersionId"
@@ -46,9 +85,14 @@
         :product-id="productId"
         :versions="versionOptions"
         :loading="detailLoading"
+        :show-submit="showSubmit"
+        :submit-disabled="submitDisabled"
+        :submit-title="submitTitle"
         hide-version-select
         @preview="openExport"
+        @submit="requestFinalize"
       />
+      <div ref="headSentinelRef" class="spec-head-sentinel" aria-hidden="true"></div>
 
       <el-tabs v-model="activeTab" class="spec-tabs" :before-leave="beforeSpecTabLeave">
         <el-tab-pane
@@ -401,6 +445,9 @@ import { specStateTagType } from '@/utils/workSpecStateColor'
 import { productRouteApi } from '@/api/product/routing'
 import { useUserStore } from '@/store/modules/user'
 const user = useUserStore()
+const emit = defineEmits<{
+  (e: 'finalize', payload: { productId: number; productCode: string }): void
+}>()
 // 页头展示（任务码 dev-20261205-016）：状态/负责人/定版信息/依据摘要，数据来自 batchStatus 与版本列表。
 const latestStatusInfo = ref<any>({})
 const specMeta = computed(() => {
@@ -461,6 +508,11 @@ function dieText(spec: any): string {
   return values.length ? values.join('；') : spec?.dieLocationText || '-'
 }
 const specVisible = ref(false)
+// 紧凑吸顶条（dev-20261211-038）：滚过完整页头后固定为 48px 操作条，避免整块表格占满视口。
+const specBodyRef = ref<HTMLElement | null>(null)
+const headSentinelRef = ref<HTMLElement | null>(null)
+const compactStuck = ref(false)
+let compactObserver: IntersectionObserver | null = null
 // 子面板守卫（dev-20261021-025）：切换/关闭时按需查询未保存来源
 const workSpecPanelRef = ref<any>()
 const colorCheckPanelRef = ref<any>()
@@ -615,6 +667,32 @@ const readinessReady = ref(false)
 const globalReadiness = computed(() =>
   readinessChecks.value.filter((check) => !check.tab && check.severity === 'blocker')
 )
+/** 提交定版入口（dev-20261211-038）：仅工作态、制定负责人、有编辑权限时显示。 */
+const showSubmit = computed(
+  () =>
+    !specViewOnly.value &&
+    !selectedVersionId.value &&
+    draftSession.canWrite.value &&
+    draftSession.isOwner.value &&
+    user.hasPermission('engineering:spec:edit')
+)
+const submitDisabled = computed(
+  () =>
+    detailLoading.value ||
+    !productId.value ||
+    draftSession.busy.value ||
+    !draftSession.ready.value ||
+    globalReadiness.value.length > 0
+)
+const submitTitle = computed(() => {
+  if (!showSubmit.value) return ''
+  if (detailLoading.value) return '产品资料加载中'
+  if (!draftSession.ready.value) return '作业规范加载中'
+  if (draftSession.busy.value) return '工程附件正在上传/保存，请稍候'
+  if (globalReadiness.value.length)
+    return `提交定版前需先处理：${globalReadiness.value.map((check) => check.message).join('；')}`
+  return ''
+})
 const activeTabChecks = computed(() =>
   readinessChecks.value.filter((check) => check.tab === activeTab.value && check.severity === 'blocker')
 )
@@ -979,11 +1057,77 @@ function openExport() {
   exportVisible.value = true
 }
 
+function teardownCompactObserver() {
+  compactObserver?.disconnect()
+  compactObserver = null
+  compactStuck.value = false
+}
+/** 滚过完整页头后显示紧凑条；用 IntersectionObserver，不做滚动轮询（dev-20261211-038）。 */
+function setupCompactObserver() {
+  teardownCompactObserver()
+  const sentinel = headSentinelRef.value
+  const body = specBodyRef.value
+  if (!sentinel || !body || typeof IntersectionObserver === 'undefined') return
+  const root = body.closest('.el-drawer__body') as HTMLElement | null
+  compactObserver = new IntersectionObserver(
+    (entries) => {
+      compactStuck.value = !entries[0]?.isIntersecting
+    },
+    { root, threshold: 0 }
+  )
+  compactObserver.observe(sentinel)
+}
+
+/** 提交定版前收口各页签未保存内容；有忙碌/无法保存的项时不打开版本弹窗。 */
+async function prepareForFinalize(): Promise<boolean> {
+  const states = collectSpecGuardStates()
+  const hard = states.filter((state) => state.busy || state.hardBlock)
+  if (hard.length) {
+    ElMessage.warning(`请先处理：${hard.flatMap((state) => state.reasons).join('；')}`)
+    return false
+  }
+  if (!states.length) return true
+  try {
+    await ElMessageBox.confirm(
+      `以下内容有未保存修改：\n${states.flatMap((state) => state.reasons).join('；')}`,
+      '提交前保存',
+      {
+        distinguishCancelAndClose: true,
+        confirmButtonText: '保存并提交',
+        cancelButtonText: '取消',
+        type: 'warning',
+      }
+    )
+  } catch {
+    return false
+  }
+  for (const state of states) {
+    if (!state.saveIfDirty) {
+      ElMessage.warning(`请先处理：${state.reasons.join('；')}`)
+      return false
+    }
+    if (!(await state.saveIfDirty())) return false
+  }
+  return true
+}
+
+async function requestFinalize() {
+  if (submitDisabled.value || !showSubmit.value) return
+  if (!(await prepareForFinalize())) return
+  emit('finalize', { productId: productId.value, productCode: productCode.value })
+}
+
+/** 父页打开版本维护弹窗前关闭抽屉，避免两个草稿会话同时写同一份规范。 */
+function closeForFinalize() {
+  specVisible.value = false
+}
+
 onBeforeUnmount(() => {
   requestVersion++
   resetVersionSnapshot()
+  teardownCompactObserver()
 })
-defineExpose({ open })
+defineExpose({ open, closeForFinalize })
 </script>
 
 <style scoped>
@@ -1057,5 +1201,61 @@ defineExpose({ open })
   margin: 6px 0;
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+/* 紧凑吸顶条（dev-20261211-038）：slot 高度 0，不占正文布局；滚过完整页头后覆盖显示。 */
+.spec-head-sentinel {
+  height: 1px;
+}
+.spec-compact-slot {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  height: 0;
+}
+.spec-compact-bar {
+  position: absolute;
+  top: 0;
+  right: -20px;
+  left: -20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 48px;
+  padding: 0 20px;
+  background: #fff;
+  border-bottom: 1px solid var(--el-border-color-light);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 6%);
+}
+.spec-compact-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.spec-compact-code {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.spec-compact-name {
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spec-compact-blockers {
+  font-size: 12px;
+  color: var(--el-color-danger);
+  white-space: nowrap;
+}
+.spec-compact-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+.spec-body.is-compact :deep(.color-bar) {
+  top: 49px;
 }
 </style>

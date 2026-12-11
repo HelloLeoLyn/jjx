@@ -1,4 +1,4 @@
-﻿vi.mock('element-plus/es/components/base/style/css', () => ({}))
+vi.mock('element-plus/es/components/base/style/css', () => ({}))
 vi.mock('element-plus/es/components/loading/style/css', () => ({}))
 vi.mock('element-plus/es/components/message/style/css', () => ({}))
 vi.mock('element-plus/es/components/message-box/style/css', () => ({}))
@@ -355,9 +355,9 @@ const snapshot = (ids: number[]) => ({
     ],
   },
 })
-async function versionPanel() {
+async function versionPanel(extraProps: Record<string, unknown> = {}) {
   const wrapper = mount(VersionPanel, {
-    props: { productId: 42 },
+    props: { productId: 42, ...extraProps },
     global: {
       directives: { hasPermi: () => {}, loading: () => {} },
       stubs: { ElTable: { template: '<div />' } },
@@ -370,6 +370,22 @@ async function versionPanel() {
 describe('提交定版与两步审核（dev-20261205-014）', () => {
   beforeEach(() => {
     auth.roles = ['engineering:review']
+  })
+  it('autoSubmit 在草稿就绪后只弹一次提交对话框', async () => {
+    const wrapper = mount(VersionPanel, {
+      props: { productId: 42, autoSubmit: true },
+      global: {
+        directives: { hasPermi: () => {}, loading: () => {} },
+        stubs: { ElTable: { template: '<div />' } },
+      },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    expect(state.submitVisible).toBe(true)
+    expect(api.precheckSubmit).toHaveBeenCalledWith(42)
+    expect(wrapper.emitted('autoSubmitDone')).toHaveLength(1)
   })
   it('待审核版本对有审核角色的用户可审核通过', async () => {
     api.listVersions.mockResolvedValue({

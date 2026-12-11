@@ -194,7 +194,7 @@
       />
     </el-card>
 
-    <ProductSpecDrawer ref="specDrawer" />
+    <ProductSpecDrawer ref="specDrawer" @finalize="onSpecFinalize" />
     <ProductSpecDetail ref="specDetail" />
 
     <!-- 转交/改派制定负责人（dev-20261020-018） -->
@@ -245,14 +245,17 @@
       top="6vh"
       append-to-body
       destroy-on-close
+      @closed="onVersionsClosed"
     >
       <ProductWorkSpecVersionPanel
         v-if="versionsVisible && versionsRow"
         :product-id="Number(versionsRow.productId)"
+        :auto-submit="versionsAutoSubmit"
         show-full-page
         @open-version="openVersionFullPage"
         @continue-draft="onContinueDraft"
         @updated="loadVersionsStatus"
+        @auto-submit-done="versionsAutoSubmit = false"
       />
     </el-dialog>
 
@@ -319,6 +322,7 @@ const { hasRole } = usePermission()
 // 规范定版（列表操作栏）
 const versionsVisible = ref(false)
 const versionsRow = ref<any>(null)
+const versionsAutoSubmit = ref(false)
 // 当前规范版本列（dev-20261011-027）
 const versionInfoMap = ref<Record<number, any>>({})
 const statusLoading = ref(false)
@@ -349,7 +353,24 @@ async function loadVersionsStatus(seq = loadSeq) {
 }
 function openVersions(row: any) {
   versionsRow.value = row
+  versionsAutoSubmit.value = false
   versionsVisible.value = true
+}
+/** 抽屉「提交定版」：未保存内容已在抽屉内收口，关闭抽屉后复用版本维护弹窗的提交对话框。 */
+function onSpecFinalize(payload: { productId: number; productCode: string }) {
+  const productId = Number(payload?.productId || 0)
+  if (!productId) return
+  specDrawer.value?.closeForFinalize()
+  versionsRow.value =
+    rows.value.find((row) => Number(row.productId) === productId) || {
+      productId,
+      productCode: payload.productCode || '',
+    }
+  versionsAutoSubmit.value = true
+  versionsVisible.value = true
+}
+function onVersionsClosed() {
+  versionsAutoSubmit.value = false
 }
 // 列表制定状态/负责人（dev-20261020-017）：数据来自 batchStatus 的 preparedBy/finalizedVersionId。
 const claimingId = ref<number>()

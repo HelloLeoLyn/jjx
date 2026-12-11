@@ -39,11 +39,18 @@
       />
       </el-select>
       <el-button
-        type="primary"
+        :type="showSubmit ? 'default' : 'primary'"
         icon="View"
         :disabled="loading || !productId"
         @click="emit('preview')"
       >预览 / 打印文档集</el-button>
+      <el-button
+        v-if="showSubmit"
+        type="primary"
+        :disabled="submitDisabled"
+        :title="submitTitle"
+        @click="emit('submit')"
+      >提交定版</el-button>
     </div>
   </div>
 </template>
@@ -79,6 +86,10 @@ const props = withDefaults(
       basisChanged?: boolean
       basisLabels?: string[]
     }
+    /** 编辑抽屉才显示「提交定版」；详情/只读不显示（dev-20261211-038）。 */
+    showSubmit?: boolean
+    submitDisabled?: boolean
+    submitTitle?: string
   }>(),
   {
     productId: 0,
@@ -88,6 +99,9 @@ const props = withDefaults(
     hideVersionSelect: false,
     hideWorkState: false,
     meta: () => ({}),
+    showSubmit: false,
+    submitDisabled: false,
+    submitTitle: '',
   }
 )
 /** 版本下拉带状态：已发布/已停用/待审核/已驳回。 */
@@ -99,6 +113,7 @@ function versionLabel(version: any) {
 const emit = defineEmits<{
   (e: 'update:versionId', value: number): void
   (e: 'preview'): void
+  (e: 'submit'): void
 }>()
 </script>
 
@@ -117,5 +132,7 @@ const emit = defineEmits<{
 }
 .spec-head-actions {
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
 }
 </style>
