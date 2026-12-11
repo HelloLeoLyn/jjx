@@ -4,12 +4,15 @@ import com.jjx.common.exception.BusinessException;
 import com.jjx.system.domain.entity.SysAttachment;
 import com.jjx.system.enums.AttachmentUploadState;
 import com.jjx.system.mapper.SysAttachmentMapper;
+import com.jjx.system.util.EmfPreviewRenderer;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
+import java.io.InputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -29,6 +32,40 @@ public class AttachmentDownloadService {
         access.checkRead(file);
         ensureBytesPresent(file);
         return response(file, null, true);
+    }
+
+    /**
+     * 缩略图/内联预览（dev-20261211-028）：EMF 现场转 PNG，常见位图按原字节返回；
+     * PDF/DWG 等 404，由前端显示占位。读取权限与下载一致（TEMP 文件同样按上传人判定）。
+     */
+    public ResponseEntity<Resource> previewImage(Long id) {
+        SysAttachment file = files.selectById(id);
+        if (file == null) throw new BusinessException("附件不存在");
+        access.checkRead(file);
+        ensureBytesPresent(file);
+        try {
+            Path root = Paths.get(uploadBasePath).toRealPath();
+            Path path = root.resolve(file.getFilePath()).normalize().toRealPath();
+            if (!path.startsWith(root) || !Files.isRegularFile(path)) return ResponseEntity.ok().build();
+            if (DieDrawingPreviewService.isEmf(file.getFileName())) {
+                byte[] png;
+                try (InputStream in = Files.newInputStream(path)) {
+                    png = EmfPreviewRenderer.renderPng(in);
+                }
+                return ResponseEntity.ok().contentType(MediaType.IMAGE_PNG)
+                    .header(HttpHeaders.CACHE_CONTROL, "private, max-age=300")
+                    .body(new ByteArrayResource(png));
+            }
+            String mime = file.getFileType();
+            if (mime != null && Set.of("image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp").contains(mime)) {
+                return ResponseEntity.ok().contentType(MediaType.parseMediaType(mime))
+                    .header(HttpHeaders.CACHE_CONTROL, "private, max-age=300")
+                    .body(new FileSystemResource(path));
+            }
+            return ResponseEntity.ok().build();
+        } catch (Exception ex) {
+            return ResponseEntity.ok().build();
+        }
     }
 
     public ResponseEntity<Resource> byRef(Long id, boolean preview) {

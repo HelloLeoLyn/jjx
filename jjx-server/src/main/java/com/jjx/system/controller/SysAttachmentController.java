@@ -218,4 +218,10 @@ public class SysAttachmentController {
     public ResponseEntity<Resource> download(@PathVariable Long id) {
         return downloads.byAttachment(id);
     }
+
+    @Operation(summary = "附件缩略图（EMF 转 PNG；不支持的类型 404）")
+    @GetMapping("/preview-image/{id}")
+    public ResponseEntity<Resource> previewImage(@PathVariable Long id) {
+        return downloads.previewImage(id);
+    }
 }

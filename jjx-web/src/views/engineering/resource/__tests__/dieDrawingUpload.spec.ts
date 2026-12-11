@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   api: { dies: vi.fn(), frames: vi.fn(), products: vi.fn(), saveDie: vi.fn() },
   refs: { tempUpload: vi.fn(), createRef: vi.fn(), listRefs: vi.fn() },
   attachments: { list: vi.fn(), upload: vi.fn(), remove: vi.fn(), downloadUrl: () => '' },
+  requestGet: vi.fn(),
   message: { warning: vi.fn(), success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }))
 vi.mock('vue-router', async original => ({
@@ -17,6 +18,7 @@ vi.mock('@/api/engineering/resource', () => ({ engineeringResourceApi: mocks.api
 vi.mock('@/api/system/attachment', () => ({ attachmentApi: mocks.attachments }))
 vi.mock('@/api/system/attachmentRef', () => ({ attachmentRefApi: mocks.refs }))
 vi.mock('@/directives', () => ({ hasPermi: () => true, hasRole: () => true }))
+vi.mock('@/utils/request', () => ({ default: { get: mocks.requestGet } }))
 vi.mock('@/api/product', () => ({ searchProduct: vi.fn() }))
 vi.mock('@/utils/format', () => ({ download: vi.fn() }))
 vi.mock('element-plus', async original => ({
@@ -67,9 +69,20 @@ beforeEach(() => {
   mocks.refs.createRef.mockResolvedValue({ data: 100 })
   mocks.refs.listRefs.mockResolvedValue({ data: [] })
   mocks.attachments.list.mockResolvedValue({ data: [] })
+  mocks.requestGet.mockResolvedValue(new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }))
 })
 afterEach(() => {
   wrappers.splice(0).forEach(w => w.unmount())
+})
+
+let blobSeq = 0
+beforeEach(() => {
+  blobSeq = 0
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    value: vi.fn(() => `blob:mock-${++blobSeq}`),
+  })
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
 })
 
 describe('刀模弹窗预上传图纸（dev-20261211-024）', () => {
@@ -186,5 +199,51 @@ describe('刀模弹窗预上传图纸（dev-20261211-024）', () => {
     await s.openDie({ die_id: 1, die_no: 'DM-000001', status: DieStatusEnum.AVAILABLE.value })
     expect(s.diePendingFiles).toHaveLength(0)
     expect(s.dieExistingFiles.map((f: any) => f.fileName)).toEqual(['旧刀模图.emf'])
+  })
+})
+ 
+describe('刀模弹窗图纸缩略图（dev-20261211-028）', () => {
+  it('选中的 PNG 立刻用本地文件显示缩略图', async () => {
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    const raw = file('刀模图.png')
+    s.beforeDieFileUpload(raw)
+    expect(s.diePendingFiles[0].previewUrl).toMatch(/^blob:mock-/)
+  })
+
+  it('EMF 预上传成功后取服务端转出的缩略图', async () => {
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    const raw = file('刀模图.emf')
+    s.beforeDieFileUpload(raw)
+    expect(s.diePendingFiles[0].previewUrl).toBeUndefined()
+    await s.uploadDieFile({ file: raw })
+    await flushPromises()
+    expect(mocks.requestGet).toHaveBeenCalledWith(
+      '/system/attachment/preview-image/31',
+      { responseType: 'blob' }
+    )
+    expect(s.diePendingFiles[0].previewUrl).toMatch(/^blob:mock-/)
+  })
+
+  it('已有图纸按 PRINT 行取缩略图，没有 PRINT 时回退原图', async () => {
+    mocks.attachments.list.mockResolvedValue({
+      data: [
+        { id: 6, fileRole: 'ORIGINAL', fileName: '刀模图.emf', drawingNo: 'DIE-1-a' },
+        { id: 7, fileRole: 'PRINT', fileName: '刀模图_预览.png', drawingNo: 'DIE-1-a' },
+        { id: 8, fileRole: 'ORIGINAL', fileName: '旧图.png', drawingNo: 'DIE-1-b' },
+      ],
+    })
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    await s.openDie({ die_id: 1, die_no: 'DM-000001' })
+    await flushPromises()
+    expect(s.dieExistingRows.map((row: any) => row.id)).toEqual([7, 8])
+    expect(mocks.requestGet).toHaveBeenCalledWith('/system/attachment/preview-image/7', { responseType: 'blob' })
+    expect(mocks.requestGet).toHaveBeenCalledWith('/system/attachment/preview-image/8', { responseType: 'blob' })
+    expect(s.dieThumbUrls[8]).toMatch(/^blob:mock-/)
   })
 })

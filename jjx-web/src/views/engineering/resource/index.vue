@@ -397,6 +397,17 @@
             </el-upload>
             <ul v-if="diePendingFiles.length" class="die-file-list">
               <li v-for="file in diePendingFiles" :key="file.uid">
+                <el-image
+                  v-if="file.previewUrl"
+                  :src="file.previewUrl"
+                  :preview-src-list="[file.previewUrl]"
+                  fit="contain"
+                  preview-teleported
+                  class="die-file-thumb"
+                />
+                <span v-else class="die-file-thumb die-file-thumb-empty">{{
+                  dieFileExtLabel(file.name)
+                }}</span>
                 <span class="die-file-name">{{ file.name }}</span>
                 <span class="muted">{{ dieFileStatusText(file) }}</span>
                 <el-button
@@ -412,8 +423,24 @@
             <div class="muted">
               支持 EMF、PDF、DWG、PNG、JPG，单个不超过 10MB；选完立即上传，保存时关联到刀模。
             </div>
-            <div v-if="dieExistingFiles.length" class="muted">
-              已有图纸：{{ dieExistingFiles.map((f) => f.fileName).join('、') }}（在列表「图纸」中管理）
+            <div v-if="dieExistingRows.length" class="die-thumb-group">
+              <div class="muted">已有图纸（点图看大图，在列表「图纸」中管理）：</div>
+              <div class="die-thumb-list">
+                <div v-for="row in dieExistingRows" :key="row.key" class="die-thumb">
+                  <el-image
+                    v-if="dieThumbUrls[row.id]"
+                    :src="dieThumbUrls[row.id]"
+                    :preview-src-list="[dieThumbUrls[row.id]]"
+                    fit="contain"
+                    preview-teleported
+                    class="die-thumb-img"
+                  />
+                  <div v-else class="die-thumb-img die-thumb-empty">
+                    {{ dieFileExtLabel(row.name) }}
+                  </div>
+                  <span class="die-thumb-name" :title="row.name">{{ row.name }}</span>
+                </div>
+              </div>
             </div>
           </div></el-form-item
       ></el-form>
@@ -636,6 +663,7 @@ import { engineeringResourceApi as api } from '@/api/engineering/resource'
 import { searchProduct } from '@/api/product'
 import { attachmentApi } from '@/api/system/attachment'
 import { attachmentRefApi } from '@/api/system/attachmentRef'
+import request from '@/utils/request'
 import { hasPermi } from '@/directives'
 import {
   DieActionEnum,
@@ -718,11 +746,64 @@ interface DiePendingFile {
   progress: number
   status: 'uploading' | 'done' | 'error'
   error?: string
+  /** 缩略图地址：位图用本地 objectURL，EMF 用服务端转出的 PNG。 */
+  previewUrl?: string
 }
 const DIE_DRAWING_EXTENSIONS = ['emf', 'pdf', 'dwg', 'png', 'jpg', 'jpeg']
 const diePendingFiles = ref<DiePendingFile[]>([])
 const dieExistingFiles = ref<any[]>([])
 const dieFileUploading = ref(false)
+/** 已有图纸缩略图（attachmentId → objectURL）。 */
+const dieThumbUrls = reactive<Record<number, string>>({})
+const dieThumbLoading = new Set<number>()
+const DIE_PREVIEW_IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']
+/** 已有图纸按 drawing_no 合成一行：优先取 PRINT 预览，没有则用原图（服务端会转 EMF）。 */
+const dieExistingRows = computed(() => {
+  const groups = new Map<string, any[]>()
+  const order: string[] = []
+  for (const file of dieExistingFiles.value) {
+    const key = String(file.drawingNo || `att:${file.id}`)
+    if (!groups.has(key)) {
+      groups.set(key, [])
+      order.push(key)
+    }
+    groups.get(key)?.push(file)
+  }
+  return order.map((key) => {
+    const group = groups.get(key) as any[]
+    const primary = group.find((file) => file.fileRole === 'PRINT') || group[0]
+    return { key, id: primary.id as number, name: primary.fileName || `附件${primary.id}` }
+  })
+})
+/** 取附件缩略图：EMF 由后端现场转 PNG；PDF/DWG 返回空体，前端显示占位。 */
+async function fetchDieThumb(attachmentId: number): Promise<Blob | null> {
+  try {
+    const blob = (await request.get(`/system/attachment/preview-image/${attachmentId}`, {
+      responseType: 'blob',
+    })) as unknown as Blob
+    if (!(blob instanceof Blob) || !blob.size || !blob.type.startsWith('image/')) return null
+    return blob
+  } catch {
+    return null
+  }
+}
+async function loadDieExistingThumb(attachmentId: number) {
+  if (!attachmentId || dieThumbUrls[attachmentId] || dieThumbLoading.has(attachmentId)) return
+  dieThumbLoading.add(attachmentId)
+  try {
+    const blob = await fetchDieThumb(attachmentId)
+    if (blob) dieThumbUrls[attachmentId] = URL.createObjectURL(blob)
+  } finally {
+    dieThumbLoading.delete(attachmentId)
+  }
+}
+function releaseDieThumb(url?: string) {
+  if (url && url.startsWith('blob:')) URL.revokeObjectURL(url)
+}
+function dieFileExtLabel(name: string) {
+  const ext = dieFileExtension(name)
+  return ext ? ext.toUpperCase().slice(0, 4) : '文件'
+}
 const canUploadDieFile = computed(
   () => hasPermi('engineering:resource:edit') && hasPermi('engineering:die-resource:edit')
 )
@@ -751,6 +832,9 @@ function beforeDieFileUpload(file: File) {
     ElMessage.warning('刀模图纸仅支持 EMF、PDF、DWG、PNG、JPG 格式')
     return false
   }
+  const previewUrl = DIE_PREVIEW_IMAGE_EXTENSIONS.includes(dieFileExtension(file.name))
+    ? URL.createObjectURL(file)
+    : undefined
   diePendingFiles.value.push({
     uid: (file as any).uid ?? Date.now(),
     name: file.name,
@@ -759,6 +843,7 @@ function beforeDieFileUpload(file: File) {
     attachmentId: null,
     progress: 0,
     status: 'uploading',
+    previewUrl,
   })
   syncDieFileUploading()
   return true
@@ -783,6 +868,10 @@ async function startDieFileUpload(item: DiePendingFile) {
     item.attachmentId = attachmentId
     item.status = 'done'
     item.progress = 100
+    if (!item.previewUrl) {
+      const blob = await fetchDieThumb(attachmentId)
+      if (blob) item.previewUrl = URL.createObjectURL(blob)
+    }
   } catch (e: any) {
     item.status = 'error'
     item.error = e?.message || '上传失败'
@@ -801,6 +890,7 @@ function retryDieFile(item: DiePendingFile) {
   void startDieFileUpload(item)
 }
 function removeDieFile(item: DiePendingFile) {
+  releaseDieThumb(item.previewUrl)
   diePendingFiles.value = diePendingFiles.value.filter((f) => f !== item)
   syncDieFileUploading()
 }
@@ -1094,6 +1184,11 @@ async function openDie(row?: any) {
           machineModels: [],
         }
   )
+  for (const file of diePendingFiles.value) releaseDieThumb(file.previewUrl)
+  for (const key of Object.keys(dieThumbUrls)) {
+    releaseDieThumb(dieThumbUrls[Number(key)])
+    delete dieThumbUrls[Number(key)]
+  }
   diePendingFiles.value = []
   dieExistingFiles.value = []
   if (row) {
@@ -1102,6 +1197,7 @@ async function openDie(row?: any) {
     } catch {
       dieExistingFiles.value = []
     }
+    for (const item of dieExistingRows.value) void loadDieExistingThumb(item.id)
   }
   dieVisible.value = true
 }
@@ -1454,6 +1550,51 @@ onBeforeUnmount(() => {
 }
 .die-file-name {
   max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.die-file-thumb {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border: 1px solid #ebeef5;
+  border-radius: 4px;
+}
+.die-file-thumb-empty,
+.die-thumb-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #909399;
+  font-size: 11px;
+  background: #f5f7fa;
+}
+.die-thumb-group {
+  margin-top: 8px;
+}
+.die-thumb-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 6px;
+}
+.die-thumb {
+  width: 96px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.die-thumb-img {
+  width: 96px;
+  height: 72px;
+  border: 1px solid #ebeef5;
+  border-radius: 4px;
+  background: #f5f7fa;
+}
+.die-thumb-name {
+  font-size: 12px;
+  color: #606266;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
