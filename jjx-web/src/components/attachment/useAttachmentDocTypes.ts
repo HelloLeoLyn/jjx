@@ -9,6 +9,31 @@ import type { AttachmentDocumentTypeItem } from '@/api/system/attachmentRef'
  */
 export type SecondaryGroup = { key: string; label: string; options: AttachmentDocumentTypeItem[] }
 
+/**
+ * 沿 parentCode 上溯，判断类型是否属于给定一级分类（三级树：ENGINEERING_DOC → 分组 → 叶子）。
+ * leafOnly=true 时排除仍有下级的中间分组节点，只认真正可上传的叶子。
+ */
+export function typeBelongsToCategory(
+  documentTypes: AttachmentDocumentTypeItem[],
+  code: string | null | undefined,
+  categoryCode: string,
+  options: { leafOnly?: boolean } = {},
+): boolean {
+  if (!code) return false
+  const byCode = new Map(
+    documentTypes.filter((t) => !!t.parentCode).map((t) => [t.code, t]),
+  )
+  const current = byCode.get(code)
+  if (!current) return false
+  if (options.leafOnly && documentTypes.some((t) => t.parentCode === code)) return false
+  let node: AttachmentDocumentTypeItem | undefined = current
+  for (let depth = 0; node && depth < 10; depth += 1) {
+    if (node.parentCode === categoryCode) return true
+    node = node.parentCode ? byCode.get(node.parentCode) : undefined
+  }
+  return false
+}
+
 export function useAttachmentDocTypes(
   documentTypes: Ref<AttachmentDocumentTypeItem[]> | ComputedRef<AttachmentDocumentTypeItem[]>,
   sourceType: Ref<string> | (() => string),
@@ -49,10 +74,19 @@ export function useAttachmentDocTypes(
     return t ? t.name : code
   }
 
-  /** 本来源可选的二级：启用 + 未 hidden + 非历史 + sources 含本来源 */
+  /** 有下级的节点是分组（三级树的中间层），只能用于展示层级，不能作为上传/选择类型。 */
+  const groupCodes = computed(
+    () =>
+      new Set(
+        documentTypes.value.map((t) => t.parentCode).filter((code): code is string => !!code),
+      ),
+  )
+
+  /** 本来源可选的二级（叶子）：启用 + 未 hidden + 非历史 + 非分组 + sources 含本来源 */
   const selectableTypes = computed(() =>
     documentTypes.value.filter((t) => {
       if (!t.parentCode || t.isActive !== 1 || t.hidden || t.legacy === 1) return false
+      if (groupCodes.value.has(t.code)) return false
       const sources = t.sources
       if (!Array.isArray(sources)) return true
       return sources.includes(source())

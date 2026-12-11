@@ -116,9 +116,17 @@ public interface ProductWorkSpecMapper {
         """)
     List<Map<String, Object>> responsibleUsers(@Param("normal") String normal);
 
+    /** 三级树（dev-20261211-019）：ENGINEERING_DOC 的全部后代叶子都算工程资料类型，分组节点不算。 */
     @Select("""
-        SELECT COUNT(*) FROM sys_attachment_type t JOIN sys_attachment_type p ON p.type_id=t.parent_id AND p.deleted=0
-        WHERE t.type_code=#{type} AND t.deleted=0 AND t.is_active=1 AND p.type_code='ENGINEERING_DOC'
+        WITH RECURSIVE eng (type_id) AS (
+          SELECT type_id FROM sys_attachment_type WHERE type_code='ENGINEERING_DOC' AND deleted=0
+          UNION ALL
+          SELECT c.type_id FROM sys_attachment_type c JOIN eng p ON c.parent_id=p.type_id WHERE c.deleted=0
+        )
+        SELECT COUNT(*) FROM sys_attachment_type t
+        WHERE t.type_code=#{type} AND t.deleted=0 AND t.is_active=1
+          AND t.type_id IN (SELECT type_id FROM eng)
+          AND NOT EXISTS (SELECT 1 FROM sys_attachment_type c WHERE c.parent_id=t.type_id AND c.deleted=0)
         """)
     int engineeringType(@Param("type") String type);
 
@@ -139,13 +147,18 @@ public interface ProductWorkSpecMapper {
                                 @Param("name") String name, @Param("operator") String operator);
 
     @Select("""
+        WITH RECURSIVE eng (type_id) AS (
+          SELECT type_id FROM sys_attachment_type WHERE type_code='ENGINEERING_DOC' AND deleted=0
+          UNION ALL
+          SELECT c.type_id FROM sys_attachment_type c JOIN eng p ON c.parent_id=p.type_id WHERE c.deleted=0
+        )
         SELECT r.id AS refId,r.source_type AS sourceType,r.attachment_id AS attachmentId,r.document_type AS documentType,
           r.display_name AS displayName,r.remark,r.sort_order AS sortOrder,
           a.file_name AS fileName,a.file_type AS fileType,a.file_size AS fileSize,a.sha256
         FROM sys_attachment_ref r JOIN sys_attachment a ON a.id=r.attachment_id AND a.deleted=0
         JOIN sys_attachment_type d ON d.type_code=r.document_type AND d.deleted=0
-        JOIN sys_attachment_type dp ON dp.type_id=d.parent_id AND dp.deleted=0 AND dp.type_code='ENGINEERING_DOC'
         WHERE r.deleted=0 AND r.ref_state<>'draft' AND r.source_type IN ('product','work_spec') AND r.source_id=#{id}
+          AND d.type_id IN (SELECT type_id FROM eng)
         ORDER BY r.sort_order,r.id
         """)
     List<Map<String, Object>> draftFiles(Long id);

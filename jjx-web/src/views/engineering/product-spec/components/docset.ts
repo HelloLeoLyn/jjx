@@ -9,6 +9,7 @@ import {
   productFileCategoryLabel,
   engineeringDocumentTypeLabel,
 } from '@/components/product/productFileCategories'
+import { typeBelongsToCategory } from '@/components/attachment/useAttachmentDocTypes'
 import {
   DrawingCurrentFlagEnum,
   DrawingReleaseFlagEnum,
@@ -627,15 +628,19 @@ export async function loadDocset(productId: number): Promise<DocsetData> {
             const dictionary = await attachmentRefApi.documentTypes()
             if (!Array.isArray(dictionary.data) || !dictionary.data.length)
               throw new Error('未读取到资料类型字典')
-            const parents = new Map(
+            const knownTypes = new Set(
               dictionary.data
                 .filter((type: any) => !!type.parentCode)
-                .map((type: any) => [type.code, type.parentCode])
+                .map((type: any) => type.code)
             )
-            // 只补入字典证实属于其它资料域的引用；停用/新增工程类型同样不得从当前refs补回。
+            // 只补入字典证实属于其它资料域的引用；工程类型按祖先链判定（三级树），停用/新增工程类型不得补回。
             otherRefs = (r.data || []).filter((file: any) => {
-              const parent = parents.get(file.documentType)
-              return !!parent && parent !== 'ENGINEERING_DOC'
+              if (!knownTypes.has(file.documentType)) return false
+              return !typeBelongsToCategory(
+                dictionary.data,
+                file.documentType,
+                'ENGINEERING_DOC'
+              )
             })
           } catch (cause) {
             data.warnings.push(

@@ -99,9 +99,11 @@ class AttachmentDisplayNameServiceTest {
     void workSpecImagesUseMachineModelAndSubTypeName() {
         JdbcTemplate local = mock(JdbcTemplate.class);
         AttachmentDisplayNameService names = new AttachmentDisplayNameService(local, new ObjectMapper());
-        when(local.queryForList(startsWith("SELECT t.type_name"), any(Object[].class))).thenReturn(List.of(
+        when(local.queryForList(startsWith("WITH RECURSIVE chain"), any(Object[].class))).thenReturn(List.of(
             Map.of("label", "刀模设计·正面刀锋图", "category", "刀模设计", "subType", "正面刀锋图",
                 "parent", "ENGINEERING_DOC")));
+        when(local.queryForList(startsWith("SELECT t.type_name"), any(Object[].class))).thenReturn(List.of(
+            Map.of("label", "刀模设计·正面刀锋图", "category", "刀模设计", "subType", "正面刀锋图")));
         when(local.queryForList(startsWith("SELECT machine_model"), any(Object[].class)))
             .thenReturn(List.of(Map.of("machine_model", "YL-001")));
 

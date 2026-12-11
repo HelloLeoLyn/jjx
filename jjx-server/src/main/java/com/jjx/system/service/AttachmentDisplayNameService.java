@@ -91,12 +91,18 @@ public class AttachmentDisplayNameService {
     public String baseName(String source, Long sourceId, Long productId, String documentType) {
         if (source == null || source.isBlank() || sourceId == null) return null;
         if (documentType == null || documentType.isBlank()) return null;
+        // 三级树（dev-20261211-019）：parent 取祖先链最顶的一级分类，不能取直接上级分组。
         List<Map<String, Object>> rows = jdbc.queryForList(
-            "SELECT t.type_name AS label, t.category_name AS category, t.sub_type_name AS subType,"
-                + " p.type_code AS parent FROM sys_attachment_type t"
-                + " JOIN sys_attachment_type p ON p.type_id=t.parent_id AND p.deleted=0"
-                + " WHERE t.type_code=? AND t.deleted=0 AND t.is_active=1",
-            documentType);
+            "WITH RECURSIVE chain (type_id,parent_id,type_code) AS ("
+                + " SELECT type_id,parent_id,type_code FROM sys_attachment_type"
+                + " WHERE type_code=? AND deleted=0 AND is_active=1"
+                + " UNION ALL"
+                + " SELECT p.type_id,p.parent_id,p.type_code FROM sys_attachment_type p"
+                + " JOIN chain c ON p.type_id=c.parent_id WHERE p.deleted=0)"
+                + " SELECT t.type_name AS label,t.category_name AS category,t.sub_type_name AS subType,"
+                + " (SELECT c.type_code FROM chain c WHERE c.parent_id IS NULL LIMIT 1) AS parent"
+                + " FROM sys_attachment_type t WHERE t.type_code=? AND t.deleted=0 AND t.is_active=1",
+            documentType, documentType);
         if (rows.size() != 1) return null;
         Object label = rows.get(0).get("label");
         String second = label == null ? null : String.valueOf(label).trim();

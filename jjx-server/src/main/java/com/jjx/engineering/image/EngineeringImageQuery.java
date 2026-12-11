@@ -21,17 +21,25 @@ public class EngineeringImageQuery {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
-    /** 工程技术资料二级类型（含停用，历史文件仍要能显示标签）；带新图片规则字段。 */
+    /**
+     * 工程技术资料全部叶子类型（含停用，历史文件仍要能显示标签）；带新图片规则字段。
+     * 三级树（dev-20261211-019）：递归取 ENGINEERING_DOC 全部后代，只返回叶子（分组节点不是上传类型）。
+     */
     public List<Map<String, Object>> documentTypes() {
         return jdbc.queryForList(
-                "SELECT t.type_code AS itemKey,t.type_name AS label,t.hidden AS hidden,"
+                "WITH RECURSIVE eng (type_id) AS ("
+                        + "SELECT type_id FROM sys_attachment_type WHERE type_code='ENGINEERING_DOC' AND deleted=0 "
+                        + "UNION ALL "
+                        + "SELECT c.type_id FROM sys_attachment_type c JOIN eng p ON c.parent_id=p.type_id WHERE c.deleted=0) "
+                        + "SELECT t.type_code AS itemKey,t.type_name AS label,t.hidden AS hidden,"
                         + "t.category_name AS categoryName,t.sub_type_name AS subTypeName,t.group_no AS groupNo,"
                         + "t.required_level AS requiredLevel,t.allow_multi AS allowMulti,t.dup_policy AS dupPolicy,"
                         + "t.default_print AS defaultPrint,t.print_module AS printModule,t.print_position AS printPosition,"
                         + "t.legacy AS legacy "
-                        + "FROM sys_attachment_type t JOIN sys_attachment_type p "
-                        + "ON p.type_id=t.parent_id AND p.deleted=0 AND p.type_code='ENGINEERING_DOC' "
-                        + "WHERE t.deleted=0 ORDER BY t.sort_order,t.type_id");
+                        + "FROM sys_attachment_type t "
+                        + "WHERE t.deleted=0 AND t.type_id IN (SELECT type_id FROM eng) "
+                        + "AND NOT EXISTS (SELECT 1 FROM sys_attachment_type c WHERE c.parent_id=t.type_id AND c.deleted=0) "
+                        + "ORDER BY t.sort_order,t.type_id");
     }
 
     /**

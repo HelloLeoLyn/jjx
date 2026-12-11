@@ -23,7 +23,10 @@ import { WorkSpecDraftState } from '@/enums/product/workSpec'
 import { specStateTagType } from '@/utils/workSpecStateColor'
 import request from '@/utils/request'
 import { useUserStore } from '@/store/modules/user'
-import { useAttachmentDocTypes } from '@/components/attachment/useAttachmentDocTypes'
+import {
+  typeBelongsToCategory,
+  useAttachmentDocTypes,
+} from '@/components/attachment/useAttachmentDocTypes'
 import { detectFileKind } from './versionDocset'
 import type { PendingEntry } from '@/composables/useAttachmentRefs'
 import { attachmentRefApi, type AttachmentRefItem } from '@/api/system/attachmentRef'
@@ -191,9 +194,12 @@ export function createWorkSpecAttachmentSession(
     })
   )
   const docTypes = useAttachmentDocTypes(session.documentTypes, () => 'work_spec')
+  // 三级树（dev-20261211-019）：按祖先链判定，ENGINEERING_DOC → 分组 → 叶子都算工程资料，分组本身不可选。
   const engineeringTypes = computed(() =>
-    docTypes.selectableTypes.value.filter(
-      (type) => type.parentCode === 'ENGINEERING_DOC'
+    docTypes.selectableTypes.value.filter((type) =>
+      typeBelongsToCategory(session.documentTypes.value, type.code, 'ENGINEERING_DOC', {
+        leafOnly: true,
+      })
     )
   )
   session.loadDocumentTypes = async () => {
@@ -201,9 +207,11 @@ export function createWorkSpecAttachmentSession(
     if (!Array.isArray(response.data) || !response.data.length)
       throw new Error('工程资料字典不可用，请稍后重试，改动已保留')
     session.documentTypes.value = response.data
-    // 只保留后端ENGINEERING_DOC父类及其二级项；停用项仍保留用于显式识别失效类型。
-    session.documentTypes.value = session.documentTypes.value.filter((type) =>
-      type.parentCode ? type.parentCode === 'ENGINEERING_DOC' : type.code === 'ENGINEERING_DOC',
+    // 只保留 ENGINEERING_DOC 及其全部后代（分组 + 叶子）；停用项仍保留用于显式识别失效类型。
+    session.documentTypes.value = session.documentTypes.value.filter(
+      (type) =>
+        type.code === 'ENGINEERING_DOC' ||
+        typeBelongsToCategory(session.documentTypes.value, type.code, 'ENGINEERING_DOC'),
     )
     return session.documentTypes.value
   }
