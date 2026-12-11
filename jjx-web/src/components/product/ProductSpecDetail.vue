@@ -81,7 +81,7 @@
                 :title="`定版依据已变：${changedBasisLabels.join('、') || 'BOM / 工艺路线 / 图纸 / 菲林样式'}`"
               ></span>
               <span
-                v-if="!selectedVersionId && tabSignal(tab.name)"
+                v-if="tabSignal(tab.name)"
                 class="spec-tab-status"
                 :class="'is-' + tabSignal(tab.name)!.status"
                 :title="tabSignal(tab.name)!.tip"
@@ -619,21 +619,33 @@ function tabSignal(name: string): TabSignal | null {
     return { status: 'warn', tip: `提示：${warnings.map((check) => check.message).join('；')}` }
   return { status: 'ok', tip: '内容完整' }
 }
+let readinessRequest = 0
 async function loadReadiness() {
   const id = productId.value
+  const versionId = Number(selectedVersionId.value || 0)
   if (!id) {
     readinessChecks.value = []
     readinessReady.value = false
     return
   }
+  // 切换产品/版本先清空旧结论，避免旧颜色闪一下（dev-20261210-026）。
+  const token = ++readinessRequest
+  readinessChecks.value = []
+  readinessReady.value = false
   try {
-    const response: any = await productWorkSpecApi.precheckSubmit(id)
-    if (id !== productId.value) return
+    const response: any = versionId
+      ? await productWorkSpecApi.versionReadiness(versionId)
+      : await productWorkSpecApi.precheckSubmit(id)
+    if (token !== readinessRequest) return
+    if (versionId !== Number(selectedVersionId.value || 0)) return
+    if (!versionId && id !== productId.value) return
     readinessChecks.value = Array.isArray(response?.data?.checks) ? response.data.checks : []
     readinessReady.value = true
   } catch {
-    readinessChecks.value = []
-    readinessReady.value = false
+    if (token === readinessRequest) {
+      readinessChecks.value = []
+      readinessReady.value = false
+    }
   }
 }
 const attachmentSaving = ref(false)
@@ -933,6 +945,7 @@ async function applyVersionSelection() {
 watch(
   selectedVersionId,
   () => {
+    void loadReadiness()
     void applyVersionSelection()
   },
   { flush: 'sync' }

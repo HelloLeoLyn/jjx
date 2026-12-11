@@ -33,7 +33,10 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anySet;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 /**
@@ -213,5 +216,54 @@ class ProductWorkSpecVersionReviewTest {
         actor.when(() -> SecurityUtils.hasRole(anyString())).thenReturn(false);
         BusinessException error = assertThrows(BusinessException.class, () -> service.approve(11L));
         assertTrue(error.getMessage().contains("审核人"));
+    }
+
+    /** dev-20261210-026：版本视图圆点只按快照判定，不读草稿、不套负责人/待审核检查。 */
+    @Test
+    void versionReadinessUsesSnapshotAndSkipsDraftOwnerChecks() {
+        String snapshot = "{\"schemaVersion\":2,"
+                + "\"spec\":{\"structureFileId\":12,\"projectMaterials\":[{\"materials\":[{\"materialId\":1}]}],"
+                + "\"issueUnit\":\"工程部\",\"issueDate\":\"2026-12-09\"},"
+                + "\"bom\":{\"items\":[{\"itemId\":1}]},\"routing\":{\"items\":[{\"processCategory\":\"PANEL\"}]},"
+                + "\"files\":["
+                + "{\"section\":\"customer\",\"documentType\":\"CUSTOMER_SOURCE_IMAGE\",\"mime\":\"image/png\",\"printSelected\":true},"
+                + "{\"section\":\"atlas\",\"documentType\":\"STRUCTURE_DRAWING\",\"mime\":\"image/png\"}]}";
+        when(workSpecMapper.versionSnapshot(99L)).thenReturn(snapshot);
+        when(images.missingRequiredForSnapshot(anyList(), anySet(), eq(false), eq(false))).thenReturn(List.of());
+
+        Map<String, Object> result = service.versionReadiness(99L);
+
+        assertEquals(List.of(), result.get("blockers"));
+        assertEquals(0, ((com.fasterxml.jackson.databind.node.ArrayNode) result.get("checks")).size());
+        verify(workSpecMapper, never()).read(anyLong());
+    }
+
+    /** dev-20261210-026：快照内容缺项时按页签标红，客户/规范/图集各自落位。 */
+    @Test
+    void versionReadinessFlagsSnapshotContentAndKeepsTabMapping() {
+        String snapshot = "{\"schemaVersion\":2,"
+                + "\"spec\":{\"issueUnit\":\"\",\"issueDate\":\"\"},"
+                + "\"bom\":{\"items\":[]},\"routing\":{\"items\":[]},"
+                + "\"files\":[{\"section\":\"customer\",\"documentType\":\"CUSTOMER_SOURCE_IMAGE\","
+                + "\"mime\":\"image/png\",\"printSelected\":false}]}";
+        when(workSpecMapper.versionSnapshot(100L)).thenReturn(snapshot);
+        when(images.missingRequiredForSnapshot(anyList(), anySet(), eq(false), eq(false)))
+                .thenReturn(List.of("正视图·面板"));
+
+        Map<String, Object> result = service.versionReadiness(100L);
+
+        String blockers = String.valueOf(result.get("blockers"));
+        assertTrue(blockers.contains("客供资料未勾选定版打印"));
+        assertTrue(blockers.contains("缺结构图"));
+        assertTrue(blockers.contains("该版本没有 BOM"));
+        assertTrue(blockers.contains("作业流程为空"));
+        assertTrue(blockers.contains("正视图·面板"));
+        var checks = (com.fasterxml.jackson.databind.node.ArrayNode) result.get("checks");
+        List<String> tabs = new java.util.ArrayList<>();
+        checks.forEach(node -> tabs.add(node.path("tab").asText("")));
+        assertTrue(tabs.contains("customer"));
+        assertTrue(tabs.contains("spec"));
+        assertTrue(tabs.contains("atlas"));
+        assertFalse(tabs.contains("owner"));
     }
 }

@@ -48,6 +48,13 @@ public class ProductWorkSpecVersionController {
         return Result.success(service.precheck(productId));
     }
 
+    /** 版本快照就绪（任务码 dev-20261210-026）：版本视图页签圆点按该版快照判定，只读。 */
+    @GetMapping("/work-spec/versions/{versionId}/readiness")
+    @SaCheckPermission(value = {"product:spec:view", "engineering:spec:view"}, mode = SaMode.OR)
+    public Result<Map<String, Object>> readiness(@PathVariable Long versionId) {
+        return Result.success(service.versionReadiness(versionId));
+    }
+
     /** 审核通过（任务码 dev-20261205-014）：只有 engineering:review / product:review / admin 角色可操作。 */
     @PostMapping("/work-spec/versions/{versionId}/approve")
     @SaCheckPermission("engineering:spec:edit")

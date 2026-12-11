@@ -178,11 +178,23 @@ public class EngineeringImageService {
      * 新图片规则（dev-20261210-029）：组存在才校验该组；REQUIRED 逐类型判定，
      * GROUP_ANY 组内任一子类型有图即通过；产品级（无组）始终校验。
      */
+    /** 版本快照就绪（dev-20261210-026）：用快照里的图片类型与路线组判定，不读当前工作态。 */
+    public List<String> missingRequiredForSnapshot(List<String> available, Set<String> routeCategories,
+                                                   boolean hasDies, boolean hasStyles) {
+        return missingRequired(query.documentTypes(), available, routeCategories, hasDies, hasStyles);
+    }
+
     private List<String> missingRequired(List<Map<String, Object>> rules, List<String> available,
                                          long productId, boolean hasDies, boolean hasStyles) {
+        return missingRequired(rules, available, new LinkedHashSet<>(query.routeCategories(productId)),
+                hasDies, hasStyles);
+    }
+
+    private List<String> missingRequired(List<Map<String, Object>> rules, List<String> available,
+                                         Set<String> routeCategories, boolean hasDies, boolean hasStyles) {
         Set<String> availableSet = new LinkedHashSet<>(available);
         Set<Integer> exists = new LinkedHashSet<>(Set.of(1, 2, 8, 9));
-        for (String category : query.routeCategories(productId)) {
+        for (String category : routeCategories) {
             if ("PANEL".equals(category)) {
                 exists.add(10);
                 exists.add(11);

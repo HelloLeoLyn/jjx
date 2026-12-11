@@ -422,6 +422,9 @@ export const productWorkSpecApi = {
     }),
   // 提交前检查：阻断项 + 本次依据摘要（服务端口径）。
   precheckSubmit: (id: number) => request.get('/product/' + id + '/work-spec/precheck'),
+  // 版本快照就绪（dev-20261210-026）：版本视图页签圆点按该版快照判定，不读当前草稿。
+  versionReadiness: (versionId: number) =>
+    request.get('/product/work-spec/versions/' + versionId + '/readiness'),
   // 审核通过 / 驳回：仅 engineering:review / product:review / admin 角色可用。
   approveVersion: (versionId: number) =>
     request.post('/product/work-spec/versions/' + versionId + '/approve'),

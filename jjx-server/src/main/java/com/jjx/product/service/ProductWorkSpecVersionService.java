@@ -38,6 +38,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -407,6 +408,77 @@ public class ProductWorkSpecVersionService {
         result.put("warnings", warnings);
         result.put("basis", basis);
         return result;
+    }
+
+    /**
+     * 已发布版本的就绪判定（任务码 dev-20261210-026）：只读该版本快照，不看当前草稿、负责人与待审核态。
+     * 返回结构与提交前检查一致（checks/blockers/warnings），供页签圆点在版本视图复用。
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> versionReadiness(Long versionId) {
+        String snapshotJson = workSpecMapper.versionSnapshot(versionId);
+        if (snapshotJson == null || snapshotJson.isBlank())
+            throw new BusinessException("该版本缺少完整快照，不能判定就绪");
+        JsonNode snapshot = parseSafe(snapshotJson);
+        JsonNode spec = snapshot.path("spec");
+        ArrayNode checks = json.createArrayNode();
+        List<String> blockers = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
+
+        long customerFiles = 0;
+        boolean customerPrinted = false;
+        List<String> imageTypes = new ArrayList<>();
+        for (JsonNode file : snapshot.path("files")) {
+            if ("customer".equals(file.path("section").asText(""))) {
+                customerFiles++;
+                if (file.path("printSelected").asBoolean(false)) customerPrinted = true;
+            }
+            String type = file.path("documentType").asText("");
+            if (type.isBlank()) continue;
+            String mime = file.path("mime").asText("");
+            if (mime.startsWith("image/") || isSnapshotImageName(file.path("fileName").asText("")))
+                imageTypes.add(type);
+        }
+        Set<String> routeCategories = new LinkedHashSet<>();
+        for (JsonNode item : snapshot.path("routing").path("items")) {
+            String category = item.path("processCategory").asText("");
+            if (!category.isBlank()) routeCategories.add(category);
+        }
+        boolean hasDies = imageTypes.contains("DIE_DRAWING");
+        boolean hasStyles = imageTypes.contains("FILM_STYLE_IMAGE");
+
+        if (customerFiles == 0) addBlocker(checks, blockers, "customer", "customer.docs", "缺少客供资料");
+        else if (!customerPrinted) addBlocker(checks, blockers, "customer", "customer.print", "客供资料未勾选定版打印");
+
+        if (spec.path("structureFileId").asLong(0) <= 0)
+            addBlocker(checks, blockers, "spec", "spec.structure", "缺结构图");
+        if (snapshot.path("bom").path("items").isEmpty())
+            addBlocker(checks, blockers, "spec", "spec.bom", "该版本没有 BOM");
+        else if (projectMaterialRows(spec.path("projectMaterials")) == 0)
+            addBlocker(checks, blockers, "spec", "spec.materials", "项目材料为空");
+        if (snapshot.path("routing").path("items").isEmpty())
+            addBlocker(checks, blockers, "spec", "spec.routingItems", "作业流程为空");
+        if (spec.path("issueUnit").asText("").isBlank())
+            addBlocker(checks, blockers, "spec", "spec.issueUnit", "请填写发行单位");
+        if (spec.path("issueDate").asText("").isBlank())
+            addBlocker(checks, blockers, "spec", "spec.issueDate", "请填写发行日期");
+
+        if (engineeringImages != null) {
+            for (String message : engineeringImages.missingRequiredForSnapshot(
+                    imageTypes, routeCategories, hasDies, hasStyles))
+                addBlocker(checks, blockers, "atlas", "atlas.required", message);
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("checks", checks);
+        result.put("blockers", blockers);
+        result.put("warnings", warnings);
+        return result;
+    }
+
+    private static boolean isSnapshotImageName(String name) {
+        String lower = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        return lower.matches(".*\\.(png|jpg|jpeg|webp|gif|bmp|svg)$");
     }
 
     private void addBlocker(ArrayNode checks, List<String> blockers, String tab, String key, String message) {
