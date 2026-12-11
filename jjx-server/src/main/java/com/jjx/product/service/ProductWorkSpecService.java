@@ -55,6 +55,7 @@ public class ProductWorkSpecService {
     @org.springframework.beans.factory.annotation.Autowired private AttachmentRefService draftRefs;
     @org.springframework.beans.factory.annotation.Autowired(required = false) private com.jjx.system.service.AttachmentDisplayNameService displayNames;
     @org.springframework.beans.factory.annotation.Autowired(required = false) private WorkSpecDraftRowService draftRows;
+    @org.springframework.beans.factory.annotation.Autowired(required = false) private org.springframework.jdbc.core.JdbcTemplate jdbc;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.system.service.AttachmentDocumentTypeService docTypes;
     @org.springframework.beans.factory.annotation.Autowired private AttachmentAccessService draftAccess;
     private static final Set<String> EMBOSS_KEYS = Set.of("setupHeight", "requiredHeight", "upperTemperature", "lowerTemperature", "pressTime", "holdTime");
@@ -92,7 +93,50 @@ public class ProductWorkSpecService {
                 return response(id, snapshot.toString());
             }
         }
+        if (raw == null || raw.isBlank()) return response(id, raw);
+        // 草稿返回时按 dieRowRefs.dieId 回填刀模台账当前库位；发布版本走上面的冻结快照，不经过这里。
+        ObjectNode spec = parse(raw);
+        if (enrichDieLocations(spec)) raw = spec.toString();
         return response(id, raw);
+    }
+
+    /** 按行级刀模关联补当前库位，只改返回体、不落库；查询失败保持原样。 */
+    private boolean enrichDieLocations(ObjectNode spec) {
+        if (jdbc == null) return false;
+        JsonNode refs = spec.path("dieRowRefs");
+        if (!refs.isObject() || refs.isEmpty()) return false;
+        Set<Long> dieIds = new java.util.LinkedHashSet<>();
+        refs.fields().forEachRemaining(entry -> {
+            long dieId = entry.getValue().path("dieId").asLong(0);
+            if (dieId > 0) dieIds.add(dieId);
+        });
+        if (dieIds.isEmpty()) return false;
+        String placeholders = String.join(",", java.util.Collections.nCopies(dieIds.size(), "?"));
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT die_id,location FROM engineering_die WHERE del_flag='0' AND die_id IN (" + placeholders + ")",
+                dieIds.toArray());
+        Map<Long, String> locations = new java.util.HashMap<>();
+        for (var row : rows) {
+            Object dieId = row.get("die_id");
+            if (dieId instanceof Number number)
+                locations.put(number.longValue(), Objects.toString(row.get("location"), ""));
+        }
+        if (locations.isEmpty()) return false;
+        ObjectNode dieLocation = spec.get("dieLocation") instanceof ObjectNode existing
+                ? existing
+                : spec.putObject("dieLocation");
+        boolean changed = false;
+        var entries = refs.fields();
+        while (entries.hasNext()) {
+            var entry = entries.next();
+            if (!(entry.getValue() instanceof ObjectNode ref)) continue;
+            String location = locations.get(ref.path("dieId").asLong(0));
+            if (location == null) continue;
+            dieLocation.put(entry.getKey(), location);
+            ref.put("location", location);
+            changed = true;
+        }
+        return changed;
     }
 
     /** 只有草稿（DRAFT 版本行）可编辑（dev-20261210-003）；旧模型（无草稿行服务）不拦。 */
