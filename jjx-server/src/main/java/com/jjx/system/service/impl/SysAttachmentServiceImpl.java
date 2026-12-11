@@ -18,9 +18,11 @@ import com.jjx.system.enums.AttachmentUploadState;
 import com.jjx.system.mapper.SysAttachmentMapper;
 import com.jjx.system.mapper.SysOperLogMapper;
 import com.jjx.system.service.ISysAttachmentService;
-import com.jjx.system.util.EmfPreviewRenderer;
+import com.jjx.system.service.DieDrawingFilePolicy;
+import com.jjx.system.service.DieDrawingPreviewService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,6 +60,8 @@ public class SysAttachmentServiceImpl extends ServiceImpl<SysAttachmentMapper, S
     private final SysAttachmentRefMapper attachmentRefMapper;
     private final ProductMapper productMapper;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+    @Autowired
+    private DieDrawingPreviewService dieDrawingPreviews;
     private final SysOperLogMapper sysOperLogMapper;
     private final ObjectMapper objectMapper;
     private final com.jjx.system.service.AttachmentAccessService attachmentAccess;
@@ -94,6 +98,7 @@ public class SysAttachmentServiceImpl extends ServiceImpl<SysAttachmentMapper, S
             ext = originalName.substring(originalName.lastIndexOf("."));
             if (!ext.matches("\\.[A-Za-z0-9]{1,12}")) ext = "";
         }
+        DieDrawingFilePolicy.check(category, bizType, originalName);
         String storedName = UUID.randomUUID().toString() + ext;
         String dateDir = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd"));
         String relativePath = bizType + File.separator + dateDir + File.separator + storedName;
@@ -127,8 +132,8 @@ public class SysAttachmentServiceImpl extends ServiceImpl<SysAttachmentMapper, S
         if (imageSize != null) { attachment.setImageWidth(imageSize[0]); attachment.setImageHeight(imageSize[1]); }
         // 刀模 EMF 原图：同一次上传派生 PNG 预览（file_role=ORIGINAL/PRINT + 同 drawing_no）。
         // 「刀模图纸」列表按 drawing_no 合并成一行：预览看 PNG、下载取 EMF（dev-20261210-007）。
-        boolean emfDieDrawing = "engineering_die".equals(bizType) && EmfPreviewRenderer.isEmf(originalName);
-        String drawingNo = emfDieDrawing ? "DIE-" + bizId + "-" + digestPrefix(attachment.getSha256()) : null;
+        boolean emfDieDrawing = "engineering_die".equals(bizType) && DieDrawingPreviewService.isEmf(originalName);
+        String drawingNo = emfDieDrawing ? DieDrawingPreviewService.drawingNo(bizId, attachment.getSha256()) : null;
         if (emfDieDrawing) {
             attachment.setFileRole("ORIGINAL");
             attachment.setDrawingNo(drawingNo);
@@ -138,7 +143,7 @@ public class SysAttachmentServiceImpl extends ServiceImpl<SysAttachmentMapper, S
         attachment.setUploadState(AttachmentUploadState.BOUND);
 
         save(attachment);
-        if (emfDieDrawing) createEmfPreview(attachment, Paths.get(fullPath), drawingNo);
+        if (emfDieDrawing) dieDrawingPreviews.createPreview(attachment, Paths.get(fullPath), drawingNo);
         // 附件回填日志 detail：同事务提交，保证流水可见（2026-08-28）
         attachToLatestOperLog(traceId, attachment);
         log.info("附件上传成功: id={}, bizType={}, bizId={}, file={}", attachment.getId(), bizType, bizId, originalName);
@@ -166,65 +171,6 @@ public class SysAttachmentServiceImpl extends ServiceImpl<SysAttachmentMapper, S
             return sb.toString();
         } catch (Exception e) {
             log.warn("计算附件 SHA-256 失败: {} ({})", path, e.getMessage());
-            return null;
-        }
-    }
-
-    /** 由 EMF 原图派生 PNG 预览；失败只记日志，原图上传照常成功（dev-20261210-007）。 */
-    private void createEmfPreview(SysAttachment original, Path originalPath, String drawingNo) {
-        try (InputStream in = Files.newInputStream(originalPath)) {
-            byte[] png = EmfPreviewRenderer.renderPng(in);
-            String dateDir = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd"));
-            String relativePath = original.getBizType() + File.separator + dateDir + File.separator
-                    + UUID.randomUUID() + ".png";
-            Path fullPath = Paths.get(uploadBasePath + File.separator + relativePath);
-            Path dir = fullPath.getParent();
-            if (dir != null) Files.createDirectories(dir);
-            Files.write(fullPath, png);
-            SysAttachment preview = new SysAttachment();
-            preview.setBizType(original.getBizType());
-            preview.setBizId(original.getBizId());
-            preview.setTraceId(original.getTraceId());
-            preview.setCategory(original.getCategory());
-            preview.setVersion(original.getVersion());
-            preview.setDrawingNo(drawingNo);
-            preview.setDrawingName(original.getFileName());
-            preview.setFileRole("PRINT");
-            preview.setFileName(previewFileName(original.getFileName()));
-            preview.setFilePath(relativePath);
-            preview.setFileSize((long) png.length);
-            preview.setFileType("image/png");
-            preview.setSha256(sha256OfBytes(png));
-            int[] size = com.jjx.system.util.ImageDimensions.read(fullPath);
-            if (size != null) { preview.setImageWidth(size[0]); preview.setImageHeight(size[1]); }
-            preview.setUploadState(AttachmentUploadState.BOUND);
-            save(preview);
-            log.info("EMF 预览生成成功: originalId={}, previewId={}, drawingNo={}",
-                    original.getId(), preview.getId(), drawingNo);
-        } catch (Exception e) {
-            log.warn("EMF 预览生成失败（原图保留）: attachmentId={}, file={}, err={}",
-                    original.getId(), original.getFileName(), e.getMessage());
-        }
-    }
-
-    private String previewFileName(String originalName) {
-        if (originalName == null || originalName.isBlank()) return "预览.png";
-        int dot = originalName.lastIndexOf('.');
-        return (dot > 0 ? originalName.substring(0, dot) : originalName) + "_预览.png";
-    }
-
-    private String digestPrefix(String sha256) {
-        return sha256 == null || sha256.isBlank()
-                ? UUID.randomUUID().toString().substring(0, 12) : sha256.substring(0, 12);
-    }
-
-    private String sha256OfBytes(byte[] data) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(data);
-            StringBuilder sb = new StringBuilder(digest.length * 2);
-            for (byte b : digest) sb.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
-            return sb.toString();
-        } catch (Exception e) {
             return null;
         }
     }

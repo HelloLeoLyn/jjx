@@ -40,6 +40,8 @@ public class AttachmentRefService {
     private final AttachmentDisplayNameService displayNames;
     private final JdbcTemplate jdbc;
     @Autowired
+    private DieDrawingPreviewService dieDrawingPreviews;
+    @Autowired
     private AttachmentRefOperationLogRecorder operationLogs;
 
     @Transactional(rollbackFor = Exception.class)
@@ -104,6 +106,7 @@ public class AttachmentRefService {
                 file.getId());
             recordAdded(source, request.getSourceId(), traceId, draft.getId(), file,
                 productId, productCode);
+            bindDieDrawing(source, request.getSourceId(), file);
             return draft.getId();
         }
         SysAttachmentRef ref = new SysAttachmentRef();
@@ -118,7 +121,21 @@ public class AttachmentRefService {
             file.getUploadState() == AttachmentUploadState.LEGACY ? AttachmentUploadState.LEGACY.name() : AttachmentUploadState.BOUND.name(), file.getId());
         recordAdded(source, request.getSourceId(), traceId, ref.getId(), file,
             productId, productCode);
+        bindDieDrawing(source, request.getSourceId(), file);
         return ref.getId();
+    }
+
+    /**
+     * 刀模图纸（dev-20261211-024）：预上传时还没有 dieId，绑定后补业务归属并派生 EMF 预览。
+     * biz_type/biz_id 是兼容投影——刀模图纸列表与产品工程图仍按它读取，删除时按引用解除。
+     */
+    private void bindDieDrawing(String source, Long sourceId, SysAttachment file) {
+        if (!DieDrawingFilePolicy.SOURCE.equals(source)) return;
+        DieDrawingFilePolicy.check(DieDrawingFilePolicy.CATEGORY, source, file.getFileName());
+        file.setBizType(source);
+        file.setBizId(sourceId);
+        jdbc.update("UPDATE sys_attachment SET biz_type=?,biz_id=? WHERE id=?", source, sourceId, file.getId());
+        dieDrawingPreviews.ensurePreview(file, sourceId);
     }
 
     public List<SysAttachmentRef> list(String source, Long id) {

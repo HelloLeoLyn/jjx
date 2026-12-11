@@ -379,6 +379,43 @@
           ><div class="muted">
             机种与产品一对一：未建档的机种不出现在这里，请先到产品档案建产品，再回来关联。
           </div></el-form-item
+        ><el-form-item label="刀模图纸">
+          <div v-if="!canUploadDieFile" class="muted">
+            上传图纸需要「工程资源编辑」和「刀模图纸编辑」两项权限。
+          </div>
+          <div v-else class="die-file-area">
+            <el-upload
+              :show-file-list="false"
+              :http-request="uploadDieFile"
+              :before-upload="beforeDieFileUpload"
+              multiple
+              accept=".emf,.pdf,.dwg,.png,.jpg,.jpeg"
+            >
+              <el-button size="small" type="primary" :loading="dieFileUploading"
+                >选择文件</el-button
+              >
+            </el-upload>
+            <ul v-if="diePendingFiles.length" class="die-file-list">
+              <li v-for="file in diePendingFiles" :key="file.uid">
+                <span class="die-file-name">{{ file.name }}</span>
+                <span class="muted">{{ dieFileStatusText(file) }}</span>
+                <el-button
+                  v-if="file.status === 'error'"
+                  link
+                  type="primary"
+                  @click="retryDieFile(file)"
+                  >重试</el-button
+                >
+                <el-button link type="danger" @click="removeDieFile(file)">移除</el-button>
+              </li>
+            </ul>
+            <div class="muted">
+              支持 EMF、PDF、DWG、PNG、JPG，单个不超过 10MB；选完立即上传，保存时关联到刀模。
+            </div>
+            <div v-if="dieExistingFiles.length" class="muted">
+              已有图纸：{{ dieExistingFiles.map((f) => f.fileName).join('、') }}（在列表「图纸」中管理）
+            </div>
+          </div></el-form-item
       ></el-form>
       <template #footer
         ><el-button @click="dieVisible = false">取消</el-button
@@ -598,6 +635,8 @@ import { download } from '@/utils/format'
 import { engineeringResourceApi as api } from '@/api/engineering/resource'
 import { searchProduct } from '@/api/product'
 import { attachmentApi } from '@/api/system/attachment'
+import { attachmentRefApi } from '@/api/system/attachmentRef'
+import { hasPermi } from '@/directives'
 import {
   DieActionEnum,
   DieStatusEnum,
@@ -669,6 +708,102 @@ const dieForm = reactive<any>({ machineModels: [] }),
   linkRows = ref<any[]>([]),
   linkSelected = ref<number[]>([]),
   linkSaving = ref(false)
+/** 刀模图纸（dev-20261211-024）：选完即预上传（临时附件），保存建单后按 die_id 关联。 */
+interface DiePendingFile {
+  uid: number
+  name: string
+  raw: File
+  requestKey: string
+  attachmentId: number | null
+  progress: number
+  status: 'uploading' | 'done' | 'error'
+  error?: string
+}
+const DIE_DRAWING_EXTENSIONS = ['emf', 'pdf', 'dwg', 'png', 'jpg', 'jpeg']
+const diePendingFiles = ref<DiePendingFile[]>([])
+const dieExistingFiles = ref<any[]>([])
+const dieFileUploading = ref(false)
+const canUploadDieFile = computed(
+  () => hasPermi('engineering:resource:edit') && hasPermi('engineering:die-resource:edit')
+)
+function dieFileExtension(name: string) {
+  const dot = name.lastIndexOf('.')
+  return dot < 0 ? '' : name.slice(dot + 1).toLowerCase()
+}
+function dieFileRequestKey() {
+  return `die-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+}
+function dieFileStatusText(file: DiePendingFile) {
+  if (file.status === 'done') return '已上传'
+  if (file.status === 'error') return file.error || '上传失败'
+  return `上传中 ${file.progress}%`
+}
+function syncDieFileUploading() {
+  dieFileUploading.value = diePendingFiles.value.some((f) => f.status === 'uploading')
+}
+function beforeDieFileUpload(file: File) {
+  if (!canUploadDieFile.value) return false
+  if (file.size > 10 * 1024 * 1024) {
+    ElMessage.warning('单个文件不能超过 10MB')
+    return false
+  }
+  if (!DIE_DRAWING_EXTENSIONS.includes(dieFileExtension(file.name))) {
+    ElMessage.warning('刀模图纸仅支持 EMF、PDF、DWG、PNG、JPG 格式')
+    return false
+  }
+  diePendingFiles.value.push({
+    uid: (file as any).uid ?? Date.now(),
+    name: file.name,
+    raw: file,
+    requestKey: dieFileRequestKey(),
+    attachmentId: null,
+    progress: 0,
+    status: 'uploading',
+  })
+  syncDieFileUploading()
+  return true
+}
+async function startDieFileUpload(item: DiePendingFile) {
+  item.status = 'uploading'
+  item.error = undefined
+  item.progress = 0
+  syncDieFileUploading()
+  try {
+    // 同一 requestKey 重传幂等：重试不会在服务端留下第二份临时文件。
+    const res: any = await attachmentRefApi.tempUpload(
+      item.raw,
+      item.requestKey,
+      (percent) => {
+        item.progress = percent
+      },
+      { category: 'DIE_DRAWING' }
+    )
+    const attachmentId = Number(res?.data)
+    if (!attachmentId) throw new Error(res?.msg || '上传失败')
+    item.attachmentId = attachmentId
+    item.status = 'done'
+    item.progress = 100
+  } catch (e: any) {
+    item.status = 'error'
+    item.error = e?.message || '上传失败'
+  } finally {
+    syncDieFileUploading()
+  }
+}
+async function uploadDieFile(options: any) {
+  const raw = options.file as File
+  const item =
+    diePendingFiles.value.find((f) => f.uid === (raw as any).uid) ||
+    diePendingFiles.value[diePendingFiles.value.length - 1]
+  if (item) await startDieFileUpload(item)
+}
+function retryDieFile(item: DiePendingFile) {
+  void startDieFileUpload(item)
+}
+function removeDieFile(item: DiePendingFile) {
+  diePendingFiles.value = diePendingFiles.value.filter((f) => f !== item)
+  syncDieFileUploading()
+}
 const actionForm = reactive<any>({
     actionType: DieActionEnum.REPAIR.value,
     description: '',
@@ -959,6 +1094,15 @@ async function openDie(row?: any) {
           machineModels: [],
         }
   )
+  diePendingFiles.value = []
+  dieExistingFiles.value = []
+  if (row) {
+    try {
+      dieExistingFiles.value = dataOf(await attachmentApi.list('engineering_die', row.die_id))
+    } catch {
+      dieExistingFiles.value = []
+    }
+  }
   dieVisible.value = true
 }
 /** 有效筛选：''=全部，'1'=有效，'0'=待关联。 */
@@ -970,10 +1114,51 @@ async function saveDie() {
     ElMessage.warning('请先选择已建档产品（机种号）；未建档机种请先在产品档案建产品')
     return
   }
-  await api.saveDie(dieForm)
-  ElMessage.success('已保存')
+  if (diePendingFiles.value.some((f) => f.status === 'uploading')) {
+    ElMessage.warning('文件正在上传，请稍候再保存')
+    return
+  }
+  const res: any = await api.saveDie(dieForm)
+  const dieId = Number(dieForm.dieId || dataOf(res))
+  const ready = diePendingFiles.value.filter((f) => f.status === 'done' && f.attachmentId)
+  let failed = diePendingFiles.value.length - ready.length
+  for (const file of ready) {
+    try {
+      await attachmentRefApi.createRef({
+        attachmentId: file.attachmentId as number,
+        sourceType: 'engineering_die',
+        sourceId: dieId,
+      })
+    } catch {
+      failed += 1
+    }
+  }
+  dieForm.dieId = dieId
+  if (failed > 0) {
+    // 刀模已保存不回退：文件可在「图纸」抽屉重传（4A）。
+    ElMessage.warning(`刀模已保存；${failed} 个文件未关联，可在「图纸」中重传`)
+  } else {
+    ElMessage.success(diePendingFiles.value.length ? '已保存并关联图纸' : '已保存')
+  }
+  if (ready.length) await warnDuplicateDieDrawings(dieId)
   dieVisible.value = false
   load()
+}
+/** 重复图纸只提示不阻断（3B）：按 SHA-256 判断本刀模是否已存在同内容图纸。 */
+async function warnDuplicateDieDrawings(dieId: number) {
+  try {
+    const rows = dataOf(await attachmentRefApi.listRefs('engineering_die', dieId)) as any[]
+    const counts = new Map<string, number>()
+    for (const row of rows) {
+      if (row?.sha256) counts.set(row.sha256, (counts.get(row.sha256) || 0) + 1)
+    }
+    const groups = [...counts.values()].filter((count) => count > 1).length
+    if (groups) {
+      ElMessage.warning(`本刀模有 ${groups} 组内容相同的图纸（按 SHA-256），请确认是否重复上传`)
+    }
+  } catch {
+    // 重复提示是附加信息；查询失败不影响已经完成的关联。
+  }
 }
 let actionRequest = 0
 async function openAction(row: any) {
@@ -1252,6 +1437,26 @@ onBeforeUnmount(() => {
   color: #e6a23c;
   font-size: 12px;
   line-height: 20px;
+}
+.die-file-area {
+  width: 100%;
+}
+.die-file-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.die-file-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  line-height: 26px;
+}
+.die-file-name {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .usage-head {
   display: flex;

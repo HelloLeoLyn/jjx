@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import ResourcePage from '../index.vue'
+vi.mock('@/directives', () => ({ hasPermi: () => true, hasRole: () => true }))
+vi.mock('@/api/system/attachment', () => ({ attachmentApi: { list: vi.fn().mockResolvedValue({ data: [] }), upload: vi.fn(), downloadUrl: () => '', remove: vi.fn() } }))
 const mocks=vi.hoisted(()=>({
   api:{dies:vi.fn(),frames:vi.fn(),importDieRegister:vi.fn(),products:vi.fn(),saveDie:vi.fn()},
   message:{error:vi.fn(),success:vi.fn(),warning:vi.fn()},

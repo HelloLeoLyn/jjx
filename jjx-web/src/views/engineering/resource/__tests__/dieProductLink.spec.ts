@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import ResourcePage from '../index.vue'
+vi.mock('@/directives', () => ({ hasPermi: () => true, hasRole: () => true }))
 import { DieStatusEnum } from '@/enums/engineering/resource'
 
 const mocks = vi.hoisted(() => ({

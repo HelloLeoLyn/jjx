@@ -18,6 +18,7 @@ export type AttachmentSourceType =
   | 'purchase_order'
   | 'production_order'
   | 'material'
+  | 'engineering_die'
 
 /** 引用行（GET /refs 返回；主键 refId）
  *  末尾三个文件元数据由后端 refs 查询链路回填（只读展示字段，不落库、不参与引用唯一性） */

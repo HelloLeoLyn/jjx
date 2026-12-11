@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { shallowMount } from '@vue/test-utils'
 import ResourcePage from '../index.vue'
+vi.mock('@/directives', () => ({ hasPermi: () => true, hasRole: () => true }))
 
 const api = vi.hoisted(() => ({
   frames: vi.fn().mockResolvedValue({ data: { records: [], total: 0 } }),

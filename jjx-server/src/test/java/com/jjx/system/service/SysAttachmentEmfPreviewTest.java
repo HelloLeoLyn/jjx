@@ -56,6 +56,9 @@ class SysAttachmentEmfPreviewTest {
                 attachmentRefs, customerDocuments);
         ReflectionTestUtils.setField(service, "baseMapper", attachmentMapper);
         ReflectionTestUtils.setField(service, "uploadBasePath", uploadRoot.toString());
+        var previews = new DieDrawingPreviewService(attachmentMapper, jdbcTemplate);
+        ReflectionTestUtils.setField(previews, "uploadBasePath", uploadRoot.toString());
+        ReflectionTestUtils.setField(service, "dieDrawingPreviews", previews);
     }
 
     @Test

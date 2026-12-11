@@ -106,6 +106,8 @@ public class AttachmentLifecycleService {
         }
         String name = input.getOriginalFilename();
         if (name == null || name.isBlank() || name.length() > 255) throw new BusinessException("文件名无效");
+        // 刀模图纸类型白名单（dev-20261211-024）：预上传在写盘前拒绝，避免留下无法关联的临时文件。
+        DieDrawingFilePolicy.check(meta.category(), null, name);
         Path root = Paths.get(uploadBasePath).toAbsolutePath().normalize();
         String relative = "attachment-temp/" + UUID.randomUUID() + ".bin";
         Path target = root.resolve(relative);
