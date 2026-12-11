@@ -20,6 +20,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 @RestController
@@ -92,6 +93,17 @@ public class ProductWorkSpecController {
         return Result.success(service.saveCustomerPrint(productId, dto.revision(), dto.attachmentIds()));
     }
     public record CustomerPrintDTO(@NotBlank String revision, @Size(max = 1000) java.util.List<Long> attachmentIds) {}
+
+    /**
+     * 工程图片页就地改附件元数据（任务码 dev-20261211-022）：只改当前草稿清单中该附件的资料类型/打印标记。
+     * /attachments/print 供「是否打印」切换（body { attachmentId, print }）；/attachments/meta 可同时带 documentType。
+     */
+    @PutMapping({"/attachments/meta", "/attachments/print"})
+    @SaCheckPermission(value = {"engineering:spec:edit", "engineering:drawing:edit"}, mode = SaMode.OR)
+    public Result<ObjectNode> saveAttachmentMeta(@PathVariable Long productId, @Validated @RequestBody AttachmentMetaDTO dto) {
+        return Result.success(service.saveImageAttachmentMeta(productId, dto.attachmentId(), dto.documentType(), dto.print()));
+    }
+    public record AttachmentMetaDTO(@NotNull Long attachmentId, @Size(max = 100) String documentType, Boolean print) {}
 
     @PutMapping
     @SaCheckPermission("engineering:spec:edit")

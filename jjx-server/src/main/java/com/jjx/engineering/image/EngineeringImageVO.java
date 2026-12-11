@@ -14,5 +14,7 @@ public record EngineeringImageVO(
         Integer height,
         String fileType,
         boolean image,
-        String createdAt) {
+        String createdAt,
+        /* 作业规范草稿附件清单的打印标记；其它来源/不在清单内为 null（dev-20261211-022）。 */
+        Boolean print) {
 }

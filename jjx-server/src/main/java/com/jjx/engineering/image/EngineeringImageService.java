@@ -1,6 +1,9 @@
 package com.jjx.engineering.image;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.product.mapper.ProductWorkSpecMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -26,6 +29,8 @@ public class EngineeringImageService {
     private static final String TYPE_DIE = "ENG_DIE";
 
     private final EngineeringImageQuery query;
+    private final ProductWorkSpecMapper workSpecMapper;
+    private final ObjectMapper json;
 
     public Map<String, Object> list(Long productId, String documentType, String source,
                                     String keyword, Integer pageNum, Integer pageSize) {
@@ -109,6 +114,8 @@ public class EngineeringImageService {
                     Objects.toString(att.get("fileType"), ""), Objects.toString(att.get("createdAt"), ""), 4, null));
         }
 
+        // 作业规范来源行的打印标记来自草稿附件清单；其它来源不读（VO 上为 null）。
+        Map<Long, Boolean> printFlags = draftPrintFlags(productId);
         String typeFilter = trim(documentType);
         String sourceFilter = trim(source);
         String word = trim(keyword).toLowerCase(Locale.ROOT);
@@ -127,7 +134,8 @@ public class EngineeringImageService {
             rows.add(new EngineeringImageVO(row.id, row.name, row.type, label, row.source,
                     sourceLabel(row.source), row.assocNo, row.size, row.width, row.height, row.fileType,
                     isImage(row.fileType, row.name),
-                    row.createdAt));
+                    row.createdAt,
+                    "work_spec".equals(row.source) ? printFlags.get(row.id) : null));
         }
         rows.sort(Comparator.comparingInt((EngineeringImageVO row) -> priority(row.sourceType()))
                 .thenComparing(EngineeringImageVO::assocNo, Comparator.nullsLast(String::compareTo))
@@ -259,6 +267,27 @@ public class EngineeringImageService {
         String subType = Objects.toString(rule.get("subTypeName"), "");
         if (!category.isBlank() && !subType.isBlank()) return category + "·" + subType;
         return Objects.toString(rule.get("label"), Objects.toString(rule.get("itemKey"), ""));
+    }
+
+    /** 作业规范草稿附件清单：attachmentId → 是否打印；不在清单内的附件不返回（行上为 null）。 */
+    private Map<Long, Boolean> draftPrintFlags(Long productId) {
+        String raw = workSpecMapper.readDraft(productId);
+        if (raw == null || raw.isBlank()) return Map.of();
+        try {
+            JsonNode entries = json.readTree(raw).path("draftAttachments");
+            if (!entries.isArray()) return Map.of();
+            Map<Long, Boolean> flags = new LinkedHashMap<>();
+            for (JsonNode entry : entries) {
+                JsonNode id = entry.path("attachmentId");
+                if (!id.isNumber()) continue;
+                JsonNode print = entry.get("print");
+                flags.put(id.asLong(), print == null || print.isNull() ? Boolean.TRUE : print.asBoolean());
+            }
+            return flags;
+        } catch (Exception e) {
+            // 草稿 JSON 异常不阻断图片列表：打印列退化为「—」。
+            return Map.of();
+        }
     }
 
     private Map<Long, Map<String, Object>> attachmentMeta(List<Long> ids) {

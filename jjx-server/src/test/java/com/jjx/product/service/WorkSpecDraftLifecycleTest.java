@@ -662,4 +662,38 @@ class WorkSpecDraftLifecycleTest {
         assertEquals(0, cleared.path("dieRefs").size());
         assertEquals("工程甲", cleared.path("notApplicable").path("atlas").path("by").asText());
     }
+
+    /** dev-20261211-022：工程图片页就地改打印/资料类型，只动目标行并同步引用。 */
+    @Test void imageAttachmentMetaUpdateOnlyTouchesTargetRow() {
+        save(11L, 12L);
+        var refMapper = (SysAttachmentRefMapper) ReflectionTestUtils.getField(drafts, "attachmentRefs");
+        var workSpecRef = new SysAttachmentRef();
+        workSpecRef.setId(111L); workSpecRef.setAttachmentId(11L);
+        workSpecRef.setSourceType("work_spec"); workSpecRef.setSourceId(1L);
+        workSpecRef.setRefState("active"); workSpecRef.setDocumentType("ENG_STR"); workSpecRef.setSortOrder(0);
+        when(refMapper.selectList(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
+                .thenReturn(List.of(workSpecRef));
+        when(mapper.engineeringType("ENG_PNL_PM")).thenReturn(1);
+        var refs = (AttachmentRefService) ReflectionTestUtils.getField(drafts, "draftRefs");
+
+        // 单测没有 Sa-Token 上下文：按「无 drawing:edit」处理，走制定负责人路径。
+        try (MockedStatic<cn.dev33.satoken.stp.StpUtil> permissions =
+                     mockStatic(cn.dev33.satoken.stp.StpUtil.class)) {
+            permissions.when(() -> cn.dev33.satoken.stp.StpUtil.hasPermission(anyString())).thenReturn(false);
+
+            // 只关打印：目标行 false，另一行仍是 true，引用不动。
+            ObjectNode afterPrint = tx.execute(status -> drafts.saveImageAttachmentMeta(1L, 12L, null, false));
+            assertEquals(Boolean.FALSE, afterPrint.path("draftAttachments").get(1).path("print").asBoolean());
+            assertEquals(Boolean.TRUE, afterPrint.path("draftAttachments").get(0).path("print").asBoolean());
+            verify(refs, never()).updateAutoNamed(anyLong(), any());
+
+            // 只改类型：清单与引用类型同步，另一行的打印标记不被覆盖。
+            ObjectNode afterType = tx.execute(status -> drafts.saveImageAttachmentMeta(1L, 11L, "ENG_PNL_PM", null));
+            assertEquals("ENG_PNL_PM", afterType.path("draftAttachments").get(0).path("documentType").asText());
+            assertEquals("ENG_PNL_PM",
+                    db.queryForObject("SELECT document_type FROM draft_ref WHERE attachment_id=11", String.class));
+            verify(refs).updateAutoNamed(eq(111L), any());
+            assertEquals(Boolean.FALSE, afterType.path("draftAttachments").get(1).path("print").asBoolean());
+        }
+    }
 }

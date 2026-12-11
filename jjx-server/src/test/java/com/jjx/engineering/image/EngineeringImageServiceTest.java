@@ -1,5 +1,7 @@
 package com.jjx.engineering.image;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jjx.product.mapper.ProductWorkSpecMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -50,7 +52,7 @@ class EngineeringImageServiceTest {
                         "refSource", "work_spec", "fileName", "正视图.pdf", "fileType", "application/pdf")));
         when(query.styles(7L)).thenReturn(List.of());
         when(query.dies(7L, "M1")).thenReturn(List.of());
-        EngineeringImageService service = new EngineeringImageService(query);
+        EngineeringImageService service = new EngineeringImageService(query, mock(ProductWorkSpecMapper.class), new ObjectMapper());
 
         Map<String, Object> filtered = service.list(7L, "ENG_DIE", null, null, 1, 20);
         assertEquals(0, filtered.get("total"));
@@ -73,7 +75,7 @@ class EngineeringImageServiceTest {
                         "refSource", "work_spec", "fileName", "结构图.png", "fileType", "image/png")));
         when(query.styles(7L)).thenReturn(List.of());
         when(query.dies(7L, "M1")).thenReturn(List.of());
-        EngineeringImageService service = new EngineeringImageService(query);
+        EngineeringImageService service = new EngineeringImageService(query, mock(ProductWorkSpecMapper.class), new ObjectMapper());
 
         Map<String, Object> result = service.list(7L, null, null, null, 1, 20);
         // 产品没有上线组：上线印刷主图不提示，只剩爆炸图。
@@ -120,7 +122,7 @@ class EngineeringImageServiceTest {
                         "refSource", "work_spec", "fileName", "结构图.png", "fileType", "image/png")));
         when(query.styles(7L)).thenReturn(List.of());
         when(query.dies(7L, "M1")).thenReturn(List.of());
-        EngineeringImageService service = new EngineeringImageService(query);
+        EngineeringImageService service = new EngineeringImageService(query, mock(ProductWorkSpecMapper.class), new ObjectMapper());
 
         Map<String, Object> result = service.list(7L, null, null, null, 1, 20);
 
@@ -143,7 +145,7 @@ class EngineeringImageServiceTest {
         when(query.styles(7L)).thenReturn(List.of());
         // 刀模设计组“存在”看产品是否关联刀模（hasDies），与组内是否有图无关。
         when(query.dies(7L, "M1")).thenReturn(List.of(Map.of("dieId", 5L, "dieNo", "D1")));
-        EngineeringImageService service = new EngineeringImageService(query);
+        EngineeringImageService service = new EngineeringImageService(query, mock(ProductWorkSpecMapper.class), new ObjectMapper());
 
         Map<String, Object> result = service.list(7L, null, null, null, 1, 20);
 
@@ -167,11 +169,44 @@ class EngineeringImageServiceTest {
                         "refSource", "work_spec", "fileName", "正面刀锋图.png", "fileType", "image/png")));
         when(query.styles(7L)).thenReturn(List.of());
         when(query.dies(7L, "M1")).thenReturn(List.of(Map.of("dieId", 5L, "dieNo", "D1")));
-        EngineeringImageService service = new EngineeringImageService(query);
+        EngineeringImageService service = new EngineeringImageService(query, mock(ProductWorkSpecMapper.class), new ObjectMapper());
 
         Map<String, Object> result = service.list(7L, null, null, null, 1, 20);
 
         assertEquals(List.of(), result.get("missingRequired"));
         assertEquals(List.of(), result.get("missingOptional"));
+    }
+
+    /** dev-20261211-022：作业规范来源读草稿清单 print，其它来源为 null。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void workSpecRowsCarryDraftPrintFlag() {
+        EngineeringImageQuery query = mock(EngineeringImageQuery.class);
+        when(query.product(7L)).thenReturn(Map.of("productId", 7L, "productCode", "P7", "machineModel", "M1"));
+        when(query.documentTypes()).thenReturn(List.of(
+                rule("ENG_STR", "结构图", 8, "REQUIRED", "WORK_SPEC", null)));
+        when(query.routeCategories(7L)).thenReturn(List.of());
+        when(query.refs(7L)).thenReturn(List.of(
+                Map.of("attachmentId", 1L, "documentType", "ENG_STR", "refSource", "work_spec",
+                        "fileName", "结构图.png", "fileType", "image/png"),
+                Map.of("attachmentId", 2L, "documentType", "ENG_STR", "refSource", "work_spec",
+                        "fileName", "色版.png", "fileType", "image/png")));
+        when(query.styles(7L)).thenReturn(List.of());
+        when(query.dies(7L, "M1")).thenReturn(List.of(Map.of("dieId", 5L, "dieNo", "D1")));
+        when(query.attachmentsByBiz("engineering_die", List.of(5L))).thenReturn(List.of(
+                Map.of("id", 3L, "bizId", 5L, "fileName", "刀模.png", "fileType", "image/png")));
+        ProductWorkSpecMapper workSpecMapper = mock(ProductWorkSpecMapper.class);
+        when(workSpecMapper.readDraft(7L)).thenReturn(
+                "{\"draftAttachments\":[{\"attachmentId\":1,\"print\":false},{\"attachmentId\":2}]}");
+        EngineeringImageService service = new EngineeringImageService(query, workSpecMapper, new ObjectMapper());
+
+        Map<String, Object> result = service.list(7L, null, null, null, 1, 20);
+        Map<Long, Boolean> prints = new LinkedHashMap<>();
+        for (EngineeringImageVO row : (List<EngineeringImageVO>) result.get("rows"))
+            prints.put(row.attachmentId(), row.print());
+        // 显式 false 保留；清单里缺 print 的按现有默认 true；刀模台账来源没有清单标记。
+        assertEquals(Boolean.FALSE, prints.get(1L));
+        assertEquals(Boolean.TRUE, prints.get(2L));
+        assertEquals(null, prints.get(3L));
     }
 }

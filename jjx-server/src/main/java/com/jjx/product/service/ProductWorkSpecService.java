@@ -744,6 +744,93 @@ public class ProductWorkSpecService {
         return response(id, mapper.read(id));
     }
 
+    /**
+     * 工程图片页就地改附件元数据（任务码 dev-20261211-022）：只动当前草稿清单里的这一行。
+     * 打印只改清单标记；资料类型同时更新引用（展示名按作业规范自动命名规则重排），避免清单与引用类型不一致。
+     * 不经过整单保存，避免图片页覆盖正文；权限沿用图片维护（engineering:drawing:edit）或制定负责人。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public ObjectNode saveImageAttachmentMeta(Long id, Long attachmentId, String documentType, Boolean print) {
+        return AttachmentRefOperationLogRecorder.withModule(WORK_SPEC_MODULE,
+                () -> doSaveImageAttachmentMeta(id, attachmentId, documentType, print));
+    }
+
+    private ObjectNode doSaveImageAttachmentMeta(Long id, Long attachmentId, String documentType, Boolean print) {
+        if (attachmentId == null || attachmentId <= 0) throw new BusinessException("请选择工程图片");
+        if (documentType == null && print == null) throw new BusinessException("没有需要保存的修改");
+        requireDraftRow(id);
+        String previous = raw(lock(id));
+        ObjectNode before = parse(previous);
+        // 与作业规范保存同口径：待审核期间草稿只读，已定版需先升级。
+        if (before.hasNonNull("pendingVersionId"))
+            throw new BusinessException("作业规范已提交审核，审核通过前不能修改草稿附件");
+        boolean imageMaintenance = cn.dev33.satoken.stp.StpUtil.hasPermission("engineering:drawing:edit");
+        if (imageMaintenance) {
+            if (before.hasNonNull("finalizedVersionId")) throw new BusinessException("作业规范已定版，请先升级新版本");
+        } else requireOwner(before);
+        ObjectNode next = before.deepCopy();
+        ObjectNode entry = null;
+        for (JsonNode item : next.path("draftAttachments"))
+            if (item.isObject() && item.path("attachmentId").asLong() == attachmentId) {
+                entry = (ObjectNode) item;
+                break;
+            }
+        if (entry == null) throw new BusinessException("该图片不在作业规范草稿附件清单中");
+        boolean changed = false;
+        if (documentType != null) {
+            String type = documentType.trim();
+            if (type.isEmpty()) throw new BusinessException("请选择资料类型");
+            if (!Objects.equals(type, entry.path("documentType").asText(""))) {
+                if (mapper.engineeringType(type) == 0) throw new BusinessException("工程图集只能使用工程技术资料类型");
+                SysAttachmentRef ref = workSpecDraftRef(id, attachmentId);
+                if (ref == null) throw new BusinessException("该图片不在作业规范草稿中");
+                AttachmentRefMetadataDTO meta = new AttachmentRefMetadataDTO();
+                meta.setDocumentType(type);
+                meta.setRemark(ref.getRemark());
+                meta.setSortOrder(ref.getSortOrder());
+                // 图片维护入口只有 engineering:drawing:edit：复用保存草稿的上下文，不额外放宽其它来源权限。
+                boolean contextStarted = imageMaintenance
+                        && !com.jjx.common.context.ImageMaintenanceContext.active();
+                if (contextStarted) com.jjx.common.context.ImageMaintenanceContext.begin();
+                try {
+                    draftRefs.updateAutoNamed(ref.getId(), meta);
+                } finally {
+                    if (contextStarted) com.jjx.common.context.ImageMaintenanceContext.end();
+                }
+                entry.put("documentType", type);
+                changed = true;
+            }
+        }
+        if (print != null) {
+            boolean nextPrint = print;
+            boolean oldPrint = entry.path("print").asBoolean(true);
+            if (oldPrint != nextPrint) {
+                if (nextPrint) {
+                    SysAttachment file = attachments.selectActiveForUpdate(attachmentId);
+                    if (file == null) throw new BusinessException("附件不存在或已删除");
+                    if (!previewable(file)) throw new BusinessException("打印清单只能选择图片或PDF");
+                }
+                entry.put("print", nextPrint);
+                changed = true;
+            }
+        }
+        if (!changed) return response(id, previous);
+        beginEdit(before, next);
+        // 类型变化会重排展示名；清单中的展示名缓存按引用结果刷新，避免与引用不一致。
+        syncDraftAttachmentNames(next, draftFilesById(id));
+        mapper.write(id, next.toString());
+        recordOperation(id, "修改工程图片资料", before, next);
+        return response(id, mapper.read(id));
+    }
+
+    /** 当前草稿清单对应的 work_spec 引用；历史 product 引用不在图片页就地维护范围。 */
+    private SysAttachmentRef workSpecDraftRef(Long productId, Long attachmentId) {
+        List<SysAttachmentRef> refs = attachmentRefs.selectList(new QueryWrapper<SysAttachmentRef>()
+                .eq("attachment_id", attachmentId).eq("source_type", "work_spec").eq("source_id", productId)
+                .orderByAsc("id"));
+        return refs.stream().filter(ref -> !"draft".equals(ref.getRefState())).findFirst().orElse(null);
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public ObjectNode saveColorCheck(Long id, ColorCheckDTO dto) {
         requireDraftRow(id);

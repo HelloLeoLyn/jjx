@@ -225,9 +225,42 @@
                       </div>
                     </template>
                   </el-table-column>
-                  <el-table-column label="类型" width="96">
+                  <el-table-column label="类型" width="188">
                     <template #default="{ row }">
-                      <el-tag size="small" type="info">{{ row.documentTypeLabel }}</el-tag>
+                      <EngineeringImageTypeSelect
+                        v-if="canEditRecordType(row)"
+                        :model-value="row.documentType || ''"
+                        :types="editableTypes"
+                        :available-groups="availableGroups"
+                        :clearable="false"
+                        placeholder="未分类"
+                        :disabled="savingAttachmentId === row.attachmentId"
+                        @update:model-value="(value) => changeDocumentType(row, value)"
+                      />
+                      <!-- 有维护权限但该行不能就地改（台账来源/不在草稿清单）：保留下拉形态置灰。 -->
+                      <EngineeringImageTypeSelect
+                        v-else-if="canEditRecords && editableTypes.length"
+                        :model-value="row.documentType || ''"
+                        :types="editableTypes"
+                        :available-groups="availableGroups"
+                        :clearable="false"
+                        placeholder="未分类"
+                        disabled
+                      />
+                      <el-tag v-else size="small" type="info">{{ row.documentTypeLabel }}</el-tag>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="是否打印" width="86" align="center">
+                    <template #default="{ row }">
+                      <el-checkbox
+                        v-if="canEditRecordPrint(row)"
+                        :model-value="row.print === true"
+                        :disabled="savingAttachmentId === row.attachmentId"
+                        @update:model-value="(value) => changePrint(row, value === true)"
+                      />
+                      <span v-else class="print-state" :class="{ muted: row.print == null }">{{
+                        row.print == null ? '—' : row.print ? '是' : '否'
+                      }}</span>
                     </template>
                   </el-table-column>
                   <el-table-column
@@ -295,7 +328,11 @@ import ProductSelector from '@/components/Selector/ProductSelector.vue'
 import EngineeringDrawingLibrary from '../drawing/components/EngineeringDrawingLibrary.vue'
 import { attachmentApi } from '@/api/system/attachment'
 import { engineeringImageApi, type EngineeringImage } from '@/api/engineering/images'
+import { attachmentRefApi, type AttachmentDocumentTypeItem } from '@/api/system/attachmentRef'
+import { typeBelongsToCategory } from '@/components/attachment/useAttachmentDocTypes'
+import EngineeringImageTypeSelect from '@/components/engineering/EngineeringImageTypeSelect.vue'
 import { useImageThumbnails } from '@/composables/useImageThumbnails'
+import { useUserStore } from '@/store/modules/user'
 
 defineOptions({ name: 'EngineeringImages' })
 // 作业规范页签切回时重新拉取（dev-20261211-005）：避免上传结构图后仍显示旧的缺项红条。
@@ -345,6 +382,26 @@ const types = ref<{ value: string; label: string; hidden?: boolean; legacy?: boo
 const missingRequired = ref<string[]>([])
 const missingOptional = ref<string[]>([])
 const visibleTypes = computed(() => types.value.filter((type) => !type.hidden && !type.legacy))
+const user = useUserStore()
+const docTypeTree = ref<AttachmentDocumentTypeItem[]>([])
+const savingAttachmentId = ref<number | null>(null)
+/** 行内改类型/打印沿用图片维护权限；owner 模式的只读由父级 viewOnly 兜底。 */
+const canEditRecords = computed(
+  () =>
+    !viewOnly.value &&
+    (user.hasPermission('engineering:drawing:edit') ||
+      user.hasPermission('engineering:spec:edit'))
+)
+const availableGroups = computed(() => props.availableGroups || [])
+/** 与工程图片维护弹窗同口径：ENGINEERING_DOC 叶子、启用、未隐藏、非历史、支持 work_spec 来源。 */
+const editableTypes = computed(() =>
+  docTypeTree.value.filter((type) => {
+    if (!type.parentCode || type.isActive !== 1 || type.hidden || type.legacy === 1) return false
+    if (!typeBelongsToCategory(docTypeTree.value, type.code, 'ENGINEERING_DOC', { leafOnly: true }))
+      return false
+    return !Array.isArray(type.sources) || type.sources.includes('work_spec')
+  })
+)
 const typeFilter = ref('')
 const sourceFilter = ref('')
 const keyword = ref('')
@@ -443,6 +500,7 @@ async function loadImages(page: number) {
     imageTotal.value = Number(data.total || 0)
     imagePage.value = Number(data.pageNum || page)
     imageReady.value = true
+    void loadDocTypes()
     if (!rows.value.some((row) => row.attachmentId === current.value?.attachmentId))
       current.value = rows.value[0] || null
   } catch (error) {
@@ -509,6 +567,80 @@ const previewSrc = computed(() => {
   if (previewFull.value) return url(current.value)
   return previewUrl(current.value.attachmentId, 2048, current.value.width || undefined)
 })
+
+function isWorkSpecRow(row: EngineeringImage) {
+  return row.sourceType === 'work_spec'
+}
+/** 只有作业规范草稿清单里的行才能就地改类型；台账来源置灰。 */
+function canEditRecordType(row: EngineeringImage) {
+  return (
+    canEditRecords.value &&
+    isWorkSpecRow(row) &&
+    row.print != null &&
+    editableTypes.value.length > 0
+  )
+}
+function canEditRecordPrint(row: EngineeringImage) {
+  return canEditRecords.value && isWorkSpecRow(row) && row.print != null
+}
+/** 类型下拉字典：与维护弹窗同一读取口径，不影响只读/无权限时的标签展示。 */
+async function loadDocTypes() {
+  if (!canEditRecords.value || docTypeTree.value.length) return
+  try {
+    const res = await attachmentRefApi.documentTypes()
+    docTypeTree.value = Array.isArray(res.data) ? res.data : []
+  } catch {
+    // 字典不可用时类型列退化为只读标签，打印列不受影响。
+    docTypeTree.value = []
+  }
+}
+function errorText(error: unknown, fallback: string) {
+  return error instanceof Error && error.message ? error.message : fallback
+}
+async function changeDocumentType(row: EngineeringImage, value: string | null | undefined) {
+  const code = (value || '').trim()
+  if (!selected.value || !code || code === row.documentType || savingAttachmentId.value != null)
+    return
+  const rule = editableTypes.value.find((type) => type.code === code)
+  // 与维护弹窗同一口径：同类型只允许一张（BLOCK/WARN）；跨页重复由定版校验兜底。
+  const duplicate = rows.value.find(
+    (item) => item.attachmentId !== row.attachmentId && item.documentType === code
+  )
+  if (duplicate && rule?.dupPolicy === 'BLOCK') {
+    ElMessage.error(`已存在同类型图片「${duplicate.name}」，该类型只允许一张`)
+    return
+  }
+  if (duplicate && rule?.dupPolicy === 'WARN') ElMessage.warning('已有同类型图片，请确认是否重复')
+  savingAttachmentId.value = row.attachmentId
+  try {
+    await engineeringImageApi.saveAttachmentMeta(selected.value.productId, {
+      attachmentId: row.attachmentId,
+      documentType: code,
+    })
+    ElMessage.success('资料类型已保存')
+    await loadImages(imagePage.value)
+  } catch (error) {
+    ElMessage.error(errorText(error, '资料类型保存失败'))
+  } finally {
+    savingAttachmentId.value = null
+  }
+}
+async function changePrint(row: EngineeringImage, value: boolean) {
+  if (!selected.value || savingAttachmentId.value != null) return
+  savingAttachmentId.value = row.attachmentId
+  try {
+    await engineeringImageApi.saveAttachmentMeta(selected.value.productId, {
+      attachmentId: row.attachmentId,
+      print: value,
+    })
+    ElMessage.success(value ? '已加入打印清单' : '已移出打印清单')
+    await loadImages(imagePage.value)
+  } catch (error) {
+    ElMessage.error(errorText(error, '打印标记保存失败'))
+  } finally {
+    savingAttachmentId.value = null
+  }
+}
 
 function isPdf(row: EngineeringImage) {
   const type = (row.fileType || '').toLowerCase()
@@ -597,6 +729,9 @@ onMounted(() => {
 })
 watch(fixedProductId, (id) => {
   if (id) choose({ productId: id })
+})
+watch(canEditRecords, (value) => {
+  if (value) void loadDocTypes()
 })
 
 onBeforeUnmount(() => {
@@ -925,6 +1060,16 @@ onBeforeUnmount(() => {
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.print-state {
+  color: #2e3e54;
+  font-size: 12px;
+}
+.print-state.muted {
+  color: #a8b3c2;
+}
+.image-table :deep(.engineering-image-type-select) {
+  width: 100%;
 }
 .name-sub {
   overflow: hidden;
