@@ -1,7 +1,7 @@
 <template>
   <div class="attachment-type-page">
     <el-alert
-      title="公共附件类型是一棵树：一级分类下挂二级类型，二级类型单独勾选可用来源。历史附件按编码关联，编码创建后不可修改；删除只允许没有二级类型、且从未被附件引用的节点，其余用停用保留历史。"
+      title="公共附件类型是一棵树：一级分类下可挂二级分组/类型，分组下再挂三级类型（支持任意层级），非一级节点单独勾选可用来源。历史附件按编码关联，编码创建后不可修改；删除只允许没有下级、且从未被附件引用的节点，其余用停用保留历史。"
       type="info"
       show-icon
       :closable="false"
@@ -13,7 +13,9 @@
         新增一级分类
       </el-button>
       <el-button icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-      <span class="count-tip">一级分类 {{ categoryCount }} 个 / 二级类型 {{ typeCount }} 个</span>
+      <span class="count-tip">
+        一级分类 {{ categoryCount }} 个 / 二级类型 {{ secondLevelCount }} 个 / 三级类型 {{ thirdLevelCount }} 个
+      </span>
     </div>
 
     <el-table
@@ -29,6 +31,14 @@
         <template #default="{ row }">
           <span>{{ row.name }}</span>
           <el-tag v-if="row.hidden" type="info" size="small" class="hidden-tag">不上传下拉</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="图片大类/子图类型" min-width="170">
+        <template #default="{ row }">
+          <span v-if="row.categoryName || row.subTypeName">
+            {{ [row.categoryName, row.subTypeName].filter(Boolean).join(' / ') }}
+          </span>
+          <span v-else class="muted">—</span>
         </template>
       </el-table-column>
       <el-table-column label="编码" prop="code" width="230" />
@@ -48,8 +58,9 @@
       </el-table-column>
       <el-table-column label="操作" width="270" align="center">
         <template #default="{ row }">
-          <el-button v-if="!row.parentCode" link type="primary" @click="openCreate(row)" v-hasPermi="[permissions.edit]">
-            新增二级
+          <!-- 任意层级都能新增下级：一级分类 → 二级分组/类型 → 三级类型 → … -->
+          <el-button link type="primary" @click="openCreate(row)" v-hasPermi="[permissions.edit]">
+            新增下级
           </el-button>
           <el-button link type="primary" @click="openEdit(row)" v-hasPermi="[permissions.edit]">修改</el-button>
           <el-button
@@ -67,7 +78,7 @@
 
     <el-dialog v-model="dialogVisible" :title="dialogTitle" width="720px" append-to-body>
       <el-form ref="formRef" :model="form" :rules="rules" label-width="110px">
-        <el-form-item label="上级分类">
+        <el-form-item label="上级类型">
           <span>{{ form.parentCode ? parentName : '（一级分类）' }}</span>
         </el-form-item>
         <el-form-item label="编码" prop="code">
@@ -137,8 +148,41 @@ const loading = ref(false)
 const tree = ref<AttachmentTypeNode[]>([])
 const sourceOptions = ref<string[]>([])
 
-const categoryCount = computed(() => tree.value.length)
-const typeCount = computed(() => tree.value.reduce((sum, category) => sum + (category.children?.length || 0), 0))
+/** 按层级统计（一级/二级/三级…），工具栏与行内标题共用。 */
+function countByLevel(nodes: AttachmentTypeNode[], level: number, counts: Record<number, number>) {
+  for (const node of nodes) {
+    counts[level] = (counts[level] || 0) + 1
+    countByLevel(node.children || [], level + 1, counts)
+  }
+}
+const levelCounts = computed(() => {
+  const counts: Record<number, number> = {}
+  countByLevel(tree.value, 1, counts)
+  return counts
+})
+const categoryCount = computed(() => levelCounts.value[1] || 0)
+const secondLevelCount = computed(() => levelCounts.value[2] || 0)
+const thirdLevelCount = computed(() => levelCounts.value[3] || 0)
+
+/** 编码 → 名称/层级，供“新增下级/修改”标题与上级名称显示。 */
+function indexNodes(
+  nodes: AttachmentTypeNode[],
+  level: number,
+  index: Map<string, { name: string; level: number }>,
+) {
+  for (const node of nodes) {
+    index.set(node.code, { name: node.name, level })
+    indexNodes(node.children || [], level + 1, index)
+  }
+}
+const nodeIndex = computed(() => {
+  const index = new Map<string, { name: string; level: number }>()
+  indexNodes(tree.value, 1, index)
+  return index
+})
+function levelLabel(level: number) {
+  return ['', '一级分类', '二级类型', '三级类型'][level] || `${level} 级类型`
+}
 
 async function load() {
   loading.value = true
@@ -177,7 +221,7 @@ const rules: FormRules = {
   sources: [
     {
       validator: (_rule: unknown, value: string[], callback: (error?: Error) => void) => {
-        if (form.value.parentCode && (!value || value.length === 0)) callback(new Error('二级类型至少选择一个可用来源'))
+        if (form.value.parentCode && (!value || value.length === 0)) callback(new Error('类型至少选择一个可用来源'))
         else callback()
       },
       trigger: 'change',
@@ -186,7 +230,8 @@ const rules: FormRules = {
 }
 
 function openCreate(parent: AttachmentTypeNode | null) {
-  dialogTitle.value = parent ? `新增二级类型（${parent.name}）` : '新增一级分类'
+  const level = parent ? (nodeIndex.value.get(parent.code)?.level || 1) + 1 : 1
+  dialogTitle.value = parent ? `新增${levelLabel(level)}（${parent.name}）` : '新增一级分类'
   parentName.value = parent?.name || ''
   form.value = {
     typeId: undefined,
@@ -203,8 +248,11 @@ function openCreate(parent: AttachmentTypeNode | null) {
 }
 
 function openEdit(row: AttachmentTypeNode) {
-  dialogTitle.value = row.parentCode ? `修改二级类型（${row.name}）` : `修改一级分类（${row.name}）`
-  parentName.value = row.parentCode || ''
+  const level = nodeIndex.value.get(row.code)?.level || (row.parentCode ? 2 : 1)
+  dialogTitle.value = `修改${levelLabel(level)}（${row.name}）`
+  parentName.value = row.parentCode
+    ? nodeIndex.value.get(row.parentCode)?.name || row.parentCode
+    : ''
   form.value = {
     typeId: row.typeId,
     parentCode: row.parentCode || null,

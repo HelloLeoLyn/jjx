@@ -1,7 +1,7 @@
 import request from '@/utils/request'
 import type { R } from '@/types'
 
-/** 附件类型树节点：一级分类 parentCode 为空，二级类型带 sources/hidden。 */
+/** 附件类型树节点：一级分类 parentCode 为空，下级类型带 sources/hidden；children 支持任意层级。 */
 export interface AttachmentTypeNode {
   typeId: number
   code: string
@@ -10,6 +10,10 @@ export interface AttachmentTypeNode {
   hidden: boolean
   isActive: number
   sortOrder: number
+  /** 图片大类（工程图片分组展示用） */
+  categoryName?: string | null
+  /** 子图类型 */
+  subTypeName?: string | null
   sources: string[]
   children: AttachmentTypeNode[]
 }

@@ -49,7 +49,7 @@ class SysAttachmentTypeControllerTest {
         try {
             StpUtil.setStpLogic(loggedInWith(List.of("system:attachment-type:view")));
             when(types.tree()).thenReturn(List.of(new AttachmentTypeNodeVO(1L, "CUSTOMER_DOC", "客户资料", null,
-                    false, 1, 0, List.of(), List.of())));
+                    false, 1, 0, null, null, List.of(), List.of())));
             when(types.sourceOptions()).thenReturn(List.of("product", "work_spec"));
             var mvc = MockMvcBuilders.standaloneSetup(controller).addInterceptors(new SaInterceptor()).build();
             mvc.perform(get("/system/attachment-type/tree")).andExpect(status().isOk())

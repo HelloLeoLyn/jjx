@@ -61,7 +61,7 @@ public class AttachmentDocumentTypeService {
         return rows;
     }
 
-    /** 树：一级分类按 sortOrder 排序，二级类型挂在 children 下。 */
+    /** 树：一级分类按 sortOrder 排序，下级类型按 parentCode 递归挂到 children（任意层级）。 */
     public List<AttachmentTypeNodeVO> tree() {
         List<AttachmentTypeVO> flat = list();
         Map<String, List<AttachmentTypeVO>> children = new LinkedHashMap<>();
@@ -73,14 +73,19 @@ public class AttachmentDocumentTypeService {
         List<AttachmentTypeNodeVO> tree = new ArrayList<>();
         for (AttachmentTypeVO category : flat) {
             if (category.parentCode() != null) continue;
-            List<AttachmentTypeNodeVO> items = children.getOrDefault(category.code(), List.of()).stream()
-                    .map(t -> new AttachmentTypeNodeVO(t.typeId(), t.code(), t.name(), t.parentCode(), t.hidden(),
-                            t.isActive(), t.sortOrder(), t.sources(), List.of()))
-                    .toList();
-            tree.add(new AttachmentTypeNodeVO(category.typeId(), category.code(), category.name(), null,
-                    category.hidden(), category.isActive(), category.sortOrder(), category.sources(), items));
+            tree.add(toNode(category, children, 0));
         }
         return tree;
+    }
+
+    /** 递归组装节点；depth 上限防止脏数据的父子环把接口递归打挂。 */
+    private AttachmentTypeNodeVO toNode(AttachmentTypeVO row, Map<String, List<AttachmentTypeVO>> children, int depth) {
+        List<AttachmentTypeNodeVO> items = depth >= 10 ? List.of()
+                : children.getOrDefault(row.code(), List.of()).stream()
+                        .map(child -> toNode(child, children, depth + 1))
+                        .toList();
+        return new AttachmentTypeNodeVO(row.typeId(), row.code(), row.name(), row.parentCode(), row.hidden(),
+                row.isActive(), row.sortOrder(), row.categoryName(), row.subTypeName(), row.sources(), items);
     }
 
     /** 可选来源清单的唯一真源：后端白名单（前端只做中文名映射）。 */
@@ -156,13 +161,13 @@ public class AttachmentDocumentTypeService {
         if (dto.getCode() != null && !dto.getCode().isBlank() && !row.getTypeCode().equals(dto.getCode().trim()))
             throw new BusinessException("编码不可修改：历史附件按编码关联，请停用后新建");
         SysAttachmentType parent = resolveParent(dto.getParentCode());
-        if (parent != null && Objects.equals(parent.getTypeId(), row.getTypeId()))
-            throw new BusinessException("上级分类不能是自己");
+        if (parent != null && inSubtree(row.getTypeId(), parent.getTypeId()))
+            throw new BusinessException("上级类型不能是自己或下级");
         if (parent == null && hasChildren(row.getTypeId()))
-            throw new BusinessException("该分类下还有二级类型，不能改成一级分类");
+            throw new BusinessException("该类型下还有下级类型，不能改成一级分类");
         int isActive = dto.getIsActive() == null ? row.getIsActive() : normalizeActive(dto.getIsActive());
         if (parent == null && isActive == 0 && hasActiveChildren(row.getTypeId()))
-            throw new BusinessException("该分类下还有启用的二级类型，请先停用二级类型");
+            throw new BusinessException("该类型下还有启用的下级类型，请先停用下级类型");
         List<String> sources = parent == null ? List.of() : requireSources(dto.getSources());
         row.setParentId(parent == null ? null : parent.getTypeId());
         row.setTypeName(requireText(dto.getName(), "名称不能为空"));
@@ -178,7 +183,7 @@ public class AttachmentDocumentTypeService {
         SysAttachmentType row = requireType(typeId);
         int next = normalizeActive(isActive);
         if (row.getParentId() == null && next == 0 && hasActiveChildren(typeId))
-            throw new BusinessException("该分类下还有启用的二级类型，请先停用二级类型");
+            throw new BusinessException("该类型下还有启用的下级类型，请先停用下级类型");
         SysAttachmentType patch = new SysAttachmentType();
         patch.setTypeId(typeId);
         patch.setIsActive(next);
@@ -189,7 +194,7 @@ public class AttachmentDocumentTypeService {
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long typeId) {
         SysAttachmentType row = requireType(typeId);
-        if (hasChildren(typeId)) throw new BusinessException("该分类下还有二级类型，不能删除");
+        if (hasChildren(typeId)) throw new BusinessException("该类型下还有下级类型，不能删除");
         if (typeMapper.countReferences(row.getTypeCode()) > 0)
             throw new BusinessException("该类型已被附件引用，不能删除，请停用保留历史");
         sourceMapper.delete(Wrappers.<SysAttachmentTypeSource>lambdaQuery()
@@ -216,12 +221,24 @@ public class AttachmentDocumentTypeService {
                 .eq(SysAttachmentType::getIsActive, 1).last("LIMIT 1"));
     }
 
+    /** 上级可以是任意已存在层级（一级分类/二级分组/三级类型），树支持任意深度。 */
     private SysAttachmentType resolveParent(String parentCode) {
         if (parentCode == null || parentCode.isBlank()) return null;
         SysAttachmentType parent = byCode(parentCode.trim());
-        if (parent == null) throw new BusinessException("上级分类不存在：" + parentCode);
-        if (parent.getParentId() != null) throw new BusinessException("只能挂到一级分类下：" + parentCode);
+        if (parent == null) throw new BusinessException("上级类型不存在：" + parentCode);
         return parent;
+    }
+
+    /** candidateId 是否在 ancestorId 的子树中（含自身）；用于阻止把节点挂到自己的后代下。 */
+    private boolean inSubtree(Long ancestorId, Long candidateId) {
+        Long current = candidateId;
+        for (int depth = 0; current != null && depth < 32; depth++) {
+            if (Objects.equals(current, ancestorId)) return true;
+            SysAttachmentType row = typeMapper.selectById(current);
+            if (row == null) return false;
+            current = row.getParentId();
+        }
+        return false;
     }
 
     private boolean hasChildren(Long typeId) {
@@ -275,7 +292,7 @@ public class AttachmentDocumentTypeService {
                 picked.add(code);
             }
         }
-        if (picked.isEmpty()) throw new BusinessException("二级类型至少选择一个可用来源");
+        if (picked.isEmpty()) throw new BusinessException("类型至少选择一个可用来源");
         return List.copyOf(picked);
     }
 

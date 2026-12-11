@@ -99,7 +99,7 @@ class AttachmentDocumentTypeServiceTest {
         dto.setName("客户图纸");
         dto.setSources(List.of());
         var error = assertThrows(BusinessException.class, () -> service.create(dto));
-        assertEquals("二级类型至少选择一个可用来源", error.getMessage());
+        assertEquals("类型至少选择一个可用来源", error.getMessage());
         verify(typeMapper, never()).insert(any(SysAttachmentType.class));
     }
 
@@ -116,15 +116,29 @@ class AttachmentDocumentTypeServiceTest {
     }
 
     @Test
-    void createRejectsSecondLevelParent() {
-        when(typeMapper.selectOne(any())).thenReturn(type(2L, 1L, "CUSTOMER_DRAWING", 1));
+    void createAllowsThirdLevelUnderGroup() {
+        when(typeMapper.selectOne(any())).thenReturn(type(2L, 1L, "ENG_PNL", 1));
         var dto = new AttachmentTypeDTO();
-        dto.setParentCode("CUSTOMER_DRAWING");
-        dto.setCode("SUB_TYPE");
+        dto.setParentCode("ENG_PNL");
+        dto.setCode("ENG_PNL_FV2");
         dto.setName("三级");
-        dto.setSources(List.of("product"));
-        var error = assertThrows(BusinessException.class, () -> service.create(dto));
-        assertTrue(error.getMessage().contains("只能挂到一级分类下"));
+        dto.setSources(List.of("work_spec"));
+        service.create(dto);
+        verify(typeMapper).insert(org.mockito.ArgumentMatchers.<SysAttachmentType>argThat(
+                row -> Long.valueOf(2L).equals(row.getParentId())));
+    }
+
+    @Test
+    void updateRejectsMovingUnderOwnSubtree() {
+        when(typeMapper.selectById(2L)).thenReturn(type(2L, 1L, "ENG_PNL", 1));
+        when(typeMapper.selectById(3L)).thenReturn(type(3L, 2L, "ENG_PNL_FV", 1));
+        when(typeMapper.selectOne(any())).thenReturn(type(3L, 2L, "ENG_PNL_FV", 1));
+        var dto = new AttachmentTypeDTO();
+        dto.setParentCode("ENG_PNL_FV");
+        dto.setName("面板");
+        dto.setSources(List.of("work_spec"));
+        var error = assertThrows(BusinessException.class, () -> service.update(2L, dto));
+        assertTrue(error.getMessage().contains("自己或下级"));
     }
 
     @Test
@@ -152,7 +166,7 @@ class AttachmentDocumentTypeServiceTest {
         when(typeMapper.selectById(1L)).thenReturn(type(1L, null, "CUSTOMER_DOC", 1));
         when(typeMapper.selectCount(any())).thenReturn(3L);
         var error = assertThrows(BusinessException.class, () -> service.delete(1L));
-        assertTrue(error.getMessage().contains("还有二级类型"));
+        assertTrue(error.getMessage().contains("还有下级类型"));
     }
 
     @Test
@@ -160,23 +174,37 @@ class AttachmentDocumentTypeServiceTest {
         when(typeMapper.selectById(1L)).thenReturn(type(1L, null, "CUSTOMER_DOC", 1));
         when(typeMapper.selectCount(any())).thenReturn(2L);
         var error = assertThrows(BusinessException.class, () -> service.changeStatus(1L, 0));
-        assertTrue(error.getMessage().contains("启用的二级类型"));
+        assertTrue(error.getMessage().contains("启用的下级类型"));
     }
 
     @Test
-    void treeGroupsTypesUnderCategories() {
-        var category = type(1L, null, "CUSTOMER_DOC", 1);
-        category.setTypeName("客户资料");
-        var item = type(2L, 1L, "CUSTOMER_DRAWING", 1);
-        item.setTypeName("客户图纸");
-        when(typeMapper.selectList(any())).thenReturn(List.of(category, item));
-        when(sourceMapper.selectList(any())).thenReturn(List.of(source(2L, "product")));
+    void treeGroupsTypesRecursivelyUnderCategories() {
+        var category = type(1L, null, "ENGINEERING_DOC", 1);
+        category.setTypeName("工程技术资料");
+        var group = type(2L, 1L, "ENG_PNL", 1);
+        group.setTypeName("面板");
+        var leaf = type(3L, 2L, "ENG_PNL_FV", 1);
+        leaf.setTypeName("正视图·面板");
+        leaf.setCategoryName("面板");
+        leaf.setSubTypeName("正视图");
+        var second = type(4L, 1L, "ENG_STR", 1);
+        second.setTypeName("结构图");
+        when(typeMapper.selectList(any())).thenReturn(List.of(category, group, leaf, second));
+        when(sourceMapper.selectList(any())).thenReturn(List.of(source(3L, "work_spec")));
         List<AttachmentTypeNodeVO> tree = service.tree();
         assertEquals(1, tree.size());
-        assertEquals("CUSTOMER_DOC", tree.get(0).code());
-        assertEquals(1, tree.get(0).children().size());
-        assertEquals(List.of("product"), tree.get(0).children().get(0).sources());
-        assertEquals("CUSTOMER_DOC", tree.get(0).children().get(0).parentCode());
+        assertEquals("ENGINEERING_DOC", tree.get(0).code());
+        assertEquals(2, tree.get(0).children().size());
+        var groupNode = tree.get(0).children().get(0);
+        assertEquals("ENG_PNL", groupNode.code());
+        assertEquals(1, groupNode.children().size());
+        var leafNode = groupNode.children().get(0);
+        assertEquals("ENG_PNL_FV", leafNode.code());
+        assertEquals("ENG_PNL", leafNode.parentCode());
+        assertEquals("面板", leafNode.categoryName());
+        assertEquals("正视图", leafNode.subTypeName());
+        assertEquals(List.of("work_spec"), leafNode.sources());
+        assertEquals(0, leafNode.children().size());
     }
 
     private static SysAttachmentType type(Long id, Long parentId, String code, int active) {
