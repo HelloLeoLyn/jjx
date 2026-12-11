@@ -1,6 +1,8 @@
 package com.jjx.engineering.image;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -76,5 +78,31 @@ class EngineeringImageServiceTest {
         Map<String, Object> result = service.list(7L, null, null, null, 1, 20);
         // 产品没有上线组：上线印刷主图不提示，只剩爆炸图。
         assertEquals(List.of("爆炸图"), result.get("missingRequired"));
+    }
+
+    /**
+     * dev-20261211-012：组存在口径 = 重新组装（ASSEMBLY，含历史 NULL）或印刷（PRINT）任一有该组行；
+     * 其它大类与非现行路线不计入。用 H2 真实执行读模型 SQL。
+     */
+    @Test
+    void routeGroupsExistWhenAssemblyOrDefaultOrPrintHasTheCategory() {
+        var ds = new DriverManagerDataSource("jdbc:h2:mem:route-" + java.util.UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
+        JdbcTemplate db = new JdbcTemplate(ds);
+        db.execute("CREATE TABLE engineering_routing(routing_id BIGINT PRIMARY KEY,product_id BIGINT,is_current TINYINT)");
+        db.execute("CREATE TABLE engineering_routing_item(detail_id BIGINT PRIMARY KEY,"
+                + "routing_id BIGINT,major_category VARCHAR(20),process_category VARCHAR(20))");
+        db.update("INSERT INTO engineering_routing VALUES (1,7,1)");
+        db.update("INSERT INTO engineering_routing VALUES (2,7,0)");
+        db.update("INSERT INTO engineering_routing_item VALUES (1,1,'ASSEMBLY','PANEL')");
+        db.update("INSERT INTO engineering_routing_item VALUES (2,1,'PRINT','PANEL')");
+        db.update("INSERT INTO engineering_routing_item VALUES (3,1,NULL,'UP_LINE')");
+        db.update("INSERT INTO engineering_routing_item VALUES (4,1,'PACKAGING','DOWN_LINE')");
+        db.update("INSERT INTO engineering_routing_item VALUES (5,2,'ASSEMBLY','DOWN_LINE')");
+        var query = new EngineeringImageQuery(db);
+        List<String> categories = query.routeCategories(7L);
+        categories = new java.util.ArrayList<>(categories);
+        java.util.Collections.sort(categories);
+        // 面板（组装+印刷都有）、上线（历史 NULL 按组装算）存在；下线只出现在 PACKAGING 大类和非现行路线，不算。
+        assertEquals(List.of("PANEL", "UP_LINE"), categories);
     }
 }

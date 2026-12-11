@@ -34,12 +34,17 @@ public class EngineeringImageQuery {
                         + "WHERE t.deleted=0 ORDER BY t.sort_order,t.type_id");
     }
 
-    /** 产品当前工艺路线里实际存在的印刷组（PANEL/UP_LINE/DOWN_LINE）。 */
+    /**
+     * 产品当前工艺路线里实际存在的作业组（PANEL/UP_LINE/DOWN_LINE）。
+     * 口径（dev-20261211-012）：重新组装（major_category=ASSEMBLY，含历史 NULL）或印刷（PRINT）
+     * 任一有该组行即算存在；其它大类不计入。当前只有这两类，显式写出避免以后新增大类时误算。
+     */
     public List<String> routeCategories(long productId) {
         return jdbc.queryForList(
                 "SELECT DISTINCT i.process_category AS category "
                         + "FROM engineering_routing r JOIN engineering_routing_item i ON i.routing_id=r.routing_id "
                         + "WHERE r.product_id=? AND r.is_current=1 "
+                        + "AND COALESCE(i.major_category,'ASSEMBLY') IN ('ASSEMBLY','PRINT') "
                         + "AND i.process_category IS NOT NULL AND i.process_category<>''", String.class, productId);
     }
 
