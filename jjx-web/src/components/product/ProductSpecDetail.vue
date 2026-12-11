@@ -50,17 +50,6 @@
         @preview="openExport"
       />
 
-      <ProductWorkSpecVersionPanel
-        ref="versionPanelRef"
-        v-if="!selectedVersionId && productId"
-        :key="productId"
-        :product-id="productId"
-        :blocked="workSpecBusy || colorCheckBusy || specViewOnly"
-        @updated="versionSaved"
-        @busy="versionBusy = $event"
-        @locate-issue="locateWorkSpecIssue"
-      />
-
       <!-- 详情（按版本只读）：快照 / 预览两个视图（dev-20261210-003） -->
       <el-radio-group v-if="selectedVersionId" v-model="detailView" size="small" class="detail-switch">
         <el-radio-button value="snapshot">快照</el-radio-button>
@@ -392,7 +381,6 @@ import CustomerDocPanel from '@/components/product/customer-doc/CustomerDocPanel
 import EngineeringImages from '@/views/engineering/images/index.vue'
 import ProductSpecPreview from '@/views/engineering/product-spec/components/ProductSpecPreview.vue'
 import ProductWorkSpecPanel from '@/views/engineering/product-spec/components/ProductWorkSpecPanel.vue'
-import ProductWorkSpecVersionPanel from '@/views/engineering/product-spec/components/ProductWorkSpecVersionPanel.vue'
 import type { WorkSpecIssueTarget } from '@/views/engineering/product-spec/components/workSpecIssues'
 import { useWorkSpecAttachmentSession } from '@/views/engineering/product-spec/components/useWorkSpecAttachmentSession'
 import ProductPrintSpecPanel from '@/views/engineering/product-spec/components/ProductPrintSpecPanel.vue'
@@ -451,12 +439,10 @@ function dieText(spec: any): string {
 }
 const specVisible = ref(false)
 // 子面板守卫（dev-20261021-025）：切换/关闭时按需查询未保存来源
-const versionPanelRef = ref<any>()
 const workSpecPanelRef = ref<any>()
 const colorCheckPanelRef = ref<any>()
 /** 列表「作业规范」以只读查看打开；只有「制定规范/继续制定」进入可编辑态（dev-20261020-018）。 */
 const specViewOnly = ref(false)
-const versionBusy = ref(false)
 const drawingBusy = ref(false)
 const workSpecBusy = ref(false)
 const colorCheckBusy = ref(false)
@@ -506,7 +492,6 @@ function collectSpecGuardStates(): SpecGuardState[] {
     })
   }
   const panelRefs: Array<[string, any]> = [
-    ['版本', versionPanelRef.value],
     ['作业规范', workSpecPanelRef.value],
     ['分色检查表', colorCheckPanelRef.value],
   ]
@@ -698,7 +683,6 @@ async function open(id: number, versionId?: number, options?: { readOnly?: boole
     return
   }
   if (
-    versionBusy.value ||
     draftSession.busy.value ||
     drawingBusy.value ||
     workSpecBusy.value ||
@@ -834,18 +818,12 @@ async function loadVersionOptions() {
     versionOptions.value = []
   }
 }
-async function versionSaved() {
-  await refreshSpecSources()
-  await loadVersionOptions()
-  await loadLatestBasis()
-}
-
 // Header只发出选择意图；守卫通过前不改变v-if，避免卸载正文局部输入。
 function selectVersion(versionId: number) {
   // 详情页只读历史版本，不允许切到工作态（编辑页入口）。
   if (!versionId) return
   if (versionId === selectedVersionId.value) return
-  if (versionBusy.value || draftSession.busy.value || workSpecBusy.value || colorCheckBusy.value) {
+  if (draftSession.busy.value || workSpecBusy.value || colorCheckBusy.value) {
     ElMessage.warning('请先保存或取消正在编辑的内容，并等待上传、保存或定版结束')
     return
   }
