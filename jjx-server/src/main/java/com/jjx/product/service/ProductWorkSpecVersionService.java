@@ -393,11 +393,9 @@ public class ProductWorkSpecVersionService {
         if (draft.path("issueDate").asText("").isBlank())
             addBlocker(checks, blockers, "spec", "spec.issueDate", "请填写发行日期");
 
-        // 工程图片：必需图阻断，建议图只提示；客供资料图归客供资料页签（dev-20261211-007）。
+        // 工程图片：必需图阻断，建议图只提示（dev-20261211-016：不再单独校验客供资料图）。
         Map<String, List<String>> imageCheck = engineeringImageCheck(productId);
         for (String name : imageCheck.get("blockers")) addBlocker(checks, blockers, "atlas", "atlas.required", name);
-        for (String message : imageCheck.get("customerBlockers"))
-            addBlocker(checks, blockers, "customer", "customer.image", message);
         for (String message : imageCheck.get("warnings")) addWarning(checks, warnings, "atlas", "atlas.optional", message);
 
         List<Map<String, Object>> basis = new ArrayList<>();
@@ -535,22 +533,14 @@ public class ProductWorkSpecVersionService {
         @SuppressWarnings("unchecked")
         List<String> optional = (List<String>) imageData.get("missingOptional");
         List<String> blockers = new ArrayList<>();
-        List<String> customerBlockers = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         for (String name : required) blockers.add("缺少必需工程图片：" + name);
-        // 客供资料图归客供资料页签（dev-20261211-007）：不再算进工程图片的阻断，但定版仍拦截。
-        @SuppressWarnings("unchecked")
-        List<String> imageTypes = (List<String>) imageData.get("imageTypes");
-        if (imageTypes != null && !imageTypes.contains("CUSTOMER_SOURCE_IMAGE"))
-            customerBlockers.add("缺少客供资料图");
         for (String name : optional) warnings.add("尚无" + name + "，可继续提交定版");
-        return Map.of("blockers", blockers, "customerBlockers", customerBlockers, "warnings", warnings);
+        return Map.of("blockers", blockers, "warnings", warnings);
     }
 
     private void requireEngineeringImages(Long productId) {
-        Map<String, List<String>> check = engineeringImageCheck(productId);
-        List<String> blockers = new ArrayList<>(check.get("blockers"));
-        blockers.addAll(check.get("customerBlockers"));
+        List<String> blockers = engineeringImageCheck(productId).get("blockers");
         if (!blockers.isEmpty()) throw new BusinessException(String.join("；", blockers));
     }
 
