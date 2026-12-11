@@ -371,9 +371,8 @@ public class ProductWorkSpecVersionService {
             addBlocker(checks, blockers, "spec", "spec.structure", "缺结构图");
         if (product.getCurrentBomId() == null) {
             addBlocker(checks, blockers, "spec", "spec.bom", "该产品没有现行 BOM");
-        } else if (projectMaterialRows(draft.path("projectMaterials")) == 0) {
-            addBlocker(checks, blockers, "spec", "spec.materials", "项目材料未建立（下方为 BOM 回退预览，请从 BOM 引入）");
-        } else {
+        } else if (projectMaterialRows(draft.path("projectMaterials")) > 0) {
+            // 有现行 BOM 即视为有料（BOM 无明细属异常数据，不单独处理）；项目材料为空按 BOM 回退打印，不再阻断（dev-20261211-020）。
             try {
                 draftService.requireProjectMaterialsAcknowledged(productId, draft, "定版");
             } catch (BusinessException e) {
@@ -454,8 +453,7 @@ public class ProductWorkSpecVersionService {
             addBlocker(checks, blockers, "spec", "spec.structure", "缺结构图");
         if (snapshot.path("bom").path("items").isEmpty())
             addBlocker(checks, blockers, "spec", "spec.bom", "该版本没有 BOM");
-        else if (projectMaterialRows(spec.path("projectMaterials")) == 0)
-            addBlocker(checks, blockers, "spec", "spec.materials", "该版本没有项目材料（按 BOM 回退打印）");
+        // 有 BOM 即视为有料：项目材料为空按 BOM 回退打印，不再阻断（dev-20261211-020）。
         if (snapshot.path("routing").path("items").isEmpty())
             addBlocker(checks, blockers, "spec", "spec.routingItems", "作业流程为空");
         if (spec.path("issueUnit").asText("").isBlank())

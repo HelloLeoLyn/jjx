@@ -127,4 +127,51 @@ class EngineeringImageServiceTest {
         assertEquals(List.of(), result.get("missingRequired"));
         assertEquals(List.of("面板·印刷主图"), result.get("missingOptional"));
     }
+
+    /** dev-20261211-020：刀模设计组 GROUP_ANY_WARN 缺图只进 missingOptional，不进阻断。 */
+    @Test
+    void dieDesignGroupMissingOnlyWarns() {
+        EngineeringImageQuery query = mock(EngineeringImageQuery.class);
+        when(query.product(7L)).thenReturn(Map.of("productId", 7L, "productCode", "P7", "machineModel", "M1"));
+        when(query.documentTypes()).thenReturn(List.of(
+                rule("ENG_DD_FE", "刀模设计·正面刀锋图", 3, "GROUP_ANY_WARN", "ATLAS", "刀模设计"),
+                rule("ENG_DD_FB", "刀模设计·正面刀背图", 3, "GROUP_ANY_WARN", "ATLAS", "刀模设计")));
+        when(query.routeCategories(7L)).thenReturn(List.of());
+        when(query.refs(7L)).thenReturn(List.of(
+                Map.of("attachmentId", 1L, "documentType", "ENG_DIE",
+                        "refSource", "work_spec", "fileName", "刀模图.png", "fileType", "image/png")));
+        when(query.styles(7L)).thenReturn(List.of());
+        // 刀模设计组“存在”看产品是否关联刀模（hasDies），与组内是否有图无关。
+        when(query.dies(7L, "M1")).thenReturn(List.of(Map.of("dieId", 5L, "dieNo", "D1")));
+        EngineeringImageService service = new EngineeringImageService(query);
+
+        Map<String, Object> result = service.list(7L, null, null, null, 1, 20);
+
+        assertEquals(List.of(), result.get("missingRequired"));
+        assertEquals(List.of("刀模设计组内图片至少一张"), result.get("missingOptional"));
+    }
+
+    /** dev-20261211-020：刀模设计组有任一张图，警示消失。 */
+    @Test
+    void dieDesignGroupPresentShowsNoWarning() {
+        EngineeringImageQuery query = mock(EngineeringImageQuery.class);
+        when(query.product(7L)).thenReturn(Map.of("productId", 7L, "productCode", "P7", "machineModel", "M1"));
+        when(query.documentTypes()).thenReturn(List.of(
+                rule("ENG_DD_FE", "刀模设计·正面刀锋图", 3, "GROUP_ANY_WARN", "ATLAS", "刀模设计"),
+                rule("ENG_DD_FB", "刀模设计·正面刀背图", 3, "GROUP_ANY_WARN", "ATLAS", "刀模设计")));
+        when(query.routeCategories(7L)).thenReturn(List.of());
+        when(query.refs(7L)).thenReturn(List.of(
+                Map.of("attachmentId", 1L, "documentType", "ENG_DIE",
+                        "refSource", "work_spec", "fileName", "刀模图.png", "fileType", "image/png"),
+                Map.of("attachmentId", 2L, "documentType", "ENG_DD_FE",
+                        "refSource", "work_spec", "fileName", "正面刀锋图.png", "fileType", "image/png")));
+        when(query.styles(7L)).thenReturn(List.of());
+        when(query.dies(7L, "M1")).thenReturn(List.of(Map.of("dieId", 5L, "dieNo", "D1")));
+        EngineeringImageService service = new EngineeringImageService(query);
+
+        Map<String, Object> result = service.list(7L, null, null, null, 1, 20);
+
+        assertEquals(List.of(), result.get("missingRequired"));
+        assertEquals(List.of(), result.get("missingOptional"));
+    }
 }

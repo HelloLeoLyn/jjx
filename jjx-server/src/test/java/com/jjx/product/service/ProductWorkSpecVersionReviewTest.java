@@ -285,4 +285,54 @@ class ProductWorkSpecVersionReviewTest {
         }
         assertFalse(String.valueOf(check.get("blockers")).contains("客供资料图"));
     }
+
+    /** dev-20261211-020：有现行 BOM 即视为有料，项目材料为空不再阻断。 */
+    @Test
+    void precheckDoesNotBlockOnEmptyProjectMaterialsWhenCurrentBomExists() {
+        stubSubmitBase(true);
+        when(workSpecMapper.read(3L)).thenReturn(draftRaw(false));
+
+        Map<String, Object> check = service.precheck(3L);
+
+        assertFalse(String.valueOf(check.get("blockers")).contains("项目材料未建立"));
+        var checks = (com.fasterxml.jackson.databind.node.ArrayNode) check.get("checks");
+        for (var node : checks) assertFalse("spec.materials".equals(node.path("key").asText()));
+        verify(draftService, never()).requireProjectMaterialsAcknowledged(anyLong(), any(), anyString());
+    }
+
+    /** dev-20261211-020：没有现行 BOM 时仍报 spec.bom 阻断。 */
+    @Test
+    void precheckStillBlocksWhenProductHasNoCurrentBom() {
+        Product noBom = product(true);
+        noBom.setCurrentBomId(null);
+        when(productMapper.selectById(3L)).thenReturn(noBom);
+        when(workSpecMapper.read(3L)).thenReturn(draftRaw(false));
+
+        Map<String, Object> check = service.precheck(3L);
+
+        assertTrue(String.valueOf(check.get("blockers")).contains("该产品没有现行 BOM"));
+    }
+
+    /** dev-20261211-020：刀模设计组缺图在预检里是 warning（黄色），不进 blockers。 */
+    @Test
+    void precheckShowsDieDesignGroupAsWarning() {
+        stubSubmitBase(true);
+        when(workSpecMapper.read(3L)).thenReturn(draftRaw(false));
+        when(images.list(anyLong(), any(), any(), any(), any(), any())).thenReturn(Map.of(
+                "missingRequired", List.of(),
+                "missingOptional", List.of("刀模设计组内图片至少一张")));
+
+        Map<String, Object> check = service.precheck(3L);
+
+        var checks = (com.fasterxml.jackson.databind.node.ArrayNode) check.get("checks");
+        boolean seen = false;
+        for (var node : checks) {
+            if (node.path("message").asText().contains("刀模设计组内图片至少一张")) {
+                seen = true;
+                assertEquals("warning", node.path("severity").asText());
+            }
+        }
+        assertTrue(seen);
+        assertFalse(String.valueOf(check.get("blockers")).contains("刀模设计组"));
+    }
 }

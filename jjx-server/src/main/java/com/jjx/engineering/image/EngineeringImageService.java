@@ -214,6 +214,7 @@ public class EngineeringImageService {
 
         List<String> missing = new ArrayList<>();
         Map<Integer, List<String>> groupTypes = new LinkedHashMap<>();
+        Map<Integer, List<String>> warnGroupTypes = new LinkedHashMap<>();
         Map<Integer, Map<String, Object>> groupRules = new LinkedHashMap<>();
         for (Map<String, Object> rule : rules) {
             if (integer(rule.get("legacy")) != null && integer(rule.get("legacy")) == 1) continue;
@@ -226,6 +227,10 @@ public class EngineeringImageService {
             if ("GROUP_ANY".equals(level)) {
                 groupTypes.computeIfAbsent(group, key -> new ArrayList<>()).add(code);
                 groupRules.putIfAbsent(group, rule);
+            } else if ("GROUP_ANY_WARN".equals(level)) {
+                // 组内任一即可，但缺了只警示不阻断（dev-20261211-020：刀模设计组）。
+                warnGroupTypes.computeIfAbsent(group, key -> new ArrayList<>()).add(code);
+                groupRules.putIfAbsent(group, rule);
             } else if ("REQUIRED".equals(level) && !availableSet.contains(code)) {
                 missing.add(labelOf(rule));
             } else if ("WARNING".equals(level) && !availableSet.contains(code)) {
@@ -235,11 +240,18 @@ public class EngineeringImageService {
         }
         for (Map.Entry<Integer, List<String>> entry : groupTypes.entrySet()) {
             if (entry.getValue().stream().anyMatch(availableSet::contains)) continue;
-            Map<String, Object> rule = groupRules.get(entry.getKey());
-            String category = Objects.toString(rule.get("categoryName"), "");
-            missing.add(category.isBlank() ? "同组图片至少一张" : category + "组内图片至少一张");
+            missing.add(groupMissingMessage(groupRules.get(entry.getKey())));
+        }
+        for (Map.Entry<Integer, List<String>> entry : warnGroupTypes.entrySet()) {
+            if (entry.getValue().stream().anyMatch(availableSet::contains)) continue;
+            warnings.add(groupMissingMessage(groupRules.get(entry.getKey())));
         }
         return missing;
+    }
+
+    private static String groupMissingMessage(Map<String, Object> rule) {
+        String category = Objects.toString(rule.get("categoryName"), "");
+        return category.isBlank() ? "同组图片至少一张" : category + "组内图片至少一张";
     }
 
     private static String labelOf(Map<String, Object> rule) {
