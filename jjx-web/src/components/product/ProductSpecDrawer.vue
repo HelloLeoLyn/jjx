@@ -91,6 +91,15 @@
             class="tab-tip"
             :title="tab.notIncluded"
           />
+          <!-- 页签内直接列出本页阻断项（dev-20261211-005）：圆点只有悬停提示，不够看。 -->
+          <el-alert
+            v-if="activeTabChecks.length"
+            type="error"
+            :closable="false"
+            show-icon
+            class="tab-tip"
+            :title="`本页签未就绪：${activeTabChecks.map((check) => check.message).join('；')}`"
+          />
 
           <!-- ① 客供资料 -->
           <template v-if="tab.name === 'customer'">
@@ -319,6 +328,7 @@
               :initial-sections="['atlas', 'print']"
             />
             <EngineeringImages
+              ref="atlasPanelRef"
               v-if="!selectedVersionId && productCode"
               :key="`${productId}-atlas`"
               :fixed-product-id="productId"
@@ -604,6 +614,9 @@ const readinessChecks = ref<ReadinessCheck[]>([])
 const readinessReady = ref(false)
 const globalReadiness = computed(() =>
   readinessChecks.value.filter((check) => !check.tab && check.severity === 'blocker')
+)
+const activeTabChecks = computed(() =>
+  readinessChecks.value.filter((check) => check.tab === activeTab.value && check.severity === 'blocker')
 )
 type TabSignal = { status: 'ok' | 'missing' | 'warn'; tip: string }
 function tabSignal(name: string): TabSignal | null {
@@ -939,6 +952,11 @@ watch(
   },
   { flush: 'sync' }
 )
+
+const atlasPanelRef = ref<any>()
+watch(activeTab, (tab) => {
+  if (tab === 'atlas') void atlasPanelRef.value?.reload?.()
+})
 
 /** 该版本的 DRAWING 条目（工程图 / 样品资料；多条目；dev-20261011-034）。 */
 function drawingItems(items: any[]) {

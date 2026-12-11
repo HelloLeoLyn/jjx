@@ -297,6 +297,8 @@ import { engineeringImageApi, type EngineeringImage } from '@/api/engineering/im
 import { useImageThumbnails } from '@/composables/useImageThumbnails'
 
 defineOptions({ name: 'EngineeringImages' })
+// 作业规范页签切回时重新拉取（dev-20261211-005）：避免上传结构图后仍显示旧的缺项红条。
+defineExpose({ reload: () => loadImages(1) })
 const props = defineProps<{
   fixedProductId?: number
   viewOnly?: boolean
