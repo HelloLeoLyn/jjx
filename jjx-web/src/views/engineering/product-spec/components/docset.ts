@@ -430,11 +430,15 @@ export function projectMaterialPrintRows(data: DocsetData, template: 'A' | 'B' =
   const bom = bomMaterialPrintRows(data, template)
   if (data.workSpec.projectMaterials === undefined)
     return data.published ? groupProjectMaterials(bom) : groupBomMaterials(bom)
+  const positions = data.workSpec.dieLocation || {}
+  const legacy = data.workSpec.dieLocationText?.split(/\r?\n/) || []
   return numberProjectGroups(
     data.workSpec.projectMaterials.flatMap((group) => {
       const rows = materialModeRows(group.materials, data, template)
       return rows.map((row, index) => ({
         ...row,
+        // 项目材料快照里的 dieLocation 可能为空；刀模位置 map 才是按材料行维护的最新值。
+        dieLocation: positions[dieLocationKey(row)] || row.dieLocation || legacy[index] || '',
         processId: group.processId,
         processName: group.projectName,
         icon: group.projectIcon || bom.find((item) => item.processId === group.processId)?.icon,

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import WorkSpecPaper from '../WorkSpecPaper.vue'
-import { makePages, workSpecFlowSource, type DocsetData } from '../docset'
+import { makePages, projectMaterialPrintRows, workSpecFlowSource, type DocsetData } from '../docset'
 import { normalizeWorkSpec } from '@/api/product/workSpec'
 import { defaultWorkSpecFontSettings } from '../workSpecFont'
 
@@ -46,6 +46,34 @@ function fixture(): DocsetData {
 const wrappers: ReturnType<typeof mount>[] = []
 afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+})
+
+it('B 版项目材料分支按 dieLocation map 填刀模位置', () => {
+  const data = fixture()
+  data.workSpec.projectMaterials = [
+    {
+      groupKey: '||1',
+      processId: null,
+      projectName: '',
+      projectIcon: '',
+      groupNo: 1,
+      materials: [
+        {
+          materialId: 1,
+          materialCode: 'M1',
+          materialName: '面材',
+          specification: '100*200mm',
+          quantity: 1,
+          unit: 'PCS',
+          dieLocation: '',
+          sortOrder: 0,
+        },
+      ],
+    },
+  ] as any
+  data.workSpec.dieLocation = { 'M1||': 'DM-A1F1G1-001' }
+  expect(projectMaterialPrintRows(data, 'B')[0].dieLocation).toBe('DM-A1F1G1-001')
+  expect(workSpecFlowSource(data).diePositionRows?.[0]).toBe('DM-A1F1G1-001')
 })
 
 function paper(template: 'A' | 'B', continuation = 0) {
