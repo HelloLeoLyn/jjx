@@ -753,6 +753,9 @@ async function upgrade(row: any) {
       '升级作业规范'
     )
     await draft.upgrade(row.id)
+    // 升级后与其它动作同口径：重拉版本列表与工作态，避免要手动点「刷新」才出数据（dev-20261211-032）。
+    await load()
+    await draft.load()
     ElMessage.success('已生成可编辑草稿')
     emit('updated')
   } catch (error) {
