@@ -344,7 +344,7 @@
       </el-table>
     </el-drawer>
 
-    <el-dialog v-model="dieVisible" :title="dieForm.dieId ? '编辑刀模' : '新增刀模'" width="600px">
+    <el-dialog v-model="dieVisible" :title="dieForm.dieId ? '编辑刀模' : '新增刀模'" width="760px">
       <el-form :model="dieForm" label-width="90px"
         ><el-form-item label="刀模编号" required
           ><el-input
@@ -397,27 +397,27 @@
             </el-upload>
             <ul v-if="diePendingFiles.length" class="die-file-list">
               <li v-for="file in diePendingFiles" :key="file.uid">
-                <el-image
+                <div class="die-file-row">
+                  <span class="die-file-name">{{ file.name }}</span>
+                  <span class="muted">{{ dieFileStatusText(file) }}</span>
+                  <el-button
+                    v-if="file.status === 'error'"
+                    link
+                    type="primary"
+                    @click="retryDieFile(file)"
+                    >重试</el-button
+                  >
+                  <el-button link type="danger" @click="removeDieFile(file)">移除</el-button>
+                </div>
+                <img
                   v-if="file.previewUrl"
                   :src="file.previewUrl"
-                  :preview-src-list="[file.previewUrl]"
-                  fit="contain"
-                  preview-teleported
-                  class="die-file-thumb"
+                  class="die-preview-img"
+                  alt=""
+                  title="点击看大图"
+                  @click="openDieThumb(file.previewUrl)"
                 />
-                <span v-else class="die-file-thumb die-file-thumb-empty">{{
-                  dieFileExtLabel(file.name)
-                }}</span>
-                <span class="die-file-name">{{ file.name }}</span>
-                <span class="muted">{{ dieFileStatusText(file) }}</span>
-                <el-button
-                  v-if="file.status === 'error'"
-                  link
-                  type="primary"
-                  @click="retryDieFile(file)"
-                  >重试</el-button
-                >
-                <el-button link type="danger" @click="removeDieFile(file)">移除</el-button>
+                <div v-else class="die-preview-empty">{{ dieFileExtLabel(file.name) }} 文件</div>
               </li>
             </ul>
             <div class="muted">
@@ -425,21 +425,17 @@
             </div>
             <div v-if="dieExistingRows.length" class="die-thumb-group">
               <div class="muted">已有图纸（点图看大图，在列表「图纸」中管理）：</div>
-              <div class="die-thumb-list">
-                <div v-for="row in dieExistingRows" :key="row.key" class="die-thumb">
-                  <el-image
-                    v-if="dieThumbUrls[row.id]"
-                    :src="dieThumbUrls[row.id]"
-                    :preview-src-list="[dieThumbUrls[row.id]]"
-                    fit="contain"
-                    preview-teleported
-                    class="die-thumb-img"
-                  />
-                  <div v-else class="die-thumb-img die-thumb-empty">
-                    {{ dieFileExtLabel(row.name) }}
-                  </div>
-                  <span class="die-thumb-name" :title="row.name">{{ row.name }}</span>
-                </div>
+              <div v-for="row in dieExistingRows" :key="row.key" class="die-existing-item">
+                <div class="die-existing-name" :title="row.name">{{ row.name }}</div>
+                <img
+                  v-if="dieThumbUrls[row.id]"
+                  :src="dieThumbUrls[row.id]"
+                  class="die-preview-img"
+                  alt=""
+                  title="点击看大图"
+                  @click="openDieThumb(dieThumbUrls[row.id])"
+                />
+                <div v-else class="die-preview-empty">{{ dieFileExtLabel(row.name) }} 文件</div>
               </div>
             </div>
           </div></el-form-item
@@ -803,6 +799,10 @@ function releaseDieThumb(url?: string) {
 function dieFileExtLabel(name: string) {
   const ext = dieFileExtension(name)
   return ext ? ext.toUpperCase().slice(0, 4) : '文件'
+}
+/** 点图在新标签页看原尺寸（blob 地址当前页有效期内可打开）。 */
+function openDieThumb(url?: string) {
+  if (url) window.open(url, '_blank')
 }
 const canUploadDieFile = computed(
   () => hasPermi('engineering:resource:edit') && hasPermi('engineering:die-resource:edit')
@@ -1543,56 +1543,52 @@ onBeforeUnmount(() => {
   margin: 8px 0 0;
 }
 .die-file-list li {
+  margin-top: 10px;
+}
+.die-file-row {
   display: flex;
   align-items: center;
   gap: 8px;
   line-height: 26px;
 }
 .die-file-name {
-  max-width: 240px;
+  max-width: 320px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.die-file-thumb {
-  width: 40px;
-  height: 40px;
-  flex: none;
-  border: 1px solid #ebeef5;
+/* 刀模图是 10:1 左右的长条，按整行宽度展示，避免缩进 96x72 小方块后看不清 */
+.die-preview-img {
+  display: block;
+  width: 100%;
+  max-height: 240px;
+  margin-top: 4px;
+  object-fit: contain;
+  background: #fff;
+  border: 1px solid #dcdfe6;
   border-radius: 4px;
+  cursor: zoom-in;
 }
-.die-file-thumb-empty,
-.die-thumb-empty {
+.die-preview-empty {
   display: flex;
   align-items: center;
   justify-content: center;
+  height: 56px;
+  margin-top: 4px;
   color: #909399;
-  font-size: 11px;
+  font-size: 12px;
   background: #f5f7fa;
+  border: 1px dashed #dcdfe6;
+  border-radius: 4px;
 }
 .die-thumb-group {
   margin-top: 8px;
 }
-.die-thumb-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 6px;
+.die-existing-item {
+  margin-top: 10px;
 }
-.die-thumb {
-  width: 96px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.die-thumb-img {
-  width: 96px;
-  height: 72px;
-  border: 1px solid #ebeef5;
-  border-radius: 4px;
-  background: #f5f7fa;
-}
-.die-thumb-name {
+.die-existing-name {
+  margin-bottom: 4px;
   font-size: 12px;
   color: #606266;
   overflow: hidden;
