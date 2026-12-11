@@ -1014,8 +1014,9 @@ export function makePages(
             .map((group) => ({
               ...group,
               rows: group.rows.slice(i * group.capacity, (i + 1) * group.capacity),
-              printImage: mainImages[group.value || ''],
-              colorImage,
+              // 图区只在该组第一页出现（dev-20261211-010）：续页只出表，不重复图片。
+              printImage: i === 0 ? mainImages[group.value || ''] : undefined,
+              colorImage: i === 0 ? colorImage : undefined,
             })),
         })
       const details = pages
