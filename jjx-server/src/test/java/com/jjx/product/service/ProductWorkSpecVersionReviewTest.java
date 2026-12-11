@@ -266,4 +266,31 @@ class ProductWorkSpecVersionReviewTest {
         assertTrue(tabs.contains("atlas"));
         assertFalse(tabs.contains("owner"));
     }
+
+    /** dev-20261211-007：缺少客供资料图挂客供资料页签，不再混进工程图片阻断。 */
+    @Test
+    void precheckPutsMissingCustomerImageOnCustomerTab() {
+        stubSubmitBase(true);
+        when(workSpecMapper.read(3L)).thenReturn(draftRaw(false));
+        when(images.list(anyLong(), any(), any(), any(), any(), any())).thenReturn(Map.of(
+                "missingRequired", List.of(),
+                "missingOptional", List.of(),
+                "imageTypes", List.of("STRUCTURE_DRAWING")));
+
+        Map<String, Object> check = service.precheck(3L);
+        var checks = (com.fasterxml.jackson.databind.node.ArrayNode) check.get("checks");
+        boolean customerImage = false;
+        boolean atlasCustomer = false;
+        for (var node : checks) {
+            if ("customer.image".equals(node.path("key").asText())) {
+                customerImage = true;
+                assertEquals("customer", node.path("tab").asText());
+            }
+            if ("atlas".equals(node.path("tab").asText())
+                    && node.path("message").asText().contains("客供资料图")) atlasCustomer = true;
+        }
+        assertTrue(customerImage);
+        assertFalse(atlasCustomer);
+        assertTrue(String.valueOf(check.get("blockers")).contains("缺少客供资料图"));
+    }
 }
