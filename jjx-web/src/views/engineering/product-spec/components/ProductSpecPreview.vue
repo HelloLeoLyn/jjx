@@ -106,8 +106,8 @@
             <el-checkbox :value="section.key" :label="section.key"
               ><span class="section-label">{{ section.label }}</span></el-checkbox
             >
-            <div class="section-note" @click="jumpTo(section.key)">
-              {{ section.note }}<span>{{ sectionPageCount(section.key) }} 页</span>
+            <div class="section-note" :title="section.note" @click="jumpTo(section.key)">
+              <span>{{ sectionPageCount(section.key) }} 页</span>
             </div>
             <el-checkbox-group
               v-if="selectedSections.includes(section.key) && filesFor(section.key).length"
@@ -158,24 +158,22 @@
               v-if="section.key === 'spec' && selectedTemplate === 'B'"
               class="empty-block-choices"
             >
-              <div class="empty-block-title">空块（取消勾选即不占版面）</div>
+              <div class="empty-block-title" title="取消勾选即不占版面">空块</div>
               <el-checkbox-group v-model="visibleEmptyBlocks">
                 <div v-for="block in workSpecEmptyBlocks" :key="block.key" class="empty-block-choice">
                   <el-checkbox
                     :value="block.key"
                     :label="block.key"
                     :disabled="emptyBlockHasContent(block.key)"
+                    :title="emptyBlockHasContent(block.key) ? '有内容，必须打印' : '空块，可取消勾选'"
                   >
                     <span class="section-label">{{ block.label }}</span>
                   </el-checkbox>
-                  <span v-if="emptyBlockHasContent(block.key)" class="empty-block-hint">有内容，必须打印</span>
-                  <span v-else class="empty-block-hint empty">空</span>
                 </div>
               </el-checkbox-group>
             </div>
           </div>
         </el-checkbox-group>
-        <div class="nav-foot">已选 {{ selectedSections.length }} 项 · {{ pages.length }} 页</div>
       </aside>
       <main ref="stageRef" class="paper-stage" :class="{ 'paged-mode': paged && !continuousScroll }" @click="selectPaperCell" @keydown="selectPaperCell" @scroll.passive="onStageScroll">
         <div v-if="pendingCount" class="render-progress no-print">
@@ -1042,14 +1040,6 @@ onBeforeUnmount(() => {
 .empty-block-choice :deep(.el-checkbox__label) {
   font-size: 11px;
 }
-.empty-block-hint {
-  font-size: 12px;
-  color: #b7c0cc;
-  white-space: nowrap;
-}
-.empty-block-hint.empty {
-  color: #e6a23c;
-}
 .nav-section.chosen {
   background: #f4f7fc;
   border-color: #e7edf5;
@@ -1101,13 +1091,7 @@ onBeforeUnmount(() => {
   color: #d75d52;
   margin-bottom: 5px;
 }
-.nav-foot {
-  font-size: 11px;
-  color: #8793a4;
-  padding: 14px 6px;
-  margin-top: 18px;
-  border-top: 1px solid #edf0f5;
-}
+
 .paper-stage {
   flex: 1;
   overflow: auto;
