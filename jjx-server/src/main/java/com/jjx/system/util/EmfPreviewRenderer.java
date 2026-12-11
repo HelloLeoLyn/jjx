@@ -43,7 +43,8 @@ public final class EmfPreviewRenderer {
         try {
             graphics.setColor(Color.WHITE);
             graphics.fillRect(0, 0, width, height);
-            graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            // 线条图关闭抗锯齿：1px 细线在 1600×119 下若开抗锯齿会整体变成浅灰，肉眼几乎看不清。
+            graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
             graphics.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
             picture.draw(graphics, new Rectangle2D.Double(0, 0, width, height));
         } finally {

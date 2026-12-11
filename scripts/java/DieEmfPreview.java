@@ -25,7 +25,7 @@ public class DieEmfPreview {
                     Graphics2D g=image.createGraphics();
                     try {
                         g.setColor(Color.WHITE);g.fillRect(0,0,width,height);
-                        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
+                        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_OFF);
                         g.setRenderingHint(RenderingHints.KEY_RENDERING,RenderingHints.VALUE_RENDER_QUALITY);
                         picture.draw(g,new Rectangle2D.Double(0,0,width,height));
                     } finally {g.dispose();}

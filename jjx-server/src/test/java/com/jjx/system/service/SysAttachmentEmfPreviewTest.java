@@ -20,6 +20,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -97,6 +98,7 @@ class SysAttachmentEmfPreviewTest {
         assertNotNull(image);
         assertEquals(EmfPreviewRenderer.PREVIEW_WIDTH, image.getWidth());
         assertEquals(EmfPreviewRenderer.PREVIEW_HEIGHT, image.getHeight());
+        assertTrue(hasDarkPixel(image), "预览线条应为深色，不能因抗锯齿整体发灰");
     }
 
     @Test
@@ -124,6 +126,17 @@ class SysAttachmentEmfPreviewTest {
         verify(attachmentMapper, times(1)).insert(captor.capture());
         assertNull(captor.getValue().getFileRole());
         assertNull(captor.getValue().getDrawingNo());
+    }
+
+    private static boolean hasDarkPixel(BufferedImage image) {
+        for (int y = 0; y < image.getHeight(); y++) {
+            for (int x = 0; x < image.getWidth(); x++) {
+                int rgb = image.getRGB(x, y);
+                int luminance = (((rgb >> 16) & 0xFF) + ((rgb >> 8) & 0xFF) + (rgb & 0xFF)) / 3;
+                if (luminance < 128) return true;
+            }
+        }
+        return false;
     }
 
     private byte[] sampleEmf() throws Exception {
