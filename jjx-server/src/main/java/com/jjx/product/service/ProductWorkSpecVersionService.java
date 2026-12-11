@@ -372,7 +372,7 @@ public class ProductWorkSpecVersionService {
         if (product.getCurrentBomId() == null) {
             addBlocker(checks, blockers, "spec", "spec.bom", "该产品没有现行 BOM");
         } else if (projectMaterialRows(draft.path("projectMaterials")) == 0) {
-            addBlocker(checks, blockers, "spec", "spec.materials", "项目材料为空");
+            addBlocker(checks, blockers, "spec", "spec.materials", "项目材料未建立（下方为 BOM 回退预览，请从 BOM 引入）");
         } else {
             try {
                 draftService.requireProjectMaterialsAcknowledged(productId, draft, "定版");
@@ -455,7 +455,7 @@ public class ProductWorkSpecVersionService {
         if (snapshot.path("bom").path("items").isEmpty())
             addBlocker(checks, blockers, "spec", "spec.bom", "该版本没有 BOM");
         else if (projectMaterialRows(spec.path("projectMaterials")) == 0)
-            addBlocker(checks, blockers, "spec", "spec.materials", "项目材料为空");
+            addBlocker(checks, blockers, "spec", "spec.materials", "该版本没有项目材料（按 BOM 回退打印）");
         if (snapshot.path("routing").path("items").isEmpty())
             addBlocker(checks, blockers, "spec", "spec.routingItems", "作业流程为空");
         if (spec.path("issueUnit").asText("").isBlank())
