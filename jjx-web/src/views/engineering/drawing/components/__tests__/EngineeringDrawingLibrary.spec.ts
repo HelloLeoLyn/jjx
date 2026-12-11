@@ -17,7 +17,9 @@ vi.mock('element-plus/es/components/checkbox/style/css', () => ({}))
 vi.mock('element-plus/es/components/tag/style/css', () => ({}))
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { ElOptionGroup } from 'element-plus'
 import EngineeringDrawingLibrary from '../EngineeringDrawingLibrary.vue'
+import EngineeringImageTypeSelect from '@/components/engineering/EngineeringImageTypeSelect.vue'
 const api = vi.hoisted(() => ({
   get: vi.fn(),
   saveDraft: vi.fn(),
@@ -239,8 +241,8 @@ it('上传选项来自工程字典，旧固定categories不截断BOM/作业指�
   const w = await setup()
   await w.setProps({ categories: ['STRUCTURE_DRAWING'] })
   const state = (w.vm as any).$.setupState
-  expect(state.types.map((type: any) => type.value)).toContain('BOM')
-  expect(state.types.map((type: any) => type.value)).toContain('WORK_INSTRUCTION')
+  expect(state.docTypes.map((type: any) => type.code)).toContain('BOM')
+  expect(state.docTypes.map((type: any) => type.code)).toContain('WORK_INSTRUCTION')
   await w.get('.upload-stub').trigger('click')
   state.setRowDocumentType({ attachmentId: 3 }, 'BOM')
   await state.save()
@@ -362,7 +364,7 @@ describe('工程图集先上传后选择资料类型', () => {
   it('历史类型不出现在可选类型里，同类型重复选按拦截策略生效', async () => {
     const w = await setup()
     const state = (w.vm as any).$.setupState
-    expect(state.types.map((type: any) => type.value)).not.toContain('LEGACY_TEST')
+    expect(state.docTypes.map((type: any) => type.code)).not.toContain('LEGACY_TEST')
     await w.get('.upload-stub').trigger('click')
     await flushPromises()
     state.setRowDocumentType({ attachmentId: 3 }, 'EXPLODED_VIEW')
@@ -381,6 +383,54 @@ describe('工程图集先上传后选择资料类型', () => {
     expect(w.get('.upload-stub').attributes('disabled')).toBeDefined()
     expect(w.text()).toContain('资料类型不可用，暂不能上传，请重试加载')
     expect(messages.error).toHaveBeenCalled()
+  })
+  it('资料类型下拉按部位分组并按产品现有部位过滤（dev-20261211-015）', async () => {
+    api.documentTypes.mockResolvedValue({
+      data: [
+        { code: 'ENGINEERING_DOC', name: '工程技术资料' },
+        { code: 'ENG_PNL', name: '面板', isActive: 1, parentCode: 'ENGINEERING_DOC' },
+        { code: 'ENG_UPR', name: '上线', isActive: 1, parentCode: 'ENGINEERING_DOC' },
+        { code: 'ENG_DD', name: '刀模设计', isActive: 1, parentCode: 'ENGINEERING_DOC' },
+        ...[
+          ['ENG_PNL_PM', '印刷主图·面板', 'ENG_PNL', '面板', '印刷主图'],
+          ['ENG_UPR_PM', '印刷主图·上线', 'ENG_UPR', '上线', '印刷主图'],
+          ['ENG_DD_FE', '刀模设计·正面刀锋图', 'ENG_DD', '刀模设计', '正面刀锋图'],
+        ].map(([code, name, parentCode, categoryName, subTypeName]) => ({
+          code,
+          name,
+          parentCode,
+          categoryName,
+          subTypeName,
+          isActive: 1,
+          sources: ['work_spec'],
+        })),
+        {
+          code: 'ENG_STR',
+          name: '结构图',
+          parentCode: 'ENGINEERING_DOC',
+          categoryName: '结构图',
+          isActive: 1,
+          sources: ['work_spec'],
+        },
+      ],
+    })
+    const w = mount(EngineeringDrawingLibrary, {
+      props: {
+        productId: 42,
+        productCode: 'P42',
+        productName: '产品',
+        availableGroups: ['PANEL'],
+      },
+      global: { directives: { loading: () => {} } },
+    })
+    wrappers.push(w)
+    await flushPromises()
+    const select = w.findAllComponents(EngineeringImageTypeSelect)[0]
+    expect(select.props('availableGroups')).toEqual(['PANEL'])
+    const groupLabels = select
+      .findAllComponents(ElOptionGroup)
+      .map((group) => group.props('label'))
+    expect(groupLabels).toEqual(['面板', '刀模设计', '其他'])
   })
 })
 

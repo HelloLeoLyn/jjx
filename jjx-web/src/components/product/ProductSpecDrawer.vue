@@ -334,6 +334,7 @@
               :fixed-product-id="productId"
               :view-only="!canMaintainImages"
               :maintenance-mode="imageMaintenanceMode"
+              :available-groups="imageAvailableGroups"
               hide-check-alert
               :maintain-blocked-reason="
                 draftSession.dirty.value ? '请先保存或取消当前改动，再维护工程图片' : ''
@@ -387,6 +388,7 @@ import ProductDocPanel from '@/components/product/ProductDocPanel.vue'
 import ProductSpecHeader from '@/components/product/ProductSpecHeader.vue'
 import CustomerDocPanel from '@/components/product/customer-doc/CustomerDocPanel.vue'
 import EngineeringImages from '@/views/engineering/images/index.vue'
+import { availableImageGroupsFromRouting } from '@/components/engineering/engineeringImageTypeGroups'
 import ProductSpecPreview from '@/views/engineering/product-spec/components/ProductSpecPreview.vue'
 import ProductWorkSpecPanel from '@/views/engineering/product-spec/components/ProductWorkSpecPanel.vue'
 import ProductWorkSpecVersionPanel from '@/views/engineering/product-spec/components/ProductWorkSpecVersionPanel.vue'
@@ -443,6 +445,10 @@ const canMaintainImages = computed(
 )
 const imageMaintenanceMode = computed<'owner' | 'drawing'>(() =>
   user.hasPermission('engineering:drawing:edit') ? 'drawing' : 'owner'
+)
+// 工程图片资料类型按产品工艺路线现有部位过滤（dev-20261211-015）；空数组交给下拉=不过滤。
+const imageAvailableGroups = computed(() =>
+  availableImageGroupsFromRouting(detail.value?.routing?.items || [])
 )
 async function onAtlasImagesUpdated() {
   // 图片库保存后重读草稿，避免抽屉里的旧附件清单在下一次保存时把新图片覆盖掉。

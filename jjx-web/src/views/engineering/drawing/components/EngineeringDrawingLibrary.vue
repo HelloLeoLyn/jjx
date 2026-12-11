@@ -115,22 +115,14 @@
       </el-table-column>
       <el-table-column label="资料类型" min-width="190"
         ><template #default="{ row }">
-          <el-select
+          <EngineeringImageTypeSelect
             v-if="canEditSpec"
             :model-value="row.documentType"
-            placeholder="请选择资料类型"
-            clearable
-            size="small"
+            :types="docTypes"
+            :available-groups="availableGroups"
             :disabled="draft.busy.value"
             @update:model-value="(value) => setRowDocumentType(row, value)"
-          >
-            <el-option
-              v-for="type in types"
-              :key="type.value"
-              :label="type.label"
-              :value="type.value"
-            />
-          </el-select>
+          />
           <span v-else>{{ typeLabel(row.documentType) }}</span>
         </template></el-table-column
       >
@@ -198,6 +190,11 @@ import ProductWorkSpecVersionPanel from '../../product-spec/components/ProductWo
 import { useWorkSpecAttachmentSession } from '../../product-spec/components/useWorkSpecAttachmentSession'
 import { detectFileKind } from '../../product-spec/components/versionDocset'
 import { classifyEngineeringFile } from '@/utils/engineeringImageType'
+import EngineeringImageTypeSelect from '@/components/engineering/EngineeringImageTypeSelect.vue'
+import {
+  buildEngineeringImageTypeGroups,
+  engineeringImageTypeLabel,
+} from '@/components/engineering/engineeringImageTypeGroups'
 import { attachmentApi } from '@/api/system/attachment'
 import { useImageThumbnails } from '@/composables/useImageThumbnails'
 import { Document } from '@element-plus/icons-vue'
@@ -215,8 +212,16 @@ const props = withDefaults(
     mode?: 'work-spec' | 'image-library'
     /** owner：作业规范制定人经 spec:edit 维护，保存走负责人校验；drawing：按工程图片权限维护（dev-20261210-013）。 */
     maintenanceMode?: 'owner' | 'drawing'
+    /** 产品工艺路线现有部位（PANEL/UP_LINE/DOWN_LINE），用于过滤资料类型分组；空数组=不过滤（dev-20261211-015）。 */
+    availableGroups?: string[]
   }>(),
-  { showVersions: true, viewOnly: false, mode: 'work-spec', maintenanceMode: 'drawing' }
+  {
+    showVersions: true,
+    viewOnly: false,
+    mode: 'work-spec',
+    maintenanceMode: 'drawing',
+    availableGroups: () => [],
+  }
 )
 const emit = defineEmits<{ busy: [value: boolean]; loaded: [files: any[]]; updated: [] }>()
 const isImageLibrary = props.mode === 'image-library'
@@ -243,11 +248,18 @@ const canEdit = computed(() => {
 })
 const canEditSpec = computed(() => canEdit.value && draft.canWrite.value)
 // 两个工程入口均承接后端ENGINEERING_DOC有效字典；旧categories固定列表不再截断。
-const types = computed(() =>
-  draft.engineeringTypes.value.map((type) => ({ value: type.code, label: type.name }))
-)
+const docTypes = computed(() => draft.engineeringTypes.value)
 // 上传不要求预选资料类型：上传后由清单逐行选择；未选不能保存、不落库。
-const uploadTypeAvailable = computed(() => types.value.length > 0)
+const uploadTypeAvailable = computed(() => docTypes.value.length > 0)
+// 上传自动归类只在当前可见类型里找，避免落到被产品部位过滤隐藏的类型（dev-20261211-015）。
+const visibleDocTypes = computed(() => {
+  const visible = new Set(
+    buildEngineeringImageTypeGroups(docTypes.value, props.availableGroups).flatMap((group) =>
+      group.types.map((option) => option.code)
+    )
+  )
+  return docTypes.value.filter((type) => visible.has(type.code))
+})
 const uploadBlockedReason = computed(() =>
   uploadTypeAvailable.value ? '' : '资料类型不可用，暂不能上传'
 )
@@ -278,8 +290,10 @@ function isPending(attachmentId: number) {
 function goWorkSpec() {
   router.push('/product/spec')
 }
-const typeLabel = (value?: string | null) =>
-  types.value.find((type) => type.value === value)?.label || value || '未选择'
+const typeLabel = (value?: string | null) => {
+  const type = docTypes.value.find((item) => item.code === value)
+  return type ? engineeringImageTypeLabel(type) : value || '未选择'
+}
 function setRowDocumentType(row: { attachmentId: number }, value: string | null) {
   const code = value || ''
   if (code) {
@@ -320,10 +334,7 @@ const acceptedFiles = [
   '.xlsx',
 ]
 function uploaded(payload: { pending: PendingEntry }) {
-  const classified = classifyEngineeringFile(
-    payload.pending.fileName || '',
-    draft.engineeringTypes.value
-  )
+  const classified = classifyEngineeringFile(payload.pending.fileName || '', visibleDocTypes.value)
   if (classified) {
     const rule = draft.engineeringTypes.value.find((type: any) => type.code === classified)
     const same = draft.files.value.find((file: any) => file.documentType === classified)

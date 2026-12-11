@@ -277,6 +277,7 @@
         :show-versions="false"
         mode="image-library"
         :maintenance-mode="maintenanceMode"
+        :available-groups="availableGroups"
         @busy="emit('busy', $event)"
         @updated="onLibraryUpdated"
       />
@@ -308,6 +309,8 @@ const props = defineProps<{
   maintainBlockedReason?: string
   /** 嵌在作业规范页签里时隐藏本组件的缺项红条，由页签内的统一提示承担（dev-20261211-006）。 */
   hideCheckAlert?: boolean
+  /** 产品工艺路线现有部位（PANEL/UP_LINE/DOWN_LINE），透传给资料类型下拉；不传=不过滤（dev-20261211-015）。 */
+  availableGroups?: string[]
 }>()
 const emit = defineEmits<{ busy: [value: boolean]; updated: [] }>()
 const fixedProductId = computed(() => props.fixedProductId)
