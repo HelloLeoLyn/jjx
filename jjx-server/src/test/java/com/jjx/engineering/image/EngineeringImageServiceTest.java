@@ -105,4 +105,26 @@ class EngineeringImageServiceTest {
         // 面板（组装+印刷都有）、上线（历史 NULL 按组装算）存在；下线只出现在 PACKAGING 大类和非现行路线，不算。
         assertEquals(List.of("PANEL", "UP_LINE"), categories);
     }
+
+    /** dev-20261211-013：印刷主图是 WARNING，缺了进提示、不进阻断。 */
+    @Test
+    void warningLevelGoesToOptionalInsteadOfRequired() {
+        EngineeringImageQuery query = mock(EngineeringImageQuery.class);
+        when(query.product(7L)).thenReturn(Map.of("productId", 7L, "productCode", "P7", "machineModel", "M1"));
+        when(query.documentTypes()).thenReturn(List.of(
+                rule("ENG_STR", "结构图", 8, "REQUIRED", "WORK_SPEC", null),
+                rule("PRINT_MAIN_PANEL", "印刷主图", 10, "WARNING", "PRINT_SPEC", "面板")));
+        when(query.routeCategories(7L)).thenReturn(List.of("PANEL"));
+        when(query.refs(7L)).thenReturn(List.of(
+                Map.of("attachmentId", 1L, "documentType", "ENG_STR",
+                        "refSource", "work_spec", "fileName", "结构图.png", "fileType", "image/png")));
+        when(query.styles(7L)).thenReturn(List.of());
+        when(query.dies(7L, "M1")).thenReturn(List.of());
+        EngineeringImageService service = new EngineeringImageService(query);
+
+        Map<String, Object> result = service.list(7L, null, null, null, 1, 20);
+
+        assertEquals(List.of(), result.get("missingRequired"));
+        assertEquals(List.of("面板·印刷主图"), result.get("missingOptional"));
+    }
 }

@@ -152,9 +152,10 @@ public class EngineeringImageService {
                     return item;
                 }).toList());
         result.put("imageTypes", imageTypes);
+        List<String> missingWarnings = new ArrayList<>();
         result.put("missingRequired",
-                missingRequired(typeRules, imageTypes, productId, !dies.isEmpty(), !styles.isEmpty()));
-        result.put("missingOptional", List.of());
+                missingRequired(typeRules, imageTypes, productId, !dies.isEmpty(), !styles.isEmpty(), missingWarnings));
+        result.put("missingOptional", missingWarnings);
         result.put("total", rows.size());
         result.put("pageNum", page);
         result.put("pageSize", size);
@@ -181,17 +182,19 @@ public class EngineeringImageService {
     /** 版本快照就绪（dev-20261210-026）：用快照里的图片类型与路线组判定，不读当前工作态。 */
     public List<String> missingRequiredForSnapshot(List<String> available, Set<String> routeCategories,
                                                    boolean hasDies, boolean hasStyles) {
-        return missingRequired(query.documentTypes(), available, routeCategories, hasDies, hasStyles);
+        return missingRequired(query.documentTypes(), available, routeCategories, hasDies, hasStyles,
+                new ArrayList<>());
     }
 
     private List<String> missingRequired(List<Map<String, Object>> rules, List<String> available,
-                                         long productId, boolean hasDies, boolean hasStyles) {
+                                         long productId, boolean hasDies, boolean hasStyles, List<String> warnings) {
         return missingRequired(rules, available, new LinkedHashSet<>(query.routeCategories(productId)),
-                hasDies, hasStyles);
+                hasDies, hasStyles, warnings);
     }
 
     private List<String> missingRequired(List<Map<String, Object>> rules, List<String> available,
-                                         Set<String> routeCategories, boolean hasDies, boolean hasStyles) {
+                                         Set<String> routeCategories, boolean hasDies, boolean hasStyles,
+                                         List<String> warnings) {
         Set<String> availableSet = new LinkedHashSet<>(available);
         Set<Integer> exists = new LinkedHashSet<>(Set.of(1, 2, 8, 9));
         for (String category : routeCategories) {
@@ -225,6 +228,9 @@ public class EngineeringImageService {
                 groupRules.putIfAbsent(group, rule);
             } else if ("REQUIRED".equals(level) && !availableSet.contains(code)) {
                 missing.add(labelOf(rule));
+            } else if ("WARNING".equals(level) && !availableSet.contains(code)) {
+                // 黄色警示级别（dev-20261211-013）：缺了只提示，不阻断定版。
+                warnings.add(labelOf(rule));
             }
         }
         for (Map.Entry<Integer, List<String>> entry : groupTypes.entrySet()) {
