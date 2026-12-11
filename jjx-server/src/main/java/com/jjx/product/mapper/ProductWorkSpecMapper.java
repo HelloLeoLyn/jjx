@@ -146,6 +146,7 @@ public interface ProductWorkSpecMapper {
     int fillWorkSpecDisplayName(@Param("productId") Long productId, @Param("attachmentId") Long attachmentId,
                                 @Param("name") String name, @Param("operator") String operator);
 
+    /** 未分类引用（document_type 为空）也要返回文件元数据，否则维护弹窗只剩图标和空文件名（dev-20261211-023）。 */
     @Select("""
         WITH RECURSIVE eng (type_id) AS (
           SELECT type_id FROM sys_attachment_type WHERE type_code='ENGINEERING_DOC' AND deleted=0
@@ -156,9 +157,9 @@ public interface ProductWorkSpecMapper {
           r.display_name AS displayName,r.remark,r.sort_order AS sortOrder,
           a.file_name AS fileName,a.file_type AS fileType,a.file_size AS fileSize,a.sha256
         FROM sys_attachment_ref r JOIN sys_attachment a ON a.id=r.attachment_id AND a.deleted=0
-        JOIN sys_attachment_type d ON d.type_code=r.document_type AND d.deleted=0
+        LEFT JOIN sys_attachment_type d ON d.type_code=r.document_type AND d.deleted=0
         WHERE r.deleted=0 AND r.ref_state<>'draft' AND r.source_type IN ('product','work_spec') AND r.source_id=#{id}
-          AND d.type_id IN (SELECT type_id FROM eng)
+          AND (r.document_type IS NULL OR d.type_id IN (SELECT type_id FROM eng))
         ORDER BY r.sort_order,r.id
         """)
     List<Map<String, Object>> draftFiles(Long id);
