@@ -16,9 +16,9 @@
         <col style="width: 8%" />
         <col style="width: 30%" />
         <col style="width: 24%" />
-        <col style="width: calc(9% - 8px)" />
-        <col style="width: 9%" />
-        <col style="width: calc(15% + 8px)" />
+        <col style="width: calc(7%)" />
+        <col style="width: 7%" />
+        <col style="width: calc(18%)" />
       </colgroup>
       <colgroup v-else>
         <col style="width: 5%" />
@@ -57,7 +57,10 @@
             data-cell-fit
           >
             {{
-              row?.projectNo ?? (specTemplate === 'A' && row ? (page.continuation || 0) * materialCapacity + i + 1 : '')
+              row?.projectNo ??
+              (specTemplate === 'A' && row
+                ? (page.continuation || 0) * materialCapacity + i + 1
+                : '')
             }}
           </td>
           <td
@@ -252,9 +255,13 @@
               </td>
               <td
                 :style="flowFont(cell.column, 'Operation', 'Content')"
-                :data-work-spec-cell="cell.item ? workSpecCellKey(cell.column, cell.item, cell.number) : undefined"
+                :data-work-spec-cell="
+                  cell.item ? workSpecCellKey(cell.column, cell.item, cell.number) : undefined
+                "
                 :data-cell-label="cell.item ? `${cell.label}第${cell.number}道作业流程` : undefined"
-                :data-cell-font="cell.item ? operationCellFont(cell.column, cell.item, cell.number) : undefined"
+                :data-cell-font="
+                  cell.item ? operationCellFont(cell.column, cell.item, cell.number) : undefined
+                "
                 :tabindex="cell.item ? 0 : undefined"
               >
                 <div
@@ -365,26 +372,26 @@
     </table>
     <div class="issuance">
       <template v-if="blockShown('change')">
-      <div class="vertical-label">变更内容</div>
-      <div class="changes">
-        <div
-          class="changes-content"
-          data-overflow-title="变更内容"
-          :data-overflow-repeat="page.continuation ? 'true' : undefined"
-          data-work-spec-cell="change"
-          data-cell-label="变更内容"
-          :data-cell-font="cellFont('change', 'notes')"
-        >
+        <div class="vertical-label">变更内容</div>
+        <div class="changes">
           <div
-            v-for="(line, i) in page.changeLines"
-            :key="i"
-            data-overflow-record
-            :style="{ color: line.color }"
+            class="changes-content"
+            data-overflow-title="变更内容"
+            :data-overflow-repeat="page.continuation ? 'true' : undefined"
+            data-work-spec-cell="change"
+            data-cell-label="变更内容"
+            :data-cell-font="cellFont('change', 'notes')"
           >
-            {{ line.text }}
+            <div
+              v-for="(line, i) in page.changeLines"
+              :key="i"
+              data-overflow-record
+              :style="{ color: line.color }"
+            >
+              {{ line.text }}
+            </div>
           </div>
         </div>
-      </div>
       </template>
       <div class="vertical-label">发行单位</div>
       <div class="issuer">
@@ -562,8 +569,10 @@ function flowFont(
   return columnFont(`flow${column}${role}` as WorkSpecFontColumn, part)
 }
 function operationCellFont(column: number, row: Record<string, any>, number: number) {
-  return props.cellFonts?.[workSpecCellKey(column, row, number)]
-    ?? props.fontSettings[`flow${column}OperationContent` as WorkSpecFontArea]
+  return (
+    props.cellFonts?.[workSpecCellKey(column, row, number)] ??
+    props.fontSettings[`flow${column}OperationContent` as WorkSpecFontArea]
+  )
 }
 /** 单格字号：有覆盖用覆盖值，否则用该格所属列/区域的字号。 */
 function cellFont(key: string, area: WorkSpecFontArea) {
