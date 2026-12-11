@@ -1008,11 +1008,14 @@ public class ProductWorkSpecVersionService {
                 parseSafe(specSnapshot(a.getId())), parseSafe(specSnapshot(b.getId())));
         addDrawingSetDiff(fields, a, b);
         addDiff(fields, "印刷版本与工艺要求", printingItems(a.getId()), printingItems(b.getId()));
+        // 依据对照（dev-20261211-031）：两版定版时引用的 BOM/工艺路线/图纸/菲林样式，并标注各自与现行是否一致。
+        List<Map<String, Object>> basis = compareBasis(a, b);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("productId", a.getProductId());
         result.put("changed", !fields.isEmpty());
         result.put("fields", fields);
+        result.put("basis", basis);
         result.put("versionA", versionBrief(a));
         result.put("versionB", versionBrief(b));
         boolean inkIncluded=parseSafe(specSnapshot(a.getId())).path("inkBatches").isArray() && parseSafe(specSnapshot(b.getId())).path("inkBatches").isArray();
@@ -1099,7 +1102,8 @@ public class ProductWorkSpecVersionService {
         // 仅两份旧快照均包含罐时沿用历史对比；新定版不因草稿残留罐字段误报未发布变更。
         if (snap.has("inkBatches") && cur.has("inkBatches"))
             addDiff(fields, "油墨调配记录", snap.get("inkBatches"), cur.get("inkBatches"));
-        addDiff(fields, "项目材料（新增/移除/修改/排序）", ProductWorkSpecService.normalizeProjectMaterials(snap.get("projectMaterials")), ProductWorkSpecService.normalizeProjectMaterials(cur.get("projectMaterials")));
+        addDiff(fields, "项目材料（新增/移除/修改/排序）", normalizedMaterials(snap.get("projectMaterials")),
+                normalizedMaterials(cur.get("projectMaterials")));
         addDiff(fields, "工程附件清单", snap.get("draftAttachments"), cur.get("draftAttachments"));
         addDiff(fields, "制定负责人", snap.get("preparedById"), cur.get("preparedById"));
         addDiff(fields, "负责人姓名", snap.get("preparedByName"), cur.get("preparedByName"));
@@ -1126,6 +1130,75 @@ public class ProductWorkSpecVersionService {
             addDiff(fields, "分色检查·" + key, scc.path(key).get("result"), ccc.path(key).get("result"));
         }
         return fields;
+    }
+
+    /** 比较用项目材料归一（dev-20261211-031）：params 是派生文本，按定版同规则重算后再比，避免伪差异。 */
+    private JsonNode normalizedMaterials(JsonNode materials) {
+        JsonNode normalized = ProductWorkSpecService.normalizeProjectMaterials(materials);
+        if (draftService == null || normalized == null || !normalized.isArray()) return normalized;
+        JsonNode copy = normalized.deepCopy();
+        for (JsonNode group : copy) {
+            JsonNode rows = group.path("materials");
+            if (!rows.isArray()) continue;
+            for (JsonNode row : rows)
+                if (row instanceof ObjectNode object) object.put("params", draftService.projectMaterialParams(row));
+        }
+        return copy;
+    }
+
+    /** 两版定版依据对照（dev-20261211-031）：BOM/工艺路线/图纸/印刷行菲林样式。 */
+    private List<Map<String, Object>> compareBasis(ProductWorkSpecVersion a, ProductWorkSpecVersion b) {
+        List<ProductWorkSpecItem> itemsA = itemMapper.selectByVersionId(a.getId());
+        List<ProductWorkSpecItem> itemsB = itemMapper.selectByVersionId(b.getId());
+        JsonNode docsetA = docsetJson(itemsA);
+        JsonNode docsetB = docsetJson(itemsB);
+        Product product = productMapper.selectById(a.getProductId());
+        List<Map<String, Object>> rowsA = basisRows(product, itemsA, docsetA);
+        List<Map<String, Object>> rowsB = basisRows(product, itemsB, docsetB);
+        String[] fingerprintA = basisFingerprints(itemsA, docsetA);
+        String[] fingerprintB = basisFingerprints(itemsB, docsetB);
+        List<Map<String, Object>> out = new ArrayList<>();
+        int count = Math.min(rowsA.size(), Math.min(rowsB.size(), fingerprintA.length));
+        for (int i = 0; i < count; i++) {
+            Map<String, Object> rowA = rowsA.get(i);
+            Map<String, Object> rowB = rowsB.get(i);
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("label", rowA.get("label"));
+            row.put("a", rowA.get("thisVersion"));
+            row.put("b", rowB.get("thisVersion"));
+            row.put("changed", !java.util.Objects.equals(fingerprintA[i], fingerprintB[i]));
+            row.put("aCurrentChanged", rowA.get("changed"));
+            row.put("bCurrentChanged", rowB.get("changed"));
+            out.add(row);
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> basisRows(Product product, List<ProductWorkSpecItem> items, JsonNode docset) {
+        if (product == null) return List.of();
+        Object rows = basis(product, items, docset).get("items");
+        return rows instanceof List<?> list ? (List<Map<String, Object>>) list : List.of();
+    }
+
+    /** 依据指纹：BOM/路线取引用，图纸取附件+哈希，菲林取印刷行+菲林+样式签名。 */
+    private String[] basisFingerprints(List<ProductWorkSpecItem> items, JsonNode docset) {
+        JsonNode bom = itemJson(items, WorkSpecResourceType.BOM.getCode());
+        JsonNode routing = itemJson(items, WorkSpecResourceType.ROUTING.getCode());
+        List<String> drawings = new ArrayList<>();
+        for (Map<String, Object> file : referencedDrawingFiles(items, docset))
+            drawings.add(file.get("attachmentId") + ":" + file.get("sha256"));
+        Collections.sort(drawings);
+        List<String> films = new ArrayList<>();
+        for (Map<String, Object> row : snapshotPrintingRows(docset))
+            films.add(row.get("routingItemId") + "|" + row.get("filmId") + "|" + row.get("styleSignature"));
+        Collections.sort(films);
+        return new String[] {
+                bom.path("bomId").asText("") + "|" + bom.path("bomVersion").asText(""),
+                routing.path("routingId").asText("") + "|" + routing.path("routingVersion").asText(""),
+                String.join(",", drawings),
+                String.join(",", films)
+        };
     }
 
     // ==================== 依据新鲜度（任务码 dev-20261205-012） ====================

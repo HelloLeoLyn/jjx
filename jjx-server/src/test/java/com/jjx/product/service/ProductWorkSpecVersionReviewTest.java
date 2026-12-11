@@ -335,4 +335,43 @@ class ProductWorkSpecVersionReviewTest {
         assertTrue(seen);
         assertFalse(String.valueOf(check.get("blockers")).contains("刀模设计组"));
     }
+
+    /** dev-20261211-031：两版比较给出依据对照；仅派生 params 不同不算正文差异。 */
+    @Test
+    void compareShowsBasisRowsAndIgnoresDerivedMaterialParams() {
+        ProductWorkSpecVersion a = new ProductWorkSpecVersion();
+        a.setId(1L); a.setProductId(3L); a.setVersionNo("V1.0"); a.setStatus("PUBLISHED");
+        ProductWorkSpecVersion b = new ProductWorkSpecVersion();
+        b.setId(2L); b.setProductId(3L); b.setVersionNo("V2.0"); b.setStatus("DRAFT");
+        when(versionMapper.selectById(1L)).thenReturn(a);
+        when(versionMapper.selectById(2L)).thenReturn(b);
+        when(productMapper.selectById(3L)).thenReturn(product(true));
+        String materialsA = "{\"projectMaterials\":[{\"groupKey\":\"1\",\"materials\":[{\"materialId\":1975,"
+                + "\"specification\":\"450*225mm\",\"moduleQty\":6,\"unit\":\"PCS\",\"baseQty\":1,\"params\":\"\"}]}]}";
+        String materialsB = "{\"projectMaterials\":[{\"groupKey\":\"1\",\"materials\":[{\"materialId\":1975,"
+                + "\"specification\":\"450*225mm\",\"moduleQty\":6,\"unit\":\"PCS\",\"baseQty\":1,\"params\":\"450*225mm=6PCS\"}]}]}";
+        when(itemMapper.selectByVersionId(1L)).thenReturn(List.of(
+                item("SPEC_JSON", materialsA), item("BOM", "{\"bomId\":3,\"bomVersion\":\"V1.0\"}"),
+                item("ROUTING", "{\"routingId\":2,\"routingVersion\":\"V1.1\"}")));
+        when(itemMapper.selectByVersionId(2L)).thenReturn(List.of(
+                item("SPEC_JSON", materialsB), item("BOM", "{\"bomId\":4,\"bomVersion\":\"V2.0\"}"),
+                item("ROUTING", "{\"routingId\":2,\"routingVersion\":\"V1.1\"}")));
+        when(draftService.projectMaterialParams(any())).thenReturn("450*225mm=6PCS");
+
+        Map<String, Object> result = service.compare(1L, 2L);
+
+        assertEquals(List.of(), result.get("fields"), "派生 params 不应算正文差异");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> basis = (List<Map<String, Object>>) result.get("basis");
+        assertEquals(4, basis.size());
+        assertTrue((Boolean) basis.get(0).get("changed"), "BOM 两版不同");
+        assertFalse((Boolean) basis.get(1).get("changed"), "工艺路线两版相同");
+    }
+
+    private ProductWorkSpecItem item(String type, String json) {
+        ProductWorkSpecItem item = new ProductWorkSpecItem();
+        item.setResourceType(type);
+        item.setSnapshotJson(json);
+        return item;
+    }
 }

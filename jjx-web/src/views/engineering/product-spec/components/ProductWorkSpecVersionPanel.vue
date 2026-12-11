@@ -325,8 +325,57 @@
             >
           </el-table-column>
         </el-table>
+        <el-alert
+          v-if="compareResult.basis?.length"
+          type="info"
+          :closable="false"
+          style="margin-top: 10px"
+          title="依据对照（两版定版时引用的 BOM / 工艺路线 / 图纸 / 印刷行菲林样式）"
+        />
+        <el-table
+          v-if="compareResult.basis?.length"
+          :data="compareResult.basis"
+          size="small"
+          border
+          style="margin-top: 8px"
+        >
+          <el-table-column prop="label" label="依据" width="190" show-overflow-tooltip />
+          <el-table-column label="版本A" min-width="200">
+            <template #default="{ row }">
+              <span class="wsv-snap">{{ row.a || '未关联' }}</span>
+              <el-tag
+                v-if="row.aCurrentChanged"
+                size="small"
+                type="danger"
+                effect="plain"
+                style="margin-left: 6px"
+                >与现行不一致</el-tag
+              >
+            </template>
+          </el-table-column>
+          <el-table-column label="版本B" min-width="200">
+            <template #default="{ row }">
+              <span class="wsv-snap">{{ row.b || '未关联' }}</span>
+              <el-tag
+                v-if="row.bCurrentChanged"
+                size="small"
+                type="danger"
+                effect="plain"
+                style="margin-left: 6px"
+                >与现行不一致</el-tag
+              >
+            </template>
+          </el-table-column>
+          <el-table-column label="两版" width="90" align="center">
+            <template #default="{ row }">
+              <el-tag :type="row.changed ? 'warning' : 'success'" size="small">{{
+                row.changed ? '不同' : '相同'
+              }}</el-tag>
+            </template>
+          </el-table-column>
+        </el-table>
         <div class="wsv-tip">
-          仅比较规范正文快照；未纳入：{{ (compareResult.notIncluded || []).join('、') }}。
+          正文按字段比较，依据见上方对照表；未纳入：{{ (compareResult.notIncluded || []).join('、') }}。
         </div>
       </template>
       <div v-else class="wsv-tip">
