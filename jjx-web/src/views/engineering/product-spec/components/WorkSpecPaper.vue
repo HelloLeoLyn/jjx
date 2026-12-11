@@ -16,9 +16,9 @@
         <col style="width: 8%" />
         <col style="width: 30%" />
         <col style="width: 24%" />
+        <col style="width: calc(9% - 8px)" />
         <col style="width: 9%" />
-        <col style="width: 9%" />
-        <col style="width: 15%" />
+        <col style="width: calc(15% + 8px)" />
       </colgroup>
       <colgroup v-else>
         <col style="width: 5%" />
