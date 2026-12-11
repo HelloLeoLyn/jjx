@@ -53,6 +53,7 @@ usage() {
   --backup             额外做 sys_task 表级 guard 备份（默认关闭：按 CONVENTIONS §2 任务登记免备份）
   --no-backup          兼容旧参数（等价默认：不备份）
   --dry-run            只打印取码依据/将执行的 SQL 与备份路径，不落库不写文件（不 INCR Redis）
+  --self-check         归一段自检（只验纯函数，不读库、不写 Redis、不取号）
   -h, --help           本帮助
 
 行为:
@@ -67,7 +68,7 @@ EOF
 }
 
 TITLE=""; PRIORITY="P2"; MODULE="dev"; TYPE="DEV"; BY="dahuang"; DESC=""
-SEQ_MODE="redis"; DO_BACKUP=0; DRY=0
+SEQ_MODE="redis"; DO_BACKUP=0; DRY=0; SELF_CHECK=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --title) TITLE="${2:-}"; shift 2 ;;
@@ -81,11 +82,12 @@ while [[ $# -gt 0 ]]; do
     --backup) DO_BACKUP=1; shift ;;
     --no-backup) shift ;; # 兼容旧参数（默认即不备份）
     --dry-run) DRY=1; shift ;;
+    --self-check) SELF_CHECK=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "未知参数: $1" >&2; usage; exit 1 ;;
   esac
 done
-[[ -n "$TITLE" ]] || { echo "必须提供 --title" >&2; usage; exit 1; }
+if [[ $SELF_CHECK -eq 0 ]]; then [[ -n "$TITLE" ]] || { echo "必须提供 --title" >&2; usage; exit 1; }; fi
 case "$SEQ_MODE" in redis|db) ;; *) echo "未知 --seq-mode: $SEQ_MODE（支持 redis|db）" >&2; exit 1 ;; esac
 
 esc() { printf '%s' "$1" | sed "s/'/''/g"; }
@@ -111,9 +113,9 @@ git_max_today() {
 # 当天已用号下限 = max(库里最大, git 历史最大)
 seq_floor() {
   local d g
-  d="$(db_max_today)"; g="$(git_max_today)"
-  [[ "$d" =~ ^[0-9]+$ ]] || d=0
-  [[ "$g" =~ ^[0-9]+$ ]] || g=0
+  # 库里 CAST 结果无前导零，但 git 提交码是 NNN 零填充（如 015）；这里统一归一再比较，
+  # 避免把 '015' 原样写进 Redis 计数器（dev-20261211-011 根因）。
+  d="$(canonical_floor "$(db_max_today)")"; g="$(canonical_floor "$(git_max_today)")"
   if (( 10#$d > 10#$g )); then printf '%s' "$d"; else printf '%s' "$g"; fi
 }
 
@@ -127,11 +129,44 @@ normalize_seq_value() {
   printf '%s' "$((10#$v))"
 }
 
+# 下限归一段：非数字/空按 0，其余去掉前导零。纯函数，供 seq_floor 与自检复用。
+canonical_floor() {
+  local v
+  v="$(normalize_seq_value "${1:-}")"
+  [[ -n "$v" ]] || v=0
+  printf '%s' "$v"
+}
+
+# 归一段自检（--self-check，dev-20261211-011）：可重复执行，不读库/不写 Redis/不取号。
+self_check() {
+  local fail=0
+  chk() {
+    if [[ "$2" != "$3" ]]; then
+      echo "自检失败：$1 期望 '$3' 实际 '$2'" >&2; fail=1
+    else
+      echo "自检通过：$1"
+    fi
+  }
+  chk "015 去前导零" "$(normalize_seq_value 015)" "15"
+  chk "004 去前导零" "$(normalize_seq_value 004)" "4"
+  chk "12 保持" "$(normalize_seq_value 12)" "12"
+  chk "空值视为损坏" "$(normalize_seq_value '')" ""
+  chk "非数字视为损坏" "$(normalize_seq_value 'abc')" ""
+  chk "19 位超长视为损坏" "$(normalize_seq_value '1234567890123456789')" ""
+  chk "下限 015 归一" "$(canonical_floor 015)" "15"
+  chk "下限为空按 0" "$(canonical_floor '')" "0"
+  chk "下限非数字按 0" "$(canonical_floor 'abc')" "0"
+  chk "码格式零填充" "$(code_of 15)" "${PREFIX}015"
+  if [[ $fail -ne 0 ]]; then echo "归一段自检失败" >&2; return 1; fi
+  echo "归一段自检全部通过（不读写 Redis）"
+  return 0
+}
+
 # redis 取号：播种（不回退已有值，但库被回滚后下限变高时会抬升）→ 归一 → INCR
 # 非数字/损坏/INCR 报错时返回非 0，由调用方回退 db 模式。
 redis_next() {
   local floor raw canon inc
-  floor="$(seq_floor)"
+  floor="$(canonical_floor "$(seq_floor)")"
   redis-cli "${REDIS_ARGS[@]}" SET "$SEQ_KEY" "$floor" NX >/dev/null 2>&1 || true
   raw="$(redis-cli "${REDIS_ARGS[@]}" GET "$SEQ_KEY" 2>/dev/null | tr -d '\r')"
   canon="$(normalize_seq_value "$raw")"
@@ -162,6 +197,8 @@ insert_sql_for() { # $1 = 完整 task_code
 }
 
 code_of() { printf '%s%03d' "$PREFIX" "$((10#${1:-0}))"; }
+
+if [[ $SELF_CHECK -eq 1 ]]; then self_check; exit $?; fi
 
 if [[ $DRY -eq 1 ]]; then
   echo "[dry-run] 取码模式: $SEQ_MODE ｜ Redis 键: $SEQ_KEY ｜ 当天下限(库/git 取大): $(seq_floor)"
