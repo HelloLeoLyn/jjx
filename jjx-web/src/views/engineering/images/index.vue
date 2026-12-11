@@ -81,14 +81,14 @@
             </div>
           </div>
           <el-alert
-            v-if="imageReady && missingRequired.length"
+            v-if="imageReady && !hideCheckAlert && missingRequired.length"
             type="error"
             :closable="false"
             class="image-check"
             :title="`必需图片缺失：${missingRequired.join('、')}`"
           />
           <el-alert
-            v-if="imageReady && missingOptional.length"
+            v-if="imageReady && !hideCheckAlert && missingOptional.length"
             type="warning"
             :closable="false"
             class="image-check"
@@ -306,12 +306,15 @@ const props = defineProps<{
   maintenanceMode?: 'owner' | 'drawing'
   /** 非空时禁用「工程图片维护」入口，并以此文案提示原因。 */
   maintainBlockedReason?: string
+  /** 嵌在作业规范页签里时隐藏本组件的缺项红条，由页签内的统一提示承担（dev-20261211-006）。 */
+  hideCheckAlert?: boolean
 }>()
 const emit = defineEmits<{ busy: [value: boolean]; updated: [] }>()
 const fixedProductId = computed(() => props.fixedProductId)
 const viewOnly = computed(() => props.viewOnly)
 const maintenanceMode = computed(() => props.maintenanceMode || 'drawing')
 const maintainBlockedReason = computed(() => props.maintainBlockedReason || '')
+const hideCheckAlert = computed(() => props.hideCheckAlert === true)
 function onLibraryUpdated() {
   void loadImages(1)
   emit('updated')

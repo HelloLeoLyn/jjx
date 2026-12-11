@@ -334,6 +334,7 @@
               :fixed-product-id="productId"
               :view-only="!canMaintainImages"
               :maintenance-mode="imageMaintenanceMode"
+              hide-check-alert
               :maintain-blocked-reason="
                 draftSession.dirty.value ? '请先保存或取消当前改动，再维护工程图片' : ''
               "
