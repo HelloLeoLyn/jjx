@@ -25,11 +25,12 @@
         </tr>
       </tbody>
       </table>
-      <div v-if="groupImages(group).length" class="group-images">
+      <div v-if="groupImages(group).length" class="group-images group-images-grid">
       <figure v-for="(image, index) in groupImages(group)" :key="index" class="group-image">
-        <img :src="image.url" :alt="image.caption" />
         <figcaption>{{ image.caption }}</figcaption>
+        <img :src="image.url" :alt="image.caption" />
       </figure>
+      <div v-if="groupImages(group).length % 2 === 1" class="group-image-empty" aria-hidden="true"></div>
       </div>
     </template>
   </div>
@@ -87,8 +88,14 @@ defineExpose({ measure })
 .group-remark { vertical-align:top; }
 .remark-text { line-height:20px; white-space:pre-wrap; overflow-wrap:anywhere; overflow:hidden; position:relative; }
 [data-overflowing]::after { content:'续见附页'; position:absolute; bottom:0; right:0; background:#fff; padding-left:3px; color:#555; font-size:9px; line-height:12px; }
-.group-images { display:flex; gap:8mm; margin:2mm 0 4mm; page-break-inside:avoid; break-inside:avoid; }
-.group-image { flex:1; margin:0; text-align:center; }
-.group-image img { display:block; max-width:100%; max-height:90mm; object-fit:contain; margin:0 auto; }
-.group-image figcaption { font-size:10px; line-height:14px; color:#555; margin-top:2px; }
+.group-images { margin:2mm 0 4mm; page-break-inside:avoid; break-inside:avoid; }
+/* 图区固定两列（dev-20261211-030）：1px 间隙露出底色当表格线，外框单画 1px，线宽不叠成 2px。 */
+.group-images-grid {
+  display:grid; grid-template-columns:repeat(2, 1fr); gap:1px; background:#262626; border:1px solid #262626;
+  print-color-adjust:exact; -webkit-print-color-adjust:exact;
+}
+.group-image, .group-image-empty { background:#fff; min-width:0; }
+.group-image { display:flex; flex-direction:column; margin:0; padding:2mm; text-align:center; }
+.group-image figcaption { flex:none; font-size:10px; line-height:14px; color:#555; margin:0 0 1mm; }
+.group-image img { display:block; width:100%; height:auto; }
 </style>

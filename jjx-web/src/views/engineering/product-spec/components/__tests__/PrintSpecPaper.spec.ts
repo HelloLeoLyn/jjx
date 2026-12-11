@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import PrintSpecPaper from '../PrintSpecPaper.vue'
+// 样式在 vitest 里不注入 jsdom（css: false），读 SFC 原文校验版式规则。
+import paperSource from '../PrintSpecPaper.vue?raw'
 import type { DocPage } from '../docset'
 
 const { measure } = vi.hoisted(() => ({ measure: vi.fn() }))
@@ -13,6 +15,13 @@ function render(row: Record<string, any>, overrides: Partial<DocPage> = {}) {
   const w = mount(PrintSpecPaper, { props: { page } }); wrappers.push(w); return w
 }
 const values = (w: ReturnType<typeof mount>) => w.find('tbody tr').findAll('td').map(cell => cell.text())
+const imagePlates = (count: number) => Array.from({ length: count }, (_, index) => ({
+  url: `/api/system/attachment/download/${9000 + index}`,
+  caption: index === 0 ? '印刷主图' : '1. 反印覆黑',
+}))
+const imagePage = (plates: { url: string; caption: string }[]) => ({
+  groups: [{ label: '面板', symbol: '□', capacity: 2, rows: [{ processName: '反印覆黑' }], remark: '', plates }],
+})
 describe('印刷规范五栏纸张', () => {
   it('共用取值保留多样式顺序，异常资料明确标记且不改变五栏', () => {
     const w = render({ printRequirements: '{"styles":[{"inkColor":"C002"},{"inkColor":"C001"},{"inkColor":"C002"}]}', customProcessParams: '{"colorNo":"旧值"}' })
@@ -58,21 +67,64 @@ describe('印刷规范五栏纸张', () => {
     ;(w.vm as any).measure(); expect(measure).toHaveBeenCalledTimes(1)
   })
   it('图区按 plates 列表出主图与逐行色版图，空列表不占位', () => {
-    const plates = [
-      { url: '/api/system/attachment/download/9000', caption: '印刷主图' },
-      { url: '/api/system/attachment/download/9001', caption: '1. 反印覆黑' },
-      { url: '/api/system/attachment/download/9002', caption: '1. 反印覆黑' },
-    ]
-    const w = render({ processName: '反印覆黑' }, {
-      groups: [{ label: '面板', symbol: '□', capacity: 2, rows: [{ processName: '反印覆黑' }], remark: '', plates }],
-    })
+    const plates = imagePlates(3)
+    const w = render({ processName: '反印覆黑' }, imagePage(plates))
     expect(w.findAll('.group-image figcaption').map((node) => node.text())).toEqual([
       '印刷主图', '1. 反印覆黑', '1. 反印覆黑',
     ])
     expect(w.findAll('.group-image img').map((node) => node.attributes('src'))).toEqual(plates.map((plate) => plate.url))
-    const empty = render({ processName: '反印覆黑' }, {
-      groups: [{ label: '面板', symbol: '□', capacity: 2, rows: [{ processName: '反印覆黑' }], remark: '', plates: [] }],
-    })
+    const empty = render({ processName: '反印覆黑' }, imagePage([]))
     expect(empty.find('.group-images').exists()).toBe(false)
+  })
+})
+describe('图区两列等高带边框（dev-20261211-030）', () => {
+  it('图注在图片上方、居中，图注文案不变', () => {
+    const w = render({ processName: '反印覆黑' }, imagePage(imagePlates(3)))
+    const figures = w.findAll('.group-image')
+    expect(figures).toHaveLength(3)
+    expect(figures.map((figure) => {
+      expect(figure.element.firstElementChild?.tagName).toBe('FIGCAPTION')
+      expect(figure.element.lastElementChild?.tagName).toBe('IMG')
+      return figure.get('figcaption').text()
+    })).toEqual(['印刷主图', '1. 反印覆黑', '1. 反印覆黑'])
+    expect(paperSource).toMatch(/\.group-image\s*\{[^}]*text-align:\s*center/s)
+  })
+  it('图区固定两列 grid、1px 线宽边框，整块不跨页', () => {
+    const w = render({ processName: '反印覆黑' }, imagePage(imagePlates(2)))
+    expect(w.get('.group-images').classes()).toContain('group-images-grid')
+    expect(paperSource).toMatch(/\.group-images-grid\s*\{[^}]*display:\s*grid/s)
+    expect(paperSource).toMatch(/grid-template-columns:\s*repeat\(2,\s*1fr\)/)
+    expect(paperSource).toMatch(/gap:\s*1px/)
+    expect(paperSource).toMatch(/background:\s*#262626/i)
+    expect(paperSource).toMatch(/border:\s*1px solid #262626/i)
+    expect(paperSource).toMatch(/break-inside:\s*avoid/)
+    expect(paperSource).toMatch(/print-color-adjust:\s*exact/)
+    // 图片撑满格宽、高度按原比例自动，不压高不裁切
+    expect(paperSource).toMatch(/\.group-image img\s*\{[^}]*width:\s*100%[^}]*height:\s*auto/s)
+    expect(paperSource).not.toMatch(/max-height/)
+    expect(paperSource).not.toMatch(/object-fit/)
+  })
+  it('3 张图排两行 2+1，第 3 张仍在左列，空位不拉满', () => {
+    const w = render({ processName: '反印覆黑' }, imagePage(imagePlates(3)))
+    const cells = Array.from(w.get('.group-images').element.children)
+    expect(cells.map((cell) => cell.tagName)).toEqual(['FIGURE', 'FIGURE', 'FIGURE', 'DIV'])
+    expect(cells.map((cell) => cell.className)).toEqual(['group-image', 'group-image', 'group-image', 'group-image-empty'])
+    // 两列顺序排：第 3 张是第二行左列，右列由空位补齐（不把第 3 张拉满整行）
+    const third = w.findAll('.group-image')[2]
+    expect(cells[2]).toBe(third.element)
+    expect(cells[3].classList.contains('group-image-empty')).toBe(true)
+    const even = render({ processName: '反印覆黑' }, imagePage(imagePlates(2)))
+    expect(even.findAll('.group-image')).toHaveLength(2)
+    expect(even.find('.group-image-empty').exists()).toBe(false)
+  })
+  it('只有主图时仍占一列，另一列留空', () => {
+    const w = render({ processName: '反印覆黑' }, {
+      groups: [{ label: '面板', symbol: '□', capacity: 2, rows: [{ processName: '反印覆黑' }], remark: '',
+        printImage: { url: '/api/system/attachment/download/9100', width: 100, height: 80 } }],
+    })
+    expect(w.findAll('.group-image')).toHaveLength(1)
+    expect(w.find('.group-image figcaption').text()).toBe('印刷主图')
+    expect(w.findAll('.group-images > .group-image-empty')).toHaveLength(1)
+    expect(paperSource).not.toMatch(/grid-column:\s*span/)
   })
 })
