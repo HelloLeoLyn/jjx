@@ -82,7 +82,7 @@ class ProductWorkSpecVersionPublishTest {
         stubBase();
         var snapshot = new WorkSpecDocsetSnapshotService.DocsetSnapshot(
                 "{\"schemaVersion\":1}", "manifest-hash",
-                List.of(new WorkSpecDocsetSnapshotService.SnapshotFile(40L, "atlas", "结构图", "STRUCTURE_DRAWING",
+                List.of(new WorkSpecDocsetSnapshotService.SnapshotFile(40L, "atlas", "结构图", "ENG_STR",
                         "a.jpg", null, null, null, "PRINT", "image/jpeg", 1L, "abc", "product-library", null, 0)),
                 List.of(), 0, 0);
         when(docsetSnapshotService.build(any(), anyString(), any(), any(), any())).thenReturn(snapshot);

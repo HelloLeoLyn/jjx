@@ -21,9 +21,9 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class EngineeringImageService {
-    private static final String TYPE_FILM = "FILM";
-    private static final String TYPE_STYLE = "FILM_STYLE_IMAGE";
-    private static final String TYPE_DIE = "DIE_DRAWING";
+    private static final String TYPE_FILM = "ENG_FLM";
+    private static final String TYPE_STYLE = "ENG_PLATE";
+    private static final String TYPE_DIE = "ENG_DIE";
 
     private final EngineeringImageQuery query;
 

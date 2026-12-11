@@ -71,7 +71,7 @@ class WorkSpecDraftLifecycleTest {
             return db.update("UPDATE product SET work_spec_json=? WHERE product_id=1 AND work_spec_json=?", value.toString(), before);
         });
         when(mapper.responsibleUsers(anyString())).thenReturn(List.of(Map.of("id", 7L, "name", "工程甲"), Map.of("id", 8L, "name", "工程乙")));
-        when(mapper.engineeringType(anyString())).thenAnswer(call -> "STRUCTURE_DRAWING".equals(call.getArgument(0)) ? 1 : 0);
+        when(mapper.engineeringType(anyString())).thenAnswer(call -> "ENG_STR".equals(call.getArgument(0)) ? 1 : 0);
         when(mapper.draftFiles(1L)).thenAnswer(call -> db.query("SELECT * FROM draft_ref ORDER BY sort_order", (rs, i) -> {
             Map<String,Object> result = new HashMap<>();
             result.put("attachmentId", rs.getLong("attachment_id")); result.put("refId", rs.getLong("attachment_id") + 100);
@@ -148,7 +148,7 @@ class WorkSpecDraftLifecycleTest {
     SysAttachment file(long id) { var file = new SysAttachment(); file.setId(id); file.setFileName(id+".pdf"); file.setFileType("application/pdf"); file.setSha256("sha"+id); return file; }
     ProductWorkSpecDraftDTO input(Long... ids) {
         var value = new ProductWorkSpecDraftDTO(); value.setRevision(drafts.get(1L).path("revision").asText());
-        value.setAttachments(Arrays.stream(ids).map(id -> { var file = new ProductWorkSpecDraftDTO.File(); file.setAttachmentId(id); file.setDocumentType("STRUCTURE_DRAWING"); file.setPrint(true); return file; }).toList()); return value;
+        value.setAttachments(Arrays.stream(ids).map(id -> { var file = new ProductWorkSpecDraftDTO.File(); file.setAttachmentId(id); file.setDocumentType("ENG_STR"); file.setPrint(true); return file; }).toList()); return value;
     }
     ObjectNode save(Long... ids) { if (!drafts.get(1L).hasNonNull("preparedById")) tx.execute(status -> drafts.claim(1L)); var input = input(ids); return tx.execute(status -> drafts.saveDraft(1L,input)); }
     ProductWorkSpecVersion publish() { String rev = drafts.get(1L).path("revision").asText(); return tx.execute(status -> versions.publish(1L,null,rev)); }

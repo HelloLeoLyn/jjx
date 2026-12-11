@@ -235,7 +235,7 @@ class WorkSpecDocsetSnapshotServiceTest {
         SysAttachment b = file(42L,"B.pdf",null), c = file(43L,"C.pdf",null);
         for (SysAttachment att : List.of(c,b)) {
             att.setIsCurrent(0); att.setReleased(0);
-            manifest.addObject().put("attachmentId",att.getId()).put("documentType","STRUCTURE_DRAWING")
+            manifest.addObject().put("attachmentId",att.getId()).put("documentType","ENG_STR")
                 .put("displayName",att.getFileName()).put("sortOrder",manifest.size()).put("sha256",att.getSha256()).put("print",true);
             when(attachmentMapper.selectActiveForUpdate(att.getId())).thenReturn(att);
         }
@@ -255,7 +255,7 @@ class WorkSpecDocsetSnapshotServiceTest {
         Product product = product(); product.setCurrentBomId(null);
         SysAttachment att = file(42L,"B.pdf",null);
         ObjectNode spec = spec(null,false); spec.put("draftManaged",true);
-        var entry = spec.putArray("draftAttachments").addObject().put("attachmentId",42L).put("documentType","STRUCTURE_DRAWING").put("sha256",att.getSha256());
+        var entry = spec.putArray("draftAttachments").addObject().put("attachmentId",42L).put("documentType","ENG_STR").put("sha256",att.getSha256());
         when(workSpecService.get(3L)).thenReturn(spec);
         when(attachmentMapper.selectActiveForUpdate(42L)).thenReturn(att);
         when(jdbc.queryForObject(contains("source_type IN ('product','work_spec')"),eq(Long.class),any(),any(),any())).thenReturn(0L);
@@ -275,7 +275,7 @@ class WorkSpecDocsetSnapshotServiceTest {
         ObjectNode draft = spec(null, false);
         draft.put("draftManaged", true);
         draft.putArray("draftAttachments").addObject().put("attachmentId", 42L)
-                .put("documentType", "STRUCTURE_DRAWING").put("displayName", "产品结构图.pdf");
+                .put("documentType", "ENG_STR").put("displayName", "产品结构图.pdf");
         when(workSpecService.get(3L)).thenReturn(draft);
         String error = assertThrows(BusinessException.class, () -> service.build(
                 productBomless(), "V1.0", "x", LocalDateTime.now(), null)).getMessage();
@@ -285,7 +285,7 @@ class WorkSpecDocsetSnapshotServiceTest {
     @Test void changedWorkSpecReferenceDuringPublicationRejectsSnapshot() {
         when(jdbc.queryForList(anyString())).thenReturn(List.of());
         when(jdbc.queryForList(contains("FROM sys_attachment_ref r JOIN sys_attachment"), any(Object[].class)))
-                .thenReturn(List.of(Map.of("source_type", "work_spec", "document_type", "STRUCTURE_DRAWING")),
+                .thenReturn(List.of(Map.of("source_type", "work_spec", "document_type", "ENG_STR")),
                         List.of(Map.of("source_type", "work_spec", "document_type", "PANEL_DRAWING")));
         String error = assertThrows(BusinessException.class, () -> service.build(
                 productBomless(), "V1.0", "x", LocalDateTime.now(), null)).getMessage();

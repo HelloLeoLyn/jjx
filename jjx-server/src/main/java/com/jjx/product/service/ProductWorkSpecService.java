@@ -1278,7 +1278,7 @@ public class ProductWorkSpecService {
                 .eq("attachment_id", fileId).in("source_type", "product", "work_spec").eq("source_id", id)
                 .eq("deleted", false));
         if (file == null || refs.isEmpty() || (!"结构图".equals(file.getCategory())
-                && refs.stream().noneMatch(ref -> "STRUCTURE_DRAWING".equals(ref.getDocumentType()))))
+                && refs.stream().noneMatch(ref -> "ENG_STR".equals(ref.getDocumentType()))))
             throw new BusinessException("请选择该产品已有的结构图");
         String name = file.getFileName() == null ? "" : file.getFileName().toLowerCase(java.util.Locale.ROOT);
         String mime = file.getFileType() == null ? "" : file.getFileType();

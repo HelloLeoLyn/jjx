@@ -38,7 +38,7 @@ class ProductCustomerDocumentServiceTest {
                 + "parent_id BIGINT,deleted INT DEFAULT 0)");
         jdbc.update("INSERT INTO sys_attachment_type VALUES(2,'CUSTOMER_DOC','客户资料',NULL,0),"
                 + "(17,'CUSTOMER_DRAWING','客户图纸',2,0),(3,'ENGINEERING_DOC','工程技术资料',NULL,0),"
-                + "(60,'STRUCTURE_DRAWING','结构图',3,0)");
+                + "(60,'ENG_STR','结构图',3,0)");
         jdbc.execute("CREATE TABLE sales_inquiry(inquiry_id BIGINT,inquiry_no VARCHAR(64),product_id BIGINT,product_code VARCHAR(64),deleted INT DEFAULT 0)");
         jdbc.execute("CREATE TABLE sales_quotation(quotation_id BIGINT,quotation_no VARCHAR(64),deleted INT DEFAULT 0)");
         jdbc.execute("CREATE TABLE sales_quotation_item(quotation_id BIGINT,product_id BIGINT,product_code VARCHAR(64))");
@@ -146,7 +146,7 @@ class ProductCustomerDocumentServiceTest {
 
     @Test
     void productUploadsOutsideCustomerDocumentCategoryAreNotCustomerDocs() {
-        productRef(1, 1L, "STRUCTURE_DRAWING");
+        productRef(1, 1L, "ENG_STR");
         productRef(2, 1L, "CUSTOMER_DOC");
 
         assertEquals(List.of(), ids(1));

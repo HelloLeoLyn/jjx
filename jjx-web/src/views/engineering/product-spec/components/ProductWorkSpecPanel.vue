@@ -804,7 +804,7 @@ const issuanceDraft = ref<ProductWorkSpec | null>(null)
 const issuanceChanges = computed(() => issuanceDraft.value?.changes || [])
 const dirty = computed(() => JSON.stringify(workSpecContent(draft.value)) !== baseline.value)
 function isStructureDrawing(file: { category: string; documentType?: string | null }): boolean {
-  return file.documentType === 'STRUCTURE_DRAWING' || file.category === '结构图'
+  return file.documentType === 'ENG_STR' || file.category === '结构图'
 }
 const structureOptions = computed(
   () =>

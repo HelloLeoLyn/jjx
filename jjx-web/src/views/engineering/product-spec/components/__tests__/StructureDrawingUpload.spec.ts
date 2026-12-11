@@ -25,7 +25,7 @@ beforeEach(() => {
     data: [
       { code: 'ENGINEERING_DOC', name: '工程技术资料' },
       {
-        code: 'STRUCTURE_DRAWING',
+        code: 'ENG_STR',
         name: '结构图',
         isActive: 1,
         parentCode: 'ENGINEERING_DOC',
@@ -42,7 +42,7 @@ beforeEach(() => {
       revision: 'r1',
       engineeringRequirements: '保留备注',
       draftFiles: [
-        { refId: 100, attachmentId: 1, fileName: 'old.pdf', documentType: 'STRUCTURE_DRAWING' },
+        { refId: 100, attachmentId: 1, fileName: 'old.pdf', documentType: 'ENG_STR' },
       ],
     },
   })
@@ -95,7 +95,7 @@ describe('结构图统一草稿保存', () => {
         spec: expect.objectContaining({ structureFileId: 2, engineeringRequirements: '保留备注' }),
         attachments: [
           expect.objectContaining({ attachmentId: 1 }),
-          expect.objectContaining({ attachmentId: 2, documentType: 'STRUCTURE_DRAWING' }),
+          expect.objectContaining({ attachmentId: 2, documentType: 'ENG_STR' }),
         ],
       })
     )

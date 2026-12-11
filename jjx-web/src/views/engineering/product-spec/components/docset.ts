@@ -994,12 +994,12 @@ export function makePages(
         const file = printFileList.find((item) => item.documentType === type)
         return file ? images[file.key]?.[0] : undefined
       }
-      const colorFile = printFileList.find((item) => item.documentType === 'FILM_STYLE_IMAGE')
+      const colorFile = printFileList.find((item) => item.documentType === 'ENG_PLATE')
       const colorImage = colorFile ? images[colorFile.key]?.[0] : undefined
       const mainImages: Record<string, FileImage | undefined> = {
-        PANEL: mainImageOf('PRINT_MAIN_PANEL'),
-        UP_LINE: mainImageOf('PRINT_MAIN_UP_LINE'),
-        DOWN_LINE: mainImageOf('PRINT_MAIN_DOWN_LINE'),
+        PANEL: mainImageOf('ENG_PNL_PM'),
+        UP_LINE: mainImageOf('ENG_UPR_PM'),
+        DOWN_LINE: mainImageOf('ENG_LWR_PM'),
       }
       for (let i = 0; i < count; i++)
         pages.push({

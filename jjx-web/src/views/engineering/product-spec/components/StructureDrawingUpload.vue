@@ -112,7 +112,7 @@ async function submit() {
           ? uploaded.entry.sha256 === row.sha256
           : row.fileName === uploaded.entry.fileName && row.fileSize === uploaded.entry.fileSize
       )
-      draft.register(uploaded.entry, 'STRUCTURE_DRAWING')
+      draft.register(uploaded.entry, 'ENG_STR')
     }
     const next = normalizeWorkSpec(draft.spec.value)
     next.structureFileId = entry.value.attachmentId

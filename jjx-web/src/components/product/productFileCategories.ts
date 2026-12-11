@@ -46,21 +46,11 @@ export function productFileCategoryLabel(category: string): string {
  * 这份列表只作接口失败时的兜底；正常选项以 /system/attachment/refs/document-types 为准。
  */
 export const ENGINEERING_DOCUMENT_TYPES: { value: string; label: string }[] = [
-  { value: 'STRUCTURE_DRAWING', label: '结构图' },
-  { value: 'OUTLINE_DRAWING', label: '外形尺寸图' },
-  { value: 'PANEL_DRAWING', label: '面板图' },
-  { value: 'CIRCUIT_DRAWING', label: '线路图' },
-  { value: 'ASSEMBLY_DRAWING', label: '组装图' },
-  { value: 'PACKAGING_DRAWING', label: '包装图' },
-  { value: 'PRINT_GUIDE', label: '印刷指导图' },
-  { value: 'CONFIRM_DRAWING', label: '确认图' },
-  { value: 'FILM', label: '菲林' },
-  { value: 'MOLD_DRAWING', label: '模具' },
-  { value: 'DIE_PARAMETER_DRAWING', label: '刀模参数图' },
-  { value: 'ENGINEERING_DRAWING', label: '工程图' },
-  { value: 'DIE_DRAWING', label: '刀模图' },
-  { value: 'FRONT_VIEW', label: '正视图' },
-  { value: 'EXPLODED_VIEW', label: '爆炸图' },
+  { value: 'ENG_STR', label: '结构图' },
+  { value: 'ENG_CFM', label: '确认图' },
+  { value: 'ENG_FLM', label: '菲林' },
+  { value: 'ENG_DIE', label: '刀模图' },
+  { value: 'ENG_EXP', label: '爆炸图' },
   { value: 'CUSTOMER_SOURCE_IMAGE', label: '客供资料图' },
 ]
 

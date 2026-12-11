@@ -227,7 +227,7 @@ class ProductWorkSpecVersionReviewTest {
                 + "\"bom\":{\"items\":[{\"itemId\":1}]},\"routing\":{\"items\":[{\"processCategory\":\"PANEL\"}]},"
                 + "\"files\":["
                 + "{\"section\":\"customer\",\"documentType\":\"CUSTOMER_SOURCE_IMAGE\",\"mime\":\"image/png\",\"printSelected\":true},"
-                + "{\"section\":\"atlas\",\"documentType\":\"STRUCTURE_DRAWING\",\"mime\":\"image/png\"}]}";
+                + "{\"section\":\"atlas\",\"documentType\":\"ENG_STR\",\"mime\":\"image/png\"}]}";
         when(workSpecMapper.versionSnapshot(99L)).thenReturn(snapshot);
         when(images.missingRequiredForSnapshot(anyList(), anySet(), eq(false), eq(false))).thenReturn(List.of());
 
@@ -275,7 +275,7 @@ class ProductWorkSpecVersionReviewTest {
         when(images.list(anyLong(), any(), any(), any(), any(), any())).thenReturn(Map.of(
                 "missingRequired", List.of(),
                 "missingOptional", List.of(),
-                "imageTypes", List.of("STRUCTURE_DRAWING")));
+                "imageTypes", List.of("ENG_STR")));
 
         Map<String, Object> check = service.precheck(3L);
         var checks = (com.fasterxml.jackson.databind.node.ArrayNode) check.get("checks");

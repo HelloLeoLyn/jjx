@@ -25,8 +25,8 @@ public class AttachmentEvidenceService {
         List<Long> ids = jdbc.queryForList("""
             SELECT r.id FROM sys_attachment_ref r JOIN sys_attachment a ON a.id=r.attachment_id
             WHERE r.source_type='sample' AND r.source_id=? AND r.deleted=0 AND a.deleted=0
-              AND (r.document_type IN ('CUSTOMER_DRAWING','ENGINEERING_DRAWING','CIRCUIT_DRAWING',
-                   'CONFIRM_DRAWING','DIE_DRAWING','OUTLINE_DRAWING','PANEL_DRAWING','STRUCTURE_DRAWING','PRINT_GUIDE','FILM')
+              AND (r.document_type IN ('CUSTOMER_DRAWING','ENG_STR','ENG_CFM','ENG_DIE','ENG_FLM',
+                   'ENG_EXP','ENG_PC','ENG_PLATE')
                 OR ((r.document_type IS NULL OR r.document_type IN ('general_document','OTHER'))
                     AND a.category='ENGINEERING_DRAWING'))
             ORDER BY r.id FOR UPDATE

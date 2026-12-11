@@ -31,7 +31,7 @@ BEGIN
  IF blockers<>0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='刀模usage非0，禁止清空'; END IF;
  SELECT COUNT(*) INTO blockers FROM sys_attachment WHERE biz_type='engineering_die' OR category='DIE_DRAWING';
  IF blockers<>0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='刀模附件非0，禁止清空'; END IF;
- SELECT COUNT(*) INTO blockers FROM sys_attachment_ref WHERE source_type='engineering_die' OR document_type='DIE_DRAWING';
+ SELECT COUNT(*) INTO blockers FROM sys_attachment_ref WHERE source_type='engineering_die' OR document_type='ENG_DIE';
  IF blockers<>0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='刀模附件引用非0，禁止清空'; END IF;
  SELECT COUNT(*) INTO blockers FROM engineering_resource_product_rel WHERE resource_type='DIE';
  IF blockers<>0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='刀模关联非0，禁止重复重建'; END IF;

@@ -44,20 +44,20 @@ class WorkSpecSnapshotDocumentTypeTest {
 
     @Test
     void snapshotFileCarriesDocumentTypeAndCategory() {
-        var file = new WorkSpecDocsetSnapshotService.SnapshotFile(1L, "atlas", "结构图", "STRUCTURE_DRAWING",
+        var file = new WorkSpecDocsetSnapshotService.SnapshotFile(1L, "atlas", "结构图", "ENG_STR",
                 "a.jpg", null, null, null, "PRINT", "image/jpeg", 1L, "abc", "product-library", null, 0);
-        assertEquals("STRUCTURE_DRAWING", file.documentType());
+        assertEquals("ENG_STR", file.documentType());
         assertEquals("结构图", file.category());
         var moved = file.withSection("sample");
         assertEquals("sample", moved.section());
-        assertEquals("STRUCTURE_DRAWING", moved.documentType());
+        assertEquals("ENG_STR", moved.documentType());
         assertEquals("结构图", moved.category());
     }
 
     @Test
     void drawingSignaturePrefersDocumentTypeAndFallsBackToCategory() throws Exception {
         when(itemMapper.selectByVersionId(1L)).thenReturn(List.of(
-                drawing("结构图", "{\"attachmentId\":1,\"category\":\"结构图\",\"documentType\":\"STRUCTURE_DRAWING\"}", 1L, "h1"),
+                drawing("结构图", "{\"attachmentId\":1,\"category\":\"结构图\",\"documentType\":\"ENG_STR\"}", 1L, "h1"),
                 // 旧快照：只有 category，没有 documentType
                 drawing("外形尺寸图", "{\"attachmentId\":2,\"category\":\"外形尺寸图\"}", 2L, "h2")));
 
@@ -65,7 +65,7 @@ class WorkSpecSnapshotDocumentTypeTest {
         m.setAccessible(true);
         String signature = (String) m.invoke(service, 1L);
 
-        assertTrue(signature.contains("STRUCTURE_DRAWING|1|h1"), signature);
+        assertTrue(signature.contains("ENG_STR|1|h1"), signature);
         assertTrue(signature.contains("外形尺寸图|2|h2"), signature);
     }
 }

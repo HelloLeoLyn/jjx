@@ -64,7 +64,7 @@ function drawing(id: number, overrides: Partial<DocFile> = {}): DocFile {
     key: String(id),
     name: `${id}.pdf`,
     category: '结构图',
-    documentType: 'STRUCTURE_DRAWING',
+    documentType: 'ENG_STR',
     kind: 'pdf',
     section: 'atlas',
     productFile: true,
@@ -106,7 +106,7 @@ describe('版本打印清单（dev-20261019-021）', () => {
   ])('新结构图无旧图种，定版=$frozen 打印=$print 时规范正文仍可打印', async ({ frozen, print }) => {
     const file = drawing(1, {
       category: '',
-      documentType: 'STRUCTURE_DRAWING',
+      documentType: 'ENG_STR',
       published: frozen,
       draftManaged: !frozen,
       printSelected: print,
@@ -191,7 +191,7 @@ describe('版本打印清单（dev-20261019-021）', () => {
         files: [3, 1, 2].map((attachmentId) => ({
           attachmentId,
           section: 'atlas',
-          documentType: 'STRUCTURE_DRAWING',
+          documentType: 'ENG_STR',
           fileName: attachmentId + '.pdf',
           printSelected: attachmentId !== 1,
         })),
@@ -213,17 +213,17 @@ describe('版本打印清单（dev-20261019-021）', () => {
   })
   it('按图片类型的打印模块与位置排序，未配置类型保持录入顺序', () => {
     const files = [
-      drawing(1, { documentType: 'CONFIRM_DRAWING' }),
-      drawing(2, { documentType: 'STRUCTURE_DRAWING' }),
-      drawing(3, { documentType: 'EXPLODED_VIEW' }),
-      drawing(4, { documentType: 'PRODUCT_COLOR_IMAGE' }),
+      drawing(1, { documentType: 'ENG_CFM' }),
+      drawing(2, { documentType: 'ENG_STR' }),
+      drawing(3, { documentType: 'ENG_EXP' }),
+      drawing(4, { documentType: 'ENG_PC' }),
       drawing(5, { documentType: 'LEGACY_UNKNOWN' }),
     ]
     const rules = {
-      PRODUCT_COLOR_IMAGE: { module: 'ATLAS', position: 1 },
-      EXPLODED_VIEW: { module: 'ATLAS', position: 2 },
-      STRUCTURE_DRAWING: { module: 'WORK_SPEC', position: 1 },
-      CONFIRM_DRAWING: { module: 'ATLAS', position: 18 },
+      ENG_PC: { module: 'ATLAS', position: 1 },
+      ENG_EXP: { module: 'ATLAS', position: 2 },
+      ENG_STR: { module: 'WORK_SPEC', position: 1 },
+      ENG_CFM: { module: 'ATLAS', position: 18 },
     }
     expect(orderedPrintFiles(files, ['1', '2', '3', '4', '5'], rules).map((file) => file.id)).toEqual([
       4, 3, 1, 2, 5,

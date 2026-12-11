@@ -71,6 +71,8 @@ public class AttachmentDisplayNameService {
         Map.entry("STRUCTURE_DRAWING", "SD"), Map.entry("OUTLINE_DRAWING", "OD"),
         Map.entry("PANEL_DRAWING", "PD"), Map.entry("CIRCUIT_DRAWING", "CI"),
         Map.entry("FILM", "FL"), Map.entry("CONFIRM_DRAWING", "CF"),
+        Map.entry("ENG_STR", "SD"), Map.entry("ENG_CFM", "CF"),
+        Map.entry("ENG_DIE", "DD"), Map.entry("ENG_FLM", "FL"),
         Map.entry("PRINT_GUIDE", "PG"), Map.entry("COLOR_CHECK", "CK"));
 
     /**

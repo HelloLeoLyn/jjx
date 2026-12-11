@@ -28,7 +28,7 @@ public class EngineeringDieModelRepository {
         counts.put("dies",count("SELECT COUNT(*) FROM engineering_die"));
         counts.put("usages",count("SELECT COUNT(*) FROM engineering_die_usage"));
         counts.put("attachments",count("SELECT COUNT(*) FROM sys_attachment WHERE biz_type='engineering_die' OR category='DIE_DRAWING'"));
-        counts.put("references",count("SELECT COUNT(*) FROM sys_attachment_ref WHERE source_type='engineering_die' OR document_type='DIE_DRAWING'"));
+        counts.put("references",count("SELECT COUNT(*) FROM sys_attachment_ref WHERE source_type='engineering_die' OR document_type='ENG_DIE'"));
         counts.put("relations",count("SELECT COUNT(*) FROM engineering_resource_product_rel WHERE resource_type='DIE'"));
         counts.put("maintenance",count("SELECT COUNT(*) FROM engineering_resource_maintenance WHERE resource_type='DIE'"));
         return counts;

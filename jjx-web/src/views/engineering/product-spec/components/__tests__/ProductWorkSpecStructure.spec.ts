@@ -110,7 +110,7 @@ const drawing = (id: number, kind = 'image') => ({
   name: `图${id}.png`,
   kind,
   category: '结构图',
-  documentType: 'STRUCTURE_DRAWING',
+  documentType: 'ENG_STR',
   section: 'atlas',
   productFile: true,
   drawingNo: 'P2-ST',
@@ -125,7 +125,7 @@ beforeEach(() => {
     data: [
       { code: 'ENGINEERING_DOC', name: '工程技术资料' },
       {
-        code: 'STRUCTURE_DRAWING',
+        code: 'ENG_STR',
         name: '结构图',
         isActive: 1,
         parentCode: 'ENGINEERING_DOC',
@@ -144,7 +144,7 @@ beforeEach(() => {
     revision: 'old',
     engineeringRequirements: '保留备注',
     draftFiles: [
-      { attachmentId: 224, refId: 300, fileName: '图224.png', documentType: 'STRUCTURE_DRAWING' },
+      { attachmentId: 224, refId: 300, fileName: '图224.png', documentType: 'ENG_STR' },
     ],
   })
   files = [drawing(224)]
@@ -472,7 +472,7 @@ describe('真实Header→Drawer→正文面板切版保护', () => {
         createdAt: '2026-10-20',
         state: 'pending',
       },
-      'STRUCTURE_DRAWING'
+      'ENG_STR'
     )
     header.vm.$emit('update:versionId', 11)
     await flushPromises()

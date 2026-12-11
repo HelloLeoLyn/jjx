@@ -70,18 +70,10 @@ export function sectionForCategory(customer: boolean, category: string): string 
 
 /** 工程图类二级类型（除下方显式映射外，其余归工程图集）。 */
 export const ENGINEERING_DOCUMENT_TYPES = new Set([
-  'ENGINEERING_DRAWING',
-  'STRUCTURE_DRAWING',
-  'OUTLINE_DRAWING',
-  'PANEL_DRAWING',
-  'CIRCUIT_DRAWING',
-  'ASSEMBLY_DRAWING',
-  'PACKAGING_DRAWING',
-  'MOLD_DRAWING',
-  'DIE_DRAWING',
-  'DIE_PARAMETER_DRAWING',
-  'CONFIRM_DRAWING',
-  'FILM',
+  'ENG_STR',
+  'ENG_DIE',
+  'ENG_CFM',
+  'ENG_FLM',
 ])
 
 /**

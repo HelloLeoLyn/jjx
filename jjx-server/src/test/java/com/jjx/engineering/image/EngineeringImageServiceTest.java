@@ -35,14 +35,14 @@ class EngineeringImageServiceTest {
         EngineeringImageQuery query = mock(EngineeringImageQuery.class);
         when(query.product(7L)).thenReturn(Map.of("productId", 7L, "productCode", "P7", "machineModel", "M1"));
         when(query.documentTypes()).thenReturn(List.of(
-                rule("EXPLODED_VIEW", "爆炸图", 1, "REQUIRED", "ATLAS", null),
-                rule("STRUCTURE_DRAWING", "结构图", 8, "REQUIRED", "WORK_SPEC", null),
+                rule("ENG_EXP", "爆炸图", 1, "REQUIRED", "ATLAS", null),
+                rule("ENG_STR", "结构图", 8, "REQUIRED", "WORK_SPEC", null),
                 rule("CUSTOMER_SOURCE_IMAGE", "客供资料图", 9, "REQUIRED", "CUSTOMER", null),
                 rule("FRONT_VIEW_PANEL", "正视图·面板", 11, "GROUP_ANY", "ATLAS", "面板"),
                 rule("REVERSE_VIEW_PANEL", "反视图·面板", 11, "GROUP_ANY", "ATLAS", "面板")));
         when(query.routeCategories(7L)).thenReturn(List.of("PANEL"));
         when(query.refs(7L)).thenReturn(List.of(
-                Map.of("attachmentId", 1L, "documentType", "STRUCTURE_DRAWING",
+                Map.of("attachmentId", 1L, "documentType", "ENG_STR",
                         "refSource", "work_spec", "fileName", "结构图.png", "fileType", "image/png"),
                 Map.of("attachmentId", 2L, "documentType", "FRONT_VIEW",
                         "refSource", "work_spec", "fileName", "正视图.pdf", "fileType", "application/pdf")));
@@ -50,7 +50,7 @@ class EngineeringImageServiceTest {
         when(query.dies(7L, "M1")).thenReturn(List.of());
         EngineeringImageService service = new EngineeringImageService(query);
 
-        Map<String, Object> filtered = service.list(7L, "DIE_DRAWING", null, null, 1, 20);
+        Map<String, Object> filtered = service.list(7L, "ENG_DIE", null, null, 1, 20);
         assertEquals(0, filtered.get("total"));
         // 结构图已传；爆炸图缺失；面板组存在但正/反视图都没有；客供图不在本页缺项里。
         assertEquals(List.of("爆炸图", "面板组内图片至少一张"), filtered.get("missingRequired"));
@@ -62,12 +62,12 @@ class EngineeringImageServiceTest {
         EngineeringImageQuery query = mock(EngineeringImageQuery.class);
         when(query.product(7L)).thenReturn(Map.of("productId", 7L, "productCode", "P7", "machineModel", "M1"));
         when(query.documentTypes()).thenReturn(List.of(
-                rule("EXPLODED_VIEW", "爆炸图", 1, "REQUIRED", "ATLAS", null),
-                rule("STRUCTURE_DRAWING", "结构图", 8, "REQUIRED", "WORK_SPEC", null),
-                rule("PRINT_MAIN_UP_LINE", "印刷主图", 14, "REQUIRED", "PRINT_SPEC", "上线")));
+                rule("ENG_EXP", "爆炸图", 1, "REQUIRED", "ATLAS", null),
+                rule("ENG_STR", "结构图", 8, "REQUIRED", "WORK_SPEC", null),
+                rule("ENG_UPR_PM", "印刷主图", 14, "REQUIRED", "PRINT_SPEC", "上线")));
         when(query.routeCategories(7L)).thenReturn(List.of());
         when(query.refs(7L)).thenReturn(List.of(
-                Map.of("attachmentId", 1L, "documentType", "STRUCTURE_DRAWING",
+                Map.of("attachmentId", 1L, "documentType", "ENG_STR",
                         "refSource", "work_spec", "fileName", "结构图.png", "fileType", "image/png")));
         when(query.styles(7L)).thenReturn(List.of());
         when(query.dies(7L, "M1")).thenReturn(List.of());

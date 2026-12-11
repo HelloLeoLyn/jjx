@@ -8,19 +8,10 @@ export interface DrawingIdentity {
   version?: string | null
 }
 const typeCodes: Record<string, string> = {
-  STRUCTURE_DRAWING: 'ST',
-  OUTLINE_DRAWING: 'OUT',
-  PANEL_DRAWING: 'PNL',
-  CIRCUIT_DRAWING: 'CIR',
-  ASSEMBLY_DRAWING: 'ASM',
-  PACKAGING_DRAWING: 'PKG',
-  PRINT_GUIDE: 'PRT',
-  CONFIRM_DRAWING: 'CFM',
-  FILM: 'FLM',
-  MOLD_DRAWING: 'MLD',
-  DIE_PARAMETER_DRAWING: 'DIE',
-  ENGINEERING_DRAWING: 'ENG',
-  DIE_DRAWING: 'DWD',
+  ENG_STR: 'ST',
+  ENG_CFM: 'CFM',
+  ENG_FLM: 'FLM',
+  ENG_DIE: 'DWD',
 }
 /** 一张新图纸分配一个身份；版本和原稿/打印件不另占序号，历史身份不回写。 */
 export function newDrawingIdentity(
@@ -34,7 +25,7 @@ export function newDrawingIdentity(
   const sameType = existing.filter(
     (file) =>
       file.documentType === documentType ||
-      (documentType === 'STRUCTURE_DRAWING' && !file.documentType && file.category === '结构图')
+      (documentType === 'ENG_STR' && !file.documentType && file.category === '结构图')
   )
   const identities = new Set(sameType.map((file) => file.drawingNo?.trim()).filter(Boolean))
   let ordinal = identities.size ? identities.size + 1 : 1

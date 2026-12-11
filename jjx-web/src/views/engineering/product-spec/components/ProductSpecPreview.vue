@@ -501,7 +501,7 @@ const structureFile = computed(() =>
     ? data.value.files.find(
         (file) =>
           file.id === data.value?.workSpec.structureFileId &&
-          (file.documentType === 'STRUCTURE_DRAWING' || file.category === '结构图') &&
+          (file.documentType === 'ENG_STR' || file.category === '结构图') &&
           file.kind !== 'other'
       )
     : undefined

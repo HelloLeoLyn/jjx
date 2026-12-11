@@ -29,9 +29,7 @@ describe('二级资料类型分栏映射（dev-20261019-018）', () => {
 
   it('工程图类二级类型归工程图集', () => {
     const engineering = [
-      'ENGINEERING_DRAWING', 'STRUCTURE_DRAWING', 'OUTLINE_DRAWING', 'PANEL_DRAWING', 'CIRCUIT_DRAWING',
-      'ASSEMBLY_DRAWING', 'PACKAGING_DRAWING', 'MOLD_DRAWING', 'DIE_DRAWING', 'DIE_PARAMETER_DRAWING',
-      'CONFIRM_DRAWING', 'FILM',
+      'ENG_STR', 'ENG_DIE', 'ENG_CFM', 'ENG_FLM',
     ]
     for (const type of engineering) expect(sectionForDocumentType(type), type).toBe('atlas')
   })
@@ -54,9 +52,9 @@ describe('二级资料类型分栏映射（dev-20261019-018）', () => {
     const legacy = snapshotFileToDocFile({ attachmentId: 10, fileName: 'old.jpg', section: 'atlas', category: '结构图' })
     expect(legacy.section).toBe('atlas')
     expect(legacy.documentType).toBeUndefined()
-    const typed = snapshotFileToDocFile({ attachmentId: 11, fileName: 'new.jpg', documentType: 'PANEL_DRAWING' })
+    const typed = snapshotFileToDocFile({ attachmentId: 11, fileName: 'new.jpg', documentType: 'ENG_STR' })
     expect(typed.section).toBe('atlas')
-    expect(typed.documentType).toBe('PANEL_DRAWING')
+    expect(typed.documentType).toBe('ENG_STR')
     const untyped = snapshotFileToDocFile({ attachmentId: 12, fileName: 'misc.jpg' })
     expect(untyped.section).toBe('other')
   })
@@ -74,7 +72,7 @@ describe('打印文档集默认勾选（dev-20261019-018）', () => {
     const color = doc({ id: 2, section: 'color', documentType: 'COLOR_CHECK' })
     const other = doc({ id: 3, section: 'other', documentType: 'BOM' })
     const atlas = doc({
-      id: 4, section: 'atlas', documentType: 'STRUCTURE_DRAWING',
+      id: 4, section: 'atlas', documentType: 'ENG_STR',
       drawingNo: 'DWG-4', version: 'A', fileRole: 'PRINT', isCurrent: 1, released: 1,
     })
     expect(defaultDocumentFiles([color, other])).toEqual([])
@@ -83,7 +81,7 @@ describe('打印文档集默认勾选（dev-20261019-018）', () => {
 
   it('同版本仅有原稿时默认选原稿（可预览）', () => {
     const original = doc({
-      id: 5, section: 'atlas', documentType: 'FILM',
+      id: 5, section: 'atlas', documentType: 'ENG_FLM',
       drawingNo: 'DWG-5', version: 'A', fileRole: 'ORIGINAL', isCurrent: 1, released: 1,
     })
     expect(defaultDocumentFiles([original]).map((file) => file.id)).toEqual([5])

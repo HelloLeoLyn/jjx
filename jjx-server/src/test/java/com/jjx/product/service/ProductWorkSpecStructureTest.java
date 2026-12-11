@@ -58,11 +58,11 @@ class ProductWorkSpecStructureTest {
     }
 
     @Test void acceptsDocumentTypeWithNullLegacyOwnershipAndCategory() {
-        ref(224, "product", 2, "STRUCTURE_DRAWING", false);
+        ref(224, "product", 2, "ENG_STR", false);
         assertSame(file, validate());
     }
     @Test void acceptsWorkSpecStructureReference() {
-        ref(224, "work_spec", 2, "STRUCTURE_DRAWING", false);
+        ref(224, "work_spec", 2, "ENG_STR", false);
         assertSame(file, validate());
     }
     @Test void acceptsLegacyCategoryOnlyWithActiveProductReference() {
@@ -71,10 +71,10 @@ class ProductWorkSpecStructureTest {
     }
     @Test void rejectsOtherProductSourceAttachmentAndDeletedReferences() {
         file.setCategory("结构图"); file.setBizType("product"); file.setBizId(2L);
-        ref(224, "product", 3, "STRUCTURE_DRAWING", false);
-        ref(224, "quotation", 2, "STRUCTURE_DRAWING", false);
-        ref(225, "product", 2, "STRUCTURE_DRAWING", false);
-        ref(224, "product", 2, "STRUCTURE_DRAWING", true);
+        ref(224, "product", 3, "ENG_STR", false);
+        ref(224, "quotation", 2, "ENG_STR", false);
+        ref(225, "product", 2, "ENG_STR", false);
+        ref(224, "product", 2, "ENG_STR", true);
         assertThrows(BusinessException.class, this::validate);
     }
     @Test void rejectsWrongType() {
@@ -82,7 +82,7 @@ class ProductWorkSpecStructureTest {
         assertThrows(BusinessException.class, this::validate);
     }
     @Test void retainsPreviewGuard() {
-        ref(224, "product", 2, "STRUCTURE_DRAWING", false);
+        ref(224, "product", 2, "ENG_STR", false);
         file.setFileName("drawing.dwg"); file.setFileType("application/octet-stream");
         assertTrue(assertThrows(BusinessException.class, this::validate).getMessage().contains("图片或PDF"));
         file.setFileName("drawing.PDF");

@@ -446,8 +446,8 @@ public class ProductWorkSpecVersionService {
             String category = item.path("processCategory").asText("");
             if (!category.isBlank()) routeCategories.add(category);
         }
-        boolean hasDies = imageTypes.contains("DIE_DRAWING");
-        boolean hasStyles = imageTypes.contains("FILM_STYLE_IMAGE");
+        boolean hasDies = imageTypes.contains("ENG_DIE");
+        boolean hasStyles = imageTypes.contains("ENG_PLATE");
 
         if (customerFiles == 0) addBlocker(checks, blockers, "customer", "customer.docs", "缺少客供资料");
         else if (!customerPrinted) addBlocker(checks, blockers, "customer", "customer.print", "客供资料未勾选定版打印");
