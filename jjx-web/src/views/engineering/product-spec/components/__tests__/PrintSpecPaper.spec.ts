@@ -37,8 +37,9 @@ describe('印刷规范五栏纸张', () => {
     expect(w.findAll('col')).toHaveLength(5)
     expect(values(w)).toEqual(['1. YL1025-F011', 'C001', 'XX', '', '整组要求'])
     expect(w.text()).not.toContain('图案版本'); expect(w.text()).not.toContain('100')
-    expect(w.find('.group-remark').attributes('rowspan')).toBe('2')
-    expect(w.findAll('tbody tr')).toHaveLength(2)
+    // 印序默认 5 行（dev-20261211-035）：1 行数据也补满 5 行，rowspan 同步
+    expect(w.find('.group-remark').attributes('rowspan')).toBe('5')
+    expect(w.findAll('tbody tr')).toHaveLength(5)
   })
   it('当前样式读取工序色号，网版放置区仅显示网框位置', async () => {
     const row = { processName: '手改印序', customProcessParams: '{"inkNo":"INK-1","colorNo":"过期色号"}', defaultPlateId: 3, defaultPlateNo: 'P3', defaultFrameNo: 'F3', frameLocation: 'A001',
@@ -126,5 +127,44 @@ describe('图区两列等高带边框（dev-20261211-030）', () => {
     expect(w.find('.group-image figcaption').text()).toBe('印刷主图')
     expect(w.findAll('.group-images > .group-image-empty')).toHaveLength(1)
     expect(paperSource).not.toMatch(/grid-column:\s*span/)
+  })
+})
+
+describe('印刷图区细调（dev-20261211-035）', () => {
+  const rowsOf = (count: number) => Array.from({ length: count }, (_, i) => ({ processName: `工序${i + 1}` }))
+  const pageOf = (rows: Record<string, any>[]) => ({
+    groups: [{ label: '面板', symbol: '□', capacity: 8, rows, remark: '整组要求' }],
+  })
+  it('组内 3 行补空行渲染 5 行（含 2 空行），备注 rowspan=5', () => {
+    const rows = rowsOf(3)
+    const w = render(rows[0], pageOf(rows))
+    const texts = w.findAll('tbody tr').map((tr) => tr.find('td').text())
+    expect(texts).toEqual(['1. 工序1', '2. 工序2', '3. 工序3', '', ''])
+    expect(texts.filter((text) => text === '')).toHaveLength(2)
+    expect(w.find('.group-remark').attributes('rowspan')).toBe('5')
+    expect(w.find('.remark-text').attributes('style')).toContain('height: 122px')
+  })
+  it('组内 7 行按实际渲染 7 行，备注 rowspan=7', () => {
+    const rows = rowsOf(7)
+    const w = render(rows[0], pageOf(rows))
+    expect(w.findAll('tbody tr')).toHaveLength(7)
+    const texts = w.findAll('tbody tr').map((tr) => tr.find('td').text())
+    expect(texts[0]).toBe('1. 工序1')
+    expect(texts[6]).toBe('7. 工序7')
+    expect(texts).not.toContain('')
+    expect(w.find('.group-remark').attributes('rowspan')).toBe('7')
+    expect(w.find('.remark-text').attributes('style')).toContain('height: 174px')
+  })
+  it('图注紫红 #c0007a，图区顶边改由表格底边充当', () => {
+    // css:false 不注入样式，按 SFC 原文断样式（行高字号不变也一并锁定）。
+    expect(paperSource).toMatch(/\.group-image figcaption\s*\{[^}]*color:\s*#c0007a/is)
+    expect(paperSource).toMatch(/\.group-image figcaption\s*\{[^}]*font-size:\s*10px/is)
+    expect(paperSource).toMatch(/\.group-image figcaption\s*\{[^}]*line-height:\s*14px/is)
+    expect(paperSource).toMatch(/\.group-images-grid\s*\{[^}]*border-top:\s*none/is)
+    expect(paperSource).toMatch(/\.group-images\s*\{[^}]*margin:\s*0 0 4mm/is)
+    // 渲染层用同一行数：rowspan 与备注高度也不再用 capacity
+    expect(paperSource).toMatch(/rowspan="renderRowCount\(group\)"/)
+    expect(paperSource).toContain('${renderRowCount(group) * 26 - 8}px')
+    expect(paperSource).not.toMatch(/:rowspan="group\.capacity"/)
   })
 })
