@@ -61,7 +61,8 @@ class AttachmentRefDisplayNameTest {
         original.setSourceType("work_spec");
         SysAttachmentRef named = ref(5L, 50L, "ENG_STR", "WORK_SPEC-3-P7-ENG-SD-结构图-01");
         named.setSourceType("work_spec");
-        when(refs.selectById(5L)).thenReturn(original, named);
+        when(refs.selectById(5L)).thenReturn(original);
+        when(jdbc.queryForObject(anyString(), eq(String.class), eq(5L))).thenReturn(named.getDisplayName());
         when(refs.lockActive(50L)).thenReturn(List.of(original));
         when(names.baseName("work_spec", 3L, 7L, "ENG_STR")).thenReturn("WORK_SPEC-3-P7-ENG-SD-结构图");
         when(names.isGeneratedName("原文件名.pdf", "WORK_SPEC-3-P7-ENG-SD-结构图")).thenReturn(false);
@@ -103,7 +104,8 @@ class AttachmentRefDisplayNameTest {
         ref.setSourceType("work_spec");
         SysAttachmentRef changed = ref(5L, 50L, "PANEL_DRAWING", "WORK_SPEC-3-P7-ENG-PD-面板图-01");
         changed.setSourceType("work_spec");
-        when(refs.selectById(5L)).thenReturn(ref, changed);
+        when(refs.selectById(5L)).thenReturn(ref);
+        when(jdbc.queryForObject(anyString(), eq(String.class), eq(5L))).thenReturn(changed.getDisplayName());
         when(refs.lockActive(50L)).thenReturn(List.of(ref));
         when(names.baseName("work_spec", 3L, 7L, "ENG_STR")).thenReturn("WORK_SPEC-3-P7-ENG-SD-结构图");
         when(names.isGeneratedName(ref.getDisplayName(), "WORK_SPEC-3-P7-ENG-SD-结构图")).thenReturn(true);
@@ -115,8 +117,7 @@ class AttachmentRefDisplayNameTest {
         }
         verify(names).renumber("work_spec", 3L, 7L, "ENG_STR", "operator");
         verify(names).renumber("work_spec", 3L, 7L, "PANEL_DRAWING", "operator");
-        changed.setDisplayName(null);
-        when(refs.selectById(5L)).thenReturn(ref, changed);
+        when(jdbc.queryForObject(anyString(), eq(String.class), eq(5L))).thenReturn(null);
         try (MockedStatic<StpUtil> auth = mockStatic(StpUtil.class)) {
             auth.when(StpUtil::getLoginIdAsString).thenReturn("operator");
             assertThrows(com.jjx.common.exception.BusinessException.class, () -> service.updateAutoNamed(5L, body));
@@ -312,7 +313,8 @@ class AttachmentRefDisplayNameTest {
         ref.setSourceType("work_spec");
         SysAttachmentRef named = ref(5L, 50L, "ENG_STR", "WORK_SPEC-3-P7-ENG-SD-结构图-01");
         named.setSourceType("work_spec");
-        when(refs.selectById(5L)).thenReturn(ref, named);
+        when(refs.selectById(5L)).thenReturn(ref);
+        when(jdbc.queryForObject(anyString(), eq(String.class), eq(5L))).thenReturn(named.getDisplayName());
         when(refs.lockActive(50L)).thenReturn(List.of(ref));
         when(names.baseName("work_spec", 3L, 7L, "ENG_STR")).thenReturn("WORK_SPEC-3-P7-ENG-SD-结构图");
         when(names.isGeneratedName(null, "WORK_SPEC-3-P7-ENG-SD-结构图")).thenReturn(false);
@@ -342,6 +344,28 @@ class AttachmentRefDisplayNameTest {
         }
         verify(jdbc).update(startsWith("UPDATE sys_attachment_ref SET document_type"), any(Object[].class));
         verifyNoInteractions(operationLogs);
+    }
+
+    /** dev-20261211-025：改名后直读库，不被 MyBatis 一级缓存里的旧行（空名）误判为失败。 */
+    @Test
+    void automaticRenameReadsFinalNameFromDatabaseInsteadOfMapperCache() {
+        SysAttachmentRef ref = ref(5L, 50L, "ENG_STR", null);
+        ref.setSourceType("work_spec");
+        when(refs.selectById(5L)).thenReturn(ref);
+        when(refs.lockActive(50L)).thenReturn(List.of(ref));
+        when(names.baseName("work_spec", 3L, 7L, "ENG_STR")).thenReturn("WORK_SPEC-3-P7-ENG-SD-结构图");
+        when(jdbc.queryForObject(anyString(), eq(String.class), eq(5L)))
+                .thenReturn("WORK_SPEC-3-P7-ENG-SD-结构图-01");
+
+        AttachmentRefMetadataDTO body = new AttachmentRefMetadataDTO();
+        body.setDocumentType("ENG_STR"); body.setSortOrder(0);
+        try (MockedStatic<StpUtil> auth = mockStatic(StpUtil.class)) {
+            auth.when(StpUtil::getLoginIdAsString).thenReturn("operator");
+            assertDoesNotThrow(() -> service.updateAutoNamed(5L, body));
+        }
+        verify(operationLogs).record(eq("work_spec"), eq(3L), isNull(), eq(2), eq("附件资料修改"),
+            eq(5L), eq(50L), anyString(), eq(true), argThat(changes ->
+                changes.stream().anyMatch(change -> change.contains("WORK_SPEC-3-P7-ENG-SD-结构图-01"))));
     }
 
     @Test

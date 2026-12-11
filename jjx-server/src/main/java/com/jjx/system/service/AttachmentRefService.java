@@ -391,11 +391,15 @@ public class AttachmentRefService {
             type, displayName, remark, sortOrder, StpUtil.getLoginIdAsString(), id);
         renumber(affected);
         if (rebuildAutomaticName) {
-            SysAttachmentRef named = refs.selectById(id);
-            if (named == null || named.getDisplayName() == null || named.getDisplayName().isBlank())
+            // 不能用 refs.selectById 复读：同事务里 readable() 已按同一语句读过，MyBatis 一级缓存会返回
+            // 改名前的旧行（改名走 JdbcTemplate，不会清 MyBatis 缓存），无名的行会被误判为“生成失败”
+            // （dev-20261211-025）。这里直读库，拿到改名后的真实值。
+            String namedDisplay = jdbc.queryForObject(
+                "SELECT display_name FROM sys_attachment_ref WHERE id=? AND deleted=0", String.class, id);
+            if (namedDisplay == null || namedDisplay.isBlank())
                 throw new BusinessException("附件展示名生成失败，请检查资料类型字典");
             // 资料类型变化会顺带重排自动展示名，只记用户真正改的类型，不把生成名另记一条。
-            changes = metadataChanges(ref, type, named.getDisplayName(), remark, sortOrder,
+            changes = metadataChanges(ref, type, namedDisplay, remark, sortOrder,
                 !(typeChanged && generated), !automaticName);
         }
         if (logChanges && !changes.isEmpty()) recordRefChange(ref, file, BusinessType.UPDATE.getCode(), "附件资料修改", changes);
