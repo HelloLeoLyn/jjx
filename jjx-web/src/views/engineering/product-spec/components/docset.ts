@@ -803,9 +803,13 @@ export async function loadDocsetForVersion(
   const items: Record<string, any>[] = res?.data?.items || []
   if (!version) throw new Error('发布版本不存在')
   const docsetItem = items.find((item) => item.resourceType === 'DOCSET_JSON')
-  if (docsetItem)
-    return buildDocsetFromSnapshot(productId, docsetItem.snapshotJson, productCode, productName)
-  return buildDocsetFromLegacyRefs(productId, items, productCode, productName)
+  const data = docsetItem
+    ? buildDocsetFromSnapshot(productId, docsetItem.snapshotJson, productCode, productName)
+    : await buildDocsetFromLegacyRefs(productId, items, productCode, productName)
+  // 草稿版本仍可编辑：刀模位置按行级关联回查台账当前库位；发布版本保持冻结快照。
+  if (String(version.status || '').toUpperCase() === 'DRAFT')
+    await enrichDieLocationsFromLedger(data.workSpec, data.warnings)
+  return data
 }
 
 /**
