@@ -19,8 +19,8 @@ public class DieEmfPreview {
                 try(var input=Files.newInputStream(file)) {
                     var picture=new HemfPicture(input);var bounds=picture.getBounds();
                     if(bounds.getWidth()<=0||bounds.getHeight()<=0)throw new IllegalArgumentException("Empty EMF bounds: "+file);
-                    // 与 EmfPreviewRenderer 保持一致：1600×119（业务确认的 484×36 样张比例），不再按 frame 放大到 4096。
-                    int width=1600,height=119;
+                    // 与 EmfPreviewRenderer 保持一致：源样张原生 484×36，不再放大，保证与源文件 1:1。
+                    int width=484,height=36;
                     BufferedImage image=new BufferedImage(width,height,BufferedImage.TYPE_INT_ARGB);
                     Graphics2D g=image.createGraphics();
                     try {

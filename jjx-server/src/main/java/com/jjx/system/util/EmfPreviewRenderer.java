@@ -13,17 +13,13 @@ import java.io.InputStream;
 
 /**
  * EMF 光栅化预览（dev-20261210-007）。
- * 与 scripts/java/DieEmfPreview.java 同一口径：白底、抗锯齿、PNG 输出；
- * 预览尺寸按业务确认的源样张比例输出，不再按 EMF frame 拉高或放大到 4096。
+ * 白底、关闭抗锯齿、PNG 输出；按源样张原生 484×36 输出，不放大、不按 EMF frame 拉高。
  * 只生成派生预览，不修改原图，也不决定业务归属。
  */
 public final class EmfPreviewRenderer {
-    /** 预览目标宽度；高度按源样张 484×36 的比例（约 13.44:1）计算。 */
-    public static final int PREVIEW_WIDTH = 1600;
-    /** 业务确认的源样张比例：484×36；只按内容比例，不用 EMF frame 的 8.24:1。 */
-    private static final double PREVIEW_ASPECT = 484.0 / 36.0;
-    /** 预览目标高度（1600÷13.44≈119）。 */
-    public static final int PREVIEW_HEIGHT = Math.max(1, (int) Math.round(PREVIEW_WIDTH / PREVIEW_ASPECT));
+    /** 源样张原生尺寸：484×36；不再放大，保证与源文件 1:1。 */
+    public static final int PREVIEW_WIDTH = 484;
+    public static final int PREVIEW_HEIGHT = 36;
 
     private EmfPreviewRenderer() {
     }
