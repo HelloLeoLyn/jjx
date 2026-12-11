@@ -16,6 +16,7 @@ import com.jjx.product.domain.entity.Product;
 import com.jjx.product.domain.entity.ProductWorkSpecItem;
 import com.jjx.product.domain.entity.ProductWorkSpecVersion;
 import com.jjx.product.domain.vo.ProductVo;
+import com.jjx.product.enums.ColorCheckItemEnum;
 import com.jjx.product.enums.WorkSpecResourceType;
 import com.jjx.product.mapper.EngineeringRoutingItemMapper;
 import com.jjx.product.mapper.ProductMapper;
@@ -92,6 +93,8 @@ public class ProductWorkSpecVersionService {
     private final ObjectMapper json;
     /** 路线明细读取：印刷行菲林样式的「当前在用」基准（任务码 dev-20261205-012）。 */
     private final EngineeringRoutingItemMapper routingItemMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.jjx.engineering.printing.ink.InkBatchQuery inkBatches;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.jjx.system.service.ProductCustomerDocumentService customerDocuments;
 
@@ -397,6 +400,45 @@ public class ProductWorkSpecVersionService {
         for (String name : imageCheck.get("blockers")) addBlocker(checks, blockers, "atlas", "atlas.required", name);
         for (String message : imageCheck.get("warnings")) addWarning(checks, warnings, "atlas", "atlas.optional", message);
 
+        // 油墨调配记录表（dev-20261211-037）：无印刷工序=灰；有印刷工序未调墨=黄；有记录=绿；不阻断。
+        boolean hasPrintProcess = false;
+        if (product.getCurrentRouteId() != null) {
+            Long printItems = routingItemMapper.selectCount(Wrappers.<EngineeringRoutingItem>lambdaQuery()
+                    .eq(EngineeringRoutingItem::getRoutingId, product.getCurrentRouteId())
+                    .eq(EngineeringRoutingItem::getMajorCategory, "PRINT"));
+            hasPrintProcess = printItems != null && printItems > 0;
+        }
+        long inkCount = 0;
+        if (inkBatches != null) {
+            try {
+                Object total = inkBatches.list(null, null, false, productId, 1, 1).get("total");
+                inkCount = total instanceof Number number ? number.longValue() : 0;
+            } catch (RuntimeException ignored) {
+                inkCount = 0;
+            }
+        }
+        if (!hasPrintProcess) addNa(checks, "ink", "ink.na", "无印刷工序，不涉及调墨");
+        else if (inkCount == 0) addWarning(checks, warnings, "ink", "ink.missing", "尚未调墨，定版前可补充");
+        else addOk(checks, "ink", "ink.ok", "已调墨");
+
+        // 分色检查表（dev-20261211-037）：未开始=灰、部分=黄、全部=绿；“错误”只黄提示，不阻断。
+        JsonNode colorItems = draft.path("colorCheck").path("items");
+        int colorTotal = ColorCheckItemEnum.codes().size();
+        int colorChecked = 0;
+        int colorIncorrect = 0;
+        for (var names = colorItems.fieldNames(); names.hasNext(); ) {
+            String result = colorItems.path(names.next()).path("result").asText("");
+            if (result.isBlank()) continue;
+            colorChecked++;
+            if ("INCORRECT".equals(result)) colorIncorrect++;
+        }
+        if (colorChecked == 0) addNa(checks, "color", "color.na", "分色检查表未开始（0/" + colorTotal + "）");
+        else if (colorChecked < colorTotal)
+            addWarning(checks, warnings, "color", "color.partial", "分色检查已查 " + colorChecked + "/" + colorTotal);
+        else addOk(checks, "color", "color.ok", "分色检查已完成");
+        if (colorIncorrect > 0)
+            addWarning(checks, warnings, "color", "color.incorrect", "分色检查有 " + colorIncorrect + " 项错误，请确认");
+
         List<Map<String, Object>> basis = new ArrayList<>();
         basis.add(basisValue("BOM", versionText(product.getCurrentBomId(), product.getCurrentBomVersion(), "无现行 BOM")));
         basis.add(basisValue("工艺路线", versionText(product.getCurrentRouteId(), product.getCurrentRoutingVersion(), "无现行工艺路线")));
@@ -495,6 +537,24 @@ public class ProductWorkSpecVersionService {
         node.put("severity", "warning");
         node.put("message", message);
         warnings.add(message);
+    }
+
+    /** 不适用/未开始：页签圆点灰色，不参与阻断与警告列表（dev-20261211-037）。 */
+    private void addNa(ArrayNode checks, String tab, String key, String message) {
+        ObjectNode node = checks.addObject();
+        node.put("key", key);
+        if (tab != null) node.put("tab", tab);
+        node.put("severity", "na");
+        node.put("message", message);
+    }
+
+    /** 已完成：页签圆点绿色，不参与阻断与警告列表（dev-20261211-037）。 */
+    private void addOk(ArrayNode checks, String tab, String key, String message) {
+        ObjectNode node = checks.addObject();
+        node.put("key", key);
+        if (tab != null) node.put("tab", tab);
+        node.put("severity", "ok");
+        node.put("message", message);
     }
 
     private Set<Long> customerAttachmentIds(Long productId) {

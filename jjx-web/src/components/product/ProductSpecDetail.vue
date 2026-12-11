@@ -584,7 +584,7 @@ const attachmentDraftDirty = computed(() => !!draftSession?.dirty?.value)
 interface ReadinessCheck {
   key: string
   tab?: string
-  severity: 'blocker' | 'warning'
+  severity: 'blocker' | 'warning' | 'na' | 'ok'
   message: string
 }
 const readinessChecks = ref<ReadinessCheck[]>([])
@@ -592,16 +592,20 @@ const readinessReady = ref(false)
 const globalReadiness = computed(() =>
   readinessChecks.value.filter((check) => !check.tab && check.severity === 'blocker')
 )
-type TabSignal = { status: 'ok' | 'missing' | 'warn'; tip: string }
+type TabSignal = { status: 'ok' | 'missing' | 'warn' | 'na'; tip: string }
 function tabSignal(name: string): TabSignal | null {
   if (!readinessReady.value) return null
   const own = readinessChecks.value.filter((check) => check.tab === name)
+  if (!own.length) return { status: 'na', tip: '暂无校验项' }
   const blockers = own.filter((check) => check.severity === 'blocker')
   if (blockers.length)
     return { status: 'missing', tip: `阻断：${blockers.map((check) => check.message).join('；')}` }
   const warnings = own.filter((check) => check.severity === 'warning')
   if (warnings.length)
     return { status: 'warn', tip: `提示：${warnings.map((check) => check.message).join('；')}` }
+  const na = own.filter((check) => check.severity === 'na')
+  if (na.length === own.length)
+    return { status: 'na', tip: na.map((check) => check.message).join('；') }
   return { status: 'ok', tip: '内容完整' }
 }
 let readinessRequest = 0
