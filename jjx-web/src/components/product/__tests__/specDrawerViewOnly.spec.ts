@@ -391,4 +391,16 @@ describe('抽屉只读/继续制定完整回归', () => {
     expect(wrapper.findAll('.el-table__row')).toHaveLength(2)
     expect((wrapper.vm as any).$.setupState.draft.dirty.value).toBe(true)
   })
+  it('印刷色号需求区不再提供「发起调配」入口（任务码 dev-20261212-004）', async () => {
+    // 该入口原条件是 canEdit && engineering:film:edit，补上授权才能证明它真的不再渲染。
+    const savedPerms = auth.perms
+    auth.perms = [...savedPerms, 'engineering:film:edit']
+    try {
+      const wrapper = await mountPanel(false)
+      expect(wrapper.text()).toContain('印刷色号需求')
+      expect(wrapper.findAll('button').some((button) => button.text() === '发起调配')).toBe(false)
+    } finally {
+      auth.perms = savedPerms
+    }
+  })
 })

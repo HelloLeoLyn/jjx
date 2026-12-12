@@ -419,8 +419,7 @@
         <section class="data-section">
           <div class="section-heading">
             <h3>印刷色号需求</h3>
-            <!-- 022 选罐入口停用；规范仅定版色号。 -->
-            <el-button v-if="canEdit && user.hasPermission('engineering:film:edit')" :disabled="loading || editing || savingInline" @click="goCreateInkBatch">发起调配</el-button>
+            <!-- 022 选罐入口停用；规范仅定版色号。调配入口已删除（任务码 dev-20261212-004）：实际用墨按工单在油墨调配维护登记。 -->
           </div>
           <el-alert v-for="message in data.workSpec.inkWarnings || []" :key="message" :title="message" type="warning" :closable="false" />
           <el-table :data="inkColorRequirements(data.routing.items || [])" border size="small">
@@ -615,7 +614,6 @@
 <script setup lang="ts">
 import InkBatchPicker from '@/components/printing/InkBatchPicker.vue'
 import { inkColorRequirements } from './docset'
-import { InkSourceTypeEnum } from '@/enums/product/inkBatch'
 import type { InkBatch } from '@/api/engineering/inkBatch'
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch, toRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -681,21 +679,6 @@ const basisLabelText = computed(() =>
 )
 const emit = defineEmits<{ busy: [value: boolean]; updated: []; locateIssue: [target: WorkSpecIssueTarget] }>()
 const inkRouter = useRouter()
-/** 116A：从规范发起调配——带规范版本号与（唯一时的）色号，来源类型 WORK_SPEC。 */
-function goCreateInkBatch() {
-  const workSpec: any = (data.value as any)?.workSpec || {}
-  const colors = [...new Set(inkColorRequirements(data.value?.routing.items || []).map(row => row.colorNo))]
-  inkRouter.push({
-    path: '/engineering/ink-batch',
-    query: {
-      create: '1',
-      sourceType: InkSourceTypeEnum.WORK_SPEC.value,
-      sourceNo: workSpec.versionNo || workSpec.specVersionNo || props.productCode,
-      productId: props.productId,
-      colorNo: colors.length === 1 && !['未记录色号', '色号未核验'].includes(colors[0]) ? colors[0] : undefined,
-    },
-  })
-}
 const panelRoot = ref<HTMLElement>()
 /** 正文锚点（任务码 dev-20261207-008）：长正文按节跳转，不拆页签。 */
 const SPEC_ANCHORS = [
