@@ -1,0 +1,206 @@
+package com.jjx.sales.confirmation;
+
+import cn.dev33.satoken.stp.StpUtil;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jjx.common.exception.BusinessException;
+import com.jjx.system.utils.SecurityUtils;
+import org.junit.jupiter.api.*;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.*;
+import org.springframework.transaction.support.TransactionTemplate;
+import java.util.*;
+import static com.jjx.sales.confirmation.OrderConfirmation.*;
+import com.jjx.sales.confirmation.OrderConfirmation.Record;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+/** 独立H2真实事务验证领域规则；不启动服务、不写正式业务库。 */
+class OrderConfirmationServiceTest {
+    boolean mysql="1".equals(System.getenv("JJX_ORDER_CONFIRMATION_MYSQL"));
+    SingleConnectionDataSource mysqlSource;
+    JdbcTemplate db;TransactionTemplate tx;OrderConfirmationService service;
+    ObjectMapper json=new ObjectMapper();
+    org.mockito.MockedStatic<SecurityUtils> security;
+    org.mockito.MockedStatic<StpUtil> permissions;
+    @BeforeEach void setup() {
+        var ds=new DriverManagerDataSource("jdbc:h2:mem:confirm_"+UUID.randomUUID()+";MODE=MySQL;DATABASE_TO_UPPER=FALSE;DB_CLOSE_DELAY=-1","sa","");
+        javax.sql.DataSource source=ds;
+        if(mysql) {
+            mysqlSource=new SingleConnectionDataSource("jdbc:mysql://127.0.0.1:3306/jjx_erp_db?useSSL=false&allowPublicKeyRetrieval=true",
+                    System.getenv().getOrDefault("DB_USER","root"),System.getenv().getOrDefault("DB_PASS","123456"),true);
+            source=mysqlSource;
+        }
+        db=new JdbcTemplate(source);tx=new TransactionTemplate(new DataSourceTransactionManager(source));
+        create("CREATE TABLE sales_order(order_id BIGINT PRIMARY KEY,customer_id BIGINT,deleted INT DEFAULT 0,order_status INT,amount DECIMAL(12,2))");
+        create("CREATE TABLE sales_order_product(id BIGINT PRIMARY KEY,order_id BIGINT,product_id BIGINT,work_spec_version_id BIGINT,specification VARCHAR(200),customer_material_no VARCHAR(200),quantity INT,unit_price DECIMAL(12,2))");
+        create("CREATE TABLE product_work_spec_version(id BIGINT PRIMARY KEY,product_id BIGINT,status VARCHAR(30),deleted INT DEFAULT 0)");
+        create("CREATE TABLE product_work_spec_item(id BIGINT PRIMARY KEY,spec_version_id BIGINT,resource_type VARCHAR(30),source_id BIGINT,snapshot_json LONGTEXT,content_hash VARCHAR(64),sort_order INT DEFAULT 0)");
+        create("CREATE TABLE sys_attachment(id BIGINT PRIMARY KEY,sha256 VARCHAR(64),biz_type VARCHAR(50),biz_id BIGINT,upload_state VARCHAR(20),file_type VARCHAR(50),deleted INT DEFAULT 0,version VARCHAR(50))");
+        create("CREATE TABLE sales_order_confirmation(id BIGINT AUTO_INCREMENT PRIMARY KEY,order_id BIGINT,order_item_id BIGINT,customer_id BIGINT,product_id BIGINT,stage VARCHAR(32),record_json LONGTEXT,create_by VARCHAR(64),create_time TIMESTAMP)");
+        if(mysql) db.execute("ALTER TABLE sales_order_confirmation ADD image_attachment_id BIGINT GENERATED ALWAYS AS (CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(record_json,'$.image.attachmentId')),'null') AS UNSIGNED)) STORED");
+        db.update("INSERT INTO sales_order(order_id,customer_id,order_status) VALUES(1,10,3),(2,10,3),(3,99,3)");
+        db.update("INSERT INTO sales_order_product(id,order_id,product_id,work_spec_version_id,specification,customer_material_no) VALUES(11,1,100,7,'10*20','C100'),(12,1,100,7,'10*20','C100'),(21,2,100,7,'10*20','C100'),(31,3,100,7,'10*20','C100')");
+        db.update("INSERT INTO product_work_spec_version(id,product_id,status) VALUES(7,100,'PUBLISHED')");
+        db.update("INSERT INTO product_work_spec_item(id,spec_version_id,resource_type,snapshot_json) VALUES(1,7,'DOCSET_JSON',?)","{\"product\":{\"specJson\":\"{\\\"width\\\":10}\"},\"spec\":{\"engineeringRequirements\":\"red\"},\"routing\":{\"rows\":[1,2]}}");
+        db.update("INSERT INTO sys_attachment(id,sha256,biz_type,biz_id,upload_state,file_type,version) VALUES(50,?,'order_confirmation_item',11,'BOUND','image/png','V1')","a".repeat(64));
+        service=new OrderConfirmationService(new OrderConfirmationQuery(db),new OrderConfirmationRepository(db),new ConfirmationFingerprint(json),json);
+        security=mockStatic(SecurityUtils.class);security.when(SecurityUtils::getUsername).thenReturn("tester");
+        permissions=mockStatic(StpUtil.class);
+    }
+    void create(String sql) { db.execute(mysql?sql.replace("CREATE TABLE ","CREATE TEMPORARY TABLE "):sql); }
+    @AfterEach void close() {
+        if(security!=null) security.close();if(permissions!=null) permissions.close();
+        if(mysqlSource!=null) mysqlSource.destroy();
+        else { db.execute("DROP ALL OBJECTS");db.execute("SHUTDOWN"); }
+    }
+    Assessment assess(long order,long item) { return tx.execute(s->service.assess(order,item,new Declaration("A",""))); }
+    Record decide(long order,long item,Conclusion conclusion,Long history,long expected,String reason) {
+        return tx.execute(s->service.decide(order,item,new Decision(conclusion,"A","",history,reason,expected)));
+    }
+    Record confirmedHistory() {
+        Record decision=decide(1,11,Conclusion.NEW_DRAWING,null,0,"");
+        Record image=tx.execute(s->service.confirmOrderImage(1,11,decision.id(),50));
+        return tx.execute(s->service.customerConfirmed(1,11,image.id(),"客户邮件确认V1"));
+    }
+    @Test void firstProductRequiresConfirmationAndMissingVersionRequiresManualReview() {
+        assertEquals(Suggestion.FIRST_CONFIRMATION,assess(1,11).suggestion());
+        assertEquals(Suggestion.MANUAL_REVIEW,service.assess(1,11,null).suggestion());
+        db.update("UPDATE sales_order_product SET work_spec_version_id=NULL WHERE id=11");
+        assertEquals(Suggestion.MANUAL_REVIEW,assess(1,11).suggestion());
+        assertThrows(BusinessException.class,()->decide(1,11,Conclusion.NEW_DRAWING,null,0,""));
+    }
+    @Test void unchangedCustomerConfirmedImageIsReusable() {
+        Record history=confirmedHistory();
+        assertEquals(List.of(history.id()),assess(2,21).historyIds());
+        Record reused=decide(2,21,Conclusion.REUSE_HISTORY,history.id(),0,"");
+        assertEquals(Stage.IMAGE_READY,reused.stage());
+        assertEquals(Flow.READY,service.summary(2).flow());
+        assertEquals(3,db.queryForObject("SELECT COUNT(*) FROM sales_order_confirmation WHERE order_id=1",Integer.class));
+    }
+    @Test void explicitlySelectedOlderHistoryIsValidatedBeyondAutomaticSuggestionWindow() {
+        Record history=confirmedHistory();
+        var query=spy(new OrderConfirmationQuery(db));
+        doReturn(List.of()).when(query).history(10,100);
+        service=new OrderConfirmationService(query,new OrderConfirmationRepository(db),new ConfirmationFingerprint(json),json);
+        Record reused=decide(2,21,Conclusion.REUSE_HISTORY,history.id(),0,"");
+        assertEquals(Stage.IMAGE_READY,reused.stage());
+    }
+    @Test void businessFieldsDoNotTriggerButEngineeringAndCustomerVersionDo() {
+        confirmedHistory();String before=assess(2,21).basis().fingerprint();
+        db.update("UPDATE sales_order_product SET quantity=1000,unit_price=99 WHERE id=21");
+        db.update("UPDATE sales_order SET amount=99000 WHERE order_id=2");
+        assertEquals(before,assess(2,21).basis().fingerprint());
+        assertEquals(Suggestion.REUSABLE,assess(2,21).suggestion());
+        assertEquals(Suggestion.ENGINEERING_CHANGED,service.assess(2,21,new Declaration("B","")).suggestion());
+        db.update("UPDATE sales_order_product SET specification='10*21' WHERE id=21");
+        assertEquals(Suggestion.ENGINEERING_CHANGED,assess(2,21).suggestion());
+    }
+    @Test void changedEngineeringDocumentTriggersAndJsonKeyOrderDoesNot() {
+        confirmedHistory();String before=assess(2,21).basis().fingerprint();
+        db.update("UPDATE product_work_spec_item SET snapshot_json=? WHERE id=1","{\"routing\":{\"rows\":[1,2]},\"spec\":{\"engineeringRequirements\":\"red\"},\"product\":{\"specJson\":\"{\\\"width\\\":10}\"}}");
+        assertEquals(before,assess(2,21).basis().fingerprint());
+        db.update("UPDATE product_work_spec_item SET snapshot_json=? WHERE id=1","{\"product\":{\"specJson\":\"{\\\"width\\\":11}\"}}");
+        assertNotEquals(before,assess(2,21).basis().fingerprint());
+        assertEquals(Suggestion.ENGINEERING_CHANGED,assess(2,21).suggestion());
+    }
+    @Test void engineeringTreeCommercialAndAuditMetadataAreExcludedButSequenceMatters() {
+        String before=assess(2,21).basis().fingerprint();
+        db.update("UPDATE product_work_spec_item SET snapshot_json=? WHERE id=1","{\"product\":{\"specJson\":\"{\\\"width\\\":10}\"},\"spec\":{\"engineeringRequirements\":\"red\"},\"routing\":{\"rows\":[1,2],\"unitPrice\":99,\"updateTime\":\"new\"}}");
+        assertEquals(before,assess(2,21).basis().fingerprint());
+        db.update("UPDATE product_work_spec_item SET snapshot_json=? WHERE id=1","{\"product\":{\"specJson\":\"{\\\"width\\\":10}\"},\"spec\":{\"engineeringRequirements\":\"red\"},\"routing\":{\"rows\":[2,1]}}");
+        assertNotEquals(before,assess(2,21).basis().fingerprint());
+    }
+    @Test void decisionPermissionAndOptimisticRecordVersionAreCheckedOnServer() {
+        permissions.when(()->StpUtil.checkPermission("sales:order:approve")).thenThrow(new BusinessException("无审核权限"));
+        assertThrows(BusinessException.class,()->decide(2,21,Conclusion.NEW_DRAWING,null,0,""));
+        assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM sales_order_confirmation",Integer.class));
+    }
+    @Test void historicalQueryIsPagedAndKeepsOriginalTimestamp() {
+        Record history=confirmedHistory();
+        var page=service.history(2,21,1,1);
+        var rows=(List<?>)page.get("records");assertEquals(1,rows.size());
+        var decoded=(Record)((Map<?,?>)rows.getFirst()).get("record");
+        assertEquals(history.operatedAt(),decoded.operatedAt());
+        assertFalse((Boolean)page.get("hasMore"));
+        assertTrue(((List<?>)service.history(3,31,1,20).get("records")).isEmpty());
+    }
+    @Test @org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable(named="JJX_ORDER_CONFIRMATION_MYSQL",matches="1")
+    void concurrentDecisionsSerializeAndOnlyOneExpectedVersionWins() throws Exception {
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        var start=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.Callable<Boolean> action=()->{
+            try(var auth=mockStatic(StpUtil.class);var identity=mockStatic(SecurityUtils.class)) {
+                identity.when(SecurityUtils::getUsername).thenReturn("concurrent-reviewer");
+                start.await();
+                try { decide(2,21,Conclusion.NEW_DRAWING,null,0,"");return true; }
+                catch(BusinessException e) { return false; }
+            }
+        };
+        try {
+            var a=pool.submit(action);var b=pool.submit(action);start.countDown();
+            assertNotEquals(a.get(10,java.util.concurrent.TimeUnit.SECONDS),b.get(10,java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM sales_order_confirmation",Integer.class));
+        } finally { pool.shutdown(); }
+    }
+    @Test void invalidatedHistoryImageCannotBeReused() {
+        Record history=confirmedHistory();db.update("UPDATE sys_attachment SET deleted=1 WHERE id=50");
+        assertEquals(Suggestion.ENGINEERING_CHANGED,assess(2,21).suggestion());
+        assertThrows(BusinessException.class,()->decide(2,21,Conclusion.REUSE_HISTORY,history.id(),0,""));
+    }
+    @Test void changedHashAndVersionInvalidateImage() {
+        Record history=confirmedHistory();db.update("UPDATE sys_attachment SET version='V2' WHERE id=50");
+        assertTrue(assess(2,21).historyIds().isEmpty());
+        db.update("UPDATE sys_attachment SET version='V1',sha256=? WHERE id=50","b".repeat(64));
+        assertTrue(assess(2,21).historyIds().isEmpty());
+        assertThrows(BusinessException.class,()->decide(2,21,Conclusion.REUSE_HISTORY,history.id(),0,""));
+    }
+    @Test void sameProductDifferentLinesDoNotShareDecisionsOrImages() {
+        Record first=decide(1,11,Conclusion.NEW_DRAWING,null,0,"");
+        Record second=decide(1,12,Conclusion.NEW_DRAWING,null,0,"");
+        assertThrows(BusinessException.class,()->tx.execute(s->service.confirmOrderImage(1,12,second.id(),50)));
+        tx.execute(s->service.confirmOrderImage(1,11,first.id(),50));
+        assertEquals(Flow.WAITING_DRAWING,service.summary(1).flow());
+        assertThrows(BusinessException.class,()->tx.execute(s->service.requireReady(1)));
+    }
+    @Test void customerAndOrderOwnershipCannotBeBypassed() {
+        confirmedHistory();assertTrue(assess(3,31).historyIds().isEmpty());
+        assertThrows(BusinessException.class,()->decide(2,11,Conclusion.NEW_DRAWING,null,0,""));
+        assertThrows(BusinessException.class,()->assess(2,11));
+    }
+    @Test void standardDrawingCannotBecomeOrderDrawingOrHistoryBaseline() {
+        Record record=decide(1,11,Conclusion.NEW_DRAWING,null,0,"");
+        db.update("UPDATE sys_attachment SET biz_type='work_spec',biz_id=100 WHERE id=50");
+        assertThrows(BusinessException.class,()->tx.execute(s->service.confirmOrderImage(1,11,record.id(),50)));
+        assertTrue(assess(2,21).historyIds().isEmpty());
+    }
+    @Test void waiverNeedsReasonAndSeparatePermissionApproval() {
+        assertThrows(BusinessException.class,()->decide(2,21,Conclusion.NO_CONFIRMATION,null,0,""));
+        Record record=decide(2,21,Conclusion.NO_CONFIRMATION,null,0,"客户书面免确认");
+        assertEquals(Flow.WAITING_APPROVAL,service.summary(2).flow());
+        permissions.when(()->StpUtil.checkPermission("sales:order:confirmation:waive")).thenThrow(new BusinessException("无特批权限"));
+        assertThrows(BusinessException.class,()->service.approveWaiver(2,21,record.id(),"同意"));
+        permissions.when(()->StpUtil.checkPermission("sales:order:confirmation:waive")).thenAnswer(i->null);
+        assertThrows(BusinessException.class,()->service.approveWaiver(2,21,record.id(),""));
+        Record approved=tx.execute(s->service.approveWaiver(2,21,record.id(),"批准客户免确认依据"));
+        assertEquals("tester",approved.approver());assertEquals(Flow.READY,service.summary(2).flow());
+        assertEquals(3,db.queryForObject("SELECT order_status FROM sales_order WHERE order_id=2",Integer.class));
+    }
+    @Test void staleSubmissionAndChangedBasisDoNotOverwriteHistory() {
+        Record record=decide(2,21,Conclusion.NEW_DRAWING,null,0,"");
+        assertThrows(BusinessException.class,()->decide(2,21,Conclusion.NEW_DRAWING,null,0,""));
+        db.update("UPDATE sales_order_product SET specification='changed' WHERE id=21");
+        assertEquals(Flow.UNDECIDED,service.summary(2).flow());
+        assertThrows(BusinessException.class,()->tx.execute(s->service.customerConfirmed(2,21,record.id(),"邮件")));
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM sales_order_confirmation",Integer.class));
+    }
+    @Test void imageReadyWithoutCustomerConfirmationIsNotHistoricalBasis() {
+        Record record=decide(1,11,Conclusion.NEW_DRAWING,null,0,"");
+        tx.execute(s->service.confirmOrderImage(1,11,record.id(),50));
+        assertEquals(Suggestion.FIRST_CONFIRMATION,assess(2,21).suggestion());
+    }
+    @Test @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="JJX_ORDER_CONFIRMATION_MYSQL",matches="1")
+    void frozenImageIsProtectedByExactJsonId() {
+        confirmedHistory();var query=new OrderConfirmationQuery(db);
+        assertTrue(query.protectsAttachment(50));assertFalse(query.protectsAttachment(5));
+    }
+}

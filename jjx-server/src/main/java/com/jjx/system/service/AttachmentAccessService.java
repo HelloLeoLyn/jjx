@@ -19,6 +19,8 @@ public class AttachmentAccessService {
     private final AttachmentSourcePolicy sources;
     private final SysAttachmentRefMapper refs;
     private final JdbcTemplate jdbc;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.jjx.sales.confirmation.OrderConfirmationQuery orderConfirmations;
 
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmEngineeringQuery filmQuery;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.film.FilmVersionQuery filmVersions;
@@ -57,6 +59,7 @@ public class AttachmentAccessService {
     }
 
     public boolean protectedFile(SysAttachment file) {
+        if (orderConfirmations != null && orderConfirmations.protectsAttachment(file.getId())) return true;
         if (file.getUploadState() == AttachmentUploadState.ASSET) return true;
         if (YesNoEnum.YES.getCode().equals(file.getIsControlled()) || YesNoEnum.YES.getCode().equals(file.getReleased())
                 || YesNoEnum.YES.getCode().equals(file.getIsCurrent())) return true;

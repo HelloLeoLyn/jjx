@@ -214,6 +214,9 @@ TRUNCATE sales_quotation;
 
 TRUNCATE sales_order_stock_reserve;
 
+-- dev-20261212-014：订单明细确认历史随销售业务清理，避免明细ID复用。
+TRUNCATE sales_order_confirmation;
+
 TRUNCATE sales_order;
 
 TRUNCATE sales_inquiry;

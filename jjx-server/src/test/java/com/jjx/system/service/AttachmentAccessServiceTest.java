@@ -47,6 +47,14 @@ class AttachmentAccessServiceTest {
         assertTrue(access.protectedFile(file()));
     }
 
+    @Test void orderConfirmationSnapshotPreventsUnlink() {
+        var confirmations=org.mockito.Mockito.mock(com.jjx.sales.confirmation.OrderConfirmationQuery.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(access,"orderConfirmations",confirmations);
+        when(confirmations.protectsAttachment(40L)).thenReturn(true);
+        assertTrue(access.protectedFile(file()));
+        assertThrows(BusinessException.class,()->access.checkUnlink(file()));
+    }
+
     @Test
     void protectedAttachmentCannotBeUnlinked() {
         when(jdbc.queryForObject(contains("product_work_spec_item"), eq(Long.class), any(), any(), any(), any()))

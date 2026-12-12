@@ -148,6 +148,13 @@
   ],
   "approvedNewTables": [
     {
+      "table": "sales_order_confirmation",
+      "taskCode": "dev-20261212-014",
+      "date": "2026-12-12",
+      "proposalLink": "jjx-docs/sql/migrations/applied/492_order_confirmation_basis.sql",
+      "reason": "用户授权确认子流程领域模型：独立确认生命周期，被后续确认书及工程任务引用，订单明细1:N不可变事实版本与历史查询索引，不能用订单主状态或配置承载。"
+    },
+    {
       "table": "film_style_current",
       "taskCode": "dev-20261208-016",
       "date": "2026-12-08",
