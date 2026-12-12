@@ -162,8 +162,10 @@ describe('工程图片记录行内维护', () => {
     expect(wrapper.findAll('.print-state').map((cell) => cell.text())).toEqual(['—'])
   })
 
-  it('选中类型后立即保存该行并刷新列表', async () => {
+  it('选中类型后立即保存该行并回传页签检查项，不触发全量刷新', async () => {
     const wrapper = await mountPage()
+    const atlasChecks = [{ key: 'atlas.optional', severity: 'warning', message: '面板·印刷主图' }]
+    mocks.saveMeta.mockResolvedValueOnce({ data: { revision: 'r2', atlasChecks } })
     const selector = wrapper
       .findAll('.el-table__row')[0]
       .findComponent(EngineeringImageTypeSelect)
@@ -174,7 +176,8 @@ describe('工程图片记录行内维护', () => {
       documentType: 'ENG_PNL_PM',
     })
     expect(mocks.list).toHaveBeenCalledTimes(2)
-    expect(wrapper.emitted('updated')).toBeTruthy()
+    expect(wrapper.emitted('checks')?.[0]?.[0]).toEqual(atlasChecks)
+    expect(wrapper.emitted('updated')).toBeFalsy()
   })
 
   it('切换打印立即保存该附件并刷新列表', async () => {
@@ -184,7 +187,8 @@ describe('工程图片记录行内维护', () => {
     await flushPromises()
     expect(mocks.saveMeta).toHaveBeenCalledWith(2, { attachmentId: 11, print: false })
     expect(mocks.list).toHaveBeenCalledTimes(2)
-    expect(wrapper.emitted('updated')).toBeTruthy()
+    expect(wrapper.emitted('checks')).toBeTruthy()
+    expect(wrapper.emitted('updated')).toBeFalsy()
   })
 
   it('无维护权限时不渲染可编辑控件，打印只读显示是/否', async () => {

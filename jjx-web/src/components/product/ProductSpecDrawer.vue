@@ -383,6 +383,7 @@
               "
               @busy="drawingBusy = $event"
               @updated="onAtlasImagesUpdated"
+              @checks="onAtlasChecks"
             />
           </template>
 
@@ -506,6 +507,20 @@ const imageMaintenanceMode = computed<'owner' | 'drawing'>(() =>
 const imageAvailableGroups = computed(() =>
   availableImageGroupsFromRouting(detail.value?.routing?.items || [])
 )
+/** 工程图片单项保存的增量检查项（dev-20261212-006）：只替换 atlas 页签的项，不跑全量 precheck。 */
+function onAtlasChecks(checks: { key: string; severity: string; message: string }[]) {
+  if (!Array.isArray(checks)) return
+  readinessChecks.value = [
+    ...readinessChecks.value.filter((check) => check.tab !== 'atlas'),
+    ...checks.map((check) => ({
+      tab: 'atlas',
+      key: check.key,
+      severity: check.severity,
+      message: check.message,
+    })),
+  ]
+}
+
 async function onAtlasImagesUpdated() {
   // 图片库保存后重读草稿，避免抽屉里的旧附件清单在下一次保存时把新图片覆盖掉。
   if (draftSession.dirty.value) {

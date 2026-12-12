@@ -356,7 +356,7 @@ const props = defineProps<{
   /** 产品工艺路线现有部位（PANEL/UP_LINE/DOWN_LINE），透传给资料类型下拉；不传=不过滤（dev-20261211-015）。 */
   availableGroups?: string[]
 }>()
-const emit = defineEmits<{ busy: [value: boolean]; updated: [] }>()
+const emit = defineEmits<{ busy: [value: boolean]; updated: []; checks: [value: any[]] }>()
 const fixedProductId = computed(() => props.fixedProductId)
 const viewOnly = computed(() => props.viewOnly)
 const maintenanceMode = computed(() => props.maintenanceMode || 'drawing')
@@ -620,14 +620,14 @@ async function changeDocumentType(row: EngineeringImage, value: string | null | 
   if (duplicate && rule?.dupPolicy === 'WARN') ElMessage.warning('已有同类型图片，请确认是否重复')
   savingAttachmentId.value = row.attachmentId
   try {
-    await engineeringImageApi.saveAttachmentMeta(selected.value.productId, {
+    const res = await engineeringImageApi.saveAttachmentMeta(selected.value.productId, {
       attachmentId: row.attachmentId,
       documentType: code,
     })
     ElMessage.success('资料类型已保存')
     await loadImages(imagePage.value)
-    // 即时保存没有「保存」按钮：通知外层重跑 precheck，否则页签校验提示一直是旧值（dev-20261212-003）。
-    emit('updated')
+    // 单项保存只回传工程图片页签检查项，外层局部替换；不跑全量 precheck（dev-20261212-006）。
+    emit('checks', (res as any)?.data?.atlasChecks || [])
   } catch (error) {
     ElMessage.error(errorText(error, '资料类型保存失败'))
   } finally {
@@ -638,13 +638,13 @@ async function changePrint(row: EngineeringImage, value: boolean) {
   if (!selected.value || savingAttachmentId.value != null) return
   savingAttachmentId.value = row.attachmentId
   try {
-    await engineeringImageApi.saveAttachmentMeta(selected.value.productId, {
+    const res = await engineeringImageApi.saveAttachmentMeta(selected.value.productId, {
       attachmentId: row.attachmentId,
       print: value,
     })
     ElMessage.success(value ? '已加入打印清单' : '已移出打印清单')
     await loadImages(imagePage.value)
-    emit('updated')
+    emit('checks', (res as any)?.data?.atlasChecks || [])
   } catch (error) {
     ElMessage.error(errorText(error, '打印标记保存失败'))
   } finally {
