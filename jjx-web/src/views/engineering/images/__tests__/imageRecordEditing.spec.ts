@@ -144,9 +144,48 @@ beforeEach(() => {
 
 afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
+  vi.restoreAllMocks()
 })
 
 describe('工程图片记录行内维护', () => {
+  it('成对刀模图只显示预览一行，预览和原图下载使用各自附件 ID', async () => {
+    mocks.list.mockResolvedValue(listResponse([imageRow({
+      attachmentId: 8707,
+      name: '刀模_预览.png',
+      sourceType: 'die',
+      sourceLabel: '刀模',
+      documentType: 'ENG_DIE',
+      documentTypeLabel: '刀模图',
+      assocNo: 'DM-000001',
+      print: null,
+      originalAttachmentId: 8706,
+      originalName: '刀模_原图.emf',
+    })]))
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const wrapper = await mountPage()
+    const rows = wrapper.findAll('.el-table__row')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].text()).toContain('刀模_预览.png')
+    const buttons = rows[0].findAll('button')
+    const preview = buttons.find((button) => button.text() === '下载预览')!
+    const original = buttons.find((button) => button.text() === '下载原图')!
+    expect(original.attributes('title')).toBe('刀模_原图.emf')
+    await preview.trigger('click')
+    expect(open).toHaveBeenLastCalledWith('/download/8707', '_blank')
+    await original.trigger('click')
+    expect(open).toHaveBeenLastCalledWith('/download/8706', '_blank')
+  })
+
+  it('没有配对的附件保留普通下载，不显示原图下载按钮', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    const wrapper = await mountPage()
+    const row = wrapper.findAll('.el-table__row')[1]
+    expect(row.text()).not.toContain('下载原图')
+    expect(row.text()).not.toContain('下载预览')
+    await row.findAll('button').find((button) => button.text() === '下载')!.trigger('click')
+    expect(open).toHaveBeenLastCalledWith('/download/12', '_blank')
+  })
+
   it('作业规范行类型可改、可勾打印；刀模台账行类型置灰且打印显示—', async () => {
     const wrapper = await mountPage()
     const rows = wrapper.findAll('.el-table__row')

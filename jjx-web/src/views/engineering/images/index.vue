@@ -276,9 +276,19 @@
                     width="100"
                     show-overflow-tooltip
                   />
-                  <el-table-column label="操作" width="92">
+                  <el-table-column label="操作" width="156">
                     <template #default="{ row }">
-                      <el-button link type="primary" @click.stop="download(row)">下载</el-button>
+                      <el-button link type="primary" @click.stop="download(row)">{{
+                        row.originalAttachmentId ? '下载预览' : '下载'
+                      }}</el-button>
+                      <el-button
+                        v-if="row.originalAttachmentId"
+                        link
+                        type="primary"
+                        :title="row.originalName || '下载原图'"
+                        @click.stop="downloadOriginal(row)"
+                        >下载原图</el-button
+                      >
                     </template>
                   </el-table-column>
                 </el-table>
@@ -659,6 +669,11 @@ function isPdf(row: EngineeringImage) {
 
 function download(row: EngineeringImage) {
   window.open(url(row), '_blank')
+}
+
+function downloadOriginal(row: EngineeringImage) {
+  if (row.originalAttachmentId)
+    window.open(attachmentApi.downloadUrl(row.originalAttachmentId), '_blank')
 }
 
 function fitView() {

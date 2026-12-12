@@ -107,6 +107,7 @@ public class EngineeringImageQuery {
         if (bizIds == null || bizIds.isEmpty()) return List.of();
         return jdbc.queryForList(
                 "SELECT id,biz_id AS bizId,file_name AS fileName,file_size AS fileSize,file_type AS fileType,"
+                        + "drawing_no AS drawingNo,file_role AS fileRole,"
                         + "image_width AS imageWidth,image_height AS imageHeight,"
                         + "DATE_FORMAT(create_time,'%Y-%m-%d %H:%i') AS createdAt FROM sys_attachment "
                         + "WHERE deleted=0 AND biz_type=? AND biz_id IN (" + marks(bizIds.size()) + ") ORDER BY id",

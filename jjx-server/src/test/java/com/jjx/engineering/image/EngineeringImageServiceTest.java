@@ -235,4 +235,117 @@ class EngineeringImageServiceTest {
         assertEquals(Boolean.TRUE, prints.get(2L));
         assertEquals(null, prints.get(3L));
     }
+
+    private static Map<String, Object> dieFile(long id, long dieId, String drawingNo, String role, String name) {
+        return Map.of("id", id, "bizId", dieId, "drawingNo", drawingNo, "fileRole", role,
+                "fileName", name, "fileType", name.endsWith(".png") ? "image/png" : "image/emf",
+                "fileSize", id * 100, "imageWidth", 400, "imageHeight", 300);
+    }
+
+    private static EngineeringImageService dieService(List<Map<String, Object>> files,
+                                                       List<Map<String, Object>> refs) {
+        EngineeringImageQuery query = mock(EngineeringImageQuery.class);
+        when(query.product(7L)).thenReturn(Map.of("productId", 7L, "productCode", "P7", "machineModel", "M1"));
+        when(query.dies(7L, "M1")).thenReturn(List.of(
+                Map.of("dieId", 5L, "dieNo", "DM-000005"),
+                Map.of("dieId", 6L, "dieNo", "DM-000006")));
+        when(query.attachmentsByBiz("engineering_die", List.of(5L, 6L))).thenReturn(files);
+        when(query.refs(7L)).thenReturn(refs);
+        return new EngineeringImageService(query, mock(ProductWorkSpecMapper.class), new ObjectMapper());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<EngineeringImageVO> imageRows(Map<String, Object> result) {
+        return (List<EngineeringImageVO>) result.get("rows");
+    }
+
+    @Test
+    void dieOriginalAndPreviewBecomeOneRowBeforeSearchAndPaging() {
+        var service = dieService(List.of(
+                dieFile(12, 5, "drawing-A", "PRINT", "展示_预览.png"),
+                dieFile(11, 5, "drawing-A", "ORIGINAL", "源文件.emf")), List.of());
+
+        var result = service.list(7L, null, null, null, 1, 1);
+        assertEquals(1, result.get("total"));
+        var row = imageRows(result).get(0);
+        assertEquals(12L, row.attachmentId());
+        assertEquals("展示_预览.png", row.name());
+        assertEquals("DM-000005", row.assocNo());
+        assertEquals(11L, row.originalAttachmentId());
+        assertEquals("源文件.emf", row.originalName());
+        assertEquals("image/png", row.fileType());
+        assertEquals(true, row.image());
+        assertEquals(1200L, row.fileSize());
+        assertEquals(400, row.width());
+        assertEquals(null, row.print());
+        assertEquals(1, service.list(7L, "ENG_DIE", "die", "源文件", 1, 20).get("total"));
+        assertEquals(1, service.list(7L, null, null, "展示", 1, 20).get("total"));
+        assertEquals(1, service.list(7L, null, null, "DM-000005", 1, 20).get("total"));
+        assertEquals(0, service.list(7L, null, "film", null, 1, 20).get("total"));
+        var secondPage = service.list(7L, null, null, null, 2, 1);
+        assertEquals(1, secondPage.get("total"));
+        assertEquals(List.of(), imageRows(secondPage));
+    }
+
+    @Test
+    void pairingKeepsDifferentDiesAndDrawingNumbersSeparate() {
+        var service = dieService(List.of(
+                dieFile(11, 5, "shared", "ORIGINAL", "同名.emf"),
+                dieFile(12, 5, "shared", "PRINT", "同名.png"),
+                dieFile(13, 6, "shared", "ORIGINAL", "同名.emf"),
+                dieFile(14, 6, "shared", "PRINT", "同名.png"),
+                dieFile(15, 5, "other", "ORIGINAL", "同名.emf"),
+                dieFile(16, 5, "third", "PRINT", "同名.png")), List.of());
+        var result = service.list(7L, null, null, null, 1, 20);
+        assertEquals(4, result.get("total"));
+        Map<Long, Long> pairs = new LinkedHashMap<>();
+        for (var row : imageRows(result)) pairs.put(row.attachmentId(), row.originalAttachmentId());
+        assertEquals(11L, pairs.get(12L));
+        assertEquals(13L, pairs.get(14L));
+        assertEquals(null, pairs.get(15L));
+        assertEquals(null, pairs.get(16L));
+    }
+
+    @Test
+    void missingMetadataOrMissingPreviewNeverHidesAFile() {
+        var service = dieService(List.of(
+                dieFile(11, 5, "", "ORIGINAL", "same.emf"),
+                dieFile(12, 5, "", "PRINT", "same.png"),
+                dieFile(13, 5, "alone", "ORIGINAL", "only-original.emf"),
+                dieFile(14, 5, "legacy", "", "legacy.png"),
+                dieFile(15, 5, "preview-only", "PRINT", "only-preview.png"),
+                Map.of("id", 16L, "bizId", 5L, "fileName", "legacy.emf", "fileType", "image/emf")), List.of());
+        var result = service.list(7L, null, null, null, 1, 20);
+        assertEquals(6, result.get("total"));
+        for (var row : imageRows(result)) assertEquals(null, row.originalAttachmentId());
+        assertEquals(true, imageRows(result).stream().anyMatch(row -> row.attachmentId().equals(13L)));
+    }
+
+    @Test
+    void ambiguousPairsAndNonPngPrintFilesRemainSeparate() {
+        var service = dieService(List.of(
+                dieFile(11, 5, "ambiguous", "ORIGINAL", "one.emf"),
+                dieFile(12, 5, "ambiguous", "ORIGINAL", "two.emf"),
+                dieFile(13, 5, "ambiguous", "PRINT", "preview.png"),
+                dieFile(14, 5, "pdf", "ORIGINAL", "source.emf"),
+                dieFile(15, 5, "pdf", "PRINT", "print.pdf")), List.of());
+        var result = service.list(7L, null, null, null, 1, 20);
+        assertEquals(5, result.get("total"));
+        for (var row : imageRows(result)) assertEquals(null, row.originalAttachmentId());
+    }
+
+    @Test
+    void groupingDoesNotConsumeEditableWorkSpecReferences() {
+        for (long referencedId : List.of(11L, 12L)) {
+            var service = dieService(List.of(
+                    dieFile(11, 5, "drawing-A", "ORIGINAL", "source.emf"),
+                    dieFile(12, 5, "drawing-A", "PRINT", "preview.png")),
+                    List.of(Map.of("attachmentId", referencedId, "documentType", "ENG_DIE",
+                            "refSource", "work_spec", "fileName", "引用自定义名.png", "fileType", "image/png")));
+            var result = service.list(7L, null, null, null, 1, 20);
+            assertEquals(2, result.get("total"));
+            assertEquals(1L, imageRows(result).stream().filter(row -> "work_spec".equals(row.sourceType())).count());
+            for (var row : imageRows(result)) assertEquals(null, row.originalAttachmentId());
+        }
+    }
 }

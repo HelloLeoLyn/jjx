@@ -57,6 +57,7 @@ public class EngineeringImageService {
         typeLabels.putIfAbsent(TYPE_DIE, "刀模设计图");
 
         Map<Long, Row> chosen = new LinkedHashMap<>();
+        Map<Long, Map<String, Object>> dieOriginals = new LinkedHashMap<>();
         // 1) 作业规范/产品引用（优先级最高）
         for (Map<String, Object> ref : query.refs(productId)) {
             Long id = number(ref.get("attachmentId"));
@@ -77,9 +78,14 @@ public class EngineeringImageService {
             List<Long> dieIds = dies.stream().map(d -> number(d.get("dieId"))).filter(Objects::nonNull).toList();
             Map<Long, String> dieNoById = new LinkedHashMap<>();
             for (Map<String, Object> die : dies) dieNoById.put(number(die.get("dieId")), Objects.toString(die.get("dieNo"), ""));
-            for (Map<String, Object> att : query.attachmentsByBiz("engineering_die", dieIds)) {
+            List<Map<String, Object>> attachments = query.attachmentsByBiz("engineering_die", dieIds);
+            dieOriginals.putAll(dieOriginalsByPreview(attachments, chosen.keySet()));
+            Set<Long> pairedOriginalIds = new LinkedHashSet<>();
+            for (Map<String, Object> original : dieOriginals.values())
+                pairedOriginalIds.add(number(original.get("id")));
+            for (Map<String, Object> att : attachments) {
                 Long id = number(att.get("id"));
-                if (id == null) continue;
+                if (id == null || pairedOriginalIds.contains(id)) continue;
                 String dieNo = dieNoById.getOrDefault(number(att.get("bizId")), "");
                 chosen.putIfAbsent(id, new Row(id, Objects.toString(att.get("fileName"), ""), TYPE_DIE, "die",
                         dieNo, number(att.get("fileSize")), integer(att.get("imageWidth")), integer(att.get("imageHeight")),
@@ -126,8 +132,11 @@ public class EngineeringImageService {
         for (Row row : chosen.values()) {
             if (!typeFilter.isEmpty() && !typeFilter.equals(row.type)) continue;
             if (!sourceFilter.isEmpty() && !sourceFilter.equals(row.source)) continue;
+            Map<String, Object> original = "die".equals(row.source) ? dieOriginals.get(row.id) : null;
+            String originalName = original == null ? null : Objects.toString(original.get("fileName"), "");
             if (!word.isEmpty()) {
-                String text = (row.name + " " + row.assocNo).toLowerCase(Locale.ROOT);
+                String text = (row.name + " " + row.assocNo + " "
+                        + Objects.toString(originalName, "")).toLowerCase(Locale.ROOT);
                 if (!text.contains(word)) continue;
             }
             String label = typeLabels.getOrDefault(row.type, row.type.isBlank() ? "未分类" : row.type);
@@ -135,7 +144,8 @@ public class EngineeringImageService {
                     sourceLabel(row.source), row.assocNo, row.size, row.width, row.height, row.fileType,
                     isImage(row.fileType, row.name),
                     row.createdAt,
-                    "work_spec".equals(row.source) ? printFlags.get(row.id) : null));
+                    "work_spec".equals(row.source) ? printFlags.get(row.id) : null,
+                    original == null ? null : number(original.get("id")), originalName));
         }
         rows.sort(Comparator.comparingInt((EngineeringImageVO row) -> priority(row.sourceType()))
                 .thenComparing(EngineeringImageVO::assocNo, Comparator.nullsLast(String::compareTo))
@@ -342,6 +352,46 @@ public class EngineeringImageService {
             // 草稿 JSON 异常不阻断图片列表：打印列退化为「—」。
             return Map.of();
         }
+    }
+
+    /**
+     * 刀模图在分页前按读模型归并，记录数与搜索均以图纸为单位。
+     * 只合并同一刀模、非空图纸编号下唯一的 ORIGINAL + PRINT(PNG)；
+     * 缺角色、重复候选或已用于产品/作业规范引用时保持独立，避免误配或吞掉可编辑引用。
+     */
+    private static Map<Long, Map<String, Object>> dieOriginalsByPreview(
+            List<Map<String, Object>> attachments, Set<Long> referencedIds) {
+        Map<DieDrawingKey, List<Map<String, Object>>> groups = new LinkedHashMap<>();
+        for (Map<String, Object> attachment : attachments) {
+            Long dieId = number(attachment.get("bizId"));
+            String drawingNo = trim(Objects.toString(attachment.get("drawingNo"), ""));
+            if (dieId == null || drawingNo.isEmpty()) continue;
+            groups.computeIfAbsent(new DieDrawingKey(dieId, drawingNo), key -> new ArrayList<>())
+                    .add(attachment);
+        }
+        Map<Long, Map<String, Object>> originals = new LinkedHashMap<>();
+        for (List<Map<String, Object>> group : groups.values()) {
+            if (group.size() != 2) continue;
+            Map<String, Object> original = null;
+            Map<String, Object> preview = null;
+            for (Map<String, Object> attachment : group) {
+                if ("ORIGINAL".equals(attachment.get("fileRole"))) original = attachment;
+                if ("PRINT".equals(attachment.get("fileRole"))) preview = attachment;
+            }
+            if (original == null || preview == null) continue;
+            Long originalId = number(original.get("id"));
+            Long previewId = number(preview.get("id"));
+            if (originalId == null || previewId == null || originalId.equals(previewId)
+                    || referencedIds.contains(originalId) || referencedIds.contains(previewId)) continue;
+            String mime = Objects.toString(preview.get("fileType"), "");
+            String name = Objects.toString(preview.get("fileName"), "");
+            if (!"image/png".equalsIgnoreCase(mime) && !name.toLowerCase(Locale.ROOT).endsWith(".png")) continue;
+            originals.put(previewId, original);
+        }
+        return originals;
+    }
+
+    private record DieDrawingKey(Long dieId, String drawingNo) {
     }
 
     private Map<Long, Map<String, Object>> attachmentMeta(List<Long> ids) {

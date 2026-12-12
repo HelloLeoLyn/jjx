@@ -16,6 +16,9 @@ export interface EngineeringImage {
   createdAt: string
   /** 作业规范草稿附件清单的打印标记；非作业规范来源 / 不在清单内为 null（dev-20261211-022）。 */
   print: boolean | null
+  /** 刀模成对图纸以 PNG 预览为主行，原图仍可单独下载。 */
+  originalAttachmentId?: number | null
+  originalName?: string | null
 }
 
 export interface EngineeringImagePage {
