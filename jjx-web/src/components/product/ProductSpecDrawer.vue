@@ -346,6 +346,7 @@
               :product-id="productId"
               :product-code="productCode"
               :product-name="detail?.product?.productName || ''"
+              @navigate="onInkBatchNavigate"
             />
           </template>
 
@@ -444,7 +445,9 @@ import { WorkSpecDraftState, WorkSpecVersionStatus } from '@/enums/product/workS
 import { specStateTagType } from '@/utils/workSpecStateColor'
 import { productRouteApi } from '@/api/product/routing'
 import { useUserStore } from '@/store/modules/user'
+import { useRouter } from 'vue-router'
 const user = useUserStore()
+const router = useRouter()
 const emit = defineEmits<{
   (e: 'finalize', payload: { productId: number; productCode: string }): void
 }>()
@@ -629,12 +632,26 @@ async function confirmSpecLeave(): Promise<boolean> {
   }
   return true
 }
-async function closeSpec(done: () => void) {
-  if (!(await confirmSpecLeave())) return
+/** 关闭前的统一处理（任务码 dev-20261212-004）：离场校验通过才算关闭，跳转油墨调配也复用这里。 */
+async function prepareSpecClose(): Promise<boolean> {
+  if (!(await confirmSpecLeave())) return false
   requestVersion++
   resetVersionSnapshot()
   exportVisible.value = false
+  return true
+}
+async function closeSpec(done: () => void) {
+  if (!(await prepareSpecClose())) return
   done()
+}
+/**
+ * 去油墨调配维护（任务码 dev-20261212-004）：抽屉 append-to-body，不先关抽屉就路由跳转会被遮罩盖住，
+ * 看起来“点了没反应”。先复用离场校验（忙碌/未保存照旧拦截并提示），关闭成功后再按原参数跳转。
+ */
+async function onInkBatchNavigate(path: string, query: Record<string, string | number>) {
+  if (!(await prepareSpecClose())) return
+  specVisible.value = false
+  await router.push({ path, query })
 }
 async function beforeSpecTabLeave() {
   return await confirmSpecLeave()

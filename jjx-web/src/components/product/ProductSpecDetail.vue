@@ -290,6 +290,7 @@
               :product-id="productId"
               :product-code="productCode"
               :product-name="detail?.product?.productName || ''"
+              @navigate="onInkBatchNavigate"
             />
           </template>
 
@@ -431,6 +432,11 @@ const specMeta = computed(() => {
 /** 产品资料在产品列表维护。 */
 function goImages() {
   router.push({ path: '/engineering/images', query: { productId: String(productId.value) } })
+}
+
+/** 去油墨调配维护（任务码 dev-20261212-004）：本组件不是抽屉，直接按面板参数跳转。 */
+function onInkBatchNavigate(path: string, query: Record<string, string | number>) {
+  void router.push({ path, query })
 }
 
 function dieText(spec: any): string {

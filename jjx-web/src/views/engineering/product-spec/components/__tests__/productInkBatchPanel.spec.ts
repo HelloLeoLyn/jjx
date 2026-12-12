@@ -82,6 +82,45 @@ describe('产品作业规范油墨调配记录只读展示', () => {
     expect(wrapper.text()).toContain('无油墨调配查看权限')
   })
 
+  it('工具栏不再渲染「发起调配」', async () => {
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.findAll('button').some((button) => button.text() === '发起调配')).toBe(false)
+  })
+
+  it('去油墨调配维护带产品参数跳转（无监听者时回落到路由）', async () => {
+    const wrapper = render()
+    await flushPromises()
+    const button = wrapper.findAll('button').find((item) => item.text() === '去油墨调配维护')
+    expect(button).toBeTruthy()
+    await button!.trigger('click')
+    expect(push).toHaveBeenCalledWith({
+      path: '/engineering/ink-batch',
+      query: { productId: 7, productName: '产品7' },
+    })
+  })
+
+  it('宿主持有 navigate 监听时交给宿主跳转，不再自行路由', async () => {
+    const onNavigate = vi.fn()
+    const wrapper = mount(Panel, {
+      props: { productId: 7, productCode: 'P7', productName: '产品7' },
+      attrs: { onNavigate },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    const button = wrapper.findAll('button').find((item) => item.text() === '去油墨调配维护')
+    await button!.trigger('click')
+    expect(onNavigate).toHaveBeenCalledWith('/engineering/ink-batch', {
+      productId: 7,
+      productName: '产品7',
+    })
+    expect(wrapper.emitted('navigate')?.[0]).toEqual([
+      '/engineering/ink-batch',
+      { productId: 7, productName: '产品7' },
+    ])
+    expect(push).not.toHaveBeenCalled()
+  })
+
   it('点详情读取配方明细', async () => {
     const wrapper = render()
     await flushPromises()

@@ -18,7 +18,6 @@
         <span class="ink-total">共 {{ total }} 条记录</span>
         <div class="ink-actions">
           <el-button :disabled="loading" @click="goMaintain">去油墨调配维护</el-button>
-          <el-button v-if="canEdit" type="primary" :disabled="loading" @click="goCreate">发起调配</el-button>
         </div>
       </div>
       <el-alert v-if="error" type="error" :title="error" :closable="false" />
@@ -140,7 +139,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, getCurrentInstance, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { inkBatchApi, type InkBatch } from '@/api/engineering/inkBatch'
 import { InkBatchStatusEnum, InkSourceTypeEnum } from '@/enums/product/inkBatch'
@@ -152,10 +151,17 @@ const props = defineProps<{
   productName?: string
 }>()
 
+// 任务码 dev-20261212-004：宿主（抽屉）要先关抽屉再跳转，否则 append-to-body 的抽屉会盖住目标页，
+// 看起来“点了没反应”；所以跳转交给宿主监听 navigate 处理，没有监听者时再回落到本地 router.push。
+const emit = defineEmits<{
+  navigate: [path: string, query: Record<string, string | number>]
+}>()
+// 事件回调里 getCurrentInstance() 已为 null，实例引用必须在 setup 期间取。
+const instance = getCurrentInstance()
+
 const router = useRouter()
 const user = useUserStore()
 const canView = computed(() => user.hasPermission('engineering:film:view'))
-const canEdit = computed(() => user.hasPermission('engineering:film:edit'))
 
 const rows = ref<InkBatch[]>([])
 const total = ref(0)
@@ -201,22 +207,16 @@ watch(
   }
 )
 
+/** 本面板只读展示；新增/修改都在油墨调配维护页完成，不再提供“发起调配”。 */
 function goMaintain() {
   const query: Record<string, string | number> = { productId: props.productId }
   if (props.productName) query.productName = props.productName
+  // 有宿主监听时由宿主先关抽屉（走离场校验）再跳转；单独使用时没有监听者，回落到本地路由。
+  if (instance?.vnode.props?.onNavigate) {
+    emit('navigate', '/engineering/ink-batch', query)
+    return
+  }
   void router.push({ path: '/engineering/ink-batch', query })
-}
-
-function goCreate() {
-  void router.push({
-    path: '/engineering/ink-batch',
-    query: {
-      create: '1',
-      productId: props.productId,
-      sourceType: InkSourceTypeEnum.WORK_SPEC.value,
-      sourceNo: props.productCode || '',
-    },
-  })
 }
 
 function isHex(value?: string | null) {
