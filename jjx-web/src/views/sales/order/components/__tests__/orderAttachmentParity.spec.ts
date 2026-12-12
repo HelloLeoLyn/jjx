@@ -470,7 +470,7 @@ describe('报价转销售订单与旧草稿隔离', () => {
     const w = await rawForm({ sourceQuotationId: 31, initialData: quotationData() })
     const confirm = vi.spyOn(ElMessageBox, 'confirm')
     try {
-      const restoreMenu = w.findAllComponents(ElDropdown).find(menu => menu.text().includes('恢复未保存草稿'))!
+      const restoreMenu = w.findAllComponents(ElDropdown).find(menu => menu.text().includes('恢复草稿（整单）'))!
       expect(restoreMenu.exists()).toBe(true)
       confirm.mockRejectedValueOnce('cancel')
       restoreMenu.vm.$emit('command', oldDraftId)

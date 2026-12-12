@@ -13,6 +13,37 @@
     @success="emit('success')"
   />
   <el-form v-else ref="orderFormRef" :model="form" :rules="rules" label-width="120px">
+    <!-- 恢复未保存草稿（dev-20261016-042）：恢复的是整单快照（客户/产品/明细+附件），放在表单顶部，不再混在附件区 -->
+    <el-row v-if="!form.orderId && draftChoices.length" class="order-form-toolbar">
+      <el-col :span="24" class="order-form-toolbar-inner">
+        <el-dropdown @command="restoreAttachmentDraft">
+          <el-button plain>恢复草稿（整单）</el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-for="draft in draftChoices" :key="draft.id" :command="draft.id">{{
+                draft.label
+              }}</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <!-- 放弃草稿（dev-20261016-042）：入口按 2026-12-12 决定保持注释，不展示 -->
+        <!-- <el-dropdown
+          v-if="!form.orderId && draftChoices.length"
+          style="margin-left: 8px"
+          @command="discardAttachmentDraft"
+        >
+          <el-button plain type="danger">放弃草稿</el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-for="draft in draftChoices" :key="draft.id" :command="draft.id">{{
+                draft.label
+              }}</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown> -->
+      </el-col>
+    </el-row>
+
     <!-- 订单基本信息 -->
     <el-divider content-position="left">订单基本信息</el-divider>
     <el-row :gutter="20">
@@ -358,62 +389,19 @@
       </TableActionColumn>
     </el-table>
 
-    <!-- 附件上传（新建和编辑都显示） -->
-    <el-divider content-position="left">订单附件</el-divider>
-    <div class="attachment-section">
-      <el-dropdown v-if="!form.orderId && draftChoices.length" @command="restoreAttachmentDraft">
-        <el-button plain>恢复未保存草稿</el-button>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item v-for="draft in draftChoices" :key="draft.id" :command="draft.id">{{
-              draft.label
-            }}</el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
-      <!-- <el-dropdown
-        v-if="!form.orderId && draftChoices.length"
-        style="margin-left: 8px"
-        @command="discardAttachmentDraft"
-      >
-        <el-button plain type="danger">放弃草稿</el-button>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item v-for="draft in draftChoices" :key="draft.id" :command="draft.id">{{
-              draft.label
-            }}</el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown> -->
-      <!-- 订单附件（dev-20261016-073：旧 AttachmentCenter → Upload + Manager，共用同一份会话队列；
-           dev-20261018-019：上传归属可选整单级/产品级，归属在上传发起时固定）：
-           上传只进「待保存」，随订单「保存」落定（001 §7-1 方案 A）；
-           附件区「保存」（row-save / batch-save）= 只提交附件信息类改动，不落定。 -->
-      <!-- <div class="attach-ownership">
-        <span class="attach-ownership-label">上传归属</span>
-        <el-select
-          v-model="uploadOwnershipKey"
-          size="small"
-          style="width: 300px"
-          placeholder="选择附件归属"
-        >
-          <el-option
-            v-for="option in uploadOwnershipOptions"
-            :key="option.key"
-            :label="option.label"
-            :value="option.key"
-          />
-        </el-select>
-        <span class="attach-ownership-tip">产品级附件保存后挂到该产品；整单级不归属产品</span>
-      </div> -->
+    <!-- 整单级附件（记录链路）：审核弹窗、生成生产计划「确认书」、列表「确认凭证」写入的附件在此汇总只读展示 -->
+    <div class="attachment-section order-attach-block">
       <AttachmentManager
         :session="attachmentViewSession"
         class="attach-block"
-        title="订单附件"
+        :title="`订单附件（整单 ${orderLevelCount} / 产品级 ${productLevelCount}）`"
         source-type="sales_order"
         :source-no="(form as any)?.orderNo || ''"
         @error="onAttachError"
       />
+      <div v-if="orderAttachEmpty" class="order-attach-hint">
+        整单级附件由审核、生成生产计划「确认书」、列表「确认凭证」三个入口维护，此处只读展示。
+      </div>
     </div>
 
     <el-dialog
@@ -946,6 +934,19 @@ const attachmentViewSession = useQuotationAttachmentView(
   attachSession,
   () => props.sourceQuotationId || (form as any).quotationId,
   () => form.orderId
+)
+/** 附件记录链路：已保存引用按归属计数；空态时提示整单级附件的三个入口 */
+const orderLevelCount = computed(
+  () => attachmentViewSession.refRows.value.filter((row) => !row.productId).length
+)
+const productLevelCount = computed(
+  () => attachmentViewSession.refRows.value.filter((row) => !!row.productId).length
+)
+const orderAttachEmpty = computed(
+  () =>
+    attachmentViewSession.refRows.value.length === 0 &&
+    attachmentViewSession.pending.value.length === 0 &&
+    !attachmentViewSession.hasReadonlyDocs.value
 )
 
 /** 附件信息类提交（保存处理器的唯一出口）：只认 updates；uploads 随单据保存落定，这里明确拒绝而不是静默吞掉 */
@@ -1684,9 +1685,25 @@ defineExpose({
   box-shadow: none;
 }
 
+/* 顶部工具区：恢复草稿（整单） */
+.order-form-toolbar {
+  margin-bottom: 4px;
+}
+.order-form-toolbar-inner {
+  text-align: right;
+}
+
 /* 附件区（Upload / Manager）块间距 */
 .attach-block {
   margin-bottom: 8px;
+}
+.order-attach-hint {
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.order-attach-block :deep(.el-empty) {
+  padding: 4px 0;
 }
 
 /* 上传归属选择（整单 / 产品级） */

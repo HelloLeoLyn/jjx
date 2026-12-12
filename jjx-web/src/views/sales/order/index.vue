@@ -386,15 +386,15 @@ const orderRowActions: TableAction<any>[] = [
     disabledReason: ({ row }) => sampleEntryBlockedReason(row.orderStatus),
   },
   {
-    key: 'plan',
-    label: '生成生产计划',
+    key: 'print',
+    label: '打印确认书',
+    type: 'primary',
+    permission: 'sales:order:view',
     visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.REVIEWED.value),
   },
   {
-    key: 'print',
-    label: '打印确认书',
-    type: 'info',
-    permission: 'sales:order:view',
+    key: 'plan',
+    label: '生成生产计划',
     visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.REVIEWED.value),
   },
 
@@ -404,13 +404,7 @@ const orderRowActions: TableAction<any>[] = [
     permission: 'sales:order:submit',
     visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.REJECTED.value),
   },
-  {
-    key: 'shortage',
-    label: '齐套检查',
-    type: 'info',
-    permission: 'sales:inventory:alert:check',
-    visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.CONFIRMED.value),
-  },
+
   {
     key: 'proof',
     label: '确认凭证',
@@ -430,6 +424,13 @@ const orderRowActions: TableAction<any>[] = [
         SalesOrderStatusEnum.SHIPPED.value,
         SalesOrderStatusEnum.COMPLETED.value,
       ].includes(row.orderStatus),
+  },
+  {
+    key: 'shortage',
+    label: '齐套检查',
+    type: 'info',
+    permission: 'sales:inventory:alert:check',
+    visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.CONFIRMED.value),
   },
   {
     key: 'complete',
@@ -461,31 +462,31 @@ const orderRowActions: TableAction<any>[] = [
         row.orderStatus
       ),
   },
-  {
-    key: 'printReview',
-    label: '打印合同评审',
-    type: 'info',
-    permission: 'sales:order:view',
-    visible: ({ row }) =>
-      ![
-        SalesOrderStatusEnum.DRAFT.value,
-        SalesOrderStatusEnum.PENDING_REVIEW.value,
-        SalesOrderStatusEnum.CANCELLED.value,
-      ].includes(row.orderStatus),
-  },
-  {
-    key: 'printChangeReview',
-    label: '打印更改评审',
-    type: 'info',
-    permission: 'sales:order:view',
-    visible: ({ row }) =>
-      [
-        SalesOrderStatusEnum.CONFIRMED.value,
-        SalesOrderStatusEnum.PRODUCING.value,
-        SalesOrderStatusEnum.SHIPPED.value,
-        SalesOrderStatusEnum.COMPLETED.value,
-      ].includes(row.orderStatus),
-  },
+  // {
+  //   key: 'printReview',
+  //   label: '打印合同评审',
+  //   type: 'info',
+  //   permission: 'sales:order:view',
+  //   visible: ({ row }) =>
+  //     ![
+  //       SalesOrderStatusEnum.DRAFT.value,
+  //       SalesOrderStatusEnum.PENDING_REVIEW.value,
+  //       SalesOrderStatusEnum.CANCELLED.value,
+  //     ].includes(row.orderStatus),
+  // },
+  // {
+  //   key: 'printChangeReview',
+  //   label: '打印更改评审',
+  //   type: 'info',
+  //   permission: 'sales:order:view',
+  //   visible: ({ row }) =>
+  //     [
+  //       SalesOrderStatusEnum.CONFIRMED.value,
+  //       SalesOrderStatusEnum.PRODUCING.value,
+  //       SalesOrderStatusEnum.SHIPPED.value,
+  //       SalesOrderStatusEnum.COMPLETED.value,
+  //     ].includes(row.orderStatus),
+  // },
   {
     key: 'cancel',
     label: '取消订单',
