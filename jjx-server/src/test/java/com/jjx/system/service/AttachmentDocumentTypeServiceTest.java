@@ -91,6 +91,30 @@ class AttachmentDocumentTypeServiceTest {
     }
 
     @Test
+    void salesOrderOnlySupportsCustomerAndBusinessCategories() {
+        when(typeMapper.selectOne(any())).thenReturn(type(3L, 2L, "QUALITY_REPORT", 1));
+        when(typeMapper.selectById(2L)).thenReturn(type(2L, 1L, "QUALITY_GROUP", 1));
+        when(typeMapper.selectById(1L)).thenReturn(type(1L, null, "QUALITY_DOC", 1));
+        when(sourceMapper.selectList(any())).thenReturn(List.of(source(3L, "sales_order")));
+
+        assertFalse(service.supports("QUALITY_REPORT", "sales_order"));
+        var error = assertThrows(BusinessException.class,
+                () -> service.validate("QUALITY_REPORT", "sales_order"));
+        assertEquals("销售订单附件类型仅支持客户资料和商务资料", error.getMessage());
+    }
+
+    @Test
+    void salesOrderSupportsDescendantsOfBusinessCategory() {
+        when(typeMapper.selectOne(any())).thenReturn(type(3L, 2L, "CONTRACT_SIGNED", 1));
+        when(typeMapper.selectById(2L)).thenReturn(type(2L, 1L, "CONTRACT_GROUP", 1));
+        when(typeMapper.selectById(1L)).thenReturn(type(1L, null, "BUSINESS_DOC", 1));
+        when(sourceMapper.selectList(any())).thenReturn(List.of(source(3L, "sales_order")));
+
+        assertTrue(service.supports("CONTRACT_SIGNED", "sales_order"));
+        service.validate("CONTRACT_SIGNED", "sales_order");
+    }
+
+    @Test
     void createRejectsTypeWithoutSources() {
         when(typeMapper.selectOne(any())).thenReturn(type(1L, null, "CUSTOMER_DOC", 1));
         var dto = new AttachmentTypeDTO();

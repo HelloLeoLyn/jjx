@@ -34,6 +34,32 @@ export function typeBelongsToCategory(
   return false
 }
 
+/**
+ * 限定某来源可选择的一级分类，同时保留完整类型清单供历史引用显示名称。
+ * 不在白名单分类下的节点只移除目标来源，不影响它在其它业务来源中的配置。
+ */
+export function restrictDocumentTypeCategoriesForSource(
+  documentTypes: AttachmentDocumentTypeItem[],
+  sourceType: string,
+  categoryCodes: string[],
+): AttachmentDocumentTypeItem[] {
+  const allowed = new Set(categoryCodes)
+  return documentTypes.map((type) => {
+    const selectable =
+      allowed.has(type.code) ||
+      categoryCodes.some((categoryCode) =>
+        typeBelongsToCategory(documentTypes, type.code, categoryCode),
+      )
+    if (selectable) return type
+    return {
+      ...type,
+      sources: Array.isArray(type.sources)
+        ? type.sources.filter((source) => source !== sourceType)
+        : [],
+    }
+  })
+}
+
 export function useAttachmentDocTypes(
   documentTypes: Ref<AttachmentDocumentTypeItem[]> | ComputedRef<AttachmentDocumentTypeItem[]>,
   sourceType: Ref<string> | (() => string),

@@ -585,6 +585,7 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import AttachmentUpload from '@/components/attachment/AttachmentUpload.vue'
 import AttachmentManager from '@/components/attachment/AttachmentManager.vue'
+import { restrictDocumentTypeCategoriesForSource } from '@/components/attachment/useAttachmentDocTypes'
 import { useQuotationAttachmentView } from '../composables/useQuotationAttachmentView'
 import { attachmentRefApi } from '@/api/system/attachmentRef'
 import {
@@ -909,6 +910,17 @@ const attachSession = useAttachmentSession({
   editPerm: 'sales:order:edit',
   saveHandler: saveAttachInfo,
 })
+const loadOrderDocumentTypes = attachSession.loadDocumentTypes
+attachSession.loadDocumentTypes = async () => {
+  const documentTypes = await loadOrderDocumentTypes()
+  const restricted = restrictDocumentTypeCategoriesForSource(
+    documentTypes,
+    'sales_order',
+    ['CUSTOMER_DOC', 'BUSINESS_DOC'],
+  )
+  attachSession.documentTypes.value = restricted
+  return restricted
+}
 const attachmentViewSession = useQuotationAttachmentView(
   attachSession,
   () => props.sourceQuotationId || (form as any).quotationId,

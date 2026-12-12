@@ -33,6 +33,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class AttachmentDocumentTypeService {
+    private static final String SALES_ORDER_SOURCE = "sales_order";
+    private static final Set<String> SALES_ORDER_CATEGORY_CODES = Set.of("CUSTOMER_DOC", "BUSINESS_DOC");
+
     private final SysAttachmentTypeMapper typeMapper;
     private final SysAttachmentTypeSourceMapper sourceMapper;
 
@@ -111,6 +114,8 @@ public class AttachmentDocumentTypeService {
         }
         if (sourceType == null || !allowed.contains(sourceType))
             throw new BusinessException("资料类型不适用于当前来源");
+        if (!sourceCategoryAllowed(item, sourceType))
+            throw new BusinessException("销售订单附件类型仅支持客户资料和商务资料");
     }
 
     /** 只读判断：该类型是否允许用于目标来源；类型不存在/停用/未配置来源一律不允许。 */
@@ -118,7 +123,7 @@ public class AttachmentDocumentTypeService {
         if (type == null || type.isBlank()) return true;
         SysAttachmentType item = activeByCode(type);
         if (item == null || item.getParentId() == null) return false;
-        return sources(item.getTypeId()).contains(sourceType);
+        return sources(item.getTypeId()).contains(sourceType) && sourceCategoryAllowed(item, sourceType);
     }
 
     /** 显示名（类型缺失/停用时回退编码）。 */
@@ -219,6 +224,18 @@ public class AttachmentDocumentTypeService {
         return typeMapper.selectOne(Wrappers.<SysAttachmentType>lambdaQuery()
                 .eq(SysAttachmentType::getTypeCode, code)
                 .eq(SysAttachmentType::getIsActive, 1).last("LIMIT 1"));
+    }
+
+    /** 销售订单只接收客户资料、商务资料；其它来源不附加分类限制。 */
+    private boolean sourceCategoryAllowed(SysAttachmentType item, String sourceType) {
+        if (!SALES_ORDER_SOURCE.equals(sourceType)) return true;
+        SysAttachmentType current = item;
+        for (int depth = 0; current != null && depth < 32; depth++) {
+            if (current.getParentId() == null)
+                return SALES_ORDER_CATEGORY_CODES.contains(current.getTypeCode());
+            current = typeMapper.selectById(current.getParentId());
+        }
+        return false;
     }
 
     /** 上级可以是任意已存在层级（一级分类/二级分组/三级类型），树支持任意深度。 */
