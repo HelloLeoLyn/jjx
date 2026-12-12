@@ -259,7 +259,20 @@
           />
         </template>
       </el-table-column>
-      <el-table-column label="单价（元）" prop="unitPrice" width="170">
+      <el-table-column prop="unitPrice" width="170">
+        <template #header>
+          <div class="price-column-header">
+            <span>单价（元）</span>
+            <el-button
+              v-hasPermi="['sales:order:price-history']"
+              type="primary"
+              link
+              :disabled="!form.customerId"
+              @click="priceHistoryVisible = true"
+              >历史价格</el-button
+            >
+          </div>
+        </template>
         <template #default="scope">
           <el-input-number
             v-model="scope.row.unitPrice"
@@ -539,6 +552,7 @@
       :initial-draft="productInitialDraft"
       @confirm="confirmNewProduct"
     />
+    <OrderPriceHistoryDialog v-model="priceHistoryVisible" :customer-id="form.customerId" />
     <!-- 新增客户弹窗 -->
     <CustomerFormDialog
       v-model:visible="customerDialogVisible"
@@ -561,6 +575,7 @@
 
 <script setup lang="ts">
 import OrderProductDraftDialog from './OrderProductDraftDialog.vue'
+import OrderPriceHistoryDialog from './OrderPriceHistoryDialog.vue'
 import SampleConvertCheckDialog from '@/views/sales/sample-order/components/SampleConvertCheckDialog.vue'
 import type { OrderItem } from '@/types/sales/order'
 import type { ProductCodeResult } from '@/composables/useProductCode'
@@ -617,6 +632,7 @@ const emit = defineEmits<{
 }>()
 
 const conversionLoading = ref(!!props.sampleOrderId)
+const priceHistoryVisible = ref(false)
 const conversionError = ref(false)
 const returnToSourceOrder = ref(false)
 const returnPanel = ref<InstanceType<typeof SampleConvertCheckDialog> | null>(null)
@@ -1662,5 +1678,12 @@ defineExpose({
   color: #909399;
   margin-top: 4px;
   line-height: 1.4;
+}
+
+.price-column-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 </style>

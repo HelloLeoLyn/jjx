@@ -20,11 +20,32 @@ import type {
   OrderStatisticsVO,
 } from '@/types/sales/order'
 
+export interface OrderPriceHistoryRow {
+  orderId: number
+  orderNo: string
+  orderDate: string
+  productId?: number
+  productCode?: string
+  productName?: string
+  customerMaterialNo?: string
+  quantity?: number
+  unit?: string
+  unitPrice: number
+  currency?: string
+}
+
 export const orderApi = {
   // ==================== 基础 CRUD ====================
   /** 获取订单列表 */
   getOrders(params: SalesOrderQueryDTO) {
     return request.get<R<PageResult<SalesOrderVO>>>('/sales/orders', { params })
+  },
+
+  /** 当前客户的历史订单产品单价 */
+  getPriceHistory(params: { customerId: number; pageNum: number; pageSize: number }) {
+    return request.get<R<PageResult<OrderPriceHistoryRow>>>('/sales/orders/price-history', {
+      params,
+    })
   },
 
   /** 获取订单详情 */

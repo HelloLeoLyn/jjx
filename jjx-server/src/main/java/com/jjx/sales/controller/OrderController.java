@@ -13,8 +13,10 @@ import com.jjx.sales.domain.dto.SalesOrderEditDTO;
 import com.jjx.sales.domain.dto.SalesOrderQueryDTO;
 import com.jjx.sales.domain.entity.SalesOrder;
 import com.jjx.sales.domain.vo.OrderReferValidationVO;
+import com.jjx.sales.domain.vo.OrderPriceHistoryVO;
 import com.jjx.sales.domain.vo.SalesOrderVO;
 import com.jjx.sales.service.IOrderService;
+import com.jjx.sales.service.OrderPriceHistoryService;
 import com.jjx.system.annotation.BusinessType;
 import com.jjx.system.annotation.Log;
 import io.swagger.v3.oas.annotations.Operation;
@@ -39,6 +41,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class OrderController extends BaseController {
     private final IOrderService orderService;
+    private final OrderPriceHistoryService priceHistoryService;
     /**
      * 获取销售订单列表
      */
@@ -47,6 +50,17 @@ public class OrderController extends BaseController {
     @GetMapping
     public Result<PageResult<SalesOrderVO>> getOrders(SalesOrderQueryDTO dto) {
         return Result.success(orderService.pageQuery(dto));
+    }
+
+    /** 当前客户的历史订单产品单价，只读分页。 */
+    @Operation(summary = "获取客户历史订单产品单价")
+    @SaCheckPermission("sales:order:price-history")
+    @GetMapping("/price-history")
+    public Result<PageResult<OrderPriceHistoryVO>> priceHistory(
+            @RequestParam Long customerId,
+            @RequestParam(defaultValue = "1") Integer pageNum,
+            @RequestParam(defaultValue = "10") Integer pageSize) {
+        return Result.success(priceHistoryService.page(customerId, pageNum, pageSize));
     }
 
     /**
