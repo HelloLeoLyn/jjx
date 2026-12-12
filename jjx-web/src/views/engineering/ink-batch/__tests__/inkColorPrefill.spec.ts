@@ -57,6 +57,18 @@ beforeEach(() => {
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
 
 describe('油墨调配页面色号带出', () => {
+  it('色号查色位于新建调配右侧，点击仅打开独立弹窗', async () => {
+    const w = render(); await flushPromises()
+    const buttons = w.findAll('button')
+    const createIndex = buttons.findIndex(button => button.text() === '新建调配')
+    expect(buttons[createIndex + 1].text()).toBe('色号查色')
+    await buttons[createIndex + 1].trigger('click'); await flushPromises()
+    expect(state(w).colorReferenceVisible).toBe(true)
+    expect(state(w).visible).toBe(false)
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.update).not.toHaveBeenCalled()
+  })
+
   it('新建时调墨员默认当前操作员、调墨日期默认当天', async () => {
     const w = render(); const s = state(w); await s.open()
     expect(s.form.worker).toBe('张三')

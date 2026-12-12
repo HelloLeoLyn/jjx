@@ -9,6 +9,7 @@
       <el-form-item label="油墨位置/色号"><el-input v-model="keyword" clearable /></el-form-item>
       <el-button :loading="loading" @click="load(1)">查询</el-button>
       <el-button v-if="canEdit" type="primary" @click="open()">新建调配</el-button>
+      <el-button @click="colorReferenceVisible = true">色号查色</el-button>
     </el-form>
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
     <el-table :data="rows" v-loading="loading" border>
@@ -27,6 +28,8 @@
       </template></el-table-column>
     </el-table>
     <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next" @current-change="load" />
+
+    <ColorReferenceDialog v-if="colorReferenceVisible" v-model="colorReferenceVisible" />
 
     <el-dialog v-model="visible" :title="readOnly ? '调配详情与履历' : editingId ? '编辑调配' : '新建调配'" width="min(960px, 96vw)" append-to-body :close-on-click-modal="false" @closed="detailGeneration++">
       <div v-loading="detailLoading" class="batch-dialog">
@@ -125,7 +128,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { AutocompleteFetchSuggestions } from 'element-plus'
 import { inkBatchApi, type InkBatch, type InkBatchSave, type InkMaterial } from '@/api/engineering/inkBatch'
@@ -139,6 +142,8 @@ import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
 import { colorSampleApi } from '@/api/engineering/colorSample'
 import { useUserStore } from '@/store/modules/user'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
+const ColorReferenceDialog = defineAsyncComponent(() => import('@/components/printing/ColorReferenceDialog.vue'))
+const colorReferenceVisible = ref(false)
 const user = useUserStore(), canEdit = computed(() => user.hasPermission('engineering:film:edit'))
 function todayText() {
   const now = new Date()

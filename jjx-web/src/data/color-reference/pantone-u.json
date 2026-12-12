@@ -1,0 +1,5366 @@
+[
+  {
+    "code": "PANTONE 100 U",
+    "hex": "#FEF380"
+  },
+  {
+    "code": "PANTONE 101 U",
+    "hex": "#FFF166"
+  },
+  {
+    "code": "PANTONE 102 U",
+    "hex": "#FFEC2D"
+  },
+  {
+    "code": "PANTONE 103 U",
+    "hex": "#B49F29"
+  },
+  {
+    "code": "PANTONE 104 U",
+    "hex": "#9B8D39"
+  },
+  {
+    "code": "PANTONE 105 U",
+    "hex": "#7D7547"
+  },
+  {
+    "code": "PANTONE 7401 U",
+    "hex": "#FEE5A5"
+  },
+  {
+    "code": "PANTONE 7402 U",
+    "hex": "#F3DA9A"
+  },
+  {
+    "code": "PANTONE 7403 U",
+    "hex": "#F4CF81"
+  },
+  {
+    "code": "PANTONE 7404 U",
+    "hex": "#FDCF41"
+  },
+  {
+    "code": "PANTONE 7405 U",
+    "hex": "#E6B10E"
+  },
+  {
+    "code": "PANTONE 7406 U",
+    "hex": "#F1B828"
+  },
+  {
+    "code": "PANTONE 7407 U",
+    "hex": "#CCA36E"
+  },
+  {
+    "code": "PANTONE 106 U",
+    "hex": "#FFEB68"
+  },
+  {
+    "code": "PANTONE 107 U",
+    "hex": "#FFE552"
+  },
+  {
+    "code": "PANTONE 108 U",
+    "hex": "#FFDD35"
+  },
+  {
+    "code": "PANTONE 109 U",
+    "hex": "#FFC700"
+  },
+  {
+    "code": "PANTONE 110 U",
+    "hex": "#CC9F26"
+  },
+  {
+    "code": "PANTONE 111 U",
+    "hex": "#9C873B"
+  },
+  {
+    "code": "PANTONE 112 U",
+    "hex": "#8A7A3E"
+  },
+  {
+    "code": "PANTONE 113 U",
+    "hex": "#FFE15E"
+  },
+  {
+    "code": "PANTONE 114 U",
+    "hex": "#FFD94A"
+  },
+  {
+    "code": "PANTONE 115 U",
+    "hex": "#FFCE2E"
+  },
+  {
+    "code": "PANTONE 116 U",
+    "hex": "#FFB511"
+  },
+  {
+    "code": "PANTONE 117 U",
+    "hex": "#B78C30"
+  },
+  {
+    "code": "PANTONE 118 U",
+    "hex": "#9E8139"
+  },
+  {
+    "code": "PANTONE 119 U",
+    "hex": "#847748"
+  },
+  {
+    "code": "PANTONE 127 U",
+    "hex": "#FCE385"
+  },
+  {
+    "code": "PANTONE 128 U",
+    "hex": "#FCCF61"
+  },
+  {
+    "code": "PANTONE 129 U",
+    "hex": "#FAAF3F"
+  },
+  {
+    "code": "PANTONE 130 U",
+    "hex": "#F79B2E"
+  },
+  {
+    "code": "PANTONE 131 U",
+    "hex": "#BA8032"
+  },
+  {
+    "code": "PANTONE 132 U",
+    "hex": "#977A3C"
+  },
+  {
+    "code": "PANTONE 133 U",
+    "hex": "#7C7047"
+  },
+  {
+    "code": "PANTONE 1205 U",
+    "hex": "#FFE495"
+  },
+  {
+    "code": "PANTONE 1215 U",
+    "hex": "#FFDA7E"
+  },
+  {
+    "code": "PANTONE 1225 U",
+    "hex": "#FFBB4F"
+  },
+  {
+    "code": "PANTONE 1235 U",
+    "hex": "#FFAE3B"
+  },
+  {
+    "code": "PANTONE 1245 U",
+    "hex": "#BB8B41"
+  },
+  {
+    "code": "PANTONE 1255 U",
+    "hex": "#A08246"
+  },
+  {
+    "code": "PANTONE 1265 U",
+    "hex": "#887549"
+  },
+  {
+    "code": "PANTONE 120 U",
+    "hex": "#FFD96A"
+  },
+  {
+    "code": "PANTONE 121 U",
+    "hex": "#FFCC52"
+  },
+  {
+    "code": "PANTONE 122 U",
+    "hex": "#FFC03F"
+  },
+  {
+    "code": "PANTONE 123 U",
+    "hex": "#FFAC2A"
+  },
+  {
+    "code": "PANTONE 124 U",
+    "hex": "#D79133"
+  },
+  {
+    "code": "PANTONE 125 U",
+    "hex": "#A6813D"
+  },
+  {
+    "code": "PANTONE 126 U",
+    "hex": "#8E7742"
+  },
+  {
+    "code": "PANTONE 7548 U",
+    "hex": "#FFC915"
+  },
+  {
+    "code": "PANTONE 7549 U",
+    "hex": "#FFB838"
+  },
+  {
+    "code": "PANTONE 7550 U",
+    "hex": "#CE973D"
+  },
+  {
+    "code": "PANTONE 7551 U",
+    "hex": "#AE8643"
+  },
+  {
+    "code": "PANTONE 7552 U",
+    "hex": "#826F4B"
+  },
+  {
+    "code": "PANTONE 7553 U",
+    "hex": "#70654B"
+  },
+  {
+    "code": "PANTONE 7554 U",
+    "hex": "#6C6558"
+  },
+  {
+    "code": "PANTONE 7555 U",
+    "hex": "#D7A95A"
+  },
+  {
+    "code": "PANTONE 7556 U",
+    "hex": "#BC995D"
+  },
+  {
+    "code": "PANTONE 7557 U",
+    "hex": "#A58D5F"
+  },
+  {
+    "code": "PANTONE 7558 U",
+    "hex": "#9B835E"
+  },
+  {
+    "code": "PANTONE 7559 U",
+    "hex": "#977F5E"
+  },
+  {
+    "code": "PANTONE 7560 U",
+    "hex": "#8E7E62"
+  },
+  {
+    "code": "PANTONE 7561 U",
+    "hex": "#807964"
+  },
+  {
+    "code": "PANTONE 134 U",
+    "hex": "#FFD378"
+  },
+  {
+    "code": "PANTONE 135 U",
+    "hex": "#FFC267"
+  },
+  {
+    "code": "PANTONE 136 U",
+    "hex": "#FFAD4A"
+  },
+  {
+    "code": "PANTONE 137 U",
+    "hex": "#FF9F37"
+  },
+  {
+    "code": "PANTONE 138 U",
+    "hex": "#D37C32"
+  },
+  {
+    "code": "PANTONE 139 U",
+    "hex": "#9D6F3C"
+  },
+  {
+    "code": "PANTONE 140 U",
+    "hex": "#7F6A45"
+  },
+  {
+    "code": "PANTONE 1345 U",
+    "hex": "#FFD591"
+  },
+  {
+    "code": "PANTONE 1355 U",
+    "hex": "#FFC87E"
+  },
+  {
+    "code": "PANTONE 1365 U",
+    "hex": "#FFAD5B"
+  },
+  {
+    "code": "PANTONE 1375 U",
+    "hex": "#FF9940"
+  },
+  {
+    "code": "PANTONE 1385 U",
+    "hex": "#CD7E3E"
+  },
+  {
+    "code": "PANTONE 1395 U",
+    "hex": "#946E43"
+  },
+  {
+    "code": "PANTONE 1405 U",
+    "hex": "#796648"
+  },
+  {
+    "code": "PANTONE 141 U",
+    "hex": "#F9C16E"
+  },
+  {
+    "code": "PANTONE 142 U",
+    "hex": "#F8B05D"
+  },
+  {
+    "code": "PANTONE 143 U",
+    "hex": "#F6A04D"
+  },
+  {
+    "code": "PANTONE 144 U",
+    "hex": "#F38B3C"
+  },
+  {
+    "code": "PANTONE 145 U",
+    "hex": "#C97F3A"
+  },
+  {
+    "code": "PANTONE 146 U",
+    "hex": "#9D7441"
+  },
+  {
+    "code": "PANTONE 147 U",
+    "hex": "#76694A"
+  },
+  {
+    "code": "PANTONE 7408 U",
+    "hex": "#EE9D26"
+  },
+  {
+    "code": "PANTONE 7409 U",
+    "hex": "#F7AD50"
+  },
+  {
+    "code": "PANTONE 7410 U",
+    "hex": "#FFA06E"
+  },
+  {
+    "code": "PANTONE 7411 U",
+    "hex": "#E9A16F"
+  },
+  {
+    "code": "PANTONE 7412 U",
+    "hex": "#D08C60"
+  },
+  {
+    "code": "PANTONE 7413 U",
+    "hex": "#DE8958"
+  },
+  {
+    "code": "PANTONE 7414 U",
+    "hex": "#C07F53"
+  },
+  {
+    "code": "PANTONE 7562 U",
+    "hex": "#BDA078"
+  },
+  {
+    "code": "PANTONE 7563 U",
+    "hex": "#DAA563"
+  },
+  {
+    "code": "PANTONE 7564 U",
+    "hex": "#DE9858"
+  },
+  {
+    "code": "PANTONE 7565 U",
+    "hex": "#C98659"
+  },
+  {
+    "code": "PANTONE 7566 U",
+    "hex": "#AE7B5E"
+  },
+  {
+    "code": "PANTONE 7567 U",
+    "hex": "#90705C"
+  },
+  {
+    "code": "PANTONE 7568 U",
+    "hex": "#826D5E"
+  },
+  {
+    "code": "PANTONE 7569 U",
+    "hex": "#D28E56"
+  },
+  {
+    "code": "PANTONE 7570 U",
+    "hex": "#D18D5B"
+  },
+  {
+    "code": "PANTONE 7571 U",
+    "hex": "#C3895D"
+  },
+  {
+    "code": "PANTONE 7572 U",
+    "hex": "#B17F5B"
+  },
+  {
+    "code": "PANTONE 7573 U",
+    "hex": "#A87B59"
+  },
+  {
+    "code": "PANTONE 7574 U",
+    "hex": "#99775B"
+  },
+  {
+    "code": "PANTONE 7575 U",
+    "hex": "#86715A"
+  },
+  {
+    "code": "PANTONE 712 U",
+    "hex": "#FFCA9D"
+  },
+  {
+    "code": "PANTONE 713 U",
+    "hex": "#FFC190"
+  },
+  {
+    "code": "PANTONE 714 U",
+    "hex": "#FFB07B"
+  },
+  {
+    "code": "PANTONE 715 U",
+    "hex": "#F99963"
+  },
+  {
+    "code": "PANTONE 716 U",
+    "hex": "#EA8651"
+  },
+  {
+    "code": "PANTONE 717 U",
+    "hex": "#D77540"
+  },
+  {
+    "code": "PANTONE 718 U",
+    "hex": "#C76C3D"
+  },
+  {
+    "code": "PANTONE 148 U",
+    "hex": "#FFC688"
+  },
+  {
+    "code": "PANTONE 149 U",
+    "hex": "#FFB575"
+  },
+  {
+    "code": "PANTONE 150 U",
+    "hex": "#FF9955"
+  },
+  {
+    "code": "PANTONE 151 U",
+    "hex": "#FF883E"
+  },
+  {
+    "code": "PANTONE 152 U",
+    "hex": "#E07A3F"
+  },
+  {
+    "code": "PANTONE 153 U",
+    "hex": "#AC6F42"
+  },
+  {
+    "code": "PANTONE 154 U",
+    "hex": "#926844"
+  },
+  {
+    "code": "PANTONE 155 U",
+    "hex": "#F7C995"
+  },
+  {
+    "code": "PANTONE 156 U",
+    "hex": "#F7B984"
+  },
+  {
+    "code": "PANTONE 157 U",
+    "hex": "#F39662"
+  },
+  {
+    "code": "PANTONE 158 U",
+    "hex": "#EE7F4B"
+  },
+  {
+    "code": "PANTONE 159 U",
+    "hex": "#C97146"
+  },
+  {
+    "code": "PANTONE 160 U",
+    "hex": "#9D6B47"
+  },
+  {
+    "code": "PANTONE 161 U",
+    "hex": "#786249"
+  },
+  {
+    "code": "PANTONE 1485 U",
+    "hex": "#FFA563"
+  },
+  {
+    "code": "PANTONE 1495 U",
+    "hex": "#FF9351"
+  },
+  {
+    "code": "PANTONE 1505 U",
+    "hex": "#FF8038"
+  },
+  {
+    "code": "PANTONE 1525 U",
+    "hex": "#BD6439"
+  },
+  {
+    "code": "PANTONE 1535 U",
+    "hex": "#976241"
+  },
+  {
+    "code": "PANTONE 1545 U",
+    "hex": "#7A5F48"
+  },
+  {
+    "code": "PANTONE 1555 U",
+    "hex": "#FFC29E"
+  },
+  {
+    "code": "PANTONE 1565 U",
+    "hex": "#FFAA81"
+  },
+  {
+    "code": "PANTONE 1575 U",
+    "hex": "#FF9665"
+  },
+  {
+    "code": "PANTONE 1585 U",
+    "hex": "#FF8450"
+  },
+  {
+    "code": "PANTONE 1595 U",
+    "hex": "#D37046"
+  },
+  {
+    "code": "PANTONE 1605 U",
+    "hex": "#A76C4C"
+  },
+  {
+    "code": "PANTONE 1615 U",
+    "hex": "#93654A"
+  },
+  {
+    "code": "PANTONE 162 U",
+    "hex": "#FFBB9B"
+  },
+  {
+    "code": "PANTONE 163 U",
+    "hex": "#FF9C76"
+  },
+  {
+    "code": "PANTONE 164 U",
+    "hex": "#FF865F"
+  },
+  {
+    "code": "PANTONE 165 U",
+    "hex": "#FF7548"
+  },
+  {
+    "code": "PANTONE 166 U",
+    "hex": "#E16740"
+  },
+  {
+    "code": "PANTONE 167 U",
+    "hex": "#B46547"
+  },
+  {
+    "code": "PANTONE 168 U",
+    "hex": "#8A614B"
+  },
+  {
+    "code": "PANTONE 7576 U",
+    "hex": "#DA8E6B"
+  },
+  {
+    "code": "PANTONE 7577 U",
+    "hex": "#E18B63"
+  },
+  {
+    "code": "PANTONE 7578 U",
+    "hex": "#DB7D59"
+  },
+  {
+    "code": "PANTONE 7579 U",
+    "hex": "#DF7357"
+  },
+  {
+    "code": "PANTONE 7580 U",
+    "hex": "#C06D59"
+  },
+  {
+    "code": "PANTONE 7581 U",
+    "hex": "#916B5D"
+  },
+  {
+    "code": "PANTONE 7582 U",
+    "hex": "#7A685E"
+  },
+  {
+    "code": "PANTONE 1625 U",
+    "hex": "#FFA891"
+  },
+  {
+    "code": "PANTONE 1635 U",
+    "hex": "#FF967E"
+  },
+  {
+    "code": "PANTONE 1645 U",
+    "hex": "#FF7F61"
+  },
+  {
+    "code": "PANTONE 1655 U",
+    "hex": "#FF6F4C"
+  },
+  {
+    "code": "PANTONE 1665 U",
+    "hex": "#E56849"
+  },
+  {
+    "code": "PANTONE 1675 U",
+    "hex": "#AB614A"
+  },
+  {
+    "code": "PANTONE 1685 U",
+    "hex": "#95614D"
+  },
+  {
+    "code": "PANTONE 169 U",
+    "hex": "#FFB7AE"
+  },
+  {
+    "code": "PANTONE 170 U",
+    "hex": "#FF8D7E"
+  },
+  {
+    "code": "PANTONE 171 U",
+    "hex": "#FF7865"
+  },
+  {
+    "code": "PANTONE 172 U",
+    "hex": "#FF674D"
+  },
+  {
+    "code": "PANTONE 173 U",
+    "hex": "#CE614A"
+  },
+  {
+    "code": "PANTONE 174 U",
+    "hex": "#9C5B4B"
+  },
+  {
+    "code": "PANTONE 175 U",
+    "hex": "#7D594D"
+  },
+  {
+    "code": "PANTONE 7583 U",
+    "hex": "#CA7D5F"
+  },
+  {
+    "code": "PANTONE 7584 U",
+    "hex": "#C07759"
+  },
+  {
+    "code": "PANTONE 7585 U",
+    "hex": "#B67965"
+  },
+  {
+    "code": "PANTONE 7586 U",
+    "hex": "#A2715D"
+  },
+  {
+    "code": "PANTONE 7587 U",
+    "hex": "#996E5C"
+  },
+  {
+    "code": "PANTONE 7588 U",
+    "hex": "#896E61"
+  },
+  {
+    "code": "PANTONE 7589 U",
+    "hex": "#756A63"
+  },
+  {
+    "code": "PANTONE 7590 U",
+    "hex": "#DBBCA9"
+  },
+  {
+    "code": "PANTONE 7591 U",
+    "hex": "#C68D78"
+  },
+  {
+    "code": "PANTONE 7592 U",
+    "hex": "#B47260"
+  },
+  {
+    "code": "PANTONE 7593 U",
+    "hex": "#A26859"
+  },
+  {
+    "code": "PANTONE 7594 U",
+    "hex": "#8B645A"
+  },
+  {
+    "code": "PANTONE 7595 U",
+    "hex": "#80665C"
+  },
+  {
+    "code": "PANTONE 7596 U",
+    "hex": "#776760"
+  },
+  {
+    "code": "PANTONE 7597 U",
+    "hex": "#D66756"
+  },
+  {
+    "code": "PANTONE 7598 U",
+    "hex": "#C36D5C"
+  },
+  {
+    "code": "PANTONE 7599 U",
+    "hex": "#BD695A"
+  },
+  {
+    "code": "PANTONE 7600 U",
+    "hex": "#9B6A5E"
+  },
+  {
+    "code": "PANTONE 7601 U",
+    "hex": "#92695C"
+  },
+  {
+    "code": "PANTONE 7602 U",
+    "hex": "#8D6E61"
+  },
+  {
+    "code": "PANTONE 7603 U",
+    "hex": "#7C675D"
+  },
+  {
+    "code": "PANTONE 7604 U",
+    "hex": "#EAD8D6"
+  },
+  {
+    "code": "PANTONE 7605 U",
+    "hex": "#EAC4BE"
+  },
+  {
+    "code": "PANTONE 7606 U",
+    "hex": "#DEA09A"
+  },
+  {
+    "code": "PANTONE 7607 U",
+    "hex": "#CB867F"
+  },
+  {
+    "code": "PANTONE 7608 U",
+    "hex": "#AB6E67"
+  },
+  {
+    "code": "PANTONE 7609 U",
+    "hex": "#926660"
+  },
+  {
+    "code": "PANTONE 7610 U",
+    "hex": "#80615E"
+  },
+  {
+    "code": "PANTONE 7611 U",
+    "hex": "#E7C8BE"
+  },
+  {
+    "code": "PANTONE 7612 U",
+    "hex": "#D4AAA0"
+  },
+  {
+    "code": "PANTONE 7613 U",
+    "hex": "#C89F97"
+  },
+  {
+    "code": "PANTONE 7614 U",
+    "hex": "#AE928C"
+  },
+  {
+    "code": "PANTONE 7615 U",
+    "hex": "#978480"
+  },
+  {
+    "code": "PANTONE 7616 U",
+    "hex": "#867474"
+  },
+  {
+    "code": "PANTONE 7617 U",
+    "hex": "#756667"
+  },
+  {
+    "code": "PANTONE 7520 U",
+    "hex": "#F3C4BF"
+  },
+  {
+    "code": "PANTONE 7521 U",
+    "hex": "#C4A195"
+  },
+  {
+    "code": "PANTONE 7522 U",
+    "hex": "#AF7871"
+  },
+  {
+    "code": "PANTONE 7523 U",
+    "hex": "#A97576"
+  },
+  {
+    "code": "PANTONE 7524 U",
+    "hex": "#A36D6A"
+  },
+  {
+    "code": "PANTONE 7525 U",
+    "hex": "#997970"
+  },
+  {
+    "code": "PANTONE 7526 U",
+    "hex": "#925F52"
+  },
+  {
+    "code": "PANTONE 489 U",
+    "hex": "#F5C7B8"
+  },
+  {
+    "code": "PANTONE 488 U",
+    "hex": "#F4B9A9"
+  },
+  {
+    "code": "PANTONE 487 U",
+    "hex": "#F3A293"
+  },
+  {
+    "code": "PANTONE 486 U",
+    "hex": "#F08D80"
+  },
+  {
+    "code": "PANTONE 485 U",
+    "hex": "#E45D50"
+  },
+  {
+    "code": "PANTONE 484 U",
+    "hex": "#A05B4E"
+  },
+  {
+    "code": "PANTONE 483 U",
+    "hex": "#7D5B4F"
+  },
+  {
+    "code": "PANTONE 176 U",
+    "hex": "#FFB1BA"
+  },
+  {
+    "code": "PANTONE 177 U",
+    "hex": "#FF8C91"
+  },
+  {
+    "code": "PANTONE 178 U",
+    "hex": "#FF7677"
+  },
+  {
+    "code": "PANTONE 179 U",
+    "hex": "#E15F55"
+  },
+  {
+    "code": "PANTONE 180 U",
+    "hex": "#BF6059"
+  },
+  {
+    "code": "PANTONE 181 U",
+    "hex": "#8B5952"
+  },
+  {
+    "code": "PANTONE 1765 U",
+    "hex": "#FFA7B6"
+  },
+  {
+    "code": "PANTONE 1775 U",
+    "hex": "#FF8B9A"
+  },
+  {
+    "code": "PANTONE 1785 U",
+    "hex": "#FE6672"
+  },
+  {
+    "code": "PANTONE 1788 U",
+    "hex": "#F95D62"
+  },
+  {
+    "code": "PANTONE 1795 U",
+    "hex": "#DA5959"
+  },
+  {
+    "code": "PANTONE 1805 U",
+    "hex": "#B45858"
+  },
+  {
+    "code": "PANTONE 1815 U",
+    "hex": "#8F5652"
+  },
+  {
+    "code": "PANTONE 1767 U",
+    "hex": "#FFBAC9"
+  },
+  {
+    "code": "PANTONE 1777 U",
+    "hex": "#FF8091"
+  },
+  {
+    "code": "PANTONE 1787 U",
+    "hex": "#FC6371"
+  },
+  {
+    "code": "PANTONE 1797 U",
+    "hex": "#CB4F53"
+  },
+  {
+    "code": "PANTONE 1807 U",
+    "hex": "#A75154"
+  },
+  {
+    "code": "PANTONE 1817 U",
+    "hex": "#795453"
+  },
+  {
+    "code": "PANTONE 7618 U",
+    "hex": "#D08A77"
+  },
+  {
+    "code": "PANTONE 7619 U",
+    "hex": "#C87164"
+  },
+  {
+    "code": "PANTONE 7620 U",
+    "hex": "#C0615B"
+  },
+  {
+    "code": "PANTONE 7621 U",
+    "hex": "#BA5D5A"
+  },
+  {
+    "code": "PANTONE 7622 U",
+    "hex": "#A55D5C"
+  },
+  {
+    "code": "PANTONE 7623 U",
+    "hex": "#9B5C57"
+  },
+  {
+    "code": "PANTONE 7624 U",
+    "hex": "#8D5A54"
+  },
+  {
+    "code": "PANTONE 7625 U",
+    "hex": "#EA776C"
+  },
+  {
+    "code": "PANTONE 7626 U",
+    "hex": "#D2625F"
+  },
+  {
+    "code": "PANTONE 7627 U",
+    "hex": "#AD5857"
+  },
+  {
+    "code": "PANTONE 7628 U",
+    "hex": "#A85959"
+  },
+  {
+    "code": "PANTONE 7629 U",
+    "hex": "#805B5A"
+  },
+  {
+    "code": "PANTONE 7630 U",
+    "hex": "#765957"
+  },
+  {
+    "code": "PANTONE 7631 U",
+    "hex": "#6E5555"
+  },
+  {
+    "code": "PANTONE 7415 U",
+    "hex": "#EBB5A5"
+  },
+  {
+    "code": "PANTONE 7416 U",
+    "hex": "#EA746A"
+  },
+  {
+    "code": "PANTONE 7417 U",
+    "hex": "#E76B61"
+  },
+  {
+    "code": "PANTONE 7418 U",
+    "hex": "#BF6366"
+  },
+  {
+    "code": "PANTONE 7419 U",
+    "hex": "#A6626B"
+  },
+  {
+    "code": "PANTONE 7420 U",
+    "hex": "#A45768"
+  },
+  {
+    "code": "PANTONE 7421 U",
+    "hex": "#7D4E5B"
+  },
+  {
+    "code": "PANTONE 182 U",
+    "hex": "#FFB8CA"
+  },
+  {
+    "code": "PANTONE 183 U",
+    "hex": "#FF8DA3"
+  },
+  {
+    "code": "PANTONE 184 U",
+    "hex": "#FC6E83"
+  },
+  {
+    "code": "PANTONE 185 U",
+    "hex": "#F15060"
+  },
+  {
+    "code": "PANTONE 186 U",
+    "hex": "#D2515E"
+  },
+  {
+    "code": "PANTONE 187 U",
+    "hex": "#AE535C"
+  },
+  {
+    "code": "PANTONE 188 U",
+    "hex": "#895559"
+  },
+  {
+    "code": "PANTONE 196 U",
+    "hex": "#F4C3CB"
+  },
+  {
+    "code": "PANTONE 197 U",
+    "hex": "#F2A1B2"
+  },
+  {
+    "code": "PANTONE 198 U",
+    "hex": "#E76B7C"
+  },
+  {
+    "code": "PANTONE 199 U",
+    "hex": "#DD5061"
+  },
+  {
+    "code": "PANTONE 200 U",
+    "hex": "#BD4F5C"
+  },
+  {
+    "code": "PANTONE 201 U",
+    "hex": "#A15760"
+  },
+  {
+    "code": "PANTONE 202 U",
+    "hex": "#90585E"
+  },
+  {
+    "code": "PANTONE 189 U",
+    "hex": "#FFABC2"
+  },
+  {
+    "code": "PANTONE 190 U",
+    "hex": "#FE87A3"
+  },
+  {
+    "code": "PANTONE 191 U",
+    "hex": "#F87089"
+  },
+  {
+    "code": "PANTONE 192 U",
+    "hex": "#EE536B"
+  },
+  {
+    "code": "PANTONE 193 U",
+    "hex": "#C55265"
+  },
+  {
+    "code": "PANTONE 194 U",
+    "hex": "#A35965"
+  },
+  {
+    "code": "PANTONE 195 U",
+    "hex": "#885A61"
+  },
+  {
+    "code": "PANTONE 1895 U",
+    "hex": "#FEB3CD"
+  },
+  {
+    "code": "PANTONE 1905 U",
+    "hex": "#FD9CBA"
+  },
+  {
+    "code": "PANTONE 1915 U",
+    "hex": "#F66F92"
+  },
+  {
+    "code": "PANTONE 1925 U",
+    "hex": "#E9506E"
+  },
+  {
+    "code": "PANTONE 1935 U",
+    "hex": "#C94C63"
+  },
+  {
+    "code": "PANTONE 1945 U",
+    "hex": "#B05468"
+  },
+  {
+    "code": "PANTONE 1955 U",
+    "hex": "#975361"
+  },
+  {
+    "code": "PANTONE 705 U",
+    "hex": "#FFDDE2"
+  },
+  {
+    "code": "PANTONE 706 U",
+    "hex": "#FFCAD4"
+  },
+  {
+    "code": "PANTONE 707 U",
+    "hex": "#FFB0BF"
+  },
+  {
+    "code": "PANTONE 708 U",
+    "hex": "#FE99A8"
+  },
+  {
+    "code": "PANTONE 709 U",
+    "hex": "#F47C8A"
+  },
+  {
+    "code": "PANTONE 710 U",
+    "hex": "#E4636F"
+  },
+  {
+    "code": "PANTONE 711 U",
+    "hex": "#CE5055"
+  },
+  {
+    "code": "PANTONE 698 U",
+    "hex": "#FAD7DA"
+  },
+  {
+    "code": "PANTONE 699 U",
+    "hex": "#FCC2CC"
+  },
+  {
+    "code": "PANTONE 700 U",
+    "hex": "#F8AAB6"
+  },
+  {
+    "code": "PANTONE 701 U",
+    "hex": "#E98F9D"
+  },
+  {
+    "code": "PANTONE 702 U",
+    "hex": "#D87987"
+  },
+  {
+    "code": "PANTONE 703 U",
+    "hex": "#B45A65"
+  },
+  {
+    "code": "PANTONE 704 U",
+    "hex": "#A24F56"
+  },
+  {
+    "code": "PANTONE 203 U",
+    "hex": "#F5B1CC"
+  },
+  {
+    "code": "PANTONE 204 U",
+    "hex": "#EE82A4"
+  },
+  {
+    "code": "PANTONE 205 U",
+    "hex": "#E56284"
+  },
+  {
+    "code": "PANTONE 206 U",
+    "hex": "#D84465"
+  },
+  {
+    "code": "PANTONE 207 U",
+    "hex": "#AF4C64"
+  },
+  {
+    "code": "PANTONE 208 U",
+    "hex": "#905567"
+  },
+  {
+    "code": "PANTONE 209 U",
+    "hex": "#825864"
+  },
+  {
+    "code": "PANTONE 210 U",
+    "hex": "#FFA2CB"
+  },
+  {
+    "code": "PANTONE 211 U",
+    "hex": "#FC85B6"
+  },
+  {
+    "code": "PANTONE 212 U",
+    "hex": "#F56D9E"
+  },
+  {
+    "code": "PANTONE 213 U",
+    "hex": "#E95485"
+  },
+  {
+    "code": "PANTONE 214 U",
+    "hex": "#D1517A"
+  },
+  {
+    "code": "PANTONE 215 U",
+    "hex": "#AE5171"
+  },
+  {
+    "code": "PANTONE 216 U",
+    "hex": "#8A5566"
+  },
+  {
+    "code": "PANTONE 7422 U",
+    "hex": "#FDD4DA"
+  },
+  {
+    "code": "PANTONE 7423 U",
+    "hex": "#E2758F"
+  },
+  {
+    "code": "PANTONE 7424 U",
+    "hex": "#D9577D"
+  },
+  {
+    "code": "PANTONE 7425 U",
+    "hex": "#BB5A73"
+  },
+  {
+    "code": "PANTONE 7426 U",
+    "hex": "#B1556A"
+  },
+  {
+    "code": "PANTONE 7427 U",
+    "hex": "#A5525C"
+  },
+  {
+    "code": "PANTONE 7428 U",
+    "hex": "#805C67"
+  },
+  {
+    "code": "PANTONE 7632 U",
+    "hex": "#DDCFD0"
+  },
+  {
+    "code": "PANTONE 7633 U",
+    "hex": "#C9AAAE"
+  },
+  {
+    "code": "PANTONE 7634 U",
+    "hex": "#C77D92"
+  },
+  {
+    "code": "PANTONE 7635 U",
+    "hex": "#CD627D"
+  },
+  {
+    "code": "PANTONE 7636 U",
+    "hex": "#C3566D"
+  },
+  {
+    "code": "PANTONE 7637 U",
+    "hex": "#955864"
+  },
+  {
+    "code": "PANTONE 7638 U",
+    "hex": "#855660"
+  },
+  {
+    "code": "PANTONE 217 U",
+    "hex": "#F4C1E1"
+  },
+  {
+    "code": "PANTONE 218 U",
+    "hex": "#EF84B9"
+  },
+  {
+    "code": "PANTONE 219 U",
+    "hex": "#E45C96"
+  },
+  {
+    "code": "PANTONE 220 U",
+    "hex": "#B04C75"
+  },
+  {
+    "code": "PANTONE 221 U",
+    "hex": "#9E4C6E"
+  },
+  {
+    "code": "PANTONE 222 U",
+    "hex": "#82566B"
+  },
+  {
+    "code": "PANTONE 7639 U",
+    "hex": "#A0858A"
+  },
+  {
+    "code": "PANTONE 7640 U",
+    "hex": "#9B6673"
+  },
+  {
+    "code": "PANTONE 7641 U",
+    "hex": "#9A5D6D"
+  },
+  {
+    "code": "PANTONE 7642 U",
+    "hex": "#7E5867"
+  },
+  {
+    "code": "PANTONE 7643 U",
+    "hex": "#7A5A67"
+  },
+  {
+    "code": "PANTONE 7644 U",
+    "hex": "#715862"
+  },
+  {
+    "code": "PANTONE 7645 U",
+    "hex": "#6C5760"
+  },
+  {
+    "code": "PANTONE 223 U",
+    "hex": "#F9A4D8"
+  },
+  {
+    "code": "PANTONE 224 U",
+    "hex": "#F587C7"
+  },
+  {
+    "code": "PANTONE 225 U",
+    "hex": "#EA60A7"
+  },
+  {
+    "code": "PANTONE 226 U",
+    "hex": "#DC4588"
+  },
+  {
+    "code": "PANTONE 227 U",
+    "hex": "#AF4879"
+  },
+  {
+    "code": "PANTONE 228 U",
+    "hex": "#8D4D6D"
+  },
+  {
+    "code": "PANTONE 229 U",
+    "hex": "#7A5466"
+  },
+  {
+    "code": "PANTONE 230 U",
+    "hex": "#FEB2E0"
+  },
+  {
+    "code": "PANTONE 231 U",
+    "hex": "#F984CA"
+  },
+  {
+    "code": "PANTONE 232 U",
+    "hex": "#F16AB7"
+  },
+  {
+    "code": "PANTONE 233 U",
+    "hex": "#C84687"
+  },
+  {
+    "code": "PANTONE 234 U",
+    "hex": "#AA4C7D"
+  },
+  {
+    "code": "PANTONE 235 U",
+    "hex": "#914E72"
+  },
+  {
+    "code": "PANTONE 670 U",
+    "hex": "#F3D6E5"
+  },
+  {
+    "code": "PANTONE 671 U",
+    "hex": "#EFC3DD"
+  },
+  {
+    "code": "PANTONE 672 U",
+    "hex": "#E8A7CD"
+  },
+  {
+    "code": "PANTONE 673 U",
+    "hex": "#DF8CBA"
+  },
+  {
+    "code": "PANTONE 674 U",
+    "hex": "#CD72A1"
+  },
+  {
+    "code": "PANTONE 675 U",
+    "hex": "#BD618E"
+  },
+  {
+    "code": "PANTONE 676 U",
+    "hex": "#A85079"
+  },
+  {
+    "code": "PANTONE 677 U",
+    "hex": "#EDD2E0"
+  },
+  {
+    "code": "PANTONE 678 U",
+    "hex": "#E5C0D4"
+  },
+  {
+    "code": "PANTONE 679 U",
+    "hex": "#DAACC6"
+  },
+  {
+    "code": "PANTONE 680 U",
+    "hex": "#C08BA9"
+  },
+  {
+    "code": "PANTONE 681 U",
+    "hex": "#A5708D"
+  },
+  {
+    "code": "PANTONE 682 U",
+    "hex": "#905D78"
+  },
+  {
+    "code": "PANTONE 683 U",
+    "hex": "#805268"
+  },
+  {
+    "code": "PANTONE 684 U",
+    "hex": "#ECCBD9"
+  },
+  {
+    "code": "PANTONE 685 U",
+    "hex": "#E4BDD0"
+  },
+  {
+    "code": "PANTONE 686 U",
+    "hex": "#D5A6BE"
+  },
+  {
+    "code": "PANTONE 687 U",
+    "hex": "#BD8CA6"
+  },
+  {
+    "code": "PANTONE 688 U",
+    "hex": "#A2738C"
+  },
+  {
+    "code": "PANTONE 689 U",
+    "hex": "#8E6178"
+  },
+  {
+    "code": "PANTONE 690 U",
+    "hex": "#7C5060"
+  },
+  {
+    "code": "PANTONE 510 U",
+    "hex": "#F2BFCB"
+  },
+  {
+    "code": "PANTONE 509 U",
+    "hex": "#EAAEBE"
+  },
+  {
+    "code": "PANTONE 508 U",
+    "hex": "#DF9CAE"
+  },
+  {
+    "code": "PANTONE 507 U",
+    "hex": "#CF8FA4"
+  },
+  {
+    "code": "PANTONE 506 U",
+    "hex": "#9A6372"
+  },
+  {
+    "code": "PANTONE 505 U",
+    "hex": "#8A5C66"
+  },
+  {
+    "code": "PANTONE 504 U",
+    "hex": "#7F5D62"
+  },
+  {
+    "code": "PANTONE 7429 U",
+    "hex": "#EECCD9"
+  },
+  {
+    "code": "PANTONE 7430 U",
+    "hex": "#E6B5C9"
+  },
+  {
+    "code": "PANTONE 7431 U",
+    "hex": "#DCA2B9"
+  },
+  {
+    "code": "PANTONE 7432 U",
+    "hex": "#C5819A"
+  },
+  {
+    "code": "PANTONE 7433 U",
+    "hex": "#B96F89"
+  },
+  {
+    "code": "PANTONE 7434 U",
+    "hex": "#A8677D"
+  },
+  {
+    "code": "PANTONE 7435 U",
+    "hex": "#8C566B"
+  },
+  {
+    "code": "PANTONE 691 U",
+    "hex": "#F1D3D5"
+  },
+  {
+    "code": "PANTONE 692 U",
+    "hex": "#E9C0C5"
+  },
+  {
+    "code": "PANTONE 693 U",
+    "hex": "#DAA5AD"
+  },
+  {
+    "code": "PANTONE 694 U",
+    "hex": "#C38D96"
+  },
+  {
+    "code": "PANTONE 695 U",
+    "hex": "#AC7680"
+  },
+  {
+    "code": "PANTONE 696 U",
+    "hex": "#98656C"
+  },
+  {
+    "code": "PANTONE 697 U",
+    "hex": "#87565B"
+  },
+  {
+    "code": "PANTONE 496 U",
+    "hex": "#F9C2CC"
+  },
+  {
+    "code": "PANTONE 495 U",
+    "hex": "#F1AFBC"
+  },
+  {
+    "code": "PANTONE 494 U",
+    "hex": "#E59AA8"
+  },
+  {
+    "code": "PANTONE 493 U",
+    "hex": "#C77C89"
+  },
+  {
+    "code": "PANTONE 492 U",
+    "hex": "#9D5D60"
+  },
+  {
+    "code": "PANTONE 491 U",
+    "hex": "#8E595A"
+  },
+  {
+    "code": "PANTONE 490 U",
+    "hex": "#775554"
+  },
+  {
+    "code": "PANTONE 503 U",
+    "hex": "#F2CDCF"
+  },
+  {
+    "code": "PANTONE 502 U",
+    "hex": "#E6B7BD"
+  },
+  {
+    "code": "PANTONE 501 U",
+    "hex": "#D8A5AC"
+  },
+  {
+    "code": "PANTONE 500 U",
+    "hex": "#BD898F"
+  },
+  {
+    "code": "PANTONE 499 U",
+    "hex": "#8D615F"
+  },
+  {
+    "code": "PANTONE 498 U",
+    "hex": "#805D5B"
+  },
+  {
+    "code": "PANTONE 497 U",
+    "hex": "#715956"
+  },
+  {
+    "code": "PANTONE 5035 U",
+    "hex": "#E6C6C7"
+  },
+  {
+    "code": "PANTONE 5025 U",
+    "hex": "#DCB6BA"
+  },
+  {
+    "code": "PANTONE 5015 U",
+    "hex": "#CAA1A6"
+  },
+  {
+    "code": "PANTONE 5005 U",
+    "hex": "#B28A90"
+  },
+  {
+    "code": "PANTONE 4995 U",
+    "hex": "#9F787F"
+  },
+  {
+    "code": "PANTONE 4985 U",
+    "hex": "#8F6A6F"
+  },
+  {
+    "code": "PANTONE 4975 U",
+    "hex": "#745654"
+  },
+  {
+    "code": "PANTONE 236 U",
+    "hex": "#F8A6DE"
+  },
+  {
+    "code": "PANTONE 237 U",
+    "hex": "#F28DD2"
+  },
+  {
+    "code": "PANTONE 238 U",
+    "hex": "#E971C0"
+  },
+  {
+    "code": "PANTONE 239 U",
+    "hex": "#DB55AA"
+  },
+  {
+    "code": "PANTONE 240 U",
+    "hex": "#C15598"
+  },
+  {
+    "code": "PANTONE 241 U",
+    "hex": "#AF548B"
+  },
+  {
+    "code": "PANTONE 242 U",
+    "hex": "#8D5977"
+  },
+  {
+    "code": "PANTONE 2365 U",
+    "hex": "#F8BFE7"
+  },
+  {
+    "code": "PANTONE 2375 U",
+    "hex": "#EA88D2"
+  },
+  {
+    "code": "PANTONE 2385 U",
+    "hex": "#E06FC2"
+  },
+  {
+    "code": "PANTONE 2395 U",
+    "hex": "#D557AF"
+  },
+  {
+    "code": "PANTONE 2405 U",
+    "hex": "#BB569D"
+  },
+  {
+    "code": "PANTONE 2415 U",
+    "hex": "#AB5491"
+  },
+  {
+    "code": "PANTONE 2425 U",
+    "hex": "#975381"
+  },
+  {
+    "code": "PANTONE 243 U",
+    "hex": "#F1B2E6"
+  },
+  {
+    "code": "PANTONE 244 U",
+    "hex": "#EB9ADE"
+  },
+  {
+    "code": "PANTONE 245 U",
+    "hex": "#E07FD0"
+  },
+  {
+    "code": "PANTONE 246 U",
+    "hex": "#CE57B3"
+  },
+  {
+    "code": "PANTONE 247 U",
+    "hex": "#BD51A2"
+  },
+  {
+    "code": "PANTONE 248 U",
+    "hex": "#A14F8C"
+  },
+  {
+    "code": "PANTONE 249 U",
+    "hex": "#885779"
+  },
+  {
+    "code": "PANTONE 7646 U",
+    "hex": "#B08799"
+  },
+  {
+    "code": "PANTONE 7647 U",
+    "hex": "#B16889"
+  },
+  {
+    "code": "PANTONE 7648 U",
+    "hex": "#9E537B"
+  },
+  {
+    "code": "PANTONE 7649 U",
+    "hex": "#935379"
+  },
+  {
+    "code": "PANTONE 7650 U",
+    "hex": "#835573"
+  },
+  {
+    "code": "PANTONE 7651 U",
+    "hex": "#7F5C78"
+  },
+  {
+    "code": "PANTONE 7652 U",
+    "hex": "#73556C"
+  },
+  {
+    "code": "PANTONE 250 U",
+    "hex": "#EEBAE9"
+  },
+  {
+    "code": "PANTONE 251 U",
+    "hex": "#E096DF"
+  },
+  {
+    "code": "PANTONE 252 U",
+    "hex": "#CE70CC"
+  },
+  {
+    "code": "PANTONE 253 U",
+    "hex": "#B456AE"
+  },
+  {
+    "code": "PANTONE 254 U",
+    "hex": "#9E549A"
+  },
+  {
+    "code": "PANTONE 255 U",
+    "hex": "#83577D"
+  },
+  {
+    "code": "PANTONE 517 U",
+    "hex": "#F2C8E3"
+  },
+  {
+    "code": "PANTONE 516 U",
+    "hex": "#E8B6DC"
+  },
+  {
+    "code": "PANTONE 515 U",
+    "hex": "#E2A5D4"
+  },
+  {
+    "code": "PANTONE 514 U",
+    "hex": "#CE89C3"
+  },
+  {
+    "code": "PANTONE 513 U",
+    "hex": "#9E5F98"
+  },
+  {
+    "code": "PANTONE 512 U",
+    "hex": "#8A587F"
+  },
+  {
+    "code": "PANTONE 511 U",
+    "hex": "#745568"
+  },
+  {
+    "code": "PANTONE 7436 U",
+    "hex": "#F3D5ED"
+  },
+  {
+    "code": "PANTONE 7437 U",
+    "hex": "#D4B6D6"
+  },
+  {
+    "code": "PANTONE 7438 U",
+    "hex": "#D79BD7"
+  },
+  {
+    "code": "PANTONE 7439 U",
+    "hex": "#C09CC6"
+  },
+  {
+    "code": "PANTONE 7440 U",
+    "hex": "#B796BA"
+  },
+  {
+    "code": "PANTONE 7441 U",
+    "hex": "#AE7ECA"
+  },
+  {
+    "code": "PANTONE 7442 U",
+    "hex": "#9E62BE"
+  },
+  {
+    "code": "PANTONE 2562 U",
+    "hex": "#DDAEE9"
+  },
+  {
+    "code": "PANTONE 2572 U",
+    "hex": "#CD90DE"
+  },
+  {
+    "code": "PANTONE 2582 U",
+    "hex": "#BB76CF"
+  },
+  {
+    "code": "PANTONE 2592 U",
+    "hex": "#AA60BF"
+  },
+  {
+    "code": "PANTONE 2602 U",
+    "hex": "#9757A6"
+  },
+  {
+    "code": "PANTONE 2612 U",
+    "hex": "#86578D"
+  },
+  {
+    "code": "PANTONE 2622 U",
+    "hex": "#7B5B7A"
+  },
+  {
+    "code": "PANTONE 7653 U",
+    "hex": "#9E95A0"
+  },
+  {
+    "code": "PANTONE 7654 U",
+    "hex": "#AA8AA5"
+  },
+  {
+    "code": "PANTONE 7655 U",
+    "hex": "#A978A0"
+  },
+  {
+    "code": "PANTONE 7656 U",
+    "hex": "#96648D"
+  },
+  {
+    "code": "PANTONE 7657 U",
+    "hex": "#7E5978"
+  },
+  {
+    "code": "PANTONE 7658 U",
+    "hex": "#7C5E77"
+  },
+  {
+    "code": "PANTONE 7659 U",
+    "hex": "#6E5A6B"
+  },
+  {
+    "code": "PANTONE 524 U",
+    "hex": "#DAC5DC"
+  },
+  {
+    "code": "PANTONE 523 U",
+    "hex": "#D0B7D5"
+  },
+  {
+    "code": "PANTONE 522 U",
+    "hex": "#BC9FC6"
+  },
+  {
+    "code": "PANTONE 521 U",
+    "hex": "#A98BB5"
+  },
+  {
+    "code": "PANTONE 520 U",
+    "hex": "#815F87"
+  },
+  {
+    "code": "PANTONE 519 U",
+    "hex": "#775D7A"
+  },
+  {
+    "code": "PANTONE 518 U",
+    "hex": "#6C5969"
+  },
+  {
+    "code": "PANTONE 5245 U",
+    "hex": "#E0CFD6"
+  },
+  {
+    "code": "PANTONE 5235 U",
+    "hex": "#D6C3CC"
+  },
+  {
+    "code": "PANTONE 5225 U",
+    "hex": "#C2ACB9"
+  },
+  {
+    "code": "PANTONE 5215 U",
+    "hex": "#A28C9C"
+  },
+  {
+    "code": "PANTONE 5205 U",
+    "hex": "#907B8A"
+  },
+  {
+    "code": "PANTONE 5195 U",
+    "hex": "#816C78"
+  },
+  {
+    "code": "PANTONE 5185 U",
+    "hex": "#756069"
+  },
+  {
+    "code": "PANTONE 5175 U",
+    "hex": "#DAC5D0"
+  },
+  {
+    "code": "PANTONE 5165 U",
+    "hex": "#CCB4C4"
+  },
+  {
+    "code": "PANTONE 5155 U",
+    "hex": "#B99EB2"
+  },
+  {
+    "code": "PANTONE 5145 U",
+    "hex": "#A4899F"
+  },
+  {
+    "code": "PANTONE 5135 U",
+    "hex": "#8C7287"
+  },
+  {
+    "code": "PANTONE 5125 U",
+    "hex": "#7D6378"
+  },
+  {
+    "code": "PANTONE 5115 U",
+    "hex": "#6F5564"
+  },
+  {
+    "code": "PANTONE 531 U",
+    "hex": "#E4C7EB"
+  },
+  {
+    "code": "PANTONE 530 U",
+    "hex": "#DBB9E8"
+  },
+  {
+    "code": "PANTONE 529 U",
+    "hex": "#CEA5E1"
+  },
+  {
+    "code": "PANTONE 528 U",
+    "hex": "#B889D2"
+  },
+  {
+    "code": "PANTONE 527 U",
+    "hex": "#9361B0"
+  },
+  {
+    "code": "PANTONE 526 U",
+    "hex": "#805791"
+  },
+  {
+    "code": "PANTONE 525 U",
+    "hex": "#735775"
+  },
+  {
+    "code": "PANTONE 256 U",
+    "hex": "#D4B4DA"
+  },
+  {
+    "code": "PANTONE 257 U",
+    "hex": "#C29BCB"
+  },
+  {
+    "code": "PANTONE 258 U",
+    "hex": "#A276AE"
+  },
+  {
+    "code": "PANTONE 259 U",
+    "hex": "#94679C"
+  },
+  {
+    "code": "PANTONE 260 U",
+    "hex": "#8A658D"
+  },
+  {
+    "code": "PANTONE 261 U",
+    "hex": "#7F6282"
+  },
+  {
+    "code": "PANTONE 262 U",
+    "hex": "#755E74"
+  },
+  {
+    "code": "PANTONE 2563 U",
+    "hex": "#CDA2D9"
+  },
+  {
+    "code": "PANTONE 2573 U",
+    "hex": "#B989CB"
+  },
+  {
+    "code": "PANTONE 2583 U",
+    "hex": "#A372B5"
+  },
+  {
+    "code": "PANTONE 2593 U",
+    "hex": "#8E5DA0"
+  },
+  {
+    "code": "PANTONE 2603 U",
+    "hex": "#845991"
+  },
+  {
+    "code": "PANTONE 2613 U",
+    "hex": "#7D5787"
+  },
+  {
+    "code": "PANTONE 2623 U",
+    "hex": "#75557A"
+  },
+  {
+    "code": "PANTONE 7660 U",
+    "hex": "#9C97A8"
+  },
+  {
+    "code": "PANTONE 7661 U",
+    "hex": "#947F9D"
+  },
+  {
+    "code": "PANTONE 7662 U",
+    "hex": "#84668C"
+  },
+  {
+    "code": "PANTONE 7663 U",
+    "hex": "#7A5C83"
+  },
+  {
+    "code": "PANTONE 7664 U",
+    "hex": "#765D84"
+  },
+  {
+    "code": "PANTONE 7665 U",
+    "hex": "#725E7C"
+  },
+  {
+    "code": "PANTONE 7666 U",
+    "hex": "#706977"
+  },
+  {
+    "code": "PANTONE 2567 U",
+    "hex": "#C09FDB"
+  },
+  {
+    "code": "PANTONE 2577 U",
+    "hex": "#A47EC6"
+  },
+  {
+    "code": "PANTONE 2587 U",
+    "hex": "#936DB7"
+  },
+  {
+    "code": "PANTONE 2597 U",
+    "hex": "#825AA4"
+  },
+  {
+    "code": "PANTONE 2607 U",
+    "hex": "#7A5896"
+  },
+  {
+    "code": "PANTONE 2617 U",
+    "hex": "#735489"
+  },
+  {
+    "code": "PANTONE 2627 U",
+    "hex": "#6E527C"
+  },
+  {
+    "code": "PANTONE 263 U",
+    "hex": "#DCC6EA"
+  },
+  {
+    "code": "PANTONE 264 U",
+    "hex": "#BFA1E3"
+  },
+  {
+    "code": "PANTONE 265 U",
+    "hex": "#9D7AD2"
+  },
+  {
+    "code": "PANTONE 266 U",
+    "hex": "#8A65C4"
+  },
+  {
+    "code": "PANTONE 267 U",
+    "hex": "#7F5DAE"
+  },
+  {
+    "code": "PANTONE 268 U",
+    "hex": "#735990"
+  },
+  {
+    "code": "PANTONE 269 U",
+    "hex": "#6E587F"
+  },
+  {
+    "code": "PANTONE 2635 U",
+    "hex": "#C9B7E8"
+  },
+  {
+    "code": "PANTONE 2645 U",
+    "hex": "#B9A3E3"
+  },
+  {
+    "code": "PANTONE 2655 U",
+    "hex": "#A288D9"
+  },
+  {
+    "code": "PANTONE 2665 U",
+    "hex": "#8C6FCA"
+  },
+  {
+    "code": "PANTONE 2685 U",
+    "hex": "#765BA7"
+  },
+  {
+    "code": "PANTONE 2695 U",
+    "hex": "#6C5D80"
+  },
+  {
+    "code": "PANTONE 270 U",
+    "hex": "#ADAEDE"
+  },
+  {
+    "code": "PANTONE 271 U",
+    "hex": "#9A9BD4"
+  },
+  {
+    "code": "PANTONE 272 U",
+    "hex": "#8586C6"
+  },
+  {
+    "code": "PANTONE 273 U",
+    "hex": "#645D9B"
+  },
+  {
+    "code": "PANTONE 274 U",
+    "hex": "#5F578B"
+  },
+  {
+    "code": "PANTONE 275 U",
+    "hex": "#5D5683"
+  },
+  {
+    "code": "PANTONE 276 U",
+    "hex": "#5C556F"
+  },
+  {
+    "code": "PANTONE 2705 U",
+    "hex": "#BAB6E9"
+  },
+  {
+    "code": "PANTONE 2715 U",
+    "hex": "#9F98DF"
+  },
+  {
+    "code": "PANTONE 2725 U",
+    "hex": "#8980D4"
+  },
+  {
+    "code": "PANTONE 2735 U",
+    "hex": "#6857B2"
+  },
+  {
+    "code": "PANTONE 2745 U",
+    "hex": "#61559A"
+  },
+  {
+    "code": "PANTONE 2755 U",
+    "hex": "#5D538B"
+  },
+  {
+    "code": "PANTONE 2765 U",
+    "hex": "#574F77"
+  },
+  {
+    "code": "PANTONE 7667 U",
+    "hex": "#828CA8"
+  },
+  {
+    "code": "PANTONE 7668 U",
+    "hex": "#7B81A4"
+  },
+  {
+    "code": "PANTONE 7669 U",
+    "hex": "#7878A2"
+  },
+  {
+    "code": "PANTONE 7670 U",
+    "hex": "#706E9A"
+  },
+  {
+    "code": "PANTONE 7671 U",
+    "hex": "#6E6993"
+  },
+  {
+    "code": "PANTONE 7672 U",
+    "hex": "#6B668E"
+  },
+  {
+    "code": "PANTONE 7673 U",
+    "hex": "#6C6D8D"
+  },
+  {
+    "code": "PANTONE 7443 U",
+    "hex": "#DDD8EB"
+  },
+  {
+    "code": "PANTONE 7444 U",
+    "hex": "#BCBDE2"
+  },
+  {
+    "code": "PANTONE 7445 U",
+    "hex": "#ACA8C7"
+  },
+  {
+    "code": "PANTONE 7446 U",
+    "hex": "#9493CF"
+  },
+  {
+    "code": "PANTONE 7447 U",
+    "hex": "#7F7392"
+  },
+  {
+    "code": "PANTONE 7448 U",
+    "hex": "#726874"
+  },
+  {
+    "code": "PANTONE 7449 U",
+    "hex": "#63515C"
+  },
+  {
+    "code": "PANTONE 7674 U",
+    "hex": "#9296B8"
+  },
+  {
+    "code": "PANTONE 7675 U",
+    "hex": "#888CAF"
+  },
+  {
+    "code": "PANTONE 7676 U",
+    "hex": "#827AA3"
+  },
+  {
+    "code": "PANTONE 7677 U",
+    "hex": "#7C6D96"
+  },
+  {
+    "code": "PANTONE 7678 U",
+    "hex": "#766691"
+  },
+  {
+    "code": "PANTONE 7679 U",
+    "hex": "#6E628B"
+  },
+  {
+    "code": "PANTONE 7680 U",
+    "hex": "#695981"
+  },
+  {
+    "code": "PANTONE 663 U",
+    "hex": "#E2D9E3"
+  },
+  {
+    "code": "PANTONE 664 U",
+    "hex": "#DACFDD"
+  },
+  {
+    "code": "PANTONE 665 U",
+    "hex": "#C5B8CE"
+  },
+  {
+    "code": "PANTONE 666 U",
+    "hex": "#AEA1BC"
+  },
+  {
+    "code": "PANTONE 667 U",
+    "hex": "#9083A1"
+  },
+  {
+    "code": "PANTONE 668 U",
+    "hex": "#817391"
+  },
+  {
+    "code": "PANTONE 669 U",
+    "hex": "#71637F"
+  },
+  {
+    "code": "PANTONE 5315 U",
+    "hex": "#DBD8E1"
+  },
+  {
+    "code": "PANTONE 5305 U",
+    "hex": "#C5C2D2"
+  },
+  {
+    "code": "PANTONE 5295 U",
+    "hex": "#B1AFC3"
+  },
+  {
+    "code": "PANTONE 5285 U",
+    "hex": "#9694AC"
+  },
+  {
+    "code": "PANTONE 5275 U",
+    "hex": "#7B7992"
+  },
+  {
+    "code": "PANTONE 5265 U",
+    "hex": "#6D6B82"
+  },
+  {
+    "code": "PANTONE 5255 U",
+    "hex": "#5D566C"
+  },
+  {
+    "code": "PANTONE 538 U",
+    "hex": "#CDD7E1"
+  },
+  {
+    "code": "PANTONE 537 U",
+    "hex": "#BDCADA"
+  },
+  {
+    "code": "PANTONE 536 U",
+    "hex": "#A4B5CB"
+  },
+  {
+    "code": "PANTONE 535 U",
+    "hex": "#8C9DB8"
+  },
+  {
+    "code": "PANTONE 534 U",
+    "hex": "#5B6983"
+  },
+  {
+    "code": "PANTONE 533 U",
+    "hex": "#5E6578"
+  },
+  {
+    "code": "PANTONE 532 U",
+    "hex": "#5B5C64"
+  },
+  {
+    "code": "PANTONE 7541 U",
+    "hex": "#DDE4E6"
+  },
+  {
+    "code": "PANTONE 7542 U",
+    "hex": "#B0C5CC"
+  },
+  {
+    "code": "PANTONE 7543 U",
+    "hex": "#AEB8C0"
+  },
+  {
+    "code": "PANTONE 7544 U",
+    "hex": "#9AA5AF"
+  },
+  {
+    "code": "PANTONE 7545 U",
+    "hex": "#78838E"
+  },
+  {
+    "code": "PANTONE 7546 U",
+    "hex": "#67707A"
+  },
+  {
+    "code": "PANTONE 7547 U",
+    "hex": "#51545D"
+  },
+  {
+    "code": "PANTONE 552 U",
+    "hex": "#B0D0DC"
+  },
+  {
+    "code": "PANTONE 551 U",
+    "hex": "#96C0CE"
+  },
+  {
+    "code": "PANTONE 550 U",
+    "hex": "#7AAABE"
+  },
+  {
+    "code": "PANTONE 549 U",
+    "hex": "#6899AE"
+  },
+  {
+    "code": "PANTONE 548 U",
+    "hex": "#3E5E6F"
+  },
+  {
+    "code": "PANTONE 547 U",
+    "hex": "#415866"
+  },
+  {
+    "code": "PANTONE 546 U",
+    "hex": "#465058"
+  },
+  {
+    "code": "PANTONE 5455 U",
+    "hex": "#C7D7E0"
+  },
+  {
+    "code": "PANTONE 5445 U",
+    "hex": "#B4C7D3"
+  },
+  {
+    "code": "PANTONE 5435 U",
+    "hex": "#9DB4C4"
+  },
+  {
+    "code": "PANTONE 5425 U",
+    "hex": "#7993A5"
+  },
+  {
+    "code": "PANTONE 5415 U",
+    "hex": "#677F91"
+  },
+  {
+    "code": "PANTONE 5405 U",
+    "hex": "#5B6F80"
+  },
+  {
+    "code": "PANTONE 5395 U",
+    "hex": "#464C59"
+  },
+  {
+    "code": "PANTONE 642 U",
+    "hex": "#D3E0EA"
+  },
+  {
+    "code": "PANTONE 643 U",
+    "hex": "#BFD2E4"
+  },
+  {
+    "code": "PANTONE 644 U",
+    "hex": "#9DB9D5"
+  },
+  {
+    "code": "PANTONE 645 U",
+    "hex": "#84A3C4"
+  },
+  {
+    "code": "PANTONE 646 U",
+    "hex": "#6E8DB0"
+  },
+  {
+    "code": "PANTONE 647 U",
+    "hex": "#5F7A9D"
+  },
+  {
+    "code": "PANTONE 648 U",
+    "hex": "#4E6282"
+  },
+  {
+    "code": "PANTONE 649 U",
+    "hex": "#E1E7EE"
+  },
+  {
+    "code": "PANTONE 650 U",
+    "hex": "#D7E0EB"
+  },
+  {
+    "code": "PANTONE 651 U",
+    "hex": "#AFC3DC"
+  },
+  {
+    "code": "PANTONE 652 U",
+    "hex": "#89A2C4"
+  },
+  {
+    "code": "PANTONE 653 U",
+    "hex": "#6780A4"
+  },
+  {
+    "code": "PANTONE 654 U",
+    "hex": "#55688B"
+  },
+  {
+    "code": "PANTONE 655 U",
+    "hex": "#4E5D7F"
+  },
+  {
+    "code": "PANTONE 656 U",
+    "hex": "#E2EAF2"
+  },
+  {
+    "code": "PANTONE 657 U",
+    "hex": "#D6E2F2"
+  },
+  {
+    "code": "PANTONE 658 U",
+    "hex": "#B8CFEE"
+  },
+  {
+    "code": "PANTONE 659 U",
+    "hex": "#96B6E5"
+  },
+  {
+    "code": "PANTONE 660 U",
+    "hex": "#658BCC"
+  },
+  {
+    "code": "PANTONE 661 U",
+    "hex": "#4967AA"
+  },
+  {
+    "code": "PANTONE 662 U",
+    "hex": "#425390"
+  },
+  {
+    "code": "PANTONE 7450 U",
+    "hex": "#C3CBE0"
+  },
+  {
+    "code": "PANTONE 7451 U",
+    "hex": "#94B3EA"
+  },
+  {
+    "code": "PANTONE 7452 U",
+    "hex": "#91A0E4"
+  },
+  {
+    "code": "PANTONE 7453 U",
+    "hex": "#88ADE3"
+  },
+  {
+    "code": "PANTONE 7454 U",
+    "hex": "#7599BB"
+  },
+  {
+    "code": "PANTONE 7455 U",
+    "hex": "#6B7DB9"
+  },
+  {
+    "code": "PANTONE 7456 U",
+    "hex": "#8089C0"
+  },
+  {
+    "code": "PANTONE 2706 U",
+    "hex": "#CCD4F1"
+  },
+  {
+    "code": "PANTONE 2716 U",
+    "hex": "#A2AFE9"
+  },
+  {
+    "code": "PANTONE 2726 U",
+    "hex": "#717ACF"
+  },
+  {
+    "code": "PANTONE 2736 U",
+    "hex": "#5E60BA"
+  },
+  {
+    "code": "PANTONE 2746 U",
+    "hex": "#595CA5"
+  },
+  {
+    "code": "PANTONE 2756 U",
+    "hex": "#585C8C"
+  },
+  {
+    "code": "PANTONE 2766 U",
+    "hex": "#575A7C"
+  },
+  {
+    "code": "PANTONE 2708 U",
+    "hex": "#B2C9EF"
+  },
+  {
+    "code": "PANTONE 2718 U",
+    "hex": "#6A87D8"
+  },
+  {
+    "code": "PANTONE 2728 U",
+    "hex": "#5268C2"
+  },
+  {
+    "code": "PANTONE 2738 U",
+    "hex": "#474DA4"
+  },
+  {
+    "code": "PANTONE 2748 U",
+    "hex": "#484F8C"
+  },
+  {
+    "code": "PANTONE 2758 U",
+    "hex": "#484D7A"
+  },
+  {
+    "code": "PANTONE 2768 U",
+    "hex": "#4A4E6D"
+  },
+  {
+    "code": "PANTONE 2707 U",
+    "hex": "#C7DBF4"
+  },
+  {
+    "code": "PANTONE 2717 U",
+    "hex": "#A9C8F4"
+  },
+  {
+    "code": "PANTONE 2727 U",
+    "hex": "#6490E8"
+  },
+  {
+    "code": "PANTONE 2747 U",
+    "hex": "#424F90"
+  },
+  {
+    "code": "PANTONE 2757 U",
+    "hex": "#454F7E"
+  },
+  {
+    "code": "PANTONE 2767 U",
+    "hex": "#4A4C64"
+  },
+  {
+    "code": "PANTONE 277 U",
+    "hex": "#ADCFF1"
+  },
+  {
+    "code": "PANTONE 278 U",
+    "hex": "#8DBAEE"
+  },
+  {
+    "code": "PANTONE 279 U",
+    "hex": "#5B8EDB"
+  },
+  {
+    "code": "PANTONE 280 U",
+    "hex": "#3C4981"
+  },
+  {
+    "code": "PANTONE 281 U",
+    "hex": "#3F4A75"
+  },
+  {
+    "code": "PANTONE 282 U",
+    "hex": "#434967"
+  },
+  {
+    "code": "PANTONE 283 U",
+    "hex": "#9BC7EE"
+  },
+  {
+    "code": "PANTONE 284 U",
+    "hex": "#7AB1E8"
+  },
+  {
+    "code": "PANTONE 285 U",
+    "hex": "#4982CF"
+  },
+  {
+    "code": "PANTONE 286 U",
+    "hex": "#3255A4"
+  },
+  {
+    "code": "PANTONE 287 U",
+    "hex": "#3C5896"
+  },
+  {
+    "code": "PANTONE 288 U",
+    "hex": "#3D5588"
+  },
+  {
+    "code": "PANTONE 289 U",
+    "hex": "#434F69"
+  },
+  {
+    "code": "PANTONE 7681 U",
+    "hex": "#9DB0D0"
+  },
+  {
+    "code": "PANTONE 7682 U",
+    "hex": "#8097BF"
+  },
+  {
+    "code": "PANTONE 7683 U",
+    "hex": "#6982B0"
+  },
+  {
+    "code": "PANTONE 7684 U",
+    "hex": "#6276A3"
+  },
+  {
+    "code": "PANTONE 7685 U",
+    "hex": "#5E719D"
+  },
+  {
+    "code": "PANTONE 7686 U",
+    "hex": "#556995"
+  },
+  {
+    "code": "PANTONE 7687 U",
+    "hex": "#525F8D"
+  },
+  {
+    "code": "PANTONE 545 U",
+    "hex": "#AECFE6"
+  },
+  {
+    "code": "PANTONE 544 U",
+    "hex": "#97C1DF"
+  },
+  {
+    "code": "PANTONE 543 U",
+    "hex": "#79ABD2"
+  },
+  {
+    "code": "PANTONE 542 U",
+    "hex": "#699CC6"
+  },
+  {
+    "code": "PANTONE 541 U",
+    "hex": "#3A557C"
+  },
+  {
+    "code": "PANTONE 540 U",
+    "hex": "#3F526F"
+  },
+  {
+    "code": "PANTONE 539 U",
+    "hex": "#465062"
+  },
+  {
+    "code": "PANTONE 290 U",
+    "hex": "#A7D4EE"
+  },
+  {
+    "code": "PANTONE 291 U",
+    "hex": "#7FBEEB"
+  },
+  {
+    "code": "PANTONE 292 U",
+    "hex": "#62A8E5"
+  },
+  {
+    "code": "PANTONE 293 U",
+    "hex": "#235BA8"
+  },
+  {
+    "code": "PANTONE 294 U",
+    "hex": "#385988"
+  },
+  {
+    "code": "PANTONE 295 U",
+    "hex": "#375172"
+  },
+  {
+    "code": "PANTONE 296 U",
+    "hex": "#435060"
+  },
+  {
+    "code": "PANTONE 2905 U",
+    "hex": "#8AC9ED"
+  },
+  {
+    "code": "PANTONE 2915 U",
+    "hex": "#64B3E8"
+  },
+  {
+    "code": "PANTONE 2925 U",
+    "hex": "#4097DB"
+  },
+  {
+    "code": "PANTONE 2935 U",
+    "hex": "#1B5FAA"
+  },
+  {
+    "code": "PANTONE 2945 U",
+    "hex": "#29588C"
+  },
+  {
+    "code": "PANTONE 2955 U",
+    "hex": "#395775"
+  },
+  {
+    "code": "PANTONE 2965 U",
+    "hex": "#3D5265"
+  },
+  {
+    "code": "PANTONE 297 U",
+    "hex": "#7ECCEE"
+  },
+  {
+    "code": "PANTONE 298 U",
+    "hex": "#4CB4E7"
+  },
+  {
+    "code": "PANTONE 299 U",
+    "hex": "#1295D8"
+  },
+  {
+    "code": "PANTONE 300 U",
+    "hex": "#006EB6"
+  },
+  {
+    "code": "PANTONE 301 U",
+    "hex": "#28628E"
+  },
+  {
+    "code": "PANTONE 302 U",
+    "hex": "#375E77"
+  },
+  {
+    "code": "PANTONE 303 U",
+    "hex": "#3F5666"
+  },
+  {
+    "code": "PANTONE 7688 U",
+    "hex": "#5E9ACA"
+  },
+  {
+    "code": "PANTONE 7689 U",
+    "hex": "#5693C1"
+  },
+  {
+    "code": "PANTONE 7690 U",
+    "hex": "#4C7FA7"
+  },
+  {
+    "code": "PANTONE 7691 U",
+    "hex": "#467198"
+  },
+  {
+    "code": "PANTONE 7692 U",
+    "hex": "#4C6B8B"
+  },
+  {
+    "code": "PANTONE 7693 U",
+    "hex": "#4D6480"
+  },
+  {
+    "code": "PANTONE 7694 U",
+    "hex": "#4D6179"
+  },
+  {
+    "code": "PANTONE 2975 U",
+    "hex": "#8BD5EE"
+  },
+  {
+    "code": "PANTONE 2985 U",
+    "hex": "#48B8E7"
+  },
+  {
+    "code": "PANTONE 2995 U",
+    "hex": "#0D9DDB"
+  },
+  {
+    "code": "PANTONE 3005 U",
+    "hex": "#0078BF"
+  },
+  {
+    "code": "PANTONE 3015 U",
+    "hex": "#216A95"
+  },
+  {
+    "code": "PANTONE 3025 U",
+    "hex": "#37617A"
+  },
+  {
+    "code": "PANTONE 3035 U",
+    "hex": "#405866"
+  },
+  {
+    "code": "PANTONE 7695 U",
+    "hex": "#82A8BD"
+  },
+  {
+    "code": "PANTONE 7696 U",
+    "hex": "#719BAF"
+  },
+  {
+    "code": "PANTONE 7697 U",
+    "hex": "#698FA4"
+  },
+  {
+    "code": "PANTONE 7698 U",
+    "hex": "#637F92"
+  },
+  {
+    "code": "PANTONE 7699 U",
+    "hex": "#5E7688"
+  },
+  {
+    "code": "PANTONE 7700 U",
+    "hex": "#557288"
+  },
+  {
+    "code": "PANTONE 7701 U",
+    "hex": "#496B80"
+  },
+  {
+    "code": "PANTONE 7457 U",
+    "hex": "#BFE3ED"
+  },
+  {
+    "code": "PANTONE 7458 U",
+    "hex": "#67A5BF"
+  },
+  {
+    "code": "PANTONE 7459 U",
+    "hex": "#518EAA"
+  },
+  {
+    "code": "PANTONE 7460 U",
+    "hex": "#008EC0"
+  },
+  {
+    "code": "PANTONE 7461 U",
+    "hex": "#4492C6"
+  },
+  {
+    "code": "PANTONE 7462 U",
+    "hex": "#547AA3"
+  },
+  {
+    "code": "PANTONE 7463 U",
+    "hex": "#51657D"
+  },
+  {
+    "code": "PANTONE 304 U",
+    "hex": "#8EDDED"
+  },
+  {
+    "code": "PANTONE 305 U",
+    "hex": "#53CAEC"
+  },
+  {
+    "code": "PANTONE 306 U",
+    "hex": "#00B4E4"
+  },
+  {
+    "code": "PANTONE 307 U",
+    "hex": "#0074A2"
+  },
+  {
+    "code": "PANTONE 308 U",
+    "hex": "#266782"
+  },
+  {
+    "code": "PANTONE 309 U",
+    "hex": "#3F5864"
+  },
+  {
+    "code": "PANTONE 635 U",
+    "hex": "#ACE3EF"
+  },
+  {
+    "code": "PANTONE 636 U",
+    "hex": "#8AD8ED"
+  },
+  {
+    "code": "PANTONE 637 U",
+    "hex": "#5EC8E5"
+  },
+  {
+    "code": "PANTONE 638 U",
+    "hex": "#32B8DF"
+  },
+  {
+    "code": "PANTONE 639 U",
+    "hex": "#009ECC"
+  },
+  {
+    "code": "PANTONE 640 U",
+    "hex": "#008ABA"
+  },
+  {
+    "code": "PANTONE 641 U",
+    "hex": "#0078A7"
+  },
+  {
+    "code": "PANTONE 7702 U",
+    "hex": "#5DABC6"
+  },
+  {
+    "code": "PANTONE 7703 U",
+    "hex": "#46A0BF"
+  },
+  {
+    "code": "PANTONE 7704 U",
+    "hex": "#348BAC"
+  },
+  {
+    "code": "PANTONE 7705 U",
+    "hex": "#3C7D9A"
+  },
+  {
+    "code": "PANTONE 7706 U",
+    "hex": "#437A94"
+  },
+  {
+    "code": "PANTONE 7707 U",
+    "hex": "#477388"
+  },
+  {
+    "code": "PANTONE 7708 U",
+    "hex": "#456B7D"
+  },
+  {
+    "code": "PANTONE 628 U",
+    "hex": "#B4E0E6"
+  },
+  {
+    "code": "PANTONE 629 U",
+    "hex": "#8DD0DE"
+  },
+  {
+    "code": "PANTONE 630 U",
+    "hex": "#74C4D7"
+  },
+  {
+    "code": "PANTONE 631 U",
+    "hex": "#56B2CB"
+  },
+  {
+    "code": "PANTONE 632 U",
+    "hex": "#3998B5"
+  },
+  {
+    "code": "PANTONE 633 U",
+    "hex": "#27829E"
+  },
+  {
+    "code": "PANTONE 634 U",
+    "hex": "#226E8A"
+  },
+  {
+    "code": "PANTONE 310 U",
+    "hex": "#5BD0E6"
+  },
+  {
+    "code": "PANTONE 311 U",
+    "hex": "#01BEDB"
+  },
+  {
+    "code": "PANTONE 312 U",
+    "hex": "#00AFD0"
+  },
+  {
+    "code": "PANTONE 313 U",
+    "hex": "#008DB1"
+  },
+  {
+    "code": "PANTONE 314 U",
+    "hex": "#007D99"
+  },
+  {
+    "code": "PANTONE 315 U",
+    "hex": "#206779"
+  },
+  {
+    "code": "PANTONE 316 U",
+    "hex": "#3E5A62"
+  },
+  {
+    "code": "PANTONE 3105 U",
+    "hex": "#4CCEDE"
+  },
+  {
+    "code": "PANTONE 3115 U",
+    "hex": "#00BFD3"
+  },
+  {
+    "code": "PANTONE 3125 U",
+    "hex": "#00ABC2"
+  },
+  {
+    "code": "PANTONE 3135 U",
+    "hex": "#008EA6"
+  },
+  {
+    "code": "PANTONE 3145 U",
+    "hex": "#007788"
+  },
+  {
+    "code": "PANTONE 3155 U",
+    "hex": "#1B6875"
+  },
+  {
+    "code": "PANTONE 3165 U",
+    "hex": "#2F5C66"
+  },
+  {
+    "code": "PANTONE 7709 U",
+    "hex": "#6EB2BD"
+  },
+  {
+    "code": "PANTONE 7710 U",
+    "hex": "#40AAB8"
+  },
+  {
+    "code": "PANTONE 7711 U",
+    "hex": "#179DAB"
+  },
+  {
+    "code": "PANTONE 7712 U",
+    "hex": "#228B9D"
+  },
+  {
+    "code": "PANTONE 7713 U",
+    "hex": "#2D8692"
+  },
+  {
+    "code": "PANTONE 7714 U",
+    "hex": "#358189"
+  },
+  {
+    "code": "PANTONE 7715 U",
+    "hex": "#417178"
+  },
+  {
+    "code": "PANTONE 317 U",
+    "hex": "#AEE9E8"
+  },
+  {
+    "code": "PANTONE 318 U",
+    "hex": "#6BD9DE"
+  },
+  {
+    "code": "PANTONE 319 U",
+    "hex": "#25C9D0"
+  },
+  {
+    "code": "PANTONE 320 U",
+    "hex": "#009DA5"
+  },
+  {
+    "code": "PANTONE 321 U",
+    "hex": "#00838A"
+  },
+  {
+    "code": "PANTONE 322 U",
+    "hex": "#167378"
+  },
+  {
+    "code": "PANTONE 323 U",
+    "hex": "#2F6165"
+  },
+  {
+    "code": "PANTONE 7464 U",
+    "hex": "#AADBD7"
+  },
+  {
+    "code": "PANTONE 7465 U",
+    "hex": "#55C7B5"
+  },
+  {
+    "code": "PANTONE 7466 U",
+    "hex": "#00B4BC"
+  },
+  {
+    "code": "PANTONE 7467 U",
+    "hex": "#00A8B0"
+  },
+  {
+    "code": "PANTONE 7468 U",
+    "hex": "#3F7793"
+  },
+  {
+    "code": "PANTONE 7469 U",
+    "hex": "#3C6E89"
+  },
+  {
+    "code": "PANTONE 7470 U",
+    "hex": "#437083"
+  },
+  {
+    "code": "PANTONE 7471 U",
+    "hex": "#7FE2D8"
+  },
+  {
+    "code": "PANTONE 7472 U",
+    "hex": "#6BBDB9"
+  },
+  {
+    "code": "PANTONE 7473 U",
+    "hex": "#5EA59A"
+  },
+  {
+    "code": "PANTONE 7474 U",
+    "hex": "#458A94"
+  },
+  {
+    "code": "PANTONE 7475 U",
+    "hex": "#6B8B8D"
+  },
+  {
+    "code": "PANTONE 7476 U",
+    "hex": "#5A777B"
+  },
+  {
+    "code": "PANTONE 7477 U",
+    "hex": "#5D7079"
+  },
+  {
+    "code": "PANTONE 5523 U",
+    "hex": "#BCD5D6"
+  },
+  {
+    "code": "PANTONE 5513 U",
+    "hex": "#ACCACD"
+  },
+  {
+    "code": "PANTONE 5503 U",
+    "hex": "#94B7BC"
+  },
+  {
+    "code": "PANTONE 5493 U",
+    "hex": "#769CA3"
+  },
+  {
+    "code": "PANTONE 5483 U",
+    "hex": "#5F8289"
+  },
+  {
+    "code": "PANTONE 5473 U",
+    "hex": "#516D75"
+  },
+  {
+    "code": "PANTONE 5463 U",
+    "hex": "#3E4E56"
+  },
+  {
+    "code": "PANTONE 7716 U",
+    "hex": "#499996"
+  },
+  {
+    "code": "PANTONE 7717 U",
+    "hex": "#3E8E8B"
+  },
+  {
+    "code": "PANTONE 7718 U",
+    "hex": "#358282"
+  },
+  {
+    "code": "PANTONE 7719 U",
+    "hex": "#417B7B"
+  },
+  {
+    "code": "PANTONE 7720 U",
+    "hex": "#477675"
+  },
+  {
+    "code": "PANTONE 7721 U",
+    "hex": "#497375"
+  },
+  {
+    "code": "PANTONE 7722 U",
+    "hex": "#4A6B6E"
+  },
+  {
+    "code": "PANTONE 324 U",
+    "hex": "#82D8D5"
+  },
+  {
+    "code": "PANTONE 325 U",
+    "hex": "#40C1BB"
+  },
+  {
+    "code": "PANTONE 326 U",
+    "hex": "#00AAA1"
+  },
+  {
+    "code": "PANTONE 327 U",
+    "hex": "#008F85"
+  },
+  {
+    "code": "PANTONE 328 U",
+    "hex": "#137D79"
+  },
+  {
+    "code": "PANTONE 329 U",
+    "hex": "#2E7572"
+  },
+  {
+    "code": "PANTONE 330 U",
+    "hex": "#446463"
+  },
+  {
+    "code": "PANTONE 3242 U",
+    "hex": "#5DDBD3"
+  },
+  {
+    "code": "PANTONE 3252 U",
+    "hex": "#00CDC2"
+  },
+  {
+    "code": "PANTONE 3262 U",
+    "hex": "#00BAAE"
+  },
+  {
+    "code": "PANTONE 3272 U",
+    "hex": "#00A49A"
+  },
+  {
+    "code": "PANTONE 3282 U",
+    "hex": "#008780"
+  },
+  {
+    "code": "PANTONE 3292 U",
+    "hex": "#346E6A"
+  },
+  {
+    "code": "PANTONE 3302 U",
+    "hex": "#41615F"
+  },
+  {
+    "code": "PANTONE 3245 U",
+    "hex": "#4EDCCA"
+  },
+  {
+    "code": "PANTONE 3255 U",
+    "hex": "#00CFBB"
+  },
+  {
+    "code": "PANTONE 3265 U",
+    "hex": "#00C0AA"
+  },
+  {
+    "code": "PANTONE 3275 U",
+    "hex": "#00AA93"
+  },
+  {
+    "code": "PANTONE 3285 U",
+    "hex": "#009081"
+  },
+  {
+    "code": "PANTONE 3295 U",
+    "hex": "#237E74"
+  },
+  {
+    "code": "PANTONE 3305 U",
+    "hex": "#466964"
+  },
+  {
+    "code": "PANTONE 3248 U",
+    "hex": "#6ACEB9"
+  },
+  {
+    "code": "PANTONE 3258 U",
+    "hex": "#48C1AC"
+  },
+  {
+    "code": "PANTONE 3268 U",
+    "hex": "#28B29A"
+  },
+  {
+    "code": "PANTONE 3278 U",
+    "hex": "#009C82"
+  },
+  {
+    "code": "PANTONE 3288 U",
+    "hex": "#208776"
+  },
+  {
+    "code": "PANTONE 3298 U",
+    "hex": "#387469"
+  },
+  {
+    "code": "PANTONE 3308 U",
+    "hex": "#48615B"
+  },
+  {
+    "code": "PANTONE 566 U",
+    "hex": "#B4E1D6"
+  },
+  {
+    "code": "PANTONE 565 U",
+    "hex": "#91D1C5"
+  },
+  {
+    "code": "PANTONE 564 U",
+    "hex": "#88C6BC"
+  },
+  {
+    "code": "PANTONE 563 U",
+    "hex": "#76B9AF"
+  },
+  {
+    "code": "PANTONE 562 U",
+    "hex": "#43807A"
+  },
+  {
+    "code": "PANTONE 561 U",
+    "hex": "#466D69"
+  },
+  {
+    "code": "PANTONE 560 U",
+    "hex": "#4B5E5B"
+  },
+  {
+    "code": "PANTONE 573 U",
+    "hex": "#BBE9DE"
+  },
+  {
+    "code": "PANTONE 572 U",
+    "hex": "#95DECF"
+  },
+  {
+    "code": "PANTONE 571 U",
+    "hex": "#85D8C8"
+  },
+  {
+    "code": "PANTONE 570 U",
+    "hex": "#62C2B1"
+  },
+  {
+    "code": "PANTONE 569 U",
+    "hex": "#2C8F82"
+  },
+  {
+    "code": "PANTONE 568 U",
+    "hex": "#458075"
+  },
+  {
+    "code": "PANTONE 567 U",
+    "hex": "#4A635D"
+  },
+  {
+    "code": "PANTONE 559 U",
+    "hex": "#B5D1C0"
+  },
+  {
+    "code": "PANTONE 558 U",
+    "hex": "#9AC0AE"
+  },
+  {
+    "code": "PANTONE 557 U",
+    "hex": "#88B29F"
+  },
+  {
+    "code": "PANTONE 556 U",
+    "hex": "#719E8B"
+  },
+  {
+    "code": "PANTONE 555 U",
+    "hex": "#567E6A"
+  },
+  {
+    "code": "PANTONE 554 U",
+    "hex": "#577565"
+  },
+  {
+    "code": "PANTONE 553 U",
+    "hex": "#5A685D"
+  },
+  {
+    "code": "PANTONE 5595 U",
+    "hex": "#C1D2C7"
+  },
+  {
+    "code": "PANTONE 5585 U",
+    "hex": "#A2B9AF"
+  },
+  {
+    "code": "PANTONE 5575 U",
+    "hex": "#9DB4AB"
+  },
+  {
+    "code": "PANTONE 5565 U",
+    "hex": "#8AA29A"
+  },
+  {
+    "code": "PANTONE 5555 U",
+    "hex": "#768E87"
+  },
+  {
+    "code": "PANTONE 5545 U",
+    "hex": "#60766F"
+  },
+  {
+    "code": "PANTONE 5535 U",
+    "hex": "#485956"
+  },
+  {
+    "code": "PANTONE 5665 U",
+    "hex": "#BCC8BD"
+  },
+  {
+    "code": "PANTONE 5655 U",
+    "hex": "#B3C0B6"
+  },
+  {
+    "code": "PANTONE 5645 U",
+    "hex": "#9FAFA5"
+  },
+  {
+    "code": "PANTONE 5635 U",
+    "hex": "#8D9D94"
+  },
+  {
+    "code": "PANTONE 5625 U",
+    "hex": "#798981"
+  },
+  {
+    "code": "PANTONE 5615 U",
+    "hex": "#6A7970"
+  },
+  {
+    "code": "PANTONE 5605 U",
+    "hex": "#5E695E"
+  },
+  {
+    "code": "PANTONE 5527 U",
+    "hex": "#B8C7C4"
+  },
+  {
+    "code": "PANTONE 5517 U",
+    "hex": "#A9BAB7"
+  },
+  {
+    "code": "PANTONE 5507 U",
+    "hex": "#96A9A7"
+  },
+  {
+    "code": "PANTONE 5497 U",
+    "hex": "#819595"
+  },
+  {
+    "code": "PANTONE 5487 U",
+    "hex": "#697C7D"
+  },
+  {
+    "code": "PANTONE 5477 U",
+    "hex": "#5F7070"
+  },
+  {
+    "code": "PANTONE 5467 U",
+    "hex": "#545F5F"
+  },
+  {
+    "code": "PANTONE 621 U",
+    "hex": "#CADFD4"
+  },
+  {
+    "code": "PANTONE 622 U",
+    "hex": "#B3CBC1"
+  },
+  {
+    "code": "PANTONE 623 U",
+    "hex": "#96B5AB"
+  },
+  {
+    "code": "PANTONE 624 U",
+    "hex": "#82A198"
+  },
+  {
+    "code": "PANTONE 625 U",
+    "hex": "#6C8A82"
+  },
+  {
+    "code": "PANTONE 626 U",
+    "hex": "#59756F"
+  },
+  {
+    "code": "PANTONE 627 U",
+    "hex": "#455D58"
+  },
+  {
+    "code": "PANTONE 331 U",
+    "hex": "#93E8D3"
+  },
+  {
+    "code": "PANTONE 332 U",
+    "hex": "#70E2CB"
+  },
+  {
+    "code": "PANTONE 333 U",
+    "hex": "#00D2B3"
+  },
+  {
+    "code": "PANTONE 334 U",
+    "hex": "#00957E"
+  },
+  {
+    "code": "PANTONE 335 U",
+    "hex": "#247E6F"
+  },
+  {
+    "code": "PANTONE 336 U",
+    "hex": "#3A7267"
+  },
+  {
+    "code": "PANTONE 337 U",
+    "hex": "#82D5BA"
+  },
+  {
+    "code": "PANTONE 338 U",
+    "hex": "#4CC1A1"
+  },
+  {
+    "code": "PANTONE 339 U",
+    "hex": "#22AE8A"
+  },
+  {
+    "code": "PANTONE 340 U",
+    "hex": "#009E77"
+  },
+  {
+    "code": "PANTONE 341 U",
+    "hex": "#347963"
+  },
+  {
+    "code": "PANTONE 342 U",
+    "hex": "#407060"
+  },
+  {
+    "code": "PANTONE 343 U",
+    "hex": "#48655B"
+  },
+  {
+    "code": "PANTONE 7723 U",
+    "hex": "#6BAC92"
+  },
+  {
+    "code": "PANTONE 7724 U",
+    "hex": "#4E9B80"
+  },
+  {
+    "code": "PANTONE 7725 U",
+    "hex": "#379272"
+  },
+  {
+    "code": "PANTONE 7726 U",
+    "hex": "#348569"
+  },
+  {
+    "code": "PANTONE 7727 U",
+    "hex": "#3E7C65"
+  },
+  {
+    "code": "PANTONE 7728 U",
+    "hex": "#457865"
+  },
+  {
+    "code": "PANTONE 7729 U",
+    "hex": "#486F67"
+  },
+  {
+    "code": "PANTONE 3375 U",
+    "hex": "#5FE0B7"
+  },
+  {
+    "code": "PANTONE 3385 U",
+    "hex": "#3AD4A7"
+  },
+  {
+    "code": "PANTONE 3395 U",
+    "hex": "#00C795"
+  },
+  {
+    "code": "PANTONE 3405 U",
+    "hex": "#00B27A"
+  },
+  {
+    "code": "PANTONE 3415 U",
+    "hex": "#308167"
+  },
+  {
+    "code": "PANTONE 3425 U",
+    "hex": "#417764"
+  },
+  {
+    "code": "PANTONE 3435 U",
+    "hex": "#4B675B"
+  },
+  {
+    "code": "PANTONE 344 U",
+    "hex": "#8ED8AC"
+  },
+  {
+    "code": "PANTONE 345 U",
+    "hex": "#6ECD9C"
+  },
+  {
+    "code": "PANTONE 346 U",
+    "hex": "#4EBD88"
+  },
+  {
+    "code": "PANTONE 347 U",
+    "hex": "#169B62"
+  },
+  {
+    "code": "PANTONE 348 U",
+    "hex": "#34855B"
+  },
+  {
+    "code": "PANTONE 349 U",
+    "hex": "#477258"
+  },
+  {
+    "code": "PANTONE 350 U",
+    "hex": "#546758"
+  },
+  {
+    "code": "PANTONE 351 U",
+    "hex": "#93E6B4"
+  },
+  {
+    "code": "PANTONE 352 U",
+    "hex": "#70E0A3"
+  },
+  {
+    "code": "PANTONE 353 U",
+    "hex": "#50D691"
+  },
+  {
+    "code": "PANTONE 354 U",
+    "hex": "#00A95C"
+  },
+  {
+    "code": "PANTONE 355 U",
+    "hex": "#19975D"
+  },
+  {
+    "code": "PANTONE 356 U",
+    "hex": "#397E58"
+  },
+  {
+    "code": "PANTONE 357 U",
+    "hex": "#516E5A"
+  },
+  {
+    "code": "PANTONE 7478 U",
+    "hex": "#A0EAC5"
+  },
+  {
+    "code": "PANTONE 7479 U",
+    "hex": "#29CB7E"
+  },
+  {
+    "code": "PANTONE 7480 U",
+    "hex": "#00C281"
+  },
+  {
+    "code": "PANTONE 7481 U",
+    "hex": "#00BA6E"
+  },
+  {
+    "code": "PANTONE 7482 U",
+    "hex": "#27A770"
+  },
+  {
+    "code": "PANTONE 7483 U",
+    "hex": "#587762"
+  },
+  {
+    "code": "PANTONE 7484 U",
+    "hex": "#456E60"
+  },
+  {
+    "code": "PANTONE 7730 U",
+    "hex": "#689C7A"
+  },
+  {
+    "code": "PANTONE 7731 U",
+    "hex": "#58926B"
+  },
+  {
+    "code": "PANTONE 7732 U",
+    "hex": "#498564"
+  },
+  {
+    "code": "PANTONE 7733 U",
+    "hex": "#4B7C63"
+  },
+  {
+    "code": "PANTONE 7734 U",
+    "hex": "#597765"
+  },
+  {
+    "code": "PANTONE 7735 U",
+    "hex": "#5F7163"
+  },
+  {
+    "code": "PANTONE 7736 U",
+    "hex": "#5C6B62"
+  },
+  {
+    "code": "PANTONE 7737 U",
+    "hex": "#7BAC66"
+  },
+  {
+    "code": "PANTONE 7738 U",
+    "hex": "#65A969"
+  },
+  {
+    "code": "PANTONE 7739 U",
+    "hex": "#5CA369"
+  },
+  {
+    "code": "PANTONE 7740 U",
+    "hex": "#5E9865"
+  },
+  {
+    "code": "PANTONE 7741 U",
+    "hex": "#659267"
+  },
+  {
+    "code": "PANTONE 7742 U",
+    "hex": "#688564"
+  },
+  {
+    "code": "PANTONE 7743 U",
+    "hex": "#5E745D"
+  },
+  {
+    "code": "PANTONE 358 U",
+    "hex": "#97D88A"
+  },
+  {
+    "code": "PANTONE 359 U",
+    "hex": "#7DCC77"
+  },
+  {
+    "code": "PANTONE 360 U",
+    "hex": "#5DB860"
+  },
+  {
+    "code": "PANTONE 361 U",
+    "hex": "#4DAA50"
+  },
+  {
+    "code": "PANTONE 362 U",
+    "hex": "#56944F"
+  },
+  {
+    "code": "PANTONE 363 U",
+    "hex": "#57854E"
+  },
+  {
+    "code": "PANTONE 364 U",
+    "hex": "#5B794E"
+  },
+  {
+    "code": "PANTONE 7485 U",
+    "hex": "#D5E4C0"
+  },
+  {
+    "code": "PANTONE 7486 U",
+    "hex": "#B7E394"
+  },
+  {
+    "code": "PANTONE 7487 U",
+    "hex": "#8BE076"
+  },
+  {
+    "code": "PANTONE 7488 U",
+    "hex": "#63D05A"
+  },
+  {
+    "code": "PANTONE 7489 U",
+    "hex": "#7AAB6D"
+  },
+  {
+    "code": "PANTONE 7490 U",
+    "hex": "#7B9E6B"
+  },
+  {
+    "code": "PANTONE 7491 U",
+    "hex": "#818C61"
+  },
+  {
+    "code": "PANTONE 365 U",
+    "hex": "#C2E692"
+  },
+  {
+    "code": "PANTONE 366 U",
+    "hex": "#A8DC7D"
+  },
+  {
+    "code": "PANTONE 367 U",
+    "hex": "#8FD16A"
+  },
+  {
+    "code": "PANTONE 368 U",
+    "hex": "#67B346"
+  },
+  {
+    "code": "PANTONE 369 U",
+    "hex": "#62A044"
+  },
+  {
+    "code": "PANTONE 370 U",
+    "hex": "#698A48"
+  },
+  {
+    "code": "PANTONE 371 U",
+    "hex": "#68724D"
+  },
+  {
+    "code": "PANTONE 372 U",
+    "hex": "#D1F08F"
+  },
+  {
+    "code": "PANTONE 373 U",
+    "hex": "#B9E972"
+  },
+  {
+    "code": "PANTONE 374 U",
+    "hex": "#A6E35F"
+  },
+  {
+    "code": "PANTONE 375 U",
+    "hex": "#73C92D"
+  },
+  {
+    "code": "PANTONE 376 U",
+    "hex": "#70AB37"
+  },
+  {
+    "code": "PANTONE 377 U",
+    "hex": "#728F41"
+  },
+  {
+    "code": "PANTONE 378 U",
+    "hex": "#747B4D"
+  },
+  {
+    "code": "PANTONE 580 U",
+    "hex": "#C9DCAC"
+  },
+  {
+    "code": "PANTONE 579 U",
+    "hex": "#BAD29E"
+  },
+  {
+    "code": "PANTONE 578 U",
+    "hex": "#A7C58E"
+  },
+  {
+    "code": "PANTONE 577 U",
+    "hex": "#93B479"
+  },
+  {
+    "code": "PANTONE 576 U",
+    "hex": "#7A9B62"
+  },
+  {
+    "code": "PANTONE 575 U",
+    "hex": "#6F8456"
+  },
+  {
+    "code": "PANTONE 574 U",
+    "hex": "#6A7355"
+  },
+  {
+    "code": "PANTONE 5807 U",
+    "hex": "#D1D3A9"
+  },
+  {
+    "code": "PANTONE 5797 U",
+    "hex": "#C7CA9C"
+  },
+  {
+    "code": "PANTONE 5787 U",
+    "hex": "#BABE8F"
+  },
+  {
+    "code": "PANTONE 5777 U",
+    "hex": "#A6A97B"
+  },
+  {
+    "code": "PANTONE 5767 U",
+    "hex": "#94986C"
+  },
+  {
+    "code": "PANTONE 5757 U",
+    "hex": "#81855C"
+  },
+  {
+    "code": "PANTONE 5747 U",
+    "hex": "#70744E"
+  },
+  {
+    "code": "PANTONE 5875 U",
+    "hex": "#D7D3A1"
+  },
+  {
+    "code": "PANTONE 5865 U",
+    "hex": "#CCC895"
+  },
+  {
+    "code": "PANTONE 5855 U",
+    "hex": "#BDB889"
+  },
+  {
+    "code": "PANTONE 5845 U",
+    "hex": "#A7A375"
+  },
+  {
+    "code": "PANTONE 5835 U",
+    "hex": "#938F66"
+  },
+  {
+    "code": "PANTONE 5825 U",
+    "hex": "#8B865D"
+  },
+  {
+    "code": "PANTONE 5815 U",
+    "hex": "#736F4C"
+  },
+  {
+    "code": "PANTONE 5803 U",
+    "hex": "#CFD3B8"
+  },
+  {
+    "code": "PANTONE 5793 U",
+    "hex": "#C5CAAF"
+  },
+  {
+    "code": "PANTONE 5783 U",
+    "hex": "#B5BB9F"
+  },
+  {
+    "code": "PANTONE 5773 U",
+    "hex": "#9AA184"
+  },
+  {
+    "code": "PANTONE 5763 U",
+    "hex": "#7E876D"
+  },
+  {
+    "code": "PANTONE 5753 U",
+    "hex": "#747C61"
+  },
+  {
+    "code": "PANTONE 5743 U",
+    "hex": "#636A51"
+  },
+  {
+    "code": "PANTONE 7492 U",
+    "hex": "#BCCA87"
+  },
+  {
+    "code": "PANTONE 7493 U",
+    "hex": "#B7C194"
+  },
+  {
+    "code": "PANTONE 7494 U",
+    "hex": "#9EB091"
+  },
+  {
+    "code": "PANTONE 7495 U",
+    "hex": "#838E59"
+  },
+  {
+    "code": "PANTONE 7496 U",
+    "hex": "#758448"
+  },
+  {
+    "code": "PANTONE 7497 U",
+    "hex": "#8C8778"
+  },
+  {
+    "code": "PANTONE 7498 U",
+    "hex": "#777D64"
+  },
+  {
+    "code": "PANTONE 7744 U",
+    "hex": "#B9BE56"
+  },
+  {
+    "code": "PANTONE 7745 U",
+    "hex": "#AFB35D"
+  },
+  {
+    "code": "PANTONE 7746 U",
+    "hex": "#9B9F60"
+  },
+  {
+    "code": "PANTONE 7747 U",
+    "hex": "#909661"
+  },
+  {
+    "code": "PANTONE 7748 U",
+    "hex": "#878C62"
+  },
+  {
+    "code": "PANTONE 7749 U",
+    "hex": "#808363"
+  },
+  {
+    "code": "PANTONE 7750 U",
+    "hex": "#777A61"
+  },
+  {
+    "code": "PANTONE 379 U",
+    "hex": "#E7EE7B"
+  },
+  {
+    "code": "PANTONE 380 U",
+    "hex": "#D4E458"
+  },
+  {
+    "code": "PANTONE 381 U",
+    "hex": "#BAD739"
+  },
+  {
+    "code": "PANTONE 382 U",
+    "hex": "#99C221"
+  },
+  {
+    "code": "PANTONE 383 U",
+    "hex": "#8E9A36"
+  },
+  {
+    "code": "PANTONE 384 U",
+    "hex": "#868B3C"
+  },
+  {
+    "code": "PANTONE 385 U",
+    "hex": "#7E7B4B"
+  },
+  {
+    "code": "PANTONE 386 U",
+    "hex": "#EFF178"
+  },
+  {
+    "code": "PANTONE 387 U",
+    "hex": "#E3ED55"
+  },
+  {
+    "code": "PANTONE 388 U",
+    "hex": "#D5E739"
+  },
+  {
+    "code": "PANTONE 389 U",
+    "hex": "#BDDC04"
+  },
+  {
+    "code": "PANTONE 390 U",
+    "hex": "#97A926"
+  },
+  {
+    "code": "PANTONE 391 U",
+    "hex": "#888A3B"
+  },
+  {
+    "code": "PANTONE 392 U",
+    "hex": "#7E7D41"
+  },
+  {
+    "code": "PANTONE 587 U",
+    "hex": "#EAEC97"
+  },
+  {
+    "code": "PANTONE 586 U",
+    "hex": "#E7E988"
+  },
+  {
+    "code": "PANTONE 585 U",
+    "hex": "#E3E685"
+  },
+  {
+    "code": "PANTONE 584 U",
+    "hex": "#CED665"
+  },
+  {
+    "code": "PANTONE 583 U",
+    "hex": "#A6B340"
+  },
+  {
+    "code": "PANTONE 582 U",
+    "hex": "#919145"
+  },
+  {
+    "code": "PANTONE 581 U",
+    "hex": "#78754A"
+  },
+  {
+    "code": "PANTONE 393 U",
+    "hex": "#F8F283"
+  },
+  {
+    "code": "PANTONE 394 U",
+    "hex": "#F2EE56"
+  },
+  {
+    "code": "PANTONE 395 U",
+    "hex": "#EDEC3F"
+  },
+  {
+    "code": "PANTONE 396 U",
+    "hex": "#DBE200"
+  },
+  {
+    "code": "PANTONE 397 U",
+    "hex": "#A8AA31"
+  },
+  {
+    "code": "PANTONE 398 U",
+    "hex": "#959539"
+  },
+  {
+    "code": "PANTONE 399 U",
+    "hex": "#8A8537"
+  },
+  {
+    "code": "PANTONE 3935 U",
+    "hex": "#FCF389"
+  },
+  {
+    "code": "PANTONE 3945 U",
+    "hex": "#FCF05F"
+  },
+  {
+    "code": "PANTONE 3955 U",
+    "hex": "#FAEB37"
+  },
+  {
+    "code": "PANTONE 3965 U",
+    "hex": "#F8E815"
+  },
+  {
+    "code": "PANTONE 3975 U",
+    "hex": "#B6A72D"
+  },
+  {
+    "code": "PANTONE 3985 U",
+    "hex": "#9C903F"
+  },
+  {
+    "code": "PANTONE 3995 U",
+    "hex": "#837B4A"
+  },
+  {
+    "code": "PANTONE 600 U",
+    "hex": "#F9F29D"
+  },
+  {
+    "code": "PANTONE 601 U",
+    "hex": "#F7EF8F"
+  },
+  {
+    "code": "PANTONE 602 U",
+    "hex": "#F7EE83"
+  },
+  {
+    "code": "PANTONE 603 U",
+    "hex": "#F3E564"
+  },
+  {
+    "code": "PANTONE 604 U",
+    "hex": "#EDDC4D"
+  },
+  {
+    "code": "PANTONE 605 U",
+    "hex": "#E0CC39"
+  },
+  {
+    "code": "PANTONE 606 U",
+    "hex": "#CEB829"
+  },
+  {
+    "code": "PANTONE 607 U",
+    "hex": "#F3EAA1"
+  },
+  {
+    "code": "PANTONE 608 U",
+    "hex": "#F0E691"
+  },
+  {
+    "code": "PANTONE 609 U",
+    "hex": "#EBE081"
+  },
+  {
+    "code": "PANTONE 610 U",
+    "hex": "#E0D268"
+  },
+  {
+    "code": "PANTONE 611 U",
+    "hex": "#C8B94E"
+  },
+  {
+    "code": "PANTONE 612 U",
+    "hex": "#B7A73F"
+  },
+  {
+    "code": "PANTONE 613 U",
+    "hex": "#A29438"
+  },
+  {
+    "code": "PANTONE 461 U",
+    "hex": "#EEE29F"
+  },
+  {
+    "code": "PANTONE 460 U",
+    "hex": "#E8D98B"
+  },
+  {
+    "code": "PANTONE 459 U",
+    "hex": "#DDCB77"
+  },
+  {
+    "code": "PANTONE 458 U",
+    "hex": "#CEB964"
+  },
+  {
+    "code": "PANTONE 457 U",
+    "hex": "#AD9844"
+  },
+  {
+    "code": "PANTONE 456 U",
+    "hex": "#908145"
+  },
+  {
+    "code": "PANTONE 455 U",
+    "hex": "#776F48"
+  },
+  {
+    "code": "PANTONE 614 U",
+    "hex": "#E1D9A1"
+  },
+  {
+    "code": "PANTONE 615 U",
+    "hex": "#D8D096"
+  },
+  {
+    "code": "PANTONE 616 U",
+    "hex": "#CDC588"
+  },
+  {
+    "code": "PANTONE 617 U",
+    "hex": "#BBB275"
+  },
+  {
+    "code": "PANTONE 618 U",
+    "hex": "#A69D62"
+  },
+  {
+    "code": "PANTONE 619 U",
+    "hex": "#968D54"
+  },
+  {
+    "code": "PANTONE 620 U",
+    "hex": "#877F49"
+  },
+  {
+    "code": "PANTONE 7751 U",
+    "hex": "#D1BD71"
+  },
+  {
+    "code": "PANTONE 7752 U",
+    "hex": "#D5B961"
+  },
+  {
+    "code": "PANTONE 7753 U",
+    "hex": "#C6AA5D"
+  },
+  {
+    "code": "PANTONE 7754 U",
+    "hex": "#A4915E"
+  },
+  {
+    "code": "PANTONE 7755 U",
+    "hex": "#90855F"
+  },
+  {
+    "code": "PANTONE 7756 U",
+    "hex": "#837D62"
+  },
+  {
+    "code": "PANTONE 7757 U",
+    "hex": "#7A755F"
+  },
+  {
+    "code": "PANTONE 7758 U",
+    "hex": "#DAC958"
+  },
+  {
+    "code": "PANTONE 7759 U",
+    "hex": "#C8B852"
+  },
+  {
+    "code": "PANTONE 7760 U",
+    "hex": "#968F5E"
+  },
+  {
+    "code": "PANTONE 7761 U",
+    "hex": "#828162"
+  },
+  {
+    "code": "PANTONE 7762 U",
+    "hex": "#747A63"
+  },
+  {
+    "code": "PANTONE 7763 U",
+    "hex": "#717463"
+  },
+  {
+    "code": "PANTONE 7764 U",
+    "hex": "#6C6E60"
+  },
+  {
+    "code": "PANTONE 7765 U",
+    "hex": "#C0BA5E"
+  },
+  {
+    "code": "PANTONE 7766 U",
+    "hex": "#BBB35F"
+  },
+  {
+    "code": "PANTONE 7767 U",
+    "hex": "#B1A763"
+  },
+  {
+    "code": "PANTONE 7768 U",
+    "hex": "#958B62"
+  },
+  {
+    "code": "PANTONE 7769 U",
+    "hex": "#81775F"
+  },
+  {
+    "code": "PANTONE 7770 U",
+    "hex": "#777161"
+  },
+  {
+    "code": "PANTONE 7771 U",
+    "hex": "#67655A"
+  },
+  {
+    "code": "PANTONE 4545 U",
+    "hex": "#D6CCA6"
+  },
+  {
+    "code": "PANTONE 4535 U",
+    "hex": "#CABE96"
+  },
+  {
+    "code": "PANTONE 4525 U",
+    "hex": "#C1B58C"
+  },
+  {
+    "code": "PANTONE 4515 U",
+    "hex": "#B1A57E"
+  },
+  {
+    "code": "PANTONE 4505 U",
+    "hex": "#A39771"
+  },
+  {
+    "code": "PANTONE 4495 U",
+    "hex": "#90845F"
+  },
+  {
+    "code": "PANTONE 4485 U",
+    "hex": "#7B6F4B"
+  },
+  {
+    "code": "PANTONE 454 U",
+    "hex": "#CAC8AC"
+  },
+  {
+    "code": "PANTONE 453 U",
+    "hex": "#BCB999"
+  },
+  {
+    "code": "PANTONE 452 U",
+    "hex": "#A8A687"
+  },
+  {
+    "code": "PANTONE 451 U",
+    "hex": "#929172"
+  },
+  {
+    "code": "PANTONE 450 U",
+    "hex": "#7E785A"
+  },
+  {
+    "code": "PANTONE 449 U",
+    "hex": "#716B54"
+  },
+  {
+    "code": "PANTONE 448 U",
+    "hex": "#66614E"
+  },
+  {
+    "code": "PANTONE 7499 U",
+    "hex": "#FAEDBC"
+  },
+  {
+    "code": "PANTONE 7500 U",
+    "hex": "#E6D5AB"
+  },
+  {
+    "code": "PANTONE 7501 U",
+    "hex": "#DECBA5"
+  },
+  {
+    "code": "PANTONE 7502 U",
+    "hex": "#C7AF87"
+  },
+  {
+    "code": "PANTONE 7503 U",
+    "hex": "#9D9272"
+  },
+  {
+    "code": "PANTONE 7504 U",
+    "hex": "#948272"
+  },
+  {
+    "code": "PANTONE 7505 U",
+    "hex": "#887566"
+  },
+  {
+    "code": "PANTONE 468 U",
+    "hex": "#E0CEAA"
+  },
+  {
+    "code": "PANTONE 467 U",
+    "hex": "#D2BA92"
+  },
+  {
+    "code": "PANTONE 466 U",
+    "hex": "#C1A67F"
+  },
+  {
+    "code": "PANTONE 465 U",
+    "hex": "#B0946F"
+  },
+  {
+    "code": "PANTONE 464 U",
+    "hex": "#9B7C56"
+  },
+  {
+    "code": "PANTONE 463 U",
+    "hex": "#856F51"
+  },
+  {
+    "code": "PANTONE 462 U",
+    "hex": "#70624D"
+  },
+  {
+    "code": "PANTONE 7506 U",
+    "hex": "#F9E1B7"
+  },
+  {
+    "code": "PANTONE 7507 U",
+    "hex": "#FFDDAA"
+  },
+  {
+    "code": "PANTONE 7508 U",
+    "hex": "#E0B384"
+  },
+  {
+    "code": "PANTONE 7509 U",
+    "hex": "#D2A273"
+  },
+  {
+    "code": "PANTONE 7510 U",
+    "hex": "#BE8B60"
+  },
+  {
+    "code": "PANTONE 7511 U",
+    "hex": "#A77750"
+  },
+  {
+    "code": "PANTONE 7512 U",
+    "hex": "#966B47"
+  },
+  {
+    "code": "PANTONE 719 U",
+    "hex": "#F2C6A2"
+  },
+  {
+    "code": "PANTONE 720 U",
+    "hex": "#ECBA93"
+  },
+  {
+    "code": "PANTONE 721 U",
+    "hex": "#DFA880"
+  },
+  {
+    "code": "PANTONE 722 U",
+    "hex": "#CA916C"
+  },
+  {
+    "code": "PANTONE 723 U",
+    "hex": "#B9825F"
+  },
+  {
+    "code": "PANTONE 724 U",
+    "hex": "#A57350"
+  },
+  {
+    "code": "PANTONE 725 U",
+    "hex": "#946747"
+  },
+  {
+    "code": "PANTONE 475 U",
+    "hex": "#FACCAD"
+  },
+  {
+    "code": "PANTONE 474 U",
+    "hex": "#F6BD9D"
+  },
+  {
+    "code": "PANTONE 473 U",
+    "hex": "#EEAB88"
+  },
+  {
+    "code": "PANTONE 472 U",
+    "hex": "#DB9271"
+  },
+  {
+    "code": "PANTONE 471 U",
+    "hex": "#BE7B54"
+  },
+  {
+    "code": "PANTONE 470 U",
+    "hex": "#A37052"
+  },
+  {
+    "code": "PANTONE 469 U",
+    "hex": "#7B604B"
+  },
+  {
+    "code": "PANTONE 726 U",
+    "hex": "#E8C6A9"
+  },
+  {
+    "code": "PANTONE 727 U",
+    "hex": "#DCB596"
+  },
+  {
+    "code": "PANTONE 728 U",
+    "hex": "#CAA182"
+  },
+  {
+    "code": "PANTONE 729 U",
+    "hex": "#BB9275"
+  },
+  {
+    "code": "PANTONE 730 U",
+    "hex": "#A57E62"
+  },
+  {
+    "code": "PANTONE 731 U",
+    "hex": "#957156"
+  },
+  {
+    "code": "PANTONE 732 U",
+    "hex": "#88674D"
+  },
+  {
+    "code": "PANTONE 4685 U",
+    "hex": "#E6CAB4"
+  },
+  {
+    "code": "PANTONE 4675 U",
+    "hex": "#DAB9A1"
+  },
+  {
+    "code": "PANTONE 4665 U",
+    "hex": "#CAA58E"
+  },
+  {
+    "code": "PANTONE 4655 U",
+    "hex": "#B28E7B"
+  },
+  {
+    "code": "PANTONE 4645 U",
+    "hex": "#A07D6B"
+  },
+  {
+    "code": "PANTONE 4635 U",
+    "hex": "#92715E"
+  },
+  {
+    "code": "PANTONE 4625 U",
+    "hex": "#715845"
+  },
+  {
+    "code": "PANTONE 7513 U",
+    "hex": "#E7BBB4"
+  },
+  {
+    "code": "PANTONE 7514 U",
+    "hex": "#DAAB9C"
+  },
+  {
+    "code": "PANTONE 7515 U",
+    "hex": "#C2907F"
+  },
+  {
+    "code": "PANTONE 7516 U",
+    "hex": "#A07462"
+  },
+  {
+    "code": "PANTONE 7517 U",
+    "hex": "#936957"
+  },
+  {
+    "code": "PANTONE 7518 U",
+    "hex": "#817172"
+  },
+  {
+    "code": "PANTONE 7519 U",
+    "hex": "#756B66"
+  },
+  {
+    "code": "PANTONE 4755 U",
+    "hex": "#DCC6BB"
+  },
+  {
+    "code": "PANTONE 4745 U",
+    "hex": "#CEB4A9"
+  },
+  {
+    "code": "PANTONE 4735 U",
+    "hex": "#BDA195"
+  },
+  {
+    "code": "PANTONE 4725 U",
+    "hex": "#AE9188"
+  },
+  {
+    "code": "PANTONE 4715 U",
+    "hex": "#997D73"
+  },
+  {
+    "code": "PANTONE 4705 U",
+    "hex": "#8B6F66"
+  },
+  {
+    "code": "PANTONE 4695 U",
+    "hex": "#775C50"
+  },
+  {
+    "code": "PANTONE 482 U",
+    "hex": "#DFC8B7"
+  },
+  {
+    "code": "PANTONE 481 U",
+    "hex": "#D3B7A7"
+  },
+  {
+    "code": "PANTONE 480 U",
+    "hex": "#C3A492"
+  },
+  {
+    "code": "PANTONE 479 U",
+    "hex": "#AC8C7E"
+  },
+  {
+    "code": "PANTONE 478 U",
+    "hex": "#8E6E5C"
+  },
+  {
+    "code": "PANTONE 477 U",
+    "hex": "#7D6556"
+  },
+  {
+    "code": "PANTONE 476 U",
+    "hex": "#6E5E52"
+  },
+  {
+    "code": "PANTONE 7527 U",
+    "hex": "#DCD7D2"
+  },
+  {
+    "code": "PANTONE 7528 U",
+    "hex": "#D2C7C4"
+  },
+  {
+    "code": "PANTONE 7529 U",
+    "hex": "#BBAFA9"
+  },
+  {
+    "code": "PANTONE 7530 U",
+    "hex": "#A99C95"
+  },
+  {
+    "code": "PANTONE 7531 U",
+    "hex": "#8B7F79"
+  },
+  {
+    "code": "PANTONE 7532 U",
+    "hex": "#786E66"
+  },
+  {
+    "code": "PANTONE 7533 U",
+    "hex": "#6E645C"
+  },
+  {
+    "code": "PANTONE 7534 U",
+    "hex": "#D0CBC3"
+  },
+  {
+    "code": "PANTONE 7535 U",
+    "hex": "#C0BAB0"
+  },
+  {
+    "code": "PANTONE 7536 U",
+    "hex": "#AFA89D"
+  },
+  {
+    "code": "PANTONE 7537 U",
+    "hex": "#B4B8B6"
+  },
+  {
+    "code": "PANTONE 7538 U",
+    "hex": "#A5AAA8"
+  },
+  {
+    "code": "PANTONE 7539 U",
+    "hex": "#9C9EA0"
+  },
+  {
+    "code": "PANTONE 7540 U",
+    "hex": "#70747C"
+  },
+  {
+    "code": "PANTONE 427 U",
+    "hex": "#C2C7CA"
+  },
+  {
+    "code": "PANTONE 428 U",
+    "hex": "#ACB3B8"
+  },
+  {
+    "code": "PANTONE 429 U",
+    "hex": "#91999F"
+  },
+  {
+    "code": "PANTONE 430 U",
+    "hex": "#808991"
+  },
+  {
+    "code": "PANTONE 431 U",
+    "hex": "#737B82"
+  },
+  {
+    "code": "PANTONE 432 U",
+    "hex": "#676C73"
+  },
+  {
+    "code": "PANTONE 433 U",
+    "hex": "#5B5D62"
+  },
+  {
+    "code": "PANTONE 420 U",
+    "hex": "#BDBEBD"
+  },
+  {
+    "code": "PANTONE 421 U",
+    "hex": "#B3B5B5"
+  },
+  {
+    "code": "PANTONE 422 U",
+    "hex": "#9EA1A2"
+  },
+  {
+    "code": "PANTONE 423 U",
+    "hex": "#909496"
+  },
+  {
+    "code": "PANTONE 424 U",
+    "hex": "#88898A"
+  },
+  {
+    "code": "PANTONE 425 U",
+    "hex": "#7C7E7F"
+  },
+  {
+    "code": "PANTONE 426 U",
+    "hex": "#686869"
+  },
+  {
+    "code": "PANTONE 441 U",
+    "hex": "#B9C2C1"
+  },
+  {
+    "code": "PANTONE 442 U",
+    "hex": "#ACB6B6"
+  },
+  {
+    "code": "PANTONE 443 U",
+    "hex": "#8F9A9B"
+  },
+  {
+    "code": "PANTONE 444 U",
+    "hex": "#7E8689"
+  },
+  {
+    "code": "PANTONE 445 U",
+    "hex": "#6B7173"
+  },
+  {
+    "code": "PANTONE 446 U",
+    "hex": "#636968"
+  },
+  {
+    "code": "PANTONE 447 U",
+    "hex": "#5F625F"
+  },
+  {
+    "code": "PANTONE 413 U",
+    "hex": "#BCBDB4"
+  },
+  {
+    "code": "PANTONE 414 U",
+    "hex": "#ABACA5"
+  },
+  {
+    "code": "PANTONE 415 U",
+    "hex": "#9D9F99"
+  },
+  {
+    "code": "PANTONE 416 U",
+    "hex": "#91928C"
+  },
+  {
+    "code": "PANTONE 417 U",
+    "hex": "#82847F"
+  },
+  {
+    "code": "PANTONE 418 U",
+    "hex": "#7A7B75"
+  },
+  {
+    "code": "PANTONE 419 U",
+    "hex": "#595955"
+  },
+  {
+    "code": "PANTONE 400 U",
+    "hex": "#C7C1BA"
+  },
+  {
+    "code": "PANTONE 401 U",
+    "hex": "#B4AEA7"
+  },
+  {
+    "code": "PANTONE 402 U",
+    "hex": "#A39E98"
+  },
+  {
+    "code": "PANTONE 403 U",
+    "hex": "#928D88"
+  },
+  {
+    "code": "PANTONE 404 U",
+    "hex": "#8B8681"
+  },
+  {
+    "code": "PANTONE 405 U",
+    "hex": "#77726D"
+  },
+  {
+    "code": "PANTONE 406 U",
+    "hex": "#C7BEBA"
+  },
+  {
+    "code": "PANTONE 407 U",
+    "hex": "#ABA2A0"
+  },
+  {
+    "code": "PANTONE 408 U",
+    "hex": "#9D9594"
+  },
+  {
+    "code": "PANTONE 409 U",
+    "hex": "#948B8A"
+  },
+  {
+    "code": "PANTONE 410 U",
+    "hex": "#8A8280"
+  },
+  {
+    "code": "PANTONE 411 U",
+    "hex": "#7A726F"
+  },
+  {
+    "code": "PANTONE 412 U",
+    "hex": "#645C59"
+  },
+  {
+    "code": "PANTONE 434 U",
+    "hex": "#D6CACB"
+  },
+  {
+    "code": "PANTONE 435 U",
+    "hex": "#B7A9AD"
+  },
+  {
+    "code": "PANTONE 436 U",
+    "hex": "#A99B9F"
+  },
+  {
+    "code": "PANTONE 437 U",
+    "hex": "#8D7F83"
+  },
+  {
+    "code": "PANTONE 438 U",
+    "hex": "#817275"
+  },
+  {
+    "code": "PANTONE 439 U",
+    "hex": "#736869"
+  },
+  {
+    "code": "PANTONE 440 U",
+    "hex": "#69615F"
+  },
+  {
+    "code": "PANTONE WARM GRAY 1 U",
+    "hex": "#DBD5CD"
+  },
+  {
+    "code": "PANTONE WARM GRAY 2 U",
+    "hex": "#CFC7C0"
+  },
+  {
+    "code": "PANTONE WARM GRAY 3 U",
+    "hex": "#BEB6AF"
+  },
+  {
+    "code": "PANTONE WARM GRAY 4 U",
+    "hex": "#B4ACA6"
+  },
+  {
+    "code": "PANTONE WARM GRAY 5 U",
+    "hex": "#A9A19C"
+  },
+  {
+    "code": "PANTONE WARM GRAY 6 U",
+    "hex": "#A29B96"
+  },
+  {
+    "code": "PANTONE WARM GRAY 7 U",
+    "hex": "#968F8B"
+  },
+  {
+    "code": "PANTONE WARM GRAY 8 U",
+    "hex": "#8F8884"
+  },
+  {
+    "code": "PANTONE WARM GRAY 9 U",
+    "hex": "#867F7C"
+  },
+  {
+    "code": "PANTONE WARM GRAY 10 U",
+    "hex": "#827C78"
+  },
+  {
+    "code": "PANTONE WARM GRAY 11 U",
+    "hex": "#7D7773"
+  },
+  {
+    "code": "PANTONE COOL GRAY 1 U",
+    "hex": "#DAD9D6"
+  },
+  {
+    "code": "PANTONE COOL GRAY 2 U",
+    "hex": "#CACAC8"
+  },
+  {
+    "code": "PANTONE COOL GRAY 3 U",
+    "hex": "#C5C5C5"
+  },
+  {
+    "code": "PANTONE COOL GRAY 4 U",
+    "hex": "#B7B8B9"
+  },
+  {
+    "code": "PANTONE COOL GRAY 5 U",
+    "hex": "#ADAEB0"
+  },
+  {
+    "code": "PANTONE COOL GRAY 6 U",
+    "hex": "#A4A6A8"
+  },
+  {
+    "code": "PANTONE COOL GRAY 7 U",
+    "hex": "#9B9EA0"
+  },
+  {
+    "code": "PANTONE COOL GRAY 8 U",
+    "hex": "#939598"
+  },
+  {
+    "code": "PANTONE COOL GRAY 9 U",
+    "hex": "#898B8E"
+  },
+  {
+    "code": "PANTONE COOL GRAY 10 U",
+    "hex": "#818387"
+  },
+  {
+    "code": "PANTONE COOL GRAY 11 U",
+    "hex": "#7A7D81"
+  },
+  {
+    "code": "PANTONE BLACK 2 U",
+    "hex": "#646052"
+  },
+  {
+    "code": "PANTONE BLACK 3 U",
+    "hex": "#595D59"
+  },
+  {
+    "code": "PANTONE BLACK 4 U",
+    "hex": "#696056"
+  },
+  {
+    "code": "PANTONE BLACK 5 U",
+    "hex": "#685A5C"
+  },
+  {
+    "code": "PANTONE BLACK 6 U",
+    "hex": "#4C4E56"
+  },
+  {
+    "code": "PANTONE BLACK 7 U",
+    "hex": "#6C6864"
+  },
+  {
+    "code": "PANTONE YELLOW U",
+    "hex": "#FFE800"
+  },
+  {
+    "code": "PANTONE YELLOW 012 U",
+    "hex": "#FFE000"
+  },
+  {
+    "code": "PANTONE ORANGE 021 U",
+    "hex": "#FF6C2F"
+  },
+  {
+    "code": "PANTONE WARM RED U",
+    "hex": "#FF665E"
+  },
+  {
+    "code": "PANTONE RED 032 U",
+    "hex": "#F65058"
+  },
+  {
+    "code": "PANTONE RUBINE RED U",
+    "hex": "#DB487E"
+  },
+  {
+    "code": "PANTONE RHODAMINE RED U",
+    "hex": "#E44C9A"
+  },
+  {
+    "code": "PANTONE PURPLE U",
+    "hex": "#BF53B6"
+  },
+  {
+    "code": "PANTONE VIOLET U",
+    "hex": "#7758B3"
+  },
+  {
+    "code": "PANTONE BLUE 072 U",
+    "hex": "#3F43AD"
+  },
+  {
+    "code": "PANTONE REFLEX BLUE U",
+    "hex": "#39499C"
+  },
+  {
+    "code": "PANTONE PROCESS BLUE U",
+    "hex": "#0083C3"
+  },
+  {
+    "code": "PANTONE GREEN U",
+    "hex": "#00AC8C"
+  },
+  {
+    "code": "PANTONE BLACK U",
+    "hex": "#615D59"
+  },
+  {
+    "code": "PANTONE YELLOW 0131 U",
+    "hex": "#FBF59B"
+  },
+  {
+    "code": "PANTONE RED 0331 U",
+    "hex": "#FFB1BE"
+  },
+  {
+    "code": "PANTONE MAGENTA 0521 U",
+    "hex": "#F8AADD"
+  },
+  {
+    "code": "PANTONE VIOLET 0631 U",
+    "hex": "#BA93DF"
+  },
+  {
+    "code": "PANTONE BLUE 0821 U",
+    "hex": "#6CD1EF"
+  },
+  {
+    "code": "PANTONE GREEN 0921 U",
+    "hex": "#78E6D0"
+  },
+  {
+    "code": "PANTONE BLACK 0961 U",
+    "hex": "#9D9994"
+  },
+  {
+    "code": "PANTONE 801 U",
+    "hex": "#009CCD"
+  },
+  {
+    "code": "PANTONE 802 U",
+    "hex": "#3BD23D"
+  },
+  {
+    "code": "PANTONE 803 U",
+    "hex": "#FFE916"
+  },
+  {
+    "code": "PANTONE 804 U",
+    "hex": "#FFAA52"
+  },
+  {
+    "code": "PANTONE 805 U",
+    "hex": "#FF7477"
+  },
+  {
+    "code": "PANTONE 806 U",
+    "hex": "#FF48B0"
+  },
+  {
+    "code": "PANTONE 807 U",
+    "hex": "#E838BF"
+  },
+  {
+    "code": "PANTONE 871 U",
+    "hex": "#AD986E"
+  },
+  {
+    "code": "PANTONE 872 U",
+    "hex": "#AC936E"
+  },
+  {
+    "code": "PANTONE 873 U",
+    "hex": "#AE906F"
+  },
+  {
+    "code": "PANTONE 874 U",
+    "hex": "#AE8F6F"
+  },
+  {
+    "code": "PANTONE 875 U",
+    "hex": "#B18B74"
+  },
+  {
+    "code": "PANTONE 876 U",
+    "hex": "#B08770"
+  },
+  {
+    "code": "PANTONE 877 U",
+    "hex": "#B4B7B9"
+  },
+  {
+    "code": "PANTONE MEDIUM YELLOW U",
+    "hex": "#FFE100"
+  },
+  {
+    "code": "PANTONE BRIGHT ORANGE U",
+    "hex": "#FF7133"
+  },
+  {
+    "code": "PANTONE BRIGHT RED U",
+    "hex": "#FE5442"
+  },
+  {
+    "code": "PANTONE STRONG RED U",
+    "hex": "#D23B6A"
+  },
+  {
+    "code": "PANTONE PINK U",
+    "hex": "#D1428D"
+  },
+  {
+    "code": "PANTONE MEDIUM PURPLE U",
+    "hex": "#65428A"
+  },
+  {
+    "code": "PANTONE DARK BLUE U",
+    "hex": "#444795"
+  },
+  {
+    "code": "PANTONE MEDIUM BLUE U",
+    "hex": "#0087C7"
+  },
+  {
+    "code": "PANTONE BRIGHT GREEN U",
+    "hex": "#00AE8F"
+  },
+  {
+    "code": "PANTONE NEUTRAL BLACK U",
+    "hex": "#4C4845"
+  }
+]

@@ -1,0 +1,47 @@
+{
+  "importedOn": "2026-12-12",
+  "task": "dev-20261212-007",
+  "notice": "Community screen approximations; not official colour standards. No guarantee of complete current coverage. Physical approved samples govern production.",
+  "normalization": "Source HEX is authoritative for screen display. Uppercase #RRGGBB; RGB derived from HEX only. PANTONE C/U remain separate; no code inference or CMYK conversion.",
+  "libraries": [
+    {
+      "id": "ral-classic",
+      "repository": "https://github.com/ieskudero/ral-colors",
+      "commit": "55e9cfc3d0b333af74c56acad6bd1aeee840d83a",
+      "path": "RAL/classic.js",
+      "url": "https://github.com/ieskudero/ral-colors/blob/55e9cfc3d0b333af74c56acad6bd1aeee840d83a/RAL/classic.js",
+      "gitBlobSha": "e898d8f0ec50862aae20240f5e13a31693bd95dc",
+      "upstreamSha256": "9fabaa1f4b29c1225e4eb5cce7b3165037299d9abdf3427dc135aa954e7d6ff5",
+      "count": 215,
+      "license": "MIT",
+      "licenseFile": "ral-colors.LICENSE.txt",
+      "version": "ral-colors 1.0.2 55e9cfc"
+    },
+    {
+      "id": "pantone-c",
+      "repository": "https://github.com/bconglet/Pantoner",
+      "commit": "5e951ece99e8d983e59e0f5aad9a5dea99179c9a",
+      "path": "json/pantone-coated.json",
+      "url": "https://github.com/bconglet/Pantoner/blob/5e951ece99e8d983e59e0f5aad9a5dea99179c9a/json/pantone-coated.json",
+      "gitBlobSha": "dd3b45c3d5fd42c2d637db8a56ec2c1e2ef0b8e9",
+      "upstreamSha256": "cf82dbae3f466a29d06ff24e6816041249da8e52fbba4cc1e8f529a4d341b8d8",
+      "count": 1341,
+      "license": "MIT",
+      "licenseFile": "Pantoner.LICENSE.txt",
+      "version": "Pantoner 5e951ec"
+    },
+    {
+      "id": "pantone-u",
+      "repository": "https://github.com/bconglet/Pantoner",
+      "commit": "5e951ece99e8d983e59e0f5aad9a5dea99179c9a",
+      "path": "json/pantone-uncoated.json",
+      "url": "https://github.com/bconglet/Pantoner/blob/5e951ece99e8d983e59e0f5aad9a5dea99179c9a/json/pantone-uncoated.json",
+      "gitBlobSha": "9419ca75456666087dc176263fbb300ac9fa10a3",
+      "upstreamSha256": "52e13188a5444309a7b400691e207374c34ce3d7220d44e44bae92d4a419c999",
+      "count": 1341,
+      "license": "MIT",
+      "licenseFile": "Pantoner.LICENSE.txt",
+      "version": "Pantoner 5e951ec"
+    }
+  ]
+}
