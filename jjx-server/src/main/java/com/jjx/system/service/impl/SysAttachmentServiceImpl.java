@@ -317,6 +317,7 @@ public class SysAttachmentServiceImpl extends ServiceImpl<SysAttachmentMapper, S
             case "production": return "生产工单";
             case "production_order": return "生产工单";
             case "product": return "产品文件";
+            case "order_confirmation_item": return "订单确认图";
             default: return bizType;
         }
     }

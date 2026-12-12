@@ -75,6 +75,8 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     private final com.jjx.inventory.service.OrderMaterialReserveService orderMaterialReserveService;
     private final ReviewFlowService reviewFlowService;
     private final com.jjx.sales.confirmation.OrderConfirmationService orderConfirmationService;
+    /** 016：审核通过按新出图结论派工程出图任务，订单取消时失效未完成任务。 */
+    private final com.jjx.sales.drawing.OrderDrawingTaskService orderDrawingTaskService;
     private final SysAttachmentRefMapper attachmentRefMapper;
     private final com.jjx.sales.service.SalesDeliveryWorkflowService deliveryWorkflow;
     private final SalesDeliveryMapper salesDeliveryMapper;
@@ -206,6 +208,10 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 : refIds.stream().map(String::valueOf).collect(Collectors.joining(",", "[", "]"));
         reviewFlowService.recordWithRefs("sales_order", reviewDTO.getOrderId(), "APPROVE", "审核通过",
                 currentStatus.getValue(), targetStatus.getValue(), reviewDTO.getRemark(), refJson);
+
+        // 016：审核结论为新出图的明细按订单明细派工程出图任务（幂等）。
+        // 派发失败在这里直接抛出，避免「审核通过但没人出图」的静默缺口。
+        orderDrawingTaskService.dispatchForApprovedOrder(reviewDTO.getOrderId());
 
         // 7. 审核通过联动（原客户确认环节的步骤前移到审核通过，2026-08-12 去掉客户确认后）
         //    dev-20260930-010：以下均为「尽力而为」的联动，失败不应连坐审核。
@@ -368,6 +374,13 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         );
         if (result == 0) {
             throw new BusinessException("订单状态已被修改，请刷新后重试");
+        }
+
+        // 5.1 016：订单取消 → 未完成的工程出图任务置失效（不阻断取消主流程）
+        try {
+            orderDrawingTaskService.invalidateForCancelledOrder(orderId, "订单已取消");
+        } catch (Exception e) {
+            log.error("订单{}失效工程出图任务异常（不影响取消主流程）: {}", orderId, e.getMessage());
         }
 
         // 6. 联动取消关联的生产工单（跳过已完成/已取消/已关闭）

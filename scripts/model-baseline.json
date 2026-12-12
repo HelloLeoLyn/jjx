@@ -148,6 +148,13 @@
   ],
   "approvedNewTables": [
     {
+      "table": "sales_order_drawing_task",
+      "taskCode": "dev-20261212-016",
+      "date": "2026-12-12",
+      "proposalLink": "jjx-docs/sql/migrations/494_order_drawing_task.sql",
+      "reason": "订单明细分出图任务事实：独立生命周期（待出图/已出图/已撤回/已失效）、明细1:N历史与未完成唯一约束、独立页面与按钮权限；确认事实表不承载任务状态与催办/撤回原因。"
+    },
+    {
       "table": "sales_order_confirmation",
       "taskCode": "dev-20261212-014",
       "date": "2026-12-12",

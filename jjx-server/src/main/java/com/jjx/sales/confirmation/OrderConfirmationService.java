@@ -21,6 +21,8 @@ public class OrderConfirmationService {
     private final OrderConfirmationRepository repository;
     private final ConfirmationFingerprint fingerprints;
     private final ObjectMapper json;
+    /** 016：确认结论更新时失效同明细未完成的出图任务，订单审核通过时由订单服务另行派发。 */
+    private final com.jjx.sales.drawing.OrderDrawingTaskGenerator drawingTasks;
 
     public Map<String,Object> history(long orderId,long itemId,int page,int size) {
         Basis basis=assessStored(orderId,itemId).basis();
@@ -64,6 +66,10 @@ public class OrderConfirmationService {
         return new Assessment(basis,histories.isEmpty()?Suggestion.FIRST_CONFIRMATION:Suggestion.ENGINEERING_CHANGED,List.of(),
                 List.of(invalidImage?"历史确认图已失效":"没有相同工程指纹与客户版本的有效确认基准"));
     }
+    /** 单明细按已存草稿申报重新评估；016 完成任务前复核工程基准，不信任前端快照。 */
+    public Assessment assessItem(long orderId,long itemId) {
+        return assess(orderId,itemId,declaration(item(orderId,itemId)));
+    }
     public Record decide(long orderId,long itemId,Decision command) {
         StpUtil.checkPermission("sales:order:approve");
         require(command!=null && command.conclusion()!=null,"请选择确认结论");
@@ -89,7 +95,9 @@ public class OrderConfirmationService {
             require(command.historyId()==null,"非沿用结论不能指定历史基准");
             if(command.conclusion()==Conclusion.NO_CONFIRMATION) require(!reason.isBlank(),"无需确认必须填写原因并另行批准");
         }
-        return append(new Record(0,assessment.basis(),command.conclusion(),stage,command.historyId(),image,reason,user(),null,null));
+        Record created=append(new Record(0,assessment.basis(),command.conclusion(),stage,command.historyId(),image,reason,user(),null,null));
+        drawingTasks.onDecision(created);
+        return created;
     }
     public Record approveWaiver(long orderId,long itemId,long expectedId,String reason) {
         StpUtil.checkPermission("sales:order:confirmation:waive");
