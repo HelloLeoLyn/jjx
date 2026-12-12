@@ -88,6 +88,16 @@ public class FilmCopyLifecycleQuery {
                 id);
     }
 
+    /** 最近使用的菲林片存放位置（任务码 dev-20261212-008）：单表 distinct，最近使用倒序，最多 20 条。 */
+    List<String> recentLocations(int limit) {
+        return jdbc.queryForList(
+                "SELECT TRIM(location) FROM film_copy"
+                        + " WHERE location IS NOT NULL AND TRIM(location)<>''"
+                        + " GROUP BY TRIM(location)"
+                        + " ORDER BY MAX(update_time) DESC, MAX(copy_id) DESC LIMIT ?",
+                String.class, Math.max(1, Math.min(20, limit)));
+    }
+
     Long requestId(long id) {
         var rows =
                 jdbc.queryForList(

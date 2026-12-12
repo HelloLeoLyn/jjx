@@ -256,6 +256,8 @@ export const filmModelApi = {
   /** 出片登记（dev-20261209-013）：纯登记动作，待出片 → 待回片。 */
   issueCopy: (copyId: number, data: { expectedRevision: number; operationId: string }) =>
     request.post(`/engineering/printing/film-copies/${copyId}/issue`, data),
+  /** 菲林片最近使用存放位置（任务码 dev-20261212-008）：自由文本候选，最近使用倒序，后端最多 20 条 */
+  copyLocations: () => request.get<R<string[]>>('/engineering/printing/film-copies/locations'),
   /** 单张回片登记（dev-20261209-013）：待回片 → 可用；字段与 005 回片一致。 */
   receiveCopy: (
     copyId: number,

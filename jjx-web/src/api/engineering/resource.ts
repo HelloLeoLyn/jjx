@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import type { R } from '@/types'
 
 export interface DieFilterParams {
   keyword?: string
@@ -12,11 +13,15 @@ const base = '/engineering/resources'
 
 export const engineeringResourceApi = {
   frames: (params?: Record<string, unknown>) => request.get(`${base}/screen-frames`, { params }),
+  /** 网框最近使用存放位置（任务码 dev-20261212-008）：自由文本候选，最近使用倒序，后端最多 20 条 */
+  frameLocations: () => request.get<R<string[]>>(`${base}/screen-frames/locations`),
   saveFrame: (data: Record<string, unknown>) => request.post(`${base}/screen-frames`, data),
   createPlate: (data: Record<string, unknown>) => request.post(`${base}/screen-plates`, data),
   washFrame: (id: number, description?: string) => request.post(`${base}/screen-frames/${id}/wash`, { description }),
   frameAction: (id: number, data: Record<string, unknown>) => request.post(`${base}/screen-frames/${id}/actions`, data),
   dies: (params?: DieFilterParams & { pageNum?: number; pageSize?: number }) => request.get(`${base}/dies`, { params }),
+  /** 刀模最近使用存放位置（任务码 dev-20261212-008） */
+  dieLocations: () => request.get<R<string[]>>(`${base}/dies/locations`),
   /** 刀模使用记录（dev-20261202-008）：领用/归还 */
   dieUsages: (id: number) => request.get(`${base}/dies/${id}/usages`),
   borrowDie: (id: number, data: Record<string, unknown>) => request.post(`${base}/dies/${id}/usages`, data),

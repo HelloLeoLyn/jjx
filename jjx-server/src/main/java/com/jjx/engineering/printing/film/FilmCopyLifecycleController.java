@@ -12,12 +12,15 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/engineering/printing")
 @RequiredArgsConstructor
 public class FilmCopyLifecycleController {
     private final FilmCopyLifecycleService service;
     private final FilmMultiIssueService multiIssue;
+    private final FilmCopyLifecycleQuery query;
     private final ObjectMapper objectMapper;
 
     /**
@@ -49,6 +52,13 @@ public class FilmCopyLifecycleController {
     @SaCheckPermission("engineering:film:edit")
     public Result<?> receiveCopy(@PathVariable long copyId, @RequestBody FilmCommands.CopyReceipt input) {
         return Result.success(service.receiveCopy(copyId, input));
+    }
+
+    /** 菲林片最近使用的存放位置（任务码 dev-20261212-008）：单表 distinct，最近使用倒序，最多 20 条。 */
+    @GetMapping("/film-copies/locations")
+    @SaCheckPermission("engineering:film:view")
+    public Result<List<String>> recentLocations(@RequestParam(defaultValue = "20") int limit) {
+        return Result.success(query.recentLocations(limit));
     }
 
     @GetMapping("/film-copies/{copyId}/timeline")

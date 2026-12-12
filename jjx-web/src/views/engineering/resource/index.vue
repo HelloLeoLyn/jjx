@@ -356,7 +356,12 @@
         ><el-form-item label="规格"
           ><el-input v-model="dieForm.specification" type="textarea" /></el-form-item
         ><el-form-item label="版本"><el-input v-model="dieForm.version" /></el-form-item
-        ><el-form-item label="位置"><el-input v-model="dieForm.location" /></el-form-item
+        ><el-form-item label="位置"
+          ><StorageLocationSelect
+            v-model="dieForm.location"
+            :candidates="dieLocationCandidates"
+            :maxlength="200"
+            placeholder="如 DM-L2-05（层-格）" /></el-form-item
         ><el-form-item label="刀模详情"
           ><el-input v-model="dieForm.detail" type="textarea" maxlength="500" /></el-form-item
         ><el-form-item label="备注"
@@ -656,6 +661,7 @@ import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { download } from '@/utils/format'
 import { engineeringResourceApi as api } from '@/api/engineering/resource'
+import StorageLocationSelect from '@/components/StorageLocationSelect.vue'
 import { searchProduct } from '@/api/product'
 import { attachmentApi } from '@/api/system/attachment'
 import { attachmentRefApi } from '@/api/system/attachmentRef'
@@ -732,6 +738,11 @@ const dieForm = reactive<any>({ machineModels: [] }),
   linkRows = ref<any[]>([]),
   linkSelected = ref<number[]>([]),
   linkSaving = ref(false)
+/** 刀模最近存放位置（任务码 dev-20261212-008）：后端去重倒序，组件内再归一化去重截 10 条；保存成功后刷新。 */
+const dieLocationCandidates = ref<string[]>([])
+async function loadDieLocationCandidates() {
+  try { dieLocationCandidates.value = (await api.dieLocations()).data || [] } catch { dieLocationCandidates.value = [] }
+}
 /** 刀模图纸（dev-20261211-024）：选完即预上传（临时附件），保存建单后按 die_id 关联。 */
 interface DiePendingFile {
   uid: number
@@ -1155,6 +1166,7 @@ async function searchProducts(query: string) {
   }
 }
 async function openDie(row?: any) {
+  void loadDieLocationCandidates()
   const linked: any[] = row ? dataOf(await api.products('DIE', row.die_id)) : []
   Object.assign(
     dieForm,
@@ -1238,6 +1250,7 @@ async function saveDie() {
   }
   if (ready.length) await warnDuplicateDieDrawings(dieId)
   dieVisible.value = false
+  await loadDieLocationCandidates()
   load()
 }
 /** 重复图纸只提示不阻断（3B）：按 SHA-256 判断本刀模是否已存在同内容图纸。 */
@@ -1499,6 +1512,7 @@ watch(
 )
 onMounted(() => {
   void load()
+  void loadDieLocationCandidates()
   dateClock = setInterval(() => {
     today.value = dayjs().format('YYYY-MM-DD')
   }, 60_000)

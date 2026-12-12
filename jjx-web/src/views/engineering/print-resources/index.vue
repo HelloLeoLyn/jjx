@@ -117,7 +117,7 @@
       <el-form label-width="90px" :disabled="submitting" @submit.prevent="submitFrameCreate">
         <el-form-item label="网框编号" required><el-input v-model="frameForm.frameNo" maxlength="50" aria-label="网框编号" placeholder="填写实物网框编号" /></el-form-item>
         <el-form-item label="编码系列"><el-input v-model="frameForm.frameSeries" maxlength="64" placeholder="如 YL1025 或 GY，实物框号保持原号" /></el-form-item><el-form-item label="型号"><el-input v-model="frameForm.frameType" maxlength="30" /></el-form-item>
-        <el-form-item label="存放位置"><el-input v-model="frameForm.location" maxlength="200" /></el-form-item>
+        <el-form-item label="存放位置"><StorageLocationSelect v-model="frameForm.location" :candidates="locationCandidates" :maxlength="200" placeholder="如 W01-05（排-槽）" /></el-form-item>
       </el-form>
       <template #footer><el-button :disabled="submitting" @click="frameCreateVisible=false">取消</el-button><el-button type="primary" :loading="submitting" @click="submitFrameCreate">保存网框</el-button></template>
     </el-dialog>
@@ -320,6 +320,7 @@ import { Search, Refresh } from '@element-plus/icons-vue'
 import { ScreenFrameStatusEnum, ScreenPlateStatusEnum } from '@/enums/engineering/resource'
 import { FilmCopyStatusEnum as copyStatusEnum } from '@/enums/product/film'
 import { engineeringResourceApi } from '@/api/engineering/resource'
+import StorageLocationSelect from '@/components/StorageLocationSelect.vue'
 import { filmModelApi } from '@/api/product/film'
 import CurrentPlateInfo from './CurrentPlateInfo.vue'
 import ScreenPlateDetail from '@/components/printing/ScreenPlateDetail.vue'
@@ -384,10 +385,16 @@ const submitting = ref(false)
 const frameCreateVisible = ref(false), frameCreateError = ref('')
 const frameForm = reactive({ frameNo: '', frameType: '', location: '', frameSeries: '' })
 let frameCreateRequestId = ''
+/** 网框最近存放位置：后端去重倒序，组件内再归一化去重截 10 条；保存成功后刷新。 */
+const locationCandidates = ref<string[]>([])
+async function loadLocationCandidates() {
+  try { locationCandidates.value = (await engineeringResourceApi.frameLocations()).data || [] } catch { locationCandidates.value = [] }
+}
 function openFrameCreate() {
   if (submitting.value) return
   Object.assign(frameForm, { frameNo: '', frameType: '', location: '', frameSeries: '' })
   frameCreateError.value = ''; frameCreateRequestId = newRequestId(); frameCreateVisible.value = true
+  void loadLocationCandidates()
 }
 async function submitFrameCreate() {
   if (submitting.value) return
@@ -396,7 +403,7 @@ async function submitFrameCreate() {
   try {
     await engineeringResourceApi.createPrintFrame({ requestId: frameCreateRequestId, expectedRevision: 0, frameNo: frameForm.frameNo.trim(), frameSeries: frameForm.frameSeries.trim() || undefined, frameType: frameForm.frameType.trim() || undefined, location: frameForm.location.trim() || undefined })
     frameCreateVisible.value = false; query.keyword = frameForm.frameNo.trim(); query.status = ''
-    ElMessage.success('网框已新增，请在该网框行登记绷网'); await load(1)
+    ElMessage.success('网框已新增，请在该网框行登记绷网'); await loadLocationCandidates(); await load(1)
   } catch (error: any) { frameCreateError.value = error.response?.data?.message || error.message || '网框新增失败，输入已保留' }
   finally { submitting.value = false }
 }
@@ -846,7 +853,10 @@ async function submitMake() {
   }
 }
 
-onMounted(() => load(1))
+onMounted(() => {
+  void loadLocationCandidates()
+  load(1)
+})
 </script>
 
 <style scoped>

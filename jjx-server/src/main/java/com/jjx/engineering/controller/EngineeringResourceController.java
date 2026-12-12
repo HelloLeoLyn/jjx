@@ -16,6 +16,8 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class EngineeringResourceController {
     private final EngineeringResourceService service;
+    /** 存放位置候选读模型（任务码 dev-20261212-008）；与本类既有测试构造方式保持一致，用字段注入。 */
+    @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.query.EngineeringStorageLocationQuery storageLocations;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.service.DieRegisterPlanner registerPlanner;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.service.DieRegisterImportService registerImporter;
 
@@ -86,6 +88,18 @@ public class EngineeringResourceController {
             return Result.success(preview?plan.summary():registerImporter.apply(plan,false,com.jjx.system.utils.SecurityUtils.getUsername()));
         }
     }
+
+    /** 网框最近使用的存放位置（任务码 dev-20261212-008）：单表 distinct，最近使用倒序，最多 20 条。 */
+    @Operation(summary = "网框最近使用的存放位置")
+    @GetMapping("/screen-frames/locations") @SaCheckPermission("engineering:screen-resource:view")
+    public Result<List<String>> recentFrameLocations(@RequestParam(defaultValue="20") int limit){
+        return Result.success(storageLocations.recentScreenFrameLocations(limit));}
+
+    /** 刀模最近使用的存放位置（任务码 dev-20261212-008）。 */
+    @Operation(summary = "刀模最近使用的存放位置")
+    @GetMapping("/dies/locations") @SaCheckPermission("engineering:die-resource:view")
+    public Result<List<String>> recentDieLocations(@RequestParam(defaultValue="20") int limit){
+        return Result.success(storageLocations.recentDieLocations(limit));}
 
     @GetMapping("/{type}/by-product/{productId}") @SaCheckPermission(value={"engineering:die-resource:view","engineering:screen-resource:view"},mode=SaMode.OR)
     public Result<List<Map<String,Object>>> resourcesByProduct(@PathVariable String type,@PathVariable Long productId){return Result.success(service.resourcesByProduct(type,productId));}

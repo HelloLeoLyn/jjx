@@ -116,7 +116,7 @@
           />
         </el-form-item>
         <el-form-item label="位置">
-          <el-input v-model="receiveForm.location" maxlength="200" placeholder="如 底片柜 A-01" />
+          <StorageLocationSelect v-model="receiveForm.location" :candidates="locationCandidates" :maxlength="200" placeholder="如 FL-B3-12（柜-抽屉-袋）" />
         </el-form-item>
         <p class="muted">
           回片登记后这张底片转「可用」，才能用于晒版与齐套；出片/回片时间与操作人进追溯。
@@ -383,6 +383,7 @@ import CoverageStyleTable from '@/components/printing/CoverageStyleTable.vue'
 import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
 import FilmSplitDialog from '../components/FilmSplitDialog.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
+import StorageLocationSelect from '@/components/StorageLocationSelect.vue'
 import { attachmentApi } from '@/api/system/attachment'
 import { listProductPage } from '@/api/product'
 import { filmModelApi, filmVersionApi, parseFilmPlateSources } from '@/api/product/film'
@@ -928,10 +929,17 @@ async function issueCopy(row: CopyRow) {
   }
 }
 
+/** 菲林片最近存放位置：后端去重倒序，组件内再归一化去重截 10 条；保存成功后刷新。 */
+const locationCandidates = ref<string[]>([])
+async function loadLocationCandidates() {
+  try { locationCandidates.value = (await filmModelApi.copyLocations()).data || [] } catch { locationCandidates.value = [] }
+}
+
 function openReceive(row: CopyRow) {
   receiveTarget.value = row
   receiveForm.value = { size: '', material: '', thicknessMm: undefined, location: '' }
   receiveVisible.value = true
+  void loadLocationCandidates()
 }
 
 /** 回片登记：字段与 005 一致（片号/尺寸/材质/厚度/位置），登记后转「可用」。 */
@@ -956,6 +964,7 @@ async function submitReceive() {
     })
     ElMessage.success('回片已登记，这张底片现在可用')
     receiveVisible.value = false
+    await loadLocationCandidates()
     await loadCopies()
     if (activeCopyId.value === copy.copyId) await loadCopyDetail(copy.copyId)
   } catch (error: any) {
@@ -1007,7 +1016,7 @@ function openTrace() {
 onMounted(async () => {
   const focus = Number(filmCenterStore.ui.focusProductId || 0)
   if (focus) productFilter.value = focus
-  await Promise.all([loadProducts(), loadCopies()])
+  await Promise.all([loadProducts(), loadCopies(), loadLocationCandidates()])
   if (pendingStyleId.value) await openIssue()
 })
 

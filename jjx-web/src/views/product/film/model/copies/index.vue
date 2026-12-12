@@ -105,7 +105,7 @@
         <el-table :data="receiveForm.copies" v-loading="pendingLoading" size="small" border>
           <el-table-column label="本次回片" width="80"><template #default="{ row }"><el-checkbox v-model="row.selected" :disabled="saving" /></template></el-table-column>
           <el-table-column prop="copyNo" label="固定片号" min-width="160" />
-          <el-table-column label="位置" min-width="110"><template #default="{ row }"><el-input v-model="row.location" :disabled="saving" placeholder="存放位置" /></template></el-table-column>
+          <el-table-column label="位置" min-width="150"><template #default="{ row }"><StorageLocationSelect v-model="row.location" :candidates="locationCandidates" :maxlength="200" :disabled="saving" placeholder="如 FL-B3-12（柜-抽屉-袋）" /></template></el-table-column>
           <el-table-column label="尺寸（长 × 宽，mm）" min-width="310">
             <template #default="{ row }">
               <div style="display: flex; align-items: center; gap: 6px">
@@ -158,7 +158,7 @@
       <el-alert v-if="editError" :title="editError" type="error" :closable="false" />
       <el-form v-loading="editLoading" label-width="100px" :disabled="saving || editLoading || !!editError">
         <el-form-item label="片号"><span>{{ editCopy?.copyNo }}</span></el-form-item>
-        <el-form-item label="存放位置"><el-input v-model="editForm.location" maxlength="200" /></el-form-item>
+        <el-form-item label="存放位置"><StorageLocationSelect v-model="editForm.location" :candidates="locationCandidates" :maxlength="200" placeholder="如 FL-B3-12（柜-抽屉-袋）" /></el-form-item>
         <el-form-item label="尺寸"><el-input v-model="editForm.size" maxlength="100" /></el-form-item>
         <el-form-item label="材质"><el-input v-model="editForm.material" maxlength="200" /></el-form-item>
         <el-form-item label="厚度(mm)"><el-input-number v-model="editForm.thicknessMm" :min="0.001" :max="9999999.999" :precision="3" /></el-form-item>
@@ -183,6 +183,7 @@ import { filmModelApi, filmVersionApi } from '@/api/product/film'
 import { FilmCopyStatusEnum, FilmRecordStatusEnum, FilmVersionStatusEnum, FilmCopyActionEnum as actions } from '@/enums/product/film'
 import { attachmentApi } from '@/api/system/attachment'
 import FilmCopyTimeline from '@/components/printing/FilmCopyTimeline.vue'
+import StorageLocationSelect from '@/components/StorageLocationSelect.vue'
 
 defineOptions({ name: 'FilmCopies' })
 
@@ -198,6 +199,11 @@ const rows = ref<any[]>([])
 const pageNum = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
+/** 菲林片最近存放位置（任务码 dev-20261212-008）：后端去重倒序，组件内再归一化去重截 10 条；保存成功后刷新。 */
+const locationCandidates = ref<string[]>([])
+async function loadLocationCandidates() {
+  try { locationCandidates.value = (await filmModelApi.copyLocations()).data || [] } catch { locationCandidates.value = [] }
+}
 const acting = ref<number | null>(null), timelineVisible = ref(false), timelineId = ref<number | null>(null)
 const saving = ref(false)
 const current = ref<any>(null), detail = ref<any>(null)
@@ -448,6 +454,7 @@ async function openReceive(row: any) {
   receiveForm.copies = []
   receiveError.value = ''
   receiveVisible.value = true
+  void loadLocationCandidates()
   await loadPendingCopies()
 }
 
@@ -473,6 +480,7 @@ async function saveReceive() {
     await filmModelApi.receive(Number(current.value.filmId), receiveForm.requestId, { ...body, operationId: operationFor('receive', [current.value.filmId, receiveForm.requestId, body]) })
     receiveVisible.value = false
     ElMessage.success('回片已登记')
+    await loadLocationCandidates()
     await load()
   } catch (error: any) {
     ElMessage.error(error?.message || '回片登记失败')
@@ -523,6 +531,7 @@ async function openEditCopy(row: any) {
   resetOperations('metadata')
   const generation = ++editGeneration
   editCopy.value = row; editError.value = ''; editLoading.value = true; editVisible.value = true
+  void loadLocationCandidates()
   Object.assign(editForm, { location: '', size: '', material: '', thicknessMm: undefined, reason: '', expectedRevision: 0 })
   try {
     const response: any = await filmModelApi.copyTimeline(Number(row.copyId))
@@ -543,6 +552,7 @@ async function saveEditCopy() {
     await filmModelApi.updateCopyMetadata(Number(editCopy.value.copyId), { ...body, operationId: operationFor('metadata', [editCopy.value.copyId, body]) })
     editVisible.value = false
     ElMessage.success('菲林片资料已更新')
+    await loadLocationCandidates()
     await load()
   } catch (cause) { ElMessage.error(cause instanceof Error ? cause.message : '资料保存失败，请刷新后重试') }
   finally { saving.value = false }
@@ -573,6 +583,7 @@ function applyRouteFilter() {
   status.value = ''
   pageNum.value = 1
   void load()
+  void loadLocationCandidates()
 }
 
 watch(() => [route.path, route.query.filmId, route.query.filmNo], applyRouteFilter, { immediate: true })

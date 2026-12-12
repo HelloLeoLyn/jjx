@@ -41,7 +41,7 @@
               <el-col v-if="editingId" :span="12"><el-form-item label="调配单号"><el-input :model-value="currentBatchNo" disabled /></el-form-item></el-col>
               <el-col :span="12">
                 <el-form-item label="油墨位置" required>
-                  <el-autocomplete v-model="form.tankNo" :fetch-suggestions="fetchLocations" :disabled="!!editingId" maxlength="64" clearable style="width: 100%" placeholder="选择最近使用的位置，或直接输入新位置" />
+                  <StorageLocationSelect v-model="form.tankNo" :candidates="locationCandidates" :disabled="!!editingId" :maxlength="64" placeholder="如 INK-A1-03（区-罐位）" />
                 </el-form-item>
               </el-col>
               <el-col :span="12">
@@ -138,6 +138,7 @@ import { materialApi } from '@/api/inventory/material'
 import { filmModelApi } from '@/api/product/film'
 import { InkBatchStatusEnum, InkSourceTypeEnum } from '@/enums/product/inkBatch'
 import ProductSelector from '@/components/Selector/ProductSelector.vue'
+import StorageLocationSelect from '@/components/StorageLocationSelect.vue'
 import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
 import { colorSampleApi } from '@/api/engineering/colorSample'
 import { useUserStore } from '@/store/modules/user'
@@ -252,13 +253,10 @@ async function searchMaterials(query: string, done: (items: any[]) => void) {
     done((response.data?.records || []).map((item: any) => ({ ...item, value: `${item.materialName}（${item.materialCode}）` })))
   } catch { if (current === materialGeneration) done([]) }
 }
-const fetchLocations: AutocompleteFetchSuggestions = (query, done) => { void searchLocations(query, done) }
-async function searchLocations(query: string, done: (items: any[]) => void) {
-  const keyword = query.trim()
-  try {
-    const response = await inkBatchApi.locations()
-    done((response.data || []).map(value => ({ value })).filter((item: { value: string }) => !keyword || item.value.includes(keyword)))
-  } catch { done([]) }
+/** 最近使用的油墨位置：后端去重倒序，组件内再归一化去重截 10 条；保存成功后刷新。 */
+const locationCandidates = ref<string[]>([])
+async function loadLocationCandidates() {
+  try { locationCandidates.value = (await inkBatchApi.locations()).data || [] } catch { locationCandidates.value = [] }
 }
 function selectMaterial(row: InkMaterial, material: any) { row.materialId = material.materialId; row.name = material.materialName }
 function openStylePicker() { stylePickerVisible.value = true; styleKeyword.value = form.value.colorNo || ''; void searchStyles() }
@@ -314,12 +312,13 @@ async function save() {
   if (!form.value.tankNo.trim() || !form.value.colorNo.trim() || !form.value.worker.trim() || !form.value.mixedDate) { ElMessage.warning('请填写油墨位置、色号、调墨员和日期'); return }
   if (needSourceNo.value && !String(form.value.sourceNo || '').trim()) { ElMessage.warning('生产工单/作业规范来源必须填写来源单号'); return }
   saving.value = true
-  try { if (editingId.value) await inkBatchApi.update(editingId.value, form.value); else await inkBatchApi.create(form.value); ElMessage.success('调配记录已保存'); visible.value = false; await load(page.value) }
+  try { if (editingId.value) await inkBatchApi.update(editingId.value, form.value); else await inkBatchApi.create(form.value); ElMessage.success('调配记录已保存'); visible.value = false; await loadLocationCandidates(); await load(page.value) }
   catch (cause) { ElMessage.error(cause instanceof Error ? cause.message : '保存失败') }
   finally { saving.value = false }
 }
 onMounted(() => {
   void load()
+  void loadLocationCandidates()
   applyQueryPrefill()
 })
 
