@@ -32,14 +32,14 @@ class OrderConfirmationServiceTest {
         }
         db=new JdbcTemplate(source);tx=new TransactionTemplate(new DataSourceTransactionManager(source));
         create("CREATE TABLE sales_order(order_id BIGINT PRIMARY KEY,customer_id BIGINT,deleted INT DEFAULT 0,order_status INT,amount DECIMAL(12,2))");
-        create("CREATE TABLE sales_order_product(id BIGINT PRIMARY KEY,order_id BIGINT,product_id BIGINT,work_spec_version_id BIGINT,specification VARCHAR(200),customer_material_no VARCHAR(200),quantity INT,unit_price DECIMAL(12,2))");
+        create("CREATE TABLE sales_order_product(id BIGINT PRIMARY KEY,order_id BIGINT,product_id BIGINT,product_code VARCHAR(50),product_name VARCHAR(50),work_spec_version_id BIGINT,specification VARCHAR(200),customer_material_no VARCHAR(200),customer_version VARCHAR(100),change_description VARCHAR(1000),quantity INT,unit_price DECIMAL(12,2))");
         create("CREATE TABLE product_work_spec_version(id BIGINT PRIMARY KEY,product_id BIGINT,status VARCHAR(30),deleted INT DEFAULT 0)");
         create("CREATE TABLE product_work_spec_item(id BIGINT PRIMARY KEY,spec_version_id BIGINT,resource_type VARCHAR(30),source_id BIGINT,snapshot_json LONGTEXT,content_hash VARCHAR(64),sort_order INT DEFAULT 0)");
         create("CREATE TABLE sys_attachment(id BIGINT PRIMARY KEY,sha256 VARCHAR(64),biz_type VARCHAR(50),biz_id BIGINT,upload_state VARCHAR(20),file_type VARCHAR(50),deleted INT DEFAULT 0,version VARCHAR(50))");
         create("CREATE TABLE sales_order_confirmation(id BIGINT AUTO_INCREMENT PRIMARY KEY,order_id BIGINT,order_item_id BIGINT,customer_id BIGINT,product_id BIGINT,stage VARCHAR(32),record_json LONGTEXT,create_by VARCHAR(64),create_time TIMESTAMP)");
         if(mysql) db.execute("ALTER TABLE sales_order_confirmation ADD image_attachment_id BIGINT GENERATED ALWAYS AS (CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(record_json,'$.image.attachmentId')),'null') AS UNSIGNED)) STORED");
         db.update("INSERT INTO sales_order(order_id,customer_id,order_status) VALUES(1,10,3),(2,10,3),(3,99,3)");
-        db.update("INSERT INTO sales_order_product(id,order_id,product_id,work_spec_version_id,specification,customer_material_no) VALUES(11,1,100,7,'10*20','C100'),(12,1,100,7,'10*20','C100'),(21,2,100,7,'10*20','C100'),(31,3,100,7,'10*20','C100')");
+        db.update("INSERT INTO sales_order_product(id,order_id,product_id,work_spec_version_id,specification,customer_material_no,customer_version) VALUES(11,1,100,7,'10*20','C100','A'),(12,1,100,7,'10*20','C100','A'),(21,2,100,7,'10*20','C100','A'),(31,3,100,7,'10*20','C100','A')");
         db.update("INSERT INTO product_work_spec_version(id,product_id,status) VALUES(7,100,'PUBLISHED')");
         db.update("INSERT INTO product_work_spec_item(id,spec_version_id,resource_type,snapshot_json) VALUES(1,7,'DOCSET_JSON',?)","{\"product\":{\"specJson\":\"{\\\"width\\\":10}\"},\"spec\":{\"engineeringRequirements\":\"red\"},\"routing\":{\"rows\":[1,2]}}");
         db.update("INSERT INTO sys_attachment(id,sha256,biz_type,biz_id,upload_state,file_type,version) VALUES(50,?,'order_confirmation_item',11,'BOUND','image/png','V1')","a".repeat(64));
@@ -192,6 +192,56 @@ class OrderConfirmationServiceTest {
         assertEquals(Flow.UNDECIDED,service.summary(2).flow());
         assertThrows(BusinessException.class,()->tx.execute(s->service.customerConfirmed(2,21,record.id(),"邮件")));
         assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM sales_order_confirmation",Integer.class));
+    }
+    @Test void submissionGateRequiresDeclaredVersionAndCompleteEngineering() {
+        db.update("UPDATE sales_order_product SET customer_version=NULL WHERE order_id=1");
+        assertThrows(BusinessException.class,()->service.requireSubmittable(1));
+        var check=service.submitCheck(1);
+        assertFalse(check.canSubmit());assertEquals(2,check.items().size());
+        assertTrue(check.blockers().getFirst().contains("客户版本未申报"));
+        db.update("UPDATE sales_order_product SET customer_version='A' WHERE order_id=1");
+        assertTrue(service.submitCheck(1).canSubmit());
+        service.requireSubmittable(1);
+        db.update("UPDATE sales_order_product SET work_spec_version_id=NULL WHERE id=12");
+        var blocked=service.submitCheck(1);
+        assertFalse(blocked.canSubmit());assertTrue(blocked.blockers().getFirst().contains("有效的已发布作业规范"));
+        assertThrows(BusinessException.class,()->service.requireSubmittable(1));
+    }
+    @Test void auditGateAllowsWaitingDrawingButBlocksUndecidedAndUnapprovedWaiver() {
+        db.update("UPDATE sales_order_product SET customer_version='A' WHERE order_id=1");
+        assertThrows(BusinessException.class,()->service.requireAuditReady(1));
+        Record drawing=decide(1,11,Conclusion.NEW_DRAWING,null,0,"");
+        assertThrows(BusinessException.class,()->service.requireAuditReady(1));
+        Record waiver=decide(1,12,Conclusion.NO_CONFIRMATION,null,0,"客户书面免确认");
+        assertThrows(BusinessException.class,()->service.requireAuditReady(1));
+        assertThrows(BusinessException.class,()->service.approveWaiver(1,12,waiver.id(),""));
+        Record approved=tx.execute(s->service.approveWaiver(1,12,waiver.id(),"批准客户免确认依据"));
+        assertEquals(Stage.IMAGE_READY,approved.stage());
+        // 11 待出图不阻止商务审核；12 免确认已批准可审。
+        service.requireAuditReady(1);
+        assertEquals(Flow.WAITING_DRAWING,service.summary(1).flow());
+        assertEquals(drawing.id(),service.summary(1).lines().getFirst().record().id());
+        assertThrows(BusinessException.class,()->service.requireAuditReady(2));
+    }
+    @Test void duplicateItemsKeepIndependentConclusionsAcrossRejectionAndResubmission() {
+        db.update("UPDATE sales_order_product SET customer_version='A' WHERE order_id=1");
+        Record first=decide(1,11,Conclusion.NEW_DRAWING,null,0,"");
+        Record waiver=decide(1,12,Conclusion.NO_CONFIRMATION,null,0,"免确认");
+        Record second=tx.execute(s->service.approveWaiver(1,12,waiver.id(),"批准"));
+        service.requireAuditReady(1);
+        // 两条明细各一条结论 + 免确认批准一条事实，共 3 条；驳回重提新增一条重新确认。
+        assertEquals(3,db.queryForObject("SELECT COUNT(*) FROM sales_order_confirmation WHERE order_id=1",Integer.class));
+        // 驳回后重提：只改一条明细的工程规格，另一条沿用原结论；受影响明细必须重新确认。
+        db.update("UPDATE sales_order_product SET specification='changed' WHERE id=12");
+        assertTrue(service.submitCheck(1).canSubmit());
+        assertThrows(BusinessException.class,()->service.requireAuditReady(1));
+        assertTrue(service.summary(1).lines().stream().anyMatch(l->l.itemId()==11 && l.flow()==Flow.WAITING_DRAWING));
+        assertTrue(service.summary(1).lines().stream().anyMatch(l->l.itemId()==12 && l.flow()==Flow.UNDECIDED));
+        Record redecided=decide(1,12,Conclusion.NEW_DRAWING,null,second.id(),"");
+        service.requireAuditReady(1);
+        assertEquals(4,db.queryForObject("SELECT COUNT(*) FROM sales_order_confirmation WHERE order_id=1",Integer.class));
+        assertEquals(first.id(),service.summary(1).lines().stream().filter(l->l.itemId()==11).findFirst().orElseThrow().record().id());
+        assertEquals(redecided.id(),service.summary(1).lines().stream().filter(l->l.itemId()==12).findFirst().orElseThrow().record().id());
     }
     @Test void imageReadyWithoutCustomerConfirmationIsNotHistoricalBasis() {
         Record record=decide(1,11,Conclusion.NEW_DRAWING,null,0,"");

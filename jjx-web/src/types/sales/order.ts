@@ -26,6 +26,10 @@ export interface OrderItem extends Partial<ProductCodeState> {
   estimatedDeliveryDate?: string | null
   customRequirements: string
   customerMaterialNo?: string
+  /** 销售申报的客户确认版本（草稿字段，随订单明细保存） */
+  customerVersion?: string
+  /** 销售申报的变化说明；非空视为显式工程变化 */
+  changeDescription?: string
   lineRemark?: string
 }
 
@@ -342,6 +346,13 @@ export interface SalesOrderProductVO {
   createBy: string
   updateTime: string
   updateBy: string
+  customerVersion?: string | null
+  changeDescription?: string | null
+  specification?: string
+  customerMaterialNo?: string
+  lineRemark?: string
+  deliveryDays?: number | null
+  estimatedDeliveryDate?: string | null
 }
 
 // 订单产品明细添加DTO
@@ -607,4 +618,96 @@ export interface OrderReferValidationVO {
   errorCount?: number
   warningCount?: number
   infoCount?: number
+}
+
+// ==================== 订单确认子流程（dev-20261212-015） ====================
+export type ConfirmationConclusion = 'REUSE_HISTORY' | 'NEW_DRAWING' | 'NO_CONFIRMATION'
+export type ConfirmationSuggestion =
+  | 'FIRST_CONFIRMATION'
+  | 'ENGINEERING_CHANGED'
+  | 'REUSABLE'
+  | 'MANUAL_REVIEW'
+export type ConfirmationFlow =
+  | 'UNDECIDED'
+  | 'WAITING_DRAWING'
+  | 'WAITING_APPROVAL'
+  | 'READY'
+  | 'CUSTOMER_CONFIRMED'
+
+export interface OrderConfirmationBasis {
+  orderId: number
+  itemId: number
+  customerId: number
+  productId: number
+  specVersionId: number | null
+  fingerprint: string
+  customerVersion: string
+  changeDescription: string
+}
+
+export interface OrderConfirmationAssessmentVO {
+  basis: OrderConfirmationBasis
+  suggestion: ConfirmationSuggestion
+  historyIds: number[]
+  reasons: string[]
+}
+
+export interface OrderConfirmationRecordVO {
+  id: number
+  basis: OrderConfirmationBasis
+  conclusion: ConfirmationConclusion
+  stage: 'DECIDED' | 'IMAGE_READY' | 'CUSTOMER_CONFIRMED'
+  historyId: number | null
+  image?: Record<string, unknown> | null
+  reason: string | null
+  operator: string
+  approver: string | null
+  approvalReason: string | null
+  operatedAt: string
+}
+
+export interface OrderConfirmationLineVO {
+  itemId: number
+  productCode: string
+  productName: string
+  assessment: OrderConfirmationAssessmentVO
+  record: OrderConfirmationRecordVO | null
+  flow: ConfirmationFlow
+}
+
+export interface OrderConfirmationSummaryVO {
+  orderId: number
+  flow: ConfirmationFlow
+  lines: OrderConfirmationLineVO[]
+}
+
+export interface OrderConfirmationSubmitLineVO {
+  itemId: number
+  productCode: string
+  productName: string
+  suggestion: ConfirmationSuggestion
+  reasons: string[]
+  blocked: boolean
+}
+
+export interface OrderConfirmationSubmitCheckVO {
+  canSubmit: boolean
+  blockers: string[]
+  items: OrderConfirmationSubmitLineVO[]
+}
+
+export interface OrderConfirmationHistoryPage {
+  records: Array<{ record: OrderConfirmationRecordVO; imageValid: boolean }>
+  hasMore: boolean
+  pageNum: number
+  pageSize: number
+}
+
+export interface OrderConfirmationDecisionDTO {
+  conclusion: ConfirmationConclusion
+  customerVersion?: string
+  changeDescription?: string
+  historyId?: number | null
+  reason?: string
+  expectedRecordId: number
 }

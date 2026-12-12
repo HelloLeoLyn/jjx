@@ -584,6 +584,8 @@ export function useOrderForm(options: UseOrderFormOptions = {}) {
       productName: '',
       specification: '',
       customerMaterialNo: '',
+      customerVersion: '',
+      changeDescription: '',
       lineRemark: '',
       unit: 'PCS',
       quantity: 1,

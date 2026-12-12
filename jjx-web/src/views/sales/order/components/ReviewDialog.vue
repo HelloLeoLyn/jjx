@@ -9,6 +9,9 @@
     :show-close="!loading"
     @close="handleClose"
   >
+    <!-- 确认书流程第2卡：审核界面逐明细完成沿用历史/新出图/无需确认的正式结论。 -->
+    <OrderConfirmationPanel ref="confirmationPanel" :order-id="orderId" mode="audit" />
+
     <el-form ref="formRef" :model="formData" :rules="rules" label-width="100px">
       <el-form-item label="订单信息" prop="orderNo">
         <el-input v-model="formData.orderNo" disabled placeholder="订单编号" />
@@ -103,6 +106,7 @@ import { orderStatusApi } from '@/api/sales/orderStatus'
 import { orderApi } from '@/api/sales/order'
 import { useUserStore } from '@/store/modules/user'
 import AttachmentCenter from '@/components/attachment/AttachmentCenter.vue'
+import OrderConfirmationPanel from './OrderConfirmationPanel.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -125,6 +129,7 @@ const dialogVisible = computed({
 
 // 表单引用
 const formRef = ref()
+const confirmationPanel = ref<InstanceType<typeof OrderConfirmationPanel> | null>(null)
 const loading = ref(false)
 
 // 订单详情
@@ -244,6 +249,9 @@ const handleConfirm = async () => {
       }
     }
     if (formData.value.result === 'approve') {
+      // 先落定逐明细正式结论；仍有未决/未特批时不允许审核通过（后端还会再校验一次）。
+      const confirmed = await confirmationPanel.value?.saveDecisions()
+      if (confirmed === false) return
       // 审核通过时只提交已绑定的引用 ID
       await orderStatusApi.approveOrder(
         props.orderId,

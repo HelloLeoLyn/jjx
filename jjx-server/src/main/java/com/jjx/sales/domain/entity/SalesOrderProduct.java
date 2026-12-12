@@ -78,6 +78,12 @@ public class SalesOrderProduct{
      */
     private String customerMaterialNo;
 
+    /** 销售申报的客户确认版本（草稿字段，不是确认事实；dev-20261212-015）。 */
+    private String customerVersion;
+
+    /** 销售申报的变化说明；非空视为显式工程变化，禁止自动沿用历史（dev-20261212-015）。 */
+    private String changeDescription;
+
     /**
      * 行备注
      */

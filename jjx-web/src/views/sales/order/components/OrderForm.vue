@@ -225,6 +225,27 @@
           />
         </template>
       </el-table-column>
+      <!-- 确认申报（dev-20261212-015）：随草稿保存，提交审核时作为逐明细判断依据。 -->
+      <el-table-column label="客户版本" prop="customerVersion" width="120">
+        <template #default="scope">
+          <el-input
+            v-model="scope.row.customerVersion"
+            placeholder="客户确认版本"
+            maxlength="100"
+            class="borderless-input"
+          />
+        </template>
+      </el-table-column>
+      <el-table-column label="变化说明" prop="changeDescription" width="160">
+        <template #default="scope">
+          <el-input
+            v-model="scope.row.changeDescription"
+            placeholder="工程变化说明（非空视为变化）"
+            maxlength="1000"
+            class="borderless-input"
+          />
+        </template>
+      </el-table-column>
       <el-table-column label="交期(天)" width="100" align="center">
         <template #default="scope">
           <span :title="'按 预计交期 − 订单日期 推算'">{{ deliveryDaysOf(scope.row) ?? '-' }}</span>
@@ -1285,6 +1306,8 @@ async function prefillFromSample(sampleId: number) {
       estimatedDeliveryDate: sampleDeliveryDate,
       customRequirements: '',
       customerMaterialNo: p.customerMaterialNo || '',
+      customerVersion: '',
+      changeDescription: '',
       lineRemark: p.lineRemark || '',
     }))
     Object.assign(form, {

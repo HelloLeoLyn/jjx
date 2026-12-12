@@ -14,6 +14,9 @@ public class OrderConfirmationController {
     private final OrderConfirmationService service;
     @GetMapping @SaCheckPermission("sales:order:view")
     public Result<Summary> summary(@PathVariable long orderId) { return Result.success(service.summary(orderId)); }
+    /** 提交审核前逐明细建议；MANUAL_REVIEW 项即阻断提交的关键字段缺口。 */
+    @GetMapping("/submit-check") @SaCheckPermission("sales:order:view")
+    public Result<SubmitCheck> submitCheck(@PathVariable long orderId) { return Result.success(service.submitCheck(orderId)); }
     @GetMapping("/items/{itemId}/history") @SaCheckPermission("sales:order:view")
     public Result<java.util.Map<String,Object>> history(@PathVariable long orderId,@PathVariable long itemId,
             @RequestParam(defaultValue="1") int pageNum,@RequestParam(defaultValue="20") int pageSize) {

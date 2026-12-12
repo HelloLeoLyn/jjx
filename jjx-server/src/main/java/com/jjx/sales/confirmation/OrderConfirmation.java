@@ -28,6 +28,11 @@ public final class OrderConfirmation {
                     java.time.LocalDateTime.now().toString());
         }
     }
-    public record Line(long itemId, Assessment assessment, Record record, Flow flow) {}
+    public record Line(long itemId, String productCode, String productName,
+                       Assessment assessment, Record record, Flow flow) {}
     public record Summary(long orderId, Flow flow, List<Line> lines) {}
+    /** 提交审核前逐明细建议：blocked 为关键字段不全，不能提交。 */
+    public record SubmitLine(long itemId, String productCode, String productName,
+                             Suggestion suggestion, List<String> reasons, boolean blocked) {}
+    public record SubmitCheck(boolean canSubmit, List<String> blockers, List<SubmitLine> items) {}
 }

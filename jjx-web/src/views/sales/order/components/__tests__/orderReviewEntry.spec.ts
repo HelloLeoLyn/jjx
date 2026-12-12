@@ -40,6 +40,59 @@ vi.mock('@/api/sales/order', () => ({
     })),
   },
 }))
+vi.mock('@/api/sales/orderConfirmation', () => ({
+  orderConfirmationApi: {
+    summary: vi.fn(async () => ({
+      data: {
+        orderId: 7,
+        flow: 'WAITING_DRAWING',
+        lines: [
+          {
+            itemId: 11,
+            productCode: 'P001',
+            productName: '产品A',
+            assessment: {
+              basis: {
+                orderId: 7,
+                itemId: 11,
+                customerId: 1,
+                productId: 100,
+                specVersionId: 3,
+                fingerprint: 'fp',
+                customerVersion: 'A',
+                changeDescription: '',
+              },
+              suggestion: 'ENGINEERING_CHANGED',
+              historyIds: [],
+              reasons: [],
+            },
+            record: {
+              id: 5,
+              conclusion: 'NEW_DRAWING',
+              historyId: null,
+              reason: '',
+              basis: {
+                orderId: 7,
+                itemId: 11,
+                customerId: 1,
+                productId: 100,
+                specVersionId: 3,
+                fingerprint: 'fp',
+                customerVersion: 'A',
+                changeDescription: '',
+              },
+            },
+            flow: 'WAITING_DRAWING',
+          },
+        ],
+      },
+    })),
+    submitCheck: vi.fn(),
+    history: vi.fn(),
+    decide: vi.fn(),
+    approveWaiver: vi.fn(),
+  },
+}))
 vi.mock('@/store/modules/user', () => ({
   useUserStore: () => ({ userInfo: { userName: '审核员' } }),
 }))

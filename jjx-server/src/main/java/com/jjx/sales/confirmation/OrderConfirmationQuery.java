@@ -13,8 +13,9 @@ public class OrderConfirmationQuery {
     public Map<String,Object> order(long id) {
         return first(jdbc.queryForList("SELECT order_id AS orderId,customer_id AS customerId FROM sales_order WHERE order_id=? AND deleted=0",id));
     }
+    /** 明细的销售申报随草稿读取；历史空值不推断客户版本。 */
     public List<Map<String,Object>> items(long orderId) {
-        return jdbc.queryForList("SELECT id AS itemId,product_id AS productId,work_spec_version_id AS specVersionId,specification,customer_material_no AS customerMaterialNo FROM sales_order_product WHERE order_id=? ORDER BY id",orderId);
+        return jdbc.queryForList("SELECT id AS itemId,product_id AS productId,product_code AS productCode,product_name AS productName,work_spec_version_id AS specVersionId,specification,customer_material_no AS customerMaterialNo,customer_version AS customerVersion,change_description AS changeDescription FROM sales_order_product WHERE order_id=? ORDER BY id",orderId);
     }
     public boolean published(long productId,long versionId) {
         return !jdbc.queryForList("SELECT id FROM product_work_spec_version WHERE id=? AND product_id=? AND status='PUBLISHED' AND deleted=0",versionId,productId).isEmpty();

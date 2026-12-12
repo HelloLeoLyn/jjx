@@ -76,6 +76,47 @@
         </el-col>
       </el-row>
     </el-card>
+    <el-card shadow="never" class="confirmation-card">
+      <template #header>
+        <span>确认图适用性（逐明细）</span>
+      </template>
+      <el-alert
+        v-if="submitCheck && !submitCheck.canSubmit"
+        type="error"
+        :closable="false"
+        show-icon
+        title="确认关键字段不完整，不能提交审核"
+      >
+        <div v-for="(blocker, index) in submitCheck.blockers" :key="index">{{ blocker }}</div>
+      </el-alert>
+      <el-table v-loading="confirmationLoading" :data="submitCheck?.items" border size="small">
+        <el-table-column label="产品编码" width="140">
+          <template #default="{ row }">{{ row.productCode || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="productName" label="产品名称" width="180" />
+        <el-table-column label="系统建议" width="120">
+          <template #default="{ row }">
+            <el-tag :type="ConfirmationSuggestionEnum.getTagProps(row.suggestion).type">
+              {{ ConfirmationSuggestionEnum.getLabel(row.suggestion) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="判断说明" min-width="280">
+          <template #default="{ row }">
+            <div v-for="(reason, index) in row.reasons" :key="index">{{ reason }}</div>
+            <span v-if="!row.reasons?.length">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="提交" width="110">
+          <template #default="{ row }">
+            <el-tag :type="row.blocked ? 'danger' : 'success'">
+              {{ row.blocked ? '阻断' : '可提交' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
     <el-card shadow="never">
       <el-table :data="validationResult?.items" border>
         <el-table-column prop="productCode" label="产品编码" width="120" />
@@ -99,7 +140,12 @@
     <template #footer>
       <div class="dialog-footer">
         <el-button @click="handleCancel" :disabled="loading">取消</el-button>
-        <el-button type="primary" @click="handleSubmit" :loading="submitting">
+        <el-button
+          type="primary"
+          @click="handleSubmit"
+          :loading="submitting"
+          :disabled="!confirmationReady"
+        >
           确认提交审核
         </el-button>
         <el-button type="danger" @click="handleCancel" :disabled="submitting"> 关闭 </el-button>
@@ -113,8 +159,10 @@ import { ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { OrderValidationService } from '@/services/sales/order-validation.service'
 import { orderStatusApi } from '@/api/sales/orderStatus'
-import type { OrderReferValidationVO } from '@/types/sales/order'
+import { orderConfirmationApi } from '@/api/sales/orderConfirmation'
+import type { OrderConfirmationSubmitCheckVO, OrderReferValidationVO } from '@/types/sales/order'
 import { ProductEnum } from '@/enums'
+import { ConfirmationSuggestionEnum } from '@/enums/sales/OrderConfirmationEnum'
 const props = defineProps<{
   modelValue: boolean
   orderId: number
@@ -138,6 +186,10 @@ const loading = ref(false)
 const submitting = ref(false)
 const error = ref<string | null>(null)
 const validationResult = ref<OrderReferValidationVO | null>(null)
+const submitCheck = ref<OrderConfirmationSubmitCheckVO | null>(null)
+const confirmationLoading = ref(false)
+/** 后端已判定关键字段齐全才允许提交；接口失败时保持阻断，避免绕过后端门禁。 */
+const confirmationReady = computed(() => submitCheck.value?.canSubmit === true)
 const activeTab = ref('errors')
 const validationDuration = ref(0)
 const validationTime = ref('')
@@ -155,6 +207,10 @@ const handleCancel = () => {
 const handleSubmit = async () => {
   if (!validationResult.value || !validationResult.value.canSubmit) {
     ElMessage.error('订单验证未通过，无法提交审核')
+    return
+  }
+  if (!confirmationReady.value) {
+    ElMessage.error('确认关键字段不完整，不能提交审核')
     return
   }
 
@@ -193,15 +249,21 @@ const performValidation = async () => {
       },
     }
 
-    validationResult.value = await validationService.validateOrderForReview(validationRequest)
+    confirmationLoading.value = true
+    const [validated, confirmation] = await Promise.all([
+      validationService.validateOrderForReview(validationRequest),
+      orderConfirmationApi.submitCheck(props.orderId),
+    ])
+    validationResult.value = validated
+    submitCheck.value = confirmation.data ?? null
     validationDuration.value = Date.now() - start
     validationTime.value = new Date().toISOString()
-    console.log(validationResult)
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)
     console.error('订单验证失败:', err)
   } finally {
     loading.value = false
+    confirmationLoading.value = false
   }
 }
 
@@ -220,6 +282,7 @@ watch(
     } else {
       // 对话框关闭时重置状态
       validationResult.value = null
+      submitCheck.value = null
       error.value = null
       activeTab.value = 'errors'
     }
@@ -252,6 +315,10 @@ watch(
       font-weight: 500;
     }
   }
+}
+
+.confirmation-card {
+  margin-bottom: 20px;
 }
 
 .validation-tabs {

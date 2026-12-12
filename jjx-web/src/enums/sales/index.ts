@@ -7,6 +7,7 @@ import { SampleProcessStatusEnum } from './SampleProcessEnum'
 
 // 重新导出所有内容
 export * from './OrderEnum'
+export * from './OrderConfirmationEnum'
 export * from './QuotationEnum'
 export * from './SampleEnum'
 export * from './InquiryEnum'

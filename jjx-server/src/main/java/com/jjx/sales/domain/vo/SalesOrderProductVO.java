@@ -52,6 +52,12 @@ public class SalesOrderProductVO {
     @Schema(description = "客户物料号")
     private String customerMaterialNo;
 
+    @Schema(description = "销售申报的客户确认版本（草稿字段）")
+    private String customerVersion;
+
+    @Schema(description = "销售申报的变化说明")
+    private String changeDescription;
+
     @Schema(description = "行备注")
     private String lineRemark;
 

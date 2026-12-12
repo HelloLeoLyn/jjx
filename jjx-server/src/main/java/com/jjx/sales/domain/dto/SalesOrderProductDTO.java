@@ -65,6 +65,14 @@ public class SalesOrderProductDTO {
     @Schema(description = "客户物料号")
     private String customerMaterialNo;
 
+    @Size(max = 100, message = "客户版本长度不能超过100个字符")
+    @Schema(description = "销售申报的客户确认版本（草稿字段）")
+    private String customerVersion;
+
+    @Size(max = 1000, message = "变化说明长度不能超过1000个字符")
+    @Schema(description = "销售申报的变化说明；非空视为显式工程变化")
+    private String changeDescription;
+
     @Size(max = 500, message = "行备注长度不能超过500个字符")
     @Schema(description = "行备注")
     private String lineRemark;

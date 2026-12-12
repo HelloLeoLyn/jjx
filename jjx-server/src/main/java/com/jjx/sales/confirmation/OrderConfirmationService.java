@@ -23,7 +23,7 @@ public class OrderConfirmationService {
     private final ObjectMapper json;
 
     public Map<String,Object> history(long orderId,long itemId,int page,int size) {
-        Basis basis=assess(orderId,itemId,null).basis();
+        Basis basis=assessStored(orderId,itemId).basis();
         int safeSize=Math.max(1,Math.min(100,size)),safePage=Math.max(1,Math.min(100000,page));
         var records=query.history(basis.customerId(),basis.productId(),safeSize+1,(safePage-1)*safeSize);
         var results=records.stream().limit(safeSize).map(raw->{
@@ -67,9 +67,11 @@ public class OrderConfirmationService {
     public Record decide(long orderId,long itemId,Decision command) {
         StpUtil.checkPermission("sales:order:approve");
         require(command!=null && command.conclusion()!=null,"请选择确认结论");
+        var item=item(orderId,itemId);
         repository.lock(orderId,itemId);
         var latest=latest(orderId,itemId);expected(latest,command.expectedRecordId());
-        Assessment assessment=assess(orderId,itemId,new Declaration(command.customerVersion(),command.changeDescription()));
+        // 草稿申报是唯一依据；请求里的客户版本不参与判断，直接调接口不能补写申报。
+        Assessment assessment=assess(orderId,itemId,declaration(item));
         require(assessment.suggestion()!=Suggestion.MANUAL_REVIEW,"确认关键字段不完整，不能记录正式结论");
         String reason=text(command.reason(),1000);
         JsonNode image=null;Stage stage=Stage.DECIDED;
@@ -124,10 +126,10 @@ public class OrderConfirmationService {
         require(query.order(orderId)!=null,"订单不存在");
         for(var item:query.items(orderId)) {
             long itemId=number(item.get("itemId"));Record record=latest(orderId,itemId);
-            Declaration declaration=record==null?null:new Declaration(record.basis().customerVersion(),record.basis().changeDescription());
-            Assessment assessment=assess(orderId,itemId,declaration);
+            Assessment assessment=assess(orderId,itemId,declaration(item));
             Flow flow=assessment.suggestion()==Suggestion.MANUAL_REVIEW?Flow.UNDECIDED:flow(record,assessment.basis());
-            lines.add(new Line(itemId,assessment,record,flow));
+            lines.add(new Line(itemId,Objects.toString(item.get("productCode"),""),
+                    Objects.toString(item.get("productName"),""),assessment,record,flow));
         }
         Flow flow=Flow.UNDECIDED;
         if(!lines.isEmpty()) {
@@ -138,6 +140,34 @@ public class OrderConfirmationService {
             else flow=Flow.WAITING_DRAWING;
         }
         return new Summary(orderId,flow,lines);
+    }
+    /** 提交审核前的逐明细建议与阻断项；与正式审核共用同一判断，不信任前端。 */
+    public SubmitCheck submitCheck(long orderId) {
+        require(query.order(orderId)!=null,"订单不存在");
+        var rows=new ArrayList<SubmitLine>();var blockers=new ArrayList<String>();
+        for(var item:query.items(orderId)) {
+            long itemId=number(item.get("itemId"));
+            Assessment assessment=assess(orderId,itemId,declaration(item));
+            boolean blocked=assessment.suggestion()==Suggestion.MANUAL_REVIEW;
+            String code=Objects.toString(item.get("productCode"),""),name=Objects.toString(item.get("productName"),"");
+            if(blocked) blockers.add(label(code,name,itemId)+"："+String.join("；",assessment.reasons()));
+            rows.add(new SubmitLine(itemId,code,name,assessment.suggestion(),assessment.reasons(),blocked));
+        }
+        return new SubmitCheck(blockers.isEmpty(),blockers,rows);
+    }
+    /** 提交审核门禁：缺客户版本、有效规范或完整工程快照时直接拒绝。 */
+    public void requireSubmittable(long orderId) {
+        var check=submitCheck(orderId);
+        require(check.canSubmit(),"确认关键字段不完整，不能提交审核："+String.join("；",check.blockers()));
+    }
+    /** 审核通过门禁：每条明细都要有对当前工程基准有效的结论；待出图不阻止商务审核，待特批阻止。 */
+    public void requireAuditReady(long orderId) {
+        var summary=summary(orderId);var blockers=new ArrayList<String>();
+        for(var line:summary.lines()) {
+            if(line.flow()==Flow.UNDECIDED) blockers.add(label(line.productCode(),line.productName(),line.itemId())+"尚无有效确认结论");
+            else if(line.flow()==Flow.WAITING_APPROVAL) blockers.add(label(line.productCode(),line.productName(),line.itemId())+"的无需确认结论尚未批准");
+        }
+        require(blockers.isEmpty(),"完成确认结论后才能审核通过："+String.join("；",blockers));
     }
     /** 017生成确认书前在订单事务中复核，禁止靠前端READY标志绕过。 */
     @Transactional(propagation=Propagation.MANDATORY)
@@ -159,7 +189,8 @@ public class OrderConfirmationService {
     }
     private Record current(long order,long item,long id) {
         Record old=latest(order,item);expected(old,id);require(old!=null,"尚无确认结论");
-        var now=assess(order,item,new Declaration(old.basis().customerVersion(),old.basis().changeDescription()));
+        // 以草稿申报复核，申报为空时结论失效。
+        var now=assess(order,item,declaration(item(order,item)));
         require(now.suggestion()!=Suggestion.MANUAL_REVIEW && sameEngineering(now.basis(),old.basis())
                 && Objects.equals(now.basis().specVersionId(),old.basis().specVersionId()),"工程基准已变化，请重新确认");return old;
     }
@@ -185,6 +216,20 @@ public class OrderConfirmationService {
         catch(com.fasterxml.jackson.core.JsonProcessingException e) { throw new IllegalStateException(e); }
     }
     private Record latest(long order,long item) { return decode(query.latest(order,item)); }
+    private Assessment assessStored(long orderId,long itemId) { return assess(orderId,itemId,declaration(item(orderId,itemId))); }
+    private Map<String,Object> item(long orderId,long itemId) {
+        return query.items(orderId).stream().filter(i->number(i.get("itemId"))==itemId).findFirst()
+                .orElseThrow(()->new BusinessException("订单明细归属不符"));
+    }
+    private Declaration declaration(Map<String,Object> item) {
+        return new Declaration(Objects.toString(item.get("customerVersion"),""),
+                Objects.toString(item.get("changeDescription"),""));
+    }
+    private String label(String code,String name,long itemId) {
+        String product=code==null || code.isBlank()?Objects.toString(name,"")
+                :code+(name==null || name.isBlank()?"":" "+name);
+        return (product.isBlank()?"明细"+itemId:product)+"（明细"+itemId+"）";
+    }
     private Record decode(Map<String,Object> row) {
         if(row==null)return null;
         try { Record r=json.readValue(row.get("recordJson").toString(),Record.class);

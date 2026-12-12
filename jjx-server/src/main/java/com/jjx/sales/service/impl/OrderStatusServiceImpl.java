@@ -74,6 +74,7 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     private final com.jjx.inventory.service.OrderStockReserveService orderStockReserveService;
     private final com.jjx.inventory.service.OrderMaterialReserveService orderMaterialReserveService;
     private final ReviewFlowService reviewFlowService;
+    private final com.jjx.sales.confirmation.OrderConfirmationService orderConfirmationService;
     private final SysAttachmentRefMapper attachmentRefMapper;
     private final com.jjx.sales.service.SalesDeliveryWorkflowService deliveryWorkflow;
     private final SalesDeliveryMapper salesDeliveryMapper;
@@ -93,6 +94,9 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         if(!orderProductService.isExists(orderId)){
             throw new BusinessException("订单产品不存在");
         }
+
+        // 确认书流程第2卡：客户版本/工程基准不全的明细不能提交，不能靠前端提示绕过。
+        orderConfirmationService.requireSubmittable(orderId);
 
         // 1.5 检查负责人权限（超级管理员除外）
         Long currentUserId = SecurityUtils.getUserId();
@@ -182,6 +186,9 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         if (currentStatus != SalesOrderStatusEnum.REVIEWING) {
             throw new BusinessException("只有审核中的订单才能审核通过，当前状态：" + currentStatus.getLabel());
         }
+
+        // 审核界面必须完成每条明细的确认结论；未决/未特批不能靠直接调接口通过。
+        orderConfirmationService.requireAuditReady(reviewDTO.getOrderId());
 
         // 4. 更新状态
         final SalesOrderStatusEnum targetStatus = SalesOrderStatusEnum.APPROVED;
@@ -306,6 +313,9 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         if (currentStatus != SalesOrderStatusEnum.REJECTED) {
             throw new BusinessException("只有已驳回的订单才能重新提交");
         }
+
+        // 驳回后重提同样重新校验确认申报与工程基准。
+        orderConfirmationService.requireSubmittable(orderId);
 
         // 3. 更新状态
         final SalesOrderStatusEnum targetStatus = SalesOrderStatusEnum.PENDING_REVIEW;
