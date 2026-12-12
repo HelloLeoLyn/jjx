@@ -365,17 +365,17 @@ const orderRowActions: TableAction<any>[] = [
   },
   {
     key: 'startReview',
-    label: '开始审核',
+    label: '审核',
     permission: 'sales:order:review',
     visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.PENDING_REVIEW.value),
-    disabled: ({ row }) => startingReviewIds.value.has(row.orderId),
+    disabled: () => reviewDialogVisible.value || startingReviewIds.value.size > 0,
   },
   {
     key: 'review',
     label: '审核',
     permission: 'sales:order:approve',
     visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.REVIEWING.value),
-    disabled: () => reviewDialogVisible.value,
+    disabled: () => reviewDialogVisible.value || startingReviewIds.value.size > 0,
   },
   {
     key: 'sample',
@@ -723,18 +723,19 @@ const handleSubmitReview = async (row: any) => {
   }
 }
 
-// 开始审核只流转状态；结果由统一审核入口明确选择。
+// 待审核订单从同一入口开始并直接打开窗口，结果仍由审核人明确选择。
 const startingReviewIds = ref(new Set<number>())
 const handleStartReview = async (row: any) => {
-  if (startingReviewIds.value.has(row.orderId)) return
+  if (reviewDialogVisible.value || startingReviewIds.value.size > 0) return
+  if (statusIs(row, SalesOrderStatusEnum.REVIEWING.value)) {
+    handleReview(row)
+    return
+  }
   startingReviewIds.value.add(row.orderId)
   try {
-    await ElMessageBox.confirm(`确定要开始审核订单【${row.orderNo}】吗？`, '开始审核', {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      type: 'info',
-    })
     await orderStatusApi.startReview(row.orderId)
+    row.orderStatus = SalesOrderStatusEnum.REVIEWING.value
+    handleReview(row)
     await getList()
   } catch (error) {
     if (error !== 'cancel') {

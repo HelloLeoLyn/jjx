@@ -223,13 +223,14 @@ function listHarness() {
     'ElMessageBox',
     body
   )(ref, SalesOrderStatusEnum, visible, orderId, getList, api, { confirm })
-  return { ...result, visible, orderId, getList, api }
+  return { ...result, visible, orderId, getList, api, confirm }
 }
-it('审核中单一审核入口和待审核开始审核，权限各自保留', () => {
+it('待审核和审核中均显示审核入口，权限各自保留', () => {
   const h = listHarness()
   const review = h.orderRowActions.filter((a: any) => a.permission === 'sales:order:approve')
   expect(review.map((a: any) => a.label)).toEqual(['审核'])
   const start = h.orderRowActions.find((a: any) => a.key === 'startReview')
+  expect(start.label).toBe('审核')
   expect(start.permission).toBe('sales:order:review')
   for (const status of SalesOrderStatusEnum.items) {
     const row = { orderStatus: status.value }
@@ -240,11 +241,34 @@ it('审核中单一审核入口和待审核开始审核，权限各自保留', (
   expect(h.visible.value).toBe(true)
   expect(h.orderId.value).toBe(7)
 })
-it('开始审核调用接口刷新列表，不打开弹窗；重复点击只请求一次', async () => {
+it('待审核点击后直接打开审核窗口，不弹确认框；重复点击只请求一次', async () => {
   const h = listHarness()
   await Promise.all([h.handleStartReview({ orderId: 7 }), h.handleStartReview({ orderId: 7 })])
   expect(h.api.startReview).toHaveBeenCalledExactlyOnceWith(7)
   expect(h.getList).toHaveBeenCalledOnce()
+  expect(h.confirm).not.toHaveBeenCalled()
+  expect(h.visible.value).toBe(true)
+  expect(h.orderId.value).toBe(7)
+})
+
+it('开始审核失败不打开窗口，允许重试', async () => {
+  const h = listHarness()
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+  h.api.startReview.mockRejectedValueOnce(new Error('权限不足'))
+  await h.handleStartReview({ orderId: 7 })
   expect(h.visible.value).toBe(false)
-  expect(h.orderId.value).toBe(0)
+  expect(h.getList).not.toHaveBeenCalled()
+  await h.handleStartReview({ orderId: 7 })
+  expect(h.visible.value).toBe(true)
+  log.mockRestore()
+})
+
+it('取消窗口后用同一行继续审核，不重复开始', async () => {
+  const h = listHarness()
+  const row = { orderId: 7, orderStatus: SalesOrderStatusEnum.PENDING_REVIEW.value }
+  await h.handleStartReview(row)
+  h.visible.value = false
+  await h.handleStartReview(row)
+  expect(h.api.startReview).toHaveBeenCalledOnce()
+  expect(h.visible.value).toBe(true)
 })
