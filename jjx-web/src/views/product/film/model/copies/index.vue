@@ -106,15 +106,8 @@
           <el-table-column label="本次回片" width="80"><template #default="{ row }"><el-checkbox v-model="row.selected" :disabled="saving" /></template></el-table-column>
           <el-table-column prop="copyNo" label="固定片号" min-width="160" />
           <el-table-column label="位置" min-width="150"><template #default="{ row }"><StorageLocationSelect v-model="row.location" :candidates="locationCandidates" :maxlength="200" :disabled="saving" placeholder="如 FL-B3-12（柜-抽屉-袋）" /></template></el-table-column>
-          <el-table-column label="尺寸（长 × 宽，mm）" min-width="310">
-            <template #default="{ row }">
-              <div style="display: flex; align-items: center; gap: 6px">
-                <el-input-number v-model="row.lengthMm" :disabled="saving" :controls="false" placeholder="长" aria-label="回片长度（mm）" style="width: 120px" />
-                <span>×</span>
-                <el-input-number v-model="row.widthMm" :disabled="saving" :controls="false" placeholder="宽" aria-label="回片宽度（mm）" style="width: 120px" />
-                <span>mm</span>
-              </div>
-            </template>
+          <el-table-column label="尺寸（宽 × 高，mm）" min-width="310">
+            <template #default="{ row }"><FilmSizeInput v-model="row.size" :disabled="saving" /></template>
           </el-table-column>
           <el-table-column label="材质" min-width="110"><template #default="{ row }"><el-input v-model="row.material" :disabled="saving" /></template></el-table-column>
           <el-table-column label="厚度(mm)" width="140"><template #default="{ row }"><el-input-number v-model="row.thicknessMm" :disabled="saving" :min="0.001" :precision="3" controls-position="right" style="width:120px" /></template></el-table-column>
@@ -159,7 +152,7 @@
       <el-form v-loading="editLoading" label-width="100px" :disabled="saving || editLoading || !!editError">
         <el-form-item label="片号"><span>{{ editCopy?.copyNo }}</span></el-form-item>
         <el-form-item label="存放位置"><StorageLocationSelect v-model="editForm.location" :candidates="locationCandidates" :maxlength="200" placeholder="如 FL-B3-12（柜-抽屉-袋）" /></el-form-item>
-        <el-form-item label="尺寸"><el-input v-model="editForm.size" maxlength="100" /></el-form-item>
+        <el-form-item label="尺寸"><FilmSizeInput v-model="editForm.size" /></el-form-item>
         <el-form-item label="材质"><el-input v-model="editForm.material" maxlength="200" /></el-form-item>
         <el-form-item label="厚度(mm)"><el-input-number v-model="editForm.thicknessMm" :min="0.001" :max="9999999.999" :precision="3" /></el-form-item>
         <el-form-item label="修改原因" required><el-input v-model="editForm.reason" type="textarea" maxlength="300" show-word-limit /></el-form-item>
@@ -184,6 +177,8 @@ import { FilmCopyStatusEnum, FilmRecordStatusEnum, FilmVersionStatusEnum, FilmCo
 import { attachmentApi } from '@/api/system/attachment'
 import FilmCopyTimeline from '@/components/printing/FilmCopyTimeline.vue'
 import StorageLocationSelect from '@/components/StorageLocationSelect.vue'
+import FilmSizeInput from '@/components/FilmSizeInput.vue'
+import { FILM_SIZE_REQUIRED_MESSAGE } from '@/components/filmSize'
 
 defineOptions({ name: 'FilmCopies' })
 
@@ -464,15 +459,7 @@ async function saveReceive() {
   const copies = receiveForm.copies.filter((copy) => copy.selected)
   if (!copies.length) return ElMessage.warning('请勾选本次实际收到的菲林片')
   for (const copy of copies) {
-    const hasLength = copy.lengthMm != null
-    const hasWidth = copy.widthMm != null
-    if (hasLength || hasWidth) {
-      if (!hasLength || !hasWidth || !Number.isFinite(copy.lengthMm) || !Number.isFinite(copy.widthMm)
-          || copy.lengthMm <= 0 || copy.widthMm <= 0) {
-        return ElMessage.warning('尺寸请同时填写大于0的长和宽，单位为mm')
-      }
-    }
-    copy.size = hasLength ? `${copy.lengthMm} × ${copy.widthMm} mm` : ''
+    if (!copy.size) return ElMessage.warning(FILM_SIZE_REQUIRED_MESSAGE)
   }
   saving.value = true
   try {
@@ -497,7 +484,7 @@ async function loadPendingCopies() {
   try {
     const result: any = await filmModelApi.pendingCopies(Number(current.value.filmId), receiveForm.requestId)
     if (generation !== receiveGeneration || !receiveVisible.value) return
-    receiveForm.copies = (result?.data?.copies || []).map((copy: any) => ({ ...copy, selected: Number(copy.copyId) === Number(current.value?.copyId), location: copy.location || '', size: '', lengthMm: undefined, widthMm: undefined, material: '', thicknessMm: undefined }))
+    receiveForm.copies = (result?.data?.copies || []).map((copy: any) => ({ ...copy, selected: Number(copy.copyId) === Number(current.value?.copyId), location: copy.location || '', size: '', material: '', thicknessMm: undefined }))
   } catch (cause) { if (generation === receiveGeneration) receiveError.value = cause instanceof Error ? cause.message : '待回片读取失败' }
   finally { if (generation === receiveGeneration) pendingLoading.value = false }
 }

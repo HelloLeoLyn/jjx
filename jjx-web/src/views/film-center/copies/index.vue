@@ -99,8 +99,8 @@
           <span>{{ receiveTarget?.copyNo }}</span>
           <span class="muted">申请时已确定，回片不改片号</span>
         </el-form-item>
-        <el-form-item label="尺寸">
-          <el-input v-model="receiveForm.size" maxlength="100" placeholder="如 300 × 200 mm" />
+        <el-form-item label="尺寸" required>
+          <FilmSizeInput v-model="receiveForm.size" :disabled="receiving" />
         </el-form-item>
         <el-form-item label="材质">
           <el-input v-model="receiveForm.material" maxlength="200" placeholder="如 PET" />
@@ -384,6 +384,8 @@ import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
 import FilmSplitDialog from '../components/FilmSplitDialog.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
 import StorageLocationSelect from '@/components/StorageLocationSelect.vue'
+import FilmSizeInput from '@/components/FilmSizeInput.vue'
+import { FILM_SIZE_REQUIRED_MESSAGE } from '@/components/filmSize'
 import { attachmentApi } from '@/api/system/attachment'
 import { listProductPage } from '@/api/product'
 import { filmModelApi, filmVersionApi, parseFilmPlateSources } from '@/api/product/film'
@@ -946,6 +948,10 @@ function openReceive(row: CopyRow) {
 async function submitReceive() {
   const copy = receiveTarget.value
   if (!copy) return
+  if (!receiveForm.value.size) {
+    ElMessage.warning(FILM_SIZE_REQUIRED_MESSAGE)
+    return
+  }
   const thickness = receiveForm.value.thicknessMm
   if (thickness != null && (!Number.isFinite(thickness) || thickness <= 0)) {
     ElMessage.warning('厚度必须大于0（单位 mm）')

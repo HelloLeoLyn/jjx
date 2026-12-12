@@ -5,6 +5,7 @@ import Films from '@/views/product/film/model/films/index.vue'
 import Copies from '@/views/product/film/model/copies/index.vue'
 import Timeline from '../FilmCopyTimeline.vue'
 import { attachmentApi } from '@/api/system/attachment'
+import { FILM_SIZE_REQUIRED_MESSAGE } from '@/components/filmSize'
 
 const api = vi.hoisted(() => ({
   films: vi.fn(),
@@ -197,8 +198,10 @@ describe('菲林片从申请开始管理', () => {
     expect(api.pendingCopies).toHaveBeenLastCalledWith(1, 1)
     expect(state.receiveForm.copies.map((item: any) => item.selected)).toEqual([true, false])
     expect(api.filmDetail).not.toHaveBeenCalled()
+    state.receiveForm.copies[0].size = '300*400'
     await state.saveReceive()
     expect(api.receive.mock.calls[0][2].copies.map((item: any) => item.copyId)).toEqual([11])
+    expect(api.receive.mock.calls[0][2].copies[0].size).toBe('300*400')
     api.pendingCopies.mockRejectedValueOnce(new Error('读取失败'))
     await state.openReceive(pending[0])
     await state.saveReceive()
@@ -215,7 +218,7 @@ describe('菲林片从申请开始管理', () => {
     await state.saveEditCopy()
     expect(api.updateCopyMetadata).not.toHaveBeenCalled()
     state.editForm.location = ' 柜B '
-    state.editForm.size = '200x300'
+    state.editForm.size = '200*300'
     state.editForm.material = 'PET'
     state.editForm.thicknessMm = 0.188
     state.editForm.reason = ' 核对实物 '
@@ -223,7 +226,7 @@ describe('菲林片从申请开始管理', () => {
     await state.saveEditCopy()
     await state.saveEditCopy()
     const body = api.updateCopyMetadata.mock.calls[0][1]
-    expect(body).toMatchObject({ location: '柜B', size: '200x300', material: 'PET', thicknessMm: 0.188, reason: '核对实物', expectedRevision: 1 })
+    expect(body).toMatchObject({ location: '柜B', size: '200*300', material: 'PET', thicknessMm: 0.188, reason: '核对实物', expectedRevision: 1 })
     for (const field of ['copyNo', 'status', 'filmId', 'requestId', 'contentSnapshot']) expect(body).not.toHaveProperty(field)
     expect(api.updateCopyMetadata.mock.calls[1][1].operationId).toBe(body.operationId)
     expect(state.editVisible).toBe(false)
@@ -381,6 +384,7 @@ describe('菲林片从申请开始管理', () => {
     await state.loadPendingCopies()
     state.receiveForm.copies[0].selected = true
     state.receiveForm.copies[0].location = '柜A'
+    state.receiveForm.copies[0].size = '300*400'
     await state.saveReceive()
     expect(api.receive).toHaveBeenCalledWith(
       1,
@@ -393,10 +397,25 @@ describe('菲林片从申请开始管理', () => {
             copyNo: 'FC11',
             expectedRevision: 0,
             location: '柜A',
+            size: '300*400',
           }),
         ],
       })
     )
+    wrapper.unmount()
+  })
+  it('回片尺寸必填：未填宽高不提交并提示统一文案', async () => {
+    const wrapper = mount(Copies, { global })
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    await state.openReceive({ ...film, ...pending[0] })
+    state.receiveForm.requestId = 1
+    await state.loadPendingCopies()
+    state.receiveForm.copies[0].selected = true
+    state.receiveForm.copies[0].location = '柜A'
+    await state.saveReceive()
+    expect(api.receive).not.toHaveBeenCalled()
+    expect(messages.warning).toHaveBeenCalledWith(FILM_SIZE_REQUIRED_MESSAGE)
     wrapper.unmount()
   })
   it('没有勾选实际回片时不提交；申请中的片不进入拆片候选', async () => {

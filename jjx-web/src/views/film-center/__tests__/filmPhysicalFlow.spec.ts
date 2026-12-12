@@ -1,7 +1,10 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import Copies from '../copies/index.vue'
+import FilmSizeInput from '@/components/FilmSizeInput.vue'
+import { FILM_SIZE_REQUIRED_MESSAGE } from '@/components/filmSize'
 
 const push = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', () => ({
@@ -199,7 +202,7 @@ describe('底片页接真实后端', () => {
     wrapper.unmount()
   })
 
-  it('待回片弹框录片号/尺寸/材质/厚度/位置，提交调用单张回片接口转可用', async () => {
+  it('待回片弹框录片号/尺寸/材质/厚度/位置，尺寸必填且提交规范宽*高', async () => {
     api.copies.mockResolvedValue({ data: { records: [copyRow({ status: 'ISSUED', receivedTime: null })], total: 1 } })
     const wrapper = mount(Copies, { global })
     await flushPromises()
@@ -215,12 +218,19 @@ describe('底片页接真实后端', () => {
     expect(wrapper.text()).toContain('回片登记')
     expect(wrapper.text()).toContain('厚度(mm)')
 
-    state.receiveForm = {
-      size: '300 × 200 mm',
-      material: 'PET',
-      thicknessMm: 0.125,
-      location: '底片柜 A-01',
-    }
+    const warning = vi.spyOn(ElMessage, 'warning').mockImplementation((() => undefined) as any)
+    await state.submitReceive()
+    await flushPromises()
+    expect(api.receiveCopy).not.toHaveBeenCalled()
+    expect(warning).toHaveBeenCalledWith(FILM_SIZE_REQUIRED_MESSAGE)
+    expect(state.receiveVisible).toBe(true)
+
+    wrapper.findComponent(FilmSizeInput).vm.$emit('update:modelValue', '300*400')
+    await nextTick()
+    expect(state.receiveForm.size).toBe('300*400')
+    state.receiveForm.material = 'PET'
+    state.receiveForm.thicknessMm = 0.125
+    state.receiveForm.location = '底片柜 A-01'
     await state.submitReceive()
     await flushPromises()
     expect(api.receiveCopy).toHaveBeenCalledTimes(1)
@@ -228,12 +238,13 @@ describe('底片页接真实后端', () => {
     expect(copyId).toBe(5)
     expect(payload).toMatchObject({
       copyNo: 'FC-2612-0001',
-      size: '300 × 200 mm',
+      size: '300*400',
       material: 'PET',
       thicknessMm: 0.125,
       location: '底片柜 A-01',
       expectedRevision: 1,
     })
+    warning.mockRestore()
     wrapper.unmount()
   })
 

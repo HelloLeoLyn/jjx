@@ -1,7 +1,10 @@
+import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import { ArtworkVersionStatusEnum, FilmCopyStatusEnum } from '@/enums/product/film'
 import { FilmPrototypeRequestProgressEnum as Progress } from '@/enums/product/filmPrototype'
+import FilmPrototype from '../FilmPrototype.vue'
 import { addRequest, createPrototypeState, receiveCopies, receivedCount, requestProgress } from '../prototypeData'
+import { FILM_SIZE_REQUIRED_MESSAGE } from '@/components/filmSize'
 
 describe('菲林原型的主数据与申请回片关系', () => {
   it('无版本、无菲林片的菲林仍有完整主档，申请不会自动成为实物', () => {
@@ -55,5 +58,30 @@ describe('菲林原型的主数据与申请回片关系', () => {
     const refreshed = createPrototypeState()
     expect(refreshed.copies).toHaveLength(2)
     expect(requestProgress(refreshed, refreshed.requests[0])).toBe(Progress.PARTIAL)
+  })
+})
+
+describe('菲林原型出片申请尺寸（任务码 dev-20261212-011）', () => {
+  it('尺寸必填，宽高输出规范 `宽*高`', async () => {
+    const wrapper = mount(FilmPrototype)
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    state.openRequest(state.state.films[0])
+    await flushPromises()
+    expect(state.requestDraft.size).toBe('300*200')
+
+    const before = state.state.requests.length
+    state.requestDraft.size = ''
+    state.saveRequest()
+    await flushPromises()
+    expect(state.state.requests).toHaveLength(before)
+    expect(state.toast).toBe(FILM_SIZE_REQUIRED_MESSAGE)
+
+    state.requestDraft.size = '300*400'
+    state.saveRequest()
+    await flushPromises()
+    expect(state.state.requests).toHaveLength(before + 1)
+    expect(state.state.requests[0].size).toBe('300*400')
+    wrapper.unmount()
   })
 })

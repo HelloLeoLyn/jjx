@@ -428,10 +428,7 @@
           /></el-form-item>
         </div>
         <el-form-item label="尺寸" required
-          ><el-input
-            v-model="requestDraft.size"
-            aria-label="菲林片尺寸"
-            placeholder="例如：300 × 200 mm"
+          ><FilmSizeInput v-model="requestDraft.size" aria-label="菲林片尺寸"
         /></el-form-item>
         <el-form-item label="期望回片日" required
           ><el-date-picker
@@ -521,6 +518,8 @@ import {
   receivedCount,
   requestProgress,
 } from './prototypeData'
+import FilmSizeInput from '@/components/FilmSizeInput.vue'
+import { FILM_SIZE_REQUIRED_MESSAGE } from '@/components/filmSize'
 import type { PrototypeFilm, PrototypeRequest } from './prototypeData'
 
 defineOptions({ name: 'FilmPrototype' })
@@ -662,7 +661,7 @@ function openRequest(film: PrototypeFilm, versionId?: number) {
     quantity: 2,
     material: 'PET',
     thickness: 0.125,
-    size: '300 × 200 mm',
+    size: '300*200',
     dueDate: '2026-12-01',
     note: '',
   })
@@ -670,6 +669,7 @@ function openRequest(film: PrototypeFilm, versionId?: number) {
 }
 function saveRequest() {
   if (!selectedFilm.value || !requestDraft.versionId) return notify('请选择菲林版本')
+  if (!requestDraft.size) return notify(FILM_SIZE_REQUIRED_MESSAGE)
   try {
     const request = addRequest(state, {
       ...requestDraft,
