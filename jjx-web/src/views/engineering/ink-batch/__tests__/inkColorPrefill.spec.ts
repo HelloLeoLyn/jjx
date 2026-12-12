@@ -57,6 +57,47 @@ beforeEach(() => {
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
 
 describe('油墨调配页面色号带出', () => {
+  it.each([false, true])('详情带派生字段时编辑/复制=%s保留配方显示，并提交正确版本和来源', async copying => {
+    const detail = {
+      batchId: 9, revision: 4, batchNo: 'INK-2612-0009', tankNo: 'T1', colorNo: 'RED',
+      colorSample: '#C8102E', colorSampleNote: '签样说明', machineType: 'M1', productId: 3,
+      productName: '显示名', totalGrams: 4, location: '旧位置', solvent: '溶剂说明',
+      worker: '原调墨员', mixedDate: '2026-12-01', remainingGrams: 3, status: 'AVAILABLE',
+      sourceType: InkSourceTypeEnum.WORK_SPEC.value, sourceId: 15, sourceNo: 'SPEC-15', sourceProcess: '丝印',
+      materials: [{ materialId: 11, name: '红墨', weight: 1, percentage: 25 }, { name: '白墨', weight: 3, percentage: 75 }],
+    }
+    mocks.detail.mockResolvedValue({ data: detail })
+    mocks.update.mockResolvedValue({ data: {} })
+    const w = render(); const s = state(w)
+    await s.open({ batchId: 9 } as any, false, copying); await flushPromises()
+    expect(s.form.materials[0].percentage).toBe(25)
+    expect(s.form.materials.map((row: any) => row.weight)).toEqual([1, 3])
+    if (copying) {
+      expect(s.form.expectedRevision).toBeUndefined()
+      expect(s.currentBatchNo).toBe('')
+      s.form.tankNo = 'T2'
+    } else {
+      expect(s.form.expectedRevision).toBe(4)
+      s.form.reason = '修正剩余量'
+    }
+    await s.save()
+    const sent = copying ? mocks.create.mock.calls[0][0] : mocks.update.mock.calls[0][1]
+    expect(sent).toMatchObject({
+      colorSample: '#C8102E', colorSampleNote: '签样说明', sourceId: 15, sourceNo: 'SPEC-15',
+      materials: detail.materials,
+    })
+    if (copying) {
+      expect(mocks.update).not.toHaveBeenCalled()
+      expect(sent).toMatchObject({ tankNo: 'T2', worker: '张三', remainingGrams: 0 })
+      expect(sent.expectedRevision).toBeUndefined()
+    } else {
+      expect(mocks.create).not.toHaveBeenCalled()
+      expect(mocks.update).toHaveBeenCalledWith(9, expect.objectContaining({ expectedRevision: 4, reason: '修正剩余量' }))
+    }
+    expect(mocks.message.error).not.toHaveBeenCalled()
+    expect(mocks.message.success).toHaveBeenCalledWith('调配记录已保存')
+  })
+
   it('色号查色位于新建调配右侧，点击仅打开独立弹窗', async () => {
     const w = render(); await flushPromises()
     const buttons = w.findAll('button')
@@ -206,12 +247,12 @@ describe('油墨调配页面色号带出', () => {
   })
 
   it('油墨位置下拉列出最近使用并支持手输新位置，保存不再带旧存放位置', async () => {
-    const w = render(); const s = state(w); await s.open()
-    const items: any[] = []
-    await s.searchLocations('A', (rows: any[]) => items.push(...rows))
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    const selector = w.findComponent({ name: 'StorageLocationSelect' })
     expect(mocks.locations).toHaveBeenCalled()
-    expect(items.map(item => item.value)).toEqual(['A-1 油墨柜'])
-    Object.assign(s.form, { colorNo: 'C1', tankNo: '新位置C-3', worker: '测试员', mixedDate: '2026-12-03' })
+    expect(selector.props('candidates')).toEqual(['A-1 油墨柜', 'B-2 层板'])
+    selector.vm.$emit('update:modelValue', '新位置C-3')
+    Object.assign(s.form, { colorNo: 'C1', worker: '测试员', mixedDate: '2026-12-03' })
     await s.save()
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ tankNo: '新位置C-3' }))
     expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('location')

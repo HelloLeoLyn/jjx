@@ -154,7 +154,9 @@ function todayText() {
 function currentOperator() {
   return user.nickName || user.userName || ''
 }
-const empty = (): InkBatchSave => ({ tankNo: '', colorNo: '', colorSample: '', colorSampleNote: '', machineType: '', productId: null, sourceType: undefined, sourceId: undefined, sourceNo: '', sourceProcess: '', solvent: '', worker: currentOperator(), mixedDate: todayText(), remainingGrams: 0, status: InkBatchStatusEnum.AVAILABLE.value, materials: [{ name: '', weight: 1 }] })
+/** 编辑表单保留服务端百分比显示；API提交时仅提取原料写入字段。 */
+type InkBatchForm = Omit<InkBatchSave, 'materials'> & { materials: InkMaterial[] }
+const empty = (): InkBatchForm => ({ tankNo: '', colorNo: '', colorSample: '', colorSampleNote: '', machineType: '', productId: null, sourceType: undefined, sourceId: undefined, sourceNo: '', sourceProcess: '', solvent: '', worker: currentOperator(), mixedDate: todayText(), remainingGrams: 0, status: InkBatchStatusEnum.AVAILABLE.value, materials: [{ name: '', weight: 1 }] })
 const form = ref(empty()), rows = ref<InkBatch[]>([]), history = ref<NonNullable<InkBatch['history']>>([])
 const productOptions = ref<ProductItem[]>([]), productLoading = ref(false)
 const route = useRoute()
