@@ -128,7 +128,7 @@ beforeEach(() => {
     data: [
       { code: 'ENGINEERING_DOC', name: '工程技术资料' },
       { code: 'ENG_STR', name: '结构图', parentCode: 'ENGINEERING_DOC', isActive: 1 },
-      { code: 'ENG_DIE', name: '刀模图', parentCode: 'ENGINEERING_DOC', isActive: 1 },
+      { code: 'ENG_DIE', name: '刀模图', parentCode: 'ENGINEERING_DOC', isActive: 1, sources: ['engineering_die'] },
       {
         code: 'ENG_PNL_PM',
         name: '印刷主图·面板',
@@ -152,10 +152,11 @@ describe('工程图片记录行内维护', () => {
     const rows = wrapper.findAll('.el-table__row')
     expect(rows).toHaveLength(2)
     // ElTableColumn 会额外渲染一份隐式列模板，按行取组件避免误判。
-    const typeSelectors = rows.map((row) => row.findComponent(EngineeringImageTypeSelect))
-    expect(typeSelectors[0].exists()).toBe(true)
-    expect(typeSelectors[0].props('disabled')).toBe(false)
-    expect(typeSelectors[1].props('disabled')).toBe(true)
+    expect(rows[0].findComponent(EngineeringImageTypeSelect).exists()).toBe(true)
+    expect(rows[0].findComponent(EngineeringImageTypeSelect).props('disabled')).toBe(false)
+    // 刀模台账行不在 work_spec 可编辑集合：显示中文类型名，不再置灰下拉显示 ENG_DIE 编码。
+    expect(rows[1].findComponent(EngineeringImageTypeSelect).exists()).toBe(false)
+    expect(rows[1].text()).toContain('刀模图')
     // 只有作业规范行有打印勾选；刀模行是「—」。
     expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(1)
     expect(wrapper.findAll('.print-state').map((cell) => cell.text())).toEqual(['—'])
@@ -173,6 +174,7 @@ describe('工程图片记录行内维护', () => {
       documentType: 'ENG_PNL_PM',
     })
     expect(mocks.list).toHaveBeenCalledTimes(2)
+    expect(wrapper.emitted('updated')).toBeTruthy()
   })
 
   it('切换打印立即保存该附件并刷新列表', async () => {
@@ -182,6 +184,7 @@ describe('工程图片记录行内维护', () => {
     await flushPromises()
     expect(mocks.saveMeta).toHaveBeenCalledWith(2, { attachmentId: 11, print: false })
     expect(mocks.list).toHaveBeenCalledTimes(2)
+    expect(wrapper.emitted('updated')).toBeTruthy()
   })
 
   it('无维护权限时不渲染可编辑控件，打印只读显示是/否', async () => {

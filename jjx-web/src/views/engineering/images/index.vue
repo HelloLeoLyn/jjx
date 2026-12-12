@@ -237,9 +237,14 @@
                         :disabled="savingAttachmentId === row.attachmentId"
                         @update:model-value="(value) => changeDocumentType(row, value)"
                       />
-                      <!-- 有维护权限但该行不能就地改（台账来源/不在草稿清单）：保留下拉形态置灰。 -->
+                      <!-- 有维护权限但该行不能就地改（台账来源/不在草稿清单）：保留下拉形态置灰；
+                           类型不在可编辑集合里时直接用中文标签，避免显示 ENG_* 编码。 -->
                       <EngineeringImageTypeSelect
-                        v-else-if="canEditRecords && editableTypes.length"
+                        v-else-if="
+                          canEditRecords &&
+                          editableTypes.length &&
+                          editableTypes.some((type) => type.code === row.documentType)
+                        "
                         :model-value="row.documentType || ''"
                         :types="editableTypes"
                         :available-groups="availableGroups"
@@ -247,7 +252,9 @@
                         placeholder="未分类"
                         disabled
                       />
-                      <el-tag v-else size="small" type="info">{{ row.documentTypeLabel }}</el-tag>
+                      <el-tag v-else size="small" type="info">{{
+                        row.documentTypeLabel || '未分类'
+                      }}</el-tag>
                     </template>
                   </el-table-column>
                   <el-table-column label="是否打印" width="86" align="center">
@@ -619,6 +626,8 @@ async function changeDocumentType(row: EngineeringImage, value: string | null | 
     })
     ElMessage.success('资料类型已保存')
     await loadImages(imagePage.value)
+    // 即时保存没有「保存」按钮：通知外层重跑 precheck，否则页签校验提示一直是旧值（dev-20261212-003）。
+    emit('updated')
   } catch (error) {
     ElMessage.error(errorText(error, '资料类型保存失败'))
   } finally {
@@ -635,6 +644,7 @@ async function changePrint(row: EngineeringImage, value: boolean) {
     })
     ElMessage.success(value ? '已加入打印清单' : '已移出打印清单')
     await loadImages(imagePage.value)
+    emit('updated')
   } catch (error) {
     ElMessage.error(errorText(error, '打印标记保存失败'))
   } finally {
