@@ -171,6 +171,60 @@ public class EngineeringImageService {
         return result;
     }
 
+    /**
+     * 工程图片页签检查项（dev-20261212-005）：只算类型规则，不拼图片列表。
+     * 单项保存后前端用返回值局部替换，避免每次都跑全量 precheck。
+     */
+    public List<Map<String, Object>> atlasChecks(Long productId) {
+        Map<String, Object> product = query.product(productId);
+        if (product == null) return List.of();
+        List<String> warnings = new ArrayList<>();
+        List<String> types = imageTypes(productId, product);
+        List<String> blockers = missingRequired(query.documentTypes(), types, productId,
+                hasDies(productId, product), hasStyles(productId), warnings);
+        List<Map<String, Object>> checks = new ArrayList<>();
+        for (String name : blockers) checks.add(atlasCheck("atlas.required", "blocker", name));
+        for (String name : warnings) checks.add(atlasCheck("atlas.optional", "warning", name));
+        return checks;
+    }
+
+    private static Map<String, Object> atlasCheck(String key, String severity, String message) {
+        Map<String, Object> check = new LinkedHashMap<>();
+        check.put("key", key);
+        check.put("severity", severity);
+        check.put("message", message);
+        return check;
+    }
+
+    /** 轻量图片类型集合：引用里的图片类型 + 刀模图/菲林/样式图三种来源的存在标记。 */
+    private List<String> imageTypes(Long productId, Map<String, Object> product) {
+        Set<String> types = new LinkedHashSet<>();
+        for (Map<String, Object> ref : query.refs(productId)) {
+            String type = Objects.toString(ref.get("documentType"), "");
+            if (type.isBlank()) continue;
+            if (!isImage(Objects.toString(ref.get("fileType"), ""), Objects.toString(ref.get("fileName"), ""))) continue;
+            types.add(type);
+        }
+        if (hasDies(productId, product)) types.add(TYPE_DIE);
+        if (hasStyles(productId)) types.add(TYPE_STYLE);
+        if (hasFilms(productId)) types.add(TYPE_FILM);
+        return new ArrayList<>(types);
+    }
+
+    private boolean hasDies(Long productId, Map<String, Object> product) {
+        return !query.dies(productId, Objects.toString(product.get("machineModel"), "")).isEmpty();
+    }
+
+    private boolean hasStyles(Long productId) {
+        return !query.styles(productId).isEmpty();
+    }
+
+    private boolean hasFilms(Long productId) {
+        List<Long> styleIds = query.styles(productId).stream()
+                .map(style -> number(style.get("styleId"))).filter(Objects::nonNull).toList();
+        return !query.films(styleIds).isEmpty();
+    }
+
     /** 定版附件清单使用工程图片页同一汇集规则，完整读取分页结果。 */
     public List<EngineeringImageVO> allImages(Long productId) {
         List<EngineeringImageVO> images = new ArrayList<>();

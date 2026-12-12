@@ -583,17 +583,14 @@ public class ProductWorkSpecVersionService {
     }
 
     private Map<String, List<String>> engineeringImageCheck(Long productId) {
-        // 与工程图片页使用同一份产品图片汇集结果；仅图片计入，PDF 等附件不替代必需图。
-        @SuppressWarnings("unchecked")
-        Map<String, Object> imageData = engineeringImages.list(productId, null, null, null, 1, 1);
-        @SuppressWarnings("unchecked")
-        List<String> required = (List<String>) imageData.get("missingRequired");
-        @SuppressWarnings("unchecked")
-        List<String> optional = (List<String>) imageData.get("missingOptional");
+        // 轻量口径（dev-20261212-005）：只算类型规则，不拼图片列表；文案保持原样。
         List<String> blockers = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
-        for (String name : required) blockers.add("缺少必需工程图片：" + name);
-        for (String name : optional) warnings.add("尚无" + name + "，可继续提交定版");
+        for (Map<String, Object> check : engineeringImages.atlasChecks(productId)) {
+            String message = Objects.toString(check.get("message"), "");
+            if ("blocker".equals(check.get("severity"))) blockers.add("缺少必需工程图片：" + message);
+            else warnings.add("尚无" + message + "，可继续提交定版");
+        }
         return Map.of("blockers", blockers, "warnings", warnings);
     }
 

@@ -75,8 +75,7 @@ class ProductWorkSpecVersionReviewTest {
                 versionMapper, itemMapper, docsetSnapshotService, attachmentRefMapper, json,
                 mock(EngineeringRoutingItemMapper.class));
         ReflectionTestUtils.setField(service, "draftService", draftService);
-        when(images.list(anyLong(), any(), any(), any(), any(), any())).thenReturn(Map.of(
-                "missingRequired", List.of(), "missingOptional", List.of("爆炸图")));
+        when(images.atlasChecks(anyLong())).thenReturn(List.of(atlasCheck("warning", "爆炸图")));
         ReflectionTestUtils.setField(service, "engineeringImages", images);
     }
 
@@ -151,8 +150,8 @@ class ProductWorkSpecVersionReviewTest {
         stubSubmitBase(true);
         String raw = draftRaw(false);
         when(workSpecMapper.read(3L)).thenReturn(raw);
-        when(images.list(anyLong(), any(), any(), any(), any(), any())).thenReturn(Map.of(
-                "missingRequired", List.of("正视图"), "missingOptional", List.of("爆炸图")));
+        when(images.atlasChecks(anyLong())).thenReturn(List.of(
+                atlasCheck("blocker", "正视图"), atlasCheck("warning", "爆炸图")));
 
         Map<String, Object> check = service.precheck(3L);
         assertTrue(((List<?>) check.get("blockers")).toString().contains("正视图"));
@@ -272,10 +271,7 @@ class ProductWorkSpecVersionReviewTest {
     void precheckDoesNotRequireCustomerSourceImage() {
         stubSubmitBase(true);
         when(workSpecMapper.read(3L)).thenReturn(draftRaw(false));
-        when(images.list(anyLong(), any(), any(), any(), any(), any())).thenReturn(Map.of(
-                "missingRequired", List.of(),
-                "missingOptional", List.of(),
-                "imageTypes", List.of("STRUCTURE_DRAWING")));
+        when(images.atlasChecks(anyLong())).thenReturn(List.of());
 
         Map<String, Object> check = service.precheck(3L);
         var checks = (com.fasterxml.jackson.databind.node.ArrayNode) check.get("checks");
@@ -318,9 +314,7 @@ class ProductWorkSpecVersionReviewTest {
     void precheckShowsDieDesignGroupAsWarning() {
         stubSubmitBase(true);
         when(workSpecMapper.read(3L)).thenReturn(draftRaw(false));
-        when(images.list(anyLong(), any(), any(), any(), any(), any())).thenReturn(Map.of(
-                "missingRequired", List.of(),
-                "missingOptional", List.of("刀模设计组内图片至少一张")));
+        when(images.atlasChecks(anyLong())).thenReturn(List.of(atlasCheck("warning", "刀模设计组内图片至少一张")));
 
         Map<String, Object> check = service.precheck(3L);
 
@@ -366,6 +360,14 @@ class ProductWorkSpecVersionReviewTest {
         assertEquals(4, basis.size());
         assertTrue((Boolean) basis.get(0).get("changed"), "BOM 两版不同");
         assertFalse((Boolean) basis.get(1).get("changed"), "工艺路线两版相同");
+    }
+
+    private Map<String, Object> atlasCheck(String severity, String message) {
+        Map<String, Object> check = new java.util.LinkedHashMap<>();
+        check.put("key", "blocker".equals(severity) ? "atlas.required" : "atlas.optional");
+        check.put("severity", severity);
+        check.put("message", message);
+        return check;
     }
 
     private ProductWorkSpecItem item(String type, String json) {

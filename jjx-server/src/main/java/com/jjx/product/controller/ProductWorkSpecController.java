@@ -31,6 +31,8 @@ public class ProductWorkSpecController {
     private final ProductWorkSpecChangeService changes;
     private final TraceService traceService;
     private final com.jjx.product.query.ScreenFrameLocationQuery frameLocations;
+    private final com.jjx.engineering.image.EngineeringImageService images;
+    private final com.fasterxml.jackson.databind.ObjectMapper json;
 
     @GetMapping("/frame-locations")
     @SaCheckLogin
@@ -101,7 +103,10 @@ public class ProductWorkSpecController {
     @PutMapping({"/attachments/meta", "/attachments/print"})
     @SaCheckPermission(value = {"engineering:spec:edit", "engineering:drawing:edit"}, mode = SaMode.OR)
     public Result<ObjectNode> saveAttachmentMeta(@PathVariable Long productId, @Validated @RequestBody AttachmentMetaDTO dto) {
-        return Result.success(service.saveImageAttachmentMeta(productId, dto.attachmentId(), dto.documentType(), dto.print()));
+        ObjectNode data = service.saveImageAttachmentMeta(productId, dto.attachmentId(), dto.documentType(), dto.print());
+        // 单项保存顺带返回工程图片页签检查项（dev-20261212-005）：前端局部替换，不跑全量 precheck。
+        data.set("atlasChecks", json.valueToTree(images.atlasChecks(productId)));
+        return Result.success(data);
     }
     public record AttachmentMetaDTO(@NotNull Long attachmentId, @Size(max = 100) String documentType, Boolean print) {}
 

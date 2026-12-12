@@ -177,6 +177,32 @@ class EngineeringImageServiceTest {
         assertEquals(List.of(), result.get("missingOptional"));
     }
 
+    /** dev-20261212-005：单项保存用 atlasChecks 只算图片规则，不拼图片列表。 */
+    @Test
+    void atlasChecksReturnsOnlyImageRulesFromLightweightData() {
+        EngineeringImageQuery query = mock(EngineeringImageQuery.class);
+        when(query.product(7L)).thenReturn(Map.of("productId", 7L, "productCode", "P7", "machineModel", "M1"));
+        Map<String, Object> panelRule = rule("ENG_PNL_PM", "印刷主图·面板", 10, "WARNING", "PRINT_SPEC", "面板");
+        panelRule.put("subTypeName", "印刷主图");
+        when(query.documentTypes()).thenReturn(List.of(
+                rule("ENG_STR", "结构图", 8, "REQUIRED", "WORK_SPEC", null), panelRule));
+        when(query.routeCategories(7L)).thenReturn(List.of("PANEL"));
+        when(query.refs(7L)).thenReturn(List.of(
+                Map.of("attachmentId", 1L, "documentType", "ENG_STR",
+                        "refSource", "work_spec", "fileName", "结构图.png", "fileType", "image/png")));
+        when(query.styles(7L)).thenReturn(List.of());
+        when(query.films(List.of())).thenReturn(List.of());
+        EngineeringImageService service = new EngineeringImageService(query,
+                mock(ProductWorkSpecMapper.class), new ObjectMapper());
+
+        List<Map<String, Object>> checks = service.atlasChecks(7L);
+
+        assertEquals(1, checks.size());
+        assertEquals("atlas.optional", checks.get(0).get("key"));
+        assertEquals("warning", checks.get(0).get("severity"));
+        assertEquals("面板·印刷主图", checks.get(0).get("message"));
+    }
+
     /** dev-20261211-022：作业规范来源读草稿清单 print，其它来源为 null。 */
     @Test
     @SuppressWarnings("unchecked")
