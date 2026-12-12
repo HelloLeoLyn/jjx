@@ -37,29 +37,29 @@
         />
       </el-tooltip>
 
-      <!-- 开始执行按钮 -->
-      <el-tooltip content="开始执行" placement="top" v-if="order.canStart">
-        <el-button
-          type="warning"
-          size="small"
-          icon="VideoPlay"
-          v-hasPermi="['production:operation-execution:edit']"
-          circle
-          @click="handleStart"
-        />
-      </el-tooltip>
+      <!-- 开始执行：高频主操作，图标+文字 -->
+      <el-button
+        v-if="order.canStart"
+        type="warning"
+        size="small"
+        icon="VideoPlay"
+        v-hasPermi="['production:operation-execution:edit']"
+        @click="handleStart"
+      >
+        开始执行
+      </el-button>
 
-      <!-- 完成按钮 -->
-      <el-tooltip content="完成工单" placement="top" v-if="order.canComplete">
-        <el-button
-          type="success"
-          size="small"
-          icon="CircleCheck"
-          v-hasPermi="['production:operation-execution:edit']"
-          circle
-          @click="handleComplete"
-        />
-      </el-tooltip>
+      <!-- 完成工单：高频主操作，图标+文字 -->
+      <el-button
+        v-if="order.canComplete"
+        type="success"
+        size="small"
+        icon="CircleCheck"
+        v-hasPermi="['production:operation-execution:edit']"
+        @click="handleComplete"
+      >
+        完成工单
+      </el-button>
 
       <!-- 生成领料单（2026-08-18：从下拉菜单提为行内按钮，高频操作） -->
       <el-tooltip
@@ -69,10 +69,7 @@
             : '生成领料单'
         "
         placement="top"
-        v-if="
-          order.orderType === OrderType.WORK_ORDER &&
-          materialPickOrderStatuses.includes(Number(order.orderStatus))
-        "
+        v-if="isWorkOrder && materialPickOrderStatuses.includes(Number(order.orderStatus))"
       >
         <el-button
           type="warning"
@@ -88,100 +85,106 @@
         <el-button type="info" size="small" icon="Printer" circle @click="handlePrintMaterial" />
       </el-tooltip>
 
+      <!-- 草稿/待审核：下一步动作直接放行内，不再藏进「更多」 -->
+      <el-button
+        v-if="canSubmitReview"
+        type="primary"
+        size="small"
+        @click="openPreview('production.submitReview')"
+      >
+        提交审核
+      </el-button>
+      <el-button
+        v-if="canApprove"
+        type="success"
+        size="small"
+        @click="openPreview('production.approve')"
+      >
+        审核通过
+      </el-button>
+      <el-button
+        v-if="canReject"
+        type="danger"
+        size="small"
+        plain
+        @click="openPreview('production.reject')"
+      >
+        驳回
+      </el-button>
+
       <!-- 更多操作 -->
-      <el-dropdown @command="handleMoreActionCommand">
+      <el-dropdown popper-class="order-more-menu" @command="handleMoreActionCommand">
         <el-button size="small" circle>
           <el-icon><More /></el-icon>
         </el-button>
         <template #dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item
-              command="material-calculation"
-              v-if="String(order.orderType).toUpperCase() === OrderType.WORK_ORDER.toUpperCase() && hasPermi(['production:order:view'])"
-            >
+            <!-- 生产执行：工单专属，按阶段显示；终态保留但禁用并说明原因 -->
+            <el-dropdown-item v-if="showExecutionGroup" disabled class="menu-group-title">
+              生产执行
+            </el-dropdown-item>
+            <el-dropdown-item v-if="showMaterialCalculation" command="material-calculation">
               <el-icon><DataAnalysis /></el-icon>
               用料计算
             </el-dropdown-item>
-            <el-dropdown-item
-              command="print-work-spec"
-              v-if="order.orderType === OrderType.WORK_ORDER && hasPermi(['production:order:view'])"
-            >
-              <el-icon><Printer /></el-icon>
+            <el-dropdown-item v-if="showPrintWorkSpec" command="print-work-spec">
+              <el-icon><Document /></el-icon>
               打印作业规范
             </el-dropdown-item>
             <el-dropdown-item
+              v-if="showWorkSpecUsage"
               command="work-spec-usage"
-              v-if="order.orderType === OrderType.WORK_ORDER && hasPermi(['production:order:edit'])"
+              :disabled="!!workSpecDisabledReason"
+              :title="workSpecDisabledReason || undefined"
             >
               <el-icon><Switch /></el-icon>
-              换版登记
+              作业规范换版
             </el-dropdown-item>
             <el-dropdown-item
-              command="submit-review"
-              v-if="
-                order.orderStatus === ProductionOrderStatusEnum.DRAFT.value &&
-                hasPermi(['production:order:edit'])
-              "
-            >
-              <el-icon><Promotion /></el-icon>
-              提交审核
-            </el-dropdown-item>
-            <el-dropdown-item
-              command="approve"
-              v-if="
-                order.orderStatus === ProductionOrderStatusEnum.PENDING_APPROVAL.value &&
-                hasPermi(['production:order:edit'])
-              "
-            >
-              <el-icon><Check /></el-icon>
-              审核通过
-            </el-dropdown-item>
-            <el-dropdown-item
-              command="reject"
-              v-if="
-                order.orderStatus === ProductionOrderStatusEnum.PENDING_APPROVAL.value &&
-                hasPermi(['production:order:edit'])
-              "
-            >
-              <el-icon><CloseBold /></el-icon>
-              审核驳回
-            </el-dropdown-item>
-            <el-dropdown-item
+              v-if="showSupplementMaterial"
               command="supplement-material"
-              v-if="order.orderType === OrderType.WORK_ORDER && hasPermi(['inventory:outbound:supplement'])"
+              :disabled="!!supplementDisabledReason"
+              :title="supplementDisabledReason || undefined"
             >
               <el-icon><Box /></el-icon>
-              申请补料（超耗/报废补产）
+              <span class="menu-item-text">
+                申请补料
+                <span class="menu-item-desc">超耗 / 报废补产</span>
+              </span>
             </el-dropdown-item>
-            <el-dropdown-item command="copy" v-if="hasPermi(['production:order:add'])">
-              <el-icon><CopyDocument /></el-icon>
-              复制订单
-            </el-dropdown-item>
+
+            <!-- 单据与查看 -->
             <el-dropdown-item
-              command="cancel"
-              v-if="order.canCancel && hasPermi(['production:order:edit'])"
+              disabled
+              class="menu-group-title"
+              :divided="showExecutionGroup"
             >
-              <el-icon><CircleClose /></el-icon>
-              取消订单
-            </el-dropdown-item>
-            <el-dropdown-item command="export" v-if="hasPermi(['production:order:export'])">
-              <el-icon><Download /></el-icon>
-              导出订单
+              单据与查看
             </el-dropdown-item>
             <el-dropdown-item command="print">
               <el-icon><Printer /></el-icon>
-              打印订单
+              打印制造指令单
             </el-dropdown-item>
-            <el-dropdown-item command="trace">
+            <el-dropdown-item
+              command="trace"
+              :disabled="!hasTrace"
+              :title="hasTrace ? undefined : '暂无流水记录'"
+            >
               <el-icon><Connection /></el-icon>
               查看流水
             </el-dropdown-item>
-            <el-dropdown-item
-              divided
-              command="delete"
-              v-if="canDelete"
-              v-hasPermi="['production:order:delete']"
-            >
+
+            <!-- 状态变更：取消保留红色 + 独立分组 -->
+            <el-dropdown-item v-if="showCancel" disabled class="menu-group-title" divided>
+              状态变更
+            </el-dropdown-item>
+            <el-dropdown-item v-if="showCancel" command="cancel" class="danger-item">
+              <el-icon><CircleClose /></el-icon>
+              取消订单
+            </el-dropdown-item>
+
+            <!-- 危险操作：单独分隔、红色 -->
+            <el-dropdown-item divided command="delete" v-if="canDeleteOrder" class="danger-item">
               <el-icon><Delete /></el-icon>
               删除订单
             </el-dropdown-item>
@@ -207,17 +210,16 @@ import { computed, ref } from 'vue'
 import { hasPermi } from '@/directives'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  More,
-  CopyDocument,
-  Download,
-  Printer,
-  Clock,
   Box,
-  Promotion,
-  Check,
-  CloseBold,
-  Tickets,
+  CircleClose,
+  Connection,
+  DataAnalysis,
+  Delete,
+  Document,
+  More,
+  Printer,
   Switch,
+  Tickets,
 } from '@element-plus/icons-vue'
 import OperationPreviewDialog from '@/components/OperationPreviewDialog/index.vue'
 import { getOperation } from '@/components/OperationPreviewDialog/registry'
@@ -254,12 +256,81 @@ const emit = defineEmits<{
 }>()
 
 // 计算属性
+const orderStatus = computed(() => Number(props.order.orderStatus))
+const isWorkOrder = computed(
+  () => String(props.order.orderType || '').toUpperCase() === OrderType.WORK_ORDER.toUpperCase()
+)
+const terminalStatuses: number[] = [
+  ProductionOrderStatusEnum.COMPLETED.value,
+  ProductionOrderStatusEnum.CANCELLED.value,
+  ProductionOrderStatusEnum.CLOSED.value,
+]
+const isTerminal = computed(() => terminalStatuses.includes(orderStatus.value))
+const terminalLabel = computed(() => {
+  switch (orderStatus.value) {
+    case ProductionOrderStatusEnum.COMPLETED.value:
+      return '已完成'
+    case ProductionOrderStatusEnum.CANCELLED.value:
+      return '已取消'
+    case ProductionOrderStatusEnum.CLOSED.value:
+      return '已关闭'
+    default:
+      return ''
+  }
+})
+
+const canSubmitReview = computed(
+  () =>
+    orderStatus.value === ProductionOrderStatusEnum.DRAFT.value &&
+    hasPermi(['production:order:edit'])
+)
+const canApprove = computed(
+  () =>
+    orderStatus.value === ProductionOrderStatusEnum.PENDING_APPROVAL.value &&
+    hasPermi(['production:order:edit'])
+)
+const canReject = canApprove
+
+const hasTrace = computed(() => Boolean((props.order as any).traceId))
+
 const canDelete = computed(() => {
   return (
-    props.order.orderStatus === ProductionOrderStatusEnum.DRAFT.value ||
-    props.order.orderStatus === ProductionOrderStatusEnum.CANCELLED.value
+    orderStatus.value === ProductionOrderStatusEnum.DRAFT.value ||
+    orderStatus.value === ProductionOrderStatusEnum.CANCELLED.value
   )
 })
+const canDeleteOrder = computed(() => canDelete.value && hasPermi(['production:order:delete']))
+
+// 菜单显隐：类型不适用直接隐藏；阶段不适用（终态）保留禁用项并给原因
+const showMaterialCalculation = computed(
+  () => isWorkOrder.value && hasPermi(['production:order:view'])
+)
+const showPrintWorkSpec = computed(
+  () => isWorkOrder.value && hasPermi(['production:order:view'])
+)
+const showWorkSpecUsage = computed(
+  () => isWorkOrder.value && hasPermi(['production:order:edit'])
+)
+const showSupplementMaterial = computed(
+  () => isWorkOrder.value && hasPermi(['inventory:outbound:supplement'])
+)
+const showExecutionGroup = computed(
+  () =>
+    showMaterialCalculation.value ||
+    showPrintWorkSpec.value ||
+    showWorkSpecUsage.value ||
+    showSupplementMaterial.value
+)
+const showCancel = computed(
+  () => props.order.canCancel && !isTerminal.value && hasPermi(['production:order:edit'])
+)
+
+const workSpecDisabledReason = computed(() =>
+  terminalLabel.value ? `${terminalLabel.value}工单不可换版` : ''
+)
+const supplementDisabledReason = computed(() =>
+  terminalLabel.value ? `${terminalLabel.value}工单不可补料` : ''
+)
 
 // 操作预览器状态
 const previewVisible = ref(false)
@@ -288,17 +359,13 @@ function handlePreviewSuccess() {
 }
 
 // 方法
-const handleView = () => {
-  emit('view')
+const handleEdit = () => {
+  emit('edit')
 }
 
 // P4-C：生产履历（只读时间线）
 const handleProductionTrace = () => {
   emit('production-trace', props.order)
-}
-
-const handleEdit = () => {
-  emit('edit')
 }
 
 const handleConvert = () => {
@@ -325,10 +392,6 @@ const handleComplete = () => {
   openPreview('production.complete')
 }
 
-const handleCancel = () => {
-  openPreview('production.cancel')
-}
-
 // 2026-08-18：生成领料单提为行内按钮（原下拉菜单）
 const handlePickMaterial = () => {
   emit('more-action', 'pick-material')
@@ -343,18 +406,11 @@ const handleDelete = () => {
 }
 
 const handleMoreActionCommand = (command: string) => {
-  if (command === 'submit-review') {
-    openPreview('production.submitReview')
-  } else if (command === 'approve') {
-    openPreview('production.approve')
-  } else if (command === 'reject') {
-    openPreview('production.reject')
-  } else if (command === 'delete') {
+  if (command === 'delete') {
     handleDelete()
   } else if (command === 'trace') {
     emit('trace', props.order)
   } else if (command === 'cancel') {
-    // 2026-08-18：取消订单从行内移入下拉菜单
     openPreview('production.cancel')
   } else if (command === 'print-work-spec') {
     handlePrintWorkSpec()
@@ -368,13 +424,17 @@ function handlePrintWorkSpec() {
   const versionId = Number((props.order as any).workSpecVersionId || 0)
   if (!versionId) {
     ElMessageBox.alert(
-      '该工单未绑定作业规范版本，历史未知——请先补版本（换版登记）后再打印。',
+      '该工单未绑定作业规范版本，历史未知——请先补版本（作业规范换版）后再打印。',
       '打印作业规范',
-      { confirmButtonText: '知道了', type: 'warning' },
+      { confirmButtonText: '知道了', type: 'warning' }
     )
     return
   }
-  const params = new URLSearchParams({ versionId: String(versionId), orderId: String(props.order.orderId), print: '1' })
+  const params = new URLSearchParams({
+    versionId: String(versionId),
+    orderId: String(props.order.orderId),
+    print: '1',
+  })
   if (props.order.productCode) params.set('productCode', props.order.productCode)
   if (props.order.productName) params.set('productName', props.order.productName)
   window.open(`/print/product-spec/${props.order.productId}?${params.toString()}`, '_blank')
@@ -385,5 +445,37 @@ function handlePrintWorkSpec() {
 .table-actions {
   display: flex;
   align-items: center;
+}
+</style>
+
+<style>
+/* 下拉菜单挂到 body，样式需全局作用域（popper-class 隔离命名） */
+.order-more-menu .menu-group-title {
+  padding: 4px 16px;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--el-text-color-secondary);
+  cursor: default;
+}
+.order-more-menu .menu-group-title:hover {
+  background: transparent;
+}
+.order-more-menu .menu-item-text {
+  display: inline-flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.order-more-menu .menu-item-desc {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+}
+.order-more-menu .danger-item,
+.order-more-menu .danger-item .el-icon {
+  color: var(--el-color-danger);
+}
+.order-more-menu .el-dropdown-menu__item.is-disabled {
+  pointer-events: auto;
+  cursor: not-allowed;
 }
 </style>

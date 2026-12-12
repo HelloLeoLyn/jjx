@@ -30,10 +30,6 @@
               <el-icon><CircleClose /></el-icon>
               批量取消
             </el-dropdown-item>
-            <el-dropdown-item divided command="delete" v-if="canBatchDelete">
-              <el-icon><Delete /></el-icon>
-              批量删除
-            </el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
@@ -53,7 +49,13 @@
 
       <el-button icon="Download" @click="handleExport"> 导出 </el-button>
 
-      <el-button icon="Printer" @click="handleBatchPrint">打印指令单</el-button>
+      <el-button
+        icon="Printer"
+        :disabled="selectedRows.length === 0"
+        @click="handleBatchPrint"
+      >
+        打印制造指令单
+      </el-button>
     </el-space>
 
     <div class="selection-info" v-if="selectedRows.length > 0">
@@ -70,7 +72,6 @@ import {
   VideoPlay,
   CircleCheck,
   CircleClose,
-  Delete,
 } from '@element-plus/icons-vue'
 import type { ProductionOrderVO } from '@/types/production/order'
 import { ProductionOrderStatusEnum } from '@/enums/production/WorkOrderEnum'
@@ -119,11 +120,6 @@ const canBatchComplete = computed(() => {
 const canBatchCancel = computed(() => {
   if (props.selectedRows.length === 0) return false
   return props.selectedRows.every((row) => row.orderStatus !== ProductionOrderStatusEnum.COMPLETED.value && row.orderStatus !== ProductionOrderStatusEnum.CANCELLED.value)
-})
-
-const canBatchDelete = computed(() => {
-  if (props.selectedRows.length === 0) return false
-  return props.selectedRows.every((row) => row.orderStatus === ProductionOrderStatusEnum.DRAFT.value || row.orderStatus === ProductionOrderStatusEnum.CANCELLED.value)
 })
 
 // 方法

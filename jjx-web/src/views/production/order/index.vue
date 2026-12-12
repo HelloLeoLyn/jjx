@@ -784,12 +784,6 @@ const handleMoreAction = (order: ProductionOrderVO, command: string) => {
         query: { orderNo: order.orderNo, orderId: String(order.orderId) },
       })
       break
-    case 'copy':
-      handleCopyOrder(order)
-      break
-    case 'export':
-      handleExportOrder(order)
-      break
     case 'print':
       handlePrintOrder(order)
       break
@@ -862,14 +856,6 @@ function handleOpenMaterialCalculation() {
     path: '/production-material/calculation',
     query: { orderNo: currentOrder.orderNo, orderId: String(currentOrder.orderId) },
   })
-}
-
-const handleCopyOrder = (order: any) => {
-  ElMessage.info(`复制订单 ${order.orderNo}`)
-}
-
-const handleExportOrder = (order: any) => {
-  ElMessage.info(`导出订单 ${order.orderNo}`)
 }
 
 const handlePrintOrder = (order: any) => {
