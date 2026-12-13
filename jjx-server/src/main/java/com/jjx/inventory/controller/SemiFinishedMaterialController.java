@@ -30,7 +30,7 @@ public class SemiFinishedMaterialController {
 
     @PostMapping("/ensure")
     @Operation(summary = "按机种+项目集合确保半成品档案存在（不存在则自动建档、存在则复用）")
-    @SaCheckPermission(value = {"inventory:material:add", "inventory:inbound:add", "engineering:bom:add"},
+    @SaCheckPermission(value = {"inventory:semi:inbound", "inventory:material:add", "inventory:inbound:add", "engineering:bom:add"},
             mode = SaMode.OR)
     public Result<SemiFinishedMaterialService.EnsureResult> ensure(@Valid @RequestBody SemiFinishedEnsureDTO dto) {
         return Result.success(semiFinishedMaterialService.ensure(dto.getProductId(), dto.getProcessIds()));

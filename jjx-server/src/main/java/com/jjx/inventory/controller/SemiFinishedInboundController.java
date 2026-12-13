@@ -29,7 +29,7 @@ public class SemiFinishedInboundController {
 
     @PostMapping
     @Operation(summary = "按工单+项目集合生成半成品待确认入库单")
-    @SaCheckPermission(value = {"inventory:inbound:add", "inventory:inbound:edit", "inventory:material:add"},
+    @SaCheckPermission(value = {"inventory:semi:inbound", "inventory:inbound:add", "inventory:inbound:edit", "inventory:material:add"},
             mode = SaMode.OR)
     public Result<Long> create(@Valid @RequestBody SemiInboundCreateDTO dto) {
         return Result.success(semiFinishedInboundService.createFromProduction(

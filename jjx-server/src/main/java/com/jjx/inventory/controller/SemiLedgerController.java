@@ -1,6 +1,7 @@
 package com.jjx.inventory.controller;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import cn.dev33.satoken.annotation.SaMode;
 import com.jjx.common.core.result.Result;
 import com.jjx.inventory.dto.vo.SemiBatchRowVO;
 import com.jjx.inventory.dto.vo.SemiLedgerRowVO;
@@ -32,7 +33,7 @@ public class SemiLedgerController {
 
     @GetMapping
     @Operation(summary = "半成品台账（期初/收/发/结存）")
-    @SaCheckPermission("inventory:stock:view")
+    @SaCheckPermission(value = {"inventory:semi:view", "inventory:stock:view"}, mode = SaMode.OR)
     public Result<List<SemiLedgerRowVO>> ledger(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end,
@@ -42,14 +43,14 @@ public class SemiLedgerController {
 
     @GetMapping("/aged")
     @Operation(summary = "超龄半成品批次（库龄达阈值，默认 180 天）")
-    @SaCheckPermission("inventory:stock:view")
+    @SaCheckPermission(value = {"inventory:semi:view", "inventory:stock:view"}, mode = SaMode.OR)
     public Result<List<SemiBatchRowVO>> aged(@RequestParam(required = false, defaultValue = "180") Integer days) {
         return Result.success(semiLedgerQueryService.agedBatches(days));
     }
 
     @GetMapping("/{materialId}/batches")
     @Operation(summary = "半成品批次明细（含库龄）")
-    @SaCheckPermission("inventory:stock:view")
+    @SaCheckPermission(value = {"inventory:semi:view", "inventory:stock:view"}, mode = SaMode.OR)
     public Result<List<SemiBatchRowVO>> batches(@PathVariable Long materialId) {
         return Result.success(semiLedgerQueryService.batches(materialId));
     }
