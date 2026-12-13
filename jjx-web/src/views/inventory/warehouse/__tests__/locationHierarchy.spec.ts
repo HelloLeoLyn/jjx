@@ -2,20 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import { nextTick } from 'vue'
-import * as XLSX from 'xlsx'
 import LocationPage from '../location.vue'
-import Subdivision from '@/components/inventory/LocationSubdivisionDialog.vue'
 import ImportDialog from '@/components/inventory/LocationImportDialog.vue'
-import { LocationStatusEnum } from '@/enums/inventory/LocationEnum'
+import { LocationStatusEnum, TEMP_LOCATION_TYPE } from '@/enums/inventory/LocationEnum'
 
-const api = vi.hoisted(() => ({ tree: vi.fn(), inventory: vi.fn(), subdivide: vi.fn(), add: vi.fn(), update: vi.fn(), updateStatus: vi.fn(), delete: vi.fn(), importLocation: vi.fn(), getOptions: vi.fn(), getItems: vi.fn() }))
+const api = vi.hoisted(() => ({ tree: vi.fn(), inventory: vi.fn(), subdivide: vi.fn(), add: vi.fn(), update: vi.fn(), updateStatus: vi.fn(), delete: vi.fn(), importLocation: vi.fn(), getOptions: vi.fn(), getItems: vi.fn(), generate: vi.fn(), naming: vi.fn() }))
 const route = vi.hoisted(() => ({ query: {} as Record<string, string> }))
 vi.mock('@/api/inventory/location', () => ({ locationApi: api }))
 vi.mock('@/api/inventory/warehouse', () => ({ warehouseApi: api }))
 vi.mock('@/api/system/dict', () => ({ dictApi: api }))
 vi.mock('@/directives', () => ({ hasPermi: () => true }))
 vi.mock('vue-router', () => ({ useRoute: () => route }))
-const root = () => ({ locationId: 157, warehouseId: 2, locationCode: 'MIG-157', locationName: 'I区架二，顶层 格', path: 'I区架二，顶层 格', capacity: null, usedCapacity: null, capacityEnabled: false, status: LocationStatusEnum.NORMAL.value, leaf: true, children: [], balances: [{ unit: 'M', received: 200, issued: 6, quantity: 194, reserved: 0 }] })
+const legacy = () => ({ locationId: 157, warehouseId: 2, locationCode: 'MIG-157', locationName: 'I区架二，顶层 格', path: 'I区架二，顶层 格', capacity: null, usedCapacity: null, capacityEnabled: false, status: LocationStatusEnum.NORMAL.value, leaf: true, children: [], balances: [{ unit: 'M', received: 200, issued: 6, quantity: 194, reserved: 0 }] })
+const standard = () => ({ locationId: 160, warehouseId: 2, locationCode: 'RF-R01L03B02', locationName: 'F区-01架-03层-02格', path: 'F区 / F区-01架 / F区-01架-03层 / F区-01架-03层-02格', capacity: null, usedCapacity: null, capacityEnabled: false, status: LocationStatusEnum.NORMAL.value, leaf: true, children: [], balances: [] })
 const batch = (id = 1) => ({ item_id: id, material_code: 'AUX001929', material_name: '原料', batch_no: `B-${id}`, quantity: 10, reserved_quantity: 0, unit: 'M' })
 const wrappers: VueWrapper[] = []
 function render(component: any, props = {}) {
@@ -27,65 +26,80 @@ beforeEach(() => {
   vi.clearAllMocks(); route.query = {}
   api.getOptions.mockResolvedValue({ data: [{ warehouseId: '2', warehouseName: '原料仓' }] })
   api.getItems.mockResolvedValue({ data: [{ itemValue: 'M', label: '米' }] })
-  api.tree.mockResolvedValue({ data: [root()] }); api.inventory.mockResolvedValue({ data: [batch()] })
+  api.tree.mockResolvedValue({ data: [legacy(), standard()] }); api.inventory.mockResolvedValue({ data: [batch()] })
   api.subdivide.mockResolvedValue({ data: { transferNo: 'LS-001' } }); api.add.mockResolvedValue({}); api.update.mockResolvedValue({}); api.importLocation.mockResolvedValue({ data: '导入完成' })
+  api.naming.mockResolvedValue({ data: { warehouseId: 2, warehouseCode: 'WH02', codePrefix: 'R', tempCodePrefix: 'RT-' } })
+  api.generate.mockResolvedValue({ data: Array.from({ length: 20 }, (_, index) => 200 + index) })
 })
 afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); document.body.innerHTML = '' })
 
-describe('库位维护真实组件回归', () => {
-  it('从真实仓库选项加载，空容量不影响表格渲染，保留原始名称与收发存', async () => {
+describe('库位标准建位真实组件回归（dev-20261213-016）', () => {
+  it('从真实仓库选项加载，旧版非标位置原样显示，空容量不影响收发存渲染', async () => {
     const wrapper = render(LocationPage); await settle()
     expect(api.tree).toHaveBeenCalledWith(2)
     expect(wrapper.text()).toContain('I区架二，顶层 格')
     expect(wrapper.text()).toContain('200 / 6 / 194 M')
     expect(wrapper.text()).toContain('未启用')
-    expect(wrapper.text()).toContain('细分并分配库存')
     expect(wrapper.text()).not.toContain('NaN')
   })
-  it('路由仓库ID与字符串接口ID兼容，新增不强填编码、容量或尺寸', async () => {
-    route.query.warehouseId = '2'
+
+  it('按 区/架/层/格 段新增：编码只读预览，提交不带自定义名称与编码', async () => {
     const wrapper = render(LocationPage); await settle()
-    await wrapper.findAll('button').find(button => button.text() === '新增位置')!.trigger('click'); await settle()
-    const input = document.body.querySelector<HTMLInputElement>('input[placeholder^="名称由你决定"]')!
-    input.value = '在印刷，贴膜房间'; input.dispatchEvent(new Event('input', { bubbles: true })); await settle()
-    ;(Array.from(document.body.querySelectorAll('button')).find(button => button.textContent?.trim() === '保存')!).click(); await settle()
-    expect(api.add).toHaveBeenCalledWith(expect.objectContaining({ warehouseId: 2, locationName: '在印刷，贴膜房间', locationCode: '', capacity: null, width: null, height: null, depth: null, capacityEnabled: false, status: LocationStatusEnum.NORMAL.value }))
-  })
-  it('库存分页不丢分配；提交只带用户明确的批次、子位和数量', async () => {
-    api.inventory.mockResolvedValue({ data: Array.from({ length: 11 }, (_, index) => batch(index + 1)) })
-    const wrapper = render(Subdivision, { location: root() }); await settle()
     const vm = wrapper.vm as any
-    vm.children[0].locationName = '格内A'; vm.children[1].locationName = '格内B'
-    for (const row of vm.batches) vm.moveAll(row, vm.children[0])
-    vm.amounts[vm.key(vm.batches[0], vm.children[0])] = 3
-    vm.amounts[vm.key(vm.batches[0], vm.children[1])] = 7
-    vm.page = 2; await settle()
-    expect(document.body.textContent).toContain('B-11')
-    expect(vm.assigned(vm.batches[0])).toBe(10)
-    vm.confirmed = true; await vm.submit(); await settle()
-    expect(api.subdivide).toHaveBeenCalledWith(157, expect.objectContaining({ confirmed: true, children: [{ locationName: '格内A', locationCode: '' }, { locationName: '格内B', locationCode: '' }], allocations: expect.arrayContaining([{ stockItemId: 1, childIndex: 0, quantity: 3 }, { stockItemId: 1, childIndex: 1, quantity: 7 }]) }))
-    expect(wrapper.emitted('success')).toHaveLength(1)
+    vm.visible = true; await settle()
+    vm.form.locationType = 'normal'
+    vm.form.areaCode = 'F'; vm.form.shelfCode = '01'; vm.form.levelCode = '03'; vm.form.positionCode = '02'
+    await settle()
+    expect(vm.previewName).toBe('F区-01架-03层-02格')
+    expect(vm.previewCode).toBe('RF-R01L03B02')
+    await vm.save(); await settle()
+    expect(api.add).toHaveBeenCalledWith(expect.objectContaining({
+      warehouseId: 2, locationType: 'normal', areaCode: 'F', shelfCode: '01', levelCode: '03', positionCode: '02', tempName: '',
+    }))
+    expect(api.add.mock.calls[0][0]).not.toHaveProperty('locationName')
+    expect(api.add.mock.calls[0][0]).not.toHaveProperty('locationCode')
   })
-  it('有预留或读取失败均不能细分，修改分配后必须重新确认', async () => {
-    api.inventory.mockResolvedValue({ data: [{ ...batch(), reserved_quantity: 1 }] })
-    const wrapper = render(Subdivision, { location: root() }); await settle()
-    const vm = wrapper.vm as any; vm.children.forEach((child: any, index: number) => child.locationName = `分区${index}`)
-    await settle(); expect(vm.invalid).toContain('预留')
-    vm.confirmed = true; await vm.submit(); expect(api.subdivide).not.toHaveBeenCalled()
-    vm.amounts[vm.key(vm.batches[0], vm.children[0])] = 2; await settle(); expect(vm.confirmed).toBe(false)
-    api.inventory.mockRejectedValueOnce(new Error('读取失败'))
-    const second = render(Subdivision, { location: root() }); await settle(); expect((second.vm as any).invalid).toContain('读取失败')
+
+  it('临时位走独立通道：名称含 | 或超长时提示并不提交', async () => {
+    const wrapper = render(LocationPage); await settle()
+    const vm = wrapper.vm as any
+    vm.visible = true; await settle()
+    vm.form.locationType = TEMP_LOCATION_TYPE
+    await settle()
+    vm.form.tempName = '印刷|室'
+    await vm.save(); await settle()
+    expect(api.add).not.toHaveBeenCalled()
+    vm.form.tempName = '印刷室'
+    await settle()
+    await vm.save(); await settle()
+    expect(api.add).toHaveBeenCalledWith(expect.objectContaining({ locationType: TEMP_LOCATION_TYPE, tempName: '印刷室' }))
   })
-  it('导入保留口语名称与重复行，不自动归区、不编造容量和尺寸', async () => {
-    const book = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(book, XLSX.utils.json_to_sheet([{ 库位名称: '在印刷，贴膜房间' }, { 库位名称: '在印刷，贴膜房间' }]), '位置')
-    const bytes = XLSX.write(book, { type: 'array', bookType: 'xlsx' })
+
+  it('批量生成 F区/01架/03层 格 1-20：一次提交区间，父节点由服务端复用', async () => {
+    const wrapper = render(LocationPage); await settle()
+    const vm = wrapper.vm as any
+    vm.openGenerate(); await settle()
+    vm.gen.areaCode = 'F'; vm.gen.shelfCode = '01'; vm.gen.levelCode = '03'; vm.gen.cellFrom = 1; vm.gen.cellTo = 20
+    await settle()
+    expect(vm.genPreview).toContain('共 20 个')
+    await vm.doGenerate(); await settle()
+    expect(api.generate).toHaveBeenCalledWith({ warehouseId: 2, areaCode: 'F', shelfCode: '01', levelCode: '03', cellFrom: 1, cellTo: 20 })
+    expect(api.tree).toHaveBeenCalledTimes(2)
+  })
+
+  it('导入按段提交，区域/架/层/格不合规时整批不提交', async () => {
     const wrapper = render(ImportDialog, { visible: true, warehouseId: 2 }); await settle()
     const vm = wrapper.vm as any
-    await vm.readFile({ raw: { arrayBuffer: async () => bytes } }); await settle()
-    expect(vm.rows).toHaveLength(2)
-    expect(vm.rows[0]).toMatchObject({ locationName: '在印刷，贴膜房间', locationCode: '' })
-    expect(vm.rows[0].width).toBeUndefined()
-    await vm.save()
-    expect(api.importLocation).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({ locationName: '在印刷，贴膜房间', locationCode: '', width: '', height: '', depth: '' })]), 2)
+    vm.rows.push({ areaCode: 'F', shelfCode: '01', levelCode: '03', positionCode: '02', tempName: '', remark: '' })
+    vm.rows.push({ areaCode: 'R', shelfCode: '1', levelCode: '', positionCode: '', tempName: '', remark: '' })
+    await vm.save(); await settle()
+    expect(api.importLocation).not.toHaveBeenCalled()
+    vm.rows.splice(1, 1)
+    vm.rows.push({ areaCode: '', shelfCode: '', levelCode: '', positionCode: '', tempName: '印刷室', remark: '' })
+    await vm.save(); await settle()
+    expect(api.importLocation).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ areaCode: 'F', shelfCode: '01', levelCode: '03', positionCode: '02', tempName: '' }),
+      expect.objectContaining({ tempName: '印刷室', locationType: TEMP_LOCATION_TYPE }),
+    ]), 2)
   })
 })

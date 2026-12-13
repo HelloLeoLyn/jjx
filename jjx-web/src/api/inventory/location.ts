@@ -85,6 +85,19 @@ export const locationApi = {
     })
   },
 
+  // 批量生成标准末级位置（区/架/层 + 格号区间）
+  generate(data: { warehouseId: number; areaCode: string; shelfCode: string; levelCode: string; cellFrom: number; cellTo: number }) {
+    return request.post<R<number[]>>('/inventory/storage-location/generate', data)
+  },
+
+  // 仓库标准段提示（库位用途前缀）
+  naming(warehouseId: number) {
+    return request.get<R<{ warehouseId: number; warehouseCode: string; codePrefix: string | null; tempCodePrefix: string }>>(
+      '/inventory/storage-location/naming',
+      { params: { warehouseId } }
+    )
+  },
+
   // 下载库位导入模板
   downloadImportTemplate() {
     return request.get('/inventory/storage-location/importTemplate', {

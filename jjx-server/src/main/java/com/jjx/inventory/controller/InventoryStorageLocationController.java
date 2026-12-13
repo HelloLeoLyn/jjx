@@ -18,6 +18,7 @@ import com.jjx.inventory.dto.save.StorageLocationSaveDTO;
 import com.jjx.inventory.dto.update.StorageLocationUpdateDTO;
 import com.jjx.inventory.dto.vo.StorageLocationExportVO;
 import com.jjx.inventory.dto.vo.StorageLocationVO;
+import com.jjx.inventory.location.LocationHierarchyPolicy;
 import com.jjx.inventory.service.InventoryStorageLocationService;
 import com.jjx.inventory.service.InventoryWarehouseService;
 import com.jjx.system.annotation.BusinessType;
@@ -193,19 +194,19 @@ public class InventoryStorageLocationController extends BaseController {
     @Log(module = "库位管理", businessType = BusinessType.INSERT, bizType = "'storage_location'", bizId = "#dto.locationId", action = LogActions.LOCATION_CREATE)
     @SaCheckPermission("inventory:storage-location:add")
     public Result<Void> add(@RequestBody StorageLocationSaveDTO dto) {
+        // 名称/编码由区/架/层/格段生成；伪造编码或非标名称在这里就被拒绝
+        InventoryStorageLocation location = toEntity(dto, null);
+
         // 检查库位编码是否已存在
-        if (storageLocationService.existsByCode(dto.getLocationCode())) {
+        if (location.getLocationCode() != null && !location.getLocationCode().isBlank()
+                && storageLocationService.existsByCode(location.getLocationCode())) {
             throw new BusinessException("库位编码已存在");
         }
-
-        // DTO转换为Entity
-        InventoryStorageLocation location = new InventoryStorageLocation();
-        BeanUtils.copyProperties(dto, location);
 
         // 初始化已使用容量为0
         location.setUsedCapacity(new BigDecimal("0"));
 
-        // 调用Service创建
+        // 调用Service创建（区/架/层父节点由服务端自动补齐）
         hierarchy.saveNode(location,com.jjx.system.utils.SecurityUtils.getUsername());
         return Result.success();
     }
@@ -227,9 +228,11 @@ public class InventoryStorageLocationController extends BaseController {
             throw new BusinessException("库位不存在");
         }
 
-        // DTO转换为Entity
-        InventoryStorageLocation location = new InventoryStorageLocation();
-        BeanUtils.copyProperties(dto, location);
+        // 名称/编码仍由段生成；已有非标名称只在编辑其他属性时由服务端承接
+        InventoryStorageLocation location = toEntity(dto, dto.getLocationId());
+        if (location.getWarehouseId() == null) {
+            location.setWarehouseId(existingLocation.getWarehouseId());
+        }
 
         // 保留已使用容量
         location.setUsedCapacity(existingLocation.getUsedCapacity());
@@ -482,5 +485,111 @@ public class InventoryStorageLocationController extends BaseController {
     @SaCheckPermission("inventory:storage-location:add")
     public void importTemplate(HttpServletResponse response) {
         ExcelUtils.downloadTemplate(response, StorageLocationImportDTO.class, "库位导入模板");
+    }
+
+    /**
+     * 批量生成标准末级位置（dev-20261213-016）。
+     * 选 区/架/层 后按格号区间一次生成，已存在的格跳过，区/架/层父节点复用不重复。
+     */
+    @PostMapping("/generate")
+    @SaCheckPermission("inventory:storage-location:add")
+    public Result<List<Long>> generate(@RequestBody GenerateRequest request) {
+        List<Long> created = hierarchy.generate(request.warehouseId(), request.areaCode(), request.shelfCode(),
+                request.levelCode(), request.cellFrom(), request.cellTo(),
+                com.jjx.system.utils.SecurityUtils.getUsername());
+        return Result.success(created);
+    }
+
+    /** 仓库标准段提示：区第二位与仓库用途前缀，供页面生成编码预览（dev-20261213-016）。 */
+    @GetMapping("/naming")
+    @SaCheckPermission("inventory:storage-location:view")
+    public Result<Map<String, Object>> naming(@RequestParam Long warehouseId) {
+        InventoryWarehouse warehouse = warehouseService.getById(warehouseId);
+        if (warehouse == null) {
+            throw new BusinessException("仓库不存在");
+        }
+        Map<String, Object> body = new HashMap<>();
+        body.put("warehouseId", warehouseId);
+        body.put("warehouseCode", warehouse.getWarehouseCode());
+        body.put("codePrefix", warehouse.getCodePrefix());
+        body.put("tempCodePrefix", (warehouse.getCodePrefix() == null ? "?" : warehouse.getCodePrefix()) + "T-");
+        return Result.success(body);
+    }
+
+    /** 批量生成参数：区/架/层 + 格号区间（1-99）。 */
+    public record GenerateRequest(Long warehouseId, String areaCode, String shelfCode, String levelCode,
+                                  Integer cellFrom, Integer cellTo) { }
+
+    /**
+     * 页面/导入传段 → 实体。名称与编码只认段生成；locationName/locationCode 若同时给出必须与生成结果一致，
+     * 否则按伪造值拒绝（dev-20261213-016 反例口径）。
+     */
+    static InventoryStorageLocation toEntity(StorageLocationSaveDTO dto, Long locationId) {
+        var location = new InventoryStorageLocation();
+        BeanUtils.copyProperties(dto, location);
+        location.setLocationId(locationId);
+        boolean temp = LocationHierarchyPolicy.TEMP_TYPE.equals(dto.getLocationType())
+                || (dto.getTempName() != null && !dto.getTempName().isBlank());
+        if (temp) {
+            String source = dto.getTempName() != null && !dto.getTempName().isBlank() ? dto.getTempName() : dto.getLocationName();
+            String name = LocationHierarchyPolicy.tempName(source);
+            if (dto.getLocationName() != null && !dto.getLocationName().isBlank() && !name.equals(dto.getLocationName().trim())) {
+                throw new BusinessException("临时位名称与名称字段不一致，不能自定义：" + dto.getLocationName());
+            }
+            location.setLocationName(name);
+            location.setLocationType(LocationHierarchyPolicy.TEMP_TYPE);
+        } else if (dto.getAreaCode() != null && !dto.getAreaCode().isBlank()) {
+            var segments = LocationHierarchyPolicy.formSegments(dto.getAreaCode(), dto.getShelfCode(), dto.getLevelCode(), dto.getPositionCode());
+            String name = LocationHierarchyPolicy.standardName(segments);
+            if (dto.getLocationName() != null && !dto.getLocationName().isBlank() && !name.equals(dto.getLocationName().trim())) {
+                throw new BusinessException("库位名称由区/架/层/格段生成，不能自定义：" + dto.getLocationName());
+            }
+            location.setLocationName(name);
+            if (dto.getLocationCode() != null && !dto.getLocationCode().isBlank()) {
+                var codeSegments = LocationHierarchyPolicy.codeSegments(dto.getLocationCode().trim());
+                if (codeSegments == null || !sameSegments(codeSegments, segments)) {
+                    throw new BusinessException("库位编码须由区/架/层/格段生成，不能自定义：" + dto.getLocationCode());
+                }
+            }
+        }
+        return location;
+    }
+
+    static InventoryStorageLocation toEntity(StorageLocationUpdateDTO dto, Long locationId) {
+        var location = new InventoryStorageLocation();
+        BeanUtils.copyProperties(dto, location);
+        location.setLocationId(locationId);
+        boolean temp = LocationHierarchyPolicy.TEMP_TYPE.equals(dto.getLocationType())
+                || (dto.getTempName() != null && !dto.getTempName().isBlank());
+        if (temp) {
+            String source = dto.getTempName() != null && !dto.getTempName().isBlank() ? dto.getTempName() : dto.getLocationName();
+            String name = LocationHierarchyPolicy.tempName(source);
+            if (dto.getLocationName() != null && !dto.getLocationName().isBlank() && !name.equals(dto.getLocationName().trim())) {
+                throw new BusinessException("临时位名称与名称字段不一致，不能自定义：" + dto.getLocationName());
+            }
+            location.setLocationName(name);
+            location.setLocationType(LocationHierarchyPolicy.TEMP_TYPE);
+        } else if (dto.getAreaCode() != null && !dto.getAreaCode().isBlank()) {
+            var segments = LocationHierarchyPolicy.formSegments(dto.getAreaCode(), dto.getShelfCode(), dto.getLevelCode(), dto.getPositionCode());
+            String name = LocationHierarchyPolicy.standardName(segments);
+            if (dto.getLocationName() != null && !dto.getLocationName().isBlank() && !name.equals(dto.getLocationName().trim())) {
+                throw new BusinessException("库位名称由区/架/层/格段生成，不能自定义：" + dto.getLocationName());
+            }
+            location.setLocationName(name);
+            if (dto.getLocationCode() != null && !dto.getLocationCode().isBlank()) {
+                var codeSegments = LocationHierarchyPolicy.codeSegments(dto.getLocationCode().trim());
+                if (codeSegments == null || !sameSegments(codeSegments, segments)) {
+                    throw new BusinessException("库位编码须由区/架/层/格段生成，不能自定义：" + dto.getLocationCode());
+                }
+            }
+        }
+        return location;
+    }
+
+    private static boolean sameSegments(LocationHierarchyPolicy.Segments left, LocationHierarchyPolicy.Segments right) {
+        return java.util.Objects.equals(left.area(), right.area())
+                && java.util.Objects.equals(left.shelf(), right.shelf())
+                && java.util.Objects.equals(left.level(), right.level())
+                && java.util.Objects.equals(left.cell(), right.cell());
     }
 }

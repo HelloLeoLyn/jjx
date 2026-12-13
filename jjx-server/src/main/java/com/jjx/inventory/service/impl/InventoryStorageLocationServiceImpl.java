@@ -166,22 +166,49 @@ public class InventoryStorageLocationServiceImpl extends ServiceImpl<InventorySt
         throw new BusinessException("已用容量由库存流水派生，不支持直接重置");
     }
 
+    /** 2026-12-13（dev-20261213-016）：导入与页面/接口共用标准段校验，编码不接受文件自定义。 */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public String importStorageLocation(List<StorageLocationImportDTO> importList, Long warehouseId, String operName) {
         if(importList==null || importList.isEmpty())throw new BusinessException("导入数据为空");
         if(importList.size()>1000)throw new BusinessException("每次最多导入1000条");
+        if(warehouseId==null)throw new BusinessException("请选择仓库");
         for(int i=0;i<importList.size();i++){
             var dto=importList.get(i);var location=new InventoryStorageLocation();
             try{
-                location.setWarehouseId(warehouseId);location.setLocationCode(dto.getLocationCode());location.setLocationName(dto.getLocationName());
-                location.setLocationType(dto.getLocationType());location.setStatus(StorageLocationStatusEnum.NORMAL.getCode());location.setCapacityEnabled(false);
+                location.setWarehouseId(warehouseId);
+                String type=locationType(dto.getLocationType());
+                boolean temp=com.jjx.inventory.location.LocationHierarchyPolicy.TEMP_TYPE.equals(type)
+                        || (dto.getTempName()!=null && !dto.getTempName().isBlank());
+                if(temp){
+                    location.setLocationName(dto.getTempName());
+                    location.setLocationType(com.jjx.inventory.location.LocationHierarchyPolicy.TEMP_TYPE);
+                }else{
+                    var segments=com.jjx.inventory.location.LocationHierarchyPolicy.formSegments(
+                            dto.getAreaCode(),dto.getShelfCode(),dto.getLevelCode(),dto.getPositionCode());
+                    location.setLocationName(com.jjx.inventory.location.LocationHierarchyPolicy.standardName(segments));
+                    location.setLocationType(type);
+                }
+                location.setStatus(StorageLocationStatusEnum.NORMAL.getCode());location.setCapacityEnabled(false);
                 location.setRemark(dto.getRemark());
                 location.setCapacity(number(dto.getCapacity()));location.setWidth(number(dto.getWidth()));location.setHeight(number(dto.getHeight()));location.setDepth(number(dto.getDepth()));
                 if(dto.getSortOrder()!=null && !dto.getSortOrder().isBlank())location.setSortOrder(Integer.valueOf(dto.getSortOrder()));
                 hierarchy.saveNode(location,operName);
             }catch(Exception e){throw new BusinessException("第"+(i+2)+"行导入失败，整批未保存："+e.getMessage());}
         }
-        return "导入完成，成功 "+importList.size()+" 条；名称按原文保留，未启用容量管理";
+        return "导入完成，成功 "+importList.size()+" 条；名称与编码由区/架/层/格生成，未启用容量管理";
+    }
+
+    /** Excel 类型文本 → 库位类型值；临时位走独立通道。 */
+    private static String locationType(String value){
+        if(value==null || value.isBlank())return "normal";
+        return switch(value.trim()){
+            case "普通库位","普通","normal" -> "normal";
+            case "冷冻库位","冷冻","frozen" -> "frozen";
+            case "易燃库位","易燃","flammable" -> "flammable";
+            case "贵重库位","贵重","valuable" -> "valuable";
+            case "临时位","临时","temp" -> com.jjx.inventory.location.LocationHierarchyPolicy.TEMP_TYPE;
+            default -> throw new BusinessException("库位类型无效："+value);
+        };
     }
 }

@@ -29,8 +29,11 @@ public class InventoryWarehouse extends BaseEntity {
     /** 仓库名称 */
     private String warehouseName;
 
-    /** 仓库类型：normal普通仓库/quality质检仓库/finished成品仓库/scrap废品仓库 */
+    /** 仓库类型：normal普通/quality质检/finished成品/scrap废品/raw原料/semi半成品/tool刀模·菲林·网版 */
     private String warehouseType;
+
+    /** 库位编码用途前缀（2026-12-13 dev-20261213-016）：F成品/R原料/K油墨/S半成品/D刀模/M菲林/W网版 */
+    private String codePrefix;
 
     /** 仓库位置描述 */
     private String location;

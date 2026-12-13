@@ -11,11 +11,46 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.util.*;
+import java.util.regex.Pattern;
 
-/** 库位结构与库存规则唯一入口；仓库行锁串行化结构修改、入账和容量判断。 */
+/** 库位结构与库存规则唯一入口；仓库行锁串行化结构修改、入账和容量判断。
+ *  2026-12-13（dev-20261213-016）新增标准段命名/编码口径：区/架/层/格由段生成，临时位走独立通道。 */
 @Service
 @RequiredArgsConstructor
 public class LocationHierarchyPolicy {
+    /**
+     * 标准名称：F区 / F区-01架 / F区-01架-03层 / F区-01架-03层-02格。
+     * 00 是合法段值（缺段占位），非 00 段一律两位数字。
+     */
+    public static final Pattern STANDARD_NAME = Pattern.compile("^([A-Z])区(?:-(\\d{2})架(?:-(\\d{2})层(?:-(\\d{2})格)?)?)?$");
+    /** 标准编码：RF / RF-R01 / RF-R01L03 / RF-R01L03B02；首字母为仓库用途码，第二位为区。 */
+    public static final Pattern STANDARD_CODE = Pattern.compile("^([RFSKDWM][A-Z])(?:-R(\\d{2})(?:L(\\d{2})(?:B(\\d{2}))?)?)?$");
+    /** 临时位编码：RT-0001（仓库用途码 + T + 4 位序号）。 */
+    public static final Pattern TEMP_CODE = Pattern.compile("^([RFSKDWM])T-(\\d{4})$");
+    /** 临时位类型值；与前端 LocationTypeEnum.temp 保持一致。 */
+    public static final String TEMP_TYPE = "temp";
+    public static final int TEMP_NAME_MAX = 20;
+    private static final String TEMP_NAME_FORBIDDEN = "|";
+
+    /** 库位标准段；缺段为 null（区必填）。depth = 区1/架2/层3/格4。 */
+    public record Segments(String area, String shelf, String level, String cell) {
+        public int depth() { return cell != null ? 4 : level != null ? 3 : shelf != null ? 2 : 1; }
+        public Segments truncate() {
+            return cell != null ? new Segments(area, shelf, level, null)
+                    : level != null ? new Segments(area, shelf, null, null)
+                    : shelf != null ? new Segments(area, null, null, null) : null;
+        }
+        /** 下一层的段，序号 1..99 以两位数字写入。 */
+        public Segments child(int ordinal) {
+            if (ordinal < 1 || ordinal > 99) throw new BusinessException("区/架/层/格 序号须在 01 至 99 之间");
+            String value = String.format("%02d", ordinal);
+            return depth() == 1 ? new Segments(area, value, null, null)
+                    : depth() == 2 ? new Segments(area, shelf, value, null)
+                    : depth() == 3 ? new Segments(area, shelf, level, value)
+                    : null;
+        }
+    }
+
     private final LocationHierarchyMapper queries;
     private final InventoryStorageLocationMapper locations;
     private final InventoryItemMapper items;
@@ -94,5 +129,86 @@ public class LocationHierarchyPolicy {
             used=used.add(quantity);
         }
         if(used.add(delta).compareTo(node.getCapacity())>0) throw new BusinessException("超过位置容量："+node.getLocationName());
+    }
+
+    // ───────────────── 标准段命名/编码（dev-20261213-016） ─────────────────
+
+    /** 名称转标准段；非标准名称返回 null。 */
+    public static Segments nameSegments(String name) {
+        if (name == null) return null;
+        var m = STANDARD_NAME.matcher(name);
+        if (!m.matches()) return null;
+        return new Segments(m.group(1), m.group(2), m.group(3), m.group(4));
+    }
+
+    /** 编码转标准段；非标准编码返回 null。 */
+    public static Segments codeSegments(String code) {
+        if (code == null) return null;
+        var m = STANDARD_CODE.matcher(code);
+        if (!m.matches()) return null;
+        String prefix = m.group(1);
+        return new Segments(prefix.substring(1), m.group(2), m.group(3), m.group(4));
+    }
+
+    public static String standardName(Segments segments) {
+        var text = new StringBuilder(segments.area()).append('区');
+        if (segments.shelf() != null) text.append('-').append(segments.shelf()).append('架');
+        if (segments.level() != null) text.append('-').append(segments.level()).append('层');
+        if (segments.cell() != null) text.append('-').append(segments.cell()).append('格');
+        return text.toString();
+    }
+
+    public static String standardCode(String prefix, Segments segments) {
+        var text = new StringBuilder(prefix).append(segments.area());
+        if (segments.shelf() != null) text.append("-R").append(segments.shelf());
+        if (segments.level() != null) text.append("L").append(segments.level());
+        if (segments.cell() != null) text.append("B").append(segments.cell());
+        return text.toString();
+    }
+
+    /**
+     * 页面/导入传段 → 标准段。区必填；架/层/格必须逐级给出（不能跳段），
+     * 非 00 段必须是两位数字，00 表示该段占位。
+     */
+    public static Segments formSegments(String area, String shelf, String level, String cell) {
+        String a = trim(area);
+        if (a == null) throw new BusinessException("请选择区域（A-Z）");
+        if (!a.matches("^[A-Z]$")) throw new BusinessException("区域必须是单个大写字母 A-Z：" + area);
+        String s = twoDigits(shelf, "架");
+        String l = twoDigits(level, "层");
+        String c = twoDigits(cell, "格");
+        if (l != null && s == null) throw new BusinessException("选择层之前须先选择架");
+        if (c != null && l == null) throw new BusinessException("选择格之前须先选择层");
+        return new Segments(a, s, l, c);
+    }
+
+    private static String twoDigits(String value, String label) {
+        String text = trim(value);
+        if (text == null) return null;
+        if (!text.matches("^\\d{2}$")) throw new BusinessException(label + "必须是两位数字（00 表示缺段）：" + value);
+        return text;
+    }
+
+    private static String trim(String value) {
+        if (value == null) return null;
+        String text = value.trim();
+        return text.isEmpty() ? null : text;
+    }
+
+    /** 临时位名称：1-20 字、禁止 |（否则与分层路径分隔冲突）。 */
+    public static String tempName(String name) {
+        String text = trim(name);
+        if (text == null) throw new BusinessException("临时位名称必填");
+        if (text.length() > TEMP_NAME_MAX) throw new BusinessException("临时位名称最多" + TEMP_NAME_MAX + "字");
+        if (text.contains(TEMP_NAME_FORBIDDEN)) throw new BusinessException("临时位名称不能包含 |");
+        return text;
+    }
+
+    /** 仓库用途前缀缺失时不能生成标准编码。 */
+    public static String requirePrefix(String codePrefix) {
+        String prefix = trim(codePrefix);
+        if (prefix == null || !prefix.matches("^[RFSKDWM]$"))
+            throw new BusinessException("所属仓库未配置用途码（code_prefix：F/R/K/S/D/M/W），不能生成标准库位编码");
+        return prefix;
     }
 }

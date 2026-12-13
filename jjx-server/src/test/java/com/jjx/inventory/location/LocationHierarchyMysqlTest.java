@@ -27,6 +27,7 @@ import static org.mockito.Mockito.*;
 /** 真 MySQL 会话临时表：正式位置、库存和流水均不写入；不启动服务。
  * 汇总已按物品+库位维护；本集使用真实汇总 mapper 单次扫描SQL。
  * 位置、批次、汇总、流水、移库单据、日志及事务回滚均执行真实 mapper SQL。
+ * 2026-12-13（dev-20261213-016）：新增库位一律按 区-架-层-格 标准段命名/编码，本集用例同步为标准名。
  */
 @EnabledIfEnvironmentVariable(named="JJX_TEST_MYSQL",matches="1")
 class LocationHierarchyMysqlTest {
@@ -48,7 +49,7 @@ class LocationHierarchyMysqlTest {
     @BeforeEach void setup() throws Exception {
         ds=new SingleConnectionDataSource(source().getConnection(),true);jdbc=new JdbcTemplate(ds);
         for(String table:List.of("inventory_warehouse","inventory_storage_location","inventory_item","inventory_stock_item","inventory_stock","inventory_transaction","inventory_transfer_order","inventory_transfer_item","inventory_inbound_item","inventory_outbound_item","sys_oper_log"))temporary(table);
-        jdbc.update("INSERT INTO inventory_warehouse(warehouse_id,warehouse_code,warehouse_name,status) VALUES (1,'RAW','原料仓','0'),(2,'TMP','临时仓','0')");
+        jdbc.update("INSERT INTO inventory_warehouse(warehouse_id,warehouse_code,warehouse_name,warehouse_type,code_prefix,status) VALUES (1,'WH02','原料仓','raw','R','0'),(2,'WH01','成品仓','finished','F','0')");
         jdbc.update("INSERT INTO inventory_item(inventory_item_id,item_type,source_id,item_code,item_name,unit) VALUES (1,'material',1,'AUX001929','原料','M'),(2,'material',2,'PCS001','零件','PCS')");
         var configuration=new MybatisConfiguration();configuration.setMapUnderscoreToCamelCase(true);
         for(Class<?> type:List.of(LocationHierarchyMapper.class,InventoryStorageLocationMapper.class,InventoryWarehouseMapper.class,InventoryStockItemMapper.class,InventoryItemMapper.class,InventoryTransactionMapper.class,InventoryStockMapper.class,InventoryTransferOrderMapper.class,InventoryTransferItemMapper.class,SysOperLogMapper.class))configuration.addMapper(type);
@@ -59,7 +60,9 @@ class LocationHierarchyMysqlTest {
         policy=new LocationHierarchyPolicy(queries,locations,items);
         var summary=session.getMapper(InventoryStockMapper.class);
         var mutationTarget=new InventoryStockMutationServiceImpl(stockRows,summary,session.getMapper(InventoryTransactionMapper.class));mutationTarget.setLocationPolicy(policy);mutations=proxy(mutationTarget,tx);
-        logRows=spy(session.getMapper(SysOperLogMapper.class));
+        // Mockito inline 无法 spy JDK 代理的 MyBatis mapper（jdk.proxy2）；改用接口 mock 委托真实 mapper，
+        // 保留真实写入，同时允许回滚用例用 doThrow 覆盖 insert。
+        logRows=mock(SysOperLogMapper.class,org.mockito.AdditionalAnswers.delegatesTo(session.getMapper(SysOperLogMapper.class)));
         service=proxy(new LocationHierarchyService(queries,policy,locations,session.getMapper(InventoryWarehouseMapper.class),stockRows,items,mutations,session.getMapper(InventoryTransferOrderMapper.class),session.getMapper(InventoryTransferItemMapper.class),logRows,new ObjectMapper().findAndRegisterModules()),tx);
     }
     @AfterEach void close(){if(ds!=null)ds.destroy();}
@@ -80,39 +83,41 @@ class LocationHierarchyMysqlTest {
     private long count(String table){return jdbc.queryForObject("SELECT COUNT(*) FROM "+table,Long.class);}
     private void quantity(String expected,String sql){assertEquals(0,n(expected).compareTo(jdbc.queryForObject(sql,BigDecimal.class)));}
 
-    @Test void unknownCapacityDisplaysWithoutRenamingAndCodesSurviveReparenting(){
-        var a=node("I区架二，顶层 格",null);var b=node("在印刷，贴膜房间",null);
+    @Test void unknownCapacityDisplaysAndStandardCodesFollowSegments(){
+        var area=node("A区",null);var shelf=node("A区-01架",area.getLocationId());
         assertNull(service.tree(1L).getFirst().getCapacity());assertNull(service.tree(1L).getFirst().getUsedCapacity());
-        assertEquals("I区架二，顶层 格",service.tree(1L).getFirst().getLocationName());assertTrue(a.getLocationCode().startsWith("RAW-L"));
-        String code=b.getLocationCode();b.setParentId(a.getLocationId());b.setLocationName("用户自定分区");var changed=service.saveNode(b,"Codex-test");assertEquals(code,changed.getLocationCode());
-        assertEquals("I区架二，顶层 格 / 用户自定分区",service.tree(1L).getFirst().children.getFirst().path);
-        var stock=inbound(changed.getLocationId(),1,"1",false);
+        assertEquals("A区",service.tree(1L).getFirst().getLocationName());
+        assertEquals("RA-R01",shelf.getLocationCode());
+        assertEquals("A区 / A区-01架",service.tree(1L).getFirst().children.getFirst().path);
+        var stock=inbound(shelf.getLocationId(),1,"1",false);
         var itemService=new com.jjx.inventory.service.impl.InventoryStockItemServiceImpl(stockRows,mock(InventoryStorageLocationMapper.class),org.mapstruct.factory.Mappers.getMapper(com.jjx.inventory.converter.StockItemConverter.class),policy);
-        assertEquals("I区架二，顶层 格 / 用户自定分区",itemService.getById(stock.getItemId()).getLocationName());
+        assertEquals("A区 / A区-01架",itemService.getById(stock.getItemId()).getLocationName());
+        shelf.setCapacityEnabled(false);var changed=service.saveNode(shelf,"Codex-test");
+        assertEquals("RA-R01",changed.getLocationCode());assertEquals("A区-01架",changed.getLocationName());
     }
     @Test void rejectsCyclesCrossWarehouseAndDuplicateCodes(){
-        var a=node("A",null);var b=node("B",a.getLocationId());
+        var a=node("A区",null);var b=node("A区-01架",a.getLocationId());
         a.setParentId(b.getLocationId());assertThrows(BusinessException.class,()->service.saveNode(a,"test"));
-        var cross=draft("跨仓",a.getLocationId());cross.setWarehouseId(2L);assertThrows(BusinessException.class,()->service.saveNode(cross,"test"));
-        var duplicate=draft("重复",null);duplicate.setLocationCode(b.getLocationCode());assertThrows(BusinessException.class,()->service.saveNode(duplicate,"test"));assertEquals(2,count("inventory_storage_location"));
+        var cross=draft("B区",a.getLocationId());cross.setWarehouseId(2L);assertThrows(BusinessException.class,()->service.saveNode(cross,"test"));
+        var duplicate=draft("A区-01架",null);assertThrows(BusinessException.class,()->service.saveNode(duplicate,"test"));assertEquals(2,count("inventory_storage_location"));
     }
     @Test void onlyEnabledLeavesAcceptInventoryAndOccupiedLeafRequiresAllocation(){
-        var root=node("分组",null);var leaf=node("格内分区",root.getLocationId());
+        var root=node("A区",null);var leaf=node("A区-01架",root.getLocationId());
         assertThrows(BusinessException.class,()->inbound(root.getLocationId(),1,"5",false));
         inbound(leaf.getLocationId(),1,"5",false);
-        assertThrows(BusinessException.class,()->node("下级",leaf.getLocationId()));
+        assertThrows(BusinessException.class,()->node("A区-01架-01层",leaf.getLocationId()));
         assertThrows(BusinessException.class,()->service.status(root.getLocationId(),StorageLocationStatusEnum.DISABLED.getCode(),"test"));
-        var empty=node("临时空位",null);service.status(empty.getLocationId(),StorageLocationStatusEnum.DISABLED.getCode(),"test");
+        var empty=node("B区",null);service.status(empty.getLocationId(),StorageLocationStatusEnum.DISABLED.getCode(),"test");
         assertThrows(BusinessException.class,()->inbound(empty.getLocationId(),1,"1",false));
     }
     @Test void aggregatesReceivingIssuingBalanceSeparatelyByUnit(){
-        var root=node("用户分组",null);var a=node("米位",root.getLocationId());var b=node("件位",root.getLocationId());
+        var root=node("A区",null);var a=node("A区-01架",root.getLocationId());var b=node("A区-02架",root.getLocationId());
         inbound(a.getLocationId(),1,"194",false);inbound(b.getLocationId(),2,"3",false);
         var balances=service.tree(1L).getFirst().balances;assertEquals(2,balances.size());
         var m=balances.stream().filter(row->row.unit().equals("M")).findFirst().orElseThrow();assertEquals(0,n("194").compareTo(m.quantity()));assertEquals(0,n("194").compareTo(m.received()));assertEquals(0,BigDecimal.ZERO.compareTo(m.issued()));
     }
     @Test void optionalCapacityValidatesUnitAndAncestorTotals(){
-        var root=node("限额",null);var leaf=node("下级",root.getLocationId());
+        var root=node("A区",null);var leaf=node("A区-01架",root.getLocationId());
         root.setCapacityEnabled(true);root.setCapacityUnit("M");root.setCapacity(n("5"));service.saveNode(root,"test");
         inbound(leaf.getLocationId(),1,"5",false);
         assertThrows(BusinessException.class,()->inbound(leaf.getLocationId(),1,"0.01",false));
@@ -122,26 +127,27 @@ class LocationHierarchyMysqlTest {
         quantity("6","SELECT SUM(quantity) FROM inventory_stock_item");
     }
     @Test void occupiedOrHistoricallyUsedLocationsCannotBeDeleted(){
-        var parent=node("父",null);var leaf=node("原始库位",parent.getLocationId());var stock=inbound(leaf.getLocationId(),1,"4",false);
+        var parent=node("A区",null);var leaf=node("A区-01架",parent.getLocationId());var stock=inbound(leaf.getLocationId(),1,"4",false);
         assertThrows(BusinessException.class,()->service.delete(parent.getLocationId()));assertThrows(BusinessException.class,()->service.delete(leaf.getLocationId()));
         var tx=new InventoryTransaction();tx.setTransactionType("outbound");mutations.applyDelta(stock,n("-4"),tx);
         service.status(leaf.getLocationId(),StorageLocationStatusEnum.DISABLED.getCode(),"test");assertThrows(BusinessException.class,()->service.delete(leaf.getLocationId()));
-        var empty=node("未使用空位",null);service.delete(empty.getLocationId());assertEquals(2,count("inventory_storage_location"));
+        var empty=node("B区",null);service.delete(empty.getLocationId());assertEquals(2,count("inventory_storage_location"));
     }
     @Test void subdividesAtomicallyWithPairedLedgerAndPreservedBatchLineage(){
-        var parent=node("在印刷，贴膜房间",null);var stock=inbound(parent.getLocationId(),1,"10",false);
+        var parent=node("A区",null);var stock=inbound(parent.getLocationId(),1,"10",false);
         var result=service.subdivide(parent.getLocationId(),request(List.of(draft("暂存分区A",null),draft("暂存分区B",null)),allocation(stock,0,"3"),allocation(stock,1,"7")),"Codex-test",1L,"Codex");
         assertNotNull(result.transferNo());assertEquals(3,count("inventory_storage_location"));assertEquals(5,count("inventory_transaction"));assertEquals(1,count("sys_oper_log"));assertEquals(2,count("inventory_transfer_item"));
         quantity("10","SELECT SUM(quantity) FROM inventory_stock_item");quantity("10","SELECT SUM(quantity) FROM inventory_transaction");quantity("10","SELECT SUM(total_quantity) FROM inventory_stock");
         quantity("0","SELECT quantity FROM inventory_stock_item WHERE item_id="+stock.getItemId());
         var destinations=jdbc.queryForList("SELECT * FROM inventory_stock_item WHERE quantity>0");assertEquals(2,destinations.size());
         for(var destination:destinations){assertEquals(stock.getBatchNo(),destination.get("batch_no"));assertEquals(889L,((Number)destination.get("source_inbound_item_id")).longValue());assertEquals(552L,((Number)destination.get("iqc_batch_id")).longValue());assertEquals(0,n("2.5").compareTo((BigDecimal)destination.get("unit_cost")));assertTrue(destination.get("measurement_snapshot").toString().contains("locationRegression"));assertNotNull(destination.get("production_date"));assertNotNull(destination.get("expiry_date"));}
-        assertFalse(service.tree(1L).getFirst().leaf);assertEquals(2,service.tree(1L).getFirst().children.size());
+        var root=service.tree(1L).getFirst();assertFalse(root.leaf);assertEquals(2,root.children.size());
+        assertEquals("A区-01架",root.children.getFirst().getLocationName());
         assertEquals(4,jdbc.queryForObject("SELECT COUNT(*) FROM inventory_transaction WHERE source_type='INVENTORY_TRANSFER' AND lot_id=777",Integer.class));
         quantity("10","SELECT total_quantity FROM inventory_transfer_order");
     }
     @Test void incompleteDuplicateReservedAndUnconfirmedAllocationsDoNotWrite(){
-        var parent=node("原位",null);var stock=inbound(parent.getLocationId(),1,"10",false);var children=List.of(draft("新位",null));
+        var parent=node("A区",null);var stock=inbound(parent.getLocationId(),1,"10",false);var children=List.of(draft("新位",null));
         assertThrows(BusinessException.class,()->service.subdivide(parent.getLocationId(),request(children,allocation(stock,0,"9")),"test",1L,"test"));
         assertThrows(BusinessException.class,()->service.subdivide(parent.getLocationId(),request(children,allocation(stock,0,"5"),allocation(stock,0,"5")),"test",1L,"test"));
         assertThrows(BusinessException.class,()->service.subdivide(parent.getLocationId(),new LocationHierarchyService.Subdivision(children,List.of(allocation(stock,0,"10")),false),"test",1L,"test"));
@@ -151,7 +157,7 @@ class LocationHierarchyMysqlTest {
     }
     @Test void physicalRollMovesWholeAndKeepsOriginalSourceAndMeasurements(){
         jdbc.update("UPDATE inventory_item SET unit='㎡' WHERE inventory_item_id=1");
-        var parent=node("卷材暂存",null);var stock=inbound(parent.getLocationId(),1,"10",true);
+        var parent=node("A区",null);var stock=inbound(parent.getLocationId(),1,"10",true);
         assertThrows(BusinessException.class,()->service.subdivide(parent.getLocationId(),request(List.of(draft("A",null),draft("B",null)),allocation(stock,0,"5"),allocation(stock,1,"5")),"test",1L,"test"));
         var result=service.subdivide(parent.getLocationId(),request(List.of(draft("整卷区",null)),allocation(stock,0,"10")),"test",1L,"test");
         var target=stockRows.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<InventoryStockItem>().eq(InventoryStockItem::getLocationId,result.childIds().getFirst())).getFirst();
@@ -159,7 +165,7 @@ class LocationHierarchyMysqlTest {
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM inventory_stock_item WHERE quantity>0 AND roll_no=?",Integer.class,stock.getRollNo()));
     }
     @Test void failureAfterMovementRollsBackChildrenDocumentsLedgerBalancesAndAudit(){
-        var parent=node("回滚原位",null);var stock=inbound(parent.getLocationId(),1,"10",false);
+        var parent=node("A区",null);var stock=inbound(parent.getLocationId(),1,"10",false);
         doThrow(new BusinessException("日志失败")).when(logRows).insert(any(com.jjx.system.domain.entity.SysOperLog.class));
         assertThrows(BusinessException.class,()->service.subdivide(parent.getLocationId(),request(List.of(draft("回滚子位",null)),allocation(stock,0,"10")),"test",1L,"test"));
         assertEquals(1,count("inventory_storage_location"));assertEquals(1,count("inventory_transaction"));assertEquals(1,count("inventory_stock_item"));assertEquals(0,count("inventory_transfer_order"));assertEquals(0,count("inventory_transfer_item"));assertEquals(0,count("sys_oper_log"));
@@ -167,7 +173,7 @@ class LocationHierarchyMysqlTest {
     }
 
     @Test void batchStatusIsAtomicAndDefaultOrSummaryReferencesAreRetained(){
-        var empty=node("空位",null);var occupied=node("有库存",null);inbound(occupied.getLocationId(),1,"3",false);
+        var empty=node("A区",null);var occupied=node("B区",null);inbound(occupied.getLocationId(),1,"3",false);
         assertThrows(BusinessException.class,()->service.batchStatus(List.of(empty.getLocationId(),occupied.getLocationId()),StorageLocationStatusEnum.DISABLED.getCode(),"test"));
         assertEquals(StorageLocationStatusEnum.NORMAL.getCode(),jdbc.queryForObject("SELECT status FROM inventory_storage_location WHERE location_id=?",String.class,empty.getLocationId()));
         jdbc.update("UPDATE inventory_item SET default_location_id=? WHERE inventory_item_id=1",empty.getLocationId());
@@ -176,7 +182,7 @@ class LocationHierarchyMysqlTest {
 
     @Test void productInventoryCanBeMovedWithoutFabricatingMaterialIdentityAndMixedUnitsAreNotAdded(){
         jdbc.update("UPDATE inventory_item SET item_type='product' WHERE inventory_item_id=2");
-        var parent=node("多种物品暂存",null);var material=inbound(parent.getLocationId(),1,"10",false);var product=inbound(parent.getLocationId(),2,"2",false);
+        var parent=node("A区",null);var material=inbound(parent.getLocationId(),1,"10",false);var product=inbound(parent.getLocationId(),2,"2",false);
         jdbc.update("UPDATE inventory_stock_item SET material_id=NULL WHERE item_id=?",product.getItemId());
         service.subdivide(parent.getLocationId(),request(List.of(draft("米位",null),draft("成品位",null)),allocation(material,0,"10"),allocation(product,1,"2")),"test",1L,"test");
         assertNull(jdbc.queryForObject("SELECT total_quantity FROM inventory_transfer_order",BigDecimal.class));

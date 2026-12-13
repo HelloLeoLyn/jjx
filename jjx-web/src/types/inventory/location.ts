@@ -40,7 +40,7 @@ export interface InventoryStorageLocationQueryParams {
   status?: string
 }
 
-// 库位保存DTO
+// 库位保存DTO（2026-12-13 dev-20261213-016：名称/编码由区/架/层/格段生成，临时位走 tempName）
 export interface StorageLocationSaveDTO {
   parentId?: number | null
   capacityEnabled?: boolean
@@ -49,17 +49,22 @@ export interface StorageLocationSaveDTO {
   height?: number | null
   depth?: number | null
   sortOrder?: number
-  locationCode: string
-  locationName: string
   warehouseId: number
-  areaCode: string
-  shelfCode: string
-  levelCode: string
-  positionCode: string
+  /** 区：A-Z */
+  areaCode?: string
+  /** 架/层/格：两位数字，可逐级留空 */
+  shelfCode?: string | null
+  levelCode?: string | null
+  positionCode?: string | null
+  /** 临时位名称（locationType=temp） */
+  tempName?: string
   locationType: string
   capacity: number | null
   status: string
   remark: string
+  /** 兼容直连接口：与段生成结果不一致会被后端拒绝 */
+  locationCode?: string
+  locationName?: string
 }
 
 // 库位更新DTO

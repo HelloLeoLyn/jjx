@@ -91,20 +91,43 @@ public class LocationHierarchyService {
         return rows;
     }
 
+    /** 新建/编辑唯一入口；标准名称与编码在这里统一校验，绕过页面直接调接口同样被拒。
+     *  2026-12-13（dev-20261213-016）：区/架/层/格由段生成，临时位走独立通道，旧的非标名称只在编辑自身时放行。 */
     @Transactional(rollbackFor=Exception.class)
     public InventoryStorageLocation saveNode(InventoryStorageLocation draft,String operator) {
+        return saveNode(draft,operator,true);
+    }
+
+    @Transactional(rollbackFor=Exception.class)
+    public InventoryStorageLocation saveNode(InventoryStorageLocation draft,String operator,boolean deriveParent) {
         if(draft==null)throw new BusinessException("库位不能为空");
         policy.lockWarehouse(draft.getWarehouseId());
         var old=draft.getLocationId()==null?null:locations.selectById(draft.getLocationId());
         if(draft.getLocationId()!=null && old==null)throw new BusinessException("库位不存在");
         if(old!=null && !Objects.equals(old.getWarehouseId(),draft.getWarehouseId())) throw new BusinessException("已有库位不能直接改所属仓库，请通过移库处理");
-        var index=policy.index(draft.getWarehouseId());
+        var warehouse=warehouses.selectById(draft.getWarehouseId());
+        if(warehouse==null)throw new BusinessException("所属仓库不存在");
         if(draft.getParentId()!=null && draft.getParentId()<=0)draft.setParentId(null);
+        // 编辑时名称/编码由旧记录承接：前端不提交或清空都不能绕过标准校验。
+        if(old!=null){
+            if(draft.getLocationName()==null || draft.getLocationName().isBlank())draft.setLocationName(old.getLocationName());
+            if(draft.getLocationCode()==null || draft.getLocationCode().isBlank())draft.setLocationCode(old.getLocationCode());
+            if(draft.getLocationType()==null || draft.getLocationType().isBlank())draft.setLocationType(old.getLocationType());
+        }
         draft.setLocationName(required(draft.getLocationName(),"库位名称",100));
         if(draft.getLocationType()==null || draft.getLocationType().isBlank())draft.setLocationType("normal");
         if(draft.getLocationType().length()>20)throw new BusinessException("库位类型不能超过20字");
         if(draft.getStatus()==null)draft.setStatus(old==null?StorageLocationStatusEnum.NORMAL.getCode():old.getStatus());
         validateStatus(draft.getStatus());
+        boolean renamed=old==null
+                || !Objects.equals(old.getLocationName(),draft.getLocationName())
+                || !Objects.equals(old.getLocationCode(),draft.getLocationCode());
+        if(renamed){
+            if(old!=null && !Objects.equals(old.getLocationName(),draft.getLocationName()) && queries.children(old.getLocationId())>0)
+                throw new BusinessException("有下级的位置不能改区/架/层/格；如需调整请另建标准位置");
+            applyStandard(draft,old,warehouse,operator,deriveParent);
+        }
+        var index=policy.index(draft.getWarehouseId());
         policy.validateParent(draft,index);
         if(draft.getParentId()!=null && (old==null || !Objects.equals(old.getParentId(),draft.getParentId())) && queries.occupied(draft.getParentId())>0)
             throw new BusinessException("上级位置已有库存或预留，请使用“细分并分配库存”");
@@ -118,13 +141,6 @@ public class LocationHierarchyService {
             draft.setCapacityUnit(UnitCodes.requireDictUnit(draft.getCapacityUnit(),"容量单位"));
             policy.checkCapacity(draft,old==null?Set.of():policy.subtree(old.getLocationId(),index),queries.balances(draft.getWarehouseId()),null,BigDecimal.ZERO);
         } else draft.setCapacityUnit(null);
-        if(draft.getLocationCode()==null || draft.getLocationCode().isBlank()) {
-            if(old!=null)draft.setLocationCode(old.getLocationCode());
-            else {
-                String prefix=warehouses.selectById(draft.getWarehouseId()).getWarehouseCode()+"-L";
-                draft.setLocationCode(prefix+String.format("%06d",queries.codeFloor(prefix)+1));
-            }
-        }
         draft.setLocationCode(required(draft.getLocationCode(),"库位编码",50));
         if(locations.selectCount(new LambdaQueryWrapper<InventoryStorageLocation>().eq(InventoryStorageLocation::getLocationCode,draft.getLocationCode())
                 .ne(old!=null,InventoryStorageLocation::getLocationId,old==null?null:old.getLocationId()))>0) throw new BusinessException("库位编码已存在");
@@ -143,6 +159,80 @@ public class LocationHierarchyService {
         for(var node:policy.ancestors(draft,next))policy.checkCapacity(node,policy.subtree(node.getLocationId(),next),queries.balances(draft.getWarehouseId()),null,BigDecimal.ZERO);
         return locations.selectById(draft.getLocationId());
     }
+
+    /** 标准段/临时位校验；新建时自动补齐区/架/层父节点。 */
+    private void applyStandard(InventoryStorageLocation draft,InventoryStorageLocation old,InventoryWarehouse warehouse,String operator,boolean deriveParent){
+        if(LocationHierarchyPolicy.TEMP_TYPE.equals(draft.getLocationType())){
+            if(old!=null && !LocationHierarchyPolicy.TEMP_TYPE.equals(old.getLocationType()) && queries.children(old.getLocationId())>0)
+                throw new BusinessException("改为临时位前须先清空下级位置");
+            draft.setLocationName(LocationHierarchyPolicy.tempName(draft.getLocationName()));
+            if(draft.getParentId()!=null)throw new BusinessException("临时位必须是一级位置，不能挂在其他位置下");
+            String prefix=LocationHierarchyPolicy.requirePrefix(warehouse.getCodePrefix());
+            String code=draft.getLocationCode();
+            if(code==null || code.isBlank())draft.setLocationCode(prefix+"T-"+String.format("%04d",queries.codeFloor(prefix+"T-")+1));
+            else if(!code.trim().matches("^"+prefix+"T-\\d{4}$"))throw new BusinessException("临时位编码须为 "+prefix+"T-0001 格式，不能自定义："+code);
+            return;
+        }
+        var segments=LocationHierarchyPolicy.nameSegments(draft.getLocationName());
+        if(segments==null)throw new BusinessException("库位名称须按“区/架/层/格”标准生成（如 F区-01架-03层-02格）；临时位请选择临时位类型："+draft.getLocationName());
+        String prefix=LocationHierarchyPolicy.requirePrefix(warehouse.getCodePrefix());
+        String expected=LocationHierarchyPolicy.standardCode(prefix,segments);
+        String code=draft.getLocationCode();
+        if(code==null || code.isBlank())draft.setLocationCode(expected);
+        else if(!expected.equals(code.trim()))throw new BusinessException("库位编码须由区/架/层/格段生成，不能自定义（应为 "+expected+"）："+code);
+        if(!deriveParent)return;
+        var parentSegments=segments.truncate();
+        Long parentId=parentSegments==null?null:ensureAncestor(draft.getWarehouseId(),prefix,parentSegments,operator);
+        if(old==null){
+            if(draft.getParentId()!=null && !Objects.equals(draft.getParentId(),parentId))
+                throw new BusinessException("上级位置与所选区/架/层/格段不一致");
+            draft.setParentId(parentId);
+        } else if(parentId!=null)draft.setParentId(parentId);
+    }
+
+    /** 按标准段自动补齐上级；已存在则复用，不重复建节点。 */
+    private Long ensureAncestor(Long warehouseId,String prefix,LocationHierarchyPolicy.Segments segments,String operator){
+        String code=LocationHierarchyPolicy.standardCode(prefix,segments);
+        var found=locations.selectOne(new LambdaQueryWrapper<InventoryStorageLocation>()
+                .eq(InventoryStorageLocation::getWarehouseId,warehouseId)
+                .eq(InventoryStorageLocation::getLocationCode,code).last("LIMIT 1"));
+        if(found!=null)return found.getLocationId();
+        var node=new InventoryStorageLocation();
+        node.setWarehouseId(warehouseId);
+        node.setLocationName(LocationHierarchyPolicy.standardName(segments));
+        node.setLocationCode(code);
+        node.setLocationType("normal");
+        return saveNode(node,operator,true).getLocationId();
+    }
+
+    /** 批量生成：按 区/架/层 一次生成连续格号；已存在的格跳过，父节点复用。 */
+    @Transactional(rollbackFor=Exception.class)
+    public List<Long> generate(Long warehouseId,String area,String shelf,String level,Integer from,Integer to,String operator){
+        var base=LocationHierarchyPolicy.formSegments(area,shelf,level,null);
+        if(base.depth()!=3)throw new BusinessException("批量生成须选择 区、架、层 后再生成格");
+        if(from==null || to==null)throw new BusinessException("请填写起始格号和结束格号");
+        if(from<1 || to>99 || from>to)throw new BusinessException("格号须在 01 至 99 之间且起始不大于结束");
+        var warehouse=warehouses.selectById(warehouseId);
+        if(warehouse==null)throw new BusinessException("请选择有效仓库");
+        policy.lockWarehouse(warehouseId);
+        String prefix=LocationHierarchyPolicy.requirePrefix(warehouse.getCodePrefix());
+        var created=new ArrayList<Long>();
+        for(int i=from;i<=to;i++){
+            var segments=base.child(i);
+            String code=LocationHierarchyPolicy.standardCode(prefix,segments);
+            if(locations.selectOne(new LambdaQueryWrapper<InventoryStorageLocation>()
+                    .eq(InventoryStorageLocation::getWarehouseId,warehouseId)
+                    .eq(InventoryStorageLocation::getLocationCode,code).last("LIMIT 1"))!=null)continue;
+            var node=new InventoryStorageLocation();
+            node.setWarehouseId(warehouseId);
+            node.setLocationName(LocationHierarchyPolicy.standardName(segments));
+            node.setLocationCode(code);
+            node.setLocationType("normal");
+            created.add(saveNode(node,operator,true).getLocationId());
+        }
+        return created;
+    }
+
     private static String required(String value,String label,int max){if(value==null || value.isBlank() || value.length()>max)throw new BusinessException(label+"必填且最多"+max+"字");return value.trim();}
     private static void positiveOrEmpty(BigDecimal value,String label){if(value!=null && value.signum()<0)throw new BusinessException(label+"不能为负数");}
     private static void validateStatus(String status){if(!Set.of(StorageLocationStatusEnum.NORMAL.getCode(),StorageLocationStatusEnum.DISABLED.getCode()).contains(status))throw new BusinessException("库位状态无效");}
@@ -169,13 +259,20 @@ public class LocationHierarchyService {
         if(locations.deleteById(id)!=1)throw new BusinessException("库位删除失败");
     }
 
-    /** 新增子位与移库同一事务；任何分配失败，子位、单据、余额、流水一起回滚。 */
+    /** 新增子位与移库同一事务；任何分配失败，子位、单据、余额、流水一起回滚。
+     *  2026-12-13（dev-20261213-016）：子位名称/编码由标准段生成，调用方传入的名称不再采用。 */
     @Transactional(rollbackFor=Exception.class)
     public SubdivisionResult subdivide(Long id,Subdivision request,String operator,Long userId,String displayName){
         var parent=locations.selectById(id);if(parent==null)throw new BusinessException("上级库位不存在");policy.lockWarehouse(parent.getWarehouseId());
         parent=locations.selectById(id);
         if(!StorageLocationStatusEnum.NORMAL.getCode().equals(parent.getStatus()) || queries.children(id)>0)throw new BusinessException("请选择正常且尚无下级的位置进行细分");
         if(request==null || !Boolean.TRUE.equals(request.confirmed()) || request.children()==null || request.children().isEmpty() || request.children().size()>50)throw new BusinessException("请确认细分方案，子位置须为1至50个");
+        var parentSegments=LocationHierarchyPolicy.nameSegments(parent.getLocationName());
+        if(parentSegments==null)throw new BusinessException("该位置不是标准区/架/层/格节点，不能细分；请按标准新建位置后再分配库存");
+        if(parentSegments.depth()>=4)throw new BusinessException("格已是最末级，不能再细分");
+        var warehouse=warehouses.selectById(parent.getWarehouseId());
+        if(warehouse==null)throw new BusinessException("所属仓库不存在");
+        String prefix=LocationHierarchyPolicy.requirePrefix(warehouse.getCodePrefix());
         var sourceRows=stocks.selectList(new LambdaQueryWrapper<InventoryStockItem>().eq(InventoryStockItem::getLocationId,id).orderByAsc(InventoryStockItem::getItemId).last("FOR UPDATE"));
         sourceRows=sourceRows.stream().filter(row->decimal(row.getQuantity()).signum()!=0 || decimal(row.getReservedQuantity()).signum()!=0).toList();
         if(sourceRows.size()>500)throw new BusinessException("批次过多，请先分批移库");
@@ -196,10 +293,15 @@ public class LocationHierarchyService {
         }
         // 已占用父节点不能走普通新增；先以同仓根节点建子位，移空原位后再挂接。
         var children=new ArrayList<InventoryStorageLocation>();
-        for(var child:request.children()){
+        for(int i=0;i<request.children().size();i++){
+            var child=request.children().get(i);
             if(child==null || child.getLocationId()!=null)throw new BusinessException("细分只能新建子位置");
+            var segments=parentSegments.child(i+1);
             child.setWarehouseId(parent.getWarehouseId());child.setParentId(null);child.setStatus(StorageLocationStatusEnum.NORMAL.getCode());
-            children.add(saveNode(child,operator));
+            child.setLocationType("normal");
+            child.setLocationName(LocationHierarchyPolicy.standardName(segments));
+            child.setLocationCode(LocationHierarchyPolicy.standardCode(prefix,segments));
+            children.add(saveNode(child,operator,false));
         }
         InventoryTransferOrder order=null;
         if(!allocations.isEmpty()){

@@ -1,6 +1,9 @@
 // src/enums/inventory/LocationEnum.ts
 import { createEnum, createNamedEnum } from '../base'
 
+/** 临时位类型值：走独立通道（名称≤20字、禁 |、编码 <仓库前缀>T-0001）。 */
+export const TEMP_LOCATION_TYPE = 'temp'
+
 /**
  * 库位类型枚举
  */
@@ -10,6 +13,7 @@ export const LocationTypeEnum = createEnum({
     { value: 'frozen', label: '冷冻库位', tagProps: { type: 'info' } },
     { value: 'flammable', label: '易燃库位', tagProps: { type: 'danger' } },
     { value: 'valuable', label: '贵重库位', tagProps: { type: 'warning' } },
+    { value: TEMP_LOCATION_TYPE, label: '临时位', tagProps: { type: 'success' } },
   ],
   defaultTag: { type: 'info' },
 })
