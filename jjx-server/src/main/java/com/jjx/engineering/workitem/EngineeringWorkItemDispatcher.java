@@ -151,7 +151,7 @@ public class EngineeringWorkItemDispatcher {
                 record.basis().specVersionId(), record.id(), record.basis().fingerprint(),
                 nullSafe(record.basis().customerVersion()), nullSafe(record.basis().changeDescription()),
                 record.historyId(), null, 0, null, 0, null, null, null,
-                existing == null ? reopenFromId : existing.id(), null, null, operator, null, null);
+                existing == null ? reopenFromId : Long.valueOf(existing.id()), null, null, operator, null, null);
         try {
             long id = repository.insert(task);
             var created = query.findTask(id);

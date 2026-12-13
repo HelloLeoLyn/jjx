@@ -66,7 +66,7 @@ public class AttachmentSourcePolicy {
             "SELECT CAST(id AS CHAR) FROM sales_order_confirmation_document WHERE id=?",
             "SELECT id FROM sales_order_confirmation_document WHERE id=CAST(? AS UNSIGNED)",
             null, null, false)),
-        Map.entry("order_confirmation_item", new Source("sales:order:confirmation:drawing",
+        Map.entry("order_confirmation_item", new Source("engineering:work-item",
             "SELECT CONCAT(o.order_no,'-',i.id) FROM sales_order_product i JOIN sales_order o ON o.order_id=i.order_id WHERE i.id=? AND o.deleted=0",
             "SELECT i.id FROM sales_order_product i JOIN sales_order o ON o.order_id=i.order_id WHERE CONCAT(o.order_no,'-',i.id)=? AND o.deleted=0",
             "SELECT COUNT(*) FROM sales_order_product WHERE id=? AND product_id=?",

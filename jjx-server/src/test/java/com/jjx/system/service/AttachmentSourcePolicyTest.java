@@ -210,6 +210,25 @@ class AttachmentSourcePolicyTest {
     }
 
     @Test
+    void orderConfirmationItemUsesEngineeringWorkItemPermissions() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.queryForList(contains("CONCAT(o.order_no"), eq(String.class), eq(11L)))
+                .thenReturn(List.of("SO-1-11"));
+        AttachmentSourcePolicy policy = new AttachmentSourcePolicy(jdbc);
+        try (MockedStatic<StpUtil> auth = mockStatic(StpUtil.class)) {
+            auth.when(StpUtil::isLogin).thenReturn(true);
+            // 迁移 498 后旧出图权限前缀已不存在，工厂确认图归工程任务域。
+            assertEquals("SO-1-11", policy.check("order_confirmation_item", 11L, true));
+            auth.verify(() -> StpUtil.checkPermission("engineering:work-item:edit"));
+            assertEquals("SO-1-11", policy.check("order_confirmation_item", 11L, false));
+            auth.verify(() -> StpUtil.checkPermission("engineering:work-item:view"));
+            assertFalse(policy.canRead("order_confirmation_item", 11L));
+            auth.when(() -> StpUtil.hasPermission("engineering:work-item:view")).thenReturn(true);
+            assertTrue(policy.canRead("order_confirmation_item", 11L));
+        }
+    }
+
+    @Test
     void sourceAllowlistIsSingleSourceOfTruthForDictionary() {
         // 收敛后：白名单唯一真源含全部来源（含凭证类），字典 ext_data.sources 必须取自本集合。
         assertTrue(AttachmentSourcePolicy.knownSourceTypes().containsAll(List.of(

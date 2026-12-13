@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.notification.service.NotifyTaskService;
 import com.jjx.sales.confirmation.*;
+import com.jjx.sales.confirmation.OrderConfirmation.Record;
 import com.jjx.system.utils.SecurityUtils;
 import org.junit.jupiter.api.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -56,6 +57,11 @@ class EngineeringWorkItemServiceTest {
         create("CREATE TABLE product_work_spec_item(id BIGINT PRIMARY KEY,spec_version_id BIGINT,resource_type VARCHAR(30),source_id BIGINT,snapshot_json LONGTEXT,content_hash VARCHAR(64),sort_order INT DEFAULT 0)");
         create("CREATE TABLE sys_attachment(id BIGINT PRIMARY KEY,sha256 VARCHAR(64),biz_type VARCHAR(50),biz_id BIGINT,upload_state VARCHAR(20),file_type VARCHAR(50),deleted INT DEFAULT 0,version VARCHAR(50))");
         create("CREATE TABLE sales_order_confirmation(id BIGINT AUTO_INCREMENT PRIMARY KEY,order_id BIGINT,order_item_id BIGINT,customer_id BIGINT,product_id BIGINT,stage VARCHAR(32),record_json LONGTEXT,create_by VARCHAR(64),create_time TIMESTAMP,update_by VARCHAR(64),update_time TIMESTAMP)");
+        create("CREATE TABLE product(product_id BIGINT PRIMARY KEY,category_id BIGINT,product_code VARCHAR(50),product_name VARCHAR(100),current_route_id BIGINT)");
+        create("CREATE TABLE product_category(category_id BIGINT PRIMARY KEY,category_name VARCHAR(100))");
+        create("CREATE TABLE sys_config(config_key VARCHAR(100) PRIMARY KEY,config_value VARCHAR(500))");
+        create("CREATE TABLE engineering_routing_item(detail_id BIGINT PRIMARY KEY,routing_id BIGINT,process_id BIGINT,process_order INT)");
+        create("CREATE TABLE engineering_standard_process(process_id BIGINT PRIMARY KEY,process_code VARCHAR(50))");
         create("CREATE TABLE sys_user(user_id BIGINT PRIMARY KEY,user_name VARCHAR(64),nick_name VARCHAR(64),status VARCHAR(2),del_flag VARCHAR(2))");
         create("CREATE TABLE engineering_work_item(id BIGINT AUTO_INCREMENT PRIMARY KEY,item_type VARCHAR(16),status VARCHAR(16),product_id BIGINT,order_id BIGINT,order_item_id BIGINT,group_key VARCHAR(64),assignee_id BIGINT,assignee_name VARCHAR(64),assigned_by VARCHAR(64),assigned_time TIMESTAMP NULL,priority VARCHAR(16),expect_date DATE,spec_version_id BIGINT,confirmation_record_id BIGINT,basis_hash VARCHAR(64),customer_version VARCHAR(100),change_description VARCHAR(1000),history_record_id BIGINT,attachment_id BIGINT,urge_count INT DEFAULT 0,last_urge_time TIMESTAMP NULL,retry_count INT DEFAULT 0,last_error VARCHAR(500),last_retry_time TIMESTAMP NULL,close_reason VARCHAR(500),reopen_from_id BIGINT,complete_by VARCHAR(64),complete_time TIMESTAMP NULL,create_by VARCHAR(64),create_time TIMESTAMP,update_by VARCHAR(64),update_time TIMESTAMP,legacy_task_id BIGINT)");
         create("CREATE TABLE engineering_work_item_demand(id BIGINT AUTO_INCREMENT PRIMARY KEY,work_item_id BIGINT,order_id BIGINT,order_item_id BIGINT,confirmation_record_id BIGINT,spec_version_id BIGINT,basis_hash VARCHAR(64),customer_version VARCHAR(100),change_description VARCHAR(1000),expect_date DATE,status VARCHAR(16),reassess_result VARCHAR(32),close_reason VARCHAR(500),create_by VARCHAR(64),create_time TIMESTAMP,update_by VARCHAR(64),update_time TIMESTAMP,UNIQUE(work_item_id,order_item_id))");
@@ -64,6 +70,7 @@ class EngineeringWorkItemServiceTest {
         db.update("INSERT INTO sales_order_product(id,order_id,product_id,product_code,product_name,work_spec_version_id,specification,customer_material_no,customer_version,estimated_delivery_date) "
                 + "VALUES(11,1,100,'P100','产品100',NULL,'10*20','C100','A','2026-12-01'),"
                 + "(12,1,100,'P100','产品100',NULL,'10*20','C100','A',NULL)");
+        db.update("INSERT INTO product(product_id,category_id,product_code,product_name) VALUES(100,5,'P100','产品100')");
         db.update("INSERT INTO sys_user(user_id,user_name,nick_name,status,del_flag) VALUES(7,'owner','责任人',0,0)");
         db.update("INSERT INTO sys_attachment(id,sha256,biz_type,biz_id,upload_state,file_type,version) VALUES"
                         + "(50,?,'order_confirmation_item',11,'BOUND','image/png','V1'),"
@@ -106,7 +113,7 @@ class EngineeringWorkItemServiceTest {
     }
 
     Record decide(long item, Conclusion conclusion, String reason) {
-        return tx.execute(s -> confirmations.decide(1, item, new Decision(conclusion, "A", "", null, reason, 0)));
+        return tx.execute(s -> confirmations.decide(1, item, new Decision(conclusion, "A", "", null, reason, 0L)));
     }
 
     void publishAndBind() {
