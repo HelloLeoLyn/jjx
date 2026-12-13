@@ -36,8 +36,8 @@ const fields = computed<SearchOptions[]>(() => {
   ]
   if (!isProduct.value) {
     result.push({ prop: 'parentCategoryId', label: '品类', type: 'select', options: categories.value
-      .filter(c => [2, 3].includes(c.categoryLevel ?? 0) && (c.selectable || categories.value.some(child => child.parentId === c.categoryId)))
-      .map(c => ({ value: c.categoryId, label: c.pathName })) })
+      .filter(c => [1, 2, 3].includes(c.categoryLevel ?? 0) && (c.selectable || categories.value.some(child => child.parentId === c.categoryId)))
+      .map(c => ({ value: c.categoryId, label: categoryOptionLabel(c) })) })
     if (children.value.length) result.push({ prop: 'subCategoryId', label: '子类', type: 'select', options: children.value.map(c => ({ value: c.categoryId, label: c.categoryName })) })
   }
   result.push(
@@ -57,6 +57,14 @@ const fields = computed<SearchOptions[]>(() => {
   }
   return result
 })
+/**
+ * 一级「成品」是物料分类，不是产品库存（产品不在物料档案里），文案加「物料」避免误读。
+ * 放开一级是为了能直接筛「半成品」（dev-20261213-037）。
+ */
+function categoryOptionLabel(c: MaterialMasterCategory): string {
+  return c.categoryLevel === 1 && c.categoryName === '成品' ? '成品物料' : c.pathName
+}
+
 let attributeVersion = 0
 watch(() => [model.value.parentCategoryId, model.value.subCategoryId], async () => {
   const version = ++attributeVersion
