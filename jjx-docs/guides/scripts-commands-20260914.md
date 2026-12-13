@@ -32,6 +32,7 @@
 | 入库单/检验批+数量守恒巡检 | `bash scripts/check-inbound-lot-integrity.sh` | 🟢 |
 | IQC/质量处置跨表对账 | `bash scripts/check-quality-ledger.sh` | 🟢 |
 | 业务单号规则巡检 | `bash scripts/check-doc-no.sh` | 🟢 |
+| 库位标准巡检 | `bash scripts/check-location-standard.sh` | 🟢 |
 | 改完代码/文档自查 | `cd jjx-web && npm run validate` | 🟢 |
 
 ---
@@ -230,6 +231,16 @@ dev-20261213-006：新增油墨位置迁移501后，位置扩展`ink_location`�
 - **退出码**：`0`=通过；`1`=检查失败、参数错误或数据库/文件读取失败。
 - **检查项**：①未批准新表（库有、基线+批准例外里没有）②批准例外在库（防登记后忘了建）③基线表都在（防静默删表）④类型后缀闸（`_scrap/_rework/_return/_release` + 可选 `_order/_item` 结尾，白名单外即红）⑤白名单质量（debt 必带 retireTask/target，false-positive 必带 reason）⑥**批准例外字段**（每条 `approvedNewTables` 必须带 任务码/日期/提案链接，§15.7）⑦同构表告警（仅提示）⑧**清理归属**（每张基础表必须在 `00_clean_test_data.sql` 的 TRUNCATE/DELETE 或 `db-clean-test-data.sh` 的 `RETAINED_TABLES` 里有归宿，漏登记即红；2026-12-01 立，起因 dev-20261201-004/005/006 新增印刷表未登记，清理体检的覆盖率校验直接中止）。
 - **接线（2026-09-28 复核补正 dev-20260928-045）**：`npm run validate`（`check:model-baseline`）+ `scripts/hooks/pre-push`（红则拦）+ `db-migrate.sh` 执行后复核（仅提示不阻断）。
+
+## 10d. scripts/check-location-standard.sh —— 非标库位巡检（2026-12-13，任务 dev-20261213-018）
+
+- 干什么（只读巡检）：列出「名称不匹配标准名 `^[A-Z]区-(NN|00)架-(NN|00)层-(NN|00)格$`，或编码不匹配标准码 `^[RFSKDWM][A-Z]-R(NN|00)L(NN|00)B(NN|00)$`，且 `location_type<>'temp'`」的库位；`NN` 为两位数字，`00` 为缺段占位。
+- 危险等级：🟢 只读（只跑 SELECT，不改库、不写文件）。
+- 前置：mysql 可连 `jjx_erp_db`；`DB_HOST/DB_PORT/DB_USER/DB_PASS/DB_NAME` 可覆盖连接。
+- 命令：`bash scripts/check-location-standard.sh`（默认，排除油墨仓）/ `--include-ink`（纳入油墨仓）/ `--help`。
+- 输出怎么读：列出非标行（location_id/warehouse_code/location_code/location_name/issues），末行 `非标库位：N 行`；默认提示被排除的油墨仓行数。油墨仓库位按油墨模块 `INK-*` 命名（如 `INK-A1-01`），不套本标准的区/架/层/格码，故默认排除。
+- 退出码：0=无行；1=有非标行；2=参数或连接/查询失败。
+- 接线：未接入 `npm run validate`，按周手工跑；标准口径由 dev-20261213-016 落地。
 
 ## 11. 自动跑（不用手敲）
 
