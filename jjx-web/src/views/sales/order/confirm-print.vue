@@ -54,9 +54,16 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="最终结论" min-width="130">
+          <el-table-column label="最终结论" min-width="150">
             <template #default="{ row }">
               {{ row.record ? ConfirmationConclusionEnum.getLabel(row.record.conclusion) : '未决' }}
+              <el-button
+                v-if="canDecide && order?.orderStatus === SalesOrderStatusEnum.REVIEWED.value && (!row.record || row.flow === ConfirmationFlowEnum.UNDECIDED.value)"
+                link
+                type="primary"
+                @click="openDecision(row)"
+                >补录结论</el-button
+              >
             </template>
           </el-table-column>
           <el-table-column label="客户版本 / 变化项" min-width="180">
@@ -183,6 +190,34 @@
       <div class="frozen-note">确认书版本 V{{ selectedDocument.versionNo }} · 生成于 {{ selectedDocument.createTime }} · 校验 {{ selectedDocument.sha256 }}</div>
     </A4Canvas>
 
+    <el-dialog v-model="decisionVisible" title="补录确认结论" width="520px" class="no-print">
+      <el-form label-width="90px">
+        <el-form-item label="明细">
+          {{ decisionLine?.productCode }} {{ decisionLine?.productName }} #{{ decisionLine?.itemId }}
+        </el-form-item>
+        <el-form-item label="结论" required>
+          <el-select v-model="decisionForm.conclusion" placeholder="请选择结论" style="width: 100%">
+            <el-option
+              v-for="option in ConfirmationConclusionEnum.items"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="decisionForm.conclusion === 'REUSE_HISTORY'" label="历史记录ID">
+          <el-input v-model.number="decisionForm.historyId" placeholder="填写可沿用的历史确认记录ID" />
+        </el-form-item>
+        <el-form-item label="原因/依据">
+          <el-input v-model="decisionForm.reason" type="textarea" :rows="3" maxlength="1000" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="decisionVisible = false">取消</el-button>
+        <el-button type="primary" :loading="decisionSaving" @click="submitDecision">保存结论</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="historyVisible" title="历史确认版本" width="720px" class="no-print">
       <el-table :data="historyRows" border size="small">
         <el-table-column label="记录" prop="record.id" width="90" />
@@ -252,6 +287,15 @@ const canGenerate = computed(() => userStore.hasPermission('sales:order:edit')
     || summary.value?.flow === ConfirmationFlowEnum.CUSTOMER_CONFIRMED.value))
 const canInitiate = computed(() => userStore.hasPermission('sales:order:approve')
   || userStore.hasPermission('engineering:work-item:edit'))
+const canDecide = computed(() => userStore.hasPermission('sales:order:approve'))
+const decisionVisible = ref(false)
+const decisionSaving = ref(false)
+const decisionLine = ref<OrderConfirmationLineVO | null>(null)
+const decisionForm = ref<{ conclusion: string; historyId: number | null; reason: string }>({
+  conclusion: '',
+  historyId: null,
+  reason: '',
+})
 const canConfirm = computed(() => userStore.hasPermission('sales:order:confirmation:receipt:edit')
   && order.value?.orderStatus === SalesOrderStatusEnum.REVIEWED.value
   && selectedId.value != null && selectedId.value === versions.value[0]?.id
@@ -275,6 +319,42 @@ async function selectReceiptVersion(documentId: number) {
 }
 function handlePrint() { if (selectedDocument.value) window.print() }
 function openTask(id: number) { router.push({ path: '/engineering/work-item', query: { taskId: id } }) }
+
+function openDecision(row: OrderConfirmationLineVO) {
+  decisionLine.value = row
+  decisionForm.value = { conclusion: '', historyId: null, reason: '' }
+  decisionVisible.value = true
+}
+
+async function submitDecision() {
+  if (!decisionLine.value || !decisionForm.value.conclusion) {
+    ElMessage.warning('请选择结论')
+    return
+  }
+  if (decisionForm.value.conclusion === 'REUSE_HISTORY' && !decisionForm.value.historyId) {
+    ElMessage.warning('请填写历史记录ID')
+    return
+  }
+  decisionSaving.value = true
+  try {
+    await orderConfirmationApi.decide(orderId, decisionLine.value.itemId, {
+      conclusion: decisionForm.value.conclusion as any,
+      customerVersion: decisionLine.value.assessment.basis.customerVersion,
+      changeDescription: decisionLine.value.assessment.basis.changeDescription,
+      historyId: decisionForm.value.conclusion === 'REUSE_HISTORY' ? decisionForm.value.historyId : null,
+      reason: decisionForm.value.reason,
+      expectedRecordId: decisionLine.value.record?.id ?? 0,
+    })
+    ElMessage.success('确认结论已补录')
+    decisionVisible.value = false
+    await refresh()
+  } catch (error) {
+    console.error('补录确认结论失败', error)
+    ElMessage.error('补录确认结论失败')
+  } finally {
+    decisionSaving.value = false
+  }
+}
 
 async function refresh() {
   if (!Number.isInteger(orderId) || orderId <= 0) { ElMessage.error('订单ID无效'); return }

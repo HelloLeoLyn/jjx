@@ -78,6 +78,10 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     /** 002：审核通过派工程任务（产品级 SPEC_PREP / 明细级 DRAWING），订单取消时失效未完成任务。 */
     private final com.jjx.engineering.workitem.EngineeringWorkItemDispatcher engineeringWorkItems;
     private final SysAttachmentRefMapper attachmentRefMapper;
+    /** 003：交接新门禁开关（默认 true）；false 时保留旧 017/018 门禁只读分支。 */
+    private final com.jjx.system.service.SysConfigService configService;
+    private final com.jjx.sales.handover.OrderHandoverSampleService handoverSamples;
+    private final com.jjx.sales.handover.OrderHandoverService handoverService;
     private final com.jjx.sales.service.SalesDeliveryWorkflowService deliveryWorkflow;
     private final SalesDeliveryMapper salesDeliveryMapper;
     private final SalesDeliveryItemMapper salesDeliveryItemMapper;
@@ -97,8 +101,9 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
             throw new BusinessException("订单产品不存在");
         }
 
-        // 确认书流程第2卡：客户版本/工程基准不全的明细不能提交，不能靠前端提示绕过。
-        orderConfirmationService.requireSubmittable(orderId);
+        // 003：默认新逻辑不再由工程资料阻断提交；开关关闭时保留旧门禁只读分支至 2026-12-31。
+        if (newHandoverGates()) handoverService.requireBusinessReady(orderId);
+        else orderConfirmationService.requireSubmittable(orderId);
 
         // 1.5 检查负责人权限（超级管理员除外）
         Long currentUserId = SecurityUtils.getUserId();
@@ -189,8 +194,8 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
             throw new BusinessException("只有审核中的订单才能审核通过，当前状态：" + currentStatus.getLabel());
         }
 
-        // 审核界面必须完成每条明细的确认结论；未决/未特批不能靠直接调接口通过。
-        orderConfirmationService.requireAuditReady(reviewDTO.getOrderId());
+        // 003：缺工程资料不再阻断商务审核，待工程资料由交接页/工作台承接；旧开关保留原门禁。
+        if (!newHandoverGates()) orderConfirmationService.requireAuditReady(reviewDTO.getOrderId());
 
         // 4. 更新状态
         final SalesOrderStatusEnum targetStatus = SalesOrderStatusEnum.APPROVED;
@@ -244,6 +249,8 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
             log.error("订单{}审核通过后原料占用异常（不影响主流程）: {}", order.getOrderId(), e.getMessage());
         }
 
+        // 003：审核提交后再生成勾选的样品单；独立事务失败不回滚审核，写失败原因供重试。
+        registerSampleCreation(reviewDTO.getOrderId());
         log.info("订单{}审核通过，审核人：{}", reviewDTO.getOrderId(), SecurityUtils.getUsername());
         publishOrderEvent("order.approved", reviewDTO.getOrderId());
     }
@@ -321,8 +328,9 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
             throw new BusinessException("只有已驳回的订单才能重新提交");
         }
 
-        // 驳回后重提同样重新校验确认申报与工程基准。
-        orderConfirmationService.requireSubmittable(orderId);
+        // 003：驳回重提同样只保留旧分支门禁；新逻辑由商务字段校验负责。
+        if (newHandoverGates()) handoverService.requireBusinessReady(orderId);
+        else orderConfirmationService.requireSubmittable(orderId);
 
         // 3. 更新状态
         final SalesOrderStatusEnum targetStatus = SalesOrderStatusEnum.PENDING_REVIEW;
@@ -340,6 +348,31 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
 
         log.info("订单{}重新提交审核，操作人：{}", orderId, SecurityUtils.getUsername());
         publishOrderEvent("order.resubmitted", orderId);
+    }
+
+    /** 003：交接新门禁默认开启；配置为 false 时才执行旧 017/018 门禁。 */
+    private boolean newHandoverGates() {
+        String value = configService.getValue("sales.order.handover.new-gates");
+        return value == null || !"false".equalsIgnoreCase(value.trim());
+    }
+
+    /** 审核事务提交后生成打样；无事务上下文时直接执行，失败只记录不回滚审核。 */
+    private void registerSampleCreation(long orderId) {
+        Runnable run = () -> {
+            try {
+                handoverSamples.createPending(orderId);
+            } catch (Exception e) {
+                log.error("订单{}审核后生成样品单失败（不影响审核）: {}", orderId, e.getMessage(), e);
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override public void afterCommit() { run.run(); }
+                    });
+        } else {
+            run.run();
+        }
     }
 
     @Override

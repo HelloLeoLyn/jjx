@@ -54,16 +54,16 @@ async function render(mode: 'submit' | 'audit' = 'audit') {
 
 beforeEach(() => vi.clearAllMocks())
 
-it('审核面板逐明细展示系统建议，未决时阻止审核通过', async () => {
+it('审核面板逐明细展示系统建议，缺工程资料不阻断商务审核', async () => {
   vi.mocked(orderConfirmationApi.summary).mockResolvedValueOnce(
     summary([line(11), line(12, { assessment: { basis: basis(12), suggestion: 'FIRST_CONFIRMATION', historyIds: [], reasons: [] } })]) as any
   )
   const w = await render()
   expect(w.text()).toContain('可沿用历史')
   expect(w.text()).toContain('首次确认')
-  expect(w.vm.canProceed).toBe(false)
-  expect((w.vm as any).blockers).toHaveLength(2)
-  expect(w.text()).toContain('尚无有效确认结论')
+  expect(w.vm.canProceed).toBe(true)
+  expect((w.vm as any).blockers).toHaveLength(0)
+  expect(w.text()).toContain('待工程资料，不影响商务审核')
   w.unmount()
 })
 

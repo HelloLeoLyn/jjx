@@ -155,6 +155,12 @@ public class SalesOrderVO {
     @Schema(description = "备注", example = "客户要求加急处理")
     private String remark;
 
+    @Schema(description = "订单交接确认说明")
+    private String handoverNote;
+
+    @Schema(description = "打样生成失败原因（可重试）")
+    private String sampleCreateError;
+
     @Schema(description = "链路追踪ID", example = "af6d2e3034ab4649")
     private String traceId;
 

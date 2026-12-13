@@ -43,6 +43,9 @@ public class SalesOrderProduct{
     /** 作业规范发布版本ID；历史空值不推断。 */
     private Long workSpecVersionId;
 
+    /** 交接页打样需求：0不需要/1需打样/2已生成样品单/-1生成失败待重试。 */
+    private Integer needSample;
+
     /**
      * 单位
      */

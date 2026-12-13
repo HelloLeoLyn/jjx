@@ -249,8 +249,8 @@ const handleConfirm = async () => {
       }
     }
     if (formData.value.result === 'approve') {
-      // 先落定逐明细正式结论；仍有未决/未特批时不允许审核通过（后端还会再校验一次）。
-      const confirmed = await confirmationPanel.value?.saveDecisions()
+      // 003：有结论的明细先保存；缺工程资料的明细不阻断商务审核，也不再强制逐条保存。
+      const confirmed = await confirmationPanel.value?.saveDecisions(true)
       if (confirmed === false) return
       // 审核通过时只提交已绑定的引用 ID
       await orderStatusApi.approveOrder(

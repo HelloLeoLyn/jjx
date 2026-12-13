@@ -31,6 +31,9 @@ public class SalesOrderProductVO {
     /** 作业规范发布版本ID；历史空值不推断。 */
     private Long workSpecVersionId;
 
+    @Schema(description = "交接页打样需求：0不需要/1需打样/2已生成/-1失败待重试")
+    private Integer needSample;
+
     @Schema(description = "单位", example = "PCS")
     private String unit;
 

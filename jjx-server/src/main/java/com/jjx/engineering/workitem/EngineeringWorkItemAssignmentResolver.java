@@ -46,9 +46,10 @@ public class EngineeringWorkItemAssignmentResolver {
             return "CAT:" + ((Number) rows.getFirst().get("categoryId")).longValue();
         }
         List<Map<String, Object>> process = jdbc.queryForList(
-                "SELECT i.process_code AS code FROM product p "
+                "SELECT sp.process_code AS code FROM product p "
                         + "JOIN engineering_routing_item i ON i.routing_id=p.current_route_id "
-                        + "WHERE p.product_id=? ORDER BY i.sort_order,i.id LIMIT 1", productId);
+                        + "JOIN engineering_standard_process sp ON sp.process_id=i.process_id "
+                        + "WHERE p.product_id=? ORDER BY i.process_order,i.detail_id LIMIT 1", productId);
         if (!process.isEmpty() && process.getFirst().get("code") != null)
             return "PROC:" + process.getFirst().get("code");
         return "ENGINEERING";

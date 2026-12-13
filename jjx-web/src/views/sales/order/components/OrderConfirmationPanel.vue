@@ -25,7 +25,7 @@
       :closable="false"
       show-icon
       :title="
-        mode === 'submit' ? '确认关键字段不完整，不能提交审核' : '审核通过前需完成以下结论'
+        mode === 'submit' ? '确认关键字段不完整，不能提交审核' : '以下无需确认结论尚未批准'
       "
     >
       <div v-for="(blocker, index) in blockers" :key="index">{{ blocker }}</div>
@@ -113,7 +113,10 @@
             </el-tag>
           </template>
           <template v-else>
-            <el-tag :type="ConfirmationFlowEnum.getTagProps(row.flow).type">
+            <el-tag v-if="row.suggestion === 'MANUAL_REVIEW' || row.flow === 'UNDECIDED'" type="info">
+              待工程资料，不影响商务审核
+            </el-tag>
+            <el-tag v-else :type="ConfirmationFlowEnum.getTagProps(row.flow).type">
               {{ ConfirmationFlowEnum.getLabel(row.flow) }}
             </el-tag>
             <el-button
@@ -129,7 +132,7 @@
     </el-table>
 
     <div v-if="mode === 'audit'" class="panel-footer">
-      <el-button size="small" :loading="saving" @click="saveDecisions">保存结论</el-button>
+      <el-button size="small" :loading="saving" @click="saveDecisions()">保存结论</el-button>
       <span class="sub-line">
         新出图待工程确认不影响商务审核；无需确认须由特批权限批准。
       </span>
@@ -223,7 +226,7 @@ const rows = computed<Row[]>(() => {
 const blockers = computed<string[]>(() => {
   if (props.mode === 'submit') return submitCheck.value?.blockers ?? []
   return lines.value.flatMap((line) => {
-    if (line.flow === 'UNDECIDED') return [`${display(line.productCode, line.productName)}尚无有效确认结论`]
+    // 003：缺工程资料的明细显示“待工程资料”，不阻断商务审核；仅“无需确认未批准”仍需处理。
     if (line.flow === 'WAITING_APPROVAL')
       return [`${display(line.productCode, line.productName)}的无需确认结论尚未批准`]
     return []
@@ -299,13 +302,13 @@ async function loadHistory(itemId: number) {
  * 审核界面保存正式结论；返回 false 表示仍有未决/未特批，不允许提交审核通过。
  * 已保存且基准未变化的明细不重复写事实。
  */
-async function saveDecisions(): Promise<boolean> {
+async function saveDecisions(partial = false): Promise<boolean> {
   if (props.mode !== 'audit') return canProceed.value
   const missing: string[] = []
   for (const line of lines.value) {
     const draft = draftOf(line.itemId)
     if (!draft.conclusion) {
-      missing.push(`${display(line.productCode, line.productName)}：请选择正式结论`)
+      if (!partial) missing.push(`${display(line.productCode, line.productName)}：请选择正式结论`)
       continue
     }
     if (draft.conclusion === 'REUSE_HISTORY' && !draft.historyId) {
@@ -322,6 +325,7 @@ async function saveDecisions(): Promise<boolean> {
 
   const pending = lines.value.filter((line) => {
     const draft = draftOf(line.itemId)
+    if (partial && !draft.conclusion) return false
     if (!line.record) return Boolean(draft.conclusion)
     const sameConclusion = line.record.conclusion === draft.conclusion
     const sameHistory =
@@ -343,7 +347,7 @@ async function saveDecisions(): Promise<boolean> {
       })
     }
     await refresh()
-    if (!canProceed.value) {
+    if (!partial && !canProceed.value) {
       ElMessage.warning(blockers.value.join('；'))
       return false
     }

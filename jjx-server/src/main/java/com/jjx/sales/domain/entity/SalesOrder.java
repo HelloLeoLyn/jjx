@@ -381,6 +381,12 @@ public class SalesOrder extends BaseEntity {
      */
     private String remark;
 
+    /** 订单交接确认说明（商务填写）。 */
+    private String handoverNote;
+
+    /** 审核通过后自动生成样品单的失败原因；可重试，成功后清空。 */
+    private String sampleCreateError;
+
     /**
      * 已转正式的版本号
      */
