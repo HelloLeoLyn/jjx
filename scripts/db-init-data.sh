@@ -1,0 +1,391 @@
+#!/usr/bin/env bash
+# ============================================================================
+# JJX 初始化数据唯一入口（jjx-docs/sql/00_init_data.sql，可选种子 jjx-docs/sql/seed/00_init_seed.sql）
+#
+#   bash scripts/db-init-data.sh                        # 只读预览（默认，不写库）
+#   bash scripts/db-init-data.sh --execute              # 真执行清理：须终端手输库名 + 当天手工全库备份
+#   bash scripts/db-init-data.sh --execute --backup <file>          # 指定本次校验的手工全库备份
+#   bash scripts/db-init-data.sh --execute --with-seed              # 清理后再按种子幂等补三组基线
+#   DB_NAME=jjx_init_test bash scripts/db-init-data.sh --execute --backup <file>   # 临时库验证用（DB_NAME 可覆盖）
+#
+# 固定顺序（不可跳过）：只读预览 → 校验手工备份 → 人工确认 → 清理（+可选种子）同一事务 → 核验。
+# 备份由用户手工做（CONVENTIONS §2，2026-09-28 口径）：脚本不自动备份，只校验「今天的全库备份」存在
+# 且大小/表数合理才放行；导出必须排除人事档案表 hr_employee（仓库为公开，入库即永久留在 git 历史）。
+# 人工确认 = 手工输入库名；非终端（agent/管道）一律拒绝 --execute——本脚本整表 DELETE 业务数据，
+# 且会清掉 sys_oper_log，库里留不下痕迹。
+# 事务：清理 SQL 的 START TRANSACTION 保留、COMMIT 由脚本在末尾补，--with-seed 时种子也并入同一事务；
+#       任一句失败整轮回滚（含外键 1451），不会停在「清了数据没种回基线」的半成品状态。
+# 默认不跑种子：三组运行基线（7 仓 / 附件类型 / 属性模板+必填矩阵）按用户 2026-12-13 确认保留原样，
+#       种子只在显式 --with-seed（换环境/重装补基线）时执行，且是幂等 upsert，不删除现有行。
+# 规范出处：jjx-docs/standards/CONVENTIONS.md §1（脚本登记）/ §2（先备份再动库）/ §5；
+#           任务口径：jjx-docs/task-docs/dev-20261213-027-plan.md（用户 2026-12-13 22:49 调整后口径）。
+# 危险等级：🟢 无参数＝只读预览（不写库）／🔴 --execute＝真清理（固定顺序：预览 → 校验手工备份 → 人工确认 → 执行 → 核验）
+# 前置：--execute 必须在终端手工执行（agent/管道一律拒绝）；确认方式＝手输目标库名；
+#       BACKUP_DIR（默认仓内 jjx-docs/sql/backups/）里要有当天的全库备份，或用 --backup 指定。
+# 手册：jjx-docs/guides/scripts-commands-20260914.md
+# ============================================================================
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || {
+  printf '✘ 无法定位 Git 仓库根目录\n' >&2
+  exit 1
+}
+cd "$REPO_ROOT"
+
+DB_HOST="${DB_HOST:-${JJX_DB_HOST:-127.0.0.1}}"
+DB_PORT="${DB_PORT:-${JJX_DB_PORT:-3306}}"
+DB_USER="${DB_USER:-${JJX_DB_USER:-root}}"
+DB_PASS="${DB_PASS:-${JJX_DB_PASSWORD:-123456}}"
+DB_NAME="${DB_NAME:-${JJX_DB_NAME:-jjx_erp_db}}"
+MYSQL_BIN_DIR="${MYSQL_BIN_DIR:-}"
+BACKUP_DIR="${JJX_BACKUP_DIR:-$REPO_ROOT/jjx-docs/sql/backups}"
+CLEAN_SQL="$REPO_ROOT/jjx-docs/sql/00_init_data.sql"
+SEED_SQL="$REPO_ROOT/jjx-docs/sql/seed/00_init_seed.sql"
+EXECUTE=0
+WITH_SEED=0
+BACKUP_ARG="${JJX_INIT_BACKUP:-}"
+# 手工备份合理性下限：真实库约 130 张表 / 数 MB；结构快照也有几百 KB，低于下限视为不是全库备份。
+MIN_BACKUP_BYTES="${JJX_INIT_MIN_BACKUP_BYTES:-102400}"
+MIN_BACKUP_TABLES="${JJX_INIT_MIN_BACKUP_TABLES:-50}"
+PLAN_SQL=""
+cleanup_plan() { [ -z "$PLAN_SQL" ] || rm -f "$PLAN_SQL"; }
+trap cleanup_plan EXIT
+
+# 三组运行基线：按用户 2026-12-13 22:49 口径保留原样，不清理、不重种（仅换环境时 --with-seed 补）。
+BASELINE_TABLES=(inventory_warehouse sys_attachment_type sys_attachment_type_source inventory_attribute_template inventory_material_required_field)
+# 计划保留、执行前后行数必须一致（plan §3 保留清单）。
+RETAINED_TABLES=(
+  sys_user sys_role sys_menu sys_role_menu sys_user_role sys_dept
+  sys_config sys_dict sys_dict_item sys_event_config
+  quality_template_registry
+  engineering_standard_process engineering_process_icon_sample
+  inventory_material_category purchase_supplier sales_customer hr_employee
+  archive_production_quality_inspection archive_production_quality_inspection_item
+  quality_sampling_plan sales_order_review
+)
+BASELINE_BEFORE=()
+RETAINED_BEFORE=()
+
+c_red=$'\033[31m'; c_grn=$'\033[32m'; c_yel=$'\033[33m'; c_off=$'\033[0m'
+say()  { printf '%s\n' "$*"; }
+die()  { printf '%s✘ %s%s\n' "$c_red" "$*" "$c_off" >&2; exit 1; }
+ok()   { printf '%s✓%s %s\n' "$c_grn" "$c_off" "$*"; }
+warn() { printf '%s⚠%s %s\n' "$c_yel" "$c_off" "$*"; }
+
+usage() {
+  cat <<'EOF'
+用途: 初始化数据（jjx-docs/sql/00_init_data.sql 的唯一入口；按外键顺序整段 DELETE，单个事务）
+危险等级: 🟢 无参数＝只读预览（不写库）／🔴 --execute＝真清理（预览 → 校验手工备份 → 人工确认 → 执行 → 核验）
+前置: --execute 必须在终端手工执行（agent/管道一律拒绝）；确认方式＝手工输入目标库名；
+      BACKUP_DIR（默认仓库内 jjx-docs/sql/backups/）里要有当天的全库备份（或用 --backup 指定），
+      备份须 ≥ 下限字节/表数（默认 100KB / 50 张表），且必须排除 hr_employee
+清理范围: 产品资料（含作业规范 version/item、配置模型/选项、产品分类）、库存物料与库存身份、
+          刀模及使用记录、生产设备、油墨位与库位、标签及关系、登录/操作/通知/错误日志
+保留原样: 7 仓、附件类型及其来源、属性模板与品类必填矩阵（三组运行基线，不清不种）；
+          菜单/角色/权限/字典/配置、客户/供应商、物料分类、附件引用等（预览逐表列出对照值）
+种子: 默认不执行；--with-seed 时在清理之后按 seed/00_init_seed.sql 幂等 upsert 补三组基线
+用法:
+  bash scripts/db-init-data.sh                     只读预览：打印各表将清行数、三组基线当前行数、保留表对照值
+  bash scripts/db-init-data.sh --execute           真执行（终端手输库名确认；用当天的全库备份）
+  bash scripts/db-init-data.sh --execute --backup <file>   指定本次校验的手工全库备份
+  bash scripts/db-init-data.sh --execute --with-seed       清理后补种三组基线（换环境/重装用）
+环境变量: DB_HOST/DB_PORT/DB_USER/DB_PASS/DB_NAME（默认 127.0.0.1:3306 root/jjx_erp_db）、
+          JJX_BACKUP_DIR、JJX_INIT_BACKUP、MYSQL_BIN_DIR
+退出码: 0=预览通过或执行+核验通过  1=拒绝执行/中止/执行失败（失败即整体回滚）/核验不通过
+手册: jjx-docs/guides/scripts-commands-20260914.md
+EOF
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --execute) EXECUTE=1; shift ;;
+    --with-seed) WITH_SEED=1; shift ;;
+    --backup)
+      [ $# -ge 2 ] || die "--backup 缺少参数（手工全库备份文件路径）"
+      BACKUP_ARG="$2"; shift 2 ;;
+    *) die "未知参数: $1（用法见 $0 --help）" ;;
+  esac
+done
+
+# ── 0. 前置守卫 ────────────────────────────────────────────────────────────
+[ -f "$CLEAN_SQL" ] || die "清理脚本不存在: $CLEAN_SQL"
+if [ "$WITH_SEED" -eq 1 ] && [ ! -f "$SEED_SQL" ]; then
+  die "--with-seed 需要种子文件，但不存在: $SEED_SQL"
+fi
+case "$DB_NAME" in
+  *[!A-Za-z0-9_]*) die "库名只允许字母/数字/下划线（当前: $DB_NAME）——防注入/防误连" ;;
+esac
+if [ "$EXECUTE" -eq 1 ] && [ ! -t 0 ]; then
+  die "真执行需要人工确认：请在终端里手工运行本脚本（agent/管道调用一律拒绝）"
+fi
+
+# MySQL 只认 '-- '（连字符后必须跟空格）；'---- 说明' 这类 3 个以上连字符开头的行会被当 SQL 执行并报 1064。
+for f in "$CLEAN_SQL"; do
+  BAD_COMMENT="$(grep -n '^-\{3,\}' "$f" || true)"
+  if [ -n "$BAD_COMMENT" ]; then
+    printf '%s\n' "$BAD_COMMENT" >&2
+    die "$(basename "$f") 存在非法注释行（见上，3 个以上连字符开头，MySQL 会报 1064）：修正后再执行（本次未写库）"
+  fi
+done
+
+if [ -n "$MYSQL_BIN_DIR" ] && [ -d "$MYSQL_BIN_DIR" ]; then
+  PATH="$MYSQL_BIN_DIR:$PATH"
+fi
+MYSQL_BIN="$(command -v mysql 2>/dev/null || true)"
+[ -n "$MYSQL_BIN" ] || die "找不到 mysql 客户端；请安装 MySQL Client 并加入 PATH，或设置 MYSQL_BIN_DIR"
+
+export MYSQL_PWD="$DB_PASS"
+MYSQL=("$MYSQL_BIN" -h"$DB_HOST" -P"$DB_PORT" -u"$DB_USER" --default-character-set=utf8mb4 -N -B)
+CONNECTION_ERROR="$("${MYSQL[@]}" --connect-timeout=5 -e "SELECT 1" "$DB_NAME" 2>&1)" || \
+  die "数据库连接失败 ${DB_USER}@${DB_HOST}:${DB_PORT}/${DB_NAME}：$CONNECTION_ERROR"
+
+db_count() {
+  local count
+  count="$("${MYSQL[@]}" "$DB_NAME" -e "$1")" || die "数据库计数失败，流程已中止"
+  [[ "$count" =~ ^[0-9]+$ ]] || die "数据库计数返回异常，流程已中止：$count"
+  printf '%s' "$count"
+}
+
+# ── 1. 解析清理目标与种子预期（清单单一真源 = SQL 文件）─────────────────────
+CLEAN_TABLES=()
+while IFS= read -r t; do
+  if [ -n "$t" ]; then CLEAN_TABLES+=("$t"); fi
+done < <(sed -n 's/^DELETE FROM `\([A-Za-z0-9_]*\)`.*/\1/p' "$CLEAN_SQL" | awk '!seen[$0]++')
+[ "${#CLEAN_TABLES[@]}" -gt 0 ] || die "未能从 $(basename "$CLEAN_SQL") 解析出 DELETE 目标，请核对脚本格式"
+
+SEED_TABLES=()
+SEED_COUNTS=()
+while IFS=$'\t' read -r t n; do
+  [ -n "$t" ] || continue
+  SEED_TABLES+=("$t")
+  SEED_COUNTS+=("$n")
+done < <(sed -n 's/^INSERT INTO `\([A-Za-z0-9_]*\)` .*/\1/p' "$SEED_SQL" 2>/dev/null | sort | uniq -c | awk '{print $2"\t"$1}')
+if [ "$WITH_SEED" -eq 1 ] && [ "${#SEED_TABLES[@]}" -eq 0 ]; then
+  die "未能从 $(basename "$SEED_SQL") 解析出 INSERT 目标，请核对种子文件格式"
+fi
+
+# 结构前置：库已跑完全部迁移（清理目标与基线表必须存在；保留清单缺表只提示）
+MISSING_TABLES=()
+for t in "${CLEAN_TABLES[@]}" "${BASELINE_TABLES[@]}"; do
+  exists="$("${MYSQL[@]}" "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='$t';")" || die "读取表清单失败，流程已中止"
+  if [ "$exists" != "1" ]; then MISSING_TABLES+=("$t"); fi
+done
+if [ "${#MISSING_TABLES[@]}" -gt 0 ]; then
+  die "目标库缺少表：${MISSING_TABLES[*]}（前置：库已跑完全部迁移；本脚本不动表结构）"
+fi
+RETAINED_EXISTS=()
+for t in "${RETAINED_TABLES[@]}"; do
+  exists="$("${MYSQL[@]}" "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='$t';")" || die "读取表清单失败，流程已中止"
+  if [ "$exists" = "1" ]; then
+    RETAINED_EXISTS+=("$t")
+  else
+    warn "保留清单中的 $t 不在本库，跳过对照"
+  fi
+done
+
+# ── 2. 只读预览 ────────────────────────────────────────────────────────────
+SQL_BYTES="$(stat -c%s "$CLEAN_SQL")"
+say "══ 初始化数据体检（只读，未写库） ══"
+say "目标库: $DB_NAME@$DB_HOST:$DB_PORT"
+say "清理  : jjx-docs/sql/00_init_data.sql（$SQL_BYTES 字节）"
+if [ "$WITH_SEED" -eq 1 ]; then
+  say "种子  : jjx-docs/sql/seed/00_init_seed.sql（--with-seed：清理后执行，幂等 upsert）"
+else
+  say "种子  : 不执行（默认；三组运行基线保留原样）"
+fi
+say ""
+
+say "① 清理清单：${#CLEAN_TABLES[@]} 张表（按外键顺序，先子后父）"
+CLEAN_TOTAL=0
+CLEAN_NONZERO=0
+for t in "${CLEAN_TABLES[@]}"; do
+  n="$(db_count "SELECT COUNT(*) FROM \`$t\`;")" || exit 1
+  CLEAN_TOTAL=$((CLEAN_TOTAL + n))
+  if [ "$n" -gt 0 ]; then CLEAN_NONZERO=$((CLEAN_NONZERO + 1)); fi
+  say "   $t: $n 行"
+done
+say "   —— 有数据的 $CLEAN_NONZERO 张，合计将清 $CLEAN_TOTAL 行"
+say ""
+
+say "② 三组运行基线（保留，不清理；行数须与执行前一致）"
+for t in "${BASELINE_TABLES[@]}"; do
+  n="$(db_count "SELECT COUNT(*) FROM \`$t\`;")" || exit 1
+  BASELINE_BEFORE+=("$n")
+  if [ "$WITH_SEED" -eq 1 ]; then
+    say "   $t: $n 行（保留；--with-seed 只补缺，不删现有行）"
+  else
+    say "   $t: $n 行（保留，不清理）"
+  fi
+done
+if [ "$WITH_SEED" -eq 1 ] && [ "${#SEED_TABLES[@]}" -gt 0 ]; then
+  say "   种子文件将 upsert："
+  for i in "${!SEED_TABLES[@]}"; do
+    say "     ${SEED_TABLES[$i]}: ${SEED_COUNTS[$i]} 行"
+  done
+fi
+say ""
+
+say "③ 保留表对照：${#RETAINED_EXISTS[@]} 张表（执行后行数必须不变）"
+RETAINED_TOTAL=0
+for t in "${RETAINED_EXISTS[@]}"; do
+  n="$(db_count "SELECT COUNT(*) FROM \`$t\`;")" || exit 1
+  RETAINED_BEFORE+=("$n")
+  RETAINED_TOTAL=$((RETAINED_TOTAL + n))
+  say "   $t: $n 行"
+done
+say "   —— 保留表合计 $RETAINED_TOTAL 行"
+say ""
+
+if [ "$EXECUTE" -eq 0 ]; then
+  ok "体检完成，未写库"
+  say "   要真执行: bash scripts/db-init-data.sh --execute（在终端手工输入库名确认）"
+  [ "$WITH_SEED" -eq 1 ] || say "   换环境补三组基线: 追加 --with-seed（幂等 upsert，不删现有行）"
+  exit 0
+fi
+
+# ── 3. 校验手工备份（CONVENTIONS §2：脚本不自动备份；不满足绝不执行）────────
+mkdir -p "$BACKUP_DIR" || die "无法创建备份目录 $BACKUP_DIR"
+say "── 校验手工备份 ──"
+BK_FILE=""
+if [ -n "$BACKUP_ARG" ]; then
+  [ -f "$BACKUP_ARG" ] || die "指定的备份文件不存在: $BACKUP_ARG"
+  BK_FILE="$BACKUP_ARG"
+else
+  BK_FILE="$(ls -1t "$BACKUP_DIR"/"$DB_NAME"_backup_"$(date +%Y%m%d)"-*.sql 2>/dev/null | head -1 || true)"
+fi
+[ -n "$BK_FILE" ] || die "未找到今天的全库备份。请先手工备份（只留最新一份；导出必须排除 hr_employee）：
+  mysqldump -h127.0.0.1 -P3306 -uroot --single-transaction --set-gtid-purged=OFF --no-tablespaces --ignore-table=$DB_NAME.hr_employee $DB_NAME > jjx-docs/sql/backups/${DB_NAME}_backup_$(date +%Y%m%d-%H%M)_before-init-data.sql"
+BK_SIZE="$(stat -c%s "$BK_FILE" 2>/dev/null || echo 0)"
+BK_TABLES="$(grep -c '^CREATE TABLE' "$BK_FILE" 2>/dev/null || true)"
+if [ "$BK_SIZE" -lt "$MIN_BACKUP_BYTES" ] || [ "$BK_TABLES" -lt "$MIN_BACKUP_TABLES" ]; then
+  die "手工备份文件不像全库备份（${BK_SIZE}B / ${BK_TABLES} 张表；下限 ${MIN_BACKUP_BYTES}B / ${MIN_BACKUP_TABLES} 张表）——已中止，未写库"
+fi
+BK_MD5="$(md5sum "$BK_FILE" | awk '{print $1}')"
+ok "手工全库备份 $BK_FILE"
+say "    $BK_SIZE 字节 / $BK_TABLES 张表 / md5 $BK_MD5"
+if grep -q '^CREATE TABLE `hr_employee`' "$BK_FILE"; then
+  warn "备份含人事档案表 hr_employee（身份证密文/住址/电话）——仓库为公开，入库即永久留在 git 历史，请勿提交该文件（CONVENTIONS §2）"
+fi
+
+# ── 4. 人工确认（手输库名）─────────────────────────────────────────────────
+say ""
+printf '人工确认：请手工输入库名以执行初始化清理 [%s]（其他任何输入=中止）: ' "$DB_NAME"
+read -r ANSWER || ANSWER=""
+if [ "$ANSWER" != "$DB_NAME" ]; then
+  die "确认失败（输入与库名不一致）——已中止，未写库。备份在 $BK_FILE（md5 $BK_MD5）"
+fi
+
+# ── 5. 执行：清理（+可选种子）合成同一事务 ─────────────────────────────────
+# 做法：清理文件保留自己的 START TRANSACTION（在 guard DDL 之后），去掉其 COMMIT；
+#       --with-seed 时把种子文件的 START TRANSACTION/COMMIT 一并去掉，末尾只补一个 COMMIT。
+#       这样 DDL 在事务前执行，清理+种子在同一事务里，失败整体回滚。
+START_CLEAN="$(grep -cx 'START TRANSACTION;' "$CLEAN_SQL" || true)"
+COMMIT_CLEAN="$(grep -cx 'COMMIT;' "$CLEAN_SQL" || true)"
+[ "$START_CLEAN" = "1" ] && [ "$COMMIT_CLEAN" = "1" ] || \
+  die "清理 SQL 事务结构异常（START TRANSACTION ${START_CLEAN} 处 / COMMIT ${COMMIT_CLEAN} 处，期望各 1 处）——已中止，未写库"
+if [ "$WITH_SEED" -eq 1 ]; then
+  START_SEED="$(grep -cx 'START TRANSACTION;' "$SEED_SQL" || true)"
+  COMMIT_SEED="$(grep -cx 'COMMIT;' "$SEED_SQL" || true)"
+  [ "$START_SEED" = "1" ] && [ "$COMMIT_SEED" = "1" ] || \
+    die "种子 SQL 事务结构异常（START TRANSACTION ${START_SEED} 处 / COMMIT ${COMMIT_SEED} 处，期望各 1 处）——已中止，未写库"
+fi
+
+PLAN_SQL="$(mktemp)"
+ERR_FILE="$(mktemp)"
+trap 'cleanup_plan; rm -f "$ERR_FILE"' EXIT
+{
+  printf "SET @jjx_init_db_confirm='%s';\n" "$DB_NAME"
+  grep -vx 'COMMIT;' "$CLEAN_SQL"
+  if [ "$WITH_SEED" -eq 1 ]; then
+    printf '\n-- ── 种子（--with-seed）：幂等 upsert 三组运行基线 ──\n'
+    grep -vx -e 'START TRANSACTION;' -e 'COMMIT;' "$SEED_SQL"
+  fi
+  printf 'COMMIT;\n'
+} > "$PLAN_SQL"
+
+say ""
+say "── 执行清理$([ "$WITH_SEED" -eq 1 ] && printf ' + 种子') ──"
+START_TS="$(date +%s)"
+if ! "${MYSQL[@]}" "$DB_NAME" < "$PLAN_SQL" 2> "$ERR_FILE"; then
+  sed 's/^/    /' "$ERR_FILE" >&2
+  die "执行失败：清理$([ "$WITH_SEED" -eq 1 ] && printf '/种子')在同一事务内，已整体回滚（本次未留下半成品）。
+    回滚参考（如需手工恢复）: mysql -h$DB_HOST -P$DB_PORT -u$DB_USER $DB_NAME < $BK_FILE
+    （备份 md5 $BK_MD5）"
+fi
+rm -f "$ERR_FILE"
+ok "执行完成（$(($(date +%s) - START_TS))s，单事务已提交）"
+
+# ── 6. 核验：清单表=0 / 三组基线不变 / 保留表不变 ──────────────────────────
+say ""
+say "── 核验 ──"
+VERIFY_FAIL=0
+
+# 附件类型树父子完整性（基线保留表也必须自洽；断链说明数据有问题，不是本脚本造成）
+ORPHANS="$(db_count "SELECT COUNT(*) FROM sys_attachment_type c LEFT JOIN sys_attachment_type p ON p.type_id=c.parent_id WHERE c.parent_id IS NOT NULL AND p.type_id IS NULL;")" || exit 1
+
+REMAIN_TOTAL=0
+for t in "${CLEAN_TABLES[@]}"; do
+  n="$(db_count "SELECT COUNT(*) FROM \`$t\`;")" || exit 1
+  say "清理核验 $t: $n 行（期望 0）"
+  REMAIN_TOTAL=$((REMAIN_TOTAL + n))
+done
+if [ "$REMAIN_TOTAL" -ne 0 ]; then
+  warn "清理核验失败：清单内仍有 $REMAIN_TOTAL 行残留"
+  VERIFY_FAIL=1
+else
+  ok "清理核验通过：${#CLEAN_TABLES[@]} 张清单表均为 0 行"
+fi
+
+BASE_FAIL=0
+for i in "${!BASELINE_TABLES[@]}"; do
+  t="${BASELINE_TABLES[$i]}"
+  n="$(db_count "SELECT COUNT(*) FROM \`$t\`;")" || exit 1
+  before="${BASELINE_BEFORE[$i]}"
+  seed_expect=""
+  for j in "${!SEED_TABLES[@]}"; do
+    [ "${SEED_TABLES[$j]}" = "$t" ] && seed_expect="${SEED_COUNTS[$j]}"
+  done
+  if [ "$WITH_SEED" -eq 1 ] && [ -n "$seed_expect" ]; then
+    say "基线核验 $t: $before → $n 行（--with-seed 只补缺，期望 ≥ 种子 $seed_expect 行）"
+    [ "$n" -ge "$seed_expect" ] || BASE_FAIL=1
+  else
+    say "基线核验 $t: $before → $n 行（期望不变）"
+    [ "$n" = "$before" ] || BASE_FAIL=1
+  fi
+done
+if [ "$ORPHANS" -ne 0 ]; then
+  warn "附件类型树有 $ORPHANS 行 parent_id 指向不存在的类型（基线数据断链，需人工核对）"
+  BASE_FAIL=1
+fi
+if [ "$BASE_FAIL" -ne 0 ]; then
+  warn "三组运行基线核验失败"
+  VERIFY_FAIL=1
+else
+  BASE_NOTE="保留原样"
+  if [ "$WITH_SEED" -eq 1 ]; then BASE_NOTE="保留原样（--with-seed 已补缺）"; fi
+  ok "三组运行基线核验通过：$BASE_NOTE"
+fi
+
+RETAINED_FAIL=0
+for i in "${!RETAINED_EXISTS[@]}"; do
+  t="${RETAINED_EXISTS[$i]}"
+  n="$(db_count "SELECT COUNT(*) FROM \`$t\`;")" || exit 1
+  before="${RETAINED_BEFORE[$i]}"
+  say "保留核验 $t: $before → $n 行（期望不变）"
+  [ "$n" = "$before" ] || RETAINED_FAIL=1
+done
+if [ "$RETAINED_FAIL" -ne 0 ]; then
+  warn "保留表核验失败：有保留表行数变化，请核查并发写入或清理范围"
+  VERIFY_FAIL=1
+else
+  ok "保留表核验通过：${#RETAINED_EXISTS[@]} 张保留表行数均未变化"
+fi
+
+say ""
+if [ "$VERIFY_FAIL" -ne 0 ]; then
+  die "执行已提交，但核验未全绿（见上）；如需回退用备份 $BK_FILE（md5 $BK_MD5）"
+fi
+SEED_NOTE=""
+if [ "$WITH_SEED" -eq 1 ]; then SEED_NOTE="，并已补种三组基线"; fi
+ok "初始化完成：清理 ${#CLEAN_TABLES[@]} 张表（原 $CLEAN_TOTAL 行）$SEED_NOTE"

@@ -28,6 +28,7 @@
 | 迁移工具回归测试 | `python3 scripts/test-db-migrate.py` | 🟢 |
 | 阶段收尾自查（迁移+新表） | `bash scripts/wrapup-check.sh` | 🟢 |
 | 清理测试数据 | `bash scripts/db-clean-test-data.sh --execute` | 🔴 |
+| 初始化数据（清业务数据，保留三组基线） | `bash scripts/db-init-data.sh` | 🟢 |
 | 库存三本账对账 | `bash scripts/check-stock-summary.sh` | 🟢 |
 | 入库单/检验批+数量守恒巡检 | `bash scripts/check-inbound-lot-integrity.sh` | 🟢 |
 | IQC/质量处置跨表对账 | `bash scripts/check-quality-ledger.sh` | 🟢 |
@@ -128,6 +129,23 @@ dev-20261213-006：新增油墨位置迁移501后，位置扩展`ink_location`�
   - 指定备份：`bash scripts/db-clean-test-data.sh --execute --backup <手工全库备份.sql>`
 - 输出怎么读：① TRUNCATE 组（有数据的表逐条列出行数 + 合计）② DELETE 组（将删/保留条数）③ **覆盖率校验**（库表是否都有归宿：清理清单 ∪ 保留白名单；有未登记的表即**阻断清理**，提示是加进清理段还是补进保留清单/`RETAINED_TABLES`）→ `--execute` 时先**校验手工备份存在**并打印备份路径/md5 → 执行后在 `$JJX_BACKUP_DIR/clean-test-data-log.txt` 留痕（脚本会清空 `sys_oper_log`，库里留不下痕迹）。
 - 退出码：0=体检通过或清理成功，1=拒绝执行/中止/失败。
+
+## 4b. scripts/db-init-data.sh —— 初始化数据（清业务数据 + 可选种子）（2026-12-13，任务 dev-20261213-027）
+
+- 用途：`jjx-docs/sql/00_init_data.sql` 的**唯一**入口——把库从开发/测试态重置为可交付初始态：按用户 2026-12-13 确认的清单清掉 19 张表的业务/测试数据；**7 仓、附件类型、属性模板+品类必填矩阵三组运行基线保留原样**，只在显式 `--with-seed` 时按 `jjx-docs/sql/seed/00_init_seed.sql` 幂等 upsert 补缺（换环境/重装用，默认不跑）。
+- 危险等级：🟢 无参数＝只读预览（不写库）／🔴 `--execute` 真清理（固定顺序：预览 → 校验手工备份 → 人工确认 → 执行 → 核验）。
+- 前置：`--execute` 必须**在终端手工执行**（agent/管道一律拒绝）；确认方式=手工输入目标库名；**已有今天的全库备份**（默认 `JJX_BACKUP_DIR`＝仓库内 `jjx-docs/sql/backups/`，或用 `--backup`/`JJX_INIT_BACKUP` 指定；下限 100KB / 50 张表，低于下限视为不是全库备份）——2026-09-28 起脚本不自动备份、只校验手工备份存在才放行，备份必须排除 `hr_employee`。库必须先跑完全部迁移（清理/基线表缺一即中止，本脚本不动表结构）。
+- 清理范围（19 张，先子后父）：产品资料（`product_work_spec_item` / `product_work_spec_version` / `product_config_option` / `product_config_model` / `product` / `product_category`）、库存（`inventory_item` / `inventory_material`）、仓储工装（`engineering_die_usage` / `engineering_die` / `production_equipment` / `ink_location` / `inventory_storage_location`）、标签（`sys_tag_rel` / `sys_tag`）、运行时日志（`sys_login_log` / `sys_oper_log` / `sys_notification` / `sys_error_log`）。
+- 保留对照（执行前后行数必须一致）：三组运行基线（7 仓 / 附件类型+来源 / 属性模板+必填矩阵）＋菜单/角色/权限/字典/配置、客户/供应商、物料分类、质量模板、HR 等 21 张保留表。
+- 事务：清理 SQL 自己的 `START TRANSACTION` 保留、`COMMIT` 由脚本末尾补；`--with-seed` 时种子并入**同一事务**——任一句失败（含外键 1451）整轮回滚，不会停在"清了数据没种回基线"。清理 SQL 自带 guard：直接 `mysql < 00_init_data.sql` 因缺少会话变量 `@jjx_init_db_confirm` 会被 SIGNAL 45000 拒绝。
+- 命令：
+  - 预览（推荐先跑）：`bash scripts/db-init-data.sh`
+  - 真执行：`bash scripts/db-init-data.sh --execute`（终端手输库名；用当天的全库备份）
+  - 指定备份：`bash scripts/db-init-data.sh --execute --backup <手工全库备份.sql>`
+  - 换环境补三组基线：`bash scripts/db-init-data.sh --execute --with-seed`
+- 输出怎么读：① 清理清单逐表行数+合计 → ② 三组运行基线当前行数（标注"保留，不清理"）→ ③ 21 张保留表对照值 → `--execute` 时校验手工备份并打印路径/字节/表数/md5 → 执行后核验：清单表全 0、三组基线行数不变（`--with-seed` 时为 ≥ 种子行数）、保留表行数不变、附件类型树无 parent_id 断链。
+- 退出码：0=预览通过或执行+核验通过，1=拒绝执行/中止/执行失败（整体回滚）/核验不通过。
+- 种子：`jjx-docs/sql/seed/00_init_seed.sql` 由 mysqldump 从当前库导出后转成 `INSERT ... ON DUPLICATE KEY UPDATE`（幂等 upsert，**不删现有行**），文件头记录重出命令与转换规则；`sys_attachment_type` 按 parent_id 层级父行在前重排。
 
 ## 5. scripts/clean-archive-ocr-data.sh —— 清档案 OCR 测试数据（并行会话产出）
 
