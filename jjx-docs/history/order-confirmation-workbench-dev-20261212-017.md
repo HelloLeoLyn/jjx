@@ -12,4 +12,4 @@
 
 验证（2026-12-13）：定向 `OrderConfirmationDocumentServiceTest` 2/2（冻结旧版、图片/规范字段、原数据变化后保留、快照哈希篡改拒读、未齐套拒生成）；前端 `orderConfirmation.spec.ts` 5/5、`drawingTask.spec.ts` 6/6；`check:status-enums`、`check:docs`、`check:migration-collation`、`check-model-baseline.sh` 通过。`vue-tsc --noEmit` 仅报原有 `ProductSpecDrawer.vue:513` 错误（本卡文件无新报错）；最终一次类型检查因本机可用内存低于 2G 未启动。未重启服务，未做浏览器实点。
 
-迁移 495 当前仅落文件，`db-migrate.sh --status` 显示待执行 1 个；Windows Git Bash 缺 `flock`，不能通过唯一迁移入口执行。仓内 23:27 备份标明由 dahuang 生成，不能代替用户手工备份要求。迁移、库中真实行和页面运行态均未验，不把本卡称为完成。
+迁移 495 已于 2026-12-13 在 Windows 本地环境通过 `db-migrate.sh` 执行、记账并归档。使用 Owner 手工生成的 10:54 全库备份（162 张表，未包含 `hr_employee`）；本地 root 连接目标库。回查 `ops.schema.applied` 已含 495、`ops.schema.version=495`、文件指纹已记录，目标表及订单版本唯一索引存在。迁移脚本内建表闸因 Windows Python 的 GBK 输出编码报错，随后设置 `PYTHONIOENCODING=utf-8` 单独复跑 `check-model-baseline.sh` 通过。页面运行态和真实生成/打印行为仍未验，不把本卡称为完成。
