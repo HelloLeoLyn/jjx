@@ -98,6 +98,10 @@ public class ProductWorkSpecVersionService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.jjx.system.service.ProductCustomerDocumentService customerDocuments;
 
+    /** 002：规范发布事务提交后复评工程任务；测试/无 Spring 环境可为空。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.jjx.engineering.workitem.EngineeringWorkItemPublishHook workItemPublishHook;
+
     /** 定版后按冻结印刷项复查路线待晒版（任务码 dev-20261203-020）。 */
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.film.RoutePlateDemandService routeDemand;
@@ -645,6 +649,7 @@ public class ProductWorkSpecVersionService {
         workSpecMapper.write(productId, next.toString());
         versionMapper.updateById(version);
         draftService.recordOperation(productId, "审核通过 " + version.getVersionNo(), draft, next);
+        if (workItemPublishHook != null) workItemPublishHook.afterPublish(productId, versionId);
         return version;
     }
 

@@ -201,14 +201,14 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { orderApi } from '@/api/sales/order'
 import { orderConfirmationApi } from '@/api/sales/orderConfirmation'
-import { drawingTaskApi } from '@/api/sales/drawingTask'
+import { workItemApi } from '@/api/engineering/workItem'
 import { confirmationDocumentApi, type ConfirmationDocument, type ConfirmationDocumentVersion } from '@/api/sales/confirmationDocument'
 import { customerReceiptApi, type CustomerReceipt } from '@/api/sales/customerReceipt'
 import { attachmentApi } from '@/api/system/attachment'
 import type { SalesOrderVO, OrderConfirmationSummaryVO, OrderConfirmationLineVO, OrderConfirmationHistoryPage } from '@/types/sales/order'
-import type { DrawingTaskVO } from '@/types/sales/drawingTask'
+import type { WorkItemVO } from '@/types/engineering/workItem'
 import { ConfirmationConclusionEnum, ConfirmationFlowEnum, ConfirmationSuggestionEnum } from '@/enums/sales/OrderConfirmationEnum'
-import { DrawingTaskStatusEnum } from '@/enums/sales/DrawingTaskEnum'
+import { WorkItemStatusEnum } from '@/enums/engineering/WorkItemEnum'
 import { SalesOrderStatusEnum } from '@/enums/sales/OrderEnum'
 import { useUserStore } from '@/store/modules/user'
 import A4Canvas from '@/components/A4Canvas/index.vue'
@@ -222,7 +222,7 @@ const { paymentTermsOptions } = useOrderForm()
 const orderId = Number(route.params.orderId)
 const order = ref<SalesOrderVO | null>(null)
 const summary = ref<OrderConfirmationSummaryVO | null>(null)
-const tasks = ref<DrawingTaskVO[]>([])
+const tasks = ref<WorkItemVO[]>([])
 const versions = ref<ConfirmationDocumentVersion[]>([])
 const receipts = ref<CustomerReceipt[]>([])
 const confirmMethod = ref('')
@@ -251,7 +251,7 @@ const canGenerate = computed(() => userStore.hasPermission('sales:order:edit')
   && (summary.value?.flow === ConfirmationFlowEnum.READY.value
     || summary.value?.flow === ConfirmationFlowEnum.CUSTOMER_CONFIRMED.value))
 const canInitiate = computed(() => userStore.hasPermission('sales:order:approve')
-  || userStore.hasPermission('sales:order:confirmation:drawing:edit'))
+  || userStore.hasPermission('engineering:work-item:edit'))
 const canConfirm = computed(() => userStore.hasPermission('sales:order:confirmation:receipt:edit')
   && order.value?.orderStatus === SalesOrderStatusEnum.REVIEWED.value
   && selectedId.value != null && selectedId.value === versions.value[0]?.id
@@ -261,7 +261,7 @@ const canConfirm = computed(() => userStore.hasPermission('sales:order:confirmat
 function taskFor(itemId: number) { return tasks.value.find(task => task.orderItemId === itemId) }
 function taskLabel(itemId: number) {
   const task = taskFor(itemId)
-  return task ? DrawingTaskStatusEnum.getLabel(task.status) : '—'
+  return task ? WorkItemStatusEnum.getLabel(task.status) : '—'
 }
 function imageId(line: OrderConfirmationLineVO): number | null {
   const id = line.record?.image?.attachmentId
@@ -274,7 +274,7 @@ async function selectReceiptVersion(documentId: number) {
   if (selectedDocument.value) { await nextTick(); handlePrint() }
 }
 function handlePrint() { if (selectedDocument.value) window.print() }
-function openTask(id: number) { router.push({ path: '/engineering/drawing-task', query: { taskId: id } }) }
+function openTask(id: number) { router.push({ path: '/engineering/work-item', query: { taskId: id } }) }
 
 async function refresh() {
   if (!Number.isInteger(orderId) || orderId <= 0) { ElMessage.error('订单ID无效'); return }
@@ -289,7 +289,7 @@ async function refresh() {
     versions.value = versionsResult.data ?? []
     receipts.value = receiptsResult.data ?? []
     try {
-      tasks.value = (await drawingTaskApi.page({ orderId, pageNum: 1, pageSize: 100 })).data?.records ?? []
+      tasks.value = (await workItemApi.page({ orderId, type: 'DRAWING', pageNum: 1, pageSize: 100 })).data?.records ?? []
     } catch (error) {
       console.warn('当前账号无法读取工程出图任务', error)
       tasks.value = []
@@ -362,7 +362,7 @@ async function generate() {
 }
 
 async function initiate(itemId: number) {
-  try { await drawingTaskApi.initiate(orderId, itemId); ElMessage.success('已发起工程出图任务'); await refresh() }
+  try { await workItemApi.initiate(orderId, itemId); ElMessage.success('已发起工程出图任务'); await refresh() }
   catch (error) { console.error('发起工程出图失败', error); ElMessage.error('发起工程出图失败') }
 }
 

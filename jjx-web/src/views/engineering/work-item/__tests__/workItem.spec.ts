@@ -1,15 +1,17 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import DrawingTaskPage from '../index.vue'
-import { drawingTaskApi } from '@/api/sales/drawingTask'
+import WorkItemPage from '../index.vue'
+import { workItemApi } from '@/api/engineering/workItem'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
-vi.mock('@/api/sales/drawingTask', () => ({
-  drawingTaskApi: {
+vi.mock('@/api/engineering/workItem', () => ({
+  workItemApi: {
     page: vi.fn(),
+    detail: vi.fn(),
     complete: vi.fn(),
     withdraw: vi.fn(),
     urge: vi.fn(),
+    reassign: vi.fn(),
     reopen: vi.fn(),
     initiate: vi.fn(),
   },
@@ -21,6 +23,7 @@ vi.mock('@/store/modules/user', () => ({
 vi.mock('vue-router', async (importOriginal) => ({
   ...(await importOriginal<typeof import('vue-router')>()),
   useRouter: () => ({ push: vi.fn() }),
+  useRoute: () => ({ query: {} }),
 }))
 vi.mock('@/api/system/attachment', () => ({
   attachmentApi: { downloadUrl: (id: number) => `/api/system/attachment/download/${id}` },
@@ -28,40 +31,43 @@ vi.mock('@/api/system/attachment', () => ({
 
 const task = (over: Record<string, unknown> = {}) => ({
   id: 9,
-  orderId: 1,
-  orderItemId: 11,
-  orderNo: 'SO-1',
+  type: 'DRAWING',
+  status: 'PENDING',
   productId: 100,
   productCode: 'P100',
   productName: '产品100',
+  orderId: 1,
+  orderNo: 'SO-1',
+  orderItemId: 11,
+  groupKey: 'CAT:5',
+  assigneeId: null,
+  assigneeName: null,
+  priority: 'NORMAL',
+  expectDate: '2026-12-20',
   specVersionId: 7,
   specVersionNo: 'V1.0',
-  confirmationRecordId: 3,
-  customerVersion: 'A',
-  changeDescription: '加宽 1mm',
-  historyRecordId: null,
-  historyLabel: null,
-  expectDate: '2026-12-20',
-  status: 'PENDING',
   attachmentId: null,
   urgeCount: 0,
   lastUrgeTime: null,
   closeReason: null,
-  reopenFromTaskId: null,
+  reopenFromId: null,
   completeBy: null,
   completeTime: null,
   createBy: '销售',
   createTime: '2026-12-12T09:00:00',
+  overdue: false,
+  demandCount: 1,
+  demands: [],
   ...over,
 })
 
 async function render(records = [task()]) {
-  vi.mocked(drawingTaskApi.page).mockResolvedValue({
+  vi.mocked(workItemApi.page).mockResolvedValue({
     data: { records, total: records.length, pageNum: 1, pageSize: 20 },
   } as any)
-  const wrapper = mount(DrawingTaskPage, {
+  const wrapper = mount(WorkItemPage, {
     global: {
-      stubs: { Pagination: true },
+      stubs: { Pagination: true, UserSelect: true, AttachmentUploader: true },
       directives: { loading: { mounted() {} } },
     },
   })
@@ -71,14 +77,25 @@ async function render(records = [task()]) {
 
 beforeEach(() => vi.clearAllMocks())
 
-it('待出图任务展示上传、催办与撤回动作并带出任务事实', async () => {
+it('规范准备任务展示产品级任务、组队列与去制定规范入口', async () => {
+  const w = await render([
+    task({ type: 'SPEC_PREP', orderItemId: null, orderNo: null, specVersionId: null, demandCount: 2, status: 'PENDING' }),
+  ])
+  const text = w.text()
+  expect(text).toContain('规范准备')
+  expect(text).toContain('P100')
+  expect(text).toContain('组队列')
+  expect(text).toContain('去制定规范')
+  expect(text).not.toContain('上传并完成')
+  w.unmount()
+})
+
+it('出图任务展示上传/催办/撤回动作并带出任务事实', async () => {
   const w = await render()
   const text = w.text()
+  expect(text).toContain('工程出图')
   expect(text).toContain('SO-1')
-  expect(text).toContain('P100')
   expect(text).toContain('V1.0')
-  expect(text).toContain('加宽 1mm')
-  expect(text).toContain('2026-12-20')
   expect(text).toContain('上传并完成')
   expect(text).toContain('催办')
   expect(text).toContain('撤回')
@@ -94,13 +111,13 @@ it('完成前必须有已上传的工厂确认图，完成后按返回状态提�
   expect(w.vm.completeVisible).toBe(true)
 
   await w.vm.submitComplete()
-  expect(drawingTaskApi.complete).not.toHaveBeenCalled()
+  expect(workItemApi.complete).not.toHaveBeenCalled()
   expect(warning).toHaveBeenCalledWith('请先上传工厂确认图')
 
   w.vm.onUploaded(50)
-  vi.mocked(drawingTaskApi.complete).mockResolvedValue({ data: task({ status: 'DONE', attachmentId: 50 }) } as any)
+  vi.mocked(workItemApi.complete).mockResolvedValue({ data: task({ status: 'DONE', attachmentId: 50 }) } as any)
   await w.vm.submitComplete()
-  expect(drawingTaskApi.complete).toHaveBeenCalledWith(9, 50)
+  expect(workItemApi.complete).toHaveBeenCalledWith(9, 50)
   expect(success).toHaveBeenCalled()
   expect(w.vm.completeVisible).toBe(false)
   w.unmount()
@@ -111,19 +128,19 @@ it('后端把任务置失效时提示原因并刷新，不当作完成', async (
   const w = await render()
   w.vm.openComplete(w.vm.rows[0])
   w.vm.onUploaded(50)
-  vi.mocked(drawingTaskApi.complete).mockResolvedValue({
+  vi.mocked(workItemApi.complete).mockResolvedValue({
     data: task({ status: 'INVALID', closeReason: '工程基准已变化，出图任务失效' }),
   } as any)
   await w.vm.submitComplete()
   expect(warning).toHaveBeenCalledWith('工程基准已变化，出图任务失效')
-  expect(drawingTaskApi.page).toHaveBeenCalledTimes(2)
+  expect(workItemApi.page).toHaveBeenCalledTimes(2)
   w.unmount()
 })
 
-it('已出图任务显示查看图片与重开，不再显示完成动作', async () => {
+it('已完成任务显示查看图片与重开，不再显示完成动作', async () => {
   const w = await render([task({ status: 'DONE', attachmentId: 50 })])
   const text = w.text()
-  expect(text).toContain('已出图')
+  expect(text).toContain('已完成')
   expect(text).toContain('查看图片')
   expect(text).toContain('重开')
   expect(text).not.toContain('上传并完成')
@@ -134,26 +151,47 @@ it('撤回必须填写原因并调用后端；重开按原任务发起', async (
   const prompt = vi.spyOn(ElMessageBox, 'prompt').mockResolvedValue({ value: '客户暂停出图' } as any)
   const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any)
   const success = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({}) as any)
-  vi.mocked(drawingTaskApi.withdraw).mockResolvedValue({ data: task({ status: 'WITHDRAWN' }) } as any)
-  vi.mocked(drawingTaskApi.reopen).mockResolvedValue({ data: task({ id: 10 }) } as any)
+  vi.mocked(workItemApi.withdraw).mockResolvedValue({ data: task({ status: 'INVALID' }) } as any)
+  vi.mocked(workItemApi.reopen).mockResolvedValue({ data: task({ id: 10 }) } as any)
 
   const w = await render()
   await w.vm.doWithdraw(w.vm.rows[0])
   expect(prompt).toHaveBeenCalled()
-  expect(drawingTaskApi.withdraw).toHaveBeenCalledWith(9, '客户暂停出图')
+  expect(workItemApi.withdraw).toHaveBeenCalledWith(9, '客户暂停出图')
 
   await w.vm.doReopen(w.vm.rows[0])
   expect(confirm).toHaveBeenCalled()
-  expect(drawingTaskApi.reopen).toHaveBeenCalledWith(9)
+  expect(workItemApi.reopen).toHaveBeenCalledWith(9)
   expect(success).toHaveBeenCalled()
   w.unmount()
 })
 
-it('无完成/催办权限时不显示对应动作', async () => {
-  state.permissions['sales:order:confirmation:drawing:edit'] = false
-  state.permissions['sales:order:confirmation:drawing:manage'] = false
+it('改派选择责任人后调用后端并刷新', async () => {
+  const success = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({}) as any)
+  vi.mocked(workItemApi.reassign).mockResolvedValue({ data: task({ assigneeId: 7, assigneeName: '责任人' }) } as any)
   const w = await render()
-  // 权限由后端再次校验；这里只确认页面入口按权限收起，不靠隐藏按钮当安全边界。
+  w.vm.openReassign(w.vm.rows[0])
+  w.vm.reassignUserId = 7
+  await w.vm.submitReassign()
+  expect(workItemApi.reassign).toHaveBeenCalledWith(9, 7)
+  expect(success).toHaveBeenCalled()
+  expect(w.vm.reassignVisible).toBe(false)
+  w.unmount()
+})
+
+it('逾期筛选把 overdue 传给后端', async () => {
+  const w = await render()
+  w.vm.overdueOnly = true
+  w.vm.handleSearch()
+  await flushPromises()
+  expect(workItemApi.page).toHaveBeenLastCalledWith(expect.objectContaining({ overdue: true, pageNum: 1 }))
+  w.unmount()
+})
+
+it('无完成/管理权限时不显示对应动作', async () => {
+  state.permissions['engineering:work-item:edit'] = false
+  state.permissions['engineering:work-item:manage'] = false
+  const w = await render()
   expect(w.vm.canEdit).toBe(false)
   expect(w.vm.canManage).toBe(false)
   const buttons = w.findAll('button').map((button) => button.text())

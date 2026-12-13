@@ -148,6 +148,20 @@
   ],
   "approvedNewTables": [
     {
+      "table": "engineering_work_item_demand",
+      "taskCode": "dev-20261213-002",
+      "date": "2026-12-13",
+      "proposalLink": "jjx-docs/sql/migrations/applied/498_engineering_work_item.sql",
+      "reason": "工程任务需求：订单明细对任务的诉求与复评结果，任务与需求分离，关闭保留历史，不复制规范内容。"
+    },
+    {
+      "table": "engineering_work_item",
+      "taskCode": "dev-20261213-002",
+      "date": "2026-12-13",
+      "proposalLink": "jjx-docs/sql/migrations/applied/498_engineering_work_item.sql",
+      "reason": "工程工作项任务头：规范准备产品级/工程出图明细级，独立任务生命周期、未完成唯一键、改派/催办/逾期与复评重试痕迹；旧 sales_order_drawing_task 迁为 DRAWING 后删除。"
+    },
+    {
       "table": "sales_order_customer_receipt",
       "taskCode": "dev-20261212-018",
       "date": "2026-12-13",
@@ -160,13 +174,6 @@
       "date": "2026-12-13",
       "proposalLink": "jjx-docs/sql/migrations/495_order_confirmation_document.sql",
       "reason": "确认书版本只增不改，客户回签需精确引用，订单/明细/工程图片与公司抬头冻结为可核验快照；独立版本生命周期和唯一约束不能由当前订单或确认事实代替。"
-    },
-    {
-      "table": "sales_order_drawing_task",
-      "taskCode": "dev-20261212-016",
-      "date": "2026-12-12",
-      "proposalLink": "jjx-docs/sql/migrations/494_order_drawing_task.sql",
-      "reason": "订单明细分出图任务事实：独立生命周期（待出图/已出图/已撤回/已失效）、明细1:N历史与未完成唯一约束、独立页面与按钮权限；确认事实表不承载任务状态与催办/撤回原因。"
     },
     {
       "table": "sales_order_confirmation",

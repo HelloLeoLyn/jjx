@@ -21,8 +21,8 @@ public class OrderConfirmationService {
     private final OrderConfirmationRepository repository;
     private final ConfirmationFingerprint fingerprints;
     private final ObjectMapper json;
-    /** 016：确认结论更新时失效同明细未完成的出图任务，订单审核通过时由订单服务另行派发。 */
-    private final com.jjx.sales.drawing.OrderDrawingTaskGenerator drawingTasks;
+    /** 002：确认结论更新时失效同明细未完成的工程任务，订单审核通过时由订单服务另行派发。 */
+    private final com.jjx.engineering.workitem.EngineeringWorkItemDispatcher workItems;
 
     public Map<String,Object> history(long orderId,long itemId,int page,int size) {
         Basis basis=assessStored(orderId,itemId).basis();
@@ -96,7 +96,7 @@ public class OrderConfirmationService {
             if(command.conclusion()==Conclusion.NO_CONFIRMATION) require(!reason.isBlank(),"无需确认必须填写原因并另行批准");
         }
         Record created=append(new Record(0,assessment.basis(),command.conclusion(),stage,command.historyId(),image,reason,user(),null,null));
-        drawingTasks.onDecision(created);
+        workItems.onDecision(created);
         return created;
     }
     public Record approveWaiver(long orderId,long itemId,long expectedId,String reason) {

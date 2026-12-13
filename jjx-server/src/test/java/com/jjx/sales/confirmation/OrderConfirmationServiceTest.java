@@ -37,21 +37,25 @@ class OrderConfirmationServiceTest {
         create("CREATE TABLE product_work_spec_item(id BIGINT PRIMARY KEY,spec_version_id BIGINT,resource_type VARCHAR(30),source_id BIGINT,snapshot_json LONGTEXT,content_hash VARCHAR(64),sort_order INT DEFAULT 0)");
         create("CREATE TABLE sys_attachment(id BIGINT PRIMARY KEY,sha256 VARCHAR(64),biz_type VARCHAR(50),biz_id BIGINT,upload_state VARCHAR(20),file_type VARCHAR(50),deleted INT DEFAULT 0,version VARCHAR(50))");
         create("CREATE TABLE sales_order_confirmation(id BIGINT AUTO_INCREMENT PRIMARY KEY,order_id BIGINT,order_item_id BIGINT,customer_id BIGINT,product_id BIGINT,stage VARCHAR(32),record_json LONGTEXT,create_by VARCHAR(64),create_time TIMESTAMP,update_by VARCHAR(64),update_time TIMESTAMP)");
-        create("CREATE TABLE sales_order_drawing_task(task_id BIGINT AUTO_INCREMENT PRIMARY KEY,order_id BIGINT,order_item_id BIGINT,customer_id BIGINT,product_id BIGINT,spec_version_id BIGINT,confirmation_record_id BIGINT,basis_hash VARCHAR(64),customer_version VARCHAR(100),change_description VARCHAR(1000),history_record_id BIGINT,expect_date DATE,status VARCHAR(16),attachment_id BIGINT,urge_count INT DEFAULT 0,last_urge_time TIMESTAMP NULL,close_reason VARCHAR(500),reopen_from_task_id BIGINT,complete_by VARCHAR(64),complete_time TIMESTAMP NULL,create_by VARCHAR(64),create_time TIMESTAMP,update_by VARCHAR(64),update_time TIMESTAMP)");
+        create("CREATE TABLE engineering_work_item(id BIGINT AUTO_INCREMENT PRIMARY KEY,item_type VARCHAR(16),status VARCHAR(16),product_id BIGINT,order_id BIGINT,order_item_id BIGINT,group_key VARCHAR(64),assignee_id BIGINT,assignee_name VARCHAR(64),assigned_by VARCHAR(64),assigned_time TIMESTAMP NULL,priority VARCHAR(16),expect_date DATE,spec_version_id BIGINT,confirmation_record_id BIGINT,basis_hash VARCHAR(64),customer_version VARCHAR(100),change_description VARCHAR(1000),history_record_id BIGINT,attachment_id BIGINT,urge_count INT DEFAULT 0,last_urge_time TIMESTAMP NULL,retry_count INT DEFAULT 0,last_error VARCHAR(500),last_retry_time TIMESTAMP NULL,close_reason VARCHAR(500),reopen_from_id BIGINT,complete_by VARCHAR(64),complete_time TIMESTAMP NULL,create_by VARCHAR(64),create_time TIMESTAMP,update_by VARCHAR(64),update_time TIMESTAMP,legacy_task_id BIGINT)");
+        create("CREATE TABLE engineering_work_item_demand(id BIGINT AUTO_INCREMENT PRIMARY KEY,work_item_id BIGINT,order_id BIGINT,order_item_id BIGINT,confirmation_record_id BIGINT,spec_version_id BIGINT,basis_hash VARCHAR(64),customer_version VARCHAR(100),change_description VARCHAR(1000),expect_date DATE,status VARCHAR(16),reassess_result VARCHAR(32),close_reason VARCHAR(500),create_by VARCHAR(64),create_time TIMESTAMP,update_by VARCHAR(64),update_time TIMESTAMP,UNIQUE(work_item_id,order_item_id))");
         if(mysql) db.execute("ALTER TABLE sales_order_confirmation ADD image_attachment_id BIGINT GENERATED ALWAYS AS (CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(record_json,'$.image.attachmentId')),'null') AS UNSIGNED)) STORED");
         db.update("INSERT INTO sales_order(order_id,customer_id,order_status) VALUES(1,10,3),(2,10,3),(3,99,3)");
         db.update("INSERT INTO sales_order_product(id,order_id,product_id,work_spec_version_id,specification,customer_material_no,customer_version) VALUES(11,1,100,7,'10*20','C100','A'),(12,1,100,7,'10*20','C100','A'),(21,2,100,7,'10*20','C100','A'),(31,3,100,7,'10*20','C100','A')");
         db.update("INSERT INTO product_work_spec_version(id,product_id,status) VALUES(7,100,'PUBLISHED')");
         db.update("INSERT INTO product_work_spec_item(id,spec_version_id,resource_type,snapshot_json) VALUES(1,7,'DOCSET_JSON',?)","{\"product\":{\"specJson\":\"{\\\"width\\\":10}\"},\"spec\":{\"engineeringRequirements\":\"red\"},\"routing\":{\"rows\":[1,2]}}");
         db.update("INSERT INTO sys_attachment(id,sha256,biz_type,biz_id,upload_state,file_type,version) VALUES(50,?,'order_confirmation_item',11,'BOUND','image/png','V1')","a".repeat(64));
-        service=new OrderConfirmationService(new OrderConfirmationQuery(db),new OrderConfirmationRepository(db),new ConfirmationFingerprint(json),json,drawing());
+        service=new OrderConfirmationService(new OrderConfirmationQuery(db),new OrderConfirmationRepository(db),new ConfirmationFingerprint(json),json,workItems());
         security=mockStatic(SecurityUtils.class);security.when(SecurityUtils::getUsername).thenReturn("tester");
         permissions=mockStatic(StpUtil.class);
     }
-    com.jjx.sales.drawing.OrderDrawingTaskGenerator drawing() {
-        return new com.jjx.sales.drawing.OrderDrawingTaskGenerator(
-                new com.jjx.sales.drawing.OrderDrawingTaskRepository(db),
-                new com.jjx.sales.drawing.OrderDrawingTaskQuery(db,json));
+    com.jjx.engineering.workitem.EngineeringWorkItemDispatcher workItems() {
+        var resolver = mock(com.jjx.engineering.workitem.EngineeringWorkItemAssignmentResolver.class);
+        when(resolver.resolve(org.mockito.ArgumentMatchers.anyLong()))
+                .thenReturn(new com.jjx.engineering.workitem.EngineeringWorkItemAssignmentResolver.Assignment("ENGINEERING", null, null));
+        return new com.jjx.engineering.workitem.EngineeringWorkItemDispatcher(
+                new com.jjx.engineering.workitem.EngineeringWorkItemRepository(db),
+                new com.jjx.engineering.workitem.EngineeringWorkItemQuery(db), resolver);
     }
     void create(String sql) { db.execute(mysql?sql.replace("CREATE TABLE ","CREATE TEMPORARY TABLE "):sql); }
     @AfterEach void close() {
@@ -87,7 +91,7 @@ class OrderConfirmationServiceTest {
         Record history=confirmedHistory();
         var query=spy(new OrderConfirmationQuery(db));
         doReturn(List.of()).when(query).history(10,100);
-        service=new OrderConfirmationService(query,new OrderConfirmationRepository(db),new ConfirmationFingerprint(json),json,drawing());
+        service=new OrderConfirmationService(query,new OrderConfirmationRepository(db),new ConfirmationFingerprint(json),json,workItems());
         Record reused=decide(2,21,Conclusion.REUSE_HISTORY,history.id(),0,"");
         assertEquals(Stage.IMAGE_READY,reused.stage());
     }

@@ -75,8 +75,8 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     private final ReviewFlowService reviewFlowService;
     private final com.jjx.sales.confirmation.OrderConfirmationService orderConfirmationService;
     private final com.jjx.sales.confirmation.CustomerReceiptQuery customerReceiptQuery;
-    /** 016：审核通过按新出图结论派工程出图任务，订单取消时失效未完成任务。 */
-    private final com.jjx.sales.drawing.OrderDrawingTaskService orderDrawingTaskService;
+    /** 002：审核通过派工程任务（产品级 SPEC_PREP / 明细级 DRAWING），订单取消时失效未完成任务。 */
+    private final com.jjx.engineering.workitem.EngineeringWorkItemDispatcher engineeringWorkItems;
     private final SysAttachmentRefMapper attachmentRefMapper;
     private final com.jjx.sales.service.SalesDeliveryWorkflowService deliveryWorkflow;
     private final SalesDeliveryMapper salesDeliveryMapper;
@@ -209,9 +209,10 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         reviewFlowService.recordWithRefs("sales_order", reviewDTO.getOrderId(), "APPROVE", "审核通过",
                 currentStatus.getValue(), targetStatus.getValue(), reviewDTO.getRemark(), refJson);
 
-        // 016：审核结论为新出图的明细按订单明细派工程出图任务（幂等）。
+        // 002：审核通过派工程任务（同产品只建一条 SPEC_PREP；有规范的新出图明细建 DRAWING）。
         // 派发失败在这里直接抛出，避免「审核通过但没人出图」的静默缺口。
-        orderDrawingTaskService.dispatchForApprovedOrder(reviewDTO.getOrderId());
+        engineeringWorkItems.dispatchForApprovedOrder(reviewDTO.getOrderId(),
+                orderConfirmationService.summary(reviewDTO.getOrderId()), SecurityUtils.getUsername());
 
         // 7. 审核通过联动（原客户确认环节的步骤前移到审核通过，2026-08-12 去掉客户确认后）
         //    dev-20260930-010：以下均为「尽力而为」的联动，失败不应连坐审核。
@@ -378,7 +379,7 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
 
         // 5.1 016：订单取消 → 未完成的工程出图任务置失效（不阻断取消主流程）
         try {
-            orderDrawingTaskService.invalidateForCancelledOrder(orderId, "订单已取消");
+            engineeringWorkItems.invalidateForOrder(orderId, "订单已取消", SecurityUtils.getUsername());
         } catch (Exception e) {
             log.error("订单{}失效工程出图任务异常（不影响取消主流程）: {}", orderId, e.getMessage());
         }
