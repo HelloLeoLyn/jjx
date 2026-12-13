@@ -13,6 +13,8 @@
 # 且大小/表数合理才放行；导出必须排除人事档案表 hr_employee（仓库为公开，入库即永久留在 git 历史）。
 # 人工确认 = 手工输入库名；非终端（agent/管道）一律拒绝 --execute——本脚本整表 DELETE 业务数据，
 # 且会清掉 sys_oper_log，库里留不下痕迹。
+# 清理范围：产品资料 / 库存物料与库存身份 / 仓储工装 / 标签 / 销售域（订单·评审报价·发货收款发票退货·样品单）
+#   共 43 张整表 + sys_attachment_ref 条件删除（只清指向这些销售单据的来源，不清整表）。
 # 事务：清理 SQL 的 START TRANSACTION 保留、COMMIT 由脚本在末尾补，--with-seed 时种子也并入同一事务；
 #       任一句失败整轮回滚（含外键 1451），不会停在「清了数据没种回基线」的半成品状态。
 # 默认不跑种子：三组运行基线（7 仓 / 附件类型 / 属性模板+必填矩阵）按用户 2026-12-13 确认保留原样，
@@ -59,7 +61,8 @@ RETAINED_TABLES=(
   sys_config sys_dict sys_dict_item sys_event_config
   quality_template_registry
   engineering_standard_process engineering_process_icon_sample
-  inventory_material_category purchase_supplier sales_customer hr_employee
+  inventory_material_category purchase_supplier
+  sales_customer sales_customer_address sales_customer_contact hr_employee
   archive_production_quality_inspection archive_production_quality_inspection_item
   quality_sampling_plan sales_order_review
 )
@@ -80,9 +83,12 @@ usage() {
       BACKUP_DIR（默认仓库内 jjx-docs/sql/backups/）里要有当天的全库备份（或用 --backup 指定），
       备份须 ≥ 下限字节/表数（默认 100KB / 50 张表），且必须排除 hr_employee
 清理范围: 产品资料（含作业规范 version/item、配置模型/选项、产品分类）、库存物料与库存身份、
-          刀模及使用记录、生产设备、油墨位与库位、标签及关系、登录/操作/通知/错误日志
+          刀模及使用记录、生产设备、油墨位与库位、标签及关系、销售域（订单/评审报价/
+          发货收款发票退货/样品单，43 张表整表清空）、登录/操作/通知/错误日志；
+          sys_attachment_ref 只清指向这些销售单据的来源（条件删除，不清整表）
 保留原样: 7 仓、附件类型及其来源、属性模板与品类必填矩阵（三组运行基线，不清不种）；
-          菜单/角色/权限/字典/配置、客户/供应商、物料分类、附件引用等（预览逐表列出对照值）
+          客户档案 sales_customer/address/contact、遗留表 sales_order_review、
+          菜单/角色/权限/字典/配置、供应商、物料分类等（预览逐表列出对照值）
 种子: 默认不执行；--with-seed 时在清理之后按 seed/00_init_seed.sql 幂等 upsert 补三组基线
 用法:
   bash scripts/db-init-data.sh                     只读预览：打印各表将清行数、三组基线当前行数、保留表对照值
@@ -148,11 +154,44 @@ db_count() {
 }
 
 # ── 1. 解析清理目标与种子预期（清单单一真源 = SQL 文件）─────────────────────
+# 解析：带 WHERE 的 DELETE 记为「条件清理」；同一张表只要出现过一次无 WHERE 的整表删，就按整表清理处理。
 CLEAN_TABLES=()
-while IFS= read -r t; do
-  if [ -n "$t" ]; then CLEAN_TABLES+=("$t"); fi
-done < <(sed -n 's/^DELETE FROM `\([A-Za-z0-9_]*\)`.*/\1/p' "$CLEAN_SQL" | awk '!seen[$0]++')
+CLEAN_PARTIAL_TABLES=()
+declare -A SEEN_FULL=()
+declare -A PARTIAL_PRED=()
+while IFS=$'\t' read -r t p; do
+  if [ -z "$t" ]; then continue; fi
+  if [ -z "$p" ]; then
+    if [ -z "${SEEN_FULL[$t]:-}" ]; then SEEN_FULL[$t]=1; CLEAN_TABLES+=("$t"); fi
+  else
+    if [ -z "${PARTIAL_PRED[$t]:-}" ]; then
+      PARTIAL_PRED[$t]="$p"
+    else
+      PARTIAL_PRED[$t]="${PARTIAL_PRED[$t]} OR $p"
+    fi
+  fi
+done < <(awk '
+  /^DELETE FROM / {
+    line=$0
+    sub(/;[[:space:]]*$/, "", line)
+    p=index(line, "`"); if (p==0) next
+    rest=substr(line, p+1)
+    q=index(rest, "`"); if (q==0) next
+    t=substr(rest, 1, q-1)
+    tail=substr(rest, q+1)
+    if (tail ~ /^[[:space:]]*$/) { print t "\t"; next }
+    sub(/^[[:space:]]+/, "", tail)
+    sub(/^WHERE[[:space:]]+/, "", tail)
+    print t "\t" tail
+  }
+' "$CLEAN_SQL")
+for t in "${!PARTIAL_PRED[@]}"; do
+  if [ -z "${SEEN_FULL[$t]:-}" ]; then CLEAN_PARTIAL_TABLES+=("$t"); fi
+done
 [ "${#CLEAN_TABLES[@]}" -gt 0 ] || die "未能从 $(basename "$CLEAN_SQL") 解析出 DELETE 目标，请核对脚本格式"
+for t in "${CLEAN_PARTIAL_TABLES[@]}"; do
+  [ -n "${PARTIAL_PRED[$t]:-}" ] || die "条件清理表 $t 未解析出 WHERE 条件，请核对 SQL 格式"
+done
 
 SEED_TABLES=()
 SEED_COUNTS=()
@@ -167,7 +206,7 @@ fi
 
 # 结构前置：库已跑完全部迁移（清理目标与基线表必须存在；保留清单缺表只提示）
 MISSING_TABLES=()
-for t in "${CLEAN_TABLES[@]}" "${BASELINE_TABLES[@]}"; do
+for t in "${CLEAN_TABLES[@]}" "${CLEAN_PARTIAL_TABLES[@]}" "${BASELINE_TABLES[@]}"; do
   exists="$("${MYSQL[@]}" "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='$t';")" || die "读取表清单失败，流程已中止"
   if [ "$exists" != "1" ]; then MISSING_TABLES+=("$t"); fi
 done
@@ -196,7 +235,7 @@ else
 fi
 say ""
 
-say "① 清理清单：${#CLEAN_TABLES[@]} 张表（按外键顺序，先子后父）"
+say "① 清理清单：${#CLEAN_TABLES[@]} 张表整表清空（按外键顺序，先子后父）+ ${#CLEAN_PARTIAL_TABLES[@]} 张条件清理"
 CLEAN_TOTAL=0
 CLEAN_NONZERO=0
 for t in "${CLEAN_TABLES[@]}"; do
@@ -204,6 +243,13 @@ for t in "${CLEAN_TABLES[@]}"; do
   CLEAN_TOTAL=$((CLEAN_TOTAL + n))
   if [ "$n" -gt 0 ]; then CLEAN_NONZERO=$((CLEAN_NONZERO + 1)); fi
   say "   $t: $n 行"
+done
+for t in "${CLEAN_PARTIAL_TABLES[@]}"; do
+  n="$(db_count "SELECT COUNT(*) FROM \`$t\` WHERE ${PARTIAL_PRED[$t]};")" || exit 1
+  all="$(db_count "SELECT COUNT(*) FROM \`$t\`;")" || exit 1
+  CLEAN_TOTAL=$((CLEAN_TOTAL + n))
+  if [ "$n" -gt 0 ]; then CLEAN_NONZERO=$((CLEAN_NONZERO + 1)); fi
+  say "   $t: 将删 $n 条（保留 $((all - n)) 条）—— 条件: WHERE ${PARTIAL_PRED[$t]}"
 done
 say "   —— 有数据的 $CLEAN_NONZERO 张，合计将清 $CLEAN_TOTAL 行"
 say ""
@@ -330,11 +376,20 @@ for t in "${CLEAN_TABLES[@]}"; do
   say "清理核验 $t: $n 行（期望 0）"
   REMAIN_TOTAL=$((REMAIN_TOTAL + n))
 done
+for t in "${CLEAN_PARTIAL_TABLES[@]}"; do
+  n="$(db_count "SELECT COUNT(*) FROM \`$t\` WHERE ${PARTIAL_PRED[$t]};")" || exit 1
+  say "条件清理核验 $t: 命中 $n 条（期望 0）—— WHERE ${PARTIAL_PRED[$t]}"
+  REMAIN_TOTAL=$((REMAIN_TOTAL + n))
+done
 if [ "$REMAIN_TOTAL" -ne 0 ]; then
   warn "清理核验失败：清单内仍有 $REMAIN_TOTAL 行残留"
   VERIFY_FAIL=1
 else
-  ok "清理核验通过：${#CLEAN_TABLES[@]} 张清单表均为 0 行"
+  PARTIAL_NOTE=""
+  if [ "${#CLEAN_PARTIAL_TABLES[@]}" -gt 0 ]; then
+    PARTIAL_NOTE="，${#CLEAN_PARTIAL_TABLES[@]} 张条件清理命中 0 条"
+  fi
+  ok "清理核验通过：${#CLEAN_TABLES[@]} 张清单表均为 0 行$PARTIAL_NOTE"
 fi
 
 BASE_FAIL=0
@@ -388,4 +443,4 @@ if [ "$VERIFY_FAIL" -ne 0 ]; then
 fi
 SEED_NOTE=""
 if [ "$WITH_SEED" -eq 1 ]; then SEED_NOTE="，并已补种三组基线"; fi
-ok "初始化完成：清理 ${#CLEAN_TABLES[@]} 张表（原 $CLEAN_TOTAL 行）$SEED_NOTE"
+ok "初始化完成：清理 ${#CLEAN_TABLES[@]} 张表 + ${#CLEAN_PARTIAL_TABLES[@]} 张条件清理（原 $CLEAN_TOTAL 行）$SEED_NOTE"
