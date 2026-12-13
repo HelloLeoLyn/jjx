@@ -203,4 +203,33 @@ class InkBatchMysqlTest {
         assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM ink_ledger WHERE batch_id=? AND transaction_type='IN'",Integer.class,secondId));
         assertEquals(0,jdbc.queryForObject("SELECT COALESCE(SUM(direction*grams),0) FROM ink_ledger WHERE batch_id=?",BigDecimal.class,secondId).compareTo(new BigDecimal("5")));
     }
+
+    /** dev-20261213-023：用途/计划量只进 content_json；作废保留原配方、仍写 WRITE_OFF 并清零。 */
+    @Test void purposeAndPlannedGramsLiveInContentJsonAndVoidKeepsRecipe() throws Exception {
+        var recipe=List.of(new InkBatchCommands.Material(null,"原料一",BigDecimal.ONE),new InkBatchCommands.Material(null,"原料二",new BigDecimal("2")));
+        var save=new InkBatchCommands.Save("T3","C1","#000000","","A",null,null,null,null,null,"溶剂","测试员",
+            LocalDate.of(2026,12,2),BigDecimal.ONE,InkBatchStatus.AVAILABLE,0,"",recipe,"试调",new BigDecimal("4.5"));
+        var created=service.create(save);long id=created.path("batchId").asLong();
+        assertEquals("试调",created.path("purpose").asText());
+        assertEquals(0,created.path("plannedGrams").decimalValue().compareTo(new BigDecimal("4.500")));
+        var stored=json.readTree(jdbc.queryForObject("SELECT content_json FROM ink_batch WHERE batch_id=?",String.class,id));
+        assertEquals("试调",stored.path("purpose").asText());
+        assertEquals(0,stored.path("plannedGrams").decimalValue().compareTo(new BigDecimal("4.5")));
+        assertFalse(stored.has("materials"));
+        // 作废：完整 Save（含原配方与 revision）+ status=VOID + 原因，仍由账本写 WRITE_OFF。
+        var voidSave=new InkBatchCommands.Save("T3","C1","#000000","","A",null,null,null,null,null,"溶剂","测试员",
+            LocalDate.of(2026,12,2),BigDecimal.ONE,InkBatchStatus.VOID,created.path("revision").asInt(),"颜色调配错了",recipe,"试调",new BigDecimal("4.5"));
+        var voided=service.update(id,voidSave);
+        assertEquals("VOID",voided.path("status").asText());
+        assertEquals(0,voided.path("remainingGrams").decimalValue().signum());
+        assertEquals(0,voided.path("totalGrams").decimalValue().compareTo(new BigDecimal("3")));
+        assertEquals("试调",voided.path("purpose").asText());
+        assertEquals(2,voided.path("materials").size());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM ink_ledger WHERE batch_id=? AND transaction_type='WRITE_OFF'",Integer.class,id));
+        assertEquals(0,jdbc.queryForObject("SELECT COALESCE(SUM(direction*grams),0) FROM ink_ledger WHERE batch_id=?",BigDecimal.class,id).signum());
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch_material WHERE batch_id=?",Integer.class,id));
+        var afterVoid=json.readTree(jdbc.queryForObject("SELECT content_json FROM ink_batch WHERE batch_id=?",String.class,id));
+        assertEquals("试调",afterVoid.path("purpose").asText());
+        assertEquals(0,afterVoid.path("plannedGrams").decimalValue().compareTo(new BigDecimal("4.5")));
+    }
 }

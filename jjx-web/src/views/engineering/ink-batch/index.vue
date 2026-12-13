@@ -1,6 +1,6 @@
 <template>
   <div class="app-container">
-    <el-alert title="一次调配一个油墨位置；新建即按配方总重入库。剩余量由油墨流水派生：工单领用、作废、盘点各自写流水并自动回写，不在此手工改数。溶剂说明不计入配方总重，需计量时录入原料行。" type="info" :closable="false" />
+    <el-alert title="一次调配一个油墨位置；新建即按原料合计入库。剩余量由油墨流水派生：工单领用、作废、盘点各自写流水并自动回写，不在此手工改数。溶剂说明不计入原料合计，需计量时录入原料行。" type="info" :closable="false" />
     <el-alert v-if="productFilter" type="info" :closable="false" class="product-filter-tip">
       当前仅显示产品{{ productFilterLabel }}的调配记录。
       <el-button link type="primary" @click="clearProductFilter">查看全部</el-button>
@@ -24,10 +24,11 @@
       <el-table-column prop="worker" label="调墨员" />
       <el-table-column prop="mixedDate" label="调墨日期" /><el-table-column prop="remainingGrams" label="剩余(g)" />
       <el-table-column label="状态"><template #default="{ row }"><el-tag :type="InkBatchStatusEnum.getTagProps(row.status).type">{{ InkBatchStatusEnum.getLabel(row.status) }}</el-tag></template></el-table-column>
-      <el-table-column label="操作" min-width="230"><template #default="{ row }">
+      <el-table-column label="操作" min-width="320"><template #default="{ row }">
         <el-button link @click="open(row, true)">详情/履历</el-button>
         <el-button v-if="canEdit && row.status !== InkBatchStatusEnum.VOID.value" link @click="open(row)">编辑</el-button>
         <el-button v-if="canEdit" link @click="copy(row)">复制配方</el-button>
+        <el-button v-if="canEdit && row.status !== InkBatchStatusEnum.VOID.value" link type="danger" @click="voidBatch(row)">作废</el-button>
       </template></el-table-column>
     </el-table>
     <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next" @current-change="load" />
@@ -49,7 +50,7 @@
           type="info"
           :closable="false"
           class="mix-tip"
-          :title="`按需求合并调墨：参与 ${mixDemandCount} 行，建议 ${mixSuggestedGrams.toFixed(3)} g；实调总重可小于建议值，差额留待补调。`"
+          :title="`按需求合并调墨：色号 ${form.colorNo || '-'}，参与 ${mixDemandCount} 行，建议 ${mixSuggestedGrams.toFixed(3)} g；实调总重可小于建议值，差额留待补调。`"
         />
         <el-form label-width="88px" :disabled="readOnly || saving || detailLoading" class="batch-form">
           <el-card shadow="never" class="section">
@@ -73,17 +74,24 @@
               <el-col :span="12">
                 <el-form-item label="色样">
                   <div class="sample-row">
-                    <el-input v-model="form.colorSample" maxlength="500" placeholder="屏幕色值；留空时按色号带出" />
-                    <el-color-picker v-model="form.colorSample" />
+                    <span class="color-swatch" :class="{ empty: !sampleHex }" :style="sampleSwatchStyle" />
+                    <span class="color-sample-text">{{ form.colorSample || '色号档案无色值' }}</span>
                   </div>
-                </el-form-item>
-                <el-form-item label="色样说明">
-                  <el-input v-model="form.colorSampleNote" maxlength="500" placeholder="如：客户样卡偏红，实物以签样为准" />
+                  <div class="field-tip">只读：由色号档案带出，说明在「更多」里</div>
                 </el-form-item>
               </el-col>
-              <el-col :span="12"><el-form-item label="产品"><ProductSelector :model-value="form.productId ?? null" valueType="productId" status-scope="active" allow-remote-with-options :options="productOptions" :disabled="readOnly || saving || detailLoading" style="width: 100%" @update:model-value="(value: number | null) => (form.productId = value ?? null)" @change="onProductChange" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="机种"><el-input v-model="form.machineType" maxlength="100" :disabled="!!form.productId" :placeholder="form.productId ? '由所选产品带出（只读快照）' : '无产品时可手工填写或留空'" /></el-form-item></el-col>
+              <template v-if="!mixContext">
+                <el-col :span="12"><el-form-item label="产品"><ProductSelector :model-value="form.productId ?? null" valueType="productId" status-scope="active" allow-remote-with-options :options="productOptions" :disabled="readOnly || saving || detailLoading" style="width: 100%" @update:model-value="(value: number | null) => (form.productId = value ?? null)" @change="onProductChange" /></el-form-item></el-col>
+                <el-col :span="12"><el-form-item label="机种"><el-input :model-value="form.machineType" disabled :placeholder="form.productId ? '由产品机种号派生' : '未选产品时为空'" /></el-form-item></el-col>
+                <el-col :span="12"><el-form-item label="用途"><EnumSelect :model-value="form.purpose ?? ''" :enum-obj="InkBatchPurposeEnum" placeholder="请选择用途" @update:model-value="(value: string) => (form.purpose = value)" /></el-form-item></el-col>
+              </template>
               <el-col v-if="colorHint" :span="24"><el-alert :type="colorHint.type" :title="colorHint.text" :closable="false" show-icon /></el-col>
+              <el-col :span="24">
+                <div class="more-toggle"><el-button link @click="moreOpen = !moreOpen">{{ moreOpen ? '收起色样说明' : '更多' }}</el-button></div>
+                <div v-show="moreOpen" class="more-fields">
+                  <el-form-item label="色样说明"><el-input v-model="form.colorSampleNote" maxlength="500" placeholder="如：客户样卡偏红，实物以签样为准" /></el-form-item>
+                </div>
+              </el-col>
             </el-row>
           </el-card>
 
@@ -92,34 +100,26 @@
             <el-row :gutter="20">
               <el-col :span="12"><el-form-item label="调墨员" required><el-input v-model="form.worker" maxlength="100" disabled title="当前操作员，不可修改" /></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="调墨日期" required><el-date-picker v-model="form.mixedDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="剩余(g)"><el-input :model-value="displayRemainingText" disabled /><div class="field-tip">账本派生值：领用/作废/盘点后自动回写，不在此手工改数</div></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="状态"><el-select v-model="form.status" style="width: 100%"><el-option v-for="item in InkBatchStatusEnum.items" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="计划调墨量(g)"><el-input-number v-model="form.plannedGrams" :min="0" :precision="3" placeholder="可留空" style="width: 100%" /><div class="field-tip">默认带出建议值；普通新建可留空</div></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="原料合计（入库量）"><el-input :model-value="`${materialTotal.toFixed(3)} g`" disabled /><div class="field-tip">保存时按原料合计入库，服务端重算</div></el-form-item></el-col>
+              <el-col v-if="totalHint" :span="24"><el-alert :type="totalHint.type" :title="totalHint.text" :closable="false" show-icon /></el-col>
               <el-col :span="24"><el-form-item label="溶剂说明"><el-input v-model="form.solvent" maxlength="300" /></el-form-item></el-col>
             </el-row>
           </el-card>
 
           <el-card shadow="never" class="section">
-            <template #header>调配来源</template>
-            <el-row :gutter="20">
-              <el-col :span="12"><el-form-item label="来源类型"><el-select v-model="form.sourceType" clearable placeholder="不指定（按手工处理）" style="width: 100%"><el-option v-for="item in InkSourceTypeEnum.items" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="来源单号" :required="needSourceNo"><el-input v-model="form.sourceNo" maxlength="64" :placeholder="sourceNoPlaceholder" /></el-form-item></el-col>
-              <el-col :span="24"><el-form-item label="印刷步骤"><el-input v-model="form.sourceProcess" maxlength="200" placeholder="如：丝印-正面" /></el-form-item></el-col>
-            </el-row>
-          </el-card>
-
-          <el-card shadow="never" class="section">
             <template #header>原料明细</template>
-            <el-table :data="form.materials" border size="small">
+            <el-table :data="form.materials" border size="small" show-summary :summary-method="materialSummary">
               <el-table-column label="原料（可搜索物料或直接输入名称）" min-width="300"><template #default="{ row }">
                 <el-autocomplete v-model="row.name" :fetch-suggestions="fetchMaterials" :disabled="readOnly || saving || detailLoading"
                   placeholder="输入物料名称/编码搜索，或手工输入" clearable style="width: 100%"
                   @select="(item: any) => selectMaterial(row, item)" @input="row.materialId = undefined" />
               </template></el-table-column>
-              <el-table-column label="重量(g)" width="170"><template #default="{ row }"><el-input-number v-model="row.weight" :disabled="readOnly || saving || detailLoading" :min="0.001" :precision="3" style="width: 100%" @change="row.percentage = undefined" /></template></el-table-column>
+              <el-table-column label="重量(g)" width="170"><template #default="{ row }"><el-input-number v-model="row.weight" :disabled="readOnly || saving || detailLoading" :min="0.001" :precision="3" :controls="false" placeholder="必填" style="width: 100%" @change="row.percentage = undefined" /></template></el-table-column>
               <el-table-column label="百分比" width="130"><template #default="{ row }">{{ row.percentage === undefined ? '保存后计算' : row.percentage + '%' }}</template></el-table-column>
               <el-table-column v-if="!readOnly" label="操作" width="80"><template #default="{ $index }"><el-button link :disabled="saving || detailLoading || form.materials.length <= 1" @click="form.materials.splice($index, 1)">删除</el-button></template></el-table-column>
             </el-table>
-            <el-button v-if="!readOnly" class="add-row" :disabled="form.materials.length >= 100" @click="form.materials.push({ name: '', weight: 1 })">添加原料</el-button>
+            <el-button v-if="!readOnly" class="add-row" :disabled="form.materials.length >= 100" @click="form.materials.push({ name: '', weight: undefined })">添加原料</el-button>
           </el-card>
 
           <el-form-item v-if="editingId" label="修改原因" required><el-input v-model="form.reason" maxlength="300" /></el-form-item>
@@ -128,7 +128,16 @@
           <div v-for="(entry, index) in history" :key="index"><strong>{{ entry.at }} · {{ entry.by }} · {{ entry.reason }}</strong><pre>{{ JSON.stringify(entry, null, 2) }}</pre></div>
         </el-collapse-item></el-collapse>
       </div>
-      <template #footer><el-button :disabled="saving" @click="visible = false">关闭</el-button><el-button v-if="!readOnly" type="primary" :disabled="detailLoading || productLoading || !!formError" :loading="saving" @click="save">保存</el-button></template>
+      <template #footer>
+        <div class="dialog-footer">
+          <span v-if="!readOnly" class="save-summary">{{ saveSummary }}</span>
+          <div class="dialog-actions">
+            <el-button :disabled="saving || voiding" @click="visible = false">关闭</el-button>
+            <el-button v-if="canEdit && currentStatus && currentStatus !== InkBatchStatusEnum.VOID.value" type="danger" plain :loading="voiding" @click="voidBatch()">作废</el-button>
+            <el-button v-if="!readOnly" type="primary" :disabled="detailLoading || productLoading || !!formError" :loading="saving" @click="save">保存</el-button>
+          </div>
+        </div>
+      </template>
     </el-dialog>
 
     <el-dialog v-model="stylePickerVisible" title="从样式选择色号" width="720px" append-to-body>
@@ -147,16 +156,17 @@
 </template>
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import type { AutocompleteFetchSuggestions } from 'element-plus'
-import { inkBatchApi, type InkBatch, type InkBatchSave, type InkMaterial } from '@/api/engineering/inkBatch'
+import { inkBatchApi, type InkBatch, type InkBatchSave } from '@/api/engineering/inkBatch'
 import { inkDemandApi, type DemandLineSelection } from '@/api/engineering/inkDemand'
 import type { ProductItem } from '@/types/product'
 import { productApi } from '@/api/product'
 import { materialApi } from '@/api/inventory/material'
 import { filmModelApi } from '@/api/product/film'
-import { InkBatchStatusEnum, InkSourceTypeEnum } from '@/enums/product/inkBatch'
+import { InkBatchPurposeEnum, InkBatchStatusEnum, InkSourceTypeEnum } from '@/enums/product/inkBatch'
 import ProductSelector from '@/components/Selector/ProductSelector.vue'
+import EnumSelect from '@/components/EnumSelect.vue'
 import InkLocationPicker from '@/views/ink/stock/components/InkLocationPicker.vue'
 import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
 import DemandLinePicker from '@/components/printing/DemandLinePicker.vue'
@@ -174,9 +184,11 @@ function todayText() {
 function currentOperator() {
   return user.nickName || user.userName || ''
 }
+/** 原料行草稿：新建默认空行，重量未填时保持 undefined，保存前统一校验。 */
+type InkMaterialDraft = { materialId?: number; name: string; weight?: number; percentage?: number }
 /** 编辑表单保留服务端百分比显示；API提交时仅提取原料写入字段。 */
-type InkBatchForm = Omit<InkBatchSave, 'materials'> & { materials: InkMaterial[] }
-const empty = (): InkBatchForm => ({ tankNo: '', colorNo: '', colorSample: '', colorSampleNote: '', machineType: '', productId: null, sourceType: undefined, sourceId: undefined, sourceNo: '', sourceProcess: '', solvent: '', worker: currentOperator(), mixedDate: todayText(), remainingGrams: 0, status: InkBatchStatusEnum.AVAILABLE.value, materials: [{ name: '', weight: 1 }] })
+type InkBatchForm = Omit<InkBatchSave, 'materials'> & { materials: InkMaterialDraft[] }
+const empty = (): InkBatchForm => ({ tankNo: '', colorNo: '', colorSample: '', colorSampleNote: '', machineType: '', productId: null, sourceType: undefined, sourceId: undefined, sourceNo: '', sourceProcess: '', solvent: '', worker: currentOperator(), mixedDate: todayText(), remainingGrams: 0, status: InkBatchStatusEnum.AVAILABLE.value, purpose: InkBatchPurposeEnum.STOCK.value, plannedGrams: undefined, materials: [{ name: '', weight: undefined }] })
 const form = ref(empty()), rows = ref<InkBatch[]>([]), history = ref<NonNullable<InkBatch['history']>>([])
 const productOptions = ref<ProductItem[]>([]), productLoading = ref(false)
 const route = useRoute()
@@ -196,7 +208,12 @@ function queryProductName() {
 const productFilterLabel = computed(() =>
   productFilterName.value ? `「${productFilterName.value}」` : ` ID ${productFilter.value}`
 )
-const visible = ref(false), editingId = ref<number>(), readOnly = ref(false), saving = ref(false), detailLoading = ref(false), formError = ref(''), currentBatchNo = ref('')
+const visible = ref(false), editingId = ref<number>(), readOnly = ref(false), saving = ref(false), voiding = ref(false), detailLoading = ref(false), formError = ref(''), currentBatchNo = ref('')
+/** 当前弹窗批次的状态：详情/编辑时用于决定是否显示「作废」，新建为空。 */
+const currentStatus = ref('')
+const moreOpen = ref(false)
+/** 历史记录已有色样说明时自动展开「更多」，只读详情也能看到说明。 */
+watch(() => form.value.colorSampleNote, (value) => { if (value) moreOpen.value = true })
 const demandPickerVisible = ref(false)
 const mixColorNo = ref('')
 /** 009：从「油墨需求-合并调墨」带入的分配计划；创建成功后生成需求行 PLANNED 分配。 */
@@ -211,6 +228,7 @@ function onDemandPicked(selection: DemandLineSelection) {
   mixContext.value = { requestId: crypto.randomUUID(), lineIds: [...selection.lineIds] }
   mixSuggestedGrams.value = Number(selection.suggestedGrams) || 0
   mixDemandCount.value = selection.lineIds.length
+  form.value.plannedGrams = mixSuggestedGrams.value > 0 ? mixSuggestedGrams.value : undefined
   formError.value = ''
   void checkColor(selection.colorNo)
   void applyColorNo(selection.colorNo)
@@ -221,6 +239,7 @@ function clearDemandPicker() {
   mixSuggestedGrams.value = 0
   mixDemandCount.value = 0
   mixColorNo.value = ''
+  form.value.plannedGrams = undefined
 }
 /** 手动改色号后所选需求失效：清掉计划，避免把调配单记到另一色号的需求行上。 */
 watch(
@@ -232,15 +251,38 @@ watch(
     ElMessage.warning('色号已变更，已清除所选需求；保存将按普通新建处理')
   }
 )
-const needSourceNo = computed(() => !!form.value.sourceType && form.value.sourceType !== InkSourceTypeEnum.MANUAL.value)
-/** 剩余量是账本派生值：新建时展示配方总重，编辑时展示当前派生结存，均不可手改。 */
-const displayRemainingText = computed(() => {
-  const value = editingId.value
-    ? Number(form.value.remainingGrams || 0)
-    : form.value.materials.reduce((sum, item) => sum + Number(item.weight || 0), 0)
-  return `${value.toFixed(3)} g`
+/** 原料合计=入库量：服务端按配方总重重算，前端只做展示与对比。 */
+const materialTotal = computed(() => form.value.materials.reduce((sum, row) => sum + (Number(row.weight) || 0), 0))
+/** 对比基准：合并调墨按建议值；普通新建按计划调墨量（留空则只显示合计）。 */
+const comparisonTarget = computed<number | null>(() => {
+  if (mixContext.value) return mixSuggestedGrams.value > 0 ? mixSuggestedGrams.value : null
+  const planned = form.value.plannedGrams
+  return planned === undefined || planned === null || Number.isNaN(Number(planned)) ? null : Number(planned)
 })
-const sourceNoPlaceholder = computed(() => (form.value.sourceType === InkSourceTypeEnum.PRODUCTION_ORDER.value ? '生产工单号' : form.value.sourceType === InkSourceTypeEnum.WORK_SPEC.value ? '作业规范版本号' : '可选，无来源时留空'))
+const totalHint = computed<{ type: 'warning' | 'info' | 'success'; text: string } | null>(() => {
+  const target = comparisonTarget.value
+  if (target === null) return null
+  const diff = Number((materialTotal.value - target).toFixed(3))
+  if (diff < 0) return { type: 'warning', text: `差额 ${(-diff).toFixed(3)} g 留待补调` }
+  if (diff > 0) return { type: 'info', text: `多余 ${diff.toFixed(3)} g 计入库存` }
+  return { type: 'success', text: mixContext.value ? '原料合计与建议量一致' : '原料合计与计划量一致' }
+})
+/** 保存按钮旁摘要：合并调墨给出分配/留库存拆分，普通新建只给入库量。 */
+const saveSummary = computed(() => {
+  const total = materialTotal.value
+  if (!mixContext.value) return `入库 ${total.toFixed(3)} g`
+  const allocated = Math.min(total, mixSuggestedGrams.value)
+  const stock = Math.max(0, total - allocated)
+  return `入库 ${total.toFixed(3)} g，其中 ${allocated.toFixed(3)} g 分配 ${mixDemandCount.value} 条需求，${stock.toFixed(3)} g 留库存`
+})
+const sampleHex = computed(() => (isHexColor(form.value.colorSample) ? form.value.colorSample : ''))
+const sampleSwatchStyle = computed(() => (sampleHex.value
+  ? { backgroundColor: sampleHex.value, border: '1px solid var(--el-border-color)' }
+  : { backgroundColor: 'transparent', border: '1px dashed var(--el-border-color)' }))
+/** 表尾合计：第 1 列标签、第 2 列克数，其余列留空。 */
+function materialSummary({ columns }: { columns: { property?: string }[] }): string[] {
+  return columns.map((_, index) => (index === 0 ? '合计' : index === 1 ? `${materialTotal.value.toFixed(3)} g` : ''))
+}
 function onProductChange(_value: unknown, product: ProductItem | null) {
   productGeneration++
   productLoading.value = false
@@ -329,12 +371,13 @@ watch(
   }
 )
 async function open(row?: InkBatch, view = false, copying = false) {
-  const current = ++detailGeneration; form.value = empty(); history.value = []; formError.value = ''; detailLoading.value = false; colorHint.value = null; currentBatchNo.value = ''
+  const current = ++detailGeneration; form.value = empty(); history.value = []; formError.value = ''; detailLoading.value = false; colorHint.value = null; currentBatchNo.value = ''; currentStatus.value = ''; moreOpen.value = false
   productGeneration++; productLoading.value = false; productOptions.value = []
   demandPickerVisible.value = false; mixColorNo.value = ''
   mixContext.value = undefined; mixSuggestedGrams.value = 0; mixDemandCount.value = 0
   editingId.value = copying ? undefined : row?.batchId; readOnly.value = view; visible.value = true
   if (!row) return
+  currentStatus.value = row.status
   detailLoading.value = true
   try {
     const response = await inkBatchApi.detail(row.batchId)
@@ -342,10 +385,12 @@ async function open(row?: InkBatch, view = false, copying = false) {
     if (!response.data) throw new Error('调配记录不存在')
     const { batchId, revision, history: audit, ...content } = response.data
     currentBatchNo.value = response.data.batchNo || ''
+    currentStatus.value = response.data.status || row.status
     delete content.location
     delete content.batchNo
     form.value = { ...content, expectedRevision: revision, reason: '' }; history.value = audit || []
-    if (copying) { form.value.tankNo = ''; currentBatchNo.value = ''; form.value.mixedDate = todayText(); form.value.worker = currentOperator(); form.value.expectedRevision = undefined; form.value.status = InkBatchStatusEnum.AVAILABLE.value; form.value.remainingGrams = 0; history.value = [] }
+    if (copying) { form.value.tankNo = ''; currentBatchNo.value = ''; form.value.mixedDate = todayText(); form.value.worker = currentOperator(); form.value.expectedRevision = undefined; form.value.status = InkBatchStatusEnum.AVAILABLE.value; form.value.remainingGrams = 0; currentStatus.value = ''; history.value = [] }
+    moreOpen.value = !!form.value.colorSampleNote
     void checkColor(form.value.colorNo)
   } catch (cause) { if (current === detailGeneration) formError.value = cause instanceof Error ? cause.message : '读取失败，请关闭后重试' }
   finally { if (current === detailGeneration) detailLoading.value = false }
@@ -360,7 +405,7 @@ async function searchMaterials(query: string, done: (items: any[]) => void) {
     done((response.data?.records || []).map((item: any) => ({ ...item, value: `${item.materialName}（${item.materialCode}）` })))
   } catch { if (current === materialGeneration) done([]) }
 }
-function selectMaterial(row: InkMaterial, material: any) { row.materialId = material.materialId; row.name = material.materialName }
+function selectMaterial(row: InkMaterialDraft, material: any) { row.materialId = material.materialId; row.name = material.materialName }
 function openStylePicker() { stylePickerVisible.value = true; styleKeyword.value = form.value.colorNo || ''; void searchStyles() }
 async function searchStyles() {
   styleLoading.value = true
@@ -378,7 +423,7 @@ function pickStyle(row: any) {
   ElMessage.success(`已带入色号 ${row.colorNo}`)
 }
 
-/** 三个取色入口共用：仅补合法色值，替换文字时保留到说明，不覆盖人工色值。 */
+/** 取色入口共用：仅补合法色值，替换文字时保留到说明，不覆盖人工色值。 */
 function isHexColor(value: unknown): value is string { return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) }
 function onColorPick(sample: { code?: string; hex?: string | null }) { void applyColorNo(sample.code ?? form.value.colorNo, sample.hex) }
 
@@ -391,6 +436,7 @@ async function applyColorNo(colorNo?: string, pickedHex?: string | null) {
       || !visible.value || readOnly.value || target.colorNo.trim() !== value || target.colorSample !== original) return
     if (original) target.colorSampleNote = target.colorSampleNote ? `${target.colorSampleNote}\n${original}` : original
     target.colorSample = hex
+    moreOpen.value = !!target.colorSampleNote
   }
   if (isHexColor(pickedHex)) { apply(pickedHex); return }
   try {
@@ -409,25 +455,111 @@ async function checkColor(colorNo?: string) {
       : { type: 'warning', text: '该色号暂无可用油墨，不影响本单保存与生产规范展示' }
   } catch { colorHint.value = null }
 }
+/** 表单 → 保存命令：只提交协议内字段，原料重量统一转数字。 */
+function formSaveCommand(overrides: { status?: string; reason?: string } = {}): InkBatchSave {
+  const value = form.value
+  return {
+    tankNo: value.tankNo.trim(),
+    colorNo: value.colorNo.trim(),
+    colorSample: value.colorSample,
+    colorSampleNote: value.colorSampleNote,
+    machineType: value.machineType,
+    productId: value.productId ?? null,
+    sourceType: value.sourceType,
+    sourceId: value.sourceId,
+    sourceNo: value.sourceNo,
+    sourceProcess: value.sourceProcess,
+    solvent: value.solvent,
+    worker: value.worker,
+    mixedDate: value.mixedDate,
+    remainingGrams: Number(value.remainingGrams || 0),
+    status: overrides.status ?? value.status,
+    // 合并调墨不显示用途，也不替用户填一个不准确的用途（整键省略，避免写入空用途）。
+    ...(mixContext.value ? {} : { purpose: value.purpose ?? undefined }),
+    plannedGrams: value.plannedGrams ?? undefined,
+    expectedRevision: value.expectedRevision,
+    reason: overrides.reason ?? value.reason,
+    materials: value.materials.map(row => ({ materialId: row.materialId, name: String(row.name || '').trim(), weight: Number(row.weight) })),
+  }
+}
+/** 详情 → 作废命令：update 要求完整 Save + expectedRevision，先取详情再提交。 */
+function voidSaveCommand(batch: InkBatch, reason: string): InkBatchSave {
+  return {
+    tankNo: batch.tankNo,
+    colorNo: batch.colorNo,
+    colorSample: batch.colorSample,
+    colorSampleNote: batch.colorSampleNote ?? '',
+    machineType: batch.machineType,
+    productId: batch.productId ?? null,
+    sourceType: batch.sourceType ?? undefined,
+    sourceId: batch.sourceId ?? undefined,
+    sourceNo: batch.sourceNo ?? undefined,
+    sourceProcess: batch.sourceProcess ?? undefined,
+    solvent: batch.solvent,
+    worker: batch.worker,
+    mixedDate: batch.mixedDate,
+    remainingGrams: Number(batch.remainingGrams || 0),
+    status: InkBatchStatusEnum.VOID.value,
+    purpose: batch.purpose ?? undefined,
+    plannedGrams: batch.plannedGrams ?? undefined,
+    expectedRevision: batch.revision,
+    reason,
+    materials: (batch.materials || []).map(({ materialId, name, weight }) => ({ materialId, name, weight: Number(weight) })),
+  }
+}
+/** 作废：填原因后按详情 revision 提交 status=VOID，后端仍走 InkLedgerService.writeOff（WRITE_OFF 流水）。 */
+async function voidBatch(target?: InkBatch) {
+  const batchId = target?.batchId ?? editingId.value
+  const status = target?.status ?? currentStatus.value
+  if (!batchId || !canEdit.value || status === InkBatchStatusEnum.VOID.value) return
+  let reason = ''
+  try {
+    const result = await ElMessageBox.prompt('作废后剩余量清零并写 WRITE_OFF 流水，原始配方保留，操作不可撤销。', '作废调配记录', {
+      confirmButtonText: '确认作废',
+      cancelButtonText: '取消',
+      inputPlaceholder: '请填写作废原因（必填，最多 300 字）',
+      inputValidator: (value: string) => {
+        const text = String(value ?? '').trim()
+        if (!text) return '请填写作废原因'
+        return text.length <= 300 || '作废原因不能超过 300 字'
+      },
+    })
+    reason = String(result.value ?? '').trim()
+  } catch { return }
+  voiding.value = true
+  try {
+    const response = await inkBatchApi.detail(batchId)
+    if (!response.data) throw new Error('调配记录不存在')
+    await inkBatchApi.update(batchId, voidSaveCommand(response.data, reason))
+    ElMessage.success('调配记录已作废，剩余量已清零')
+    visible.value = false
+    await load(page.value)
+  } catch {
+    // 全局响应拦截器已提示一次；失败时保留弹窗，便于刷新后重试。
+  } finally { voiding.value = false }
+}
 async function save() {
   if (saving.value || detailLoading.value) return
-  if (!form.value.tankNo.trim() || !form.value.colorNo.trim() || !form.value.worker.trim() || !form.value.mixedDate) { ElMessage.warning('请填写油墨位置、色号、调墨员和日期'); return }
-  if (needSourceNo.value && !String(form.value.sourceNo || '').trim()) { ElMessage.warning('生产工单/作业规范来源必须填写来源单号'); return }
+  const value = form.value
+  if (!value.tankNo.trim() || !value.colorNo.trim() || !value.worker.trim() || !value.mixedDate) { ElMessage.warning('请填写油墨位置、色号、调墨员和日期'); return }
+  if (!value.materials.length) { ElMessage.warning('请至少添加一条原料'); return }
+  if (value.materials.some(row => !String(row.name || '').trim() || !(Number(row.weight) > 0))) { ElMessage.warning('原料明细不能为空：请填写每条原料的名称和重量（g）'); return }
+  if (value.plannedGrams !== undefined && value.plannedGrams !== null && Number(value.plannedGrams) < 0) { ElMessage.warning('计划调墨量不能为负数'); return }
   saving.value = true
   try {
     if (editingId.value) {
-      await inkBatchApi.update(editingId.value, form.value)
+      await inkBatchApi.update(editingId.value, formSaveCommand())
       ElMessage.success('调配记录已保存')
     } else if (mixContext.value) {
       // 009：合并调墨与调配单入库同一事务；成功后逐行生成需求分配。
-      const mixed = await inkDemandApi.mixCreate(form.value, mixContext.value)
+      const mixed = await inkDemandApi.mixCreate(formSaveCommand(), mixContext.value)
       ElMessage.success(
         mixed.data?.replayed
           ? `合并请求已处理，沿用调配单 ${mixed.data?.batchNo || mixed.data?.batchId}`
           : `调配已入库，${mixContext.value.lineIds.length} 条需求行已生成分配计划`
       )
     } else {
-      await inkBatchApi.create(form.value)
+      await inkBatchApi.create(formSaveCommand())
       ElMessage.success('调配记录已保存')
     }
     mixContext.value = undefined
@@ -470,11 +602,14 @@ function applyQueryPrefill() {
     mixRequestId && mixLineIds.length ? { requestId: mixRequestId, lineIds: mixLineIds } : undefined
   mixDemandCount.value = mixContext.value ? mixLineIds.length : 0
   mixSuggestedGrams.value = Number(q.suggestedGrams) || 0
+  form.value.plannedGrams = mixContext.value && mixSuggestedGrams.value > 0 ? mixSuggestedGrams.value : undefined
   mixColorNo.value = mixContext.value ? String(q.colorNo || '').trim().toUpperCase() : ''
   editingId.value = undefined
   readOnly.value = false
+  currentStatus.value = ''
   history.value = []
   formError.value = ''
+  moreOpen.value = false
   visible.value = true
   void checkColor(form.value.colorNo)
   void applyColorNo(form.value.colorNo)
@@ -489,7 +624,15 @@ onBeforeUnmount(() => { generation++; detailGeneration++; materialGeneration++; 
 .section :deep(.el-card__body) { padding: 14px 14px 0; }
 .sample-row { display: flex; gap: 8px; align-items: center; width: 100%; }
 .sample-row .el-input { flex: 1; }
+.color-swatch { width: 32px; height: 32px; border-radius: 4px; flex: none; }
+.color-swatch.empty { background-image: linear-gradient(45deg, var(--el-fill-color-light) 25%, transparent 25%, transparent 75%, var(--el-fill-color-light) 75%); background-size: 8px 8px; }
+.color-sample-text { color: var(--el-text-color-regular); font-size: 13px; overflow-wrap: anywhere; }
+.more-toggle { margin: 0 0 6px; }
+.more-fields { padding-left: 0; }
 .add-row { margin: 10px 0 14px; }
+.dialog-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dialog-actions { display: flex; gap: 8px; margin-left: auto; }
+.save-summary { color: var(--el-text-color-secondary); font-size: 13px; text-align: left; }
 .el-form { margin-top: 16px; } pre { white-space: pre-wrap; overflow-wrap: anywhere; } small { color: var(--el-text-color-secondary); }
 .field-tip { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
 .mix-tip { margin-bottom: 8px; }

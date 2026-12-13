@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   samples: vi.fn(), list: vi.fn(), detail: vi.fn(), create: vi.fn(), update: vi.fn(), locations: vi.fn(), styles: vi.fn(), productInfo: vi.fn(),
   mixCreate: vi.fn(),
   openLines: vi.fn(),
+  prompt: vi.fn(),
   message: { warning: vi.fn(), error: vi.fn(), success: vi.fn() },
 }))
 vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()), useRoute: () => mocks.route, useRouter: () => mocks.router }))
@@ -22,7 +23,11 @@ vi.mock('@/api/product/film', () => ({ filmModelApi: { styles: mocks.styles } })
 vi.mock('@/api/product', () => ({ productApi: { info: mocks.productInfo } }))
 vi.mock('@/components/Selector/ProductSelector.vue', () => ({ default: { template: '<div/>' } }))
 vi.mock('@/components/printing/ColorCodePicker.vue', () => ({ default: { name: 'ColorCodePicker', props: ['modelValue'], emits: ['update:modelValue', 'pick'], template: '<div class="test-color-picker"/>' } }))
-vi.mock('element-plus', async original => ({ ...(await original<typeof import('element-plus')>()), ElMessage: mocks.message }))
+vi.mock('element-plus', async original => ({
+  ...(await original<typeof import('element-plus')>()),
+  ElMessage: mocks.message,
+  ElMessageBox: { prompt: mocks.prompt },
+}))
 const wrappers: ReturnType<typeof shallowMount>[] = []
 function render() {
   const w = shallowMount(InkBatchPage, { global: {
@@ -49,6 +54,12 @@ function pick(w: ReturnType<typeof shallowMount>, code: string, hex?: string | n
   picker.vm.$emit('update:modelValue', code)
   picker.vm.$emit('pick', { code, hex })
 }
+const validDetail = (overrides: Record<string, unknown> = {}) => ({
+  batchId: 9, revision: 3, batchNo: 'INK-2612-0009', tankNo: 'T1', colorNo: 'C1', colorSample: '', machineType: '',
+  solvent: '', worker: '测试员', mixedDate: '2026-12-01', remainingGrams: 2, status: 'AVAILABLE',
+  materials: [{ name: '原料一', weight: 2 }],
+  ...overrides,
+})
 beforeEach(() => {
   vi.clearAllMocks(); mocks.route.query = {}
   mocks.samples.mockReset().mockResolvedValue({ data: [{ code: 'RED', hex: '#C8102E' }] })
@@ -56,6 +67,7 @@ beforeEach(() => {
   mocks.create.mockReset().mockResolvedValue({ data: {} })
   mocks.mixCreate.mockReset().mockResolvedValue({ data: { batchId: 9, replayed: false } })
   mocks.openLines.mockReset().mockResolvedValue({ data: [] })
+  mocks.prompt.mockReset().mockResolvedValue({ value: '颜色调配错了' })
   mocks.detail.mockReset()
   mocks.locations.mockReset().mockResolvedValue({ data: ['A-1 油墨柜', 'B-2 层板'] })
   mocks.productInfo.mockReset().mockResolvedValue({ data: { productId: 3, productCode: 'P003', productName: '产品三', machineModel: 'M-003' } })
@@ -66,9 +78,10 @@ describe('油墨调配页面色号带出', () => {
   it.each([false, true])('详情带派生字段时编辑/复制=%s保留配方显示，并提交正确版本和来源', async copying => {
     const detail = {
       batchId: 9, revision: 4, batchNo: 'INK-2612-0009', tankNo: 'T1', colorNo: 'RED',
-      colorSample: '#C8102E', colorSampleNote: '签样说明', machineType: 'M1', productId: 3,
+      colorSample: '#C8102E', colorSampleNote: '签样说明', machineType: 'A', productId: 3,
       productName: '显示名', totalGrams: 4, location: '旧位置', solvent: '溶剂说明',
       worker: '原调墨员', mixedDate: '2026-12-01', remainingGrams: 3, status: 'AVAILABLE',
+      purpose: 'TRIAL', plannedGrams: 4,
       sourceType: InkSourceTypeEnum.WORK_SPEC.value, sourceId: 15, sourceNo: 'SPEC-15', sourceProcess: '丝印',
       materials: [{ materialId: 11, name: '红墨', weight: 1, percentage: 25 }, { name: '白墨', weight: 3, percentage: 75 }],
     }
@@ -90,7 +103,8 @@ describe('油墨调配页面色号带出', () => {
     const sent = copying ? mocks.create.mock.calls[0][0] : mocks.update.mock.calls[0][1]
     expect(sent).toMatchObject({
       colorSample: '#C8102E', colorSampleNote: '签样说明', sourceId: 15, sourceNo: 'SPEC-15',
-      materials: detail.materials,
+      purpose: 'TRIAL', plannedGrams: 4,
+      materials: [{ materialId: 11, name: '红墨', weight: 1 }, { name: '白墨', weight: 3 }],
     })
     if (copying) {
       expect(mocks.update).not.toHaveBeenCalled()
@@ -128,7 +142,7 @@ describe('油墨调配页面色号带出', () => {
     expect(mocks.samples).toHaveBeenCalledWith({ keyword: 'RED', limit: 20 })
     expect(s.form).toMatchObject({ colorNo: 'RED', colorSample: '#C8102E', productId: 3, machineType: 'M-003', sourceType, sourceId: 9, sourceNo: 'QA-SOURCE' })
     expect(s.productOptions[0].productName).toBe('产品三')
-    expect(w.find('[data-field="色样"] input').element).toHaveProperty('value', '#C8102E')
+    expect(w.find('[data-field="色样"]').text()).toContain('#C8102E')
   })
   it('从样式选色号时带入关联产品与机种', async () => {
     const w = render(); const s = state(w); await s.open()
@@ -156,12 +170,13 @@ describe('油墨调配页面色号带出', () => {
   })
   it.each(['', '已有说明'])('选色号替换文字时追加说明，保留原说明=%s并随保存提交', async originalNote => {
     const w = render(); const s = state(w); await s.open(); await flushPromises()
-    await w.find('[data-field="色样"] input').setValue('客户样卡偏红')
-    await w.find('[data-field="色样说明"] input').setValue(originalNote)
+    // 色样不再手输：历史文字色值只在带出色卡色值时迁移进说明。
+    s.form.colorSample = '客户样卡偏红'
+    s.form.colorSampleNote = originalNote
     pick(w, 'RED', '#c8102e'); await flushPromises()
     const note = originalNote ? `${originalNote}\n客户样卡偏红` : '客户样卡偏红'
     expect(s.form.colorSample).toBe('#c8102e'); expect(s.form.colorSampleNote).toBe(note)
-    Object.assign(s.form, { tankNo: 'QA010', worker: '测试员', mixedDate: '2026-12-03' })
+    Object.assign(s.form, { tankNo: 'QA010', worker: '测试员', mixedDate: '2026-12-03', materials: [{ name: '原料一', weight: 1 }] })
     await s.save()
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ colorSample: '#c8102e', colorSampleNote: note }))
   })
@@ -192,10 +207,10 @@ describe('油墨调配页面色号带出', () => {
     pick(w, 'RED', hex); await flushPromises()
     expect(s.form.colorSample).toBe('文字'); expect(s.form.colorSampleNote).toBe('')
   })
-  it('色卡接口失败静默保留手输内容，仍可保存', async () => {
+  it('色卡接口失败静默保留历史色样，仍可保存', async () => {
     mocks.samples.mockRejectedValue(new Error('offline'))
     const w = render(); const s = state(w); await s.open()
-    Object.assign(s.form, { colorSample: '手输文字', colorSampleNote: '原说明', tankNo: 'QA010', worker: '测试员', mixedDate: '2026-12-03' })
+    Object.assign(s.form, { colorSample: '手输文字', colorSampleNote: '原说明', tankNo: 'QA010', worker: '测试员', mixedDate: '2026-12-03', materials: [{ name: '原料一', weight: 1 }] })
     s.pickStyle({ colorNo: 'RED' }); await flushPromises(); await s.save()
     expect(mocks.message.error).not.toHaveBeenCalled()
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ colorSample: '手输文字', colorSampleNote: '原说明' }))
@@ -266,6 +281,7 @@ describe('油墨调配页面色号带出', () => {
     expect(s.mixContext).toEqual({ requestId: 'mix-12345678', lineIds: [3, 4] })
     expect(s.mixSuggestedGrams).toBe(12.5)
     expect(s.mixDemandCount).toBe(2)
+    expect(s.form.plannedGrams).toBe(12.5)
     expect(w.find('.mix-tip').exists()).toBe(true)
     Object.assign(s.form, {
       tankNo: 'QA010',
@@ -279,6 +295,8 @@ describe('油墨调配页面色号带出', () => {
       expect.objectContaining({ colorNo: 'RED', tankNo: 'QA010' }),
       { requestId: 'mix-12345678', lineIds: [3, 4] }
     )
+    const sent = mocks.mixCreate.mock.calls[0][0]
+    expect(sent).not.toHaveProperty('purpose')
     expect(mocks.create).not.toHaveBeenCalled()
     expect(s.mixContext).toBeUndefined()
     expect(mocks.message.success).toHaveBeenCalledWith('调配已入库，2 条需求行已生成分配计划')
@@ -292,6 +310,7 @@ describe('油墨调配页面色号带出', () => {
     expect(s.mixContext).toEqual({ requestId: expect.any(String), lineIds: [3, 4] })
     expect(s.mixDemandCount).toBe(2)
     expect(s.mixSuggestedGrams).toBe(14)
+    expect(s.form.plannedGrams).toBe(14)
     expect(w.text()).toContain('参与 2 行，建议 14.000 g')
     Object.assign(s.form, { tankNo: 'QA010', worker: '测试员', mixedDate: '2026-12-03', materials: [{ name: '原料一', weight: 14 }] })
     await s.save()
@@ -310,6 +329,7 @@ describe('油墨调配页面色号带出', () => {
     s.form.colorNo = 'BLUE'
     await nextTick()
     expect(s.mixContext).toBeUndefined()
+    expect(s.form.plannedGrams).toBeUndefined()
     expect(mocks.message.warning).toHaveBeenCalledWith('色号已变更，已清除所选需求；保存将按普通新建处理')
     Object.assign(s.form, { tankNo: 'QA010', worker: '测试员', mixedDate: '2026-12-03', materials: [{ name: '原料一', weight: 1 }] })
     await s.save()
@@ -348,34 +368,13 @@ describe('油墨调配页面色号带出', () => {
     expect(mocks.locations).not.toHaveBeenCalled()
     expect(w.findComponent({ name: 'StorageLocationSelect' }).exists()).toBe(false)
     selector.vm.$emit('update:modelValue', 'INK-A1')
-    Object.assign(s.form, { colorNo: 'C1', worker: '测试员', mixedDate: '2026-12-03' })
+    Object.assign(s.form, { colorNo: 'C1', worker: '测试员', mixedDate: '2026-12-03', materials: [{ name: '原料一', weight: 1 }] })
     await s.save()
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ tankNo: 'INK-A1' }))
     expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('location')
   })
-  it('剩余量只读展示派生值，不提供手工改数入口', async () => {
-    const w = render(); const s = state(w); await s.open(); await flushPromises()
-    const field = () => w.find('[data-field="剩余(g)"]')
-    expect(field().find('input').attributes('disabled')).toBeDefined()
-    s.form.materials = [{ name: '原料一', weight: 2 }, { name: '原料二', weight: 3 }]
-    await nextTick()
-    expect(s.displayRemainingText).toBe('5.000 g')
-    expect(field().text()).toContain('账本派生值')
-  })
-  it('编辑时剩余量展示当前账本派生结存', async () => {
-    mocks.detail.mockResolvedValue({ data: {
-      batchId: 9, revision: 2, batchNo: 'INK-2612-0009', tankNo: 'T1', colorNo: 'C1', colorSample: '', machineType: '',
-      solvent: '', worker: '测试员', mixedDate: '2026-12-01', remainingGrams: 1.25, status: 'AVAILABLE', materials: [{ name: '原料一', weight: 3 }],
-    } })
-    const w = render(); const s = state(w)
-    await s.open({ batchId: 9 } as any); await flushPromises()
-    expect(s.displayRemainingText).toBe('1.250 g')
-  })
   it('详情显示只读调配单号', async () => {
-    mocks.detail.mockResolvedValue({ data: {
-      batchId: 9, revision: 1, batchNo: 'INK-2612-0009', tankNo: 'T1', colorNo: 'C1', colorSample: '', machineType: '',
-      solvent: '', worker: '测试员', mixedDate: '2026-12-01', remainingGrams: 1, status: 'AVAILABLE', materials: [{ name: '原料一', weight: 1 }],
-    } })
+    mocks.detail.mockResolvedValue({ data: validDetail({ revision: 1, colorSample: '', materials: [{ name: '原料一', weight: 1 }] }) })
     const w = render(); const s = state(w)
     await s.open({ batchId: 9 } as any, true); await flushPromises()
     expect(s.currentBatchNo).toBe('INK-2612-0009')
@@ -390,28 +389,150 @@ describe('油墨调配页面色号带出', () => {
     expect(mocks.list).toHaveBeenCalledWith(expect.objectContaining({ productId: 3 }))
     s.onProductFilterChange(7, { productId: 7, productName: '产品7' })
     expect(s.productFilter).toBe(7)
-    expect(mocks.router.replace).toHaveBeenCalledWith({ query: { productId: 7, productName: '产品7' } })
+    expect(s.router.replace).toHaveBeenCalledWith({ query: { productId: 7, productName: '产品7' } })
     expect(mocks.list.mock.calls.at(-1)?.[0]).toMatchObject({ productId: 7 })
     s.clearProductFilter()
     expect(s.productFilter).toBeUndefined()
-    expect(mocks.router.replace).toHaveBeenLastCalledWith({ query: {} })
+    expect(s.router.replace).toHaveBeenLastCalledWith({ query: {} })
     expect(mocks.list.mock.calls.at(-1)?.[0].productId).toBeUndefined()
   })
+})
 
-  it('选产品后机种由产品带出且只读，清空产品后恢复手工填写', async () => {
+describe('油墨调配表单精简（dev-20261213-023）', () => {
+  it('普通新建不再有来源、状态与剩余量字段，只剩色号/位置/用途/计划量/原料/调墨员/日期/溶剂', async () => {
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    expect(w.find('[data-field="用途"]').exists()).toBe(true)
+    expect(w.find('[data-field="计划调墨量(g)"]').exists()).toBe(true)
+    expect(w.find('[data-field="原料合计（入库量）"]').exists()).toBe(true)
+    expect(w.find('[data-field="调墨员"]').exists()).toBe(true)
+    expect(w.find('[data-field="调墨日期"]').exists()).toBe(true)
+    expect(w.find('[data-field="溶剂说明"]').exists()).toBe(true)
+    for (const removed of ['来源类型', '来源单号', '印刷步骤', '调配来源', '状态', '剩余(g)']) {
+      expect(w.find(`[data-field="${removed}"]`).exists()).toBe(false)
+    }
+  })
+  it('普通新建默认用途备货、计划量留空、原料为空行且不预置 1g', async () => {
+    const w = render(); const s = state(w); await s.open()
+    expect(s.form.purpose).toBe('STOCK')
+    expect(s.form.plannedGrams).toBeUndefined()
+    expect(s.form.materials).toEqual([{ name: '', weight: undefined }])
+  })
+  it('原料空行保存被拒并提示', async () => {
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    Object.assign(s.form, { tankNo: 'QA010', colorNo: 'C1', worker: '测试员', mixedDate: '2026-12-03' })
+    await s.save()
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.message.warning).toHaveBeenCalledWith('原料明细不能为空：请填写每条原料的名称和重量（g）')
+  })
+  it('原料合计只读展示入库量，并按计划量实时提示差额/多余', async () => {
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    const field = () => w.find('[data-field="原料合计（入库量）"]')
+    expect(field().find('input').attributes('disabled')).toBeDefined()
+    s.form.materials = [{ name: '原料一', weight: 2 }, { name: '原料二', weight: 3 }]
+    s.form.plannedGrams = 4
+    await nextTick()
+    expect(s.materialTotal).toBe(5)
+    expect(field().find('input').element).toHaveProperty('value', '5.000 g')
+    expect(s.totalHint.text).toBe('多余 1.000 g 计入库存')
+    s.form.plannedGrams = 6
+    await nextTick()
+    expect(s.totalHint.text).toBe('差额 1.000 g 留待补调')
+    s.form.plannedGrams = 5
+    await nextTick()
+    expect(s.totalHint.text).toBe('原料合计与计划量一致')
+  })
+  it('表尾按原料行显示合计', async () => {
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    s.form.materials = [{ name: '原料一', weight: 1.5 }, { name: '原料二', weight: 2.25 }]
+    await nextTick()
+    expect(s.materialSummary({ columns: [{}, {}, {}, {}] })).toEqual(['合计', '3.750 g', '', ''])
+  })
+  it('合并调墨隐藏用途/产品/机种，摘要展示色号、建议与入库分配', async () => {
+    mocks.route.query = { create: '1', colorNo: 'RED', suggestedGrams: '12.5', mixRequestId: 'mix-1', demandLineIds: '3,4' }
+    const w = render(); await flushPromises(); const s = state(w)
+    expect(w.find('[data-field="用途"]').exists()).toBe(false)
+    expect(w.find('[data-dialog] [data-field="产品"]').exists()).toBe(false)
+    expect(w.find('[data-dialog] [data-field="机种"]').exists()).toBe(false)
+    expect(w.find('.mix-tip').attributes('title')).toContain('色号 RED')
+    expect(w.find('.mix-tip').attributes('title')).toContain('参与 2 行')
+    s.form.materials = [{ name: '原料一', weight: 10 }]
+    await nextTick()
+    expect(s.saveSummary).toBe('入库 10.000 g，其中 10.000 g 分配 2 条需求，0.000 g 留库存')
+    expect(s.totalHint.text).toBe('差额 2.500 g 留待补调')
+    s.form.materials = [{ name: '原料一', weight: 15 }]
+    await nextTick()
+    expect(s.saveSummary).toBe('入库 15.000 g，其中 12.500 g 分配 2 条需求，2.500 g 留库存')
+  })
+  it('普通新建保存按钮旁只显示入库量，并提交用途与计划调墨量', async () => {
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    Object.assign(s.form, { tankNo: 'QA010', colorNo: 'C1', worker: '测试员', mixedDate: '2026-12-03', purpose: 'TRIAL', plannedGrams: 5, materials: [{ name: '原料一', weight: 5 }] })
+    await nextTick()
+    expect(s.saveSummary).toBe('入库 5.000 g')
+    await s.save()
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'TRIAL', plannedGrams: 5, status: 'AVAILABLE' }))
+  })
+  it('色样为只读色块，说明折叠到「更多」', async () => {
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    s.form.colorSample = '#C8102E'
+    s.form.colorSampleNote = '客户样卡偏红'
+    await nextTick()
+    expect(w.find('[data-field="色样"] input').exists()).toBe(false)
+    expect(w.find('[data-field="色样"] .color-swatch').exists()).toBe(true)
+    expect(w.find('[data-field="色样"]').text()).toContain('#C8102E')
+    expect(s.moreOpen).toBe(true)
+    s.moreOpen = false
+    await nextTick()
+    const moreButton = w.findAll('button').find(button => button.text() === '更多')
+    expect(moreButton).toBeTruthy()
+    await moreButton!.trigger('click')
+    expect(s.moreOpen).toBe(true)
+  })
+  it('机种由产品机种号派生且始终只读', async () => {
     const w = render(); const s = state(w); await s.open(); await flushPromises()
     const machineInput = () => w.find('[data-field="机种"] input')
-    expect(machineInput().exists()).toBe(true)
-    expect(machineInput().attributes('disabled')).toBeUndefined()
+    expect(machineInput().attributes('disabled')).toBeDefined()
     s.form.productId = 3
     s.onProductChange(3, { productId: 3, productName: '产品三', machineModel: 'M-003' })
     await nextTick()
     expect(s.form.machineType).toBe('M-003')
     expect(machineInput().attributes('disabled')).toBeDefined()
-    s.form.productId = null
-    s.onProductChange(null, null)
-    await nextTick()
-    expect(s.form.machineType).toBe('')
-    expect(machineInput().attributes('disabled')).toBeUndefined()
+  })
+  it('列表行作废先取详情，再按 revision 提交 status=VOID 与原因', async () => {
+    mocks.detail.mockResolvedValue({ data: validDetail({ purpose: 'STOCK', plannedGrams: 2 }) })
+    mocks.update.mockResolvedValue({ data: {} })
+    const w = render(); const s = state(w); await flushPromises()
+    mocks.prompt.mockResolvedValue({ value: '  颜色调配错了  ' })
+    await s.voidBatch({ batchId: 9, status: 'AVAILABLE' })
+    expect(mocks.prompt).toHaveBeenCalled()
+    expect(mocks.detail).toHaveBeenCalledWith(9)
+    expect(mocks.update).toHaveBeenCalledWith(9, expect.objectContaining({
+      status: 'VOID', reason: '颜色调配错了', expectedRevision: 3, colorNo: 'C1',
+      purpose: 'STOCK', plannedGrams: 2,
+      materials: [{ name: '原料一', weight: 2 }],
+    }))
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.message.success).toHaveBeenCalledWith('调配记录已作废，剩余量已清零')
+  })
+  it('取消作废不提交，已作废记录也不再提供作废', async () => {
+    mocks.prompt.mockRejectedValue('cancel')
+    const w = render(); const s = state(w); await flushPromises()
+    mocks.detail.mockResolvedValue({ data: validDetail() })
+    await s.voidBatch({ batchId: 9, status: 'AVAILABLE' })
+    expect(mocks.update).not.toHaveBeenCalled()
+    mocks.prompt.mockClear(); mocks.detail.mockClear()
+    await s.voidBatch({ batchId: 9, status: 'VOID' })
+    expect(mocks.prompt).not.toHaveBeenCalled()
+    expect(mocks.detail).not.toHaveBeenCalled()
+  })
+  it('详情弹窗里的作废入口按当前状态显示', async () => {
+    mocks.detail.mockResolvedValue({ data: validDetail({ status: 'AVAILABLE' }) })
+    const w = render(); const s = state(w)
+    await s.open({ batchId: 9, status: 'AVAILABLE' } as any, true); await flushPromises()
+    expect(s.currentStatus).toBe('AVAILABLE')
+    expect(w.findAll('button').some(button => button.text() === '作废')).toBe(true)
+    mocks.detail.mockResolvedValue({ data: validDetail({ status: 'VOID' }) })
+    await s.open({ batchId: 9, status: 'VOID' } as any, true); await flushPromises()
+    expect(s.currentStatus).toBe('VOID')
+    expect(w.findAll('button').some(button => button.text() === '作废')).toBe(false)
   })
 })

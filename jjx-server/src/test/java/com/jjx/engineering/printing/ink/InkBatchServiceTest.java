@@ -22,6 +22,9 @@ class InkBatchServiceTest {
     InkBatchCommands.Save input(BigDecimal remaining,InkBatchStatus status,List<InkBatchCommands.Material> materials) {
         return new InkBatchCommands.Save("T01"," c001 ","#112233","","A",null,null,null,null,null,"溶剂说明","调墨员",LocalDate.of(2026,12,2),remaining,status,1,"纠正",materials);
     }
+    InkBatchCommands.Save save(String purpose,BigDecimal planned,List<InkBatchCommands.Material> materials) {
+        return new InkBatchCommands.Save("T01"," c001 ","#112233","","A",null,null,null,null,null,"溶剂说明","调墨员",LocalDate.of(2026,12,2),BigDecimal.ONE,null,1,"纠正",materials,purpose,planned);
+    }
     List<InkBatchCommands.Material> recipe() {return List.of(new InkBatchCommands.Material(null,"黑墨",new BigDecimal("1")),new InkBatchCommands.Material(null,"白墨",new BigDecimal("2")));}
     @Test void createDerivesStatusAndRemainingFromRecipeTotal() {
         // 007：保存命令里的剩余量不再生效，新建调配以配方总重作为 IN 入库量。
@@ -90,5 +93,52 @@ class InkBatchServiceTest {
         when(inks.checkOrder(1)).thenReturn(new InkKitService.Result(true,null,List.of(),List.of()));
         when(legacy.orderKit(1)).thenReturn(Map.of("verified",false));
         assertDoesNotThrow(()->guard.requireReadyForStart(1));
+    }
+
+    /** dev-20261213-023：用途与计划量只进 content_json，不新增列、不迁移；老数据缺省为空。 */
+    @Test void purposeAndPlannedGramsAreNormalizedIntoContentJsonOnly() {
+        var result=service.normalize(save(" 试调 ",new BigDecimal("12.5"),recipe()));
+        assertEquals("试调",result.path("purpose").asText());
+        assertEquals(new BigDecimal("12.500"),result.path("plannedGrams").decimalValue());
+        assertEquals(3,result.path("plannedGrams").decimalValue().scale());
+    }
+    @Test void legacyCallersKeepPurposeEmptyAndPlannedGramsAbsent() {
+        var result=service.normalize(input(BigDecimal.ONE,null,recipe()));
+        assertEquals("",result.path("purpose").asText());
+        assertFalse(result.has("plannedGrams"));
+    }
+    @Test void purposeAndPlannedGramsLimitsAreValidated() {
+        var longPurpose=assertThrows(BusinessException.class,()->service.normalize(save("x".repeat(31),null,recipe())));
+        assertTrue(longPurpose.getMessage().contains("用途"));
+        var negative=assertThrows(BusinessException.class,()->service.normalize(save("备货",new BigDecimal("-1"),recipe())));
+        assertTrue(negative.getMessage().contains("计划调墨量"));
+        var tooPrecise=assertThrows(BusinessException.class,()->service.normalize(save("备货",new BigDecimal("1.2345"),recipe())));
+        assertTrue(tooPrecise.getMessage().contains("计划调墨量"));
+        // 0 与非负整数/三位小数均可
+        assertEquals(new BigDecimal("0.000"),service.normalize(save("备货",BigDecimal.ZERO,recipe())).path("plannedGrams").decimalValue());
+        assertEquals(new BigDecimal("1.234"),service.normalize(save("备货",new BigDecimal("1.234"),recipe())).path("plannedGrams").decimalValue());
+    }
+    @Test void saveCommandBindsPurposeAndPlannedGramsFromJson() throws Exception {
+        var binder=json.copy().registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
+        var save=binder.readValue("{\"tankNo\":\"T1\",\"colorNo\":\"C1\",\"worker\":\"调墨员\",\"mixedDate\":\"2026-12-02\",\"materials\":[{\"name\":\"黑墨\",\"weight\":1}],\"purpose\":\"TRIAL\",\"plannedGrams\":12.5}",InkBatchCommands.Save.class);
+        assertEquals("TRIAL",save.purpose());
+        assertEquals(0,save.plannedGrams().compareTo(new BigDecimal("12.5")));
+        assertNull(save.sourceType());
+    }
+    @Test void updateClearsPurposeAndPlannedGramsWhenOmitted() throws Exception {
+        var content=json.createObjectNode();
+        content.put("tankNo","T01");content.put("batchNo","INK-2612-0001");content.put("colorNo","C1");
+        content.put("status","AVAILABLE");content.put("totalGrams",new BigDecimal("3"));content.put("remainingGrams",new BigDecimal("3"));
+        content.put("purpose","备货");content.put("plannedGrams",new BigDecimal("5.000"));
+        when(repository.lock(5L)).thenReturn(new InkBatchRepository.Batch(5L,4,InkBatchStatus.AVAILABLE,content));
+        var withoutPurpose=new InkBatchCommands.Save("T01","C1","#112233","","A",null,null,null,null,null,"溶剂","调墨员",LocalDate.of(2026,12,2),BigDecimal.ZERO,null,4,"调整",recipe());
+        try(var security=mockStatic(com.jjx.system.utils.SecurityUtils.class)) {
+            security.when(com.jjx.system.utils.SecurityUtils::getUsername).thenReturn("tester");
+            service.update(5L,withoutPurpose);
+        }
+        var captor=org.mockito.ArgumentCaptor.forClass(com.fasterxml.jackson.databind.node.ObjectNode.class);
+        verify(repository).update(any(),captor.capture(),anyString());
+        assertEquals("",captor.getValue().path("purpose").asText());
+        assertFalse(captor.getValue().has("plannedGrams"));
     }
 }

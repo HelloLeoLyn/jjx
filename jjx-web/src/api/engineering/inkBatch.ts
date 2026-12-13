@@ -11,6 +11,10 @@ export interface InkBatch {
   solvent: string; worker: string; mixedDate: string; remainingGrams: number
   productId?: number | null; productName?: string | null
   sourceType?: string | null; sourceId?: number | null; sourceNo?: string | null; sourceProcess?: string | null
+  /** 用途（备货/试调/客户样品，见 InkBatchPurposeEnum）；与 plannedGrams 一样只存 content_json，老数据为空。 */
+  purpose?: string | null
+  /** 计划调墨量(g)，只存 content_json；老数据为空。 */
+  plannedGrams?: number | null
   status: string; totalGrams?: number; materials: InkMaterial[]
   history?: { by: string; at: string; reason: string; before?: Record<string, unknown>; after: Record<string, unknown> }[]
 }
@@ -18,7 +22,7 @@ export interface InkBatch {
 export type InkBatchSave = Pick<InkBatch,
   'tankNo' | 'colorNo' | 'colorSample' | 'colorSampleNote' | 'machineType' | 'productId' |
   'sourceType' | 'sourceId' | 'sourceNo' | 'sourceProcess' | 'solvent' | 'worker' |
-  'mixedDate' | 'remainingGrams' | 'status'
+  'mixedDate' | 'remainingGrams' | 'status' | 'purpose' | 'plannedGrams'
 > & { materials: InkMaterialInput[]; expectedRevision?: number; reason?: string }
 
 /** 在唯一提交边界组装命令，不修改仍用于展示的详情/表单（dev-20261212-009）。 */
@@ -39,6 +43,8 @@ function saveCommand(value: InkBatchSave): InkBatchSave {
     mixedDate: value.mixedDate,
     remainingGrams: value.remainingGrams,
     status: value.status,
+    purpose: value.purpose,
+    plannedGrams: value.plannedGrams,
     expectedRevision: value.expectedRevision,
     reason: value.reason,
     materials: value.materials.map(({ materialId, name, weight }) => ({ materialId, name, weight })),

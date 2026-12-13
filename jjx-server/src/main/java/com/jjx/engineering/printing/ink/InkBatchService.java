@@ -133,6 +133,14 @@ public class InkBatchService {
         value.put("worker",text(input.worker(),100,"调墨员",true));
         if(input.mixedDate()==null) throw new BusinessException("请填写调墨日期");
         value.put("mixedDate",input.mixedDate().toString());
+        // dev-20261213-023：用途与计划调墨量只写 content_json（不新增列、不迁移）；老数据缺省为空。
+        value.put("purpose",text(input.purpose(),30,"用途",false));
+        BigDecimal planned=input.plannedGrams();
+        if(planned!=null) {
+            if(planned.signum()<0||planned.scale()>3||planned.setScale(3).precision()>15)
+                throw new BusinessException("计划调墨量须为非负克数，最多12位整数和3位小数");
+            value.put("plannedGrams",planned.setScale(3));
+        }
         // 007：剩余量改为账本派生值，保存命令不再直接改数（盘点/领用/作废各自写流水）。
         BigDecimal current=creating?BigDecimal.ZERO:previous.path("remainingGrams").decimalValue();
         InkBatchStatus requested=input.status()==null?InkBatchStatus.AVAILABLE:input.status();
