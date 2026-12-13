@@ -437,7 +437,7 @@ function handlePrintWorkSpec() {
   })
   if (props.order.productCode) params.set('productCode', props.order.productCode)
   if (props.order.productName) params.set('productName', props.order.productName)
-  window.open(`/print/product-spec/${props.order.productId}?${params.toString()}`, '_blank')
+  window.open(`/print/work-spec/${props.order.productId}?${params.toString()}`, '_blank')
 }
 </script>
 

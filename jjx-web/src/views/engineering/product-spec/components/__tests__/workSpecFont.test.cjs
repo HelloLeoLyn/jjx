@@ -122,7 +122,7 @@ test('实际打印按钮把A/B选择、版本和字号传入打印入口', async
     await state.printDocuments()
     const url = new URL(opened.url, 'http://localhost')
     assert.equal(opened.target, '_blank')
-    assert.equal(url.pathname, '/print/product-spec/41')
+    assert.equal(url.pathname, '/print/work-spec/41')
     assert.equal(context.exports.normalizeWorkSpecTemplate(url.searchParams.get('template')), template)
     assert.equal(url.searchParams.get('versionId'), '7')
     assert.equal(url.searchParams.get('print'), '1')

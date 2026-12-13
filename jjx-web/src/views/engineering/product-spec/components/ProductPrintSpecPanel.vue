@@ -94,7 +94,7 @@ const canEdit = computed(
     !props.readOnly &&
     !!props.productId &&
     !!currentWorkSpec.value &&
-    user.hasPermission('engineering:spec:edit')
+    user.hasPermission('engineering:work-spec:edit')
 )
 const editorVisible = ref(false)
 const saving = ref(false)

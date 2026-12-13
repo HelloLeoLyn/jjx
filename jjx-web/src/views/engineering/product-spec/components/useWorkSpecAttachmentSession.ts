@@ -56,7 +56,7 @@ export interface WorkSpecSaveCheck {
 
 /** 会话选项：图片库维护用 engineering:drawing:edit 且只提交附件清单（dev-20261205-020）。 */
 export interface WorkSpecSessionOptions {
-  /** 可编辑权限点；默认作业规范的 engineering:spec:edit。 */
+  /** 可编辑权限点；默认作业规范的 engineering:work-spec:edit。 */
   editPerm?: string
   /** 图片库维护：不要求是制定负责人，保存只提交附件清单。 */
   imageMaintenance?: boolean
@@ -105,7 +105,7 @@ export function createWorkSpecAttachmentSession(
     sourceId: productId,
     rowLevel: true,
     autoLoad: false,
-    editPerm: options.editPerm || 'engineering:spec:edit',
+    editPerm: options.editPerm || 'engineering:work-spec:edit',
     viewPerm: 'product:view',
     locked: computed(() => loading.value || saving.value || confirming.value || !ready.value),
   })
@@ -129,7 +129,7 @@ export function createWorkSpecAttachmentSession(
       finalized.value &&
       !pending.value &&
       (isOwner.value ||
-        (user.hasPermission('engineering:spec:edit') &&
+        (user.hasPermission('engineering:work-spec:edit') &&
           (user.roles.includes('engineering:all') ||
             user.roles.includes('admin') ||
             user.permissions.includes('*') ||
@@ -141,14 +141,14 @@ export function createWorkSpecAttachmentSession(
       !spec.value.preparedById &&
       !finalized.value &&
       !pending.value &&
-      user.hasPermission('engineering:spec:edit')
+      user.hasPermission('engineering:work-spec:edit')
   )
   const canTransfer = computed(
     () =>
       ready.value &&
       !!spec.value.preparedById &&
       !finalized.value &&
-      user.hasPermission('engineering:spec:edit') &&
+      user.hasPermission('engineering:work-spec:edit') &&
       (isOwner.value ||
         user.roles.includes('admin') ||
         user.roles.includes('engineering:all') ||

@@ -126,7 +126,7 @@ const props = withDefaults(
     readonly?: boolean
     /** 上传/移除需要的权限点；与产品资料页一致 */
     editPerm?: string
-    /** 是否允许勾选“定版打印”；由抽屉按 engineering:spec:edit 传入，避免面板自取 store */
+    /** 是否允许勾选“定版打印”；由抽屉按 engineering:work-spec:edit 传入，避免面板自取 store */
     printEditable?: boolean
   }>(),
   {

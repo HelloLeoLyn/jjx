@@ -60,10 +60,10 @@ vi.mock('@/store/modules/user', () => ({
     userId: 7,
     permissions: auth.edit
       ? ['*']
-      : ['product:view', 'product:spec:view', 'product:work-spec:publish'],
+      : ['product:view', 'engineering:work-spec:view', 'engineering:work-spec:publish'],
     roles: auth.roles,
     hasPermission: (permission: string) =>
-      !['product:edit', 'engineering:spec:edit'].includes(permission) || auth.edit,
+      !['product:edit', 'engineering:work-spec:edit'].includes(permission) || auth.edit,
   }),
 }))
 vi.mock('@/api/product/workSpec', async (original) => ({

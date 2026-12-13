@@ -407,7 +407,7 @@ const canEditRecords = computed(
   () =>
     !viewOnly.value &&
     (user.hasPermission('engineering:drawing:edit') ||
-      user.hasPermission('engineering:spec:edit'))
+      user.hasPermission('engineering:work-spec:edit'))
 )
 const availableGroups = computed(() => props.availableGroups || [])
 /** 与工程图片维护弹窗同口径：ENGINEERING_DOC 叶子、启用、未隐藏、非历史、支持 work_spec 来源。 */

@@ -234,7 +234,7 @@ describe('菲林中心原型', () => {
     const jump = wrapper.findAll('button').find((button) => button.text().includes('查看印刷规范'))
     expect(jump).toBeTruthy()
     await jump!.trigger('click')
-    expect(push).toHaveBeenCalledWith('/engineering/product-spec?productId=1')
+    expect(push).toHaveBeenCalledWith('/engineering/work-spec?productId=1')
   })
 
   it('出片面板勾选2行只生成一张覆盖这2行的底片', async () => {

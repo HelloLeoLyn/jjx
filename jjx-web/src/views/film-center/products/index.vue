@@ -548,7 +548,7 @@ function openPrintSpec() {
     ElMessage.warning('请先选择产品')
     return
   }
-  go(`/engineering/product-spec?productId=${selectedProductId.value}`)
+  go(`/engineering/work-spec?productId=${selectedProductId.value}`)
 }
 
 function openChange(_row: LedgerStyle) { go('/biz/requirement') }

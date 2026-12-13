@@ -43,7 +43,7 @@ import { loadDocset, renderFile } from '../docset'
 
 const auth = vi.hoisted(() => ({
   userId: 7,
-  perms: ['product:edit', 'engineering:spec:edit', 'engineering:bom:edit', 'engineering:routing:edit'],
+  perms: ['product:edit', 'engineering:work-spec:edit', 'engineering:bom:edit', 'engineering:routing:edit'],
 }))
 vi.mock('@/store/modules/user', () => ({
   useUserStore: () => ({
@@ -137,7 +137,7 @@ const wrappers: any[] = []
 beforeEach(() => {
   vi.clearAllMocks()
   auth.userId = 7
-  auth.perms = ['product:edit', 'engineering:spec:edit', 'engineering:bom:edit', 'engineering:routing:edit']
+  auth.perms = ['product:edit', 'engineering:work-spec:edit', 'engineering:bom:edit', 'engineering:routing:edit']
   localStorage.clear()
   vi.stubGlobal('crypto', {})
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })
@@ -365,14 +365,14 @@ describe('分色检查表只读', () => {
   }
 
   it('只读时不出现四态录入控件与保存入口', async () => {
-    auth.perms = [...auth.perms, 'engineering:spec:edit']
+    auth.perms = [...auth.perms, 'engineering:work-spec:edit']
     const wrapper = await mountColor(true)
     expect(wrapper.findAll('.result-picker')).toHaveLength(0)
     expect(wrapper.text()).not.toContain('保存')
   })
 
   it('可编辑时每项都有四态选择并显示完成度与保存入口', async () => {
-    auth.perms = [...auth.perms, 'engineering:spec:edit']
+    auth.perms = [...auth.perms, 'engineering:work-spec:edit']
     const wrapper = await mountColor(false)
     expect(wrapper.findAll('.result-picker')).toHaveLength(25)
     expect(wrapper.text()).toContain('已查 0/25')

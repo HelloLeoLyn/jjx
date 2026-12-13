@@ -231,7 +231,7 @@ const draft = useWorkSpecAttachmentSession(
   isImageLibrary
     ? {
         editPerm:
-          props.maintenanceMode === 'owner' ? 'engineering:spec:edit' : 'engineering:drawing:edit',
+          props.maintenanceMode === 'owner' ? 'engineering:work-spec:edit' : 'engineering:drawing:edit',
         imageMaintenance: props.maintenanceMode !== 'owner',
       }
     : {}
@@ -243,7 +243,7 @@ const canEdit = computed(() => {
   if (!isImageLibrary) return user.hasPermission('product:edit')
   return (
     user.hasPermission('engineering:drawing:edit') ||
-    (props.maintenanceMode === 'owner' && user.hasPermission('engineering:spec:edit'))
+    (props.maintenanceMode === 'owner' && user.hasPermission('engineering:work-spec:edit'))
   )
 })
 const canEditSpec = computed(() => canEdit.value && draft.canWrite.value)
@@ -288,7 +288,7 @@ function isPending(attachmentId: number) {
   return draft.session.pending.value.some((item: any) => item.attachmentId === attachmentId)
 }
 function goWorkSpec() {
-  router.push('/product/spec')
+  router.push('/engineering/work-spec')
 }
 const typeLabel = (value?: string | null) => {
   const type = docTypes.value.find((item) => item.code === value)

@@ -53,7 +53,7 @@ public class AttachmentAccessService {
     }
 
     private boolean canReadWorkSpecVersion(Long attachmentId) {
-        if (List.of("product:spec:view", "engineering:spec:view", "sales:order:view", "production:order:view")
+        if (List.of("engineering:work-spec:view", "sales:order:view", "production:order:view")
                 .stream().noneMatch(StpUtil::hasPermission)) return false;
         Long count = jdbc.queryForObject("SELECT COUNT(*) FROM product_work_spec_item i JOIN product_work_spec_version v ON v.id=i.spec_version_id "
             + "JOIN product p ON p.product_id=v.product_id WHERE i.source_id=? AND i.resource_type IN ('DRAWING','DOCSET_FILE') AND v.deleted=0", Long.class, attachmentId);

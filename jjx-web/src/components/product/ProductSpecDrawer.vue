@@ -2,7 +2,7 @@
   <!-- 作业规范详情 -->
   <el-drawer
     v-model="specVisible"
-    :title="`产品作业规范 - ${detail?.product?.productCode || ''}`"
+    :title="`工程作业规范 - ${detail?.product?.productCode || ''}`"
     size="82%"
     destroy-on-close
     append-to-body
@@ -160,7 +160,7 @@
                 :product-id="productId"
                 :product-code="productCode"
                 :read-only="specViewOnly || !draftSession.canWrite.value"
-                :print-editable="user.hasPermission('engineering:spec:edit')"
+                :print-editable="user.hasPermission('engineering:work-spec:edit')"
                 @updated="refreshSpecSources"
               />
             </template>
@@ -716,7 +716,7 @@ const showSubmit = computed(
     !selectedVersionId.value &&
     draftSession.canWrite.value &&
     draftSession.isOwner.value &&
-    user.hasPermission('engineering:spec:edit')
+    user.hasPermission('engineering:work-spec:edit')
 )
 const submitDisabled = computed(
   () =>

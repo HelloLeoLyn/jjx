@@ -150,7 +150,7 @@
           <template #default="{ row }">
             <el-button
               v-if="canContinueSpec(row)"
-              v-hasPermi="['engineering:spec:edit']"
+              v-hasPermi="['engineering:work-spec:edit']"
               link
               type="primary"
               @click="openSpec(row, false)"
@@ -158,7 +158,7 @@
             >
             <el-button
               v-if="canClaimSpec(row)"
-              v-hasPermi="['engineering:spec:edit']"
+              v-hasPermi="['engineering:work-spec:edit']"
               link
               type="primary"
               :loading="claimingId === Number(row.productId)"
@@ -167,14 +167,14 @@
             >
             <el-button
               v-if="canTransferSpec(row)"
-              v-hasPermi="['engineering:spec:edit']"
+              v-hasPermi="['engineering:work-spec:edit']"
               link
               type="primary"
               @click="openTransfer(row)"
               >{{ isSpecOwner(row) ? '转交' : '改派' }}</el-button
             >
             <!-- <el-button
-              v-hasPermi="['product:work-spec:publish']"
+              v-hasPermi="['engineering:work-spec:publish']"
               link
               type="primary"
               @click="publishVersion(row)"

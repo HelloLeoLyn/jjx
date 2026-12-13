@@ -108,7 +108,7 @@ let info: Record<string, unknown>
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.auth.roles = []
-  mocks.auth.permissions = ['product:edit', 'product:work-spec:publish']
+  mocks.auth.permissions = ['product:edit', 'engineering:work-spec:publish']
   info = { productId: 2 }
   mocks.filterPage.mockResolvedValue({
     data: { records: [{ productId: 2, productCode: 'P2' }], total: 1, owners: [] },

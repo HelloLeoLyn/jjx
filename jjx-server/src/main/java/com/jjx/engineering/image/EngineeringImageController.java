@@ -19,7 +19,7 @@ public class EngineeringImageController {
     private final EngineeringImageService service;
 
     @GetMapping
-    @SaCheckPermission(value = {"engineering:drawing:view", "product:spec:view"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"engineering:drawing:view", "engineering:work-spec:view"}, mode = SaMode.OR)
     public Result<Map<String, Object>> list(
             @RequestParam("productId") Long productId,
             @RequestParam(value = "documentType", required = false) String documentType,

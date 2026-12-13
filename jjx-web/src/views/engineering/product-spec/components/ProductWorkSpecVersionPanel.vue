@@ -6,7 +6,7 @@
         <div>
           <el-button
             v-if="draft.canWrite.value"
-            v-hasPermi="['engineering:spec:edit']"
+            v-hasPermi="['engineering:work-spec:edit']"
             type="primary"
             size="small"
             :loading="submitting"
@@ -105,7 +105,7 @@
           <template v-if="row.status === WorkSpecVersionStatus.DRAFT.value">
             <el-button link type="primary" @click="continueDraft(row)">继续编辑</el-button>
             <el-button
-              v-hasPermi="['engineering:spec:edit']"
+              v-hasPermi="['engineering:work-spec:edit']"
               link
               type="danger"
               :disabled="blocked || draft.busy.value || draft.dirty.value || publishing"
@@ -116,7 +116,7 @@
           <template v-else>
             <el-button link type="primary" @click="openDetail(row)">快照</el-button>
             <el-button
-              v-hasPermi="['engineering:spec:edit']"
+              v-hasPermi="['engineering:work-spec:edit']"
               link
               type="primary"
               :disabled="
@@ -131,7 +131,7 @@
             >
             <el-button
               v-if="row.status === WorkSpecVersionStatus.RETIRED.value"
-              v-hasPermi="['product:work-spec:publish']"
+              v-hasPermi="['engineering:work-spec:publish']"
               link
               type="primary"
               @click="restoreVersion(row)"
@@ -139,7 +139,7 @@
             >
             <el-button
               v-else
-              v-hasPermi="['product:work-spec:publish']"
+              v-hasPermi="['engineering:work-spec:publish']"
               link
               type="danger"
               @click="retireVersion(row)"
@@ -258,13 +258,13 @@
         >
         <el-button
           v-if="detailVersion && detailVersion.status === WorkSpecVersionStatus.RETIRED.value"
-          v-hasPermi="['product:work-spec:publish']"
+          v-hasPermi="['engineering:work-spec:publish']"
           @click="restoreVersion(detailVersion)"
           >恢复</el-button
         >
         <el-button
           v-else-if="detailVersion"
-          v-hasPermi="['product:work-spec:publish']"
+          v-hasPermi="['engineering:work-spec:publish']"
           type="danger"
           @click="retireVersion(detailVersion)"
           >停用</el-button
@@ -543,7 +543,7 @@ async function showPublishFailure(cause: unknown) {
 const canStartUpgrade = computed(
   () =>
     draft.isOwner.value ||
-    (user.hasPermission('engineering:spec:edit') && hasRole('engineering:all'))
+    (user.hasPermission('engineering:work-spec:edit') && hasRole('engineering:all'))
 )
 
 const RESOURCE_LABELS: Record<string, string> = {

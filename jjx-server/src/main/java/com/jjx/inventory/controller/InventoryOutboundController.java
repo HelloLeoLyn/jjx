@@ -289,7 +289,7 @@ public class InventoryOutboundController {
 
     @GetMapping("/by-product/{productId}")
     @Operation(summary = "某产品关联的领料记录（打样领料 + 生产领料；作业规范页只读，dev-20261011-026）")
-    @SaCheckPermission(value = {"inventory:outbound:view", "product:spec:view"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"inventory:outbound:view", "engineering:work-spec:view"}, mode = SaMode.OR)
     public Result<List<Map<String, Object>>> listPickByProduct(@PathVariable Long productId) {
         return Result.success(outboundService.listPickByProduct(productId));
     }

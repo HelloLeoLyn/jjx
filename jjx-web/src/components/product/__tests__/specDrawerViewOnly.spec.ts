@@ -43,7 +43,7 @@ import { loadDocset, renderFile } from '@/views/engineering/product-spec/compone
 
 const auth = vi.hoisted(() => ({
   userId: 7,
-  perms: ['product:edit', 'engineering:spec:edit', 'engineering:bom:edit', 'engineering:routing:edit'],
+  perms: ['product:edit', 'engineering:work-spec:edit', 'engineering:bom:edit', 'engineering:routing:edit'],
 }))
 vi.mock('@/store/modules/user', () => ({
   useUserStore: () => ({
@@ -141,7 +141,7 @@ const wrappers: any[] = []
 beforeEach(() => {
   vi.clearAllMocks()
   auth.userId = 7
-  auth.perms = ['product:edit', 'engineering:spec:edit', 'engineering:bom:edit', 'engineering:routing:edit']
+  auth.perms = ['product:edit', 'engineering:work-spec:edit', 'engineering:bom:edit', 'engineering:routing:edit']
   localStorage.clear()
   vi.stubGlobal('crypto', {})
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() })

@@ -277,11 +277,11 @@ export const constantRoutes: RouteRecordRaw[] = [
     },
   },
   {
-    path: '/print/product-spec/:productId',
+    path: '/print/work-spec/:productId',
     name: 'ProductSpecPrint',
     component: () => import('@/views/engineering/product-spec/print.vue'),
     meta: {
-      title: '产品作业规范文档集预览',
+      title: '工程作业规范文档集预览',
       hidden: true,
     },
   },

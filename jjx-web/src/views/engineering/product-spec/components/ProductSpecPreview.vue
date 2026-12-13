@@ -849,7 +849,7 @@ async function printDocuments() {
       params.set('productCode', props.productCode || '')
       params.set('productName', props.productName || '')
     }
-    window.open(`/print/product-spec/${props.productId}?${params}`, '_blank')
+    window.open(`/print/work-spec/${props.productId}?${params}`, '_blank')
     return
   }
   // 历史版本只读取冻结快照；工作态打印在最终出纸窗口重新核对当前 BOM。
