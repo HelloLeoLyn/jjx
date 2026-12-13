@@ -15,7 +15,9 @@
     />
     <el-form label-width="100px" class="semi-form">
       <el-form-item label="来源工单" required>
+        <el-input v-if="presetOrder" :model-value="presetOrder.orderNo" readonly />
         <el-select
+          v-else
           v-model="form.orderId"
           filterable
           remote
@@ -90,7 +92,14 @@ import { standardProcessApi } from '@/api/product/standardProcess'
 import type { StandardProcessItem } from '@/types/product/standardProcess'
 import type { ProductionOrderVO } from '@/types/production/order'
 
-const props = defineProps<{ visible: boolean }>()
+interface PresetOrder {
+  orderId: string | number
+  orderNo: string
+  productCode?: string
+  productName?: string
+}
+
+const props = defineProps<{ visible: boolean; presetOrder?: PresetOrder | null }>()
 const emit = defineEmits<{
   (e: 'update:visible', value: boolean): void
   (e: 'success'): void
@@ -124,7 +133,7 @@ const processGroups = computed(() => {
 
 /** 预览名称与后端命名规则一致：<机种号> <项目名+项目名> */
 const previewName = computed(() => {
-  const model = selectedOrder.value?.productCode
+  const model = selectedOrder.value?.productCode || props.presetOrder?.productCode
   if (!model || !form.processIds.length) return ''
   const names = form.processIds
     .map((id) => processes.value.find((p) => p.processId === id)?.processName || '')
@@ -168,7 +177,8 @@ watch(
   (visible) => {
     if (!visible) return
     loadProcesses()
-    form.orderId = undefined
+    // 从工单行带过来时直接用该工单，不再让操作人员搜索（dev-20261213-031）
+    form.orderId = props.presetOrder?.orderId
     form.processIds = []
     form.quantity = 1
     form.remark = ''

@@ -115,6 +115,8 @@
 
       <el-table-column label="操作" width="260" fixed="right">
         <template #default="{ row }">
+          <!-- 半成品入库（dev-20261213-031）：工单停工/完工时把半成品入架，状态由后端校验 -->
+          <el-button link type="primary" @click="openSemiInbound(row)">半成品入库</el-button>
           <OrderTableActions
             :order="row"
             @edit="() => handleEdit(row)"
@@ -144,6 +146,13 @@
         @current-change="handleCurrentChange"
       />
     </div>
+
+    <!-- 半成品入库弹窗（dev-20261213-031） -->
+    <SemiInboundDialog
+      v-model:visible="semiDialogVisible"
+      :preset-order="semiOrder"
+      @success="emit('refresh')"
+    />
   </div>
 </template>
 
@@ -151,6 +160,7 @@
 import WorkSpecVersionLink from '@/components/product/WorkSpecVersionLink.vue'
 import { ref, computed } from 'vue'
 import OrderTableActions from './OrderTableActions.vue'
+import SemiInboundDialog from '@/views/inventory/inbound/components/SemiInboundDialog.vue'
 import type { ProductionOrderVO } from '@/types/production/order'
 import { getPriorityTagType } from '../utils/orderFormatters'
 
@@ -170,6 +180,24 @@ interface Props {
   total?: number
   pageNum?: number
   pageSize?: number
+}
+
+const semiDialogVisible = ref(false)
+const semiOrder = ref<{
+  orderId: string | number
+  orderNo: string
+  productCode?: string
+  productName?: string
+} | null>(null)
+
+function openSemiInbound(row: ProductionOrderVO) {
+  semiOrder.value = {
+    orderId: row.orderId,
+    orderNo: row.orderNo,
+    productCode: row.productCode,
+    productName: row.productName,
+  }
+  semiDialogVisible.value = true
 }
 
 const props = withDefaults(defineProps<Props>(), {
