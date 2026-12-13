@@ -31,6 +31,18 @@ export interface SampleReturnPreviewRow {
 
 // 入库管理API
 export const inboundApi = {
+  /**
+   * 半成品入库（dev-20261213-025）：工单 + 项目集合 → 待确认入库单，仓库确认选库位后过账。
+   * 数量不校验工单累计合格上限（已定口径）。
+   */
+  createSemiFromProduction(data: {
+    orderId: string | number
+    processIds: number[]
+    quantity: number
+    remark?: string
+  }) {
+    return request.post<R<string | number>>('/inventory/inbound/semi', data)
+  },
   saveRollPlan(itemId: string, rolls: import('@/types/inventory/inbound').RollReceiptEntry[]) {
     // 面积不作为输入；服务端从原始尺寸重算，并核对原明细允收量。
     return request.post<R<boolean>>(`/inventory/inbound/roll-plan/${itemId}`, {

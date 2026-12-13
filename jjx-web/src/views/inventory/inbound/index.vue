@@ -95,6 +95,15 @@
           </el-button>
         </el-col>
         <el-col :span="1.5">
+          <el-button
+            type="primary"
+            v-hasPermi="['inventory:inbound:add']"
+            @click="semiDialogVisible = true"
+          >
+            <el-icon><Plus /></el-icon>半成品入库
+          </el-button>
+        </el-col>
+        <el-col :span="1.5">
           <el-button @click="handleRefresh">
             <el-icon><Refresh /></el-icon>刷新
           </el-button>
@@ -237,6 +246,8 @@
       :submitting="confirmSubmitting"
       @confirm="doConfirm"
     />
+    <!-- 半成品入库（dev-20261213-025）：工单停工/完工时按项目集合登记 -->
+    <SemiInboundDialog v-model:visible="semiDialogVisible" @success="afterInboundAction" />
     <!-- 操作预览器 -->
     <OperationPreviewDialog
       v-model="previewVisible"
@@ -263,6 +274,7 @@ import { warehouseApi } from '@/api/inventory/warehouse'
 import type { InventoryWarehouse } from '@/types/inventory/warehouse'
 import OperationPreviewDialog from '@/components/OperationPreviewDialog/index.vue'
 import ConfirmInboundDialog from './components/ConfirmInboundDialog.vue'
+import SemiInboundDialog from './components/SemiInboundDialog.vue'
 import { getOperation } from '@/components/OperationPreviewDialog/registry'
 import { formatNumber, download } from '@/utils/format'
 import TraceTimeline from '@/components/TraceTimeline/index.vue'
@@ -354,6 +366,8 @@ const selectedRows = ref<InboundVO[]>([])
 const batchConfirming = ref(false)
 /** 确认入库弹窗（库位必选） */
 const confirmDialogVisible = ref(false)
+/** 半成品入库弹窗（dev-20261213-025） */
+const semiDialogVisible = ref(false)
 const confirmSubmitting = ref(false)
 const confirmTargets = ref<Array<{ inboundId: string; inboundNo?: string; warehouseId?: string; warehouseName?: string }>>([])
 
