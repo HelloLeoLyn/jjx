@@ -67,6 +67,7 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
     private final com.jjx.inventory.service.OrderStockReserveService orderStockReserveService;
     private final com.jjx.inventory.service.OrderMaterialReserveService orderMaterialReserveService;
     private final com.jjx.sales.mapper.OrderMapper salesOrderMapper;
+    private final com.jjx.sales.confirmation.CustomerReceiptQuery customerReceiptQuery;
     private final com.jjx.production.service.ProductionTaskService productionTaskService;
     private final ProductionOrderStartTransactionService productionOrderStartTransactionService;
     /** 完工口径（新质检模型）：有效 FQC 检验批汇总 —— dev-20260918-014 */
@@ -570,18 +571,20 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
                         salesOrderId, order.getOrderId(), order.getOrderStatus());
             }
         }
-        // 095⑧定稿：全部工单已取消（无跳过）→ 订单 7生产中 自动回退 4已审核（2026-08-13 B方案：回退到已审核，可重新生成生产计划），释放成品预留+原料占用/预占
+        // 全部工单取消时保留客户回签事实；已回签订单退回已确认，可重新生成计划。
         if (cancelled > 0 && skipped == 0) {
             try {
                 com.jjx.sales.domain.entity.SalesOrder salesOrder = salesOrderMapper.selectById(salesOrderId);
                 if (salesOrder != null && com.jjx.sales.enums.SalesOrderStatusEnum.IN_PRODUCTION.getValue()
                         .equals(salesOrder.getOrderStatus())) {
+                    var targetStatus = customerReceiptQuery.existsForOrder(salesOrderId)
+                            ? com.jjx.sales.enums.SalesOrderStatusEnum.CONFIRMED
+                            : com.jjx.sales.enums.SalesOrderStatusEnum.APPROVED;
                     int updated = salesOrderMapper.updateStatusWithCheck(
-                            salesOrderId,
-                            com.jjx.sales.enums.SalesOrderStatusEnum.APPROVED.getValue(),
+                            salesOrderId, targetStatus.getValue(),
                             com.jjx.sales.enums.SalesOrderStatusEnum.IN_PRODUCTION.getValue());
                     if (updated > 0) {
-                        log.info("全部工单已取消，订单{}自动回退：生产中(7)→已审核(4)", salesOrderId);
+                        log.info("全部工单已取消，订单{}自动回退：生产中→{}", salesOrderId, targetStatus.getLabel());
                         // 释放成品预留 + 材料预占
                         try {
                             orderStockReserveService.releaseByOrder(salesOrderId);

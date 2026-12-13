@@ -21,6 +21,7 @@ import com.jjx.sales.mapper.OrderMapper;
 import com.jjx.sales.mapper.SalesOrderProductMapper;
 import com.jjx.sales.service.ISalesOrderProductService;
 import com.jjx.sales.service.impl.OrderStatusServiceImpl;
+import com.jjx.sales.confirmation.CustomerReceiptQuery;
 import com.jjx.system.utils.SecurityUtils;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,6 +51,7 @@ class OrderProductionPlanWorkSpecTest {
     @Mock ProductMapper productMapper;
     @Mock ProductWorkSpecVersionMapper versions;
     @Mock RedisSequenceService redisSequenceService;
+    @Mock CustomerReceiptQuery customerReceiptQuery;
     @InjectMocks OrderStatusServiceImpl service;
     SalesOrder order;
 
@@ -61,9 +63,10 @@ class OrderProductionPlanWorkSpecTest {
         order = new SalesOrder();
         order.setOrderId(10L);
         order.setOrderNo("SO-10");
-        order.setOrderStatus(SalesOrderStatusEnum.APPROVED.getValue());
-        when(salesOrderMapper.selectById(10L)).thenReturn(order);
-        when(orderProductService.isExists(10L)).thenReturn(true);
+        order.setOrderStatus(SalesOrderStatusEnum.CONFIRMED.getValue());
+        when(salesOrderMapper.selectByIdForUpdate(10L)).thenReturn(order);
+        lenient().when(customerReceiptQuery.existsForOrder(10L)).thenReturn(true);
+        lenient().when(orderProductService.isExists(10L)).thenReturn(true);
     }
 
     private SalesOrderProduct product(Long id) {
@@ -73,6 +76,19 @@ class OrderProductionPlanWorkSpecTest {
         product.setProductName("产品名称" + id);
         product.setQuantity(2);
         return product;
+    }
+
+    @Test void approvedOrderCannotGeneratePlanBeforeCustomerReceipt() {
+        order.setOrderStatus(SalesOrderStatusEnum.APPROVED.getValue());
+        assertThrows(BusinessException.class, () -> service.createProductionPlan(10L));
+        verifyNoInteractions(productionOrderService);
+        verify(salesOrderMapper, never()).updateStatusWithCheck(anyLong(), anyInt(), anyInt());
+    }
+
+    @Test void confirmedStatusWithoutReceiptCannotBypassGate() {
+        when(customerReceiptQuery.existsForOrder(10L)).thenReturn(false);
+        assertThrows(BusinessException.class, () -> service.createProductionPlan(10L));
+        verifyNoInteractions(productionOrderService);
     }
 
     private void ready(List<SalesOrderProduct> products) {
@@ -90,7 +106,7 @@ class OrderProductionPlanWorkSpecTest {
     private void rejected(String message) {
         BusinessException error = assertThrows(BusinessException.class, () -> service.createProductionPlan(10L));
         assertEquals(message, error.getMessage());
-        assertEquals(SalesOrderStatusEnum.APPROVED.getValue(), order.getOrderStatus());
+        assertEquals(SalesOrderStatusEnum.CONFIRMED.getValue(), order.getOrderStatus());
         verify(productionOrderService, never()).createOrder(any());
         verify(productionOrderService, never()).updateOrderStatus(anyLong(), anyInt(), anyString());
         verify(salesOrderMapper, never()).updateStatusWithCheck(anyLong(), anyInt(), anyInt());
@@ -124,7 +140,7 @@ class OrderProductionPlanWorkSpecTest {
                 : "尚未制定作业规范，请先在产品作业规范页制定并发布"));
     }
 
-    @Test void publishedProductsCreatePlansAndConfirmWithoutRebindingSalesLines() {
+    @Test void publishedProductsCreatePlansWithoutChangingConfirmationStatus() {
         var first = product(1L); // 历史行未绑定也按当前是否存在发布版本判断
         var second = product(2L);
         second.setWorkSpecVersionId(999L);
@@ -132,8 +148,6 @@ class OrderProductionPlanWorkSpecTest {
         published(1L);
         published(2L);
         when(productionOrderService.createOrder(any())).thenReturn(101L, 102L);
-        when(salesOrderMapper.updateStatusWithCheck(10L, SalesOrderStatusEnum.CONFIRMED.getValue(),
-                SalesOrderStatusEnum.APPROVED.getValue())).thenReturn(1);
         try (var security = mockStatic(SecurityUtils.class)) {
             security.when(SecurityUtils::getUsername).thenReturn("tester");
             service.createProductionPlan(10L);
@@ -145,9 +159,8 @@ class OrderProductionPlanWorkSpecTest {
                 && Long.valueOf(10L).equals(plan.getSalesOrderId())));
         verify(productionOrderService).updateOrderStatus(101L, 1, "销售订单生成计划，自动提交审批");
         verify(productionOrderService).updateOrderStatus(102L, 1, "销售订单生成计划，自动提交审批");
-        verify(salesOrderMapper).updateStatusWithCheck(10L, SalesOrderStatusEnum.CONFIRMED.getValue(),
-                SalesOrderStatusEnum.APPROVED.getValue());
-        verify(salesOrderMapper).updateById(any(SalesOrder.class));
+        verify(salesOrderMapper, never()).updateStatusWithCheck(anyLong(), anyInt(), anyInt());
+        verify(salesOrderMapper, never()).updateById(any(SalesOrder.class));
         verify(versions, never()).selectByProductId(any());
         verify(versions, never()).selectLatestPublished(isNull());
         assertNull(first.getWorkSpecVersionId());

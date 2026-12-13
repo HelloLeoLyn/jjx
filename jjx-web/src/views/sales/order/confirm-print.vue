@@ -103,6 +103,38 @@
           <span class="muted">打印只读取所选版本的冻结订单、图片与公司抬头。</span>
         </div>
       </el-card>
+
+      <el-card shadow="never">
+        <template #header><strong>客户回签与版本追溯</strong></template>
+        <div v-if="canConfirm" class="receipt-form">
+          <el-alert title="客户回签必须对应当前最新确认书版本；登记成功后订单才进入已确认。" type="info" :closable="false" />
+          <el-input v-model="confirmMethod" placeholder="客户确认方式，如签字回传或邮件确认" maxlength="100" />
+          <el-input v-model="confirmedBy" placeholder="客户确认人" maxlength="100" />
+          <el-date-picker v-model="confirmedAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss"
+            placeholder="客户确认时间" />
+          <el-input v-model="receiptRemark" type="textarea" placeholder="备注" maxlength="1000" />
+          <AttachmentUploader :key="selectedId ?? 0" biz-type="sales_order_confirmation_document"
+            :biz-id="selectedId" :multiple="false" :accept="['.pdf', '.png', '.jpg', '.jpeg']"
+            button-text="上传客户回签件" @success="onReceiptUploaded" />
+          <span v-if="receiptAttachmentId" class="muted">已上传回签件 #{{ receiptAttachmentId }}</span>
+          <el-button type="primary" :loading="confirming" :disabled="!receiptAttachmentId" @click="confirmReceipt">
+            登记客户确认
+          </el-button>
+        </div>
+        <el-empty v-else-if="!receipts.length" description="暂无客户回签记录" />
+        <el-table v-if="receipts.length" :data="receipts" border size="small" style="margin-top: 12px">
+          <el-table-column label="确认书版本" width="110"><template #default="{ row }">
+            <el-button link type="primary" @click="selectReceiptVersion(row.documentId)">V{{ row.versionNo }} · 重打</el-button>
+          </template></el-table-column>
+          <el-table-column prop="confirmedBy" label="客户确认人" min-width="110" />
+          <el-table-column prop="confirmMethod" label="确认方式" min-width="140" />
+          <el-table-column prop="confirmedAt" label="确认时间" min-width="160" />
+          <el-table-column label="回签件" width="110"><template #default="{ row }">
+            <el-button link type="primary" @click="openImage(row.attachmentId)">查看 #{{ row.attachmentId }}</el-button>
+          </template></el-table-column>
+          <el-table-column prop="remark" label="备注" min-width="150" />
+        </el-table>
+      </el-card>
     </div>
 
     <A4Canvas v-if="selectedDocument" :padding-mm="15" class="print-document">
@@ -164,13 +196,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { orderApi } from '@/api/sales/order'
 import { orderConfirmationApi } from '@/api/sales/orderConfirmation'
 import { drawingTaskApi } from '@/api/sales/drawingTask'
 import { confirmationDocumentApi, type ConfirmationDocument, type ConfirmationDocumentVersion } from '@/api/sales/confirmationDocument'
+import { customerReceiptApi, type CustomerReceipt } from '@/api/sales/customerReceipt'
 import { attachmentApi } from '@/api/system/attachment'
 import type { SalesOrderVO, OrderConfirmationSummaryVO, OrderConfirmationLineVO, OrderConfirmationHistoryPage } from '@/types/sales/order'
 import type { DrawingTaskVO } from '@/types/sales/drawingTask'
@@ -179,6 +212,7 @@ import { DrawingTaskStatusEnum } from '@/enums/sales/DrawingTaskEnum'
 import { SalesOrderStatusEnum } from '@/enums/sales/OrderEnum'
 import { useUserStore } from '@/store/modules/user'
 import A4Canvas from '@/components/A4Canvas/index.vue'
+import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
 import { moneyPair, useOrderForm } from './composables/useOrderForm'
 
 const route = useRoute()
@@ -190,6 +224,14 @@ const order = ref<SalesOrderVO | null>(null)
 const summary = ref<OrderConfirmationSummaryVO | null>(null)
 const tasks = ref<DrawingTaskVO[]>([])
 const versions = ref<ConfirmationDocumentVersion[]>([])
+const receipts = ref<CustomerReceipt[]>([])
+const confirmMethod = ref('')
+const confirmedBy = ref('')
+const confirmedAt = ref('')
+const receiptRemark = ref('')
+const receiptAttachmentId = ref<number | null>(null)
+const receiptDocumentId = ref<number | null>(null)
+const confirming = ref(false)
 const selectedDocument = ref<ConfirmationDocument | null>(null)
 const selectedId = ref<number | null>(null)
 const loading = ref(false)
@@ -210,6 +252,11 @@ const canGenerate = computed(() => userStore.hasPermission('sales:order:edit')
     || summary.value?.flow === ConfirmationFlowEnum.CUSTOMER_CONFIRMED.value))
 const canInitiate = computed(() => userStore.hasPermission('sales:order:approve')
   || userStore.hasPermission('sales:order:confirmation:drawing:edit'))
+const canConfirm = computed(() => userStore.hasPermission('sales:order:confirmation:receipt:edit')
+  && order.value?.orderStatus === SalesOrderStatusEnum.REVIEWED.value
+  && selectedId.value != null && selectedId.value === versions.value[0]?.id
+  && selectedDocument.value?.id === selectedId.value
+  && summary.value?.flow === ConfirmationFlowEnum.READY.value)
 
 function taskFor(itemId: number) { return tasks.value.find(task => task.orderItemId === itemId) }
 function taskLabel(itemId: number) {
@@ -221,6 +268,11 @@ function imageId(line: OrderConfirmationLineVO): number | null {
   return typeof id === 'number' ? id : null
 }
 function openImage(id: number) { window.open(attachmentApi.downloadUrl(id), '_blank') }
+async function selectReceiptVersion(documentId: number) {
+  selectedId.value = documentId
+  await loadSelected()
+  if (selectedDocument.value) { await nextTick(); handlePrint() }
+}
 function handlePrint() { if (selectedDocument.value) window.print() }
 function openTask(id: number) { router.push({ path: '/engineering/drawing-task', query: { taskId: id } }) }
 
@@ -228,13 +280,14 @@ async function refresh() {
   if (!Number.isInteger(orderId) || orderId <= 0) { ElMessage.error('订单ID无效'); return }
   loading.value = true
   try {
-    const [orderResult, summaryResult, versionsResult] = await Promise.all([
+    const [orderResult, summaryResult, versionsResult, receiptsResult] = await Promise.all([
       orderApi.getOrder(orderId), orderConfirmationApi.summary(orderId),
-      confirmationDocumentApi.versions(orderId),
+      confirmationDocumentApi.versions(orderId), customerReceiptApi.list(orderId),
     ])
     order.value = orderResult.data ?? null
     summary.value = summaryResult.data ?? null
     versions.value = versionsResult.data ?? []
+    receipts.value = receiptsResult.data ?? []
     try {
       tasks.value = (await drawingTaskApi.page({ orderId, pageNum: 1, pageSize: 100 })).data?.records ?? []
     } catch (error) {
@@ -252,9 +305,41 @@ async function refresh() {
 
 async function loadSelected() {
   selectedDocument.value = null
+  receiptAttachmentId.value = null
+  receiptDocumentId.value = null
   if (!selectedId.value) return
   try { selectedDocument.value = (await confirmationDocumentApi.detail(orderId, selectedId.value)).data ?? null }
   catch (error) { console.error('读取确认书版本失败', error); ElMessage.error('读取确认书版本失败') }
+}
+
+function onReceiptUploaded(id: number) {
+  receiptAttachmentId.value = id
+  receiptDocumentId.value = selectedId.value
+}
+
+async function confirmReceipt() {
+  if (!canConfirm.value || !selectedId.value || !receiptAttachmentId.value
+    || receiptDocumentId.value !== selectedId.value) return
+  if (!confirmMethod.value.trim() || !confirmedBy.value.trim() || !confirmedAt.value) {
+    ElMessage.warning('请填写客户确认方式、确认人和时间')
+    return
+  }
+  confirming.value = true
+  try {
+    await customerReceiptApi.confirm(orderId, {
+      documentId: selectedId.value,
+      confirmMethod: confirmMethod.value.trim(),
+      confirmedBy: confirmedBy.value.trim(),
+      confirmedAt: confirmedAt.value,
+      remark: receiptRemark.value.trim(),
+      attachmentId: receiptAttachmentId.value,
+    })
+    ElMessage.success('客户回签已登记，订单已确认')
+    await refresh()
+  } catch (error) {
+    console.error('登记客户回签失败', error)
+    ElMessage.error('登记客户回签失败')
+  } finally { confirming.value = false }
 }
 
 async function generate() {
@@ -267,6 +352,8 @@ async function generate() {
     if (!document) throw new Error('生成结果为空')
     selectedId.value = document.id
     selectedDocument.value = document
+    receiptAttachmentId.value = null
+    receiptDocumentId.value = null
     versions.value = (await confirmationDocumentApi.versions(orderId)).data ?? []
     ElMessage.success(`已生成确认书 V${document.versionNo}`)
   } catch (error) {

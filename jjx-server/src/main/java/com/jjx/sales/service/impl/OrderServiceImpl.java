@@ -252,9 +252,14 @@ public class OrderServiceImpl implements IOrderService {
     @Transactional(rollbackFor = Exception.class)
     public boolean updateOrder(SalesOrderEditDTO dto) {
         // 检查订单是否存在
-        SalesOrder existingOrder = orderMapper.selectById(dto.getOrderId());
+        SalesOrder existingOrder = orderMapper.selectByIdForUpdate(dto.getOrderId());
         if (existingOrder == null) {
             throw new BusinessException(BusinessExceptionEnum.ORDER_NOT_FOUND);
+        }
+        // 已审核后的确认书依赖当前订单和逐明细快照；服务端也必须阻止绕过页面改写。
+        if (!SalesOrderStatusEnum.DRAFT.getValue().equals(existingOrder.getOrderStatus())
+                && !SalesOrderStatusEnum.REJECTED.getValue().equals(existingOrder.getOrderStatus())) {
+            throw new BusinessException("只有草稿或已驳回的订单可以修改");
         }
 
         // 检查负责人权限（超级管理员除外）
@@ -759,33 +764,6 @@ public class OrderServiceImpl implements IOrderService {
 
         // 更新状态为待审核（这里假设状态2是待审核）
         return orderMapper.updateOrderStatus(orderId, SalesOrderStatusEnum.PENDING_REVIEW.getValue());
-    }
-
-    /**
-     * 客户确认订单
-     */
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public int confirmOrder(Long orderId, String confirmedBy) {
-        SalesOrder order = orderMapper.selectById(orderId);
-        if (order == null) {
-            throw new BusinessException("订单不存在");
-        }
-
-        // 只有已审核的订单可以客户确认
-        if (order.getOrderStatus() != SalesOrderStatusEnum.APPROVED.getValue()) {
-            throw new BusinessException("只有已审核的订单可以客户确认");
-        }
-
-        orderProductService.validateAdoptedVersions(orderId);
-
-        // 更新状态为已确认
-        order.setOrderStatus(SalesOrderStatusEnum.CONFIRMED.getValue());
-        // 这里可以添加确认人信息到备注中
-        String newRemark = order.getRemark() + "\n客户确认人：" + confirmedBy + "，确认时间：" + LocalDateTime.now();
-        order.setRemark(newRemark);
-
-        return orderMapper.updateById(order);
     }
 
     /**

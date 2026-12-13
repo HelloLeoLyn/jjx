@@ -148,6 +148,13 @@
   ],
   "approvedNewTables": [
     {
+      "table": "sales_order_customer_receipt",
+      "taskCode": "dev-20261212-018",
+      "date": "2026-12-13",
+      "proposalLink": "jjx-docs/sql/migrations/496_order_customer_receipt.sql",
+      "reason": "客户回签需要精确引用不可覆盖的确认书版本、客户确认人和时间、方式、回签附件哈希及操作人；独立追加事实用于生产计划门禁和历史追溯。"
+    },
+    {
       "table": "sales_order_confirmation_document",
       "taskCode": "dev-20261212-017",
       "date": "2026-12-13",

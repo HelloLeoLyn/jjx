@@ -46,7 +46,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
@@ -75,6 +74,7 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     private final com.jjx.inventory.service.OrderMaterialReserveService orderMaterialReserveService;
     private final ReviewFlowService reviewFlowService;
     private final com.jjx.sales.confirmation.OrderConfirmationService orderConfirmationService;
+    private final com.jjx.sales.confirmation.CustomerReceiptQuery customerReceiptQuery;
     /** 016：审核通过按新出图结论派工程出图任务，订单取消时失效未完成任务。 */
     private final com.jjx.sales.drawing.OrderDrawingTaskService orderDrawingTaskService;
     private final SysAttachmentRefMapper attachmentRefMapper;
@@ -457,20 +457,19 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     }
 
     /**
-     * 生成生产计划（2026-08-13：生成计划=确认动作，SO 已审核(4)→已确认(6)，写确认人/方式/时间）
+     * 生成生产计划：客户回签确认后才允许生成；计划不再改变订单确认状态。
      * 每个产品生成一张 PLAN（数量=订单需求全量），自动进入待审批，待工单启动时才置生产中(7)
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void createProductionPlan(Long orderId) {
-        SalesOrder order = salesOrderMapper.selectById(orderId);
+        SalesOrder order = salesOrderMapper.selectByIdForUpdate(orderId);
         if (order == null) {
             throw new BusinessException("订单不存在");
         }
         SalesOrderStatusEnum currentStatus = SalesOrderStatusEnum.getByValue(order.getOrderStatus());
-        // 2026-08-13：已审核(4)生成计划即确认；已确认(6)兼容历史订单补生成
-        if (currentStatus != SalesOrderStatusEnum.APPROVED && currentStatus != SalesOrderStatusEnum.CONFIRMED) {
-            throw new BusinessException("只有已审核/已确认的订单才能生成生产计划，当前状态：" + currentStatus.getLabel());
+        if (currentStatus != SalesOrderStatusEnum.CONFIRMED || !customerReceiptQuery.existsForOrder(orderId)) {
+            throw new BusinessException("客户回签确认后才能生成生产计划，当前状态：" + currentStatus.getLabel());
         }
         // 防重复生成：同一订单已有未关闭的 PLAN 则拦截
         if (productionOrderService.countActivePlanBySalesOrderId(orderId) > 0) {
@@ -544,22 +543,7 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         if (createdCount == 0) {
             throw new BusinessException("订单无可生成计划的产品（均无productId）");
         }
-        // 2026-08-13：生成计划=确认动作，SO 已审核(4)→已确认(6)，写确认人/方式/时间（已确认的历史订单跳过）
-        if (SalesOrderStatusEnum.APPROVED.equals(currentStatus)) {
-            int up = salesOrderMapper.updateStatusWithCheck(
-                    orderId, SalesOrderStatusEnum.CONFIRMED.getValue(), SalesOrderStatusEnum.APPROVED.getValue());
-            if (up > 0) {
-                SalesOrder confirmUpdate = new SalesOrder();
-                confirmUpdate.setOrderId(orderId);
-                confirmUpdate.setConfirmBy(SecurityUtils.getUsername());
-                confirmUpdate.setConfirmMethod("生成生产计划");
-                confirmUpdate.setConfirmTime(LocalDateTime.now());
-                salesOrderMapper.updateById(confirmUpdate);
-                log.info("订单{}生成生产计划后确认：已审核(4)→已确认(6)，确认人：{}",
-                        orderId, SecurityUtils.getUsername());
-            }
-        }
-        log.info("订单{}生成生产计划完成：{}张，SO已确认(6)，待工单启动置生产中(7)", orderId, createdCount);
+        log.info("订单{}生成生产计划完成：{}张，订单状态不变，待工单启动置生产中", orderId, createdCount);
     }
 
     @Override
@@ -675,41 +659,6 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
 
 
         log.info("订单{}完成，操作人：{}", orderId, SecurityUtils.getUsername());
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void confirmOrder(Long orderId, String confirmedBy, String confirmMethod, String remark) {
-        publishOrderEvent("order.completed", orderId);
-        // 主路径已由 createProductionPlan 兼任确认动作（2026-08-13：生成计划=确认，4→6 写确认记录）；
-        // 此方法保留供 API/后续使用，前端无入口。
-        SalesOrder order = salesOrderMapper.selectById(orderId);
-        if (order == null) throw new BusinessException("订单不存在");
-
-        SalesOrderStatusEnum currentStatus = SalesOrderStatusEnum.getByValue(order.getOrderStatus());
-        if (currentStatus != SalesOrderStatusEnum.APPROVED) {
-            throw new BusinessException("只有已审核的订单才能确认，当前状态：" + currentStatus.getLabel());
-        }
-
-        // 更新状态为 CONFIRMED
-        order.setOrderStatus(SalesOrderStatusEnum.CONFIRMED.getValue());
-        // 确认记录落库（DEV-343/314：人/方式/时间）
-        order.setConfirmBy(confirmedBy);
-        order.setConfirmMethod(confirmMethod);
-        order.setConfirmTime(LocalDateTime.now());
-        salesOrderMapper.updateById(order);
-
-        // 二次齐套检查（DEV-640 8-05）：客户确认环节再次按 BOM 算料，缺口生成/刷新 order_shortage 预警
-        // 复用 checkOrderShortage 幂等逻辑（先清旧未处理预警再重算），异常不阻断确认主流程
-        try {
-            inventoryAlertService.checkOrderShortage(orderId);
-        } catch (Exception e) {
-            log.error("订单{}确认时齐套检查异常（不影响确认主流程）: {}", orderId, e.getMessage());
-        }
-
-
-        log.info("订单{}客户确认成功，确认人：{}，方式：{}", orderId, confirmedBy, confirmMethod);
-        publishOrderEvent("order.confirmed", orderId);
     }
 
 }

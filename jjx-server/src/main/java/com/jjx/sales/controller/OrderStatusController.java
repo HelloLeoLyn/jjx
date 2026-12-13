@@ -156,8 +156,8 @@ public class OrderStatusController {
      * 生成生产计划（标准模式：SO→PLAN，审批后转工单）
      */
     @Operation(summary = "生成生产计划（标准模式：SO→PLAN→审批→转工单）")
-    @Log(module = "订单状态管理", businessType = BusinessType.UPDATE, bizType = "'order'", bizId = "#orderId", bizStatus = "T(com.jjx.sales.enums.SalesOrderStatusEnum).CONFIRMED.getLabel()",
-            detail = "T(com.jjx.system.utils.OperLogDetailBuilder).changes(T(java.util.List).of('生成生产计划；已审核订单同步 → 已确认'))", action = LogActions.ORDER_STATUS_GENERATE_PLAN)
+    @Log(module = "订单状态管理", businessType = BusinessType.UPDATE, bizType = "'order'", bizId = "#orderId",
+            detail = "T(com.jjx.system.utils.OperLogDetailBuilder).changes(T(java.util.List).of('生成生产计划；订单确认状态不变'))", action = LogActions.ORDER_STATUS_GENERATE_PLAN)
     @SaCheckPermission("sales:order:edit")
     @PutMapping("/{orderId}/status/generate-plan")
     public Result<Void> generatePlan(
@@ -198,19 +198,4 @@ public class OrderStatusController {
         return Result.success();
     }
 
-    /**
-     * 客户确认订单
-     */
-    @Operation(summary = "客户确认订单")
-    @Log(module = "订单状态管理", businessType = BusinessType.UPDATE, bizId = "#orderId", bizType = "'order'", bizStatus = "T(com.jjx.sales.enums.SalesOrderStatusEnum).CONFIRMED.getLabel()",
-            detail = "T(com.jjx.system.utils.OperLogDetailBuilder).changes(T(java.util.List).of('订单状态：已审核 → 已确认'))", action = LogActions.ORDER_STATUS_CONFIRM)
-    @SaCheckPermission("sales:order:edit")
-    @PutMapping("/{orderId}/confirm")
-    public Result<Void> confirmOrder(@PathVariable Long orderId,
-                                     @RequestParam String confirmedBy,
-                                     @RequestParam(required = false) String confirmMethod,
-                                     @RequestParam(required = false) String remark) {
-        orderStatusService.confirmOrder(orderId, confirmedBy, confirmMethod, remark);
-        return Result.success();
-    }
 }

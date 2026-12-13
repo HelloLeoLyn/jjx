@@ -19,12 +19,6 @@ export const orderStatusApi = {
     return request.put<R<void>>(`/sales/orders/${orderId}/status/rejection`, { orderId, remark, attachmentRefIds })
   },
 
-  /** 客户确认（2026-08-13 修正 URL：/confirm 不带 status） */
-  confirmOrder(orderId: number, confirmedBy: string, confirmMethod?: string, remark?: string) {
-    return request.put<R<void>>(`/sales/orders/${orderId}/confirm`, null, {
-      params: { confirmedBy, confirmMethod, remark },
-    })
-  },
 
   // 开始审核
   startReview: (orderId: number) => request.put(`/sales/orders/${orderId}/status/review`),

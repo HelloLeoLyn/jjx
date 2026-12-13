@@ -45,8 +45,6 @@ public interface IOrderStatusService {
      */
     void createProductionPlan(Long orderId);
     
-    void confirmOrder(Long orderId, String confirmedBy, String confirmMethod, String remark);
-
     /**
      * 完成订单 - 已发货订单完结（SHIPPED -> COMPLETED）
      */

@@ -146,15 +146,6 @@ public interface IOrderService {
     int submitReview(Long orderId);
 
     /**
-     * 客户确认订单
-     *
-     * @param orderId 订单ID
-     * @param confirmedBy 确认人
-     * @return 结果
-     */
-    int confirmOrder(Long orderId, String confirmedBy);
-
-    /**
      * 创建产品实例
      *
      * @param orderId 订单ID

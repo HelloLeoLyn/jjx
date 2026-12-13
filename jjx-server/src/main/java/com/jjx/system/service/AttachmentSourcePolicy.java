@@ -62,6 +62,10 @@ public class AttachmentSourcePolicy {
             null, null, false)),
         // 订单确认图（dev-20261212-016）：归属订单明细，来源 ID 即 sales_order_product.id。
         // 单据附件类（写 :edit、读 :view）；权限域独立于订单编辑，工程人员只能上传本明细的工厂确认图。
+        Map.entry("sales_order_confirmation_document", new Source("sales:order:confirmation:receipt",
+            "SELECT CAST(id AS CHAR) FROM sales_order_confirmation_document WHERE id=?",
+            "SELECT id FROM sales_order_confirmation_document WHERE id=CAST(? AS UNSIGNED)",
+            null, null, false)),
         Map.entry("order_confirmation_item", new Source("sales:order:confirmation:drawing",
             "SELECT CONCAT(o.order_no,'-',i.id) FROM sales_order_product i JOIN sales_order o ON o.order_id=i.order_id WHERE i.id=? AND o.deleted=0",
             "SELECT i.id FROM sales_order_product i JOIN sales_order o ON o.order_id=i.order_id WHERE CONCAT(o.order_no,'-',i.id)=? AND o.deleted=0",

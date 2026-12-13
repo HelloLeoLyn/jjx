@@ -30,6 +30,7 @@ public class ProductionOrderStartTransactionService {
     private final ProductionOrderMapper productionOrderMapper;
     private final com.jjx.product.service.WorkSpecBindingService workSpecBindingService;
     private final OrderMapper salesOrderMapper;
+    private final com.jjx.sales.confirmation.CustomerReceiptQuery customerReceiptQuery;
     /** 印刷齐套闸：缺片/缺版时阻断开工（dev-20261201-006）。用 ObjectProvider 取，避免构造期循环依赖。 */
     private final org.springframework.beans.factory.ObjectProvider<com.jjx.production.printing.kit.PrintKitGuard> printKitGuard;
     /** 2026-09-21（dev-20260921-013）：生产事件改手写 payload（带工单号）。 */
@@ -53,6 +54,17 @@ public class ProductionOrderStartTransactionService {
             throw new BusinessException("工单状态不允许启动");
         }
 
+        // 禁止绕过销售订单客户回签门禁直接开工；独立工单不受销售订单规则影响。
+        SalesOrder salesOrder = null;
+        if (order.getSalesOrderId() != null) {
+            salesOrder = salesOrderMapper.selectByIdForUpdate(order.getSalesOrderId());
+            if (salesOrder == null || !customerReceiptQuery.existsForOrder(order.getSalesOrderId())
+                    || !(SalesOrderStatusEnum.CONFIRMED.getValue().equals(salesOrder.getOrderStatus())
+                    || SalesOrderStatusEnum.IN_PRODUCTION.getValue().equals(salesOrder.getOrderStatus()))) {
+                throw new BusinessException("销售订单完成客户回签后才能开工");
+            }
+        }
+
         workSpecBindingService.requirePublished(order.getProductId(), order.getWorkSpecVersionId());
         var kitGuard = printKitGuard.getIfAvailable();
         if (kitGuard != null) kitGuard.requireReadyForStart(orderId);
@@ -62,8 +74,8 @@ public class ProductionOrderStartTransactionService {
             throw new BusinessException("启动生产工单失败");
         }
 
-        // 状态联动：SO 已审核或已确认（历史订单）→ 生产中；已生产中则幂等跳过。
-        updateSalesOrderStatus(order, orderId);
+        // 状态联动：客户已确认 → 生产中；同一事务失败即回滚工单开工。
+        updateSalesOrderStatus(order, orderId, salesOrder);
         log.info("生产工单开工状态事务提交就绪, ID: {}", orderId);
         // 2026-09-21（dev-20260921-013）：开工事件改手写 payload，bizNo=生产工单号
         // 注意：必须写在 return 之前，否则是 unreachable statement（2026-09-21 dev-20260921-023 修复）
@@ -75,30 +87,13 @@ public class ProductionOrderStartTransactionService {
         return true;
     }
 
-    private void updateSalesOrderStatus(ProductionOrder order, Long orderId) {
-        try {
-            if (order.getSalesOrderId() == null) {
-                return;
-            }
-            SalesOrder salesOrder = salesOrderMapper.selectById(order.getSalesOrderId());
-            if (salesOrder == null
-                    || SalesOrderStatusEnum.IN_PRODUCTION.getValue().equals(salesOrder.getOrderStatus())) {
-                return;
-            }
-            if (SalesOrderStatusEnum.APPROVED.getValue().equals(salesOrder.getOrderStatus())
-                    || SalesOrderStatusEnum.CONFIRMED.getValue().equals(salesOrder.getOrderStatus())) {
-                int updated = salesOrderMapper.updateStatusWithCheck(order.getSalesOrderId(),
-                        SalesOrderStatusEnum.IN_PRODUCTION.getValue(), salesOrder.getOrderStatus());
-                if (updated > 0) {
-                    log.info("工单{}启动，销售订单{} {}→{}", orderId, order.getSalesOrderNo(),
-                            SalesOrderStatusEnum.getByValue(salesOrder.getOrderStatus()).getLabel(),
-                            SalesOrderStatusEnum.IN_PRODUCTION.getLabel());
-                }
-            }
-        } catch (Exception e) {
-            // 保持原有契约：SO 联动失败不影响工单开工。
-            log.warn("工单启动回写销售订单状态失败: {}", e.getMessage());
-        }
+    private void updateSalesOrderStatus(ProductionOrder order, Long orderId, SalesOrder salesOrder) {
+        if (salesOrder == null || SalesOrderStatusEnum.IN_PRODUCTION.getValue().equals(salesOrder.getOrderStatus())) return;
+        int updated = salesOrderMapper.updateStatusWithCheck(order.getSalesOrderId(),
+                SalesOrderStatusEnum.IN_PRODUCTION.getValue(), SalesOrderStatusEnum.CONFIRMED.getValue());
+        if (updated != 1) throw new BusinessException("销售订单状态已变化，工单开工已回滚");
+        log.info("工单{}启动，销售订单{} {}→{}", orderId, order.getSalesOrderNo(),
+                SalesOrderStatusEnum.CONFIRMED.getLabel(), SalesOrderStatusEnum.IN_PRODUCTION.getLabel());
     }
 
     private static boolean canStartOrder(ProductionOrder order) {

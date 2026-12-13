@@ -244,7 +244,7 @@
     <!-- 订单详情对话框 -->
     <OrderDetailDrawer v-model="detailOpen" :order-id="currentOrderId" />
 
-    <!-- 生成生产计划弹窗（2026-08-13：生成计划=确认动作，可上传确认书） -->
+    <!-- 客户回签确认后生成生产计划 -->
     <GeneratePlanDialog
       v-model:visible="generatePlanVisible"
       :order="generatePlanOrder"
@@ -394,7 +394,7 @@ const orderRowActions: TableAction<any>[] = [
   {
     key: 'plan',
     label: '生成生产计划',
-    visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.REVIEWED.value),
+    visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.CONFIRMED.value),
   },
 
   {
@@ -887,7 +887,7 @@ const handleShortageCheckSuccess = async (summary: { shortageCount: number }) =>
   }
 }
 
-// 生成生产计划（2026-08-13：改为弹窗，可上传确认书，生成后订单进入已确认）
+// 客户回签确认后生成生产计划，计划不改变订单确认状态。
 const generatePlanVisible = ref(false)
 const generatePlanOrder = ref<any>()
 const handleGeneratePlan = (row: any) => {
