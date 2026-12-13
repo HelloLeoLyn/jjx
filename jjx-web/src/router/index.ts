@@ -313,6 +313,15 @@ export const constantRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    path: '/print/semi-batch',
+    name: 'SemiBatchLabelPrint',
+    component: () => import('@/views/inventory/semi-ledger/print-batch.vue'),
+    meta: {
+      title: '半成品批次标签',
+      hidden: true,
+    },
+  },
+  {
     path: '/print/inbound/:id',
     name: 'InboundPrint',
     component: () => import('@/views/inventory/inbound/print.vue'),

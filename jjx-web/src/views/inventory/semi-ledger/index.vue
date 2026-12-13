@@ -120,6 +120,11 @@
             </el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="操作" width="80" align="center">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openBatchLabel(row)">标签</el-button>
+          </template>
+        </el-table-column>
       </el-table>
       <el-empty v-if="!batchLoading && !batches.length" description="该半成品暂无批次库存" :image-size="60" />
     </el-drawer>
@@ -188,6 +193,20 @@ function reset() {
   keyword.value = ''
   range.value = defaultRange()
   load()
+}
+
+/** 批次标签打印（dev-20261213-035）：参数全部来自台账行与批次行，不额外查库 */
+function openBatchLabel(row: SemiBatchRow) {
+  const params = new URLSearchParams({
+    code: currentRow.value?.materialCode || '',
+    name: currentRow.value?.materialName || '',
+    batch: row.batchNo || '',
+    qty: String(row.quantity ?? ''),
+    unit: currentRow.value?.unit || '',
+    location: row.locationName || '',
+    date: row.lastInboundTime || '',
+  })
+  window.open(`/print/semi-batch?${params.toString()}`, '_blank')
 }
 
 async function openBatches(row: SemiLedgerRow) {
