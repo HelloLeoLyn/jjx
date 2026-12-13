@@ -66,7 +66,6 @@ public class OrderHandoverService {
             if (item.get("productId") == null || blank(item.get("productCode"))) errors.add("明细产品为空");
             if (item.get("quantity") == null || ((Number) item.get("quantity")).intValue() <= 0) errors.add("明细数量必须大于 0");
             if (item.get("unitPrice") == null) errors.add("明细单价未填写");
-            if (blank(item.get("customerVersion"))) errors.add("客户版本未申报");
             var assignment = assignments.resolve(productId == null ? 0 : productId);
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("itemId", item.get("itemId"));
@@ -102,7 +101,7 @@ public class OrderHandoverService {
         return result;
     }
 
-    /** 提交/重提的新逻辑校验：只要求客户、产品、数量、单价、交期、客户版本等商务字段。 */
+    /** 提交/重提的新逻辑校验：只要求客户、产品、数量、单价、交期等商务字段；客户版本暂不启用。 */
     public void requireBusinessReady(long orderId) {
         var preview = preview(orderId);
         @SuppressWarnings("unchecked")

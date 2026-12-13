@@ -35,9 +35,6 @@
         </template>
       </el-table-column>
       <el-table-column label="数量" width="90" align="center" prop="quantity" />
-      <el-table-column label="客户版本" width="110" align="center">
-        <template #default="{ row }">{{ row.customerVersion || '未申报' }}</template>
-      </el-table-column>
       <el-table-column label="规范状态" width="130" align="center">
         <template #default="{ row }">
           <el-tag :type="specTagType(row.specStatus)">{{ row.specStatusLabel }}</el-tag>
