@@ -12,13 +12,13 @@ public class InkUsageController {
     private final InkUsageService service;
 
     @PostMapping
-    @SaCheckPermission("engineering:film:edit")
+    @SaCheckPermission("ink:edit")
     public Result<?> record(@RequestBody InkUsageCommands.Record input) {
         return Result.success(service.record(input));
     }
 
     @GetMapping
-    @SaCheckPermission("engineering:film:view")
+    @SaCheckPermission("ink:view")
     public Result<?> list(@RequestParam long orderId) {
         return Result.success(service.byOrder(orderId));
     }

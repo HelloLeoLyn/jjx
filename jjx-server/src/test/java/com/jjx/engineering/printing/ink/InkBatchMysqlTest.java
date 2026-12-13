@@ -37,7 +37,7 @@ class InkBatchMysqlTest {
             .thenAnswer(call->String.format("INK-2612-%04d",nextNumber.incrementAndGet()));
         query=new InkBatchQuery(jdbc,json);service=new InkBatchService(new InkBatchRepository(jdbc,json),query,json,sequences);
         security=mockStatic(SecurityUtils.class);security.when(SecurityUtils::getUsername).thenReturn("ink-test");
-        security.when(()->SecurityUtils.hasPermission("engineering:film:view")).thenReturn(true);
+        security.when(()->SecurityUtils.hasPermission("ink:view")).thenReturn(true);
     }
     @AfterEach void close() {if(security!=null)security.close();if(source!=null)source.destroy();}
     InkBatchCommands.Save input(String tank,InkBatchStatus status,BigDecimal remaining,int revision) {

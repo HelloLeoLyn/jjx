@@ -8,7 +8,7 @@ const { push } = vi.hoisted(() => ({ push: vi.fn() }))
 vi.mock('@/store/modules/user', () => ({
   useUserStore: () => ({
     hasPermission: (permission: string) =>
-      permission === 'engineering:film:view' ? auth.view : auth.edit,
+      permission === 'ink:view' ? auth.view : auth.edit,
   }),
 }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
@@ -52,7 +52,7 @@ beforeEach(() => {
 afterEach(() => wrappers.splice(0).forEach((wrapper) => wrapper.unmount()))
 
 describe('产品作业规范油墨调配记录只读展示', () => {
-  it('按产品读取工程管理/油墨调配记录并展示', async () => {
+  it('按产品读取油墨管理/油墨调配记录并展示', async () => {
     const wrapper = render()
     await flushPromises()
     expect(inkBatchApi.list).toHaveBeenCalledWith({
@@ -95,7 +95,7 @@ describe('产品作业规范油墨调配记录只读展示', () => {
     expect(button).toBeTruthy()
     await button!.trigger('click')
     expect(push).toHaveBeenCalledWith({
-      path: '/engineering/ink-batch',
+      path: '/ink/ink-batch',
       query: { productId: 7, productName: '产品7' },
     })
   })
@@ -110,12 +110,12 @@ describe('产品作业规范油墨调配记录只读展示', () => {
     await flushPromises()
     const button = wrapper.findAll('button').find((item) => item.text() === '去油墨调配维护')
     await button!.trigger('click')
-    expect(onNavigate).toHaveBeenCalledWith('/engineering/ink-batch', {
+    expect(onNavigate).toHaveBeenCalledWith('/ink/ink-batch', {
       productId: 7,
       productName: '产品7',
     })
     expect(wrapper.emitted('navigate')?.[0]).toEqual([
-      '/engineering/ink-batch',
+      '/ink/ink-batch',
       { productId: 7, productName: '产品7' },
     ])
     expect(push).not.toHaveBeenCalled()

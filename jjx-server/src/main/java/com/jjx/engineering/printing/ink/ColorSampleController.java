@@ -19,7 +19,7 @@ public class ColorSampleController {
     private final ColorSampleQuery query;
 
     @GetMapping
-    @SaCheckPermission("engineering:film:view")
+    @SaCheckPermission("ink:view")
     public Result<List<Map<String, Object>>> list(@RequestParam(required = false) String keyword,
                                                   @RequestParam(defaultValue = "200") int limit) {
         return Result.success(query.list(keyword, Math.max(1, Math.min(limit, 500))));

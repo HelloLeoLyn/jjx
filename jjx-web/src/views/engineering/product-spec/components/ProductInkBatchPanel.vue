@@ -4,14 +4,14 @@
       type="info"
       :closable="false"
       class="tab-tip"
-      title="数据来自「工程管理 → 油墨调配」；调配记录是执行记录，不随作业规范版本发布。新增、修改请到油墨调配维护。"
+      title="数据来自「油墨管理 → 油墨调配」；调配记录是执行记录，不随作业规范版本发布。新增、修改请到油墨调配维护。"
     />
     <el-alert
       v-if="!canView"
       type="warning"
       :closable="false"
       class="tab-tip"
-      title="当前账号无油墨调配查看权限（engineering:film:view），请联系管理员授权。"
+      title="当前账号无油墨调配查看权限（ink:view），请联系管理员授权。"
     />
     <template v-else>
       <div class="ink-toolbar">
@@ -161,7 +161,7 @@ const instance = getCurrentInstance()
 
 const router = useRouter()
 const user = useUserStore()
-const canView = computed(() => user.hasPermission('engineering:film:view'))
+const canView = computed(() => user.hasPermission('ink:view'))
 
 const rows = ref<InkBatch[]>([])
 const total = ref(0)
@@ -213,10 +213,10 @@ function goMaintain() {
   if (props.productName) query.productName = props.productName
   // 有宿主监听时由宿主先关抽屉（走离场校验）再跳转；单独使用时没有监听者，回落到本地路由。
   if (instance?.vnode.props?.onNavigate) {
-    emit('navigate', '/engineering/ink-batch', query)
+    emit('navigate', '/ink/ink-batch', query)
     return
   }
-  void router.push({ path: '/engineering/ink-batch', query })
+  void router.push({ path: '/ink/ink-batch', query })
 }
 
 function isHex(value?: string | null) {

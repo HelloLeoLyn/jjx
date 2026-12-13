@@ -179,7 +179,7 @@ public class InkBatchService {
         }
         var fresh=new TreeMap<Long,InkBatchRepository.Batch>();
         var newIds=new TreeSet<>(seen);newIds.removeAll(saved.keySet());
-        if(!newIds.isEmpty()&&!Boolean.TRUE.equals(SecurityUtils.hasPermission("engineering:film:view"))) throw new BusinessException(403,"无权选取油墨调配记录");
+        if(!newIds.isEmpty()&&!Boolean.TRUE.equals(SecurityUtils.hasPermission("ink:view"))) throw new BusinessException(403,"无权选取油墨调配记录");
         for(long id:newIds) fresh.put(id,repository.lock(id));
         for(var row:requested) {
             long id=row.path("batchId").asLong();
