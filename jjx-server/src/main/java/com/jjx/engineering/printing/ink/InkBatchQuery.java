@@ -84,6 +84,12 @@ public class InkBatchQuery {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
+    /** 产品机种号（单表查询）：调配未填机种时用它兜底，不再用产品名称。 */
+    public String machineModel(long productId) {
+        var rows = jdbc.queryForList("SELECT machine_model FROM product WHERE product_id=?", String.class, productId);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
     /** 产品名与机种批量补齐（单表 IN，不跨聚合 JOIN）：机种为空时回填产品当前机种 machine_model，不再回填产品名称。 */
     void fillProductSnapshots(java.util.List<com.fasterxml.jackson.databind.node.ObjectNode> values) {
         java.util.Set<Long> ids = new java.util.LinkedHashSet<>();

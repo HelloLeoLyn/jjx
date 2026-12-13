@@ -1,6 +1,6 @@
 <template>
   <div class="app-container">
-    <el-alert title="一次调配一个油墨位置；工单登记用墨会自动扣减剩余量，扣到0记为用完，其余情况可手工订正。溶剂说明不计入配方总重，需计量时录入原料行。" type="info" :closable="false" />
+    <el-alert title="一次调配一个油墨位置；新建即按配方总重入库。剩余量由油墨流水派生：工单领用、作废、盘点各自写流水并自动回写，不在此手工改数。溶剂说明不计入配方总重，需计量时录入原料行。" type="info" :closable="false" />
     <el-alert v-if="productFilter" type="info" :closable="false" class="product-filter-tip">
       当前仅显示产品{{ productFilterLabel }}的调配记录。
       <el-button link type="primary" @click="clearProductFilter">查看全部</el-button>
@@ -78,7 +78,7 @@
             <el-row :gutter="20">
               <el-col :span="12"><el-form-item label="调墨员" required><el-input v-model="form.worker" maxlength="100" disabled title="当前操作员，不可修改" /></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="调墨日期" required><el-date-picker v-model="form.mixedDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="剩余(g)" required><el-input-number v-model="form.remainingGrams" :min="0" :precision="3" style="width: 100%" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="剩余(g)"><el-input :model-value="displayRemainingText" disabled /><div class="field-tip">账本派生值：领用/作废/盘点后自动回写，不在此手工改数</div></el-form-item></el-col>
               <el-col :span="12"><el-form-item label="状态"><el-select v-model="form.status" style="width: 100%"><el-option v-for="item in InkBatchStatusEnum.items" :key="item.value" :label="item.label" :value="item.value" /></el-select></el-form-item></el-col>
               <el-col :span="24"><el-form-item label="溶剂说明"><el-input v-model="form.solvent" maxlength="300" /></el-form-item></el-col>
             </el-row>
@@ -182,6 +182,13 @@ const productFilterLabel = computed(() =>
 )
 const visible = ref(false), editingId = ref<number>(), readOnly = ref(false), saving = ref(false), detailLoading = ref(false), formError = ref(''), currentBatchNo = ref('')
 const needSourceNo = computed(() => !!form.value.sourceType && form.value.sourceType !== InkSourceTypeEnum.MANUAL.value)
+/** 剩余量是账本派生值：新建时展示配方总重，编辑时展示当前派生结存，均不可手改。 */
+const displayRemainingText = computed(() => {
+  const value = editingId.value
+    ? Number(form.value.remainingGrams || 0)
+    : form.value.materials.reduce((sum, item) => sum + Number(item.weight || 0), 0)
+  return `${value.toFixed(3)} g`
+})
 const sourceNoPlaceholder = computed(() => (form.value.sourceType === InkSourceTypeEnum.PRODUCTION_ORDER.value ? '生产工单号' : form.value.sourceType === InkSourceTypeEnum.WORK_SPEC.value ? '作业规范版本号' : '可选，无来源时留空'))
 function onProductChange(_value: unknown, product: ProductItem | null) {
   productGeneration++
@@ -401,4 +408,5 @@ onBeforeUnmount(() => { generation++; detailGeneration++; materialGeneration++; 
 .sample-row .el-input { flex: 1; }
 .add-row { margin: 10px 0 14px; }
 .el-form { margin-top: 16px; } pre { white-space: pre-wrap; overflow-wrap: anywhere; } small { color: var(--el-text-color-secondary); }
+.field-tip { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
 </style>

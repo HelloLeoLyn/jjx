@@ -3,6 +3,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import Picker from '../components/InkLocationPicker.vue'
 import Panel from '../components/InkLocationPanel.vue'
 import Stock from '../index.vue'
+import StockPanel from '../components/InkStockPanel.vue'
 import { LocationStatusEnum } from '@/enums/inventory/LocationEnum'
 
 const mocks = vi.hoisted(() => ({
@@ -117,10 +118,12 @@ describe('受控油墨位置', () => {
     await flushPromises()
     expect(state(w).options).toEqual([free])
   })
-  it('页面骨架仅接入位置页签，007可独立接入库存页签', () => {
+  it('库存页签与位置页签并列，007 库存页独立接入且默认展示', () => {
     const w = render(Stock)
     expect(w.findComponent(Panel).exists()).toBe(true)
-    expect(w.findAllComponents({ name: 'ElTabPane' })).toHaveLength(1)
+    expect(w.findComponent(StockPanel).exists()).toBe(true)
+    expect(w.findAllComponents({ name: 'ElTabPane' })).toHaveLength(2)
+    expect((w.vm as any).$.setupState.tab).toBe('stock')
   })
   it('位置页显示占用、空位计数并可筛选空位', async () => {
     const w = render(Panel)

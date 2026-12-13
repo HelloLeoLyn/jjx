@@ -176,6 +176,13 @@
       "reason": "只读视图：从批次当前位置和可用状态派生，不维护第二份占用余额。"
     },
     {
+      "table": "ink_ledger",
+      "taskCode": "dev-20261213-007",
+      "date": "2026-12-13",
+      "proposalLink": "jjx-docs/sql/migrations/503_ink_ledger.sql",
+      "reason": "油墨入出库流水（只增不改）：色号结存/罐结存由它重算，禁止另存余额表。"
+    },
+    {
       "table": "engineering_work_item_demand",
       "taskCode": "dev-20261213-002",
       "date": "2026-12-13",

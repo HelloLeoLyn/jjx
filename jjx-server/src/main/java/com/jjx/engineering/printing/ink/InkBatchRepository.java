@@ -5,9 +5,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 /** 写模型聚合：主表与配方子表；不跨聚合 JOIN。 */
@@ -49,10 +51,11 @@ public class InkBatchRepository {
         value.put("colorNo",ColorSampleQuery.requireActive(jdbc,value.path("colorNo").asText()));
         var locations=new InkLocationRepository(jdbc);
         var place=locations.lock(value.path("tankNo").asText(),true);value.put("tankNo",place.code());
-        jdbc.update("INSERT INTO ink_batch(tank_no,batch_no,color_no,product_id,source_type,source_id,source_no,source_process,status,remaining_grams,revision,content_json,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?,NOW(3),NOW(3))",
+        // remaining_grams 只是账本派生缓存：建批先落 0，随后由 IN 流水重算回写。
+        jdbc.update("INSERT INTO ink_batch(tank_no,batch_no,color_no,product_id,source_type,source_id,source_no,source_process,status,remaining_grams,revision,content_json,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,0,1,?,?,?,NOW(3),NOW(3))",
             value.path("tankNo").asText(),value.path("batchNo").asText(),value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),
             longOrNull(value,"sourceId"),textOrNull(value,"sourceNo"),textOrNull(value,"sourceProcess"),
-            value.path("status").asText(),value.path("remainingGrams").decimalValue(),metadata(value),actor,actor);
+            value.path("status").asText(),metadata(value),actor,actor);
         Long id=jdbc.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
         if(id==null) throw new BusinessException("新建调配记录失败");
         saveMaterials(id,value.path("materials"));
@@ -65,13 +68,30 @@ public class InkBatchRepository {
         if(!before.content().path("tankNo").asText().equals(value.path("tankNo").asText()))
             throw new BusinessException("换位请通过油墨库存位置页移库");
         new InkLocationRepository(jdbc).lock(value.path("tankNo").asText(),InkBatchStatus.AVAILABLE.name().equals(value.path("status").asText()));
-        int changed=jdbc.update("UPDATE ink_batch SET color_no=?,product_id=?,source_type=?,source_id=?,source_no=?,source_process=?,status=?,remaining_grams=?,revision=revision+1,content_json=?,update_by=?,update_time=NOW(3) WHERE batch_id=? AND revision=?",
+        int changed=jdbc.update("UPDATE ink_batch SET color_no=?,product_id=?,source_type=?,source_id=?,source_no=?,source_process=?,status=?,revision=revision+1,content_json=?,update_by=?,update_time=NOW(3) WHERE batch_id=? AND revision=?",
             value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),
             longOrNull(value,"sourceId"),textOrNull(value,"sourceNo"),textOrNull(value,"sourceProcess"),
-            value.path("status").asText(),value.path("remainingGrams").decimalValue(),metadata(value),actor,before.id(),before.revision());
+            value.path("status").asText(),metadata(value),actor,before.id(),before.revision());
         if(changed!=1) throw new BusinessException(409,"调配记录已变化，请刷新后重试");
         jdbc.update("DELETE FROM ink_batch_material WHERE batch_id=?",before.id());
         saveMaterials(before.id(),value.path("materials"));
+    }
+
+    /**
+     * 派生剩余量回写：只由账本重算结果驱动，禁止任何入口直接改 remaining_grams。
+     * 结存 0 记用完；盘盈/红冲使结存回升时恢复可用；已作废批次保持作废。
+     */
+    public void applyDerivedRemaining(long id, BigDecimal balance, String actor) {
+        if (balance.signum() < 0) throw new BusinessException("油墨结存为负，操作被拒绝");
+        String status = jdbc.queryForObject("SELECT status FROM ink_batch WHERE batch_id=?", String.class, id);
+        String next = InkBatchStatus.VOID.name().equals(status) ? status
+                : balance.signum() == 0 ? InkBatchStatus.EXHAUSTED.name() : InkBatchStatus.AVAILABLE.name();
+        try {
+            jdbc.update("UPDATE ink_batch SET remaining_grams=?,status=?,revision=revision+1,update_by=?,update_time=NOW(3) WHERE batch_id=?",
+                    balance, next, actor, id);
+        } catch (DuplicateKeyException error) {
+            throw new BusinessException("该油墨位置已有可用批次，请先移库或作废旧批次后再盘盈");
+        }
     }
 
     private void saveMaterials(long id,JsonNode materials) {

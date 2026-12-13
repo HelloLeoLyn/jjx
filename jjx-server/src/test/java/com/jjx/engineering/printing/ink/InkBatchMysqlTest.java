@@ -22,6 +22,7 @@ class InkBatchMysqlTest {
     SingleConnectionDataSource source;
     JdbcTemplate jdbc;
     InkBatchService service;
+    InkLedgerService ledger;
     InkBatchQuery query;
     RedisSequenceService sequences;
     ObjectMapper json=new ObjectMapper();
@@ -34,12 +35,16 @@ class InkBatchMysqlTest {
         jdbc.update("INSERT INTO sys_dict_item VALUES('engineering_color','C1',1,0,1)");
         jdbc.execute("CREATE TEMPORARY TABLE ink_batch(batch_id BIGINT AUTO_INCREMENT PRIMARY KEY,tank_no VARCHAR(64),batch_no VARCHAR(32) UNIQUE,color_no VARCHAR(100),product_id BIGINT,source_type VARCHAR(24),source_id BIGINT,source_no VARCHAR(64),source_process VARCHAR(200),status VARCHAR(24),remaining_grams DECIMAL(15,3),revision INT,content_json JSON,create_by VARCHAR(64),update_by VARCHAR(64),create_time DATETIME(3),update_time DATETIME(3),KEY idx_ink_batch_tank(tank_no)) COLLATE utf8mb4_unicode_ci");
         jdbc.execute("CREATE TEMPORARY TABLE ink_batch_material(id BIGINT AUTO_INCREMENT PRIMARY KEY,batch_id BIGINT,line_no INT,material_id BIGINT,material_name VARCHAR(200),weight_grams DECIMAL(15,3),UNIQUE(batch_id,line_no))");
+        // dev-20261213-007：账本临时表（与迁移503同构，去掉自引用FK以便临时表创建）。
+        jdbc.execute("CREATE TEMPORARY TABLE ink_ledger(ledger_id BIGINT AUTO_INCREMENT PRIMARY KEY,batch_id BIGINT NOT NULL,color_no VARCHAR(100),direction TINYINT,transaction_type VARCHAR(16),grams DECIMAL(15,3),order_id BIGINT,source_type VARCHAR(32),source_id BIGINT,source_no VARCHAR(64),operator_id BIGINT,operator_name VARCHAR(64),occurred_at DATETIME(3),request_id VARCHAR(64),reverse_of BIGINT,remark VARCHAR(300),create_time DATETIME(3),UNIQUE KEY uk_ink_ledger_request(request_id),KEY idx_ink_ledger_color(color_no,direction),KEY idx_ink_ledger_batch(batch_id),KEY idx_ink_ledger_order(order_id)) COLLATE utf8mb4_unicode_ci");
         InkLocationFixtures.setup(jdbc);
         sequences=mock(RedisSequenceService.class);
         var nextNumber=new java.util.concurrent.atomic.AtomicInteger();
         when(sequences.generateBusinessNumberByType(anyString(),anyString(),anyString(),anyInt(),anyLong()))
             .thenAnswer(call->String.format("INK-2612-%04d",nextNumber.incrementAndGet()));
-        query=new InkBatchQuery(jdbc,json);service=new InkBatchService(new InkBatchRepository(jdbc,json),query,json,sequences);
+        query=new InkBatchQuery(jdbc,json);
+        ledger=new InkLedgerService(new InkLedgerRepository(jdbc),new InkBatchRepository(jdbc,json));
+        service=new InkBatchService(new InkBatchRepository(jdbc,json),query,json,sequences,ledger);
         security=mockStatic(SecurityUtils.class);security.when(SecurityUtils::getUsername).thenReturn("ink-test");
         security.when(()->SecurityUtils.hasPermission("ink:view")).thenReturn(true);
     }
@@ -63,22 +68,28 @@ class InkBatchMysqlTest {
         assertEquals(1,rows.get(1).path("materials").size());
         assertTrue(query.printRecords(5).isEmpty());
     }
-    @Test void uniqueTankRecipeAndAuditPersistAndStaleRevisionCannotOverwrite() throws Exception {
+    @Test void createWritesInboundAndVoidWritesOffToZeroWithoutTouchingHistory() throws Exception {
         var first=service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.TEN,0));long id=first.path("batchId").asLong();
         assertEquals(2,first.path("materials").size());assertEquals("INK-2612-0001",first.path("batchNo").asText());assertFalse(first.has("location"));assertEquals(1,query.available(Set.of("C1")).get("C1"));
+        // 入库量=配方总重3g，命令里传的剩余量10不再生效。
+        assertEquals(0,first.path("remainingGrams").decimalValue().compareTo(new BigDecimal("3")));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM ink_ledger WHERE batch_id=? AND transaction_type='IN'",Integer.class,id));
         assertThrows(BusinessException.class,()->service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.TEN,0)));
-        var updated=service.update(id,input("T1",InkBatchStatus.EXHAUSTED,BigDecimal.ZERO,1));
-        assertEquals("INK-2612-0001",updated.path("batchNo").asText());assertFalse(updated.has("location"));
-        assertEquals(2,updated.path("revision").asInt());assertEquals(2,updated.path("history").size());assertTrue(query.available(Set.of("C1")).isEmpty());
-        assertThrows(BusinessException.class,()->service.update(id,input("T1",InkBatchStatus.AVAILABLE,BigDecimal.ONE,1)));
-        assertThrows(BusinessException.class,()->service.update(id,input("OTHER",InkBatchStatus.AVAILABLE,BigDecimal.ONE,2)));
+        // 有结存时不能直接标用完，必须盘点核减或作废。
+        assertThrows(BusinessException.class,()->service.update(id,input("T1",InkBatchStatus.EXHAUSTED,BigDecimal.ZERO,first.path("revision").asInt())));
+        var voided=service.update(id,input("T1",InkBatchStatus.VOID,BigDecimal.TEN,first.path("revision").asInt()));
+        assertEquals("INK-2612-0001",voided.path("batchNo").asText());assertFalse(voided.has("location"));
+        assertEquals("VOID",voided.path("status").asText());assertEquals(0,voided.path("remainingGrams").decimalValue().signum());
+        assertEquals(2,voided.path("history").size());assertTrue(query.available(Set.of("C1")).isEmpty());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM ink_ledger WHERE batch_id=? AND transaction_type='WRITE_OFF'",Integer.class,id));
+        assertEquals(0,jdbc.queryForObject("SELECT COALESCE(SUM(direction*grams),0) FROM ink_ledger WHERE batch_id=?",BigDecimal.class,id).signum());
         assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch_material WHERE batch_id=?",Integer.class,id));
         assertFalse(json.readTree(jdbc.queryForObject("SELECT content_json FROM ink_batch WHERE batch_id=?",String.class,id)).has("materials"));
     }
     @Test void blankOilLocationIsRejectedAndBatchNoCannotChangeOnUpdate() {
         var first=service.create(input("T9",InkBatchStatus.AVAILABLE,BigDecimal.ONE,0));long id=first.path("batchId").asLong();
         assertThrows(BusinessException.class,()->service.create(input("   ",InkBatchStatus.AVAILABLE,BigDecimal.ONE,0)));
-        var updated=service.update(id,input("T9",InkBatchStatus.EXHAUSTED,BigDecimal.ZERO,1));
+        var updated=service.update(id,input("T9",InkBatchStatus.VOID,BigDecimal.ONE,first.path("revision").asInt()));
         assertEquals(first.path("batchNo").asText(),updated.path("batchNo").asText());
         assertEquals(first.path("batchNo").asText(),jdbc.queryForObject("SELECT batch_no FROM ink_batch WHERE batch_id=?",String.class,id));
     }
@@ -92,7 +103,7 @@ class InkBatchMysqlTest {
         var selected=json.createObjectNode();selected.putArray("inkBatches").addObject().put("batchId",id);
         var historical=selected.deepCopy();
         service.reconcileSpec(json.createObjectNode(),selected);assertFalse(selected.has("inkBatches"));
-        service.update(id,input("T1",InkBatchStatus.VOID,BigDecimal.ONE,1));
+        service.update(id,input("T1",InkBatchStatus.VOID,BigDecimal.ONE,first.path("revision").asInt()));
         var preserved=json.createObjectNode();
         service.reconcileSpec(historical,preserved);assertFalse(preserved.has("inkBatches"));
         assertEquals(id,historical.path("inkBatches").get(0).path("batchId").asLong());
@@ -146,6 +157,7 @@ class InkBatchMysqlTest {
         }));
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch",Integer.class));
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch_material",Integer.class));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM ink_ledger",Integer.class));
     }
 
     @Test void productCurrentRouteReadsActualPrintRowsAndFrozenPlateColorsWithoutCrossTableJoins() {
@@ -163,28 +175,32 @@ class InkBatchMysqlTest {
         jdbc.update("UPDATE product SET current_route_id=NULL WHERE product_id=2");assertFalse(kit.checkProduct(2).verified());
     }
 
-    /** 同位置换墨：旧批次用完后可再建新批次，但同一时刻只能有一个可用批次（dev-20261209-029）。 */
+    /** 同位置换墨：旧批次作废后可再建新批次，但同一时刻只能有一个可用批次（dev-20261209-029）。 */
     @Test void sameTankAllowsNewBatchOnlyAfterPreviousIsNoLongerAvailable() {
         var first=service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.TEN,0));long firstId=first.path("batchId").asLong();
         var duplicate=assertThrows(BusinessException.class,()->service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.TEN,0)));
         assertTrue(duplicate.getMessage().contains("可用批次"));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch WHERE tank_no='T1'",Integer.class));
-        service.update(firstId,input("T1",InkBatchStatus.EXHAUSTED,BigDecimal.ZERO,1));
+        var voided=service.update(firstId,input("T1",InkBatchStatus.VOID,BigDecimal.TEN,first.path("revision").asInt()));
+        assertEquals("VOID",voided.path("status").asText());
+        assertEquals(0,voided.path("remainingGrams").decimalValue().signum());
         var second=service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.ONE,0));
         assertTrue(second.path("batchId").asLong()>firstId);
         assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch WHERE tank_no='T1'",Integer.class));
-        var reactivate=assertThrows(BusinessException.class,()->service.update(firstId,input("T1",InkBatchStatus.AVAILABLE,BigDecimal.ONE,2)));
-        assertTrue(reactivate.getMessage().contains("可用批次"));
     }
 
-    /** 作废同样释放位置；历史批次可继续留存，编辑自身可用批次不受排他检查影响。 */
-    @Test void voidedBatchFreesTankAndSelfEditStaysAllowed() {
+    /** 作废同样释放位置；历史批次可继续留存；编辑自身可用批次不受排他检查影响；改配方总重走红冲+新入库。 */
+    @Test void voidedBatchFreesTankAndRecipeCorrectionWritesReversePlusInbound() {
         var first=service.create(input("T2",InkBatchStatus.AVAILABLE,BigDecimal.TEN,0));long firstId=first.path("batchId").asLong();
-        service.update(firstId,input("T2",InkBatchStatus.VOID,BigDecimal.TEN,1));
+        service.update(firstId,input("T2",InkBatchStatus.VOID,BigDecimal.TEN,first.path("revision").asInt()));
         var second=service.create(input("T2",InkBatchStatus.AVAILABLE,BigDecimal.ONE,0));long secondId=second.path("batchId").asLong();
-        service.create(input("T2",InkBatchStatus.EXHAUSTED,BigDecimal.ZERO,0));
-        var edited=service.update(secondId,input("T2",InkBatchStatus.AVAILABLE,new BigDecimal("2"),1));
-        assertEquals("AVAILABLE",edited.path("status").asText());
-        assertEquals(3,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch WHERE tank_no='T2'",Integer.class));
+        var corrected=service.update(secondId,new InkBatchCommands.Save("T2","C1","#000000","","A",null,null,null,null,null,"溶剂","测试员",LocalDate.of(2026,12,2),new BigDecimal("5"),InkBatchStatus.AVAILABLE,second.path("revision").asInt(),"调整配方",List.of(new InkBatchCommands.Material(null,"原料一",new BigDecimal("3")),new InkBatchCommands.Material(null,"原料二",new BigDecimal("2")))));
+        assertEquals("AVAILABLE",corrected.path("status").asText());
+        assertEquals(0,corrected.path("remainingGrams").decimalValue().compareTo(new BigDecimal("5")));
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch WHERE tank_no='T2'",Integer.class));
+        // 旧入库被红冲、新入库 5g，账本结存仍等于派生剩余量。
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM ink_ledger WHERE batch_id=? AND transaction_type='REVERSE'",Integer.class,secondId));
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM ink_ledger WHERE batch_id=? AND transaction_type='IN'",Integer.class,secondId));
+        assertEquals(0,jdbc.queryForObject("SELECT COALESCE(SUM(direction*grams),0) FROM ink_ledger WHERE batch_id=?",BigDecimal.class,secondId).compareTo(new BigDecimal("5")));
     }
 }

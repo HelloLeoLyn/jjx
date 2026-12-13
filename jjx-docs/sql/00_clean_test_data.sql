@@ -317,6 +317,9 @@ TRUNCATE style;
 TRUNCATE film;
 
 -- dev-20261202-022：成品油墨调配业务记录；先子表后主表，不保留孤儿配方。
+-- dev-20261213-007：油墨账本引用批次/工单，先于 ink_usage 与 ink_batch 清空（只增不改，清理不删表）。
+TRUNCATE ink_ledger;
+
 -- dev-20261203-009：工单用墨记录引用油墨罐，须先于 ink_batch 清空。
 TRUNCATE ink_usage;
 

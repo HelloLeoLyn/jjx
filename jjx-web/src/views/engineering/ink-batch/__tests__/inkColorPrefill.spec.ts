@@ -259,6 +259,24 @@ describe('油墨调配页面色号带出', () => {
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ tankNo: 'INK-A1' }))
     expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('location')
   })
+  it('剩余量只读展示派生值，不提供手工改数入口', async () => {
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    const field = () => w.find('[data-field="剩余(g)"]')
+    expect(field().find('input').attributes('disabled')).toBeDefined()
+    s.form.materials = [{ name: '原料一', weight: 2 }, { name: '原料二', weight: 3 }]
+    await nextTick()
+    expect(s.displayRemainingText).toBe('5.000 g')
+    expect(field().text()).toContain('账本派生值')
+  })
+  it('编辑时剩余量展示当前账本派生结存', async () => {
+    mocks.detail.mockResolvedValue({ data: {
+      batchId: 9, revision: 2, batchNo: 'INK-2612-0009', tankNo: 'T1', colorNo: 'C1', colorSample: '', machineType: '',
+      solvent: '', worker: '测试员', mixedDate: '2026-12-01', remainingGrams: 1.25, status: 'AVAILABLE', materials: [{ name: '原料一', weight: 3 }],
+    } })
+    const w = render(); const s = state(w)
+    await s.open({ batchId: 9 } as any); await flushPromises()
+    expect(s.displayRemainingText).toBe('1.250 g')
+  })
   it('详情显示只读调配单号', async () => {
     mocks.detail.mockResolvedValue({ data: {
       batchId: 9, revision: 1, batchNo: 'INK-2612-0009', tankNo: 'T1', colorNo: 'C1', colorSample: '', machineType: '',

@@ -25,12 +25,13 @@ public class InkBatchService {
     private final InkBatchQuery query;
     private final ObjectMapper json;
     private final RedisSequenceService sequences;
+    private final InkLedgerService ledger;
 
     public static String color(String value) {return value==null?"":value.trim().toUpperCase(Locale.ROOT);}
 
     @Transactional(rollbackFor=Exception.class)
     public ObjectNode create(InkBatchCommands.Save input) {
-        ObjectNode value=normalize(input,json.createObjectNode());
+        ObjectNode value=normalize(input,json.createObjectNode(),true);
         try {
             // 同位置只允许一个可用批次；用完/作废的历史批次不再占用罐号。
             if(InkBatchStatus.AVAILABLE.name().equals(value.path("status").asText())
@@ -38,7 +39,10 @@ public class InkBatchService {
                 throw new BusinessException("该油墨位置已有可用批次，请先作废或用完后再新建");
             value.put("batchNo",nextBatchNo());
             audit(value,null,input.reason());
-            return query.detail(repository.create(value,SecurityUtils.getUsername()));
+            String actor=SecurityUtils.getUsername();
+            long id=repository.create(value,actor);
+            ledger.writeInbound(id,value.path("colorNo").asText(),value.path("totalGrams").decimalValue(),actor,"调配入库");
+            return query.detail(id);
         } catch(DuplicateKeyException error) {
             throw new BusinessException("调配单号生成冲突，请重试");
         } catch(ConcurrencyFailureException error) {
@@ -59,27 +63,37 @@ public class InkBatchService {
         if(input.expectedRevision()==null||input.expectedRevision()!=before.revision()) throw new BusinessException(409,"调配记录已变化，请刷新后重试");
         if(before.status()==InkBatchStatus.VOID) throw new BusinessException("已作废调配记录不能修改，请另建新调配记录");
         if(input.reason()==null||input.reason().isBlank()) throw new BusinessException("请填写修改原因");
-        ObjectNode value=normalize(input,before.content());
+        ObjectNode value=normalize(input,before.content(),false);
         value.put("batchNo",before.content().path("batchNo").asText());
         if(!value.path("tankNo").asText().equals(before.content().path("tankNo").asText())) throw new BusinessException("换位请通过油墨库存位置页移库，保留原批次");
+        String previousColor=before.content().path("colorNo").asText(),nextColor=value.path("colorNo").asText();
+        BigDecimal previousTotal=before.content().path("totalGrams").decimalValue(),nextTotal=value.path("totalGrams").decimalValue();
+        if(InkBatchStatus.VOID.name().equals(value.path("status").asText())&&!previousColor.equals(nextColor))
+            throw new BusinessException("作废时不能修改色号");
         try {
             // 历史批次改回可用时，同样要保证同位置没有其他可用批次。
             if(InkBatchStatus.AVAILABLE.name().equals(value.path("status").asText())
                 &&repository.hasAvailableBatch(value.path("tankNo").asText(),before.id()))
                 throw new BusinessException("该油墨位置已有其他可用批次，请先作废或用完后再改为可用");
             audit(value,before.content(),input.reason());
-            repository.update(before,value,SecurityUtils.getUsername());
+            String actor=SecurityUtils.getUsername();
+            repository.update(before,value,actor);
+            // 007：剩余量只由账本驱动——作废写 WRITE_OFF 清零；配方/色号纠错走红冲+新入库。
+            if(InkBatchStatus.VOID.name().equals(value.path("status").asText())) ledger.writeOff(id,actor,input.reason());
+            else if(previousTotal.compareTo(nextTotal)!=0||!previousColor.equals(nextColor))
+                ledger.correctInbound(id,nextColor,nextTotal,input.reason(),actor);
             return query.detail(id);
         } catch(ConcurrencyFailureException error) {
             throw new BusinessException("该油墨位置正在被其他操作占用，请稍后重试");
         }
     }
 
+    /** 新建调配的表单归一（测试入口），等价于 create 模式。 */
     ObjectNode normalize(InkBatchCommands.Save input) {
-        return normalize(input,json.createObjectNode());
+        return normalize(input,json.createObjectNode(),true);
     }
 
-    private ObjectNode normalize(InkBatchCommands.Save input,JsonNode previous) {
+    private ObjectNode normalize(InkBatchCommands.Save input,JsonNode previous,boolean creating) {
         if(input==null) throw new BusinessException("调配内容不能为空");
         ObjectNode value=json.createObjectNode();
         value.put("tankNo",text(input.tankNo(),64,"油墨位置",true));
@@ -94,7 +108,11 @@ public class InkBatchService {
             String productName=query.productName(input.productId());
             if(productName==null) throw new BusinessException("产品不存在或已删除");
             value.put("productId",input.productId());
-            if(value.path("machineType").asText().isBlank()) value.put("machineType",productName);
+            // 007：机种为空时用产品机种号 machine_model 兜底，不再把产品名称写进机种。
+            if(value.path("machineType").asText().isBlank()) {
+                String machineModel=query.machineModel(input.productId());
+                value.put("machineType",machineModel==null?"":machineModel);
+            }
         }
         // 115A：来源三类；工单/规范必须带来源单号，手工可空。
         InkBatchCommands.SourceType sourceType=input.sourceType();
@@ -115,12 +133,20 @@ public class InkBatchService {
         value.put("worker",text(input.worker(),100,"调墨员",true));
         if(input.mixedDate()==null) throw new BusinessException("请填写调墨日期");
         value.put("mixedDate",input.mixedDate().toString());
-        BigDecimal remaining=input.remainingGrams();
-        if(remaining==null||remaining.signum()<0||remaining.scale()>3||remaining.setScale(3).precision()>15) throw new BusinessException("剩余量须为非负克数，最多12位整数和3位小数");
-        InkBatchStatus status=input.status()==null?InkBatchStatus.AVAILABLE:input.status();
-        if(status==InkBatchStatus.EXHAUSTED&&remaining.signum()!=0) throw new BusinessException("用完状态的剩余量必须为0");
-        if(status==InkBatchStatus.AVAILABLE&&remaining.signum()==0) status=InkBatchStatus.EXHAUSTED;
-        value.put("remainingGrams",remaining);value.put("status",status.name());
+        // 007：剩余量改为账本派生值，保存命令不再直接改数（盘点/领用/作废各自写流水）。
+        BigDecimal current=creating?BigDecimal.ZERO:previous.path("remainingGrams").decimalValue();
+        InkBatchStatus requested=input.status()==null?InkBatchStatus.AVAILABLE:input.status();
+        InkBatchStatus status;
+        if(creating) {
+            if(requested==InkBatchStatus.VOID) throw new BusinessException("新建调配不能直接作废");
+            // 新建即入库；可用结存由 IN 流水回写。
+            status=InkBatchStatus.AVAILABLE;
+        } else {
+            if(requested==InkBatchStatus.EXHAUSTED&&current.signum()!=0)
+                throw new BusinessException("剩余量不为0，不能直接改为用完；请到油墨库存页盘点核减或作废");
+            status=requested==InkBatchStatus.AVAILABLE&&current.signum()==0?InkBatchStatus.EXHAUSTED:requested;
+        }
+        value.put("remainingGrams",current);value.put("status",status.name());
         if(input.materials()==null||input.materials().isEmpty()||input.materials().size()>100) throw new BusinessException("配方须有1至100条原料");
         Set<Long> ids=new HashSet<>();
         for(var row:input.materials()) {if(row==null) throw new BusinessException("原料不能为空");if(row.materialId()!=null) ids.add(row.materialId());}
@@ -140,6 +166,8 @@ public class InkBatchService {
             item.put("name",name);item.put("weight",row.weight());
         }
         InkBatchRecipe.enrich(value,materials);
+        // 新建调配的剩余量快照=入库总重；建批先落0，IN 流水写入后由账本重算回写。
+        if(creating) value.put("remainingGrams",value.path("totalGrams").decimalValue());
         return value;
     }
 

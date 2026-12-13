@@ -19,6 +19,7 @@ import java.util.Objects;
 public class InkUsageService {
     private final InkUsageRepository repository;
     private final InkUsageQuery query;
+    private final InkLedgerService ledger;
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> record(InkUsageCommands.Record input) {
@@ -42,13 +43,14 @@ public class InkUsageService {
             throw new BusinessException("剩余量不足：当前 " + (remaining == null ? "0" : remaining.stripTrailingZeros().toPlainString()) + "g");
         String actor = SecurityUtils.getUsername();
         if (actor == null || actor.isBlank()) throw new BusinessException(403, "无法确认当前操作人");
+        String remark = text(input.remark(), 300, "备注", false);
         try {
             long usageId = repository.insert(requestId, input.batchId(), input.orderId(),
                     Objects.toString(order.get("orderNo"), null), Objects.toString(batch.get("tankNo"), ""),
-                    Objects.toString(batch.get("colorNo"), ""), grams, actor, LocalDateTime.now(),
-                    text(input.remark(), 300, "备注", false));
-            if (repository.deduct(input.batchId(), grams, actor) != 1)
-                throw new BusinessException(409, "油墨剩余量已变化，请刷新后重试");
+                    Objects.toString(batch.get("colorNo"), ""), grams, actor, LocalDateTime.now(), remark);
+            // 007：扣减改为写 OUT 流水并按账本重算，与用墨记录同事务。
+            ledger.writeOutbound(input.batchId(), input.orderId(), Objects.toString(order.get("orderNo"), null),
+                    requestId, grams, remark, actor);
             return query.byId(usageId);
         } catch (DuplicateKeyException error) {
             Map<String, Object> duplicate = query.byRequest(requestId);

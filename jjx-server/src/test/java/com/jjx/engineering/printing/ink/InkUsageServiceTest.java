@@ -16,13 +16,15 @@ import static org.mockito.Mockito.*;
 class InkUsageServiceTest {
     InkUsageRepository repository;
     InkUsageQuery query;
+    InkLedgerService ledger;
     InkUsageService service;
     MockedStatic<SecurityUtils> security;
 
     @BeforeEach void setup() {
         repository = mock(InkUsageRepository.class);
         query = mock(InkUsageQuery.class);
-        service = new InkUsageService(repository, query);
+        ledger = mock(InkLedgerService.class);
+        service = new InkUsageService(repository, query, ledger);
         // Mockito 对 Map 返回值默认给空 Map，这里显式表示"该请求号未登记过"。
         when(query.byRequest(anyString())).thenReturn(null);
         security = mockStatic(SecurityUtils.class);
@@ -45,29 +47,29 @@ class InkUsageServiceTest {
         arrangeAvailable("10");
         assertThrows(BusinessException.class, () -> service.record(input("r1", "11")));
         verify(repository, never()).insert(anyString(), anyLong(), anyLong(), any(), any(), any(), any(), any(), any(), any());
-        verify(repository, never()).deduct(anyLong(), any(), anyString());
+        verify(ledger, never()).writeOutbound(anyLong(), anyLong(), any(), anyString(), any(), any(), anyString());
     }
 
     @Test void duplicateRequestReturnsExistingWithoutDeducting() {
         when(query.byRequest("r2")).thenReturn(Map.of("usageId", 5L, "grams", new BigDecimal("2")));
         assertEquals(5L, ((Number) service.record(input("r2", "2")).get("usageId")).longValue());
-        verify(repository, never()).deduct(anyLong(), any(), anyString());
+        verify(ledger, never()).writeOutbound(anyLong(), anyLong(), any(), anyString(), any(), any(), anyString());
         verify(repository, never()).insert(anyString(), anyLong(), anyLong(), any(), any(), any(), any(), any(), any(), any());
     }
 
-    @Test void deductMustAffectExactlyOneRowOrWholeCallFails() {
+    @Test void outboundLedgerFailurePropagatesSoUsageAndStockRollBackTogether() {
         arrangeAvailable("10");
         when(repository.insert(anyString(), anyLong(), anyLong(), any(), any(), any(), any(), any(), any(), any())).thenReturn(7L);
-        when(repository.deduct(eq(3L), any(), anyString())).thenReturn(0);
+        doThrow(new BusinessException("账本写入失败"))
+                .when(ledger).writeOutbound(anyLong(), anyLong(), any(), anyString(), any(), any(), anyString());
         assertThrows(BusinessException.class, () -> service.record(input("r3", "2")));
     }
 
-    @Test void validUsageDeductsGramsAndReturnsRecord() {
+    @Test void validUsageWritesOutboundLedgerWithOriginalRequestId() {
         arrangeAvailable("10");
         when(repository.insert(anyString(), anyLong(), anyLong(), any(), any(), any(), any(), any(), any(), any())).thenReturn(7L);
-        when(repository.deduct(eq(3L), any(), anyString())).thenReturn(1);
         when(query.byId(7L)).thenReturn(Map.of("usageId", 7L, "grams", new BigDecimal("2")));
         assertEquals(7L, ((Number) service.record(input("r4", "2")).get("usageId")).longValue());
-        verify(repository).deduct(3L, new BigDecimal("2"), "tester");
+        verify(ledger).writeOutbound(3L, 9L, "MO-1", "r4", new BigDecimal("2"), "开机", "tester");
     }
 }

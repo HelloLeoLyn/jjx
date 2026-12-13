@@ -17,24 +17,43 @@ class InkBatchServiceTest {
     final InkBatchRepository repository=mock(InkBatchRepository.class);
     final InkBatchQuery query=mock(InkBatchQuery.class);
     final RedisSequenceService sequences=mock(RedisSequenceService.class);
-    final InkBatchService service=new InkBatchService(repository,query,json,sequences);
+    final InkLedgerService ledger=mock(InkLedgerService.class);
+    final InkBatchService service=new InkBatchService(repository,query,json,sequences,ledger);
     InkBatchCommands.Save input(BigDecimal remaining,InkBatchStatus status,List<InkBatchCommands.Material> materials) {
         return new InkBatchCommands.Save("T01"," c001 ","#112233","","A",null,null,null,null,null,"溶剂说明","调墨员",LocalDate.of(2026,12,2),remaining,status,1,"纠正",materials);
     }
     List<InkBatchCommands.Material> recipe() {return List.of(new InkBatchCommands.Material(null,"黑墨",new BigDecimal("1")),new InkBatchCommands.Material(null,"白墨",new BigDecimal("2")));}
-    @Test void recipeHasOneCalculationAndZeroRemainingIsExhausted() {
-        var result=service.normalize(input(BigDecimal.ZERO,InkBatchStatus.AVAILABLE,recipe()));
-        assertEquals("C001",result.path("colorNo").asText());assertEquals("EXHAUSTED",result.path("status").asText());
+    @Test void createDerivesStatusAndRemainingFromRecipeTotal() {
+        // 007：保存命令里的剩余量不再生效，新建调配以配方总重作为 IN 入库量。
+        var result=service.normalize(input(new BigDecimal("99"),InkBatchStatus.AVAILABLE,recipe()));
+        assertEquals("C001",result.path("colorNo").asText());assertEquals("AVAILABLE",result.path("status").asText());
+        assertEquals(0,result.path("remainingGrams").decimalValue().compareTo(new BigDecimal("3")));
         assertEquals(new BigDecimal("100.0000"),result.path("materials").get(0).path("percentage").decimalValue().add(result.path("materials").get(1).path("percentage").decimalValue()));
         assertEquals(new BigDecimal("3"),result.path("totalGrams").decimalValue());
     }
-    @Test void invalidWeightRemainingAndMissingMaterialAreRejected() {
-        assertThrows(BusinessException.class,()->service.normalize(input(new BigDecimal("-1"),null,recipe())));
-        assertThrows(BusinessException.class,()->service.normalize(input(new BigDecimal("1000000000000"),null,recipe())));
-        assertThrows(BusinessException.class,()->service.normalize(input(BigDecimal.ONE,InkBatchStatus.EXHAUSTED,recipe())));
+    @Test void createCannotBeVoidAndInvalidWeightOrMissingMaterialIsRejected() {
+        assertThrows(BusinessException.class,()->service.normalize(input(BigDecimal.ONE,InkBatchStatus.VOID,recipe())));
         assertThrows(BusinessException.class,()->service.normalize(input(BigDecimal.ONE,null,List.of(new InkBatchCommands.Material(null,"原料",BigDecimal.ZERO)))));
         when(query.materialNames(Set.of(99L))).thenReturn(Map.of());
         assertThrows(BusinessException.class,()->service.normalize(input(BigDecimal.ONE,null,List.of(new InkBatchCommands.Material(99L,"伪造物料",BigDecimal.ONE)))));
+    }
+    @Test void productMachineModelFillsBlankMachineTypeInsteadOfProductName() {
+        when(query.productName(7L)).thenReturn("产品七");
+        when(query.machineModel(7L)).thenReturn("M-700");
+        var blank=new InkBatchCommands.Save("T01","C1","","","",7L,null,null,null,null,"","调墨员",LocalDate.of(2026,12,2),BigDecimal.ONE,null,1,"纠正",recipe());
+        assertEquals("M-700",service.normalize(blank).path("machineType").asText());
+        var manual=new InkBatchCommands.Save("T01","C1","","","手填机种",7L,null,null,null,null,"","调墨员",LocalDate.of(2026,12,2),BigDecimal.ONE,null,1,"纠正",recipe());
+        assertEquals("手填机种",service.normalize(manual).path("machineType").asText());
+    }
+    @Test void updateRejectsMarkingExhaustedWhileStockRemains() throws Exception {
+        var content=json.createObjectNode();
+        content.put("tankNo","T01");content.put("batchNo","INK-2612-0001");content.put("colorNo","C1");
+        content.put("status","AVAILABLE");content.put("totalGrams",new BigDecimal("3"));content.put("remainingGrams",new BigDecimal("3"));
+        when(repository.lock(5L)).thenReturn(new InkBatchRepository.Batch(5L,4,InkBatchStatus.AVAILABLE,content));
+        var save=new InkBatchCommands.Save("T01","C1","#112233","","A",null,null,null,null,null,"溶剂","调墨员",LocalDate.of(2026,12,2),BigDecimal.ZERO,InkBatchStatus.EXHAUSTED,4,"盘点",recipe());
+        var error=assertThrows(BusinessException.class,()->service.update(5L,save));
+        assertTrue(error.getMessage().contains("盘点"));
+        verifyNoInteractions(ledger);
     }
     @Test void blankOilLocationIsRejectedAndLegacyLocationIsNotPersisted() {
         var blank=new InkBatchCommands.Save("  ","C1","","","",null,null,null,null,null,"","调墨员",LocalDate.of(2026,12,2),BigDecimal.ONE,null,1,"纠正",recipe());
