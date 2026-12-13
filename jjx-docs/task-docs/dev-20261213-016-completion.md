@@ -36,6 +36,8 @@ e）反例：直接调用 Controller `add`（等价 POST）提交伪造编码/�
 4）类型检查：`npx vue-tsc --noEmit` → 仅 1 个既有错误 `src/components/product/ProductSpecDrawer.vue`（dev-20261213-001 引入，工作区未修改，与本任务无关）；本任务文件 0 错误。
 5）串行：以上构建均包在 `flock /tmp/jjx-build.lock`，未并发 Maven；vue-tsc 单独最后跑。
 6）页面运行态未验证（未启停服务，未开浏览器点击）。
+7）`npm run check:status-enums` 当前为红：基线里 `WarehouseSelector.vue` 的 `w.status === 1` 已被 dev-20261213-020（提交 efd15b45，读取仓库接口改造）删除，基线行未同步；与本任务无关，需 020 侧或独立清理卡收缩基线。
+8）`npm run check:docs` 通过（task-docs/INDEX.md 已登记本报告）。
 
 ## 数据库
 
