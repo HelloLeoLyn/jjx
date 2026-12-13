@@ -17,6 +17,7 @@
               <el-option label="退货出库" value="return" />
               <el-option label="调拨出库" value="transfer" />
               <el-option label="其他出库" value="other" />
+              <el-option label="报废出库" value="scrap" />
             </el-select>
             <!-- 2026-09-30 dev-20260930-040：讲清"选什么"——出库类型决定物品种类 -->
             <div class="form-tip">
@@ -62,6 +63,25 @@
                 :value="o.orderId"
               />
             </el-select>
+            <el-select
+              v-else-if="formData.sourceType === 'engineering_change'"
+              v-model="formData.sourceId"
+              filterable
+              remote
+              clearable
+              :remote-method="searchRequirements"
+              :loading="requirementLoading"
+              placeholder="输入变更单号搜索"
+              style="width: 100%"
+              @change="onRequirementChange"
+            >
+              <el-option
+                v-for="r in requirementOptions"
+                :key="r.requirementId"
+                :label="`${r.requirementNo} · ${r.title || ''}`"
+                :value="r.requirementId"
+              />
+            </el-select>
             <el-input v-else v-model="formData.sourceNo" placeholder="来源单号（选填）" style="width: 100%" />
           </el-form-item>
         </el-col>
@@ -79,7 +99,18 @@
               <el-option label="销售订单" value="sales_order" />
               <el-option label="生产工单" value="work_order" />
               <el-option label="调拨单" value="transfer_order" />
+              <el-option label="工程变更" value="engineering_change" />
               <el-option label="其他" value="other" />
+            </el-select>
+          </el-form-item>
+        </el-col>
+        <el-col :span="8" v-if="formData.outboundType === 'scrap'">
+          <el-form-item label="处置去向">
+            <el-select v-model="formData.disposal" placeholder="请选择处置去向" style="width: 100%">
+              <el-option label="报废" value="报废" />
+              <el-option label="印刷试印" value="印刷试印" />
+              <el-option label="裁切垫刀" value="裁切垫刀" />
+              <el-option label="余料" value="余料" />
             </el-select>
           </el-form-item>
         </el-col>
@@ -237,6 +268,7 @@ import { warehouseApi } from '@/api/inventory/warehouse'
 import { locationApi } from '@/api/inventory/location'
 import { formatCurrency, formatNumber } from '@/utils/format'
 import { getProductionOrderPage } from '@/api/production/order'
+import { pageRequirement } from '@/api/biz/requirement'
 import type { ProductionOrderVO } from '@/types/production/order'
 import InventoryItemSelector from '@/components/Selector/InventoryItemSelector.vue'
 import type { InventoryWarehouse } from '@/types/inventory/warehouse'
@@ -274,6 +306,7 @@ const formData = reactive({
   sourceType: '',
   sourceId: '' as string | number,
   sourceNo: '',
+  disposal: '',
   remark: '',
   items: [
     {
@@ -298,6 +331,32 @@ const formRules = {
 }
 
 const warehouseList = ref<InventoryWarehouse[]>([])
+const requirementOptions = ref<Array<{ requirementId: number; requirementNo: string; title?: string }>>([])
+const requirementLoading = ref(false)
+
+/** 工程变更单远程搜索（dev-20261213-030）：报废单必须能追到是哪张变更引起的 */
+async function searchRequirements(keyword: string) {
+  const query = (keyword || '').trim()
+  if (!query) {
+    requirementOptions.value = []
+    return
+  }
+  requirementLoading.value = true
+  try {
+    const res: any = await pageRequirement({ pageNum: 1, pageSize: 20, keyword: query })
+    requirementOptions.value = res.data?.records || []
+  } catch {
+    requirementOptions.value = []
+  } finally {
+    requirementLoading.value = false
+  }
+}
+
+function onRequirementChange(requirementId: number) {
+  const requirement = requirementOptions.value.find((r) => Number(r.requirementId) === Number(requirementId))
+  formData.sourceNo = requirement?.requirementNo || ''
+}
+
 const orderOptions = ref<ProductionOrderVO[]>([])
 const orderLoading = ref(false)
 
@@ -521,6 +580,10 @@ const handleSubmit = async () => {
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
 
+  if (formData.outboundType === 'scrap' && !formData.disposal) {
+    ElMessage.warning('报废出库必须选择处置去向')
+    return
+  }
   if (formData.items.length === 0) {
     ElMessage.warning('请至少添加一条物品明细')
     return
@@ -547,7 +610,9 @@ const handleSubmit = async () => {
           sourceType: formData.sourceType || undefined,
           sourceId: formData.sourceId || undefined,
           sourceNo: formData.sourceNo || undefined,
-          remark: formData.remark || undefined,
+          remark: formData.outboundType === 'scrap'
+            ? [formData.remark, `处置去向：${formData.disposal}`].filter(Boolean).join('；')
+            : formData.remark || undefined,
           items: formData.items.map((item) => ({
             stockItemId: item.stockItemId || undefined,
             rollNo: item.rollNo || undefined,
