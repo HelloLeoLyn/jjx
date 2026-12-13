@@ -65,4 +65,19 @@ class FinishOutputIdentityTest {
         assertThrows(BusinessException.class,
                 () -> FinishOutputIdentity.resolve(order("FOO", 1L), materialMapper));
     }
+
+    @Test
+    void materialDefaultWarehouseWinsWhenEnabled() {
+        assertEquals(4L, FinishOutputIdentity.pickInboundWarehouse(4L, java.util.Set.of(1L, 4L), 1L));
+    }
+
+    @Test
+    void materialDefaultWarehouseFallsBackWhenDisabled() {
+        assertEquals(1L, FinishOutputIdentity.pickInboundWarehouse(9L, java.util.Set.of(1L, 4L), 1L));
+    }
+
+    @Test
+    void productOutputKeepsFirstEnabledWarehouse() {
+        assertEquals(1L, FinishOutputIdentity.pickInboundWarehouse(null, java.util.Set.of(1L, 4L), 1L));
+    }
 }

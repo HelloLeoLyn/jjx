@@ -36,9 +36,12 @@
             clearable
             style="width: 150px"
           >
-            <el-option label="原材料仓库" value="1" />
-            <el-option label="成品仓库" value="2" />
-            <el-option label="半成品仓库" value="3" />
+            <el-option
+              v-for="w in warehouseOptions"
+              :key="w.warehouseId"
+              :label="w.warehouseName"
+              :value="String(w.warehouseId)"
+            />
           </el-select>
         </el-form-item>
         <el-form-item label="状态">
@@ -256,6 +259,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Edit, Delete, Download, Refresh } from '@element-plus/icons-vue'
 import { inboundApi } from '@/api/inventory/inbound'
+import { warehouseApi } from '@/api/inventory/warehouse'
+import type { InventoryWarehouse } from '@/types/inventory/warehouse'
 import OperationPreviewDialog from '@/components/OperationPreviewDialog/index.vue'
 import ConfirmInboundDialog from './components/ConfirmInboundDialog.vue'
 import { getOperation } from '@/components/OperationPreviewDialog/registry'
@@ -538,8 +543,19 @@ const getStatusTag = (status?: number): 'success' | 'warning' | 'info' | 'danger
         | undefined)
 }
 
+const warehouseOptions = ref<InventoryWarehouse[]>([])
+async function loadWarehouseOptions() {
+  try {
+    const res = await warehouseApi.getAllEnabled()
+    warehouseOptions.value = res.data || []
+  } catch {
+    warehouseOptions.value = []
+  }
+}
+
 onMounted(async () => {
   await getList()
+  await loadWarehouseOptions()
   const bizId = Number(route.query.bizId)
   if (!bizId) return
   try {

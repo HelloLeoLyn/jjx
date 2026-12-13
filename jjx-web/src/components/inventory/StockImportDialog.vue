@@ -226,18 +226,29 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch } from 'vue'
+import { ref, reactive, watch, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { UploadFilled, ArrowDown, ArrowUp } from '@element-plus/icons-vue'
 import { stockApi } from '@/api/inventory/stock'
 import { materialApi } from '@/api/inventory/material'
 import { loadMaterialCategoryOptions, materialImportSaveWithCategory, readImportedCategoryFields, type ImportedCategoryFields } from './materialMasterFields'
-import { WarehouseEnum } from '@/enums/inventory'
+import { warehouseApi } from '@/api/inventory/warehouse'
+import type { InventoryWarehouse } from '@/types/inventory/warehouse'
 import MaterialFormDialog from './MaterialFormDialog.vue'
 import { materialCreatePresetFromImport, type MaterialCreatePreset } from './materialCreateDefaults'
 import type { InventoryMaterial } from '@/types/inventory/material'
 import * as XLSX from 'xlsx'
 import type { UploadInstance } from 'element-plus'
+
+const warehouseOptions = ref<InventoryWarehouse[]>([])
+onMounted(async () => {
+  try {
+    const res = await warehouseApi.getAllEnabled()
+    warehouseOptions.value = res.data || []
+  } catch {
+    warehouseOptions.value = []
+  }
+})
 
 // 导入行数据类型
 export interface ImportRow extends ImportedCategoryFields {
@@ -452,12 +463,12 @@ const handleParseFile = async () => {
         const qty = parseFloat(item[qtyKey || ''] || 0)
         const remark = remarkKey ? String(item[remarkKey] || '').trim() : ''
         const location = locationKey ? String(item[locationKey] || '').trim() : ''
-        // 仓库：从 Excel 读取名称，反查 WAREHOUSE_LIST 得到 ID；找不到则留空（等手动选择）
+        // 仓库：从 Excel 读取名称，反查启用仓库清单得到 ID；找不到则留空（等手动选择）
         const warehouseName = warehouseKey ? String(item[warehouseKey] || '').trim() : ''
-        const matchedWarehouse = WarehouseEnum.list.items.find(
-          (w: any) => w.label === warehouseName || String(w.value) === String(warehouseName)
+        const matchedWarehouse = warehouseOptions.value.find(
+          (w) => w.warehouseName === warehouseName || String(w.warehouseId) === String(warehouseName)
         )
-        const matchedWarehouseId = matchedWarehouse ? matchedWarehouse.value : ''
+        const matchedWarehouseId = matchedWarehouse ? matchedWarehouse.warehouseId : ''
 
         // 从物料名称中提取供应商简写（括号内的内容）
         // 例如 "0.125中砂PC(尚昇)" → "尚昇"

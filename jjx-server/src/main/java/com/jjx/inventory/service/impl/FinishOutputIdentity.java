@@ -45,4 +45,18 @@ public final class FinishOutputIdentity {
         return new Resolved(InventoryItemTypeEnum.PRODUCT, order.getProductId(),
                 order.getProductCode(), order.getProductName(), "PCS");
     }
+
+    /**
+     * 完工入库默认仓（dev-20261213-020）：半成品优先用其物料默认仓，但必须在启用仓内；
+     * 否则回退第一个启用仓（成品沿用原口径）。
+     */
+    public static Long pickInboundWarehouse(Long materialDefaultWarehouseId,
+                                            java.util.Set<Long> enabledWarehouseIds,
+                                            Long firstEnabledWarehouseId) {
+        if (materialDefaultWarehouseId != null && enabledWarehouseIds != null
+                && enabledWarehouseIds.contains(materialDefaultWarehouseId)) {
+            return materialDefaultWarehouseId;
+        }
+        return firstEnabledWarehouseId;
+    }
 }

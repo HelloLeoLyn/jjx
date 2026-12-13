@@ -25,8 +25,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
-import { WAREHOUSE_LIST } from '@/enums/inventory/WarehouseEnum'
+import { ref, computed, watch, onMounted } from 'vue'
+import { warehouseApi } from '@/api/inventory/warehouse'
+import type { InventoryWarehouse } from '@/types/inventory/warehouse'
 
 interface Props {
   /** 选中的仓库ID (v-model) */
@@ -51,7 +52,7 @@ interface Props {
 
 interface Emits {
   (e: 'update:modelValue', value: string | number | undefined): void
-  (e: 'change', warehouse: (typeof WAREHOUSE_LIST)[number] | null): void
+  (e: 'change', warehouse: InventoryWarehouse | null): void
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -75,18 +76,30 @@ const disabledValue = computed(() => props.disabled ?? false)
 const clearableValue = computed(() => props.clearable ?? true)
 const filterableValue = computed(() => props.filterable ?? true)
 
+// 仓库清单不再写死：读 GET /inventory/warehouse/enabled（dev-20261213-020）
+const warehouseList = ref<InventoryWarehouse[]>([])
+
+onMounted(async () => {
+  try {
+    const res = await warehouseApi.getAllEnabled()
+    warehouseList.value = res.data || []
+  } catch {
+    warehouseList.value = []
+  }
+})
+
 // 过滤后的仓库列表
 const filteredWarehouseList = computed(() => {
-  let list = WAREHOUSE_LIST
+  let list = warehouseList.value
 
-  // 只显示启用状态的仓库（StatusEnum: 1=正常/0=停用，2026-08-07 对齐）
+  // 只显示启用状态的仓库（StatusEnum: 1=正常/0=停用；接口已只返回启用，这里再兜一层）
   if (props.activeOnly) {
-    list = list.filter((w) => w.status === 1)
+    list = list.filter((w) => String(w.status) === '1')
   }
 
-  // 按仓库类型过滤（通过 warehouseCode 匹配）
+  // 按仓库类型过滤
   if (props.warehouseType) {
-    list = list.filter((w) => w.warehouseCode === props.warehouseType)
+    list = list.filter((w) => w.warehouseType === props.warehouseType)
   }
 
   return list

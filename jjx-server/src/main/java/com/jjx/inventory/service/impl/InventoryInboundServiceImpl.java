@@ -3086,6 +3086,9 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
             }
         }
 
+        // dev-20261213-020：完工入哪个仓按产出身份定——半成品优先取其物料默认仓（半成品仓），
+        // 无默认仓或仓已停用时回退第一个启用仓；成品沿用 DEV-679「第一个启用仓」口径。
+        FinishOutputIdentity.Resolved output = FinishOutputIdentity.resolve(prodOrder, inventoryMaterialMapper);
         InventoryInboundOrder order = new InventoryInboundOrder();
         order.setInboundNo(inboundNo);
         order.setInboundType("PRODUCTION_FINISH");
@@ -3094,15 +3097,21 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
         order.setSourceNo(prodOrder.getOrderNo());
         order.setTraceId(prodOrder.getTraceId()); // 链路追踪（DEV-568）：工单→完工入库单继承
         order.setInboundDate(LocalDate.now());
-        // DEV-679：工单无仓库字段，默认取第一个启用仓库（与出库侧 createFromProduction 一致）
         try {
-            InventoryWarehouse defaultWh = warehouseMapper.selectOne(
+            List<InventoryWarehouse> enabledWarehouses = warehouseMapper.selectList(
                     new LambdaQueryWrapper<InventoryWarehouse>()
                             .eq(InventoryWarehouse::getStatus, 1)
-                            .orderByAsc(InventoryWarehouse::getWarehouseId)
-                            .last("LIMIT 1"));
-            if (defaultWh != null) {
-                order.setWarehouseId(defaultWh.getWarehouseId());
+                            .orderByAsc(InventoryWarehouse::getWarehouseId));
+            if (!enabledWarehouses.isEmpty()) {
+                Long materialDefaultWarehouseId = null;
+                if (output.itemType() == InventoryItemTypeEnum.MATERIAL) {
+                    InventoryMaterial outputMaterial = inventoryMaterialMapper.selectById(output.sourceId());
+                    materialDefaultWarehouseId = outputMaterial == null ? null : outputMaterial.getDefaultWarehouseId();
+                }
+                order.setWarehouseId(FinishOutputIdentity.pickInboundWarehouse(
+                        materialDefaultWarehouseId,
+                        enabledWarehouses.stream().map(InventoryWarehouse::getWarehouseId).collect(Collectors.toSet()),
+                        enabledWarehouses.get(0).getWarehouseId()));
             }
         } catch (Exception e) {
             log.warn("获取默认仓库失败: {}", e.getMessage());
@@ -3119,7 +3128,6 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
         inboundItem.setInboundId(order.getInboundId());
         // dev-20261111-008：产出身份统一由 FinishOutputIdentity 解析（PRODUCT/MATERIAL）；
         // 半成品走材料库存身份，缺产出对象直接阻断，不静默降级成产品库存。
-        FinishOutputIdentity.Resolved output = FinishOutputIdentity.resolve(prodOrder, inventoryMaterialMapper);
         String materialCode = output.code();
         String materialName = output.name();
         inboundItem.setInventoryItemId(inventoryItemService.ensure(
