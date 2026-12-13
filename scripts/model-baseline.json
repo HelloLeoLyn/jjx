@@ -148,6 +148,34 @@
   ],
   "approvedNewTables": [
     {
+      "table": "ink_location",
+      "taskCode": "dev-20261213-006",
+      "date": "2026-12-13",
+      "proposalLink": "jjx-docs/sql/migrations/501_ink_location.sql",
+      "reason": "库位主数据的油墨容量/区域扩展，不复用库存used_capacity。"
+    },
+    {
+      "table": "ink_location_legacy",
+      "taskCode": "dev-20261213-006",
+      "date": "2026-12-13",
+      "proposalLink": "jjx-docs/sql/migrations/501_ink_location.sql",
+      "reason": "旧自由文本到受控位置的幂等归类映射，随位置档案保留。"
+    },
+    {
+      "table": "ink_location_move",
+      "taskCode": "dev-20261213-006",
+      "date": "2026-12-13",
+      "proposalLink": "jjx-docs/sql/migrations/501_ink_location.sql",
+      "reason": "批次移库审计，保存操作人/时间/来源目标/原因，不产生出入库流水。"
+    },
+    {
+      "table": "ink_location_occupancy",
+      "taskCode": "dev-20261213-006",
+      "date": "2026-12-13",
+      "proposalLink": "jjx-docs/sql/migrations/501_ink_location.sql",
+      "reason": "只读视图：从批次当前位置和可用状态派生，不维护第二份占用余额。"
+    },
+    {
       "table": "engineering_work_item_demand",
       "taskCode": "dev-20261213-002",
       "date": "2026-12-13",

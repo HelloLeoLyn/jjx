@@ -34,6 +34,7 @@ class InkBatchMysqlTest {
         jdbc.update("INSERT INTO sys_dict_item VALUES('engineering_color','C1',1,0,1)");
         jdbc.execute("CREATE TEMPORARY TABLE ink_batch(batch_id BIGINT AUTO_INCREMENT PRIMARY KEY,tank_no VARCHAR(64),batch_no VARCHAR(32) UNIQUE,color_no VARCHAR(100),product_id BIGINT,source_type VARCHAR(24),source_id BIGINT,source_no VARCHAR(64),source_process VARCHAR(200),status VARCHAR(24),remaining_grams DECIMAL(15,3),revision INT,content_json JSON,create_by VARCHAR(64),update_by VARCHAR(64),create_time DATETIME(3),update_time DATETIME(3),KEY idx_ink_batch_tank(tank_no)) COLLATE utf8mb4_unicode_ci");
         jdbc.execute("CREATE TEMPORARY TABLE ink_batch_material(id BIGINT AUTO_INCREMENT PRIMARY KEY,batch_id BIGINT,line_no INT,material_id BIGINT,material_name VARCHAR(200),weight_grams DECIMAL(15,3),UNIQUE(batch_id,line_no))");
+        InkLocationFixtures.setup(jdbc);
         sequences=mock(RedisSequenceService.class);
         var nextNumber=new java.util.concurrent.atomic.AtomicInteger();
         when(sequences.generateBusinessNumberByType(anyString(),anyString(),anyString(),anyInt(),anyLong()))

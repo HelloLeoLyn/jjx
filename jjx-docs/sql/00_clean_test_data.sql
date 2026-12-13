@@ -321,6 +321,8 @@ TRUNCATE film;
 TRUNCATE ink_usage;
 
 TRUNCATE ink_batch_material;
+-- dev-20261213-006：移库审计引用批次，先清；位置扩展与旧文本映射随主数据保留。
+TRUNCATE ink_location_move;
 
 TRUNCATE ink_batch;
 
@@ -576,6 +578,7 @@ DELETE FROM inventory_item WHERE item_type = 'PRODUCT' AND NOT EXISTS (SELECT 1 
 -- 生产基础资料：engineering_standard_process
 -- 图标学习样本：engineering_process_icon_sample（v14 起保留）
 -- 仓储/生产/门户基础资料：inventory_storage_location / production_equipment / portal_language_config（dev-20261125-005，用户确认保留）
+-- 油墨位置基础资料：ink_location / ink_location_legacy（dev-20261213-006，随inventory_storage_location保留）。占用视图由批次派生，不清理视图。
 -- 业务基础资料：sales_customer / purchase_supplier / inventory_material /
 --               inventory_material_category / inventory_warehouse /
 --               inventory_item（统一库存物品主数据，由物料派生，与物料同级）

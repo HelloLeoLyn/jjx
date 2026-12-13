@@ -26,6 +26,7 @@ class ColorArchiveMysqlTest {
         db.execute("CREATE TEMPORARY TABLE sys_dict_item(item_id BIGINT AUTO_INCREMENT PRIMARY KEY,dict_code VARCHAR(50),item_key VARCHAR(100),item_value VARCHAR(50),label VARCHAR(100),remark VARCHAR(500),ext_data TEXT,sort_order INT,is_active INT,deleted INT DEFAULT 0,tenant_id BIGINT DEFAULT 1)");
         db.execute("CREATE TEMPORARY TABLE ink_batch(batch_id BIGINT AUTO_INCREMENT PRIMARY KEY,tank_no VARCHAR(64),batch_no VARCHAR(64),color_no VARCHAR(100),product_id BIGINT,source_type VARCHAR(32),source_id BIGINT,source_no VARCHAR(64),source_process VARCHAR(200),status VARCHAR(32),remaining_grams DECIMAL(15,3),revision INT,content_json JSON,create_by VARCHAR(64),update_by VARCHAR(64),create_time DATETIME,update_time DATETIME)");
         db.execute("CREATE TEMPORARY TABLE ink_batch_material(batch_id BIGINT,line_no INT,material_id BIGINT,material_name VARCHAR(100),weight_grams DECIMAL(15,3))");
+        InkLocationFixtures.setup(db);
         db.update("INSERT INTO sys_dict VALUES(1,'engineering_color',0,1)");
         var dictionaries=mock(SysDictService.class);
         when(dictionaries.insertDictItem(any())).thenAnswer(call->{

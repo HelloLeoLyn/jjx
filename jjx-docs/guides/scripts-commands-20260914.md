@@ -105,6 +105,8 @@
 
 ## 4. scripts/db-clean-test-data.sh —— 清理测试数据入口
 
+dev-20261213-006：新增油墨位置迁移501后，位置扩展`ink_location`、旧文本映射`ink_location_legacy`随库位主档保留；`ink_location_move`随批次清空。危险等级、执行授权及手工备份前置不变；本卡未执行迁移或清库。
+
 印刷资源自 dev-20261128-009 起按用户新要求纳入**全量清理**，覆盖 dev-20261127-002 的保留口径：`print_artwork`、`print_artwork_version`（含样式）、`print_film_copy`、`print_film_request`、`engineering_screen_frame`、`print_frame_stretch`、`engineering_screen_plate`（含多菲林来源与排布）及维护/发布/幂等履历。v29（2026-12-01）补齐 dev-20261201-004/005/006 的 5 张新表：`print_style`、`print_film`、`print_film_pattern`、`print_film_copy_pattern`、`engineering_screen_plate_pattern`；关系表先于主档，`print_film` 在 `print_film_copy` 之后。先清用版、网版，再清来源实体/申请/版本/主档、绷网/网框，执行后核验归零。印刷版本附件引用随之删除；图纸附件纳入业务附件清理，仍被保留来源共用的有效附件继续保护。刀模、库位、生产设备、门户语言配置等其他基础资料保留；`--domains purchase/inventory/quality` 不清印刷资源。本次只更新脚本，未执行真实清库。
 
 - 回归：`python3 scripts/tests/test_clean_products.py`（🟡 仅临时夹具；需支持 forkpty 的 Python 3 和 bash，`--help` 可查看用法）。MySQL 固定替换为模拟客户端，另设无效地址及口令防止误连，覆盖印刷清理顺序、共享附件、域边界及备份/终端守卫。

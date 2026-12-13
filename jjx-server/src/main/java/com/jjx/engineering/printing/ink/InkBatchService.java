@@ -61,7 +61,7 @@ public class InkBatchService {
         if(input.reason()==null||input.reason().isBlank()) throw new BusinessException("请填写修改原因");
         ObjectNode value=normalize(input,before.content());
         value.put("batchNo",before.content().path("batchNo").asText());
-        if(!value.path("tankNo").asText().equals(before.content().path("tankNo").asText())) throw new BusinessException("油墨位置不能修改，如需换位置请新建调配记录");
+        if(!value.path("tankNo").asText().equals(before.content().path("tankNo").asText())) throw new BusinessException("换位请通过油墨库存位置页移库，保留原批次");
         try {
             // 历史批次改回可用时，同样要保证同位置没有其他可用批次。
             if(InkBatchStatus.AVAILABLE.name().equals(value.path("status").asText())

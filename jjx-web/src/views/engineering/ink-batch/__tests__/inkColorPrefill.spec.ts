@@ -247,15 +247,16 @@ describe('油墨调配页面色号带出', () => {
     expect(original.colorSample).toBe(''); expect(s.form.colorSample).toBe('')
   })
 
-  it('油墨位置下拉列出最近使用并支持手输新位置，保存不再带旧存放位置', async () => {
+  it('油墨位置使用受控选择器，停止读取最近自由文本；保存仅携带所选位置', async () => {
     const w = render(); const s = state(w); await s.open(); await flushPromises()
-    const selector = w.findComponent({ name: 'StorageLocationSelect' })
-    expect(mocks.locations).toHaveBeenCalled()
-    expect(selector.props('candidates')).toEqual(['A-1 油墨柜', 'B-2 层板'])
-    selector.vm.$emit('update:modelValue', '新位置C-3')
+    const selector = w.findComponent({ name: 'InkLocationPicker' })
+    expect(selector.exists()).toBe(true)
+    expect(mocks.locations).not.toHaveBeenCalled()
+    expect(w.findComponent({ name: 'StorageLocationSelect' }).exists()).toBe(false)
+    selector.vm.$emit('update:modelValue', 'INK-A1')
     Object.assign(s.form, { colorNo: 'C1', worker: '测试员', mixedDate: '2026-12-03' })
     await s.save()
-    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ tankNo: '新位置C-3' }))
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ tankNo: 'INK-A1' }))
     expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('location')
   })
   it('详情显示只读调配单号', async () => {

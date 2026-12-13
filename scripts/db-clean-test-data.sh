@@ -319,6 +319,8 @@ RETAINED_TABLES=(
   inventory_warehouse inventory_item
   # dev-20261125-005：三类基础资料转保留，与 SQL 第12节同步。
   inventory_storage_location production_equipment portal_language_config
+  # dev-20261213-006：油墨位置容量/区域及旧文本归类随位置主档保留。
+  ink_location ink_location_legacy
   # 物料必填矩阵（品类→字段，迁移 300）：基础配置，随分类保留，清掉会让导入/保存报缺列
   inventory_material_required_field
   # 物料关键词归类规则（迁移 308）：基础配置，随物料分类保留
