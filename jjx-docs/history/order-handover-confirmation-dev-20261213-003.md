@@ -35,6 +35,15 @@
 - 门禁：check:status-enums / check:docs / check:model-baseline / check:migration-collation 通过；vue-tsc 仅既有 `ProductSpecDrawer.vue:513` 错误。
 - 未验证：服务未重启，零资料订单真实提交/审核、确认书兜底、打样真实创建、失败重试、回签后生成生产计划均未运行态验证。
 
+## 返工（2026-12-13）
+
+- 问题：原实现把 `EngineeringWorkItemDispatcher.dispatchForApprovedOrder` 放在审核事务内，派发异常会回滚审核，违反“工程资料不卡商务”。
+- 修复：新增 `OrderWorkItemDispatchService.dispatchAfterApproval`（`REQUIRES_NEW` 内重读 summary 后调 002 Dispatcher，保持 MANDATORY）；审核通过改为 `registerWorkItemDispatch` 在事务提交后执行，外层 catch 只日志、不回滚审核。派发失败写 `sales_order.work_item_dispatch_error`（独立事务写，截断 480），成功清空。
+- 迁移：原写 503，但 `503_ink_ledger.sql` 被其他在制任务占用，顺延执行 **504_order_work_item_dispatch_error.sql**，已归档，账本 504。
+- 接口：新增 `POST /sales/orders/{orderId}/handover/work-item-retry`（`engineering:work-item:manage` 或 `sales:order:approve` OR），内部调 `dispatchAfterApproval`；已有任务由 002 唯一键/幂等逻辑复用，不重复建。
+- 页面：交接确认页与订单详情显示“工程任务派发失败：原因”和「重试派发」；成功后刷新消失。
+- 测试：`OrderWorkItemDispatchServiceTest`（成功清错/失败写错并抛出）2 例；前端 handoverDialog 5 例。干净 HEAD worktree 定向后端 4 类 31 例（0 失败/1 跳过）、前端 21 例通过。
+
 ## 遗留
 
 1）后端需重启、用户重新登录后生效；`sales.order.handover.new-gates` 默认 true，回滚只需改 false（旧分支保留至 2026-12-31）。

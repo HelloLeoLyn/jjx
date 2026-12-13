@@ -66,6 +66,17 @@
             <el-descriptions-item label="备注" :span="3">
               {{ orderDetail.remark || '-' }}
             </el-descriptions-item>
+            <el-descriptions-item v-if="orderDetail.workItemDispatchError" label="工程任务派发" :span="3">
+              <el-alert
+                type="error"
+                :closable="false"
+                show-icon
+                :title="`工程任务派发失败：${orderDetail.workItemDispatchError}`"
+              />
+              <el-button type="primary" link :loading="retryingWorkItems" @click="retryWorkItems"
+                >重试派发</el-button
+              >
+            </el-descriptions-item>
           </el-descriptions>
         </el-card>
 
@@ -313,6 +324,7 @@ import { ref, computed, watch } from 'vue'
 import AttachmentDocList from '@/components/attachment/AttachmentDocList.vue'
 import { ElMessage } from 'element-plus'
 import { orderApi } from '@/api/sales/order'
+import { orderHandoverApi } from '@/api/sales/handover'
 import { salesLogApi } from '@/api/sales/log'
 import {
   SalesOrderStatusEnum,
@@ -341,6 +353,7 @@ const loading = ref(false)
 const orderDetail = ref<any>(null)
 const orderItems = ref<any[]>([])
 const reviewHistory = ref<any[]>([])
+const retryingWorkItems = ref(false)
 
 // 计算总数量
 const totalQuantity = computed(() => {
@@ -370,6 +383,21 @@ const getTimelineType = (result: string) => {
 }
 
 // 获取订单详情
+async function retryWorkItems() {
+  if (!orderDetail.value) return
+  retryingWorkItems.value = true
+  try {
+    await orderHandoverApi.retryWorkItems(orderDetail.value.orderId)
+    ElMessage.success('已重试派发工程任务')
+    await fetchOrderDetail()
+  } catch (error) {
+    console.error('重试派发工程任务失败', error)
+    ElMessage.error('重试派发工程任务失败')
+  } finally {
+    retryingWorkItems.value = false
+  }
+}
+
 const fetchOrderDetail = async () => {
   if (!props.orderId) return
 

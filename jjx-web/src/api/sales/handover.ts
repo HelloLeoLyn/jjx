@@ -13,4 +13,7 @@ export const orderHandoverApi = {
   retrySamples(orderId: number) {
     return request.post<R<OrderHandoverPreview>>(`/sales/orders/${orderId}/handover/sample-retry`)
   },
+  retryWorkItems(orderId: number) {
+    return request.post<R<OrderHandoverPreview>>(`/sales/orders/${orderId}/handover/work-item-retry`)
+  },
 }

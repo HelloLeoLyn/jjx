@@ -6,7 +6,7 @@ import { orderStatusApi } from '@/api/sales/orderStatus'
 import { ElMessage } from 'element-plus'
 
 vi.mock('@/api/sales/handover', () => ({
-  orderHandoverApi: { preview: vi.fn(), save: vi.fn(), retrySamples: vi.fn() },
+  orderHandoverApi: { preview: vi.fn(), save: vi.fn(), retrySamples: vi.fn(), retryWorkItems: vi.fn() },
 }))
 vi.mock('@/api/sales/orderStatus', () => ({ orderStatusApi: { submitOrderReview: vi.fn() } }))
 
@@ -20,6 +20,7 @@ const preview = (over: Record<string, unknown> = {}) => ({
     orderStatus: 1,
     handoverNote: '交接说明',
     sampleCreateError: null,
+    workItemDispatchError: null,
   },
   items: [
     {
@@ -137,5 +138,15 @@ it('打样生成失败时显示可重试并调用重试接口', async () => {
   vi.mocked(orderHandoverApi.retrySamples).mockResolvedValue({ data: preview() } as any)
   await w.vm.retrySamples()
   expect(orderHandoverApi.retrySamples).toHaveBeenCalledWith(1)
+  w.unmount()
+})
+
+it('工程任务派发失败时显示可重试并调用派发重试接口', async () => {
+  const w = await render(
+    preview({ order: { ...preview().order, workItemDispatchError: '该产品已有待处理的规范准备任务' } })
+  )
+  vi.mocked(orderHandoverApi.retryWorkItems).mockResolvedValue({ data: preview() } as any)
+  await w.vm.retryWorkItems()
+  expect(orderHandoverApi.retryWorkItems).toHaveBeenCalledWith(1)
   w.unmount()
 })

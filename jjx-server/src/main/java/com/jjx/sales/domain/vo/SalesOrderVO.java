@@ -161,6 +161,9 @@ public class SalesOrderVO {
     @Schema(description = "打样生成失败原因（可重试）")
     private String sampleCreateError;
 
+    @Schema(description = "工程任务派发失败原因（可重试）")
+    private String workItemDispatchError;
+
     @Schema(description = "链路追踪ID", example = "af6d2e3034ab4649")
     private String traceId;
 

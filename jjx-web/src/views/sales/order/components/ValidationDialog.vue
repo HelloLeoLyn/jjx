@@ -71,6 +71,17 @@
     </el-table>
 
     <el-alert
+      v-if="preview?.order?.workItemDispatchError"
+      type="error"
+      :closable="false"
+      show-icon
+      class="retry-alert"
+      :title="`工程任务派发失败：${preview.order.workItemDispatchError}`"
+    >
+      <el-button type="primary" link :loading="retryingWorkItems" @click="retryWorkItems">重试派发</el-button>
+    </el-alert>
+
+    <el-alert
       v-if="preview?.order?.sampleCreateError"
       type="warning"
       :closable="false"
@@ -139,6 +150,7 @@ const loading = ref(false)
 const saving = ref(false)
 const submitting = ref(false)
 const retrying = ref(false)
+const retryingWorkItems = ref(false)
 const preview = ref<OrderHandoverPreview | null>(null)
 const rows = ref<OrderHandoverItem[]>([])
 const note = ref('')
@@ -206,6 +218,21 @@ async function save(submit: boolean) {
   }
 }
 
+async function retryWorkItems() {
+  retryingWorkItems.value = true
+  try {
+    const res = await orderHandoverApi.retryWorkItems(props.orderId)
+    preview.value = res.data ?? preview.value
+    rows.value = (res.data?.items ?? rows.value).map((item) => ({ ...item }))
+    ElMessage.success('已重试派发工程任务')
+  } catch (error) {
+    console.error('重试派发工程任务失败', error)
+    ElMessage.error('重试派发工程任务失败')
+  } finally {
+    retryingWorkItems.value = false
+  }
+}
+
 async function retrySamples() {
   retrying.value = true
   try {
@@ -234,7 +261,7 @@ watch(
   { immediate: true }
 )
 
-defineExpose({ rows, note, preview, loading, saving, submitting, sampleCount, save, retrySamples })
+defineExpose({ rows, note, preview, loading, saving, submitting, sampleCount, save, retrySamples, retryWorkItems })
 </script>
 
 <style scoped lang="scss">

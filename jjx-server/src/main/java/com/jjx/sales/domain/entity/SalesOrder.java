@@ -387,6 +387,9 @@ public class SalesOrder extends BaseEntity {
     /** 审核通过后自动生成样品单的失败原因；可重试，成功后清空。 */
     private String sampleCreateError;
 
+    /** 审核通过后工程任务派发失败原因；重试成功后清空。 */
+    private String workItemDispatchError;
+
     /**
      * 已转正式的版本号
      */

@@ -29,6 +29,7 @@ export interface OrderHandoverPreview {
     orderStatus: number
     handoverNote: string | null
     sampleCreateError: string | null
+    workItemDispatchError: string | null
   }
   items: OrderHandoverItem[]
   errors: string[]

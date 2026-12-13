@@ -82,6 +82,7 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     private final com.jjx.system.service.SysConfigService configService;
     private final com.jjx.sales.handover.OrderHandoverSampleService handoverSamples;
     private final com.jjx.sales.handover.OrderHandoverService handoverService;
+    private final com.jjx.sales.handover.OrderWorkItemDispatchService orderWorkItemDispatch;
     private final com.jjx.sales.service.SalesDeliveryWorkflowService deliveryWorkflow;
     private final SalesDeliveryMapper salesDeliveryMapper;
     private final SalesDeliveryItemMapper salesDeliveryItemMapper;
@@ -214,11 +215,6 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         reviewFlowService.recordWithRefs("sales_order", reviewDTO.getOrderId(), "APPROVE", "审核通过",
                 currentStatus.getValue(), targetStatus.getValue(), reviewDTO.getRemark(), refJson);
 
-        // 002：审核通过派工程任务（同产品只建一条 SPEC_PREP；有规范的新出图明细建 DRAWING）。
-        // 派发失败在这里直接抛出，避免「审核通过但没人出图」的静默缺口。
-        engineeringWorkItems.dispatchForApprovedOrder(reviewDTO.getOrderId(),
-                orderConfirmationService.summary(reviewDTO.getOrderId()), SecurityUtils.getUsername());
-
         // 7. 审核通过联动（原客户确认环节的步骤前移到审核通过，2026-08-12 去掉客户确认后）
         //    dev-20260930-010：以下均为「尽力而为」的联动，失败不应连坐审核。
         //    注意：其中 reserveForOrder / confirmReserve 是 @Transactional(NESTED)——子事务失败只回滚到
@@ -249,6 +245,8 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
             log.error("订单{}审核通过后原料占用异常（不影响主流程）: {}", order.getOrderId(), e.getMessage());
         }
 
+        // 003 返工：工程任务派发也移到事务提交后，独立事务+失败可重试，绝不回滚审核。
+        registerWorkItemDispatch(reviewDTO.getOrderId());
         // 003：审核提交后再生成勾选的样品单；独立事务失败不回滚审核，写失败原因供重试。
         registerSampleCreation(reviewDTO.getOrderId());
         log.info("订单{}审核通过，审核人：{}", reviewDTO.getOrderId(), SecurityUtils.getUsername());
@@ -354,6 +352,25 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     private boolean newHandoverGates() {
         String value = configService.getValue("sales.order.handover.new-gates");
         return value == null || !"false".equalsIgnoreCase(value.trim());
+    }
+
+    /** 审核事务提交后派发工程任务；失败只写 work_item_dispatch_error，不影响审核状态。 */
+    private void registerWorkItemDispatch(long orderId) {
+        Runnable run = () -> {
+            try {
+                orderWorkItemDispatch.dispatchAfterApproval(orderId);
+            } catch (Exception e) {
+                log.error("订单{}审核后派发工程任务失败（不影响审核，可重试）: {}", orderId, e.getMessage(), e);
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override public void afterCommit() { run.run(); }
+                    });
+        } else {
+            run.run();
+        }
     }
 
     /** 审核事务提交后生成打样；无事务上下文时直接执行，失败只记录不回滚审核。 */

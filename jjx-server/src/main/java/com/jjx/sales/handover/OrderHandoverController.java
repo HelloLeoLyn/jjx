@@ -19,6 +19,7 @@ import java.util.Map;
 public class OrderHandoverController {
     private final OrderHandoverService service;
     private final OrderHandoverSampleService samples;
+    private final OrderWorkItemDispatchService workItems;
 
     @Operation(summary = "订单交接确认预览")
     @SaCheckPermission("sales:order:view")
@@ -35,6 +36,17 @@ public class OrderHandoverController {
     public Result<Void> save(@PathVariable long orderId, @RequestBody OrderHandoverDTO dto) {
         service.save(orderId, dto);
         return Result.success();
+    }
+
+    @Operation(summary = "重试审核通过后失败的工程任务派发")
+    @Log(module = "订单交接确认", businessType = BusinessType.UPDATE,
+            bizType = "'sales_order'", bizId = "#orderId", action = "重试派发工程任务")
+    @SaCheckPermission(value = {"engineering:work-item:manage", "sales:order:approve"},
+            mode = cn.dev33.satoken.annotation.SaMode.OR)
+    @PostMapping("/{orderId}/handover/work-item-retry")
+    public Result<Map<String, Object>> retryWorkItems(@PathVariable long orderId) {
+        workItems.dispatchAfterApproval(orderId);
+        return Result.success(service.preview(orderId));
     }
 
     @Operation(summary = "重试生成审核通过时失败的样品单")
