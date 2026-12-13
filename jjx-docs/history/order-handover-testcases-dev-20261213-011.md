@@ -172,6 +172,13 @@ SELECT config_key,config_value FROM sys_config WHERE config_key='sales.order.han
 | TC-REG-003 | P0 负例 | 017/018 | 尝试绕过齐套/最新版本/回签 | 直接调用生成确认书、登记回签、生成计划、开工接口 | 017/018 后端门禁均未因003放宽；每步4xx且 Q2/Q5/Q6/Q8 无越权变化 | 四类响应、Q2/Q5/Q6/Q8 |
 | TC-REG-004 | P1 负例 | 001/002/016 | 各角色重登录 | 搜索菜单及权限快照中的旧“出图任务”入口/旧权限，再调用旧接口 | 旧菜单/权限/接口清零或404/403；统一入口仅“工程任务”及 `engineering:work-item:*`；Q1 无旧授权 | 菜单截图、响应、Q1 |
 
+## 5.1 执行口径补充（2026-12-13）
+
+1）015 已暂停客户版本/变化说明：订单表单不显示两列，交接页不显示客户版本、不因“客户版本未申报”阻断。B/C 组涉及客户版本的步骤跳过该字段填写与断言；确认书/审核域仍保留 014 判断，执行到该处按实际页面记录。
+2）Owner 选择 A：故障注入与并发用例统一标“自动化覆盖”，手工验收不执行——TC-WORK-004、TC-WORK-006、TC-SAMPLE-003、TC-RECEIPT-003；由 EngineeringWorkItemServiceTest、OrderWorkItemDispatchServiceTest、OrderHandoverSampleServiceTest 等覆盖。
+3）测试账号与数据见 dev-20261213-012 文档：qa_sales/qa_audit/qa_eng/qa_mgr/qa_receipt/qa_none/qa_waive，TEST-EMPTY/MIX/DUP/REJECT/CANCEL 五张单。
+4）执行前先做版本检查；未重启只记“阻塞：运行版本未加载”。
+
 ## 6. 执行顺序与证据归档
 
 1）重启后的隔离验收环境先执行 A/J 权限与开关，再执行 B/C 商务主链，随后 D/E/F/G 工程与打样，最后 H/I 确认书与回签。任何前置失败均停止依赖用例，不通过改库伪造“通过”。
