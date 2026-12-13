@@ -43,7 +43,26 @@
         </el-col>
         <el-col :span="8">
           <el-form-item label="来源单号">
-            <el-input v-model="formData.sourceNo" placeholder="来源单号（选填）" style="width: 100%" />
+            <el-select
+              v-if="formData.sourceType === 'work_order'"
+              v-model="formData.sourceId"
+              filterable
+              remote
+              clearable
+              :remote-method="searchWorkOrders"
+              :loading="orderLoading"
+              placeholder="输入工单号搜索"
+              style="width: 100%"
+              @change="onWorkOrderChange"
+            >
+              <el-option
+                v-for="o in orderOptions"
+                :key="o.orderId"
+                :label="`${o.orderNo} · ${o.productName || ''}`"
+                :value="o.orderId"
+              />
+            </el-select>
+            <el-input v-else v-model="formData.sourceNo" placeholder="来源单号（选填）" style="width: 100%" />
           </el-form-item>
         </el-col>
       </el-row>
@@ -51,7 +70,12 @@
       <el-row :gutter="20">
         <el-col :span="8">
           <el-form-item label="来源类型">
-            <el-select v-model="formData.sourceType" placeholder="请选择来源类型" style="width: 100%">
+            <el-select
+              v-model="formData.sourceType"
+              placeholder="请选择来源类型"
+              style="width: 100%"
+              @change="onSourceTypeChange"
+            >
               <el-option label="销售订单" value="sales_order" />
               <el-option label="生产工单" value="work_order" />
               <el-option label="调拨单" value="transfer_order" />
@@ -212,6 +236,8 @@ import { outboundApi } from '@/api/inventory/outbound'
 import { warehouseApi } from '@/api/inventory/warehouse'
 import { locationApi } from '@/api/inventory/location'
 import { formatCurrency, formatNumber } from '@/utils/format'
+import { getProductionOrderPage } from '@/api/production/order'
+import type { ProductionOrderVO } from '@/types/production/order'
 import InventoryItemSelector from '@/components/Selector/InventoryItemSelector.vue'
 import type { InventoryWarehouse } from '@/types/inventory/warehouse'
 
@@ -246,6 +272,7 @@ const formData = reactive({
   outboundType: 'sales',
   warehouseId: '',
   sourceType: '',
+  sourceId: '' as string | number,
   sourceNo: '',
   remark: '',
   items: [
@@ -271,6 +298,36 @@ const formRules = {
 }
 
 const warehouseList = ref<InventoryWarehouse[]>([])
+const orderOptions = ref<ProductionOrderVO[]>([])
+const orderLoading = ref(false)
+
+/** 生产工单远程搜索（dev-20261213-028）：领用类出库必须挂到真实工单，不再手填单号 */
+async function searchWorkOrders(keyword: string) {
+  const query = (keyword || '').trim()
+  if (!query) {
+    orderOptions.value = []
+    return
+  }
+  orderLoading.value = true
+  try {
+    const res: any = await getProductionOrderPage({ pageNum: 1, pageSize: 20, orderNo: query })
+    orderOptions.value = res.data?.records || []
+  } catch {
+    orderOptions.value = []
+  } finally {
+    orderLoading.value = false
+  }
+}
+
+function onWorkOrderChange(orderId: string | number) {
+  const order = orderOptions.value.find((o) => String(o.orderId) === String(orderId))
+  formData.sourceNo = order?.orderNo || ''
+}
+
+function onSourceTypeChange() {
+  formData.sourceId = ''
+  formData.sourceNo = ''
+}
 const locationList = ref<any[]>([])
 
 const itemCount = computed(() => formData.items.length)
@@ -295,6 +352,7 @@ const loadDetail = async () => {
       formData.outboundType = d.outboundType || 'sales'
       formData.warehouseId = d.warehouseId ? String(d.warehouseId) : ''
       formData.sourceType = d.sourceType || ''
+      formData.sourceId = d.sourceId ?? ''
       formData.sourceNo = d.sourceNo || ''
       formData.remark = d.remark || ''
       if (d.warehouseId) await loadLocations(String(d.warehouseId))
@@ -487,6 +545,7 @@ const handleSubmit = async () => {
           outboundType: formData.outboundType,
           warehouseId: formData.warehouseId,
           sourceType: formData.sourceType || undefined,
+          sourceId: formData.sourceId || undefined,
           sourceNo: formData.sourceNo || undefined,
           remark: formData.remark || undefined,
           items: formData.items.map((item) => ({
