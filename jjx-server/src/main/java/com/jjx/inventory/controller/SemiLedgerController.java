@@ -40,6 +40,13 @@ public class SemiLedgerController {
         return Result.success(semiLedgerQueryService.ledger(start, end, keyword));
     }
 
+    @GetMapping("/aged")
+    @Operation(summary = "超龄半成品批次（库龄达阈值，默认 180 天）")
+    @SaCheckPermission("inventory:stock:view")
+    public Result<List<SemiBatchRowVO>> aged(@RequestParam(required = false, defaultValue = "180") Integer days) {
+        return Result.success(semiLedgerQueryService.agedBatches(days));
+    }
+
     @GetMapping("/{materialId}/batches")
     @Operation(summary = "半成品批次明细（含库龄）")
     @SaCheckPermission("inventory:stock:view")

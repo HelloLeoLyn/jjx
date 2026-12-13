@@ -34,4 +34,8 @@ export const semiLedgerApi = {
   batches(materialId: number) {
     return request.get<R<SemiBatchRow[]>>(`/inventory/semi-ledger/${materialId}/batches`)
   },
+  /** 超龄批次（dev-20261213-034）：库龄达阈值仍有余量的半成品批次 */
+  aged(days: number) {
+    return request.get<R<SemiBatchRow[]>>('/inventory/semi-ledger/aged', { params: { days } })
+  },
 }

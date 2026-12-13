@@ -10,6 +10,9 @@ import lombok.Data;
 @Schema(description = "半成品批次行")
 public class SemiBatchRowVO {
 
+    private Long materialId;
+    private String materialCode;
+    private String materialName;
     private String batchNo;
     private Long warehouseId;
     private Long locationId;

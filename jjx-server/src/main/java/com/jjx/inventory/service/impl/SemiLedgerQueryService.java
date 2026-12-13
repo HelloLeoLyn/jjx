@@ -175,7 +175,11 @@ public class SemiLedgerQueryService {
         if (items.isEmpty()) {
             return List.of();
         }
-        Set<Long> itemIds = items.stream().map(InventoryItem::getInventoryItemId).collect(Collectors.toSet());
+        Map<Long, Long> itemToMaterial = new HashMap<>();
+        for (InventoryItem item : items) {
+            itemToMaterial.put(item.getInventoryItemId(), item.getSourceId());
+        }
+        Set<Long> itemIds = itemToMaterial.keySet();
         List<InventoryStockItem> stocks = stockItemMapper.selectList(new LambdaQueryWrapper<InventoryStockItem>()
                 .in(InventoryStockItem::getInventoryItemId, itemIds)
                 .eq(InventoryStockItem::getStatus, 1)
@@ -193,19 +197,44 @@ public class SemiLedgerQueryService {
                         location.getLocationName() == null ? location.getLocationCode() : location.getLocationName());
             }
         }
-        List<SemiBatchRowVO> rows = new ArrayList<>();
-        for (InventoryStockItem stock : stocks) {
-            SemiBatchRowVO row = new SemiBatchRowVO();
-            row.setBatchNo(stock.getBatchNo());
-            row.setWarehouseId(stock.getWarehouseId());
-            row.setLocationId(stock.getLocationId());
-            row.setLocationName(stock.getLocationId() == null ? null : locationNames.get(stock.getLocationId()));
-            row.setQuantity(stock.getQuantity());
-            LocalDateTime base = stock.getLastInboundTime() != null ? stock.getLastInboundTime() : stock.getCreateTime();
-            row.setLastInboundTime(base);
-            row.setAgeDays(base == null ? null : ChronoUnit.DAYS.between(base.toLocalDate(), LocalDate.now()));
-            rows.add(row);
+        return toBatchRows(stocks, itemToMaterial, Map.of());
+    }
+
+    /**
+     * 超龄批次（dev-20261213-034）：库龄达到阈值仍有余量的半成品批次，按库龄倒序。
+     * 只读派生，不写预警表；阈值默认 180 天。
+     */
+    public List<SemiBatchRowVO> agedBatches(Integer days) {
+        int threshold = days == null || days <= 0 ? 180 : days;
+        LocalDateTime cutoff = LocalDate.now().minusDays(threshold).atStartOfDay();
+        List<InventoryMaterial> materials = semiMaterials(null);
+        if (materials.isEmpty()) {
+            return List.of();
         }
+        Map<Long, InventoryMaterial> materialById = materials.stream()
+                .collect(Collectors.toMap(InventoryMaterial::getMaterialId, Function.identity(), (a, b) -> a));
+        List<InventoryItem> items = itemMapper.selectList(new LambdaQueryWrapper<InventoryItem>()
+                .eq(InventoryItem::getItemType, ITEM_TYPE_MATERIAL)
+                .in(InventoryItem::getSourceId, materialById.keySet()));
+        if (items.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, Long> itemToMaterial = new HashMap<>();
+        for (InventoryItem item : items) {
+            itemToMaterial.put(item.getInventoryItemId(), item.getSourceId());
+        }
+        List<InventoryStockItem> stocks = stockItemMapper.selectList(new LambdaQueryWrapper<InventoryStockItem>()
+                .in(InventoryStockItem::getInventoryItemId, itemToMaterial.keySet())
+                .eq(InventoryStockItem::getStatus, 1)
+                .gt(InventoryStockItem::getQuantity, BigDecimal.ZERO));
+        List<SemiBatchRowVO> rows = toBatchRows(stocks.stream()
+                .filter(s -> {
+                    LocalDateTime base = s.getLastInboundTime() != null ? s.getLastInboundTime() : s.getCreateTime();
+                    return base != null && base.isBefore(cutoff);
+                }).toList(), itemToMaterial, materialById);
+        rows.sort((a, b) -> Long.compare(
+                b.getAgeDays() == null ? -1 : b.getAgeDays(),
+                a.getAgeDays() == null ? -1 : a.getAgeDays()));
         return rows;
     }
 
@@ -228,6 +257,45 @@ public class SemiLedgerQueryService {
                     .or().like(InventoryMaterial::getMaterialName, like));
         }
         return materialMapper.selectList(query);
+    }
+
+    /** 批次行组装：库位名 + 库龄；带物料信息时一并填入（超龄列表用）。 */
+    private List<SemiBatchRowVO> toBatchRows(List<InventoryStockItem> stocks,
+                                             Map<Long, Long> itemToMaterial,
+                                             Map<Long, InventoryMaterial> materialById) {
+        if (stocks.isEmpty()) {
+            return List.of();
+        }
+        Set<Long> locationIds = stocks.stream().map(InventoryStockItem::getLocationId)
+                .filter(Objects::nonNull).collect(Collectors.toCollection(LinkedHashSet::new));
+        Map<Long, String> locationNames = new HashMap<>();
+        if (!locationIds.isEmpty()) {
+            for (InventoryStorageLocation location : locationMapper.selectBatchIds(locationIds)) {
+                locationNames.put(location.getLocationId(),
+                        location.getLocationName() == null ? location.getLocationCode() : location.getLocationName());
+            }
+        }
+        List<SemiBatchRowVO> rows = new ArrayList<>();
+        for (InventoryStockItem stock : stocks) {
+            SemiBatchRowVO row = new SemiBatchRowVO();
+            Long materialId = itemToMaterial.get(stock.getInventoryItemId());
+            row.setMaterialId(materialId);
+            InventoryMaterial material = materialId == null ? null : materialById.get(materialId);
+            if (material != null) {
+                row.setMaterialCode(material.getMaterialCode());
+                row.setMaterialName(material.getMaterialName());
+            }
+            row.setBatchNo(stock.getBatchNo());
+            row.setWarehouseId(stock.getWarehouseId());
+            row.setLocationId(stock.getLocationId());
+            row.setLocationName(stock.getLocationId() == null ? null : locationNames.get(stock.getLocationId()));
+            row.setQuantity(stock.getQuantity());
+            LocalDateTime base = stock.getLastInboundTime() != null ? stock.getLastInboundTime() : stock.getCreateTime();
+            row.setLastInboundTime(base);
+            row.setAgeDays(base == null ? null : ChronoUnit.DAYS.between(base.toLocalDate(), LocalDate.now()));
+            rows.add(row);
+        }
+        return rows;
     }
 
     private Map<Long, com.jjx.product.domain.entity.Product> productsOf(Collection<InventoryMaterial> materials) {
