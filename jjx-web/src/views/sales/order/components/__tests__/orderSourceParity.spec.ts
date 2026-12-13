@@ -427,7 +427,7 @@ describe('销售订单来源链路与 traceId 归属', () => {
     ])
   })
 
-  it('生成计划：确认书先落定（产品级=整单级 null）再生成计划；落定失败不生成且保留队列', async () => {
+  it('生成计划：不再在弹窗上传确认书，按客户回签前置直接生成计划', async () => {
     const w = mount(GeneratePlanDialog, {
       attachTo: document.body,
       props: { visible: false, order: { orderId: 9, orderNo: 'SO9', traceId: 'TR9', customerName: '客户', finalAmount: 36 } },
@@ -436,12 +436,9 @@ describe('销售订单来源链路与 traceId 归属', () => {
     wrappers.push(w)
     await w.setProps({ visible: true })
     await flushPromises()
-    const uploadStub = w.findComponent({ name: 'AttachmentUploadStub' })
-    expect(uploadStub.exists()).toBe(true)
-    const session = uploadStub.props('session')
-    const uploaded = await session.uploadTemporary(new File(['x'], '确认书.pdf'), orderOwnership())
-    session.registerUploaded(uploaded.entry, orderOwnership())
-    session.pending.value[0].documentType = 'contract'
+    // 018 起确认书由确认书工作台上传，生成计划弹窗只做回签前置提示，不再落定附件。
+    expect(w.findComponent({ name: 'AttachmentUploadStub' }).exists()).toBe(false)
+    expect(document.body.textContent).toContain('客户回签确认后才能生成生产计划')
 
     const confirm = Array.from(document.body.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('确定生成'),
@@ -449,43 +446,8 @@ describe('销售订单来源链路与 traceId 归属', () => {
     expect(confirm).toBeTruthy()
     confirm!.click()
     await flushPromises()
-    expect(attachApi.createRef).toHaveBeenCalledWith(expect.objectContaining({
-      attachmentId: uploaded.attachmentId,
-      sourceType: 'sales_order',
-      sourceId: 9,
-      productId: null,
-      productCode: null,
-      documentType: 'contract',
-    }))
     expect(orderStatusApi.generatePlan).toHaveBeenCalledWith(9)
-    expect(session.pending.value).toHaveLength(0)
-  })
-
-  it('生成计划反例：附件落定失败时不调用生成计划，待保存队列保留', async () => {
-    attachApi.createRef.mockRejectedValueOnce(new Error('落定失败'))
-    const w = mount(GeneratePlanDialog, {
-      attachTo: document.body,
-      props: { visible: false, order: { orderId: 9, orderNo: 'SO9', traceId: 'TR9' } },
-      global: { directives: { loading: () => {} } },
-    })
-    wrappers.push(w)
-    await w.setProps({ visible: true })
-    await flushPromises()
-    const session = w.findComponent({ name: 'AttachmentUploadStub' }).props('session')
-    const uploaded = await session.uploadTemporary(new File(['x'], '确认书.pdf'), orderOwnership())
-    session.registerUploaded(uploaded.entry, orderOwnership())
-    session.pending.value[0].documentType = 'contract'
-    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const confirm = Array.from(document.body.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('确定生成'),
-    ) as HTMLButtonElement | undefined
-    expect(confirm).toBeTruthy()
-    confirm!.click()
-    await flushPromises()
-    expect(attachApi.createRef).toHaveBeenCalled()
-    expect(orderStatusApi.generatePlan).not.toHaveBeenCalled()
-    expect(session.pending.value).toHaveLength(1)
-    log.mockRestore()
+    expect(w.emitted('success')).toHaveLength(1)
   })
 
   it('详情只读：按本单 sourceType+sales_order/sourceId 读新引用，不带同链路扩大范围', async () => {
