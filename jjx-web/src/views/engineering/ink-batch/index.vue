@@ -7,6 +7,9 @@
     </el-alert>
     <el-form inline @submit.prevent="load(1)">
       <el-form-item label="油墨位置/色号"><el-input v-model="keyword" clearable /></el-form-item>
+      <el-form-item label="产品">
+        <ProductSelector :model-value="productFilter ?? null" valueType="productId" status-scope="active" clearable allow-remote-with-options :options="productFilterOptions" placeholder="按产品筛选（等价机种）" style="width: 240px" @change="onProductFilterChange" />
+      </el-form-item>
       <el-button :loading="loading" @click="load(1)">查询</el-button>
       <el-button v-if="canEdit" type="primary" @click="open()">新建调配</el-button>
       <el-button @click="colorReferenceVisible = true">色号查色</el-button>
@@ -64,7 +67,7 @@
                 </el-form-item>
               </el-col>
               <el-col :span="12"><el-form-item label="产品"><ProductSelector :model-value="form.productId ?? null" valueType="productId" status-scope="active" allow-remote-with-options :options="productOptions" :disabled="readOnly || saving || detailLoading" style="width: 100%" @update:model-value="(value: number | null) => (form.productId = value ?? null)" @change="onProductChange" /></el-form-item></el-col>
-              <el-col :span="12"><el-form-item label="机种"><el-input v-model="form.machineType" maxlength="100" placeholder="选择产品后带入机种，可改" /></el-form-item></el-col>
+              <el-col :span="12"><el-form-item label="机种"><el-input v-model="form.machineType" maxlength="100" :disabled="!!form.productId" :placeholder="form.productId ? '由所选产品带出（只读快照）' : '无产品时可手工填写或留空'" /></el-form-item></el-col>
               <el-col v-if="colorHint" :span="24"><el-alert :type="colorHint.type" :title="colorHint.text" :closable="false" show-icon /></el-col>
             </el-row>
           </el-card>
@@ -145,7 +148,7 @@ import { useUserStore } from '@/store/modules/user'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 const ColorReferenceDialog = defineAsyncComponent(() => import('@/components/printing/ColorReferenceDialog.vue'))
 const colorReferenceVisible = ref(false)
-const user = useUserStore(), canEdit = computed(() => user.hasPermission('engineering:film:edit'))
+const user = useUserStore(), canEdit = computed(() => user.hasPermission('ink:edit'))
 function todayText() {
   const now = new Date()
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
@@ -162,11 +165,17 @@ const productOptions = ref<ProductItem[]>([]), productLoading = ref(false)
 const route = useRoute()
 const router = useRouter()
 const keyword = ref(String(route.query.colorNo || '')), page = ref(1), total = ref(0), loading = ref(false), error = ref('')
-const productFilter = ref<number | undefined>(Number(route.query.productId) > 0 ? Number(route.query.productId) : undefined)
-const productFilterName = computed(() => {
+const productFilter = ref<number | undefined>(queryProductId())
+const productFilterName = ref(queryProductName())
+const productFilterOptions = ref<ProductItem[]>([])
+function queryProductId() {
+  const value = Number(route.query.productId)
+  return Number.isFinite(value) && value > 0 ? value : undefined
+}
+function queryProductName() {
   const value = route.query.productName
-  return Array.isArray(value) ? String(value[0] || '') : String(value || '')
-})
+  return String(Array.isArray(value) ? value[0] || '' : value || '')
+}
 const productFilterLabel = computed(() =>
   productFilterName.value ? `「${productFilterName.value}」` : ` ID ${productFilter.value}`
 )
@@ -210,18 +219,53 @@ async function load(value = 1) {
   catch (cause) { if (current === generation) error.value = cause instanceof Error ? cause.message : '加载失败，请重试' }
   finally { if (current === generation) loading.value = false }
 }
-function clearProductFilter() {
-  productFilter.value = undefined
+let productFilterGeneration = 0
+/** 名称只用于选择器回显；列表筛选本身按 productId（与机种等价）。 */
+async function loadProductFilterOption(productId: number) {
+  if (productFilterOptions.value.some(item => item.productId === productId)) return
+  const current = ++productFilterGeneration
+  try {
+    const response = await productApi.info(productId)
+    if (current !== productFilterGeneration || productFilter.value !== productId) return
+    const product = response.data as ProductItem | null
+    if (product?.productId === productId) productFilterOptions.value = [product]
+  } catch { /* 名称回显失败不影响按 productId 筛选 */ }
+}
+function applyProductFilter(productId: number | undefined, name = '') {
+  productFilter.value = productId
+  productFilterName.value = productId ? name : ''
+  if (productId) void loadProductFilterOption(productId)
+}
+function syncProductFilterQuery() {
   const query: LocationQueryRaw = { ...route.query }
-  delete query.productId
-  delete query.productName
+  if (productFilter.value) {
+    query.productId = productFilter.value
+    if (productFilterName.value) query.productName = productFilterName.value
+    else delete query.productName
+  } else {
+    delete query.productId
+    delete query.productName
+  }
   void router.replace({ query })
+}
+function onProductFilterChange(_value: unknown, product: ProductItem | null) {
+  const id = Number(product?.productId)
+  applyProductFilter(Number.isInteger(id) && id > 0 ? id : undefined, product?.productName || '')
+  syncProductFilterQuery()
+  void load(1)
+}
+function clearProductFilter() {
+  applyProductFilter(undefined)
+  syncProductFilterQuery()
+  void load(1)
 }
 watch(
   () => route.query.productId,
   (value) => {
     const id = Number(value)
-    productFilter.value = Number.isFinite(id) && id > 0 ? id : undefined
+    const next = Number.isFinite(id) && id > 0 ? id : undefined
+    if (next === productFilter.value) return
+    applyProductFilter(next, next ? queryProductName() : '')
     void load(1)
   }
 )
@@ -321,6 +365,7 @@ async function save() {
 onMounted(() => {
   void load()
   void loadLocationCandidates()
+  if (productFilter.value) void loadProductFilterOption(productFilter.value)
   applyQueryPrefill()
 })
 
@@ -349,7 +394,7 @@ function applyQueryPrefill() {
   void checkColor(form.value.colorNo)
   void applyColorNo(form.value.colorNo)
 }
-onBeforeUnmount(() => { generation++; detailGeneration++; materialGeneration++; colorGeneration++; productGeneration++ })
+onBeforeUnmount(() => { generation++; detailGeneration++; materialGeneration++; colorGeneration++; productGeneration++; productFilterGeneration++ })
 </script>
 <style scoped>
 .product-filter-tip { margin: 8px 0; }

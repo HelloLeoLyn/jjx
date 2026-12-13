@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import InkBatchPage from '../index.vue'
 import { InkSourceTypeEnum } from '@/enums/product/inkBatch'
 
@@ -27,7 +28,7 @@ function render() {
       ElDialog: { props: ['modelValue'], emits: ['closed'], template: '<section v-if="modelValue" data-dialog><slot/><slot name="footer"/></section>' },
       ElCard: { template: '<article><slot name="header"/><slot/></article>' },
       ElFormItem: { props: ['label'], template: '<label :data-field="label"><slot/></label>' },
-      ElInput: { props: ['modelValue'], emits: ['update:modelValue'], template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' },
+      ElInput: { props: ['modelValue', 'disabled'], emits: ['update:modelValue'], template: '<input :value="modelValue" :disabled="disabled" @input="$emit(\'update:modelValue\', $event.target.value)" />' },
       ElButton: { emits: ['click'], template: '<button @click="$emit(\'click\')"><slot/></button>' },
       ElTableColumn: { template: '<span/>' },
     },
@@ -265,5 +266,39 @@ describe('油墨调配页面色号带出', () => {
     const w = render(); const s = state(w)
     await s.open({ batchId: 9 } as any, true); await flushPromises()
     expect(s.currentBatchNo).toBe('INK-2612-0009')
+  })
+
+  it('列表按产品筛选并同步地址参数，切换与查看全部都重新查询', async () => {
+    mocks.route.query = { productId: '3', productName: '产品三' }
+    const w = render(); const s = state(w); await flushPromises()
+    expect(s.productFilter).toBe(3)
+    expect(s.productFilterLabel).toBe('「产品三」')
+    expect(s.productFilterOptions.map((item: any) => item.productId)).toEqual([3])
+    expect(mocks.list).toHaveBeenCalledWith(expect.objectContaining({ productId: 3 }))
+    s.onProductFilterChange(7, { productId: 7, productName: '产品7' })
+    expect(s.productFilter).toBe(7)
+    expect(mocks.router.replace).toHaveBeenCalledWith({ query: { productId: 7, productName: '产品7' } })
+    expect(mocks.list.mock.calls.at(-1)?.[0]).toMatchObject({ productId: 7 })
+    s.clearProductFilter()
+    expect(s.productFilter).toBeUndefined()
+    expect(mocks.router.replace).toHaveBeenLastCalledWith({ query: {} })
+    expect(mocks.list.mock.calls.at(-1)?.[0].productId).toBeUndefined()
+  })
+
+  it('选产品后机种由产品带出且只读，清空产品后恢复手工填写', async () => {
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    const machineInput = () => w.find('[data-field="机种"] input')
+    expect(machineInput().exists()).toBe(true)
+    expect(machineInput().attributes('disabled')).toBeUndefined()
+    s.form.productId = 3
+    s.onProductChange(3, { productId: 3, productName: '产品三', machineModel: 'M-003' })
+    await nextTick()
+    expect(s.form.machineType).toBe('M-003')
+    expect(machineInput().attributes('disabled')).toBeDefined()
+    s.form.productId = null
+    s.onProductChange(null, null)
+    await nextTick()
+    expect(s.form.machineType).toBe('')
+    expect(machineInput().attributes('disabled')).toBeUndefined()
   })
 })

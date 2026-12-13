@@ -42,7 +42,24 @@ public class InkUsageQuery {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
+    /** 工单用墨读模型：主表单表查工单，再按产品 ID 单表查名称/机种后内存组装，不跨聚合 JOIN。 */
     public List<Map<String, Object>> byOrder(long orderId) {
-        return jdbc.queryForList("SELECT " + COLUMNS + " FROM ink_usage WHERE order_id=? ORDER BY usage_id", orderId);
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT " + COLUMNS + " FROM ink_usage WHERE order_id=? ORDER BY usage_id", orderId);
+        if (rows.isEmpty()) return rows;
+        Map<String, Object> order = order(orderId);
+        Object productId = order == null ? null : order.get("productId");
+        if (!(productId instanceof Number)) return rows;
+        long id = ((Number) productId).longValue();
+        List<Map<String, Object>> products = jdbc.queryForList(
+                "SELECT product_id AS productId, product_name AS productName, machine_model AS machineModel FROM product WHERE product_id=?", id);
+        if (products.isEmpty()) return rows;
+        Map<String, Object> product = products.getFirst();
+        Object machineModel = product.get("machineModel");
+        for (Map<String, Object> row : rows) {
+            row.put("productId", id);
+            row.put("productName", product.get("productName"));
+            row.put("machineType", machineModel == null ? "" : machineModel);
+        }
+        return rows;
     }
 }

@@ -121,6 +121,8 @@
         </div>
       </template>
       <el-table :data="usages" v-loading="usageLoading" size="small" border>
+        <el-table-column label="产品" min-width="150" show-overflow-tooltip><template #default="{ row }">{{ row.productName || '-' }}</template></el-table-column>
+        <el-table-column label="机种" width="120"><template #default="{ row }">{{ row.machineType || '-' }}</template></el-table-column>
         <el-table-column label="罐号" prop="tankNo" width="160" />
         <el-table-column label="色号" prop="colorNo" width="130" />
         <el-table-column label="用量(g)" prop="grams" width="110" align="right" />
@@ -190,7 +192,7 @@
     <el-dialog v-model="cansVisible" :title="`色号 ${cansColor} 的可用罐`" width="640px" append-to-body>
       <el-table :data="cans" v-loading="cansLoading" size="small" border>
         <el-table-column label="罐号" prop="tankNo" width="160" />
-        <el-table-column label="存放位置"><template #default="{ row }">{{ row.location || '未填' }}</template></el-table-column>
+        <el-table-column label="机种"><template #default="{ row }">{{ row.machineType || '-' }}</template></el-table-column>
         <el-table-column label="剩余(g)" prop="remainingGrams" width="110" align="right" />
       </el-table>
     </el-dialog>
@@ -201,7 +203,7 @@
         <el-form-item label="色号">{{ usageColor }}</el-form-item>
         <el-form-item label="油墨罐" required>
           <el-select v-model="usageBatchId" style="width: 100%" placeholder="选择可用罐" :loading="cansLoading">
-            <el-option v-for="can in cans" :key="can.batchId" :value="can.batchId" :label="`${can.tankNo} · ${can.location || '未填位置'} · 剩余 ${can.remainingGrams}g`" />
+            <el-option v-for="can in cans" :key="can.batchId" :value="can.batchId" :label="`${can.tankNo} · ${can.machineType || '未填机种'} · 剩余 ${can.remainingGrams}g`" />
           </el-select>
         </el-form-item>
         <el-form-item label="用量(g)" required>
@@ -221,8 +223,8 @@
           <h3>工单用墨清单</h3>
           <p>工单：{{ usageOrderNo || orderId }}</p>
           <table>
-            <thead><tr><th>罐号</th><th>色号</th><th>用量(g)</th><th>登记人</th><th>时间</th><th>备注</th></tr></thead>
-            <tbody><tr v-for="row in usages" :key="row.usageId"><td>{{ row.tankNo }}</td><td>{{ row.colorNo }}</td><td>{{ row.grams }}</td><td>{{ row.usedBy }}</td><td>{{ row.usedAt }}</td><td>{{ row.remark || '' }}</td></tr></tbody>
+            <thead><tr><th>产品</th><th>机种</th><th>罐号</th><th>色号</th><th>用量(g)</th><th>登记人</th><th>时间</th><th>备注</th></tr></thead>
+            <tbody><tr v-for="row in usages" :key="row.usageId"><td>{{ row.productName || '-' }}</td><td>{{ row.machineType || '-' }}</td><td>{{ row.tankNo }}</td><td>{{ row.colorNo }}</td><td>{{ row.grams }}</td><td>{{ row.usedBy }}</td><td>{{ row.usedAt }}</td><td>{{ row.remark || '' }}</td></tr></tbody>
           </table>
           <p>合计：{{ usageTotal }} g</p>
         </div>
@@ -262,7 +264,9 @@ const statusFilter = ref<number | undefined>(PrintKitShortageStatusEnum.OPEN.val
 const loading = ref(false)
 const rechecking = ref(false)
 
-const usages = ref<InkUsage[]>([])
+/** 工单用墨读模型：后端 byOrder 已补工单产品与机种（单表 IN 组装）。 */
+type InkUsageRow = InkUsage & { productId?: number | null; productName?: string | null; machineType?: string | null }
+const usages = ref<InkUsageRow[]>([])
 const usageLoading = ref(false)
 const usageOrderNo = ref('')
 const usageTotal = computed(() => usages.value.reduce((sum, row) => sum + Number(row.grams || 0), 0).toFixed(3))
@@ -435,7 +439,7 @@ async function closeShortage(row: KitShortage) {
 function goMakePlate(row: KitShortage) {
   if (row.resourceType === InkKitResourceTypeEnum.INK.value) {
     router.push({
-      path: '/engineering/ink-batch',
+      path: '/ink/ink-batch',
       query: {
         create: '1',
         colorNo: row.resourceCode || undefined,

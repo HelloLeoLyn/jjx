@@ -29,7 +29,7 @@ public class InkBatchQuery {
         var records=jdbc.query("SELECT batch_id,revision,content_json,tank_no,color_no,status,remaining_grams,product_id,source_type,source_id,source_no,source_process,batch_no FROM ink_batch"+where+" ORDER BY batch_id DESC LIMIT ? OFFSET ?",
             (rs,n)-> read(rs),args.toArray());
         records.forEach(value->value.remove("history"));
-        fillProductNames(records);
+        fillProductSnapshots(records);
         return Map.of("records",records,"total",total==null?0:total);
     }
 
@@ -39,7 +39,7 @@ public class InkBatchQuery {
         var value=rows.getFirst();var materials=json.createArrayNode();
         jdbc.query("SELECT material_id,material_name,weight_grams FROM ink_batch_material WHERE batch_id=? ORDER BY line_no",rs->{var item=materials.addObject();if(rs.getObject(1)!=null)item.put("materialId",rs.getLong(1));item.put("name",rs.getString(2));item.put("weight",rs.getBigDecimal(3));},id);
         InkBatchRecipe.enrich(value,materials);
-        fillProductNames(java.util.List.of(value));
+        fillProductSnapshots(java.util.List.of(value));
         return value;
     }
 
@@ -63,7 +63,7 @@ public class InkBatchQuery {
                 item.put("weight",rs.getBigDecimal(4));
             },ids.toArray());
         for(var record:records) InkBatchRecipe.enrich(record,materials.get(record.path("batchId").asLong()));
-        fillProductNames(records);
+        fillProductSnapshots(records);
         return records;
     }
 
@@ -84,19 +84,24 @@ public class InkBatchQuery {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
-    /** 产品名批量补齐（单表 IN，不跨聚合 JOIN）。 */
-    void fillProductNames(java.util.List<com.fasterxml.jackson.databind.node.ObjectNode> values) {
+    /** 产品名与机种批量补齐（单表 IN，不跨聚合 JOIN）：机种为空时回填产品当前机种 machine_model，不再回填产品名称。 */
+    void fillProductSnapshots(java.util.List<com.fasterxml.jackson.databind.node.ObjectNode> values) {
         java.util.Set<Long> ids = new java.util.LinkedHashSet<>();
         for (var value : values) if (value.hasNonNull("productId")) ids.add(value.path("productId").asLong());
         if (ids.isEmpty()) return;
         java.util.Map<Long,String> names = new java.util.HashMap<>();
-        jdbc.query("SELECT product_id,product_name FROM product WHERE product_id IN ("+marks(ids.size())+")",
-                rs->{names.put(rs.getLong(1),rs.getString(2));},ids.toArray());
+        java.util.Map<Long,String> machineModels = new java.util.HashMap<>();
+        jdbc.query("SELECT product_id,product_name,machine_model FROM product WHERE product_id IN ("+marks(ids.size())+")",
+                rs->{names.put(rs.getLong(1),rs.getString(2));machineModels.put(rs.getLong(1),rs.getString(3));},ids.toArray());
         for (var value : values) {
             if (!value.hasNonNull("productId")) continue;
-            String name = names.get(value.path("productId").asLong());
+            long productId = value.path("productId").asLong();
+            String name = names.get(productId);
             if (name != null) value.put("productName", name);
-            if (!value.hasNonNull("machineType") || value.path("machineType").asText().isBlank()) value.put("machineType", name == null ? "" : name);
+            if (!value.hasNonNull("machineType") || value.path("machineType").asText().isBlank()) {
+                String machineModel = machineModels.get(productId);
+                value.put("machineType", machineModel == null ? "" : machineModel);
+            }
         }
     }
 
