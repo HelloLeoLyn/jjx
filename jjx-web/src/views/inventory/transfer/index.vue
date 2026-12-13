@@ -169,6 +169,34 @@
       </template>
     </el-dialog>
 
+    <!-- 确认调入 · 目标格格内序号（dev-20261213-017） -->
+    <el-dialog v-model="inSlotVisible" title="确认调入 · 目标格格内序号" width="900px" destroy-on-close>
+      <el-alert
+        title="格内序号 1-99 只做找货标识，同格唯一；不写库存流水、不改批次与成本。留空则按目标格最小空闲号顺延取号。"
+        type="info"
+        :closable="false"
+        show-icon
+      />
+      <el-table :data="inSlotRows" border size="small" style="margin-top: 12px" max-height="420">
+        <el-table-column prop="materialCode" label="物料编码" width="120" />
+        <el-table-column prop="materialName" label="物料名称" min-width="150" show-overflow-tooltip />
+        <el-table-column prop="batchNo" label="批次" width="140" />
+        <el-table-column prop="quantity" label="调入数量" width="100" align="right" />
+        <el-table-column label="目标格已用序号" width="140" align="center">
+          <template #default="{ row }">{{ row.usedSlots?.length ? row.usedSlots.join('、') : '无' }}</template>
+        </el-table-column>
+        <el-table-column label="本次序号" width="120" align="center">
+          <template #default="{ row }">
+            <el-input-number v-model="row.slotNo" :min="1" :max="99" :controls="false" style="width: 80px" />
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="inSlotVisible = false">取消</el-button>
+        <el-button type="primary" :loading="inSlotSubmitting" @click="submitConfirmIn">确认调入</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 详情抽屉 -->
     <el-drawer v-model="detailVisible" title="调拨单详情" size="640px">
       <template v-if="currentDetail">
@@ -215,6 +243,7 @@ import { warehouseApi } from '@/api/inventory/warehouse'
 import { TransferOrderStatusEnum, LocationStatusEnum } from '@/enums/inventory'
 import type { LocationNode, LocationBatch } from '@/types/inventory/location'
 import { formatCurrency, formatNumber } from '@/utils/format'
+import { firstSlotConflict } from '@/utils/inventorySlot'
 
 // 查询参数
 const queryParams = reactive({
@@ -470,19 +499,57 @@ const handleConfirmOut = (row: TransferVO) => {
     .catch(() => {})
 }
 
-const handleConfirmIn = (row: TransferVO) => {
-  ElMessageBox.confirm(
-    `确认调入将增加目标仓库库存，确定对调拨单 ${row.transferNo} 确认调入吗？`,
-    '确认调入',
-    { type: 'warning' }
+/** 确认调入：先取后端预览（目标格已用序号 + 建议序号），允许逐行微调后再过账 */
+const inSlotVisible = ref(false)
+const inSlotSubmitting = ref(false)
+const inSlotTransferId = ref('')
+const inSlotRows = ref<Array<{
+  transferItemId: string
+  toLocationId?: string
+  materialCode?: string
+  materialName?: string
+  batchNo?: string
+  quantity?: number
+  usedSlots?: number[]
+  slotNo?: number | null
+}>>([])
+
+const handleConfirmIn = async (row: TransferVO) => {
+  try {
+    const res = await transferApi.slotPreview(row.transferId)
+    inSlotRows.value = (res.data || []).map((item) => ({ ...item, slotNo: item.suggestedSlot ?? undefined }))
+    inSlotTransferId.value = row.transferId
+    inSlotVisible.value = true
+  } catch (error) {
+    console.error('读取调入取号预览失败:', error)
+    ElMessage.error('读取调入取号预览失败')
+  }
+}
+
+const submitConfirmIn = async () => {
+  const usedByLocation: Record<string, number[]> = {}
+  inSlotRows.value.forEach((item) => { usedByLocation[String(item.toLocationId)] = item.usedSlots || [] })
+  const conflict = firstSlotConflict(
+    inSlotRows.value.map((item) => ({ locationId: item.toLocationId, slotNo: item.slotNo })),
+    usedByLocation
   )
-    .then(async () => {
-      const result = await transferApi.confirmIn(row.transferId)
-      if (result.data !== true) { ElMessage.warning('单据状态已变化，本次未执行；请刷新后核对'); getList(); return }
-      ElMessage.success('调入确认成功')
+  if (conflict) { ElMessage.warning(conflict); return }
+  inSlotSubmitting.value = true
+  try {
+    const slots = inSlotRows.value.map((item) => ({ transferItemId: item.transferItemId, slotNo: item.slotNo ?? null }))
+    const result = await transferApi.confirmIn(inSlotTransferId.value, slots)
+    if (result.data !== true) {
+      ElMessage.warning('单据状态已变化，本次未执行；请刷新后核对')
+      inSlotVisible.value = false
       getList()
-    })
-    .catch(() => {})
+      return
+    }
+    ElMessage.success('调入确认成功，目标格格内序号已生成')
+    inSlotVisible.value = false
+    getList()
+  } finally {
+    inSlotSubmitting.value = false
+  }
 }
 
 const handleCancel = (row: TransferVO) => {

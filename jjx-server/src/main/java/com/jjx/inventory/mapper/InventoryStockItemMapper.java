@@ -118,4 +118,8 @@ public interface InventoryStockItemMapper extends BaseMapper<InventoryStockItem>
     @Select("SELECT * FROM inventory_stock_item WHERE inventory_item_id = #{inventoryItemId} AND status = 1 " +
             "AND reserved_quantity > 0 ORDER BY expiry_date ASC, last_inbound_time ASC FOR UPDATE")
     List<InventoryStockItem> selectFIFOReservedByInventoryItemForUpdate(@Param("inventoryItemId") Long inventoryItemId);
+
+    /** 格内序号释放（dev-20261213-017）：只改找货元数据，不动数量/成本/流水。 */
+    @Update("UPDATE inventory_stock_item SET slot_no = NULL WHERE item_id = #{itemId} AND slot_no IS NOT NULL")
+    int clearSlotNo(@Param("itemId") Long itemId);
 }

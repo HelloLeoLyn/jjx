@@ -50,6 +50,9 @@ public class StockItemVO {
     /** 库位名称 */
     private String locationName;
 
+    /** 格内序号 1-99（仅找货标识，展示为「库位名称-序号」；空=未编号） */
+    private Integer slotNo;
+
     /** 批次号 */
     private String batchNo;
     private Long iqcBatchId;

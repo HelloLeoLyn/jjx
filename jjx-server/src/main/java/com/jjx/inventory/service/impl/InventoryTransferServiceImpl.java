@@ -59,6 +59,11 @@ public class InventoryTransferServiceImpl extends ServiceImpl<InventoryTransferO
     private final InventoryWarehouseMapper transferWarehouseMapper;
     private final InventoryStorageLocationMapper transferLocationMapper;
 
+    /** 格内序号（dev-20261213-017）；setter 注入保持既有构造签名。 */
+    private com.jjx.inventory.service.impl.InventorySlotNoService slotNos;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSlotNos(com.jjx.inventory.service.impl.InventorySlotNoService slotNos) { this.slotNos = slotNos; }
+
     /**
      * Transfer类事件统一发布（2026-09-21 dev-20260921-013 库存批 2/3）：
      * 手写 payload，bizNo 取调拨单号（原注解 bizId 只能带内部编号）。
@@ -298,9 +303,26 @@ public class InventoryTransferServiceImpl extends ServiceImpl<InventoryTransferO
     @Override
     @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public boolean confirmIn(Long transferId, Long operatorId, String operatorName) {
+        return confirmIn(transferId, operatorId, operatorName, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public boolean confirmIn(Long transferId, Long operatorId, String operatorName,
+                             java.util.Map<Long, Integer> slotByItem) {
         var order = transferStocks.lockOrder(transferId);
         if (!InventoryOrderStatusEnum.OUT_CONFIRM.getValue().equals(order.getOrderStatus())) return false;
-        for (var item : requiredItems(transferId)) transferStocks.in(order, item, operatorId, operatorName, false);
+        var items = requiredItems(transferId);
+        if (slotByItem != null && !slotByItem.isEmpty()) {
+            var ids = items.stream().map(InventoryTransferItem::getItemId)
+                    .collect(java.util.stream.Collectors.toSet());
+            for (var entry : slotByItem.entrySet()) {
+                if (!ids.contains(entry.getKey())) throw new BusinessException("格内序号与调拨明细不匹配");
+                requireSlotNos().requireValid(entry.getValue());
+            }
+        }
+        for (var item : items) transferStocks.in(order, item, operatorId, operatorName, false,
+                slotByItem == null ? null : slotByItem.get(item.getItemId()));
         if (transferOrderMapper.confirmIn(transferId, operatorName, InventoryOrderStatusEnum.OUT_CONFIRM.getValue(),
                 InventoryOrderStatusEnum.COMPLETED.getValue()) != 1) throw new BusinessException("调拨状态已变化，入库事务已回滚");
         publishTransferEvent("inventory.transfer.confirmed_in", transferId);
@@ -320,6 +342,42 @@ public class InventoryTransferServiceImpl extends ServiceImpl<InventoryTransferO
         order.setOrderStatus(InventoryOrderStatusEnum.CANCELLED.getValue()); order.setRemark(reason);
         saveTransition(order, "inventory.transfer.cancelled");
         return true;
+    }
+
+    @Override
+    public List<java.util.Map<String, Object>> slotPreview(Long transferId) {
+        var order = transferOrderMapper.selectById(transferId);
+        if (order == null) throw new BusinessException("调拨单不存在");
+        var slotNo = requireSlotNos();
+        var usedByLocation = new java.util.HashMap<Long, java.util.TreeSet<Integer>>();
+        List<java.util.Map<String, Object>> result = new ArrayList<>();
+        for (var item : transferItemMapper.selectByTransferId(transferId)) {
+            Long location = item.getToLocationId() != null ? item.getToLocationId() : order.getToLocationId();
+            var used = location == null ? new java.util.TreeSet<Integer>()
+                    : usedByLocation.computeIfAbsent(location, key -> slotNo.usedSlots(key, null));
+            Integer suggested = null;
+            for (int i = 1; i <= 99; i++) {
+                if (!used.contains(i)) { suggested = i; break; }
+            }
+            if (suggested != null) used.add(suggested);
+            var row = new java.util.LinkedHashMap<String, Object>();
+            row.put("transferItemId", item.getItemId());
+            row.put("sourceStockItemId", item.getSourceStockItemId());
+            row.put("materialCode", item.getMaterialCode());
+            row.put("materialName", item.getMaterialName());
+            row.put("batchNo", item.getBatchNo());
+            row.put("quantity", item.getOutQuantity() == null ? item.getQuantity() : item.getOutQuantity());
+            row.put("toLocationId", location);
+            row.put("suggestedSlot", suggested);
+            row.put("usedSlots", new ArrayList<>(slotNo.usedSlots(location, null)));
+            result.add(row);
+        }
+        return result;
+    }
+
+    private com.jjx.inventory.service.impl.InventorySlotNoService requireSlotNos() {
+        if (slotNos == null) throw new BusinessException("格内序号服务不可用");
+        return slotNos;
     }
 
     private List<InventoryTransferItem> requiredItems(Long id) {

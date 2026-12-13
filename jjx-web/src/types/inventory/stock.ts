@@ -103,6 +103,8 @@ export interface StockItemVO {
   locationId: string
   locationCode: string
   locationName: string
+  /** 格内序号 1-99（dev-20261213-017）：仅找货标识，展示为「库位名称-序号」；空=未编号 */
+  slotNo?: number | null
   batchNo: string
   productionDate?: string
   expiryDate?: string
@@ -122,6 +124,16 @@ export interface StockItemVO {
    */
   receivedQuantity?: number
   issuedQuantity?: number
+}
+
+/** 库位格内序号占用（dev-20261213-017） */
+export interface SlotOccupancy {
+  slotNo: number
+  itemId: string
+  materialCode?: string
+  materialName?: string
+  batchNo?: string
+  quantity?: number
 }
 
 /** 批次收发存汇总（流水派生：入库合计/出库合计/结存） */

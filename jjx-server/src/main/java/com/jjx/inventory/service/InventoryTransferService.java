@@ -55,6 +55,18 @@ public interface InventoryTransferService extends IService<InventoryTransferOrde
     boolean confirmIn(Long transferId, Long operatorId, String operatorName);
 
     /**
+     * 调入确认（dev-20261213-017）：可按明细指定目标格格内序号；
+     * 未指定的行按目标格最小空闲号顺延取号。
+     */
+    boolean confirmIn(Long transferId, Long operatorId, String operatorName,
+                      java.util.Map<Long, Integer> slotByItem);
+
+    /**
+     * 调入取号预览（只读）：目标格已用序号与建议序号，供确认调入弹窗展示/微调。
+     */
+    java.util.List<java.util.Map<String, Object>> slotPreview(Long transferId);
+
+    /**
      * 取消调拨单
      */
     boolean cancel(Long transferId, String reason);

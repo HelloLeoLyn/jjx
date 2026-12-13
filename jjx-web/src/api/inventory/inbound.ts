@@ -108,7 +108,11 @@ export const inboundApi = {
     inboundId: string,
     operatorId: string,
     operatorName: string,
-    data?: { locationId?: number; items?: Array<{ itemId: number; locationId: number }> }
+    data?: {
+      locationId?: number
+      /** slotNo：格内序号 1-99（dev-20261213-017），空=不编号 */
+      items?: Array<{ itemId: number; locationId: number; slotNo?: number }>
+    }
   ) {
     return request.post<R<boolean>>(`/inventory/inbound/confirm/${inboundId}`, data, {
       params: { operatorId, operatorName },

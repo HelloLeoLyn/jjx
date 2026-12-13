@@ -33,6 +33,11 @@ public class InventoryTransferStockService {
     private final ObjectMapper json;
     private final com.jjx.system.mapper.SysOperLogMapper audit;
 
+    /** 格内序号（dev-20261213-017）；setter 注入保持既有构造签名（测试可直接构造 10 参）。 */
+    private com.jjx.inventory.service.impl.InventorySlotNoService slotNos;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSlotNos(com.jjx.inventory.service.impl.InventorySlotNoService slotNos) { this.slotNos = slotNos; }
+
     public record Snapshot(InventoryStockItem stock, Long lotId) { }
 
     public void lockWarehouses(Long from, Long to) {
@@ -126,6 +131,12 @@ public class InventoryTransferStockService {
     }
 
     public void in(InventoryTransferOrder order, InventoryTransferItem line, Long operator, String name, boolean cancel) {
+        in(order, line, operator, name, cancel, null);
+    }
+
+    /** 调入过账；requestedSlot 为空时按目标格最小空闲号取号，源格序号随调出释放。 */
+    public void in(InventoryTransferOrder order, InventoryTransferItem line, Long operator, String name, boolean cancel,
+                   Integer requestedSlot) {
         var snapshot = snapshot(line);
         Long warehouse = cancel ? order.getFromWarehouseId() : order.getToWarehouseId();
         Long location = cancel ? line.getFromLocationId() : line.getToLocationId();
@@ -134,12 +145,23 @@ public class InventoryTransferStockService {
         if (quantity == null || quantity.signum() <= 0 || value(line.getInQuantity()).signum() != 0)
             throw new BusinessException("移库实际出入数量异常，不能再次入账");
         var destination = destination(snapshot, warehouse, location);
+        boolean created = destination.getItemId() == null;
+        if (created) {
+            // 移库到目标格重新取号：目标格最小空闲号，与同格其它批次不重号。
+            destination.setSlotNo(reserve(location, requestedSlot));
+        } else if (requestedSlot != null) {
+            if (slotNos == null) throw new BusinessException("格内序号服务不可用");
+            slotNos.applyRequested(destination, location, requestedSlot);
+        }
         var tx = transaction(order, line, snapshot, TransactionTypeEnum.TRANSFER_IN, operator, name);
         if (cancel) tx.setRemark("移库取消，按实际出库量和冻结来源回补");
         mutations.applyDelta(destination, quantity, tx);
         if (!cancel) {
             line.setInQuantity(quantity); line.setStatus(TransferItemStatusEnum.COMPLETED.getValue());
             if (lines.updateById(line) != 1) throw new BusinessException("保存移库入库数量失败");
+        } else if (slotNos != null && snapshot.stock().getSlotNo() != null) {
+            // 取消回补：调出时源格序号已释放，回补回原位；原位已被占用则保持不编号。
+            slotNos.restore(destination, snapshot.stock().getSlotNo());
         }
         audit(order, line, operator, name, cancel ? "取消回补" : "确认调入");
     }
@@ -179,12 +201,23 @@ public class InventoryTransferStockService {
         var result = new InventoryStockItem(); BeanUtils.copyProperties(source, result);
         result.setItemId(null); result.setWarehouseId(warehouse); result.setLocationId(location);
         result.setLineageKey(rootKey(source)); result.setQuantity(BigDecimal.ZERO); result.setReservedQuantity(BigDecimal.ZERO);
+        result.setSlotNo(null);
         result.setCreateTime(null); result.setUpdateTime(null);
         result.setLastInboundTime(null); result.setLastOutboundTime(null);
         // 同一来源键若已经存在但属性已变化，不能覆盖来源或借唯一键合并。
         if (candidates.stream().anyMatch(row -> Objects.equals(rootKey(source), row.getLineageKey()) && Objects.equals(source.getRollNo(), row.getRollNo())))
             throw new BusinessException("目标位置已有同来源但属性不同的库存，请先核对来源和计量依据");
         return result;
+    }
+
+    /** 目标格取号：人工指定须校验同格唯一，否则顺延最小空闲号。 */
+    private Integer reserve(Long location, Integer requestedSlot) {
+        if (slotNos == null) {
+            if (requestedSlot != null) throw new BusinessException("格内序号服务不可用");
+            return null;
+        }
+        return requestedSlot != null ? slotNos.requireFree(location, requestedSlot, null)
+                : slotNos.nextFree(location, null);
     }
 
     private String rootKey(InventoryStockItem row) {

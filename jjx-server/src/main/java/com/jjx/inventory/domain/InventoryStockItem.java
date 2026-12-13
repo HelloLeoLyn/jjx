@@ -24,6 +24,12 @@ public class InventoryStockItem implements Serializable {
     /** 本批/本次计量参数快照；数量结存仍由流水唯一派生。 */
     private String measurementSnapshot;
 
+    /**
+     * 格内序号 1-99（dev-20261213-017）：仅找货标识，展示为「库位路径-序号」。
+     * 不写库存流水、不进批次号、不参与先进先出与成本；空=未编号（旧数据不回填）；同格唯一。
+     */
+    private Integer slotNo;
+
 
     @Serial
     private static final long serialVersionUID = 1L;

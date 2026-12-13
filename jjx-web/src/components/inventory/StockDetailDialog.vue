@@ -111,8 +111,8 @@
         <el-table-column v-if="!isInk" label="原始尺寸" width="160"><template #default="{ row }">{{ row.rollNo ? `${row.rollWidthMm}mm × ${row.originalRollLengthM}m` : '-' }}</template></el-table-column>
         <el-table-column v-if="!isInk" label="剩余长度(m)" width="120"><template #default="{ row }">{{ row.rollNo ? row.remainingRollLengthM : '-' }}<el-tag v-if="row.partialRoll" size="small" type="warning">余卷</el-tag></template></el-table-column>
         <el-table-column label="仓库" prop="warehouseName" width="100" />
-        <el-table-column label="库位" width="100">
-          <template #default="{ row }">{{ row.locationName || '-' }}</template>
+        <el-table-column label="库位（含格内序号）" width="170">
+          <template #default="{ row }">{{ locationText(row) }}</template>
         </el-table-column>
         <!-- 收发存三栏：入库/已出库为流水派生，结存=quantity -->
         <el-table-column label="入库数量" width="100" align="right">
@@ -170,6 +170,7 @@
               @click="openFlow(row)"
             >变动流水</el-button>
             <span v-else class="no-perm">-</span>
+            <el-button v-if="canEditSlot && !isExhausted(row)" link type="primary" size="small" @click="editSlot(row)">编格内序号</el-button>
             <el-button v-if="row.rollNo && row.lastOutboundItemId && isExhausted(row) && canReturnRoll" link type="primary" size="small" @click="returnRow = row; returnVisible = true">余卷退料</el-button>
           </template>
         </el-table-column>
@@ -224,6 +225,7 @@ import { stockApi } from '@/api/inventory/stock'
 import { warehouseApi } from '@/api/inventory/warehouse'
 import { locationApi } from '@/api/inventory/location'
 import { formatCurrency } from '@/utils/format'
+import { slotLabel } from '@/utils/inventorySlot'
 import { useUserStore } from '@/store/modules/user'
 import { StockItemStatusEnum } from '@/enums/inventory/StockItemEnum'
 import type {
@@ -274,6 +276,25 @@ const reverseFlow = async (row: RollFlow) => {
   await refreshAll(); await getMaterialSummary()
 }
 const canViewFlow = computed(() => userStore.hasPermission('inventory:transaction:view'))
+/** 格内序号沿用入库编辑权限（不新增权限点，dev-20261213-017） */
+const canEditSlot = computed(() => userStore.hasPermission('inventory:inbound:edit'))
+/** 展示口径：库位路径-序号（口径见 utils/inventorySlot）；未编号只显示库位 */
+function locationText(row: StockItemVO): string {
+  return slotLabel(row.locationName, row.slotNo)
+}
+async function editSlot(row: StockItemVO) {
+  const { value } = await ElMessageBox.prompt(
+    `格内序号 1-99，仅做找货标识（不进流水/批次/成本）；当前：${row.slotNo ?? '未编号'}；留空=清除`,
+    '编格内序号',
+    {
+      inputValue: row.slotNo ? String(row.slotNo) : '',
+      inputValidator: (input) => !input || /^([1-9]|[1-9][0-9])$/.test(String(input).trim()) || '请输入 1-99 的整数，留空清除',
+    }
+  )
+  await stockItemApi.updateSlotNo(String(row.itemId), value ? Number(value) : null)
+  ElMessage.success('格内序号已更新')
+  await getList()
+}
 
 const dialogVisible = ref(props.visible)
 watch(

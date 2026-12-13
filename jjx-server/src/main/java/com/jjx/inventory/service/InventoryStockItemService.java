@@ -30,4 +30,15 @@ public interface InventoryStockItemService {
      * 根据物料ID和仓库ID查询生效明细
      */
     List<StockItemVO> getByMaterialAndWarehouse(Long materialId, Long warehouseId);
+
+    /**
+     * 设置/清除格内序号（dev-20261213-017）：1-99、同格唯一；只改找货元数据，
+     * 不动数量/成本/流水；旧数据不回填。
+     */
+    void updateSlotNo(Long itemId, Integer slotNo);
+
+    /**
+     * 该库位已占用的格内序号与所在批次（入库/移库选号时展示）。
+     */
+    List<java.util.Map<String, Object>> locationSlots(Long locationId);
 }

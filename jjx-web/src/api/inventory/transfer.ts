@@ -71,6 +71,19 @@ export interface TransferVO {
   items?: TransferItemVO[]
 }
 
+// 调入取号预览行（dev-20261213-017）
+export interface TransferSlotPreview {
+  transferItemId: string
+  sourceStockItemId?: string
+  materialCode?: string
+  materialName?: string
+  batchNo?: string
+  quantity?: number
+  toLocationId?: string
+  suggestedSlot?: number | null
+  usedSlots?: number[]
+}
+
 // 调拨单API
 export const transferApi = {
   locations(warehouseId: string) {
@@ -118,9 +131,14 @@ export const transferApi = {
     return request.post<R<boolean>>(`/inventory/transfer/confirm-out/${transferId}`)
   },
 
-  // 确认调入（增加目标仓库库存）
-  confirmIn(transferId: string) {
-    return request.post<R<boolean>>(`/inventory/transfer/confirm-in/${transferId}`)
+  // 确认调入（增加目标仓库库存）；slots 可逐行指定目标格格内序号，空则由后端顺延取号
+  confirmIn(transferId: string, slots?: Array<{ transferItemId: string; slotNo: number | null }>) {
+    return request.post<R<boolean>>(`/inventory/transfer/confirm-in/${transferId}`, slots)
+  },
+
+  // 调入取号预览（目标格已用序号 + 建议序号）
+  slotPreview(transferId: string) {
+    return request.get<R<TransferSlotPreview[]>>(`/inventory/transfer/${transferId}/slot-preview`)
   },
 
   // 取消

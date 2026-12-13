@@ -8,7 +8,7 @@
     @update:model-value="emit('update:visible', $event)"
   >
     <el-alert
-      title="确认入库后库存落到所选库位；每行明细都必须选库位，允许同一物料分放多个库位。"
+      title="确认入库后库存落到所选库位；每行明细都必须选库位，允许同一物料分放多个库位。格内序号 1-99 可留空（不编号），只做找货标识，不进流水/批次/成本。"
       type="info"
       :closable="false"
       show-icon
@@ -49,7 +49,7 @@
       <el-table-column prop="batchNo" label="批次/卷" min-width="130" />
       <el-table-column label="入库库位" min-width="220">
         <template #default="{ row }">
-          <el-select v-model="row.locationId" filterable placeholder="请选择库位" style="width: 100%">
+          <el-select v-model="row.locationId" filterable placeholder="请选择库位" style="width: 100%" @change="refreshSlotUse(row.locationId)">
             <el-option
               v-for="loc in locationsOf(row.warehouseId)"
               :key="loc.locationId"
@@ -58,6 +58,14 @@
             />
           </el-select>
         </template>
+      </el-table-column>
+      <el-table-column label="格内序号" width="110" align="center">
+        <template #default="{ row }">
+          <el-input-number v-model="row.slotNo" :min="1" :max="99" :controls="false" placeholder="1-99" style="width: 80px" />
+        </template>
+      </el-table-column>
+      <el-table-column label="该格已用序号" width="130" align="center">
+        <template #default="{ row }">{{ usedText(row.locationId) }}</template>
       </el-table-column>
     </el-table>
     <template #footer>
@@ -72,9 +80,12 @@
 <script setup lang="ts">
 /** 确认入库专用弹窗（dev-20261125-002）：按明细行选库位，支持同一物料多库位。 */
 import { computed, reactive, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { inboundApi } from '@/api/inventory/inbound'
 import { locationApi } from '@/api/inventory/location'
+import { stockItemApi } from '@/api/inventory/stockItem'
 import type { InventoryStorageLocation } from '@/types/inventory/location'
+import { firstSlotConflict } from '@/utils/inventorySlot'
 
 export interface ConfirmTarget {
   inboundId: string | number
@@ -92,6 +103,8 @@ interface ConfirmRow {
   materialName?: string
   batchNo?: string
   locationId?: number
+  /** 格内序号 1-99（dev-20261213-017）：空=不编号 */
+  slotNo?: number
 }
 
 const props = withDefaults(
@@ -100,11 +113,30 @@ const props = withDefaults(
 )
 const emit = defineEmits<{
   (e: 'update:visible', value: boolean): void
-  (e: 'confirm', selections: Array<{ inboundId: string; items: Array<{ itemId: number; locationId: number }> }>): void
+  (
+    e: 'confirm',
+    selections: Array<{ inboundId: string; items: Array<{ itemId: number; locationId: number; slotNo?: number }> }>
+  ): void
 }>()
 
 const loading = ref(false)
 const rows = ref<ConfirmRow[]>([])
+/** 库位 → 已占用格内序号（选号提示，避免撞号；后端仍以唯一键兜底） */
+const slotUse = reactive<Record<number, number[]>>({})
+async function refreshSlotUse(locationId?: number) {
+  if (!locationId) return
+  try {
+    const res = await stockItemApi.locationSlots(String(locationId))
+    slotUse[locationId] = (res.data || []).map((row) => Number(row.slotNo)).filter((value) => value >= 1)
+  } catch {
+    slotUse[locationId] = []
+  }
+}
+function usedText(locationId?: number): string {
+  if (!locationId) return '-'
+  const used = slotUse[locationId]
+  return used && used.length ? used.join('、') : '无'
+}
 const bulkLocationId = ref<number>()
 const tableRef = ref<any>()
 const selectedRows = ref<ConfirmRow[]>([])
@@ -161,6 +193,7 @@ watch(
     if (!visible) return
     loading.value = true
     rows.value = []
+    Object.keys(slotUse).forEach((key) => delete slotUse[Number(key)])
     try {
       for (const order of props.orders || []) {
         await loadLocations(order.warehouseId)
@@ -181,6 +214,7 @@ watch(
             locationId: auto,
           })
         }
+        if (auto) await refreshSlotUse(auto)
       }
     } finally {
       loading.value = false
@@ -193,10 +227,16 @@ const allSelected = computed(() => rows.value.length > 0 && rows.value.every((ro
 
 function submit() {
   if (!allSelected.value) return
-  const grouped = new Map<string, Array<{ itemId: number; locationId: number }>>()
+  const conflict = firstSlotConflict(rows.value, slotUse)
+  if (conflict) {
+    ElMessage.warning(conflict)
+    return
+  }
+  const grouped = new Map<string, Array<{ itemId: number; locationId: number; slotNo?: number }>>()
   for (const row of rows.value) {
+    const slotNo = row.slotNo == null ? undefined : Number(row.slotNo)
     const list = grouped.get(row.inboundId) || []
-    list.push({ itemId: row.itemId, locationId: Number(row.locationId) })
+    list.push({ itemId: row.itemId, locationId: Number(row.locationId), slotNo })
     grouped.set(row.inboundId, list)
   }
   emit(

@@ -12,6 +12,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -71,5 +73,36 @@ public class InventoryStockItemController {
             @PathVariable Long materialId,
             @PathVariable Long warehouseId) {
         return Result.success(stockItemService.getByMaterialAndWarehouse(materialId, warehouseId));
+    }
+
+    /**
+     * 该库位已占用的格内序号（dev-20261213-017）：入库确认/移库选号时提示 1-99 已用号。
+     */
+    @GetMapping("/location/{locationId}/slots")
+    @Operation(summary = "库位已占用的格内序号")
+    @SaCheckPermission("inventory:stock:view")
+    public Result<List<Map<String, Object>>> locationSlots(@PathVariable Long locationId) {
+        return Result.success(stockItemService.locationSlots(locationId));
+    }
+
+    /**
+     * 设置/清除格内序号（1-99，同格唯一）：只改找货标识，不动数量/成本/流水；
+     * 沿用入库编辑权限，避免新增权限点。
+     */
+    @PutMapping("/{itemId}/slot-no")
+    @Operation(summary = "设置或清除库存批次的格内序号")
+    @SaCheckPermission("inventory:inbound:edit")
+    public Result<Boolean> updateSlotNo(@PathVariable Long itemId, @RequestBody Map<String, Object> body) {
+        Object raw = body == null ? null : body.get("slotNo");
+        Integer slotNo = null;
+        if (raw != null && !String.valueOf(raw).isBlank()) {
+            try {
+                slotNo = Integer.valueOf(String.valueOf(raw).trim());
+            } catch (NumberFormatException e) {
+                throw new com.jjx.common.exception.BusinessException("格内序号须为 1-99 的整数");
+            }
+        }
+        stockItemService.updateSlotNo(itemId, slotNo);
+        return Result.success(true);
     }
 }

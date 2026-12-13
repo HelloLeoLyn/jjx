@@ -16,5 +16,7 @@ public class InboundConfirmDTO {
     public static class ItemLocation {
         private Long itemId;
         private Long locationId;
+        /** 格内序号 1-99（dev-20261213-017）；空=不编号，仅找货标识，不进流水/批次/成本。 */
+        private Integer slotNo;
     }
 }

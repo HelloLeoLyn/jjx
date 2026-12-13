@@ -133,6 +133,13 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
     private final com.jjx.quality.mapper.QualityNcrActionMapper qualityNcrActionMapper;
     private final com.jjx.quality.mapper.QualityLotItemMapper qualityLotItemMapper;
 
+    /** 格内序号（dev-20261213-017）：确认入库按明细可选编号；setter 注入保持既有构造签名。 */
+    private com.jjx.inventory.service.impl.InventorySlotNoService slotNoService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSlotNoService(com.jjx.inventory.service.impl.InventorySlotNoService slotNoService) {
+        this.slotNoService = slotNoService;
+    }
+
     /** 入库流水提交与需求的在途→批次预留转换同事务；禁止过账成功但预留失败。 */
     private void transferRequirementSupply(InventoryInboundOrder order, InventoryInboundItem item,
             InventoryStockItem stock, BigDecimal quantity) {
@@ -489,12 +496,18 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
             return false;
         }
         // dev-20261125-002：人工确认入库必须选库位（支持按明细行），库位必须属于本单仓库；内部自动过账不强制。
+        java.util.Map<Long, Integer> itemSlots = new java.util.HashMap<>();
         if (requireLocation) {
             if (confirm == null) throw new BusinessException("请选择入库库位");
             java.util.Map<Long, Long> itemLocations = new java.util.HashMap<>();
             if (confirm.getItems() != null) {
                 for (com.jjx.inventory.dto.save.InboundConfirmDTO.ItemLocation entry : confirm.getItems()) {
-                    if (entry != null && entry.getItemId() != null) itemLocations.put(entry.getItemId(), entry.getLocationId());
+                    if (entry == null || entry.getItemId() == null) continue;
+                    itemLocations.put(entry.getItemId(), entry.getLocationId());
+                    if (entry.getSlotNo() == null) continue;
+                    if (slotNoService == null) throw new BusinessException("格内序号服务不可用");
+                    slotNoService.requireValid(entry.getSlotNo());
+                    itemSlots.put(entry.getItemId(), entry.getSlotNo());
                 }
             }
             java.util.Set<Long> usedLocations = new java.util.HashSet<>();
@@ -542,7 +555,7 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
                     })
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
         }
-        addStock(order, operatorId, operatorName, "确认入库");
+        addStock(order, operatorId, operatorName, "确认入库", itemSlots);
         if ("IQC_RELEASE".equals(order.getSourceType()) && order.getSourceId() != null) {
             completeIqcReleaseDisposition(order);
         }
@@ -2287,7 +2300,8 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
      * 执行入库加库存（DEV-651：库存操作统一由 confirm 调用）
      * 原 approve 中的加库存逻辑抽取，供 confirm 直接使用
      */
-    private void addStock(InventoryInboundOrder order, Long operatorId, String operatorName, String remark) {
+    private void addStock(InventoryInboundOrder order, Long operatorId, String operatorName, String remark,
+                          java.util.Map<Long, Integer> itemSlots) {
         List<InventoryInboundItem> items = inboundItemMapper.selectByInboundIdForUpdate(order.getInboundId());
         BigDecimal measuredAreaTotal = BigDecimal.ZERO;
         BigDecimal allowedAreaTotal = BigDecimal.ZERO;
@@ -2316,6 +2330,10 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
             BigDecimal postedQuantity = Objects.requireNonNullElse(item.getPostedQuantity(), BigDecimal.ZERO);
             BigDecimal quantityToPost = targetQuantity == null ? BigDecimal.ZERO : targetQuantity.subtract(postedQuantity);
             if (quantityToPost.compareTo(BigDecimal.ZERO) <= 0) continue;
+            Integer requestedSlot = itemSlots == null ? null : itemSlots.get(item.getItemId());
+            if (requestedSlot != null && (item.getRollNo() != null || item.getRollPlanJson() != null)) {
+                throw new BusinessException("卷材行不能在此编格内序号，请按卷收货后到库存明细编号");
+            }
 
             if (item.getRollNo() != null || item.getRollPlanJson() != null) {
                 List<InventoryStockItem> rolls = rollService.receiptStocks(order, item, quantityToPost);
@@ -2390,6 +2408,10 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
             if (existing != null) {
                 // 已有批次，增加数量
                 if (existing.getIqcBatchId() == null) existing.setIqcBatchId(item.getIqcBatchId());
+                if (requestedSlot != null) {
+                    if (slotNoService == null) throw new BusinessException("格内序号服务不可用");
+                    slotNoService.applyRequested(existing, existing.getLocationId(), requestedSlot);
+                }
             } else {
                 // 新建批次记录
                 InventoryStockItem newItem = new InventoryStockItem();
@@ -2407,6 +2429,11 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
                 newItem.setReservedQuantity(BigDecimal.ZERO);
                 newItem.setUnitCost(item.getUnitPrice());
                 newItem.setStatus(1);
+                if (requestedSlot != null) {
+                    if (slotNoService == null) throw new BusinessException("格内序号服务不可用");
+                    slotNoService.requireFree(newItem.getLocationId(), requestedSlot, null);
+                    newItem.setSlotNo(requestedSlot);
+                }
                 existing = newItem;
             }
 

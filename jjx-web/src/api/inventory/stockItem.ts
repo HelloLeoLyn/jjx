@@ -1,6 +1,6 @@
 import request from '@/utils/request'
 import type { PageResult, R } from '@/types'
-import type { StockItemQueryParams, StockItemVO, BatchFlowSummaryVO } from '@/types/inventory/stock'
+import type { StockItemQueryParams, StockItemVO, BatchFlowSummaryVO, SlotOccupancy } from '@/types/inventory/stock'
 
 // 库存批次明细API
 export const stockItemApi = {
@@ -36,6 +36,16 @@ export const stockItemApi = {
     return request.get<R<BatchFlowSummaryVO[]>>('/inventory/stock-item/batch-summary', {
       params: { inventoryItemId },
     })
+  },
+
+  /** 设置/清除格内序号（1-99，同格唯一；只改找货标识，不动数量/成本/流水） */
+  updateSlotNo(itemId: string, slotNo: number | null) {
+    return request.put<R<boolean>>(`/inventory/stock-item/${itemId}/slot-no`, { slotNo })
+  },
+
+  /** 该库位已占用的格内序号（入库/移库选号时提示） */
+  locationSlots(locationId: string) {
+    return request.get<R<SlotOccupancy[]>>(`/inventory/stock-item/location/${locationId}/slots`)
   },
 }
 

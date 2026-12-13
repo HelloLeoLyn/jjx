@@ -36,6 +36,13 @@ public class InventoryStockItemServiceImpl extends ServiceImpl<InventoryStockIte
     private final StockItemConverter stockItemConverter;
     private final com.jjx.inventory.location.LocationHierarchyPolicy locationPolicy;
 
+    /** 格内序号（dev-20261213-017）；setter 注入保持既有构造签名。 */
+    private com.jjx.inventory.service.impl.InventorySlotNoService slotNoService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSlotNoService(com.jjx.inventory.service.impl.InventorySlotNoService slotNoService) {
+        this.slotNoService = slotNoService;
+    }
+
     @Override
     public IPage<StockItemVO> page(StockItemQueryDTO query) {
         LambdaQueryWrapper<InventoryStockItem> wrapper = new LambdaQueryWrapper<>();
@@ -81,6 +88,34 @@ public class InventoryStockItemServiceImpl extends ServiceImpl<InventoryStockIte
         Page<StockItemVO> voPage = new Page<>(pageResult.getCurrent(), pageResult.getSize(), pageResult.getTotal());
         voPage.setRecords(voList);
         return voPage;
+    }
+
+    @Override
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    public void updateSlotNo(Long itemId, Integer slotNo) {
+        if (slotNoService == null) throw new com.jjx.common.exception.BusinessException("格内序号服务不可用");
+        InventoryStockItem row = stockItemMapper.selectByIdForUpdate(itemId);
+        if (row == null) throw new com.jjx.common.exception.BusinessException("库存批次不存在");
+        if (slotNo == null) {
+            if (row.getSlotNo() != null) stockItemMapper.clearSlotNo(itemId);
+            return;
+        }
+        Integer value = slotNoService.requireValid(slotNo);
+        if (row.getLocationId() == null)
+            throw new com.jjx.common.exception.BusinessException("该批次未登记库位，不能编格内序号");
+        if (!Integer.valueOf(1).equals(row.getStatus()) || row.getQuantity() == null
+                || row.getQuantity().signum() <= 0)
+            throw new com.jjx.common.exception.BusinessException("已用尽批次不占格内序号，请先入库再编号");
+        slotNoService.requireFree(row.getLocationId(), value, itemId);
+        stockItemMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<InventoryStockItem>()
+                .eq(InventoryStockItem::getItemId, itemId)
+                .set(InventoryStockItem::getSlotNo, value));
+    }
+
+    @Override
+    public List<java.util.Map<String, Object>> locationSlots(Long locationId) {
+        if (slotNoService == null) throw new com.jjx.common.exception.BusinessException("格内序号服务不可用");
+        return slotNoService.occupancy(locationId);
     }
 
     @Override

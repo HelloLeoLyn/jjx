@@ -125,6 +125,11 @@ public class InventoryStockMutationServiceImpl implements InventoryStockMutation
         } else {
             stockItemMapper.updateById(stock);
         }
+        // dev-20261213-017：0 结存行不再占用格内序号（序号仅找货标识，源格随移出/用尽自动释放）。
+        if (after.signum() == 0 && stock.getItemId() != null && stock.getSlotNo() != null) {
+            stockItemMapper.clearSlotNo(stock.getItemId());
+            stock.setSlotNo(null);
+        }
 
         stockMapper.refreshSummaryByInventoryItemId(stock.getInventoryItemId());
 

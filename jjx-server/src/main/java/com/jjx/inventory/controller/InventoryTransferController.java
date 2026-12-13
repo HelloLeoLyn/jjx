@@ -110,8 +110,32 @@ public class InventoryTransferController {
     @SaCheckPermission("inventory:transfer:approve")
     public Result<Boolean> confirmIn(@PathVariable Long transferId,
                                      @RequestParam(required = false) Long operatorId,
-                                     @RequestParam(required = false) String operatorName) {
-        return Result.success(transferService.confirmIn(transferId, SecurityUtils.getUserId(), SecurityUtils.getDisplayName()));
+                                     @RequestParam(required = false) String operatorName,
+                                     @RequestBody(required = false) List<Map<String, Object>> slots) {
+        java.util.Map<Long, Integer> slotByItem = null;
+        if (slots != null && !slots.isEmpty()) {
+            slotByItem = new java.util.HashMap<>();
+            for (var entry : slots) {
+                if (entry == null || entry.get("transferItemId") == null) continue;
+                Long itemId = Long.valueOf(String.valueOf(entry.get("transferItemId")));
+                Object raw = entry.get("slotNo");
+                slotByItem.put(itemId, raw == null || String.valueOf(raw).isBlank()
+                        ? null : Integer.valueOf(String.valueOf(raw).trim()));
+            }
+        }
+        return Result.success(transferService.confirmIn(transferId, SecurityUtils.getUserId(),
+                SecurityUtils.getDisplayName(), slotByItem));
+    }
+
+    /**
+     * 调入取号预览（dev-20261213-017）：按目标格现有占用给出每行建议格内序号，
+     * 确认调入可逐行微调；序号只是找货标识，不进流水、不进批次与成本。
+     */
+    @GetMapping("/{transferId}/slot-preview")
+    @Operation(summary = "调入取号预览")
+    @SaCheckPermission("inventory:transfer:approve")
+    public Result<List<Map<String, Object>>> slotPreview(@PathVariable Long transferId) {
+        return Result.success(transferService.slotPreview(transferId));
     }
 
     @PostMapping("/cancel/{transferId}")
