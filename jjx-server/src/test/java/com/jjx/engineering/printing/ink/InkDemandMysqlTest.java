@@ -9,6 +9,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import java.math.BigDecimal;
 import java.nio.file.*;
+import java.time.LocalDate;
 import java.util.*;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -25,7 +26,10 @@ class InkDemandMysqlTest {
         f=new InkBatchMysqlTest();f.setup();ledger=new InkLedgerRepository(f.jdbc);
         tx=new TransactionTemplate(new DataSourceTransactionManager(f.source));tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         Path root=Path.of(System.getProperty("user.dir")).toAbsolutePath();while(!Files.isDirectory(root.resolve("jjx-docs")))root=root.getParent();
-        String migration=Files.readString(root.resolve("jjx-docs/sql/migrations/505_ink_demand.sql"));
+        // 505 已执行并归档到 applied/；优先读待办目录，回退归档目录。
+        Path migrationFile=root.resolve("jjx-docs/sql/migrations/505_ink_demand.sql");
+        if(!Files.exists(migrationFile))migrationFile=root.resolve("jjx-docs/sql/migrations/applied/505_ink_demand.sql");
+        String migration=Files.readString(migrationFile);
         var blocks=Pattern.compile("CREATE TABLE IF NOT EXISTS ink_demand[^;]+;",Pattern.DOTALL).matcher(migration);int count=0;
         while(blocks.find()){String ddl=blocks.group().replace("CREATE TABLE IF NOT EXISTS","CREATE TEMPORARY TABLE").replaceAll("(?m)^\\s*CONSTRAINT fk_[^\\n]*\\n","");f.jdbc.execute(ddl);count++;}assertEquals(4,count);
         f.jdbc.execute("CREATE TEMPORARY TABLE production_order(order_id BIGINT PRIMARY KEY,order_no VARCHAR(64),order_type VARCHAR(24),order_status INT,work_spec_version_id BIGINT)");
@@ -35,7 +39,7 @@ class InkDemandMysqlTest {
         f.jdbc.update("INSERT INTO product_work_spec_item VALUES(8,'DOCSET_JSON',?)","{\"printingItems\":[{\"requirements\":{\"styles\":[{\"inkColor\":\"C2\"}]}}]}");
         f.jdbc.update("INSERT INTO sys_dict_item VALUES('engineering_color','C2',1,0,1)");
         query=new InkDemandQuery(f.jdbc,new InkLedgerQuery(f.jdbc),new InkKitService(f.query,f.json));
-        service=new InkDemandService(new InkDemandRepository(f.jdbc),query,new InkLedgerQuery(f.jdbc),ledger,f.jdbc,f.json);listener=new InkDemandLifecycle(service);
+        service=new InkDemandService(new InkDemandRepository(f.jdbc),query,new InkLedgerQuery(f.jdbc),ledger,f.service,f.jdbc,f.json);listener=new InkDemandLifecycle(service);
         f.ledger.setDemandEvents(event->{if(event instanceof InkDemandEvents.InboundPosted inbound)listener.inbound(inbound);});
     }
     @AfterEach void close(){if(f!=null)f.close();}
@@ -49,6 +53,28 @@ class InkDemandMysqlTest {
     void reserve(long line,long batch,String grams){action(()->service.reserve(line,new Reserve(batch,new BigDecimal(grams),key())));}
     long out(long batch,String grams){String key=key();action(()->f.ledger.writeOutbound(batch,11,"WO11",key,new BigDecimal(grams),"领用","ink-test"));return ledger.findByRequest(key).ledgerId();}
     void allocate(long line,long batch,long flow,String grams){action(()->service.allocate(line,new Allocate(batch,flow,new BigDecimal(grams),key())));}
+
+    // ===== 009 合并调墨/领用回填夹具 =====
+    InkBatchCommands.Save mixInput(String tank,String color,String grams){
+        BigDecimal weight=new BigDecimal(grams);
+        return new InkBatchCommands.Save(tank,color,"#000000","","",null,null,null,null,null,"溶剂","测试员",LocalDate.of(2026,12,2),weight,
+                InkBatchStatus.AVAILABLE,0,"合并调墨",List.of(new InkBatchCommands.Material(null,"原料一",weight)));
+    }
+    Map<String,Object> mix(String tank,String grams,List<Long> lines){return run(()->service.mixCreate(new MixCreate(mixInput(tank,"C1",grams),new Mix(key(),lines))));}
+    Map<String,Object> mix(String tank,String grams,List<Long> lines,String requestKey){return run(()->service.mixCreate(new MixCreate(mixInput(tank,"C1",grams),new Mix(requestKey,lines))));}
+    /** 第二条同色号需求：直接落库，绕过工单冻结色号校验（订单12冻结色号是C2）。 */
+    long orderDemand(long orderId,String color,String grams){
+        String request=key();
+        f.jdbc.update("INSERT INTO ink_demand(demand_no,source_type,source_id,source_no,nature,status,request_id,command_hash,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,?,NOW(3),NOW(3))",
+                "ID-T"+request.substring(0,8).toUpperCase(Locale.ROOT),Source.PRODUCTION_ORDER.name(),orderId,"WO"+orderId,Nature.CONSUME.name(),Status.OPEN.name(),request,request,"ink-test","ink-test");
+        long demandId=f.jdbc.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
+        f.jdbc.update("INSERT INTO ink_demand_line(demand_id,color_no,demand_grams) VALUES(?,?,?)",demandId,color,new BigDecimal(grams));
+        return demandId;
+    }
+    long lineOf(long demandId){return f.jdbc.queryForObject("SELECT line_id FROM ink_demand_line WHERE demand_id=?",Long.class,demandId);}
+    String statusOf(long demandId){return Objects.toString(query.detail(demandId).get("status"),"");}
+    int count(String sql,Object... args){Integer value=f.jdbc.queryForObject(sql,Integer.class,args);return value==null?0:value;}
+
     @Test void frozenOrderColorsAreAuthoritativeAndUnregisteredOrCancelledOrdersAreRejected() {
         assertEquals(Set.of("C1"),query.orderColors(11));var d=demand(Nature.CONSUME,Source.PRODUCTION_ORDER,BigDecimal.TEN);
         assertEquals("WO11",d.get("sourceNo"));assertEquals("C1",InkDemandQuery.lines(d).getFirst().get("colorNo"));
@@ -147,5 +173,102 @@ class InkDemandMysqlTest {
         assertEquals(Status.COMPLETED.name(),query.detail(id(a)).get("status"));assertEquals(Status.COMPLETED.name(),query.detail(id(b)).get("status"));
         assertThrows(BusinessException.class,()->action(()->service.allocate(line(c),new Allocate(batch,null,BigDecimal.ONE,key()))));
         assertEquals(1,f.jdbc.queryForObject("SELECT COUNT(*) FROM ink_ledger",Integer.class));assertEquals(2,f.jdbc.queryForObject("SELECT COUNT(*) FROM ink_demand_allocation",Integer.class));
+    }
+
+    // ===== 009：合并调墨 + 领用回填 =====
+    @Test void mergedMixWritesOneInboundPlansBothDemandsAndBackfillsOnUsage() {
+        var a=demand(Nature.CONSUME,Source.PRODUCTION_ORDER,new BigDecimal("2"));long lineA=line(a);
+        long demandB=orderDemand(12,"C1","1");long lineB=lineOf(demandB);
+        var plan=run(()->service.mixPlan(new MixPlan(List.of(lineA,lineB))));
+        assertEquals("C1",plan.get("colorNo"));assertEquals(0,new BigDecimal("3").compareTo(decimal(plan,"suggestedGrams")));
+        var mixed=mix("T2","3",List.of(lineA,lineB));
+        long batch=((Number)mixed.get("batchId")).longValue();
+        assertEquals(1,count("SELECT COUNT(*) FROM ink_batch"));assertEquals(1,count("SELECT COUNT(*) FROM ink_ledger WHERE transaction_type='IN' AND batch_id=?",batch));
+        assertEquals(2,count("SELECT COUNT(*) FROM ink_demand_allocation WHERE batch_id=? AND status='PLANNED'",batch));
+        // 实调3g：按需求行顺序 A=2g、B=1g，两行都由这一罐覆盖。
+        assertEquals(0,new BigDecimal("2").compareTo(f.jdbc.queryForObject("SELECT grams FROM ink_demand_allocation WHERE line_id=?",BigDecimal.class,lineA)));
+        assertEquals(0,BigDecimal.ONE.compareTo(f.jdbc.queryForObject("SELECT grams FROM ink_demand_allocation WHERE line_id=?",BigDecimal.class,lineB)));
+        assertEquals(Status.OPEN.name(),statusOf(id(a)));
+        // 领用A 2g：批次规划分配转 POSTED 并挂 ledger_id，不重复写OUT。
+        String usageA=key();action(()->f.ledger.writeOutbound(batch,11,"WO11",usageA,new BigDecimal("2"),"领用","ink-test"));
+        var backA=run(()->service.usageRecorded(11,batch,usageA,new BigDecimal("2")));
+        assertEquals(0,new BigDecimal("2").compareTo(decimal(backA,"backfilledGrams")));
+        assertEquals(Status.FULFILLED.name(),statusOf(id(a)));assertEquals(Status.OPEN.name(),statusOf(demandB)); // B 尚未领用，只有计划不算部分满足。
+        assertEquals(1,count("SELECT COUNT(*) FROM ink_demand_allocation WHERE line_id=? AND status='POSTED' AND ledger_id IS NOT NULL",lineA));
+        // 重复回填同一流水：不再产生分配。
+        assertEquals(0,decimal(run(()->service.usageRecorded(11,batch,usageA,new BigDecimal("2"))),"backfilledGrams").signum());
+        assertEquals(2,count("SELECT COUNT(*) FROM ink_demand_allocation"));
+        // 领用B 1g：剩余计划转 POSTED，需求满足。
+        String usageB=key();action(()->f.ledger.writeOutbound(batch,12,"WO12",usageB,BigDecimal.ONE,"领用","ink-test"));
+        run(()->service.usageRecorded(12,batch,usageB,BigDecimal.ONE));
+        assertEquals(Status.FULFILLED.name(),statusOf(demandB));
+        assertEquals(3,count("SELECT COUNT(*) FROM ink_ledger"));assertEquals(0,count("SELECT COUNT(*) FROM ink_demand_allocation WHERE status='PLANNED'"));
+        assertEquals(2,count("SELECT COUNT(*) FROM ink_demand_allocation WHERE status='POSTED'"));
+    }
+
+    @Test void partialMixIssuesPartlyThenTopUpFulfillsAndReleasesUnusedReservation() {
+        var d=demand(Nature.CONSUME,Source.PRODUCTION_ORDER,new BigDecimal("2"));long line=line(d);
+        long held=batch("T1");reserve(line,held,"2");
+        long first=((Number)mix("T2","1",List.of(line)).get("batchId")).longValue();
+        String usage1=key();action(()->f.ledger.writeOutbound(first,11,"WO11",usage1,BigDecimal.ONE,"领用","ink-test"));
+        run(()->service.usageRecorded(11,first,usage1,BigDecimal.ONE));
+        assertEquals(Status.PARTIAL.name(),statusOf(id(d)));
+        // 领用来自另一批次，held 上的预占先保留，等需求满足时释放。
+        assertEquals(0,f.jdbc.queryForObject("SELECT used_grams FROM ink_demand_reservation WHERE line_id=?",BigDecimal.class,line).signum());
+        // 补调剩余 1g（新合并键），领用后满足并释放未用完的 2g 预占。
+        long second=((Number)mix("T3","1",List.of(line)).get("batchId")).longValue();
+        String usage2=key();action(()->f.ledger.writeOutbound(second,11,"WO11",usage2,BigDecimal.ONE,"领用","ink-test"));
+        run(()->service.usageRecorded(11,second,usage2,BigDecimal.ONE));
+        assertEquals(Status.FULFILLED.name(),statusOf(id(d)));
+        assertEquals("RELEASED",f.jdbc.queryForObject("SELECT status FROM ink_demand_reservation WHERE line_id=?",String.class,line));
+        assertEquals(0,f.jdbc.queryForObject("SELECT used_grams FROM ink_demand_reservation WHERE line_id=?",BigDecimal.class,line).signum());
+        assertTrue(query.reservations().isEmpty());
+    }
+
+    @Test void usageFromReservedBatchConsumesReservationToUsed() {
+        var d=demand(Nature.CONSUME,Source.PRODUCTION_ORDER,new BigDecimal("2"));long line=line(d);
+        long held=batch("T1");reserve(line,held,"2");
+        String usage1=key();action(()->f.ledger.writeOutbound(held,11,"WO11",usage1,BigDecimal.ONE,"领用","ink-test"));
+        run(()->service.usageRecorded(11,held,usage1,BigDecimal.ONE));
+        assertEquals(Status.PARTIAL.name(),statusOf(id(d)));
+        assertEquals(0,BigDecimal.ONE.compareTo(f.jdbc.queryForObject("SELECT used_grams FROM ink_demand_reservation WHERE line_id=?",BigDecimal.class,line)));
+        assertEquals("ACTIVE",f.jdbc.queryForObject("SELECT status FROM ink_demand_reservation WHERE line_id=?",String.class,line));
+        String usage2=key();action(()->f.ledger.writeOutbound(held,11,"WO11",usage2,BigDecimal.ONE,"领用","ink-test"));
+        run(()->service.usageRecorded(11,held,usage2,BigDecimal.ONE));
+        assertEquals(Status.FULFILLED.name(),statusOf(id(d)));
+        assertEquals("USED",f.jdbc.queryForObject("SELECT status FROM ink_demand_reservation WHERE line_id=?",String.class,line));
+        assertEquals(0,new BigDecimal("2").compareTo(f.jdbc.queryForObject("SELECT used_grams FROM ink_demand_reservation WHERE line_id=?",BigDecimal.class,line)));
+    }
+
+    @Test void duplicateMixReplayReturnsSameBatchAndClosedDemandRejectsUsageInSameTransaction() {
+        var d=demand(Nature.CONSUME,Source.PRODUCTION_ORDER,new BigDecimal("2"));long line=line(d);
+        String mixKey=key();
+        var first=mix("T2","2",List.of(line),mixKey);
+        var replay=mix("T3","2",List.of(line),mixKey); // 同一请求标识重放：不得生成第二张调配单。
+        assertEquals(((Number)first.get("batchId")).longValue(),((Number)replay.get("batchId")).longValue());
+        assertTrue((Boolean)replay.get("replayed"));
+        assertThrows(BusinessException.class,()->mix("T3","2",List.of(line,999L),mixKey)); // 同键不同内容必须拒绝
+        assertEquals(1,count("SELECT COUNT(*) FROM ink_batch"));assertEquals(1,count("SELECT COUNT(*) FROM ink_ledger WHERE transaction_type='IN'"));
+        assertEquals(1,count("SELECT COUNT(*) FROM ink_demand_allocation"));
+        long batch=((Number)first.get("batchId")).longValue();
+        action(()->service.close(id(d),"客户取消"));
+        String usage=key();
+        // 关闭后拒绝领用：用墨/OUT 与需求回填在同一事务内整体回滚。
+        assertThrows(BusinessException.class,()->action(()->{f.ledger.writeOutbound(batch,11,"WO11",usage,BigDecimal.ONE,"领用","ink-test");service.usageRecorded(11,batch,usage,BigDecimal.ONE);}));
+        assertEquals(1,count("SELECT COUNT(*) FROM ink_ledger"));
+        assertEquals(0,count("SELECT COUNT(*) FROM ink_demand_allocation WHERE status='POSTED'"));
+    }
+
+    @Test void mixRejectsCrossColorReplenishmentAndNeedsClosedOrSpentLinesExcluded() {
+        var a=demand(Nature.CONSUME,Source.MANUAL,BigDecimal.TEN);var b=run(()->service.create(new Create(Source.MANUAL,null,"",Nature.CONSUME,key(),"",List.of(new Line("C2",BigDecimal.TEN)))));
+        assertThrows(BusinessException.class,()->run(()->service.mixPlan(new MixPlan(List.of(line(a),line(b))))));
+        var replenish=demand(Nature.REPLENISH,Source.MANUAL,BigDecimal.ONE);
+        assertThrows(BusinessException.class,()->run(()->service.mixPlan(new MixPlan(List.of(line(replenish))))));
+        // 合并批次色号必须与被合并需求一致。
+        assertThrows(BusinessException.class,()->run(()->service.mixCreate(new MixCreate(mixInput("T9","C2","5"),new Mix(key(),List.of(line(a)))))));
+        // 已关闭需求行不可再参与合并；未关闭的消耗行在拣选池可见剩余量。
+        action(()->service.close(id(b),"取消"));
+        assertEquals(1,query.openLines("C1").size());
+        assertThrows(BusinessException.class,()->run(()->service.mixPlan(new MixPlan(List.of(line(b))))));
     }
 }

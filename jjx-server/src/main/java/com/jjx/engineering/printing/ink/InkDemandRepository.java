@@ -75,8 +75,43 @@ public class InkDemandRepository {
         var ids=jdbc.queryForList("SELECT demand_id FROM ink_demand WHERE source_type=? AND source_id=? AND status<>? ORDER BY demand_id FOR UPDATE",Long.class,InkDemandCommands.Source.PRODUCTION_ORDER.name(),order,InkDemandCommands.Status.CLOSED.name());
         ids.forEach(id->close(id,"生产工单取消，自动关闭并释放预占","system"));
     }
+
+    // ===== 009：合并调墨 / 领用回填 =====
+    /** 按需求ID升序加锁：合并、回填、关闭共用固定锁序，避免多单交叉死锁。 */
+    public List<Map<String,Object>> lockHeads(List<Long> ids) {
+        if(ids==null||ids.isEmpty())return List.of();
+        var sorted=ids.stream().filter(Objects::nonNull).distinct().sorted().toList();
+        return jdbc.queryForList("SELECT demand_id,demand_no,source_type,source_id,source_no,nature,status FROM ink_demand WHERE demand_id IN ("+marks(sorted.size())+") ORDER BY demand_id FOR UPDATE",sorted.toArray());
+    }
+    /** 工单下的消耗需求头（含已关闭，用于“关闭后拒绝领用”）；按ID升序加锁。 */
+    public List<Map<String,Object>> orderConsumeDemands(long orderId) {
+        return jdbc.queryForList("SELECT demand_id,demand_no,status FROM ink_demand WHERE source_type=? AND source_id=? AND nature=? ORDER BY demand_id FOR UPDATE",InkDemandCommands.Source.PRODUCTION_ORDER.name(),orderId,InkDemandCommands.Nature.CONSUME.name());
+    }
+    public List<Map<String,Object>> lines(long demandId,String color) {
+        return jdbc.queryForList("SELECT line_id,demand_id,color_no,demand_grams FROM ink_demand_line WHERE demand_id=? AND color_no=? ORDER BY line_id",demandId,color);
+    }
+    /** 幂等回放：request_id 前缀即 009 的合并键（key:lineId），前缀可走 uk_ink_allocation_request 索引。 */
+    public Long mixBatch(String key) {
+        var rows=jdbc.queryForList("SELECT batch_id FROM ink_demand_allocation WHERE request_id LIKE ? ORDER BY allocation_id LIMIT 1",Long.class,key+":%");
+        return rows.isEmpty()?null:rows.getFirst();
+    }
+    /** 回放内容校验：同一合并键必须对应同一批需求行，防止请求标识复用造成错误履约。 */
+    public List<Long> mixLines(String key) {
+        return jdbc.queryForList("SELECT line_id FROM ink_demand_allocation WHERE request_id LIKE ? ORDER BY allocation_id",Long.class,key+":%");
+    }
+    public List<Map<String,Object>> plannedAllocations(long line,long batch) {
+        return jdbc.queryForList("SELECT allocation_id,grams FROM ink_demand_allocation WHERE line_id=? AND batch_id=? AND status=? ORDER BY allocation_id FOR UPDATE",line,batch,InkDemandCommands.AllocationStatus.PLANNED.name());
+    }
+    /** 领用回填按实际领用量削减计划量：计划是履约安排，不进入账本，故可缩量；已过账分配不可改。 */
+    public void shrinkPlanned(long allocation,BigDecimal grams) {
+        jdbc.update("UPDATE ink_demand_allocation SET grams=grams-? WHERE allocation_id=? AND status=? AND grams>?",grams,allocation,InkDemandCommands.AllocationStatus.PLANNED.name(),grams);
+    }
+    public void releaseReservations(long line,String reason) {
+        jdbc.update("UPDATE ink_demand_reservation SET status=?,release_reason=?,release_time=NOW(3) WHERE line_id=? AND status=?",InkDemandCommands.ReservationStatus.RELEASED.name(),reason,line,InkDemandCommands.ReservationStatus.ACTIVE.name());
+    }
     public static long number(Map<String,Object> row,String key){return ((Number)row.get(key)).longValue();}
     public static BigDecimal decimal(Map<String,Object> row,String key){return new BigDecimal(Objects.toString(row.get(key),"0"));}
     public static void require(boolean condition,String message){if(!condition)throw new BusinessException(message);}
+    private static String marks(int count){return String.join(",",Collections.nCopies(count,"?"));}
     private String actor(){String actor=SecurityUtils.getUsername();require(actor!=null&&!actor.isBlank(),"无法确认操作人");return actor;}
 }

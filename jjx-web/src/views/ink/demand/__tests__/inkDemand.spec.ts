@@ -9,6 +9,7 @@ import {
 import { InkLedgerTypeEnum as Flow } from '@/enums/product/inkLedger'
 const mocks = vi.hoisted(() => ({
   route: { query: {} as Record<string, string> },
+  router: { push: vi.fn() },
   list: vi.fn(),
   detail: vi.fn(),
   create: vi.fn(),
@@ -19,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   allocate: vi.fn(),
   close: vi.fn(),
   orderColors: vi.fn(),
+  openLines: vi.fn(),
+  mixPlan: vi.fn(),
   flows: vi.fn(),
   warning: vi.fn(),
   error: vi.fn(),
@@ -30,6 +33,7 @@ vi.mock('@/api/engineering/inkLedger', () => ({ inkLedgerApi: { list: mocks.flow
 vi.mock('vue-router', async (original) => ({
   ...(await original<typeof import('vue-router')>()),
   useRoute: () => mocks.route,
+  useRouter: () => mocks.router,
 }))
 vi.mock('element-plus', async (original) => ({
   ...(await original<typeof import('element-plus')>()),
@@ -104,6 +108,8 @@ beforeEach(() => {
     },
   })
   mocks.create.mockResolvedValue({ data: demand })
+  mocks.openLines.mockResolvedValue({ data: [] })
+  mocks.mixPlan.mockResolvedValue({ data: { colorNo: 'C1', suggestedGrams: 0, lines: [] } })
   mocks.reserve.mockResolvedValue({})
   mocks.allocate.mockResolvedValue({})
   mocks.close.mockResolvedValue({})
@@ -233,5 +239,87 @@ describe('油墨需求', () => {
     expect(labels).not.toContain('可用(g)')
     await s.close(demand)
     expect(mocks.close).toHaveBeenCalledWith(1, '取消生产')
+  })
+  it('合并调墨只允许同色号，带出色号与建议克数跳转调配', async () => {
+    mocks.openLines.mockResolvedValue({
+      data: [
+        {
+          lineId: 3,
+          demandId: 1,
+          demandNo: 'ID-1',
+          sourceType: Source.MANUAL.value,
+          status: Status.OPEN.value,
+          colorNo: 'C1',
+          demandGrams: 10,
+          postedGrams: 0,
+          remainingGrams: 10,
+        },
+        {
+          lineId: 4,
+          demandId: 2,
+          demandNo: 'ID-2',
+          sourceType: Source.MANUAL.value,
+          status: Status.OPEN.value,
+          colorNo: 'C1',
+          demandGrams: 5,
+          postedGrams: 1,
+          remainingGrams: 4,
+        },
+      ],
+    })
+    mocks.mixPlan.mockResolvedValue({ data: { colorNo: 'C1', suggestedGrams: 14, lines: [] } })
+    const w = render()
+    const s = state(w)
+    await flushPromises()
+    await s.openMix()
+    await flushPromises()
+    expect(mocks.openLines).toHaveBeenCalled()
+    expect(s.openLines).toHaveLength(2)
+    s.onMixSelection([s.openLines[0]])
+    expect(s.selectableMixLine({ lineId: 5, colorNo: 'C2', remainingGrams: 1 })).toBe(false)
+    expect(s.selectableMixLine({ lineId: 6, colorNo: 'C1', remainingGrams: 1 })).toBe(true)
+    s.onMixSelection([s.openLines[0], s.openLines[1]])
+    expect(s.mixTotalText).toBe('14.000')
+    await s.startMix()
+    expect(mocks.mixPlan).toHaveBeenCalledWith([3, 4])
+    expect(mocks.router.push).toHaveBeenCalledWith({
+      path: '/ink/ink-batch',
+      query: {
+        create: '1',
+        colorNo: 'C1',
+        suggestedGrams: '14',
+        mixRequestId: expect.any(String),
+        demandLineIds: '3,4',
+      },
+    })
+  })
+  it('详情展示需求行分配/履行明细', async () => {
+    mocks.detail.mockResolvedValue({
+      data: {
+        ...demand,
+        lines: [
+          {
+            ...line,
+            allocations: [
+              {
+                allocationId: 1,
+                lineId: 3,
+                batchId: 5,
+                batchNo: 'INK-5',
+                tankNo: 'T1',
+                grams: 2,
+                status: 'PLANNED',
+              },
+            ],
+          },
+        ],
+      },
+    })
+    const w = render()
+    const s = state(w)
+    await s.show(demand)
+    await flushPromises()
+    expect(s.detail.lines[0].allocations[0].batchNo).toBe('INK-5')
+    expect(s.detail.lines[0].allocations[0].status).toBe('PLANNED')
   })
 })

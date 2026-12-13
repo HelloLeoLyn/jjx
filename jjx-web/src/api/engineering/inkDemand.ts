@@ -1,5 +1,6 @@
 import request from '@/utils/request'
 import type { R } from '@/types'
+import type { InkBatchSave } from './inkBatch'
 import type { InkLedgerBatch } from './inkLedger'
 export interface InkDemandLine {
   lineId: number
@@ -11,6 +12,21 @@ export interface InkDemandLine {
   availableGrams?: number
   gapGrams?: number
   reservedGrams?: number
+  allocations?: InkDemandAllocation[]
+}
+/** 需求行与调配批次/领用流水的分配明细（009）：PLANNED=计划，POSTED=已过账。 */
+export interface InkDemandAllocation {
+  allocationId: number
+  lineId: number
+  batchId: number
+  batchNo?: string
+  tankNo?: string
+  ledgerId?: number | null
+  grams: number
+  status: string
+  postedTime?: string | null
+  valid?: boolean
+  reversed?: boolean
 }
 export interface InkDemand {
   demandId: number
@@ -45,6 +61,41 @@ export interface InkGap {
   availableGrams: number
   gapGrams: number
 }
+/** 009 合并调墨拣选池：未关闭的消耗需求行。 */
+export interface InkOpenLine {
+  lineId: number
+  demandId: number
+  demandNo: string
+  sourceType: string
+  sourceNo?: string | null
+  status: string
+  colorNo: string
+  demandGrams: number
+  postedGrams: number
+  remainingGrams: number
+}
+/** 009 合并调墨预检结果：同色号、建议克数、参与行。 */
+export interface InkMixLine {
+  lineId: number
+  demandId: number
+  demandNo: string
+  sourceNo?: string | null
+  colorNo: string
+  demandGrams: number
+  postedGrams: number
+  remainingGrams: number
+}
+export interface InkMixPlan {
+  colorNo: string
+  suggestedGrams: number
+  lines: InkMixLine[]
+}
+export interface InkMixResult {
+  batchId: number
+  batchNo?: string
+  plannedGrams?: number
+  replayed: boolean
+}
 export interface InkDemandCreate {
   sourceType: string
   sourceId?: number
@@ -63,6 +114,12 @@ export const inkDemandApi = {
   orderColors: (id: number) => request.get<R<string[]>>(`${base}/orders/${id}/colors`),
   gaps: () => request.get<R<InkGap[]>>(`${base}/gaps`),
   reservations: () => request.get<R<InkReservation[]>>(`${base}/reservations`),
+  openLines: (colorNo?: string) =>
+    request.get<R<InkOpenLine[]>>(`${base}/open-lines`, { params: { colorNo } }),
+  mixPlan: (lineIds: number[]) => request.post<R<InkMixPlan>>(`${base}/mix-plan`, { lineIds }),
+  /** 合并调墨：与调配单入库同一事务，成功后逐行生成 PLANNED 分配；requestId 幂等。 */
+  mixCreate: (batch: InkBatchSave, mix: { requestId: string; lineIds: number[] }) =>
+    request.post<R<InkMixResult>>(`${base}/mix`, { batch, mix }),
   batches: (id: number) => request.get<R<DemandBatch[]>>(`${base}/lines/${id}/batches`),
   reserve: (id: number, input: { batchId: number; grams: number; requestId: string }) =>
     request.post<R<void>>(`${base}/lines/${id}/reservations`, input),

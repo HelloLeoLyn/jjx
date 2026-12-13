@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -20,6 +21,8 @@ public class InkUsageService {
     private final InkUsageRepository repository;
     private final InkUsageQuery query;
     private final InkLedgerService ledger;
+    /** 009：写 OUT 之后在同一事务内回填工单需求（PLANNED→POSTED），不重复记账。 */
+    private final InkDemandService demands;
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> record(InkUsageCommands.Record input) {
@@ -44,19 +47,25 @@ public class InkUsageService {
         String actor = SecurityUtils.getUsername();
         if (actor == null || actor.isBlank()) throw new BusinessException(403, "无法确认当前操作人");
         String remark = text(input.remark(), 300, "备注", false);
+        long usageId;
         try {
-            long usageId = repository.insert(requestId, input.batchId(), input.orderId(),
+            usageId = repository.insert(requestId, input.batchId(), input.orderId(),
                     Objects.toString(order.get("orderNo"), null), Objects.toString(batch.get("tankNo"), ""),
                     Objects.toString(batch.get("colorNo"), ""), grams, actor, LocalDateTime.now(), remark);
-            // 007：扣减改为写 OUT 流水并按账本重算，与用墨记录同事务。
-            ledger.writeOutbound(input.batchId(), input.orderId(), Objects.toString(order.get("orderNo"), null),
-                    requestId, grams, remark, actor);
-            return query.byId(usageId);
         } catch (DuplicateKeyException error) {
+            // 只有用墨记录本身按 requestId 幂等；账本/需求分配的重复键必须暴露，不能吞掉。
             Map<String, Object> duplicate = query.byRequest(requestId);
             if (duplicate != null) return duplicate;
             throw new BusinessException(409, "用墨记录重复，请刷新后重试");
         }
+        // 007：扣减改为写 OUT 流水并按账本重算，与用墨记录同事务。
+        ledger.writeOutbound(input.batchId(), input.orderId(), Objects.toString(order.get("orderNo"), null),
+                requestId, grams, remark, actor);
+        // 009：工单需求回填（关闭的需求在此拒绝，异常回滚用墨与流水）。
+        Map<String, Object> backfill = demands.usageRecorded(input.orderId(), input.batchId(), requestId, grams);
+        Map<String, Object> result = new LinkedHashMap<>(query.byId(usageId));
+        result.put("demandBackfill", backfill);
+        return result;
     }
 
     public List<Map<String, Object>> byOrder(long orderId) {

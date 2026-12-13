@@ -16,4 +16,10 @@ public final class InkDemandCommands {
     /** 关联真实领用流水，不重复写OUT。备货则按batchId显式关联入库，不猜同色号需求。 */
     public record Allocate(Long batchId,Long ledgerId,BigDecimal grams,String requestId) {}
     public record Close(String reason) {}
+    /** 009：勾选多条同色号消耗需求行做合并调墨预检；只读，不落库。 */
+    public record MixPlan(List<Long> lineIds) {}
+    /** 009：合并调墨的幂等键；同一 requestId 重放不再生成第二张调配单。 */
+    public record Mix(String requestId,List<Long> lineIds) {}
+    /** 009：合并调墨=一张调配单（唯一入库凭据）+ 参与需求行的 PLANNED 分配，同一事务。 */
+    public record MixCreate(InkBatchCommands.Save batch,Mix mix) {}
 }

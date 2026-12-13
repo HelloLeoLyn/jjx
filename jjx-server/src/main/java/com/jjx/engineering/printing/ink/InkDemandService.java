@@ -20,6 +20,8 @@ public class InkDemandService {
     private final InkDemandQuery query;
     private final InkLedgerQuery balances;
     private final InkLedgerRepository ledger;
+    /** 009：合并调墨复用调配单创建入口，调配单仍是唯一入库凭据。 */
+    private final InkBatchService batchService;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     public Map<String,Object> create(Create raw) {
@@ -92,6 +94,149 @@ public class InkDemandService {
     }
     public void cancelOrder(long orderId){repository.closeOrder(orderId);}
     public void close(long id,String reason) {lockSource(id);repository.lock(id);repository.close(id,text(reason,300,"关闭原因"),SecurityUtils.getUsername());}
+
+    // ===== 009：合并调墨 + 领用回填 =====
+
+    /** 合并调墨预检：勾选同色号、未关闭的消耗需求行，按色号汇总建议克数；只读，不落库。 */
+    public Map<String,Object> mixPlan(MixPlan input) {
+        var plan=plan(input==null?null:input.lineIds());
+        var view=new LinkedHashMap<String,Object>();
+        view.put("colorNo",plan.colorNo());view.put("suggestedGrams",plan.grams());view.put("lines",plan.lines());
+        return view;
+    }
+
+    /**
+     * 合并调墨：调用调配单创建入口（唯一入库凭据，只生成一张调配单/一次入库），
+     * 同一事务内按参与需求行的未领用量写 PLANNED 分配。requestId 重放直接返回原批次。
+     */
+    public Map<String,Object> mixCreate(MixCreate input) {
+        require(input!=null&&input.batch()!=null&&input.mix()!=null,"缺少合并调墨内容");
+        String key=mixKey(input.mix().requestId());
+        Long existing=repository.mixBatch(key);
+        if(existing!=null){
+            var requested=input.mix().lineIds();
+            require(requested!=null&&!requested.isEmpty(),"请勾选1至100条消耗需求行");
+            require(new HashSet<>(repository.mixLines(key)).equals(new HashSet<>(requested)),"请求标识已用于不同合并内容");
+            var replay=new LinkedHashMap<String,Object>();replay.put("batchId",existing);replay.put("replayed",true);return replay;
+        }
+        var plan=plan(input.mix().lineIds());
+        require(InkBatchService.color(input.batch().colorNo()).equals(plan.colorNo()),"调配色号必须与合并需求一致");
+        var created=batchService.create(input.batch());
+        long batchId=created.path("batchId").asLong();BigDecimal inbound=created.path("totalGrams").decimalValue();
+        // 实调总重可能小于合并需求合计（先调一罐、余量补调）：按需求行顺序分配，装不下的留待下一次合并。
+        BigDecimal planned=BigDecimal.ZERO,capacity=inbound;
+        for(var line:plan.lines()) {
+            if(capacity.signum()<=0)break;
+            BigDecimal take=decimal(line,"remainingGrams").min(capacity);
+            if(take.signum()<=0)continue;
+            repository.allocate(number(line,"lineId"),batchId,null,take,key+":"+number(line,"lineId"));
+            planned=planned.add(take);capacity=capacity.subtract(take);
+        }
+        var result=new LinkedHashMap<String,Object>();
+        result.put("batchId",batchId);result.put("batchNo",created.path("batchNo").asText());result.put("colorNo",plan.colorNo());
+        result.put("plannedGrams",planned);result.put("lines",plan.lines());result.put("replayed",false);
+        return result;
+    }
+
+    /**
+     * 领用回填：工单已写 OUT 流水后，按 order_id 找到该工单同色号消耗需求行，
+     * 先把该批次的 PLANNED 分配转 POSTED 并挂 ledger_id，再按预占核销；不写第二条 OUT。
+     */
+    public Map<String,Object> usageRecorded(long orderId,long batchId,String requestId,BigDecimal grams) {
+        var flow=ledger.findByRequest(requestId);
+        require(flow!=null&&flow.orderId()!=null&&flow.orderId()==orderId&&flow.batchId()==batchId&&flow.type()==InkLedgerType.OUT&&!ledger.reversed(flow.ledgerId()),"领用流水与本次登记不一致，不能回填需求");
+        require(grams!=null&&flow.grams().compareTo(grams)==0,"领用流水克数不一致，不能回填需求");
+        String color=ColorCode.normalize(flow.colorNo());
+        var result=new LinkedHashMap<String,Object>();
+        var backfilled=new ArrayList<Map<String,Object>>();BigDecimal total=BigDecimal.ZERO;
+        var heads=repository.orderConsumeDemands(orderId);
+        if(heads.isEmpty()){result.put("backfilledGrams",total);result.put("lines",backfilled);return result;}
+        var matching=new ArrayList<Map<String,Object>>();var headById=new HashMap<Long,Map<String,Object>>();
+        boolean anyOpen=false,anyClosed=false;
+        for(var head:heads) {
+            long demandId=number(head,"demand_id");var own=repository.lines(demandId,color);
+            if(own.isEmpty())continue;
+            if(Status.CLOSED.name().equals(head.get("status")))anyClosed=true;else anyOpen=true;
+            headById.put(demandId,head);matching.addAll(own);
+        }
+        require(anyOpen||!anyClosed,"需求已关闭，不能领用");
+        BigDecimal available=flow.grams().subtract(allocated(flow.ledgerId())).max(BigDecimal.ZERO);
+        for(var line:matching) {
+            if(available.signum()<=0)break;
+            long lineId=number(line,"line_id"),demandId=number(line,"demand_id");var head=headById.get(demandId);
+            if(head==null||Status.CLOSED.name().equals(head.get("status")))continue;
+            BigDecimal remaining=decimal(line,"demand_grams").subtract(query.posted(lineId)).max(BigDecimal.ZERO);
+            if(remaining.signum()<=0)continue;
+            BigDecimal posted=postLine(lineId,batchId,flow.ledgerId(),available.min(remaining));
+            if(posted.signum()<=0)continue;
+            // 预占先按 used_grams 核销；领用后已满足的行释放剩余预占（未用完释放）。
+            repository.useReservations(lineId,batchId,posted);
+            if(decimal(line,"demand_grams").subtract(query.posted(lineId)).signum()<=0)repository.releaseReservations(lineId,"需求已满足，释放剩余预占");
+            refresh(demandId);
+            available=available.subtract(posted);total=total.add(posted);
+            var item=new LinkedHashMap<String,Object>();
+            item.put("lineId",lineId);item.put("demandId",demandId);item.put("demandNo",head.get("demand_no"));item.put("grams",posted);
+            backfilled.add(item);
+        }
+        result.put("backfilledGrams",total);result.put("lines",backfilled);
+        return result;
+    }
+
+    /** 合并计划：锁住参与需求头（按ID升序），校验同色号/消耗/未关闭/工单未取消，并汇总未领用量。 */
+    private record Plan(String colorNo,BigDecimal grams,List<Map<String,Object>> lines) {}
+    private Plan plan(List<Long> raw) {
+        require(raw!=null&&!raw.isEmpty()&&raw.size()<=100,"请勾选1至100条消耗需求行");
+        var ids=raw.stream().filter(Objects::nonNull).distinct().sorted().toList();
+        require(ids.size()==raw.size(),"需求行不能重复或为空");
+        var rows=new ArrayList<Map<String,Object>>();for(long id:ids)rows.add(repository.line(id));
+        var heads=repository.lockHeads(rows.stream().map(r->number(r,"demand_id")).toList());
+        Map<Long,Map<String,Object>> headMap=new HashMap<>();for(var head:heads)headMap.put(number(head,"demand_id"),head);
+        String color=null;BigDecimal total=BigDecimal.ZERO;var planLines=new ArrayList<Map<String,Object>>();
+        for(var row:rows) {
+            long lineId=number(row,"line_id"),demandId=number(row,"demand_id");var head=headMap.get(demandId);
+            require(head!=null,"需求行不存在或已删除");
+            String lineColor=ColorCode.normalize(Objects.toString(row.get("color_no"),""));
+            require(!lineColor.isEmpty(),"需求行色号为空");
+            if(color==null)color=lineColor;else require(color.equals(lineColor),"只能合并同一色号的消耗需求，不能跨色号");
+            require(Nature.CONSUME.name().equals(head.get("nature")),"备货需求不参与合并调墨");
+            String status=Objects.toString(head.get("status"),"");
+            require(Status.OPEN.name().equals(status)||Status.PARTIAL.name().equals(status),"只有待处理/部分满足的消耗需求可以合并调墨");
+            if(Source.PRODUCTION_ORDER.name().equals(head.get("source_type")))require(!cancelled(repository.order(number(head,"source_id"))),"工单已取消，不能合并调墨");
+            BigDecimal demand=decimal(row,"demand_grams"),done=query.posted(lineId);
+            BigDecimal remaining=demand.subtract(done).max(BigDecimal.ZERO);
+            require(remaining.signum()>0,"需求行 "+head.get("demand_no")+" 已无未领用量");
+            total=total.add(remaining);
+            var item=new LinkedHashMap<String,Object>();
+            item.put("lineId",lineId);item.put("demandId",demandId);item.put("demandNo",head.get("demand_no"));
+            item.put("sourceNo",head.get("source_no"));item.put("colorNo",lineColor);
+            item.put("demandGrams",demand);item.put("postedGrams",done);item.put("remainingGrams",remaining);
+            planLines.add(item);
+        }
+        return new Plan(color,total,planLines);
+    }
+
+    /** 先消耗该批次已规划分配（一罐可分批领给多条需求），不足部分补一条已过账分配；同一流水不重复挂同一行。 */
+    private BigDecimal postLine(long line,long batch,long ledger,BigDecimal amount) {
+        BigDecimal left=amount,posted=BigDecimal.ZERO;
+        for(var planned:repository.plannedAllocations(line,batch)) {
+            if(left.signum()<=0)break;
+            BigDecimal grams=decimal(planned,"grams");long id=number(planned,"allocation_id");
+            if(grams.compareTo(left)<=0){repository.post(id,ledger);left=left.subtract(grams);posted=posted.add(grams);}
+            else {
+                repository.shrinkPlanned(id,left);
+                String key="INK-BF-"+ledger+"-"+line+"-"+id;
+                if(repository.allocationRequest(key)==null)repository.allocate(line,batch,ledger,left,key);
+                posted=posted.add(left);left=BigDecimal.ZERO;
+            }
+        }
+        if(left.signum()>0) {
+            String key="INK-BF-"+ledger+"-"+line;
+            if(repository.allocationRequest(key)==null)repository.allocate(line,batch,ledger,left,key);
+            posted=posted.add(left);
+        }
+        return posted;
+    }
+
     private void refresh(long id){repository.status(id,Status.valueOf(query.detail(id).get("status").toString()));}
     private BigDecimal allocated(long ledgerId) {
         return repository.allocated(ledgerId);
@@ -104,5 +249,7 @@ public class InkDemandService {
     private boolean cancelled(Map<String,Object> order){return ProductionOrderStatusEnum.CANCELLED.getValue().equals(((Number)order.get("order_status")).intValue());}
     private void active(Map<String,Object> head){require(!Status.CLOSED.name().equals(head.get("status")),"需求已关闭");}
     private void positive(BigDecimal grams){require(grams!=null&&grams.signum()>0&&grams.scale()<=3&&grams.setScale(3).precision()<=15,"重量须大于0，单位克，最多3位小数");}
+    private String mixKey(String raw){String key=Objects.toString(raw,"").trim();require(key.matches("[A-Za-z0-9_-]{8,64}"),"合并调墨请求标识格式无效");return key;}
+    private String plain(BigDecimal value){return value.stripTrailingZeros().toPlainString();}
     private String text(String raw,int max,String label){String value=Objects.toString(raw,"").trim();require(!value.isEmpty()&&value.length()<=max,label+"必填且最多"+max+"字");return value;}
 }

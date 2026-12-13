@@ -32,3 +32,11 @@ export const InkDemandStatusEnum = createNamedEnum(
   },
   { type: 'info' }
 )
+/** 009：需求行分配状态——PLANNED=合并调墨计划，POSTED=领用回填已挂流水。 */
+export const InkAllocationStatusEnum = createNamedEnum(
+  {
+    PLANNED: { value: 'PLANNED', label: '计划中', tagProps: { type: 'warning' } },
+    POSTED: { value: 'POSTED', label: '已过账', tagProps: { type: 'success' } },
+  },
+  { type: 'info' }
+)

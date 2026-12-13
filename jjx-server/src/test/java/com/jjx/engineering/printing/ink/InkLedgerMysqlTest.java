@@ -132,7 +132,10 @@ class InkLedgerMysqlTest {
         fixture.jdbc.execute("CREATE TEMPORARY TABLE production_order(order_id BIGINT PRIMARY KEY,order_no VARCHAR(50),product_id BIGINT)");
         fixture.jdbc.update("INSERT INTO production_order VALUES(9,'MO-1',7)");
         fixture.jdbc.execute("CREATE TEMPORARY TABLE ink_usage(usage_id BIGINT AUTO_INCREMENT PRIMARY KEY,request_id VARCHAR(64) UNIQUE,batch_id BIGINT,order_id BIGINT,order_no VARCHAR(50),tank_no VARCHAR(64),color_no VARCHAR(100),grams DECIMAL(15,3),used_by VARCHAR(64),used_at DATETIME(3),remark VARCHAR(300),create_time DATETIME(3))");
-        var usageService = new InkUsageService(new InkUsageRepository(fixture.jdbc), new InkUsageQuery(fixture.jdbc), service);
+        // 009：用墨登记后的需求回填由 InkDemandService 负责；本用例只验证用墨/流水，回填用 mock 隔离。
+        var demands = mock(InkDemandService.class);
+        when(demands.usageRecorded(anyLong(), anyLong(), anyString(), any())).thenReturn(Map.of());
+        var usageService = new InkUsageService(new InkUsageRepository(fixture.jdbc), new InkUsageQuery(fixture.jdbc), service, demands);
         var input = new InkUsageCommands.Record("REQ-1", 9L, id, new BigDecimal("2"), "开机");
         assertTrue(((Number) usageService.record(input).get("usageId")).longValue() > 0);
         usageService.record(input);

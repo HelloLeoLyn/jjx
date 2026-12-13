@@ -37,6 +37,13 @@
     <el-dialog v-model="visible" :title="readOnly ? '调配详情与履历' : editingId ? '编辑调配' : '新建调配'" width="min(960px, 96vw)" append-to-body :close-on-click-modal="false" @closed="detailGeneration++">
       <div v-loading="detailLoading" class="batch-dialog">
         <el-alert v-if="formError" type="error" :title="formError" :closable="false" />
+        <el-alert
+          v-if="mixContext"
+          type="info"
+          :closable="false"
+          class="mix-tip"
+          :title="`按需求合并调墨：${mixDemandCount} 条需求行，建议克数 ${mixSuggestedGrams.toFixed(3)} g；实调总重可小于建议值，差额留待补调。`"
+        />
         <el-form label-width="88px" :disabled="readOnly || saving || detailLoading" class="batch-form">
           <el-card shadow="never" class="section">
             <template #header>基本信息</template>
@@ -136,6 +143,7 @@ import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch 
 import { ElMessage } from 'element-plus'
 import type { AutocompleteFetchSuggestions } from 'element-plus'
 import { inkBatchApi, type InkBatch, type InkBatchSave, type InkMaterial } from '@/api/engineering/inkBatch'
+import { inkDemandApi } from '@/api/engineering/inkDemand'
 import type { ProductItem } from '@/types/product'
 import { productApi } from '@/api/product'
 import { materialApi } from '@/api/inventory/material'
@@ -181,6 +189,10 @@ const productFilterLabel = computed(() =>
   productFilterName.value ? `「${productFilterName.value}」` : ` ID ${productFilter.value}`
 )
 const visible = ref(false), editingId = ref<number>(), readOnly = ref(false), saving = ref(false), detailLoading = ref(false), formError = ref(''), currentBatchNo = ref('')
+/** 009：从「油墨需求-合并调墨」带入的分配计划；创建成功后生成需求行 PLANNED 分配。 */
+const mixContext = ref<{ requestId: string; lineIds: number[] }>()
+const mixSuggestedGrams = ref(0)
+const mixDemandCount = ref(0)
 const needSourceNo = computed(() => !!form.value.sourceType && form.value.sourceType !== InkSourceTypeEnum.MANUAL.value)
 /** 剩余量是账本派生值：新建时展示配方总重，编辑时展示当前派生结存，均不可手改。 */
 const displayRemainingText = computed(() => {
@@ -280,6 +292,7 @@ watch(
 async function open(row?: InkBatch, view = false, copying = false) {
   const current = ++detailGeneration; form.value = empty(); history.value = []; formError.value = ''; detailLoading.value = false; colorHint.value = null; currentBatchNo.value = ''
   productGeneration++; productLoading.value = false; productOptions.value = []
+  mixContext.value = undefined; mixSuggestedGrams.value = 0; mixDemandCount.value = 0
   editingId.value = copying ? undefined : row?.batchId; readOnly.value = view; visible.value = true
   if (!row) return
   detailLoading.value = true
@@ -361,8 +374,26 @@ async function save() {
   if (!form.value.tankNo.trim() || !form.value.colorNo.trim() || !form.value.worker.trim() || !form.value.mixedDate) { ElMessage.warning('请填写油墨位置、色号、调墨员和日期'); return }
   if (needSourceNo.value && !String(form.value.sourceNo || '').trim()) { ElMessage.warning('生产工单/作业规范来源必须填写来源单号'); return }
   saving.value = true
-  try { if (editingId.value) await inkBatchApi.update(editingId.value, form.value); else await inkBatchApi.create(form.value); ElMessage.success('调配记录已保存'); visible.value = false; await load(page.value) }
-  catch (cause) { ElMessage.error(cause instanceof Error ? cause.message : '保存失败') }
+  try {
+    if (editingId.value) {
+      await inkBatchApi.update(editingId.value, form.value)
+      ElMessage.success('调配记录已保存')
+    } else if (mixContext.value) {
+      // 009：合并调墨与调配单入库同一事务；成功后逐行生成需求分配。
+      const mixed = await inkDemandApi.mixCreate(form.value, mixContext.value)
+      ElMessage.success(
+        mixed.data?.replayed
+          ? `合并请求已处理，沿用调配单 ${mixed.data?.batchNo || mixed.data?.batchId}`
+          : `调配已入库，${mixContext.value.lineIds.length} 条需求行已生成分配计划`
+      )
+    } else {
+      await inkBatchApi.create(form.value)
+      ElMessage.success('调配记录已保存')
+    }
+    mixContext.value = undefined
+    visible.value = false
+    await load(page.value)
+  } catch (cause) { ElMessage.error(cause instanceof Error ? cause.message : '保存失败') }
   finally { saving.value = false }
 }
 onMounted(() => {
@@ -388,6 +419,16 @@ function applyQueryPrefill() {
   form.value.sourceId = q.sourceId ? Number(q.sourceId) : undefined
   form.value.sourceNo = String(q.sourceNo || '')
   form.value.sourceProcess = String(q.sourceProcess || '')
+  // 009：需求页合并调墨入口带入的分配计划；没有该参数时保持普通新建。
+  const mixRequestId = String(q.mixRequestId || '')
+  const mixLineIds = String(q.demandLineIds || '')
+    .split(',')
+    .map((value) => Number(value))
+    .filter((value) => Number.isInteger(value) && value > 0)
+  mixContext.value =
+    mixRequestId && mixLineIds.length ? { requestId: mixRequestId, lineIds: mixLineIds } : undefined
+  mixDemandCount.value = mixContext.value ? mixLineIds.length : 0
+  mixSuggestedGrams.value = Number(q.suggestedGrams) || 0
   editingId.value = undefined
   readOnly.value = false
   history.value = []
@@ -409,4 +450,5 @@ onBeforeUnmount(() => { generation++; detailGeneration++; materialGeneration++; 
 .add-row { margin: 10px 0 14px; }
 .el-form { margin-top: 16px; } pre { white-space: pre-wrap; overflow-wrap: anywhere; } small { color: var(--el-text-color-secondary); }
 .field-tip { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
+.mix-tip { margin-bottom: 8px; }
 </style>

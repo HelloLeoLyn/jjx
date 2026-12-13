@@ -8,12 +8,14 @@ const mocks = vi.hoisted(() => ({
   route: { query: {} as Record<string, string> },
   router: { push: vi.fn(), replace: vi.fn() },
   samples: vi.fn(), list: vi.fn(), detail: vi.fn(), create: vi.fn(), update: vi.fn(), locations: vi.fn(), styles: vi.fn(), productInfo: vi.fn(),
+  mixCreate: vi.fn(),
   message: { warning: vi.fn(), error: vi.fn(), success: vi.fn() },
 }))
 vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()), useRoute: () => mocks.route, useRouter: () => mocks.router }))
 vi.mock('@/store/modules/user', () => ({ useUserStore: () => ({ hasPermission: () => true, nickName: '张三', userName: 'zhangsan' }) }))
 vi.mock('@/api/engineering/colorSample', () => ({ colorSampleApi: { list: mocks.samples } }))
 vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: mocks.list, detail: mocks.detail, create: mocks.create, update: mocks.update, locations: mocks.locations } }))
+vi.mock('@/api/engineering/inkDemand', () => ({ inkDemandApi: { mixCreate: mocks.mixCreate } }))
 vi.mock('@/api/inventory/material', () => ({ materialApi: { search: vi.fn() } }))
 vi.mock('@/api/product/film', () => ({ filmModelApi: { styles: mocks.styles } }))
 vi.mock('@/api/product', () => ({ productApi: { info: mocks.productInfo } }))
@@ -51,6 +53,7 @@ beforeEach(() => {
   mocks.samples.mockReset().mockResolvedValue({ data: [{ code: 'RED', hex: '#C8102E' }] })
   mocks.list.mockReset().mockResolvedValue({ data: { records: [], total: 0 } })
   mocks.create.mockReset().mockResolvedValue({ data: {} })
+  mocks.mixCreate.mockReset().mockResolvedValue({ data: { batchId: 9, replayed: false } })
   mocks.detail.mockReset()
   mocks.locations.mockReset().mockResolvedValue({ data: ['A-1 油墨柜', 'B-2 层板'] })
   mocks.productInfo.mockReset().mockResolvedValue({ data: { productId: 3, productCode: 'P003', productName: '产品三', machineModel: 'M-003' } })
@@ -247,6 +250,52 @@ describe('油墨调配页面色号带出', () => {
     expect(original.colorSample).toBe(''); expect(s.form.colorSample).toBe('')
   })
 
+  it('从需求合并调墨进入时带出色号与建议克数，保存走合并入口', async () => {
+    mocks.route.query = {
+      create: '1',
+      colorNo: 'RED',
+      suggestedGrams: '12.5',
+      mixRequestId: 'mix-12345678',
+      demandLineIds: '3,4',
+    }
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    expect(s.mixContext).toEqual({ requestId: 'mix-12345678', lineIds: [3, 4] })
+    expect(s.mixSuggestedGrams).toBe(12.5)
+    expect(s.mixDemandCount).toBe(2)
+    expect(w.find('.mix-tip').exists()).toBe(true)
+    Object.assign(s.form, {
+      tankNo: 'QA010',
+      colorNo: 'RED',
+      worker: '测试员',
+      mixedDate: '2026-12-03',
+      materials: [{ name: '原料一', weight: 12.5 }],
+    })
+    await s.save()
+    expect(mocks.mixCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ colorNo: 'RED', tankNo: 'QA010' }),
+      { requestId: 'mix-12345678', lineIds: [3, 4] }
+    )
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(s.mixContext).toBeUndefined()
+    expect(mocks.message.success).toHaveBeenCalledWith('调配已入库，2 条需求行已生成分配计划')
+  })
+  it('普通新建不带需求计划，仍走调配单创建', async () => {
+    const w = render()
+    const s = state(w)
+    await s.open()
+    Object.assign(s.form, {
+      tankNo: 'QA010',
+      colorNo: 'C1',
+      worker: '测试员',
+      mixedDate: '2026-12-03',
+      materials: [{ name: '原料一', weight: 1 }],
+    })
+    await s.save()
+    expect(mocks.create).toHaveBeenCalled()
+    expect(mocks.mixCreate).not.toHaveBeenCalled()
+  })
   it('油墨位置使用受控选择器，停止读取最近自由文本；保存仅携带所选位置', async () => {
     const w = render(); const s = state(w); await s.open(); await flushPromises()
     const selector = w.findComponent({ name: 'InkLocationPicker' })

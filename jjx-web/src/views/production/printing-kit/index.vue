@@ -336,14 +336,20 @@ async function saveUsage() {
   if (!usageGrams.value || usageGrams.value <= 0) return ElMessage.warning('请填写用量')
   usageSaving.value = true
   try {
-    await inkUsageApi.record({
+    const res: any = await inkUsageApi.record({
       requestId: usageRequestId,
       orderId: Number(targetOrderId),
       batchId: usageBatchId.value,
       grams: usageGrams.value,
       remark: usageRemark.value.trim() || undefined,
     })
-    ElMessage.success('用墨已登记，罐剩余量已扣减')
+    // 009：服务端同事务回填工单需求；有回填量时提示，否则保持原提示。
+    const backfilled = Number(res?.data?.demandBackfill?.backfilledGrams || 0)
+    ElMessage.success(
+      backfilled > 0
+        ? `用墨已登记，需求已回填 ${backfilled.toFixed(3)} g`
+        : '用墨已登记，罐剩余量已扣减'
+    )
     usageVisible.value = false
     await loadUsages()
     await loadOrder()
