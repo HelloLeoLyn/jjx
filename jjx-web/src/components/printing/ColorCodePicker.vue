@@ -3,7 +3,6 @@
     :model-value="modelValue"
     filterable
     remote
-    allow-create
     default-first-option
     clearable
     :disabled="disabled"
@@ -17,7 +16,9 @@
       <span class="color-code-option">
         <span class="color-code-chip" :style="chipStyle(item.hex)" />
         <span class="color-code-text">{{ item.code }}</span>
-        <span v-if="item.label && item.label !== item.code" class="color-code-meta">{{ item.label }}</span>
+        <span v-if="item.label && item.label !== item.code" class="color-code-meta">{{
+          item.label
+        }}</span>
       </span>
     </el-option>
   </el-select>
@@ -28,15 +29,18 @@ import { colorSampleApi, type ColorSample } from '@/api/engineering/colorSample'
 
 /**
  * 色号选择器（正向带出）：色号来自系统字典 engineering_color，屏幕色值取字典项 ext_data.hex。
- * 允许手输新色号（allow-create），选中已建档色号时抛出 pick 事件，由调用方决定是否带出色样。
+ * 仅接受接口返回的启用档案；选中时抛出 pick 事件，由调用方决定是否带出色样。
  */
 defineOptions({ name: 'ColorCodePicker' })
 
 const props = withDefaults(
   defineProps<{ modelValue?: string; disabled?: boolean; placeholder?: string }>(),
-  { modelValue: '', disabled: false, placeholder: '选择或输入色号' }
+  { modelValue: '', disabled: false, placeholder: '搜索已建档色号' }
 )
-const emit = defineEmits<{ (e: 'update:modelValue', value: string): void; (e: 'pick', value: ColorSample): void }>()
+const emit = defineEmits<{
+  (e: 'update:modelValue', value: string): void
+  (e: 'pick', value: ColorSample): void
+}>()
 
 const options = ref<ColorSample[]>([])
 const loading = ref(false)
@@ -56,9 +60,14 @@ async function search(keyword = '') {
 }
 
 function onChange(value: string) {
-  emit('update:modelValue', value || '')
-  const hit = options.value.find((item) => item.code === value)
-  if (hit) emit('pick', hit)
+  if (!value) {
+    emit('update:modelValue', '')
+    return
+  }
+  const hit = options.value.find((item) => item.code.toUpperCase() === value.trim().toUpperCase())
+  if (!hit) return
+  emit('update:modelValue', hit.code.toUpperCase())
+  emit('pick', hit)
 }
 
 function chipStyle(hex?: string | null) {
@@ -73,8 +82,23 @@ onMounted(() => {
 })
 </script>
 <style scoped>
-.color-code-option { display: flex; align-items: center; gap: 8px; }
-.color-code-chip { display: inline-block; width: 14px; height: 14px; border-radius: 3px; flex: none; }
-.color-code-text { font-family: var(--el-font-family-mono, monospace); }
-.color-code-meta { color: var(--el-text-color-secondary); font-size: 12px; }
+.color-code-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.color-code-chip {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  flex: none;
+}
+.color-code-text {
+  font-family: var(--el-font-family-mono, monospace);
+}
+.color-code-meta {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
 </style>

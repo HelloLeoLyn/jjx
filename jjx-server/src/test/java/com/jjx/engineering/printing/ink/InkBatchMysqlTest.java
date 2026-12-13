@@ -29,6 +29,9 @@ class InkBatchMysqlTest {
     @BeforeEach void setup() throws Exception {
         source=new SingleConnectionDataSource(DriverManager.getConnection("jdbc:mysql://127.0.0.1:3306/jjx_erp_db?useSSL=false&allowPublicKeyRetrieval=true&characterEncoding=UTF-8",System.getenv().getOrDefault("DB_USER","root"),System.getenv().getOrDefault("DB_PASS","123456")),true);
         jdbc=new JdbcTemplate(source);
+        // dev-20261213-005：调墨仅接受启用的已建档色号；夹具隔离正式字典。
+        jdbc.execute("CREATE TEMPORARY TABLE sys_dict_item(dict_code VARCHAR(50),item_value VARCHAR(100),is_active INT,deleted INT,tenant_id BIGINT)");
+        jdbc.update("INSERT INTO sys_dict_item VALUES('engineering_color','C1',1,0,1)");
         jdbc.execute("CREATE TEMPORARY TABLE ink_batch(batch_id BIGINT AUTO_INCREMENT PRIMARY KEY,tank_no VARCHAR(64),batch_no VARCHAR(32) UNIQUE,color_no VARCHAR(100),product_id BIGINT,source_type VARCHAR(24),source_id BIGINT,source_no VARCHAR(64),source_process VARCHAR(200),status VARCHAR(24),remaining_grams DECIMAL(15,3),revision INT,content_json JSON,create_by VARCHAR(64),update_by VARCHAR(64),create_time DATETIME(3),update_time DATETIME(3),KEY idx_ink_batch_tank(tank_no)) COLLATE utf8mb4_unicode_ci");
         jdbc.execute("CREATE TEMPORARY TABLE ink_batch_material(id BIGINT AUTO_INCREMENT PRIMARY KEY,batch_id BIGINT,line_no INT,material_id BIGINT,material_name VARCHAR(200),weight_grams DECIMAL(15,3),UNIQUE(batch_id,line_no))");
         sequences=mock(RedisSequenceService.class);
@@ -44,8 +47,8 @@ class InkBatchMysqlTest {
         return new InkBatchCommands.Save(tank,"C1","#000000","","A",null,null,null,null,null,"溶剂","测试员",LocalDate.of(2026,12,2),remaining,status,revision,"盘点纠正",List.of(new InkBatchCommands.Material(null,"原料一",BigDecimal.ONE),new InkBatchCommands.Material(null,"原料二",new BigDecimal("2"))));
     }
     @Test void printRecordsKeepProductOrderAndCompleteMaterials() {
-        jdbc.execute("CREATE TEMPORARY TABLE product(product_id BIGINT PRIMARY KEY,product_name VARCHAR(100))");
-        jdbc.update("INSERT INTO product VALUES(3,'产品三'),(4,'产品四')");
+        jdbc.execute("CREATE TEMPORARY TABLE product(product_id BIGINT PRIMARY KEY,product_name VARCHAR(100),machine_model VARCHAR(100))");
+        jdbc.update("INSERT INTO product(product_id,product_name) VALUES(3,'产品三'),(4,'产品四')");
         String content="{\"machineType\":\"M3\",\"colorSample\":\"#abc123\",\"worker\":\"张三\",\"mixedDate\":\"2026-12-05\",\"solvent\":\"油\"}";
         jdbc.update("INSERT INTO ink_batch(batch_id,tank_no,color_no,product_id,status,remaining_grams,revision,content_json) VALUES(1,'T1','C1',3,'AVAILABLE',10,1,?)",content);
         jdbc.update("INSERT INTO ink_batch(batch_id,tank_no,color_no,product_id,status,remaining_grams,revision,content_json) VALUES(2,'T2','C2',3,'AVAILABLE',10,1,?)",content);

@@ -30,6 +30,7 @@ function render(open = true) {
     props: { modelValue: open },
     global: {
       plugins: [ElementPlus],
+      directives: { hasPermi: () => {} },
       stubs: {
         AppDialog: {
           props: ['modelValue'],

@@ -45,6 +45,7 @@ public class InkBatchRepository {
     }
 
     public long create(ObjectNode value, String actor) {
+        value.put("colorNo",ColorSampleQuery.requireActive(jdbc,value.path("colorNo").asText()));
         jdbc.update("INSERT INTO ink_batch(tank_no,batch_no,color_no,product_id,source_type,source_id,source_no,source_process,status,remaining_grams,revision,content_json,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?,?,NOW(3),NOW(3))",
             value.path("tankNo").asText(),value.path("batchNo").asText(),value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),
             longOrNull(value,"sourceId"),textOrNull(value,"sourceNo"),textOrNull(value,"sourceProcess"),
@@ -56,6 +57,7 @@ public class InkBatchRepository {
     }
 
     public void update(Batch before,ObjectNode value,String actor) {
+        value.put("colorNo",ColorSampleQuery.requireActive(jdbc,value.path("colorNo").asText()));
         int changed=jdbc.update("UPDATE ink_batch SET color_no=?,product_id=?,source_type=?,source_id=?,source_no=?,source_process=?,status=?,remaining_grams=?,revision=revision+1,content_json=?,update_by=?,update_time=NOW(3) WHERE batch_id=? AND revision=?",
             value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),
             longOrNull(value,"sourceId"),textOrNull(value,"sourceNo"),textOrNull(value,"sourceProcess"),

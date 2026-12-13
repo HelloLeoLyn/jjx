@@ -9,6 +9,29 @@ export interface ColorSample {
   hex?: string | null
 }
 
+export interface ColorArchiveItem extends ColorSample {
+  id: number
+  active: boolean
+}
+export interface ColorArchiveInput {
+  code: string
+  label: string
+  group: string
+  hex: string
+}
+export const colorArchiveApi = {
+  list: (params: { keyword?: string; active?: boolean; pageNum: number; pageSize: number }) =>
+    request.get<R<{ records: ColorArchiveItem[]; total: number }>>(
+      '/engineering/printing/color-archive',
+      { params }
+    ),
+  create: (data: ColorArchiveInput) => request.post('/engineering/printing/color-archive', data),
+  update: (id: number, data: ColorArchiveInput) =>
+    request.put(`/engineering/printing/color-archive/${id}`, data),
+  active: (id: number, active: boolean) =>
+    request.put(`/engineering/printing/color-archive/${id}/status`, { active }),
+}
+
 export const colorSampleApi = {
   list: (params: { keyword?: string; limit?: number }) =>
     request.get<R<ColorSample[]>>('/engineering/printing/color-samples', { params }),

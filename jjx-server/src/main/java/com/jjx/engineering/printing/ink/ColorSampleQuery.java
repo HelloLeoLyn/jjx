@@ -32,7 +32,7 @@ public class ColorSampleQuery {
                         "ORDER BY sort_order, item_value",
                 (rs, i) -> {
                     Map<String, Object> row = new LinkedHashMap<>();
-                    row.put("code", rs.getString("item_value"));
+                    row.put("code", ColorCode.normalize(rs.getString("item_value")));
                     row.put("label", rs.getString("label"));
                     row.put("group", rs.getString("remark"));
                     row.put("hex", hexOf(rs.getString("ext_data")));
@@ -42,6 +42,15 @@ public class ColorSampleQuery {
             rows.removeIf(row -> !matches(row, kw));
         }
         return rows.size() > limit ? rows.subList(0, limit) : rows;
+    }
+
+    /** 调墨写入前锁定可用档案；停用与建批互斥，不允许任意文本冒充色号。 */
+    static String requireActive(org.springframework.jdbc.core.JdbcTemplate jdbc,String raw) {
+        String code=ColorCode.normalize(raw);
+        var values=jdbc.queryForList("SELECT item_value FROM sys_dict_item WHERE dict_code=? AND is_active=1 AND deleted=0 AND tenant_id=1 FOR SHARE",String.class,ColorCode.DICTIONARY);
+        if(code.isBlank() || values.stream().noneMatch(value->ColorCode.normalize(value).equals(code)))
+            throw new com.jjx.common.exception.BusinessException("请选择已建档且启用的色号；可到油墨管理的色号页建档");
+        return code;
     }
 
     private static boolean matches(Map<String, Object> row, String kw) {
