@@ -3,12 +3,18 @@ import { mount, flushPromises } from '@vue/test-utils'
 import KitPage from '../index.vue'
 import { printingKitApi } from '@/api/production/printingKit'
 vi.mock('@/api/production/printingKit', () => ({ printingKitApi: { shortages: vi.fn(), productPrecheck: vi.fn() } }))
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+const routerPush = vi.hoisted(() => vi.fn())
+vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()), useRouter: () => ({ push: routerPush }) }))
 vi.mock('@/components/Selector/ProductSelector.vue', () => ({ default: { name: 'ProductSelector', props: ['modelValue'], emits: ['update:modelValue'], template: '<div />' } }))
 const wrappers: ReturnType<typeof mount>[] = []
 beforeEach(() => { vi.clearAllMocks(); vi.mocked(printingKitApi.shortages).mockResolvedValue({ data: [] } as any) })
 afterEach(() => wrappers.splice(0).forEach(wrapper => wrapper.unmount()))
 describe('产品油墨预检及台账完整工序归属', () => {
+  it('发起需求只传工单ID，色号由需求页读取冻结快照', async () => {
+    const wrapper = mount(KitPage); wrappers.push(wrapper); await flushPromises()
+    const s = (wrapper.vm as any).$.setupState; s.orderId = 11; s.openInkDemand()
+    expect(routerPush).toHaveBeenCalledWith({ path: '/ink/demand', query: { create: '1', orderId: '11' } })
+  })
   it('产品预检显示油墨色号和罐数，异常显示未核验', async () => {
     vi.mocked(printingKitApi.productPrecheck).mockResolvedValueOnce({ data: { verified: true, inkVerified: true, ok: false, gaps: [{ resourceType: 'INK' }], items: [{ resourceType: 'INK', resourceCode: 'BLUE', resourceName: '色号 BLUE', need: 1, available: 2, gap: 0 }] } } as any)
     const wrapper = mount(KitPage); wrappers.push(wrapper); await flushPromises()

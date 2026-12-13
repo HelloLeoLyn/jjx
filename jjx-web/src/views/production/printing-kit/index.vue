@@ -60,6 +60,7 @@
         <el-form-item>
           <el-button type="primary" :icon="Search" :disabled="!orderId" @click="loadOrder">核对</el-button>
           <el-button :disabled="!orderId" :loading="rechecking" @click="recheckOrder">复查并更新台账</el-button>
+          <el-button v-hasPermi="['ink:edit']" :disabled="!orderId" @click="openInkDemand">发起油墨需求</el-button>
         </el-form-item>
       </el-form>
       <template v-if="orderKit">
@@ -258,6 +259,9 @@ const router = useRouter()
 const productId = ref<number | null>(null)
 const productKit = ref<KitResult | null>(null)
 const orderId = ref<number>()
+function openInkDemand() {
+  if (orderId.value) void router.push({ path: '/ink/demand', query: { create: '1', orderId: String(orderId.value) } })
+}
 const orderKit = ref<KitResult | null>(null)
 const shortages = ref<KitShortage[]>([])
 const statusFilter = ref<number | undefined>(PrintKitShortageStatusEnum.OPEN.value)

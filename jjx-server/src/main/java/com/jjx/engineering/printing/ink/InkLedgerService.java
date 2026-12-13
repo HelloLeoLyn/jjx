@@ -20,15 +20,20 @@ import java.util.Map;
 public class InkLedgerService {
     private final InkLedgerRepository ledger;
     private final InkBatchRepository batches;
+    private org.springframework.context.ApplicationEventPublisher demandEvents;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setDemandEvents(org.springframework.context.ApplicationEventPublisher publisher){this.demandEvents=publisher;}
 
     /** 调配入库：新建调配按配方总重入账。 */
     @Transactional(rollbackFor = Exception.class)
     public void writeInbound(long batchId, String colorNo, BigDecimal grams, String actor, String remark) {
         requirePositive(grams);
-        ledger.insert(new InkLedgerRepository.Write("INK-IN-" + batchId, batchId, InkBatchService.color(colorNo),
+        long ledgerId=ledger.insert(new InkLedgerRepository.Write("INK-IN-" + batchId, batchId, InkBatchService.color(colorNo),
                 1, InkLedgerType.IN, grams, null, "MIXING", batchId, null, operatorId(), displayName(actor),
                 LocalDateTime.now(), remark, null));
         recompute(batchId, actor);
+        // dev-20261213-008：只通知显式关联的备货需求；监听失败回滚整个入库事务。
+        if(demandEvents!=null)demandEvents.publishEvent(new InkDemandEvents.InboundPosted(batchId,ledgerId));
     }
 
     /** 作废/报废出库：按当前罐结存一次清零，再把派生剩余量归零。 */

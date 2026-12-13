@@ -62,6 +62,12 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
     private final ProductionOperationExecutionMapper productionOperationExecutionMapper;
     private final EngineeringRoutingItemMapper productRoutingItemMapper;
     private final EventPublisher eventPublisher;
+    private org.springframework.context.ApplicationEventPublisher inkDemandEvents;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setInkDemandEvents(org.springframework.context.ApplicationEventPublisher publisher){this.inkDemandEvents=publisher;}
+    private void notifyInkDemandCancelled(Long orderId){
+        if(inkDemandEvents!=null)inkDemandEvents.publishEvent(new com.jjx.engineering.printing.ink.InkDemandEvents.OrderCancelled(orderId));
+    }
     private final com.jjx.inventory.service.InventoryInboundService inventoryInboundService;
     private final com.jjx.inventory.service.InventoryOutboundService inventoryOutboundService;
     private final com.jjx.inventory.service.OrderStockReserveService orderStockReserveService;
@@ -529,6 +535,7 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
         // V1 验收：取消工单释放计划占用（幂等：仅首次从非 CANCELLED → CANCELLED 时释放）
         releasePlanQuotaOnCancel(order);
 
+        notifyInkDemandCancelled(orderId);
         log.info("生产工单取消成功, ID: {}", orderId);
         return true;
     }
@@ -560,7 +567,7 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
         for (ProductionOrder order : orders) {
             if (canCancelOrder(order)) {
                 order.setOrderStatus(ProductionOrderStatusEnum.CANCELLED.getValue());
-                updateById(order);
+                if(updateById(order))notifyInkDemandCancelled(order.getOrderId());
                 // V1 验收：取消工单释放计划占用（幂等）
                 releasePlanQuotaOnCancel(order);
                 cancelled++;
@@ -1389,6 +1396,7 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
         if (updated && ProductionOrderStatusEnum.CANCELLED.getValue().equals(newStatus)
                 && !ProductionOrderStatusEnum.CANCELLED.getValue().equals(oldStatus)) {
             releasePlanQuotaOnCancel(order);
+            notifyInkDemandCancelled(orderId);
         }
         return updated;
     }

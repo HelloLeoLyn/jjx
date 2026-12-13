@@ -1,0 +1,237 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, shallowMount } from '@vue/test-utils'
+import Page from '../index.vue'
+import {
+  InkDemandNatureEnum as Nature,
+  InkDemandSourceEnum as Source,
+  InkDemandStatusEnum as Status,
+} from '@/enums/product/inkDemand'
+import { InkLedgerTypeEnum as Flow } from '@/enums/product/inkLedger'
+const mocks = vi.hoisted(() => ({
+  route: { query: {} as Record<string, string> },
+  list: vi.fn(),
+  detail: vi.fn(),
+  create: vi.fn(),
+  gaps: vi.fn(),
+  reservations: vi.fn(),
+  batches: vi.fn(),
+  reserve: vi.fn(),
+  allocate: vi.fn(),
+  close: vi.fn(),
+  orderColors: vi.fn(),
+  flows: vi.fn(),
+  warning: vi.fn(),
+  error: vi.fn(),
+  success: vi.fn(),
+  prompt: vi.fn(),
+}))
+vi.mock('@/api/engineering/inkDemand', () => ({ inkDemandApi: mocks }))
+vi.mock('@/api/engineering/inkLedger', () => ({ inkLedgerApi: { list: mocks.flows } }))
+vi.mock('vue-router', async (original) => ({
+  ...(await original<typeof import('vue-router')>()),
+  useRoute: () => mocks.route,
+}))
+vi.mock('element-plus', async (original) => ({
+  ...(await original<typeof import('element-plus')>()),
+  ElMessage: mocks,
+  ElMessageBox: { prompt: mocks.prompt },
+}))
+const wrappers: ReturnType<typeof shallowMount>[] = []
+const state = (w: ReturnType<typeof shallowMount>) => (w.vm as any).$.setupState
+function render() {
+  const w = shallowMount(Page, {
+    global: {
+      renderStubDefaultSlot: true,
+      directives: { loading: () => {}, hasPermi: () => {} },
+      stubs: {
+        ElTableColumn: { name: 'ElTableColumn', props: ['label', 'prop'], template: '<span />' },
+        AppDialog: { template: '<section><slot/><slot name="footer"/></section>' },
+      },
+    },
+  })
+  wrappers.push(w)
+  return w
+}
+const line = {
+  lineId: 3,
+  colorNo: 'C1',
+  demandGrams: 10,
+  fulfilledGrams: 2,
+  remainingGrams: 8,
+  reservedGrams: 1,
+  availableGrams: 3,
+  gapGrams: 5,
+}
+const demand = {
+  demandId: 1,
+  demandNo: 'ID-1',
+  sourceType: Source.PRODUCTION_ORDER.value,
+  sourceId: 11,
+  sourceNo: 'WO11',
+  nature: Nature.CONSUME.value,
+  status: Status.PARTIAL.value,
+  lines: [line],
+}
+const batch = {
+  batchId: 5,
+  batchNo: 'INK-5',
+  tankNo: 'T1',
+  colorNo: 'C1',
+  status: 'AVAILABLE',
+  balanceGrams: 3,
+  reservedGrams: 1,
+  freeGrams: 2,
+  reservations: [{ reservationId: 1, demandNo: 'OTHER', grams: 1 }],
+}
+beforeEach(() => {
+  vi.resetAllMocks()
+  mocks.route.query = {}
+  mocks.list.mockResolvedValue({ data: { records: [demand], total: 1 } })
+  mocks.detail.mockResolvedValue({ data: demand })
+  mocks.gaps.mockResolvedValue({
+    data: [{ colorNo: 'C1', needGrams: 8, availableGrams: 3, gapGrams: 5 }],
+  })
+  mocks.reservations.mockResolvedValue({ data: [{ demandNo: 'OTHER', batchId: 5, grams: 1 }] })
+  mocks.orderColors.mockResolvedValue({ data: ['C1', 'C2'] })
+  mocks.batches.mockResolvedValue({ data: [batch] })
+  mocks.flows.mockResolvedValue({
+    data: {
+      records: [
+        { ledgerId: 7, transactionType: Flow.OUT.value, batchId: 5, grams: 2 },
+        { ledgerId: 8, transactionType: Flow.IN.value, batchId: 5, grams: 10 },
+      ],
+      total: 2,
+    },
+  })
+  mocks.create.mockResolvedValue({ data: demand })
+  mocks.reserve.mockResolvedValue({})
+  mocks.allocate.mockResolvedValue({})
+  mocks.close.mockResolvedValue({})
+  mocks.prompt.mockResolvedValue({ value: '取消生产' })
+})
+afterEach(() => wrappers.splice(0).forEach((w) => w.unmount()))
+describe('油墨需求', () => {
+  it('工单入口只读服务器冻结色号，未读完或换单后不能保存', async () => {
+    mocks.route.query = { create: '1', orderId: '11' }
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    expect(s.creating).toBe(true)
+    expect(mocks.orderColors).toHaveBeenCalledWith(11)
+    expect(s.form.lines.map((row: any) => row.colorNo)).toEqual(['C1', 'C2'])
+    expect(w.findAllComponents({ name: 'ColorCodePicker' })).toHaveLength(0)
+    s.form.lines.forEach((row: any) => {
+      row.grams = 2
+    })
+    await s.create()
+    expect(mocks.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceType: Source.PRODUCTION_ORDER.value,
+        sourceId: 11,
+        lines: [
+          { colorNo: 'C1', grams: 2 },
+          { colorNo: 'C2', grams: 2 },
+        ],
+      })
+    )
+    s.form.sourceId = 12
+    s.invalidateColors()
+    await s.create()
+    expect(mocks.create).toHaveBeenCalledTimes(1)
+  })
+  it('旧工单请求晚到不能覆盖新工单色号', async () => {
+    let resolve!: (v: any) => void
+    mocks.orderColors.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done
+      })
+    )
+    const w = render()
+    const s = state(w)
+    s.openCreate()
+    s.form.sourceType = Source.PRODUCTION_ORDER.value
+    s.form.sourceId = 11
+    const old = s.loadColors()
+    s.form.sourceId = 12
+    s.invalidateColors()
+    await s.loadColors()
+    resolve({ data: ['OLD'] })
+    await old
+    expect(s.loadedOrderId).toBe(12)
+    expect(s.form.lines.map((row: any) => row.colorNo)).toEqual(['C1', 'C2'])
+  })
+  it('手工或打样使用档案色号，失败重试沿用请求标识', async () => {
+    const w = render()
+    const s = state(w)
+    s.openCreate()
+    s.form.sourceType = Source.ENGINEERING_SAMPLE.value
+    s.sourceChanged()
+    s.form.sourceNo = 'SAMPLE1'
+    s.form.lines = [{ colorNo: 'C1', grams: 10 }]
+    mocks.create.mockRejectedValueOnce(new Error('网络中断'))
+    const request = s.form.requestId
+    await s.create()
+    expect(s.creating).toBe(true)
+    await s.create()
+    expect(mocks.create.mock.calls.map((call) => call[0].requestId)).toEqual([request, request])
+  })
+  it('缺口与可用量采用服务端结果，并显示他人的预占', async () => {
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    expect(s.gaps).toEqual([{ colorNo: 'C1', needGrams: 8, availableGrams: 3, gapGrams: 5 }])
+    expect(s.reservations[0].demandNo).toBe('OTHER')
+    await s.show(demand)
+    expect(s.detail.status).toBe(Status.PARTIAL.value)
+    await s.openOperation(line, 'reserve')
+    expect(s.batches[0].reservations[0].demandNo).toBe('OTHER')
+    await s.chooseBatch(batch)
+    s.operationGrams = 1
+    await s.submitOperation()
+    expect(mocks.reserve).toHaveBeenCalledWith(3, expect.objectContaining({ batchId: 5, grams: 1 }))
+    expect(mocks.allocate).not.toHaveBeenCalled()
+  })
+  it('消耗只关联真实OUT，不重复出库；备货只关联入库罐', async () => {
+    const w = render()
+    const s = state(w)
+    await s.show(demand)
+    await s.openOperation(line, 'consume')
+    await s.chooseBatch(batch)
+    expect(s.flows.map((row: any) => row.ledgerId)).toEqual([7])
+    s.selectedLedger = 7
+    s.operationGrams = 2
+    await s.submitOperation()
+    expect(mocks.allocate).toHaveBeenCalledWith(
+      3,
+      expect.objectContaining({ batchId: 5, ledgerId: 7, grams: 2 })
+    )
+    await s.openOperation(line, 'receive')
+    await s.chooseBatch(batch)
+    s.operationGrams = 3
+    await s.submitOperation()
+    expect(mocks.allocate).toHaveBeenLastCalledWith(
+      3,
+      expect.objectContaining({ batchId: 5, ledgerId: undefined, grams: 3 })
+    )
+    expect(mocks.reserve).not.toHaveBeenCalled()
+  })
+  it('备货详情没有已满足、缺口及预占列；关闭携带原因', async () => {
+    mocks.detail.mockResolvedValue({
+      data: {
+        ...demand,
+        nature: Nature.REPLENISH.value,
+        status: Status.COMPLETED.value,
+        lines: [{ ...line, receivedGrams: 10, remainingGrams: 0 }],
+      },
+    })
+    const w = render()
+    const s = state(w)
+    await s.show(demand)
+    const labels = w.findAllComponents({ name: 'ElTableColumn' }).map((c) => c.props('label'))
+    expect(labels).toContain('关联入库(g)')
+    expect(labels).not.toContain('已领用(g)')
+    expect(labels).not.toContain('可用(g)')
+    await s.close(demand)
+    expect(mocks.close).toHaveBeenCalledWith(1, '取消生产')
+  })
+})
