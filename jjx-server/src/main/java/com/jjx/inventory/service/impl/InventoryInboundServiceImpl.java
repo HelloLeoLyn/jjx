@@ -3003,6 +3003,34 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
         return createdId;
     }
 
+    /**
+     * 该工单已按半成品入库的数量（dev-20261213-029）。
+     *
+     * <p>半成品入库行的 material_id 非空；成品完工入库行按既有口径 material_id 留空，
+     * 因此这里只累加 material_id 非空的明细，不会把成品单算进来。</p>
+     */
+    private BigDecimal semiInboundQuantity(Long workOrderId) {
+        List<InventoryInboundOrder> orders = inboundOrderMapper.selectList(
+                new LambdaQueryWrapper<InventoryInboundOrder>()
+                        .eq(InventoryInboundOrder::getSourceType, "PRODUCTION")
+                        .eq(InventoryInboundOrder::getSourceId, workOrderId)
+                        .ne(InventoryInboundOrder::getOrderStatus, InventoryOrderStatusEnum.CANCELLED.getValue()));
+        if (orders.isEmpty()) {
+            return BigDecimal.ZERO;
+        }
+        List<Long> inboundIds = orders.stream().map(InventoryInboundOrder::getInboundId).toList();
+        BigDecimal total = BigDecimal.ZERO;
+        for (InventoryInboundItem item : inboundItemMapper.selectList(
+                new LambdaQueryWrapper<InventoryInboundItem>()
+                        .in(InventoryInboundItem::getInboundId, inboundIds)
+                        .isNotNull(InventoryInboundItem::getMaterialId))) {
+            if (item.getQuantity() != null) {
+                total = total.add(item.getQuantity());
+            }
+        }
+        return total;
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createFromProduction(Long workOrderId, Long lotId, BigDecimal inspectedPassQty) {
@@ -3170,10 +3198,18 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
         }
         inboundItem.setLotId(lotId);
         // 068定稿：入库产品数量=最后一道工序/完工检验合格数（052口径 finishedQuantity，非工序汇总 completedQuantity）
-        BigDecimal inboundQty = inspectedPassQty != null ? inspectedPassQty
+        BigDecimal rawInboundQty = inspectedPassQty != null ? inspectedPassQty
                 : (prodOrder.getFinishedQuantity() != null && prodOrder.getFinishedQuantity().compareTo(BigDecimal.ZERO) > 0)
                 ? prodOrder.getFinishedQuantity()
                 : (prodOrder.getCompletedQuantity() != null ? prodOrder.getCompletedQuantity() : prodOrder.getPlannedQuantity());
+        // dev-20261213-029：同一批产出不重复——已按半成品入库的数量从成品可入量中扣掉；
+        // 全部已入半成品时不再生成 0 数量的成品入库单。
+        BigDecimal semiInboundQty = semiInboundQuantity(workOrderId);
+        BigDecimal inboundQty = FinishInboundQuantityRule.netOf(rawInboundQty, semiInboundQty);
+        if (rawInboundQty != null && rawInboundQty.signum() > 0 && inboundQty.signum() == 0) {
+            throw new BusinessException("工单[" + prodOrder.getOrderNo()
+                    + "]的合格产出已全部以半成品入库，没有可入成品数量");
+        }
         inboundItem.setQuantity(inboundQty);
         // dev-20260923（022 收尾）：批次号按用户口径改为 BATCH-<检验批号>（批号全局唯一、短且可读）；
         // 取不到批号时回退 lotId，保证仍有唯一值。老批次 BATCH-<工单号> 保留共存。
