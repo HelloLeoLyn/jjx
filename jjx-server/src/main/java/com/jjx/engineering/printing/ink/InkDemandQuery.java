@@ -24,6 +24,11 @@ public class InkDemandQuery {
     public Map<String,Object> detail(long id) {
         var rows=jdbc.queryForList("SELECT "+HEAD+" FROM ink_demand WHERE demand_id=?",id);require(!rows.isEmpty(),"需求单不存在");enrich(rows);return rows.getFirst();
     }
+    /** 需求单号取号下限：同前缀存量最大流水+1，清库/回滚后不从 1 撞存量（仿 InkBatchQuery.nextBatchSequenceFloor）。 */
+    public long nextDemandSequenceFloor(String prefix) {
+        Long max=jdbc.queryForObject("SELECT MAX(CAST(SUBSTRING_INDEX(demand_no,'-',-1) AS UNSIGNED)) FROM ink_demand WHERE demand_no LIKE ?",Long.class,prefix+"%");
+        return max==null?0L:max+1;
+    }
     public Set<String> orderColors(long id) {
         var result=kit.checkOrder(id);require(result.verified(),Objects.toString(result.message(),"工单冻结规范未核验"));
         Set<String> colors=new TreeSet<>();for(var row:result.checks())colors.add(ColorCode.normalize(Objects.toString(row.get("resourceCode"),"")));

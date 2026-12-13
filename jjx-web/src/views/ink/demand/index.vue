@@ -339,44 +339,7 @@
         ></template
       >
     </AppDialog>
-    <AppDialog v-model="mixVisible" title="合并调墨（同一色号）" width="1000px">
-      <el-alert
-        title="勾选同一色号的消耗需求行，按未领用量汇总建议克数；调配仍只生成一张调配单/一次入库。"
-        type="info"
-        :closable="false"
-      />
-      <div class="mix-toolbar">
-        <ColorCodePicker
-          v-if="mixVisible"
-          v-model="mixColor"
-          style="width: 260px"
-          @update:model-value="loadOpenLines"
-        />
-        <el-button :loading="mixLoading" @click="loadOpenLines">刷新</el-button>
-      </div>
-      <el-table v-if="mixVisible" v-loading="mixLoading" :data="openLines" row-key="lineId" @selection-change="onMixSelection">
-        <el-table-column type="selection" width="46" :selectable="selectableMixLine" />
-        <el-table-column prop="demandNo" label="需求单" min-width="170" />
-        <el-table-column label="来源" min-width="150">
-          <template #default="{ row }">
-            {{ InkDemandSourceEnum.getLabel(row.sourceType) }} {{ row.sourceNo || '-' }}
-          </template>
-        </el-table-column>
-        <el-table-column prop="colorNo" label="色号" width="110" />
-        <el-table-column prop="demandGrams" label="需求(g)" width="110" />
-        <el-table-column prop="postedGrams" label="已领用(g)" width="110" />
-        <el-table-column prop="remainingGrams" label="未领用(g)" width="110" />
-      </el-table>
-      <p class="mix-summary">
-        已选 {{ mixSelected.length }} 行，合计 {{ mixTotalText }} g；只能合并同一色号。
-      </p>
-      <template #footer>
-        <el-button :disabled="mixPlanning" @click="mixVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="!mixSelected.length" :loading="mixPlanning" @click="startMix">
-          生成调配单
-        </el-button>
-      </template>
-    </AppDialog>
+    <DemandLinePicker v-model="mixVisible" @confirm="startMix" />
   </div>
 </template>
 <script setup lang="ts">
@@ -386,6 +349,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import EnumSelect from '@/components/EnumSelect.vue'
 import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
+import DemandLinePicker from '@/components/printing/DemandLinePicker.vue'
 import {
   inkDemandApi,
   type InkDemand,
@@ -394,7 +358,7 @@ import {
   type InkGap,
   type InkReservation,
   type DemandBatch,
-  type InkOpenLine,
+  type DemandLineSelection,
 } from '@/api/engineering/inkDemand'
 import { inkLedgerApi, type InkLedgerRow } from '@/api/engineering/inkLedger'
 import {
@@ -447,69 +411,25 @@ const flows = ref<InkLedgerRow[]>([]),
   flowLoading = ref(false),
   flowPage = ref(1),
   flowTotal = ref(0)
-const mixVisible = ref(false),
-  mixLoading = ref(false),
-  mixPlanning = ref(false),
-  mixColor = ref(''),
-  mixRequestId = ref(''),
-  openLines = ref<InkOpenLine[]>([]),
-  mixSelected = ref<InkOpenLine[]>([])
-const mixTotal = computed(() =>
-  mixSelected.value.reduce((sum, row) => sum + Number(row.remainingGrams || 0), 0)
-)
-const mixTotalText = computed(() => mixTotal.value.toFixed(3))
-function selectableMixLine(row: InkOpenLine) {
-  return !mixSelected.value.length || row.colorNo === mixSelected.value[0].colorNo
-}
-function onMixSelection(rows: InkOpenLine[]) {
-  mixSelected.value = rows
-}
-async function openMix() {
+const mixVisible = ref(false)
+function openMix() {
   if (busy.value) return
-  mixSelected.value = []
-  mixColor.value = ''
-  openLines.value = []
-  mixRequestId.value = key()
   mixVisible.value = true
-  await loadOpenLines()
 }
-async function loadOpenLines() {
-  mixLoading.value = true
-  try {
-    const result = await inkDemandApi.openLines(mixColor.value.trim() || undefined)
-    openLines.value = result.data || []
-  } catch (e: any) {
-    openLines.value = []
-    ElMessage.error(e?.message || '待合并需求读取失败')
-  } finally {
-    mixLoading.value = false
-  }
+/** 共用选择器只输出同色号的一批需求行；跳转参数与 009 一致，调配页保存仍走 mixCreate。 */
+async function startMix(selection: DemandLineSelection) {
+  if (!selection.lineIds.length) return
+  await router.push({
+    path: '/ink/ink-batch',
+    query: {
+      create: '1',
+      colorNo: selection.colorNo,
+      suggestedGrams: String(selection.suggestedGrams),
+      mixRequestId: key(),
+      demandLineIds: selection.lineIds.join(','),
+    },
+  })
 }
-async function startMix() {
-  if (mixPlanning.value || !mixSelected.value.length) return
-  mixPlanning.value = true
-  try {
-    const result = await inkDemandApi.mixPlan(mixSelected.value.map((row) => row.lineId))
-    const plan = result.data
-    if (!plan) throw new Error('未返回合并计划')
-    mixVisible.value = false
-    await router.push({
-      path: '/ink/ink-batch',
-      query: {
-        create: '1',
-        colorNo: plan.colorNo,
-        suggestedGrams: String(plan.suggestedGrams),
-        mixRequestId: mixRequestId.value,
-        demandLineIds: mixSelected.value.map((row) => row.lineId).join(','),
-      },
-    })
-  } catch (e: any) {
-    ElMessage.error(e?.message || '合并调墨预检失败')
-  } finally {
-    mixPlanning.value = false
-  }
-}
-
 let generation = 0,
   colorGeneration = 0,
   operationGeneration = 0,
@@ -747,17 +667,6 @@ onBeforeUnmount(() => {
 }
 .el-pagination {
   margin-top: 16px;
-}
-.mix-toolbar {
-  display: flex;
-  gap: 12px;
-  margin: 12px 0;
-}
-.mix-toolbar .el-input {
-  width: 260px;
-}
-.mix-summary {
-  margin: 12px 0 0;
 }
 .allocation-detail {
   padding: 4px 16px;

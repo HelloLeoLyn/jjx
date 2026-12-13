@@ -36,13 +36,20 @@
 
     <el-dialog v-model="visible" :title="readOnly ? '调配详情与履历' : editingId ? '编辑调配' : '新建调配'" width="min(960px, 96vw)" append-to-body :close-on-click-modal="false" @closed="detailGeneration++">
       <div v-loading="detailLoading" class="batch-dialog">
+        <div v-if="!readOnly && !editingId" class="mix-entry">
+          <el-button @click="demandPickerVisible = true">选需求</el-button>
+          <span v-if="mixContext" class="mix-entry-text">参与 {{ mixDemandCount }} 行，建议 {{ mixSuggestedGrams.toFixed(3) }} g</span>
+          <el-button v-if="mixContext" link @click="clearDemandPicker">清除</el-button>
+          <span v-else class="mix-entry-text">未选需求时按普通新建保存</span>
+        </div>
+        <DemandLinePicker v-model="demandPickerVisible" :color-no="form.colorNo" @confirm="onDemandPicked" />
         <el-alert v-if="formError" type="error" :title="formError" :closable="false" />
         <el-alert
           v-if="mixContext"
           type="info"
           :closable="false"
           class="mix-tip"
-          :title="`按需求合并调墨：${mixDemandCount} 条需求行，建议克数 ${mixSuggestedGrams.toFixed(3)} g；实调总重可小于建议值，差额留待补调。`"
+          :title="`按需求合并调墨：参与 ${mixDemandCount} 行，建议 ${mixSuggestedGrams.toFixed(3)} g；实调总重可小于建议值，差额留待补调。`"
         />
         <el-form label-width="88px" :disabled="readOnly || saving || detailLoading" class="batch-form">
           <el-card shadow="never" class="section">
@@ -143,7 +150,7 @@ import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, watch 
 import { ElMessage } from 'element-plus'
 import type { AutocompleteFetchSuggestions } from 'element-plus'
 import { inkBatchApi, type InkBatch, type InkBatchSave, type InkMaterial } from '@/api/engineering/inkBatch'
-import { inkDemandApi } from '@/api/engineering/inkDemand'
+import { inkDemandApi, type DemandLineSelection } from '@/api/engineering/inkDemand'
 import type { ProductItem } from '@/types/product'
 import { productApi } from '@/api/product'
 import { materialApi } from '@/api/inventory/material'
@@ -152,6 +159,7 @@ import { InkBatchStatusEnum, InkSourceTypeEnum } from '@/enums/product/inkBatch'
 import ProductSelector from '@/components/Selector/ProductSelector.vue'
 import InkLocationPicker from '@/views/ink/stock/components/InkLocationPicker.vue'
 import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
+import DemandLinePicker from '@/components/printing/DemandLinePicker.vue'
 import { colorSampleApi } from '@/api/engineering/colorSample'
 import { useUserStore } from '@/store/modules/user'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
@@ -189,10 +197,41 @@ const productFilterLabel = computed(() =>
   productFilterName.value ? `「${productFilterName.value}」` : ` ID ${productFilter.value}`
 )
 const visible = ref(false), editingId = ref<number>(), readOnly = ref(false), saving = ref(false), detailLoading = ref(false), formError = ref(''), currentBatchNo = ref('')
+const demandPickerVisible = ref(false)
+const mixColorNo = ref('')
 /** 009：从「油墨需求-合并调墨」带入的分配计划；创建成功后生成需求行 PLANNED 分配。 */
 const mixContext = ref<{ requestId: string; lineIds: number[] }>()
 const mixSuggestedGrams = ref(0)
 const mixDemandCount = ref(0)
+/** 选需求回填：色号 + 参与行 + 建议克数；保存沿用 mixCreate，不另造提交逻辑。 */
+function onDemandPicked(selection: DemandLineSelection) {
+  if (!selection.lineIds.length) return
+  form.value.colorNo = selection.colorNo
+  mixColorNo.value = String(selection.colorNo || '').trim().toUpperCase()
+  mixContext.value = { requestId: crypto.randomUUID(), lineIds: [...selection.lineIds] }
+  mixSuggestedGrams.value = Number(selection.suggestedGrams) || 0
+  mixDemandCount.value = selection.lineIds.length
+  formError.value = ''
+  void checkColor(selection.colorNo)
+  void applyColorNo(selection.colorNo)
+}
+function clearDemandPicker() {
+  demandPickerVisible.value = false
+  mixContext.value = undefined
+  mixSuggestedGrams.value = 0
+  mixDemandCount.value = 0
+  mixColorNo.value = ''
+}
+/** 手动改色号后所选需求失效：清掉计划，避免把调配单记到另一色号的需求行上。 */
+watch(
+  () => form.value.colorNo,
+  (value) => {
+    if (!mixContext.value) return
+    if (String(value || '').trim().toUpperCase() === mixColorNo.value) return
+    clearDemandPicker()
+    ElMessage.warning('色号已变更，已清除所选需求；保存将按普通新建处理')
+  }
+)
 const needSourceNo = computed(() => !!form.value.sourceType && form.value.sourceType !== InkSourceTypeEnum.MANUAL.value)
 /** 剩余量是账本派生值：新建时展示配方总重，编辑时展示当前派生结存，均不可手改。 */
 const displayRemainingText = computed(() => {
@@ -292,6 +331,7 @@ watch(
 async function open(row?: InkBatch, view = false, copying = false) {
   const current = ++detailGeneration; form.value = empty(); history.value = []; formError.value = ''; detailLoading.value = false; colorHint.value = null; currentBatchNo.value = ''
   productGeneration++; productLoading.value = false; productOptions.value = []
+  demandPickerVisible.value = false; mixColorNo.value = ''
   mixContext.value = undefined; mixSuggestedGrams.value = 0; mixDemandCount.value = 0
   editingId.value = copying ? undefined : row?.batchId; readOnly.value = view; visible.value = true
   if (!row) return
@@ -393,8 +433,9 @@ async function save() {
     mixContext.value = undefined
     visible.value = false
     await load(page.value)
-  } catch (cause) { ElMessage.error(cause instanceof Error ? cause.message : '保存失败') }
-  finally { saving.value = false }
+  } catch {
+    // 全局响应拦截器已提示一次，页面不再重复弹错；两处合并入口表现一致。
+  } finally { saving.value = false }
 }
 onMounted(() => {
   void load()
@@ -429,6 +470,7 @@ function applyQueryPrefill() {
     mixRequestId && mixLineIds.length ? { requestId: mixRequestId, lineIds: mixLineIds } : undefined
   mixDemandCount.value = mixContext.value ? mixLineIds.length : 0
   mixSuggestedGrams.value = Number(q.suggestedGrams) || 0
+  mixColorNo.value = mixContext.value ? String(q.colorNo || '').trim().toUpperCase() : ''
   editingId.value = undefined
   readOnly.value = false
   history.value = []
@@ -451,4 +493,6 @@ onBeforeUnmount(() => { generation++; detailGeneration++; materialGeneration++; 
 .el-form { margin-top: 16px; } pre { white-space: pre-wrap; overflow-wrap: anywhere; } small { color: var(--el-text-color-secondary); }
 .field-tip { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.6; }
 .mix-tip { margin-bottom: 8px; }
+.mix-entry { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.mix-entry-text { color: var(--el-text-color-secondary); font-size: 13px; }
 </style>

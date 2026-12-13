@@ -2,6 +2,7 @@ package com.jjx.engineering.printing.ink;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.utils.Sha256Utils;
+import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.production.enums.ProductionOrderStatusEnum;
 import com.jjx.system.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
@@ -9,6 +10,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.*;
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import static com.jjx.engineering.printing.ink.InkDemandRepository.*;
 import static com.jjx.engineering.printing.ink.InkDemandCommands.*;
@@ -22,6 +25,8 @@ public class InkDemandService {
     private final InkLedgerRepository ledger;
     /** 009：合并调墨复用调配单创建入口，调配单仍是唯一入库凭据。 */
     private final InkBatchService batchService;
+    /** 需求单号业务序列（INK-DEMAND-yyMM-####）。 */
+    private final RedisSequenceService sequences;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     public Map<String,Object> create(Create raw) {
@@ -42,7 +47,13 @@ public class InkDemandService {
         String hash=Sha256Utils.ofText(json.valueToTree(input).toString());var old=repository.request(key);
         if(old!=null){require(hash.equals(old.get("command_hash")),"请求标识已用于不同内容");return query.detail(number(old,"demand_id"));}
         colors.keySet().forEach(color->ColorSampleQuery.requireActive(jdbc,color));
-        long id=repository.create(input,sourceNo,hash,specId);colors.forEach((color,grams)->repository.line(id,color,grams));return query.detail(id);
+        long id=repository.create(input,nextDemandNo(),sourceNo,hash,specId);colors.forEach((color,grams)->repository.line(id,color,grams));return query.detail(id);
+    }
+    /** 需求单号沿用业务编号序列：INK-DEMAND- + yyMM + '-' + 4 位月流水；存量按最大号+1 兜底，创建后只读。 */
+    String nextDemandNo() {
+        String prefix="INK-DEMAND-"+LocalDate.now().format(DateTimeFormatter.ofPattern("yyMM"))+"-";
+        long floor=query.nextDemandSequenceFloor(prefix);
+        return sequences.generateBusinessNumberByType("INK_DEMAND","INK-DEMAND-","yyMM'-'",4,floor);
     }
     public void reserve(long lineId,Reserve input) {
         require(input!=null&&input.batchId()>0,"请选择油墨罐");positive(input.grams());String key=text(input.requestId(),64,"请求标识");

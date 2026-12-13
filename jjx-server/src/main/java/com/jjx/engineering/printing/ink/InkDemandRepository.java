@@ -30,10 +30,9 @@ public class InkDemandRepository {
         var rows=jdbc.queryForList("SELECT demand_id,command_hash FROM ink_demand WHERE request_id=? FOR UPDATE",key);
         return rows.isEmpty()?null:rows.getFirst();
     }
-    public long create(InkDemandCommands.Create input,String sourceNo,String hash,Long specId) {
-        String no="ID-"+UUID.randomUUID().toString().replace("-","").toUpperCase(Locale.ROOT);
+    public long create(InkDemandCommands.Create input,String demandNo,String sourceNo,String hash,Long specId) {
         jdbc.update("INSERT INTO ink_demand(demand_no,source_type,source_id,source_no,nature,status,request_id,command_hash,spec_version_id,remark,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NOW(3),NOW(3))",
-                no,input.sourceType().name(),input.sourceId(),sourceNo,input.nature().name(),InkDemandCommands.Status.OPEN.name(),input.requestId(),hash,specId,input.remark(),actor(),actor());
+                demandNo,input.sourceType().name(),input.sourceId(),sourceNo,input.nature().name(),InkDemandCommands.Status.OPEN.name(),input.requestId(),hash,specId,input.remark(),actor(),actor());
         return jdbc.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
     }
     public void line(long id,String color,BigDecimal grams) {jdbc.update("INSERT INTO ink_demand_line(demand_id,color_no,demand_grams) VALUES(?,?,?)",id,color,grams);}

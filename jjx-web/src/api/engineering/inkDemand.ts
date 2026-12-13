@@ -74,6 +74,13 @@ export interface InkOpenLine {
   postedGrams: number
   remainingGrams: number
 }
+/** 共用需求选择器（dev-20261213-022）的选定结果：色号、行ID、建议克数与参与行。 */
+export interface DemandLineSelection {
+  colorNo: string
+  lineIds: number[]
+  suggestedGrams: number
+  lines: InkOpenLine[]
+}
 /** 009 合并调墨预检结果：同色号、建议克数、参与行。 */
 export interface InkMixLine {
   lineId: number

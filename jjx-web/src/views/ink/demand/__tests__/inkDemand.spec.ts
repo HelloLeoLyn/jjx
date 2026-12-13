@@ -240,48 +240,22 @@ describe('油墨需求', () => {
     await s.close(demand)
     expect(mocks.close).toHaveBeenCalledWith(1, '取消生产')
   })
-  it('合并调墨只允许同色号，带出色号与建议克数跳转调配', async () => {
-    mocks.openLines.mockResolvedValue({
-      data: [
-        {
-          lineId: 3,
-          demandId: 1,
-          demandNo: 'ID-1',
-          sourceType: Source.MANUAL.value,
-          status: Status.OPEN.value,
-          colorNo: 'C1',
-          demandGrams: 10,
-          postedGrams: 0,
-          remainingGrams: 10,
-        },
-        {
-          lineId: 4,
-          demandId: 2,
-          demandNo: 'ID-2',
-          sourceType: Source.MANUAL.value,
-          status: Status.OPEN.value,
-          colorNo: 'C1',
-          demandGrams: 5,
-          postedGrams: 1,
-          remainingGrams: 4,
-        },
-      ],
-    })
-    mocks.mixPlan.mockResolvedValue({ data: { colorNo: 'C1', suggestedGrams: 14, lines: [] } })
+  it('合并调墨统一走共用选择器，只带同色号结果跳转调配', async () => {
     const w = render()
     const s = state(w)
     await flushPromises()
-    await s.openMix()
-    await flushPromises()
-    expect(mocks.openLines).toHaveBeenCalled()
-    expect(s.openLines).toHaveLength(2)
-    s.onMixSelection([s.openLines[0]])
-    expect(s.selectableMixLine({ lineId: 5, colorNo: 'C2', remainingGrams: 1 })).toBe(false)
-    expect(s.selectableMixLine({ lineId: 6, colorNo: 'C1', remainingGrams: 1 })).toBe(true)
-    s.onMixSelection([s.openLines[0], s.openLines[1]])
-    expect(s.mixTotalText).toBe('14.000')
-    await s.startMix()
-    expect(mocks.mixPlan).toHaveBeenCalledWith([3, 4])
+    expect(w.findComponent({ name: 'DemandLinePicker' }).exists()).toBe(true)
+    s.openMix()
+    expect(s.mixVisible).toBe(true)
+    await s.startMix({
+      colorNo: 'C1',
+      lineIds: [3, 4],
+      suggestedGrams: 14,
+      lines: [],
+    })
+    // 候选与同色号约束由共用组件负责，页面不再维护第二套勾选逻辑
+    expect(mocks.openLines).not.toHaveBeenCalled()
+    expect(mocks.mixPlan).not.toHaveBeenCalled()
     expect(mocks.router.push).toHaveBeenCalledWith({
       path: '/ink/ink-batch',
       query: {

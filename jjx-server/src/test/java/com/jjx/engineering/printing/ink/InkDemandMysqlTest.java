@@ -1,6 +1,7 @@
 package com.jjx.engineering.printing.ink;
 
 import com.jjx.common.exception.BusinessException;
+import com.jjx.framework.common.RedisSequenceService;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.context.ApplicationEventPublisher;
@@ -10,6 +11,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.math.BigDecimal;
 import java.nio.file.*;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -39,7 +41,11 @@ class InkDemandMysqlTest {
         f.jdbc.update("INSERT INTO product_work_spec_item VALUES(8,'DOCSET_JSON',?)","{\"printingItems\":[{\"requirements\":{\"styles\":[{\"inkColor\":\"C2\"}]}}]}");
         f.jdbc.update("INSERT INTO sys_dict_item VALUES('engineering_color','C2',1,0,1)");
         query=new InkDemandQuery(f.jdbc,new InkLedgerQuery(f.jdbc),new InkKitService(f.query,f.json));
-        service=new InkDemandService(new InkDemandRepository(f.jdbc),query,new InkLedgerQuery(f.jdbc),ledger,f.service,f.jdbc,f.json);listener=new InkDemandLifecycle(service);
+        var seq=new java.util.concurrent.atomic.AtomicLong();
+        RedisSequenceService sequences=mock(RedisSequenceService.class);
+        when(sequences.generateBusinessNumberByType(anyString(),anyString(),anyString(),anyInt(),anyLong()))
+                .thenAnswer(call->"INK-DEMAND-"+LocalDate.now().format(DateTimeFormatter.ofPattern("yyMM"))+"-"+String.format("%04d",seq.incrementAndGet()));
+        service=new InkDemandService(new InkDemandRepository(f.jdbc),query,new InkLedgerQuery(f.jdbc),ledger,f.service,sequences,f.jdbc,f.json);listener=new InkDemandLifecycle(service);
         f.ledger.setDemandEvents(event->{if(event instanceof InkDemandEvents.InboundPosted inbound)listener.inbound(inbound);});
     }
     @AfterEach void close(){if(f!=null)f.close();}

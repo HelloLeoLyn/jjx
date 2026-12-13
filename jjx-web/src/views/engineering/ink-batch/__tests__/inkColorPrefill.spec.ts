@@ -9,13 +9,14 @@ const mocks = vi.hoisted(() => ({
   router: { push: vi.fn(), replace: vi.fn() },
   samples: vi.fn(), list: vi.fn(), detail: vi.fn(), create: vi.fn(), update: vi.fn(), locations: vi.fn(), styles: vi.fn(), productInfo: vi.fn(),
   mixCreate: vi.fn(),
+  openLines: vi.fn(),
   message: { warning: vi.fn(), error: vi.fn(), success: vi.fn() },
 }))
 vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()), useRoute: () => mocks.route, useRouter: () => mocks.router }))
 vi.mock('@/store/modules/user', () => ({ useUserStore: () => ({ hasPermission: () => true, nickName: '张三', userName: 'zhangsan' }) }))
 vi.mock('@/api/engineering/colorSample', () => ({ colorSampleApi: { list: mocks.samples } }))
 vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: mocks.list, detail: mocks.detail, create: mocks.create, update: mocks.update, locations: mocks.locations } }))
-vi.mock('@/api/engineering/inkDemand', () => ({ inkDemandApi: { mixCreate: mocks.mixCreate } }))
+vi.mock('@/api/engineering/inkDemand', () => ({ inkDemandApi: { mixCreate: mocks.mixCreate, openLines: mocks.openLines } }))
 vi.mock('@/api/inventory/material', () => ({ materialApi: { search: vi.fn() } }))
 vi.mock('@/api/product/film', () => ({ filmModelApi: { styles: mocks.styles } }))
 vi.mock('@/api/product', () => ({ productApi: { info: mocks.productInfo } }))
@@ -54,6 +55,7 @@ beforeEach(() => {
   mocks.list.mockReset().mockResolvedValue({ data: { records: [], total: 0 } })
   mocks.create.mockReset().mockResolvedValue({ data: {} })
   mocks.mixCreate.mockReset().mockResolvedValue({ data: { batchId: 9, replayed: false } })
+  mocks.openLines.mockReset().mockResolvedValue({ data: [] })
   mocks.detail.mockReset()
   mocks.locations.mockReset().mockResolvedValue({ data: ['A-1 油墨柜', 'B-2 层板'] })
   mocks.productInfo.mockReset().mockResolvedValue({ data: { productId: 3, productCode: 'P003', productName: '产品三', machineModel: 'M-003' } })
@@ -280,6 +282,49 @@ describe('油墨调配页面色号带出', () => {
     expect(mocks.create).not.toHaveBeenCalled()
     expect(s.mixContext).toBeUndefined()
     expect(mocks.message.success).toHaveBeenCalledWith('调配已入库，2 条需求行已生成分配计划')
+  })
+
+  it('新建弹窗内选需求回填色号与参与行，保存仍走 mixCreate 同一张调配单', async () => {
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    s.onDemandPicked({ colorNo: 'RED', lineIds: [3, 4], suggestedGrams: 14, lines: [] } as any)
+    await flushPromises()
+    expect(s.form.colorNo).toBe('RED')
+    expect(s.mixContext).toEqual({ requestId: expect.any(String), lineIds: [3, 4] })
+    expect(s.mixDemandCount).toBe(2)
+    expect(s.mixSuggestedGrams).toBe(14)
+    expect(w.text()).toContain('参与 2 行，建议 14.000 g')
+    Object.assign(s.form, { tankNo: 'QA010', worker: '测试员', mixedDate: '2026-12-03', materials: [{ name: '原料一', weight: 14 }] })
+    await s.save()
+    expect(mocks.mixCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ colorNo: 'RED', tankNo: 'QA010' }),
+      { requestId: expect.any(String), lineIds: [3, 4] }
+    )
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.mixCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it('选需求后手工改色号会清除所选需求，保存回普通新建', async () => {
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    s.onDemandPicked({ colorNo: 'RED', lineIds: [3], suggestedGrams: 5, lines: [] } as any)
+    await nextTick()
+    s.form.colorNo = 'BLUE'
+    await nextTick()
+    expect(s.mixContext).toBeUndefined()
+    expect(mocks.message.warning).toHaveBeenCalledWith('色号已变更，已清除所选需求；保存将按普通新建处理')
+    Object.assign(s.form, { tankNo: 'QA010', worker: '测试员', mixedDate: '2026-12-03', materials: [{ name: '原料一', weight: 1 }] })
+    await s.save()
+    expect(mocks.create).toHaveBeenCalled()
+    expect(mocks.mixCreate).not.toHaveBeenCalled()
+  })
+
+  it('选需求入口按当前色号过滤并打开共用选择器', async () => {
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    s.form.colorNo = 'RED'
+    await nextTick()
+    const picker = w.findComponent({ name: 'DemandLinePicker' })
+    expect(picker.exists()).toBe(true)
+    expect(picker.props('colorNo')).toBe('RED')
+    expect(w.text()).toContain('未选需求时按普通新建保存')
   })
   it('普通新建不带需求计划，仍走调配单创建', async () => {
     const w = render()
