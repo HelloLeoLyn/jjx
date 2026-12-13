@@ -1,5 +1,5 @@
 // src/enums/sales/OrderConfirmationEnum.ts
-import { createEnum } from '../base'
+import { createEnum, createNamedEnum } from '../base'
 
 /**
  * 订单确认子流程枚举（对应后端 OrderConfirmation，dev-20261212-015）。
@@ -24,13 +24,13 @@ export const ConfirmationConclusionEnum = createEnum<string>({
   defaultTag: { type: 'info' },
 })
 
-export const ConfirmationFlowEnum = createEnum<string>({
-  items: [
-    { value: 'UNDECIDED', label: '未决', tagProps: { type: 'info' } },
-    { value: 'WAITING_DRAWING', label: '待出图', tagProps: { type: 'warning' } },
-    { value: 'WAITING_APPROVAL', label: '待特批', tagProps: { type: 'warning' } },
-    { value: 'READY', label: '已齐套', tagProps: { type: 'success' } },
-    { value: 'CUSTOMER_CONFIRMED', label: '客户已确认', tagProps: { type: 'success' } },
-  ],
-  defaultTag: { type: 'info' },
-})
+export const ConfirmationFlowEnum = createNamedEnum(
+  {
+    UNDECIDED: { value: 'UNDECIDED', label: '未决', tagProps: { type: 'info' } },
+    WAITING_DRAWING: { value: 'WAITING_DRAWING', label: '待出图', tagProps: { type: 'warning' } },
+    WAITING_APPROVAL: { value: 'WAITING_APPROVAL', label: '待特批', tagProps: { type: 'warning' } },
+    READY: { value: 'READY', label: '已齐套', tagProps: { type: 'success' } },
+    CUSTOMER_CONFIRMED: { value: 'CUSTOMER_CONFIRMED', label: '客户已确认', tagProps: { type: 'success' } },
+  },
+  { type: 'info' }
+)

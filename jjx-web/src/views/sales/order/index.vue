@@ -387,10 +387,9 @@ const orderRowActions: TableAction<any>[] = [
   },
   {
     key: 'print',
-    label: '打印确认书',
+    label: '确认书工作台',
     type: 'primary',
     permission: 'sales:order:view',
-    visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.REVIEWED.value),
   },
   {
     key: 'plan',

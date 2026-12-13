@@ -299,7 +299,7 @@ export const constantRoutes: RouteRecordRaw[] = [
     name: 'SalesOrderConfirmPrint',
     component: () => import('@/views/sales/order/confirm-print.vue'),
     meta: {
-      title: '销售订单确认书打印',
+      title: '销售订单确认书工作台',
       hidden: true,
     },
   },

@@ -81,7 +81,7 @@
         </el-table-column>
         <el-table-column label="操作" width="230" align="center">
           <template #default="{ row }">
-            <template v-if="row.status === 'PENDING'">
+            <template v-if="row.status === DrawingTaskStatusEnum.PENDING.value">
               <el-button
                 v-if="canEdit"
                 type="primary"
@@ -160,7 +160,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
 import { attachmentApi } from '@/api/system/attachment'
@@ -172,6 +172,7 @@ import type { DrawingTaskStatus, DrawingTaskVO } from '@/types/sales/drawingTask
 defineOptions({ name: 'EngineeringDrawingTask' })
 
 const router = useRouter()
+const route = useRoute()
 const userStore = useUserStore()
 
 const rows = ref<DrawingTaskVO[]>([])
@@ -311,7 +312,20 @@ function openImage(row: DrawingTaskVO) {
   window.open(attachmentApi.downloadUrl(row.attachmentId), '_blank')
 }
 
-onMounted(loadList)
+onMounted(async () => {
+  await loadList()
+  const taskId = Number(route?.query?.taskId)
+  if (!Number.isInteger(taskId) || taskId <= 0) return
+  try {
+    const task = (await drawingTaskApi.detail(taskId)).data
+    if (!task) return
+    rows.value = [task, ...rows.value.filter(row => row.id !== taskId)]
+    if (task.status === DrawingTaskStatusEnum.PENDING.value && canEdit.value) openComplete(task)
+  } catch (error) {
+    console.error('打开工程出图任务失败', error)
+    ElMessage.error('打开工程出图任务失败')
+  }
+})
 
 defineExpose({
   rows,

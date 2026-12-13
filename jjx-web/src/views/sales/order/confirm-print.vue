@@ -1,355 +1,337 @@
 <template>
-  <div class="order-confirm-print-page">
-    <div class="print-toolbar no-print">
-      <div class="toolbar-left">
-        <el-button @click="router.back()">返回</el-button>
-        <span class="toolbar-tip">打印预览 - {{ info?.orderNo || '' }}</span>
+  <div class="confirmation-workbench" v-loading="loading">
+    <div class="workbench-head no-print">
+      <div>
+        <el-button @click="router.back()">返回订单</el-button>
+        <strong>确认书工作台 · {{ order?.orderNo || '' }}</strong>
       </div>
-      <el-button type="primary" icon="Printer" @click="handlePrint">打印</el-button>
+      <div class="head-actions">
+        <el-button @click="refresh">刷新</el-button>
+        <el-button type="primary" :disabled="!canGenerate" :loading="generating" @click="generate">
+          生成确认书版本
+        </el-button>
+        <el-button :disabled="!selectedDocument" @click="handlePrint">预览打印当前版本</el-button>
+      </div>
     </div>
 
-    <A4Canvas v-if="info" :padding-mm="15">
-      <PrintCompanyHeader variant="center" />
+    <div class="workbench-body no-print">
+      <el-card shadow="never">
+        <template #header>
+          <div class="section-title">
+            <span>订单与确认状态</span>
+            <el-tag v-if="summary" :type="ConfirmationFlowEnum.getTagProps(summary.flow).type">
+              {{ ConfirmationFlowEnum.getLabel(summary.flow) }}
+            </el-tag>
+          </div>
+        </template>
+        <el-descriptions :column="3" border size="small">
+          <el-descriptions-item label="订单号">{{ order?.orderNo || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="客户">{{ order?.customerName || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="订单状态">
+            {{ order ? SalesOrderStatusEnum.getLabel(order.orderStatus) : '—' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="订单日期">{{ order?.orderDate || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="交货日期">{{ order?.deliveryDate || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="负责人">{{ order?.salesManagerName || '—' }}</el-descriptions-item>
+        </el-descriptions>
+        <el-alert
+          v-if="summary && !canGenerate && summary.flow !== ConfirmationFlowEnum.READY.value && summary.flow !== ConfirmationFlowEnum.CUSTOMER_CONFIRMED.value"
+          type="warning" :closable="false" class="hint"
+          title="所有明细确认资料齐套后，才能生成可打印的确认书版本。"
+        />
+      </el-card>
 
-      <div class="doc-title">销售订单确认书</div>
+      <el-card shadow="never">
+        <template #header><strong>逐明细确认与工程任务</strong></template>
+        <el-table :data="pagedLines" border size="small" row-key="itemId">
+          <el-table-column label="产品 / 明细" min-width="150">
+            <template #default="{ row }">{{ row.productCode }} {{ row.productName }}<div class="muted">#{{ row.itemId }}</div></template>
+          </el-table-column>
+          <el-table-column label="系统建议" min-width="135">
+            <template #default="{ row }">
+              <el-tag :type="ConfirmationSuggestionEnum.getTagProps(row.assessment.suggestion).type">
+                {{ ConfirmationSuggestionEnum.getLabel(row.assessment.suggestion) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="最终结论" min-width="130">
+            <template #default="{ row }">
+              {{ row.record ? ConfirmationConclusionEnum.getLabel(row.record.conclusion) : '未决' }}
+            </template>
+          </el-table-column>
+          <el-table-column label="客户版本 / 变化项" min-width="180">
+            <template #default="{ row }">
+              {{ row.assessment.basis.customerVersion || '—' }}
+              <div class="muted">{{ row.assessment.basis.changeDescription || '无变化说明' }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="历史与确认图" min-width="170">
+            <template #default="{ row }">
+              <div v-if="row.record?.historyId">历史 #{{ row.record.historyId }}</div>
+              <el-button v-if="imageId(row)" link type="primary" @click="openImage(imageId(row)!)">
+                查看确认图 #{{ imageId(row) }}
+              </el-button>
+              <span v-else class="muted">暂无订单确认图</span>
+              <el-button link @click="openHistory(row.itemId)">历史版本</el-button>
+            </template>
+          </el-table-column>
+          <el-table-column label="齐套 / 出图任务" min-width="180">
+            <template #default="{ row }">
+              <el-tag :type="ConfirmationFlowEnum.getTagProps(row.flow).type">
+                {{ ConfirmationFlowEnum.getLabel(row.flow) }}
+              </el-tag>
+              <div v-if="taskFor(row.itemId)" class="task-line">
+                任务 #{{ taskFor(row.itemId)?.id }} · {{ taskLabel(row.itemId) }}
+              </div>
+              <el-button v-if="taskFor(row.itemId)" link type="primary" @click="openTask(taskFor(row.itemId)!.id)">查看/处理</el-button>
+              <el-button v-else-if="row.flow === ConfirmationFlowEnum.WAITING_DRAWING.value && canInitiate" link type="primary" @click="initiate(row.itemId)">发起出图</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <el-pagination v-if="(summary?.lines.length || 0) > pageSize" class="pager"
+          v-model:current-page="page" :page-size="pageSize" :total="summary?.lines.length || 0"
+          layout="prev, pager, next, total" />
+      </el-card>
 
-      <div class="doc-info">
-        <div class="info-item"><span class="info-label">订单号</span>{{ info.orderNo }}</div>
-        <div class="info-item">
-          <span class="info-label">订单日期</span>{{ info.orderDate || '-' }}
+      <el-card shadow="never">
+        <template #header><strong>不可覆盖的确认书版本</strong></template>
+        <div class="version-select">
+          <el-select v-model="selectedId" placeholder="选择已生成版本" clearable @change="loadSelected">
+            <el-option v-for="version in versions" :key="version.id" :value="version.id"
+              :label="`V${version.versionNo} · ${version.createTime} · ${version.createBy}`" />
+          </el-select>
+          <span class="muted">打印只读取所选版本的冻结订单、图片与公司抬头。</span>
         </div>
-        <div class="info-item">
-          <span class="info-label">客户名称</span>{{ info.customerName || '-' }}
-        </div>
+      </el-card>
+    </div>
 
-        <div class="info-item">
-          <span class="info-label">交货日期</span>{{ info.deliveryDate || '-' }}
-        </div>
-        <div class="info-item"><span class="info-label">币种</span>{{ currencyText }}</div>
-        <div class="info-item"><span class="info-label">付款条件</span>{{ paymentTermsText }}</div>
-        <div class="info-item">
-          <span class="info-label">销售负责人</span>{{ info.salesManagerName || '-' }}
-        </div>
-        <div class="info-item"><span class="info-label">收货人</span>{{ info.contactPerson }}</div>
-        <div class="info-item"><span class="info-label">联系电话</span>{{ info.contactPhone }}</div>
-        <div class="info-item info-item-wide">
-          <span class="info-label">收货地址</span>{{ deliveryAddressText }}
+    <A4Canvas v-if="selectedDocument" :padding-mm="15" class="print-document">
+      <div class="frozen-company">
+        <img v-if="selectedDocument.snapshot.company.logo" :src="selectedDocument.snapshot.company.logo" alt="公司标志" />
+        <div>
+          <strong>{{ selectedDocument.snapshot.company.name }}</strong>
+          <small>{{ selectedDocument.snapshot.company.address }} {{ selectedDocument.snapshot.company.phone }}</small>
         </div>
       </div>
-
-      <table class="doc-items">
-        <thead>
-          <tr>
-            <th style="width: 6%">序号</th>
-            <th style="width: 13%">产品编码</th>
-            <th>产品名称 / 规格</th>
-            <th style="width: 8%">数量</th>
-            <th style="width: 6%">单位</th>
-            <th style="width: 12%">单价</th>
-            <th style="width: 13%">金额</th>
-          </tr>
-        </thead>
+      <h2>销售订单确认书 <small>V{{ selectedDocument.versionNo }}</small></h2>
+      <div class="print-info">
+        <span>订单号：{{ printOrder.orderNo }}</span><span>客户：{{ printOrder.customerName }}</span>
+        <span>订单日期：{{ printOrder.orderDate }}</span><span>交货日期：{{ printOrder.deliveryDate || '—' }}</span>
+        <span>币种：{{ printOrder.currency || 'CNY' }}</span><span>付款条件：{{ paymentTermsText }}</span>
+        <span>联系人：{{ printOrder.contactPerson || '—' }}</span><span>电话：{{ printOrder.contactPhone || '—' }}</span>
+        <span class="wide">交货地址：{{ printOrder.deliveryAddress || '—' }}</span>
+      </div>
+      <table class="print-items">
+        <thead><tr><th>序号</th><th>产品 / 规格</th><th>客户版本</th><th>数量</th><th>单价</th><th>金额</th></tr></thead>
         <tbody>
-          <tr v-for="(item, idx) in itemsList" :key="item.id || idx">
-            <td class="col-center">{{ idx + 1 }}</td>
-            <td>{{ item.productCode || '' }}</td>
-            <td class="col-spec">{{ buildSpec(item) }}</td>
-            <td class="col-right">{{ item.quantity }}</td>
-            <td class="col-center">{{ item.unitDesc || item.unit || '' }}</td>
-            <td class="col-right">{{ fmt(item.unitPrice) }}</td>
-            <td class="col-right">{{ fmt(item.amount) }}</td>
-          </tr>
-          <tr v-if="!itemsList.length">
-            <td colspan="7" class="col-center">无明细</td>
+          <tr v-for="(item, index) in selectedDocument.snapshot.items" :key="item.itemId">
+            <td>{{ index + 1 }}</td><td>{{ item.productCode }} {{ item.productName }}<br />{{ item.specification }}</td>
+            <td>{{ item.customerVersion }}</td><td>{{ item.quantity }} {{ item.unit }}</td>
+            <td>{{ moneyPair(item.unitPrice, printOrder.currency, printOrder.exchangeRate) }}</td>
+            <td>{{ moneyPair(item.amount, printOrder.currency, printOrder.exchangeRate) }}</td>
           </tr>
         </tbody>
       </table>
-
-      <div class="doc-amounts">
-        <div class="amount-row">
-          <span>总数量</span><span>{{ info.totalQuantity ?? '' }}</span>
-        </div>
-        <div class="amount-row">
-          <span>总金额</span><span>{{ money(info.totalAmount) }}</span>
-        </div>
-        <div v-if="showFinalAmount" class="amount-row amount-total">
-          <span>合计</span><span>{{ money(info.finalAmount) }}</span>
-        </div>
+      <div class="print-total">
+        <div>总数量：{{ printOrder.totalQuantity }}</div>
+        <div>折扣前总金额：{{ moneyPair(printOrder.totalAmount, printOrder.currency, printOrder.exchangeRate) }}</div>
+        <div>最终金额：{{ moneyPair(printOrder.finalAmount, printOrder.currency, printOrder.exchangeRate) }}</div>
       </div>
-
-      <div v-if="info.remark" class="doc-remark">备注：{{ info.remark }}</div>
-
-      <div class="doc-signs">
-        <div class="sign-item">
-          <div class="sign-line">销售方（盖章/签字）：</div>
-          <div class="sign-underline"></div>
+      <div v-for="item in selectedDocument.snapshot.items" :key="`image-${item.itemId}`" class="print-confirmation">
+        <strong>{{ item.productCode }} · {{ ConfirmationConclusionEnum.getLabel(item.conclusion) }}</strong>
+        <span>规范 {{ item.specVersionNo }} · 明细 #{{ item.itemId }}</span>
+        <span v-if="item.historyRecordId">沿用历史 #{{ item.historyRecordId }}</span>
+        <div v-if="item.image" class="frozen-image">
+          <img :src="attachmentApi.downloadUrl(item.image.attachmentId)" alt="订单确认图" />
+          <small>图片 #{{ item.image.attachmentId }} · 文件版本 {{ item.image.version }} · SHA-256 {{ item.image.sha256 }}</small>
         </div>
-        <div class="sign-item">
-          <div class="sign-line">客户确认签字：</div>
-          <div class="sign-underline"></div>
-        </div>
-        <div class="sign-item">
-          <div class="sign-line">日期：</div>
-          <div class="sign-underline"></div>
-        </div>
+        <span v-else>经批准无需确认图</span>
       </div>
+      <div class="signatures"><span>销售方签章：________________</span><span>客户确认签字：________________</span></div>
+      <div class="frozen-note">确认书版本 V{{ selectedDocument.versionNo }} · 生成于 {{ selectedDocument.createTime }} · 校验 {{ selectedDocument.sha256 }}</div>
     </A4Canvas>
 
-    <div v-else v-loading="loading" style="height: 400px"></div>
+    <el-dialog v-model="historyVisible" title="历史确认版本" width="720px" class="no-print">
+      <el-table :data="historyRows" border size="small">
+        <el-table-column label="记录" prop="record.id" width="90" />
+        <el-table-column label="客户版本" prop="record.basis.customerVersion" width="120" />
+        <el-table-column label="确认时间" prop="record.operatedAt" min-width="190" />
+        <el-table-column label="图片有效" width="100"><template #default="{ row }">{{ row.imageValid ? '有效' : '失效' }}</template></el-table-column>
+      </el-table>
+      <el-button :disabled="!historyHasMore" @click="loadHistory(historyPage + 1)">加载更多</el-button>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { orderApi } from '@/api/sales/order'
-import type { SalesOrderVO } from '@/types/sales/order'
+import { orderConfirmationApi } from '@/api/sales/orderConfirmation'
+import { drawingTaskApi } from '@/api/sales/drawingTask'
+import { confirmationDocumentApi, type ConfirmationDocument, type ConfirmationDocumentVersion } from '@/api/sales/confirmationDocument'
+import { attachmentApi } from '@/api/system/attachment'
+import type { SalesOrderVO, OrderConfirmationSummaryVO, OrderConfirmationLineVO, OrderConfirmationHistoryPage } from '@/types/sales/order'
+import type { DrawingTaskVO } from '@/types/sales/drawingTask'
+import { ConfirmationConclusionEnum, ConfirmationFlowEnum, ConfirmationSuggestionEnum } from '@/enums/sales/OrderConfirmationEnum'
+import { DrawingTaskStatusEnum } from '@/enums/sales/DrawingTaskEnum'
+import { SalesOrderStatusEnum } from '@/enums/sales/OrderEnum'
+import { useUserStore } from '@/store/modules/user'
 import A4Canvas from '@/components/A4Canvas/index.vue'
-import PrintCompanyHeader from '@/components/PrintCompanyHeader.vue'
-import { useOrderForm } from './composables/useOrderForm'
+import { moneyPair, useOrderForm } from './composables/useOrderForm'
 
 const route = useRoute()
 const router = useRouter()
-const info = ref<SalesOrderVO | null>(null)
-const loading = ref(false)
+const userStore = useUserStore()
 const { paymentTermsOptions } = useOrderForm()
+const orderId = Number(route.params.orderId)
+const order = ref<SalesOrderVO | null>(null)
+const summary = ref<OrderConfirmationSummaryVO | null>(null)
+const tasks = ref<DrawingTaskVO[]>([])
+const versions = ref<ConfirmationDocumentVersion[]>([])
+const selectedDocument = ref<ConfirmationDocument | null>(null)
+const selectedId = ref<number | null>(null)
+const loading = ref(false)
+const generating = ref(false)
+const page = ref(1)
+const pageSize = 10
+const pagedLines = computed(() => summary.value?.lines.slice((page.value - 1) * pageSize, page.value * pageSize) ?? [])
+const printOrder = computed<Record<string, any>>(() => selectedDocument.value?.snapshot.order ?? {})
+const paymentTermsText = computed(() => paymentTermsOptions.value.find(option => option.value === printOrder.value.paymentTerms)?.label || printOrder.value.paymentTerms || '—')
+const allowedStatuses = new Set<number>([
+  SalesOrderStatusEnum.REVIEWED.value, SalesOrderStatusEnum.CONFIRMED.value,
+  SalesOrderStatusEnum.PRODUCING.value, SalesOrderStatusEnum.SHIPPED.value,
+  SalesOrderStatusEnum.COMPLETED.value,
+])
+const canGenerate = computed(() => userStore.hasPermission('sales:order:edit')
+  && !!order.value && allowedStatuses.has(order.value.orderStatus)
+  && (summary.value?.flow === ConfirmationFlowEnum.READY.value
+    || summary.value?.flow === ConfirmationFlowEnum.CUSTOMER_CONFIRMED.value))
+const canInitiate = computed(() => userStore.hasPermission('sales:order:approve')
+  || userStore.hasPermission('sales:order:confirmation:drawing:edit'))
 
-const itemsList = computed<any[]>(() => info.value?.items || [])
-
-const currencyText = computed(() => info.value?.currency || 'CNY')
-
-const paymentTermsText = computed(() => {
-  const code = info.value?.paymentTerms
-  if (!code) return '-'
-  return paymentTermsOptions.value.find((item) => item.value === code)?.label || code
-})
-
-const deliveryAddressText = computed(() => {
-  const address = info.value?.deliveryAddress?.trim()
-  if (!address) return '-'
-  if (!address.startsWith('{')) return address
-  try {
-    const parsed = JSON.parse(address)
-    return (
-      [parsed.country, parsed.province, parsed.city, parsed.street].filter(Boolean).join(' ') ||
-      address
-    )
-  } catch {
-    return address
-  }
-})
-
-const showFinalAmount = computed(() => {
-  if (info.value?.finalAmount === null || info.value?.finalAmount === undefined) return false
-  return Number(info.value.finalAmount) !== Number(info.value.totalAmount)
-})
-
-const fmt = (value?: number | string | null): string => {
-  if (value === null || value === undefined || value === '') return ''
-  const number = Number(value)
-  return Number.isNaN(number)
-    ? String(value)
-    : number.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+function taskFor(itemId: number) { return tasks.value.find(task => task.orderItemId === itemId) }
+function taskLabel(itemId: number) {
+  const task = taskFor(itemId)
+  return task ? DrawingTaskStatusEnum.getLabel(task.status) : '—'
 }
-
-const money = (value?: number | string | null): string => {
-  const amount = fmt(value)
-  if (!amount) return ''
-  const currency = info.value?.currency || 'CNY'
-  return currency === 'CNY' ? `¥${amount}` : `${currency} ${amount}`
+function imageId(line: OrderConfirmationLineVO): number | null {
+  const id = line.record?.image?.attachmentId
+  return typeof id === 'number' ? id : null
 }
+function openImage(id: number) { window.open(attachmentApi.downloadUrl(id), '_blank') }
+function handlePrint() { if (selectedDocument.value) window.print() }
+function openTask(id: number) { router.push({ path: '/engineering/drawing-task', query: { taskId: id } }) }
 
-const buildSpec = (item: any): string => {
-  const name = item.productName || ''
-  const specification = item.specification || ''
-  return [name, specification].filter(Boolean).join(' / ')
-}
-
-async function loadData() {
-  const orderId = Number(route.params.orderId)
-  if (!orderId) {
-    ElMessage.error('缺少订单ID')
-    return
-  }
+async function refresh() {
+  if (!Number.isInteger(orderId) || orderId <= 0) { ElMessage.error('订单ID无效'); return }
   loading.value = true
   try {
-    const res = await orderApi.getOrder(orderId)
-    if (res.code === 200 && res.data) {
-      info.value = res.data
-    } else {
-      ElMessage.error(res.msg || '加载销售订单失败')
+    const [orderResult, summaryResult, versionsResult] = await Promise.all([
+      orderApi.getOrder(orderId), orderConfirmationApi.summary(orderId),
+      confirmationDocumentApi.versions(orderId),
+    ])
+    order.value = orderResult.data ?? null
+    summary.value = summaryResult.data ?? null
+    versions.value = versionsResult.data ?? []
+    try {
+      tasks.value = (await drawingTaskApi.page({ orderId, pageNum: 1, pageSize: 100 })).data?.records ?? []
+    } catch (error) {
+      console.warn('当前账号无法读取工程出图任务', error)
+      tasks.value = []
     }
-  } catch {
-    ElMessage.error('加载销售订单失败')
-  } finally {
-    loading.value = false
-  }
+    if (page.value > Math.ceil((summary.value?.lines.length || 1) / pageSize)) page.value = 1
+    if (!selectedId.value && versions.value.length) selectedId.value = versions.value[0].id
+    if (selectedId.value) await loadSelected()
+  } catch (error) {
+    console.error('加载确认书工作台失败', error)
+    ElMessage.error('加载确认书工作台失败')
+  } finally { loading.value = false }
 }
 
-function handlePrint() {
-  window.print()
+async function loadSelected() {
+  selectedDocument.value = null
+  if (!selectedId.value) return
+  try { selectedDocument.value = (await confirmationDocumentApi.detail(orderId, selectedId.value)).data ?? null }
+  catch (error) { console.error('读取确认书版本失败', error); ElMessage.error('读取确认书版本失败') }
 }
 
-onMounted(loadData)
+async function generate() {
+  if (!canGenerate.value) return
+  try {
+    await ElMessageBox.confirm('将当前订单、逐明细结论、图片和公司抬头冻结为新版本？旧版本不会覆盖。', '生成确认书版本', { type: 'warning' })
+    generating.value = true
+    const result = await confirmationDocumentApi.generate(orderId)
+    const document = result.data
+    if (!document) throw new Error('生成结果为空')
+    selectedId.value = document.id
+    selectedDocument.value = document
+    versions.value = (await confirmationDocumentApi.versions(orderId)).data ?? []
+    ElMessage.success(`已生成确认书 V${document.versionNo}`)
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') { console.error('生成确认书失败', error); ElMessage.error('生成确认书失败') }
+  } finally { generating.value = false }
+}
+
+async function initiate(itemId: number) {
+  try { await drawingTaskApi.initiate(orderId, itemId); ElMessage.success('已发起工程出图任务'); await refresh() }
+  catch (error) { console.error('发起工程出图失败', error); ElMessage.error('发起工程出图失败') }
+}
+
+const historyVisible = ref(false)
+const historyItemId = ref(0)
+const historyRows = ref<OrderConfirmationHistoryPage['records']>([])
+const historyPage = ref(0)
+const historyHasMore = ref(false)
+async function loadHistory(nextPage: number) {
+  const result = await orderConfirmationApi.history(orderId, historyItemId.value, nextPage, 20)
+  historyRows.value = nextPage === 1 ? result.data?.records ?? [] : [...historyRows.value, ...(result.data?.records ?? [])]
+  historyPage.value = nextPage
+  historyHasMore.value = result.data?.hasMore ?? false
+}
+async function openHistory(itemId: number) {
+  historyItemId.value = itemId
+  historyRows.value = []
+  historyVisible.value = true
+  try { await loadHistory(1) } catch (error) { console.error('加载历史确认失败', error); ElMessage.error('加载历史确认失败') }
+}
+
+onMounted(refresh)
 </script>
 
 <style scoped>
-.order-confirm-print-page {
-  min-height: 100vh;
-  background: #eef0f3;
-  padding: 20px;
-}
-
-.print-toolbar {
-  max-width: 794px;
-  margin: 0 auto 16px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.toolbar-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.toolbar-tip {
-  font-size: 14px;
-  color: #606266;
-}
-
-.doc-title {
-  text-align: center;
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: 8px;
-  margin: 14px 0;
-  padding-bottom: 8px;
-  border-bottom: 2px solid var(--doc-theme, #2b5aa7);
-}
-
-.doc-info {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px 24px;
-  margin-bottom: 12px;
-  font-size: 11px;
-}
-
-.info-item {
-  display: flex;
-}
-
-.info-item-wide {
-  grid-column: 1 / -1;
-}
-
-.info-label {
-  width: 70px;
-  color: #888;
-  flex-shrink: 0;
-}
-
-.doc-items {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 11px;
-  margin-bottom: 10px;
-}
-
-.doc-items th {
-  background: var(--doc-theme, #2b5aa7);
-  color: #fff;
-  padding: 6px 4px;
-  font-weight: 600;
-  border: 1px solid var(--doc-theme, #2b5aa7);
-}
-
-.doc-items td {
-  border: 1px solid #dcdfe6;
-  padding: 5px 4px;
-}
-
-.doc-items tr:nth-child(even) td {
-  background: #f7f9fc;
-}
-
-.col-center {
-  text-align: center;
-}
-
-.col-right {
-  text-align: right;
-}
-
-.col-spec {
-  font-size: 10px;
-}
-
-.doc-amounts {
-  width: 45%;
-  margin-left: auto;
-  margin-bottom: 12px;
-  font-size: 11px;
-}
-
-.amount-row {
-  display: flex;
-  justify-content: space-between;
-  padding: 3px 8px;
-  border: 1px solid #dcdfe6;
-}
-
-.amount-row + .amount-row {
-  border-top: none;
-}
-
-.amount-total {
-  background: var(--doc-theme, #2b5aa7);
-  color: #fff;
-  font-weight: 700;
-  font-size: 13px;
-}
-
-.doc-remark {
-  font-size: 10px;
-  color: #555;
-  margin-bottom: 20px;
-}
-
-.doc-signs {
-  display: flex;
-  justify-content: flex-start;
-  align-items: flex-start;
-  gap: 40px;
-  margin-top: 40px;
-  padding: 0 20px;
-}
-
-.sign-item {
-  width: 30%;
-  text-align: left;
-  font-size: 11px;
-}
-
-.sign-line {
-  padding-bottom: 4px;
-}
-
-.sign-underline {
-  border-bottom: 1px solid #999;
-}
-
+.confirmation-workbench { min-height: 100vh; padding: 20px; background: #f2f4f7; }
+.workbench-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; gap: 12px; }
+.workbench-head > div, .head-actions, .section-title, .version-select { display: flex; align-items: center; gap: 12px; }
+.workbench-body { display: grid; gap: 16px; max-width: 1600px; margin: 0 auto 20px; }
+.section-title { justify-content: space-between; }
+.hint, .pager { margin-top: 12px; }
+.muted, .task-line { color: #909399; font-size: 12px; }
+.version-select .el-select { width: 340px; }
+.print-document { margin-top: 20px; }
+.frozen-company { display: flex; justify-content: center; align-items: center; gap: 12px; text-align: center; }
+.frozen-company img { max-height: 45px; max-width: 100px; }
+.frozen-company strong { display: block; font-size: 21px; }
+.frozen-company small { display: block; color: #777; }
+h2 { text-align: center; font-size: 18px; margin: 18px 0; }
+h2 small { font-size: 12px; }
+.print-info { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 16px; font-size: 11px; margin-bottom: 15px; }
+.print-info .wide { grid-column: 1 / -1; }
+.print-items { width: 100%; border-collapse: collapse; font-size: 11px; }
+.print-items th, .print-items td { border: 1px solid #ddd; padding: 5px; text-align: left; }
+.print-items th { background: #2b5aa7; color: white; }
+.print-total { text-align: right; margin: 12px 0; }
+.print-confirmation { border-top: 1px solid #ddd; padding: 10px 0; display: grid; gap: 3px; break-inside: avoid; }
+.frozen-image img { display: block; max-width: 100%; max-height: 400px; object-fit: contain; }
+.frozen-image small { display: block; overflow-wrap: anywhere; color: #777; }
+.signatures { display: flex; justify-content: space-between; margin-top: 30px; }
+.frozen-note { color: #999; font-size: 9px; margin-top: 20px; overflow-wrap: anywhere; }
 @media print {
-  .no-print {
-    display: none !important;
-  }
-
-  .order-confirm-print-page {
-    padding: 0;
-    background: #fff;
-  }
+  .no-print { display: none !important; }
+  .confirmation-workbench { background: white; padding: 0; }
+  .print-document { margin: 0; }
+  .print-items thead { display: table-header-group; }
+  .print-items tr { break-inside: avoid; }
 }
 </style>

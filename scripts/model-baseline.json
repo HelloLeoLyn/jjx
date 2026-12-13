@@ -148,6 +148,13 @@
   ],
   "approvedNewTables": [
     {
+      "table": "sales_order_confirmation_document",
+      "taskCode": "dev-20261212-017",
+      "date": "2026-12-13",
+      "proposalLink": "jjx-docs/sql/migrations/495_order_confirmation_document.sql",
+      "reason": "确认书版本只增不改，客户回签需精确引用，订单/明细/工程图片与公司抬头冻结为可核验快照；独立版本生命周期和唯一约束不能由当前订单或确认事实代替。"
+    },
+    {
       "table": "sales_order_drawing_task",
       "taskCode": "dev-20261212-016",
       "date": "2026-12-12",
