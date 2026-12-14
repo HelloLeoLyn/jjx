@@ -9,8 +9,59 @@
     :show-close="!loading"
     @close="handleClose"
   >
-    <!-- 确认书流程第2卡：审核界面逐明细完成沿用历史/新出图/无需确认的正式结论。 -->
-    <OrderConfirmationPanel ref="confirmationPanel" :order-id="orderId" mode="audit" />
+    <!-- 审核只读工程交接要求（dev-20261214-002）：不在审核窗口做确认预判/正式结论。 -->
+    <el-alert
+      v-if="handoverLoaded && !handoverError && !handoverSaved"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="handover-alert"
+      title="订单交接确认尚未保存，以下为默认要求；不影响审核通过"
+    />
+    <el-alert
+      v-else-if="handoverLoaded && handoverError"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="handover-alert"
+      title="交接信息加载失败，不影响审核通过"
+    />
+    <el-card v-if="handover?.items?.length" shadow="never" class="handover-card">
+      <template #header><strong>工程交接要求</strong></template>
+      <el-table :data="handover.items" border size="small">
+        <el-table-column label="产品" min-width="170">
+          <template #default="{ row }">
+            <div>{{ row.productCode || '—' }}</div>
+            <div class="handover-sub">{{ row.productName }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="规范状态" width="120" align="center">
+          <template #default="{ row }">
+            <el-tag :type="specTagType(row.specStatus)">{{ row.specStatusLabel }}</el-tag>
+            <div v-if="row.specVersionNo" class="handover-sub">{{ row.specVersionNo }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="是否打样" width="110" align="center">
+          <template #default="{ row }">
+            <el-tag :type="row.needSample === 1 || row.needSample === 2 ? 'warning' : 'info'">
+              {{ sampleLabel(row.needSample) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="承接组 / 人" min-width="150">
+          <template #default="{ row }">
+            <div>{{ row.assigneeName || '组队列' }}</div>
+            <div class="handover-sub">{{ row.groupKey || '—' }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="期望时间" width="120" align="center">
+          <template #default="{ row }">{{ row.expectDate || '—' }}</template>
+        </el-table-column>
+      </el-table>
+      <div v-if="handover.order.handoverNote" class="handover-note">
+        交接说明：{{ handover.order.handoverNote }}
+      </div>
+    </el-card>
 
     <el-form ref="formRef" :model="formData" :rules="rules" label-width="100px">
       <el-form-item label="订单信息" prop="orderNo">
@@ -106,7 +157,8 @@ import { orderStatusApi } from '@/api/sales/orderStatus'
 import { orderApi } from '@/api/sales/order'
 import { useUserStore } from '@/store/modules/user'
 import AttachmentCenter from '@/components/attachment/AttachmentCenter.vue'
-import OrderConfirmationPanel from './OrderConfirmationPanel.vue'
+import { orderHandoverApi } from '@/api/sales/handover'
+import type { OrderHandoverPreview } from '@/types/sales/handover'
 
 const props = defineProps<{
   modelValue: boolean
@@ -129,8 +181,11 @@ const dialogVisible = computed({
 
 // 表单引用
 const formRef = ref()
-const confirmationPanel = ref<InstanceType<typeof OrderConfirmationPanel> | null>(null)
 const loading = ref(false)
+const handover = ref<OrderHandoverPreview | null>(null)
+const handoverLoaded = ref(false)
+const handoverError = ref(false)
+const handoverSaved = computed(() => handover.value?.order?.handoverNote != null)
 
 // 订单详情
 const orderDetail = ref<any>(null)
@@ -177,6 +232,34 @@ const rules = computed(() => ({
     },
   ],
 }))
+
+function specTagType(status: string): 'success' | 'warning' | 'info' {
+  return status === 'AVAILABLE' ? 'success' : status === 'NEED_CHANGE' ? 'warning' : 'info'
+}
+
+function sampleLabel(needSample: number) {
+  if (needSample === 1) return '需打样'
+  if (needSample === 2) return '已生成样品单'
+  if (needSample === -1) return '打样失败'
+  return '不需要'
+}
+
+// 工程交接要求：只读展示提交时的规范/打样/承接信息，不在审核端重新预判。
+const fetchHandover = async () => {
+  handoverLoaded.value = false
+  handoverError.value = false
+  if (!props.orderId) return
+  try {
+    const response = await orderHandoverApi.preview(props.orderId)
+    handover.value = response.data ?? null
+  } catch (error) {
+    console.error('获取工程交接要求失败', error)
+    handover.value = null
+    handoverError.value = true
+  } finally {
+    handoverLoaded.value = true
+  }
+}
 
 // 获取订单详情
 const fetchOrderDetail = async () => {
@@ -249,10 +332,7 @@ const handleConfirm = async () => {
       }
     }
     if (formData.value.result === 'approve') {
-      // 003：有结论的明细先保存；缺工程资料的明细不阻断商务审核，也不再强制逐条保存。
-      const confirmed = await confirmationPanel.value?.saveDecisions(true)
-      if (confirmed === false) return
-      // 审核通过时只提交已绑定的引用 ID
+      // 审核通过只提交已绑定的引用 ID；确认结论在工作台补录，不在审核窗口做。
       await orderStatusApi.approveOrder(
         props.orderId,
         formData.value.remark,
@@ -303,7 +383,7 @@ watch(
       formData.value.result = undefined
       formData.value.remark = ''
       formRef.value?.clearValidate()
-      await fetchOrderDetail()
+      await Promise.all([fetchOrderDetail(), fetchHandover()])
       // 设置审核人信息
       formData.value.reviewerName = userStore.userInfo?.userName || '当前用户'
       formData.value.reviewTime = formatTime(new Date())
@@ -319,6 +399,23 @@ watch(
 </script>
 
 <style scoped lang="scss">
+.handover-alert {
+  margin-bottom: 8px;
+}
+.handover-card {
+  margin-bottom: 12px;
+}
+.handover-sub {
+  color: #909399;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.handover-note {
+  margin-top: 8px;
+  color: #606266;
+  font-size: 13px;
+}
+
 :deep(.el-dialog__body) {
   padding-top: 20px;
 }

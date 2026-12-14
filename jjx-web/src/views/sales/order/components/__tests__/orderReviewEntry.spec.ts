@@ -20,6 +20,7 @@ import { ElRadioGroup, ElInput } from 'element-plus'
 import ReviewDialog from '../ReviewDialog.vue'
 import AttachmentCenter from '@/components/attachment/AttachmentCenter.vue'
 import { orderStatusApi } from '@/api/sales/orderStatus'
+import { orderHandoverApi } from '@/api/sales/handover'
 import { SalesOrderStatusEnum } from '@/enums/sales/OrderEnum'
 vi.mock('@/api/sales/orderStatus', () => ({
   orderStatusApi: {
@@ -40,57 +41,49 @@ vi.mock('@/api/sales/order', () => ({
     })),
   },
 }))
-vi.mock('@/api/sales/orderConfirmation', () => ({
-  orderConfirmationApi: {
-    summary: vi.fn(async () => ({
+vi.mock('@/api/sales/handover', () => ({
+  orderHandoverApi: {
+    preview: vi.fn(async () => ({
       data: {
-        orderId: 7,
-        flow: 'WAITING_DRAWING',
-        lines: [
+        order: {
+          orderId: 7,
+          orderNo: 'SO7',
+          customerId: 1,
+          customerName: '客户',
+          deliveryDate: '2026-12-20',
+          orderStatus: 3,
+          handoverNote: null,
+          sampleCreateError: null,
+          workItemDispatchError: null,
+        },
+        items: [
           {
             itemId: 11,
+            productId: 100,
             productCode: 'P001',
             productName: '产品A',
-            assessment: {
-              basis: {
-                orderId: 7,
-                itemId: 11,
-                customerId: 1,
-                productId: 100,
-                specVersionId: 3,
-                fingerprint: 'fp',
-                customerVersion: 'A',
-                changeDescription: '',
-              },
-              suggestion: 'ENGINEERING_CHANGED',
-              historyIds: [],
-              reasons: [],
-            },
-            record: {
-              id: 5,
-              conclusion: 'NEW_DRAWING',
-              historyId: null,
-              reason: '',
-              basis: {
-                orderId: 7,
-                itemId: 11,
-                customerId: 1,
-                productId: 100,
-                specVersionId: 3,
-                fingerprint: 'fp',
-                customerVersion: 'A',
-                changeDescription: '',
-              },
-            },
-            flow: 'WAITING_DRAWING',
+            quantity: 10,
+            unitPrice: 1,
+            customerVersion: '',
+            specVersionId: null,
+            specVersionNo: null,
+            specStatus: 'NEED_PREP',
+            specStatusLabel: '需制定',
+            needSample: 1,
+            sampleSuggestion: 1,
+            groupKey: 'ENGINEERING',
+            assigneeId: null,
+            assigneeName: null,
+            expectDate: '2026-12-20',
           },
         ],
+        errors: [],
+        summary: { specCount: 1, sampleCount: 1, failedCount: 0 },
       },
     })),
-    submitCheck: vi.fn(),
-    history: vi.fn(),
-    decide: vi.fn(),
-    approveWaiver: vi.fn(),
+    save: vi.fn(),
+    retrySamples: vi.fn(),
+    retryWorkItems: vi.fn(),
   },
 }))
 vi.mock('@/store/modules/user', () => ({
@@ -177,6 +170,13 @@ it('不预选，展示订单及审核人，关闭重开仍需选择', async () =
   expect(w.findAllComponents(ElInput).map((x) => x.props('modelValue'))).toEqual(
     expect.arrayContaining(['SO7', '客户', '1,234.00', '审核员'])
   )
+  // 审核只读交接要求，不再出现确认预判/正式结论。
+  expect(w.text()).toContain('工程交接要求')
+  expect(w.text()).toContain('需制定')
+  expect(w.text()).toContain('需打样')
+  expect(w.text()).toContain('交接确认尚未保存')
+  expect(w.text()).not.toContain('待人工判断')
+  expect(w.text()).not.toContain('正式结论')
   await choose(w, 'approve')
   await w
     .findAll('button')
@@ -185,6 +185,15 @@ it('不预选，展示订单及审核人，关闭重开仍需选择', async () =
   await w.setProps({ modelValue: false })
   await w.setProps({ modelValue: true })
   expect(w.getComponent(ElRadioGroup).props('modelValue')).toBeUndefined()
+  w.unmount()
+})
+it('交接已保存时不显示未保存黄条', async () => {
+  const response = await orderHandoverApi.preview(7)
+  ;(response.data as any).order.handoverNote = '已交接：需制定规范1条'
+  vi.mocked(orderHandoverApi.preview).mockResolvedValueOnce(response)
+  const w = await render()
+  expect(w.text()).toContain('工程交接要求')
+  expect(w.text()).not.toContain('交接确认尚未保存')
   w.unmount()
 })
 it('驳回必填原因，切换通过后可选填；附件引用及成功回调保留', async () => {
