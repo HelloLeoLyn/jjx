@@ -224,7 +224,16 @@ beforeEach(() => {
   api.getOrders.mockResolvedValue({ data: { records: [orderData()], total: 1 } })
   api.search.mockResolvedValue({ code: 200, data: [product] })
   api.addOrder.mockResolvedValue({ code: 200, data: { orderId: 99, traceId: 'TR-NEW' } })
-  api.updateOrder.mockResolvedValue({ code: 200 })
+  // dev-20261214-003：编辑保存响应带 productNumbers（保存后按行弹「产品编号结果」）；
+  // 原先只回 { code: 200 }，两行以上的保存会走 getOrder 兜底且行数对不上。
+  api.updateOrder.mockImplementation(async (input: any) => ({
+    code: 200,
+    data: {
+      productNumbers: (input.items || []).map((item: any, index: number) => ({
+        rowNo: index + 1, displayCode: item.productCode, actualCode: item.productCode,
+      })),
+    },
+  }))
   api.convertCheck.mockResolvedValue({ code: 200, data: { returnToSourceOrder: false, allPass: true, items: [] } })
   api.convertSample.mockResolvedValue({ code: 200, data: { orderId: 99, traceId: 'TR-CONVERT' } })
   orderStatusApi.generatePlan.mockResolvedValue({ code: 200 })
@@ -255,6 +264,27 @@ async function mountOrderForm(edit = false, props: Record<string, any> = {}) {
 }
 
 const uploadSession = (w: any) => w.findComponent({ name: 'AttachmentUploadStub' }).props('session')
+
+// dev-20261214-003：保存成功后弹「订单已保存：产品编号结果」，submitForm 必须等用户关闭该弹窗才 resolve。
+// 与 orderProductEntryParity.spec.ts 的 confirmResults/submitAndConfirm 同口径：先触发保存、flushPromises、
+// 关弹窗，再 await 保存结果，避免断言前被弹窗卡住。
+async function confirmResults(w: any) {
+  const result = w
+    .findAllComponents({ name: 'ElDialog' })
+    .find((dialog: any) => dialog.props('title') === '订单已保存：产品编号结果')
+  if (result?.props('modelValue')) {
+    result.vm.$emit('update:modelValue', false)
+    result.vm.$emit('closed')
+    await flushPromises()
+  }
+}
+async function submitAndConfirm(w: any) {
+  const saving = w.vm.submitForm()
+  await flushPromises()
+  await confirmResults(w)
+  return saving
+}
+
 async function upload(w: any, fileName: string, ownership: any) {
   const session = uploadSession(w)
   const uploaded = await session.uploadTemporary(new File(['x'], fileName), ownership)
@@ -274,7 +304,7 @@ describe('销售订单来源链路与 traceId 归属', () => {
     expect(date).toBeTruthy()
     date!.vm.$emit('update:modelValue','2026-12-10')
     await nextTick()
-    expect(await w.vm.submitForm()).toBe(true)
+    expect(await submitAndConfirm(w)).toBe(true)
     expect(api.updateOrder.mock.calls.at(-1)![0].items[0]).toMatchObject({
       estimatedDeliveryDate:'2026-12-10',
     })
@@ -286,7 +316,7 @@ describe('销售订单来源链路与 traceId 归属', () => {
     // 另补一行带日期后，清空原行的预计交期可以保存，该行按空值提交。
     w.vm.form.items.push({ ...row(), id: 72, productId: 12, productCode: 'BB001MEOO', estimatedDeliveryDate: '2026-11-01' })
     await nextTick()
-    expect(await w.vm.submitForm()).toBe(true)
+    expect(await submitAndConfirm(w)).toBe(true)
     expect(api.updateOrder.mock.calls.at(-1)![0].items[0]).toMatchObject({
       estimatedDeliveryDate:null,
     })
@@ -308,7 +338,7 @@ describe('销售订单来源链路与 traceId 归属', () => {
     attachApi.listRefs.mockResolvedValue({
       data: [{ id: 950, attachmentId, sourceType: 'sales_order', sourceId: 9, productId: 11, deleted: false }],
     })
-    expect(await w.vm.submitForm()).toBe(true)
+    expect(await submitAndConfirm(w)).toBe(true)
     const sent = api.updateOrder.mock.calls.at(-1)![0]
     expect(sent).toMatchObject({
       orderId: 9,
@@ -340,7 +370,7 @@ describe('销售订单来源链路与 traceId 归属', () => {
     attachApi.listRefs.mockResolvedValue({
       data: [{ id: 951, attachmentId, sourceType: 'sales_order', sourceId: 99, deleted: false }],
     })
-    expect(await w.vm.submitForm()).toBe(true)
+    expect(await submitAndConfirm(w)).toBe(true)
     expect(api.addOrder).not.toHaveBeenCalled()
     expect(api.convertSample).toHaveBeenCalledWith(21, expect.objectContaining({
       customerId: 5,
@@ -358,7 +388,7 @@ describe('销售订单来源链路与 traceId 归属', () => {
     attachApi.listRefs.mockResolvedValue({
       data: [{ id: 952, attachmentId, sourceType: 'sales_order', sourceId: 99, deleted: false }],
     })
-    expect(await w.vm.submitForm()).toBe(true)
+    expect(await submitAndConfirm(w)).toBe(true)
     expect(w.vm.form.orderId).toBe(99)
     expect(w.vm.form.traceId).toBe('TR-NEW')
     expect(attachApi.listRefs).toHaveBeenLastCalledWith('sales_order', 99)
