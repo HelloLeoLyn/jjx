@@ -179,14 +179,14 @@ it('提交模式直接使用后端的阻断项与可提交判定', async () => {
   vi.mocked(orderConfirmationApi.submitCheck).mockResolvedValueOnce({
     data: {
       canSubmit: false,
-      blockers: ['P001 产品A（明细11）：客户版本未申报'],
+      blockers: ['P001 产品A（明细11）：订单明细未绑定有效的已发布作业规范版本'],
       items: [
         {
           itemId: 11,
           productCode: 'P001',
           productName: '产品A',
           suggestion: 'MANUAL_REVIEW',
-          reasons: ['客户版本未申报'],
+          reasons: ['订单明细未绑定有效的已发布作业规范版本'],
           blocked: true,
         },
       ],

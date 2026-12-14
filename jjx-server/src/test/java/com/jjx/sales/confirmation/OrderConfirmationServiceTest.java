@@ -72,9 +72,10 @@ class OrderConfirmationServiceTest {
         Record image=tx.execute(s->service.confirmOrderImage(1,11,decision.id(),50));
         return tx.execute(s->service.customerConfirmed(1,11,image.id(),"客户邮件确认V1"));
     }
-    @Test void firstProductRequiresConfirmationAndMissingVersionRequiresManualReview() {
+    @Test void firstProductRequiresConfirmationAndMissingDeclarationIsNotManualReview() {
         assertEquals(Suggestion.FIRST_CONFIRMATION,assess(1,11).suggestion());
-        assertEquals(Suggestion.MANUAL_REVIEW,service.assess(1,11,null).suggestion());
+        // dev-20261214-005：客户版本暂不启用，申报为空不再判未决。
+        assertEquals(Suggestion.FIRST_CONFIRMATION,service.assess(1,11,null).suggestion());
         db.update("UPDATE sales_order_product SET work_spec_version_id=NULL WHERE id=11");
         assertEquals(Suggestion.MANUAL_REVIEW,assess(1,11).suggestion());
         assertThrows(BusinessException.class,()->decide(1,11,Conclusion.NEW_DRAWING,null,0,""));
@@ -95,13 +96,14 @@ class OrderConfirmationServiceTest {
         Record reused=decide(2,21,Conclusion.REUSE_HISTORY,history.id(),0,"");
         assertEquals(Stage.IMAGE_READY,reused.stage());
     }
-    @Test void businessFieldsDoNotTriggerButEngineeringAndCustomerVersionDo() {
+    @Test void businessFieldsAndCustomerVersionDoNotTriggerButEngineeringDoes() {
         confirmedHistory();String before=assess(2,21).basis().fingerprint();
         db.update("UPDATE sales_order_product SET quantity=1000,unit_price=99 WHERE id=21");
         db.update("UPDATE sales_order SET amount=99000 WHERE order_id=2");
         assertEquals(before,assess(2,21).basis().fingerprint());
         assertEquals(Suggestion.REUSABLE,assess(2,21).suggestion());
-        assertEquals(Suggestion.ENGINEERING_CHANGED,service.assess(2,21,new Declaration("B","")).suggestion());
+        // dev-20261214-005：客户版本不再参与判定，工程内容不变时仍可沿用。
+        assertEquals(Suggestion.REUSABLE,service.assess(2,21,new Declaration("B","")).suggestion());
         db.update("UPDATE sales_order_product SET specification='10*21' WHERE id=21");
         assertEquals(Suggestion.ENGINEERING_CHANGED,assess(2,21).suggestion());
     }
@@ -203,15 +205,12 @@ class OrderConfirmationServiceTest {
         assertThrows(BusinessException.class,()->tx.execute(s->service.customerConfirmed(2,21,record.id(),"邮件")));
         assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM sales_order_confirmation",Integer.class));
     }
-    @Test void submissionGateRequiresDeclaredVersionAndCompleteEngineering() {
+    @Test void submissionGateIgnoresCustomerVersionButRequiresPublishedSpec() {
+        // dev-20261214-005：客户版本为空不再阻断提交。
         db.update("UPDATE sales_order_product SET customer_version=NULL WHERE order_id=1");
-        assertThrows(BusinessException.class,()->service.requireSubmittable(1));
-        var check=service.submitCheck(1);
-        assertFalse(check.canSubmit());assertEquals(2,check.items().size());
-        assertTrue(check.blockers().getFirst().contains("客户版本未申报"));
-        db.update("UPDATE sales_order_product SET customer_version='A' WHERE order_id=1");
         assertTrue(service.submitCheck(1).canSubmit());
         service.requireSubmittable(1);
+        var check=service.submitCheck(1);assertEquals(2,check.items().size());
         db.update("UPDATE sales_order_product SET work_spec_version_id=NULL WHERE id=12");
         var blocked=service.submitCheck(1);
         assertFalse(blocked.canSubmit());assertTrue(blocked.blockers().getFirst().contains("有效的已发布作业规范"));

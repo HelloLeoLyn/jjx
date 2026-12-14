@@ -45,7 +45,8 @@ public class OrderConfirmationService {
         var reasons=new ArrayList<String>();
         boolean validSpec=spec!=null && query.published(product,spec);
         if(!validSpec) reasons.add("订单明细未绑定有效的已发布作业规范版本");
-        if(version.isBlank()) reasons.add("客户版本未申报");
+        // dev-20261214-005：客户版本自 2026-12-13（dev-20261213-015）起暂不启用，销售端已无申报入口，
+        // 不再作为未决原因；工程变化仍由工程指纹（规范版本 + DOCSET_JSON 内容）判定。
         var specs=validSpec?query.spec(spec):List.<Map<String,Object>>of();
         if(specs.stream().noneMatch(s->"DOCSET_JSON".equals(s.get("resourceType")))) reasons.add("缺少完整工程快照，不能自动判断");
         var engineering=fingerprints.engineering(item,specs);
@@ -64,7 +65,7 @@ public class OrderConfirmationService {
         if(!changes.isBlank()) return new Assessment(basis,Suggestion.ENGINEERING_CHANGED,List.of(),List.of("本单已申报工程变化"));
         if(!reusable.isEmpty()) return new Assessment(basis,Suggestion.REUSABLE,reusable,List.of());
         return new Assessment(basis,histories.isEmpty()?Suggestion.FIRST_CONFIRMATION:Suggestion.ENGINEERING_CHANGED,List.of(),
-                List.of(invalidImage?"历史确认图已失效":"没有相同工程指纹与客户版本的有效确认基准"));
+                List.of(invalidImage?"历史确认图已失效":"没有相同工程指纹的有效确认基准"));
     }
     /** 单明细按已存草稿申报重新评估；016 完成任务前复核工程基准，不信任前端快照。 */
     public Assessment assessItem(long orderId,long itemId) {
@@ -163,7 +164,7 @@ public class OrderConfirmationService {
         }
         return new SubmitCheck(blockers.isEmpty(),blockers,rows);
     }
-    /** 提交审核门禁：缺客户版本、有效规范或完整工程快照时直接拒绝。 */
+    /** 提交审核门禁：缺有效规范或完整工程快照时直接拒绝（客户版本暂不启用，dev-20261214-005）。 */
     public void requireSubmittable(long orderId) {
         var check=submitCheck(orderId);
         require(check.canSubmit(),"确认关键字段不完整，不能提交审核："+String.join("；",check.blockers()));
@@ -202,9 +203,10 @@ public class OrderConfirmationService {
         require(now.suggestion()!=Suggestion.MANUAL_REVIEW && sameEngineering(now.basis(),old.basis())
                 && Objects.equals(now.basis().specVersionId(),old.basis().specVersionId()),"工程基准已变化，请重新确认");return old;
     }
+    /** 工程基准比对：客户版本已暂不启用（dev-20261214-005），只比工程指纹与归属。 */
     private boolean sameEngineering(Basis a,Basis b) {
         return a.customerId()==b.customerId() && a.productId()==b.productId()
-                && a.fingerprint().equals(b.fingerprint()) && a.customerVersion().equals(b.customerVersion());
+                && a.fingerprint().equals(b.fingerprint());
     }
     private boolean imageValid(JsonNode image,Long itemId) {
         if(image==null || !"ORDER_CONFIRMATION".equals(image.path("kind").asText())) return false;
