@@ -30,6 +30,7 @@ export interface ProductFormData {
   productId?: number
   productCode: string
   productName: string
+  customerMaterialNo?: string | null
   categoryId?: number
   categoryName?: string
   categoryCode?: string
@@ -86,6 +87,7 @@ export interface ProductItem {
   productCode: string
   machineModel?: string | null
   productName: string
+  customerMaterialNo?: string | null
   categoryId: number
   categoryName: string
   specification: string
@@ -341,6 +343,7 @@ export interface WorkCenterOption {
 }
 
 export interface ProductVo {
+  customerMaterialNo?: string | null
   productId: number
   productCode: string
   machineModel?: string | null

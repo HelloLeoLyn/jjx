@@ -40,6 +40,11 @@
           />
         </el-form-item>
       </el-col>
+      <el-col :span="12">
+        <el-form-item label="客户物料号" prop="customerMaterialNo">
+          <el-input v-model="formData.customerMaterialNo" maxlength="100" placeholder="在产品档案维护，订单只读带入" />
+        </el-form-item>
+      </el-col>
     </el-row>
 
     <!-- 编码构成要素（客户选择 + 公共编码生成组件 2026-08-12；序号格在组件里，2026-09-30 dev-20260930-011） -->
@@ -52,9 +57,18 @@
       :emit-params="true"
       v-model:params="codeParams"
       hide-short-name
-      :serial-editable="!isEdit"
+      :serial-editable="props.mode !== 'draft' && !isEdit"
+      :hide-generate="props.mode === 'draft'"
       @change="onCodeChange"
     />
+
+    <el-form-item v-if="props.mode === 'draft'" label="锁定序号">
+      <el-input v-model="lockedSerial" maxlength="4" placeholder="留空自动预览；手填即锁定" @blur="previewDraftSerial">
+        <template #append><el-button @click="previewDraftSerial">取号</el-button></template>
+      </el-input>
+      <div class="form-tip">上方序号为显示预览；保存时重新分配真实号。手填锁定号将在确认和保存时校验。</div>
+      <div v-if="codeError" class="form-tip is-error">{{ codeError }}</div>
+    </el-form-item>
 
     <el-form-item label="机种号">
       <el-input :model-value="parseProductCode(formData.productCode)?.machineModel || ''" readonly placeholder="由产品编码派生" />
@@ -62,8 +76,8 @@
     <!-- 产品编码由后端保存时生成（dev-20260918）：表单不显示，创建成功后提示里给出 -->
     <el-row :gutter="20">
       <el-col :span="12">
-        <el-form-item label="产品名称" prop="productName" required>
-          <el-input v-model="formData.productName" placeholder="请输入产品名称" />
+        <el-form-item label="产品名称" prop="productName">
+          <el-input v-model="formData.productName" placeholder="留空默认等于产品编码" />
         </el-form-item>
       </el-col>
     </el-row>
@@ -124,6 +138,8 @@ const props = defineProps<{
   customerId?: number
   customerShortName?: string
   initialDraft?: Partial<ProductFormData> & Partial<ProductCodeResult>
+  serialRequests?: Array<string | undefined>
+  serialIndex?: number
 }>()
 
 const emit = defineEmits<{
@@ -137,6 +153,7 @@ const formRef = ref()
 const submitting = ref(false)
 const generatingCode = ref(false)
 const codeError = ref('')
+const lockedSerial = ref('')
 
 // 辅助数据
 const categoryTree = ref<CategoryTree[]>([])
@@ -169,6 +186,7 @@ const specData = reactive({
 const formData = reactive<Partial<ProductFormData>>({
   productCode: '',
   productName: '',
+  customerMaterialNo: '',
   categoryId: undefined,
   productStatus: 1,
   unit: 'PCS',
@@ -231,7 +249,6 @@ const rules = {
       trigger: 'blur',
     },
   ],
-  productName: [{ required: true, message: '请输入产品名称', trigger: 'blur' }],
   codeCustomerId: [{ required: true, message: '请选择客户', trigger: 'change' }],
   codeSerialNo: [
     { required: true, message: '请点「取号」自动取号，或手填 1~4 位序号', trigger: 'change' },
@@ -282,6 +299,31 @@ async function fetchProductSerial(short: string) {
     return res?.data || '001'
   } catch {
     return '001'
+  }
+}
+
+async function refreshDraftSerial() {
+  if (!props.customerId) throw new Error('请先选择客户')
+  const serials = [...(props.serialRequests || [])]
+  const index = props.serialIndex ?? serials.length
+  serials[index] = lockedSerial.value.trim()
+  const res = await productApi.previewOrderSerials(props.customerId, serials)
+  const serial = res.data?.[index]
+  if (!serial) throw new Error('未取得产品预览序号，请重试')
+  codeState.value = { ...codeState.value, serialNo: serial }
+  const code = composeProductCode(selectedCustomerShortName.value, codeState.value)
+  if (code) onCodeChange(code)
+}
+
+async function previewDraftSerial() {
+  try {
+    await refreshDraftSerial()
+    codeError.value = ''
+  } catch (error: any) {
+    codeError.value = error?.message || '产品取号失败'
+    codeState.value = { ...codeState.value, serialNo: '' }
+    formData.productCode = ''
+    ElMessage.error(codeError.value)
   }
 }
 
@@ -351,6 +393,16 @@ const handleCategoryChange = (categoryId?: number) => {
 // 提交表单
 const handleSubmit = async () => {
   if (submitting.value) return
+  // 每次确认重新读档案校验锁定号，不能仅依赖打开弹窗时的预览。
+  if (props.mode === 'draft') {
+    try { await refreshDraftSerial() }
+    catch (error: any) {
+      codeError.value = error?.message || '产品序号校验失败'
+      ElMessage.error(codeError.value)
+      throw error
+    }
+  }
+  if (!formData.productName?.trim()) formData.productName = formData.productCode || ''
   try {
     await formRef.value?.validate()
   } catch {
@@ -404,7 +456,7 @@ const handleSubmit = async () => {
     if (!code || !props.customerId || formData.codeCustomerId !== props.customerId) {
       throw new Error('请检查客户和产品编码')
     }
-    emit('draft-confirm', { ...submitData, ...code, customerId: props.customerId })
+    emit('draft-confirm', { ...submitData, ...code, serialNo: lockedSerial.value.trim() ? code.serialNo : '', customerId: props.customerId })
     return
   }
   // 详情可能带回价格，普通产品编辑始终不提交这两个字段。
@@ -443,9 +495,11 @@ const handleSubmit = async () => {
 
 // 重置表单
 const resetForm = () => {
+  lockedSerial.value = ''
   Object.assign(formData, {
     productCode: '',
     productName: '',
+    customerMaterialNo: '',
     categoryId: undefined,
     productStatus: 1,
     unit: 'PCS',
@@ -490,6 +544,7 @@ const init = async () => {
     })
     selectedCustomerShortName.value = props.customerShortName || ''
     const draft = props.initialDraft
+    lockedSerial.value = draft?.serialNo || ''
     if (draft) {
       codeState.value = {
         serialNo: draft.serialNo || '',
@@ -506,6 +561,7 @@ const init = async () => {
         }
       }
     }
+    await previewDraftSerial()
     return
   }
   if (isEdit.value) {

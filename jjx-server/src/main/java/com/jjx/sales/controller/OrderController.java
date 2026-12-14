@@ -91,10 +91,12 @@ public class OrderController extends BaseController {
     @PostMapping
     public Result<java.util.Map<String, Object>> addOrder(@Validated(ValidationGroups.Add.class) @RequestBody SalesOrderAddDTO dto) {
         validateAttachments(dto.getAttachments());
+        List<String> displayedCodes = dto.getItems().stream().map(com.jjx.sales.domain.dto.SalesOrderProductDTO::getProductCode).toList();
         Long orderId = orderService.insertOrder(dto);
         java.util.Map<String, Object> data = new java.util.HashMap<>();
         data.put("orderId", orderId);
         data.put("traceId", dto.getTraceId());
+        data.put("productNumbers", productNumbers(displayedCodes, dto.getItems()));
         return Result.success(data);
     }
 
@@ -116,13 +118,23 @@ public class OrderController extends BaseController {
     @Operation(summary = "修改销售订单")
     @SaCheckPermission("sales:order:edit")
     @PutMapping("/{orderId}")
-    public Result<Void> updateOrder(@PathVariable Long orderId, @Validated(ValidationGroups.Update.class) @RequestBody SalesOrderEditDTO dto) {
+    public Result<java.util.Map<String, Object>> updateOrder(@PathVariable Long orderId, @Validated(ValidationGroups.Update.class) @RequestBody SalesOrderEditDTO dto) {
         if(!orderId.equals(dto.getOrderId())){
             throw new BusinessException(BusinessExceptionEnum.DATA_CONFLICT);
         }
         validateAttachments(dto.getAttachments());
-        return toAjax(orderService.updateOrder(dto));
+        List<String> displayedCodes = dto.getItems().stream().map(com.jjx.sales.domain.dto.SalesOrderProductDTO::getProductCode).toList();
+        if (!orderService.updateOrder(dto)) return Result.error();
+        return Result.success(java.util.Map.of("productNumbers", productNumbers(displayedCodes, dto.getItems())));
     }
+
+    private List<ProductNumberResult> productNumbers(List<String> displayedCodes,
+            List<com.jjx.sales.domain.dto.SalesOrderProductDTO> items) {
+        return java.util.stream.IntStream.range(0, items.size())
+                .mapToObj(i -> new ProductNumberResult(i + 1, displayedCodes.get(i), items.get(i).getProductCode())).toList();
+    }
+
+    public record ProductNumberResult(int rowNo, String displayCode, String actualCode) {}
 
     /**
      * 随单附件入参校验（dev-20261017-001）：缺 attachmentId / documentType 一律拒绝（与报价侧 065 同口径）。

@@ -236,7 +236,7 @@
           />
         </template>
       </el-table-column>
-      <el-table-column label="产品名称" prop="productName" width="160">
+      <!-- <el-table-column label="产品名称" prop="productName" width="160">
         <template #default="scope">
           <el-input
             v-model="scope.row.productName"
@@ -246,12 +246,13 @@
             class="borderless-input"
           />
         </template>
-      </el-table-column>
+      </el-table-column> -->
       <el-table-column label="客户物料号" prop="customerMaterialNo" width="120">
         <template #default="scope">
           <el-input
-            v-model="scope.row.customerMaterialNo"
-            placeholder="客户物料号"
+            :model-value="scope.row.customerMaterialNo"
+            readonly
+            placeholder="由产品档案带入"
             class="borderless-input"
           />
         </template>
@@ -321,11 +322,11 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="行备注" prop="lineRemark" min-width="120">
+      <!-- <el-table-column label="行备注" prop="lineRemark" min-width="120">
         <template #default="scope">
           <el-input v-model="scope.row.lineRemark" placeholder="行备注" />
         </template>
-      </el-table-column>
+      </el-table-column> -->
       <TableActionColumn width="260" align="center" fixed="right">
         <template #header>
           <div class="action-header">
@@ -538,9 +539,20 @@
       :customer-short="productCustomerShort"
       :customer-id="form.customerId"
       :initial-draft="productInitialDraft"
+      :serial-requests="productSerialRequests"
+      :serial-index="productSerialIndex"
       @confirm="confirmNewProduct"
     />
     <OrderPriceHistoryDialog v-model="priceHistoryVisible" :customer-id="form.customerId" />
+    <el-dialog v-model="productNumberResultVisible" title="订单已保存：产品编号结果" width="760px" append-to-body
+      :close-on-click-modal="false" @closed="finishProductNumberResults">
+      <el-table :data="savedProductNumbers" border>
+        <el-table-column prop="rowNo" label="订单行" width="90" />
+        <el-table-column prop="displayCode" label="保存前显示号" min-width="240" />
+        <el-table-column prop="actualCode" label="实际保存号" min-width="240" />
+      </el-table>
+      <template #footer><el-button type="primary" @click="productNumberResultVisible = false">确认结果</el-button></template>
+    </el-dialog>
     <!-- 新增客户弹窗 -->
     <CustomerFormDialog
       v-model:visible="customerDialogVisible"
@@ -584,6 +596,7 @@ import {
 } from '@/composables/useAttachmentSession'
 import { useAttachmentDraftInstance } from '@/composables/useAttachmentRefs'
 import { orderApi } from '@/api/sales/order'
+import type { OrderProductNumberResult } from '@/api/sales/order'
 import { sampleOrderApi } from '@/api/sales/sampleOrder'
 import { customerApi } from '@/api/sales/customer'
 import { serializeAddress } from '@/types/sales/address'
@@ -716,6 +729,7 @@ const {
   orderFormRef,
   customerLoading,
   submitting,
+  productNumberResults,
   customerOptions,
   currencyOptions,
   paymentTermsOptions,
@@ -747,6 +761,11 @@ const productCodeDialogVisible = ref(false)
 const productCustomerShort = ref('')
 const productInitialDraft = ref<OrderItem['productDraft']>()
 let productEntryRow: OrderItem | null = null
+const productEntryIndex = ref(-1)
+const productDraftRows = computed(() => form.items.filter((row, index) =>
+  index === productEntryIndex.value || (!row.productId && row.productDraft)))
+const productSerialRequests = computed(() => productDraftRows.value.map(row => row.serialNo))
+const productSerialIndex = computed(() => productDraftRows.value.indexOf(form.items[productEntryIndex.value]))
 let productEntryCustomerId: number | undefined
 let productEntryRequest = 0
 async function openNewProduct(row: OrderItem) {
@@ -771,13 +790,14 @@ async function openNewProduct(row: OrderItem) {
     productCustomerShort.value = short
     productEntryCustomerId = customerId
     productEntryRow = row
+    productEntryIndex.value = form.items.indexOf(row)
     productInitialDraft.value = row.productId ? undefined : row.productDraft
     productCodeDialogVisible.value = true
   } catch {
     ElMessage.error('读取客户简称失败，请重试')
   }
 }
-function confirmNewProduct(
+async function confirmNewProduct(
   params: ProductCodeResult & Partial<import('@/types/product').ProductFormData>
 ) {
   if (
@@ -785,9 +805,16 @@ function confirmNewProduct(
     productEntryCustomerId === form.customerId &&
     form.items.includes(productEntryRow)
   ) {
-    if (!applyNewProduct(productEntryRow, params)) return
+    const row = productEntryRow
+    try {
+      if (!(await applyNewProduct(row, params, () => productCodeDialogVisible.value && productEntryRow === row))) return
+    } catch (error: any) {
+      ElMessage.error(error?.message || '产品序号校验失败，请重新确认')
+      return
+    }
   }
   productEntryRow = null
+  productEntryIndex.value = -1
   productCodeDialogVisible.value = false
 }
 watch(
@@ -901,11 +928,10 @@ const attachSession = useAttachmentSession({
 const loadOrderDocumentTypes = attachSession.loadDocumentTypes
 attachSession.loadDocumentTypes = async () => {
   const documentTypes = await loadOrderDocumentTypes()
-  const restricted = restrictDocumentTypeCategoriesForSource(
-    documentTypes,
-    'sales_order',
-    ['CUSTOMER_DOC', 'BUSINESS_DOC'],
-  )
+  const restricted = restrictDocumentTypeCategoriesForSource(documentTypes, 'sales_order', [
+    'CUSTOMER_DOC',
+    'BUSINESS_DOC',
+  ])
   attachSession.documentTypes.value = restricted
   return restricted
 }
@@ -1158,6 +1184,8 @@ async function finalizeAttachments(submittedIds: number[]) {
 }
 
 const createdOrderId = ref<number>()
+const createdDisplayCodes = ref<string[]>([])
+let productNumbersConfirmed = false
 const createdTraceId = ref<string>()
 
 /** 客户档案 payment_method(1预付/2货到付款/3月结30天/4月结60天) → 订单同值域枚举 */
@@ -1488,7 +1516,32 @@ watch(
 )
 
 // 提交表单（重写：保存订单后再上传附件）
+const productNumberResultVisible = ref(false)
+const savedProductNumbers = ref<OrderProductNumberResult[]>([])
+let finishNumberResult: (() => void) | undefined
+const finishProductNumberResults = () => {
+  finishNumberResult?.()
+  finishNumberResult = undefined
+}
+async function showProductNumberResults(orderId: number, displayCodes: string[], results?: OrderProductNumberResult[]) {
+  if (!results?.length) {
+    const saved = await orderApi.getOrder(orderId)
+    const items = saved.data?.items || []
+    results = items.map((row, index) => ({ rowNo: index + 1, displayCode: displayCodes[index], actualCode: row.productCode }))
+  }
+  if (results.length !== displayCodes.length || results.some(row => !row.actualCode)) {
+    throw new Error('订单已保存，但未取得完整实际编号，请在订单详情核对')
+  }
+  savedProductNumbers.value = results
+  await new Promise<void>(resolve => {
+    finishNumberResult = resolve
+    productNumberResultVisible.value = true
+  })
+}
+
 const submitForm = async (): Promise<boolean> => {
+  if (finishNumberResult) return false
+  const displayCodes = form.items.map(row => row.productCode)
   // 头交货日期由明细推算后提交（后端同样重算，前端只保证校验通过）
   form.deliveryDate = latestEstimatedDeliveryDate()
   if (props.sampleOrderId) {
@@ -1513,6 +1566,7 @@ const submitForm = async (): Promise<boolean> => {
     if (success) {
       await nextTick()
       await finalizeAttachments(submittedIds)
+      await showProductNumberResults(form.orderId!, displayCodes, productNumberResults.value)
       emit('success')
     }
     return success
@@ -1521,6 +1575,10 @@ const submitForm = async (): Promise<boolean> => {
   // 新增模式：手动提交，获取新订单ID后上传附件
   if (!orderFormRef.value) return false
   if (createdOrderId.value) {
+    if (!productNumbersConfirmed) {
+      await showProductNumberResults(createdOrderId.value, createdDisplayCodes.value)
+      productNumbersConfirmed = true
+    }
     emit('success')
     return true
   }
@@ -1574,6 +1632,7 @@ const submitForm = async (): Promise<boolean> => {
     const newOrderId = data.orderId
     const newTraceId = data.traceId
     createdOrderId.value = newOrderId
+    createdDisplayCodes.value = displayCodes
     createdTraceId.value = newTraceId
     // 新建单的链路号只有保存后才存在：回填后同链路只读段/附件来源按本单 trace 归属（dev-20261018-019）
     form.traceId = newTraceId
@@ -1584,6 +1643,8 @@ const submitForm = async (): Promise<boolean> => {
     await finalizeAttachments(submittedIds)
     clearDraftId() // 保存成功：清空草稿标识
     ElMessage.success(isSampleConvert ? '转量产成功，标准订单已生成' : '新增成功')
+    await showProductNumberResults(newOrderId, displayCodes, data.productNumbers)
+    productNumbersConfirmed = true
     emit('success')
     return true
   } catch (error) {
@@ -1597,6 +1658,8 @@ const submitForm = async (): Promise<boolean> => {
 function resetOrderForm() {
   draftSession.close()
   createdOrderId.value = undefined
+  createdDisplayCodes.value = []
+  productNumbersConfirmed = false
   createdTraceId.value = undefined
   resetForm()
   if (!props.isEdit) draftSession.startNew()

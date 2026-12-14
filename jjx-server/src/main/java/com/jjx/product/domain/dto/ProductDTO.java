@@ -1,7 +1,7 @@
 package com.jjx.product.domain.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 
 /**
@@ -18,8 +18,10 @@ public class ProductDTO {
     private String productCode;
 
     /** 产品名称 */
-    @NotBlank(message = "产品名称不能为空")
     private String productName;
+
+    @Size(max = 100, message = "客户物料号长度不能超过100个字符")
+    private String customerMaterialNo;
 
     /** 编码构成：面板类型（dev-20260918：产品编码由后端按 客户简称+流水号+面板+线路 生成） */
     private String panelType;

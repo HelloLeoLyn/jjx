@@ -255,6 +255,11 @@ export function generateSerialNo(customerId: number) {
   return request.get<R<string>>(`/product/serial-no/${customerId}`)
 }
 
+/** 订单内按行预览序号：空值自动取号，非空值为需校验的锁定号，不保存预览。 */
+export function previewOrderSerials(customerId: number, serials: Array<string | null | undefined>) {
+  return request.post<R<string[]>>('/product/order-serial-preview', { customerId, serials })
+}
+
 export function isUniqueProductCode(productCode: string) {
   return request.get<R<boolean>>(`/product/product-code/${productCode}/unique`)
 }
@@ -296,6 +301,7 @@ export const productApi = {
   search: searchProduct,
   productCode: generateProductCode,
   generateSerialNo,
+  previewOrderSerials,
   category,
   bom: productBomApi,
   route: productRouteApi,

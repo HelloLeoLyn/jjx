@@ -39,6 +39,15 @@ public class ProductController extends BaseController {
     private final ProductPriceService priceService;
     private final ProductServiceImpl productServiceImpl;
 
+    /** 只读取号，空序号为预览、手填序号为锁定；同时校验本单及档案占用。 */
+    @PostMapping("/order-serial-preview")
+    @SaCheckPermission(value = {"sales:order:add", "sales:order:edit"}, mode = cn.dev33.satoken.annotation.SaMode.OR)
+    public Result<List<String>> previewOrderSerials(@RequestBody OrderSerialPreview input) {
+        return Result.success(productServiceImpl.previewOrderSerials(input.customerId(), input.serials()));
+    }
+
+    public record OrderSerialPreview(Long customerId, List<String> serials) {}
+
     /**
      * 获取产品总数
      */
@@ -134,13 +143,19 @@ public class ProductController extends BaseController {
     public Result<ProductEditVO> edit(@Validated @RequestBody ProductDTO productDTO) {
         rejectInlinePrices(productDTO);
         productService.validateEditable(productDTO.getProductId());
-        if (!productService.checkProductNameUnique(productDTO.getProductName(), productDTO.getProductId())) {
-            return Result.error("修改产品'" + productDTO.getProductName() + "'失败，产品名称已存在");
-        }
         Product product = new Product();
         org.springframework.beans.BeanUtils.copyProperties(productDTO, product, "basePrice", "costPrice");
         productServiceImpl.prepareIdentity(product);
         productDTO.setProductCode(product.getProductCode());
+        if (productDTO.getProductName() == null || productDTO.getProductName().isBlank()) {
+            String code = product.getProductCode();
+            if (code == null) code = productService.getProductDetail(productDTO.getProductId()).getProductCode();
+            product.setProductName(code);
+            productDTO.setProductName(code);
+        }
+        if (!productService.checkProductNameUnique(productDTO.getProductName(), productDTO.getProductId())) {
+            return Result.error("修改产品'" + productDTO.getProductName() + "'失败，产品名称已存在");
+        }
         // 变更明细必须在 updateById 之前采集（此时库里还是旧值）
         String detailMessage = productService.buildEditDetail(productDTO);
         boolean result = productService.updateById(product);

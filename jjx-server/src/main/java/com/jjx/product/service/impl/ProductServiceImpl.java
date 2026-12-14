@@ -304,6 +304,17 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper,Product> imple
         // 分页查询
         Page<Product> page = new Page<>(query.getPageNum(), query.getPageSize());
         Page<ProductVo> productFullPage = productMapper.getProductFullPage(page, wrapper);
+        // 现有列表读模型未选此列；按本页产品ID一次补齐，避免跨聚合JOIN及逐行查询。
+        if (!productFullPage.getRecords().isEmpty()) {
+            Map<Long, Product> archives = productMapper.selectList(new LambdaQueryWrapper<Product>()
+                    .select(Product::getProductId, Product::getCustomerMaterialNo)
+                    .in(Product::getProductId, productFullPage.getRecords().stream().map(ProductVo::getProductId).toList()))
+                    .stream().collect(Collectors.toMap(Product::getProductId, product -> product));
+            productFullPage.getRecords().forEach(row -> {
+                Product archive = archives.get(row.getProductId());
+                if (archive != null) row.setCustomerMaterialNo(archive.getCustomerMaterialNo());
+            });
+        }
         return PageResult.build(productFullPage.getRecords(),productFullPage.getTotal());
     }
 
@@ -506,6 +517,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper,Product> imple
     public Long addProduct(ProductDTO productDTO) {
         // 产品编码由后端生成（dev-20260918）：客户简称(1-3)+流水号(3)+面板结构(2)+线路结构(2)
         fillProductCodeIfAbsent(productDTO);
+        if (StringUtils.isBlank(productDTO.getProductName())) productDTO.setProductName(productDTO.getProductCode());
         // 这里需要实现新增产品的逻辑，包括校验、转换和保存
         if (StringUtils.isNotBlank(productDTO.getProductCode())&&!checkProductCodeUnique(productDTO.getProductCode(), null)) {
             throw new BusinessException("产品编码已被产品 " + describeProductByCode(productDTO.getProductCode()) + " 占用");
@@ -672,6 +684,75 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper,Product> imple
         dto.setProductCode(productCode);
         dto.setSpecJson(mergeCodeSpecJson(dto.getSpecJson(), serial,
                 dto.getPanelType(), dto.getPanelFeature(), dto.getCircuitType(), dto.getCircuitFeature()));
+    }
+
+    /**
+     * 订单预览与保存共用取号规则。空串代表自动号，非空代表锁定号；不保存预览。
+     * 单表读取产品机种号/编码，避免与客户等跨聚合 JOIN。
+     */
+    public List<String> previewOrderSerials(Long customerId, List<String> requested) {
+        return orderSerials(customerId, requested, false);
+    }
+
+    private List<String> orderSerials(Long customerId, List<String> requested, boolean currentRead) {
+        if (customerId == null || requested == null || requested.isEmpty() || requested.size() > 500) {
+            throw new BusinessException("请选择客户并提供1至500条产品取号明细");
+        }
+        var customer = salesCustomerMapper.selectById(customerId);
+        if (customer == null || StringUtils.isBlank(customer.getCustomerShortName())) {
+            throw new BusinessException("请先在客户档案填写客户简称");
+        }
+        String prefix = customer.getCustomerShortName().trim();
+        if (prefix.length() > 3) prefix = prefix.substring(0, 3);
+        final String machinePrefix = prefix + "-";
+        Set<String> used = new HashSet<>();
+        var query = new LambdaQueryWrapper<Product>()
+                .select(Product::getProductCode, Product::getMachineModel)
+                .likeRight(Product::getProductCode, prefix);
+        // 保存使用当前读，避免订单前置查询已建立的 REPEATABLE READ 快照漏掉刚提交的编号。
+        if (currentRead) query.last("FOR UPDATE");
+        var stored = productMapper.selectList(query);
+        for (Product product : stored) {
+            String machine = ProductCodeGenerator.machineModel(product.getProductCode());
+            if (machine == null) machine = product.getMachineModel();
+            if (machine != null && machine.regionMatches(true, 0, machinePrefix, 0, machinePrefix.length())) {
+                used.add(normalizeSerial(machine.substring(machinePrefix.length())));
+            }
+        }
+        List<String> result = new ArrayList<>();
+        Set<String> locked = new HashSet<>();
+        for (String raw : requested) {
+            String serial = StringUtils.isBlank(raw) ? null : normalizeSerial(raw);
+            if (serial != null && !locked.add(serial)) {
+                throw new BusinessException("同一订单锁定序号 " + serial + " 重复");
+            }
+            if (serial != null && used.contains(serial)) {
+                throw new BusinessException("客户机种号 " + machinePrefix + serial + " 已存在，请换一个序号");
+            }
+            result.add(serial);
+        }
+        used.addAll(locked);
+        int next = 1;
+        for (int i = 0; i < result.size(); i++) {
+            if (result.get(i) != null) continue;
+            while (next <= 9999 && used.contains(String.format("%03d", next))) next++;
+            if (next > 9999) throw new BusinessException("该客户的产品序号已用完");
+            String serial = String.format("%03d", next++);
+            result.set(i, serial);
+            used.add(serial);
+        }
+        return result;
+    }
+
+    /** 保存时锁客户行，同一客户的订单自动取号在事务内串行；唯一机种号索引最终兜底。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void allocateOrderDraftSerials(Long customerId, List<ProductDTO> drafts) {
+        if (drafts.isEmpty()) return;
+        var customer = salesCustomerMapper.selectOne(new LambdaQueryWrapper<com.jjx.sales.domain.entity.SalesCustomer>()
+                .eq(com.jjx.sales.domain.entity.SalesCustomer::getCustomerId, customerId).last("FOR UPDATE"));
+        if (customer == null) throw new BusinessException("客户不存在");
+        List<String> serials = orderSerials(customerId, drafts.stream().map(ProductDTO::getSerialNo).toList(), true);
+        for (int i = 0; i < drafts.size(); i++) drafts.get(i).setSerialNo(serials.get(i));
     }
 
     /** 手填序号规范化：只允许 1~4 位数字，≤3 位补 0（9 → 009），4 位原样（1000）（dev-20260930-011） */
@@ -879,6 +960,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper,Product> imple
             if (old == null) return null;
             List<String> changes = new java.util.ArrayList<>();
             changeRecorder.diff(changes, "产品名称", old.getProductName(), dto.getProductName());
+            changeRecorder.diff(changes, "客户物料号", old.getCustomerMaterialNo(), dto.getCustomerMaterialNo());
             changeRecorder.diff(changes, "产品编码", old.getProductCode(), dto.getProductCode());
             // 2026-09-04：补产品类型/规格明细/单位（dev-1404 同类排查）
             changeRecorder.diff(changes, "产品类型", old.getProductType(), dto.getProductType());

@@ -47,7 +47,7 @@ let wrapper: ReturnType<typeof shallowMount>
 beforeEach(() => {
   vi.clearAllMocks()
   api.info.mockResolvedValue({ data: {
-    productId: 7, customerId: 5, productCode: 'ABC1000MEOO', productName: '产品', productType: '1',
+    productId: 7, customerId: 5, productCode: 'ABC1000MEOO', productName: '产品', productType: '1', customerMaterialNo: 'CM-OLD',
   } })
   api.category.getProductCategoryTree.mockResolvedValue({ data: [] })
   api.edit.mockResolvedValue({})
@@ -64,6 +64,13 @@ async function open() {
 }
 
 describe('产品编辑编码', () => {
+  it('客户物料号回显并可在产品档案修改提交', async () => {
+    await open()
+    expect(wrapper.vm.formData.customerMaterialNo).toBe('CM-OLD')
+    wrapper.vm.formData.customerMaterialNo = 'CM-NEW'
+    await wrapper.vm.handleSubmit()
+    expect(api.edit).toHaveBeenCalledWith(expect.objectContaining({ customerMaterialNo: 'CM-NEW' }))
+  })
   it('表单校验接受新横线编码与历史格式，拒绝缺段编码', async () => {
     await open()
     const rules = wrapper.findComponent(Form).props('rules') as any

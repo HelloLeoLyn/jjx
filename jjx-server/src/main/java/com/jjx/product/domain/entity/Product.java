@@ -38,6 +38,9 @@ public class Product {
      */
     private String productName;
 
+    /** 客户物料号唯一维护来源；销售订单保存为独立快照。 */
+    private String customerMaterialNo;
+
     /**
      * 分类ID
      */

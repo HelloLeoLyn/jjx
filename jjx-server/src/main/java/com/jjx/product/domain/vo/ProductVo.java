@@ -23,6 +23,9 @@ public class ProductVo {
     /** 产品名称 */
     private String productName;
 
+    /** 产品档案维护的客户物料号。 */
+    private String customerMaterialNo;
+
     /** 分类ID */
     private Long categoryId;
 

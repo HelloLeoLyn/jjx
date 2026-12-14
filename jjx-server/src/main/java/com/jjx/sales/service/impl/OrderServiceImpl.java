@@ -80,6 +80,7 @@ public class OrderServiceImpl implements IOrderService {
     private final ICustomerService customerService;
     private final ProductMapper productMapper;
     private final com.jjx.product.service.IProductService productService;
+    private final com.jjx.product.service.impl.ProductServiceImpl orderDraftProductService;
     private final ProductionOrderService productionOrderService;
     private final IEngineeringBomService bomService;
     private final IEngineeringRoutingService routingService;
@@ -285,6 +286,7 @@ public class OrderServiceImpl implements IOrderService {
             dto.setDeliveryDate(latestEstimated(dto.getItems()));
             ensureProductIds(dto.getItems(), dto.getCustomerId());
             dto.getItems().forEach(i -> i.setOrderId(dto.getOrderId()));
+            preserveCustomerMaterialSnapshots(dto.getItems(), oldItemVOs);
             boolean ok = orderProductService.replaceItems(dto.getOrderId(), dto.getItems());
             // 随单附件落定（dev-20261017-001）：与订单更新同一事务，任一条失败整单回滚
             bindOrderAttachments(dto.getOrderId(), dto.getItems(), dto.getAttachments());
@@ -1055,6 +1057,11 @@ public class OrderServiceImpl implements IOrderService {
             if (item.getDeliveryDays() != null && item.getDeliveryDays() < 1) {
                 throw new BusinessException("交期天数须大于0，可留空");
             }
+            if (item.getProductDraft() != null && item.getProductId() == null) {
+                // 草稿编码是显示预览，不能按预览号匹配已有档案；保存时统一分配真实号。
+                if (!StringUtils.hasText(item.getProductName())) item.setProductName(item.getProductCode());
+                continue;
+            }
             if (item.getProductId() == null && StringUtils.hasText(item.getProductCode())) {
                 Product matched = productMapper.selectOne(new LambdaQueryWrapper<Product>()
                         .eq(Product::getProductCode, item.getProductCode().trim()).last("LIMIT 1"));
@@ -1079,6 +1086,7 @@ public class OrderServiceImpl implements IOrderService {
         Set<Long> ids = new HashSet<>();
         Map<String, Long> codes = new HashMap<>();
         for (var item : items) {
+            if (item.getProductId() == null && item.getProductDraft() != null) continue;
             String code = item.getProductCode() == null ? "" : item.getProductCode().trim().toUpperCase(java.util.Locale.ROOT);
             if (item.getProductId() != null && !ids.add(item.getProductId())
                     || codes.containsKey(code) && (item.getProductId() == null || codes.get(code) == null
@@ -1091,19 +1099,33 @@ public class OrderServiceImpl implements IOrderService {
 
     /** 与报价相同的客户草稿建档入口；返回后再次自证身份，失败直接回滚订单事务。 */
     private void ensureProductIds(List<SalesOrderProductDTO> items, Long customerId) {
+        var drafts = new ArrayList<com.jjx.product.domain.dto.ProductDTO>();
+        for (SalesOrderProductDTO item : items) {
+            if (item.getProductId() != null || item.getProductDraft() == null) continue;
+            var input = item.getProductDraft();
+            var draft = new com.jjx.product.domain.dto.ProductDTO();
+            draft.setCustomerId(customerId); draft.setProductName(item.getProductName()); draft.setUnit(item.getUnit());
+            draft.setSerialNo(item.getSerialNo()); draft.setPanelType(item.getPanelType()); draft.setPanelFeature(item.getPanelFeature());
+            draft.setCircuitType(item.getCircuitType()); draft.setCircuitFeature(item.getCircuitFeature());
+            draft.setProductType(input.getProductType()); draft.setMinOrderQty(input.getMinOrderQty());
+            draft.setLeadTime(input.getLeadTime()); draft.setRemark(input.getRemark()); draft.setSpecJson(input.getSpecJson());
+            draft.setCustomerMaterialNo(input.getCustomerMaterialNo());
+            drafts.add(draft);
+        }
+        if (!drafts.isEmpty()) orderDraftProductService.allocateOrderDraftSerials(customerId, drafts);
+        int draftIndex = 0;
         for (SalesOrderProductDTO item : items) {
             if (item.getProductId() != null) continue;
             Long productId;
             if (item.getProductDraft() != null) {
-                var input = item.getProductDraft();
-                var draft = new com.jjx.product.domain.dto.ProductDTO();
-                draft.setCustomerId(customerId); draft.setProductName(item.getProductName()); draft.setUnit(item.getUnit());
-                draft.setSerialNo(item.getSerialNo()); draft.setPanelType(item.getPanelType()); draft.setPanelFeature(item.getPanelFeature());
-                draft.setCircuitType(item.getCircuitType()); draft.setCircuitFeature(item.getCircuitFeature());
-                draft.setProductType(input.getProductType()); draft.setMinOrderQty(input.getMinOrderQty());
-                draft.setLeadTime(input.getLeadTime()); draft.setRemark(input.getRemark()); draft.setSpecJson(input.getSpecJson());
+                var draft = drafts.get(draftIndex++);
+                // 默认名称跟随真实编码；客户手改过的名称保持原值。
+                boolean defaultName = !StringUtils.hasText(item.getProductName())
+                        || java.util.Objects.equals(item.getProductName(), item.getProductCode());
+                if (defaultName) draft.setProductName(null);
                 // 复用产品管理新增入口，由服务器按真实客户和结构重新生成编码。忽略草稿中的ID、状态、价格、BOM/工艺关联。
                 productId = productService.addProduct(draft);
+                item.setProductCode(draft.getProductCode());
             } else {
                 productId = productService.ensureDraftProduct(item.getProductCode(), item.getProductName(),
                         item.getUnit(), "sales_order", customerId, item.getSerialNo(), item.getPanelType(),
@@ -1125,9 +1147,21 @@ public class OrderServiceImpl implements IOrderService {
         }
         item.setProductCode(product.getProductCode());
         item.setProductName(product.getProductName());
+        item.setCustomerMaterialNo(product.getCustomerMaterialNo());
         if (!StringUtils.hasText(item.getProductName())) throw new BusinessException("产品档案名称不能为空");
         // 规格为订单行快照：显式输入优先，缺省取所选产品档案；不修改已有产品档案。
         if (item.getSpecification() == null) item.setSpecification(product.getSpecJson());
+    }
+
+    /** 原产品行沿用已存快照；即便请求省略明细ID，也不能借编辑订单刷新或伪造客户物料号。 */
+    private void preserveCustomerMaterialSnapshots(List<SalesOrderProductDTO> items, List<SalesOrderProductVO> oldItems) {
+        Map<Long, SalesOrderProductVO> oldByProduct = oldItems.stream()
+                .filter(row -> row.getProductId() != null)
+                .collect(java.util.stream.Collectors.toMap(SalesOrderProductVO::getProductId, row -> row, (a, b) -> a));
+        for (var item : items) {
+            var old = oldByProduct.get(item.getProductId());
+            if (old != null) item.setCustomerMaterialNo(old.getCustomerMaterialNo());
+        }
     }
 
     /**

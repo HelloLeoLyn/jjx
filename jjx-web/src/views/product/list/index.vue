@@ -152,6 +152,7 @@
           <template #default="scope">{{ scope.row.machineModel || '—' }}</template>
         </el-table-column>
         <el-table-column label="产品名称" align="center" prop="productName" width="180" />
+        <el-table-column label="客户物料号" align="center" prop="customerMaterialNo" min-width="160" show-overflow-tooltip />
         <!-- <el-table-column label="产品分类" align="center" prop="categoryId" width="80">
           <template #default="scope">
             {{ getCategoryName(scope.row.categoryId) }}

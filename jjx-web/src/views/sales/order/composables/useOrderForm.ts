@@ -3,6 +3,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { debounce } from 'lodash-es'
 import { orderApi } from '@/api/sales/order'
+import type { OrderProductNumberResult } from '@/api/sales/order'
 import { customerApi } from '@/api/sales/customer'
 import { userApi } from '@/api/system/user'
 import type { CustomerSearchVO } from '@/types/sales/customer'
@@ -10,6 +11,7 @@ import type { OrderAttachmentDTO, OrderFormData, OrderItem, UseOrderFormOptions 
 import { formatCurrency } from '@/utils/format'
 import { productApi } from '@/api/product'
 import type { ProductCodeResult } from '@/composables/useProductCode'
+import { composeProductCode, parseProductCode } from '@/composables/useProductCode'
 import { useDict } from '@/composables/useDict'
 import { duplicateOrderProduct } from './orderProductRules'
 import { firstFieldErrorMessage, toastOffset } from './orderFormFeedback'
@@ -109,6 +111,7 @@ export function useOrderForm(options: UseOrderFormOptions = {}) {
   const productLoading = ref(false)
   const submitting = ref(false)
   const loading = ref(false)
+  const productNumberResults = ref<OrderProductNumberResult[]>([])
 
   // 选项数据
   const customerOptions = ref<Array<CustomerSearchVO>>([])
@@ -434,6 +437,7 @@ export function useOrderForm(options: UseOrderFormOptions = {}) {
     item.productId = null
     item.productCode = ''
     item.productName = ''
+    item.customerMaterialNo = ''
     item.specification = ''
     item.workSpecVersionId = null
     item.serialNo = undefined
@@ -443,17 +447,42 @@ export function useOrderForm(options: UseOrderFormOptions = {}) {
     item.circuitFeature = undefined
   }
 
-  const applyNewProduct = (item: OrderItem, params: ProductCodeResult & Partial<import('@/types/product').ProductFormData>) => {
-    if (duplicateOrderProduct(form.items, params, item)) {
-      ElMessage.warning(`产品[${params.productCode}]已在订单中，同一产品只保留一行`)
-      return false
-    }
+  const applyNewProduct = async (item: OrderItem, params: ProductCodeResult & Partial<import('@/types/product').ProductFormData>, stillValid: () => boolean = () => true) => {
+    if (!form.customerId) return false
+    const customerId = form.customerId
+    const drafts = form.items.filter(row => row === item || (!row.productId && row.productDraft))
+    // 后端统一计算全部新产品的显示号，同时排除在后续行出现的锁定号。
+    const res = await productApi.previewOrderSerials(form.customerId,
+      drafts.map(row => row === item ? params.serialNo : row.serialNo))
+    if (form.customerId !== customerId || !form.items.includes(item) || !stillValid()) return false
+    const serials = res.data
+    if (!serials || serials.length !== drafts.length) throw new Error('未取得完整产品预览号，请重试')
+    const previews = drafts.map((row, index) => {
+      const source = row === item ? params : row
+      const parsed = parseProductCode(source.productCode)
+      const code = composeProductCode(params.customerShort || parsed?.customerShort || '', {
+        serialNo: serials[index], panelType: source.panelType || parsed?.panelType || '',
+        panelFeature: source.panelFeature || parsed?.panelFeature || '',
+        circuitType: source.circuitType || parsed?.circuitType || '',
+        circuitFeature: source.circuitFeature || parsed?.circuitFeature || '',
+      })
+      if (!code) throw new Error('产品预览编码不完整，请重新确认')
+      return { row, code, oldCode: source.productCode }
+    })
     clearProductIdentity(item)
     const { productCode, serialNo, panelType, panelFeature, circuitType, circuitFeature } = params
     Object.assign(item, { productCode, serialNo, panelType, panelFeature, circuitType, circuitFeature })
-    item.productName = params.productName || ''
+    item.productName = params.productName?.trim() || productCode
+    item.customerMaterialNo = params.customerMaterialNo || ''
     item.specification = params.specJson || ''
     item.productDraft = { ...params }
+    for (const preview of previews) {
+      if (preview.row.productName === preview.oldCode) preview.row.productName = preview.code.productCode
+      preview.row.productCode = preview.code.productCode
+      if (preview.row.productDraft) Object.assign(preview.row.productDraft, {
+        productCode: preview.code.productCode, productName: preview.row.productName,
+      })
+    }
     item.unit = item.unit || 'PCS'
     calculateItemAmount(item)
     return true
@@ -465,12 +494,14 @@ export function useOrderForm(options: UseOrderFormOptions = {}) {
       return
     }
     const sameProduct = !!product?.productId && item.productId === product.productId
+    const oldCustomerMaterialNo = item.customerMaterialNo
     const versionId = sameProduct ? item.workSpecVersionId : null
     clearProductIdentity(item)
     if (product?.productId) {
       item.productId = product.productId
       item.productCode = product.productCode
       item.productName = product.productName
+      item.customerMaterialNo = sameProduct ? oldCustomerMaterialNo : (product.customerMaterialNo || '')
       item.specification = product.specification || product.specJson || ''
       item.unit = 'PCS'
       item.workSpecVersionId = versionId
@@ -845,6 +876,7 @@ export function useOrderForm(options: UseOrderFormOptions = {}) {
         ElMessage.error('修改订单失败')
         return false
       }
+      productNumberResults.value = orderResponse.data?.productNumbers || []
       ElMessage.success('修改成功')
       return true
     } catch (error) {
@@ -874,6 +906,7 @@ export function useOrderForm(options: UseOrderFormOptions = {}) {
     productLoading,
     submitting,
     loading,
+    productNumberResults,
 
     // 数据
     customerOptions,

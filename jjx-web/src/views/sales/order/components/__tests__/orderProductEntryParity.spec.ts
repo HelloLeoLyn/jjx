@@ -54,12 +54,12 @@ vi.mock('element-plus/es/components/pagination/style/css', () => ({}))
 
 const api = vi.hoisted(() => ({
   addOrder: vi.fn(), updateOrder: vi.fn(), getOrder: vi.fn(),
-  getCustomer: vi.fn(), search: vi.fn(), convertSample: vi.fn(), convertCheck: vi.fn(),
+  getCustomer: vi.fn(), search: vi.fn(), previewOrderSerials: vi.fn(), convertSample: vi.fn(), convertCheck: vi.fn(),
   getInfo: vi.fn(), getProducts: vi.fn(), getSourceQuotationSummary: vi.fn(), getItems: vi.fn(),
 }))
 vi.mock('@/api/sales/order', () => ({ orderApi: api }))
 vi.mock('@/api/product', () => ({ productApi: { search: api.search,
-  generateSerialNo: vi.fn().mockResolvedValue({ data: '002' }),
+  previewOrderSerials: api.previewOrderSerials, generateSerialNo: vi.fn().mockResolvedValue({ data: '002' }),
   category: { getProductCategoryTree: vi.fn().mockResolvedValue({ data: [] }) },
 } }))
 vi.mock('@/api/sales/customer', () => ({ customerApi: {
@@ -112,10 +112,20 @@ beforeEach(() => {
   api.getCustomer.mockResolvedValue({ code: 200, data: { customerShortName: 'AA' } })
   api.getOrder.mockResolvedValue({ code: 200, data: data() })
   api.search.mockResolvedValue({ code: 200, data: [product] })
-  api.addOrder.mockResolvedValue({ code: 200, data: { orderId: 99, traceId: 't' } })
-  api.updateOrder.mockResolvedValue({ code: 200 })
+  api.previewOrderSerials.mockImplementation(async (_customer, serials) => {
+    const used = new Set(['001', ...serials.filter(Boolean)])
+    let next = 2
+    return { data: serials.map(serial => {
+      if (serial) return serial
+      while (used.has(String(next).padStart(3, '0'))) next++
+      const value = String(next++).padStart(3, '0'); used.add(value); return value
+    }) }
+  })
+  const numbers = input => input.items.map((row, i) => ({ rowNo: i + 1, displayCode: row.productCode, actualCode: row.productCode }))
+  api.addOrder.mockImplementation(async input => ({ code: 200, data: { orderId: 99, traceId: 't', productNumbers: numbers(input) } }))
+  api.updateOrder.mockImplementation(async input => ({ code: 200, data: { productNumbers: numbers(input) } }))
   api.convertCheck.mockResolvedValue({ code: 200, data: { returnToSourceOrder: false, allPass: true, items: [] } })
-  api.convertSample.mockResolvedValue({ code: 200, data: { orderId: 99 } })
+  api.convertSample.mockImplementation(async (_id, input) => ({ code: 200, data: { orderId: 99, productNumbers: numbers(input) } }))
 })
 afterEach(() => { wrappers.splice(0).forEach(w => w.unmount()); document.body.innerHTML = '' })
 async function form(edit = false, props = {}) {
@@ -130,16 +140,17 @@ async function form(edit = false, props = {}) {
   await nextTick()
   return w
 }
-async function open(w: any) {
-  await w.findAll('button').find((b: any) => b.text() === '新建产品')!.trigger('click')
+async function open(w: any, rowIndex = 0) {
+  await nextTick()
+  await w.findAll('button').filter((b: any) => b.text() === '新建产品')[rowIndex]!.trigger('click')
   await flushPromises()
 }
-async function generate(w: any, confirm = true) {
-  await open(w)
+async function generate(w: any, confirm = true, fields: Record<string, any> = {}, rowIndex = 0) {
+  await open(w, rowIndex)
   const content = w.findComponent(ProductFormContent)
-  Object.assign(content.vm.formData, { productName: '新产品' })
+  Object.assign(content.vm.formData, { productName: '新产品', ...fields })
+  if (fields.lockedSerial) await content.find('input[placeholder="留空自动预览；手填即锁定"]').setValue(fields.lockedSerial)
   const gen = w.findComponent(ProductCodeGenerator)
-  await gen.vm.generate()
   await flushPromises()
   const selects = gen.findAllComponents(ElSelect)
   for (const [i, value] of ['M', 'E', 'O', 'O'].entries()) {
@@ -165,7 +176,77 @@ async function chooseExisting(w: any) {
   expect(api.search).toHaveBeenLastCalledWith('已有', 5, 'active')
 }
 
+async function confirmResults(w: any) {
+  const dialogs = w.findAllComponents({ name: 'ElDialog' })
+  const result = dialogs.find((dialog: any) => dialog.props('title') === '订单已保存：产品编号结果')
+  if (result?.props('modelValue')) {
+    result.vm.$emit('update:modelValue', false)
+    result.vm.$emit('closed')
+    await flushPromises()
+  }
+}
+async function submitAndConfirm(w: any) {
+  const saving = w.vm.submitForm()
+  await flushPromises()
+  await confirmResults(w)
+  return saving
+}
+
 describe('销售订单产品入口真实组件（API与附件/地址外设替身）', () => {
+  it('客户物料号从新产品草稿回填为只读，空名称默认等于编码', async () => {
+    const w = await form()
+    await generate(w, true, { customerMaterialNo: 'CM-123', productName: '' })
+    expect(w.vm.form.items[0]).toMatchObject({ customerMaterialNo: 'CM-123', productName: 'AA-002-MEOO', serialNo: '' })
+    expect(w.vm.form.items[0].productDraft.customerMaterialNo).toBe('CM-123')
+    const field = w.find('input[placeholder="由产品档案带入"]')
+    expect(field.attributes('readonly')).toBeDefined()
+    expect((field.element as HTMLInputElement).value).toBe('CM-123')
+  })
+
+  it('整单锁定005与自动002/003互不重复，结果窗口列出全部行并在确认后才返回', async () => {
+    const w = await form()
+    w.vm.form.items = Array.from({ length: 3 }, (_, i) => ({ ...row(), id: i + 1, productId: null,
+      productCode: '', productName: '', serialNo: undefined, productDraft: undefined }))
+    await generate(w, true, { lockedSerial: '005' }, 0)
+    await generate(w, true, {}, 1)
+    await generate(w, true, {}, 2)
+    expect(w.vm.form.items.map(row => row.productCode)).toEqual(['AA-005-MEOO', 'AA-002-MEOO', 'AA-003-MEOO'])
+    expect(w.vm.form.items.map(row => row.serialNo)).toEqual(['005', '', ''])
+    api.addOrder.mockImplementationOnce(async input => ({ code: 200, data: { orderId: 99, traceId: 't',
+      productNumbers: input.items.map((row, i) => ({ rowNo: i + 1, displayCode: row.productCode,
+        actualCode: i === 2 ? 'AA-004-MEOO' : row.productCode })) } }))
+    const saving = w.vm.submitForm()
+    await flushPromises()
+    const result = w.findAllComponents({ name: 'ElDialog' }).find(dialog => dialog.props('title') === '订单已保存：产品编号结果')!
+    expect(result.props('modelValue')).toBe(true)
+    expect(result.findComponent({ name: 'ElTable' }).props('data')).toEqual([
+      { rowNo: 1, displayCode: 'AA-005-MEOO', actualCode: 'AA-005-MEOO' },
+      { rowNo: 2, displayCode: 'AA-002-MEOO', actualCode: 'AA-002-MEOO' },
+      { rowNo: 3, displayCode: 'AA-003-MEOO', actualCode: 'AA-004-MEOO' },
+    ])
+    expect(w.emitted('success')).toBeUndefined()
+    expect(api.addOrder.mock.calls.at(-1)![0].items.map(row => row.serialNo)).toEqual(['005', '', ''])
+    await confirmResults(w)
+    expect(await saving).toBe(true)
+    expect(w.emitted('success')).toHaveLength(1)
+  })
+
+  it('确认取号等待期间关闭弹窗，迟到的预览不能改写订单行', async () => {
+    const w = await form()
+    const before = JSON.stringify(w.vm.form.items)
+    let resolvePreview!: (value: any) => void
+    api.previewOrderSerials.mockResolvedValueOnce({ data: ['002'] })
+      .mockResolvedValueOnce({ data: ['002'] })
+      .mockImplementationOnce(() => new Promise(resolve => { resolvePreview = resolve }))
+    await generate(w)
+    expect(resolvePreview).toBeTypeOf('function')
+    w.findComponent(ProductCodeGenDialog).vm.$emit('update:modelValue', false)
+    await nextTick()
+    resolvePreview({ data: ['002'] })
+    await flushPromises()
+    expect(JSON.stringify(w.vm.form.items)).toBe(before)
+  })
+
   for (const edit of [false, true]) {
     it(`${edit ? '编辑' : '新增'}：取消不动原行；确认清身份并要求名称；选回已有清编码参数`, async () => {
       const w = await form(edit)
@@ -181,36 +262,34 @@ describe('销售订单产品入口真实组件（API与附件/地址外设替身
       await generate(w)
       const item = w.vm.form.items[0]
       expect(item).toMatchObject({ id: 71, productId: null, productCode: 'AA-002-MEOO', productName: '新产品', specification: expect.any(String),
-        workSpecVersionId: null, serialNo: '002', panelType: 'M', panelFeature: 'E', circuitType: 'O', circuitFeature: 'O',
-        quantity: 3, unitPrice: 12, deliveryDays: 7, customerMaterialNo: '客户料号', lineRemark: '行备注' })
+        workSpecVersionId: null, serialNo: '', panelType: 'M', panelFeature: 'E', circuitType: 'O', circuitFeature: 'O',
+        quantity: 3, unitPrice: 12, deliveryDays: 7, customerMaterialNo: '', lineRemark: '行备注' })
       // dev-20261019-005：产品类型已从产品表单隐藏，草稿不携带 productType
       expect(item.productDraft).toMatchObject({ productName: '新产品' })
       expect(item.productDraft).not.toHaveProperty('productType')
-      const name = w.find('input[placeholder="请输入新产品名称"]')
-      expect(name.attributes('readonly')).toBeUndefined()
-      await name.setValue('新产品')
+      expect(w.find('input[placeholder="请输入新产品名称"]').exists()).toBe(false)
       await chooseExisting(w)
       expect(item).toMatchObject({ ...product, workSpecVersionId: null, serialNo: undefined, panelType: undefined,
         panelFeature: undefined, circuitType: undefined, circuitFeature: undefined })
-      expect(w.find('input[placeholder="请输入新产品名称"]').attributes('readonly')).toBeDefined()
+      expect(w.find('input[placeholder="由产品档案带入"]').attributes('readonly')).toBeDefined()
     })
     for (const fresh of [false, true]) {
       it(`${edit ? '编辑' : '新增'} × ${fresh ? '新建' : '已有'}：提交客户及契约字段，失败保留草稿`, async () => {
         const w = await form(edit)
-        if (fresh) { await generate(w); await w.find('input[placeholder="请输入新产品名称"]').setValue('新产品') }
+        if (fresh) await generate(w)
         else await chooseExisting(w)
         const save = edit ? api.updateOrder : api.addOrder
         save.mockResolvedValueOnce({ code: 500 })
         const snapshot = JSON.stringify(w.vm.form)
-        expect(await w.vm.submitForm()).toBe(false)
+        expect(await submitAndConfirm(w)).toBe(false)
         expect(JSON.stringify(w.vm.form)).toBe(snapshot)
         expect(w.emitted('success')).toBeUndefined()
-        expect(await w.vm.submitForm()).toBe(true)
+        expect(await submitAndConfirm(w)).toBe(true)
         const sent = save.mock.calls.at(-1)![0]
         expect(sent).toMatchObject({ customerId: 5, deliveryAddress: '地址', totalQuantity: 3 })
         expect(sent.items[0]).toMatchObject({ id: 71, productId: fresh ? null : 11,
           productCode: fresh ? 'AA-002-MEOO' : product.productCode, productName: fresh ? '新产品' : product.productName })
-        if (fresh) expect(sent.items[0]).toMatchObject({ serialNo: '002', panelType: 'M', workSpecVersionId: null })
+        if (fresh) expect(sent.items[0]).toMatchObject({ serialNo: '', panelType: 'M', workSpecVersionId: null })
       })
     }
   }
@@ -245,11 +324,11 @@ describe('销售订单产品入口真实组件（API与附件/地址外设替身
     await open(w)
     expect(JSON.stringify(w.vm.form.items)).toBe(before)
     await generate(w)
-    await w.find('input[placeholder="请输入新产品名称"]').setValue('失败保留')
+    w.vm.form.items[0].productName = '失败保留'
     const snapshot = JSON.stringify(w.vm.form)
     api.addOrder.mockRejectedValueOnce(new Error('保存失败'))
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-    expect(await w.vm.submitForm()).toBe(false)
+    expect(await submitAndConfirm(w)).toBe(false)
     expect(JSON.stringify(w.vm.form)).toBe(snapshot)
     log.mockRestore()
   })
@@ -276,7 +355,7 @@ describe('销售订单产品入口真实组件（API与附件/地址外设替身
     expect(w.vm.form.items.map(i => i.unitPrice)).toEqual([15, 20])
     // dev-20261018-015：样品单交货日回填到明细预计交期，转化页无需逐行手填
     expect(w.vm.form.items.map(i => i.estimatedDeliveryDate)).toEqual(['2026-10-30', '2026-10-30'])
-    expect(await w.vm.submitForm()).toBe(true)
+    expect(await submitAndConfirm(w)).toBe(true)
     expect(api.convertSample).toHaveBeenCalledWith(21, expect.objectContaining({ customerId: 5 }))
     expect(api.addOrder).not.toHaveBeenCalled()
   })
@@ -293,9 +372,10 @@ describe('逐个入口挂载及保存路径', () => {
       if (page === AddPage) Object.assign(order.vm.form, data(), { orderId: undefined, salesPersonId: 3, shippingAddress: '地址' })
       await nextTick()
       await generate(order)
-      await order.find('input[placeholder="请输入新产品名称"]').setValue('入口新产品')
+      order.vm.form.items[0].productName = '入口新产品'
       await w.findAll('button').find(b => b.text() === (page === AddPage ? '提 交' : '保 存'))!.trigger('click')
       await flushPromises()
+      await confirmResults(w)
       expect(page === AddPage ? api.addOrder : api.updateOrder).toHaveBeenCalled()
     })
   }
@@ -312,7 +392,7 @@ describe('逐个入口挂载及保存路径', () => {
       expect(order.props('isEdit')).toBe(mode === 'edit')
       expect(order.props('sampleOrderId')).toBe(mode === 'convert' ? 21 : undefined)
       await generate(order)
-      await order.find('input[placeholder="请输入新产品名称"]').setValue('弹窗新产品')
+      order.vm.form.items[0].productName = '弹窗新产品'
       const btn = Array.from(document.body.querySelectorAll('button')).find(b =>
         b.textContent?.replace(/\s/g, '') === (mode === 'edit' ? '保存' : '确认转量产')) as HTMLButtonElement
       if (mode === 'convert') {
@@ -321,6 +401,7 @@ describe('逐个入口挂载及保存路径', () => {
       }
       btn.click()
       await flushPromises()
+      await confirmResults(w)
       expect(mode === 'edit' ? api.updateOrder : api.convertSample).toHaveBeenCalled()
     })
   }
@@ -336,6 +417,7 @@ describe('逐个入口挂载及保存路径', () => {
     expect(order.vm.form.items.every((i: any) => i.estimatedDeliveryDate === '2026-10-30')).toBe(true)
     await w.findAll('button').find(b => b.text() === '确认转量产')!.trigger('click')
     await flushPromises()
+    await confirmResults(w)
     expect(api.convertSample).toHaveBeenCalledWith(21, expect.objectContaining({ customerId: 5 }))
   })
 })

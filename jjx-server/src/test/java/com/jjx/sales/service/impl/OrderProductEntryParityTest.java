@@ -72,7 +72,7 @@ class OrderProductEntryParityTest {
         jdbc.execute("CREATE TABLE lines(id BIGINT PRIMARY KEY, order_id BIGINT, payload CLOB)");
         jdbc.execute("CREATE TABLE caller_write(id INT)");
         var configuration = new MybatisConfiguration();
-        for (Class<?> entity : List.of(Product.class, SalesOrderProduct.class, EngineeringBom.class,
+        for (Class<?> entity : List.of(Product.class, SalesCustomer.class, SalesOrderProduct.class, EngineeringBom.class,
                 EngineeringRouting.class, EngineeringFilm.class, SalesSampleTransfer.class, SalesSampleOrder.class)) {
             TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, "parity"), entity);
         }
@@ -98,6 +98,9 @@ class OrderProductEntryParityTest {
         var customerMapper = mock(CustomerMapper.class);
         var draftCustomer = new SalesCustomer(); draftCustomer.setCustomerId(1L); draftCustomer.setCustomerShortName("AA");
         when(customerMapper.selectById(1L)).thenReturn(draftCustomer);
+        when(customerMapper.selectOne(any(Wrapper.class))).thenReturn(draftCustomer);
+        when(products.selectList(any(Wrapper.class))).thenAnswer(c -> jdbc.query("SELECT payload FROM products",
+                (rs, n) -> decode(rs.getString(1), Product.class)));
         field(productService, "salesCustomerMapper", customerMapper);
         field(productService, "logSaveService", mock(LogSaveService.class));
         var lineMapper = mock(SalesOrderProductMapper.class);
@@ -141,6 +144,7 @@ class OrderProductEntryParityTest {
         field(target, "orderConverter", Mappers.getMapper(SalesOrderConverter.class));
         field(target, "productCustomerValidator", new ProductCustomerValidator(products));
         field(target, "productMapper", products); field(target, "productService", productService);
+        field(target, "orderDraftProductService", productService);
         field(target, "orderProductService", lines); field(target, "customerService", customers);
         field(target, "logSaveService", mock(LogSaveService.class));
         field(target, "changeRecorder", mock(OperLogChangeRecorder.class));
@@ -269,6 +273,66 @@ class OrderProductEntryParityTest {
         assertThrows(BusinessException.class, () -> service.updateOrder(edit(id, line)));
         assertEquals(1, count("products"));
     }
+    @Test void orderedAutomaticDraftsSkipStoredAndLaterLockedSerialsAndPersistActualNames() {
+        var occupied = new Product(); occupied.setProductId(8L); occupied.setCustomerId(1L);
+        occupied.setProductCode("AA-001-MEOO"); occupied.setProductName("已有产品");
+        jdbc.update("INSERT INTO products VALUES(?,?,?)", 8L, occupied.getProductCode(), encode(occupied));
+        var locked = numberedDraft("005", "AA-005-MEOO");
+        var auto1 = numberedDraft("", "AA-099-MEOO");
+        var auto2 = numberedDraft("", "AA-099-MEOO"); // 相同旧预览不能合并成同一行
+        long id = service.insertOrder(add(locked, auto1, auto2));
+        var saved = service.selectOrderById(id).getItems();
+        assertEquals(List.of("AA-005-MEOO", "AA-002-MEOO", "AA-003-MEOO"),
+                saved.stream().map(SalesOrderProductVO::getProductCode).toList());
+        for (var row : saved) {
+            assertEquals(row.getProductCode(), row.getProductName());
+            var product = read("products", row.getProductId(), Product.class);
+            assertEquals(row.getProductCode(), product.getProductCode());
+            assertFalse(product.getSpecJson().contains("099"));
+        }
+    }
+
+    @Test void saveRejectsDuplicateLockedSerialsAndStoredMachineEvenWithDifferentStructure() {
+        var first = numberedDraft("005", "AA-005-MEOO");
+        assertThrows(BusinessException.class, () -> service.insertOrder(add(first, numberedDraft("5", "AA-005-PWOO"))));
+        assertEquals(0, count("orders")); assertEquals(0, count("products"));
+        service.insertOrder(add(numberedDraft("005", "AA-005-MEOO")));
+        assertThrows(BusinessException.class, () -> service.insertOrder(add(numberedDraft("005", "AA-005-PWOO"))));
+        assertEquals(1, count("orders")); assertEquals(1, count("products"));
+    }
+
+    private SalesOrderProductDTO numberedDraft(String lockedSerial, String displayedCode) {
+        var row = item(null, displayedCode); row.setProductName(displayedCode); row.setSerialNo(lockedSerial);
+        row.setPanelType("M"); row.setPanelFeature("E"); row.setCircuitType("O"); row.setCircuitFeature("O");
+        row.setProductDraft(new com.jjx.product.domain.dto.ProductDTO());
+        return row;
+    }
+
+    @Test void customerMaterialNumberComesFromArchiveAndHistoricalSnapshotSurvivesArchiveChanges() {
+        archive(8, 1, false);
+        var product = read("products", 8L, Product.class); product.setCustomerMaterialNo("CM-OLD");
+        jdbc.update("UPDATE products SET payload=? WHERE id=8", encode(product));
+        var input = item(8L, "P8"); input.setCustomerMaterialNo("FORGED");
+        long id = service.insertOrder(add(input));
+        assertEquals("CM-OLD", service.selectOrderById(id).getItems().getFirst().getCustomerMaterialNo());
+        product.setCustomerMaterialNo("CM-NEW");
+        jdbc.update("UPDATE products SET payload=? WHERE id=8", encode(product));
+        assertEquals("CM-OLD", service.selectOrderById(id).getItems().getFirst().getCustomerMaterialNo());
+        var editLine = item(8L, "P8"); editLine.setCustomerMaterialNo("FORGED-AGAIN");
+        service.updateOrder(edit(id, editLine));
+        assertEquals("CM-OLD", service.selectOrderById(id).getItems().getFirst().getCustomerMaterialNo());
+        assertEquals("CM-NEW", read("products", 8L, Product.class).getCustomerMaterialNo());
+    }
+
+    @Test void newProductDraftPersistsCustomerMaterialNumberAndCopiesItToOrder() {
+        var input = numberedDraft("", "AA-099-MEOO");
+        input.getProductDraft().setCustomerMaterialNo("CUSTOMER-123");
+        input.setCustomerMaterialNo("IGNORED-LINE-INPUT");
+        long id = service.insertOrder(add(input));
+        assertEquals("CUSTOMER-123", read("products", input.getProductId(), Product.class).getCustomerMaterialNo());
+        assertEquals("CUSTOMER-123", service.selectOrderById(id).getItems().getFirst().getCustomerMaterialNo());
+    }
+
     @Test void codeOnlyResolvesArchiveAndMissingCodeUsesSelectedId() {
         archive(8, 1, false); var i = item(null, "P8"); i.setProductName(null);
         long id = service.insertOrder(add(i)); assertEquals(8L, i.getProductId());

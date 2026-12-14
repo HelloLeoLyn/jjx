@@ -34,6 +34,12 @@ export interface OrderPriceHistoryRow {
   currency?: string
 }
 
+export interface OrderProductNumberResult {
+  rowNo: number
+  displayCode: string
+  actualCode: string
+}
+
 export const orderApi = {
   // ==================== 基础 CRUD ====================
   /** 获取订单列表 */
@@ -55,7 +61,7 @@ export const orderApi = {
 
   /** 新增订单 */
   addOrder(data: SalesOrderAddDTO) {
-    return request.post<R<{ orderId: number; traceId: string }>>('/sales/orders', data)
+    return request.post<R<{ orderId: number; traceId: string; productNumbers: OrderProductNumberResult[] }>>('/sales/orders', data)
   },
 
   /** 复制订单（终态订单一键生成新草稿单） */
@@ -65,7 +71,7 @@ export const orderApi = {
 
   /** 更新订单 */
   updateOrder(data: SalesOrderEditDTO) {
-    return request.put<R<void>>(`/sales/orders/${data.orderId}`, data)
+    return request.put<R<{ productNumbers: OrderProductNumberResult[] }>>(`/sales/orders/${data.orderId}`, data)
   },
 
   /** 部分更新订单 */
