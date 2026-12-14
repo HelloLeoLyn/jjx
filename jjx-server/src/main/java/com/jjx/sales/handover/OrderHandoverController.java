@@ -21,6 +21,14 @@ public class OrderHandoverController {
     private final OrderHandoverSampleService samples;
     private final OrderWorkItemDispatchService workItems;
 
+    @Operation(summary = "交接可选工程承接人")
+    @SaCheckPermission(value = {"sales:order:view", "engineering:work-item:view"},
+            mode = cn.dev33.satoken.annotation.SaMode.OR)
+    @GetMapping("/handover/engineers")
+    public Result<java.util.List<Map<String, Object>>> engineers() {
+        return Result.success(service.engineerOptions());
+    }
+
     @Operation(summary = "订单交接确认预览")
     @SaCheckPermission("sales:order:view")
     @GetMapping("/{orderId}/handover")

@@ -34,6 +34,10 @@ public class SalesOrderProductVO {
     @Schema(description = "交接页打样需求：0不需要/1需打样/2已生成/-1失败待重试")
     private Integer needSample;
 
+    @Schema(description = "交接确认选择的工程承接人")
+    private Long engineerId;
+    private String engineerName;
+
     @Schema(description = "单位", example = "PCS")
     private String unit;
 

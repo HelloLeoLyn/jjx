@@ -46,6 +46,10 @@ public class SalesOrderProduct{
     /** 交接页打样需求：0不需要/1需打样/2已生成样品单/-1生成失败待重试。 */
     private Integer needSample;
 
+    /** 交接确认选择的工程承接人；空表示按责任矩阵派发。 */
+    private Long engineerId;
+    private String engineerName;
+
     /**
      * 单位
      */

@@ -56,9 +56,24 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="承接组 / 人" min-width="150">
+      <el-table-column label="承接组 / 人" min-width="200">
         <template #default="{ row }">
-          <div>{{ row.assigneeName || '组队列' }}</div>
+          <el-select
+            v-model="row.engineerId"
+            filterable
+            clearable
+            placeholder="默认按责任矩阵"
+            :loading="engineersLoading"
+            style="width: 100%"
+            @change="(value: number | null) => onEngineerChange(row, value)"
+          >
+            <el-option
+              v-for="user in engineers"
+              :key="user.userId"
+              :label="`${user.name}（${user.userName}）`"
+              :value="user.userId"
+            />
+          </el-select>
           <div class="sub-line">{{ row.groupKey || '—' }}</div>
         </template>
       </el-table-column>
@@ -124,7 +139,7 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { orderHandoverApi } from '@/api/sales/handover'
 import { orderStatusApi } from '@/api/sales/orderStatus'
-import type { OrderHandoverItem, OrderHandoverPreview } from '@/types/sales/handover'
+import type { HandoverEngineer, OrderHandoverItem, OrderHandoverPreview } from '@/types/sales/handover'
 
 const props = defineProps<{
   modelValue: boolean
@@ -151,6 +166,8 @@ const retryingWorkItems = ref(false)
 const preview = ref<OrderHandoverPreview | null>(null)
 const rows = ref<OrderHandoverItem[]>([])
 const note = ref('')
+const engineers = ref<HandoverEngineer[]>([])
+const engineersLoading = ref(false)
 
 const sampleCount = computed(() => rows.value.filter((row) => row.needSample === 1).length)
 
@@ -164,15 +181,34 @@ function onSampleChange(row: OrderHandoverItem, value: boolean) {
   row.needSample = value ? 1 : 0
 }
 
+function onEngineerChange(row: OrderHandoverItem, userId: number | null) {
+  const user = engineers.value.find((item) => item.userId === userId)
+  row.engineerName = user ? user.name : null
+}
+
 function handleCancel() {
   if (loading.value || saving.value || submitting.value) return
   visible.value = false
   emit('cancel')
 }
 
+async function loadEngineers() {
+  if (engineers.value.length || engineersLoading.value) return
+  engineersLoading.value = true
+  try {
+    const res = await orderHandoverApi.engineers()
+    engineers.value = res.data ?? []
+  } catch (error) {
+    console.error('加载工程人员失败', error)
+  } finally {
+    engineersLoading.value = false
+  }
+}
+
 async function load() {
   loading.value = true
   try {
+    await loadEngineers()
     const res = await orderHandoverApi.preview(props.orderId)
     preview.value = res.data ?? null
     rows.value = (res.data?.items ?? []).map((item) => ({ ...item }))
@@ -195,7 +231,12 @@ async function save(submit: boolean) {
   try {
     await orderHandoverApi.save(props.orderId, {
       note: note.value,
-      items: rows.value.map((row) => ({ itemId: row.itemId, needSample: row.needSample === 1 ? 1 : 0 })),
+      items: rows.value.map((row) => ({
+        itemId: row.itemId,
+        needSample: row.needSample === 1 ? 1 : 0,
+        engineerId: row.engineerId ?? null,
+        engineerName: row.engineerName ?? null,
+      })),
     })
     if (submit) {
       await orderStatusApi.submitOrderReview(props.orderId)

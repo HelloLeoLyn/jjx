@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 订单交接确认（dev-20261213-003）：只列商务字段错误；工程资料只展示状态与承接建议，
@@ -38,7 +39,8 @@ public class OrderHandoverService {
                 "SELECT id AS itemId,product_id AS productId,product_code AS productCode,product_name AS productName,"
                         + "quantity,unit_price AS unitPrice,work_spec_version_id AS specVersionId,"
                         + "customer_version AS customerVersion,estimated_delivery_date AS estimatedDeliveryDate,"
-                        + "need_sample AS needSample FROM sales_order_product WHERE order_id=? ORDER BY id", orderId);
+                        + "need_sample AS needSample,engineer_id AS engineerId,engineer_name AS engineerName"
+                        + " FROM sales_order_product WHERE order_id=? ORDER BY id", orderId);
         java.util.Set<Long> specProducts = new java.util.HashSet<>();
         int sampleCount = 0;
         int failedCount = 0;
@@ -67,6 +69,8 @@ public class OrderHandoverService {
             if (item.get("quantity") == null || ((Number) item.get("quantity")).intValue() <= 0) errors.add("明细数量必须大于 0");
             if (item.get("unitPrice") == null) errors.add("明细单价未填写");
             var assignment = assignments.resolve(productId == null ? 0 : productId);
+            Long chosenEngineerId = number(item.get("engineerId"));
+            String chosenEngineerName = Objects.toString(item.get("engineerName"), "");
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("itemId", item.get("itemId"));
             row.put("productId", productId);
@@ -82,8 +86,10 @@ public class OrderHandoverService {
             row.put("needSample", needSample);
             row.put("sampleSuggestion", suggestion);
             row.put("groupKey", assignment.groupKey());
-            row.put("assigneeId", assignment.assigneeId());
-            row.put("assigneeName", assignment.assigneeName());
+            row.put("engineerId", chosenEngineerId);
+            row.put("engineerName", chosenEngineerId == null ? null : chosenEngineerName);
+            row.put("assigneeId", chosenEngineerId == null ? assignment.assigneeId() : chosenEngineerId);
+            row.put("assigneeName", chosenEngineerId == null ? assignment.assigneeName() : chosenEngineerName);
             row.put("expectDate", item.get("estimatedDeliveryDate") != null
                     ? item.get("estimatedDeliveryDate") : order.get("deliveryDate"));
             rows.add(row);
@@ -99,6 +105,18 @@ public class OrderHandoverService {
         result.put("errors", errors.stream().distinct().toList());
         result.put("summary", summary);
         return result;
+    }
+
+    /** 交接页可选工程承接人：只列启用且具工程角色的用户。 */
+    public java.util.List<Map<String, Object>> engineerOptions() {
+        return jdbc.queryForList(
+                "SELECT DISTINCT u.user_id AS userId,u.user_name AS userName,"
+                        + "COALESCE(NULLIF(u.nick_name,''),u.user_name) AS name,MIN(r.role_name) AS groupName "
+                        + "FROM sys_user u JOIN sys_user_role ur ON ur.user_id=u.user_id "
+                        + "JOIN sys_role r ON r.role_id=ur.role_id "
+                        + "WHERE u.status='0' AND u.del_flag='0' AND r.status='0' "
+                        + "AND r.role_key IN ('engineering:all','engineering:ops') "
+                        + "GROUP BY u.user_id,u.user_name,u.nick_name ORDER BY name");
     }
 
     /** 提交/重提的新逻辑校验：只要求客户、产品、数量、单价、交期等商务字段；客户版本暂不启用。 */
@@ -124,8 +142,21 @@ public class OrderHandoverService {
             if (item.getItemId() == null) throw new BusinessException("明细ID不能为空");
             int need = item.getNeedSample() == null ? 0 : item.getNeedSample();
             if (need != 0 && need != 1) throw new BusinessException("打样勾选值非法");
-            int rows = jdbc.update("UPDATE sales_order_product SET need_sample=? WHERE id=? AND order_id=?",
-                    need, item.getItemId(), orderId);
+            Long engineerId = item.getEngineerId();
+            String engineerName = null;
+            if (engineerId != null) {
+                var users = jdbc.queryForList(
+                        "SELECT u.user_id AS id,COALESCE(NULLIF(u.nick_name,''),u.user_name) AS name "
+                                + "FROM sys_user u JOIN sys_user_role ur ON ur.user_id=u.user_id "
+                                + "JOIN sys_role r ON r.role_id=ur.role_id "
+                                + "WHERE u.user_id=? AND u.status='0' AND u.del_flag='0' AND r.status='0' "
+                                + "AND r.role_key IN ('engineering:all','engineering:ops') LIMIT 1", engineerId);
+                if (users.isEmpty()) throw new BusinessException("承接人没有工程权限或已停用");
+                engineerName = Objects.toString(users.getFirst().get("name"), "");
+            }
+            int rows = jdbc.update(
+                    "UPDATE sales_order_product SET need_sample=?,engineer_id=?,engineer_name=? WHERE id=? AND order_id=?",
+                    need, engineerId, engineerName, item.getItemId(), orderId);
             if (rows != 1) throw new BusinessException("明细不属于该订单：" + item.getItemId());
         }
         String note = dto.getNote() == null ? null : dto.getNote().trim();

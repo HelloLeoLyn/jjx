@@ -227,13 +227,6 @@
       />
     </el-card>
 
-    <OrderBatchSampleDialog
-      v-model="sampleProductVisible"
-      :source-order-id="sampleSourceOrderId"
-      :order-status="sampleSourceOrderStatus"
-      @created="getList"
-    />
-
     <!-- 审核对话框 -->
     <ReviewDialog
       v-model="reviewDialogVisible"
@@ -329,10 +322,6 @@ import { parseTime, download, parseDate } from '@/utils/format'
 import { moneyPair } from './composables/useOrderForm'
 import ReviewDialog from './components/ReviewDialog.vue'
 import OrderDetailDrawer from './components/OrderDetailDrawer.vue'
-import OrderBatchSampleDialog, {
-  sampleEntryBlockedReason,
-  sampleEntryLabel,
-} from './components/OrderBatchSampleDialog.vue'
 import GeneratePlanDialog from './components/GeneratePlanDialog.vue'
 import AttachmentUpload from '@/components/attachment/AttachmentUpload.vue'
 import AttachmentManager from '@/components/attachment/AttachmentManager.vue'
@@ -376,14 +365,6 @@ const orderRowActions: TableAction<any>[] = [
     permission: 'sales:order:approve',
     visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.REVIEWING.value),
     disabled: () => reviewDialogVisible.value || startingReviewIds.value.size > 0,
-  },
-  {
-    key: 'sample',
-    label: ({ row }) => sampleEntryLabel(row),
-    permission: 'sales:sample:add',
-    // 与后端 requireSampleableOrderStatus 同口径：仅未结束订单可发起，已发货/已完成/已取消及未知状态置灰并给原因
-    disabled: ({ row }) => !!sampleEntryBlockedReason(row.orderStatus),
-    disabledReason: ({ row }) => sampleEntryBlockedReason(row.orderStatus),
   },
   {
     key: 'print',
@@ -502,7 +483,6 @@ const orderRowActions: TableAction<any>[] = [
 const handleOrderRowAction = (key: string, row: any) => {
   const handlers: Record<string, () => void> = {
     trace: () => showTrace(row),
-    sample: () => void handleStartSample(row),
     submit: () => void handleSubmitReview(row),
     startReview: () => void handleStartReview(row),
     review: () => handleReview(row),
@@ -523,21 +503,6 @@ const handleOrderRowAction = (key: string, row: any) => {
     edit: () => handleUpdate(row),
   }
   handlers[key]?.()
-}
-
-const sampleProductVisible = ref(false)
-const sampleSourceOrderId = ref<number>()
-const sampleSourceOrderStatus = ref<number | null>()
-function handleStartSample(row: SalesOrderVO) {
-  if (!row.orderId) return
-  const blocked = sampleEntryBlockedReason(row.orderStatus)
-  if (blocked) {
-    ElMessage.warning(blocked)
-    return
-  }
-  sampleSourceOrderId.value = row.orderId
-  sampleSourceOrderStatus.value = row.orderStatus ?? null
-  sampleProductVisible.value = true
 }
 
 // 查询参数

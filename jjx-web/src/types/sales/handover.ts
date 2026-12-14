@@ -16,7 +16,16 @@ export interface OrderHandoverItem {
   groupKey: string | null
   assigneeId: number | null
   assigneeName: string | null
+  engineerId: number | null
+  engineerName: string | null
   expectDate: string | null
+}
+
+export interface HandoverEngineer {
+  userId: number
+  userName: string
+  name: string
+  groupName: string
 }
 
 export interface OrderHandoverPreview {

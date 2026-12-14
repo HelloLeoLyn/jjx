@@ -118,6 +118,11 @@ public class EngineeringWorkItemQuery {
                 + "AND status='PUBLISHED' AND deleted=0", versionId, productId).isEmpty();
     }
 
+    /** 交接确认选择的工程承接人；未选返回 null，由责任矩阵兜底。 */
+    public Map<String,Object> itemEngineer(long itemId) {
+        var rows=jdbc.queryForList("SELECT engineer_id AS engineerId,engineer_name AS engineerName FROM sales_order_product WHERE id=?",itemId);
+        return rows.isEmpty()?null:rows.getFirst();
+    }
     public Integer orderStatus(long orderId) {
         List<Integer> rows = jdbc.queryForList("SELECT order_status FROM sales_order WHERE order_id=? AND deleted=0",
                 Integer.class, orderId);

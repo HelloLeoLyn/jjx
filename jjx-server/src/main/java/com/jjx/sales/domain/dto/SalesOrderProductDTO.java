@@ -84,6 +84,10 @@ public class SalesOrderProductDTO {
     @Schema(description = "预计交期，可为空；不按交期天数自动推算")
     private java.time.LocalDate estimatedDeliveryDate;
 
+    /** 交接确认选择的工程承接人；空表示按责任矩阵。 */
+    private Long engineerId;
+    private String engineerName;
+
     // 与报价建档相同的编码参数，只写新产品 spec_json，不属于订单行持久字段。
     private String serialNo;
     private String panelType;

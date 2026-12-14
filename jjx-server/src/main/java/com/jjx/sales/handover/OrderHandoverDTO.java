@@ -21,5 +21,8 @@ public class OrderHandoverDTO {
         private Long itemId;
         /** 0 不打样 / 1 需打样；已生成/失败状态由审核后自动写回。 */
         private Integer needSample;
+        /** 交接确认选择的工程承接人；空表示按责任矩阵派发。 */
+        private Long engineerId;
+        private String engineerName;
     }
 }

@@ -259,7 +259,7 @@ function listHarness() {
   const actions =
     source.slice(source.indexOf('const statusIs'), source.indexOf('const orderRowActions')) +
     source
-      .slice(source.indexOf('const orderRowActions'), source.indexOf("    key: 'sample',"))
+      .slice(source.indexOf('const orderRowActions'), source.indexOf("    key: 'print',"))
       .replace(/  \{\s*$/, '') +
     ']\n'
   const handlers = source.slice(

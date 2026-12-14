@@ -6,7 +6,7 @@ import { orderStatusApi } from '@/api/sales/orderStatus'
 import { ElMessage } from 'element-plus'
 
 vi.mock('@/api/sales/handover', () => ({
-  orderHandoverApi: { preview: vi.fn(), save: vi.fn(), retrySamples: vi.fn(), retryWorkItems: vi.fn() },
+  orderHandoverApi: { preview: vi.fn(), engineers: vi.fn(async () => ({ data: [] })), save: vi.fn(), retrySamples: vi.fn(), retryWorkItems: vi.fn() },
 }))
 vi.mock('@/api/sales/orderStatus', () => ({ orderStatusApi: { submitOrderReview: vi.fn() } }))
 
@@ -110,8 +110,8 @@ it('保存交接勾选并提交审核', async () => {
   expect(orderHandoverApi.save).toHaveBeenCalledWith(1, {
     note: '交接说明',
     items: [
-      { itemId: 11, needSample: 1 },
-      { itemId: 12, needSample: 0 },
+      { itemId: 11, needSample: 1, engineerId: null, engineerName: null },
+      { itemId: 12, needSample: 0, engineerId: null, engineerName: null },
     ],
   })
   expect(orderStatusApi.submitOrderReview).toHaveBeenCalledWith(1)

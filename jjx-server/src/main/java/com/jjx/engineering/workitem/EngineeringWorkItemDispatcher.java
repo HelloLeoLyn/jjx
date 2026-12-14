@@ -95,11 +95,18 @@ public class EngineeringWorkItemDispatcher {
         EngineeringWorkItem.Task task = query.openSpecPrep(basis.productId());
         if (task == null) {
             var assignment = assignments.resolve(basis.productId());
+            var chosen = query.itemEngineer(basis.itemId());
+            Long assigneeId = assignment.assigneeId();
+            String assigneeName = assignment.assigneeName();
+            if (chosen != null && chosen.get("engineerId") != null) {
+                assigneeId = ((Number) chosen.get("engineerId")).longValue();
+                assigneeName = String.valueOf(chosen.get("engineerName"));
+            }
             var candidate = new EngineeringWorkItem.Task(0, EngineeringWorkItem.Type.SPEC_PREP,
                     EngineeringWorkItem.Status.PENDING, basis.productId(), basis.orderId(), null,
-                    assignment.groupKey(), assignment.assigneeId(), assignment.assigneeName(),
-                    assignment.assigneeId() == null ? null : operator,
-                    assignment.assigneeId() == null ? null : java.time.LocalDateTime.now(), "NORMAL",
+                    assignment.groupKey(), assigneeId, assigneeName,
+                    assigneeId == null ? null : operator,
+                    assigneeId == null ? null : java.time.LocalDateTime.now(), "NORMAL",
                     query.expectDate(basis.orderId(), basis.itemId()), null, null, null,
                     nullSafe(basis.customerVersion()), nullSafe(basis.changeDescription()), null,
                     null, 0, null, 0, null, null, null, null, null, null, operator, null, null);
@@ -142,11 +149,18 @@ public class EngineeringWorkItemDispatcher {
                     "确认结论或工程基准已更新，原出图任务失效", operator);
         }
         var assignment = assignments.resolve(record.basis().productId());
+        var chosen = query.itemEngineer(record.basis().itemId());
+        Long assigneeId = assignment.assigneeId();
+        String assigneeName = assignment.assigneeName();
+        if (chosen != null && chosen.get("engineerId") != null) {
+            assigneeId = ((Number) chosen.get("engineerId")).longValue();
+            assigneeName = String.valueOf(chosen.get("engineerName"));
+        }
         var task = new EngineeringWorkItem.Task(0, EngineeringWorkItem.Type.DRAWING,
                 EngineeringWorkItem.Status.PENDING, record.basis().productId(), record.basis().orderId(),
-                record.basis().itemId(), assignment.groupKey(), assignment.assigneeId(), assignment.assigneeName(),
-                assignment.assigneeId() == null ? null : operator,
-                assignment.assigneeId() == null ? null : java.time.LocalDateTime.now(), "NORMAL",
+                record.basis().itemId(), assignment.groupKey(), assigneeId, assigneeName,
+                assigneeId == null ? null : operator,
+                assigneeId == null ? null : java.time.LocalDateTime.now(), "NORMAL",
                 query.expectDate(record.basis().orderId(), record.basis().itemId()),
                 record.basis().specVersionId(), record.id(), record.basis().fingerprint(),
                 nullSafe(record.basis().customerVersion()), nullSafe(record.basis().changeDescription()),
