@@ -27,7 +27,7 @@ public record MeasurementPolicy(String physicalUnit, String priceUnit, Mode mode
             case PIECE_AREA_WEIGHT -> Set.of(UnitCodes.PCS,UnitCodes.SHEET).contains(physical) && UnitCodes.KG.equals(price);
             case MEASURED_WEIGHT -> !UnitCodes.KG.equals(physical) && UnitCodes.KG.equals(price);
         };
-        if (!valid) throw new BusinessException("实物单位、计价单位与换算方式不匹配");
+        if (!valid) throw new BusinessException(400, "实物单位、计价单位与换算方式不匹配");
         if (unitWeightG != null && (unitWeightG.signum() <= 0 || unitWeightG.scale() > 8 || unitWeightG.precision() > 18))
             throw new BusinessException("单重(g)须大于0，最多8位小数、18位有效数");
         return new MeasurementPolicy(physical, price, mode, unitWeightG);

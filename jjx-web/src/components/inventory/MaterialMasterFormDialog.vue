@@ -237,6 +237,14 @@
             <el-checkbox v-model="form.isCustomerSupplied">客供专用</el-checkbox
             ><el-checkbox v-model="form.isSample">样品专用</el-checkbox>
           </el-form-item>
+          <el-form-item label="默认仓库" data-test="default-warehouse-field">
+            <WarehouseSelector
+              v-model="defaultWarehouseIdModel"
+              :clearable="false"
+              :disabled="!canEditMaterial || saving"
+              placeholder="未设置，可选择默认仓库"
+            />
+          </el-form-item>
           <template v-if="configuration">
             <el-divider content-position="left">规格属性</el-divider>
             <!-- 单块渲染全部属性：不再按常用/低频分组，避免字段被分组逻辑吃掉（dev-20261030-013） -->
@@ -429,8 +437,10 @@ import MaterialSizeEditor from './MaterialSizeEditor.vue'
 import MaterialMeasurementPolicyEditor from './MaterialMeasurementPolicyEditor.vue'
 import { materialMeasurementApi } from '@/api/inventory/measurement'
 import { MeasurementModeEnum } from '@/enums/inventory/MeasurementEnum'
+import { measurementPolicyError } from '@/utils/measurementPolicy'
 import type { MeasurementResult } from '@/types/inventory/measurement'
 import SupplierSelector from '@/components/Selector/SupplierSelector.vue'
+import WarehouseSelector from '@/components/Selector/WarehouseSelector.vue'
 import { emptyMaterialSize, parseMaterialSize2, renderMaterialDimensions } from './materialSize'
 import type { MaterialSizeValue } from './materialSize'
 import {
@@ -481,6 +491,12 @@ const visible = computed({
   set: (value) => emit('update:modelValue', value),
 })
 const form = reactive<MaterialMasterForm>({ ...emptyMasterForm(), ...emptyMaterialSize() })
+const defaultWarehouseIdModel = computed({
+  get: () => form.defaultWarehouseId ?? undefined,
+  set: (value: number | string | undefined) => {
+    form.defaultWarehouseId = value == null || value === '' ? undefined : Number(value)
+  },
+})
 const dimensions = computed<MaterialSizeValue>({
   get: () => ({
     widthMm: form.widthMm ?? null,
@@ -797,6 +813,7 @@ function goNamingRule() {
   router.push('/inventory/material-admin/naming-rule')
 }
 let modelRequest = 0
+let namingRequest = 0
 let modelTimer: ReturnType<typeof setTimeout> | undefined
 function onModelInput() {
   modelManual.value = true
@@ -823,6 +840,7 @@ function modelDraft() {
   }
 }
 async function refreshModel(force = false) {
+  if (measurementPolicyError(form.measurementPolicy)) return false
   if (
     (!force && (props.materialId || form.materialId)) ||
     (!force && modelManual.value) ||
@@ -863,6 +881,7 @@ watch(
   () => {
     modelRequest++
     if (modelTimer) clearTimeout(modelTimer)
+    if (measurementPolicyError(form.measurementPolicy)) return
     if (!visible.value || loading.value || props.materialId || form.materialId || modelManual.value)
       return
     modelTimer = setTimeout(() => {
@@ -878,6 +897,7 @@ onBeforeUnmount(() => {
   modelRequest++
   if (modelTimer) clearTimeout(modelTimer)
   if (ruleTimer) clearTimeout(ruleTimer)
+  namingRequest++
 })
 /** 规格模板生成结果（后端统一实现，dev-20261029-027） */
 const specText = ref('')
@@ -957,8 +977,14 @@ watch(
       specText.value = ''
       return
     }
+    if (measurementPolicyError(form.measurementPolicy)) {
+      ruleName.value = ''
+      specText.value = ''
+      return
+    }
     if (ruleTimer) clearTimeout(ruleTimer)
     ruleTimer = setTimeout(async () => {
+      const request = ++namingRequest
       try {
         const draft = {
           materialId: form.materialId,
@@ -977,13 +1003,14 @@ watch(
         }
         try {
           const specResponse = await materialMasterApi.renderSpec(form.categoryId!, draft)
-          specText.value = specResponse.data || ''
+          if (request === namingRequest) specText.value = specResponse.data || ''
         } catch {
-          specText.value = ''
+          if (request === namingRequest) specText.value = ''
         }
+        if (request !== namingRequest) return
         if (configuration.value?.schema.name_pattern) {
           const response = await materialMasterApi.renderNaming(form.categoryId!, draft)
-          ruleName.value = response.data || ''
+          if (request === namingRequest) ruleName.value = response.data || ''
         } else ruleName.value = ''
       } catch {
         ruleName.value = ''
@@ -1315,9 +1342,10 @@ async function save() {
   if (missing) return void ElMessage.warning(`请填写${missing.label}`)
   saving.value = true
   try {
-    const { size: _size, nameManual: _nameManual, ...fields } = form
+    const { size: _size, nameManual: _nameManual, defaultWarehouseId, ...fields } = form
     const payload = {
       ...fields,
+      ...(defaultWarehouseId == null ? {} : { defaultWarehouseId }),
       materialName: finalName,
       attributeJson: pruneAttributes(configuration.value.schema, form.attributeJson),
       fromBom: props.fromBom === true,

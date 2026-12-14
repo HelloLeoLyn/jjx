@@ -7,10 +7,10 @@
             <el-select
               :model-value="modelValue.physicalUnit"
               filterable
-              @update:model-value="patch({ physicalUnit: $event })"
+              @update:model-value="changePhysical($event)"
             >
               <el-option
-                v-for="o in units"
+                v-for="o in physicalOptions"
                 :key="o.code"
                 :label="`${o.label}/${o.code}`"
                 :value="o.code"
@@ -22,10 +22,10 @@
             <el-select
               :model-value="modelValue.priceUnit"
               filterable
-              @update:model-value="patch({ priceUnit: $event })"
+              @update:model-value="patch({ priceUnit: $event, ...(modelValue.mode === 'SAME' ? { physicalUnit: $event } : {}) })"
             >
               <el-option
-                v-for="o in units"
+                v-for="o in priceOptions"
                 :key="o.code"
                 :label="`${o.label}/${o.code}`"
                 :value="o.code"
@@ -37,7 +37,7 @@
         <el-select
           :model-value="modelValue.mode"
           style="width: 100%"
-          @update:model-value="patch({ mode: $event })"
+          @update:model-value="changeMode($event)"
         >
           <el-option
             v-for="o in MeasurementModeEnum.items"
@@ -58,6 +58,7 @@
           @update:model-value="patch({ unitWeightG: $event })"
         />
       </el-form-item>
+      <div v-if="validationError" class="measurement-error">{{ validationError }}</div>
       <div class="measurement-hint">
         宽、长、克重取档案尺寸。收货、余卷退料按当次实际尺寸或净重换算。
       </div>
@@ -67,7 +68,14 @@
   </div>
 </template>
 <script setup lang="ts">
+import { computed } from 'vue'
 import { MeasurementModeEnum } from '@/enums/inventory/MeasurementEnum'
+import {
+  allowedPhysicalUnits,
+  allowedPriceUnits,
+  measurementPolicyError,
+  normalizePolicy,
+} from '@/utils/measurementPolicy'
 import type { MeasurementPolicy } from '@/types/inventory/measurement'
 import type { DictionaryOption } from '@/types/inventory/materialMaster'
 const props = defineProps<{
@@ -76,11 +84,32 @@ const props = defineProps<{
   defaultUnit?: string
 }>()
 const emit = defineEmits<{ (e: 'update:modelValue', policy: MeasurementPolicy): void }>()
+const physicalOptions = computed(() => {
+  const allowed = allowedPhysicalUnits(props.modelValue?.mode)
+  return props.units.filter((unit) => allowed.includes(unit.code))
+})
+const priceOptions = computed(() => {
+  const allowed = allowedPriceUnits(props.modelValue?.mode, props.modelValue?.physicalUnit)
+  return props.units.filter((unit) => allowed.includes(unit.code))
+})
+const validationError = computed(() => measurementPolicyError(props.modelValue))
 function patch(value: Partial<MeasurementPolicy>) {
   if (props.modelValue) emit('update:modelValue', { ...props.modelValue, ...value })
 }
+function changePhysical(unit: string) {
+  if (!props.modelValue) return
+  patch(props.modelValue.mode === MeasurementModeEnum.SAME.value
+    ? { physicalUnit: unit, priceUnit: unit }
+    : { physicalUnit: unit })
+}
+function changeMode(mode: MeasurementPolicy['mode']) {
+  if (!props.modelValue) return
+  emit('update:modelValue', normalizePolicy({ ...props.modelValue, mode }))
+}
 function enable() {
-  const unit = props.defaultUnit || 'PCS'
+  const unit = props.units.some((item) => item.code === props.defaultUnit)
+    ? (props.defaultUnit as string)
+    : 'PCS'
   emit('update:modelValue', {
     physicalUnit: unit,
     priceUnit: unit,
@@ -89,6 +118,11 @@ function enable() {
 }
 </script>
 <style scoped>
+.measurement-error {
+  color: var(--el-color-danger);
+  font-size: 12px;
+  margin-bottom: 8px;
+}
 .measurement-hint {
   color: var(--el-text-color-secondary);
   font-size: 12px;
