@@ -36,17 +36,28 @@ class SalesOrderWorkSpecBindingTest {
     SalesOrderProductDTO item(Long id) {
         var dto = new SalesOrderProductDTO(); dto.setId(id); dto.setProductId(1L); dto.setOrderId(5L); return dto;
     }
-    @Test void newLineAdoptsCurrentPublishedVersion() {
+    @Test void newLineDoesNotAdoptCurrentPublishedVersion() {
         var dto = item(null); var entity = line(1, null);
-        when(converter.toEntity(dto)).thenReturn(entity); when(binding.latestPublishedId(1L)).thenReturn(11L);
+        when(converter.toEntity(dto)).thenReturn(entity);
         doReturn(true).when(service).save(entity);
-        assertTrue(service.add(dto)); assertEquals(11L, entity.getWorkSpecVersionId());
-    }
-    @Test void newLineMayHaveNoPublishedVersion() {
-        var dto = item(null); var entity = line(1, null);
-        when(binding.latestPublishedId(1L)).thenReturn(null);
-        when(converter.toEntity(dto)).thenReturn(entity); doReturn(true).when(service).save(entity);
         assertTrue(service.add(dto)); assertNull(entity.getWorkSpecVersionId());
+        verifyNoInteractions(binding);
+    }
+    @Test void batchAddDoesNotAdoptCurrentPublishedVersion() {
+        var dto = item(null); var entity = line(1, null);
+        when(converter.toEntity(dto)).thenReturn(entity);
+        doReturn(true).when(service).saveBatch(anyCollection());
+        assertTrue(service.batchAdd(List.of(dto))); assertNull(entity.getWorkSpecVersionId());
+        verifyNoInteractions(binding);
+    }
+    @Test void replaceNewLineDoesNotLookupLatest() {
+        when(mapper.selectList(any())).thenReturn(List.of());
+        var dto = item(null); var entity = line(0, null);
+        when(converter.toEntity(dto)).thenReturn(entity);
+        doReturn(true).when(service).deleteByOrderId(5L); doReturn(true).when(service).saveBatch(anyCollection());
+        assertTrue(service.replaceItems(5L, List.of(dto)));
+        assertNull(entity.getWorkSpecVersionId());
+        verifyNoInteractions(binding);
     }
     @Test void editPreservesExactLineVersionsIncludingUnknownWhenReordered() {
         when(mapper.selectList(any())).thenReturn(List.of(line(10, 11L), line(20, null)));

@@ -45,6 +45,7 @@ vi.mock('element-plus/es/components/timeline-item/style/css', () => ({}))
 vi.mock('element-plus/es/components/drawer/style/css', () => ({}))
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ElMessageBox } from 'element-plus'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import OrderForm from '../OrderForm.vue'
@@ -131,6 +132,7 @@ const api = vi.hoisted(() => ({
 
 const orderStatusApi = vi.hoisted(() => ({
   generatePlan: vi.fn(),
+  planVersionCheck: vi.fn(),
   startReview: vi.fn(),
   resubmit: vi.fn(),
   completeOrder: vi.fn(),
@@ -155,6 +157,11 @@ const attachApi = vi.hoisted(() => ({
   previewUrlByRef: vi.fn(() => ''),
 }))
 
+const receiptApi = vi.hoisted(() => ({ images: vi.fn(), list: vi.fn(), confirm: vi.fn() }))
+vi.mock('@/api/sales/customerReceipt', () => ({ customerReceiptApi: receiptApi }))
+vi.mock('@/components/AttachmentUploader/index.vue', () => ({
+  default: { name: 'AttachmentUploaderStub', props: ['bizType', 'bizId', 'multiple', 'accept', 'buttonText'], emits: ['success'], template: '<div class="receipt-uploader-stub" />' },
+}))
 vi.mock('@/api/sales/order', () => ({ orderApi: api }))
 vi.mock('@/api/sales/orderStatus', () => ({ orderStatusApi }))
 vi.mock('@/api/product', () => ({ productApi: { search: api.search } }))
@@ -177,7 +184,7 @@ vi.mock('@/composables/usePermission', () => ({
   usePermission: () => ({ hasPermission: () => true, hasAnyPermission: () => true, hasAllPermissions: () => true, hasRole: () => true }),
 }))
 vi.mock('@/store/modules/user', () => ({
-  useUserStore: () => ({ userId: 1, permissions: ['*'], userInfo: { userId: 1 } }),
+  useUserStore: () => ({ userId: 1, permissions: ['*'], userInfo: { userId: 1 }, hasPermission: () => true }),
 }))
 vi.mock('@/directives', () => ({ hasPermi: () => true, hasRole: () => true }))
 vi.mock('vue-router', () => ({
@@ -237,6 +244,13 @@ beforeEach(() => {
   api.convertCheck.mockResolvedValue({ code: 200, data: { returnToSourceOrder: false, allPass: true, items: [] } })
   api.convertSample.mockResolvedValue({ code: 200, data: { orderId: 99, traceId: 'TR-CONVERT' } })
   orderStatusApi.generatePlan.mockResolvedValue({ code: 200 })
+  orderStatusApi.planVersionCheck.mockResolvedValue({
+    code: 200,
+    data: { requiresConfirmation: false, blocked: false, issues: [] },
+  })
+  receiptApi.images.mockResolvedValue({ data: [] })
+  receiptApi.list.mockResolvedValue({ data: [] })
+  receiptApi.confirm.mockResolvedValue({ code: 200, data: 1 })
 })
 
 afterEach(() => {
@@ -457,7 +471,7 @@ describe('销售订单来源链路与 traceId 归属', () => {
     ])
   })
 
-  it('生成计划：不再在弹窗上传确认书，按客户回签前置直接生成计划', async () => {
+  it('生成计划：无版本问题时直接锁定最新已发布版本生成计划', async () => {
     const w = mount(GeneratePlanDialog, {
       attachTo: document.body,
       props: { visible: false, order: { orderId: 9, orderNo: 'SO9', traceId: 'TR9', customerName: '客户', finalAmount: 36 } },
@@ -466,9 +480,9 @@ describe('销售订单来源链路与 traceId 归属', () => {
     wrappers.push(w)
     await w.setProps({ visible: true })
     await flushPromises()
-    // 018 起确认书由确认书工作台上传，生成计划弹窗只做回签前置提示，不再落定附件。
     expect(w.findComponent({ name: 'AttachmentUploadStub' }).exists()).toBe(false)
     expect(document.body.textContent).toContain('客户回签确认后才能生成生产计划')
+    expect(orderStatusApi.planVersionCheck).toHaveBeenCalledWith(9)
 
     const confirm = Array.from(document.body.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('确定生成'),
@@ -478,6 +492,52 @@ describe('销售订单来源链路与 traceId 归属', () => {
     await flushPromises()
     expect(orderStatusApi.generatePlan).toHaveBeenCalledWith(9)
     expect(w.emitted('success')).toHaveLength(1)
+  })
+
+  it('生成计划：存在更新未发布版本时默认提示并二次确认后按最新版本生成', async () => {
+    orderStatusApi.planVersionCheck.mockResolvedValue({
+      code: 200,
+      data: {
+        requiresConfirmation: true,
+        blocked: false,
+        issues: [{ kind: 'UNPUBLISHED_NEWER', productId: 11, message: '产品[AA001MEOO] 存在更新的未发布规范版本 V2.0，排产需确认' }],
+      },
+    })
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any)
+    const w = mount(GeneratePlanDialog, {
+      attachTo: document.body,
+      props: { visible: false, order: { orderId: 9, orderNo: 'SO9', traceId: 'TR9', customerName: '客户', finalAmount: 36 } },
+      global: { directives: { loading: () => {} } },
+    })
+    wrappers.push(w)
+    await w.setProps({ visible: true })
+    await flushPromises()
+    expect(document.body.textContent).toContain('排产前需二次确认')
+    expect(document.body.textContent).toContain('存在更新的未发布规范版本 V2.0')
+
+    const confirm = Array.from(document.body.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('确认并生成'),
+    ) as HTMLButtonElement | undefined
+    expect(confirm).toBeTruthy()
+    confirm!.click()
+    await flushPromises()
+    expect(confirmSpy).toHaveBeenCalled()
+    expect(orderStatusApi.generatePlan).toHaveBeenCalledWith(9, true)
+    expect(w.emitted('success')).toHaveLength(1)
+    confirmSpy.mockRestore()
+  })
+
+  it('订单列表行操作不再显示确认书工作台', async () => {
+    const w = mount(SalesOrderPage, {
+      attachTo: document.body,
+      global: { directives: { loading: () => {}, hasPermi: () => {} } },
+    })
+    wrappers.push(w)
+    await flushPromises()
+    const action = w.findComponent({ name: 'TableActionColumn' })
+    expect(action).toBeTruthy()
+    const actions = action.props('actions') as any[]
+    expect(actions.some((item) => item.key === 'print' || item.label === '确认书工作台')).toBe(false)
   })
 
   it('详情只读：按本单 sourceType+sales_order/sourceId 读新引用，不带同链路扩大范围', async () => {
@@ -494,5 +554,35 @@ describe('销售订单来源链路与 traceId 归属', () => {
     expect(list.props('scopes')).toEqual([
       { kind: 'own', sourceType: 'sales_order', sourceId: 9 },
     ])
+  })
+
+  it('详情显示规范版本确认图与客户回签版本快照', async () => {
+    receiptApi.images.mockResolvedValue({
+      data: [{
+        itemId: 71, productId: 11, productCode: 'AA001MEOO', productName: '已有产品',
+        versionId: 88, versionNo: 'V1.0',
+        files: [{ attachmentId: 501, fileName: 'confirm.pdf', documentType: 'ENG_CFM', sha256: 'a'.repeat(64) }],
+      }],
+    })
+    receiptApi.list.mockResolvedValue({
+      data: [{
+        id: 1, orderId: 9, documentId: null, versionNo: null,
+        confirmMethod: '签字回传', confirmedBy: '客户甲', confirmedAt: '2026-12-15T10:00:00',
+        remark: '', attachmentId: 502, attachmentSha256: 'b'.repeat(64),
+        confirmedSpecVersions: JSON.stringify([{ itemId: 71, productId: 11, productCode: 'AA001MEOO', versionNo: 'V1.0' }]),
+        createBy: 'sales', createTime: '2026-12-15T10:00:00',
+      }],
+    })
+    const w = mount(OrderDetailDrawer, {
+      attachTo: document.body,
+      props: { modelValue: false, orderId: 9 },
+      global: { directives: { loading: () => {} } },
+    })
+    wrappers.push(w)
+    await w.setProps({ modelValue: true })
+    await flushPromises()
+    expect(document.body.textContent).toContain('confirm.pdf')
+    expect(document.body.textContent).toContain('客户甲')
+    expect(document.body.textContent).toContain('AA001MEOO V1.0')
   })
 })

@@ -27,6 +27,12 @@ public interface ProductWorkSpecVersionMapper extends BaseMapper<ProductWorkSpec
             + "AND status = 'PUBLISHED' ORDER BY published_at DESC, id DESC LIMIT 1")
     ProductWorkSpecVersion selectLatestPublished(@Param("productId") Long productId);
 
+    /** 比指定已发布版本更新的未发布版本（DRAFT/PENDING），用于排产拦截。 */
+    @Select("SELECT * FROM product_work_spec_version WHERE product_id = #{productId} AND deleted = 0 "
+            + "AND status IN ('DRAFT','PENDING') AND id > #{afterId} ORDER BY id DESC LIMIT 1")
+    ProductWorkSpecVersion selectNewerUnpublished(@Param("productId") Long productId,
+                                                  @Param("afterId") Long afterId);
+
     /** 列表批量取每个产品最新已发布版本，避免逐产品查询。 */
     @Select("""
             <script>

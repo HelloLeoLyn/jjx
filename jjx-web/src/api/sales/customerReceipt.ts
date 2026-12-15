@@ -1,6 +1,23 @@
 import request from '@/utils/request'
 import type { R } from '@/types'
 
+export interface ConfirmationImageFile {
+  attachmentId: number
+  fileName: string
+  documentType: string
+  sha256: string
+}
+
+export interface OrderConfirmationImageLine {
+  itemId: number
+  productId: number | null
+  productCode: string
+  productName: string
+  versionId: number | null
+  versionNo: string | null
+  files: ConfirmationImageFile[]
+}
+
 export interface CustomerReceipt {
   id: number
   orderId: number
@@ -12,12 +29,15 @@ export interface CustomerReceipt {
   remark: string
   attachmentId: number
   attachmentSha256: string
+  /** 确认时各明细/产品作业规范版本快照（JSON 字符串）。 */
+  confirmedSpecVersions?: string | null
   createBy: string
   createTime: string
 }
 
 export interface ConfirmCustomerReceipt {
-  documentId: number
+  /** 旧确认书版本ID，新流程不再要求。 */
+  documentId?: number
   confirmMethod: string
   confirmedBy: string
   confirmedAt: string
@@ -28,6 +48,10 @@ export interface ConfirmCustomerReceipt {
 export const customerReceiptApi = {
   list(orderId: number) {
     return request.get<R<CustomerReceipt[]>>(`/sales/orders/${orderId}/confirmation/receipts`)
+  },
+  /** 订单明细确认图：取自所用作业规范版本的 ENG_CFM 附件。 */
+  images(orderId: number) {
+    return request.get<R<OrderConfirmationImageLine[]>>(`/sales/orders/${orderId}/confirmation/images`)
   },
   confirm(orderId: number, payload: ConfirmCustomerReceipt) {
     return request.post<R<number>>(`/sales/orders/${orderId}/confirmation/receipts`, payload)

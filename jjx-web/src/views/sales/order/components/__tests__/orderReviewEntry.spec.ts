@@ -258,10 +258,11 @@ const source = readFileSync('src/views/sales/order/index.vue', 'utf8')
 function listHarness() {
   const actions =
     source.slice(source.indexOf('const statusIs'), source.indexOf('const orderRowActions')) +
-    source
-      .slice(source.indexOf('const orderRowActions'), source.indexOf("    key: 'print',"))
-      .replace(/  \{\s*$/, '') +
-    ']\n'
+    source.slice(
+      source.indexOf('const orderRowActions'),
+      source.indexOf('\nconst handleOrderRowAction')
+    ) +
+    '\n'
   const handlers = source.slice(
     source.indexOf('const startingReviewIds'),
     source.indexOf('// 重新提交审核')
@@ -287,6 +288,10 @@ function listHarness() {
   )(ref, SalesOrderStatusEnum, visible, orderId, getList, api, { confirm })
   return { ...result, visible, orderId, getList, api, confirm }
 }
+it('订单列表不再显示确认书工作台入口', () => {
+  const h = listHarness()
+  expect(h.orderRowActions.some((a: any) => a.key === 'print' || a.label === '确认书工作台')).toBe(false)
+})
 it('待审核和审核中均显示审核入口，权限各自保留', () => {
   const h = listHarness()
   const review = h.orderRowActions.filter((a: any) => a.permission === 'sales:order:approve')

@@ -137,7 +137,7 @@ public class EngineeringWorkItemRepository {
                 EngineeringWorkItem.DemandStatus.PENDING.name(), EngineeringWorkItem.Status.PENDING.name());
     }
 
-    public void complete(long id, long attachmentId, String operator) {
+    public void complete(long id, Long attachmentId, String operator) {
         int rows = jdbc.update("UPDATE engineering_work_item SET status=?,attachment_id=?,complete_by=?,"
                         + "complete_time=NOW(),update_by=?,update_time=NOW() WHERE id=? AND status=?",
                 EngineeringWorkItem.Status.DONE.name(), attachmentId, operator, operator, id,

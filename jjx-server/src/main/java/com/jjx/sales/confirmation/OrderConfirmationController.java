@@ -12,8 +12,14 @@ import com.jjx.sales.confirmation.OrderConfirmation.Record;
 @RequiredArgsConstructor
 public class OrderConfirmationController {
     private final OrderConfirmationService service;
+    private final OrderConfirmationImageService images;
     @GetMapping @SaCheckPermission("sales:order:view")
     public Result<Summary> summary(@PathVariable long orderId) { return Result.success(service.summary(orderId)); }
+    /** 订单明细确认图（取所属作业规范版本 ENG_CFM 附件，不读订单单独上传的确认图）。 */
+    @GetMapping("/images") @SaCheckPermission("sales:order:view")
+    public Result<java.util.List<OrderConfirmationImageService.LineView>> images(@PathVariable long orderId) {
+        return Result.success(images.list(orderId));
+    }
     /** 提交审核前逐明细建议；MANUAL_REVIEW 项即阻断提交的关键字段缺口。 */
     @GetMapping("/submit-check") @SaCheckPermission("sales:order:view")
     public Result<SubmitCheck> submitCheck(@PathVariable long orderId) { return Result.success(service.submitCheck(orderId)); }

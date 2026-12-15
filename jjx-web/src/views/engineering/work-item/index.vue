@@ -102,7 +102,7 @@
                 >去制定规范</el-button
               >
               <el-button v-if="row.type === WorkItemTypeEnum.DRAWING.value && canEdit" type="primary" link @click="openComplete(row)"
-                >上传并完成</el-button
+                >完成出图</el-button
               >
               <el-button v-if="canManage" type="warning" link @click="openReassign(row)">改派</el-button>
               <el-button v-if="canManage" type="warning" link @click="doUrge(row)">催办</el-button>
@@ -152,36 +152,22 @@
       </el-table>
     </el-dialog>
 
-    <el-dialog v-model="completeVisible" title="上传工厂确认图并完成" width="560px" destroy-on-close>
+    <el-dialog v-model="completeVisible" title="确认完成出图任务" width="560px" destroy-on-close>
       <el-alert
         type="info"
         :closable="false"
         show-icon
-        title="图片归属自动锁定为本订单明细；作业规范里的标准确认图只是模板，不能代替本单工厂确认图。"
+        title="确认图统一使用作业规范版本的确认图附件；完成出图任务不再要求上传本单确认图。"
         class="complete-tip"
       />
-      <el-descriptions v-if="currentTask" :column="1" size="small" border>
+      <el-descriptions v-if="currentTask" :column="2" size="small" border>
         <el-descriptions-item label="产品">{{ currentTask.productCode }} {{ currentTask.productName }}</el-descriptions-item>
         <el-descriptions-item label="订单 / 明细">{{ currentTask.orderNo }} / #{{ currentTask.orderItemId }}</el-descriptions-item>
         <el-descriptions-item label="作业规范版本">{{ currentTask.specVersionNo || '—' }}</el-descriptions-item>
       </el-descriptions>
-      <div class="upload-block">
-        <AttachmentUploader
-          v-if="currentTask && completeVisible"
-          biz-type="order_confirmation_item"
-          :biz-id="currentTask.orderItemId || 0"
-          :multiple="false"
-          :accept="['.png', '.jpg', '.jpeg', '.webp']"
-          :max-size-mb="10"
-          button-text="上传确认图"
-          tip="支持 PNG / JPG / WEBP，单张不超过 10MB；上传后点「确认完成」回写齐套。"
-          @success="onUploaded"
-        />
-        <div v-if="pendingAttachmentId" class="sub-line">已上传附件 #{{ pendingAttachmentId }}</div>
-      </div>
       <template #footer>
         <el-button @click="completeVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" :disabled="!pendingAttachmentId" @click="submitComplete">
+        <el-button type="primary" :loading="submitting" @click="submitComplete">
           确认完成
         </el-button>
       </template>
@@ -203,7 +189,6 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
 import UserSelect from '@/components/system/UserSelect.vue'
 import { attachmentApi } from '@/api/system/attachment'
 import { workItemApi } from '@/api/engineering/workItem'
@@ -232,7 +217,6 @@ const completeVisible = ref(false)
 const reassignVisible = ref(false)
 const submitting = ref(false)
 const currentTask = ref<WorkItemVO | null>(null)
-const pendingAttachmentId = ref<number | null>(null)
 const reassignUserId = ref<number | null>(null)
 
 const canEdit = computed(() => userStore.hasPermission('engineering:work-item:edit'))
@@ -293,7 +277,6 @@ async function openDetail(row: WorkItemVO) {
 
 function openComplete(row: WorkItemVO) {
   currentTask.value = row
-  pendingAttachmentId.value = null
   completeVisible.value = true
 }
 
@@ -303,22 +286,14 @@ function openReassign(row: WorkItemVO) {
   reassignVisible.value = true
 }
 
-function onUploaded(attachmentId: number) {
-  pendingAttachmentId.value = Number(attachmentId)
-}
-
 async function submitComplete() {
   if (!currentTask.value) return
-  if (!pendingAttachmentId.value) {
-    ElMessage.warning('请先上传工厂确认图')
-    return
-  }
   submitting.value = true
   try {
-    const res = await workItemApi.complete(currentTask.value.id, pendingAttachmentId.value)
+    const res = await workItemApi.complete(currentTask.value.id)
     const task = res.data
     if (task?.status === WorkItemStatusEnum.DONE.value) {
-      ElMessage.success('工程任务已完成，订单确认资料已回写齐套')
+      ElMessage.success('工程任务已完成')
       completeVisible.value = false
     } else {
       ElMessage.warning(task?.closeReason || '工程任务已失效，请重新发起')
@@ -431,7 +406,6 @@ defineExpose({
   completeVisible,
   reassignVisible,
   currentTask,
-  pendingAttachmentId,
   reassignUserId,
   canEdit,
   canManage,
@@ -440,7 +414,6 @@ defineExpose({
   openSpec,
   openDetail,
   openComplete,
-  onUploaded,
   submitComplete,
   submitReassign,
   doUrge,
@@ -492,10 +465,6 @@ defineExpose({
 
 .complete-tip {
   margin-bottom: 12px;
-}
-
-.upload-block {
-  margin-top: 12px;
 }
 
 .demand-table {

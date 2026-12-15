@@ -25,7 +25,7 @@ public class CustomerReceiptController {
     @PostMapping
     @SaCheckPermission("sales:order:confirmation:receipt:edit")
     @Log(module = "销售订单客户回签", businessType = BusinessType.UPDATE, bizType = "'order'", bizId = "#orderId",
-            action = "登记客户回签", detail = "T(com.jjx.system.utils.OperLogDetailBuilder).changes(T(java.util.List).of('客户回签确认书版本并确认订单'))")
+            action = "登记客户回签", detail = "T(com.jjx.system.utils.OperLogDetailBuilder).changes(T(java.util.List).of('登记客户回签并确认订单，记录确认时规范版本快照'))")
     public Result<Long> confirm(@PathVariable long orderId, @RequestBody CustomerReceiptService.Request request) {
         return Result.success(service.confirm(orderId, request));
     }

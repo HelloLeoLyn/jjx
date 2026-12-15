@@ -34,6 +34,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -64,8 +65,10 @@ class OrderProductionPlanWorkSpecTest {
         order.setOrderId(10L);
         order.setOrderNo("SO-10");
         order.setOrderStatus(SalesOrderStatusEnum.CONFIRMED.getValue());
-        when(salesOrderMapper.selectByIdForUpdate(10L)).thenReturn(order);
+        lenient().when(salesOrderMapper.selectByIdForUpdate(10L)).thenReturn(order);
+        lenient().when(salesOrderMapper.selectById(10L)).thenReturn(order);
         lenient().when(customerReceiptQuery.existsForOrder(10L)).thenReturn(true);
+        lenient().when(customerReceiptQuery.confirmedSpecVersions(10L)).thenReturn(List.of());
         lenient().when(orderProductService.isExists(10L)).thenReturn(true);
     }
 
@@ -100,7 +103,18 @@ class OrderProductionPlanWorkSpecTest {
     private void published(Long id) {
         var version = new ProductWorkSpecVersion();
         version.setId(id + 100L);
+        version.setProductId(id);
+        version.setVersionNo("V" + id + ".0");
         when(versions.selectLatestPublished(id)).thenReturn(version);
+    }
+
+    private Map<String, Object> confirmed(Long productId, Long versionId, Long itemId) {
+        var row = new java.util.HashMap<String, Object>();
+        row.put("productId", productId);
+        row.put("versionId", versionId);
+        row.put("versionNo", "V" + productId + ".0");
+        if (itemId != null) row.put("itemId", itemId);
+        return row;
     }
 
     private void rejected(String message) {
@@ -147,6 +161,8 @@ class OrderProductionPlanWorkSpecTest {
         ready(List.of(product(null), first, second));
         published(1L);
         published(2L);
+        when(customerReceiptQuery.confirmedSpecVersions(10L)).thenReturn(List.of(
+                confirmed(1L, 101L, null), confirmed(2L, 102L, null)));
         when(productionOrderService.createOrder(any())).thenReturn(101L, 102L);
         try (var security = mockStatic(SecurityUtils.class)) {
             security.when(SecurityUtils::getUsername).thenReturn("tester");
@@ -157,6 +173,8 @@ class OrderProductionPlanWorkSpecTest {
         assertEquals(List.of(1L, 2L), plans.getAllValues().stream().map(ProductionOrderCreateDTO::getProductId).toList());
         assertTrue(plans.getAllValues().stream().allMatch(plan -> "PLAN".equals(plan.getOrderType())
                 && Long.valueOf(10L).equals(plan.getSalesOrderId())));
+        assertEquals(List.of(101L, 102L),
+                plans.getAllValues().stream().map(ProductionOrderCreateDTO::getWorkSpecVersionId).toList());
         verify(productionOrderService).updateOrderStatus(101L, 1, "销售订单生成计划，自动提交审批");
         verify(productionOrderService).updateOrderStatus(102L, 1, "销售订单生成计划，自动提交审批");
         verify(salesOrderMapper, never()).updateStatusWithCheck(anyLong(), anyInt(), anyInt());
@@ -191,6 +209,74 @@ class OrderProductionPlanWorkSpecTest {
                 ? "当前工艺路线尚未审批通过，请先完成路线审批"
                 : "没有当前工艺路线，请先配置并审批工艺路线"));
         verifyNoInteractions(versions);
+    }
+
+    @Test void newerUnpublishedVersionBlocksByDefaultAndCanConfirmWithAudit() {
+        var line = product(1L);
+        line.setId(11L);
+        ready(List.of(line));
+        published(1L);
+        var draft = new ProductWorkSpecVersion();
+        draft.setId(201L); draft.setProductId(1L); draft.setVersionNo("V2.0"); draft.setStatus("DRAFT");
+        when(versions.selectNewerUnpublished(1L, 101L)).thenReturn(draft);
+        when(customerReceiptQuery.confirmedSpecVersions(10L))
+                .thenReturn(List.of(confirmed(1L, 101L, 11L)));
+        BusinessException blocked = assertThrows(BusinessException.class,
+                () -> service.createProductionPlan(10L));
+        assertTrue(blocked.getMessage().contains("更新的未发布规范版本 V2.0"));
+        verify(productionOrderService, never()).createOrder(any());
+
+        when(productionOrderService.createOrder(any())).thenReturn(301L);
+        try (var security = mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUsername).thenReturn("planner");
+            service.createProductionPlan(10L, true);
+        }
+        var plans = ArgumentCaptor.forClass(ProductionOrderCreateDTO.class);
+        verify(productionOrderService).createOrder(plans.capture());
+        assertEquals(101L, plans.getValue().getWorkSpecVersionId());
+        assertTrue(plans.getValue().getRemark().contains("排产版本确认（planner，"));
+        assertTrue(plans.getValue().getRemark().contains("存在更新未发布版本"));
+    }
+
+    @Test void confirmedVersionMismatchBlocksByDefaultAndCanConfirmWithAudit() {
+        var line = product(1L);
+        line.setId(11L);
+        ready(List.of(line));
+        published(1L);
+        when(customerReceiptQuery.confirmedSpecVersions(10L))
+                .thenReturn(List.of(confirmed(1L, 99L, 11L)));
+        BusinessException blocked = assertThrows(BusinessException.class,
+                () -> service.createProductionPlan(10L));
+        assertTrue(blocked.getMessage().contains("客户回签确认版本"));
+        verify(productionOrderService, never()).createOrder(any());
+
+        when(productionOrderService.createOrder(any())).thenReturn(302L);
+        try (var security = mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUsername).thenReturn("planner");
+            service.createProductionPlan(10L, true);
+        }
+        var plans = ArgumentCaptor.forClass(ProductionOrderCreateDTO.class);
+        verify(productionOrderService).createOrder(plans.capture());
+        assertEquals(101L, plans.getValue().getWorkSpecVersionId());
+        assertTrue(plans.getValue().getRemark().contains("排产版本确认（planner，"));
+        assertTrue(plans.getValue().getRemark().contains("客户回签版本不一致"));
+    }
+
+    @Test void precheckReportsIssuesWithoutWritingPlans() {
+        var line = product(1L);
+        line.setId(11L);
+        when(salesOrderProductMapper.selectList(any())).thenReturn(List.of(line));
+        published(1L);
+        var pending = new ProductWorkSpecVersion();
+        pending.setId(202L); pending.setProductId(1L); pending.setVersionNo("V2.0"); pending.setStatus("PENDING");
+        when(versions.selectNewerUnpublished(1L, 101L)).thenReturn(pending);
+        when(customerReceiptQuery.confirmedSpecVersions(10L))
+                .thenReturn(List.of(confirmed(1L, 99L, 11L)));
+        var check = service.checkProductionPlanVersions(10L);
+        assertTrue(check.isRequiresConfirmation());
+        assertFalse(check.isBlocked());
+        assertEquals(2, check.getIssues().size());
+        verifyNoInteractions(productionOrderService);
     }
 
     @Test void allSampleLinesKeepExistingFailureAndSkipSpecQueries() {

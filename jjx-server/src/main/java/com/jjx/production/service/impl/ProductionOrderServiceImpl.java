@@ -1284,9 +1284,17 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
         if (plan.getBomId() != null) {
             productionBomResolver.resolve(plan);
         }
+        Long planWorkSpecVersionId = plan.getWorkSpecVersionId();
+        if (planWorkSpecVersionId == null) {
+            throw new BusinessException("计划尚未锁定作业规范版本，不能转工单");
+        }
         for (ConvertPlanToWorkOrdersDTO.WorkOrderItem item : dto.getWorkOrders()) {
             if (!java.util.Objects.equals(plan.getProductId(), item.getProductId())) {
                 throw new BusinessException("工单产品必须与来源计划一致，不能继承其他产品的BOM和工艺路线");
+            }
+            if (item.getWorkSpecVersionId() != null
+                    && !java.util.Objects.equals(planWorkSpecVersionId, item.getWorkSpecVersionId())) {
+                throw new BusinessException("工单必须继承计划锁定的作业规范版本，不能另选版本");
             }
         }
 
@@ -1326,8 +1334,9 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
             workOrder.setRoutingId(plan.getRoutingId());
             workOrder.setRoutingCode(plan.getRoutingCode());
 
+            // 计划转工单继承计划锁定的版本，不在下达阶段重新取最新发布版本。
             workOrder.setWorkSpecVersionId(workSpecBindingService.bindOnIssue(
-                    workOrder.getProductId(), item.getWorkSpecVersionId()));
+                    workOrder.getProductId(), planWorkSpecVersionId));
             save(workOrder);
             createdOrderIds.add(workOrder.getOrderId());
 

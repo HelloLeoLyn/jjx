@@ -86,38 +86,32 @@ it('规范准备任务展示产品级任务、组队列与去制定规范入口'
   expect(text).toContain('P100')
   expect(text).toContain('组队列')
   expect(text).toContain('去制定规范')
-  expect(text).not.toContain('上传并完成')
+  expect(text).not.toContain('完成出图')
   w.unmount()
 })
 
-it('出图任务展示上传/催办/撤回动作并带出任务事实', async () => {
+it('出图任务展示完成/催办/撤回动作并带出任务事实', async () => {
   const w = await render()
   const text = w.text()
   expect(text).toContain('工程出图')
   expect(text).toContain('SO-1')
   expect(text).toContain('V1.0')
-  expect(text).toContain('上传并完成')
+  expect(text).toContain('完成出图')
   expect(text).toContain('催办')
   expect(text).toContain('撤回')
   expect(w.vm.rows[0].orderItemId).toBe(11)
   w.unmount()
 })
 
-it('完成前必须有已上传的工厂确认图，完成后按返回状态提示', async () => {
-  const warning = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({}) as any)
+it('完成出图不再要求上传工厂确认图，完成后按返回状态提示', async () => {
   const success = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({}) as any)
   const w = await render()
   w.vm.openComplete(w.vm.rows[0])
   expect(w.vm.completeVisible).toBe(true)
 
+  vi.mocked(workItemApi.complete).mockResolvedValue({ data: task({ status: 'DONE' }) } as any)
   await w.vm.submitComplete()
-  expect(workItemApi.complete).not.toHaveBeenCalled()
-  expect(warning).toHaveBeenCalledWith('请先上传工厂确认图')
-
-  w.vm.onUploaded(50)
-  vi.mocked(workItemApi.complete).mockResolvedValue({ data: task({ status: 'DONE', attachmentId: 50 }) } as any)
-  await w.vm.submitComplete()
-  expect(workItemApi.complete).toHaveBeenCalledWith(9, 50)
+  expect(workItemApi.complete).toHaveBeenCalledWith(9)
   expect(success).toHaveBeenCalled()
   expect(w.vm.completeVisible).toBe(false)
   w.unmount()
@@ -127,7 +121,6 @@ it('后端把任务置失效时提示原因并刷新，不当作完成', async (
   const warning = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({}) as any)
   const w = await render()
   w.vm.openComplete(w.vm.rows[0])
-  w.vm.onUploaded(50)
   vi.mocked(workItemApi.complete).mockResolvedValue({
     data: task({ status: 'INVALID', closeReason: '工程基准已变化，出图任务失效' }),
   } as any)
@@ -143,7 +136,7 @@ it('已完成任务显示查看图片与重开，不再显示完成动作', asyn
   expect(text).toContain('已完成')
   expect(text).toContain('查看图片')
   expect(text).toContain('重开')
-  expect(text).not.toContain('上传并完成')
+  expect(text).not.toContain('完成出图')
   w.unmount()
 })
 
@@ -195,7 +188,7 @@ it('无完成/管理权限时不显示对应动作', async () => {
   expect(w.vm.canEdit).toBe(false)
   expect(w.vm.canManage).toBe(false)
   const buttons = w.findAll('button').map((button) => button.text())
-  expect(buttons).not.toContain('上传并完成')
+  expect(buttons).not.toContain('完成出图')
   expect(buttons).not.toContain('催办')
   expect(buttons).not.toContain('撤回')
   state.permissions = {}

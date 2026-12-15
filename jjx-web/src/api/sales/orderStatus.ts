@@ -1,6 +1,28 @@
 import request from '@/utils/request'
 import type { PageResult, R } from '@/types'
 import type { SalesDeliveryCreateDTO } from '@/api/sales/delivery'
+
+export interface PlanVersionIssue {
+  kind: string
+  itemId?: number | null
+  productId?: number | null
+  productCode?: string
+  productName?: string
+  latestVersionId?: number | null
+  latestVersionNo?: string | null
+  confirmedVersionId?: number | null
+  confirmedVersionNo?: string | null
+  unpublishedVersionId?: number | null
+  unpublishedVersionNo?: string | null
+  unpublishedStatus?: string | null
+  message: string
+}
+
+export interface PlanVersionCheck {
+  requiresConfirmation: boolean
+  blocked: boolean
+  issues: PlanVersionIssue[]
+}
 // 添加以下 API 方法
 export const orderStatusApi = {
   // ==================== 订单状态流转 ====================
@@ -36,9 +58,13 @@ export const orderStatusApi = {
       context: context || '',
     }),
 
-  // 生成生产计划（标准模式：SO→PLAN→审批→转工单）
-  generatePlan: (orderId: number) =>
-    request.put(`/sales/orders/${orderId}/status/generate-plan`),
+  // 生成生产计划前检查：更新未发布版本 / 客户回签版本一致性
+  planVersionCheck: (orderId: number) =>
+    request.get<R<PlanVersionCheck>>(`/sales/orders/${orderId}/status/generate-plan/precheck`),
+
+  // 生成生产计划（标准模式：SO→PLAN→审批→转工单）；confirmVersion=true 为二次确认按最新已发布版本排产
+  generatePlan: (orderId: number, confirmVersion = false) =>
+    request.put(`/sales/orders/${orderId}/status/generate-plan`, confirmVersion ? { confirmVersion: true } : undefined),
 
   // 发货（7→8，触发 order.delivering 自动创建销售出库单扣库存，2026-08-12）
   shipOrder: (orderId: number, body?: SalesDeliveryCreateDTO) =>

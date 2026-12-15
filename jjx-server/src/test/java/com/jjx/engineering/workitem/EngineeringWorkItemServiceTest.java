@@ -168,6 +168,17 @@ class EngineeringWorkItemServiceTest {
     }
 
     @Test
+    void newDrawingCompletesWithoutOrderConfirmationImage() {
+        publishAndBind();
+        decide(11, Conclusion.NEW_DRAWING, "");
+        dispatch();
+        long taskId = db.queryForObject("SELECT id FROM engineering_work_item WHERE item_type='DRAWING' AND status='PENDING'", Long.class);
+        var done = tx.execute(s -> service.complete(taskId, null));
+        assertEquals(EngineeringWorkItem.Status.DONE, done.status());
+        assertNull(done.attachmentId());
+    }
+
+    @Test
     void drawingWithoutPublishedSpecIsRejected() {
         var basis = new Basis(1, 11, 10, 100, 9L, "hash", json.createObjectNode(), "A", "");
         var record = new Record(99, basis, Conclusion.NEW_DRAWING, Stage.DECIDED, null, null, "", "tester", null, null);

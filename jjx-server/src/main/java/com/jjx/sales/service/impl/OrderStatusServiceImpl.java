@@ -10,6 +10,7 @@ import com.jjx.production.service.ProductionOrderService;
 import com.jjx.engineering.domain.entity.EngineeringBom;
 import com.jjx.product.mapper.EngineeringBomMapper;
 import com.jjx.product.domain.entity.Product;
+import com.jjx.product.domain.entity.ProductWorkSpecVersion;
 import com.jjx.product.mapper.ProductMapper;
 import com.jjx.product.service.WorkSpecBindingService;
 import com.jjx.product.mapper.EngineeringRoutingMapper;
@@ -19,6 +20,7 @@ import com.jjx.sales.domain.entity.SalesOrderProduct;
 import com.jjx.sales.domain.entity.SalesDelivery;
 import com.jjx.sales.domain.entity.SalesDeliveryItem;
 import com.jjx.sales.domain.vo.ReviewHistoryVO;
+import com.jjx.sales.domain.vo.ProductionPlanVersionCheckVO;
 import com.jjx.sales.domain.vo.ReviewStatusVO;
 import com.jjx.sales.enums.OperationResultEnum;
 import com.jjx.sales.enums.OperationTypeEnum;
@@ -47,9 +49,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.HashSet;
 import java.util.stream.Collectors;
@@ -514,6 +521,16 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void createProductionPlan(Long orderId) {
+        createProductionPlan(orderId, false);
+    }
+
+    /**
+     * 生成生产计划：逐产品锁定当前最新已发布版本并写入计划；
+     * 存在更新未发布版本或客户回签确认版本不一致时默认拦截，确认人二次确认后继续并留痕。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void createProductionPlan(Long orderId, boolean confirmVersion) {
         SalesOrder order = salesOrderMapper.selectByIdForUpdate(orderId);
         if (order == null) {
             throw new BusinessException("订单不存在");
@@ -536,19 +553,29 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         // BOM/路线前置校验
         checkBomAndRouting(products);
 
-        // 全部产品通过后才创建 PLAN；仅检查发布版本是否存在，不改变订单行的历史绑定。
-        for (SalesOrderProduct product : products) {
-            if (product.getProductId() == null) {
-                log.warn("订单{}产品{}无productId（样品单），跳过作业规范检查", orderId, product.getProductCode());
-                continue;
+        PlanResolution resolution = resolvePlanVersions(orderId, products);
+        List<ProductionPlanVersionCheckVO.Issue> blocking = resolution.check().getIssues().stream()
+                .filter(issue -> "NO_PUBLISHED".equals(issue.getKind())).toList();
+        if (!blocking.isEmpty()) {
+            throw new BusinessException(blocking.stream().map(ProductionPlanVersionCheckVO.Issue::getMessage)
+                    .collect(Collectors.joining("；")));
+        }
+        List<ProductionPlanVersionCheckVO.Issue> confirmIssues = resolution.check().getIssues().stream()
+                .filter(issue -> !"NO_PUBLISHED".equals(issue.getKind())).toList();
+        if (!confirmIssues.isEmpty() && !confirmVersion) {
+            throw new BusinessException("排产前发现规范版本需确认："
+                    + confirmIssues.stream().map(ProductionPlanVersionCheckVO.Issue::getMessage)
+                    .collect(Collectors.joining("；"))
+                    + "。请由有权限人员二次确认后按最新已发布版本继续");
+        }
+        String operator = null;
+        String confirmedAt = null;
+        if (!confirmIssues.isEmpty()) {
+            operator = SecurityUtils.getUsername();
+            if (operator == null || operator.isBlank()) {
+                throw new BusinessException("无法确认排产确认人");
             }
-            if (workSpecBindingService.latestPublishedId(product.getProductId()) == null) {
-                String productLabel = "产品[" + product.getProductCode() + "] " + product.getProductName();
-                if (workSpecBindingService.hasVersions(product.getProductId())) {
-                    throw new BusinessException(productLabel + " 作业规范已制定但未发布，请先发布版本");
-                }
-                throw new BusinessException(productLabel + " 尚未制定作业规范，请先在产品作业规范页制定并发布");
-            }
+            confirmedAt = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
         }
 
         int createdCount = 0;
@@ -556,6 +583,11 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
             if (product.getProductId() == null) {
                 log.warn("订单{}产品{}无productId（样品单），跳过生成计划", orderId, product.getProductCode());
                 continue;
+            }
+            ProductWorkSpecVersion locked = resolution.latestByProduct().get(product.getProductId());
+            if (locked == null) {
+                throw new BusinessException("产品[" + product.getProductCode() + "] " + product.getProductName()
+                        + " 尚未确定已发布作业规范版本，请先发布版本");
             }
             ProductionOrderCreateDTO createDTO = new ProductionOrderCreateDTO();
             createDTO.setOrderType("PLAN");
@@ -575,7 +607,21 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 createDTO.setPlanEndDate(LocalDate.now().plusDays(7));
             }
             createDTO.setPriority(order.getIsUrgent() != null && order.getIsUrgent() == 1 ? "HIGH" : "MEDIUM");
-            createDTO.setRemark("由销售订单[" + order.getOrderNo() + "]生成生产计划");
+            String remark = "由销售订单[" + order.getOrderNo() + "]生成生产计划";
+            if (operator != null) {
+                List<ProductionPlanVersionCheckVO.Issue> productIssues = confirmIssues.stream()
+                        .filter(issue -> Objects.equals(issue.getProductId(), product.getProductId())).toList();
+                if (!productIssues.isEmpty()) {
+                    String reasons = productIssues.stream()
+                            .map(issue -> "UNPUBLISHED_NEWER".equals(issue.getKind())
+                                    ? "存在更新未发布版本" : "客户回签版本不一致")
+                            .distinct().collect(Collectors.joining("、"));
+                    remark = remark + "；排产版本确认（" + operator + "，" + confirmedAt + "）：按最新已发布版本 "
+                            + locked.getVersionNo() + " 排产，" + reasons;
+                }
+            }
+            createDTO.setRemark(limitRemark(remark));
+            createDTO.setWorkSpecVersionId(locked.getId());
             createDTO.setOrderNo(redisSequenceService.generateBusinessNumberByType(
                     "production_plan", "PL", "yyMMdd", 4));
             createDTO.setTraceId(order.getTraceId());
@@ -588,13 +634,141 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
             // 自动提交审批：计划员在计划视图审批通过后转工单
             productionOrderService.updateOrderStatus(planId, 1, "销售订单生成计划，自动提交审批");
             createdCount++;
-            log.info("为销售订单{}生成生产计划{}，产品：{}，数量：{}",
-                    orderId, planId, product.getProductName(), createDTO.getPlannedQuantity());
+            log.info("为销售订单{}生成生产计划{}，产品：{}，数量：{}，锁定规范版本：{}",
+                    orderId, planId, product.getProductName(), createDTO.getPlannedQuantity(), locked.getId());
         }
         if (createdCount == 0) {
             throw new BusinessException("订单无可生成计划的产品（均无productId）");
         }
         log.info("订单{}生成生产计划完成：{}张，订单状态不变，待工单启动置生产中", orderId, createdCount);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ProductionPlanVersionCheckVO checkProductionPlanVersions(Long orderId) {
+        SalesOrder order = salesOrderMapper.selectById(orderId);
+        if (order == null) {
+            throw new BusinessException("订单不存在");
+        }
+        List<SalesOrderProduct> products = salesOrderProductMapper.selectList(
+                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SalesOrderProduct>()
+                        .eq(SalesOrderProduct::getOrderId, orderId)
+        );
+        return resolvePlanVersions(orderId, products).check();
+    }
+
+    private record PlanResolution(ProductionPlanVersionCheckVO check,
+                                  Map<Long, ProductWorkSpecVersion> latestByProduct,
+                                  List<SalesOrderProduct> products) {}
+
+    private PlanResolution resolvePlanVersions(Long orderId, List<SalesOrderProduct> products) {
+        List<Map<String, Object>> confirmedVersions = customerReceiptQuery.confirmedSpecVersions(orderId);
+        List<ProductionPlanVersionCheckVO.Issue> issues = new ArrayList<>();
+        Map<Long, ProductWorkSpecVersion> latestByProduct = new HashMap<>();
+        for (SalesOrderProduct product : products) {
+            if (product.getProductId() == null) {
+                log.warn("订单{}产品{}无productId（样品单），跳过作业规范检查", orderId, product.getProductCode());
+                continue;
+            }
+            ProductWorkSpecVersion latest = workSpecBindingService.latestPublished(product.getProductId());
+            String label = "产品[" + product.getProductCode() + "] " + product.getProductName();
+            if (latest == null) {
+                String message = workSpecBindingService.hasVersions(product.getProductId())
+                        ? label + " 作业规范已制定但未发布，请先发布版本"
+                        : label + " 尚未制定作业规范，请先在产品作业规范页制定并发布";
+                issues.add(issue("NO_PUBLISHED", product, null, null, null, message));
+                continue;
+            }
+            latestByProduct.put(product.getProductId(), latest);
+            ProductWorkSpecVersion unpublished = workSpecBindingService.newerUnpublished(product.getProductId(), latest.getId());
+            if (unpublished != null) {
+                String message = label + " 存在更新的未发布规范版本 " + unpublished.getVersionNo()
+                        + "（" + statusLabel(unpublished.getStatus()) + "），按最新已发布版本 "
+                        + latest.getVersionNo() + " 排产需确认";
+                issues.add(issue("UNPUBLISHED_NEWER", product, latest, unpublished, null, message));
+            }
+            Map<String, Object> confirmed = findConfirmed(confirmedVersions, product);
+            Long confirmedVersionId = confirmed == null ? null : numberOrNull(confirmed.get("versionId"));
+            if (!Objects.equals(latest.getId(), confirmedVersionId)) {
+                String confirmedVersionNo = confirmed == null ? null : textOrNull(confirmed.get("versionNo"));
+                String message = confirmed == null
+                        ? label + " 客户回签未记录确认时的规范版本，按最新已发布版本 "
+                        + latest.getVersionNo() + " 排产需确认"
+                        : label + " 客户回签确认版本 "
+                        + (confirmedVersionNo == null ? ("#" + confirmedVersionId) : confirmedVersionNo)
+                        + " 与最新已发布版本 " + latest.getVersionNo() + " 不一致，需确认";
+                issues.add(issue("CONFIRMED_VERSION_MISMATCH", product, latest, null, confirmed, message));
+            }
+        }
+        boolean blocked = issues.stream().anyMatch(issue -> "NO_PUBLISHED".equals(issue.getKind()));
+        boolean requiresConfirmation = issues.stream().anyMatch(issue -> !"NO_PUBLISHED".equals(issue.getKind()));
+        ProductionPlanVersionCheckVO check = ProductionPlanVersionCheckVO.builder()
+                .requiresConfirmation(requiresConfirmation)
+                .blocked(blocked)
+                .issues(issues)
+                .build();
+        return new PlanResolution(check, latestByProduct, products);
+    }
+
+    private ProductionPlanVersionCheckVO.Issue issue(String kind, SalesOrderProduct product,
+            ProductWorkSpecVersion latest, ProductWorkSpecVersion unpublished, Map<String, Object> confirmed,
+            String message) {
+        return ProductionPlanVersionCheckVO.Issue.builder()
+                .kind(kind)
+                .itemId(product.getId())
+                .productId(product.getProductId())
+                .productCode(product.getProductCode())
+                .productName(product.getProductName())
+                .latestVersionId(latest == null ? null : latest.getId())
+                .latestVersionNo(latest == null ? null : latest.getVersionNo())
+                .confirmedVersionId(confirmed == null ? null : numberOrNull(confirmed.get("versionId")))
+                .confirmedVersionNo(confirmed == null ? null : textOrNull(confirmed.get("versionNo")))
+                .unpublishedVersionId(unpublished == null ? null : unpublished.getId())
+                .unpublishedVersionNo(unpublished == null ? null : unpublished.getVersionNo())
+                .unpublishedStatus(unpublished == null ? null : unpublished.getStatus())
+                .message(message)
+                .build();
+    }
+
+    private static Map<String, Object> findConfirmed(List<Map<String, Object>> confirmed, SalesOrderProduct product) {
+        for (Map<String, Object> row : confirmed) {
+            if (product.getId() != null && product.getId().equals(numberOrNull(row.get("itemId")))) {
+                return row;
+            }
+        }
+        for (Map<String, Object> row : confirmed) {
+            if (row.get("itemId") == null && product.getProductId() != null
+                    && product.getProductId().equals(numberOrNull(row.get("productId")))) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    private static String statusLabel(String status) {
+        if ("DRAFT".equals(status)) return "草稿";
+        if ("PENDING".equals(status)) return "待审核";
+        return status == null ? "" : status;
+    }
+
+    private static Long numberOrNull(Object value) {
+        if (value instanceof Number number) return number.longValue();
+        if (value instanceof String text && !text.isBlank()) {
+            try {
+                return Long.parseLong(text.trim());
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static String textOrNull(Object value) {
+        return value == null || value.toString().isBlank() ? null : value.toString();
+    }
+
+    private static String limitRemark(String remark) {
+        return remark.length() <= 500 ? remark : remark.substring(0, 500);
     }
 
     @Override

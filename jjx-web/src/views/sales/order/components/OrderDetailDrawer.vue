@@ -256,6 +256,25 @@
                 ><WorkSpecVersionLink :version-id="row.workSpecVersionId" empty-text="未指定"
               /></template>
             </el-table-column>
+            <el-table-column label="确认图" width="210">
+              <template #default="{ row }">
+                <template v-if="confirmationLine(row)?.files?.length">
+                  <div v-for="file in confirmationLine(row)?.files || []" :key="file.attachmentId">
+                    <el-button link type="primary" @click="openAttachment(file.attachmentId)">
+                      {{ file.fileName || `确认图 #${file.attachmentId}` }}
+                    </el-button>
+                  </div>
+                  <div class="muted-line">
+                    取自规范版本
+                    {{ confirmationLine(row)?.versionNo || `#${confirmationLine(row)?.versionId}` }}
+                  </div>
+                </template>
+                <span v-else class="muted-line">暂无确认图</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="客户确认" width="120">
+              <template #default="{ row }">{{ confirmedVersionLabel(row) }}</template>
+            </el-table-column>
             <el-table-column label="产品编码" prop="productCode" width="120" />
             <el-table-column
               label="规格型号"
@@ -294,6 +313,35 @@
           </div>
         </el-card>
 
+        <!-- 客户回签 -->
+        <el-card class="info-card" shadow="never">
+          <template #header>
+            <div class="card-header">
+              <span>客户回签</span>
+              <el-button v-if="canRegisterReceipt" type="primary" size="small" @click="openReceiptDialog">
+                登记客户回签
+              </el-button>
+            </div>
+          </template>
+          <el-alert v-if="!receipts.length" type="info" :closable="false" title="暂无客户回签记录" />
+          <el-table v-else :data="receipts" border size="small">
+            <el-table-column prop="confirmedBy" label="客户确认人" min-width="110" />
+            <el-table-column prop="confirmMethod" label="确认方式" min-width="130" />
+            <el-table-column label="确认时间" min-width="160">
+              <template #default="{ row }">{{ parseDateTime(row.confirmedAt) }}</template>
+            </el-table-column>
+            <el-table-column label="确认时规范版本" min-width="200">
+              <template #default="{ row }">{{ receiptVersionsText(row) }}</template>
+            </el-table-column>
+            <el-table-column label="回签件" width="120">
+              <template #default="{ row }">
+                <el-button link type="primary" @click="openAttachment(row.attachmentId)">查看/下载</el-button>
+              </template>
+            </el-table-column>
+            <el-table-column prop="remark" label="备注" min-width="150" show-overflow-tooltip />
+          </el-table>
+        </el-card>
+
         <!-- 相关文档 -->
         <el-card class="info-card" shadow="never">
           <template #header>
@@ -305,6 +353,72 @@
             title="相关文档"
           />
         </el-card>
+
+        <el-dialog
+          v-model="receiptDialogVisible"
+          title="登记客户回签"
+          width="640px"
+          append-to-body
+          destroy-on-close
+        >
+          <el-form label-width="110px">
+            <el-form-item label="客户确认人" required>
+              <el-input v-model="receiptForm.confirmedBy" maxlength="100" placeholder="客户确认人" />
+            </el-form-item>
+            <el-form-item label="确认方式" required>
+              <el-input
+                v-model="receiptForm.confirmMethod"
+                maxlength="100"
+                placeholder="如签字回传或邮件确认"
+              />
+            </el-form-item>
+            <el-form-item label="确认时间" required>
+              <el-date-picker
+                v-model="receiptForm.confirmedAt"
+                type="datetime"
+                value-format="YYYY-MM-DDTHH:mm:ss"
+                placeholder="客户确认时间"
+              />
+            </el-form-item>
+            <el-form-item label="回签件" required>
+              <AttachmentUploader
+                v-if="receiptDialogVisible && props.orderId"
+                :key="`receipt-${props.orderId}`"
+                biz-type="sales_order"
+                :biz-id="props.orderId"
+                :multiple="false"
+                :accept="['.pdf', '.png', '.jpg', '.jpeg']"
+                button-text="上传客户回签件"
+                @success="onReceiptUploaded"
+              />
+              <div v-if="receiptForm.attachmentId" class="muted-line">
+                已上传回签件 #{{ receiptForm.attachmentId }}
+              </div>
+            </el-form-item>
+            <el-form-item label="确认时规范版本">
+              <div class="version-snapshot">
+                <div v-for="line in confirmationImages" :key="line.itemId">
+                  {{ line.productCode }} {{ line.productName }}：{{ line.versionNo || '无已发布版本' }}
+                </div>
+                <div v-if="!confirmationImages.length" class="muted-line">订单无产品明细</div>
+              </div>
+            </el-form-item>
+            <el-form-item label="备注">
+              <el-input v-model="receiptForm.remark" type="textarea" :rows="3" maxlength="1000" />
+            </el-form-item>
+          </el-form>
+          <template #footer>
+            <el-button @click="receiptDialogVisible = false">取消</el-button>
+            <el-button
+              type="primary"
+              :loading="receiptSubmitting"
+              :disabled="!receiptForm.attachmentId"
+              @click="submitReceipt"
+            >
+              登记客户确认
+            </el-button>
+          </template>
+        </el-dialog>
       </template>
 
       <template v-else-if="!loading">
@@ -322,10 +436,18 @@
 import WorkSpecVersionLink from '@/components/product/WorkSpecVersionLink.vue'
 import { ref, computed, watch } from 'vue'
 import AttachmentDocList from '@/components/attachment/AttachmentDocList.vue'
+import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
 import { ElMessage } from 'element-plus'
 import { orderApi } from '@/api/sales/order'
 import { orderHandoverApi } from '@/api/sales/handover'
 import { salesLogApi } from '@/api/sales/log'
+import {
+  customerReceiptApi,
+  type CustomerReceipt,
+  type OrderConfirmationImageLine,
+} from '@/api/sales/customerReceipt'
+import { attachmentApi } from '@/api/system/attachment'
+import { useUserStore } from '@/store/modules/user'
 import {
   SalesOrderStatusEnum,
   OrderTypeEnum,
@@ -342,7 +464,10 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
+  (e: 'success'): void
 }>()
+
+const userStore = useUserStore()
 
 const drawerVisible = computed({
   get: () => props.modelValue,
@@ -354,6 +479,126 @@ const orderDetail = ref<any>(null)
 const orderItems = ref<any[]>([])
 const reviewHistory = ref<any[]>([])
 const retryingWorkItems = ref(false)
+const confirmationImages = ref<OrderConfirmationImageLine[]>([])
+const receipts = ref<CustomerReceipt[]>([])
+const receiptDialogVisible = ref(false)
+const receiptSubmitting = ref(false)
+const receiptForm = ref({
+  confirmedBy: '',
+  confirmMethod: '',
+  confirmedAt: '',
+  remark: '',
+  attachmentId: null as number | null,
+})
+
+const confirmationByItem = computed(() => {
+  const map: Record<number, OrderConfirmationImageLine> = {}
+  for (const line of confirmationImages.value) map[line.itemId] = line
+  return map
+})
+const canRegisterReceipt = computed(
+  () =>
+    userStore.hasPermission('sales:order:confirmation:receipt:edit') &&
+    orderDetail.value?.orderStatus === SalesOrderStatusEnum.REVIEWED.value
+)
+
+function confirmationLine(row: any): OrderConfirmationImageLine | undefined {
+  return confirmationByItem.value[Number(row.id)]
+}
+
+function parseConfirmedVersions(receipt: CustomerReceipt): Record<string, any>[] {
+  const raw = receipt?.confirmedSpecVersions
+  if (!raw) return []
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
+}
+
+function confirmedVersionLabel(row: any): string {
+  const receipt = receipts.value[0]
+  if (!receipt) return '未回签'
+  const versions = parseConfirmedVersions(receipt)
+  const match = versions.find(
+    (entry: any) =>
+      (entry.itemId != null && Number(entry.itemId) === Number(row.id)) ||
+      (entry.itemId == null &&
+        entry.productId != null &&
+        Number(entry.productId) === Number(row.productId))
+  )
+  if (!match) return '未记录'
+  return match.versionNo || (match.versionId ? `#${match.versionId}` : '无版本')
+}
+
+function receiptVersionsText(receipt: CustomerReceipt): string {
+  const versions = parseConfirmedVersions(receipt)
+  if (!versions.length) return '无记录'
+  return versions
+    .map((entry: any) => {
+      const product =
+        entry.productCode ||
+        entry.productName ||
+        (entry.productId ? `产品#${entry.productId}` : '明细')
+      const version = entry.versionNo || (entry.versionId ? `#${entry.versionId}` : '无版本')
+      return `${product} ${version}`
+    })
+    .join('；')
+}
+
+function openAttachment(id: number) {
+  window.open(attachmentApi.downloadUrl(id), '_blank')
+}
+
+function openReceiptDialog() {
+  receiptForm.value = {
+    confirmedBy: '',
+    confirmMethod: '',
+    confirmedAt: '',
+    remark: '',
+    attachmentId: null,
+  }
+  receiptDialogVisible.value = true
+}
+
+function onReceiptUploaded(id: number) {
+  receiptForm.value.attachmentId = Number(id)
+}
+
+async function submitReceipt() {
+  if (!receiptForm.value.attachmentId) {
+    ElMessage.warning('请先上传客户回签件')
+    return
+  }
+  if (
+    !receiptForm.value.confirmedBy.trim() ||
+    !receiptForm.value.confirmMethod.trim() ||
+    !receiptForm.value.confirmedAt
+  ) {
+    ElMessage.warning('请填写客户确认人、确认方式和确认时间')
+    return
+  }
+  receiptSubmitting.value = true
+  try {
+    await customerReceiptApi.confirm(props.orderId, {
+      confirmMethod: receiptForm.value.confirmMethod.trim(),
+      confirmedBy: receiptForm.value.confirmedBy.trim(),
+      confirmedAt: receiptForm.value.confirmedAt,
+      remark: receiptForm.value.remark.trim(),
+      attachmentId: receiptForm.value.attachmentId,
+    })
+    ElMessage.success('客户回签已登记，订单已确认')
+    receiptDialogVisible.value = false
+    emit('success')
+    await fetchOrderDetail()
+  } catch (error) {
+    console.error('登记客户回签失败', error)
+    ElMessage.error('登记客户回签失败')
+  } finally {
+    receiptSubmitting.value = false
+  }
+}
 
 // 计算总数量
 const totalQuantity = computed(() => {
@@ -410,6 +655,18 @@ const fetchOrderDetail = async () => {
     if ((response as any).data.items) {
       orderItems.value = (response as any).data.items
     }
+    try {
+      const [imagesResult, receiptsResult] = await Promise.all([
+        customerReceiptApi.images(props.orderId),
+        customerReceiptApi.list(props.orderId),
+      ])
+      confirmationImages.value = imagesResult?.data ?? []
+      receipts.value = receiptsResult?.data ?? []
+    } catch (error) {
+      console.warn('读取订单确认图或客户回签失败', error)
+      confirmationImages.value = []
+      receipts.value = []
+    }
   } catch (error) {
     console.error('获取订单详情失败', error)
     ElMessage.error('获取订单详情失败')
@@ -439,6 +696,8 @@ const handleClose = () => {
     orderDetail.value = null
     orderItems.value = []
     reviewHistory.value = []
+    confirmationImages.value = []
+    receipts.value = []
   }, 300)
 }
 
@@ -494,6 +753,18 @@ watch(
     strong {
       font-size: 16px;
     }
+  }
+
+  .muted-line {
+    color: #909399;
+    font-size: 12px;
+    line-height: 1.6;
+  }
+
+  .version-snapshot {
+    color: #606266;
+    font-size: 13px;
+    line-height: 1.8;
   }
 
   .history-item {

@@ -10,8 +10,8 @@ export const workItemApi = {
   detail(id: number) {
     return request.get<R<WorkItemVO>>(`/engineering/work-items/${id}`)
   },
-  complete(id: number, attachmentId: number) {
-    return request.post<R<WorkItemVO>>(`/engineering/work-items/${id}/complete`, { attachmentId })
+  complete(id: number, attachmentId?: number) {
+    return request.post<R<WorkItemVO>>(`/engineering/work-items/${id}/complete`, attachmentId ? { attachmentId } : {})
   },
   urge(id: number) {
     return request.post<R<WorkItemVO>>(`/engineering/work-items/${id}/urge`)

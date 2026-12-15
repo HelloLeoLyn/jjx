@@ -26,13 +26,19 @@ class WorkSpecBindingServiceTest {
         ProductionOrder order = new ProductionOrder(); order.setOrderType("WORK_ORDER");
         order.setProductId(1L); order.setOrderStatus(status.getValue()); order.setWorkSpecVersionId(version); return order;
     }
-    @Test void issueUsesLatestPublishedAndPersistsItsId() {
-        var v = version(1L, "PUBLISHED");
-        when(versions.selectLatestPublished(1L)).thenReturn(v);
-        when(versions.selectById(11L)).thenReturn(v);
+    @Test void issueRejectsMissingVersionWithoutPickingLatest() {
         var changed = order(ProductionOrderStatusEnum.APPROVED, null);
-        service.prepareUpdate(order(ProductionOrderStatusEnum.DRAFT, null), changed);
+        assertThrows(BusinessException.class,
+                () -> service.prepareUpdate(order(ProductionOrderStatusEnum.DRAFT, null), changed));
+        assertNull(changed.getWorkSpecVersionId());
+        verify(versions, never()).selectLatestPublished(any());
+    }
+    @Test void issuedVersionMustBeExplicitAndValidatedWithoutSelectingLatest() {
+        when(versions.selectById(11L)).thenReturn(version(1L, "PUBLISHED"));
+        var changed = order(ProductionOrderStatusEnum.APPROVED, 11L);
+        service.prepareUpdate(order(ProductionOrderStatusEnum.DRAFT, 11L), changed);
         assertEquals(11L, changed.getWorkSpecVersionId());
+        verify(versions, never()).selectLatestPublished(any());
     }
     @Test void explicitWrongProductIsRejectedWithoutFallback() {
         when(versions.selectById(11L)).thenReturn(version(2L, "PUBLISHED"));

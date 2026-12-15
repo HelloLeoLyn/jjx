@@ -7,6 +7,7 @@ import com.jjx.sales.domain.dto.ReviewDTO;
 import com.jjx.sales.domain.entity.SalesDelivery;
 import com.jjx.sales.domain.vo.ReviewHistoryVO;
 import com.jjx.sales.domain.vo.ReviewStatusVO;
+import com.jjx.sales.domain.vo.ProductionPlanVersionCheckVO;
 import com.jjx.sales.service.IOrderStatusService;
 import com.jjx.system.annotation.BusinessType;
 import com.jjx.system.annotation.Log;
@@ -153,6 +154,18 @@ public class OrderStatusController {
     }
 
     /**
+     * 排产前检查：默认拦更新未发布版本 / 客户回签版本不一致，返回逐产品问题。
+     */
+    @Operation(summary = "生成生产计划前规范版本检查")
+    @SaCheckPermission("sales:order:edit")
+    @GetMapping("/{orderId}/status/generate-plan/precheck")
+    public Result<ProductionPlanVersionCheckVO> generatePlanPrecheck(
+            @Parameter(description = "订单ID", required = true)
+            @PathVariable @NotNull Long orderId) {
+        return Result.success(orderStatusService.checkProductionPlanVersions(orderId));
+    }
+
+    /**
      * 生成生产计划（标准模式：SO→PLAN，审批后转工单）
      */
     @Operation(summary = "生成生产计划（标准模式：SO→PLAN→审批→转工单）")
@@ -162,10 +175,13 @@ public class OrderStatusController {
     @PutMapping("/{orderId}/status/generate-plan")
     public Result<Void> generatePlan(
             @Parameter(description = "订单ID", required = true)
-            @PathVariable @NotNull Long orderId) {
-        orderStatusService.createProductionPlan(orderId);
+            @PathVariable @NotNull Long orderId,
+            @RequestBody(required = false) PlanConfirm body) {
+        orderStatusService.createProductionPlan(orderId, body != null && Boolean.TRUE.equals(body.confirmVersion()));
         return Result.success();
     }
+
+    public record PlanConfirm(Boolean confirmVersion) {}
 
     /**
      * 发货（025：生产中→已发货）

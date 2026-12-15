@@ -49,12 +49,12 @@ public class EngineeringWorkItemController {
         return Result.success(service.initiate(orderId, itemId));
     }
 
-    @Operation(summary = "上传工厂确认图并完成出图任务")
+    @Operation(summary = "完成出图任务")
     @Log(module = "工程任务", businessType = BusinessType.UPDATE,
             bizType = "'engineering_work_item'", bizId = "#id", action = "完成工程出图")
     @SaCheckPermission("engineering:work-item:edit")
     @PostMapping("/{id}/complete")
-    public Result<EngineeringWorkItem.View> complete(@PathVariable long id, @RequestBody Complete body) {
+    public Result<EngineeringWorkItem.View> complete(@PathVariable long id, @RequestBody(required = false) Complete body) {
         return Result.success(service.complete(id, body == null ? null : body.attachmentId()));
     }
 

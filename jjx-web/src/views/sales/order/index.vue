@@ -235,7 +235,7 @@
     />
 
     <!-- 订单详情对话框 -->
-    <OrderDetailDrawer v-model="detailOpen" :order-id="currentOrderId" />
+    <OrderDetailDrawer v-model="detailOpen" :order-id="currentOrderId" @success="getList" />
 
     <!-- 客户回签确认后生成生产计划 -->
     <GeneratePlanDialog
@@ -367,12 +367,6 @@ const orderRowActions: TableAction<any>[] = [
     disabled: () => reviewDialogVisible.value || startingReviewIds.value.size > 0,
   },
   {
-    key: 'print',
-    label: '确认书工作台',
-    type: 'primary',
-    permission: 'sales:order:view',
-  },
-  {
     key: 'plan',
     label: '生成生产计划',
     visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.CONFIRMED.value),
@@ -487,7 +481,6 @@ const handleOrderRowAction = (key: string, row: any) => {
     startReview: () => void handleStartReview(row),
     review: () => handleReview(row),
     plan: () => handleGeneratePlan(row),
-    print: () => handleConfirmPrint(row),
     printReview: () => handleReviewPrint(row, 47),
     printChangeReview: () => handleReviewPrint(row, 53),
     resubmit: () => void handleResubmit(row),
@@ -858,10 +851,6 @@ const generatePlanOrder = ref<any>()
 const handleGeneratePlan = (row: any) => {
   generatePlanOrder.value = row
   generatePlanVisible.value = true
-}
-
-const handleConfirmPrint = (row: any) => {
-  window.open(`/print/sales-order-confirm/${row.orderId}`, '_blank')
 }
 
 // 完成订单

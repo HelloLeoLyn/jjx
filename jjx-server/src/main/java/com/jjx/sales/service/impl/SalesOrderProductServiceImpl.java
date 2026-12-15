@@ -67,7 +67,8 @@ public class SalesOrderProductServiceImpl extends ServiceImpl<SalesOrderProductM
     @Transactional(rollbackFor = Exception.class)
     public boolean add(SalesOrderProductDTO addDTO) {
         SalesOrderProduct entity = orderProductConverter.toEntity(addDTO);
-        entity.setWorkSpecVersionId(workSpecBindingService.latestPublishedId(entity.getProductId()));
+        // dev-20261215-002：订单保存不再自动绑定规范版本；版本在生成生产计划时锁定。
+        entity.setWorkSpecVersionId(null);
         return save(entity);
     }
 
@@ -76,7 +77,7 @@ public class SalesOrderProductServiceImpl extends ServiceImpl<SalesOrderProductM
     public boolean batchAdd(List<SalesOrderProductDTO> addDTOList) {
         List<SalesOrderProduct> entityList = addDTOList.stream()
                 .map(orderProductConverter::toEntity).toList();
-        entityList.forEach(entity -> entity.setWorkSpecVersionId(workSpecBindingService.latestPublishedId(entity.getProductId())));
+        entityList.forEach(entity -> entity.setWorkSpecVersionId(null));
         return saveBatch(entityList);
     }
 
@@ -106,8 +107,8 @@ public class SalesOrderProductServiceImpl extends ServiceImpl<SalesOrderProductM
                 }
                 original = matches.removeFirst();
             }
-            entity.setWorkSpecVersionId(original == null
-                    ? workSpecBindingService.latestPublishedId(entity.getProductId()) : original.getWorkSpecVersionId());
+            // 已绑定的历史行保留原版本；新行不自动取最新发布版本。
+            entity.setWorkSpecVersionId(original == null ? null : original.getWorkSpecVersionId());
             replacements.add(entity);
         }
         deleteByOrderId(orderId);

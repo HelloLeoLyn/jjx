@@ -62,8 +62,7 @@ public class AttachmentAccessService {
 
     public boolean protectedFile(SysAttachment file) {
         if (orderConfirmations != null && orderConfirmations.protectsAttachment(file.getId())) return true;
-        if ("sales_order_confirmation_document".equals(file.getBizType()) && customerReceipts != null
-                && customerReceipts.protectsAttachment(file.getId())) return true;
+        if (customerReceipts != null && customerReceipts.protectsAttachment(file.getId())) return true;
         if (file.getUploadState() == AttachmentUploadState.ASSET) return true;
         if (YesNoEnum.YES.getCode().equals(file.getIsControlled()) || YesNoEnum.YES.getCode().equals(file.getReleased())
                 || YesNoEnum.YES.getCode().equals(file.getIsCurrent())) return true;

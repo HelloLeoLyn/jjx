@@ -15,11 +15,22 @@ import java.util.Objects;
 public class WorkSpecBindingService {
     private final ProductWorkSpecVersionMapper versions;
 
+    /** 当前最新已发布版本；无已发布版本时返回 null。 */
+    public ProductWorkSpecVersion latestPublished(Long productId) {
+        if (productId == null) return null;
+        return versions.selectLatestPublished(productId);
+    }
+
     /** 当前已发布版本ID；无已发布版本时返回 null（销售采用版本侧允许为空，不报错）。 */
     public Long latestPublishedId(Long productId) {
-        if (productId == null) return null;
-        ProductWorkSpecVersion version = versions.selectLatestPublished(productId);
+        ProductWorkSpecVersion version = latestPublished(productId);
         return version == null ? null : version.getId();
+    }
+
+    /** 是否存在比指定已发布版本更新的未发布版本（DRAFT/PENDING），用于排产拦截。 */
+    public ProductWorkSpecVersion newerUnpublished(Long productId, Long publishedVersionId) {
+        if (productId == null || publishedVersionId == null) return null;
+        return versions.selectNewerUnpublished(productId, publishedVersionId);
     }
 
     /** 是否存在未删除的版本，用于区分尚未制定和已有版本但未发布。 */
@@ -51,16 +62,14 @@ public class WorkSpecBindingService {
     }
 
     /**
-     * 下达时确定绑定版本（工单新建、计划转工单、状态推进到下达后）：
-     * 显式指定则校验；未指定则取该产品当前已发布版本。
-     * 两者都取不到有效版本时按具体原因区分文案——「该产品无已发布版本」引导先去发布。
+     * 下达或转工单只校验显式绑定版本（计划锁定的版本），不再取最新发布版本。
+     * 未指定版本直接报错，避免在下达阶段绕过计划锁定或回签版本确认。
      */
     public Long bindOnIssue(Long productId, Long requestedId) {
-        Long targetId = requestedId != null ? requestedId : latestPublishedId(productId);
-        if (targetId == null) {
-            throw new BusinessException("该产品无已发布的作业规范版本，请先在产品作业规范页发布版本后再下达");
+        if (requestedId == null) {
+            throw new BusinessException("工单必须绑定已发布的作业规范版本；请先锁定生产计划的作业规范版本");
         }
-        return requirePublished(productId, targetId);
+        return requirePublished(productId, requestedId);
     }
 
     public boolean isBeforeIssue(Integer status) {

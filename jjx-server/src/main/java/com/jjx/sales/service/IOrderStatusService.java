@@ -4,6 +4,7 @@ import com.jjx.sales.domain.dto.ReviewDTO;
 import com.jjx.sales.domain.entity.SalesDelivery;
 import com.jjx.sales.domain.vo.ReviewHistoryVO;
 import com.jjx.sales.domain.vo.ReviewStatusVO;
+import com.jjx.sales.domain.vo.ProductionPlanVersionCheckVO;
 
 import java.util.List;
 
@@ -44,6 +45,16 @@ public interface IOrderStatusService {
      * 生成生产计划（标准模式：SO→PLAN→审批→转工单）
      */
     void createProductionPlan(Long orderId);
+
+    /**
+     * 生成生产计划；confirmVersion=true 表示已由有权限人员二次确认按最新已发布版本继续排产。
+     */
+    void createProductionPlan(Long orderId, boolean confirmVersion);
+
+    /**
+     * 排产前规范版本检查：更新未发布版本、客户回签确认版本一致性。
+     */
+    ProductionPlanVersionCheckVO checkProductionPlanVersions(Long orderId);
     
     /**
      * 完成订单 - 已发货订单完结（SHIPPED -> COMPLETED）

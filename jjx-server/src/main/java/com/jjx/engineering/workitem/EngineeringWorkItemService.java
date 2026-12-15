@@ -72,13 +72,13 @@ public class EngineeringWorkItemService {
         return view(task.id());
     }
 
-    /** 出图完成：上传工厂确认图后校验归属/工程基准，写确认事实 IMAGE_READY 并与关任务同事务。 */
+    /** 出图完成：不再强制上传本单确认图（确认图取作业规范版本 ENG_CFM 附件）；仍校验工程基准并关任务。 */
     public EngineeringWorkItem.View complete(long id, Long attachmentId) {
         StpUtil.checkPermission(PERM_EDIT);
-        require(attachmentId != null && attachmentId > 0, "请先上传工厂确认图");
+        require(attachmentId == null || attachmentId > 0, "确认图附件无效");
         var task = repository.lock(id);
         require(task != null, "工程任务不存在");
-        require(task.type() == EngineeringWorkItem.Type.DRAWING, "只有工程出图任务可以上传确认图");
+        require(task.type() == EngineeringWorkItem.Type.DRAWING, "只有工程出图任务可以完成");
         require(task.status() == EngineeringWorkItem.Status.PENDING, "只有待处理任务可以完成");
         repository.lockOrderItem(task.orderId(), task.orderItemId());
         var demand = query.demand(task.id(), task.orderItemId());
@@ -100,9 +100,13 @@ public class EngineeringWorkItemService {
             repository.closeDemand(demand.id(), "BASIS_CHANGED", "工程基准已变化", user());
             return view(task.id());
         }
-        confirmations.confirmOrderImage(task.orderId(), task.orderItemId(), demand.confirmationRecordId(), attachmentId);
+        if (attachmentId != null) {
+            // 兼容旧调用：显式上传的工厂确认图仍写旧确认事实；新流程不要求上传。
+            confirmations.confirmOrderImage(task.orderId(), task.orderItemId(), demand.confirmationRecordId(), attachmentId);
+        }
         repository.complete(task.id(), attachmentId, user());
-        repository.closeDemand(demand.id(), "DONE", "已上传工厂确认图并回写齐套", user());
+        repository.closeDemand(demand.id(), "DONE", attachmentId != null
+                ? "已上传工厂确认图并回写齐套" : "已完成出图（确认图使用作业规范版本）", user());
         return view(task.id());
     }
 
