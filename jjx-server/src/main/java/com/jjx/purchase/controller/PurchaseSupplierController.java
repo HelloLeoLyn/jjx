@@ -2,6 +2,7 @@ package com.jjx.purchase.controller;
 
 import com.jjx.common.constant.LogActions;
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import cn.dev33.satoken.annotation.SaCheckLogin;
 import com.jjx.common.core.result.Result;
 import com.jjx.common.enums.StatusEnum;
 import com.jjx.common.exception.BusinessException;
@@ -41,7 +42,7 @@ public class PurchaseSupplierController extends BaseController {
      * 获取供应商列表
      */
     @Operation(summary = "获取供应商列表")
-    @SaCheckPermission("purchase:supplier:view")
+    @SaCheckLogin
     @GetMapping("/list")
     public Result<?> list(PurchaseSupplierQueryVO queryVO) {
         return Result.success(supplierService.selectSupplierList(queryVO));
@@ -142,7 +143,7 @@ public class PurchaseSupplierController extends BaseController {
      * 查询活跃供应商列表
      */
     @Operation(summary = "查询活跃供应商列表")
-    @SaCheckPermission("purchase:supplier:view")
+    @SaCheckLogin
     @GetMapping("/active")
     public Result<List<PurchaseSupplierVO>> getActiveSuppliers(
             @RequestParam(required = false) String keyword) {

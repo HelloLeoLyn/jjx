@@ -2,6 +2,7 @@ package com.jjx.inventory.controller;
 
 import com.jjx.common.constant.LogActions;
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import cn.dev33.satoken.annotation.SaCheckLogin;
 import com.jjx.common.core.result.Result;
 import com.jjx.inventory.domain.InventoryMaterialCategory;
 import com.jjx.inventory.dto.query.CategoryQueryDTO;
@@ -29,7 +30,7 @@ public class InventoryMaterialCategoryController {
     private final InventoryMaterialCategoryService categoryService;
 
     @GetMapping("/tree")
-    @SaCheckPermission("inventory:category:list")
+    @SaCheckLogin
     public Result<List<MaterialCategoryVO>> getTree(CategoryQueryDTO queryDTO) {
         return Result.success(categoryService.getCategoryTree(queryDTO));
     }

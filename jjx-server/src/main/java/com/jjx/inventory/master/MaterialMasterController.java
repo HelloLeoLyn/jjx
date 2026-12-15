@@ -192,14 +192,14 @@ public class MaterialMasterController extends BaseController {
 
     /** 规格模板预览：按品类取最近 5 条物料，给“当前规格 → 按模板生成”对照（只读）。 */
     @PostMapping("/spec/preview")
-    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view", "inventory:material:add", "inventory:material:edit"}, mode = SaMode.OR)
     public Result<MaterialMasterService.SpecPreview> previewSpecification(@RequestBody SpecRenderRequest request) {
         return Result.success(service.previewSpecification(request.categoryId()));
     }
 
     /** 命名/规格可选字段：公共字段 + 该品类属性字段。 */
     @GetMapping("/naming/fields")
-    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view", "inventory:material:add", "inventory:material:edit"}, mode = SaMode.OR)
     public Result<List<MaterialMasterService.FieldOption>> fieldOptions(@RequestParam(required = false) Long categoryId) {
         return Result.success(service.fieldOptions(categoryId));
     }
@@ -208,7 +208,7 @@ public class MaterialMasterController extends BaseController {
 
     /** 规格模板渲染：用当前表单值按已保存模板生成规格文本（不写库）。 */
     @PostMapping("/spec/render")
-    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view", "inventory:material:add", "inventory:material:edit"}, mode = SaMode.OR)
     public Result<String> renderSpecification(@RequestBody SpecRenderRequest request) {
         return Result.success(service.renderSpecification(request.categoryId(), request.material()));
     }
@@ -217,7 +217,7 @@ public class MaterialMasterController extends BaseController {
 
     /** 命名规则渲染：用当前表单值按已保存规则生成名称（不写库，dev-20261029-025）。 */
     @PostMapping("/naming/render")
-    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view", "inventory:material:add", "inventory:material:edit"}, mode = SaMode.OR)
     public Result<String> renderNaming(@RequestBody NamingRenderRequest request) {
         return Result.success(service.renderNaming(request.categoryId(), request.material()));
     }
@@ -231,7 +231,7 @@ public class MaterialMasterController extends BaseController {
     }
 
     @PostMapping("/model/render")
-    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view", "inventory:material:add", "inventory:material:edit"}, mode = SaMode.OR)
     public Result<String> renderModel(@RequestBody NamingRenderRequest request) {
         return Result.success(service.renderModel(request.categoryId(), request.material(), null));
     }
@@ -240,7 +240,7 @@ public class MaterialMasterController extends BaseController {
 
     /** 命名规则预览：只读试算，按品类取最近 5 条物料给新旧名对照。 */
     @PostMapping("/naming/preview")
-    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view", "inventory:material:add", "inventory:material:edit"}, mode = SaMode.OR)
     public Result<MaterialMasterService.NamingPreview> previewNaming(@RequestBody NamingPreviewRequest request) {
         return Result.success(service.previewNaming(request.categoryId(), request.namePattern()));
     }
@@ -249,7 +249,7 @@ public class MaterialMasterController extends BaseController {
 
     /** 批量改名预演：按品类已保存的命名规则算差异，只读。 */
     @GetMapping("/naming/changes")
-    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view", "inventory:material:add", "inventory:material:edit"}, mode = SaMode.OR)
     public Result<MaterialMasterService.RenameReport> renameChanges(@RequestParam Long categoryId,
             @RequestParam(required = false) Integer limit) {
         return Result.success(service.previewRename(categoryId, limit));

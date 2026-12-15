@@ -2,18 +2,22 @@ package com.jjx.inventory.controller;
 
 import com.jjx.common.constant.LogActions;
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.jjx.common.core.result.Result;
 import com.jjx.inventory.dto.query.StockCheckDTO;
 import com.jjx.inventory.dto.query.StockBatchCheckItemDTO;
 import com.jjx.inventory.dto.query.StockImportDTO;
 import com.jjx.inventory.dto.query.StockQueryDTO;
+import org.springframework.beans.BeanUtils;
 import com.jjx.inventory.dto.vo.StockCheckVO;
 import com.jjx.inventory.dto.vo.StockBatchCheckItemVO;
 import com.jjx.inventory.dto.vo.StockImportResultVO;
 import com.jjx.inventory.dto.vo.StockSummaryVO;
 import com.jjx.inventory.dto.vo.StockVO;
+import com.jjx.inventory.dto.vo.StockOptionVO;
 import com.jjx.inventory.service.InventoryStockService;
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import cn.dev33.satoken.annotation.SaCheckLogin;
 import com.jjx.system.annotation.BusinessType;
 import com.jjx.system.annotation.Log;
 import io.swagger.v3.oas.annotations.Operation;
@@ -40,6 +44,20 @@ public class InventoryStockController {
     @SaCheckPermission("inventory:stock:view")
     public Result<IPage<StockVO>> list(StockQueryDTO query) {
         return Result.success(stockService.page(query));
+    }
+
+    @GetMapping("/selector")
+    @Operation(summary = "库存物品只读选择列表（不含成本）")
+    @SaCheckLogin
+    public Result<IPage<StockOptionVO>> selector(StockQueryDTO query) {
+        IPage<StockVO> page = stockService.page(query);
+        Page<StockOptionVO> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
+        result.setRecords(page.getRecords().stream().map(row -> {
+            StockOptionVO option = new StockOptionVO();
+            BeanUtils.copyProperties(row, option);
+            return option;
+        }).toList());
+        return Result.success(result);
     }
 
     @GetMapping("/summary")

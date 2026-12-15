@@ -2,6 +2,7 @@ package com.jjx.inventory.controller;
 
 import com.jjx.common.constant.LogActions;
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import cn.dev33.satoken.annotation.SaCheckLogin;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -258,7 +259,7 @@ public class InventoryWarehouseController extends BaseController {
      * 获取所有启用的仓库
      */
     @GetMapping("/enabled")
-    @SaCheckPermission("inventory:warehouse:view")
+    @SaCheckLogin
     public Result<List<WarehouseVO>> getAllEnabled() {
         List<InventoryWarehouse> warehouses = warehouseService.getAllEnabled();
         List<WarehouseVO> voList = convertToVOList(warehouses);
@@ -280,7 +281,7 @@ public class InventoryWarehouseController extends BaseController {
      * 获取仓库下拉选项
      */
     @GetMapping("/options")
-    @SaCheckPermission("inventory:warehouse:view")
+    @SaCheckLogin
     public Result<List<WarehouseVO>> getOptions() {
         List<InventoryWarehouse> options = warehouseService.getOptions();
         return Result.success(convertToVOList(options));

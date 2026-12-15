@@ -2,6 +2,7 @@ package com.jjx.inventory.controller;
 
 import com.jjx.common.constant.LogActions;
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import cn.dev33.satoken.annotation.SaCheckLogin;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -305,7 +306,7 @@ public class InventoryStorageLocationController extends BaseController {
      * 获取库位下拉选项
      */
     @GetMapping("/options")
-    @SaCheckPermission("inventory:storage-location:view")
+    @SaCheckLogin
     public Result<List<Map<String, Object>>> getOptions(@RequestParam(required = false) Long warehouseId) {
         List<Map<String, Object>> options = storageLocationService.getOptions(warehouseId);
         return Result.success(options);
@@ -342,7 +343,7 @@ public class InventoryStorageLocationController extends BaseController {
      * 获取所有启用的库位
      */
     @GetMapping("/enabled")
-    @SaCheckPermission("inventory:storage-location:view")
+    @SaCheckLogin
     public Result<List<StorageLocationVO>> getAllEnabled() {
         LambdaQueryWrapper<InventoryStorageLocation> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(InventoryStorageLocation::getStatus, com.jjx.inventory.enums.StorageLocationStatusEnum.NORMAL.getCode());

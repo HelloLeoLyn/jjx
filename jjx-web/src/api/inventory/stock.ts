@@ -13,6 +13,13 @@ export const stockApi = {
     })
   },
 
+  // 只读库存物品选择（不含成本等管理字段）
+  selector(params: StockQueryParams) {
+    return request.get<R<PageResult<StockVO>>>('/inventory/stock/selector', {
+      params,
+    })
+  },
+
   // 获取库存汇总
   summary(params?: StockQueryParams) {
     return request.get<R<StockSummaryVO>>('/inventory/stock/summary', {

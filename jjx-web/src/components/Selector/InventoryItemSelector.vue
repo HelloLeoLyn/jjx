@@ -83,7 +83,7 @@ async function fetchOptions(keyword: string) {
       if (isCodeLike(kw)) params.materialCode = kw
       else params.materialName = kw
     }
-    const res: any = await stockApi.list(params)
+    const res: any = await stockApi.selector(params)
     const records = (res?.data?.records || []) as StockVO[]
     records.forEach((r) => itemCache.set(String(r.inventoryItemId), r))
     options.value = records
