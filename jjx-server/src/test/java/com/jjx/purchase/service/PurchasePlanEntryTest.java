@@ -21,7 +21,9 @@ class PurchasePlanEntryTest {
     InventoryMaterialMapper materials=mock(InventoryMaterialMapper.class);
     PurchasePlanContextMapper context=mock(PurchasePlanContextMapper.class);
     PurchaseOrderServiceImpl orders=mock(PurchaseOrderServiceImpl.class,CALLS_REAL_METHODS);
-    PurchasePlanEntryService service=new PurchasePlanEntryService(materials,context,orders,mock(PurchaseSupplierMapper.class));
+    com.jjx.product.mapper.EngineeringBomMapper bomMapper=mock(com.jjx.product.mapper.EngineeringBomMapper.class);
+    com.jjx.product.mapper.EngineeringBomItemMapper bomItemMapper=mock(com.jjx.product.mapper.EngineeringBomItemMapper.class);
+    PurchasePlanEntryService service=new PurchasePlanEntryService(materials,context,orders,mock(PurchaseSupplierMapper.class),bomMapper,bomItemMapper);
     @BeforeEach void init(){ReflectionTestUtils.setField(orders,"materialMapper",materials);}
     InventoryMaterial material(long id,String unit,String w,String l){
         var m=new InventoryMaterial();m.setMaterialId(id);m.setUnit(unit);

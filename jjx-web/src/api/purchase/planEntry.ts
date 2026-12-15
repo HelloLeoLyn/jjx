@@ -1,10 +1,35 @@
 import request from '@/utils/request'
 import type { PurchaseEntryItem, PurchaseUnitOption } from './orderEntry'
+/** 需求物料 ← 制造 BOM 版本 ← 可采购物料；状态异常时保持待确认，不由前端猜。 */
+export interface PlanMaterialRelation {
+  status: 'OK' | 'MISSING_BOM' | 'AMBIGUOUS' | string
+  sourceMaterialId?: number | null
+  sourceMaterialCode?: string | null
+  sourceMaterialName?: string | null
+  sourceMaterialSpec?: string | null
+  sourceUnit?: string | null
+  sourceQuantity?: number | null
+  bomId?: number | null
+  bomCode?: string | null
+  bomVersion?: string | null
+  bomApproveStatus?: number | null
+  bomApproveStatusLabel?: string | null
+  purchaseMaterialId?: number | null
+  purchaseMaterialCode?: string | null
+  purchaseMaterialName?: string | null
+  purchaseMaterialSpec?: string | null
+  purchaseUnit?: string | null
+  purchaseQuantity?: number | null
+  conversionQuantity?: number | null
+  conversionText?: string | null
+  message?: string | null
+}
 export interface PlanRow extends PurchaseEntryItem {
   key: string
   supplierId?: number
   supplierName?: string
   demandQuantity?: number | null
+  demandUnit?: string
   currentStock?: number | null
   availableStock?: number | null
   inTransit?: number | null
@@ -20,6 +45,8 @@ export interface PlanRow extends PurchaseEntryItem {
   /** 物料档案标准价（dev-20261113-010） */
   standardPrice?: number | null
   procurement?: PlanProcurementScheme
+  materialRelation?: PlanMaterialRelation
+  bomRelation?: PlanMaterialRelation
 }
 export type PlanPurchaseItem = Omit<PlanRow, 'procurement'>
 export interface PlanProcurementScheme {
@@ -29,6 +56,7 @@ export interface PlanProcurementScheme {
   coveredQuantity: number | null
   remainingQuantity: number | null
   message: string
+  materialRelation?: PlanMaterialRelation
 }
 export interface PlanSchemePreview {
   item: PurchaseEntryItem
@@ -37,6 +65,7 @@ export interface PlanSchemePreview {
   coveredQuantity: number | null
   remainingQuantity: number | null
   message: string
+  materialRelation?: PlanMaterialRelation
 }
 export interface PlanOrderSeed {
   supplierId: number
@@ -51,8 +80,10 @@ export interface SavedPurchaseOrder {
 }
 export const getPlanUnits = () =>
   request.get<{ data: PurchaseUnitOption[] }>('/purchase/plan/unit-options')
-export const getPlanMaterial = (id: number) =>
-  request.get<{ data: Partial<PlanRow> }>(`/purchase/plan/material/${id}`)
+export const getPlanMaterial = (id: number, demandQuantity?: number | null) =>
+  request.get<{ data: Partial<PlanRow> }>(`/purchase/plan/material/${id}`, {
+    params: demandQuantity == null ? undefined : { demandQuantity },
+  })
 /** 参考价（上次采购价 + 物料标准价），dev-20261113-010 */
 export const getReferencePrices = (materialIds: number[]) =>
   request.get<{

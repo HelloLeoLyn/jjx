@@ -468,6 +468,171 @@ describe('采购计划数量与订单核对', () => {
     })
     expect(mocks.batch).not.toHaveBeenCalled()
   })
+  it('母料BOM关系保留原需求并允许按子/母规格切换', async () => {
+    const relation = {
+      status: 'OK',
+      sourceMaterialId: 1988,
+      sourceMaterialCode: 'RM000001',
+      sourceMaterialName: 'PET200',
+      sourceMaterialSpec: '200*80mm',
+      sourceUnit: 'PCS',
+      sourceQuantity: 0.5,
+      bomId: 4,
+      bomVersion: 'V1.0',
+      bomApproveStatus: 3,
+      bomApproveStatusLabel: '已批准',
+      purchaseMaterialId: 1989,
+      purchaseMaterialCode: 'RM000002',
+      purchaseMaterialName: 'PET200',
+      purchaseMaterialSpec: '200mm',
+      purchaseUnit: '㎡',
+      purchaseQuantity: 0.008,
+      conversionQuantity: 0.016,
+      conversionText: '1 PCS = 0.016 ㎡',
+    }
+    mocks.suggestions.mockResolvedValue({
+      data: [
+        {
+          ...material,
+          materialId: 1989,
+          materialCode: 'RM000002',
+          materialName: 'PET200',
+          materialSpec: '200mm',
+          unit: '㎡',
+          supplierId: 16,
+          supplierName: '供应商',
+          suggestQuantity: 0.008,
+          sourceAlertId: 7,
+          reason: '样品单[SP7]缺料，建议补货',
+          materialRelation: relation,
+        },
+      ],
+    })
+    const sourceMaterial = {
+      ...material,
+      materialId: 1988,
+      materialCode: 'RM000001',
+      materialName: 'PET200',
+      materialSpec: '200*80mm',
+      unit: 'PCS',
+      supplierId: 16,
+      supplierName: '供应商',
+    }
+    const parentMaterial = {
+      ...material,
+      materialId: 1989,
+      materialCode: 'RM000002',
+      materialName: 'PET200',
+      materialSpec: '200mm',
+      unit: '㎡',
+      supplierId: 16,
+      supplierName: '供应商',
+    }
+    mocks.material.mockImplementation(async (id: number) => ({
+      data: id === 1988 ? sourceMaterial : parentMaterial,
+    }))
+    mocks.preview.mockImplementation(async (request: any) => {
+      const row = request.item
+      const quantity = Number(row.purchaseQuantity)
+      const demand = Number(request.demandQuantity)
+      const parent = row.materialId === 1989
+      const covered = parent ? Math.min(quantity / 0.016, demand) : Math.min(quantity, demand)
+      return {
+        data: {
+          item: { ...row, quantity },
+          supplierName: row.supplierName || '供应商',
+          status: request.supplierId
+            ? SchemeStatus.READY.value
+            : SchemeStatus.UNARRANGED.value,
+          coveredQuantity: covered,
+          remainingQuantity: Math.max(demand - covered, 0),
+          message: parent ? '按母规格（BOM 展开）' : '同一物料（按子规格/本料）',
+          materialRelation: relation,
+        },
+      }
+    })
+    const { vm } = mount()
+    await flushPromises()
+    expect(vm.planRows[0]).toMatchObject({
+      materialId: 1989,
+      demandQuantity: 0.5,
+      demandUnit: 'PCS',
+    })
+    expect(vm.planRows[0].materialRelation).toMatchObject({
+      sourceMaterialId: 1988,
+      purchaseMaterialId: 1989,
+    })
+    await vm.openEdit(vm.planRows[0])
+    expect(vm.purchaseMode).toBe('parent')
+    expect(vm.sourceMaterialCode).toBe('RM000001')
+    expect(vm.sourceDemandUnit).toBe('PCS')
+    expect(vm.relationText(vm.planRows[0].materialRelation)).toContain('RM000001')
+    expect(vm.relationText(vm.planRows[0].materialRelation)).toContain('BOM V1.0')
+    expect(vm.relationText(vm.planRows[0].materialRelation)).toContain('RM000002')
+    expect(vm.relationText(vm.planRows[0].materialRelation)).toContain('1 PCS = 0.016 ㎡')
+    expect(mocks.preview).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        sourceMaterialId: 1988,
+        demandQuantity: 0.5,
+        item: expect.objectContaining({ materialId: 1989 }),
+      })
+    )
+    await vm.onPurchaseModeChange('child')
+    expect(vm.draft.materialId).toBe(1988)
+    expect(vm.sourcePlan.materialId).toBe(1989)
+    expect(mocks.preview).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        sourceMaterialId: 1988,
+        demandQuantity: 0.5,
+        item: expect.objectContaining({ materialId: 1988 }),
+      })
+    )
+    await vm.onPurchaseModeChange('parent')
+    expect(vm.draft.materialId).toBe(1989)
+    await vm.confirmAddMaterial()
+    expect(vm.planRows[0]).toMatchObject({
+      materialId: 1989,
+      demandQuantity: 0.5,
+      demandUnit: 'PCS',
+    })
+    expect(vm.planRows[0].procurement).toMatchObject({
+      status: SchemeStatus.READY.value,
+      coveredQuantity: 0.5,
+      remainingQuantity: 0,
+    })
+  })
+  it('缺BOM关系显示缺BOM且不能选择母规格', async () => {
+    mocks.suggestions.mockResolvedValue({
+      data: [
+        {
+          ...material,
+          materialId: 1988,
+          materialCode: 'RM000001',
+          unit: 'PCS',
+          suggestQuantity: 1,
+          sourceAlertId: 7,
+          materialRelation: {
+            status: 'MISSING_BOM',
+            sourceMaterialId: 1988,
+            sourceMaterialCode: 'RM000001',
+            sourceMaterialName: 'PET200',
+            sourceUnit: 'PCS',
+            message: '缺 BOM：未配置下层制造 BOM',
+          },
+        },
+      ],
+    })
+    mocks.material.mockResolvedValue({
+      data: { ...material, materialId: 1988, materialCode: 'RM000001', unit: 'PCS' },
+    })
+    const { vm } = mount()
+    await flushPromises()
+    expect(vm.relationText(vm.planRows[0].materialRelation)).toContain('缺 BOM')
+    await vm.openEdit(vm.planRows[0])
+    expect(vm.canPurchaseParent).toBe(false)
+    expect(vm.parentMaterialLabel).toContain('缺 BOM')
+    expect(vm.materialRelationHint).toContain('缺 BOM')
+  })
   it('导出保留数量单位和需求，不混合汇总为件', async () => {
     const { vm } = mount()
     await flushPromises()

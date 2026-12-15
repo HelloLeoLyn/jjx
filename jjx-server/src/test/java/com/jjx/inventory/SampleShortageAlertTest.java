@@ -7,6 +7,10 @@ import com.jjx.inventory.domain.InventoryStock;
 import com.jjx.inventory.mapper.InventoryAlertLogMapper;
 import com.jjx.inventory.mapper.InventoryMaterialMapper;
 import com.jjx.inventory.mapper.InventoryStockMapper;
+import com.jjx.engineering.domain.entity.EngineeringBom;
+import com.jjx.engineering.domain.entity.EngineeringBomItem;
+import com.jjx.product.mapper.EngineeringBomMapper;
+import com.jjx.product.mapper.EngineeringBomItemMapper;
 import com.jjx.inventory.service.impl.InventoryAlertServiceImpl;
 import com.jjx.sales.domain.entity.SalesOrder;
 import com.jjx.sales.domain.entity.SalesSampleBom;
@@ -46,6 +50,8 @@ class SampleShortageAlertTest {
     @Mock SalesSampleOrderMapper sampleOrderMapper;
     @Mock InventoryMaterialMapper materialMapper;
     @Mock InventoryStockMapper stockMapper;
+    @Mock EngineeringBomMapper bomMapper;
+    @Mock EngineeringBomItemMapper bomItemMapper;
     @InjectMocks InventoryAlertServiceImpl target;
     InventoryAlertServiceImpl service;
     SalesSampleBomMapper boms;
@@ -199,6 +205,36 @@ class SampleShortageAlertTest {
         material(11L, "0");
         service.checkSampleShortage(7L);
         assertEquals(1, active());
+    }
+
+    @Test void makeSampleMaterialExpandsToPurchasedComponent() {
+        source();
+        sample.setSampleQty(1);
+        bom(7L, 2, 1988L, "1", "2", "0.5");
+        var m1988 = new InventoryMaterial();
+        m1988.setMaterialId(1988L); m1988.setMaterialCode("RM000001"); m1988.setMaterialName("PET200"); m1988.setUnit("PCS");
+        when(materialMapper.selectById(1988L)).thenReturn(m1988);
+        var m1989 = new InventoryMaterial();
+        m1989.setMaterialId(1989L); m1989.setMaterialCode("RM000002"); m1989.setMaterialName("PET200"); m1989.setUnit("㎡");
+        when(materialMapper.selectById(1989L)).thenReturn(m1989);
+        var stock = new InventoryStock(); stock.setAvailableQuantity(BigDecimal.ZERO);
+        when(stockMapper.selectByMaterialId(1989L)).thenReturn(stock);
+        var bom4 = new EngineeringBom();
+        bom4.setBomId(4L); bom4.setBomCode("RM000001-MFG"); bom4.setVersion("V1.0"); bom4.setBomVersion("V1.0");
+        bom4.setOutputType("MATERIAL"); bom4.setOutputId(1988L); bom4.setApproveStatus(3); bom4.setIsCurrent(false);
+        when(bomMapper.selectList(any())).thenReturn(List.of(bom4));
+        var child = new EngineeringBomItem();
+        child.setItemId(4L); child.setBomId(4L); child.setMaterialId(1989L); child.setMaterialCode("RM000002");
+        child.setMaterialName("PET200"); child.setUnit("㎡"); child.setQuantity(new BigDecimal("0.016")); child.setSourceType("buy");
+        when(bomItemMapper.selectList(any())).thenReturn(List.of(child));
+        service.checkSampleShortage(7L);
+        assertEquals(1, active());
+        var alert = jdbc.queryForMap("SELECT * FROM inventory_alert_log WHERE order_no='SP7' AND alert_type='sample_shortage' AND status=0");
+        assertEquals(1989L, ((Number) alert.get("material_id")).longValue());
+        assertEquals("RM000002", alert.get("material_code"));
+        assertEquals("建议补货 0.008", alert.get("suggestion"));
+        assertTrue(alert.get("alert_message").toString().contains("原需求物料[RM000001]"));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_alert_log WHERE material_id=1988", Integer.class));
     }
 
     @Test void emptyCurrentBomInvalidatesPreviousAlertsWithoutNewOnes() {

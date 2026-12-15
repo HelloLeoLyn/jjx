@@ -22,6 +22,7 @@ import com.jjx.engineering.domain.entity.EngineeringBomItem;
 import com.jjx.product.mapper.EngineeringBomMapper;
 import com.jjx.product.mapper.EngineeringBomItemMapper;
 import com.jjx.sales.domain.entity.SalesOrder;
+import com.jjx.sales.domain.entity.SalesSampleOrder;
 import com.jjx.sales.domain.entity.SalesOrderProduct;
 import com.jjx.sales.mapper.OrderMapper;
 import com.jjx.sales.domain.entity.SalesSampleBom;
@@ -40,6 +41,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -168,29 +170,60 @@ public class InventoryAlertServiceImpl extends ServiceImpl<InventoryAlertLogMapp
                 log.warn("样品单[{}] BOM[{}]未匹配物料档案，跳过库存预警", sampleOrderId, row.getBomId());
                 continue;
             }
-            InventoryStock stock = stockMapper.selectByMaterialId(material.getMaterialId());
-            BigDecimal available = stock == null ? BigDecimal.ZERO
-                    : Objects.requireNonNullElse(stock.getAvailableQuantity(), BigDecimal.ZERO);
             BigDecimal demand = sampleDemand(row, sample.getSampleQty());
-            BigDecimal gap = sampleGap(demand, available);
-            if (gap.signum() <= 0) continue;
-            InventoryAlertLog alert = new InventoryAlertLog();
-            alert.setAlertType(AlertTypeEnum.SAMPLE_SHORTAGE.getCode());
-            alert.setAlertLevel("warning");
-            alert.setStatus(AlertStatus.UNPROCESSED.getValue());
-            alert.setOrderNo(order.getOrderNo());
-            alert.setMaterialId(material.getMaterialId());
-            alert.setMaterialCode(material.getMaterialCode());
-            alert.setMaterialName(row.getMaterialName());
-            alert.setCurrentStock(available);
-            alert.setSuggestion("建议补货 " + gap.stripTrailingZeros().toPlainString());
-            alert.setAlertMessage("样品单[" + order.getOrderNo() + "]缺料：物料[" + alert.getMaterialCode()
-                    + "] " + row.getMaterialName() + " 需求" + demand.stripTrailingZeros().toPlainString()
-                    + " 可用" + available.stripTrailingZeros().toPlainString()
-                    + " 缺口" + gap.stripTrailingZeros().toPlainString());
-            alert.setAlertTime(LocalDateTime.now());
-            alertLogMapper.insert(alert);
+            // 展开前保留未向上取整的精确需求（如 0.5 PCS），只在最终可采购层按物料单位取整；
+            // 外购物料仍沿用既有 sampleDemand 口径，避免改变历史预警数量。
+            BigDecimal exactDemand = sampleUnitQuantity(row)
+                    .multiply(BigDecimal.valueOf(Objects.requireNonNullElse(sample.getSampleQty(), 0)));
+            // dev-20261215-017：需求物料为 make 且有显式制造 BOM 时，沿 BOM 展开到可采购层再预警；
+            // 缺 BOM / 多候选歧义 / 环保持待确认，原需求保留，不猜采购料。
+            var expansion = demandCalculator().expandMaterial(material.getMaterialId(), exactDemand);
+            if (expansion.status() == BomMaterialDemandService.ExpansionStatus.PENDING) {
+                insertSampleShortageAlert(order, material.getMaterialId(), material.getMaterialCode(),
+                        row.getMaterialName(), demand, "；待确认：" + expansion.message());
+                continue;
+            }
+            for (var leaf : expansion.leaves()) {
+                if (leaf.materialId() == null || leaf.quantity() == null || leaf.quantity().signum() <= 0) continue;
+                String code = leaf.materialCode() != null ? leaf.materialCode() : material.getMaterialCode();
+                String name = leaf.materialName() != null ? leaf.materialName() : row.getMaterialName();
+                String relation = expansion.ok()
+                        ? "；原需求物料[" + material.getMaterialCode() + "] "
+                            + exactDemand.stripTrailingZeros().toPlainString()
+                            + Objects.requireNonNullElse(expansion.sourceUnit(), "")
+                            + " 按制造BOM[" + expansion.bomVersion() + "]展开"
+                        : "";
+                insertSampleShortageAlert(order, leaf.materialId(), code, name,
+                        expansion.ok() ? leaf.quantity() : demand, relation);
+            }
         }
+    }
+
+    /** 样品缺料预警落库：数量/可用/缺口按展开后的物料基本单位；原需求物料只保留在说明中。 */
+    private void insertSampleShortageAlert(SalesOrder order, Long materialId, String materialCode,
+                                           String materialName, BigDecimal demand, String extraMessage) {
+        InventoryStock stock = stockMapper.selectByMaterialId(materialId);
+        BigDecimal available = stock == null ? BigDecimal.ZERO
+                : Objects.requireNonNullElse(stock.getAvailableQuantity(), BigDecimal.ZERO);
+        BigDecimal gap = sampleGap(demand, available);
+        if (gap.signum() <= 0) return;
+        InventoryAlertLog alert = new InventoryAlertLog();
+        alert.setAlertType(AlertTypeEnum.SAMPLE_SHORTAGE.getCode());
+        alert.setAlertLevel("warning");
+        alert.setStatus(AlertStatus.UNPROCESSED.getValue());
+        alert.setOrderNo(order.getOrderNo());
+        alert.setMaterialId(materialId);
+        alert.setMaterialCode(materialCode);
+        alert.setMaterialName(materialName);
+        alert.setCurrentStock(available);
+        alert.setSuggestion("建议补货 " + gap.stripTrailingZeros().toPlainString());
+        alert.setAlertMessage("样品单[" + order.getOrderNo() + "]缺料：物料[" + materialCode
+                + "] " + materialName + " 需求" + demand.stripTrailingZeros().toPlainString()
+                + " 可用" + available.stripTrailingZeros().toPlainString()
+                + " 缺口" + gap.stripTrailingZeros().toPlainString()
+                + (extraMessage == null ? "" : extraMessage));
+        alert.setAlertTime(LocalDateTime.now());
+        alertLogMapper.insert(alert);
     }
 
     /** 只查当前页样品单的未处理预警，不把全表预警拉到前端。 */
@@ -1429,6 +1462,7 @@ public class InventoryAlertServiceImpl extends ServiceImpl<InventoryAlertLogMapp
                                 AlertTypeEnum.SAMPLE_SHORTAGE.getCode(), "demand_shortage")
                         .eq(InventoryAlertLog::getStatus, AlertStatus.UNPROCESSED.getValue()));
         int lowStockCount = suggestions.size();
+        Map<String, Map<Long, List<RelationCandidate>>> relationCache = new HashMap<>();
         for (InventoryAlertLog alert : shortageAlerts) {
             // 缺口 = 需求 - 可用，建议补货量取缺口（从 alertMessage 冗余在 suggestion 中，优先解析 suggestion）
             BigDecimal gap = BigDecimal.ZERO;
@@ -1438,6 +1472,12 @@ public class InventoryAlertServiceImpl extends ServiceImpl<InventoryAlertLogMapp
                 } catch (Exception e) { /* fallthrough */ }
             }
             if (gap.compareTo(BigDecimal.ZERO) <= 0) continue;
+
+            // dev-20261215-017：可采购物料来自 BOM 展开时，把原需求物料/BOM版本/换算回填给工作台；
+            // 规则仍由后端 BOM 展开计算，前端只展示与提交原需求。
+            Map<String, Object> materialRelation = relationPayload(
+                    relationCandidates(alert, relationCache).getOrDefault(alert.getMaterialId(), List.of()),
+                    gap, alert);
 
             Long supplierId = null;
             String supplierName = null;
@@ -1468,6 +1508,7 @@ public class InventoryAlertServiceImpl extends ServiceImpl<InventoryAlertLogMapp
             row.put("supplierMaterialName", supplierMaterialName);
             if (supplierId != null) row.put("supplierId", supplierId);
             if (supplierName != null && !supplierName.isBlank()) row.put("supplierName", supplierName);
+            if (materialRelation != null) row.put("materialRelation", materialRelation);
             suggestions.add(row);
         }
 
@@ -1506,6 +1547,140 @@ public class InventoryAlertServiceImpl extends ServiceImpl<InventoryAlertLogMapp
         log.info("生成采购建议完成，共 {} 条（合并前低库存{} + 缺料{}）", merged.size(),
                 lowStockCount, suggestions.size() - lowStockCount);
         return new ArrayList<>(merged.values());
+    }
+
+    /** 采购计划展示用的 BOM 关系：需求物料 ← 制造 BOM 版本 ← 可采购物料 + 换算。 */
+    private record RelationCandidate(Long sourceMaterialId, String sourceMaterialCode, String sourceMaterialName,
+                                     String sourceMaterialSpec, String sourceUnit,
+                                     Long bomId, String bomCode, String bomVersion, Integer bomApproveStatus,
+                                     Long purchaseMaterialId, String purchaseMaterialCode, String purchaseMaterialName,
+                                     String purchaseMaterialSpec, String purchaseUnit,
+                                     BigDecimal unitRatio, boolean pending, String message) {}
+
+    /** 按订单来源重算 BOM 关系，避免把该关系作为新的替代/分切主数据落库。 */
+    private Map<Long, List<RelationCandidate>> relationCandidates(InventoryAlertLog alert,
+            Map<String, Map<Long, List<RelationCandidate>>> cache) {
+        if (alert == null || alert.getOrderNo() == null || alert.getOrderNo().isBlank()) return Map.of();
+        String type = alert.getAlertType();
+        String key = type + "|" + alert.getOrderNo();
+        Map<Long, List<RelationCandidate>> cached = cache.get(key);
+        if (cached != null) return cached;
+        Map<Long, List<RelationCandidate>> result = new HashMap<>();
+        SalesOrder order = orderMapper.selectOne(new LambdaQueryWrapper<SalesOrder>()
+                .eq(SalesOrder::getOrderNo, alert.getOrderNo()).last("LIMIT 1"));
+        if (order == null) { cache.put(key, result); return result; }
+        if (AlertTypeEnum.SAMPLE_SHORTAGE.getCode().equals(type)) {
+            SalesSampleOrder sample = sampleOrderMapper.selectByOrderId(order.getOrderId());
+            if (sample != null) {
+                List<SalesSampleBom> rows = sampleBomMapper.selectList(new LambdaQueryWrapper<SalesSampleBom>()
+                        .eq(SalesSampleBom::getOrderId, order.getOrderId())
+                        .eq(SalesSampleBom::getRoundNo,
+                                Objects.requireNonNullElse(sample.getSampleRound(), 1)));
+                if (rows != null) for (SalesSampleBom row : rows) {
+                    if (row.getMaterialId() == null) continue;
+                    BigDecimal demand = sampleDemand(row, sample.getSampleQty());
+                    if (demand.signum() <= 0) continue;
+                    addRelationCandidates(result, demandCalculator().expandMaterial(row.getMaterialId(), demand), demand);
+                }
+            }
+        } else if (AlertTypeEnum.ORDER_SHORTAGE.getCode().equals(type)) {
+            List<SalesOrderProduct> products = orderProductMapper.selectList(
+                    new LambdaQueryWrapper<SalesOrderProduct>()
+                            .eq(SalesOrderProduct::getOrderId, order.getOrderId()));
+            if (products != null) for (SalesOrderProduct p : products) {
+                if (p.getProductId() == null) continue;
+                EngineeringBom bom = bomMapper.selectOne(new LambdaQueryWrapper<EngineeringBom>()
+                        .eq(EngineeringBom::getProductId, p.getProductId())
+                        .eq(EngineeringBom::getIsCurrent, true)
+                        .eq(EngineeringBom::getApproveStatus, 3));
+                if (bom == null) continue;
+                List<EngineeringBomItem> items = bomItemMapper.selectList(new LambdaQueryWrapper<EngineeringBomItem>()
+                        .eq(EngineeringBomItem::getBomId, bom.getBomId()));
+                if (items == null) continue;
+                for (EngineeringBomItem item : items) {
+                    if (item.getMaterialId() == null || !"make".equalsIgnoreCase(item.getSourceType())) continue;
+                    addRelationCandidates(result, demandCalculator().expandSubBom(item.getSubBomId(),
+                            item.getMaterialId(), BigDecimal.ONE), BigDecimal.ONE);
+                }
+            }
+        }
+        cache.put(key, result);
+        return result;
+    }
+
+    private void addRelationCandidates(Map<Long, List<RelationCandidate>> result,
+                                       BomMaterialDemandService.Expansion expansion, BigDecimal sourceDemand) {
+        if (expansion.status() == BomMaterialDemandService.ExpansionStatus.PENDING) {
+            if (expansion.sourceMaterialId() == null) return;
+            RelationCandidate pending = new RelationCandidate(expansion.sourceMaterialId(),
+                    expansion.sourceMaterialCode(), expansion.sourceMaterialName(), expansion.sourceMaterialSpec(),
+                    expansion.sourceUnit(), expansion.bomId(), expansion.bomCode(), expansion.bomVersion(),
+                    expansion.bomApproveStatus(), null, null, null, null, null, null, true, expansion.message());
+            putCandidate(result, expansion.sourceMaterialId(), pending);
+            return;
+        }
+        if (!expansion.ok()) return;
+        for (var leaf : expansion.leaves()) {
+            if (leaf.materialId() == null || leaf.quantity() == null || leaf.quantity().signum() <= 0) continue;
+            BigDecimal unitRatio = sourceDemand == null || sourceDemand.signum() <= 0
+                    ? leaf.unitQuantity()
+                    : leaf.quantity().divide(sourceDemand, 8, java.math.RoundingMode.HALF_UP);
+            RelationCandidate candidate = new RelationCandidate(expansion.sourceMaterialId(),
+                    expansion.sourceMaterialCode(), expansion.sourceMaterialName(), expansion.sourceMaterialSpec(),
+                    expansion.sourceUnit(), expansion.bomId(), expansion.bomCode(), expansion.bomVersion(),
+                    expansion.bomApproveStatus(), leaf.materialId(), leaf.materialCode(), leaf.materialName(),
+                    leaf.specification(), leaf.unit(), unitRatio, false, null);
+            putCandidate(result, leaf.materialId(), candidate);
+        }
+    }
+
+    private void putCandidate(Map<Long, List<RelationCandidate>> result, Long materialId, RelationCandidate candidate) {
+        List<RelationCandidate> list = result.computeIfAbsent(materialId, key -> new ArrayList<>());
+        if (!list.contains(candidate)) list.add(candidate);
+    }
+
+    private Map<String, Object> relationPayload(List<RelationCandidate> candidates, BigDecimal gap,
+                                                 InventoryAlertLog alert) {
+        if (candidates == null || candidates.isEmpty()) return null;
+        Map<String, Object> relation = new LinkedHashMap<>();
+        if (candidates.size() > 1) {
+            relation.put("status", "AMBIGUOUS");
+            relation.put("message", "该采购物料对应多个需求来源，保持待确认，不自动替代");
+            return relation;
+        }
+        RelationCandidate c = candidates.get(0);
+        relation.put("status", c.pending() ? "MISSING_BOM" : "OK");
+        relation.put("sourceMaterialId", c.sourceMaterialId());
+        relation.put("sourceMaterialCode", c.sourceMaterialCode());
+        relation.put("sourceMaterialName", c.sourceMaterialName());
+        relation.put("sourceMaterialSpec", c.sourceMaterialSpec());
+        relation.put("sourceUnit", c.sourceUnit());
+        relation.put("bomId", c.bomId());
+        relation.put("bomCode", c.bomCode());
+        relation.put("bomVersion", c.bomVersion());
+        relation.put("bomApproveStatus", c.bomApproveStatus());
+        relation.put("bomApproveStatusLabel", c.bomApproveStatus() == null ? null
+                : com.jjx.product.enums.ProductEnums.BomStatus.fromValue(c.bomApproveStatus()).getLabel());
+        relation.put("purchaseMaterialId", c.purchaseMaterialId() == null ? alert.getMaterialId() : c.purchaseMaterialId());
+        relation.put("purchaseMaterialCode", c.purchaseMaterialCode() == null ? alert.getMaterialCode() : c.purchaseMaterialCode());
+        relation.put("purchaseMaterialName", c.purchaseMaterialName() == null ? alert.getMaterialName() : c.purchaseMaterialName());
+        relation.put("purchaseMaterialSpec", c.purchaseMaterialSpec());
+        relation.put("purchaseUnit", c.purchaseUnit());
+        relation.put("purchaseQuantity", gap);
+        if (!c.pending() && c.unitRatio() != null && c.unitRatio().signum() > 0 && gap != null) {
+            relation.put("sourceQuantity", gap.divide(c.unitRatio(), 6, java.math.RoundingMode.HALF_UP)
+                    .stripTrailingZeros());
+        } else {
+            relation.put("sourceQuantity", null);
+        }
+        relation.put("conversionQuantity", c.unitRatio());
+        relation.put("conversionText", c.unitRatio() != null && c.unitRatio().signum() > 0
+                && c.sourceUnit() != null && c.purchaseUnit() != null
+                ? "1 " + c.sourceUnit() + " = " + c.unitRatio().stripTrailingZeros().toPlainString()
+                    + " " + c.purchaseUnit()
+                : null);
+        if (c.message() != null) relation.put("message", c.message());
+        return relation;
     }
 
     /**

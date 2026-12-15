@@ -20,7 +20,10 @@ public class PurchasePlanEntryController {
     public Result<List<Map<String,String>>> units(){return Result.success(defaults.units());}
     @GetMapping("/material/{id}")
     @SaCheckPermission(value={"purchase:plan:view","purchase:plan:add","purchase:plan:confirm"},mode=SaMode.OR)
-    public Result<Map<String,Object>> material(@PathVariable Long id){return Result.success(service.material(id));}
+    public Result<Map<String,Object>> material(@PathVariable Long id,
+            @RequestParam(required=false) java.math.BigDecimal demandQuantity){
+        return Result.success(service.material(id, demandQuantity));
+    }
     @PostMapping("/quantity-preview")
     @SaCheckPermission(value={"purchase:plan:view","purchase:plan:add","purchase:plan:confirm"},mode=SaMode.OR)
     public Result<PurchaseOrderItemDTO> quantity(@RequestBody PurchaseOrderItemDTO item){return Result.success(service.quantity(item));}

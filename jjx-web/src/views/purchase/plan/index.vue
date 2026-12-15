@@ -60,7 +60,7 @@
         >
         <el-table-column label="原始需求" width="120" align="right"
           ><template #default="{ row }">{{
-            quantityLabel(row.demandQuantity, row.unit)
+            quantityLabel(row.demandQuantity, row.demandUnit || row.unit)
           }}</template></el-table-column
         >
         <el-table-column label="库存 / 可用" width="150" align="right"
@@ -133,6 +133,9 @@
         <el-table-column label="来源 / 说明" min-width="180"
           ><template #default="{ row }"
             ><div>{{ row.reason }}</div>
+            <div v-if="relationText(row.materialRelation)" class="bom-relation">
+              {{ relationText(row.materialRelation) }}
+            </div>
             <div>{{ row.purchaseRemark }}</div>
             <small v-if="row.linkedOrderNo"
               >已关联 {{ row.linkedOrderNo }}，请核对剩余计划，避免重复采购。</small
@@ -185,15 +188,18 @@
         class="source-demand"
       >
         <el-descriptions-item label="物料"
-          >{{ sourcePlan.materialCode }} · {{ sourcePlan.materialName }}</el-descriptions-item
+          >{{ sourceMaterialCode }} · {{ sourceMaterialName }}</el-descriptions-item
         >
         <el-descriptions-item label="规格">{{
-          sourcePlan.materialSpec || '—'
+          sourceMaterialSpec || '—'
         }}</el-descriptions-item>
         <el-descriptions-item label="需求"
-          >{{ quantityLabel(sourcePlan.demandQuantity, sourcePlan.unit) }} ·
+          >{{ quantityLabel(sourcePlan.demandQuantity, sourceDemandUnit) }} ·
           {{ sourcePlan.needDate || '需求日期未定' }}</el-descriptions-item
         >
+        <el-descriptions-item v-if="sourcePlan.materialRelation" label="材料关系">
+          {{ relationText(sourcePlan.materialRelation) }}
+        </el-descriptions-item>
         <el-descriptions-item label="来源"
           >{{ sourcePlan.reason
           }}{{
@@ -204,7 +210,7 @@
         >
       </el-descriptions>
       <el-form label-width="130px" :disabled="draftLoading || adding">
-        <el-form-item label="本次采购物料">
+        <el-form-item v-if="!editingKey" label="需求物料">
           <!-- 公共物料选择器：内置 400ms 防抖、过期请求丢弃、失败内联重试（dev-20261208-136） -->
           <MaterialSelector
             v-model="addMaterialId"
@@ -221,6 +227,23 @@
             placeholder="搜索编码 / 名称 / 规格"
             @change="onMaterialChange"
           />
+        </el-form-item>
+        <el-form-item v-if="sourcePlan" label="本次采购物料">
+          <el-radio-group
+            v-model="purchaseMode"
+            :disabled="draftLoading || adding"
+            @change="onPurchaseModeChange"
+          >
+            <el-radio-button value="child"
+              >按子规格（本料）{{ sourceMaterialCode }}</el-radio-button
+            >
+            <el-radio-button value="parent" :disabled="!canPurchaseParent">
+              按母规格（BOM 展开）{{ parentMaterialLabel }}
+            </el-radio-button>
+          </el-radio-group>
+          <div v-if="materialRelationHint" class="relation-hint">
+            {{ materialRelationHint }}
+          </div>
         </el-form-item>
         <template v-if="draft && !draftLoading">
           <el-form-item label="本次供应商" required>
@@ -394,19 +417,26 @@
               placeholder="采购 / 加工 / 交货要求"
           /></el-form-item>
           <el-descriptions :column="1" border size="small">
+            <el-descriptions-item v-if="draftRelation" label="BOM 版本 / 审批">
+              {{ draftRelation.bomVersion || '—' }} /
+              {{ draftRelation.bomApproveStatusLabel || '—' }}
+            </el-descriptions-item>
+            <el-descriptions-item v-if="draftRelation?.conversionText" label="换算">
+              {{ draftRelation.conversionText }}
+            </el-descriptions-item>
             <el-descriptions-item label="预计满足原需">{{
               draftPricing
                 ? '试算中…'
                 : draftPreview?.coveredQuantity == null
                   ? '待确认'
-                  : quantityLabel(draftPreview.coveredQuantity, sourcePlan?.unit)
+                  : quantityLabel(draftPreview.coveredQuantity, sourceDemandUnit)
             }}</el-descriptions-item>
             <el-descriptions-item label="剩余缺口">{{
               draftPricing
                 ? '试算中…'
                 : draftPreview?.remainingQuantity == null
                   ? '待确认'
-                  : quantityLabel(draftPreview.remainingQuantity, sourcePlan?.unit)
+                  : quantityLabel(draftPreview.remainingQuantity, sourceDemandUnit)
             }}</el-descriptions-item>
           </el-descriptions>
           <el-alert
@@ -526,6 +556,7 @@ import type {
   SavedPurchaseOrder,
   PlanSchemePreview,
   PlanPurchaseItem,
+  PlanMaterialRelation,
 } from '@/api/purchase/planEntry'
 import { groupPlanRows, groupQtyLabel } from './groupPlanRows'
 import type { PlanGroup } from './groupPlanRows'
@@ -536,7 +567,10 @@ import type { InventoryMaterial } from '@/types/inventory/material'
 import SupplierSelector from '@/components/Selector/SupplierSelector.vue'
 import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
 import type { PurchaseSupplier } from '@/types/purchase'
-import { PurchasePlanSchemeStatusEnum } from '@/enums/purchase/plan'
+import {
+  PlanMaterialRelationStatusEnum,
+  PurchasePlanSchemeStatusEnum,
+} from '@/enums/purchase/plan'
 import MaterialDetailDialog from '@/components/inventory/MaterialDetailDialog.vue'
 import OrderFormDialog from '@/views/purchase/order/components/OrderFormDialog.vue'
 
@@ -550,6 +584,7 @@ const loadingSuggestions = ref(false),
 const addMaterialId = ref<number | null>(null),
   selectedMaterial = ref<InventoryMaterial>()
 const sourcePlan = ref<PlanRow>()
+const purchaseMode = ref<string>('child')
 const draftPreview = ref<PlanSchemePreview>()
 const expectedDeliveryDate = ref('')
 const validatingPlan = ref(false)
@@ -595,6 +630,47 @@ const needsPieceBasis = computed(
     !!draft.value &&
     [draft.value.unit, draft.value.purchaseUnit].includes('㎡') &&
     [draft.value.unit, draft.value.purchaseUnit].some((u) => u === 'PCS' || u === 'SHEET')
+)
+function relationText(rel?: PlanMaterialRelation): string {
+  if (!rel) return ''
+  if (rel.status === PlanMaterialRelationStatusEnum.MISSING_BOM.value) return '缺 BOM' + (rel.message ? '：' + rel.message : '')
+  if (rel.status === PlanMaterialRelationStatusEnum.AMBIGUOUS.value) return rel.message || '多个需求来源，保持待确认'
+  if (rel.status !== PlanMaterialRelationStatusEnum.OK.value) return ''
+  const qty = (value?: number | null, unit?: string | null) =>
+    value == null ? '' : ` ${entryNumber(value)} ${unitLabel(unit || '')}`
+  const source = `${rel.sourceMaterialCode || ''}${rel.sourceMaterialName ? ' ' + rel.sourceMaterialName : ''}${qty(rel.sourceQuantity, rel.sourceUnit)}`
+  const bom = `BOM ${rel.bomVersion || '—'}（${rel.bomApproveStatusLabel || '—'}）`
+  const target = `${rel.purchaseMaterialCode || ''}${rel.purchaseMaterialName ? ' ' + rel.purchaseMaterialName : ''}${qty(rel.purchaseQuantity, rel.purchaseUnit)}`
+  return `${source.trim()} ← ${bom} ← ${target.trim()}${rel.conversionText ? '（' + rel.conversionText + '）' : ''}`
+}
+const sourceRelation = computed(() => sourcePlan.value?.materialRelation)
+const sourceMaterialCode = computed(
+  () => sourceRelation.value?.sourceMaterialCode || sourcePlan.value?.materialCode || ''
+)
+const sourceMaterialName = computed(
+  () => sourceRelation.value?.sourceMaterialName || sourcePlan.value?.materialName || ''
+)
+const sourceMaterialSpec = computed(
+  () => sourceRelation.value?.sourceMaterialSpec || sourcePlan.value?.materialSpec || ''
+)
+const sourceDemandUnit = computed(
+  () => sourceRelation.value?.sourceUnit || sourcePlan.value?.demandUnit || sourcePlan.value?.unit
+)
+const canPurchaseParent = computed(
+  () =>
+    !!sourceRelation.value &&
+    sourceRelation.value.status === PlanMaterialRelationStatusEnum.OK.value &&
+    sourceRelation.value.purchaseMaterialId != null
+)
+const parentMaterialLabel = computed(() =>
+  canPurchaseParent.value ? sourceRelation.value?.purchaseMaterialCode || '' : '· 缺 BOM'
+)
+const materialRelationHint = computed(() => relationText(sourceRelation.value))
+const draftRelation = computed(
+  () =>
+    draftPreview.value?.materialRelation ||
+    sourcePlan.value?.materialRelation ||
+    draft.value?.materialRelation
 )
 function openMaterialDetail(id?: number) {
   if (id) {
@@ -644,10 +720,25 @@ function groupReady(group: PlanGroup) {
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value))
 }
+function schemeSource(source: PlanRow) {
+  const relation = source.materialRelation
+  if (
+    relation &&
+    relation.sourceMaterialId != null &&
+    (relation.status === PlanMaterialRelationStatusEnum.OK.value || relation.status === PlanMaterialRelationStatusEnum.MISSING_BOM.value)
+  ) {
+    return {
+      sourceMaterialId: relation.sourceMaterialId,
+      demandQuantity: relation.sourceQuantity ?? source.demandQuantity,
+    }
+  }
+  return { sourceMaterialId: source.materialId!, demandQuantity: source.demandQuantity }
+}
 function schemeRequest(source: PlanRow, item: PlanPurchaseItem, delivery?: string) {
+  const scheme = schemeSource(source)
   return {
-    sourceMaterialId: source.materialId!,
-    demandQuantity: source.demandQuantity,
+    sourceMaterialId: scheme.sourceMaterialId,
+    demandQuantity: scheme.demandQuantity,
     supplierId: item.supplierId,
     needDate: source.needDate || undefined,
     expectedDeliveryDate: delivery || undefined,
@@ -665,8 +756,10 @@ function applyScheme(
     ...preview.item,
     supplierName: preview.supplierName || item.supplierName,
   }
+  const relation = preview.materialRelation || source.materialRelation
   return {
     ...source,
+    ...(relation ? { materialRelation: relation } : {}),
     supplierId: purchase.supplierId,
     supplierName: purchase.supplierName,
     priority: item.priority,
@@ -677,6 +770,7 @@ function applyScheme(
       coveredQuantity: preview.coveredQuantity,
       remainingQuantity: preview.remainingQuantity,
       message: preview.message,
+      materialRelation: relation,
     },
   }
 }
@@ -726,7 +820,7 @@ async function refreshContext(row: PlanRow) {
   contextVersions.set(row, v)
   row.contextLoading = true
   try {
-    const r = await getPlanMaterial(row.materialId!)
+    const r = await getPlanMaterial(row.materialId!, row.demandQuantity)
     if (disposed || contextVersions.get(row) !== v || !planRows.value.includes(row)) return
     const d = r.data
     const previousUnit = row.unit
@@ -747,6 +841,10 @@ async function refreshContext(row: PlanRow) {
       contextError: '',
       ...(!row.procurement ? { supplierId: d.supplierId, supplierName: d.supplierName } : {}),
     })
+    const loadedRelation = d.bomRelation || d.materialRelation
+    if (loadedRelation && !row.materialRelation) row.materialRelation = loadedRelation
+    if (!row.demandUnit && row.materialRelation?.sourceUnit)
+      row.demandUnit = row.materialRelation.sourceUnit
     for (const key of ['rollWidthMm', 'rollLengthM', 'pieceWidthMm', 'pieceLengthMm'] as const)
       if (row[key] == null) row[key] = d[key]
   } catch {
@@ -776,8 +874,15 @@ async function loadSuggestions() {
       }
       const qty = s.suggestQuantity == null ? null : Number(s.suggestQuantity)
       const row = baseRow(s)
+      const relation = s.materialRelation as PlanMaterialRelation | undefined
+      const sourceQty =
+        relation?.status === PlanMaterialRelationStatusEnum.OK.value && relation.sourceQuantity != null
+          ? Number(relation.sourceQuantity)
+          : qty
+      if (relation) row.materialRelation = relation
       Object.assign(row, {
-        demandQuantity: qty,
+        demandQuantity: sourceQty,
+        demandUnit: relation?.sourceUnit || undefined,
         purchaseQuantity: qty,
         quantity: qty || 0,
         reason: s.reason || '采购建议',
@@ -806,6 +911,26 @@ function invalidateDraft() {
   draftLoading.value = false
   draftPricing.value = false
   draftPreview.value = undefined
+  purchaseMode.value = 'child'
+}
+async function onPurchaseModeChange(mode: string | number | boolean | undefined) {
+  const source = sourcePlan.value
+  if (!source) return
+  const selected = mode === 'parent' ? 'parent' : 'child'
+  const relation = source.materialRelation
+  const target =
+    selected === 'parent'
+      ? relation?.purchaseMaterialId
+      : relation?.sourceMaterialId ?? source.materialId
+  if (target == null) return
+  await selectMaterial(Number(target), true)
+  if (!draft.value) return
+  const quantity = selected === 'parent' ? relation?.purchaseQuantity : relation?.sourceQuantity
+  if (quantity != null) {
+    draft.value.purchaseQuantity = Number(quantity)
+    draft.value.quantity = Number(quantity)
+    await calculateDraft()
+  }
 }
 function openAdd() {
   invalidateDraft()
@@ -815,29 +940,42 @@ function openAdd() {
   addMaterialId.value = null
   draft.value = undefined
   draftError.value = ''
+  purchaseMode.value = 'child'
   showAddMaterial.value = true
 }
-async function selectMaterial(id: number | null) {
+async function selectMaterial(id: number | null, preserveSource = false) {
   const epoch = ++draftEpoch
   ++pricingVersion
+  const previous = draft.value
   draft.value = undefined
   draftError.value = ''
   if (!id) return
   draftLoading.value = true
   try {
-    const r = await getPlanMaterial(id)
+    const r = await getPlanMaterial(
+      id,
+      preserveSource ? undefined : sourcePlan.value?.demandQuantity
+    )
     if (disposed || epoch !== draftEpoch || !showAddMaterial.value) return
     const row = baseRow(r.data)
     Object.assign(row, r.data)
-    if (editingKey.value && sourcePlan.value)
-      Object.assign(row, {
-        priority: sourcePlan.value.priority,
-        reason: sourcePlan.value.reason,
-        needDate: sourcePlan.value.needDate,
-      })
+    if (r.data.bomRelation) row.materialRelation = r.data.bomRelation
+    if (editingKey.value || preserveSource) {
+      const from = previous || sourcePlan.value
+      if (from)
+        Object.assign(row, {
+          priority: from.priority,
+          reason: from.reason,
+          needDate: from.needDate,
+          supplierId: from.supplierId,
+          supplierName: from.supplierName,
+          purchaseRemark: from.purchaseRemark,
+        })
+    }
     draft.value = row
     const activeDraft = draft.value
-    if (!editingKey.value) sourcePlan.value = clone(row)
+    if (!editingKey.value && !preserveSource) sourcePlan.value = clone(row)
+    if (!preserveSource) purchaseMode.value = 'child'
     await loadReferencePrices([activeDraft])
     if (epoch !== draftEpoch || draft.value !== activeDraft) return
     await calculateDraft()
@@ -874,7 +1012,7 @@ async function openEdit(row: PlanRow) {
   const epoch = ++draftEpoch
   draftLoading.value = true
   try {
-    const r = await getPlanMaterial(purchase.materialId!)
+    const r = await getPlanMaterial(purchase.materialId!, row.demandQuantity)
     if (epoch !== draftEpoch || disposed || !showAddMaterial.value) return
     Object.assign(draft.value!, {
       currentStock: r.data.currentStock,
@@ -888,6 +1026,19 @@ async function openEdit(row: PlanRow) {
         ? { supplierId: r.data.supplierId, supplierName: r.data.supplierName }
         : {}),
     })
+    const loadedRelation = r.data.bomRelation || r.data.materialRelation
+    if (loadedRelation && !sourcePlan.value?.materialRelation) {
+      draft.value!.materialRelation = loadedRelation
+      if (sourcePlan.value) sourcePlan.value.materialRelation = loadedRelation
+    }
+    const relation = sourcePlan.value?.materialRelation
+    purchaseMode.value =
+      relation?.status === PlanMaterialRelationStatusEnum.OK.value &&
+      relation.purchaseMaterialId != null &&
+      relation.purchaseMaterialId !== relation.sourceMaterialId &&
+      purchase.materialId === relation.purchaseMaterialId
+        ? 'parent'
+        : 'child'
     await calculateDraft()
   } catch {
     if (epoch === draftEpoch) {
@@ -1114,11 +1265,15 @@ function buildSeed(group: PlanGroup): PlanOrderSeed {
     urgentFlag: group.urgent,
     items: group.rows.map((row) => {
       const actual = purchaseItem(row)
+      const relation = row.materialRelation
+      const demandCode = relation?.sourceMaterialCode || row.materialCode
+      const demandSpec = relation?.sourceMaterialSpec || row.materialSpec || ''
+      const demandUnit = relation?.sourceUnit || row.demandUnit || row.unit
       return {
         ...actual,
         purchaseRemark: [
           actual.purchaseRemark,
-          `原需求：${row.materialCode} ${row.materialSpec || ''}${row.demandQuantity == null ? '' : '；数量 ' + quantityLabel(row.demandQuantity, row.unit)}`,
+          `原需求：${demandCode} ${demandSpec}${row.demandQuantity == null ? '' : '；数量 ' + quantityLabel(row.demandQuantity, demandUnit)}`,
           `计划来源：${row.reason}${row.needDate ? '；需求日期 ' + row.needDate : ''}`,
           row.procurement?.expectedDeliveryDate
             ? '预计到货：' + row.procurement.expectedDeliveryDate
@@ -1170,12 +1325,17 @@ async function handleOrderSaved(saved?: SavedPurchaseOrder) {
   const covered = orderSources.filter((source) => {
     const actual = purchaseItem(source)
     const item = saved.items.find((i) => i.materialId === actual.materialId)
-    return (
-      item &&
-      actual.materialId === source.materialId &&
-      item.unit === source.unit &&
-      Number(item.quantity) >= Math.max(Number(actual.quantity), Number(source.demandQuantity || 0))
-    )
+    if (!item) return false
+    if (item.unit && actual.unit && item.unit !== actual.unit) return false
+    if (!(Number(item.quantity) >= Number(actual.quantity || 0))) return false
+    const relation = source.materialRelation
+    if (relation?.status === PlanMaterialRelationStatusEnum.OK.value) {
+      return (
+        source.procurement?.remainingQuantity != null &&
+        Number(source.procurement.remainingQuantity) <= 0
+      )
+    }
+    return actual.materialId === source.materialId && item.unit === source.unit
   })
   const coveredKeys = new Set(covered.map((r) => r.key))
   for (const row of planRows.value)
@@ -1268,6 +1428,7 @@ function exportRows() {
       剩余缺口: r.procurement?.remainingQuantity ?? '待确认',
       需求日期: r.needDate || '',
       来源: r.reason,
+      材料关系: relationText(r.materialRelation),
       采购说明: actual.purchaseRemark || '',
       优先级: priorityLabel(r.priority),
       已关联订单: r.linkedOrderNo || '',
@@ -1331,6 +1492,18 @@ onBeforeUnmount(() => {
   margin-bottom: 20px;
 }
 .purchase-plan small {
+  color: var(--el-text-color-secondary);
+}
+.bom-relation {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--el-text-color-secondary);
+}
+.relation-hint {
+  width: 100%;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.7;
   color: var(--el-text-color-secondary);
 }
 </style>

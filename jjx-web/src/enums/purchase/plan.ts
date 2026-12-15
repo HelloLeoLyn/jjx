@@ -13,3 +13,13 @@ export const PurchasePlanSchemeStatusEnum = createNamedEnum(
   },
   { type: 'info' }
 )
+
+/** 需求物料 ← 制造 BOM ← 可采购物料的展开状态；异常时保持待确认。 */
+export const PlanMaterialRelationStatusEnum = createNamedEnum(
+  {
+    OK: { value: 'OK', label: '已按 BOM 展开', tagProps: { type: 'success' } },
+    MISSING_BOM: { value: 'MISSING_BOM', label: '缺 BOM', tagProps: { type: 'warning' } },
+    AMBIGUOUS: { value: 'AMBIGUOUS', label: '多来源待确认', tagProps: { type: 'warning' } },
+  },
+  { type: 'info' }
+)

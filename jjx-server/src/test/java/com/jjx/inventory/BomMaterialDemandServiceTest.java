@@ -92,6 +92,30 @@ class BomMaterialDemandServiceTest {
         var parent=shared();when(items.selectList(any())).thenReturn(List.of(ratio(2,"PCS","1","1")));
         var d=service.newDemand(true);d.add(List.of(parent,parent),bd("3"));d.requireComplete();eq("1",d.rounded().get(2L));
     }
+    @Test void multipleEligibleBomsWithoutUniqueCurrentStayPending() {
+        material(1,"PCS");
+        var a=new EngineeringBom();a.setBomId(10L);a.setOutputType("MATERIAL");a.setOutputId(1L);
+        a.setApproveStatus(ProductEnums.BomStatus.APPROVED.getValue());a.setIsCurrent(false);
+        var b=new EngineeringBom();b.setBomId(11L);b.setOutputType("MATERIAL");b.setOutputId(1L);
+        b.setApproveStatus(ProductEnums.BomStatus.APPROVED.getValue());b.setIsCurrent(false);
+        when(boms.selectList(any())).thenReturn(List.of(a,b));
+        var expansion=service.expandMaterial(1L,BigDecimal.ONE);
+        assertEquals(BomMaterialDemandService.ExpansionStatus.PENDING,expansion.status());
+        assertTrue(expansion.leaves().isEmpty());
+        assertTrue(expansion.message().contains("多个有效制造 BOM"));
+    }
+    @Test void makeWithoutSubBomIsNotSilentlyTreatedAsBuy() {
+        material(1,"PCS");
+        var bom=new EngineeringBom();bom.setBomId(10L);bom.setOutputType("MATERIAL");bom.setOutputId(1L);
+        bom.setApproveStatus(ProductEnums.BomStatus.APPROVED.getValue());bom.setIsCurrent(true);
+        when(boms.selectList(any())).thenReturn(List.of(bom));
+        var make=new EngineeringBomItem();make.setItemId(1L);make.setBomId(10L);make.setMaterialId(1L);
+        make.setMaterialCode("M1");make.setMaterialName("M1");make.setUnit("PCS");make.setSourceType("make");
+        when(items.selectList(any())).thenReturn(List.of(make));
+        var expansion=service.expandMaterial(1L,BigDecimal.ONE);
+        assertEquals(BomMaterialDemandService.ExpansionStatus.PENDING,expansion.status());
+        assertTrue(expansion.leaves().isEmpty());
+    }
     @Test void cycleReportsIssueInsteadOfProcurementDemand() {
         var parent=shared();when(items.selectList(any())).thenReturn(List.of(parent));var d=service.newDemand(true);
         d.add(List.of(parent),bd("3"));assertThrows(BusinessException.class,d::requireComplete);assertTrue(d.rounded().isEmpty());

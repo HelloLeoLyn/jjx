@@ -6,8 +6,20 @@ import com.jjx.inventory.domain.InventoryStock;
 import com.jjx.inventory.mapper.InventoryAlertLogMapper;
 import com.jjx.inventory.mapper.InventoryMaterialMapper;
 import com.jjx.inventory.mapper.InventoryStockMapper;
+import com.jjx.sales.mapper.OrderMapper;
+import com.jjx.sales.mapper.SalesOrderProductMapper;
+import com.jjx.sales.mapper.SalesSampleBomMapper;
+import com.jjx.sales.mapper.SalesSampleOrderMapper;
+import com.jjx.product.mapper.EngineeringBomMapper;
+import com.jjx.product.mapper.EngineeringBomItemMapper;
 import com.jjx.purchase.mapper.PurchaseOrderItemMapper;
 import com.jjx.inventory.service.impl.InventoryAlertServiceImpl;
+import com.jjx.inventory.domain.InventoryMaterial;
+import com.jjx.engineering.domain.entity.EngineeringBom;
+import com.jjx.engineering.domain.entity.EngineeringBomItem;
+import com.jjx.sales.domain.entity.SalesOrder;
+import com.jjx.sales.domain.entity.SalesSampleBom;
+import com.jjx.sales.domain.entity.SalesSampleOrder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -35,6 +47,12 @@ class InventoryAlertPurchaseSuggestionsTest {
     @Mock InventoryMaterialMapper materialMapper;
     @Mock InventoryStockMapper stockMapper;
     @Mock PurchaseOrderItemMapper purchaseOrderItemMapper;
+    @Mock OrderMapper orderMapper;
+    @Mock SalesOrderProductMapper orderProductMapper;
+    @Mock SalesSampleBomMapper sampleBomMapper;
+    @Mock SalesSampleOrderMapper sampleOrderMapper;
+    @Mock EngineeringBomMapper bomMapper;
+    @Mock EngineeringBomItemMapper bomItemMapper;
     @InjectMocks InventoryAlertServiceImpl service;
     JdbcTemplate jdbc;
     @BeforeEach void setup() throws Exception {
@@ -115,6 +133,45 @@ class InventoryAlertPurchaseSuggestionsTest {
         assertEquals("多单汇总缺料，建议补货", row.get("reason"));
         assertEquals(1.25, row.get("suggestQuantity"));
     }
+    @Test void sampleShortageSuggestionCarriesBomRelationWithoutReplacingAlertMaterial() {
+        var order = new SalesOrder(); order.setOrderId(7L); order.setOrderNo("SP7");
+        when(orderMapper.selectOne(any())).thenReturn(order);
+        var sample = new SalesSampleOrder(); sample.setOrderId(7L); sample.setSampleRound(1); sample.setSampleQty(1);
+        when(sampleOrderMapper.selectByOrderId(7L)).thenReturn(sample);
+        var row = new SalesSampleBom(); row.setOrderId(7L); row.setRoundNo(1); row.setMaterialId(1988L);
+        row.setBaseQty(BigDecimal.ONE); row.setModuleQty(new BigDecimal("2")); row.setQuantity(new BigDecimal("0.5"));
+        when(sampleBomMapper.selectList(any())).thenReturn(List.of(row));
+        var source = new InventoryMaterial(); source.setMaterialId(1988L); source.setMaterialCode("RM000001");
+        source.setMaterialName("PET200"); source.setSpecification("200*80mm"); source.setUnit("PCS");
+        when(materialMapper.selectById(1988L)).thenReturn(source);
+        var target = new InventoryMaterial(); target.setMaterialId(1989L); target.setMaterialCode("RM000002");
+        target.setMaterialName("PET200"); target.setSpecification("200mm"); target.setUnit("㎡");
+        when(materialMapper.selectById(1989L)).thenReturn(target);
+        var bom4 = new EngineeringBom(); bom4.setBomId(4L); bom4.setBomCode("RM000001-MFG");
+        bom4.setVersion("V1.0"); bom4.setBomVersion("V1.0"); bom4.setOutputType("MATERIAL"); bom4.setOutputId(1988L);
+        bom4.setApproveStatus(3); bom4.setIsCurrent(false);
+        when(bomMapper.selectList(any())).thenReturn(List.of(bom4));
+        var child = new EngineeringBomItem(); child.setItemId(4L); child.setBomId(4L); child.setMaterialId(1989L);
+        child.setMaterialCode("RM000002"); child.setMaterialName("PET200"); child.setUnit("㎡");
+        child.setQuantity(new BigDecimal("0.016")); child.setSourceType("buy");
+        when(bomItemMapper.selectList(any())).thenReturn(List.of(child));
+        seed(1, 1989, "RM000002", "sample_shortage", "SP7", 0, "建议补货 0.008");
+        var rows = service.generatePurchaseSuggestions();
+        assertEquals(1, rows.size());
+        var suggestion = rows.get(0);
+        assertEquals("RM000002", suggestion.get("materialCode"));
+        var relation = (java.util.Map<String, Object>) suggestion.get("materialRelation");
+        assertNotNull(relation);
+        assertEquals("OK", relation.get("status"));
+        assertEquals(1988L, relation.get("sourceMaterialId"));
+        assertEquals("RM000001", relation.get("sourceMaterialCode"));
+        assertEquals(0, new BigDecimal("0.5").compareTo((BigDecimal) relation.get("sourceQuantity")));
+        assertEquals(1989L, relation.get("purchaseMaterialId"));
+        assertEquals("V1.0", relation.get("bomVersion"));
+        assertEquals("已批准", relation.get("bomApproveStatusLabel"));
+        assertEquals(0, new BigDecimal("0.016").compareTo((BigDecimal) relation.get("conversionQuantity")));
+    }
+
     @ParameterizedTest @ValueSource(ints = {3, 10})
     void lowStockCalculationIsPreservedWhenMerging(int gap) {
         var stock = new InventoryStock();

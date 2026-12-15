@@ -26,7 +26,144 @@ public final class BomMaterialDemandService {
     private final EngineeringBomMapper boms;
     private final EngineeringBomItemMapper items;
 
+    /** 需求物料按显式制造关系展开后的状态；缺 BOM/歧义/环都不猜，保持待确认。 */
+    public enum ExpansionStatus { OK, NOT_MAKE, PENDING }
+
+    /** 一个可采购物料及其在本轮需求下的数量、以及每 1 个需求物料的换算数量。 */
+    public record Leaf(Long materialId, String materialCode, String materialName,
+                       String specification, String unit, BigDecimal quantity,
+                       BigDecimal unitQuantity) {}
+
+    /** 需求物料 → 制造 BOM → 可采购物料；bom* 是本次实际采用的下层制造 BOM。 */
+    public record Expansion(ExpansionStatus status, Long sourceMaterialId, String sourceMaterialCode,
+                            String sourceMaterialName, String sourceMaterialSpec, String sourceUnit,
+                            BigDecimal sourceQuantity, Long bomId, String bomCode, String bomVersion,
+                            Integer bomApproveStatus, List<Leaf> leaves, String message) {
+        public boolean ok() { return status == ExpansionStatus.OK; }
+    }
+
     public Demand newDemand(boolean expandManufacturing) { return new Demand(expandManufacturing); }
+
+    /**
+     * 按物料身份定位其显式制造 BOM 后展开到可采购层。
+     * 只有审批通过且在有效期内的制造 BOM 可用；多条候选先取唯一当前版本，仍不唯一则待确认。
+     * 物料没有制造 BOM 时按外购物料处理，不凭名称、面积或相似规格替代。
+     */
+    public Expansion expandMaterial(Long materialId, BigDecimal quantity) {
+        if (materialId == null) throw new BusinessException("需求物料不能为空");
+        InventoryMaterial source = materials.selectById(materialId);
+        if (source == null) throw new BusinessException("需求物料档案不存在，不能按 BOM 展开");
+        if (quantity == null || quantity.signum() < 0) throw new BusinessException("需求数量不能为负或为空");
+        List<EngineeringBom> all = boms.selectList(new LambdaQueryWrapper<EngineeringBom>()
+                .eq(EngineeringBom::getOutputType, "MATERIAL")
+                .eq(EngineeringBom::getOutputId, materialId));
+        if (all == null || all.isEmpty()) return direct(source, quantity);
+        LocalDate today = LocalDate.now();
+        Integer approved = ProductEnums.BomStatus.APPROVED.getValue();
+        List<EngineeringBom> eligible = all.stream()
+                .filter(b -> BomVersionRules.isEligible(b.getApproveStatus(), b.getEffectiveDate(),
+                        b.getExpiryDate(), today, approved))
+                .toList();
+        if (eligible.isEmpty()) {
+            return pending(source, quantity, null,
+                    "缺 BOM：物料[" + source.getMaterialCode() + "]的下层制造 BOM 未批准或已失效，保持待确认");
+        }
+        EngineeringBom chosen;
+        if (eligible.size() == 1) {
+            chosen = eligible.get(0);
+        } else {
+            List<EngineeringBom> current = eligible.stream()
+                    .filter(b -> Boolean.TRUE.equals(b.getIsCurrent())).toList();
+            if (current.size() != 1) {
+                return pending(source, quantity, null,
+                        "物料[" + source.getMaterialCode() + "]存在多个有效制造 BOM，无法确定唯一方案，保持待确认");
+            }
+            chosen = current.get(0);
+        }
+        return expandBom(source, chosen, quantity);
+    }
+
+    /** 显式 sub_bom_id 的下层制造方案：产出身份、批准与有效期沿用既有规则。 */
+    public Expansion expandSubBom(Long bomId, Long materialId, BigDecimal quantity) {
+        InventoryMaterial source = materialId == null ? null : materials.selectById(materialId);
+        if (source == null) return new Expansion(ExpansionStatus.PENDING, materialId, null, null, null, null,
+                quantity, bomId, null, null, null, List.of(), "需求物料档案不存在，不能按 BOM 展开");
+        if (bomId == null) return pending(source, quantity, null, "缺 BOM：自制件未配置下层制造 BOM，保持待确认");
+        EngineeringBom bom = boms.selectById(bomId);
+        if (bom == null) return pending(source, quantity, null, "缺 BOM：下层制造 BOM 不存在，保持待确认");
+        if (!"MATERIAL".equalsIgnoreCase(bom.getOutputType())
+                || !Objects.equals(bom.getOutputId(), materialId)) {
+            return pending(source, quantity, bom, "下层制造 BOM 产出身份与需求物料不一致，保持待确认");
+        }
+        if (!BomVersionRules.isEligible(bom.getApproveStatus(), bom.getEffectiveDate(), bom.getExpiryDate(),
+                LocalDate.now(), ProductEnums.BomStatus.APPROVED.getValue())) {
+            return pending(source, quantity, bom, "缺 BOM：下层制造 BOM 未批准或已失效，保持待确认");
+        }
+        return expandBom(source, bom, quantity);
+    }
+
+    private Expansion expandBom(InventoryMaterial source, EngineeringBom bom, BigDecimal quantity) {
+        List<EngineeringBomItem> children = items.selectList(new LambdaQueryWrapper<EngineeringBomItem>()
+                .eq(EngineeringBomItem::getBomId, bom.getBomId()));
+        if (children == null || children.isEmpty()) {
+            return pending(source, quantity, bom, "缺 BOM：制造 BOM 没有投入明细，保持待确认");
+        }
+        Demand demand = new Demand(true);
+        demand.add(children, quantity);
+        if (!demand.issues().isEmpty()) {
+            return pending(source, quantity, bom, issueMessage(demand));
+        }
+        Map<Long, BigDecimal> totals = demand.rounded();
+        if (totals.isEmpty()) {
+            return pending(source, quantity, bom, "制造 BOM 未展开到可采购物料（无 buy 层），保持待确认");
+        }
+        Map<Long, BigDecimal> unitTotals;
+        if (quantity.compareTo(BigDecimal.ONE) == 0) {
+            unitTotals = totals;
+        } else {
+            Demand unit = new Demand(true);
+            unit.add(children, BigDecimal.ONE);
+            if (!unit.issues().isEmpty()) return pending(source, quantity, bom, issueMessage(unit));
+            unitTotals = unit.rounded();
+        }
+        List<Leaf> leaves = new ArrayList<>();
+        for (Map.Entry<Long, BigDecimal> entry : totals.entrySet()) {
+            InventoryMaterial archive = materials.selectById(entry.getKey());
+            if (archive == null) {
+                return pending(source, quantity, bom, "展开物料档案不存在，不能沿用旧ID推定单位");
+            }
+            leaves.add(new Leaf(archive.getMaterialId(), archive.getMaterialCode(), archive.getMaterialName(),
+                    archive.getSpecification(), archive.getUnit(), entry.getValue(),
+                    unitTotals.getOrDefault(entry.getKey(), BigDecimal.ZERO)));
+        }
+        return new Expansion(ExpansionStatus.OK, source.getMaterialId(), source.getMaterialCode(),
+                source.getMaterialName(), source.getSpecification(), source.getUnit(), quantity,
+                bom.getBomId(), bom.getBomCode(),
+                bom.getVersion() != null && !bom.getVersion().isBlank() ? bom.getVersion() : bom.getBomVersion(),
+                bom.getApproveStatus(), List.copyOf(leaves), "按制造 BOM 展开");
+    }
+
+    private Expansion direct(InventoryMaterial source, BigDecimal quantity) {
+        Leaf leaf = new Leaf(source.getMaterialId(), source.getMaterialCode(), source.getMaterialName(),
+                source.getSpecification(), source.getUnit(), quantity, BigDecimal.ONE);
+        return new Expansion(ExpansionStatus.NOT_MAKE, source.getMaterialId(), source.getMaterialCode(),
+                source.getMaterialName(), source.getSpecification(), source.getUnit(), quantity,
+                null, null, null, null, List.of(leaf), "外购物料，直接按原需求处理");
+    }
+
+    private Expansion pending(InventoryMaterial source, BigDecimal quantity, EngineeringBom bom, String message) {
+        return new Expansion(ExpansionStatus.PENDING, source.getMaterialId(), source.getMaterialCode(),
+                source.getMaterialName(), source.getSpecification(), source.getUnit(), quantity,
+                bom == null ? null : bom.getBomId(), bom == null ? null : bom.getBomCode(),
+                bom == null ? null : (bom.getVersion() != null && !bom.getVersion().isBlank()
+                        ? bom.getVersion() : bom.getBomVersion()),
+                bom == null ? null : bom.getApproveStatus(), List.of(), message);
+    }
+
+    private String issueMessage(Demand demand) {
+        return demand.issues().stream().map(issue -> String.valueOf(issue.get("message")))
+                .distinct().collect(java.util.stream.Collectors.joining("；"));
+    }
 
     public final class Demand {
         private final boolean expand;
@@ -50,7 +187,10 @@ public final class BomMaterialDemandService {
                 try {
                     InventoryMaterial archive = archive(row.getMaterialId(), location);
                     ExactQuantity amount = amount(row, archive, output, location);
-                    if (expand && "make".equalsIgnoreCase(row.getSourceType()) && row.getSubBomId() != null) {
+                    if (expand && "make".equalsIgnoreCase(row.getSourceType())) {
+                        if (row.getSubBomId() == null) {
+                            throw new BusinessException("自制件未配置下层制造 BOM（缺 BOM）");
+                        }
                         Long id = row.getSubBomId();
                         EngineeringBom sub = boms.selectById(id);
                         if (sub == null || !"MATERIAL".equals(sub.getOutputType())
