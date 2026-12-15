@@ -81,7 +81,7 @@ public class FilmVersionQuery {
     }
     public List<Map<String,Object>> styles(List<Long> ids) {
         return jdbc.queryForList("SELECT style_id AS styleId,style_no AS styleNo,name,product_id AS productId,"
-                + "color_no AS colorNo,print_side AS printSide,finish,mesh,image_file_id AS imageFileId,status,"
+                + "color_no AS colorNo,print_side AS printSide, print_options AS printOptions,finish,mesh,image_file_id AS imageFileId,status,"
                 + "lock_version AS revision FROM style WHERE style_id IN (" + FilmQuery.marks(ids.size()) + ") ORDER BY style_id FOR SHARE",
                 ids.toArray());
     }

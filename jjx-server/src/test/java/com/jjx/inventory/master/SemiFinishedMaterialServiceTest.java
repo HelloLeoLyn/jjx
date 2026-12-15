@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.jjx.common.exception.BusinessException;
+import com.jjx.common.enums.StatusEnum;
 import com.jjx.inventory.domain.InventoryMaterial;
 import com.jjx.inventory.domain.InventoryMaterialCategory;
 import com.jjx.inventory.domain.InventoryWarehouse;
@@ -94,6 +95,7 @@ class SemiFinishedMaterialServiceTest {
         existing.setMaterialId(88L);
         existing.setMaterialCode("SFG-GF-187-101");
         existing.setMaterialName("GF-187 面板");
+        existing.setStatus(StatusEnum.NORMAL.getCode());
         when(materialMapper.selectOne(any())).thenReturn(existing);
 
         SemiFinishedMaterialService.EnsureResult result = service.ensure(7L, List.of(101L));
@@ -107,6 +109,23 @@ class SemiFinishedMaterialServiceTest {
     void rejectsDisabledProject() {
         stubCommon(process(101L, "SP-101", "面板", 0));
         assertThrows(BusinessException.class, () -> service.ensure(7L, List.of(101L)));
+    }
+
+    @Test
+    void rejectsDisabledExistingMaterialBeforeAnyInboundReferenceCanBeCreated() {
+        stubCommon(process(101L, "SP-101", "面板", 1));
+        InventoryMaterial existing = new InventoryMaterial();
+        existing.setMaterialId(88L);
+        existing.setMaterialCode("SFG-GF-187-101");
+        existing.setStatus(StatusEnum.DISABLE.getCode());
+        when(materialMapper.selectOne(any())).thenReturn(existing);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.ensure(7L, List.of(101L)));
+
+        assertTrue(error.getMessage().contains("启用后再入库"));
+        verify(materialMapper, never()).insert(any(InventoryMaterial.class));
+        org.mockito.Mockito.verifyNoInteractions(categoryMapper, warehouseMapper);
     }
 
     @Test

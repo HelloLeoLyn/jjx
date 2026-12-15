@@ -402,4 +402,41 @@ class FilmDraftMysqlTest {
         assertEquals(2, count("film_style_current"));
         assertEquals(v1, currentVersionId());
     }
+    @Test
+    void printRequirementsPersistFreezeAndOnlyChangedRowSwitchesVersion() throws Exception {
+        seed();
+        long previous = currentVersionId();
+        var previousSnapshot = db.queryForObject("SELECT content_snapshot FROM film_version WHERE version_id=?", String.class, previous);
+        var opened = ensure();
+        var rows = publishedRows();
+        var first = rows.getFirst();
+        String options = "{\"direction\":\"反印\",\"tags\":[\"打底\",\"遮光\"]}";
+        rows.set(0, new FilmCommands.DraftStyle(first.styleId(), first.name(), first.colorNo(), first.inkNo(),
+            first.printSide(), first.finish(), first.mesh(), options));
+        var saved = save(((Number)opened.get("revision")).intValue(), rows, List.of(), List.of());
+        assertEquals(options, ((JsonNode)saved.get("styles")).get(0).path("printOptions").asText());
+        assertNull(db.queryForObject("SELECT print_options FROM style WHERE style_id=?", String.class, first.styleId()));
+        var published = publish(((Number)saved.get("revision")).intValue());
+        assertEquals(1, published.get("changedRowCount"));
+        assertEquals(options, FilmPrintOptions.normalize(db.queryForObject("SELECT print_options FROM style WHERE style_id=?", String.class, first.styleId())));
+        assertEquals(previousSnapshot, db.queryForObject("SELECT content_snapshot FROM film_version WHERE version_id=?", String.class, previous));
+        assertEquals(((Number)published.get("versionId")).longValue(), pointers().get(first.styleId()));
+        assertEquals(previous, pointers().get(rows.get(1).styleId()));
+        var frozen = tx.execute(status -> versionService.freezeCurrent(1L, List.of(first.styleId())));
+        assertEquals(options, frozen.path("styles").get(0).path("printOptions").asText());
+    }
+
+    @Test
+    void initialArchiveStoresPrintRequirementsAndNoteInV1() {
+        String options = "{\"direction\":\"反印\",\"tags\":[\"遮光\"]}";
+        var row = new FilmCommands.StyleRow(null, "遮光层", "客户色-A", null, "丝印", "注意套位", 300, options);
+        tx.execute(status -> archiveService.create(new FilmCommands.ProductArchive(1L, "菲林", List.of(row)),
+            design(), List.of(image("a.png")), List.of(0)));
+        long id = db.queryForObject("SELECT style_id FROM style", Long.class);
+        assertEquals(options, FilmPrintOptions.normalize(db.queryForObject("SELECT print_options FROM style WHERE style_id=?", String.class, id)));
+        var frozen = tx.execute(status -> versionService.freezeCurrent(1L, List.of(id)));
+        assertEquals(options, FilmPrintOptions.normalize(frozen.path("styles").get(0).path("printOptions").asText()));
+        assertEquals("注意套位", frozen.path("styles").get(0).path("finish").asText());
+    }
+
 }

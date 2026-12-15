@@ -64,8 +64,9 @@ public class FilmProductArchiveService {
                 required(row.name(), 200, "色版名称");
                 required(row.colorNo(), 100, "色号");
                 optional(row.inkNo(), 200, "油墨");
-                optional(row.printSide(), 10, "印法");
-                optional(row.finish(), 100, "表面效果");
+                optional(row.printSide(), 10, "印刷方式");
+                FilmPrintOptions.normalize(row.printOptions());
+                optional(row.finish(), 100, "色版备注");
                 check(row.mesh() == null || row.mesh() > 0, "目数必须大于 0");
                 check(rowImages.containsKey(index), "第 " + (index + 1) + " 个色版行没有上传图案");
             }
@@ -97,8 +98,9 @@ public class FilmProductArchiveService {
                 String styleNo = numbers.generateBusinessNumberByType("PRINT_STYLE", "ST-", "yyMM'-'", 4);
                 styleId = repository.createStyle(productId, styleNo, required(row.name(), 200, "色版名称"),
                         required(row.colorNo(), 100, "色号"), optional(row.inkNo(), 200, "油墨"),
-                        optional(row.printSide(), 10, "印法"), optional(row.finish(), 100, "表面效果"),
+                        optional(row.printSide(), 10, "印法"), optional(row.finish(), 100, "色版备注"),
                         row.mesh(), user);
+                repository.setPrintOptions(styleId, FilmPrintOptions.normalize(row.printOptions()));
                 createdStyleIds.add(styleId);
                 pendingImages.put(styleId, rowImages.get(index));
             }

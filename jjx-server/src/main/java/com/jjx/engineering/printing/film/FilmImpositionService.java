@@ -314,7 +314,7 @@ public class FilmImpositionService {
             var sourceFilm = frozen.path("sourceFilm");
             var line = new LinkedHashMap<String, Object>();
             line.put("lineId", row.get("lineId"));
-            for (String key : List.of("styleId", "styleNo", "name", "colorNo", "printSide", "finish", "mesh"))
+            for (String key : List.of("styleId", "styleNo", "name", "colorNo", "printSide","printOptions", "finish", "mesh"))
                 line.put(key, style.path(key).isMissingNode() ? null : value(style.path(key)));
             line.put("inkColor", Objects.toString(line.get("colorNo"), ""));
             line.put("productId", row.get("productId"));

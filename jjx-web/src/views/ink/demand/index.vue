@@ -78,7 +78,7 @@
         /></el-table>
       </el-tab-pane>
     </el-tabs>
-    <AppDialog v-model="creating" title="新建油墨需求" width="700px" :close-on-click-modal="false">
+    <AppDialog v-model="creating" title="新建油墨需求" width="1000px" :close-on-click-modal="false">
       <el-form label-width="110px">
         <el-form-item label="来源"
           ><EnumSelect
@@ -111,29 +111,41 @@
           type="info"
           :closable="false"
         />
-        <el-table :data="form.lines">
-          <el-table-column label="色号" min-width="240"
-            ><template #default="{ row }"
-              ><span v-if="isOrder">{{ row.colorNo }}</span
-              ><ColorCodePicker v-else v-model="row.colorNo" /></template
-          ></el-table-column>
-          <el-table-column label="需求量(g)" width="180"
-            ><template #default="{ row }"
-              ><el-input-number
-                v-model="row.grams"
-                :min="0.001"
-                :precision="3"
-                :controls="false" /></template
-          ></el-table-column>
-          <el-table-column v-if="!isOrder" label="操作" width="70"
-            ><template #default="{ $index }"
-              ><el-button link @click="form.lines.splice($index, 1)">删除</el-button></template
-            ></el-table-column
-          >
-        </el-table>
-        <el-button v-if="!isOrder" @click="form.lines.push({ colorNo: '', grams: 0 })"
-          >增加色号</el-button
-        >
+        <el-form-item>
+          <el-table :data="form.lines" border>
+            <el-table-column label="色号" min-width="240">
+              <template #header
+                >色号
+                <el-button
+                  v-if="!isOrder"
+                  type="primary"
+                  text
+                  @click="form.lines.push({ colorNo: '', grams: 0 })"
+                  ><el-icon class="el-icon--right"><Plus /></el-icon>增加色号</el-button
+                >
+              </template>
+              <template #default="{ row }"
+                ><span v-if="isOrder">{{ row.colorNo }}</span
+                ><ColorCodePicker v-else v-model="row.colorNo" /></template
+            ></el-table-column>
+            <el-table-column label="需求量(g)" width="180"
+              ><template #default="{ row }"
+                ><el-input-number
+                  v-model="row.grams"
+                  :min="0.001"
+                  :precision="3"
+                  :controls="false" /></template
+            ></el-table-column>
+            <el-table-column v-if="!isOrder" label="操作" width="70"
+              ><template #default="{ $index }"
+                ><el-button link @click="form.lines.splice($index, 1)" type="danger"
+                  >删除</el-button
+                ></template
+              ></el-table-column
+            >
+          </el-table>
+        </el-form-item>
+
         <el-form-item label="备注"
           ><el-input v-model="form.remark" type="textarea" maxlength="500"
         /></el-form-item>
@@ -159,7 +171,12 @@
           <el-table-column type="expand">
             <template #default="{ row }">
               <div class="allocation-detail">
-                <el-table v-if="row.allocations?.length" :data="row.allocations" size="small" border>
+                <el-table
+                  v-if="row.allocations?.length"
+                  :data="row.allocations"
+                  size="small"
+                  border
+                >
                   <el-table-column label="调配单/罐" min-width="150">
                     <template #default="{ row: allocation }">
                       {{ allocation.batchNo || '-' }} · {{ allocation.tankNo || '-' }}
@@ -174,10 +191,14 @@
                     </template>
                   </el-table-column>
                   <el-table-column label="领用流水" width="110">
-                    <template #default="{ row: allocation }">{{ allocation.ledgerId || '-' }}</template>
+                    <template #default="{ row: allocation }">{{
+                      allocation.ledgerId || '-'
+                    }}</template>
                   </el-table-column>
                   <el-table-column label="过账时间" width="180">
-                    <template #default="{ row: allocation }">{{ allocation.postedTime || '-' }}</template>
+                    <template #default="{ row: allocation }">{{
+                      allocation.postedTime || '-'
+                    }}</template>
                   </el-table-column>
                   <el-table-column label="红冲" width="80">
                     <template #default="{ row: allocation }">

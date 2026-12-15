@@ -83,10 +83,10 @@
             <el-table-column label="色号" width="100">
               <template #default="{ row }">{{ row.colorNo || '—' }}</template>
             </el-table-column>
-            <el-table-column label="印法" width="86">
-              <template #default="{ row }">{{ row.printSide || '—' }}</template>
+            <el-table-column label="印法 / 要求" min-width="140">
+              <template #default="{ row }">{{ printDescription(row) }}</template>
             </el-table-column>
-            <el-table-column label="表面效果" width="100">
+            <el-table-column label="色版备注" width="100">
               <template #default="{ row }">{{ row.finish || '—' }}</template>
             </el-table-column>
             <el-table-column label="目数" width="76" align="center">
@@ -143,8 +143,8 @@
           <el-descriptions-item label="色版号">{{ drawerStyle.styleNo }}</el-descriptions-item>
           <el-descriptions-item label="名称">{{ drawerStyle.name || '—' }}</el-descriptions-item>
           <el-descriptions-item label="色号">{{ drawerStyle.colorNo || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="印法">{{ drawerStyle.printSide || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="表面效果">{{ drawerStyle.finish || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="印法">{{ printDescription(drawerStyle) }}</el-descriptions-item>
+          <el-descriptions-item label="色版备注">{{ drawerStyle.finish || '—' }}</el-descriptions-item>
           <el-descriptions-item label="目数">{{ drawerStyle.mesh || '—' }}</el-descriptions-item>
           <el-descriptions-item label="状态">
             <el-tag size="small" :type="styleStateEnum.getTagProps(drawerStyle.status).type">
@@ -294,7 +294,6 @@
             @crop="openCrop"
             @remove-image="removeStyleImage"
             @color-change="loadInkHistory"
-            @ink="applyInk"
           />
           <div class="create-add-row">
             <el-button size="large" :disabled="!!selectedArchivedProduct" @click="addStyleRow">+ 加一行</el-button>
@@ -349,7 +348,6 @@
             @crop="openCrop"
             @remove-image="removeEditImage"
             @color-change="loadInkHistory"
-            @ink="applyInk"
           />
           <div class="create-add-row">
             <el-button size="large" :disabled="editSaving" @click="addEditRow">+ 加一行</el-button>
@@ -412,6 +410,7 @@
 </template>
 
 <script setup lang="ts">
+import { printDescription } from '@/utils/printRequirements'
 import '../components/filmFormControls.css'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -444,6 +443,7 @@ interface LedgerStyle {
   colorNo?: string | null
   inkNo?: string | null
   printSide?: string | null
+  printOptions?: string | null
   finish?: string | null
   mesh?: number | null
   status: string
@@ -808,7 +808,7 @@ function copyRow(row: FilmDraftStyle) {
   })
 }
 
-/** 历史油墨：按色号精确取最近 5 条；只展示与一键填入，空色号不发请求、无记录不报错。 */
+/** 历史油墨：按色号精确取最近 5 条；只读参考，不回填油墨；空色号不发请求、无记录不报错。 */
 const inkRequestSeq = new Map<number, number>()
 
 async function loadInkHistory(row: FilmDraftStyle) {
@@ -830,9 +830,6 @@ async function loadInkHistory(row: FilmDraftStyle) {
   }
 }
 
-function applyInk(row: FilmDraftStyle, inkNo: string) {
-  row.inkNo = inkNo || ''
-}
 
 /* 任务码 dev-20261208-132：删除某行色版图片（操作列删除或缩略图右上角 ×），
    清空该行 imageFileId 与本地图案，批量分配记录一并失效，提示后由用户重新上传。 */
@@ -909,7 +906,8 @@ async function pickStyles(picked: FilmStyleLibraryRow[]) {
       name: source.name || '',
       colorNo: source.colorNo || '',
       inkNo: source.inkNo || '',
-      printMethod: source.printSide || '丝印',
+      printMethod: source.printSide || '',
+      printOptions: source.printOptions,
       surface: source.finish || '',
       mesh: Number(source.mesh) > 0 ? Number(source.mesh) : 300,
       image: '',
@@ -982,6 +980,7 @@ async function submitCreate() {
         colorNo: row.colorNo.trim(),
         inkNo: row.inkNo?.trim() || undefined,
         printSide: row.printMethod || undefined,
+        printOptions: row.printOptions || undefined,
         finish: row.surface.trim() || undefined,
         mesh: Number(row.mesh) > 0 ? Number(row.mesh) : undefined,
       })),
@@ -1033,7 +1032,8 @@ function editRowFromDraft(style: any): EditRow {
     name: style.name || '',
     colorNo: style.colorNo || '',
     inkNo: style.inkNo || '',
-    printMethod: style.printSide || '丝印',
+    printMethod: style.printSide || '',
+    printOptions: style.printOptions,
     surface: style.finish || '',
     mesh: Number(style.mesh) || 0,
     image,
@@ -1121,6 +1121,7 @@ async function persistDraft() {
       colorNo: row.colorNo.trim(),
       inkNo: row.inkNo?.trim() || undefined,
       printSide: row.printMethod || undefined,
+        printOptions: row.printOptions || undefined,
       finish: row.surface.trim() || undefined,
       mesh: Number(row.mesh) > 0 ? Number(row.mesh) : undefined,
     })),

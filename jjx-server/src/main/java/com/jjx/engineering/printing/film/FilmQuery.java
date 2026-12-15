@@ -76,7 +76,7 @@ public class FilmQuery {
             SELECT style_id AS styleId, style_no AS styleNo, name, image_file_id AS imageFileId,
                    product_id AS productId, color_no AS colorNo, ink_no AS inkNo,
                    ink_material_id AS inkMaterialId,
-                   print_side AS printSide, finish, mesh, status, lock_version AS revision,
+                   print_side AS printSide, print_options AS printOptions, finish, mesh, status, lock_version AS revision,
                    create_by AS createBy, create_time AS createTime
             FROM style WHERE 1=1
             """);
@@ -123,7 +123,7 @@ public class FilmQuery {
             SELECT style_id AS styleId, style_no AS styleNo, name, image_file_id AS imageFileId,
                    product_id AS productId, color_no AS colorNo, ink_no AS inkNo,
                    ink_material_id AS inkMaterialId,
-                   print_side AS printSide, finish, mesh, status, lock_version AS revision
+                   print_side AS printSide, print_options AS printOptions, finish, mesh, status, lock_version AS revision
             FROM style WHERE style_id=?
             """, styleId);
         return rows.isEmpty() ? null : rows.getFirst();
@@ -387,7 +387,7 @@ public class FilmQuery {
         if (styleIds.isEmpty()) return List.of();
         return jdbc.queryForList("""
                 SELECT style_id AS styleId,style_no AS styleNo,name,color_no AS colorNo,
-                       ink_no AS inkNo,ink_material_id AS inkMaterialId,print_side AS printSide,
+                       ink_no AS inkNo,ink_material_id AS inkMaterialId,print_side AS printSide, print_options AS printOptions,
                        finish,mesh,status FROM style WHERE style_id IN (
                 """ + marks(styleIds.size()) + ") ORDER BY style_no,style_id", styleIds.toArray());
     }
@@ -396,7 +396,7 @@ public class FilmQuery {
         if (filmIds == null || filmIds.isEmpty()) return List.of();
         return jdbc.queryForList("""
             SELECT r.film_id AS filmId, s.style_id AS styleId, s.style_no AS styleNo, s.name,
-                   s.color_no AS colorNo, s.ink_no AS inkNo, s.ink_material_id AS inkMaterialId, s.print_side AS printSide,
+                   s.color_no AS colorNo, s.ink_no AS inkNo, s.ink_material_id AS inkMaterialId, s.print_side AS printSide, s.print_options AS printOptions,
                    s.finish, s.mesh, s.status, s.product_id AS productId,
                    p.product_code AS productCode, p.product_name AS productName
             FROM film_style_rel r JOIN style s ON s.style_id=r.style_id

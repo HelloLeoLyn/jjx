@@ -65,24 +65,26 @@
             <el-table-column label="色号" width="150">
               <template #default="{ row }">
                 <span v-if="row.styleId">{{ row.colorNo || '-' }}</span>
-                <PrintFieldAutocomplete v-else v-model="row.colorNo" field="colorNo" width="100%" />
+                <ColorCodePicker v-else v-model="row.colorNo" allow-manual />
               </template>
             </el-table-column>
-            <el-table-column label="历史油墨记录" width="170">
+            <el-table-column label="用墨参考" width="170">
               <template #default="{ row }">
                 <span>{{ row.styleId ? row.inkNo || '-' : '-' }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="印法" width="100">
+            <el-table-column label="印刷方式" width="100">
               <template #default="{ row }">
                 <span v-if="row.styleId">{{ row.printSide || '-' }}</span>
-                <el-select v-else v-model="row.printSide" clearable placeholder="选择">
-                  <el-option label="正印" value="正印" />
-                  <el-option label="反印" value="反印" />
+                <el-select v-else :model-value="printMethodText(row.printSide)" @update:model-value="row.printOptions = preservePrintDirection(row.printOptions, row.printSide); row.printSide = $event" clearable placeholder="选择">
+                  <el-option v-for="method in ['丝印', '柯印', '烫金']" :key="method" :value="method" :label="method" />
                 </el-select>
               </template>
             </el-table-column>
-            <el-table-column label="表面效果" width="110">
+            <el-table-column label="印法 / 要求" min-width="250">
+              <template #default="{ row }"><PrintRequirementsEditor v-model="row.printOptions" :legacy-method="row.printSide" :disabled="!!row.styleId" /></template>
+            </el-table-column>
+            <el-table-column label="色版备注" width="110">
               <template #default="{ row }">
                 <span v-if="row.styleId">{{ row.finish || '-' }}</span>
                 <el-input v-else v-model="row.finish" maxlength="100" />
@@ -188,7 +190,7 @@
       <el-table-column prop="styleNo" label="样式号" width="130" />
       <el-table-column prop="name" label="名称" min-width="150" show-overflow-tooltip />
       <el-table-column prop="colorNo" label="色号" width="110" />
-      <el-table-column prop="inkNo" label="历史油墨记录" width="130" show-overflow-tooltip />
+      <el-table-column prop="inkNo" label="用墨参考" width="130" show-overflow-tooltip />
       <el-table-column label="状态" width="90" align="center">
         <template #default="{ row }">{{ styleStatusEnum.getLabel(row.status) }}</template>
       </el-table-column>
@@ -217,6 +219,9 @@
 </template>
 
 <script setup lang="ts">
+import { printMethodText, preservePrintDirection } from '@/utils/printRequirements'
+import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
+import PrintRequirementsEditor from '@/components/printing/PrintRequirementsEditor.vue'
 /** 档案新建/编辑统一表单（dev-20261202-021）：同一套样式表格，create/edit 只差预填与提交接口。 */
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -227,7 +232,6 @@ import { listProductPage, searchProduct } from '@/api/product'
 import { StyleStatusEnum } from '@/enums/product/film'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import StyleFormDialog from '../../components/StyleFormDialog.vue'
-import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vue'
 
 const props = withDefaults(
   defineProps<{ modelValue: boolean; mode?: 'create' | 'edit'; film?: any | null; memberOptions?: any[] }>(),
@@ -253,7 +257,7 @@ const form = reactive({
 })
 
 function emptyStyleRow() {
-  return { styleId: undefined as number | undefined, styleNo: '', name: '', productId: undefined as number | undefined, productCode: '', productName: '', colorNo: '', inkNo: '', inkMaterialId: undefined as number | undefined, printSide: '', finish: '', mesh: undefined as number | undefined, image: null as any }
+  return { styleId: undefined as number | undefined, styleNo: '', name: '', productId: undefined as number | undefined, productCode: '', productName: '', colorNo: '', inkNo: '', inkMaterialId: undefined as number | undefined, printSide: '', printOptions: '', finish: '', mesh: undefined as number | undefined, image: null as any }
 }
 
 const products = ref<{ productId: number; productCode: string; productName: string }[]>([])
@@ -318,6 +322,7 @@ async function prepare() {
       inkNo: style.inkNo || '',
       inkMaterialId: style.inkMaterialId ?? undefined,
       printSide: style.printSide || '',
+      printOptions: style.printOptions || '',
       finish: style.finish || '',
       mesh: style.mesh ?? undefined,
       image: null,
@@ -360,6 +365,7 @@ function copyStyleRow(row: any) {
     productCode: row.productCode || '',
     productName: row.productName || '',
     printSide: row.printSide || '',
+    printOptions: row.printOptions || '',
     finish: row.finish || '',
     mesh: row.mesh ?? undefined,
     image: null,
@@ -454,6 +460,7 @@ function confirmPick() {
       inkNo: style.inkNo || '',
       inkMaterialId: style.inkMaterialId ?? undefined,
       printSide: style.printSide || '',
+      printOptions: style.printOptions || '',
       finish: style.finish || '',
       mesh: style.mesh ?? undefined,
       image: null,
@@ -493,6 +500,7 @@ function stylePayload() {
           productId: row.productId || undefined,
           colorNo: row.colorNo?.trim() || undefined,
           printSide: row.printSide || undefined,
+          printOptions: row.printOptions || undefined,
           finish: row.finish?.trim() || undefined,
           mesh: row.mesh || undefined,
         },
@@ -537,6 +545,7 @@ async function bindRowImages(styleIds: number[], includeNewRows: boolean) {
         inkNo: style.inkNo ?? undefined,
         inkMaterialId: style.inkMaterialId ?? undefined,
         printSide: style.printSide ?? undefined,
+        printOptions: style.printOptions ?? undefined,
         finish: style.finish ?? undefined,
         mesh: style.mesh ?? undefined,
         imageFileId: fileId,

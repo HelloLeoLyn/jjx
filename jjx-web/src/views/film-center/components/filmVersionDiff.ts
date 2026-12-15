@@ -1,3 +1,4 @@
+import { printRequirementsText } from '@/utils/printRequirements'
 /**
  * 产品菲林版本内容对比（任务码 dev-20261208-147）。
  *
@@ -11,6 +12,7 @@ export interface FilmVersionStyle {
   name?: string | null
   colorNo?: string | null
   printSide?: string | null
+  printOptions?: string | null
   finish?: string | null
   mesh?: number | null
   imageFileId?: number | null
@@ -32,7 +34,7 @@ export interface FilmVersionPrevious {
   styles: FilmVersionStyle[]
 }
 
-export type DiffField = 'colorNo' | 'name' | 'printSide' | 'finish' | 'mesh' | 'imageFileId'
+export type DiffField = 'colorNo' | 'name' | 'printSide' | 'printOptions' | 'finish' | 'mesh' | 'imageFileId'
 
 export interface StyleFieldChange {
   field: DiffField
@@ -61,8 +63,9 @@ export interface FilmVersionDiff {
 const DIFF_FIELDS: ReadonlyArray<{ field: DiffField; label: string }> = [
   { field: 'colorNo', label: '色号' },
   { field: 'name', label: '名称' },
-  { field: 'printSide', label: '印法' },
-  { field: 'finish', label: '表面效果' },
+  { field: 'printSide', label: '印刷方式' },
+  { field: 'printOptions', label: '印法 / 工艺要求' },
+  { field: 'finish', label: '色版备注' },
   { field: 'mesh', label: '目数' },
   { field: 'imageFileId', label: '图片' },
 ]
@@ -89,6 +92,7 @@ function meshOf(value: number | null | undefined): number | null {
 
 /** 字段展示文本；空值用「—」，图片用「无图」。 */
 export function styleFieldText(style: FilmVersionStyle, field: DiffField): string {
+  if (field === 'printOptions') return printRequirementsText(style.printOptions, style.printSide || '') || '—'
   if (field === 'imageFileId') {
     const id = styleImageId(style.imageFileId)
     return id ? `#${id}` : '无图'
@@ -101,6 +105,7 @@ export function styleFieldText(style: FilmVersionStyle, field: DiffField): strin
 }
 
 function sameField(previous: FilmVersionStyle, current: FilmVersionStyle, field: DiffField): boolean {
+  if (field === 'printOptions') return styleFieldText(previous, field) === styleFieldText(current, field)
   if (field === 'imageFileId') return styleImageId(previous.imageFileId) === styleImageId(current.imageFileId)
   if (field === 'mesh') return meshOf(previous.mesh) === meshOf(current.mesh)
   return textOf(previous[field]) === textOf(current[field])

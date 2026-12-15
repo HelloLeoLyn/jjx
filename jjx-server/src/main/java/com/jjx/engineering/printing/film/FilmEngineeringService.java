@@ -61,7 +61,7 @@ public class FilmEngineeringService {
             var source=available.get(id);
             require(FilmEngineeringQuery.bindable(Objects.toString(source.get("status"),"")),"停用或作废样式不能用于新的工程绑定："+id);
             ObjectNode style=frozen.addObject();
-            for (String key:List.of("styleId","styleNo","name","colorNo","printSide","finish","mesh"))
+            for (String key:List.of("styleId","styleNo","name","colorNo","printSide","printOptions","finish","mesh"))
                 style.set(key,json.valueToTree(source.get(key)));
             // 显式空覆盖有效；不把旧油墨物料/罐号作为样式身份再次写入。
             if (item.has("inkColor")) {

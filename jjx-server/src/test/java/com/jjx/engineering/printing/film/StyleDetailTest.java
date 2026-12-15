@@ -47,7 +47,7 @@ class StyleDetailTest {
             System.getenv().getOrDefault("DB_USER","root"),System.getenv().getOrDefault("DB_PASS","123456")),true);
         try {
             var db = new JdbcTemplate(source);
-            db.execute("CREATE TEMPORARY TABLE style(style_id BIGINT PRIMARY KEY,style_no VARCHAR(64),name VARCHAR(200),image_file_id BIGINT,product_id BIGINT,color_no VARCHAR(100),ink_no VARCHAR(200),ink_material_id BIGINT,print_side VARCHAR(10),finish VARCHAR(100),mesh INT,status VARCHAR(24),lock_version INT)");
+            db.execute("CREATE TEMPORARY TABLE style(style_id BIGINT PRIMARY KEY,style_no VARCHAR(64),name VARCHAR(200),image_file_id BIGINT,product_id BIGINT,color_no VARCHAR(100),ink_no VARCHAR(200),ink_material_id BIGINT,print_side VARCHAR(10), print_options JSON NULL,finish VARCHAR(100),mesh INT,status VARCHAR(24),lock_version INT)");
             db.execute("CREATE TEMPORARY TABLE film(film_id BIGINT PRIMARY KEY,film_no VARCHAR(64),name VARCHAR(200))");
             db.execute("CREATE TEMPORARY TABLE film_style_rel(film_id BIGINT,style_id BIGINT)");
             db.execute("CREATE TEMPORARY TABLE product(product_id BIGINT PRIMARY KEY,product_code VARCHAR(64),product_name VARCHAR(200))");

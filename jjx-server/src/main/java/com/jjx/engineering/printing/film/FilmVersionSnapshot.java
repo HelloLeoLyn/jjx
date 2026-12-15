@@ -31,7 +31,7 @@ public class FilmVersionSnapshot {
     }
     /** 行身份字段：这些不变即视为同一色版内容，发布时不必换版；revision 只是行锁版本，不参与比对。 */
     private static final List<String> STYLE_IDENTITY = List.of("styleNo", "name", "colorNo", "printSide",
-            "finish", "mesh", "imageFileId", "inkColor");
+            "finish", "mesh", "imageFileId", "inkColor", "printOptions");
 
     /** 按 styleId 取快照行，供发布逐行比对；非法 styleId 直接忽略。 */
     public Map<Long, JsonNode> stylesById(ObjectNode content) {
@@ -46,8 +46,13 @@ public class FilmVersionSnapshot {
     /** 上一版没有该样式（null）一律视为变化；数字按数值比较，避免 IntNode/LongNode 误判。 */
     public boolean sameStyle(JsonNode previous, JsonNode current) {
         if (previous == null || current == null) return false;
-        for (String key : STYLE_IDENTITY)
-            if (!sameValue(previous.path(key), current.path(key))) return false;
+        for (String key : STYLE_IDENTITY) {
+            if ("printOptions".equals(key)) {
+                String left = previous.path(key).isTextual() ? previous.path(key).asText() : null;
+                String right = current.path(key).isTextual() ? current.path(key).asText() : null;
+                if (!Objects.equals(FilmPrintOptions.normalize(left), FilmPrintOptions.normalize(right))) return false;
+            } else if (!sameValue(previous.path(key), current.path(key))) return false;
+        }
         return true;
     }
 
@@ -62,7 +67,7 @@ public class FilmVersionSnapshot {
         return value == null || value.isNull() || value.isMissingNode() ? null : value;
     }
 
-    /** 色版行在快照里的固定键；增补行与新建版本共用同一结构，不新增字段。 */
+    /** 色版行在快照里的基础键；印刷要求以可选扩展字段保存，兼容旧快照。 */
     private static final List<String> STYLE_KEYS = List.of("styleId","styleNo","name","productId","colorNo",
             "printSide","finish","mesh","imageFileId","revision");
 
@@ -88,14 +93,16 @@ public class FilmVersionSnapshot {
     private void appendRow(com.fasterxml.jackson.databind.node.ArrayNode styles,Map<String,Object> source) {
         var style=styles.addObject();
         for(String key:STYLE_KEYS) style.set(key,json.valueToTree(source.get(key)));
+        if (source.get("printOptions") != null) style.set("printOptions", json.valueToTree(source.get("printOptions")));
         style.put("inkColor",Objects.toString(source.get("colorNo"),""));
     }
-    /** 草稿保存：按 styleId 就地覆盖行字段，不新增字段。 */
+    /** 草稿保存：按 styleId 就地覆盖行字段。 */
     public void updateStyle(ObjectNode content,long styleId,Map<String,Object> row) {
         for(JsonNode node:content.withArray("styles")) {
             if(node.path("styleId").asLong()!=styleId) continue;
             ObjectNode target=(ObjectNode)node;
             for(String key:STYLE_KEYS) if(row.containsKey(key)) target.set(key,json.valueToTree(row.get(key)));
+            if (row.containsKey("printOptions")) target.set("printOptions", json.valueToTree(row.get("printOptions")));
             target.put("inkColor",Objects.toString(row.get("colorNo"),""));
             return;
         }

@@ -1,5 +1,6 @@
 <template>
   <div class="material-list">
+    <el-button class="semi-filter" @click="showSemiMaterials">半成品档案</el-button>
     <!-- 搜索栏 -->
     <SearchForm
       v-model="queryParams"
@@ -85,6 +86,9 @@
         />
         <el-table-column label="品类" prop="categoryId" width="140" show-overflow-tooltip>
           <template #default="{ row }">{{ categoryNameOf(row) }}</template>
+        </el-table-column>
+        <el-table-column label="默认仓库" width="170" show-overflow-tooltip>
+          <template #default="{ row }">{{ defaultWarehouseText(row) }}</template>
         </el-table-column>
         <el-table-column label="材质" width="110"
           ><template #default="{ row }">{{
@@ -250,6 +254,8 @@ import {
 import { CommonStatusEnum } from '@/enums/common/StatusEnum'
 import type { MaterialMasterCategory, MaterialDictionaries } from '@/types/inventory/materialMaster'
 import { materialApi } from '@/api/inventory/material'
+import { warehouseApi } from '@/api/inventory/warehouse'
+import { MaterialRootTypeEnum } from '@/enums/inventory/MaterialEnum'
 import { formatCurrency } from '@/utils/format'
 import type { InventoryMaterial, InventoryMaterialQueryParams } from '@/types/inventory/material'
 import type { SearchOptions, ToolbarOptions } from '@/components/common-ui/type'
@@ -257,6 +263,23 @@ import { searchOptions, toolbarOptions } from './config'
 import { openLabelPrint } from '@/utils/labelPrint'
 
 const router = useRouter()
+type MaterialListRow = InventoryMaterial & {
+  defaultWarehouseId?: number | null
+  defaultWarehouseName?: string | null
+}
+const warehouseNames = ref<Record<number, string>>({})
+const defaultWarehouseText = (row: MaterialListRow) => {
+  if (row.defaultWarehouseId == null) return '未设置'
+  return row.defaultWarehouseName || warehouseNames.value[row.defaultWarehouseId] || `仓库 #${row.defaultWarehouseId}`
+}
+async function loadWarehouseNames() {
+  try {
+    const response = await warehouseApi.getAllEnabled()
+    warehouseNames.value = Object.fromEntries((response.data || []).map(warehouse => [warehouse.warehouseId, warehouse.warehouseName]))
+  } catch (error) {
+    console.warn('默认仓库名称加载失败，保留仓库ID展示', error)
+  }
+}
 
 // ==================== 配置 ====================
 
@@ -327,7 +350,7 @@ const tagMatchModeModel = computed({
 
 // 响应式数据
 const loading = ref(false)
-const materialList = ref<InventoryMaterial[]>([])
+const materialList = ref<MaterialListRow[]>([])
 const total = ref(0)
 const ids = ref<string[]>([])
 const single = ref(true)
@@ -582,6 +605,13 @@ const getList = async () => {
 }
 
 // 搜索
+function showSemiMaterials() {
+  queryParams.rootType = MaterialRootTypeEnum.SEMI.value
+  queryParams.categoryId = undefined
+  parentCategoryIdModel.value = undefined
+  subCategoryIdModel.value = undefined
+  handleQuery()
+}
 const handleQuery = () => {
   queryParams.pageNum = 1
   getList()
@@ -705,6 +735,7 @@ const handleExport = () => {
 onMounted(async () => {
   getList()
   loadCategoryOptions()
+  void loadWarehouseNames()
 })
 </script>
 
@@ -712,6 +743,7 @@ onMounted(async () => {
 .material-list {
   padding: 20px;
 }
+.semi-filter { margin-bottom: 12px; }
 
 .search-card,
 .operation-card,

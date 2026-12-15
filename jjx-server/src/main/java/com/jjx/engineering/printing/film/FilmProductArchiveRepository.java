@@ -79,6 +79,10 @@ public class FilmProductArchiveRepository {
         return jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
     }
 
+    void setPrintOptions(long styleId, String options) {
+        if (options != null) jdbc.update("UPDATE style SET print_options=? WHERE style_id=?", options, styleId);
+    }
+
     void link(long filmId, long styleId, String user) {
         jdbc.update("""
             INSERT INTO film_style_rel(film_id,style_id,create_by,create_time) VALUES(?,?,?,NOW(3))

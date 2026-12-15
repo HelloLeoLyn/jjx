@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
 vi.mock('@/api/product/film', () => ({
   filmModelApi: { createProductArchive: api.createProductArchive, inkHistory: api.inkHistory, archivedProductIds: api.archivedProductIds },
 }))
+vi.mock('@/api/engineering/colorSample', () => ({ colorSampleApi: { list: vi.fn().mockResolvedValue({ data: [] }) } }))
 vi.mock('@/api/product', () => ({ listProductPage: api.listProductPage }))
 
 beforeEach(() => {
@@ -91,14 +92,14 @@ describe('新建菲林上传与色版表格', () => {
     const table = dialog.find('.create-style-table')
     const columns = table.findAllComponents({ name: 'ElTableColumn' })
     expect(columns.map((column) => [column.props('label'), column.props('width') || column.props('minWidth')])).toEqual([
-      ['预览', '76'], ['名称', '165'], ['色号', '110'], ['历史油墨记录', '115'], ['印法', '110'],
-      ['表面效果', '120'], ['目数', '120'], ['操作', '200'],
+      ['预览', '76'], ['名称', '165'], ['色号', '190'], ['印刷方式', '110'], ['印法 / 工艺要求', '260'],
+      ['色版备注', '160'], ['目数', '120'], ['操作', '200'],
     ])
     const tableComponent = dialog.findComponent({ name: 'ElTable' })
     expect(tableComponent.props('fit')).not.toBe(false)
     expect(tableComponent.props('scrollbarAlwaysOn')).toBe(false)
     expect(columns.filter((column) => column.props('minWidth')).map((column) => column.props('label')))
-      .toEqual(['名称', '色号', '印法', '表面效果', '目数'])
+      .toEqual(['名称', '色号', '印刷方式', '印法 / 工艺要求', '色版备注', '目数'])
     expect(table.attributes('scrollbar-always-on')).toBeUndefined()
     expect(dialog.text()).not.toContain('样式')
     expect(dialog.find('.el-form-item__label').attributes('style')).toContain('110px')
@@ -133,6 +134,8 @@ describe('新建菲林上传与色版表格', () => {
     await vi.waitFor(() => expect(state.form.rows[0].image).toBeTruthy())
     expect(dialog.find('.style-thumb').exists()).toBe(true)
     state.form.rows[0].inkNo = '黑墨'
+    state.form.rows[0].printOptions = '{"direction":"反印","tags":["遮光"]}'
+    state.form.rows[0].surface = '注意套位'
     await state.submitCreate()
 
     expect(api.createProductArchive).toHaveBeenCalledTimes(1)
@@ -140,7 +143,7 @@ describe('新建菲林上传与色版表格', () => {
     expect(JSON.parse(String(body.get('command')))).toMatchObject({
       productId: 1,
       filmName: '抽屉盒',
-      styles: [{ name: '覆黑', colorNo: '9001', inkNo: '黑墨', printSide: '丝印', mesh: 300 }],
+      styles: [{ name: '覆黑', colorNo: '9001', inkNo: '黑墨', printSide: '丝印', printOptions: '{"direction":"反印","tags":["遮光"]}', finish: '注意套位', mesh: 300 }],
     })
     expect(body.get('design')).toBeInstanceOf(File)
     expect(body.getAll('images')).toHaveLength(1)
@@ -204,7 +207,7 @@ describe('新建菲林上传与色版表格', () => {
     wrapper.unmount()
   })
 
-  it('按色号带出历史油墨并可一键填入；改色号刷新，空色号不发请求且无记录不报错', async () => {
+  it('按色号查历史用墨只读参考；改色号刷新，空色号不发请求', async () => {
     const { wrapper, state } = openCreate()
     await nextTick()
     await flushPromises()
@@ -217,8 +220,9 @@ describe('新建菲林上传与色版表格', () => {
     expect(api.inkHistory).toHaveBeenLastCalledWith('9001')
     expect(row.inkHistory).toHaveLength(1)
 
-    state.applyInk(row, '黑墨、调墨油')
-    expect(row.inkNo).toBe('黑墨、调墨油')
+    expect(row.inkNo).toBe('')
+    expect(wrapper.text()).not.toContain('历史油墨记录')
+    expect(state.applyInk).toBeUndefined()
 
     api.inkHistory.mockResolvedValueOnce({ data: [] })
     row.colorNo = '9002'

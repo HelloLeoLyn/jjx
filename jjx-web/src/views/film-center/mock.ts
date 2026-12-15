@@ -49,6 +49,7 @@ export interface FilmStyle {
   name: string
   colorNo: string
   printMethod: string
+  printOptions?: string | null
   surface: string
   mesh: number
   status: string
@@ -1390,13 +1391,14 @@ export interface NewFilmStyleInput {
   name: string
   colorNo: string
   printMethod: string
+  printOptions?: string | null
   surface: string
   mesh: number
   /** 色版图案（原型用 dataURL，真接口用附件ID） */
   image: string
   /** 已落库的图案附件ID；新建草稿为空，删除图片时一并清空（dev-20261208-132） */
   imageFileId?: number | null
-  /** 油墨：可从该色号历史油墨一键填入，不自动改已有输入 */
+  /** 历史油墨字段：兼容旧记录，不提供回填入口 */
   inkNo?: string
 }
 

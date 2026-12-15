@@ -71,6 +71,7 @@ public class PrintChainService {
         row.put("colorNo", style.get("colorNo"));
         row.put("inkNo", style.get("inkNo"));
         row.put("printSide", style.get("printSide"));
+        row.put("printOptions", style.get("printOptions"));
         row.put("finish", style.get("finish"));
         row.put("mesh", style.get("mesh"));
         row.put("status", style.get("status"));

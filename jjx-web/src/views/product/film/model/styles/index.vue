@@ -51,8 +51,8 @@
         <el-table-column prop="styleNo" label="样式编号" width="150" />
         <el-table-column prop="name" label="名称" min-width="140" show-overflow-tooltip />
         <el-table-column prop="colorNo" label="色号" width="110" />
-        <el-table-column prop="printSide" label="印法" width="90" />
-        <el-table-column prop="finish" label="表面效果" width="120" show-overflow-tooltip />
+        <el-table-column label="印法 / 要求" min-width="140"><template #default="{ row }">{{ printDescription(row) }}</template></el-table-column>
+        <el-table-column prop="finish" label="色版备注" width="120" show-overflow-tooltip />
         <el-table-column prop="mesh" label="目数" width="80" align="center" />
         <el-table-column label="产品" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">{{ row.productName || '-' }}</template>
@@ -120,6 +120,7 @@
 </template>
 
 <script setup lang="ts">
+import { printDescription } from '@/utils/printRequirements'
 /** 印刷样式列表（dev-20261202-003 / 013）：样式是独立对象，可被多张菲林复用；可挂图片、产品与菲林。 */
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'

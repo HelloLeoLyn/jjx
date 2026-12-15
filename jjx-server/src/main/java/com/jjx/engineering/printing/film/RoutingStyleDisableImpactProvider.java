@@ -130,7 +130,7 @@ public class RoutingStyleDisableImpactProvider implements DisableImpactProvider 
                     && !source.no().equals(item.path("styleNo").asText())) continue;
             item.put("styleId", ((Number) target.get("styleId")).longValue());
             item.put("styleNo", Objects.toString(target.get("styleNo"), ""));
-            for (String field : List.of("name", "colorNo", "printSide", "finish", "mesh"))
+            for (String field : List.of("name", "colorNo", "printSide","printOptions", "finish", "mesh"))
                 if (item.has(field))
                     item.set(
                             field,

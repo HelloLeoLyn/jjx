@@ -54,7 +54,7 @@ class FilmCopyLifecycleTransactionTest {
         db.execute(
                 "CREATE TEMPORARY TABLE style(style_id BIGINT PRIMARY KEY,style_no VARCHAR(64),name"
                     + " VARCHAR(100),color_no VARCHAR(100),ink_no VARCHAR(100),ink_material_id"
-                    + " BIGINT,print_side VARCHAR(20),finish VARCHAR(100),mesh INT,status"
+                    + " BIGINT,print_side VARCHAR(20), print_options JSON NULL,finish VARCHAR(100),mesh INT,status"
                     + " VARCHAR(24),product_id BIGINT) ENGINE=InnoDB");
         db.execute("CREATE TEMPORARY TABLE product(product_id BIGINT PRIMARY KEY,product_code VARCHAR(64),product_name VARCHAR(100)) ENGINE=InnoDB");
         db.execute(

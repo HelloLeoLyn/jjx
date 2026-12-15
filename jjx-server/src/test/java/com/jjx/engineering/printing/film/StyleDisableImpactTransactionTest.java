@@ -45,7 +45,7 @@ class StyleDisableImpactTransactionTest {
                 "CREATE TEMPORARY TABLE style(style_id BIGINT AUTO_INCREMENT PRIMARY KEY,style_no VARCHAR(64),name"
                     + " VARCHAR(100),status VARCHAR(24),lock_version INT DEFAULT 0,product_id"
                     + " BIGINT,image_file_id BIGINT,color_no VARCHAR(100),ink_no"
-                    + " VARCHAR(100),ink_material_id BIGINT,print_side VARCHAR(20),finish"
+                    + " VARCHAR(100),ink_material_id BIGINT,print_side VARCHAR(20), print_options JSON NULL,finish"
                     + " VARCHAR(100),mesh INT,create_by VARCHAR(64),create_time"
                     + " DATETIME(3),update_by VARCHAR(64),update_time DATETIME(3)) ENGINE=InnoDB");
         db.execute(

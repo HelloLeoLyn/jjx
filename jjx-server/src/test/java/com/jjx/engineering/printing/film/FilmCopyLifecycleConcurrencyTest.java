@@ -222,7 +222,7 @@ class FilmCopyLifecycleConcurrencyTest {
         db.update("DELETE FROM film_copy");
         db.update("DELETE FROM biz_request");
         db.execute("CREATE TABLE film(film_id BIGINT PRIMARY KEY,film_no VARCHAR(64),name VARCHAR(100),design_file_id BIGINT,design_source_json VARCHAR(1000),parent_film_id BIGINT,status VARCHAR(24),lock_version INT DEFAULT 0,create_by VARCHAR(64),create_time DATETIME(3),update_by VARCHAR(64),update_time DATETIME(3))");
-        db.execute("CREATE TABLE style(style_id BIGINT PRIMARY KEY,style_no VARCHAR(64),name VARCHAR(100),color_no VARCHAR(100),ink_no VARCHAR(100),ink_material_id BIGINT,print_side VARCHAR(20),finish VARCHAR(100),mesh INT,status VARCHAR(24),product_id BIGINT,lock_version INT DEFAULT 0,update_by VARCHAR(64),update_time DATETIME(3))");
+        db.execute("CREATE TABLE style(style_id BIGINT PRIMARY KEY,style_no VARCHAR(64),name VARCHAR(100),color_no VARCHAR(100),ink_no VARCHAR(100),ink_material_id BIGINT,print_side VARCHAR(20), print_options JSON NULL,finish VARCHAR(100),mesh INT,status VARCHAR(24),product_id BIGINT,lock_version INT DEFAULT 0,update_by VARCHAR(64),update_time DATETIME(3))");
         db.execute("CREATE TABLE film_style_rel(film_id BIGINT REFERENCES film(film_id),style_id BIGINT REFERENCES style(style_id),create_by VARCHAR(64),create_time DATETIME(3),PRIMARY KEY(film_id,style_id))");
         db.update("INSERT INTO film(film_id,film_no,name,design_file_id,status) VALUES(1,'FL1','测试档案',101,'ACTIVE')");
         db.update("INSERT INTO style(style_id,style_no,name,color_no,status) VALUES(11,'ST11','原样式','RED','ACTIVE'),(12,'ST12','替代样式','BLUE','ACTIVE')");

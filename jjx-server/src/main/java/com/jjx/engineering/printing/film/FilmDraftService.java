@@ -25,7 +25,7 @@ import java.util.Set;
 /**
  * 菲林规范草稿（任务码 dev-20261208-137）：在 film_version 上复用 DRAFT 版本攒着改，
  * 加行/改行/作废行/改名/换设计图都只写草稿内容；只有定版发布才把草稿转 PUBLISHED、版本号 +1，
- * 并按行比对只更新内容变化行的 film_style_current 指针。已发布快照与表结构都不改。
+ * 并按行比对只更新内容变化行的 film_style_current 指针。已发布快照不改。
  */
 @Service
 @RequiredArgsConstructor
@@ -102,8 +102,9 @@ public class FilmDraftService {
             String name = required(input.name(), 200, "色版名称");
             String colorNo = required(input.colorNo(), 100, "色号");
             String inkNo = optional(input.inkNo(), 200, "油墨");
-            String printSide = optional(input.printSide(), 10, "印法");
-            String finish = optional(input.finish(), 100, "表面效果");
+            String printSide = optional(input.printSide(), 10, "印刷方式");
+            String printOptions = FilmPrintOptions.normalize(input.printOptions());
+            String finish = optional(input.finish(), 100, "色版备注");
             check(input.mesh() == null || input.mesh() > 0, "目数必须大于 0");
             if (input.styleId() == null) {
                 MultipartFile image = rowImages.get(index);
@@ -114,7 +115,7 @@ public class FilmDraftService {
                 long imageFileId = attachments.uploadAttachment(image, BIZ_STYLE_IMAGE, styleId, null);
                 archiveRepository.link(filmId, styleId, user);
                 snapshots.appendStyleRow(next, styleRow(styleId, styleNo, productId, name, colorNo, inkNo,
-                        printSide, finish, input.mesh(), imageFileId, 0));
+                        printSide, finish, input.mesh(), imageFileId, 0, printOptions));
                 kept.add(styleId);
                 continue;
             }
@@ -134,7 +135,8 @@ public class FilmDraftService {
             }
             check(imageFileId > 0, "色版行缺少图案：" + styleNo);
             snapshots.appendStyleRow(next, styleRow(styleId, styleNo, productId, name, colorNo, inkNo,
-                    printSide, finish, input.mesh(), imageFileId, base.path("revision").asInt(0)));
+                    printSide, finish, input.mesh(), imageFileId, base.path("revision").asInt(0),
+                    printOptions == null ? text(base, "printOptions") : printOptions));
         }
 
         // 草稿里被删掉的行：本次草稿新建的直接清掉；已发布过的保留 style，定版时再置 VOID。
@@ -211,6 +213,7 @@ public class FilmDraftService {
             versionRepository.applyStyle(styleId, text(row, "name"), text(row, "colorNo"), text(row, "inkNo"),
                     text(row, "printSide"), text(row, "finish"), number(row, "mesh"),
                     row.path("imageFileId").asLong(), user);
+            versionRepository.applyPrintOptions(styleId, FilmPrintOptions.normalize(text(row, "printOptions")));
         }
         Long designFileId = content.path("sourceFilm").path("designFileId").isNumber()
                 ? content.path("sourceFilm").path("designFileId").asLong() : null;
@@ -311,8 +314,9 @@ public class FilmDraftService {
         String name = required(command.name(), 200, "色版名称");
         String colorNo = required(command.colorNo(), 100, "色号");
         String inkNo = optional(command.inkNo(), 200, "油墨");
-        String printSide = optional(command.printSide(), 10, "印法");
-        String finish = optional(command.finish(), 100, "表面效果");
+        String printSide = optional(command.printSide(), 10, "印刷方式");
+        String printOptions = FilmPrintOptions.normalize(command.printOptions());
+        String finish = optional(command.finish(), 100, "色版备注");
         check(command.mesh() == null || command.mesh() > 0, "目数必须大于 0");
         FilmVersionModels.Master master = lockMaster(productId);
         FilmVersionModels.Version current = versionRepository.current(master.masterId());
@@ -329,7 +333,7 @@ public class FilmDraftService {
         long imageFileId = attachments.uploadAttachment(image, BIZ_STYLE_IMAGE, styleId, null);
         archiveRepository.link(filmId, styleId, user);
         snapshots.appendStyleRow(content, styleRow(styleId, styleNo, productId, name, colorNo, inkNo,
-                printSide, finish, command.mesh(), imageFileId, 0));
+                printSide, finish, command.mesh(), imageFileId, 0, printOptions));
         check(versionRepository.updateDraft(draft, content.toString(), user) == 1, "草稿已变化，请刷新后重试");
         FilmVersionModels.Version saved = versionRepository.version(draft.versionId());
         Map<String, Object> data = draftInfo(saved);
@@ -401,7 +405,7 @@ public class FilmDraftService {
 
     private static Map<String, Object> styleRow(long styleId, String styleNo, long productId, String name,
                                                  String colorNo, String inkNo, String printSide, String finish,
-                                                 Integer mesh, long imageFileId, int revision) {
+                                                 Integer mesh, long imageFileId, int revision, String printOptions) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("styleId", styleId);
         row.put("styleNo", styleNo);
@@ -409,6 +413,7 @@ public class FilmDraftService {
         row.put("productId", productId);
         row.put("colorNo", colorNo);
         row.put("printSide", printSide);
+        row.put("printOptions", printOptions);
         row.put("finish", finish);
         row.put("mesh", mesh);
         row.put("imageFileId", imageFileId);

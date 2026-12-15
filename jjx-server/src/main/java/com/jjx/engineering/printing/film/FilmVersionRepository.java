@@ -60,6 +60,9 @@ public class FilmVersionRepository {
                         + "image_file_id=?,status=?,lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE style_id=?",
                 name,colorNo,inkNo,printSide,finish,mesh,imageFileId,FilmService.STATUS_ACTIVE,user,styleId);
     }
+    public void applyPrintOptions(long styleId, String options) {
+        jdbc.update("UPDATE style SET print_options=? WHERE style_id=?", options, styleId);
+    }
     public void voidStyle(long styleId,String user) {
         jdbc.update("UPDATE style SET status=?,lock_version=lock_version+1,update_by=?,update_time=NOW(3) "
                 + "WHERE style_id=? AND status<>?", FilmEngineeringQuery.STYLE_VOID,user,styleId,FilmEngineeringQuery.STYLE_VOID);

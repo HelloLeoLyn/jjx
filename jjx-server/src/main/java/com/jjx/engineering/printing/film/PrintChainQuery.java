@@ -47,7 +47,7 @@ public class PrintChainQuery {
         List<Object> args = new ArrayList<>();
         StringBuilder sql = conditions(new StringBuilder("""
             SELECT s.style_id AS styleId, s.style_no AS styleNo, s.name, s.color_no AS colorNo,
-                   s.ink_no AS inkNo, s.print_side AS printSide, s.finish, s.mesh, s.status,
+                   s.ink_no AS inkNo, s.print_side AS printSide, s.print_options AS printOptions, s.finish, s.mesh, s.status,
                    s.product_id AS productId
               FROM style s WHERE 1=1
             """), args, productId, keyword, plateHitStyleIds);

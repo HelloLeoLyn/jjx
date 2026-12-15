@@ -68,7 +68,7 @@ class RoutingFilmFreezeServiceTest {
         db.execute("""
             CREATE TEMPORARY TABLE style(
                 style_id BIGINT NOT NULL PRIMARY KEY, style_no VARCHAR(64) NULL, name VARCHAR(200) NULL,
-                product_id BIGINT NULL, color_no VARCHAR(64) NULL, print_side VARCHAR(32) NULL,
+                product_id BIGINT NULL, color_no VARCHAR(64) NULL, print_side VARCHAR(32) NULL, print_options JSON NULL,
                 finish VARCHAR(64) NULL, mesh INT NULL, image_file_id BIGINT NULL, status VARCHAR(24) NULL,
                 lock_version INT NOT NULL DEFAULT 0)
             """);

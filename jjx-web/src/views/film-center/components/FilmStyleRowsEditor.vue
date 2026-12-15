@@ -25,65 +25,42 @@
         />
       </template>
     </el-table-column>
-    <el-table-column label="色号" min-width="110">
+    <el-table-column label="色号" min-width="190">
       <template #default="{ row }">
-        <el-input
-          v-model="row.colorNo"
-          size="large"
-          :disabled="disabled"
-          placeholder="如 9001"
-          @change="emit('color-change', row)"
-        />
-      </template>
-    </el-table-column>
-    <el-table-column label="历史油墨记录" width="115">
-      <template #default="{ row }">
-        <el-dropdown
-          v-if="row.inkHistory?.length"
-          trigger="click"
-          :disabled="disabled"
-          popper-class="film-ink-history-popover"
-          @command="emit('ink', row, $event)"
-        >
-          <span class="ink-history-current is-pickable" :title="row.inkNo || ''">
-            {{ row.inkNo || '选择' }}
-          </span>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item
-                v-for="item in row.inkHistory"
-                :key="`${item.batchId}-${item.inkNo}`"
-                :command="item.inkNo"
-              >
-                <span class="ink-history-name">{{ item.inkNo }}</span>
-                <span class="ink-history-meta">{{ item.usedAt }}</span>
-              </el-dropdown-item>
-            </el-dropdown-menu>
+        <ColorCodePicker v-model="row.colorNo" allow-manual size="large" :disabled="disabled"
+          placeholder="选择色号或手工输入" @update:model-value="emit('color-change', row)" />
+        <el-popover trigger="click" width="340" @show="emit('color-change', row)">
+          <template #reference><el-button link size="small" :disabled="disabled || !row.colorNo">用墨参考</el-button></template>
+          <p class="muted">相同色号的历史用墨，仅供参考。</p>
+          <div v-if="row.inkLoading">加载中…</div>
+          <template v-else-if="row.inkHistory?.length">
+            <p v-for="item in row.inkHistory" :key="`${item.batchId}-${item.inkNo}`">
+              {{ item.inkNo }} <small class="muted">{{ item.usedAt }}</small>
+            </p>
           </template>
-        </el-dropdown>
-        <span v-else-if="row.inkLoading" class="muted">…</span>
-        <span v-else class="ink-history-current" :title="row.inkNo || ''">{{
-          row.inkNo || '—'
-        }}</span>
+          <p v-else class="muted">暂无历史用墨记录</p>
+        </el-popover>
       </template>
     </el-table-column>
-    <el-table-column label="印法" min-width="110">
+    <el-table-column label="印刷方式" min-width="110">
       <template #default="{ row }">
-        <el-select
-          popper-class="film-input-options"
-          v-model="row.printMethod"
-          size="large"
-          :disabled="disabled"
-        >
+        <el-select :model-value="printMethodText(row.printMethod)" popper-class="film-input-options"
+          size="large" :disabled="disabled" clearable placeholder="选择方式" @update:model-value="row.printOptions = preservePrintDirection(row.printOptions, row.printMethod); row.printMethod = $event">
           <el-option label="丝印" value="丝印" />
           <el-option label="柯印" value="柯印" />
           <el-option label="烫金" value="烫金" />
         </el-select>
       </template>
     </el-table-column>
-    <el-table-column label="表面效果" min-width="120">
+    <el-table-column label="印法 / 工艺要求" min-width="260">
       <template #default="{ row }">
-        <el-input v-model="row.surface" size="large" :disabled="disabled" placeholder="哑光/亮光" />
+        <PrintRequirementsEditor v-model="row.printOptions" :legacy-method="row.printMethod" :disabled="disabled" />
+      </template>
+    </el-table-column>
+    <el-table-column label="色版备注" min-width="160">
+      <template #default="{ row }">
+        <el-input v-model="row.surface" type="textarea" :rows="2"
+          maxlength="100" size="large" :disabled="disabled" placeholder="表面效果或其他特殊说明" />
       </template>
     </el-table-column>
     <el-table-column label="目数" min-width="120">
@@ -142,6 +119,9 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
+import PrintRequirementsEditor from '@/components/printing/PrintRequirementsEditor.vue'
+import { printMethodText, preservePrintDirection } from '@/utils/printRequirements'
 import FilmStyleImageActions from './FilmStyleImageActions.vue'
 import type { FilmDraftStyle } from '../mock'
 
@@ -170,7 +150,6 @@ const emit = defineEmits<{
   'remove-image': [row: FilmStyleEditorRow]
   crop: [row: FilmStyleEditorRow]
   'color-change': [row: FilmStyleEditorRow]
-  ink: [row: FilmStyleEditorRow, inkNo: string]
 }>()
 
 const previewImage = ref('')

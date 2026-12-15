@@ -430,7 +430,9 @@ public class FilmService {
         boolean imageChanged = (clearImage && style.get("imageFileId") != null)
                 || (input.imageFileId() != null && !input.imageFileId().equals(
                         style.get("imageFileId") instanceof Number imageNumber ? imageNumber.longValue() : null));
+        String printOptions = FilmPrintOptions.normalize(input.printOptions());
         boolean identityChanged = changed(name, style.get("name"))
+                || changed(printOptions, FilmPrintOptions.normalize(Objects.toString(style.get("printOptions"), null)))
                 || changed(input.colorNo(), style.get("colorNo"))
                 || changed(input.inkNo(), style.get("inkNo"))
                 || changed(input.inkMaterialId(), style.get("inkMaterialId"))
@@ -446,12 +448,12 @@ public class FilmService {
             UPDATE style SET name=?,
                    image_file_id=CASE WHEN ? THEN NULL ELSE COALESCE(?,image_file_id) END,
                    product_id=COALESCE(?,product_id),
-                   color_no=?,ink_no=?,ink_material_id=COALESCE(?,ink_material_id),print_side=?,finish=?,mesh=?,status=COALESCE(?,status),
+                   color_no=?,ink_no=?,ink_material_id=COALESCE(?,ink_material_id),print_side=?,print_options=COALESCE(?,print_options),finish=?,mesh=?,status=COALESCE(?,status),
                    lock_version=lock_version+1, update_by=?,update_time=NOW(3) WHERE style_id=?
             """, name, clearImage, input.imageFileId(), input.productId(),
                 optionalText(input.colorNo(), 100, "色号"), optionalText(input.inkNo(), 200, "油墨"),
                 input.inkMaterialId(),
-                optionalText(input.printSide(), 10, "印法"), optionalText(input.finish(), 100, "表面效果"),
+                optionalText(input.printSide(), 10, "印刷方式"), printOptions, optionalText(input.finish(), 100, "色版备注"),
                 input.mesh(), status, user, styleId);
         if (input.filmIds() != null) syncStyleFilms(styleId, input.filmIds(), user);
         Map<String, Object> after = query.style(styleId);
@@ -626,11 +628,11 @@ public class FilmService {
         if (input.mesh() != null) check(input.mesh() > 0, "目数必须大于 0");
         String styleNo = numbers.generateBusinessNumberByType("PRINT_STYLE", "ST-", "yyMM'-'", 4);
         jdbc.update("""
-            INSERT INTO style(style_no,name,image_file_id,product_id,color_no,ink_no,ink_material_id,print_side,finish,mesh,status,create_by,create_time)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NOW(3))
+            INSERT INTO style(style_no,name,image_file_id,product_id,color_no,ink_no,ink_material_id,print_side,print_options,finish,mesh,status,create_by,create_time)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(3))
             """, styleNo, name, input.imageFileId(), input.productId(),
                 optionalText(input.colorNo(), 100, "色号"), optionalText(input.inkNo(), 200, "油墨"), input.inkMaterialId(),
-                optionalText(input.printSide(), 10, "印法"), optionalText(input.finish(), 100, "表面效果"),
+                optionalText(input.printSide(), 10, "印刷方式"), FilmPrintOptions.normalize(input.printOptions()), optionalText(input.finish(), 100, "色版备注"),
                 input.mesh(), STYLE_DRAFT, user);
         return jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
     }

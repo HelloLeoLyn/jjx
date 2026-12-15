@@ -2,6 +2,7 @@ package com.jjx.inventory.master;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.common.enums.StatusEnum;
 import com.jjx.inventory.domain.InventoryMaterial;
 import com.jjx.inventory.domain.InventoryMaterialCategory;
 import com.jjx.inventory.domain.InventoryWarehouse;
@@ -85,6 +86,9 @@ public class SemiFinishedMaterialService {
                 .eq(InventoryMaterial::getMaterialCode, materialCode)
                 .last("LIMIT 1"));
         if (existing != null) {
+            if (!StatusEnum.NORMAL.getCode().equals(existing.getStatus())) {
+                throw new BusinessException("半成品档案【" + existing.getMaterialCode() + "】已停用，请启用后再入库");
+            }
             return new EnsureResult(existing.getMaterialId(), existing.getMaterialCode(),
                     existing.getMaterialName(), false);
         }
@@ -106,7 +110,7 @@ public class SemiFinishedMaterialService {
         material.setClassConfirmed(true);
         material.setUnit(DEFAULT_UNIT);
         material.setBatchControl(true);
-        material.setStatus(1);
+        material.setStatus(StatusEnum.NORMAL.getCode());
         material.setDefaultWarehouseId(semiWarehouseId());
         materialMapper.insert(material);
 
@@ -121,7 +125,7 @@ public class SemiFinishedMaterialService {
      */
     private Long semiWarehouseId() {
         List<InventoryWarehouse> warehouses = warehouseMapper.selectList(new LambdaQueryWrapper<InventoryWarehouse>()
-                .eq(InventoryWarehouse::getStatus, "1")
+                .eq(InventoryWarehouse::getStatus, String.valueOf(StatusEnum.NORMAL.getCode()))
                 .like(InventoryWarehouse::getWarehouseName, "半成品")
                 .orderByAsc(InventoryWarehouse::getWarehouseId));
         return warehouses.isEmpty() ? null : warehouses.get(0).getWarehouseId();

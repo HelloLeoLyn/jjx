@@ -825,7 +825,7 @@ public class FilmCopyLifecycleService {
                                                     "styleNo",
                                                     "name",
                                                     "colorNo",
-                                                    "printSide",
+                                                    "printSide","printOptions",
                                                     "finish",
                                                     "mesh")) row.put(field, style.get(field));
                                     return row;

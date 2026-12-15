@@ -274,3 +274,11 @@ describe('版本内容弹窗接入（dev-20261208-147）', () => {
     wrapper.unmount()
   })
 })
+
+it('只修改印法要求或色版备注会列出差异，要求展示为标签文字', () => {
+  const old = { styleId: 1, name: '覆黑', printSide: '丝印', finish: '哑光', printOptions: '{"direction":"正印","tags":["打底"]}' }
+  const next = { ...old, finish: '注意套位', printOptions: '{"direction":"反印","tags":["打底","遮光"]}' }
+  const result = diffFilmVersionStyles([old], [next])
+  expect(result.changed[0].changes.map(change => change.label)).toEqual(['印法 / 工艺要求', '色版备注'])
+  expect(result.changed[0].changes[0].after).toBe('反印 / 打底 / 遮光')
+})

@@ -57,10 +57,10 @@
           <el-table-column label="色号" width="90">
             <template #default="{ row }">{{ row.colorNo || '—' }}</template>
           </el-table-column>
-          <el-table-column label="印法" width="80">
-            <template #default="{ row }">{{ row.printSide || '—' }}</template>
+          <el-table-column label="印法 / 要求" min-width="140">
+            <template #default="{ row }">{{ printDescription(row) }}</template>
           </el-table-column>
-          <el-table-column label="表面效果" width="100">
+          <el-table-column label="色版备注" width="100">
             <template #default="{ row }">{{ row.finish || '—' }}</template>
           </el-table-column>
           <el-table-column label="目数" width="70" align="center">
@@ -140,10 +140,10 @@
           <el-table-column label="色号" width="90">
             <template #default="{ row }">{{ row.colorNo || '—' }}</template>
           </el-table-column>
-          <el-table-column label="印法" width="80">
-            <template #default="{ row }">{{ row.printSide || '—' }}</template>
+          <el-table-column label="印法 / 要求" min-width="140">
+            <template #default="{ row }">{{ printDescription(row) }}</template>
           </el-table-column>
-          <el-table-column label="表面效果" width="100">
+          <el-table-column label="色版备注" width="100">
             <template #default="{ row }">{{ row.finish || '—' }}</template>
           </el-table-column>
           <el-table-column label="目数" width="70" align="center">
@@ -163,14 +163,15 @@
       <el-table-column prop="styleNo" label="色版号" width="150" />
       <el-table-column prop="name" label="名称" min-width="120" />
       <el-table-column prop="colorNo" label="色号" width="100" />
-      <el-table-column prop="printSide" label="印法" width="90" />
-      <el-table-column prop="finish" label="表面效果" width="110" />
+      <el-table-column label="印法 / 要求" min-width="140"><template #default="{ row }">{{ printDescription(row) }}</template></el-table-column>
+      <el-table-column prop="finish" label="色版备注" width="110" />
       <el-table-column prop="mesh" label="目数" width="80" align="center" />
     </el-table>
   </div>
 </template>
 
 <script setup lang="ts">
+import { printDescription } from '@/utils/printRequirements'
 import { computed } from 'vue'
 import { attachmentApi } from '@/api/system/attachment'
 import { FilmVersionStatusEnum as versionStatusEnum } from '@/enums/product/film'

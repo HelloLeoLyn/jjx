@@ -71,7 +71,7 @@ describe('样式共用编辑器、删除与档案色号录入', () => {
       })
       const { w, s, open } = await enter(); await open()
       const e = editor(w), dialog = w.findComponent(StyleFormDialog)
-      for (const label of ['样式图片', '名称', '色号', '印法', '表面效果', '目数', '状态', '产品', '菲林']) expect(dialog.text()).toContain(label)
+      for (const label of ['样式图片', '名称', '色号', '印法 / 要求', '色版备注', '目数', '状态', '产品', '菲林']) expect(dialog.text()).toContain(label)
       expect(dialog.text()).not.toContain('历史油墨记录')
       expect(e.form.filmIds).toEqual([101, 205]); expect(e.films.map((row: any) => row.filmId)).toEqual([101, 205])
       expect(e.products[0].productName).toBe('已有产品'); expect(e.form.revision).toBe(4)

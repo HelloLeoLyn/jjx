@@ -71,7 +71,7 @@ public class FilmLedgerQuery {
     List<Map<String, Object>> styles(long masterId, long productId) {
         return jdbc.queryForList("""
             SELECT s.style_id AS styleId, s.style_no AS styleNo, s.name, s.color_no AS colorNo,
-                   s.ink_no AS inkNo, s.print_side AS printSide, s.finish, s.mesh, s.status,
+                   s.ink_no AS inkNo, s.print_side AS printSide, s.print_options AS printOptions, s.finish, s.mesh, s.status,
                    s.image_file_id AS imageFileId,
                    c.version_id AS effectiveVersionId, v.version_no AS effectiveVersionNo
               FROM style s

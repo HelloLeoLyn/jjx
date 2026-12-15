@@ -1,3 +1,4 @@
+vi.mock('@/api/engineering/colorSample', () => ({ colorSampleApi: { list: vi.fn().mockResolvedValue({ data: [] }) } }))
 import { flushPromises, mount } from '@vue/test-utils'
 import { ElMessage } from 'element-plus'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -217,4 +218,23 @@ describe('规范编辑：攒着改，定版才发版（dev-20261208-137）', () 
     expect(wrapper.text()).toContain('覆黑')
     wrapper.unmount()
   })
+})
+
+it('编辑草稿的独立印刷要求回显并随保存提交，复制行保留要求和备注', async () => {
+  const options = '{"direction":"反印","tags":["打底","遮光"]}'
+  const data = draftData()
+  Object.assign(data.styles[0], { printOptions: options, finish: '特殊套位' })
+  api.ensureDraft.mockResolvedValue({ data })
+  const { wrapper, state } = await page()
+  await state.openEditSpec()
+  expect(state.editForm.rows[0].printOptions).toBe(options)
+  state.copyEditRow(state.editForm.rows[0])
+  expect(state.editForm.rows.at(-1).printOptions).toBe(options)
+  expect(state.editForm.rows.at(-1).surface).toBe('特殊套位')
+  state.editForm.rows.pop()
+  await state.persistDraft()
+  const body = api.saveDraft.mock.calls.at(-1)![1] as FormData
+  const command = JSON.parse(body.get('command') as string)
+  expect(command.styles[0]).toMatchObject({ printSide: '丝印', printOptions: options, finish: '特殊套位' })
+  wrapper.unmount()
 })

@@ -21,15 +21,15 @@
         <template v-if="!imageOnly">
         <el-form-item label="名称" required><el-input v-model="form.name" maxlength="200" /></el-form-item>
         <el-form-item label="色号">
-          <PrintFieldAutocomplete v-model="form.colorNo" field="colorNo" width="100%" />
+          <ColorCodePicker v-model="form.colorNo" allow-manual placeholder="选择色号或手工输入" />
         </el-form-item>
-        <el-form-item label="印法">
-          <el-select v-model="form.printSide" clearable placeholder="正印/反印" style="width: 100%">
-            <el-option label="正印" value="正印" />
-            <el-option label="反印" value="反印" />
+        <el-form-item label="印刷方式">
+          <el-select :model-value="printMethodText(form.printSide)" clearable @update:model-value="form.printOptions = preservePrintDirection(form.printOptions, form.printSide); form.printSide = $event">
+            <el-option v-for="method in ['丝印', '柯印', '烫金']" :key="method" :value="method" :label="method" />
           </el-select>
         </el-form-item>
-        <el-form-item label="表面效果"><el-input v-model="form.finish" maxlength="100" /></el-form-item>
+        <el-form-item label="印法 / 要求"><PrintRequirementsEditor v-model="form.printOptions" :legacy-method="form.printSide" /></el-form-item>
+        <el-form-item label="色版备注"><el-input v-model="form.finish" type="textarea" maxlength="100" /></el-form-item>
         <el-form-item label="目数"><el-input-number v-model="form.mesh" :min="1" :max="10000" /></el-form-item>
         <el-form-item v-if="form.styleId" label="状态">
           <el-tag size="small" :type="statusEnum.getTagProps(form.status).type">{{ statusEnum.getLabel(form.status) }}</el-tag>
@@ -80,7 +80,9 @@ import { filmModelApi } from '@/api/product/film'
 import { attachmentApi } from '@/api/system/attachment'
 import { listProductPage, searchProduct } from '@/api/product'
 import { StyleStatusEnum } from '@/enums/product/film'
-import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vue'
+import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
+import PrintRequirementsEditor from '@/components/printing/PrintRequirementsEditor.vue'
+import { printMethodText, preservePrintDirection } from '@/utils/printRequirements'
 const props = withDefaults(defineProps<{ imageOnly?: boolean }>(), { imageOnly: false })
 const emit = defineEmits<{ saved: [style: any, previousFilmIds: number[]] }>()
 const statusEnum = StyleStatusEnum
@@ -94,6 +96,7 @@ const form = reactive({
   inkNo: '',
   inkMaterialId: undefined as number | undefined,
   printSide: '',
+  printOptions: '',
   finish: '',
   mesh: undefined as number | undefined,
   imageFileId: undefined as number | undefined,
@@ -159,7 +162,7 @@ function fillFormFrom(row: any) {
   Object.assign(form, {
     styleId: Number(row.styleId || 0), styleNo: row.styleNo || '', name: row.name || '',
     colorNo: row.colorNo || '', inkNo: row.inkNo || '', inkMaterialId: row.inkMaterialId ?? undefined,
-    printSide: row.printSide || '', finish: row.finish || '', mesh: row.mesh ?? undefined,
+    printSide: row.printSide || '', printOptions: row.printOptions || '', finish: row.finish || '', mesh: row.mesh ?? undefined,
     imageFileId: row.imageFileId ?? undefined, productId: row.productId ?? undefined,
     filmIds: Array.isArray(row.filmIds) ? row.filmIds.map(Number) : [],
     status: row.status || StyleStatusEnum.DRAFT.value, revision: Number(row.revision || 0),
@@ -256,6 +259,7 @@ async function save() {
       filmIds: [...form.filmIds],
       colorNo: form.colorNo.trim() || undefined,
       printSide: form.printSide || undefined,
+      printOptions: form.printOptions || undefined,
       finish: form.finish.trim() || undefined,
       mesh: form.mesh || undefined,
     }

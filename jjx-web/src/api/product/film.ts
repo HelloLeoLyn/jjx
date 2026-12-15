@@ -52,6 +52,7 @@ export interface FilmImpositionLine {
   styleNo?: string | null
   name?: string | null
   colorNo?: string | null
+  printOptions?: string | null
   printSide?: string | null
   finish?: string | null
   mesh?: number | null
@@ -155,6 +156,7 @@ export interface FilmStyleLibraryRow {
   name?: string | null
   colorNo?: string | null
   inkNo?: string | null
+  printOptions?: string | null
   printSide?: string | null
   finish?: string | null
   mesh?: number | null
@@ -230,7 +232,7 @@ export const filmModelApi = {
     filmNo?: string
     name?: string
     designFileId?: number | null
-    styles?: { styleId?: number; name?: string; colorNo?: string; inkNo?: string; inkMaterialId?: number; printSide?: string; finish?: string; mesh?: number; imageFileId?: number }[]
+    styles?: { styleId?: number; name?: string; colorNo?: string; inkNo?: string; inkMaterialId?: number; printOptions?: string | null; printSide?: string; finish?: string; mesh?: number; imageFileId?: number }[]
     childFilmIds?: number[]
   }) => request.post('/engineering/printing/films', data),
   updateFilm: (
@@ -238,7 +240,7 @@ export const filmModelApi = {
     data: {
       name?: string
       designFileId?: number | null
-      styles?: { styleId?: number; name?: string; colorNo?: string; inkNo?: string; inkMaterialId?: number; printSide?: string; finish?: string; mesh?: number; imageFileId?: number }[]
+      styles?: { styleId?: number; name?: string; colorNo?: string; inkNo?: string; inkMaterialId?: number; printOptions?: string | null; printSide?: string; finish?: string; mesh?: number; imageFileId?: number }[]
       expectedRevision: number
     },
   ) => request.put(`/engineering/printing/films/${filmId}`, data),
@@ -381,13 +383,14 @@ export const filmModelApi = {
     colorNo?: string
     inkNo?: string
     inkMaterialId?: number
+    printOptions?: string | null
     printSide?: string
     finish?: string
     mesh?: number
   }) => request.post('/engineering/printing/styles', data),
   updateStyle: (
     styleId: number,
-    data: { name?: string; imageFileId?: number; productId?: number; filmIds?: number[]; colorNo?: string; inkNo?: string; inkMaterialId?: number; printSide?: string; finish?: string; mesh?: number; status?: string; expectedRevision?: number; clearImage?: boolean },
+    data: { name?: string; imageFileId?: number; productId?: number; filmIds?: number[]; colorNo?: string; inkNo?: string; inkMaterialId?: number; printOptions?: string | null; printSide?: string; finish?: string; mesh?: number; status?: string; expectedRevision?: number; clearImage?: boolean },
   ) => request.put(`/engineering/printing/styles/${styleId}`, data),
   styleDetail: (styleId: number) => request.get(`/engineering/printing/styles/${styleId}`),
   styleEditable: (styleId: number) => request.get(`/engineering/printing/styles/${styleId}/editable`),

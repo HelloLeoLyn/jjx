@@ -24,7 +24,7 @@ public class FilmRouteStyleQuery {
     List<Map<String, Object>> styles(long productId, String keyword) {
         StringBuilder sql = new StringBuilder("""
             SELECT style_id AS styleId, style_no AS styleNo, name, color_no AS colorNo, ink_no AS inkNo,
-                   print_side AS printSide, finish, mesh, status
+                   print_side AS printSide, print_options AS printOptions, finish, mesh, status
               FROM style WHERE product_id=? AND status=?
             """);
         if (keyword != null && !keyword.isBlank()) {

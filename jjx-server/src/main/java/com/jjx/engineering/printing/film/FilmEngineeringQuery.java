@@ -54,7 +54,7 @@ public class FilmEngineeringQuery {
     List<Map<String,Object>> styles(Collection<Long> ids) {
         if(ids.isEmpty())return List.of();
         return jdbc.queryForList("SELECT style_id AS styleId,style_no AS styleNo,name,color_no AS colorNo,"
-                + "color_no AS inkColor,print_side AS printSide,finish,mesh FROM style WHERE style_id IN ("
+                + "color_no AS inkColor,print_side AS printSide, print_options AS printOptions,finish,mesh FROM style WHERE style_id IN ("
                 +FilmQuery.marks(ids.size())+") ORDER BY style_id",ids.toArray());
     }
     public List<Map<String,Object>> productBindings(long productId) {

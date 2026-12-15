@@ -201,8 +201,8 @@
               <el-table-column prop="styleNo" label="样式号" width="150" />
               <el-table-column prop="name" label="名称" min-width="160" show-overflow-tooltip />
               <el-table-column prop="colorNo" label="色号" width="110" />
-              <el-table-column prop="printSide" label="印法" width="90" />
-              <el-table-column prop="finish" label="表面效果" width="110" />
+              <el-table-column label="印法 / 要求" min-width="140"><template #default="{ row }">{{ printDescription(row) }}</template></el-table-column>
+              <el-table-column prop="finish" label="色版备注" width="110" />
               <el-table-column prop="mesh" label="目数" width="90" />
             </el-table>
           </el-card>
@@ -213,6 +213,7 @@
 </template>
 
 <script setup lang="ts">
+import { printDescription } from '@/utils/printRequirements'
 /**
  * 产品菲林版本维护抽屉（任务码 dev-20261207-009）。
  * 版本主档按产品唯一；入口在菲林档案行，产品由该档案关联样式反查。

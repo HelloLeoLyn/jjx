@@ -30,7 +30,7 @@ public class FilmStyleLibraryQuery {
     List<Map<String, Object>> styles(String keyword, List<Long> productIds, int pageSize, int offset) {
         List<Object> args = new ArrayList<>();
         String sql = styleSql("style_id AS styleId, style_no AS styleNo, name, color_no AS colorNo,"
-                + " ink_no AS inkNo, print_side AS printSide, finish, mesh, status,"
+                + " ink_no AS inkNo, print_side AS printSide, print_options AS printOptions, finish, mesh, status,"
                 + " image_file_id AS imageFileId, product_id AS productId", keyword, productIds, args)
                 + " ORDER BY style_id DESC LIMIT ? OFFSET ?";
         args.add(pageSize);

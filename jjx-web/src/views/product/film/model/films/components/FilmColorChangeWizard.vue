@@ -124,7 +124,7 @@
             </el-form-item>
             <el-form-item label="沿用旧样式">
               <span class="muted">
-                印法 {{ oldStyle?.printSide || '-' }} · 表面效果 {{ oldStyle?.finish || '-' }} ·
+                印法 {{ oldStyle?.printSide || '-' }} · 色版备注 {{ oldStyle?.finish || '-' }} ·
                 目数 {{ oldStyle?.mesh ?? '-' }} · 历史油墨 {{ oldStyle?.inkNo || '-' }}
               </span>
               <div class="muted">本次只改色号、名称与图片，其余印刷属性沿用旧样式，避免改色顺带改工艺。</div>
@@ -696,6 +696,7 @@ async function createNewStyle() {
     inkNo: oldStyle.value.inkNo || undefined,
     inkMaterialId: oldStyle.value.inkMaterialId ?? undefined,
     printSide: oldStyle.value.printSide || undefined,
+    printOptions: oldStyle.value.printOptions || undefined,
     finish: oldStyle.value.finish || undefined,
     mesh: oldStyle.value.mesh ?? undefined,
   })
@@ -732,6 +733,7 @@ async function uploadAndBindImage() {
       inkNo: oldStyle.value?.inkNo ?? undefined,
       inkMaterialId: oldStyle.value?.inkMaterialId ?? undefined,
       printSide: oldStyle.value?.printSide ?? undefined,
+      printOptions: oldStyle.value?.printOptions ?? undefined,
       finish: oldStyle.value?.finish ?? undefined,
       mesh: oldStyle.value?.mesh ?? undefined,
       imageFileId: fileId,
