@@ -7,9 +7,31 @@ import type {
   MaterialMasterConfiguration,
   MaterialMasterDetail,
   MaterialMasterForm,
+  MaterialMasterCategory,
 } from '@/types/inventory/materialMaster'
 import { composeMaterialName } from './materialMasterFields'
 import { normalizeMaterialSize } from './materialSize'
+import { MaterialRootTypeEnum } from '@/enums/inventory/MaterialEnum'
+
+/** 表单默认建议，按业务仓库编码匹配；油墨分支优先于原材料根类型。 */
+export function materialWarehouseCode(categoryId: number | null | undefined, categories: MaterialMasterCategory[]): string | undefined {
+  const seen = new Set<number>()
+  let category = categories.find(item => item.categoryId === categoryId)
+  let type = category?.materialType
+  while (category && !seen.has(category.categoryId)) {
+    seen.add(category.categoryId)
+    if (category.categoryCode === 'RAW_INK') return 'WH-INK'
+    type ||= category.materialType
+    if (category.categoryCode === 'RAW') type = MaterialRootTypeEnum.RAW.value
+    if (category.categoryCode === 'SEMI') type = MaterialRootTypeEnum.SEMI.value
+    if (category.categoryCode === 'FINISHED') type = MaterialRootTypeEnum.FINISHED.value
+    category = categories.find(item => item.categoryId === category?.parentId)
+  }
+  if (type === MaterialRootTypeEnum.RAW.value) return 'WH-RAW'
+  if (type === MaterialRootTypeEnum.SEMI.value) return 'WH-SEMI'
+  if (type === MaterialRootTypeEnum.FINISHED.value) return 'WH-FG'
+  return undefined
+}
 
 /** 属性分组口径：常用属性默认展开，其余放进「低频属性」折叠（dev-20261024-004）。 */
 export const COMMON_ATTRIBUTE_KEYS = [
@@ -119,6 +141,7 @@ export function applyCopySource(
   form.searchKeywords = m.searchKeywords || ''
   form.remark = m.remark || ''
   form.supplierId = m.supplierId ?? null
+  form.defaultWarehouseId = m.defaultWarehouseId ?? undefined
   form.supplierName = m.supplierName || ''
   form.isCustomerSupplied = !!m.isCustomerSupplied
   form.isSample = !!m.isSample

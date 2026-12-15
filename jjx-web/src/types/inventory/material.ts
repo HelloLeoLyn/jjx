@@ -19,6 +19,8 @@ export interface InventoryMaterial {
   readonly rootType?: string | null
   readonly categoryRootName?: string | null
   categoryName?: string
+  /** 物料档案默认仓库，参考/复制新增时沿用。 */
+  defaultWarehouseId?: number | null
   specification?: string
   materialGrade?: string
   model?: string

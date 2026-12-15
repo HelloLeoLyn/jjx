@@ -9,6 +9,7 @@ import {
   previewMasterSpecification,
   pruneAttributes,
   readMeasurementPolicy,
+  materialWarehouseCode,
 } from '../materialMasterModel'
 import type {
   MaterialAttributeSchema,
@@ -41,6 +42,22 @@ const schema: MaterialAttributeSchema = {
 }
 
 describe('新模型物料表单', () => {
+  it('按品类根类型带仓库，油墨分支优先且不依赖仓库名称和ID', () => {
+    const categories = [
+      { categoryId: 1, categoryCode: 'RAW', materialType: 'R' },
+      { categoryId: 2, categoryCode: 'PET', parentId: 1, materialType: 'R' },
+      { categoryId: 3, categoryCode: 'RAW_INK', parentId: 1, materialType: 'R' },
+      { categoryId: 4, categoryCode: 'INK_CUSTOM', parentId: 3, materialType: 'R' },
+      { categoryId: 5, categoryCode: 'SEMI', materialType: 'S' },
+      { categoryId: 6, categoryCode: 'FINISHED', materialType: 'F' },
+    ] as any
+    expect(materialWarehouseCode(2, categories)).toBe('WH-RAW')
+    expect(materialWarehouseCode(3, categories)).toBe('WH-INK')
+    expect(materialWarehouseCode(4, categories)).toBe('WH-INK')
+    expect(materialWarehouseCode(5, categories)).toBe('WH-SEMI')
+    expect(materialWarehouseCode(6, categories)).toBe('WH-FG')
+    expect(materialWarehouseCode(999, categories)).toBeUndefined()
+  })
   it('换品类清理旧属性和材质，保留人工名称', () => {
     const form = emptyMasterForm()
     form.materialName = '真实名称'
@@ -149,6 +166,7 @@ describe('复制新增带入档案信息（dev-20261107-016）', () => {
         searchKeywords: '老料号',
         remark: '原备注',
         supplierId: 9,
+        defaultWarehouseId: 88,
         supplierName: '某某供应商',
         isCustomerSupplied: true,
         isSample: false,
@@ -181,6 +199,7 @@ describe('复制新增带入档案信息（dev-20261107-016）', () => {
     expect(form.unit).toBe('M')
     expect(form.measurementPolicy).toEqual({ physicalUnit: 'M', priceUnit: '㎡', mode: 'LENGTH_AREA' })
     expect(form.supplierName).toBe('某某供应商')
+    expect(form.defaultWarehouseId).toBe(88)
     expect(form.attributeJson).toEqual({ thickness_mm: 0.175, surface_treatment: ['MATTE'] })
     expect(form.tagIds).toEqual([3])
     expect(form.safeStock).toBe(0)

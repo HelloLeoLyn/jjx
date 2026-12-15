@@ -28,6 +28,7 @@
 import { ref, computed, watch, onMounted } from 'vue'
 import { warehouseApi } from '@/api/inventory/warehouse'
 import type { InventoryWarehouse } from '@/types/inventory/warehouse'
+import { CommonStatusEnum } from '@/enums/common/StatusEnum'
 
 interface Props {
   /** 选中的仓库ID (v-model) */
@@ -48,11 +49,14 @@ interface Props {
   activeOnly?: boolean
   /** 按仓库类型过滤 */
   warehouseType?: string
+  /** 可选默认建议：只发建议事件，由调用方决定是否采纳，不覆盖已有选择。 */
+  suggestedCode?: string
 }
 
 interface Emits {
   (e: 'update:modelValue', value: string | number | undefined): void
   (e: 'change', warehouse: InventoryWarehouse | null): void
+  (e: 'suggest', warehouse: InventoryWarehouse | null): void
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -94,7 +98,7 @@ const filteredWarehouseList = computed(() => {
 
   // 只显示启用状态的仓库（StatusEnum: 1=正常/0=停用；接口已只返回启用，这里再兜一层）
   if (props.activeOnly) {
-    list = list.filter((w) => String(w.status) === '1')
+    list = list.filter((w) => Number(w.status) === CommonStatusEnum.NORMAL.value)
   }
 
   // 按仓库类型过滤
@@ -104,6 +108,17 @@ const filteredWarehouseList = computed(() => {
 
   return list
 })
+
+watch(
+  () => [props.suggestedCode, filteredWarehouseList.value, props.modelValue] as const,
+  () => {
+    if (!props.suggestedCode) return
+    const matches = filteredWarehouseList.value.filter(warehouse =>
+      warehouse.warehouseCode === props.suggestedCode && Number(warehouse.status) === CommonStatusEnum.NORMAL.value)
+    emit('suggest', matches.length === 1 ? matches[0] : null)
+  },
+  { immediate: true }
+)
 
 // 更新 modelValue
 const handleUpdateModelValue = (value: any) => {

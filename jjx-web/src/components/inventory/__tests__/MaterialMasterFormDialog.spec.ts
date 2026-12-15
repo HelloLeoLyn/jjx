@@ -20,6 +20,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import MaterialMasterFormDialog from '../MaterialMasterFormDialog.vue'
+import WarehouseSelector from '@/components/Selector/WarehouseSelector.vue'
 import type { MaterialMasterConfiguration } from '@/types/inventory/materialMaster'
 
 const mocks = vi.hoisted(() => ({
@@ -42,9 +43,11 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   warning: vi.fn(),
   measurementPreview: vi.fn(),
+  warehouses: vi.fn(),
 }))
 vi.mock('@/composables/usePermission', () => ({ usePermission: () => ({ hasPermission: mocks.hasPermission }) }))
 vi.mock('@/api/inventory/materialMaster', () => ({ materialMasterApi: mocks }))
+vi.mock('@/api/inventory/warehouse', () => ({ warehouseApi: { getAllEnabled: mocks.warehouses } }))
 vi.mock('@/api/inventory/measurement', () => ({ materialMeasurementApi: { preview: mocks.measurementPreview } }))
 vi.mock('@/api/inventory/material', () => ({ materialApi: { getTags: mocks.tags, page: mocks.page } }))
 vi.mock('element-plus', async (importOriginal) => ({
@@ -134,6 +137,12 @@ const create = (props: { materialId?: number; copyFromId?: number; fromBom?: boo
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.hasPermission.mockReturnValue(true)
+  mocks.warehouses.mockResolvedValue({ data: [
+    { warehouseId: 102, warehouseCode: 'WH-RAW', warehouseName: '原料仓', status: '1' },
+    { warehouseId: 103, warehouseCode: 'WH-INK', warehouseName: '油墨仓', status: '1' },
+    { warehouseId: 104, warehouseCode: 'WH-SEMI', warehouseName: '半成品仓', status: '1' },
+    { warehouseId: 101, warehouseCode: 'WH-FG', warehouseName: '成品仓', status: '1' },
+  ] })
   mocks.confirm.mockResolvedValue(undefined)
   mocks.renderNaming.mockResolvedValue({ data: '当前规则名称' })
   mocks.categories.mockResolvedValue({
@@ -812,6 +821,89 @@ describe('复制回显与常驻规则按钮（dev-20261110-009）', () => {
     expect(wrapper.find('[data-test="material-name-generate"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="material-model-regenerate"]').exists()).toBe(false)
     wrapper.unmount()
+  })
+})
+
+describe('按品类带默认仓库', () => {
+  function categories() {
+    mocks.categories.mockResolvedValue({ data: [
+      { ...config(2, 'PET').category, categoryCode: 'RAW_BASE_PET' },
+      { ...config(31, '油墨').category, categoryCode: 'RAW_INK' },
+      { ...config(14, '半成品').category, categoryCode: 'SEMI', materialType: 'S' },
+      { ...config(15, '成品').category, categoryCode: 'FINISHED', materialType: 'F' },
+    ] })
+  }
+  it('新增四类正确带出，切品类更新自动值并保存真实仓库ID', async () => {
+    categories()
+    const wrapper = create()
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    for (const [categoryId, warehouseId] of [[2,102],[31,103],[14,104],[15,101]]) {
+      await state.selectCategory(categoryId)
+      await flushPromises()
+      expect(state.form.defaultWarehouseId).toBe(warehouseId)
+    }
+    state.form.materialName = '人工名称'; state.form.nameManual = true
+    await state.save()
+    expect(mocks.save.mock.calls[0][0].defaultWarehouseId).toBe(101)
+    wrapper.unmount()
+  })
+  it('手动选择优先，后续切换品类不覆盖', async () => {
+    categories()
+    const wrapper = create()
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    await state.selectCategory(2)
+    const selector = wrapper.findComponent(WarehouseSelector)
+    selector.vm.$emit('update:modelValue', 104)
+    selector.vm.$emit('change', { warehouseId: 104 })
+    await state.selectCategory(31)
+    await flushPromises()
+    expect(state.form.defaultWarehouseId).toBe(104)
+    wrapper.unmount()
+  })
+  it('仓库列表迟到不覆盖已手选的仓库', async () => {
+    let resolve!: (value: any) => void
+    mocks.warehouses.mockImplementation(() => new Promise(r => { resolve = r }))
+    const wrapper = create()
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    await state.selectCategory(2)
+    const selector = wrapper.findComponent(WarehouseSelector)
+    selector.vm.$emit('update:modelValue', 104)
+    selector.vm.$emit('change', { warehouseId: 104 })
+    resolve({ data: [{ warehouseId: 102, warehouseCode: 'WH-RAW', status: '1' }] })
+    await flushPromises()
+    expect(state.form.defaultWarehouseId).toBe(104)
+    wrapper.unmount()
+  })
+  it.each([null, 103])('编辑已有档案的仓库%s保持原值', async defaultWarehouseId => {
+    mocks.detail.mockResolvedValue({ data: { material: { materialId: 100, categoryId: 2, unit: 'M', defaultWarehouseId }, attributes: {}, tags: [], configuration: config(2, 'PET') } })
+    const wrapper = create({ materialId: 100 })
+    await flushPromises()
+    expect((wrapper.vm as any).$.setupState.form.defaultWarehouseId).toBe(defaultWarehouseId)
+    wrapper.unmount()
+  })
+  it('参考物料优先带入源仓库，未设仓库时才按品类带出', async () => {
+    const detail = { material: { materialId: 81, categoryId: 2, unit: 'M', defaultWarehouseId: 104 }, attributes: {}, tags: [], configuration: config(2, 'PET') }
+    mocks.detail.mockResolvedValue({ data: detail })
+    const wrapper = create()
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    await state.selectReferenceMaterial(81)
+    await flushPromises()
+    expect(state.form.defaultWarehouseId).toBe(104)
+    wrapper.unmount()
+    mocks.detail.mockResolvedValue({ data: { ...detail, material: { ...detail.material, defaultWarehouseId: null } } })
+    const blank = create()
+    await flushPromises()
+    await (blank.vm as any).$.setupState.selectCategory(2)
+    await flushPromises()
+    expect((blank.vm as any).$.setupState.form.defaultWarehouseId).toBe(102)
+    await (blank.vm as any).$.setupState.selectReferenceMaterial(81)
+    await flushPromises()
+    expect((blank.vm as any).$.setupState.form.defaultWarehouseId).toBe(102)
+    blank.unmount()
   })
 })
 

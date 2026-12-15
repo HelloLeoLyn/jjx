@@ -46,6 +46,9 @@
               <el-form-item label="默认仓库" data-test="default-warehouse-field">
                 <WarehouseSelector
                   v-model="defaultWarehouseIdModel"
+                  :suggested-code="warehouseSuggestionCode"
+                  @suggest="applyWarehouseSuggestion"
+                  @change="warehouseChoiceManual = true"
                   :clearable="false"
                   :disabled="!canEditMaterial || saving"
                   placeholder="未设置，可选择默认仓库"
@@ -461,6 +464,7 @@ import {
   previewMasterSpecification,
   pruneAttributes,
   readMeasurementPolicy,
+  materialWarehouseCode,
 } from './materialMasterModel'
 import { usePermission } from '@/composables/usePermission'
 import { Permissions } from '@/enums/permissions'
@@ -499,6 +503,12 @@ const visible = computed({
   set: (value) => emit('update:modelValue', value),
 })
 const form = reactive<MaterialMasterForm>({ ...emptyMasterForm(), ...emptyMaterialSize() })
+const warehouseChoiceManual = ref(false)
+function applyWarehouseSuggestion(warehouse: import('@/types/inventory/warehouse').InventoryWarehouse | null) {
+  if (!warehouseSuggestionCode.value) return
+  if (warehouse && warehouse.warehouseCode !== warehouseSuggestionCode.value) return
+  form.defaultWarehouseId = warehouse?.warehouseId
+}
 const defaultWarehouseIdModel = computed({
   get: () => form.defaultWarehouseId ?? undefined,
   set: (value: number | string | undefined) => {
@@ -652,9 +662,13 @@ async function selectReferenceMaterial(id: number) {
     if (request !== referenceApplyRequest || currentSession !== session || !visible.value) return
     if (!requiredResponse.data) throw new Error('参考物料必填规则加载失败')
     const currentName = form.materialName
+    const manualWarehouseId = form.defaultWarehouseId
+    const keepManualWarehouse = warehouseChoiceManual.value
     categoryRequest++
     modelRequest++
     applyCopySource(form, detail)
+    if (keepManualWarehouse) form.defaultWarehouseId = manualWarehouseId
+    warehouseChoiceManual.value = keepManualWarehouse || detail.material.defaultWarehouseId != null
     form.materialName = currentName.trim() || detail.material.materialName || ''
     form.nameManual = Boolean(form.materialName.trim())
     // BOM 行仅在规格为简单尺寸时覆盖参考物料的尺寸，其余属性仍取参考档案。
@@ -681,6 +695,10 @@ async function selectReferenceMaterial(id: number) {
 const leafCategories = computed(() => categories.value.filter((c) => c.selectable))
 /** 品类下拉：可选叶子 + 有子类的父级（第 4 级子类只在子类下拉里出现）。 */
 const parentCategoryId = ref<number | null>(null)
+const warehouseSuggestionCode = computed(() => {
+  if (props.materialId || form.materialId || loading.value || !visible.value || !canEditMaterial.value || warehouseChoiceManual.value) return undefined
+  return materialWarehouseCode(form.categoryId ?? parentCategoryId.value, categories.value)
+})
 const hasChildren = (id?: number | null) =>
   id != null && categories.value.some((c) => c.parentId === id)
 const parentCategoryOptions = computed(() =>
@@ -1164,6 +1182,7 @@ async function selectCategory(id: number) {
 }
 
 async function initialize() {
+  warehouseChoiceManual.value = false
   referenceSearchRequest++
   referenceApplyRequest++
   referenceMaterialId.value = null
@@ -1213,6 +1232,7 @@ async function initialize() {
     if (detailResponse?.data && !props.materialId && props.copyFromId) {
       const detail = detailResponse.data
       applyCopySource(form, detail)
+      warehouseChoiceManual.value = detail.material.defaultWarehouseId != null
       configuration.value = detail.configuration ?? undefined
       const requiredResponse = await materialMasterApi.requiredFields(form.categoryId!)
       if (currentSession !== session) return
