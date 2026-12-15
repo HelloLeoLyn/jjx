@@ -1,37 +1,61 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ColorCodePicker from '../ColorCodePicker.vue'
-import { colorSampleApi } from '@/api/engineering/colorSample'
+import { colorArchiveApi, colorSampleApi } from '@/api/engineering/colorSample'
 
+const mocks = vi.hoisted(() => ({ canEdit: true }))
+vi.mock('@/store/modules/user', () => ({
+  useUserStore: () => ({
+    hasPermission: (permission: string) => (permission === 'ink:edit' ? mocks.canEdit : false),
+  }),
+}))
 vi.mock('@/api/engineering/colorSample', () => ({
   colorSampleApi: { list: vi.fn() },
+  colorArchiveApi: { create: vi.fn() },
+  COLOR_BOOKS: ['PANTONE C', 'PANTONE U', 'RAL Classic'],
 }))
+const dialogStub = {
+  props: ['modelValue'],
+  template: '<div v-if="modelValue"><slot/><slot name="footer"/></div>',
+}
+const mountOptions = {
+  global: {
+    plugins: [ElementPlus],
+    stubs: { AppDialog: dialogStub },
+  },
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mocks.canEdit = true
+})
 
 describe('色号选择器：色号带出屏幕色值', () => {
   it('已建档色号抛 pick 并带 hex；未建档文本不回填', async () => {
-    const sample = { code: 'PANTONE 186C', label: 'PANTONE 186C', group: '红/粉', hex: '#C8102E' }
+    const sample = { code: 'PANTONE 186 C', label: 'PANTONE 186 C', group: '红/粉', hex: '#C8102E' }
     vi.mocked(colorSampleApi.list).mockResolvedValue({ data: [sample] } as never)
 
     const wrapper = mount(ColorCodePicker, {
       props: { modelValue: '' },
-      global: { plugins: [ElementPlus] },
+      ...mountOptions,
     })
     await flushPromises()
 
     const select = wrapper.findComponent({ name: 'ElSelect' })
     expect(select.props('allowCreate')).toBe(false)
-    select.vm.$emit('update:modelValue', 'PANTONE 186C')
+    select.vm.$emit('update:modelValue', 'PANTONE 186 C')
     await flushPromises()
 
-    expect(wrapper.emitted('update:modelValue')!.at(-1)).toEqual(['PANTONE 186C'])
+    expect(wrapper.emitted('update:modelValue')!.at(-1)).toEqual(['PANTONE 186 C'])
     expect(wrapper.emitted('pick')!.at(-1)).toEqual([sample])
 
     select.vm.$emit('update:modelValue', 'RAL 9011')
     await flushPromises()
 
-    expect(wrapper.emitted('update:modelValue')!.at(-1)).toEqual(['PANTONE 186C'])
+    expect(wrapper.emitted('update:modelValue')!.at(-1)).toEqual(['PANTONE 186 C'])
     expect(wrapper.emitted('pick')!.length).toBe(1)
+    wrapper.unmount()
   })
 
   it('接口不可用时不放行任意文本', async () => {
@@ -39,7 +63,7 @@ describe('色号选择器：色号带出屏幕色值', () => {
 
     const wrapper = mount(ColorCodePicker, {
       props: { modelValue: '' },
-      global: { plugins: [ElementPlus] },
+      ...mountOptions,
     })
     await flushPromises()
 
@@ -48,5 +72,87 @@ describe('色号选择器：色号带出屏幕色值', () => {
 
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
     expect(wrapper.emitted('pick')).toBeUndefined()
+    wrapper.unmount()
   })
+})
+
+it('菲林手工模式允许未建档色号，保留原始色号内容，不创建公共档案或抛出色样', async () => {
+  vi.mocked(colorSampleApi.list).mockResolvedValue({ data: [] } as never)
+  const wrapper = mount(ColorCodePicker, {
+    props: { allowManual: true, modelValue: '旧客户色' },
+    ...mountOptions,
+  })
+  await flushPromises()
+  const select = wrapper.findComponent({ name: 'ElSelect' })
+  expect(select.props('allowCreate')).toBe(true)
+  select.vm.$emit('update:modelValue', ' 客户色-A ')
+  await flushPromises()
+  expect(wrapper.emitted('update:modelValue')!.at(-1)).toEqual(['客户色-A'])
+  expect(wrapper.emitted('pick')).toBeUndefined()
+  wrapper.unmount()
+})
+
+it('有 ink:edit 权限时输入未建档色号可新建并选中，无权限时不显示入口', async () => {
+  vi.mocked(colorSampleApi.list).mockResolvedValue({ data: [] } as never)
+  vi.mocked(colorArchiveApi.create).mockResolvedValue({} as never)
+  const wrapper = mount(ColorCodePicker, {
+    props: { modelValue: '' },
+    ...mountOptions,
+  })
+  await flushPromises()
+  const state = (wrapper.vm as any).$.setupState
+  await state.search('PANTONE 186 C')
+  await flushPromises()
+  expect(state.canCreate).toBe(true)
+  expect(wrapper.text()).not.toContain('新建色号「PANTONE 186 C」')
+
+  state.openCreate()
+  await flushPromises()
+  const dialog = wrapper.findComponent({ name: 'ColorCodeCreateDialog' })
+  expect(dialog.exists()).toBe(true)
+  const dialogState = (dialog.vm as any).$.setupState
+  expect(dialogState.form.code).toBe('PANTONE 186 C')
+  dialogState.form.book = 'PANTONE C'
+  dialogState.form.group = '红/粉'
+  dialogState.form.hex = '#C8102E'
+  await flushPromises()
+  await wrapper
+    .findAll('button')
+    .find((button) => button.text() === '保存')!
+    .trigger('click')
+  await flushPromises()
+
+  expect(colorArchiveApi.create).toHaveBeenCalledWith({
+    code: 'PANTONE 186 C',
+    book: 'PANTONE C',
+    group: '红/粉',
+    hex: '#C8102E',
+    source: 'MANUAL',
+  })
+  expect(colorSampleApi.list).toHaveBeenLastCalledWith({
+    keyword: 'PANTONE 186 C',
+    limit: 100,
+  })
+  expect(wrapper.emitted('update:modelValue')!.at(-1)).toEqual(['PANTONE 186 C'])
+  expect(wrapper.emitted('pick')!.at(-1)![0]).toMatchObject({
+    code: 'PANTONE 186 C',
+    hex: '#C8102E',
+    book: 'PANTONE C',
+  })
+
+  mocks.canEdit = false
+  const forbidden = mount(ColorCodePicker, {
+    props: { modelValue: '' },
+    ...mountOptions,
+  })
+  await flushPromises()
+  const forbiddenState = (forbidden.vm as any).$.setupState
+  await forbiddenState.search('PANTONE 186 C')
+  await flushPromises()
+  expect(forbiddenState.canCreate).toBe(false)
+  forbiddenState.openCreate()
+  await flushPromises()
+  expect(forbidden.findComponent({ name: 'ColorCodeCreateDialog' }).find('[data-field="色号"]').exists()).toBe(false)
+  wrapper.unmount()
+  forbidden.unmount()
 })

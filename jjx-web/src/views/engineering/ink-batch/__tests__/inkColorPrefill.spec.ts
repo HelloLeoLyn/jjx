@@ -118,16 +118,12 @@ describe('油墨调配页面色号带出', () => {
     expect(mocks.message.success).toHaveBeenCalledWith('调配记录已保存')
   })
 
-  it('色号查色位于新建调配右侧，点击仅打开独立弹窗', async () => {
+  it('新建调配不再提供独立色号查色入口', async () => {
     const w = render(); await flushPromises()
-    const buttons = w.findAll('button')
-    const createIndex = buttons.findIndex(button => button.text() === '新建调配')
-    expect(buttons[createIndex + 1].text()).toBe('色号查色')
-    await buttons[createIndex + 1].trigger('click'); await flushPromises()
-    expect(state(w).colorReferenceVisible).toBe(true)
-    expect(state(w).visible).toBe(false)
-    expect(mocks.create).not.toHaveBeenCalled()
-    expect(mocks.update).not.toHaveBeenCalled()
+    const labels = w.findAll('button').map(button => button.text())
+    expect(labels).not.toContain('色号查色')
+    expect(state(w).colorReferenceVisible).toBeUndefined()
+    expect(w.text()).not.toContain('色号查色')
   })
 
   it('新建时调墨员默认当前操作员、调墨日期默认当天', async () => {

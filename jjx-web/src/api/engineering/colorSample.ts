@@ -1,12 +1,23 @@
 import request from '@/utils/request'
 import type { R } from '@/types'
 
-/** 色卡字典项：色号 + 显示名 + 分组 + 屏幕色值（未设色为 null）。 */
+/** 参考色卡口径固定的三套色卡；手工色号也允许填写其它色卡名。 */
+export const COLOR_BOOKS = ['PANTONE C', 'PANTONE U', 'RAL Classic'] as const
+
+/** 色号档案来源：参考色卡导入与手工建档。 */
+export const COLOR_SOURCES = [
+  { value: 'MANUAL', label: '手工' },
+  { value: 'REFERENCE', label: '参考色卡' },
+] as const
+
+/** 色卡字典项：色号 + 显示名 + 色组 + 屏幕色值（未设色为 null）+ 色卡/来源。 */
 export interface ColorSample {
   code: string
   label: string
   group?: string | null
   hex?: string | null
+  book?: string | null
+  source?: string | null
 }
 
 export interface ColorArchiveItem extends ColorSample {
@@ -15,12 +26,20 @@ export interface ColorArchiveItem extends ColorSample {
 }
 export interface ColorArchiveInput {
   code: string
-  label: string
+  label?: string
   group: string
   hex: string
+  book?: string
+  source?: string
 }
 export const colorArchiveApi = {
-  list: (params: { keyword?: string; active?: boolean; pageNum: number; pageSize: number }) =>
+  list: (params: {
+    keyword?: string
+    active?: boolean
+    book?: string
+    pageNum: number
+    pageSize: number
+  }) =>
     request.get<R<{ records: ColorArchiveItem[]; total: number }>>(
       '/engineering/printing/color-archive',
       { params }

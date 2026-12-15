@@ -52,6 +52,32 @@ class ColorArchiveMysqlTest {
         long id=tx.execute(s->batches.create(batch("pantone 032c"),"tester"));
         assertEquals("PANTONE 032C",db.queryForObject("SELECT color_no FROM ink_batch WHERE batch_id=?",String.class,id));
     }
+    @Test void archiveReturnsReferenceCodeBookSourceAndFiltersByBookAndActive() {
+        tx.execute(s->{
+            service.save(null,new ColorArchiveService.Input("PANTONE 186 C","PANTONE 186 C","红","#c8102e","PANTONE C","REFERENCE"));
+            service.save(null,new ColorArchiveService.Input("RAL 9011","RAL 9011","灰","#292C2F","RAL Classic","MANUAL"));
+            return null;
+        });
+        var cBook=service.list("",null,"PANTONE C",1,10);
+        assertEquals(1,cBook.get("total"));
+        @SuppressWarnings("unchecked") var cRows=(List<Map<String,Object>>)cBook.get("records");
+        assertEquals("PANTONE 186 C",cRows.getFirst().get("code"));
+        assertEquals("PANTONE C",cRows.getFirst().get("book"));
+        assertEquals("REFERENCE",cRows.getFirst().get("source"));
+        assertEquals("#C8102E",cRows.getFirst().get("hex"));
+        var samples=new ColorSampleQuery(db,json).list("186",100);
+        assertEquals("PANTONE 186 C",samples.getFirst().get("code"));
+        assertEquals("PANTONE C",samples.getFirst().get("book"));
+        assertEquals("#C8102E",samples.getFirst().get("hex"));
+        tx.execute(s->{service.active(1,false);return null;});
+        assertEquals(0,service.list("",true,"PANTONE C",1,10).get("total"));
+        var disabled=service.list("",false,"PANTONE C",1,10);
+        assertEquals(1,disabled.get("total"));
+        @SuppressWarnings("unchecked") var disabledRows=(List<Map<String,Object>>)disabled.get("records");
+        assertEquals("PANTONE 186 C",disabledRows.getFirst().get("code"));
+        assertEquals("PANTONE C",disabledRows.getFirst().get("book"));
+        assertEquals("REFERENCE",disabledRows.getFirst().get("source"));
+    }
     @Test void arbitraryUnregisteredColorCannotBeSavedThroughRepository() {
         assertThrows(BusinessException.class,()->tx.execute(s->batches.create(batch("ANYTHING"),"tester")));
         assertEquals(0,db.queryForObject("SELECT COUNT(*) FROM ink_batch",Integer.class));

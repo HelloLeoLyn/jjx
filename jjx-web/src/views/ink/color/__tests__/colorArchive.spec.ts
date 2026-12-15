@@ -1,25 +1,28 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import ColorPage from '../index.vue'
-import ColorReferencePanel from '@/components/printing/ColorReferencePanel.vue'
 import { colorArchiveApi } from '@/api/engineering/colorSample'
-import { ElMessageBox } from 'element-plus'
+
+const mocks = vi.hoisted(() => ({ copyText: vi.fn(async () => true) }))
 vi.mock('@/api/engineering/colorSample', () => ({
   colorArchiveApi: { list: vi.fn(), create: vi.fn(), update: vi.fn(), active: vi.fn() },
+  COLOR_BOOKS: ['PANTONE C', 'PANTONE U', 'RAL Classic'],
+  COLOR_SOURCES: [
+    { value: 'MANUAL', label: '手工' },
+    { value: 'REFERENCE', label: '参考色卡' },
+  ],
 }))
-vi.mock('@/utils/colorReference', async (original) => ({
-  ...(await original<typeof import('@/utils/colorReference')>()),
-  loadColorReferences: vi.fn(async () => [
-    { code: 'RAL 9011', book: 'ral-classic', hex: '#292C2F' },
-  ]),
-}))
+vi.mock('@/utils/clipboard', () => ({ copyText: mocks.copyText }))
+
 const sample = {
   id: 1,
-  code: 'PANTONE 032C',
-  label: '红色',
-  hex: '#FF0000',
-  group: '',
+  code: 'PANTONE 186 C',
+  label: 'PANTONE 186 C',
+  hex: '#C8102E',
+  group: '红/粉',
+  book: 'PANTONE C',
+  source: 'REFERENCE',
   active: true,
 }
 const wrappers: ReturnType<typeof mount>[] = []
@@ -41,67 +44,79 @@ function render() {
 }
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.copyText.mockResolvedValue(true)
   vi.mocked(colorArchiveApi.list).mockResolvedValue({
     data: { records: [sample], total: 1 },
   } as never)
   vi.mocked(colorArchiveApi.create).mockResolvedValue({} as never)
+  vi.mocked(colorArchiveApi.update).mockResolvedValue({} as never)
+  vi.mocked(colorArchiveApi.active).mockResolvedValue({} as never)
 })
 afterEach(() => {
   wrappers.splice(0).forEach((w) => w.unmount())
   vi.restoreAllMocks()
 })
-it('色号档案默认仅启用项，并显示参考查色页签', async () => {
+
+it('色号页合并为单页，默认仅启用项并显示色块、HEX、RGB与复制', async () => {
   const w = render()
   await flushPromises()
-  expect(colorArchiveApi.list).toHaveBeenCalledWith(expect.objectContaining({ active: true }))
-  expect(w.text()).toContain('PANTONE 032C')
-  expect(w.text()).toContain('参考查色')
-  await w.get('input[type="checkbox"]').setValue(true)
+  expect(colorArchiveApi.list).toHaveBeenCalledWith(
+    expect.objectContaining({ active: true, pageNum: 1 })
+  )
+  expect(w.findAll('[role="tab"]')).toHaveLength(0)
+  expect(w.findComponent({ name: 'ColorReferencePanel' }).exists()).toBe(false)
+  expect(w.text()).toContain('PANTONE 186 C')
+  expect(w.text()).toContain('#C8102E')
+  expect(w.text()).toContain('200, 16, 46')
+  expect(w.find('.detail-swatch').exists()).toBe(true)
+  await w.findAll('button').find((b) => b.text() === '复制 HEX')!.trigger('click')
+  await flushPromises()
+  expect(mocks.copyText).toHaveBeenCalledWith('#C8102E')
+})
+
+it('顶部可按色卡与状态筛选，查询参数随筛选变化', async () => {
+  const w = render()
+  await flushPromises()
+  const selects = w.findAllComponents({ name: 'ElSelect' })
+  expect(selects.length).toBeGreaterThanOrEqual(2)
+  selects[0].vm.$emit('update:modelValue', 'PANTONE C')
+  selects[0].vm.$emit('change', 'PANTONE C')
+  selects[1].vm.$emit('update:modelValue', 'inactive')
+  selects[1].vm.$emit('change', 'inactive')
   await flushPromises()
   expect(colorArchiveApi.list).toHaveBeenLastCalledWith(
-    expect.objectContaining({ active: undefined })
+    expect.objectContaining({ book: 'PANTONE C', active: false })
   )
 })
-it('新增档案提交大写色号和HEX', async () => {
+
+it('手工新增提交色卡、色组、来源与色值', async () => {
   const w = render()
   await flushPromises()
   await w
     .findAll('button')
     .find((b) => b.text() === '新增色号')!
     .trigger('click')
-  const inputs = w.findAllComponents({ name: 'ElFormItem' }).map((i) => i.find('input'))
-  await inputs[0].setValue('pantone 032c')
-  await inputs[3].setValue('#ff0000')
+  const state = (w.vm as any).$.setupState
+  state.form.code = 'pantone 186 c'
+  state.form.book = 'PANTONE C'
+  state.form.group = '红/粉'
+  state.form.source = 'MANUAL'
+  state.form.hex = '#c8102e'
+  await flushPromises()
   await w
     .findAll('button')
     .find((b) => b.text() === '保存')!
     .trigger('click')
   await flushPromises()
-  expect(colorArchiveApi.create).toHaveBeenCalledWith(
-    expect.objectContaining({ code: 'PANTONE 032C', hex: '#FF0000' })
-  )
-})
-it('参考查色选中后可一键入档，静态整套色卡不会批量写入', async () => {
-  const w = render()
-  await flushPromises()
-  await w
-    .findAll('[role="tab"]')
-    .find((b) => b.text() === '参考查色')!
-    .trigger('click')
-  await flushPromises()
-  expect(w.findComponent(ColorReferencePanel).exists()).toBe(true)
-  await w
-    .findAll('button')
-    .find((b) => b.text() === '加入色号档案')!
-    .trigger('click')
-  await flushPromises()
-  expect(colorArchiveApi.create).toHaveBeenCalledExactlyOnceWith({
-    code: 'RAL 9011',
-    label: 'RAL 9011',
-    group: 'ral-classic',
-    hex: '#292C2F',
+  expect(colorArchiveApi.create).toHaveBeenCalledWith({
+    code: 'PANTONE 186 C',
+    book: 'PANTONE C',
+    group: '红/粉',
+    hex: '#C8102E',
+    source: 'MANUAL',
   })
 })
+
 it('停用档案经确认后调用停用接口并刷新', async () => {
   vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm')
   const w = render()
