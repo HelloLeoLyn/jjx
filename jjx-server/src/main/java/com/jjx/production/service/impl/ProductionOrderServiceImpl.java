@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Map;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.jjx.common.core.result.Result;
@@ -30,6 +31,7 @@ import com.jjx.production.enums.QualityInspectionTypeEnum;
 import com.jjx.production.enums.WorkReportStatusEnum;
 import com.jjx.production.mapper.ProductionOrderMapper;
 import com.jjx.production.service.ProductionOrderService;
+import com.jjx.production.service.PlanResourceStatusResolver;
 import com.jjx.system.annotation.Event;
 import com.jjx.system.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
@@ -58,6 +60,7 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
     private final com.jjx.product.service.WorkSpecBindingService workSpecBindingService;
     private final ProductionOrderConverter productionOrderConverter;
     private final com.jjx.production.service.ProductionBomResolver productionBomResolver;
+    private final com.jjx.production.query.ProductionPlanResourceQuery planResourceQuery;
 
     private final ProductionOperationExecutionMapper productionOperationExecutionMapper;
     private final EngineeringRoutingItemMapper productRoutingItemMapper;
@@ -276,6 +279,7 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
         List<ProductionOrderVO> vos = productionOrderConverter.toVOList(orders);
         applyAcceptedConcessionCompletion(vos);
         fillPlanRemainingQuota(vos);
+        fillPlanResourceState(vos);
         return vos;
     }
 
@@ -307,6 +311,7 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
         applyAcceptedConcessionCompletion(voList);
         fillPlanRemainingQuota(voList);
         fillLatestMaterialOutbound(voList);
+        fillPlanResourceState(voList);
         voPage.setRecords(voList);
 
         return voPage;
@@ -534,6 +539,8 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
 
         // V1 验收：取消工单释放计划占用（幂等：仅首次从非 CANCELLED → CANCELLED 时释放）
         releasePlanQuotaOnCancel(order);
+        // dev-20261215-004：最后一个活动 PLAN 取消/驳回时释放订单级成品预留 + 原料占用
+        releasePlanResourcesOnTerminal(order, "生产计划取消释放资源占用");
 
         notifyInkDemandCancelled(orderId);
         log.info("生产工单取消成功, ID: {}", orderId);
@@ -549,7 +556,109 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
                         .notIn(ProductionOrder::getOrderStatus,
                                 ProductionOrderStatusEnum.CLOSED.getValue(),
                                 ProductionOrderStatusEnum.CANCELLED.getValue(),
-                                ProductionOrderStatusEnum.COMPLETED.getValue()));
+                                ProductionOrderStatusEnum.COMPLETED.getValue(),
+                                ProductionOrderStatusEnum.REJECTED.getValue()));
+    }
+
+    @Override
+    public void recordPlanKitCheck(Long salesOrderId, Integer shortageCount, String error) {
+        if (salesOrderId == null) {
+            return;
+        }
+        LambdaUpdateWrapper<ProductionOrder> wrapper = new LambdaUpdateWrapper<>();
+        wrapper.eq(ProductionOrder::getSalesOrderId, salesOrderId)
+                .eq(ProductionOrder::getOrderType, "PLAN")
+                .notIn(ProductionOrder::getOrderStatus,
+                        ProductionOrderStatusEnum.CLOSED.getValue(),
+                        ProductionOrderStatusEnum.CANCELLED.getValue(),
+                        ProductionOrderStatusEnum.COMPLETED.getValue(),
+                        ProductionOrderStatusEnum.REJECTED.getValue())
+                .set(ProductionOrder::getKitShortageCount, shortageCount)
+                .set(ProductionOrder::getKitCheckError, limitPlanError(error))
+                .set(ProductionOrder::getResourceAttemptTime, LocalDateTime.now());
+        update(wrapper);
+    }
+
+    @Override
+    public void recordPlanResourceAttempt(Long salesOrderId, String stockReserveError, String materialReserveError) {
+        if (salesOrderId == null) {
+            return;
+        }
+        LambdaUpdateWrapper<ProductionOrder> wrapper = new LambdaUpdateWrapper<>();
+        wrapper.eq(ProductionOrder::getSalesOrderId, salesOrderId)
+                .eq(ProductionOrder::getOrderType, "PLAN")
+                .notIn(ProductionOrder::getOrderStatus,
+                        ProductionOrderStatusEnum.CLOSED.getValue(),
+                        ProductionOrderStatusEnum.CANCELLED.getValue(),
+                        ProductionOrderStatusEnum.COMPLETED.getValue(),
+                        ProductionOrderStatusEnum.REJECTED.getValue())
+                .set(ProductionOrder::getStockReserveError, limitPlanError(stockReserveError))
+                .set(ProductionOrder::getMaterialReserveError, limitPlanError(materialReserveError))
+                .set(ProductionOrder::getResourceAttemptTime, LocalDateTime.now());
+        update(wrapper);
+    }
+
+    private static String limitPlanError(String error) {
+        if (error == null || error.isBlank()) {
+            return null;
+        }
+        return error.length() > 500 ? error.substring(0, 500) : error;
+    }
+
+    /** 生产计划列表读取时补资源状态；读模型按订单批量查预留/占用行，不跨聚合 JOIN。 */
+    private void fillPlanResourceState(List<ProductionOrderVO> vos) {
+        if (planResourceQuery == null || vos == null || vos.isEmpty()) {
+            return;
+        }
+        List<Long> salesOrderIds = vos.stream()
+                .filter(vo -> "PLAN".equalsIgnoreCase(vo.getOrderType()))
+                .map(ProductionOrderVO::getSalesOrderId)
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .toList();
+        if (salesOrderIds.isEmpty()) {
+            return;
+        }
+        Map<Long, List<Map<String, Object>>> stockRows = planResourceQuery.activeStockReserves(salesOrderIds);
+        Map<Long, List<Map<String, Object>>> materialRows = planResourceQuery.activeMaterialReserves(salesOrderIds);
+        for (ProductionOrderVO vo : vos) {
+            if (!"PLAN".equalsIgnoreCase(vo.getOrderType()) || vo.getSalesOrderId() == null) {
+                continue;
+            }
+            var stock = stockRows.getOrDefault(vo.getSalesOrderId(), List.of());
+            var material = materialRows.getOrDefault(vo.getSalesOrderId(), List.of());
+            vo.setKitStatus(PlanResourceStatusResolver.kitStatus(vo.getKitShortageCount(), vo.getKitCheckError()).getCode());
+            vo.setStockReserveStatus(PlanResourceStatusResolver.stockStatus(stock, vo.getStockReserveError()).getCode());
+            vo.setMaterialReserveStatus(PlanResourceStatusResolver.materialStatus(material, vo.getMaterialReserveError()).getCode());
+        }
+    }
+
+    /** 计划取消/驳回后，仅当该销售订单已无活动 PLAN 才释放订单级预留/占用。 */
+    private void releasePlanResourcesOnTerminal(ProductionOrder order, String reason) {
+        if (order == null || !"PLAN".equals(order.getOrderType()) || order.getSalesOrderId() == null) {
+            return;
+        }
+        if (!ProductionOrderStatusEnum.CANCELLED.getValue().equals(order.getOrderStatus())
+                && !ProductionOrderStatusEnum.REJECTED.getValue().equals(order.getOrderStatus())) {
+            return;
+        }
+        if (countActivePlanBySalesOrderId(order.getSalesOrderId()) > 0) {
+            return;
+        }
+        try {
+            if (orderStockReserveService != null) {
+                orderStockReserveService.releaseByOrder(order.getSalesOrderId());
+            }
+        } catch (Exception e) {
+            log.warn("计划{}取消/驳回释放成品预留失败: {}", order.getOrderId(), e.getMessage());
+        }
+        try {
+            if (orderMaterialReserveService != null) {
+                orderMaterialReserveService.releaseByOrder(order.getSalesOrderId(), reason);
+            }
+        } catch (Exception e) {
+            log.warn("计划{}取消/驳回释放原料占用失败: {}", order.getOrderId(), e.getMessage());
+        }
     }
 
     @Override
@@ -1298,11 +1407,7 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
             }
         }
 
-        // dev-20261215-003：原料占用从审核移至计划审批/转工单环节；转工单时幂等兜底确认一次。
-        if (plan.getSalesOrderId() != null) {
-            orderMaterialReserveService.confirmReserve(plan.getSalesOrderId());
-        }
-
+        // dev-20261215-004：原料占用统一在生成计划动作尝试，转工单不再重复 confirmReserve。
         List<Long> createdOrderIds = new ArrayList<>();
 
         for (ConvertPlanToWorkOrdersDTO.WorkOrderItem item : dto.getWorkOrders()) {
@@ -1406,14 +1511,15 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
             manufacturingAllocations.invalidateSourceOrder(com.jjx.production.enums.ManufacturingRequirementEnums.SupplyType.PRODUCTION,orderId,"来源工单取消/驳回/关闭/超期");
         }
 
-        // dev-20261215-003：生产计划审批通过时执行订单原料占用（审核环节不再 confirmReserve）；
-        // 转工单环节再幂等兜底，保留原有手动预占接口。
+        // dev-20261215-004：原料占用统一在生成计划动作尝试；计划审批/转工单不再自动 confirmReserve。
+        // 计划取消/驳回（仅最后一个活动 PLAN 消失时）释放订单级成品预留 + 原料占用。
         if (updated && "PLAN".equals(order.getOrderType())
-                && ProductionOrderStatusEnum.APPROVED.getValue().equals(newStatus)
-                && !ProductionOrderStatusEnum.APPROVED.getValue().equals(oldStatus)
-                && order.getSalesOrderId() != null) {
-            orderMaterialReserveService.confirmReserve(order.getSalesOrderId());
-            log.info("计划{}审批通过，订单{}原料占用已确认", order.getOrderId(), order.getSalesOrderId());
+                && (ProductionOrderStatusEnum.CANCELLED.getValue().equals(newStatus)
+                    || ProductionOrderStatusEnum.REJECTED.getValue().equals(newStatus))
+                && !newStatus.equals(oldStatus)) {
+            releasePlanResourcesOnTerminal(order,
+                    ProductionOrderStatusEnum.CANCELLED.getValue().equals(newStatus)
+                            ? "生产计划取消释放资源占用" : "生产计划驳回释放资源占用");
         }
 
         // V1 验收：通过通用状态更新取消工单 → 释放计划占用（幂等：仅首次从非 CANCELLED → CANCELLED）

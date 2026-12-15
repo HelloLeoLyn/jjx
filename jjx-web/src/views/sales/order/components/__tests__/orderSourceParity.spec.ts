@@ -49,7 +49,6 @@ import { ElMessageBox } from 'element-plus'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import OrderForm from '../OrderForm.vue'
-import GeneratePlanDialog from '../GeneratePlanDialog.vue'
 import OrderDetailDrawer from '../OrderDetailDrawer.vue'
 import SalesOrderPage from '../../index.vue'
 import { orderOwnership, productOwnership } from '@/composables/useAttachmentSession'
@@ -471,62 +470,6 @@ describe('销售订单来源链路与 traceId 归属', () => {
     ])
   })
 
-  it('生成计划：无版本问题时直接锁定最新已发布版本生成计划', async () => {
-    const w = mount(GeneratePlanDialog, {
-      attachTo: document.body,
-      props: { visible: false, order: { orderId: 9, orderNo: 'SO9', traceId: 'TR9', customerName: '客户', finalAmount: 36 } },
-      global: { directives: { loading: () => {} } },
-    })
-    wrappers.push(w)
-    await w.setProps({ visible: true })
-    await flushPromises()
-    expect(w.findComponent({ name: 'AttachmentUploadStub' }).exists()).toBe(false)
-    expect(document.body.textContent).toContain('客户回签确认后才能生成生产计划')
-    expect(orderStatusApi.planVersionCheck).toHaveBeenCalledWith(9)
-
-    const confirm = Array.from(document.body.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('确定生成'),
-    ) as HTMLButtonElement | undefined
-    expect(confirm).toBeTruthy()
-    confirm!.click()
-    await flushPromises()
-    expect(orderStatusApi.generatePlan).toHaveBeenCalledWith(9)
-    expect(w.emitted('success')).toHaveLength(1)
-  })
-
-  it('生成计划：存在更新未发布版本时默认提示并二次确认后按最新版本生成', async () => {
-    orderStatusApi.planVersionCheck.mockResolvedValue({
-      code: 200,
-      data: {
-        requiresConfirmation: true,
-        blocked: false,
-        issues: [{ kind: 'UNPUBLISHED_NEWER', productId: 11, message: '产品[AA001MEOO] 存在更新的未发布规范版本 V2.0，排产需确认' }],
-      },
-    })
-    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any)
-    const w = mount(GeneratePlanDialog, {
-      attachTo: document.body,
-      props: { visible: false, order: { orderId: 9, orderNo: 'SO9', traceId: 'TR9', customerName: '客户', finalAmount: 36 } },
-      global: { directives: { loading: () => {} } },
-    })
-    wrappers.push(w)
-    await w.setProps({ visible: true })
-    await flushPromises()
-    expect(document.body.textContent).toContain('排产前需二次确认')
-    expect(document.body.textContent).toContain('存在更新的未发布规范版本 V2.0')
-
-    const confirm = Array.from(document.body.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('确认并生成'),
-    ) as HTMLButtonElement | undefined
-    expect(confirm).toBeTruthy()
-    confirm!.click()
-    await flushPromises()
-    expect(confirmSpy).toHaveBeenCalled()
-    expect(orderStatusApi.generatePlan).toHaveBeenCalledWith(9, true)
-    expect(w.emitted('success')).toHaveLength(1)
-    confirmSpy.mockRestore()
-  })
-
   it('订单列表行操作不再显示确认书工作台', async () => {
     const w = mount(SalesOrderPage, {
       attachTo: document.body,
@@ -538,6 +481,8 @@ describe('销售订单来源链路与 traceId 归属', () => {
     expect(action).toBeTruthy()
     const actions = action.props('actions') as any[]
     expect(actions.some((item) => item.key === 'print' || item.label === '确认书工作台')).toBe(false)
+    // dev-20261215-004：销售订单不再保留独立生成计划入口，统一到生产订单→计划→待排产
+    expect(actions.some((item) => item.key === 'plan' || item.label === '生成生产计划')).toBe(false)
   })
 
   it('详情只读：按本单 sourceType+sales_order/sourceId 读新引用，不带同链路扩大范围', async () => {

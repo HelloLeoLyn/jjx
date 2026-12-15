@@ -2,10 +2,18 @@ package com.jjx.sales.service.impl;
 import com.jjx.engineering.domain.entity.EngineeringRouting;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.event.EventPublisher;
 import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.production.domain.dto.ProductionOrderCreateDTO;
+import com.jjx.production.domain.dto.ProductionOrderQueryDTO;
+import com.jjx.production.domain.vo.ProductionOrderVO;
+import com.jjx.production.query.ProductionPlanPendingQuery;
+import com.jjx.production.query.ProductionPlanResourceQuery;
+import com.jjx.production.service.PlanResourceStatusResolver;
+import com.jjx.production.enums.PlanKitStatusEnum;
+import com.jjx.production.enums.PlanReserveStatusEnum;
 import com.jjx.production.service.ProductionOrderService;
 import com.jjx.engineering.domain.entity.EngineeringBom;
 import com.jjx.product.mapper.EngineeringBomMapper;
@@ -21,6 +29,11 @@ import com.jjx.sales.domain.entity.SalesDelivery;
 import com.jjx.sales.domain.entity.SalesDeliveryItem;
 import com.jjx.sales.domain.vo.ReviewHistoryVO;
 import com.jjx.sales.domain.vo.ProductionPlanVersionCheckVO;
+import com.jjx.sales.domain.vo.PlanCheckItemVO;
+import com.jjx.sales.domain.vo.PlanPrecheckVO;
+import com.jjx.sales.domain.vo.PlanGenerateResultVO;
+import com.jjx.sales.domain.vo.PlanResourceDetailVO;
+import com.jjx.sales.domain.vo.PendingPlanOrderVO;
 import com.jjx.sales.domain.vo.ReviewStatusVO;
 import com.jjx.sales.enums.OperationResultEnum;
 import com.jjx.sales.enums.OperationTypeEnum;
@@ -69,6 +82,8 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     private final OrderMapper salesOrderMapper;
     private final ISalesOrderProductService orderProductService;
     private final ProductionOrderService productionOrderService;
+    private final ProductionPlanPendingQuery pendingPlanQuery;
+    private final ProductionPlanResourceQuery planResourceQuery;
     private final SalesOrderProductMapper salesOrderProductMapper;
     private final RedisSequenceService redisSequenceService;
     private final EngineeringBomMapper productBomMapper;
@@ -225,13 +240,11 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         // 7. 审核通过后的联动统一异步化（dev-20261215-003）：
         //    审核事务只落 order.approved 事件与后处理任务事件，具体执行由独立 worker 完成，
         //    请求线程不再做齐套/全局缺料/预留/占用、工程任务、样品单或通知。
+        //    dev-20261215-004：本单齐套/成品预留/原料占用统一改到生成计划动作，审核不再入队齐套事件。
         Map<String, Object> eventPayload = orderEventPayload(order, reviewDTO.getOrderId());
         asyncEventOutbox.enqueue(com.jjx.event.outbox.AsyncEventOutboxService.ORDER_APPROVED, "order",
                 reviewDTO.getOrderId(), order.getOrderNo(), eventPayload,
                 "order.approved:" + reviewDTO.getOrderId());
-        asyncEventOutbox.enqueue(com.jjx.event.outbox.AsyncEventOutboxService.ORDER_SHORTAGE_RECHECK, "order",
-                reviewDTO.getOrderId(), order.getOrderNo(), eventPayload,
-                "order.shortage:" + reviewDTO.getOrderId());
         asyncEventOutbox.enqueue(com.jjx.event.outbox.AsyncEventOutboxService.ORDER_WORKITEM_DISPATCH, "order",
                 reviewDTO.getOrderId(), order.getOrderNo(), eventPayload,
                 "order.workitem:" + reviewDTO.getOrderId());
@@ -459,6 +472,58 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         }
     }
 
+    /** 收集 BOM/工艺路线问题，供生成前硬性拦截和校验清单共用。 */
+    private List<String> bomRoutingIssues(List<SalesOrderProduct> products) {
+        List<String> issues = new ArrayList<>();
+        if (products == null || products.isEmpty()) {
+            issues.add("订单产品不存在，无法生成生产计划");
+            return issues;
+        }
+        for (SalesOrderProduct product : products) {
+            if (product.getProductId() == null) {
+                log.warn("订单产品{}无productId（样品单），跳过BOM检查", product.getProductCode());
+                continue;
+            }
+            long bomCount = productBomMapper.selectCount(
+                    new LambdaQueryWrapper<EngineeringBom>()
+                            .eq(EngineeringBom::getProductId, product.getProductId())
+                            .eq(EngineeringBom::getIsCurrent, 1)
+                            .eq(EngineeringBom::getApproveStatus, 3)
+            );
+            if (bomCount == 0) {
+                long draftBomCount = productBomMapper.selectCount(
+                        new LambdaQueryWrapper<EngineeringBom>()
+                                .eq(EngineeringBom::getProductId, product.getProductId())
+                                .eq(EngineeringBom::getIsCurrent, 1)
+                );
+                if (draftBomCount > 0) {
+                    issues.add("产品[" + product.getProductCode() + "] " + product.getProductName() + " 当前BOM尚未审批通过，请先完成BOM审批");
+                } else {
+                    issues.add("产品[" + product.getProductCode() + "] " + product.getProductName() + " 没有当前生效的BOM，请先配置并审批BOM");
+                }
+            }
+            long routeCount = productRoutingMapper.selectCount(
+                    new LambdaQueryWrapper<EngineeringRouting>()
+                            .eq(EngineeringRouting::getProductId, product.getProductId())
+                            .eq(EngineeringRouting::getIsCurrent, 1)
+                            .eq(EngineeringRouting::getApproveStatus, 3)
+            );
+            if (routeCount == 0) {
+                long draftRouteCount = productRoutingMapper.selectCount(
+                        new LambdaQueryWrapper<EngineeringRouting>()
+                                .eq(EngineeringRouting::getProductId, product.getProductId())
+                                .eq(EngineeringRouting::getIsCurrent, 1)
+                );
+                if (draftRouteCount > 0) {
+                    issues.add("产品[" + product.getProductCode() + "] " + product.getProductName() + " 当前工艺路线尚未审批通过，请先完成路线审批");
+                } else {
+                    issues.add("产品[" + product.getProductCode() + "] " + product.getProductName() + " 没有当前工艺路线，请先配置并审批工艺路线");
+                }
+            }
+        }
+        return issues;
+    }
+
     /**
      * 生成生产计划：客户回签确认后才允许生成；计划不再改变订单确认状态。
      * 每个产品生成一张 PLAN（数量=订单需求全量），自动进入待审批，待工单启动时才置生产中(7)
@@ -476,6 +541,12 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void createProductionPlan(Long orderId, boolean confirmVersion) {
+        generateProductionPlan(orderId, confirmVersion);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public PlanGenerateResultVO generateProductionPlan(Long orderId, boolean confirmVersion) {
         SalesOrder order = salesOrderMapper.selectByIdForUpdate(orderId);
         if (order == null) {
             throw new BusinessException("订单不存在");
@@ -585,7 +656,22 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         if (createdCount == 0) {
             throw new BusinessException("订单无可生成计划的产品（均无productId）");
         }
+        // dev-20261215-004：同一生成动作尝试本单齐套、成品预留、原料占用；失败不删除/不回滚计划。
+        PlanResourceAttemptResult attempt = attemptPlanResources(orderId);
         log.info("订单{}生成生产计划完成：{}张，订单状态不变，待工单启动置生产中", orderId, createdCount);
+        return PlanGenerateResultVO.builder()
+                .orderId(orderId)
+                .orderNo(order.getOrderNo())
+                .planCount(createdCount)
+                .kitStatus(attempt.kitStatus())
+                .kitShortageCount(attempt.kitShortageCount())
+                .kitCheckError(attempt.kitError())
+                .stockReserveStatus(attempt.stockStatus())
+                .stockReserveError(attempt.stockError())
+                .materialReserveStatus(attempt.materialStatus())
+                .materialReserveError(attempt.materialError())
+                .resourceAttemptTime(attempt.attemptTime())
+                .build();
     }
 
     @Override
@@ -601,6 +687,354 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         );
         return resolvePlanVersions(orderId, products).check();
     }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<PendingPlanOrderVO> pagePendingPlanOrders(int pageNum, int pageSize) {
+        return pendingPlanQuery.page(pageNum, pageSize);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PlanPrecheckVO precheckProductionPlan(Long orderId) {
+        SalesOrder order = salesOrderMapper.selectById(orderId);
+        if (order == null) {
+            throw new BusinessException("订单不存在");
+        }
+        List<SalesOrderProduct> products = salesOrderProductMapper.selectList(
+                new LambdaQueryWrapper<SalesOrderProduct>().eq(SalesOrderProduct::getOrderId, orderId));
+
+        List<PlanCheckItemVO> hardChecks = new ArrayList<>();
+        SalesOrderStatusEnum currentStatus = SalesOrderStatusEnum.getByValueSafe(order.getOrderStatus()).orElse(null);
+        String statusLabel = currentStatus == null ? String.valueOf(order.getOrderStatus()) : currentStatus.getLabel();
+        boolean receiptOk = SalesOrderStatusEnum.CONFIRMED.getValue().equals(order.getOrderStatus())
+                && customerReceiptQuery.existsForOrder(orderId);
+        hardChecks.add(PlanCheckItemVO.builder()
+                .code("CUSTOMER_RECEIPT").label("客户回签").passed(receiptOk)
+                .message(receiptOk ? "客户回签已确认" : "客户回签确认后才能生成生产计划，当前状态：" + statusLabel)
+                .build());
+
+        List<String> bomRoutingIssues = bomRoutingIssues(products);
+        boolean bomRoutingOk = bomRoutingIssues.isEmpty();
+        hardChecks.add(PlanCheckItemVO.builder()
+                .code("BOM_ROUTING").label("BOM/工艺路线").passed(bomRoutingOk)
+                .message(bomRoutingOk ? "BOM/工艺路线均有效" : String.join("；", bomRoutingIssues))
+                .build());
+
+        PlanResolution resolution = resolvePlanVersions(orderId, products);
+        ProductionPlanVersionCheckVO versionCheck = resolution.check();
+        List<ProductionPlanVersionCheckVO.Issue> noPublished = versionCheck.getIssues().stream()
+                .filter(issue -> "NO_PUBLISHED".equals(issue.getKind())).toList();
+        List<ProductionPlanVersionCheckVO.Issue> confirmIssues = versionCheck.getIssues().stream()
+                .filter(issue -> !"NO_PUBLISHED".equals(issue.getKind())).toList();
+        boolean versionOk = noPublished.isEmpty();
+        boolean needsConfirm = versionOk && !confirmIssues.isEmpty();
+        String versionMessage = !noPublished.isEmpty()
+                ? noPublished.stream().map(ProductionPlanVersionCheckVO.Issue::getMessage).collect(Collectors.joining("；"))
+                : (needsConfirm
+                    ? confirmIssues.stream().map(ProductionPlanVersionCheckVO.Issue::getMessage)
+                        .collect(Collectors.joining("；")) + "；需二次确认后按最新已发布版本排产"
+                    : "已锁定最新已发布规范版本");
+        hardChecks.add(PlanCheckItemVO.builder()
+                .code("WORK_SPEC_VERSION").label("规范版本").passed(versionOk)
+                .requiresConfirmation(needsConfirm).message(versionMessage)
+                .build());
+
+        long activePlans = productionOrderService.countActivePlanBySalesOrderId(orderId);
+        boolean noActivePlan = activePlans == 0;
+        hardChecks.add(PlanCheckItemVO.builder()
+                .code("NO_ACTIVE_PLAN").label("无未关闭计划").passed(noActivePlan)
+                .message(noActivePlan ? "该订单无未关闭生产计划" : "该订单已有 " + activePlans + " 张未关闭生产计划")
+                .build());
+
+        List<PlanCheckItemVO> warnings = new ArrayList<>();
+        Map<String, Object> kitPreview = null;
+        String kitPreviewError = null;
+        try {
+            kitPreview = inventoryAlertService.previewOrderShortage(orderId);
+        } catch (Exception e) {
+            kitPreviewError = message(e);
+            log.warn("订单{}排产前齐套预览失败: {}", orderId, kitPreviewError);
+        }
+        List<Map<String, Object>> productRows = kitPreview == null ? List.of()
+                : listOfMaps(kitPreview.get("productRows"));
+        List<Map<String, Object>> materialRows = kitPreview == null ? List.of()
+                : listOfMaps(kitPreview.get("materialRows"));
+        Map<String, Object> summary = kitPreview == null ? Map.of() : mapOf(kitPreview.get("summary"));
+        int shortageCount = intOf(summary.get("shortageCount"));
+        int noBomCount = intOf(summary.get("noBomCount"));
+        boolean kitOk = kitPreview != null && shortageCount == 0;
+        String kitMessage = kitPreview == null ? "本单齐套检查失败：" + kitPreviewError
+                : (kitOk ? "本单齐套" : "本单缺料 " + shortageCount + " 种物料" + (noBomCount > 0 ? "，无BOM产品 " + noBomCount + " 个" : ""));
+        warnings.add(PlanCheckItemVO.builder()
+                .code("ORDER_KIT").label("本单齐套").passed(kitOk).message(kitMessage).build());
+
+        List<String> needProduce = new ArrayList<>();
+        for (Map<String, Object> row : productRows) {
+            if (toDecimal(row.get("needProduce")).compareTo(BigDecimal.ZERO) > 0) {
+                Object code = row.get("productCode");
+                needProduce.add(code == null ? String.valueOf(row.get("productId")) : String.valueOf(code));
+            }
+        }
+        boolean stockOk = kitPreview != null && needProduce.isEmpty();
+        String stockMessage = kitPreview == null ? "成品可用性预览失败：" + kitPreviewError
+                : (stockOk ? "成品现货可满足" : "成品现货不足，需生产：" + String.join("、", needProduce));
+        warnings.add(PlanCheckItemVO.builder()
+                .code("FINISHED_STOCK").label("成品可用性").passed(stockOk).message(stockMessage).build());
+
+        List<String> shortageMaterials = new ArrayList<>();
+        for (Map<String, Object> row : materialRows) {
+            if ("shortage".equals(row.get("status"))) {
+                Object code = row.get("materialCode");
+                shortageMaterials.add(code == null ? String.valueOf(row.get("materialId")) : String.valueOf(code));
+            }
+        }
+        boolean materialOk = kitPreview != null && shortageMaterials.isEmpty();
+        String materialMessage = kitPreview == null ? "原料可用性预览失败：" + kitPreviewError
+                : (materialOk ? "原料库存可满足（含在途）" : "原料缺口 " + shortageMaterials.size() + " 种：" + String.join("、", shortageMaterials));
+        warnings.add(PlanCheckItemVO.builder()
+                .code("MATERIAL_AVAILABILITY").label("原料可用性").passed(materialOk).message(materialMessage).build());
+
+        Map<String, Object> stockPreview = null;
+        Map<String, Object> materialPreview = null;
+        if (kitPreview != null) {
+            stockPreview = new java.util.LinkedHashMap<>();
+            stockPreview.put("productRows", productRows);
+            stockPreview.put("needProduceProducts", needProduce);
+            materialPreview = new java.util.LinkedHashMap<>();
+            materialPreview.put("materialRows", materialRows);
+            materialPreview.put("shortageMaterials", shortageMaterials);
+        }
+        boolean blocked = hardChecks.stream().anyMatch(item -> !item.isPassed());
+        return PlanPrecheckVO.builder()
+                .orderId(orderId)
+                .orderNo(order.getOrderNo())
+                .customerName(order.getCustomerName())
+                .deliveryDate(order.getDeliveryDate())
+                .totalQuantity(order.getTotalQuantity())
+                .blocked(blocked)
+                .requiresConfirmation(needsConfirm)
+                .hardChecks(hardChecks)
+                .warnings(warnings)
+                .issues(versionCheck.getIssues())
+                .kitPreview(kitPreview)
+                .stockPreview(stockPreview)
+                .materialPreview(materialPreview)
+                .build();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public PlanResourceDetailVO retryPlanCheck(Long salesOrderId) {
+        SalesOrder order = salesOrderMapper.selectByIdForUpdate(salesOrderId);
+        if (order == null) {
+            throw new BusinessException("订单不存在");
+        }
+        requireActivePlan(salesOrderId);
+        Integer shortageCount = null;
+        String error = null;
+        try {
+            List<Map<String, Object>> detail = inventoryAlertService.checkOrderShortageWithDetail(salesOrderId);
+            shortageCount = detail == null ? 0 : detail.size();
+        } catch (Exception e) {
+            error = message(e);
+            log.warn("订单{}重试本单齐套检查失败（计划保留）: {}", salesOrderId, error);
+        }
+        productionOrderService.recordPlanKitCheck(salesOrderId, shortageCount, error);
+        return getPlanResourceDetail(salesOrderId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public PlanResourceDetailVO retryPlanResources(Long salesOrderId) {
+        SalesOrder order = salesOrderMapper.selectByIdForUpdate(salesOrderId);
+        if (order == null) {
+            throw new BusinessException("订单不存在");
+        }
+        requireActivePlan(salesOrderId);
+        attemptReserveResources(salesOrderId);
+        return getPlanResourceDetail(salesOrderId);
+    }
+
+    private void requireActivePlan(Long salesOrderId) {
+        if (productionOrderService.countActivePlanBySalesOrderId(salesOrderId) <= 0) {
+            throw new BusinessException("该订单没有未关闭的生产计划");
+        }
+    }
+
+    private PlanResourceAttemptResult attemptPlanResources(Long orderId) {
+        Integer shortageCount = null;
+        String kitError = null;
+        try {
+            List<Map<String, Object>> detail = inventoryAlertService.checkOrderShortageWithDetail(orderId);
+            shortageCount = detail == null ? 0 : detail.size();
+        } catch (Exception e) {
+            kitError = message(e);
+            log.warn("订单{}生成计划后本单齐套检查失败（计划保留，可重试）: {}", orderId, kitError);
+        }
+        productionOrderService.recordPlanKitCheck(orderId, shortageCount, kitError);
+        ReserveAttemptResult reserve = attemptReserveResources(orderId);
+        return new PlanResourceAttemptResult(shortageCount, kitError,
+                reserve.stockError(), reserve.materialError(),
+                PlanResourceStatusResolver.kitStatus(shortageCount, kitError).getCode(),
+                reserve.stockStatus(), reserve.materialStatus(), reserve.attemptTime());
+    }
+
+    private ReserveAttemptResult attemptReserveResources(Long orderId) {
+        List<Map<String, Object>> stockRows = loadActiveStock(orderId);
+        String stockError = null;
+        if (stockRows.isEmpty()) {
+            try {
+                orderStockReserveService.reserveForOrder(orderId);
+            } catch (Exception e) {
+                stockError = message(e);
+                log.warn("订单{}生成计划后成品预留失败（计划保留，可重试）: {}", orderId, stockError);
+            }
+        }
+        List<Map<String, Object>> materialRows = loadActiveMaterial(orderId);
+        String materialError = null;
+        if (materialRows.isEmpty()) {
+            try {
+                orderMaterialReserveService.confirmReserve(orderId);
+            } catch (Exception e) {
+                materialError = message(e);
+                log.warn("订单{}生成计划后原料占用失败（计划保留，可重试）: {}", orderId, materialError);
+            }
+        }
+        productionOrderService.recordPlanResourceAttempt(orderId, stockError, materialError);
+        stockRows = loadActiveStock(orderId);
+        materialRows = loadActiveMaterial(orderId);
+        LocalDateTime attemptTime = LocalDateTime.now();
+        return new ReserveAttemptResult(stockError, materialError,
+                PlanResourceStatusResolver.stockStatus(stockRows, stockError).getCode(),
+                PlanResourceStatusResolver.materialStatus(materialRows, materialError).getCode(),
+                attemptTime);
+    }
+
+    private List<Map<String, Object>> loadActiveStock(Long salesOrderId) {
+        if (planResourceQuery == null) {
+            return List.of();
+        }
+        Map<Long, List<Map<String, Object>>> rows = planResourceQuery.activeStockReserves(List.of(salesOrderId));
+        return rows == null ? List.of() : rows.getOrDefault(salesOrderId, List.of());
+    }
+
+    private List<Map<String, Object>> loadActiveMaterial(Long salesOrderId) {
+        if (planResourceQuery == null) {
+            return List.of();
+        }
+        Map<Long, List<Map<String, Object>>> rows = planResourceQuery.activeMaterialReserves(List.of(salesOrderId));
+        return rows == null ? List.of() : rows.getOrDefault(salesOrderId, List.of());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public PlanResourceDetailVO getPlanResourceDetail(Long salesOrderId) {
+        SalesOrder order = salesOrderMapper.selectById(salesOrderId);
+        if (order == null) {
+            throw new BusinessException("订单不存在");
+        }
+        ProductionOrderQueryDTO query = new ProductionOrderQueryDTO();
+        query.setSalesOrderId(salesOrderId);
+        query.setOrderType("PLAN");
+        List<ProductionOrderVO> plans = productionOrderService.queryOrderList(query);
+        ProductionOrderVO plan = plans == null || plans.isEmpty() ? null : plans.get(0);
+        List<Map<String, Object>> stockRows = loadActiveStock(salesOrderId);
+        List<Map<String, Object>> materialRows = loadActiveMaterial(salesOrderId);
+
+        PlanResourceDetailVO detail = new PlanResourceDetailVO();
+        detail.setSalesOrderId(salesOrderId);
+        detail.setSalesOrderNo(order.getOrderNo());
+        detail.setStockReserveItems(stockRows);
+        detail.setMaterialReserveItems(materialRows);
+        if (plan != null) {
+            detail.setKitShortageCount(plan.getKitShortageCount());
+            detail.setKitCheckError(plan.getKitCheckError());
+            detail.setStockReserveError(plan.getStockReserveError());
+            detail.setMaterialReserveError(plan.getMaterialReserveError());
+            detail.setResourceAttemptTime(plan.getResourceAttemptTime());
+        }
+        detail.setKitStatus(PlanResourceStatusResolver.kitStatus(detail.getKitShortageCount(), detail.getKitCheckError()).getCode());
+        detail.setStockReserveStatus(PlanResourceStatusResolver.stockStatus(stockRows, detail.getStockReserveError()).getCode());
+        detail.setMaterialReserveStatus(PlanResourceStatusResolver.materialStatus(materialRows, detail.getMaterialReserveError()).getCode());
+        try {
+            detail.setShortagePreview(inventoryAlertService.previewOrderShortage(salesOrderId));
+        } catch (Exception e) {
+            log.warn("订单{}读取资源明细时齐套预览失败: {}", salesOrderId, message(e));
+        }
+        return detail;
+    }
+
+    private static String message(Throwable error) {
+        if (error == null) {
+            return "未知错误";
+        }
+        String value = error.getMessage();
+        if (value == null || value.isBlank()) {
+            value = error.getClass().getSimpleName();
+        }
+        return value.length() > 500 ? value.substring(0, 500) : value;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> mapOf(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            return (Map<String, Object>) map;
+        }
+        return Map.of();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> listOfMaps(Object value) {
+        if (value instanceof List<?> rows) {
+            List<Map<String, Object>> result = new ArrayList<>();
+            for (Object row : rows) {
+                if (row instanceof Map<?, ?> map) {
+                    result.add((Map<String, Object>) map);
+                }
+            }
+            return result;
+        }
+        return List.of();
+    }
+
+    private static int intOf(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (value != null) {
+            try {
+                return Integer.parseInt(String.valueOf(value));
+            } catch (NumberFormatException ignored) {
+                return 0;
+            }
+        }
+        return 0;
+    }
+
+    private static BigDecimal toDecimal(Object value) {
+        if (value instanceof BigDecimal decimal) {
+            return decimal;
+        }
+        if (value instanceof Number number) {
+            return BigDecimal.valueOf(number.doubleValue());
+        }
+        if (value != null) {
+            try {
+                return new BigDecimal(String.valueOf(value));
+            } catch (NumberFormatException ignored) {
+                return BigDecimal.ZERO;
+            }
+        }
+        return BigDecimal.ZERO;
+    }
+
+    private record PlanResourceAttemptResult(Integer kitShortageCount, String kitError, String stockError,
+            String materialError, String kitStatus, String stockStatus, String materialStatus,
+            LocalDateTime attemptTime) {}
+
+    private record ReserveAttemptResult(String stockError, String materialError,
+            String stockStatus, String materialStatus, LocalDateTime attemptTime) {}
 
     private record PlanResolution(ProductionPlanVersionCheckVO check,
                                   Map<Long, ProductWorkSpecVersion> latestByProduct,

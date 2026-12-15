@@ -90,7 +90,8 @@ public class CustomerReceiptService {
         update.setConfirmMethod(method);
         update.setConfirmTime(request.confirmedAt());
         orders.updateById(update);
-        // 003：回签后齐套、成品预留与通知均异步执行；确认事务只持久化事件。
+        // 003：回签后通知异步执行；确认事务只持久化事件。
+        // 004：本单齐套与成品预留统一在生成生产计划动作尝试，回签事件不再自动触发。
         var payload = EventPublishSupport.payload("order", orderId, order.getOrderNo());
         payload.put("salesOrderId", orderId);
         payload.put("orderNo", order.getOrderNo());
@@ -98,10 +99,6 @@ public class CustomerReceiptService {
         payload.put("orderStatus", SalesOrderStatusEnum.CONFIRMED.getValue());
         asyncEventOutbox.enqueue(AsyncEventOutboxService.ORDER_CONFIRMED, "order", orderId,
                 order.getOrderNo(), payload, "order.confirmed:" + orderId);
-        asyncEventOutbox.enqueue(AsyncEventOutboxService.ORDER_SHORTAGE_RECHECK, "order", orderId,
-                order.getOrderNo(), payload, "order.shortage:" + orderId);
-        asyncEventOutbox.enqueue(AsyncEventOutboxService.ORDER_STOCK_RESERVE, "order", orderId,
-                order.getOrderNo(), payload, "order.stock.reserve:" + orderId);
         asyncEventOutbox.markGlobalShortageDirty();
         return receiptId;
     }

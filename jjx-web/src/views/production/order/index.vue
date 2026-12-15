@@ -35,6 +35,9 @@
       @update:search-form="handleSearchFormUpdate"
     />
 
+    <!-- 计划视图：待排产统一入口（dev-20261215-004） -->
+    <PendingPlanList v-if="activeView === 'plan'" @generated="refreshData" />
+
     <!-- 订单表格 -->
     <OrderTable
       v-if="activeView !== 'gantt'"
@@ -43,6 +46,7 @@
       :total="total"
       :page-num="searchForm.pageNum"
       :page-size="searchForm.pageSize"
+      :show-plan-resource="activeView === 'plan'"
       @selection-change="handleSelectionChange"
       @sort-change="handleSortChange"
       @page-change="handlePageChange"
@@ -56,6 +60,8 @@
       @more-action="handleMoreAction"
       @trace="handleTrace"
       @production-trace="handleProductionTrace"
+      @plan-resource-detail="handlePlanResourceDetail"
+      @retry-plan-resource="handleRetryPlanResource"
       @refresh="refreshData"
     />
 
@@ -203,6 +209,13 @@
       <ProductionWorkCard v-if="workCardOrderId" :order-id="workCardOrderId" />
     </el-drawer>
 
+    <!-- 计划资源占用明细（dev-20261215-004） -->
+    <PlanResourceDetailDialog
+      v-model:visible="planResourceVisible"
+      :sales-order-id="planResourceSalesOrderId"
+      @refreshed="refreshData"
+    />
+
     <!-- 2026-08-18：领料预览确认弹窗（A4打印样式） -->
     <PickPreviewDialog
       v-model="pickPreviewVisible"
@@ -239,6 +252,8 @@ import TraceTimeline from '@/components/TraceTimeline/index.vue'
 import ProductionTraceDrawer from './components/ProductionTraceDrawer.vue'
 import ProductionWorkCard from './components/ProductionWorkCard.vue'
 import PickPreviewDialog from './components/PickPreviewDialog.vue'
+import PendingPlanList from './components/PendingPlanList.vue'
+import PlanResourceDetailDialog from './components/PlanResourceDetailDialog.vue'
 import WorkSpecUsageDialog from './components/WorkSpecUsageDialog.vue'
 import { OutboundOrderStatusEnum } from '@/enums/inventory/OutboundEnum'
 import type {
@@ -261,6 +276,7 @@ import {
   completeExecution,
 } from '@/api/production/order'
 import { download } from '@/utils/format'
+import { retryPlanResources } from '@/api/production/planEntry'
 import { useRoute, useRouter } from 'vue-router'
 
 // 视图状态：排程管理菜单(/production/schedule)默认进甘特图，生产订单菜单默认全部视图（2026-08-11）
@@ -305,6 +321,8 @@ const selectedRows = ref<ProductionOrderVO[]>([])
 const formDialogVisible = ref(false)
 const statusDialogVisible = ref(false)
 const deleteDialogVisible = ref(false)
+const planResourceVisible = ref(false)
+const planResourceSalesOrderId = ref<number | null>(null)
 
 // 是否需要删除原因
 const requireDeleteReason = ref(false)
@@ -620,6 +638,45 @@ const handleBatchCancel = async () => {
 // 表格操作
 const handleSelectionChange = (selection: ProductionOrderVO[]) => {
   selectedRows.value = selection
+}
+
+const handlePlanResourceDetail = (order: any) => {
+  const id = Number(order?.salesOrderId)
+  if (!id) {
+    ElMessage.warning('该计划未关联销售订单')
+    return
+  }
+  planResourceSalesOrderId.value = id
+  planResourceVisible.value = true
+}
+
+const handleRetryPlanResource = async (order: any) => {
+  const id = Number(order?.salesOrderId)
+  if (!id) {
+    ElMessage.warning('该计划未关联销售订单')
+    return
+  }
+  try {
+    await ElMessageBox.confirm('重试该订单的成品预留和原料占用？', '重试资源占用确认', {
+      confirmButtonText: '重试',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  try {
+    const response: any = await retryPlanResources(id)
+    const detail = response?.data
+    if (detail?.stockReserveError || detail?.materialReserveError) {
+      ElMessage.warning('部分资源占用仍失败，请查看资源明细')
+    } else {
+      ElMessage.success('资源占用已重试')
+    }
+    refreshData()
+  } catch (error: any) {
+    ElMessage.error(error?.msg || error?.message || '重试资源占用失败')
+  }
 }
 
 const handleViewOrder = (order: any) => {

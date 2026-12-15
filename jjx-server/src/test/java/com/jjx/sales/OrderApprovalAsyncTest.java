@@ -64,8 +64,9 @@ class OrderApprovalAsyncTest {
                 eq("通过"), isNull());
         verify(outbox).enqueue(eq(AsyncEventOutboxService.ORDER_APPROVED), eq("order"), eq(10L),
                 eq("SO-10"), anyMap(), eq("order.approved:10"));
-        verify(outbox).enqueue(eq(AsyncEventOutboxService.ORDER_SHORTAGE_RECHECK), eq("order"), eq(10L),
-                eq("SO-10"), anyMap(), eq("order.shortage:10"));
+        // dev-20261215-004：审核通过事件不再触发本单齐套，统一到生成计划动作。
+        verify(outbox, never()).enqueue(eq(AsyncEventOutboxService.ORDER_SHORTAGE_RECHECK), anyString(),
+                anyLong(), anyString(), anyMap(), anyString());
         verify(outbox).enqueue(eq(AsyncEventOutboxService.ORDER_WORKITEM_DISPATCH), eq("order"), eq(10L),
                 eq("SO-10"), anyMap(), eq("order.workitem:10"));
         verify(outbox).enqueue(eq(AsyncEventOutboxService.ORDER_SAMPLE_CREATE), eq("order"), eq(10L),

@@ -49,6 +49,9 @@ public interface ProductionOrderConverter {
     @Mapping(target = "productionEfficiency", ignore = true)
     @Mapping(target = "qualityQualifiedRate", ignore = true)
     @Mapping(target = "routingName", ignore = true)
+    @Mapping(target = "kitStatus", ignore = true)
+    @Mapping(target = "stockReserveStatus", ignore = true)
+    @Mapping(target = "materialReserveStatus", ignore = true)
     @Mapping(target = "reworkFlag", source = "reworkFlag")
     ProductionOrderVO toVO(ProductionOrder order);
 

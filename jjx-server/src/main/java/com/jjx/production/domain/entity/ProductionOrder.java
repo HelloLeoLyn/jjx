@@ -56,6 +56,22 @@ public class ProductionOrder{
     /** 作业规范发布版本ID；历史空值不推断。 */
     private Long workSpecVersionId;
 
+    /** 计划生成/重试时本单齐套缺料种数；NULL=未检查（dev-20261215-004）。 */
+    private Integer kitShortageCount;
+
+    /** 本单齐套检查失败原因（成功为空，dev-20261215-004）。 */
+    private String kitCheckError;
+
+    /** 成品预留失败原因（成功为空，dev-20261215-004）。 */
+    private String stockReserveError;
+
+    /** 原料占用失败原因（成功为空，dev-20261215-004）。 */
+    private String materialReserveError;
+
+    /** 最近一次计划资源占用/检查尝试时间（dev-20261215-004）。 */
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime resourceAttemptTime;
+
     @Schema(description = "产品编码")
     private String productCode;
 

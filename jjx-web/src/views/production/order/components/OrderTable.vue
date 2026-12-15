@@ -113,7 +113,48 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="操作" width="260" fixed="right">
+      <template v-if="showPlanResource">
+        <el-table-column label="齐套状态" width="110">
+          <template #default="{ row }">
+            <el-tag :type="kitTagType(row.kitStatus) as any" size="small">
+              {{ row.kitStatus ? PlanKitStatusEnum.getLabel(row.kitStatus) : '-' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="成品预留" width="120">
+          <template #default="{ row }">
+            <el-tooltip :content="row.stockReserveError || '无失败原因'" placement="top">
+              <el-tag :type="reserveTagType(row.stockReserveStatus) as any" size="small">
+                {{ row.stockReserveStatus ? PlanReserveStatusEnum.getLabel(row.stockReserveStatus) : '-' }}
+              </el-tag>
+            </el-tooltip>
+          </template>
+        </el-table-column>
+        <el-table-column label="原料占用" width="120">
+          <template #default="{ row }">
+            <el-tooltip :content="row.materialReserveError || '无失败原因'" placement="top">
+              <el-tag :type="reserveTagType(row.materialReserveStatus) as any" size="small">
+                {{ row.materialReserveStatus ? PlanReserveStatusEnum.getLabel(row.materialReserveStatus) : '-' }}
+              </el-tag>
+            </el-tooltip>
+          </template>
+        </el-table-column>
+        <el-table-column label="资源" width="150">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="emit('plan-resource-detail', row)">明细</el-button>
+            <el-button
+              link
+              type="warning"
+              v-hasPermi="['production:order:edit']"
+              @click="emit('retry-plan-resource', row)"
+            >
+              重试
+            </el-button>
+          </template>
+        </el-table-column>
+      </template>
+
+      <el-table-column label="操作" :width="showPlanResource ? 520 : 260" fixed="right">
         <template #default="{ row }">
           <!-- 半成品入库（dev-20261213-031）：工单停工/完工时把半成品入架，状态由后端校验 -->
           <el-button link type="primary" @click="openSemiInbound(row)">半成品入库</el-button>
@@ -163,6 +204,7 @@ import OrderTableActions from './OrderTableActions.vue'
 import SemiInboundDialog from '@/views/inventory/inbound/components/SemiInboundDialog.vue'
 import type { ProductionOrderVO } from '@/types/production/order'
 import { getPriorityTagType } from '../utils/orderFormatters'
+import { PlanKitStatusEnum, PlanReserveStatusEnum } from '@/enums/production'
 
 // 领料状态标签样式
 function getMaterialStatusTagType(status?: number | null): string {
@@ -174,13 +216,22 @@ function getMaterialStatusTagType(status?: number | null): string {
   return map[status ?? 0] || 'info'
 }
 
+function kitTagType(status?: string | null): string {
+  return status ? String(PlanKitStatusEnum.getTagProps(status as any).type || 'info') : 'info'
+}
+function reserveTagType(status?: string | null): string {
+  return status ? String(PlanReserveStatusEnum.getTagProps(status as any).type || 'info') : 'info'
+}
+
 interface Props {
   orderList: ProductionOrderVO[]
   loading?: boolean
   total?: number
   pageNum?: number
   pageSize?: number
+  showPlanResource?: boolean
 }
+
 
 const semiDialogVisible = ref(false)
 const semiOrder = ref<{
@@ -205,6 +256,7 @@ const props = withDefaults(defineProps<Props>(), {
   total: 0,
   pageNum: 1,
   pageSize: 20,
+  showPlanResource: false,
 })
 
 const emit = defineEmits<{
@@ -221,6 +273,8 @@ const emit = defineEmits<{
   'more-action': [order: ProductionOrderVO, command: string]
   trace: [order: ProductionOrderVO]
   'production-trace': [order: ProductionOrderVO]
+  'plan-resource-detail': [order: ProductionOrderVO]
+  'retry-plan-resource': [order: ProductionOrderVO]
   refresh: []
 }>()
 

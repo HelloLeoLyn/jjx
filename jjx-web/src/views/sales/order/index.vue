@@ -237,13 +237,6 @@
     <!-- 订单详情对话框 -->
     <OrderDetailDrawer v-model="detailOpen" :order-id="currentOrderId" @success="getList" />
 
-    <!-- 客户回签确认后生成生产计划 -->
-    <GeneratePlanDialog
-      v-model:visible="generatePlanVisible"
-      :order="generatePlanOrder"
-      @success="getList"
-    />
-
     <!-- 确认凭证附件弹窗（dev-20261018-019：Upload + Manager 共用同一订单会话，
          与订单编辑页同一 sourceType+sourceId 队列；新上传待保存、随订单保存落定） -->
     <el-dialog
@@ -323,7 +316,6 @@ import { parseTime, download, parseDate } from '@/utils/format'
 import { moneyPair } from './composables/useOrderForm'
 import ReviewDialog from './components/ReviewDialog.vue'
 import OrderDetailDrawer from './components/OrderDetailDrawer.vue'
-import GeneratePlanDialog from './components/GeneratePlanDialog.vue'
 import AttachmentUpload from '@/components/attachment/AttachmentUpload.vue'
 import AttachmentManager from '@/components/attachment/AttachmentManager.vue'
 import { attachmentRefApi } from '@/api/system/attachmentRef'
@@ -367,12 +359,6 @@ const orderRowActions: TableAction<any>[] = [
     visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.REVIEWING.value),
     disabled: () => reviewDialogVisible.value || startingReviewIds.value.size > 0,
   },
-  {
-    key: 'plan',
-    label: '生成生产计划',
-    visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.CONFIRMED.value),
-  },
-
   {
     key: 'resubmit',
     label: '重新提交',
@@ -481,7 +467,6 @@ const handleOrderRowAction = (key: string, row: any) => {
     submit: () => void handleSubmitReview(row),
     startReview: () => void handleStartReview(row),
     review: () => handleReview(row),
-    plan: () => handleGeneratePlan(row),
     printReview: () => handleReviewPrint(row, 47),
     printChangeReview: () => handleReviewPrint(row, 53),
     resubmit: () => void handleResubmit(row),
@@ -836,14 +821,6 @@ const handleShortageCheckSuccess = async (summary: { shortageCount: number }) =>
   } catch (error) {
     // 取消后留在当前页面
   }
-}
-
-// 客户回签确认后生成生产计划，计划不改变订单确认状态。
-const generatePlanVisible = ref(false)
-const generatePlanOrder = ref<any>()
-const handleGeneratePlan = (row: any) => {
-  generatePlanOrder.value = row
-  generatePlanVisible.value = true
 }
 
 // 完成订单

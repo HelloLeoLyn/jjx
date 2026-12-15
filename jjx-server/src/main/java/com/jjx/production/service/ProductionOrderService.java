@@ -91,9 +91,15 @@ public interface ProductionOrderService {
     int[] cancelBySalesOrderId(Long salesOrderId);
 
     /**
-     * 查询销售订单下未关闭/未取消/未完成的 PLAN 数量（生成生产计划防重复）
+     * 查询销售订单下未关闭/未取消/未完成/未驳回的活动 PLAN 数量（生成生产计划防重复）
      */
     long countActivePlanBySalesOrderId(Long salesOrderId);
+
+    /** 记录活动 PLAN 的本单齐套检查结果（dev-20261215-004）。 */
+    void recordPlanKitCheck(Long salesOrderId, Integer shortageCount, String error);
+
+    /** 记录活动 PLAN 的成品预留/原料占用尝试结果（dev-20261215-004）。 */
+    void recordPlanResourceAttempt(Long salesOrderId, String stockReserveError, String materialReserveError);
 
     /**
      * 关闭生产工单

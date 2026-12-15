@@ -51,6 +51,17 @@ public class ProductionOrderVO {
     /** 作业规范发布版本ID；历史空值不推断。 */
     private Long workSpecVersionId;
 
+    /** 本单齐套缺料种数；NULL=未检查（dev-20261215-004）。 */
+    private Integer kitShortageCount;
+    private String kitCheckError;
+    private String stockReserveError;
+    private String materialReserveError;
+    private LocalDateTime resourceAttemptTime;
+    /** 由 PlanResourceStatusResolver 计算的状态码，不落库。 */
+    private String kitStatus;
+    private String stockReserveStatus;
+    private String materialReserveStatus;
+
     @Schema(description = "产品编码")
     private String productCode;
 

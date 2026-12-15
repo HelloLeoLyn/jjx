@@ -53,6 +53,14 @@ export enum PlanType {
 // 统一的生产订单基础接口
 export interface ProductionOrderBase {
   workSpecVersionId?: number | null
+  kitShortageCount?: number | null
+  kitCheckError?: string | null
+  stockReserveError?: string | null
+  materialReserveError?: string | null
+  resourceAttemptTime?: string | null
+  kitStatus?: string | null
+  stockReserveStatus?: string | null
+  materialReserveStatus?: string | null
   // 标识信息
   orderId: string
   orderNo: string

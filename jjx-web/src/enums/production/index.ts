@@ -8,6 +8,7 @@ export * from './WorkReportEnum'
 export * from './EquipmentStatusEnum'
 export * from './ExecutionTypeEnum'
 export * from './ProductionTaskEnum'
+export * from './PlanResourceEnum'
 
 // 重新导出统一对象
 export { WorkOrderEnum, ProductionOrderStatusEnum, ExecutionStatusEnum, RecordTypeEnum }

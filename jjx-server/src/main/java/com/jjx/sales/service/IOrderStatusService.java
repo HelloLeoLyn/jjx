@@ -5,6 +5,11 @@ import com.jjx.sales.domain.entity.SalesDelivery;
 import com.jjx.sales.domain.vo.ReviewHistoryVO;
 import com.jjx.sales.domain.vo.ReviewStatusVO;
 import com.jjx.sales.domain.vo.ProductionPlanVersionCheckVO;
+import com.jjx.sales.domain.vo.PlanPrecheckVO;
+import com.jjx.sales.domain.vo.PlanGenerateResultVO;
+import com.jjx.sales.domain.vo.PlanResourceDetailVO;
+import com.jjx.sales.domain.vo.PendingPlanOrderVO;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 
 import java.util.List;
 
@@ -55,6 +60,24 @@ public interface IOrderStatusService {
      * 排产前规范版本检查：更新未发布版本、客户回签确认版本一致性。
      */
     ProductionPlanVersionCheckVO checkProductionPlanVersions(Long orderId);
+
+    /** 待排产列表：已回签、未生成活动 PLAN 的销售订单（dev-20261215-004）。 */
+    Page<PendingPlanOrderVO> pagePendingPlanOrders(int pageNum, int pageSize);
+
+    /** 统一排产前检查：硬性项 + 齐套/成品/原料提示项（dev-20261215-004）。 */
+    PlanPrecheckVO precheckProductionPlan(Long orderId);
+
+    /** 统一生成生产计划并在同一动作尝试齐套/成品预留/原料占用（dev-20261215-004）。 */
+    PlanGenerateResultVO generateProductionPlan(Long orderId, boolean confirmVersion);
+
+    /** 计划资源占用明细（dev-20261215-004）。 */
+    PlanResourceDetailVO getPlanResourceDetail(Long salesOrderId);
+
+    /** 重试本单齐套检查（dev-20261215-004）。 */
+    PlanResourceDetailVO retryPlanCheck(Long salesOrderId);
+
+    /** 重试成品预留 + 原料占用（dev-20261215-004）。 */
+    PlanResourceDetailVO retryPlanResources(Long salesOrderId);
     
     /**
      * 完成订单 - 已发货订单完结（SHIPPED -> COMPLETED）

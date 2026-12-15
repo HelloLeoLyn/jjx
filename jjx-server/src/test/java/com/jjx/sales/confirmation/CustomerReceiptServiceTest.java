@@ -74,10 +74,11 @@ class CustomerReceiptServiceTest {
         verify(orders).updateById(argThat((SalesOrder o) -> "客户甲".equals(o.getConfirmBy())));
         verify(asyncEventOutbox).enqueue(eq(com.jjx.event.outbox.AsyncEventOutboxService.ORDER_CONFIRMED),
                 eq("order"), eq(10L), eq("SO-10"), anyMap(), eq("order.confirmed:10"));
-        verify(asyncEventOutbox).enqueue(eq(com.jjx.event.outbox.AsyncEventOutboxService.ORDER_SHORTAGE_RECHECK),
-                eq("order"), eq(10L), eq("SO-10"), anyMap(), eq("order.shortage:10"));
-        verify(asyncEventOutbox).enqueue(eq(com.jjx.event.outbox.AsyncEventOutboxService.ORDER_STOCK_RESERVE),
-                eq("order"), eq(10L), eq("SO-10"), anyMap(), eq("order.stock.reserve:10"));
+        // dev-20261215-004：回签事件不再自动触发本单齐套/成品预留，统一到生成计划动作。
+        verify(asyncEventOutbox, never()).enqueue(eq(com.jjx.event.outbox.AsyncEventOutboxService.ORDER_SHORTAGE_RECHECK),
+                anyString(), anyLong(), anyString(), anyMap(), anyString());
+        verify(asyncEventOutbox, never()).enqueue(eq(com.jjx.event.outbox.AsyncEventOutboxService.ORDER_STOCK_RESERVE),
+                anyString(), anyLong(), anyString(), anyMap(), anyString());
         verify(asyncEventOutbox).markGlobalShortageDirty();
     }
 
