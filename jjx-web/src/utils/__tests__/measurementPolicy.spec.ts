@@ -3,9 +3,18 @@ import {
   allowedPhysicalUnits,
   measurementPolicyError,
   normalizePolicy,
+  areaMeasurementPolicy,
 } from '../measurementPolicy'
 
 describe('measurementPolicy', () => {
+  it('面积计价随实物单位选既有公式，重量和数量类不猜面积', () => {
+    for (const [physicalUnit, mode] of [['PCS', 'PIECE_AREA'], ['SHEET', 'PIECE_AREA'], ['ROLL', 'ROLL_AREA'], ['M', 'LENGTH_AREA'], ['㎡', 'SAME']]) {
+      const policy = areaMeasurementPolicy(physicalUnit)!
+      expect(policy).toEqual({ physicalUnit, priceUnit: '㎡', mode })
+      expect(measurementPolicyError(policy)).toBe('')
+    }
+    for (const unit of ['KG', 'PIN', 'SET']) expect(areaMeasurementPolicy(unit)).toBeNull()
+  })
   it('accepts valid combinations', () => {
     expect(measurementPolicyError({ physicalUnit: 'PCS', priceUnit: 'PCS', mode: 'SAME' })).toBe('')
     expect(measurementPolicyError({ physicalUnit: 'PCS', priceUnit: 'KG', mode: 'PIECE_WEIGHT' })).toBe('')

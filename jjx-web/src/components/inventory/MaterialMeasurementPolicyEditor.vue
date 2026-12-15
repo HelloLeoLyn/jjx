@@ -22,7 +22,7 @@
             <el-select
               :model-value="modelValue.priceUnit"
               filterable
-              @update:model-value="patch({ priceUnit: $event, ...(modelValue.mode === 'SAME' ? { physicalUnit: $event } : {}) })"
+              @update:model-value="patch({ priceUnit: $event, ...(modelValue.mode === MeasurementModeEnum.SAME.value ? { physicalUnit: $event } : {}) })"
             >
               <el-option
                 v-for="o in priceOptions"
@@ -73,6 +73,7 @@ import { MeasurementModeEnum } from '@/enums/inventory/MeasurementEnum'
 import {
   allowedPhysicalUnits,
   allowedPriceUnits,
+  areaMeasurementPolicy,
   measurementPolicyError,
   normalizePolicy,
 } from '@/utils/measurementPolicy'
@@ -82,9 +83,13 @@ const props = defineProps<{
   modelValue?: MeasurementPolicy | null
   units: DictionaryOption[]
   defaultUnit?: string
+  defaultPolicy?: MeasurementPolicy | null
 }>()
 const emit = defineEmits<{ (e: 'update:modelValue', policy: MeasurementPolicy): void }>()
 const physicalOptions = computed(() => {
+  if (props.modelValue?.priceUnit === '㎡') {
+    return props.units.filter(unit => areaMeasurementPolicy(unit.code) !== null)
+  }
   const allowed = allowedPhysicalUnits(props.modelValue?.mode)
   return props.units.filter((unit) => allowed.includes(unit.code))
 })
@@ -98,6 +103,11 @@ function patch(value: Partial<MeasurementPolicy>) {
 }
 function changePhysical(unit: string) {
   if (!props.modelValue) return
+  if (props.modelValue.priceUnit === '㎡') {
+    const area = areaMeasurementPolicy(unit)
+    if (area) emit('update:modelValue', { ...props.modelValue, ...area })
+    return
+  }
   patch(props.modelValue.mode === MeasurementModeEnum.SAME.value
     ? { physicalUnit: unit, priceUnit: unit }
     : { physicalUnit: unit })
@@ -110,6 +120,11 @@ function enable() {
   const unit = props.units.some((item) => item.code === props.defaultUnit)
     ? (props.defaultUnit as string)
     : 'PCS'
+  const preset = props.defaultPolicy
+  if (preset) {
+    const policy = preset.priceUnit === '㎡' ? areaMeasurementPolicy(unit) : { ...preset }
+    if (policy) return emit('update:modelValue', policy)
+  }
   emit('update:modelValue', {
     physicalUnit: unit,
     priceUnit: unit,

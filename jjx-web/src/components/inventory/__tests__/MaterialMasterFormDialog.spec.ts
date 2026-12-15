@@ -345,7 +345,7 @@ describe('物料一次保存与异步品类切换', () => {
     expect(wrapper.findComponent({ name: 'MaterialAttributeFields' }).props('schema')).toEqual(
       config(3, 'PET').schema
     )
-    expect(wrapper.findAllComponents(Select)[0].props('modelValue')).toBe(3)
+    expect(wrapper.findComponent('[data-test="material-category"]').props('modelValue')).toBe(3)
     wrapper.unmount()
   })
 })
@@ -709,8 +709,8 @@ describe('复制回显与常驻规则按钮（dev-20261110-009）', () => {
       await flushPromises()
       const state = stateOf(wrapper)
       expect(state.parentCategoryId).toBe(2)
-      expect(wrapper.findAllComponents(Select)[1].props('modelValue')).toBe(2)
-      expect(wrapper.findAllComponents(Select)[2].props('modelValue')).toBe(4)
+      expect(wrapper.findComponent('[data-test="material-category"]').props('modelValue')).toBe(2)
+      expect(wrapper.findComponent('[data-test="material-subcategory"]').props('modelValue')).toBe(4)
       expect(state.configuration.schema.model_pattern.fields).toEqual(['meta'])
       expect(state.form.attributeJson).toEqual({ surface: 'matte' })
       expect(mocks.requiredFields).toHaveBeenCalledWith(4)
@@ -816,6 +816,44 @@ describe('复制回显与常驻规则按钮（dev-20261110-009）', () => {
 })
 
 describe('双单位试算和保存', () => {
+  it('卷材试算把档案长度mm转换为接口要求的每卷长度m', async () => {
+    mocks.measurementPreview.mockResolvedValue({ data: {} })
+    const wrapper = create()
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    state.form.measurementPolicy = { physicalUnit: 'ROLL', priceUnit: '㎡', mode: 'ROLL_AREA' }
+    state.form.widthMm = 300
+    state.form.lengthMm = 30000
+    await state.previewMeasurement()
+    expect(mocks.measurementPreview.mock.calls[0][0]).toMatchObject({ actual: { widthMm: 300, rollLengthM: 30 } })
+    wrapper.unmount()
+  })
+  it('默认仓库位于顶部参考已有物料同行右侧，沿用公共选择器', async () => {
+    const wrapper = create()
+    await flushPromises()
+    const top = wrapper.find('[data-test="material-top-row"]')
+    expect(top.find('[data-test="reference-material"]').exists()).toBe(true)
+    expect(top.find('[data-test="default-warehouse-field"]').exists()).toBe(true)
+    expect(top.html().indexOf('reference-material')).toBeLessThan(top.html().indexOf('default-warehouse-field'))
+    expect(wrapper.findAll('[data-test="default-warehouse-field"]')).toHaveLength(1)
+    wrapper.unmount()
+  })
+  it('新增直接启用品类模板的面积默认策略，编辑无策略旧档案保持未配置', async () => {
+    const template = config(2, '胶带/胶膜')
+    template.schema.measurement_defaults = { physicalUnit: 'M', priceUnit: '㎡', mode: 'LENGTH_AREA' }
+    mocks.configuration.mockResolvedValue({ data: template })
+    const wrapper = create()
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    await state.selectCategory(2)
+    expect(state.form.measurementPolicy).toEqual(template.schema.measurement_defaults)
+    wrapper.unmount()
+    mocks.detail.mockResolvedValue({ data: { material: { materialId: 100, categoryId: 2, unit: 'M' }, attributes: {}, tags: [], configuration: template } })
+    const editing = create({ materialId: 100 })
+    await flushPromises()
+    expect((editing.vm as any).$.setupState.form.measurementPolicy).toBeNull()
+    editing.unmount()
+  })
   it('保存明确配置并保留旧账本单位，重新打开按档案回显', async () => {
     const savedPolicy = { physicalUnit: 'ROLL', priceUnit: '㎡', mode: 'ROLL_AREA' }
     mocks.detail.mockResolvedValue({ data: { material: { materialId: 100, categoryId: 2, unit: '㎡', materialName: '卷材', measurementPolicyJson: JSON.stringify(savedPolicy) }, attributes: {}, tags: [], configuration: config(2, 'PC') } })

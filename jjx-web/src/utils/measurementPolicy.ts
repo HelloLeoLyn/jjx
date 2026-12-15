@@ -1,4 +1,19 @@
 import type { MeasurementMode, MeasurementPolicy } from '@/types/inventory/measurement'
+import { MeasurementModeEnum } from '@/enums/inventory/MeasurementEnum'
+
+/** 面积计价的既有换算方式；公斤/套/针等单位不能按尺寸直接折算面积。 */
+export function areaMeasurementPolicy(physicalUnit: string): MeasurementPolicy | null {
+  let mode: MeasurementMode
+  switch (physicalUnit) {
+    case 'PCS':
+    case 'SHEET': mode = MeasurementModeEnum.PIECE_AREA.value; break
+    case 'ROLL': mode = MeasurementModeEnum.ROLL_AREA.value; break
+    case 'M': mode = MeasurementModeEnum.LENGTH_AREA.value; break
+    case '㎡': mode = MeasurementModeEnum.SAME.value; break
+    default: return null
+  }
+  return { physicalUnit, priceUnit: '㎡', mode }
+}
 
 /** 与后端 MeasurementPolicy 保持一致的合法组合（单位码取自 sys_dict unit）。 */
 const PCS_LIKE = ['PCS', 'SHEET', 'SET', 'PIN']

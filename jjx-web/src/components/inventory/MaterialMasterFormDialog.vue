@@ -18,27 +18,41 @@
     <div v-if="!loading">
       <el-form ref="formRef" :model="form" label-width="120px" class="master-form master-layout">
         <section class="master-fields" aria-label="物料录入依据">
-          <el-form-item v-if="!materialId && canEditMaterial" label="参考已有物料">
-            <el-select
-              :model-value="referenceMaterialId ?? undefined"
-              filterable
-              remote
-              :remote-method="searchReferenceMaterials"
-              :loading="referenceLoading"
-              :disabled="loading || referenceApplying || saving"
-              placeholder="输入现有物料名称，选择后带入档案供修改"
-              style="width: 100%"
-              data-test="reference-material"
-              @change="selectReferenceMaterial"
-            >
-              <el-option
-                v-for="material in referenceCandidates"
-                :key="material.materialId"
-                :value="material.materialId"
-                :label="`${material.materialName} / ${material.materialCode} / ${material.specification || '无规格'}`"
-              />
-            </el-select>
-          </el-form-item>
+          <el-row :gutter="16" data-test="material-top-row">
+            <el-col v-if="!materialId && canEditMaterial" :xs="24" :md="12">
+              <el-form-item label="参考已有物料">
+                <el-select
+                  :model-value="referenceMaterialId ?? undefined"
+                  filterable
+                  remote
+                  :remote-method="searchReferenceMaterials"
+                  :loading="referenceLoading"
+                  :disabled="loading || referenceApplying || saving"
+                  placeholder="输入现有物料名称，选择后带入档案供修改"
+                  style="width: 100%"
+                  data-test="reference-material"
+                  @change="selectReferenceMaterial"
+                >
+                  <el-option
+                    v-for="material in referenceCandidates"
+                    :key="material.materialId"
+                    :value="material.materialId"
+                    :label="`${material.materialName} / ${material.materialCode} / ${material.specification || '无规格'}`"
+                  />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :xs="24" :md="!materialId && canEditMaterial ? 12 : 24">
+              <el-form-item label="默认仓库" data-test="default-warehouse-field">
+                <WarehouseSelector
+                  v-model="defaultWarehouseIdModel"
+                  :clearable="false"
+                  :disabled="!canEditMaterial || saving"
+                  placeholder="未设置，可选择默认仓库"
+                />
+              </el-form-item>
+            </el-col>
+          </el-row>
           <!-- 品类 + 子类两级（dev-20261104-008）：只有该品类存在子类时才出现第二个选择器，落库只存子类 id -->
           <el-form-item label="品类" required>
             <el-select
@@ -60,6 +74,7 @@
           </el-form-item>
           <el-form-item v-if="subCategoryOptions.length" label="子类" required>
             <el-select
+              data-test="material-subcategory"
               :model-value="form.categoryId ?? undefined"
               filterable
               placeholder="选择子类"
@@ -159,6 +174,7 @@
             v-model="form.measurementPolicy"
             :units="dictionaries.unit || []"
             :default-unit="form.unit"
+            :default-policy="configuration?.schema.measurement_defaults"
           />
           <el-form-item v-if="form.measurementPolicy" label="换算试算">
             <el-input-number
@@ -236,14 +252,6 @@
           <el-form-item label="档案标记">
             <el-checkbox v-model="form.isCustomerSupplied">客供专用</el-checkbox
             ><el-checkbox v-model="form.isSample">样品专用</el-checkbox>
-          </el-form-item>
-          <el-form-item label="默认仓库" data-test="default-warehouse-field">
-            <WarehouseSelector
-              v-model="defaultWarehouseIdModel"
-              :clearable="false"
-              :disabled="!canEditMaterial || saving"
-              placeholder="未设置，可选择默认仓库"
-            />
           </el-form-item>
           <template v-if="configuration">
             <el-divider content-position="left">规格属性</el-divider>
@@ -541,6 +549,9 @@ async function previewMeasurement() {
         physicalQuantity: measurementQuantity.value,
         widthMm: form.widthMm,
         lengthMm: form.lengthMm,
+        // 档案尺寸统一为mm；卷材试算接口接收每卷长度m，实际收货仍按当次录入尺寸。
+        rollLengthM: form.measurementPolicy.physicalUnit === 'ROLL' && form.lengthMm != null
+          ? form.lengthMm / 1000 : undefined,
         grammage: form.grammage,
         actualWeightKg:
           form.measurementPolicy.mode === MeasurementModeEnum.MEASURED_WEIGHT.value
