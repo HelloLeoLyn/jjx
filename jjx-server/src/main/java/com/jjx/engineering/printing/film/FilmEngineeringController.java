@@ -12,6 +12,7 @@ import java.util.*;
 @RequiredArgsConstructor
 public class FilmEngineeringController {
     private final FilmEngineeringService bindings;
+    private final FilmStyleBindingService styleBindings;
     private final FilmPlateService plates;
     private final FilmVersionService filmVersions;
     private final ScreenService screens;
@@ -51,9 +52,10 @@ public class FilmEngineeringController {
     }
     @GetMapping("/film-plates")
     @SaCheckPermission("engineering:film:view")
-    public Result<List<Map<String,Object>>> candidates(@RequestParam long filmId,@RequestParam String filmStyleJson,
+    public Result<List<Map<String,Object>>> candidates(@RequestParam(required=false) Long filmId,@RequestParam String filmStyleJson,
                                                        @RequestParam(required=false) String requirements) {
-        return Result.success(plates.candidates(bindings.frozen(filmId,filmStyleJson),screens.validateRequirements(requirements)));
+        var binding = filmId != null && filmId > 0 ? bindings.frozen(filmId, filmStyleJson) : styleBindings.frozen(filmStyleJson);
+        return Result.success(plates.candidates(binding,screens.validateRequirements(requirements)));
     }
     /** 待晒版汇总：当前已批准路线逐条重算缺口（任务码 dev-20261203-030）。 */
     @GetMapping("/route-plate-gaps")

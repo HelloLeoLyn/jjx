@@ -44,6 +44,28 @@
             >{{ m.name }}{{ m.spec ? ' ' + m.spec : '' }}{{ m.qty ? ' ×' + m.qty : '' }}</el-tag
           >
         </div>
+        <div v-if="pc.isPrint" class="print-exec">
+          <div
+            v-if="!readonly && pc.status === SampleProcessStatusEnum.TODO.value && pc.raw.actualPlateId == null"
+            class="plate-picker"
+          >
+            <span class="plate-label">实际网版</span>
+            <FilmPlateSelector
+              v-if="hasPrintStyle(pc.raw)"
+              :film-id="pc.raw.filmId"
+              :film-style-json="pc.raw.filmStyleJson"
+              :requirements="pc.raw.printRequirements"
+              :model-value="pc.raw.selectedActualPlateId ?? null"
+              :disabled="pc.raw.advancing"
+              @select="(resource) => chooseExecutionPlate(pc.raw, resource)"
+            />
+            <span v-else class="plate-hint">请先在方案编制选择菲林样式</span>
+          </div>
+          <div v-else-if="pc.raw.actualPlateId != null" class="plate-readonly">
+            实际版：{{ pc.raw.actualPlateId }}
+          </div>
+          <div v-if="pc.raw.executionSnapshot" class="n">{{ executionSummary(pc.raw) }}</div>
+        </div>
         <!-- 阻断原因直接可见（不能只藏在 tooltip 里），按钮同时禁用 -->
         <div
           v-if="!readonly && pc.status !== SampleProcessStatusEnum.DONE.value && advanceReason(pc)"
@@ -75,6 +97,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { SampleProcessStatusEnum } from '@/enums/sales'
+import FilmPlateSelector from '@/components/printing/FilmPlateSelector.vue'
 
 /**
  * 执行时间线（dev-20260811-008 组件化）
@@ -148,6 +171,45 @@ const doneCount = computed(
 // 统一推进：印刷行走原行（advancePrint 单行），组装卡片走原卡片（advancePlan 聚合）
 function advanceReason(pc: any): string | null {
   return pc.isPrint ? (props.printBlockReason?.(pc.raw) || null) : (props.execBlockReason?.(pc) || null)
+}
+
+function hasPrintStyle(row: any): boolean {
+  if (!row?.filmStyleJson) return false
+  try {
+    const snapshot = typeof row.filmStyleJson === 'string' ? JSON.parse(row.filmStyleJson) : row.filmStyleJson
+    return Array.isArray(snapshot?.styles) && snapshot.styles.length > 0
+  } catch {
+    return false
+  }
+}
+
+function chooseExecutionPlate(row: any, resource: any) {
+  row.selectedActualResource = resource
+  row.selectedActualPlateId = resource?.plateId ?? null
+}
+
+function executionSummary(row: any): string {
+  try {
+    const fact =
+      typeof row.executionSnapshot === 'string'
+        ? JSON.parse(row.executionSnapshot)
+        : row.executionSnapshot || {}
+    const style = fact?.filmStyleJson?.styles?.[0]
+    return [
+      fact.artworkNo && `${fact.artworkNo} / ${fact.versionNo || ''}`,
+      style?.styleNo && `样式 ${style.styleNo}`,
+      fact.plateNo && `网版 ${fact.plateNo}`,
+      fact.frameNo && `网框 ${fact.frameNo}`,
+      fact.mesh && `${fact.mesh}目`,
+      fact.tensionNcm && `${fact.tensionNcm} N/cm`,
+      fact.operator,
+      fact.executedAt,
+    ]
+      .filter(Boolean)
+      .join(' · ') || '执行快照'
+  } catch {
+    return '历史执行信息未核验'
+  }
 }
 
 function onAdvance(pc: any) {
@@ -256,5 +318,28 @@ function onAdvance(pc: any) {
 }
 .tl-item .ops {
   margin-top: 6px;
+}
+.print-exec {
+  margin-top: 6px;
+}
+.plate-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.plate-label {
+  font-size: 12px;
+  color: #606266;
+  white-space: nowrap;
+}
+.plate-hint {
+  font-size: 12px;
+  color: #e6a23c;
+}
+.plate-readonly {
+  font-size: 12px;
+  color: #606266;
+  margin-bottom: 2px;
 }
 </style>

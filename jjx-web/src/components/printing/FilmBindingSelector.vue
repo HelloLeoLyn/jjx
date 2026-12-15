@@ -23,6 +23,18 @@ const options = ref<any[]>([]), styles = ref<any[]>([]), selected = ref<number[]
 const loading = ref(false), error = ref('')
 let generation = 0, searchGeneration = 0
 function parse(raw: any) { return typeof raw === 'string' ? JSON.parse(raw) : raw }
+function needsCompletion(rows: any[]) {
+  return rows.some(row => !row?.status || !row?.name || !row?.styleNo || (!row?.inkColor && !row?.colorNo))
+}
+/** 旧快照可能缺少状态/资料：用接口同 ID 样式补全缺项，快照已有值优先，避免未补全时显示“未知”。 */
+function mergeStyle(apiStyle: any, snapshotStyle: any) {
+  const merged = { ...apiStyle }
+  for (const [key, value] of Object.entries(snapshotStyle || {})) {
+    if (value === undefined || value === null || (key === 'status' && value === '')) continue
+    merged[key] = value
+  }
+  return merged
+}
 watch(() => [props.filmId, props.filmStyleJson], async () => {
   const current = ++generation
   error.value = ''; snapshot.value = null; styles.value = []; selected.value = []
@@ -31,12 +43,23 @@ watch(() => [props.filmId, props.filmStyleJson], async () => {
     snapshot.value = parse(props.filmStyleJson) || null
     selected.value = (snapshot.value?.styles || []).map((row: any) => Number(row.styleId))
     styles.value = snapshot.value?.styles || []
-    if (props.disabled) return
+    if (props.disabled && !needsCompletion(styles.value)) return
     const response: any = await filmModelApi.filmDetail(props.filmId)
     if (current !== generation) return
-    const byId = new Map<number, any>((snapshot.value?.styles || []).map((row: any) => [Number(row.styleId), row]))
-    for (const style of response?.data?.styles || []) if (!byId.has(Number(style.styleId))) byId.set(Number(style.styleId), style)
-    styles.value = [...byId.values()]
+    const apiById = new Map<number, any>()
+    for (const style of response?.data?.styles || []) apiById.set(Number(style.styleId), style)
+    const merged: any[] = []
+    const seen = new Set<number>()
+    for (const row of snapshot.value?.styles || []) {
+      const id = Number(row.styleId)
+      if (!id) continue
+      seen.add(id)
+      const apiStyle = apiById.get(id)
+      merged.push(apiStyle ? mergeStyle(apiStyle, row) : row)
+    }
+    for (const style of response?.data?.styles || [])
+      if (!seen.has(Number(style.styleId))) merged.push(style)
+    styles.value = merged
   } catch (reason: any) { if (current === generation) error.value = reason?.message || '档案样式读取失败' }
 }, { immediate: true })
 async function search(keyword = '') {

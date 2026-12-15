@@ -67,6 +67,7 @@
         <template #print>
           <PrintProcessPanel
             :readonly="readonlyMode"
+            :product-id="productId"
             :print-list="printList"
             :saving-plan="savingPlan"
             :parse-materials="parseMaterials"
@@ -616,6 +617,7 @@ const {
   planEditor,
   card,
   orderId,
+  productId,
   saving,
   savingPlan,
   form,

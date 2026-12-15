@@ -29,6 +29,8 @@ export function useSampleWorkbench() {
   const card = ref<any>({})
   const orderId = computed(() => Number(route.query.orderId))
   const readonlyMode = computed(() => route.query.readonly === 'true')
+  /** 当前打样产品的菲林样式选择器按产品过滤（dev-20261215-015）。 */
+  const productId = ref<number | null>(null)
 
   const saving = ref(false)
   const form = reactive({ note: '' })
@@ -769,6 +771,17 @@ export function useSampleWorkbench() {
     }
   })
 
+  async function loadSampleProductId() {
+    if (!orderId.value) return
+    try {
+      const res: any = await sampleOrderApi.getProducts(orderId.value)
+      const products: any[] = res?.data || []
+      productId.value = Number(products[0]?.productId) || null
+    } catch {
+      productId.value = null
+    }
+  }
+
   async function loadDetail() {
     if (!orderId.value) return
     try {
@@ -784,6 +797,7 @@ export function useSampleWorkbench() {
         loadAllProcesses(),
         loadFrequentMaterials(),
         loadPickStatus(),
+        loadSampleProductId(),
       ])
       markSaved()
     } catch (e: any) {
@@ -945,6 +959,7 @@ export function useSampleWorkbench() {
     planEditor,
     card,
     orderId,
+    productId,
     saving,
     savingPlan,
     form,

@@ -18,8 +18,15 @@ import { nextTick, reactive } from 'vue'
 
 import PrintProcessPanel from '../PrintProcessPanel.vue'
 import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vue'
+import PrintChainSelector from '@/views/product/route/components/PrintChainSelector.vue'
+import FilmPlateSelector from '@/components/printing/FilmPlateSelector.vue'
 import { inkBatchApi } from '@/api/engineering/inkBatch'
 vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: vi.fn(async () => ({ data: { records: [{ batchId: 1, tankNo: '当前可用红罐', remainingGrams: 20 }], total: 1 } })) } }))
+const filmApi = vi.hoisted(() => ({
+  routeFilmStyles: vi.fn(async () => ({ data: { records: [] } })),
+  filmPlates: vi.fn(async () => ({ data: [] })),
+}))
+vi.mock('@/api/product/film', () => ({ filmModelApi: filmApi }))
 
 vi.mock('@/components/inventory/MaterialFormDialog.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/directives', () => ({ hasPermi: () => true }))
@@ -265,6 +272,58 @@ describe('PrintProcessPanel 不再自动补空行（dev-20261018-036）', () => 
 
     expect(printList.map((r) => r.printName)).toEqual(['移印'])
     expect(addPrintRow).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('方案编制只保留每行一个标准菲林样式，不出现旧档案多选、实际网版或重复工序样式', async () => {
+    const printList = reactive<Row[]>([savedRow('丝印')])
+    const { wrapper } = mountPanel(printList)
+    await settle()
+
+    expect(wrapper.findComponent(PrintChainSelector).exists()).toBe(true)
+    expect(wrapper.findComponent({ name: 'FilmBindingSelector' }).exists()).toBe(false)
+    expect(wrapper.findComponent(FilmPlateSelector).exists()).toBe(false)
+    expect(wrapper.text()).toContain('菲林样式')
+    expect(wrapper.text()).not.toContain('实际实体版')
+    expect(wrapper.text()).not.toContain('工序样式')
+    expect(wrapper.text()).not.toContain('选择菲林档案')
+    wrapper.unmount()
+  })
+
+  it('标准样式选择自动带出名称、色号、目数并保留人工调整', async () => {
+    filmApi.routeFilmStyles.mockResolvedValueOnce({
+      data: {
+        records: [
+          { styleId: 20, styleNo: 'ST20', name: '正面', colorNo: 'RED', mesh: 200, status: 'ACTIVE', effectiveVersionNo: 2 },
+        ],
+      },
+    })
+    const row = reactive({
+      ...savedRow('手填丝印'),
+      uid: 'new-style',
+      category: 'PANEL',
+      status: 0,
+      printName: '手填丝印',
+      printRequirements: '{"position":"右上"}',
+      colorNo: '',
+      filmId: null,
+      filmStyleJson: null,
+    })
+    const { wrapper } = mountPanel([row], { productId: 1 })
+    await settle()
+    await flushPromises()
+    const selector = wrapper.findComponent(PrintChainSelector)
+    ;(selector.vm as any).$.setupState.choose('style:20')
+    await settle()
+
+    expect(row.filmId).toBeNull()
+    const binding = JSON.parse(row.filmStyleJson)
+    expect(binding.model).toBe('STYLE')
+    expect(binding.styles[0]).toMatchObject({ styleId: 20, styleNo: 'ST20', name: '正面', inkColor: 'RED' })
+    expect(row.printName).toBe('手填丝印')
+    expect(row.colorNo).toBe('RED')
+    expect(JSON.parse(row.printRequirements)).toMatchObject({ position: '右上', meshMin: 200, meshMax: 200 })
+    expect(row.saveState).toBe('dirty')
     wrapper.unmount()
   })
 })

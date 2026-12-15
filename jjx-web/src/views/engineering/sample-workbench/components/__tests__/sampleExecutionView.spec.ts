@@ -19,6 +19,10 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { SampleProcessStatusEnum } from '@/enums/sales'
 import SampleExecutionView from '../SampleExecutionView.vue'
 import DefectRecordPanel from '../DefectRecordPanel.vue'
+import FilmPlateSelector from '@/components/printing/FilmPlateSelector.vue'
+
+const filmApi = vi.hoisted(() => ({ filmPlates: vi.fn() }))
+vi.mock('@/api/product/film', () => ({ filmModelApi: filmApi }))
 
 const api = vi.hoisted(() => ({
   listDefects: vi.fn(),
@@ -116,6 +120,7 @@ function advanceButtons(wrapper: ReturnType<typeof mountView>) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  filmApi.filmPlates.mockResolvedValue({ data: [] })
   api.listDefects.mockResolvedValue({ data: [] })
   api.addDefect.mockResolvedValue({ data: {} })
   api.deleteDefect.mockResolvedValue({ data: {} })
@@ -359,6 +364,40 @@ describe('SampleExecutionView 打样执行视图', () => {
 
     expect(wrapper.text()).toContain('毛边')
     expect(wrapper.text()).not.toContain('展开历史记录')
+  })
+
+  it('实际网版在打样执行阶段选择，开始推进带上所选版', async () => {
+    filmApi.filmPlates.mockResolvedValueOnce({
+      data: [{ plateId: 40, plateNo: 'P40', frameNo: 'FR40', mesh: 100 }],
+    })
+    const advancePrint = vi.fn()
+    const row = printRow({
+      status: SampleProcessStatusEnum.TODO.value,
+      filmId: null,
+      filmStyleJson: JSON.stringify({
+        model: 'STYLE',
+        styles: [{ styleId: 20, styleNo: 'ST20', name: '正面', inkColor: 'RED' }],
+      }),
+      printRequirements: '{"meshMin":100}',
+    })
+    const wrapper = mountView({ printList: [row], advancePrint })
+    await flushPromises()
+
+    expect(filmApi.filmPlates).toHaveBeenCalledWith(
+      expect.objectContaining({ filmId: 0, filmStyleJson: row.filmStyleJson }),
+    )
+    const selector = wrapper.findComponent(FilmPlateSelector)
+    expect(selector.exists()).toBe(true)
+    selector.vm.$emit('select', { plateId: 40 })
+    await flushPromises()
+
+    expect(row.selectedActualPlateId).toBe(40)
+    const start = advanceButtons(wrapper)[0]
+    await start.trigger('click')
+    expect(advancePrint).toHaveBeenCalledWith(
+      expect.objectContaining({ processId: 101, selectedActualPlateId: 40 }),
+    )
+    wrapper.unmount()
   })
 
   it('备料状态标签按派生状态展示（dev-20261110-003）', async () => {

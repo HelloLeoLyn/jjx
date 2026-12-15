@@ -45,6 +45,28 @@ describe('档案样式工程绑定',()=>{
   await state(w).chooseFilm(11);finish({data:film()});await first
   expect((w.emitted('change')!.at(-1)![0] as any).filmId).toBe(11)
  })
+ it('旧快照缺状态用接口同 ID 样式补全，快照已有资料优先',async()=>{
+    const raw=JSON.stringify({model:'FILM',filmId:10,filmNo:'FL10',styles:[{styleId:21,styleNo:'ST21',name:'快照背面',inkColor:'BLUE'}]})
+    const w=render(FilmBindingSelector,{filmId:10,filmStyleJson:raw,disabled:true})
+    await flushPromises()
+    const rows=state(w).styles as any[]
+    expect(rows.find((row:any)=>row.styleId===21)).toMatchObject({styleId:21,name:'快照背面',status:'DISABLED'})
+    expect(w.text()).toContain('已停用')
+    expect(w.text()).not.toContain('未知')
+  })
+ it('同 ID 快照已有状态优先于接口资料',async()=>{
+    const raw=JSON.stringify({model:'FILM',filmId:10,styles:[{styleId:21,styleNo:'ST21',name:'背面',status:'DRAFT',inkColor:'BLUE'}]})
+    const w=render(FilmBindingSelector,{filmId:10,filmStyleJson:raw})
+    await flushPromises()
+    expect((state(w).styles as any[]).find((row:any)=>row.styleId===21).status).toBe('DRAFT')
+  })
+ it('独立样式也能按样式快照查询实体网版',async()=>{
+    const raw=JSON.stringify({model:'STYLE',styles:[{styleId:20,styleNo:'ST20',name:'正面',inkColor:'RED'}]})
+    const w=render(FilmPlateSelector,{filmStyleJson:raw,requirements:'{"meshMin":100}'})
+    await flushPromises()
+    expect(api.filmPlates).toHaveBeenCalledWith(expect.objectContaining({filmId:0,filmStyleJson:raw}))
+    expect((state(w).options as any[]).length).toBe(1)
+  })
  it('网版查询只提交当前冻结绑定与要求，切换失败不残留旧候选',async()=>{
   const w=render(FilmPlateSelector,{filmId:10,filmStyleJson:snapshot(),requirements:'{"meshMin":100}'})
   await flushPromises();expect(api.filmPlates).toHaveBeenCalledWith(expect.objectContaining({filmId:10,filmStyleJson:snapshot()}))

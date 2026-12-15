@@ -12,13 +12,20 @@ const props = defineProps<{ filmId?: number | null; filmStyleJson?: string | nul
 const emit = defineEmits<{ select: [row: any | null] }>()
 const options = ref<any[]>([]), loading = ref(false), error = ref('')
 let generation = 0
+function standaloneStyle(raw?: string | null) {
+  try {
+    const snapshot = raw ? JSON.parse(raw) : null
+    return snapshot?.model === 'STYLE' && Array.isArray(snapshot.styles) && snapshot.styles.length > 0
+  } catch { return false }
+}
 watch(() => [props.filmId, props.filmStyleJson, props.requirements, props.disabled], async () => {
   const current = ++generation
   options.value = []; error.value = ''; loading.value = false
-  if (!props.filmId || !props.filmStyleJson || props.disabled) return
+  if (!props.filmStyleJson || props.disabled) return
+  if (!props.filmId && !standaloneStyle(props.filmStyleJson)) return
   loading.value = true
   try {
-    const response: any = await filmModelApi.filmPlates({ filmId: props.filmId, filmStyleJson: props.filmStyleJson, requirements: props.requirements || undefined })
+    const response: any = await filmModelApi.filmPlates({ filmId: Number(props.filmId) || 0, filmStyleJson: props.filmStyleJson, requirements: props.requirements || undefined })
     if (current === generation) options.value = response?.data || []
   } catch (reason: any) {
     if (current === generation) error.value = reason?.message || '网版候选读取失败'

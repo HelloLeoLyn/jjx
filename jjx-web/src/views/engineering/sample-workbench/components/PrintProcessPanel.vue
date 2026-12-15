@@ -4,8 +4,7 @@
       <template #header>
         <span style="font-weight: 600">🖨️ 印刷工序（自定义工序，表格录入）</span>
         <span class="desc"
-          >无标准工序库，逐行录入；每行一道印刷，可排序/推进/挂材料；行内保存会提交整份打样方案（组装
-          + 印刷 + BOM 独立材料 + 工程备注）</span
+          >每行选择一个菲林样式，自动带出名称/色号/目数；可继续手动调整印序、色号、固定要求并挂材料。实际网版在打样执行阶段选择，行内保存会提交整份打样方案。</span
         >
         <el-button
           type="success"
@@ -44,21 +43,20 @@
                 />
               </template>
             </el-table-column>
-            <el-table-column label="菲林档案 / 样式 / 建议网版" min-width="320"><template #default="{ row }">
-              <FilmBindingSelector :film-id="row.filmId" :film-style-json="row.filmStyleJson" :requirements="row.printRequirements" :plate-id="row.defaultPlateId" :plate-no="row.defaultPlateNo" :disabled="readonly || row.status !== ProcessStatusEnum.TODO.value" :legacy-label="[row.artworkNo, row.artworkVersionNo].filter(Boolean).join(' / ')" @change="patch => { Object.assign(row, patch); row.selectedActualResource = null; row.selectedActualPlateId = null }" />
-            </template></el-table-column>
-            <el-table-column label="实际实体版" min-width="240">
+            <el-table-column label="菲林样式 *" min-width="300">
               <template #default="{ row }">
-                <FilmPlateSelector v-if="row.filmId && row.status === ProcessStatusEnum.TODO.value" :film-id="row.filmId" :film-style-json="row.filmStyleJson" :requirements="row.printRequirements" :model-value="row.selectedActualPlateId" :disabled="readonly || row.advancing" @select="resource => { row.selectedActualResource = resource; row.selectedActualPlateId = resource?.plateId ?? null }" />
-                <span v-else-if="row.status === ProcessStatusEnum.TODO.value">请先在左侧选择菲林档案与样式</span>
-                <span>实际版：{{ row.actualPlateId ?? row.selectedActualPlateId ?? '未选' }}</span>
-                <div v-if="row.executionSnapshot">{{ executionSummary(row) }}</div>
+                <PrintChainSelector
+                  :film-id="row.filmId"
+                  :film-style-json="row.filmStyleJson"
+                  :requirements="row.printRequirements"
+                  :process-name="row.printName"
+                  :product-id="productId"
+                  :disabled="readonly || row.status !== ProcessStatusEnum.TODO.value"
+                  :legacy-label="legacyLabel(row)"
+                  @change="(patch) => applyStyleChange(row, patch)"
+                />
               </template>
             </el-table-column>
-            <el-table-column label="工序样式" min-width="330"><template #default="{ row }">
-              <span>{{ requirementStyles(row) }}</span>
-              <PrintPlateDetails v-if="!row.filmId" :row="row" :read-only="readonly || row.status !== ProcessStatusEnum.TODO.value" @update:requirements="v => row.printRequirements = v" />
-            </template></el-table-column>
             <el-table-column label="固定印刷要求" min-width="300">
               <template #default="{ row }">
                 <el-input :model-value="requirementValue(row, 'position')" :disabled="readonly || row.status !== ProcessStatusEnum.TODO.value" placeholder="印刷位置" @update:model-value="v => setRequirement(row, 'position', v)" />
@@ -89,19 +87,13 @@
                 <small v-if="row.inkNo">历史油墨记录：{{ row.inkNo }}（只读）</small>
               </template>
             </el-table-column>
-            <el-table-column label="菲林" width="170">
+            <el-table-column label="历史菲林 / 网框（只读）" min-width="170">
               <template #default="{ row }">
-                <PrintFieldAutocomplete
-                  v-model="row.filmNo"
-                  field="filmNo"
-                  width="160px"
-                  placeholder="菲林编码"
-                />
-              </template>
-            </el-table-column>
-            <el-table-column label="网框编号" width="170">
-              <template #default="{ row }">
-                <PrintFieldAutocomplete v-model="row.screenNo" field="screenNo" width="160px" />
+                <div v-if="row.filmNo || row.screenNo" class="legacy-readonly">
+                  <div v-if="row.filmNo">菲林：{{ row.filmNo }}</div>
+                  <div v-if="row.screenNo">网框：{{ row.screenNo }}</div>
+                </div>
+                <span v-else class="legacy-empty">—</span>
               </template>
             </el-table-column>
             <el-table-column label="🧾 材料" min-width="180">
@@ -259,24 +251,20 @@
 </template>
 
 <script setup lang="ts">
-import FilmBindingSelector from '@/components/printing/FilmBindingSelector.vue'
-import FilmPlateSelector from '@/components/printing/FilmPlateSelector.vue'
-import type { PrintSearchRow } from '@/api/engineering/printingSearch'
-import PrintPlateDetails from '@/components/printing/PrintPlateDetails.vue'
-import { readSources, selectPlateStyles } from '@/components/printing/printStyles'
-import { ref, computed, watch } from 'vue'
-import { ElMessage } from 'element-plus'
-import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
-import { getProcessHistory } from '@/api/sales/sampleOrder'
-import { ProcessStatusEnum } from '@/enums/product/process'
+import PrintChainSelector from '@/views/product/route/components/PrintChainSelector.vue'
 import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vue'
 import ProcessInkAvailability from '@/components/printing/ProcessInkAvailability.vue'
+import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
 import MaterialFormDialog from '@/components/inventory/MaterialFormDialog.vue'
+import { ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { getProcessHistory } from '@/api/sales/sampleOrder'
+import { ProcessStatusEnum } from '@/enums/product/process'
 
 /**
- * 印刷工序面板（dev-20260811-009）
- * 一级大类=PRINT：无标准工序、全自定义工序，表格逐行录入
- * 子结构沿用面板/上线/下线/未分类；行可增删/上移下移/状态推进/挂材料
+ * 印刷工序面板（dev-20260811-009 / dev-20261215-015）
+ * 方案编制：每行一个标准菲林样式，自动带出名称/色号/目数；人工调整与材料挂接保留。
+ * 实际网版改由打样执行阶段选择/确认；旧菲林/网框字段仅历史只读回显。
  */
 const props = defineProps<{
   printList: any[]
@@ -287,6 +275,7 @@ const props = defineProps<{
   movePrintRow: (row: any, dir: number) => void
   savePlan: () => Promise<boolean>
   readonly?: boolean
+  productId?: number | null
 }>()
 
 // 子结构 tabs（与冲型组装 planTabs 一致）
@@ -333,42 +322,41 @@ function isEmptyRow(r: any) {
     !(r.colorNoLabel || '').trim() &&
     r.inkMaterialId == null &&
     !(r.inkNo || '').trim() &&
-    !(r.screenNo || '').trim()
+    !(r.screenNo || '').trim() &&
+    !r.filmId &&
+    !r.filmStyleJson
   )
 }
 
-function requirementStyles(row: any) {
-  try { return (JSON.parse(row.printRequirements || '{}').styles || []).map((style: any) => style.styleNo + ' · ' + (style.inkColor || '')).join(' / ') || '未记录样式' } catch { return '样式格式异常' }
-}
-function selectPlanVersion(row: any, resource: PrintSearchRow | null) {
-  if (resource && !resource.versionId) {
-    ElMessage.warning('请选择带图案版本的候选')
-    return
-  }
-  if (row.artworkVersionId !== resource?.versionId) {
-    row.selectedActualResource = null
-    row.selectedActualPlateId = null
-  }
-  row.artworkVersionId = resource?.versionId ?? null
-  row.artworkNo = resource?.artworkNo
-  row.artworkVersionNo = resource?.versionNo
-  row.defaultPlateId = resource?.plateId ?? null
-  row.defaultPlateNo = resource?.plateNo
-  row.defaultFrameNo = resource?.frameNo
-  row.planSources = readSources(resource?.sourcesJson)
-  row.printRequirements = selectPlateStyles(row.printRequirements, row.planSources)
+function legacyLabel(row: any) {
+  return [row.artworkNo, row.artworkVersionNo].filter(Boolean).join(' / ')
 }
 
-function selectActualPlate(row: any, resource: PrintSearchRow) {
-  if (!resource.plateId || !row.artworkVersionId || (resource.versionId !== row.artworkVersionId && !readSources(resource.sourcesJson).some(source => source.versionId === row.artworkVersionId))) {
-    ElMessage.warning('请选择当前计划版本的实体网版')
-    return
-  }
-  row.selectedActualResource = resource
-  row.selectedActualPlateId = resource.plateId
+/** 标准样式选择器变更：保存单一样式快照，自动带出印序名/色号/目数，保留人工已改值。 */
+function applyStyleChange(row: any, patch: any) {
+  if (props.readonly || row.status !== ProcessStatusEnum.TODO.value) return
+  Object.assign(row, {
+    filmId: patch.filmId ?? null,
+    filmStyleJson: patch.filmStyleJson ?? null,
+    printRequirements: patch.printRequirements ?? row.printRequirements ?? '{}',
+    artworkVersionId: null,
+    artworkNo: '',
+    artworkName: '',
+    artworkVersionNo: '',
+    defaultPlateId: patch.defaultPlateId ?? null,
+    defaultPlateNo: patch.defaultPlateNo || '',
+    defaultFrameNo: patch.defaultFrameNo || '',
+  })
+  if (patch.processName !== undefined) row.printName = patch.processName
+  const styles = requirementObject(row).styles
+  if (Array.isArray(styles) && styles.length === 1 && typeof styles[0]?.inkColor === 'string')
+    row.colorNo = styles[0].inkColor
+  row.selectedActualResource = null
+  row.selectedActualPlateId = null
+  row.saveState = 'dirty'
 }
 
-function requirementObject(row: any): Record<string, unknown> {
+function requirementObject(row: any): Record<string, any> {
   try { return JSON.parse(row.printRequirements || '{}') } catch { return {} }
 }
 function printColor(row: any): string {
@@ -382,6 +370,7 @@ function setPrintColor(row: any, value: string) {
   if (Array.isArray(requirements.styles) && requirements.styles.length === 1) {
     requirements.styles[0].inkColor = value
     row.printRequirements = JSON.stringify(requirements)
+    row.colorNo = value
   } else {
     row.colorNo = value
     row.colorNoLabel = ''
@@ -398,19 +387,10 @@ function setRequirement(row: any, key: string, value: string) {
   row.printRequirements = JSON.stringify(requirements)
   row.saveState = 'dirty'
 }
-function executionSummary(row: any): string {
-  try {
-    const fact = JSON.parse(row.executionSnapshot)
-    return [fact.artworkNo && `${fact.artworkNo} / ${fact.versionNo || ''}`,
-      fact.plateNo && `网版 ${fact.plateNo}`, fact.frameNo && `网框 ${fact.frameNo}`,
-      fact.mesh && `${fact.mesh}目`, fact.tensionNcm && `${fact.tensionNcm} N/cm`, fact.operator, fact.executedAt,
-    ].filter(Boolean).join(' · ')
-  } catch { return '历史执行信息未核验' }
-}
 
 /** 行内容串（dirty 比对用，不含 uid） */
 function rowContent(r: any) {
-  return `${r.artworkVersionId ?? ''}|${r.defaultPlateId ?? ''}|${r.printRequirements ?? ''}|${(r.printName || '').trim()}|${(r.colorNo || '').trim()}|${(r.colorNoLabel || '').trim()}|${r.inkMaterialId ?? ''}|${(r.inkNo || '').trim()}|${(r.screenNo || '').trim()}|${r.materials || ''}`
+  return `${r.filmId ?? ''}|${r.filmStyleJson ?? ''}|${r.artworkVersionId ?? ''}|${r.defaultPlateId ?? ''}|${r.printRequirements ?? ''}|${(r.printName || '').trim()}|${(r.colorNo || '').trim()}|${(r.colorNoLabel || '').trim()}|${r.inkMaterialId ?? ''}|${(r.inkNo || '').trim()}|${(r.screenNo || '').trim()}|${r.materials || ''}`
 }
 
 // 删除行：空行/内容行都直接移除，删完不回弹（dev-20261018-036：不再自动补空行，新增只由按钮触发）；
@@ -542,5 +522,13 @@ function removeMaterial(row: any, idx: number) {
 }
 .input-error :deep(.el-input__inner) {
   border-color: #f56c6c;
+}
+.legacy-readonly {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.legacy-empty {
+  color: var(--el-text-color-placeholder);
 }
 </style>

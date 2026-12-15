@@ -30,6 +30,12 @@ vi.mock('@/api/sales/sampleOrder', () => ({
 vi.mock('@/api/inventory/material', () => ({
   materialApi: { search: vi.fn().mockResolvedValue({ data: { records: [] } }) },
 }))
+vi.mock('@/api/product/film', () => ({
+  filmModelApi: {
+    routeFilmStyles: vi.fn(async () => ({ data: { records: [] } })),
+    filmPlates: vi.fn(async () => ({ data: [] })),
+  },
+}))
 
 // dev-20261018-007 复核修复：仓库 vitest.config.ts 未把 element-plus 加入
 // server.deps.inline，外部化依赖的 style/css 会走 Node 加载器报
