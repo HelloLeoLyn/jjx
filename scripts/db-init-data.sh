@@ -13,14 +13,16 @@
 # 且大小/表数合理才放行；导出必须排除人事档案表 hr_employee（仓库为公开，入库即永久留在 git 历史）。
 # 人工确认 = 手工输入库名；非终端（agent/管道）一律拒绝 --execute——本脚本整表 DELETE 业务数据，
 # 且会清掉 sys_oper_log，库里留不下痕迹。
-# 清理范围：产品资料 / 库存物料与库存身份 / 仓储工装 / 标签 / 销售域（订单·评审报价·发货收款发票退货·样品单）
-#   共 43 张整表 + sys_attachment_ref 条件删除（相关销售/确认图/产品/规范来源，不清整表或物理文件）。
+# 清理范围：产品资料 / 库存物料与库存身份 / 仓储工装 / 标签 / 销售域（订单·评审报价·发货收款发票退货·样品单）/
+#   B 组工程工艺与油墨需求、缺口预警、事件队列；共 57 张整表 + 3 张条件清理
+#   （sys_attachment_ref 来源必清、engineering_resource_product_rel 仅非 DIE、sys_attachment 仅无引用孤儿）。
+# 附件守卫：sys_attachment 有迁移 271 的 BEFORE DELETE 触发器；--execute 先临时摘除、执行后按原样恢复。
 # 事务：清理 SQL 的 START TRANSACTION 保留、COMMIT 由脚本在末尾补，--with-seed 时种子也并入同一事务；
 #       任一句失败整轮回滚（含外键 1451），不会停在「清了数据没种回基线」的半成品状态。
 # 默认不跑种子：三组运行基线（7 仓 / 附件类型 / 属性模板+必填矩阵）按用户 2026-12-13 确认保留原样，
 #       种子只在显式 --with-seed（换环境/重装补基线）时执行，且是幂等 upsert，不删除现有行。
 # 规范出处：jjx-docs/standards/CONVENTIONS.md §1（脚本登记）/ §2（先备份再动库）/ §5；
-#           任务口径：jjx-docs/task-docs/dev-20261213-027-plan.md（用户 2026-12-13 22:49 调整后口径）。
+#           任务口径：jjx-docs/task-docs/dev-20261213-027-plan.md（2026-12-13 三组基线保留/销售域、2026-12-15 B 组追加）。
 # 危险等级：🟢 无参数＝只读预览（不写库）／🔴 --execute＝真清理（固定顺序：预览 → 校验手工备份 → 人工确认 → 执行 → 核验）
 # 前置：--execute 必须在终端手工执行（agent/管道一律拒绝）；确认方式＝手输目标库名；
 #       BACKUP_DIR（默认仓内 jjx-docs/sql/backups/）里要有当天的全库备份，或用 --backup 指定。
@@ -50,8 +52,12 @@ BACKUP_ARG="${JJX_INIT_BACKUP:-}"
 MIN_BACKUP_BYTES="${JJX_INIT_MIN_BACKUP_BYTES:-102400}"
 MIN_BACKUP_TABLES="${JJX_INIT_MIN_BACKUP_TABLES:-50}"
 PLAN_SQL=""
+ERR_FILE=""
 cleanup_plan() { [ -z "$PLAN_SQL" ] || rm -f "$PLAN_SQL"; }
-trap cleanup_plan EXIT
+# 附件删除守卫触发器（迁移 271）：--execute 段赋值，退出时兜底恢复。
+restore_attach_guard() { :; }
+cleanup_temps() { cleanup_plan; [ -z "${ERR_FILE:-}" ] || rm -f "$ERR_FILE"; restore_attach_guard; }
+trap cleanup_temps EXIT
 
 # 三组运行基线：按用户 2026-12-13 22:49 口径保留原样，不清理、不重种（仅换环境时 --with-seed 补）。
 BASELINE_TABLES=(inventory_warehouse sys_attachment_type sys_attachment_type_source inventory_attribute_template inventory_material_required_field)
@@ -84,11 +90,16 @@ usage() {
       备份须 ≥ 下限字节/表数（默认 100KB / 50 张表），且必须排除 hr_employee
 清理范围: 产品资料（含作业规范 version/item、配置模型/选项、产品分类）、库存物料与库存身份、
           刀模及使用记录、生产设备、油墨位与库位、标签及关系、销售域（订单/评审报价/
-          发货收款发票退货/样品单，43 张表整表清空）、登录/操作/通知/错误日志；
-          sys_attachment_ref 先清相关销售/确认图/产品/规范来源，保留其他来源及附件文件
+          发货收款发票退货/样品单）、工程/BOM/工艺、油墨需求、缺口预警、事件队列
+          （57 张表整表清空）、登录/操作/通知/错误日志；
+          sys_attachment_ref 先清相关销售/确认图/产品/规范来源，保留其他来源；
+          engineering_resource_product_rel 只删非 DIE 行（DIE 机种关联保留）；
+          sys_attachment 只删清理后无引用的孤儿（磁盘文件与保留来源不删）；
+          --execute 先临时摘除 trg_attachment_v1_no_delete 守卫、执行后按原样恢复
 保留原样: 7 仓、附件类型及其来源、属性模板与品类必填矩阵（三组运行基线，不清不种）；
           客户档案 sales_customer/address/contact、遗留表 sales_order_review、
-          菜单/角色/权限/字典/配置、供应商、物料分类等（预览逐表列出对照值）
+          菜单/角色/权限/字典/配置、供应商、物料分类、质量模板、工程标准工序、
+          刀模机种关联等（预览逐表列出对照值）
 种子: 默认不执行；--with-seed 时在清理之后按 seed/00_init_seed.sql 幂等 upsert 补三组基线
 用法:
   bash scripts/db-init-data.sh                     只读预览：打印各表将清行数、三组基线当前行数、保留表对照值
@@ -283,6 +294,10 @@ done
 say "   —— 保留表合计 $RETAINED_TOTAL 行"
 say ""
 
+DIE_REL_BEFORE="$(db_count "SELECT COUNT(*) FROM \`engineering_resource_product_rel\` WHERE resource_type='DIE';")" || exit 1
+say "④ 刀模机种关联：engineering_resource_product_rel 的 DIE 行 $DIE_REL_BEFORE 条（保留，不清理；只删非 DIE 行）"
+say ""
+
 check_retained_attachment_product_refs() {
   # 清理来源以实际 SQL 解析出的条件为唯一真源，预览和执行使用同一口径。
   local planned="${PARTIAL_PRED[sys_attachment_ref]:-}" rows source n
@@ -352,9 +367,45 @@ if [ "$WITH_SEED" -eq 1 ]; then
     die "种子 SQL 事务结构异常（START TRANSACTION ${START_SEED} 处 / COMMIT ${COMMIT_SEED} 处，期望各 1 处）——已中止，未写库"
 fi
 
+# ── 4b. 附件删除守卫触发器（迁移 271）：清孤儿附件期间临时摘除，结束立即按原样恢复 ──
+ATTACH_GUARD_NAME="trg_attachment_v1_no_delete"
+ATTACH_GUARD_BEFORE=0
+ATTACH_GUARD_RESTORED=0
+attach_guard_exists() {
+  local c
+  c="$("${MYSQL[@]}" "$DB_NAME" -e "SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE() AND trigger_name='$ATTACH_GUARD_NAME';" 2>/dev/null)" || { printf '1'; return 0; }
+  printf '%s' "$c"
+}
+create_attach_guard() {
+  "${MYSQL[@]}" "$DB_NAME" <<'SQL'
+CREATE TRIGGER trg_attachment_v1_no_delete BEFORE DELETE ON sys_attachment
+FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='V1-A: physical attachment deletion disabled; preview only';
+SQL
+}
+restore_attach_guard() {
+  if [ "$ATTACH_GUARD_BEFORE" = "1" ] && [ "$ATTACH_GUARD_RESTORED" = "0" ]; then
+    ATTACH_GUARD_RESTORED=1
+    if [ "$(attach_guard_exists)" = "0" ]; then
+      if create_attach_guard 2>/dev/null; then
+        printf '%s✓%s 附件删除守卫触发器 %s 已恢复\n' "$c_grn" "$c_off" "$ATTACH_GUARD_NAME"
+      else
+        printf '%s⚠%s 附件删除守卫触发器 %s 恢复失败：请手工按迁移 271 重建\n' "$c_yel" "$c_off" "$ATTACH_GUARD_NAME"
+      fi
+    fi
+  fi
+}
+say ""
+say "── 附件删除守卫触发器（迁移 271）──"
+ATTACH_GUARD_BEFORE="$(attach_guard_exists)"
+if [ "$ATTACH_GUARD_BEFORE" = "1" ]; then
+  "${MYSQL[@]}" "$DB_NAME" -e "DROP TRIGGER IF EXISTS $ATTACH_GUARD_NAME;" || die "摘除附件删除守卫触发器失败——已中止，未写库"
+  say "   已临时摘除 $ATTACH_GUARD_NAME（仅清 sys_attachment 孤儿期间；执行后按原样恢复）"
+else
+  say "   触发器 $ATTACH_GUARD_NAME 当前不存在，跳过摘除"
+fi
+
 PLAN_SQL="$(mktemp)"
 ERR_FILE="$(mktemp)"
-trap 'cleanup_plan; rm -f "$ERR_FILE"' EXIT
 {
   printf "SET @jjx_init_db_confirm='%s';\n" "$DB_NAME"
   grep -vx 'COMMIT;' "$CLEAN_SQL"
@@ -376,6 +427,10 @@ if ! "${MYSQL[@]}" "$DB_NAME" < "$PLAN_SQL" 2> "$ERR_FILE"; then
 fi
 rm -f "$ERR_FILE"
 ok "执行完成（$(($(date +%s) - START_TS))s，单事务已提交）"
+restore_attach_guard
+if [ "$ATTACH_GUARD_BEFORE" = "1" ] && [ "$(attach_guard_exists)" != "1" ]; then
+  die "执行已提交，但附件删除守卫触发器 $ATTACH_GUARD_NAME 未恢复——请立即手工按迁移 271 重建"
+fi
 
 # ── 6. 核验：清单表=0 / 三组基线不变 / 保留表不变 ──────────────────────────
 say ""
@@ -405,6 +460,15 @@ else
     PARTIAL_NOTE="，${#CLEAN_PARTIAL_TABLES[@]} 张条件清理命中 0 条"
   fi
   ok "清理核验通过：${#CLEAN_TABLES[@]} 张清单表均为 0 行$PARTIAL_NOTE"
+fi
+
+DIE_REL_AFTER="$(db_count "SELECT COUNT(*) FROM \`engineering_resource_product_rel\` WHERE resource_type='DIE';")" || exit 1
+say "刀模机种关联核验：$DIE_REL_BEFORE → $DIE_REL_AFTER 条（期望不变）"
+if [ "$DIE_REL_AFTER" = "$DIE_REL_BEFORE" ]; then
+  ok "刀模机种关联核验通过：DIE 行数未变"
+else
+  warn "刀模机种关联核验失败：DIE 行数发生变化"
+  VERIFY_FAIL=1
 fi
 
 BASE_FAIL=0
