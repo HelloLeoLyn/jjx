@@ -13,9 +13,9 @@
 # 且大小/表数合理才放行；导出必须排除人事档案表 hr_employee（仓库为公开，入库即永久留在 git 历史）。
 # 人工确认 = 手工输入库名；非终端（agent/管道）一律拒绝 --execute——本脚本整表 DELETE 业务数据，
 # 且会清掉 sys_oper_log，库里留不下痕迹。
-# 清理范围：产品资料 / 库存物料与库存身份 / 仓储工装 / 标签 / 销售域（订单·评审报价·发货收款发票退货·样品单）/
-#   B 组工程工艺与油墨需求、缺口预警、事件队列；共 57 张整表 + 3 张条件清理
-#   （sys_attachment_ref 来源必清、engineering_resource_product_rel 仅非 DIE、sys_attachment 仅无引用孤儿）。
+# 清理范围：除三组运行基线（5 张）与保留表（23 张）外的全部表：共 143 张整表 + 4 张条件清理
+#   （sys_attachment_ref 来源必清、engineering_resource_product_rel 仅非 DIE、sys_attachment 仅无引用孤儿、
+#    sys_task 仅非 dev/NULL 行）；预览做覆盖率校验（每张表须落在 清理清单/三组基线/保留表 之一）。
 # 附件守卫：sys_attachment 有迁移 271 的 BEFORE DELETE 触发器；--execute 先临时摘除、执行后按原样恢复。
 # 事务：清理 SQL 的 START TRANSACTION 保留、COMMIT 由脚本在末尾补，--with-seed 时种子也并入同一事务；
 #       任一句失败整轮回滚（含外键 1451），不会停在「清了数据没种回基线」的半成品状态。
@@ -88,18 +88,17 @@ usage() {
 前置: --execute 必须在终端手工执行（agent/管道一律拒绝）；确认方式＝手工输入目标库名；
       BACKUP_DIR（默认仓库内 jjx-docs/sql/backups/）里要有当天的全库备份（或用 --backup 指定），
       备份须 ≥ 下限字节/表数（默认 100KB / 50 张表），且必须排除 hr_employee
-清理范围: 产品资料（含作业规范 version/item、配置模型/选项、产品分类）、库存物料与库存身份、
-          刀模及使用记录、生产设备、油墨位与库位、标签及关系、销售域（订单/评审报价/
-          发货收款发票退货/样品单）、工程/BOM/工艺、油墨需求、缺口预警、事件队列
-          （57 张表整表清空）、登录/操作/通知/错误日志；
-          sys_attachment_ref 先清相关销售/确认图/产品/规范来源，保留其他来源；
-          engineering_resource_product_rel 只删非 DIE 行（DIE 机种关联保留）；
-          sys_attachment 只删清理后无引用的孤儿（磁盘文件与保留来源不删）；
-          --execute 先临时摘除 trg_attachment_v1_no_delete 守卫、执行后按原样恢复
-保留原样: 7 仓、附件类型及其来源、属性模板与品类必填矩阵（三组运行基线，不清不种）；
-          客户档案 sales_customer/address/contact、遗留表 sales_order_review、
-          菜单/角色/权限/字典/配置、供应商、物料分类、质量模板、工程标准工序、
-          刀模机种关联等（预览逐表列出对照值）
+清理范围: 除三组运行基线与 23 张保留表外的全部表（143 张整表清空 + 4 张条件清理）：
+          产品/库存主数据/仓储工装/标签与人事映射/销售域/工程印刷BOM需求/油墨/库存单据流水IQC/
+          生产制造预占/采购/质量/门户/缺口预警/事件队列/运行时日志/事件基建；
+          条件清理：sys_attachment_ref 按来源、engineering_resource_product_rel 仅非 DIE、
+          sys_attachment 仅无引用孤儿（磁盘文件与保留来源不删）、sys_task 仅非 dev/NULL 行；
+          --execute 先临时摘除 trg_attachment_v1_no_delete 守卫、执行后按原样恢复；
+          预览做覆盖率校验：库表须落在 清理清单/三组基线/保留表 之一，否则报错列出
+保留原样: 三组运行基线（7 仓、附件类型及其来源、属性模板与品类必填矩阵）；
+          23 张保留表：权限/角色/菜单/部门/字典/配置、客户档案 sales_customer/address/contact、
+          供应商、物料分类、质量模板、工程标准工序与图标样本、hr_employee、遗留表
+          （预览逐表列出对照值；kanban_module='dev' 的 sys_task 开发任务也保留）
 种子: 默认不执行；--with-seed 时在清理之后按 seed/00_init_seed.sql 幂等 upsert 补三组基线
 用法:
   bash scripts/db-init-data.sh                     只读预览：打印各表将清行数、三组基线当前行数、保留表对照值
@@ -296,6 +295,26 @@ say ""
 
 DIE_REL_BEFORE="$(db_count "SELECT COUNT(*) FROM \`engineering_resource_product_rel\` WHERE resource_type='DIE';")" || exit 1
 say "④ 刀模机种关联：engineering_resource_product_rel 的 DIE 行 $DIE_REL_BEFORE 条（保留，不清理；只删非 DIE 行）"
+TASK_DEV_BEFORE="$(db_count "SELECT COUNT(*) FROM \`sys_task\` WHERE kanban_module='dev';")" || exit 1
+say "⑤ sys_task 开发任务（kanban_module='dev'）：$TASK_DEV_BEFORE 条（保留，不清理；NULL 或非 dev 行随条件清理）"
+say ""
+
+# 覆盖率校验：库里每张表必须落在 清理清单 / 三组基线 / 保留表 之一（对齐 db-clean-test-data.sh）。
+DB_TABLES="$("${MYSQL[@]}" "$DB_NAME" -e "SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE' ORDER BY table_name;")" || die "读取表清单失败，流程已中止"
+DB_TABLE_COUNT="$(printf '%s\n' "$DB_TABLES" | grep -c . || true)"
+declare -A COVERED_TABLES=()
+for t in "${CLEAN_TABLES[@]}" "${CLEAN_PARTIAL_TABLES[@]}" "${BASELINE_TABLES[@]}" "${RETAINED_EXISTS[@]}"; do COVERED_TABLES["$t"]=1; done
+UNCOVERED=()
+while IFS= read -r t; do
+  if [ -z "$t" ]; then continue; fi
+  if [ -z "${COVERED_TABLES[$t]:-}" ]; then UNCOVERED+=("$t"); fi
+done <<< "$DB_TABLES"
+if [ "${#UNCOVERED[@]}" -gt 0 ]; then
+  warn "覆盖率校验：${#UNCOVERED[@]} 张表既不在清理清单、也不在三组基线或保留表（清理后会残留脏数据）"
+  for t in "${UNCOVERED[@]}"; do say "   - $t"; done
+  die "覆盖率校验未通过，已中止（未写库）。处理：业务表→加到 00_init_data.sql 对应段；基础档案/配置→补进 RETAINED_TABLES 与 SQL 保留清单"
+fi
+say "⑥ 覆盖率校验：库 ${DB_TABLE_COUNT} 张表均有归宿（清理 ${#CLEAN_TABLES[@]} 整表 + ${#CLEAN_PARTIAL_TABLES[@]} 条件 ∪ 三组基线 ${#BASELINE_TABLES[@]} ∪ 保留表 ${#RETAINED_EXISTS[@]}）"
 say ""
 
 check_retained_attachment_product_refs() {
@@ -468,6 +487,15 @@ if [ "$DIE_REL_AFTER" = "$DIE_REL_BEFORE" ]; then
   ok "刀模机种关联核验通过：DIE 行数未变"
 else
   warn "刀模机种关联核验失败：DIE 行数发生变化"
+  VERIFY_FAIL=1
+fi
+
+TASK_DEV_AFTER="$(db_count "SELECT COUNT(*) FROM \`sys_task\` WHERE kanban_module='dev';")" || exit 1
+say "sys_task 开发任务核验（kanban_module='dev'）：$TASK_DEV_BEFORE → $TASK_DEV_AFTER 条（期望不变）"
+if [ "$TASK_DEV_AFTER" = "$TASK_DEV_BEFORE" ]; then
+  ok "sys_task 开发任务核验通过：dev 行数未变（非 dev/NULL 行已清，见条件清理核验）"
+else
+  warn "sys_task 开发任务核验失败：dev 行数发生变化"
   VERIFY_FAIL=1
 fi
 

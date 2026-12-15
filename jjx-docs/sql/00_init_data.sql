@@ -2,60 +2,57 @@
 -- 初始化数据：清理开发/测试/业务数据（任务码 dev-20261213-027）
 --
 -- 只清数据，不改表结构；清理清单严格按用户确认的范围，不加不减
--- （2026-12-13 22:49 三组基线保留 / 23:00 销售域 / 2026-12-15 15:4x B 组 6 类业务表）。
+-- （2026-12-13 三组基线保留 / 23:00 销售域 / 2026-12-15 15:4x B 组 /
+--   2026-12-15 15:5x 其余业务表并入 / 2026-12-15 16:0x sys_task 只留开发任务、其余全清）。
 -- 执行入口：bash scripts/db-init-data.sh（默认只读预览；--execute 才写库，须终端手输库名 + 当天手工全库备份）。
 -- 不要直接 mysql < 本文件：文件头 guard 要求会话变量 @jjx_init_db_confirm = DATABASE() 才放行
 -- （脚本按已确认的库名注入该变量；直接执行会被 SIGNAL 45000 拒绝，避免绕过备份与手输确认）。
 --
--- 清理清单：57 张表整表清空（先子后父）+ 3 张条件清理
---   产品资料  product_work_spec_item / product_work_spec_version / product_config_option /
---            product_config_model / product / product_category
---   库存主数据 inventory_item / inventory_material
---   仓储工装  engineering_die_usage / engineering_die / production_equipment /
---            ink_location / inventory_storage_location
---   人事标签  sys_tag_rel / sys_tag
---   销售域    sales_order_confirmation_document / sales_order_customer_receipt /
---            sales_order_confirmation / sales_order_stock_reserve / sales_order_product /
---            sales_sample_bom / sales_sample_defect_record / sales_sample_process /
---            sales_sample_requisition_sign / sales_sample_round / sales_sample_transfer /
---            sales_sample_order / sales_order / review_flow / sales_quotation_flow /
---            sales_quotation_item / sales_quotation / sales_inquiry / sales_delivery_item /
---            sales_delivery / sales_receipt / sales_invoice / sales_return_item / sales_return
---   工程/工艺 engineering_bom_item / engineering_bom / engineering_routing_item /
---            engineering_routing / engineering_work_item_demand / engineering_work_item /
---            engineering_standard_process_usage
---   油墨需求  ink_demand_reservation / ink_demand_allocation / ink_demand_line / ink_demand
---   缺口预警  order_shortage_ledger / inventory_alert_log
---   事件队列  sys_event_outbox
---   运行时    sys_login_log / sys_oper_log / sys_notification / sys_error_log
---   条件清理  sys_attachment_ref：上述销售单据、订单确认图、产品及作业规范来源的引用随来源清理，
---            在删除产品前执行；其余来源的引用保留（不清整表）。
---            engineering_resource_product_rel：只删 resource_type <> 'DIE' 的行，DIE 机种关联保留。
---            sys_attachment：只删「清理后不再有存活引用」的孤儿记录（无 sys_attachment_ref 行，
---            且不被保留表 quality_template_registry.file_id 引用）；磁盘文件不删、
---            保留来源的记录不删。必须在 sys_attachment_ref 条件清理之后执行。
+-- 范围：除「三组运行基线 5 张 + 保留表 23 张」外，库里其余表全部清理（当前库 175 张表 =
+--   清理 147 张（143 张整表清空 + 4 张条件清理）+ 三组基线 5 张 + 保留表 23 张）。
+--   每张表必须落在「清理清单 / 三组基线 / 保留表」之一；脚本预览阶段做覆盖率校验，
+--   出现未归类表直接中止并列出（对齐 db-clean-test-data.sh 的覆盖率校验）。
 --
--- 保留原样（用户 2026-12-13 22:49 确认，本文件不出现）：
---   inventory_warehouse；sys_attachment_type / sys_attachment_type_source；
---   inventory_attribute_template / inventory_material_required_field（三组运行基线）；
+-- 三组运行基线（保留原样，不清理；仅 --with-seed 补缺）：
+--   inventory_warehouse / sys_attachment_type / sys_attachment_type_source /
+--   inventory_attribute_template / inventory_material_required_field
+-- 保留表 23（不清理，执行前后行数必须一致）：
+--   权限/配置 sys_user sys_role sys_menu sys_role_menu sys_user_role sys_dept sys_config sys_dict
+--            sys_dict_item sys_event_config；
 --   客户档案 sales_customer / sales_customer_address / sales_customer_contact；
---   遗留表 sales_order_review（0 行，按既定口径保留结构）；
---   菜单/角色/权限/字典/配置、供应商、物料分类、质量模板、工程标准工序、刀模机种关联等
---   （见 scripts/db-init-data.sh 保留表对照）。
---   换环境要补三组基线时用 scripts/db-init-data.sh --execute --with-seed（种子文件为幂等 upsert）。
+--   供应商 purchase_supplier；物料分类 inventory_material_category；质量模板 quality_template_registry；
+--   工程标准工序 engineering_standard_process；图标学习样本 engineering_process_icon_sample；
+--   HR hr_employee；遗留表 archive_production_quality_inspection /
+--            archive_production_quality_inspection_item / quality_sampling_plan / sales_order_review。
 --
--- 外键顺序：RESTRICT / NO ACTION 的引用方先清。
---   sys_attachment_ref.product_id → product（RESTRICT）与 engineering_resource_product_rel.product_id →
---   product（NO ACTION）都在 product 之前清；sys_attachment 被 sys_attachment_ref.attachment_id RESTRICT，
---   孤儿附件删除排在附件引用清理之后。
---   销售域内唯一外键 sales_sample_order.order_id → sales_order（NO ACTION），样品单排在 sales_order 之前；
---   sales_sample_process.film_id → film 只是引用保留的菲林主档（被引用方保留，先清子表即可）。
---   油墨需求链 ink_demand_line → ink_demand、ink_demand_allocation/reservation → ink_demand_line 子在前；
---   engineering_routing_item.routing_id → engineering_routing（CASCADE）先删子行。
---   inventory_stock* / inventory_transaction / 出入库明细对 inventory_item、ink_batch / ink_location_move
---   对库位等保留表引用仍由外键保护；脚本提前检查未安排清理的附件产品关联。
---   若有其他残留引用或并发写入，DELETE 报 1451 并整体回滚，不会静默留脏或留下孤儿。
---   自引用表（engineering_die.predecessor_id）用「反复删当前叶子」两轮 + 收尾删除处理。
+-- 四张条件清理：
+--   sys_attachment_ref：source_type 属于销售单据、订单确认图、产品及作业规范来源的引用一并清
+--     （inquiry / quotation / sales_order / sample / sample_order / sales_delivery /
+--      sales_order_confirmation_document / order_confirmation_item / product / work_spec）；
+--     其余来源引用保留。必须在 product 与 sys_attachment 之前。
+--   engineering_resource_product_rel：只删 resource_type <> 'DIE' 的行，DIE 机种关联保留。
+--   sys_attachment：只删「清理后不再有存活引用」的孤儿（无 sys_attachment_ref 行，且不被
+--     保留表 quality_template_registry.file_id 引用）；磁盘文件不删、保留来源的记录不删。
+--     必须在 sys_attachment_ref 清理之后。
+--   sys_task：只删 kanban_module IS NULL 或 <> 'dev' 的行；kanban_module='dev' 的开发任务保留
+--     （用户 2026-12-15 16:0x 确认「sys_task 保留开发任务，其他都清理」）。
+--     sys_number_sequence / sys_event_var / sys_event_last_payload 已改为整表清空。
+--
+-- 外键顺序：本文件 DELETE 顺序由 FK 拓扑排序生成（子表在前，父表在后）。
+--   关键约束：sys_attachment_ref.product_id → product（RESTRICT）与
+--   engineering_resource_product_rel.product_id → product（NO ACTION）都在 product 之前；
+--   sys_attachment 被 sys_attachment_ref.attachment_id RESTRICT，排在引用清理之后；
+--   sales_sample_order.order_id → sales_order；油墨需求链 line → demand、allocation/reservation → line；
+--   engineering_routing_item.routing_id → engineering_routing；inventory_* 单据/流水对
+--   inventory_item 的引用；采购/质量/生产/印刷等各自父子外键。
+--   自引用表（engineering_die.predecessor_id、film.parent_film_id、film_copy.parent_copy_id、
+--   ink_ledger.reverse_of、inventory_iqc_batch.parent_batch_id、
+--   manufacturing_requirement_allocation.parent_allocation_id、production_order.parent_order_id、
+--   production_task.parent_task_id）用「反复删当前叶子（5 轮）+ 收尾删除」处理；
+--   层级比这更深时收尾删除会报 1451 并整体回滚（安全失败，不静默留脏）。
+--   若有残留引用或并发写入，DELETE 报 1451 并整体回滚，不会静默留脏或留下孤儿。
+--   保留表 engineering_process_icon_sample.archive_id 对 engineering_archive_import 是 ON DELETE SET NULL：
+--   若库里有归档导入行，删除时会把图标样本的 archive_id 置空（行数不变；当前 archive_import 0 行，无影响）。
 -- 附件删除守卫：sys_attachment 上有迁移 271 的 BEFORE DELETE 触发器 trg_attachment_v1_no_delete
 --   （物理删附件无条件拦截，ERROR 1644）。scripts/db-init-data.sh 在 --execute 前临时摘除该触发器、
 --   执行后按原样恢复（与 db-clean-test-data.sh 同一做法）；本文件不含 DROP/CREATE TRIGGER，
@@ -79,109 +76,277 @@ DELIMITER ;
 
 START TRANSACTION;
 
--- dev-20261215-006：先清已纳入清理的来源引用，再删除产品/规范/销售单据。
--- 同时清软删/草稿引用，避免残留 product_id 仍触发 RESTRICT；不删除物理附件文件。
--- order_confirmation_item 归属 sales_order_product，确认文档来源归属同名清理表。
-DELETE FROM `sys_attachment_ref` WHERE source_type IN ('inquiry','quotation','sales_order','sample','sample_order','sales_delivery','sales_order_confirmation_document','order_confirmation_item','product','work_spec');
--- 2026-12-15 追加：资源关联只删非 DIE 行（DIE 机种关联保留）；product_id 对 product 是 NO ACTION，须在 product 之前
-DELETE FROM `engineering_resource_product_rel` WHERE resource_type <> 'DIE';
--- 2026-12-15 追加：孤儿附件——引用清理后已无任何 sys_attachment_ref 行（FK RESTRICT 决定必须无引用行才能删），
--- 且不被保留表 quality_template_registry.file_id 引用；磁盘文件不删、保留来源的记录不删。
--- 需 scripts/db-init-data.sh --execute 临时摘除 trg_attachment_v1_no_delete 后才可执行。
-DELETE FROM `sys_attachment` WHERE NOT EXISTS (SELECT 1 FROM sys_attachment_ref r WHERE r.attachment_id = sys_attachment.id) AND id NOT IN (SELECT file_id FROM quality_template_registry WHERE file_id IS NOT NULL);
-
--- ── 1. 产品资料：先清子表，再清主表 ─────────────────────────────────────────
--- 本库没有 product_work_spec 主表，作业规范实际落在 version + item 两表（随 product 清理）。
-DELETE FROM `product_work_spec_item`;
-DELETE FROM `product_work_spec_version`;
-DELETE FROM `product_config_option`;
-DELETE FROM `product_config_model`;
--- product 被 engineering_resource_product_rel / film_master / sys_attachment_ref 引用（NO ACTION/RESTRICT），
--- 上述引用当前为空；有值则本条报 1451 并整体回滚。
-DELETE FROM `product`;
-DELETE FROM `product_category`;
-
--- ── 2. 库存主数据（先库存身份，再物料主档；模板/分类保留）──────────────────
--- inventory_item 被批次/流水/出入库明细引用（当前均为 0 行），无引用才可整表清。
-DELETE FROM `inventory_item`;
--- inventory_material.template_id 对属性模板是 SET NULL、category_id 对物料分类是 SET NULL；
--- 模板与分类都保留，仅删物料自身。
-DELETE FROM `inventory_material`;
-
--- ── 3. 仓储工装（刀模使用记录先于刀模；库位先于仓库，仓库保留）──────────────
-DELETE FROM `engineering_die_usage`;
--- engineering_die.predecessor_id 自引用：先删叶子两轮，再收尾
-DELETE FROM `engineering_die` WHERE die_id NOT IN (SELECT id FROM (SELECT predecessor_id AS id FROM `engineering_die` WHERE predecessor_id IS NOT NULL) child);
-DELETE FROM `engineering_die` WHERE die_id NOT IN (SELECT id FROM (SELECT predecessor_id AS id FROM `engineering_die` WHERE predecessor_id IS NOT NULL) child);
-DELETE FROM `engineering_die`;
-DELETE FROM `production_equipment`;
--- ink_location.location_id 对库位是 NO ACTION，必须先删油墨位再删库位
-DELETE FROM `ink_location`;
-DELETE FROM `inventory_storage_location`;
-
--- ── 4. 人事标签（先关系，后标签）────────────────────────────────────────────
-DELETE FROM `sys_tag_rel`;
-DELETE FROM `sys_tag`;
-
--- ── 5. 销售域：订单/评审/报价/发货收款发票退货/样品单（子表在前）────────────
--- 订单
-DELETE FROM `sales_order_confirmation_document`;
-DELETE FROM `sales_order_customer_receipt`;
-DELETE FROM `sales_order_confirmation`;
-DELETE FROM `sales_order_stock_reserve`;
-DELETE FROM `sales_order_product`;
--- 评审与报价
-DELETE FROM `review_flow`;
-DELETE FROM `sales_quotation_item`;
-DELETE FROM `sales_quotation`;
-DELETE FROM `sales_quotation_flow`;
-DELETE FROM `sales_inquiry`;
--- 发货/收款/发票/退货
-DELETE FROM `sales_delivery_item`;
-DELETE FROM `sales_delivery`;
-DELETE FROM `sales_receipt`;
-DELETE FROM `sales_invoice`;
-DELETE FROM `sales_return_item`;
-DELETE FROM `sales_return`;
--- 样品单：sales_sample_order.order_id → sales_order（NO ACTION），必须在 sales_order 之前清
-DELETE FROM `sales_sample_bom`;
-DELETE FROM `sales_sample_defect_record`;
-DELETE FROM `sales_sample_process`;
-DELETE FROM `sales_sample_requisition_sign`;
-DELETE FROM `sales_sample_round`;
-DELETE FROM `sales_sample_transfer`;
-DELETE FROM `sales_sample_order`;
--- 销售订单放在样品单之后（唯一外键来源已清）
-DELETE FROM `sales_order`;
-
--- ── 6. 附件引用已在产品删除前处理；客户/采购/质量等其他来源及物理文件保留 ────
-
--- ── 7. 工程/BOM/工艺（子在前）───────────────────────────────────────────────
-DELETE FROM `engineering_bom_item`;
+-- ── 工程/印刷/需求与BOM变更 ──
+DELETE FROM `film_copy_style`;
+-- film_copy.parent_copy_id 自引用：反复删当前叶子（5 轮）+ 收尾删除
+DELETE FROM `film_copy` WHERE `copy_id` NOT IN (SELECT id FROM (SELECT `parent_copy_id` AS id FROM `film_copy` WHERE `parent_copy_id` IS NOT NULL) leaf);
+DELETE FROM `film_copy` WHERE `copy_id` NOT IN (SELECT id FROM (SELECT `parent_copy_id` AS id FROM `film_copy` WHERE `parent_copy_id` IS NOT NULL) leaf);
+DELETE FROM `film_copy` WHERE `copy_id` NOT IN (SELECT id FROM (SELECT `parent_copy_id` AS id FROM `film_copy` WHERE `parent_copy_id` IS NOT NULL) leaf);
+DELETE FROM `film_copy` WHERE `copy_id` NOT IN (SELECT id FROM (SELECT `parent_copy_id` AS id FROM `film_copy` WHERE `parent_copy_id` IS NOT NULL) leaf);
+DELETE FROM `film_copy` WHERE `copy_id` NOT IN (SELECT id FROM (SELECT `parent_copy_id` AS id FROM `film_copy` WHERE `parent_copy_id` IS NOT NULL) leaf);
+DELETE FROM `film_copy`;
+DELETE FROM `biz_request`;
+DELETE FROM `biz_requirement_item`;
+DELETE FROM `biz_requirement`;
+DELETE FROM `biz_requirement_approval`;
+DELETE FROM `bom_change_request`;
+DELETE FROM `bom_change_request_item`;
+DELETE FROM `engineering_archive_import`;
+DELETE FROM `engineering_base`;
 DELETE FROM `engineering_bom`;
+DELETE FROM `engineering_bom_item`;
+
+-- ── 仓储工装 ──
+DELETE FROM `engineering_die_usage`;
+-- engineering_die.predecessor_id 自引用：反复删当前叶子（5 轮）+ 收尾删除
+DELETE FROM `engineering_die` WHERE `die_id` NOT IN (SELECT id FROM (SELECT `predecessor_id` AS id FROM `engineering_die` WHERE `predecessor_id` IS NOT NULL) leaf);
+DELETE FROM `engineering_die` WHERE `die_id` NOT IN (SELECT id FROM (SELECT `predecessor_id` AS id FROM `engineering_die` WHERE `predecessor_id` IS NOT NULL) leaf);
+DELETE FROM `engineering_die` WHERE `die_id` NOT IN (SELECT id FROM (SELECT `predecessor_id` AS id FROM `engineering_die` WHERE `predecessor_id` IS NOT NULL) leaf);
+DELETE FROM `engineering_die` WHERE `die_id` NOT IN (SELECT id FROM (SELECT `predecessor_id` AS id FROM `engineering_die` WHERE `predecessor_id` IS NOT NULL) leaf);
+DELETE FROM `engineering_die` WHERE `die_id` NOT IN (SELECT id FROM (SELECT `predecessor_id` AS id FROM `engineering_die` WHERE `predecessor_id` IS NOT NULL) leaf);
+DELETE FROM `engineering_die`;
+
+-- ── 工程/印刷/需求与BOM变更 ──
+DELETE FROM `engineering_screen_plate_pattern`;
+DELETE FROM `print_use_segment`;
+DELETE FROM `engineering_screen_plate`;
+DELETE FROM `engineering_film`;
+DELETE FROM `engineering_resource_maintenance`;
+
+-- ── 资源关联 ──
+DELETE FROM `engineering_resource_product_rel` WHERE resource_type <> 'DIE';
+
+-- ── 工程/印刷/需求与BOM变更 ──
 DELETE FROM `engineering_routing_item`;
 DELETE FROM `engineering_routing`;
-DELETE FROM `engineering_work_item_demand`;
-DELETE FROM `engineering_work_item`;
+DELETE FROM `print_frame_stretch`;
+DELETE FROM `engineering_screen_frame`;
 DELETE FROM `engineering_standard_process_usage`;
+DELETE FROM `engineering_work_item`;
+DELETE FROM `engineering_work_item_demand`;
+DELETE FROM `film_style_rel`;
 
--- ── 8. 油墨需求（预留/分配 → 行 → 需求，子在前）────────────────────────────
-DELETE FROM `ink_demand_reservation`;
+-- ── 产品与库存主数据 ──
+DELETE FROM `product_work_spec_item`;
+
+-- ── 销售域 ──
+DELETE FROM `sales_sample_process`;
+
+-- ── 工程/印刷/需求与BOM变更 ──
+-- film.parent_film_id 自引用：反复删当前叶子（5 轮）+ 收尾删除
+DELETE FROM `film` WHERE `film_id` NOT IN (SELECT id FROM (SELECT `parent_film_id` AS id FROM `film` WHERE `parent_film_id` IS NOT NULL) leaf);
+DELETE FROM `film` WHERE `film_id` NOT IN (SELECT id FROM (SELECT `parent_film_id` AS id FROM `film` WHERE `parent_film_id` IS NOT NULL) leaf);
+DELETE FROM `film` WHERE `film_id` NOT IN (SELECT id FROM (SELECT `parent_film_id` AS id FROM `film` WHERE `parent_film_id` IS NOT NULL) leaf);
+DELETE FROM `film` WHERE `film_id` NOT IN (SELECT id FROM (SELECT `parent_film_id` AS id FROM `film` WHERE `parent_film_id` IS NOT NULL) leaf);
+DELETE FROM `film` WHERE `film_id` NOT IN (SELECT id FROM (SELECT `parent_film_id` AS id FROM `film` WHERE `parent_film_id` IS NOT NULL) leaf);
+DELETE FROM `film`;
+DELETE FROM `film_imposition_line`;
+DELETE FROM `film_imposition`;
+DELETE FROM `film_style_current`;
+DELETE FROM `film_version`;
+DELETE FROM `film_master`;
+
+-- ── 标签与人事映射 ──
+DELETE FROM `hr_dept_mapping`;
+
+-- ── 油墨 ──
+DELETE FROM `ink_batch_material`;
 DELETE FROM `ink_demand_allocation`;
+DELETE FROM `ink_demand_reservation`;
+-- ink_ledger.reverse_of 自引用：反复删当前叶子（5 轮）+ 收尾删除
+DELETE FROM `ink_ledger` WHERE `ledger_id` NOT IN (SELECT id FROM (SELECT `reverse_of` AS id FROM `ink_ledger` WHERE `reverse_of` IS NOT NULL) leaf);
+DELETE FROM `ink_ledger` WHERE `ledger_id` NOT IN (SELECT id FROM (SELECT `reverse_of` AS id FROM `ink_ledger` WHERE `reverse_of` IS NOT NULL) leaf);
+DELETE FROM `ink_ledger` WHERE `ledger_id` NOT IN (SELECT id FROM (SELECT `reverse_of` AS id FROM `ink_ledger` WHERE `reverse_of` IS NOT NULL) leaf);
+DELETE FROM `ink_ledger` WHERE `ledger_id` NOT IN (SELECT id FROM (SELECT `reverse_of` AS id FROM `ink_ledger` WHERE `reverse_of` IS NOT NULL) leaf);
+DELETE FROM `ink_ledger` WHERE `ledger_id` NOT IN (SELECT id FROM (SELECT `reverse_of` AS id FROM `ink_ledger` WHERE `reverse_of` IS NOT NULL) leaf);
+DELETE FROM `ink_ledger`;
+
+-- ── 油墨位置与库位 ──
+DELETE FROM `ink_location_move`;
+
+-- ── 油墨 ──
+DELETE FROM `ink_usage`;
+DELETE FROM `ink_batch`;
 DELETE FROM `ink_demand_line`;
 DELETE FROM `ink_demand`;
 
--- ── 9. 缺口/预警 ────────────────────────────────────────────────────────────
-DELETE FROM `order_shortage_ledger`;
-DELETE FROM `inventory_alert_log`;
+-- ── 油墨位置与库位 ──
+DELETE FROM `ink_location`;
+DELETE FROM `ink_location_legacy`;
 
--- ── 10. 事件队列（审核后处理异步 outbox）───────────────────────────────────
+-- ── 库存单据/流水/IQC ──
+DELETE FROM `inventory_alert_log`;
+DELETE FROM `inventory_inbound_item`;
+DELETE FROM `inventory_inbound_order`;
+-- inventory_iqc_batch.parent_batch_id 自引用：反复删当前叶子（5 轮）+ 收尾删除
+DELETE FROM `inventory_iqc_batch` WHERE `batch_id` NOT IN (SELECT id FROM (SELECT `parent_batch_id` AS id FROM `inventory_iqc_batch` WHERE `parent_batch_id` IS NOT NULL) leaf);
+DELETE FROM `inventory_iqc_batch` WHERE `batch_id` NOT IN (SELECT id FROM (SELECT `parent_batch_id` AS id FROM `inventory_iqc_batch` WHERE `parent_batch_id` IS NOT NULL) leaf);
+DELETE FROM `inventory_iqc_batch` WHERE `batch_id` NOT IN (SELECT id FROM (SELECT `parent_batch_id` AS id FROM `inventory_iqc_batch` WHERE `parent_batch_id` IS NOT NULL) leaf);
+DELETE FROM `inventory_iqc_batch` WHERE `batch_id` NOT IN (SELECT id FROM (SELECT `parent_batch_id` AS id FROM `inventory_iqc_batch` WHERE `parent_batch_id` IS NOT NULL) leaf);
+DELETE FROM `inventory_iqc_batch` WHERE `batch_id` NOT IN (SELECT id FROM (SELECT `parent_batch_id` AS id FROM `inventory_iqc_batch` WHERE `parent_batch_id` IS NOT NULL) leaf);
+DELETE FROM `inventory_iqc_batch`;
+DELETE FROM `inventory_iqc_disposition_order`;
+DELETE FROM `inventory_iqc_quarantine`;
+DELETE FROM `inventory_iqc_return_order`;
+DELETE FROM `inventory_iqc_rework_order`;
+DELETE FROM `inventory_iqc_scrap_order`;
+DELETE FROM `inventory_outbound_item`;
+DELETE FROM `inventory_stock`;
+DELETE FROM `inventory_stock_item`;
+DELETE FROM `inventory_transaction`;
+
+-- ── 产品与库存主数据 ──
+DELETE FROM `inventory_item`;
+DELETE FROM `inventory_material`;
+DELETE FROM `inventory_material_classify_rule`;
+
+-- ── 库存单据/流水/IQC ──
+DELETE FROM `inventory_outbound_order`;
+DELETE FROM `inventory_stocktake_item`;
+DELETE FROM `inventory_stocktake_order`;
+
+-- ── 仓储工装 ──
+DELETE FROM `inventory_storage_location`;
+
+-- ── 库存单据/流水/IQC ──
+DELETE FROM `inventory_transfer_item`;
+DELETE FROM `inventory_transfer_order`;
+
+-- ── 生产/制造/预占 ──
+-- manufacturing_requirement_allocation.parent_allocation_id 自引用：反复删当前叶子（5 轮）+ 收尾删除
+DELETE FROM `manufacturing_requirement_allocation` WHERE `id` NOT IN (SELECT id FROM (SELECT `parent_allocation_id` AS id FROM `manufacturing_requirement_allocation` WHERE `parent_allocation_id` IS NOT NULL) leaf);
+DELETE FROM `manufacturing_requirement_allocation` WHERE `id` NOT IN (SELECT id FROM (SELECT `parent_allocation_id` AS id FROM `manufacturing_requirement_allocation` WHERE `parent_allocation_id` IS NOT NULL) leaf);
+DELETE FROM `manufacturing_requirement_allocation` WHERE `id` NOT IN (SELECT id FROM (SELECT `parent_allocation_id` AS id FROM `manufacturing_requirement_allocation` WHERE `parent_allocation_id` IS NOT NULL) leaf);
+DELETE FROM `manufacturing_requirement_allocation` WHERE `id` NOT IN (SELECT id FROM (SELECT `parent_allocation_id` AS id FROM `manufacturing_requirement_allocation` WHERE `parent_allocation_id` IS NOT NULL) leaf);
+DELETE FROM `manufacturing_requirement_allocation` WHERE `id` NOT IN (SELECT id FROM (SELECT `parent_allocation_id` AS id FROM `manufacturing_requirement_allocation` WHERE `parent_allocation_id` IS NOT NULL) leaf);
+DELETE FROM `manufacturing_requirement_allocation`;
+DELETE FROM `manufacturing_requirement_execution`;
+DELETE FROM `manufacturing_requirement`;
+DELETE FROM `order_material_reserve`;
+
+-- ── 缺口/预警 ──
+DELETE FROM `order_shortage_ledger`;
+
+-- ── 门户 ──
+DELETE FROM `portal_language_config`;
+DELETE FROM `portal_page_content`;
+DELETE FROM `portal_product_display`;
+
+-- ── 工程/印刷/需求与BOM变更 ──
+DELETE FROM `print_kit_shortage`;
+
+-- ── 附件 ──
+DELETE FROM `sys_attachment_ref` WHERE source_type IN ('inquiry','quotation','sales_order','sample','sample_order','sales_delivery','sales_order_confirmation_document','order_confirmation_item','product','work_spec');
+
+-- ── 产品与库存主数据 ──
+DELETE FROM `product`;
+DELETE FROM `product_category`;
+DELETE FROM `product_config_model`;
+DELETE FROM `product_config_option`;
+DELETE FROM `product_instance`;
+DELETE FROM `product_work_spec_version`;
+DELETE FROM `production_equipment`;
+DELETE FROM `production_operation_record`;
+DELETE FROM `production_task_event`;
+DELETE FROM `production_work_report`;
+-- production_task.parent_task_id 自引用：反复删当前叶子（5 轮）+ 收尾删除
+DELETE FROM `production_task` WHERE `task_id` NOT IN (SELECT id FROM (SELECT `parent_task_id` AS id FROM `production_task` WHERE `parent_task_id` IS NOT NULL) leaf);
+DELETE FROM `production_task` WHERE `task_id` NOT IN (SELECT id FROM (SELECT `parent_task_id` AS id FROM `production_task` WHERE `parent_task_id` IS NOT NULL) leaf);
+DELETE FROM `production_task` WHERE `task_id` NOT IN (SELECT id FROM (SELECT `parent_task_id` AS id FROM `production_task` WHERE `parent_task_id` IS NOT NULL) leaf);
+DELETE FROM `production_task` WHERE `task_id` NOT IN (SELECT id FROM (SELECT `parent_task_id` AS id FROM `production_task` WHERE `parent_task_id` IS NOT NULL) leaf);
+DELETE FROM `production_task` WHERE `task_id` NOT IN (SELECT id FROM (SELECT `parent_task_id` AS id FROM `production_task` WHERE `parent_task_id` IS NOT NULL) leaf);
+DELETE FROM `production_task`;
+DELETE FROM `production_operation_execution`;
+-- production_order.parent_order_id 自引用：反复删当前叶子（5 轮）+ 收尾删除
+DELETE FROM `production_order` WHERE `order_id` NOT IN (SELECT id FROM (SELECT `parent_order_id` AS id FROM `production_order` WHERE `parent_order_id` IS NOT NULL) leaf);
+DELETE FROM `production_order` WHERE `order_id` NOT IN (SELECT id FROM (SELECT `parent_order_id` AS id FROM `production_order` WHERE `parent_order_id` IS NOT NULL) leaf);
+DELETE FROM `production_order` WHERE `order_id` NOT IN (SELECT id FROM (SELECT `parent_order_id` AS id FROM `production_order` WHERE `parent_order_id` IS NOT NULL) leaf);
+DELETE FROM `production_order` WHERE `order_id` NOT IN (SELECT id FROM (SELECT `parent_order_id` AS id FROM `production_order` WHERE `parent_order_id` IS NOT NULL) leaf);
+DELETE FROM `production_order` WHERE `order_id` NOT IN (SELECT id FROM (SELECT `parent_order_id` AS id FROM `production_order` WHERE `parent_order_id` IS NOT NULL) leaf);
+DELETE FROM `production_order`;
+DELETE FROM `production_trace_log`;
+
+-- ── 采购 ──
+DELETE FROM `purchase_document`;
+DELETE FROM `purchase_material_inquiry`;
+DELETE FROM `purchase_order`;
+DELETE FROM `purchase_order_item`;
+DELETE FROM `purchase_payment`;
+DELETE FROM `purchase_processing_disposition`;
+
+-- ── 质量 ──
+DELETE FROM `quality_capa`;
+DELETE FROM `quality_lot`;
+DELETE FROM `quality_lot_history`;
+DELETE FROM `quality_lot_item`;
+DELETE FROM `quality_ncr`;
+DELETE FROM `quality_ncr_action`;
+DELETE FROM `quality_ncr_piece`;
+DELETE FROM `quality_ncr_piece_defect`;
+DELETE FROM `quality_scrap_order`;
+DELETE FROM `quality_template_print_log`;
+
+-- ── 销售域 ──
+DELETE FROM `review_flow`;
+DELETE FROM `sales_delivery`;
+DELETE FROM `sales_delivery_item`;
+DELETE FROM `sales_inquiry`;
+DELETE FROM `sales_invoice`;
+DELETE FROM `sales_sample_order`;
+DELETE FROM `sales_order`;
+DELETE FROM `sales_order_confirmation`;
+DELETE FROM `sales_order_confirmation_document`;
+DELETE FROM `sales_order_customer_receipt`;
+DELETE FROM `sales_order_product`;
+DELETE FROM `sales_order_stock_reserve`;
+DELETE FROM `sales_quotation`;
+DELETE FROM `sales_quotation_flow`;
+DELETE FROM `sales_quotation_item`;
+DELETE FROM `sales_receipt`;
+DELETE FROM `sales_return`;
+DELETE FROM `sales_return_item`;
+DELETE FROM `sales_sample_bom`;
+DELETE FROM `sales_sample_defect_record`;
+DELETE FROM `sales_sample_requisition_sign`;
+DELETE FROM `sales_sample_round`;
+DELETE FROM `sales_sample_transfer`;
+
+-- ── 工程/印刷/需求与BOM变更 ──
+DELETE FROM `style`;
+
+-- ── 附件 ──
+DELETE FROM `sys_attachment` WHERE NOT EXISTS (SELECT 1 FROM sys_attachment_ref r WHERE r.attachment_id = sys_attachment.id) AND id NOT IN (SELECT file_id FROM quality_template_registry WHERE file_id IS NOT NULL);
+
+-- ── 事件与运行时 ──
+DELETE FROM `sys_error_log`;
+
+-- ── 任务与事件基建 ──
+DELETE FROM `sys_event_last_payload`;
+
+-- ── 事件与运行时 ──
 DELETE FROM `sys_event_outbox`;
 
--- ── 11. 运行时数据 ──────────────────────────────────────────────────────────
+-- ── 任务与事件基建 ──
+DELETE FROM `sys_event_var`;
+
+-- ── 事件与运行时 ──
 DELETE FROM `sys_login_log`;
-DELETE FROM `sys_oper_log`;
 DELETE FROM `sys_notification`;
-DELETE FROM `sys_error_log`;
+
+-- ── 任务与事件基建 ──
+DELETE FROM `sys_number_sequence`;
+
+-- ── 事件与运行时 ──
+DELETE FROM `sys_oper_log`;
+
+-- ── 标签与人事映射 ──
+DELETE FROM `sys_tag`;
+DELETE FROM `sys_tag_rel`;
+
+-- ── 任务与事件基建 ──
+DELETE FROM `sys_task` WHERE kanban_module IS NULL OR kanban_module <> 'dev';
+
+-- ── 工程/印刷/需求与BOM变更 ──
+DELETE FROM `work_spec_usage`;
 
 COMMIT;
