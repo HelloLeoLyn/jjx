@@ -573,7 +573,7 @@ const detailDiff = ref<{
   basis: null,
 })
 
-// 依据新鲜度（dev-20261205-012）：最新已发布版本的依据状态，版本行显示「依据已变」。
+// 依据新鲜度（dev-20261205-012）：最新已发布版本的依据状态，版本行显示「依据已变」；依据明细按需读版本 diff。
 const basisChangedVersionId = ref<number | null>(null)
 const basisChangedLabels = ref<string[]>([])
 async function loadBasisStatus() {
@@ -581,8 +581,23 @@ async function loadBasisStatus() {
   try {
     const res: any = await productWorkSpecApi.batchStatus([props.productId])
     const info = (res?.data || [])[0]
-    basisChangedVersionId.value = info?.basisChanged ? Number(info.latestVersionId) : null
-    basisChangedLabels.value = Array.isArray(info?.basisLabels) ? info.basisLabels : []
+    const latestVersionId = Number(info?.latestVersionId || 0)
+    if (!latestVersionId) {
+      basisChangedVersionId.value = null
+      basisChangedLabels.value = []
+      return
+    }
+    const diff: any = await productWorkSpecApi.versionDiff(latestVersionId)
+    const basis = diff?.data?.basis
+    const changed = !!basis?.changed
+    basisChangedVersionId.value = changed ? latestVersionId : null
+    basisChangedLabels.value =
+      changed && Array.isArray(basis?.items)
+        ? basis.items
+            .filter((item: any) => item?.changed)
+            .map((item: any) => String(item?.label || ''))
+            .filter(Boolean)
+        : []
   } catch {
     basisChangedVersionId.value = null
     basisChangedLabels.value = []

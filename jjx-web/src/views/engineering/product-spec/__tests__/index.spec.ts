@@ -80,6 +80,9 @@ vi.mock('@/components/product/ProductSpecDrawer.vue', () => ({
     },
   },
 }))
+vi.mock('@/components/product/ProductSpecDetail.vue', () => ({
+  default: { template: '<div />' },
+}))
 vi.mock('../components/ProductWorkSpecVersionPanel.vue', () => ({
   default: { template: '<div />' },
 }))
@@ -108,7 +111,11 @@ let info: Record<string, unknown>
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.auth.roles = []
-  mocks.auth.permissions = ['product:edit', 'engineering:work-spec:publish']
+  mocks.auth.permissions = [
+    'product:edit',
+    'engineering:work-spec:edit',
+    'engineering:work-spec:publish',
+  ]
   info = { productId: 2 }
   mocks.filterPage.mockResolvedValue({
     data: { records: [{ productId: 2, productCode: 'P2' }], total: 1, owners: [] },
@@ -288,6 +295,23 @@ describe('产品作业规范列表制定状态与操作', () => {
       expect.objectContaining({ mine: true, preparedById: undefined, pageNum: 1 })
     )
   })
+  it('显示最新已发布版本与版本总数，无草稿时不误报待定版改动', async () => {
+    info.latestVersionNo = 'V2.0'
+    info.versionCount = 2
+    info.hasUnpublishedChanges = false
+    await setup()
+    expect(wrapper.text()).toContain('V2.0')
+    expect(wrapper.text()).toContain('共 2 版')
+    expect(wrapper.text()).not.toContain('待定版改动')
+    expect(wrapper.text()).not.toContain('本版定版依据已变')
+  })
+  it('存在草稿改动时仍显示待定版改动', async () => {
+    info.latestVersionNo = 'V2.0'
+    info.versionCount = 2
+    info.hasUnpublishedChanges = true
+    await setup()
+    expect(wrapper.text()).toContain('待定版改动')
+  })
   it('状态接口失败时灰显状态未知而不是未定版', async () => {
     mocks.batchStatus.mockRejectedValueOnce(new Error('状态接口失败'))
     await setup()
@@ -305,7 +329,7 @@ describe('产品作业规范列表制定状态与操作', () => {
     await setup()
     await click('转交')
     expect(mocks.error).toHaveBeenCalledWith('加载失败')
-    expect(wrapper.find('select').exists()).toBe(false)
+    expect(wrapper.find('[data-test="transfer-owner"]').exists()).toBe(false)
     expect(mocks.transferWorkSpec).not.toHaveBeenCalled()
   })
 })

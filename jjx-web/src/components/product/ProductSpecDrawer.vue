@@ -923,7 +923,7 @@ function resetVersionSnapshot() {
   specError.value = ''
 }
 
-/** 列表最新已发布版本的依据状态（工作态红条与页签红点用）。 */
+/** 最新已发布版本的依据状态：列表接口只返回版本号，依据明细按需读版本 diff。 */
 async function loadLatestBasis() {
   const id = productId.value
   if (!id) {
@@ -936,8 +936,22 @@ async function loadLatestBasis() {
     const info = (res?.data || [])[0]
     if (id !== productId.value) return
     latestStatusInfo.value = info || {}
-    latestBasisChanged.value = !!info?.basisChanged
-    latestBasisLabels.value = Array.isArray(info?.basisLabels) ? info.basisLabels : []
+    const latestVersionId = Number(info?.latestVersionId || 0)
+    if (!latestVersionId) {
+      latestBasisChanged.value = false
+      latestBasisLabels.value = []
+      return
+    }
+    const diff: any = await productWorkSpecApi.versionDiff(latestVersionId)
+    if (id !== productId.value) return
+    const basis = diff?.data?.basis
+    latestBasisChanged.value = !!basis?.changed
+    latestBasisLabels.value = Array.isArray(basis?.items)
+      ? basis.items
+          .filter((item: any) => item?.changed)
+          .map((item: any) => String(item?.label || ''))
+          .filter(Boolean)
+      : []
   } catch {
     latestBasisChanged.value = false
     latestBasisLabels.value = []

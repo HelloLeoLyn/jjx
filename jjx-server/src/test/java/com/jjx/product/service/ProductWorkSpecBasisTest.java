@@ -22,6 +22,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -142,15 +144,20 @@ class ProductWorkSpecBasisTest {
     }
 
     @Test
-    void statusesExposeBasisChangedAndLabels() {
-        when(versions.selectLatestPublished(1L)).thenReturn(version());
-        when(items.selectByVersionId(10L)).thenReturn(items("{\"files\":[],\"printingItems\":[]}"));
+    void statusesListDoesNotRecomputeBasisPerProduct() {
+        when(versions.selectLatestPublishedBatch(List.of(1L))).thenReturn(List.of(version()));
+        when(versions.countPublishedByProductIds(List.of(1L)))
+                .thenReturn(List.of(Map.of("productId", 1L, "versionCount", 1L)));
         when(specs.readBatch(List.of(1L))).thenReturn(List.of(Map.of("productId", 1L, "workSpecJson", "{}")));
-        when(products.selectBatchIds(List.of(1L))).thenReturn(List.of(product(6L, "V1.1", 4L, "V1.0")));
+        when(specs.readBatchDraftProductIds(List.of(1L))).thenReturn(List.of());
 
         List<Map<String, Object>> rows = service.statuses(List.of(1L));
 
-        assertEquals(true, rows.get(0).get("basisChanged"));
-        assertTrue(((List<?>) rows.get(0).get("basisLabels")).contains("BOM"));
+        assertEquals(false, rows.get(0).get("hasUnpublishedChanges"));
+        assertEquals(1L, ((Number) rows.get(0).get("versionCount")).longValue());
+        assertFalse(rows.get(0).containsKey("basisChanged"));
+        verify(versions, never()).selectLatestPublished(anyLong());
+        verify(items, never()).selectByVersionId(any());
+        verify(products, never()).selectBatchIds(any());
     }
 }

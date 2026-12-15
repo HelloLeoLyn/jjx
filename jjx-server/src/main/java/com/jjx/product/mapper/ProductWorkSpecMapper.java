@@ -46,16 +46,32 @@ public interface ProductWorkSpecMapper {
         """)
     List<Map<String, Object>> readBatchLegacy(@Param("productIds") List<Long> productIds);
 
+    /** 每个产品只取最新已发布版本（published_at DESC, id DESC），不返回历史版本。 */
     @Select("""
         <script>
-        SELECT v.product_id AS productId, CAST(i.snapshot_json AS CHAR) AS workSpecJson
-        FROM product_work_spec_version v
-        JOIN product_work_spec_item i ON i.spec_version_id=v.id AND i.resource_type='SPEC_JSON'
-        WHERE v.status='PUBLISHED' AND v.deleted=0 AND v.product_id IN
-        <foreach collection="productIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        SELECT t.productId, t.workSpecJson FROM (
+          SELECT v.product_id AS productId, CAST(i.snapshot_json AS CHAR) AS workSpecJson,
+                 ROW_NUMBER() OVER (PARTITION BY v.product_id ORDER BY v.published_at DESC, v.id DESC) AS rn
+          FROM product_work_spec_version v
+          JOIN product_work_spec_item i ON i.spec_version_id=v.id AND i.resource_type='SPEC_JSON'
+          WHERE v.status='PUBLISHED' AND v.deleted=0 AND v.product_id IN
+          <foreach collection="productIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ) t
+        WHERE t.rn = 1
         </script>
         """)
     List<Map<String, Object>> readBatchPublished(@Param("productIds") List<Long> productIds);
+
+    /** 列表判断是否存在草稿/待审核版本行；无行时无需比较工作态快照。 */
+    @Select("""
+        <script>
+        SELECT DISTINCT product_id AS productId
+        FROM product_work_spec_version
+        WHERE status IN ('DRAFT','PENDING') AND deleted=0 AND product_id IN
+        <foreach collection="productIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </script>
+        """)
+    List<Long> readBatchDraftProductIds(@Param("productIds") List<Long> productIds);
 
     default List<Map<String, Object>> readBatch(List<Long> productIds) {
         Map<Long, String> merged = new java.util.LinkedHashMap<>();

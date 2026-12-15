@@ -165,9 +165,11 @@ class ProductWorkSpecVersionPublishTest {
 
     @Test
     void listStatusIncludesPreparedOwnerAndFinalizedDraft() {
-        when(versionMapper.selectLatestPublished(1L)).thenReturn(null);
+        when(versionMapper.selectLatestPublishedBatch(List.of(1L))).thenReturn(List.of());
+        when(versionMapper.countPublishedByProductIds(List.of(1L))).thenReturn(List.of());
         when(workSpecMapper.readBatch(List.of(1L))).thenReturn(List.of(Map.of("productId", 1L,
                 "workSpecJson", "{\"preparedById\":7,\"preparedByName\":\"工程甲\",\"finalizedVersionId\":12}")));
+        when(workSpecMapper.readBatchDraftProductIds(List.of(1L))).thenReturn(List.of());
 
         Map<String, Object> row = service.statuses(List.of(1L)).get(0);
 

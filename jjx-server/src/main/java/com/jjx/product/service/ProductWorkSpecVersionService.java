@@ -812,8 +812,8 @@ public class ProductWorkSpecVersionService {
     }
 
     /**
-     * 列表用只读状态：每个产品的最新已发布版本 + 有无「未发布改动」（dev-20261011-027）。
-     * hasUnpublishedChanges 复用 diff() 的字段级比较口径；无发布版本时为 false（列表显示「未发布」）。
+     * 列表用只读状态（任务码 dev-20261215-001）：批量取每个产品的最新已发布版本与已发布版本数；
+     * 只有存在 DRAFT/PENDING 版本行时才比较工作态快照，不再逐产品查版本条目、BOM/路线或依据。
      */
     @Transactional(readOnly = true)
     public List<Map<String, Object>> statuses(List<Long> productIds) {
@@ -826,20 +826,16 @@ public class ProductWorkSpecVersionService {
             return out;
         }
         Map<Long, String> workSpecs = readWorkSpecs(queryIds);
-        // 当前在用指针一次批量取（任务码 dev-20261205-012）：BOM/路线/图纸/菲林均以产品现行指针为准。
-        Map<Long, Product> products = new HashMap<>();
-        List<Product> productRows = productMapper.selectBatchIds(queryIds);
-        if (productRows != null) {
-            for (Product product : productRows) {
-                if (product != null && product.getProductId() != null) products.put(product.getProductId(), product);
-            }
-        }
+        Map<Long, ProductWorkSpecVersion> latestVersions = latestPublishedVersions(queryIds);
+        Map<Long, Long> versionCounts = publishedVersionCounts(queryIds);
+        Set<Long> draftProductIds = draftProductIds(queryIds);
+        Map<Long, String> publishedSnapshots = draftProductIds.isEmpty()
+                ? Map.of() : readPublishedSnapshots(List.copyOf(draftProductIds));
         for (Long productId : productIds) {
             if (productId == null) {
                 continue;
             }
-            ProductWorkSpecVersion latest = versionMapper.selectLatestPublished(productId);
-            List<ProductWorkSpecItem> versionItems = latest == null ? List.of() : itemMapper.selectByVersionId(latest.getId());
+            ProductWorkSpecVersion latest = latestVersions.get(productId);
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("productId", productId);
             DraftState draft = draftState(workSpecs.get(productId));
@@ -848,24 +844,86 @@ public class ProductWorkSpecVersionService {
             row.put("finalizedVersionId", draft.finalizedVersionId());
             row.put("pendingVersionId", draft.pendingVersionId());
             row.put("pendingVersionNo", draft.pendingVersionNo());
-            if (latest == null) {
-                row.put("latestVersionId", null);
-                row.put("latestVersionNo", null);
-                row.put("latestPublishedAt", null);
-                row.put("hasUnpublishedChanges", false);
-                row.put("basisChanged", false);
-                row.put("basisLabels", List.of());
-            } else {
-                row.put("latestVersionId", latest.getId());
-                row.put("latestVersionNo", latest.getVersionNo());
-                row.put("latestPublishedAt", latest.getPublishedAt());
-                row.put("hasUnpublishedChanges", !compareSnapshots(
-                        parseSafe(specSnapshot(versionItems)), parseSafe(workSpecs.get(productId))).isEmpty());
-                Map<String, Object> basis = basis(products.get(productId), versionItems, docsetJson(versionItems));
-                row.put("basisChanged", Boolean.TRUE.equals(basis.get("changed")));
-                row.put("basisLabels", changedBasisLabels(basis));
-            }
+            row.put("latestVersionId", latest == null ? null : latest.getId());
+            row.put("latestVersionNo", latest == null ? null : latest.getVersionNo());
+            row.put("latestPublishedAt", latest == null ? null : latest.getPublishedAt());
+            row.put("versionCount", versionCounts.getOrDefault(productId, 0L));
+            boolean hasUnpublishedChanges = latest != null && draftProductIds.contains(productId)
+                    && !compareSnapshots(parseSafe(publishedSnapshots.get(productId)),
+                            parseSafe(workSpecs.get(productId))).isEmpty();
+            row.put("hasUnpublishedChanges", hasUnpublishedChanges);
             out.add(row);
+        }
+        return out;
+    }
+
+    private Map<Long, ProductWorkSpecVersion> latestPublishedVersions(List<Long> productIds) {
+        Map<Long, ProductWorkSpecVersion> out = new HashMap<>();
+        for (int i = 0; i < productIds.size(); i += 500) {
+            List<Long> chunk = productIds.subList(i, Math.min(i + 500, productIds.size()));
+            List<ProductWorkSpecVersion> rows = versionMapper.selectLatestPublishedBatch(chunk);
+            if (rows == null) {
+                continue;
+            }
+            for (ProductWorkSpecVersion row : rows) {
+                if (row != null && row.getProductId() != null) {
+                    out.put(row.getProductId(), row);
+                }
+            }
+        }
+        return out;
+    }
+
+    private Map<Long, Long> publishedVersionCounts(List<Long> productIds) {
+        Map<Long, Long> out = new HashMap<>();
+        for (int i = 0; i < productIds.size(); i += 500) {
+            List<Long> chunk = productIds.subList(i, Math.min(i + 500, productIds.size()));
+            List<Map<String, Object>> rows = versionMapper.countPublishedByProductIds(chunk);
+            if (rows == null) {
+                continue;
+            }
+            for (Map<String, Object> row : rows) {
+                if (row.get("productId") instanceof Number productId
+                        && row.get("versionCount") instanceof Number count) {
+                    out.put(productId.longValue(), count.longValue());
+                }
+            }
+        }
+        return out;
+    }
+
+    private Set<Long> draftProductIds(List<Long> productIds) {
+        Set<Long> out = new HashSet<>();
+        for (int i = 0; i < productIds.size(); i += 500) {
+            List<Long> chunk = productIds.subList(i, Math.min(i + 500, productIds.size()));
+            List<Long> rows = workSpecMapper.readBatchDraftProductIds(chunk);
+            if (rows == null) {
+                continue;
+            }
+            for (Long row : rows) {
+                if (row != null) {
+                    out.add(row);
+                }
+            }
+        }
+        return out;
+    }
+
+    private Map<Long, String> readPublishedSnapshots(List<Long> productIds) {
+        Map<Long, String> out = new HashMap<>();
+        for (int i = 0; i < productIds.size(); i += 500) {
+            List<Long> chunk = productIds.subList(i, Math.min(i + 500, productIds.size()));
+            List<Map<String, Object>> rows = workSpecMapper.readBatchPublished(chunk);
+            if (rows == null) {
+                continue;
+            }
+            for (Map<String, Object> row : rows) {
+                Object id = row.get("productId");
+                Object value = row.get("workSpecJson");
+                if (id instanceof Number number && value != null) {
+                    out.put(number.longValue(), String.valueOf(value));
+                }
+            }
         }
         return out;
     }
@@ -1599,18 +1657,6 @@ public class ProductWorkSpecVersionService {
 
     private String sampleNames(List<String> names) {
         return String.join("、", names.subList(0, Math.min(3, names.size()))) + (names.size() > 3 ? " 等" : "");
-    }
-
-    private List<String> changedBasisLabels(Map<String, Object> basis) {
-        List<String> labels = new ArrayList<>();
-        if (basis.get("items") instanceof List<?> rows) {
-            for (Object row : rows) {
-                if (row instanceof Map<?, ?> map && Boolean.TRUE.equals(map.get("changed"))) {
-                    labels.add(String.valueOf(map.get("label")));
-                }
-            }
-        }
-        return labels;
     }
 
     /** 发布版本详情（版本 + 条目） */

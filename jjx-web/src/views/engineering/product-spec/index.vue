@@ -105,7 +105,7 @@
         <el-table-column label="当前路线版本" width="120" align="center">
           <template #default="{ row }">{{ (row as any).routeVersion || '-' }}</template>
         </el-table-column>
-        <el-table-column label="当前规范版本" width="170" align="center">
+        <el-table-column label="当前规范版本" width="200" align="center">
           <template #default="{ row }">
             <span v-if="statusLoading" class="muted">-</span>
             <span v-else-if="isStatusUnknown(row)" class="status-unknown">状态未知</span>
@@ -113,14 +113,10 @@
               <el-button link type="primary" @click="openVersions(row)">
                 {{ versionInfoMap[Number(row.productId)]?.latestVersionNo || '未定版' }}
               </el-button>
-              <el-tag
-                v-if="versionInfoMap[Number(row.productId)]?.basisChanged"
-                size="small"
-                type="danger"
-                effect="plain"
-                style="margin-left: 4px"
-                :title="`本版定版依据已变：${(versionInfoMap[Number(row.productId)]?.basisLabels || []).join('、') || 'BOM / 工艺路线 / 图纸 / 菲林样式'}`"
-                >依据已变</el-tag
+              <span
+                v-if="versionInfoMap[Number(row.productId)]?.versionCount"
+                class="version-count"
+                >共 {{ versionInfoMap[Number(row.productId)]?.versionCount }} 版</span
               >
               <el-tag
                 v-if="versionInfoMap[Number(row.productId)]?.hasUnpublishedChanges"
@@ -281,7 +277,7 @@ import { ref, reactive, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { customerApi } from '@/api/sales/customer'
-import { productWorkSpecApi } from '@/api/product/workSpec'
+import { productWorkSpecApi, type WorkSpecListStatus } from '@/api/product/workSpec'
 import { WorkSpecDraftState } from '@/enums/product/workSpec'
 import { useUserStore } from '@/store/modules/user'
 import { usePermission } from '@/composables/usePermission'
@@ -323,8 +319,8 @@ const { hasRole } = usePermission()
 const versionsVisible = ref(false)
 const versionsRow = ref<any>(null)
 const versionsAutoSubmit = ref(false)
-// 当前规范版本列（dev-20261011-027）
-const versionInfoMap = ref<Record<number, any>>({})
+// 当前规范版本列（dev-20261011-027）：版本号 + 已发布版本总数（任务码 dev-20261215-001）
+const versionInfoMap = ref<Record<number, WorkSpecListStatus>>({})
 const statusLoading = ref(false)
 const statusLoadFailed = ref(false)
 let loadSeq = 0
@@ -340,7 +336,7 @@ async function loadVersionsStatus(seq = loadSeq) {
   try {
     const res: any = await productWorkSpecApi.batchStatus(ids)
     if (seq !== loadSeq) return
-    const map: Record<number, any> = {}
+    const map: Record<number, WorkSpecListStatus> = {}
     for (const item of res?.data || []) map[Number(item.productId)] = item
     versionInfoMap.value = map
   } catch {
@@ -621,5 +617,10 @@ onMounted(() => {
 .status-unknown,
 .muted {
   color: var(--el-text-color-placeholder);
+}
+.version-count {
+  margin-left: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 </style>

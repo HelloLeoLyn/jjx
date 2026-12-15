@@ -2,6 +2,20 @@ import request from '@/utils/request'
 import type { InkBatch } from '@/api/engineering/inkBatch'
 import { ElMessageBox } from 'element-plus'
 
+export interface WorkSpecListStatus {
+  productId: number
+  preparedById?: number | null
+  preparedByName?: string | null
+  finalizedVersionId?: number | null
+  pendingVersionId?: number | null
+  pendingVersionNo?: string | null
+  latestVersionId?: number | null
+  latestVersionNo?: string | null
+  latestPublishedAt?: string | null
+  /** 已发布版本总数（status=PUBLISHED、deleted=0）。 */
+  versionCount: number
+  hasUnpublishedChanges: boolean
+}
 export interface WorkSpecChangeSource {
   id: number
   date: string
@@ -436,9 +450,11 @@ export const productWorkSpecApi = {
   getVersion: (versionId: number) => request.get('/product/work-spec/versions/' + versionId),
   versionDiff: (versionId: number) =>
     request.get('/product/work-spec/versions/' + versionId + '/diff'),
-  // 列表用：批量查最新发布版本 + 有无未发布改动（dev-20261011-027）
+  // 列表用：批量查最新发布版本、已发布版本数 + 有无未发布改动（任务码 dev-20261215-001）
   batchStatus: (productIds: number[]) =>
-    request.get('/product/work-spec/status', { params: { productIds: productIds.join(',') } }),
+    request.get<{ data: WorkSpecListStatus[] }>('/product/work-spec/status', {
+      params: { productIds: productIds.join(',') },
+    }),
   /**
    * 列表筛选分页（任务码 dev-20261205-013）：制定状态/负责人/客户在后端过滤并分页。
    * 响应 { records, total, owners }；产品分页 /product/page 的语义不变。
