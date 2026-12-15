@@ -3,6 +3,7 @@ package com.jjx.sales.handover;
 import com.jjx.sales.domain.dto.SalesOrderBatchSampleDTO;
 import com.jjx.sales.domain.vo.SalesOrderSampleOptionsVO;
 import com.jjx.sales.service.ISampleOrderService;
+import com.jjx.system.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -40,8 +41,23 @@ public class OrderHandoverSampleService {
      * 由 outbox 重试；重复执行由来源明细唯一键和已有样品单检查兜底，不重复建单。
      */
     public void processForOutbox(long orderId) {
-        run(orderId, 1, true);
-        run(orderId, -1, true);
+        processForOutbox(orderId, null);
+    }
+
+    /** 异步 worker 调用：带事件触发人；线程内设置操作人供审计字段兜底，结束后恢复。 */
+    public void processForOutbox(long orderId, String operator) {
+        String previous = SecurityUtils.getAsyncActor();
+        boolean override = operator != null && !operator.isBlank();
+        if (override) SecurityUtils.setAsyncActor(operator);
+        try {
+            run(orderId, 1, true);
+            run(orderId, -1, true);
+        } finally {
+            if (override) {
+                if (previous == null || previous.isBlank()) SecurityUtils.clearAsyncActor();
+                else SecurityUtils.setAsyncActor(previous);
+            }
+        }
     }
 
     private void run(long orderId, int flag, boolean rethrow) {

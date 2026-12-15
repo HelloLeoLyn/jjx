@@ -7,6 +7,7 @@ import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import org.apache.ibatis.reflection.MetaObject;
+import com.jjx.system.utils.SecurityUtils;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -60,6 +61,12 @@ public class MyBatisPlusConfig implements MetaObjectHandler {
      * 获取当前用户名
      */
     private static String getCurrentUsername() {
-        return StpUtil.getSession().getId();
+        try {
+            return StpUtil.getSession().getId();
+        } catch (cn.dev33.satoken.exception.NotWebContextException | cn.dev33.satoken.exception.SaTokenContextException e) {
+            // 异步/定时任务线程没有 Web 登录上下文：用事件触发人兜底，缺省 system
+            String actor = SecurityUtils.getAsyncActor();
+            return actor == null || actor.isBlank() ? "system" : actor;
+        }
     }
 }

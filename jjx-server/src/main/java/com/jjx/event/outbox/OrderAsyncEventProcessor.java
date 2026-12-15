@@ -3,6 +3,7 @@ package com.jjx.event.outbox;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.sales.handover.OrderHandoverSampleService;
+import com.jjx.system.utils.SecurityUtils;
 import com.jjx.sales.handover.OrderWorkItemDispatchService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -23,19 +24,26 @@ public class OrderAsyncEventProcessor {
 
     public void handle(AsyncEventOutboxService.OutboxEvent event) {
         Map<String, Object> payload = parsePayload(event.payload());
-        switch (event.eventCode()) {
-            case AsyncEventOutboxService.ORDER_APPROVED,
-                 AsyncEventOutboxService.ORDER_CONFIRMED ->
-                    notifications.fire(event.eventCode(), payload, "outbox:" + event.id());
-            case AsyncEventOutboxService.ORDER_SHORTAGE_RECHECK ->
-                    postProcessTx.recheckOrderShortage(orderId(event, payload));
-            case AsyncEventOutboxService.ORDER_STOCK_RESERVE ->
-                    postProcessTx.reserveFinishedStock(orderId(event, payload));
-            case AsyncEventOutboxService.ORDER_WORKITEM_DISPATCH ->
-                    workItemDispatch.dispatchAfterApproval(orderId(event, payload), operator(payload));
-            case AsyncEventOutboxService.ORDER_SAMPLE_CREATE ->
-                    handoverSamples.processForOutbox(orderId(event, payload));
-            default -> throw new IllegalStateException("未知异步事件: " + event.eventCode());
+        String actor = operator(payload);
+        // 异步线程没有 Web 登录上下文：把事件触发人写入线程局部，供审计字段兜底使用。
+        SecurityUtils.setAsyncActor(actor);
+        try {
+            switch (event.eventCode()) {
+                case AsyncEventOutboxService.ORDER_APPROVED,
+                     AsyncEventOutboxService.ORDER_CONFIRMED ->
+                        notifications.fire(event.eventCode(), payload, "outbox:" + event.id());
+                case AsyncEventOutboxService.ORDER_SHORTAGE_RECHECK ->
+                        postProcessTx.recheckOrderShortage(orderId(event, payload));
+                case AsyncEventOutboxService.ORDER_STOCK_RESERVE ->
+                        postProcessTx.reserveFinishedStock(orderId(event, payload));
+                case AsyncEventOutboxService.ORDER_WORKITEM_DISPATCH ->
+                        workItemDispatch.dispatchAfterApproval(orderId(event, payload), actor);
+                case AsyncEventOutboxService.ORDER_SAMPLE_CREATE ->
+                        handoverSamples.processForOutbox(orderId(event, payload), actor);
+                default -> throw new IllegalStateException("未知异步事件: " + event.eventCode());
+            }
+        } finally {
+            SecurityUtils.clearAsyncActor();
         }
     }
 

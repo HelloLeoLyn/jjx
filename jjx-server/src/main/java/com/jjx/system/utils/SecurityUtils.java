@@ -1,5 +1,7 @@
 package com.jjx.system.utils;
 
+import cn.dev33.satoken.exception.NotWebContextException;
+import cn.dev33.satoken.exception.SaTokenContextException;
 import cn.dev33.satoken.session.SaSession;
 import cn.dev33.satoken.stp.StpUtil;
 import com.alibaba.fastjson2.JSON;
@@ -15,13 +17,20 @@ public class SecurityUtils {
 
 
     private static final ThreadLocal<LoginVO> USER_HOLDER = new ThreadLocal<>();
+    /** 异步/定时任务线程的操作人：由事件载荷的触发人写入，供无 Web 上下文时审计字段兜底。 */
+    private static final ThreadLocal<String> ASYNC_ACTOR = new ThreadLocal<>();
 
     public static void setLoginUser(LoginVO user) {
         USER_HOLDER.set(user);
     }
 
     public static LoginVO getLoginUser() {
-        SaSession session = StpUtil.getSession();
+        SaSession session;
+        try {
+            session = StpUtil.getSession();
+        } catch (NotWebContextException | SaTokenContextException e) {
+            return null;
+        }
         Object loginVO = session.get("loginVO");
         if(loginVO==null){
             return null;
@@ -38,13 +47,36 @@ public class SecurityUtils {
         USER_HOLDER.remove();
     }
 
+    public static void setAsyncActor(String username) {
+        if (username == null || username.isBlank()) {
+            ASYNC_ACTOR.remove();
+            return;
+        }
+        ASYNC_ACTOR.set(username);
+    }
+
+    public static void clearAsyncActor() {
+        ASYNC_ACTOR.remove();
+    }
+
+    public static String getAsyncActor() {
+        return ASYNC_ACTOR.get();
+    }
+
     public static Long getUserId() {
-        return StpUtil.getLoginIdAsLong();
+        try {
+            return StpUtil.getLoginIdAsLong();
+        } catch (NotWebContextException | SaTokenContextException e) {
+            return null;
+        }
     }
 
     public static String getUsername() {
         LoginVO user = getLoginUser();
-        return user != null && user.getUserInfo() != null ? user.getUserInfo().getUserName() : null;
+        if (user != null && user.getUserInfo() != null) {
+            return user.getUserInfo().getUserName();
+        }
+        return ASYNC_ACTOR.get();
     }
 
     public static String getRealName() {
@@ -71,6 +103,7 @@ public class SecurityUtils {
 
     public static Boolean hasPermission(String permission){
         LoginVO user = getLoginUser();
+        if (user == null || user.getPermissions() == null) return false;
         Set<String> permissions = user.getPermissions();
         if(permissions.contains("*:*:*")){
             return true;
