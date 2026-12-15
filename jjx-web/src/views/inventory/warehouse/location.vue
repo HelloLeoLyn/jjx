@@ -1,7 +1,7 @@
 <template>
   <div class="app-container">
     <el-form inline @submit.prevent="load">
-      <el-form-item label="仓库">
+      <el-form-item v-if="!isDieLocation" label="仓库">
         <el-select v-model="warehouseId" placeholder="请选择仓库" style="width: 220px" @change="load">
           <el-option v-for="w in warehouses" :key="w.warehouseId" :label="w.warehouseName" :value="Number(w.warehouseId)" />
         </el-select>
@@ -159,6 +159,9 @@ const twoDigitOptions = Array.from({ length: 100 }, (_, index) => String(index).
 const typeOptions = LocationTypeEnum.items
 
 const route = useRoute()
+/** 刀模库位入口（dev-20261215-024）：复用本页但锁死刀模仓 WH-DIE，不显示仓库选择。 */
+const DIE_WAREHOUSE_CODE = 'WH-DIE'
+const isDieLocation = computed(() => route.name === 'DieLocation')
 const warehouses = ref<InventoryWarehouse[]>([])
 const warehouseId = ref<number>()
 const nodes = ref<LocationNode[]>([])
@@ -376,9 +379,15 @@ async function exportLocations() {
 }
 onMounted(async () => {
   warehouses.value = (await warehouseApi.getOptions()).data || []
-  const requested = Number(route.query.warehouseId)
-  const selected = warehouses.value.find(w => Number(w.warehouseId) === requested) || warehouses.value[0]
-  warehouseId.value = selected ? Number(selected.warehouseId) : undefined
+  if (isDieLocation.value) {
+    const dieWarehouse = warehouses.value.find(w => w.warehouseCode === DIE_WAREHOUSE_CODE)
+    warehouseId.value = dieWarehouse ? Number(dieWarehouse.warehouseId) : undefined
+    if (!dieWarehouse) ElMessage.warning('未找到刀模仓 WH-DIE，无法加载库位')
+  } else {
+    const requested = Number(route.query.warehouseId)
+    const selected = warehouses.value.find(w => Number(w.warehouseId) === requested) || warehouses.value[0]
+    warehouseId.value = selected ? Number(selected.warehouseId) : undefined
+  }
   await load()
   units.value = ((await dictApi.getItems('unit')).data || []).map(item => ({ value: item.itemValue, label: `${item.label} (${item.itemValue})` }))
 })

@@ -681,7 +681,7 @@ import { buildDieDrawingRows, type DieDrawingRow } from './drawingRows'
 
 defineOptions({ name: 'EngineeringResource' })
 const route = useRoute()
-const tab = computed(() => (route.name === 'EngineeringDieResource' ? 'DIE' : 'SCREEN'))
+const tab = computed(() => (route.name === 'DieLedger' || route.name === 'EngineeringDieResource' ? 'DIE' : 'SCREEN'))
 const keyword = ref(''),
   loading = ref(false),
   frames = ref<any[]>([]),
