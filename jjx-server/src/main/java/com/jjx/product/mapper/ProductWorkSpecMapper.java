@@ -1,6 +1,7 @@
 package com.jjx.product.mapper;
 
 import org.apache.ibatis.annotations.*;
+import org.apache.ibatis.builder.annotation.ProviderContext;
 import java.util.Map;
 import java.util.List;
 
@@ -94,6 +95,37 @@ public interface ProductWorkSpecMapper {
         merged.forEach((id, value) -> result.add(Map.of("productId", id, "workSpecJson", value)));
         return result;
     }
+
+    /**
+     * 列表筛选读模型（任务码 dev-20261211-026）：产品聚合内，按候选产品过滤后只投影工作态派生字段，不下发整份 JSON。
+     * 关联列走 product_work_spec_version.idx_product(product_id) 与 product_work_spec_item.idx_version(spec_version_id)。
+     */
+    @SelectProvider(type = WorkSpecListSql.class, method = "candidateStates")
+    List<Map<String, Object>> candidateStates(@Param("customerId") Long customerId,
+                                              @Param("productCode") String productCode,
+                                              @Param("productName") String productName);
+
+    @SelectProvider(type = WorkSpecListSql.class, method = "filterPageIds")
+    List<Long> filterPageIds(@Param("customerId") Long customerId,
+                             @Param("productCode") String productCode,
+                             @Param("productName") String productName,
+                             @Param("ownerId") Long ownerId,
+                             @Param("status") String status,
+                             @Param("limit") int limit,
+                             @Param("offset") long offset);
+
+    @SelectProvider(type = WorkSpecListSql.class, method = "countFilterPage")
+    long countFilterPage(@Param("customerId") Long customerId,
+                         @Param("productCode") String productCode,
+                         @Param("productName") String productName,
+                         @Param("ownerId") Long ownerId,
+                         @Param("status") String status);
+
+    @SelectProvider(type = WorkSpecListSql.class, method = "filterPageCandidateIds")
+    List<Long> filterPageCandidateIds(@Param("customerId") Long customerId,
+                                      @Param("productCode") String productCode,
+                                      @Param("productName") String productName,
+                                      @Param("ownerId") Long ownerId);
 
     @Select("SELECT product_id, work_spec_json FROM product WHERE product_id = #{id} FOR UPDATE")
     Map<String, Object> lock(Long id);
@@ -216,4 +248,112 @@ public interface ProductWorkSpecMapper {
             @Param("onlyId") Long onlyId, @Param("bomApproved") Integer bomApproved,
             @Param("routeApproved") Integer routeApproved, @Param("bomAction") String bomAction,
             @Param("routeAction") String routeAction, @Param("success") Integer success);
+    /** 列表筛选 SQL：与 statuses/filterPage 共用同一有效工作态口径：草稿/待审核 > 最新已发布 > 旧 product.work_spec_json。 */
+    class WorkSpecListSql {
+        private static final String NUMERIC_TYPES = "('INTEGER','UNSIGNED INTEGER','DOUBLE','DECIMAL')";
+        private static final String EFFECTIVE_SPEC = """
+            COALESCE(
+              (SELECT CASE WHEN i.snapshot_json IS NULL THEN NULL
+                           WHEN JSON_VALID(i.snapshot_json) THEN CAST(i.snapshot_json AS CHAR)
+                           ELSE '{}' END
+                 FROM product_work_spec_version v
+                 JOIN product_work_spec_item i ON i.spec_version_id=v.id AND i.resource_type='SPEC_JSON'
+                WHERE v.product_id=p.product_id AND v.status IN ('DRAFT','PENDING') AND v.deleted=0
+                ORDER BY v.id DESC LIMIT 1),
+              (SELECT CASE WHEN i.snapshot_json IS NULL THEN NULL
+                           WHEN JSON_VALID(i.snapshot_json) THEN CAST(i.snapshot_json AS CHAR)
+                           ELSE '{}' END
+                 FROM product_work_spec_version v
+                 JOIN product_work_spec_item i ON i.spec_version_id=v.id AND i.resource_type='SPEC_JSON'
+                WHERE v.product_id=p.product_id AND v.status='PUBLISHED' AND v.deleted=0
+                ORDER BY v.published_at DESC, v.id DESC LIMIT 1),
+              CAST(p.work_spec_json AS CHAR)
+            )
+            """;
+
+        public static String candidateStates(ProviderContext context, Map<String, Object> params) {
+            return "SELECT t.productId, "
+                + numericColumn("preparedById") + " AS preparedById, "
+                + stringColumn("preparedByName") + " AS preparedByName, "
+                + numericColumn("finalizedVersionId") + " AS finalizedVersionId, "
+                + numericColumn("pendingVersionId") + " AS pendingVersionId, "
+                + stringColumn("pendingVersionNo") + " AS pendingVersionNo "
+                + fromBase(params) + " ORDER BY t.createTime DESC, t.productId DESC";
+        }
+
+        public static String filterPageIds(ProviderContext context, Map<String, Object> params) {
+            return "SELECT t.productId " + fromBase(params) + filterConditions(params)
+                + " ORDER BY t.createTime DESC, t.productId DESC LIMIT #{limit} OFFSET #{offset}";
+        }
+
+        public static String countFilterPage(ProviderContext context, Map<String, Object> params) {
+            return "SELECT COUNT(*) " + fromBase(params) + filterConditions(params);
+        }
+
+        public static String filterPageCandidateIds(ProviderContext context, Map<String, Object> params) {
+            return "SELECT t.productId " + fromBase(params) + " WHERE 1=1" + ownerCondition(params)
+                + " ORDER BY t.createTime DESC, t.productId DESC";
+        }
+
+        private static String fromBase(Map<String, Object> params) {
+            StringBuilder sql = new StringBuilder();
+            sql.append("FROM (SELECT p.product_id AS productId, p.create_time AS createTime, ")
+                .append(EFFECTIVE_SPEC).append(" AS eff FROM product p WHERE 1=1");
+            if (params.get("customerId") != null) sql.append(" AND p.customer_id = #{customerId}");
+            if (hasText(params.get("productCode")))
+                sql.append(" AND p.product_code LIKE CONCAT('%', #{productCode}, '%')");
+            if (hasText(params.get("productName")))
+                sql.append(" AND p.product_name LIKE CONCAT('%', #{productName}, '%')");
+            sql.append(") t");
+            return sql.toString();
+        }
+
+        private static String filterConditions(Map<String, Object> params) {
+            StringBuilder where = new StringBuilder(" WHERE 1=1").append(ownerCondition(params));
+            Object status = params.get("status");
+            if (!(status instanceof String value) || value.isBlank()) return where.toString();
+            switch (value) {
+                case "FINALIZED" -> where.append(" AND ").append(numericPresent("$.finalizedVersionId"));
+                case "PENDING_REVIEW" -> where.append(" AND ").append(numericPresent("$.pendingVersionId"))
+                    .append(" AND ").append(notNumeric("$.finalizedVersionId"));
+                case "PREPARING" -> where.append(" AND ").append(numericPresent("$.preparedById"))
+                    .append(" AND ").append(notNumeric("$.finalizedVersionId"))
+                    .append(" AND ").append(notNumeric("$.pendingVersionId"));
+                case "UNPREPARED" -> where.append(" AND ").append(notNumeric("$.preparedById"))
+                    .append(" AND ").append(notNumeric("$.finalizedVersionId"));
+                default -> { }
+            }
+            return where.toString();
+        }
+
+        private static String ownerCondition(Map<String, Object> params) {
+            if (params.get("ownerId") == null) return "";
+            return " AND " + numericPresent("$.preparedById")
+                + " AND CAST(JSON_UNQUOTE(JSON_EXTRACT(t.eff, '$.preparedById')) AS DECIMAL(30,10)) = #{ownerId}";
+        }
+
+        private static String numericColumn(String field) {
+            String path = "$." + field;
+            return "CASE WHEN " + numericPresent(path)
+                + " THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(t.eff, '" + path + "')) AS DECIMAL(30,10)) END";
+        }
+
+        private static String stringColumn(String field) {
+            String path = "$." + field;
+            return "CASE WHEN JSON_TYPE(JSON_EXTRACT(t.eff, '" + path + "')) = 'STRING'"
+                + " THEN JSON_UNQUOTE(JSON_EXTRACT(t.eff, '" + path + "')) END";
+        }
+
+        private static String numericPresent(String path) {
+            return "JSON_TYPE(JSON_EXTRACT(t.eff, '" + path + "')) IN " + NUMERIC_TYPES;
+        }
+
+        private static String notNumeric(String path) {
+            return "COALESCE(JSON_TYPE(JSON_EXTRACT(t.eff, '" + path + "')), 'NULL') NOT IN " + NUMERIC_TYPES;
+        }
+
+        private static boolean hasText(Object value) {
+            return value instanceof String text && !text.isBlank();
+        }
+    }
 }

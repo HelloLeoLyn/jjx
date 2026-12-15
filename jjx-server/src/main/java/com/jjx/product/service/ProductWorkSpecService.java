@@ -38,6 +38,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.Map;
@@ -80,6 +81,25 @@ public class ProductWorkSpecService {
     private com.jjx.system.service.ProductCustomerDocumentService customerDocuments;
     private static final List<ProcessCategoryEnum> PRINT_GROUPS = List.of(
             ProcessCategoryEnum.PANEL, ProcessCategoryEnum.UP_LINE, ProcessCategoryEnum.DOWN_LINE);
+    /** 同一事务内复用产品聚合（任务码 dev-20261211-026）；入口显式开启并关闭，避免跨请求返回陈旧数据。 */
+    private static final ThreadLocal<Map<Long, ProductFullVO>> PRODUCT_CACHE = new ThreadLocal<>();
+
+    public ProductCacheScope beginProductCache() {
+        if (PRODUCT_CACHE.get() != null) return new ProductCacheScope(null);
+        PRODUCT_CACHE.set(new HashMap<>());
+        return new ProductCacheScope(PRODUCT_CACHE::remove);
+    }
+
+    public static final class ProductCacheScope implements AutoCloseable {
+        private Runnable cleanup;
+        private ProductCacheScope(Runnable cleanup) { this.cleanup = cleanup; }
+        @Override public void close() {
+            if (cleanup == null) return;
+            Runnable action = cleanup;
+            cleanup = null;
+            action.run();
+        }
+    }
 
     public ObjectNode get(Long id) {
         String raw = mapper.read(id);
@@ -148,6 +168,7 @@ public class ProductWorkSpecService {
     @Transactional(rollbackFor = Exception.class)
     public ObjectNode save(Long id, ProductWorkSpecDTO dto) {
         requireDraftRow(id);
+        RequestData request = new RequestData(id);
         Map<String, Object> row = lock(id);
         String oldRaw = raw(row);
         checkRevision(dto.getRevision(), oldRaw);
@@ -159,7 +180,8 @@ public class ProductWorkSpecService {
         preserveJsonObjects(oldContent, next);
         requireOwner(oldContent);
         if (inkBatches != null) inkBatches.reconcileSpec(oldContent, next);
-        checkProjectMaterials(id, next, dto.getProjectMaterialsAcknowledgement(), "保存");
+        checkProjectMaterials(id, next, dto.getProjectMaterialsAcknowledgement(), "保存",
+                next.hasNonNull("projectMaterials") ? request.full() : null);
         oldContent.remove(java.util.List.of("confirmedBy", "confirmedAt", "confirmedSource"));
         // 整组备注由专用入口维护；旧客户端保存其他规范内容也不能覆盖它。
         if (oldContent.has("printRemarks")) next.set("printRemarks", oldContent.get("printRemarks").deepCopy());
@@ -171,11 +193,11 @@ public class ProductWorkSpecService {
         for (String key : List.of("draftManaged", "draftAttachments", "preparedById", "preparedByName", "basedOnVersionId", "finalizedVersionId", "finalizedFromRevision"))
             if (oldContent.has(key)) next.set(key, oldContent.get(key).deepCopy());
         changeService.attachSources(id, oldContent, next);
-        if (sameContent(oldContent, next)) return response(id, oldRaw);
+        if (sameContent(oldContent, next)) return response(id, oldRaw, request);
         beginEdit(oldContent, next);
         mapper.write(id, next.toString());
-        recordOperation(id, "保存草稿", oldContent, next);
-        return response(id, mapper.read(id));
+        recordOperation(id, "保存草稿", oldContent, next, request);
+        return response(id, afterWrite(id, next.toString()), request);
     }
 
     public List<Map<String, Object>> responsibleUsers() {
@@ -186,6 +208,7 @@ public class ProductWorkSpecService {
 
     @Transactional(rollbackFor = Exception.class)
     public ObjectNode claim(Long id) {
+        RequestData request = new RequestData(id);
         ObjectNode before = parse(raw(lock(id)));
         Long actor = SecurityUtils.getUserId();
         String name = responsibleName(actor);
@@ -193,8 +216,8 @@ public class ProductWorkSpecService {
             if (mapper.claim(id, actor, name) != 1)
                 throw new BusinessException("已被他人制定或已定版，请重新加载作业规范");
             ObjectNode afterLegacy = parse(mapper.read(id));
-            recordOperation(id, "制定规范", before, afterLegacy);
-            return response(id, mapper.read(id));
+            recordOperation(id, "制定规范", before, afterLegacy, request);
+            return response(id, mapper.read(id), request);
         }
         if (before.hasNonNull("preparedById") || draftRows.activeRowId(id) != null || draftRows.hasPublished(id))
             throw new BusinessException("已被他人制定或已定版，请重新加载作业规范");
@@ -205,8 +228,8 @@ public class ProductWorkSpecService {
         after.put("preparedByName", name);
         after.put("draftManaged", true);
         mapper.write(id, after.toString());
-        recordOperation(id, "制定规范", before, after);
-        return response(id, mapper.read(id));
+        recordOperation(id, "制定规范", before, after, request);
+        return response(id, afterWrite(id, after.toString()), request);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -224,6 +247,7 @@ public class ProductWorkSpecService {
 
     @Transactional(rollbackFor = Exception.class)
     public ObjectNode transfer(Long id, ProductWorkSpecDraftDTO input) {
+        RequestData request = new RequestData(id);
         String previous = raw(lock(id));
         checkRevision(input.getRevision(), previous);
         ObjectNode before = parse(previous);
@@ -238,8 +262,8 @@ public class ProductWorkSpecService {
         ObjectNode after = before.deepCopy();
         after.put("preparedById", target); after.put("preparedByName", name); after.put("draftManaged", true);
         mapper.write(id, after.toString());
-        recordOperation(id, (owner ? "转交：" : "改派：") + ownerLabel(before) + "→" + name, before, after);
-        return response(id, mapper.read(id));
+        recordOperation(id, (owner ? "转交：" : "改派：") + ownerLabel(before) + "→" + name, before, after, request);
+        return response(id, mapper.read(id), request);
     }
 
     private String responsibleName(Long id) {
@@ -266,6 +290,7 @@ public class ProductWorkSpecService {
 
     private ObjectNode doSaveDraft(Long id, ProductWorkSpecDraftDTO input) {
         requireDraftRow(id);
+        RequestData request = new RequestData(id);
         String previous = raw(lock(id));
         checkRevision(input.getRevision(), previous);
         ObjectNode old = parse(previous);
@@ -290,7 +315,8 @@ public class ProductWorkSpecService {
         // 图片库维护只动附件，不触发正文侧的墨水批次重算与项目材料确认门槛。
         if (!imageMaintenance) {
             if (inkBatches != null) inkBatches.reconcileSpec(old, next);
-            checkProjectMaterials(id, next, input.getSpec() == null ? null : input.getSpec().getProjectMaterialsAcknowledgement(), "保存");
+            checkProjectMaterials(id, next, input.getSpec() == null ? null : input.getSpec().getProjectMaterialsAcknowledgement(), "保存",
+                    next.hasNonNull("projectMaterials") ? request.full() : null);
         }
         if (input.getPreparedById() != null && !Objects.equals(input.getPreparedById(), old.path("preparedById").asLong()))
             throw new BusinessException("请使用转交/改派操作变更负责人");
@@ -303,11 +329,17 @@ public class ProductWorkSpecService {
             var manifest = next.putArray("draftAttachments");
             Set<Long> ids = new java.util.HashSet<>();
             Map<String, Integer> nameSeq = new java.util.LinkedHashMap<>();
+            // 一次取出本产品已有引用，替代逐附件 select；资料类型/默认打印/命名基名按类型复用。
+            Map<Long, Long> existingRefs = workSpecRefsByAttachment(id);
+            Map<String, Boolean> engineeringTypes = new HashMap<>();
+            Map<String, java.util.Optional<Integer>> typeDefaultPrints = new HashMap<>();
+            Map<String, java.util.Optional<String>> displayBases = new HashMap<>();
             for (var item : input.getAttachments()) {
                 if (item == null || item.getAttachmentId() == null || !ids.add(item.getAttachmentId())) throw new BusinessException("附件清单存在空项或重复文件");
                 String docType = Objects.toString(item.getDocumentType(), "").trim();
                 // 允许空类型暂存（待归类），定版前由 WorkSpecDocsetSnapshotService 统一拦截。
-                if (!docType.isBlank() && mapper.engineeringType(docType) == 0) throw new BusinessException("工程图集只能使用工程技术资料类型");
+                if (!docType.isBlank() && !engineeringTypes.computeIfAbsent(docType, type -> mapper.engineeringType(type) > 0))
+                    throw new BusinessException("工程图集只能使用工程技术资料类型");
                 SysAttachment file = attachments.selectActiveForUpdate(item.getAttachmentId());
                 if (file == null) throw new BusinessException("附件不存在或已删除");
                 boolean alreadyInDraft = false;
@@ -317,7 +349,7 @@ public class ProductWorkSpecService {
                 if (Boolean.TRUE.equals(item.getPrint()) && !previewable(file)) throw new BusinessException("打印清单只能选择图片或PDF");
                 AttachmentRefDTO ref = new AttachmentRefDTO();
                 ref.setAttachmentId(file.getId()); ref.setSourceType("work_spec"); ref.setSourceId(id); ref.setProductId(id); ref.setDocumentType(item.getDocumentType());
-                WorkSpecRef resolved = workSpecRef(id, ref);
+                WorkSpecRef resolved = workSpecRef(id, ref, existingRefs);
                 Long refId = resolved.id();
                 AttachmentRefMetadataDTO meta = new AttachmentRefMetadataDTO();
                 meta.setDocumentType(item.getDocumentType()); meta.setRemark(item.getRemark()); meta.setSortOrder(manifest.size());
@@ -328,13 +360,14 @@ public class ProductWorkSpecService {
                 entry.put("attachmentId", file.getId()); entry.put("documentType", item.getDocumentType());
                 entry.put("remark", Objects.toString(item.getRemark(), "")); entry.put("sortOrder", manifest.size() - 1);
                 // 默认打印读类型规则（产品彩图/确认图为 false），无规则或非图片/PDF 时回退原有判断。
-                Integer typeDefaultPrint = docType.isBlank() ? null : mapper.typeDefaultPrint(docType);
+                Integer typeDefaultPrint = docType.isBlank() ? null
+                        : typeDefaultPrints.computeIfAbsent(docType, type -> java.util.Optional.ofNullable(mapper.typeDefaultPrint(type))).orElse(null);
                 entry.put("print", item.getPrint() != null
                         ? item.getPrint()
                         : previewable(file) && (typeDefaultPrint == null || typeDefaultPrint == 1));
                 // 作业规范图片展示名：机种号-类型[-子类型]-序号；只填空名，不覆盖人工命名。
                 if (!docType.isBlank() && displayNames != null) {
-                    String base = displayNames.workSpecImageBase(id, docType);
+                    String base = displayBases.computeIfAbsent(docType, type -> java.util.Optional.ofNullable(displayNames.workSpecImageBase(id, type))).orElse(null);
                     if (base != null) {
                         String name = displayNames.numbered(base, nameSeq.merge(docType, 1, Integer::sum));
                         if (name != null) mapper.fillWorkSpecDisplayName(id, file.getId(), name, "work_spec");
@@ -348,19 +381,23 @@ public class ProductWorkSpecService {
             }
             if (next.hasNonNull("structureFileId") && !ids.contains(next.path("structureFileId").asLong())) next.putNull("structureFileId");
         }
-        // 类型变更会重排同组名称，待本次引用操作全部完成后再固化最终展示名。
-        syncDraftAttachmentNames(next, draftFilesById(id));
+        // 类型变更会重排同组名称，待本次引用操作全部完成后再固化最终展示名；结果同时供响应复用。
+        Map<Long, Map<String, Object>> files = draftFilesById(id);
+        request.draftFiles(files);
+        syncDraftAttachmentNames(next, files);
         if (input.getSpec() != null) {
             input.getSpec().setStructureFileId(next.hasNonNull("structureFileId") ? next.path("structureFileId").asLong() : null);
             validate(id, input.getSpec());
             changeService.attachSources(id, old, next);
         }
+        String responseRaw = previous;
         if (!sameContent(old, next)) {
             beginEdit(old, next);
             mapper.write(id, next.toString());
-            recordOperation(id, "保存草稿", old, next);
+            recordOperation(id, "保存草稿", old, next, request);
+            responseRaw = afterWrite(id, next.toString());
         }
-        return response(id, mapper.read(id));
+        return response(id, responseRaw, request);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -369,6 +406,7 @@ public class ProductWorkSpecService {
     }
 
     private ObjectNode doUpgradeDraft(Long id, ProductWorkSpecDraftDTO input) {
+        RequestData request = new RequestData(id);
         String previous = raw(lock(id));
         // 无草稿正文（已发布版本直接升级）没有可保护的编辑内容；revision 来自 get 合成快照，不能拿空串比对。
         if (previous != null && !previous.isBlank()) checkRevision(input.getRevision(), previous);
@@ -388,6 +426,7 @@ public class ProductWorkSpecService {
         source.put("draftManaged", true); source.put("basedOnVersionId", input.getBaseVersionId());
         if (!source.path("draftAttachments").isArray()) throw new BusinessException("该版本缺少统一附件清单，不能复制为草稿");
         Set<Long> selected = new java.util.HashSet<>();
+        Map<Long, Long> existingRefs = workSpecRefsByAttachment(id);
         for (JsonNode entry : source.path("draftAttachments")) {
             long attachmentId = entry.path("attachmentId").asLong();
             SysAttachment file = attachments.selectActiveForUpdate(attachmentId);
@@ -395,7 +434,7 @@ public class ProductWorkSpecService {
             draftAccess.checkRead(file);
             AttachmentRefDTO ref = new AttachmentRefDTO(); ref.setAttachmentId(attachmentId);
             ref.setSourceType("work_spec"); ref.setSourceId(id); ref.setProductId(id); ref.setDocumentType(entry.path("documentType").asText());
-            WorkSpecRef resolved = workSpecRef(id, ref);
+            WorkSpecRef resolved = workSpecRef(id, ref, existingRefs);
             AttachmentRefMetadataDTO meta = new AttachmentRefMetadataDTO();
             meta.setDocumentType(entry.path("documentType").asText());
             meta.setRemark(entry.path("remark").asText("")); meta.setSortOrder(entry.path("sortOrder").asInt());
@@ -404,24 +443,38 @@ public class ProductWorkSpecService {
         }
         for (JsonNode entry : old.path("draftAttachments"))
             if (!selected.contains(entry.path("attachmentId").asLong())) draftRefs.detachWorkSpecFile(id, entry.path("attachmentId").asLong());
-        syncDraftAttachmentNames(source, draftFilesById(id));
+        Map<Long, Map<String, Object>> files = draftFilesById(id);
+        request.draftFiles(files);
+        syncDraftAttachmentNames(source, files);
         // 升级=复制源版本条目生成 DRAFT 行（dev-20261210-003），正文随后写入该行。
         if (draftRows != null) draftRows.ensureDraft(id, input.getBaseVersionId(), SecurityUtils.getUsername());
         mapper.write(id, source.toString());
-        recordOperation(id, "从旧版升级", old, source);
-        return response(id, mapper.read(id));
+        recordOperation(id, "从旧版升级", old, source, request);
+        return response(id, afterWrite(id, source.toString()), request);
     }
 
     private record WorkSpecRef(Long id, boolean created) {}
 
-    private WorkSpecRef workSpecRef(Long productId, AttachmentRefDTO request) {
-        List<SysAttachmentRef> existing = attachmentRefs.selectList(new QueryWrapper<SysAttachmentRef>()
-            .eq("attachment_id", request.getAttachmentId()).in("source_type", "product", "work_spec")
-            .eq("source_id", productId).eq("deleted", false).ne("ref_state", "draft")
-            .orderByAsc("id"));
-        return existing.isEmpty()
-            ? new WorkSpecRef(draftRefs.create(request), true)
-            : new WorkSpecRef(existing.get(0).getId(), false);
+    private Map<Long, Long> workSpecRefsByAttachment(Long productId) {
+        Map<Long, Long> existing = new HashMap<>();
+        List<SysAttachmentRef> refs = attachmentRefs.selectList(new QueryWrapper<SysAttachmentRef>()
+                .in("source_type", "product", "work_spec").eq("source_id", productId)
+                .eq("deleted", false).ne("ref_state", "draft").orderByAsc("id"));
+        if (refs != null) {
+            for (SysAttachmentRef ref : refs) {
+                if (ref != null && ref.getAttachmentId() != null && ref.getId() != null)
+                    existing.putIfAbsent(ref.getAttachmentId(), ref.getId());
+            }
+        }
+        return existing;
+    }
+
+    private WorkSpecRef workSpecRef(Long productId, AttachmentRefDTO request, Map<Long, Long> existing) {
+        Long refId = existing.get(request.getAttachmentId());
+        if (refId != null) return new WorkSpecRef(refId, false);
+        Long created = draftRefs.create(request);
+        if (request.getAttachmentId() != null) existing.put(request.getAttachmentId(), created);
+        return new WorkSpecRef(created, true);
     }
 
     private boolean previewable(SysAttachment file) {
@@ -436,6 +489,9 @@ public class ProductWorkSpecService {
         return parse(before.toString()).equals(parse(after.toString()));
     }
     public void recordOperation(Long id, String action, ObjectNode before, ObjectNode after) {
+        recordOperation(id, action, before, after, new RequestData(id));
+    }
+    private void recordOperation(Long id, String action, ObjectNode before, ObjectNode after, RequestData request) {
         SysOperLog event = new SysOperLog();
         event.setModule(WORK_SPEC_MODULE); event.setBizType("product"); event.setBizId(id.toString());
         event.setBusinessType(BusinessType.UPDATE.getCode()); event.setAction(action);
@@ -464,7 +520,7 @@ public class ProductWorkSpecService {
         detail.set("removedFiles", json.valueToTree(oldIds.stream().filter(file -> !newIds.contains(file))
             .map(file -> attachmentName(names, file)).toList()));
         detail.put("orderChanged", !oldIds.equals(newIds));
-        List<String> changes = humanChanges(id, before, after, oldFiles, newFiles, names);
+        List<String> changes = humanChanges(id, before, after, oldFiles, newFiles, names, request);
         detail.set("changes", json.valueToTree(changes));
         event.setOperParam(summary(action, changes)); event.setDetail(detail.toString());
         operLogs.insert(event);
@@ -473,7 +529,7 @@ public class ProductWorkSpecService {
     /** 保存草稿等事件写人话差异：文件名、刀模具体行、资料类型/展示名/备注、排序和负责人。 */
     private List<String> humanChanges(Long id, ObjectNode before, ObjectNode after,
                                       Map<Long, JsonNode> oldFiles, Map<Long, JsonNode> newFiles,
-                                      Map<Long, String> names) {
+                                      Map<Long, String> names, RequestData request) {
         List<String> changes = new ArrayList<>();
         String beforeOwner = before.path("preparedByName").asText("");
         String afterOwner = after.path("preparedByName").asText("");
@@ -486,7 +542,7 @@ public class ProductWorkSpecService {
             changes.add("结构图：" + attachmentName(names, oldStructure) + " → " + attachmentName(names, newStructure));
 
         changes.addAll(projectMaterialChanges(before, after));
-        changes.addAll(dieLocationChanges(id, before, after));
+        changes.addAll(dieLocationChanges(id, before, after, request));
         addSpecFieldChanges(changes, before, after);
         addAttachmentChanges(changes, oldFiles, newFiles, names);
 
@@ -500,11 +556,11 @@ public class ProductWorkSpecService {
         return changes;
     }
 
-    private List<String> dieLocationChanges(Long id, ObjectNode before, ObjectNode after) {
+    private List<String> dieLocationChanges(Long id, ObjectNode before, ObjectNode after, RequestData request) {
         List<String> changes = new ArrayList<>();
         JsonNode oldDie = before.path("dieLocation"), newDie = after.path("dieLocation");
         if (oldDie.isObject() || newDie.isObject()) {
-            Map<String, String> labels = dieRowLabels(id);
+            Map<String, String> labels = dieRowLabels(request);
             java.util.Set<String> keys = new java.util.TreeSet<>();
             oldDie.fieldNames().forEachRemaining(keys::add);
             newDie.fieldNames().forEachRemaining(keys::add);
@@ -611,10 +667,10 @@ public class ProductWorkSpecService {
         return String.join("、", namesList) + (ids.size() > 20 ? " 等 " + ids.size() + " 个" : "");
     }
 
-    private Map<String, String> dieRowLabels(Long productId) {
+    private Map<String, String> dieRowLabels(RequestData request) {
         Map<String, String> labels = new java.util.HashMap<>();
         try {
-            ProductFullVO full = products.getFullProductDetail(productId);
+            ProductFullVO full = request.full();
             if (full == null || full.getBom() == null || full.getBom().getItems() == null) return labels;
             for (var item : full.getBom().getItems()) {
                 String base = item.getMaterialName() == null || item.getMaterialName().isBlank()
@@ -758,12 +814,13 @@ public class ProductWorkSpecService {
         log.setStatus(YesNoEnum.YES.getCode());
         // 与备注同事务，写日志失败即回滚，不走可丢失的异步通道。
         operLogs.insert(log);
-        return response(id, mapper.read(id));
+        return response(id, afterWrite(id, next.toString()));
     }
 
     @Transactional(rollbackFor = Exception.class)
     public ObjectNode saveCustomerPrint(Long id, String revision, List<Long> attachmentIds) {
         requireDraftRow(id);
+        RequestData request = new RequestData(id);
         String previous = raw(lock(id));
         checkRevision(revision, previous);
         ObjectNode before = parse(previous);
@@ -780,12 +837,12 @@ public class ProductWorkSpecService {
         ObjectNode next = before.deepCopy();
         var array = next.putArray("customerPrintAttachmentIds");
         selected.forEach(array::add);
-        if (before.path("customerPrintAttachmentIds").equals(array)) return response(id, previous);
+        if (before.path("customerPrintAttachmentIds").equals(array)) return response(id, previous, request);
         beginEdit(before, next);
         next.remove(List.of("confirmedBy", "confirmedAt", "confirmedSource"));
         mapper.write(id, next.toString());
-        recordOperation(id, "保存客供资料定版打印选择", before, next);
-        return response(id, mapper.read(id));
+        recordOperation(id, "保存客供资料定版打印选择", before, next, request);
+        return response(id, afterWrite(id, next.toString()), request);
     }
 
     /**
@@ -803,6 +860,7 @@ public class ProductWorkSpecService {
         if (attachmentId == null || attachmentId <= 0) throw new BusinessException("请选择工程图片");
         if (documentType == null && print == null) throw new BusinessException("没有需要保存的修改");
         requireDraftRow(id);
+        RequestData request = new RequestData(id);
         String previous = raw(lock(id));
         ObjectNode before = parse(previous);
         // 与作业规范保存同口径：待审核期间草稿只读，已定版需先升级。
@@ -858,13 +916,15 @@ public class ProductWorkSpecService {
                 changed = true;
             }
         }
-        if (!changed) return response(id, previous);
+        if (!changed) return response(id, previous, request);
         beginEdit(before, next);
         // 类型变化会重排展示名；清单中的展示名缓存按引用结果刷新，避免与引用不一致。
-        syncDraftAttachmentNames(next, draftFilesById(id));
+        Map<Long, Map<String, Object>> files = draftFilesById(id);
+        request.draftFiles(files);
+        syncDraftAttachmentNames(next, files);
         mapper.write(id, next.toString());
-        recordOperation(id, "修改工程图片资料", before, next);
-        return response(id, mapper.read(id));
+        recordOperation(id, "修改工程图片资料", before, next, request);
+        return response(id, afterWrite(id, next.toString()), request);
     }
 
     /** 当前草稿清单对应的 work_spec 引用；历史 product 引用不在图片页就地维护范围。 */
@@ -940,7 +1000,7 @@ public class ProductWorkSpecService {
         log.setStatus(YesNoEnum.YES.getCode());
         // 与检查结果同事务，写日志失败即回滚，不走可丢失的异步通道。
         operLogs.insert(log);
-        return response(id, mapper.read(id));
+        return response(id, afterWrite(id, next.toString()));
     }
 
     private String colorSummary(String result, String reason) {
@@ -1055,6 +1115,10 @@ public class ProductWorkSpecService {
 
     /** 工作态检查；历史定版快照不调用当前 BOM 校验。 */
     public ObjectNode inspectProjectMaterials(Long id, JsonNode materials) {
+        return inspectProjectMaterials(id, materials, null);
+    }
+
+    private ObjectNode inspectProjectMaterials(Long id, JsonNode materials, ProductFullVO loaded) {
         ObjectNode result = json.createObjectNode();
         var errors = result.putArray("errors");
         var warnings = result.putArray("warnings");
@@ -1067,7 +1131,7 @@ public class ProductWorkSpecService {
             if (!group.path("materials").isArray() || group.path("materials").isEmpty()) errors.add("项目组必须包含材料");
         }
         List<JsonNode> bom = new ArrayList<>();
-        var full = requireProduct(id);
+        var full = loaded != null ? loaded : requireProduct(id);
         collectMaterialRows(json.<JsonNode>valueToTree(full.getBom()).path("items"), bom);
         var sources = result.putArray("bomSources");
         bom.forEach(row -> sources.add(materialBomSource(row)));
@@ -1161,7 +1225,11 @@ public class ProductWorkSpecService {
     }
 
     private void checkProjectMaterials(Long id, ObjectNode spec, String acknowledgement, String action) {
-        ObjectNode check = inspectProjectMaterials(id, spec.get("projectMaterials"));
+        checkProjectMaterials(id, spec, acknowledgement, action, null);
+    }
+    private void checkProjectMaterials(Long id, ObjectNode spec, String acknowledgement, String action,
+                                       ProductFullVO loaded) {
+        ObjectNode check = inspectProjectMaterials(id, spec.get("projectMaterials"), loaded);
         if (!check.path("errors").isEmpty()) throw new BusinessException(check.path("errors").get(0).asText());
         if (check.path("warnings").isEmpty()) return;
         if (!Objects.equals(acknowledgement, check.path("token").asText()))
@@ -1181,16 +1249,18 @@ public class ProductWorkSpecService {
     @Transactional(rollbackFor = Exception.class)
     public ObjectNode acknowledgeProjectMaterials(Long id, String revision, String token, String action) {
         if (!Set.of("打印", "定版").contains(action)) throw new BusinessException("未知项目材料操作");
+        RequestData request = new RequestData(id);
         String raw = raw(lock(id)); checkRevision(revision, raw);
         ObjectNode data = parse(raw);
         if ("定版".equals(action)) requireOwner(data);
-        checkProjectMaterials(id, data, token, action);
+        checkProjectMaterials(id, data, token, action,
+                data.hasNonNull("projectMaterials") ? request.full() : null);
         if ("定版".equals(action)) {
             ObjectNode ack = data.with("projectMaterialsAcknowledgements");
             ack.put(action, token + ":" + SecurityUtils.getUserId());
             mapper.write(id, data.toString());
         }
-        return response(id, mapper.read(id));
+        return response(id, mapper.read(id), request);
     }
 
     public void requireProjectMaterialsAcknowledged(Long id, ObjectNode data, String action) {
@@ -1215,19 +1285,20 @@ public class ProductWorkSpecService {
     @Transactional(rollbackFor = Exception.class)
     public ObjectNode confirm(Long id, String revision, String sourceRevision) {
         Map<String, Object> row = lock(id);
+        RequestData request = new RequestData(id);
         String oldRaw = raw(row);
         checkRevision(revision, oldRaw);
         ObjectNode data = parse(oldRaw);
         requireOwner(data);
         requireProjectMaterialsAcknowledged(id, data, "定版");
-        if (!Objects.equals(sourceRevision, sourceFingerprint(id, data)))
+        if (!Objects.equals(sourceRevision, sourceFingerprint(id, data, request.full())))
             throw new BusinessException("材料、流程或结构图已变化，请重新加载后确认");
         data.put("confirmedBy", SecurityUtils.getUsername());
         data.put("confirmedAt", LocalDateTime.now().toString());
-        data.put("confirmedSource", sourceFingerprint(id, data));
+        data.put("confirmedSource", sourceFingerprint(id, data, request.full()));
         beginEdit(parse(oldRaw), data);
         mapper.write(id, data.toString());
-        return response(id, mapper.read(id));
+        return response(id, mapper.read(id), request);
     }
 
     /** 显式制定后仅负责人可编辑；定版后需通过升级进入下一次制定。 */
@@ -1293,11 +1364,42 @@ public class ProductWorkSpecService {
         if (!Objects.equals(revision, digest(raw == null ? "" : raw)))
             throw new BusinessException("工程规范已被其他入口修改，请重新加载后编辑");
     }
+    /** 新模型写 DRAFT 行正文（mediumtext 原样保存）后无需再读整份 JSON；旧模型仍回读数据库列。 */
+    private String afterWrite(Long id, String json) {
+        return draftRows != null ? json : mapper.read(id);
+    }
     private ProductFullVO requireProduct(Long id) {
+        Map<Long, ProductFullVO> cache = PRODUCT_CACHE.get();
+        if (cache != null) {
+            ProductFullVO cached = cache.get(id);
+            if (cached != null) return cached;
+        }
         if (mapper.exists(id) == 0) throw new BusinessException("产品不存在");
         ProductFullVO product = products.getFullProductDetail(id);
         if (product == null || product.getProduct() == null) throw new BusinessException("产品不存在");
+        if (cache != null) cache.put(id, product);
         return product;
+    }
+
+    /** 一次 get/save/response 内复用产品聚合与草稿引用清单，避免 inspect、sourceData、刀模标签重复查库。 */
+    private final class RequestData {
+        private final Long id;
+        private ProductFullVO full;
+        private boolean fullLoaded;
+        private Map<Long, Map<String, Object>> draftFiles;
+        private RequestData(Long id) { this.id = id; }
+        private ProductFullVO full() {
+            if (!fullLoaded) {
+                full = requireProduct(id);
+                fullLoaded = true;
+            }
+            return full;
+        }
+        private void draftFiles(Map<Long, Map<String, Object>> files) { this.draftFiles = files; }
+        private Map<Long, Map<String, Object>> draftFiles() {
+            if (draftFiles == null) draftFiles = draftFilesById(id);
+            return draftFiles;
+        }
     }
     private Map<Long, Map<String, Object>> draftFilesById(Long id) {
         Map<Long, Map<String, Object>> available = new java.util.HashMap<>();
@@ -1319,9 +1421,13 @@ public class ProductWorkSpecService {
     }
 
     private ObjectNode response(Long id, String raw) {
+        return response(id, raw, new RequestData(id));
+    }
+
+    private ObjectNode response(Long id, String raw, RequestData request) {
         ObjectNode data = parse(raw);
         if (data.path("draftAttachments").isArray()) {
-            Map<Long, Map<String, Object>> available = draftFilesById(id);
+            Map<Long, Map<String, Object>> available = request.draftFiles();
             // 展示名属于当前引用；清单中的旧缓存不能覆盖后端生成结果。
             syncDraftAttachmentNames(data, available);
             var files = data.putArray("draftFiles");
@@ -1330,9 +1436,9 @@ public class ProductWorkSpecService {
                 file.setAll((ObjectNode) entry); files.add(file);
             }
         } else data.set("draftFiles", json.valueToTree(mapper.draftFiles(id)));
-        data.set("projectMaterialsCheck", inspectProjectMaterials(id, data.get("projectMaterials")));
+        data.set("projectMaterialsCheck", inspectProjectMaterials(id, data.get("projectMaterials"), request.full()));
         data.put("revision", digest(raw == null ? "" : raw));
-        ObjectNode sources = sourceData(id, data);
+        ObjectNode sources = sourceData(id, data, request.full());
         String sourceRevision = digest(sources.toString());
         data.put("sourceRevision", sourceRevision);
         boolean approved = data.hasNonNull("confirmedSource")
@@ -1417,12 +1523,11 @@ public class ProductWorkSpecService {
             throw new BusinessException("结构图请选择可预览的图片或PDF打印件");
         return file;
     }
-    private String sourceFingerprint(Long id, ObjectNode data) {
-        return digest(sourceData(id, data).toString());
+    private String sourceFingerprint(Long id, ObjectNode data, ProductFullVO full) {
+        return digest(sourceData(id, data, full).toString());
     }
     /** 页面与确认指纹使用同一份引用数据；仅返回纸张需要的产品字段，避免带出价格。 */
-    private ObjectNode sourceData(Long id, ObjectNode data) {
-        ProductFullVO full = requireProduct(id);
+    private ObjectNode sourceData(Long id, ObjectNode data, ProductFullVO full) {
         ObjectNode sources = json.createObjectNode();
         ObjectNode product = json.createObjectNode();
         product.put("productId", full.getProduct().getProductId());

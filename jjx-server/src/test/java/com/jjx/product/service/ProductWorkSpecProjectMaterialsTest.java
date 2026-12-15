@@ -128,6 +128,17 @@ class ProductWorkSpecProjectMaterialsTest {
         assertThrows(BusinessException.class, () -> service.save(1L, dto));
         assertEquals(BigDecimal.ONE, dto.getProjectMaterials().get(0).getMaterials().get(0).getQuantity());
     }
+    @Test void getWithMaterialsLoadsProductAggregateOnce() {
+        var dto = dto("M1", "面材");
+        dto.setProjectMaterialsAcknowledgement(service.inspectProjectMaterials(1L, json.valueToTree(dto.getProjectMaterials())).path("token").asText());
+        service.save(1L, dto);
+        var products = (IProductService) ReflectionTestUtils.getField(service, "products");
+        clearInvocations(products);
+        ObjectNode current = service.get(1L);
+        assertTrue(current.path("projectMaterialsCheck").path("bomSources").isArray());
+        verify(products, times(1)).getFullProductDetail(1L);
+    }
+
     @Test void explicitEmptyListIsPreservedAndLegacyNullDoesNotBackfill() {
         assertFalse(service.get(1L).has("projectMaterials"));
         var dto = dto("M1", "面材"); dto.setProjectMaterials(List.of());

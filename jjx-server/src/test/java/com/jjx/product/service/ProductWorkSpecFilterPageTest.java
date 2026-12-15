@@ -29,8 +29,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -55,15 +58,60 @@ class ProductWorkSpecFilterPageTest {
                 null, null, json, routingItems);
         when(attachments.selectList(any())).thenReturn(List.of());
         when(routingItems.selectList(any())).thenReturn(List.of());
-        when(products.selectList(any())).thenReturn(List.of(product(1L), product(2L), product(3L)));
-        Map<Long, String> drafts = new HashMap<>();
-        drafts.put(1L, "{}");
-        drafts.put(2L, "{\"preparedById\":7,\"preparedByName\":\"张三\"}");
-        drafts.put(3L, "{\"preparedById\":7,\"preparedByName\":\"张三\",\"finalizedVersionId\":10}");
-        List<Map<String, Object>> rows = new ArrayList<>();
-        drafts.forEach((id, raw) -> rows.add(Map.of("productId", id, "workSpecJson", raw)));
-        when(specs.readBatch(any())).thenReturn(rows);
+        states = new ArrayList<>();
+        states.add(state(1L, null, null, null, null));
+        states.add(state(2L, 7L, "张三", null, null));
+        states.add(state(3L, 7L, "张三", 10L, null));
+        when(specs.candidateStates(any(), any(), any())).thenReturn(states);
+        when(specs.countFilterPage(any(), any(), any(), any(), any()))
+                .thenAnswer(call -> (long) matched(call.getArgument(4), call.getArgument(3)).size());
+        when(specs.filterPageIds(any(), any(), any(), any(), any(), anyInt(), anyLong()))
+                .thenAnswer(call -> {
+                    List<Long> ids = matched(call.getArgument(4), call.getArgument(3));
+                    int limit = call.getArgument(5);
+                    long offset = call.getArgument(6);
+                    return ids.subList((int) Math.min(offset, ids.size()),
+                            (int) Math.min(offset + limit, ids.size()));
+                });
+        when(specs.filterPageCandidateIds(any(), any(), any(), any()))
+                .thenAnswer(call -> matched(null, call.getArgument(3)));
         when(products.getProductFullPage(any(), any())).thenReturn(voPage());
+    }
+
+    private List<Map<String, Object>> states;
+
+    private Map<String, Object> state(Long id, Long preparedById, String preparedByName,
+                                      Long finalizedVersionId, Long pendingVersionId) {
+        Map<String, Object> row = new HashMap<>();
+        row.put("productId", id);
+        row.put("preparedById", preparedById);
+        row.put("preparedByName", preparedByName);
+        row.put("finalizedVersionId", finalizedVersionId);
+        row.put("pendingVersionId", pendingVersionId);
+        row.put("pendingVersionNo", null);
+        return row;
+    }
+
+    private List<Long> matched(Object status, Object ownerId) {
+        return states.stream().filter(row -> ownerId == null
+                        || (row.get("preparedById") instanceof Number number
+                            && number.longValue() == ((Number) ownerId).longValue()))
+                .filter(row -> status == null || statusMatches(String.valueOf(status), row))
+                .map(row -> ((Number) row.get("productId")).longValue()).toList();
+    }
+
+    private boolean statusMatches(String status, Map<String, Object> row) {
+        Object prepared = row.get("preparedById");
+        Object finalized = row.get("finalizedVersionId");
+        Object pending = row.get("pendingVersionId");
+        return switch (status) {
+            case "FINALIZED" -> finalized instanceof Number;
+            case "PENDING_REVIEW" -> pending instanceof Number && !(finalized instanceof Number);
+            case "PREPARING" -> prepared instanceof Number && !(finalized instanceof Number)
+                    && !(pending instanceof Number);
+            case "UNPREPARED" -> !(prepared instanceof Number) && !(finalized instanceof Number);
+            default -> false;
+        };
     }
 
     private Product product(Long productId) {
@@ -128,14 +176,14 @@ class ProductWorkSpecFilterPageTest {
         ProductWorkSpecVersion version = new ProductWorkSpecVersion();
         version.setId(10L);
         version.setProductId(3L);
-        when(versions.selectLatestPublished(3L)).thenReturn(version);
+        when(versions.selectLatestPublishedBatch(List.of(1L, 2L, 3L))).thenReturn(List.of(version));
         ProductWorkSpecItem spec = new ProductWorkSpecItem();
         spec.setResourceType("SPEC_JSON");
         spec.setSnapshotJson("{}");
         ProductWorkSpecItem bom = new ProductWorkSpecItem();
         bom.setResourceType("BOM");
         bom.setSnapshotJson("{\"bomId\":5,\"bomVersion\":\"V1.0\"}");
-        when(items.selectByVersionId(10L)).thenReturn(List.of(spec, bom));
+        when(items.selectByVersionIds(List.of(10L))).thenReturn(List.of(spec, bom));
         Product current = product(3L);
         current.setCurrentBomId(6L);
         current.setCurrentBomVersion("V1.1");
@@ -145,6 +193,17 @@ class ProductWorkSpecFilterPageTest {
 
         assertEquals(1, result.get("total"));
         assertEquals(List.of(3L), records(result).stream().map(ProductVo::getProductId).toList());
+    }
+
+    @Test
+    void filterPageUsesSqlProjectionAndFilteredPaging() {
+        page("FINALIZED", 7L, 1, 20);
+
+        verify(specs).candidateStates(null, null, null);
+        verify(specs).countFilterPage(null, null, null, 7L, "FINALIZED");
+        verify(specs).filterPageIds(null, null, null, 7L, "FINALIZED", 20, 0L);
+        verify(specs, never()).readBatch(any());
+        verify(products, never()).selectList(any());
     }
 
     @Test

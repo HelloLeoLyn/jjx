@@ -30,7 +30,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -137,7 +136,9 @@ public class ProductWorkSpecVersionService {
 
     @Transactional(rollbackFor = Exception.class)
     public ProductWorkSpecVersion publish(Long productId, String changeSummary, String revision) {
-        return createVersion(productId, changeSummary, revision, STATUS_PUBLISHED);
+        try (var scope = draftService == null ? null : draftService.beginProductCache()) {
+            return createVersion(productId, changeSummary, revision, STATUS_PUBLISHED);
+        }
     }
 
     /** 提交定版（任务码 dev-20261205-014）：负责人提交后生成待审核版本，审核通过才生效。 */
@@ -147,7 +148,9 @@ public class ProductWorkSpecVersionService {
             throw new BusinessException("请填写修订说明");
         if (pendingVersion(productId) != null)
             throw new BusinessException("已有待审核的定版，请等待审核或由审核人驳回");
-        return createVersion(productId, changeSummary, revision, STATUS_PENDING);
+        try (var scope = draftService == null ? null : draftService.beginProductCache()) {
+            return createVersion(productId, changeSummary, revision, STATUS_PENDING);
+        }
     }
 
     private ProductWorkSpecVersion createVersion(Long productId, String changeSummary, String revision, String status) {
@@ -944,43 +947,37 @@ public class ProductWorkSpecVersionService {
         int size = Math.min(Math.max(pageSize, 1), 100);
         int page = Math.max(pageNum, 1);
 
-        List<Product> candidates = productMapper.selectList(Wrappers.<Product>lambdaQuery()
-                .select(Product::getProductId)
-                .eq(customerId != null, Product::getCustomerId, customerId)
-                .like(StringUtils.hasText(productCode), Product::getProductCode, productCode)
-                .like(StringUtils.hasText(productName), Product::getProductName, productName)
-                .orderByDesc(Product::getCreateTime)
-                .orderByDesc(Product::getProductId));
-        List<Long> ids = candidates == null ? List.of() : candidates.stream()
-                .map(Product::getProductId).filter(Objects::nonNull).distinct().toList();
-        Map<Long, String> workSpecs = readWorkSpecs(ids);
-        Map<Long, DraftState> states = new HashMap<>();
+        List<Map<String, Object>> stateRows = workSpecMapper.candidateStates(customerId, productCode, productName);
         List<Map<String, Object>> owners = new ArrayList<>();
         Set<Long> seenOwners = new HashSet<>();
-        List<Long> matched = new ArrayList<>();
-        for (Long id : ids) {
-            DraftState state = draftState(workSpecs.get(id));
-            states.put(id, state);
-            if (state.preparedById() != null && seenOwners.add(state.preparedById())) {
-                Map<String, Object> owner = new LinkedHashMap<>();
-                owner.put("id", state.preparedById());
-                owner.put("name", state.preparedByName() == null || state.preparedByName().isBlank()
-                        ? "用户#" + state.preparedById() : state.preparedByName());
-                owners.add(owner);
+        if (stateRows != null) {
+            for (Map<String, Object> row : stateRows) {
+                DraftState state = draftState(row);
+                if (state.preparedById() != null && seenOwners.add(state.preparedById())) {
+                    Map<String, Object> owner = new LinkedHashMap<>();
+                    owner.put("id", state.preparedById());
+                    owner.put("name", state.preparedByName() == null || state.preparedByName().isBlank()
+                            ? "用户#" + state.preparedById() : state.preparedByName());
+                    owners.add(owner);
+                }
             }
-            if (ownerId != null && !ownerId.equals(state.preparedById())) {
-                continue;
-            }
-            matched.add(id);
         }
-        if (specStatus != null) {
-            matched = filterBySpecStatus(matched, states, specStatus);
+        List<Long> pageIds;
+        int total;
+        if (FILTER_BASIS_CHANGED.equals(specStatus)) {
+            List<Long> candidates = workSpecMapper.filterPageCandidateIds(customerId, productCode, productName, ownerId);
+            List<Long> matched = basisChangedIds(candidates == null ? List.of() : candidates);
+            total = matched.size();
+            int from = (int) Math.min((long) (page - 1) * size, total);
+            int to = Math.min(from + size, total);
+            pageIds = new ArrayList<>(matched.subList(from, to));
+        } else {
+            total = Math.toIntExact(workSpecMapper.countFilterPage(customerId, productCode, productName, ownerId, specStatus));
+            pageIds = total == 0 ? List.of() : workSpecMapper.filterPageIds(customerId, productCode, productName, ownerId,
+                    specStatus, size, (long) (page - 1) * size);
+            if (pageIds == null) pageIds = List.of();
         }
-
-        int total = matched.size();
-        int from = (int) Math.min((long) (page - 1) * size, total);
-        int to = Math.min(from + size, total);
-        List<ProductVo> records = productRows(matched.subList(from, to));
+        List<ProductVo> records = productRows(pageIds);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("records", records);
@@ -1010,6 +1007,20 @@ public class ProductWorkSpecVersionService {
         return out;
     }
 
+    /** SQL 投影的工作态派生字段 → 制定状态；字段缺失/类型不符按未设置处理，与 JSON 口径一致。 */
+    private DraftState draftState(Map<String, Object> row) {
+        if (row == null) return new DraftState(null, null, null, null, null);
+        String preparedByName = row.get("preparedByName") instanceof String text ? text : null;
+        String pendingVersionNo = row.get("pendingVersionNo") instanceof String text ? text : null;
+        return new DraftState(numberAsLong(row.get("preparedById")), preparedByName,
+                numberAsLong(row.get("finalizedVersionId")), numberAsLong(row.get("pendingVersionId")),
+                pendingVersionNo);
+    }
+
+    private Long numberAsLong(Object value) {
+        return value instanceof Number number ? number.longValue() : null;
+    }
+
     /** 工作态 JSON → 制定状态派生值；读取失败按「未制定/无负责人」处理，由前端提示状态未知。 */
     private DraftState draftState(String raw) {
         Long preparedById = null;
@@ -1034,51 +1045,58 @@ public class ProductWorkSpecVersionService {
         return new DraftState(preparedById, preparedByName, finalizedVersionId, pendingVersionId, pendingVersionNo);
     }
 
-    private List<Long> filterBySpecStatus(List<Long> ids, Map<Long, DraftState> states, String specStatus) {
-        if (FILTER_BASIS_CHANGED.equals(specStatus)) {
-            return basisChangedIds(ids);
-        }
-        return ids.stream().filter(id -> {
-            DraftState state = states.get(id);
-            if (state == null) {
-                return false;
-            }
-            return switch (specStatus) {
-                case FILTER_FINALIZED -> state.finalizedVersionId() != null;
-                case FILTER_PENDING_REVIEW -> state.pendingVersionId() != null && state.finalizedVersionId() == null;
-                case FILTER_PREPARING -> state.preparedById() != null && state.finalizedVersionId() == null
-                        && state.pendingVersionId() == null;
-                default -> state.preparedById() == null && state.finalizedVersionId() == null;
-            };
-        }).toList();
-    }
-
-    /** 仅「依据已变」筛选需要逐产品比对定版依据；与 statuses 共用 basis()，不另写口径。 */
+    /** 仅「依据已变」筛选需要比对定版依据；与 statuses 共用 basis()，批量读取版本/条目/产品，不另写口径。 */
     private List<Long> basisChangedIds(List<Long> ids) {
         if (ids.isEmpty()) {
             return List.of();
         }
         Map<Long, Product> products = new HashMap<>();
-        List<Product> rows = productMapper.selectBatchIds(ids);
-        if (rows != null) {
-            for (Product product : rows) {
-                if (product != null && product.getProductId() != null) {
-                    products.put(product.getProductId(), product);
+        for (int i = 0; i < ids.size(); i += 500) {
+            List<Product> rows = productMapper.selectBatchIds(ids.subList(i, Math.min(i + 500, ids.size())));
+            if (rows != null) {
+                for (Product product : rows) {
+                    if (product != null && product.getProductId() != null) {
+                        products.put(product.getProductId(), product);
+                    }
                 }
             }
         }
+        Map<Long, ProductWorkSpecVersion> latestVersions = latestPublishedVersions(ids);
+        List<Long> versionIds = latestVersions.values().stream()
+                .map(ProductWorkSpecVersion::getId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, List<ProductWorkSpecItem>> itemsByVersion = itemsByVersionIds(versionIds);
         List<Long> changed = new ArrayList<>();
         for (Long id : ids) {
-            ProductWorkSpecVersion latest = versionMapper.selectLatestPublished(id);
+            ProductWorkSpecVersion latest = latestVersions.get(id);
             if (latest == null) {
                 continue;
             }
-            List<ProductWorkSpecItem> items = itemMapper.selectByVersionId(latest.getId());
+            List<ProductWorkSpecItem> items = itemsByVersion.getOrDefault(latest.getId(), List.of());
             if (Boolean.TRUE.equals(basis(products.get(id), items, docsetJson(items)).get("changed"))) {
                 changed.add(id);
             }
         }
         return changed;
+    }
+
+    private Map<Long, List<ProductWorkSpecItem>> itemsByVersionIds(List<Long> versionIds) {
+        Map<Long, List<ProductWorkSpecItem>> out = new HashMap<>();
+        if (versionIds == null || versionIds.isEmpty()) {
+            return out;
+        }
+        for (int i = 0; i < versionIds.size(); i += 500) {
+            List<ProductWorkSpecItem> rows = itemMapper.selectByVersionIds(
+                    versionIds.subList(i, Math.min(i + 500, versionIds.size())));
+            if (rows == null) {
+                continue;
+            }
+            for (ProductWorkSpecItem row : rows) {
+                if (row != null && row.getSpecVersionId() != null) {
+                    out.computeIfAbsent(row.getSpecVersionId(), key -> new ArrayList<>()).add(row);
+                }
+            }
+        }
+        return out;
     }
 
     /** 按筛选后的 ID 顺序回填产品展示行；复用产品读模型，不在本服务重复拼 SQL。 */

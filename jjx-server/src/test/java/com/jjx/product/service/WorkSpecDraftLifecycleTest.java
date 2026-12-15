@@ -185,6 +185,63 @@ class WorkSpecDraftLifecycleTest {
         assertEquals(java.math.BigDecimal.ONE, material.getQuantity());
     }
 
+    @Test void saveDraftReusesProductAggregateAndDraftFilesOncePerRequest() throws Exception {
+        var products = (IProductService) ReflectionTestUtils.getField(drafts, "products");
+        var full = products.getFullProductDetail(1L);
+        var bom = new com.jjx.product.domain.vo.EngineeringBomVO();
+        var material = new com.jjx.engineering.domain.entity.EngineeringBomItem();
+        material.setMaterialId(5L); material.setMaterialCode("M5"); material.setMaterialName("面材");
+        material.setQuantity(java.math.BigDecimal.ONE); material.setUnit("PCS");
+        bom.setItems(List.of(material));
+        full.setBom(bom);
+        save(11L);
+        var request = input(11L);
+        var spec = new com.jjx.product.domain.dto.ProductWorkSpecDTO();
+        spec.setDieLocation(json.readTree("{\"M5||\":\"A-01\"}"));
+        var row = new com.jjx.product.domain.dto.ProductWorkSpecDTO.ProjectMaterial();
+        row.setMaterialCode("M5"); row.setMaterialName("面材");
+        row.setQuantity(java.math.BigDecimal.ONE); row.setUnit("PCS"); row.setSortOrder(0);
+        var group = new com.jjx.product.domain.dto.ProductWorkSpecDTO.ProjectMaterialGroup();
+        group.setProjectName("面板"); group.setMaterials(List.of(row));
+        spec.setProjectMaterials(List.of(group));
+        request.setSpec(spec);
+        clearInvocations(products, mapper);
+
+        tx.execute(status -> drafts.saveDraft(1L, request));
+
+        verify(products, times(1)).getFullProductDetail(1L);
+        verify(mapper, times(1)).draftFiles(1L);
+    }
+
+    @Test void publishReusesProductAggregateWithinOneTransaction() throws Exception {
+        var products = (IProductService) ReflectionTestUtils.getField(drafts, "products");
+        var full = products.getFullProductDetail(1L);
+        var bom = new com.jjx.product.domain.vo.EngineeringBomVO();
+        var material = new com.jjx.engineering.domain.entity.EngineeringBomItem();
+        material.setMaterialId(5L); material.setMaterialCode("M5"); material.setMaterialName("面材");
+        material.setQuantity(java.math.BigDecimal.ONE); material.setUnit("PCS");
+        bom.setItems(List.of(material));
+        full.setBom(bom);
+        save(11L);
+        var request = input(11L);
+        var spec = new com.jjx.product.domain.dto.ProductWorkSpecDTO();
+        spec.setDieLocation(json.readTree("{\"M5||\":\"A-01\"}"));
+        var row = new com.jjx.product.domain.dto.ProductWorkSpecDTO.ProjectMaterial();
+        row.setMaterialCode("M5"); row.setMaterialName("面材");
+        row.setQuantity(java.math.BigDecimal.ONE); row.setUnit("PCS"); row.setSortOrder(0);
+        var group = new com.jjx.product.domain.dto.ProductWorkSpecDTO.ProjectMaterialGroup();
+        group.setProjectName("面板"); group.setMaterials(List.of(row));
+        spec.setProjectMaterials(List.of(group));
+        request.setSpec(spec);
+        tx.execute(status -> drafts.saveDraft(1L, request));
+        String revision = drafts.get(1L).path("revision").asText();
+        clearInvocations(products);
+
+        tx.execute(status -> versions.publish(1L, null, revision));
+
+        verify(products, times(1)).getFullProductDetail(1L);
+    }
+
     @Test void embossAllowsFreeTextLongInstructionsAndUnitsAndCanBeCleared() throws Exception {
         save();
         var values = Map.of("setupHeight", "按实物调机，先轻压再微调，确认面板没有白痕后再连续生产",
