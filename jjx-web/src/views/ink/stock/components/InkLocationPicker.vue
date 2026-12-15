@@ -1,87 +1,75 @@
 <template>
-  <el-select
+  <LocationLeafSelect
     :model-value="modelValue"
-    filterable
-    remote
-    clearable
-    :disabled="disabled"
-    :loading="loading"
-    :remote-method="search"
-    placeholder="选择已建档的启用空位"
-    style="width: 100%"
-    @visible-change="opened"
-    @update:model-value="select"
-  >
-    <el-option
-      v-if="modelValue && !options.some((item) => item.code === modelValue)"
-      :value="modelValue"
-      :label="modelValue"
-      disabled
-    />
-    <el-option
-      v-for="item in options"
-      :key="item.locationId"
-      :value="item.code"
-      :label="`${item.code} · ${item.name}（${item.area}）`"
-    />
-  </el-select>
-  <span v-if="error" class="location-error">位置加载失败，请重新展开选择</span>
+    :warehouse-id="disabled ? null : warehouseId"
+    :placeholder="placeholder"
+    :disabled="disabled || !warehouseId"
+    :clearable="clearable"
+    :fetch-leaves="fetchLeaves"
+    :load-location="loadLocation"
+    @update:model-value="onChange"
+  />
 </template>
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
+import LocationLeafSelect from '@/components/inventory/LocationLeafSelect.vue'
 import { inkLocationApi, type InkLocation } from '@/api/engineering/inkLocation'
-// 通用StorageLocationSelect允许自由文本，不能承担油墨受控空位校验；两个入口共用本组件。
+import type { LocationLeafOption } from '@/types/inventory/location'
+// 基于公共叶子库位选择器：锁定 WH-INK，只认已登记油墨位、启用末级、当前空闲；v-model 为 location_id。
 defineOptions({ name: 'InkLocationPicker' })
-const props = withDefaults(defineProps<{ modelValue?: string; disabled?: boolean }>(), {
-  modelValue: '',
-  disabled: false,
-})
+const props = withDefaults(
+  defineProps<{
+    modelValue?: string | number | null
+    disabled?: boolean
+    clearable?: boolean
+    placeholder?: string
+  }>(),
+  {
+    modelValue: '',
+    disabled: false,
+    clearable: true,
+    placeholder: '搜索 WH-INK 启用末级空闲油墨位（名称或编码）',
+  }
+)
 const emit = defineEmits<{ (e: 'update:modelValue', value: string): void }>()
-const options = ref<InkLocation[]>([]),
-  loading = ref(false),
-  error = ref(false)
-let generation = 0
-async function search(keyword = '') {
-  const current = ++generation
-  loading.value = true
-  error.value = false
+const warehouseId = ref<number | null>(null)
+
+onMounted(async () => {
   try {
-    const result = await inkLocationApi.list({
-      keyword: keyword.trim() || undefined,
-      availableOnly: true,
-    })
-    if (current === generation)
-      options.value = (result.data?.records || []).filter((item) => item.enabled && item.free)
+    const response = await inkLocationApi.warehouse()
+    warehouseId.value = Number(response?.data) || null
   } catch {
-    if (current === generation) {
-      options.value = []
-      error.value = true
-    }
-  } finally {
-    if (current === generation) loading.value = false
+    warehouseId.value = null
+  }
+})
+
+function toLeaf(item: Pick<InkLocation, 'locationId' | 'code' | 'name' | 'status'>): LocationLeafOption {
+  return {
+    locationId: item.locationId,
+    locationCode: item.code,
+    locationName: item.name,
+    status: item.status,
   }
 }
-function select(value?: string) {
+
+async function fetchLeaves(_warehouseId: number, keyword: string, limit: number) {
+  const response = await inkLocationApi.list({
+    keyword: keyword.trim() || undefined,
+    availableOnly: true,
+  })
+  const records = (response.data?.records || []).filter(
+    (item) => item.capacity === 1 && item.enabled && item.free
+  )
+  return { ...response, data: records.slice(0, limit).map(toLeaf) }
+}
+
+async function loadLocation(locationId: number) {
+  const response = await inkLocationApi.detail(locationId)
+  return { ...response, data: response.data ? toLeaf(response.data) : undefined }
+}
+
+function onChange(value: string | undefined) {
   if (props.disabled) return
-  if (!value) emit('update:modelValue', '')
-  else {
-    const hit = options.value.find((item) => item.code === value)
-    if (hit) emit('update:modelValue', hit.code)
-  }
+  emit('update:modelValue', value ?? '')
 }
-function opened(visible: boolean) {
-  if (visible) void search()
-}
-onMounted(() => {
-  if (!props.disabled) void search()
-})
-onBeforeUnmount(() => {
-  generation++
-})
 </script>
-<style scoped>
-.location-error {
-  color: var(--el-color-danger);
-  font-size: 12px;
-}
-</style>

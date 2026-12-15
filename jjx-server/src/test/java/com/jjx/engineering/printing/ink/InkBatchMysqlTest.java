@@ -33,7 +33,7 @@ class InkBatchMysqlTest {
         // dev-20261213-005：调墨仅接受启用的已建档色号；夹具隔离正式字典。
         jdbc.execute("CREATE TEMPORARY TABLE sys_dict_item(dict_code VARCHAR(50),item_value VARCHAR(100),is_active INT,deleted INT,tenant_id BIGINT)");
         jdbc.update("INSERT INTO sys_dict_item VALUES('engineering_color','C1',1,0,1)");
-        jdbc.execute("CREATE TEMPORARY TABLE ink_batch(batch_id BIGINT AUTO_INCREMENT PRIMARY KEY,tank_no VARCHAR(64),batch_no VARCHAR(32) UNIQUE,color_no VARCHAR(100),product_id BIGINT,source_type VARCHAR(24),source_id BIGINT,source_no VARCHAR(64),source_process VARCHAR(200),status VARCHAR(24),remaining_grams DECIMAL(15,3),revision INT,content_json JSON,create_by VARCHAR(64),update_by VARCHAR(64),create_time DATETIME(3),update_time DATETIME(3),KEY idx_ink_batch_tank(tank_no)) COLLATE utf8mb4_unicode_ci");
+        jdbc.execute("CREATE TEMPORARY TABLE ink_batch(batch_id BIGINT AUTO_INCREMENT PRIMARY KEY,tank_no VARCHAR(64),location_id BIGINT,batch_no VARCHAR(32) UNIQUE,color_no VARCHAR(100),product_id BIGINT,source_type VARCHAR(24),source_id BIGINT,source_no VARCHAR(64),source_process VARCHAR(200),status VARCHAR(24),remaining_grams DECIMAL(15,3),revision INT,content_json JSON,create_by VARCHAR(64),update_by VARCHAR(64),create_time DATETIME(3),update_time DATETIME(3),KEY idx_ink_batch_tank(tank_no)) COLLATE utf8mb4_unicode_ci");
         jdbc.execute("CREATE TEMPORARY TABLE ink_batch_material(id BIGINT AUTO_INCREMENT PRIMARY KEY,batch_id BIGINT,line_no INT,material_id BIGINT,material_name VARCHAR(200),weight_grams DECIMAL(15,3),UNIQUE(batch_id,line_no))");
         // dev-20261213-007：账本临时表（与迁移503同构，去掉自引用FK以便临时表创建）。
         jdbc.execute("CREATE TEMPORARY TABLE ink_ledger(ledger_id BIGINT AUTO_INCREMENT PRIMARY KEY,batch_id BIGINT NOT NULL,color_no VARCHAR(100),direction TINYINT,transaction_type VARCHAR(16),grams DECIMAL(15,3),order_id BIGINT,source_type VARCHAR(32),source_id BIGINT,source_no VARCHAR(64),operator_id BIGINT,operator_name VARCHAR(64),occurred_at DATETIME(3),request_id VARCHAR(64),reverse_of BIGINT,remark VARCHAR(300),create_time DATETIME(3),UNIQUE KEY uk_ink_ledger_request(request_id),KEY idx_ink_ledger_color(color_no,direction),KEY idx_ink_ledger_batch(batch_id),KEY idx_ink_ledger_order(order_id)) COLLATE utf8mb4_unicode_ci");
@@ -231,5 +231,17 @@ class InkBatchMysqlTest {
         var afterVoid=json.readTree(jdbc.queryForObject("SELECT content_json FROM ink_batch WHERE batch_id=?",String.class,id));
         assertEquals("试调",afterVoid.path("purpose").asText());
         assertEquals(0,afterVoid.path("plannedGrams").decimalValue().compareTo(new BigDecimal("4.5")));
+    }
+
+    /** dev-20261215-027：location_id 权威、tank_no 双写兼容旧读。 */
+    @Test void createAndVoidDualWriteLocationIdAndTankNo() {
+        var created=service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.ONE,0));long id=created.path("batchId").asLong();
+        assertEquals(1L,created.path("locationId").asLong());assertEquals("T1",created.path("tankNo").asText());
+        assertEquals(1L,jdbc.queryForObject("SELECT location_id FROM ink_batch WHERE batch_id=?",Long.class,id));
+        assertEquals("T1",jdbc.queryForObject("SELECT tank_no FROM ink_batch WHERE batch_id=?",String.class,id));
+        var voided=service.update(id,input("T1",InkBatchStatus.VOID,BigDecimal.ONE,created.path("revision").asInt()));
+        assertEquals(1L,voided.path("locationId").asLong());
+        assertEquals(1L,jdbc.queryForObject("SELECT location_id FROM ink_batch WHERE batch_id=?",Long.class,id));
+        assertEquals("T1",jdbc.queryForObject("SELECT tank_no FROM ink_batch WHERE batch_id=?",String.class,id));
     }
 }

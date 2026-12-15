@@ -21,8 +21,8 @@ public class InkBatchRepository {
     public record Batch(long id, int revision, InkBatchStatus status, ObjectNode content) {}
 
     public Batch lock(long id) {
-        List<Batch> rows = jdbc.query("SELECT batch_id,revision,status,content_json,tank_no,color_no,remaining_grams,product_id,source_type,source_id,source_no,source_process,batch_no FROM ink_batch WHERE batch_id=? FOR UPDATE",
-            (rs, n) -> {var value=parse(rs.getString(4));value.put("tankNo",rs.getString(5));value.put("colorNo",rs.getString(6));value.put("status",rs.getString(3));value.put("remainingGrams",rs.getBigDecimal(7));if(rs.getString(13)!=null)value.put("batchNo",rs.getString(13));putLinkage(value,rs);return new Batch(rs.getLong(1),rs.getInt(2),InkBatchStatus.valueOf(rs.getString(3)),value);},id);
+        List<Batch> rows = jdbc.query("SELECT batch_id,revision,status,content_json,tank_no,color_no,remaining_grams,product_id,source_type,source_id,source_no,source_process,batch_no,location_id FROM ink_batch WHERE batch_id=? FOR UPDATE",
+            (rs, n) -> {var value=parse(rs.getString(4));value.put("tankNo",rs.getString(5));value.put("colorNo",rs.getString(6));value.put("status",rs.getString(3));value.put("remainingGrams",rs.getBigDecimal(7));if(rs.getString(13)!=null)value.put("batchNo",rs.getString(13));if(rs.getObject(14)!=null)value.put("locationId",rs.getLong(14));putLinkage(value,rs);return new Batch(rs.getLong(1),rs.getInt(2),InkBatchStatus.valueOf(rs.getString(3)),value);},id);
         if(rows.isEmpty()) throw new BusinessException(404,"油墨调配记录不存在");
         Batch batch=rows.getFirst();
         var materials=json.createArrayNode();
@@ -39,21 +39,35 @@ public class InkBatchRepository {
      */
     public boolean hasAvailableBatch(String tankNo, Long excludeBatchId) {
         var location=new InkLocationRepository(jdbc).lock(tankNo,true);
-        String sql = "SELECT batch_id FROM ink_batch WHERE tank_no=? AND status=?";
+        String sql = "SELECT batch_id FROM ink_batch WHERE status=? AND (location_id=? OR (location_id IS NULL AND tank_no=?))";
         if (excludeBatchId == null) {
-            return !jdbc.queryForList(sql, Long.class, location.code(), InkBatchStatus.AVAILABLE.name()).isEmpty();
+            return !jdbc.queryForList(sql, Long.class, InkBatchStatus.AVAILABLE.name(), location.id(), location.code()).isEmpty();
         }
-        return !jdbc.queryForList(sql + " AND batch_id<>?", Long.class, location.code(),
-            InkBatchStatus.AVAILABLE.name(), excludeBatchId).isEmpty();
+        return !jdbc.queryForList(sql + " AND batch_id<>?", Long.class,
+            InkBatchStatus.AVAILABLE.name(), location.id(), location.code(), excludeBatchId).isEmpty();
+    }
+
+    /** 保存/更新统一解析位置：locationId 为权威；旧调用方只传 tankNo 时按编码解析后仍写 location_id。 */
+    public InkLocationRepository.Place requireLocation(ObjectNode value, boolean enabled) {
+        var locations=new InkLocationRepository(jdbc);
+        if(value.hasNonNull("locationId")) {
+            long id=value.path("locationId").asLong();
+            if(id<=0) throw new BusinessException("油墨位置无效");
+            var place=locations.lockById(id,enabled,true);
+            String tankNo=value.path("tankNo").asText("").trim();
+            if(!tankNo.isEmpty() && !tankNo.equals(place.code())) throw new BusinessException("油墨位置与库位ID不一致");
+            return place;
+        }
+        return locations.lock(value.path("tankNo").asText(),enabled);
     }
 
     public long create(ObjectNode value, String actor) {
         value.put("colorNo",ColorSampleQuery.requireActive(jdbc,value.path("colorNo").asText()));
         var locations=new InkLocationRepository(jdbc);
-        var place=locations.lock(value.path("tankNo").asText(),true);value.put("tankNo",place.code());
+        var place=requireLocation(value,true);value.put("tankNo",place.code());value.put("locationId",place.id());
         // remaining_grams 只是账本派生缓存：建批先落 0，随后由 IN 流水重算回写。
-        jdbc.update("INSERT INTO ink_batch(tank_no,batch_no,color_no,product_id,source_type,source_id,source_no,source_process,status,remaining_grams,revision,content_json,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,0,1,?,?,?,NOW(3),NOW(3))",
-            value.path("tankNo").asText(),value.path("batchNo").asText(),value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),
+        jdbc.update("INSERT INTO ink_batch(tank_no,location_id,batch_no,color_no,product_id,source_type,source_id,source_no,source_process,status,remaining_grams,revision,content_json,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,?,0,1,?,?,?,NOW(3),NOW(3))",
+            value.path("tankNo").asText(),value.path("locationId").asLong(),value.path("batchNo").asText(),value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),
             longOrNull(value,"sourceId"),textOrNull(value,"sourceNo"),textOrNull(value,"sourceProcess"),
             value.path("status").asText(),metadata(value),actor,actor);
         Long id=jdbc.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
@@ -65,11 +79,12 @@ public class InkBatchRepository {
 
     public void update(Batch before,ObjectNode value,String actor) {
         value.put("colorNo",ColorSampleQuery.requireActive(jdbc,value.path("colorNo").asText()));
+        var place=requireLocation(value,InkBatchStatus.AVAILABLE.name().equals(value.path("status").asText()));
+        value.put("tankNo",place.code());value.put("locationId",place.id());
         if(!before.content().path("tankNo").asText().equals(value.path("tankNo").asText()))
             throw new BusinessException("换位请通过油墨库存位置页移库");
-        new InkLocationRepository(jdbc).lock(value.path("tankNo").asText(),InkBatchStatus.AVAILABLE.name().equals(value.path("status").asText()));
-        int changed=jdbc.update("UPDATE ink_batch SET color_no=?,product_id=?,source_type=?,source_id=?,source_no=?,source_process=?,status=?,revision=revision+1,content_json=?,update_by=?,update_time=NOW(3) WHERE batch_id=? AND revision=?",
-            value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),
+        int changed=jdbc.update("UPDATE ink_batch SET tank_no=?,location_id=?,color_no=?,product_id=?,source_type=?,source_id=?,source_no=?,source_process=?,status=?,revision=revision+1,content_json=?,update_by=?,update_time=NOW(3) WHERE batch_id=? AND revision=?",
+            value.path("tankNo").asText(),value.path("locationId").asLong(),value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),
             longOrNull(value,"sourceId"),textOrNull(value,"sourceNo"),textOrNull(value,"sourceProcess"),
             value.path("status").asText(),metadata(value),actor,before.id(),before.revision());
         if(changed!=1) throw new BusinessException(409,"调配记录已变化，请刷新后重试");
@@ -118,7 +133,7 @@ public class InkBatchRepository {
     }
 
     private String metadata(ObjectNode value) {
-        ObjectNode copy=value.deepCopy();copy.remove(java.util.List.of("materials","totalGrams","tankNo","batchNo","colorNo","status","remainingGrams",
+        ObjectNode copy=value.deepCopy();copy.remove(java.util.List.of("materials","totalGrams","tankNo","locationId","batchNo","colorNo","status","remainingGrams",
                 "productId","productName","sourceType","sourceId","sourceNo","sourceProcess"));return copy.toString();
     }
 

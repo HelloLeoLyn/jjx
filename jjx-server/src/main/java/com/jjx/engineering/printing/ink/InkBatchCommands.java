@@ -11,7 +11,8 @@ public final class InkBatchCommands {
     public enum SourceType { PRODUCTION_ORDER, WORK_SPEC, MANUAL }
 
     /**
-     * tankNo 即「油墨位置」；调配单号由服务端创建时生成，入参不接收。
+     * tankNo 保留为兼容读取/双写字段；locationId 是油墨位置权威引用（inventory_storage_location.location_id）。
+     * 调配单号由服务端创建时生成，入参不接收。
      * dev-20261213-023：purpose（用途）与 plannedGrams（计划调墨量）只写入 content_json，不新增列；
      * 老调用方可不传，缺省为空。
      */
@@ -19,15 +20,25 @@ public final class InkBatchCommands {
                        Long productId, SourceType sourceType, Long sourceId, String sourceNo, String sourceProcess,
                        String solvent, String worker, LocalDate mixedDate, BigDecimal remainingGrams,
                        InkBatchStatus status, Integer expectedRevision, String reason, List<Material> materials,
-                       String purpose, BigDecimal plannedGrams) {
-        /** 兼容未传用途/计划量的历史调用（合并调墨旧入口、老测试夹具）。 */
+                       String purpose, BigDecimal plannedGrams, Long locationId) {
+        /** 兼容未传位置ID的历史调用（旧单测/夹具）；服务层仍会按 tankNo 解析并写 location_id。 */
+        public Save(String tankNo, String colorNo, String colorSample, String colorSampleNote, String machineType,
+                    Long productId, SourceType sourceType, Long sourceId, String sourceNo, String sourceProcess,
+                    String solvent, String worker, LocalDate mixedDate, BigDecimal remainingGrams,
+                    InkBatchStatus status, Integer expectedRevision, String reason, List<Material> materials,
+                    String purpose, BigDecimal plannedGrams) {
+            this(tankNo, colorNo, colorSample, colorSampleNote, machineType, productId, sourceType, sourceId, sourceNo,
+                    sourceProcess, solvent, worker, mixedDate, remainingGrams, status, expectedRevision, reason,
+                    materials, purpose, plannedGrams, null);
+        }
+        /** 兼容未传用途/计划量/位置ID的历史调用（合并调墨旧入口、老测试夹具）。 */
         public Save(String tankNo, String colorNo, String colorSample, String colorSampleNote, String machineType,
                     Long productId, SourceType sourceType, Long sourceId, String sourceNo, String sourceProcess,
                     String solvent, String worker, LocalDate mixedDate, BigDecimal remainingGrams,
                     InkBatchStatus status, Integer expectedRevision, String reason, List<Material> materials) {
             this(tankNo, colorNo, colorSample, colorSampleNote, machineType, productId, sourceType, sourceId, sourceNo,
                     sourceProcess, solvent, worker, mixedDate, remainingGrams, status, expectedRevision, reason,
-                    materials, null, null);
+                    materials, null, null, null);
         }
     }
 }

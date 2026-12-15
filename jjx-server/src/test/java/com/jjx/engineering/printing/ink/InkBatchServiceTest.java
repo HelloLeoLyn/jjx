@@ -131,6 +131,7 @@ class InkBatchServiceTest {
         content.put("status","AVAILABLE");content.put("totalGrams",new BigDecimal("3"));content.put("remainingGrams",new BigDecimal("3"));
         content.put("purpose","备货");content.put("plannedGrams",new BigDecimal("5.000"));
         when(repository.lock(5L)).thenReturn(new InkBatchRepository.Batch(5L,4,InkBatchStatus.AVAILABLE,content));
+        when(repository.requireLocation(any(), anyBoolean())).thenReturn(new InkLocationRepository.Place(1L,3L,"T01","T01","0",null));
         var withoutPurpose=new InkBatchCommands.Save("T01","C1","#112233","","A",null,null,null,null,null,"溶剂","调墨员",LocalDate.of(2026,12,2),BigDecimal.ZERO,null,4,"调整",recipe());
         try(var security=mockStatic(com.jjx.system.utils.SecurityUtils.class)) {
             security.when(com.jjx.system.utils.SecurityUtils::getUsername).thenReturn("tester");

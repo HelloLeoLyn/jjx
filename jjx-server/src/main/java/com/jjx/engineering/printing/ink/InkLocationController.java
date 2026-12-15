@@ -1,6 +1,7 @@
 package com.jjx.engineering.printing.ink;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import cn.dev33.satoken.annotation.SaMode;
 import com.jjx.common.core.result.Result;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -16,10 +17,23 @@ public class InkLocationController {
         var rows=query.list(keyword,availableOnly);
         return Result.success(Map.of("records",rows,"total",rows.size(),"freeCount",rows.stream().filter(r->Boolean.TRUE.equals(r.get("free")) && Boolean.TRUE.equals(r.get("enabled"))).count()));
     }
+    /** 油墨位置选择器/新增登记使用的 WH-INK 仓库ID。 */
+    @GetMapping("/warehouse") @SaCheckPermission(value={"ink:view","ink:edit"},mode=SaMode.OR)
+    public Result<Long> warehouse(){return Result.success(service.warehouseId());}
+    /** 新增油墨位：WH-INK 现有启用末级、尚未登记为油墨位的库位。 */
+    @GetMapping("/register-leaves") @SaCheckPermission(value={"ink:view","ink:edit"},mode=SaMode.OR)
+    public Result<List<Map<String,Object>>> registerLeaves(@RequestParam(required=false)String keyword,@RequestParam(defaultValue="50")Integer limit){
+        return Result.success(query.candidateLeaves(keyword,limit));}
+    /** 新增油墨位：已选库位回显（仅 WH-INK 内）。 */
+    @GetMapping("/register-leaves/{locationId}") @SaCheckPermission(value={"ink:view","ink:edit"},mode=SaMode.OR)
+    public Result<Map<String,Object>> registerLeaf(@PathVariable long locationId){return Result.success(query.leaf(locationId));}
+    /** 已登记油墨位详情：位置选择器回显。 */
+    @GetMapping("/{locationId}") @SaCheckPermission("ink:view")
+    public Result<Map<String,Object>> detail(@PathVariable long locationId){return Result.success(query.detail(locationId));}
     @PostMapping @SaCheckPermission("ink:edit")
     public Result<Long> create(@RequestBody InkLocationService.Save input){return Result.success(service.create(input));}
     @PutMapping("/{code}") @SaCheckPermission("ink:edit")
-    public Result<Void> edit(@PathVariable String code,@RequestBody InkLocationService.Save input){service.edit(code,input.name(),input.area());return Result.success();}
+    public Result<Void> edit(@PathVariable String code,@RequestBody InkLocationService.Save input){service.edit(code,input.area());return Result.success();}
     public record Active(boolean enabled) {}
     @PutMapping("/{code}/status") @SaCheckPermission("ink:edit")
     public Result<Void> status(@PathVariable String code,@RequestBody Active input){service.status(code,input.enabled());return Result.success();}

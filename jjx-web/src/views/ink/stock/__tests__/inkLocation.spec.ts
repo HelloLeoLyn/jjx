@@ -1,13 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, nextTick } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import Picker from '../components/InkLocationPicker.vue'
 import Panel from '../components/InkLocationPanel.vue'
 import Stock from '../index.vue'
 import StockPanel from '../components/InkStockPanel.vue'
+import LocationPage from '../../location/index.vue'
 import { LocationStatusEnum } from '@/enums/inventory/LocationEnum'
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
+  detail: vi.fn(),
+  warehouse: vi.fn(),
+  registerLeaves: vi.fn(),
+  registerLeaf: vi.fn(),
   legacy: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
@@ -25,6 +31,12 @@ vi.mock('element-plus', async (original) => ({
   ElMessage: mocks,
   ElMessageBox: { confirm: mocks.confirm },
 }))
+const LeafStub = defineComponent({
+  name: 'LocationLeafSelect',
+  props: ['modelValue', 'warehouseId', 'placeholder', 'disabled', 'clearable', 'fetchLeaves', 'loadLocation'],
+  emits: ['update:modelValue', 'change'],
+  template: '<div class="leaf-stub" />',
+})
 const free = {
   locationId: 1,
   code: 'INK-A1',
@@ -63,6 +75,7 @@ function render(component: any, props = {}) {
       stubs: {
         AppDialog: { template: '<section><slot/><slot name="footer"/></section>' },
         ElTableColumn: { template: '<span />' },
+        LocationLeafSelect: LeafStub,
       },
     },
   })
@@ -72,9 +85,15 @@ function render(component: any, props = {}) {
 const state = (w: ReturnType<typeof shallowMount>) => (w.vm as any).$.setupState
 beforeEach(() => {
   vi.resetAllMocks()
+  mocks.warehouse.mockResolvedValue({ data: 3 })
   mocks.list.mockResolvedValue({
     data: { records: [free, occupied, disabled], total: 3, freeCount: 1 },
   })
+  mocks.detail.mockImplementation((id: number) =>
+    Promise.resolve({ data: id === 1 ? free : id === 2 ? occupied : null })
+  )
+  mocks.registerLeaves.mockResolvedValue({ data: [] })
+  mocks.registerLeaf.mockResolvedValue({ data: null })
   mocks.legacy.mockResolvedValue({ data: [] })
   mocks.history.mockResolvedValue({ data: [] })
   mocks.create.mockResolvedValue({})
@@ -85,45 +104,73 @@ beforeEach(() => {
 })
 afterEach(() => wrappers.splice(0).forEach((w) => w.unmount()))
 describe('受控油墨位置', () => {
-  it('选择器只允许已建档启用空位，任意字符串/停用/已占用均不能选', async () => {
+  it('选择器基于 LocationLeafSelect 锁定 WH-INK，只返回启用末级空闲油墨位并回传 location_id', async () => {
     const w = render(Picker)
     await flushPromises()
-    const select = w.findComponent({ name: 'ElSelect' })
-    expect(select.attributes('allow-create')).toBeUndefined()
+    expect(mocks.warehouse).toHaveBeenCalled()
+    const leaf = w.findComponent(LeafStub)
+    expect(leaf.props('warehouseId')).toBe(3)
+    const result = await state(w).fetchLeaves(3, '', 50)
     expect(mocks.list).toHaveBeenCalledWith({ keyword: undefined, availableOnly: true })
-    for (const value of ['任意字符串', occupied.code, disabled.code])
-      select.vm.$emit('update:modelValue', value)
-    expect(w.emitted('update:modelValue')).toBeUndefined()
-    select.vm.$emit('update:modelValue', free.code)
-    expect(w.emitted('update:modelValue')).toEqual([[free.code]])
-    expect(state(w).options).toEqual([free])
+    expect(result.data).toEqual([
+      { locationId: 1, locationCode: 'INK-A1', locationName: '第一位', status: '0' },
+    ])
+    leaf.vm.$emit('update:modelValue', '1')
+    expect(w.emitted('update:modelValue')).toEqual([['1']])
   })
-  it('编辑时原位置只读回显，不得修改', async () => {
-    const w = render(Picker, { modelValue: '历史位置', disabled: true })
+  it('编辑态回显当前 location_id 且不再加载可选项', async () => {
+    const w = render(Picker, { modelValue: 2, disabled: true })
     await flushPromises()
-    expect(mocks.list).not.toHaveBeenCalled()
-    w.findComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', free.code)
+    const leaf = w.findComponent(LeafStub)
+    expect(leaf.props('warehouseId')).toBeNull()
+    const loaded = await state(w).loadLocation(1)
+    expect(loaded.data).toMatchObject({ locationId: 1, locationCode: 'INK-A1' })
+    leaf.vm.$emit('update:modelValue', '3')
     expect(w.emitted('update:modelValue')).toBeUndefined()
-    expect(w.findComponent({ name: 'ElOption' }).props('label')).toBe('历史位置')
   })
-  it('选择器失败时清空选项且拒绝旧选项，重新展开可刷新', async () => {
-    const w = render(Picker)
+  it('油墨库位登记只选 WH-INK 末级库位，保存只提交 locationId 与区域', async () => {
+    const w = render(Panel)
     await flushPromises()
-    mocks.list.mockRejectedValueOnce(new Error('断网'))
-    await state(w).search()
-    expect(state(w).options).toEqual([])
-    w.findComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', free.code)
-    expect(w.emitted('update:modelValue')).toBeUndefined()
-    w.findComponent({ name: 'ElSelect' }).vm.$emit('visible-change', true)
+    const s = state(w)
+    s.edit()
     await flushPromises()
-    expect(state(w).options).toEqual([free])
+    expect(s.editing).toBe(true)
+    expect(mocks.warehouse).toHaveBeenCalled()
+    const leaf = w.findComponent(LeafStub)
+    expect(leaf.exists()).toBe(true)
+    leaf.vm.$emit('update:modelValue', '1')
+    leaf.vm.$emit('change', {
+      locationId: 1,
+      locationCode: 'KA-R01L01B01',
+      locationName: 'A区-01架-01层-01格',
+    })
+    await nextTick()
+    expect(s.form.area).toBe('A区')
+    await s.save()
+    expect(mocks.create).toHaveBeenCalledWith({ locationId: 1, area: 'A区' })
+    expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('code')
+    expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('name')
   })
-  it('库存页签与位置页签并列，007 库存页独立接入且默认展示', () => {
-    const w = render(Stock)
-    expect(w.findComponent(Panel).exists()).toBe(true)
-    expect(w.findComponent(StockPanel).exists()).toBe(true)
-    expect(w.findAllComponents({ name: 'ElTabPane' })).toHaveLength(2)
-    expect((w.vm as any).$.setupState.tab).toBe('stock')
+  it('编辑已有油墨位只改区域，编码名称跟随库位主数据', async () => {
+    const w = render(Panel)
+    await flushPromises()
+    const s = state(w)
+    s.edit(free)
+    expect(s.form.code).toBe('INK-A1')
+    expect(s.form.name).toBe('第一位')
+    s.form.area = ' B区 '
+    await s.save()
+    expect(mocks.update).toHaveBeenCalledWith('INK-A1', { area: 'B区' })
+    expect(mocks.create).not.toHaveBeenCalled()
+  })
+  it('库存页只保留库存签，独立油墨库位页承载位置面板', async () => {
+    const stock = render(Stock)
+    expect(stock.findComponent(Panel).exists()).toBe(false)
+    expect(stock.findComponent(StockPanel).exists()).toBe(true)
+    expect(stock.findAllComponents({ name: 'ElTabPane' })).toHaveLength(1)
+    expect(stock.findComponent({ name: 'ElTabPane' }).props('label')).toBe('库存')
+    const page = render(LocationPage)
+    expect(page.findComponent(Panel).exists()).toBe(true)
   })
   it('位置页显示占用、空位计数并可筛选空位', async () => {
     const w = render(Panel)
@@ -133,26 +180,20 @@ describe('受控油墨位置', () => {
     expect(s.rows[1]).toMatchObject({ batchId: 7, colorNo: 'C1', remainingGrams: 12 })
     s.onlyFree = true
     expect(s.displayRows).toEqual([free])
-    s.edit()
-    Object.assign(s.form, { code: 'INK-B1', name: 'B1位', area: 'B区' })
-    await s.save()
-    expect(mocks.create).toHaveBeenCalledWith({ code: 'INK-B1', name: 'B1位', area: 'B区' })
-    s.edit(free)
-    s.form.name = '更名'
-    await s.save()
-    expect(mocks.update).toHaveBeenCalledWith(free.code, expect.objectContaining({ name: '更名' }))
+    await s.fetchCandidates(3, 'A', 20)
+    expect(mocks.registerLeaves).toHaveBeenCalledWith('A', 20)
   })
-  it('移库只传目标、原版本和原因，既不新建批次也不提交重量/色号', async () => {
+  it('移库只传目标 location_id、原版本和原因，既不新建批次也不提交重量/色号', async () => {
     const w = render(Panel)
     await flushPromises()
     const s = state(w)
     s.openMove(occupied)
     await s.move()
     expect(mocks.move).not.toHaveBeenCalled()
-    Object.assign(s.moveForm, { toCode: free.code, reason: '  清理柜位  ' })
+    Object.assign(s.moveForm, { toLocationId: String(free.locationId), reason: '  清理柜位  ' })
     await s.move()
     expect(mocks.move).toHaveBeenCalledWith(7, {
-      toCode: free.code,
+      toLocationId: 1,
       expectedRevision: 3,
       reason: '清理柜位',
     })
@@ -160,17 +201,17 @@ describe('受控油墨位置', () => {
     expect(mocks.update).not.toHaveBeenCalled()
     expect(s.moving).toBe(false)
   })
-  it('旧文本归类使用原批次和版本，移库失败保留表单，空位历史可查', async () => {
+  it('旧文本归类使用原批次与版本，移库失败保留表单，空位历史可查', async () => {
     const w = render(Panel)
     await flushPromises()
     const s = state(w)
     s.openLegacy({ batchId: 9, batchNo: 'OLD', legacyText: '柜第二层', revision: 5 })
-    s.moveForm.toCode = free.code
+    s.moveForm.toLocationId = String(free.locationId)
     mocks.move.mockRejectedValueOnce(new Error('位置被占用'))
     await s.move()
     expect(s.moving).toBe(true)
     expect(mocks.move).toHaveBeenCalledWith(9, {
-      toCode: free.code,
+      toLocationId: 1,
       expectedRevision: 5,
       reason: '旧文本位置归类',
     })

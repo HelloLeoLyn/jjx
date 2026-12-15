@@ -1,5 +1,6 @@
 import request from '@/utils/request'
 import type { R } from '@/types'
+import type { LocationLeafOption } from '@/types/inventory/location'
 
 export interface InkLocation {
   locationId: number
@@ -17,11 +18,12 @@ export interface InkLocation {
   remainingGrams?: number
   revision?: number
 }
-export interface InkLocationInput {
-  code: string
-  name: string
-  area: string
-  parentId?: number
+export interface InkLocationRegisterInput {
+  locationId: number
+  area?: string
+}
+export interface InkLocationAreaInput {
+  area?: string
 }
 export interface InkLocationMove {
   moveId: number
@@ -42,13 +44,27 @@ const base = '/engineering/printing/ink-locations'
 export const inkLocationApi = {
   list: (params: { keyword?: string; availableOnly?: boolean } = {}) =>
     request.get<R<{ records: InkLocation[]; total: number; freeCount: number }>>(base, { params }),
-  create: (input: InkLocationInput) => request.post<R<number>>(base, input),
-  update: (code: string, input: InkLocationInput) =>
+  /** 已登记油墨位详情（位置选择器回显） */
+  detail: (locationId: number) => request.get<R<InkLocation | null>>(`${base}/${locationId}`),
+  /** 油墨仓 WH-INK 的仓库ID；选择器锁定油墨仓 */
+  warehouse: () => request.get<R<number>>(`${base}/warehouse`),
+  /** 新增油墨位候选：WH-INK 现有启用末级、尚未登记为油墨位的库位 */
+  registerLeaves: (keyword = '', limit = 50) =>
+    request.get<R<LocationLeafOption[]>>(`${base}/register-leaves`, {
+      params: { keyword: keyword || undefined, limit },
+    }),
+  /** 新增油墨位：已选库位回显 */
+  registerLeaf: (locationId: number) =>
+    request.get<R<LocationLeafOption | null>>(`${base}/register-leaves/${locationId}`),
+  create: (input: InkLocationRegisterInput) => request.post<R<number>>(base, input),
+  update: (code: string, input: InkLocationAreaInput) =>
     request.put<R<void>>(`${base}/${encodeURIComponent(code)}`, input),
   status: (code: string, enabled: boolean) =>
     request.put<R<void>>(`${base}/${encodeURIComponent(code)}/status`, { enabled }),
-  move: (batchId: number, input: { toCode: string; expectedRevision: number; reason: string }) =>
-    request.post<R<void>>(`${base}/batches/${batchId}/moves`, input),
+  move: (
+    batchId: number,
+    input: { toLocationId: number; expectedRevision: number; reason: string }
+  ) => request.post<R<void>>(`${base}/batches/${batchId}/moves`, input),
   history: (code: string) =>
     request.get<R<InkLocationMove[]>>(`${base}/${encodeURIComponent(code)}/moves`),
   legacy: () => request.get<R<LegacyInkLocation[]>>(`${base}/legacy`),

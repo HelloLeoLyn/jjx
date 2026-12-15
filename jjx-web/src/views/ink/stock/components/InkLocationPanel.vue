@@ -1,6 +1,6 @@
 <template>
   <el-alert
-    title="位置复用油墨仓档案，每位容量为1个可用批次。换位请移库，移库保留原批次及色号结存。"
+    title="油墨位从油墨仓 WH-INK 现有末级库位登记，每位容量为1个可用批次。换位请移库，移库保留原批次及色号结存。"
     type="info"
     :closable="false"
   />
@@ -13,7 +13,7 @@
     />
     <el-checkbox v-model="onlyFree">只看启用空位</el-checkbox>
     <el-button @click="load">刷新</el-button>
-    <el-button v-hasPermi="['ink:edit']" type="primary" @click="edit()">新增位置</el-button>
+    <el-button v-hasPermi="['ink:edit']" type="primary" @click="edit()">登记油墨位</el-button>
     <el-tag>启用空位 {{ freeCount }} / 位置 {{ rows.length }}</el-tag>
   </div>
   <el-alert v-if="error" :title="error" type="error" :closable="false" />
@@ -78,21 +78,38 @@
   </el-table>
   <AppDialog
     v-model="editing"
-    :title="editingCode ? '编辑位置' : '新增位置'"
-    width="500px"
+    :title="editingCode ? '编辑油墨位' : '登记油墨位'"
+    width="560px"
     :close-on-click-modal="false"
   >
     <el-form label-width="90px">
-      <el-form-item label="编码" required
-        ><el-input v-model="form.code" :disabled="!!editingCode" maxlength="50"
-      /></el-form-item>
-      <el-form-item label="位置名称" required
-        ><el-input v-model="form.name" maxlength="100"
-      /></el-form-item>
-      <el-form-item label="区域" required
-        ><el-input v-model="form.area" maxlength="100"
-      /></el-form-item>
+      <el-form-item label="库位" required>
+        <LocationLeafSelect
+          v-if="!editingCode"
+          v-model="form.locationId"
+          :warehouse-id="warehouseId"
+          :disabled="!warehouseId"
+          :fetch-leaves="fetchCandidates"
+          :load-location="loadCandidate"
+          placeholder="搜索 WH-INK 启用末级库位（名称或编码）"
+          @change="onLocationChange"
+        />
+        <el-input v-else :model-value="form.code + ' · ' + form.name" disabled />
+      </el-form-item>
+      <template v-if="editingCode">
+        <el-form-item label="编码"><el-input :model-value="form.code" disabled /></el-form-item>
+        <el-form-item label="位置名称"><el-input :model-value="form.name" disabled /></el-form-item>
+      </template>
+      <el-form-item label="区域">
+        <el-input v-model="form.area" maxlength="100" placeholder="留空则按库位区段自动带出" />
+      </el-form-item>
       <el-form-item label="容量">1 个可用批次</el-form-item>
+      <el-alert
+        v-if="!editingCode"
+        type="info"
+        :closable="false"
+        title="编码/名称跟随 WH-INK 库位主数据；如需新建库位，请到仓库库位维护或批量生成。"
+      />
     </el-form>
     <template #footer
       ><el-button :disabled="busy" @click="editing = false">取消</el-button
@@ -110,7 +127,7 @@
       <el-form-item label="批次">{{ movingBatch?.batchNo }}</el-form-item>
       <el-form-item label="原位置">{{ movingBatch?.fromCode }}</el-form-item>
       <el-form-item label="目标空位" required
-        ><InkLocationPicker v-if="moving" v-model="moveForm.toCode"
+        ><InkLocationPicker v-if="moving" v-model="moveForm.toLocationId"
       /></el-form-item>
       <el-form-item label="原因" required
         ><el-input v-model="moveForm.reason" type="textarea" maxlength="300"
@@ -146,6 +163,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
+import LocationLeafSelect from '@/components/inventory/LocationLeafSelect.vue'
 import { LocationStatusEnum } from '@/enums/inventory/LocationEnum'
 import {
   inkLocationApi,
@@ -153,6 +171,7 @@ import {
   type InkLocationMove,
   type LegacyInkLocation,
 } from '@/api/engineering/inkLocation'
+import type { LocationLeafOption } from '@/types/inventory/location'
 import InkLocationPicker from './InkLocationPicker.vue'
 const keyword = ref(''),
   onlyFree = ref(false),
@@ -164,13 +183,22 @@ const loading = ref(false),
   error = ref(''),
   editing = ref(false),
   editingCode = ref('')
-const form = reactive({ code: '', name: '', area: '' })
+const warehouseId = ref<number | null>(null)
+const form = reactive<{ locationId: string | undefined; code: string; name: string; area: string }>({
+  locationId: '',
+  code: '',
+  name: '',
+  area: '',
+})
 const displayRows = computed(() =>
   rows.value.filter((row) => !onlyFree.value || (row.enabled && row.free))
 )
 const moving = ref(false),
   movingBatch = ref<{ batchId: number; batchNo?: string; fromCode: string; revision: number }>()
-const moveForm = reactive({ toCode: '', reason: '' })
+const moveForm = reactive<{ toLocationId: string; reason: string }>({
+  toLocationId: '',
+  reason: '',
+})
 const historyVisible = ref(false),
   historyLoading = ref(false),
   historyCode = ref(''),
@@ -197,26 +225,58 @@ async function load() {
     if (current === generation) loading.value = false
   }
 }
+async function ensureWarehouse() {
+  if (warehouseId.value) return
+  try {
+    const result = await inkLocationApi.warehouse()
+    warehouseId.value = Number(result.data) || null
+  } catch {
+    warehouseId.value = null
+  }
+}
 function edit(row?: InkLocation) {
   if (busy.value) return
   editingCode.value = row?.code || ''
-  Object.assign(form, { code: row?.code || '', name: row?.name || '', area: row?.area || '' })
+  Object.assign(form, {
+    locationId: row ? String(row.locationId) : '',
+    code: row?.code || '',
+    name: row?.name || '',
+    area: row?.area || '',
+  })
   editing.value = true
+  if (!row) void ensureWarehouse()
+}
+function fetchCandidates(_warehouseId: number, keywordText: string, limit: number) {
+  return inkLocationApi.registerLeaves(keywordText, limit)
+}
+function loadCandidate(locationId: number) {
+  return inkLocationApi.registerLeaf(locationId)
+}
+function onLocationChange(item: LocationLeafOption | null) {
+  if (!item) {
+    form.code = ''
+    form.name = ''
+    return
+  }
+  form.code = item.locationCode || ''
+  form.name = item.locationName || ''
+  const match = /^([A-Z])区/.exec(item.locationName || '')
+  if (match && !form.area.trim()) form.area = `${match[1]}区`
 }
 async function save() {
   if (busy.value) return
-  if (!form.code.trim() || !form.name.trim() || !form.area.trim())
-    return ElMessage.warning('请填写编码、位置名称和区域')
+  if (!editingCode.value && !form.locationId)
+    return ElMessage.warning('请选择 WH-INK 启用末级库位')
   busy.value = true
   try {
-    const input = { code: form.code.trim(), name: form.name.trim(), area: form.area.trim() }
-    if (editingCode.value) await inkLocationApi.update(editingCode.value, input)
-    else await inkLocationApi.create(input)
+    const area = form.area.trim() || undefined
+    if (editingCode.value) await inkLocationApi.update(editingCode.value, { area })
+    else await inkLocationApi.create({ locationId: Number(form.locationId), area })
     editing.value = false
-    ElMessage.success('位置已保存')
+    ElMessage.success('油墨位已保存')
     await load()
   } catch (e: any) {
-    ElMessage.error(e?.message || '位置保存失败')
+    ElMessage.error(e?.message || '油墨位保存失败')
   } finally {
     busy.value = false
   }
@@ -226,7 +286,7 @@ async function toggle(row: InkLocation) {
   busy.value = true
   try {
     const enabled = row.status !== LocationStatusEnum.NORMAL.value
-    await ElMessageBox.confirm(`确定${enabled ? '启用' : '停用'}位置 ${row.code}？`, '位置档案')
+    await ElMessageBox.confirm(`确定${enabled ? '启用' : '停用'}位置 ${row.code}？`, '油墨位档案')
     await inkLocationApi.status(row.code, enabled)
     await load()
   } catch (e: any) {
@@ -243,7 +303,7 @@ function openMove(row: InkLocation) {
     fromCode: row.code,
     revision: row.revision,
   }
-  Object.assign(moveForm, { toCode: '', reason: '' })
+  Object.assign(moveForm, { toLocationId: '', reason: '' })
   moving.value = true
 }
 function openLegacy(row: LegacyInkLocation) {
@@ -254,17 +314,17 @@ function openLegacy(row: LegacyInkLocation) {
     fromCode: row.legacyText,
     revision: row.revision,
   }
-  Object.assign(moveForm, { toCode: '', reason: '旧文本位置归类' })
+  Object.assign(moveForm, { toLocationId: '', reason: '旧文本位置归类' })
   moving.value = true
 }
 async function move() {
   if (busy.value || !movingBatch.value) return
-  if (!moveForm.toCode || !moveForm.reason.trim())
+  if (!moveForm.toLocationId || !moveForm.reason.trim())
     return ElMessage.warning('请选择目标空位并填写原因')
   busy.value = true
   try {
     await inkLocationApi.move(movingBatch.value.batchId, {
-      toCode: moveForm.toCode,
+      toLocationId: Number(moveForm.toLocationId),
       expectedRevision: movingBatch.value.revision,
       reason: moveForm.reason.trim(),
     })

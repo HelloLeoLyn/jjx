@@ -6,7 +6,7 @@ import org.springframework.stereotype.Repository;
 import com.jjx.inventory.enums.StorageLocationStatusEnum;
 import java.util.*;
 
-/** 读模型：位置扩展与主数据按PK JOIN展示；跨聚合批次按有索引的tank_no批量IN装配。 */
+/** 读模型：位置扩展与主数据按PK JOIN展示；跨聚合批次按有索引的location_id批量IN装配。 */
 @Repository
 @RequiredArgsConstructor
 public class InkLocationQuery {
@@ -14,30 +14,69 @@ public class InkLocationQuery {
     public List<Map<String,Object>> list(String keyword,boolean availableOnly) {
         var warehouses=jdbc.queryForList("SELECT warehouse_id,status FROM inventory_warehouse WHERE warehouse_code='WH-INK'");
         if(warehouses.isEmpty())return List.of();long warehouse=((Number)warehouses.getFirst().get("warehouse_id")).longValue();
-        var nodes=jdbc.queryForList("SELECT location_id,parent_id,status FROM inventory_storage_location WHERE warehouse_id=?",warehouse);
-        Map<Long,Map<String,Object>> index=new HashMap<>();nodes.forEach(n->index.put(((Number)n.get("location_id")).longValue(),n));
+        boolean warehouseActive=String.valueOf(com.jjx.common.enums.StatusEnum.NORMAL.getCode()).equals(warehouses.getFirst().get("status"));
+        var nodes=nodes(warehouse);
         var rows=jdbc.queryForList("""
             SELECT l.location_id AS locationId,l.location_code AS code,l.location_name AS name,l.parent_id AS parentId,l.status,
                    p.area,p.capacity
               FROM ink_location p JOIN inventory_storage_location l ON l.location_id=p.location_id
              WHERE l.warehouse_id=? ORDER BY l.sort_order,l.location_id
             """,warehouse);
-        var codes=rows.stream().map(r->r.get("code").toString()).toList();
-        Map<String,Map<String,Object>> batches=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        if(!codes.isEmpty()) jdbc.queryForList("SELECT tank_no AS code,batch_id AS batchId,batch_no AS batchNo,color_no AS colorNo,remaining_grams AS remainingGrams,revision FROM ink_batch WHERE status=? AND tank_no IN ("+String.join(",",Collections.nCopies(codes.size(),"?"))+")",java.util.stream.Stream.concat(java.util.stream.Stream.of(InkBatchStatus.AVAILABLE.name()),codes.stream()).toArray()).forEach(b->batches.put(b.get("code").toString(),b));
+        var ids=rows.stream().map(r->((Number)r.get("locationId")).longValue()).toList();
+        Map<Long,Map<String,Object>> batches=new HashMap<>();
+        if(!ids.isEmpty()) {
+            var args=new ArrayList<Object>();args.add(InkBatchStatus.AVAILABLE.name());args.addAll(ids);
+            jdbc.queryForList("SELECT location_id AS locationId,batch_id AS batchId,batch_no AS batchNo,color_no AS colorNo,remaining_grams AS remainingGrams,revision FROM ink_batch WHERE status=? AND location_id IN ("+String.join(",",Collections.nCopies(ids.size(),"?"))+")",args.toArray())
+                    .forEach(b->batches.put(((Number)b.get("locationId")).longValue(),b));
+        }
         String kw=Objects.toString(keyword,"").trim().toUpperCase(Locale.ROOT);
         for(var row:rows) {
-            boolean active=String.valueOf(com.jjx.common.enums.StatusEnum.NORMAL.getCode()).equals(warehouses.getFirst().get("status"));
-            Long id=((Number)row.get("locationId")).longValue();var seen=new HashSet<Long>();
-            while(id!=null) {var node=index.get(id);if(node==null || !seen.add(id) || !StorageLocationStatusEnum.NORMAL.getCode().equals(node.get("status"))){active=false;break;}
-                id=node.get("parent_id")==null?null:((Number)node.get("parent_id")).longValue();}
             long locationId=((Number)row.get("locationId")).longValue();
-            boolean leaf=nodes.stream().noneMatch(n->n.get("parent_id") instanceof Number p && p.longValue()==locationId);
-            row.put("enabled",active && leaf);row.put("free",!batches.containsKey(row.get("code").toString()));
-            row.putAll(batches.getOrDefault(row.get("code").toString(),Map.of()));
+            boolean active=warehouseActive&&enabledAncestors(locationId,nodes);
+            boolean leaf=nodes.values().stream().noneMatch(n->n.get("parent_id") instanceof Number p && p.longValue()==locationId);
+            row.put("enabled",active && leaf);row.put("free",!batches.containsKey(locationId));
+            row.putAll(batches.getOrDefault(locationId,Map.of()));
         }
         return rows.stream().filter(r->!availableOnly || Boolean.TRUE.equals(r.get("enabled")) && Boolean.TRUE.equals(r.get("free")))
                 .filter(r->kw.isBlank() || List.of("code","name","area","batchNo","colorNo").stream().anyMatch(k->Objects.toString(r.get(k),"").toUpperCase(Locale.ROOT).contains(kw))).toList();
+    }
+    /** 选择器回显：返回已登记油墨位（含区域/占用等展示字段）。 */
+    public Map<String,Object> detail(long locationId) {
+        return list(null,false).stream().filter(r->r.get("locationId") instanceof Number id && id.longValue()==locationId).findFirst().orElse(null);
+    }
+    /** 新增油墨位：WH-INK 复用现有末级库位，排除已登记为油墨位的行。 */
+    public List<Map<String,Object>> candidateLeaves(String keyword,Integer limit) {
+        var warehouses=jdbc.queryForList("SELECT warehouse_id,status FROM inventory_warehouse WHERE warehouse_code='WH-INK'");
+        if(warehouses.isEmpty() || !String.valueOf(com.jjx.common.enums.StatusEnum.NORMAL.getCode()).equals(warehouses.getFirst().get("status")))
+            return List.of();
+        long warehouse=((Number)warehouses.getFirst().get("warehouse_id")).longValue();
+        var nodes=nodes(warehouse);
+        var parentIds=new HashSet<Long>();
+        nodes.values().forEach(n->{if(n.get("parent_id") instanceof Number p) parentIds.add(p.longValue());});
+        var registered=new HashSet<Long>(jdbc.queryForList("SELECT location_id FROM ink_location",Long.class));
+        int size=limit==null?50:Math.max(1,Math.min(limit,200));
+        String text=Objects.toString(keyword,"").trim();
+        String needle=text.isEmpty()?null:text.toLowerCase(Locale.ROOT);
+        var result=new ArrayList<Map<String,Object>>();
+        for(var node:nodes.values()) {
+            long id=((Number)node.get("location_id")).longValue();
+            if(!StorageLocationStatusEnum.NORMAL.getCode().equals(node.get("status")) || parentIds.contains(id) || registered.contains(id)) continue;
+            if(!enabledAncestors(id,nodes)) continue;
+            String code=Objects.toString(node.get("location_code"),""),name=Objects.toString(node.get("location_name"),"");
+            if(needle!=null && !code.toLowerCase(Locale.ROOT).contains(needle) && !name.toLowerCase(Locale.ROOT).contains(needle)) continue;
+            result.add(ref(id,code,name));
+            if(result.size()>=size) break;
+        }
+        return result;
+    }
+    /** 已选库位回显（仅 WH-INK 内，不限是否已登记）。 */
+    public Map<String,Object> leaf(long locationId) {
+        var rows=jdbc.queryForList("""
+            SELECT l.location_id AS locationId,l.location_code AS locationCode,l.location_name AS locationName,l.status
+              FROM inventory_storage_location l JOIN inventory_warehouse w ON w.warehouse_id=l.warehouse_id AND w.warehouse_code='WH-INK'
+             WHERE l.location_id=?
+            """,locationId);
+        return rows.isEmpty()?null:rows.getFirst();
     }
     public List<Map<String,Object>> history(long batchId) {
         return jdbc.queryForList("SELECT move_id AS moveId,batch_id AS batchId,from_code AS fromCode,to_code AS toCode,operator,reason,move_time AS moveTime FROM ink_location_move WHERE batch_id=? ORDER BY move_id DESC LIMIT 200",batchId);
@@ -48,5 +87,26 @@ public class InkLocationQuery {
     }
     public List<Map<String,Object>> legacy() {
         return jdbc.queryForList("SELECT b.batch_id AS batchId,b.batch_no AS batchNo,b.tank_no AS legacyText,b.status,b.revision FROM ink_batch b WHERE NOT EXISTS (SELECT 1 FROM inventory_storage_location l JOIN ink_location p ON p.location_id=l.location_id WHERE l.location_code=b.tank_no) ORDER BY b.batch_id LIMIT 200");
+    }
+    private Map<Long,Map<String,Object>> nodes(long warehouse) {
+        var result=new LinkedHashMap<Long,Map<String,Object>>();
+        jdbc.queryForList("SELECT location_id,parent_id,location_code,location_name,status FROM inventory_storage_location WHERE warehouse_id=? ORDER BY sort_order,location_id",warehouse)
+                .forEach(node->result.put(((Number)node.get("location_id")).longValue(),node));
+        return result;
+    }
+    private static boolean enabledAncestors(long locationId,Map<Long,Map<String,Object>> index) {
+        var visited=new HashSet<Long>();Long id=locationId;
+        while(id!=null) {
+            if(!visited.add(id)) return false;
+            var node=index.get(id);
+            if(node==null || !StorageLocationStatusEnum.NORMAL.getCode().equals(node.get("status"))) return false;
+            id=node.get("parent_id") instanceof Number parent?parent.longValue():null;
+        }
+        return true;
+    }
+    private static Map<String,Object> ref(long id,String code,String name) {
+        var value=new LinkedHashMap<String,Object>();
+        value.put("locationId",id);value.put("locationCode",code);value.put("locationName",name);value.put("status",StorageLocationStatusEnum.NORMAL.getCode());
+        return value;
     }
 }

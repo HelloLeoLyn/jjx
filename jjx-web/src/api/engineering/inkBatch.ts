@@ -6,7 +6,8 @@ export interface InkMaterialInput { materialId?: number; name: string; weight: n
 export interface InkMaterial extends InkMaterialInput { percentage?: number }
 export interface InkBatch {
   batchId: number; revision: number; /** 调配单号 INK-yyMM-####，创建时生成、只读 */ batchNo?: string
-  tankNo: string; colorNo: string; colorSample: string; colorSampleNote?: string
+  tankNo: string; /** 油墨位置权威引用（inventory_storage_location.location_id） */ locationId?: number | null
+  colorNo: string; colorSample: string; colorSampleNote?: string
   machineType: string; /** 旧「存放位置」，仅历史 content_json 可能返回；新记录不再写入 */ location?: string | null
   solvent: string; worker: string; mixedDate: string; remainingGrams: number
   productId?: number | null; productName?: string | null
@@ -16,19 +17,27 @@ export interface InkBatch {
   /** 计划调墨量(g)，只存 content_json；老数据为空。 */
   plannedGrams?: number | null
   status: string; totalGrams?: number; materials: InkMaterial[]
-  history?: { by: string; at: string; reason: string; before?: Record<string, unknown>; after: Record<string, unknown> }[]
+  history?: { by: string; at: string; reason: string; before?: Record<string, unknown>; after?: Record<string, unknown> }[]
 }
 /** 显式列出写入字段，详情新增展示字段不会自动成为保存参数。 */
 export type InkBatchSave = Pick<InkBatch,
   'tankNo' | 'colorNo' | 'colorSample' | 'colorSampleNote' | 'machineType' | 'productId' |
   'sourceType' | 'sourceId' | 'sourceNo' | 'sourceProcess' | 'solvent' | 'worker' |
   'mixedDate' | 'remainingGrams' | 'status' | 'purpose' | 'plannedGrams'
-> & { materials: InkMaterialInput[]; expectedRevision?: number; reason?: string }
+> & { locationId?: number | string | null; materials: InkMaterialInput[]; expectedRevision?: number; reason?: string }
+
+/** 位置选择器回传字符串 location_id，提交边界统一转数字。 */
+function locationIdOf(value: number | string | null | undefined): number | undefined {
+  if (value === null || value === undefined || value === '') return undefined
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
 
 /** 在唯一提交边界组装命令，不修改仍用于展示的详情/表单（dev-20261212-009）。 */
 function saveCommand(value: InkBatchSave): InkBatchSave {
   return {
     tankNo: value.tankNo,
+    locationId: locationIdOf(value.locationId),
     colorNo: value.colorNo,
     colorSample: value.colorSample,
     colorSampleNote: value.colorSampleNote,

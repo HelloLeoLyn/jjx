@@ -55,7 +55,7 @@ function pick(w: ReturnType<typeof shallowMount>, code: string, hex?: string | n
   picker.vm.$emit('pick', { code, hex })
 }
 const validDetail = (overrides: Record<string, unknown> = {}) => ({
-  batchId: 9, revision: 3, batchNo: 'INK-2612-0009', tankNo: 'T1', colorNo: 'C1', colorSample: '', machineType: '',
+  batchId: 9, revision: 3, batchNo: 'INK-2612-0009', tankNo: 'T1', locationId: 1, colorNo: 'C1', colorSample: '', machineType: '',
   solvent: '', worker: '测试员', mixedDate: '2026-12-01', remainingGrams: 2, status: 'AVAILABLE',
   materials: [{ name: '原料一', weight: 2 }],
   ...overrides,
@@ -77,7 +77,7 @@ afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
 describe('油墨调配页面色号带出', () => {
   it.each([false, true])('详情带派生字段时编辑/复制=%s保留配方显示，并提交正确版本和来源', async copying => {
     const detail = {
-      batchId: 9, revision: 4, batchNo: 'INK-2612-0009', tankNo: 'T1', colorNo: 'RED',
+      batchId: 9, revision: 4, batchNo: 'INK-2612-0009', tankNo: 'T1', locationId: 1, colorNo: 'RED',
       colorSample: '#C8102E', colorSampleNote: '签样说明', machineType: 'A', productId: 3,
       productName: '显示名', totalGrams: 4, location: '旧位置', solvent: '溶剂说明',
       worker: '原调墨员', mixedDate: '2026-12-01', remainingGrams: 3, status: 'AVAILABLE',
@@ -95,6 +95,7 @@ describe('油墨调配页面色号带出', () => {
       expect(s.form.expectedRevision).toBeUndefined()
       expect(s.currentBatchNo).toBe('')
       s.form.tankNo = 'T2'
+      s.form.locationId = 2
     } else {
       expect(s.form.expectedRevision).toBe(4)
       s.form.reason = '修正剩余量'
@@ -108,7 +109,7 @@ describe('油墨调配页面色号带出', () => {
     })
     if (copying) {
       expect(mocks.update).not.toHaveBeenCalled()
-      expect(sent).toMatchObject({ tankNo: 'T2', worker: '张三', remainingGrams: 0 })
+      expect(sent).toMatchObject({ tankNo: 'T2', locationId: 2, worker: '张三', remainingGrams: 0 })
       expect(sent.expectedRevision).toBeUndefined()
     } else {
       expect(mocks.create).not.toHaveBeenCalled()
@@ -172,7 +173,7 @@ describe('油墨调配页面色号带出', () => {
     pick(w, 'RED', '#c8102e'); await flushPromises()
     const note = originalNote ? `${originalNote}\n客户样卡偏红` : '客户样卡偏红'
     expect(s.form.colorSample).toBe('#c8102e'); expect(s.form.colorSampleNote).toBe(note)
-    Object.assign(s.form, { tankNo: 'QA010', worker: '测试员', mixedDate: '2026-12-03', materials: [{ name: '原料一', weight: 1 }] })
+    Object.assign(s.form, { tankNo: 'QA010', locationId: 10, worker: '测试员', mixedDate: '2026-12-03', materials: [{ name: '原料一', weight: 1 }] })
     await s.save()
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ colorSample: '#c8102e', colorSampleNote: note }))
   })
@@ -206,7 +207,7 @@ describe('油墨调配页面色号带出', () => {
   it('色卡接口失败静默保留历史色样，仍可保存', async () => {
     mocks.samples.mockRejectedValue(new Error('offline'))
     const w = render(); const s = state(w); await s.open()
-    Object.assign(s.form, { colorSample: '手输文字', colorSampleNote: '原说明', tankNo: 'QA010', worker: '测试员', mixedDate: '2026-12-03', materials: [{ name: '原料一', weight: 1 }] })
+    Object.assign(s.form, { colorSample: '手输文字', colorSampleNote: '原说明', tankNo: 'QA010', locationId: 10, worker: '测试员', mixedDate: '2026-12-03', materials: [{ name: '原料一', weight: 1 }] })
     s.pickStyle({ colorNo: 'RED' }); await flushPromises(); await s.save()
     expect(mocks.message.error).not.toHaveBeenCalled()
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ colorSample: '手输文字', colorSampleNote: '原说明' }))
@@ -280,7 +281,7 @@ describe('油墨调配页面色号带出', () => {
     expect(s.form.plannedGrams).toBe(12.5)
     expect(w.find('.mix-tip').exists()).toBe(true)
     Object.assign(s.form, {
-      tankNo: 'QA010',
+      tankNo: 'QA010', locationId: 10,
       colorNo: 'RED',
       worker: '测试员',
       mixedDate: '2026-12-03',
@@ -288,7 +289,7 @@ describe('油墨调配页面色号带出', () => {
     })
     await s.save()
     expect(mocks.mixCreate).toHaveBeenCalledWith(
-      expect.objectContaining({ colorNo: 'RED', tankNo: 'QA010' }),
+      expect.objectContaining({ colorNo: 'RED', tankNo: 'QA010', locationId: 10 }),
       { requestId: 'mix-12345678', lineIds: [3, 4] }
     )
     const sent = mocks.mixCreate.mock.calls[0][0]
@@ -308,10 +309,10 @@ describe('油墨调配页面色号带出', () => {
     expect(s.mixSuggestedGrams).toBe(14)
     expect(s.form.plannedGrams).toBe(14)
     expect(w.text()).toContain('参与 2 行，建议 14.000 g')
-    Object.assign(s.form, { tankNo: 'QA010', worker: '测试员', mixedDate: '2026-12-03', materials: [{ name: '原料一', weight: 14 }] })
+    Object.assign(s.form, { tankNo: 'QA010', locationId: 10, worker: '测试员', mixedDate: '2026-12-03', materials: [{ name: '原料一', weight: 14 }] })
     await s.save()
     expect(mocks.mixCreate).toHaveBeenCalledWith(
-      expect.objectContaining({ colorNo: 'RED', tankNo: 'QA010' }),
+      expect.objectContaining({ colorNo: 'RED', tankNo: 'QA010', locationId: 10 }),
       { requestId: expect.any(String), lineIds: [3, 4] }
     )
     expect(mocks.create).not.toHaveBeenCalled()
@@ -327,7 +328,7 @@ describe('油墨调配页面色号带出', () => {
     expect(s.mixContext).toBeUndefined()
     expect(s.form.plannedGrams).toBeUndefined()
     expect(mocks.message.warning).toHaveBeenCalledWith('色号已变更，已清除所选需求；保存将按普通新建处理')
-    Object.assign(s.form, { tankNo: 'QA010', worker: '测试员', mixedDate: '2026-12-03', materials: [{ name: '原料一', weight: 1 }] })
+    Object.assign(s.form, { tankNo: 'QA010', locationId: 10, worker: '测试员', mixedDate: '2026-12-03', materials: [{ name: '原料一', weight: 1 }] })
     await s.save()
     expect(mocks.create).toHaveBeenCalled()
     expect(mocks.mixCreate).not.toHaveBeenCalled()
@@ -347,7 +348,7 @@ describe('油墨调配页面色号带出', () => {
     const s = state(w)
     await s.open()
     Object.assign(s.form, {
-      tankNo: 'QA010',
+      tankNo: 'QA010', locationId: 10,
       colorNo: 'C1',
       worker: '测试员',
       mixedDate: '2026-12-03',
@@ -357,16 +358,16 @@ describe('油墨调配页面色号带出', () => {
     expect(mocks.create).toHaveBeenCalled()
     expect(mocks.mixCreate).not.toHaveBeenCalled()
   })
-  it('油墨位置使用受控选择器，停止读取最近自由文本；保存仅携带所选位置', async () => {
+  it('油墨位置使用受控选择器，停止读取最近自由文本；保存提交所选 location_id', async () => {
     const w = render(); const s = state(w); await s.open(); await flushPromises()
     const selector = w.findComponent({ name: 'InkLocationPicker' })
     expect(selector.exists()).toBe(true)
     expect(mocks.locations).not.toHaveBeenCalled()
     expect(w.findComponent({ name: 'StorageLocationSelect' }).exists()).toBe(false)
-    selector.vm.$emit('update:modelValue', 'INK-A1')
+    selector.vm.$emit('update:modelValue', '1')
     Object.assign(s.form, { colorNo: 'C1', worker: '测试员', mixedDate: '2026-12-03', materials: [{ name: '原料一', weight: 1 }] })
     await s.save()
-    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ tankNo: 'INK-A1' }))
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ locationId: 1 }))
     expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('location')
   })
   it('详情显示只读调配单号', async () => {
@@ -415,7 +416,7 @@ describe('油墨调配表单精简（dev-20261213-023）', () => {
   })
   it('原料空行保存被拒并提示', async () => {
     const w = render(); const s = state(w); await s.open(); await flushPromises()
-    Object.assign(s.form, { tankNo: 'QA010', colorNo: 'C1', worker: '测试员', mixedDate: '2026-12-03' })
+    Object.assign(s.form, { tankNo: 'QA010', locationId: 10, colorNo: 'C1', worker: '测试员', mixedDate: '2026-12-03' })
     await s.save()
     expect(mocks.create).not.toHaveBeenCalled()
     expect(mocks.message.warning).toHaveBeenCalledWith('原料明细不能为空：请填写每条原料的名称和重量（g）')
@@ -461,7 +462,7 @@ describe('油墨调配表单精简（dev-20261213-023）', () => {
   })
   it('普通新建保存按钮旁只显示入库量，并提交用途与计划调墨量', async () => {
     const w = render(); const s = state(w); await s.open(); await flushPromises()
-    Object.assign(s.form, { tankNo: 'QA010', colorNo: 'C1', worker: '测试员', mixedDate: '2026-12-03', purpose: 'TRIAL', plannedGrams: 5, materials: [{ name: '原料一', weight: 5 }] })
+    Object.assign(s.form, { tankNo: 'QA010', locationId: 10, colorNo: 'C1', worker: '测试员', mixedDate: '2026-12-03', purpose: 'TRIAL', plannedGrams: 5, materials: [{ name: '原料一', weight: 5 }] })
     await nextTick()
     expect(s.saveSummary).toBe('入库 5.000 g')
     await s.save()

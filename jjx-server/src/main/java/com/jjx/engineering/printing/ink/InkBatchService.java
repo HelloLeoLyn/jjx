@@ -32,6 +32,8 @@ public class InkBatchService {
     @Transactional(rollbackFor=Exception.class)
     public ObjectNode create(InkBatchCommands.Save input) {
         ObjectNode value=normalize(input,json.createObjectNode(),true);
+        var place=repository.requireLocation(value,true);
+        value.put("tankNo",place.code());value.put("locationId",place.id());
         try {
             // 同位置只允许一个可用批次；用完/作废的历史批次不再占用罐号。
             if(InkBatchStatus.AVAILABLE.name().equals(value.path("status").asText())
@@ -64,8 +66,12 @@ public class InkBatchService {
         if(before.status()==InkBatchStatus.VOID) throw new BusinessException("已作废调配记录不能修改，请另建新调配记录");
         if(input.reason()==null||input.reason().isBlank()) throw new BusinessException("请填写修改原因");
         ObjectNode value=normalize(input,before.content(),false);
+        var place=repository.requireLocation(value,InkBatchStatus.AVAILABLE.name().equals(value.path("status").asText()));
+        value.put("tankNo",place.code());value.put("locationId",place.id());
         value.put("batchNo",before.content().path("batchNo").asText());
-        if(!value.path("tankNo").asText().equals(before.content().path("tankNo").asText())) throw new BusinessException("换位请通过油墨库存位置页移库，保留原批次");
+        if(!value.path("tankNo").asText().equals(before.content().path("tankNo").asText())
+            || before.content().hasNonNull("locationId") && before.content().path("locationId").asLong()!=place.id())
+            throw new BusinessException("换位请通过油墨库存位置页移库，保留原批次");
         String previousColor=before.content().path("colorNo").asText(),nextColor=value.path("colorNo").asText();
         BigDecimal previousTotal=before.content().path("totalGrams").decimalValue(),nextTotal=value.path("totalGrams").decimalValue();
         if(InkBatchStatus.VOID.name().equals(value.path("status").asText())&&!previousColor.equals(nextColor))
@@ -96,7 +102,10 @@ public class InkBatchService {
     private ObjectNode normalize(InkBatchCommands.Save input,JsonNode previous,boolean creating) {
         if(input==null) throw new BusinessException("调配内容不能为空");
         ObjectNode value=json.createObjectNode();
-        value.put("tankNo",text(input.tankNo(),64,"油墨位置",true));
+        boolean hasLocationId=input.locationId()!=null;
+        if(hasLocationId && input.locationId()<=0) throw new BusinessException("油墨位置无效");
+        value.put("tankNo",text(input.tankNo(),64,"油墨位置",!hasLocationId));
+        if(hasLocationId) value.put("locationId",input.locationId());
         value.put("colorNo",color(text(input.colorNo(),100,"色号",true)));
         value.put("colorSample",text(input.colorSample(),500,"色样",false));
         // 色样拆两栏：colorSample 只存屏幕色值/图片地址；说明单独存，自动带出色值时不会冲掉说明。

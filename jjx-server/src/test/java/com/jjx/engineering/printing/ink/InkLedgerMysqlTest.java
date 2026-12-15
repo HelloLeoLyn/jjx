@@ -114,13 +114,13 @@ class InkLedgerMysqlTest {
         long id = create("T1");
         var before = colorSummary("C1");
         var locationService = new InkLocationService(new InkLocationRepository(fixture.jdbc),
-                new InkBatchRepository(fixture.jdbc, fixture.json), mock(LocationHierarchyService.class),
-                mock(InventoryStorageLocationService.class));
+                new InkBatchRepository(fixture.jdbc, fixture.json), mock(LocationHierarchyService.class));
         tx.execute(s -> {
-            locationService.move(id, new InkLocationService.Move("T2", revision(id), "调整存放位置"));
+            locationService.move(id, new InkLocationService.Move(2L, revision(id), "调整存放位置"));
             return null;
         });
         assertEquals("T2", fixture.query.detail(id).path("tankNo").asText());
+        assertEquals(2L, fixture.query.detail(id).path("locationId").asLong());
         assertEquals(0, balance(id).compareTo(new BigDecimal("3")));
         assertEquals(1, fixture.jdbc.queryForObject("SELECT COUNT(*) FROM ink_ledger WHERE batch_id=?", Integer.class, id));
         assertEquals(before.get("balanceGrams"), colorSummary("C1").get("balanceGrams"));

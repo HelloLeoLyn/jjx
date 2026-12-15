@@ -17,6 +17,7 @@ function detailForm() {
     totalGrams: 4,
     futureDisplay: '只读',
     tankNo: 'A-1',
+    locationId: 12,
     colorNo: '186 C',
     colorSample: '#C8102E',
     colorSampleNote: '签样说明',
@@ -42,6 +43,7 @@ function detailForm() {
 function expectedCommand() {
   return {
     tankNo: 'A-1',
+    locationId: 12,
     colorNo: '186 C',
     colorSample: '#C8102E',
     colorSampleNote: '签样说明',
@@ -126,5 +128,11 @@ describe('油墨调配保存请求契约', () => {
       reason: '',
     })
     expect(payload.materials[1]).toEqual({ name: '手输白墨', weight: 3 })
+  })
+
+  it('位置选择器传入字符串 location_id 时在提交边界转成数字', async () => {
+    await inkBatchApi.create({ ...detailForm(), locationId: '12' })
+    const payload = vi.mocked(request.post).mock.calls[0][1] as any
+    expect(payload).toMatchObject({ tankNo: 'A-1', locationId: 12 })
   })
 })
