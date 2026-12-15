@@ -340,7 +340,11 @@
           </el-form-item>
         </el-col>
         <el-col :span="8">
-          <el-form-item label="折扣金额(元)">
+          <el-form-item
+            label="折扣金额(元)"
+            data-validation-target="discountAmount"
+            :error="errorFor('discountAmount')"
+          >
             <el-input-number
               v-model="formData.discountAmount"
               :min="0"
@@ -439,6 +443,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
+import { firstFieldErrorMessage, toastOffset } from '@/utils/formFeedback'
 import type { FormInstance } from 'element-plus'
 import { formatCurrency } from '@/utils/format'
 import { quotationApi } from '@/api/sales/quotation'
@@ -811,13 +816,20 @@ const handleSubmit = () => {
   if (validating.value || props.saving) return
   validating.value = true
   attempted.value = true
-  formRef.value?.validate((valid) => {
+  formRef.value?.validate((valid, invalidFields) => {
     validating.value = false
-    if (issues.value.length) {
-      void locateIssue(issues.value[0])
+    const firstIssue = issues.value[0]
+    if (firstIssue || !valid) {
+      const message = firstIssue?.message || firstFieldErrorMessage(invalidFields)
+      ElMessage.error({
+        message: message ? `请检查表单：${message}` : '请检查表单填写',
+        offset: toastOffset(),
+        duration: 4000,
+        grouping: true,
+      })
+      if (firstIssue) void locateIssue(firstIssue)
       return
     }
-    if (!valid) return
     if (props.formData.quotationId !== undefined && props.formData.quotationId > 0) {
       props.formData.attachmentIds = [...uploadedAttachmentIds.value]
     }

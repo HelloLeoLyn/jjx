@@ -22,6 +22,7 @@ vi.mock('element-plus/es/components/scrollbar/style/css', () => ({}))
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises, DOMWrapper } from '@vue/test-utils'
 import { reactive, ref, nextTick } from 'vue'
+import { ElMessage } from 'element-plus'
 vi.mock('@/components/Selector/CustomerSelector.vue', () => ({ default: { template: '<input aria-label="客户" />' } }))
 vi.mock('@/components/attachment/AttachmentUpload.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('../QuotationCodeGenDialog.vue', () => ({ default: { template: '<div />' } }))
@@ -32,7 +33,7 @@ import AttachmentManager from '@/components/attachment/AttachmentManager.vue'
 const wrappers: any[] = []
 afterEach(() => { wrappers.forEach(w => w.unmount()); wrappers.length = 0; document.body.innerHTML = ''; vi.restoreAllMocks() })
 function setup(type = 1, editing = false) {
-  const form = reactive({ quotationType: type, quotationId: editing ? 10 : undefined, customerId: null as number | null, quotationDate: '', validUntil: '', currency: '', items: [{ productCode: '', productName: '', quantity: null as number | null, unitPrice: 0 }] })
+  const form = reactive({ quotationType: type, quotationId: editing ? 10 : undefined, customerId: null as number | null, quotationDate: '', validUntil: '', currency: '', discountAmount: 0, subtotalAmount: 10, taxRate: 0, taxAmount: 0, shippingFee: 0, totalAmount: 10, finalAmount: 10, items: [{ productCode: '', productName: '', quantity: null as number | null, unitPrice: 0 }] })
   const pending = ref<any[]>([{ attachmentId: 7, fileName: '图纸.pdf' }])
   const session = {
     pending, refs: ref([]), refRows: ref([]), legacyOnlyRows: ref([]), traceOnlyRows: ref([]),
@@ -53,10 +54,16 @@ async function save(wrapper: any) {
 }
 describe.each([[1, false], [1, true], [2, false], [2, true]] as const)('报价类型%s 编辑%s 完整保存校验', (type, editing) => {
   it('一次列全错误、不提交、聚焦首错；修正后清单消失且仅提交一次', async () => {
+    const errorToast = vi.spyOn(ElMessage, 'error')
     const { wrapper, form, pending } = setup(type, editing); await flushPromises()
     expect(new DOMWrapper(document.body).find('.validation-summary').exists()).toBe(false); await save(wrapper)
     expect(new DOMWrapper(document.body).findAll('.validation-summary li')).toHaveLength(9)
     expect(wrapper.emitted('submit')).toBeUndefined()
+    expect(errorToast).toHaveBeenCalledWith({
+      message: '请检查表单：请选择客户',
+      offset: Math.max(80, Math.round(window.innerHeight * 0.35)),
+      duration: 4000, grouping: true,
+    })
     expect(document.activeElement?.getAttribute('aria-label')).toBe('客户')
     expect(form.items).toHaveLength(1); expect(pending.value).toHaveLength(1)
     form.customerId = 1; form.quotationDate = '2026-12-02'; form.validUntil = '2027-01-01'; form.currency = 'CNY'
@@ -64,6 +71,52 @@ describe.each([[1, false], [1, true], [2, false], [2, true]] as const)('报价�
     await nextTick(); expect(new DOMWrapper(document.body).findAll('.validation-summary li')).toHaveLength(1)
     pending.value[0].documentType = 'DRAWING'; await nextTick()
     expect(new DOMWrapper(document.body).find('.validation-summary').exists()).toBe(false); await save(wrapper)
+    expect(wrapper.emitted('submit')).toHaveLength(1)
+  })
+  it('纯空格产品信息保存时提示并阻止提交，填写后可保存', async () => {
+    const { wrapper, form, pending } = setup(type, editing)
+    const errorToast = vi.spyOn(ElMessage, 'error')
+    Object.assign(form, { customerId: 1, quotationDate: '2026-12-02', validUntil: '2027-01-01', currency: 'CNY' })
+    Object.assign(form.items[0], { productCode: '   ', productName: '　 ', quantity: 1, unitPrice: 10 })
+    pending.value = []
+    await flushPromises(); await save(wrapper)
+    expect(wrapper.emitted('submit')).toBeUndefined()
+    expect(new DOMWrapper(document.body).findAll('.validation-summary li')).toHaveLength(2)
+    expect(errorToast).toHaveBeenLastCalledWith(expect.objectContaining({ message: '请检查表单：第1行：请选择或生成产品编码' }))
+    Object.assign(form.items[0], { productCode: ' P1 ', productName: ' 产品 ' })
+    await nextTick()
+    expect(new DOMWrapper(document.body).find('.validation-summary').exists()).toBe(false)
+    await save(wrapper)
+    expect(wrapper.emitted('submit')).toHaveLength(1)
+  })
+  it.each([10, 11])('折扣%s导致金额非正时阻止保存并定位折扣，改正后可保存', async (discount) => {
+    const { wrapper, form, pending } = setup(type, editing)
+    const errorToast = vi.spyOn(ElMessage, 'error')
+    Object.assign(form, { customerId: 1, quotationDate: '2026-12-02', validUntil: '2027-01-01', currency: 'CNY' })
+    Object.assign(form.items[0], { productCode: 'P1', productName: '产品', quantity: 1, unitPrice: 10, amount: 10 })
+    pending.value = []
+    await flushPromises()
+    const discountField = new DOMWrapper(document.body).find('[data-validation-target="discountAmount"]')
+    const input = discountField.find('input')
+    await input.setValue(discount)
+    await input.trigger('change')
+    await save(wrapper)
+    expect(form.finalAmount).toBe(10 - discount)
+    expect(wrapper.emitted('submit')).toBeUndefined()
+    expect(new DOMWrapper(document.body).findAll('.validation-summary li')).toHaveLength(1)
+    expect(discountField.classes()).toContain('is-error')
+    expect(document.activeElement).toBe(input.element)
+    expect(errorToast).toHaveBeenLastCalledWith(expect.objectContaining({
+      message: '请检查表单：折扣后最终金额必须大于0，请减少折扣金额',
+    }))
+    await new DOMWrapper(document.body).find('.validation-summary button').trigger('click')
+    expect(document.activeElement).toBe(input.element)
+    await input.setValue(9)
+    await input.trigger('change')
+    await nextTick()
+    expect(form.finalAmount).toBe(1)
+    expect(new DOMWrapper(document.body).find('.validation-summary').exists()).toBe(false)
+    await save(wrapper)
     expect(wrapper.emitted('submit')).toHaveLength(1)
   })
 })

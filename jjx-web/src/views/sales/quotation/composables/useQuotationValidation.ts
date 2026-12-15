@@ -8,7 +8,7 @@ export interface QuotationValidationIssue {
   attachmentId?: number
 }
 
-/** 只组织已有报价校验规则及其定位身份，不改变保存口径。 */
+/** 汇总报价保存预检及定位身份；金额沿用已有最终金额，不重复计算。 */
 export function useQuotationValidation(form: () => any, session: () => AttachmentSession) {
   const attempted = ref(false)
   const rules: FormRules = {
@@ -43,8 +43,8 @@ export function useQuotationValidation(form: () => any, session: () => Attachmen
       const add = (field: string, message: string) => result.push({
         key: fieldKey(item, field), message: `第${index + 1}行：${message}`,
       })
-      if (!item.productCode) add('productCode', '请选择或生成产品编码')
-      if (!item.productName) add('productName', '请填写产品名称')
+      if (!item.productCode?.trim()) add('productCode', '请选择或生成产品编码')
+      if (!item.productName?.trim()) add('productName', '请填写产品名称')
       if (item.quantity <= 0) add('quantity', '数量必须大于0')
       if (item.unitPrice <= 0) add('unitPrice', '单价必须大于0')
       const code = (item.productCode || '').trim()
@@ -53,6 +53,10 @@ export function useQuotationValidation(form: () => any, session: () => Attachmen
         else seen.set(code, index + 1)
       }
     })
+    // 提前提示已有审核/发送门禁：折扣后最终金额必须大于0。
+    if (data.discountAmount > 0 && data.finalAmount <= 0) {
+      result.push({ key: 'discountAmount', message: '折扣后最终金额必须大于0，请减少折扣金额' })
+    }
     // 与原容器的待保存附件校验一致，不引入新的锁定/上传限制。
     for (const entry of session().pending?.value || []) {
       if (entry.state !== 'binding' && !entry.documentType) result.push({
