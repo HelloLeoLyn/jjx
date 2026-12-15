@@ -288,6 +288,16 @@ function listHarness() {
   )(ref, SalesOrderStatusEnum, visible, orderId, getList, api, { confirm })
   return { ...result, visible, orderId, getList, api, confirm }
 }
+it('已审核订单提供客户回签入口，其他状态不显示', () => {
+  const h = listHarness()
+  const receipt = h.orderRowActions.find((a: any) => a.key === 'receipt')
+  expect(receipt?.permission).toBe('sales:order:confirmation:receipt:edit')
+  for (const status of SalesOrderStatusEnum.items) {
+    const row = { orderStatus: status.value }
+    expect(receipt.visible({ row })).toBe(status.value === SalesOrderStatusEnum.REVIEWED.value)
+  }
+})
+
 it('订单列表不再显示确认书工作台入口', () => {
   const h = listHarness()
   expect(h.orderRowActions.some((a: any) => a.key === 'print' || a.label === '确认书工作台')).toBe(false)

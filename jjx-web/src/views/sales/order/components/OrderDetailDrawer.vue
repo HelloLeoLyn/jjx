@@ -372,71 +372,7 @@
           />
         </el-card>
 
-        <el-dialog
-          v-model="receiptDialogVisible"
-          title="登记客户回签"
-          width="640px"
-          append-to-body
-          destroy-on-close
-        >
-          <el-form label-width="110px">
-            <el-form-item label="客户确认人" required>
-              <el-input v-model="receiptForm.confirmedBy" maxlength="100" placeholder="客户确认人" />
-            </el-form-item>
-            <el-form-item label="确认方式" required>
-              <el-input
-                v-model="receiptForm.confirmMethod"
-                maxlength="100"
-                placeholder="如签字回传或邮件确认"
-              />
-            </el-form-item>
-            <el-form-item label="确认时间" required>
-              <el-date-picker
-                v-model="receiptForm.confirmedAt"
-                type="datetime"
-                value-format="YYYY-MM-DDTHH:mm:ss"
-                placeholder="客户确认时间"
-              />
-            </el-form-item>
-            <el-form-item label="回签件" required>
-              <AttachmentUploader
-                v-if="receiptDialogVisible && props.orderId"
-                :key="`receipt-${props.orderId}`"
-                biz-type="sales_order"
-                :biz-id="props.orderId"
-                :multiple="false"
-                :accept="['.pdf', '.png', '.jpg', '.jpeg']"
-                button-text="上传客户回签件"
-                @success="onReceiptUploaded"
-              />
-              <div v-if="receiptForm.attachmentId" class="muted-line">
-                已上传回签件 #{{ receiptForm.attachmentId }}
-              </div>
-            </el-form-item>
-            <el-form-item label="确认时规范版本">
-              <div class="version-snapshot">
-                <div v-for="line in confirmationImages" :key="line.itemId">
-                  {{ line.productCode }} {{ line.productName }}：{{ line.versionNo || '无已发布版本' }}
-                </div>
-                <div v-if="!confirmationImages.length" class="muted-line">订单无产品明细</div>
-              </div>
-            </el-form-item>
-            <el-form-item label="备注">
-              <el-input v-model="receiptForm.remark" type="textarea" :rows="3" maxlength="1000" />
-            </el-form-item>
-          </el-form>
-          <template #footer>
-            <el-button @click="receiptDialogVisible = false">取消</el-button>
-            <el-button
-              type="primary"
-              :loading="receiptSubmitting"
-              :disabled="!receiptForm.attachmentId"
-              @click="submitReceipt"
-            >
-              登记客户确认
-            </el-button>
-          </template>
-        </el-dialog>
+<CustomerReceiptDialog v-model="receiptDialogVisible" :order-id="props.orderId" @success="onReceiptSaved" />
       </template>
 
       <template v-else-if="!loading">
@@ -452,9 +388,9 @@
 
 <script setup lang="ts">
 import WorkSpecVersionLink from '@/components/product/WorkSpecVersionLink.vue'
+import CustomerReceiptDialog from './CustomerReceiptDialog.vue'
 import { ref, computed, watch } from 'vue'
 import AttachmentDocList from '@/components/attachment/AttachmentDocList.vue'
-import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
 import { ElMessage } from 'element-plus'
 import { orderApi } from '@/api/sales/order'
 import { orderHandoverApi } from '@/api/sales/handover'
@@ -502,14 +438,6 @@ const retryingAsyncEvents = ref(false)
 const confirmationImages = ref<OrderConfirmationImageLine[]>([])
 const receipts = ref<CustomerReceipt[]>([])
 const receiptDialogVisible = ref(false)
-const receiptSubmitting = ref(false)
-const receiptForm = ref({
-  confirmedBy: '',
-  confirmMethod: '',
-  confirmedAt: '',
-  remark: '',
-  attachmentId: null as number | null,
-})
 
 const confirmationByItem = computed(() => {
   const map: Record<number, OrderConfirmationImageLine> = {}
@@ -577,52 +505,12 @@ function openAttachment(id: number) {
 }
 
 function openReceiptDialog() {
-  receiptForm.value = {
-    confirmedBy: '',
-    confirmMethod: '',
-    confirmedAt: '',
-    remark: '',
-    attachmentId: null,
-  }
   receiptDialogVisible.value = true
 }
 
-function onReceiptUploaded(id: number) {
-  receiptForm.value.attachmentId = Number(id)
-}
-
-async function submitReceipt() {
-  if (!receiptForm.value.attachmentId) {
-    ElMessage.warning('请先上传客户回签件')
-    return
-  }
-  if (
-    !receiptForm.value.confirmedBy.trim() ||
-    !receiptForm.value.confirmMethod.trim() ||
-    !receiptForm.value.confirmedAt
-  ) {
-    ElMessage.warning('请填写客户确认人、确认方式和确认时间')
-    return
-  }
-  receiptSubmitting.value = true
-  try {
-    await customerReceiptApi.confirm(props.orderId, {
-      confirmMethod: receiptForm.value.confirmMethod.trim(),
-      confirmedBy: receiptForm.value.confirmedBy.trim(),
-      confirmedAt: receiptForm.value.confirmedAt,
-      remark: receiptForm.value.remark.trim(),
-      attachmentId: receiptForm.value.attachmentId,
-    })
-    ElMessage.success('客户回签已登记，订单已确认')
-    receiptDialogVisible.value = false
-    emit('success')
-    await fetchOrderDetail()
-  } catch (error) {
-    console.error('登记客户回签失败', error)
-    ElMessage.error('登记客户回签失败')
-  } finally {
-    receiptSubmitting.value = false
-  }
+function onReceiptSaved() {
+  emit('success')
+  fetchOrderDetail()
 }
 
 // 计算总数量

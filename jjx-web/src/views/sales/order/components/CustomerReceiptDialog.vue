@@ -1,0 +1,152 @@
+<template>
+  <el-dialog v-model="visible" title="登记客户回签" width="640px" append-to-body destroy-on-close>
+    <el-form label-width="110px">
+      <el-form-item label="客户确认人" required>
+        <el-input v-model="form.confirmedBy" maxlength="100" placeholder="客户确认人" />
+      </el-form-item>
+      <el-form-item label="确认方式" required>
+        <el-input v-model="form.confirmMethod" maxlength="100" placeholder="如签字回传或邮件确认" />
+      </el-form-item>
+      <el-form-item label="确认时间" required>
+        <el-date-picker
+          v-model="form.confirmedAt"
+          type="datetime"
+          value-format="YYYY-MM-DDTHH:mm:ss"
+          placeholder="客户确认时间"
+        />
+      </el-form-item>
+      <el-form-item label="回签件" required>
+        <AttachmentUploader
+          v-if="visible && orderId"
+          :key="`receipt-${orderId}`"
+          biz-type="sales_order"
+          :biz-id="orderId"
+          :multiple="false"
+          :accept="['.pdf', '.png', '.jpg', '.jpeg']"
+          button-text="上传客户回签件"
+          @success="onReceiptUploaded"
+        />
+        <div v-if="form.attachmentId" class="muted-line">已上传回签件 #{{ form.attachmentId }}</div>
+      </el-form-item>
+      <el-form-item label="确认时规范版本">
+        <div class="version-snapshot">
+          <div v-for="line in confirmationImages" :key="line.itemId">
+            {{ line.productCode }} {{ line.productName }}：{{ line.versionNo || '无已发布版本' }}
+          </div>
+          <div v-if="!confirmationImages.length" class="muted-line">订单无产品明细</div>
+        </div>
+      </el-form-item>
+      <el-form-item label="备注">
+        <el-input v-model="form.remark" type="textarea" :rows="3" maxlength="1000" />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="visible = false">取消</el-button>
+      <el-button type="primary" :loading="submitting" :disabled="!form.attachmentId" @click="submit">
+        登记客户确认
+      </el-button>
+    </template>
+  </el-dialog>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
+import { customerReceiptApi, type OrderConfirmationImageLine } from '@/api/sales/customerReceipt'
+
+const props = defineProps<{ modelValue: boolean; orderId: number }>()
+const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void; (e: 'success'): void }>()
+
+const visible = computed({
+  get: () => props.modelValue,
+  set: (value) => emit('update:modelValue', value),
+})
+const submitting = ref(false)
+const confirmationImages = ref<OrderConfirmationImageLine[]>([])
+const form = ref({
+  confirmedBy: '',
+  confirmMethod: '',
+  confirmedAt: '',
+  remark: '',
+  attachmentId: null as number | null,
+})
+
+function resetForm() {
+  form.value = { confirmedBy: '', confirmMethod: '', confirmedAt: '', remark: '', attachmentId: null }
+}
+
+function onReceiptUploaded(id: number | string) {
+  form.value.attachmentId = Number(id)
+}
+
+async function loadVersions() {
+  if (!props.orderId) {
+    confirmationImages.value = []
+    return
+  }
+  try {
+    const res = await customerReceiptApi.images(props.orderId)
+    confirmationImages.value = res?.data ?? []
+  } catch (error) {
+    console.warn('读取确认图版本失败', error)
+    confirmationImages.value = []
+  }
+}
+
+async function submit() {
+  if (submitting.value) return
+  if (!form.value.attachmentId) {
+    ElMessage.warning('请先上传客户回签件')
+    return
+  }
+  if (!form.value.confirmedBy.trim() || !form.value.confirmMethod.trim() || !form.value.confirmedAt) {
+    ElMessage.warning('请填写客户确认人、确认方式和确认时间')
+    return
+  }
+  submitting.value = true
+  try {
+    await customerReceiptApi.confirm(props.orderId, {
+      confirmMethod: form.value.confirmMethod.trim(),
+      confirmedBy: form.value.confirmedBy.trim(),
+      confirmedAt: form.value.confirmedAt,
+      remark: form.value.remark.trim(),
+      attachmentId: form.value.attachmentId,
+    })
+    ElMessage.success('客户回签已登记，订单已确认')
+    visible.value = false
+    emit('success')
+  } catch (error) {
+    console.error('登记客户回签失败', error)
+    ElMessage.error('登记客户回签失败')
+  } finally {
+    submitting.value = false
+  }
+}
+
+watch(
+  () => props.modelValue,
+  (open) => {
+    if (open) {
+      resetForm()
+      loadVersions()
+    }
+  },
+  { immediate: true },
+)
+
+defineExpose({ form, confirmationImages, submitting, submit })
+</script>
+
+<style scoped>
+.muted-line {
+  color: #909399;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.version-snapshot {
+  color: #606266;
+  font-size: 13px;
+  line-height: 1.8;
+}
+</style>

@@ -278,6 +278,12 @@
       </template>
     </el-dialog>
 
+    <CustomerReceiptDialog
+      v-model="receiptDialogVisible"
+      :order-id="receiptOrderId"
+      @success="getList"
+    />
+
     <!-- 验证对话框 -->
     <ValidationDialog
       v-model="validationDialogVisible"
@@ -325,6 +331,7 @@ import {
   type AttachmentSaveResult,
 } from '@/composables/useAttachmentSession'
 import ValidationDialog from './components/ValidationDialog.vue'
+import CustomerReceiptDialog from './components/CustomerReceiptDialog.vue'
 import ShortageCheckDialog from './components/ShortageCheckDialog.vue'
 import type { SalesOrderProductVO, SalesOrderQueryDTO, SalesOrderVO } from '@/types/sales/order'
 import { SalesOrderStatusEnum, PaymentStatusEnum, ProdStatusEnum } from '@/enums/sales/OrderEnum'
@@ -358,6 +365,12 @@ const orderRowActions: TableAction<any>[] = [
     permission: 'sales:order:approve',
     visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.REVIEWING.value),
     disabled: () => reviewDialogVisible.value || startingReviewIds.value.size > 0,
+  },
+  {
+    key: 'receipt',
+    label: '客户回签',
+    permission: 'sales:order:confirmation:receipt:edit',
+    visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.REVIEWED.value),
   },
   {
     key: 'resubmit',
@@ -470,6 +483,7 @@ const handleOrderRowAction = (key: string, row: any) => {
     printReview: () => handleReviewPrint(row, 47),
     printChangeReview: () => handleReviewPrint(row, 53),
     resubmit: () => void handleResubmit(row),
+    receipt: () => handleReceipt(row),
     shortage: () => handleRecheckShortage(row),
     proof: () => openConfirmAttachment(row),
     delivery: () =>
@@ -517,6 +531,8 @@ const currentOrderNo = ref('')
 // 验证相关
 const validationDialogVisible = ref(false)
 const validationMode = ref<'submit' | 'resubmit'>('submit')
+const receiptDialogVisible = ref(false)
+const receiptOrderId = ref(0)
 // 表格数据
 const orderList = ref<any[]>([])
 
@@ -705,6 +721,12 @@ const handleResubmit = (row: any) => {
   currentOrderId.value = row.orderId
   currentOrderNo.value = row.orderNo
   validationDialogVisible.value = true
+}
+
+// 客户回签（列表行操作与详情抽屉共用同一弹窗）
+const handleReceipt = (row: any) => {
+  receiptOrderId.value = row.orderId
+  receiptDialogVisible.value = true
 }
 
 // 确认凭证附件（截图/文件查看与补充）
