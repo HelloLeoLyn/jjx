@@ -7,7 +7,7 @@
             :src="row.image"
             :preview-src-list="[row.image]"
             preview-teleported
-            fit="cover"
+            fit="contain"
             class="style-thumb"
           />
         </div>
