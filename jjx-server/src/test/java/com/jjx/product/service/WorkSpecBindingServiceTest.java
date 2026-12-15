@@ -26,12 +26,15 @@ class WorkSpecBindingServiceTest {
         ProductionOrder order = new ProductionOrder(); order.setOrderType("WORK_ORDER");
         order.setProductId(1L); order.setOrderStatus(status.getValue()); order.setWorkSpecVersionId(version); return order;
     }
-    @Test void issueRejectsMissingVersionWithoutPickingLatest() {
+    @Test void nonPlanIssueWithoutVersionStillUsesLatestPublished() {
+        // 2026-12-15 28B：手工/制造需求等无计划来源的工单下达时沿用原行为，取最新已发布版本；
+        // 计划转工单必须在 ProductionOrderServiceImpl 先锁定计划版本，不在此兜底。
+        var v = version(1L, "PUBLISHED");
+        when(versions.selectLatestPublished(1L)).thenReturn(v);
+        when(versions.selectById(11L)).thenReturn(v);
         var changed = order(ProductionOrderStatusEnum.APPROVED, null);
-        assertThrows(BusinessException.class,
-                () -> service.prepareUpdate(order(ProductionOrderStatusEnum.DRAFT, null), changed));
-        assertNull(changed.getWorkSpecVersionId());
-        verify(versions, never()).selectLatestPublished(any());
+        service.prepareUpdate(order(ProductionOrderStatusEnum.DRAFT, null), changed);
+        assertEquals(11L, changed.getWorkSpecVersionId());
     }
     @Test void issuedVersionMustBeExplicitAndValidatedWithoutSelectingLatest() {
         when(versions.selectById(11L)).thenReturn(version(1L, "PUBLISHED"));

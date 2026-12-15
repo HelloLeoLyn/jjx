@@ -62,14 +62,16 @@ public class WorkSpecBindingService {
     }
 
     /**
-     * 下达或转工单只校验显式绑定版本（计划锁定的版本），不再取最新发布版本。
-     * 未指定版本直接报错，避免在下达阶段绕过计划锁定或回签版本确认。
+     * 下达或转工单确定绑定版本：显式指定（计划锁定的版本）则校验；
+     * 没有计划来源的工单（手工新建、制造需求执行等）沿用原行为，取该产品当前最新已发布版本。
+     * 计划转工单在 ProductionOrderServiceImpl 已强制要求计划先锁定版本，不会走到为空分支。
      */
     public Long bindOnIssue(Long productId, Long requestedId) {
-        if (requestedId == null) {
-            throw new BusinessException("工单必须绑定已发布的作业规范版本；请先锁定生产计划的作业规范版本");
+        Long targetId = requestedId != null ? requestedId : latestPublishedId(productId);
+        if (targetId == null) {
+            throw new BusinessException("该产品无已发布的作业规范版本，请先在产品作业规范页发布版本后再下达");
         }
-        return requirePublished(productId, requestedId);
+        return requirePublished(productId, targetId);
     }
 
     public boolean isBeforeIssue(Integer status) {
