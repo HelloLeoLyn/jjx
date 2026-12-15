@@ -104,6 +104,27 @@
       <el-button type="primary" link :loading="retrying" @click="retrySamples">重试生成</el-button>
     </el-alert>
 
+    <div v-if="asyncEvents.length" class="async-events">
+      <div class="async-title">审核后处理</div>
+      <div v-for="event in asyncEvents" :key="event.id" class="async-line">
+        <span class="async-name">{{ event.eventName }}</span>
+        <el-tag :type="AsyncEventStatusEnum.getTagProps(event.status).type" size="small">
+          {{ AsyncEventStatusEnum.getLabel(event.status) }}
+        </el-tag>
+        <span v-if="event.lastError" class="error-text">{{ event.lastError }}</span>
+        <span v-if="event.retryCount" class="sub-line">已重试 {{ event.retryCount }} 次</span>
+      </div>
+      <el-button
+        v-if="hasAsyncFailed"
+        type="primary"
+        link
+        :loading="retryingAsyncEvents"
+        @click="retryAsyncEvents"
+      >
+        重试失败项
+      </el-button>
+    </div>
+
     <el-card shadow="never" class="summary-card">
       <div class="summary-line">
         审核通过后将派发：工程规范 <b>{{ preview?.summary?.specCount ?? 0 }}</b> 条、打样
@@ -140,6 +161,7 @@ import { ElMessage } from 'element-plus'
 import { orderHandoverApi } from '@/api/sales/handover'
 import { orderStatusApi } from '@/api/sales/orderStatus'
 import type { HandoverEngineer, OrderHandoverItem, OrderHandoverPreview } from '@/types/sales/handover'
+import { AsyncEventStatusEnum } from '@/enums/system/AsyncEventEnum'
 
 const props = defineProps<{
   modelValue: boolean
@@ -163,6 +185,7 @@ const saving = ref(false)
 const submitting = ref(false)
 const retrying = ref(false)
 const retryingWorkItems = ref(false)
+const retryingAsyncEvents = ref(false)
 const preview = ref<OrderHandoverPreview | null>(null)
 const rows = ref<OrderHandoverItem[]>([])
 const note = ref('')
@@ -170,6 +193,10 @@ const engineers = ref<HandoverEngineer[]>([])
 const engineersLoading = ref(false)
 
 const sampleCount = computed(() => rows.value.filter((row) => row.needSample === 1).length)
+const asyncEvents = computed(() => preview.value?.asyncEvents ?? [])
+const hasAsyncFailed = computed(() =>
+  asyncEvents.value.some((event) => event.status === AsyncEventStatusEnum.FAILED.value),
+)
 
 function specTagType(status: string) {
   if (status === 'AVAILABLE') return 'success'
@@ -271,6 +298,21 @@ async function retryWorkItems() {
   }
 }
 
+async function retryAsyncEvents() {
+  retryingAsyncEvents.value = true
+  try {
+    const res = await orderHandoverApi.retryAsyncEvents(props.orderId)
+    preview.value = res.data ?? preview.value
+    rows.value = (res.data?.items ?? rows.value).map((item) => ({ ...item }))
+    ElMessage.success('已重试审核后处理失败项')
+  } catch (error) {
+    console.error('重试审核后处理失败项失败', error)
+    ElMessage.error('重试审核后处理失败项失败')
+  } finally {
+    retryingAsyncEvents.value = false
+  }
+}
+
 async function retrySamples() {
   retrying.value = true
   try {
@@ -299,13 +341,49 @@ watch(
   { immediate: true }
 )
 
-defineExpose({ rows, note, preview, loading, saving, submitting, sampleCount, save, retrySamples, retryWorkItems })
+defineExpose({
+  rows,
+  note,
+  preview,
+  loading,
+  saving,
+  submitting,
+  sampleCount,
+  asyncEvents,
+  hasAsyncFailed,
+  save,
+  retrySamples,
+  retryWorkItems,
+  retryAsyncEvents,
+})
 </script>
 
 <style scoped lang="scss">
 .business-alert,
 .retry-alert {
   margin-bottom: 12px;
+}
+
+.async-events {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid #ebeef5;
+  border-radius: 4px;
+  background: #fafafa;
+}
+
+.async-title {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.async-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  line-height: 1.8;
 }
 
 .summary-card {

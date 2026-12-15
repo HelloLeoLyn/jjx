@@ -51,6 +51,9 @@ public class SampleOrderCreateDTO {
     public static class Item {
         private Long productId;
 
+        /** 来源销售订单明细ID（SALES_ORDER 来源批量打样时由服务端带出，用于幂等防重）。 */
+        private Long sourceItemId;
+
         @NotBlank(message = "产品编码不能为空")
         private String productCode;
 

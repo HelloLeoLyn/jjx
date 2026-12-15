@@ -39,6 +39,9 @@ public class SysTask {
 
     private String sourceEvent;
 
+    /** 异步事件投递去重键（dev-20261215-003，同一 outbox 事件重试不重复建任务） */
+    private String dedupeKey;
+
     /** 从事件配置读取，不增加任务表第二份路径配置。 */
     @TableField(exist = false)
     private String jumpPath;

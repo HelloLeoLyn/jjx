@@ -1,3 +1,18 @@
+/** 审核后处理异步事件（dev-20261215-003）。 */
+export interface OrderAsyncEvent {
+  id: number
+  eventCode: string
+  eventName: string
+  status: number
+  statusLabel: string
+  retryCount: number | null
+  maxRetry: number | null
+  lastError: string | null
+  failed: boolean
+  createTime: string | null
+  finishedTime: string | null
+}
+
 /** 订单交接确认（dev-20261213-003）。 */
 export interface OrderHandoverItem {
   itemId: number
@@ -43,4 +58,5 @@ export interface OrderHandoverPreview {
   items: OrderHandoverItem[]
   errors: string[]
   summary: { specCount: number; sampleCount: number; failedCount: number }
+  asyncEvents?: OrderAsyncEvent[]
 }

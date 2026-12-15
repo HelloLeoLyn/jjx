@@ -23,14 +23,31 @@ public class OrderWorkItemDispatchService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public void dispatchAfterApproval(long orderId) {
+        dispatch(orderId, currentOperator());
+    }
+
+    /** 异步 worker 没有登录上下文：操作人取事件载荷里的触发人，缺失回退 system。 */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public void dispatchAfterApproval(long orderId, String operator) {
+        dispatch(orderId, operator == null || operator.isBlank() ? currentOperator() : operator);
+    }
+
+    private void dispatch(long orderId, String operator) {
         try {
-            String operator = SecurityUtils.getUsername();
-            if (operator == null || operator.isBlank()) operator = "system";
             dispatcher.dispatchForApprovedOrder(orderId, confirmations.summary(orderId), operator);
             jdbc.update("UPDATE sales_order SET work_item_dispatch_error=NULL WHERE order_id=?", orderId);
         } catch (RuntimeException e) {
             errorWriter.record(orderId, e.getMessage());
             throw e;
+        }
+    }
+
+    private static String currentOperator() {
+        try {
+            String operator = SecurityUtils.getUsername();
+            return operator == null || operator.isBlank() ? "system" : operator;
+        } catch (Exception ignored) {
+            return "system";
         }
     }
 }

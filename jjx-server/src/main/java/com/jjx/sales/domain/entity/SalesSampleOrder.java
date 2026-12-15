@@ -18,6 +18,8 @@ public class SalesSampleOrder {
     private Long orderId;
     private String sourceType;
     private String sourceNo;
+    /** 来源销售订单明细ID；用于同来源明细有效样品单唯一约束（dev-20261215-003）。 */
+    private Long sourceItemId;
     private Long productId;
     private String productCode;
     private String productName;

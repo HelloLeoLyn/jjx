@@ -54,6 +54,18 @@ public class LocalEventPublisher implements EventPublisher {
 
     @Override
     public void fire(String eventCode, Map<String, Object> payload) {
+        fireInternal(eventCode, payload, null);
+    }
+
+    /**
+     * 异步事件投递（dev-20261215-003）：deliveryKey 标识一次 outbox 事件，
+     * 同一投递重试时通知与看板任务按 dedupe_key 去重，不重复创建。
+     */
+    public void fireIdempotent(String eventCode, Map<String, Object> payload, String deliveryKey) {
+        fireInternal(eventCode, payload, deliveryKey);
+    }
+
+    private void fireInternal(String eventCode, Map<String, Object> payload, String deliveryKey) {
         try {
             // dev-20260930-028：本地 Spring 事件必须自带「事件名」——桥接类监听器用
             // @EventListener(condition = "#payload?.eventCode == 'order.delivering'") 判断，
@@ -99,7 +111,8 @@ public class LocalEventPublisher implements EventPublisher {
         if (notificationEnabled && !notificationMissingTitle) {
             Long directReceiverId = payloadLong(payload, "receiverId");
             if (directReceiverId != null) {
-                createNotification(event, eventCode, payload, directReceiverId);
+                createNotification(event, eventCode, payload, directReceiverId,
+                        deliveryKey == null ? null : deliveryKey + ":direct:" + directReceiverId);
             } else {
                 JSONArray roles = parseRoles(event.getTargetRole());
                 if (roles == null) {
@@ -119,7 +132,8 @@ public class LocalEventPublisher implements EventPublisher {
                                     && ur.getUserId().toString().equals(triggerUserId.toString())) {
                                 continue;
                             }
-                            createNotification(event, eventCode, payload, ur.getUserId());
+                            createNotification(event, eventCode, payload, ur.getUserId(),
+                                    deliveryKey == null ? null : deliveryKey + ":role:" + roleId + ":" + ur.getUserId());
                         }
                     }
                 }
@@ -131,8 +145,14 @@ public class LocalEventPublisher implements EventPublisher {
             Long directAssigneeId = payloadLong(payload, "receiverId");
             Long assignRole = parseSingleRole(event.getTargetRole());
             if (directAssigneeId != null || assignRole != null) {
-                try {
+                String taskDedupeKey = deliveryKey == null ? null
+                        : deliveryKey + ":task:" + (directAssigneeId != null ? "u" + directAssigneeId : "r" + assignRole);
+                if (taskDedupeKey != null && sysTaskMapper.selectCount(
+                        new LambdaQueryWrapper<SysTask>().eq(SysTask::getDedupeKey, taskDedupeKey)) > 0) {
+                    log.debug("   📋 任务已投递，跳过重复: {}", taskDedupeKey);
+                } else try {
                     SysTask task = new SysTask();
+                    task.setDedupeKey(taskDedupeKey);
                     String rawCode = eventCode + "-" + System.currentTimeMillis();
                     // task_code 列宽 50，超长截断（事件前缀长如 inventory.outbound.created_from_production）
                     task.setTaskCode(rawCode.length() > 50 ? rawCode.substring(0, 50) : rawCode);
@@ -291,9 +311,15 @@ public class LocalEventPublisher implements EventPublisher {
     }
 
     private void createNotification(SysEventConfig event, String eventCode,
-                                    Map<String, Object> payload, Long receiverId) {
+                                    Map<String, Object> payload, Long receiverId, String dedupeKey) {
         try {
+            if (dedupeKey != null && notificationMapper.selectCount(
+                    new LambdaQueryWrapper<Notification>().eq(Notification::getDedupeKey, dedupeKey)) > 0) {
+                log.debug("   📨 通知已投递，跳过重复: {}", dedupeKey);
+                return;
+            }
             NotificationCreateDTO dto = new NotificationCreateDTO();
+            dto.setDedupeKey(dedupeKey);
             dto.setTitle(resolveTemplate(event.getTitle(), payload, eventCode));
             dto.setContent(resolveTemplate(event.getContent(), payload, eventCode));
             dto.setNotificationType("system");

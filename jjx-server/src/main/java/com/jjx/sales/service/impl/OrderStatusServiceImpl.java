@@ -87,9 +87,9 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     private final SysAttachmentRefMapper attachmentRefMapper;
     /** 003：交接新门禁开关（默认 true）；false 时保留旧 017/018 门禁只读分支。 */
     private final com.jjx.system.service.SysConfigService configService;
-    private final com.jjx.sales.handover.OrderHandoverSampleService handoverSamples;
     private final com.jjx.sales.handover.OrderHandoverService handoverService;
-    private final com.jjx.sales.handover.OrderWorkItemDispatchService orderWorkItemDispatch;
+    /** 003：审核通过事件异步落 outbox，由独立 worker 执行后处理。 */
+    private final com.jjx.event.outbox.AsyncEventOutboxService asyncEventOutbox;
     private final com.jjx.sales.service.SalesDeliveryWorkflowService deliveryWorkflow;
     private final SalesDeliveryMapper salesDeliveryMapper;
     private final SalesDeliveryItemMapper salesDeliveryItemMapper;
@@ -222,42 +222,25 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         reviewFlowService.recordWithRefs("sales_order", reviewDTO.getOrderId(), "APPROVE", "审核通过",
                 currentStatus.getValue(), targetStatus.getValue(), reviewDTO.getRemark(), refJson);
 
-        // 7. 审核通过联动（原客户确认环节的步骤前移到审核通过，2026-08-12 去掉客户确认后）
-        //    dev-20260930-010：以下均为「尽力而为」的联动，失败不应连坐审核。
-        //    注意：其中 reserveForOrder / confirmReserve 是 @Transactional(NESTED)——子事务失败只回滚到
-        //    savepoint，不会把本物理事务标 rollback-only；否则外层 catch 吞掉异常后，提交时会抛
-        //    UnexpectedRollbackException 把整个审核（含状态更新+审核记录）一起回滚。
-        // 齐套检查（DEV-572）：按 BOM 算料，缺口生成 order_shortage 预警
-        try {
-            inventoryAlertService.checkOrderShortage(order.getOrderId());
-        } catch (Exception e) {
-            log.error("订单{}审核通过后齐套检查异常（不影响主流程）: {}", order.getOrderId(), e.getMessage());
-        }
-        // 全局汇总缺料检查（物料维度 demand_shortage 预警）
-        try {
-            inventoryAlertService.checkGlobalShortage();
-        } catch (Exception e) {
-            log.error("订单{}审核通过后全局缺料检查异常（不影响主流程）: {}", order.getOrderId(), e.getMessage());
-        }
-        // 成品库存预留（DEV-578）：库存部分预留，缺货部分进生产
-        try {
-            orderStockReserveService.reserveForOrder(order.getOrderId());
-        } catch (Exception e) {
-            log.error("订单{}审核通过后成品库存预留异常（不影响主流程）: {}", order.getOrderId(), e.getMessage());
-        }
-        // 原料占用（036定稿）：预占转正式占用，防多订单合计超卖
-        try {
-            orderMaterialReserveService.confirmReserve(order.getOrderId());
-        } catch (Exception e) {
-            log.error("订单{}审核通过后原料占用异常（不影响主流程）: {}", order.getOrderId(), e.getMessage());
-        }
-
-        // 003 返工：工程任务派发也移到事务提交后，独立事务+失败可重试，绝不回滚审核。
-        registerWorkItemDispatch(reviewDTO.getOrderId());
-        // 003：审核提交后再生成勾选的样品单；独立事务失败不回滚审核，写失败原因供重试。
-        registerSampleCreation(reviewDTO.getOrderId());
+        // 7. 审核通过后的联动统一异步化（dev-20261215-003）：
+        //    审核事务只落 order.approved 事件与后处理任务事件，具体执行由独立 worker 完成，
+        //    请求线程不再做齐套/全局缺料/预留/占用、工程任务、样品单或通知。
+        Map<String, Object> eventPayload = orderEventPayload(order, reviewDTO.getOrderId());
+        asyncEventOutbox.enqueue(com.jjx.event.outbox.AsyncEventOutboxService.ORDER_APPROVED, "order",
+                reviewDTO.getOrderId(), order.getOrderNo(), eventPayload,
+                "order.approved:" + reviewDTO.getOrderId());
+        asyncEventOutbox.enqueue(com.jjx.event.outbox.AsyncEventOutboxService.ORDER_SHORTAGE_RECHECK, "order",
+                reviewDTO.getOrderId(), order.getOrderNo(), eventPayload,
+                "order.shortage:" + reviewDTO.getOrderId());
+        asyncEventOutbox.enqueue(com.jjx.event.outbox.AsyncEventOutboxService.ORDER_WORKITEM_DISPATCH, "order",
+                reviewDTO.getOrderId(), order.getOrderNo(), eventPayload,
+                "order.workitem:" + reviewDTO.getOrderId());
+        asyncEventOutbox.enqueue(com.jjx.event.outbox.AsyncEventOutboxService.ORDER_SAMPLE_CREATE, "order",
+                reviewDTO.getOrderId(), order.getOrderNo(), eventPayload,
+                "order.sample:" + reviewDTO.getOrderId());
+        // 全局缺料只标脏，由定时任务合并重算；不再在审核请求内全量遍历在途订单。
+        asyncEventOutbox.markGlobalShortageDirty();
         log.info("订单{}审核通过，审核人：{}", reviewDTO.getOrderId(), SecurityUtils.getUsername());
-        publishOrderEvent("order.approved", reviewDTO.getOrderId());
     }
 
     @Override
@@ -359,44 +342,6 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     private boolean newHandoverGates() {
         String value = configService.getValue("sales.order.handover.new-gates");
         return value == null || !"false".equalsIgnoreCase(value.trim());
-    }
-
-    /** 审核事务提交后派发工程任务；失败只写 work_item_dispatch_error，不影响审核状态。 */
-    private void registerWorkItemDispatch(long orderId) {
-        Runnable run = () -> {
-            try {
-                orderWorkItemDispatch.dispatchAfterApproval(orderId);
-            } catch (Exception e) {
-                log.error("订单{}审核后派发工程任务失败（不影响审核，可重试）: {}", orderId, e.getMessage(), e);
-            }
-        };
-        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
-            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                    new org.springframework.transaction.support.TransactionSynchronization() {
-                        @Override public void afterCommit() { run.run(); }
-                    });
-        } else {
-            run.run();
-        }
-    }
-
-    /** 审核事务提交后生成打样；无事务上下文时直接执行，失败只记录不回滚审核。 */
-    private void registerSampleCreation(long orderId) {
-        Runnable run = () -> {
-            try {
-                handoverSamples.createPending(orderId);
-            } catch (Exception e) {
-                log.error("订单{}审核后生成样品单失败（不影响审核）: {}", orderId, e.getMessage(), e);
-            }
-        };
-        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
-            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                    new org.springframework.transaction.support.TransactionSynchronization() {
-                        @Override public void afterCommit() { run.run(); }
-                    });
-        } else {
-            run.run();
-        }
     }
 
     @Override
@@ -837,6 +782,19 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
             return;
         }
         SalesOrder order = salesOrderMapper.selectById(orderId);
+        java.util.Map<String, Object> payload = orderEventPayload(order, orderId);
+        if (extra != null) {
+            extra.forEach((k, v) -> {
+                if (v != null) {
+                    payload.put(k, v);
+                }
+            });
+        }
+        com.jjx.event.EventPublishSupport.fireAfterCommit(eventPublisher, eventCode, payload);
+    }
+
+    /** 订单事件载荷（审核通过事件异步落库也复用同一结构）。 */
+    private java.util.Map<String, Object> orderEventPayload(SalesOrder order, Long orderId) {
         java.util.Map<String, Object> payload = com.jjx.event.EventPublishSupport.payload(
                 "order", orderId, order == null ? null : order.getOrderNo());
         if (order != null) {
@@ -849,14 +807,7 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         if (order != null && order.getOrderNo() != null) {
             payload.put("orderNo", order.getOrderNo());
         }
-        if (extra != null) {
-            extra.forEach((k, v) -> {
-                if (v != null) {
-                    payload.put(k, v);
-                }
-            });
-        }
-        com.jjx.event.EventPublishSupport.fireAfterCommit(eventPublisher, eventCode, payload);
+        return payload;
     }
 
     @Override

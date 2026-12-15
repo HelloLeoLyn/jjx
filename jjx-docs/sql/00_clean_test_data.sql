@@ -11,8 +11,10 @@ CALL assert_clean_test_target()//
 DROP PROCEDURE assert_clean_test_target//
 DELIMITER ;
 
+-- v34 变更（2026-12-15，dev-20261215-003）：审核后处理异步事件 outbox 表 sys_event_outbox
+--   属运行态业务队列，随业务清理；第 1 节清理与第 13 节核验同步。
 -- =====================================================
--- 清理测试数据脚本（v29）
+-- 清理测试数据脚本（v34）
 -- 只清理数据，不删除表结构
 -- 按业务模块顺序清理，先清子表再清主表
 -- v30 变更（2026-12-03，dev-20261203-018）：迁移 430 退役 8 张 print_* 旧表，本脚本 TRUNCATE 与第 13 节计数同步移除。
@@ -533,6 +535,9 @@ DELETE FROM sys_attachment_ref WHERE attachment_id IN (SELECT id FROM sys_attach
 DELETE FROM sys_attachment WHERE biz_type IN ('inquiry','quotation','sales_order','sales_order_confirmation','order_confirmation_item','sample','order','sales_delivery','purchase_payment','requirement','task','bom','routing','print_artwork_version','engineering_film','engineering_screen_plate','engineering_screen_frame') AND id NOT IN (SELECT file_id FROM quality_template_registry WHERE file_id IS NOT NULL) AND id NOT IN (SELECT attachment_id FROM (SELECT DISTINCT attachment_id FROM sys_attachment_ref WHERE (source_type='engineering_die' OR (deleted=0 AND ref_state='active' AND source_type NOT IN ('inquiry','quotation','sales_order','sales_order_confirmation','order_confirmation_item','sample','order','sales_delivery','purchase_payment','requirement','task','bom','routing','print_artwork_version')))) AS retained_attachment_refs);
 CREATE TRIGGER trg_attachment_v1_no_delete BEFORE DELETE ON sys_attachment
 FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='V1-A: physical attachment deletion disabled; preview only';
+
+-- 审核后处理异步事件 outbox（dev-20261215-003）
+TRUNCATE sys_event_outbox;
 
 TRUNCATE sys_notification;
 

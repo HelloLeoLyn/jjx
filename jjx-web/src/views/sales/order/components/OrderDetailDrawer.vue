@@ -77,6 +77,24 @@
                 >重试派发</el-button
               >
             </el-descriptions-item>
+            <el-descriptions-item v-if="orderDetail.asyncEvents?.length" label="审核后处理" :span="3">
+              <div v-for="event in orderDetail.asyncEvents" :key="event.id" class="async-line">
+                <span>{{ event.eventName }}</span>
+                <el-tag :type="AsyncEventStatusEnum.getTagProps(event.status).type" size="small">
+                  {{ AsyncEventStatusEnum.getLabel(event.status) }}
+                </el-tag>
+                <span v-if="event.lastError" class="async-error">{{ event.lastError }}</span>
+                <span v-if="event.retryCount" class="async-retry">已重试 {{ event.retryCount }} 次</span>
+              </div>
+              <el-button
+                v-if="hasAsyncFailure"
+                type="primary"
+                link
+                :loading="retryingAsyncEvents"
+                @click="retryAsyncEvents"
+                >重试失败项</el-button
+              >
+            </el-descriptions-item>
           </el-descriptions>
         </el-card>
 
@@ -454,6 +472,7 @@ import {
   PaymentStatusEnum,
   ProdStatusEnum,
 } from '@/enums/sales/OrderEnum'
+import { AsyncEventStatusEnum } from '@/enums/system/AsyncEventEnum'
 import { parseDate, parseTime as parseDateTime, formatCurrency } from '@/utils/format'
 import { formatCny, formatOriginal, orderMoneyView } from '../composables/useOrderForm'
 
@@ -479,6 +498,7 @@ const orderDetail = ref<any>(null)
 const orderItems = ref<any[]>([])
 const reviewHistory = ref<any[]>([])
 const retryingWorkItems = ref(false)
+const retryingAsyncEvents = ref(false)
 const confirmationImages = ref<OrderConfirmationImageLine[]>([])
 const receipts = ref<CustomerReceipt[]>([])
 const receiptDialogVisible = ref(false)
@@ -500,6 +520,11 @@ const canRegisterReceipt = computed(
   () =>
     userStore.hasPermission('sales:order:confirmation:receipt:edit') &&
     orderDetail.value?.orderStatus === SalesOrderStatusEnum.REVIEWED.value
+)
+const hasAsyncFailure = computed(() =>
+  (orderDetail.value?.asyncEvents ?? []).some(
+    (event: { status: number }) => event.status === AsyncEventStatusEnum.FAILED.value,
+  ),
 )
 
 function confirmationLine(row: any): OrderConfirmationImageLine | undefined {
@@ -640,6 +665,21 @@ async function retryWorkItems() {
     ElMessage.error('重试派发工程任务失败')
   } finally {
     retryingWorkItems.value = false
+  }
+}
+
+async function retryAsyncEvents() {
+  if (!orderDetail.value) return
+  retryingAsyncEvents.value = true
+  try {
+    await orderHandoverApi.retryAsyncEvents(orderDetail.value.orderId)
+    ElMessage.success('已重试审核后处理失败项')
+    await fetchOrderDetail()
+  } catch (error) {
+    console.error('重试审核后处理失败项失败', error)
+    ElMessage.error('重试审核后处理失败项失败')
+  } finally {
+    retryingAsyncEvents.value = false
   }
 }
 
@@ -829,5 +869,18 @@ watch(
 }
 .money-note {
   margin-bottom: 12px;
+}
+.async-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  line-height: 1.8;
+}
+.async-error {
+  color: #f56c6c;
+}
+.async-retry {
+  color: #909399;
 }
 </style>

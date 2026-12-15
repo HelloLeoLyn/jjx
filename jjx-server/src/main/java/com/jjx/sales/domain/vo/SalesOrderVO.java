@@ -164,6 +164,9 @@ public class SalesOrderVO {
     @Schema(description = "工程任务派发失败原因（可重试）")
     private String workItemDispatchError;
 
+    @Schema(description = "审核后处理异步事件状态（待处理/处理中/成功/失败）")
+    private List<java.util.Map<String, Object>> asyncEvents;
+
     @Schema(description = "链路追踪ID", example = "af6d2e3034ab4649")
     private String traceId;
 

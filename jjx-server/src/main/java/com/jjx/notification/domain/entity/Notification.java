@@ -15,6 +15,8 @@ public class Notification {
     private String content;
     private String notificationType;
     private String eventCode;
+    /** 异步事件投递去重键（dev-20261215-003，同一 outbox 事件重试不重复通知） */
+    private String dedupeKey;
     private String bizType;
     private String bizId;
     /** 事件配置为模板，通知为生成时的路径快照。 */

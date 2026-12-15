@@ -2,6 +2,7 @@ package com.jjx.sales.handover;
 
 import com.jjx.common.exception.BusinessException;
 import com.jjx.engineering.workitem.EngineeringWorkItemAssignmentResolver;
+import com.jjx.event.outbox.AsyncEventOutboxService;
 import com.jjx.sales.enums.SalesOrderStatusEnum;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,6 +26,8 @@ import java.util.Objects;
 public class OrderHandoverService {
     private final JdbcTemplate jdbc;
     private final EngineeringWorkItemAssignmentResolver assignments;
+    /** 003：交接页展示审核后处理异步事件状态与失败重试。 */
+    private final AsyncEventOutboxService asyncEvents;
 
     @Transactional(readOnly = true)
     public Map<String, Object> preview(long orderId) {
@@ -104,6 +107,7 @@ public class OrderHandoverService {
         result.put("items", rows);
         result.put("errors", errors.stream().distinct().toList());
         result.put("summary", summary);
+        result.put("asyncEvents", asyncEvents.listByOrder(orderId));
         return result;
     }
 

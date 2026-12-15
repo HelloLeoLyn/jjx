@@ -24,13 +24,12 @@ class CustomerReceiptServiceTest {
     private final CustomerReceiptQuery receipts = mock(CustomerReceiptQuery.class);
     private final CustomerReceiptRepository receiptsWrite = mock(CustomerReceiptRepository.class);
     private final OrderMapper orders = mock(OrderMapper.class);
-    private final com.jjx.event.EventPublisher events = mock(com.jjx.event.EventPublisher.class);
-    private final com.jjx.inventory.service.InventoryAlertService inventoryAlerts =
-            mock(com.jjx.inventory.service.InventoryAlertService.class);
+    private final com.jjx.event.outbox.AsyncEventOutboxService asyncEventOutbox =
+            mock(com.jjx.event.outbox.AsyncEventOutboxService.class);
     private final ProductWorkSpecVersionMapper versions = mock(ProductWorkSpecVersionMapper.class);
     private final ObjectMapper json = new ObjectMapper();
     private final CustomerReceiptService service = new CustomerReceiptService(confirmationQuery, receipts,
-            receiptsWrite, orders, events, inventoryAlerts, versions, json);
+            receiptsWrite, orders, asyncEventOutbox, versions, json);
     private final LocalDateTime confirmedAt = LocalDateTime.now().minusMinutes(1);
 
     private CustomerReceiptService.Request request() {
@@ -73,6 +72,13 @@ class CustomerReceiptServiceTest {
         verify(orders).updateStatusWithCheck(10L, SalesOrderStatusEnum.CONFIRMED.getValue(),
                 SalesOrderStatusEnum.APPROVED.getValue());
         verify(orders).updateById(argThat((SalesOrder o) -> "客户甲".equals(o.getConfirmBy())));
+        verify(asyncEventOutbox).enqueue(eq(com.jjx.event.outbox.AsyncEventOutboxService.ORDER_CONFIRMED),
+                eq("order"), eq(10L), eq("SO-10"), anyMap(), eq("order.confirmed:10"));
+        verify(asyncEventOutbox).enqueue(eq(com.jjx.event.outbox.AsyncEventOutboxService.ORDER_SHORTAGE_RECHECK),
+                eq("order"), eq(10L), eq("SO-10"), anyMap(), eq("order.shortage:10"));
+        verify(asyncEventOutbox).enqueue(eq(com.jjx.event.outbox.AsyncEventOutboxService.ORDER_STOCK_RESERVE),
+                eq("order"), eq(10L), eq("SO-10"), anyMap(), eq("order.stock.reserve:10"));
+        verify(asyncEventOutbox).markGlobalShortageDirty();
     }
 
     @Test void boundHistoricalVersionIsSnapshottedInsteadOfLatest() {

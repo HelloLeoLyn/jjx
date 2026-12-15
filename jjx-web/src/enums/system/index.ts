@@ -7,6 +7,7 @@ import { LogEnum } from './LogEnum'
 import { NoticeEnum } from './NoticeEnum'
 import { FileEnum } from './FileEnum'
 import { AttachmentUploadStateEnum, AttachmentSourceTypeEnum } from './AttachmentEnum'
+import { AsyncEventStatusEnum } from './AsyncEventEnum'
 
 // 重新导出所有内容
 export * from './UserEnum'
@@ -17,6 +18,7 @@ export * from './LogEnum'
 export * from './NoticeEnum'
 export * from './FileEnum'
 export * from './AttachmentEnum'
+export * from './AsyncEventEnum'
 
 // 重新导出统一对象
 export {
@@ -29,6 +31,7 @@ export {
   FileEnum,
   AttachmentUploadStateEnum,
   AttachmentSourceTypeEnum,
+  AsyncEventStatusEnum,
 }
 
 /**
@@ -42,4 +45,5 @@ export const SystemEnum = {
   log: LogEnum,
   notice: NoticeEnum,
   file: FileEnum,
+  asyncEvent: AsyncEventStatusEnum,
 }

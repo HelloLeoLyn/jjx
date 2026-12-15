@@ -27,15 +27,24 @@ public class OrderHandoverSampleService {
 
     /** afterCommit 调用；只处理 need_sample=1。 */
     public void createPending(long orderId) {
-        run(orderId, 1);
+        run(orderId, 1, false);
     }
 
     /** 失败重试：只处理 need_sample=-1。 */
     public void retryFailed(long orderId) {
-        run(orderId, -1);
+        run(orderId, -1, false);
     }
 
-    private void run(long orderId, int flag) {
+    /**
+     * 异步 worker 调用：先处理待生成，再重试历史失败项；失败原因已独立落库后抛出，
+     * 由 outbox 重试；重复执行由来源明细唯一键和已有样品单检查兜底，不重复建单。
+     */
+    public void processForOutbox(long orderId) {
+        run(orderId, 1, true);
+        run(orderId, -1, true);
+    }
+
+    private void run(long orderId, int flag, boolean rethrow) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT id AS itemId FROM sales_order_product WHERE order_id=? AND need_sample=? ORDER BY id",
                 orderId, flag);
@@ -80,6 +89,10 @@ public class OrderHandoverSampleService {
             }
             jdbc.update("UPDATE sales_order SET sample_create_error=? WHERE order_id=?", message, orderId);
             log.error("审核通过后生成样品单失败（不回滚审核，可重试）order={}: {}", orderId, message, e);
+            if (rethrow) {
+                if (e instanceof RuntimeException runtime) throw runtime;
+                throw new IllegalStateException(message, e);
+            }
         }
     }
 

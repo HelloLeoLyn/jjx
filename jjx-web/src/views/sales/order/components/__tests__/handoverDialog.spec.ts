@@ -6,7 +6,7 @@ import { orderStatusApi } from '@/api/sales/orderStatus'
 import { ElMessage } from 'element-plus'
 
 vi.mock('@/api/sales/handover', () => ({
-  orderHandoverApi: { preview: vi.fn(), engineers: vi.fn(async () => ({ data: [] })), save: vi.fn(), retrySamples: vi.fn(), retryWorkItems: vi.fn() },
+  orderHandoverApi: { preview: vi.fn(), engineers: vi.fn(async () => ({ data: [] })), save: vi.fn(), retrySamples: vi.fn(), retryWorkItems: vi.fn(), retryAsyncEvents: vi.fn() },
 }))
 vi.mock('@/api/sales/orderStatus', () => ({ orderStatusApi: { submitOrderReview: vi.fn() } }))
 
@@ -148,5 +148,33 @@ it('工程任务派发失败时显示可重试并调用派发重试接口', asyn
   vi.mocked(orderHandoverApi.retryWorkItems).mockResolvedValue({ data: preview() } as any)
   await w.vm.retryWorkItems()
   expect(orderHandoverApi.retryWorkItems).toHaveBeenCalledWith(1)
+  w.unmount()
+})
+
+it('展示审核后处理异步事件状态并重试失败项', async () => {
+  const w = await render(
+    preview({
+      asyncEvents: [
+        {
+          id: 9,
+          eventCode: 'order.sample.create',
+          eventName: '生成样品单',
+          status: 3,
+          statusLabel: '失败',
+          retryCount: 5,
+          maxRetry: 5,
+          lastError: '来源订单打样资料不可用',
+          failed: true,
+          createTime: '2026-12-15 10:00:00',
+          finishedTime: '2026-12-15 10:05:00',
+        },
+      ],
+    })
+  )
+  expect(w.vm.asyncEvents).toHaveLength(1)
+  expect(w.vm.hasAsyncFailed).toBe(true)
+  vi.mocked(orderHandoverApi.retryAsyncEvents).mockResolvedValue({ data: preview() } as any)
+  await w.vm.retryAsyncEvents()
+  expect(orderHandoverApi.retryAsyncEvents).toHaveBeenCalledWith(1)
   w.unmount()
 })

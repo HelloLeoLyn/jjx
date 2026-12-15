@@ -20,6 +20,7 @@ public class OrderHandoverController {
     private final OrderHandoverService service;
     private final OrderHandoverSampleService samples;
     private final OrderWorkItemDispatchService workItems;
+    private final com.jjx.event.outbox.AsyncEventOutboxService asyncEvents;
 
     @Operation(summary = "交接可选工程承接人")
     @SaCheckPermission(value = {"sales:order:view", "engineering:work-item:view"},
@@ -64,6 +65,16 @@ public class OrderHandoverController {
     @PostMapping("/{orderId}/handover/sample-retry")
     public Result<Map<String, Object>> retrySamples(@PathVariable long orderId) {
         samples.retryFailed(orderId);
+        return Result.success(service.preview(orderId));
+    }
+
+    @Operation(summary = "重试审核后处理失败项（异步事件）")
+    @Log(module = "订单交接确认", businessType = BusinessType.UPDATE,
+            bizType = "'sales_order'", bizId = "#orderId", action = "重试审核后处理")
+    @SaCheckPermission(value = {"sales:order:edit", "sales:order:approve"}, mode = cn.dev33.satoken.annotation.SaMode.OR)
+    @PostMapping("/{orderId}/handover/async-retry")
+    public Result<Map<String, Object>> retryAsyncEvents(@PathVariable long orderId) {
+        asyncEvents.retryFailedForOrder(orderId);
         return Result.success(service.preview(orderId));
     }
 }

@@ -88,6 +88,8 @@ public class OrderServiceImpl implements IOrderService {
     private final OperLogChangeRecorder changeRecorder;
     /** dev-20261017-001：订单保存（新增/编辑）时随单附件落定（与报价侧同口径）。 */
     private final AttachmentRefService attachmentRefService;
+    /** 003：订单详情展示审核后处理异步事件状态。 */
+    private final com.jjx.event.outbox.AsyncEventOutboxService asyncEventOutbox;
 
     /**
      * 查询销售订单列表
@@ -159,6 +161,7 @@ public class OrderServiceImpl implements IOrderService {
         SalesOrderVO vo = orderConverter.toVO(order);
         List<SalesOrderProductVO> items = orderProductService.getListByOrderId(orderId);
         vo.setItems(items);
+        vo.setAsyncEvents(asyncEventOutbox.listByOrder(orderId));
         if (order == null || order.getDeleted() == 1) {
             throw new BusinessException("订单不存在或已被删除");
         }

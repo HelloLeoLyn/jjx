@@ -1,5 +1,7 @@
 package com.jjx.inventory.task;
 
+import com.jjx.event.outbox.AsyncEventOutboxService;
+import com.jjx.event.outbox.AsyncPostProcessTx;
 import com.jjx.inventory.service.InventoryAlertService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,6 +22,30 @@ import org.springframework.stereotype.Component;
 public class InventoryAlertTask {
 
     private final InventoryAlertService alertService;
+    private final AsyncEventOutboxService outbox;
+    private final AsyncPostProcessTx postProcess;
+
+    /**
+     * 全局缺料以定时任务为主（dev-20261215-003）：业务事件只写 shortage.global.dirty 标脏，
+     * 这里合并重算；审核请求不再逐单全量遍历在途订单。
+     */
+    @Scheduled(cron = "0 */5 * * * ?")
+    public void refreshGlobalShortage() {
+        try {
+            for (Long id : outbox.findDueIds(AsyncEventOutboxService.SHORTAGE_GLOBAL_DIRTY, 5)) {
+                if (!outbox.claim(id)) continue;
+                try {
+                    postProcess.refreshGlobalShortage();
+                    outbox.markSuccess(id);
+                } catch (Exception e) {
+                    log.error("[定时任务] 全局缺料重算失败: {}", e.getMessage(), e);
+                    outbox.markRetry(id, e.getMessage());
+                }
+            }
+        } catch (Exception e) {
+            log.error("[定时任务] 全局缺料标脏处理异常: {}", e.getMessage(), e);
+        }
+    }
 
     /** 每小时第 5 分钟执行库存预警检查 */
     @Scheduled(cron = "0 5 * * * ?")

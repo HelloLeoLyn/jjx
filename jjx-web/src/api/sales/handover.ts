@@ -19,4 +19,7 @@ export const orderHandoverApi = {
   retryWorkItems(orderId: number) {
     return request.post<R<OrderHandoverPreview>>(`/sales/orders/${orderId}/handover/work-item-retry`)
   },
+  retryAsyncEvents(orderId: number) {
+    return request.post<R<OrderHandoverPreview>>(`/sales/orders/${orderId}/handover/async-retry`)
+  },
 }

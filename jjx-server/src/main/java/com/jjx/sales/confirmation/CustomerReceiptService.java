@@ -3,8 +3,8 @@ package com.jjx.sales.confirmation;
 import cn.dev33.satoken.stp.StpUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
-import com.jjx.event.EventPublisher;
 import com.jjx.event.EventPublishSupport;
+import com.jjx.event.outbox.AsyncEventOutboxService;
 import com.jjx.product.domain.entity.ProductWorkSpecVersion;
 import com.jjx.product.mapper.ProductWorkSpecVersionMapper;
 import com.jjx.sales.domain.entity.SalesOrder;
@@ -34,8 +34,8 @@ public class CustomerReceiptService {
     private final CustomerReceiptQuery query;
     private final CustomerReceiptRepository repository;
     private final OrderMapper orders;
-    private final EventPublisher eventPublisher;
-    private final com.jjx.inventory.service.InventoryAlertService inventoryAlerts;
+    /** 003：客户回签后的齐套/成品预留/通知统一异步落 outbox，由独立 worker 执行。 */
+    private final AsyncEventOutboxService asyncEventOutbox;
     private final ProductWorkSpecVersionMapper versions;
     private final ObjectMapper json;
 
@@ -90,17 +90,19 @@ public class CustomerReceiptService {
         update.setConfirmMethod(method);
         update.setConfirmTime(request.confirmedAt());
         orders.updateById(update);
-        try {
-            inventoryAlerts.checkOrderShortage(orderId);
-        } catch (Exception error) {
-            log.error("订单{}客户回签后齐套检查异常（不影响确认）", orderId, error);
-        }
+        // 003：回签后齐套、成品预留与通知均异步执行；确认事务只持久化事件。
         var payload = EventPublishSupport.payload("order", orderId, order.getOrderNo());
         payload.put("salesOrderId", orderId);
         payload.put("orderNo", order.getOrderNo());
         payload.put("customerName", order.getCustomerName());
         payload.put("orderStatus", SalesOrderStatusEnum.CONFIRMED.getValue());
-        EventPublishSupport.fireAfterCommit(eventPublisher, "order.confirmed", payload);
+        asyncEventOutbox.enqueue(AsyncEventOutboxService.ORDER_CONFIRMED, "order", orderId,
+                order.getOrderNo(), payload, "order.confirmed:" + orderId);
+        asyncEventOutbox.enqueue(AsyncEventOutboxService.ORDER_SHORTAGE_RECHECK, "order", orderId,
+                order.getOrderNo(), payload, "order.shortage:" + orderId);
+        asyncEventOutbox.enqueue(AsyncEventOutboxService.ORDER_STOCK_RESERVE, "order", orderId,
+                order.getOrderNo(), payload, "order.stock.reserve:" + orderId);
+        asyncEventOutbox.markGlobalShortageDirty();
         return receiptId;
     }
 

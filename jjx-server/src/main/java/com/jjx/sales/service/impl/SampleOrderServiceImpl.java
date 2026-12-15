@@ -135,8 +135,9 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             SampleOrderStatusEnum.SAMPLE_SENT.getValue(), SampleOrderStatusEnum.REJECTED.getValue(),
             SampleOrderStatusEnum.CONFIRMED.getValue(), SampleOrderStatusEnum.TRANSFERRED.getValue());
 
-    private SalesOrder requireSampleSourceOrder(Long orderId, boolean lock) {
-        SalesOrder source = orderId == null ? null : (lock ? orderMapper.selectByIdForUpdate(orderId) : orderMapper.selectById(orderId));
+    private SalesOrder requireSampleSourceOrder(Long orderId) {
+        // 打样创建不再锁来源订单（dev-20261215-003），防重由来源明细有效唯一键承担。
+        SalesOrder source = orderId == null ? null : orderMapper.selectById(orderId);
         if (source == null || !SalesOrderTypeEnum.STANDARD.getCode().equals(source.getOrderType()))
             throw new BusinessException("来源销售订单不存在");
         return source;
@@ -189,7 +190,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
 
     @Override
     public com.jjx.sales.domain.vo.SalesOrderSampleOptionsVO getSalesOrderSampleOptions(Long sourceOrderId) {
-        SalesOrder source = requireSampleSourceOrder(sourceOrderId, false);
+        SalesOrder source = requireSampleSourceOrder(sourceOrderId);
         requireSampleableOrderStatus(source);
         var items = orderProductService.getListByOrderId(sourceOrderId);
         var result = new com.jjx.sales.domain.vo.SalesOrderSampleOptionsVO();
@@ -211,8 +212,10 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public List<SalesOrder> createBatchFromSalesOrder(Long sourceOrderId, com.jjx.sales.domain.dto.SalesOrderBatchSampleDTO dto) {
-        SalesOrder source = requireSampleSourceOrder(sourceOrderId, true);
-        // 持来源订单锁重读当前状态：弹窗打开后订单变终态也必须拒绝（dev-20261018-039）
+        // dev-20261215-003：不再对来源订单 FOR UPDATE，避免审核后置任务与订单/打样互相等锁；
+        // 重复建单由 sales_sample_order 的来源明细有效唯一键与已有样品单检查防重。
+        SalesOrder source = requireSampleSourceOrder(sourceOrderId);
+        // 重读当前状态：弹窗打开后订单变终态也必须拒绝（dev-20261018-039）
         requireSampleableOrderStatus(source);
         if (dto == null || dto.getItems() == null || dto.getItems().isEmpty()) throw new BusinessException("请至少勾选一个打样产品");
         var sourceItems = orderProductService.getListByOrderId(sourceOrderId);
@@ -245,7 +248,8 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             var item = new com.jjx.sales.domain.dto.SampleOrderCreateDTO.Item();
             item.setProductId(row.getProductId()); item.setProductCode(row.getProductCode()); item.setProductName(row.getProductName());
             item.setSpecification(row.getSpecification()); item.setCustomerMaterialNo(row.getCustomerMaterialNo());
-            item.setUnit(row.getUnit()); item.setQuantity(requested.getQuantity().intValueExact()); sample.setItems(List.of(item));
+            item.setUnit(row.getUnit()); item.setQuantity(requested.getQuantity().intValueExact());
+            item.setSourceItemId(row.getId()); sample.setItems(List.of(item));
             try {
                 SalesOrder saved = self.createSample(sample);
                 SalesOrder current = orderMapper.selectById(saved.getOrderId());
@@ -261,6 +265,10 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
 
     /** 样品订单公共主表落库后同步一对一扩展记录。 */
     private void upsertSampleOrderProfile(SalesOrder order) {
+        upsertSampleOrderProfile(order, null);
+    }
+
+    private void upsertSampleOrderProfile(SalesOrder order, Long sourceItemId) {
         if (order == null || order.getOrderId() == null
                 || !SalesOrderTypeEnum.SAMPLE.getCode().equals(order.getOrderType())) {
             return;
@@ -272,6 +280,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
         }
         if (order.getSourceType() != null) profile.setSourceType(order.getSourceType());
         if (order.getSourceNo() != null) profile.setSourceNo(order.getSourceNo());
+        if (sourceItemId != null) profile.setSourceItemId(sourceItemId);
         profile.setSampleStatus(order.getSampleStatus());
         profile.setSampleRound(order.getSampleRound());
         profile.setSampleQty(order.getSampleQty());
@@ -975,6 +984,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
         }
         SalesQuotation quotation = null;
         SalesOrder sourceSalesOrder = null;
+        Long sourceItemId = null;
         if (SOURCE_QUOTATION.equals(sourceType)) {
             quotation = findQuotationByNo(sourceNo);
             if (quotation == null || quotation.getDeleted() == 1) {
@@ -993,7 +1003,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             }
         } else if (SOURCE_SALES_ORDER.equals(sourceType)) {
             SalesOrder sourceOrder = orderMapper.selectOne(Wrappers.<SalesOrder>lambdaQuery()
-                    .eq(SalesOrder::getOrderNo, sourceNo).eq(SalesOrder::getDeleted, 0).last("FOR UPDATE"));
+                    .eq(SalesOrder::getOrderNo, sourceNo).eq(SalesOrder::getDeleted, 0));
             if (sourceOrder == null || !SalesOrderTypeEnum.STANDARD.getCode().equals(sourceOrder.getOrderType())) {
                 throw new BusinessException("来源销售订单不存在");
             }
@@ -1008,16 +1018,21 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             com.jjx.sales.domain.dto.SampleOrderCreateDTO.Item item = dto.getItems().get(0);
             List<com.jjx.sales.domain.vo.SalesOrderProductVO> sourceItems =
                     orderProductService.getListByOrderId(sourceOrder.getOrderId());
-            boolean belongsToOrder = sourceItems != null && sourceItems.stream()
-                    .anyMatch(sourceItem -> item.getProductId() != null
-                            ? item.getProductId().equals(sourceItem.getProductId())
-                            : item.getProductCode().equals(sourceItem.getProductCode()));
-            if (!belongsToOrder) {
+            var matched = sourceItems == null ? null : sourceItems.stream()
+                    .filter(sourceItem -> item.getSourceItemId() != null
+                            ? item.getSourceItemId().equals(sourceItem.getId())
+                            : (item.getProductId() != null
+                                    ? item.getProductId().equals(sourceItem.getProductId())
+                                    : (item.getProductCode() != null && item.getProductCode().equals(sourceItem.getProductCode()))))
+                    .findFirst().orElse(null);
+            if (matched == null || (item.getSourceItemId() != null && item.getProductId() != null
+                    && matched.getProductId() != null && !item.getProductId().equals(matched.getProductId()))) {
                 throw new BusinessException("打样产品不属于来源销售订单");
             }
             if (!activeOrderSamples(sourceOrder, item.getProductId(), item.getProductCode()).isEmpty()) {
                 throw new BusinessException("该订单产品已有进行中的样品单，请打开现有样品单");
             }
+            sourceItemId = matched.getId();
             sourceSalesOrder = sourceOrder;
         } else if (sourceType != null) {
             throw new BusinessException("不支持的样品单来源类型");
@@ -1081,7 +1096,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
                 : java.util.UUID.randomUUID().toString().replace("-", ""));
 
         orderMapper.insert(order);
-        upsertSampleOrderProfile(order);
+        upsertSampleOrderProfile(order, sourceItemId);
         log.info("新增样品单[{}] orderId={}，客户={}", orderNo, order.getOrderId(), customer.getCustomerName());
 
         // 明细：前端传 items 优先；带报价单且无 items 时从报价单复制

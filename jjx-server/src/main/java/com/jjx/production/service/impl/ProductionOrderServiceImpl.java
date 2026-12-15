@@ -1298,6 +1298,11 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
             }
         }
 
+        // dev-20261215-003：原料占用从审核移至计划审批/转工单环节；转工单时幂等兜底确认一次。
+        if (plan.getSalesOrderId() != null) {
+            orderMaterialReserveService.confirmReserve(plan.getSalesOrderId());
+        }
+
         List<Long> createdOrderIds = new ArrayList<>();
 
         for (ConvertPlanToWorkOrdersDTO.WorkOrderItem item : dto.getWorkOrders()) {
@@ -1399,6 +1404,16 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
         if (updated && java.util.Set.of(ProductionOrderStatusEnum.CANCELLED.getValue(),ProductionOrderStatusEnum.CLOSED.getValue(),
                 ProductionOrderStatusEnum.REJECTED.getValue(),ProductionOrderStatusEnum.OVERDUE.getValue()).contains(newStatus)) {
             manufacturingAllocations.invalidateSourceOrder(com.jjx.production.enums.ManufacturingRequirementEnums.SupplyType.PRODUCTION,orderId,"来源工单取消/驳回/关闭/超期");
+        }
+
+        // dev-20261215-003：生产计划审批通过时执行订单原料占用（审核环节不再 confirmReserve）；
+        // 转工单环节再幂等兜底，保留原有手动预占接口。
+        if (updated && "PLAN".equals(order.getOrderType())
+                && ProductionOrderStatusEnum.APPROVED.getValue().equals(newStatus)
+                && !ProductionOrderStatusEnum.APPROVED.getValue().equals(oldStatus)
+                && order.getSalesOrderId() != null) {
+            orderMaterialReserveService.confirmReserve(order.getSalesOrderId());
+            log.info("计划{}审批通过，订单{}原料占用已确认", order.getOrderId(), order.getSalesOrderId());
         }
 
         // V1 验收：通过通用状态更新取消工单 → 释放计划占用（幂等：仅首次从非 CANCELLED → CANCELLED）
