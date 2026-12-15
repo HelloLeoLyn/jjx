@@ -100,7 +100,8 @@ public class MaterialMasterController extends BaseController {
     public Result<Map<String, List<MaterialMasterCatalog.DictionaryOption>>> dictionaries() { return Result.success(catalog.dictionaries()); }
 
     @GetMapping("/categories/{categoryId}/required-fields")
-    @SaCheckPermission("inventory:category:list")
+    @SaCheckPermission(value = {"inventory:material:add", "inventory:material:edit", "inventory:category:list"},
+            mode = SaMode.OR)
     public Result<Map<String, Boolean>> requiredFields(@PathVariable Long categoryId) {
         return Result.success(service.requiredFields(categoryId));
     }
