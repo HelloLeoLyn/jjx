@@ -21,8 +21,8 @@
 --            sales_quotation_item / sales_quotation / sales_inquiry / sales_delivery_item /
 --            sales_delivery / sales_receipt / sales_invoice / sales_return_item / sales_return
 --   运行时    sys_login_log / sys_oper_log / sys_notification / sys_error_log
---   条件清理  sys_attachment_ref：source_type 属于上述销售单据（inquiry / quotation / sales_order /
---            sample / sample_order / sales_delivery）的引用一并清；其余来源的引用保留（不清整表）。
+--   条件清理  sys_attachment_ref：上述销售单据、订单确认图、产品及作业规范来源的引用随来源清理，
+--            在删除产品前执行；附件文件 sys_attachment 和其余来源引用保留（不清整表）。
 --
 -- 保留原样（用户 2026-12-13 22:49 确认，本文件不出现）：
 --   inventory_warehouse；sys_attachment_type / sys_attachment_type_source；
@@ -35,9 +35,9 @@
 -- 外键顺序：RESTRICT / NO ACTION 的引用方先清。销售域内唯一外键是
 --   sales_sample_order.order_id → sales_order.order_id（NO ACTION），故样品单排在 sales_order 之前；
 --   sales_sample_process.film_id → film 只是引用保留的菲林主档（被引用方保留，先清子表即可）。
---   其余清理目标当前库实测引用为零（inventory_stock* / inventory_transaction / 出入库明细对
---   inventory_item，ink_batch / ink_location_move 对库位，sys_attachment_ref / engineering_resource_product_rel
---   的 product_id 全为空）。若有残留引用，DELETE 会报 1451 并整体回滚，不会静默留脏或留下孤儿。
+--   inventory_stock* / inventory_transaction / 出入库明细对 inventory_item、ink_batch / ink_location_move
+--   对库位等保留表引用仍由外键保护；脚本提前检查未安排清理的附件产品关联。
+--   若有其他残留引用或并发写入，DELETE 报 1451 并整体回滚，不会静默留脏或留下孤儿。
 --   自引用表（engineering_die.predecessor_id）用「反复删当前叶子」两轮 + 收尾删除处理。
 -- 事务：整段 DELETE 包在 START TRANSACTION … COMMIT 内；scripts/db-init-data.sh 会把本文件与
 --   种子文件（--with-seed 时）合成同一事务执行，任一句失败整体回滚。
@@ -58,14 +58,19 @@ DELIMITER ;
 
 START TRANSACTION;
 
+-- dev-20261215-006：先清已纳入清理的来源引用，再删除产品/规范/销售单据。
+-- 同时清软删/草稿引用，避免残留 product_id 仍触发 RESTRICT；不删除物理附件文件。
+-- order_confirmation_item 归属 sales_order_product，确认文档来源归属同名清理表。
+DELETE FROM `sys_attachment_ref` WHERE source_type IN ('inquiry','quotation','sales_order','sample','sample_order','sales_delivery','sales_order_confirmation_document','order_confirmation_item','product','work_spec');
+
 -- ── 1. 产品资料：先清子表，再清主表 ─────────────────────────────────────────
 -- 本库没有 product_work_spec 主表，作业规范实际落在 version + item 两表（随 product 清理）。
 DELETE FROM `product_work_spec_item`;
 DELETE FROM `product_work_spec_version`;
 DELETE FROM `product_config_option`;
 DELETE FROM `product_config_model`;
--- product 被 engineering_resource_product_rel / film_master / sys_attachment_ref 引用（NO ACTION/RESTRICT），
--- 上述引用当前为空；有值则本条报 1451 并整体回滚。
+-- product 被 engineering_resource_product_rel / film_master / 保留来源附件引用（NO ACTION/RESTRICT），
+-- 不擅自解除这些来源的关联；有残留引用则报 1451 并整体回滚。
 DELETE FROM `product`;
 DELETE FROM `product_category`;
 
@@ -122,11 +127,7 @@ DELETE FROM `sales_sample_order`;
 -- 销售订单放在样品单之后（唯一外键来源已清）
 DELETE FROM `sales_order`;
 
--- ── 6. 附件引用：只清指向已删销售单据的来源（不清整表，其他来源的引用保留）──
--- 来源名取自 AttachmentSourcePolicy / SysAttachmentServiceImpl：inquiry / quotation / sales_order /
--- sample / sample_order / sales_delivery；这些单据本次全部删除，引用随之清理。
--- 客户档案、采购、质量、工程等其他来源的引用不在本清单，保持不动。
-DELETE FROM `sys_attachment_ref` WHERE source_type IN ('inquiry','quotation','sales_order','sample','sample_order','sales_delivery');
+-- ── 6. 附件引用已在产品删除前处理；客户/采购/质量等其他来源及物理文件保留 ────
 
 -- ── 7. 运行时数据 ───────────────────────────────────────────────────────────
 DELETE FROM `sys_login_log`;

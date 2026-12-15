@@ -14,7 +14,7 @@
 # 人工确认 = 手工输入库名；非终端（agent/管道）一律拒绝 --execute——本脚本整表 DELETE 业务数据，
 # 且会清掉 sys_oper_log，库里留不下痕迹。
 # 清理范围：产品资料 / 库存物料与库存身份 / 仓储工装 / 标签 / 销售域（订单·评审报价·发货收款发票退货·样品单）
-#   共 43 张整表 + sys_attachment_ref 条件删除（只清指向这些销售单据的来源，不清整表）。
+#   共 43 张整表 + sys_attachment_ref 条件删除（相关销售/确认图/产品/规范来源，不清整表或物理文件）。
 # 事务：清理 SQL 的 START TRANSACTION 保留、COMMIT 由脚本在末尾补，--with-seed 时种子也并入同一事务；
 #       任一句失败整轮回滚（含外键 1451），不会停在「清了数据没种回基线」的半成品状态。
 # 默认不跑种子：三组运行基线（7 仓 / 附件类型 / 属性模板+必填矩阵）按用户 2026-12-13 确认保留原样，
@@ -85,7 +85,7 @@ usage() {
 清理范围: 产品资料（含作业规范 version/item、配置模型/选项、产品分类）、库存物料与库存身份、
           刀模及使用记录、生产设备、油墨位与库位、标签及关系、销售域（订单/评审报价/
           发货收款发票退货/样品单，43 张表整表清空）、登录/操作/通知/错误日志；
-          sys_attachment_ref 只清指向这些销售单据的来源（条件删除，不清整表）
+          sys_attachment_ref 先清相关销售/确认图/产品/规范来源，保留其他来源及附件文件
 保留原样: 7 仓、附件类型及其来源、属性模板与品类必填矩阵（三组运行基线，不清不种）；
           客户档案 sales_customer/address/contact、遗留表 sales_order_review、
           菜单/角色/权限/字典/配置、供应商、物料分类等（预览逐表列出对照值）
@@ -282,6 +282,21 @@ for t in "${RETAINED_EXISTS[@]}"; do
 done
 say "   —— 保留表合计 $RETAINED_TOTAL 行"
 say ""
+
+check_retained_attachment_product_refs() {
+  # 清理来源以实际 SQL 解析出的条件为唯一真源，预览和执行使用同一口径。
+  local planned="${PARTIAL_PRED[sys_attachment_ref]:-}" rows source n
+  [ -n "$planned" ] || die "未解析到附件引用清理条件，已中止，未执行清理"
+  rows="$("${MYSQL[@]}" "$DB_NAME" -e "SELECT source_type,COUNT(*) FROM sys_attachment_ref WHERE (product_id IS NOT NULL OR (product_code IS NOT NULL AND TRIM(product_code)<>'')) AND NOT ($planned) GROUP BY source_type ORDER BY source_type;")" || die "读取保留来源的产品附件关联失败，已中止，未执行清理"
+  if [ -n "$rows" ]; then
+    while IFS=$'\t' read -r source n; do
+      warn "   保留附件来源 $source：$n 条产品关联"
+    done <<< "$rows"
+    die "保留来源的附件仍关联产品（ID/编码），不能清空产品；请先核对关联，未执行清理"
+  fi
+  ok "附件产品关联预检通过：待清理来源已覆盖，其余来源无产品ID/编码关联（仅查询）"
+}
+check_retained_attachment_product_refs
 
 if [ "$EXECUTE" -eq 0 ]; then
   ok "体检完成，未写库"
