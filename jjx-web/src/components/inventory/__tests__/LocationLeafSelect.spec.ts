@@ -55,6 +55,23 @@ describe('LocationLeafSelect 末级库位远程搜索', () => {
     wrapper.unmount()
   })
 
+  it('支持注入自定义搜索/回显加载函数，不调用库存库位接口', async () => {
+    const fetchLeaves = vi.fn().mockResolvedValue({ data: [] })
+    const loadLocation = vi.fn().mockResolvedValue({
+      data: { locationId: 121, locationCode: 'DA-R01L01B01', locationName: 'A区-01架-01层-01格', status: '0' },
+    })
+    const wrapper = mount(LocationLeafSelect, {
+      props: { warehouseId: 5, modelValue: 121, fetchLeaves, loadLocation },
+      global: { stubs },
+    })
+    await flushPromises()
+    expect(fetchLeaves).toHaveBeenCalledWith(5, '', 50)
+    expect(mocks.searchLeaves).not.toHaveBeenCalled()
+    expect(loadLocation).toHaveBeenCalledWith(121)
+    expect(wrapper.findComponent(OptionStub).props('label')).toBe('DA-R01L01B01 · A区-01架-01层-01格')
+    wrapper.unmount()
+  })
+
   it('未选仓库时不发起库位搜索', async () => {
     const wrapper = mountSelect({ warehouseId: '' })
     await flushPromises()

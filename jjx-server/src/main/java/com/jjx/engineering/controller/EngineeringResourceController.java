@@ -101,6 +101,30 @@ public class EngineeringResourceController {
     public Result<List<String>> recentDieLocations(@RequestParam(defaultValue="20") int limit){
         return Result.success(storageLocations.recentDieLocations(limit));}
 
+    /** 刀模库位选择器使用的刀模仓ID（WH-DIE）；查看或编辑刀模权限均可取。 */
+    @Operation(summary = "刀模库位选择器使用的刀模仓")
+    @GetMapping("/dies/location-warehouse")
+    @SaCheckPermission(value={"engineering:die-resource:view","engineering:resource:edit"},mode=SaMode.OR)
+    public Result<Long> dieLocationWarehouse(){
+        return Result.success(storageLocations.dieWarehouseId());}
+
+    /** 刀模库位选择器：WH-DIE 启用末级位远程搜索（工程权限，不依赖库存库位查看权限）。 */
+    @Operation(summary = "刀模库位选择器：WH-DIE 启用末级位搜索")
+    @GetMapping("/dies/location-leaves")
+    @SaCheckPermission(value={"engineering:die-resource:view","engineering:resource:edit"},mode=SaMode.OR)
+    public Result<List<com.jjx.engineering.query.EngineeringStorageLocationQuery.LocationRef>> dieLocationLeaves(
+            @RequestParam(required=false) String keyword,
+            @RequestParam(required=false, defaultValue="50") Integer limit){
+        return Result.success(storageLocations.dieLeaves(keyword,limit));}
+
+    /** 刀模库位选择器：已选库位回显（仅 WH-DIE 内）。 */
+    @Operation(summary = "刀模库位选择器：回显已选库位")
+    @GetMapping("/dies/location-leaves/{locationId}")
+    @SaCheckPermission(value={"engineering:die-resource:view","engineering:resource:edit"},mode=SaMode.OR)
+    public Result<com.jjx.engineering.query.EngineeringStorageLocationQuery.LocationRef> dieLocationLeaf(
+            @PathVariable Long locationId){
+        return Result.success(storageLocations.dieLocation(locationId));}
+
     @GetMapping("/{type}/by-product/{productId}") @SaCheckPermission(value={"engineering:die-resource:view","engineering:screen-resource:view"},mode=SaMode.OR)
     public Result<List<Map<String,Object>>> resourcesByProduct(@PathVariable String type,@PathVariable Long productId){return Result.success(service.resourcesByProduct(type,productId));}
     @GetMapping("/{type}/{id}/products") @SaCheckPermission(value={"engineering:die-resource:view","engineering:screen-resource:view"},mode=SaMode.OR)

@@ -128,6 +128,7 @@ describe('刀模弹窗预上传图纸（dev-20261211-024）', () => {
     await flushPromises()
     const s = state(w)
     s.dieForm.machineModels = ['AD-001']
+    s.dieForm.locationId = 121
     const raw = file('刀模图.emf')
     s.beforeDieFileUpload(raw)
     await s.uploadDieFile({ file: raw })
@@ -159,6 +160,7 @@ describe('刀模弹窗预上传图纸（dev-20261211-024）', () => {
     await flushPromises()
     const s = state(w)
     s.dieForm.machineModels = ['AD-001']
+    s.dieForm.locationId = 121
     const raw = file('刀模图.emf')
     s.beforeDieFileUpload(raw)
     await s.uploadDieFile({ file: raw })
@@ -181,6 +183,7 @@ describe('刀模弹窗预上传图纸（dev-20261211-024）', () => {
     await flushPromises()
     const s = state(w)
     s.dieForm.machineModels = ['AD-001']
+    s.dieForm.locationId = 121
     const raw = file('刀模图.emf')
     s.beforeDieFileUpload(raw)
     await s.uploadDieFile({ file: raw })

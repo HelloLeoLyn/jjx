@@ -91,6 +91,12 @@ public class EngineeringDieModelRepository {
         List<String> values=jdbc.queryForList("SELECT die_no FROM engineering_die WHERE die_id=? AND del_flag='0'",String.class,id);
         if(values.isEmpty())throw new BusinessException("刀模不存在");return values.get(0);
     }
+    /** 重做刀模继承原刀模的新库位字段；旧 location 文本不再写入。 */
+    public void copyLocation(long source,long target) {
+        List<Map<String,Object>> rows=jdbc.queryForList("SELECT location_id,slot_no FROM engineering_die WHERE die_id=?",source);
+        if(rows.isEmpty())return;
+        jdbc.update("UPDATE engineering_die SET location_id=?,slot_no=? WHERE die_id=?",rows.get(0).get("location_id"),rows.get(0).get("slot_no"),target);
+    }
     public void copyDetail(long source,long target) {
         List<String> details=jdbc.queryForList("SELECT detail FROM engineering_die WHERE die_id=?",String.class,source);
         jdbc.update("UPDATE engineering_die SET detail=? WHERE die_id=?",details.isEmpty()?null:details.get(0),target);

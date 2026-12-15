@@ -133,13 +133,42 @@ public class ProductWorkSpecService {
         if (dieIds.isEmpty()) return false;
         String placeholders = String.join(",", java.util.Collections.nCopies(dieIds.size(), "?"));
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT die_id,location FROM engineering_die WHERE del_flag='0' AND die_id IN (" + placeholders + ")",
+                "SELECT die_id,location,location_id,slot_no FROM engineering_die WHERE del_flag='0' AND die_id IN (" + placeholders + ")",
                 dieIds.toArray());
+        // 新位置字段（dev-20261215-022）：按 location_id 单表批量取标准名称，展示标准名+格内序号；旧文本仅作历史回退。
+        java.util.Set<Long> locationIds = new java.util.LinkedHashSet<>();
+        for (var row : rows) {
+            Object locationId = row.get("location_id");
+            if (locationId instanceof Number number) locationIds.add(number.longValue());
+        }
+        Map<Long, String> locationNames = new java.util.HashMap<>();
+        if (!locationIds.isEmpty()) {
+            String locPlaceholders = String.join(",", java.util.Collections.nCopies(locationIds.size(), "?"));
+            for (var row : jdbc.queryForList(
+                    "SELECT location_id,location_name FROM inventory_storage_location WHERE location_id IN (" + locPlaceholders + ")",
+                    locationIds.toArray())) {
+                Object locationId = row.get("location_id");
+                if (locationId instanceof Number number)
+                    locationNames.put(number.longValue(), Objects.toString(row.get("location_name"), ""));
+            }
+        }
         Map<Long, String> locations = new java.util.HashMap<>();
         for (var row : rows) {
             Object dieId = row.get("die_id");
-            if (dieId instanceof Number number)
-                locations.put(number.longValue(), Objects.toString(row.get("location"), ""));
+            if (!(dieId instanceof Number dieNumber)) continue;
+            String label = null;
+            Object locationId = row.get("location_id");
+            if (locationId instanceof Number locationNumber) {
+                String name = locationNames.get(locationNumber.longValue());
+                if (name != null && !name.isBlank()) {
+                    Object slot = row.get("slot_no");
+                    label = slot instanceof Number slotNumber && slotNumber.intValue() >= 1 && slotNumber.intValue() <= 99
+                            ? name + "-" + slotNumber.intValue()
+                            : name;
+                }
+            }
+            if (label == null) label = Objects.toString(row.get("location"), "");
+            locations.put(dieNumber.longValue(), label);
         }
         if (locations.isEmpty()) return false;
         ObjectNode dieLocation = spec.get("dieLocation") instanceof ObjectNode existing

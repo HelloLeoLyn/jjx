@@ -1,5 +1,6 @@
 import request from '@/utils/request'
 import type { R } from '@/types'
+import type { LocationLeafOption } from '@/types/inventory/location'
 
 export interface DieFilterParams {
   keyword?: string
@@ -22,6 +23,16 @@ export const engineeringResourceApi = {
   dies: (params?: DieFilterParams & { pageNum?: number; pageSize?: number }) => request.get(`${base}/dies`, { params }),
   /** 刀模最近使用存放位置（任务码 dev-20261212-008） */
   dieLocations: () => request.get<R<string[]>>(`${base}/dies/locations`),
+  /** 刀模库位选择器使用的刀模仓ID（WH-DIE，dev-20261215-022） */
+  dieLocationWarehouse: () => request.get<R<number>>(`${base}/dies/location-warehouse`),
+  /** 刀模库位选择器：WH-DIE 启用末级位远程搜索（工程权限，不依赖库存库位查看权限） */
+  dieLocationLeaves: (keyword = '', limit = 50) =>
+    request.get<R<LocationLeafOption[]>>(`${base}/dies/location-leaves`, {
+      params: { keyword: keyword || undefined, limit },
+    }),
+  /** 刀模库位选择器：已选库位回显 */
+  dieLocationLeaf: (locationId: number) =>
+    request.get<R<LocationLeafOption>>(`${base}/dies/location-leaves/${locationId}`),
   /** 刀模使用记录（dev-20261202-008）：领用/归还 */
   dieUsages: (id: number) => request.get(`${base}/dies/${id}/usages`),
   borrowDie: (id: number, data: Record<string, unknown>) => request.post(`${base}/dies/${id}/usages`, data),

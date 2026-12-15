@@ -85,6 +85,15 @@ describe('刀模列表在借总览', () => {
     expect(w.find('[data-label="借用状态"]').text()).toBe('-')
     expect(w.find('[data-label="借用人"]').text()).toBe('-')
   })
+  it('位置列优先显示标准库位名+小格号，空序号显示到格，旧文本仅作历史兜底', async () => {
+    mocks.api.dies.mockResolvedValue({ data: { records: [
+      { ...die, die_id: 11, location_id: 121, location_name: 'A区-01架-01层-01格', slot_no: 2, location: 'A区-01架-01层-01格-2' },
+      { ...die, die_id: 12, location_id: 121, location_name: 'A区-01架-01层-01格', slot_no: null, location: 'A区-01架-01层-01格' },
+      { ...die, die_id: 13, location: 'DMTEST' },
+    ], total: 3 } })
+    const w = render(); await flushPromises()
+    expect(w.find('[data-label="位置"]').text()).toBe('A区-01架-01层-01格-2A区-01架-01层-01格DMTEST')
+  })
   it('实际API封装将onlyBorrowed同时传给列表与导出', async () => {
     const { engineeringResourceApi: api } = await vi.importActual<typeof import('@/api/engineering/resource')>('@/api/engineering/resource')
     const filter = { keyword: 'D', onlyBorrowed: true }

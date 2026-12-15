@@ -39,6 +39,10 @@ interface Props {
   disabled?: boolean
   clearable?: boolean
   limit?: number
+  /** 可选：自定义末级库位搜索（无库存库位查看权限的入口注入自己的工程接口） */
+  fetchLeaves?: (warehouseId: number, keyword: string, limit: number) => Promise<any>
+  /** 可选：自定义已选库位回显 */
+  loadLocation?: (locationId: number) => Promise<any>
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -95,7 +99,9 @@ async function syncSelected() {
   if (loadingSelectedKey === key) return
   loadingSelectedKey = key
   try {
-    const response = await locationApi.getInfo(Number(key))
+    const response = props.loadLocation
+      ? await props.loadLocation(Number(key))
+      : await locationApi.getInfo(Number(key))
     const row = response.data as LocationLeafOption | undefined
     if (row && String(row.locationId) === selectedKey.value) {
       remember(row)
@@ -118,7 +124,9 @@ async function fetchOptions(keyword: string) {
   const current = ++requestId
   loading.value = true
   try {
-    const response = await locationApi.searchLeaves(warehouse, (keyword || '').trim(), props.limit)
+    const response = props.fetchLeaves
+      ? await props.fetchLeaves(warehouse, (keyword || '').trim(), props.limit)
+      : await locationApi.searchLeaves(warehouse, (keyword || '').trim(), props.limit)
     if (current !== requestId) return
     const rows = (response.data || []) as LocationLeafOption[]
     rows.forEach(remember)

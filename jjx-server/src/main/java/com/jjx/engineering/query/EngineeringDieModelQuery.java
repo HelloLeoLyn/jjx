@@ -1,5 +1,6 @@
 package com.jjx.engineering.query;
 
+import com.jjx.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -13,8 +14,11 @@ public class EngineeringDieModelQuery {
     public String filter(String keyword,String status,Boolean borrowed,Boolean effective,List<Object> args) {
         StringBuilder sql=new StringBuilder();
         if(keyword!=null&&!keyword.isBlank()) {
-            sql.append(" AND (d.die_no LIKE ? OR d.die_name LIKE ? OR d.purpose LIKE ? OR d.location LIKE ? OR d.remark LIKE ? OR d.detail LIKE ? OR EXISTS (SELECT 1 FROM engineering_resource_product_rel m WHERE m.resource_type='DIE' AND m.resource_id=d.die_id AND m.is_active=1 AND m.machine_model LIKE ?))");
-            for(int i=0;i<7;i++)args.add("%"+keyword.trim()+"%");
+            sql.append(" AND (d.die_no LIKE ? OR d.die_name LIKE ? OR d.purpose LIKE ? OR d.location LIKE ? OR d.remark LIKE ? OR d.detail LIKE ?"
+                    + " OR CAST(d.slot_no AS CHAR) LIKE ?"
+                    + " OR EXISTS (SELECT 1 FROM inventory_storage_location l WHERE l.location_id=d.location_id AND (l.location_name LIKE ? OR l.location_code LIKE ?))"
+                    + " OR EXISTS (SELECT 1 FROM engineering_resource_product_rel m WHERE m.resource_type='DIE' AND m.resource_id=d.die_id AND m.is_active=1 AND m.machine_model LIKE ?))");
+            for(int i=0;i<10;i++)args.add("%"+keyword.trim()+"%");
         }
         if(status!=null&&!status.isBlank()) {com.jjx.engineering.enums.EngineeringResourceEnums.DieStatus.valueOf(status);sql.append(" AND d.status=?");args.add(status);}
         if(Boolean.TRUE.equals(borrowed)) {sql.append(" AND EXISTS (SELECT 1 FROM engineering_die_usage WHERE die_id=d.die_id AND "+com.jjx.engineering.repository.EngineeringDieUsageRepository.UNRETURNED+")");args.add(com.jjx.engineering.enums.EngineeringResourceEnums.DieUsageStatus.BORROWED.name());}
@@ -30,7 +34,9 @@ public class EngineeringDieModelQuery {
         String sql="SELECT d.* FROM engineering_die d WHERE d.del_flag='0'"+extra+" ORDER BY d.die_no";
         if(limit!=null){sql+=" LIMIT ? OFFSET ?";parameters.add(limit);parameters.add(offset);}
         List<Map<String,Object>> rows=jdbc.queryForList(sql,parameters.toArray());attach(rows);
-        if(limit!=null)attachUsage(rows);return rows;
+        if(limit!=null)attachUsage(rows);
+        attachLocations(rows);
+        return rows;
     }
     private void attachUsage(List<Map<String,Object>> rows) {
         if(rows.isEmpty())return;
@@ -59,6 +65,30 @@ public class EngineeringDieModelQuery {
         }
         for(var r:rows) { long dieId=((Number)r.get("die_id")).longValue(); List<String> list=models.getOrDefault(dieId,List.of());r.put("machine_models",list);r.put("product_refs",String.join("；",list));r.put("is_effective",effective.contains(dieId)); }
     }
+    /** 刀模位置（dev-20261215-022）：按 location_id 单表批量 IN 取标准库位，返回码/名+序号；location 同步为展示串。 */
+    private void attachLocations(List<Map<String,Object>> rows) {
+        if(rows.isEmpty())return;
+        List<Long> ids=new ArrayList<>();
+        for(var row:rows){Object raw=row.get("location_id");if(raw instanceof Number n)ids.add(n.longValue());}
+        Map<Long,Map<String,Object>> locations=new HashMap<>();
+        for(int from=0;from<ids.size();from+=400) {
+            List<Long> part=ids.subList(from,Math.min(from+400,ids.size()));
+            if(part.isEmpty())continue;
+            for(var r:jdbc.queryForList("SELECT location_id,location_code,location_name FROM inventory_storage_location WHERE location_id IN ("+marks(part.size())+")",part.toArray()))
+                locations.put(((Number)r.get("location_id")).longValue(),r);
+        }
+        for(var row:rows) {
+            Object raw=row.get("location_id");
+            Map<String,Object> location=raw instanceof Number n?locations.get(n.longValue()):null;
+            row.put("location_code",location==null?null:location.get("location_code"));
+            row.put("location_name",location==null?null:location.get("location_name"));
+            String name=location==null?null:Objects.toString(location.get("location_name"),null);
+            if(name!=null&&!name.isBlank()) {
+                Object slot=row.get("slot_no");
+                row.put("location",slot instanceof Number n&&n.intValue()>=1&&n.intValue()<=99?name+"-"+n.intValue():name);
+            }
+        }
+    }
     public List<Map<String,Object>> products(String type,long id) {
         List<Map<String,Object>> links=jdbc.queryForList("SELECT product_id,machine_model,purpose FROM engineering_resource_product_rel WHERE resource_type=? AND resource_id=? AND is_active=1 ORDER BY machine_model,product_id",type,id);
         List<Object> ids=links.stream().map(r->r.get("product_id")).filter(Objects::nonNull).distinct().toList();Map<Long,Map<String,Object>> products=new HashMap<>();
@@ -71,7 +101,15 @@ public class EngineeringDieModelQuery {
         String model=models.isEmpty()?null:models.get(0);
         List<Long> ids=jdbc.queryForList("SELECT resource_id FROM engineering_resource_product_rel WHERE resource_type='DIE' AND is_active=1 AND (product_id=? OR machine_model=?)",Long.class,product,model);
         if(ids.isEmpty())return List.of();
-        return jdbc.queryForList("SELECT die_id AS resourceId,die_no AS resourceNo,die_name AS resourceName,detail,specification,version,location,status,purpose FROM engineering_die WHERE del_flag='0' AND die_id IN ("+marks(ids.size())+") ORDER BY die_no",ids.toArray());
+        List<Map<String,Object>> rows=jdbc.queryForList("SELECT die_id AS resourceId,die_no AS resourceNo,die_name AS resourceName,detail,specification,version,location,location_id,slot_no,status,purpose FROM engineering_die WHERE del_flag='0' AND die_id IN ("+marks(ids.size())+") ORDER BY die_no",ids.toArray());
+        attachLocations(rows);
+        return rows;
+    }
+    /** 编辑刀模时读取当前状态，用于判断 SCRAPPED/REPLACED 是否允许不填位置。 */
+    public String dieStatus(long dieId) {
+        List<String> values=jdbc.queryForList("SELECT status FROM engineering_die WHERE die_id=? AND del_flag='0'",String.class,dieId);
+        if(values.isEmpty())throw new BusinessException("刀模不存在：" + dieId);
+        return values.get(0);
     }
     private String marks(int n){return String.join(",",Collections.nCopies(n,"?"));}
 }

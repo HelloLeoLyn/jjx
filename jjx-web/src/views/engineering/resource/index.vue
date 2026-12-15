@@ -8,7 +8,7 @@
             <el-input
               v-model="keyword"
               clearable
-              placeholder="编号/机种号/详情/位置/备注"
+              placeholder="编号/机种号/详情/库位/备注"
               style="width: 240px"
               @keyup.enter="search"
               @clear="search"
@@ -204,7 +204,9 @@
             ></el-table-column
           >
           <el-table-column prop="quantity" label="数量" width="80" />
-          <el-table-column prop="location" label="位置" min-width="140" show-overflow-tooltip />
+          <el-table-column label="位置" min-width="180" show-overflow-tooltip
+            ><template #default="{ row }">{{ dieLocationText(row) }}</template></el-table-column
+          >
           <el-table-column prop="purpose" label="用途" min-width="130" />
           <el-table-column
             prop="specification"
@@ -356,12 +358,11 @@
         ><el-form-item label="规格"
           ><el-input v-model="dieForm.specification" type="textarea" /></el-form-item
         ><el-form-item label="版本"><el-input v-model="dieForm.version" /></el-form-item
-        ><el-form-item label="位置"
-          ><StorageLocationSelect
-            v-model="dieForm.location"
-            :candidates="dieLocationCandidates"
-            :maxlength="200"
-            placeholder="如 DM-L2-05（层-格）" /></el-form-item
+        ><el-form-item label="位置" :required="dieLocationRequired"
+          ><DieLocationSelect v-model="dieForm.locationId" v-model:slotNo="dieForm.slotNo" />
+          <div class="muted">
+            仅可选刀模仓 WH-DIE 的启用末级格；小格号 1-99 可留空（空=整个大格）。已报废/已重做刀模可不填。
+          </div></el-form-item
         ><el-form-item label="刀模详情"
           ><el-input v-model="dieForm.detail" type="textarea" maxlength="500" /></el-form-item
         ><el-form-item label="备注"
@@ -661,7 +662,8 @@ import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { download } from '@/utils/format'
 import { engineeringResourceApi as api } from '@/api/engineering/resource'
-import StorageLocationSelect from '@/components/StorageLocationSelect.vue'
+import DieLocationSelect from '@/components/DieLocationSelect.vue'
+import { slotLabel } from '@/utils/inventorySlot'
 import { searchProduct } from '@/api/product'
 import { attachmentApi } from '@/api/system/attachment'
 import { attachmentRefApi } from '@/api/system/attachmentRef'
@@ -738,10 +740,14 @@ const dieForm = reactive<any>({ machineModels: [] }),
   linkRows = ref<any[]>([]),
   linkSelected = ref<number[]>([]),
   linkSaving = ref(false)
-/** 刀模最近存放位置（任务码 dev-20261212-008）：后端去重倒序，组件内再归一化去重截 10 条；保存成功后刷新。 */
-const dieLocationCandidates = ref<string[]>([])
-async function loadDieLocationCandidates() {
-  try { dieLocationCandidates.value = (await api.dieLocations()).data || [] } catch { dieLocationCandidates.value = [] }
+const dieLocationRequired = computed(() => !isRetiredDieStatus(dieForm.status))
+function isRetiredDieStatus(status?: string) {
+  return status === DieStatusEnum.SCRAPPED.value || status === DieStatusEnum.REPLACED.value
+}
+function dieLocationText(row: any) {
+  const name = row?.location_name
+  if (name) return slotLabel(name, row?.slot_no)
+  return row?.location || '-'
 }
 /** 刀模图纸（dev-20261211-024）：选完即预上传（临时附件），保存建单后按 die_id 关联。 */
 interface DiePendingFile {
@@ -1166,7 +1172,6 @@ async function searchProducts(query: string) {
   }
 }
 async function openDie(row?: any) {
-  void loadDieLocationCandidates()
   const linked: any[] = row ? dataOf(await api.products('DIE', row.die_id)) : []
   Object.assign(
     dieForm,
@@ -1178,7 +1183,9 @@ async function openDie(row?: any) {
           purpose: row.purpose,
           specification: row.specification,
           version: row.version,
-          location: row.location,
+          status: row.status,
+          locationId: row.location_id ?? '',
+          slotNo: row.slot_no ?? null,
           detail: row.detail,
           remark: row.remark,
           machineModels: linked.map((x) => x.machine_model).filter(Boolean),
@@ -1190,7 +1197,9 @@ async function openDie(row?: any) {
           purpose: '',
           specification: '',
           version: '',
-          location: '',
+          status: DieStatusEnum.AVAILABLE.value,
+          locationId: '',
+          slotNo: null,
           detail: '',
           remark: '',
           machineModels: [],
@@ -1226,6 +1235,23 @@ async function saveDie() {
     ElMessage.warning('文件正在上传，请稍候再保存')
     return
   }
+  if (isRetiredDieStatus(dieForm.status) && !dieForm.locationId && dieForm.slotNo != null) {
+    ElMessage.warning('请选择库位后再填写小格号')
+    return
+  }
+  if (!isRetiredDieStatus(dieForm.status) && !dieForm.locationId) {
+    ElMessage.warning('请选择存放库位（已报废或已重做刀模可不填）')
+    return
+  }
+  if (
+    dieForm.slotNo != null &&
+    (!Number.isInteger(Number(dieForm.slotNo)) ||
+      Number(dieForm.slotNo) < 1 ||
+      Number(dieForm.slotNo) > 99)
+  ) {
+    ElMessage.warning('小格号须为 1-99 的整数，或留空')
+    return
+  }
   const res: any = await api.saveDie(dieForm)
   const dieId = Number(dieForm.dieId || dataOf(res))
   const ready = diePendingFiles.value.filter((f) => f.status === 'done' && f.attachmentId)
@@ -1250,7 +1276,6 @@ async function saveDie() {
   }
   if (ready.length) await warnDuplicateDieDrawings(dieId)
   dieVisible.value = false
-  await loadDieLocationCandidates()
   load()
 }
 /** 重复图纸只提示不阻断（3B）：按 SHA-256 判断本刀模是否已存在同内容图纸。 */
@@ -1512,7 +1537,6 @@ watch(
 )
 onMounted(() => {
   void load()
-  void loadDieLocationCandidates()
   dateClock = setInterval(() => {
     today.value = dayjs().format('YYYY-MM-DD')
   }, 60_000)

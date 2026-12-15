@@ -45,4 +45,13 @@ public class DieExportVO {
 
     @ExcelColumn(value = "备注", order = 11)
     private String remark;
+
+    @ExcelColumn(value = "库位编码", order = 12)
+    private String locationCode;
+
+    @ExcelColumn(value = "库位名称", order = 13)
+    private String locationName;
+
+    @ExcelColumn(value = "小格号", order = 14)
+    private Integer slotNo;
 }

@@ -36,23 +36,27 @@ public class DieImportDTO {
     @ExcelColumn(value = "数量(把)", order = 6, comment = "该刀模套装内刀模把数，可留空")
     private Integer quantity;
 
-    /** 存放位置（多个库位用「；」分隔） */
-    @ExcelColumn(value = "存放位置", order = 7, comment = "多个库位用「；」分隔，如 G-Fc2-004；G-Fc2-005")
+    /** 存放位置（标准库位名称或编码；已报废/已重做可留空） */
+    @ExcelColumn(value = "存放位置", order = 7, comment = "WH-DIE 的标准库位名称或编码，如 A区-01架-01层-01格 或 DA-R01L01B01；已报废/已重做可留空")
     private String location;
 
+    /** 小格号（1-99，可留空=整个大格） */
+    @ExcelColumn(value = "小格号", order = 8, comment = "1-99 的格内序号，可留空；留空表示整个大格")
+    private Integer slotNo;
+
     /** 入库日期 */
-    @ExcelColumn(value = "入库日期", order = 8, comment = "格式 2013-10-16，可留空")
+    @ExcelColumn(value = "入库日期", order = 9, comment = "格式 2013-10-16，可留空")
     private String stockInDate;
 
     /** 状态（可用/维护中/停用/报废/已重做，留空默认可用） */
-    @ExcelColumn(value = "状态", order = 9, comment = "可用/维护中/停用/已重做/报废，留空默认 可用")
+    @ExcelColumn(value = "状态", order = 10, comment = "可用/维护中/停用/已重做/报废，留空默认 可用")
     private String status;
 
     /** 共用刀模号（写入备注） */
-    @ExcelColumn(value = "共用刀模号", order = 10, comment = "与哪个刀模共用，如 JST-410，可留空；会写入备注")
+    @ExcelColumn(value = "共用刀模号", order = 11, comment = "与哪个刀模共用，如 JST-410，可留空；会写入备注")
     private String shareDieNo;
 
     /** 备注 */
-    @ExcelColumn(value = "备注", order = 11, comment = "≤500 字，超长会截断")
+    @ExcelColumn(value = "备注", order = 12, comment = "≤500 字，超长会截断")
     private String remark;
 }

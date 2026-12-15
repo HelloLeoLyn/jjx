@@ -23,7 +23,10 @@ class DieRegisterMysqlTest {
         schema="jjx_die003_test_"+UUID.randomUUID().toString().replace("-","");
         admin.execute("CREATE DATABASE "+schema+" CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
         source=new DriverManagerDataSource("jdbc:mysql://127.0.0.1:3306/"+schema+"?serverTimezone=Asia/Shanghai&allowMultiQueries=true","root",pass);db=new JdbcTemplate(source);
-        for(String table:List.of("product","engineering_die","engineering_die_usage","engineering_resource_maintenance","engineering_resource_product_rel","sys_attachment","sys_attachment_ref"))db.execute("CREATE TABLE "+table+" LIKE jjx_erp_db."+table);
+        for(String table:List.of("product","engineering_die","engineering_die_usage","engineering_resource_maintenance","engineering_resource_product_rel","sys_attachment","sys_attachment_ref","inventory_warehouse","inventory_storage_location"))db.execute("CREATE TABLE "+table+" LIKE jjx_erp_db."+table);
+        // 标准模板导入需要刀模仓标准库位（dev-20261215-022）。
+        db.update("INSERT INTO inventory_warehouse(warehouse_id,warehouse_code,warehouse_name,code_prefix,status) VALUES(5,'WH-DIE','刀模仓','D','0')");
+        db.update("INSERT INTO inventory_storage_location(location_id,warehouse_id,parent_id,location_code,location_name,status) VALUES(118,5,NULL,'DA','A区','0'),(119,5,118,'DA-R01','A区-01架','0'),(120,5,119,'DA-R01L01','A区-01架-01层','0'),(121,5,120,'DA-R01L01B01','A区-01架-01层-01格','0')");
         tx=new TransactionTemplate(new DataSourceTransactionManager(source));repository=new EngineeringDieModelRepository(db);importer=new DieRegisterImportService(repository);
     }
     @AfterEach void close(){if(schema!=null)admin.execute("DROP DATABASE "+schema);}
@@ -68,6 +71,7 @@ class DieRegisterMysqlTest {
     }
     @Test void standardTemplateImporterStillUpsertsWithoutUsingRegisterPlanner() {
         var dto=new DieImportDTO();dto.setDieNo("STANDARD-001");dto.setDieName("标准模板");dto.setQuantity(2);dto.setStatus("可用");
+        dto.setLocation("A区-01架-01层-01格");dto.setSlotNo(2);
         var service=new EngineeringResourceService(db);
         assertEquals(1,service.importDies(List.of(dto)).get("inserted"));dto.setQuantity(4);
         assertEquals(1,service.importDies(List.of(dto)).get("updated"));assertEquals(4,db.queryForObject("SELECT quantity FROM engineering_die",Integer.class));

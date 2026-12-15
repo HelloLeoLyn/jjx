@@ -3,6 +3,8 @@ package com.jjx.engineering.service;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.engineering.domain.dto.DieImportDTO;
 import com.jjx.engineering.enums.EngineeringResourceEnums.ActionType;
+import com.jjx.engineering.query.EngineeringStorageLocationQuery;
+import com.jjx.inventory.enums.StorageLocationStatusEnum;
 import com.jjx.engineering.enums.EngineeringResourceEnums.DieStatus;
 import com.jjx.engineering.enums.EngineeringResourceEnums.DieUsageStatus;
 import com.jjx.engineering.enums.EngineeringResourceEnums.ResourceType;
@@ -28,10 +30,12 @@ public class EngineeringResourceService {
     private final JdbcTemplate jdbc;
     private final com.jjx.engineering.repository.EngineeringDieModelRepository dieModels;
     private final com.jjx.engineering.query.EngineeringDieModelQuery dieQuery;
+    private final EngineeringStorageLocationQuery storageLocations;
     public EngineeringResourceService(JdbcTemplate jdbc) {
         this.jdbc=jdbc;
         this.dieModels=new com.jjx.engineering.repository.EngineeringDieModelRepository(jdbc);
         this.dieQuery=new com.jjx.engineering.query.EngineeringDieModelQuery(jdbc);
+        this.storageLocations=new EngineeringStorageLocationQuery(jdbc);
     }
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.repository.EngineeringDieUsageRepository dieUsages;
 
@@ -186,6 +190,9 @@ public class EngineeringResourceService {
             vo.setVersion(text(r.get("version")));
             vo.setQuantity(r.get("quantity") == null ? null : ((Number) r.get("quantity")).intValue());
             vo.setLocation(text(r.get("location")));
+            vo.setLocationCode(text(r.get("location_code")));
+            vo.setLocationName(text(r.get("location_name")));
+            vo.setSlotNo(r.get("slot_no") == null ? null : ((Number) r.get("slot_no")).intValue());
             Object date = r.get("stock_in_date");
             vo.setStockInDate(date == null ? null : java.time.LocalDate.parse(String.valueOf(date)));
             vo.setStatus(dieStatusLabel(text(r.get("status"))));
@@ -231,11 +238,18 @@ public class EngineeringResourceService {
         Long id = longValue(body.get("dieId"));
         boolean creating = id == null;
         String no = id==null ? dieModels.nextNumber() : dieModels.existingNumber(id); String name = text(body.get("dieName")); if(name==null||name.isBlank())name=no;
+        Object rawLocationId = body.containsKey("locationId") ? body.get("locationId") : body.get("location_id");
+        Object rawSlotNo = body.containsKey("slotNo") ? body.get("slotNo") : body.get("slot_no");
+        Long locationId = longValue(rawLocationId);
+        Integer slotNo = slotNoValue(rawSlotNo);
+        boolean retired = isRetiredDie(creating ? DieStatus.AVAILABLE.name() : dieQuery.dieStatus(id));
+        validateDiePositionPresence(locationId, slotNo, retired);
+        if (locationId != null) requireDieLeaf(locationId);
         if (id == null) {
-            id = insertDie(no, name, text(body.get("purpose")), text(body.get("specification")), text(body.get("version")), text(body.get("location")), null, text(body.get("remark")));
+            id = insertDie(no, name, text(body.get("purpose")), text(body.get("specification")), text(body.get("version")), locationId, slotNo, null, text(body.get("remark")));
         } else {
-            jdbc.update("UPDATE engineering_die SET die_no=?,die_name=?,purpose=?,specification=?,version=?,location=?,remark=?,update_by=? WHERE die_id=? AND del_flag='0'",
-                    no,name,text(body.get("purpose")),text(body.get("specification")),text(body.get("version")),text(body.get("location")),text(body.get("remark")),username(),id);
+            jdbc.update("UPDATE engineering_die SET die_no=?,die_name=?,purpose=?,specification=?,version=?,location_id=?,slot_no=?,remark=?,update_by=? WHERE die_id=? AND del_flag='0'",
+                    no,name,text(body.get("purpose")),text(body.get("specification")),text(body.get("version")),locationId,slotNo,text(body.get("remark")),username(),id);
         }
         if(body.containsKey("detail")) {
             String detail=text(body.get("detail"));
@@ -314,8 +328,9 @@ public class EngineeringResourceService {
         if (action == ActionType.REMAKE) {
             String newNo = dieModels.nextNumber();
             Long successor = insertDie(newNo, die.name(), die.purpose(),
-                    die.specification(), die.version(), die.location(), dieId, description);
+                    die.specification(), die.version(), null, null, dieId, description);
             dieModels.copyDetail(dieId,successor);
+            dieModels.copyLocation(dieId,successor);
             jdbc.update("INSERT INTO engineering_resource_product_rel(resource_type,resource_id,product_id,machine_model,purpose,is_active,create_by) SELECT resource_type,?,product_id,machine_model,purpose,is_active,? FROM engineering_resource_product_rel WHERE resource_type=? AND resource_id=? AND is_active=1",
                     successor, username(), ResourceType.DIE.name(), dieId);
             jdbc.update("UPDATE engineering_die SET status=?,update_by=? WHERE die_id=?", DieStatus.REPLACED.name(), username(), dieId);
@@ -472,24 +487,36 @@ public class EngineeringResourceService {
                     name = no;
                 }
                 String status = parseDieStatus(dto.getStatus());
-                String location = normalizeLocation(dto.getLocation());
+                boolean retired = isRetiredDie(status);
+                String locationText = dto.getLocation() == null ? null : dto.getLocation().trim();
+                Long locationId = null;
+                if (locationText != null && !locationText.isEmpty()) {
+                    Long warehouseId = storageLocations.dieWarehouseId();
+                    var location = storageLocations.dieLocationByText(warehouseId, locationText);
+                    if (location == null)
+                        throw new BusinessException("存放位置匹配不到刀模仓 WH-DIE 的标准库位名称或编码：" + locationText);
+                    locationId = location.locationId();
+                    requireDieLeaf(locationId);
+                }
+                Integer slotNo = dto.getSlotNo();
+                validateDiePositionPresence(locationId, slotNo, retired);
                 String remark = buildDieRemark(dto.getShareDieNo(), dto.getRemark());
                 java.sql.Date stockIn = parseDate(dto.getStockInDate());
 
                 Long existId = dieIdByNo(no);
                 if (existId == null) {
                     jdbc.update("""
-                            INSERT INTO engineering_die(die_no,die_name,purpose,specification,version,quantity,location,stock_in_date,status,remark,create_by)
-                            VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                            INSERT INTO engineering_die(die_no,die_name,purpose,specification,version,quantity,location_id,slot_no,stock_in_date,status,remark,create_by)
+                            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
                             """, no, name, text(dto.getPurpose()), text(dto.getSpecification()), text(dto.getVersion()),
-                            dto.getQuantity(), location, stockIn, status, remark, username());
+                            dto.getQuantity(), locationId, slotNo, stockIn, status, remark, username());
                     inserted++;
                 } else {
                     jdbc.update("""
-                            UPDATE engineering_die SET die_name=?,purpose=?,specification=?,version=?,quantity=?,location=?,stock_in_date=?,status=?,remark=?,update_by=?
+                            UPDATE engineering_die SET die_name=?,purpose=?,specification=?,version=?,quantity=?,location_id=?,slot_no=?,stock_in_date=?,status=?,remark=?,update_by=?
                              WHERE die_id=? AND del_flag='0'
                             """, name, text(dto.getPurpose()), text(dto.getSpecification()), text(dto.getVersion()),
-                            dto.getQuantity(), location, stockIn, status, remark, username(), existId);
+                            dto.getQuantity(), locationId, slotNo, stockIn, status, remark, username(), existId);
                     updated++;
                 }
             } catch (Exception e) {
@@ -556,21 +583,6 @@ public class EngineeringResourceService {
         throw new BusinessException("状态无法识别：" + raw + "（可用 维护中 停用 已重做 报废）");
     }
 
-    /** 存放位置规范化：2+ 空格 / 、 / , / ; / ； 分隔 → 「；」，去重去空。 */
-    private String normalizeLocation(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return null;
-        }
-        List<String> parts = new ArrayList<>();
-        for (String p : raw.split("\\s{2,}|、|,|;|；")) {
-            String v = p.trim();
-            if (!v.isEmpty() && !parts.contains(v)) {
-                parts.add(v);
-            }
-        }
-        return parts.isEmpty() ? null : String.join("；", parts);
-    }
-
     private String buildDieRemark(String shareDieNo, String remark) {
         StringBuilder sb = new StringBuilder();
         String share = text(shareDieNo);
@@ -604,14 +616,64 @@ public class EngineeringResourceService {
         }
     }
 
-    private Long insertDie(String no,String name,String purpose,String spec,String version,String location,Long predecessor,String remark) {
+    private Long insertDie(String no,String name,String purpose,String spec,String version,Long locationId,Integer slotNo,Long predecessor,String remark) {
         KeyHolder key = new GeneratedKeyHolder();
         jdbc.update(c -> {
-            PreparedStatement ps = c.prepareStatement("INSERT INTO engineering_die(die_no,die_name,purpose,specification,version,location,status,predecessor_id,remark,create_by) VALUES(?,?,?,?,?,?,?,?,?,?)", Statement.RETURN_GENERATED_KEYS);
-            ps.setString(1,no); ps.setString(2,name); ps.setString(3,purpose); ps.setString(4,spec); ps.setString(5,version); ps.setString(6,location);
-            ps.setString(7,DieStatus.AVAILABLE.name()); if(predecessor==null) ps.setNull(8,java.sql.Types.BIGINT); else ps.setLong(8,predecessor);
-            ps.setString(9,remark); ps.setString(10,username()); return ps;
+            PreparedStatement ps = c.prepareStatement("INSERT INTO engineering_die(die_no,die_name,purpose,specification,version,location_id,slot_no,status,predecessor_id,remark,create_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)", Statement.RETURN_GENERATED_KEYS);
+            ps.setString(1,no); ps.setString(2,name); ps.setString(3,purpose); ps.setString(4,spec); ps.setString(5,version);
+            if(locationId==null)ps.setNull(6,java.sql.Types.BIGINT);else ps.setLong(6,locationId);
+            if(slotNo==null)ps.setNull(7,java.sql.Types.INTEGER);else ps.setInt(7,slotNo);
+            ps.setString(8,DieStatus.AVAILABLE.name()); if(predecessor==null) ps.setNull(9,java.sql.Types.BIGINT); else ps.setLong(9,predecessor);
+            ps.setString(10,remark); ps.setString(11,username()); return ps;
         }, key); return key.getKey().longValue();
+    }
+
+    /** 已报废/已重做刀模允许不填存放位置。 */
+    private boolean isRetiredDie(String status) {
+        return DieStatus.SCRAPPED.name().equals(status) || DieStatus.REPLACED.name().equals(status);
+    }
+
+    private Integer slotNoValue(Object value) {
+        if (value == null || String.valueOf(value).isBlank()) return null;
+        try {
+            return new java.math.BigDecimal(String.valueOf(value).trim()).intValueExact();
+        } catch (NumberFormatException | ArithmeticException e) {
+            throw new BusinessException("小格号须为 1-99 的整数，或留空");
+        }
+    }
+
+    /** 位置必填与序号范围：非 SCRAPPED/REPLACED 必有库位；小格号仅 1-99 或空。 */
+    private void validateDiePositionPresence(Long locationId, Integer slotNo, boolean retired) {
+        if (slotNo != null && (slotNo < 1 || slotNo > 99))
+            throw new BusinessException("小格号须为 1-99 的整数，或留空");
+        if (locationId == null) {
+            if (slotNo != null) throw new BusinessException("请选择库位后再填写小格号");
+            if (!retired) throw new BusinessException("请选择存放库位（已报废或已重做刀模可不填）");
+        }
+    }
+
+    /** 刀模库位只能是 WH-DIE 的启用末级位；上级停用/他仓/不存在同样拒绝。 */
+    private void requireDieLeaf(Long locationId) {
+        Long dieWarehouseId = storageLocations.dieWarehouseId();
+        var location = storageLocations.location(locationId);
+        if (location == null) throw new BusinessException("库位不存在：" + locationId);
+        if (!java.util.Objects.equals(dieWarehouseId, location.warehouseId()))
+            throw new BusinessException("只能选择刀模仓（WH-DIE）的库位：" + location.locationName());
+        if (!StorageLocationStatusEnum.NORMAL.getCode().equals(location.status()))
+            throw new BusinessException("库位已停用：" + location.locationName());
+        if (storageLocations.childrenCount(locationId) > 0)
+            throw new BusinessException("请选择末级库位（格）：" + location.locationName());
+        Long parentId = location.parentId();
+        int depth = 0;
+        while (parentId != null) {
+            if (++depth > 50) throw new BusinessException("库位层级异常：" + location.locationName());
+            var parent = storageLocations.location(parentId);
+            if (parent == null || !java.util.Objects.equals(dieWarehouseId, parent.warehouseId()))
+                throw new BusinessException("库位上级不存在或不属于刀模仓：" + location.locationName());
+            if (!StorageLocationStatusEnum.NORMAL.getCode().equals(parent.status()))
+                throw new BusinessException("库位上级已停用：" + location.locationName());
+            parentId = parent.parentId();
+        }
     }
 
     private List<String> machineModels(Map<String,Object> body) {

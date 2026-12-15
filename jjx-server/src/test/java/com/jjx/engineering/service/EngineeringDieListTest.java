@@ -32,8 +32,11 @@ class EngineeringDieListTest {
         admin.execute("CREATE DATABASE "+schema+" CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
         source=new SingleConnectionDataSource(DriverManager.getConnection("jdbc:mysql://127.0.0.1:3306/"+schema+"?useSSL=false&allowPublicKeyRetrieval=true","root",password),true);
         db=new JdbcTemplate(source);
-        for(String table:List.of("engineering_die","engineering_die_usage","engineering_resource_maintenance"))
+        for(String table:List.of("engineering_die","engineering_die_usage","engineering_resource_maintenance","inventory_warehouse","inventory_storage_location"))
             db.execute("CREATE TABLE "+table+" LIKE jjx_erp_db."+table);
+        // 刀模库位（dev-20261215-022）：WH-DIE 与一条标准末级格；测试 schema 只建本测试需要的表。
+        db.update("INSERT INTO inventory_warehouse(warehouse_id,warehouse_code,warehouse_name,code_prefix,status) VALUES(5,'WH-DIE','刀模仓','D','0')");
+        db.update("INSERT INTO inventory_storage_location(location_id,warehouse_id,parent_id,location_code,location_name,status) VALUES(118,5,NULL,'DA','A区','0'),(119,5,118,'DA-R01','A区-01架','0'),(120,5,119,'DA-R01L01','A区-01架-01层','0'),(121,5,120,'DA-R01L01B01','A区-01架-01层-01格','0')");
         db.execute("CREATE TABLE product(product_id BIGINT PRIMARY KEY,product_code VARCHAR(64),product_name VARCHAR(100),machine_model VARCHAR(50))");
         db.execute("CREATE TABLE engineering_resource_product_rel(resource_type VARCHAR(32),resource_id BIGINT,product_id BIGINT,purpose VARCHAR(200),machine_model VARCHAR(50),is_active INT,create_by VARCHAR(64),update_by VARCHAR(64),update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,UNIQUE KEY uk_resource_machine(resource_type,resource_id,machine_model))");
         db.update("INSERT INTO engineering_die(die_id,die_no,die_name,status,quantity,del_flag) VALUES(1,'D01','刀模甲',?,3,'0'),(2,'D02','刀模乙',?,3,'0'),(3,'D03','刀模丙',?,3,'0'),(4,'D04','删除刀模',?,3,'1')",DieStatus.AVAILABLE.name(),DieStatus.AVAILABLE.name(),DieStatus.STOPPED.name(),DieStatus.AVAILABLE.name());
@@ -126,7 +129,7 @@ class EngineeringDieListTest {
 
     @Test void createDieRequiresBuiltProduct() {
         var body=new java.util.HashMap<String,Object>();
-        body.put("dieName","新刀模");body.put("machineModels",List.of("P-999"));
+        body.put("dieName","新刀模");body.put("machineModels",List.of("P-999"));body.put("locationId",121L);
         try(var security=mockStatic(SecurityUtils.class)) {
             security.when(SecurityUtils::getUsername).thenReturn("登记员");
             var error=assertThrows(BusinessException.class,()->tx.execute(s->service.saveDie(body)));
