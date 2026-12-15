@@ -1,5 +1,7 @@
+import type { PickPreviewMaterialRow } from '@/types/inventory/pickPreview'
+
 /** 生成前领料预览的显示模型；数量计算和替代料分配仍以服务端为准。 */
-export interface PickPreviewRow {
+export interface PickPreviewRow extends PickPreviewMaterialRow {
   materialId?: number
   bomItemId?: number
   materialCode?: string
@@ -7,8 +9,6 @@ export interface PickPreviewRow {
   specification?: string
   processName?: string
   unit?: string
-  moduleQty?: number | string | null
-  baseQty?: number | string | null
   qtyPick?: number
   qtyPickMax?: number
   qtyNeeded?: number

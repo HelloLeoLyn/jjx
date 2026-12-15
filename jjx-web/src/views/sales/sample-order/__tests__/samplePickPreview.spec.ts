@@ -4,6 +4,9 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import SampleOrders from '../index.vue'
 import { SampleOrderStatusEnum } from '@/enums/sales'
 import SamplePickDialog from '../components/SamplePickDialog.vue'
+import PickPreviewShell from '@/components/inventory/pick/PickPreviewShell.vue'
+import PickQuantityEditor from '@/components/inventory/pick/PickQuantityEditor.vue'
+import PickGapSummary from '@/components/inventory/pick/PickGapSummary.vue'
 
 const api = vi.hoisted(() => ({ preview: vi.fn(), create: vi.fn(), error: vi.fn(), permissions: [] as string[] }))
 vi.mock('@/api/inventory/outbound', () => ({
@@ -63,13 +66,14 @@ const row = (extra = {}) => ({
   baseQty: 3, moduleQty: 4, unitQuantity: 0.75,
   ...extra,
 })
-async function open(rows = [row()]) {
-  api.preview.mockResolvedValue({ data: rows })
+async function open(rows = [row()], reject?: Error) {
+  if (reject) api.preview.mockRejectedValue(reject)
+  else api.preview.mockResolvedValue({ data: rows })
   wrapper = shallowMount(SampleOrders, {
     global: {
       renderStubDefaultSlot: true,
       directives: { loading: () => {}, hasPermi: () => {} },
-      stubs: { TableActionColumn: false, SamplePickDialog: false, ElTable: Table, ElTableColumn: Column, ElDialog: Dialog },
+      stubs: { TableActionColumn: false, SamplePickDialog: false, PickPreviewShell: false, PickQuantityEditor: false, PickGapSummary: false, ElTable: Table, ElTableColumn: Column, ElDialog: Dialog },
     },
   })
   await flushPromises()
@@ -101,6 +105,26 @@ describe('打样领料预览与提交', () => {
     expect(input.props('modelValue')).toBe(1)
     expect(input.props('disabled')).toBe(false)
     expect(api.preview).toHaveBeenCalledWith(7)
+  })
+
+  it('接入公共壳、数量编辑列与缺口汇总', async () => {
+    await open()
+    expect(wrapper.findComponent(PickPreviewShell).exists()).toBe(true)
+    expect(wrapper.findComponent(PickQuantityEditor).exists()).toBe(true)
+    expect(wrapper.findComponent(PickGapSummary).exists()).toBe(true)
+  })
+
+  it('预览加载失败时保留弹窗并显示公共壳错误态', async () => {
+    await open([], new Error('预览加载失败'))
+    expect(wrapper.get('[data-pick-dialog]').exists()).toBe(true)
+    expect(wrapper.findComponent({ name: 'ElAlert' }).props('title')).toBe('预览加载失败')
+    expect(api.error).toHaveBeenCalledWith('预览加载失败')
+  })
+
+  it('预览无数据时显示空态，不渲染领料表格', async () => {
+    await open([])
+    expect(wrapper.get('[data-pick-dialog]').text()).toContain('暂无领料明细')
+    expect(wrapper.get('[data-pick-dialog]').find('[data-column]').exists()).toBe(false)
   })
 
   it('直接展示后端已向上取整的需求，前端不再乘打样数量', async () => {

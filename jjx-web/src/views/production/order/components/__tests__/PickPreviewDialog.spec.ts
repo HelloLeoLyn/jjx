@@ -3,6 +3,9 @@ import { defineComponent, h } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import PickPreviewDialog from '../PickPreviewDialog.vue'
 import PickPreviewPrintDialog from '../PickPreviewPrintDialog.vue'
+import PickPreviewShell from '@/components/inventory/pick/PickPreviewShell.vue'
+import PickQuantityEditor from '@/components/inventory/pick/PickQuantityEditor.vue'
+import PickGapSummary from '@/components/inventory/pick/PickGapSummary.vue'
 import { PICK_PRINT_STORAGE_KEY, allPickPrintColumns } from '../pickPreviewPrint'
 
 const api = vi.hoisted(() => ({
@@ -61,7 +64,7 @@ const wrappers: ReturnType<typeof shallowMount>[] = []
 const global = {
   directives: { loading: () => {} },
   renderStubDefaultSlot: true,
-  stubs: { ElDialog: Dialog, ElButton: Button, ElPopover: Popover, PickPreviewPrintDialog: false },
+  stubs: { ElDialog: Dialog, ElButton: Button, ElPopover: Popover, PickPreviewPrintDialog: false, PickPreviewShell: false, PickQuantityEditor: false, PickGapSummary: false },
 }
 async function open(mode: 'first' | 'append' = 'first') {
   const wrapper = shallowMount(PickPreviewDialog, {
@@ -94,6 +97,14 @@ afterEach(() => {
 })
 
 describe('生成领料单 - 预览确认', () => {
+  it('接入公共壳、数量编辑列与缺口汇总，保留树形与打印入口', async () => {
+    const wrapper = await open()
+    expect(wrapper.findComponent(PickPreviewShell).exists()).toBe(true)
+    expect(wrapper.findComponent(PickQuantityEditor).exists()).toBe(true)
+    expect(wrapper.findComponent(PickGapSummary).exists()).toBe(true)
+    expect(wrapper.findComponent(PickPreviewPrintDialog).exists()).toBe(false)
+  })
+
   it('缺料按行统计，包含制造子行并与替代行分别计数', async () => {
     api.preview.mockResolvedValue({
       data: [

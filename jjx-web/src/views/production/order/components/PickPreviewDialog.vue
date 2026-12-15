@@ -1,27 +1,39 @@
 <template>
-  <el-dialog
-    :model-value="modelValue"
+  <PickPreviewShell
+    v-model="visible"
     :title="dialogTitle"
     width="min(1200px, 96vw)"
-    append-to-body
     class="pick-preview-dialog"
-    @update:model-value="(v: boolean) => emit('update:modelValue', v)"
+    :loading="loading"
+    :error="errorMsg"
+    :submit-text="submitText"
+    :submit-loading="submitting"
+    :submit-disabled="loading || treeLoading || submitting || !previewRows.length || !!errorMsg"
+    @submit="handleConfirm"
   >
-    <div v-loading="loading" class="preview-body">
+    <template #footer-extra>
+      <el-button
+        :disabled="loading || treeLoading || submitting || !!errorMsg || !previewRows.length"
+        @click="printVisible = true"
+      >
+        打印预览
+      </el-button>
+      <el-button
+        v-if="!isSupplement"
+        plain
+        type="warning"
+        :disabled="submitting"
+        @click="emit('open-calculation')"
+      >
+        用料计算（缺料或需平替）
+      </el-button>
+    </template>
       <el-alert
         v-if="isSupplement && reasonType === 'SCRAP_REPLENISHMENT'"
         type="info"
         :closable="false"
         show-icon
         title="这是补产物料申请。仓库确认发料后，系统才会按原工单工艺路线生成补产任务；申请或驳回不会创建任务。"
-        style="margin-bottom: 12px"
-      />
-      <el-alert
-        v-if="errorMsg"
-        type="error"
-        :closable="false"
-        show-icon
-        :title="errorMsg"
         style="margin-bottom: 12px"
       />
       <el-alert
@@ -194,14 +206,13 @@
               <td class="col-center">{{ r.unit || '-' }}</td>
               <td class="col-center">{{ formatPickRatio(r) }}</td>
               <td class="col-center">
-                <el-input-number
+                <PickQuantityEditor
                   v-if="!r.substitute && !r.isBomDetail"
                   v-model="r.qtyPick"
                   :min="0"
                   :max="isSupplement ? undefined : Number(r.available)"
-                  size="small"
                   controls-position="right"
-                  style="width: 96px"
+                  width="96px"
                 />
                 <span v-else-if="r.substitute" class="auto-sub">自动补足</span>
                 <span v-else>-</span>
@@ -244,9 +255,12 @@
             placeholder="超领原因（必填）"
           />
         </div>
-        <div class="doc-summary">
-          共 {{ printRows.length }} 行 · 缺料 {{ shortageCount }} 行 · 替代 {{ substituteCount }} 行
-        </div>
+        <PickGapSummary
+          class="doc-summary"
+          :total="printRows.length"
+          :shortage="shortageCount"
+          :substitute="substituteCount"
+        />
         <div class="doc-tip">
           <span>💡 实发数量可调整（0 ~ 库存数量）；主料领不足时，替代料由系统按短缺自动补足。</span>
         </div>
@@ -265,52 +279,30 @@
           </div>
         </div>
       </div>
-    </div>
-    <PickPreviewPrintDialog
-      v-if="printVisible"
-      v-model="printVisible"
-      :order-no="orderNo"
-      :product-code="productCode"
-      :product-name="productName"
-      :planned-quantity="plannedQuantity"
-      :rows="printRows"
-      :detail-warning="treeWarning"
-      :detail-incomplete="detailIncomplete"
-      :supplement-quantity="isSupplement ? supplementQuantity : undefined"
-    />
-    <template #footer>
-      <el-button
-        :disabled="loading || treeLoading || submitting || !!errorMsg || !previewRows.length"
-        @click="printVisible = true"
-      >
-        打印预览
-      </el-button>
-      <el-button
-        v-if="!isSupplement"
-        plain
-        type="warning"
-        :disabled="submitting"
-        @click="emit('open-calculation')"
-      >
-        用料计算（缺料或需平替）
-      </el-button>
-      <el-button @click="emit('update:modelValue', false)">取消</el-button>
-      <el-button
-        type="primary"
-        :loading="submitting"
-        :disabled="loading || treeLoading || submitting || !previewRows.length || !!errorMsg"
-        @click="handleConfirm"
-      >
-        {{ isSupplement ? '提交补料申请' : isAppend ? '确认追加领料单' : '确认生成领料单' }}
-      </el-button>
+    <template #dialogs>
+      <PickPreviewPrintDialog
+        v-if="printVisible"
+        v-model="printVisible"
+        :order-no="orderNo"
+        :product-code="productCode"
+        :product-name="productName"
+        :planned-quantity="plannedQuantity"
+        :rows="printRows"
+        :detail-warning="treeWarning"
+        :detail-incomplete="detailIncomplete"
+        :supplement-quantity="isSupplement ? supplementQuantity : undefined"
+      />
     </template>
-  </el-dialog>
+  </PickPreviewShell>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import PickPreviewPrintDialog from './PickPreviewPrintDialog.vue'
+import PickPreviewShell from '@/components/inventory/pick/PickPreviewShell.vue'
+import PickQuantityEditor from '@/components/inventory/pick/PickQuantityEditor.vue'
+import PickGapSummary from '@/components/inventory/pick/PickGapSummary.vue'
 import { formatPickRatio, type PickPreviewRow } from './pickPreviewPrint'
 import { getProductionOrderDetail } from '@/api/production/order'
 import { OrderType } from '@/types/production/order'
@@ -346,8 +338,15 @@ const emit = defineEmits<{
   'open-calculation': []
 }>()
 
+const visible = computed({
+  get: () => props.modelValue,
+  set: (value: boolean) => emit('update:modelValue', value),
+})
 const isAppend = computed(() => props.mode === 'append')
 const isSupplement = computed(() => props.mode === 'supplement')
+const submitText = computed(() =>
+  isSupplement.value ? '提交补料申请' : isAppend.value ? '确认追加领料单' : '确认生成领料单'
+)
 const reasonType = ref<string>('PRODUCTION_OVERUSE')
 const supplementReason = ref('')
 const ncrId = ref<number>()
@@ -817,12 +816,6 @@ async function handleConfirm() {
 }
 </style>
 <style scoped>
-.preview-body {
-  overflow-x: auto;
-  max-height: 70vh;
-  overflow-y: auto;
-  padding: 4px;
-}
 .a4-preview {
   min-width: 680px;
   background: #fff;

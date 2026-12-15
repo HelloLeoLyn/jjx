@@ -1,3 +1,5 @@
+import type { PickPreviewMaterialRow } from './pickPreview'
+
 // 出库查询参数
 export interface OutboundQueryParams {
   current?: number
@@ -100,14 +102,8 @@ export interface PickOrderPrintVO {
 }
 
 // 打样领料预览行（样品BOM展开；dev-20260929-023）
-export interface SamplePickPreviewRow {
-  materialId?: number | null
-  materialCode?: string | null
+export interface SamplePickPreviewRow extends PickPreviewMaterialRow {
   materialName: string
-  specification?: string | null
-  unit?: string | null
-  baseQty?: number | null
-  moduleQty?: number | null
   /** 后端按有效基数÷模数计算，否则回退 BOM quantity */
   unitQuantity: number
   /** 单位用量 × 打样数量，向上取整；无损耗、无最低投料量下限（由后端计算） */

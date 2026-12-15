@@ -1,11 +1,19 @@
 <template>
-    <!-- 打样领料：预览 + 改数量（JJX-QR-031 抬头「打样领料单」） -->
-    <el-dialog
-      v-model="pickVisible"
-      :title="`打样领料 - ${pickSample?.orderNo || ''}`"
-      width="1250px"
-      append-to-body
-    >
+  <!-- 打样领料：预览 + 改数量（JJX-QR-031 抬头「打样领料单」） -->
+  <PickPreviewShell
+    v-model="pickVisible"
+    :title="`打样领料 - ${pickSample?.orderNo || ''}`"
+    width="1250px"
+    :loading="pickLoading"
+    :error="pickError"
+    :empty="!pickLoading && !pickError && !pickRows.length"
+    empty-text="暂无领料明细"
+    submit-text="生成领料单"
+    :submit-loading="pickSubmitting"
+    :submit-disabled="pickSubmitting || pickLoading || !!pickError"
+    @submit="submitSamplePick"
+  >
+    <template v-if="pickLoading || pickRows.length">
       <p>
         打样数量：{{ pickSample?.sampleQty ?? '-' }} {{ pickSample?.unit || '' }}； 单位用量 = 基数
         ÷ 模数（两者均大于 0，否则使用 BOM 用量）； 需求 = 单位用量 × 打样数量（向上取整）
@@ -53,30 +61,13 @@
         </el-table-column>
         <el-table-column label="本次领料" width="140">
           <template #default="{ row }">
-            <el-input-number
-              v-model="row.pickQty"
-              :min="0"
-              :disabled="!row.materialId"
-              size="small"
-              style="width: 120px"
-            />
+            <PickQuantityEditor v-model="row.pickQty" :disabled="!row.materialId" width="120px" />
           </template>
         </el-table-column>
       </el-table>
-      <el-alert
-        v-if="unmatchedCount > 0"
-        type="warning"
-        :closable="false"
-        style="margin-top: 8px"
-        :title="`有 ${unmatchedCount} 条样品BOM物料未匹配到物料档案，暂不参与领料（可先在物料档案补建后再来）`"
-      />
-      <template #footer>
-        <el-button @click="pickVisible = false">取消</el-button>
-        <el-button type="primary" :loading="pickSubmitting" @click="submitSamplePick"
-          >生成领料单</el-button
-        >
-      </template>
-    </el-dialog>
+      <PickGapSummary :unmatched="unmatchedCount" :unmatched-title="unmatchedMessage" />
+    </template>
+  </PickPreviewShell>
 </template>
 
 <script setup lang="ts">
@@ -84,6 +75,9 @@ import { ref, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { outboundApi } from '@/api/inventory/outbound'
 import type { SamplePickPreviewRow } from '@/types/inventory/outbound'
+import PickPreviewShell from '@/components/inventory/pick/PickPreviewShell.vue'
+import PickQuantityEditor from '@/components/inventory/pick/PickQuantityEditor.vue'
+import PickGapSummary from '@/components/inventory/pick/PickGapSummary.vue'
 
 const emit = defineEmits<{ (e: 'preview-loaded'): void; (e: 'success'): void }>()
 // ===== 打样领料单（按样品单生成；原在「产品作业规范」⑦ 页签，dev-20261010-013 挪到样品单页）=====
@@ -93,7 +87,13 @@ const pickSample = ref<any>(null)
 const pickSampleId = ref<number | null>(null)
 const pickRows = ref<(SamplePickPreviewRow & { pickQty: number })[]>([])
 const pickSubmitting = ref(false)
+const pickLoading = ref(false)
+const pickError = ref('')
 const unmatchedCount = computed(() => pickRows.value.filter((r) => !r.materialId).length)
+const unmatchedMessage = computed(
+  () =>
+    `有 ${unmatchedCount.value} 条样品BOM物料未匹配到物料档案，暂不参与领料（可先在物料档案补建后再来）`
+)
 
 async function openSamplePick(row: any) {
   // 列表行的主键是 orderId（SampleOrder.orderId）；曾误读 row.sampleOrderId（那是会签/不良记录的字段）
@@ -106,6 +106,9 @@ async function openSamplePick(row: any) {
   pickSample.value = row
   pickSampleId.value = sampleOrderId
   pickRows.value = []
+  pickError.value = ''
+  pickLoading.value = true
+  pickVisible.value = true
   try {
     const res: any = await outboundApi.samplePickPreview(sampleOrderId)
     const rows: SamplePickPreviewRow[] = res?.data || []
@@ -115,10 +118,11 @@ async function openSamplePick(row: any) {
       pickQty: Math.max(0, Number(r.quantity || 0) - Number(r.issuedQuantity || 0)),
     }))
   } catch (e: any) {
-    ElMessage.error(e?.message || '加载打样领料预览失败')
-    return
+    pickError.value = e?.message || '加载打样领料预览失败'
+    ElMessage.error(pickError.value)
+  } finally {
+    pickLoading.value = false
   }
-  pickVisible.value = true
 }
 
 async function submitSamplePick() {
@@ -169,5 +173,4 @@ defineExpose({ open: openSamplePick })
   color: var(--el-color-danger);
   font-weight: 600;
 }
-
 </style>
