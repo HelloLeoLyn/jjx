@@ -5,11 +5,11 @@ import StockDetailDialog from '../StockDetailDialog.vue'
 import RollReturnDialog from '../RollReturnDialog.vue'
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), batchSummary: vi.fn(), area: vi.fn(), returnRoll: vi.fn(),
-  flow: vi.fn(), warehouses: vi.fn(), locations: vi.fn(), stock: vi.fn(), success: vi.fn(), warning: vi.fn() }))
+  flow: vi.fn(), warehouses: vi.fn(), warehouseOptions: vi.fn(), locations: vi.fn(), locationInfo: vi.fn(), stock: vi.fn(), success: vi.fn(), warning: vi.fn() }))
 vi.mock('@/api/inventory/stockItem', () => ({ stockItemApi: mocks, rollApi: mocks }))
 vi.mock('@/api/inventory/stock', () => ({ stockApi: { getById: mocks.stock } }))
-vi.mock('@/api/inventory/warehouse', () => ({ warehouseApi: { list: mocks.warehouses } }))
-vi.mock('@/api/inventory/location', () => ({ locationApi: { getByWarehouse: mocks.locations } }))
+vi.mock('@/api/inventory/warehouse', () => ({ warehouseApi: { list: mocks.warehouses, getOptions: mocks.warehouseOptions } }))
+vi.mock('@/api/inventory/location', () => ({ locationApi: { searchLeaves: mocks.locations, getInfo: mocks.locationInfo } }))
 vi.mock('@/store/modules/user', () => ({ useUserStore: () => ({ hasPermission: () => true }) }))
 vi.mock('../BatchTransactionDrawer.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('element-plus', async (original) => ({ ...await original<typeof import('element-plus')>(),
@@ -38,7 +38,9 @@ beforeEach(() => {
     receivedQuantity: 9.75, issuedQuantity: 0, remainingRollLengthM: 50, partialRoll: false }], total: 2 } })
   mocks.batchSummary.mockResolvedValue({ data: [{ batchNo: 'SAME-BATCH', receivedQuantity: 24.375, issuedQuantity: 9.75 }] })
   mocks.warehouses.mockResolvedValue({ data: { records: [{ warehouseId: 1, warehouseName: '原料仓' }, { warehouseId: 2, warehouseName: '余卷仓' }] } })
-  mocks.locations.mockResolvedValue({ data: [{ locationId: 20, locationName: '余卷位' }] })
+  mocks.warehouseOptions.mockResolvedValue({ data: [{ warehouseId: 1, warehouseName: '原料仓' }, { warehouseId: 2, warehouseName: '余卷仓' }] })
+  mocks.locations.mockResolvedValue({ data: [{ locationId: 20, locationCode: 'W20', locationName: '余卷位' }] })
+  mocks.locationInfo.mockResolvedValue({ data: { locationId: 20, locationCode: 'W20', locationName: '余卷位' } })
   mocks.returnRoll.mockResolvedValue({ data: '999' })
 })
 describe('逐卷库存明细与退料', () => {

@@ -59,6 +59,24 @@ public class InventoryStorageLocationController extends BaseController {
         return Result.success(hierarchy.tree(warehouseId));
     }
 
+    /** 位置树逐层懒加载：parentId 为空只返回区，展开后再按 parentId 取下一层。 */
+    @GetMapping("/tree/children")
+    @SaCheckPermission("inventory:storage-location:view")
+    public Result<List<com.jjx.inventory.location.LocationHierarchyService.Node>> treeChildren(
+            @RequestParam Long warehouseId, @RequestParam(required = false) Long parentId) {
+        return Result.success(hierarchy.children(warehouseId, parentId));
+    }
+
+    /** 叶子位远程搜索：只返回启用且末级的格，默认限 50 条。 */
+    @GetMapping("/leaf-search")
+    @SaCheckPermission("inventory:storage-location:view")
+    public Result<List<StorageLocationVO>> leafSearch(
+            @RequestParam Long warehouseId,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false, defaultValue = "50") Integer limit) {
+        return Result.success(convertToVOList(hierarchy.searchLeaves(warehouseId, keyword, limit)));
+    }
+
     @GetMapping("/{id}/inventory")
     @SaCheckPermission("inventory:storage-location:view")
     public Result<List<Map<String,Object>>> inventory(@PathVariable Long id) {

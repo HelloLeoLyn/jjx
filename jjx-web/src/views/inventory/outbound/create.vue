@@ -194,16 +194,9 @@
             />
           </template>
         </el-table-column>
-        <el-table-column label="库位" width="130">
+        <el-table-column label="库位" width="180">
           <template #default="{ row }">
-            <el-select v-model="row.locationId" placeholder="请选择库位" style="width: 100%">
-              <el-option
-                v-for="location in locationList"
-                :key="location.locationId"
-                :label="location.locationCode"
-                :value="location.locationId"
-              />
-            </el-select>
+            <LocationLeafSelect v-model="row.locationId" :warehouse-id="formData.warehouseId" placeholder="请选择库位" />
           </template>
         </el-table-column>
         <el-table-column label="操作" width="80" fixed="right" align="center">
@@ -265,12 +258,12 @@ import { stockItemApi } from '@/api/inventory/stockItem'
 import type { StockItemVO } from '@/types/inventory/stock'
 import { outboundApi } from '@/api/inventory/outbound'
 import { warehouseApi } from '@/api/inventory/warehouse'
-import { locationApi } from '@/api/inventory/location'
 import { formatCurrency, formatNumber } from '@/utils/format'
 import { getProductionOrderPage } from '@/api/production/order'
 import { pageRequirement } from '@/api/biz/requirement'
 import type { ProductionOrderVO } from '@/types/production/order'
 import InventoryItemSelector from '@/components/Selector/InventoryItemSelector.vue'
+import LocationLeafSelect from '@/components/inventory/LocationLeafSelect.vue'
 import type { InventoryWarehouse } from '@/types/inventory/warehouse'
 
 const router = useRouter()
@@ -387,8 +380,6 @@ function onSourceTypeChange() {
   formData.sourceId = ''
   formData.sourceNo = ''
 }
-const locationList = ref<any[]>([])
-
 const itemCount = computed(() => formData.items.length)
 const totalQuantity = computed(() => formData.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0))
 const totalAmount = computed(() =>
@@ -414,7 +405,6 @@ const loadDetail = async () => {
       formData.sourceId = d.sourceId ?? ''
       formData.sourceNo = d.sourceNo || ''
       formData.remark = d.remark || ''
-      if (d.warehouseId) await loadLocations(String(d.warehouseId))
       const items: any[] = d.items || []
       if (items.length > 0) {
         formData.items = items.map((it) => ({
@@ -442,16 +432,6 @@ const loadDetail = async () => {
   }
 }
 
-// 加载库位列表（抽出来供回显复用）
-const loadLocations = async (warehouseId: string) => {
-  try {
-    const res = await locationApi.getByWarehouse(Number(warehouseId))
-    locationList.value = res.data || []
-  } catch (error) {
-    console.error('加载库位列表失败:', error)
-    ElMessage.error('加载库位列表失败')
-  }
-}
 
 // 加载仓库列表
 const loadWarehouses = async () => {
@@ -464,18 +444,14 @@ const loadWarehouses = async () => {
   }
 }
 
-// 仓库变化：加载库位列表
-const handleWarehouseChange = async (warehouseId: string) => {
+// 仓库变化：清空已有库位选择，末级库位由 LocationLeafSelect 按仓库远程搜索
+const handleWarehouseChange = () => {
   formData.items.forEach((item) => {
     item.locationId = ''
     item.stockItemId = undefined
     item.rollNo = undefined
     item.rollOptions = []
   })
-  locationList.value = []
-
-  if (!warehouseId) return
-  await loadLocations(warehouseId)
 }
 
 // 选择库存物品后回填（dev-20260930-038/041：库存物品ID 必须落库，确认时按它扣减）

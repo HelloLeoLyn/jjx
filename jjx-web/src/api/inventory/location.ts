@@ -5,6 +5,7 @@ import type {
   StorageLocationSaveDTO,
   StorageLocationUpdateDTO,
   LocationNode,
+  LocationLeafOption,
   LocationBatch,
   LocationSubdivision,
 } from '@/types/inventory/location'
@@ -14,6 +15,18 @@ import type { PageResult, R } from '@/types'
 export const locationApi = {
   tree(warehouseId: number) {
     return request.get<R<LocationNode[]>>('/inventory/storage-location/tree', { params: { warehouseId } })
+  },
+  // 位置树逐层懒加载：不传 parentId 只取区，展开节点后按 parentId 取下一层
+  children(warehouseId: number, parentId?: number | null) {
+    return request.get<R<LocationNode[]>>('/inventory/storage-location/tree/children', {
+      params: parentId == null ? { warehouseId } : { warehouseId, parentId },
+    })
+  },
+  // 叶子位远程搜索：启用且末的格，默认限 50 条
+  searchLeaves(warehouseId: number, keyword = '', limit = 50) {
+    return request.get<R<LocationLeafOption[]>>('/inventory/storage-location/leaf-search', {
+      params: { warehouseId, keyword: keyword || undefined, limit },
+    })
   },
   inventory(id: number) {
     return request.get<R<LocationBatch[]>>(`/inventory/storage-location/${id}/inventory`)

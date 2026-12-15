@@ -186,16 +186,9 @@
         <el-table-column label="金额" width="120" align="right">
           <template #default="{ row }"> ¥ {{ formatCurrency(row.amount) }} </template>
         </el-table-column>
-        <el-table-column label="库位" width="120">
+        <el-table-column label="库位" width="180">
           <template #default="{ row }">
-            <el-select v-model="row.locationId" placeholder="请选择库位" style="width: 100%">
-              <el-option
-                v-for="location in locationList"
-                :key="location.locationId"
-                :label="location.locationCode"
-                :value="location.locationId"
-              />
-            </el-select>
+            <LocationLeafSelect v-model="row.locationId" :warehouse-id="formData.warehouseId" placeholder="请选择库位" />
           </template>
         </el-table-column>
         <el-table-column label="生产日期" width="120" align="center">
@@ -297,13 +290,13 @@ import { Plus, Upload } from '@element-plus/icons-vue'
 import * as XLSX from 'xlsx'
 import { inboundApi } from '@/api/inventory/inbound'
 import { warehouseApi } from '@/api/inventory/warehouse'
-import { locationApi } from '@/api/inventory/location'
 import { materialApi } from '@/api/inventory/material'
 import { formatCurrency, formatNumber } from '@/utils/format'
 import SupplierSelector from '@/components/Selector/SupplierSelector.vue'
 import type { InboundCreateParams, InboundItemCreateParams } from '@/types/inventory/inbound'
 import type { InventoryWarehouse } from '@/types/inventory/warehouse'
 import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
+import LocationLeafSelect from '@/components/inventory/LocationLeafSelect.vue'
 import { rollApi } from '@/api/inventory/stockItem'
 import { applyMaterialSelection, clearMaterialSelection } from './inboundMaterial'
 const router = useRouter()
@@ -350,7 +343,6 @@ const formRules = {
 
 // 数据列表
 const warehouseList = ref<InventoryWarehouse[]>([])
-const locationList = ref<any[]>([])
 
 // 计算属性
 const showSupplier = computed(() => formData.inboundType === 'purchase')
@@ -391,23 +383,11 @@ const handleSourceTypeChange = (value: string) => {
   formData.sourceId = ''
 }
 
-// 仓库变化：根据仓库ID加载库位列表
-const handleWarehouseChange = async (warehouseId: string) => {
-  // 清空已有库位选择
+// 仓库变化：清空已有库位选择，末级库位由 LocationLeafSelect 按仓库远程搜索
+const handleWarehouseChange = () => {
   formData.items.forEach((item) => {
     item.locationId = ''
   })
-  locationList.value = []
-
-  if (!warehouseId) return
-
-  try {
-    const res = await locationApi.getByWarehouse(Number(warehouseId))
-    locationList.value = res.data || []
-  } catch (error) {
-    console.error('加载库位列表失败:', error)
-    ElMessage.error('加载库位列表失败')
-  }
 }
 
 // 数量变化

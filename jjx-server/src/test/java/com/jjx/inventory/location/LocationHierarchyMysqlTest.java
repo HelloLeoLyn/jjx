@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.config.GlobalConfig;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.common.util.UnitCodes;
 import com.jjx.inventory.domain.*;
 import com.jjx.inventory.enums.StorageLocationStatusEnum;
 import com.jjx.inventory.mapper.*;
@@ -38,6 +39,7 @@ class LocationHierarchyMysqlTest {
     private InventoryStockMutationServiceImpl mutations;
     private InventoryStockItemMapper stockRows;
     private SysOperLogMapper logRows;
+    private LocationHierarchyMapper queryMapper;
     private static Map<String,Object> original;
     private static DriverManagerDataSource source(){return new DriverManagerDataSource(
             System.getenv().getOrDefault("JJX_TEST_MYSQL_URL","jdbc:mysql://127.0.0.1:3306/jjx_erp_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai"),
@@ -56,7 +58,7 @@ class LocationHierarchyMysqlTest {
         var bean=new MybatisSqlSessionFactoryBean();bean.setDataSource(ds);bean.setConfiguration(configuration);bean.setGlobalConfig(new GlobalConfig().setBanner(false));
         var session=new SqlSessionTemplate(bean.getObject());var tx=new DataSourceTransactionManager(ds);
         var locations=session.getMapper(InventoryStorageLocationMapper.class);var items=session.getMapper(InventoryItemMapper.class);
-        var queries=session.getMapper(LocationHierarchyMapper.class);stockRows=session.getMapper(InventoryStockItemMapper.class);
+        var queries=session.getMapper(LocationHierarchyMapper.class);queryMapper=queries;stockRows=session.getMapper(InventoryStockItemMapper.class);
         policy=new LocationHierarchyPolicy(queries,locations,items);
         var summary=session.getMapper(InventoryStockMapper.class);
         var mutationTarget=new InventoryStockMutationServiceImpl(stockRows,summary,session.getMapper(InventoryTransactionMapper.class));mutationTarget.setLocationPolicy(policy);mutations=proxy(mutationTarget,tx);
@@ -189,4 +191,90 @@ class LocationHierarchyMysqlTest {
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM inventory_transfer_item WHERE inventory_item_id=2 AND material_id IS NULL",Integer.class));
         assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM inventory_transfer_item WHERE status=1",Integer.class));
     }
+
+    @Test void lazyChildrenReturnsOnlyRequestedLayerWithFlags(){
+        var a=node("A区",null);var b=node("B区",null);var c=node("C区",null);var d=node("D区",null);
+        var a1=node("A区-01架",a.getLocationId());var a11=node("A区-01架-01层",a1.getLocationId());
+        var roots=service.children(1L,null);
+        assertEquals(4,roots.size());
+        assertEquals(List.of("A区","B区","C区","D区"),roots.stream().map(InventoryStorageLocation::getLocationName).toList());
+        var rootA=roots.stream().filter(row->"A区".equals(row.getLocationName())).findFirst().orElseThrow();
+        assertTrue(rootA.hasChildren);assertFalse(rootA.leaf);assertTrue(rootA.children.isEmpty());
+        assertEquals(StorageLocationStatusEnum.NORMAL.getCode(),rootA.getStatus());
+        var shelves=service.children(1L,a.getLocationId());
+        assertEquals(1,shelves.size());assertEquals("A区-01架",shelves.getFirst().getLocationName());assertTrue(shelves.getFirst().hasChildren);
+        var levels=service.children(1L,a1.getLocationId());
+        assertEquals(1,levels.size());assertFalse(levels.getFirst().hasChildren);assertTrue(levels.getFirst().leaf);assertTrue(levels.getFirst().children.isEmpty());
+        assertTrue(service.children(1L,a11.getLocationId()).isEmpty());
+        assertThrows(BusinessException.class,()->service.children(1L,999L));
+        assertTrue(b.getLocationId()>0 && c.getLocationId()>0 && d.getLocationId()>0);
+    }
+
+    @Test void leafSearchReturnsOnlyEnabledLeavesMatchingKeywordAndLimit(){
+        var rootA=node("A区",null);var rootB=node("B区",null);
+        var shelfA=node("A区-01架",rootA.getLocationId());var shelfB=node("B区-01架",rootB.getLocationId());
+        var leafA1=node("A区-01架-01层",shelfA.getLocationId());var leafA2=node("A区-01架-02层",shelfA.getLocationId());
+        var leafB1=node("B区-01架-01层",shelfB.getLocationId());
+        service.status(leafA2.getLocationId(),StorageLocationStatusEnum.DISABLED.getCode(),"test");
+        service.status(rootB.getLocationId(),StorageLocationStatusEnum.DISABLED.getCode(),"test");
+        var matched=service.searchLeaves(1L,"01层",null);
+        assertEquals(List.of(leafA1.getLocationId()),matched.stream().map(InventoryStorageLocation::getLocationId).toList());
+        assertEquals(List.of(leafA1.getLocationId()),service.searchLeaves(1L,"01架",null).stream().map(InventoryStorageLocation::getLocationId).toList());
+        assertEquals(1,service.searchLeaves(1L,"A区",1).size());
+        service.generate(1L,"Z","01","01",1,55,"test");
+        assertEquals(50,service.searchLeaves(1L,null,null).size());
+        assertTrue(leafB1.getLocationId()>0);
+    }
+
+    @Test void treeAggregatesMatchLegacySubtreeSumByUnit(){
+        var rootA=node("A区",null);var shelfA=node("A区-01架",rootA.getLocationId());
+        var leafA1=node("A区-01架-01层",shelfA.getLocationId());var leafA2=node("A区-01架-02层",shelfA.getLocationId());
+        var rootB=node("B区",null);var leafB=node("B区-01架",rootB.getLocationId());
+        var stock=inbound(leafA1.getLocationId(),1,"10",false);
+        inbound(leafA2.getLocationId(),2,"4",false);
+        inbound(leafA1.getLocationId(),1,"6",false);
+        inbound(leafB.getLocationId(),2,"9",false);
+        var tx=new InventoryTransaction();tx.setTransactionType("outbound");mutations.applyDelta(stock,n("-3"),tx);
+        var roots=service.tree(1L);
+        assertEquals(2,roots.size());
+        assertTreeMatchesLegacyAggregation(roots);
+    }
+
+    private void assertTreeMatchesLegacyAggregation(List<LocationHierarchyService.Node> roots){
+        var locations=queryMapper.locations(1L);
+        var index=new LinkedHashMap<Long,InventoryStorageLocation>();
+        locations.forEach(row->index.put(row.getLocationId(),row));
+        var balances=queryMapper.balances(1L);var flows=queryMapper.flows(1L);
+        var pending=new ArrayDeque<LocationHierarchyService.Node>();
+        roots.forEach(pending::add);
+        while(!pending.isEmpty()){
+            var node=pending.removeFirst();pending.addAll(node.children);
+            var ids=policy.subtree(node.getLocationId(),index);
+            var expected=new TreeMap<String,BigDecimal[]>();
+            for(var row:balances) if(inScope(row,ids)){
+                var values=expected.computeIfAbsent(Objects.toString(UnitCodes.normalize(Objects.toString(row.get("unit"),"")),"未设单位"),key->new BigDecimal[]{BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO});
+                values[2]=values[2].add(new BigDecimal(row.get("quantity").toString()));
+                values[3]=values[3].add(new BigDecimal(row.get("reserved").toString()));
+            }
+            for(var row:flows) if(inScope(row,ids)){
+                var values=expected.computeIfAbsent(Objects.toString(UnitCodes.normalize(Objects.toString(row.get("unit"),"")),"未设单位"),key->new BigDecimal[]{BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO});
+                values[0]=values[0].add(new BigDecimal(row.get("received").toString()));
+                values[1]=values[1].add(new BigDecimal(row.get("issued").toString()));
+            }
+            var actual=new TreeMap<String,LocationHierarchyService.Balance>();
+            node.balances.forEach(value->actual.put(value.unit(),value));
+            assertEquals(expected.keySet(),actual.keySet(),"单位集合须与改前一致："+node.getLocationName());
+            for(var entry:expected.entrySet()){
+                var value=actual.get(entry.getKey());
+                assertEquals(0,entry.getValue()[0].compareTo(value.received()),"收："+node.getLocationName()+" "+entry.getKey());
+                assertEquals(0,entry.getValue()[1].compareTo(value.issued()),"发："+node.getLocationName()+" "+entry.getKey());
+                assertEquals(0,entry.getValue()[2].compareTo(value.quantity()),"存："+node.getLocationName()+" "+entry.getKey());
+                assertEquals(0,entry.getValue()[3].compareTo(value.reserved()),"预留："+node.getLocationName()+" "+entry.getKey());
+            }
+            boolean hasChildren=index.values().stream().anyMatch(row->node.getLocationId().equals(row.getParentId()));
+            assertEquals(hasChildren,node.hasChildren);
+            assertEquals(!hasChildren,node.leaf);
+        }
+    }
+    private static boolean inScope(Map<String,Object> row,Set<Long> ids){return row.get("location_id") instanceof Number id && ids.contains(id.longValue());}
 }

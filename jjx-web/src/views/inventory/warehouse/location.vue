@@ -16,7 +16,7 @@
       <el-button :disabled="!warehouseId" @click="exportLocations">导出</el-button>
     </div>
     <el-alert title="位置名称与编码按“区-架-层-格”标准段生成，临时位单独维护；库存存放在末级位置，上级按单位汇总。已有库存的位置请使用“细分并分配库存”。" type="info" :closable="false" />
-    <el-table v-loading="loading" :data="filtered" row-key="locationId" border default-expand-all style="margin-top: 12px" :tree-props="{ children: 'children' }" empty-text="当前仓库暂无位置">
+    <el-table :key="tableKey" v-loading="loading" :data="filtered" row-key="locationId" border lazy :load="loadChildren" style="margin-top: 12px" :tree-props="{ children: 'children', hasChildren: 'hasChildren' }" empty-text="当前仓库暂无位置">
       <el-table-column prop="locationName" label="位置名称" min-width="240" show-overflow-tooltip />
       <el-table-column prop="locationCode" label="编码" min-width="150" />
       <el-table-column label="收 / 发 / 结存" min-width="270">
@@ -163,6 +163,7 @@ const warehouses = ref<InventoryWarehouse[]>([])
 const warehouseId = ref<number>()
 const nodes = ref<LocationNode[]>([])
 const keyword = ref('')
+const tableKey = ref(0)
 const loading = ref(false)
 const visible = ref(false)
 const saving = ref(false)
@@ -228,7 +229,22 @@ function addChildHint(row: LocationNode) {
 function filterTree(rows: LocationNode[], predicate: (node: LocationNode) => boolean): LocationNode[] {
   return rows.flatMap(row => { const children = filterTree(row.children, predicate); return predicate(row) || children.length ? [{ ...row, children }] : [] })
 }
-const filtered = computed(() => filterTree(nodes.value, row => !keyword.value.trim() || `${row.locationName} ${row.locationCode} ${row.path}`.toLowerCase().includes(keyword.value.trim().toLowerCase())))
+const filtered = computed(() => {
+  const needle = keyword.value.trim().toLowerCase()
+  if (!needle) return nodes.value
+  return filterTree(nodes.value, row => `${row.locationName} ${row.locationCode} ${row.path}`.toLowerCase().includes(needle))
+})
+async function loadChildren(row: LocationNode, _treeNode: unknown, resolve: (children: LocationNode[]) => void) {
+  const selected = warehouseId.value
+  if (!selected) { resolve([]); return }
+  try {
+    const response = await locationApi.children(selected, row.locationId)
+    resolve(selected === warehouseId.value ? response.data || [] : [])
+  } catch (error) {
+    console.error('加载下级位置失败:', error)
+    resolve([])
+  }
+}
 let requestId = 0
 async function loadNaming() {
   codePrefix.value = ''
@@ -238,12 +254,15 @@ async function loadNaming() {
 async function load() {
   const id = ++requestId
   nodes.value = []
-  if (!warehouseId.value) return
+  if (!warehouseId.value) { loading.value = false; return }
   loading.value = true
   try {
     await loadNaming()
-    const response = await locationApi.tree(warehouseId.value)
-    if (id === requestId) nodes.value = response.data || []
+    const response = await locationApi.children(warehouseId.value)
+    if (id === requestId) {
+      nodes.value = response.data || []
+      tableKey.value++
+    }
   } finally { if (id === requestId) loading.value = false }
 }
 function edit(row?: LocationNode) {

@@ -45,6 +45,7 @@ public class LocationHierarchyService {
     public record Balance(String unit,BigDecimal received,BigDecimal issued,BigDecimal quantity,BigDecimal reserved) { }
     public static class Node extends InventoryStorageLocation {
         public boolean leaf;
+        public boolean hasChildren;
         public String path;
         public List<Balance> balances = new ArrayList<>();
         public List<Node> children = new ArrayList<>();
@@ -55,34 +56,133 @@ public class LocationHierarchyService {
 
     /** 所有树与收发存聚合在后端计算；不创建容量或库存的第二份真源。 */
     public List<Node> tree(Long warehouseId) {
-        if(warehouseId==null || warehouses.selectById(warehouseId)==null)throw new BusinessException("请选择有效仓库");
-        var index=policy.index(warehouseId); var nodes=new LinkedHashMap<Long,Node>();
-        var balances=queries.balances(warehouseId); var flows=queries.flows(warehouseId);
+        var index=requireIndex(warehouseId);
+        var nodes=aggregate(warehouseId,index);
+        var roots=new ArrayList<Node>();
+        for(var node:nodes.values()) {
+            if(node.getParentId()==null) roots.add(node);
+            else {
+                var parent=nodes.get(node.getParentId());
+                if(parent==null) throw new BusinessException("上级库位不存在或不属于当前仓库");
+                parent.children.add(node);
+            }
+        }
+        return roots;
+    }
+
+    /** 仓库位置维护页逐层懒加载：只返回指定上级的直接下级（首屏 parentId=null 只返回区），不返回整棵子树。 */
+    public List<Node> children(Long warehouseId, Long parentId) {
+        var index=requireIndex(warehouseId);
+        if(parentId!=null && !index.containsKey(parentId)) throw new BusinessException("上级库位不存在");
+        var nodes=aggregate(warehouseId,index);
+        return nodes.values().stream()
+                .filter(node -> parentId==null ? node.getParentId()==null : parentId.equals(node.getParentId()))
+                .toList();
+    }
+
+    /** 选择器远程搜索：只返回启用且末级的格，按名称/编码模糊匹配；默认 50 条。 */
+    public List<InventoryStorageLocation> searchLeaves(Long warehouseId, String keyword, Integer limit) {
+        var index=requireIndex(warehouseId);
+        int size=limit==null?50:Math.max(1,Math.min(limit,200));
+        String text=keyword==null?null:keyword.trim();
+        if(text!=null && text.isEmpty()) text=null;
+        String needle=text==null?null:text.toLowerCase(Locale.ROOT);
+        var parentIds=new HashSet<Long>();
+        for(var node:index.values()) if(node.getParentId()!=null) parentIds.add(node.getParentId());
+        var result=new ArrayList<InventoryStorageLocation>();
         for(var location:index.values()) {
-            var node=new Node(); BeanUtils.copyProperties(location,node); nodes.put(location.getLocationId(),node);
+            if(!StorageLocationStatusEnum.NORMAL.getCode().equals(location.getStatus()) || parentIds.contains(location.getLocationId())) continue;
+            if(!enabledAncestors(location,index)) continue;
+            if(needle!=null) {
+                String name=Objects.toString(location.getLocationName(),"").toLowerCase(Locale.ROOT);
+                String code=Objects.toString(location.getLocationCode(),"").toLowerCase(Locale.ROOT);
+                if(!name.contains(needle) && !code.contains(needle)) continue;
+            }
+            result.add(location);
+            if(result.size()>=size) break;
+        }
+        return result;
+    }
+
+    private static boolean enabledAncestors(InventoryStorageLocation location, Map<Long,InventoryStorageLocation> index) {
+        var visited=new HashSet<Long>();
+        for(var node=location;node!=null;) {
+            if(!StorageLocationStatusEnum.NORMAL.getCode().equals(node.getStatus())) return false;
+            if(node.getParentId()==null) return true;
+            if(!visited.add(node.getLocationId())) return false;
+            var parent=index.get(node.getParentId());
+            if(parent==null || !Objects.equals(parent.getWarehouseId(),location.getWarehouseId())) return false;
+            node=parent;
+        }
+        return false;
+    }
+
+    private Map<Long,InventoryStorageLocation> requireIndex(Long warehouseId) {
+        if(warehouseId==null || warehouses.selectById(warehouseId)==null) throw new BusinessException("请选择有效仓库");
+        return policy.index(warehouseId);
+    }
+
+    /**
+     * 先按 location_id 一次 GROUP BY 得到每个库位的直接收/发/存，再沿父子树向上累加；
+     * 单位分别成列不跨单位相加，上级汇总与容量口径与改前一致。
+     */
+    private Map<Long,Node> aggregate(Long warehouseId, Map<Long,InventoryStorageLocation> index) {
+        var nodes=new LinkedHashMap<Long,Node>();
+        for(var location:index.values()) {
+            var node=new Node(); BeanUtils.copyProperties(location,node);
+            node.leaf=true; node.hasChildren=false;
             node.path=policy.path(location,index);
-            Set<Long> ids=policy.subtree(location.getLocationId(),index);
-            var byUnit=new TreeMap<String,BigDecimal[]>();
-            for(var row:balances) if(inScope(row,ids)) {
-                var values=byUnit.computeIfAbsent(unit(row),key->zeroArray()); values[2]=values[2].add(decimal(row.get("quantity"))); values[3]=values[3].add(decimal(row.get("reserved")));
-            }
-            for(var row:flows) if(inScope(row,ids)) {
-                var values=byUnit.computeIfAbsent(unit(row),key->zeroArray()); values[0]=values[0].add(decimal(row.get("received"))); values[1]=values[1].add(decimal(row.get("issued")));
-            }
-            byUnit.forEach((unit,values)->node.balances.add(new Balance(unit,values[0],values[1],values[2],values[3])));
+            nodes.put(location.getLocationId(),node);
+        }
+        var direct=new HashMap<Long,TreeMap<String,BigDecimal[]>>();
+        for(var row:queries.balances(warehouseId)) {
+            var id=locationId(row); if(id==null || !nodes.containsKey(id)) continue;
+            var values=direct.computeIfAbsent(id,key->new TreeMap<>()).computeIfAbsent(unit(row),key->zeroArray());
+            values[2]=values[2].add(decimal(row.get("quantity"))); values[3]=values[3].add(decimal(row.get("reserved")));
+        }
+        for(var row:queries.flows(warehouseId)) {
+            var id=locationId(row); if(id==null || !nodes.containsKey(id)) continue;
+            var values=direct.computeIfAbsent(id,key->new TreeMap<>()).computeIfAbsent(unit(row),key->zeroArray());
+            values[0]=values[0].add(decimal(row.get("received"))); values[1]=values[1].add(decimal(row.get("issued")));
+        }
+        var totals=new HashMap<Long,TreeMap<String,BigDecimal[]>>();
+        direct.forEach((id,values)->{
+            var copy=new TreeMap<String,BigDecimal[]>();
+            values.forEach((unit,amounts)->copy.put(unit,amounts.clone()));
+            totals.put(id,copy);
+        });
+        var ordered=new ArrayList<>(index.values());
+        var depths=new HashMap<Long,Integer>();
+        for(var location:ordered) depths.put(location.getLocationId(),policy.ancestors(location,index).size());
+        ordered.sort(Comparator.comparingInt((InventoryStorageLocation location)->depths.get(location.getLocationId())).reversed());
+        for(var location:ordered) {
+            var amount=totals.get(location.getLocationId());
+            if(amount==null || location.getParentId()==null) continue;
+            var parent=totals.computeIfAbsent(location.getParentId(),key->new TreeMap<>());
+            amount.forEach((unit,values)->{
+                var target=parent.computeIfAbsent(unit,key->zeroArray());
+                for(int i=0;i<target.length;i++) target[i]=target[i].add(values[i]);
+            });
+        }
+        for(var node:nodes.values()) {
+            var values=totals.getOrDefault(node.getLocationId(),new TreeMap<>());
+            values.forEach((unit,amount)->node.balances.add(new Balance(unit,amount[0],amount[1],amount[2],amount[3])));
             node.setUsedCapacity(null);
             if(Boolean.TRUE.equals(node.getCapacityEnabled()) && node.getCapacityUnit()!=null)
                 node.setUsedCapacity(node.balances.stream().filter(value->node.getCapacityUnit().equals(value.unit())).map(Balance::quantity).reduce(BigDecimal.ZERO,BigDecimal::add));
         }
-        var roots=new ArrayList<Node>();
-        nodes.values().forEach(node->{if(node.getParentId()==null)roots.add(node);else nodes.get(node.getParentId()).children.add(node);});
-        nodes.values().forEach(node->node.leaf=node.children.isEmpty());
-        return roots;
+        for(var location:index.values()) {
+            if(location.getParentId()==null) continue;
+            var parent=nodes.get(location.getParentId());
+            if(parent==null) throw new BusinessException("上级库位不存在或不属于当前仓库");
+            parent.leaf=false; parent.hasChildren=true;
+        }
+        return nodes;
     }
     private static BigDecimal[] zeroArray(){return new BigDecimal[]{BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO};}
     private static BigDecimal decimal(Object value){return value==null?BigDecimal.ZERO:new BigDecimal(value.toString());}
     private static String unit(Map<String,Object> row){return Objects.toString(UnitCodes.normalize(Objects.toString(row.get("unit"),"")),"未设单位");}
-    private static boolean inScope(Map<String,Object> row,Set<Long> ids){return row.get("location_id") instanceof Number id && ids.contains(id.longValue());}
+    private static Long locationId(Map<String,Object> row){return row.get("location_id") instanceof Number id?id.longValue():null;}
 
     public List<Map<String,Object>> inventory(Long id) {
         if(locations.selectById(id)==null)throw new BusinessException("库位不存在");

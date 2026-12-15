@@ -31,19 +31,13 @@
           </el-select>
         </el-form-item>
         <el-form-item label="库位">
-          <el-select
-            v-model="queryParams.locationId"
-            placeholder="请选择库位"
-            clearable
-            style="width: 150px"
-          >
-            <el-option
-              v-for="item in locationOptions"
-              :key="item.value"
-              :label="item.label"
-              :value="item.value"
+          <div style="width: 180px">
+            <LocationLeafSelect
+              v-model="queryParams.locationId"
+              :warehouse-id="queryParams.warehouseId"
+              placeholder="请先选择仓库，再搜索末级库位"
             />
-          </el-select>
+          </div>
         </el-form-item>
         <el-form-item label="状态">
           <el-select
@@ -144,8 +138,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { stockItemApi } from '@/api/inventory/stockItem'
 import { stockApi } from '@/api/inventory/stock'
-import { locationApi } from '@/api/inventory/location'
 import { warehouseApi } from '@/api/inventory/warehouse'
+import LocationLeafSelect from '@/components/inventory/LocationLeafSelect.vue'
 import { formatCurrency } from '@/utils/format'
 import type { StockItemQueryParams, StockItemVO, StockVO } from '@/types/inventory/stock'
 
@@ -182,7 +176,6 @@ const total = ref(0)
 
 // 仓库选项（从API获取）
 const warehouseOptions = ref<{ value: string; label: string }[]>([])
-const locationOptions = ref<{ value: string; label: string }[]>([])
 
 // 获取物料汇总信息
 const getMaterialSummary = async () => {
@@ -251,7 +244,6 @@ const isExpiring = (dateStr: string): boolean => {
 
 onMounted(() => {
   loadWarehouseOptions()
-  loadLocationOptions()
   getMaterialSummary()
   getList()
 })
@@ -269,30 +261,9 @@ const loadWarehouseOptions = async () => {
   }
 }
 
-// 仓库切换时重新加载库位下拉
-const handleWarehouseChange = (val: string | undefined) => {
+// 仓库切换时清空库位；末级库位由 LocationLeafSelect 按仓库远程搜索
+const handleWarehouseChange = () => {
   queryParams.locationId = undefined
-  loadLocationOptions(val ? Number(val) : undefined)
-}
-const loadLocationOptions = async (warehouseId?: number) => {
-  try {
-    if (warehouseId) {
-      const res = await locationApi.getByWarehouse(warehouseId)
-      locationOptions.value = (res.data || []).map((l: any) => ({
-        value: String(l.locationId),
-        label: l.locationName || l.locationCode,
-      }))
-    } else {
-      const res = await locationApi.list({ pageNum: 1, pageSize: 999 } as any)
-      const list = (res.data as any)?.records || res.data || []
-      locationOptions.value = list.map((l: any) => ({
-        value: String(l.locationId),
-        label: l.locationName || l.locationCode,
-      }))
-    }
-  } catch (error) {
-    console.error('加载库位选项失败:', error)
-  }
 }
 </script>
 

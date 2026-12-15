@@ -68,19 +68,13 @@
           </el-select>
         </el-form-item>
         <el-form-item label="库位">
-          <el-select
-            v-model="queryParams.locationId"
-            placeholder="请选择库位"
-            clearable
-            style="width: 150px"
-          >
-            <el-option
-              v-for="item in locationOptions"
-              :key="item.value"
-              :label="item.label"
-              :value="item.value"
+          <div style="width: 180px">
+            <LocationLeafSelect
+              v-model="queryParams.locationId"
+              :warehouse-id="queryParams.warehouseId"
+              placeholder="请选择末级库位"
             />
-          </el-select>
+          </div>
         </el-form-item>
         <el-form-item label="状态">
           <el-select
@@ -223,7 +217,6 @@ import RollReturnDialog from './RollReturnDialog.vue'
 
 import { stockApi } from '@/api/inventory/stock'
 import { warehouseApi } from '@/api/inventory/warehouse'
-import { locationApi } from '@/api/inventory/location'
 import { formatCurrency } from '@/utils/format'
 import { slotLabel } from '@/utils/inventorySlot'
 import { useUserStore } from '@/store/modules/user'
@@ -235,6 +228,7 @@ import type {
   BatchFlowSummaryVO,
 } from '@/types/inventory/stock'
 import BatchTransactionDrawer from './BatchTransactionDrawer.vue'
+import LocationLeafSelect from './LocationLeafSelect.vue'
 
 /**
  * 批次库存（收发存口径，dev-20260923-017 一期）
@@ -384,18 +378,11 @@ const flowBatchNo = ref<string>()
 
 // 使用真实仓库与末级库位；仓库切换时清除旧库位条件。
 const warehouseOptions = ref<{ value: string; label: string }[]>([])
-const locationOptions = ref<{ value: string; label: string }[]>([])
 async function loadWarehouseOptions() {
   warehouseOptions.value = ((await warehouseApi.getOptions()).data || []).map(row => ({ value: String(row.warehouseId), label: row.warehouseName }))
 }
-let locationRequest = 0
-watch(() => queryParams.warehouseId, async value => {
-  const request = ++locationRequest
+watch(() => queryParams.warehouseId, () => {
   queryParams.locationId = undefined
-  locationOptions.value = []
-  if (!value) return
-  const rows = (await locationApi.getByWarehouse(Number(value))).data || []
-  if (request === locationRequest) locationOptions.value = rows.map(row => ({ value: String(row.locationId), label: row.locationName }))
 })
 
 function fmt(v?: number | string | null): string {

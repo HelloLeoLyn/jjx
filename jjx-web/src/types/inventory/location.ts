@@ -75,9 +75,18 @@ export interface StorageLocationUpdateDTO extends StorageLocationSaveDTO {
 export interface LocationBalance { unit: string; received: number; issued: number; quantity: number; reserved: number }
 export interface LocationNode extends InventoryStorageLocation {
   leaf: boolean
+  hasChildren: boolean
   path: string
   balances: LocationBalance[]
   children: LocationNode[]
+}
+export interface LocationLeafOption {
+  locationId: number
+  locationCode: string
+  locationName: string
+  warehouseId?: number
+  parentId?: number | null
+  status?: string
 }
 export interface LocationBatch {
   item_id: number
