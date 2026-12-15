@@ -148,7 +148,7 @@
         <el-button @click="handleCancel" :disabled="loading || submitting">取消</el-button>
         <el-button @click="save(false)" :loading="saving" :disabled="loading || submitting">仅保存</el-button>
         <el-button type="primary" @click="save(true)" :loading="submitting" :disabled="loading || saving">
-          保存并提交审核
+          {{ isResubmit ? '重新提交' : '保存并提交审核' }}
         </el-button>
       </div>
     </template>
@@ -167,6 +167,7 @@ const props = defineProps<{
   modelValue: boolean
   orderId: number
   orderNo: string
+  mode?: 'submit' | 'resubmit'
 }>()
 
 const emit = defineEmits<{
@@ -179,6 +180,7 @@ const visible = computed({
   get: () => props.modelValue,
   set: (value) => emit('update:modelValue', value),
 })
+const isResubmit = computed(() => props.mode === 'resubmit')
 
 const loading = ref(false)
 const saving = ref(false)
@@ -266,8 +268,13 @@ async function save(submit: boolean) {
       })),
     })
     if (submit) {
-      await orderStatusApi.submitOrderReview(props.orderId)
-      ElMessage.success('订单交接确认已保存并提交审核')
+      if (isResubmit.value) {
+        await orderStatusApi.resubmit(props.orderId)
+        ElMessage.success('订单交接确认已保存并重新提交审核')
+      } else {
+        await orderStatusApi.submitOrderReview(props.orderId)
+        ElMessage.success('订单交接确认已保存并提交审核')
+      }
       visible.value = false
       emit('success')
     } else {
@@ -276,7 +283,7 @@ async function save(submit: boolean) {
     }
   } catch (error) {
     console.error('保存订单交接确认失败', error)
-    ElMessage.error(submit ? '提交审核失败' : '保存订单交接确认失败')
+    ElMessage.error(submit ? (isResubmit.value ? '重新提交失败' : '提交审核失败') : '保存订单交接确认失败')
   } finally {
     saving.value = false
     submitting.value = false

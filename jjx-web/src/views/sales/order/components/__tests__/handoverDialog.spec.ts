@@ -8,7 +8,7 @@ import { ElMessage } from 'element-plus'
 vi.mock('@/api/sales/handover', () => ({
   orderHandoverApi: { preview: vi.fn(), engineers: vi.fn(async () => ({ data: [] })), save: vi.fn(), retrySamples: vi.fn(), retryWorkItems: vi.fn(), retryAsyncEvents: vi.fn() },
 }))
-vi.mock('@/api/sales/orderStatus', () => ({ orderStatusApi: { submitOrderReview: vi.fn() } }))
+vi.mock('@/api/sales/orderStatus', () => ({ orderStatusApi: { submitOrderReview: vi.fn(), resubmit: vi.fn() } }))
 
 const preview = (over: Record<string, unknown> = {}) => ({
   order: {
@@ -67,10 +67,10 @@ const preview = (over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
-async function render(data = preview()) {
+async function render(data = preview(), mode: 'submit' | 'resubmit' = 'submit') {
   vi.mocked(orderHandoverApi.preview).mockResolvedValue({ data } as any)
   const w = shallowMount(ValidationDialog, {
-    props: { modelValue: true, orderId: 1, orderNo: 'SO-1' },
+    props: { modelValue: true, orderId: 1, orderNo: 'SO-1', mode },
     global: {
       stubs: {
         ElDialog: { template: '<div><slot /><slot name="footer" /></div>' },
@@ -115,6 +115,23 @@ it('保存交接勾选并提交审核', async () => {
     ],
   })
   expect(orderStatusApi.submitOrderReview).toHaveBeenCalledWith(1)
+  w.unmount()
+})
+
+it('重新提交模式保存交接后调用重新提交接口，不调用提交审核', async () => {
+  const w = await render(preview(), 'resubmit')
+  vi.mocked(orderHandoverApi.save).mockResolvedValue({} as any)
+  vi.mocked(orderStatusApi.resubmit).mockResolvedValue({} as any)
+  await w.vm.save(true)
+  expect(orderHandoverApi.save).toHaveBeenCalledWith(1, {
+    note: '交接说明',
+    items: [
+      { itemId: 11, needSample: 1, engineerId: null, engineerName: null },
+      { itemId: 12, needSample: 0, engineerId: null, engineerName: null },
+    ],
+  })
+  expect(orderStatusApi.resubmit).toHaveBeenCalledWith(1)
+  expect(orderStatusApi.submitOrderReview).not.toHaveBeenCalled()
   w.unmount()
 })
 

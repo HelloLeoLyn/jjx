@@ -288,6 +288,7 @@
     <!-- 验证对话框 -->
     <ValidationDialog
       v-model="validationDialogVisible"
+      :mode="validationMode"
       :order-id="currentOrderId"
       :order-no="currentOrderNo"
       @success="handleValidationSuccess"
@@ -530,6 +531,7 @@ const currentOrderNo = ref('')
 
 // 验证相关
 const validationDialogVisible = ref(false)
+const validationMode = ref<'submit' | 'resubmit'>('submit')
 // 表格数据
 const orderList = ref<any[]>([])
 
@@ -673,6 +675,7 @@ const handleExportExcel = () => {
 const handleSubmitReview = async (row: any) => {
   try {
     // 先打开验证对话框
+    validationMode.value = 'submit'
     currentOrderId.value = row.orderId
     currentOrderNo.value = row.orderNo
     validationDialogVisible.value = true
@@ -711,22 +714,12 @@ const handleReview = (row: any) => {
   reviewDialogVisible.value = true
 }
 
-// 重新提交审核
-const handleResubmit = async (row: any) => {
-  try {
-    await ElMessageBox.confirm(`确定要重新提交订单【${row.orderNo}】审核吗？`, '重新提交', {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      type: 'info',
-    })
-    await orderStatusApi.resubmit(row.orderId)
-    ElMessage.success('重新提交成功')
-    getList()
-  } catch (error) {
-    if (error !== 'cancel') {
-      console.error('重新提交失败', error)
-    }
-  }
+// 重新提交审核：与提交审核共用订单交接确认弹窗，可核对/修改打样与承接人；提交按钮调用 resubmit
+const handleResubmit = (row: any) => {
+  validationMode.value = 'resubmit'
+  currentOrderId.value = row.orderId
+  currentOrderNo.value = row.orderNo
+  validationDialogVisible.value = true
 }
 
 // 确认凭证附件（截图/文件查看与补充）
