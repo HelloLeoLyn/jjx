@@ -336,25 +336,6 @@
           <template #header>
             <div class="card-header">
               <span>客户确认</span>
-              <div class="confirmation-actions">
-                <el-button
-                  v-if="canSendConfirmation"
-                  type="primary"
-                  size="small"
-                  @click="openSendDialog"
-                >
-                  发送确认书
-                </el-button>
-                <el-button
-                  v-if="canRequestReceipt"
-                  type="primary"
-                  size="small"
-                  :disabled="!canRegisterReceipt"
-                  @click="openReceiptDialog"
-                >
-                  登记客户回签
-                </el-button>
-              </div>
             </div>
           </template>
           <div v-if="latestSentDocument" class="muted-line sent-line">
@@ -362,7 +343,9 @@
             {{ latestSentDocument.sentBy || '—' }} · 发送时间
             {{ parseDateTime(latestSentDocument.sentTime) }}
           </div>
-          <div v-else class="muted-line sent-line">尚未发送确认书，发送后才能登记客户回签。</div>
+          <div v-else class="muted-line sent-line">
+            尚未发送确认书；发送确认书与登记客户回签请从订单列表行操作进入。
+          </div>
           <el-alert v-if="!receipts.length" type="info" :closable="false" title="暂无客户回签记录" />
           <el-table v-else :data="receipts" border size="small">
             <el-table-column label="确认书版本" width="110">
@@ -397,13 +380,6 @@
           />
         </el-card>
 
-<CustomerReceiptDialog v-model="receiptDialogVisible" :order-id="props.orderId" @success="onReceiptSaved" />
-        <SendConfirmationDialog
-          v-model="sendDialogVisible"
-          :order-id="props.orderId"
-          :order-no="orderDetail?.orderNo"
-          @success="onSendSuccess"
-        />
       </template>
 
       <template v-else-if="!loading">
@@ -419,8 +395,6 @@
 
 <script setup lang="ts">
 import WorkSpecVersionLink from '@/components/product/WorkSpecVersionLink.vue'
-import CustomerReceiptDialog from './CustomerReceiptDialog.vue'
-import SendConfirmationDialog from './SendConfirmationDialog.vue'
 import {
   confirmationDocumentApi,
   type ConfirmationDocumentVersion,
@@ -437,7 +411,6 @@ import {
   type OrderConfirmationImageLine,
 } from '@/api/sales/customerReceipt'
 import { attachmentApi } from '@/api/system/attachment'
-import { useUserStore } from '@/store/modules/user'
 import {
   SalesOrderStatusEnum,
   OrderTypeEnum,
@@ -458,8 +431,6 @@ const emit = defineEmits<{
   (e: 'success'): void
 }>()
 
-const userStore = useUserStore()
-
 const drawerVisible = computed({
   get: () => props.modelValue,
   set: (val) => emit('update:modelValue', val),
@@ -473,8 +444,6 @@ const retryingWorkItems = ref(false)
 const retryingAsyncEvents = ref(false)
 const confirmationImages = ref<OrderConfirmationImageLine[]>([])
 const receipts = ref<CustomerReceipt[]>([])
-const receiptDialogVisible = ref(false)
-const sendDialogVisible = ref(false)
 const documentVersions = ref<ConfirmationDocumentVersion[]>([])
 
 const confirmationByItem = computed(() => {
@@ -487,27 +456,6 @@ const latestSentDocument = computed(() => {
   if (!sent.length) return null
   return sent.slice().sort((a, b) => b.versionNo - a.versionNo)[0]
 })
-const canSendConfirmation = computed(() => {
-  const status = orderDetail.value?.orderStatus
-  return (
-    userStore.hasPermission('sales:order:edit') &&
-    [
-      SalesOrderStatusEnum.REVIEWED.value,
-      SalesOrderStatusEnum.CONFIRMED.value,
-      SalesOrderStatusEnum.PRODUCING.value,
-      SalesOrderStatusEnum.SHIPPED.value,
-      SalesOrderStatusEnum.COMPLETED.value,
-    ].includes(status)
-  )
-})
-const canRequestReceipt = computed(
-  () =>
-    userStore.hasPermission('sales:order:confirmation:receipt:edit') &&
-    orderDetail.value?.orderStatus === SalesOrderStatusEnum.REVIEWED.value,
-)
-const canRegisterReceipt = computed(
-  () => canRequestReceipt.value && Boolean(latestSentDocument.value),
-)
 const hasAsyncFailure = computed(() =>
   (orderDetail.value?.asyncEvents ?? []).some(
     (event: { status: number }) => event.status === AsyncEventStatusEnum.FAILED.value,
@@ -561,25 +509,6 @@ function receiptVersionsText(receipt: CustomerReceipt): string {
 
 function openAttachment(id: number) {
   window.open(attachmentApi.downloadUrl(id), '_blank')
-}
-
-function openReceiptDialog() {
-  if (!canRegisterReceipt.value) return
-  receiptDialogVisible.value = true
-}
-
-function openSendDialog() {
-  sendDialogVisible.value = true
-}
-
-function onSendSuccess() {
-  emit('success')
-  fetchOrderDetail()
-}
-
-function onReceiptSaved() {
-  emit('success')
-  fetchOrderDetail()
 }
 
 // 计算总数量
@@ -701,7 +630,6 @@ const handleClose = () => {
     confirmationImages.value = []
     receipts.value = []
     documentVersions.value = []
-    sendDialogVisible.value = false
   }, 300)
 }
 
@@ -732,12 +660,6 @@ watch(
       display: flex;
       justify-content: space-between;
       align-items: center;
-    }
-
-    .confirmation-actions {
-      display: flex;
-      align-items: center;
-      gap: 8px;
     }
 
     .sent-line {

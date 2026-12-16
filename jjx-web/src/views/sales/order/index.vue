@@ -284,6 +284,13 @@
       @success="getList"
     />
 
+    <SendConfirmationDialog
+      v-model="sendDialogVisible"
+      :order-id="sendOrderId"
+      :order-no="sendOrderNo"
+      @success="handleSendSuccess"
+    />
+
     <!-- 验证对话框 -->
     <ValidationDialog
       v-model="validationDialogVisible"
@@ -332,12 +339,18 @@ import {
 } from '@/composables/useAttachmentSession'
 import ValidationDialog from './components/ValidationDialog.vue'
 import CustomerReceiptDialog from './components/CustomerReceiptDialog.vue'
+import SendConfirmationDialog from './components/SendConfirmationDialog.vue'
+import { confirmationDocumentApi } from '@/api/sales/confirmationDocument'
 import ShortageCheckDialog from './components/ShortageCheckDialog.vue'
 import type { SalesOrderProductVO, SalesOrderQueryDTO, SalesOrderVO } from '@/types/sales/order'
 import { SalesOrderStatusEnum, PaymentStatusEnum, ProdStatusEnum } from '@/enums/sales/OrderEnum'
 import type { TableAction } from '@/components/common-ui/TableActionColumn/types'
 
 const statusIs = (row: any, status: number) => row.orderStatus === status
+
+// 客户回签可用性依赖“确认书已发送”；列表按已审核行读取确认书版本后更新此集合。
+// 放在行操作定义之前，列表动作契约测试可直接提取这份状态。
+const sentConfirmationOrderIds = ref<Set<number>>(new Set())
 
 /** 部分发货：已发数量 > 0 且未发完（订单仍停在生产中） */
 const isPartialShipped = (row: any) =>
@@ -367,10 +380,18 @@ const orderRowActions: TableAction<any>[] = [
     disabled: () => reviewDialogVisible.value || startingReviewIds.value.size > 0,
   },
   {
+    key: 'send',
+    label: '发送确认书',
+    permission: 'sales:order:edit',
+    visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.REVIEWED.value),
+  },
+  {
     key: 'receipt',
     label: '客户回签',
     permission: 'sales:order:confirmation:receipt:edit',
     visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.REVIEWED.value),
+    disabled: ({ row }) => !sentConfirmationOrderIds.value.has(Number(row.orderId)),
+    disabledReason: '确认书尚未发送，请先发送确认书',
   },
   {
     key: 'resubmit',
@@ -483,6 +504,7 @@ const handleOrderRowAction = (key: string, row: any) => {
     printReview: () => handleReviewPrint(row, 47),
     printChangeReview: () => handleReviewPrint(row, 53),
     resubmit: () => void handleResubmit(row),
+    send: () => handleSendConfirmation(row),
     receipt: () => handleReceipt(row),
     shortage: () => handleRecheckShortage(row),
     proof: () => openConfirmAttachment(row),
@@ -533,8 +555,37 @@ const validationDialogVisible = ref(false)
 const validationMode = ref<'submit' | 'resubmit'>('submit')
 const receiptDialogVisible = ref(false)
 const receiptOrderId = ref(0)
+const sendDialogVisible = ref(false)
+const sendOrderId = ref(0)
+const sendOrderNo = ref('')
 // 表格数据
 const orderList = ref<any[]>([])
+
+// 已审核行读取确认书版本，判定是否存在已发送版本（未发送时列表“客户回签”禁用）。
+const loadSentConfirmationStates = async (rows: any[]) => {
+  const reviewedRows = rows.filter(
+    (row) => row.orderStatus === SalesOrderStatusEnum.REVIEWED.value
+  )
+  if (!reviewedRows.length) {
+    sentConfirmationOrderIds.value = new Set()
+    return
+  }
+  const entries = await Promise.all(
+    reviewedRows.map(async (row) => {
+      try {
+        const result = await confirmationDocumentApi.versions(row.orderId)
+        const versions = Array.isArray(result?.data) ? result.data : []
+        return [Number(row.orderId), versions.some((item) => Boolean(item.sentTime))] as const
+      } catch (error) {
+        console.warn('读取确认书发送状态失败', row.orderId, error)
+        return [Number(row.orderId), false] as const
+      }
+    })
+  )
+  sentConfirmationOrderIds.value = new Set(
+    entries.filter(([, sent]) => sent).map(([orderId]) => orderId)
+  )
+}
 
 // 获取订单列表
 const getList = async () => {
@@ -551,6 +602,7 @@ const getList = async () => {
     const response = await orderApi.getOrders(queryParams)
     orderList.value = response.data?.records || []
     total.value = response.data?.total || 0
+    await loadSentConfirmationStates(orderList.value)
   } catch (error) {
     console.error('获取订单列表失败:', error)
     ElMessage.error('获取订单列表失败')
@@ -723,8 +775,28 @@ const handleResubmit = (row: any) => {
   validationDialogVisible.value = true
 }
 
-// 客户回签（列表行操作与详情抽屉共用同一弹窗）
+// 发送确认书（列表行操作入口；详情只读展示）
+const handleSendConfirmation = (row: any) => {
+  sendOrderId.value = row.orderId
+  sendOrderNo.value = row.orderNo
+  sendDialogVisible.value = true
+}
+
+const handleSendSuccess = async () => {
+  if (sendOrderId.value) {
+    const sent = new Set(sentConfirmationOrderIds.value)
+    sent.add(Number(sendOrderId.value))
+    sentConfirmationOrderIds.value = sent
+  }
+  await getList()
+}
+
+// 客户回签（仅列表行操作入口；确认书未发送时不可用）
 const handleReceipt = (row: any) => {
+  if (!sentConfirmationOrderIds.value.has(Number(row.orderId))) {
+    ElMessage.warning('确认书尚未发送，请先发送确认书')
+    return
+  }
   receiptOrderId.value = row.orderId
   receiptDialogVisible.value = true
 }

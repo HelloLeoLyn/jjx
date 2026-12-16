@@ -111,6 +111,14 @@ vi.mock('@/components/TraceTimeline/index.vue', () => ({ default: { template: '<
 vi.mock('../ReviewDialog.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('../ValidationDialog.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('../ShortageCheckDialog.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('../SendConfirmationDialog.vue', () => ({
+  default: {
+    name: 'SendConfirmationDialogStub',
+    props: ['modelValue', 'orderId', 'orderNo'],
+    emits: ['update:modelValue', 'success'],
+    template: '<div class="send-confirm-dialog-stub" />',
+  },
+}))
 vi.mock('@/api/sales/log', () => ({ salesLogApi: { getLogsByOrderId: vi.fn().mockResolvedValue({ data: [] }) } }))
 
 const api = vi.hoisted(() => ({
@@ -489,6 +497,65 @@ describe('销售订单来源链路与 traceId 归属', () => {
     expect(actions.some((item) => item.key === 'plan' || item.label === '生成生产计划')).toBe(false)
   })
 
+  it('已审核订单列表提供发送确认书入口并位于客户回签前，其他状态不显示', async () => {
+    const w = mount(SalesOrderPage, {
+      attachTo: document.body,
+      global: { directives: { loading: () => {}, hasPermi: () => {} } },
+    })
+    wrappers.push(w)
+    await flushPromises()
+    const action = w.findComponent({ name: 'TableActionColumn' })
+    const actions = action.props('actions') as any[]
+    const sendIndex = actions.findIndex((item) => item.key === 'send')
+    const receiptIndex = actions.findIndex((item) => item.key === 'receipt')
+    expect(sendIndex).toBeGreaterThanOrEqual(0)
+    expect(sendIndex).toBeLessThan(receiptIndex)
+    const send = actions[sendIndex]
+    expect(send.label).toBe('发送确认书')
+    expect(send.permission).toBe('sales:order:edit')
+    for (const status of SalesOrderStatusEnum.items) {
+      expect(send.visible({ row: { orderStatus: status.value } })).toBe(
+        status.value === SalesOrderStatusEnum.REVIEWED.value
+      )
+    }
+  })
+
+  it('列表发送确认书后刷新状态：发送前客户回签禁用，发送后可用', async () => {
+    const reviewed = orderData({ orderStatus: SalesOrderStatusEnum.REVIEWED.value })
+    api.getOrders.mockResolvedValue({ data: { records: [reviewed], total: 1 } })
+    confirmationDocApi.versions.mockResolvedValue({ data: [] })
+    const w = mount(SalesOrderPage, {
+      attachTo: document.body,
+      global: { directives: { loading: () => {}, hasPermi: () => {} } },
+    })
+    wrappers.push(w)
+    await flushPromises()
+    const action = w.findComponent({ name: 'TableActionColumn' })
+    const receiptAction = () =>
+      (action.props('actions') as any[]).find((item) => item.key === 'receipt')
+    expect(receiptAction().disabled({ row: reviewed, index: 0 })).toBe(true)
+
+    action.vm.$emit('action', 'send', reviewed)
+    await nextTick()
+    await flushPromises()
+    const dialog = w.findComponent({ name: 'SendConfirmationDialogStub' })
+    expect(dialog.exists()).toBe(true)
+    expect(dialog.props()).toMatchObject({ modelValue: true, orderId: 9, orderNo: 'SO9' })
+
+    confirmationDocApi.versions.mockResolvedValue({
+      data: [{
+        id: 50, orderId: 9, versionNo: 1, sha256: 'x'.repeat(64),
+        createBy: 'sales', createTime: '2026-12-16T09:00:00',
+        sentTime: '2026-12-16T09:30:00', sentBy: 'sales',
+      }],
+    })
+    const before = api.getOrders.mock.calls.length
+    dialog.vm.$emit('success', { id: 50 })
+    await flushPromises()
+    expect(api.getOrders.mock.calls.length).toBe(before + 1)
+    expect(receiptAction().disabled({ row: reviewed, index: 0 })).toBe(false)
+  })
+
   it('详情只读：按本单 sourceType+sales_order/sourceId 读新引用，不带同链路扩大范围', async () => {
     const w = mount(OrderDetailDrawer, {
       attachTo: document.body,
@@ -535,7 +602,7 @@ describe('销售订单来源链路与 traceId 归属', () => {
     expect(document.body.textContent).toContain('AA001MEOO V1.0')
   })
 
-  it('订单详情客户确认区只有一个发送确认书入口，未发送时登记客户回签禁用', async () => {
+  it('订单详情只读：不提供发送确认书或登记客户回签写操作', async () => {
     api.getOrder.mockResolvedValue({
       code: 200,
       data: orderData({ orderStatus: SalesOrderStatusEnum.REVIEWED.value }),
@@ -550,17 +617,14 @@ describe('销售订单来源链路与 traceId 归属', () => {
     await w.setProps({ modelValue: true })
     await flushPromises()
     const buttons = Array.from(document.body.querySelectorAll('button'))
-    const sendButtons = buttons.filter((button) => (button.textContent || '').trim() === '发送确认书')
-    expect(sendButtons).toHaveLength(1)
-    const receiptButton = buttons.find((button) =>
-      (button.textContent || '').includes('登记客户回签'),
-    ) as HTMLButtonElement | undefined
-    expect(receiptButton).toBeTruthy()
-    expect(receiptButton!.disabled).toBe(true)
+    expect(buttons.some((button) => (button.textContent || '').trim() === '发送确认书')).toBe(false)
+    expect(buttons.some((button) => (button.textContent || '').includes('登记客户回签'))).toBe(false)
+    expect(w.findComponent({ name: 'SendConfirmationDialogStub' }).exists()).toBe(false)
+    expect(w.findComponent({ name: 'CustomerReceiptDialog' }).exists()).toBe(false)
     expect(document.body.textContent).toContain('尚未发送确认书')
   })
 
-  it('发送确认书后详情展示最新已发送版本并启用客户回签', async () => {
+  it('发送确认书后详情只读展示最新已发送版本，不出现发送或回签按钮', async () => {
     api.getOrder.mockResolvedValue({
       code: 200,
       data: orderData({ orderStatus: SalesOrderStatusEnum.REVIEWED.value }),
@@ -580,15 +644,13 @@ describe('销售订单来源链路与 traceId 归属', () => {
     wrappers.push(w)
     await w.setProps({ modelValue: true })
     await flushPromises()
-    const receiptButton = Array.from(document.body.querySelectorAll('button')).find((button) =>
-      (button.textContent || '').includes('登记客户回签'),
-    ) as HTMLButtonElement | undefined
-    expect(receiptButton).toBeTruthy()
-    expect(receiptButton!.disabled).toBe(false)
     expect(document.body.textContent).toContain('最新已发送确认书：V2')
+    const buttons = Array.from(document.body.querySelectorAll('button'))
+    expect(buttons.some((button) => (button.textContent || '').trim() === '发送确认书')).toBe(false)
+    expect(buttons.some((button) => (button.textContent || '').includes('登记客户回签'))).toBe(false)
   })
 
-  it('未审核通过的订单不显示发送确认书入口', async () => {
+  it('未审核通过的订单详情同样不显示发送确认书或回签写操作', async () => {
     api.getOrder.mockResolvedValue({
       code: 200,
       data: orderData({ orderStatus: SalesOrderStatusEnum.DRAFT.value }),

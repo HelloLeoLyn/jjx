@@ -43,7 +43,7 @@
           @success="onReceiptUploaded"
         />
         <div v-if="form.attachmentId" class="muted-line">已上传回签件 #{{ form.attachmentId }}</div>
-        <div v-else-if="!latestSentDocument" class="muted-line">请先在订单详情发送确认书</div>
+        <div v-else-if="!latestSentDocument" class="muted-line">请先在订单列表行操作发送确认书</div>
       </el-form-item>
       <el-form-item label="确认时规范版本">
         <div class="version-snapshot">

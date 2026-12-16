@@ -268,7 +268,7 @@ function listHarness() {
     source.indexOf('// 重新提交审核')
   )
   const body = ts.transpile(
-    actions + handlers + '\nreturn {orderRowActions, handleStartReview, handleReview}',
+    actions + handlers + '\nreturn {orderRowActions, sentConfirmationOrderIds, handleStartReview, handleReview}',
     { target: ts.ScriptTarget.ES2022 }
   )
   const visible = ref(false),
@@ -296,6 +296,28 @@ it('已审核订单提供客户回签入口，其他状态不显示', () => {
     const row = { orderStatus: status.value }
     expect(receipt.visible({ row })).toBe(status.value === SalesOrderStatusEnum.REVIEWED.value)
   }
+})
+
+it('已审核订单列表提供发送确认书入口，放在客户回签前，其他状态不显示', () => {
+  const h = listHarness()
+  const send = h.orderRowActions.find((a: any) => a.key === 'send')
+  const receipt = h.orderRowActions.find((a: any) => a.key === 'receipt')
+  expect(send?.label).toBe('发送确认书')
+  expect(send?.permission).toBe('sales:order:edit')
+  expect(h.orderRowActions.indexOf(send)).toBeLessThan(h.orderRowActions.indexOf(receipt))
+  for (const status of SalesOrderStatusEnum.items) {
+    const row = { orderStatus: status.value }
+    expect(send.visible({ row })).toBe(status.value === SalesOrderStatusEnum.REVIEWED.value)
+  }
+})
+
+it('客户回签在没有已发送确认书时禁用，发送后可点击', () => {
+  const h = listHarness()
+  const receipt = h.orderRowActions.find((a: any) => a.key === 'receipt')
+  const row = { orderId: 9, orderStatus: SalesOrderStatusEnum.REVIEWED.value }
+  expect(receipt.disabled({ row })).toBe(true)
+  h.sentConfirmationOrderIds.value.add(9)
+  expect(receipt.disabled({ row })).toBe(false)
 })
 
 it('订单列表不再显示确认书工作台入口', () => {
