@@ -147,6 +147,8 @@
     "work_spec_usage"
   ],
   "approvedNewTables": [
+    { "table": "ink_formula", "taskCode": "dev-20261216-018", "date": "2026-12-16", "proposalLink": "jjx-docs/sql/migrations/529_ink_formula.sql", "reason": "油墨标准配方主档：按色号维护多版本配方并启用/停用，调配页作为原料行带出模板；与调配批次分离，可独立管理、审计、再补一个同色号版本，不可压成单值配置。" },
+    { "table": "ink_formula_line", "taskCode": "dev-20261216-018", "date": "2026-12-16", "proposalLink": "jjx-docs/sql/migrations/529_ink_formula.sql", "reason": "油墨标准配方原料行：配方与原料1:N、同一配方原料唯一，需克数校验与按色号查询；独立子表才能复用现有 INK 物料选择与快照，不能塞进配方头 JSON。" },
     { "table": "sys_event_outbox", "taskCode": "dev-20261215-003", "date": "2026-12-15", "proposalLink": "jjx-docs/sql/migrations/514_approve_async_outbox.sql", "reason": "审核/客户回签事务内持久化事件，独立 worker 重试并展示处理中/失败；不另建汇总表，成功后允许同键再次入队。" },
     { "table": "ink_demand", "taskCode": "dev-20261213-008", "date": "2026-12-13", "proposalLink": "jjx-docs/sql/migrations/505_ink_demand.sql", "reason": "油墨需求生命周期：来源、消耗/备货分流、关闭及请求幂等。" },
     { "table": "ink_demand_line", "taskCode": "dev-20261213-008", "date": "2026-12-13", "proposalLink": "jjx-docs/sql/migrations/505_ink_demand.sql", "reason": "色号与人工需求克数；工单来自冻结规范，不维护第二份余额。" },

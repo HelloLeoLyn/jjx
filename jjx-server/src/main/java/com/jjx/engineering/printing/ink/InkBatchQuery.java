@@ -121,6 +121,45 @@ public class InkBatchQuery {
         return result;
     }
 
+    /**
+     * dev-20261216-018：配方「复制上一罐」读模型——最近一张同色号未撤销（status<>CANCELLED）且有原料明细的调配单。
+     * 只读 ink_batch + ink_batch_material（聚合内加载），不写库存/账本、不改变 008 扣料与 011 撤销/报废口径。
+     */
+    public Map<String,Object> previousFormula(String colorNo) {
+        String color=InkBatchService.color(colorNo);
+        if(color.isEmpty()) throw new BusinessException("请选择色号");
+        var rows=jdbc.query("SELECT b.batch_id,b.batch_no,b.color_no,b.tank_no,b.slot_no,b.status FROM ink_batch b "
+                + "WHERE b.color_no=? AND b.status<>? AND EXISTS (SELECT 1 FROM ink_batch_material m WHERE m.batch_id=b.batch_id) "
+                + "ORDER BY b.batch_id DESC LIMIT 1",
+            (rs,n)->{
+                var row=new LinkedHashMap<String,Object>();
+                row.put("batchId",rs.getLong(1));
+                row.put("batchNo",rs.getString(2));
+                row.put("colorNo",rs.getString(3));
+                row.put("tankNo",rs.getString(4));
+                row.put("slotNo",rs.getObject(5)==null?null:rs.getInt(5));
+                row.put("status",rs.getString(6));
+                return row;
+            },color,InkBatchStatus.CANCELLED.name());
+        if(rows.isEmpty()) return null;
+        Map<String,Object> result=rows.getFirst();
+        long batchId=((Number)result.get("batchId")).longValue();
+        List<Map<String,Object>> materials=jdbc.query(
+            "SELECT material_id,material_name,weight_grams FROM ink_batch_material WHERE batch_id=? ORDER BY line_no",
+            (rs,n)->{
+                var row=new LinkedHashMap<String,Object>();
+                if(rs.getObject(1)!=null) row.put("materialId",rs.getLong(1));
+                row.put("name",rs.getString(2));
+                row.put("weight",rs.getBigDecimal(3));
+                return row;
+            },batchId);
+        result.put("materials",materials);
+        java.math.BigDecimal total=materials.stream().map(row->(java.math.BigDecimal)row.get("weight"))
+                .reduce(java.math.BigDecimal.ZERO,java.math.BigDecimal::add);
+        result.put("totalGrams",total);
+        return result;
+    }
+
     public Map<Long,String> materialNames(Collection<Long> ids) {
         if(ids.isEmpty()) return Map.of();
         var found=new HashMap<Long,String>();

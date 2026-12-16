@@ -116,7 +116,16 @@
           </el-card>
 
           <el-card shadow="never" class="section">
-            <template #header>原料明细</template>
+            <template #header>
+              <div class="material-header">
+                <span>原料明细</span>
+                <div v-if="!readOnly && !editingId && form.colorNo.trim()" class="formula-actions">
+                  <el-button size="small" :loading="formulaLoading" @click="applyStandardFormula">按标准配方带出</el-button>
+                  <el-button size="small" :loading="formulaLoading" @click="copyPreviousBatch">复制上一罐</el-button>
+                  <span class="formula-hint">计划量有值时按计划量换算，留空按原配方量</span>
+                </div>
+              </div>
+            </template>
             <div class="field-tip">保存时按配方从原料仓 WH-RAW 自动扣减（仅油墨原料、按克 G）；库存不足整单不保存。</div>
             <el-alert v-if="stockError" :title="stockError" type="error" :closable="false" show-icon class="stock-error" />
             <el-table :data="form.materials" border size="small" show-summary :summary-method="materialSummary" :row-class-name="materialRowClass">
@@ -189,6 +198,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { inkBatchApi, type InkBatch, type InkBatchSave, type InkRawStock } from '@/api/engineering/inkBatch'
+import { inkFormulaApi } from '@/api/engineering/inkFormula'
 import { inkDemandApi, type DemandLineSelection } from '@/api/engineering/inkDemand'
 import type { ProductItem } from '@/types/product'
 import type { InventoryMaterial } from '@/types/inventory/material'
@@ -532,6 +542,95 @@ function handleMaterialCreated(material: InventoryMaterial) {
   materialSelectorRevision.value++
   formError.value = ''
 }
+/** dev-20261216-018：标准配方/上一罐带出。只替换原料行草稿，保存仍走 008 自动扣料与缺料校验。 */
+const formulaLoading = ref(false)
+function hasFilledMaterials() {
+  return form.value.materials.some(row => Number(row.materialId) > 0 || !!String(row.name || '').trim() || Number(row.weight) > 0)
+}
+async function confirmReplaceMaterials(source: string) {
+  if (!hasFilledMaterials()) return true
+  try {
+    await ElMessageBox.confirm(`带出「${source}」会覆盖当前已填写的原料行，是否继续？`, '覆盖原料行', {
+      confirmButtonText: '确认覆盖', cancelButtonText: '取消', type: 'warning',
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+function scaledMaterialRows(rows: Array<{ materialId?: number | null; name?: string; weight?: number }>, planned: number | null | undefined) {
+  const total = rows.reduce((sum, row) => sum + (Number(row.weight) || 0), 0)
+  if (!(total > 0)) return null
+  const plannedValue = planned === undefined || planned === null ? undefined : Number(planned)
+  const factor = plannedValue !== undefined && Number.isFinite(plannedValue) && plannedValue > 0 ? plannedValue / total : 1
+  const scaled = rows.map(row => ({
+    materialId: row.materialId ?? undefined,
+    name: String(row.name || ''),
+    weight: Number(((Number(row.weight) || 0) * factor).toFixed(3)),
+  }))
+  if (scaled.some(row => !(row.weight > 0))) return null
+  return scaled
+}
+async function applyStandardFormula() {
+  const colorNo = form.value.colorNo.trim()
+  if (!colorNo || readOnly.value || editingId.value || formulaLoading.value) return
+  formulaLoading.value = true
+  try {
+    const response = await inkFormulaApi.enabled(colorNo)
+    const result = response.data
+    const formula = result?.formula
+    if (!formula) {
+      ElMessage.warning(result?.message || '该色号暂无启用标准配方，可手工填写原料')
+      return
+    }
+    const rows = scaledMaterialRows((formula.lines || []).map(line => ({
+      materialId: line.materialId,
+      name: line.materialName,
+      weight: Number(line.grams) || 0,
+    })), form.value.plannedGrams)
+    if (!rows) {
+      ElMessage.warning('计划调墨量无法换算原料行，请调整计划量后重试')
+      return
+    }
+    if (!(await confirmReplaceMaterials('标准配方'))) return
+    form.value.materials = rows
+    if (result?.message) ElMessage.info(result.message)
+    ElMessage.success(`已按标准配方「${formula.name || formula.colorNo}」带出 ${rows.length} 行原料`)
+  } catch {
+    // 全局响应拦截器已提示；不阻断手工填写原料。
+  } finally {
+    formulaLoading.value = false
+  }
+}
+async function copyPreviousBatch() {
+  const colorNo = form.value.colorNo.trim()
+  if (!colorNo || readOnly.value || editingId.value || formulaLoading.value) return
+  formulaLoading.value = true
+  try {
+    const response = await inkFormulaApi.lastBatch(colorNo)
+    const previous = response.data
+    if (!previous) {
+      ElMessage.warning('该色号暂无上一罐配方记录，可手工填写原料')
+      return
+    }
+    const rows = scaledMaterialRows((previous.materials || []).map(material => ({
+      materialId: material.materialId,
+      name: material.name,
+      weight: Number(material.weight) || 0,
+    })), form.value.plannedGrams)
+    if (!rows) {
+      ElMessage.warning('计划调墨量无法换算上一罐配方，请调整计划量后重试')
+      return
+    }
+    if (!(await confirmReplaceMaterials('上一罐配方'))) return
+    form.value.materials = rows
+    ElMessage.success(`已复制上一罐配方${previous.batchNo ? ` ${previous.batchNo}` : ''}，共 ${rows.length} 行原料`)
+  } catch {
+    // 全局响应拦截器已提示；不阻断手工填写原料。
+  } finally {
+    formulaLoading.value = false
+  }
+}
 function openStylePicker() { stylePickerVisible.value = true; styleKeyword.value = form.value.colorNo || ''; void searchStyles() }
 async function searchStyles() {
   styleLoading.value = true
@@ -814,4 +913,7 @@ onBeforeUnmount(() => { generation++; detailGeneration++; colorGeneration++; pro
 .stock-error { margin: 8px 0; }
 :deep(.material-shortage-row td) { background: var(--el-color-danger-light-9) !important; }
 .status-alert { margin-bottom: 10px; }
+.material-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.formula-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 400; }
+.formula-hint { color: var(--el-text-color-secondary); font-size: 12px; }
 </style>

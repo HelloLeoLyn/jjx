@@ -331,6 +331,9 @@ TRUNCATE ink_ledger;
 TRUNCATE ink_usage;
 
 TRUNCATE ink_batch_material;
+-- dev-20261216-018：油墨标准配方主档与原料行，先子表后主表（配方只是调配带出模板，不引用批次）。
+TRUNCATE ink_formula_line;
+TRUNCATE ink_formula;
 -- dev-20261213-006：移库审计引用批次，先清；位置扩展与旧文本映射随主数据保留。
 TRUNCATE ink_location_move;
 
