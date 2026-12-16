@@ -39,14 +39,17 @@ function render(materialRow?: Record<string, any>, actionRow?: Record<string, an
       ElFormItem: { props: ['label'], template: '<label :data-field="label"><slot/></label>' },
       ElInput: { props: ['modelValue', 'disabled'], emits: ['update:modelValue'], template: '<input :value="modelValue" :disabled="disabled" @input="$emit(\'update:modelValue\', $event.target.value)" />' },
       ElButton: { emits: ['click'], template: '<button @click="$emit(\'click\')"><slot/></button>' },
+      ElDropdown: { template: '<div class="test-dropdown"><slot/><slot name="dropdown"/></div>' },
+      ElDropdownItem: { emits: ['click'], template: '<button @click="$emit(\'click\')"><slot/></button>' },
       ElTableColumn: (materialRow || actionRow)
         ? {
             props: ['label'],
+            inheritAttrs: false,
             setup(props, { slots }) {
               return () => {
                 const label = String(props.label || '')
                 if (materialRow && label.startsWith('原料（')) return slots.default?.({ row: materialRow, $index: 0 })
-                if (actionRow && label === '操作') return slots.default?.({ row: actionRow, $index: 0 })
+                if (actionRow && ['操作', '调配单号', '色号', '当前位置', '关联产品 / 机种', '调配信息', '剩余量', '状态'].includes(label)) return slots.default?.({ row: actionRow, $index: 0 })
                 return null
               }
             },
@@ -553,12 +556,12 @@ describe('油墨调配表单精简（dev-20261213-023）', () => {
     expect(mocks.prompt).not.toHaveBeenCalled()
     expect(mocks.detail).not.toHaveBeenCalled()
   })
-  it('详情弹窗里的报废入口按当前状态显示', async () => {
+  it('详情弹窗始终只读，所有状态均不提供报废入口', async () => {
     mocks.detail.mockResolvedValue({ data: validDetail({ status: 'AVAILABLE' }) })
     const w = render(); const s = state(w)
     await s.open({ batchId: 9, status: 'AVAILABLE' } as any, true); await flushPromises()
     expect(s.currentStatus).toBe('AVAILABLE')
-    expect(w.findAll('button').some(button => button.text() === '报废')).toBe(true)
+    expect(w.findAll('button').some(button => button.text() === '报废')).toBe(false)
     mocks.detail.mockResolvedValue({ data: validDetail({ status: 'VOID' }) })
     await s.open({ batchId: 9, status: 'VOID' } as any, true); await flushPromises()
     expect(s.currentStatus).toBe('VOID')
@@ -596,13 +599,14 @@ describe('油墨调配撤销与报废分离（dev-20261216-011）', () => {
     }
   })
 
-  it('详情弹窗：可用状态显示撤销与报废，已撤销/已报废显示状态与原因且不再显示动作', async () => {
+  it('详情弹窗只读展示状态与原因，撤销和报废通过列表进入', async () => {
     const w = render(); const s = state(w)
     mocks.detail.mockResolvedValue({ data: validDetail({ status: InkBatchStatusEnum.AVAILABLE.value }) })
     await s.open({ batchId: 9, status: InkBatchStatusEnum.AVAILABLE.value } as any, true); await flushPromises()
     const labels = w.findAll('button').map(button => button.text())
-    expect(labels).toContain('撤销调配')
-    expect(labels).toContain('报废')
+    expect(labels).not.toContain('撤销调配')
+    expect(labels).not.toContain('报废')
+    expect(labels).not.toContain('保存')
     expect(s.currentStatusAlert).toBeNull()
 
     mocks.detail.mockResolvedValue({ data: validDetail({
@@ -792,5 +796,88 @@ describe('油墨调配自动扣原料与缺料提示（dev-20261216-008）', () 
     expect(mocks.create).toHaveBeenCalled()
     expect(s.stockError).toContain('原料库存不足')
     expect(mocks.message.error).not.toHaveBeenCalled()
+  })
+})
+
+describe('油墨调配页面布局与交互（dev-20261216-022）', () => {
+  it('重置同时清除关键词、产品与地址筛选，并从第一页查询', async () => {
+    mocks.route.query = { colorNo: 'RED', productId: '3', productName: '产品三', sourceNo: 'KEEP' }
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    s.page = 3
+    const reset = w.findAll('button').find((button) => button.text() === '重置')!
+    await reset.trigger('click')
+    await flushPromises()
+    expect(s.keyword).toBe('')
+    expect(s.productFilter).toBeUndefined()
+    expect(s.page).toBe(1)
+    expect(mocks.router.replace).toHaveBeenLastCalledWith({ query: { sourceNo: 'KEEP' } })
+    expect(mocks.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ keyword: '', productId: undefined, pageNum: 1 })
+    )
+  })
+
+  it('列表合并展示产品和调配信息，位置与小格分开，菜单保留复制与危险操作', async () => {
+    const row = validDetail({
+      colorSample: '#C8102E',
+      tankNo: 'KB-R01L01B03',
+      slotNo: 1,
+      productName: '产品三',
+      machineType: 'M-003',
+      remainingGrams: 140,
+    })
+    const w = render(undefined, row)
+    await flushPromises()
+    expect(w.find('.location-code').text()).toBe('KB-R01L01B03')
+    expect(w.text()).toContain('小格 1')
+    expect(w.text()).toContain('产品三')
+    expect(w.text()).toContain('M-003')
+    expect(w.find('.balance-value').text()).toBe('140')
+    expect(w.find('.list-swatch').attributes('style')).toContain(
+      'background-color: rgb(200, 16, 46)'
+    )
+    const more = w.find('.row-more')
+    expect(more.text()).toContain('复制配方')
+    expect(more.text()).toContain('撤销调配')
+    expect(more.text()).toContain('报废')
+    const copyButton = more.findAll('button').find((button) => button.text() === '复制配方')!
+    mocks.detail.mockResolvedValue({ data: row })
+    await copyButton.trigger('click')
+    await flushPromises()
+    expect(state(w).editingId).toBeUndefined()
+    expect(state(w).form.locationId).toBeUndefined()
+    expect(state(w).form.materials).toEqual(row.materials)
+  })
+
+  it('底部摘要实时展示计划量与原料合计；详情保留来源且没有写操作', async () => {
+    const w = render()
+    const s = state(w)
+    await s.open()
+    await flushPromises()
+    s.form.plannedGrams = 100
+    s.form.materials = [{ materialId: 1, name: '白墨', weight: 80 }]
+    await nextTick()
+    expect(w.find('.save-overview').text()).toContain('100 g')
+    expect(w.find('.save-overview').text()).toContain('80 g')
+    mocks.detail.mockResolvedValue({
+      data: validDetail({
+        sourceType: InkSourceTypeEnum.PRODUCTION_ORDER.value,
+        sourceNo: 'MO-001',
+        sourceProcess: '正印',
+      }),
+    })
+    await s.open({ batchId: 9 } as any, true)
+    await flushPromises()
+    expect(w.find('.source-info').text()).toContain('生产工单')
+    expect(w.find('.source-info').text()).toContain('MO-001')
+    const footerLabels = w
+      .find('.dialog-actions')
+      .findAll('button')
+      .map((button) => button.text())
+    expect(footerLabels).toEqual(['关闭'])
+    await s.save()
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.create).not.toHaveBeenCalled()
   })
 })
