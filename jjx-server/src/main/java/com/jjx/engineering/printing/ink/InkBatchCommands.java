@@ -9,6 +9,8 @@ public final class InkBatchCommands {
     public record Material(Long materialId, String name, BigDecimal weight) {}
     /** 来源类型：生产工单 / 作业规范 / 手工备货试调。 */
     public enum SourceType { PRODUCTION_ORDER, WORK_SPEC, MANUAL }
+    /** 撤销调配：必须带原因；只允许未领用且原料出库可红冲的可用批次。 */
+    public record Cancel(String reason) {}
 
     /**
      * tankNo 保留为兼容读取/双写字段；locationId 是油墨位置权威引用（inventory_storage_location.location_id）。

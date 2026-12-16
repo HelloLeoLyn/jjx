@@ -56,7 +56,7 @@ public class InkLedgerService {
         requirePositive(grams);
         var batch = ledger.lock(batchId);
         if (!InkBatchStatus.AVAILABLE.name().equals(batch.status()))
-            throw new BusinessException("该油墨罐已用完或已作废，不能登记用墨");
+            throw new BusinessException("该油墨罐已用完、已报废或已撤销，不能登记用墨");
         BigDecimal balance = ledger.balance(batchId);
         if (balance.compareTo(grams) < 0)
             throw new BusinessException("剩余量不足：当前 " + plain(balance) + "g");
@@ -81,7 +81,8 @@ public class InkLedgerService {
         String requestId = "INK-ADJ-" + batch.batchId() + "-" + input.expectedRevision() + "-" + target.setScale(3).toPlainString();
         if (ledger.existsRequest(requestId)) return state(batch.batchId());
         if (batch.revision() != input.expectedRevision()) throw new BusinessException(409, "油墨罐已变化，请刷新后重试");
-        if (InkBatchStatus.VOID.name().equals(batch.status())) throw new BusinessException("已作废批次不能盘点");
+        if (InkBatchStatus.VOID.name().equals(batch.status())||InkBatchStatus.CANCELLED.name().equals(batch.status()))
+            throw new BusinessException("已报废或已撤销批次不能盘点");
         BigDecimal balance = ledger.balance(batch.batchId());
         BigDecimal delta = target.subtract(balance);
         if (delta.signum() == 0) return state(batch.batchId());
@@ -100,7 +101,8 @@ public class InkLedgerService {
         String actor = actor();
         var original = ledger.find(ledgerId);
         var batch = ledger.lock(original.batchId());
-        if (InkBatchStatus.VOID.name().equals(batch.status())) throw new BusinessException("已作废批次不能红冲流水");
+        if (InkBatchStatus.VOID.name().equals(batch.status())||InkBatchStatus.CANCELLED.name().equals(batch.status()))
+            throw new BusinessException("已报废或已撤销批次不能红冲流水");
         if (original.type() == InkLedgerType.REVERSE) throw new BusinessException("红冲流水不能再红冲");
         if (original.type() == InkLedgerType.WRITE_OFF) throw new BusinessException("作废出库流水不可红冲；如作废有误请另建调配记录");
         if (ledger.reversed(ledgerId)) throw new BusinessException("该流水已红冲，不能重复红冲");
@@ -115,6 +117,20 @@ public class InkLedgerService {
                 operatorId(), displayName(actor), LocalDateTime.now(), reason, ledgerId));
         recompute(batch.batchId(), actor);
         return state(batch.batchId());
+    }
+
+    /**
+     * 撤销调配：红冲当前有效入库流水（引用原 IN，原流水保留）。
+     * 只在结存仍等于该入库量时允许，避免覆盖已发生的领用/盘点；调用方外层事务失败时整体回滚。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> reverseActiveInbound(long batchId, String reason) {
+        var active = ledger.activeInbound(batchId);
+        if (active == null) throw new BusinessException("调配入库流水缺失或已红冲，不能撤销调配");
+        BigDecimal balance = ledger.balance(batchId);
+        if (balance.compareTo(active.grams()) != 0)
+            throw new BusinessException("该调配单已有领用或盘点流水，不能撤销调配，只能报废");
+        return reverse(active.ledgerId(), new InkLedgerCommands.Reverse(reason));
     }
 
     /**

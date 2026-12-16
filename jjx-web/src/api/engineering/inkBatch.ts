@@ -82,4 +82,6 @@ export const inkBatchApi = {
   rawStock: (materialIds: number[]) => request.get<R<InkRawStock[]>>('/engineering/printing/ink-batches/raw-stock', { params: { materialIds: materialIds.join(',') } }),
   create: (value: InkBatchSave) => request.post<R<InkBatch>>('/engineering/printing/ink-batches', saveCommand(value)),
   update: (id: number, value: InkBatchSave) => request.put<R<InkBatch>>(`/engineering/printing/ink-batches/${id}`, saveCommand(value)),
+  /** 011：撤销调配（未领用且原料出库可红冲）；报废仍走 update status=VOID。 */
+  cancel: (id: number, reason: string) => request.post<R<InkBatch>>(`/engineering/printing/ink-batches/${id}/cancel`, { reason }),
 }

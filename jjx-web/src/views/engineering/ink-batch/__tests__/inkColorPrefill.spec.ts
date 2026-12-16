@@ -2,22 +2,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import InkBatchPage from '../index.vue'
-import { InkSourceTypeEnum } from '@/enums/product/inkBatch'
+import { InkBatchStatusEnum, InkSourceTypeEnum } from '@/enums/product/inkBatch'
 
 const mocks = vi.hoisted(() => ({
   route: { query: {} as Record<string, string> },
   router: { push: vi.fn(), replace: vi.fn() },
-  samples: vi.fn(), list: vi.fn(), detail: vi.fn(), create: vi.fn(), update: vi.fn(), locations: vi.fn(), styles: vi.fn(), productInfo: vi.fn(),
+  samples: vi.fn(), list: vi.fn(), detail: vi.fn(), create: vi.fn(), update: vi.fn(), cancel: vi.fn(), locations: vi.fn(), styles: vi.fn(), productInfo: vi.fn(),
   rawStock: vi.fn(),
   mixCreate: vi.fn(),
   openLines: vi.fn(),
   prompt: vi.fn(),
-  message: { warning: vi.fn(), error: vi.fn(), success: vi.fn() },
+  message: { warning: vi.fn(), error: vi.fn(), success: vi.fn(), info: vi.fn() },
 }))
 vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()), useRoute: () => mocks.route, useRouter: () => mocks.router }))
 vi.mock('@/store/modules/user', () => ({ useUserStore: () => ({ hasPermission: () => true, nickName: '张三', userName: 'zhangsan' }) }))
 vi.mock('@/api/engineering/colorSample', () => ({ colorSampleApi: { list: mocks.samples } }))
-vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: mocks.list, detail: mocks.detail, create: mocks.create, update: mocks.update, locations: mocks.locations, rawStock: mocks.rawStock } }))
+vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: mocks.list, detail: mocks.detail, create: mocks.create, update: mocks.update, cancel: mocks.cancel, locations: mocks.locations, rawStock: mocks.rawStock } }))
 vi.mock('@/api/engineering/inkDemand', () => ({ inkDemandApi: { mixCreate: mocks.mixCreate, openLines: mocks.openLines } }))
 vi.mock('@/api/inventory/material', () => ({ materialApi: { search: vi.fn() } }))
 vi.mock('@/api/product/film', () => ({ filmModelApi: { styles: mocks.styles } }))
@@ -30,7 +30,7 @@ vi.mock('element-plus', async original => ({
   ElMessageBox: { prompt: mocks.prompt },
 }))
 const wrappers: ReturnType<typeof shallowMount>[] = []
-function render(materialRow?: Record<string, any>) {
+function render(materialRow?: Record<string, any>, actionRow?: Record<string, any>) {
   const w = shallowMount(InkBatchPage, { global: {
     renderStubDefaultSlot: true, directives: { loading: () => {} },
     stubs: {
@@ -39,13 +39,16 @@ function render(materialRow?: Record<string, any>) {
       ElFormItem: { props: ['label'], template: '<label :data-field="label"><slot/></label>' },
       ElInput: { props: ['modelValue', 'disabled'], emits: ['update:modelValue'], template: '<input :value="modelValue" :disabled="disabled" @input="$emit(\'update:modelValue\', $event.target.value)" />' },
       ElButton: { emits: ['click'], template: '<button @click="$emit(\'click\')"><slot/></button>' },
-      ElTableColumn: materialRow
+      ElTableColumn: (materialRow || actionRow)
         ? {
             props: ['label'],
             setup(props, { slots }) {
-              return () => (String(props.label || '').startsWith('原料（')
-                ? slots.default?.({ row: materialRow, $index: 0 })
-                : null)
+              return () => {
+                const label = String(props.label || '')
+                if (materialRow && label.startsWith('原料（')) return slots.default?.({ row: materialRow, $index: 0 })
+                if (actionRow && label === '操作') return slots.default?.({ row: actionRow, $index: 0 })
+                return null
+              }
             },
           }
         : { template: '<span/>' },
@@ -75,6 +78,7 @@ beforeEach(() => {
   mocks.samples.mockReset().mockResolvedValue({ data: [{ code: 'RED', hex: '#C8102E' }] })
   mocks.list.mockReset().mockResolvedValue({ data: { records: [], total: 0 } })
   mocks.create.mockReset().mockResolvedValue({ data: {} })
+  mocks.cancel.mockReset().mockResolvedValue({ data: {} })
   mocks.mixCreate.mockReset().mockResolvedValue({ data: { batchId: 9, replayed: false } })
   mocks.openLines.mockReset().mockResolvedValue({ data: [] })
   mocks.prompt.mockReset().mockResolvedValue({ value: '颜色调配错了' })
@@ -522,7 +526,7 @@ describe('油墨调配表单精简（dev-20261213-023）', () => {
     expect(s.form.machineType).toBe('M-003')
     expect(machineInput().attributes('disabled')).toBeDefined()
   })
-  it('列表行作废先取详情，再按 revision 提交 status=VOID 与原因', async () => {
+  it('列表行报废先取详情，再按 revision 提交 status=VOID 与原因', async () => {
     mocks.detail.mockResolvedValue({ data: validDetail({ purpose: 'STOCK', plannedGrams: 2 }) })
     mocks.update.mockResolvedValue({ data: {} })
     const w = render(); const s = state(w); await flushPromises()
@@ -536,9 +540,9 @@ describe('油墨调配表单精简（dev-20261213-023）', () => {
       materials: [{ name: '原料一', weight: 2 }],
     }))
     expect(mocks.create).not.toHaveBeenCalled()
-    expect(mocks.message.success).toHaveBeenCalledWith('调配记录已作废，剩余量已清零')
+    expect(mocks.message.success).toHaveBeenCalledWith('调配记录已报废，剩余量已清零')
   })
-  it('取消作废不提交，已作废记录也不再提供作废', async () => {
+  it('取消报废不提交，已报废记录也不再提供报废', async () => {
     mocks.prompt.mockRejectedValue('cancel')
     const w = render(); const s = state(w); await flushPromises()
     mocks.detail.mockResolvedValue({ data: validDetail() })
@@ -549,16 +553,99 @@ describe('油墨调配表单精简（dev-20261213-023）', () => {
     expect(mocks.prompt).not.toHaveBeenCalled()
     expect(mocks.detail).not.toHaveBeenCalled()
   })
-  it('详情弹窗里的作废入口按当前状态显示', async () => {
+  it('详情弹窗里的报废入口按当前状态显示', async () => {
     mocks.detail.mockResolvedValue({ data: validDetail({ status: 'AVAILABLE' }) })
     const w = render(); const s = state(w)
     await s.open({ batchId: 9, status: 'AVAILABLE' } as any, true); await flushPromises()
     expect(s.currentStatus).toBe('AVAILABLE')
-    expect(w.findAll('button').some(button => button.text() === '作废')).toBe(true)
+    expect(w.findAll('button').some(button => button.text() === '报废')).toBe(true)
     mocks.detail.mockResolvedValue({ data: validDetail({ status: 'VOID' }) })
     await s.open({ batchId: 9, status: 'VOID' } as any, true); await flushPromises()
     expect(s.currentStatus).toBe('VOID')
-    expect(w.findAll('button').some(button => button.text() === '作废')).toBe(false)
+    expect(w.findAll('button').some(button => button.text() === '报废')).toBe(false)
+  })
+})
+
+describe('油墨调配撤销与报废分离（dev-20261216-011）', () => {
+  it('状态枚举区分撤销与报废', () => {
+    expect(InkBatchStatusEnum.getLabel(InkBatchStatusEnum.CANCELLED.value)).toBe('撤销')
+    expect(InkBatchStatusEnum.getLabel(InkBatchStatusEnum.VOID.value)).toBe('报废')
+  })
+
+  it('列表行按钮：未领用可撤销，报废与撤销/报废互斥，已撤销/已报废不能再编辑', async () => {
+    const labelsFor = async (status: string) => {
+      const w = render(undefined, { batchId: 9, status })
+      await flushPromises()
+      return w.findAll('button').map(button => button.text())
+    }
+    const available = await labelsFor(InkBatchStatusEnum.AVAILABLE.value)
+    expect(available).toContain('撤销调配')
+    expect(available).toContain('报废')
+    expect(available).toContain('编辑')
+
+    const exhausted = await labelsFor(InkBatchStatusEnum.EXHAUSTED.value)
+    expect(exhausted).not.toContain('撤销调配')
+    expect(exhausted).toContain('报废')
+
+    for (const status of [InkBatchStatusEnum.VOID.value, InkBatchStatusEnum.CANCELLED.value]) {
+      const labels = await labelsFor(status)
+      expect(labels).not.toContain('撤销调配')
+      expect(labels).not.toContain('报废')
+      expect(labels).not.toContain('编辑')
+      expect(labels).toContain('复制配方')
+    }
+  })
+
+  it('详情弹窗：可用状态显示撤销与报废，已撤销/已报废显示状态与原因且不再显示动作', async () => {
+    const w = render(); const s = state(w)
+    mocks.detail.mockResolvedValue({ data: validDetail({ status: InkBatchStatusEnum.AVAILABLE.value }) })
+    await s.open({ batchId: 9, status: InkBatchStatusEnum.AVAILABLE.value } as any, true); await flushPromises()
+    const labels = w.findAll('button').map(button => button.text())
+    expect(labels).toContain('撤销调配')
+    expect(labels).toContain('报废')
+    expect(s.currentStatusAlert).toBeNull()
+
+    mocks.detail.mockResolvedValue({ data: validDetail({
+      status: InkBatchStatusEnum.CANCELLED.value,
+      history: [{ by: '张三', at: '2026-12-16T10:00:00', reason: '未领用撤销' }],
+    }) })
+    await s.open({ batchId: 9, status: InkBatchStatusEnum.CANCELLED.value } as any, true); await flushPromises()
+    expect(w.findAll('button').some(button => button.text() === '撤销调配')).toBe(false)
+    expect(w.findAll('button').some(button => button.text() === '报废')).toBe(false)
+    expect(s.currentStatusAlert).toMatchObject({ type: 'warning' })
+    expect(s.currentStatusAlert.title).toContain('撤销')
+    expect(s.currentStatusAlert.title).toContain('未领用撤销')
+
+    mocks.detail.mockResolvedValue({ data: validDetail({
+      status: InkBatchStatusEnum.VOID.value,
+      history: [{ by: '张三', at: '2026-12-16T10:00:00', reason: '色号调错' }],
+    }) })
+    await s.open({ batchId: 9, status: InkBatchStatusEnum.VOID.value } as any, true); await flushPromises()
+    expect(s.currentStatusAlert).toMatchObject({ type: 'error' })
+    expect(s.currentStatusAlert.title).toContain('报废')
+    expect(s.currentStatusAlert.title).toContain('色号调错')
+  })
+
+  it('撤销调配带原因调用 cancel，已撤销/已报废不重复提交', async () => {
+    const w = render(); const s = state(w); await flushPromises()
+    mocks.prompt.mockResolvedValue({ value: '  调错了  ' })
+    mocks.cancel.mockResolvedValue({ data: validDetail({ status: InkBatchStatusEnum.CANCELLED.value }) })
+    await s.cancelBatch({ batchId: 9, status: InkBatchStatusEnum.AVAILABLE.value })
+    expect(mocks.prompt).toHaveBeenCalled()
+    expect(mocks.cancel).toHaveBeenCalledWith(9, '调错了')
+    expect(mocks.update).not.toHaveBeenCalled()
+    expect(mocks.message.success).toHaveBeenCalledWith('调配记录已撤销，原料与油墨结存已红冲')
+
+    mocks.prompt.mockClear(); mocks.cancel.mockClear(); mocks.message.info.mockClear(); mocks.message.warning.mockClear()
+    await s.cancelBatch({ batchId: 9, status: InkBatchStatusEnum.CANCELLED.value })
+    expect(mocks.prompt).not.toHaveBeenCalled()
+    expect(mocks.cancel).not.toHaveBeenCalled()
+    expect(mocks.message.info).toHaveBeenCalledWith('该调配记录已撤销')
+
+    await s.cancelBatch({ batchId: 9, status: InkBatchStatusEnum.VOID.value })
+    expect(mocks.prompt).not.toHaveBeenCalled()
+    expect(mocks.cancel).not.toHaveBeenCalled()
+    expect(mocks.message.warning).toHaveBeenCalledWith('只有未领用的可用调配单才能撤销调配')
   })
 })
 

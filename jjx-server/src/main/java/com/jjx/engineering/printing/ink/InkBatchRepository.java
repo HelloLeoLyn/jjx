@@ -115,13 +115,24 @@ public class InkBatchRepository {
     }
 
     /**
+     * 撤销调配：只改状态与审计内容（位置/配方/数量列不动；剩余量由账本红冲后重算归零）。
+     * 调用方已持有行锁；red/红冲过程中 revision 会自增，因此此处不再用 revision 做二次 CAS。
+     */
+    public void cancel(Batch before,ObjectNode value,String actor) {
+        int changed=jdbc.update("UPDATE ink_batch SET status=?,revision=revision+1,content_json=?,update_by=?,update_time=NOW(3) WHERE batch_id=?",
+            value.path("status").asText(),metadata(value),actor,before.id());
+        if(changed!=1) throw new BusinessException(409,"调配记录已变化，请刷新后重试");
+    }
+
+    /**
      * 派生剩余量回写：只由账本重算结果驱动，禁止任何入口直接改 remaining_grams。
-     * 结存 0 记用完；盘盈/红冲使结存回升时恢复可用；已作废批次保持作废。
+     * 结存 0 记用完；盘盈/红冲使结存回升时恢复可用；已报废/已撤销批次保持终态，释放位置占用。
      */
     public void applyDerivedRemaining(long id, BigDecimal balance, String actor) {
         if (balance.signum() < 0) throw new BusinessException("油墨结存为负，操作被拒绝");
         String status = jdbc.queryForObject("SELECT status FROM ink_batch WHERE batch_id=?", String.class, id);
-        String next = InkBatchStatus.VOID.name().equals(status) ? status
+        boolean terminal=InkBatchStatus.VOID.name().equals(status)||InkBatchStatus.CANCELLED.name().equals(status);
+        String next = terminal ? status
                 : balance.signum() == 0 ? InkBatchStatus.EXHAUSTED.name() : InkBatchStatus.AVAILABLE.name();
         try {
             jdbc.update("UPDATE ink_batch SET remaining_grams=?,status=?,revision=revision+1,update_by=?,update_time=NOW(3) WHERE batch_id=?",

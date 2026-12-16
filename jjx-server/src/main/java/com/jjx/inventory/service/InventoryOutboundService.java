@@ -37,10 +37,19 @@ public interface InventoryOutboundService extends IService<InventoryOutboundOrde
      */
     boolean confirm(Long outboundId, Long operatorId, String operatorName);
 
+    /** 红冲单来源类型：source_id 指向原出库单ID，原单保留。 */
+    String REVERSAL_SOURCE = "outbound_reversal";
+
     /**
-     * 取消出库单
+     * 取消出库单（仅未完成单据）
      */
     boolean cancel(Long outboundId, String reason);
+
+    /**
+     * 已完成出库红冲：生成 -R 反向出库单并逐条退回原批次/库位、写红冲流水（原单与原流水保留）。
+     * 幂等：已存在红冲单时返回已有红冲单ID。
+     */
+    Long reverse(Long outboundId, String reason);
 
     /**
      * 提交审批

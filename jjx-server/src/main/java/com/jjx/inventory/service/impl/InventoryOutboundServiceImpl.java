@@ -899,6 +899,115 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public Long reverse(Long outboundId, String reason) {
+        String why = reason == null ? "" : reason.trim();
+        if (outboundId == null || outboundId <= 0) throw new BusinessException("出库单无效");
+        if (why.isEmpty() || why.length() > 300) throw new BusinessException("红冲原因必填且不能超过300字");
+        InventoryOutboundOrder order = outboundOrderMapper.selectByIdForUpdate(outboundId);
+        if (order == null) throw new BusinessException("出库单不存在");
+        List<InventoryOutboundOrder> existing = outboundOrderMapper.selectList(new LambdaQueryWrapper<InventoryOutboundOrder>()
+                .eq(InventoryOutboundOrder::getSourceType, InventoryOutboundService.REVERSAL_SOURCE)
+                .eq(InventoryOutboundOrder::getSourceId, outboundId));
+        if (!existing.isEmpty()) return existing.getFirst().getOutboundId();
+        if (!InventoryOrderStatusEnum.COMPLETED.getValue().equals(order.getOrderStatus()))
+            throw new BusinessException("只有已完成的出库单才能红冲，未完成请先取消");
+
+        List<InventoryOutboundItem> originalItems = outboundItemMapper.selectList(new LambdaQueryWrapper<InventoryOutboundItem>()
+                .eq(InventoryOutboundItem::getOutboundId, outboundId).orderByAsc(InventoryOutboundItem::getItemId));
+        if (originalItems.isEmpty()) throw new BusinessException("出库单没有明细，不能红冲");
+        for (InventoryOutboundItem item : originalItems) {
+            if (item.getRollNo() != null) throw new BusinessException("卷材出库请走余卷退料红冲入口");
+            if (item.getReversalOfItemId() != null) throw new BusinessException("红冲单不能再红冲");
+            if (item.getQuantity() == null || item.getQuantity().signum() <= 0)
+                throw new BusinessException("原出库明细数量异常，不能红冲");
+        }
+
+        LambdaQueryWrapper<InventoryTransaction> flowQuery = new LambdaQueryWrapper<InventoryTransaction>()
+                .eq(InventoryTransaction::getSourceId, outboundId)
+                .eq(InventoryTransaction::getTransactionType, com.jjx.inventory.enums.TransactionTypeEnum.OUTBOUND.getCode())
+                .lt(InventoryTransaction::getQuantity, BigDecimal.ZERO)
+                .orderByAsc(InventoryTransaction::getTransactionId);
+        if (order.getSourceType() != null) flowQuery.eq(InventoryTransaction::getSourceType, order.getSourceType());
+        else flowQuery.isNull(InventoryTransaction::getSourceType);
+        List<InventoryTransaction> originalFlows = transactionMapper.selectList(flowQuery);
+        if (originalFlows.isEmpty()) throw new BusinessException("原出库流水缺失，不能红冲");
+        Map<Long, BigDecimal> flowed = new HashMap<>();
+        for (InventoryTransaction tx : originalFlows) {
+            if (tx.getSourceItemId() == null || tx.getStockItemId() == null)
+                throw new BusinessException("原出库流水缺少明细或批次身份，不能红冲");
+            flowed.merge(tx.getSourceItemId(), tx.getQuantity().negate(), BigDecimal::add);
+        }
+        for (InventoryOutboundItem item : originalItems) {
+            BigDecimal sum = flowed.getOrDefault(item.getItemId(), BigDecimal.ZERO);
+            if (sum.compareTo(item.getQuantity()) != 0)
+                throw new BusinessException("原出库流水与明细数量不一致，不能红冲");
+        }
+
+        String reverseNo = order.getOutboundNo() + "-R";
+        if (reverseNo.length() > 50) throw new BusinessException("原出库单号过长，无法生成红冲单号");
+        BigDecimal total = originalItems.stream().map(InventoryOutboundItem::getQuantity)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        InventoryOutboundOrder reverse = new InventoryOutboundOrder();
+        reverse.setOutboundNo(reverseNo);
+        reverse.setOutboundType(order.getOutboundType());
+        reverse.setSourceType(InventoryOutboundService.REVERSAL_SOURCE);
+        reverse.setSourceId(outboundId);
+        reverse.setSourceNo(order.getOutboundNo());
+        reverse.setWarehouseId(order.getWarehouseId());
+        reverse.setOutboundDate(LocalDate.now());
+        reverse.setOrderStatus(InventoryOrderStatusEnum.COMPLETED.getValue());
+        reverse.setTotalQuantity(total.negate());
+        reverse.setTotalAmount(order.getTotalAmount() == null ? null : order.getTotalAmount().negate());
+        String tag = "红冲 " + order.getOutboundNo() + "（" + why + "）";
+        reverse.setRemark(tag.length() > 500 ? tag.substring(0, 500) : tag);
+        outboundOrderMapper.insert(reverse);
+        Long reverseId = reverse.getOutboundId();
+        if (reverseId == null) throw new BusinessException("红冲出库单保存失败");
+
+        Map<Long, Long> reverseItemByOriginal = new HashMap<>();
+        for (InventoryOutboundItem item : originalItems) {
+            InventoryOutboundItem copy = new InventoryOutboundItem();
+            BeanUtils.copyProperties(item, copy);
+            copy.setItemId(null);
+            copy.setOutboundId(reverseId);
+            copy.setReversalOfItemId(item.getItemId());
+            copy.setQuantity(item.getQuantity().negate());
+            copy.setAmount(item.getAmount() == null ? null : item.getAmount().negate());
+            String itemRemark = "红冲 " + order.getOutboundNo();
+            copy.setRemark(itemRemark);
+            outboundItemMapper.insert(copy);
+            reverseItemByOriginal.put(item.getItemId(), copy.getItemId());
+        }
+
+        // 逐条原出库流水退回原批次/库位；原流水只增不改，新流水指向红冲单。
+        for (InventoryTransaction original : originalFlows) {
+            InventoryStockItem stock = stockItemMapper.selectById(original.getStockItemId());
+            if (stock == null) throw new BusinessException("原出库批次不存在，不能红冲");
+            InventoryTransaction tx = new InventoryTransaction();
+            tx.setTransactionType(com.jjx.inventory.enums.TransactionTypeEnum.OUTBOUND.getCode());
+            tx.setSourceType(InventoryOutboundService.REVERSAL_SOURCE);
+            tx.setSourceId(reverseId);
+            tx.setSourceNo(reverseNo);
+            tx.setSourceItemId(reverseItemByOriginal.get(original.getSourceItemId()));
+            tx.setUnitCost(original.getUnitCost());
+            tx.setOperatorId(SecurityUtils.getUserId());
+            tx.setOperatorName(SecurityUtils.getUsername());
+            String remark = "红冲出库 " + order.getOutboundNo() + "（" + why + "）";
+            tx.setRemark(remark.length() > 500 ? remark.substring(0, 500) : remark);
+            stockMutationService.applyDelta(stock, original.getQuantity().negate(), tx);
+        }
+
+        // 原单只补反向备注，数量与已完成状态保持不动。
+        String base = order.getRemark() == null ? "" : order.getRemark().trim();
+        String appended = "已被 " + reverseNo + " 红冲（" + why + "）";
+        String nextRemark = base.isEmpty() ? appended : base + " ｜ " + appended;
+        order.setRemark(nextRemark.length() > 500 ? nextRemark.substring(0, 500) : nextRemark);
+        outboundOrderMapper.updateById(order);
+        return reverseId;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public boolean submitApprove(Long outboundId) {
         // DEV-651 方案A：行锁
         InventoryOutboundOrder order = outboundOrderMapper.selectByIdForUpdate(outboundId);

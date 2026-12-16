@@ -49,7 +49,7 @@ public class InkBatchService {
             ledger.writeInbound(id,value.path("colorNo").asText(),value.path("totalGrams").decimalValue(),actor,"调配入库");
             return query.detail(id);
         } catch(DuplicateKeyException error) {
-            if(isSlotDuplicate(error)) throw new BusinessException("该油墨位置该小格号已有可用批次，请先作废或用完后再新建");
+            if(isSlotDuplicate(error)) throw new BusinessException("该油墨位置该小格号已有可用批次，请先报废、撤销或用完后再新建");
             throw new BusinessException("调配单号生成冲突，请重试");
         } catch(ConcurrencyFailureException error) {
             throw new BusinessException("该油墨位置正在被其他操作占用，请稍后重试");
@@ -65,14 +65,20 @@ public class InkBatchService {
 
     @Transactional(rollbackFor=Exception.class)
     public ObjectNode update(long id,InkBatchCommands.Save input) {
+        if(input==null) throw new BusinessException("调配内容不能为空");
         var before=repository.lock(id);
+        // 011：重复报废幂等——已报废再提交报废直接返回当前记录，不重复写 WRITE_OFF。
+        if(before.status()==InkBatchStatus.VOID&&input.status()==InkBatchStatus.VOID) return query.detail(id);
+        if(before.status()==InkBatchStatus.VOID) throw new BusinessException("已报废调配记录不能修改，请另建新调配记录");
+        if(before.status()==InkBatchStatus.CANCELLED) throw new BusinessException("已撤销调配记录不能修改，请另建新调配记录");
+        // 011：撤销必须走专用入口，需要红冲原料出库/油墨入库并置 CANCELLED，不能从编辑入口直改状态。
+        if(input.status()==InkBatchStatus.CANCELLED) throw new BusinessException("撤销调配请使用撤销调配入口");
         if(input.expectedRevision()==null||input.expectedRevision()!=before.revision()) throw new BusinessException(409,"调配记录已变化，请刷新后重试");
-        if(before.status()==InkBatchStatus.VOID) throw new BusinessException("已作废调配记录不能修改，请另建新调配记录");
         if(input.reason()==null||input.reason().isBlank()) throw new BusinessException("请填写修改原因");
         ObjectNode value=normalize(input,before.content(),false);
         // 008：已扣原料的调配单只允许改非配方信息；原料行/数量必须按行比对，不能只看字段是否传入。
         if(rawStock.hasDeducted(before.id())&&!sameMaterials(before.content().path("materials"),value.path("materials")))
-            throw new BusinessException("该调配单已扣减原料库存，不能修改原料明细/配方；如需调整请先作废后新建调配单，或通过库存红冲处理");
+            throw new BusinessException("该调配单已扣减原料库存，不能修改原料明细/配方；如需调整请先撤销或报废后新建调配单，或通过库存红冲处理");
         var place=repository.requireLocation(value,InkBatchStatus.AVAILABLE.name().equals(value.path("status").asText()));
         value.put("tankNo",place.code());value.put("locationId",place.id());
         value.put("batchNo",before.content().path("batchNo").asText());
@@ -96,11 +102,40 @@ public class InkBatchService {
                 ledger.correctInbound(id,nextColor,nextTotal,input.reason(),actor);
             return query.detail(id);
         } catch(DuplicateKeyException error) {
-            if(isSlotDuplicate(error)) throw new BusinessException("该油墨位置该小格号已有可用批次，请先作废或用完后再新建");
+            if(isSlotDuplicate(error)) throw new BusinessException("该油墨位置该小格号已有可用批次，请先报废、撤销或用完后再新建");
             throw new BusinessException("保存调配记录时与已有数据冲突，请刷新后重试");
         } catch(ConcurrencyFailureException error) {
             throw new BusinessException("该油墨位置正在被其他操作占用，请稍后重试");
         }
+    }
+
+    /**
+     * 撤销调配：只在未领用、未实际投料且原料出库可红冲时可用；与报废 VOID 互斥、重复调用幂等。
+     * 同一事务：红冲油墨入库（REVERSE，原 IN 保留）→ 批次置 CANCELLED 并记录原因 → 红冲原料出库（退回原批次/库位）。
+     * 任一步失败整单回滚；原料出库单与原流水保留，不物理删除。
+     */
+    @Transactional(rollbackFor=Exception.class)
+    public ObjectNode cancel(long id,InkBatchCommands.Cancel input) {
+        var before=repository.lock(id);
+        if(before.status()==InkBatchStatus.CANCELLED) return query.detail(id);
+        if(input==null||input.reason()==null||input.reason().isBlank()||input.reason().trim().length()>300)
+            throw new BusinessException("请填写撤销原因且不能超过300字");
+        String reason=input.reason().trim();
+        if(before.status()==InkBatchStatus.VOID) throw new BusinessException("已报废的调配单不能撤销，只能保留报废记录");
+        if(before.status()!=InkBatchStatus.AVAILABLE) throw new BusinessException("只有未领用的可用调配单才能撤销，已用完请报废");
+        if(query.hasUsage(id)) throw new BusinessException("该调配单已有领用记录，不能撤销调配，只能报废");
+        if(query.hasConsumptionLedger(id)) throw new BusinessException("该调配单已有领用或报废流水，不能撤销调配，只能报废");
+        rawStock.requireReversible(id);
+        // 油墨侧：红冲当前有效 IN，账本重算归零（原 IN 保留）。
+        ledger.reverseActiveInbound(id,reason);
+        ObjectNode next=before.content().deepCopy();
+        next.put("status",InkBatchStatus.CANCELLED.name());
+        next.put("remainingGrams",BigDecimal.ZERO);
+        audit(next,before.content(),reason);
+        repository.cancel(before,next,SecurityUtils.getUsername());
+        // 库存侧：红冲原料出库并退回原批次/库位；失败由外层事务整体回滚。
+        rawStock.reverse(id,reason);
+        return query.detail(id);
     }
 
     /** 新建调配的表单归一（测试入口），等价于 create 模式。 */
@@ -169,10 +204,11 @@ public class InkBatchService {
         InkBatchStatus requested=input.status()==null?InkBatchStatus.AVAILABLE:input.status();
         InkBatchStatus status;
         if(creating) {
-            if(requested==InkBatchStatus.VOID) throw new BusinessException("新建调配不能直接作废");
+            if(requested==InkBatchStatus.VOID||requested==InkBatchStatus.CANCELLED) throw new BusinessException("新建调配不能直接报废或撤销");
             // 新建即入库；可用结存由 IN 流水回写。
             status=InkBatchStatus.AVAILABLE;
         } else {
+            if(requested==InkBatchStatus.CANCELLED) throw new BusinessException("撤销调配请使用撤销调配入口");
             if(requested==InkBatchStatus.EXHAUSTED&&current.signum()!=0)
                 throw new BusinessException("剩余量不为0，不能直接改为用完；请到油墨库存页盘点核减或作废");
             status=requested==InkBatchStatus.AVAILABLE&&current.signum()==0?InkBatchStatus.EXHAUSTED:requested;
@@ -213,7 +249,7 @@ public class InkBatchService {
             if(repository.hasAvailableWholeCell(tankNo,excludeBatchId))
                 throw new BusinessException("该油墨位置已被整格批次占用，不能再用小格号放置");
             if(repository.hasAvailableSlot(tankNo,slotNo,excludeBatchId))
-                throw new BusinessException("该油墨位置该小格号已有可用批次，请先作废或用完后再新建");
+                throw new BusinessException("该油墨位置该小格号已有可用批次，请先报废、撤销或用完后再新建");
         }
     }
 
@@ -285,7 +321,7 @@ public class InkBatchService {
             long id=row.path("batchId").asLong();
             if(saved.containsKey(id)) {result.add(saved.get(id).deepCopy());continue;}
             var batch=fresh.get(id);
-            if(batch.status()!=InkBatchStatus.AVAILABLE||batch.content().path("remainingGrams").decimalValue().signum()<=0) throw new BusinessException("所选油墨罐已作废或用完，请重新选择");
+            if(batch.status()!=InkBatchStatus.AVAILABLE||batch.content().path("remainingGrams").decimalValue().signum()<=0) throw new BusinessException("所选油墨罐已报废、撤销或用完，请重新选择");
             var snapshot=batch.content().deepCopy();snapshot.remove("history");snapshot.put("batchId",id);snapshot.put("revision",batch.revision());
             result.add(snapshot);
         }

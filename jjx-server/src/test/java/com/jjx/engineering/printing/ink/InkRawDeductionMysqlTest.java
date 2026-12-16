@@ -82,6 +82,7 @@ class InkRawDeductionMysqlTest {
         copyTable("inventory_stock");
         copyTable("inventory_outbound_order");
         copyTable("inventory_outbound_item");
+        jdbc.execute("CREATE TEMPORARY TABLE ink_usage(usage_id BIGINT AUTO_INCREMENT PRIMARY KEY,request_id VARCHAR(64),batch_id BIGINT,order_id BIGINT,order_no VARCHAR(50),tank_no VARCHAR(64),color_no VARCHAR(100),grams DECIMAL(15,3),used_by VARCHAR(64),used_at DATETIME(3),remark VARCHAR(300),create_time DATETIME(3))");
         jdbc.execute("CREATE TEMPORARY TABLE inventory_material(material_id BIGINT PRIMARY KEY,material_code VARCHAR(50),material_name VARCHAR(200),unit VARCHAR(20),material_meta VARCHAR(255),status TINYINT)");
         jdbc.execute("CREATE TEMPORARY TABLE inventory_item(inventory_item_id BIGINT PRIMARY KEY,item_type VARCHAR(20),source_id BIGINT,item_code VARCHAR(50),item_name VARCHAR(200),unit VARCHAR(20),status TINYINT)");
         // InkLocationFixtures 已创建临时 inventory_warehouse（3=WH-INK, 4=OTHER）；补 WH-RAW(id=2) 行。
@@ -111,6 +112,8 @@ class InkRawDeductionMysqlTest {
         ReflectionTestUtils.setField(target,"outboundItemMapper",outItems);
         ReflectionTestUtils.setField(target,"stockItemMapper",stocks);
         ReflectionTestUtils.setField(target,"stockMutationService",mutation);
+        // 011：撤销调配复用出库红冲，需要真实流水 mapper 回查原出库流水。
+        ReflectionTestUtils.setField(target,"transactionMapper",transactions);
         ReflectionTestUtils.setField(target,"redisSequenceService",f.sequences);
         // batchInsert XML 未落 inventory_item_id，确认时按 materialId 反查物料并 ensure 库存物品（与生产一致）。
         var materialMapper=mock(InventoryMaterialMapper.class);
@@ -289,6 +292,128 @@ class InkRawDeductionMysqlTest {
         assertEquals(1,count("SELECT COUNT(*) FROM inventory_outbound_order"));
         assertEquals(txCount,count("SELECT COUNT(*) FROM inventory_transaction"));
         assertEquals(0,decimal("SELECT SUM(quantity) FROM inventory_stock_item WHERE inventory_item_id=31").compareTo(new BigDecimal("9")));
+    }
+
+    @Test void cancelReturnsRawToOriginalBatchesReversesInkInboundAndKeepsOriginalDocuments() {
+        var created=run(()->batchService.create(save("T1",InkBatchStatus.AVAILABLE,null,"","11","5","12","2")));
+        long batchId=created.path("batchId").asLong();
+        long outboundId=decimal("SELECT outbound_id FROM inventory_outbound_order WHERE source_type='ink_batch' AND source_id=?",batchId).longValue();
+        String outboundNo=jdbc.queryForObject("SELECT outbound_no FROM inventory_outbound_order WHERE outbound_id=?",String.class,outboundId);
+        long inboundLedgerId=decimal("SELECT ledger_id FROM ink_ledger WHERE batch_id=? AND transaction_type='IN'",batchId).longValue();
+        var cancelled=run(()->batchService.cancel(batchId,new InkBatchCommands.Cancel("未领用撤销")));
+        assertEquals("CANCELLED",cancelled.path("status").asText());
+        assertEquals(0,cancelled.path("remainingGrams").decimalValue().signum());
+        assertEquals("CANCELLED",jdbc.queryForObject("SELECT status FROM ink_batch WHERE batch_id=?",String.class,batchId));
+        assertEquals(0,decimal("SELECT remaining_grams FROM ink_batch WHERE batch_id=?",batchId).signum());
+        // 油墨流水：原 IN 保留 + 一条 REVERSE 引用原 IN，结存归零；原配方明细保留
+        assertEquals(1,count("SELECT COUNT(*) FROM ink_ledger WHERE batch_id=? AND transaction_type='IN'",batchId));
+        assertEquals(1,count("SELECT COUNT(*) FROM ink_ledger WHERE batch_id=? AND transaction_type='REVERSE' AND reverse_of=?",batchId,inboundLedgerId));
+        assertEquals(0,decimal("SELECT COALESCE(SUM(direction*grams),0) FROM ink_ledger WHERE batch_id=?",batchId).signum());
+        assertEquals(2,count("SELECT COUNT(*) FROM ink_batch_material WHERE batch_id=?",batchId));
+        // 原料退回原批次/库位，汇总同步
+        assertEquals(0,qty(501L).compareTo(new BigDecimal("3")));
+        assertEquals(0,qty(502L).compareTo(new BigDecimal("10")));
+        assertEquals(0,qty(503L).compareTo(new BigDecimal("10")));
+        assertEquals(0,decimal("SELECT total_quantity FROM inventory_stock WHERE inventory_item_id=31").compareTo(new BigDecimal("13")));
+        assertEquals(0,decimal("SELECT total_quantity FROM inventory_stock WHERE inventory_item_id=32").compareTo(new BigDecimal("10")));
+        // 原出库单保留且补红冲备注；红冲单独立存在，明细反向引用原明细
+        assertEquals(2,count("SELECT COUNT(*) FROM inventory_outbound_order WHERE outbound_type='ink_raw'"));
+        assertEquals(InventoryOrderStatusEnum.COMPLETED.getValue(),jdbc.queryForObject("SELECT order_status FROM inventory_outbound_order WHERE outbound_id=?",Integer.class,outboundId));
+        assertTrue(jdbc.queryForObject("SELECT remark FROM inventory_outbound_order WHERE outbound_id=?",String.class,outboundId).contains("已被 "+outboundNo+"-R 红冲"));
+        long reverseId=decimal("SELECT outbound_id FROM inventory_outbound_order WHERE source_type='outbound_reversal' AND source_id=?",outboundId).longValue();
+        assertEquals(outboundNo+"-R",jdbc.queryForObject("SELECT outbound_no FROM inventory_outbound_order WHERE outbound_id=?",String.class,reverseId));
+        assertEquals(-7,decimal("SELECT total_quantity FROM inventory_outbound_order WHERE outbound_id=?",reverseId).intValue());
+        assertEquals(2,count("SELECT COUNT(*) FROM inventory_outbound_item WHERE outbound_id=?",reverseId));
+        assertEquals(2,count("SELECT COUNT(*) FROM inventory_outbound_item WHERE outbound_id=? AND reversal_of_item_id IS NOT NULL",reverseId));
+        // 原流水保留（3 条出库负数），新增 3 条红冲正数流水
+        assertEquals(3,count("SELECT COUNT(*) FROM inventory_transaction WHERE source_type='ink_batch' AND source_id=?",outboundId));
+        assertEquals(3,count("SELECT COUNT(*) FROM inventory_transaction WHERE source_type='outbound_reversal' AND source_id=? AND quantity>0",reverseId));
+        assertEquals(0,decimal("SELECT quantity FROM inventory_transaction WHERE source_type='outbound_reversal' AND stock_item_id=501").compareTo(new BigDecimal("3")));
+        // 详情带撤销原因与历史
+        assertTrue(cancelled.path("history").get(cancelled.path("history").size()-1).path("reason").asText().contains("未领用撤销"));
+        // 撤销后不能再改配方/编辑
+        var editError=assertThrows(BusinessException.class,()->run(()->batchService.update(batchId,save("T1",InkBatchStatus.AVAILABLE,cancelled.path("revision").asInt(),"改配方","11","6","12","2"))));
+        assertTrue(editError.getMessage().contains("已撤销"));
+        // 重复撤销幂等：不新增流水/红冲单，原料不再变化
+        long txCount=count("SELECT COUNT(*) FROM inventory_transaction");
+        long ledgerCount=count("SELECT COUNT(*) FROM ink_ledger");
+        var again=run(()->batchService.cancel(batchId,new InkBatchCommands.Cancel("再次撤销")));
+        assertEquals("CANCELLED",again.path("status").asText());
+        assertEquals(txCount,count("SELECT COUNT(*) FROM inventory_transaction"));
+        assertEquals(ledgerCount,count("SELECT COUNT(*) FROM ink_ledger"));
+        assertEquals(2,count("SELECT COUNT(*) FROM inventory_outbound_order"));
+        assertEquals(0,qty(501L).compareTo(new BigDecimal("3")));
+    }
+
+    @Test void cancelRejectedAfterInkUsedAndVoidStillKeepsRawDeducted() {
+        var created=run(()->batchService.create(save("T1",InkBatchStatus.AVAILABLE,null,"","11","5","12","2")));
+        long batchId=created.path("batchId").asLong();
+        action(()->f.ledger.writeOutbound(batchId,1L,"WO-1","req-1",BigDecimal.ONE,"领用","ink-test"));
+        var error=assertThrows(BusinessException.class,()->run(()->batchService.cancel(batchId,new InkBatchCommands.Cancel("想撤销"))));
+        assertTrue(error.getMessage().contains("不能撤销"));
+        assertTrue(error.getMessage().contains("报废"));
+        assertEquals("AVAILABLE",jdbc.queryForObject("SELECT status FROM ink_batch WHERE batch_id=?",String.class,batchId));
+        assertEquals(0,decimal("SELECT remaining_grams FROM ink_batch WHERE batch_id=?",batchId).compareTo(new BigDecimal("6")));
+        assertEquals(0,count("SELECT COUNT(*) FROM ink_ledger WHERE batch_id=? AND transaction_type='REVERSE'",batchId));
+        assertEquals(0,count("SELECT COUNT(*) FROM inventory_outbound_order WHERE source_type='outbound_reversal'"));
+        assertEquals(0,qty(501L).signum());
+        assertEquals(0,qty(502L).compareTo(new BigDecimal("8")));
+        // 只能报废：原料不退，只写 WRITE_OFF
+        var latest=f.query.detail(batchId);
+        var voided=run(()->batchService.update(batchId,save("T1",InkBatchStatus.VOID,latest.path("revision").asInt(),"领用后只能报废","11","5","12","2")));
+        assertEquals("VOID",voided.path("status").asText());
+        assertEquals(0,voided.path("remainingGrams").decimalValue().signum());
+        assertEquals(1,count("SELECT COUNT(*) FROM ink_ledger WHERE batch_id=? AND transaction_type='WRITE_OFF'",batchId));
+        assertEquals(0,count("SELECT COUNT(*) FROM inventory_outbound_order WHERE source_type='outbound_reversal'"));
+        assertEquals(0,qty(501L).signum());
+        assertEquals(0,qty(502L).compareTo(new BigDecimal("8")));
+        assertEquals(3,count("SELECT COUNT(*) FROM inventory_transaction"));
+    }
+
+    @Test void cancelRejectedWhenInkUsageRecordExists() {
+        var created=run(()->batchService.create(save("T1",InkBatchStatus.AVAILABLE,null,"","11","5","12","2")));
+        long batchId=created.path("batchId").asLong();
+        jdbc.update("INSERT INTO ink_usage(request_id,batch_id,order_id,order_no,tank_no,color_no,grams,used_by,used_at,remark,create_time) VALUES(?,?,?,?,?,?,?,?,NOW(3),?,NOW(3))","req-usage",batchId,1L,"WO-1","T1","C1",new BigDecimal("0.5"),"ink-test","登记");
+        var error=assertThrows(BusinessException.class,()->run(()->batchService.cancel(batchId,new InkBatchCommands.Cancel("领用后退"))));
+        assertTrue(error.getMessage().contains("领用记录"));
+        assertEquals("AVAILABLE",jdbc.queryForObject("SELECT status FROM ink_batch WHERE batch_id=?",String.class,batchId));
+        assertEquals(0,count("SELECT COUNT(*) FROM inventory_outbound_order WHERE source_type='outbound_reversal'"));
+    }
+
+    @Test void cancelRollsBackAllWhenRawOutboundReversalFails() {
+        var created=run(()->batchService.create(save("T1",InkBatchStatus.AVAILABLE,null,"","11","5","12","2")));
+        long batchId=created.path("batchId").asLong();
+        jdbc.update("DELETE FROM inventory_stock_item WHERE item_id=501");
+        var error=assertThrows(BusinessException.class,()->run(()->batchService.cancel(batchId,new InkBatchCommands.Cancel("失败回滚"))));
+        assertTrue(error.getMessage().contains("批次不存在"));
+        assertEquals("AVAILABLE",jdbc.queryForObject("SELECT status FROM ink_batch WHERE batch_id=?",String.class,batchId));
+        assertEquals(0,decimal("SELECT remaining_grams FROM ink_batch WHERE batch_id=?",batchId).compareTo(new BigDecimal("7")));
+        assertEquals(0,count("SELECT COUNT(*) FROM ink_ledger WHERE batch_id=? AND transaction_type='REVERSE'",batchId));
+        assertEquals(0,count("SELECT COUNT(*) FROM inventory_outbound_order WHERE source_type='outbound_reversal'"));
+        assertEquals(1,count("SELECT COUNT(*) FROM inventory_outbound_order"));
+        assertFalse(jdbc.queryForObject("SELECT COALESCE(remark,'') FROM inventory_outbound_order WHERE source_type='ink_batch'",String.class).contains("红冲"));
+        assertEquals(0,qty(502L).compareTo(new BigDecimal("8")));
+        assertEquals(3,count("SELECT COUNT(*) FROM inventory_transaction"));
+        assertFalse(jdbc.queryForObject("SELECT content_json FROM ink_batch WHERE batch_id=?",String.class,batchId).contains("失败回滚"));
+    }
+
+    @Test void repeatedVoidIsIdempotentAndVoidedCannotBeCancelled() {
+        var created=run(()->batchService.create(save("T1",InkBatchStatus.AVAILABLE,null,"","11","5","12","2")));
+        long batchId=created.path("batchId").asLong();
+        int revision=created.path("revision").asInt();
+        var voided=run(()->batchService.update(batchId,save("T1",InkBatchStatus.VOID,revision,"报废","11","5","12","2")));
+        assertEquals("VOID",voided.path("status").asText());
+        long writeOffs=count("SELECT COUNT(*) FROM ink_ledger WHERE batch_id=? AND transaction_type='WRITE_OFF'",batchId);
+        long ledgerCount=count("SELECT COUNT(*) FROM ink_ledger");
+        BigDecimal rawQty=decimal("SELECT SUM(quantity) FROM inventory_stock_item");
+        // 重复报废幂等：即使 revision 已过期也返回当前记录，不重复写 WRITE_OFF
+        var again=run(()->batchService.update(batchId,save("T1",InkBatchStatus.VOID,revision,"重复报废","11","5","12","2")));
+        assertEquals("VOID",again.path("status").asText());
+        assertEquals(writeOffs,count("SELECT COUNT(*) FROM ink_ledger WHERE batch_id=? AND transaction_type='WRITE_OFF'",batchId));
+        assertEquals(ledgerCount,count("SELECT COUNT(*) FROM ink_ledger"));
+        assertEquals(0,rawQty.compareTo(decimal("SELECT SUM(quantity) FROM inventory_stock_item")));
+        var cancelError=assertThrows(BusinessException.class,()->run(()->batchService.cancel(batchId,new InkBatchCommands.Cancel("想撤销"))));
+        assertTrue(cancelError.getMessage().contains("不能撤销"));
     }
 
     @Test void rawStockQueryShowsWhrawAvailableAndReportsUnsupportedUnit() {

@@ -1,6 +1,6 @@
 <template>
   <div class="app-container">
-    <el-alert title="一次调配一个油墨位置；新建即按原料合计入库。剩余量由油墨流水派生：工单领用、作废、盘点各自写流水并自动回写，不在此手工改数。溶剂说明不计入原料合计，需计量时录入原料行。" type="info" :closable="false" />
+    <el-alert title="一次调配一个油墨位置；新建即按原料合计入库。剩余量由油墨流水派生：工单领用、撤销、报废、盘点各自写流水并自动回写，不在此手工改数。溶剂说明不计入原料合计，需计量时录入原料行。" type="info" :closable="false" />
     <el-alert v-if="productFilter" type="info" :closable="false" class="product-filter-tip">
       当前仅显示产品{{ productFilterLabel }}的调配记录。
       <el-button link type="primary" @click="clearProductFilter">查看全部</el-button>
@@ -23,17 +23,19 @@
       <el-table-column prop="worker" label="调墨员" />
       <el-table-column prop="mixedDate" label="调墨日期" /><el-table-column prop="remainingGrams" label="剩余(g)" />
       <el-table-column label="状态"><template #default="{ row }"><el-tag :type="InkBatchStatusEnum.getTagProps(row.status).type">{{ InkBatchStatusEnum.getLabel(row.status) }}</el-tag></template></el-table-column>
-      <el-table-column label="操作" min-width="320"><template #default="{ row }">
+      <el-table-column label="操作" min-width="360"><template #default="{ row }">
         <el-button link @click="open(row, true)">详情/履历</el-button>
-        <el-button v-if="canEdit && row.status !== InkBatchStatusEnum.VOID.value" link @click="open(row)">编辑</el-button>
+        <el-button v-if="canEdit && canEditBatch(row)" link @click="open(row)">编辑</el-button>
         <el-button v-if="canEdit" link @click="copy(row)">复制配方</el-button>
-        <el-button v-if="canEdit && row.status !== InkBatchStatusEnum.VOID.value" link type="danger" @click="voidBatch(row)">作废</el-button>
+        <el-button v-if="canEdit && canCancelBatch(row)" link type="warning" @click="cancelBatch(row)">撤销调配</el-button>
+        <el-button v-if="canEdit && canVoidBatch(row)" link type="danger" @click="voidBatch(row)">报废</el-button>
       </template></el-table-column>
     </el-table>
     <el-pagination v-model:current-page="page" :page-size="20" :total="total" layout="total, prev, pager, next" @current-change="load" />
 
     <el-dialog v-model="visible" :title="readOnly ? '调配详情与履历' : editingId ? '编辑调配' : '新建调配'" width="min(960px, 96vw)" append-to-body :close-on-click-modal="false" @closed="detailGeneration++">
       <div v-loading="detailLoading" class="batch-dialog">
+        <el-alert v-if="currentStatusAlert" :type="currentStatusAlert.type" :title="currentStatusAlert.title" :closable="false" class="status-alert" />
         <div v-if="!readOnly && !editingId" class="mix-entry">
           <el-button @click="demandPickerVisible = true">选需求</el-button>
           <span v-if="mixContext" class="mix-entry-text">参与 {{ mixDemandCount }} 行，建议 {{ mixSuggestedGrams.toFixed(3) }} g</span>
@@ -154,8 +156,9 @@
         <div class="dialog-footer">
           <span v-if="!readOnly" class="save-summary">{{ saveSummary }}</span>
           <div class="dialog-actions">
-            <el-button :disabled="saving || voiding" @click="visible = false">关闭</el-button>
-            <el-button v-if="canEdit && currentStatus && currentStatus !== InkBatchStatusEnum.VOID.value" type="danger" plain :loading="voiding" @click="voidBatch()">作废</el-button>
+            <el-button :disabled="saving || voiding || cancelling" @click="visible = false">关闭</el-button>
+            <el-button v-if="canEdit && currentStatus && canCancelStatus(currentStatus)" type="warning" plain :loading="cancelling" @click="cancelBatch()">撤销调配</el-button>
+            <el-button v-if="canEdit && currentStatus && canVoidStatus(currentStatus)" type="danger" plain :loading="voiding" @click="voidBatch()">报废</el-button>
             <el-button v-if="!readOnly" type="primary" :disabled="detailLoading || productLoading || !!formError" :loading="saving" @click="save">保存</el-button>
           </div>
         </div>
@@ -241,9 +244,24 @@ function queryProductName() {
 const productFilterLabel = computed(() =>
   productFilterName.value ? `「${productFilterName.value}」` : ` ID ${productFilter.value}`
 )
-const visible = ref(false), editingId = ref<number>(), readOnly = ref(false), saving = ref(false), voiding = ref(false), detailLoading = ref(false), formError = ref(''), currentBatchNo = ref('')
-/** 当前弹窗批次的状态：详情/编辑时用于决定是否显示「作废」，新建为空。 */
+const visible = ref(false), editingId = ref<number>(), readOnly = ref(false), saving = ref(false), voiding = ref(false), cancelling = ref(false), detailLoading = ref(false), formError = ref(''), currentBatchNo = ref('')
+/** 当前弹窗批次的状态：详情/编辑时用于决定显示撤销/报废入口，新建为空。 */
 const currentStatus = ref('')
+/** 011：撤销只对未领用的可用记录开放；报废与原「作废」一致，但已撤销/已报废互斥且不可再操作。 */
+function canCancelStatus(status: string) { return status === InkBatchStatusEnum.AVAILABLE.value }
+function canVoidStatus(status: string) { return status !== InkBatchStatusEnum.VOID.value && status !== InkBatchStatusEnum.CANCELLED.value }
+function canCancelBatch(row: Pick<InkBatch, 'status'>) { return canCancelStatus(row.status) }
+function canVoidBatch(row: Pick<InkBatch, 'status'>) { return canVoidStatus(row.status) }
+function canEditBatch(row: Pick<InkBatch, 'status'>) { return canVoidStatus(row.status) }
+/** 详情/编辑弹窗展示当前状态与最近一次状态变更原因（撤销/报废）。 */
+const currentStatusAlert = computed<{ type: 'error' | 'warning' | 'info'; title: string } | null>(() => {
+  const status = currentStatus.value
+  if (!status || status === InkBatchStatusEnum.AVAILABLE.value) return null
+  const reason = history.value.length ? history.value[history.value.length - 1]?.reason : ''
+  const type = status === InkBatchStatusEnum.VOID.value ? 'error'
+    : status === InkBatchStatusEnum.CANCELLED.value ? 'warning' : 'info'
+  return { type, title: `调配单状态：${InkBatchStatusEnum.getLabel(status)}${reason ? `（原因：${reason}）` : ''}` }
+})
 const moreOpen = ref(false)
 /** 008：原料行在 WH-RAW 的可用量（按物料 ID 缓存；一次批量请求所有原料行，不逐行请求）。 */
 const rawStock = ref<Record<number, InkRawStock>>({})
@@ -592,7 +610,7 @@ function formSaveCommand(overrides: { status?: string; reason?: string } = {}): 
     materials: value.materials.map(row => ({ materialId: row.materialId, name: String(row.name || '').trim(), weight: Number(row.weight) })),
   }
 }
-/** 详情 → 作废命令：update 要求完整 Save + expectedRevision，先取详情再提交。 */
+/** 详情 → 报废命令：update 要求完整 Save + expectedRevision，先取详情再提交。 */
 function voidSaveCommand(batch: InkBatch, reason: string): InkBatchSave {
   return {
     tankNo: batch.tankNo,
@@ -619,21 +637,21 @@ function voidSaveCommand(batch: InkBatch, reason: string): InkBatchSave {
     materials: (batch.materials || []).map(({ materialId, name, weight }) => ({ materialId, name, weight: Number(weight) })),
   }
 }
-/** 作废：填原因后按详情 revision 提交 status=VOID，后端仍走 InkLedgerService.writeOff（WRITE_OFF 流水）。 */
+/** 报废：填原因后按详情 revision 提交 status=VOID，后端仍走 InkLedgerService.writeOff（WRITE_OFF 流水），原料不退。 */
 async function voidBatch(target?: InkBatch) {
   const batchId = target?.batchId ?? editingId.value
   const status = target?.status ?? currentStatus.value
-  if (!batchId || !canEdit.value || status === InkBatchStatusEnum.VOID.value) return
+  if (!batchId || !canEdit.value || !status || !canVoidStatus(status)) return
   let reason = ''
   try {
-    const result = await ElMessageBox.prompt('作废后剩余量清零并写 WRITE_OFF 流水，原始配方保留，操作不可撤销。', '作废调配记录', {
-      confirmButtonText: '确认作废',
+    const result = await ElMessageBox.prompt('报废后剩余量清零并写 WRITE_OFF 流水，原料不退，原始配方保留，操作不可撤销。', '报废调配记录', {
+      confirmButtonText: '确认报废',
       cancelButtonText: '取消',
-      inputPlaceholder: '请填写作废原因（必填，最多 300 字）',
+      inputPlaceholder: '请填写报废原因（必填，最多 300 字）',
       inputValidator: (value: string) => {
         const text = String(value ?? '').trim()
-        if (!text) return '请填写作废原因'
-        return text.length <= 300 || '作废原因不能超过 300 字'
+        if (!text) return '请填写报废原因'
+        return text.length <= 300 || '报废原因不能超过 300 字'
       },
     })
     reason = String(result.value ?? '').trim()
@@ -643,12 +661,43 @@ async function voidBatch(target?: InkBatch) {
     const response = await inkBatchApi.detail(batchId)
     if (!response.data) throw new Error('调配记录不存在')
     await inkBatchApi.update(batchId, voidSaveCommand(response.data, reason))
-    ElMessage.success('调配记录已作废，剩余量已清零')
+    ElMessage.success('调配记录已报废，剩余量已清零')
     visible.value = false
     await load(page.value)
   } catch {
     // 全局响应拦截器已提示一次；失败时保留弹窗，便于刷新后重试。
   } finally { voiding.value = false }
+}
+/** 撤销调配：只在未领用且原料出库可红冲时可用；后端同事务红冲油墨入库与原料出库，原单保留。 */
+async function cancelBatch(target?: InkBatch) {
+  const batchId = target?.batchId ?? editingId.value
+  const status = target?.status ?? currentStatus.value
+  if (!batchId || !canEdit.value) return
+  if (status === InkBatchStatusEnum.CANCELLED.value) { ElMessage.info('该调配记录已撤销'); return }
+  if (!status || !canCancelStatus(status)) { ElMessage.warning('只有未领用的可用调配单才能撤销调配'); return }
+  let reason = ''
+  try {
+    const result = await ElMessageBox.prompt('撤销后原料库存退回原批次/库位（红冲原料出库单），油墨入库写 REVERSE 红冲流水，原单据保留；已领用或已报废的调配单不能撤销。', '撤销调配', {
+      confirmButtonText: '确认撤销',
+      cancelButtonText: '取消',
+      inputPlaceholder: '请填写撤销原因（必填，最多 300 字）',
+      inputValidator: (value: string) => {
+        const text = String(value ?? '').trim()
+        if (!text) return '请填写撤销原因'
+        return text.length <= 300 || '撤销原因不能超过 300 字'
+      },
+    })
+    reason = String(result.value ?? '').trim()
+  } catch { return }
+  cancelling.value = true
+  try {
+    await inkBatchApi.cancel(batchId, reason)
+    ElMessage.success('调配记录已撤销，原料与油墨结存已红冲')
+    visible.value = false
+    await load(page.value)
+  } catch {
+    // 全局响应拦截器已提示一次；失败时保留弹窗，便于刷新后重试。
+  } finally { cancelling.value = false }
 }
 async function save() {
   if (saving.value || detailLoading.value) return
@@ -764,4 +813,5 @@ onBeforeUnmount(() => { generation++; detailGeneration++; colorGeneration++; pro
 .stock-short { color: var(--el-color-danger); font-weight: 600; }
 .stock-error { margin: 8px 0; }
 :deep(.material-shortage-row td) { background: var(--el-color-danger-light-9) !important; }
+.status-alert { margin-bottom: 10px; }
 </style>

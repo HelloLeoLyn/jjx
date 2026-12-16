@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.inventory.service.InventoryOutboundService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -238,6 +239,28 @@ public class InkBatchQuery {
             result.add(new RawStock(id,material.materialCode(),material.materialName(),material.unit(),quantity,supported,message));
         }
         return result;
+    }
+
+    /** 撤销调配前校验：该调配单是否已有用墨记录（单表查 ink_usage）。 */
+    public boolean hasUsage(long batchId) {
+        Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM ink_usage WHERE batch_id=?",Integer.class,batchId);
+        return count!=null&&count>0;
+    }
+
+    /** 撤销调配前校验：是否已有领用/报废流水（单表查 ink_ledger；盘点等其它校验由账本结存复核）。 */
+    public boolean hasConsumptionLedger(long batchId) {
+        Integer count=jdbc.queryForObject(
+            "SELECT COUNT(*) FROM ink_ledger WHERE batch_id=? AND transaction_type IN ('OUT','WRITE_OFF')",
+            Integer.class,batchId);
+        return count!=null&&count>0;
+    }
+
+    /** 撤销调配前校验：原料出库单是否已存在红冲单（单表查 inventory_outbound_order 的反向单）。 */
+    public boolean hasRawOutboundReversal(long outboundId) {
+        Integer count=jdbc.queryForObject(
+            "SELECT COUNT(*) FROM inventory_outbound_order WHERE source_type=? AND source_id=?",
+            Integer.class,InventoryOutboundService.REVERSAL_SOURCE,outboundId);
+        return count!=null&&count>0;
     }
 
     public String orderSnapshot(long orderId) {

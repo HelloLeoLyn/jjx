@@ -48,6 +48,32 @@ public class InkRawStockService {
     }
 
     /**
+     * 撤销调配前校验：原料出库单存在、已完成扣减且未被红冲；返回原出库单ID。
+     * 任一不满足都拒绝撤销（报废不退回原料，仍可继续使用）。
+     */
+    public long requireReversible(long batchId) {
+        var existing = query.findRawOutbound(SOURCE_TYPE, batchId);
+        if (existing == null) throw new BusinessException("该调配单没有原料出库单，不能撤销调配");
+        if (InventoryOrderStatusEnum.CANCELLED.getValue().equals(existing.orderStatus()))
+            throw new BusinessException("原料出库单已取消，不能撤销调配");
+        if (!InventoryOrderStatusEnum.COMPLETED.getValue().equals(existing.orderStatus()))
+            throw new BusinessException("原料出库单尚未完成扣减，不能撤销调配");
+        if (query.hasRawOutboundReversal(existing.outboundId()))
+            throw new BusinessException("原料出库单已红冲，不能重复撤销调配");
+        return existing.outboundId();
+    }
+
+    /**
+     * 撤销调配：同一事务内红冲原料出库单——退回原批次/库位、写红冲流水，原单与原流水保留。
+     * 出库红冲复用 {@link InventoryOutboundService#reverse}，不删除/修改原出库单与原始流水。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public long reverse(long batchId, String reason) {
+        long outboundId = requireReversible(batchId);
+        return outboundService.reverse(outboundId, reason);
+    }
+
+    /**
      * 同一事务内：校验 WH-RAW 的 INK 原料可用量 → 生成来源为调配单的原料出库单 → 走现有出库确认扣减。
      * 任一原料不足或扣减失败都抛异常，由调用方事务整单回滚；重试命中同一张已完成出库单时不重复扣减。
      */

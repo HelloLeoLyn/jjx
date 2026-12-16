@@ -50,4 +50,7 @@ public class InkBatchController {
     public Result<?> create(@RequestBody InkBatchCommands.Save input) {return Result.success(service.create(input));}
     @PutMapping("/{id}") @SaCheckPermission("ink:edit")
     public Result<?> update(@PathVariable long id,@RequestBody InkBatchCommands.Save input) {return Result.success(service.update(id,input));}
+    /** 011：撤销调配（未领用且原料出库可红冲）；报废仍走 update status=VOID。 */
+    @PostMapping("/{id}/cancel") @SaCheckPermission("ink:edit")
+    public Result<?> cancel(@PathVariable long id,@RequestBody InkBatchCommands.Cancel input) {return Result.success(service.cancel(id,input));}
 }

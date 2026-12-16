@@ -3,7 +3,10 @@ import { createNamedEnum } from '@/enums/base'
 export const InkBatchStatusEnum = createNamedEnum({
   AVAILABLE: { value: 'AVAILABLE', label: '可用', tagProps: { type: 'success' } },
   EXHAUSTED: { value: 'EXHAUSTED', label: '用完', tagProps: { type: 'info' } },
-  VOID: { value: 'VOID', label: '作废', tagProps: { type: 'danger' } },
+  /** 报废：WRITE_OFF 清零，原料不退。 */
+  VOID: { value: 'VOID', label: '报废', tagProps: { type: 'danger' } },
+  /** 撤销调配：红冲原料出库与油墨入库，原料退回、油墨结存归零（与报废区分，dev-20261216-011）。 */
+  CANCELLED: { value: 'CANCELLED', label: '撤销', tagProps: { type: 'warning' } },
 }, { type: 'info' })
 
 /** 调配用途（dev-20261213-023）：普通新建必选；合并调墨不显示用途，按需求分配。 */
