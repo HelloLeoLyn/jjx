@@ -393,19 +393,19 @@ const orderRowActions: TableAction<any>[] = [
     disabled: ({ row }) => !sentConfirmationOrderIds.value.has(Number(row.orderId)),
     disabledReason: '确认书尚未发送，请先发送确认书',
   },
+
+  // {
+  //   key: 'proof',
+  //   label: '确认凭证',
+  //   type: 'info',
+  //   permission: 'sales:order:view',
+  //   visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.CONFIRMED.value),
+  // },
   {
     key: 'resubmit',
     label: '重新提交',
     permission: 'sales:order:submit',
     visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.REJECTED.value),
-  },
-
-  {
-    key: 'proof',
-    label: '确认凭证',
-    type: 'info',
-    permission: 'sales:order:view',
-    visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.CONFIRMED.value),
   },
 
   {
@@ -457,31 +457,6 @@ const orderRowActions: TableAction<any>[] = [
         row.orderStatus
       ),
   },
-  // {
-  //   key: 'printReview',
-  //   label: '打印合同评审',
-  //   type: 'info',
-  //   permission: 'sales:order:view',
-  //   visible: ({ row }) =>
-  //     ![
-  //       SalesOrderStatusEnum.DRAFT.value,
-  //       SalesOrderStatusEnum.PENDING_REVIEW.value,
-  //       SalesOrderStatusEnum.CANCELLED.value,
-  //     ].includes(row.orderStatus),
-  // },
-  // {
-  //   key: 'printChangeReview',
-  //   label: '打印更改评审',
-  //   type: 'info',
-  //   permission: 'sales:order:view',
-  //   visible: ({ row }) =>
-  //     [
-  //       SalesOrderStatusEnum.CONFIRMED.value,
-  //       SalesOrderStatusEnum.PRODUCING.value,
-  //       SalesOrderStatusEnum.SHIPPED.value,
-  //       SalesOrderStatusEnum.COMPLETED.value,
-  //     ].includes(row.orderStatus),
-  // },
   {
     key: 'cancel',
     label: '取消订单',
@@ -563,9 +538,7 @@ const orderList = ref<any[]>([])
 
 // 已审核行读取确认书版本，判定是否存在已发送版本（未发送时列表“客户回签”禁用）。
 const loadSentConfirmationStates = async (rows: any[]) => {
-  const reviewedRows = rows.filter(
-    (row) => row.orderStatus === SalesOrderStatusEnum.REVIEWED.value
-  )
+  const reviewedRows = rows.filter((row) => row.orderStatus === SalesOrderStatusEnum.REVIEWED.value)
   if (!reviewedRows.length) {
     sentConfirmationOrderIds.value = new Set()
     return
