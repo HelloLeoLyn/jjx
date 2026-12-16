@@ -130,6 +130,10 @@ Before writing any new feature, decide where the logic belongs; do not add a bac
 - **One implementation per rule:** never compute the same value in both layers. Pick the layer, and say so in the commit/remark so the next agent does not add the second copy.
 - **Unsure:** ask the owner one short question with a recommendation before coding — do not guess.
 
+## 功能操作入口（2026-12-16 用户规则）
+
+功能/写操作（发送、回签、审核、编辑、删除、确认等）的入口只放在列表行操作、页面工具栏，或从这些入口打开的弹窗/表单里；详情页、详情抽屉、只读弹窗只展示信息，不新增写操作入口。例外必须由用户当次明确批准。完整规则见 `jjx-docs/standards/CONVENTIONS.md` §18。
+
 ## Shared components first（公共组件优先，2026-12-08 user rule，dev-20261208-145）
 
 - 写任何表单控件前先查 `jjx-web/src/components/`：人员选择用 `system/UserSelect`（远程搜用户名/昵称、按 ID 回显），附件用 `AttachmentUploader`，多执行人选人用 `OperatorPicker`，产品分类用 `ProductCategorySelect`，状态/枚举用 `StatusSelect`/`EnumSelect`。已有现成组件却自拼，不算“实现”，算缺陷。
