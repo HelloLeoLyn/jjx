@@ -101,7 +101,7 @@ describe('油墨调配保存请求契约', () => {
     expect(payload).toMatchObject({ expectedRevision: 7, reason: '订正重量' })
     expect(input.materials[0].percentage).toBe(25)
   })
-  it('复制配方新建允许无版本号、无来源和空色样，仍保留手输原料', async () => {
+  it('复制调配新建允许无版本号、无来源和空色样，仍保留手输原料', async () => {
     const input = {
       ...detailForm(),
       expectedRevision: undefined,

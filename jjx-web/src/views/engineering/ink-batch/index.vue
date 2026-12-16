@@ -121,7 +121,7 @@
               >
               <template #dropdown
                 ><el-dropdown-menu>
-                  <el-dropdown-item @click="copy(row)">复制配方</el-dropdown-item>
+                  <el-dropdown-item @click="copy(row)">复制调配</el-dropdown-item>
                   <el-dropdown-item
                     v-if="canCancelBatch(row)"
                     divided
@@ -385,14 +385,23 @@
             <template #header>
               <div class="material-header">
                 <span><span class="section-step">03</span> 原料配方</span>
-                <div v-if="!readOnly && !editingId && form.colorNo.trim()" class="formula-actions">
-                  <el-button size="small" :loading="formulaLoading" @click="applyStandardFormula"
-                    >按标准配方带出</el-button
+                <div v-if="!readOnly" class="formula-actions">
+                  <template v-if="!editingId && form.colorNo.trim()">
+                    <el-button size="small" :loading="formulaLoading" @click="applyStandardFormula"
+                      >按标准配方带出</el-button
+                    >
+                    <el-button size="small" :loading="formulaLoading" @click="copyPreviousBatch"
+                      >复制上一罐</el-button
+                    >
+                    <span class="formula-hint">计划量有值时按计划量换算，留空按原配方量</span>
+                  </template>
+                  <el-button
+                    v-if="canEdit"
+                    size="small"
+                    :disabled="saving || detailLoading"
+                    @click="openFormulaLibrarySave"
+                    >保存到配方库</el-button
                   >
-                  <el-button size="small" :loading="formulaLoading" @click="copyPreviousBatch"
-                    >复制上一罐</el-button
-                  >
-                  <span class="formula-hint">计划量有值时按计划量换算，留空按原配方量</span>
                 </div>
               </div>
             </template>
@@ -536,6 +545,67 @@
       </template>
     </el-dialog>
 
+    <el-dialog
+      v-model="formulaLibVisible"
+      title="保存到配方库"
+      width="min(720px, 96vw)"
+      append-to-body
+      :close-on-click-modal="false"
+    >
+      <div class="formula-lib-dialog">
+        <el-alert
+          v-if="formulaLibError"
+          :title="formulaLibError"
+          type="error"
+          :closable="false"
+          show-icon
+          class="formula-lib-error"
+        />
+        <el-alert
+          v-if="formulaLibEnabledCount > 0"
+          :title="`该色号已有 ${formulaLibEnabledCount} 条启用配方；带出时取最近更新的一条`"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="formula-lib-tip"
+        />
+        <el-form label-width="96px" :disabled="formulaLibSaving" class="formula-lib-form">
+          <el-form-item label="色号" required>
+            <el-input :model-value="formulaLibForm.colorNo" disabled />
+          </el-form-item>
+          <el-form-item label="配方名称" required>
+            <el-input v-model="formulaLibForm.name" maxlength="200" placeholder="填写配方名称" />
+          </el-form-item>
+          <el-form-item label="状态">
+            <EnumSelect v-model="formulaLibForm.status" :enum-obj="formulaStatusEnum" />
+            <div class="field-tip">停用后调配页不再按标准配方带出该配方，可随时到配方库重新启用。</div>
+          </el-form-item>
+          <el-form-item label="备注">
+            <el-input v-model="formulaLibForm.remark" type="textarea" :rows="2" maxlength="500" />
+          </el-form-item>
+          <el-form-item label="原料行">
+            <el-table :data="formulaLibLines" border size="small" class="formula-lib-lines">
+              <el-table-column label="原料" min-width="240">
+                <template #default="{ row }">{{ row.name || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="克数(g)" width="140" align="right">
+                <template #default="{ row }">{{ formatGrams(row.grams) }}</template>
+              </el-table-column>
+            </el-table>
+            <div class="field-tip">
+              原料行只读预览；保存到配方库不扣料、不创建调配单，也不改动当前调配表单。
+            </div>
+          </el-form-item>
+        </el-form>
+      </div>
+      <template #footer>
+        <el-button :disabled="formulaLibSaving" @click="formulaLibVisible = false">取消</el-button>
+        <el-button type="primary" :loading="formulaLibSaving" @click="submitFormulaLibrarySave"
+          >保存到配方库</el-button
+        >
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="stylePickerVisible" title="从样式选择色号" width="720px" append-to-body>
       <el-form inline @submit.prevent="searchStyles">
         <el-form-item label="样式"
@@ -579,7 +649,7 @@ import {
   type InkBatchSave,
   type InkRawStock,
 } from '@/api/engineering/inkBatch'
-import { inkFormulaApi } from '@/api/engineering/inkFormula'
+import { inkFormulaApi, type InkFormulaSave } from '@/api/engineering/inkFormula'
 import { inkDemandApi, type DemandLineSelection } from '@/api/engineering/inkDemand'
 import type { ProductItem } from '@/types/product'
 import type { InventoryMaterial } from '@/types/inventory/material'
@@ -590,6 +660,7 @@ import {
   InkBatchStatusEnum,
   InkSourceTypeEnum,
 } from '@/enums/product/inkBatch'
+import { CommonStatusEnum } from '@/enums/common/StatusEnum'
 import { Permissions } from '@/enums/permissions'
 import ProductSelector from '@/components/Selector/ProductSelector.vue'
 import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
@@ -1030,6 +1101,11 @@ async function open(row?: InkBatch, view = false, copying = false) {
   rawStock.value = {}
   materialFormVisible.value = false
   creatingMaterialRow = undefined
+  formulaLibGeneration++
+  formulaLibVisible.value = false
+  formulaLibSaving.value = false
+  formulaLibError.value = ''
+  formulaLibEnabledCount.value = 0
   productGeneration++
   productLoading.value = false
   productOptions.value = []
@@ -1216,6 +1292,128 @@ async function copyPreviousBatch() {
     // 全局响应拦截器已提示；不阻断手工填写原料。
   } finally {
     formulaLoading.value = false
+  }
+}
+/** dev-20261216-029：保存到配方库只写 018 配方主档/原料行，不触发调配扣料，也不改当前表单。 */
+const formulaStatusEnum = {
+  ...CommonStatusEnum,
+  items: [CommonStatusEnum.NORMAL, CommonStatusEnum.DISABLED],
+}
+const formulaLibVisible = ref(false)
+const formulaLibSaving = ref(false)
+const formulaLibError = ref('')
+const formulaLibEnabledCount = ref(0)
+let formulaLibGeneration = 0
+type FormulaLibLine = { materialId: number; name: string; grams: number }
+const formulaLibForm = ref({
+  colorNo: '',
+  name: '',
+  status: CommonStatusEnum.NORMAL.value as number,
+  remark: '',
+})
+const formulaLibLines = ref<FormulaLibLine[]>([])
+/** 本地校验与后端 018 校验同口径：色号必填、每行物料与克数有效、同配方原料不重复。 */
+function formulaLibraryValidationMessage(): string {
+  if (!form.value.colorNo.trim()) return '请先填写色号，再保存到配方库'
+  const rows = form.value.materials
+  if (!rows.length) return '请至少添加一条原料，再保存到配方库'
+  const missing = rows
+    .map((row, index) => ({ id: Number(row.materialId), index }))
+    .filter((item) => !Number.isInteger(item.id) || item.id <= 0)
+  if (missing.length)
+    return `保存到配方库失败：第 ${missing.map((item) => item.index + 1).join('、')} 行原料未选择物料，请从物料选择器选择油墨物料`
+  const invalidWeights = rows
+    .map((row, index) => ({ weight: Number(row.weight), index }))
+    .filter((item) => !(item.weight > 0))
+  if (invalidWeights.length)
+    return `保存到配方库失败：第 ${invalidWeights.map((item) => item.index + 1).join('、')} 行原料克数须大于 0`
+  const seen = new Map<number, number>()
+  for (const [index, row] of rows.entries()) {
+    const id = Number(row.materialId)
+    const first = seen.get(id)
+    if (first !== undefined)
+      return `保存到配方库失败：同一配方原料不能重复（第 ${first + 1} 行与第 ${index + 1} 行）`
+    seen.set(id, index)
+  }
+  return ''
+}
+function openFormulaLibrarySave() {
+  if (readOnly.value || !canEdit.value || formulaLibSaving.value) return
+  const message = formulaLibraryValidationMessage()
+  if (message) {
+    ElMessage.warning(message)
+    return
+  }
+  const colorNo = form.value.colorNo.trim()
+  const current = ++formulaLibGeneration
+  formulaLibForm.value = {
+    colorNo,
+    name: `${colorNo} 标准配方`,
+    status: CommonStatusEnum.NORMAL.value,
+    remark: '',
+  }
+  formulaLibLines.value = form.value.materials.map((row) => ({
+    materialId: Number(row.materialId),
+    name: String(row.name || '').trim(),
+    grams: Number(row.weight),
+  }))
+  formulaLibError.value = ''
+  formulaLibEnabledCount.value = 0
+  formulaLibVisible.value = true
+  void loadFormulaLibraryEnabled(colorNo, current)
+}
+async function loadFormulaLibraryEnabled(colorNo: string, current: number) {
+  try {
+    const response = await inkFormulaApi.enabled(colorNo)
+    if (
+      current !== formulaLibGeneration ||
+      !formulaLibVisible.value ||
+      formulaLibForm.value.colorNo !== colorNo
+    )
+      return
+    formulaLibEnabledCount.value = Number(response.data?.enabledCount) || 0
+  } catch {
+    // 查询已有启用配方失败不阻止保存；后端仍会校验。
+  }
+}
+async function submitFormulaLibrarySave() {
+  if (readOnly.value || !canEdit.value || formulaLibSaving.value) return
+  const value = formulaLibForm.value
+  const name = value.name.trim()
+  if (!name) {
+    ElMessage.warning('请填写配方名称')
+    return
+  }
+  if (name.length > 200) {
+    ElMessage.warning('配方名称不能超过200字')
+    return
+  }
+  if (!formulaLibLines.value.length) {
+    ElMessage.warning('请至少添加一条原料')
+    return
+  }
+  const payload: InkFormulaSave = {
+    colorNo: value.colorNo.trim(),
+    name,
+    status: value.status,
+    remark: value.remark.trim(),
+    lines: formulaLibLines.value.map((line) => ({
+      materialId: Number(line.materialId),
+      grams: Number(line.grams),
+    })),
+  }
+  formulaLibSaving.value = true
+  formulaLibError.value = ''
+  try {
+    await inkFormulaApi.create(payload)
+    ElMessage.success('已保存到配方库，可在「油墨管理 → 配方库」查看')
+    formulaLibVisible.value = false
+  } catch (cause) {
+    // 全局响应拦截器已提示一次；弹窗内保留后端错误信息，修正后可直接重试。
+    formulaLibError.value =
+      cause instanceof Error && cause.message ? cause.message : '保存到配方库失败，请重试'
+  } finally {
+    formulaLibSaving.value = false
   }
 }
 function openStylePicker() {
@@ -1731,6 +1929,13 @@ small {
 .formula-hint {
   color: var(--el-text-color-secondary);
   font-size: 12px;
+}
+.formula-lib-error,
+.formula-lib-tip {
+  margin-bottom: 10px;
+}
+.formula-lib-form {
+  margin-top: 4px;
 }
 
 .ink-batch-page {

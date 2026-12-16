@@ -393,7 +393,7 @@ describe('油墨调配页面色号带出', () => {
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ locationId: 1, slotNo: 3 }))
     expect(mocks.create.mock.calls[0][0]).not.toHaveProperty('location')
   })
-  it('列表展示库位编码-序号，整格只显示编码；编辑回显序号且锁定库位，复制配方清空序号', async () => {
+  it('列表展示库位编码-序号，整格只显示编码；编辑回显序号且锁定库位，复制调配清空序号', async () => {
     mocks.detail.mockResolvedValue({ data: validDetail({ slotNo: 4 }) })
     const w = render(); const s = state(w); await s.open({ batchId: 9 } as any, false); await flushPromises()
     expect(s.form.slotNo).toBe(4)
@@ -595,7 +595,7 @@ describe('油墨调配撤销与报废分离（dev-20261216-011）', () => {
       expect(labels).not.toContain('撤销调配')
       expect(labels).not.toContain('报废')
       expect(labels).not.toContain('编辑')
-      expect(labels).toContain('复制配方')
+      expect(labels).toContain('复制调配')
     }
   })
 
@@ -838,10 +838,10 @@ describe('油墨调配页面布局与交互（dev-20261216-022）', () => {
       'background-color: rgb(200, 16, 46)'
     )
     const more = w.find('.row-more')
-    expect(more.text()).toContain('复制配方')
+    expect(more.text()).toContain('复制调配')
     expect(more.text()).toContain('撤销调配')
     expect(more.text()).toContain('报废')
-    const copyButton = more.findAll('button').find((button) => button.text() === '复制配方')!
+    const copyButton = more.findAll('button').find((button) => button.text() === '复制调配')!
     mocks.detail.mockResolvedValue({ data: row })
     await copyButton.trigger('click')
     await flushPromises()
