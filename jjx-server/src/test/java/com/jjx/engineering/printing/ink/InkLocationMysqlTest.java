@@ -22,9 +22,12 @@ class InkLocationMysqlTest {
     }
     @AfterEach void close(){fixture.close();}
     long batch(String code) {return tx.execute(s->fixture.service.create(fixture.input(code,InkBatchStatus.AVAILABLE,BigDecimal.TEN,0)).path("batchId").asLong());}
+    long batch(String code,Integer slotNo) {return tx.execute(s->fixture.service.create(slotNo==null?fixture.input(code,InkBatchStatus.AVAILABLE,BigDecimal.TEN,0):fixture.slotInput(code,slotNo)).path("batchId").asLong());}
     long locationId(String code){return fixture.jdbc.queryForObject("SELECT location_id FROM inventory_storage_location WHERE location_code=?",Long.class,code);}
     void move(long id,long toId,int revision){tx.execute(s->{service.move(id,new InkLocationService.Move(toId,revision,"调整存放位置"));return null;});}
+    void move(long id,long toId,Integer slotNo,int revision){tx.execute(s->{service.move(id,new InkLocationService.Move(toId,slotNo,revision,"按序号移库"));return null;});}
     void move(long id,String to,int revision){move(id,locationId(to),revision);}
+    void move(long id,String to,Integer slotNo,int revision){move(id,locationId(to),slotNo,revision);}
     long addLocation(long id,long warehouse,String code,String name,String status,Long parent){
         fixture.jdbc.update("INSERT INTO inventory_storage_location(location_id,warehouse_id,location_code,location_name,parent_id,status) VALUES(?,?,?,?,?,?)",id,warehouse,code,name,parent,status);
         return id;
@@ -101,7 +104,7 @@ class InkLocationMysqlTest {
         Long created=tx.execute(s->service.create(new InkLocationService.Save(7L,"C区")));
         assertEquals(7L,created.longValue());
         assertEquals("C区",fixture.jdbc.queryForObject("SELECT area FROM ink_location WHERE location_id=7",String.class));
-        assertEquals(1,fixture.jdbc.queryForObject("SELECT capacity FROM ink_location WHERE location_id=7",Integer.class));
+        assertEquals(99,fixture.jdbc.queryForObject("SELECT capacity FROM ink_location WHERE location_id=7",Integer.class));
         assertThrows(BusinessException.class,()->tx.execute(s->service.create(new InkLocationService.Save(7L,"C区"))));
         addLocation(8,4,"X1","X1","0",null);
         assertThrows(BusinessException.class,()->tx.execute(s->service.create(new InkLocationService.Save(8L,"X区"))));
@@ -139,6 +142,58 @@ class InkLocationMysqlTest {
     private static List<Long> ids(List<Map<String,Object>> rows){
         return rows.stream().map(r->((Number)r.get("locationId")).longValue()).toList();
     }
+    /** dev-20261216-003：移库带目标序号并记录原/目标序号。 */
+    @Test void moveCarriesSlotAndRecordsFromToSlots() {
+        long id=batch("T1",2);
+        var before=fixture.query.detail(id);
+        move(id,"T2",5,revision(id));
+        var after=fixture.query.detail(id);
+        assertEquals("T2",after.path("tankNo").asText());
+        assertEquals(5,after.path("slotNo").asInt());
+        assertEquals(0,after.path("remainingGrams").decimalValue().compareTo(before.path("remainingGrams").decimalValue()));
+        var moved=query.history(id).getFirst();
+        assertEquals(2,moved.get("fromSlot"));
+        assertEquals(5,moved.get("toSlot"));
+        batch("T3",5);
+        assertThrows(BusinessException.class,()->move(id,"T3",5,revision(id)));
+        assertEquals(5,fixture.query.detail(id).path("slotNo").asInt());
+        assertEquals("T2",fixture.query.detail(id).path("tankNo").asText());
+    }
+
+    /** dev-20261216-003：按位置查询已占/空闲序号；列表关键字与空闲过滤下推并 LIMIT/total。 */
+    @Test void slotSummaryAndLimitedListReturnOccupiedAndFreeSlots() {
+        long first=batch("T1",1);
+        batch("T1",2);
+        var summary=query.slots(locationId("T1"),null);
+        assertEquals(List.of(1,2),summary.get("occupiedSlots"));
+        assertEquals(false,summary.get("wholeOccupied"));
+        assertEquals(97,summary.get("freeSlotCount"));
+        @SuppressWarnings("unchecked") var free=(List<Integer>)summary.get("freeSlots");
+        assertEquals(97,free.size());
+        assertFalse(free.contains(1));assertTrue(free.contains(3));
+        var excluding=query.slots(locationId("T1"),first);
+        assertEquals(List.of(2),excluding.get("occupiedSlots"));
+        @SuppressWarnings("unchecked") var excludingFree=(List<Integer>)excluding.get("freeSlots");
+        assertTrue(excludingFree.contains(1));assertFalse(excludingFree.contains(2));
+        batch("T2",null);
+        var whole=query.slots(locationId("T2"),null);
+        assertEquals(true,whole.get("wholeOccupied"));
+        assertEquals(List.of(),whole.get("freeSlots"));
+        assertEquals(0,whole.get("freeSlotCount"));
+        var page=query.page(null,true,null,2);
+        assertEquals(5L,((Number)page.get("total")).longValue());
+        @SuppressWarnings("unchecked") var records=(List<Map<String,Object>>)page.get("records");
+        assertEquals(2,records.size());
+        assertTrue(records.stream().anyMatch(r->"T1".equals(r.get("code")) && Boolean.TRUE.equals(r.get("free")) && r.get("occupiedSlots") instanceof List<?> slots && slots.size()==2));
+        var filtered=query.page("T1",true,null,20);
+        assertEquals(1L,((Number)filtered.get("total")).longValue());
+        assertEquals(0L,((Number)query.page("不存在",true,null,20).get("total")).longValue());
+        var all=query.page(null,false,null,3);
+        assertEquals(6L,((Number)all.get("total")).longValue());
+        assertEquals(5L,((Number)all.get("freeCount")).longValue());
+        assertEquals(3,((List<?>)all.get("records")).size());
+    }
+
     @Test void explainUsesIndexedLocationKeysInsteadOfCrossAggregateJoin() {
         var plan=fixture.jdbc.queryForList("EXPLAIN SELECT l.location_id,l.location_code,p.area FROM ink_location p JOIN inventory_storage_location l ON l.location_id=p.location_id WHERE l.warehouse_id=3");
         var batchPlan=fixture.jdbc.queryForList("EXPLAIN SELECT batch_id FROM ink_batch WHERE location_id IN (1,2) AND status='AVAILABLE'");

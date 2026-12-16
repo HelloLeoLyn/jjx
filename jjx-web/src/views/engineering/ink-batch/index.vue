@@ -16,7 +16,7 @@
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
     <el-table :data="rows" v-loading="loading" border>
       <el-table-column prop="batchNo" label="调配单号" width="140" />
-      <el-table-column prop="tankNo" label="油墨位置" /><el-table-column prop="colorNo" label="色号" />
+      <el-table-column label="油墨位置/小格号"><template #default="{ row }">{{ batchLocationLabel(row) }}</template></el-table-column><el-table-column prop="colorNo" label="色号" />
       <el-table-column prop="machineType" label="机种" />
       <el-table-column label="产品" min-width="140" show-overflow-tooltip><template #default="{ row }">{{ row.productName || '-' }}</template></el-table-column>
       <el-table-column label="来源" min-width="150"><template #default="{ row }"><el-tag v-if="row.sourceType" :type="InkSourceTypeEnum.getTagProps(row.sourceType).type">{{ InkSourceTypeEnum.getLabel(row.sourceType) }}</el-tag><span v-if="row.sourceNo"> {{ row.sourceNo }}</span><span v-else>-</span></template></el-table-column>
@@ -56,8 +56,17 @@
               <el-col v-if="editingId" :span="12"><el-form-item label="调配单号"><el-input :model-value="currentBatchNo" disabled /></el-form-item></el-col>
               <el-col :span="12">
                 <el-form-item label="油墨位置" required>
-                  <InkLocationPicker v-model="form.locationId" :disabled="!!editingId" />
-                  <span v-if="editingId">换位请到油墨管理「油墨库位」移库。</span>
+                  <InkLocationPicker
+                    v-model="form.locationId"
+                    v-model:slot-no="form.slotNo"
+                    :disabled="readOnly || saving || detailLoading"
+                    :location-disabled="!!editingId"
+                    :exclude-batch-id="editingId"
+                  />
+                  <div class="field-tip">
+                    小格号 1-99，留空=整格；整格与按序号占用互斥。
+                    <span v-if="editingId">换位请到油墨管理「油墨库位」移库。</span>
+                  </div>
                 </el-form-item>
               </el-col>
               <el-col :span="12">
@@ -180,11 +189,15 @@ function todayText() {
 function currentOperator() {
   return user.nickName || user.userName || ''
 }
+/** 列表/提示展示位置编码 + 小格号；整格（空序号）只显示库位编码。 */
+function batchLocationLabel(row: Pick<InkBatch, 'tankNo' | 'slotNo'>) {
+  return row.slotNo != null ? `${row.tankNo}-${row.slotNo}` : row.tankNo
+}
 /** 原料行草稿：新建默认空行，重量未填时保持 undefined，保存前统一校验。 */
 type InkMaterialDraft = { materialId?: number; name: string; weight?: number; percentage?: number }
 /** 编辑表单保留服务端百分比显示；API提交时仅提取原料写入字段。 */
 type InkBatchForm = Omit<InkBatchSave, 'materials'> & { materials: InkMaterialDraft[] }
-const empty = (): InkBatchForm => ({ tankNo: '', locationId: undefined, colorNo: '', colorSample: '', colorSampleNote: '', machineType: '', productId: null, sourceType: undefined, sourceId: undefined, sourceNo: '', sourceProcess: '', solvent: '', worker: currentOperator(), mixedDate: todayText(), remainingGrams: 0, status: InkBatchStatusEnum.AVAILABLE.value, purpose: InkBatchPurposeEnum.STOCK.value, plannedGrams: undefined, materials: [{ name: '', weight: undefined }] })
+const empty = (): InkBatchForm => ({ tankNo: '', locationId: undefined, slotNo: undefined, colorNo: '', colorSample: '', colorSampleNote: '', machineType: '', productId: null, sourceType: undefined, sourceId: undefined, sourceNo: '', sourceProcess: '', solvent: '', worker: currentOperator(), mixedDate: todayText(), remainingGrams: 0, status: InkBatchStatusEnum.AVAILABLE.value, purpose: InkBatchPurposeEnum.STOCK.value, plannedGrams: undefined, materials: [{ name: '', weight: undefined }] })
 const form = ref(empty()), rows = ref<InkBatch[]>([]), history = ref<NonNullable<InkBatch['history']>>([])
 const productOptions = ref<ProductItem[]>([]), productLoading = ref(false)
 const route = useRoute()
@@ -385,7 +398,7 @@ async function open(row?: InkBatch, view = false, copying = false) {
     delete content.location
     delete content.batchNo
     form.value = { ...content, expectedRevision: revision, reason: '' }; history.value = audit || []
-    if (copying) { form.value.tankNo = ''; form.value.locationId = undefined; currentBatchNo.value = ''; form.value.mixedDate = todayText(); form.value.worker = currentOperator(); form.value.expectedRevision = undefined; form.value.status = InkBatchStatusEnum.AVAILABLE.value; form.value.remainingGrams = 0; currentStatus.value = ''; history.value = [] }
+    if (copying) { form.value.tankNo = ''; form.value.locationId = undefined; form.value.slotNo = undefined; currentBatchNo.value = ''; form.value.mixedDate = todayText(); form.value.worker = currentOperator(); form.value.expectedRevision = undefined; form.value.status = InkBatchStatusEnum.AVAILABLE.value; form.value.remainingGrams = 0; currentStatus.value = ''; history.value = [] }
     moreOpen.value = !!form.value.colorSampleNote
     void checkColor(form.value.colorNo)
   } catch (cause) { if (current === detailGeneration) formError.value = cause instanceof Error ? cause.message : '读取失败，请关闭后重试' }
@@ -447,7 +460,7 @@ async function checkColor(colorNo?: string) {
     const response = await inkBatchApi.list({ keyword: value, pageNum: 1, pageSize: 50 })
     const available = (response.data?.records || []).filter((item: InkBatch) => item.colorNo === value && item.status === InkBatchStatusEnum.AVAILABLE.value && Number(item.remainingGrams) > 0)
     colorHint.value = available.length
-      ? { type: 'success', text: `该色号已有 ${available.length} 个可用油墨位置：${available.map((item: InkBatch) => item.tankNo).join('、')}` }
+      ? { type: 'success', text: `该色号已有 ${available.length} 个可用油墨位置：${available.map((item: InkBatch) => batchLocationLabel(item)).join('、')}` }
       : { type: 'warning', text: '该色号暂无可用油墨，不影响本单保存与生产规范展示' }
   } catch { colorHint.value = null }
 }
@@ -457,6 +470,7 @@ function formSaveCommand(overrides: { status?: string; reason?: string } = {}): 
   return {
     tankNo: value.tankNo.trim(),
     locationId: value.locationId == null || value.locationId === '' ? undefined : Number(value.locationId),
+    slotNo: value.slotNo ?? undefined,
     colorNo: value.colorNo.trim(),
     colorSample: value.colorSample,
     colorSampleNote: value.colorSampleNote,
@@ -484,6 +498,7 @@ function voidSaveCommand(batch: InkBatch, reason: string): InkBatchSave {
   return {
     tankNo: batch.tankNo,
     locationId: batch.locationId ?? undefined,
+    slotNo: batch.slotNo ?? undefined,
     colorNo: batch.colorNo,
     colorSample: batch.colorSample,
     colorSampleNote: batch.colorSampleNote ?? '',

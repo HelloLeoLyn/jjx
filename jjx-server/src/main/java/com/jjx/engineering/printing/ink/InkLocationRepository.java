@@ -45,12 +45,12 @@ public class InkLocationRepository {
             Object parent=rows.getFirst().get("parent_id");
             node=parent==null?null:load(((Number)parent).longValue());
         }
-        if(requireRegistered) require(!jdbc.queryForList("SELECT location_id FROM ink_location WHERE location_id=? AND capacity=1 FOR UPDATE",place.id()).isEmpty(),"位置尚未登记为油墨罐位");
+        if(requireRegistered) require(!jdbc.queryForList("SELECT location_id FROM ink_location WHERE location_id=? FOR UPDATE",place.id()).isEmpty(),"位置尚未登记为油墨罐位");
         require(jdbc.queryForList("SELECT location_id FROM inventory_storage_location WHERE parent_id=?",place.id()).isEmpty(),"请选择末级油墨位置");
         return place;
     }
     public void register(long id,String area) {
-        jdbc.update("INSERT INTO ink_location(location_id,area,capacity) VALUES(?,?,1) ON DUPLICATE KEY UPDATE area=VALUES(area)",id,area);
+        jdbc.update("INSERT INTO ink_location(location_id,area,capacity) VALUES(?,?,99) ON DUPLICATE KEY UPDATE area=VALUES(area)",id,area);
     }
     public String area(long id) {
         var rows=jdbc.queryForList("SELECT area FROM ink_location WHERE location_id=?",String.class,id);
@@ -62,13 +62,13 @@ public class InkLocationRepository {
                 InkBatchStatus.AVAILABLE.name(),place.id(),place.code()).isEmpty();
     }
     public boolean managed(long id) {return !jdbc.queryForList("SELECT location_id FROM ink_location WHERE location_id=?",id).isEmpty();}
-    public void move(long batch,int revision,Place target) {
-        require(jdbc.update("UPDATE ink_batch SET tank_no=?,location_id=?,revision=revision+1,update_by=?,update_time=NOW(3) WHERE batch_id=? AND revision=?",
-                target.code(),target.id(),com.jjx.system.utils.SecurityUtils.getUsername(),batch,revision)==1,"批次已变化，请刷新");
+    public void move(long batch,int revision,Place target,Integer slotNo) {
+        require(jdbc.update("UPDATE ink_batch SET tank_no=?,location_id=?,slot_no=?,revision=revision+1,update_by=?,update_time=NOW(3) WHERE batch_id=? AND revision=?",
+                target.code(),target.id(),slotNo,com.jjx.system.utils.SecurityUtils.getUsername(),batch,revision)==1,"批次已变化，请刷新");
     }
-    public void history(long batch,Place from,Place to,String actor,String reason,String legacyText) {
-        jdbc.update("INSERT INTO ink_location_move(batch_id,from_location_id,to_location_id,from_code,to_code,operator,reason,move_time) VALUES(?,?,?,?,?,?,?,NOW(3))",
-                batch,from==null?null:from.id(),to.id(),from==null?legacyText:from.code(),to.code(),actor,reason);
+    public void history(long batch,Place from,Place to,Integer fromSlot,Integer toSlot,String actor,String reason,String legacyText) {
+        jdbc.update("INSERT INTO ink_location_move(batch_id,from_location_id,to_location_id,from_code,to_code,from_slot,to_slot,operator,reason,move_time) VALUES(?,?,?,?,?,?,?,?,?,NOW(3))",
+                batch,from==null?null:from.id(),to.id(),from==null?legacyText:from.code(),to.code(),fromSlot,toSlot,actor,reason);
     }
     private static void require(boolean ok,String message) {if(!ok)throw new BusinessException(message);}
 }

@@ -135,4 +135,12 @@ describe('油墨调配保存请求契约', () => {
     const payload = vi.mocked(request.post).mock.calls[0][1] as any
     expect(payload).toMatchObject({ tankNo: 'A-1', locationId: 12 })
   })
+
+  it('小格号原样提交；清空序号提交时缺省（后端按整格处理）', async () => {
+    await inkBatchApi.create({ ...detailForm(), slotNo: 7 })
+    expect(vi.mocked(request.post).mock.calls[0][1]).toMatchObject({ slotNo: 7 })
+    await inkBatchApi.update(9, { ...detailForm(), slotNo: null })
+    const payload = vi.mocked(request.put).mock.calls[0][1] as any
+    expect(payload).not.toHaveProperty('slotNo')
+  })
 })

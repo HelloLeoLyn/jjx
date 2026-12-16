@@ -35,10 +35,9 @@ public class InkBatchService {
         var place=repository.requireLocation(value,true);
         value.put("tankNo",place.code());value.put("locationId",place.id());
         try {
-            // 同位置只允许一个可用批次；用完/作废的历史批次不再占用罐号。
-            if(InkBatchStatus.AVAILABLE.name().equals(value.path("status").asText())
-                &&repository.hasAvailableBatch(value.path("tankNo").asText(),null))
-                throw new BusinessException("该油墨位置已有可用批次，请先作废或用完后再新建");
+            // 同位置同序号只允许一个可用批次；整格（空序号）与按序号占用的批次互斥。
+            if(InkBatchStatus.AVAILABLE.name().equals(value.path("status").asText()))
+                requireSlotAvailable(value,null);
             value.put("batchNo",nextBatchNo());
             audit(value,null,input.reason());
             String actor=SecurityUtils.getUsername();
@@ -46,6 +45,7 @@ public class InkBatchService {
             ledger.writeInbound(id,value.path("colorNo").asText(),value.path("totalGrams").decimalValue(),actor,"调配入库");
             return query.detail(id);
         } catch(DuplicateKeyException error) {
+            if(isSlotDuplicate(error)) throw new BusinessException("该油墨位置该小格号已有可用批次，请先作废或用完后再新建");
             throw new BusinessException("调配单号生成冲突，请重试");
         } catch(ConcurrencyFailureException error) {
             throw new BusinessException("该油墨位置正在被其他操作占用，请稍后重试");
@@ -77,10 +77,9 @@ public class InkBatchService {
         if(InkBatchStatus.VOID.name().equals(value.path("status").asText())&&!previousColor.equals(nextColor))
             throw new BusinessException("作废时不能修改色号");
         try {
-            // 历史批次改回可用时，同样要保证同位置没有其他可用批次。
-            if(InkBatchStatus.AVAILABLE.name().equals(value.path("status").asText())
-                &&repository.hasAvailableBatch(value.path("tankNo").asText(),before.id()))
-                throw new BusinessException("该油墨位置已有其他可用批次，请先作废或用完后再改为可用");
+            // 历史批次改回可用时，同样要保证同位置/同序号没有其他可用批次。
+            if(InkBatchStatus.AVAILABLE.name().equals(value.path("status").asText()))
+                requireSlotAvailable(value,before.id());
             audit(value,before.content(),input.reason());
             String actor=SecurityUtils.getUsername();
             repository.update(before,value,actor);
@@ -89,6 +88,9 @@ public class InkBatchService {
             else if(previousTotal.compareTo(nextTotal)!=0||!previousColor.equals(nextColor))
                 ledger.correctInbound(id,nextColor,nextTotal,input.reason(),actor);
             return query.detail(id);
+        } catch(DuplicateKeyException error) {
+            if(isSlotDuplicate(error)) throw new BusinessException("该油墨位置该小格号已有可用批次，请先作废或用完后再新建");
+            throw new BusinessException("保存调配记录时与已有数据冲突，请刷新后重试");
         } catch(ConcurrencyFailureException error) {
             throw new BusinessException("该油墨位置正在被其他操作占用，请稍后重试");
         }
@@ -106,6 +108,11 @@ public class InkBatchService {
         if(hasLocationId && input.locationId()<=0) throw new BusinessException("油墨位置无效");
         value.put("tankNo",text(input.tankNo(),64,"油墨位置",!hasLocationId));
         if(hasLocationId) value.put("locationId",input.locationId());
+        Integer slotNo=input.slotNo();
+        if(slotNo!=null) {
+            if(slotNo<1||slotNo>99) throw new BusinessException("小格号须为1-99的整数");
+            value.put("slotNo",slotNo);
+        }
         value.put("colorNo",color(text(input.colorNo(),100,"色号",true)));
         value.put("colorSample",text(input.colorSample(),500,"色样",false));
         // 色样拆两栏：colorSample 只存屏幕色值/图片地址；说明单独存，自动带出色值时不会冲掉说明。
@@ -186,6 +193,32 @@ public class InkBatchService {
         // 新建调配的剩余量快照=入库总重；建批先落0，IN 流水写入后由账本重算回写。
         if(creating) value.put("remainingGrams",value.path("totalGrams").decimalValue());
         return value;
+    }
+
+    /** 整格（空序号）独占整个位置；按序号占用时不允许同序号重复，也不允许与整格批次共存。 */
+    private void requireSlotAvailable(ObjectNode value,Long excludeBatchId) {
+        String tankNo=value.path("tankNo").asText();
+        Integer slotNo=slotOf(value);
+        if(slotNo==null) {
+            if(repository.hasAvailableBatch(tankNo,excludeBatchId))
+                throw new BusinessException("该油墨位置已有可用批次，整格占用前请先清空小格号批次或作废旧批次");
+        } else {
+            if(repository.hasAvailableWholeCell(tankNo,excludeBatchId))
+                throw new BusinessException("该油墨位置已被整格批次占用，不能再用小格号放置");
+            if(repository.hasAvailableSlot(tankNo,slotNo,excludeBatchId))
+                throw new BusinessException("该油墨位置该小格号已有可用批次，请先作废或用完后再新建");
+        }
+    }
+
+    private static Integer slotOf(JsonNode value) {
+        return value.hasNonNull("slotNo")?value.path("slotNo").asInt():null;
+    }
+
+    /** 唯一索引冲突是否来自活动位置+序号索引；用于把并发冲突转成业务提示。 */
+    private static boolean isSlotDuplicate(Throwable error) {
+        for(Throwable current=error;current!=null;current=current.getCause())
+            if(current.getMessage()!=null && current.getMessage().contains("uk_ink_active_location_slot")) return true;
+        return false;
     }
 
     private String text(String raw,int max,String name,boolean required) {

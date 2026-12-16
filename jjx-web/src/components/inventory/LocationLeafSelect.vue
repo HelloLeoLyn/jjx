@@ -39,6 +39,8 @@ interface Props {
   disabled?: boolean
   clearable?: boolean
   limit?: number
+  /** 可选：打开选择器时是否自动拉取第一页（默认 true；油墨位置选择器传 false，输入关键字后才搜索） */
+  autoLoad?: boolean
   /** 可选：自定义末级库位搜索（无库存库位查看权限的入口注入自己的工程接口） */
   fetchLeaves?: (warehouseId: number, keyword: string, limit: number) => Promise<any>
   /** 可选：自定义已选库位回显 */
@@ -52,6 +54,7 @@ const props = withDefaults(defineProps<Props>(), {
   disabled: false,
   clearable: true,
   limit: 50,
+  autoLoad: true,
 })
 
 const emit = defineEmits<{
@@ -167,7 +170,8 @@ watch(
       loading.value = false
       return
     }
-    void fetchOptions('')
+    if (props.autoLoad) void fetchOptions('')
+    else loading.value = false
   },
   { immediate: true }
 )

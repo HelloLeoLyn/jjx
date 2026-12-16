@@ -33,11 +33,12 @@ class InkBatchMysqlTest {
         // dev-20261213-005：调墨仅接受启用的已建档色号；夹具隔离正式字典。
         jdbc.execute("CREATE TEMPORARY TABLE sys_dict_item(dict_code VARCHAR(50),item_value VARCHAR(100),is_active INT,deleted INT,tenant_id BIGINT)");
         jdbc.update("INSERT INTO sys_dict_item VALUES('engineering_color','C1',1,0,1)");
-        jdbc.execute("CREATE TEMPORARY TABLE ink_batch(batch_id BIGINT AUTO_INCREMENT PRIMARY KEY,tank_no VARCHAR(64),location_id BIGINT,batch_no VARCHAR(32) UNIQUE,color_no VARCHAR(100),product_id BIGINT,source_type VARCHAR(24),source_id BIGINT,source_no VARCHAR(64),source_process VARCHAR(200),status VARCHAR(24),remaining_grams DECIMAL(15,3),revision INT,content_json JSON,create_by VARCHAR(64),update_by VARCHAR(64),create_time DATETIME(3),update_time DATETIME(3),KEY idx_ink_batch_tank(tank_no)) COLLATE utf8mb4_unicode_ci");
+        jdbc.execute("CREATE TEMPORARY TABLE ink_batch(batch_id BIGINT AUTO_INCREMENT PRIMARY KEY,tank_no VARCHAR(64),location_id BIGINT,slot_no INT,batch_no VARCHAR(32) UNIQUE,color_no VARCHAR(100),product_id BIGINT,source_type VARCHAR(24),source_id BIGINT,source_no VARCHAR(64),source_process VARCHAR(200),status VARCHAR(24),remaining_grams DECIMAL(15,3),revision INT,content_json JSON,create_by VARCHAR(64),update_by VARCHAR(64),create_time DATETIME(3),update_time DATETIME(3),KEY idx_ink_batch_tank(tank_no)) COLLATE utf8mb4_unicode_ci");
         jdbc.execute("CREATE TEMPORARY TABLE ink_batch_material(id BIGINT AUTO_INCREMENT PRIMARY KEY,batch_id BIGINT,line_no INT,material_id BIGINT,material_name VARCHAR(200),weight_grams DECIMAL(15,3),UNIQUE(batch_id,line_no))");
         // dev-20261213-007：账本临时表（与迁移503同构，去掉自引用FK以便临时表创建）。
         jdbc.execute("CREATE TEMPORARY TABLE ink_ledger(ledger_id BIGINT AUTO_INCREMENT PRIMARY KEY,batch_id BIGINT NOT NULL,color_no VARCHAR(100),direction TINYINT,transaction_type VARCHAR(16),grams DECIMAL(15,3),order_id BIGINT,source_type VARCHAR(32),source_id BIGINT,source_no VARCHAR(64),operator_id BIGINT,operator_name VARCHAR(64),occurred_at DATETIME(3),request_id VARCHAR(64),reverse_of BIGINT,remark VARCHAR(300),create_time DATETIME(3),UNIQUE KEY uk_ink_ledger_request(request_id),KEY idx_ink_ledger_color(color_no,direction),KEY idx_ink_ledger_batch(batch_id),KEY idx_ink_ledger_order(order_id)) COLLATE utf8mb4_unicode_ci");
         InkLocationFixtures.setup(jdbc);
+        jdbc.execute("ALTER TABLE ink_batch DROP INDEX uk_ink_active_location,ADD COLUMN active_slot_no INT GENERATED ALWAYS AS (CASE WHEN status='AVAILABLE' THEN COALESCE(slot_no,0) ELSE NULL END) STORED,ADD UNIQUE KEY uk_ink_active_location_slot(active_location_code,active_slot_no)");
         sequences=mock(RedisSequenceService.class);
         var nextNumber=new java.util.concurrent.atomic.AtomicInteger();
         when(sequences.generateBusinessNumberByType(anyString(),anyString(),anyString(),anyInt(),anyLong()))
@@ -51,6 +52,9 @@ class InkBatchMysqlTest {
     @AfterEach void close() {if(security!=null)security.close();if(source!=null)source.destroy();}
     InkBatchCommands.Save input(String tank,InkBatchStatus status,BigDecimal remaining,int revision) {
         return new InkBatchCommands.Save(tank,"C1","#000000","","A",null,null,null,null,null,"溶剂","测试员",LocalDate.of(2026,12,2),remaining,status,revision,"盘点纠正",List.of(new InkBatchCommands.Material(null,"原料一",BigDecimal.ONE),new InkBatchCommands.Material(null,"原料二",new BigDecimal("2"))));
+    }
+    InkBatchCommands.Save slotInput(String tank,Integer slotNo) {
+        return new InkBatchCommands.Save(tank,"C1","#000000","","A",null,null,null,null,null,"溶剂","测试员",LocalDate.of(2026,12,2),BigDecimal.ONE,InkBatchStatus.AVAILABLE,0,"",List.of(new InkBatchCommands.Material(null,"原料一",BigDecimal.ONE)),null,null,null,slotNo);
     }
     @Test void printRecordsKeepProductOrderAndCompleteMaterials() {
         jdbc.execute("CREATE TEMPORARY TABLE product(product_id BIGINT PRIMARY KEY,product_name VARCHAR(100),machine_model VARCHAR(100))");
@@ -231,6 +235,37 @@ class InkBatchMysqlTest {
         var afterVoid=json.readTree(jdbc.queryForObject("SELECT content_json FROM ink_batch WHERE batch_id=?",String.class,id));
         assertEquals("试调",afterVoid.path("purpose").asText());
         assertEquals(0,afterVoid.path("plannedGrams").decimalValue().compareTo(new BigDecimal("4.5")));
+    }
+
+    /** dev-20261216-003：同位置序号 1、2 可各建一个可用批次；同序号第二个被拒。 */
+    @Test void sameLocationDifferentSlotsAllowedWhileSameSlotIsRejected() {
+        var first=service.create(slotInput("T1",1));
+        var second=service.create(slotInput("T1",2));
+        assertEquals(1,first.path("slotNo").asInt());
+        assertEquals(2,second.path("slotNo").asInt());
+        assertEquals(1L,first.path("locationId").asLong());
+        var duplicate=assertThrows(BusinessException.class,()->service.create(slotInput("T1",1)));
+        assertTrue(duplicate.getMessage().contains("可用批次"));
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch WHERE tank_no='T1'",Integer.class));
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(DISTINCT slot_no) FROM ink_batch WHERE tank_no='T1' AND status='AVAILABLE'",Integer.class));
+    }
+
+    /** dev-20261216-003：整格（空序号）与按序号占用互斥。 */
+    @Test void wholeCellOccupiesLocationExclusivelyWithSlottedBatches() {
+        service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.ONE,0));
+        var bySlot=assertThrows(BusinessException.class,()->service.create(slotInput("T1",1)));
+        assertTrue(bySlot.getMessage().contains("整格"));
+        assertThrows(BusinessException.class,()->service.create(input("T1",InkBatchStatus.AVAILABLE,BigDecimal.ONE,0)));
+        service.create(slotInput("T2",1));
+        var whole=assertThrows(BusinessException.class,()->service.create(input("T2",InkBatchStatus.AVAILABLE,BigDecimal.ONE,0)));
+        assertTrue(whole.getMessage().contains("可用批次"));
+        assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch",Integer.class));
+    }
+
+    @Test void slotNoMustBeBetweenOneAndNinetyNine() {
+        assertThrows(BusinessException.class,()->service.create(slotInput("T1",0)));
+        assertThrows(BusinessException.class,()->service.create(slotInput("T1",100)));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM ink_batch",Integer.class));
     }
 
     /** dev-20261215-027：location_id 权威、tank_no 双写兼容旧读。 */

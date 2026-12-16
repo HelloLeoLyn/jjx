@@ -7,6 +7,8 @@ export interface InkMaterial extends InkMaterialInput { percentage?: number }
 export interface InkBatch {
   batchId: number; revision: number; /** 调配单号 INK-yyMM-####，创建时生成、只读 */ batchNo?: string
   tankNo: string; /** 油墨位置权威引用（inventory_storage_location.location_id） */ locationId?: number | null
+  /** 小格号 1-99；空=占整格 */
+  slotNo?: number | null
   colorNo: string; colorSample: string; colorSampleNote?: string
   machineType: string; /** 旧「存放位置」，仅历史 content_json 可能返回；新记录不再写入 */ location?: string | null
   solvent: string; worker: string; mixedDate: string; remainingGrams: number
@@ -24,7 +26,7 @@ export type InkBatchSave = Pick<InkBatch,
   'tankNo' | 'colorNo' | 'colorSample' | 'colorSampleNote' | 'machineType' | 'productId' |
   'sourceType' | 'sourceId' | 'sourceNo' | 'sourceProcess' | 'solvent' | 'worker' |
   'mixedDate' | 'remainingGrams' | 'status' | 'purpose' | 'plannedGrams'
-> & { locationId?: number | string | null; materials: InkMaterialInput[]; expectedRevision?: number; reason?: string }
+> & { locationId?: number | string | null; slotNo?: number | null; materials: InkMaterialInput[]; expectedRevision?: number; reason?: string }
 
 /** 位置选择器回传字符串 location_id，提交边界统一转数字。 */
 function locationIdOf(value: number | string | null | undefined): number | undefined {
@@ -38,6 +40,7 @@ function saveCommand(value: InkBatchSave): InkBatchSave {
   return {
     tankNo: value.tankNo,
     locationId: locationIdOf(value.locationId),
+    ...(value.slotNo == null ? {} : { slotNo: value.slotNo }),
     colorNo: value.colorNo,
     colorSample: value.colorSample,
     colorSampleNote: value.colorSampleNote,

@@ -21,8 +21,8 @@ public class InkBatchRepository {
     public record Batch(long id, int revision, InkBatchStatus status, ObjectNode content) {}
 
     public Batch lock(long id) {
-        List<Batch> rows = jdbc.query("SELECT batch_id,revision,status,content_json,tank_no,color_no,remaining_grams,product_id,source_type,source_id,source_no,source_process,batch_no,location_id FROM ink_batch WHERE batch_id=? FOR UPDATE",
-            (rs, n) -> {var value=parse(rs.getString(4));value.put("tankNo",rs.getString(5));value.put("colorNo",rs.getString(6));value.put("status",rs.getString(3));value.put("remainingGrams",rs.getBigDecimal(7));if(rs.getString(13)!=null)value.put("batchNo",rs.getString(13));if(rs.getObject(14)!=null)value.put("locationId",rs.getLong(14));putLinkage(value,rs);return new Batch(rs.getLong(1),rs.getInt(2),InkBatchStatus.valueOf(rs.getString(3)),value);},id);
+        List<Batch> rows = jdbc.query("SELECT batch_id,revision,status,content_json,tank_no,color_no,remaining_grams,product_id,source_type,source_id,source_no,source_process,batch_no,location_id,slot_no FROM ink_batch WHERE batch_id=? FOR UPDATE",
+            (rs, n) -> {var value=parse(rs.getString(4));value.put("tankNo",rs.getString(5));value.put("colorNo",rs.getString(6));value.put("status",rs.getString(3));value.put("remainingGrams",rs.getBigDecimal(7));if(rs.getString(13)!=null)value.put("batchNo",rs.getString(13));if(rs.getObject(14)!=null)value.put("locationId",rs.getLong(14));if(rs.getObject(15)!=null)value.put("slotNo",rs.getInt(15));else value.remove("slotNo");putLinkage(value,rs);return new Batch(rs.getLong(1),rs.getInt(2),InkBatchStatus.valueOf(rs.getString(3)),value);},id);
         if(rows.isEmpty()) throw new BusinessException(404,"油墨调配记录不存在");
         Batch batch=rows.getFirst();
         var materials=json.createArrayNode();
@@ -34,7 +34,7 @@ public class InkBatchRepository {
     }
 
     /**
-     * 锁定油墨位置扩展行串行化建批/移库；最终由501的活动位置唯一索引保证排他。
+     * 锁定油墨位置扩展行串行化建批/移库；最终由活动位置+序号唯一索引保证同位置同序号排他。
      * 不再反向锁其他批次，避免与批次编辑、移库形成死锁环。
      */
     public boolean hasAvailableBatch(String tankNo, Long excludeBatchId) {
@@ -45,6 +45,28 @@ public class InkBatchRepository {
         }
         return !jdbc.queryForList(sql + " AND batch_id<>?", Long.class,
             InkBatchStatus.AVAILABLE.name(), location.id(), location.code(), excludeBatchId).isEmpty();
+    }
+
+    /** 整格（slot_no 为空）是否已有可用批次；整格与按序号批次由服务层互斥。 */
+    public boolean hasAvailableWholeCell(String tankNo, Long excludeBatchId) {
+        var location=new InkLocationRepository(jdbc).lock(tankNo,true);
+        String sql = "SELECT batch_id FROM ink_batch WHERE status=? AND slot_no IS NULL AND (location_id=? OR (location_id IS NULL AND tank_no=?))";
+        if (excludeBatchId == null) {
+            return !jdbc.queryForList(sql, Long.class, InkBatchStatus.AVAILABLE.name(), location.id(), location.code()).isEmpty();
+        }
+        return !jdbc.queryForList(sql + " AND batch_id<>?", Long.class,
+            InkBatchStatus.AVAILABLE.name(), location.id(), location.code(), excludeBatchId).isEmpty();
+    }
+
+    /** 同位置同序号是否已有可用批次。 */
+    public boolean hasAvailableSlot(String tankNo, int slotNo, Long excludeBatchId) {
+        var location=new InkLocationRepository(jdbc).lock(tankNo,true);
+        String sql = "SELECT batch_id FROM ink_batch WHERE status=? AND slot_no=? AND (location_id=? OR (location_id IS NULL AND tank_no=?))";
+        if (excludeBatchId == null) {
+            return !jdbc.queryForList(sql, Long.class, InkBatchStatus.AVAILABLE.name(), slotNo, location.id(), location.code()).isEmpty();
+        }
+        return !jdbc.queryForList(sql + " AND batch_id<>?", Long.class,
+            InkBatchStatus.AVAILABLE.name(), slotNo, location.id(), location.code(), excludeBatchId).isEmpty();
     }
 
     /** 保存/更新统一解析位置：locationId 为权威；旧调用方只传 tankNo 时按编码解析后仍写 location_id。 */
@@ -66,14 +88,14 @@ public class InkBatchRepository {
         var locations=new InkLocationRepository(jdbc);
         var place=requireLocation(value,true);value.put("tankNo",place.code());value.put("locationId",place.id());
         // remaining_grams 只是账本派生缓存：建批先落 0，随后由 IN 流水重算回写。
-        jdbc.update("INSERT INTO ink_batch(tank_no,location_id,batch_no,color_no,product_id,source_type,source_id,source_no,source_process,status,remaining_grams,revision,content_json,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,?,0,1,?,?,?,NOW(3),NOW(3))",
-            value.path("tankNo").asText(),value.path("locationId").asLong(),value.path("batchNo").asText(),value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),
+        jdbc.update("INSERT INTO ink_batch(tank_no,location_id,slot_no,batch_no,color_no,product_id,source_type,source_id,source_no,source_process,status,remaining_grams,revision,content_json,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,?,?,0,1,?,?,?,NOW(3),NOW(3))",
+            value.path("tankNo").asText(),value.path("locationId").asLong(),intOrNull(value,"slotNo"),value.path("batchNo").asText(),value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),
             longOrNull(value,"sourceId"),textOrNull(value,"sourceNo"),textOrNull(value,"sourceProcess"),
             value.path("status").asText(),metadata(value),actor,actor);
         Long id=jdbc.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
         if(id==null) throw new BusinessException("新建调配记录失败");
         saveMaterials(id,value.path("materials"));
-        locations.history(id,null,place,actor,"调配创建",null);
+        locations.history(id,null,place,null,intOrNull(value,"slotNo"),actor,"调配创建",null);
         return id;
     }
 
@@ -83,8 +105,8 @@ public class InkBatchRepository {
         value.put("tankNo",place.code());value.put("locationId",place.id());
         if(!before.content().path("tankNo").asText().equals(value.path("tankNo").asText()))
             throw new BusinessException("换位请通过油墨库存位置页移库");
-        int changed=jdbc.update("UPDATE ink_batch SET tank_no=?,location_id=?,color_no=?,product_id=?,source_type=?,source_id=?,source_no=?,source_process=?,status=?,revision=revision+1,content_json=?,update_by=?,update_time=NOW(3) WHERE batch_id=? AND revision=?",
-            value.path("tankNo").asText(),value.path("locationId").asLong(),value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),
+        int changed=jdbc.update("UPDATE ink_batch SET tank_no=?,location_id=?,slot_no=?,color_no=?,product_id=?,source_type=?,source_id=?,source_no=?,source_process=?,status=?,revision=revision+1,content_json=?,update_by=?,update_time=NOW(3) WHERE batch_id=? AND revision=?",
+            value.path("tankNo").asText(),value.path("locationId").asLong(),intOrNull(value,"slotNo"),value.path("colorNo").asText(),longOrNull(value,"productId"),textOrNull(value,"sourceType"),
             longOrNull(value,"sourceId"),textOrNull(value,"sourceNo"),textOrNull(value,"sourceProcess"),
             value.path("status").asText(),metadata(value),actor,before.id(),before.revision());
         if(changed!=1) throw new BusinessException(409,"调配记录已变化，请刷新后重试");
@@ -105,7 +127,7 @@ public class InkBatchRepository {
             jdbc.update("UPDATE ink_batch SET remaining_grams=?,status=?,revision=revision+1,update_by=?,update_time=NOW(3) WHERE batch_id=?",
                     balance, next, actor, id);
         } catch (DuplicateKeyException error) {
-            throw new BusinessException("该油墨位置已有可用批次，请先移库或作废旧批次后再盘盈");
+            throw new BusinessException("该油墨位置该小格号已有可用批次，请先移库或作废旧批次后再盘盈");
         }
     }
 
@@ -128,12 +150,16 @@ public class InkBatchRepository {
         return value.hasNonNull(key) ? value.path(key).asLong() : null;
     }
 
+    private static Integer intOrNull(ObjectNode value, String key) {
+        return value.hasNonNull(key) ? value.path(key).asInt() : null;
+    }
+
     private static String textOrNull(ObjectNode value, String key) {
         return value.hasNonNull(key) && !value.path(key).asText().isBlank() ? value.path(key).asText() : null;
     }
 
     private String metadata(ObjectNode value) {
-        ObjectNode copy=value.deepCopy();copy.remove(java.util.List.of("materials","totalGrams","tankNo","locationId","batchNo","colorNo","status","remainingGrams",
+        ObjectNode copy=value.deepCopy();copy.remove(java.util.List.of("materials","totalGrams","tankNo","locationId","slotNo","batchNo","colorNo","status","remainingGrams",
                 "productId","productName","sourceType","sourceId","sourceNo","sourceProcess"));return copy.toString();
     }
 

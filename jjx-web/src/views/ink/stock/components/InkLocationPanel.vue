@@ -1,6 +1,6 @@
 <template>
   <el-alert
-    title="油墨位从油墨仓 WH-INK 现有末级库位登记，每位容量为1个可用批次。换位请移库，移库保留原批次及色号结存。"
+    title="油墨位从油墨仓 WH-INK 现有末级库位登记；每格可放序号 1-99 的批次，或整格占用 1 个批次（整格与其他序号互斥）。换位/改序号请移库或编辑，移库保留原批次及色号结存。"
     type="info"
     :closable="false"
   />
@@ -14,14 +14,20 @@
     <el-checkbox v-model="onlyFree">只看启用空位</el-checkbox>
     <el-button @click="load">刷新</el-button>
     <el-button v-hasPermi="['ink:edit']" type="primary" @click="edit()">登记油墨位</el-button>
-    <el-tag>启用空位 {{ freeCount }} / 位置 {{ rows.length }}</el-tag>
+    <el-tag>启用空位 {{ freeCount }} / 位置 {{ total }}</el-tag>
   </div>
   <el-alert v-if="error" :title="error" type="error" :closable="false" />
   <el-table v-loading="loading" :data="displayRows" row-key="locationId">
     <el-table-column prop="code" label="编码" min-width="150" />
     <el-table-column prop="name" label="位置名称" min-width="130" />
     <el-table-column prop="area" label="区域" min-width="100" />
-    <el-table-column prop="capacity" label="容量（批）" width="100" />
+    <el-table-column prop="capacity" label="容量（序号）" width="110" />
+    <el-table-column label="占用序号" width="140">
+      <template #default="{ row }">{{ slotOccupancy(row) }}</template>
+    </el-table-column>
+    <el-table-column label="空闲序号数" width="110">
+      <template #default="{ row }">{{ row.freeSlotCount ?? 0 }}</template>
+    </el-table-column>
     <el-table-column label="状态" width="110"
       ><template #default="{ row }"
         ><el-tag v-bind="LocationStatusEnum.getTagProps(row.status)">{{
@@ -32,30 +38,38 @@
         ></template
       ></el-table-column
     >
-    <el-table-column label="当前占用" min-width="240"
-      ><template #default="{ row }"
-        ><span v-if="row.batchId"
-          >{{ row.batchNo }} · {{ row.colorNo }} · 剩余 {{ row.remainingGrams }} g</span
-        ><span v-else>{{ row.enabled ? '空位' : '无占用' }}</span></template
-      ></el-table-column
-    >
-    <el-table-column label="操作" width="220"
+    <el-table-column label="当前占用" min-width="300">
+      <template #default="{ row }">
+        <template v-if="batchesOf(row).length">
+          <div v-for="batch in batchesOf(row)" :key="batch.batchId" class="occupancy-row">
+            <span>
+              {{ slotText(batch.slotNo) }} · {{ batch.batchNo }} · {{ batch.colorNo }} · 剩余
+              {{ batch.remainingGrams }} g
+            </span>
+            <el-button
+              v-hasPermi="['ink:edit']"
+              link
+              type="primary"
+              @click="openMove(row, batch)"
+              >移库</el-button
+            >
+          </div>
+        </template>
+        <span v-else>{{ row.enabled ? '空位' : '无占用' }}</span>
+      </template>
+    </el-table-column>
+    <el-table-column label="操作" width="180"
       ><template #default="{ row }">
         <el-button v-hasPermi="['ink:edit']" link @click="edit(row)">编辑</el-button>
         <el-button
           v-hasPermi="['ink:edit']"
           link
-          :disabled="busy || (!row.free && row.status === LocationStatusEnum.NORMAL.value)"
+          :disabled="
+            busy ||
+            (row.status === LocationStatusEnum.NORMAL.value && batchesOf(row).length > 0)
+          "
           @click="toggle(row)"
           >{{ row.status === LocationStatusEnum.NORMAL.value ? '停用' : '启用' }}</el-button
-        >
-        <el-button
-          v-if="row.batchId"
-          v-hasPermi="['ink:edit']"
-          link
-          type="primary"
-          @click="openMove(row)"
-          >移库</el-button
         >
         <el-button link @click="showHistory(row.code)">历史</el-button>
       </template></el-table-column
@@ -103,7 +117,7 @@
       <el-form-item label="区域">
         <el-input v-model="form.area" maxlength="100" placeholder="留空则按库位区段自动带出" />
       </el-form-item>
-      <el-form-item label="容量">1 个可用批次</el-form-item>
+      <el-form-item label="容量">最多 99 个序号（整格占用 1 个批次）</el-form-item>
       <el-alert
         v-if="!editingCode"
         type="info"
@@ -125,9 +139,14 @@
   >
     <el-form label-width="90px">
       <el-form-item label="批次">{{ movingBatch?.batchNo }}</el-form-item>
-      <el-form-item label="原位置">{{ movingBatch?.fromCode }}</el-form-item>
-      <el-form-item label="目标空位" required
-        ><InkLocationPicker v-if="moving" v-model="moveForm.toLocationId"
+      <el-form-item label="原位置">{{
+        locationSlotLabel(movingBatch?.fromCode, movingBatch?.fromSlot)
+      }}</el-form-item>
+      <el-form-item label="目标位置" required
+        ><InkLocationPicker
+          v-if="moving"
+          v-model="moveForm.toLocationId"
+          v-model:slot-no="moveForm.toSlotNo"
       /></el-form-item>
       <el-form-item label="原因" required
         ><el-input v-model="moveForm.reason" type="textarea" maxlength="300"
@@ -150,11 +169,15 @@
         label="从"
         min-width="120"
       />
+      <el-table-column label="原序号" width="90"
+        ><template #default="{ row }">{{ slotText(row.fromSlot) }}</template></el-table-column
+      >
       <el-table-column prop="toCode" label="到" min-width="120" /><el-table-column
-        prop="reason"
-        label="原因"
-        min-width="150"
-      />
+        label="目标序号"
+        width="90"
+        ><template #default="{ row }">{{ slotText(row.toSlot) }}</template></el-table-column
+      >
+      <el-table-column prop="reason" label="原因" min-width="150" />
     </el-table>
     <p>显示最近200条记录。</p>
   </AppDialog>
@@ -168,6 +191,7 @@ import { LocationStatusEnum } from '@/enums/inventory/LocationEnum'
 import {
   inkLocationApi,
   type InkLocation,
+  type InkLocationBatch,
   type InkLocationMove,
   type LegacyInkLocation,
 } from '@/api/engineering/inkLocation'
@@ -176,7 +200,8 @@ import InkLocationPicker from './InkLocationPicker.vue'
 const props = defineProps<{ locationId?: number | null }>()
 const keyword = ref(''),
   onlyFree = ref(false),
-  freeCount = ref(0)
+  freeCount = ref(0),
+  total = ref(0)
 const rows = ref<InkLocation[]>([]),
   legacyRows = ref<LegacyInkLocation[]>([])
 const loading = ref(false),
@@ -194,10 +219,43 @@ const form = reactive<{ locationId: string | undefined; code: string; name: stri
 const displayRows = computed(() =>
   rows.value.filter((row) => !onlyFree.value || (row.enabled && row.free))
 )
+/** 序号展示：空=整格；历史记录空序号同样按整格解释。 */
+function slotText(slot?: number | null) {
+  return slot == null ? '整格' : String(slot)
+}
+function locationSlotLabel(code?: string, slot?: number | null) {
+  if (!code) return ''
+  return slot == null ? code : `${code}-${slot}`
+}
+function slotOccupancy(row: InkLocation) {
+  if (row.wholeOccupied) return '整格'
+  return row.occupiedSlots?.length ? row.occupiedSlots.join('、') : '—'
+}
+function batchesOf(row: InkLocation): InkLocationBatch[] {
+  if (row.batches?.length) return row.batches
+  if (!row.batchId) return []
+  return [
+    {
+      batchId: row.batchId,
+      batchNo: row.batchNo,
+      colorNo: row.colorNo,
+      remainingGrams: row.remainingGrams,
+      revision: row.revision,
+      slotNo: row.slotNo,
+    },
+  ]
+}
 const moving = ref(false),
-  movingBatch = ref<{ batchId: number; batchNo?: string; fromCode: string; revision: number }>()
-const moveForm = reactive<{ toLocationId: string; reason: string }>({
+  movingBatch = ref<{
+    batchId: number
+    batchNo?: string
+    fromCode: string
+    fromSlot?: number | null
+    revision: number
+  }>()
+const moveForm = reactive<{ toLocationId: string; toSlotNo: number | null; reason: string }>({
   toLocationId: '',
+  toSlotNo: null,
   reason: '',
 })
 const historyVisible = ref(false),
@@ -222,6 +280,7 @@ async function load() {
     if (current === generation) {
       rows.value = result.data?.records || []
       freeCount.value = result.data?.freeCount || 0
+      total.value = Number(result.data?.total ?? rows.value.length)
       legacyRows.value = legacy.data || []
     }
   } catch (e: any) {
@@ -300,15 +359,17 @@ async function toggle(row: InkLocation) {
     busy.value = false
   }
 }
-function openMove(row: InkLocation) {
-  if (!row.batchId || row.revision == null || busy.value) return
+function openMove(row: InkLocation, batch?: InkLocationBatch) {
+  const target = batch ?? batchesOf(row)[0]
+  if (!target || target.revision == null || busy.value) return
   movingBatch.value = {
-    batchId: row.batchId,
-    batchNo: row.batchNo,
+    batchId: target.batchId,
+    batchNo: target.batchNo,
     fromCode: row.code,
-    revision: row.revision,
+    fromSlot: target.slotNo ?? null,
+    revision: target.revision,
   }
-  Object.assign(moveForm, { toLocationId: '', reason: '' })
+  Object.assign(moveForm, { toLocationId: '', toSlotNo: null, reason: '' })
   moving.value = true
 }
 function openLegacy(row: LegacyInkLocation) {
@@ -317,19 +378,21 @@ function openLegacy(row: LegacyInkLocation) {
     batchId: row.batchId,
     batchNo: row.batchNo,
     fromCode: row.legacyText,
+    fromSlot: null,
     revision: row.revision,
   }
-  Object.assign(moveForm, { toLocationId: '', reason: '旧文本位置归类' })
+  Object.assign(moveForm, { toLocationId: '', toSlotNo: null, reason: '旧文本位置归类' })
   moving.value = true
 }
 async function move() {
   if (busy.value || !movingBatch.value) return
   if (!moveForm.toLocationId || !moveForm.reason.trim())
-    return ElMessage.warning('请选择目标空位并填写原因')
+    return ElMessage.warning('请选择目标位置并填写原因')
   busy.value = true
   try {
     await inkLocationApi.move(movingBatch.value.batchId, {
       toLocationId: Number(moveForm.toLocationId),
+      toSlotNo: moveForm.toSlotNo,
       expectedRevision: movingBatch.value.revision,
       reason: moveForm.reason.trim(),
     })
@@ -379,5 +442,12 @@ onBeforeUnmount(() => {
 }
 .toolbar .el-input {
   width: min(320px, 100%);
+}
+.occupancy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  line-height: 1.8;
 }
 </style>

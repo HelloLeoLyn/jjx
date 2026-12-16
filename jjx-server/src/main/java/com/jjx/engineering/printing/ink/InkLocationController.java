@@ -15,9 +15,8 @@ import java.util.*;
 public class InkLocationController {
     private final InkLocationService service;private final InkLocationQuery query;private final LocationHierarchyService hierarchy;
     @GetMapping @SaCheckPermission("ink:view")
-    public Result<Map<String,Object>> list(@RequestParam(required=false)String keyword,@RequestParam(defaultValue="false")boolean availableOnly,@RequestParam(required=false)Long locationId) {
-        var rows=query.list(keyword,availableOnly,locationId);
-        return Result.success(Map.of("records",rows,"total",rows.size(),"freeCount",rows.stream().filter(r->Boolean.TRUE.equals(r.get("free")) && Boolean.TRUE.equals(r.get("enabled"))).count()));
+    public Result<Map<String,Object>> list(@RequestParam(required=false)String keyword,@RequestParam(defaultValue="false")boolean availableOnly,@RequestParam(required=false)Long locationId,@RequestParam(defaultValue="200")Integer limit) {
+        return Result.success(query.page(keyword,availableOnly,locationId,limit));
     }
     /** 左侧 WH-INK 懒加载树：复用 021 的逐层 children 实现，权限沿用 ink:view 且只允许油墨仓。 */
     @GetMapping("/tree/children") @SaCheckPermission("ink:view")
@@ -38,6 +37,9 @@ public class InkLocationController {
     /** 已登记油墨位详情：位置选择器回显。 */
     @GetMapping("/{locationId}") @SaCheckPermission("ink:view")
     public Result<Map<String,Object>> detail(@PathVariable long locationId){return Result.success(query.detail(locationId));}
+    /** 指定位置已占/空闲小格号（1-99；整格占用时无空闲）。 */
+    @GetMapping("/{locationId}/slots") @SaCheckPermission("ink:view")
+    public Result<Map<String,Object>> slots(@PathVariable long locationId,@RequestParam(required=false)Long excludeBatchId){return Result.success(query.slots(locationId,excludeBatchId));}
     @PostMapping @SaCheckPermission("ink:edit")
     public Result<Long> create(@RequestBody InkLocationService.Save input){return Result.success(service.create(input));}
     @PutMapping("/{code}") @SaCheckPermission("ink:edit")

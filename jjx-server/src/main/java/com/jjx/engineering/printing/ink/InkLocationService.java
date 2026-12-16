@@ -20,9 +20,12 @@ public class InkLocationService {
     private final LocationHierarchyService hierarchy;
     /** 只登记/调整油墨扩展；编码、名称、层级跟随 WH-INK 库位主数据。 */
     public record Save(Long locationId,String area) {}
-    public record Move(Long toLocationId,Integer expectedRevision,String reason) {}
+    public record Move(Long toLocationId,Integer toSlotNo,Integer expectedRevision,String reason) {
+        /** 兼容未传目标序号的旧调用：空序号=整格。 */
+        public Move(Long toLocationId,Integer expectedRevision,String reason) { this(toLocationId,null,expectedRevision,reason); }
+    }
     public long warehouseId() {return repository.warehouse(false);}
-    /** 从 WH-INK 现有启用末级库位登记油墨位，capacity=1；新建库位仍走库位维护/批量生成。 */
+    /** 从 WH-INK 现有启用末级库位登记油墨位，容量默认99；新建库位仍走库位维护/批量生成。 */
     public long create(Save input) {
         if(input==null || input.locationId()==null || input.locationId()<=0) throw new BusinessException("请选择油墨仓现有末级库位");
         repository.warehouse(true);
@@ -47,10 +50,13 @@ public class InkLocationService {
     public void move(long batchId,Move input) {
         if(input==null || input.expectedRevision()==null || input.toLocationId()==null || input.toLocationId()<=0)
             throw new BusinessException("请选择目标油墨位置");
+        Integer toSlotNo=input.toSlotNo();
+        if(toSlotNo!=null && (toSlotNo<1||toSlotNo>99)) throw new BusinessException("小格号须为1-99的整数");
         String reason=text(input.reason(),300);
         var batch=batches.lock(batchId);
         if(batch.revision()!=input.expectedRevision())throw new BusinessException(409,"批次已变化，请刷新");
         String fromCode=batch.content().path("tankNo").asText();
+        Integer fromSlot=batch.content().hasNonNull("slotNo")?batch.content().path("slotNo").asInt():null;
         var target=repository.load(input.toLocationId());
         Long currentId=batch.content().hasNonNull("locationId")?batch.content().path("locationId").asLong():null;
         if(currentId!=null && currentId.equals(target.id()))throw new BusinessException("目标与当前位置相同");
@@ -65,9 +71,19 @@ public class InkLocationService {
         var places=new ArrayList<InkLocationRepository.Place>();if(from!=null)places.add(from);places.add(target);
         places.sort(Comparator.comparingLong(InkLocationRepository.Place::id));
         for(var place:places)repository.lockById(place.id(),place.id()==target.id(),true);
-        if(batch.status()==InkBatchStatus.AVAILABLE && repository.occupied(target.id()))throw new BusinessException("目标位置已有可用批次");
-        try {repository.move(batchId,batch.revision(),target);repository.history(batchId,from,target,user(),reason,fromCode);}
-        catch(DuplicateKeyException error){throw new BusinessException("目标位置已被其他批次占用，请刷新");}
+        if(batch.status()==InkBatchStatus.AVAILABLE) {
+            if(toSlotNo==null) {
+                if(batches.hasAvailableBatch(target.code(),batchId))
+                    throw new BusinessException("目标位置已有可用批次，整格占用前请先清空小格号批次");
+            } else {
+                if(batches.hasAvailableWholeCell(target.code(),batchId))
+                    throw new BusinessException("目标位置已被整格批次占用，不能再用小格号放置");
+                if(batches.hasAvailableSlot(target.code(),toSlotNo,batchId))
+                    throw new BusinessException("目标位置该小格号已有可用批次，请刷新后重试");
+            }
+        }
+        try {repository.move(batchId,batch.revision(),target,toSlotNo);repository.history(batchId,from,target,fromSlot,toSlotNo,user(),reason,fromCode);}
+        catch(DuplicateKeyException error){throw new BusinessException("目标位置该小格号已被其他批次占用，请刷新");}
     }
     private String areaText(String raw,InkLocationRepository.Place place,String fallback) {
         String value=Objects.toString(raw,"").trim();

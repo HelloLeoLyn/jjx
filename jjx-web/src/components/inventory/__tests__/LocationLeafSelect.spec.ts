@@ -72,6 +72,16 @@ describe('LocationLeafSelect 末级库位远程搜索', () => {
     wrapper.unmount()
   })
 
+  it('autoLoad=false 打开不自动搜索，输入后仍按 limit 远程查询', async () => {
+    const wrapper = mountSelect({ autoLoad: false, limit: 20 })
+    await flushPromises()
+    expect(mocks.searchLeaves).not.toHaveBeenCalled()
+    const vm = wrapper.vm as any
+    await vm.search('INK')
+    expect(mocks.searchLeaves).toHaveBeenCalledWith(5, 'INK', 20)
+    wrapper.unmount()
+  })
+
   it('未选仓库时不发起库位搜索', async () => {
     const wrapper = mountSelect({ warehouseId: '' })
     await flushPromises()
