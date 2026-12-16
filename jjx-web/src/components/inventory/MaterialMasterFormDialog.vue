@@ -721,7 +721,9 @@ const hasChildren = (id?: number | null) =>
 const parentCategoryOptions = computed(() =>
   categories.value.filter((c) => {
     const level = c.categoryLevel ?? 0
-    // 品类下拉只到第 3 级：第 4 级子类只在「子类」下拉里出现，避免父子重复
+    // 品类下拉只到第 3 级：第 4 级子类只在「子类」下拉里出现，避免父子重复；
+    // 一级里只有可选的叶子（有模板的根，如半成品/成品）直接出现，有子类的一级父类不出现。
+    if (level === 1) return !!c.selectable
     return (level === 2 || level === 3) && (c.selectable || hasChildren(c.categoryId))
   })
 )

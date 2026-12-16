@@ -289,6 +289,21 @@ describe('品类/子类两级选择（dev-20261104-008）', () => {
     await state.selectCategory(32)
     expect(mocks.configuration).toHaveBeenCalledWith(32)
   })
+  it('一级可选叶子（半成品/成品）出现在品类下拉，一级父类不出现', async () => {
+    mocks.categories.mockResolvedValue({
+      data: [
+        cat(13, '原材料', 1, 0, false),
+        { ...cat(14, '半成品', 1, 0, true), categoryCode: 'SEMI', materialType: 'S', pathName: '半成品' },
+        { ...cat(15, '成品', 1, 0, true), categoryCode: 'FINISHED', materialType: 'F', pathName: '成品' },
+        cat(17, '辅材', 2, 13, false),
+        cat(18, 'PC膜/片', 3, 17, true),
+      ],
+    })
+    const wrapper = create()
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    expect(state.parentCategoryOptions.map((c: any) => c.categoryId)).toEqual([14, 15, 17, 18])
+  })
 })
 
 describe('物料一次保存与异步品类切换', () => {
