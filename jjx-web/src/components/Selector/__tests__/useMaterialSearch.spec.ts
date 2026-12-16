@@ -123,4 +123,26 @@ describe('useMaterialSearch 公共物料搜索', () => {
     expect(search.items.value).toEqual([])
     expect(search.total.value).toBe(0)
   })
+
+  it('声明 materialMeta 时随查询参数提交；未声明时不附加该参数', async () => {
+    vi.mocked(materialApi.search).mockResolvedValue(page([1]) as any)
+    const { search } = withSearch({ materialMeta: 'INK' })
+    search.search('红墨')
+    await vi.advanceTimersByTimeAsync(60)
+    expect(materialApi.search).toHaveBeenLastCalledWith({
+      keyword: '红墨',
+      pageNum: 1,
+      pageSize: 10,
+      materialMeta: 'INK',
+    })
+
+    const { search: plain } = withSearch()
+    plain.search('PET')
+    await vi.advanceTimersByTimeAsync(60)
+    expect(materialApi.search).toHaveBeenLastCalledWith({
+      keyword: 'PET',
+      pageNum: 1,
+      pageSize: 10,
+    })
+  })
 })

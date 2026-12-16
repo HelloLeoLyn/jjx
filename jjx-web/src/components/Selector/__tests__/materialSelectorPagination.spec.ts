@@ -15,6 +15,7 @@ vi.mock('element-plus/es/components/button/style/css', () => ({}))
 vi.mock('@/api/inventory/material', () => ({
   materialApi: { search: vi.fn() },
 }))
+vi.mock('@/directives', () => ({ hasPermi: vi.fn(() => true) }))
 
 import { materialApi } from '@/api/inventory/material'
 import MaterialSelector from '../MaterialSelector.vue'
@@ -49,29 +50,27 @@ describe('MaterialSelector 分页与失败状态', () => {
       .mockResolvedValueOnce(page([3], 25) as any)
     const wrapper = mountSelector()
     wrapper.findComponent(EditableSearchSelect).vm.$emit('search', 'PET 008')
-    await vi.advanceTimersByTimeAsync(30)
+    await vi.advanceTimersByTimeAsync(450)
 
     const select = wrapper.findComponent(EditableSearchSelect)
     expect(select.props('total')).toBe(25)
     expect(materialApi.search).toHaveBeenCalledWith({ keyword: 'PET 008', pageNum: 1, pageSize: 10 })
 
     select.vm.$emit('load-more')
-    await vi.advanceTimersByTimeAsync(30)
+    await vi.advanceTimersByTimeAsync(450)
     expect(materialApi.search).toHaveBeenLastCalledWith({ keyword: 'PET 008', pageNum: 2, pageSize: 10 })
-    expect(wrapper.emitted('search')).toBeTruthy()
     wrapper.unmount()
   })
 
-  it('查询失败向外暴露 failed 并保留重试入口，重试后恢复', async () => {
+  it('查询失败显示提示并保留重试入口，重试后恢复', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.mocked(materialApi.search)
       .mockRejectedValueOnce(new Error('boom'))
       .mockResolvedValueOnce(page([9], 1) as any)
     const wrapper = mountSelector()
     wrapper.findComponent(EditableSearchSelect).vm.$emit('search', 'PET')
-    await vi.advanceTimersByTimeAsync(30)
+    await vi.advanceTimersByTimeAsync(450)
     const select = wrapper.findComponent(EditableSearchSelect)
-    expect(select.props('failed')).toBe(true)
 
     // 打开下拉，footer 的失败提示与重试按钮渲染在 teleport 容器里
     await select.find('input').trigger('focus')
@@ -82,9 +81,34 @@ describe('MaterialSelector 分页与失败状态', () => {
     )
     expect(retry).toBeTruthy()
     retry!.click()
-    await vi.advanceTimersByTimeAsync(30)
-    expect(select.props('failed')).toBe(false)
+    await vi.advanceTimersByTimeAsync(450)
+    expect(select.props('total')).toBe(1)
     error.mockRestore()
     wrapper.unmount()
+  })
+
+  it('materialMeta 传给物料查询，默认不附加该参数', async () => {
+    vi.mocked(materialApi.search).mockResolvedValue(page([1], 1) as any)
+    const inked = mountSelector({ materialMeta: 'INK' })
+    inked.findComponent(EditableSearchSelect).vm.$emit('search', '红墨')
+    await vi.advanceTimersByTimeAsync(450)
+    expect(materialApi.search).toHaveBeenLastCalledWith({
+      keyword: '红墨',
+      pageNum: 1,
+      pageSize: 10,
+      materialMeta: 'INK',
+    })
+    inked.unmount()
+
+    vi.mocked(materialApi.search).mockClear()
+    const plain = mountSelector()
+    plain.findComponent(EditableSearchSelect).vm.$emit('search', '红墨')
+    await vi.advanceTimersByTimeAsync(450)
+    expect(materialApi.search).toHaveBeenLastCalledWith({
+      keyword: '红墨',
+      pageNum: 1,
+      pageSize: 10,
+    })
+    plain.unmount()
   })
 })

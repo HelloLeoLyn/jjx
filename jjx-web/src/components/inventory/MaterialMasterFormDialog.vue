@@ -120,9 +120,10 @@
                 <el-select
                   v-model="form.materialMeta"
                   clearable
-                  :disabled="!materialOptions.length"
+                  :disabled="!materialOptions.length || !!presetMaterialMeta"
                   placeholder="该品类允许的材质"
                   style="width: 100%"
+                  data-test="material-meta"
                 >
                   <el-option
                     v-for="option in materialOptions"
@@ -484,6 +485,7 @@ const props = defineProps<{
     specification?: string
     unit?: string
     supplierName?: string
+    materialMeta?: string
   }
 }>()
 const { hasPermission } = usePermission()
@@ -498,6 +500,10 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
   (e: 'success', material: InventoryMaterial): void
 }>()
+/** 入口预设的材质（如油墨原料固定 INK）：新建时锁定，切品类/参考物料也不覆盖。 */
+const presetMaterialMeta = computed(() =>
+  props.materialId || props.copyFromId ? '' : (props.presetData?.materialMeta || '').trim()
+)
 const visible = computed({
   get: () => props.modelValue,
   set: (value) => emit('update:modelValue', value),
@@ -667,6 +673,7 @@ async function selectReferenceMaterial(id: number) {
     categoryRequest++
     modelRequest++
     applyCopySource(form, detail)
+    if (presetMaterialMeta.value) form.materialMeta = presetMaterialMeta.value
     if (keepManualWarehouse) form.defaultWarehouseId = manualWarehouseId
     warehouseChoiceManual.value = keepManualWarehouse || detail.material.defaultWarehouseId != null
     form.materialName = currentName.trim() || detail.material.materialName || ''
@@ -735,6 +742,7 @@ const materialOptions = computed(() =>
 )
 /** 仅控制表单显示与草稿同步，最终落值由后端按模板确定。 */
 const categoryMaterialMeta = computed(() => {
+  if (presetMaterialMeta.value) return null
   if (props.materialId || form.materialId) return null
   const schema = configuration.value?.schema
   return schema?.meta_required === true &&
@@ -744,8 +752,12 @@ const categoryMaterialMeta = computed(() => {
     : null
 })
 watch(
-  () => [categoryMaterialMeta.value, form.materialMeta],
+  () => [categoryMaterialMeta.value, form.materialMeta, presetMaterialMeta.value],
   () => {
+    if (presetMaterialMeta.value) {
+      if (form.materialMeta !== presetMaterialMeta.value) form.materialMeta = presetMaterialMeta.value
+      return
+    }
     if (categoryMaterialMeta.value) form.materialMeta = categoryMaterialMeta.value
   }
 )
@@ -1172,6 +1184,7 @@ async function selectCategory(id: number) {
     requiredFields.value = requiredResponse?.data ?? undefined
     configuration.value = response.data
     changeMasterCategory(form, response.data)
+    if (presetMaterialMeta.value) form.materialMeta = presetMaterialMeta.value
   } catch (error) {
     if (request === categoryRequest && currentSession === session)
       ElMessage.error(error instanceof Error ? error.message : '品类模板加载失败')
@@ -1265,6 +1278,7 @@ async function initialize() {
       }
       form.unit = props.presetData.unit || ''
       form.supplierName = props.presetData.supplierName || ''
+      if (props.presetData.materialMeta) form.materialMeta = props.presetData.materialMeta.trim()
       // 只解析 BOM 行中可明确识别的简单尺寸；复杂规格保留原文，不猜属性。
       applySimplePresetDimensions()
     }
@@ -1371,6 +1385,8 @@ async function save() {
           !(form.attributeJson[f.key] as string[]).length))
   )
   if (missing) return void ElMessage.warning(`请填写${missing.label}`)
+  // 入口预设材质最终兜底，避免异步/遗留赋值导致新建物料落成其它材质。
+  if (presetMaterialMeta.value) form.materialMeta = presetMaterialMeta.value
   saving.value = true
   try {
     const { size: _size, nameManual: _nameManual, defaultWarehouseId, ...fields } = form

@@ -81,6 +81,8 @@ const props = withDefaults(defineProps<{
   browseOnFocus?: boolean
   allowCreate?: boolean
   createPermissions?: string[]
+  /** 可选材质过滤（如 INK）；默认 undefined，不改变其它调用方查询口径 */
+  materialMeta?: string
   /** 外部候选（如采购按供应商取料）：有值时不再自搜 */
   options?: InventoryMaterial[]
   /** 展示名优先字段（采购用供商品名） */
@@ -125,6 +127,9 @@ const search = useMaterialSearch({
   debounceMs: 400,
   browseOnFocus: props.browseOnFocus,
   pageSize: 10,
+  get materialMeta() {
+    return props.materialMeta
+  },
 })
 
 const external = computed(() => (props.options || []).length > 0)

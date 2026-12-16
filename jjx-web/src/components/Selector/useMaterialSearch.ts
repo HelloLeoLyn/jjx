@@ -12,6 +12,8 @@ export interface MaterialSearchOptions {
   debounceMs?: number
   minKeywordLength?: number
   browseOnFocus?: boolean
+  /** 可选的材质过滤（如 INK）；为空时不传该参数，保持其它调用方查询口径不变。 */
+  materialMeta?: string
   onFirstPage?: (items: InventoryMaterial[]) => void
 }
 
@@ -44,10 +46,12 @@ export function useMaterialSearch(options: MaterialSearchOptions = {}) {
 
   async function fetchPage(id: number, nextPage: number) {
     try {
+      const materialMeta = options.materialMeta?.trim()
       const response = await materialApi.search({
         keyword: keyword.value,
         pageNum: nextPage,
         pageSize,
+        ...(materialMeta ? { materialMeta } : {}),
       })
       if (id !== requestId) return
       if (!response.data) throw new Error('物料查询未返回分页数据')

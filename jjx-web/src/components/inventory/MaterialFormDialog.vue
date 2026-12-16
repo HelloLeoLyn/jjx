@@ -23,6 +23,7 @@ defineProps<{
     specification?: string
     unit?: string
     supplierName?: string
+    materialMeta?: string
   }
 }>()
 const emit = defineEmits<{

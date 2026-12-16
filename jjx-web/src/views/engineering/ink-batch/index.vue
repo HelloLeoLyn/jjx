@@ -116,10 +116,19 @@
           <el-card shadow="never" class="section">
             <template #header>原料明细</template>
             <el-table :data="form.materials" border size="small" show-summary :summary-method="materialSummary">
-              <el-table-column label="原料（可搜索物料或直接输入名称）" min-width="300"><template #default="{ row }">
-                <el-autocomplete v-model="row.name" :fetch-suggestions="fetchMaterials" :disabled="readOnly || saving || detailLoading"
-                  placeholder="输入物料名称/编码搜索，或手工输入" clearable style="width: 100%"
-                  @select="(item: any) => selectMaterial(row, item)" @input="row.materialId = undefined" />
+              <el-table-column label="原料（搜索选择或新建油墨物料）" min-width="300"><template #default="{ row, $index }">
+                <MaterialSelector
+                  :key="$index + '-' + materialSelectorRevision"
+                  :material-id="row.materialId"
+                  :material-name="row.name"
+                  material-meta="INK"
+                  :create-permissions="materialCreatePermissions"
+                  :disabled="readOnly || saving || detailLoading"
+                  placeholder="输入油墨名称/编码搜索"
+                  @select="(material: InventoryMaterial) => selectMaterial(row, material)"
+                  @clear="clearMaterial(row)"
+                  @create="(keyword: string) => openMaterialCreate(row, keyword)"
+                />
               </template></el-table-column>
               <el-table-column label="重量(g)" width="170"><template #default="{ row }"><el-input-number v-model="row.weight" :disabled="readOnly || saving || detailLoading" :min="0.001" :precision="3" :controls="false" placeholder="必填" style="width: 100%" @change="row.percentage = undefined" /></template></el-table-column>
               <el-table-column label="百分比" width="130"><template #default="{ row }">{{ row.percentage === undefined ? '保存后计算' : row.percentage + '%' }}</template></el-table-column>
@@ -158,20 +167,28 @@
         <el-table-column label="操作" width="90"><template #default="{ row }"><el-button link :disabled="!row.colorNo" @click="pickStyle(row)">选择</el-button></template></el-table-column>
       </el-table>
     </el-dialog>
+
+    <MaterialFormDialog
+      v-model="materialFormVisible"
+      :preset-data="materialPreset"
+      @success="handleMaterialCreated"
+    />
   </div>
 </template>
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import type { AutocompleteFetchSuggestions } from 'element-plus'
 import { inkBatchApi, type InkBatch, type InkBatchSave } from '@/api/engineering/inkBatch'
 import { inkDemandApi, type DemandLineSelection } from '@/api/engineering/inkDemand'
 import type { ProductItem } from '@/types/product'
+import type { InventoryMaterial } from '@/types/inventory/material'
 import { productApi } from '@/api/product'
-import { materialApi } from '@/api/inventory/material'
 import { filmModelApi } from '@/api/product/film'
 import { InkBatchPurposeEnum, InkBatchStatusEnum, InkSourceTypeEnum } from '@/enums/product/inkBatch'
+import { Permissions } from '@/enums/permissions'
 import ProductSelector from '@/components/Selector/ProductSelector.vue'
+import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
+import MaterialFormDialog from '@/components/inventory/MaterialFormDialog.vue'
 import EnumSelect from '@/components/EnumSelect.vue'
 import InkLocationPicker from '@/views/ink/stock/components/InkLocationPicker.vue'
 import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
@@ -221,6 +238,16 @@ const visible = ref(false), editingId = ref<number>(), readOnly = ref(false), sa
 /** 当前弹窗批次的状态：详情/编辑时用于决定是否显示「作废」，新建为空。 */
 const currentStatus = ref('')
 const moreOpen = ref(false)
+/** 原料建档：材质固定 INK；权限与后端 POST /inventory/material/master 实际校验的 OR 列表一致。 */
+const materialCreatePermissions = [
+  Permissions.INVENTORY_MATERIAL_ADD,
+  'engineering:bom:add',
+  'engineering:bom:edit',
+]
+const materialFormVisible = ref(false)
+const materialPreset = ref<{ materialName: string; materialMeta: string }>({ materialName: '', materialMeta: 'INK' })
+const materialSelectorRevision = ref(0)
+let creatingMaterialRow: InkMaterialDraft | undefined
 /** 历史记录已有色样说明时自动展开「更多」，只读详情也能看到说明。 */
 watch(() => form.value.colorSampleNote, (value) => { if (value) moreOpen.value = true })
 const demandPickerVisible = ref(false)
@@ -322,7 +349,7 @@ async function loadLinkedProduct(productId: number) {
 }
 const colorHint = ref<{ type: 'success' | 'warning'; text: string } | null>(null)
 const stylePickerVisible = ref(false), styleKeyword = ref(''), styleLoading = ref(false), styleOptions = ref<any[]>([])
-let generation = 0, detailGeneration = 0, materialGeneration = 0, colorGeneration = 0, productGeneration = 0
+let generation = 0, detailGeneration = 0, colorGeneration = 0, productGeneration = 0
 async function load(value = 1) {
   const current = ++generation; page.value = value; loading.value = true; error.value = ''
   try { const response = await inkBatchApi.list({ keyword: keyword.value, productId: productFilter.value, pageNum: value, pageSize: 20 }); if (current === generation) { if (!response.data) throw new Error('查询未返回调配清单'); rows.value = response.data.records; total.value = response.data.total } }
@@ -381,6 +408,7 @@ watch(
 )
 async function open(row?: InkBatch, view = false, copying = false) {
   const current = ++detailGeneration; form.value = empty(); history.value = []; formError.value = ''; detailLoading.value = false; colorHint.value = null; currentBatchNo.value = ''; currentStatus.value = ''; moreOpen.value = false
+  materialFormVisible.value = false; creatingMaterialRow = undefined
   productGeneration++; productLoading.value = false; productOptions.value = []
   demandPickerVisible.value = false; mixColorNo.value = ''
   mixContext.value = undefined; mixSuggestedGrams.value = 0; mixDemandCount.value = 0
@@ -405,16 +433,25 @@ async function open(row?: InkBatch, view = false, copying = false) {
   finally { if (current === detailGeneration) detailLoading.value = false }
 }
 function copy(row: InkBatch) { void open(row, false, true) }
-const fetchMaterials: AutocompleteFetchSuggestions = (query, done) => { void searchMaterials(query, done) }
-async function searchMaterials(query: string, done: (items: any[]) => void) {
-  const current = ++materialGeneration
-  try {
-    const response = await materialApi.search({ keyword: query, materialMeta: 'INK', pageNum: 1, pageSize: 20 })
-    if (current !== materialGeneration) return
-    done((response.data?.records || []).map((item: any) => ({ ...item, value: `${item.materialName}（${item.materialCode}）` })))
-  } catch { if (current === materialGeneration) done([]) }
+/** 原料只允许关联档案物料：选中回填 materialId 与名称，清空则同时清掉两者。 */
+function selectMaterial(row: InkMaterialDraft, material: InventoryMaterial) { row.materialId = material.materialId; row.name = material.materialName }
+function clearMaterial(row: InkMaterialDraft) { row.materialId = undefined; row.name = '' }
+/** 原料「新建物料」：以搜索关键词预填名称，材质固定 INK。 */
+function openMaterialCreate(row: InkMaterialDraft, keyword: string) {
+  creatingMaterialRow = row
+  materialPreset.value = { materialName: String(keyword || '').trim(), materialMeta: 'INK' }
+  materialFormVisible.value = true
 }
-function selectMaterial(row: InkMaterialDraft, material: any) { row.materialId = material.materialId; row.name = material.materialName }
+/** 建档成功：回填当前行 materialId 与名称，并让选择器按受控 props 刷新选中与回显。 */
+function handleMaterialCreated(material: InventoryMaterial) {
+  const row = creatingMaterialRow
+  creatingMaterialRow = undefined
+  if (!row || !material.materialId || !form.value.materials.includes(row)) return
+  row.materialId = material.materialId
+  row.name = material.materialName || row.name
+  materialSelectorRevision.value++
+  formError.value = ''
+}
 function openStylePicker() { stylePickerVisible.value = true; styleKeyword.value = form.value.colorNo || ''; void searchStyles() }
 async function searchStyles() {
   styleLoading.value = true
@@ -557,6 +594,7 @@ async function save() {
   if (!value.locationId || !value.colorNo.trim() || !value.worker.trim() || !value.mixedDate) { ElMessage.warning('请选择油墨位置并填写色号、调墨员和日期'); return }
   if (!value.materials.length) { ElMessage.warning('请至少添加一条原料'); return }
   if (value.materials.some(row => !String(row.name || '').trim() || !(Number(row.weight) > 0))) { ElMessage.warning('原料明细不能为空：请填写每条原料的名称和重量（g）'); return }
+  if (value.materials.some(row => !(Number(row.materialId) > 0))) { ElMessage.warning('原料明细必须选择物料：请从物料选择器选择油墨物料，或先新建物料，不能只填写名称'); return }
   if (value.plannedGrams !== undefined && value.plannedGrams !== null && Number(value.plannedGrams) < 0) { ElMessage.warning('计划调墨量不能为负数'); return }
   saving.value = true
   try {
@@ -627,7 +665,7 @@ function applyQueryPrefill() {
   void checkColor(form.value.colorNo)
   void applyColorNo(form.value.colorNo)
 }
-onBeforeUnmount(() => { generation++; detailGeneration++; materialGeneration++; colorGeneration++; productGeneration++; productFilterGeneration++ })
+onBeforeUnmount(() => { generation++; detailGeneration++; colorGeneration++; productGeneration++; productFilterGeneration++ })
 </script>
 <style scoped>
 .product-filter-tip { margin: 8px 0; }

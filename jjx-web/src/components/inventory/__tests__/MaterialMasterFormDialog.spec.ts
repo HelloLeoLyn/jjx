@@ -18,8 +18,9 @@ vi.mock('element-plus/es/components/skeleton/style/css', () => ({}))
 vi.mock('element-plus/es/components/switch/style/css', () => ({}))
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import MaterialMasterFormDialog from '../MaterialMasterFormDialog.vue'
+import MaterialFormDialog from '../MaterialFormDialog.vue'
 import WarehouseSelector from '@/components/Selector/WarehouseSelector.vue'
 import type { MaterialMasterConfiguration } from '@/types/inventory/materialMaster'
 
@@ -106,7 +107,7 @@ const config = (id: number, name: string): MaterialMasterConfiguration => ({
     fields: [],
   },
 })
-const create = (props: { materialId?: number; copyFromId?: number; fromBom?: boolean; readonly?: boolean; presetData?: { materialName?: string; specification?: string; unit?: string } } = {}) =>
+const create = (props: { materialId?: number; copyFromId?: number; fromBom?: boolean; readonly?: boolean; presetData?: { materialName?: string; specification?: string; unit?: string; materialMeta?: string } } = {}) =>
   mount(MaterialMasterFormDialog, {
     props: { modelValue: true, ...props },
     global: {
@@ -956,6 +957,34 @@ describe('双单位试算和保存', () => {
     await state.save()
     expect(mocks.save.mock.calls[0][0]).toMatchObject({ unit: '㎡', measurementPolicy: savedPolicy })
     wrapper.unmount()
+  })
+  it('MaterialFormDialog 透传 presetData.materialMeta 到主数据建档弹窗', () => {
+    const presetData = { materialName: '红墨', materialMeta: 'INK' }
+    const wrapper = shallowMount(MaterialFormDialog, {
+      props: { modelValue: true, presetData },
+    })
+    expect(wrapper.findComponent(MaterialMasterFormDialog).props('presetData')).toEqual(presetData)
+    wrapper.unmount()
+  })
+  it('入口预设材质 INK：新建即带出，切换品类不覆盖并锁定，保存仍提交 INK', async () => {
+    const base = config(2, 'PC')
+    mocks.configuration.mockResolvedValue({
+      data: { ...base, schema: { ...base.schema, meta_options: ['INK', 'PC'], default_meta: 'PC' } },
+    })
+    const wrapper = create({ presetData: { materialName: '红墨', materialMeta: 'INK' } })
+    try {
+      await flushPromises()
+      const state = (wrapper.vm as any).$.setupState
+      expect(state.form.materialMeta).toBe('INK')
+      expect(wrapper.find('[data-test="material-meta"]').attributes('disabled')).toBeDefined()
+      await state.selectCategory(2)
+      await flushPromises()
+      expect(state.form.materialMeta).toBe('INK')
+      await state.save()
+      expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ materialMeta: 'INK' }))
+    } finally {
+      wrapper.unmount()
+    }
   })
   it('切换尺寸使旧试算失效，迟到响应不能覆盖当前草稿', async () => {
     let resolve: (response: unknown) => void = () => {}
