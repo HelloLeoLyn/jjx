@@ -9,7 +9,8 @@ public final class InkDemandCommands {
     public enum Nature { CONSUME, REPLENISH }
     public enum Status { OPEN, PARTIAL, FULFILLED, COMPLETED, CLOSED }
     public enum ReservationStatus { ACTIVE, USED, RELEASED }
-    public enum AllocationStatus { PLANNED, POSTED }
+    /** PLANNED=已调配待领用；POSTED=已领用回填；RELEASED=调配单撤销/报废后释放的未领用计划。 */
+    public enum AllocationStatus { PLANNED, POSTED, RELEASED }
     public record Line(String colorNo,BigDecimal grams) {}
     public record Create(Source sourceType,Long sourceId,String sourceNo,Nature nature,String requestId,String remark,List<Line> lines) {}
     public record Reserve(long batchId,BigDecimal grams,String requestId) {}

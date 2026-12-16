@@ -37,6 +37,7 @@ export const InkAllocationStatusEnum = createNamedEnum(
   {
     PLANNED: { value: 'PLANNED', label: '计划中', tagProps: { type: 'warning' } },
     POSTED: { value: 'POSTED', label: '已过账', tagProps: { type: 'success' } },
+    RELEASED: { value: 'RELEASED', label: '已释放', tagProps: { type: 'info' } },
   },
   { type: 'info' }
 )

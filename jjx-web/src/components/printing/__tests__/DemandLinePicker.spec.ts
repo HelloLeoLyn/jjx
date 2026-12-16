@@ -13,7 +13,7 @@ vi.mock('element-plus', async (original) => ({
   ElMessage: mocks.message,
 }))
 
-const line = (lineId: number, colorNo: string, remainingGrams: number) => ({
+const line = (lineId: number, colorNo: string, mixableGrams: number, plannedGrams = 0) => ({
   lineId,
   demandId: lineId,
   demandNo: `INK-DEMAND-2612-000${lineId}`,
@@ -21,9 +21,11 @@ const line = (lineId: number, colorNo: string, remainingGrams: number) => ({
   sourceNo: '',
   status: 'OPEN',
   colorNo,
-  demandGrams: remainingGrams + 2,
+  demandGrams: mixableGrams + plannedGrams + 2,
   postedGrams: 2,
-  remainingGrams,
+  plannedGrams,
+  remainingGrams: mixableGrams + plannedGrams,
+  mixableGrams,
 })
 const rows = [line(1, 'C1', 8), line(2, 'C1', 4), line(3, 'C2', 6)]
 const wrappers: ReturnType<typeof shallowMount>[] = []
@@ -57,7 +59,7 @@ beforeEach(() => {
 afterEach(() => wrappers.splice(0).forEach((w) => w.unmount()))
 
 describe('共用消耗需求选择器（按色号分组）', () => {
-  it('候选只取 openLines；按色号分组并展示行数、未领用合计与全部展开', async () => {
+  it('候选只取 openLines；按色号分组并展示行数、可调配余量合计与全部展开', async () => {
     const w = render()
     await flushPromises()
     const s = state(w)
@@ -77,7 +79,7 @@ describe('共用消耗需求选择器（按色号分组）', () => {
     expect(w.findAll('.picker-group')).toHaveLength(2)
     expect(w.text()).toContain('C1')
     expect(w.text()).toContain('2 行')
-    expect(w.text()).toContain('未领用合计 12.000 g')
+    expect(w.text()).toContain('可调配余量合计 12.000 g')
   })
 
   it('色号分组按归一化大写合并', async () => {
@@ -276,4 +278,47 @@ describe('共用消耗需求选择器（按色号分组）', () => {
     expect(s.searchKeyword).toBe('')
     expect(s.groups.map((group: any) => group.colorNo)).toEqual(['C1', 'C2'])
   })
+  it('已调配待领用占满的行置灰不可选，组选跳过且组头合计只算可调配余量', async () => {
+    mocks.openLines.mockResolvedValue({ data: [line(1, 'C1', 0, 4), line(2, 'C1', 5)] })
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    expect(s.isDisabled(s.rows[0])).toBe(true)
+    expect(s.isDisabled(s.rows[1])).toBe(false)
+    expect(s.groups[0].totalGrams).toBe(5)
+    expect(s.groups[0].selectableCount).toBe(1)
+    s.toggle(s.rows[0])
+    expect(s.selectedIds).toEqual([])
+    s.toggleGroup(s.groups[0])
+    await nextTick()
+    expect(s.selectedIds).toEqual([2])
+    expect(s.groups[0].allSelected).toBe(true)
+    expect(s.suggestedGrams).toBe(5)
+  })
+
+  it('整组可调配余量均为0时组头禁用，逐行/组选都跳过', async () => {
+    mocks.openLines.mockResolvedValue({ data: [line(1, 'C1', 0, 3), line(2, 'C1', 0, 2)] })
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    expect(s.groups[0].disabled).toBe(true)
+    expect(s.groups[0].totalGrams).toBe(0)
+    expect(s.groups[0].selectableCount).toBe(0)
+    s.toggleGroup(s.groups[0])
+    s.toggle(s.rows[0])
+    expect(s.selectedIds).toEqual([])
+  })
+
+  it('single 模式仍禁选可调配余量<=0 的行', async () => {
+    mocks.openLines.mockResolvedValue({ data: [line(1, 'C1', 0, 4), line(2, 'C1', 3)] })
+    const w = render({ single: true })
+    await flushPromises()
+    const s = state(w)
+    s.toggle(s.rows[0])
+    expect(s.isDisabled(s.rows[0])).toBe(true)
+    expect(s.selectedIds).toEqual([])
+    s.toggle(s.rows[1])
+    expect(s.selectedIds).toEqual([2])
+  })
+
 })

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import java.math.BigDecimal;
@@ -33,7 +34,8 @@ class InkDemandMysqlTest {
         if(!Files.exists(migrationFile))migrationFile=root.resolve("jjx-docs/sql/migrations/applied/505_ink_demand.sql");
         String migration=Files.readString(migrationFile);
         var blocks=Pattern.compile("CREATE TABLE IF NOT EXISTS ink_demand[^;]+;",Pattern.DOTALL).matcher(migration);int count=0;
-        while(blocks.find()){String ddl=blocks.group().replace("CREATE TABLE IF NOT EXISTS","CREATE TEMPORARY TABLE").replaceAll("(?m)^\\s*CONSTRAINT fk_[^\\n]*\\n","");f.jdbc.execute(ddl);count++;}assertEquals(4,count);
+        // 530 放宽分配状态 CHECK：本测试只建临时表，按新约束允许 RELEASED。
+        while(blocks.find()){String ddl=blocks.group().replace("CREATE TABLE IF NOT EXISTS","CREATE TEMPORARY TABLE").replace("'PLANNED','POSTED'","'PLANNED','POSTED','RELEASED'").replaceAll("(?m)^\\s*CONSTRAINT fk_[^\\n]*\\n","");f.jdbc.execute(ddl);count++;}assertEquals(4,count);
         f.jdbc.execute("CREATE TEMPORARY TABLE production_order(order_id BIGINT PRIMARY KEY,order_no VARCHAR(64),order_type VARCHAR(24),order_status INT,work_spec_version_id BIGINT)");
         f.jdbc.update("INSERT INTO production_order VALUES(11,'WO11','WORK_ORDER',0,7),(12,'WO12','WORK_ORDER',0,8)");
         f.jdbc.execute("CREATE TEMPORARY TABLE product_work_spec_item(spec_version_id BIGINT,resource_type VARCHAR(32),snapshot_json JSON)");
@@ -46,6 +48,7 @@ class InkDemandMysqlTest {
         when(sequences.generateBusinessNumberByType(anyString(),anyString(),anyString(),anyInt(),anyLong()))
                 .thenAnswer(call->"INK-DEMAND-"+LocalDate.now().format(DateTimeFormatter.ofPattern("yyMM"))+"-"+String.format("%04d",seq.incrementAndGet()));
         service=new InkDemandService(new InkDemandRepository(f.jdbc),query,new InkLedgerQuery(f.jdbc),ledger,f.service,sequences,f.jdbc,f.json);listener=new InkDemandLifecycle(service);
+        ReflectionTestUtils.setField(f.service,"demandRepository",new InkDemandRepository(f.jdbc));
         f.ledger.setDemandEvents(event->{if(event instanceof InkDemandEvents.InboundPosted inbound)listener.inbound(inbound);});
     }
     @AfterEach void close(){if(f!=null)f.close();}
@@ -80,6 +83,12 @@ class InkDemandMysqlTest {
     long lineOf(long demandId){return f.jdbc.queryForObject("SELECT line_id FROM ink_demand_line WHERE demand_id=?",Long.class,demandId);}
     String statusOf(long demandId){return Objects.toString(query.detail(demandId).get("status"),"");}
     int count(String sql,Object... args){Integer value=f.jdbc.queryForObject(sql,Integer.class,args);return value==null?0:value;}
+    Map<String,Object> openLine(long lineId){return query.openLines("C1").stream().filter(r->number(r,"lineId")==lineId).findFirst().orElse(null);}
+    void cancelBatch(long batchId,String reason){run(()->f.service.cancel(batchId,new InkBatchCommands.Cancel(reason)));}
+    void voidBatch(long batchId,String tank,BigDecimal grams){
+        int revision=f.query.detail(batchId).path("revision").asInt();
+        run(()->f.service.update(batchId,new InkBatchCommands.Save(tank,"C1","#000000","","",null,null,null,null,null,"溶剂","测试员",LocalDate.of(2026,12,2),grams,InkBatchStatus.VOID,revision,"报废测试",List.of(new InkBatchCommands.Material(null,"原料一",grams)))));
+    }
 
     @Test void frozenOrderColorsAreAuthoritativeAndUnregisteredOrCancelledOrdersAreRejected() {
         assertEquals(Set.of("C1"),query.orderColors(11));var d=demand(Nature.CONSUME,Source.PRODUCTION_ORDER,BigDecimal.TEN);
@@ -277,4 +286,118 @@ class InkDemandMysqlTest {
         assertEquals(1,query.openLines("C1").size());
         assertThrows(BusinessException.class,()->run(()->service.mixPlan(new MixPlan(List.of(line(b))))));
     }
+    // ===== dev-20261216-023：已调配待领用 / 可调配余量 / 撤销报废释放 =====
+    @Test void mixedLineCountsPlannedAndCannotBeMixedAgain() {
+        var d=demand(Nature.CONSUME,Source.MANUAL,new BigDecimal("10"));long line=line(d);
+        var before=openLine(line);
+        assertNotNull(before);
+        assertEquals(0,decimal(before,"plannedGrams").signum());
+        assertEquals(0,new BigDecimal("10").compareTo(decimal(before,"mixableGrams")));
+        var mixed=mix("T2","10",List.of(line));
+        long batch=((Number)mixed.get("batchId")).longValue();
+        assertEquals(1,count("SELECT COUNT(*) FROM ink_demand_allocation WHERE line_id=? AND batch_id=? AND status='PLANNED'",line,batch));
+        var after=openLine(line);
+        assertNotNull(after);
+        assertEquals(0,new BigDecimal("10").compareTo(decimal(after,"plannedGrams")));
+        assertEquals(0,decimal(after,"mixableGrams").signum());
+        assertEquals(0,new BigDecimal("10").compareTo(decimal(after,"remainingGrams")));
+        var error=assertThrows(BusinessException.class,()->mix("T3","2",List.of(line)));
+        assertTrue(error.getMessage().contains("已调配待领用"),error.getMessage());
+        assertThrows(BusinessException.class,()->run(()->service.mixPlan(new MixPlan(List.of(line)))));
+        assertEquals(1,count("SELECT COUNT(*) FROM ink_batch"));
+        assertEquals(1,count("SELECT COUNT(*) FROM ink_demand_allocation"));
+    }
+
+    @Test void partialMixLeavesMixableForTopUpThenBlocksAtFull() {
+        var d=demand(Nature.CONSUME,Source.MANUAL,new BigDecimal("10"));long line=line(d);
+        mix("T2","4",List.of(line));
+        var partial=openLine(line);
+        assertNotNull(partial);
+        assertEquals(0,new BigDecimal("4").compareTo(decimal(partial,"plannedGrams")));
+        assertEquals(0,new BigDecimal("6").compareTo(decimal(partial,"mixableGrams")));
+        mix("T3","6",List.of(line));
+        var full=openLine(line);
+        assertNotNull(full);
+        assertEquals(0,new BigDecimal("10").compareTo(decimal(full,"plannedGrams")));
+        assertEquals(0,decimal(full,"mixableGrams").signum());
+        assertThrows(BusinessException.class,()->mix("T4","1",List.of(line)));
+        assertEquals(2,count("SELECT COUNT(*) FROM ink_demand_allocation WHERE line_id=? AND status='PLANNED'",line));
+    }
+
+    @Test void plannedFromVoidOrCancelledBatchIsNotCountedAsMixable() {
+        var d=demand(Nature.CONSUME,Source.MANUAL,new BigDecimal("10"));long line=line(d);
+        long batch=((Number)mix("T2","10",List.of(line)).get("batchId")).longValue();
+        f.jdbc.update("UPDATE ink_batch SET status='VOID' WHERE batch_id=?",batch);
+        var voided=openLine(line);
+        assertNotNull(voided);
+        assertEquals(0,decimal(voided,"plannedGrams").signum());
+        assertEquals(0,new BigDecimal("10").compareTo(decimal(voided,"mixableGrams")));
+        f.jdbc.update("UPDATE ink_batch SET status='CANCELLED' WHERE batch_id=?",batch);
+        var cancelled=openLine(line);
+        assertNotNull(cancelled);
+        assertEquals(0,decimal(cancelled,"plannedGrams").signum());
+        assertEquals(0,new BigDecimal("10").compareTo(decimal(cancelled,"mixableGrams")));
+    }
+
+    @Test void cancellingBatchReleasesPlannedAllocationAndAllowsRemix() {
+        var d=demand(Nature.CONSUME,Source.MANUAL,new BigDecimal("10"));long line=line(d);
+        long batch=((Number)mix("T2","10",List.of(line)).get("batchId")).longValue();
+        cancelBatch(batch,"撤销调配");
+        assertEquals("RELEASED",f.jdbc.queryForObject("SELECT status FROM ink_demand_allocation WHERE line_id=? AND batch_id=?",String.class,line,batch));
+        var after=openLine(line);
+        assertNotNull(after);
+        assertEquals(0,decimal(after,"plannedGrams").signum());
+        assertEquals(0,new BigDecimal("10").compareTo(decimal(after,"mixableGrams")));
+        cancelBatch(batch,"再次撤销"); // 重复撤销幂等
+        assertEquals("RELEASED",f.jdbc.queryForObject("SELECT status FROM ink_demand_allocation WHERE line_id=? AND batch_id=?",String.class,line,batch));
+        var remixed=mix("T3","10",List.of(line));
+        long next=((Number)remixed.get("batchId")).longValue();
+        assertTrue(next!=batch);
+        assertEquals("PLANNED",f.jdbc.queryForObject("SELECT status FROM ink_demand_allocation WHERE line_id=? AND batch_id=?",String.class,line,next));
+        assertEquals(2,count("SELECT COUNT(*) FROM ink_batch"));
+    }
+
+    @Test void usageBackfillReducesPlannedAndIncreasesPostedInOpenLines() {
+        var d=demand(Nature.CONSUME,Source.PRODUCTION_ORDER,new BigDecimal("10"));long line=line(d);
+        long batch=((Number)mix("T2","10",List.of(line)).get("batchId")).longValue();
+        String usage=key();
+        action(()->f.ledger.writeOutbound(batch,11,"WO11",usage,new BigDecimal("4"),"领用","ink-test"));
+        run(()->service.usageRecorded(11,batch,usage,new BigDecimal("4")));
+        var after=openLine(line);
+        assertNotNull(after);
+        assertEquals(0,new BigDecimal("4").compareTo(decimal(after,"postedGrams")));
+        assertEquals(0,new BigDecimal("6").compareTo(decimal(after,"plannedGrams")));
+        assertEquals(0,decimal(after,"mixableGrams").signum());
+        assertEquals(0,new BigDecimal("6").compareTo(decimal(after,"remainingGrams")));
+    }
+
+    @Test void voidingBatchReleasesOnlyPlannedAndKeepsPostedAllocation() {
+        var d=demand(Nature.CONSUME,Source.PRODUCTION_ORDER,new BigDecimal("10"));long line=line(d);
+        long batch=((Number)mix("T2","10",List.of(line)).get("batchId")).longValue();
+        String usage=key();
+        action(()->f.ledger.writeOutbound(batch,11,"WO11",usage,new BigDecimal("4"),"领用","ink-test"));
+        run(()->service.usageRecorded(11,batch,usage,new BigDecimal("4")));
+        assertEquals(1,count("SELECT COUNT(*) FROM ink_demand_allocation WHERE line_id=? AND batch_id=? AND status='POSTED'",line,batch));
+        assertEquals(0,new BigDecimal("6").compareTo(f.jdbc.queryForObject("SELECT COALESCE(SUM(grams),0) FROM ink_demand_allocation WHERE line_id=? AND batch_id=? AND status='PLANNED'",BigDecimal.class,line,batch)));
+        var before=openLine(line);
+        assertNotNull(before);
+        assertEquals(0,new BigDecimal("4").compareTo(decimal(before,"postedGrams")));
+        assertEquals(0,new BigDecimal("6").compareTo(decimal(before,"plannedGrams")));
+        assertEquals(0,decimal(before,"mixableGrams").signum());
+        voidBatch(batch,"T2",new BigDecimal("10"));
+        assertEquals(1,count("SELECT COUNT(*) FROM ink_demand_allocation WHERE line_id=? AND batch_id=? AND status='POSTED'",line,batch));
+        assertEquals(0,count("SELECT COUNT(*) FROM ink_demand_allocation WHERE line_id=? AND batch_id=? AND status='PLANNED'",line,batch));
+        assertEquals(1,count("SELECT COUNT(*) FROM ink_demand_allocation WHERE line_id=? AND batch_id=? AND status='RELEASED'",line,batch));
+        var after=openLine(line);
+        assertNotNull(after);
+        assertEquals(0,new BigDecimal("4").compareTo(decimal(after,"postedGrams")));
+        assertEquals(0,decimal(after,"plannedGrams").signum());
+        assertEquals(0,new BigDecimal("6").compareTo(decimal(after,"mixableGrams")));
+        voidBatch(batch,"T2",new BigDecimal("10")); // 重复报废幂等
+        assertEquals(1,count("SELECT COUNT(*) FROM ink_demand_allocation WHERE line_id=? AND batch_id=? AND status='RELEASED'",line,batch));
+        var remixed=mix("T3","6",List.of(line));
+        long next=((Number)remixed.get("batchId")).longValue();
+        assertEquals("PLANNED",f.jdbc.queryForObject("SELECT status FROM ink_demand_allocation WHERE line_id=? AND batch_id=?",String.class,line,next));
+    }
+
 }

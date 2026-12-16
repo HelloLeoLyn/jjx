@@ -64,6 +64,10 @@ public class InkDemandRepository {
     public void post(long allocation,long ledger) {jdbc.update("UPDATE ink_demand_allocation SET ledger_id=?,status=?,posted_time=NOW(3) WHERE allocation_id=? AND status=?",ledger,InkDemandCommands.AllocationStatus.POSTED.name(),allocation,InkDemandCommands.AllocationStatus.PLANNED.name());}
     /** 聚合内按行FK加载并固定需求ID锁序，避免两罐入库同时锁多单时逆序。 */
     public List<Map<String,Object>> pending(long batch) {return jdbc.queryForList("SELECT a.allocation_id,a.line_id,a.grams FROM ink_demand_allocation a JOIN ink_demand_line l ON l.line_id=a.line_id WHERE a.batch_id=? AND a.status=? ORDER BY l.demand_id,a.allocation_id",batch,InkDemandCommands.AllocationStatus.PLANNED.name());}
+    /** 调配单撤销/报废：只释放该批次未领用的 PLANNED 分配（不碰 POSTED）；重复调用幂等。 */
+    public int releasePlanned(long batch) {
+        return jdbc.update("UPDATE ink_demand_allocation SET status=? WHERE batch_id=? AND status=?",InkDemandCommands.AllocationStatus.RELEASED.name(),batch,InkDemandCommands.AllocationStatus.PLANNED.name());
+    }
     public void status(long demand,InkDemandCommands.Status status) {jdbc.update("UPDATE ink_demand SET status=?,update_by=?,update_time=NOW(3) WHERE demand_id=? AND status<>?",status.name(),actor(),demand,InkDemandCommands.Status.CLOSED.name());}
     public void close(long demand,String reason,String actor) {
         jdbc.update("UPDATE ink_demand SET status=?,close_reason=?,update_by=?,update_time=NOW(3) WHERE demand_id=? AND status<>?",InkDemandCommands.Status.CLOSED.name(),reason,actor,demand,InkDemandCommands.Status.CLOSED.name());

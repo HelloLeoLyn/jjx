@@ -72,7 +72,12 @@ export interface InkOpenLine {
   colorNo: string
   demandGrams: number
   postedGrams: number
+  /** 已调配待领用：status=PLANNED 且对应调配批次非 VOID/CANCELLED 的分配克数合计。 */
+  plannedGrams: number
+  /** 未领用：需求 − 已领用（保留原字段语义）。 */
   remainingGrams: number
+  /** 可调配余量：需求 − 已领用 − 已调配待领用（不小于 0）。 */
+  mixableGrams: number
 }
 /** 共用需求选择器（dev-20261213-022）的选定结果：色号、行ID、建议克数与参与行。 */
 export interface DemandLineSelection {

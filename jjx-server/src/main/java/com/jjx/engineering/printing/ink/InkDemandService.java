@@ -118,7 +118,7 @@ public class InkDemandService {
 
     /**
      * 合并调墨：调用调配单创建入口（唯一入库凭据，只生成一张调配单/一次入库），
-     * 同一事务内按参与需求行的未领用量写 PLANNED 分配。requestId 重放直接返回原批次。
+     * 同一事务内按参与需求行的可调配余量写 PLANNED 分配。requestId 重放直接返回原批次。
      */
     public Map<String,Object> mixCreate(MixCreate input) {
         require(input!=null&&input.batch()!=null&&input.mix()!=null,"缺少合并调墨内容");
@@ -138,7 +138,7 @@ public class InkDemandService {
         BigDecimal planned=BigDecimal.ZERO,capacity=inbound;
         for(var line:plan.lines()) {
             if(capacity.signum()<=0)break;
-            BigDecimal take=decimal(line,"remainingGrams").min(capacity);
+            BigDecimal take=decimal(line,"mixableGrams").min(capacity);
             if(take.signum()<=0)continue;
             repository.allocate(number(line,"lineId"),batchId,null,take,key+":"+number(line,"lineId"));
             planned=planned.add(take);capacity=capacity.subtract(take);
@@ -193,7 +193,7 @@ public class InkDemandService {
         return result;
     }
 
-    /** 合并计划：锁住参与需求头（按ID升序），校验同色号/消耗/未关闭/工单未取消，并汇总未领用量。 */
+    /** 合并计划：锁住参与需求头（按ID升序），校验同色号/消耗/未关闭/工单未取消，并汇总可调配余量。 */
     private record Plan(String colorNo,BigDecimal grams,List<Map<String,Object>> lines) {}
     private Plan plan(List<Long> raw) {
         require(raw!=null&&!raw.isEmpty()&&raw.size()<=100,"请勾选1至100条消耗需求行");
@@ -213,14 +213,16 @@ public class InkDemandService {
             String status=Objects.toString(head.get("status"),"");
             require(Status.OPEN.name().equals(status)||Status.PARTIAL.name().equals(status),"只有待处理/部分满足的消耗需求可以合并调墨");
             if(Source.PRODUCTION_ORDER.name().equals(head.get("source_type")))require(!cancelled(repository.order(number(head,"source_id"))),"工单已取消，不能合并调墨");
-            BigDecimal demand=decimal(row,"demand_grams"),done=query.posted(lineId);
+            BigDecimal demand=decimal(row,"demand_grams"),done=query.posted(lineId),planned=query.planned(lineId);
             BigDecimal remaining=demand.subtract(done).max(BigDecimal.ZERO);
-            require(remaining.signum()>0,"需求行 "+head.get("demand_no")+" 已无未领用量");
-            total=total.add(remaining);
+            BigDecimal mixable=remaining.subtract(planned).max(BigDecimal.ZERO);
+            require(mixable.signum()>0,"需求行 "+head.get("demand_no")+" 无可调配余量"+(planned.signum()>0?"：已调配待领用 "+plain(planned)+" g 已占满需求余量":""));
+            total=total.add(mixable);
             var item=new LinkedHashMap<String,Object>();
             item.put("lineId",lineId);item.put("demandId",demandId);item.put("demandNo",head.get("demand_no"));
             item.put("sourceNo",head.get("source_no"));item.put("colorNo",lineColor);
-            item.put("demandGrams",demand);item.put("postedGrams",done);item.put("remainingGrams",remaining);
+            item.put("demandGrams",demand);item.put("postedGrams",done);item.put("plannedGrams",planned);
+            item.put("remainingGrams",remaining);item.put("mixableGrams",mixable);
             planLines.add(item);
         }
         return new Plan(color,total,planLines);

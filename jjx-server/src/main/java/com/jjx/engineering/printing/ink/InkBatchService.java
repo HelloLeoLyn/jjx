@@ -7,6 +7,7 @@ import com.jjx.common.exception.BusinessException;
 import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.system.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -28,6 +29,9 @@ public class InkBatchService {
     private final InkLedgerService ledger;
     /** dev-20261216-008：调配保存自动扣原料（WH-RAW / INK / 克）；同一事务内生成原料出库单并走出库确认。 */
     private final InkRawStockService rawStock;
+    /** dev-20261216-023：撤销/报废时释放该批次未领用的 PLANNED 分配；直连需求仓库避免与 InkDemandService 循环依赖。 */
+    @Autowired
+    private InkDemandRepository demandRepository;
 
     public static String color(String value) {return value==null?"":value.trim().toUpperCase(Locale.ROOT);}
 
@@ -68,7 +72,7 @@ public class InkBatchService {
         if(input==null) throw new BusinessException("调配内容不能为空");
         var before=repository.lock(id);
         // 011：重复报废幂等——已报废再提交报废直接返回当前记录，不重复写 WRITE_OFF。
-        if(before.status()==InkBatchStatus.VOID&&input.status()==InkBatchStatus.VOID) return query.detail(id);
+        if(before.status()==InkBatchStatus.VOID&&input.status()==InkBatchStatus.VOID) {releaseDemandAllocations(id);return query.detail(id);}
         if(before.status()==InkBatchStatus.VOID) throw new BusinessException("已报废调配记录不能修改，请另建新调配记录");
         if(before.status()==InkBatchStatus.CANCELLED) throw new BusinessException("已撤销调配记录不能修改，请另建新调配记录");
         // 011：撤销必须走专用入口，需要红冲原料出库/油墨入库并置 CANCELLED，不能从编辑入口直改状态。
@@ -97,8 +101,11 @@ public class InkBatchService {
             String actor=SecurityUtils.getUsername();
             repository.update(before,value,actor);
             // 007：剩余量只由账本驱动——作废写 WRITE_OFF 清零；配方/色号纠错走红冲+新入库。
-            if(InkBatchStatus.VOID.name().equals(value.path("status").asText())) ledger.writeOff(id,actor,input.reason());
-            else if(previousTotal.compareTo(nextTotal)!=0||!previousColor.equals(nextColor))
+            if(InkBatchStatus.VOID.name().equals(value.path("status").asText())) {
+                ledger.writeOff(id,actor,input.reason());
+                // dev-20261216-023：报废释放该批次未领用的 PLANNED 分配（同一事务、幂等，只改 PLANNED）。
+                releaseDemandAllocations(id);
+            } else if(previousTotal.compareTo(nextTotal)!=0||!previousColor.equals(nextColor))
                 ledger.correctInbound(id,nextColor,nextTotal,input.reason(),actor);
             return query.detail(id);
         } catch(DuplicateKeyException error) {
@@ -117,7 +124,7 @@ public class InkBatchService {
     @Transactional(rollbackFor=Exception.class)
     public ObjectNode cancel(long id,InkBatchCommands.Cancel input) {
         var before=repository.lock(id);
-        if(before.status()==InkBatchStatus.CANCELLED) return query.detail(id);
+        if(before.status()==InkBatchStatus.CANCELLED) {releaseDemandAllocations(id);return query.detail(id);}
         if(input==null||input.reason()==null||input.reason().isBlank()||input.reason().trim().length()>300)
             throw new BusinessException("请填写撤销原因且不能超过300字");
         String reason=input.reason().trim();
@@ -133,9 +140,16 @@ public class InkBatchService {
         next.put("remainingGrams",BigDecimal.ZERO);
         audit(next,before.content(),reason);
         repository.cancel(before,next,SecurityUtils.getUsername());
+        // 需求侧：释放该批次未领用的 PLANNED 分配（同一事务、幂等，只改 PLANNED）。
+        releaseDemandAllocations(id);
         // 库存侧：红冲原料出库并退回原批次/库位；失败由外层事务整体回滚。
         rawStock.reverse(id,reason);
         return query.detail(id);
+    }
+
+    /** 调配单撤销/报废时释放该批次未领用的 PLANNED 需求分配；同一事务、幂等，不碰 POSTED。 */
+    private void releaseDemandAllocations(long batchId) {
+        if(demandRepository!=null) demandRepository.releasePlanned(batchId);
     }
 
     /** 新建调配的表单归一（测试入口），等价于 create 模式。 */

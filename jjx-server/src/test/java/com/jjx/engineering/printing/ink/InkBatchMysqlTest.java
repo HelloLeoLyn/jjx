@@ -7,6 +7,7 @@ import com.jjx.system.utils.SecurityUtils;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import java.sql.DriverManager;
 import java.math.BigDecimal;
@@ -47,6 +48,7 @@ class InkBatchMysqlTest {
         ledger=new InkLedgerService(new InkLedgerRepository(jdbc),new InkBatchRepository(jdbc,json));
         // 008：本类聚焦油墨账本语义；自动扣原料的联动由 InkRawDeductionMysqlTest 覆盖。
         service=new InkBatchService(new InkBatchRepository(jdbc,json),query,json,sequences,ledger,mock(InkRawStockService.class));
+        ReflectionTestUtils.setField(service,"demandRepository",mock(InkDemandRepository.class));
         security=mockStatic(SecurityUtils.class);security.when(SecurityUtils::getUsername).thenReturn("ink-test");
         security.when(()->SecurityUtils.hasPermission("ink:view")).thenReturn(true);
     }

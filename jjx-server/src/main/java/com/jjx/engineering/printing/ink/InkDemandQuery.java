@@ -67,13 +67,18 @@ public class InkDemandQuery {
         if(colorNo!=null&&!colorNo.isBlank()){where+=" AND l.color_no=?";args.add(ColorCode.normalize(colorNo));}
         var rows=jdbc.queryForList("SELECT l.line_id AS lineId,l.demand_id AS demandId,h.demand_no AS demandNo,h.source_type AS sourceType,h.source_no AS sourceNo,h.status AS status,l.color_no AS colorNo,l.demand_grams AS demandGrams FROM ink_demand_line l JOIN ink_demand h ON h.demand_id=l.demand_id"+where+" ORDER BY h.demand_id,l.line_id",args.toArray());
         if(rows.isEmpty())return rows;
-        var posted=postedByLine(rows.stream().map(r->number(r,"lineId")).toList());
+        var lineIds=rows.stream().map(r->number(r,"lineId")).toList();
+        var posted=postedByLine(lineIds);
+        var planned=plannedByLine(lineIds);
         var open=new ArrayList<Map<String,Object>>();
         for(var row:rows) {
-            BigDecimal done=posted.getOrDefault(number(row,"lineId"),BigDecimal.ZERO);
+            long lineId=number(row,"lineId");
+            BigDecimal done=posted.getOrDefault(lineId,BigDecimal.ZERO);
+            BigDecimal held=planned.getOrDefault(lineId,BigDecimal.ZERO);
             BigDecimal remaining=decimal(row,"demandGrams").subtract(done).max(BigDecimal.ZERO);
             if(remaining.signum()<=0)continue;
-            row.put("postedGrams",done);row.put("remainingGrams",remaining);open.add(row);
+            BigDecimal mixable=remaining.subtract(held).max(BigDecimal.ZERO);
+            row.put("postedGrams",done);row.put("plannedGrams",held);row.put("remainingGrams",remaining);row.put("mixableGrams",mixable);open.add(row);
         }
         return open;
     }
@@ -81,6 +86,31 @@ public class InkDemandQuery {
     /** 009：需求行有效已领用量（已过账且未被红冲），写路径回填与页面剩余量共用。 */
     public BigDecimal posted(long lineId) {
         return postedByLine(List.of(lineId)).getOrDefault(lineId,BigDecimal.ZERO);
+    }
+
+    /** 已调配待领用量：PLANNED 且对应 ink_batch 非 VOID/CANCELLED 的分配克数合计；合并预检与页面共用。 */
+    public BigDecimal planned(long lineId) {
+        return plannedByLine(List.of(lineId)).getOrDefault(lineId,BigDecimal.ZERO);
+    }
+
+    /** 读模型：分配表按行ID批量IN，批次状态单表批量IN；不跨聚合JOIN。 */
+    private Map<Long,BigDecimal> plannedByLine(List<Long> lineIds) {
+        Map<Long,BigDecimal> result=new HashMap<>();
+        if(lineIds==null||lineIds.isEmpty())return result;
+        var args=new ArrayList<Object>();args.add(AllocationStatus.PLANNED.name());args.addAll(lineIds);
+        var allocations=jdbc.queryForList("SELECT line_id AS lineId,batch_id AS batchId,grams FROM ink_demand_allocation WHERE status=? AND line_id IN ("+marks(lineIds.size())+")",args.toArray());
+        if(allocations.isEmpty())return result;
+        var batchIds=allocations.stream().map(r->number(r,"batchId")).distinct().toList();
+        Set<Long> valid=new HashSet<>();
+        for(var row:jdbc.queryForList("SELECT batch_id AS batchId,status FROM ink_batch WHERE batch_id IN ("+marks(batchIds.size())+")",batchIds.toArray())) {
+            String status=Objects.toString(row.get("status"),"");
+            if(!InkBatchStatus.VOID.name().equals(status)&&!InkBatchStatus.CANCELLED.name().equals(status))valid.add(number(row,"batchId"));
+        }
+        for(var row:allocations) {
+            if(!valid.contains(number(row,"batchId")))continue;
+            result.merge(number(row,"lineId"),decimal(row,"grams"),BigDecimal::add);
+        }
+        return result;
     }
 
     /** 读模型：分配表按行ID批量IN，流水ID批量IN查红冲关系；不跨聚合JOIN。 */

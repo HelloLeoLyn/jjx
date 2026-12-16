@@ -6,7 +6,7 @@
     :close-on-click-modal="false"
   >
     <el-alert
-      title="勾选同一色号的消耗需求行，按未领用量汇总建议克数；提交后只生成一张调配单/一次入库。"
+      title="勾选同一色号的消耗需求行，按可调配余量汇总建议克数；提交后只生成一张调配单/一次入库。"
       type="info"
       :closable="false"
     />
@@ -50,7 +50,7 @@
           />
           <el-tag type="info" effect="plain">{{ group.colorNo }}</el-tag>
           <span class="picker-group-count">{{ group.rows.length }} 行</span>
-          <span class="picker-group-total">未领用合计 {{ group.totalGrams.toFixed(3) }} g</span>
+          <span class="picker-group-total">可调配余量合计 {{ group.totalGrams.toFixed(3) }} g</span>
         </div>
         <el-table
           v-if="isExpanded(group.colorNo)"
@@ -75,7 +75,8 @@
           </el-table-column>
           <el-table-column prop="demandGrams" label="需求(g)" width="110" />
           <el-table-column prop="postedGrams" label="已领用(g)" width="110" />
-          <el-table-column prop="remainingGrams" label="未领用(g)" width="110" />
+          <el-table-column prop="plannedGrams" label="已调配待领用(g)" width="130" />
+          <el-table-column prop="mixableGrams" label="可调配余量(g)" width="130" />
         </el-table>
       </section>
       <p v-if="!groups.length" class="picker-empty">暂无匹配的消耗需求行</p>
@@ -96,7 +97,8 @@
 <script setup lang="ts">
 /**
  * 共用消耗需求选择器（dev-20261213-022；dev-20261216-012 按色号分组/折叠 + 搜索）。
- * 候选只来自 inkDemandApi.openLines(colorNo?)；只能选同一色号，异色行置灰，混入异色行自动剔除并只提示一次。
+ * 候选只来自 inkDemandApi.openLines(colorNo?)；只能选同一色号，异色行置灰，混入异色行自动剔除并只提示一次；
+ * 已调配待领用占满（可调配余量<=0）的行置灰不可勾选，组选/全选也会跳过。
  * 分组按色号（归一化大写）聚合；组头勾选三态、可折叠，搜索只过滤展示、不改已选集合。
  * 输出 { colorNo, lineIds, suggestedGrams, lines }：需求页用它跳转合并调墨，调配页用它回填色号并走 mixCreate。
  */
@@ -116,6 +118,7 @@ interface InkColorGroup {
   rows: InkOpenLine[]
   totalGrams: number
   selectedCount: number
+  selectableCount: number
   allSelected: boolean
   indeterminate: boolean
   disabled: boolean
@@ -154,7 +157,7 @@ const selectedRows = computed(() =>
 )
 const suggestedGrams = computed(() =>
   Number(
-    selectedRows.value.reduce((sum, row) => sum + Number(row.remainingGrams || 0), 0).toFixed(3)
+    selectedRows.value.reduce((sum, row) => sum + Number(row.mixableGrams || 0), 0).toFixed(3)
   )
 )
 const suggestedText = computed(() => suggestedGrams.value.toFixed(3))
@@ -185,18 +188,26 @@ const groups = computed<InkColorGroup[]>(() => {
     else colors.set(color, [row])
   }
   return [...colors.entries()].map(([colorNo, groupRows]) => {
+    const selectableRows = groupRows.filter(canPick)
     const selectedCount = groupRows.filter((row) => selectedIds.value.includes(row.lineId)).length
-    const allSelectedInGroup = groupRows.length > 0 && selectedCount === groupRows.length
+    const allSelectedInGroup =
+      selectableRows.length > 0 &&
+      selectableRows.every((row) => selectedIds.value.includes(row.lineId))
     return {
       colorNo,
       rows: groupRows,
+      // 组头合计只算可调配余量（可调配<=0 的行贡献 0）。
       totalGrams: Number(
-        groupRows.reduce((sum, row) => sum + Number(row.remainingGrams || 0), 0).toFixed(3)
+        groupRows.reduce((sum, row) => sum + Number(row.mixableGrams || 0), 0).toFixed(3)
       ),
       selectedCount,
+      selectableCount: selectableRows.length,
       allSelected: allSelectedInGroup,
       indeterminate: selectedCount > 0 && !allSelectedInGroup,
-      disabled: props.single || (!!lockedColor.value && lockedColor.value !== colorNo),
+      disabled:
+        props.single ||
+        selectableRows.length === 0 ||
+        (!!lockedColor.value && lockedColor.value !== colorNo),
     }
   })
 })
@@ -204,8 +215,13 @@ const groups = computed<InkColorGroup[]>(() => {
 function isSelected(row: InkOpenLine) {
   return selectedIds.value.includes(row.lineId)
 }
-/** 异色行置灰：一旦锁定色号（或由父级传入色号），其它色号不可勾选。 */
+/** 可调配余量<=0（已调配待领用已占满或已领满）的行不可再参与合并调墨。 */
+function canPick(row: InkOpenLine) {
+  return Number(row.mixableGrams || 0) > 0
+}
+/** 异色行置灰：一旦锁定色号（或由父级传入色号），其它色号不可勾选；无可调配余量的行恒不可选。 */
 function isDisabled(row: InkOpenLine) {
+  if (!canPick(row)) return true
   // 单选模式允许直接改选任意色号的一行，不受已选色号限制。
   if (props.single) return false
   return !!lockedColor.value && normalize(row.colorNo) !== normalize(lockedColor.value)
@@ -233,7 +249,7 @@ function applySelection(candidates: InkOpenLine[]) {
   const kept: InkOpenLine[] = []
   let dropped = 0
   for (const row of candidates) {
-    if (!known.has(row.lineId)) continue
+    if (!known.has(row.lineId) || !canPick(row)) continue
     if (color && normalize(row.colorNo) !== color) {
       dropped++
       continue
@@ -266,14 +282,15 @@ function toggleGroup(group: InkColorGroup) {
     return
   }
   lockedColor.value = group.colorNo
-  applySelection([...selectedRows.value, ...group.rows])
+  // 组选跳过可调配余量<=0 的行，只把可调配行加入已选集合。
+  applySelection([...selectedRows.value, ...group.rows.filter(canPick)])
 }
 /** 兼容旧表头全选语义：只选当前锁定色号（未锁定时取第一行色号）。 */
 function toggleAll() {
   if (props.single || loading.value) return
   const color = normalize(lockedColor.value || rows.value[0]?.colorNo)
   if (!color) return
-  const same = rows.value.filter((row) => normalize(row.colorNo) === color)
+  const same = rows.value.filter((row) => normalize(row.colorNo) === color && canPick(row))
   if (same.length && same.every((row) => isSelected(row))) {
     applySelection(selectedRows.value.filter((row) => normalize(row.colorNo) !== color))
     return
@@ -290,8 +307,8 @@ async function load() {
     const result = await inkDemandApi.openLines(color || undefined)
     if (current !== generation) return
     rows.value = result.data || []
-    const kept = selectedRows.value.filter((row) =>
-      rows.value.some((item) => item.lineId === row.lineId)
+    const kept = selectedRows.value.filter(
+      (row) => rows.value.some((item) => item.lineId === row.lineId) && canPick(row)
     )
     selectedIds.value = kept.map((row) => row.lineId)
     lockedColor.value = kept.length ? normalize(kept[0].colorNo) : normalize(props.colorNo)
