@@ -293,7 +293,7 @@ async function save() {
       code,
       group: form.group.trim(),
       hex,
-      book: form.book.trim(),
+      book: form.book?.trim() || '',
       source: form.source?.trim() || 'MANUAL',
     }
     if (editingId.value) await colorArchiveApi.update(editingId.value, input)
