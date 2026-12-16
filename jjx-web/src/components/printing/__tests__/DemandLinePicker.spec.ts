@@ -40,6 +40,7 @@ function render(props: Record<string, unknown> = {}) {
           emits: ['update:modelValue'],
           template: '<section><slot /><slot name="footer" /></section>',
         },
+        ElTag: { template: '<span class="tag"><slot /></span>' },
       },
     },
   })
@@ -55,8 +56,8 @@ beforeEach(() => {
 })
 afterEach(() => wrappers.splice(0).forEach((w) => w.unmount()))
 
-describe('共用消耗需求选择器', () => {
-  it('候选只取 openLines；未传色号时查询全部并在勾选后锁定色号', async () => {
+describe('共用消耗需求选择器（按色号分组）', () => {
+  it('候选只取 openLines；按色号分组并展示行数、未领用合计与全部展开', async () => {
     const w = render()
     await flushPromises()
     const s = state(w)
@@ -64,74 +65,193 @@ describe('共用消耗需求选择器', () => {
     expect(mocks.openLines).toHaveBeenCalledWith(undefined)
     expect(s.rows.map((row: any) => row.lineId)).toEqual([1, 2, 3])
     expect(s.lockedColor).toBe('')
+    expect(
+      s.groups.map((group: any) => [group.colorNo, group.rows.length, group.totalGrams])
+    ).toEqual([
+      ['C1', 2, 12],
+      ['C2', 1, 6],
+    ])
+    expect(s.groups.every((group: any) => !group.allSelected && !group.indeterminate)).toBe(true)
+    expect(s.isExpanded('C1')).toBe(true)
+    expect(s.isExpanded('C2')).toBe(true)
+    expect(w.findAll('.picker-group')).toHaveLength(2)
+    expect(w.text()).toContain('C1')
+    expect(w.text()).toContain('2 行')
+    expect(w.text()).toContain('未领用合计 12.000 g')
   })
 
-  it('表头全选只选当前色号，建议克数按未领用量汇总', async () => {
+  it('色号分组按归一化大写合并', async () => {
+    mocks.openLines.mockResolvedValue({ data: [line(7, ' c1 ', 2), line(8, 'C1', 3)] })
     const w = render()
     await flushPromises()
     const s = state(w)
-    s.toggleAll()
-    expect(s.selectedIds).toEqual([1, 2])
-    expect(s.lockedColor).toBe('C1')
-    expect(s.selectedRows.every((row: any) => row.colorNo === 'C1')).toBe(true)
-    expect(s.suggestedGrams).toBe(12)
-    expect(s.suggestedText).toBe('12.000')
-    expect(s.allSelected).toBe(true)
+    expect(s.groups.map((group: any) => group.colorNo)).toEqual(['C1'])
+    expect(s.groups[0].rows.map((row: any) => row.lineId)).toEqual([7, 8])
+    expect(s.groups[0].totalGrams).toBe(5)
   })
 
-  it('锁定色号后异色行置灰，点击也不能勾选', async () => {
+  it('勾选组头=选该组全部并锁定色号，其他组置灰', async () => {
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    const group = (colorNo: string) => s.groups.find((item: any) => item.colorNo === colorNo)
+    s.toggleGroup(group('C1'))
+    await nextTick()
+    expect(s.selectedIds).toEqual([1, 2])
+    expect(s.lockedColor).toBe('C1')
+    expect(group('C1').allSelected).toBe(true)
+    expect(group('C1').indeterminate).toBe(false)
+    expect(group('C2').disabled).toBe(true)
+    expect(s.isDisabled(s.rows[2])).toBe(true)
+    s.toggle(s.rows[2])
+    s.toggleGroup(group('C2'))
+    expect(s.selectedIds).toEqual([1, 2])
+  })
+
+  it('组内逐行勾选呈半选；撤到 0 解锁后可换组', async () => {
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    const group = (colorNo: string) => s.groups.find((item: any) => item.colorNo === colorNo)
+    s.toggleGroup(group('C1'))
+    s.toggle(s.rows[0])
+    await nextTick()
+    expect(s.selectedIds).toEqual([2])
+    expect(s.lockedColor).toBe('C1')
+    expect(group('C1').indeterminate).toBe(true)
+    expect(group('C1').allSelected).toBe(false)
+    s.toggle(s.rows[1])
+    await nextTick()
+    expect(s.selectedIds).toEqual([])
+    expect(s.lockedColor).toBe('')
+    expect(group('C1').allSelected).toBe(false)
+    expect(group('C1').indeterminate).toBe(false)
+    expect(group('C2').disabled).toBe(false)
+    s.toggleGroup(group('C2'))
+    await nextTick()
+    expect(s.selectedIds).toEqual([3])
+    expect(s.lockedColor).toBe('C2')
+    expect(group('C2').allSelected).toBe(true)
+  })
+
+  it('反例：不能同时选中两个色号；混入异色行自动剔除并提示一次', async () => {
     const w = render()
     await flushPromises()
     const s = state(w)
     s.toggle(s.rows[0])
-    expect(s.isDisabled(s.rows[1])).toBe(false)
-    expect(s.isDisabled(s.rows[2])).toBe(true)
     s.toggle(s.rows[2])
     expect(s.selectedIds).toEqual([1])
-  })
-
-  it('勾选集合混入异色行时自动剔除，只提示一次且不弹 toast', async () => {
-    const w = render()
-    await flushPromises()
-    const s = state(w)
+    expect(s.isDisabled(s.rows[2])).toBe(true)
     s.applySelection([s.rows[0], s.rows[2], s.rows[0]])
     await nextTick()
     expect(s.selectedIds).toEqual([1])
     expect(s.notice).toContain('已自动剔除 1 行异色号需求')
     expect(errorAlerts(w)).toHaveLength(1)
     expect(mocks.message.error).not.toHaveBeenCalled()
-    s.toggle(s.rows[1])
-    expect(s.notice).toBe('')
   })
 
-  it('父级传入色号时按该色号过滤，全选只落在该色号', async () => {
-    mocks.openLines.mockResolvedValue({ data: [rows[2]] })
+  it('组可按色号折叠/展开，折叠不改变已选集合', async () => {
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    s.toggleGroup(s.groups[0])
+    s.toggleExpanded('C1')
+    await nextTick()
+    expect(s.isExpanded('C1')).toBe(false)
+    expect(s.isExpanded('C2')).toBe(true)
+    expect(s.groups.map((group: any) => group.colorNo)).toEqual(['C1', 'C2'])
+    expect(s.selectedIds).toEqual([1, 2])
+    s.toggleExpanded('C1')
+    expect(s.isExpanded('C1')).toBe(true)
+  })
+
+  it('顶部搜索按色号/需求单号过滤，不改已选集合与汇总', async () => {
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    s.toggleGroup(s.groups.find((group: any) => group.colorNo === 'C1'))
+    s.searchKeyword = 'INK-DEMAND-2612-0001'
+    await nextTick()
+    expect(s.groups.map((group: any) => [group.colorNo, group.rows.length])).toEqual([['C1', 1]])
+    expect(s.groups[0].totalGrams).toBe(8)
+    expect(s.selectedIds).toEqual([1, 2])
+    expect(s.selectedRows.map((row: any) => row.lineId)).toEqual([1, 2])
+    expect(s.suggestedGrams).toBe(12)
+    // 已选行被过滤掉后仍保持锁定色号
+    expect(s.lockedColor).toBe('C1')
+    s.searchKeyword = 'ink-demand-2612-0003'
+    await nextTick()
+    expect(s.groups.map((group: any) => [group.colorNo, group.rows.length])).toEqual([['C2', 1]])
+    expect(s.selectedIds).toEqual([1, 2])
+    s.searchKeyword = 'c1'
+    await nextTick()
+    expect(s.groups.map((group: any) => [group.colorNo, group.rows.length])).toEqual([['C1', 2]])
+    s.searchKeyword = 'no-such-line'
+    await nextTick()
+    expect(s.groups).toEqual([])
+    expect(s.selectedIds).toEqual([1, 2])
+    expect(s.suggestedGrams).toBe(12)
+    s.searchKeyword = ''
+    await nextTick()
+    expect(s.groups.map((group: any) => group.colorNo)).toEqual(['C1', 'C2'])
+  })
+
+  it('父级传入 colorNo 时按该色号查询并锁定，只展开该组、其余折叠且置灰', async () => {
+    mocks.openLines.mockResolvedValue({ data: rows })
     const w = render({ colorNo: 'c2' })
     await flushPromises()
     const s = state(w)
     expect(mocks.openLines).toHaveBeenCalledWith('C2')
     expect(s.lockedColor).toBe('C2')
-    s.toggleAll()
+    expect(s.groups.map((group: any) => group.colorNo)).toEqual(['C1', 'C2'])
+    expect(s.isExpanded('C2')).toBe(true)
+    expect(s.isExpanded('C1')).toBe(false)
+    expect(s.groups.find((group: any) => group.colorNo === 'C1').disabled).toBe(true)
+    expect(s.groups.find((group: any) => group.colorNo === 'C2').disabled).toBe(false)
+    s.toggleGroup(s.groups.find((group: any) => group.colorNo === 'C1'))
+    expect(s.selectedIds).toEqual([])
+    s.toggleExpanded('C1')
+    expect(s.isExpanded('C1')).toBe(true)
+    s.toggleGroup(s.groups.find((group: any) => group.colorNo === 'C2'))
     expect(s.selectedIds).toEqual([3])
+    expect(s.lockedColor).toBe('C2')
   })
 
-  it('单选模式只保留最后勾选的一行，表头全选不生效', async () => {
+  it('single 模式组头复选框禁用、只能逐行点选并可改选其他色号行', async () => {
     const w = render({ single: true })
     await flushPromises()
     const s = state(w)
+    expect(s.groups.every((group: any) => group.disabled)).toBe(true)
+    s.toggleGroup(s.groups[0])
+    expect(s.selectedIds).toEqual([])
     s.toggle(s.rows[0])
+    expect(s.selectedIds).toEqual([1])
     s.toggle(s.rows[2])
     expect(s.selectedIds).toEqual([3])
-    s.toggleAll()
+    expect(s.lockedColor).toBe('C2')
+    s.toggleGroup(s.groups[1])
     expect(s.selectedIds).toEqual([3])
+  })
+
+  it('组选受 100 行上限约束', async () => {
+    const many = Array.from({ length: 101 }, (_, index) => line(index + 1, 'C9', 1))
+    mocks.openLines.mockResolvedValue({ data: many })
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    s.toggleGroup(s.groups[0])
+    await nextTick()
+    expect(s.selectedIds).toHaveLength(100)
+    expect(s.lockedColor).toBe('C9')
+    expect(s.groups[0].allSelected).toBe(false)
+    expect(s.groups[0].indeterminate).toBe(true)
   })
 
   it('确认输出 colorNo/lineIds/suggestedGrams/lines 并关闭弹窗', async () => {
     const w = render()
     await flushPromises()
     const s = state(w)
-    s.toggle(s.rows[0])
-    s.toggle(s.rows[1])
+    s.toggleGroup(s.groups.find((group: any) => group.colorNo === 'C1'))
     s.confirm()
     const payload = w.emitted('confirm')![0][0] as any
     expect(payload.colorNo).toBe('C1')
@@ -141,16 +261,19 @@ describe('共用消耗需求选择器', () => {
     expect(w.emitted('update:modelValue')![0]).toEqual([false])
   })
 
-  it('重新打开重新取候选并清空上次勾选', async () => {
+  it('重新打开重新取候选并清空上次勾选与搜索', async () => {
     const w = render()
     await flushPromises()
     const s = state(w)
-    s.toggle(s.rows[0])
+    s.toggleGroup(s.groups.find((group: any) => group.colorNo === 'C1'))
+    s.searchKeyword = 'C1'
     await w.setProps({ modelValue: false })
     await w.setProps({ modelValue: true })
     await flushPromises()
     expect(mocks.openLines).toHaveBeenCalledTimes(2)
     expect(s.selectedIds).toEqual([])
     expect(s.lockedColor).toBe('')
+    expect(s.searchKeyword).toBe('')
+    expect(s.groups.map((group: any) => group.colorNo)).toEqual(['C1', 'C2'])
   })
 })

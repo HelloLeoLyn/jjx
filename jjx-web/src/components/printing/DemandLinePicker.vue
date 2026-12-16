@@ -10,6 +10,9 @@
       type="info"
       :closable="false"
     />
+    <div class="picker-search">
+      <el-input v-model="searchKeyword" placeholder="按色号 / 需求单号过滤" clearable />
+    </div>
     <div class="picker-toolbar">
       <span class="picker-color">
         当前色号：
@@ -21,35 +24,62 @@
       <el-button :loading="loading" @click="load">刷新</el-button>
     </div>
     <el-alert v-if="notice" :title="notice" type="error" :closable="false" class="picker-notice" />
-    <el-table v-loading="loading" :data="rows" row-key="lineId" height="360">
-      <el-table-column width="46" align="center">
-        <template #header>
+    <div v-loading="loading" class="picker-groups">
+      <section
+        v-for="group in groups"
+        :key="group.colorNo"
+        class="picker-group"
+        :data-color="group.colorNo"
+      >
+        <div class="picker-group-header">
+          <el-button
+            link
+            class="picker-group-toggle"
+            :aria-label="isExpanded(group.colorNo) ? '折叠该色号组' : '展开该色号组'"
+            @click="toggleExpanded(group.colorNo)"
+          >
+            {{ isExpanded(group.colorNo) ? '▾' : '▸' }}
+          </el-button>
           <el-checkbox
-            :model-value="allSelected"
-            :indeterminate="someSelected"
-            :disabled="single || !rows.length"
-            @change="toggleAll"
+            class="picker-group-check"
+            :model-value="group.allSelected"
+            :indeterminate="group.indeterminate"
+            :disabled="group.disabled"
+            @change="toggleGroup(group)"
+            @click.stop
           />
-        </template>
-        <template #default="{ row }">
-          <el-checkbox
-            :model-value="isSelected(row)"
-            :disabled="isDisabled(row)"
-            @change="toggle(row)"
-          />
-        </template>
-      </el-table-column>
-      <el-table-column prop="demandNo" label="需求单" min-width="170" />
-      <el-table-column label="来源" min-width="150">
-        <template #default="{ row }">
-          {{ InkDemandSourceEnum.getLabel(row.sourceType) }} {{ row.sourceNo || '-' }}
-        </template>
-      </el-table-column>
-      <el-table-column prop="colorNo" label="色号" width="110" />
-      <el-table-column prop="demandGrams" label="需求(g)" width="110" />
-      <el-table-column prop="postedGrams" label="已领用(g)" width="110" />
-      <el-table-column prop="remainingGrams" label="未领用(g)" width="110" />
-    </el-table>
+          <el-tag type="info" effect="plain">{{ group.colorNo }}</el-tag>
+          <span class="picker-group-count">{{ group.rows.length }} 行</span>
+          <span class="picker-group-total">未领用合计 {{ group.totalGrams.toFixed(3) }} g</span>
+        </div>
+        <el-table
+          v-if="isExpanded(group.colorNo)"
+          :data="group.rows"
+          row-key="lineId"
+          class="picker-group-table"
+        >
+          <el-table-column width="46" align="center">
+            <template #default="{ row }">
+              <el-checkbox
+                :model-value="isSelected(row)"
+                :disabled="isDisabled(row)"
+                @change="toggle(row)"
+              />
+            </template>
+          </el-table-column>
+          <el-table-column prop="demandNo" label="需求单" min-width="170" />
+          <el-table-column label="来源" min-width="150">
+            <template #default="{ row }">
+              {{ InkDemandSourceEnum.getLabel(row.sourceType) }} {{ row.sourceNo || '-' }}
+            </template>
+          </el-table-column>
+          <el-table-column prop="demandGrams" label="需求(g)" width="110" />
+          <el-table-column prop="postedGrams" label="已领用(g)" width="110" />
+          <el-table-column prop="remainingGrams" label="未领用(g)" width="110" />
+        </el-table>
+      </section>
+      <p v-if="!groups.length" class="picker-empty">暂无匹配的消耗需求行</p>
+    </div>
     <p class="picker-summary">
       已选 {{ selectedRows.length }} 行，建议 {{ suggestedText }} g；{{
         single ? '单选模式，只能选择一行。' : '只能合并同一色号的消耗需求。'
@@ -65,8 +95,9 @@
 </template>
 <script setup lang="ts">
 /**
- * 共用消耗需求选择器（dev-20261213-022）。
+ * 共用消耗需求选择器（dev-20261213-022；dev-20261216-012 按色号分组/折叠 + 搜索）。
  * 候选只来自 inkDemandApi.openLines(colorNo?)；只能选同一色号，异色行置灰，混入异色行自动剔除并只提示一次。
+ * 分组按色号（归一化大写）聚合；组头勾选三态、可折叠，搜索只过滤展示、不改已选集合。
  * 输出 { colorNo, lineIds, suggestedGrams, lines }：需求页用它跳转合并调墨，调配页用它回填色号并走 mixCreate。
  */
 import { computed, ref, watch } from 'vue'
@@ -79,6 +110,16 @@ import {
 import { InkDemandSourceEnum } from '@/enums/product/inkDemand'
 
 defineOptions({ name: 'DemandLinePicker' })
+
+interface InkColorGroup {
+  colorNo: string
+  rows: InkOpenLine[]
+  totalGrams: number
+  selectedCount: number
+  allSelected: boolean
+  indeterminate: boolean
+  disabled: boolean
+}
 
 const props = withDefaults(
   defineProps<{ modelValue: boolean; colorNo?: string; single?: boolean }>(),
@@ -98,19 +139,22 @@ const selectedIds = ref<number[]>([])
 const lockedColor = ref('')
 const notice = ref('')
 const loading = ref(false)
+const searchKeyword = ref('')
+const expandedColors = ref<string[]>([])
 let generation = 0
 
 const MAX_LINES = 100
-const normalize = (value: unknown) => String(value ?? '').trim().toUpperCase()
+const normalize = (value: unknown) =>
+  String(value ?? '')
+    .trim()
+    .toUpperCase()
 
 const selectedRows = computed(() =>
   rows.value.filter((row) => selectedIds.value.includes(row.lineId))
 )
 const suggestedGrams = computed(() =>
   Number(
-    selectedRows.value
-      .reduce((sum, row) => sum + Number(row.remainingGrams || 0), 0)
-      .toFixed(3)
+    selectedRows.value.reduce((sum, row) => sum + Number(row.remainingGrams || 0), 0).toFixed(3)
   )
 )
 const suggestedText = computed(() => suggestedGrams.value.toFixed(3))
@@ -124,6 +168,38 @@ const allSelected = computed(
     sameColorRows.value.every((row) => selectedIds.value.includes(row.lineId))
 )
 const someSelected = computed(() => !allSelected.value && selectedRows.value.length > 0)
+/** 搜索只过滤展示行，不改 selectedIds；已选但被过滤掉的行仍计入汇总与确认输出。 */
+const filteredRows = computed(() => {
+  const keyword = normalize(searchKeyword.value)
+  if (!keyword) return rows.value
+  return rows.value.filter(
+    (row) => normalize(row.colorNo).includes(keyword) || normalize(row.demandNo).includes(keyword)
+  )
+})
+const groups = computed<InkColorGroup[]>(() => {
+  const colors = new Map<string, InkOpenLine[]>()
+  for (const row of filteredRows.value) {
+    const color = normalize(row.colorNo)
+    const list = colors.get(color)
+    if (list) list.push(row)
+    else colors.set(color, [row])
+  }
+  return [...colors.entries()].map(([colorNo, groupRows]) => {
+    const selectedCount = groupRows.filter((row) => selectedIds.value.includes(row.lineId)).length
+    const allSelectedInGroup = groupRows.length > 0 && selectedCount === groupRows.length
+    return {
+      colorNo,
+      rows: groupRows,
+      totalGrams: Number(
+        groupRows.reduce((sum, row) => sum + Number(row.remainingGrams || 0), 0).toFixed(3)
+      ),
+      selectedCount,
+      allSelected: allSelectedInGroup,
+      indeterminate: selectedCount > 0 && !allSelectedInGroup,
+      disabled: props.single || (!!lockedColor.value && lockedColor.value !== colorNo),
+    }
+  })
+})
 
 function isSelected(row: InkOpenLine) {
   return selectedIds.value.includes(row.lineId)
@@ -133,6 +209,22 @@ function isDisabled(row: InkOpenLine) {
   // 单选模式允许直接改选任意色号的一行，不受已选色号限制。
   if (props.single) return false
   return !!lockedColor.value && normalize(row.colorNo) !== normalize(lockedColor.value)
+}
+function isExpanded(colorNo: string) {
+  return expandedColors.value.includes(colorNo)
+}
+/** 折叠状态按色号记录；父级传入色号时只展开该组，其余默认折叠。 */
+function resetExpanded() {
+  const colors = [...new Set(rows.value.map((row) => normalize(row.colorNo)))]
+  const color = normalize(props.colorNo)
+  expandedColors.value = color ? colors.filter((item) => item === color) : colors
+}
+function toggleExpanded(colorNo: string) {
+  if (isExpanded(colorNo)) {
+    expandedColors.value = expandedColors.value.filter((item) => item !== colorNo)
+  } else {
+    expandedColors.value = [...expandedColors.value, colorNo]
+  }
 }
 /** 勾选集合的唯一归一入口：剔除异色号行与重复行，只提示一次。 */
 function applySelection(candidates: InkOpenLine[]) {
@@ -166,7 +258,17 @@ function toggle(row: InkOpenLine) {
   }
   applySelection(next)
 }
-/** 表头全选只选当前色号；未锁定色号时以第一行的色号作为当前色号。 */
+/** 组头三态复选框：勾组=选该组全部行并锁定色号；取消=移除该组全部行，撤到 0 自动解锁。 */
+function toggleGroup(group: InkColorGroup) {
+  if (props.single || loading.value || group.disabled) return
+  if (group.allSelected) {
+    applySelection(selectedRows.value.filter((row) => normalize(row.colorNo) !== group.colorNo))
+    return
+  }
+  lockedColor.value = group.colorNo
+  applySelection([...selectedRows.value, ...group.rows])
+}
+/** 兼容旧表头全选语义：只选当前锁定色号（未锁定时取第一行色号）。 */
 function toggleAll() {
   if (props.single || loading.value) return
   const color = normalize(lockedColor.value || rows.value[0]?.colorNo)
@@ -192,13 +294,13 @@ async function load() {
       rows.value.some((item) => item.lineId === row.lineId)
     )
     selectedIds.value = kept.map((row) => row.lineId)
-    lockedColor.value = kept.length
-      ? normalize(kept[0].colorNo)
-      : normalize(props.colorNo)
+    lockedColor.value = kept.length ? normalize(kept[0].colorNo) : normalize(props.colorNo)
+    resetExpanded()
   } catch {
     if (current !== generation) return
     rows.value = []
     selectedIds.value = []
+    expandedColors.value = []
     // 全局响应拦截器已提示一次；弹窗内不再重复报错。
   } finally {
     if (current === generation) loading.value = false
@@ -228,6 +330,8 @@ watch(
     selectedIds.value = []
     lockedColor.value = normalize(props.colorNo)
     notice.value = ''
+    searchKeyword.value = ''
+    expandedColors.value = []
     void load()
   },
   { immediate: true }
@@ -238,11 +342,16 @@ watch(
     if (!props.modelValue) return
     selectedIds.value = []
     lockedColor.value = normalize(props.colorNo)
+    searchKeyword.value = ''
+    expandedColors.value = []
     void load()
   }
 )
 </script>
 <style scoped>
+.picker-search {
+  margin: 12px 0 0;
+}
 .picker-toolbar {
   display: flex;
   align-items: center;
@@ -256,6 +365,35 @@ watch(
 }
 .picker-notice {
   margin-bottom: 12px;
+}
+.picker-groups {
+  max-height: 420px;
+  overflow-y: auto;
+}
+.picker-group {
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
+  margin-bottom: 8px;
+}
+.picker-group-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--el-fill-color-lighter);
+}
+.picker-group-toggle {
+  padding: 0;
+}
+.picker-group-count,
+.picker-group-total {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.picker-empty {
+  color: var(--el-text-color-secondary);
+  text-align: center;
+  margin: 24px 0;
 }
 .picker-summary {
   margin: 12px 0 0;
