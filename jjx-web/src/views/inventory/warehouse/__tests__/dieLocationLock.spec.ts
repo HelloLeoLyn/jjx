@@ -54,6 +54,7 @@ beforeEach(() => {
     data: [
       { warehouseId: '1', warehouseCode: 'WH-FG', warehouseName: '成品仓' },
       { warehouseId: '5', warehouseCode: 'WH-DIE', warehouseName: '刀模仓' },
+      { warehouseId: '6', warehouseCode: 'WH-FLM', warehouseName: '菲林仓' },
     ],
   })
   api.getItems.mockResolvedValue({ data: [] })
@@ -92,6 +93,35 @@ describe('刀模库位入口锁定刀模仓（dev-20261215-024）', () => {
     expect(api.children).toHaveBeenCalledWith(1)
     expect(formLabels(wrapper).some(label => label.includes('仓库'))).toBe(true)
     expect(wrapper.find('form .el-select').exists()).toBe(true)
+  })
+
+  it('FilmLocation 路由锁死 WH-FLM：忽略 query 仓库、隐藏仓库选择，不显示刀模仓', async () => {
+    route.name = 'FilmLocation'
+    route.query = { warehouseId: '1' }
+    const wrapper = render()
+    await settle()
+    const vm = wrapper.vm as any
+
+    expect(vm.isFilmLocation).toBe(true)
+    expect(vm.isDieLocation).toBe(false)
+    expect(vm.warehouseId).toBe(6)
+    expect(api.children).toHaveBeenCalledWith(6)
+    expect(api.naming).toHaveBeenCalledWith(6)
+    expect(formLabels(wrapper).some(label => label.includes('仓库'))).toBe(false)
+    expect(wrapper.find('form .el-select').exists()).toBe(false)
+  })
+
+  it('找不到 WH-FLM 时不回退到其它仓库，也不加载库位', async () => {
+    route.name = 'FilmLocation'
+    api.getOptions.mockResolvedValue({
+      data: [{ warehouseId: '5', warehouseCode: 'WH-DIE', warehouseName: '刀模仓' }],
+    })
+    const wrapper = render()
+    await settle()
+    const vm = wrapper.vm as any
+
+    expect(vm.warehouseId).toBeUndefined()
+    expect(api.children).not.toHaveBeenCalled()
   })
 
   it('找不到 WH-DIE 时不回退到其它仓库，也不加载库位', async () => {

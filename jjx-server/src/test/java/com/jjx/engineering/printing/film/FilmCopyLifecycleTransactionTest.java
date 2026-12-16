@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.engineering.query.EngineeringStorageLocationQuery;
 import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.system.service.ISysAttachmentService;
 import com.jjx.system.utils.SecurityUtils;
@@ -72,7 +73,7 @@ class FilmCopyLifecycleTransactionTest {
                 "CREATE TEMPORARY TABLE film_copy(copy_id BIGINT AUTO_INCREMENT PRIMARY KEY,copy_no"
                     + " VARCHAR(64) UNIQUE,film_id BIGINT,imposition_id BIGINT,request_id BIGINT,parent_copy_id"
                     + " BIGINT,design_file_id BIGINT,film_version_id BIGINT,design_source_json JSON,status"
-                    + " VARCHAR(24),location VARCHAR(200),size VARCHAR(100),material"
+                    + " VARCHAR(24),location VARCHAR(200),location_id BIGINT,slot_no INT,size VARCHAR(100),material"
                     + " VARCHAR(200),thickness_mm DECIMAL(10,3),lock_version INT DEFAULT"
                     + " 0,content_snapshot JSON,received_time DATETIME(3),create_by"
                     + " VARCHAR(64),create_time DATETIME(3),update_by VARCHAR(64),update_time"
@@ -116,7 +117,8 @@ class FilmCopyLifecycleTransactionTest {
                         new MaintenanceAuditRepository(db),
                         sequence,
                         mock(FilmVersionService.class),
-                        mock(ISysAttachmentService.class));
+                        mock(ISysAttachmentService.class),
+                        mock(EngineeringStorageLocationQuery.class));
         plates =
                 new FilmPlateService(
                         new FilmEngineeringQuery(db),

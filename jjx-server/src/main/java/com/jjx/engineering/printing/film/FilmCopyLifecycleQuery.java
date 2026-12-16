@@ -49,7 +49,7 @@ public class FilmCopyLifecycleQuery {
                 jdbc.queryForList(
                         "SELECT copy_id AS copyId,copy_no AS copyNo,film_id AS filmId,request_id AS"
                             + " requestId,parent_copy_id AS"
-                            + " parentCopyId,status,location,size,material,thickness_mm AS"
+                            + " parentCopyId,status,location,location_id AS locationId,slot_no AS slotNo,size,material,thickness_mm AS"
                             + " thicknessMm,lock_version AS revision,design_file_id AS"
                             + " designFileId,design_source_json AS designSourceJson,film_version_id AS filmVersionId,imposition_id AS"
                             + " impositionId,CASE WHEN imposition_id IS NOT NULL THEN 'IMPOSITION' ELSE 'FILM' END AS sourceType,content_snapshot AS"
@@ -57,16 +57,46 @@ public class FilmCopyLifecycleQuery {
                             + " receivedTime,create_time AS createTime FROM film_copy WHERE"
                             + " copy_id=?",
                         id);
-        return rows.isEmpty() ? null : rows.getFirst();
+        if (rows.isEmpty()) return null;
+        attachLocations(rows);
+        return rows.getFirst();
     }
 
     List<Map<String, Object>> requestCopies(long requestId) {
-        return jdbc.queryForList(
-                "SELECT copy_id AS copyId,copy_no AS copyNo,film_id AS filmId,request_id AS"
-                    + " requestId,status,lock_version AS revision,content_snapshot AS"
-                    + " contentSnapshot,location,received_time AS receivedTime FROM film_copy WHERE"
-                    + " request_id=? ORDER BY copy_id",
-                requestId);
+        var rows =
+                jdbc.queryForList(
+                        "SELECT copy_id AS copyId,copy_no AS copyNo,film_id AS filmId,request_id AS"
+                            + " requestId,status,lock_version AS revision,content_snapshot AS"
+                            + " contentSnapshot,location,location_id AS locationId,slot_no AS slotNo,received_time AS receivedTime FROM film_copy WHERE"
+                            + " request_id=? ORDER BY copy_id",
+                        requestId);
+        attachLocations(rows);
+        return rows;
+    }
+
+    /** 读模型展示：按 location_id 批量回填库位编码/名称（单表 IN，跨聚合不 JOIN）。 */
+    private void attachLocations(List<Map<String, Object>> rows) {
+        var ids = rows.stream()
+                .map(row -> row.get("locationId"))
+                .filter(Number.class::isInstance)
+                .map(value -> ((Number) value).longValue())
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) return;
+        Map<Long, Map<String, Object>> labels = new HashMap<>();
+        for (var row : jdbc.queryForList(
+                "SELECT location_id AS locationId,location_code AS locationCode,location_name AS locationName"
+                        + " FROM inventory_storage_location WHERE location_id IN ("
+                        + String.join(",", java.util.Collections.nCopies(ids.size(), "?")) + ")",
+                ids.toArray()))
+            labels.put(((Number) row.get("locationId")).longValue(), row);
+        for (var row : rows) {
+            if (!(row.get("locationId") instanceof Number id)) continue;
+            var label = labels.get(id.longValue());
+            if (label == null) continue;
+            row.put("locationCode", label.get("locationCode"));
+            row.put("locationName", label.get("locationName"));
+        }
     }
 
     List<Map<String, Object>> children(long id) {

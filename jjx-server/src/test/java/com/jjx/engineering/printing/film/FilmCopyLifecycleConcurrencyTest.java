@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.jjx.common.exception.BusinessException;
+import com.jjx.engineering.query.EngineeringStorageLocationQuery;
 import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.system.service.ISysAttachmentService;
 import com.jjx.system.utils.SecurityUtils;
@@ -44,7 +45,7 @@ class FilmCopyLifecycleConcurrencyTest {
         db.execute(
                 "CREATE TABLE film_copy(copy_id BIGINT AUTO_INCREMENT PRIMARY KEY,copy_no VARCHAR(64),film_id"
                     + " BIGINT,imposition_id BIGINT,request_id BIGINT,parent_copy_id BIGINT,design_file_id BIGINT,design_source_json VARCHAR(1000),film_version_id BIGINT,status"
-                    + " VARCHAR(24),location VARCHAR(200),size VARCHAR(100),material"
+                    + " VARCHAR(24),location VARCHAR(200),location_id BIGINT,slot_no INT,size VARCHAR(100),material"
                     + " VARCHAR(200),thickness_mm DECIMAL(10,3),lock_version INT DEFAULT"
                     + " 0,content_snapshot VARCHAR(10000),received_time DATETIME(3),create_time"
                     + " DATETIME(3),create_by VARCHAR(64),update_by VARCHAR(64),update_time DATETIME(3))");
@@ -77,7 +78,8 @@ class FilmCopyLifecycleConcurrencyTest {
                         new MaintenanceAuditRepository(db),
                         mock(RedisSequenceService.class),
                         mock(FilmVersionService.class),
-                        mock(ISysAttachmentService.class));
+                        mock(ISysAttachmentService.class),
+                        mock(EngineeringStorageLocationQuery.class));
     }
 
     @AfterEach
@@ -241,7 +243,7 @@ class FilmCopyLifecycleConcurrencyTest {
                 new FilmCopyLifecycleRepository(db), new FilmCopyLifecycleQuery(db),
                 new FilmRequestRepository(db),
                 new MaintenanceAuditRepository(db), numbers, mock(FilmVersionService.class),
-                mock(ISysAttachmentService.class));
+                mock(ISysAttachmentService.class), mock(EngineeringStorageLocationQuery.class));
     }
 
     Map<Long, String> h2LockedStatuses(Collection<Long> ids) {

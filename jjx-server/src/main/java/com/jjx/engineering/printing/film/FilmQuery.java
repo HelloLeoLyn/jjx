@@ -431,6 +431,7 @@ public class FilmQuery {
                                      int pageSize, int offset) {
         StringBuilder sql = new StringBuilder("""
             SELECT c.copy_id AS copyId, c.copy_no AS copyNo, c.status, c.location,
+                   c.location_id AS locationId, c.slot_no AS slotNo,
                    c.parent_copy_id AS parentCopyId, c.lock_version AS revision,c.request_id AS requestId,
                    c.create_time AS createTime,c.create_by AS createBy,
                    c.received_time AS receivedTime, c.size AS size,
@@ -473,6 +474,7 @@ public class FilmQuery {
         args.add(pageSize);
         args.add(offset);
         var rows=jdbc.queryForList(sql.toString(), args.toArray());
+        attachLocationLabels(rows);
         var requestIds=rows.stream().map(row->row.get("requestId")).filter(Objects::nonNull).distinct().toList();
         var labels=new HashMap<Long,Object>();
         if(!requestIds.isEmpty())for(var row:jdbc.queryForList("SELECT request_id AS requestId,request_no AS requestNo FROM biz_request WHERE request_id IN ("+marks(requestIds.size())+")",requestIds.toArray()))labels.put(((Number)row.get("requestId")).longValue(),row.get("requestNo"));
@@ -500,6 +502,30 @@ public class FilmQuery {
             }
         }
         return rows;
+    }
+
+    /** 读模型展示（dev-20261216-031）：按 location_id 批量回填库位编码/名称（单表 IN，跨聚合不 JOIN）。 */
+    private void attachLocationLabels(List<Map<String, Object>> rows) {
+        var ids = rows.stream()
+                .map(row -> row.get("locationId"))
+                .filter(Number.class::isInstance)
+                .map(value -> ((Number) value).longValue())
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) return;
+        Map<Long, Map<String, Object>> labels = new HashMap<>();
+        for (var row : jdbc.queryForList(
+                "SELECT location_id AS locationId,location_code AS locationCode,location_name AS locationName"
+                        + " FROM inventory_storage_location WHERE location_id IN (" + marks(ids.size()) + ")",
+                ids.toArray()))
+            labels.put(((Number) row.get("locationId")).longValue(), row);
+        for (var row : rows) {
+            if (!(row.get("locationId") instanceof Number id)) continue;
+            var label = labels.get(id.longValue());
+            if (label == null) continue;
+            row.put("locationCode", label.get("locationCode"));
+            row.put("locationName", label.get("locationName"));
+        }
     }
 
     long copyCountAll(String keyword, String status, Long filmId) {
@@ -572,12 +598,15 @@ public class FilmQuery {
     }
 
     List<Map<String, Object>> copiesOfFilm(long filmId) {
-        return jdbc.queryForList("""
-            SELECT copy_id AS copyId, copy_no AS copyNo, film_id AS filmId, status, location, size,request_id AS requestId,lock_version AS revision,
+        var rows = jdbc.queryForList("""
+            SELECT copy_id AS copyId, copy_no AS copyNo, film_id AS filmId, status, location,
+                   location_id AS locationId, slot_no AS slotNo, size,request_id AS requestId,lock_version AS revision,
                    material, thickness_mm AS thicknessMm, parent_copy_id AS parentCopyId,
                    design_file_id AS designFileId, lock_version AS revision
             FROM film_copy WHERE film_id=? ORDER BY copy_id
             """, filmId);
+        attachLocationLabels(rows);
+        return rows;
     }
 
     Map<Long, Integer> styleCounts(Collection<Long> filmIds) {

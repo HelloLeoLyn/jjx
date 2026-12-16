@@ -22,6 +22,9 @@ const api = vi.hoisted(() => ({
   applyIssue: vi.fn(),
   issueCopy: vi.fn(),
   receiveCopy: vi.fn(),
+  filmLocationWarehouse: vi.fn(),
+  filmLocationLeaves: vi.fn(),
+  filmLocationLeaf: vi.fn(),
   versions: vi.fn(),
   versionDetail: vi.fn(),
   frames: vi.fn(),
@@ -44,6 +47,9 @@ vi.mock('@/api/product/film', async (importOriginal) => {
       applyIssue: api.applyIssue,
       issueCopy: api.issueCopy,
       receiveCopy: api.receiveCopy,
+      filmLocationWarehouse: api.filmLocationWarehouse,
+      filmLocationLeaves: api.filmLocationLeaves,
+      filmLocationLeaf: api.filmLocationLeaf,
     },
     filmVersionApi: { ...actual.filmVersionApi, versions: api.versions, detail: api.versionDetail },
   }
@@ -74,6 +80,10 @@ function copyRow(overrides: Record<string, unknown> = {}) {
     copyNo: 'FC-2612-0001',
     status: 'AVAILABLE',
     location: 'A-01',
+    locationId: 121,
+    locationCode: 'FA-R01L01B01',
+    locationName: 'A区-01架-01层-01格',
+    slotNo: 2,
     filmId: 1,
     filmNo: 'FL-1',
     filmName: '抽屉盒',
@@ -130,6 +140,9 @@ beforeEach(() => {
   api.applyIssue.mockReset().mockResolvedValue({ data: { requestId: 4, requestNo: 'BR-2', copyIds: [6], styleCount: 2 } })
   api.issueCopy.mockReset().mockResolvedValue({ data: { copyId: 5, status: 'ISSUED' } })
   api.receiveCopy.mockReset().mockResolvedValue({ data: { copyId: 5, status: 'AVAILABLE' } })
+  api.filmLocationWarehouse.mockReset().mockResolvedValue({ data: 6 })
+  api.filmLocationLeaves.mockReset().mockResolvedValue({ data: [] })
+  api.filmLocationLeaf.mockReset().mockResolvedValue({ data: {} })
   api.versions.mockReset().mockResolvedValue({
     data: { records: [{ versionId: 12, versionNo: 6, status: 'PUBLISHED', revision: 0 }] },
   })
@@ -159,6 +172,14 @@ describe('底片页接真实后端', () => {
     expect(text).toContain('V6')
     expect(text).toContain('BR-1')
     expect(text).toContain('可用')
+    expect(text).toContain('FA-R01L01B01 · A区-01架-01层-01格-2')
+    expect(stateOf(wrapper).copyLocationLabel({
+      locationId: 121,
+      locationCode: 'FA-R01L01B01',
+      locationName: 'A区-01架-01层-01格',
+      slotNo: null,
+      location: null,
+    })).toBe('FA-R01L01B01 · A区-01架-01层-01格')
     expect(text).not.toContain('演示')
     wrapper.unmount()
   })
@@ -230,7 +251,8 @@ describe('底片页接真实后端', () => {
     expect(state.receiveForm.size).toBe('300*400')
     state.receiveForm.material = 'PET'
     state.receiveForm.thicknessMm = 0.125
-    state.receiveForm.location = '底片柜 A-01'
+    state.receiveForm.locationId = '121'
+    state.receiveForm.slotNo = 2
     await state.submitReceive()
     await flushPromises()
     expect(api.receiveCopy).toHaveBeenCalledTimes(1)
@@ -241,9 +263,29 @@ describe('底片页接真实后端', () => {
       size: '300*400',
       material: 'PET',
       thicknessMm: 0.125,
-      location: '底片柜 A-01',
+      locationId: 121,
+      slotNo: 2,
       expectedRevision: 1,
     })
+    expect(payload.location).toBeUndefined()
+    warning.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('回片位置必填：填了尺寸但未选 WH-FLM 库位时不提交', async () => {
+    api.copies.mockResolvedValue({ data: { records: [copyRow({ status: 'ISSUED', receivedTime: null })], total: 1 } })
+    const wrapper = mount(Copies, { global })
+    await flushPromises()
+    const state = stateOf(wrapper)
+    state.openReceive(state.copies[0])
+    state.receiveForm.size = '300*400'
+    await flushPromises()
+    const warning = vi.spyOn(ElMessage, 'warning').mockImplementation((() => undefined) as any)
+    await state.submitReceive()
+    await flushPromises()
+    expect(api.receiveCopy).not.toHaveBeenCalled()
+    expect(warning).toHaveBeenCalledWith('请选择菲林仓（WH-FLM）的末级库位')
+    expect(state.receiveVisible).toBe(true)
     warning.mockRestore()
     wrapper.unmount()
   })
@@ -262,6 +304,7 @@ describe('底片页接真实后端', () => {
     expect(state.detailCovers).toHaveLength(2)
     expect(state.detailCovers.map((row: any) => row.styleNo)).toEqual(['ST-11', 'ST-12'])
     expect(state.detailVersionLabel).toBe('V6')
+    expect(wrapper.text()).toContain('FA-R01L01B01 · A区-01架-01层-01格-2')
     wrapper.unmount()
   })
 

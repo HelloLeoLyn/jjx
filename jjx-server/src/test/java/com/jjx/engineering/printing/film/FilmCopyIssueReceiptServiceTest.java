@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.engineering.query.EngineeringStorageLocationQuery;
 import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.system.service.ISysAttachmentService;
 import com.jjx.system.utils.SecurityUtils;
@@ -32,6 +33,7 @@ class FilmCopyIssueReceiptServiceTest {
     private FilmRequestRepository requests;
     private MaintenanceAuditRepository audit;
     private FilmCopyLifecycleService service;
+    private EngineeringStorageLocationQuery storageLocations;
     private MockedStatic<SecurityUtils> security;
 
     @BeforeEach
@@ -43,12 +45,17 @@ class FilmCopyIssueReceiptServiceTest {
         query = mock(FilmCopyLifecycleQuery.class);
         requests = mock(FilmRequestRepository.class);
         audit = mock(MaintenanceAuditRepository.class);
+        storageLocations = mock(EngineeringStorageLocationQuery.class);
         service = new FilmCopyLifecycleService(films, filmLocks, styleLocks, copies, query, requests,
                 audit, mock(RedisSequenceService.class), mock(FilmVersionService.class),
-                mock(ISysAttachmentService.class));
+                mock(ISysAttachmentService.class), storageLocations);
         security = mockStatic(SecurityUtils.class);
         security.when(SecurityUtils::getUsername).thenReturn("tester");
         when(audit.receipt(anyString())).thenReturn(null);
+        when(storageLocations.filmWarehouseId()).thenReturn(6L);
+        when(storageLocations.location(210L)).thenReturn(new EngineeringStorageLocationQuery.LocationRef(
+                210L, 6L, null, "FA-R01L01B01", "A区-01架-01层-01格", "0"));
+        when(storageLocations.childrenCount(210L)).thenReturn(0);
     }
 
     @AfterEach
@@ -58,7 +65,7 @@ class FilmCopyIssueReceiptServiceTest {
 
     private static FilmCopyLifecycleRepository.Copy copy(FilmLifecycleEnums.CopyStatus status, int revision) {
         return new FilmCopyLifecycleRepository.Copy(5L, "FC-2612-0005", 3L, 7L, null, status, revision,
-                501L, 12L, null, SNAPSHOT, null, null, null, null, null);
+                501L, 12L, null, SNAPSHOT, null, null, null, null, null, null, null);
     }
 
     private Map<String, Object> row(String status) {
@@ -107,7 +114,7 @@ class FilmCopyIssueReceiptServiceTest {
         when(query.requestCopies(7L)).thenAnswer(invocation -> List.of(row("AVAILABLE")));
         when(query.copy(5L)).thenReturn(row("AVAILABLE"));
 
-        var result = service.receiveCopy(5L, new FilmCommands.CopyReceipt("FC-2612-0005", "底片柜 A-01",
+        var result = service.receiveCopy(5L, new FilmCommands.CopyReceipt("FC-2612-0005", 210L, 2,
                 "300 × 200 mm", "PET", new BigDecimal("0.125"), 1, "op-receipt"));
 
         assertEquals("AVAILABLE", result.get("status"));
@@ -124,13 +131,47 @@ class FilmCopyIssueReceiptServiceTest {
         when(requests.lock(7L)).thenReturn(new FilmRequestRepository.Request(7L, 3L, 1, "PENDING"));
 
         var error = assertThrows(BusinessException.class,
-                () -> service.receiveCopy(5L, new FilmCommands.CopyReceipt(null, null, null, null, null, 1, "op-receipt")));
+                () -> service.receiveCopy(5L, new FilmCommands.CopyReceipt(null, 210L, null, null, null, null, 1, "op-receipt")));
         assertTrue(error.getMessage().contains("只有待回片的底片"));
 
         when(copies.lock(5L)).thenReturn(copy(FilmLifecycleEnums.CopyStatus.ISSUED, 1));
         var changed = assertThrows(BusinessException.class,
-                () -> service.receiveCopy(5L, new FilmCommands.CopyReceipt("FC-OTHER", null, null, null, null, 1, "op-receipt-2")));
+                () -> service.receiveCopy(5L, new FilmCommands.CopyReceipt("FC-OTHER", 210L, null, null, null, null, 1, "op-receipt-2")));
         assertTrue(changed.getMessage().contains("不能更换片号"));
         verify(copies, never()).receive(any(), any(FilmCommands.CopyReceipt.class), any(), anyString());
+    }
+
+    @Test
+    void receiptRejectsMissingOtherWarehouseDisabledNonLeafAndInvalidSlot() {
+        when(copies.lock(5L)).thenReturn(copy(FilmLifecycleEnums.CopyStatus.ISSUED, 1));
+        when(storageLocations.location(211L)).thenReturn(new EngineeringStorageLocationQuery.LocationRef(
+                211L, 7L, null, "OTHER", "他仓库位", "0"));
+        when(storageLocations.location(212L)).thenReturn(new EngineeringStorageLocationQuery.LocationRef(
+                212L, 6L, null, "FA-DIS", "停用格", "1"));
+        when(storageLocations.location(213L)).thenReturn(new EngineeringStorageLocationQuery.LocationRef(
+                213L, 6L, null, "FA-LEVEL", "非末级层", "0"));
+        when(storageLocations.childrenCount(213L)).thenReturn(1);
+        when(storageLocations.location(214L)).thenReturn(null);
+
+        assertMessage("请选择菲林仓", () -> service.receiveCopy(5L,
+                new FilmCommands.CopyReceipt(null, null, null, null, null, null, 1, "op-1")));
+        assertMessage("小格号", () -> service.receiveCopy(5L,
+                new FilmCommands.CopyReceipt(null, 210L, 0, null, null, null, 1, "op-2")));
+        assertMessage("小格号", () -> service.receiveCopy(5L,
+                new FilmCommands.CopyReceipt(null, 210L, 100, null, null, null, 1, "op-3")));
+        assertMessage("菲林仓（WH-FLM）", () -> service.receiveCopy(5L,
+                new FilmCommands.CopyReceipt(null, 211L, null, null, null, null, 1, "op-4")));
+        assertMessage("已停用", () -> service.receiveCopy(5L,
+                new FilmCommands.CopyReceipt(null, 212L, null, null, null, null, 1, "op-5")));
+        assertMessage("末级", () -> service.receiveCopy(5L,
+                new FilmCommands.CopyReceipt(null, 213L, null, null, null, null, 1, "op-6")));
+        assertMessage("库位不存在", () -> service.receiveCopy(5L,
+                new FilmCommands.CopyReceipt(null, 214L, null, null, null, null, 1, "op-7")));
+        verify(copies, never()).receive(any(), any(FilmCommands.CopyReceipt.class), any(), anyString());
+    }
+
+    private static void assertMessage(String fragment, org.junit.jupiter.api.function.Executable action) {
+        var error = assertThrows(BusinessException.class, action);
+        assertTrue(error.getMessage().contains(fragment), error.getMessage());
     }
 }

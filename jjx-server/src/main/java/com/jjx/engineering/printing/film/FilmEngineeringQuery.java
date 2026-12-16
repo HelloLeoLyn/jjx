@@ -37,10 +37,18 @@ public class FilmEngineeringQuery {
     Map<String,Object> copySnapshot(long id) {
         var rows=jdbc.queryForList("""
             SELECT copy_id AS copyId,copy_no AS copyNo,film_id AS filmId,imposition_id AS impositionId,status,
+                   location,location_id AS locationId,slot_no AS slotNo,
                    lock_version AS revision,design_file_id AS designFileId,film_version_id AS filmVersionId,
                    design_source_json AS designSourceJson,content_snapshot AS contentSnapshot
               FROM film_copy WHERE copy_id=?
             """,id);
+        return rows.isEmpty()?null:rows.getFirst();
+    }
+    /** 库位展示（dev-20261216-031）：只读单表按主键取编码/名称，供实体片详情回显。 */
+    Map<String,Object> location(long id) {
+        var rows = jdbc.queryForList(
+                "SELECT location_id AS locationId,location_code AS locationCode,location_name AS locationName"
+                        + " FROM inventory_storage_location WHERE location_id=?", id);
         return rows.isEmpty()?null:rows.getFirst();
     }
     Map<String,Object> film(long id) {

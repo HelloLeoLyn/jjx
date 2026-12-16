@@ -1,10 +1,12 @@
 package com.jjx.engineering.printing.film;
 
 import cn.dev33.satoken.annotation.SaCheckPermission;
+import cn.dev33.satoken.annotation.SaMode;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.core.result.Result;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.engineering.query.EngineeringStorageLocationQuery;
 
 import lombok.RequiredArgsConstructor;
 
@@ -21,6 +23,7 @@ public class FilmCopyLifecycleController {
     private final FilmCopyLifecycleService service;
     private final FilmMultiIssueService multiIssue;
     private final FilmCopyLifecycleQuery query;
+    private final EngineeringStorageLocationQuery storageLocations;
     private final ObjectMapper objectMapper;
 
     /**
@@ -52,6 +55,30 @@ public class FilmCopyLifecycleController {
     @SaCheckPermission("engineering:film:edit")
     public Result<?> receiveCopy(@PathVariable long copyId, @RequestBody FilmCommands.CopyReceipt input) {
         return Result.success(service.receiveCopy(copyId, input));
+    }
+
+    /** 菲林库位选择器使用的菲林仓ID（WH-FLM，dev-20261216-031）。 */
+    @GetMapping("/film-copies/location-warehouse")
+    @SaCheckPermission(value={"engineering:film:view","engineering:film:edit"},mode=SaMode.OR)
+    public Result<Long> filmLocationWarehouse() {
+        return Result.success(storageLocations.filmWarehouseId());
+    }
+
+    /** 菲林库位选择器：仅 WH-FLM 启用末级位远程搜索（dev-20261216-031）。 */
+    @GetMapping("/film-copies/location-leaves")
+    @SaCheckPermission(value={"engineering:film:view","engineering:film:edit"},mode=SaMode.OR)
+    public Result<List<EngineeringStorageLocationQuery.LocationRef>> filmLocationLeaves(
+            @RequestParam(required=false) String keyword,
+            @RequestParam(required=false, defaultValue="50") Integer limit) {
+        return Result.success(storageLocations.filmLeaves(keyword, limit));
+    }
+
+    /** 菲林库位选择器：已选库位回显（仅 WH-FLM 内，dev-20261216-031）。 */
+    @GetMapping("/film-copies/location-leaves/{locationId}")
+    @SaCheckPermission(value={"engineering:film:view","engineering:film:edit"},mode=SaMode.OR)
+    public Result<EngineeringStorageLocationQuery.LocationRef> filmLocationLeaf(
+            @PathVariable Long locationId) {
+        return Result.success(storageLocations.filmLocation(locationId));
     }
 
     /** 菲林片最近使用的存放位置（任务码 dev-20261212-008）：单表 distinct，最近使用倒序，最多 20 条。 */

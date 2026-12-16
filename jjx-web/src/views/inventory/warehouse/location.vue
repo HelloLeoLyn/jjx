@@ -1,7 +1,7 @@
 <template>
   <div class="app-container">
     <el-form inline @submit.prevent="load">
-      <el-form-item v-if="!isDieLocation" label="仓库">
+      <el-form-item v-if="!isLockedLocation" label="仓库">
         <el-select v-model="warehouseId" placeholder="请选择仓库" style="width: 220px" @change="load">
           <el-option v-for="w in warehouses" :key="w.warehouseId" :label="w.warehouseName" :value="Number(w.warehouseId)" />
         </el-select>
@@ -159,9 +159,12 @@ const twoDigitOptions = Array.from({ length: 100 }, (_, index) => String(index).
 const typeOptions = LocationTypeEnum.items
 
 const route = useRoute()
-/** 刀模库位入口（dev-20261215-024）：复用本页但锁死刀模仓 WH-DIE，不显示仓库选择。 */
-const DIE_WAREHOUSE_CODE = 'WH-DIE'
+/** 刀模/菲林库位入口（dev-20261215-024 / dev-20261216-031）：复用本页但锁死对应仓库，不显示仓库选择。 */
+const LOCKED_WAREHOUSE_CODES: Record<string, string> = { DieLocation: 'WH-DIE', FilmLocation: 'WH-FLM' }
+const lockedWarehouseCode = computed(() => LOCKED_WAREHOUSE_CODES[String(route.name || '')] || '')
 const isDieLocation = computed(() => route.name === 'DieLocation')
+const isFilmLocation = computed(() => route.name === 'FilmLocation')
+const isLockedLocation = computed(() => Boolean(lockedWarehouseCode.value))
 const warehouses = ref<InventoryWarehouse[]>([])
 const warehouseId = ref<number>()
 const nodes = ref<LocationNode[]>([])
@@ -379,10 +382,10 @@ async function exportLocations() {
 }
 onMounted(async () => {
   warehouses.value = (await warehouseApi.getOptions()).data || []
-  if (isDieLocation.value) {
-    const dieWarehouse = warehouses.value.find(w => w.warehouseCode === DIE_WAREHOUSE_CODE)
-    warehouseId.value = dieWarehouse ? Number(dieWarehouse.warehouseId) : undefined
-    if (!dieWarehouse) ElMessage.warning('未找到刀模仓 WH-DIE，无法加载库位')
+  if (isLockedLocation.value) {
+    const lockedWarehouse = warehouses.value.find(w => w.warehouseCode === lockedWarehouseCode.value)
+    warehouseId.value = lockedWarehouse ? Number(lockedWarehouse.warehouseId) : undefined
+    if (!lockedWarehouse) ElMessage.warning(`未找到${isFilmLocation.value ? '菲林仓 WH-FLM' : '刀模仓 WH-DIE'}，无法加载库位`)
   } else {
     const requested = Number(route.query.warehouseId)
     const selected = warehouses.value.find(w => Number(w.warehouseId) === requested) || warehouses.value[0]

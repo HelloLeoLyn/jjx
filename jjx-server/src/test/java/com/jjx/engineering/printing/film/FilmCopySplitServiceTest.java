@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.engineering.query.EngineeringStorageLocationQuery;
 import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.system.domain.entity.SysAttachment;
 import com.jjx.system.service.ISysAttachmentService;
@@ -51,7 +52,7 @@ class FilmCopySplitServiceTest {
         var versions = mock(FilmVersionService.class);
         attachments = mock(ISysAttachmentService.class);
         service = new FilmCopyLifecycleService(films, filmLocks, styleLocks, copies, query, requests,
-                audit, numbers, versions, attachments);
+                audit, numbers, versions, attachments, mock(EngineeringStorageLocationQuery.class));
         security = mockStatic(SecurityUtils.class);
         security.when(SecurityUtils::getUsername).thenReturn("tester");
         when(audit.receipt(anyString())).thenReturn(null);
@@ -59,7 +60,7 @@ class FilmCopySplitServiceTest {
                 .thenReturn("FC-2612-0100");
         when(copies.lock(9L)).thenReturn(new FilmCopyLifecycleRepository.Copy(
                 9L, "FC-2612-0009", 0L, null, 7L, FilmLifecycleEnums.CopyStatus.AVAILABLE, 2,
-                501L, null, 7L, SNAPSHOT, null, null, null, null, null));
+                501L, null, 7L, SNAPSHOT, null, null, null, null, null, null, null));
         when(copies.createSplitCopy(anyString(), isNull(), eq(7L), eq(9L), any(),
                 eq(FilmLifecycleEnums.CopyStatus.AVAILABLE), isNull(), eq("tester"))).thenReturn(100L);
         when(query.styleIds(9L)).thenReturn(List.of(11L, 21L), List.of(21L), List.of(21L));
@@ -148,7 +149,7 @@ class FilmCopySplitServiceTest {
     void requestOnlyCopyCannotBeSplit() {
         when(copies.lock(9L)).thenReturn(new FilmCopyLifecycleRepository.Copy(
                 9L, "FC-2612-0009", 0L, null, null, FilmLifecycleEnums.CopyStatus.REQUESTED, 0,
-                null, null, 7L, SNAPSHOT, null, null, null, null, null));
+                null, null, 7L, SNAPSHOT, null, null, null, null, null, null, null));
         var error = assertThrows(BusinessException.class, () -> service.split(9L,
                 new FilmCommands.Split(List.of(new FilmCommands.SplitChild("子片", null, null, List.of(11L))),
                         0, "op-requested")));

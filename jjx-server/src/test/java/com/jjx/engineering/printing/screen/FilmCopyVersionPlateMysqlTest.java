@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.engineering.printing.film.*;
+import com.jjx.engineering.query.EngineeringStorageLocationQuery;
 import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.system.service.ISysAttachmentService;
 import com.jjx.system.utils.SecurityUtils;
@@ -130,7 +131,8 @@ class FilmCopyVersionPlateMysqlTest {
         copies = new FilmCopyLifecycleService(filmQuery, new FilmStyleImpactRepository(db),
                 new StyleDeletionRepository(db), new FilmCopyLifecycleRepository(db),
                 new FilmCopyLifecycleQuery(db), new FilmRequestRepository(db),
-                new MaintenanceAuditRepository(db), sequence, versions, mock(ISysAttachmentService.class));
+                new MaintenanceAuditRepository(db), sequence, versions, mock(ISysAttachmentService.class),
+                new EngineeringStorageLocationQuery(db));
         plates = new FilmPlateService(new FilmEngineeringQuery(db), engineeringRepository,
                 new FilmEngineeringService(filmQuery, engineeringRepository, json), json);
         screens = new ScreenService(new ScreenRepository(db), json);

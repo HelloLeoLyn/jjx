@@ -31,6 +31,8 @@ public class FilmCopyLifecycleRepository {
             Long impositionId,
             Object snapshot,
             String location,
+            Long locationId,
+            Integer slotNo,
             String size,
             String material,
             BigDecimal thickness,
@@ -50,6 +52,8 @@ public class FilmCopyLifecycleRepository {
             row.put("impositionId", impositionId);
             row.put("contentSnapshot", snapshot);
             row.put("location", location);
+            row.put("locationId", locationId);
+            row.put("slotNo", slotNo);
             row.put("size", size);
             row.put("material", material);
             row.put("thicknessMm", thickness);
@@ -62,7 +66,7 @@ public class FilmCopyLifecycleRepository {
         var rows =
                 jdbc.query(
                         "SELECT"
-                            + " copy_id,copy_no,film_id,request_id,parent_copy_id,status,location,size,material,thickness_mm,lock_version,design_file_id,film_version_id,imposition_id,content_snapshot,received_time"
+                            + " copy_id,copy_no,film_id,request_id,parent_copy_id,status,location,location_id,slot_no,size,material,thickness_mm,lock_version,design_file_id,film_version_id,imposition_id,content_snapshot,received_time"
                             + " FROM film_copy WHERE copy_id=? FOR UPDATE",
                         (rs, n) ->
                                 new Copy(
@@ -79,6 +83,8 @@ public class FilmCopyLifecycleRepository {
                                         (Long) rs.getObject("imposition_id"),
                                         rs.getObject("content_snapshot"),
                                         rs.getString("location"),
+                                        (Long) rs.getObject("location_id"),
+                                        (Integer) rs.getObject("slot_no"),
                                         rs.getString("size"),
                                         rs.getString("material"),
                                         rs.getBigDecimal("thickness_mm"),
@@ -231,10 +237,28 @@ public class FilmCopyLifecycleRepository {
                 snapshot, FilmLifecycleEnums.CopyStatus.REQUESTED, user);
     }
 
-    /** 单张回片登记（dev-20261209-013）：从待回片 ISSUED 收口到 AVAILABLE，字段口径与 005 一致。 */
+    /**
+     * 单张回片登记（dev-20261209-013 / dev-20261216-031）：从待回片 ISSUED 收口到 AVAILABLE；
+     * 位置写标准库位 location_id + slot_no，旧 location 文本保留历史、不再写入。
+     */
     void receive(Copy before, FilmCommands.CopyReceipt input, Object snapshot, String user) {
-        receive(before, input.location(), input.size(), input.material(), input.thicknessMm(),
-                snapshot, FilmLifecycleEnums.CopyStatus.ISSUED, user);
+        int count =
+                jdbc.update(
+                        "UPDATE film_copy SET"
+                            + " status=?,location_id=?,slot_no=?,size=?,material=?,thickness_mm=?,content_snapshot=?,received_time=NOW(3),lock_version=lock_version+1,update_by=?,update_time=NOW(3)"
+                            + " WHERE copy_id=? AND status=? AND lock_version=?",
+                        FilmLifecycleEnums.CopyStatus.AVAILABLE.name(),
+                        input.locationId(),
+                        input.slotNo(),
+                        input.size(),
+                        input.material(),
+                        input.thicknessMm(),
+                        MaintenanceAuditRepository.json(snapshot),
+                        user,
+                        before.id(),
+                        FilmLifecycleEnums.CopyStatus.ISSUED.name(),
+                        before.revision());
+        if (count != 1) throw new BusinessException(409, "菲林片状态已变化，请刷新");
     }
 
     private void receive(Copy before, String location, String size, String material,

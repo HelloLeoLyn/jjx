@@ -1,5 +1,6 @@
 import request from '@/utils/request'
 import type { R } from '@/types'
+import type { LocationLeafOption } from '@/types/inventory/location'
 
 /** 新建菲林按色号带出的历史油墨（只读；任务码 dev-20261208-125）。 */
 export interface FilmInkHistoryItem {
@@ -260,12 +261,25 @@ export const filmModelApi = {
     request.post(`/engineering/printing/film-copies/${copyId}/issue`, data),
   /** 菲林片最近使用存放位置（任务码 dev-20261212-008）：自由文本候选，最近使用倒序，后端最多 20 条 */
   copyLocations: () => request.get<R<string[]>>('/engineering/printing/film-copies/locations'),
+  /** 菲林库位选择器使用的菲林仓ID（WH-FLM，dev-20261216-031） */
+  filmLocationWarehouse: () => request.get<R<number>>('/engineering/printing/film-copies/location-warehouse'),
+  /** 菲林库位选择器：WH-FLM 启用末级位远程搜索（dev-20261216-031） */
+  filmLocationLeaves: (keyword = '', limit = 50) =>
+    request.get<R<LocationLeafOption[]>>('/engineering/printing/film-copies/location-leaves', {
+      params: { keyword: keyword || undefined, limit },
+    }),
+  /** 菲林库位选择器：已选库位回显（仅 WH-FLM 内，dev-20261216-031） */
+  filmLocationLeaf: (locationId: number) =>
+    request.get<R<LocationLeafOption>>(`/engineering/printing/film-copies/location-leaves/${locationId}`),
   /** 单张回片登记（dev-20261209-013）：待回片 → 可用；字段与 005 回片一致。 */
   receiveCopy: (
     copyId: number,
     data: {
       copyNo?: string
-      location?: string
+      /** 标准库位ID（仅 WH-FLM 启用末级位，dev-20261216-031） */
+      locationId?: number
+      /** 小格号 1-99，空=整个大格 */
+      slotNo?: number | null
       size?: string
       material?: string
       thicknessMm?: number

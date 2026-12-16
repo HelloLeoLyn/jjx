@@ -85,8 +85,11 @@ public final class FilmCommands {
     /** 出片登记（dev-20261209-013）：纯登记动作，不驱动外部系统；待出片 → 待回片。 */
     public record CopyIssue(Integer expectedRevision, String operationId) {}
 
-    /** 单张回片登记（dev-20261209-013）：字段与 005 回片一致，片号保持申请时身份不可改。 */
-    public record CopyReceipt(String copyNo, String location, String size, String material,
+    /**
+     * 单张回片登记（dev-20261209-013 / dev-20261216-031）：位置改为标准库位 locationId + 小格号 slotNo
+     * （1-99，可空）；旧 location 文本保留为历史不再接收/写入。
+     */
+    public record CopyReceipt(String copyNo, Long locationId, Integer slotNo, String size, String material,
                               BigDecimal thicknessMm, Integer expectedRevision, String operationId) {}
 
     /** 出片申请：biz_request(PRINT_FILM)。 */

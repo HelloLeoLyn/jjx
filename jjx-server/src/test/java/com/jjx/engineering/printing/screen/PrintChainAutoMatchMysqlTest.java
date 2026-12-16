@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.engineering.printing.film.FilmCommands;
+import com.jjx.engineering.query.EngineeringStorageLocationQuery;
 import com.jjx.engineering.printing.film.FilmCopyLifecycleQuery;
 import com.jjx.engineering.printing.film.FilmCopyLifecycleRepository;
 import com.jjx.engineering.printing.film.FilmCopyLifecycleService;
@@ -163,7 +164,8 @@ class PrintChainAutoMatchMysqlTest {
         copies = new FilmCopyLifecycleService(filmQuery, new FilmStyleImpactRepository(db),
                 new StyleDeletionRepository(db), new FilmCopyLifecycleRepository(db),
                 new FilmCopyLifecycleQuery(db), new FilmRequestRepository(db),
-                new MaintenanceAuditRepository(db), sequence, versions, mock(ISysAttachmentService.class));
+                new MaintenanceAuditRepository(db), sequence, versions, mock(ISysAttachmentService.class),
+                new EngineeringStorageLocationQuery(db));
         bindings = new FilmEngineeringService(filmQuery, engineeringRepository, json);
         plates = new FilmPlateService(new FilmEngineeringQuery(db), engineeringRepository, bindings, json);
         screens = new ScreenService(new ScreenRepository(db), json);

@@ -58,6 +58,15 @@ public class EngineeringStorageLocationQuery {
         return ids.get(0);
     }
 
+    /** 菲林仓 WH-FLM 的仓库ID；菲林库位选择与校验共用（dev-20261216-031）。 */
+    public Long filmWarehouseId() {
+        List<Long> ids = jdbc.queryForList(
+                "SELECT warehouse_id FROM inventory_warehouse WHERE warehouse_code='WH-FLM' LIMIT 1",
+                Long.class);
+        if (ids.isEmpty()) throw new BusinessException("菲林仓 WH-FLM 不存在");
+        return ids.get(0);
+    }
+
     /** 库位引用（单表只读）。 */
     public record LocationRef(Long locationId, Long warehouseId, Long parentId,
                               String locationCode, String locationName, String status) {
@@ -93,7 +102,15 @@ public class EngineeringStorageLocationQuery {
 
     /** 刀模库位选择器：只返 WH-DIE 启用且末级的格，按名称/编码模糊匹配，默认 50 条。 */
     public List<LocationRef> dieLeaves(String keyword, Integer limit) {
-        Long warehouseId = dieWarehouseId();
+        return leaves(dieWarehouseId(), keyword, limit);
+    }
+
+    /** 菲林库位选择器：只返 WH-FLM 启用且末级的格，按名称/编码模糊匹配，默认 50 条（dev-20261216-031）。 */
+    public List<LocationRef> filmLeaves(String keyword, Integer limit) {
+        return leaves(filmWarehouseId(), keyword, limit);
+    }
+
+    private List<LocationRef> leaves(Long warehouseId, String keyword, Integer limit) {
         int size = limit == null ? 50 : Math.max(1, Math.min(limit, 200));
         String text = keyword == null ? null : keyword.trim();
         String needle = text == null || text.isEmpty() ? null : text.toLowerCase(Locale.ROOT);
@@ -127,6 +144,13 @@ public class EngineeringStorageLocationQuery {
     public LocationRef dieLocation(Long locationId) {
         LocationRef location = location(locationId);
         if (location == null || !Objects.equals(dieWarehouseId(), location.warehouseId())) return null;
+        return location;
+    }
+
+    /** 菲林库位回显：返回 WH-FLM 内的库位，不匹配返回 null（dev-20261216-031）。 */
+    public LocationRef filmLocation(Long locationId) {
+        LocationRef location = location(locationId);
+        if (location == null || !Objects.equals(filmWarehouseId(), location.warehouseId())) return null;
         return location;
     }
 

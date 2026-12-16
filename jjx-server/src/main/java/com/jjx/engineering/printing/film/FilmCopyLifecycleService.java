@@ -6,7 +6,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.engineering.query.EngineeringStorageLocationQuery;
 import com.jjx.framework.common.RedisSequenceService;
+import com.jjx.inventory.enums.StorageLocationStatusEnum;
 import com.jjx.system.service.ISysAttachmentService;
 import com.jjx.system.utils.SecurityUtils;
 
@@ -38,6 +40,7 @@ public class FilmCopyLifecycleService {
     private final RedisSequenceService numbers;
     private final FilmVersionService versions;
     private final ISysAttachmentService attachments;
+    private final EngineeringStorageLocationQuery storageLocations;
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> issue(long filmId, FilmCommands.Issue input) {
@@ -315,7 +318,7 @@ public class FilmCopyLifecycleService {
         String user = user();
         check(input != null && input.expectedRevision() != null, "缺少回片资料或版本");
         String operation = required(input.operationId(), 64, "请求编号");
-        Optional.ofNullable(input.location()).ifPresent(value -> optional(value, 200, "位置"));
+        validateFilmPosition(input.locationId(), input.slotNo());
         Optional.ofNullable(input.size()).ifPresent(value -> optional(value, 100, "尺寸"));
         Optional.ofNullable(input.material()).ifPresent(value -> optional(value, 200, "材质"));
         check(input.thicknessMm() == null || (input.thicknessMm().signum() > 0
@@ -326,8 +329,8 @@ public class FilmCopyLifecycleService {
         Long requestId = query.requestId(id);
         FilmRequestRepository.Request request = requestId == null ? null : requests.lock(requestId);
         var locked = copies.lock(id);
-        String hash = hash("RECEIPT", id, input.copyNo(), input.location(), input.size(),
-                input.material(), input.thicknessMm(), input.expectedRevision());
+        String hash = hash("RECEIPT", id, input.copyNo(), input.locationId(), input.slotNo(),
+                input.size(), input.material(), input.thicknessMm(), input.expectedRevision());
         var previous = replay(operation, hash);
         if (previous != null) return previous;
         var before = locked.state();
@@ -438,6 +441,40 @@ public class FilmCopyLifecycleService {
         audit.lifecycleReceipt("FILM_COPY_OP", id, Action.UPDATE_INFO.name(), user,
                 operation, hash, result);
         return result;
+    }
+
+    /**
+     * 菲林回片位置（dev-20261216-031）：位置必填，且只能是 WH-FLM 的启用末级位；
+     * 小格号 1-99 或空（空=整个大格）；同格同小格号允许多条菲林，不做占用校验。
+     */
+    private void validateFilmPosition(Long locationId, Integer slotNo) {
+        check(locationId != null, "请选择菲林仓（WH-FLM）的末级库位");
+        check(slotNo == null || (slotNo >= 1 && slotNo <= 99), "小格号须为 1-99 的整数，或留空");
+        requireFilmLeaf(locationId);
+    }
+
+    /** 菲林库位只能是 WH-FLM 的启用末级位；上级停用/他仓/不存在同样拒绝。 */
+    private void requireFilmLeaf(Long locationId) {
+        Long filmWarehouseId = storageLocations.filmWarehouseId();
+        var location = storageLocations.location(locationId);
+        check(location != null, "库位不存在：" + locationId);
+        check(Objects.equals(filmWarehouseId, location.warehouseId()),
+                "只能选择菲林仓（WH-FLM）的库位：" + location.locationName());
+        check(StorageLocationStatusEnum.NORMAL.getCode().equals(location.status()),
+                "库位已停用：" + location.locationName());
+        check(storageLocations.childrenCount(locationId) == 0,
+                "请选择末级库位（格）：" + location.locationName());
+        Long parentId = location.parentId();
+        int depth = 0;
+        while (parentId != null) {
+            check(++depth <= 50, "库位层级异常：" + location.locationName());
+            var parent = storageLocations.location(parentId);
+            check(parent != null && Objects.equals(filmWarehouseId, parent.warehouseId()),
+                    "库位上级不存在或不属于菲林仓：" + location.locationName());
+            check(StorageLocationStatusEnum.NORMAL.getCode().equals(parent.status()),
+                    "库位上级已停用：" + location.locationName());
+            parentId = parent.parentId();
+        }
     }
 
     /**

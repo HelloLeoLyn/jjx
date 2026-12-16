@@ -210,10 +210,10 @@ public class FilmPlateService {
     public Map<String,Object> copyDetail(long id) {
         var copy=query.copySnapshot(id);require(copy!=null,"实体底片不存在");
         JsonNode frozenSnapshot=bindings.parse(Objects.toString(copy.get("contentSnapshot"),null));
-        if(copy.get("impositionId")!=null) return impositionDetail(copy,frozenSnapshot);
+        if(copy.get("impositionId")!=null) return withLocation(impositionDetail(copy,frozenSnapshot),copy);
         if(frozenSnapshot!=null && frozenSnapshot.isObject()
                 && FilmMultiIssueService.MODEL.equals(frozenSnapshot.path("model").asText()))
-            return multiIssueDetail(copy,frozenSnapshot);
+            return withLocation(multiIssueDetail(copy,frozenSnapshot),copy);
         long filmId=((Number)copy.get("filmId")).longValue();
         var film=query.film(filmId);
         var coverage=new LinkedHashSet<>(query.stylesOfCopy(id));
@@ -249,6 +249,21 @@ public class FilmPlateService {
         result.put("film",film);
         result.put("designSource",designSource(copy));
         result.put("styles",styles);
+        return withLocation(result,copy);
+    }
+
+    /** 实体片详情回显位置：标准库位编码/名称 + 小格号；location 保留历史旧文本（dev-20261216-031）。 */
+    private Map<String,Object> withLocation(Map<String,Object> result,Map<String,Object> copy) {
+        result.put("location",copy.get("location"));
+        result.put("locationId",copy.get("locationId"));
+        result.put("slotNo",copy.get("slotNo"));
+        if(copy.get("locationId") instanceof Number id) {
+            var location=query.location(id.longValue());
+            if(location!=null) {
+                result.put("locationCode",location.get("locationCode"));
+                result.put("locationName",location.get("locationName"));
+            }
+        }
         return result;
     }
 

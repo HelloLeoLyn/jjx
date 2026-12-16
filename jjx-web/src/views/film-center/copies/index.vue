@@ -115,8 +115,13 @@
             controls-position="right"
           />
         </el-form-item>
-        <el-form-item label="位置">
-          <StorageLocationSelect v-model="receiveForm.location" :candidates="locationCandidates" :maxlength="200" placeholder="如 FL-B3-12（柜-抽屉-袋）" />
+        <el-form-item label="位置" required>
+          <FilmLocationPicker
+            v-model="receiveForm.locationId"
+            v-model:slotNo="receiveForm.slotNo"
+            :disabled="receiving"
+          />
+          <span class="muted">仅可选菲林仓 WH-FLM 的启用末级格；小格号 1-99 可留空（空=整个大格）。</span>
         </el-form-item>
         <p class="muted">
           回片登记后这张底片转「可用」，才能用于晒版与齐套；出片/回片时间与操作人进追溯。
@@ -225,6 +230,9 @@
         <el-table-column label="请求单" width="160">
           <template #default="{ row }">{{ row.requestNo || '—' }}</template>
         </el-table-column>
+        <el-table-column label="存放位置" min-width="220">
+          <template #default="{ row }">{{ copyLocationLabel(row) }}</template>
+        </el-table-column>
         <el-table-column label="状态" width="100" align="center">
           <template #default="{ row }">
             <el-tag size="small" :type="copyStatusEnum.getTagProps(row.status).type">
@@ -314,9 +322,7 @@
           <el-descriptions-item label="回片时间">{{
             activeCopy.receivedTime || '—'
           }}</el-descriptions-item>
-          <el-descriptions-item label="存放位置">{{
-            activeCopy.location || '—'
-          }}</el-descriptions-item>
+          <el-descriptions-item label="存放位置">{{ copyLocationLabel(activeCopy) }}</el-descriptions-item>
         </el-descriptions>
 
         <div v-if="activeCopy.parentCopyId" class="copy-design-edit">
@@ -383,7 +389,7 @@ import CoverageStyleTable from '@/components/printing/CoverageStyleTable.vue'
 import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
 import FilmSplitDialog from '../components/FilmSplitDialog.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
-import StorageLocationSelect from '@/components/StorageLocationSelect.vue'
+import FilmLocationPicker from '@/components/FilmLocationPicker.vue'
 import FilmSizeInput from '@/components/FilmSizeInput.vue'
 import { FILM_SIZE_REQUIRED_MESSAGE } from '@/components/filmSize'
 import { attachmentApi } from '@/api/system/attachment'
@@ -417,6 +423,10 @@ interface CopyRow {
   copyNo: string
   status: string
   location?: string | null
+  locationId?: number | null
+  locationCode?: string | null
+  locationName?: string | null
+  slotNo?: number | null
   filmId?: number | null
   filmNo?: string | null
   filmName?: string | null
@@ -506,6 +516,10 @@ function normalizeCopy(row: any): CopyRow {
   return {
     ...row,
     copyId: Number(row.copyId),
+    locationId: row.locationId != null ? Number(row.locationId) : null,
+    locationCode: row.locationCode || null,
+    locationName: row.locationName || null,
+    slotNo: row.slotNo != null && row.slotNo !== '' ? Number(row.slotNo) : null,
     filmId: row.filmId != null ? Number(row.filmId) : null,
     parentCopyId: row.parentCopyId != null ? Number(row.parentCopyId) : null,
     filmVersionId: row.filmVersionId != null ? Number(row.filmVersionId) : null,
@@ -889,8 +903,20 @@ const receiveForm = ref<{
   size: string
   material: string
   thicknessMm: number | undefined
-  location: string
-}>({ size: '', material: '', thicknessMm: undefined, location: '' })
+  locationId: string | undefined
+  slotNo: number | null
+}>({ size: '', material: '', thicknessMm: undefined, locationId: '', slotNo: null })
+
+/** 存放位置展示：`编码 · 标准名-序号`；空序号到格；历史记录仅有旧文本时回退显示旧文本。 */
+function copyLocationLabel(
+  row: Pick<CopyRow, 'locationId' | 'locationCode' | 'locationName' | 'slotNo' | 'location'>,
+): string {
+  const code = (row.locationCode || '').trim()
+  const name = (row.locationName || '').trim()
+  const base = code && name ? `${code} · ${name}` : code || name
+  if (base) return row.slotNo != null ? `${base}-${row.slotNo}` : base
+  return row.location || '—'
+}
 
 const USABLE_COPY_STATUSES: readonly string[] = [
   copyStatusEnum.AVAILABLE.value,
@@ -931,17 +957,10 @@ async function issueCopy(row: CopyRow) {
   }
 }
 
-/** 菲林片最近存放位置：后端去重倒序，组件内再归一化去重截 10 条；保存成功后刷新。 */
-const locationCandidates = ref<string[]>([])
-async function loadLocationCandidates() {
-  try { locationCandidates.value = (await filmModelApi.copyLocations()).data || [] } catch { locationCandidates.value = [] }
-}
-
 function openReceive(row: CopyRow) {
   receiveTarget.value = row
-  receiveForm.value = { size: '', material: '', thicknessMm: undefined, location: '' }
+  receiveForm.value = { size: '', material: '', thicknessMm: undefined, locationId: '', slotNo: null }
   receiveVisible.value = true
-  void loadLocationCandidates()
 }
 
 /** 回片登记：字段与 005 一致（片号/尺寸/材质/厚度/位置），登记后转「可用」。 */
@@ -950,6 +969,16 @@ async function submitReceive() {
   if (!copy) return
   if (!receiveForm.value.size) {
     ElMessage.warning(FILM_SIZE_REQUIRED_MESSAGE)
+    return
+  }
+  const locationId = Number(receiveForm.value.locationId)
+  if (!receiveForm.value.locationId || !Number.isFinite(locationId) || locationId <= 0) {
+    ElMessage.warning('请选择菲林仓（WH-FLM）的末级库位')
+    return
+  }
+  const slotNo = receiveForm.value.slotNo
+  if (slotNo != null && (!Number.isInteger(slotNo) || slotNo < 1 || slotNo > 99)) {
+    ElMessage.warning('小格号须为 1-99 的整数，或留空')
     return
   }
   const thickness = receiveForm.value.thicknessMm
@@ -964,13 +993,13 @@ async function submitReceive() {
       size: receiveForm.value.size.trim() || undefined,
       material: receiveForm.value.material.trim() || undefined,
       thicknessMm: thickness,
-      location: receiveForm.value.location.trim() || undefined,
+      locationId,
+      slotNo: slotNo ?? null,
       expectedRevision: copy.revision,
       operationId: newOperationId(),
     })
     ElMessage.success('回片已登记，这张底片现在可用')
     receiveVisible.value = false
-    await loadLocationCandidates()
     await loadCopies()
     if (activeCopyId.value === copy.copyId) await loadCopyDetail(copy.copyId)
   } catch (error: any) {
@@ -1022,7 +1051,7 @@ function openTrace() {
 onMounted(async () => {
   const focus = Number(filmCenterStore.ui.focusProductId || 0)
   if (focus) productFilter.value = focus
-  await Promise.all([loadProducts(), loadCopies(), loadLocationCandidates()])
+  await Promise.all([loadProducts(), loadCopies()])
   if (pendingStyleId.value) await openIssue()
 })
 
@@ -1056,6 +1085,7 @@ defineExpose({
   activeCopy,
   detailCovers,
   copyPlates,
+  copyLocationLabel,
   openIssue,
   onIssueProductsChange,
   loadIssueGroups,
