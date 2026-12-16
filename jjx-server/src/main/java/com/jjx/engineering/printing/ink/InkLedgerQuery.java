@@ -41,7 +41,7 @@ public class InkLedgerQuery {
     /** 按色号下钻到罐/批次：批次主表 + 该批次流水聚合，两表 JOIN（成本受 color_no 过滤约束）。 */
     public List<Map<String, Object>> batches(String colorNo) {
         return jdbc.queryForList("""
-                SELECT b.batch_id AS batchId, b.batch_no AS batchNo, b.tank_no AS tankNo, b.color_no AS colorNo,
+                SELECT b.batch_id AS batchId, b.batch_no AS batchNo, b.tank_no AS tankNo, b.slot_no AS slotNo, b.color_no AS colorNo,
                        b.status, b.revision, b.remaining_grams AS remainingGrams,
                        COALESCE(SUM(CASE WHEN l.direction>0 THEN l.grams ELSE 0 END),0) AS inGrams,
                        COALESCE(SUM(CASE WHEN l.direction<0 THEN l.grams ELSE 0 END),0) AS outGrams,
@@ -49,7 +49,7 @@ public class InkLedgerQuery {
                        COALESCE(SUM(l.direction*l.grams),0) AS balanceGrams
                   FROM ink_batch b LEFT JOIN ink_ledger l ON l.batch_id=b.batch_id
                  WHERE b.color_no=?
-                 GROUP BY b.batch_id,b.batch_no,b.tank_no,b.color_no,b.status,b.revision,b.remaining_grams
+                 GROUP BY b.batch_id,b.batch_no,b.tank_no,b.slot_no,b.color_no,b.status,b.revision,b.remaining_grams
                  ORDER BY b.tank_no,b.batch_id
                 """, InkBatchService.color(colorNo));
     }
@@ -70,7 +70,7 @@ public class InkLedgerQuery {
         args.add(size);
         args.add((page - 1) * size);
         var records = jdbc.queryForList("""
-                SELECT l.ledger_id AS ledgerId, l.batch_id AS batchId, b.batch_no AS batchNo, b.tank_no AS tankNo,
+                SELECT l.ledger_id AS ledgerId, l.batch_id AS batchId, b.batch_no AS batchNo, b.tank_no AS tankNo, b.slot_no AS slotNo,
                        l.color_no AS colorNo, l.direction, l.transaction_type AS transactionType, l.grams,
                        l.order_id AS orderId, l.source_type AS sourceType, l.source_id AS sourceId, l.source_no AS sourceNo,
                        l.operator_name AS operatorName, l.occurred_at AS occurredAt, l.request_id AS requestId,

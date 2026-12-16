@@ -14,6 +14,8 @@ export interface InkLedgerBatch {
   batchId: number
   batchNo: string
   tankNo: string
+  /** 小格号 1-99，空=整格（dev-20261216-021 展示补充）。 */
+  slotNo?: number | null
   colorNo: string
   status: string
   revision: number
@@ -28,6 +30,8 @@ export interface InkLedgerRow {
   batchId: number
   batchNo?: string
   tankNo?: string
+  /** 小格号 1-99，空=整格（dev-20261216-021 展示补充）。 */
+  slotNo?: number | null
   colorNo: string
   direction: number
   transactionType: string

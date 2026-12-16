@@ -71,12 +71,15 @@ class InkLedgerMysqlTest {
         // 按色号下钻到罐：多罐合计与逐罐结存都来自同一账本。
         var batchRows = query.batches("C1");
         assertEquals(2, batchRows.size());
+        assertNull(batchRows.get(0).get("slotNo"), "整格批次没有小格号");
         assertAmount("1", batchRows.get(0).get("balanceGrams"));
         assertAmount("3", batchRows.get(1).get("balanceGrams"));
         // 流水明细读模型（2 表 JOIN）可直接翻页。
         var page = query.list("C1", null, 1, 20);
         assertEquals(3, ((Number) page.get("total")).intValue());
         assertEquals(3, ((List<?>) page.get("records")).size());
+        assertNull(((List<Map<String, Object>>) page.get("records")).getFirst().get("slotNo"),
+                "整格流水的 slotNo 应为空");
         assertTrue(query.reconcile().isEmpty(), "派生剩余量与账本重算必须一致");
     }
 
@@ -186,6 +189,24 @@ class InkLedgerMysqlTest {
         var mismatches = query.reconcile();
         assertEquals(1, mismatches.size());
         assertEquals(id, ((Number) mismatches.getFirst().get("batchId")).longValue());
+    }
+
+    /** dev-20261216-021：罐与流水读模型带出小格号；整格（空序号）保持 null。 */
+    @Test void batchAndLedgerQueriesCarrySlotNoAndKeepWholeCellEmpty() {
+        fixture.service.create(fixture.slotInput("T1", 1));
+        fixture.service.create(fixture.input("T3", InkBatchStatus.AVAILABLE, BigDecimal.ONE, 0));
+        var batchRows = query.batches("C1");
+        assertEquals(2, batchRows.size());
+        var slotted = batchRows.stream().filter(row -> "T1".equals(row.get("tankNo"))).findFirst().orElseThrow();
+        assertEquals(1, ((Number) slotted.get("slotNo")).intValue());
+        var whole = batchRows.stream().filter(row -> "T3".equals(row.get("tankNo"))).findFirst().orElseThrow();
+        assertNull(whole.get("slotNo"));
+        var records = (List<Map<String, Object>>) query.list("C1", null, 1, 20).get("records");
+        assertEquals(2, records.size());
+        var slottedRecord = records.stream().filter(row -> "T1".equals(row.get("tankNo"))).findFirst().orElseThrow();
+        assertEquals(1, ((Number) slottedRecord.get("slotNo")).intValue());
+        var wholeRecord = records.stream().filter(row -> "T3".equals(row.get("tankNo"))).findFirst().orElseThrow();
+        assertNull(wholeRecord.get("slotNo"));
     }
 
     private static void assertAmount(String expected, Object actual) {

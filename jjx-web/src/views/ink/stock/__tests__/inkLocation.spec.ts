@@ -255,12 +255,12 @@ describe('受控油墨位置', () => {
     expect(mocks.update).toHaveBeenCalledWith('INK-A1', { area: 'B区' })
     expect(mocks.create).not.toHaveBeenCalled()
   })
-  it('库存页只保留库存签，独立油墨库位页改为树表格懒加载', async () => {
+  it('库存页不再包裹库存页签，独立油墨库位页改为树表格懒加载', async () => {
     const stock = render(Stock)
     expect(stock.findComponent(Panel).exists()).toBe(false)
     expect(stock.findComponent(StockPanel).exists()).toBe(true)
-    expect(stock.findAllComponents({ name: 'ElTabPane' })).toHaveLength(1)
-    expect(stock.findComponent({ name: 'ElTabPane' }).props('label')).toBe('库存')
+    expect(stock.findAllComponents({ name: 'ElTabPane' })).toHaveLength(0)
+    expect(stock.findAllComponents({ name: 'ElTabs' })).toHaveLength(0)
     const page = render(LocationPage)
     await flushPromises()
     expect(page.findComponent(Panel).exists()).toBe(false)
