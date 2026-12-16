@@ -65,6 +65,19 @@ class MeasurementCalculatorTest {
         var p=new MeasurementPolicy("PCS","KG",MeasurementPolicy.Mode.PIECE_WEIGHT,n("2.5"));
         var r=MeasurementCalculator.calculate(p,input("1000",null,null,null,null,null,null));eq("2.5",r.actual().unitWeightG());
     }
+    @Test void gramKilogramFixedConversionUsesOneThousandAndStaysExact() {
+        var p=policy("G","KG",MeasurementPolicy.Mode.GRAM_KILOGRAM);
+        var kg=MeasurementCalculator.calculate(p,input("1000",null,null,null,null,null,null));
+        eq("1000",kg.physicalQuantity());eq("1",kg.priceQuantity());
+        var gram=MeasurementCalculator.calculate(p,input("0.001",null,null,null,null,null,null));
+        eq("0.001",gram.physicalQuantity());eq("0.000001",gram.priceQuantity());
+        var fromGram=MeasurementCalculator.convertLedger(p,new MeasurementInput(null,null,null,null,null,null,null),"G",n("1000"));
+        eq("1000",fromGram.physicalQuantity());eq("1",fromGram.priceQuantity());
+        var fromKilogram=MeasurementCalculator.convertLedger(p,new MeasurementInput(null,null,null,null,null,null,null),"KG",n("0.001"));
+        eq("1",fromKilogram.physicalQuantity());eq("0.001",fromKilogram.priceQuantity());
+        assertEquals("G",fromKilogram.physicalUnit());assertEquals("KG",fromKilogram.priceUnit());
+        assertEquals("重量(KG)=实物数量(G)÷1000（1 KG = 1000 G）",fromKilogram.formula());
+    }
     @Test void policyAndCategoryDefaultsRoundTripAndNeverChangeLedgerUnit() throws Exception {
         var p=policy("ROLL","㎡",MeasurementPolicy.Mode.ROLL_AREA);assertEquals(p,MeasurementPolicy.parse(p.toJson()));assertNull(MeasurementPolicy.parse(null));
         p.validateLedgerUnit("㎡");assertThrows(BusinessException.class,()->p.validateLedgerUnit("KG"));

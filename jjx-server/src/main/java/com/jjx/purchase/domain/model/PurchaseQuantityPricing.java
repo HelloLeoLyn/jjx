@@ -51,12 +51,16 @@ public final class PurchaseQuantityPricing {
     }
     public static Set<String> availableUnits(String base) {
         base = UnitCodes.requireDictUnit(base,"物料基本单位");
+        // 克与公斤只做固定重量换算（1 KG = 1000 G），不开放任意公式。
+        if (UnitCodes.G.equals(base)) return Set.of(UnitCodes.G, UnitCodes.KG);
         return AREA.equals(base) ? Set.of(AREA,UnitCodes.M,UnitCodes.ROLL,UnitCodes.PCS,UnitCodes.SHEET)
                 : UnitCodes.M.equals(base) ? Set.of(AREA,UnitCodes.M,UnitCodes.ROLL)
                 : PIECES.contains(base) ? Set.of(base,AREA) : Set.of(base);
     }
     private static ExactQuantity toBase(ExactQuantity qty, String unit, String base, PurchaseOrderItemDTO i) {
         if (unit.equals(base)) return qty;
+        // 库存/实物按 G 记账、采购按 KG 报价时，数量固定 ×1000 折算为 G。
+        if (UnitCodes.G.equals(base) && UnitCodes.KG.equals(unit)) return qty.multiply(THOUSAND);
         if (AREA.equals(base)) {
             if (UnitCodes.ROLL.equals(unit)) return qty.multiply(length(i)).multiply(width(i));
             if (UnitCodes.M.equals(unit)) return qty.multiply(width(i));

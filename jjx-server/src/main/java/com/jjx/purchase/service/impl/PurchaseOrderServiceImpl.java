@@ -1100,7 +1100,7 @@ public class PurchaseOrderServiceImpl extends ServiceImpl<PurchaseOrderMapper, P
             ? com.jjx.inventory.service.impl.InventoryMeasurementSnapshotService.read(old.getMeasurementSnapshot()):null;
         var policy = storedMaterial ? frozen==null?null:frozen.policy() : material==null?null:com.jjx.inventory.measurement.MeasurementPolicy.parse(material.getMeasurementPolicyJson());
         item.setMeasurementSnapshot(null); // 不信任客户端注入的历史策略。
-        item.setPurchaseUnit(normalizeUnit(StringUtils.defaultIfBlank(item.getPurchaseUnit(), storedMaterial ? StringUtils.defaultIfBlank(old.getPurchaseUnit(),base) : policy==null?base:policy.physicalUnit())));
+        item.setPurchaseUnit(normalizeUnit(StringUtils.defaultIfBlank(item.getPurchaseUnit(), storedMaterial ? StringUtils.defaultIfBlank(old.getPurchaseUnit(),base) : defaultPurchaseUnit(base, policy))));
         item.setPriceUnit(normalizeUnit(StringUtils.defaultIfBlank(item.getPriceUnit(), storedMaterial ? StringUtils.defaultIfBlank(old.getPriceUnit(),base) : policy==null?base:policy.priceUnit())));
         // 卷（ROLL）是采购/交付形态，不是库存单位：库存按米记账时采购单位允许填 ROLL，
         // 用「卷数 × 本次每卷实际长」换算成实物米数，不再把策略置空退回按面积记账的旧路径。
@@ -1167,6 +1167,11 @@ public class PurchaseOrderServiceImpl extends ServiceImpl<PurchaseOrderMapper, P
             throw new BusinessException("本单" + label + "与物料规格不一致，请重新选择对应规格物料");
     }
 
+    /** 克/公斤固定重量策略默认按公斤采购；其他既有策略默认采购单位保持实物单位。 */
+    private static String defaultPurchaseUnit(String base, com.jjx.inventory.measurement.MeasurementPolicy policy) {
+        if (policy == null) return base;
+        return policy.mode() == com.jjx.inventory.measurement.MeasurementPolicy.Mode.GRAM_KILOGRAM ? policy.priceUnit() : policy.physicalUnit();
+    }
     /** 单位别名统一走 UnitCodes（dev-20261113-003）；本类不再自写别名表。 */
     public static String normalizeUnit(String unit) {
         return com.jjx.common.util.UnitCodes.normalize(unit);

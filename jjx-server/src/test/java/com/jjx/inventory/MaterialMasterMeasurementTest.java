@@ -50,6 +50,17 @@ class MaterialMasterMeasurementTest {
         assertEquals("KG", service.renderNaming(2L, dto));
     }
 
+    @Test void newGramMaterialUsesGramLedgerAndKilogramPrice() throws Exception {
+        configure(roll);
+        when(catalog.dictionaries()).thenReturn(Map.of("unit", List.of(
+                new MaterialMasterCatalog.DictionaryOption("G","克"),
+                new MaterialMasterCatalog.DictionaryOption("KG","千克"))));
+        var gram = new MeasurementPolicy("G","KG",MeasurementPolicy.Mode.GRAM_KILOGRAM,null);
+        var dto = draft(); dto.setMeasurementPolicy(gram);
+        var material = service.prepare(dto).material();
+        assertEquals("G",material.getUnit());
+        assertEquals(gram,MeasurementPolicy.parse(material.getMeasurementPolicyJson()));
+    }
     @Test void explicitNullInCopiedLegacyMaterialDoesNotApplyNewCategoryDefault() throws Exception {
         configure(roll);
         var dto = json.readValue("{\"categoryId\":2,\"materialName\":\"旧档案副本\",\"unit\":\"PCS\",\"measurementPolicy\":null}",MaterialMasterDTO.class);

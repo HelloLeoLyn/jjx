@@ -32,6 +32,11 @@ public final class MeasurementCalculator {
         String formula;
         switch (p.mode()) {
             case SAME -> formula = "计价数量=实物数量";
+            case GRAM_KILOGRAM -> {
+                // 固定重量换算：库存/实物按 G，计价按 KG；1 KG = 1000 G，十进制精确除法。
+                result = result.divide(ExactQuantity.of(1000));
+                formula = "重量(KG)=实物数量(G)÷1000（1 KG = 1000 G）";
+            }
             case PIECE_AREA -> {
                 result = result.multiply(x(positive(input.widthMm(), "片宽(mm)")))
                         .multiply(x(positive(input.lengthMm(), "片长(mm)"))).divide(ExactQuantity.of(1000000));

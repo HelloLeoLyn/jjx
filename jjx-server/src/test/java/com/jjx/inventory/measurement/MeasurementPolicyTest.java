@@ -18,6 +18,7 @@ class MeasurementPolicyTest {
         assertDoesNotThrow(() -> new MeasurementPolicy("ROLL", "KG", MeasurementPolicy.Mode.ROLL_WEIGHT, null).normalized());
         assertDoesNotThrow(() -> new MeasurementPolicy("SHEET", "KG", MeasurementPolicy.Mode.PIECE_AREA_WEIGHT, null).normalized());
         assertDoesNotThrow(() -> new MeasurementPolicy("PCS", "KG", MeasurementPolicy.Mode.MEASURED_WEIGHT, null).normalized());
+        assertDoesNotThrow(() -> new MeasurementPolicy("G", "KG", MeasurementPolicy.Mode.GRAM_KILOGRAM, null).normalized());
     }
 
     @Test
@@ -26,5 +27,9 @@ class MeasurementPolicyTest {
                 () -> new MeasurementPolicy("PCS", "KG", MeasurementPolicy.Mode.SAME, null).normalized());
         assertEquals(400, error.getCode());
         assertEquals("实物单位、计价单位与换算方式不匹配", error.getMessage());
+        assertThrows(BusinessException.class,
+                () -> new MeasurementPolicy("G", "G", MeasurementPolicy.Mode.GRAM_KILOGRAM, null).normalized());
+        assertThrows(BusinessException.class,
+                () -> new MeasurementPolicy("KG", "KG", MeasurementPolicy.Mode.GRAM_KILOGRAM, null).normalized());
     }
 }

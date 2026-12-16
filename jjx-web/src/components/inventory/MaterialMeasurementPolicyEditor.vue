@@ -60,7 +60,7 @@
       </el-form-item>
       <div v-if="validationError" class="measurement-error">{{ validationError }}</div>
       <div class="measurement-hint">
-        宽、长、克重取档案尺寸。收货、余卷退料按当次实际尺寸或净重换算。
+        宽、长、克重取档案尺寸。收货、余卷退料按当次实际尺寸或净重换算。克→公斤固定按 1 KG = 1000 G 换算。
       </div>
     </template>
     <el-alert v-else title="双单位未配置，不按规格猜测卷数或片数" type="info" :closable="false" />

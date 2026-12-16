@@ -24,6 +24,10 @@ class UnitCodesTest {
         assertEquals("M", UnitCodes.normalize("米"));
         assertEquals("M", UnitCodes.normalize("m"));
         assertEquals("KG", UnitCodes.normalize("公斤"));
+        assertEquals("G", UnitCodes.normalize("克"));
+        assertEquals("G", UnitCodes.normalize("Grammage"));
+        assertEquals("G", UnitCodes.normalize("G"));
+        assertEquals("G", UnitCodes.normalize("g"));
         assertEquals("PCS", UnitCodes.normalize("件"));
         assertEquals("ROLL", UnitCodes.normalize("卷"));
         assertEquals("SHEET", UnitCodes.normalize("张"));
@@ -42,6 +46,6 @@ class UnitCodesTest {
 
     @Test
     void dictUnitsMatchDictionary() {
-        assertEquals(Set.of("M", "㎡", "PCS", "KG", "ROLL", "SHEET", "SET", "PIN"), UnitCodes.dictUnits());
+        assertEquals(Set.of("M", "㎡", "PCS", "KG", "G", "ROLL", "SHEET", "SET", "PIN"), UnitCodes.dictUnits());
     }
 }

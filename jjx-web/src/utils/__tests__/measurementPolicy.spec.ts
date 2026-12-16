@@ -20,6 +20,7 @@ describe('measurementPolicy', () => {
     expect(measurementPolicyError({ physicalUnit: 'PCS', priceUnit: 'KG', mode: 'PIECE_WEIGHT' })).toBe('')
     expect(measurementPolicyError({ physicalUnit: '㎡', priceUnit: 'KG', mode: 'AREA_WEIGHT' })).toBe('')
     expect(measurementPolicyError({ physicalUnit: 'PCS', priceUnit: 'KG', mode: 'MEASURED_WEIGHT' })).toBe('')
+    expect(measurementPolicyError({ physicalUnit: 'G', priceUnit: 'KG', mode: 'GRAM_KILOGRAM' })).toBe('')
   })
 
   it('rejects mismatched unit and mode', () => {
@@ -32,15 +33,22 @@ describe('measurementPolicy', () => {
     expect(measurementPolicyError({ physicalUnit: 'M', priceUnit: '㎡', mode: 'PIECE_AREA' })).toBe(
       '实物单位与换算方式不匹配',
     )
+    expect(measurementPolicyError({ physicalUnit: 'KG', priceUnit: 'KG', mode: 'GRAM_KILOGRAM' })).toBe(
+      '实物单位与换算方式不匹配',
+    )
   })
 
   it('narrows units by mode and normalizes invalid values', () => {
     expect(allowedPhysicalUnits('PIECE_AREA')).toEqual(['PCS', 'SHEET'])
+    expect(allowedPhysicalUnits('GRAM_KILOGRAM')).toEqual(['G'])
     expect(
       normalizePolicy({ physicalUnit: 'M', priceUnit: 'KG', mode: 'PIECE_AREA' }),
     ).toEqual({ physicalUnit: 'PCS', priceUnit: '㎡', mode: 'PIECE_AREA' })
     expect(
       normalizePolicy({ physicalUnit: 'PCS', priceUnit: 'KG', mode: 'SAME' }),
     ).toEqual({ physicalUnit: 'PCS', priceUnit: 'PCS', mode: 'SAME' })
+    expect(
+      normalizePolicy({ physicalUnit: 'KG', priceUnit: 'G', mode: 'GRAM_KILOGRAM' }),
+    ).toEqual({ physicalUnit: 'G', priceUnit: 'KG', mode: 'GRAM_KILOGRAM' })
   })
 })

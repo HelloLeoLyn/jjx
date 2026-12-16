@@ -44,7 +44,7 @@ public class PurchaseMaterialDefaultService {
         var allowed=new LinkedHashSet<>(PurchaseQuantityPricing.availableUnits(base));
         if(policy!=null){policy.validateLedgerUnit(base);allowed.add(policy.physicalUnit());allowed.add(policy.priceUnit());}
         r.put("allowedUnits",allowed);r.put("measurementPolicy",policy);
-        r.put("purchaseUnit",stored==null?(policy==null?base:policy.physicalUnit()):UnitCodes.requireDictUnit(stored.path("purchaseUnit").asText(),"默认采购单位"));
+        r.put("purchaseUnit",stored==null?defaultPurchaseUnit(base,policy):UnitCodes.requireDictUnit(stored.path("purchaseUnit").asText(),"默认采购单位"));
         r.put("priceUnit",stored==null?(policy==null?base:policy.priceUnit()):UnitCodes.requireDictUnit(stored.path("priceUnit").asText(),"默认报价单位"));
         validate(base,(String)r.get("purchaseUnit"),(String)r.get("priceUnit"),policy);
         r.put("rollWidthMm",m.getWidthMm());
@@ -65,6 +65,11 @@ public class PurchaseMaterialDefaultService {
         all.set(String.valueOf(dto.getMaterialId()),pair);
         if (defaults.write(dto.getSupplierId(),all.toString(),operator)!=1)
             throw new BusinessException("供应商采购约定保存失败，请刷新后重试");
+    }
+    /** 克/公斤固定重量策略默认按公斤采购、按公斤报价；其他既有策略默认采购单位保持实物单位。 */
+    private static String defaultPurchaseUnit(String base,com.jjx.inventory.measurement.MeasurementPolicy policy) {
+        if(policy==null) return base;
+        return policy.mode()==com.jjx.inventory.measurement.MeasurementPolicy.Mode.GRAM_KILOGRAM?policy.priceUnit():policy.physicalUnit();
     }
     private void validate(String base,String purchase,String price,com.jjx.inventory.measurement.MeasurementPolicy policy) {
         if(policy==null) {PurchaseQuantityPricing.validateCombination(base,purchase,price);return;}

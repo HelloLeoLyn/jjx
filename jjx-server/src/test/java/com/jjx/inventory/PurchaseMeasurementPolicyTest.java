@@ -108,6 +108,36 @@ class PurchaseMeasurementPolicyTest extends RollFixture {
         input.setReceivedQuantity(bd("7"));
         assertThrows(BusinessException.class,()->ReflectionTestUtils.invokeMethod(service,"measurementReceipt",source,input));
     }
+    @Test void gramMaterialDefaultsPurchaseAndPriceToKilogramAndPostsGramLedger() throws Exception {
+        var material=materials.selectById(11L);material.setUnit("G");
+        material.setMeasurementPolicyJson(new MeasurementPolicy("G","KG",MeasurementPolicy.Mode.GRAM_KILOGRAM,null).toJson());
+        var item=new PurchaseOrderItemDTO();item.setMaterialId(11L);item.setPurchaseQuantity(bd("1"));item.setUnitPrice(bd("50"));
+        var dto=new PurchaseOrderDTO();dto.setItems(List.of(item));purchasing().previewPricing(dto);
+        assertEquals("G",item.getUnit());assertEquals("KG",item.getPurchaseUnit());assertEquals("KG",item.getPriceUnit());
+        eq("1000",item.getQuantity());eq("1",item.getPurchaseQuantity());eq("1",item.getPriceQuantity());eq("50",item.getAmount());
+        assertEquals("G",InventoryMeasurementSnapshotService.read(item.getMeasurementSnapshot()).policy().physicalUnit());
+        assertEquals("KG",InventoryMeasurementSnapshotService.read(item.getMeasurementSnapshot()).policy().priceUnit());
+    }
+    @Test void legacyGramMaterialConvertsThousandthKilogramToOneGramWithoutPolicy() {
+        var item=new PurchaseOrderItemDTO();item.setUnit("G");item.setPurchaseUnit("KG");item.setPriceUnit("KG");
+        item.setPurchaseQuantity(bd("0.001"));item.setUnitPrice(bd("1000"));
+        com.jjx.purchase.domain.model.PurchaseQuantityPricing.calculate(item);
+        eq("1",item.getQuantity());eq("0.001",item.getPriceQuantity());eq("1",item.getAmount());
+        assertEquals("G",item.getUnit());assertEquals("KG",item.getPurchaseUnit());assertEquals("KG",item.getPriceUnit());
+    }
+    @Test void gramReceiptWritesGramQuantityWithKilogramPricingFacts() throws Exception {
+        var policy=new MeasurementPolicy("G","KG",MeasurementPolicy.Mode.GRAM_KILOGRAM,null);
+        var source=new PurchaseOrderItem();source.setItemId(9L);source.setMaterialId(11L);
+        source.setUnit("G");source.setPurchaseUnit("KG");source.setPriceUnit("KG");source.setAmount(bd("50"));
+        source.setMeasurementSnapshot(InventoryMeasurementSnapshotService.freeze(policy,MeasurementCalculator.calculate(policy,
+            new MeasurementInput(bd("1000"),null,null,null,null,null,null))));
+        var input=new PurchaseOrderReceiveDTO.ReceiveItemDTO();input.setReceivedQuantity(bd("1000"));
+        List<com.jjx.inventory.domain.InventoryInboundItem> lines=ReflectionTestUtils.invokeMethod(purchasing(),"measurementReceipt",source,input);
+        assertEquals(1,lines.size());var line=lines.get(0);
+        assertEquals("G",line.getUnit());eq("1000",line.getQuantity());eq("50",line.getAmount());eq("0.05",line.getUnitPrice());
+        var frozen=InventoryMeasurementSnapshotService.read(line.getMeasurementSnapshot());
+        eq("1000",frozen.result().physicalQuantity());eq("1",frozen.result().priceQuantity());
+    }
     @Test void rollPurchaseOnMetreMaterialKeepsMetresAndPricesByArea() throws Exception {
         // 基本单位=米、计价=㎡、采购单位=卷：数量记 1 卷 × 100m = 100 米，面积只做计价
         var material=materials.selectById(11L);material.setUnit("M");material.setWidthMm(bd("195"));

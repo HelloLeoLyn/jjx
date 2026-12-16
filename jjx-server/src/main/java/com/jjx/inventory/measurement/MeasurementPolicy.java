@@ -10,7 +10,7 @@ import java.util.Set;
 /** 物料/品类统一计量策略；原始尺寸仍在档案，单据保存当次实际参数。 */
 public record MeasurementPolicy(String physicalUnit, String priceUnit, Mode mode, BigDecimal unitWeightG) {
     private static final ObjectMapper JSON = new ObjectMapper();
-    public enum Mode { SAME, PIECE_AREA, LENGTH_AREA, ROLL_AREA, PIECE_WEIGHT, AREA_WEIGHT, ROLL_WEIGHT, PIECE_AREA_WEIGHT, MEASURED_WEIGHT }
+    public enum Mode { SAME, PIECE_AREA, LENGTH_AREA, ROLL_AREA, PIECE_WEIGHT, AREA_WEIGHT, ROLL_WEIGHT, PIECE_AREA_WEIGHT, GRAM_KILOGRAM, MEASURED_WEIGHT }
     public MeasurementPolicy normalized() {
         String physical = UnitCodes.requireDictUnit(physicalUnit, "实物单位");
         String price = UnitCodes.requireDictUnit(priceUnit, "计价单位");
@@ -25,6 +25,8 @@ public record MeasurementPolicy(String physicalUnit, String priceUnit, Mode mode
             case AREA_WEIGHT -> UnitCodes.SQM.equals(physical) && UnitCodes.KG.equals(price);
             case ROLL_WEIGHT -> UnitCodes.ROLL.equals(physical) && UnitCodes.KG.equals(price);
             case PIECE_AREA_WEIGHT -> Set.of(UnitCodes.PCS,UnitCodes.SHEET).contains(physical) && UnitCodes.KG.equals(price);
+            // 固定重量换算（不提供任意公式/系数）：实物克、计价公斤，1 KG = 1000 G。
+            case GRAM_KILOGRAM -> UnitCodes.G.equals(physical) && UnitCodes.KG.equals(price);
             case MEASURED_WEIGHT -> !UnitCodes.KG.equals(physical) && UnitCodes.KG.equals(price);
         };
         if (!valid) throw new BusinessException(400, "实物单位、计价单位与换算方式不匹配");

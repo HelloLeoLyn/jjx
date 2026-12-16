@@ -9,7 +9,7 @@ import java.util.Set;
  * 单位口径唯一工具（dev-20261113-003）。
  *
  * <p>真源：{@code sys_dict_item(dict_code='unit')} 的 item_value：
- * M / ㎡ / PCS / KG / SHEET / SET / PIN / ROLL。本类只做别名归一与字典校验，
+ * M / ㎡ / PCS / KG / G / SHEET / SET / PIN / ROLL。本类只做别名归一与字典校验，
  * 不承载换算系数；换算仍由各业务既有逻辑处理。</p>
  *
  * <p>其他位置禁止再自写单位别名表；新增别名必须加在这里并补测试。</p>
@@ -20,13 +20,14 @@ public final class UnitCodes {
     public static final String SQM = "㎡";
     public static final String PCS = "PCS";
     public static final String KG = "KG";
+    public static final String G = "G";
     public static final String ROLL = "ROLL";
     public static final String SHEET = "SHEET";
     public static final String SET = "SET";
     public static final String PIN = "PIN";
 
     /** 字典当前启用的单位 code 集合。 */
-    private static final Set<String> DICT_UNITS = Set.of(M, SQM, PCS, KG, ROLL, SHEET, SET, PIN);
+    private static final Set<String> DICT_UNITS = Set.of(M, SQM, PCS, KG, G, ROLL, SHEET, SET, PIN);
 
     /** 常见别名 → 字典 code；键按原样与去空白后比较（区分大小写，㎡/m² 本身就是符号）。 */
     private static final Map<String, String> ALIASES = Map.ofEntries(
@@ -48,6 +49,11 @@ public final class UnitCodes {
             Map.entry("公斤", KG),
             Map.entry("千克", KG),
             Map.entry("kg", KG),
+            Map.entry("G", G),
+            Map.entry("g", G),
+            Map.entry("克", G),
+            Map.entry("Grammage", G),
+            Map.entry("grammage", G),
             Map.entry("ROLL", ROLL),
             Map.entry("卷", ROLL),
             Map.entry("roll", ROLL),
@@ -66,7 +72,7 @@ public final class UnitCodes {
     }
 
     /**
-     * 归一为字典 code：㎡/m²/m2/M2/平方米/平方 → ㎡；米/m → M；公斤 → KG；件 → PCS；卷 → ROLL 等。
+     * 归一为字典 code：㎡/m²/m2/M2/平方米/平方 → ㎡；米/m → M；公斤 → KG；克/Grammage → G；件 → PCS；卷 → ROLL 等。
      * 未知值去空白后原样返回，由调用方决定是否拒绝（本方法不猜）。
      */
     public static String normalize(String unit) {

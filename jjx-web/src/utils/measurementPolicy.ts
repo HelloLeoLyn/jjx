@@ -17,7 +17,7 @@ export function areaMeasurementPolicy(physicalUnit: string): MeasurementPolicy |
 
 /** 与后端 MeasurementPolicy 保持一致的合法组合（单位码取自 sys_dict unit）。 */
 const PCS_LIKE = ['PCS', 'SHEET', 'SET', 'PIN']
-const ALL_UNITS = ['M', '㎡', 'PCS', 'KG', 'ROLL', 'SHEET', 'SET', 'PIN']
+const ALL_UNITS = ['M', '㎡', 'PCS', 'KG', 'G', 'ROLL', 'SHEET', 'SET', 'PIN']
 
 export interface ModeRule {
   physical: string[]
@@ -40,6 +40,8 @@ export function modeRule(mode: MeasurementMode | undefined): ModeRule {
       return { physical: ['ROLL'], price: ['KG'] }
     case 'PIECE_AREA_WEIGHT':
       return { physical: ['PCS', 'SHEET'], price: ['KG'] }
+    case 'GRAM_KILOGRAM':
+      return { physical: ['G'], price: ['KG'] }
     case 'MEASURED_WEIGHT':
       return { physical: ALL_UNITS.filter((unit) => unit !== 'KG'), price: ['KG'] }
     case 'SAME':

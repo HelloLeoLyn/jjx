@@ -40,6 +40,15 @@ class PurchaseMaterialDefaultTest {
         var s=new PurchaseMaterialDefaultService(defaults,materials,dictionary,new ObjectMapper());
         assertEquals(java.util.Map.of("value","㎡","label","㎡"),s.units().get(0));
     }
+    @Test void gramMaterialDefaultsPurchaseAndPriceToKilogram() {
+        var gram=new InventoryMaterial();gram.setUnit("G");
+        gram.setMeasurementPolicyJson(new com.jjx.inventory.measurement.MeasurementPolicy("G","KG",
+            com.jjx.inventory.measurement.MeasurementPolicy.Mode.GRAM_KILOGRAM,null).toJson());
+        when(materials.selectById(354L)).thenReturn(gram);
+        var r=service.read(16L,354L);
+        assertEquals("G",r.get("unit"));assertEquals("KG",r.get("purchaseUnit"));assertEquals("KG",r.get("priceUnit"));
+        assertTrue(((java.util.Collection<?>)r.get("allowedUnits")).containsAll(java.util.Set.of("G","KG")));
+    }
     @Test void malformedDefaultsAndUnknownSupplierFailClearly() {
         when(defaults.read(16L)).thenReturn("[]");assertThrows(BusinessException.class,()->service.read(16L,354L));
         assertThrows(BusinessException.class,()->service.read(999L,354L));

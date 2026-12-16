@@ -958,6 +958,18 @@ describe('双单位试算和保存', () => {
     expect(mocks.save.mock.calls[0][0]).toMatchObject({ unit: '㎡', measurementPolicy: savedPolicy })
     wrapper.unmount()
   })
+  it('物料保存支持库存G、采购与计价KG的固定重量策略', async () => {
+    const savedPolicy = { physicalUnit: 'G', priceUnit: 'KG', mode: 'GRAM_KILOGRAM' }
+    mocks.dictionaries.mockResolvedValue({ data: { material_meta: [{ code: 'PC', label: 'PC' }], unit: [{ code: 'G', label: '克' }, { code: 'KG', label: '千克' }] } })
+    mocks.detail.mockResolvedValue({ data: { material: { materialId: 100, categoryId: 2, unit: 'G', materialName: '油墨', measurementPolicyJson: JSON.stringify(savedPolicy) }, attributes: {}, tags: [], configuration: config(2, 'PC') } })
+    const wrapper = create({ materialId: 100 })
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    expect(state.form.measurementPolicy).toEqual(savedPolicy)
+    await state.save()
+    expect(mocks.save.mock.calls[0][0]).toMatchObject({ unit: 'G', measurementPolicy: savedPolicy })
+    wrapper.unmount()
+  })
   it('MaterialFormDialog 透传 presetData.materialMeta 到主数据建档弹窗', () => {
     const presetData = { materialName: '红墨', materialMeta: 'INK' }
     const wrapper = shallowMount(MaterialFormDialog, {

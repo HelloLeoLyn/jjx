@@ -83,6 +83,20 @@ class InventoryStockMeasurementTest {
         InventoryStockMeasurement.enrich(vo,null,List.of(row));
         eq("984",vo.getPhysicalQuantity());eq("88.3386",vo.getInventoryArea());eq("8.83386",vo.getPriceQuantity());
     }
+    @Test void gramLedgerShowsGramsAndPricesByKilogramAfterPartialIssue() {
+        var policy=new MeasurementPolicy("G","KG",MeasurementPolicy.Mode.GRAM_KILOGRAM,null);
+        String snapshot=InventoryMeasurementSnapshotService.freeze(policy,MeasurementCalculator.calculate(policy,
+            new MeasurementInput(bd("1000"),null,null,null,null,null,null)));
+        var inbound=summary("G","1000");var received=batch("1000","0",null);received.setMeasurementSnapshot(snapshot);
+        InventoryStockMeasurement.enrich(inbound,material("INK"),List.of(received));
+        assertEquals("G",inbound.getPhysicalUnit());assertEquals("KG",inbound.getPriceUnit());
+        eq("1000",inbound.getPhysicalQuantity());eq("1000",inbound.getAvailablePhysicalQuantity());eq("1",inbound.getPriceQuantity());
+        assertNull(inbound.getInventoryArea());
+        var remaining=summary("G","600");var afterIssue=batch("600","0",null);afterIssue.setMeasurementSnapshot(snapshot);
+        InventoryStockMeasurement.enrich(remaining,material("INK"),List.of(afterIssue));
+        assertEquals("G",remaining.getPhysicalUnit());assertEquals("KG",remaining.getPriceUnit());
+        eq("600",remaining.getPhysicalQuantity());eq("0.6",remaining.getPriceQuantity());
+    }
     @Test void inconsistentSummaryOrMixedUnconvertibleBatchesDoNotShowPartialDerivedTotals() {
         var vo=summary("㎡","244");InventoryStockMeasurement.enrich(vo,material("FILM"),List.of(batch("122","0","R1")));
         assertNull(vo.getPhysicalQuantity());assertNull(vo.getInventoryArea());assertNotNull(vo.getMeasurementMessage());
