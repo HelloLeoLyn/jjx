@@ -389,3 +389,5 @@
 | dev-20261207-003 | film-version-foundation-dev-20261207-003.md | 菲林版本基础：film_master 每产品唯一、film_version 发布后不可变并靠生成列保证每主档唯一已发布；迁移 455 回填旧档案（多档案留草稿）、freezeVersion 只按显式版本冻结供 004/005；19 项定向测试全过，455 未在目标库执行 |
 
 | dev-20261213-010 | semi-finished-warehouse-field-spec-dev-20261213-010.md | 半成品仓与台账字段方案：半成品仓 WH03 已存在、类别=标准工序、档案按机种×工序自动建、入库节点=工单完工+停工、库位只存ID并预留框号、成本暂不核算；只出方案未改代码 |
+
+| dev-20261216-024 | confirmation-snapshot-hash-fix-dev-20261216-024.md | 确认书快照 JSON→LONGTEXT 修复哈希校验失败；迁移 531 重算历史 sha256（当前 0 行）；真实 MySQL 临时表 3 用例与定向 50 测通过 |

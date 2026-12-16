@@ -34,6 +34,7 @@ public class OrderConfirmationDocumentRepository {
         return append(orderId, versionNo, snapshot, sha256, operator, true);
     }
 
+    /** snapshot_json 为 LONGTEXT：原样保存快照字符串，sha256 由同一字符串计算，禁止依赖 JSON 列规范化。 */
     private long append(long orderId, int versionNo, String snapshot, String sha256, String operator, boolean sent) {
         String sql = sent
                 ? "INSERT INTO sales_order_confirmation_document"

@@ -61,7 +61,9 @@ public class OrderConfirmationDocumentService {
         String sha = sha256(raw);
         String operator = operator();
         Map<String, Object> latestSent = query.latestSent(orderId);
-        if (latestSent != null && sha.equals(Objects.toString(latestSent.get("sha256"), "")))
+        // 内容未变时幂等返回：按 JSON 语义比对最新已发送快照，历史行经 531 迁移后文本已规范化，
+        // 不能只比原始字符串哈希；readVersion 仍按列文本校验 sha256。
+        if (latestSent != null && sameSnapshot(raw, Objects.toString(latestSent.get("snapshotJson"), "")))
             return readVersion(orderId, ((Number) latestSent.get("id")).longValue());
         int versionNo = repository.nextVersion(orderId);
         long id = repository.appendSent(orderId, versionNo, raw, sha, operator);
@@ -168,6 +170,16 @@ public class OrderConfirmationDocumentService {
             return result;
         } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
             throw new BusinessException("确认书版本内容损坏");
+        }
+    }
+
+    private boolean sameSnapshot(String left, String right) {
+        try {
+            JsonNode leftNode = json.readTree(left);
+            JsonNode rightNode = json.readTree(right);
+            return leftNode != null && leftNode.equals(rightNode);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            return false;
         }
     }
 

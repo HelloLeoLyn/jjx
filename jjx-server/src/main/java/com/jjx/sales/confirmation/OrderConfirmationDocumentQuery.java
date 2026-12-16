@@ -46,11 +46,12 @@ public class OrderConfirmationDocumentQuery {
                 .stream().map(OrderConfirmationDocumentQuery::normalize).toList();
     }
 
-    /** 最新已发送版本：发送时间非空的最大版本号；未发送返回 null。 */
+    /** 最新已发送版本：发送时间非空的最大版本号；未发送返回 null。含快照原文用于幂等比对。 */
     public Map<String, Object> latestSent(long orderId) {
-        var rows = jdbc.queryForList("SELECT id,order_id AS orderId,version_no AS versionNo,sha256,create_by AS createBy,"
-                + "create_time AS createTime,sent_time AS sentTime,sent_by AS sentBy FROM sales_order_confirmation_document"
-                + " WHERE order_id=? AND sent_time IS NOT NULL ORDER BY version_no DESC,id DESC LIMIT 1", orderId);
+        var rows = jdbc.queryForList("SELECT id,order_id AS orderId,version_no AS versionNo,snapshot_json AS snapshotJson,"
+                + "sha256,create_by AS createBy,create_time AS createTime,sent_time AS sentTime,sent_by AS sentBy"
+                + " FROM sales_order_confirmation_document WHERE order_id=? AND sent_time IS NOT NULL"
+                + " ORDER BY version_no DESC,id DESC LIMIT 1", orderId);
         return rows.isEmpty() ? null : normalize(rows.getFirst());
     }
 
