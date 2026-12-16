@@ -27,4 +27,6 @@ public class StocktakeQueryDTO extends Page<Object> {
     private String createTimeEnd;
     private String orderBy;
     private String orderDirection;
+    /** 仅由服务端范围策略写入：非空时只返回明细全为该 materialMeta 的单据（油墨原料=INK）。 */
+    private String scopeMaterialMeta;
 }

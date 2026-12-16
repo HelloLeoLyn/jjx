@@ -50,7 +50,7 @@
                   @suggest="applyWarehouseSuggestion"
                   @change="warehouseChoiceManual = true"
                   :clearable="false"
-                  :disabled="!canEditMaterial || saving"
+                  :disabled="!canEditMaterial || saving || scope === 'INK'"
                   placeholder="未设置，可选择默认仓库"
                 />
               </el-form-item>
@@ -487,23 +487,27 @@ const props = defineProps<{
     supplierName?: string
     materialMeta?: string
   }
+  /** 可选范围：INK=油墨原料（保存/详情走 ink:edit、默认单位 G、材质锁 INK、仓库锁 WH-RAW）。 */
+  scope?: 'INK' | 'INVENTORY'
 }>()
 const { hasPermission } = usePermission()
-const canEditMaterial = computed(
-  () =>
-    !props.readonly &&
-    hasPermission(
-      props.materialId ? Permissions.INVENTORY_MATERIAL_EDIT : Permissions.INVENTORY_MATERIAL_ADD
-    )
-)
+const canEditMaterial = computed(() => {
+  if (props.readonly) return false
+  if (props.scope === 'INK') return hasPermission('ink:edit')
+  return hasPermission(
+    props.materialId ? Permissions.INVENTORY_MATERIAL_EDIT : Permissions.INVENTORY_MATERIAL_ADD
+  )
+})
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
   (e: 'success', material: InventoryMaterial): void
 }>()
 /** 入口预设的材质（如油墨原料固定 INK）：新建时锁定，切品类/参考物料也不覆盖。 */
-const presetMaterialMeta = computed(() =>
-  props.materialId || props.copyFromId ? '' : (props.presetData?.materialMeta || '').trim()
-)
+const presetMaterialMeta = computed(() => {
+  // 油墨原料入口：新建与编辑都锁定 materialMeta=INK，不能让表单改成非 INK。
+  if (props.scope === 'INK') return 'INK'
+  return props.materialId || props.copyFromId ? '' : (props.presetData?.materialMeta || '').trim()
+})
 const visible = computed({
   get: () => props.modelValue,
   set: (value) => emit('update:modelValue', value),
@@ -632,7 +636,10 @@ async function searchReferenceMaterials(value: string) {
   }
   referenceLoading.value = true
   try {
-    const response = await materialApi.page({ pageNum: 1, pageSize: 20, materialName: keyword })
+    const params = { pageNum: 1, pageSize: 20, materialName: keyword }
+    const response = props.scope
+      ? await materialApi.page(params, props.scope)
+      : await materialApi.page(params)
     if (request === referenceSearchRequest && visible.value)
       referenceCandidates.value = response.data?.records || []
   } catch (error) {
@@ -659,7 +666,9 @@ async function selectReferenceMaterial(id: number) {
   const currentSession = session
   referenceApplying.value = true
   try {
-    const response = await materialMasterApi.detail(id)
+    const response = props.scope
+      ? await materialMasterApi.detail(id, props.scope)
+      : await materialMasterApi.detail(id)
     if (request !== referenceApplyRequest || currentSession !== session || !visible.value) return
     const detail = response.data
     if (!detail?.configuration || !detail.material.categoryId)
@@ -703,6 +712,7 @@ const leafCategories = computed(() => categories.value.filter((c) => c.selectabl
 /** 品类下拉：可选叶子 + 有子类的父级（第 4 级子类只在子类下拉里出现）。 */
 const parentCategoryId = ref<number | null>(null)
 const warehouseSuggestionCode = computed(() => {
+  if (props.scope === 'INK') return visible.value ? 'WH-RAW' : undefined
   if (props.materialId || form.materialId || loading.value || !visible.value || !canEditMaterial.value || warehouseChoiceManual.value) return undefined
   return materialWarehouseCode(form.categoryId ?? parentCategoryId.value, categories.value)
 })
@@ -1233,9 +1243,9 @@ async function initialize() {
       materialMasterApi.dictionaries(),
       materialApi.getTags(),
       props.materialId
-        ? materialMasterApi.detail(props.materialId)
+        ? (props.scope ? materialMasterApi.detail(props.materialId, props.scope) : materialMasterApi.detail(props.materialId))
         : props.copyFromId
-          ? materialMasterApi.detail(props.copyFromId)
+          ? (props.scope ? materialMasterApi.detail(props.copyFromId, props.scope) : materialMasterApi.detail(props.copyFromId))
           : Promise.resolve(null),
     ])
     if (currentSession !== session) return
@@ -1281,6 +1291,10 @@ async function initialize() {
       if (props.presetData.materialMeta) form.materialMeta = props.presetData.materialMeta.trim()
       // 只解析 BOM 行中可明确识别的简单尺寸；复杂规格保留原文，不猜属性。
       applySimplePresetDimensions()
+    }
+    // 油墨原料新建：未显式带单位时默认克（G），单位扩展仍以后端单位字典为准。
+    if (!detailResponse?.data && props.scope === 'INK' && !form.unit) {
+      form.unit = 'G'
     }
     // 编辑和复制共用回显口径，不触发品类切换以免清空带入的属性。
     const self = categories.value.find((c) => c.categoryId === form.categoryId)
@@ -1398,7 +1412,9 @@ async function save() {
       fromBom: props.fromBom === true,
     }
     delete payload.attributeJson.thickness_mm
-    const response = await materialMasterApi.save(payload)
+    const response = props.scope
+      ? await materialMasterApi.save(payload, props.scope)
+      : await materialMasterApi.save(payload)
     if (!response.data?.materialId) throw Error('保存响应缺少物料信息')
     ElMessage.success('物料保存成功')
     visible.value = false

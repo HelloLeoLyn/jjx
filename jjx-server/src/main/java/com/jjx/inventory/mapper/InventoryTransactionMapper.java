@@ -35,6 +35,7 @@ public interface InventoryTransactionMapper extends BaseMapper<InventoryTransact
             "<if test='query.materialCode != null and query.materialCode != \"\"'> AND t.material_code LIKE CONCAT('%', #{query.materialCode}, '%')</if>",
             "<if test='query.materialName != null and query.materialName != \"\"'> AND t.material_name LIKE CONCAT('%', #{query.materialName}, '%')</if>",
             "<if test='query.warehouseId != null'> AND t.warehouse_id = #{query.warehouseId}</if>",
+            "<if test='query.scopeMaterialMeta != null and query.scopeMaterialMeta != \"\"'> AND t.material_id IN (SELECT scope_m.material_id FROM inventory_material scope_m WHERE scope_m.material_meta = #{query.scopeMaterialMeta})</if>",
             "<if test='query.transactionType != null and query.transactionType != \"\"'> AND UPPER(t.transaction_type) = UPPER(#{query.transactionType})</if>",
             "<if test='query.sourceType != null and query.sourceType != \"\"'>",
             "<choose>",

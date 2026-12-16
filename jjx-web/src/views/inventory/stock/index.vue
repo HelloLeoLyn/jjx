@@ -1,7 +1,8 @@
 <template>
   <div class="stock-list">
-    <StockSearchForm v-model="queryParams" @search="handleQuery" @reset="handleQuery" />
-    <div class="query-scope">统计范围：{{ appliedQuery.warehouseId ? '所选仓库' : '全部仓库' }}{{ appliedQuery.locationId ? ' / 所选库位' : '' }}；列表与统计均按当前已应用条件计算</div>
+    <div v-if="isInk" class="page-title">油墨原料库存</div>
+    <StockSearchForm v-model="queryParams" :scope="apiScope" @search="handleQuery" @reset="handleQuery" />
+    <div class="query-scope">统计范围：{{ scopeText }}；列表与统计均按当前已应用条件计算</div>
 
     <!-- 统计卡片 -->
     <el-row :gutter="16" class="stats-row">
@@ -63,12 +64,12 @@
     <!-- 操作栏 -->
     <el-card class="operation-card">
       <el-row :gutter="10">
-        <el-col :span="1.5">
+        <el-col v-if="!isInk" :span="1.5">
           <el-button type="primary" @click="handleExport">
             <el-icon><Download /></el-icon>导出
           </el-button>
         </el-col>
-        <el-col :span="1.5">
+        <el-col v-if="!isInk" :span="1.5">
           <el-dropdown trigger="click" @command="handleImportMode">
             <el-button type="success" v-hasPermi="['inventory:stock:import']">
               <el-icon><Upload /></el-icon>导入<el-icon><ArrowDown /></el-icon>
@@ -88,7 +89,7 @@
             <el-icon><Refresh /></el-icon>刷新
           </el-button>
         </el-col>
-        <el-col :span="1.5">
+        <el-col v-if="!isInk" :span="1.5">
           <el-button v-hasPermi="['inventory:stock:view']" @click="migrationVisible = true">库存迁移数据维护</el-button>
         </el-col>
       </el-row>
@@ -156,9 +157,9 @@
         </el-table-column>
         <el-table-column label="操作" min-width="220" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" @click="handleViewDetail(row)">批次库存</el-button>
+            <el-button v-if="!isInk" link type="primary" @click="handleViewDetail(row)">批次库存</el-button>
             <el-button
-              v-hasPermi="['inventory:transaction:view']"
+              v-hasPermi="transactionPerms"
               link
               type="primary"
               @click="handleViewTransactions(row)"
@@ -178,20 +179,22 @@
     </el-card>
 
     <!-- 导入对话框组件 -->
-    <StockImportDialog v-model:visible="importDialogVisible" @success="handleImportSuccess" />
+    <StockImportDialog v-if="!isInk" v-model:visible="importDialogVisible" @success="handleImportSuccess" />
     <!-- DEV-697 模式③：批量校验导入 -->
     <StockBatchImportDialog
+      v-if="!isInk"
       v-model:visible="batchImportVisible"
       @success="handleImportSuccess"
     />
 
-    <MaterialDetailDialog v-if="materialDetailVisible" v-model="materialDetailVisible" :material-id="archiveId" allow-edit @changed="handleRefresh" />
+    <MaterialDetailDialog v-if="materialDetailVisible" v-model="materialDetailVisible" :material-id="archiveId" :allow-edit="!isInk" @changed="handleRefresh" />
     <ProductDetailDialog v-if="productDetailVisible" v-model="productDetailVisible" :product-id="archiveId ?? undefined" />
     <QuickStocktakeDialog v-if="adjustVisible" v-model="adjustVisible" :inventory-item-id="adjustInventoryItemId"
       :material-name="adjustMaterialName" :warehouse-id="appliedQuery.warehouseId" :location-id="appliedQuery.locationId" @changed="handleRefresh" />
     <!-- 批次库存对话框 -->
-    <InventoryMigrationDialog v-model="migrationVisible" @changed="handleRefresh" />
+    <InventoryMigrationDialog v-if="!isInk" v-model="migrationVisible" @changed="handleRefresh" />
     <StockDetailDialog
+      v-if="!isInk"
       v-model:visible="detailDialogVisible"
       :stock-id="currentStockId"
       :inventory-item-id="currentInventoryItemId"
@@ -231,19 +234,32 @@ import { usePermission } from '@/composables/usePermission'
 import StockSearchForm from './StockSearchForm.vue'
 import QuickStocktakeDialog from '@/components/inventory/QuickStocktakeDialog.vue'
 import { stockSearchPayload, type StockSearchModel } from './stockSearch'
+import { isInkPageScope, scopePermission, type InventoryPageScope } from '@/views/inventory/scope'
+
+const props = withDefaults(
+  defineProps<{ scope?: InventoryPageScope; transactionPath?: string }>(),
+  { scope: 'INVENTORY', transactionPath: '/inventory/transaction' }
+)
+const isInk = computed(() => isInkPageScope(props.scope))
+const apiScope = computed(() => (isInk.value ? props.scope : undefined))
+const transactionPerms = computed(() =>
+  scopePermission(props.scope, 'ink:view', 'inventory:transaction:view')
+)
 
 const migrationVisible = ref(false)
 const materialDetailVisible = ref(false)
 const productDetailVisible = ref(false)
 const archiveId = ref<number | null>(null)
 const { hasPermission, hasAnyPermission } = usePermission()
-const canAdjust = computed(() => hasPermission('inventory:stocktake:view') && hasAnyPermission(['inventory:stocktake:add', 'inventory:stocktake:approve']))
+const canAdjust = computed(() => !isInk.value && hasPermission('inventory:stocktake:view') && hasAnyPermission(['inventory:stocktake:add', 'inventory:stocktake:approve']))
 const adjustVisible = ref(false)
 const adjustInventoryItemId = ref('')
 const adjustMaterialName = ref('')
-const canViewArchive = (row: StockVO) => row.itemType === InventoryItemTypeEnum.MATERIAL.value
-  ? hasAnyPermission(['inventory:material:view', 'engineering:bom:add', 'engineering:bom:edit'])
-  : row.itemType === InventoryItemTypeEnum.PRODUCT.value && hasPermission('product:list:view')
+const canViewArchive = (row: StockVO) => isInk.value
+  ? row.itemType === InventoryItemTypeEnum.MATERIAL.value && hasPermission('ink:view')
+  : row.itemType === InventoryItemTypeEnum.MATERIAL.value
+    ? hasAnyPermission(['inventory:material:view', 'engineering:bom:add', 'engineering:bom:edit'])
+    : row.itemType === InventoryItemTypeEnum.PRODUCT.value && hasPermission('product:list:view')
 const handleViewArchive = (row: StockVO) => {
   if (!canViewArchive(row)) return
   const id = Number(row.sourceId || (row.itemType === InventoryItemTypeEnum.MATERIAL.value ? row.materialId : undefined))
@@ -278,6 +294,10 @@ const summaryData = ref<StockSummaryVO>({
   materialCount: 0,
 })
 const quantitySummary = computed(() => Object.entries(summaryData.value.quantityByUnit || {}))
+const scopeText = computed(() => {
+  if (isInk.value) return 'WH-RAW 原料仓 / 仅油墨原料（materialMeta=INK）'
+  return `${appliedQuery.value.warehouseId ? '所选仓库' : '全部仓库'}${appliedQuery.value.locationId ? ' / 所选库位' : ''}`
+})
 const alertInfo = ref({
   lowStockCount: 0,
   expiringStockCount: 0,
@@ -303,7 +323,7 @@ const getList = async () => {
   const version = ++listVersion
   loading.value = true
   try {
-    const res = await stockApi.list({ ...appliedQuery.value, pageNum: queryParams.pageNum, pageSize: queryParams.pageSize })
+    const res = await stockApi.list({ ...appliedQuery.value, pageNum: queryParams.pageNum, pageSize: queryParams.pageSize }, apiScope.value)
     if (version !== listVersion) return
     stockList.value = res.data?.records || []
     total.value = res.data?.total || 0
@@ -315,7 +335,7 @@ const getList = async () => {
 const getSummary = async () => {
   const version = ++summaryVersion
   try {
-    const res = await stockApi.summary({ ...appliedQuery.value })
+    const res = await stockApi.summary({ ...appliedQuery.value }, apiScope.value)
     if (version === summaryVersion && res.data) summaryData.value = res.data
   } catch (error) {
     if (version === summaryVersion) summaryData.value = { totalQuantity: 0, totalReservedQuantity: 0, totalAvailableQuantity: 0, totalCost: 0, materialCount: 0 }
@@ -325,6 +345,7 @@ const getSummary = async () => {
 
 // 获取预警信息
 const getAlertInfo = async () => {
+  if (isInk.value) return
   try {
     const res = await stockApi.getAlertInfo()
     alertInfo.value = res.data || alertInfo.value
@@ -385,7 +406,7 @@ const handleViewDetail = (row: StockVO) => {
 // 从即时库存联查该物料全部批次的收发明细
 const handleViewTransactions = (row: StockVO) => {
   void router.push({
-    path: '/inventory/transaction',
+    path: isInk.value ? props.transactionPath : '/inventory/transaction',
     query: {
       inventoryItemId: row.inventoryItemId,
       materialCode: row.materialCode,

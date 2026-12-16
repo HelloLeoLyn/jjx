@@ -27,4 +27,9 @@ public class TransactionQueryDTO extends Page<Object> {
     private LocalDateTime transactionTimeEnd;
     private String orderBy;
     private String orderDirection;
+    /**
+     * 仅由服务端范围策略写入：非空时只返回该 materialMeta 的流水（油墨原料=INK）。
+     * 客户端传值会被 InventoryScopeService 覆盖/清空。
+     */
+    private String scopeMaterialMeta;
 }

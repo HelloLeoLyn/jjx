@@ -11,7 +11,7 @@
       <el-row :gutter="20">
         <el-col :span="8">
           <el-form-item label="出库类型" prop="outboundType">
-            <el-select v-model="formData.outboundType" placeholder="请选择出库类型" style="width: 100%">
+            <el-select v-model="formData.outboundType" :disabled="isInk" placeholder="请选择出库类型" style="width: 100%">
               <el-option label="销售发货" value="sales" />
               <el-option label="生产领料" value="production" />
               <el-option label="退货出库" value="return" />
@@ -29,6 +29,7 @@
           <el-form-item label="仓库" prop="warehouseId">
             <el-select
               v-model="formData.warehouseId"
+              :disabled="isInk"
               placeholder="请选择仓库"
               style="width: 100%"
               @change="handleWarehouseChange"
@@ -42,7 +43,7 @@
             </el-select>
           </el-form-item>
         </el-col>
-        <el-col :span="8">
+        <el-col v-if="!isInk" :span="8">
           <el-form-item label="来源单号">
             <el-select
               v-if="formData.sourceType === 'work_order'"
@@ -88,7 +89,7 @@
       </el-row>
 
       <el-row :gutter="20">
-        <el-col :span="8">
+        <el-col v-if="!isInk" :span="8">
           <el-form-item label="来源类型">
             <el-select
               v-model="formData.sourceType"
@@ -127,7 +128,7 @@
       <div class="section-header">
         <h3>出库明细</h3>
         <div class="section-actions">
-          <el-button type="primary" @click="handleAddItem" size="small">
+          <el-button v-if="canIssue" type="primary" @click="handleAddItem" size="small">
             <el-icon><Plus /></el-icon>添加物品
           </el-button>
         </div>
@@ -144,6 +145,7 @@
               v-model="row.inventoryItemId"
               :item-type="itemTypeForOutbound"
               :warehouse-id="formData.warehouseId"
+              :scope="apiScope"
               :placeholder="itemPlaceholder"
               @change="(item: any) => handleItemChange(row, item)"
             />
@@ -174,7 +176,7 @@
             <el-input v-model="row.batchNo" placeholder="批次号" />
           </template>
         </el-table-column>
-        <el-table-column label="整卷实发" width="240">
+        <el-table-column v-if="!isInk" label="整卷实发" width="240">
           <template #default="{ row }">
             <el-select v-model="row.stockItemId" placeholder="搜索卷号（非卷材留空）" clearable filterable remote :remote-method="(q: string) => loadRolls(row, q)" @visible-change="(open: boolean) => open && loadRolls(row)" @change="selectRoll(row)">
               <el-option v-for="roll in row.rollOptions || []" :key="roll.itemId" :value="roll.itemId" :label="`${roll.rollNo} / ${roll.remainingRollLengthM}m / ${roll.quantity}㎡`" />
@@ -194,7 +196,7 @@
             />
           </template>
         </el-table-column>
-        <el-table-column label="库位" width="180">
+        <el-table-column v-if="!isInk" label="库位" width="180">
           <template #default="{ row }">
             <LocationLeafSelect v-model="row.locationId" :warehouse-id="formData.warehouseId" placeholder="请选择库位" />
           </template>
@@ -202,6 +204,7 @@
         <el-table-column label="操作" width="80" fixed="right" align="center">
           <template #default="{ $index }">
             <el-button
+              v-if="canIssue"
               link
               type="danger"
               @click="handleRemoveItem($index)"
@@ -241,8 +244,8 @@
     <!-- 底部操作栏 -->
     <div class="form-actions">
       <el-button @click="router.back()">取消</el-button>
-      <el-button type="primary" :loading="loading" @click="handleSubmit">
-        {{ isEdit ? '保存修改' : '创建出库单' }}
+      <el-button v-if="canIssue" type="primary" :loading="loading" @click="handleSubmit">
+        {{ isEdit ? '保存修改' : (isInk ? '创建原料出库单' : '创建出库单') }}
       </el-button>
     </div>
   </div>
@@ -265,7 +268,17 @@ import type { ProductionOrderVO } from '@/types/production/order'
 import InventoryItemSelector from '@/components/Selector/InventoryItemSelector.vue'
 import LocationLeafSelect from '@/components/inventory/LocationLeafSelect.vue'
 import type { InventoryWarehouse } from '@/types/inventory/warehouse'
+import { usePermission } from '@/composables/usePermission'
+import { isInkPageScope, type InventoryPageScope } from '@/views/inventory/scope'
 
+const props = withDefaults(
+  defineProps<{ scope?: InventoryPageScope; backPath?: string }>(),
+  { scope: 'INVENTORY', backPath: '/inventory/outbound' }
+)
+const isInk = computed(() => isInkPageScope(props.scope))
+const apiScope = computed(() => (isInk.value ? props.scope : undefined))
+const { hasPermission } = usePermission()
+const canIssue = computed(() => !isInk.value || hasPermission('ink:issue'))
 const router = useRouter()
 const route = useRoute()
 const formRef = ref<FormInstance>()
@@ -294,7 +307,7 @@ interface OutboundItemRow {
 }
 
 const formData = reactive({
-  outboundType: 'sales',
+  outboundType: isInk.value ? 'other' : 'sales',
   warehouseId: '',
   sourceType: '',
   sourceId: '' as string | number,
@@ -396,7 +409,7 @@ onMounted(async () => {
 // 编辑模式：加载单头+明细回显
 const loadDetail = async () => {
   try {
-    const res: any = await outboundApi.getById(outboundId.value)
+    const res: any = await outboundApi.getById(outboundId.value, apiScope.value)
     if (res.code === 200 || res.code === 0) {
       const d = res.data || {}
       formData.outboundType = d.outboundType || 'sales'
@@ -437,7 +450,12 @@ const loadDetail = async () => {
 const loadWarehouses = async () => {
   try {
     const res = await warehouseApi.list({ current: 1, pageSize: 100 })
-    warehouseList.value = res.data?.records || []
+    warehouseList.value = isInk.value
+      ? (res.data?.records || []).filter((warehouse: InventoryWarehouse) => warehouse.warehouseCode === 'WH-RAW')
+      : (res.data?.records || [])
+    if (isInk.value && warehouseList.value.length) {
+      formData.warehouseId = String(warehouseList.value[0].warehouseId)
+    }
   } catch (error) {
     console.error('加载仓库列表失败:', error)
     ElMessage.error('加载仓库列表失败')
@@ -486,6 +504,7 @@ const selectRoll = (row: OutboundItemRow) => {
 
 // 出库类型 → 库存物品类型：销售发货=成品；生产领料=原材料；其余不限
 const itemTypeForOutbound = computed<'MATERIAL' | 'PRODUCT' | ''>(() => {
+  if (isInk.value) return 'MATERIAL'
   if (formData.outboundType === 'sales') return 'PRODUCT'
   if (formData.outboundType === 'production') return 'MATERIAL'
   return ''
@@ -607,12 +626,12 @@ const handleSubmit = async () => {
         }
         let res: any
         if (isEdit.value) {
-          res = await outboundApi.update(payload)
+          res = await outboundApi.update(payload, apiScope.value)
         } else {
-          res = await outboundApi.create(payload)
+          res = await outboundApi.create(payload, apiScope.value)
         }
         ElMessage.success(isEdit.value ? '出库单已更新' : '出库单创建成功')
-        router.push('/inventory/outbound')
+        router.push(props.backPath)
       } catch (error) {
         console.error('创建出库单失败:', error)
         ElMessage.error('创建出库单失败')

@@ -1,5 +1,6 @@
 <template>
   <div class="transaction-ledger">
+    <div v-if="isInk" class="page-title">油墨原料收发明细</div>
     <el-alert type="info" :closable="false" show-icon class="ledger-tip">
       <template #title>收发明细来自库存流水，只增不改；收入、发出和变动后结存可逐笔核对。</template>
     </el-alert>
@@ -36,7 +37,8 @@
         <el-form-item label="仓库">
           <el-select
             v-model="queryParams.warehouseId"
-            clearable
+            :clearable="!isInk"
+            :disabled="isInk"
             filterable
             placeholder="全部仓库"
             style="width: 150px"
@@ -184,7 +186,11 @@ import type { TransactionQueryParams, TransactionVO } from '@/api/inventory/tran
 import { warehouseApi } from '@/api/inventory/warehouse'
 import type { InventoryWarehouse } from '@/types/inventory/warehouse'
 import { SourceTypeEnum, TransactionTypeEnum } from '@/enums/inventory/TransactionEnum'
+import { isInkPageScope, type InventoryPageScope } from '@/views/inventory/scope'
 
+const props = withDefaults(defineProps<{ scope?: InventoryPageScope }>(), { scope: 'INVENTORY' })
+const isInk = computed(() => isInkPageScope(props.scope))
+const apiScope = computed(() => (isInk.value ? props.scope : undefined))
 const route = useRoute()
 const router = useRouter()
 const loading = ref(false)
@@ -251,7 +257,7 @@ function buildParams(): TransactionQueryParams {
 async function load() {
   loading.value = true
   try {
-    const res = await getTransactionPage(buildParams())
+    const res = await getTransactionPage(buildParams(), apiScope.value)
     rows.value = res.data?.records || []
     total.value = Number(res.data?.total || 0)
   } catch (error: any) {
@@ -282,6 +288,7 @@ function handleReset() {
     sourceNo: '',
   })
   dateRange.value = []
+  if (isInk.value) queryParams.warehouseId = warehouses.value[0]?.warehouseId
   void router.replace({ path: route.path })
   void load()
 }
@@ -289,7 +296,10 @@ function handleReset() {
 async function loadWarehouses() {
   try {
     const res = await warehouseApi.getAllEnabled()
-    warehouses.value = res.data || []
+    warehouses.value = isInk.value
+      ? (res.data || []).filter(warehouse => warehouse.warehouseCode === 'WH-RAW')
+      : (res.data || [])
+    if (isInk.value && warehouses.value.length) queryParams.warehouseId = warehouses.value[0].warehouseId
   } catch {
     warehouses.value = []
   }

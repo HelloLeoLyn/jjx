@@ -26,6 +26,10 @@ import com.jjx.inventory.dto.vo.MaterialVO;
 import com.jjx.inventory.service.InventoryMaterialCategoryService;
 import com.jjx.inventory.service.InventoryMaterialService;
 import com.jjx.inventory.service.InventoryWarehouseService;
+import com.jjx.inventory.scope.InventoryScope;
+import com.jjx.inventory.scope.InventoryScopeAccess;
+import com.jjx.inventory.scope.InventoryScopeContext;
+import com.jjx.inventory.scope.InventoryScopeService;
 import io.swagger.v3.oas.annotations.Operation;
 import com.jjx.system.annotation.BusinessType;
 import com.jjx.system.annotation.Log;
@@ -64,11 +68,26 @@ public class InventoryMaterialController extends BaseController {
 
     private final com.jjx.inventory.master.MaterialMasterExcelService masterExcelService;
 
+    /** 非 final + setter 注入，保持既有 Controller 构造器签名不变（旧测试/旧调用方兼容）。 */
+    private InventoryScopeService scopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setScopeService(InventoryScopeService scopeService) {
+        this.scopeService = scopeService;
+    }
+
     /**
      * 获取物料总数
      */
     @GetMapping("/count")
+    @InventoryScopeAccess
     public Result<Long> count() {
+        InventoryScope scope = InventoryScopeContext.current();
+        if (scope.isInk()) {
+            return Result.success(materialService.count(
+                    new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<InventoryMaterial>()
+                            .eq(InventoryMaterial::getMaterialMeta, "INK")));
+        }
         return Result.success(materialService.count());
     }
 
@@ -76,17 +95,26 @@ public class InventoryMaterialController extends BaseController {
      * 分页查询物料列表
      */
     @GetMapping("/page")
+    @InventoryScopeAccess
     public Result<PageResult<MaterialVO>> page(MaterialQueryDTO queryDTO) {
+        InventoryScope scope = InventoryScopeContext.current();
+        if (scope.isInk()) scopeService.apply(queryDTO, scope);
         return Result.success(materialService.pageQuery(queryDTO));
     }
 
     @GetMapping("/search")
+    @InventoryScopeAccess
     public Result<PageResult<MaterialVO>> search(MaterialQueryDTO queryDTO) {
+        InventoryScope scope = InventoryScopeContext.current();
+        if (scope.isInk()) scopeService.apply(queryDTO, scope);
         return Result.success(materialService.search(queryDTO));
     }
 
     @GetMapping("/list")
+    @InventoryScopeAccess
     public Result<List<MaterialVO>> list(MaterialQueryDTO queryDTO) {
+        InventoryScope scope = InventoryScopeContext.current();
+        if (scope.isInk()) scopeService.apply(queryDTO, scope);
         return Result.success(materialService.selectList(queryDTO));
     }
 
@@ -97,7 +125,7 @@ public class InventoryMaterialController extends BaseController {
     }
 
     @GetMapping("/tags")
-    @SaCheckPermission(value = {"inventory:material:view", "engineering:bom:add", "engineering:bom:edit"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"inventory:material:view", "engineering:bom:add", "engineering:bom:edit", "ink:view"}, mode = SaMode.OR)
     public Result<List<SysTag>> tags() {
         return Result.success(tagService.listTags("material_attribute", null, StatusEnum.NORMAL.getCode()));
     }
@@ -111,8 +139,11 @@ public class InventoryMaterialController extends BaseController {
      * 获取物料详情
      */
     @GetMapping("/{id:\\d+}")
-    @SaCheckPermission(value = {"inventory:material:view", "engineering:bom:add", "engineering:bom:edit"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"inventory:material:view", "engineering:bom:add", "engineering:bom:edit", "ink:view"}, mode = SaMode.OR)
+    @InventoryScopeAccess(inventory = {"inventory:material:view", "engineering:bom:add", "engineering:bom:edit"})
     public Result<MaterialVO> getById(@PathVariable Long id) {
+        InventoryScope scope = InventoryScopeContext.current();
+        if (scope.isInk()) scopeService.requireInkMaterial(id);
         MaterialVO material = materialService.getDetailById(id);
         if (material == null) {
             throw new BusinessException("物料不存在");
@@ -177,8 +208,11 @@ public class InventoryMaterialController extends BaseController {
      */
     @PutMapping("/{id}/status")
     @Log(module = "物料管理", businessType = BusinessType.UPDATE, bizType = "'material'", bizId = "#id", action = LogActions.MATERIAL_STATUS)
-    @SaCheckPermission("inventory:material:edit")
+    @SaCheckPermission(value = {"inventory:material:edit", "ink:edit"}, mode = SaMode.OR)
+    @InventoryScopeAccess(inventory = {"inventory:material:edit"}, ink = InventoryScopeAccess.Action.EDIT)
     public Result<Void> updateStatus(@PathVariable Long id, @RequestParam Integer status) {
+        InventoryScope scope = InventoryScopeContext.current();
+        if (scope.isInk()) scopeService.requireInkMaterial(id);
         // 调用Service更新状态
         materialService.batchUpdateStatus(List.of(id), status);
         return Result.success();

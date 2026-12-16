@@ -4,26 +4,26 @@ import type { StockQueryParams, StockVO, StockSummaryVO, StockAlertInfo, StockDa
 
 // 库存汇总API
 export const stockApi = {
-  warehouses() { return request.get<R<{ value: number; label: string }[]>>('/inventory/stock/search/warehouses') },
-  locations(warehouseId: number) { return request.get<R<{ value: number; label: string }[]>>('/inventory/stock/search/locations', { params: { warehouseId } }) },
+  warehouses(scope?: string) { return request.get<R<{ value: number; label: string }[]>>('/inventory/stock/search/warehouses', { params: scope ? { scope } : undefined }) },
+  locations(warehouseId: number, scope?: string) { return request.get<R<{ value: number; label: string }[]>>('/inventory/stock/search/locations', { params: { warehouseId, ...(scope ? { scope } : {}) } }) },
   // 分页查询库存汇总列表
-  list(params: StockQueryParams) {
+  list(params: StockQueryParams, scope?: string) {
     return request.get<R<PageResult<StockVO>>>('/inventory/stock/list', {
-      params,
+      params: { ...params, ...(scope ? { scope } : {}) },
     })
   },
 
   // 只读库存物品选择（不含成本等管理字段）
-  selector(params: StockQueryParams) {
+  selector(params: StockQueryParams, scope?: string) {
     return request.get<R<PageResult<StockVO>>>('/inventory/stock/selector', {
-      params,
+      params: { ...params, ...(scope ? { scope } : {}) },
     })
   },
 
   // 获取库存汇总
-  summary(params?: StockQueryParams) {
+  summary(params?: StockQueryParams, scope?: string) {
     return request.get<R<StockSummaryVO>>('/inventory/stock/summary', {
-      params,
+      params: { ...(params || {}), ...(scope ? { scope } : {}) },
     })
   },
 

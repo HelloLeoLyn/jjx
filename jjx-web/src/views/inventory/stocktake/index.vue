@@ -1,5 +1,6 @@
 <template>
   <div class="stocktake-list">
+    <div v-if="isInk" class="page-title">油墨原料盘点</div>
     <!-- 搜索栏 -->
     <el-card class="search-card">
       <el-form :model="queryParams" :inline="true">
@@ -19,7 +20,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="仓库">
-          <el-select v-model="queryParams.warehouseId" placeholder="请选择" clearable style="width: 140px">
+          <el-select v-model="queryParams.warehouseId" placeholder="请选择" :clearable="!isInk" :disabled="isInk" style="width: 140px">
             <el-option v-for="w in warehouseOptions" :key="w.warehouseId" :label="w.warehouseName" :value="String(w.warehouseId)" />
           </el-select>
         </el-form-item>
@@ -44,8 +45,8 @@
     <el-card class="operation-card">
       <el-row :gutter="10">
         <el-col :span="1.5">
-          <el-button type="primary" @click="handleCreate">
-            <el-icon><Plus /></el-icon>新建盘点单
+          <el-button v-if="canIssue" type="primary" @click="handleCreate">
+            <el-icon><Plus /></el-icon>{{ isInk ? '新建原料盘点单' : '新建盘点单' }}
           </el-button>
         </el-col>
         <el-col :span="1.5">
@@ -96,11 +97,11 @@
           <template #default="{ row }">
             <el-button link type="primary" @click="handleView(row)">详情</el-button>
             <el-button link type="info" @click="handlePrint(row)">打印</el-button>
-            <el-button v-if="row.orderStatus === 0" link type="success" @click="handleStart(row)">开始盘点</el-button>
-            <el-button v-if="row.orderStatus === 4" link type="primary" @click="handleInput(row)">录入实盘</el-button>
-            <el-button v-if="row.orderStatus === 4" link type="success" v-hasPermi="['inventory:stocktake:approve']" @click="handleConfirmResult(row)">确认结果</el-button>
-            <el-button v-if="row.orderStatus === 5" link type="warning" @click="handleProcessDiff(row)">处理差异</el-button>
-            <el-button v-if="row.orderStatus === 11" link type="info" @click="handleClose(row)">关闭</el-button>
+            <el-button v-if="row.orderStatus === 0 && canIssue" link type="success" @click="handleStart(row)">开始盘点</el-button>
+            <el-button v-if="row.orderStatus === 4 && canIssue" link type="primary" @click="handleInput(row)">录入实盘</el-button>
+            <el-button v-if="row.orderStatus === 4 && canIssue" link type="success" v-hasPermi="confirmPerms" @click="handleConfirmResult(row)">确认结果</el-button>
+            <el-button v-if="row.orderStatus === 5 && canIssue" link type="warning" @click="handleProcessDiff(row)">处理差异</el-button>
+            <el-button v-if="row.orderStatus === 11 && canIssue" link type="info" @click="handleClose(row)">关闭</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -125,7 +126,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="仓库" prop="warehouseId">
-          <el-select v-model="createForm.warehouseId" placeholder="请选择仓库" style="width: 100%">
+          <el-select v-model="createForm.warehouseId" :disabled="isInk" placeholder="请选择仓库" style="width: 100%">
             <el-option v-for="w in warehouseOptions" :key="w.warehouseId" :label="w.warehouseName" :value="String(w.warehouseId)" />
           </el-select>
         </el-form-item>
@@ -219,12 +220,23 @@ defineOptions({
   name: 'StocktakeList',
 })
 
-import { ref, reactive, onMounted } from 'vue'
+import { computed, ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import { stocktakeApi, type StocktakeVO, type StocktakeItemVO } from '@/api/inventory/stocktake'
 import { warehouseApi } from '@/api/inventory/warehouse'
 import { formatCurrency, formatNumber } from '@/utils/format'
+import { usePermission } from '@/composables/usePermission'
+import { isInkPageScope, scopePermission, type InventoryPageScope } from '@/views/inventory/scope'
+
+const props = withDefaults(defineProps<{ scope?: InventoryPageScope }>(), { scope: 'INVENTORY' })
+const isInk = computed(() => isInkPageScope(props.scope))
+const apiScope = computed(() => (isInk.value ? props.scope : undefined))
+const { hasPermission } = usePermission()
+const canIssue = computed(() => !isInk.value || hasPermission('ink:issue'))
+const confirmPerms = computed(() =>
+  scopePermission(props.scope, 'ink:issue', 'inventory:stocktake:approve')
+)
 
 // 查询参数
 const queryParams = reactive({
@@ -282,7 +294,7 @@ const getList = async () => {
       stocktakeType: queryParams.stocktakeType || undefined,
       warehouseId: queryParams.warehouseId || undefined,
       orderStatus: queryParams.orderStatus === '' ? undefined : String(queryParams.orderStatus),
-    })
+    }, apiScope.value)
     stocktakeList.value = res.data?.records || []
     total.value = res.data?.total || 0
   } catch (error) {
@@ -314,7 +326,9 @@ const handleRefresh = () => {
 // 新建
 const handleCreate = async () => {
   createForm.stocktakeType = 'full'
-  createForm.warehouseId = ''
+  createForm.warehouseId = isInk.value && warehouseOptions.value.length
+    ? String(warehouseOptions.value[0].warehouseId)
+    : ''
   createForm.planStartTime = ''
   createForm.planEndTime = ''
   createForm.stocktakerName = ''
@@ -328,7 +342,12 @@ const handleCreate = async () => {
 const loadWarehouseOptions = async () => {
   try {
     const res = await warehouseApi.getAllEnabled()
-    warehouseOptions.value = res.data || []
+    warehouseOptions.value = isInk.value
+      ? (res.data || []).filter((warehouse: any) => warehouse.warehouseCode === 'WH-RAW')
+      : (res.data || [])
+    if (isInk.value && warehouseOptions.value.length) {
+      queryParams.warehouseId = String(warehouseOptions.value[0].warehouseId)
+    }
   } catch (error) {
     console.error('加载仓库失败:', error)
   }
@@ -347,7 +366,7 @@ const handleCreateSubmit = async () => {
     }
     if (createForm.planStartTime) data.planStartTime = createForm.planStartTime
     if (createForm.planEndTime) data.planEndTime = createForm.planEndTime
-    await stocktakeApi.create(data)
+    await stocktakeApi.create(data, apiScope.value)
     ElMessage.success('盘点单创建成功')
     createVisible.value = false
     getList()
@@ -362,7 +381,7 @@ const handleCreateSubmit = async () => {
 // 详情
 const handleView = async (row: StocktakeVO) => {
   try {
-    const res = await stocktakeApi.getById(row.stocktakeId)
+    const res = await stocktakeApi.getById(row.stocktakeId, apiScope.value)
     currentDetail.value = res.data
     detailVisible.value = true
   } catch (error) {
@@ -380,7 +399,7 @@ const handlePrint = (row: StocktakeVO) => {
 const handleStart = (row: StocktakeVO) => {
   ElMessageBox.confirm(`确定开始盘点单 ${row.stocktakeNo} 吗？`, '提示', { type: 'warning' })
     .then(async () => {
-      await stocktakeApi.start(row.stocktakeId)
+      await stocktakeApi.start(row.stocktakeId, apiScope.value)
       ElMessage.success('已开始盘点')
       getList()
     })
@@ -390,7 +409,7 @@ const handleStart = (row: StocktakeVO) => {
 // 录入实盘数
 const handleInput = async (row: StocktakeVO) => {
   try {
-    const res = await stocktakeApi.getById(row.stocktakeId)
+    const res = await stocktakeApi.getById(row.stocktakeId, apiScope.value)
     const detail = res.data
     inputItems.value = (detail?.items || []).map((item) => ({
       ...item,
@@ -417,7 +436,7 @@ const handleInputSubmit = async () => {
       systemQuantity: item.systemQuantity,
       actualQuantity: item.actualQuantity ?? item.systemQuantity ?? 0,
     }))
-    await stocktakeApi.inputData(inputStocktakeId.value, items)
+    await stocktakeApi.inputData(inputStocktakeId.value, items, apiScope.value)
     ElMessage.success('实盘数已保存')
     inputVisible.value = false
     getList()
@@ -433,8 +452,8 @@ const handleInputSubmit = async () => {
 const handleConfirmResult = (row: StocktakeVO) => {
   ElMessageBox.confirm(`确定确认盘点单 ${row.stocktakeNo} 的结果吗？`, '确认结果', { type: 'warning' })
     .then(async () => {
-      await stocktakeApi.calculateDiff(row.stocktakeId)
-      await stocktakeApi.confirmResult(row.stocktakeId)
+      await stocktakeApi.calculateDiff(row.stocktakeId, apiScope.value)
+      await stocktakeApi.confirmResult(row.stocktakeId, apiScope.value)
       ElMessage.success('盘点结果已确认')
       getList()
     })
@@ -449,7 +468,7 @@ const handleProcessDiff = (row: StocktakeVO) => {
     { type: 'warning' }
   )
     .then(async () => {
-      await stocktakeApi.processDiff(row.stocktakeId, '盘点差异调整')
+      await stocktakeApi.processDiff(row.stocktakeId, '盘点差异调整', apiScope.value)
       ElMessage.success('差异已处理')
       getList()
     })
@@ -460,7 +479,7 @@ const handleProcessDiff = (row: StocktakeVO) => {
 const handleClose = (row: StocktakeVO) => {
   ElMessageBox.confirm(`确定关闭盘点单 ${row.stocktakeNo} 吗？`, '关闭确认', { type: 'warning' })
     .then(async () => {
-      await stocktakeApi.close(row.stocktakeId)
+      await stocktakeApi.close(row.stocktakeId, apiScope.value)
       ElMessage.success('盘点单已关闭')
       getList()
     })
@@ -504,7 +523,8 @@ const getStatusTag = (status?: number): 'success' | 'warning' | 'info' | 'danger
   return status !== undefined ? map[status] : undefined
 }
 
-onMounted(() => {
+onMounted(async () => {
+  if (isInk.value) await loadWarehouseOptions()
   getList()
 })
 </script>

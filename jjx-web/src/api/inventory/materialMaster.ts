@@ -47,7 +47,10 @@ export const materialMasterApi = {
   dictionaries: () => request.get<R<MaterialDictionaries>>(`${base}/dictionaries`),
   configuration: (categoryId: number) =>
     request.get<R<MaterialMasterConfiguration>>(`${base}/configuration/${categoryId}`),
-  detail: (id: number) => request.get<R<MaterialMasterDetail>>(`${base}/${id}`),
+  detail: (id: number, scope?: string) =>
+    request.get<R<MaterialMasterDetail>>(`${base}/${id}`, {
+      params: scope ? { scope } : undefined,
+    }),
   updateNaming: (
     id: number,
     data: { materialName: string; adoptGeneratedModel?: boolean; reason?: string }
@@ -56,10 +59,10 @@ export const materialMasterApi = {
       `${base}/${id}/naming`,
       data
     ),
-  save: (data: MaterialMasterForm) =>
+  save: (data: MaterialMasterForm, scope?: string) =>
     data.materialId
-      ? request.put<R<MaterialMasterRecord>>(base, data)
-      : request.post<R<MaterialMasterRecord>>(base, data),
+      ? request.put<R<MaterialMasterRecord>>(base, data, { params: scope ? { scope } : undefined })
+      : request.post<R<MaterialMasterRecord>>(base, data, { params: scope ? { scope } : undefined }),
   downloadTemplate: (categoryId: number) =>
     request.get<Blob>(`${base}/import-template`, { params: { categoryId }, responseType: 'blob' }),
   importExcel: (file: File, categoryId: number | undefined, preview: boolean, autoClassify = false) => {

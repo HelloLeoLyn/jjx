@@ -2,7 +2,7 @@
   <div class="outbound-list">
     <!-- 页面标题（2026-08-18：统一出库管理视图，含生产领料单，按类型筛选/标签区分） -->
     <div class="page-title" style="font-size: 16px; font-weight: 600; margin-bottom: 12px">
-      出库管理
+      {{ isInk ? '油墨原料出库' : '出库管理' }}
     </div>
     <!-- 搜索栏 -->
     <el-card class="search-card">
@@ -33,7 +33,8 @@
           <el-select
             v-model="queryParams.warehouseId"
             placeholder="请选择仓库"
-            clearable
+            :clearable="!isInk"
+            :disabled="isInk"
             style="width: 150px"
           >
             <el-option
@@ -98,8 +99,8 @@
     <el-card class="operation-card">
       <el-row :gutter="10">
         <el-col :span="1.5">
-          <el-button type="primary" @click="handleCreate">
-            <el-icon><Plus /></el-icon>新建出库单
+          <el-button v-if="!isInk || hasPermission('ink:issue')" type="primary" @click="handleCreate">
+            <el-icon><Plus /></el-icon>{{ isInk ? '新建原料出库单' : '新建出库单' }}
           </el-button>
         </el-col>
         <el-col :span="1.5">
@@ -174,19 +175,20 @@
         <el-table-column label="创建时间" prop="createTime" width="150" align="center" />
         <el-table-column label="操作" min-width="250" fixed="right">
           <template #default="{ row }">
-            <el-button link type="info" @click="showTrace(row)">流水</el-button>
+            <el-button v-if="!isInk" link type="info" @click="showTrace(row)">流水</el-button>
             <el-button link type="primary" @click="handleView(row)">详情</el-button>
-            <el-button link type="info" @click="handlePrint(row)">打印</el-button>
+            <el-button v-if="!isInk" link type="info" @click="handlePrint(row)">打印</el-button>
             <el-button
               v-if="row.status === OutboundOrderStatusEnum.DRAFT.value"
               link
               type="primary"
-              v-hasPermi="['inventory:outbound:edit']"
+              v-hasPermi="outboundEditPerms"
               @click="handleEdit(row)"
               >编辑</el-button
             >
             <el-button
               v-if="
+                !isInk &&
                 row.outboundType === 'production' &&
                 row.sourceType === 'work_order' &&
                 row.status === OutboundOrderStatusEnum.PENDING.value
@@ -199,6 +201,7 @@
             >
             <el-button
               v-if="
+                !isInk &&
                 row.outboundType === 'production' &&
                 row.sourceType === 'work_order' &&
                 row.status === OutboundOrderStatusEnum.PENDING.value
@@ -217,19 +220,20 @@
               "
               link
               type="warning"
-              v-hasPermi="['inventory:outbound:edit']"
+              v-hasPermi="outboundEditPerms"
               @click="handleConfirm(row)"
               >{{ row.outboundType === 'production' ? '确认发料' : '确认出库' }}</el-button
             >
             <el-button
               v-if="
+                !isInk &&
                 row.sourceType === 'sample' &&
                 (row.status === OutboundOrderStatusEnum.PENDING.value ||
                   row.status === OutboundOrderStatusEnum.APPROVED.value)
               "
               link
               type="danger"
-              v-hasPermi="['inventory:outbound:edit']"
+              v-hasPermi="outboundEditPerms"
               @click="handleCancelSamplePick(row)"
               >作废</el-button
             >
@@ -377,6 +381,19 @@ import type { OutboundQueryParams, OutboundVO } from '@/types/inventory/outbound
 import { openLabelPrint } from '@/utils/labelPrint'
 import { OutboundOrderStatusEnum } from '@/enums/inventory/OutboundEnum'
 import { useUserStore } from '@/store/modules/user'
+import { usePermission } from '@/composables/usePermission'
+import { isInkPageScope, scopePermission, type InventoryPageScope } from '@/views/inventory/scope'
+
+const props = withDefaults(
+  defineProps<{ scope?: InventoryPageScope; basePath?: string }>(),
+  { scope: 'INVENTORY', basePath: '/inventory/outbound' }
+)
+const isInk = computed(() => isInkPageScope(props.scope))
+const apiScope = computed(() => (isInk.value ? props.scope : undefined))
+const { hasPermission } = usePermission()
+const outboundEditPerms = computed(() =>
+  scopePermission(props.scope, 'ink:issue', 'inventory:outbound:edit')
+)
 
 // 查看流水（DEV-569）
 const traceDrawerVisible = ref(false)
@@ -412,7 +429,7 @@ const total = ref(0)
 const getList = async () => {
   loading.value = true
   try {
-    const res = await outboundApi.list(queryParams)
+    const res = await outboundApi.list(queryParams, apiScope.value)
     outboundList.value = res.data?.records || []
     total.value = res.data?.total || 0
   } catch (error) {
@@ -441,7 +458,7 @@ const handleReset = () => {
 
 // 新建出库单
 const handleCreate = () => {
-  router.push('/inventory/outbound/create')
+  router.push(`${props.basePath}/create`)
 }
 
 // 导出
@@ -474,7 +491,7 @@ const handleRefresh = () => {
 const detailVisible = ref(false)
 async function refreshAllocationDetail() {
   if (currentDetail.value) {
-    const response = await outboundApi.getById(String(currentDetail.value.outboundId))
+    const response = await outboundApi.getById(String(currentDetail.value.outboundId), apiScope.value)
     currentDetail.value = response.data || null
   }
   await getList()
@@ -495,12 +512,12 @@ const handleView = async (row: OutboundVO) => {
   currentDetail.value = null
   detailTransactions.value = []
   try {
-    const res = await outboundApi.getById(String(row.outboundId))
+    const res = await outboundApi.getById(String(row.outboundId), apiScope.value)
     currentDetail.value = res.data || null
   } catch (e) {
     ElMessage.error('获取出库单详情失败')
   }
-  if (row.outboundNo) {
+  if (!isInk.value && row.outboundNo) {
     txLoading.value = true
     try {
       const txRes = await getTransactionsByDocNo(row.outboundNo)
@@ -515,7 +532,7 @@ const handleView = async (row: OutboundVO) => {
 
 // 编辑出库单
 const handleEdit = (row: OutboundVO) => {
-  router.push(`/inventory/outbound/edit/${row.outboundId}`)
+  router.push(`${props.basePath}/edit/${row.outboundId}`)
 }
 
 // 确认出库
@@ -613,6 +630,7 @@ const SOURCE_TYPE_LABEL: Record<string, string> = {
   sample: '样品单',
   quality_ncr: '不良单',
   purchase: '采购单',
+  ink_batch: '油墨调配单',
 }
 const sourceText = (row: any): string => {
   const label = SOURCE_TYPE_LABEL[row.sourceType] || row.sourceType || ''
@@ -650,7 +668,12 @@ const warehouseOptions = ref<InventoryWarehouse[]>([])
 async function loadWarehouseOptions() {
   try {
     const res = await warehouseApi.getAllEnabled()
-    warehouseOptions.value = res.data || []
+    warehouseOptions.value = isInk.value
+      ? (res.data || []).filter(warehouse => warehouse.warehouseCode === 'WH-RAW')
+      : (res.data || [])
+    if (isInk.value && warehouseOptions.value.length) {
+      queryParams.warehouseId = String(warehouseOptions.value[0].warehouseId)
+    }
   } catch {
     warehouseOptions.value = []
   }

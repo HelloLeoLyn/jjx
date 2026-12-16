@@ -12,23 +12,25 @@ import { normalizeTagParams } from '@/utils/tagQuery'
 
 // 物料管理API
 export const materialApi = {
-  // 获取物料列表
-  list(params: MaterialQueryDTO) {
+  // 获取物料列表（scope=INK 时只返回油墨原料，服务端强制过滤）
+  list(params: MaterialQueryDTO, scope?: string) {
     return request.get<R<InventoryMaterial[]>>('/inventory/material/list', {
-      params: normalizeTagParams(params as any),
+      params: { ...(normalizeTagParams(params as any) as any), ...(scope ? { scope } : {}) },
     })
   },
 
   // 获取物料列表
-  page(params: InventoryMaterialQueryParams) {
+  page(params: InventoryMaterialQueryParams, scope?: string) {
     return request.get<R<PageResult<InventoryMaterial>>>('/inventory/material/page', {
-      params: normalizeTagParams(params as any),
+      params: { ...(normalizeTagParams(params as any) as any), ...(scope ? { scope } : {}) },
     })
   },
 
   // 搜索物料（简化版，用于BOM编辑器的自动完成）
-  search(params: MaterialQueryDTO) {
-    return request.get<R<PageResult<InventoryMaterial>>>(`/inventory/material/search`, { params })
+  search(params: MaterialQueryDTO, scope?: string) {
+    return request.get<R<PageResult<InventoryMaterial>>>(`/inventory/material/search`, {
+      params: { ...params, ...(scope ? { scope } : {}) },
+    })
   },
 
   // 根据物料编码获取物料
@@ -63,8 +65,10 @@ export const materialApi = {
   },
 
   // 获取物料详情
-  getInfo(id: string) {
-    return request.get<R<InventoryMaterial>>(`/inventory/material/${id}`)
+  getInfo(id: string, scope?: string) {
+    return request.get<R<InventoryMaterial>>(`/inventory/material/${id}`, {
+      params: scope ? { scope } : undefined,
+    })
   },
 
   // 新增物料
@@ -88,9 +92,9 @@ export const materialApi = {
   },
 
   // 更新物料状态
-  updateStatus(id: string, status: string) {
+  updateStatus(id: string, status: string, scope?: string) {
     return request.put<R<boolean>>(`/inventory/material/${id}/status`, null, {
-      params: { status },
+      params: { status, ...(scope ? { scope } : {}) },
     })
   },
 

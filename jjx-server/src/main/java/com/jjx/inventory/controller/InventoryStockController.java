@@ -16,6 +16,10 @@ import com.jjx.inventory.dto.vo.StockSummaryVO;
 import com.jjx.inventory.dto.vo.StockVO;
 import com.jjx.inventory.dto.vo.StockOptionVO;
 import com.jjx.inventory.service.InventoryStockService;
+import com.jjx.inventory.scope.InventoryScope;
+import com.jjx.inventory.scope.InventoryScopeAccess;
+import com.jjx.inventory.scope.InventoryScopeContext;
+import com.jjx.inventory.scope.InventoryScopeService;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaCheckLogin;
 import com.jjx.system.annotation.BusinessType;
@@ -39,17 +43,31 @@ public class InventoryStockController {
 
     private final InventoryStockService stockService;
 
+    /** 非 final + setter 注入，保持既有 Controller 构造器签名不变（旧测试/旧调用方兼容）。 */
+    private InventoryScopeService scopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setScopeService(InventoryScopeService scopeService) {
+        this.scopeService = scopeService;
+    }
+
     @GetMapping("/list")
     @Operation(summary = "分页查询库存汇总列表")
-    @SaCheckPermission("inventory:stock:view")
+    @SaCheckPermission(value = {"inventory:stock:view", "ink:view"}, mode = cn.dev33.satoken.annotation.SaMode.OR)
+    @InventoryScopeAccess(inventory = {"inventory:stock:view"})
     public Result<IPage<StockVO>> list(StockQueryDTO query) {
+        InventoryScope scope = InventoryScopeContext.current();
+        if (scope.isInk()) scopeService.apply(query, scope);
         return Result.success(stockService.page(query));
     }
 
     @GetMapping("/selector")
     @Operation(summary = "库存物品只读选择列表（不含成本）")
     @SaCheckLogin
+    @InventoryScopeAccess
     public Result<IPage<StockOptionVO>> selector(StockQueryDTO query) {
+        InventoryScope scope = InventoryScopeContext.current();
+        if (scope.isInk()) scopeService.apply(query, scope);
         IPage<StockVO> page = stockService.page(query);
         Page<StockOptionVO> result = new Page<>(page.getCurrent(), page.getSize(), page.getTotal());
         result.setRecords(page.getRecords().stream().map(row -> {
@@ -62,8 +80,11 @@ public class InventoryStockController {
 
     @GetMapping("/summary")
     @Operation(summary = "获取库存汇总")
-    @SaCheckPermission("inventory:stock:view")
+    @SaCheckPermission(value = {"inventory:stock:view", "ink:view"}, mode = cn.dev33.satoken.annotation.SaMode.OR)
+    @InventoryScopeAccess(inventory = {"inventory:stock:view"})
     public Result<StockSummaryVO> summary(StockQueryDTO query) {
+        InventoryScope scope = InventoryScopeContext.current();
+        if (scope.isInk()) scopeService.apply(query, scope);
         return Result.success(stockService.getSummary(query));
     }
 

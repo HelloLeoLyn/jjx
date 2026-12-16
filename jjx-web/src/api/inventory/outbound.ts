@@ -23,15 +23,17 @@ import type {
 // 出库管理API
 export const outboundApi = {
   // 分页查询出库单列表
-  list(params: OutboundQueryParams) {
+  list(params: OutboundQueryParams, scope?: string) {
     return request.get<R<PageResult<OutboundVO>>>('/inventory/outbound/list', {
-      params,
+      params: { ...params, ...(scope ? { scope } : {}) },
     })
   },
 
   // 获取出库单详情
-  getById(outboundId: string) {
-    return request.get<R<OutboundVO>>(`/inventory/outbound/${outboundId}`)
+  getById(outboundId: string, scope?: string) {
+    return request.get<R<OutboundVO>>(`/inventory/outbound/${outboundId}`, {
+      params: scope ? { scope } : undefined,
+    })
   },
 
   getPickPrint(outboundId: string) {
@@ -63,13 +65,17 @@ export const outboundApi = {
   },
 
   // 创建出库单
-  create(data: OutboundCreateParams) {
-    return request.post<R<{ outboundId: string }>>('/inventory/outbound/create', data)
+  create(data: OutboundCreateParams, scope?: string) {
+    return request.post<R<{ outboundId: string }>>('/inventory/outbound/create', data, {
+      params: scope ? { scope } : undefined,
+    })
   },
 
   // 更新出库单
-  update(data: OutboundUpdateParams) {
-    return request.put<R<boolean>>('/inventory/outbound/update', data)
+  update(data: OutboundUpdateParams, scope?: string) {
+    return request.put<R<boolean>>('/inventory/outbound/update', data, {
+      params: scope ? { scope } : undefined,
+    })
   },
 
   /** 生产领料按 FIFO 分配库位/批次（幂等） */
@@ -108,16 +114,16 @@ export const outboundApi = {
   },
 
   // 确认出库
-  confirm(outboundId: string, operatorId: string, operatorName: string) {
+  confirm(outboundId: string, operatorId: string, operatorName: string, scope?: string) {
     return request.post<R<boolean>>(`/inventory/outbound/confirm/${outboundId}`, null, {
-      params: { operatorId, operatorName },
+      params: { operatorId, operatorName, ...(scope ? { scope } : {}) },
     })
   },
 
   // 取消出库单
-  cancel(outboundId: string, reason: string) {
+  cancel(outboundId: string, reason: string, scope?: string) {
     return request.post<R<boolean>>(`/inventory/outbound/cancel/${outboundId}`, null, {
-      params: { reason },
+      params: { reason, ...(scope ? { scope } : {}) },
     })
   },
 
@@ -207,9 +213,9 @@ export const outboundApi = {
   },
 
   // 更新出库单状态
-  updateStatus(data: OutboundStatusUpdateParams) {
+  updateStatus(data: OutboundStatusUpdateParams, scope?: string) {
     return request.post<R<boolean>>(`/inventory/outbound/update-status/${data.outboundId}`, null, {
-      params: { status: data.status },
+      params: { status: data.status, ...(scope ? { scope } : {}) },
     })
   },
 

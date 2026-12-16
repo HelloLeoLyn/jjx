@@ -1,6 +1,7 @@
 <template>
   <div class="material-list">
-    <el-button class="semi-filter" @click="showSemiMaterials">半成品档案</el-button>
+    <div v-if="isInk" class="page-title">油墨原料档案</div>
+    <el-button v-if="!isInk" class="semi-filter" @click="showSemiMaterials">半成品档案</el-button>
     <!-- 搜索栏 -->
     <SearchForm
       v-model="queryParams"
@@ -53,6 +54,7 @@
     >
       <template #batch-actions>
         <el-button
+          v-if="!isInk"
           type="danger"
           size="small"
           v-hasPermi="['inventory:material:delete']"
@@ -158,6 +160,7 @@
               v-model="row.status"
               :active-value="CommonStatusEnum.NORMAL.value"
               :inactive-value="CommonStatusEnum.DISABLED.value"
+              :disabled="isInk && !hasPermission('ink:edit')"
               @change="handleStatusChange(row)"
             />
           </template>
@@ -167,25 +170,26 @@
             <el-button
               link
               type="primary"
-              v-hasPermi="['inventory:material:edit']"
+              v-hasPermi="editPerms"
               @click="handleEdit(row)"
               >编辑</el-button
             >
             <el-button
               link
               type="primary"
-              v-hasPermi="['inventory:material:add']"
+              v-hasPermi="addPerms"
               @click="handleCopy(row)"
               >复制</el-button
             >
             <el-button
               link
               type="primary"
-              v-hasPermi="['inventory:material:edit']"
+              v-hasPermi="editPerms"
               @click="handleRegenerate(row)"
               >按规则生成</el-button
             >
             <el-button
+              v-if="!isInk"
               link
               type="danger"
               v-hasPermi="['inventory:material:delete']"
@@ -221,6 +225,8 @@
       v-model="dialogVisible"
       :material-id="editingMaterialId"
       :copy-from-id="copyFromId"
+      :scope="apiScope"
+      :preset-data="dialogPresetData"
       @success="handleFormSuccess"
     />
 
@@ -261,6 +267,15 @@ import type { InventoryMaterial, InventoryMaterialQueryParams } from '@/types/in
 import type { SearchOptions, ToolbarOptions } from '@/components/common-ui/type'
 import { searchOptions, toolbarOptions } from './config'
 import { openLabelPrint } from '@/utils/labelPrint'
+import { usePermission } from '@/composables/usePermission'
+import { isInkPageScope, scopePermission, type InventoryPageScope } from '@/views/inventory/scope'
+
+const props = withDefaults(defineProps<{ scope?: InventoryPageScope }>(), {
+  scope: 'INVENTORY',
+})
+const isInk = computed(() => isInkPageScope(props.scope))
+const apiScope = computed(() => (isInk.value ? props.scope : undefined))
+const { hasPermission } = usePermission()
 
 const router = useRouter()
 type MaterialListRow = InventoryMaterial & {
@@ -284,7 +299,11 @@ async function loadWarehouseNames() {
 // ==================== 配置 ====================
 
 // 搜索表单配置（品类选项异步注入，见 loadCategoryOptions）
-const searchFields = ref<SearchOptions[]>(searchOptions.map((item) => ({ ...item })))
+const searchFields = ref<SearchOptions[]>(
+  searchOptions
+    .filter((item) => !(isInk.value && item.prop === 'materialMeta'))
+    .map((item) => ({ ...item }))
+)
 /** 两级品类筛选：父级（品类）+ 子类（仅父级有子类时出现，dev-20261104-008） */
 const parentCategoryIdModel = ref<number | undefined>(undefined)
 const subCategoryIdModel = ref<number | undefined>(undefined)
@@ -296,8 +315,14 @@ const subCategoryOptions = computed(() =>
       )
 )
 
-// 工具栏配置
-const toolbarButtons: ToolbarOptions[] = toolbarOptions
+// 工具栏配置：油墨入口只保留原料新增，权限切到 ink:edit；库存入口保持原按钮与 inventory 权限。
+const toolbarButtons = computed<ToolbarOptions[]>(() =>
+  isInk.value
+    ? [{ key: 'add', label: '新增油墨原料', type: 'primary', icon: 'Plus', permission: 'ink:edit' }]
+    : toolbarOptions
+)
+const editPerms = computed(() => scopePermission(props.scope, 'ink:edit', 'inventory:material:edit'))
+const addPerms = computed(() => scopePermission(props.scope, 'ink:edit', 'inventory:material:add'))
 
 // 表格列配置
 
@@ -358,6 +383,14 @@ const multiple = ref(true)
 const dialogVisible = ref(false)
 const editingMaterialId = ref<number | null>(null)
 const copyFromId = ref<number | null>(null)
+const dialogPresetData = computed(() =>
+  isInk.value
+    ? {
+        materialMeta: 'INK',
+        ...(editingMaterialId.value == null && copyFromId.value == null ? { unit: 'G' } : {}),
+      }
+    : undefined
+)
 const detailVisible = ref(false)
 const detailMaterialId = ref<number | null>(null)
 const regenerateVisible = ref(false)
@@ -595,7 +628,7 @@ const getList = async () => {
     delete (payload as Record<string, unknown>)[field.prop]
   loading.value = true
   try {
-    const res = await materialApi.page(payload)
+    const res = await materialApi.page(payload, apiScope.value)
     materialList.value = res.data?.records || []
     total.value = res.data?.total || 0
     await loadDimensionFields()
@@ -705,7 +738,7 @@ const handleDelete = (row: any) => {
 
 // 状态变更
 const handleStatusChange = async (row: any) => {
-  await materialApi.updateStatus(row.materialId, row.status)
+  await materialApi.updateStatus(row.materialId, row.status, apiScope.value)
   ElMessage.success('状态更新成功')
 }
 

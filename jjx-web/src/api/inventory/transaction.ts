@@ -46,10 +46,10 @@ export interface TransactionQueryParams {
 }
 
 /** 收发明细分页（流水唯一真源）。 */
-export function getTransactionPage(params: TransactionQueryParams) {
+export function getTransactionPage(params: TransactionQueryParams, scope?: string) {
   const { pageSize, ...rest } = params
   return request.get<R<PageResult<TransactionVO>>>('/inventory/transaction/list', {
-    params: { ...rest, size: pageSize },
+    params: { ...rest, size: pageSize, ...(scope ? { scope } : {}) },
   })
 }
 

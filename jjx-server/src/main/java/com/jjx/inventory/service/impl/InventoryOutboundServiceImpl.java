@@ -134,6 +134,14 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
         if (query.getOutboundDateEnd() != null) wrapper.le(InventoryOutboundOrder::getOutboundDate, query.getOutboundDateEnd());
         if (query.getCreateTimeStart() != null && !query.getCreateTimeStart().isEmpty()) wrapper.ge(InventoryOutboundOrder::getCreateTime, query.getCreateTimeStart());
         if (query.getCreateTimeEnd() != null && !query.getCreateTimeEnd().isEmpty()) wrapper.le(InventoryOutboundOrder::getCreateTime, query.getCreateTimeEnd());
+        // 油墨原料范围：只保留明细全部属于 INK 物料的出库单（含明细物料缺失的行一律排除），不信任前端 warehouseId。
+        if (query.getScopeMaterialMeta() != null && !query.getScopeMaterialMeta().isBlank()) {
+            wrapper.apply("NOT EXISTS (SELECT 1 FROM inventory_outbound_item scope_oi "
+                    + "LEFT JOIN inventory_material scope_m ON scope_m.material_id = scope_oi.material_id "
+                    + "WHERE scope_oi.outbound_id = inventory_outbound_order.outbound_id "
+                    + "AND (scope_m.material_meta IS NULL OR scope_m.material_meta <> {0}))",
+                    query.getScopeMaterialMeta());
+        }
         if (query.getOrderBy() != null && !query.getOrderBy().isEmpty()) {
             boolean isAsc = "asc".equalsIgnoreCase(query.getOrderDirection());
             switch (query.getOrderBy()) {

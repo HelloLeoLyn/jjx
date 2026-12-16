@@ -16,6 +16,14 @@ vi.mock('element-plus/es/components/message-box/style/css', () => ({}))
 vi.mock('element-plus/es/components/tooltip/style/css', () => ({}))
 vi.mock('vue-router', () => ({ useRouter: () => ({}) }))
 vi.mock('@/utils/request', () => ({ default: {} }))
+vi.mock('@/composables/usePermission', () => ({
+  usePermission: () => ({
+    hasPermission: () => true,
+    hasAnyPermission: () => true,
+    hasAllPermissions: () => true,
+    hasRole: () => false,
+  }),
+}))
 vi.mock('@/components/common-ui/SearchForm.vue', () => ({
   default: { name: 'SearchForm', props: ['modelValue', 'fields'], template: '<div />' },
 }))

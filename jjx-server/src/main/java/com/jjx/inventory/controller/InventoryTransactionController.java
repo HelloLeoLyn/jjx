@@ -5,6 +5,10 @@ import com.jjx.common.core.result.Result;
 import com.jjx.inventory.dto.query.TransactionQueryDTO;
 import com.jjx.inventory.dto.vo.TransactionVO;
 import com.jjx.inventory.service.InventoryTransactionService;
+import com.jjx.inventory.scope.InventoryScope;
+import com.jjx.inventory.scope.InventoryScopeAccess;
+import com.jjx.inventory.scope.InventoryScopeContext;
+import com.jjx.inventory.scope.InventoryScopeService;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -25,10 +29,21 @@ public class InventoryTransactionController {
 
     private final InventoryTransactionService transactionService;
 
+    /** 非 final + setter 注入，保持既有 Controller 构造器签名不变（旧测试/旧调用方兼容）。 */
+    private InventoryScopeService scopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setScopeService(InventoryScopeService scopeService) {
+        this.scopeService = scopeService;
+    }
+
     @GetMapping("/list")
     @Operation(summary = "分页查询库存流水")
-    @SaCheckPermission("inventory:transaction:view")
+    @SaCheckPermission(value = {"inventory:transaction:view", "ink:view"}, mode = cn.dev33.satoken.annotation.SaMode.OR)
+    @InventoryScopeAccess(inventory = {"inventory:transaction:view"})
     public Result<IPage<TransactionVO>> list(TransactionQueryDTO query) {
+        InventoryScope scope = InventoryScopeContext.current();
+        scopeService.apply(query, scope);
         return Result.success(transactionService.page(query));
     }
 

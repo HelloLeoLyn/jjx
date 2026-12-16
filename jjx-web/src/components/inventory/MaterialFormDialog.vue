@@ -4,6 +4,7 @@
     :material-id="materialId"
     :preset-data="presetData"
     :from-bom="fromBom"
+    :scope="scope"
     @update:model-value="emit('update:modelValue', $event)"
     @success="emit('success', $event)"
   />
@@ -25,6 +26,8 @@ defineProps<{
     supplierName?: string
     materialMeta?: string
   }
+  /** 可选范围：INK=油墨原料（物料表单的权限/默认值/仓库锁定只在 INK 下生效），默认保持库存入口行为。 */
+  scope?: 'INK' | 'INVENTORY'
 }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void

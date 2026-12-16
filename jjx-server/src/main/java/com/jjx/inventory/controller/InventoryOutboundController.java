@@ -1,12 +1,17 @@
 package com.jjx.inventory.controller;
 
 import com.jjx.common.constant.LogActions;
+import com.jjx.common.exception.BusinessException;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.jjx.common.core.result.Result;
 import com.jjx.inventory.dto.query.OutboundQueryDTO;
 import com.jjx.inventory.dto.vo.OutboundVO;
 import com.jjx.inventory.dto.vo.PickOrderPrintVO;
 import com.jjx.inventory.service.InventoryOutboundService;
+import com.jjx.inventory.scope.InventoryScope;
+import com.jjx.inventory.scope.InventoryScopeAccess;
+import com.jjx.inventory.scope.InventoryScopeContext;
+import com.jjx.inventory.scope.InventoryScopeService;
 import com.jjx.inventory.dto.request.ProductionSupplementPickDTO;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
@@ -32,18 +37,34 @@ public class InventoryOutboundController {
 
     private final InventoryOutboundService outboundService;
 
+    /** 非 final + setter 注入，保持既有 Controller 构造器签名不变（旧测试/旧调用方兼容）。 */
+    private InventoryScopeService scopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setScopeService(InventoryScopeService scopeService) {
+        this.scopeService = scopeService;
+    }
+
     @GetMapping("/list")
     @Operation(summary = "分页查询出库单")
-    @SaCheckPermission("inventory:outbound:view")
+    @SaCheckPermission(value = {"inventory:outbound:view", "ink:view"}, mode = SaMode.OR)
+    @InventoryScopeAccess(inventory = {"inventory:outbound:view"})
     public Result<IPage<OutboundVO>> list(OutboundQueryDTO query) {
+        InventoryScope scope = InventoryScopeContext.current();
+        scopeService.apply(query, scope);
         return Result.success(outboundService.page(query));
     }
 
     @GetMapping("/{outboundId}")
     @Operation(summary = "获取出库单详情")
-    @SaCheckPermission("inventory:outbound:view")
+    @SaCheckPermission(value = {"inventory:outbound:view", "ink:view"}, mode = SaMode.OR)
+    @InventoryScopeAccess(inventory = {"inventory:outbound:view"})
     public Result<OutboundVO> getById(@PathVariable Long outboundId) {
-        return Result.success(outboundService.getDetail(outboundId));
+        OutboundVO detail = outboundService.getDetail(outboundId);
+        if (InventoryScopeContext.current().isInk()) {
+            scopeService.requireInkOutbound(detail);
+        }
+        return Result.success(detail);
     }
 
     @GetMapping("/{outboundId}/pick-print")
@@ -56,35 +77,54 @@ public class InventoryOutboundController {
     @PostMapping("/create")
     @Operation(summary = "创建出库单")
     @Log(module = "出库管理", businessType = BusinessType.INSERT, bizType = "'outbound'", bizId = "#result.data", action = LogActions.OUTBOUND_CREATE)
-    @SaCheckPermission("inventory:outbound:add")
+    @SaCheckPermission(value = {"inventory:outbound:add", "ink:issue"}, mode = SaMode.OR)
+    @InventoryScopeAccess(inventory = {"inventory:outbound:add"}, ink = InventoryScopeAccess.Action.ISSUE)
     public Result<Long> create(@RequestBody Map<String, Object> params) {
+        if (InventoryScopeContext.current().isInk()) {
+            scopeService.validateInkOutboundPayload(params, true);
+        }
         return Result.success(outboundService.create(params));
     }
 
     @PostMapping("/confirm/{outboundId}")
     @Operation(summary = "确认出库")
     @Log(module = "出库管理", businessType = BusinessType.UPDATE, bizType = "'outbound'", bizId = "#outboundId", bizStatus = "T(com.jjx.inventory.enums.InventoryOrderStatusEnum).COMPLETED.getLabel()", action = LogActions.OUTBOUND_CONFIRM)
-    @SaCheckPermission("inventory:outbound:edit")
+    @SaCheckPermission(value = {"inventory:outbound:edit", "ink:issue"}, mode = SaMode.OR)
+    @InventoryScopeAccess(inventory = {"inventory:outbound:edit"}, ink = InventoryScopeAccess.Action.ISSUE)
     public Result<Boolean> confirm(@PathVariable Long outboundId,
                                    @RequestParam Long operatorId,
                                    @RequestParam String operatorName) {
+        if (InventoryScopeContext.current().isInk()) {
+            scopeService.requireInkOutbound(outboundService.getDetail(outboundId));
+        }
         return Result.success(outboundService.confirm(outboundId, operatorId, operatorName));
     }
 
     @PutMapping("/update")
     @Operation(summary = "更新出库单（含明细）")
     @Log(module = "出库管理", businessType = BusinessType.UPDATE, bizType = "'outbound'", bizId = "#params.outboundId", action = LogActions.OUTBOUND_EDIT)
-    @SaCheckPermission("inventory:outbound:edit")
+    @SaCheckPermission(value = {"inventory:outbound:edit", "ink:issue"}, mode = SaMode.OR)
+    @InventoryScopeAccess(inventory = {"inventory:outbound:edit"}, ink = InventoryScopeAccess.Action.ISSUE)
     public Result<Boolean> update(@RequestBody Map<String, Object> params) {
+        if (InventoryScopeContext.current().isInk()) {
+            Object idValue = params == null ? null : params.get("outboundId");
+            if (idValue == null) throw new BusinessException("outboundId 不能为空");
+            scopeService.requireInkOutbound(outboundService.getDetail(Long.valueOf(idValue.toString())));
+            scopeService.validateInkOutboundPayload(params, false);
+        }
         return Result.success(outboundService.update(params));
     }
 
     @PostMapping("/cancel/{outboundId}")
     @Operation(summary = "取消出库单")
     @Log(module = "出库管理", businessType = BusinessType.UPDATE, bizType = "'outbound'", bizId = "#outboundId", bizStatus = "T(com.jjx.inventory.enums.InventoryOrderStatusEnum).CANCELLED.getLabel()", action = LogActions.OUTBOUND_CANCEL)
-    @SaCheckPermission("inventory:outbound:edit")
+    @SaCheckPermission(value = {"inventory:outbound:edit", "ink:issue"}, mode = SaMode.OR)
+    @InventoryScopeAccess(inventory = {"inventory:outbound:edit"}, ink = InventoryScopeAccess.Action.ISSUE)
     public Result<Boolean> cancel(@PathVariable Long outboundId,
                                   @RequestParam String reason) {
+        if (InventoryScopeContext.current().isInk()) {
+            scopeService.requireInkOutbound(outboundService.getDetail(outboundId));
+        }
         return Result.success(outboundService.cancel(outboundId, reason));
     }
 
@@ -297,9 +337,13 @@ public class InventoryOutboundController {
     @PostMapping("/update-status/{outboundId}")
     @Operation(summary = "更新出库单状态")
     @Log(module = "出库管理", businessType = BusinessType.UPDATE, bizType = "'outbound'", bizId = "#outboundId", action = LogActions.OUTBOUND_UPDATE_STATUS)
-    @SaCheckPermission("inventory:outbound:edit")
+    @SaCheckPermission(value = {"inventory:outbound:edit", "ink:issue"}, mode = SaMode.OR)
+    @InventoryScopeAccess(inventory = {"inventory:outbound:edit"}, ink = InventoryScopeAccess.Action.ISSUE)
     public Result<Boolean> updateStatus(@PathVariable Long outboundId,
                                         @RequestParam Integer status) {
+        if (InventoryScopeContext.current().isInk()) {
+            scopeService.requireInkOutbound(outboundService.getDetail(outboundId));
+        }
         return Result.success(outboundService.updateStatus(outboundId, status));
     }
 

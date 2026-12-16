@@ -70,61 +70,79 @@ export interface StocktakeVO {
 // 盘点单API
 export const stocktakeApi = {
   // 分页查询
-  list(params: StocktakeQueryParams) {
-    return request.get<R<PageResult<StocktakeVO>>>('/inventory/stocktake/list', { params })
+  list(params: StocktakeQueryParams, scope?: string) {
+    return request.get<R<PageResult<StocktakeVO>>>('/inventory/stocktake/list', {
+      params: { ...params, ...(scope ? { scope } : {}) },
+    })
   },
 
   // 详情
-  getById(stocktakeId: string) {
-    return request.get<R<StocktakeVO>>(`/inventory/stocktake/${stocktakeId}`)
+  getById(stocktakeId: string, scope?: string) {
+    return request.get<R<StocktakeVO>>(`/inventory/stocktake/${stocktakeId}`, {
+      params: scope ? { scope } : undefined,
+    })
   },
 
   // 新建
-  create(data: Record<string, unknown>) {
-    return request.post<R<string>>('/inventory/stocktake/create', data)
+  create(data: Record<string, unknown>, scope?: string) {
+    return request.post<R<string>>('/inventory/stocktake/create', data, {
+      params: scope ? { scope } : undefined,
+    })
   },
 
   // 开始盘点
-  start(stocktakeId: string) {
-    return request.post<R<boolean>>(`/inventory/stocktake/start/${stocktakeId}`)
+  start(stocktakeId: string, scope?: string) {
+    return request.post<R<boolean>>(`/inventory/stocktake/start/${stocktakeId}`, null, {
+      params: scope ? { scope } : undefined,
+    })
   },
 
   // 录入实盘数
-  inputData(stocktakeId: string, items: Record<string, unknown>[]) {
-    return request.post<R<boolean>>(`/inventory/stocktake/input-data/${stocktakeId}`, items)
+  inputData(stocktakeId: string, items: Record<string, unknown>[], scope?: string) {
+    return request.post<R<boolean>>(`/inventory/stocktake/input-data/${stocktakeId}`, items, {
+      params: scope ? { scope } : undefined,
+    })
   },
 
   // 计算差异
-  calculateDiff(stocktakeId: string) {
-    return request.post<R<Record<string, unknown>>>(`/inventory/stocktake/calculate-diff/${stocktakeId}`)
+  calculateDiff(stocktakeId: string, scope?: string) {
+    return request.post<R<Record<string, unknown>>>(`/inventory/stocktake/calculate-diff/${stocktakeId}`, null, {
+      params: scope ? { scope } : undefined,
+    })
   },
 
   // 确认结果
-  confirmResult(stocktakeId: string) {
-    return request.post<R<boolean>>(`/inventory/stocktake/confirm-result/${stocktakeId}`)
+  confirmResult(stocktakeId: string, scope?: string) {
+    return request.post<R<boolean>>(`/inventory/stocktake/confirm-result/${stocktakeId}`, null, {
+      params: scope ? { scope } : undefined,
+    })
   },
 
   // 处理差异（生成出入库调整单）
-  processDiff(stocktakeId: string, remark?: string) {
+  processDiff(stocktakeId: string, remark?: string, scope?: string) {
     return request.post<R<boolean>>(`/inventory/stocktake/process-diff/${stocktakeId}`, null, {
-      params: { remark },
+      params: { remark, ...(scope ? { scope } : {}) },
     })
   },
 
   // 关闭
-  close(stocktakeId: string) {
-    return request.post<R<boolean>>(`/inventory/stocktake/close/${stocktakeId}`)
+  close(stocktakeId: string, scope?: string) {
+    return request.post<R<boolean>>(`/inventory/stocktake/close/${stocktakeId}`, null, {
+      params: scope ? { scope } : undefined,
+    })
   },
 
   // 提交审批
-  submitApprove(stocktakeId: string) {
-    return request.post<R<boolean>>(`/inventory/stocktake/submit-approve/${stocktakeId}`)
+  submitApprove(stocktakeId: string, scope?: string) {
+    return request.post<R<boolean>>(`/inventory/stocktake/submit-approve/${stocktakeId}`, null, {
+      params: scope ? { scope } : undefined,
+    })
   },
 
   // 审批
-  approve(stocktakeId: string, remark?: string) {
+  approve(stocktakeId: string, remark?: string, scope?: string) {
     return request.post<R<boolean>>(`/inventory/stocktake/approve/${stocktakeId}`, null, {
-      params: { remark },
+      params: { remark, ...(scope ? { scope } : {}) },
     })
   },
 }

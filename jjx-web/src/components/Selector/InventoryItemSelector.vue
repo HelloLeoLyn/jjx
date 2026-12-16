@@ -36,6 +36,8 @@ interface Props {
   warehouseId?: string | number | null
   placeholder?: string
   disabled?: boolean
+  /** 可选范围：INK=油墨原料（服务端强制 INK+WH-RAW），默认不传保持库存物品选择器原行为。 */
+  scope?: 'INK' | 'INVENTORY'
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -44,6 +46,7 @@ const props = withDefaults(defineProps<Props>(), {
   warehouseId: null,
   placeholder: '搜索并选择库存物品（名称或编码）',
   disabled: false,
+  scope: undefined,
 })
 
 const emit = defineEmits<{
@@ -79,6 +82,7 @@ async function fetchOptions(keyword: string) {
     const params: any = { current: 1, pageSize: 50 }
     if (props.itemType) params.itemType = props.itemType
     if (props.warehouseId) params.warehouseId = String(props.warehouseId)
+    if (props.scope) params.scope = props.scope
     if (kw) {
       if (isCodeLike(kw)) params.materialCode = kw
       else params.materialName = kw
@@ -113,7 +117,7 @@ function onClear() {
 }
 
 watch(
-  () => [props.itemType, props.warehouseId],
+  () => [props.itemType, props.warehouseId, props.scope],
   () => {
     void fetchOptions('')
   },

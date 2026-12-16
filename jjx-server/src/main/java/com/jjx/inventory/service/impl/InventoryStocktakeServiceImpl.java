@@ -100,6 +100,14 @@ public class InventoryStocktakeServiceImpl extends ServiceImpl<InventoryStocktak
         if (query.getCreateTimeEnd() != null && !query.getCreateTimeEnd().isEmpty()) {
             wrapper.le(InventoryStocktakeOrder::getCreateTime, query.getCreateTimeEnd());
         }
+        // 油墨原料范围：只保留明细全部属于 INK 物料的盘点单（含明细物料缺失的行一律排除）。
+        if (query.getScopeMaterialMeta() != null && !query.getScopeMaterialMeta().isBlank()) {
+            wrapper.apply("NOT EXISTS (SELECT 1 FROM inventory_stocktake_item scope_si "
+                    + "LEFT JOIN inventory_material scope_m ON scope_m.material_id = scope_si.material_id "
+                    + "WHERE scope_si.stocktake_id = inventory_stocktake_order.stocktake_id "
+                    + "AND (scope_m.material_meta IS NULL OR scope_m.material_meta <> {0}))",
+                    query.getScopeMaterialMeta());
+        }
 
         // 排序
         if (query.getOrderBy() != null && !query.getOrderBy().isEmpty()) {

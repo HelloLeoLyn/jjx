@@ -9,6 +9,10 @@ import com.jjx.common.exception.BusinessException;
 import com.jjx.system.domain.dto.SysDictItemDTO;
 import com.jjx.system.domain.entity.SysDictItem;
 import com.jjx.system.service.SysDictService;
+import com.jjx.inventory.scope.InventoryScope;
+import com.jjx.inventory.scope.InventoryScopeAccess;
+import com.jjx.inventory.scope.InventoryScopeContext;
+import com.jjx.inventory.scope.InventoryScopeService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +31,14 @@ public class MaterialMasterController extends BaseController {
     private final MaterialMasterExcelService excelService;
     private final MaterialMasterAuditService auditService;
     private final SysDictService dictService;
+
+    /** 非 final + setter 注入，保持既有 Controller 构造器签名不变（旧测试/旧调用方兼容）。 */
+    private InventoryScopeService scopeService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setScopeService(InventoryScopeService scopeService) {
+        this.scopeService = scopeService;
+    }
 
     private static final List<String> MATERIAL_DICTIONARIES = List.of("brand", "color", "form", "unit");
 
@@ -100,7 +112,7 @@ public class MaterialMasterController extends BaseController {
     public Result<Map<String, List<MaterialMasterCatalog.DictionaryOption>>> dictionaries() { return Result.success(catalog.dictionaries()); }
 
     @GetMapping("/categories/{categoryId}/required-fields")
-    @SaCheckPermission(value = {"inventory:material:add", "inventory:material:edit", "inventory:category:list"},
+    @SaCheckPermission(value = {"inventory:material:add", "inventory:material:edit", "inventory:category:list", "ink:view", "ink:edit"},
             mode = SaMode.OR)
     public Result<Map<String, Boolean>> requiredFields(@PathVariable Long categoryId) {
         return Result.success(service.requiredFields(categoryId));
@@ -118,21 +130,48 @@ public class MaterialMasterController extends BaseController {
     public Result<MaterialMasterCatalog.Configuration> configuration(@PathVariable Long categoryId) { return Result.success(catalog.configuration(categoryId)); }
 
     @GetMapping("/{id:\\d+}")
-    @SaCheckPermission(value = {"inventory:material:view", "engineering:bom:add", "engineering:bom:edit"}, mode = SaMode.OR)
-    public Result<MaterialMasterService.Detail> detail(@PathVariable Long id) { return Result.success(service.detail(id)); }
+    @SaCheckPermission(value = {"inventory:material:view", "engineering:bom:add", "engineering:bom:edit", "ink:view"}, mode = SaMode.OR)
+    @InventoryScopeAccess(inventory = {"inventory:material:view", "engineering:bom:add", "engineering:bom:edit"})
+    public Result<MaterialMasterService.Detail> detail(@PathVariable Long id) {
+        MaterialMasterService.Detail detail = service.detail(id);
+        if (InventoryScopeContext.current().isInk()
+                && !"INK".equals(detail.material().getMaterialMeta())) {
+            throw new com.jjx.common.exception.BusinessException("该物料不是油墨原料（materialMeta≠INK），不能通过油墨原料入口访问");
+        }
+        return Result.success(detail);
+    }
 
     @PostMapping
-    @SaCheckPermission(value = {"inventory:material:add", "engineering:bom:add", "engineering:bom:edit"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"inventory:material:add", "engineering:bom:add", "engineering:bom:edit", "ink:edit"}, mode = SaMode.OR)
+    @InventoryScopeAccess(inventory = {"inventory:material:add", "engineering:bom:add", "engineering:bom:edit"},
+            ink = InventoryScopeAccess.Action.EDIT)
     public Result<InventoryMaterial> create(@RequestBody MaterialMasterDTO dto) {
         if (dto.getMaterialId() != null) throw new com.jjx.common.exception.BusinessException("新增不能指定物料ID");
+        if (InventoryScopeContext.current().isInk()) {
+            // 油墨侧原料档案只能新建 INK 物料，固定 WH-RAW 原料仓，未指定单位时默认克（G）。
+            dto.setMaterialMeta("INK");
+            dto.setDefaultWarehouseId(scopeService.inkWarehouseId());
+            if ((dto.getUnit() == null || dto.getUnit().isBlank()) && dto.getMeasurementPolicy() == null) {
+                dto.setUnit("G");
+            }
+        }
         InventoryMaterial saved = service.save(dto, getUsername());
         return Result.success(saved, service.specificationPreview(saved).message());
     }
 
     @PutMapping
-    @SaCheckPermission("inventory:material:edit")
+    @SaCheckPermission(value = {"inventory:material:edit", "ink:edit"}, mode = SaMode.OR)
+    @InventoryScopeAccess(inventory = {"inventory:material:edit"}, ink = InventoryScopeAccess.Action.EDIT)
     public Result<InventoryMaterial> update(@RequestBody MaterialMasterDTO dto) {
         if (dto.getMaterialId() == null) throw new com.jjx.common.exception.BusinessException("修改必须指定物料ID");
+        if (InventoryScopeContext.current().isInk()) {
+            InventoryMaterial existing = scopeService.requireInkMaterial(dto.getMaterialId());
+            dto.setMaterialMeta("INK");
+            dto.setDefaultWarehouseId(scopeService.inkWarehouseId());
+            if (dto.getUnit() == null || dto.getUnit().isBlank()) {
+                dto.setUnit(existing.getUnit());
+            }
+        }
         InventoryMaterial saved = service.save(dto, getUsername());
         return Result.success(saved, service.specificationPreview(saved).message());
     }
@@ -208,7 +247,7 @@ public class MaterialMasterController extends BaseController {
 
     /** 规格模板渲染：用当前表单值按已保存模板生成规格文本（不写库）。 */
     @PostMapping("/spec/render")
-    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view", "inventory:material:add", "inventory:material:edit"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view", "inventory:material:add", "inventory:material:edit", "ink:view", "ink:edit"}, mode = SaMode.OR)
     public Result<String> renderSpecification(@RequestBody SpecRenderRequest request) {
         return Result.success(service.renderSpecification(request.categoryId(), request.material()));
     }
@@ -217,7 +256,7 @@ public class MaterialMasterController extends BaseController {
 
     /** 命名规则渲染：用当前表单值按已保存规则生成名称（不写库，dev-20261029-025）。 */
     @PostMapping("/naming/render")
-    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view", "inventory:material:add", "inventory:material:edit"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view", "inventory:material:add", "inventory:material:edit", "ink:view", "ink:edit"}, mode = SaMode.OR)
     public Result<String> renderNaming(@RequestBody NamingRenderRequest request) {
         return Result.success(service.renderNaming(request.categoryId(), request.material()));
     }
@@ -231,7 +270,7 @@ public class MaterialMasterController extends BaseController {
     }
 
     @PostMapping("/model/render")
-    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view", "inventory:material:add", "inventory:material:edit"}, mode = SaMode.OR)
+    @SaCheckPermission(value = {"inventory:category:list", "inventory:material:view", "inventory:material:add", "inventory:material:edit", "ink:view", "ink:edit"}, mode = SaMode.OR)
     public Result<String> renderModel(@RequestBody NamingRenderRequest request) {
         return Result.success(service.renderModel(request.categoryId(), request.material(), null));
     }
