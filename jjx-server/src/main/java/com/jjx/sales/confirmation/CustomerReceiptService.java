@@ -31,6 +31,8 @@ public class CustomerReceiptService {
     private static final String PERM_VIEW = "sales:order:view";
     private static final String PERM_EDIT = "sales:order:confirmation:receipt:edit";
     private final OrderConfirmationQuery confirmationQuery;
+    private final OrderConfirmationService confirmations;
+    private final OrderConfirmationDocumentQuery documents;
     private final CustomerReceiptQuery query;
     private final CustomerReceiptRepository repository;
     private final OrderMapper orders;
@@ -62,16 +64,31 @@ public class CustomerReceiptService {
             throw new BusinessException("客户确认时间无效");
 
         SalesOrder order = orders.selectByIdForUpdate(orderId);
-        if (order == null || !SalesOrderStatusEnum.APPROVED.getValue().equals(order.getOrderStatus()))
+        if (order == null) throw new BusinessException("订单不存在");
+        // 重复点击/重复提交同一回签（同版本+同附件）幂等返回已有记录，不重复写单/发事件。
+        if (request.documentId() != null && request.documentId() > 0) {
+            Long replayId = query.replayReceiptId(orderId, request.documentId(), request.attachmentId());
+            if (replayId != null && replayId > 0) return replayId;
+        }
+        if (!SalesOrderStatusEnum.APPROVED.getValue().equals(order.getOrderStatus()))
             throw new BusinessException("只有已审核订单可登记客户确认");
         List<Map<String, Object>> items = confirmationQuery.items(orderId);
         if (items.isEmpty()) throw new BusinessException("订单无明细，不能登记客户确认");
+        // 硬校验：所有明细确认结论必须齐套（复用确认子流程唯一规则，不信任前端）。
+        confirmations.requireReady(orderId);
+        Map<String, Object> latestSent = documents.latestSent(orderId);
+        if (latestSent == null)
+            throw new BusinessException("确认书尚未发送，请先发送确认书后再登记客户回签");
+        long documentId = ((Number) latestSent.get("id")).longValue();
+        int documentVersionNo = ((Number) latestSent.get("versionNo")).intValue();
+        if (request.documentId() == null || request.documentId() != documentId)
+            throw new BusinessException("客户回签必须对应最新已发送的确认书版本，请刷新后重试");
         repository.lockAttachment(request.attachmentId());
         var file = confirmationQuery.attachment(request.attachmentId());
         Object deleted = file == null ? null : file.get("deleted");
         boolean active = Boolean.FALSE.equals(deleted) || deleted instanceof Number n && n.intValue() == 0;
         String mime = file == null ? "" : Objects.toString(file.get("fileType"), "");
-        if (file == null || !belongsToOrder(file, orderId, request.attachmentId())
+        if (file == null || !belongsToOrder(file, orderId, request.attachmentId(), documentId)
                 || !"BOUND".equals(file.get("uploadState"))
                 || !active || !(mime.equals("application/pdf") || mime.startsWith("image/"))
                 || !Objects.toString(file.get("sha256"), "").matches("[a-fA-F0-9]{64}"))
@@ -79,8 +96,8 @@ public class CustomerReceiptService {
         String operator = SecurityUtils.getUsername();
         if (operator == null || operator.isBlank()) throw new BusinessException("无法确认操作人");
         String specSnapshot = specSnapshot(items);
-        long receiptId = repository.append(orderId, method, customer, request.confirmedAt(), remark,
-                request.attachmentId(), file.get("sha256").toString(), operator, specSnapshot);
+        long receiptId = repository.append(orderId, documentId, documentVersionNo, method, customer,
+                request.confirmedAt(), remark, request.attachmentId(), file.get("sha256").toString(), operator, specSnapshot);
         int changed = orders.updateStatusWithCheck(orderId, SalesOrderStatusEnum.CONFIRMED.getValue(),
                 SalesOrderStatusEnum.APPROVED.getValue());
         if (changed != 1) throw new BusinessException("订单状态已变化，请刷新后重试");
@@ -103,12 +120,13 @@ public class CustomerReceiptService {
         return receiptId;
     }
 
-    private boolean belongsToOrder(Map<String, Object> file, long orderId, long attachmentId) {
+    private boolean belongsToOrder(Map<String, Object> file, long orderId, long attachmentId, long latestDocumentId) {
         String bizType = Objects.toString(file.get("bizType"), "");
         long bizId = file.get("bizId") instanceof Number n ? n.longValue() : 0;
         if ("sales_order".equals(bizType) && bizId == orderId) return true;
-        // 兼容旧工作台上传的确认书版本回签件；新流程不要求 documentId/versionNo。
+        // 新流程回签件挂最新已发送确认书版本；旧版本附件不再作为新回签依据。
         if ("sales_order_confirmation_document".equals(bizType)
+                && bizId == latestDocumentId
                 && query.confirmationDocumentBelongsToOrder(bizId, orderId)) return true;
         return query.attachmentRefsOrder(attachmentId, orderId);
     }

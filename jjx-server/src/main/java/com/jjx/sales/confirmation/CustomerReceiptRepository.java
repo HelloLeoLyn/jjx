@@ -18,25 +18,27 @@ public class CustomerReceiptRepository {
         jdbc.queryForList("SELECT id FROM sys_attachment WHERE id=? FOR UPDATE", id);
     }
 
-    public long append(long orderId, String method, String confirmedBy,
+    public long append(long orderId, long documentId, int documentVersionNo, String method, String confirmedBy,
                        LocalDateTime confirmedAt, String remark, long attachmentId, String attachmentSha256,
                        String operator, String confirmedSpecVersions) {
         var keys = new GeneratedKeyHolder();
         jdbc.update(connection -> {
             var statement = connection.prepareStatement("INSERT INTO sales_order_customer_receipt"
-                    + "(order_id,confirm_method,confirmed_by,confirmed_at,remark,"
+                    + "(order_id,document_id,document_version_no,confirm_method,confirmed_by,confirmed_at,remark,"
                     + "attachment_id,attachment_sha256,confirmed_spec_versions,create_by,create_time) "
-                    + "VALUES(?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP(3))",
+                    + "VALUES(?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP(3))",
                     Statement.RETURN_GENERATED_KEYS);
             statement.setLong(1, orderId);
-            statement.setString(2, method);
-            statement.setString(3, confirmedBy);
-            statement.setObject(4, confirmedAt);
-            statement.setString(5, remark);
-            statement.setLong(6, attachmentId);
-            statement.setString(7, attachmentSha256);
-            statement.setString(8, confirmedSpecVersions);
-            statement.setString(9, operator);
+            statement.setLong(2, documentId);
+            statement.setInt(3, documentVersionNo);
+            statement.setString(4, method);
+            statement.setString(5, confirmedBy);
+            statement.setObject(6, confirmedAt);
+            statement.setString(7, remark);
+            statement.setLong(8, attachmentId);
+            statement.setString(9, attachmentSha256);
+            statement.setString(10, confirmedSpecVersions);
+            statement.setString(11, operator);
             return statement;
         }, keys);
         return keys.getKey().longValue();

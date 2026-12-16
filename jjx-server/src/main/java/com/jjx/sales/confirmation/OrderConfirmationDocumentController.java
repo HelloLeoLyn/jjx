@@ -31,4 +31,11 @@ public class OrderConfirmationDocumentController {
     public Result<Map<String, Object>> generate(@PathVariable long orderId) {
         return Result.success(service.generate(orderId));
     }
+
+    /** 生成确认书版本并记录发送（发送时间/发送人）；内容未变时幂等返回最新已发送版本。 */
+    @PostMapping("/send")
+    @SaCheckPermission("sales:order:edit")
+    public Result<Map<String, Object>> send(@PathVariable long orderId) {
+        return Result.success(service.send(orderId));
+    }
 }

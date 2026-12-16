@@ -1,0 +1,203 @@
+import { beforeEach, expect, it, vi } from 'vitest'
+import { flushPromises, shallowMount } from '@vue/test-utils'
+import SendConfirmationDialog from '../SendConfirmationDialog.vue'
+import { orderConfirmationApi } from '@/api/sales/orderConfirmation'
+import { customerReceiptApi } from '@/api/sales/customerReceipt'
+import { confirmationDocumentApi } from '@/api/sales/confirmationDocument'
+
+vi.mock('@/api/sales/orderConfirmation', () => ({
+  orderConfirmationApi: {
+    summary: vi.fn(),
+    submitCheck: vi.fn(),
+    history: vi.fn(),
+    decide: vi.fn(),
+    approveWaiver: vi.fn(),
+  },
+}))
+vi.mock('@/api/sales/customerReceipt', () => ({
+  customerReceiptApi: { images: vi.fn(), list: vi.fn(), confirm: vi.fn() },
+}))
+vi.mock('@/api/sales/confirmationDocument', () => ({
+  confirmationDocumentApi: { versions: vi.fn(), send: vi.fn(), detail: vi.fn(), generate: vi.fn() },
+}))
+vi.mock('@/api/system/attachment', () => ({
+  attachmentApi: { downloadUrl: vi.fn((id: number) => `/attachment/${id}`) },
+}))
+const permissions = vi.hoisted(() => ({ value: true }))
+vi.mock('@/store/modules/user', () => ({
+  useUserStore: () => ({ hasPermission: () => permissions.value }),
+}))
+
+const basis = (itemId: number) => ({
+  orderId: 7,
+  itemId,
+  customerId: 1,
+  productId: 100,
+  specVersionId: 3,
+  fingerprint: 'fp',
+  customerVersion: 'A',
+  changeDescription: '',
+})
+const line = (itemId: number, over: Record<string, unknown> = {}) => ({
+  itemId,
+  productCode: 'P001',
+  productName: '产品A',
+  assessment: { basis: basis(itemId), suggestion: 'REUSABLE', historyIds: [5], reasons: [] },
+  record: null,
+  flow: 'UNDECIDED',
+  ...over,
+})
+const summary = (lines: unknown[], flow = 'UNDECIDED') => ({ data: { orderId: 7, flow, lines } })
+const sentDocument = () => ({
+  id: 21,
+  orderId: 7,
+  versionNo: 1,
+  sha256: 's'.repeat(64),
+  createBy: 'tester',
+  createTime: '2026-12-16T10:00:00',
+  sentTime: '2026-12-16T10:00:01',
+  sentBy: 'tester',
+  snapshot: {
+    schema: 1,
+    company: { name: '公司', address: '地址', phone: '电话', email: '', logo: '' },
+    order: { orderNo: 'SO7', customerName: '客户' },
+    items: [],
+  },
+})
+const stubs = {
+  ElDialog: { template: '<div><slot /><slot name="footer" /></div>' },
+  ElAlert: true,
+  ElTable: true,
+  ElTableColumn: true,
+  ElTag: true,
+  ElButton: true,
+  ElSelect: true,
+  ElOption: true,
+  ElForm: true,
+  ElFormItem: true,
+  ElInput: true,
+  A4Canvas: true,
+}
+
+async function render() {
+  const w = shallowMount(SendConfirmationDialog, {
+    props: { modelValue: true, orderId: 7, orderNo: 'SO7' },
+    global: { stubs },
+  })
+  await flushPromises()
+  return w
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  permissions.value = true
+  vi.mocked(customerReceiptApi.images).mockResolvedValue({
+    data: [{
+      itemId: 11, productId: 100, productCode: 'P001', productName: '产品A', versionId: 3, versionNo: 'V1.0',
+      files: [{ attachmentId: 501, fileName: 'confirm.pdf', documentType: 'ENG_CFM', sha256: 'a'.repeat(64) }],
+    }],
+  } as any)
+  vi.mocked(confirmationDocumentApi.versions).mockResolvedValue({ data: [] } as any)
+})
+
+it('缺结论时在发送弹窗补录保存，齐套后才可发送并一次完成发送', async () => {
+  vi.mocked(orderConfirmationApi.summary)
+    .mockResolvedValueOnce(summary([line(11)]) as any)
+    .mockResolvedValueOnce(summary([line(11, {
+      record: {
+        id: 31, conclusion: 'REUSE_HISTORY', stage: 'IMAGE_READY', historyId: 5,
+        reason: '', basis: basis(11), operator: 'reviewer', approver: null, approvalReason: null,
+        operatedAt: '2026-12-16T10:00:00',
+      },
+      flow: 'READY',
+    })], 'READY') as any)
+  vi.mocked(orderConfirmationApi.decide).mockResolvedValue({ data: {} } as any)
+  vi.mocked(confirmationDocumentApi.send).mockResolvedValue({ data: sentDocument() } as any)
+  const w = await render()
+  expect(w.vm.canSend).toBe(false)
+  expect(w.vm.summary?.lines[0].flow).toBe('UNDECIDED')
+  w.vm.openDecision(w.vm.summary!.lines[0])
+  w.vm.decisionForm.conclusion = 'REUSE_HISTORY'
+  w.vm.decisionForm.historyId = 5
+  await w.vm.submitDecision()
+  await flushPromises()
+  expect(orderConfirmationApi.decide).toHaveBeenCalledWith(7, 11, {
+    conclusion: 'REUSE_HISTORY',
+    customerVersion: 'A',
+    changeDescription: '',
+    historyId: 5,
+    reason: '',
+    expectedRecordId: 0,
+  })
+  expect(w.vm.canSend).toBe(true)
+  await w.vm.send()
+  await flushPromises()
+  expect(confirmationDocumentApi.send).toHaveBeenCalledExactlyOnceWith(7)
+  expect(confirmationDocumentApi.generate).not.toHaveBeenCalled()
+  expect(w.vm.sentDocument?.versionNo).toBe(1)
+  expect(w.emitted('success')).toHaveLength(1)
+  w.unmount()
+})
+
+it('未齐套或内容未保存时不发送，发送中重复点击只请求一次', async () => {
+  vi.mocked(orderConfirmationApi.summary).mockResolvedValueOnce(summary([line(11)]) as any)
+  const w = await render()
+  await w.vm.send()
+  expect(confirmationDocumentApi.send).not.toHaveBeenCalled()
+  w.unmount()
+
+  vi.mocked(orderConfirmationApi.summary).mockResolvedValueOnce(
+    summary([line(11, {
+      record: { id: 31, conclusion: 'REUSE_HISTORY', historyId: 5, reason: '', basis: basis(11) },
+      flow: 'READY',
+    })], 'READY') as any
+  )
+  let resolveSend: (value: any) => void = () => {}
+  const pending = new Promise((resolve) => { resolveSend = resolve })
+  vi.mocked(confirmationDocumentApi.send).mockReturnValueOnce(pending as any)
+  const w2 = await render()
+  const first = w2.vm.send()
+  const second = w2.vm.send()
+  await Promise.resolve()
+  expect(confirmationDocumentApi.send).toHaveBeenCalledTimes(1)
+  resolveSend({ data: sentDocument() })
+  await first
+  await second
+  await flushPromises()
+  expect(w2.vm.sentDocument?.versionNo).toBe(1)
+  w2.unmount()
+})
+
+it('发送成功后提供预览打印导出，打印走浏览器打印', async () => {
+  vi.mocked(orderConfirmationApi.summary).mockResolvedValueOnce(
+    summary([line(11, {
+      record: { id: 31, conclusion: 'REUSE_HISTORY', historyId: 5, reason: '', basis: basis(11) },
+      flow: 'READY',
+    })], 'READY') as any
+  )
+  vi.mocked(confirmationDocumentApi.send).mockResolvedValue({ data: sentDocument() } as any)
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {})
+  const w = await render()
+  await w.vm.send()
+  await flushPromises()
+  await w.vm.handlePrint()
+  expect(print).toHaveBeenCalledTimes(1)
+  expect(w.vm.previewVisible).toBe(true)
+  await w.vm.handleExport()
+  expect(print).toHaveBeenCalledTimes(2)
+  print.mockRestore()
+  w.unmount()
+})
+
+it('无发送权限时不可发送', async () => {
+  permissions.value = false
+  vi.mocked(orderConfirmationApi.summary).mockResolvedValueOnce(
+    summary([line(11, {
+      record: { id: 31, conclusion: 'REUSE_HISTORY', historyId: 5, reason: '', basis: basis(11) },
+      flow: 'READY',
+    })], 'READY') as any
+  )
+  const w = await render()
+  expect(w.vm.canSend).toBe(false)
+  w.unmount()
+})

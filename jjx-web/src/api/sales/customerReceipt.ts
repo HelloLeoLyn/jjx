@@ -21,8 +21,8 @@ export interface OrderConfirmationImageLine {
 export interface CustomerReceipt {
   id: number
   orderId: number
-  documentId: number
-  versionNo: number
+  documentId: number | null
+  versionNo: number | null
   confirmMethod: string
   confirmedBy: string
   confirmedAt: string
@@ -36,8 +36,8 @@ export interface CustomerReceipt {
 }
 
 export interface ConfirmCustomerReceipt {
-  /** 旧确认书版本ID，新流程不再要求。 */
-  documentId?: number
+  /** 必须对应订单最新已发送的确认书版本。 */
+  documentId: number
   confirmMethod: string
   confirmedBy: string
   confirmedAt: string

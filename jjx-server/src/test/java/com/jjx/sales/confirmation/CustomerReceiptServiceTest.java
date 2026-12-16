@@ -21,6 +21,8 @@ import static org.mockito.Mockito.*;
 
 class CustomerReceiptServiceTest {
     private final OrderConfirmationQuery confirmationQuery = mock(OrderConfirmationQuery.class);
+    private final OrderConfirmationService confirmations = mock(OrderConfirmationService.class);
+    private final OrderConfirmationDocumentQuery documents = mock(OrderConfirmationDocumentQuery.class);
     private final CustomerReceiptQuery receipts = mock(CustomerReceiptQuery.class);
     private final CustomerReceiptRepository receiptsWrite = mock(CustomerReceiptRepository.class);
     private final OrderMapper orders = mock(OrderMapper.class);
@@ -28,22 +30,26 @@ class CustomerReceiptServiceTest {
             mock(com.jjx.event.outbox.AsyncEventOutboxService.class);
     private final ProductWorkSpecVersionMapper versions = mock(ProductWorkSpecVersionMapper.class);
     private final ObjectMapper json = new ObjectMapper();
-    private final CustomerReceiptService service = new CustomerReceiptService(confirmationQuery, receipts,
-            receiptsWrite, orders, asyncEventOutbox, versions, json);
+    private final CustomerReceiptService service = new CustomerReceiptService(confirmationQuery, confirmations,
+            documents, receipts, receiptsWrite, orders, asyncEventOutbox, versions, json);
     private final LocalDateTime confirmedAt = LocalDateTime.now().minusMinutes(1);
 
     private CustomerReceiptService.Request request() {
-        // documentId 为新流程可选/忽略字段，不再要求确认书版本。
-        return new CustomerReceiptService.Request(null, "签字回传", "客户甲", confirmedAt, "已核对", 88);
+        return new CustomerReceiptService.Request(50L, "签字回传", "客户甲", confirmedAt, "已核对", 88);
     }
 
     private void ready() {
         SalesOrder order = new SalesOrder();
         order.setOrderId(10L);
         order.setOrderNo("SO-10");
+        order.setCustomerName("客户公司");
         order.setOrderStatus(SalesOrderStatusEnum.APPROVED.getValue());
         when(orders.selectByIdForUpdate(10L)).thenReturn(order);
         when(confirmationQuery.items(10L)).thenReturn(List.of(Map.of("itemId", 11L, "productId", 1L)));
+        when(confirmations.requireReady(10L)).thenReturn(
+                new OrderConfirmation.Summary(10L, OrderConfirmation.Flow.READY, List.of()));
+        when(documents.latestSent(10L)).thenReturn(Map.of(
+                "id", 50L, "orderId", 10L, "versionNo", 2, "sha256", "b".repeat(64)));
         var latest = new ProductWorkSpecVersion();
         latest.setId(4L);
         latest.setProductId(1L);
@@ -52,8 +58,8 @@ class CustomerReceiptServiceTest {
         when(confirmationQuery.attachment(88)).thenReturn(Map.of(
                 "bizType", "sales_order", "bizId", 10L, "uploadState", "BOUND",
                 "deleted", false, "fileType", "application/pdf", "sha256", "a".repeat(64)));
-        when(receiptsWrite.append(eq(10L), eq("签字回传"), eq("客户甲"), eq(confirmedAt), eq("已核对"),
-                eq(88L), eq("a".repeat(64)), eq("tester"), anyString())).thenReturn(5L);
+        when(receiptsWrite.append(eq(10L), eq(50L), eq(2), eq("签字回传"), eq("客户甲"), eq(confirmedAt),
+                eq("已核对"), eq(88L), eq("a".repeat(64)), eq("tester"), anyString())).thenReturn(5L);
         when(orders.updateStatusWithCheck(10L, SalesOrderStatusEnum.CONFIRMED.getValue(),
                 SalesOrderStatusEnum.APPROVED.getValue())).thenReturn(1);
     }
@@ -65,8 +71,8 @@ class CustomerReceiptServiceTest {
             assertEquals(5L, service.confirm(10L, request()));
         }
         var snapshot = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(receiptsWrite).append(eq(10L), eq("签字回传"), eq("客户甲"), eq(confirmedAt), eq("已核对"),
-                eq(88L), eq("a".repeat(64)), eq("tester"), snapshot.capture());
+        verify(receiptsWrite).append(eq(10L), eq(50L), eq(2), eq("签字回传"), eq("客户甲"), eq(confirmedAt),
+                eq("已核对"), eq(88L), eq("a".repeat(64)), eq("tester"), snapshot.capture());
         assertTrue(snapshot.getValue().contains("\"versionId\":4"));
         assertTrue(snapshot.getValue().contains("\"versionNo\":\"V2.0\""));
         verify(orders).updateStatusWithCheck(10L, SalesOrderStatusEnum.CONFIRMED.getValue(),
@@ -96,8 +102,8 @@ class CustomerReceiptServiceTest {
             assertEquals(5L, service.confirm(10L, request()));
         }
         var snapshot = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(receiptsWrite).append(anyLong(), anyString(), anyString(), any(), anyString(),
-                anyLong(), anyString(), anyString(), snapshot.capture());
+        verify(receiptsWrite).append(eq(10L), eq(50L), eq(2), anyString(), anyString(), eq(confirmedAt),
+                anyString(), eq(88L), anyString(), anyString(), snapshot.capture());
         assertTrue(snapshot.getValue().contains("\"versionId\":3"));
         verify(versions, never()).selectLatestPublished(1L);
     }
@@ -108,9 +114,10 @@ class CustomerReceiptServiceTest {
                 "bizType", "sales_order", "bizId", 99L, "uploadState", "BOUND",
                 "deleted", false, "fileType", "application/pdf", "sha256", "a".repeat(64)));
         try (var permission = mockStatic(StpUtil.class)) {
-            assertThrows(BusinessException.class, () -> service.confirm(10L, request()));
+            BusinessException error = assertThrows(BusinessException.class, () -> service.confirm(10L, request()));
+            assertTrue(error.getMessage().contains("不属于当前订单"));
         }
-        verify(receiptsWrite, never()).append(anyLong(), anyString(), anyString(), any(), anyString(),
+        verify(receiptsWrite, never()).append(anyLong(), anyLong(), anyInt(), anyString(), anyString(), any(), anyString(),
                 anyLong(), anyString(), anyString(), anyString());
         verify(orders, never()).updateStatusWithCheck(anyLong(), anyInt(), anyInt());
     }
@@ -123,8 +130,93 @@ class CustomerReceiptServiceTest {
             assertEquals(5L, service.confirm(10L, request()));
         }
         var snapshot = org.mockito.ArgumentCaptor.forClass(String.class);
-        verify(receiptsWrite).append(anyLong(), anyString(), anyString(), any(), anyString(),
-                anyLong(), anyString(), anyString(), snapshot.capture());
+        verify(receiptsWrite).append(eq(10L), eq(50L), eq(2), anyString(), anyString(), eq(confirmedAt),
+                anyString(), eq(88L), anyString(), anyString(), snapshot.capture());
         assertTrue(snapshot.getValue().contains("\"versionId\":null"));
+    }
+
+    @Test void unreadyConfirmationsCannotReceipt() {
+        ready();
+        when(confirmations.requireReady(10L)).thenThrow(new BusinessException("订单确认资料尚未齐套"));
+        try (var permission = mockStatic(StpUtil.class)) {
+            BusinessException error = assertThrows(BusinessException.class, () -> service.confirm(10L, request()));
+            assertTrue(error.getMessage().contains("尚未齐套"));
+        }
+        verify(receiptsWrite, never()).append(anyLong(), anyLong(), anyInt(), anyString(), anyString(), any(), anyString(),
+                anyLong(), anyString(), anyString(), anyString());
+        verify(orders, never()).updateStatusWithCheck(anyLong(), anyInt(), anyInt());
+    }
+
+    @Test void unsentConfirmationDocumentCannotReceipt() {
+        ready();
+        when(documents.latestSent(10L)).thenReturn(null);
+        try (var permission = mockStatic(StpUtil.class)) {
+            BusinessException error = assertThrows(BusinessException.class, () -> service.confirm(10L, request()));
+            assertTrue(error.getMessage().contains("尚未发送"));
+        }
+        verify(receiptsWrite, never()).append(anyLong(), anyLong(), anyInt(), anyString(), anyString(), any(), anyString(),
+                anyLong(), anyString(), anyString(), anyString());
+    }
+
+    @Test void olderDocumentVersionCannotReceiptAfterResend() {
+        ready();
+        when(documents.latestSent(10L)).thenReturn(Map.of(
+                "id", 60L, "orderId", 10L, "versionNo", 3, "sha256", "c".repeat(64)));
+        try (var permission = mockStatic(StpUtil.class)) {
+            BusinessException error = assertThrows(BusinessException.class, () -> service.confirm(10L, request()));
+            assertTrue(error.getMessage().contains("最新已发送"));
+        }
+        verify(receiptsWrite, never()).append(anyLong(), anyLong(), anyInt(), anyString(), anyString(), any(), anyString(),
+                anyLong(), anyString(), anyString(), anyString());
+    }
+
+    @Test void missingDocumentIdCannotReceipt() {
+        ready();
+        var withoutDocument = new CustomerReceiptService.Request(null, "签字回传", "客户甲", confirmedAt, "已核对", 88);
+        try (var permission = mockStatic(StpUtil.class)) {
+            BusinessException error = assertThrows(BusinessException.class, () -> service.confirm(10L, withoutDocument));
+            assertTrue(error.getMessage().contains("最新已发送"));
+        }
+        verify(receiptsWrite, never()).append(anyLong(), anyLong(), anyInt(), anyString(), anyString(), any(), anyString(),
+                anyLong(), anyString(), anyString(), anyString());
+    }
+
+    @Test void oldDocumentAttachmentIsNotAcceptedForLatestVersion() {
+        ready();
+        when(confirmationQuery.attachment(88)).thenReturn(Map.of(
+                "bizType", "sales_order_confirmation_document", "bizId", 40L, "uploadState", "BOUND",
+                "deleted", false, "fileType", "application/pdf", "sha256", "a".repeat(64)));
+        try (var permission = mockStatic(StpUtil.class)) {
+            BusinessException error = assertThrows(BusinessException.class, () -> service.confirm(10L, request()));
+            assertTrue(error.getMessage().contains("不属于当前订单"));
+        }
+        verify(receiptsWrite, never()).append(anyLong(), anyLong(), anyInt(), anyString(), anyString(), any(), anyString(),
+                anyLong(), anyString(), anyString(), anyString());
+    }
+
+    @Test void repeatedReceiptReplayIsIdempotent() {
+        ready();
+        SalesOrder confirmed = new SalesOrder();
+        confirmed.setOrderId(10L);
+        confirmed.setOrderNo("SO-10");
+        confirmed.setOrderStatus(SalesOrderStatusEnum.CONFIRMED.getValue());
+        when(orders.selectByIdForUpdate(10L)).thenReturn(confirmed);
+        when(receipts.replayReceiptId(10L, 50L, 88L)).thenReturn(9L);
+        try (var permission = mockStatic(StpUtil.class)) {
+            assertEquals(9L, service.confirm(10L, request()));
+        }
+        verify(receiptsWrite, never()).append(anyLong(), anyLong(), anyInt(), anyString(), anyString(), any(), anyString(),
+                anyLong(), anyString(), anyString(), anyString());
+        verify(orders, never()).updateStatusWithCheck(anyLong(), anyInt(), anyInt());
+        verify(asyncEventOutbox, never()).enqueue(anyString(), anyString(), anyLong(), anyString(), anyMap(), anyString());
+    }
+
+    @Test void confirmChecksReceiptPermission() {
+        ready();
+        try (var permissions = mockStatic(StpUtil.class); var identity = mockStatic(SecurityUtils.class)) {
+            identity.when(SecurityUtils::getUsername).thenReturn("tester");
+            service.confirm(10L, request());
+            permissions.verify(() -> StpUtil.checkPermission("sales:order:confirmation:receipt:edit"));
+        }
     }
 }

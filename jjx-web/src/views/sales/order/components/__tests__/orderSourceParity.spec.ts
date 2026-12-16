@@ -48,6 +48,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ElMessageBox } from 'element-plus'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import { SalesOrderStatusEnum } from '@/enums/sales/OrderEnum'
 import OrderForm from '../OrderForm.vue'
 import OrderDetailDrawer from '../OrderDetailDrawer.vue'
 import SalesOrderPage from '../../index.vue'
@@ -158,6 +159,8 @@ const attachApi = vi.hoisted(() => ({
 
 const receiptApi = vi.hoisted(() => ({ images: vi.fn(), list: vi.fn(), confirm: vi.fn() }))
 vi.mock('@/api/sales/customerReceipt', () => ({ customerReceiptApi: receiptApi }))
+const confirmationDocApi = vi.hoisted(() => ({ versions: vi.fn(), send: vi.fn(), detail: vi.fn(), generate: vi.fn() }))
+vi.mock('@/api/sales/confirmationDocument', () => ({ confirmationDocumentApi: confirmationDocApi }))
 vi.mock('@/components/AttachmentUploader/index.vue', () => ({
   default: { name: 'AttachmentUploaderStub', props: ['bizType', 'bizId', 'multiple', 'accept', 'buttonText'], emits: ['success'], template: '<div class="receipt-uploader-stub" />' },
 }))
@@ -250,6 +253,7 @@ beforeEach(() => {
   receiptApi.images.mockResolvedValue({ data: [] })
   receiptApi.list.mockResolvedValue({ data: [] })
   receiptApi.confirm.mockResolvedValue({ code: 200, data: 1 })
+  confirmationDocApi.versions.mockResolvedValue({ data: [] })
 })
 
 afterEach(() => {
@@ -529,5 +533,76 @@ describe('销售订单来源链路与 traceId 归属', () => {
     expect(document.body.textContent).toContain('confirm.pdf')
     expect(document.body.textContent).toContain('客户甲')
     expect(document.body.textContent).toContain('AA001MEOO V1.0')
+  })
+
+  it('订单详情客户确认区只有一个发送确认书入口，未发送时登记客户回签禁用', async () => {
+    api.getOrder.mockResolvedValue({
+      code: 200,
+      data: orderData({ orderStatus: SalesOrderStatusEnum.REVIEWED.value }),
+    })
+    confirmationDocApi.versions.mockResolvedValue({ data: [] })
+    const w = mount(OrderDetailDrawer, {
+      attachTo: document.body,
+      props: { modelValue: false, orderId: 9 },
+      global: { directives: { loading: () => {} } },
+    })
+    wrappers.push(w)
+    await w.setProps({ modelValue: true })
+    await flushPromises()
+    const buttons = Array.from(document.body.querySelectorAll('button'))
+    const sendButtons = buttons.filter((button) => (button.textContent || '').trim() === '发送确认书')
+    expect(sendButtons).toHaveLength(1)
+    const receiptButton = buttons.find((button) =>
+      (button.textContent || '').includes('登记客户回签'),
+    ) as HTMLButtonElement | undefined
+    expect(receiptButton).toBeTruthy()
+    expect(receiptButton!.disabled).toBe(true)
+    expect(document.body.textContent).toContain('尚未发送确认书')
+  })
+
+  it('发送确认书后详情展示最新已发送版本并启用客户回签', async () => {
+    api.getOrder.mockResolvedValue({
+      code: 200,
+      data: orderData({ orderStatus: SalesOrderStatusEnum.REVIEWED.value }),
+    })
+    confirmationDocApi.versions.mockResolvedValue({
+      data: [{
+        id: 50, orderId: 9, versionNo: 2, sha256: 'x'.repeat(64),
+        createBy: 'sales', createTime: '2026-12-16T09:00:00',
+        sentTime: '2026-12-16T09:30:00', sentBy: 'sales',
+      }],
+    })
+    const w = mount(OrderDetailDrawer, {
+      attachTo: document.body,
+      props: { modelValue: false, orderId: 9 },
+      global: { directives: { loading: () => {} } },
+    })
+    wrappers.push(w)
+    await w.setProps({ modelValue: true })
+    await flushPromises()
+    const receiptButton = Array.from(document.body.querySelectorAll('button')).find((button) =>
+      (button.textContent || '').includes('登记客户回签'),
+    ) as HTMLButtonElement | undefined
+    expect(receiptButton).toBeTruthy()
+    expect(receiptButton!.disabled).toBe(false)
+    expect(document.body.textContent).toContain('最新已发送确认书：V2')
+  })
+
+  it('未审核通过的订单不显示发送确认书入口', async () => {
+    api.getOrder.mockResolvedValue({
+      code: 200,
+      data: orderData({ orderStatus: SalesOrderStatusEnum.DRAFT.value }),
+    })
+    const w = mount(OrderDetailDrawer, {
+      attachTo: document.body,
+      props: { modelValue: false, orderId: 9 },
+      global: { directives: { loading: () => {} } },
+    })
+    wrappers.push(w)
+    await w.setProps({ modelValue: true })
+    await flushPromises()
+    const buttons = Array.from(document.body.querySelectorAll('button'))
+    expect(buttons.some((button) => (button.textContent || '').trim() === '发送确认书')).toBe(false)
+    expect(buttons.some((button) => (button.textContent || '').includes('登记客户回签'))).toBe(false)
   })
 })

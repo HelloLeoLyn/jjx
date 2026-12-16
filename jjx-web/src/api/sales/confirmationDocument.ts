@@ -31,6 +31,10 @@ export interface ConfirmationDocument {
   sha256: string
   createBy: string
   createTime: string
+  /** 发送时间（空=旧流程已生成但未发送）。 */
+  sentTime?: string | null
+  /** 发送人。 */
+  sentBy?: string | null
   snapshot: {
     schema: number
     company: { name: string; address: string; phone: string; email: string; logo: string }
@@ -46,6 +50,10 @@ export interface ConfirmationDocumentVersion {
   sha256: string
   createBy: string
   createTime: string
+  /** 发送时间（空=未发送）；最新已发送版本取版本号最大且发送时间非空者。 */
+  sentTime?: string | null
+  /** 发送人。 */
+  sentBy?: string | null
 }
 
 export const confirmationDocumentApi = {
@@ -59,9 +67,16 @@ export const confirmationDocumentApi = {
       `/sales/orders/${orderId}/confirmation/documents/${documentId}`
     )
   },
+  /** 旧流程单独生成版本（保留接口兼容，不作为新流程入口）。 */
   generate(orderId: number) {
     return request.post<R<ConfirmationDocument>>(
       `/sales/orders/${orderId}/confirmation/documents`
+    )
+  },
+  /** 发送确认书：一次生成冻结版本并记录发送时间/发送人；内容未变时后端幂等返回最新已发送版本。 */
+  send(orderId: number) {
+    return request.post<R<ConfirmationDocument>>(
+      `/sales/orders/${orderId}/confirmation/documents/send`
     )
   },
 }

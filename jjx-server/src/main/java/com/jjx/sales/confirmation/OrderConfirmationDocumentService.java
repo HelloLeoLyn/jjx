@@ -18,6 +18,7 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** 订单确认书版本：后端齐套门禁通过后冻结全部打印依据，旧版本不可覆盖。 */
 @Service
@@ -35,15 +36,55 @@ public class OrderConfirmationDocumentService {
         repository.lockOrder(orderId);
         Map<String, Object> order = query.order(orderId);
         if (order == null) throw new BusinessException("订单不存在");
+        requireSendable(order, "订单尚未审核通过或已取消，不能生成确认书");
+        OrderConfirmation.Summary summary = confirmations.requireReady(orderId);
+        ObjectNode snapshot = buildSnapshot(orderId, order, summary, "订单明细尚未齐套，不能生成确认书");
+        String raw = snapshot.toString();
+        String operator = operator();
+        int versionNo = repository.nextVersion(orderId);
+        long id = repository.append(orderId, versionNo, raw, sha256(raw), operator);
+        return readVersion(orderId, id);
+    }
+
+    /** 发送确认书：一次完成生成冻结版本 + 记录发送时间/发送人；内容未变时幂等返回最新已发送版本。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public Map<String, Object> send(long orderId) {
+        StpUtil.checkPermission("sales:order:edit");
+        repository.lockOrder(orderId);
+        Map<String, Object> order = query.order(orderId);
+        if (order == null) throw new BusinessException("订单不存在");
+        requireSendable(order, "订单尚未审核通过或已取消，不能发送确认书");
+        OrderConfirmation.Summary summary = confirmations.requireReady(orderId);
+        ObjectNode snapshot = buildSnapshot(orderId, order, summary, "订单明细尚未齐套，不能发送确认书");
+        String raw = snapshot.toString();
+        String sha = sha256(raw);
+        String operator = operator();
+        Map<String, Object> latestSent = query.latestSent(orderId);
+        if (latestSent != null && sha.equals(Objects.toString(latestSent.get("sha256"), "")))
+            return readVersion(orderId, ((Number) latestSent.get("id")).longValue());
+        int versionNo = repository.nextVersion(orderId);
+        long id = repository.appendSent(orderId, versionNo, raw, sha, operator);
+        return readVersion(orderId, id);
+    }
+
+    private void requireSendable(Map<String, Object> order, String message) {
         SalesOrderStatusEnum status = SalesOrderStatusEnum.getByValue(((Number) order.get("orderStatus")).intValue());
         if (status == SalesOrderStatusEnum.DRAFT || status == SalesOrderStatusEnum.PENDING_REVIEW
                 || status == SalesOrderStatusEnum.REVIEWING || status == SalesOrderStatusEnum.REJECTED
                 || status == SalesOrderStatusEnum.CANCELLED)
-            throw new BusinessException("订单尚未审核通过或已取消，不能生成确认书");
-        OrderConfirmation.Summary summary = confirmations.requireReady(orderId);
+            throw new BusinessException(message);
+    }
+
+    private String operator() {
+        String operator = SecurityUtils.getUsername();
+        if (operator == null || operator.isBlank()) throw new BusinessException("无法确认操作人");
+        return operator;
+    }
+
+    private ObjectNode buildSnapshot(long orderId, Map<String, Object> order, OrderConfirmation.Summary summary,
+                                     String incompleteMessage) {
         var items = query.items(orderId);
         if (items.isEmpty() || items.size() != summary.lines().size()) throw new BusinessException("订单明细与确认结论不一致");
-
         ObjectNode snapshot = json.createObjectNode();
         snapshot.put("schema", 1);
         snapshot.set("order", json.valueToTree(order));
@@ -58,7 +99,7 @@ public class OrderConfirmationDocumentService {
             if (line.itemId() != itemId || line.record() == null
                     || (line.flow() != OrderConfirmation.Flow.READY
                     && line.flow() != OrderConfirmation.Flow.CUSTOMER_CONFIRMED))
-                throw new BusinessException("订单明细尚未齐套，不能生成确认书");
+                throw new BusinessException(incompleteMessage);
             ObjectNode frozen = json.valueToTree(item);
             var record = line.record();
             frozen.put("confirmationRecordId", record.id());
@@ -71,12 +112,7 @@ public class OrderConfirmationDocumentService {
             if (record.image() != null) frozen.set("image", record.image().deepCopy());
             frozenItems.add(frozen);
         }
-        int versionNo = repository.nextVersion(orderId);
-        String raw = snapshot.toString();
-        String operator = SecurityUtils.getUsername();
-        if (operator == null || operator.isBlank()) throw new BusinessException("无法确认操作人");
-        long id = repository.append(orderId, versionNo, raw, sha256(raw), operator);
-        return readVersion(orderId, id);
+        return snapshot;
     }
 
     @Transactional(readOnly = true)

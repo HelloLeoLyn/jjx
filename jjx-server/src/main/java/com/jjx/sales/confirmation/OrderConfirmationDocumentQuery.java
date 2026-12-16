@@ -41,14 +41,23 @@ public class OrderConfirmationDocumentQuery {
 
     public List<Map<String, Object>> versions(long orderId) {
         return jdbc.queryForList("SELECT id,order_id AS orderId,version_no AS versionNo,sha256,create_by AS createBy,"
-                + "create_time AS createTime FROM sales_order_confirmation_document WHERE order_id=? ORDER BY version_no DESC", orderId)
+                + "create_time AS createTime,sent_time AS sentTime,sent_by AS sentBy FROM sales_order_confirmation_document"
+                + " WHERE order_id=? ORDER BY version_no DESC,id DESC", orderId)
                 .stream().map(OrderConfirmationDocumentQuery::normalize).toList();
+    }
+
+    /** 最新已发送版本：发送时间非空的最大版本号；未发送返回 null。 */
+    public Map<String, Object> latestSent(long orderId) {
+        var rows = jdbc.queryForList("SELECT id,order_id AS orderId,version_no AS versionNo,sha256,create_by AS createBy,"
+                + "create_time AS createTime,sent_time AS sentTime,sent_by AS sentBy FROM sales_order_confirmation_document"
+                + " WHERE order_id=? AND sent_time IS NOT NULL ORDER BY version_no DESC,id DESC LIMIT 1", orderId);
+        return rows.isEmpty() ? null : normalize(rows.getFirst());
     }
 
     public Map<String, Object> version(long orderId, long documentId) {
         var rows = jdbc.queryForList("SELECT id,order_id AS orderId,version_no AS versionNo,snapshot_json AS snapshotJson,"
-                + "sha256,create_by AS createBy,create_time AS createTime FROM sales_order_confirmation_document"
-                + " WHERE order_id=? AND id=?", orderId, documentId);
+                + "sha256,create_by AS createBy,create_time AS createTime,sent_time AS sentTime,sent_by AS sentBy"
+                + " FROM sales_order_confirmation_document WHERE order_id=? AND id=?", orderId, documentId);
         return rows.isEmpty() ? null : normalize(rows.getFirst());
     }
 

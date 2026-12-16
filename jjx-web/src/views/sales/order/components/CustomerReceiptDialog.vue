@@ -1,5 +1,21 @@
 <template>
   <el-dialog v-model="visible" title="登记客户回签" width="640px" append-to-body destroy-on-close>
+    <el-alert
+      v-if="!latestSentDocument"
+      class="receipt-alert"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="确认书尚未发送，发送确认书后才能登记客户回签"
+    />
+    <el-alert
+      v-else
+      class="receipt-alert"
+      type="info"
+      :closable="false"
+      show-icon
+      :title="`客户回签对应最新已发送确认书 V${latestSentDocument.versionNo}`"
+    />
     <el-form label-width="110px">
       <el-form-item label="客户确认人" required>
         <el-input v-model="form.confirmedBy" maxlength="100" placeholder="客户确认人" />
@@ -17,16 +33,17 @@
       </el-form-item>
       <el-form-item label="回签件" required>
         <AttachmentUploader
-          v-if="visible && orderId"
-          :key="`receipt-${orderId}`"
-          biz-type="sales_order"
-          :biz-id="orderId"
+          v-if="visible && orderId && latestSentDocument"
+          :key="`receipt-${orderId}-${latestSentDocument.id}`"
+          biz-type="sales_order_confirmation_document"
+          :biz-id="latestSentDocument.id"
           :multiple="false"
           :accept="['.pdf', '.png', '.jpg', '.jpeg']"
           button-text="上传客户回签件"
           @success="onReceiptUploaded"
         />
         <div v-if="form.attachmentId" class="muted-line">已上传回签件 #{{ form.attachmentId }}</div>
+        <div v-else-if="!latestSentDocument" class="muted-line">请先在订单详情发送确认书</div>
       </el-form-item>
       <el-form-item label="确认时规范版本">
         <div class="version-snapshot">
@@ -42,7 +59,12 @@
     </el-form>
     <template #footer>
       <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" :disabled="!form.attachmentId" @click="submit">
+      <el-button
+        type="primary"
+        :loading="submitting"
+        :disabled="!form.attachmentId || !latestSentDocument"
+        @click="submit"
+      >
         登记客户确认
       </el-button>
     </template>
@@ -54,6 +76,10 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
 import { customerReceiptApi, type OrderConfirmationImageLine } from '@/api/sales/customerReceipt'
+import {
+  confirmationDocumentApi,
+  type ConfirmationDocumentVersion,
+} from '@/api/sales/confirmationDocument'
 
 const props = defineProps<{ modelValue: boolean; orderId: number }>()
 const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void; (e: 'success'): void }>()
@@ -64,6 +90,12 @@ const visible = computed({
 })
 const submitting = ref(false)
 const confirmationImages = ref<OrderConfirmationImageLine[]>([])
+const documentVersions = ref<ConfirmationDocumentVersion[]>([])
+const latestSentDocument = computed(() => {
+  const sent = documentVersions.value.filter((item) => Boolean(item.sentTime))
+  if (!sent.length) return null
+  return sent.slice().sort((a, b) => b.versionNo - a.versionNo)[0]
+})
 const form = ref({
   confirmedBy: '',
   confirmMethod: '',
@@ -83,19 +115,29 @@ function onReceiptUploaded(id: number | string) {
 async function loadVersions() {
   if (!props.orderId) {
     confirmationImages.value = []
+    documentVersions.value = []
     return
   }
-  try {
-    const res = await customerReceiptApi.images(props.orderId)
-    confirmationImages.value = res?.data ?? []
-  } catch (error) {
-    console.warn('读取确认图版本失败', error)
-    confirmationImages.value = []
-  }
+  const [imagesResult, versionsResult] = await Promise.all([
+    customerReceiptApi.images(props.orderId).catch((error) => {
+      console.warn('读取确认图版本失败', error)
+      return { data: [] as OrderConfirmationImageLine[] }
+    }),
+    confirmationDocumentApi.versions(props.orderId).catch((error) => {
+      console.warn('读取确认书发送版本失败', error)
+      return { data: [] as ConfirmationDocumentVersion[] }
+    }),
+  ])
+  confirmationImages.value = imagesResult?.data ?? []
+  documentVersions.value = Array.isArray(versionsResult?.data) ? versionsResult.data : []
 }
 
 async function submit() {
   if (submitting.value) return
+  if (!latestSentDocument.value) {
+    ElMessage.warning('确认书尚未发送，请先发送确认书后再登记客户回签')
+    return
+  }
   if (!form.value.attachmentId) {
     ElMessage.warning('请先上传客户回签件')
     return
@@ -107,6 +149,7 @@ async function submit() {
   submitting.value = true
   try {
     await customerReceiptApi.confirm(props.orderId, {
+      documentId: latestSentDocument.value.id,
       confirmMethod: form.value.confirmMethod.trim(),
       confirmedBy: form.value.confirmedBy.trim(),
       confirmedAt: form.value.confirmedAt,
@@ -135,10 +178,13 @@ watch(
   { immediate: true },
 )
 
-defineExpose({ form, confirmationImages, submitting, submit })
+defineExpose({ form, confirmationImages, documentVersions, latestSentDocument, submitting, submit })
 </script>
 
 <style scoped>
+.receipt-alert {
+  margin-bottom: 12px;
+}
 .muted-line {
   color: #909399;
   font-size: 12px;

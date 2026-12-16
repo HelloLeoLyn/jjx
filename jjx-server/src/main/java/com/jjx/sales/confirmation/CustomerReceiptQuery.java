@@ -39,6 +39,14 @@ public class CustomerReceiptQuery {
                 Long.class, documentId, orderId) > 0;
     }
 
+    /** 重复提交同一回签请求时返回已有回签记录 ID，保证幂等。 */
+    public Long replayReceiptId(long orderId, long documentId, long attachmentId) {
+        var rows = jdbc.queryForList("SELECT id FROM sales_order_customer_receipt"
+                + " WHERE order_id=? AND document_id=? AND attachment_id=? ORDER BY id DESC LIMIT 1",
+                Long.class, orderId, documentId, attachmentId);
+        return rows.isEmpty() ? null : rows.getFirst();
+    }
+
     /** 最新客户回签记录里确认时的各产品规范版本快照。 */
     public List<Map<String, Object>> confirmedSpecVersions(long orderId) {
         List<String> rows = jdbc.queryForList("SELECT CAST(confirmed_spec_versions AS CHAR) FROM sales_order_customer_receipt "
