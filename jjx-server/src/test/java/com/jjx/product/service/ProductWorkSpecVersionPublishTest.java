@@ -10,6 +10,7 @@ import com.jjx.product.mapper.ProductWorkSpecItemMapper;
 import com.jjx.product.mapper.ProductWorkSpecMapper;
 import com.jjx.product.mapper.ProductWorkSpecVersionMapper;
 import com.jjx.system.mapper.SysAttachmentMapper;
+import com.jjx.sales.confirmation.SignedConfirmationPublishGuard;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.mockito.MockedStatic;
@@ -133,6 +134,20 @@ class ProductWorkSpecVersionPublishTest {
         assertEquals(hash,doc.getContentHash());
         assertTrue(json.readTree(original).has("inkBatches"));
         verify(workSpecMapper,never()).write(any(),anyString());
+    }
+
+    @Test
+    void publishChecksSignedConfirmationImageGuard() {
+        stubBase();
+        var snapshot = new WorkSpecDocsetSnapshotService.DocsetSnapshot(
+                "{\"schemaVersion\":1}", "manifest-hash", List.of(), List.of(), 0, 0);
+        when(docsetSnapshotService.build(any(), anyString(), any(), any(), any())).thenReturn(snapshot);
+        var guard = mock(SignedConfirmationPublishGuard.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "confirmationPublishGuard", guard);
+
+        service.publish(3L, "确认图发布");
+
+        verify(guard).requireMatchesSignedImages(any(ProductWorkSpecVersion.class));
     }
 
     @Test

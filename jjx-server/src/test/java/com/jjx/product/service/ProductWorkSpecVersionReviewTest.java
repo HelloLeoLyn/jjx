@@ -14,6 +14,7 @@ import com.jjx.product.mapper.ProductWorkSpecVersionMapper;
 import com.jjx.system.mapper.SysAttachmentMapper;
 import com.jjx.system.mapper.SysAttachmentRefMapper;
 import com.jjx.system.utils.SecurityUtils;
+import com.jjx.sales.confirmation.SignedConfirmationPublishGuard;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -57,6 +58,7 @@ class ProductWorkSpecVersionReviewTest {
     @Mock SysAttachmentRefMapper attachmentRefMapper;
     @Mock ProductWorkSpecService draftService;
     @Mock com.jjx.engineering.image.EngineeringImageService images;
+    @Mock SignedConfirmationPublishGuard confirmationPublishGuard;
 
     ProductWorkSpecVersionService service;
     MockedStatic<SecurityUtils> actor;
@@ -77,6 +79,7 @@ class ProductWorkSpecVersionReviewTest {
         ReflectionTestUtils.setField(service, "draftService", draftService);
         when(images.atlasChecks(anyLong())).thenReturn(List.of(atlasCheck("warning", "爆炸图")));
         ReflectionTestUtils.setField(service, "engineeringImages", images);
+        ReflectionTestUtils.setField(service, "confirmationPublishGuard", confirmationPublishGuard);
     }
 
     private Product product(boolean withRoute) {
@@ -183,6 +186,7 @@ class ProductWorkSpecVersionReviewTest {
         assertEquals("PUBLISHED", approved.getStatus());
         assertEquals("审核员甲", approved.getReviewedBy());
         assertNotNull(approved.getPublishedAt());
+        verify(confirmationPublishGuard).requireMatchesSignedImages(approved);
         ArgumentCaptor<String> written = ArgumentCaptor.forClass(String.class);
         verify(workSpecMapper).write(eq(3L), written.capture());
         assertTrue(written.getValue().contains("\"finalizedVersionId\":11"));

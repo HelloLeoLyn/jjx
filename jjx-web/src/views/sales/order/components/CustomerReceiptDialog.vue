@@ -45,10 +45,13 @@
         <div v-if="form.attachmentId" class="muted-line">已上传回签件 #{{ form.attachmentId }}</div>
         <div v-else-if="!latestSentDocument" class="muted-line">请先在订单列表行操作发送确认书</div>
       </el-form-item>
-      <el-form-item label="确认时规范版本">
+      <el-form-item label="确认来源（规范）">
         <div class="version-snapshot">
           <div v-for="line in confirmationImages" :key="line.itemId">
-            {{ line.productCode }} {{ line.productName }}：{{ line.versionNo || '无已发布版本' }}
+            {{ line.productCode }} {{ line.productName }}：{{ line.versionNo || '无版本' }}
+            <template v-if="line.versionStatus">
+              （{{ WorkSpecVersionStatus.getLabel(line.versionStatus) }}）
+            </template>
           </div>
           <div v-if="!confirmationImages.length" class="muted-line">订单无产品明细</div>
         </div>
@@ -80,6 +83,7 @@ import {
   confirmationDocumentApi,
   type ConfirmationDocumentVersion,
 } from '@/api/sales/confirmationDocument'
+import { WorkSpecVersionStatus } from '@/enums/product/workSpec'
 
 const props = defineProps<{ modelValue: boolean; orderId: number }>()
 const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void; (e: 'success'): void }>()

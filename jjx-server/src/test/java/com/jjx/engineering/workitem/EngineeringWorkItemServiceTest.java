@@ -53,7 +53,7 @@ class EngineeringWorkItemServiceTest {
         tx = new TransactionTemplate(new org.springframework.jdbc.datasource.DataSourceTransactionManager(source));
         create("CREATE TABLE sales_order(order_id BIGINT PRIMARY KEY,order_no VARCHAR(50),customer_id BIGINT,deleted INT DEFAULT 0,order_status INT,delivery_date DATE)");
         create("CREATE TABLE sales_order_product(id BIGINT PRIMARY KEY,order_id BIGINT,product_id BIGINT,product_code VARCHAR(50),product_name VARCHAR(50),work_spec_version_id BIGINT,specification VARCHAR(200),customer_material_no VARCHAR(200),customer_version VARCHAR(100),change_description VARCHAR(1000),estimated_delivery_date DATE,engineer_id BIGINT,engineer_name VARCHAR(64))");
-        create("CREATE TABLE product_work_spec_version(id BIGINT PRIMARY KEY,product_id BIGINT,version_no VARCHAR(20),status VARCHAR(30),deleted INT DEFAULT 0)");
+        create("CREATE TABLE product_work_spec_version(id BIGINT PRIMARY KEY,product_id BIGINT,version_no VARCHAR(20),status VARCHAR(30),deleted INT DEFAULT 0,published_at TIMESTAMP NULL)");
         create("CREATE TABLE product_work_spec_item(id BIGINT PRIMARY KEY,spec_version_id BIGINT,resource_type VARCHAR(30),source_id BIGINT,snapshot_json LONGTEXT,content_hash VARCHAR(64),sort_order INT DEFAULT 0)");
         create("CREATE TABLE sys_attachment(id BIGINT PRIMARY KEY,sha256 VARCHAR(64),biz_type VARCHAR(50),biz_id BIGINT,upload_state VARCHAR(20),file_type VARCHAR(50),deleted INT DEFAULT 0,version VARCHAR(50))");
         create("CREATE TABLE sales_order_confirmation(id BIGINT AUTO_INCREMENT PRIMARY KEY,order_id BIGINT,order_item_id BIGINT,customer_id BIGINT,product_id BIGINT,stage VARCHAR(32),record_json LONGTEXT,create_by VARCHAR(64),create_time TIMESTAMP,update_by VARCHAR(64),update_time TIMESTAMP)");
@@ -85,6 +85,7 @@ class EngineeringWorkItemServiceTest {
                 .thenReturn(new EngineeringWorkItemAssignmentResolver.Assignment("ENGINEERING", null, null));
         dispatcher = new EngineeringWorkItemDispatcher(repository, query, resolver);
         confirmations = new OrderConfirmationService(confirmationQuery, new OrderConfirmationRepository(db),
+                new OrderConfirmationImageService(confirmationQuery, json),
                 new ConfirmationFingerprint(json), json, dispatcher);
         reconciler = new EngineeringWorkItemReconciler(repository, query, dispatcher, confirmations);
         notifier = mock(NotifyTaskService.class);

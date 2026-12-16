@@ -3,6 +3,7 @@ package com.jjx.sales.confirmation;
 import cn.dev33.satoken.stp.StpUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.common.utils.Sha256Utils;
 import com.jjx.product.domain.entity.ProductWorkSpecVersion;
 import com.jjx.product.mapper.ProductWorkSpecVersionMapper;
 import com.jjx.sales.domain.entity.SalesOrder;
@@ -46,15 +47,15 @@ class CustomerReceiptServiceTest {
         order.setOrderStatus(SalesOrderStatusEnum.APPROVED.getValue());
         when(orders.selectByIdForUpdate(10L)).thenReturn(order);
         when(confirmationQuery.items(10L)).thenReturn(List.of(Map.of("itemId", 11L, "productId", 1L)));
-        when(confirmations.requireReady(10L)).thenReturn(
-                new OrderConfirmation.Summary(10L, OrderConfirmation.Flow.READY, List.of()));
+        var basis = new OrderConfirmation.Basis(10L, 11L, 1L, 1L, 4L, "fp", json.createObjectNode(), "", "");
+        var record = new OrderConfirmation.Record(31L, basis, OrderConfirmation.Conclusion.NEW_DRAWING,
+                OrderConfirmation.Stage.DECIDED, null, null, "", "reviewer", null, null);
+        when(confirmations.requireReady(10L)).thenReturn(new OrderConfirmation.Summary(10L,
+                OrderConfirmation.Flow.READY, List.of(new OrderConfirmation.Line(11L, "P001", "产品A",
+                null, record, OrderConfirmation.Flow.READY))));
         when(documents.latestSent(10L)).thenReturn(Map.of(
                 "id", 50L, "orderId", 10L, "versionNo", 2, "sha256", "b".repeat(64)));
-        var latest = new ProductWorkSpecVersion();
-        latest.setId(4L);
-        latest.setProductId(1L);
-        latest.setVersionNo("V2.0");
-        when(versions.selectLatestPublished(1L)).thenReturn(latest);
+        stubDocument(snapshotJson(true));
         when(confirmationQuery.attachment(88)).thenReturn(Map.of(
                 "bizType", "sales_order", "bizId", 10L, "uploadState", "BOUND",
                 "deleted", false, "fileType", "application/pdf", "sha256", "a".repeat(64)));
@@ -62,6 +63,23 @@ class CustomerReceiptServiceTest {
                 eq("已核对"), eq(88L), eq("a".repeat(64)), eq("tester"), anyString())).thenReturn(5L);
         when(orders.updateStatusWithCheck(10L, SalesOrderStatusEnum.CONFIRMED.getValue(),
                 SalesOrderStatusEnum.APPROVED.getValue())).thenReturn(1);
+    }
+
+    private String snapshotJson(boolean withSource) {
+        String source = withSource ? "\"confirmationSourceVersionId\":4,"
+                + "\"confirmationSourceVersionNo\":\"V2.0\","
+                + "\"confirmationSourceStatus\":\"PUBLISHED\"," : "";
+        String images = withSource ? "\"confirmationImages\":[{\"attachmentId\":501,"
+                + "\"fileName\":\"cfm.png\",\"documentType\":\"ENG_CFM\","
+                + "\"sha256\":\"" + "c".repeat(64) + "\",\"version\":\"V2\"}]," : "";
+        return "{\"items\":[{\"itemId\":11,\"productId\":1,\"productCode\":\"P001\","
+                + "\"productName\":\"产品A\",\"confirmationRecordId\":31," + source + images
+                + "\"conclusion\":\"NEW_DRAWING\"}]}";
+    }
+
+    private void stubDocument(String snapshotJson) {
+        when(documents.version(10L, 50L)).thenReturn(Map.of(
+                "snapshotJson", snapshotJson, "sha256", Sha256Utils.ofText(snapshotJson)));
     }
 
     @Test void receiptRecordsConfirmedSpecVersionsAndConfirmsEveryLine() {
@@ -75,6 +93,8 @@ class CustomerReceiptServiceTest {
                 eq("已核对"), eq(88L), eq("a".repeat(64)), eq("tester"), snapshot.capture());
         assertTrue(snapshot.getValue().contains("\"versionId\":4"));
         assertTrue(snapshot.getValue().contains("\"versionNo\":\"V2.0\""));
+        assertTrue(snapshot.getValue().contains("\"confirmationImages\""));
+        assertTrue(snapshot.getValue().contains("\"attachmentId\":501"));
         verify(orders).updateStatusWithCheck(10L, SalesOrderStatusEnum.CONFIRMED.getValue(),
                 SalesOrderStatusEnum.APPROVED.getValue());
         verify(orders).updateById(argThat((SalesOrder o) -> "客户甲".equals(o.getConfirmBy())));
@@ -88,15 +108,10 @@ class CustomerReceiptServiceTest {
         verify(asyncEventOutbox).markGlobalShortageDirty();
     }
 
-    @Test void boundHistoricalVersionIsSnapshottedInsteadOfLatest() {
+    @Test void sentSnapshotSourceVersionWinsOverCurrentBinding() {
         ready();
         when(confirmationQuery.items(10L)).thenReturn(List.of(
                 Map.of("itemId", 11L, "productId", 1L, "specVersionId", 3L)));
-        var bound = new ProductWorkSpecVersion();
-        bound.setId(3L);
-        bound.setProductId(1L);
-        bound.setVersionNo("V1.0");
-        when(versions.selectById(3L)).thenReturn(bound);
         try (var permission = mockStatic(StpUtil.class); var identity = mockStatic(SecurityUtils.class)) {
             identity.when(SecurityUtils::getUsername).thenReturn("tester");
             assertEquals(5L, service.confirm(10L, request()));
@@ -104,8 +119,8 @@ class CustomerReceiptServiceTest {
         var snapshot = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(receiptsWrite).append(eq(10L), eq(50L), eq(2), anyString(), anyString(), eq(confirmedAt),
                 anyString(), eq(88L), anyString(), anyString(), snapshot.capture());
-        assertTrue(snapshot.getValue().contains("\"versionId\":3"));
-        verify(versions, never()).selectLatestPublished(1L);
+        assertTrue(snapshot.getValue().contains("\"versionId\":4"));
+        verify(versions, never()).selectById(3L);
     }
 
     @Test void attachmentFromAnotherOrderCannotConfirmOrder() {
@@ -124,6 +139,7 @@ class CustomerReceiptServiceTest {
 
     @Test void missingConfirmedVersionSnapshotIsRecordedAsNull() {
         ready();
+        stubDocument(snapshotJson(false));
         when(versions.selectLatestPublished(1L)).thenReturn(null);
         try (var permission = mockStatic(StpUtil.class); var identity = mockStatic(SecurityUtils.class)) {
             identity.when(SecurityUtils::getUsername).thenReturn("tester");
@@ -209,6 +225,18 @@ class CustomerReceiptServiceTest {
                 anyLong(), anyString(), anyString(), anyString());
         verify(orders, never()).updateStatusWithCheck(anyLong(), anyInt(), anyInt());
         verify(asyncEventOutbox, never()).enqueue(anyString(), anyString(), anyLong(), anyString(), anyMap(), anyString());
+    }
+
+    @Test void changedConclusionAfterSendCannotReceiptAgainstStaleSnapshot() {
+        ready();
+        stubDocument(snapshotJson(true).replace("\"confirmationRecordId\":31", "\"confirmationRecordId\":99"));
+        try (var permission = mockStatic(StpUtil.class)) {
+            BusinessException error = assertThrows(BusinessException.class, () -> service.confirm(10L, request()));
+            assertTrue(error.getMessage().contains("确认书内容已变化"));
+        }
+        verify(receiptsWrite, never()).append(anyLong(), anyLong(), anyInt(), anyString(), anyString(), any(), anyString(),
+                anyLong(), anyString(), anyString(), anyString());
+        verify(orders, never()).updateStatusWithCheck(anyLong(), anyInt(), anyInt());
     }
 
     @Test void confirmChecksReceiptPermission() {

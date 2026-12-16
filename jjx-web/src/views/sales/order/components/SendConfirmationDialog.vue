@@ -60,7 +60,7 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="确认图（规范版本 ENG_CFM）" min-width="210">
+          <el-table-column label="确认图（作业规范草稿/已发布 ENG_CFM）" min-width="230">
             <template #default="{ row }">
               <template v-if="imageOf(row.itemId)?.files?.length">
                 <div v-for="file in imageOf(row.itemId)!.files" :key="file.attachmentId">
@@ -68,9 +68,9 @@
                     {{ file.fileName || `确认图 #${file.attachmentId}` }}
                   </el-button>
                 </div>
-                <div class="muted">规范版本 {{ imageOf(row.itemId)?.versionNo || '—' }}</div>
+                <div class="muted">{{ imageVersionText(row.itemId) }}</div>
               </template>
-              <span v-else class="muted">暂无规范确认图</span>
+              <span v-else class="muted">暂无作业规范确认图</span>
             </template>
           </el-table-column>
           <el-table-column label="操作" width="170">
@@ -253,14 +253,27 @@
           <strong>{{ item.productCode }} · {{ ConfirmationConclusionEnum.getLabel(item.conclusion) }}</strong>
           <span>规范 {{ item.specVersionNo }} · 明细 #{{ item.itemId }}</span>
           <span v-if="item.historyRecordId">沿用历史 #{{ item.historyRecordId }}</span>
-          <div v-if="item.image" class="frozen-image">
+          <div v-if="item.confirmationImages?.length" class="frozen-image">
+            <div
+              v-for="image in item.confirmationImages"
+              :key="`${image.attachmentId}-${image.sha256}`"
+            >
+              <img :src="attachmentApi.downloadUrl(image.attachmentId)" alt="订单确认图" />
+              <small>
+                {{ image.fileName || `确认图 #${image.attachmentId}` }} · 文件版本
+                {{ image.version || '—' }} · SHA-256 {{ image.sha256 }}
+              </small>
+            </div>
+          </div>
+          <div v-else-if="item.image" class="frozen-image">
             <img :src="attachmentApi.downloadUrl(item.image.attachmentId)" alt="订单确认图" />
             <small>
               图片 #{{ item.image.attachmentId }} · 文件版本 {{ item.image.version }} · SHA-256
               {{ item.image.sha256 }}
             </small>
           </div>
-          <span v-else>经批准无需确认图</span>
+          <span v-else-if="item.conclusion === 'NO_CONFIRMATION'">经批准无需确认图</span>
+          <span v-else class="muted">未冻结确认图</span>
         </div>
         <div class="signatures">
           <span>销售方签章：________________</span>
@@ -300,6 +313,7 @@ import {
   ConfirmationFlowEnum,
   ConfirmationSuggestionEnum,
 } from '@/enums/sales/OrderConfirmationEnum'
+import { WorkSpecVersionStatus } from '@/enums/product/workSpec'
 import { useUserStore } from '@/store/modules/user'
 import A4Canvas from '@/components/A4Canvas/index.vue'
 import { moneyPair } from '../composables/useOrderForm'
@@ -375,6 +389,13 @@ const paymentTermsText = computed(() => {
 
 function imageOf(itemId: number) {
   return images.value.find((line) => Number(line.itemId) === Number(itemId))
+}
+
+function imageVersionText(itemId: number) {
+  const line = imageOf(itemId)
+  if (!line) return '—'
+  const status = line.versionStatus ? `（${WorkSpecVersionStatus.getLabel(line.versionStatus)}）` : ''
+  return `规范 ${line.versionNo || '—'}${status}`
 }
 
 function canEditConclusion(row: OrderConfirmationLineVO) {

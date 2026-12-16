@@ -101,6 +101,10 @@ public class ProductWorkSpecVersionService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.jjx.engineering.workitem.EngineeringWorkItemPublishHook workItemPublishHook;
 
+    /** 020：定版发布前核对已回签确认图，防止静默换图；测试/无 Spring 环境可为空。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.jjx.sales.confirmation.SignedConfirmationPublishGuard confirmationPublishGuard;
+
     /** 定版后按冻结印刷项复查路线待晒版（任务码 dev-20261203-020）。 */
     @org.springframework.beans.factory.annotation.Autowired
     private com.jjx.engineering.printing.film.RoutePlateDemandService routeDemand;
@@ -342,6 +346,7 @@ public class ProductWorkSpecVersionService {
             version.setStatus(status);
             versionMapper.updateById(version);
         }
+        if (confirmationPublishGuard != null) confirmationPublishGuard.requireMatchesSignedImages(version);
         return version;
     }
     @Transactional(readOnly = true)
@@ -651,6 +656,7 @@ public class ProductWorkSpecVersionService {
         // 行模型下先写正文（此时仍 PENDING），再切 PUBLISHED（dev-20261210-003）。
         workSpecMapper.write(productId, next.toString());
         versionMapper.updateById(version);
+        if (confirmationPublishGuard != null) confirmationPublishGuard.requireMatchesSignedImages(version);
         draftService.recordOperation(productId, "审核通过 " + version.getVersionNo(), draft, next);
         if (workItemPublishHook != null) workItemPublishHook.afterPublish(productId, versionId);
         return version;

@@ -283,8 +283,11 @@
                     </el-button>
                   </div>
                   <div class="muted-line">
-                    取自规范版本
+                    取自作业规范
                     {{ confirmationLine(row)?.versionNo || `#${confirmationLine(row)?.versionId}` }}
+                    <template v-if="confirmationLine(row)?.versionStatus">
+                      （{{ WorkSpecVersionStatus.getLabel(confirmationLine(row)?.versionStatus || '') }}）
+                    </template>
                   </div>
                 </template>
                 <span v-else class="muted-line">暂无确认图</span>
@@ -418,6 +421,7 @@ import {
   ProdStatusEnum,
 } from '@/enums/sales/OrderEnum'
 import { AsyncEventStatusEnum } from '@/enums/system/AsyncEventEnum'
+import { WorkSpecVersionStatus } from '@/enums/product/workSpec'
 import { parseDate, parseTime as parseDateTime, formatCurrency } from '@/utils/format'
 import { formatCny, formatOriginal, orderMoneyView } from '../composables/useOrderForm'
 

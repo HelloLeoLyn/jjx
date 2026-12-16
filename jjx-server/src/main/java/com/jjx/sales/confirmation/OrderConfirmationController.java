@@ -15,7 +15,7 @@ public class OrderConfirmationController {
     private final OrderConfirmationImageService images;
     @GetMapping @SaCheckPermission("sales:order:view")
     public Result<Summary> summary(@PathVariable long orderId) { return Result.success(service.summary(orderId)); }
-    /** 订单明细确认图（取所属作业规范版本 ENG_CFM 附件，不读订单单独上传的确认图）。 */
+    /** 订单明细确认图（取作业规范草稿/已发布版本 ENG_CFM 附件，不读订单单独上传的确认图）。 */
     @GetMapping("/images") @SaCheckPermission("sales:order:view")
     public Result<java.util.List<OrderConfirmationImageService.LineView>> images(@PathVariable long orderId) {
         return Result.success(images.list(orderId));

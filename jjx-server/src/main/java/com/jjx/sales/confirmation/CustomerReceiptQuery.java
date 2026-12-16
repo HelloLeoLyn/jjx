@@ -2,6 +2,7 @@ package com.jjx.sales.confirmation;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jjx.production.enums.ProductionOrderStatusEnum;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -11,7 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 客户回签读模型：回签件、确认信息与确认时规范版本快照。 */
+/** 客户回签读模型：回签件、确认信息与确认时规范版本/确认图快照。 */
 @Repository
 @RequiredArgsConstructor
 public class CustomerReceiptQuery {
@@ -47,30 +48,96 @@ public class CustomerReceiptQuery {
         return rows.isEmpty() ? null : rows.getFirst();
     }
 
-    /** 最新客户回签记录里确认时的各产品规范版本快照。 */
+    /** 最新客户回签记录里确认时的各产品规范版本及确认图快照。 */
     public List<Map<String, Object>> confirmedSpecVersions(long orderId) {
         List<String> rows = jdbc.queryForList("SELECT CAST(confirmed_spec_versions AS CHAR) FROM sales_order_customer_receipt "
                 + "WHERE order_id=? AND confirmed_spec_versions IS NOT NULL ORDER BY id DESC LIMIT 1", String.class, orderId);
-        List<Map<String, Object>> out = new ArrayList<>();
-        if (rows.isEmpty() || rows.get(0) == null || rows.get(0).isBlank()) {
-            return out;
+        if (rows.isEmpty() || rows.get(0) == null || rows.get(0).isBlank()) return List.of();
+        return parseSnapshotRows(rows.get(0));
+    }
+
+    /** 产品维度已回签快照（只读）：单表订单明细取订单、单表回签取快照，不做跨聚合 JOIN。 */
+    public List<Map<String, Object>> signedRowsForProduct(long productId) {
+        List<Long> orderIds = jdbc.queryForList(
+                "SELECT DISTINCT order_id FROM sales_order_product WHERE product_id=? ORDER BY order_id",
+                Long.class, productId);
+        if (orderIds.isEmpty()) return List.of();
+        String placeholders = String.join(",", java.util.Collections.nCopies(orderIds.size(), "?"));
+        List<Map<String, Object>> receipts = jdbc.queryForList(
+                "SELECT id AS receiptId,order_id AS orderId,CAST(confirmed_spec_versions AS CHAR) AS snap "
+                        + "FROM sales_order_customer_receipt WHERE order_id IN (" + placeholders + ") ORDER BY id",
+                orderIds.toArray());
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map<String, Object> receipt : receipts) {
+            String snap = receipt.get("snap") == null ? null : receipt.get("snap").toString();
+            if (snap == null || snap.isBlank()) continue;
+            for (Map<String, Object> row : parseSnapshotRows(snap)) {
+                if (!Long.valueOf(productId).equals(numberOrNull(row.get("productId")))) continue;
+                row.put("receiptId", receipt.get("receiptId"));
+                row.put("orderId", receipt.get("orderId"));
+                result.add(row);
+            }
         }
+        return result;
+    }
+
+    /** 订单是否已有未关闭的生产计划（有则其版本已锁定，新发布不再回溯要求）。 */
+    public boolean hasActiveProductionPlan(long orderId) {
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM production_order WHERE sales_order_id=? "
+                        + "AND order_type='PLAN' AND order_status NOT IN (?,?,?,?)", Integer.class, orderId,
+                ProductionOrderStatusEnum.COMPLETED.getValue(), ProductionOrderStatusEnum.CANCELLED.getValue(),
+                ProductionOrderStatusEnum.CLOSED.getValue(), ProductionOrderStatusEnum.REJECTED.getValue());
+        return count != null && count > 0;
+    }
+
+    private List<Map<String, Object>> parseSnapshotRows(String raw) {
+        List<Map<String, Object>> out = new ArrayList<>();
         try {
-            JsonNode root = json.readTree(rows.get(0));
-            if (root.isArray()) {
-                for (JsonNode node : root) {
-                    Map<String, Object> row = new LinkedHashMap<>();
-                    if (node.hasNonNull("itemId")) row.put("itemId", node.get("itemId").asLong());
-                    if (node.hasNonNull("productId")) row.put("productId", node.get("productId").asLong());
-                    if (node.hasNonNull("versionId")) row.put("versionId", node.get("versionId").asLong());
-                    if (node.hasNonNull("versionNo")) row.put("versionNo", node.get("versionNo").asText());
-                    out.add(row);
+            JsonNode root = json.readTree(raw);
+            if (!root.isArray()) return out;
+            for (JsonNode node : root) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                if (node.hasNonNull("itemId")) row.put("itemId", node.get("itemId").asLong());
+                if (node.hasNonNull("productId")) row.put("productId", node.get("productId").asLong());
+                if (node.hasNonNull("versionId")) row.put("versionId", node.get("versionId").asLong());
+                if (node.hasNonNull("versionNo")) row.put("versionNo", node.get("versionNo").asText());
+                if (node.hasNonNull("versionStatus")) row.put("versionStatus", node.get("versionStatus").asText());
+                JsonNode images = node.get("confirmationImages");
+                if (images != null && images.isArray()) {
+                    List<Map<String, Object>> frozen = new ArrayList<>();
+                    for (JsonNode image : images) {
+                        Map<String, Object> file = new LinkedHashMap<>();
+                        file.put("attachmentId", image.path("attachmentId").asLong());
+                        file.put("fileName", image.path("fileName").asText(""));
+                        file.put("documentType", image.path("documentType").asText(""));
+                        file.put("sha256", image.path("sha256").asText(""));
+                        file.put("version", image.path("version").asText(""));
+                        frozen.add(file);
+                    }
+                    row.put("confirmationImages", frozen);
                 }
+                JsonNode image = node.get("image");
+                if (image != null && image.isObject()) {
+                    row.put("image", json.convertValue(image, Map.class));
+                }
+                out.add(row);
             }
             return out;
         } catch (Exception error) {
-            throw new IllegalStateException("客户回签规范版本快照损坏", error);
+            throw new IllegalStateException("客户回签规范版本/确认图快照损坏", error);
         }
+    }
+
+    private static Long numberOrNull(Object value) {
+        if (value instanceof Number n) return n.longValue();
+        if (value instanceof String s && !s.isBlank()) {
+            try {
+                return Long.parseLong(s.trim());
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     public List<Map<String, Object>> list(long orderId) {

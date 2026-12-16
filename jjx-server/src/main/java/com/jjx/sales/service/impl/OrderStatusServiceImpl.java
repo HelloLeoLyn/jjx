@@ -97,6 +97,8 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     private final ReviewFlowService reviewFlowService;
     private final com.jjx.sales.confirmation.OrderConfirmationService orderConfirmationService;
     private final com.jjx.sales.confirmation.CustomerReceiptQuery customerReceiptQuery;
+    /** 020：生成计划时核对最新已发布版本确认图与客户回签快照。 */
+    private final com.jjx.sales.confirmation.OrderConfirmationImageService confirmationImages;
     /** 002：审核通过派工程任务（产品级 SPEC_PREP / 明细级 DRAWING），订单取消时失效未完成任务。 */
     private final com.jjx.engineering.workitem.EngineeringWorkItemDispatcher engineeringWorkItems;
     private final SysAttachmentRefMapper attachmentRefMapper;
@@ -630,11 +632,18 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 if (!productIssues.isEmpty()) {
                     String reasons = productIssues.stream()
                             .map(issue -> "UNPUBLISHED_NEWER".equals(issue.getKind())
-                                    ? "存在更新未发布版本" : "客户回签版本不一致")
+                                    ? "存在更新未发布版本"
+                                    : (issue.getMessage() != null && issue.getMessage().contains("确认图")
+                                        ? "客户回签确认图不一致" : "客户回签版本不一致"))
                             .distinct().collect(Collectors.joining("、"));
                     remark = remark + "；排产版本确认（" + operator + "，" + confirmedAt + "）：按最新已发布版本 "
                             + locked.getVersionNo() + " 排产，" + reasons;
                 }
+            }
+            Integer matchedImages = resolution.matchedConfirmationImages().get(product.getProductId());
+            if (matchedImages != null && matchedImages > 0) {
+                remark = remark + "；已核对客户回签确认图一致（规范 " + locked.getVersionNo() + "，"
+                        + matchedImages + " 张）";
             }
             createDTO.setRemark(limitRemark(remark));
             createDTO.setWorkSpecVersionId(locked.getId());
@@ -1038,12 +1047,13 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
 
     private record PlanResolution(ProductionPlanVersionCheckVO check,
                                   Map<Long, ProductWorkSpecVersion> latestByProduct,
-                                  List<SalesOrderProduct> products) {}
+                                  Map<Long, Integer> matchedConfirmationImages) {}
 
     private PlanResolution resolvePlanVersions(Long orderId, List<SalesOrderProduct> products) {
         List<Map<String, Object>> confirmedVersions = customerReceiptQuery.confirmedSpecVersions(orderId);
         List<ProductionPlanVersionCheckVO.Issue> issues = new ArrayList<>();
         Map<Long, ProductWorkSpecVersion> latestByProduct = new HashMap<>();
+        Map<Long, Integer> matchedConfirmationImages = new HashMap<>();
         for (SalesOrderProduct product : products) {
             if (product.getProductId() == null) {
                 log.warn("订单{}产品{}无productId（样品单），跳过作业规范检查", orderId, product.getProductCode());
@@ -1068,14 +1078,28 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
             }
             Map<String, Object> confirmed = findConfirmed(confirmedVersions, product);
             Long confirmedVersionId = confirmed == null ? null : numberOrNull(confirmed.get("versionId"));
-            if (!Objects.equals(latest.getId(), confirmedVersionId)) {
+            List<Map<String, Object>> signedImages = confirmationImageRows(confirmed);
+            boolean imageConsistent = false;
+            if (!signedImages.isEmpty() && confirmationImages != null) {
+                imageConsistent = sameConfirmationImages(signedImages,
+                        confirmationImages.imagesOfVersion(latest.getId()));
+            }
+            boolean consistent = imageConsistent
+                    || (signedImages.isEmpty() && Objects.equals(latest.getId(), confirmedVersionId));
+            if (consistent && imageConsistent) matchedConfirmationImages.put(product.getProductId(), signedImages.size());
+            if (!consistent) {
                 String confirmedVersionNo = confirmed == null ? null : textOrNull(confirmed.get("versionNo"));
-                String message = confirmed == null
-                        ? label + " 客户回签未记录确认时的规范版本，按最新已发布版本 "
-                        + latest.getVersionNo() + " 排产需确认"
-                        : label + " 客户回签确认版本 "
-                        + (confirmedVersionNo == null ? ("#" + confirmedVersionId) : confirmedVersionNo)
-                        + " 与最新已发布版本 " + latest.getVersionNo() + " 不一致，需确认";
+                String message;
+                if (!signedImages.isEmpty()) {
+                    message = label + " 客户回签确认图与最新已发布版本 " + latest.getVersionNo() + " 不一致，需确认";
+                } else {
+                    message = confirmed == null
+                            ? label + " 客户回签未记录确认时的规范版本，按最新已发布版本 "
+                            + latest.getVersionNo() + " 排产需确认"
+                            : label + " 客户回签确认版本 "
+                            + (confirmedVersionNo == null ? ("#" + confirmedVersionId) : confirmedVersionNo)
+                            + " 与最新已发布版本 " + latest.getVersionNo() + " 不一致，需确认";
+                }
                 issues.add(issue("CONFIRMED_VERSION_MISMATCH", product, latest, null, confirmed, message));
             }
         }
@@ -1086,7 +1110,35 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 .blocked(blocked)
                 .issues(issues)
                 .build();
-        return new PlanResolution(check, latestByProduct, products);
+        return new PlanResolution(check, latestByProduct, matchedConfirmationImages);
+    }
+
+    private static List<Map<String, Object>> confirmationImageRows(Map<String, Object> confirmed) {
+        if (confirmed == null) return List.of();
+        Object value = confirmed.get("confirmationImages");
+        if (!(value instanceof List<?> list)) return List.of();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Object entry : list)
+            if (entry instanceof Map<?, ?> map) {
+                Map<String, Object> row = new HashMap<>();
+                map.forEach((key, item) -> row.put(String.valueOf(key), item));
+                rows.add(row);
+            }
+        return rows;
+    }
+
+    private static boolean sameConfirmationImages(List<Map<String, Object>> signed,
+                                                  List<com.jjx.sales.confirmation.OrderConfirmationImageService.FileView> published) {
+        Set<String> left = new HashSet<>();
+        for (Map<String, Object> image : signed) left.add(imageIdentity(numberOrNull(image.get("attachmentId")),
+                textOrNull(image.get("sha256"))));
+        Set<String> right = new HashSet<>();
+        for (var image : published) right.add(imageIdentity(image.attachmentId(), image.sha256()));
+        return left.equals(right);
+    }
+
+    private static String imageIdentity(Long attachmentId, String sha256) {
+        return (attachmentId == null ? 0 : attachmentId) + ":" + (sha256 == null ? "" : sha256.toLowerCase());
     }
 
     private ProductionPlanVersionCheckVO.Issue issue(String kind, SalesOrderProduct product,

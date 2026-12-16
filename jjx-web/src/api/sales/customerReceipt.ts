@@ -15,6 +15,8 @@ export interface OrderConfirmationImageLine {
   productName: string
   versionId: number | null
   versionNo: string | null
+  /** 来源作业规范行状态（DRAFT/PENDING/PUBLISHED 等）。 */
+  versionStatus?: string | null
   files: ConfirmationImageFile[]
 }
 
@@ -49,7 +51,7 @@ export const customerReceiptApi = {
   list(orderId: number) {
     return request.get<R<CustomerReceipt[]>>(`/sales/orders/${orderId}/confirmation/receipts`)
   },
-  /** 订单明细确认图：取自所用作业规范版本的 ENG_CFM 附件。 */
+  /** 订单明细确认图：取作业规范草稿/已发布版本的 ENG_CFM 附件。 */
   images(orderId: number) {
     return request.get<R<OrderConfirmationImageLine[]>>(`/sales/orders/${orderId}/confirmation/images`)
   },

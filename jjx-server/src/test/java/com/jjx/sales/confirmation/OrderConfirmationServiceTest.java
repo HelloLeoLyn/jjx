@@ -33,7 +33,7 @@ class OrderConfirmationServiceTest {
         db=new JdbcTemplate(source);tx=new TransactionTemplate(new DataSourceTransactionManager(source));
         create("CREATE TABLE sales_order(order_id BIGINT PRIMARY KEY,customer_id BIGINT,deleted INT DEFAULT 0,order_status INT,amount DECIMAL(12,2))");
         create("CREATE TABLE sales_order_product(id BIGINT PRIMARY KEY,order_id BIGINT,product_id BIGINT,product_code VARCHAR(50),product_name VARCHAR(50),work_spec_version_id BIGINT,specification VARCHAR(200),customer_material_no VARCHAR(200),customer_version VARCHAR(100),change_description VARCHAR(1000),quantity INT,unit_price DECIMAL(12,2))");
-        create("CREATE TABLE product_work_spec_version(id BIGINT PRIMARY KEY,product_id BIGINT,status VARCHAR(30),deleted INT DEFAULT 0)");
+        create("CREATE TABLE product_work_spec_version(id BIGINT PRIMARY KEY,product_id BIGINT,version_no VARCHAR(20),status VARCHAR(30),deleted INT DEFAULT 0,published_at TIMESTAMP NULL)");
         create("CREATE TABLE product_work_spec_item(id BIGINT PRIMARY KEY,spec_version_id BIGINT,resource_type VARCHAR(30),source_id BIGINT,snapshot_json LONGTEXT,content_hash VARCHAR(64),sort_order INT DEFAULT 0)");
         create("CREATE TABLE sys_attachment(id BIGINT PRIMARY KEY,sha256 VARCHAR(64),biz_type VARCHAR(50),biz_id BIGINT,upload_state VARCHAR(20),file_type VARCHAR(50),deleted INT DEFAULT 0,version VARCHAR(50))");
         create("CREATE TABLE sales_order_confirmation(id BIGINT AUTO_INCREMENT PRIMARY KEY,order_id BIGINT,order_item_id BIGINT,customer_id BIGINT,product_id BIGINT,stage VARCHAR(32),record_json LONGTEXT,create_by VARCHAR(64),create_time TIMESTAMP,update_by VARCHAR(64),update_time TIMESTAMP)");
@@ -42,10 +42,12 @@ class OrderConfirmationServiceTest {
         if(mysql) db.execute("ALTER TABLE sales_order_confirmation ADD image_attachment_id BIGINT GENERATED ALWAYS AS (CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(record_json,'$.image.attachmentId')),'null') AS UNSIGNED)) STORED");
         db.update("INSERT INTO sales_order(order_id,customer_id,order_status) VALUES(1,10,3),(2,10,3),(3,99,3)");
         db.update("INSERT INTO sales_order_product(id,order_id,product_id,work_spec_version_id,specification,customer_material_no,customer_version) VALUES(11,1,100,7,'10*20','C100','A'),(12,1,100,7,'10*20','C100','A'),(21,2,100,7,'10*20','C100','A'),(31,3,100,7,'10*20','C100','A')");
-        db.update("INSERT INTO product_work_spec_version(id,product_id,status) VALUES(7,100,'PUBLISHED')");
+        db.update("INSERT INTO product_work_spec_version(id,product_id,version_no,status,published_at) VALUES(7,100,'V1.0','PUBLISHED','2026-12-01 10:00:00')");
         db.update("INSERT INTO product_work_spec_item(id,spec_version_id,resource_type,snapshot_json) VALUES(1,7,'DOCSET_JSON',?)","{\"product\":{\"specJson\":\"{\\\"width\\\":10}\"},\"spec\":{\"engineeringRequirements\":\"red\"},\"routing\":{\"rows\":[1,2]}}");
         db.update("INSERT INTO sys_attachment(id,sha256,biz_type,biz_id,upload_state,file_type,version) VALUES(50,?,'order_confirmation_item',11,'BOUND','image/png','V1')","a".repeat(64));
-        service=new OrderConfirmationService(new OrderConfirmationQuery(db),new OrderConfirmationRepository(db),new ConfirmationFingerprint(json),json,workItems());
+        var query=new OrderConfirmationQuery(db);
+        service=new OrderConfirmationService(query,new OrderConfirmationRepository(db),
+                new OrderConfirmationImageService(query,json),new ConfirmationFingerprint(json),json,workItems());
         security=mockStatic(SecurityUtils.class);security.when(SecurityUtils::getUsername).thenReturn("tester");
         permissions=mockStatic(StpUtil.class);
     }
@@ -76,10 +78,31 @@ class OrderConfirmationServiceTest {
         assertEquals(Suggestion.FIRST_CONFIRMATION,assess(1,11).suggestion());
         // dev-20261214-005：客户版本暂不启用，申报为空不再判未决。
         assertEquals(Suggestion.FIRST_CONFIRMATION,service.assess(1,11,null).suggestion());
+        // dev-20261216-020：未绑定已发布版本但产品有规范时仍按当前规范判断，不阻断正式结论。
         db.update("UPDATE sales_order_product SET work_spec_version_id=NULL WHERE id=11");
-        assertEquals(Suggestion.MANUAL_REVIEW,assess(1,11).suggestion());
-        assertThrows(BusinessException.class,()->decide(1,11,Conclusion.NEW_DRAWING,null,0,""));
+        assertEquals(Suggestion.FIRST_CONFIRMATION,assess(1,11).suggestion());
+        assertNotNull(decide(1,11,Conclusion.NEW_DRAWING,null,0,""));
     }
+    @Test void draftConfirmationImageWithoutPublishedVersionCanBeDecidedAndIsReadyToSend() {
+        String sha = "d".repeat(64);
+        db.update("INSERT INTO product_work_spec_version(id,product_id,version_no,status,published_at) VALUES(20,100,'V2.0','DRAFT',NULL)");
+        db.update("INSERT INTO sys_attachment(id,sha256,biz_type,biz_id,upload_state,file_type,deleted,version) "
+                + "VALUES(60,?,'work_spec',100,'BOUND','image/png',0,'V2')", sha);
+        db.update("INSERT INTO product_work_spec_item(id,spec_version_id,resource_type,snapshot_json) "
+                        + "VALUES(2,20,'SPEC_JSON',?)",
+                "{\"engineeringRequirements\":\"red\",\"draftAttachments\":[{\"attachmentId\":60,"
+                        + "\"documentType\":\"ENG_CFM\",\"displayName\":\"cfm.png\","
+                        + "\"sha256\":\"" + sha + "\",\"sortOrder\":0}]}");
+        Assessment assessment = assess(1, 11);
+        assertEquals(Suggestion.FIRST_CONFIRMATION, assessment.suggestion());
+        assertEquals(20L, assessment.basis().specVersionId());
+        Record record = decide(1, 11, Conclusion.NEW_DRAWING, null, 0, "");
+        assertNotNull(record);
+        Line line = service.summary(1).lines().stream().filter(l -> l.itemId() == 11).findFirst().orElseThrow();
+        assertEquals(Flow.READY, line.flow());
+        assertEquals(20L, line.assessment().basis().specVersionId());
+    }
+
     @Test void unchangedCustomerConfirmedImageIsReusable() {
         Record history=confirmedHistory();
         assertEquals(List.of(history.id()),assess(2,21).historyIds());
@@ -92,7 +115,8 @@ class OrderConfirmationServiceTest {
         Record history=confirmedHistory();
         var query=spy(new OrderConfirmationQuery(db));
         doReturn(List.of()).when(query).history(10,100);
-        service=new OrderConfirmationService(query,new OrderConfirmationRepository(db),new ConfirmationFingerprint(json),json,workItems());
+        service=new OrderConfirmationService(query,new OrderConfirmationRepository(db),
+                new OrderConfirmationImageService(query,json),new ConfirmationFingerprint(json),json,workItems());
         Record reused=decide(2,21,Conclusion.REUSE_HISTORY,history.id(),0,"");
         assertEquals(Stage.IMAGE_READY,reused.stage());
     }
@@ -205,15 +229,19 @@ class OrderConfirmationServiceTest {
         assertThrows(BusinessException.class,()->tx.execute(s->service.customerConfirmed(2,21,record.id(),"邮件")));
         assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM sales_order_confirmation",Integer.class));
     }
-    @Test void submissionGateIgnoresCustomerVersionButRequiresPublishedSpec() {
+    @Test void submissionGateIgnoresCustomerVersionAndPublishedVersionBinding() {
         // dev-20261214-005：客户版本为空不再阻断提交。
         db.update("UPDATE sales_order_product SET customer_version=NULL WHERE order_id=1");
         assertTrue(service.submitCheck(1).canSubmit());
         service.requireSubmittable(1);
         var check=service.submitCheck(1);assertEquals(2,check.items().size());
+        // dev-20261216-020：未绑定已发布版本也不再阻断；只有产品完全没有作业规范时才阻断。
         db.update("UPDATE sales_order_product SET work_spec_version_id=NULL WHERE id=12");
+        assertTrue(service.submitCheck(1).canSubmit());
+        service.requireSubmittable(1);
+        db.update("DELETE FROM product_work_spec_version WHERE id=7");
         var blocked=service.submitCheck(1);
-        assertFalse(blocked.canSubmit());assertTrue(blocked.blockers().getFirst().contains("有效的已发布作业规范"));
+        assertFalse(blocked.canSubmit());assertTrue(blocked.blockers().getFirst().contains("尚未制定作业规范"));
         assertThrows(BusinessException.class,()->service.requireSubmittable(1));
     }
     @Test void auditGateAllowsWaitingDrawingButBlocksUndecidedAndUnapprovedWaiver() {

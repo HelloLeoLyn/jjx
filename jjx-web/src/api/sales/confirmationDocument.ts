@@ -2,6 +2,14 @@ import request from '@/utils/request'
 import type { R } from '@/types'
 import type { ConfirmationConclusion } from '@/types/sales/order'
 
+export interface FrozenConfirmationImage {
+  attachmentId: number
+  fileName: string
+  documentType: string
+  sha256: string
+  version?: string | null
+}
+
 export interface ConfirmationDocumentItem {
   itemId: number
   productId: number | null
@@ -21,7 +29,13 @@ export interface ConfirmationDocumentItem {
   conclusion: ConfirmationConclusion
   historyRecordId: number | null
   engineeringFingerprint: string
+  /** 旧流程/历史基准的确认图；新流程以 confirmationImages 为准。 */
   image?: { attachmentId: number; sha256: string; version: string; orderItemId: number }
+  confirmationSourceVersionId?: number | null
+  confirmationSourceVersionNo?: string | null
+  confirmationSourceStatus?: string | null
+  /** 发送时冻结的作业规范确认图（附件/版本/哈希）。 */
+  confirmationImages?: FrozenConfirmationImage[]
 }
 
 export interface ConfirmationDocument {

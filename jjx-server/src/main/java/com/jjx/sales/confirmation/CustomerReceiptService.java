@@ -1,6 +1,7 @@
 package com.jjx.sales.confirmation;
 
 import cn.dev33.satoken.stp.StpUtil;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.event.EventPublishSupport;
@@ -16,8 +17,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -75,7 +79,7 @@ public class CustomerReceiptService {
         List<Map<String, Object>> items = confirmationQuery.items(orderId);
         if (items.isEmpty()) throw new BusinessException("订单无明细，不能登记客户确认");
         // 硬校验：所有明细确认结论必须齐套（复用确认子流程唯一规则，不信任前端）。
-        confirmations.requireReady(orderId);
+        OrderConfirmation.Summary summary = confirmations.requireReady(orderId);
         Map<String, Object> latestSent = documents.latestSent(orderId);
         if (latestSent == null)
             throw new BusinessException("确认书尚未发送，请先发送确认书后再登记客户回签");
@@ -83,6 +87,29 @@ public class CustomerReceiptService {
         int documentVersionNo = ((Number) latestSent.get("versionNo")).intValue();
         if (request.documentId() == null || request.documentId() != documentId)
             throw new BusinessException("客户回签必须对应最新已发送的确认书版本，请刷新后重试");
+        // 回签必须对应最新快照：校验确认书冻结版本哈希，且逐明细结论与当前齐套结论一致。
+        Map<String, Object> document = documents.version(orderId, documentId);
+        if (document == null) throw new BusinessException("确认书版本不存在");
+        String snapshotJson = Objects.toString(document.get("snapshotJson"), "");
+        if (!sha256(snapshotJson).equals(Objects.toString(document.get("sha256"), "")))
+            throw new BusinessException("确认书版本校验失败，请重新发送确认书");
+        JsonNode snapshot;
+        try {
+            snapshot = json.readTree(snapshotJson);
+        } catch (Exception error) {
+            throw new BusinessException("确认书快照内容损坏，请重新发送确认书");
+        }
+        JsonNode snapshotItems = snapshot.path("items");
+        if (!snapshotItems.isArray() || snapshotItems.size() != summary.lines().size())
+            throw new BusinessException("确认书内容已变化，请重新发送确认书后再登记客户回签");
+        for (var line : summary.lines()) {
+            JsonNode matched = null;
+            for (JsonNode node : snapshotItems)
+                if (node.path("itemId").asLong() == line.itemId()) { matched = node; break; }
+            if (matched == null || line.record() == null
+                    || matched.path("confirmationRecordId").asLong() != line.record().id())
+                throw new BusinessException("确认书内容已变化，请重新发送确认书后再登记客户回签");
+        }
         repository.lockAttachment(request.attachmentId());
         var file = confirmationQuery.attachment(request.attachmentId());
         Object deleted = file == null ? null : file.get("deleted");
@@ -95,7 +122,7 @@ public class CustomerReceiptService {
             throw new BusinessException("客户回签件无效或不属于当前订单");
         String operator = SecurityUtils.getUsername();
         if (operator == null || operator.isBlank()) throw new BusinessException("无法确认操作人");
-        String specSnapshot = specSnapshot(items);
+        String specSnapshot = specSnapshot(snapshotItems, items);
         long receiptId = repository.append(orderId, documentId, documentVersionNo, method, customer,
                 request.confirmedAt(), remark, request.attachmentId(), file.get("sha256").toString(), operator, specSnapshot);
         int changed = orders.updateStatusWithCheck(orderId, SalesOrderStatusEnum.CONFIRMED.getValue(),
@@ -131,33 +158,82 @@ public class CustomerReceiptService {
         return query.attachmentRefsOrder(attachmentId, orderId);
     }
 
-    private String specSnapshot(List<Map<String, Object>> items) {
+    /** 回签冻结的是已发送确认书快照里的确认图与规范版本；历史缺字段时才回退当前规范。 */
+    private String specSnapshot(JsonNode snapshotItems, List<Map<String, Object>> items) {
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (Map<String, Object> item : items) {
-            Long productId = numberOrNull(item.get("productId"));
+        for (JsonNode node : snapshotItems) {
+            Long itemId = node.hasNonNull("itemId") ? node.get("itemId").asLong() : null;
+            Map<String, Object> current = items.stream()
+                    .filter(item -> itemId != null && Objects.equals(numberOrNull(item.get("itemId")), itemId))
+                    .findFirst().orElse(Map.of());
+            Long productId = node.hasNonNull("productId") ? node.get("productId").asLong()
+                    : numberOrNull(current.get("productId"));
             if (productId == null) continue;
-            Long itemId = numberOrNull(item.get("itemId"));
-            Long versionId = numberOrNull(item.get("specVersionId"));
-            ProductWorkSpecVersion version;
-            if (versionId != null) {
-                version = versions.selectById(versionId);
-            } else {
-                version = versions.selectLatestPublished(productId);
+            Long versionId = node.hasNonNull("confirmationSourceVersionId")
+                    ? node.get("confirmationSourceVersionId").asLong() : null;
+            String versionNo = node.hasNonNull("confirmationSourceVersionNo")
+                    ? node.get("confirmationSourceVersionNo").asText() : null;
+            String versionStatus = node.hasNonNull("confirmationSourceStatus")
+                    ? node.get("confirmationSourceStatus").asText() : null;
+            if (versionId == null) {
+                Long bound = numberOrNull(current.get("specVersionId"));
+                ProductWorkSpecVersion version = bound != null ? versions.selectById(bound)
+                        : versions.selectLatestPublished(productId);
                 versionId = version == null ? null : version.getId();
+                versionNo = version == null ? null : version.getVersionNo();
+                versionStatus = version == null ? null : version.getStatus();
             }
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("itemId", itemId);
             row.put("productId", productId);
-            row.put("productCode", item.get("productCode"));
-            row.put("productName", item.get("productName"));
+            row.put("productCode", node.path("productCode").asText(Objects.toString(current.get("productCode"), "")));
+            row.put("productName", node.path("productName").asText(Objects.toString(current.get("productName"), "")));
             row.put("versionId", versionId);
-            row.put("versionNo", version == null ? null : version.getVersionNo());
+            row.put("versionNo", versionNo);
+            row.put("versionStatus", versionStatus);
+            List<Map<String, Object>> confirmationImages = new ArrayList<>();
+            JsonNode frozenImages = node.get("confirmationImages");
+            if (frozenImages != null && frozenImages.isArray()) {
+                for (JsonNode image : frozenImages) {
+                    Map<String, Object> file = new LinkedHashMap<>();
+                    file.put("attachmentId", image.path("attachmentId").asLong());
+                    file.put("fileName", image.path("fileName").asText(""));
+                    file.put("documentType", image.path("documentType").asText(""));
+                    file.put("sha256", image.path("sha256").asText(""));
+                    file.put("version", image.path("version").asText(""));
+                    confirmationImages.add(file);
+                }
+            }
+            if (confirmationImages.isEmpty()) {
+                JsonNode legacyImage = node.get("image");
+                if (legacyImage != null && legacyImage.isObject()) {
+                    Map<String, Object> file = new LinkedHashMap<>();
+                    file.put("attachmentId", legacyImage.path("attachmentId").asLong());
+                    file.put("fileName", "");
+                    file.put("documentType", "ORDER_CONFIRMATION");
+                    file.put("sha256", legacyImage.path("sha256").asText(""));
+                    file.put("version", legacyImage.path("version").asText(""));
+                    confirmationImages.add(file);
+                }
+            }
+            if (!confirmationImages.isEmpty()) row.put("confirmationImages", confirmationImages);
+            JsonNode legacyImage = node.get("image");
+            if (legacyImage != null && legacyImage.isObject()) row.put("image", json.convertValue(legacyImage, Map.class));
             rows.add(row);
         }
         try {
             return json.writeValueAsString(rows);
         } catch (Exception error) {
-            throw new IllegalStateException("客户回签规范版本快照写入失败", error);
+            throw new IllegalStateException("客户回签规范版本/确认图快照写入失败", error);
+        }
+    }
+
+    private static String sha256(String raw) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(raw.getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException error) {
+            throw new IllegalStateException(error);
         }
     }
 

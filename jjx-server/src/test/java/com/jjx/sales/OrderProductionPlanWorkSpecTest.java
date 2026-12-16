@@ -53,6 +53,7 @@ class OrderProductionPlanWorkSpecTest {
     @Mock ProductWorkSpecVersionMapper versions;
     @Mock RedisSequenceService redisSequenceService;
     @Mock CustomerReceiptQuery customerReceiptQuery;
+    @Mock com.jjx.sales.confirmation.OrderConfirmationImageService confirmationImages;
     @InjectMocks OrderStatusServiceImpl service;
     SalesOrder order;
 
@@ -115,6 +116,19 @@ class OrderProductionPlanWorkSpecTest {
         row.put("versionNo", "V" + productId + ".0");
         if (itemId != null) row.put("itemId", itemId);
         return row;
+    }
+
+    private Map<String, Object> confirmedImages(Long productId, Long versionId, Long itemId, String sha256) {
+        var row = confirmed(productId, versionId, itemId);
+        row.put("confirmationImages", List.of(Map.of(
+                "attachmentId", 501L, "fileName", "cfm.png", "documentType", "ENG_CFM",
+                "sha256", sha256, "version", "V1")));
+        return row;
+    }
+
+    private com.jjx.sales.confirmation.OrderConfirmationImageService.FileView publishedCfm(String sha256) {
+        return new com.jjx.sales.confirmation.OrderConfirmationImageService.FileView(
+                501L, "cfm.png", "ENG_CFM", sha256, "V1");
     }
 
     private void rejected(String message) {
@@ -260,6 +274,49 @@ class OrderProductionPlanWorkSpecTest {
         assertEquals(101L, plans.getValue().getWorkSpecVersionId());
         assertTrue(plans.getValue().getRemark().contains("排产版本确认（planner，"));
         assertTrue(plans.getValue().getRemark().contains("客户回签版本不一致"));
+    }
+
+    @Test void matchedSignedConfirmationImagesAllowPlanAndAreRecorded() {
+        var line = product(1L);
+        line.setId(11L);
+        ready(List.of(line));
+        published(1L);
+        when(customerReceiptQuery.confirmedSpecVersions(10L))
+                .thenReturn(List.of(confirmedImages(1L, 101L, 11L, "a".repeat(64))));
+        when(confirmationImages.imagesOfVersion(101L)).thenReturn(List.of(publishedCfm("a".repeat(64))));
+        when(productionOrderService.createOrder(any())).thenReturn(303L);
+        try (var security = mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUsername).thenReturn("planner");
+            service.createProductionPlan(10L);
+        }
+        var plans = ArgumentCaptor.forClass(ProductionOrderCreateDTO.class);
+        verify(productionOrderService).createOrder(plans.capture());
+        assertEquals(101L, plans.getValue().getWorkSpecVersionId());
+        assertTrue(plans.getValue().getRemark().contains("已核对客户回签确认图一致"));
+    }
+
+    @Test void mismatchedSignedConfirmationImagesNeedExplicitConfirmation() {
+        var line = product(1L);
+        line.setId(11L);
+        ready(List.of(line));
+        published(1L);
+        when(customerReceiptQuery.confirmedSpecVersions(10L))
+                .thenReturn(List.of(confirmedImages(1L, 101L, 11L, "a".repeat(64))));
+        when(confirmationImages.imagesOfVersion(101L)).thenReturn(List.of(publishedCfm("b".repeat(64))));
+        BusinessException blocked = assertThrows(BusinessException.class,
+                () -> service.createProductionPlan(10L));
+        assertTrue(blocked.getMessage().contains("客户回签确认图"));
+        verify(productionOrderService, never()).createOrder(any());
+
+        when(productionOrderService.createOrder(any())).thenReturn(304L);
+        try (var security = mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUsername).thenReturn("planner");
+            service.createProductionPlan(10L, true);
+        }
+        var plans = ArgumentCaptor.forClass(ProductionOrderCreateDTO.class);
+        verify(productionOrderService).createOrder(plans.capture());
+        assertEquals(101L, plans.getValue().getWorkSpecVersionId());
+        assertTrue(plans.getValue().getRemark().contains("客户回签确认图不一致"));
     }
 
     @Test void precheckReportsIssuesWithoutWritingPlans() {

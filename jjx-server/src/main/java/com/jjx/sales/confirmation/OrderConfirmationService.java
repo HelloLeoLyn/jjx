@@ -19,6 +19,7 @@ import com.jjx.sales.confirmation.OrderConfirmation.Record;
 public class OrderConfirmationService {
     private final OrderConfirmationQuery query;
     private final OrderConfirmationRepository repository;
+    private final OrderConfirmationImageService images;
     private final ConfirmationFingerprint fingerprints;
     private final ObjectMapper json;
     /** 002：确认结论更新时失效同明细未完成的工程任务，订单审核通过时由订单服务另行派发。 */
@@ -39,17 +40,33 @@ public class OrderConfirmationService {
         var order=query.order(orderId);require(order!=null,"订单不存在");
         var item=query.items(orderId).stream().filter(i->number(i.get("itemId"))==itemId).findFirst().orElseThrow(()->new BusinessException("订单明细归属不符"));
         long product=number(item.get("productId")), customer=number(order.get("customerId"));
-        Long spec=item.get("specVersionId")==null?null:number(item.get("specVersionId"));
+        // dev-20261216-020：确认来源改为作业规范草稿/可发送确认图，不再要求订单明细绑定已发布版本或先定版。
+        OrderConfirmationImageService.SourceView source=images.resolveLine(item);
+        Long spec=source.versionId();
         String version=declaration==null?"":text(declaration.customerVersion(),100);
         String changes=declaration==null?"":text(declaration.changeDescription(),1000);
         var reasons=new ArrayList<String>();
-        boolean validSpec=spec!=null && query.published(product,spec);
-        if(!validSpec) reasons.add("订单明细未绑定有效的已发布作业规范版本");
         // dev-20261214-005：客户版本自 2026-12-13（dev-20261213-015）起暂不启用，销售端已无申报入口，
-        // 不再作为未决原因；工程变化仍由工程指纹（规范版本 + DOCSET_JSON 内容）判定。
-        var specs=validSpec?query.spec(spec):List.<Map<String,Object>>of();
-        if(specs.stream().noneMatch(s->"DOCSET_JSON".equals(s.get("resourceType")))) reasons.add("缺少完整工程快照，不能自动判断");
-        var engineering=fingerprints.engineering(item,specs);
+        // 不再作为未决原因；工程变化仍由工程指纹（规范行状态 + 内容）判定。
+        var specs=spec==null?List.<Map<String,Object>>of():query.spec(spec);
+        boolean draft="DRAFT".equals(source.status());
+        JsonNode engineering;
+        if(spec==null) {
+            reasons.add("该产品尚未制定作业规范，缺少确认图");
+            engineering=fingerprints.engineering(item,specs);
+        } else if(draft) {
+            JsonNode draftSpec=null;
+            for(var row:specs) if("SPEC_JSON".equals(row.get("resourceType"))) {
+                draftSpec=fingerprints.parse(Objects.toString(row.get("snapshot"),""));break;
+            }
+            if(draftSpec==null) {
+                reasons.add("缺少作业规范草稿内容，不能自动判断");
+                engineering=fingerprints.engineering(item,specs);
+            } else engineering=fingerprints.draftEngineering(item,draftSpec);
+        } else {
+            if(specs.stream().noneMatch(s->"DOCSET_JSON".equals(s.get("resourceType")))) reasons.add("缺少完整工程快照，不能自动判断");
+            engineering=fingerprints.engineering(item,specs);
+        }
         var basis=new Basis(orderId,itemId,customer,product,spec,fingerprints.hash(engineering),engineering,version,changes);
         if(!reasons.isEmpty()) return new Assessment(basis,Suggestion.MANUAL_REVIEW,List.of(),reasons);
         var histories=query.history(customer,product);
@@ -125,7 +142,7 @@ public class OrderConfirmationService {
     @Transactional(propagation=Propagation.MANDATORY)
     public Record customerConfirmed(long orderId,long itemId,long expectedId,String evidence) {
         repository.lock(orderId,itemId);Record old=current(orderId,itemId,expectedId);
-        require(ready(old),"确认资料尚未齐套");
+        require(ready(old,images.resolveLine(item(orderId,itemId))),"确认资料尚未齐套");
         require(!text(evidence,1000).isBlank(),"必须提供客户确认依据");
         return append(new Record(0,old.basis(),old.conclusion(),Stage.CUSTOMER_CONFIRMED,old.historyId(),old.image(),
                 evidence.trim(),user(),old.approver(),old.approvalReason()));
@@ -136,7 +153,8 @@ public class OrderConfirmationService {
         for(var item:query.items(orderId)) {
             long itemId=number(item.get("itemId"));Record record=latest(orderId,itemId);
             Assessment assessment=assess(orderId,itemId,declaration(item));
-            Flow flow=assessment.suggestion()==Suggestion.MANUAL_REVIEW?Flow.UNDECIDED:flow(record,assessment.basis());
+            Flow flow=assessment.suggestion()==Suggestion.MANUAL_REVIEW?Flow.UNDECIDED
+                    :flow(record,assessment.basis(),images.resolveLine(item));
             lines.add(new Line(itemId,Objects.toString(item.get("productCode"),""),
                     Objects.toString(item.get("productName"),""),assessment,record,flow));
         }
@@ -186,15 +204,24 @@ public class OrderConfirmationService {
         var summary=summary(orderId);
         require(summary.flow()==Flow.READY || summary.flow()==Flow.CUSTOMER_CONFIRMED,"订单确认资料尚未齐套");return summary;
     }
-    private Flow flow(Record record,Basis basis) {
+    private Flow flow(Record record,Basis basis,OrderConfirmationImageService.SourceView source) {
         if(record==null || !sameEngineering(basis,record.basis()) || !Objects.equals(basis.specVersionId(),record.basis().specVersionId())) return Flow.UNDECIDED;
         if(record.conclusion()==Conclusion.NO_CONFIRMATION && record.approver()==null) return Flow.WAITING_APPROVAL;
-        if(!ready(record)) return Flow.WAITING_DRAWING;
+        if(!ready(record,source)) return Flow.WAITING_DRAWING;
         return record.stage()==Stage.CUSTOMER_CONFIRMED?Flow.CUSTOMER_CONFIRMED:Flow.READY;
     }
-    private boolean ready(Record record) {
-        return record.stage()!=Stage.DECIDED && (record.conclusion()==Conclusion.NO_CONFIRMATION
-                ? record.approver()!=null : imageValid(record.image(),null));
+    private boolean ready(Record record,OrderConfirmationImageService.SourceView source) {
+        if(record==null) return false;
+        if(record.conclusion()==Conclusion.NO_CONFIRMATION)
+            return record.stage()!=Stage.DECIDED && record.approver()!=null;
+        if(record.conclusion()==Conclusion.REUSE_HISTORY)
+            return record.stage()!=Stage.DECIDED && imageValid(record.image(),null);
+        if(record.conclusion()==Conclusion.NEW_DRAWING) {
+            boolean sourceImage=source!=null && source.files()!=null && !source.files().isEmpty();
+            boolean legacyImage=record.stage()!=Stage.DECIDED && imageValid(record.image(),null);
+            return sourceImage || legacyImage;
+        }
+        return false;
     }
     private Record current(long order,long item,long id) {
         Record old=latest(order,item);expected(old,id);require(old!=null,"尚无确认结论");

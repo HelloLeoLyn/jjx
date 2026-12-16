@@ -18,6 +18,7 @@ import static org.mockito.Mockito.*;
 
 class OrderConfirmationDocumentServiceTest {
     private final ObjectMapper json = new ObjectMapper();
+    private final OrderConfirmationImageService images = mock(OrderConfirmationImageService.class);
     private final JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
             "jdbc:h2:mem:document_" + java.util.UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_UPPER=FALSE;DB_CLOSE_DELAY=-1", "sa", ""));
 
@@ -43,6 +44,8 @@ class OrderConfirmationDocumentServiceTest {
                 + "DATE '2026-12-12',DATE '2026-12-20','上海','CNY',1,'月结','销售A',1,100,0,0,0,100,'',4,0)");
         jdbc.update("INSERT INTO sales_order_product VALUES(11,1,100,'P001','产品A','10×20','C100','V1','',7,1,'PCS',100,100,'')");
         jdbc.update("INSERT INTO product_work_spec_version VALUES(7,'V1.0')");
+        when(images.resolveLine(any())).thenReturn(new OrderConfirmationImageService.SourceView(
+                7L, "V1.0", "PUBLISHED", java.util.List.of()));
     }
 
     private Summary ready() {
@@ -58,7 +61,7 @@ class OrderConfirmationDocumentServiceTest {
 
     private OrderConfirmationDocumentService service(OrderConfirmationService confirmations, SysConfigService config) {
         return new OrderConfirmationDocumentService(new OrderConfirmationDocumentQuery(jdbc),
-                new OrderConfirmationDocumentRepository(jdbc), confirmations, config, json);
+                new OrderConfirmationDocumentRepository(jdbc), confirmations, images, config, json);
     }
 
     @Test void freezesVersionAndKeepsOldSnapshotAfterSourceChanges() {
@@ -85,6 +88,30 @@ class OrderConfirmationDocumentServiceTest {
             assertNotEquals(first.get("sha256"), second.get("sha256"));
             jdbc.update("UPDATE sales_order_confirmation_document SET snapshot_json='{}' WHERE id=?", firstId);
             assertThrows(BusinessException.class, () -> service.detail(1, firstId));
+        }
+    }
+
+    @Test void sendFreezesDraftConfirmationImageSnapshot() {
+        schema();
+        var confirmations = mock(OrderConfirmationService.class);
+        when(confirmations.requireReady(1)).thenReturn(ready());
+        when(images.resolveLine(any())).thenReturn(new OrderConfirmationImageService.SourceView(
+                20L, "V2.0", "DRAFT", java.util.List.of(new OrderConfirmationImageService.FileView(
+                501L, "confirm.png", "ENG_CFM", "d".repeat(64), "V2"))));
+        var service = service(confirmations, mock(SysConfigService.class));
+        try (var identity = mockStatic(SecurityUtils.class); var permissions = mockStatic(StpUtil.class)) {
+            identity.when(SecurityUtils::getUsername).thenReturn("tester");
+            Map<String, Object> sent = service.send(1);
+            long id = ((Number) sent.get("id")).longValue();
+            var frozen = (com.fasterxml.jackson.databind.JsonNode) service.detail(1, id).get("snapshot");
+            var item = frozen.path("items").get(0);
+            assertEquals(20L, item.path("confirmationSourceVersionId").asLong());
+            assertEquals("V2.0", item.path("confirmationSourceVersionNo").asText());
+            assertEquals("DRAFT", item.path("confirmationSourceStatus").asText());
+            assertEquals(1, item.path("confirmationImages").size());
+            assertEquals(501L, item.path("confirmationImages").get(0).path("attachmentId").asLong());
+            assertEquals("d".repeat(64), item.path("confirmationImages").get(0).path("sha256").asText());
+            assertEquals("V2", item.path("confirmationImages").get(0).path("version").asText());
         }
     }
 

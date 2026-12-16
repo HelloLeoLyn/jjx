@@ -46,6 +46,32 @@ public class ConfirmationFingerprint {
         }
         return (ObjectNode)canonical(root);
     }
+    /**
+     * 未定版草稿的工程指纹（dev-20261216-020）：草稿 SPEC_JSON 是唯一依据，
+     * 确认图等附件按附件ID/类型/哈希纳入，保证未发布也能判定且换图会使结论失效。
+     */
+    public ObjectNode draftEngineering(Map<String,Object> item, JsonNode spec) {
+        ObjectNode root=json.createObjectNode().put("schema",1);
+        root.put("productId",((Number)item.get("productId")).longValue());
+        root.put("specification",Objects.toString(item.get("specification"),"").trim());
+        root.put("customerMaterialNo",Objects.toString(item.get("customerMaterialNo"),"").trim());
+        ObjectNode engineering=json.createObjectNode();
+        for(String field:List.of("emboss","engineeringRequirements","dieRefs","dieRowRefs","notApplicable",
+                "customerPrintAttachmentIds","structureFileId"))
+            engineering.set(field,spec.path(field));
+        var attachments=engineering.putArray("draftAttachments");
+        for(JsonNode entry:spec.path("draftAttachments")) {
+            if(!entry.isObject()) continue;
+            ObjectNode frozen=attachments.addObject();
+            frozen.put("attachmentId",entry.path("attachmentId").asLong());
+            frozen.put("documentType",entry.path("documentType").asText(""));
+            frozen.put("sha256",entry.path("sha256").asText(""));
+            frozen.put("fileName",entry.path("fileName").asText(entry.path("displayName").asText("")));
+            frozen.put("sortOrder",entry.path("sortOrder").asInt());
+        }
+        root.putArray("elements").addObject().put("type","SPEC_JSON").set("content",technical(engineering));
+        return (ObjectNode)canonical(root);
+    }
     /** 已发布工程树内也可能夹带成本及审计字段；这些字段不改变客户需确认的工程内容。 */
     private JsonNode technical(JsonNode node) {
         if(node.isObject()) {

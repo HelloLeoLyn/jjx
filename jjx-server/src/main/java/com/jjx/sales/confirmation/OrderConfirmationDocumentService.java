@@ -27,6 +27,7 @@ public class OrderConfirmationDocumentService {
     private final OrderConfirmationDocumentQuery query;
     private final OrderConfirmationDocumentRepository repository;
     private final OrderConfirmationService confirmations;
+    private final OrderConfirmationImageService images;
     private final SysConfigService config;
     private final ObjectMapper json;
 
@@ -110,6 +111,34 @@ public class OrderConfirmationDocumentService {
                     : query.specVersion(record.basis().specVersionId()));
             frozen.put("engineeringFingerprint", record.basis().fingerprint());
             if (record.image() != null) frozen.set("image", record.image().deepCopy());
+            var source = images.resolveLine(item);
+            if (source.versionId() == null) frozen.putNull("confirmationSourceVersionId");
+            else frozen.put("confirmationSourceVersionId", source.versionId());
+            if (source.versionNo() == null) frozen.putNull("confirmationSourceVersionNo");
+            else frozen.put("confirmationSourceVersionNo", source.versionNo());
+            if (source.status() == null) frozen.putNull("confirmationSourceStatus");
+            else frozen.put("confirmationSourceStatus", source.status());
+            var frozenImages = frozen.putArray("confirmationImages");
+            if (record.conclusion() != OrderConfirmation.Conclusion.NO_CONFIRMATION) {
+                if (source.files() != null && !source.files().isEmpty()) {
+                    for (var file : source.files()) {
+                        var frozenImage = frozenImages.addObject();
+                        frozenImage.put("attachmentId", file.attachmentId());
+                        frozenImage.put("fileName", file.fileName());
+                        frozenImage.put("documentType", file.documentType());
+                        frozenImage.put("sha256", file.sha256());
+                        frozenImage.put("version", file.version());
+                    }
+                } else if (record.image() != null) {
+                    var frozenImage = frozenImages.addObject();
+                    frozenImage.put("attachmentId", record.image().path("attachmentId").asLong());
+                    frozenImage.put("fileName", "");
+                    frozenImage.put("documentType", "ORDER_CONFIRMATION");
+                    frozenImage.put("sha256", record.image().path("sha256").asText(""));
+                    frozenImage.put("version", record.image().path("version").asText(""));
+                }
+                if (frozenImages.size() == 0) throw new BusinessException(incompleteMessage);
+            }
             frozenItems.add(frozen);
         }
         return snapshot;
