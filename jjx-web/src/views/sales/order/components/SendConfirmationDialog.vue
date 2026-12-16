@@ -108,9 +108,27 @@
           <span>版本校验：{{ sentDocument.sha256 }}</span>
         </div>
         <div class="result-actions">
-          <el-button type="primary" @click="previewVisible = true">预览</el-button>
-          <el-button @click="handlePrint">打印</el-button>
-          <el-button @click="handleExport">导出 PDF</el-button>
+          <el-button
+            type="primary"
+            :disabled="!sourceFiles.length"
+            @click="previewVisible = true"
+            >预览</el-button
+          >
+          <el-button :disabled="!sourceFiles.length" @click="printSourceFiles">打印</el-button>
+          <el-button :disabled="!sourceFiles.length" @click="downloadSourceFiles">下载</el-button>
+        </div>
+        <div v-if="!sourceFiles.length" class="muted-line">
+          无确认图（已批准无需确认或未冻结确认图）
+        </div>
+        <div v-else class="source-file-list">
+          <div
+            v-for="file in sourceFiles"
+            :key="`${file.attachmentId}-${file.sha256}`"
+            class="source-file-row"
+          >
+            <span>{{ file.fileName || `确认图 #${file.attachmentId}` }}</span>
+            <span class="muted">明细 #{{ file.itemId }}</span>
+          </div>
         </div>
       </template>
     </div>
@@ -184,112 +202,29 @@
     </template>
   </el-dialog>
 
-  <el-dialog v-model="previewVisible" title="确认书预览" width="900px" append-to-body>
-    <div v-if="sentDocument" class="send-confirm-print-area">
-      <A4Canvas :padding-mm="15">
-        <div class="frozen-company">
-          <img
-            v-if="sentDocument.snapshot.company.logo"
-            :src="sentDocument.snapshot.company.logo"
-            alt="公司标志"
-          />
-          <div>
-            <strong>{{ sentDocument.snapshot.company.name }}</strong>
-            <small>
-              {{ sentDocument.snapshot.company.address }}
-              {{ sentDocument.snapshot.company.phone }}
-            </small>
-          </div>
-        </div>
-        <h2>销售订单确认书 <small>V{{ sentDocument.versionNo }}</small></h2>
-        <div class="print-info">
-          <span>订单号：{{ printOrder.orderNo }}</span>
-          <span>客户：{{ printOrder.customerName }}</span>
-          <span>订单日期：{{ printOrder.orderDate }}</span>
-          <span>交货日期：{{ printOrder.deliveryDate || '—' }}</span>
-          <span>币种：{{ printOrder.currency || 'CNY' }}</span>
-          <span>付款条件：{{ paymentTermsText }}</span>
-          <span>联系人：{{ printOrder.contactPerson || '—' }}</span>
-          <span>电话：{{ printOrder.contactPhone || '—' }}</span>
-          <span class="wide">交货地址：{{ printOrder.deliveryAddress || '—' }}</span>
-          <span class="wide">发送时间：{{ displayTime(sentDocument.sentTime) }}</span>
-        </div>
-        <table class="print-items">
-          <thead>
-            <tr>
-              <th>序号</th>
-              <th>产品 / 规格</th>
-              <th>客户版本</th>
-              <th>数量</th>
-              <th>单价</th>
-              <th>金额</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(item, index) in sentDocument.snapshot.items" :key="item.itemId">
-              <td>{{ index + 1 }}</td>
-              <td>{{ item.productCode }} {{ item.productName }}<br />{{ item.specification }}</td>
-              <td>{{ item.customerVersion }}</td>
-              <td>{{ item.quantity }} {{ item.unit }}</td>
-              <td>{{ moneyPair(item.unitPrice, printOrder.currency, printOrder.exchangeRate) }}</td>
-              <td>{{ moneyPair(item.amount, printOrder.currency, printOrder.exchangeRate) }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <div class="print-total">
-          <div>总数量：{{ printOrder.totalQuantity }}</div>
-          <div>
-            折扣前总金额：{{ moneyPair(printOrder.totalAmount, printOrder.currency, printOrder.exchangeRate) }}
-          </div>
-          <div>
-            最终金额：{{ moneyPair(printOrder.finalAmount, printOrder.currency, printOrder.exchangeRate) }}
-          </div>
-        </div>
-        <div
-          v-for="item in sentDocument.snapshot.items"
-          :key="`image-${item.itemId}`"
-          class="print-confirmation"
-        >
-          <strong>{{ item.productCode }} · {{ ConfirmationConclusionEnum.getLabel(item.conclusion) }}</strong>
-          <span>规范 {{ item.specVersionNo }} · 明细 #{{ item.itemId }}</span>
-          <span v-if="item.historyRecordId">沿用历史 #{{ item.historyRecordId }}</span>
-          <div v-if="item.confirmationImages?.length" class="frozen-image">
-            <div
-              v-for="image in item.confirmationImages"
-              :key="`${image.attachmentId}-${image.sha256}`"
-            >
-              <img :src="attachmentApi.downloadUrl(image.attachmentId)" alt="订单确认图" />
-              <small>
-                {{ image.fileName || `确认图 #${image.attachmentId}` }} · 文件版本
-                {{ image.version || '—' }} · SHA-256 {{ image.sha256 }}
-              </small>
-            </div>
-          </div>
-          <div v-else-if="item.image" class="frozen-image">
-            <img :src="attachmentApi.downloadUrl(item.image.attachmentId)" alt="订单确认图" />
-            <small>
-              图片 #{{ item.image.attachmentId }} · 文件版本 {{ item.image.version }} · SHA-256
-              {{ item.image.sha256 }}
-            </small>
-          </div>
-          <span v-else-if="item.conclusion === 'NO_CONFIRMATION'">经批准无需确认图</span>
-          <span v-else class="muted">未冻结确认图</span>
-        </div>
-        <div class="signatures">
-          <span>销售方签章：________________</span>
-          <span>客户确认签字：________________</span>
-        </div>
-        <div class="frozen-note">
-          确认书版本 V{{ sentDocument.versionNo }} · 发送于 {{ displayTime(sentDocument.sentTime) }} ·
-          校验 {{ sentDocument.sha256 }}
-        </div>
-      </A4Canvas>
+  <el-dialog v-model="previewVisible" title="确认图预览" width="900px" append-to-body>
+    <div v-if="sourceFiles.length" class="source-preview">
+      <template v-for="file in sourceFiles" :key="`${file.attachmentId}-${file.sha256}`">
+        <iframe
+          v-if="isPdfFile(file)"
+          :src="attachmentApi.downloadUrl(file.attachmentId)"
+          class="source-preview-pdf"
+          title="确认图 PDF"
+        />
+        <img
+          v-else
+          :src="attachmentApi.downloadUrl(file.attachmentId)"
+          alt="确认图"
+          class="source-preview-image"
+        />
+      </template>
     </div>
+    <el-empty v-else description="无确认图" />
   </el-dialog>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { orderConfirmationApi } from '@/api/sales/orderConfirmation'
 import {
@@ -315,8 +250,6 @@ import {
 } from '@/enums/sales/OrderConfirmationEnum'
 import { WorkSpecVersionStatus } from '@/enums/product/workSpec'
 import { useUserStore } from '@/store/modules/user'
-import A4Canvas from '@/components/A4Canvas/index.vue'
-import { moneyPair } from '../composables/useOrderForm'
 
 const props = defineProps<{ modelValue: boolean; orderId: number; orderNo?: string }>()
 const emit = defineEmits<{
@@ -375,17 +308,36 @@ const latestSentVersion = computed(() => {
   if (!sent.length) return null
   return sent.slice().sort((a, b) => b.versionNo - a.versionNo)[0]
 })
-const printOrder = computed<Record<string, any>>(() => sentDocument.value?.snapshot?.order ?? {})
-const paymentTermsText = computed(() => {
-  const labels: Record<string, string> = {
-    prepaid: '预付',
-    cod: '货到付款',
-    net30: '月结30天',
-    net60: '月结60天',
+const sourceFiles = computed(() => {
+  const items = sentDocument.value?.snapshot?.items ?? []
+  const files: Array<{
+    attachmentId: number
+    fileName: string
+    sha256: string
+    version?: string | null
+    itemId: number
+  }> = []
+  for (const item of items) {
+    const rows = item.confirmationImages?.length
+      ? item.confirmationImages
+      : item.image
+        ? [item.image]
+        : []
+    for (const row of rows) {
+      files.push({
+        attachmentId: Number(row.attachmentId),
+        fileName: 'fileName' in row ? String(row.fileName || '') : '',
+        sha256: String(row.sha256 || ''),
+        version: row.version,
+        itemId: Number(item.itemId),
+      })
+    }
   }
-  const value = String(printOrder.value.paymentTerms || '')
-  return labels[value] || value || '—'
+  return files
 })
+function isPdfFile(file: { fileName?: string }) {
+  return /\.pdf($|\?)/i.test(file.fileName || '')
+}
 
 function imageOf(itemId: number) {
   return images.value.find((line) => Number(line.itemId) === Number(itemId))
@@ -559,22 +511,34 @@ async function send() {
   }
 }
 
-async function handlePrint() {
-  if (!sentDocument.value) return
-  previewVisible.value = true
-  await nextTick()
-  document.body.classList.add('send-confirm-printing')
-  try {
-    window.print()
-  } finally {
-    document.body.classList.remove('send-confirm-printing')
+async function printSourceFiles() {
+  for (const file of sourceFiles.value) {
+    const url = attachmentApi.downloadUrl(file.attachmentId)
+    if (isPdfFile(file)) {
+      window.open(url, '_blank')
+      continue
+    }
+    const win = window.open('', '_blank')
+    if (!win) continue
+    win.document.write(
+      `<!doctype html><html><body style="margin:0"><img src="${url}" style="display:block;max-width:100%;height:auto" /></body></html>`,
+    )
+    win.document.close()
+    win.focus()
+    win.onload = () => win.print()
   }
 }
 
-async function handleExport() {
-  if (!sentDocument.value) return
-  await handlePrint()
-  ElMessage.info('请在打印窗口选择“另存为 PDF”完成导出')
+function downloadSourceFiles() {
+  for (const file of sourceFiles.value) {
+    const link = document.createElement('a')
+    link.href = attachmentApi.downloadUrl(file.attachmentId)
+    link.download = file.fileName || `确认图-${file.attachmentId}`
+    link.style.display = 'none'
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+  }
 }
 
 watch(
@@ -595,8 +559,9 @@ defineExpose({
   submitDecision,
   waive,
   loadHistory,
-  handlePrint,
-  handleExport,
+  printSourceFiles,
+  downloadSourceFiles,
+  sourceFiles,
   decisionForm,
   decisionLine,
   decisionVisible,
@@ -648,122 +613,36 @@ defineExpose({
 .result-actions {
   display: flex;
   gap: 10px;
+  margin-top: 12px;
+}
+.source-file-list {
+  margin-top: 12px;
+}
+.source-file-row {
+  display: flex;
+  gap: 12px;
+  padding: 4px 0;
+  color: #606266;
+}
+.source-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.source-preview-pdf {
+  width: 100%;
+  height: 70vh;
+  border: 0;
+}
+.source-preview-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
 }
 .muted {
   color: #909399;
   font-size: 12px;
   line-height: 1.6;
 }
-.print-document {
-  margin-top: 12px;
-}
-.frozen-company {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 12px;
-  text-align: center;
-}
-.frozen-company img {
-  max-height: 45px;
-  max-width: 100px;
-}
-.frozen-company strong {
-  display: block;
-  font-size: 21px;
-}
-.frozen-company small {
-  display: block;
-  color: #777;
-}
-h2 {
-  text-align: center;
-  font-size: 18px;
-  margin: 18px 0;
-}
-h2 small {
-  font-size: 12px;
-}
-.print-info {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 5px 16px;
-  font-size: 11px;
-  margin-bottom: 15px;
-}
-.print-info .wide {
-  grid-column: 1 / -1;
-}
-.print-items {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 11px;
-}
-.print-items th,
-.print-items td {
-  border: 1px solid #ddd;
-  padding: 5px;
-  text-align: left;
-}
-.print-items th {
-  background: #2b5aa7;
-  color: white;
-}
-.print-total {
-  text-align: right;
-  margin: 12px 0;
-}
-.print-confirmation {
-  border-top: 1px solid #ddd;
-  padding: 10px 0;
-  display: grid;
-  gap: 3px;
-  break-inside: avoid;
-}
-.frozen-image img {
-  display: block;
-  max-width: 100%;
-  max-height: 400px;
-  object-fit: contain;
-}
-.frozen-image small {
-  display: block;
-  overflow-wrap: anywhere;
-  color: #777;
-}
-.signatures {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 30px;
-}
-.frozen-note {
-  color: #999;
-  font-size: 9px;
-  margin-top: 20px;
-  overflow-wrap: anywhere;
-}
 </style>
 
-<style>
-@media print {
-  body.send-confirm-printing * {
-    visibility: hidden !important;
-  }
-  body.send-confirm-printing .send-confirm-print-area,
-  body.send-confirm-printing .send-confirm-print-area * {
-    visibility: visible !important;
-  }
-  body.send-confirm-printing .send-confirm-print-area {
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 210mm;
-  }
-  body.send-confirm-printing .send-confirm-print-area .print-items thead {
-    display: table-header-group;
-  }
-  body.send-confirm-printing .send-confirm-print-area .print-items tr {
-    break-inside: avoid;
-  }
-}
-</style>

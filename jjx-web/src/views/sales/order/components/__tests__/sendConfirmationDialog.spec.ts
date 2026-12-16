@@ -61,7 +61,22 @@ const sentDocument = () => ({
     schema: 1,
     company: { name: '公司', address: '地址', phone: '电话', email: '', logo: '' },
     order: { orderNo: 'SO7', customerName: '客户' },
-    items: [],
+    items: [
+      {
+        itemId: 11,
+        productCode: 'P001',
+        productName: '产品A',
+        confirmationImages: [
+          {
+            attachmentId: 501,
+            fileName: 'confirm.pdf',
+            documentType: 'ENG_CFM',
+            sha256: 'a'.repeat(64),
+            version: '1',
+          },
+        ],
+      },
+    ],
   },
 })
 const stubs = {
@@ -168,7 +183,7 @@ it('未齐套或内容未保存时不发送，发送中重复点击只请求一�
   w2.unmount()
 })
 
-it('发送成功后提供预览打印导出，打印走浏览器打印', async () => {
+it('发送成功后直接查看打印下载原确认文件，不再套确认书版式', async () => {
   vi.mocked(orderConfirmationApi.summary).mockResolvedValueOnce(
     summary([line(11, {
       record: { id: 31, conclusion: 'REUSE_HISTORY', historyId: 5, reason: '', basis: basis(11) },
@@ -176,16 +191,20 @@ it('发送成功后提供预览打印导出，打印走浏览器打印', async (
     })], 'READY') as any
   )
   vi.mocked(confirmationDocumentApi.send).mockResolvedValue({ data: sentDocument() } as any)
-  const print = vi.spyOn(window, 'print').mockImplementation(() => {})
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   const w = await render()
   await w.vm.send()
   await flushPromises()
-  await w.vm.handlePrint()
-  expect(print).toHaveBeenCalledTimes(1)
-  expect(w.vm.previewVisible).toBe(true)
-  await w.vm.handleExport()
-  expect(print).toHaveBeenCalledTimes(2)
-  print.mockRestore()
+  expect(w.vm.sourceFiles).toHaveLength(1)
+  expect(w.vm.sourceFiles[0].fileName).toBe('confirm.pdf')
+  await w.vm.printSourceFiles()
+  expect(open).toHaveBeenCalledWith('/attachment/501', '_blank')
+  w.vm.downloadSourceFiles()
+  expect(click).toHaveBeenCalled()
+  expect(w.vm.sourceFiles[0].attachmentId).toBe(501)
+  open.mockRestore()
+  click.mockRestore()
   w.unmount()
 })
 
