@@ -11,6 +11,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { productBomApi } from '@/api/product/bom'
+import { newRequestId } from '@/utils/requestId'
 
 /** 心跳间隔：租约 TTL 90 秒，30 秒续租。 */
 export const BOM_LEASE_HEARTBEAT_MS = 30_000
@@ -19,9 +20,7 @@ export type BomLeaseState = 'idle' | 'acquiring' | 'granted' | 'readonly' | 'los
 
 /** 每个编辑实例独立 UUID；复制窗口会复制 sessionStorage，不能用它共享编辑身份。 */
 export function bomClientId(): string {
-  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID()
-    : `editor-${Date.now()}-${Math.random().toString(16).slice(2)}`
+  return newRequestId()
 }
 
 type BizError = Error & { bizCode?: number; data?: unknown }

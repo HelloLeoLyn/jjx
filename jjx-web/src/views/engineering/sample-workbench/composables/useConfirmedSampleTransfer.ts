@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { sampleOrderApi } from '@/api/sales/sampleOrder'
 import { SampleRoundResultEnum } from '@/enums/sales/SampleRoundResultEnum'
+import { newRequestId } from '@/utils/requestId'
 import type {
   SampleMaterialItem,
   SampleProcessItem,
@@ -131,7 +132,7 @@ export function useSampleTransferStore() {
       const data = res.data
       if (token !== generation) return
       if (data.orderId !== id || data.roundId !== roundId || data.confirmedSchemeId !== roundId) throw new Error('预览方案身份不一致')
-      requestId = crypto.randomUUID()
+      requestId = newRequestId()
       preview.value = data
       orderId.value = data.orderId
       orderNo.value = data.orderNo

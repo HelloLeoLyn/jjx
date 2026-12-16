@@ -252,6 +252,7 @@ import { inkBatchApi, type InkBatch } from '@/api/engineering/inkBatch'
 import { inkUsageApi, type InkUsage } from '@/api/engineering/inkUsage'
 import PrintDialog from '@/components/PrintDialog/index.vue'
 import { filmCenterStore } from '@/views/film-center/mock'
+import { newRequestId } from '@/utils/requestId'
 
 defineOptions({ name: 'PrintingKit' })
 
@@ -288,9 +289,7 @@ const printVisible = ref(false)
 let usageRequestId = ''
 
 function newUsageRequestId() {
-  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : `ink-usage-${Date.now()}-${Math.random().toString(16).slice(2)}`
+  return newRequestId()
 }
 
 async function loadAvailableCans(colorNo: string) {

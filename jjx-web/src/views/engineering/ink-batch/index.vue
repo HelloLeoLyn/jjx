@@ -168,6 +168,7 @@ import InkLocationPicker from '@/views/ink/stock/components/InkLocationPicker.vu
 import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
 import DemandLinePicker from '@/components/printing/DemandLinePicker.vue'
 import { colorSampleApi } from '@/api/engineering/colorSample'
+import { newRequestId } from '@/utils/requestId'
 import { useUserStore } from '@/store/modules/user'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 const user = useUserStore(), canEdit = computed(() => user.hasPermission('ink:edit'))
@@ -220,7 +221,7 @@ function onDemandPicked(selection: DemandLineSelection) {
   if (!selection.lineIds.length) return
   form.value.colorNo = selection.colorNo
   mixColorNo.value = String(selection.colorNo || '').trim().toUpperCase()
-  mixContext.value = { requestId: crypto.randomUUID(), lineIds: [...selection.lineIds] }
+  mixContext.value = { requestId: newRequestId(), lineIds: [...selection.lineIds] }
   mixSuggestedGrams.value = Number(selection.suggestedGrams) || 0
   mixDemandCount.value = selection.lineIds.length
   form.value.plannedGrams = mixSuggestedGrams.value > 0 ? mixSuggestedGrams.value : undefined

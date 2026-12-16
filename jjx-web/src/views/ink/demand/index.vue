@@ -367,6 +367,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { newRequestId } from '@/utils/requestId'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import EnumSelect from '@/components/EnumSelect.vue'
 import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
@@ -393,7 +394,7 @@ import { InkLedgerTypeEnum } from '@/enums/product/inkLedger'
 defineOptions({ name: 'InkDemand' })
 const route = useRoute()
 const router = useRouter()
-const key = () => `demand-${crypto.randomUUID()}`
+const key = () => `demand-${newRequestId()}`
 const tab = ref('list'),
   keyword = ref(''),
   page = ref(1),
