@@ -70,7 +70,7 @@ BEGIN
 
   -- 2) 按钮权限点：配方维护（新建/编辑/启停/删除）ink:edit
   INSERT INTO sys_menu(menu_name,parent_id,order_num,path,component,is_frame,is_cache,menu_type,visible,status,perms,icon,ancestors,route_name,requires_auth,sort,create_by,create_time,remark)
-  SELECT '配方维护',m_formula,1,NULL,NULL,'1','0','F','1','0','ink:edit',NULL,CONCAT('0,',ink_parent,',',m_formula),'1',0,'ink-formula',NOW(),'dev-20261216-018：油墨标准配方新增/修改/启停/删除'
+  SELECT '配方维护',m_formula,1,NULL,NULL,'1','0','F','1','0','ink:edit',NULL,CONCAT('0,',ink_parent,',',m_formula),NULL,'1',0,'ink-formula',NOW(),'dev-20261216-018：油墨标准配方新增/修改/启停/删除'
   WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE parent_id=m_formula AND perms='ink:edit');
   SELECT menu_id INTO b_edit FROM sys_menu WHERE parent_id=m_formula AND perms='ink:edit' ORDER BY menu_id LIMIT 1;
 
