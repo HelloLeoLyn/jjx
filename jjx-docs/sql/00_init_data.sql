@@ -31,6 +31,8 @@
 --      sales_order_confirmation_document / order_confirmation_item / product / work_spec）；
 --     其余来源引用保留。必须在 product 与 sys_attachment 之前。
 --   engineering_resource_product_rel：只删 resource_type <> 'DIE' 的行，DIE 机种关联保留。
+--     DIE 行可能带 product_id 指向产品；DELETE product 之前先把这些引用置空（保留 machine_model 机种关联），
+--     否则 FK fk_resource_product_product 会挡住 DELETE product（dev-20261216-010）。
 --   sys_attachment：只删「清理后不再有存活引用」的孤儿（无 sys_attachment_ref 行，且不被
 --     保留表 quality_template_registry.file_id 引用）；磁盘文件不删、保留来源的记录不删。
 --     必须在 sys_attachment_ref 清理之后。
@@ -239,6 +241,9 @@ DELETE FROM `print_kit_shortage`;
 DELETE FROM `sys_attachment_ref` WHERE source_type IN ('inquiry','quotation','sales_order','sample','sample_order','sales_delivery','sales_order_confirmation_document','order_confirmation_item','product','work_spec');
 
 -- ── 产品与库存主数据 ──
+-- dev-20261216-010：DELETE product 前先断开 DIE 机种关联里指向产品的引用（DIE 行与 machine_model 保留）。
+UPDATE `engineering_resource_product_rel` SET product_id=NULL, update_by='clean-test-data', update_time=NOW()
+WHERE resource_type='DIE' AND product_id IS NOT NULL;
 DELETE FROM `product`;
 DELETE FROM `product_category`;
 DELETE FROM `product_config_model`;
