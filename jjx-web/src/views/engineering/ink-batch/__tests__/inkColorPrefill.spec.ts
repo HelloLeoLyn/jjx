@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   route: { query: {} as Record<string, string> },
   router: { push: vi.fn(), replace: vi.fn() },
   samples: vi.fn(), list: vi.fn(), detail: vi.fn(), create: vi.fn(), update: vi.fn(), locations: vi.fn(), styles: vi.fn(), productInfo: vi.fn(),
+  rawStock: vi.fn(),
   mixCreate: vi.fn(),
   openLines: vi.fn(),
   prompt: vi.fn(),
@@ -16,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('vue-router', async original => ({ ...(await original<typeof import('vue-router')>()), useRoute: () => mocks.route, useRouter: () => mocks.router }))
 vi.mock('@/store/modules/user', () => ({ useUserStore: () => ({ hasPermission: () => true, nickName: '张三', userName: 'zhangsan' }) }))
 vi.mock('@/api/engineering/colorSample', () => ({ colorSampleApi: { list: mocks.samples } }))
-vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: mocks.list, detail: mocks.detail, create: mocks.create, update: mocks.update, locations: mocks.locations } }))
+vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: mocks.list, detail: mocks.detail, create: mocks.create, update: mocks.update, locations: mocks.locations, rawStock: mocks.rawStock } }))
 vi.mock('@/api/engineering/inkDemand', () => ({ inkDemandApi: { mixCreate: mocks.mixCreate, openLines: mocks.openLines } }))
 vi.mock('@/api/inventory/material', () => ({ materialApi: { search: vi.fn() } }))
 vi.mock('@/api/product/film', () => ({ filmModelApi: { styles: mocks.styles } }))
@@ -79,6 +80,7 @@ beforeEach(() => {
   mocks.prompt.mockReset().mockResolvedValue({ value: '颜色调配错了' })
   mocks.detail.mockReset()
   mocks.locations.mockReset().mockResolvedValue({ data: ['A-1 油墨柜', 'B-2 层板'] })
+  mocks.rawStock.mockReset().mockResolvedValue({ data: [] })
   mocks.productInfo.mockReset().mockResolvedValue({ data: { productId: 3, productCode: 'P003', productName: '产品三', machineModel: 'M-003' } })
 })
 afterEach(() => wrappers.splice(0).forEach(w => w.unmount()))
@@ -631,5 +633,77 @@ describe('油墨原料改公共物料选择器（dev-20261216-005）', () => {
     dialog.vm.$emit('success', { materialId: 77, materialName: '红墨-新档', unit: 'KG' })
     await nextTick()
     expect(row).toMatchObject({ materialId: 77, name: '红墨-新档' })
+  })
+})
+
+describe('油墨调配自动扣原料与缺料提示（dev-20261216-008）', () => {
+  it('原料行按物料一次性批量查询 WH-RAW 可用量，缺料行即时标红并提示缺多少', async () => {
+    mocks.rawStock.mockResolvedValue({ data: [{ materialId: 31, materialCode: 'INK-001', materialName: '红墨', unit: 'G', available: 1, supported: true }] })
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    s.form.materials = [{ materialId: 31, name: '红墨', weight: 2.5 }]
+    await flushPromises()
+    expect(mocks.rawStock).toHaveBeenCalledTimes(1)
+    expect(mocks.rawStock).toHaveBeenCalledWith([31])
+    const row = s.form.materials[0]
+    expect(s.materialShort(row)).toBe(true)
+    expect(s.materialStockText(row)).toContain('可用 1.000 g')
+    expect(s.materialStockText(row)).toContain('缺 1.500 g')
+    expect(s.materialRowClass({ row })).toBe('material-shortage-row')
+    s.form.materials = [{ materialId: 31, name: '红墨', weight: 0.5 }]
+    await nextTick(); await flushPromises()
+    expect(mocks.rawStock).toHaveBeenCalledTimes(1)
+    expect(s.materialShort(s.form.materials[0])).toBe(false)
+    expect(s.materialRowClass({ row: s.form.materials[0] })).toBe('')
+  })
+
+  it('打开详情一次查询所有原料可用量，不按行重复请求', async () => {
+    mocks.detail.mockResolvedValue({ data: validDetail({ materials: [{ materialId: 31, name: '红墨', weight: 1 }, { materialId: 32, name: '白墨', weight: 2 }] }) })
+    const w = render(); const s = state(w); await s.open({ batchId: 9 } as any, true); await flushPromises()
+    expect(mocks.rawStock).toHaveBeenCalledTimes(1)
+    expect(mocks.rawStock).toHaveBeenCalledWith([31, 32])
+  })
+
+  it('保存前缺料校验阻止提交并提示缺哪种料、缺多少', async () => {
+    mocks.rawStock.mockResolvedValue({ data: [{ materialId: 31, materialCode: 'INK-001', materialName: '红墨', unit: 'G', available: 1, supported: true }] })
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    Object.assign(s.form, {
+      tankNo: 'QA010', locationId: 10, colorNo: 'C1', worker: '测试员', mixedDate: '2026-12-03',
+      materials: [{ materialId: 31, name: '红墨', weight: 2 }],
+    })
+    await flushPromises()
+    await s.save()
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.message.warning).toHaveBeenCalledWith(expect.stringContaining('原料库存不足'))
+    expect(mocks.message.warning.mock.calls.at(-1)?.[0]).toContain('缺 1.000 g')
+  })
+
+  it('非克单位原料标红并阻止保存，提示仅支持克', async () => {
+    mocks.rawStock.mockResolvedValue({ data: [{ materialId: 32, materialCode: 'INK-002', materialName: '白墨', unit: 'KG', available: 5, supported: false, message: '原料单位为KG，调配仅支持按克（G）扣减' }] })
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    Object.assign(s.form, {
+      tankNo: 'QA010', locationId: 10, colorNo: 'C1', worker: '测试员', mixedDate: '2026-12-03',
+      materials: [{ materialId: 32, name: '白墨', weight: 1 }],
+    })
+    await flushPromises()
+    expect(s.materialShort(s.form.materials[0])).toBe(true)
+    expect(s.materialStockText(s.form.materials[0])).toContain('仅支持按克')
+    await s.save()
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.message.warning).toHaveBeenCalledWith(expect.stringContaining('仅支持按克'))
+  })
+
+  it('保存接口返回缺料时在弹窗内保留提示，页面不重复弹错', async () => {
+    mocks.rawStock.mockResolvedValue({ data: [{ materialId: 31, materialName: '红墨', unit: 'G', available: 10, supported: true }] })
+    mocks.create.mockRejectedValueOnce(new Error('原料库存不足：红墨 缺 2.000 g'))
+    const w = render(); const s = state(w); await s.open(); await flushPromises()
+    Object.assign(s.form, {
+      tankNo: 'QA010', locationId: 10, colorNo: 'C1', worker: '测试员', mixedDate: '2026-12-03',
+      materials: [{ materialId: 31, name: '红墨', weight: 2 }],
+    })
+    await flushPromises()
+    await s.save()
+    expect(mocks.create).toHaveBeenCalled()
+    expect(s.stockError).toContain('原料库存不足')
+    expect(mocks.message.error).not.toHaveBeenCalled()
   })
 })

@@ -45,7 +45,8 @@ class InkBatchMysqlTest {
             .thenAnswer(call->String.format("INK-2612-%04d",nextNumber.incrementAndGet()));
         query=new InkBatchQuery(jdbc,json);
         ledger=new InkLedgerService(new InkLedgerRepository(jdbc),new InkBatchRepository(jdbc,json));
-        service=new InkBatchService(new InkBatchRepository(jdbc,json),query,json,sequences,ledger);
+        // 008：本类聚焦油墨账本语义；自动扣原料的联动由 InkRawDeductionMysqlTest 覆盖。
+        service=new InkBatchService(new InkBatchRepository(jdbc,json),query,json,sequences,ledger,mock(InkRawStockService.class));
         security=mockStatic(SecurityUtils.class);security.when(SecurityUtils::getUsername).thenReturn("ink-test");
         security.when(()->SecurityUtils.hasPermission("ink:view")).thenReturn(true);
     }

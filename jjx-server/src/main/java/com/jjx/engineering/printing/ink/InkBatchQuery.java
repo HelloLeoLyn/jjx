@@ -129,6 +129,117 @@ public class InkBatchQuery {
         return found;
     }
 
+    // ===== dev-20261216-008：调配保存自动扣原料（仅 WH-RAW、materialMeta=INK、克） =====
+    /** 写/读共用的原料档案快照；单表查 inventory_material。 */
+    public record RawMaterial(long materialId,String materialCode,String materialName,String unit,String materialMeta,Integer status) {}
+    /** 物料对应的统一库存物品身份；单表查 inventory_item。 */
+    public record RawInventoryItem(long inventoryItemId,String unit) {}
+    /** 调配单已生成的原料出库单；单表查 inventory_outbound_order。 */
+    public record RawOutbound(long outboundId,String outboundNo,Integer orderStatus) {}
+    /** 调配表单原料行可用量（WH-RAW，单位随物料）；单表 + 批量 IN 组装。 */
+    public record RawStock(long materialId,String materialCode,String materialName,String unit,
+                           java.math.BigDecimal available,boolean supported,String message) {}
+
+    /** 写模型校验用：单表批量 IN 读取原料档案（不过滤状态，由调用方给明确提示）。 */
+    public Map<Long,RawMaterial> rawMaterials(Collection<Long> ids) {
+        var keys=new LinkedHashSet<>(ids);if(keys.isEmpty()) return Map.of();
+        var found=new HashMap<Long,RawMaterial>();
+        jdbc.query("SELECT material_id,material_code,material_name,unit,material_meta,status FROM inventory_material WHERE material_id IN ("+marks(keys.size())+")",
+            rs->{found.put(rs.getLong(1),new RawMaterial(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getString(4),
+                rs.getString(5),rs.getObject(6)==null?null:rs.getInt(6)));},keys.toArray());
+        return found;
+    }
+
+    /** 原料仓 WH-RAW 是调配扣料的唯一仓库；缺失或未启用时给出可操作提示。 */
+    public long rawWarehouseId() {
+        var ids=jdbc.queryForList("SELECT warehouse_id FROM inventory_warehouse WHERE warehouse_code='WH-RAW' AND status=1",Long.class);
+        if(ids.size()!=1) throw new BusinessException("请先启用唯一的原料仓 WH-RAW");
+        return ids.getFirst();
+    }
+
+    /** 写模型校验用：物料 ID → 统一库存物品身份（单表查 inventory_item）。 */
+    public Map<Long,RawInventoryItem> inventoryItemsByMaterial(Collection<Long> ids) {
+        var keys=new LinkedHashSet<>(ids);if(keys.isEmpty()) return Map.of();
+        var found=new HashMap<Long,RawInventoryItem>();
+        jdbc.query("SELECT inventory_item_id,source_id,unit FROM inventory_item WHERE item_type='MATERIAL' AND status=1 AND source_id IN ("+marks(keys.size())+")",
+            rs->{found.put(rs.getLong(2),new RawInventoryItem(rs.getLong(1),rs.getString(3)));},keys.toArray());
+        return found;
+    }
+
+    /** 写模型校验用：指定仓库内各库存物品的可用量（结存−预留），单表查 inventory_stock_item。 */
+    public Map<Long,java.math.BigDecimal> availableByInventoryItem(Long warehouseId,Collection<Long> itemIds) {
+        var keys=new LinkedHashSet<>(itemIds);
+        if(warehouseId==null||keys.isEmpty()) return Map.of();
+        var found=new HashMap<Long,java.math.BigDecimal>();
+        var args=new ArrayList<Object>();args.add(warehouseId);args.addAll(keys);
+        jdbc.query("SELECT inventory_item_id,COALESCE(SUM(quantity-reserved_quantity),0) FROM inventory_stock_item "
+            +"WHERE warehouse_id=? AND status=1 AND quantity-reserved_quantity>0 AND inventory_item_id IN ("+marks(keys.size())+") GROUP BY inventory_item_id",
+            rs->{found.put(rs.getLong(1),rs.getBigDecimal(2));},args.toArray());
+        return found;
+    }
+
+    /** 写模型校验用：同一库存物品在 WH-RAW 以外是否还有可用库存；有则不能保证扣减只落在原料仓。 */
+    public Map<Long,java.math.BigDecimal> availableOutsideWarehouse(Long warehouseId,Collection<Long> itemIds) {
+        var keys=new LinkedHashSet<>(itemIds);
+        if(warehouseId==null||keys.isEmpty()) return Map.of();
+        var found=new HashMap<Long,java.math.BigDecimal>();
+        var args=new ArrayList<Object>();args.add(warehouseId);args.addAll(keys);
+        jdbc.query("SELECT inventory_item_id,COALESCE(SUM(quantity-reserved_quantity),0) FROM inventory_stock_item "
+            +"WHERE warehouse_id<>? AND status=1 AND quantity-reserved_quantity>0 AND inventory_item_id IN ("+marks(keys.size())+") GROUP BY inventory_item_id",
+            rs->{found.put(rs.getLong(1),rs.getBigDecimal(2));},args.toArray());
+        return found;
+    }
+
+    /** 幂等：一张调配单最多一张原料出库单（source_type/source_id 定位）。 */
+    public RawOutbound findRawOutbound(String sourceType,long batchId) {
+        var rows=jdbc.query("SELECT outbound_id,outbound_no,order_status FROM inventory_outbound_order WHERE source_type=? AND source_id=? ORDER BY outbound_id",
+            (rs,n)->new RawOutbound(rs.getLong(1),rs.getString(2),rs.getObject(3)==null?null:rs.getInt(3)),sourceType,batchId);
+        if(rows.size()>1) throw new BusinessException("该调配单存在多张原料出库单，请人工核查");
+        return rows.isEmpty()?null:rows.getFirst();
+    }
+
+    /** 扣减落库后复核：任何一条原料流水落到 WH-RAW 之外都视为越界（整单回滚）。 */
+    public int countTransactionsOutsideWarehouse(String sourceType,long sourceId,long warehouseId) {
+        Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM inventory_transaction WHERE source_type=? AND source_id=? AND warehouse_id<>?",
+            Integer.class,sourceType,sourceId,warehouseId);
+        return count==null?0:count;
+    }
+
+    /**
+     * 调配表单原料行可用量：读模型，单表查档案/库存物品/库存后内存组装，不写回。
+     * supported=false 时 message 给出原因（非克、非 INK、停用等），前端据此标红并阻止保存。
+     */
+    public List<RawStock> rawStock(Collection<Long> ids) {
+        var keys=new LinkedHashSet<>(ids);if(keys.isEmpty()) return List.of();
+        var materialMap=rawMaterials(keys);
+        var itemMap=inventoryItemsByMaterial(keys);
+        var itemIds=itemMap.values().stream().map(RawInventoryItem::inventoryItemId).toList();
+        long warehouseId=rawWarehouseId();
+        var available=availableByInventoryItem(warehouseId,itemIds);
+        var result=new ArrayList<RawStock>();
+        for(long id:keys) {
+            var material=materialMap.get(id);
+            if(material==null||!com.jjx.common.enums.StatusEnum.NORMAL.getCode().equals(material.status())) {
+                result.add(new RawStock(id,null,null,null,java.math.BigDecimal.ZERO,false,"物料不存在或已停用"));continue;
+            }
+            if(!"INK".equalsIgnoreCase(material.materialMeta())) {
+                result.add(new RawStock(id,material.materialCode(),material.materialName(),material.unit(),
+                    java.math.BigDecimal.ZERO,false,"不是油墨原料（materialMeta 须为 INK）"));continue;
+            }
+            String unit=com.jjx.common.util.UnitCodes.normalize(material.unit());
+            var item=itemMap.get(id);
+            boolean materialGram="G".equals(unit);
+            boolean itemGram=item==null||"G".equals(com.jjx.common.util.UnitCodes.normalize(item.unit()));
+            boolean supported=materialGram&&itemGram;
+            String message=null;
+            if(!materialGram) message="原料单位为"+(material.unit()==null||material.unit().isBlank()?"空":material.unit())+"，调配仅支持按克（G）扣减";
+            else if(item!=null&&!itemGram) message="库存物品单位为"+(item.unit()==null||item.unit().isBlank()?"空":item.unit())+"，调配仅支持按克（G）扣减";
+            var quantity=item==null?java.math.BigDecimal.ZERO:available.getOrDefault(item.inventoryItemId(),java.math.BigDecimal.ZERO);
+            result.add(new RawStock(id,material.materialCode(),material.materialName(),material.unit(),quantity,supported,message));
+        }
+        return result;
+    }
+
     public String orderSnapshot(long orderId) {
         var versions=jdbc.queryForList("SELECT work_spec_version_id FROM production_order WHERE order_id=?",Long.class,orderId);
         if(versions.isEmpty()) throw new BusinessException(404,"工单不存在");

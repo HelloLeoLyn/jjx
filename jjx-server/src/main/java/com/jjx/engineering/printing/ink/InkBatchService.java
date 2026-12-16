@@ -26,6 +26,8 @@ public class InkBatchService {
     private final ObjectMapper json;
     private final RedisSequenceService sequences;
     private final InkLedgerService ledger;
+    /** dev-20261216-008：调配保存自动扣原料（WH-RAW / INK / 克）；同一事务内生成原料出库单并走出库确认。 */
+    private final InkRawStockService rawStock;
 
     public static String color(String value) {return value==null?"":value.trim().toUpperCase(Locale.ROOT);}
 
@@ -42,6 +44,8 @@ public class InkBatchService {
             audit(value,null,input.reason());
             String actor=SecurityUtils.getUsername();
             long id=repository.create(value,actor);
+            // 008：先按配方扣原料（同事务内生成原料出库单并走出库确认），失败整单回滚；随后才写调配入库账本。
+            rawStock.deduct(id,value.path("batchNo").asText(),value.path("materials"));
             ledger.writeInbound(id,value.path("colorNo").asText(),value.path("totalGrams").decimalValue(),actor,"调配入库");
             return query.detail(id);
         } catch(DuplicateKeyException error) {
@@ -66,6 +70,9 @@ public class InkBatchService {
         if(before.status()==InkBatchStatus.VOID) throw new BusinessException("已作废调配记录不能修改，请另建新调配记录");
         if(input.reason()==null||input.reason().isBlank()) throw new BusinessException("请填写修改原因");
         ObjectNode value=normalize(input,before.content(),false);
+        // 008：已扣原料的调配单只允许改非配方信息；原料行/数量必须按行比对，不能只看字段是否传入。
+        if(rawStock.hasDeducted(before.id())&&!sameMaterials(before.content().path("materials"),value.path("materials")))
+            throw new BusinessException("该调配单已扣减原料库存，不能修改原料明细/配方；如需调整请先作废后新建调配单，或通过库存红冲处理");
         var place=repository.requireLocation(value,InkBatchStatus.AVAILABLE.name().equals(value.path("status").asText()));
         value.put("tankNo",place.code());value.put("locationId",place.id());
         value.put("batchNo",before.content().path("batchNo").asText());
@@ -234,6 +241,21 @@ public class InkBatchService {
         var entry=history.addObject();entry.put("by",SecurityUtils.getUsername());entry.put("at",LocalDateTime.now().toString());entry.put("reason",text(reason,300,"修改原因",false));
         if(old!=null) {var previous=old.deepCopy();previous.remove("history");entry.set("before",previous);}
         var after=next.deepCopy();after.remove("history");entry.set("after",after);
+    }
+
+    /** 008：按物料行与克数逐行对比配方；名称仅在没有 materialId 的历史行参与比较。 */
+    private static boolean sameMaterials(JsonNode before,JsonNode after) {
+        if(!before.isArray()||!after.isArray()) return before.isMissingNode()&&after.isMissingNode();
+        if(before.size()!=after.size()) return false;
+        for(int i=0;i<before.size();i++) {
+            JsonNode a=before.get(i),b=after.get(i);
+            Long aid=a.hasNonNull("materialId")?a.path("materialId").asLong():null;
+            Long bid=b.hasNonNull("materialId")?b.path("materialId").asLong():null;
+            if(!Objects.equals(aid,bid)) return false;
+            if(aid==null&&!Objects.equals(a.path("name").asText(""),b.path("name").asText(""))) return false;
+            if(a.path("weight").decimalValue().compareTo(b.path("weight").decimalValue())!=0) return false;
+        }
+        return true;
     }
 
     /** dev-20261203-016：规范只保留印刷行色号，保存不再接受或继承罐快照。历史版本读取不走此入口。 */

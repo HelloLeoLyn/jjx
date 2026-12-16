@@ -17,7 +17,9 @@ public enum OutboundTypeEnum {
     RETURN("return", "退货出库"),
     SCRAP("scrap", "报废出库"),
     TRANSFER("transfer", "调拨出库"),
-    ADJUST("adjust", "盘亏出库");
+    ADJUST("adjust", "盘亏出库"),
+    /** dev-20261216-008：油墨调配保存自动生成的原料出库（来源 source_type=ink_batch）。 */
+    INK_RAW("ink_raw", "油墨原料领用");
 
     private final String code;
     private final String label;

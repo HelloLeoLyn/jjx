@@ -18,7 +18,8 @@ class InkBatchServiceTest {
     final InkBatchQuery query=mock(InkBatchQuery.class);
     final RedisSequenceService sequences=mock(RedisSequenceService.class);
     final InkLedgerService ledger=mock(InkLedgerService.class);
-    final InkBatchService service=new InkBatchService(repository,query,json,sequences,ledger);
+    final InkRawStockService rawStock=mock(InkRawStockService.class);
+    final InkBatchService service=new InkBatchService(repository,query,json,sequences,ledger,rawStock);
     InkBatchCommands.Save input(BigDecimal remaining,InkBatchStatus status,List<InkBatchCommands.Material> materials) {
         return new InkBatchCommands.Save("T01"," c001 ","#112233","","A",null,null,null,null,null,"溶剂说明","调墨员",LocalDate.of(2026,12,2),remaining,status,1,"纠正",materials);
     }
@@ -125,6 +126,31 @@ class InkBatchServiceTest {
         assertEquals(0,save.plannedGrams().compareTo(new BigDecimal("12.5")));
         assertNull(save.sourceType());
     }
+    /** dev-20261216-008：已扣料后按原料行与克数拒绝改配方，同样的行/数量则允许改非配方信息。 */
+    @Test void deductedBatchRejectsChangedMaterialRowsOrAmountsButAllowsUnchangedRows() throws Exception {
+        var content=json.createObjectNode();
+        content.put("tankNo","T01");content.put("batchNo","INK-2612-0001");content.put("colorNo","C1");
+        content.put("status","AVAILABLE");content.put("totalGrams",new BigDecimal("3"));content.put("remainingGrams",new BigDecimal("3"));
+        var rows=content.putArray("materials");
+        rows.addObject().put("materialId",11L).put("name","红墨").put("weight",BigDecimal.ONE);
+        rows.addObject().put("materialId",12L).put("name","白墨").put("weight",new BigDecimal("2"));
+        when(repository.lock(5L)).thenReturn(new InkBatchRepository.Batch(5L,4,InkBatchStatus.AVAILABLE,content));
+        when(repository.requireLocation(any(),anyBoolean())).thenReturn(new InkLocationRepository.Place(1L,3L,"T01","T01","0",null));
+        when(rawStock.hasDeducted(5L)).thenReturn(true);
+        var changed=new InkBatchCommands.Save("T01","C1","#112233","","A",null,null,null,null,null,"溶剂","调墨员",LocalDate.of(2026,12,2),BigDecimal.ZERO,InkBatchStatus.AVAILABLE,4,"调整配方",List.of(new InkBatchCommands.Material(11L,"红墨",new BigDecimal("3")),new InkBatchCommands.Material(12L,"白墨",new BigDecimal("2"))));
+        var error=assertThrows(BusinessException.class,()->service.update(5L,changed));
+        assertTrue(error.getMessage().contains("已扣减原料库存"));
+        verify(repository,never()).update(any(),any(),anyString());
+        verifyNoInteractions(ledger);
+        var unchanged=new InkBatchCommands.Save("T01","C1","#112233","","A",null,null,null,null,null,"溶剂","调墨员",LocalDate.of(2026,12,2),BigDecimal.ZERO,InkBatchStatus.AVAILABLE,4,"只改色样说明",List.of(new InkBatchCommands.Material(11L,"红墨",BigDecimal.ONE),new InkBatchCommands.Material(12L,"白墨",new BigDecimal("2"))));
+        try(var security=mockStatic(com.jjx.system.utils.SecurityUtils.class)) {
+            security.when(com.jjx.system.utils.SecurityUtils::getUsername).thenReturn("tester");
+            service.update(5L,unchanged);
+        }
+        verify(repository).update(any(),any(),anyString());
+        verifyNoInteractions(ledger);
+    }
+
     @Test void updateClearsPurposeAndPlannedGramsWhenOmitted() throws Exception {
         var content=json.createObjectNode();
         content.put("tankNo","T01");content.put("batchNo","INK-2612-0001");content.put("colorNo","C1");

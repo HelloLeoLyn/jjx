@@ -296,6 +296,7 @@ public class InventoryTransactionServiceImpl extends ServiceImpl<InventoryTransa
             case "sales_order": return "销售订单";
             case "stocktake": return "盘点单";
             case "transfer": return "调拨单";
+            case "ink_batch": return "油墨调配单";
             default: return sourceType;
         }
     }

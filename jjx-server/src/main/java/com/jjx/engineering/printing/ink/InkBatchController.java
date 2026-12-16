@@ -29,6 +29,21 @@ public class InkBatchController {
     public Result<List<String>> recentLocations(@RequestParam(defaultValue="20") int limit) {
         return Result.success(query.recentLocations(limit));
     }
+    /** 008：调配表单原料行查 WH-RAW 可用量；一次批量查询，避免逐行请求。 */
+    @GetMapping("/raw-stock") @SaCheckPermission("ink:view")
+    public Result<List<InkBatchQuery.RawStock>> rawStock(@RequestParam(required=false) String materialIds) {
+        var ids=new java.util.LinkedHashSet<Long>();
+        if(materialIds!=null&&!materialIds.isBlank()) for(String raw:materialIds.split(",")) {
+            String token=raw.trim();if(token.isEmpty()) continue;
+            long id;
+            try { id=Long.parseLong(token); }
+            catch(NumberFormatException error) { throw new com.jjx.common.exception.BusinessException("原料ID无效"); }
+            if(id<=0) throw new com.jjx.common.exception.BusinessException("原料ID无效");
+            ids.add(id);
+        }
+        if(ids.size()>100) throw new com.jjx.common.exception.BusinessException("一次最多查询100个原料");
+        return Result.success(query.rawStock(ids));
+    }
     @GetMapping("/{id}") @SaCheckPermission("ink:view")
     public Result<?> detail(@PathVariable long id) {return Result.success(query.detail(id));}
     @PostMapping @SaCheckPermission("ink:edit")
