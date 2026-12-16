@@ -80,7 +80,7 @@ vi.mock('@/api/sales/sampleOrder', () => ({
 vi.mock('@/api/sales/quotation', () => ({ quotationApi: { getItems: vi.fn() } }))
 vi.mock('@/api/product', () => ({ searchProduct: vi.fn() }))
 vi.mock('@/utils/request', () => ({ default: vi.fn().mockResolvedValue({ data: { records: [] } }) }))
-vi.mock('@/components/ProductCodeGenDialog/index.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('@/components/ProductDraftDialog/index.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/attachment/AttachmentUpload.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/attachment/AttachmentManager.vue', () => ({ default: { template: '<div />' } }))
 

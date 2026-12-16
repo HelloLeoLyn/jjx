@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { duplicateOrderProduct, sameOrderProduct } from '../../composables/orderProductRules'
+import { duplicateOrderProduct, sameOrderProduct } from '@/composables/productRowIdentity'
 describe('order product uniqueness', () => {
   it('uses archived identity and normalizes draft codes', () => {
     expect(sameOrderProduct({ productId: 1 }, { productId: 1 })).toBe(true)

@@ -19,6 +19,9 @@ export interface SampleProductItem {
   panelFeature?: string
   circuitType?: string
   circuitFeature?: string
+  /** 行内新建产品的完整草稿（保存时后端复用产品管理新增入口建档） */
+  productDraft?: Partial<import('@/types/product').ProductFormData> &
+    Partial<import('@/composables/useProductCode').ProductCodeResult>
 }
 
 /** 客户选项 */

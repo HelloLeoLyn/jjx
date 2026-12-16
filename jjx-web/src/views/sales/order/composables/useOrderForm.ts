@@ -13,7 +13,8 @@ import { productApi } from '@/api/product'
 import type { ProductCodeResult } from '@/composables/useProductCode'
 import { composeProductCode, parseProductCode } from '@/composables/useProductCode'
 import { useDict } from '@/composables/useDict'
-import { duplicateOrderProduct } from './orderProductRules'
+import { duplicateOrderProduct } from '@/composables/productRowIdentity'
+import { fillProductDraftRow } from '@/composables/productDraftRow'
 import { firstFieldErrorMessage, toastOffset } from './orderFormFeedback'
 
 /** 历史单金额保护基线（dev-20261008-015）：未确认时汇总冻结为原单值，取消改动即回退。 */
@@ -470,12 +471,7 @@ export function useOrderForm(options: UseOrderFormOptions = {}) {
       return { row, code, oldCode: source.productCode }
     })
     clearProductIdentity(item)
-    const { productCode, serialNo, panelType, panelFeature, circuitType, circuitFeature } = params
-    Object.assign(item, { productCode, serialNo, panelType, panelFeature, circuitType, circuitFeature })
-    item.productName = params.productName?.trim() || productCode
-    item.customerMaterialNo = params.customerMaterialNo || ''
-    item.specification = params.specJson || ''
-    item.productDraft = { ...params }
+    fillProductDraftRow(item, params)
     for (const preview of previews) {
       if (preview.row.productName === preview.oldCode) preview.row.productName = preview.code.productCode
       preview.row.productCode = preview.code.productCode
@@ -483,7 +479,6 @@ export function useOrderForm(options: UseOrderFormOptions = {}) {
         productCode: preview.code.productCode, productName: preview.row.productName,
       })
     }
-    item.unit = item.unit || 'PCS'
     calculateItemAmount(item)
     return true
   }

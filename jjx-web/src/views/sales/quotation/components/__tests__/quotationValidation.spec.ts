@@ -25,9 +25,10 @@ import { reactive, ref, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
 vi.mock('@/components/Selector/CustomerSelector.vue', () => ({ default: { template: '<input aria-label="客户" />' } }))
 vi.mock('@/components/attachment/AttachmentUpload.vue', () => ({ default: { template: '<div />' } }))
-vi.mock('../QuotationCodeGenDialog.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('@/components/ProductDraftDialog/index.vue', () => ({ default: { name: 'ProductDraftDialog', props: ['modelValue', 'customerShort', 'serialRequests'], emits: ['update:modelValue', 'confirm'], template: '<div />' } }))
 vi.mock('@/api/sales/quotation', () => ({ quotationApi: { getExchangeRate: vi.fn() } }))
-vi.mock('@/api/product', () => ({ listProduct: vi.fn().mockResolvedValue({ data: [] }) }))
+vi.mock('@/api/product', () => ({ productApi: { search: vi.fn().mockResolvedValue({ data: [] }) } }))
+vi.mock('@/api/sales/customer', () => ({ customerApi: { getCustomer: vi.fn().mockResolvedValue({ data: { customerShortName: 'ABC' } }) } }))
 import QuotationFormDialog from '../QuotationFormDialog.vue'
 import AttachmentManager from '@/components/attachment/AttachmentManager.vue'
 const wrappers: any[] = []
@@ -57,7 +58,7 @@ describe.each([[1, false], [1, true], [2, false], [2, true]] as const)('报价�
     const errorToast = vi.spyOn(ElMessage, 'error')
     const { wrapper, form, pending } = setup(type, editing); await flushPromises()
     expect(new DOMWrapper(document.body).find('.validation-summary').exists()).toBe(false); await save(wrapper)
-    expect(new DOMWrapper(document.body).findAll('.validation-summary li')).toHaveLength(9)
+    expect(new DOMWrapper(document.body).findAll('.validation-summary li')).toHaveLength(8)
     expect(wrapper.emitted('submit')).toBeUndefined()
     expect(errorToast).toHaveBeenCalledWith({
       message: '请检查表单：请选择客户',
@@ -81,7 +82,7 @@ describe.each([[1, false], [1, true], [2, false], [2, true]] as const)('报价�
     pending.value = []
     await flushPromises(); await save(wrapper)
     expect(wrapper.emitted('submit')).toBeUndefined()
-    expect(new DOMWrapper(document.body).findAll('.validation-summary li')).toHaveLength(2)
+    expect(new DOMWrapper(document.body).findAll('.validation-summary li')).toHaveLength(1)
     expect(errorToast).toHaveBeenLastCalledWith(expect.objectContaining({ message: '请检查表单：第1行：请选择或生成产品编码' }))
     Object.assign(form.items[0], { productCode: ' P1 ', productName: ' 产品 ' })
     await nextTick()
@@ -174,4 +175,44 @@ it('附件被归属筛选隐藏时，报价清单点击显示目标并聚焦类�
   expect(document.activeElement).toBe(manager.find('[data-attachment-type-target="pending:8"] input').element)
   pending.value[0].documentType = 'DRAWING'; await nextTick()
   expect(manager.find('.am-type-error-message').exists()).toBe(false)
+})
+
+it('行内新建产品回填产品名称与草稿，不再要求手工填名称', async () => {
+  const { wrapper, form, pending } = setup()
+  form.customerId = 1; pending.value = []
+  await flushPromises()
+  const createButton = new DOMWrapper(document.body).findAll('button').find((b) => b.text() === '新建产品')
+  expect(createButton).toBeTruthy()
+  await createButton!.trigger('click')
+  await flushPromises()
+  const dialog = wrapper.findComponent({ name: 'ProductDraftDialog' })
+  expect(dialog.exists()).toBe(true)
+  expect(dialog.props('modelValue')).toBe(true)
+  dialog.vm.$emit('confirm', {
+    productCode: 'ABC-010-MEOO', productName: '', serialNo: '010',
+    panelType: 'M', panelFeature: 'E', circuitType: 'O', circuitFeature: 'O',
+    customerMaterialNo: 'CM-1', specJson: '{"width":"10"}',
+  } as any)
+  await nextTick()
+  expect(form.items[0].productId).toBeUndefined()
+  expect(form.items[0].productCode).toBe('ABC-010-MEOO')
+  expect(form.items[0].productName).toBe('ABC-010-MEOO')
+  expect(form.items[0].productDraft).toMatchObject({ productCode: 'ABC-010-MEOO', customerMaterialNo: 'CM-1' })
+  expect(form.items[0].serialNo).toBe('010')
+})
+it('选择已有产品带出档案名称并清掉新建草稿参数', async () => {
+  const { wrapper, form, pending } = setup()
+  form.customerId = 1; pending.value = []
+  Object.assign(form.items[0], { productCode: 'ABC-010-MEOO', productName: '预览', productDraft: { productCode: 'ABC-010-MEOO' } })
+  await flushPromises()
+  // ProductSelector 在表格内：直接对其触发 change，验证回填口径
+  const productSelectors = wrapper.findAllComponents({ name: 'ProductSelector' })
+  const ps = productSelectors.find((c) => c.props('valueType') === 'productCode')
+  expect(ps).toBeTruthy()
+  ps!.vm.$emit('change', 'P1', { productId: 20, productCode: 'P1', productName: '已有产品', customerMaterialNo: 'CM-9', specJson: '{"w":1}' })
+  await nextTick()
+  expect(form.items[0].productId).toBe(20)
+  expect(form.items[0].productCode).toBe('P1')
+  expect(form.items[0].productName).toBe('已有产品')
+  expect(form.items[0].productDraft).toBeUndefined()
 })

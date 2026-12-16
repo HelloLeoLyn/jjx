@@ -365,6 +365,11 @@ public class QuotationServiceImpl implements IQuotationService {
         for (SalesQuotationItem item : quotation.getItems()) {
             // 交期以「预计交期」为唯一真源：天数由 预计交期 − 报价日期 推算，客户端传值一律忽略（dev-20261028-016）
             item.setDeliveryDays(deliveryDays(quotation.getQuotationDate(), item.getEstimatedDeliveryDate()));
+            if (item.getProductId() == null && item.getProductDraft() != null) {
+                // 行内新建产品：编码是预览号，保存时统一分配真实号并复用产品管理新增入口建档（dev-20261216-035）。
+                if (item.getProductName() == null || item.getProductName().isBlank()) item.setProductName(item.getProductCode());
+                continue;
+            }
             if (item.getProductId() == null && item.getProductCode() != null && !item.getProductCode().isBlank()) {
                 Product matched = productMapper.selectOne(new LambdaQueryWrapper<Product>()
                         .eq(Product::getProductCode, item.getProductCode().trim()).last("LIMIT 1"));
@@ -413,21 +418,47 @@ public class QuotationServiceImpl implements IQuotationService {
 
     private void ensureDraftProducts(SalesQuotation quotation) {
         if (quotation.getItems() == null) return;
+        Long customerId = quotation.getCustomerId();
+        java.util.List<com.jjx.product.domain.dto.ProductDTO> drafts = new java.util.ArrayList<>();
         for (SalesQuotationItem item : quotation.getItems()) {
-            if (item.getProductId() == null && item.getProductCode() != null && !item.getProductCode().isBlank()) {
-                // 建档失败须中止整单事务，不能保存未关联产品的报价明细。
-                Long pid = productService.ensureDraftProduct(
+            if (item.getProductId() == null && item.getProductDraft() != null) {
+                // 与订单/打样共用同一草稿整理口径；编码与序号由服务端按客户结构分配。
+                drafts.add(com.jjx.product.service.ProductDraftFactory.fromForm(customerId, item.getProductDraft(),
+                        item.getProductCode(), item.getProductName(), item.getUnit(), item.getSerialNo(),
+                        item.getPanelType(), item.getPanelFeature(), item.getCircuitType(), item.getCircuitFeature()));
+            }
+        }
+        if (!drafts.isEmpty()) productService.allocateOrderDraftSerials(customerId, drafts);
+        int draftIndex = 0;
+        for (SalesQuotationItem item : quotation.getItems()) {
+            if (item.getProductId() != null) continue;
+            Long pid;
+            if (item.getProductDraft() != null) {
+                var draft = drafts.get(draftIndex++);
+                // 复用产品管理新增入口，由服务器按真实客户和结构重新生成编码。
+                pid = productService.addProduct(draft);
+                if (pid != null) item.setProductCode(draft.getProductCode());
+            } else if (item.getProductCode() != null && !item.getProductCode().isBlank()) {
+                // 兼容旧前端：只有编码时仍走轻量草稿建档入口（询价/转报价）。
+                pid = productService.ensureDraftProduct(
                         item.getProductCode(), item.getProductName(), item.getUnit(), "quotation",
-                        quotation.getCustomerId(),
+                        customerId,
                         item.getSerialNo(), item.getPanelType(), item.getPanelFeature(),
                         item.getCircuitType(), item.getCircuitFeature());
                 if (pid == null) throw new BusinessException("报价产品建档失败：" + item.getProductCode());
-                Product product = productCustomerValidator.validateBelongsToCustomer(pid, quotation.getCustomerId());
-                if (product != null && org.apache.commons.lang3.StringUtils.isNotBlank(product.getProductName())) {
-                    item.setProductName(product.getProductName());
-                }
-                item.setProductId(pid);
+            } else {
+                continue;
             }
+            if (pid == null) throw new BusinessException("报价产品建档失败：" + item.getProductCode());
+            Product product = productCustomerValidator.validateBelongsToCustomer(pid, customerId);
+            if (product != null && org.apache.commons.lang3.StringUtils.isNotBlank(product.getProductName())) {
+                item.setProductName(product.getProductName());
+            }
+            if (product != null && org.apache.commons.lang3.StringUtils.isNotBlank(product.getProductCode())) {
+                item.setProductCode(product.getProductCode());
+            }
+            item.setProductId(pid);
+            item.setProductDraft(null);
         }
     }
 

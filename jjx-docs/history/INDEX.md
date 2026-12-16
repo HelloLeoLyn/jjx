@@ -1,4 +1,4 @@
-﻿# history/ 索引（历史快照层 · 158 篇 md；总数以 `node scripts/check-docs.mjs` 输出为准，2026-09-29 校正）
+# history/ 索引（历史快照层 · 158 篇 md；总数以 `node scripts/check-docs.mjs` 输出为准，2026-09-29 校正）
 
 > ⚠️ 本页是**历史快照清单**（实施记录 / 方案 / 分析 / 核查），按日期倒序，**不保证反映当前实现**。
 > 想知道"某模块现在是什么样" → 看 `jjx-docs/modules/<模块>.md`；入口导航见 `jjx-docs/README.md`。
@@ -391,3 +391,5 @@
 | dev-20261213-010 | semi-finished-warehouse-field-spec-dev-20261213-010.md | 半成品仓与台账字段方案：半成品仓 WH03 已存在、类别=标准工序、档案按机种×工序自动建、入库节点=工单完工+停工、库位只存ID并预留框号、成本暂不核算；只出方案未改代码 |
 
 | dev-20261216-024 | confirmation-snapshot-hash-fix-dev-20261216-024.md | 确认书快照 JSON→LONGTEXT 修复哈希校验失败；迁移 531 重算历史 sha256（当前 0 行）；真实 MySQL 临时表 3 用例与定向 50 测通过 |
+
+| dev-20261216-035 | new-product-draft-unify-dev-20261216-035.md | 新建产品入口统一到销售订单的完整产品草稿弹窗：报价/打样新建走同一组件与 addProduct 建档，报价产品选择改远程搜索并去掉产品名称行必填，删除旧封装组件；询价未改 |

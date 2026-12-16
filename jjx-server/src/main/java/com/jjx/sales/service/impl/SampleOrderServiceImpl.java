@@ -1106,7 +1106,26 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
         if (items != null && !items.isEmpty()) {
             java.util.List<com.jjx.sales.domain.dto.SalesOrderProductDTO> addList = new java.util.ArrayList<>();
             for (com.jjx.sales.domain.dto.SampleOrderCreateDTO.Item it : items) {
-                if (it.getProductId() == null && it.getProductCode() != null && !it.getProductCode().isBlank()) {
+                if (it.getProductId() == null && it.getProductDraft() != null) {
+                    // 行内新建产品：与订单/报价共用同一草稿整理与建档入口（dev-20261216-035）。
+                    com.jjx.product.domain.dto.ProductDTO draft = com.jjx.product.service.ProductDraftFactory.fromForm(
+                            dto.getCustomerId(), it.getProductDraft(), it.getProductCode(), it.getProductName(),
+                            it.getUnit(), it.getSerialNo(), it.getPanelType(), it.getPanelFeature(),
+                            it.getCircuitType(), it.getCircuitFeature());
+                    productService.allocateOrderDraftSerials(dto.getCustomerId(), java.util.List.of(draft));
+                    Long pid = productService.addProduct(draft);
+                    if (pid == null) throw new BusinessException("打样产品建档失败：" + it.getProductCode());
+                    it.setProductId(pid);
+                    it.setProductCode(draft.getProductCode());
+                    com.jjx.product.domain.entity.Product product = productCustomerValidator.validateBelongsToCustomer(pid, dto.getCustomerId());
+                    if (product != null) {
+                        if (org.apache.commons.lang3.StringUtils.isNotBlank(product.getProductName())) {
+                            it.setProductName(product.getProductName());
+                        }
+                        if (it.getSpecification() == null) it.setSpecification(product.getSpecJson());
+                        if (it.getCustomerMaterialNo() == null) it.setCustomerMaterialNo(product.getCustomerMaterialNo());
+                    }
+                } else if (it.getProductId() == null && it.getProductCode() != null && !it.getProductCode().isBlank()) {
                     // 现场新建的打样产品：productId 为空时随单自动建档草稿产品（同询价/报价口径，dev-20261014-011）
                     Long pid = productService.ensureDraftProduct(it.getProductCode().trim(), it.getProductName(),
                             it.getUnit(), "sample", dto.getCustomerId(), it.getSerialNo(), it.getPanelType(),

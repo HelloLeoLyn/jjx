@@ -69,6 +69,10 @@ public class SampleOrderCreateDTO {
         private String specification;
         private String customerMaterialNo;
 
+        /** 行内新建产品的完整草稿（非表字段；保存时复用产品管理新增入口建档，dev-20261216-035） */
+        @Valid
+        private com.jjx.product.domain.dto.ProductDTO productDraft;
+
         /** 现场新建产品的编码参数（productId 为空时，后端据此自动建档写入 product.spec_json） */
         private String serialNo;
         private String panelType;

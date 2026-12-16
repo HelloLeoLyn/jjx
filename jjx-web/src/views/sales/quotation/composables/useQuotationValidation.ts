@@ -44,7 +44,6 @@ export function useQuotationValidation(form: () => any, session: () => Attachmen
         key: fieldKey(item, field), message: `第${index + 1}行：${message}`,
       })
       if (!item.productCode?.trim()) add('productCode', '请选择或生成产品编码')
-      if (!item.productName?.trim()) add('productName', '请填写产品名称')
       if (item.quantity <= 0) add('quantity', '数量必须大于0')
       if (item.unitPrice <= 0) add('unitPrice', '单价必须大于0')
       const code = (item.productCode || '').trim()
