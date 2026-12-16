@@ -1016,7 +1016,7 @@ function openTrace() {
   filmCenterStore.ui.focusProductId = String(copy.covers[0]?.productId || '')
   filmCenterStore.ui.focusCopyId = String(copy.copyId)
   detailVisible.value = false
-  go('/engineering/trace')
+  go('/film-center/trace')
 }
 
 onMounted(async () => {

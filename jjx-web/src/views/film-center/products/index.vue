@@ -630,7 +630,7 @@ function openIssue(row: any) {
   filmCenterStore.ui.pendingIssueStyleId = styleId
   filmCenterStore.ui.focusProductId = String(row.productId ?? selectedProductId.value ?? '')
   filmCenterStore.ui.focusStyleId = styleId
-  go('/engineering/copies')
+  go('/film-center/copies')
 }
 
 const drawerVisible = ref(false)
