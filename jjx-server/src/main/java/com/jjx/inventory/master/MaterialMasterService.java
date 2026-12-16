@@ -517,16 +517,33 @@ public class MaterialMasterService {
         return com.jjx.common.util.UnitCodes.ROLL.equals(policy.physicalUnit()) ? policy.priceUnit() : policy.physicalUnit();
     }
 
-    private static String ledgerUnit(MaterialMasterDTO dto, MaterialAttributeSchema schema, InventoryMaterial old,
-                                     com.jjx.inventory.measurement.MeasurementPolicy policy) {
-        // 历史账本单位始终保留；新卷材按计价量记账，退余卷时按实际面积/净重及其成本处理。
-        String unit = old != null ? old.getUnit() : policy != null
-                ? newLedgerUnit(policy)
-                : fallback(dto.getUnit(), schema.defaultUnit());
-        if (old != null && dto.getUnit() != null && !dto.getUnit().isBlank() && !dto.getUnit().equals(old.getUnit()))
-            throw new BusinessException("已有档案库存记账单位不能随计量策略变更");
-        if (policy != null) policy.validateLedgerUnit(unit);
-        return unit;
+    private String ledgerUnit(MaterialMasterDTO dto, MaterialAttributeSchema schema, InventoryMaterial old,
+                              com.jjx.inventory.measurement.MeasurementPolicy policy) {
+        if (old == null) {
+            // 新卷材按计价量记账，退余卷时按实际面积/净重及其成本处理。
+            return policy != null ? newLedgerUnit(policy) : fallback(dto.getUnit(), schema.defaultUnit());
+        }
+        if (hasLedgerData(old.getMaterialId())) {
+            // 已产生库存或流水：历史账本单位始终保留，新策略不得更换库存单位。
+            String unit = old.getUnit();
+            if (dto.getUnit() != null && !dto.getUnit().isBlank() && !dto.getUnit().equals(old.getUnit()))
+                throw new BusinessException("已有档案库存记账单位不能随计量策略变更");
+            if (policy != null) policy.validateLedgerUnit(unit);
+            return unit;
+        }
+        // dev-20261216-016（Owner 35A/36A）：刚建档、无库存无流水时允许改计量策略与库存单位。
+        // 计量策略没变时保留原记账单位（避免旧数据/只改名称时被静默换单位）；策略变了按新策略重算（同新建规则）。
+        com.jjx.inventory.measurement.MeasurementPolicy oldPolicy =
+                com.jjx.inventory.measurement.MeasurementPolicy.parse(old.getMeasurementPolicyJson());
+        if (policy != null && java.util.Objects.equals(oldPolicy, policy)) return old.getUnit();
+        return policy != null ? newLedgerUnit(policy) : fallback(dto.getUnit(), old.getUnit());
+    }
+
+    /** 是否已有账面数据（库存行或流水）：有则库存记账单位锁定。 */
+    private boolean hasLedgerData(Long materialId) {
+        return materialId != null && (masterMapper.transactionCount(materialId) > 0
+                || masterMapper.stockItemCount(materialId) > 0
+                || masterMapper.stockCount(materialId) > 0);
     }
 
     private String previewLedgerUnit(MaterialMasterDTO dto, MaterialAttributeSchema schema) {
@@ -704,6 +721,9 @@ public class MaterialMasterService {
         if (existing != null && source != com.jjx.inventory.classify.MaterialClassSource.MANUAL && Boolean.TRUE.equals(existing.getClassConfirmed()))
             throw new BusinessException("人工确认物料不能被导入覆盖");
         if (existing != null) preserveParameters(material, existing, dto);
+        if (existing != null && !java.util.Objects.equals(com.jjx.common.util.UnitCodes.normalize(existing.getUnit()),
+                com.jjx.common.util.UnitCodes.normalize(material.getUnit())))
+            validateUnitChangeReferences(existing, material.getUnit(), Boolean.TRUE.equals(dto.getSyncReferences()), operator);
         // 型号不再做唯一校验（2026-11-07 dev-20261107-003）：同型号可对应不同供应商/规格；
         // 手工保存与导入共用同一判重口径：只有各关键字段（含供应商）完全相同才拦（dev-20261107-008）。
         requireNoDuplicate(material);
@@ -799,6 +819,60 @@ public class MaterialMasterService {
             if (key.equals(duplicateKey(other)))
                 throw new BusinessException("与已有物料重复（品类/名称/材质/形态/型号/颜色/品牌/规格/单位/属性/供应商完全相同）："
                         + material.getMaterialName());
+    }
+
+    /** 无库存/流水但改库存单位时：有业务引用先拦住；仅被 BOM 引用时需显式确认后同步 BOM 行单位（数量不换算）。 */
+    void validateUnitChangeReferences(InventoryMaterial existing, String newUnit, boolean sync, String operator) {
+        long id = existing.getMaterialId();
+        String oldUnit = com.jjx.common.util.UnitCodes.normalize(existing.getUnit());
+        String target = com.jjx.common.util.UnitCodes.normalize(newUnit);
+        java.util.List<String> blocked = new java.util.ArrayList<>();
+        for (java.util.Map<String, Object> row : masterMapper.otherMaterialReferences(id)) {
+            long count = row.get("cnt") instanceof Number number ? number.longValue() : 0L;
+            if (count > 0) blocked.add(referenceLabel(String.valueOf(row.get("tableName"))) + " " + count + " 行");
+        }
+        if (!blocked.isEmpty())
+            throw new BusinessException("该物料已被以下业务引用，不能修改库存单位，请先处理：" + String.join("、", blocked));
+        java.util.List<java.util.Map<String, Object>> boms = masterMapper.bomReferences(id);
+        if (boms == null || boms.isEmpty()) return;
+        String desc = boms.stream().map(row -> "BOM #" + row.get("bomId") + " 第 " + row.get("itemId") + " 行（单位 " + row.get("unit") + "）")
+                .collect(java.util.stream.Collectors.joining("、"));
+        if (!sync)
+            throw new BusinessException("该物料被 BOM 引用（" + desc + "），修改库存单位需确认同步更新 BOM 行单位（数量不换算，请复核）；确认后重试保存");
+        for (java.util.Map<String, Object> row : boms) {
+            String bomUnit = row.get("unit") == null ? null : com.jjx.common.util.UnitCodes.normalize(String.valueOf(row.get("unit")));
+            if (!java.util.Objects.equals(bomUnit, oldUnit))
+                throw new BusinessException("BOM 第 " + row.get("itemId") + " 行单位（" + row.get("unit") + "）与物料原单位（" + existing.getUnit() + "）不一致，不能自动同步，请先人工处理");
+        }
+        masterMapper.syncBomUnits(id, target, operator);
+    }
+
+    private static String referenceLabel(String table) {
+        return switch (table) {
+            case "archive_production_quality_inspection" -> "归档质检";
+            case "ink_batch_material" -> "油墨批次原料";
+            case "inventory_alert_log" -> "库存预警日志";
+            case "inventory_inbound_item" -> "入库明细";
+            case "inventory_iqc_batch" -> "来料检验批";
+            case "inventory_iqc_disposition_order" -> "来料处置单";
+            case "inventory_iqc_quarantine" -> "来料隔离";
+            case "inventory_iqc_return_order" -> "来料退货单";
+            case "inventory_iqc_rework_order" -> "来料返工单";
+            case "inventory_iqc_scrap_order" -> "来料报废单";
+            case "inventory_outbound_item" -> "出库明细";
+            case "inventory_stocktake_item" -> "盘点明细";
+            case "inventory_transfer_item" -> "调拨明细";
+            case "order_material_reserve" -> "订单物料预留";
+            case "order_shortage_ledger" -> "缺料台账";
+            case "production_trace_log" -> "生产追溯日志";
+            case "purchase_material_inquiry" -> "采购询价";
+            case "purchase_order_item" -> "采购订单明细";
+            case "quality_lot" -> "质量批次";
+            case "quality_ncr" -> "质量NCR";
+            case "sales_order_stock_reserve" -> "销售订单预留";
+            case "sales_sample_bom" -> "样品BOM";
+            default -> table;
+        };
     }
 
     private static void preserveParameters(InventoryMaterial material, InventoryMaterial old, MaterialMasterDTO dto) {

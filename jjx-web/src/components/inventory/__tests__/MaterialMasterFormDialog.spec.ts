@@ -351,6 +351,27 @@ describe('物料一次保存与异步品类切换', () => {
     wrapper.unmount()
   })
 
+  it('改库存单位遇 BOM 引用确认后带 syncReferences 重试并提示复核数量', async () => {
+    const message = '该物料被 BOM 引用（BOM #6 第 6 行（单位 ㎡）），修改库存单位需确认同步更新 BOM 行单位（数量不换算，请复核）；确认后重试保存'
+    mocks.save.mockRejectedValueOnce(Error(message)).mockResolvedValueOnce({
+      data: { materialId: 100, materialCode: 'RM100', materialName: '测试物料' },
+    })
+    mocks.confirm.mockResolvedValue(undefined)
+    const wrapper = create()
+    await flushPromises()
+    wrapper.getComponent('[data-test="material-category"]').vm.$emit('change', 2)
+    await flushPromises()
+    await wrapper.get('[data-test="material-name"]').setValue('改单位物料')
+    await wrapper.findAll('button').find((b) => b.text() === '保存物料')!.trigger('click')
+    await flushPromises()
+    expect(mocks.confirm).toHaveBeenCalledOnce()
+    expect(mocks.save).toHaveBeenCalledTimes(2)
+    expect(mocks.save.mock.calls[1][0]).toMatchObject({ syncReferences: true })
+    expect(mocks.success).toHaveBeenCalledWith('物料保存成功；BOM 行单位已同步，数量请复核')
+    expect(wrapper.emitted('success')?.[0][0]).toMatchObject({ materialId: 100 })
+    wrapper.unmount()
+  })
+
   it('旧品类响应晚到也不会覆盖新选择', async () => {
     let resolveOld!: (value: unknown) => void
     mocks.configuration.mockImplementation((id) =>

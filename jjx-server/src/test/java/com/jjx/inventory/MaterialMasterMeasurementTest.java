@@ -16,7 +16,8 @@ class MaterialMasterMeasurementTest {
     private final ObjectMapper json = new ObjectMapper();
     private final MaterialMasterCatalog catalog = mock(MaterialMasterCatalog.class);
     private final InventoryMaterialMapper materials = mock(InventoryMaterialMapper.class);
-    private final MaterialMasterService service = new MaterialMasterService(catalog, mock(MaterialMasterMapper.class), materials, null, null, null, null, json);
+    private final MaterialMasterMapper masters = mock(MaterialMasterMapper.class);
+    private final MaterialMasterService service = new MaterialMasterService(catalog, masters, materials, null, null, null, null, json);
     private final MeasurementPolicy roll = new MeasurementPolicy("ROLL", "㎡", MeasurementPolicy.Mode.ROLL_AREA, null);
     private MaterialMasterDTO draft() {
         var dto = new MaterialMasterDTO(); dto.setCategoryId(2L); dto.setMaterialName("卷材测试");
@@ -77,14 +78,27 @@ class MaterialMasterMeasurementTest {
         var material = service.prepare(dto).material();
         assertNull(material.getMeasurementPolicyJson()); assertEquals("PCS",material.getUnit());
     }
-    @Test void editRetainsSavedPolicyInsteadOfChangedCategoryDefault() throws Exception {
+    @Test void editWithoutLedgerDataAllowsChangingPolicyAndLedgerUnit() throws Exception {
         configure(roll);
         var old = new InventoryMaterial(); old.setMaterialId(12L); old.setUnit("PCS");
         var sheet = new MeasurementPolicy("PCS","㎡",MeasurementPolicy.Mode.PIECE_AREA,null);
         old.setMeasurementPolicyJson(sheet.toJson()); when(materials.selectById(12L)).thenReturn(old);
         var dto = draft(); dto.setMaterialId(12L);
-        assertEquals(sheet,MeasurementPolicy.parse(service.prepare(dto).material().getMeasurementPolicyJson()));
+        var unchanged = service.prepare(dto).material();
+        assertEquals(sheet,MeasurementPolicy.parse(unchanged.getMeasurementPolicyJson()));
+        assertEquals("PCS", unchanged.getUnit());
         dto.setMeasurementPolicy(roll);
+        var changed = service.prepare(dto).material();
+        assertEquals(roll, MeasurementPolicy.parse(changed.getMeasurementPolicyJson()));
+        assertEquals("㎡", changed.getUnit());
+    }
+    @Test void editWithLedgerDataStillRejectsPolicyChangingLedgerUnit() throws Exception {
+        configure(roll);
+        var old = new InventoryMaterial(); old.setMaterialId(12L); old.setUnit("PCS");
+        var sheet = new MeasurementPolicy("PCS","㎡",MeasurementPolicy.Mode.PIECE_AREA,null);
+        old.setMeasurementPolicyJson(sheet.toJson()); when(materials.selectById(12L)).thenReturn(old);
+        when(masters.transactionCount(12L)).thenReturn(1L);
+        var dto = draft(); dto.setMaterialId(12L); dto.setMeasurementPolicy(roll);
         assertThrows(BusinessException.class,()->service.prepare(dto));
     }
     @Test void explicitPolicyOverridesCategoryAndRejectsIncompatibleMode() throws Exception {

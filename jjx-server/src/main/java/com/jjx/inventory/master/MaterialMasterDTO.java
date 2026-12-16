@@ -64,4 +64,6 @@ public class MaterialMasterDTO {
     private Integer shelfLife;
     private Integer expiryAlertDays;
     private List<Long> tagIds;
+    /** 改库存单位前显式确认：同步更新 BOM 行单位字段（数量不换算，需人工复核）。 */
+    private Boolean syncReferences;
 }

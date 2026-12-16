@@ -1414,14 +1414,32 @@ async function save() {
       fromBom: props.fromBom === true,
     }
     delete payload.attributeJson.thickness_mm
-    const response = props.scope
-      ? await materialMasterApi.save(payload, props.scope)
-      : await materialMasterApi.save(payload)
+    let response
+    let syncedReferences = false
+    try {
+      response = props.scope
+        ? await materialMasterApi.save(payload, props.scope)
+        : await materialMasterApi.save(payload)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (!message.includes('需确认同步更新 BOM 行单位')) throw error
+      await ElMessageBox.confirm(message, '修改库存单位确认', {
+        confirmButtonText: '同步更新引用并保存',
+        cancelButtonText: '取消',
+        type: 'warning',
+      })
+      const synced = { ...payload, syncReferences: true }
+      syncedReferences = true
+      response = props.scope
+        ? await materialMasterApi.save(synced, props.scope)
+        : await materialMasterApi.save(synced)
+    }
     if (!response.data?.materialId) throw Error('保存响应缺少物料信息')
-    ElMessage.success('物料保存成功')
+    ElMessage.success('物料保存成功' + (syncedReferences ? '；BOM 行单位已同步，数量请复核' : ''))
     visible.value = false
     emit('success', response.data)
   } catch (error) {
+    if (error === 'cancel') return
     ElMessage.error(error instanceof Error ? error.message : '物料保存失败')
   } finally {
     saving.value = false
