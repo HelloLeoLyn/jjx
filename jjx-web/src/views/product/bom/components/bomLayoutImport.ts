@@ -182,9 +182,8 @@ export function productBomItemsFromLayout(drafts: BomLayoutDraft[]): Engineering
   })
 }
 
-/** 仅在用户显式另存时传给独立生产BOM窗口；本卡只承接0或1条子料。 */
+/** 用户显式另存时传给独立生产BOM窗口；组合材料的子料按顺序全部成为投入行。 */
 export function manufacturingItemsFromLayout(materials: BomLayoutMaterial[]): EngineeringBomItem[] {
-  if (materials.length > 1) throw new Error('多条子料的生产BOM口径待确定，本次仅支持0或1条子料')
   return materials.map((material, index) => {
     if (material.searchPending) throw new Error('子料搜索尚未确认，请先选择候选物料或取消修改')
     if (material.widthMm != null) positive(material.widthMm, '宽度', 2)

@@ -587,7 +587,7 @@ describe('导入父行采用已有方案后仍可进入生产BOM', () => {
   const addDraft = (state: any, row: any) => {
     state.layoutMaterialDrafts = { [String(row.itemId)]: [{ materialName: '原料', widthMm: 100, pitchMm: 50, pcsPerPitch: 1 }] }
   }
-  it('暂不支持另存的多子料草稿不阻断打开已有方案，也不丢弃导入数据', async () => {
+  it('多子料草稿全部进入生产BOM弹窗，不阻断已有方案且不丢弃导入数据', async () => {
     const { state } = await editingForm()
     const row = state.formData.items[0]
     row.subBomId = 124
@@ -596,7 +596,8 @@ describe('导入父行采用已有方案后仍可进入生产BOM', () => {
     state.handleManufacturing(row)
     expect(state.manufacturingVisible).toBe(true)
     expect(state.manufacturingSubBomId).toBe(124)
-    expect(state.manufacturingDraftError).toContain('多条子料')
+    expect(state.manufacturingDraftError).toBe('')
+    expect(state.manufacturingDraftItems).toHaveLength(2)
     expect(state.layoutMaterialDrafts[String(row.itemId)]).toHaveLength(2)
     expect(mocks.editEngineeringBom).not.toHaveBeenCalled()
   })

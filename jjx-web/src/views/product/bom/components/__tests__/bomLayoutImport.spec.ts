@@ -140,12 +140,17 @@ describe('040 方案B：保留解析，父行保存与子料草稿分离', () =>
     expect(consumptionInputError(child)).toBe('')
   })
 
-  it('0条子料仍可保存父行；多条草稿保留但本次不能另存制造BOM', () => {
+  it('0条子料仍可保存父行；多条子料按顺序全部进入制造BOM草稿', () => {
     const drafts = parseBomLayoutRows(sample)
     drafts[0].materials = []
     expect(productBomItemsFromLayout(drafts)).toHaveLength(5)
     expect(manufacturingItemsFromLayout([])).toEqual([])
-    expect(() => manufacturingItemsFromLayout(drafts[1].materials)).toThrow('0或1条')
+    const items = manufacturingItemsFromLayout(drafts[1].materials)
+    expect(items).toHaveLength(2)
+    expect(items.map((item) => item.materialName)).toEqual(
+      drafts[1].materials.map((material) => material.materialName)
+    )
+    expect(items.every((item) => !item.parentMaterialId)).toBe(true)
     expect(drafts[1].materials).toHaveLength(2)
   })
 
