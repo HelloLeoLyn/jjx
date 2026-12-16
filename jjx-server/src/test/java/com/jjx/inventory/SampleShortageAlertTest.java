@@ -207,7 +207,7 @@ class SampleShortageAlertTest {
         assertEquals(1, active());
     }
 
-    @Test void makeSampleMaterialExpandsToPurchasedComponent() {
+    @Test void makeSampleMaterialKeepsOriginalAlertAndCarriesWholeBomGroup() {
         source();
         sample.setSampleQty(1);
         bom(7L, 2, 1988L, "1", "2", "0.5");
@@ -217,8 +217,6 @@ class SampleShortageAlertTest {
         var m1989 = new InventoryMaterial();
         m1989.setMaterialId(1989L); m1989.setMaterialCode("RM000002"); m1989.setMaterialName("PET200"); m1989.setUnit("㎡");
         when(materialMapper.selectById(1989L)).thenReturn(m1989);
-        var stock = new InventoryStock(); stock.setAvailableQuantity(BigDecimal.ZERO);
-        when(stockMapper.selectByMaterialId(1989L)).thenReturn(stock);
         var bom4 = new EngineeringBom();
         bom4.setBomId(4L); bom4.setBomCode("RM000001-MFG"); bom4.setVersion("V1.0"); bom4.setBomVersion("V1.0");
         bom4.setOutputType("MATERIAL"); bom4.setOutputId(1988L); bom4.setApproveStatus(3); bom4.setIsCurrent(false);
@@ -230,11 +228,58 @@ class SampleShortageAlertTest {
         service.checkSampleShortage(7L);
         assertEquals(1, active());
         var alert = jdbc.queryForMap("SELECT * FROM inventory_alert_log WHERE order_no='SP7' AND alert_type='sample_shortage' AND status=0");
-        assertEquals(1989L, ((Number) alert.get("material_id")).longValue());
-        assertEquals("RM000002", alert.get("material_code"));
-        assertEquals("建议补货 0.008", alert.get("suggestion"));
-        assertTrue(alert.get("alert_message").toString().contains("原需求物料[RM000001]"));
-        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_alert_log WHERE material_id=1988", Integer.class));
+        assertEquals(1988L, ((Number) alert.get("material_id")).longValue());
+        assertEquals("RM000001", alert.get("material_code"));
+        assertEquals("建议补货 0.5", alert.get("suggestion"));
+        String message = alert.get("alert_message").toString();
+        assertTrue(message.contains("BOM组"));
+        assertTrue(message.contains("RM000002 0.008㎡"));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_alert_log WHERE material_id=1989", Integer.class));
+    }
+
+    @Test void makeSampleMaterialPendingKeepsOriginalAlert() {
+        source();
+        sample.setSampleQty(1);
+        bom(7L, 2, 1988L, "1", "2", "0.5");
+        var m1988 = new InventoryMaterial();
+        m1988.setMaterialId(1988L); m1988.setMaterialCode("RM000001"); m1988.setMaterialName("PET200"); m1988.setUnit("PCS");
+        when(materialMapper.selectById(1988L)).thenReturn(m1988);
+        var bom4 = new EngineeringBom();
+        bom4.setBomId(4L); bom4.setBomCode("RM000001-MFG"); bom4.setVersion("V1.0");
+        bom4.setOutputType("MATERIAL"); bom4.setOutputId(1988L); bom4.setApproveStatus(1);
+        when(bomMapper.selectList(any())).thenReturn(List.of(bom4));
+        service.checkSampleShortage(7L);
+        assertEquals(1, active());
+        var alert = jdbc.queryForMap("SELECT * FROM inventory_alert_log WHERE order_no='SP7' AND alert_type='sample_shortage' AND status=0");
+        assertEquals(1988L, ((Number) alert.get("material_id")).longValue());
+        assertEquals("建议补货 0.5", alert.get("suggestion"));
+        String message = alert.get("alert_message").toString();
+        assertTrue(message.contains("待确认"));
+        assertTrue(message.contains("缺 BOM"));
+    }
+
+    @Test void makeSampleMaterialAmbiguousBomKeepsOriginalAlert() {
+        source();
+        sample.setSampleQty(1);
+        bom(7L, 2, 1988L, "1", "2", "0.5");
+        var m1988 = new InventoryMaterial();
+        m1988.setMaterialId(1988L); m1988.setMaterialCode("RM000001"); m1988.setMaterialName("PET200"); m1988.setUnit("PCS");
+        when(materialMapper.selectById(1988L)).thenReturn(m1988);
+        var a = new EngineeringBom();
+        a.setBomId(4L); a.setBomCode("RM000001-MFG-A"); a.setVersion("V1.0");
+        a.setOutputType("MATERIAL"); a.setOutputId(1988L); a.setApproveStatus(3); a.setIsCurrent(false);
+        var b = new EngineeringBom();
+        b.setBomId(5L); b.setBomCode("RM000001-MFG-B"); b.setVersion("V1.0");
+        b.setOutputType("MATERIAL"); b.setOutputId(1988L); b.setApproveStatus(3); b.setIsCurrent(false);
+        when(bomMapper.selectList(any())).thenReturn(List.of(a, b));
+        service.checkSampleShortage(7L);
+        assertEquals(1, active());
+        var alert = jdbc.queryForMap("SELECT * FROM inventory_alert_log WHERE order_no='SP7' AND alert_type='sample_shortage' AND status=0");
+        assertEquals(1988L, ((Number) alert.get("material_id")).longValue());
+        assertEquals("建议补货 0.5", alert.get("suggestion"));
+        String message = alert.get("alert_message").toString();
+        assertTrue(message.contains("待确认"));
+        assertTrue(message.contains("多个有效"));
     }
 
     @Test void emptyCurrentBomInvalidatesPreviousAlertsWithoutNewOnes() {

@@ -133,14 +133,7 @@ class InventoryAlertPurchaseSuggestionsTest {
         assertEquals("多单汇总缺料，建议补货", row.get("reason"));
         assertEquals(1.25, row.get("suggestQuantity"));
     }
-    @Test void sampleShortageSuggestionCarriesBomRelationWithoutReplacingAlertMaterial() {
-        var order = new SalesOrder(); order.setOrderId(7L); order.setOrderNo("SP7");
-        when(orderMapper.selectOne(any())).thenReturn(order);
-        var sample = new SalesSampleOrder(); sample.setOrderId(7L); sample.setSampleRound(1); sample.setSampleQty(1);
-        when(sampleOrderMapper.selectByOrderId(7L)).thenReturn(sample);
-        var row = new SalesSampleBom(); row.setOrderId(7L); row.setRoundNo(1); row.setMaterialId(1988L);
-        row.setBaseQty(BigDecimal.ONE); row.setModuleQty(new BigDecimal("2")); row.setQuantity(new BigDecimal("0.5"));
-        when(sampleBomMapper.selectList(any())).thenReturn(List.of(row));
+    @Test void sampleShortageSuggestionKeepsOriginalDemandAndCarriesWholeBomGroup() {
         var source = new InventoryMaterial(); source.setMaterialId(1988L); source.setMaterialCode("RM000001");
         source.setMaterialName("PET200"); source.setSpecification("200*80mm"); source.setUnit("PCS");
         when(materialMapper.selectById(1988L)).thenReturn(source);
@@ -155,21 +148,28 @@ class InventoryAlertPurchaseSuggestionsTest {
         child.setMaterialCode("RM000002"); child.setMaterialName("PET200"); child.setUnit("㎡");
         child.setQuantity(new BigDecimal("0.016")); child.setSourceType("buy");
         when(bomItemMapper.selectList(any())).thenReturn(List.of(child));
-        seed(1, 1989, "RM000002", "sample_shortage", "SP7", 0, "建议补货 0.008");
+        seed(1, 1988, "RM000001", "sample_shortage", "SP7", 0, "建议补货 0.5");
         var rows = service.generatePurchaseSuggestions();
         assertEquals(1, rows.size());
         var suggestion = rows.get(0);
-        assertEquals("RM000002", suggestion.get("materialCode"));
+        assertEquals("RM000001", suggestion.get("materialCode"));
+        assertEquals(0.5, suggestion.get("suggestQuantity"));
         var relation = (java.util.Map<String, Object>) suggestion.get("materialRelation");
         assertNotNull(relation);
         assertEquals("OK", relation.get("status"));
         assertEquals(1988L, relation.get("sourceMaterialId"));
         assertEquals("RM000001", relation.get("sourceMaterialCode"));
         assertEquals(0, new BigDecimal("0.5").compareTo((BigDecimal) relation.get("sourceQuantity")));
-        assertEquals(1989L, relation.get("purchaseMaterialId"));
-        assertEquals("V1.0", relation.get("bomVersion"));
+        var leaves = (java.util.List<java.util.Map<String, Object>>) relation.get("leaves");
+        assertEquals(1, leaves.size());
+        var leaf = leaves.get(0);
+        assertEquals(1989L, ((Number) leaf.get("materialId")).longValue());
+        assertEquals("RM000002", leaf.get("materialCode"));
+        assertEquals(0, new BigDecimal("0.008").compareTo((BigDecimal) leaf.get("quantity")));
+        assertEquals(0, new BigDecimal("0.016").compareTo((BigDecimal) leaf.get("unitQuantity")));
+        assertEquals("1 PCS = 0.016 ㎡", leaf.get("conversionText"));
+        assertTrue(String.valueOf(leaf.get("bomChainText")).contains("RM000001-MFG V1.0"));
         assertEquals("已批准", relation.get("bomApproveStatusLabel"));
-        assertEquals(0, new BigDecimal("0.016").compareTo((BigDecimal) relation.get("conversionQuantity")));
     }
 
     @ParameterizedTest @ValueSource(ints = {3, 10})

@@ -120,4 +120,91 @@ class BomMaterialDemandServiceTest {
         var parent=shared();when(items.selectList(any())).thenReturn(List.of(parent));var d=service.newDemand(true);
         d.add(List.of(parent),bd("3"));assertThrows(BusinessException.class,d::requireComplete);assertTrue(d.rounded().isEmpty());
     }
+
+    EngineeringBom bom(long id, long outputId, String code, String version, boolean current) {
+        var bom = new EngineeringBom();
+        bom.setBomId(id); bom.setBomCode(code); bom.setVersion(version); bom.setBomVersion(version);
+        bom.setOutputType("MATERIAL"); bom.setOutputId(outputId); bom.setApproveStatus(ProductEnums.BomStatus.APPROVED.getValue());
+        bom.setIsCurrent(current);
+        return bom;
+    }
+    EngineeringBomItem row(long itemId, long bomId, long materialId, String unit, String qty, String sourceType) {
+        var row = new EngineeringBomItem();
+        row.setItemId(itemId); row.setBomId(bomId); row.setMaterialId(materialId);
+        row.setMaterialCode("RM" + materialId); row.setMaterialName("材料" + materialId);
+        row.setUnit(unit); row.setQuantity(bd(qty)); row.setSourceType(sourceType);
+        return row;
+    }
+    @Test void expansionReturnsWholeGroupWithChainsAcrossThreeLevelsAndMultipleLeaves() {
+        var m1 = material(1, "PCS"); m1.setMaterialCode("RM1");
+        var m2 = material(2, "PCS"); m2.setMaterialCode("RM2");
+        var m3 = material(3, "㎡"); m3.setMaterialCode("RM3");
+        var m4 = material(4, "PCS"); m4.setMaterialCode("RM4");
+        var m5 = material(5, "PCS"); m5.setMaterialCode("RM5");
+        var top = bom(10, 1, "RM1-MFG", "V1", true);
+        var mid = bom(20, 2, "RM2-MFG", "V2", true);
+        when(boms.selectById(10L)).thenReturn(top);
+        when(boms.selectById(20L)).thenReturn(mid);
+        when(boms.selectList(any())).thenReturn(List.of(top));
+        var make = row(1, 10, 2, "PCS", "2", "make"); make.setSubBomId(20L);
+        var topBuy = row(2, 10, 5, "PCS", "3", "buy");
+        var leafA = row(3, 20, 3, "㎡", "0.5", "buy");
+        var leafB = row(4, 20, 4, "PCS", "4", "buy");
+        when(items.selectList(any())).thenReturn(List.of(make, topBuy), List.of(leafA, leafB));
+        var expansion = service.expandMaterial(1L, bd("1"));
+        assertEquals(BomMaterialDemandService.ExpansionStatus.OK, expansion.status());
+        assertEquals(3, expansion.leaves().size());
+        var three = expansion.leaves().stream().filter(l -> l.materialId() == 3L).findFirst().orElseThrow();
+        eq("1", three.quantity());
+        eq("1", three.unitQuantity());
+        assertTrue(three.conversionText().contains("1 PCS = 1 ㎡"));
+        assertEquals(2, three.bomChain().size());
+        assertTrue(three.bomChainTexts().get(0).contains("RM1-MFG V1"));
+        assertTrue(three.bomChainTexts().get(0).contains("RM2-MFG V2"));
+        var four = expansion.leaves().stream().filter(l -> l.materialId() == 4L).findFirst().orElseThrow();
+        eq("8", four.quantity());
+        var five = expansion.leaves().stream().filter(l -> l.materialId() == 5L).findFirst().orElseThrow();
+        eq("3", five.quantity());
+        assertEquals(1, five.bomChain().size());
+    }
+    @Test void intermediateAmbiguousBomMakesWholeGroupPending() {
+        material(1, "PCS"); material(2, "PCS");
+        var top = bom(10, 1, "RM1-MFG", "V1", true);
+        var a = bom(20, 2, "RM2-MFG-A", "V1", false);
+        var b = bom(21, 2, "RM2-MFG-B", "V1", false);
+        when(boms.selectById(20L)).thenReturn(a);
+        when(boms.selectList(any())).thenReturn(List.of(top), List.of(a, b));
+        var make = row(1, 10, 2, "PCS", "1", "make"); make.setSubBomId(20L);
+        when(items.selectList(any())).thenReturn(List.of(make));
+        var expansion = service.expandMaterial(1L, bd("1"));
+        assertEquals(BomMaterialDemandService.ExpansionStatus.PENDING, expansion.status());
+        assertTrue(expansion.leaves().isEmpty());
+        assertTrue(expansion.message().contains("多个有效版本"));
+    }
+    @Test void intermediateMissingBomMakesWholeGroupPending() {
+        material(1, "PCS"); material(2, "PCS");
+        var top = bom(10, 1, "RM1-MFG", "V1", true);
+        when(boms.selectList(any())).thenReturn(List.of(top));
+        var make = row(1, 10, 2, "PCS", "1", "make");
+        when(items.selectList(any())).thenReturn(List.of(make));
+        var expansion = service.expandMaterial(1L, bd("1"));
+        assertEquals(BomMaterialDemandService.ExpansionStatus.PENDING, expansion.status());
+        assertTrue(expansion.leaves().isEmpty());
+        assertTrue(expansion.message().contains("缺 BOM"));
+    }
+    @Test void cycleMakesWholeGroupPending() {
+        material(1, "PCS"); material(2, "PCS");
+        var top = bom(10, 1, "RM1-MFG", "V1", true);
+        var mid = bom(20, 2, "RM2-MFG", "V1", true);
+        when(boms.selectById(10L)).thenReturn(top);
+        when(boms.selectById(20L)).thenReturn(mid);
+        when(boms.selectList(any())).thenReturn(List.of(top), List.of(mid), List.of(top));
+        var toMid = row(1, 10, 2, "PCS", "1", "make"); toMid.setSubBomId(20L);
+        var back = row(2, 20, 1, "PCS", "1", "make"); back.setSubBomId(10L);
+        when(items.selectList(any())).thenReturn(List.of(toMid), List.of(back));
+        var expansion = service.expandMaterial(1L, bd("1"));
+        assertEquals(BomMaterialDemandService.ExpansionStatus.PENDING, expansion.status());
+        assertTrue(expansion.leaves().isEmpty());
+        assertTrue(expansion.message().contains("循环"));
+    }
 }

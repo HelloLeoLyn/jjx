@@ -34,6 +34,8 @@ class PurchasePlanSchemeTest {
         source.setSupplierId(3L); source.setSupplierName("原主要供应商");
         var supplier = new PurchaseSupplier(); supplier.setSupplierId(16L); supplier.setSupplierName("本次供应商乙"); supplier.setStatus(StatusEnum.NORMAL.getCode());
         when(suppliers.selectById(16L)).thenReturn(supplier);
+        var supplier17 = new PurchaseSupplier(); supplier17.setSupplierId(17L); supplier17.setSupplierName("本次供应商丙"); supplier17.setStatus(StatusEnum.NORMAL.getCode());
+        when(suppliers.selectById(17L)).thenReturn(supplier17);
     }
     InventoryMaterial material(long id, String width, String length) {
         var m = new InventoryMaterial(); m.setMaterialId(id); m.setMaterialCode("M" + id); m.setMaterialName("物料" + id);
@@ -163,5 +165,101 @@ class PurchasePlanSchemeTest {
         assertEquals(PurchasePlanSchemeStatus.NEEDS_CONFIRMATION, r.status());
         assertNull(r.coveredQuantity()); assertNull(r.remainingQuantity());
         assertTrue(r.message().contains("不能生成替代采购单"));
+    }
+
+    InventoryMaterial source1988() {
+        var m = new InventoryMaterial();
+        m.setMaterialId(1988L); m.setMaterialCode("RM000001"); m.setMaterialName("PET200");
+        m.setSpecification("200*80mm"); m.setUnit("PCS"); m.setStatus(StatusEnum.NORMAL.getCode());
+        when(materials.selectById(1988L)).thenReturn(m);
+        return m;
+    }
+    com.jjx.engineering.domain.entity.EngineeringBom twoLeafBom() {
+        var bom = new com.jjx.engineering.domain.entity.EngineeringBom();
+        bom.setBomId(4L); bom.setBomCode("RM000001-MFG"); bom.setVersion("V1.0"); bom.setBomVersion("V1.0");
+        bom.setOutputType("MATERIAL"); bom.setOutputId(1988L); bom.setApproveStatus(3); bom.setIsCurrent(false);
+        when(bomMapper.selectList(any())).thenReturn(java.util.List.of(bom));
+        var one = new com.jjx.engineering.domain.entity.EngineeringBomItem();
+        one.setItemId(4L); one.setBomId(4L); one.setMaterialId(1989L); one.setMaterialCode("RM000002");
+        one.setMaterialName("PET200"); one.setUnit("㎡"); one.setQuantity(new BigDecimal("0.016")); one.setSourceType("buy");
+        var two = new com.jjx.engineering.domain.entity.EngineeringBomItem();
+        two.setItemId(5L); two.setBomId(4L); two.setMaterialId(1990L); two.setMaterialCode("RM000003");
+        two.setMaterialName("PET200"); two.setUnit("PCS"); two.setQuantity(new BigDecimal("2")); two.setSourceType("buy");
+        when(bomItemMapper.selectList(any())).thenReturn(java.util.List.of(one, two));
+        return bom;
+    }
+    PurchaseOrderItemDTO groupItem(long materialId, String unit, String qty) {
+        var item = new PurchaseOrderItemDTO();
+        item.setMaterialId(materialId); item.setPurchaseUnit(unit); item.setPurchaseQuantity(new BigDecimal(qty));
+        item.setPriceUnit(unit); item.setUnitPrice(new BigDecimal("10")); item.setTaxRate(new BigDecimal("13"));
+        return item;
+    }
+    PurchasePlanEntryService.SchemeRequest groupRequest(java.util.List<PurchasePlanEntryService.SchemeItem> items) {
+        return new PurchasePlanEntryService.SchemeRequest(1988L, new BigDecimal("0.5"), null,
+                LocalDate.of(2026,12,20), LocalDate.of(2026,12,21), null, "group", items);
+    }
+    @Test void bomGroupRequiresAndPricesAllLeavesWithoutOriginalMaterial() {
+        source1988();
+        twoLeafBom();
+        material(1989L, "200", "200").setMaterialCode("RM000003");
+        var leafOneMaterial = materials.selectById(1989L);
+        leafOneMaterial.setMaterialCode("RM000002"); leafOneMaterial.setMaterialName("PET200");
+        leafOneMaterial.setSpecification("200mm"); leafOneMaterial.setUnit("㎡");
+        var leafTwoMaterial = material(1990L, "200", "200");
+        leafTwoMaterial.setMaterialCode("RM000003"); leafTwoMaterial.setMaterialName("PET200");
+        leafTwoMaterial.setUnit("PCS");
+        var r = service.scheme(groupRequest(java.util.List.of(
+                new PurchasePlanEntryService.SchemeItem(16L, groupItem(1989L, "㎡", "0.008")),
+                new PurchasePlanEntryService.SchemeItem(17L, groupItem(1990L, "PCS", "1")))));
+        assertEquals(PurchasePlanSchemeStatus.READY, r.status());
+        eq("0.5", r.coveredQuantity());
+        eq("0", r.remainingQuantity());
+        assertEquals(2, r.items().size());
+        assertEquals(java.util.Set.of(1989L, 1990L), r.items().stream()
+                .map(i -> i.item().getMaterialId()).collect(java.util.stream.Collectors.toSet()));
+        assertTrue(r.items().stream().noneMatch(i -> Long.valueOf(1988L).equals(i.item().getMaterialId())));
+        assertEquals("本次供应商乙", r.items().get(0).supplierName());
+        assertEquals("本次供应商丙", r.items().get(1).supplierName());
+        var relation = r.materialRelation();
+        assertEquals("OK", relation.get("status"));
+        var leaves = (java.util.List<java.util.Map<String, Object>>) relation.get("leaves");
+        assertEquals(2, leaves.size());
+        assertTrue(r.message().contains("按母规格"));
+        assertTrue(r.message().contains("2 个叶物料"));
+    }
+    @Test void bomGroupWithMissingLeafStaysPending() {
+        source1988();
+        twoLeafBom();
+        var missingOne = material(1989L, "200", "200");
+        missingOne.setMaterialCode("RM000002"); missingOne.setUnit("㎡");
+        var missingTwo = material(1990L, "200", "200");
+        missingTwo.setMaterialCode("RM000003"); missingTwo.setUnit("PCS");
+        var r = service.scheme(groupRequest(java.util.List.of(
+                new PurchasePlanEntryService.SchemeItem(16L, groupItem(1989L, "㎡", "0.008")))));
+        assertEquals(PurchasePlanSchemeStatus.NEEDS_CONFIRMATION, r.status());
+        assertNull(r.coveredQuantity());
+        assertNull(r.remainingQuantity());
+        assertTrue(r.message().contains("整组"));
+    }
+    @Test void bomGroupCannotMixOriginalMaterialAndSelfModeHasOnlyOriginal() {
+        source1988();
+        twoLeafBom();
+        var m1989 = material(1989L, "200", "200"); m1989.setMaterialCode("RM000002"); m1989.setUnit("㎡");
+        var m1990 = material(1990L, "200", "200"); m1990.setMaterialCode("RM000003"); m1990.setUnit("PCS");
+        var mixed = service.scheme(groupRequest(java.util.List.of(
+                new PurchasePlanEntryService.SchemeItem(16L, groupItem(1988L, "PCS", "0.5")),
+                new PurchasePlanEntryService.SchemeItem(16L, groupItem(1989L, "㎡", "0.008")),
+                new PurchasePlanEntryService.SchemeItem(16L, groupItem(1990L, "PCS", "1")))));
+        assertEquals(PurchasePlanSchemeStatus.NEEDS_CONFIRMATION, mixed.status());
+        assertTrue(mixed.message().contains("不能同时采购原需求物料"));
+
+        var self = service.scheme(new PurchasePlanEntryService.SchemeRequest(1988L, new BigDecimal("1"), 16L,
+                LocalDate.of(2026,12,20), LocalDate.of(2026,12,21), groupItem(1988L, "PCS", "1"), "self", null));
+        assertEquals(PurchasePlanSchemeStatus.READY, self.status());
+        assertEquals(1, self.items().size());
+        assertEquals(1988L, self.items().get(0).item().getMaterialId());
+        assertTrue(self.items().stream().noneMatch(i -> Long.valueOf(1989L).equals(i.item().getMaterialId())));
+        eq("1", self.coveredQuantity());
+        eq("0", self.remainingQuantity());
     }
 }

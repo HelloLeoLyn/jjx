@@ -44,6 +44,49 @@
     <el-card shadow="never" class="table-card">
       <el-table :data="planRows" row-key="key" border @selection-change="handleSelectionChange">
         <el-table-column type="selection" width="45" :selectable="() => !busy" />
+        <el-table-column type="expand" width="42">
+          <template #default="{ row }">
+            <div v-if="row.materialRelation?.leaves?.length" class="bom-group-detail">
+              <div class="group-title">
+                BOM 组：{{ row.materialRelation.sourceMaterialCode }}
+                {{ row.materialRelation.sourceMaterialName }}
+              </div>
+              <el-table :data="groupDetailRows(row)" border size="small">
+                <el-table-column label="叶物料" min-width="190">
+                  <template #default="{ row: leafRow }">
+                    <strong>{{ leafRow.materialCode }}</strong> · {{ leafRow.materialName }}
+                    <div>
+                      <small>{{ leafRow.specification || '—' }}</small>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="BOM 链 / 版本" min-width="190">
+                  <template #default="{ row: leafRow }">
+                    <span class="bom-relation">{{ leafChainText(leafRow) }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="数量 / 单位 / 换算" min-width="190">
+                  <template #default="{ row: leafRow }">
+                    <div>{{ quantityLabel(leafRow.quantity, leafRow.unit) }}</div>
+                    <small>{{ leafRow.conversionText || '—' }}</small>
+                  </template>
+                </el-table-column>
+                <el-table-column label="采购安排" min-width="210">
+                  <template #default="{ row: leafRow }">
+                    <template v-if="leafRow.purchase">
+                      {{ leafRow.purchase.supplierName || '未指定供应商' }} ·
+                      {{ quantityLabel(leafRow.purchase.purchaseQuantity, leafRow.purchase.purchaseUnit) }}
+                      <div>
+                        <small>{{ leafRow.purchase.message || '' }}</small>
+                      </div>
+                    </template>
+                    <small v-else>尚未进入采购方案</small>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </div>
+          </template>
+        </el-table-column>
         <el-table-column label="物料 / 品名" min-width="210">
           <template #default="{ row }"
             ><strong>{{ row.supplierMaterialName || row.materialName }}</strong>
@@ -82,11 +125,9 @@
               >{{ PurchasePlanSchemeStatusEnum.getLabel(schemeStatus(row)) }}</el-tag
             >
             <template v-if="row.procurement">
+              <div>{{ procurementSummary(row) }}</div>
               <div>
-                {{ purchaseItem(row).materialCode }} · {{ entrySpecification(purchaseItem(row)) }}
-              </div>
-              <div>
-                {{ row.supplierName || '未指定供应商' }} ·
+                {{ procurementSupplierText(row) }} ·
                 {{ row.procurement.expectedDeliveryDate || '到货日期未定' }}
               </div>
               <small>{{ row.procurement.message }}</small>
@@ -228,24 +269,104 @@
             @change="onMaterialChange"
           />
         </el-form-item>
-        <el-form-item v-if="sourcePlan" label="本次采购物料">
+        <el-form-item v-if="sourcePlan" label="本次采购方案">
           <el-radio-group
             v-model="purchaseMode"
             :disabled="draftLoading || adding"
             @change="onPurchaseModeChange"
           >
-            <el-radio-button value="child"
-              >按子规格（本料）{{ sourceMaterialCode }}</el-radio-button
-            >
-            <el-radio-button value="parent" :disabled="!canPurchaseParent">
-              按母规格（BOM 展开）{{ parentMaterialLabel }}
+            <el-radio-button value="self">本料 {{ sourceMaterialCode }}</el-radio-button>
+            <el-radio-button value="group" :disabled="!canPurchaseGroup">
+              BOM 组（{{ groupLeafCount }} 个叶物料）
             </el-radio-button>
           </el-radio-group>
           <div v-if="materialRelationHint" class="relation-hint">
             {{ materialRelationHint }}
           </div>
         </el-form-item>
+        <template v-if="purchaseMode === 'group'">
+          <el-alert
+            title="BOM 组默认整组采购；本料与 BOM 组二选一，未选中的一侧不会生成采购单。"
+            type="info"
+            :closable="false"
+          />
+          <el-table
+            v-if="draftGroupItems.length"
+            :data="draftGroupItems"
+            border
+            size="small"
+            class="group-table"
+          >
+            <el-table-column label="叶物料" min-width="210">
+              <template #default="{ row: item }">
+                <strong>{{ item.materialCode }}</strong> · {{ item.materialName }}
+                <div>
+                  <small>{{ item.materialSpec || '—' }}</small>
+                </div>
+                <div class="bom-relation">{{ leafChainText(item.leaf) }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="数量 / 单位 / 换算" min-width="200">
+              <template #default="{ row: item }">
+                <div>{{ quantityLabel(item.leaf?.quantity, item.leaf?.unit) }}</div>
+                <small>{{ item.leaf?.conversionText || '—' }}</small>
+              </template>
+            </el-table-column>
+            <el-table-column label="本次供应商" min-width="210">
+              <template #default="{ row: item }">
+                <SupplierSelector
+                  :model-value="item.supplierId"
+                  :selected-name="item.supplierName"
+                  remote
+                  @change="selectGroupSupplier(item, $event)"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="计划采购量" min-width="200">
+              <template #default="{ row: item }">
+                <el-input-number
+                  v-model="item.purchaseQuantity"
+                  :min="0"
+                  :precision="4"
+                  :controls="false"
+                  aria-label="BOM组计划采购数量"
+                  @change="calculateDraft"
+                />
+                <el-select
+                  v-model="item.purchaseUnit"
+                  style="width: 90px; margin-left: 6px"
+                  aria-label="BOM组计划采购单位"
+                  @change="calculateDraft"
+                >
+                  <el-option
+                    v-for="u in groupItemUnits(item)"
+                    :key="u.value"
+                    :label="u.label"
+                    :value="u.value"
+                  />
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column label="折合基本数量 / 试算" min-width="160" align="right">
+              <template #default="{ row: item }">
+                <div>
+                  {{ item.pricingError ? '待确认' : quantityLabel(item.quantity, item.unit) }}
+                </div>
+                <small>{{ item.message || item.pricingError }}</small>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-alert
+            v-if="draftPreview?.message"
+            :title="draftPreview.message"
+            :type="
+              draftPreview.status === PurchasePlanSchemeStatusEnum.READY.value ? 'info' : 'warning'
+            "
+            :closable="false"
+          />
+        </template>
         <template v-if="draft && !draftLoading">
+          <template v-if="purchaseMode !== 'group'">
           <el-form-item label="本次供应商" required>
             <SupplierSelector
               :model-value="draft.supplierId"
@@ -385,6 +506,7 @@
             >{{ draftPricing ? '试算中…' : entryNumber(draft.quotedAmount ?? draft.amount) }}（税额
             {{ draftPricing ? '—' : entryNumber(draft.taxAmount) }}）</el-form-item
           >
+          </template>
           <el-form-item v-if="!editingKey" label="需求日期"
             ><el-date-picker
               v-model="draft.needDate"
@@ -480,8 +602,8 @@
             <span :class="{ 'missing-supplier': row.missingSupplier }">{{ row.supplierName }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="物料数" width="80" align="center">
-          <template #default="{ row }">{{ row.rows.length }}</template>
+        <el-table-column label="采购明细数" width="100" align="center">
+          <template #default="{ row }">{{ row.items.length }}</template>
         </el-table-column>
         <el-table-column label="合计数量" min-width="170" align="right">
           <template #default="{ row }">{{ groupQtyLabel(row) }}</template>
@@ -556,10 +678,13 @@ import type {
   SavedPurchaseOrder,
   PlanSchemePreview,
   PlanPurchaseItem,
+  PlanProcurementItem,
   PlanMaterialRelation,
+  PlanBomStep,
+  PlanBomLeaf,
 } from '@/api/purchase/planEntry'
-import { groupPlanRows, groupQtyLabel } from './groupPlanRows'
-import type { PlanGroup } from './groupPlanRows'
+import { groupPlanRows, groupQtyLabel, planProcurementItems } from './groupPlanRows'
+import type { PlanGroup, PlanGroupItem } from './groupPlanRows'
 import { entryNumber, entrySpecification } from '@/api/purchase/orderEntry'
 import type { PurchaseUnitOption } from '@/api/purchase/orderEntry'
 import { alertApi } from '@/api/inventory/alert'
@@ -584,8 +709,9 @@ const loadingSuggestions = ref(false),
 const addMaterialId = ref<number | null>(null),
   selectedMaterial = ref<InventoryMaterial>()
 const sourcePlan = ref<PlanRow>()
-const purchaseMode = ref<string>('child')
+const purchaseMode = ref<'self' | 'group'>('self')
 const draftPreview = ref<PlanSchemePreview>()
+const draftGroupItems = ref<PlanProcurementItem[]>([])
 const expectedDeliveryDate = ref('')
 const validatingPlan = ref(false)
 const draft = ref<PlanRow>(),
@@ -613,7 +739,7 @@ let disposed = false,
   draftEpoch = 0,
   pricingVersion = 0,
   nextKey = 0
-let orderSources: PlanRow[] = []
+let orderItems: PlanGroupItem[] = []
 const contextVersions = new WeakMap<PlanRow, number>()
 const busy = computed(
   () => orderVisible.value || linking.value || !!pendingAlert.value || validatingPlan.value
@@ -633,15 +759,27 @@ const needsPieceBasis = computed(
 )
 function relationText(rel?: PlanMaterialRelation): string {
   if (!rel) return ''
-  if (rel.status === PlanMaterialRelationStatusEnum.MISSING_BOM.value) return '缺 BOM' + (rel.message ? '：' + rel.message : '')
-  if (rel.status === PlanMaterialRelationStatusEnum.AMBIGUOUS.value) return rel.message || '多个需求来源，保持待确认'
+  if (rel.status === PlanMaterialRelationStatusEnum.MISSING_BOM.value)
+    return '缺 BOM' + (rel.message ? '：' + rel.message : '')
+  if (rel.status === PlanMaterialRelationStatusEnum.AMBIGUOUS.value)
+    return rel.message || '多个有效 BOM 版本，保持待确认'
+  if (rel.status === PlanMaterialRelationStatusEnum.CYCLE.value)
+    return rel.message || 'BOM 循环引用，保持待确认'
   if (rel.status !== PlanMaterialRelationStatusEnum.OK.value) return ''
   const qty = (value?: number | null, unit?: string | null) =>
     value == null ? '' : ` ${entryNumber(value)} ${unitLabel(unit || '')}`
   const source = `${rel.sourceMaterialCode || ''}${rel.sourceMaterialName ? ' ' + rel.sourceMaterialName : ''}${qty(rel.sourceQuantity, rel.sourceUnit)}`
   const bom = `BOM ${rel.bomVersion || '—'}（${rel.bomApproveStatusLabel || '—'}）`
-  const target = `${rel.purchaseMaterialCode || ''}${rel.purchaseMaterialName ? ' ' + rel.purchaseMaterialName : ''}${qty(rel.purchaseQuantity, rel.purchaseUnit)}`
-  return `${source.trim()} ← ${bom} ← ${target.trim()}${rel.conversionText ? '（' + rel.conversionText + '）' : ''}`
+  const leaves = (rel.leaves || []).map(
+    (leaf) =>
+      `${leaf.materialCode || ''}${leaf.materialName ? ' ' + leaf.materialName : ''}${qty(leaf.quantity, leaf.unit)}` +
+      (leaf.conversionText ? `（${leaf.conversionText}）` : '')
+  )
+  const target = leaves.length
+    ? leaves.join('；')
+    : `${rel.purchaseMaterialCode || ''}${rel.purchaseMaterialName ? ' ' + rel.purchaseMaterialName : ''}${qty(rel.purchaseQuantity, rel.purchaseUnit)}`
+  const legacyConversion = leaves.length ? '' : rel.conversionText ? '（' + rel.conversionText + '）' : ''
+  return `${source.trim()} ← ${bom} ← ${target}${legacyConversion}`
 }
 const sourceRelation = computed(() => sourcePlan.value?.materialRelation)
 const sourceMaterialCode = computed(
@@ -656,14 +794,16 @@ const sourceMaterialSpec = computed(
 const sourceDemandUnit = computed(
   () => sourceRelation.value?.sourceUnit || sourcePlan.value?.demandUnit || sourcePlan.value?.unit
 )
-const canPurchaseParent = computed(
+const canPurchaseGroup = computed(
   () =>
     !!sourceRelation.value &&
     sourceRelation.value.status === PlanMaterialRelationStatusEnum.OK.value &&
-    sourceRelation.value.purchaseMaterialId != null
+    (sourceRelation.value.leaves?.length || 0) > 0
 )
+const canPurchaseParent = canPurchaseGroup
+const groupLeafCount = computed(() => sourceRelation.value?.leaves?.length || 0)
 const parentMaterialLabel = computed(() =>
-  canPurchaseParent.value ? sourceRelation.value?.purchaseMaterialCode || '' : '· 缺 BOM'
+  canPurchaseGroup.value ? `${groupLeafCount.value} 个叶物料` : '· 缺 BOM'
 )
 const materialRelationHint = computed(() => relationText(sourceRelation.value))
 const draftRelation = computed(
@@ -705,8 +845,102 @@ function baseRow(m: any): PlanRow {
     sourceAlertIds: [],
   }
 }
+function leafChainText(value?: { bomChainText?: string | null; bomChain?: PlanBomStep[] } | null): string {
+  if (!value) return '—'
+  if (value.bomChainText) return value.bomChainText
+  const text = (value.bomChain || [])
+    .map(
+      (step) =>
+        `${step.bomCode || 'BOM' + (step.bomId ?? '')}${step.bomVersion ? ' ' + step.bomVersion : ''}`
+    )
+    .join(' → ')
+  return text || '—'
+}
+function groupDetailRows(row: PlanRow) {
+  const leaves = row.materialRelation?.leaves || []
+  const items = row.procurement?.mode === 'group' ? row.procurement.items || [] : []
+  return leaves.map((leaf) => ({
+    ...leaf,
+    purchase: items.find((item) => item.materialId === leaf.materialId),
+  }))
+}
+function groupItemUnits(item: PlanProcurementItem) {
+  const allowed = item.allowedUnits || []
+  const matched = units.value.filter((unit) => allowed.includes(unit.value))
+  if (matched.length) return matched
+  const fallback = units.value.find((unit) => unit.value === item.unit)
+  return fallback ? [fallback] : item.unit ? [{ value: item.unit, label: item.unit }] : []
+}
+function rowPurchaseMode(row: PlanRow): 'self' | 'group' {
+  if (row.procurement?.mode) return row.procurement.mode
+  if (row.purchaseMode) return row.purchaseMode
+  const relation = row.materialRelation
+  return relation?.status === PlanMaterialRelationStatusEnum.OK.value &&
+    (relation.leaves?.length || 0) > 0 &&
+    relation.sourceMaterialId === row.materialId
+    ? 'group'
+    : 'self'
+}
+function makeGroupItem(source: PlanRow, leaf: PlanBomLeaf, previous?: PlanProcurementItem): PlanProcurementItem {
+  if (previous) return { ...clone(previous), leaf }
+  const row = baseRow({
+    materialId: leaf.materialId,
+    materialCode: leaf.materialCode,
+    materialName: leaf.materialName,
+    materialSpec: leaf.specification,
+    unit: leaf.unit,
+    supplierId: leaf.supplierId ?? undefined,
+    supplierName: leaf.supplierName || '',
+  })
+  return {
+    ...row,
+    key: `${source.key || 'draft'}-leaf-${leaf.materialId}`,
+    materialId: leaf.materialId!,
+    materialCode: leaf.materialCode || '',
+    materialName: leaf.materialName || '',
+    materialSpec: leaf.specification || '',
+    unit: leaf.unit || '',
+    purchaseUnit: leaf.unit || '',
+    priceUnit: leaf.unit || '',
+    purchaseQuantity: Number(leaf.quantity ?? 0),
+    quantity: Number(leaf.quantity ?? 0),
+    supplierId: leaf.supplierId ?? undefined,
+    supplierName: leaf.supplierName || '',
+    reason: source.reason,
+    priority: source.priority,
+    sourceAlertIds: [...source.sourceAlertIds],
+    needDate: source.needDate,
+    purchaseRemark: source.purchaseRemark,
+    leaf,
+  } as PlanProcurementItem
+}
+function buildGroupItems(source: PlanRow, existing?: PlanProcurementItem[]): PlanProcurementItem[] {
+  const relation = source.materialRelation
+  if (!relation || relation.status !== PlanMaterialRelationStatusEnum.OK.value || !relation.leaves?.length)
+    return []
+  const byId = new Map((existing || []).map((item) => [item.materialId, item]))
+  return relation.leaves.map((leaf) => makeGroupItem(source, leaf, byId.get(leaf.materialId)))
+}
+
 function purchaseItem(row: PlanRow): PlanPurchaseItem {
   return row.procurement?.purchase || row
+}
+function procurementSummary(row: PlanRow): string {
+  if (row.procurement?.mode === 'group') {
+    const items = row.procurement.items || []
+    return `BOM 组 ${items.length} 项：${items.map((item) => item.materialCode).join('、')}`
+  }
+  const item = purchaseItem(row)
+  return `${item.materialCode} · ${entrySpecification(item)}`
+}
+function procurementSupplierText(row: PlanRow): string {
+  if (row.procurement?.mode === 'group') {
+    const names = [
+      ...new Set((row.procurement.items || []).map((item) => item.supplierName || '未指定供应商')),
+    ]
+    return names.join('、') || '未指定供应商'
+  }
+  return row.supplierName || '未指定供应商'
 }
 function schemeStatus(row: PlanRow) {
   return row.procurement?.status || PurchasePlanSchemeStatusEnum.UNARRANGED.value
@@ -714,7 +948,12 @@ function schemeStatus(row: PlanRow) {
 function groupReady(group: PlanGroup) {
   return (
     !group.missingSupplier &&
-    group.rows.every((row) => schemeStatus(row) === PurchasePlanSchemeStatusEnum.READY.value)
+    group.items.length > 0 &&
+    group.items.every(
+      ({ row, item }) =>
+        schemeStatus(row) === PurchasePlanSchemeStatusEnum.READY.value &&
+        (!item.status || item.status === PurchasePlanSchemeStatusEnum.READY.value)
+    )
   )
 }
 function clone<T>(value: T): T {
@@ -725,7 +964,11 @@ function schemeSource(source: PlanRow) {
   if (
     relation &&
     relation.sourceMaterialId != null &&
-    (relation.status === PlanMaterialRelationStatusEnum.OK.value || relation.status === PlanMaterialRelationStatusEnum.MISSING_BOM.value)
+    relation.sourceMaterialId === source.materialId &&
+    (relation.status === PlanMaterialRelationStatusEnum.OK.value ||
+      relation.status === PlanMaterialRelationStatusEnum.MISSING_BOM.value ||
+      relation.status === PlanMaterialRelationStatusEnum.AMBIGUOUS.value ||
+      relation.status === PlanMaterialRelationStatusEnum.CYCLE.value)
   ) {
     return {
       sourceMaterialId: relation.sourceMaterialId,
@@ -742,7 +985,20 @@ function schemeRequest(source: PlanRow, item: PlanPurchaseItem, delivery?: strin
     supplierId: item.supplierId,
     needDate: source.needDate || undefined,
     expectedDeliveryDate: delivery || undefined,
+    purchaseMode: 'self',
     item: { ...item },
+  }
+}
+function groupSchemeRequest(source: PlanRow, items: PlanProcurementItem[], delivery?: string) {
+  const scheme = schemeSource(source)
+  return {
+    sourceMaterialId: scheme.sourceMaterialId,
+    demandQuantity: scheme.demandQuantity,
+    supplierId: items[0]?.supplierId,
+    needDate: source.needDate || undefined,
+    expectedDeliveryDate: delivery || undefined,
+    purchaseMode: 'group',
+    groupItems: items.map((item) => ({ supplierId: item.supplierId, item: { ...item } })),
   }
 }
 function applyScheme(
@@ -757,20 +1013,95 @@ function applyScheme(
     supplierName: preview.supplierName || item.supplierName,
   }
   const relation = preview.materialRelation || source.materialRelation
+  const selfItem: PlanProcurementItem = {
+    ...(purchase as PlanProcurementItem),
+    status: preview.status,
+    message: preview.message,
+    leaf: undefined,
+  }
   return {
     ...source,
     ...(relation ? { materialRelation: relation } : {}),
+    purchaseMode: 'self',
     supplierId: purchase.supplierId,
     supplierName: purchase.supplierName,
     priority: item.priority,
     procurement: {
       purchase,
+      items: [selfItem],
       status: preview.status,
       expectedDeliveryDate: delivery || undefined,
       coveredQuantity: preview.coveredQuantity,
       remainingQuantity: preview.remainingQuantity,
       message: preview.message,
       materialRelation: relation,
+      mode: 'self',
+    },
+  }
+}
+function applyGroupPreviewItems(items: PlanProcurementItem[], preview: PlanSchemePreview) {
+  const previewItems = preview.items || []
+  for (const item of items) {
+    const hit = previewItems.find((p) => Number(p.item?.materialId) === Number(item.materialId))
+    if (!hit) {
+      item.status = preview.status
+      item.message = preview.message
+      continue
+    }
+    Object.assign(item, hit.item, {
+      supplierId: hit.supplierId ?? item.supplierId,
+      supplierName: hit.supplierName || item.supplierName,
+      status: hit.status,
+      message: hit.message || preview.message,
+      pricingError: '',
+    })
+  }
+}
+function applyGroupScheme(
+  source: PlanRow,
+  items: PlanProcurementItem[],
+  preview: PlanSchemePreview,
+  delivery?: string
+): PlanRow {
+  const previewItems = preview.items || []
+  const merged = items.map((item) => {
+    const hit = previewItems.find((p) => Number(p.item?.materialId) === Number(item.materialId))
+    if (!hit)
+      return {
+        ...clone(item),
+        status: preview.status,
+        message: preview.message,
+      }
+    return {
+      ...clone(item),
+      ...hit.item,
+      key: item.key,
+      supplierId: hit.supplierId ?? item.supplierId,
+      supplierName: hit.supplierName || item.supplierName,
+      status: hit.status,
+      message: hit.message || preview.message,
+      leaf: item.leaf,
+      ordered: item.ordered,
+      linkedOrderNo: item.linkedOrderNo,
+    }
+  })
+  const relation = preview.materialRelation || source.materialRelation
+  const first = merged[0] as PlanPurchaseItem | undefined
+  return {
+    ...source,
+    ...(relation ? { materialRelation: relation } : {}),
+    purchaseMode: 'group',
+    priority: source.priority,
+    procurement: {
+      purchase: first || (source as PlanPurchaseItem),
+      items: merged,
+      status: preview.status,
+      expectedDeliveryDate: delivery || undefined,
+      coveredQuantity: preview.coveredQuantity,
+      remainingQuantity: preview.remainingQuantity,
+      message: preview.message,
+      materialRelation: relation,
+      mode: 'group',
     },
   }
 }
@@ -778,6 +1109,11 @@ function selectSchemeSupplier(supplier: PurchaseSupplier | null) {
   if (!draft.value) return
   draft.value.supplierId = supplier?.supplierId
   draft.value.supplierName = supplier?.supplierName || ''
+  void calculateDraft()
+}
+function selectGroupSupplier(item: PlanProcurementItem, supplier: PurchaseSupplier | null) {
+  item.supplierId = supplier?.supplierId
+  item.supplierName = supplier?.supplierName || ''
   void calculateDraft()
 }
 watch(
@@ -875,11 +1211,14 @@ async function loadSuggestions() {
       const qty = s.suggestQuantity == null ? null : Number(s.suggestQuantity)
       const row = baseRow(s)
       const relation = s.materialRelation as PlanMaterialRelation | undefined
-      const sourceQty =
-        relation?.status === PlanMaterialRelationStatusEnum.OK.value && relation.sourceQuantity != null
-          ? Number(relation.sourceQuantity)
-          : qty
+      const sourceQty = relation?.sourceQuantity != null ? Number(relation.sourceQuantity) : qty
       if (relation) row.materialRelation = relation
+      row.purchaseMode =
+        relation?.status === PlanMaterialRelationStatusEnum.OK.value &&
+        (relation.leaves?.length || 0) > 0 &&
+        relation.sourceMaterialId === Number(s.materialId)
+          ? 'group'
+          : 'self'
       Object.assign(row, {
         demandQuantity: sourceQty,
         demandUnit: relation?.sourceUnit || undefined,
@@ -911,21 +1250,30 @@ function invalidateDraft() {
   draftLoading.value = false
   draftPricing.value = false
   draftPreview.value = undefined
-  purchaseMode.value = 'child'
+  draftGroupItems.value = []
+  purchaseMode.value = 'self'
 }
 async function onPurchaseModeChange(mode: string | number | boolean | undefined) {
   const source = sourcePlan.value
   if (!source) return
-  const selected = mode === 'parent' ? 'parent' : 'child'
-  const relation = source.materialRelation
-  const target =
-    selected === 'parent'
-      ? relation?.purchaseMaterialId
-      : relation?.sourceMaterialId ?? source.materialId
+  const selected = mode === 'group' ? 'group' : 'self'
+  purchaseMode.value = selected
+  draftPreview.value = undefined
+  if (selected === 'group') {
+    draftGroupItems.value = []
+    if (!draft.value) draft.value = clone({ ...source, procurement: undefined })
+    await ensureGroupDraft(
+      source,
+      source.procurement?.mode === 'group' ? source.procurement.items : undefined
+    )
+    return
+  }
+  draftGroupItems.value = []
+  const target = source.materialRelation?.sourceMaterialId ?? source.materialId
   if (target == null) return
   await selectMaterial(Number(target), true)
   if (!draft.value) return
-  const quantity = selected === 'parent' ? relation?.purchaseQuantity : relation?.sourceQuantity
+  const quantity = source.materialRelation?.sourceQuantity ?? source.demandQuantity
   if (quantity != null) {
     draft.value.purchaseQuantity = Number(quantity)
     draft.value.quantity = Number(quantity)
@@ -940,7 +1288,8 @@ function openAdd() {
   addMaterialId.value = null
   draft.value = undefined
   draftError.value = ''
-  purchaseMode.value = 'child'
+  purchaseMode.value = 'self'
+  draftGroupItems.value = []
   showAddMaterial.value = true
 }
 async function selectMaterial(id: number | null, preserveSource = false) {
@@ -972,12 +1321,26 @@ async function selectMaterial(id: number | null, preserveSource = false) {
           purchaseRemark: from.purchaseRemark,
         })
     }
+    row.materialId = Number(id)
     draft.value = row
     const activeDraft = draft.value
     if (!editingKey.value && !preserveSource) sourcePlan.value = clone(row)
-    if (!preserveSource) purchaseMode.value = 'child'
+    if (!preserveSource) {
+      const relation = sourcePlan.value?.materialRelation
+      purchaseMode.value =
+        relation?.status === PlanMaterialRelationStatusEnum.OK.value &&
+        (relation.leaves?.length || 0) > 0 &&
+        relation.sourceMaterialId === sourcePlan.value?.materialId &&
+        sourcePlan.value?.demandQuantity != null
+          ? 'group'
+          : 'self'
+    }
     await loadReferencePrices([activeDraft])
     if (epoch !== draftEpoch || draft.value !== activeDraft) return
+    if (purchaseMode.value === 'group' && sourcePlan.value) {
+      await ensureGroupDraft(sourcePlan.value)
+      return
+    }
     await calculateDraft()
   } catch (e: any) {
     if (epoch === draftEpoch) draftError.value = e?.message || '物料与库存读取失败，请重试'
@@ -998,20 +1361,86 @@ function onMaterialChange(id: number | null, material: InventoryMaterial | null)
   selectedMaterial.value = material || undefined
   void selectMaterial(id)
 }
+async function loadGroupItemContexts(
+  items: PlanProcurementItem[],
+  demandQuantity: number | null | undefined,
+  epoch: number
+) {
+  await Promise.all(
+    items.map(async (item) => {
+      try {
+        if (item.materialId == null) return
+        const r = await getPlanMaterial(item.materialId, demandQuantity)
+        if (disposed || epoch !== draftEpoch) return
+        const d = r.data
+        Object.assign(item, {
+          materialCode: d.materialCode ?? item.materialCode,
+          materialName: d.materialName ?? item.materialName,
+          supplierMaterialName: d.supplierMaterialName ?? item.supplierMaterialName,
+          materialSpec: d.materialSpec ?? item.materialSpec,
+          unit: d.unit ?? item.unit,
+          allowedUnits: d.allowedUnits,
+          archiveWidthMm: d.archiveWidthMm ?? item.archiveWidthMm,
+          archiveLengthMm: d.archiveLengthMm ?? item.archiveLengthMm,
+          currentStock: d.currentStock,
+          availableStock: d.availableStock,
+          inTransit: d.inTransit,
+        })
+        if (!item.purchaseUnit) item.purchaseUnit = item.unit
+        if (!item.priceUnit) item.priceUnit = item.unit
+        if (!item.supplierId && d.supplierId) {
+          item.supplierId = d.supplierId
+          item.supplierName = d.supplierName
+        }
+      } catch {
+        // 叶物料档案/库存读取失败不丢弃整组，方案试算会继续返回待确认。
+      }
+    })
+  )
+}
+async function ensureGroupDraft(source: PlanRow, existing?: PlanProcurementItem[]) {
+  const items = buildGroupItems(source, existing)
+  draftGroupItems.value = items
+  if (!items.length) return
+  const epoch = draftEpoch
+  await loadGroupItemContexts(items, source.demandQuantity, epoch)
+  if (disposed || epoch !== draftEpoch || !showAddMaterial.value) return
+  await loadReferencePrices(items)
+  if (disposed || epoch !== draftEpoch || !showAddMaterial.value) return
+  await calculateDraft()
+}
 async function openEdit(row: PlanRow) {
   invalidateDraft()
   editingKey.value = row.key
   sourcePlan.value = clone(row)
-  const purchase = purchaseItem(row)
+  const mode = rowPurchaseMode(row)
+  purchaseMode.value = mode
   expectedDeliveryDate.value = row.procurement?.expectedDeliveryDate || row.needDate || ''
-  addMaterialId.value = purchase.materialId!
   draftError.value = ''
-  draft.value = clone({ ...purchase, procurement: undefined })
   showAddMaterial.value = true
-  // 库存/档案重新读取；编辑时不丢弃草稿，也不让旧余额伪装成最新余额。
   const epoch = ++draftEpoch
   draftLoading.value = true
   try {
+    if (mode === 'group') {
+      addMaterialId.value = row.materialId!
+      draft.value = clone({ ...row, procurement: undefined })
+      draftGroupItems.value = buildGroupItems(
+        row,
+        row.procurement?.mode === 'group' ? row.procurement.items : undefined
+      )
+      if (draftGroupItems.value.length) {
+        await loadGroupItemContexts(draftGroupItems.value, row.demandQuantity, epoch)
+        if (epoch !== draftEpoch || disposed || !showAddMaterial.value) return
+        await loadReferencePrices(draftGroupItems.value)
+        if (epoch !== draftEpoch || disposed || !showAddMaterial.value) return
+        await calculateDraft()
+      }
+      return
+    }
+    const purchase = purchaseItem(row)
+    addMaterialId.value = purchase.materialId!
+    draft.value = clone({ ...purchase, procurement: undefined })
+    // 库存/档案重新读取；编辑时不丢弃草稿，也不让旧余额伪装成最新余额。
     const r = await getPlanMaterial(purchase.materialId!, row.demandQuantity)
     if (epoch !== draftEpoch || disposed || !showAddMaterial.value) return
     Object.assign(draft.value!, {
@@ -1031,14 +1460,7 @@ async function openEdit(row: PlanRow) {
       draft.value!.materialRelation = loadedRelation
       if (sourcePlan.value) sourcePlan.value.materialRelation = loadedRelation
     }
-    const relation = sourcePlan.value?.materialRelation
-    purchaseMode.value =
-      relation?.status === PlanMaterialRelationStatusEnum.OK.value &&
-      relation.purchaseMaterialId != null &&
-      relation.purchaseMaterialId !== relation.sourceMaterialId &&
-      purchase.materialId === relation.purchaseMaterialId
-        ? 'parent'
-        : 'child'
+    purchaseMode.value = 'self'
     await calculateDraft()
   } catch {
     if (epoch === draftEpoch) {
@@ -1052,9 +1474,36 @@ async function openEdit(row: PlanRow) {
   }
 }
 async function calculateDraft(): Promise<boolean> {
-  const row = draft.value,
-    epoch = draftEpoch,
+  const epoch = draftEpoch,
     v = ++pricingVersion
+  if (purchaseMode.value === 'group') {
+    const source = sourcePlan.value
+    if (!source) return false
+    draftPreview.value = undefined
+    draftPricing.value = true
+    try {
+      const items = draftGroupItems.value
+      if (!items.length) return false
+      const r = await previewPlanScheme(
+        groupSchemeRequest(source, items, expectedDeliveryDate.value)
+      )
+      if (
+        disposed ||
+        epoch !== draftEpoch ||
+        v !== pricingVersion ||
+        !showAddMaterial.value
+      )
+        return false
+      applyGroupPreviewItems(items, r.data)
+      draftPreview.value = r.data
+      return true
+    } catch {
+      return false
+    } finally {
+      if (epoch === draftEpoch && v === pricingVersion) draftPricing.value = false
+    }
+  }
+  const row = draft.value
   if (!row) return false
   draftPreview.value = undefined
   row.pricingError = ''
@@ -1106,9 +1555,8 @@ async function confirmAddMaterial() {
       ElMessage.warning(draftPreview.value.message)
       return
     }
-    const actual = clone(draft.value)
     const origin = clone(sourcePlan.value)
-    if (!editingKey.value) origin.needDate = actual.needDate
+    if (!editingKey.value) origin.needDate = draft.value.needDate ?? origin.needDate
     const duplicate = planRows.value.find(
       (r) => r.materialId === origin.materialId && r.key !== editingKey.value
     )
@@ -1117,12 +1565,34 @@ async function confirmAddMaterial() {
       return
     }
     const index = planRows.value.findIndex((r) => r.key === editingKey.value)
-    const row = applyScheme(
-      index >= 0 ? planRows.value[index] : origin,
-      actual,
-      draftPreview.value,
-      expectedDeliveryDate.value
-    )
+    let row: PlanRow
+    if (purchaseMode.value === 'group') {
+      const items = clone(draftGroupItems.value).map((item) => ({
+        ...item,
+        needDate: draft.value!.needDate ?? item.needDate,
+        priority: draft.value!.priority,
+        purchaseRemark: draft.value!.purchaseRemark,
+      }))
+      const groupSource = {
+        ...(index >= 0 ? planRows.value[index] : origin),
+        needDate: draft.value.needDate ?? origin.needDate,
+        priority: draft.value.priority,
+        purchaseRemark: draft.value.purchaseRemark,
+      }
+      row = applyGroupScheme(
+        groupSource,
+        items,
+        draftPreview.value,
+        expectedDeliveryDate.value
+      )
+    } else {
+      row = applyScheme(
+        index >= 0 ? planRows.value[index] : origin,
+        clone(draft.value),
+        draftPreview.value,
+        expectedDeliveryDate.value
+      )
+    }
     if (index >= 0) {
       planRows.value.splice(index, 1, row)
       selectedRows.value = selectedRows.value.map((r) => (r.key === row.key ? row : r))
@@ -1200,21 +1670,43 @@ async function validateRows(rows: PlanRow[]): Promise<boolean> {
   try {
     for (const row of rows) {
       try {
-        const candidate = purchaseItem(row)
-        const response = await previewPlanScheme(
-          schemeRequest(row, candidate, row.procurement?.expectedDeliveryDate)
-        )
-        if (!planRows.value.includes(row)) {
-          ready = false
-          continue
+        const mode = rowPurchaseMode(row)
+        if (mode === 'group') {
+          const items =
+            row.procurement?.mode === 'group' && row.procurement.items?.length
+              ? row.procurement.items
+              : buildGroupItems(row)
+          const response = await previewPlanScheme(
+            groupSchemeRequest(row, items, row.procurement?.expectedDeliveryDate)
+          )
+          if (!planRows.value.includes(row)) {
+            ready = false
+            continue
+          }
+          const next = applyGroupScheme(
+            row,
+            items,
+            response.data,
+            row.procurement?.expectedDeliveryDate
+          )
+          Object.assign(row, next)
+        } else {
+          const candidate = purchaseItem(row)
+          const response = await previewPlanScheme(
+            schemeRequest(row, candidate, row.procurement?.expectedDeliveryDate)
+          )
+          if (!planRows.value.includes(row)) {
+            ready = false
+            continue
+          }
+          const next = applyScheme(
+            row,
+            candidate,
+            response.data,
+            row.procurement?.expectedDeliveryDate
+          )
+          Object.assign(row, next)
         }
-        const next = applyScheme(
-          row,
-          candidate,
-          response.data,
-          row.procurement?.expectedDeliveryDate
-        )
-        Object.assign(row, next)
         if (schemeStatus(row) !== PurchasePlanSchemeStatusEnum.READY.value) ready = false
       } catch (e: any) {
         ready = false
@@ -1263,8 +1755,8 @@ function buildSeed(group: PlanGroup): PlanOrderSeed {
     supplierName: group.supplierName,
     expectedDeliveryDate: dates[0],
     urgentFlag: group.urgent,
-    items: group.rows.map((row) => {
-      const actual = purchaseItem(row)
+    items: group.items.map(({ row, item }) => {
+      const actual = item
       const relation = row.materialRelation
       const demandCode = relation?.sourceMaterialCode || row.materialCode
       const demandSpec = relation?.sourceMaterialSpec || row.materialSpec || ''
@@ -1285,7 +1777,6 @@ function buildSeed(group: PlanGroup): PlanOrderSeed {
     }),
   }
 }
-
 async function startGroup(group: PlanGroup) {
   if (validatingPlan.value || linking.value || pendingAlert.value) return
   if (!group.supplierId || group.missingSupplier) {
@@ -1297,16 +1788,19 @@ async function startGroup(group: PlanGroup) {
     orderQueue.value = []
     return
   }
-  orderSources = group.rows.map((row) => JSON.parse(JSON.stringify(row)))
-  currentGroup.value = group
-  orderSeed.value = buildSeed({
-    ...group,
-    supplierName: group.rows[0]?.supplierName || group.supplierName,
-  })
+  const freshGroups = groupPlanRows(group.rows)
+  const freshGroup = freshGroups.find((g) => g.supplierId === group.supplierId) || group
+  if (!groupReady(freshGroup)) {
+    ElMessage.warning('本组采购方案未通过校核，请返回采购方案处理后重试')
+    orderQueue.value = []
+    return
+  }
+  orderItems = freshGroup.items
+  currentGroup.value = freshGroup
+  orderSeed.value = buildSeed(freshGroup)
   showConfirmDialog.value = false
   orderVisible.value = true
 }
-
 /** 全部生成：按分组顺序串行开单，保存一张再开下一张。 */
 function generateAllGroups() {
   const queue = confirmGroups.value.filter(groupReady)
@@ -1322,35 +1816,47 @@ async function handleOrderSaved(saved?: SavedPurchaseOrder) {
     ElMessage.warning('订单已保存，但未取得关联信息，请核对采购订单')
     return
   }
-  const covered = orderSources.filter((source) => {
-    const actual = purchaseItem(source)
-    const item = saved.items.find((i) => i.materialId === actual.materialId)
-    if (!item) return false
-    if (item.unit && actual.unit && item.unit !== actual.unit) return false
-    if (!(Number(item.quantity) >= Number(actual.quantity || 0))) return false
-    const relation = source.materialRelation
-    if (relation?.status === PlanMaterialRelationStatusEnum.OK.value) {
-      return (
-        source.procurement?.remainingQuantity != null &&
-        Number(source.procurement.remainingQuantity) <= 0
-      )
-    }
-    return actual.materialId === source.materialId && item.unit === source.unit
-  })
-  const coveredKeys = new Set(covered.map((r) => r.key))
+  const savedItems = saved.items || []
+  const touchedKeys = new Set(orderItems.map((source) => source.row.key))
   for (const row of planRows.value)
-    if (orderSources.some((s) => s.key === row.key)) row.linkedOrderNo = saved.orderNo
+    if (touchedKeys.has(row.key)) row.linkedOrderNo = saved.orderNo
+  for (const source of orderItems) {
+    const item = source.item
+    const savedItem = savedItems.find((i) => i.materialId === item.materialId)
+    const currentRow = planRows.value.find((r) => r.key === source.row.key)
+    if (!savedItem || !currentRow) continue
+    if (savedItem.unit && item.unit && savedItem.unit !== item.unit) continue
+    if (!(Number(savedItem.quantity) >= Number(item.quantity || 0))) continue
+    const currentItems = planProcurementItems(currentRow)
+    const target =
+      currentItems.find((i) => i.key === item.key) ||
+      currentItems.find((i) => i.materialId === item.materialId)
+    if (target) {
+      target.ordered = true
+      target.linkedOrderNo = saved.orderNo
+    }
+  }
+  const coveredRows: PlanRow[] = []
+  for (const row of planRows.value) {
+    if (!touchedKeys.has(row.key)) continue
+    const items = planProcurementItems(row)
+    const allOrdered = items.length > 0 && items.every((item) => item.ordered)
+    const remaining = row.procurement?.remainingQuantity
+    const coverageDone = remaining == null ? allOrdered : Number(remaining) <= 0
+    if (allOrdered && coverageDone) coveredRows.push(row)
+  }
+  const coveredKeys = new Set(coveredRows.map((r) => r.key))
   planRows.value = planRows.value.filter((r) => !coveredKeys.has(r.key))
   selectedRows.value = []
-  const alertIds = [...new Set(covered.flatMap((r) => r.sourceAlertIds))]
-  if (covered.length < orderSources.length)
+  const alertIds = [...new Set(coveredRows.flatMap((r) => r.sourceAlertIds))]
+  if (coveredRows.length < touchedKeys.size)
     ElMessage.warning(
       '部分物料下单量未覆盖原始需求或计划量，计划已保留并标记订单，请核对剩余量，避免重复采购'
     )
-  if (covered.length) {
+  if (coveredRows.length) {
     pendingAlert.value = {
       alertIds,
-      materialIds: covered.map((r) => r.materialId!),
+      materialIds: [...new Set(coveredRows.map((r) => r.materialId!))],
       relatedOrderNo: saved.orderNo,
       remark: '采购计划核对订单保存成功',
     }
@@ -1395,6 +1901,7 @@ async function prefetchMaterial(id: number, alertId?: number) {
       reason: alertId ? `来自预警#${alertId}` : '预警跳转预填',
       sourceAlertIds: alertId ? [alertId] : [],
     })
+    if (r.data.bomRelation) row.materialRelation = r.data.bomRelation
     planRows.value.push(row)
   } catch {
     ElMessage.error('预填物料失败，请手动添加')
@@ -1498,6 +2005,16 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 1.7;
   color: var(--el-text-color-secondary);
+}
+.bom-group-detail {
+  padding: 8px 12px;
+}
+.bom-group-detail .group-title {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.group-table {
+  margin: 8px 0 12px;
 }
 .relation-hint {
   width: 100%;
