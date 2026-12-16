@@ -12,30 +12,42 @@ import java.util.*;
 public class InkLocationQuery {
     private final JdbcTemplate jdbc;
     public List<Map<String,Object>> list(String keyword,boolean availableOnly) {
+        return list(keyword,availableOnly,null);
+    }
+    /** locationId 非空时只返回其子树内（含自身）的油墨位；子树从已加载的仓库节点索引推出，主表按主键 IN 过滤。 */
+    public List<Map<String,Object>> list(String keyword,boolean availableOnly,Long locationId) {
         var warehouses=jdbc.queryForList("SELECT warehouse_id,status FROM inventory_warehouse WHERE warehouse_code='WH-INK'");
         if(warehouses.isEmpty())return List.of();long warehouse=((Number)warehouses.getFirst().get("warehouse_id")).longValue();
         boolean warehouseActive=String.valueOf(com.jjx.common.enums.StatusEnum.NORMAL.getCode()).equals(warehouses.getFirst().get("status"));
         var nodes=nodes(warehouse);
-        var rows=jdbc.queryForList("""
+        Set<Long> subtree=null;
+        if(locationId!=null) {
+            subtree=descendantIds(locationId,nodes);
+            if(subtree.isEmpty())return List.of();
+        }
+        var rowArgs=new ArrayList<Object>();rowArgs.add(warehouse);
+        String rowSql="""
             SELECT l.location_id AS locationId,l.location_code AS code,l.location_name AS name,l.parent_id AS parentId,l.status,
                    p.area,p.capacity
               FROM ink_location p JOIN inventory_storage_location l ON l.location_id=p.location_id
-             WHERE l.warehouse_id=? ORDER BY l.sort_order,l.location_id
-            """,warehouse);
+             WHERE l.warehouse_id=?""";
+        if(subtree!=null){rowSql+=" AND l.location_id IN ("+String.join(",",Collections.nCopies(subtree.size(),"?"))+")";rowArgs.addAll(subtree);}
+        rowSql+=" ORDER BY l.sort_order,l.location_id";
+        var rows=jdbc.queryForList(rowSql,rowArgs.toArray());
         var ids=rows.stream().map(r->((Number)r.get("locationId")).longValue()).toList();
         Map<Long,Map<String,Object>> batches=new HashMap<>();
         if(!ids.isEmpty()) {
-            var args=new ArrayList<Object>();args.add(InkBatchStatus.AVAILABLE.name());args.addAll(ids);
-            jdbc.queryForList("SELECT location_id AS locationId,batch_id AS batchId,batch_no AS batchNo,color_no AS colorNo,remaining_grams AS remainingGrams,revision FROM ink_batch WHERE status=? AND location_id IN ("+String.join(",",Collections.nCopies(ids.size(),"?"))+")",args.toArray())
+            var batchArgs=new ArrayList<Object>();batchArgs.add(InkBatchStatus.AVAILABLE.name());batchArgs.addAll(ids);
+            jdbc.queryForList("SELECT location_id AS locationId,batch_id AS batchId,batch_no AS batchNo,color_no AS colorNo,remaining_grams AS remainingGrams,revision FROM ink_batch WHERE status=? AND location_id IN ("+String.join(",",Collections.nCopies(ids.size(),"?"))+")",batchArgs.toArray())
                     .forEach(b->batches.put(((Number)b.get("locationId")).longValue(),b));
         }
         String kw=Objects.toString(keyword,"").trim().toUpperCase(Locale.ROOT);
         for(var row:rows) {
-            long locationId=((Number)row.get("locationId")).longValue();
-            boolean active=warehouseActive&&enabledAncestors(locationId,nodes);
-            boolean leaf=nodes.values().stream().noneMatch(n->n.get("parent_id") instanceof Number p && p.longValue()==locationId);
-            row.put("enabled",active && leaf);row.put("free",!batches.containsKey(locationId));
-            row.putAll(batches.getOrDefault(locationId,Map.of()));
+            long rowLocationId=((Number)row.get("locationId")).longValue();
+            boolean active=warehouseActive&&enabledAncestors(rowLocationId,nodes);
+            boolean leaf=nodes.values().stream().noneMatch(n->n.get("parent_id") instanceof Number p && p.longValue()==rowLocationId);
+            row.put("enabled",active && leaf);row.put("free",!batches.containsKey(rowLocationId));
+            row.putAll(batches.getOrDefault(rowLocationId,Map.of()));
         }
         return rows.stream().filter(r->!availableOnly || Boolean.TRUE.equals(r.get("enabled")) && Boolean.TRUE.equals(r.get("free")))
                 .filter(r->kw.isBlank() || List.of("code","name","area","batchNo","colorNo").stream().anyMatch(k->Objects.toString(r.get(k),"").toUpperCase(Locale.ROOT).contains(kw))).toList();
@@ -92,6 +104,23 @@ public class InkLocationQuery {
         var result=new LinkedHashMap<Long,Map<String,Object>>();
         jdbc.queryForList("SELECT location_id,parent_id,location_code,location_name,status FROM inventory_storage_location WHERE warehouse_id=? ORDER BY sort_order,location_id",warehouse)
                 .forEach(node->result.put(((Number)node.get("location_id")).longValue(),node));
+        return result;
+    }
+    /** 从已加载的仓库节点索引递归收集子树（含选中节点自身），环路安全。 */
+    private static Set<Long> descendantIds(long rootId,Map<Long,Map<String,Object>> nodes) {
+        if(!nodes.containsKey(rootId))return Set.of();
+        Map<Long,List<Long>> childrenByParent=new HashMap<>();
+        for(var entry:nodes.entrySet()) {
+            Object parent=entry.getValue().get("parent_id");
+            if(parent instanceof Number p) childrenByParent.computeIfAbsent(p.longValue(),key->new ArrayList<>()).add(entry.getKey());
+        }
+        Set<Long> result=new LinkedHashSet<>();
+        var queue=new ArrayDeque<Long>();queue.add(rootId);
+        while(!queue.isEmpty()) {
+            long id=queue.poll();
+            if(!result.add(id))continue;
+            queue.addAll(childrenByParent.getOrDefault(id,List.of()));
+        }
         return result;
     }
     private static boolean enabledAncestors(long locationId,Map<Long,Map<String,Object>> index) {

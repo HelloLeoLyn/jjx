@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   list: vi.fn(),
   detail: vi.fn(),
   warehouse: vi.fn(),
+  treeChildren: vi.fn(),
   registerLeaves: vi.fn(),
   registerLeaf: vi.fn(),
   legacy: vi.fn(),
@@ -86,6 +87,7 @@ const state = (w: ReturnType<typeof shallowMount>) => (w.vm as any).$.setupState
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.warehouse.mockResolvedValue({ data: 3 })
+  mocks.treeChildren.mockResolvedValue({ data: [] })
   mocks.list.mockResolvedValue({
     data: { records: [free, occupied, disabled], total: 3, freeCount: 1 },
   })

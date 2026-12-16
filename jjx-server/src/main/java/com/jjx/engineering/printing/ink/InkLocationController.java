@@ -3,6 +3,8 @@ package com.jjx.engineering.printing.ink;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import cn.dev33.satoken.annotation.SaMode;
 import com.jjx.common.core.result.Result;
+import com.jjx.common.exception.BusinessException;
+import com.jjx.inventory.location.LocationHierarchyService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 import java.util.*;
@@ -11,11 +13,17 @@ import java.util.*;
 @RequestMapping("/engineering/printing/ink-locations")
 @RequiredArgsConstructor
 public class InkLocationController {
-    private final InkLocationService service;private final InkLocationQuery query;
+    private final InkLocationService service;private final InkLocationQuery query;private final LocationHierarchyService hierarchy;
     @GetMapping @SaCheckPermission("ink:view")
-    public Result<Map<String,Object>> list(@RequestParam(required=false)String keyword,@RequestParam(defaultValue="false")boolean availableOnly) {
-        var rows=query.list(keyword,availableOnly);
+    public Result<Map<String,Object>> list(@RequestParam(required=false)String keyword,@RequestParam(defaultValue="false")boolean availableOnly,@RequestParam(required=false)Long locationId) {
+        var rows=query.list(keyword,availableOnly,locationId);
         return Result.success(Map.of("records",rows,"total",rows.size(),"freeCount",rows.stream().filter(r->Boolean.TRUE.equals(r.get("free")) && Boolean.TRUE.equals(r.get("enabled"))).count()));
+    }
+    /** 左侧 WH-INK 懒加载树：复用 021 的逐层 children 实现，权限沿用 ink:view 且只允许油墨仓。 */
+    @GetMapping("/tree/children") @SaCheckPermission("ink:view")
+    public Result<List<LocationHierarchyService.Node>> treeChildren(@RequestParam Long warehouseId,@RequestParam(required=false) Long parentId){
+        if(!Long.valueOf(service.warehouseId()).equals(warehouseId))throw new BusinessException("仅支持油墨仓 WH-INK 库位树");
+        return Result.success(hierarchy.children(warehouseId,parentId));
     }
     /** 油墨位置选择器/新增登记使用的 WH-INK 仓库ID。 */
     @GetMapping("/warehouse") @SaCheckPermission(value={"ink:view","ink:edit"},mode=SaMode.OR)

@@ -1,6 +1,6 @@
 import request from '@/utils/request'
 import type { R } from '@/types'
-import type { LocationLeafOption } from '@/types/inventory/location'
+import type { LocationLeafOption, LocationNode } from '@/types/inventory/location'
 
 export interface InkLocation {
   locationId: number
@@ -42,8 +42,13 @@ export interface LegacyInkLocation {
 }
 const base = '/engineering/printing/ink-locations'
 export const inkLocationApi = {
-  list: (params: { keyword?: string; availableOnly?: boolean } = {}) =>
+  list: (params: { keyword?: string; availableOnly?: boolean; locationId?: number } = {}) =>
     request.get<R<{ records: InkLocation[]; total: number; freeCount: number }>>(base, { params }),
+  /** 左侧 WH-INK 库位树：复用仓库库位逐层懒加载，首屏只取区，展开后按 parentId 取下一层 */
+  treeChildren: (warehouseId: number, parentId?: number | null) =>
+    request.get<R<LocationNode[]>>(`${base}/tree/children`, {
+      params: parentId == null ? { warehouseId } : { warehouseId, parentId },
+    }),
   /** 已登记油墨位详情（位置选择器回显） */
   detail: (locationId: number) => request.get<R<InkLocation | null>>(`${base}/${locationId}`),
   /** 油墨仓 WH-INK 的仓库ID；选择器锁定油墨仓 */

@@ -160,7 +160,7 @@
   </AppDialog>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import LocationLeafSelect from '@/components/inventory/LocationLeafSelect.vue'
@@ -173,6 +173,7 @@ import {
 } from '@/api/engineering/inkLocation'
 import type { LocationLeafOption } from '@/types/inventory/location'
 import InkLocationPicker from './InkLocationPicker.vue'
+const props = defineProps<{ locationId?: number | null }>()
 const keyword = ref(''),
   onlyFree = ref(false),
   freeCount = ref(0)
@@ -210,8 +211,12 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
+    const params: { keyword?: string; locationId?: number } = {
+      keyword: keyword.value.trim() || undefined,
+    }
+    if (props.locationId != null) params.locationId = props.locationId
     const [result, legacy] = await Promise.all([
-      inkLocationApi.list({ keyword: keyword.value.trim() || undefined }),
+      inkLocationApi.list(params),
       inkLocationApi.legacy(),
     ])
     if (current === generation) {
@@ -352,6 +357,12 @@ async function showHistory(code: string) {
     if (current === historyGeneration) historyLoading.value = false
   }
 }
+watch(
+  () => props.locationId,
+  () => {
+    void load()
+  }
+)
 onMounted(load)
 onBeforeUnmount(() => {
   generation++

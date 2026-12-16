@@ -7,6 +7,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import java.math.BigDecimal;
+import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -115,6 +116,28 @@ class InkLocationMysqlTest {
         assertTrue(query.candidateLeaves(null,50).stream().noneMatch(r->((Number)r.get("locationId")).longValue()==7L));
         assertTrue(query.candidateLeaves("T12",50).stream().noneMatch(r->((Number)r.get("locationId")).longValue()==12L));
         assertThrows(BusinessException.class,()->tx.execute(s->service.create(new InkLocationService.Save(null,"C区"))));
+    }
+    @Test void locationFilterReturnsOnlySubtreeAndUnfilteredReturnsAll() {
+        addLocation(20,3,"A区","A区","0",null);
+        addLocation(21,3,"A区-01架","A区-01架","0",20L);
+        addLocation(22,3,"A区-01架-01层","A区-01架-01层","0",21L);
+        addLocation(23,3,"A区-01架-01层-01格","A区-01架-01层-01格","0",22L);
+        addLocation(24,3,"A区-01架-01层-02格","A区-01架-01层-02格","0",22L);
+        addLocation(25,3,"B区","B区","0",null);
+        addLocation(26,3,"B区-01格","B区-01格","0",25L);
+        fixture.jdbc.update("INSERT INTO ink_location VALUES(23,'A区',1),(24,'A区',1),(26,'B区',1)");
+        assertEquals(List.of(23L,24L),ids(query.list(null,false,20L)));
+        assertEquals(List.of(23L,24L),ids(query.list(null,false,22L)));
+        assertEquals(List.of(23L),ids(query.list(null,false,23L)));
+        assertEquals(List.of(26L),ids(query.list(null,false,25L)));
+        assertTrue(query.list(null,false,999999L).isEmpty());
+        assertEquals(9,query.list(null,false,null).size());
+        assertEquals(9,query.list(null,false).size());
+        assertTrue(query.list("B区",false,20L).isEmpty());
+        assertEquals(2,query.list("A区",false,20L).size());
+    }
+    private static List<Long> ids(List<Map<String,Object>> rows){
+        return rows.stream().map(r->((Number)r.get("locationId")).longValue()).toList();
     }
     @Test void explainUsesIndexedLocationKeysInsteadOfCrossAggregateJoin() {
         var plan=fixture.jdbc.queryForList("EXPLAIN SELECT l.location_id,l.location_code,p.area FROM ink_location p JOIN inventory_storage_location l ON l.location_id=p.location_id WHERE l.warehouse_id=3");
