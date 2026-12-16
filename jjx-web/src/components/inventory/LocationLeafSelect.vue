@@ -1,7 +1,7 @@
 <!--
-  末级库位远程选择（dev-20261215-021）
+  末级库位远程选择（dev-20261215-021；dev-20261216-009 增加可选分页）
   入库/出库/移库/盘点/库存明细等选择器接入：按 warehouseId 远程搜索启用且末级的格，
-  默认只取 50 条，不再先拉整仓库位再在前端过滤。
+  默认只取 50 条，不再先拉整仓库位再在前端过滤；paged=true 时按 limit 分页加载并展示剩余条数。
 -->
 <template>
   <el-select
@@ -23,6 +23,17 @@
       :label="labelOf(item)"
       :value="String(item.locationId)"
     />
+    <div v-if="showLoadMore" class="leaf-select-more" @click.stop>
+      <button
+        type="button"
+        class="leaf-select-more__btn"
+        :disabled="loading || !hasMore"
+        @mousedown.prevent
+        @click.stop="loadMore"
+      >
+        {{ loading ? '加载中…' : `加载更多（还有 ${remaining} 条）` }}
+      </button>
+    </div>
   </el-select>
 </template>
 
@@ -39,10 +50,15 @@ interface Props {
   disabled?: boolean
   clearable?: boolean
   limit?: number
-  /** 可选：打开选择器时是否自动拉取第一页（默认 true；油墨位置选择器传 false，输入关键字后才搜索） */
+  /** 可选：打开选择器时是否自动拉取第一页（默认 true） */
   autoLoad?: boolean
-  /** 可选：自定义末级库位搜索（无库存库位查看权限的入口注入自己的工程接口） */
-  fetchLeaves?: (warehouseId: number, keyword: string, limit: number) => Promise<any>
+  /** 可选：是否启用分页加载（默认 false，其他调用方保持原有一次取 limit 条的行为） */
+  paged?: boolean
+  /**
+   * 可选：自定义末级库位搜索（无库存库位查看权限的入口注入自己的工程接口）。
+   * paged=true 时第四个参数为偏移量；返回对象可带 total 用于展示剩余条数。
+   */
+  fetchLeaves?: (warehouseId: number, keyword: string, limit: number, offset?: number) => Promise<any>
   /** 可选：自定义已选库位回显 */
   loadLocation?: (locationId: number) => Promise<any>
 }
@@ -55,6 +71,7 @@ const props = withDefaults(defineProps<Props>(), {
   clearable: true,
   limit: 50,
   autoLoad: true,
+  paged: false,
 })
 
 const emit = defineEmits<{
@@ -65,6 +82,10 @@ const emit = defineEmits<{
 const options = ref<LocationLeafOption[]>([])
 const selectedOption = ref<LocationLeafOption | null>(null)
 const loading = ref(false)
+/** 分页状态：服务端总数与已消费的原始条数（含去重前），由 paged=true 使用。 */
+const total = ref(0)
+const loadedCount = ref(0)
+const keyword = ref('')
 const cache = new Map<string, LocationLeafOption>()
 let requestId = 0
 let loadingSelectedKey = ''
@@ -77,6 +98,9 @@ const displayOptions = computed(() => {
   const key = String(selected.locationId)
   return options.value.some((item) => String(item.locationId) === key) ? options.value : [selected, ...options.value]
 })
+const remaining = computed(() => (props.paged ? Math.max(0, total.value - loadedCount.value) : 0))
+const hasMore = computed(() => props.paged && loadedCount.value < total.value)
+const showLoadMore = computed(() => props.paged && (hasMore.value || (loading.value && options.value.length > 0)))
 
 function labelOf(item: LocationLeafOption): string {
   const code = item.locationCode || ''
@@ -118,36 +142,72 @@ async function syncSelected() {
   }
 }
 
-async function fetchOptions(keyword: string) {
+async function requestPage(keywordText: string, offset: number, append: boolean) {
   const warehouse = Number(props.warehouseId)
   if (!hasWarehouse.value || !Number.isFinite(warehouse)) {
-    options.value = []
+    if (!append) {
+      options.value = []
+      total.value = 0
+      loadedCount.value = 0
+    }
     return
   }
   const current = ++requestId
   loading.value = true
   try {
     const response = props.fetchLeaves
-      ? await props.fetchLeaves(warehouse, (keyword || '').trim(), props.limit)
-      : await locationApi.searchLeaves(warehouse, (keyword || '').trim(), props.limit)
+      ? props.paged
+        ? await props.fetchLeaves(warehouse, keywordText, props.limit, offset)
+        : await props.fetchLeaves(warehouse, keywordText, props.limit)
+      : await locationApi.searchLeaves(warehouse, keywordText, props.limit)
     if (current !== requestId) return
     const rows = (response.data || []) as LocationLeafOption[]
     rows.forEach(remember)
-    options.value = rows
+    if (append) {
+      const seen = new Set(options.value.map((item) => String(item.locationId)))
+      options.value = [...options.value, ...rows.filter((item) => !seen.has(String(item.locationId)))]
+    } else {
+      options.value = rows
+    }
+    if (props.paged) {
+      const explicitTotal = Number((response as any)?.total)
+      if (Number.isFinite(explicitTotal)) {
+        total.value = explicitTotal
+      } else if (append) {
+        total.value = Math.max(total.value, loadedCount.value + rows.length)
+      } else {
+        total.value = rows.length
+      }
+      loadedCount.value = append ? loadedCount.value + rows.length : rows.length
+    }
     await syncSelected()
   } catch (error) {
-    if (current === requestId) options.value = []
+    if (current === requestId && !append) {
+      options.value = []
+      total.value = 0
+      loadedCount.value = 0
+    }
     console.error('加载末级库位失败:', error)
   } finally {
     if (current === requestId) loading.value = false
   }
 }
 
-const runSearch = debounce((keyword: string) => {
-  void fetchOptions(keyword)
+function fetchOptions(keywordText: string) {
+  keyword.value = (keywordText || '').trim()
+  return requestPage(keyword.value, 0, false)
+}
+
+function loadMore() {
+  if (!props.paged || loading.value || !hasMore.value) return Promise.resolve()
+  return requestPage(keyword.value, loadedCount.value, true)
+}
+
+const runSearch = debounce((keywordText: string) => {
+  void fetchOptions(keywordText)
 }, 300)
-function onRemoteSearch(keyword: string) {
-  runSearch(keyword)
+function onRemoteSearch(keywordText: string) {
+  runSearch(keywordText)
 }
 
 function onModelChange(value: string | number | null | undefined) {
@@ -165,6 +225,9 @@ watch(
   () => props.warehouseId,
   () => {
     options.value = []
+    total.value = 0
+    loadedCount.value = 0
+    keyword.value = ''
     requestId++
     if (!hasWarehouse.value) {
       loading.value = false
@@ -180,5 +243,27 @@ watch(selectedKey, () => { void syncSelected() }, { immediate: true })
 
 onBeforeUnmount(() => runSearch.cancel())
 
-defineExpose({ search: fetchOptions, refresh: () => fetchOptions('') })
+defineExpose({ search: fetchOptions, refresh: () => fetchOptions(''), loadMore })
 </script>
+
+<style scoped>
+.leaf-select-more {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+.leaf-select-more__btn {
+  border: none;
+  background: transparent;
+  color: var(--el-color-primary);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 24px;
+  padding: 0 8px;
+}
+.leaf-select-more__btn:disabled {
+  color: var(--el-text-color-secondary);
+  cursor: default;
+}
+</style>

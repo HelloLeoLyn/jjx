@@ -35,7 +35,7 @@ vi.mock('element-plus', async (original) => ({
 }))
 const LeafStub = defineComponent({
   name: 'LocationLeafSelect',
-  props: ['modelValue', 'warehouseId', 'placeholder', 'disabled', 'clearable', 'fetchLeaves', 'loadLocation', 'limit', 'autoLoad'],
+  props: ['modelValue', 'warehouseId', 'placeholder', 'disabled', 'clearable', 'fetchLeaves', 'loadLocation', 'limit', 'autoLoad', 'paged'],
   emits: ['update:modelValue', 'change'],
   template: '<div class="leaf-stub" />',
 })
@@ -136,27 +136,43 @@ beforeEach(() => {
 })
 afterEach(() => wrappers.splice(0).forEach((w) => w.unmount()))
 describe('受控油墨位置', () => {
-  it('选择器打开不预加载，输入至少 1 个字才限量 20 搜索并提示还有多少个', async () => {
+  it('选择器默认取首页 10 条，关键字搜索与翻页都带 offset 并过滤启用空闲油墨位', async () => {
     const w = render(Picker)
     await flushPromises()
     expect(mocks.warehouse).toHaveBeenCalled()
-    expect(mocks.list).not.toHaveBeenCalled()
     const leaf = w.findComponent(LeafStub)
     expect(leaf.props('warehouseId')).toBe(3)
-    expect(leaf.props('autoLoad')).toBe(false)
-    expect(leaf.props('limit')).toBe(20)
-    const empty = await state(w).fetchLeaves(3, '', 20)
-    expect(empty.data).toEqual([])
-    expect(mocks.list).not.toHaveBeenCalled()
+    expect(leaf.props('autoLoad')).toBe(true)
+    expect(leaf.props('limit')).toBe(10)
+    expect(leaf.props('paged')).toBe(true)
+    mocks.list.mockResolvedValueOnce({
+      data: { records: [free, occupied, disabled], total: 23, freeCount: 23 },
+    })
+    const home = await state(w).fetchLeaves(3, '', 10, 0)
+    expect(mocks.list).toHaveBeenCalledWith({
+      keyword: undefined,
+      availableOnly: true,
+      limit: 10,
+      offset: 0,
+    })
+    expect(home.data).toEqual([
+      { locationId: 1, locationCode: 'INK-A1', locationName: '第一位', status: '0' },
+      { locationId: 2, locationCode: 'INK-A2', locationName: '第一位', status: '0' },
+    ])
+    expect(home.total).toBe(23)
     mocks.list.mockResolvedValueOnce({
       data: { records: [free], total: 23, freeCount: 23 },
     })
-    const result = await state(w).fetchLeaves(3, ' A ', 20)
-    expect(mocks.list).toHaveBeenCalledWith({ keyword: 'A', availableOnly: true, limit: 20 })
+    const result = await state(w).fetchLeaves(3, ' A ', 10, 10)
+    expect(mocks.list).toHaveBeenLastCalledWith({
+      keyword: 'A',
+      availableOnly: true,
+      limit: 10,
+      offset: 10,
+    })
     expect(result.data).toEqual([
       { locationId: 1, locationCode: 'INK-A1', locationName: '第一位', status: '0' },
     ])
-    expect(state(w).moreHint).toBe('还有 22 个，请输入关键字')
     leaf.vm.$emit('update:modelValue', '1')
     expect(w.emitted('update:modelValue')).toEqual([['1']])
   })

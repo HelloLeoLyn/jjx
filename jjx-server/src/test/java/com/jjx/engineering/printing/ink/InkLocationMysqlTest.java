@@ -194,6 +194,35 @@ class InkLocationMysqlTest {
         assertEquals(3,((List<?>)all.get("records")).size());
     }
 
+    /** dev-20261216-009：offset 下推 SQL 分页，total/limit 上限与启用末级空闲过滤口径不变。 */
+    @Test void offsetPagesThroughFilteredLocationsWithoutChangingTotal() {
+        var first=query.page(null,true,null,2,0);
+        var second=query.page(null,true,null,2,2);
+        var third=query.page(null,true,null,2,4);
+        var beyond=query.page(null,true,null,2,6);
+        assertEquals(6L,((Number)first.get("total")).longValue());
+        assertEquals(6L,((Number)second.get("total")).longValue());
+        assertEquals(6L,((Number)third.get("total")).longValue());
+        assertEquals(6L,((Number)beyond.get("total")).longValue());
+        var pageOne=ids(records(first));var pageTwo=ids(records(second));var pageThree=ids(records(third));
+        assertEquals(2,pageOne.size());assertEquals(2,pageTwo.size());assertEquals(2,pageThree.size());
+        assertTrue(records(beyond).isEmpty());
+        assertTrue(Collections.disjoint(pageOne,pageTwo));
+        assertTrue(Collections.disjoint(pageOne,pageThree));
+        assertTrue(Collections.disjoint(pageTwo,pageThree));
+        assertEquals(6,new HashSet<>(ids(records(query.page(null,true,null,200,0)))).size());
+        assertEquals(6,records(query.page(null,true,null,999,0)).size());
+        var filteredFirst=query.page("T",true,null,2,0);
+        var filteredSecond=query.page("T",true,null,2,2);
+        assertEquals(4L,((Number)filteredFirst.get("total")).longValue());
+        assertEquals(4L,((Number)filteredSecond.get("total")).longValue());
+        assertEquals(2,records(filteredSecond).size());
+        assertEquals(4L,((Number)query.page("T",true,null,2,9999).get("total")).longValue());
+    }
+    @SuppressWarnings("unchecked")
+    private static List<Map<String,Object>> records(Map<String,Object> page) {
+        return (List<Map<String,Object>>)page.get("records");
+    }
     @Test void explainUsesIndexedLocationKeysInsteadOfCrossAggregateJoin() {
         var plan=fixture.jdbc.queryForList("EXPLAIN SELECT l.location_id,l.location_code,p.area FROM ink_location p JOIN inventory_storage_location l ON l.location_id=p.location_id WHERE l.warehouse_id=3");
         var batchPlan=fixture.jdbc.queryForList("EXPLAIN SELECT batch_id FROM ink_batch WHERE location_id IN (1,2) AND status='AVAILABLE'");

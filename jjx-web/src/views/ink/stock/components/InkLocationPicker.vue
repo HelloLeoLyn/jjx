@@ -6,8 +6,9 @@
       :placeholder="placeholder"
       :disabled="disabled || locationDisabled || !warehouseId"
       :clearable="clearable"
-      :limit="20"
-      :auto-load="false"
+      :limit="10"
+      :auto-load="true"
+      :paged="true"
       :fetch-leaves="fetchLeaves"
       :load-location="loadLocation"
       class="ink-location-picker__leaf"
@@ -23,7 +24,6 @@
     >
       <el-option v-for="slot in freeSlots" :key="slot" :label="String(slot)" :value="slot" />
     </el-select>
-    <div v-if="moreHint" class="ink-location-picker__hint">{{ moreHint }}</div>
     <div v-if="slotHint" class="ink-location-picker__hint">{{ slotHint }}</div>
   </div>
 </template>
@@ -32,8 +32,9 @@ import { computed, onMounted, ref, watch } from 'vue'
 import LocationLeafSelect from '@/components/inventory/LocationLeafSelect.vue'
 import { inkLocationApi, type InkLocation } from '@/api/engineering/inkLocation'
 import type { LocationLeafOption } from '@/types/inventory/location'
-// 基于公共叶子库位选择器：锁定 WH-INK、已登记油墨位；打开不预加载，输入至少 1 个字才远程搜索，
-// 服务端 LIKE + LIMIT 20 并返回总数；选定库位后只查询该位置已占/空闲小格号。
+// 基于公共叶子库位选择器：锁定 WH-INK、已登记油墨位；打开即加载首页 10 条，
+// 下拉分页加载后续页（服务端 offset），输入关键字防抖远程搜索并重置首页，清空关键字回首页；
+// 服务端 availableOnly + enabled/free 过滤；选定库位后只查询该位置已占/空闲小格号。
 defineOptions({ name: 'InkLocationPicker' })
 const props = withDefaults(
   defineProps<{
@@ -55,7 +56,7 @@ const props = withDefaults(
     disabled: false,
     locationDisabled: false,
     clearable: true,
-    placeholder: '输入 WH-INK 启用末级油墨位关键字（名称或编码）',
+    placeholder: '选择 WH-INK 启用末级油墨位（名称或编码）',
     slotPlaceholder: '小格号（留空=整格）',
     excludeBatchId: null,
   }
@@ -65,7 +66,6 @@ const emit = defineEmits<{
   (e: 'update:slotNo', value: number | null): void
 }>()
 const warehouseId = ref<number | null>(null)
-const moreHint = ref('')
 const freeSlots = ref<number[]>([])
 const wholeOccupied = ref(false)
 const slotsLoading = ref(false)
@@ -97,18 +97,19 @@ function toLeaf(item: Pick<InkLocation, 'locationId' | 'code' | 'name' | 'status
   }
 }
 
-async function fetchLeaves(_warehouseId: number, keyword: string, limit: number) {
+async function fetchLeaves(_warehouseId: number, keyword: string, limit: number, offset = 0) {
   const text = (keyword || '').trim()
-  if (!text) {
-    moreHint.value = ''
-    return { data: [] }
-  }
-  const size = Math.max(1, Math.min(20, Number(limit) || 20))
-  const response = await inkLocationApi.list({ keyword: text, availableOnly: true, limit: size })
+  const size = Math.max(1, Math.min(20, Number(limit) || 10))
+  const start = Math.max(0, Number(offset) || 0)
+  const response = await inkLocationApi.list({
+    keyword: text || undefined,
+    availableOnly: true,
+    limit: size,
+    offset: start,
+  })
   const records = (response.data?.records || []).filter((item) => item.enabled && item.free)
   const total = Number(response.data?.total) || 0
-  moreHint.value = total > records.length ? `还有 ${total - records.length} 个，请输入关键字` : ''
-  return { ...response, data: records.map(toLeaf) }
+  return { ...response, data: records.map(toLeaf), total }
 }
 
 async function loadLocation(locationId: number) {

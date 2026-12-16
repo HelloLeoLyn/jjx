@@ -71,7 +71,7 @@ export interface LegacyInkLocation {
 }
 const base = '/engineering/printing/ink-locations'
 export const inkLocationApi = {
-  list: (params: { keyword?: string; availableOnly?: boolean; locationId?: number; limit?: number } = {}) =>
+  list: (params: { keyword?: string; availableOnly?: boolean; locationId?: number; limit?: number; offset?: number } = {}) =>
     request.get<R<{ records: InkLocation[]; total: number; freeCount: number }>>(base, { params }),
   /** 左侧 WH-INK 库位树：复用仓库库位逐层懒加载，首屏只取区，展开后按 parentId 取下一层 */
   treeChildren: (warehouseId: number, parentId?: number | null) =>

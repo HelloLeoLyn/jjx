@@ -54,7 +54,7 @@
             <template #header>基本信息</template>
             <el-row :gutter="20">
               <el-col v-if="editingId" :span="12"><el-form-item label="调配单号"><el-input :model-value="currentBatchNo" disabled /></el-form-item></el-col>
-              <el-col :span="12">
+              <el-col :span="24">
                 <el-form-item label="油墨位置" required>
                   <InkLocationPicker
                     v-model="form.locationId"
@@ -115,7 +115,9 @@
 
           <el-card shadow="never" class="section">
             <template #header>原料明细</template>
-            <el-table :data="form.materials" border size="small" show-summary :summary-method="materialSummary">
+            <div class="field-tip">保存时按配方从原料仓 WH-RAW 自动扣减（仅油墨原料、按克 G）；库存不足整单不保存。</div>
+            <el-alert v-if="stockError" :title="stockError" type="error" :closable="false" show-icon class="stock-error" />
+            <el-table :data="form.materials" border size="small" show-summary :summary-method="materialSummary" :row-class-name="materialRowClass">
               <el-table-column label="原料（搜索选择或新建油墨物料）" min-width="300"><template #default="{ row, $index }">
                 <MaterialSelector
                   :key="$index + '-' + materialSelectorRevision"
@@ -131,6 +133,11 @@
                 />
               </template></el-table-column>
               <el-table-column label="重量(g)" width="170"><template #default="{ row }"><el-input-number v-model="row.weight" :disabled="readOnly || saving || detailLoading" :min="0.001" :precision="3" :controls="false" placeholder="必填" style="width: 100%" @change="row.percentage = undefined" /></template></el-table-column>
+              <el-table-column label="WH-RAW可用" width="230"><template #default="{ row }">
+                <span v-if="!Number(row.materialId)" class="stock-muted">选择物料后查询</span>
+                <span v-else-if="rawStockOf(row)" :class="{ 'stock-short': materialShort(row) }">{{ materialStockText(row) }}</span>
+                <span v-else class="stock-muted">查询中…</span>
+              </template></el-table-column>
               <el-table-column label="百分比" width="130"><template #default="{ row }">{{ row.percentage === undefined ? '保存后计算' : row.percentage + '%' }}</template></el-table-column>
               <el-table-column v-if="!readOnly" label="操作" width="80"><template #default="{ $index }"><el-button link :disabled="saving || detailLoading || form.materials.length <= 1" @click="form.materials.splice($index, 1)">删除</el-button></template></el-table-column>
             </el-table>
@@ -178,7 +185,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { inkBatchApi, type InkBatch, type InkBatchSave } from '@/api/engineering/inkBatch'
+import { inkBatchApi, type InkBatch, type InkBatchSave, type InkRawStock } from '@/api/engineering/inkBatch'
 import { inkDemandApi, type DemandLineSelection } from '@/api/engineering/inkDemand'
 import type { ProductItem } from '@/types/product'
 import type { InventoryMaterial } from '@/types/inventory/material'
@@ -238,6 +245,61 @@ const visible = ref(false), editingId = ref<number>(), readOnly = ref(false), sa
 /** 当前弹窗批次的状态：详情/编辑时用于决定是否显示「作废」，新建为空。 */
 const currentStatus = ref('')
 const moreOpen = ref(false)
+/** 008：原料行在 WH-RAW 的可用量（按物料 ID 缓存；一次批量请求所有原料行，不逐行请求）。 */
+const rawStock = ref<Record<number, InkRawStock>>({})
+const stockError = ref('')
+let rawStockGeneration = 0
+function rawStockOf(row: InkMaterialDraft): InkRawStock | undefined {
+  const id = Number(row.materialId)
+  return Number.isInteger(id) && id > 0 ? rawStock.value[id] : undefined
+}
+function materialShort(row: InkMaterialDraft) {
+  const stock = rawStockOf(row)
+  if (!stock) return false
+  if (!stock.supported) return true
+  return Number(row.weight) > 0 && Number(stock.available) < Number(row.weight)
+}
+function materialRowClass({ row }: { row: InkMaterialDraft }) {
+  return materialShort(row) ? 'material-shortage-row' : ''
+}
+function materialStockText(row: InkMaterialDraft) {
+  const stock = rawStockOf(row)
+  if (!stock) return ''
+  if (!stock.supported) return stock.message || `单位${stock.unit || '空'}不支持，仅支持克（G）`
+  const available = Number(stock.available) || 0
+  const weight = Number(row.weight) || 0
+  return weight > available
+    ? `可用 ${available.toFixed(3)} g（缺 ${(weight - available).toFixed(3)} g）`
+    : `可用 ${available.toFixed(3)} g`
+}
+function shortageMessage(row: InkMaterialDraft) {
+  const stock = rawStockOf(row)
+  if (!stock) return ''
+  if (!stock.supported) return stock.message || `原料「${row.name}」单位${stock.unit || '空'}不支持按克（G）扣减`
+  const available = Number(stock.available) || 0
+  const weight = Number(row.weight) || 0
+  return `原料库存不足：${row.name || row.materialId} 缺 ${(weight - available).toFixed(3)} g（WH-RAW 可用 ${available.toFixed(3)} g）`
+}
+const materialIdsKey = computed(() =>
+  Array.from(new Set(form.value.materials.map(row => Number(row.materialId)).filter(id => Number.isInteger(id) && id > 0)))
+    .sort((a, b) => a - b)
+    .join(',')
+)
+async function refreshRawStock() {
+  const current = ++rawStockGeneration
+  const ids = Array.from(new Set(form.value.materials.map(row => Number(row.materialId)).filter(id => Number.isInteger(id) && id > 0)))
+  if (!ids.length) { rawStock.value = {}; return }
+  try {
+    const response = await inkBatchApi.rawStock(ids)
+    if (current !== rawStockGeneration || !visible.value) return
+    const next: Record<number, InkRawStock> = {}
+    for (const item of response.data || []) next[Number(item.materialId)] = item
+    rawStock.value = next
+  } catch {
+    // 查询失败不阻断保存：保存接口仍会按 WH-RAW 库存严格校验。
+  }
+}
+watch(materialIdsKey, () => { stockError.value = ''; void refreshRawStock() })
 /** 原料建档：材质固定 INK；权限与后端 POST /inventory/material/master 实际校验的 OR 列表一致。 */
 const materialCreatePermissions = [
   Permissions.INVENTORY_MATERIAL_ADD,
@@ -407,7 +469,7 @@ watch(
   }
 )
 async function open(row?: InkBatch, view = false, copying = false) {
-  const current = ++detailGeneration; form.value = empty(); history.value = []; formError.value = ''; detailLoading.value = false; colorHint.value = null; currentBatchNo.value = ''; currentStatus.value = ''; moreOpen.value = false
+  const current = ++detailGeneration; form.value = empty(); history.value = []; formError.value = ''; detailLoading.value = false; colorHint.value = null; currentBatchNo.value = ''; currentStatus.value = ''; moreOpen.value = false; stockError.value = ''; rawStock.value = {}
   materialFormVisible.value = false; creatingMaterialRow = undefined
   productGeneration++; productLoading.value = false; productOptions.value = []
   demandPickerVisible.value = false; mixColorNo.value = ''
@@ -595,6 +657,10 @@ async function save() {
   if (!value.materials.length) { ElMessage.warning('请至少添加一条原料'); return }
   if (value.materials.some(row => !String(row.name || '').trim() || !(Number(row.weight) > 0))) { ElMessage.warning('原料明细不能为空：请填写每条原料的名称和重量（g）'); return }
   if (value.materials.some(row => !(Number(row.materialId) > 0))) { ElMessage.warning('原料明细必须选择物料：请从物料选择器选择油墨物料，或先新建物料，不能只填写名称'); return }
+  stockError.value = ''
+  // 008：原料行已加载到 WH-RAW 可用量时先在前端拦缺料/非克单位；未加载时交给保存接口兜底校验。
+  const shortageRow = value.materials.find(row => Number(row.weight) > 0 && materialShort(row))
+  if (shortageRow) { ElMessage.warning(shortageMessage(shortageRow)); return }
   if (value.plannedGrams !== undefined && value.plannedGrams !== null && Number(value.plannedGrams) < 0) { ElMessage.warning('计划调墨量不能为负数'); return }
   saving.value = true
   try {
@@ -616,8 +682,13 @@ async function save() {
     mixContext.value = undefined
     visible.value = false
     await load(page.value)
-  } catch {
-    // 全局响应拦截器已提示一次，页面不再重复弹错；两处合并入口表现一致。
+  } catch (cause) {
+    // 全局响应拦截器已提示一次；缺料/单位错误同时留在弹窗内，修正后可直接重试，页面不重复弹错。
+    const message = cause instanceof Error ? cause.message : ''
+    if (message && (message.includes('库存不足') || message.includes('WH-RAW') || message.includes('materialMeta') || message.includes('仅支持按克'))) {
+      stockError.value = message
+      void refreshRawStock()
+    }
   } finally { saving.value = false }
 }
 onMounted(() => {
@@ -689,4 +760,8 @@ onBeforeUnmount(() => { generation++; detailGeneration++; colorGeneration++; pro
 .mix-tip { margin-bottom: 8px; }
 .mix-entry { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .mix-entry-text { color: var(--el-text-color-secondary); font-size: 13px; }
+.stock-muted { color: var(--el-text-color-secondary); }
+.stock-short { color: var(--el-color-danger); font-weight: 600; }
+.stock-error { margin: 8px 0; }
+:deep(.material-shortage-row td) { background: var(--el-color-danger-light-9) !important; }
 </style>

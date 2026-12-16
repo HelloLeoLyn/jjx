@@ -23,19 +23,24 @@ public class InkLocationQuery {
     }
     /** 兼容旧调用：关键字与空闲过滤已下推 SQL，默认最多返回 200 条。 */
     public List<Map<String,Object>> list(String keyword,boolean availableOnly,Long locationId) {
-        return search(keyword,availableOnly,locationId,null,DEFAULT_LIMIT).records();
+        return search(keyword,availableOnly,locationId,null,0,DEFAULT_LIMIT).records();
     }
     /** 选择器/位置页入口：返回 records/total/freeCount，记录数受 limit 限制。 */
     public Map<String,Object> page(String keyword,boolean availableOnly,Long locationId,Integer limit) {
+        return page(keyword,availableOnly,locationId,limit,0);
+    }
+    /** 选择器分页入口：offset 下推 SQL，total/freeCount 仍为过滤后的全量计数。 */
+    public Map<String,Object> page(String keyword,boolean availableOnly,Long locationId,Integer limit,Integer offset) {
         int size=limit==null?DEFAULT_LIMIT:Math.max(1,Math.min(limit,MAX_LIMIT));
-        var result=search(keyword,availableOnly,locationId,null,size);
+        int start=offset==null?0:Math.max(0,offset);
+        var result=search(keyword,availableOnly,locationId,null,start,size);
         var value=new LinkedHashMap<String,Object>();
         value.put("records",result.records());value.put("total",result.total());value.put("freeCount",result.freeCount());
         return value;
     }
     /** 选择器回显：返回已登记油墨位（含区域/占用等展示字段）。 */
     public Map<String,Object> detail(long locationId) {
-        var rows=search(null,false,null,locationId,1).records();
+        var rows=search(null,false,null,locationId,0,1).records();
         return rows.isEmpty()?null:rows.getFirst();
     }
     /** 指定位置已占/空闲序号：整格占用时无空闲；excludeBatchId 用于编辑当前批次时排除自身。 */
@@ -73,7 +78,7 @@ public class InkLocationQuery {
         return value;
     }
 
-    private SearchResult search(String keyword,boolean availableOnly,Long subtreeId,Long exactId,Integer limit) {
+    private SearchResult search(String keyword,boolean availableOnly,Long subtreeId,Long exactId,Integer offset,Integer limit) {
         var warehouses=jdbc.queryForList("SELECT warehouse_id,status FROM inventory_warehouse WHERE warehouse_code='WH-INK'");
         if(warehouses.isEmpty()) return new SearchResult(List.of(),0,0);
         long warehouse=((Number)warehouses.getFirst().get("warehouse_id")).longValue();
@@ -145,8 +150,8 @@ public class InkLocationQuery {
         String outerWhere=availableOnly?" WHERE t.locationId IN ("+marks(enabledLeafIds.size())+") AND "+freePredicate:"";
         var dataArgs=new ArrayList<>(args);
         if(availableOnly) dataArgs.addAll(enabledLeafIds);
-        dataArgs.add(limit);
-        String dataSql="SELECT t.* FROM ("+inner+") t"+outerWhere+" ORDER BY t.sortOrder,t.locationId LIMIT ?";
+        dataArgs.add(limit);dataArgs.add(offset);
+        String dataSql="SELECT t.* FROM ("+inner+") t"+outerWhere+" ORDER BY t.sortOrder,t.locationId LIMIT ? OFFSET ?";
         var rows=jdbc.queryForList(dataSql,dataArgs.toArray());
         if(rows.isEmpty()) return new SearchResult(List.of(),total,freeCount);
         var ids=rows.stream().map(r->((Number)r.get("locationId")).longValue()).toList();

@@ -15,8 +15,8 @@ import java.util.*;
 public class InkLocationController {
     private final InkLocationService service;private final InkLocationQuery query;private final LocationHierarchyService hierarchy;
     @GetMapping @SaCheckPermission("ink:view")
-    public Result<Map<String,Object>> list(@RequestParam(required=false)String keyword,@RequestParam(defaultValue="false")boolean availableOnly,@RequestParam(required=false)Long locationId,@RequestParam(defaultValue="200")Integer limit) {
-        return Result.success(query.page(keyword,availableOnly,locationId,limit));
+    public Result<Map<String,Object>> list(@RequestParam(required=false)String keyword,@RequestParam(defaultValue="false")boolean availableOnly,@RequestParam(required=false)Long locationId,@RequestParam(defaultValue="200")Integer limit,@RequestParam(defaultValue="0")Integer offset) {
+        return Result.success(query.page(keyword,availableOnly,locationId,limit,offset));
     }
     /** 左侧 WH-INK 懒加载树：复用 021 的逐层 children 实现，权限沿用 ink:view 且只允许油墨仓。 */
     @GetMapping("/tree/children") @SaCheckPermission("ink:view")
