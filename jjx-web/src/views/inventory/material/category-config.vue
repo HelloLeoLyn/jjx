@@ -1,50 +1,60 @@
 <template>
   <div class="material-category-config">
-    <el-tabs v-model="activeTab" class="category-config-tabs">
-      <el-tab-pane label="分类" name="category">
-        <CategoryPage />
-      </el-tab-pane>
-      <el-tab-pane label="属性模板" name="template" lazy>
-        <AttributeTemplatePage v-if="visited.template" />
-      </el-tab-pane>
-      <el-tab-pane label="命名与规格" name="naming" lazy>
-        <NamingRulePage v-if="visited.naming" />
-      </el-tab-pane>
-    </el-tabs>
+    <CategoryPage
+      v-if="listMounted"
+      v-show="!categoryId"
+      @attribute-config="openAttributeConfig"
+    />
+    <AttributeConfigPage
+      v-if="categoryId"
+      :key="categoryId"
+      :category-id="categoryId"
+      @back="backToList"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
-import CategoryPage from './category.vue'
-import AttributeTemplatePage from './attribute-template.vue'
-import NamingRulePage from './naming-rule.vue'
-
 defineOptions({ name: 'MaterialCategoryConfig' })
+import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
+import CategoryPage from './category.vue'
+import AttributeConfigPage from './attribute-config.vue'
 
-type CategoryConfigTab = 'category' | 'template' | 'naming'
+const route = useRoute()
+const router = useRouter()
 
-const activeTab = ref<CategoryConfigTab>('category')
-// 首次进入页签才挂载，离开后保留组件实例与未保存草稿；复用原页面组件，不重复发请求。
-const visited = reactive<Record<CategoryConfigTab, boolean>>({
-  category: true,
-  template: false,
-  naming: false,
+function parseCategoryId(value: unknown): number | undefined {
+  const raw = Array.isArray(value) ? value[0] : value
+  const id = Number(raw)
+  return Number.isInteger(id) && id > 0 ? id : undefined
+}
+
+const categoryId = computed(() => parseCategoryId(route.query.categoryId))
+// 从列表进入子页时保留列表实例（筛选条件不丢失）；直接打开 ?categoryId= 时先不挂载列表，返回时再加载。
+const listMounted = ref(!categoryId.value)
+watch(categoryId, (id) => {
+  if (!id) listMounted.value = true
 })
-watch(
-  activeTab,
-  (tab) => {
-    visited[tab] = true
-  },
-  { flush: 'sync' }
-)
+
+function changeCategoryQuery(id?: number) {
+  const query: LocationQueryRaw = { ...route.query }
+  if (id == null) delete query.categoryId
+  else query.categoryId = String(id)
+  router.push({ path: route.path, query })
+}
+
+function openAttributeConfig(id: number) {
+  changeCategoryQuery(id)
+}
+
+function backToList() {
+  changeCategoryQuery()
+}
 </script>
 
 <style scoped>
 .material-category-config {
   padding: 12px 16px 20px;
-}
-.material-category-config :deep(.category-config-tabs > .el-tabs__content) {
-  overflow: visible;
 }
 </style>

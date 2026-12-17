@@ -70,9 +70,18 @@
           label="操作"
           align="center"
           class-name="small-padding fixed-width"
-          min-width="200"
+          min-width="230"
         >
           <template #default="scope">
+            <el-tooltip content="属性配置" placement="top">
+              <el-button
+                link
+                type="primary"
+                icon="Setting"
+                v-hasPermi="['inventory:category:edit']"
+                @click="handleAttributeConfig(scope.row)"
+              ></el-button>
+            </el-tooltip>
             <el-tooltip content="修改" placement="top">
               <el-button
                 link
@@ -106,11 +115,7 @@
 
     <!-- 添加或修改分类对话框 -->
     <el-dialog :title="title" v-model="open" width="600px" append-to-body>
-      <el-form ref="categoryFormRef" v-loading="requiredFieldsLoading" :model="form" :rules="rules" label-width="120px">
-        <el-form-item v-if="form.categoryId" label="必填字段">
-          <el-checkbox v-for="field in requiredFieldOptions" :key="field.key" v-model="requiredFields[field.key]"
-            :disabled="requiredFieldsLoading || saving">{{ field.label }}</el-checkbox>
-        </el-form-item>
+      <el-form ref="categoryFormRef" :model="form" :rules="rules" label-width="120px">
         <el-row :gutter="20">
           <el-col :span="24">
             <el-form-item label="父级分类" prop="parentId">
@@ -197,7 +202,7 @@
       </el-form>
       <template #footer>
         <div class="dialog-footer">
-          <el-button type="primary" :disabled="requiredFieldsLoading || !!requiredFieldsError" :loading="saving" @click="submitForm">确 定</el-button>
+          <el-button type="primary" :loading="saving" @click="submitForm">确 定</el-button>
           <el-button @click="cancel">取 消</el-button>
         </div>
       </template>
@@ -215,7 +220,6 @@ import SearchForm from '@/components/common-ui/SearchForm.vue'
 import type { SearchOptions } from '@/components/common-ui/type'
 import { materialCategoryApi } from '@/api/inventory/materialCategory'
 import { materialMasterApi } from '@/api/inventory/materialMaster'
-import type { MaterialRequiredFields, MaterialRequiredFieldKey } from '@/types/inventory/materialMaster'
 import type {
   MaterialCategoryItem,
   MaterialCategoryFormData,
@@ -224,6 +228,7 @@ import type {
 import { parseTime } from '@/utils/format'
 import { searchConfig } from './category.config'
 import { MaterialEnum } from '@/enums/inventory'
+const emit = defineEmits<{ (e: 'attribute-config', categoryId: number): void }>()
 // ==================== 配置 ====================
 
 // 搜索表单配置
@@ -235,14 +240,6 @@ const showSearch = ref(true)
 const open = ref(false)
 const title = ref('')
 const saving = ref(false)
-const requiredFieldsLoading = ref(false)
-const requiredFieldsError = ref('')
-let requiredFieldsRequest = 0
-const requiredFields = ref<MaterialRequiredFields>({ material_grade: false, model: false, color: false, specification: false, brand: false })
-const requiredFieldOptions: { key: MaterialRequiredFieldKey; label: string }[] = [
-  { key: 'material_grade', label: '材质' }, { key: 'model', label: '型号' },
-  { key: 'color', label: '颜色' }, { key: 'specification', label: '规格' }, { key: 'brand', label: '品牌' },
-]
 
 // 表格数据
 const categoryTree = ref<MaterialCategoryItem[]>([])
@@ -402,7 +399,7 @@ const handleAddChild = (row: MaterialCategoryItem) => {
 }
 
 // 修改分类
-const handleUpdate = async (row?: MaterialCategoryItem) => {
+const handleUpdate = (row?: MaterialCategoryItem) => {
   resetForm()
   const categoryId = row?.categoryId || ids.value[0]
   if (categoryId) {
@@ -411,22 +408,13 @@ const handleUpdate = async (row?: MaterialCategoryItem) => {
       Object.assign(form, category)
       open.value = true
       title.value = '修改材料分类'
-      const request = ++requiredFieldsRequest
-      requiredFieldsLoading.value = true
-      try {
-        const response = await materialMasterApi.requiredFields(categoryId)
-        if (request !== requiredFieldsRequest) return
-        if (!response.data) throw Error('必填字段加载失败，请重新打开品类编辑')
-        requiredFields.value = response.data
-      } catch (error) {
-        if (request !== requiredFieldsRequest) return
-        requiredFieldsError.value = '必填字段加载失败，请重新打开品类编辑'
-        ElMessage.error(requiredFieldsError.value)
-      } finally {
-        if (request === requiredFieldsRequest) requiredFieldsLoading.value = false
-      }
     }
   }
+}
+
+// 进入当前分类的属性配置子页
+const handleAttributeConfig = (row: MaterialCategoryItem) => {
+  emit('attribute-config', row.categoryId)
 }
 
 // 删除分类
@@ -460,14 +448,14 @@ const handleDelete = async (row?: MaterialCategoryItem) => {
 
 // 提交表单
 const submitForm = async () => {
-  if (!categoryFormRef.value || saving.value || requiredFieldsLoading.value || requiredFieldsError.value) return
+  if (!categoryFormRef.value || saving.value) return
 
   try {
     await categoryFormRef.value.validate()
     saving.value = true
 
     if (form.categoryId) {
-      await materialMasterApi.saveCategory({ ...form, status: Number(form.status), requiredFields: { ...requiredFields.value } })
+      await materialMasterApi.saveCategory({ ...form, status: Number(form.status) })
       ElMessage.success('修改成功')
     } else {
       await materialCategoryApi.add(form)
@@ -492,10 +480,6 @@ const cancel = () => {
 
 // 重置表单
 const resetForm = () => {
-  requiredFieldsRequest++
-  requiredFieldsLoading.value = false
-  requiredFieldsError.value = ''
-  requiredFields.value = { material_grade: false, model: false, color: false, specification: false, brand: false }
   if (categoryFormRef.value) {
     categoryFormRef.value.resetFields()
   }

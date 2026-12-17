@@ -594,4 +594,28 @@ describe('属性模板界面保存', () => {
     wrapper.unmount()
   })
 
+  it('锁定品类时直接加载该分类模板并禁止面板内切换', async () => {
+    const wrapper = mount(MaterialMasterSettingsPanel, {
+      props: { lockedCategoryId: 2, singleSection: true, initialTab: 'template' },
+      global: {
+        stubs: {
+          ...stubs,
+          ElButton: Button,
+          ElTableColumn: true,
+          ElInput: true,
+          ElInputNumber: true,
+          ElSwitch: true,
+          ElCheckbox: true,
+          ElAlert: true,
+        },
+      },
+    })
+    await flushPromises()
+    const state = wrapper.vm as any
+    expect(api.template).toHaveBeenCalledWith(2)
+    expect(state.templateCategoryId).toBe(2)
+    await state.changeTemplateCategory(3)
+    expect(api.template).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
 })

@@ -59,7 +59,7 @@
       <el-tab-pane label="属性模板" name="template">
         <el-form label-width="110px" :disabled="busy || templateLoading">
           <el-form-item label="末级品类" required
-            ><el-select :model-value="templateCategoryId" :disabled="busy || templateLoading" filterable @update:model-value="changeTemplateCategory">
+            ><el-select :model-value="templateCategoryId" :disabled="busy || templateLoading || !!lockedCategoryId" filterable @update:model-value="changeTemplateCategory">
               <el-option
                 v-for="c in leaves"
                 :key="c.categoryId"
@@ -628,6 +628,8 @@ const props = withDefaults(
     initialTab?: 'categories' | 'template'
     /** 指定时保留原入口范围：template 只看字段，naming 只看三套规则；未指定时展示四块。 */
     focusSection?: 'template' | 'naming'
+    /** 由品类属性配置页进入时锁定当前分类，不允许在面板内切换品类。 */
+    lockedCategoryId?: number
   }>(),
   { singleSection: false, initialTab: 'categories' }
 )
@@ -803,7 +805,7 @@ async function jumpToBlock(block: MaterialPatternBlock) {
   if (await beforeBlockLeave(block, activeBlock.value)) activeBlock.value = block
 }
 async function changeTemplateCategory(id: number) {
-  if (id === templateCategoryId.value || busy.value || templateLoading.value) return
+  if (props.lockedCategoryId != null || id === templateCategoryId.value || busy.value || templateLoading.value) return
   if (hasUnsaved.value && !await confirmSwitch('当前品类有未保存的修改，切换品类会丢弃这些草稿。是否继续切换？')) return
   templateCategoryId.value = id
   await loadTemplate(id)
@@ -1077,6 +1079,14 @@ onMounted(async () => {
   error.value = ''
   try {
     await refresh()
+    if (props.lockedCategoryId != null) {
+      if (!categories.value.some((category) => category.categoryId === props.lockedCategoryId)) {
+        error.value = '分类不存在或已停用'
+        return
+      }
+      templateCategoryId.value = props.lockedCategoryId
+      await loadTemplate(props.lockedCategoryId)
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : '加载配置失败'
   }
