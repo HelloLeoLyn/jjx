@@ -2,20 +2,23 @@
   <div class="print-panel">
     <el-card shadow="never">
       <template #header>
-        <span style="font-weight: 600">🖨️ 印刷工序（自定义工序，表格录入）</span>
-        <span class="desc"
-          >每行选择一个菲林样式，自动带出名称/色号/目数；可继续手动调整印序、色号、固定要求并挂材料。实际网版在打样执行阶段选择，行内保存会提交整份打样方案。</span
-        >
-        <el-button
-          type="success"
-          size="small"
-          :loading="savingPlan"
-          :disabled="readonly"
-          title="保存打样方案：一并提交组装工序、本页印刷行、BOM 独立材料与工程备注"
-          @click="savePlan"
-          style="float: right; margin-top: -2px"
-          >💾 保存打样方案</el-button
-        >
+        <div class="panel-heading">
+          <div class="panel-heading-copy">
+            <strong>印刷工序</strong>
+            <span class="desc">每行一个菲林样式；实际网版在打样执行时确认。展开可查看固定要求和可用油墨罐。</span>
+          </div>
+          <div class="panel-heading-actions">
+            <el-button size="small" :disabled="readonly" @click="addPrintRow(activeTab)">添加印刷工序</el-button>
+            <el-button
+              type="success"
+              size="small"
+              :loading="savingPlan"
+              :disabled="readonly"
+              title="保存打样方案：一并提交组装工序、本页印刷行、BOM 独立材料与工程备注"
+              @click="savePlan"
+            >保存打样方案</el-button>
+          </div>
+        </div>
       </template>
 
       <!-- 子结构 tabs（面板/上线/下线/未分类，与冲型组装一致） -->
@@ -26,11 +29,48 @@
           :name="tab.value"
           :label="`${tab.label}（${filtered(tab.value).length}）`"
         >
-          <el-table :data="filtered(tab.value)" border stripe>
-            <el-table-column label="#" width="44" align="center">
+          <el-table
+            class="print-table"
+            :data="filtered(tab.value)"
+            :row-key="rowKey"
+            :expand-row-keys="expandedKeys"
+            size="small"
+            border
+            stripe
+            @expand-change="syncExpanded"
+          >
+            <el-table-column type="expand" width="34">
+              <template #default="{ row }">
+                <div v-if="isExpanded(row)" class="print-details" data-test="print-details">
+                  <section class="requirements-detail">
+                    <h4>固定印刷要求</h4>
+                    <div class="requirements-grid">
+                      <label v-for="field in requirementFields" :key="field.key" :class="{ 'position-field': field.key === 'position' }">
+                        <span>{{ field.label }}</span>
+                        <el-input
+                          :model-value="requirementValue(row, field.key)"
+                          :disabled="!canEdit(row)"
+                          :aria-label="`${row.printName || '印刷'}${field.label}`"
+                          :placeholder="field.placeholder"
+                          size="small"
+                          @update:model-value="value => setRequirement(row, field.key, value)"
+                        />
+                      </label>
+                    </div>
+                    <p class="detail-hint">{{ canEdit(row) ? '修改后点击「保存打样方案」统一保存。' : '当前工序只读，固定要求不可修改。' }}</p>
+                  </section>
+                  <section class="ink-detail">
+                    <h4>可用油墨罐</h4>
+                    <ProcessInkAvailability :requirements="row.printRequirements" :film-style-json="row.filmStyleJson" :color-no="row.colorNo" />
+                    <small v-if="row.inkNo" class="legacy-readonly">历史油墨记录：{{ row.inkNo }}（只读）</small>
+                  </section>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="#" width="36" align="center">
               <template #default="{ $index }">{{ $index + 1 }}</template>
             </el-table-column>
-            <el-table-column label="印刷名称 *" min-width="140">
+            <el-table-column label="印刷名称 *" min-width="116">
               <template #default="{ row }">
                 <el-autocomplete :disabled="!canEdit(row)"
                   :model-value="row.printName"
@@ -44,7 +84,7 @@
                 />
               </template>
             </el-table-column>
-            <el-table-column label="菲林样式 *" min-width="300">
+            <el-table-column label="菲林样式 *" min-width="200">
               <template #default="{ row }">
                 <PrintChainSelector
                   :film-id="row.filmId"
@@ -58,39 +98,33 @@
                 />
               </template>
             </el-table-column>
-            <el-table-column label="固定印刷要求" min-width="300">
+            <el-table-column label="固定印刷要求" min-width="156">
               <template #default="{ row }">
-                <el-input :model-value="requirementValue(row, 'position')" :disabled="!canEdit(row)" placeholder="印刷位置" @update:model-value="v => setRequirement(row, 'position', v)" />
-                <div style="display:flex;gap:4px;margin-top:4px">
-                  <el-input :model-value="requirementValue(row, 'meshMin')" :disabled="!canEdit(row)" placeholder="目数下限" @update:model-value="v => setRequirement(row, 'meshMin', v)" />
-                  <el-input :model-value="requirementValue(row, 'meshMax')" :disabled="!canEdit(row)" placeholder="目数上限" @update:model-value="v => setRequirement(row, 'meshMax', v)" />
-                </div>
-                <div style="display:flex;gap:4px;margin-top:4px">
-                  <el-input :model-value="requirementValue(row, 'tensionMin')" :disabled="!canEdit(row)" placeholder="张力下限 N/cm" @update:model-value="v => setRequirement(row, 'tensionMin', v)" />
-                  <el-input :model-value="requirementValue(row, 'tensionMax')" :disabled="!canEdit(row)" placeholder="张力上限 N/cm" @update:model-value="v => setRequirement(row, 'tensionMax', v)" />
-                </div>
+                <button
+                  class="requirements-summary"
+                  type="button"
+                  :title="requirementSummary(row)"
+                  :aria-label="`查看${row.printName || '印刷'}固定要求`"
+                  :aria-expanded="isExpanded(row)"
+                  @click="showDetails(row)"
+                >{{ requirementSummary(row) }}</button>
               </template>
             </el-table-column>
-            <el-table-column label="色号" width="140">
+            <el-table-column label="色号" min-width="124">
               <template #default="{ row }">
                 <PrintFieldAutocomplete
                   v-if="canEdit(row)"
                   :model-value="printColor(row)"
                   field="colorNo"
-                  width="130px"
+                  width="100%"
                   placeholder="选择或手输色号"
                   @update:model-value="(value: string) => setPrintColor(row, value)"
                 />
                 <span v-else>{{ printColor(row) || '—' }}</span>
+                <el-button size="small" link type="primary" class="ink-toggle" @click="showDetails(row)">查看可用罐</el-button>
               </template>
             </el-table-column>
-            <el-table-column label="可用油墨罐" min-width="230">
-              <template #default="{ row }">
-                <ProcessInkAvailability :requirements="row.printRequirements" :film-style-json="row.filmStyleJson" :color-no="row.colorNo" />
-                <small v-if="row.inkNo">历史油墨记录：{{ row.inkNo }}（只读）</small>
-              </template>
-            </el-table-column>
-            <el-table-column label="历史菲林 / 网框（只读）" min-width="170">
+            <el-table-column v-if="hasLegacyReferences" label="历史菲林 / 网框（只读）" min-width="145">
               <template #default="{ row }">
                 <div v-if="row.filmNo || row.screenNo" class="legacy-readonly">
                   <div v-if="row.filmNo">菲林：{{ row.filmNo }}</div>
@@ -99,7 +133,7 @@
                 <span v-else class="legacy-empty">—</span>
               </template>
             </el-table-column>
-            <el-table-column label="🧾 材料" min-width="180">
+            <el-table-column label="材料" min-width="134">
               <template #default="{ row }">
                 <div class="mat-cell">
                   <el-tag
@@ -108,6 +142,7 @@
                     size="small"
                     type="info"
                     :closable="canEdit(row)"
+                    :title="`${m.name || ''}${m.spec ? ' ' + m.spec : ''}${m.qty ? ' ×' + m.qty : ''}`"
                     @close="removeMaterial(row, i)"
                     style="margin-right: 4px; margin-bottom: 2px"
                   >
@@ -125,7 +160,7 @@
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="状态" width="110" align="left">
+            <el-table-column label="状态" width="82" align="left">
               <template #default="{ row }">
                 <el-tag
                   :type="
@@ -147,20 +182,9 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" min-width="200" align="center" fixed="right">
-              <template #header>
-                <span>操作</span>
-                <el-button
-                  type="primary"
-                  text
-                  size="small"
-                  :disabled="readonly"
-                  @click="addPrintRow(activeTab)"
-                  >添加印刷工序</el-button
-                >
-              </template>
+            <el-table-column label="操作" min-width="128" align="center" fixed="right">
               <template #default="{ row, $index }">
-                <template v-if="!isEmptyRow(row)">
+                <div v-if="!isEmptyRow(row)" class="row-actions">
                   <el-button
                     v-if="canEdit(row) && row.saveState === 'dirty'"
                     size="small"
@@ -172,11 +196,11 @@
                     @click="handleRowSave(row)"
                     >保存</el-button
                   >
-                  <!-- <el-button v-else size="small" link disabled>✓ 已存</el-button> -->
                   <el-button
                     size="small"
                     link
                     icon="Top"
+                    aria-label="上移印刷工序"
                     :disabled="!canMove(row, -1)"
                     @click="canMove(row, -1) && movePrintRow(row, -1)"
                   ></el-button>
@@ -184,6 +208,7 @@
                     size="small"
                     link
                     icon="Bottom"
+                    aria-label="下移印刷工序"
                     :disabled="!canMove(row, 1)"
                     @click="canMove(row, 1) && movePrintRow(row, 1)"
                   ></el-button>
@@ -195,7 +220,7 @@
                     @click="handleDeleteRow(row)"
                     >删除</el-button
                   >
-                </template>
+                </div>
                 <!-- 空行（待录入占位行）也提供删除：防止手动新增多行空行后无法清理（2026-09-04） -->
                 <el-button
                   v-else
@@ -213,7 +238,7 @@
             v-if="!filtered(tab.value).length"
             style="text-align: center; color: #c0c4cc; padding: 24px 0; font-size: 13px"
           >
-            暂无印刷工序，点表格右上角【添加印刷工序】新增一行
+            暂无印刷工序，点上方【添加印刷工序】新增一行
           </div>
         </el-tab-pane>
       </el-tabs>
@@ -260,7 +285,7 @@ import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vu
 import ProcessInkAvailability from '@/components/printing/ProcessInkAvailability.vue'
 import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
 import MaterialFormDialog from '@/components/inventory/MaterialFormDialog.vue'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getProcessHistory } from '@/api/sales/sampleOrder'
 import { ProcessStatusEnum } from '@/enums/product/process'
@@ -292,6 +317,49 @@ const tabs = [
 ]
 const activeTab = ref('PANEL')
 const canEdit = (row: any) => !!row && !props.readonly && !isPlanLocked(row)
+
+// 展开态只属于当前界面，不写入行草稿或保存参数。
+const expandedKeys = ref<string[]>([])
+const fallbackKeys = new WeakMap<object, string>()
+let fallbackKeySequence = 0
+function rowKey(row: any): string {
+  if (row.uid != null) return String(row.uid)
+  if (row.processId != null) return `process-${row.processId}`
+  if (!fallbackKeys.has(row)) fallbackKeys.set(row, `local-${++fallbackKeySequence}`)
+  return fallbackKeys.get(row)!
+}
+const isExpanded = (row: any) => expandedKeys.value.includes(rowKey(row))
+function showDetails(row: any) {
+  if (!isExpanded(row)) expandedKeys.value = [...expandedKeys.value, rowKey(row)]
+}
+function syncExpanded(row: any, expandedRows: any[]) {
+  const categoryKeys = new Set(filtered(row.category || '').map(rowKey))
+  expandedKeys.value = [...expandedKeys.value.filter(key => !categoryKeys.has(key)), ...expandedRows.map(rowKey)]
+}
+watch(() => props.printList.map(rowKey), keys => {
+  expandedKeys.value = expandedKeys.value.filter(key => keys.includes(key))
+})
+const hasLegacyReferences = computed(() => props.printList.some(row => row.filmNo || row.screenNo))
+const requirementFields = [
+  { key: 'position', label: '印刷位置', placeholder: '未设置' },
+  { key: 'meshMin', label: '目数下限（目）', placeholder: '未设置下限' },
+  { key: 'meshMax', label: '目数上限（目）', placeholder: '未设置上限' },
+  { key: 'tensionMin', label: '张力下限（N/cm）', placeholder: '未设置下限' },
+  { key: 'tensionMax', label: '张力上限（N/cm）', placeholder: '未设置上限' },
+]
+function requirementSummary(row: any): string {
+  const values = requirementObject(row)
+  const range = (minKey: string, maxKey: string, unit: string) => {
+    const min = values[minKey], max = values[maxKey]
+    const present = (value: any) => value != null && String(value).trim() !== ''
+    if (present(min) && present(max)) return `${String(min) === String(max) ? min : `${min}–${max}`}${unit}`
+    if (present(min)) return `≥${min}${unit}`
+    if (present(max)) return `≤${max}${unit}`
+    return ''
+  }
+  return [values.position, range('meshMin', 'meshMax', '目'), range('tensionMin', 'tensionMax', 'N/cm')]
+    .filter(value => value != null && String(value).trim() !== '').join(' · ') || '未设置要求'
+}
 
 // 印刷历史联想缓存（印刷名称仍沿用历史联想）
 const historyCache = ref<Record<string, string[]>>({ printNames: [], colorNos: [], inkNos: [] })
@@ -363,7 +431,10 @@ function applyStyleChange(row: any, patch: any) {
 }
 
 function requirementObject(row: any): Record<string, any> {
-  try { return JSON.parse(row.printRequirements || '{}') } catch { return {} }
+  try {
+    const value = JSON.parse(row.printRequirements || '{}')
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+  } catch { return {} }
 }
 function printColor(row: any): string {
   const styles = requirementObject(row).styles
@@ -526,6 +597,137 @@ function removeMaterial(row: any, idx: number) {
 </script>
 
 <style scoped>
+.print-panel {
+  min-width: 0;
+}
+.panel-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.panel-heading-copy {
+  flex: 1 1 400px;
+  min-width: 0;
+}
+.panel-heading-copy strong {
+  display: block;
+  margin-bottom: 4px;
+}
+.panel-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.panel-heading-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+.print-table :deep(.el-autocomplete),
+.print-table :deep(.print-field) {
+  width: 100%;
+  min-width: 0;
+}
+.print-table :deep(.el-table__cell .cell) {
+  padding-right: 8px;
+  padding-left: 8px;
+}
+.requirements-summary {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--el-color-primary);
+  font: inherit;
+  line-height: 1.6;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.requirements-summary:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+}
+.ink-toggle {
+  display: block;
+  margin-top: 4px;
+}
+.row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.row-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+.mat-cell :deep(.el-tag) {
+  max-width: 100%;
+}
+.mat-cell :deep(.el-tag__content) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.print-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+  padding: 16px 24px;
+  background: var(--el-fill-color-lighter);
+}
+.print-details section {
+  min-width: 0;
+}
+.print-details h4 {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.requirements-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.requirements-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.position-field {
+  grid-column: 1 / -1;
+}
+.detail-hint {
+  margin: 10px 0 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.ink-detail {
+  border-left: 1px solid var(--el-border-color-lighter);
+  padding-left: 24px;
+}
+.ink-detail small {
+  display: block;
+  margin-top: 10px;
+}
+@media (max-width: 900px) {
+  .print-details {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    padding: 12px;
+  }
+  .ink-detail {
+    padding-top: 16px;
+    padding-left: 0;
+    border-top: 1px solid var(--el-border-color-lighter);
+    border-left: 0;
+  }
+}
 .desc {
   color: #909399;
   font-size: 12px;

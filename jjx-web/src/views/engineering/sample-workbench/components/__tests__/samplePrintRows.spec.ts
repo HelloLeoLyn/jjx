@@ -146,6 +146,9 @@ describe('PrintProcessPanel 不再自动补空行（dev-20261018-036）', () => 
     const row = reactive({ ...savedRow('丝印'), colorNo: '旧色', inkNo: '历史停用墨', inkMaterialId: 99,
       printRequirements: '{"styles":[{"styleNo":"A","inkColor":"RED"}]}' })
     const { wrapper } = mountPanel([row]); await settle()
+    expect(inkBatchApi.list).not.toHaveBeenCalled()
+    await wrapper.findAll('button').find(button => button.text() === '查看可用罐')!.trigger('click')
+    await settle()
     expect(inkBatchApi.list).toHaveBeenCalledWith(expect.objectContaining({ colorNo: 'RED', available: true }))
     expect(wrapper.text()).toContain('当前可用红罐')
     expect(wrapper.text()).toContain('历史油墨记录：历史停用墨（只读）')
@@ -370,6 +373,104 @@ describe('印刷计划执行后保护 dev-20261217-001', () => {
     await wrapper.setProps({ readonly: true })
     handlers.setPrintColor(pending, 'FAKE'); handlers.handleDeleteRow(pending)
     expect(pending.colorNo).toBeUndefined()
+    wrapper.unmount()
+  })
+})
+
+
+describe('印刷工序表瘦身 dev-20261216-032', () => {
+  it('主表只显示固定要求摘要；展开与收起不修改草稿，点击色号旁入口才查罐', async () => {
+    vi.mocked(inkBatchApi.list).mockClear()
+    const row = reactive({ ...savedRow('正面'), status: 0, colorNo: 'RED',
+      printRequirements: '{"position":"右上","meshMin":200,"meshMax":300,"tensionMin":18,"tensionMax":24}' })
+    const { wrapper } = mountPanel([row]); await settle()
+    expect(wrapper.find('.requirements-summary').text()).toBe('右上 · 200–300目 · 18–24N/cm')
+    expect(wrapper.find('[data-test="print-details"]').exists()).toBe(false)
+    expect(wrapper.find('input[aria-label="正面印刷位置"]').exists()).toBe(false)
+    expect(wrapper.findAll('thead th').map(th => th.text())).not.toContain('可用油墨罐')
+    expect(inkBatchApi.list).not.toHaveBeenCalled()
+    const before = JSON.stringify(row)
+    await wrapper.find('.requirements-summary').trigger('click'); await settle()
+    expect(wrapper.find('[data-test="print-details"]').exists()).toBe(true)
+    expect(wrapper.find('input[aria-label="正面印刷位置"]').element.value).toBe('右上')
+    expect(wrapper.text()).toContain('张力上限（N/cm）')
+    expect(inkBatchApi.list).toHaveBeenCalledWith(expect.objectContaining({ colorNo: 'RED', available: true }))
+    expect(JSON.stringify(row)).toBe(before)
+    await wrapper.find('.el-table__expand-icon').trigger('click'); await settle()
+    expect(wrapper.find('[data-test="print-details"]').exists()).toBe(false)
+    expect(JSON.stringify(row)).toBe(before)
+    wrapper.unmount()
+  })
+
+  it('展开修改仍写原字段并保留样式等扩展要求，整单保存后重新打开回显一致', async () => {
+    const row = reactive({ ...savedRow('丝印'), status: 0, colorNo: 'RED',
+      printRequirements: '{"position":"原位置","meshMin":200,"meshMax":200,"styles":[{"styleId":20,"inkColor":"RED"}],"customFlag":"保留"}' })
+    let stored = ''
+    const savePlan = vi.fn(async () => { stored = row.printRequirements; return true })
+    const { wrapper } = mountPanel([row], { savePlan }); await settle()
+    await wrapper.find('.requirements-summary').trigger('click'); await settle()
+    await wrapper.find('input[aria-label="丝印印刷位置"]').setValue(' 背面 ')
+    await wrapper.find('input[aria-label="丝印目数下限（目）"]').setValue('250')
+    await wrapper.find('input[aria-label="丝印目数上限（目）"]').setValue('300')
+    await wrapper.find('input[aria-label="丝印张力下限（N/cm）"]').setValue('18.5')
+    await wrapper.find('input[aria-label="丝印张力上限（N/cm）"]').setValue('24')
+    await settle()
+    expect(wrapper.find('.requirements-summary').text()).toBe('背面 · 250–300目 · 18.5–24N/cm')
+    const requirements = JSON.parse(row.printRequirements)
+    expect(requirements).toMatchObject({ position: '背面', meshMin: 250, meshMax: 300, tensionMin: 18.5, tensionMax: 24,
+      styles: [{ styleId: 20, inkColor: 'RED' }], customFlag: '保留' })
+    expect(row.saveState).toBe('dirty')
+    const rowSave = wrapper.findAll('button').find(button => button.text() === '保存')!
+    await rowSave.trigger('click'); await settle()
+    expect(savePlan).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+    const reopened = mountPanel([{ ...savedRow('丝印'), status: 0, printRequirements: stored }]).wrapper
+    await settle()
+    expect(reopened.find('.requirements-summary').text()).toBe('背面 · 250–300目 · 18.5–24N/cm')
+    await reopened.find('.requirements-summary').trigger('click'); await settle()
+    expect(reopened.find('input[aria-label="丝印张力下限（N/cm）"]').element.value).toBe('18.5')
+    reopened.unmount()
+  })
+
+  it('历史列全部为空时隐藏，任一行有值即显示，清空后再次隐藏', async () => {
+    const row = reactive({ ...savedRow('历史行'), status: 0 })
+    const { wrapper } = mountPanel([row]); await settle()
+    expect(wrapper.findAll('thead th').some(th => th.text().includes('历史菲林'))).toBe(false)
+    row.filmNo = 'FL-OLD'; row.screenNo = 'FR-OLD'; await settle()
+    expect(wrapper.findAll('thead th').some(th => th.text().includes('历史菲林'))).toBe(true)
+    expect(wrapper.text()).toContain('菲林：FL-OLD'); expect(wrapper.text()).toContain('网框：FR-OLD')
+    row.filmNo = ''; row.screenNo = ''; await settle()
+    expect(wrapper.findAll('thead th').some(th => th.text().includes('历史菲林'))).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([{ status: 1, readonly: false }, { status: 2, readonly: false }, { status: 0, readonly: true }])(
+    '只读/执行后展开仅查看，原字段不能改写：%j', async ({ status, readonly }) => {
+      const row = reactive({ ...savedRow('锁定'), status, colorNo: 'RED', printRequirements: '{"meshMin":300,"meshMax":300}' })
+      const { wrapper } = mountPanel([row], { readonly }); await settle()
+      await wrapper.find('.requirements-summary').trigger('click'); await settle()
+      const fields = wrapper.findAll('.requirements-grid input')
+      expect(fields).toHaveLength(5)
+      expect(fields.every(field => field.attributes('disabled') !== undefined)).toBe(true)
+      const before = row.printRequirements
+      ;(wrapper.vm as any).$.setupState.setRequirement(row, 'meshMin', '999')
+      expect(row.printRequirements).toBe(before)
+      expect(row.saveState).toBe('synced')
+      wrapper.unmount()
+    }
+  )
+
+  it('摘要保留零值、单边要求及清空后的状态，展示不添加持久化字段', async () => {
+    const row = reactive({ ...savedRow('单边'), status: 0, printRequirements: '{"meshMin":0,"tensionMax":20}' })
+    const { wrapper } = mountPanel([row]); await settle()
+    expect(wrapper.find('.requirements-summary').text()).toBe('≥0目 · ≤20N/cm')
+    const beforeKeys = Object.keys(row)
+    await wrapper.find('.requirements-summary').trigger('click'); await settle()
+    await wrapper.find('input[aria-label="单边目数下限（目）"]').setValue('')
+    expect(JSON.parse(row.printRequirements)).toEqual({ tensionMax: 20 })
+    await wrapper.find('input[aria-label="单边张力上限（N/cm）"]').setValue('')
+    expect(wrapper.find('.requirements-summary').text()).toBe('未设置要求')
+    expect(Object.keys(row)).toEqual(beforeKeys)
     wrapper.unmount()
   })
 })
