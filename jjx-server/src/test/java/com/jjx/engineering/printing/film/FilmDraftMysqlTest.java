@@ -2,6 +2,7 @@ package com.jjx.engineering.printing.film;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jjx.common.exception.BusinessException;
 import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.system.service.ISysAttachmentService;
 import com.jjx.system.utils.SecurityUtils;
@@ -424,6 +425,95 @@ class FilmDraftMysqlTest {
         assertEquals(previous, pointers().get(rows.get(1).styleId()));
         var frozen = tx.execute(status -> versionService.freezeCurrent(1L, List.of(first.styleId())));
         assertEquals(options, frozen.path("styles").get(0).path("printOptions").asText());
+    }
+
+    long insertOrphan(long productId, String styleNo, String status) {
+        db.update("INSERT INTO style(style_no,name,product_id,color_no,print_side,finish,mesh,status)"
+                + " VALUES(?,?,?,?,?,?,?,?)", styleNo, "路线草稿", productId, "9015", "丝印", "备注", 300, status);
+        return db.queryForObject("SELECT style_id FROM style WHERE style_no=?", Long.class, styleNo);
+    }
+
+    @Test
+    void saveAcceptsSameProductFreeDraftStyleAndPublishVersionsIt() {
+        var archive = seed();
+        long v1 = ((Number) archive.get("versionId")).longValue();
+        var draft = ensure();
+        long orphanId = insertOrphan(1L, "ST-ORPHAN-1", "DRAFT");
+
+        var rows = new ArrayList<>(draftRows(draft));
+        rows.add(new FilmCommands.DraftStyle(orphanId, "路线草稿", "9015", null, "丝印", "备注", 300));
+        var saved = save(((Number) draft.get("revision")).intValue(), rows,
+                List.of(image("orphan.png")), List.of(rows.size() - 1));
+        assertEquals(3, ((Number) saved.get("styleCount")).intValue());
+        boolean found = false;
+        for (JsonNode row : (JsonNode) saved.get("styles")) {
+            if (row.path("styleId").asLong() == orphanId) found = true;
+        }
+        assertTrue(found, "游离草稿已纳入草稿快照");
+        assertEquals("ST-ORPHAN-1", db.queryForObject("SELECT style_no FROM style WHERE style_id=?", String.class, orphanId));
+        assertEquals("DRAFT", db.queryForObject("SELECT status FROM style WHERE style_id=?", String.class, orphanId));
+        assertNull(db.queryForObject("SELECT image_file_id FROM style WHERE style_id=?", Long.class, orphanId));
+
+        var published = publish(((Number) saved.get("revision")).intValue());
+        assertEquals(2, ((Number) published.get("versionNo")).intValue());
+        assertEquals("ACTIVE", db.queryForObject("SELECT status FROM style WHERE style_id=?", String.class, orphanId));
+        assertTrue(pointers().containsKey(orphanId), "定版后写入行级生效指针");
+        assertEquals(3, count("film_style_current"));
+        assertEquals(3, count("film_style_rel"), "纳入的草稿行定版时补档案关联");
+        assertEquals(v1, pointers().get(((Number) ((List<?>) archive.get("styleIds")).get(0)).longValue()));
+    }
+
+    @Test
+    void saveRejectsOrphanStyleFromAnotherProduct() {
+        seed();
+        var draft = ensure();
+        db.update("INSERT INTO product(product_id,product_code,product_name) VALUES(2,'P-OTHER','其他')");
+        long orphanId = insertOrphan(2L, "ST-OTHER", "DRAFT");
+        var rows = new ArrayList<>(draftRows(draft));
+        rows.add(new FilmCommands.DraftStyle(orphanId, "他产品草稿", "9016", null, null, null, null));
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> save(((Number) draft.get("revision")).intValue(), rows, List.of(), List.of()));
+        assertTrue(error.getMessage().contains("不属于当前产品"));
+    }
+
+    @Test
+    void saveRejectsNonDraftOrphanStyle() {
+        seed();
+        var draft = ensure();
+        long activeId = insertOrphan(1L, "ST-ACTIVE", "ACTIVE");
+        var rows = new ArrayList<>(draftRows(draft));
+        rows.add(new FilmCommands.DraftStyle(activeId, "已启用样式", "9017", null, null, null, null));
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> save(((Number) draft.get("revision")).intValue(), rows, List.of(), List.of()));
+        assertTrue(error.getMessage().contains("只有草稿色版行"));
+        assertEquals("ACTIVE", db.queryForObject("SELECT status FROM style WHERE style_id=?", String.class, activeId));
+    }
+
+    @Test
+    void saveRejectsDuplicateFreeDraftStyle() {
+        seed();
+        var draft = ensure();
+        long orphanId = insertOrphan(1L, "ST-DUP", "DRAFT");
+        var rows = new ArrayList<>(draftRows(draft));
+        rows.add(new FilmCommands.DraftStyle(orphanId, "重复草稿", "9018", null, null, null, null));
+        rows.add(new FilmCommands.DraftStyle(orphanId, "重复草稿", "9018", null, null, null, null));
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> save(((Number) draft.get("revision")).intValue(), rows,
+                        List.of(image("dup.png")), List.of(rows.size() - 2)));
+        assertTrue(error.getMessage().contains("不能重复"));
+    }
+
+    @Test
+    void discardKeepsFreeDraftStyleForRouteBinding() {
+        seed();
+        var draft = ensure();
+        long orphanId = insertOrphan(1L, "ST-KEEP", "DRAFT");
+        var rows = new ArrayList<>(draftRows(draft));
+        rows.add(new FilmCommands.DraftStyle(orphanId, "保留草稿", "9019", null, null, null, null));
+        save(((Number) draft.get("revision")).intValue(), rows, List.of(image("keep.png")), List.of(rows.size() - 1));
+        tx.execute(status -> draftService.discard(1L));
+        assertEquals("DRAFT", db.queryForObject("SELECT status FROM style WHERE style_id=?", String.class, orphanId));
+        assertEquals("ST-KEEP", db.queryForObject("SELECT style_no FROM style WHERE style_id=?", String.class, orphanId));
     }
 
     @Test

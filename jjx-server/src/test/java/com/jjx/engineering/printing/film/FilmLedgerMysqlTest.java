@@ -194,6 +194,45 @@ class FilmLedgerMysqlTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void orphanDraftStylesAreListedEvenWithoutMaster() {
+        db.update("INSERT INTO style(style_id,style_no,name,product_id,color_no,print_side,finish,mesh,status) VALUES"
+                + "(4,'ST4','路线草稿',1,'9004','丝印','哑光',250,'DRAFT'),"
+                + "(5,'ST5','无档草稿',3,'9005','柯印','亮光',200,'DRAFT')");
+        try {
+            var ledger = ledger(1);
+            var rows = styles(ledger);
+            assertEquals(3, rows.size());
+            var orphan = rows.stream().filter(row -> ((Number) row.get("styleId")).longValue() == 4L)
+                    .findFirst().orElseThrow();
+            assertNull(orphan.get("effectiveVersionId"));
+            assertNull(orphan.get("effectiveVersionNo"));
+            assertEquals("DRAFT", orphan.get("status"));
+            assertEquals("丝印", orphan.get("printSide"));
+            assertEquals("哑光", orphan.get("finish"));
+            assertEquals(250, ((Number) orphan.get("mesh")).intValue());
+            assertEquals(0, ((Number) orphan.get("availableCopyCount")).intValue());
+            var published = rows.stream().filter(row -> ((Number) row.get("styleId")).longValue() == 1L)
+                    .findFirst().orElseThrow();
+            assertEquals(1, ((Number) published.get("effectiveVersionNo")).intValue());
+            assertEquals(101L, ((Number) published.get("effectiveVersionId")).longValue());
+            var summary = (Map<String, Object>) ledger.get("summary");
+            assertEquals(3, ((Number) summary.get("styleCount")).intValue());
+
+            var withoutMaster = ledger(3);
+            assertEquals(false, withoutMaster.get("hasArchive"));
+            assertEquals(1, styles(withoutMaster).size());
+            var draftOnly = styles(withoutMaster).getFirst();
+            assertEquals(5L, ((Number) draftOnly.get("styleId")).longValue());
+            assertEquals("DRAFT", draftOnly.get("status"));
+            assertNull(draftOnly.get("effectiveVersionNo"));
+            assertEquals("无档草稿", draftOnly.get("name"));
+        } finally {
+            db.update("DELETE FROM style WHERE style_id IN (4,5)");
+        }
+    }
+
+    @Test
     void unknownProductIsRejected() {
         BusinessException error = assertThrows(BusinessException.class, () -> ledger(999));
         assertEquals(404, error.getCode());

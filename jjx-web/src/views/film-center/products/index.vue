@@ -34,7 +34,7 @@
       </el-card>
 
       <div v-if="selectedProductId" class="ledger-main" v-loading="ledgerLoading">
-        <el-card v-if="ledger && !ledger.hasArchive" shadow="never" class="style-ledger-card">
+        <el-card v-if="ledger && !ledger.hasArchive && !styles.length" shadow="never" class="style-ledger-card">
           <el-empty description="该产品还没有菲林规范">
             <el-button type="primary" @click="openCreate(selectedProductId || undefined)">新建菲林</el-button>
           </el-empty>
@@ -43,17 +43,30 @@
         <el-card v-else-if="ledger" shadow="never" class="style-ledger-card">
           <template #header>
             <div class="card-title">
-              色版明细 <span class="muted">共 {{ styles.length }} 行</span>
-              <span class="muted version-text">{{ latestVersionText }}</span>
-              <span v-if="hasDraft" class="muted version-text edit-text">编辑中（未发布）</span>
+              {{ ledger.hasArchive ? '色版明细' : '草稿色版明细' }}
+              <span class="muted">共 {{ styles.length }} 行</span>
+              <template v-if="ledger.hasArchive">
+                <span class="muted version-text">{{ latestVersionText }}</span>
+                <span v-if="hasDraft" class="muted version-text edit-text">编辑中（未发布）</span>
+              </template>
+              <span v-else class="muted version-text">未建档</span>
               <span class="card-title-actions">
-                <el-button size="small" type="primary" @click="openEditSpec">编辑规范</el-button>
-                <el-button size="small" @click="openVersions">版本</el-button>
+                <el-button v-if="ledger.hasArchive" size="small" type="primary" @click="openEditSpec">编辑规范</el-button>
+                <el-button v-if="ledger.hasArchive" size="small" @click="openVersions">版本</el-button>
+                <el-button v-else size="small" type="primary" @click="openCreate(selectedProductId || undefined)">新建菲林</el-button>
                 <el-button size="small" @click="refreshStyles">刷新</el-button>
-                <el-button size="small" type="success" @click="openPrintSpec">查看印刷规范</el-button>
+                <el-button v-if="ledger.hasArchive" size="small" type="success" @click="openPrintSpec">查看印刷规范</el-button>
               </span>
             </div>
           </template>
+          <el-alert
+            v-if="!ledger.hasArchive"
+            class="draft-orphan-alert"
+            type="warning"
+            :closable="false"
+            show-icon
+            title="该产品还没有菲林规范，以下草稿色版行尚未入版本；请先新建菲林档案，再编辑规范并入版本。"
+          />
           <el-table
             :data="styles"
             border
@@ -101,9 +114,10 @@
             </el-table-column>
             <el-table-column label="生效版本" width="90" align="center">
               <template #default="{ row }">
-                <el-tag size="small" :type="row.effectiveVersionNo > 1 ? 'warning' : 'info'">
+                <el-tag v-if="row.effectiveVersionNo" size="small" :type="row.effectiveVersionNo > 1 ? 'warning' : 'info'">
                   V{{ row.effectiveVersionNo }}
                 </el-tag>
+                <el-tag v-else size="small" type="info">未入版本</el-tag>
               </template>
             </el-table-column>
             <el-table-column label="可用底片" width="90" align="center">
@@ -123,7 +137,7 @@
           </el-table>
           <el-empty v-if="!styles.length" description="该产品菲林规范还没有已发布的色版行" :image-size="70" />
           <p v-if="styles.length" class="table-note">
-            生效版本取 film_style_current 行级指针；可用底片=状态可用的实体片，可用网版=状态已放行的网版。
+            生效版本取 film_style_current 行级指针；未入版本=尚无指针的草稿色版行；可用底片=状态可用的实体片，可用网版=状态已放行的网版。
           </p>
         </el-card>
 
@@ -152,9 +166,10 @@
             </el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="生效版本">
-            <el-tag size="small" :type="drawerStyle.effectiveVersionNo > 1 ? 'warning' : 'info'">
+            <el-tag v-if="drawerStyle.effectiveVersionNo" size="small" :type="drawerStyle.effectiveVersionNo > 1 ? 'warning' : 'info'">
               V{{ drawerStyle.effectiveVersionNo }}
             </el-tag>
+            <el-tag v-else size="small" type="info">未入版本</el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="可用底片">{{ drawerStyle.availableCopyCount }}</el-descriptions-item>
           <el-descriptions-item label="可用网版">{{ drawerStyle.availablePlateCount }}</el-descriptions-item>
@@ -448,8 +463,8 @@ interface LedgerStyle {
   mesh?: number | null
   status: string
   imageFileId?: number | null
-  effectiveVersionId: number
-  effectiveVersionNo: number
+  effectiveVersionId?: number | null
+  effectiveVersionNo?: number | null
   availableCopyCount: number
   availablePlateCount: number
 }
@@ -1052,6 +1067,26 @@ function applyDraft(data: any) {
   editForm.rows = (Array.isArray(data?.styles) ? data.styles : []).map((style: any) => editRowFromDraft(style))
 }
 
+/** 游离草稿色版：本产品 status=DRAFT 且尚无 film_style_current 生效版本。 */
+function isUnversionedDraft(row: LedgerStyle): boolean {
+  return row.status === styleStateEnum.DRAFT.value
+    && (row.effectiveVersionId == null || row.effectiveVersionId === 0)
+    && (row.effectiveVersionNo == null || row.effectiveVersionNo === 0)
+}
+
+/** 任务码 dev-20261217-017：编辑规范时把本产品游离草稿带入可编辑列表，保存后由现有定版发布。 */
+function appendUnversionedDraftRows() {
+  if (!ledger.value || ledger.value.product.productId !== selectedProductId.value) return
+  const present = new Set(
+    editForm.rows.flatMap((row) => (row.styleId ? [Number(row.styleId)] : [])),
+  )
+  for (const row of ledger.value.styles || []) {
+    if (!isUnversionedDraft(row) || present.has(row.styleId)) continue
+    editForm.rows.push(editRowFromDraft(row))
+    present.add(row.styleId)
+  }
+}
+
 async function openEditSpec() {
   if (!selectedProductId.value) { ElMessage.warning('请先选择产品'); return }
   editSaving.value = true
@@ -1060,6 +1095,7 @@ async function openEditSpec() {
     applyDraft(result?.data || {})
     editVisible.value = true
     await refreshStyles()
+    appendUnversionedDraftRows()
   } catch (error: any) {
     if (!apiErrorShown(error)) ElMessage.warning(error?.message || '草稿打开失败')
   } finally {

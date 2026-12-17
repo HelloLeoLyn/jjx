@@ -435,16 +435,26 @@ class StyleDisableImpactTransactionTest {
 
     @Test
     void manualRouteStyleIsCreatedOnceAndDraftUpdateKeepsItsId() {
-        var created = tx.execute(s -> films.ensureRouteDraftStyle(null, 7L, "面板印刷", "RED", null));
+        var created = tx.execute(s -> films.ensureRouteDraftStyle(null, 7L, "面板印刷", "RED",
+                "丝印", "{\"direction\":\"反印\",\"tags\":[\"遮光\"]}", "草稿备注", 300, null));
         long id = ((Number) created.get("styleId")).longValue();
         assertEquals("DRAFT", created.get("status"));
         assertEquals("ST-ROUTE-TEST", created.get("styleNo"));
-        var updated = tx.execute(s -> films.ensureRouteDraftStyle(id, 7L, "面板丝印", "BLUE", 0));
+        assertEquals("丝印", created.get("printSide"));
+        assertEquals("草稿备注", created.get("finish"));
+        assertEquals(300, ((Number) created.get("mesh")).intValue());
+        assertTrue(String.valueOf(created.get("printOptions")).contains("反印"));
+        var updated = tx.execute(s -> films.ensureRouteDraftStyle(id, 7L, "面板丝印", "BLUE",
+                "柯印", "{\"direction\":\"正印\",\"tags\":[\"打底\"]}", "更新备注", 250, 0));
         assertEquals(id, ((Number) updated.get("styleId")).longValue());
         assertEquals(1, ((Number) updated.get("revision")).intValue());
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM style WHERE style_id=?", Integer.class, id));
         assertEquals("BLUE", query.style(id).get("colorNo"));
-        var repeated = tx.execute(s -> films.ensureRouteDraftStyle(id, 7L, "面板丝印", "BLUE", 0));
+        assertEquals("柯印", query.style(id).get("printSide"));
+        assertEquals("更新备注", query.style(id).get("finish"));
+        assertEquals(250, ((Number) query.style(id).get("mesh")).intValue());
+        var repeated = tx.execute(s -> films.ensureRouteDraftStyle(id, 7L, "面板丝印", "BLUE",
+                "柯印", "{\"direction\":\"正印\",\"tags\":[\"打底\"]}", "更新备注", 250, 0));
         assertEquals(1, ((Number) repeated.get("revision")).intValue());
     }
 

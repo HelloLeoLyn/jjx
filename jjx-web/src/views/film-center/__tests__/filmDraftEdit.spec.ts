@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import Products from '../products/index.vue'
 import { ElMessageBox } from 'element-plus'
+import { createPinia } from 'pinia'
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -102,7 +103,7 @@ beforeEach(() => {
 })
 
 async function page() {
-  const wrapper = mount(Products as never, { global })
+  const wrapper = mount(Products as never, { global: { ...global, plugins: [createPinia()] } })
   await flushPromises()
   const state = (wrapper.vm as any).$.setupState
   return { wrapper, state }
@@ -218,6 +219,67 @@ describe('规范编辑：攒着改，定版才发版（dev-20261208-137）', () 
     expect(wrapper.text()).toContain('覆黑')
     wrapper.unmount()
   })
+})
+
+function freeDraftRow(styleId = 9) {
+  return {
+    styleId, styleNo: 'ST-9', name: '路线草稿', colorNo: 'C9', inkNo: null,
+    printSide: '丝印', printOptions: '{"direction":"反印","tags":["遮光"]}', finish: '路线备注', mesh: 250,
+    status: 'DRAFT', imageFileId: null,
+    effectiveVersionId: null, effectiveVersionNo: null, availableCopyCount: 0, availablePlateCount: 0,
+  }
+}
+
+it('游离草稿色版在色版明细显示未入版本，编辑规范时带入可保存列表', async () => {
+  const data = ledger(false)
+  data.styles.push(freeDraftRow())
+  api.productFilmLedger.mockResolvedValue({ data })
+  const { wrapper, state } = await page()
+
+  expect(wrapper.text()).toContain('ST-9')
+  expect(wrapper.text()).toContain('未入版本')
+  expect(wrapper.text()).toContain('路线备注')
+  const rows = wrapper.findAll('.style-ledger-table .el-table__row')
+  expect(rows).toHaveLength(3)
+
+  await button(wrapper, '编辑规范')!.trigger('click')
+  await flushPromises()
+  expect(state.editForm.rows).toHaveLength(3)
+  const added = state.editForm.rows.find((row: any) => String(row.styleId) === '9')
+  expect(added).toBeTruthy()
+  expect(added.name).toBe('路线草稿')
+  expect(added.printOptions).toBe('{"direction":"反印","tags":["遮光"]}')
+  expect(added.surface).toBe('路线备注')
+  expect(added.mesh).toBe(250)
+
+  added.image = 'data:image/png;base64,AAAA'
+  await state.persistDraft()
+  const body = api.saveDraft.mock.calls.at(-1)![1] as FormData
+  const command = JSON.parse(String(body.get('command')))
+  const sent = command.styles.find((row: any) => Number(row.styleId) === 9)
+  expect(sent).toMatchObject({ styleId: 9, name: '路线草稿', colorNo: 'C9', printSide: '丝印' })
+  wrapper.unmount()
+})
+
+it('无菲林档案的产品也显示游离草稿行并提示先建档', async () => {
+  api.productFilmLedger.mockResolvedValue({
+    data: {
+      product: { productId: 1, productCode: 'P-1', productName: '抽屉盒' },
+      hasArchive: false, filmNo: null, master: null, currentVersion: null, draftVersion: null,
+      styles: [freeDraftRow()],
+      summary: { styleCount: 1, availableCopyCount: 0, availablePlateCount: 0 },
+    },
+  })
+  const { wrapper } = await page()
+  expect(wrapper.text()).toContain('还没有菲林规范')
+  expect(wrapper.text()).toContain('以下草稿色版行尚未入版本')
+  expect(wrapper.text()).toContain('未建档')
+  expect(wrapper.text()).toContain('ST-9')
+  expect(wrapper.text()).toContain('未入版本')
+  expect(wrapper.findAll('.style-ledger-table .el-table__row')).toHaveLength(1)
+  expect(button(wrapper, '新建菲林')).toBeTruthy()
+  expect(button(wrapper, '编辑规范')).toBeFalsy()
+  wrapper.unmount()
 })
 
 it('编辑草稿的独立印刷要求回显并随保存提交，复制行保留要求和备注', async () => {

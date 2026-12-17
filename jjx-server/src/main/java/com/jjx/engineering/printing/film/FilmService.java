@@ -279,24 +279,39 @@ public class FilmService {
         return result;
     }
 
-    /** 路线手录印刷行的草稿样式；调用方的路线事务同时提交或回滚。 */
+    /**
+     * 路线手录印刷行的草稿样式；调用方的路线事务同时提交或回滚。
+     * 任务码 dev-20261217-017：新建/草稿更新时一并写入 011 的印刷方式、印法工艺要求、目数与备注；
+     * 已启用/停用/作废行仍不可从路线修改。
+     */
     public Map<String, Object> ensureRouteDraftStyle(Long styleId, Long productId, String name,
-                                                      String colorNo, Integer expectedRevision) {
+                                                      String colorNo, String printSide, String printOptions,
+                                                      String finish, Integer mesh, Integer expectedRevision) {
         check(productId != null && productId > 0, "手录印刷工序须关联产品，才能生成菲林样式");
         String styleName = optionalText(name, 200, "样式名称");
         check(styleName != null, "印刷工序名称不能为空");
         String color = optionalText(colorNo, 100, "色号");
+        String side = optionalText(printSide, 10, "印刷方式");
+        String options = FilmPrintOptions.normalize(printOptions);
+        String remark = optionalText(finish, 100, "色版备注");
+        check(mesh == null || mesh > 0, "目数必须大于 0");
         if (styleId == null || styleId <= 0) {
-            return createStyle(new FilmCommands.StyleInput(null, styleName, color, null, null, null,
-                    null, null, productId, List.of(), null, null, null, null));
+            return createStyle(new FilmCommands.StyleInput(null, styleName, color, null, side, remark,
+                    mesh, null, productId, List.of(), null, null, null, null, options));
         }
         var locked = styleDeletion.lock(styleId);
         if (locked == null) throw new BusinessException(404, "手录菲林样式不存在，请刷新路线");
         var before = query.style(styleId);
         check(before.get("productId") instanceof Number product
                 && product.longValue() == productId, "手录菲林样式与当前产品不一致");
-        boolean changed = !Objects.equals(styleName, Objects.toString(before.get("name"), null))
-                || !Objects.equals(color, Objects.toString(before.get("colorNo"), null));
+        String beforeOptions = before.get("printOptions") == null ? null
+                : FilmPrintOptions.normalize(before.get("printOptions").toString());
+        boolean changed = changed(styleName, before.get("name"))
+                || changed(color, before.get("colorNo"))
+                || changed(side, before.get("printSide"))
+                || changed(options, beforeOptions)
+                || changed(remark, before.get("finish"))
+                || changed(mesh == null ? null : mesh.longValue(), before.get("mesh"));
         if (changed) {
             check(STYLE_DRAFT.equals(locked.status()), "样式已启用或停用，请另建样式后再修改印刷内容");
             check(query.copyCoverageOfStyle(styleId) == 0
@@ -305,8 +320,8 @@ public class FilmService {
             check(expectedRevision != null && expectedRevision == locked.revision(),
                     "菲林样式已变化，请刷新路线后重试");
             String user = requireUser();
-            jdbc.update("UPDATE style SET name=?,color_no=?,lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE style_id=?",
-                    styleName, color, user, styleId);
+            jdbc.update("UPDATE style SET name=?,color_no=?,print_side=?,print_options=?,finish=?,mesh=?,lock_version=lock_version+1,update_by=?,update_time=NOW(3) WHERE style_id=?",
+                    styleName, color, side, options, remark, mesh, user, styleId);
             recordStyleChange(styleId, before, query.style(styleId), query.filmIdsOfStyle(styleId), user);
         }
         var result = new LinkedHashMap<>(query.style(styleId));

@@ -82,6 +82,23 @@ public class FilmLedgerQuery {
             """, masterId, productId);
     }
 
+    /**
+     * 游离草稿色版行（任务码 dev-20261217-017）：本产品 status=DRAFT 且尚无 film_style_current 指针的行。
+     * 路线手录印刷工序生成的草稿行不建主档/版本，台账也要能看到；无生效版本字段返回 null。
+     */
+    List<Map<String, Object>> orphanDraftStyles(long productId) {
+        return jdbc.queryForList("""
+            SELECT s.style_id AS styleId, s.style_no AS styleNo, s.name, s.color_no AS colorNo,
+                   s.ink_no AS inkNo, s.print_side AS printSide, s.print_options AS printOptions, s.finish, s.mesh, s.status,
+                   s.image_file_id AS imageFileId,
+                   NULL AS effectiveVersionId, NULL AS effectiveVersionNo
+              FROM style s
+             WHERE s.product_id=? AND s.status='DRAFT'
+               AND NOT EXISTS (SELECT 1 FROM film_style_current c WHERE c.style_id=s.style_id)
+             ORDER BY s.style_no
+            """, productId);
+    }
+
     /** 可用底片：按样式统计 status=AVAILABLE 的实体片，单样式多片去重。 */
     Map<Long, Integer> availableCopyCounts(List<Long> styleIds) {
         if (styleIds == null || styleIds.isEmpty()) return Map.of();

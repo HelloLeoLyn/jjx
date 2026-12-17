@@ -1275,7 +1275,13 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         Integer revision = "ROUTE_DRAFT".equals(model)
                 ? previous.path("styles").path(0).path("revision").asInt(-1) : null;
         String color = printColor(dto);
-        var style = filmService.ensureRouteDraftStyle(styleId, productId, dto.getProcessName(), color, revision);
+        JsonNode params = printParams(dto);
+        String printSide = printText(params, "printMethod");
+        String printOptions = printText(params, "printOptions");
+        String printRemark = printRemark(dto, params);
+        Integer printMesh = printMesh(dto, params);
+        var style = filmService.ensureRouteDraftStyle(styleId, productId, dto.getProcessName(), color,
+                printSide, printOptions, printRemark, printMesh, revision);
         var snapshot = ROUTING_DIFF_JSON.createObjectNode();
         snapshot.put("model", "ROUTE_DRAFT");
         var entry = snapshot.putArray("styles").addObject();
@@ -1299,6 +1305,59 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         } catch (JsonProcessingException error) {
             throw new BusinessException("印刷色号数据格式错误");
         }
+    }
+
+    /** 011 印刷行字段在 customProcessParams JSON：印刷方式/印法工艺要求/目数/备注。 */
+    private JsonNode printParams(EngineeringRoutingItemDTO dto) {
+        try {
+            JsonNode node = ROUTING_DIFF_JSON.readTree(dto.getCustomProcessParams() == null ? "{}" : dto.getCustomProcessParams());
+            return node != null && node.isObject() ? node : ROUTING_DIFF_JSON.createObjectNode();
+        } catch (JsonProcessingException error) {
+            throw new BusinessException("印刷参数数据格式错误");
+        }
+    }
+
+    private String printText(JsonNode params, String key) {
+        JsonNode node = params.path(key);
+        return node.isTextual() || node.isNumber() ? node.asText() : null;
+    }
+
+    /** 备注以路线行 remark 为准（011 的“备注”列），兼容历史 customProcessParams.printRemark。 */
+    private String printRemark(EngineeringRoutingItemDTO dto, JsonNode params) {
+        if (StringUtils.hasText(dto.getRemark())) return dto.getRemark().trim();
+        String legacy = printText(params, "printRemark");
+        return StringUtils.hasText(legacy) ? legacy.trim() : null;
+    }
+
+    /** 目数优先取 011 的 customProcessParams.mesh，旧行回退 printRequirements.meshMin/meshMax。 */
+    private Integer printMesh(EngineeringRoutingItemDTO dto, JsonNode params) {
+        Integer mesh = positiveInt(params.get("mesh"));
+        if (mesh != null) return mesh;
+        try {
+            JsonNode requirements = ROUTING_DIFF_JSON.readTree(
+                    dto.getPrintRequirements() == null ? "{}" : dto.getPrintRequirements());
+            Integer min = positiveInt(requirements.get("meshMin"));
+            return min != null ? min : positiveInt(requirements.get("meshMax"));
+        } catch (JsonProcessingException error) {
+            throw new BusinessException("印刷要求数据格式错误");
+        }
+    }
+
+    private Integer positiveInt(JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) return null;
+        if (node.isNumber()) {
+            int value = node.asInt();
+            return value > 0 ? value : null;
+        }
+        if (node.isTextual()) {
+            try {
+                int value = Integer.parseInt(node.asText().trim());
+                return value > 0 ? value : null;
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     private void collectPrintStyles(Long filmId, String snapshotJson, String processName, java.util.Set<Long> seen) {

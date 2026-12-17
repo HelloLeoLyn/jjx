@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 产品菲林台账只读服务（任务码 dev-20261208-130）：按产品返回主档、当前版本、色版行与可用片/版统计。
@@ -33,20 +34,30 @@ public class FilmLedgerService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("product", product);
         Map<String, Object> master = query.master(productId);
+        List<Map<String, Object>> styles = new ArrayList<>();
         if (master == null) {
+            // 无主档也返回游离草稿行（dev-20261217-017），由前端提示先建档。
             result.put("hasArchive", false);
             result.put("master", null);
             result.put("currentVersion", null);
             result.put("draftVersion", null);
             result.put("filmId", null);
             result.put("filmNo", null);
-            result.put("styles", List.of());
-            result.put("summary", summary(0, 0, 0));
-            return result;
+        } else {
+            long masterId = ((Number) master.get("masterId")).longValue();
+            styles.addAll(query.styles(masterId, productId));
+            Map<String, Object> currentVersion = query.currentVersion(masterId);
+            result.put("hasArchive", true);
+            result.put("master", master);
+            result.put("currentVersion", currentVersion);
+            result.put("draftVersion", query.draft(masterId));
+            result.put("filmId", currentVersion == null ? null : currentVersion.get("filmId"));
+            result.put("filmNo", currentVersion == null ? null : currentVersion.get("filmNo"));
         }
+        styles.addAll(query.orphanDraftStyles(productId));
+        styles.sort(java.util.Comparator.comparing(
+                style -> Objects.toString(style.get("styleNo"), ""), String.CASE_INSENSITIVE_ORDER));
 
-        long masterId = ((Number) master.get("masterId")).longValue();
-        List<Map<String, Object>> styles = query.styles(masterId, productId);
         List<Long> styleIds = new ArrayList<>(styles.size());
         for (Map<String, Object> style : styles) styleIds.add(((Number) style.get("styleId")).longValue());
         Map<Long, Integer> copies = query.availableCopyCounts(styleIds);
@@ -56,14 +67,6 @@ public class FilmLedgerService {
             style.put("availableCopyCount", copies.getOrDefault(styleId, 0));
             style.put("availablePlateCount", plates.getOrDefault(styleId, 0));
         }
-
-        Map<String, Object> currentVersion = query.currentVersion(masterId);
-        result.put("hasArchive", true);
-        result.put("master", master);
-        result.put("currentVersion", currentVersion);
-        result.put("draftVersion", query.draft(masterId));
-        result.put("filmId", currentVersion == null ? null : currentVersion.get("filmId"));
-        result.put("filmNo", currentVersion == null ? null : currentVersion.get("filmNo"));
         result.put("styles", styles);
         result.put("summary", summary(styles.size(), query.availableCopyTotal(styleIds),
                 query.availablePlateTotal(styleIds)));

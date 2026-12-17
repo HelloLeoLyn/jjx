@@ -121,33 +121,62 @@ public class FilmDraftService {
             }
             long styleId = input.styleId();
             JsonNode base = draftStyles.get(styleId);
-            check(base != null, "草稿里没有该色版行：" + styleId);
+            Map<String, Object> orphan = null;
+            if (base == null) {
+                // 任务码 dev-20261217-017：接受本产品游离 DRAFT 色版行（路线手录草稿），
+                // 校验产品/状态/不重复后纳入草稿快照；图片等仍按现有规则校验。
+                orphan = versionQuery.styles(List.of(styleId)).stream().findFirst().orElse(null);
+                check(orphan != null, "色版行不存在：" + styleId);
+                check(orphan.get("productId") instanceof Number owner && owner.longValue() == productId,
+                        "色版行不属于当前产品：" + styleId);
+                check(FilmEngineeringQuery.STYLE_DRAFT.equals(Objects.toString(orphan.get("status"), null)),
+                        "只有草稿色版行可以纳入草稿：" + styleId);
+            }
             check(kept.add(styleId), "色版行不能重复：" + styleId);
-            String styleNo = base.path("styleNo").asText();
-            long imageFileId = base.path("imageFileId").isNumber() ? base.path("imageFileId").asLong() : 0;
+            String styleNo = base != null ? base.path("styleNo").asText()
+                    : Objects.toString(orphan.get("styleNo"), "");
+            long imageFileId = base != null
+                    ? (base.path("imageFileId").isNumber() ? base.path("imageFileId").asLong() : 0)
+                    : (orphan.get("imageFileId") instanceof Number n ? n.longValue() : 0);
             MultipartFile replacement = rowImages.get(index);
             if (replacement != null) {
                 long publishedImage = publishedStyles.containsKey(styleId)
                         && publishedStyles.get(styleId).path("imageFileId").isNumber()
                         ? publishedStyles.get(styleId).path("imageFileId").asLong() : 0;
-                if (imageFileId > 0 && imageFileId != publishedImage) attachments.deleteAttachment(imageFileId);
+                // 游离草稿行在定版前仍以 style 表原图为准，不能先删原图，避免放弃草稿后原行悬空。
+                long styleImage = orphan == null ? publishedImage
+                        : (orphan.get("imageFileId") instanceof Number n ? n.longValue() : 0);
+                if (imageFileId > 0 && imageFileId != styleImage) attachments.deleteAttachment(imageFileId);
                 imageFileId = attachments.uploadAttachment(replacement, BIZ_STYLE_IMAGE, styleId, null);
             }
             check(imageFileId > 0, "色版行缺少图案：" + styleNo);
+            String basePrintOptions = base != null ? text(base, "printOptions")
+                    : (orphan.get("printOptions") == null ? null : orphan.get("printOptions").toString());
+            int revision = base != null ? base.path("revision").asInt(0)
+                    : (orphan.get("revision") instanceof Number n ? n.intValue() : 0);
             snapshots.appendStyleRow(next, styleRow(styleId, styleNo, productId, name, colorNo, inkNo,
-                    printSide, finish, input.mesh(), imageFileId, base.path("revision").asInt(0),
-                    printOptions == null ? text(base, "printOptions") : printOptions));
+                    printSide, finish, input.mesh(), imageFileId, revision,
+                    printOptions == null ? basePrintOptions : printOptions));
         }
 
         // 草稿里被删掉的行：本次草稿新建的直接清掉；已发布过的保留 style，定版时再置 VOID。
+        // 游离草稿行（如路线生成的草稿色版）被移出草稿时只从快照移除，保留 style 行，路线绑定继续有效。
+        Set<Long> linkedStyles = new LinkedHashSet<>(versionQuery.linkedStyles(filmId));
         for (Map.Entry<Long, JsonNode> entry : draftStyles.entrySet()) {
             long styleId = entry.getKey();
             if (kept.contains(styleId)) continue;
             if (!publishedStyles.containsKey(styleId)) {
                 long imageFileId = entry.getValue().path("imageFileId").asLong(0);
-                if (imageFileId > 0) attachments.deleteAttachment(imageFileId);
-                archiveRepository.unlink(filmId, styleId);
-                archiveRepository.deleteDraftStyle(styleId);
+                if (linkedStyles.contains(styleId)) {
+                    if (imageFileId > 0) attachments.deleteAttachment(imageFileId);
+                    archiveRepository.unlink(filmId, styleId);
+                    archiveRepository.deleteDraftStyle(styleId);
+                } else {
+                    Map<String, Object> existing = archiveRepository.style(styleId);
+                    long styleImage = existing != null && existing.get("imageFileId") instanceof Number n
+                            ? n.longValue() : 0;
+                    if (imageFileId > 0 && imageFileId != styleImage) attachments.deleteAttachment(imageFileId);
+                }
             }
         }
 
@@ -198,6 +227,7 @@ public class FilmDraftService {
         long filmId = filmId(content);
         check(filmId > 0, "草稿缺少设计来源档案");
 
+        Set<Long> linkedStyles = new LinkedHashSet<>(versionQuery.linkedStyles(filmId));
         for (Map.Entry<Long, JsonNode> entry : draftStyles.entrySet()) {
             long styleId = entry.getKey();
             JsonNode row = entry.getValue();
@@ -214,6 +244,8 @@ public class FilmDraftService {
                     text(row, "printSide"), text(row, "finish"), number(row, "mesh"),
                     row.path("imageFileId").asLong(), user);
             versionRepository.applyPrintOptions(styleId, FilmPrintOptions.normalize(text(row, "printOptions")));
+            // 纳入的游离草稿行在定版时补档案-样式关联，历史发布行已在关联中不重复写。
+            if (linkedStyles.add(styleId)) archiveRepository.link(filmId, styleId, user);
         }
         Long designFileId = content.path("sourceFilm").path("designFileId").isNumber()
                 ? content.path("sourceFilm").path("designFileId").asLong() : null;
@@ -280,13 +312,23 @@ public class FilmDraftService {
         Map<Long, JsonNode> draftStyles = snapshots.stylesById(draftContent);
         Map<Long, JsonNode> publishedStyles = publishedContent == null ? Map.of() : snapshots.stylesById(publishedContent);
         long filmId = filmId(draftContent);
+        Set<Long> linkedStyles = filmId > 0
+                ? new LinkedHashSet<>(versionQuery.linkedStyles(filmId)) : Set.of();
         for (Map.Entry<Long, JsonNode> entry : draftStyles.entrySet()) {
             long styleId = entry.getKey();
             long imageFileId = entry.getValue().path("imageFileId").asLong(0);
             if (!publishedStyles.containsKey(styleId)) {
-                if (imageFileId > 0) attachments.deleteAttachment(imageFileId);
-                if (filmId > 0) archiveRepository.unlink(filmId, styleId);
-                archiveRepository.deleteDraftStyle(styleId);
+                if (linkedStyles.contains(styleId)) {
+                    if (imageFileId > 0) attachments.deleteAttachment(imageFileId);
+                    if (filmId > 0) archiveRepository.unlink(filmId, styleId);
+                    archiveRepository.deleteDraftStyle(styleId);
+                } else {
+                    // 游离草稿行：放弃草稿不删除 style 行，路线绑定保持有效；只清理草稿期间上传的替换图。
+                    Map<String, Object> existing = archiveRepository.style(styleId);
+                    long styleImage = existing != null && existing.get("imageFileId") instanceof Number n
+                            ? n.longValue() : 0;
+                    if (imageFileId > 0 && imageFileId != styleImage) attachments.deleteAttachment(imageFileId);
+                }
             } else {
                 long publishedImage = publishedStyles.get(styleId).path("imageFileId").asLong(0);
                 if (imageFileId > 0 && imageFileId != publishedImage) attachments.deleteAttachment(imageFileId);
