@@ -31,7 +31,7 @@ public class ProductionPlanResourceQuery {
         List<Long> ids = new ArrayList<>(orderIds);
         String placeholders = String.join(",", Collections.nCopies(ids.size(), "?"));
         List<Map<String, Object>> rows = jdbc.query(
-                "SELECT order_id, product_id, product_code, product_name, reserve_quantity, reserve_type, status, create_time "
+                "SELECT order_id, product_id, material_code AS product_code, material_name AS product_name, reserve_quantity, reserve_type, status, create_time "
                         + "FROM sales_order_stock_reserve WHERE status=0 AND order_id IN (" + placeholders + ") ORDER BY id",
                 (rs, rowNum) -> {
                     Map<String, Object> row = new LinkedHashMap<>();
