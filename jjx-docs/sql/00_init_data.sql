@@ -8,8 +8,8 @@
 -- 不要直接 mysql < 本文件：文件头 guard 要求会话变量 @jjx_init_db_confirm = DATABASE() 才放行
 -- （脚本按已确认的库名注入该变量；直接执行会被 SIGNAL 45000 拒绝，避免绕过备份与手输确认）。
 --
--- 范围：除「三组运行基线 5 张 + 保留表 23 张」外，库里其余表全部清理（当前库 175 张表 =
---   清理 147 张（143 张整表清空 + 4 张条件清理）+ 三组基线 5 张 + 保留表 23 张）。
+-- 范围：除「三组运行基线 5 张 + 保留表 23 张」外，库里其余表全部清理（当前库 177 张表 =
+--   清理 149 张（145 张整表清空 + 4 张条件清理）+ 三组基线 5 张 + 保留表 23 张）。
 --   每张表必须落在「清理清单 / 三组基线 / 保留表」之一；脚本预览阶段做覆盖率校验，
 --   出现未归类表直接中止并列出（对齐 db-clean-test-data.sh 的覆盖率校验）。
 --
@@ -175,6 +175,10 @@ DELETE FROM `ink_demand`;
 -- ── 油墨位置与库位 ──
 DELETE FROM `ink_location`;
 DELETE FROM `ink_location_legacy`;
+
+-- ── 油墨配方库（行引用 inventory_material，须在物料之前清）──
+DELETE FROM `ink_formula_line`;
+DELETE FROM `ink_formula`;
 
 -- ── 库存单据/流水/IQC ──
 DELETE FROM `inventory_alert_log`;

@@ -13,7 +13,7 @@
 # 且大小/表数合理才放行；导出必须排除人事档案表 hr_employee（仓库为公开，入库即永久留在 git 历史）。
 # 人工确认 = 手工输入库名；非终端（agent/管道）一律拒绝 --execute——本脚本整表 DELETE 业务数据，
 # 且会清掉 sys_oper_log，库里留不下痕迹。
-# 清理范围：除三组运行基线（5 张）与保留表（23 张）外的全部表：共 143 张整表 + 4 张条件清理
+# 清理范围：除三组运行基线（5 张）与保留表（23 张）外的全部表：共 145 张整表 + 4 张条件清理
 #   （sys_attachment_ref 来源必清、engineering_resource_product_rel 仅非 DIE、sys_attachment 仅无引用孤儿、
 #    sys_task 仅非 dev/NULL 行）；预览做覆盖率校验（每张表须落在 清理清单/三组基线/保留表 之一）。
 # 附件守卫：sys_attachment 有迁移 271 的 BEFORE DELETE 触发器；--execute 先临时摘除、执行后按原样恢复。
@@ -88,7 +88,7 @@ usage() {
 前置: --execute 必须在终端手工执行（agent/管道一律拒绝）；确认方式＝手工输入目标库名；
       BACKUP_DIR（默认仓库内 jjx-docs/sql/backups/）里要有当天的全库备份（或用 --backup 指定），
       备份须 ≥ 下限字节/表数（默认 100KB / 50 张表），且必须排除 hr_employee
-清理范围: 除三组运行基线与 23 张保留表外的全部表（143 张整表清空 + 4 张条件清理）：
+清理范围: 除三组运行基线与 23 张保留表外的全部表（145 张整表清空 + 4 张条件清理）：
           产品/库存主数据/仓储工装/标签与人事映射/销售域/工程印刷BOM需求/油墨/库存单据流水IQC/
           生产制造预占/采购/质量/门户/缺口预警/事件队列/运行时日志/事件基建；
           条件清理：sys_attachment_ref 按来源、engineering_resource_product_rel 仅非 DIE、
