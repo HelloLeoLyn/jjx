@@ -46,13 +46,13 @@ it('打开时加载确认时规范版本，提交回签调用接口并带上最�
   expect(w.vm.confirmationImages[0].versionNo).toBe('V1.0')
   expect(w.vm.latestSentDocument?.versionNo).toBe(2)
   w.vm.form.confirmedBy = '客户A'
-  w.vm.form.confirmMethod = '邮件'
+  w.vm.form.confirmMethod = '邮件确认'
   w.vm.form.confirmedAt = '2026-12-15T10:00:00'
   w.vm.form.attachmentId = 7
   await w.vm.submit()
   expect(customerReceiptApi.confirm).toHaveBeenCalledWith(50, {
     documentId: 3,
-    confirmMethod: '邮件',
+    confirmMethod: '邮件确认',
     confirmedBy: '客户A',
     confirmedAt: '2026-12-15T10:00:00',
     remark: '',
@@ -73,7 +73,7 @@ it('确认书未发送时不能提交回签', async () => {
   await flushPromises()
   expect(w.vm.latestSentDocument).toBeNull()
   w.vm.form.confirmedBy = '客户A'
-  w.vm.form.confirmMethod = '邮件'
+  w.vm.form.confirmMethod = '邮件确认'
   w.vm.form.confirmedAt = '2026-12-15T10:00:00'
   w.vm.form.attachmentId = 7
   await w.vm.submit()

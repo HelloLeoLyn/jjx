@@ -115,7 +115,7 @@
         <template #header><strong>客户回签与版本追溯</strong></template>
         <div v-if="canConfirm" class="receipt-form">
           <el-alert title="客户回签必须对应当前最新确认书版本；登记成功后订单才进入已确认。" type="info" :closable="false" />
-          <el-input v-model="confirmMethod" placeholder="客户确认方式，如签字回传或邮件确认" maxlength="100" />
+          <ConfirmMethodSelect v-model="confirmMethod" />
           <el-input v-model="confirmedBy" placeholder="客户确认人" maxlength="100" />
           <el-date-picker v-model="confirmedAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss"
             placeholder="客户确认时间" />
@@ -248,6 +248,7 @@ import { SalesOrderStatusEnum } from '@/enums/sales/OrderEnum'
 import { useUserStore } from '@/store/modules/user'
 import A4Canvas from '@/components/A4Canvas/index.vue'
 import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
+import ConfirmMethodSelect from '@/components/ConfirmMethodSelect.vue'
 import { moneyPair, useOrderForm } from './composables/useOrderForm'
 
 const route = useRoute()

@@ -21,7 +21,7 @@
         <el-input v-model="form.confirmedBy" maxlength="100" placeholder="客户确认人" />
       </el-form-item>
       <el-form-item label="确认方式" required>
-        <el-input v-model="form.confirmMethod" maxlength="100" placeholder="如签字回传或邮件确认" />
+        <ConfirmMethodSelect v-model="form.confirmMethod" />
       </el-form-item>
       <el-form-item label="确认时间" required>
         <el-date-picker
@@ -78,6 +78,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
+import ConfirmMethodSelect from '@/components/ConfirmMethodSelect.vue'
 import { customerReceiptApi, type OrderConfirmationImageLine } from '@/api/sales/customerReceipt'
 import {
   confirmationDocumentApi,
