@@ -145,13 +145,24 @@
             ></el-col>
             <el-col :span="12"
               ><el-form-item label="颜色" :required="commonFieldRequired('color')">
-                <el-select v-model="form.color" clearable filterable style="width: 100%"
-                  ><el-option
+                <el-select
+                  v-model="colorModel"
+                  clearable
+                  filterable
+                  :multiple="colorMultiEnabled"
+                  :multiple-limit="MAX_MATERIAL_COLORS"
+                  collapse-tags
+                  collapse-tags-tooltip
+                  :placeholder="colorMultiEnabled ? '请选择颜色（可多选，最多5项）' : '请选择颜色'"
+                  style="width: 100%"
+                >
+                  <el-option
                     v-for="o in dictionaries.color"
                     :key="o.code"
-                    :value="o.code"
+                    :value="o.label"
                     :label="o.label"
-                /></el-select> </el-form-item
+                  />
+                </el-select> </el-form-item
             ></el-col>
             <el-col :span="12"
               ><el-form-item label="品牌" :required="commonFieldRequired('brand')">
@@ -467,6 +478,12 @@ import {
   readMeasurementPolicy,
   materialWarehouseCode,
 } from './materialMasterModel'
+import {
+  MAX_MATERIAL_COLORS,
+  normalizeMaterialColorSelection,
+  resolveMaterialColorLabels,
+  serializeMaterialColors,
+} from './materialColors'
 import { usePermission } from '@/composables/usePermission'
 import { Permissions } from '@/enums/permissions'
 
@@ -514,6 +531,8 @@ const visible = computed({
 })
 const form = reactive<MaterialMasterForm>({ ...emptyMasterForm(), ...emptyMaterialSize() })
 const warehouseChoiceManual = ref(false)
+/** 编辑已有历史多色物料时，即使品类已关多选也允许保留原多选，避免保存时丢色。 */
+const originalColorCount = ref(0)
 function applyWarehouseSuggestion(warehouse: import('@/types/inventory/warehouse').InventoryWarehouse | null) {
   if (!warehouseSuggestionCode.value) return
   if (warehouse && warehouse.warehouseCode !== warehouseSuggestionCode.value) return
@@ -591,6 +610,27 @@ const categories = ref<MaterialMasterCategory[]>([])
 const dictionaries = ref<MaterialDictionaries>({})
 const configuration = ref<MaterialMasterConfiguration>()
 const requiredFields = ref<MaterialRequiredFields>()
+const selectedCategory = computed(() => categories.value.find((c) => c.categoryId === form.categoryId))
+const colorMultiEnabled = computed(
+  () => selectedCategory.value?.colorMulti === true || originalColorCount.value > 1
+)
+const colorModel = computed<string | string[]>({
+  get: () => (colorMultiEnabled.value ? form.color : (form.color[0] ?? '')),
+  set: (value) => {
+    const values = Array.isArray(value) ? value : value ? [String(value)] : []
+    form.color = normalizeMaterialColorSelection(
+      values,
+      dictionaries.value.color,
+      colorMultiEnabled.value ? MAX_MATERIAL_COLORS : 1
+    )
+  },
+})
+function setLoadedColors(raw: string | undefined, editing = false) {
+  const labels = resolveMaterialColorLabels(raw, dictionaries.value.color)
+  const allowMulti = selectedCategory.value?.colorMulti === true || (editing && labels.length > 1)
+  form.color = allowMulti ? labels : labels.slice(0, 1)
+  originalColorCount.value = editing ? labels.length : 0
+}
 function commonFieldRequired(key: MaterialRequiredFieldKey) {
   return (
     key !== 'material_grade' &&
@@ -682,6 +722,7 @@ async function selectReferenceMaterial(id: number) {
     categoryRequest++
     modelRequest++
     applyCopySource(form, detail)
+    setLoadedColors(detail.material.color)
     if (presetMaterialMeta.value) form.materialMeta = presetMaterialMeta.value
     if (keepManualWarehouse) form.defaultWarehouseId = manualWarehouseId
     warehouseChoiceManual.value = keepManualWarehouse || detail.material.defaultWarehouseId != null
@@ -880,7 +921,7 @@ function modelDraft() {
     materialForm: form.materialForm,
     unit: form.unit,
     brand: form.brand,
-    color: form.color,
+    color: serializeMaterialColors(form.color, dictionaries.value.color),
     widthMm: form.widthMm,
     lengthMm: form.lengthMm,
     thicknessMm: form.thicknessMm,
@@ -1045,7 +1086,7 @@ watch(
           materialMeta: form.materialMeta,
           materialForm: form.materialForm,
           model: form.model,
-          color: form.color,
+          color: serializeMaterialColors(form.color, dictionaries.value.color),
           brand: form.brand,
           unit: form.unit,
           widthMm: form.widthMm ?? null,
@@ -1196,6 +1237,7 @@ async function selectCategory(id: number) {
     requiredFields.value = requiredResponse?.data ?? undefined
     configuration.value = response.data
     changeMasterCategory(form, response.data)
+    if (!colorMultiEnabled.value && form.color.length > 1) form.color = form.color.slice(0, 1)
     if (presetMaterialMeta.value) form.materialMeta = presetMaterialMeta.value
   } catch (error) {
     if (request === categoryRequest && currentSession === session)
@@ -1226,6 +1268,7 @@ async function initialize() {
   categoryRequest++
   loading.value = true
   loadError.value = ''
+  originalColorCount.value = 0
   configuration.value = undefined
   requiredFields.value = undefined
   configurationLoading.value = false
@@ -1257,6 +1300,7 @@ async function initialize() {
     if (detailResponse?.data && !props.materialId && props.copyFromId) {
       const detail = detailResponse.data
       applyCopySource(form, detail)
+      setLoadedColors(detail.material.color)
       warehouseChoiceManual.value = detail.material.defaultWarehouseId != null
       configuration.value = detail.configuration ?? undefined
       const requiredResponse = await materialMasterApi.requiredFields(form.categoryId!)
@@ -1280,6 +1324,7 @@ async function initialize() {
       form.attributeJson = detail.attributes
       delete form.attributeJson.thickness_mm
       form.tagIds = detail.tags.flatMap((tag) => (tag.tagId == null ? [] : [tag.tagId]))
+      setLoadedColors(material.color, true)
       configuration.value = detail.configuration ?? undefined
       if (!detail.configuration) form.categoryId = null
       modelBaseline.value = form.model || ''
@@ -1359,7 +1404,7 @@ async function save() {
     if (!requiredFields.value) return void ElMessage.warning('必填字段尚未加载，请重新选择品类')
     const values: Record<Exclude<MaterialRequiredFieldKey, 'material_grade'>, string> = {
       model: form.model,
-      color: form.color,
+      color: form.color.length ? form.color.join('+') : '',
       specification: '',
       brand: form.brand,
     }
@@ -1367,7 +1412,10 @@ async function save() {
       // 保存前取当前草稿的后端规格，避免防抖中的旧预览导致误报。
       saving.value = true
       try {
-        const response = await materialMasterApi.renderSpec(form.categoryId, { ...form })
+        const response = await materialMasterApi.renderSpec(form.categoryId, {
+          ...form,
+          color: serializeMaterialColors(form.color, dictionaries.value.color),
+        })
         values.specification = response.data || ''
       } catch (error) {
         ElMessage.error(error instanceof Error ? error.message : '规格预览失败，请重试')
@@ -1408,6 +1456,7 @@ async function save() {
     const { size: _size, nameManual: _nameManual, defaultWarehouseId, ...fields } = form
     const payload = {
       ...fields,
+      color: serializeMaterialColors(form.color, dictionaries.value.color),
       ...(defaultWarehouseId == null ? {} : { defaultWarehouseId }),
       materialName: finalName,
       attributeJson: pruneAttributes(configuration.value.schema, form.attributeJson),

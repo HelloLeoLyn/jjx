@@ -28,6 +28,9 @@ public class InventoryMaterialCategory extends BaseEntity {
     /** 型号前缀，无启用子类的叶子保存时必填（1～8位大写字母或数字）；父级可空，非空须唯一。 */
     private String modelPrefix;
 
+    /** 颜色允许多选：0 否 / 1 是（dev-20261217-012）。 */
+    private String colorMulti;
+
     /** 分类名称 */
     private String categoryName;
 

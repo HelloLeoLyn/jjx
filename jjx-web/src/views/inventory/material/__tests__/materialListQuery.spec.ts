@@ -173,6 +173,28 @@ describe('物料列表默认查询与业务筛选', () => {
     expect((requests.at(-1) as Record<string, unknown>).attributeFilters).toBe('')
   })
 
+  it('颜色多选筛选提交为 JSON 文本列表，重置为空', async () => {
+    const requests: Record<string, unknown>[] = []
+    page.mockImplementation(async (params) => {
+      requests.push({ ...params })
+      return { data: { records: [], total: 0 } }
+    })
+    wrapper = shallowMount(MaterialList, {
+      global: { directives: { hasPermi: {}, loading: {} } },
+    })
+    await flushPromises()
+    const search = wrapper.findComponent({ name: 'SearchForm' })
+    const fields = search.props('fields') as Array<{ prop: string; multiple?: boolean }>
+    expect(fields.find((field) => field.prop === 'color')?.multiple).toBe(true)
+    Object.assign(search.props('modelValue'), { color: ['红', '黄绿'] })
+    search.vm.$emit('search')
+    await flushPromises()
+    expect((requests.at(-1) as Record<string, unknown>).color).toBe('["红","黄绿"]')
+    search.vm.$emit('reset')
+    await flushPromises()
+    expect((requests.at(-1) as Record<string, unknown>).color).toBe('')
+  })
+
   it('创建时间范围拆成后端两个日期参数，批次控制/低库存原样提交（dev-20261030-018）', async () => {
     const requests: Record<string, unknown>[] = []
     page.mockImplementation(async (params) => {

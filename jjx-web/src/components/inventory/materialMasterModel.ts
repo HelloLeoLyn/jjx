@@ -10,6 +10,7 @@ import type {
   MaterialMasterCategory,
 } from '@/types/inventory/materialMaster'
 import { composeMaterialName } from './materialMasterFields'
+import { parseMaterialColorItems, resolveMaterialColorLabels } from './materialColors'
 import { normalizeMaterialSize } from './materialSize'
 import { MaterialRootTypeEnum } from '@/enums/inventory/MaterialEnum'
 
@@ -62,7 +63,7 @@ export function emptyMasterForm(): MaterialMasterForm {
     materialMeta: '',
     materialForm: '',
     model: '',
-    color: '',
+    color: [],
     brand: '',
     size: '',
     unit: '',
@@ -134,7 +135,7 @@ export function applyCopySource(
   form.materialMeta = m.materialMeta || ''
   form.materialForm = m.materialForm || ''
   form.model = ''
-  form.color = m.color || ''
+  form.color = parseMaterialColorItems(m.color)
   form.brand = m.brand || ''
   form.unit = m.unit || ''
   form.measurementPolicy = readMeasurementPolicy(m.measurementPolicyJson)
@@ -177,13 +178,15 @@ export function pruneAttributes(
  * 材料取材质字典的中文标签（PC/PET…），与前端 materialMasterFields.composeMaterialName 同源。
  */
 export function previewMasterName(
-  form: Pick<MaterialMasterForm, 'materialMeta' | 'model' | 'color' | 'brand'>,
+  form: Pick<MaterialMasterForm, 'materialMeta' | 'model' | 'brand'> & {
+    color?: string | string[] | null
+  },
   dictionaries: Record<string, DictionaryOption[]>
 ): string {
   return composeMaterialName({
     materialGrade: labelOf(dictionaries.material_meta, form.materialMeta),
     model: form.model,
-    color: labelOf(dictionaries.color, form.color),
+    color: resolveMaterialColorLabels(form.color, dictionaries.color).join('+'),
     brand: labelOf(dictionaries.brand, form.brand),
   })
 }

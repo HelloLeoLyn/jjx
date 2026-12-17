@@ -534,7 +534,8 @@ public class InventoryMaterialServiceImpl extends ServiceImpl<InventoryMaterialM
                 material.setCategoryId(((Number) row.category().get("category_id")).longValue());
                 material.setMaterialGrade(dto.getMaterialGrade());
                 material.setModel(dto.getModel());
-                material.setColor(dto.getColor());
+                material.setColor(com.jjx.inventory.master.MaterialColorList.write(
+                        com.jjx.inventory.master.MaterialColorList.parseInput(dto.getColor())));
                 material.setBrand(dto.getBrand());
                 var dimensions = com.jjx.inventory.util.MaterialSizeParser.parse(dto.getSize());
                 material.setWidthMm(dimensions.widthMm()); material.setLengthMm(dimensions.lengthMm());
@@ -824,8 +825,17 @@ public class InventoryMaterialServiceImpl extends ServiceImpl<InventoryMaterialM
         wrapper.eq(StringUtils.isNotBlank(dto.getMaterialGrade()), InventoryMaterial::getMaterialGrade, dto.getMaterialGrade())
                 // 型号是自由文本，按「包含」匹配（dev-20261024-024）
                 .like(StringUtils.isNotBlank(dto.getModel()), InventoryMaterial::getModel, dto.getModel())
-                .eq(StringUtils.isNotBlank(dto.getColor()), InventoryMaterial::getColor, dto.getColor())
                 .eq(StringUtils.isNotBlank(dto.getBrand()), InventoryMaterial::getBrand, dto.getBrand());
+        if (StringUtils.isNotBlank(dto.getColor())) {
+            java.util.List<String> colors = com.jjx.inventory.master.MaterialColorList.parseInput(dto.getColor());
+            if (!colors.isEmpty()) {
+                wrapper.and(w -> {
+                    for (String color : colors) {
+                        w.or(q -> q.apply("((JSON_VALID(color) AND JSON_CONTAINS(color, JSON_QUOTE({0}))) OR color = {0})", color));
+                    }
+                });
+            }
+        }
         applyAttributeValueFilters(wrapper, dto);
     }
 
@@ -960,7 +970,9 @@ public class InventoryMaterialServiceImpl extends ServiceImpl<InventoryMaterialM
     private String importDedupeKey(MaterialImportDTO dto) {
         String base = String.join("|",
                 nz(dto.getCategoryName()), nz(dto.getMaterialGrade()), nz(dto.getModel()),
-                nz(dto.getColor()), nz(dto.getBrand()), nz(dto.getSize()), nz(dto.getSpecification()));
+                nz(com.jjx.inventory.master.MaterialColorList.write(
+                        com.jjx.inventory.master.MaterialColorList.parseInput(dto.getColor()))),
+                nz(dto.getBrand()), nz(dto.getSize()), nz(dto.getSpecification()));
         return hasDistinguishingAttribute(dto) ? base : base + "|" + nz(dto.getMaterialName());
     }
 
@@ -974,7 +986,8 @@ public class InventoryMaterialServiceImpl extends ServiceImpl<InventoryMaterialM
         wrapper.apply("IFNULL(category_id, 0) = {0}", ((Number) category.get("category_id")).longValue())
                 .apply("IFNULL(material_grade, '') = {0}", nz(dto.getMaterialGrade()))
                 .apply("IFNULL(model, '') = {0}", nz(dto.getModel()))
-                .apply("IFNULL(color, '') = {0}", nz(dto.getColor()))
+                .apply("IFNULL(color, '') = {0}", nz(com.jjx.inventory.master.MaterialColorList.write(
+                        com.jjx.inventory.master.MaterialColorList.parseInput(dto.getColor()))))
                 .apply("IFNULL(brand, '') = {0}", nz(dto.getBrand()))
                 .apply("IFNULL(specification, '') = {0}", nz(dto.getSpecification()));
         var dimensions = com.jjx.inventory.util.MaterialSizeParser.parse(dto.getSize());

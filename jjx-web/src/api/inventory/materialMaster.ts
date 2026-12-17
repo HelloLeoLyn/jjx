@@ -44,6 +44,8 @@ export const materialMasterApi = {
     request.get<R<MaterialRequiredFields>>(`${base}/categories/${categoryId}/required-fields`),
   saveRequiredFields: (categoryId: number, fields: MaterialRequiredFields) =>
     request.put<R<void>>(`${base}/categories/${categoryId}/required-fields`, fields),
+  saveColorMulti: (categoryId: number, enabled: boolean) =>
+    request.put<R<void>>(`${base}/categories/${categoryId}/color-multi`, { enabled }),
   dictionaries: () => request.get<R<MaterialDictionaries>>(`${base}/dictionaries`),
   configuration: (categoryId: number) =>
     request.get<R<MaterialMasterConfiguration>>(`${base}/configuration/${categoryId}`),
@@ -59,7 +61,7 @@ export const materialMasterApi = {
       `${base}/${id}/naming`,
       data
     ),
-  save: (data: MaterialMasterForm, scope?: string) =>
+  save: (data: Omit<MaterialMasterForm, 'color'> & { color?: string | string[] }, scope?: string) =>
     data.materialId
       ? request.put<R<MaterialMasterRecord>>(base, data, { params: scope ? { scope } : undefined })
       : request.post<R<MaterialMasterRecord>>(base, data, { params: scope ? { scope } : undefined }),

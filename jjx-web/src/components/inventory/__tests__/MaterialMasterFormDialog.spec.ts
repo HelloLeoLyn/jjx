@@ -196,7 +196,7 @@ describe('新增物料参考建档', () => {
       await flushPromises()
       expect(state.form).toMatchObject({
         materialId: undefined, materialCode: undefined, materialName: '新PET片材',
-        categoryId: 3, materialMeta: 'PET', color: '透明', unit: 'M',
+        categoryId: 3, materialMeta: 'PET', color: ['透明'], unit: 'M',
         widthMm: 340, lengthMm: 305, thicknessMm: 0.2,
         attributeJson: { surface: '哑面' },
       })
@@ -443,6 +443,31 @@ describe('公共字段必填读取品类配置', () => {
     await state.save()
     expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ color: '', categoryId: 2 }))
     expect(mocks.requiredFields).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('品类开启颜色多选时允许选多个，保存提交 JSON 文本列表', async () => {
+    const pc = { ...config(2, 'PC').category, colorMulti: true }
+    mocks.categories.mockResolvedValue({ data: [pc, config(3, 'PET').category] })
+    mocks.dictionaries.mockResolvedValue({
+      data: {
+        material_meta: [{ code: 'PC', label: 'PC' }],
+        unit: [{ code: 'M', label: '米' }],
+        color: [
+          { code: 'RED', label: '红' },
+          { code: 'YELLOW_GREEN', label: '黄绿' },
+        ],
+      },
+    })
+    const wrapper = create()
+    await flushPromises()
+    const state = stateOf(wrapper)
+    await state.selectCategory(2)
+    await flushPromises()
+    expect(state.colorMultiEnabled).toBe(true)
+    state.form.color = ['黄绿', '红']
+    await state.save()
+    expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ color: '["红","黄绿"]' }))
     wrapper.unmount()
   })
 

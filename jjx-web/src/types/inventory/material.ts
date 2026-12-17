@@ -94,7 +94,8 @@ export interface InventoryMaterialQueryParams extends PageQuery {
   specification?: string
   materialGrade?: string
   model?: string
-  color?: string
+  /** 多选筛选时为标签数组；提交前序列化成 JSON 字符串 */
+  color?: string | string[]
   brand?: string
   /** 属性筛选：JSON 数组 [{"key":"component_type","value":"LED"}]，多条件 AND（dev-20261030-019） */
   attributeFilters?: string

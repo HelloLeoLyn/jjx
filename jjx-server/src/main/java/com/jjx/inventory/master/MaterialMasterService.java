@@ -81,6 +81,16 @@ public class MaterialMasterService {
         materialMapper.updateCategoryRemark(categoryId, text(remark, "备注", 200, false));
     }
 
+    /** 品类配置：颜色是否允许多选；只允许配置末级品类。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void saveColorMulti(Long categoryId, boolean enabled) {
+        if (categoryId == null || masterMapper.lockCategory(categoryId) == null)
+            throw new BusinessException("分类不存在");
+        if (catalog.categories(true).stream().anyMatch(c -> categoryId.equals(c.parentId())))
+            throw new BusinessException("请选择末级品类配置颜色多选");
+        materialMapper.updateCategoryColorMulti(categoryId, enabled ? "1" : "0");
+    }
+
     public record Detail(InventoryMaterial material, Map<String, Object> attributes,
                          MaterialMasterCatalog.Configuration configuration, List<SysTag> tags, MaterialSourceValues source,
                          SpecificationPreview specificationGeneration) { }
@@ -232,14 +242,27 @@ public class MaterialMasterService {
         }
     }
 
-    /** 颜色字典显示名：字典缺失或读取失败时由命名规则回退原值。 */
+    /** 颜色显示名：颜色列表按固定顺序用“+”连接；历史字典代码转标签。 */
     private String colorLabelOf(InventoryMaterial material) {
         if (material == null || material.getColor() == null || material.getColor().isBlank()) return null;
+        List<String> items = MaterialColorList.parseStored(material.getColor());
+        if (items.isEmpty()) return null;
+        // 历史单值：沿用字典代码查标签的既有口径，保持单值兼容与审计口径。
+        if (items.size() == 1) {
+            try {
+                String label = catalog.dictionaryLabel("color", items.get(0), false);
+                if (label != null && !label.isBlank()) return label;
+            } catch (Exception ignored) {
+                // 存的是标签或多色列表，走下面的列表解析
+            }
+        }
         try {
-            String label = catalog.dictionaryLabel("color", material.getColor(), false);
+            String label = MaterialColorList.display(material.getColor(),
+                    catalog.dictionaries().getOrDefault("color", List.of()));
             return label == null || label.isBlank() ? null : label;
         } catch (Exception ignored) {
-            return null;
+            String label = MaterialColorList.displayStored(material.getColor());
+            return label == null || label.isBlank() ? null : label;
         }
     }
 
@@ -588,7 +611,18 @@ public class MaterialMasterService {
         String metaLabel = dictionaryLabel(dictionaries, "material_meta", meta, false);
         String formLabel = dictionaryLabel(dictionaries, "form", form, false);
         dictionaryLabel(dictionaries, "unit", unit, true);
-        dictionaryLabel(dictionaries, "color", dto.getColor(), false);
+        List<MaterialMasterCatalog.DictionaryOption> colorOptions = dictionaries.getOrDefault("color", List.of());
+        List<String> colorLabels = MaterialColorList.resolveInput(dto.getColor(), colorOptions);
+        int colorLimit = migration ? MaterialColorList.MAX_COLORS
+                : (config != null && config.category().colorMulti() ? MaterialColorList.MAX_COLORS
+                : (old != null && MaterialColorList.parseStored(old.getColor()).size() > 1 ? MaterialColorList.MAX_COLORS : 1));
+        if (colorLabels.size() > colorLimit)
+            throw new BusinessException(colorLimit == 1 ? "当前品类颜色只能选择一个" : "颜色最多选择" + colorLimit + "个");
+        if (colorLabels.stream().anyMatch(label -> label.length() > 50))
+            throw new BusinessException("单个颜色不能超过50字");
+        String colorJson = MaterialColorList.write(colorLabels);
+        if (colorJson != null && colorJson.length() > 255)
+            throw new BusinessException("颜色列表过长（最多255字符）");
         dictionaryLabel(dictionaries, "brand", dto.getBrand(), false);
         Map<String, Object> inputAttributes = new LinkedHashMap<>(dto.getAttributeJson() == null ? Map.of() : dto.getAttributeJson());
         MaterialSizeValue.SizeSpec sizeSpec = MaterialSizeValue.validate(dto.getWidthMm(), dto.getLengthMm(), dto.getThicknessMm(), null);
@@ -613,7 +647,7 @@ public class MaterialMasterService {
         material.setMeasurementPolicyJson(policy == null ? null : policy.toJson());
         material.setModel(text(dto.getModel(), "型号", 100, false));
         material.setBrand(text(dto.getBrand(), "品牌", 50, false));
-        material.setColor(text(dto.getColor(), "颜色", 20, false));
+        material.setColor(colorJson);
         material.setWidthMm(sizeSpec == null ? null : sizeSpec.widthMm());
         material.setLengthMm(sizeSpec == null ? null : sizeSpec.lengthMm());
         material.setThicknessMm(sizeSpec == null ? null : sizeSpec.thicknessMm());
@@ -800,7 +834,8 @@ public class MaterialMasterService {
                 ? null : material.getSupplierName().trim();
         try {
             return objectMapper.writeValueAsString(Arrays.asList(material.getCategoryId(), material.getMaterialName(),
-                    material.getMaterialMeta(), material.getMaterialForm(), material.getModel(), material.getColor(),
+                    material.getMaterialMeta(), material.getMaterialForm(), material.getModel(),
+                    MaterialColorList.canonical(material.getColor()),
                     material.getBrand(), material.getSize(), material.getUnit(), supplier,
                     readAttributes(material.getAttributeJson())));
         } catch (Exception e) { throw new BusinessException("物料重复性检查失败"); }

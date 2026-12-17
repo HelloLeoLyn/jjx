@@ -55,7 +55,7 @@ public class MaterialMasterExcelService {
         for (var category : categories) catalog.configuration(category.categoryId()).schema().fields().stream().filter(f -> !f.key().equals("thickness_mm")).forEach(f -> columns.add(fieldHeader(f)));
         try (XSSFWorkbook workbook = new XSSFWorkbook()) {
             Sheet sheet = workbook.createSheet("物料录入");
-            put(sheet.createRow(0), 0, "物料导入1A：品类填编码；空品类可选自动归类；双单位四列留空时新增使用品类默认、更新保留原配置；换算方式填模式编码");
+            put(sheet.createRow(0), 0, "物料导入1A：品类填编码；空品类可选自动归类；双单位四列留空时新增使用品类默认、更新保留原配置；换算方式填模式编码；颜色最多5项，用+分隔");
             Row header = sheet.createRow(1); int column = 0;
             for (String label : columns) { put(header, column, label); sheet.setColumnWidth(column++, 22 * 256); }
             sheet.createFreezePane(0, 2);
@@ -159,7 +159,7 @@ public class MaterialMasterExcelService {
                     dto.setWidthMm(dimension(value(row, columns, "宽(mm)"), "宽(mm)", defaultSizeUnit));
                     dto.setLengthMm(dimension(value(row, columns, "长(mm)"), "长(mm)", defaultSizeUnit));
                     dto.setThicknessMm(dimension(value(row, columns, "厚(mm)"), "厚(mm)", defaultSizeUnit));
-                    dto.setColor(dictionaryCode(dictionaries, "color", value(row, columns, "颜色")));
+                    dto.setColor(value(row, columns, "颜色"));
                     dto.setModel(value(row, columns, "型号")); dto.setBrand(dictionaryCode(dictionaries, "brand", value(row, columns, "品牌")));
                     dto.setUnit(dictionaryCode(dictionaries, "unit", value(row, columns, "单位"))); dto.setSupplierName(value(row, columns, "供应商"));
                     String physicalUnit = value(row, columns, "实物单位");
@@ -331,7 +331,7 @@ public class MaterialMasterExcelService {
                         path.isEmpty() ? "" : path.get(0).categoryName(), path.size() > 1 ? path.get(1).categoryName() : "", path.size() > 2 ? path.get(2).categoryName() : "",
                         path.size() > 3 ? path.get(3).categoryName() : "",
                         dictionaryLabel(dictionaries, "material_meta", material.getMaterialMeta()), dictionaryLabel(dictionaries, "form", material.getMaterialForm()), material.getSize(),
-                        dictionaryLabel(dictionaries, "color", material.getColor()), material.getModel(), dictionaryLabel(dictionaries, "brand", material.getBrand()), material.getSupplierName(), material.getSupplierMaterialName(), material.getUnit(),
+                        colorLabel(dictionaries, material.getColor()), material.getModel(), dictionaryLabel(dictionaries, "brand", material.getBrand()), material.getSupplierName(), material.getSupplierMaterialName(), material.getUnit(),
                         Boolean.TRUE.equals(material.getIsCustomerSupplied()) ? "是" : "否", Boolean.TRUE.equals(material.getIsSample()) ? "是" : "否", material.getAttributeJson(), material.getMaterialName(), material.getSpecification(),
                         policy == null ? "" : policy.physicalUnit(), policy == null ? "" : policy.priceUnit(), policy == null ? "" : policy.mode().name(),
                         policy == null || policy.unitWeightG() == null ? "" : policy.unitWeightG().toPlainString(), material.getGrammage() == null ? "" : material.getGrammage().toPlainString()};
@@ -354,6 +354,9 @@ public class MaterialMasterExcelService {
     }
     private static String dictionaryLabel(Map<String, List<MaterialMasterCatalog.DictionaryOption>> dictionaries, String dict, String value) {
         return dictionaries.getOrDefault(dict, List.of()).stream().filter(o -> o.code().equals(value)).map(MaterialMasterCatalog.DictionaryOption::label).findFirst().orElse(value);
+    }
+    private static String colorLabel(Map<String, List<MaterialMasterCatalog.DictionaryOption>> dictionaries, String value) {
+        return String.join("+", MaterialColorList.resolveStored(value, dictionaries.getOrDefault("color", List.of())));
     }
     private static boolean bool(String value) {
         return switch (value.trim().toLowerCase(Locale.ROOT)) { case "", "否", "false", "0" -> false; case "是", "true", "1" -> true; default -> throw new BusinessException("是否字段只能填写是或否"); };

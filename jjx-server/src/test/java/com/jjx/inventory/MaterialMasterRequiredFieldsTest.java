@@ -41,4 +41,38 @@ class MaterialMasterRequiredFieldsTest {
         var blank = draft(); blank.setMaterialName(" ");
         assertTrue(assertThrows(BusinessException.class,()->service.prepare(blank)).getMessage().contains("物料名称"));
     }
+
+    private void configureWithColors(boolean multi) throws Exception {
+        var category = new MaterialMasterCatalog.Category(22L, "RAW_BASE_OTHER", "其他基材", 1L, 3, "R",
+                "原材料/基材/其他基材", true, 1, 1, null, multi);
+        var schema = MaterialAttributeSchema.parse("{\"version\":1,\"meta_options\":[\"PU\",\"PP\"],\"default_unit\":\"PCS\",\"fields\":[]}", json);
+        var template = new InventoryAttributeTemplate(); template.setTemplateId(5L);
+        when(catalog.optionalConfiguration(22L)).thenReturn(new MaterialMasterCatalog.Configuration(category, List.of(category), template, schema));
+        when(catalog.dictionaries()).thenReturn(Map.of(
+                "unit", List.of(new MaterialMasterCatalog.DictionaryOption("PCS", "片")),
+                "color", List.of(
+                        new MaterialMasterCatalog.DictionaryOption("RED", "红"),
+                        new MaterialMasterCatalog.DictionaryOption("YELLOW_GREEN", "黄绿"),
+                        new MaterialMasterCatalog.DictionaryOption("BLUE", "蓝"),
+                        new MaterialMasterCatalog.DictionaryOption("BLACK", "黑"),
+                        new MaterialMasterCatalog.DictionaryOption("WHITE", "白"),
+                        new MaterialMasterCatalog.DictionaryOption("GREEN", "绿"))));
+        when(materials.selectRequiredFields("RAW_BASE_OTHER")).thenReturn(List.of());
+    }
+
+    @Test void multiColorCategoryAllowsFiveRejectsSixAndSortsDeduplicates() throws Exception {
+        configureWithColors(true);
+        var dto = draft();
+        dto.setColor("[\"黄绿\",\"红\",\"红\"]");
+        assertEquals("[\"红\",\"黄绿\"]", service.prepare(dto).material().getColor());
+        dto.setColor("[\"红\",\"黄绿\",\"蓝\",\"黑\",\"白\",\"绿\"]");
+        assertTrue(assertThrows(BusinessException.class, () -> service.prepare(dto)).getMessage().contains("颜色最多选择5个"));
+    }
+
+    @Test void singleColorCategoryRejectsSecondColor() throws Exception {
+        configureWithColors(false);
+        var dto = draft();
+        dto.setColor("[\"红\",\"黄绿\"]");
+        assertTrue(assertThrows(BusinessException.class, () -> service.prepare(dto)).getMessage().contains("当前品类颜色只能选择一个"));
+    }
 }

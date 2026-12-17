@@ -326,7 +326,7 @@ class MaterialMasterDataTest {
         var inserted = ArgumentCaptor.forClass(InventoryMaterial.class);
         verify(mapper, times(2)).insert(inserted.capture());
         assertEquals("PC膜", inserted.getAllValues().get(1).getMaterialGrade());
-        assertEquals("透明", inserted.getAllValues().get(1).getColor());
+        assertEquals("[\"透明\"]", inserted.getAllValues().get(1).getColor());
         assertEquals("300*305mm", inserted.getAllValues().get(1).getSize());
         assertEquals("雾面300*305mm", inserted.getAllValues().get(1).getSpecification());
     }

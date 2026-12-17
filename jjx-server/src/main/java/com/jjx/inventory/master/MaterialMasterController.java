@@ -125,6 +125,15 @@ public class MaterialMasterController extends BaseController {
         return Result.success();
     }
 
+    public record ColorMultiSetting(Boolean enabled) { }
+
+    @PutMapping("/categories/{categoryId}/color-multi")
+    @SaCheckPermission("inventory:category:edit")
+    public Result<Void> saveColorMulti(@PathVariable Long categoryId, @RequestBody ColorMultiSetting setting) {
+        service.saveColorMulti(categoryId, Boolean.TRUE.equals(setting == null ? null : setting.enabled()));
+        return Result.success();
+    }
+
     @GetMapping("/configuration/{categoryId}")
     @SaCheckLogin
     public Result<MaterialMasterCatalog.Configuration> configuration(@PathVariable Long categoryId) { return Result.success(catalog.configuration(categoryId)); }

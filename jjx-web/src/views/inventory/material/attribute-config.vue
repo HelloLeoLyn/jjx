@@ -32,6 +32,11 @@
                 {{ field.label }}
               </el-checkbox>
             </el-form-item>
+            <el-form-item v-if="isLeaf" label="颜色多选">
+              <el-checkbox v-model="colorMulti" :disabled="requiredLoading || savingRequired">
+                允许颜色多选（最多 5 个）
+              </el-checkbox>
+            </el-form-item>
             <el-form-item>
               <el-button
                 type="primary"
@@ -115,6 +120,7 @@ const requiredLoading = ref(false)
 const requiredError = ref('')
 const requiredLoaded = ref(false)
 const savingRequired = ref(false)
+const colorMulti = ref(false)
 
 async function loadCategory() {
   categoryLoading.value = true
@@ -124,6 +130,7 @@ async function loadCategory() {
     const list = response.data || []
     categories.value = list
     category.value = list.find((item) => item.categoryId === props.categoryId)
+    colorMulti.value = category.value?.colorMulti === true
     if (!category.value) categoryError.value = '分类不存在或已停用，请返回分类列表重新选择'
   } catch (error) {
     categoryError.value = error instanceof Error ? error.message : '分类信息加载失败'
@@ -160,6 +167,7 @@ async function savePublicAttributes() {
   savingRequired.value = true
   try {
     await materialMasterApi.saveRequiredFields(props.categoryId, { ...requiredFields.value })
+    if (isLeaf.value) await materialMasterApi.saveColorMulti(props.categoryId, colorMulti.value)
     ElMessage.success('公共属性已保存')
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '公共属性保存失败')

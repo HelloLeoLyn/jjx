@@ -34,6 +34,9 @@ public interface InventoryMaterialMapper extends BaseMapper<InventoryMaterial> {
     @Update("UPDATE inventory_material_category SET remark = #{remark} WHERE category_id = #{id}")
     int updateCategoryRemark(@Param("id") Long id, @Param("remark") String remark);
 
+    @Update("UPDATE inventory_material_category SET color_multi = #{value} WHERE category_id = #{id}")
+    int updateCategoryColorMulti(@Param("id") Long id, @Param("value") String value);
+
     /** 属性保存使用所选分类的模板，不采信客户端template_id。 */
     @Select("SELECT template_id FROM inventory_attribute_template WHERE category_id = #{id}")
     Long selectTemplateId(@Param("id") Long id);

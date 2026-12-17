@@ -55,7 +55,7 @@ const fields = computed<SearchOptions[]>(() => {
   if (!isProduct.value) {
     for (const [prop, label, dict] of [['materialMeta', '材质', 'material_meta'], ['materialForm', '形态', 'form'], ['color', '颜色', 'color'], ['brand', '品牌', 'brand']]) {
       if (isInk.value && prop === 'materialMeta') continue
-      result.push({ prop, label, type: 'select', advanced: true, options: (dictionaries.value[dict] || []).map(o => ({ value: o.code, label: o.label })) })
+      result.push({ prop, label, type: 'select', advanced: true, options: (dictionaries.value[dict] || []).map(o => ({ value: prop === 'color' ? o.label : o.code, label: o.label })) })
     }
     for (const field of attributes.value) result.push({ prop: `attr__${field.key}`, label: field.label, type: 'select', advanced: true,
       options: field.type === 'boolean' ? [{ value: 'true', label: '是' }, { value: 'false', label: '否' }] : (field.options || []).map(o => ({ value: o.code, label: o.label })) })

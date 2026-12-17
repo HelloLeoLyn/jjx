@@ -44,7 +44,7 @@ public class MaterialImportDTO {
     @ExcelColumn(value = "型号", order = 12, comment = "材料型号；按品类条件必填")
     private String model;
 
-    @ExcelColumn(value = "颜色", order = 13, comment = "参考13色词表；按品类条件必填")
+    @ExcelColumn(value = "颜色", order = 13, comment = "颜色标签可多选，最多5项，用+分隔；按品类条件必填")
     private String color;
 
     @ExcelColumn(value = "品牌", order = 14, comment = "品牌名称；按品类条件必填")

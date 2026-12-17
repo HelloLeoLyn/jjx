@@ -3,6 +3,7 @@
  * 只负责对比与最终取值；生成规则由后端提供。
  */
 import { dimensionField, displayDimensionOf } from './materialSize'
+import { materialColorText } from './materialColors'
 import type {
   AttributeValue,
   MaterialAttributeSchema,
@@ -146,10 +147,11 @@ export function regenerationValues(
     (Array.isArray(value) && !value.length)
   const dictionaryLabel = (key: string, value: string) =>
     dictionaries[key]?.find((o) => o.code === value)?.label || value
+  const colorText = materialColorText(material.color, dictionaries.color)
   const base: [string, string, AttributeValue | undefined, string?][] = [
     ['meta', '材质', material.materialMeta, 'material_meta'],
     ['model', '型号', material.model],
-    ['color', '颜色', material.color, 'color'],
+    ['color', '颜色', colorText],
     ['brand', '品牌', material.brand, 'brand'],
     ...(['thicknessMm', 'widthMm', 'lengthMm'] as const).map(key => {
       const field = dimensionField(schema?.spec_pattern?.fields || [], key)

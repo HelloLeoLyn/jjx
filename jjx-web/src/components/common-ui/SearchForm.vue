@@ -21,7 +21,10 @@
               v-model="formData[field.prop]"
               :placeholder="`请选择${field.label}`"
               clearable
-              style="width: 150px"
+              :multiple="field.multiple"
+              collapse-tags
+              collapse-tags-tooltip
+              :style="{ width: `${field.width ?? 150}px` }"
               @change="handleSelectChange(field.prop, $event)"
             >
               <el-option
@@ -162,7 +165,7 @@ const handleReset = () => {
     if (field.type === 'daterange') {
       resetData[field.prop] = [] // 日期范围字段重置为空数组
     } else if (field.type === 'select') {
-      resetData[field.prop] = null // 选择框字段重置为null
+      resetData[field.prop] = field.multiple ? [] : null // 多选重置为空数组
     } else if (field.type === 'date') {
       resetData[field.prop] = '' // 日期字段重置为空字符串
     } else {

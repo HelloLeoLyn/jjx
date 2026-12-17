@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   categories: vi.fn(),
   requiredFields: vi.fn(),
   saveRequiredFields: vi.fn(),
+  saveColorMulti: vi.fn(),
 }))
 vi.mock('@/api/inventory/materialMaster', () => ({ materialMasterApi: api }))
 vi.mock('@/components/inventory/MaterialMasterSettingsPanel.vue', async () => {
@@ -100,6 +101,7 @@ beforeEach(() => {
   api.categories.mockResolvedValue({ data: [parent, leaf] })
   api.requiredFields.mockResolvedValue({ data: { ...requiredFields } })
   api.saveRequiredFields.mockResolvedValue({ data: null })
+  api.saveColorMulti.mockResolvedValue({ data: null })
 })
 
 describe('物料属性配置页', () => {
@@ -111,7 +113,14 @@ describe('物料属性配置页', () => {
     expect(wrapper.text()).toContain('属性配置')
     expect(wrapper.text()).toContain('原材料/辅材/保护膜')
     expect(wrapper.text()).toContain('RAW_AUX_PROTECT')
-    expect(wrapper.findAll('.checkbox').map((node) => node.text())).toEqual(['材质', '型号', '颜色', '规格', '品牌'])
+    expect(wrapper.findAll('.checkbox').map((node) => node.text())).toEqual([
+      '材质',
+      '型号',
+      '颜色',
+      '规格',
+      '品牌',
+      '允许颜色多选（最多 5 个）',
+    ])
     expect(stateOf(wrapper).requiredFields).toEqual(requiredFields)
     const panel = wrapper.get('[data-test="settings-panel"]')
     expect(panel.attributes('data-locked-category-id')).toBe('23')
@@ -133,7 +142,20 @@ describe('物料属性配置页', () => {
       color: true,
       brand: true,
     })
+    expect(api.saveColorMulti).toHaveBeenCalledWith(23, false)
     expect(state.savingRequired).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('颜色多选开关随品类配置读取和保存', async () => {
+    api.categories.mockResolvedValueOnce({ data: [parent, { ...leaf, colorMulti: true }] })
+    const wrapper = create(23)
+    await flushPromises()
+    const state = stateOf(wrapper)
+    expect(state.colorMulti).toBe(true)
+    state.colorMulti = false
+    await state.savePublicAttributes()
+    expect(api.saveColorMulti).toHaveBeenCalledWith(23, false)
     wrapper.unmount()
   })
 

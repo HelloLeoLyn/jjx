@@ -78,7 +78,7 @@ export interface MaterialCategoryOption {
 export interface MaterialMasterValues {
   materialGrade?: string
   model?: string
-  color?: string
+  color?: string | string[]
   brand?: string
   specification?: string
 }
@@ -88,7 +88,8 @@ export interface MaterialMasterValues {
  * 例：PET膜 + PET125 → PET膜PET125；PC膜 + 11008 + 透明 + （3M） → PC膜11008透明（3M）。
  */
 export function composeMaterialName(values: MaterialMasterValues): string {
-  const base = [values.materialGrade, values.model, values.color]
+  const color = Array.isArray(values.color) ? values.color.join('+') : values.color
+  const base = [values.materialGrade, values.model, color]
     .map((item) => (item || '').trim())
     .filter(Boolean)
     .join('')

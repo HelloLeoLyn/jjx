@@ -259,7 +259,8 @@ public record MaterialNamingPattern(List<String> fields, String separator, Strin
             case "supplierabbr" -> firstNonBlank(supplierAbbr, supplierShort, material.getSupplierName());
             case "suppliershort" -> firstNonBlank(supplierShort, material.getSupplierName());
             case "model" -> material.getModel();
-            case "color" -> colorLabel == null || colorLabel.isBlank() ? material.getColor() : colorLabel;
+            case "color" -> colorLabel == null || colorLabel.isBlank()
+                    ? MaterialColorList.displayStored(material.getColor()) : colorLabel;
             case "meta" -> material.getMaterialMeta();
             case "form" -> material.getMaterialForm();
             case "unit" -> material.getUnit();

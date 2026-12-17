@@ -103,9 +103,9 @@
           }}</template></el-table-column
         >
         <el-table-column label="型号" prop="model" width="120" show-overflow-tooltip />
-        <el-table-column label="颜色" width="90"
+        <el-table-column label="颜色" width="120" show-overflow-tooltip
           ><template #default="{ row }">{{
-            dictionaryText('color', row.color)
+            materialColorText(row.color, dictionaries.color)
           }}</template></el-table-column
         >
         <el-table-column label="品牌" width="120"
@@ -253,6 +253,7 @@ import MaterialDetailDialog from '@/components/inventory/MaterialDetailDialog.vu
 import MaterialRegenerateDialog from '@/components/inventory/MaterialRegenerateDialog.vue'
 import MaterialMasterImportDialog from '@/components/inventory/MaterialMasterImportDialog.vue'
 import { materialMasterApi } from '@/api/inventory/materialMaster'
+import { materialColorText } from '@/components/inventory/materialColors'
 import {
   downloadMaterialBlob,
   readMeasurementPolicy,
@@ -348,7 +349,7 @@ const queryParams = reactive<InventoryMaterialQueryParams>({
   createTimeEnd: '',
   materialGrade: '',
   model: '',
-  color: '',
+  color: [],
   specification: '',
   status: '',
 })
@@ -522,7 +523,7 @@ const loadCategoryOptions = async () => {
     const filter = searchFields.value.find((item) => item.prop === prop)
     if (filter)
       filter.options = (dictionaries.value[dict] || []).map((o) => ({
-        value: o.code,
+        value: prop === 'color' ? o.label : o.code,
         label: o.label,
       }))
   }
@@ -626,9 +627,17 @@ const getList = async () => {
   // 动态属性筛选字段按 attr__<key> 挂在查询对象上，只用于聚合，不直接提交
   for (const field of attributeFilterFields.value)
     delete (payload as Record<string, unknown>)[field.prop]
+  const requestPayload = {
+    ...payload,
+    color: Array.isArray(payload.color)
+      ? payload.color.length
+        ? JSON.stringify(payload.color)
+        : ''
+      : payload.color,
+  }
   loading.value = true
   try {
-    const res = await materialApi.page(payload, apiScope.value)
+    const res = await materialApi.page(requestPayload, apiScope.value)
     materialList.value = res.data?.records || []
     total.value = res.data?.total || 0
     await loadDimensionFields()
@@ -663,7 +672,7 @@ const handleReset = () => {
   queryParams.categoryId = undefined
   queryParams.materialGrade = ''
   queryParams.model = ''
-  queryParams.color = ''
+  queryParams.color = []
   queryParams.brand = ''
   queryParams.isCustomerSupplied = undefined
   queryParams.isSample = undefined

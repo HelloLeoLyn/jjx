@@ -44,6 +44,8 @@ export const searchOptions: SearchOptions[] = [
     label: '颜色',
     type: 'select',
     advanced: true,
+    multiple: true,
+    width: 200,
     options: [],
   },
   {

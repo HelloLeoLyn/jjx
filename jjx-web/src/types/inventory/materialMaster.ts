@@ -104,6 +104,8 @@ export interface MaterialRenameReport {
 }
 export interface MaterialMasterCategory {
   modelPrefix?: string
+  /** 颜色是否允许多选；关闭时单选（品类配置） */
+  colorMulti?: boolean
   categoryId: number
   categoryCode: string
   categoryName: string
@@ -143,7 +145,8 @@ export interface MaterialMasterForm {
   materialMeta: string
   materialForm: string
   model: string
-  color: string
+  /** 表单用颜色标签列表；提交时序列化成 JSON 文本 */
+  color: string[]
   brand: string
   /** 后端拼装的只读展示值；不提交。 */
   readonly size?: string

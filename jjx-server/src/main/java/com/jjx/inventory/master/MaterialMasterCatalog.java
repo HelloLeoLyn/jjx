@@ -27,12 +27,19 @@ public class MaterialMasterCatalog {
     public static final List<String> DICTIONARIES = List.of("material_meta", "form", "color", "unit", "brand");
 
     public record Category(Long categoryId, String categoryCode, String categoryName, Long parentId,
-                           int categoryLevel, String materialType, String pathName, boolean selectable, Integer sortOrder, Integer status, String modelPrefix) {
+                           int categoryLevel, String materialType, String pathName, boolean selectable, Integer sortOrder, Integer status,
+                           String modelPrefix, boolean colorMulti) {
         public Category(Long categoryId, String categoryCode, String categoryName, Long parentId,
                         int categoryLevel, String materialType, String pathName, boolean selectable,
                         Integer sortOrder, Integer status) {
             this(categoryId, categoryCode, categoryName, parentId, categoryLevel, materialType, pathName,
-                    selectable, sortOrder, status, null);
+                    selectable, sortOrder, status, null, false);
+        }
+        public Category(Long categoryId, String categoryCode, String categoryName, Long parentId,
+                        int categoryLevel, String materialType, String pathName, boolean selectable,
+                        Integer sortOrder, Integer status, String modelPrefix) {
+            this(categoryId, categoryCode, categoryName, parentId, categoryLevel, materialType, pathName,
+                    selectable, sortOrder, status, modelPrefix, false);
         }
     }
     public record Configuration(Category category, List<Category> path, InventoryAttributeTemplate template,
@@ -151,7 +158,7 @@ public class MaterialMasterCatalog {
                 path.size(), ROOT_TYPES.get(path.get(0).getCategoryCode()),
                 String.join(" / ", path.stream().map(InventoryMaterialCategory::getCategoryName).toList()), selectable,
                 category.getSortOrder(), enabled(category) ? StatusEnum.NORMAL.getCode() : StatusEnum.DISABLE.getCode(),
-                category.getModelPrefix());
+                category.getModelPrefix(), "1".equals(category.getColorMulti()));
     }
 
     private static boolean enabled(InventoryMaterialCategory c) { return StatusEnum.NORMAL.getCode().toString().equals(c.getStatus()); }

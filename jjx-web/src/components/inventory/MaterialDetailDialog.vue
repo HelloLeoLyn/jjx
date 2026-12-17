@@ -28,7 +28,7 @@
         }}</el-descriptions-item>
         <el-descriptions-item label="型号">{{ text(material.model) }}</el-descriptions-item>
         <el-descriptions-item label="颜色">{{
-          dictionaryText('color', material.color)
+          materialColorText(material.color, dictionaries.color)
         }}</el-descriptions-item>
         <el-descriptions-item label="品牌">{{
           dictionaryText('brand', material.brand)
@@ -203,6 +203,7 @@ import type {
 } from '@/types/inventory/materialMaster'
 import { materialMasterApi } from '@/api/inventory/materialMaster'
 import { previewMasterSpecification, readMeasurementPolicy } from './materialMasterModel'
+import { materialColorText } from './materialColors'
 import { MeasurementModeEnum } from '@/enums/inventory/MeasurementEnum'
 import { parseMaterialSize, renderMaterialDimensions } from './materialSize'
 

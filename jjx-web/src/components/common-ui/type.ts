@@ -38,6 +38,8 @@ export interface SearchOptions {
   advanced?: boolean
   /** 控件宽度（px），不传保持原默认（input 180 / select 150）（dev-20261024-026） */
   width?: number
+  /** 多选下拉；提交值为数组 */
+  multiple?: boolean
 }
 
 export interface FormOptions {
