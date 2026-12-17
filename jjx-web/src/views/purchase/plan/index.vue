@@ -142,11 +142,18 @@
             quantityLabel(purchaseItem(row).purchaseQuantity, purchaseItem(row).purchaseUnit)
           }}</template></el-table-column
         >
-        <el-table-column label="折合基本数量" width="145" align="right"
+        <el-table-column label="库存基本数量" width="145" align="right"
           ><template #default="{ row }">{{
             purchaseItem(row).pricingError
               ? '待确认'
               : quantityLabel(purchaseItem(row).quantity, purchaseItem(row).unit)
+          }}</template></el-table-column
+        >
+        <el-table-column label="计价数量" width="145" align="right"
+          ><template #default="{ row }">{{
+            purchaseItem(row).pricingError
+              ? '待确认'
+              : quantityLabel(purchaseItem(row).priceQuantity, purchaseItem(row).priceUnit)
           }}</template></el-table-column
         >
         <el-table-column label="需求日期" prop="needDate" width="115" />
@@ -347,12 +354,19 @@
                 </el-select>
               </template>
             </el-table-column>
-            <el-table-column label="折合基本数量 / 试算" min-width="160" align="right">
+            <el-table-column label="库存基本数量 / 试算" min-width="160" align="right">
               <template #default="{ row: item }">
                 <div>
                   {{ item.pricingError ? '待确认' : quantityLabel(item.quantity, item.unit) }}
                 </div>
                 <small>{{ item.message || item.pricingError }}</small>
+              </template>
+            </el-table-column>
+            <el-table-column label="计价数量" min-width="130" align="right">
+              <template #default="{ row: item }">
+                {{
+                  item.pricingError ? '待确认' : quantityLabel(item.priceQuantity, item.priceUnit)
+                }}
               </template>
             </el-table-column>
           </el-table>
@@ -464,13 +478,22 @@
               :controls="false"
               @change="calculateDraft"
           /></el-form-item>
-          <el-form-item label="折合基本数量"
+          <el-form-item label="库存基本数量"
             ><strong>{{
               draftPricing
                 ? '换算中…'
                 : draft.pricingError
                   ? '待确认'
                   : quantityLabel(draft.quantity, draft.unit)
+            }}</strong></el-form-item
+          >
+          <el-form-item label="计价数量"
+            ><strong>{{
+              draftPricing
+                ? '换算中…'
+                : draft.pricingError
+                  ? '待确认'
+                  : quantityLabel(draft.priceQuantity, draft.priceUnit)
             }}</strong></el-form-item
           >
           <el-alert
@@ -484,7 +507,7 @@
               ><el-option v-for="u in draftUnits" :key="u.value" :label="u.label" :value="u.value"
             /></el-select>
           </el-form-item>
-          <el-form-item label="采购单价"
+          <el-form-item :label="`采购单价（${unitLabel(draft.priceUnit)}）`"
             ><el-input-number
               v-model="draft.unitPrice"
               :min="0"
@@ -1922,7 +1945,10 @@ function exportRows() {
       采购在途: r.inTransit ?? '',
       计划采购量: actual.purchaseQuantity,
       采购单位: unitLabel(actual.purchaseUnit),
-      折合基本数量: actual.pricingError ? '待确认' : actual.quantity,
+      库存基本数量: actual.pricingError ? '待确认' : actual.quantity,
+      计价数量: actual.pricingError
+        ? '待确认'
+        : quantityLabel(actual.priceQuantity, actual.priceUnit),
       采购基本单位: unitLabel(actual.unit),
       采购安排: [
         PurchasePlanSchemeStatusEnum.getLabel(schemeStatus(r)),

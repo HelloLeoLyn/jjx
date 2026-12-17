@@ -82,7 +82,12 @@ beforeEach(() => {
     const same = row.materialId === request.sourceMaterialId
     return {
       data: {
-        item: { ...row, quantity },
+        item: {
+          ...row,
+          quantity,
+          priceUnit: row.priceUnit || row.unit,
+          priceQuantity: row.purchaseUnit === 'ROLL' ? 19.5 : row.purchaseQuantity,
+        },
         supplierName: row.supplierName || '供应商',
         status: !same
           ? SchemeStatus.NEEDS_CONFIRMATION.value
@@ -800,7 +805,7 @@ describe('采购计划数量与订单核对', () => {
     expect(vm.parentMaterialLabel).toContain('缺 BOM')
     expect(vm.materialRelationHint).toContain('缺 BOM')
   })
-  it('导出保留数量单位和需求，不混合汇总为件', async () => {
+  it('导出区分库存基本数量与计价数量，不混合汇总为件', async () => {
     const { vm } = mount()
     await flushPromises()
     await addRoll(vm)
@@ -808,7 +813,8 @@ describe('采购计划数量与订单核对', () => {
       计划采购量: 2,
       采购单位: '卷',
       基本单位: '㎡',
-      折合基本数量: 19.5,
+      库存基本数量: 19.5,
+      计价数量: '19.5 ㎡',
       原始需求: '',
     })
   })
