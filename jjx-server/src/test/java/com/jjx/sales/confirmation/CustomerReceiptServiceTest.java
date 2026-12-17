@@ -95,6 +95,12 @@ class CustomerReceiptServiceTest {
         assertTrue(snapshot.getValue().contains("\"versionNo\":\"V2.0\""));
         assertTrue(snapshot.getValue().contains("\"confirmationImages\""));
         assertTrue(snapshot.getValue().contains("\"attachmentId\":501"));
+        var ordered = inOrder(confirmations, orders);
+        ordered.verify(confirmations).customerConfirmed(eq(10L), eq(11L), eq(31L),
+                argThat(evidence -> evidence.contains("客户回签 #5")
+                        && evidence.contains("确认书 V2") && evidence.contains("附件 #88")));
+        ordered.verify(orders).updateStatusWithCheck(10L, SalesOrderStatusEnum.CONFIRMED.getValue(),
+                SalesOrderStatusEnum.APPROVED.getValue());
         verify(orders).updateStatusWithCheck(10L, SalesOrderStatusEnum.CONFIRMED.getValue(),
                 SalesOrderStatusEnum.APPROVED.getValue());
         verify(orders).updateById(argThat((SalesOrder o) -> "客户甲".equals(o.getConfirmBy())));
@@ -223,6 +229,7 @@ class CustomerReceiptServiceTest {
         }
         verify(receiptsWrite, never()).append(anyLong(), anyLong(), anyInt(), anyString(), anyString(), any(), anyString(),
                 anyLong(), anyString(), anyString(), anyString());
+        verify(confirmations, never()).customerConfirmed(anyLong(), anyLong(), anyLong(), anyString());
         verify(orders, never()).updateStatusWithCheck(anyLong(), anyInt(), anyInt());
         verify(asyncEventOutbox, never()).enqueue(anyString(), anyString(), anyLong(), anyString(), anyMap(), anyString());
     }
@@ -237,6 +244,31 @@ class CustomerReceiptServiceTest {
         verify(receiptsWrite, never()).append(anyLong(), anyLong(), anyInt(), anyString(), anyString(), any(), anyString(),
                 anyLong(), anyString(), anyString(), anyString());
         verify(orders, never()).updateStatusWithCheck(anyLong(), anyInt(), anyInt());
+    }
+
+    @Test void receiptAdvancesEveryLineWithSameEvidence() {
+        ready();
+        var basis2 = new OrderConfirmation.Basis(10L, 12L, 1L, 1L, 4L, "fp", json.createObjectNode(), "", "");
+        var record1 = new OrderConfirmation.Record(31L,
+                new OrderConfirmation.Basis(10L, 11L, 1L, 1L, 4L, "fp", json.createObjectNode(), "", ""),
+                OrderConfirmation.Conclusion.NEW_DRAWING, OrderConfirmation.Stage.DECIDED,
+                null, null, "", "reviewer", null, null);
+        var record2 = new OrderConfirmation.Record(32L, basis2, OrderConfirmation.Conclusion.NEW_DRAWING,
+                OrderConfirmation.Stage.DECIDED, null, null, "", "reviewer", null, null);
+        when(confirmations.requireReady(10L)).thenReturn(new OrderConfirmation.Summary(10L,
+                OrderConfirmation.Flow.READY, List.of(
+                new OrderConfirmation.Line(11L, "P001", "产品A", null, record1, OrderConfirmation.Flow.READY),
+                new OrderConfirmation.Line(12L, "P002", "产品B", null, record2, OrderConfirmation.Flow.READY))));
+        stubDocument("{\"items\":[{\"itemId\":11,\"productId\":1,\"productCode\":\"P001\",\"productName\":\"产品A\","
+                + "\"confirmationRecordId\":31,\"conclusion\":\"NEW_DRAWING\"},"
+                + "{\"itemId\":12,\"productId\":1,\"productCode\":\"P002\",\"productName\":\"产品B\","
+                + "\"confirmationRecordId\":32,\"conclusion\":\"NEW_DRAWING\"}]}");
+        try (var permission = mockStatic(StpUtil.class); var identity = mockStatic(SecurityUtils.class)) {
+            identity.when(SecurityUtils::getUsername).thenReturn("tester");
+            assertEquals(5L, service.confirm(10L, request()));
+        }
+        verify(confirmations).customerConfirmed(eq(10L), eq(11L), eq(31L), eq("客户回签 #5，确认书 V2，附件 #88"));
+        verify(confirmations).customerConfirmed(eq(10L), eq(12L), eq(32L), eq("客户回签 #5，确认书 V2，附件 #88"));
     }
 
     @Test void confirmChecksReceiptPermission() {

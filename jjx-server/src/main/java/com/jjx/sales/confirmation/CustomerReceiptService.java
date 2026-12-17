@@ -125,6 +125,11 @@ public class CustomerReceiptService {
         String specSnapshot = specSnapshot(snapshotItems, items);
         long receiptId = repository.append(orderId, documentId, documentVersionNo, method, customer,
                 request.confirmedAt(), remark, request.attachmentId(), file.get("sha256").toString(), operator, specSnapshot);
+        // dev-20261217-020：恢复回签后逐明细推进确认阶段，历史基准查询只认 CUSTOMER_CONFIRMED。
+        String evidence = "客户回签 #" + receiptId + "，确认书 V" + documentVersionNo
+                + "，附件 #" + request.attachmentId();
+        for (var line : summary.lines())
+            confirmations.customerConfirmed(orderId, line.itemId(), line.record().id(), evidence);
         int changed = orders.updateStatusWithCheck(orderId, SalesOrderStatusEnum.CONFIRMED.getValue(),
                 SalesOrderStatusEnum.APPROVED.getValue());
         if (changed != 1) throw new BusinessException("订单状态已变化，请刷新后重试");

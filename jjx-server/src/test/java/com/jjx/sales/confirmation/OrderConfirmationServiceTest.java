@@ -156,6 +156,9 @@ class OrderConfirmationServiceTest {
         var page=service.history(2,21,1,1);
         var rows=(List<?>)page.get("records");assertEquals(1,rows.size());
         var decoded=(Record)((Map<?,?>)rows.getFirst()).get("record");
+        assertEquals(history.id(),decoded.id());
+        assertEquals(Stage.CUSTOMER_CONFIRMED,decoded.stage());
+        assertEquals("客户邮件确认V1",decoded.reason());
         assertEquals(history.operatedAt(),decoded.operatedAt());
         assertFalse((Boolean)page.get("hasMore"));
         assertTrue(((List<?>)service.history(3,31,1,20).get("records")).isEmpty());
