@@ -5,7 +5,7 @@ import { useSampleBom } from './useSampleBom'
 import { projectIdsOf } from './sampleMaterials'
 import { useProcessMaterials } from './useProcessMaterials'
 import { usePlanCopy } from './usePlanCopy'
-import { useProcessExecution } from './useProcessExecution'
+import { useProcessExecution, isPlanLocked } from './useProcessExecution'
 import { usePlanPersistence } from './usePlanPersistence'
 import { ref, reactive, computed, watch, toRef } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
@@ -63,7 +63,13 @@ export function useSampleWorkbench() {
   }
 
   // 标记卡片已修改（未同步）
+  const canEdit = (pc: any) => !!pc && !readonlyMode.value && !isPlanLocked(pc)
+  function canDeleteCard(pc: any) {
+    const index = planList.value.indexOf(pc)
+    return canEdit(pc) && index >= 0 && ![...planList.value.slice(index + 1), ...printList.value].some(isPlanLocked)
+  }
   function markDirty(pc: any) {
+    if (!canEdit(pc)) return
     if (pc.saveState !== 'saving') pc.saveState = 'dirty'
   }
 
@@ -77,6 +83,7 @@ export function useSampleWorkbench() {
     batchCategory.value = null
   }
   function toggleBatchSelect(pc: any, v: boolean) {
+    if (!canEdit(pc)) return
     const s = new Set(batchSelected.value)
     if (v) s.add(pc.uid)
     else s.delete(pc.uid)
@@ -84,7 +91,7 @@ export function useSampleWorkbench() {
   }
   /** 全选当前 tab 下所有卡片（dev-20260811-008） */
   function toggleBatchSelectAll() {
-    const tabCards = cardsByTab(activePlanTab.value)
+    const tabCards = cardsByTab(activePlanTab.value).filter(canEdit)
     const allSelected =
       tabCards.length > 0 && tabCards.every((pc: any) => batchSelected.value.has(pc.uid))
     const s = new Set(batchSelected.value)
@@ -96,7 +103,7 @@ export function useSampleWorkbench() {
     batchSelected.value = s
   }
   function batchSelectedCards(): any[] {
-    return planList.value.filter((pc) => batchSelected.value.has(pc.uid))
+    return planList.value.filter((pc) => batchSelected.value.has(pc.uid) && canEdit(pc))
   }
   // 统一设置工序类别
   function applyBatchCategory(cat: string | undefined) {
@@ -112,8 +119,10 @@ export function useSampleWorkbench() {
   // 批量删除
   function batchDelete() {
     if (readonlyMode.value) return
-    const n = batchSelected.value.size
+    const selected = batchSelectedCards()
+    const n = selected.length
     if (!n) return
+    if (selected.some(pc => !canDeleteCard(pc))) { ElMessage.warning('删除会改变已执行工序的顺序，请保留卡片'); return }
     const materialCount = batchSelectedCards().reduce((sum, pc) => sum + materialValues(pc).length, 0)
     ElMessageBox.confirm(`确定删除选中的 ${n} 张卡片？${materialCount ? `将同时移除其中 ${materialCount} 条工序材料及对应BOM行；独立材料保留。` : ''}点击「保存打样方案」后生效。`, '批量删除', {
       confirmButtonText: '删除',
@@ -121,7 +130,8 @@ export function useSampleWorkbench() {
       type: 'warning',
     })
       .then(() => {
-        planList.value = planList.value.filter((pc) => !batchSelected.value.has(pc.uid))
+        if (readonlyMode.value || selected.some(pc => !canDeleteCard(pc))) return
+        planList.value = planList.value.filter((pc) => !selected.includes(pc))
         batchSelected.value = new Set()
       })
       .catch(() => {})
@@ -182,6 +192,7 @@ export function useSampleWorkbench() {
   // 清空当前轮次编辑区（未保存内容丢弃；需再次保存才同步后端覆盖，2026-09-05 用户提出）
   function clearCurrentRound() {
     if (readonlyMode.value) return
+    if ([...planList.value, ...printList.value].some(isPlanLocked)) { ElMessage.warning('本轮已有执行工序，不能清空，请新建轮次'); return }
     planList.value = []
     printList.value = []
     clearStandalone()
@@ -230,7 +241,8 @@ export function useSampleWorkbench() {
   function addFrequentMaterial(fm: any) {
     if (readonlyMode.value) return
     const tabCards = cardsByTab(activePlanTab.value)
-    const target = tabCards.find((c: any) => c.editing) || tabCards[tabCards.length - 1]
+    const candidates = tabCards.filter(canEdit)
+    const target = candidates.find((c: any) => c.editing) || candidates[candidates.length - 1]
     if (!target) {
       ElMessage.warning('请先添加工序卡片')
       return
@@ -302,18 +314,54 @@ export function useSampleWorkbench() {
   let processesLoaded = false
   let processesPromise: Promise<void> | null = null
   let processWarned = false
-  const { standaloneMaterials, bomList, loadBom, updateMaterial, removeMaterial, addMaterial, clearStandalone, onBomMaterialSelected, clearBomMaterial } = useSampleBom({ orderId, card, planList, printList, readonlyMode, markOwnerDirty: markDirty })
+  const bom = useSampleBom({ orderId, card, planList, printList, readonlyMode, markOwnerDirty: markDirty })
+  const { standaloneMaterials, loadBom, addMaterial, clearStandalone } = bom
+  const bomCanEdit = (row: any) => !readonlyMode.value && (row.ownerUid == null
+    || canEdit([...planList.value, ...printList.value].find(pc => pc.uid === row.ownerUid)))
+  const bomList = computed(() => bom.bomList.value.map(row => ({ ...row, planLocked: !bomCanEdit(row) })))
+  function cleanBomRow(row: any) { const { planLocked, ...value } = row; return value }
+  function updateMaterial(row: any) { if (bomCanEdit(row)) bom.updateMaterial(cleanBomRow(row)) }
+  function removeMaterial(row: any) { if (bomCanEdit(row)) bom.removeMaterial(cleanBomRow(row)) }
+  function onBomMaterialSelected(row: any, value: any) { if (bomCanEdit(row)) bom.onBomMaterialSelected(cleanBomRow(row), value) }
+  function clearBomMaterial(row: any) { if (bomCanEdit(row)) bom.clearBomMaterial(cleanBomRow(row)) }
 
 
-  const { addMaterialRow, startEdit, cancelEdit, finishEdit,
-    onMaterialSelected, clearMaterialRow, materialCreateVisible, materialPreset, openMaterialCreate,
-    onMaterialCreated, parseMaterials } = useProcessMaterials(readonlyMode, genUid)
+  const materialEditor = useProcessMaterials(readonlyMode, genUid)
+  const { cancelEdit, materialCreateVisible, materialPreset, parseMaterials } = materialEditor
+  const materialOwnerCard = (row: any) => planList.value.find(pc => pc.materialRows?.includes(row))
+  function startEdit(pc: any) { if (canEdit(pc)) materialEditor.startEdit(pc) }
+  function finishEdit(pc: any) { if (canEdit(pc)) materialEditor.finishEdit(pc) }
+  function addMaterialRow(pc: any, key?: string) { if (canEdit(pc)) materialEditor.addMaterialRow(pc, key) }
+  function onMaterialSelected(row: any, value: any) { if (canEdit(materialOwnerCard(row))) materialEditor.onMaterialSelected(row, value) }
+  function clearMaterialRow(row: any) { if (canEdit(materialOwnerCard(row))) materialEditor.clearMaterialRow(row) }
+  let creatingMaterialFor: any = null
+  function openMaterialCreate(pc: any, row: any) {
+    if (!canEdit(pc)) return
+    creatingMaterialFor = pc
+    materialEditor.openMaterialCreate(pc, row)
+  }
+  function onMaterialCreated(value: any) {
+    if (canEdit(creatingMaterialFor)) materialEditor.onMaterialCreated(value)
+    else materialCreateVisible.value = false
+  }
   const { historyCopyVisible, copyOverwrite, historyOrders, historyLoading, historySelected,
-    historyCopying, openHistoryCopy, confirmHistoryCopy, copyPrevLoading, historySelectedRound,
-    copyRoundFrom, copyPreviousRound, productPlan, productPlanLoading, productPlanCopying,
-    loadProductPlan, confirmProductPlanCopy } = usePlanCopy({
+    historyCopying, openHistoryCopy, confirmHistoryCopy: applyHistoryCopy, copyPrevLoading, historySelectedRound,
+    copyRoundFrom: applyRoundCopy, copyPreviousRound: applyPreviousCopy, productPlan, productPlanLoading, productPlanCopying,
+    loadProductPlan, confirmProductPlanCopy: applyProductCopy } = usePlanCopy({
       orderId, readonlyMode, card, planList, printList, standaloneMaterials, allProcesses, makeCard, makePrintRow, genUid, parseMaterials,
     })
+  function canCopyPlan() {
+    if (readonlyMode.value) return false
+    if (copyOverwrite.value && [...planList.value, ...printList.value].some(isPlanLocked)) {
+      ElMessage.warning('本轮已有执行工序，不能覆盖方案；可追加待做工序或新建轮次')
+      return false
+    }
+    return true
+  }
+  async function confirmHistoryCopy() { if (canCopyPlan()) await applyHistoryCopy() }
+  async function copyRoundFrom(round: number) { if (canCopyPlan()) await applyRoundCopy(round) }
+  async function copyPreviousRound() { if (canCopyPlan()) await applyPreviousCopy() }
+  async function confirmProductPlanCopy() { if (canCopyPlan()) await applyProductCopy() }
   const { savingPlan, hasUnsavedChanges, savePlan, loadPlan, markSaved } = usePlanPersistence({
     readonlyMode, orderId, card, planList, printList, standaloneMaterials, allProcesses, makeCard, makePrintRow,
     loadBom, refreshCard, loadSummary, note: toRef(form, 'note'), canSave: () => isCurrentRound.value,
@@ -393,7 +441,7 @@ export function useSampleWorkbench() {
       category: extra.category ?? '',
       majorCategory: extra.majorCategory ?? 'ASSEMBLY',
       draggingOver: false,
-      status: extra.status ?? 0,
+      status: extra.status ?? SampleProcessStatusEnum.TODO.value,
       operationRemark: extra.operationRemark ?? extra.remark ?? '',
       remarkEditing: false,
       materials: extra.materials || null,
@@ -428,7 +476,7 @@ export function useSampleWorkbench() {
       processId: src.processId ?? null,
       processOrder: src.processOrder ?? order,
       category: src.processCategory || '',
-      status: src.status ?? 0,
+      status: src.status ?? SampleProcessStatusEnum.TODO.value,
       materials: src.materials || null,
       durationMinutes: src.durationMinutes ?? null,
       startTime: src.startTime || null,
@@ -463,9 +511,9 @@ export function useSampleWorkbench() {
 
   // 删除印刷行
   async function removePrintRow(row: any) {
-    if (readonlyMode.value) return
+    if (!canEdit(row) || printList.value.slice(printList.value.indexOf(row) + 1).some(isPlanLocked)) return
     if (!await confirmSampleMaterialRemoval(materialValues(row).length, `将删除印刷工序「${row.printName || '未命名'}」及其材料。独立材料保留。`)) return
-    if (readonlyMode.value) return
+    if (!canEdit(row) || printList.value.slice(printList.value.indexOf(row) + 1).some(isPlanLocked)) return
     const i = printList.value.indexOf(row)
     if (i >= 0) {
       printList.value.splice(i, 1)
@@ -475,11 +523,13 @@ export function useSampleWorkbench() {
 
   // 印刷行上移/下移（dir: -1 上移 / 1 下移）
   function movePrintRow(row: any, dir: number) {
-    if (readonlyMode.value) return
+    if (!canEdit(row)) return
     const i = printList.value.indexOf(row)
     const j = i + dir
     if (i < 0 || j < 0 || j >= printList.value.length) return
+    if (!canEdit(row) || !canEdit(printList.value[j])) return
     const arr = printList.value
+    ;[arr[i].processOrder, arr[j].processOrder] = [arr[j].processOrder, arr[i].processOrder]
     ;[arr[i], arr[j]] = [arr[j], arr[i]]
     ElMessage.success('已调整顺序（保存后生效）')
   }
@@ -490,6 +540,7 @@ export function useSampleWorkbench() {
   const cardPickerIds = ref<number[]>([])
 
   function openCardPicker(pc: any) {
+    if (!canEdit(pc)) return
     cardPickerTarget.value = pc
     cardPickerIds.value = pc.items
       .map((i: any) => i.stdProcessId)
@@ -502,7 +553,7 @@ export function useSampleWorkbench() {
     if (readonlyMode.value) return
     cardPickerVisible.value = false
     const target = cardPickerTarget.value
-    if (!target) return
+    if (!canEdit(target)) return
     const existing = new Set(target.items.map((i: any) => i.stdProcessId).filter(Boolean))
     for (const i of items) {
       if (existing.has(i.processId)) continue
@@ -549,11 +600,12 @@ export function useSampleWorkbench() {
   }
 
   function confirmIndexDialog() {
-    if (pendingIndexItem && indexDialogValue.value != null && indexDialogValue.value > 0) {
+    const owner = planList.value.find(pc => pc.items.includes(pendingIndexItem))
+    if (canEdit(owner) && pendingIndexItem && indexDialogValue.value != null && indexDialogValue.value > 0) {
       pendingIndexItem.indexNumber = Math.floor(indexDialogValue.value)
       // 找到所属卡片标记未同步
       planList.value.forEach((pc: any) => {
-        if (pc.items.includes(pendingIndexItem)) markDirty(pc)
+        if (pc.items.includes(pendingIndexItem) && canEdit(pc)) markDirty(pc)
       })
     }
     indexDialogVisible.value = false
@@ -567,6 +619,7 @@ export function useSampleWorkbench() {
 
   // IconStepBadge 点击图标改下标数字
   function onUpdateIndex(pc: any, item: any, n: number) {
+    if (!canEdit(pc)) return
     item.indexNumber = Math.floor(n)
     markDirty(pc)
   }
@@ -583,6 +636,7 @@ export function useSampleWorkbench() {
   // 拖到空白区 → 新建卡片（自动进入编辑状态）
   function onPlanDrop(e: DragEvent) {
     if (readonlyMode.value) return
+    if (printList.value.some(isPlanLocked)) { ElMessage.warning('新增组装会改变已执行印刷顺序，请新建轮次'); return }
     const data = parseDragData(e)
     if (!data) return
     const enriched = enrichProcess(data)
@@ -598,7 +652,7 @@ export function useSampleWorkbench() {
 
   // 拖到卡片 → 追加组合（去重），并自动进入编辑状态
   function onCardDrop(e: DragEvent, pc: any) {
-    if (readonlyMode.value) return
+    if (!canEdit(pc)) return
     const data = parseDragData(e)
     pc.draggingOver = false
     if (!data) return
@@ -624,6 +678,7 @@ export function useSampleWorkbench() {
   }
 
   function onCardDragOver(pc: any) {
+    if (!canEdit(pc)) return
     pc.draggingOver = true
   }
 
@@ -637,7 +692,7 @@ export function useSampleWorkbench() {
 
   // 移除卡片内标准工序
   function removeCardItem(pc: any, idx: number) {
-    if (readonlyMode.value) return
+    if (!canEdit(pc)) return
     const item = pc.items[idx]
     if (materialValues(pc).some((row: any) => materialOwner(pc, row) === item)) {
       ElMessage.warning('请先删除或分配此子工序的材料，再移除子工序')
@@ -650,9 +705,9 @@ export function useSampleWorkbench() {
 
   // 删除整张卡片（保存计划时生效）
   async function removePlanCard(pc: any) {
-    if (readonlyMode.value) return
+    if (!canDeleteCard(pc)) { ElMessage.warning('已执行工序及影响其顺序的卡片不可删除'); return }
     if (!await confirmSampleMaterialRemoval(materialValues(pc).length, `将删除工序卡片「${pc.items?.map((item: any) => item.processName).join('、') || '未命名'}」及其材料。独立材料保留。`)) return
-    if (readonlyMode.value) return
+    if (!canDeleteCard(pc)) return
     planList.value = planList.value.filter((x) => x !== pc)
     if (batchSelected.value.has(pc.uid)) {
       const s = new Set(batchSelected.value)

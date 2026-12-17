@@ -21,7 +21,7 @@ function fixture() {
   const readonlyMode = ref(false)
   let uid = 0
   const materials = useProcessMaterials(readonlyMode, () => `m-${++uid}`)
-  const pc = reactive({ uid: 'pc-1', category: 'PANEL', editing: true, status: 1,
+  const pc = reactive({ uid: 'pc-1', category: 'PANEL', editing: true, status: 0,
     items: [{ itemKey: 'one', stdProcessId: 41, processId: 41, processName: '冲型' }],
     materialRows: [] as any[], materials: '[]', saveState: 'synced' })
   materials.addMaterialRow(pc, 'one')
@@ -153,5 +153,47 @@ describe('批量添加材料使用完整公共候选', () => {
     workbench.openBatchMaterial()
     expect(workbench.batchMaterial.value).toBeNull()
     scope.stop()
+  })
+})
+
+
+describe('工作台控制器执行后保护 dev-20261217-001', () => {
+  it('直接调用编辑/材料/BOM/批量/清空也不能改已执行卡，另一TODO卡仍可维护', () => {
+    const scope = effectScope()
+    try {
+      const wb = scope.run(() => useSampleWorkbench())!
+      const { pc } = fixture(); pc.editing = false; pc.status = 1
+      pc.materials = JSON.stringify([{ name: '原片', qty: 1 }])
+      const todo = reactive({ ...pc, uid: 'todo', status: 0, items: [{ itemKey: 'todo-item', processId: 42, stdProcessId: 42, processName: '待做' }], materialRows: [], materials: null })
+      wb.planList.value = [pc, todo]
+      const before = JSON.stringify(pc)
+      wb.startEdit(pc); wb.addMaterialRow(pc); wb.onCardPickerConfirm([{ processId: 99, processName: '新工序' }])
+      wb.onMaterialSelected(pc.materialRows[0], PET); wb.planEditor.onMaterialCleared(pc.materialRows[0])
+      const bomRow = wb.bomList.value.find(row => row.ownerUid === pc.uid)!
+      expect(bomRow.planLocked).toBe(true)
+      wb.clearBomMaterial(bomRow); wb.removeMaterial(bomRow)
+      wb.clearCurrentRound()
+      expect(wb.planList.value).toHaveLength(2)
+      expect(JSON.stringify(pc)).toBe(before)
+      wb.batchSelected.value = new Set([pc.uid, todo.uid])
+      wb.applyBatchCategory('DOWN_LINE')
+      expect(pc.category).toBe('PANEL'); expect(todo.category).toBe('DOWN_LINE')
+      wb.startEdit(todo); expect(todo.editing).toBe(true)
+      wb.onMaterialSelected(todo.materialRows[0], PET)
+      expect(todo.materialRows[0].materialId).toBe(PET.materialId)
+      wb.copyOverwrite.value = true
+      void wb.confirmProductPlanCopy()
+      expect(wb.planList.value).toHaveLength(2)
+    } finally { scope.stop() }
+  })
+  it('删除确认等待期间工序开始，不能再删除该卡', async () => {
+    const scope = effectScope()
+    try {
+      const wb = scope.run(() => useSampleWorkbench())!
+      const { pc } = fixture(); pc.materialRows[0].name = 'PET'; wb.planList.value = [pc]
+      vi.mocked(ElMessageBox.confirm).mockImplementationOnce(async () => { pc.status = 1; return 'confirm' as any })
+      await wb.removePlanCard(pc)
+      expect(wb.planList.value).toHaveLength(1)
+    } finally { scope.stop() }
   })
 })

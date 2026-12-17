@@ -15,7 +15,7 @@
       @toggle-select="(selected: boolean) => $emit('toggle-select', selected)"
       @edit="$emit('edit')"
       @delete="$emit('delete')"
-      :readonly="readonly"
+      :readonly="planReadonly"
       :parse-materials="parseMaterials"
       @remove-item="(index: number) => $emit('remove-item', index)"
       @open-picker="$emit('open-picker')"
@@ -24,7 +24,7 @@
       @add-material-row="(key: string) => $emit('add-material-row', key)"
       @create-material="(row: any) => $emit('create-material', row)"
     />
-    <div v-if="!readonly && pc.editing" class="pc-footer">
+    <div v-if="!planReadonly && pc.editing" class="pc-footer">
       <span class="edit-hint"
         >完成编辑只结束本地编辑，尚未保存；请点「保存打样方案」保存后生效</span
       >
@@ -42,6 +42,8 @@
 
 <script setup lang="ts">
 import ProcessMaterialGroupEditor from './ProcessMaterialGroupEditor.vue'
+import { computed } from 'vue'
+import { isPlanLocked } from '../composables/useProcessExecution'
 
 /**
  * 打样工序计划项（dev-20260811-008 组件化核心）
@@ -76,13 +78,17 @@ const emit = defineEmits<{
   (e: 'card-drop', ev: DragEvent, pc: any): void
 }>()
 
+const planReadonly = computed(() => !!props.readonly || isPlanLocked(props.pc))
+
 function onCardDragOver(pc: any) {
+  if (planReadonly.value) return
   emit('card-dragover', pc)
 }
 function onCardDragLeave(pc: any) {
   emit('card-dragleave', pc)
 }
 function onCardDrop(e: DragEvent, pc: any) {
+  if (planReadonly.value) return
   emit('card-drop', e, pc)
 }
 </script>

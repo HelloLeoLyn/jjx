@@ -327,3 +327,49 @@ describe('PrintProcessPanel 不再自动补空行（dev-20261018-036）', () => 
     wrapper.unmount()
   })
 })
+
+
+describe('印刷计划执行后保护 dev-20261217-001', () => {
+  it.each([1, 2])('状态%s时名称/色号/样式/要求/材料/删除受限且直接事件不能绕过', async (status) => {
+    const row = reactive({ ...savedRow('已执行'), status, colorNo: 'RED', materials: '[{"name":"原片","qty":1}]', printRequirements: '{"meshMin":200}' })
+    const list = reactive([row])
+    const { wrapper } = mountPanel(list, { parseMaterials: (json: string) => JSON.parse(json || '[]') })
+    await settle()
+    expect(wrapper.findComponent(PrintChainSelector).props('disabled')).toBe(true)
+    expect(wrapper.findComponent(PrintFieldAutocomplete).exists()).toBe(false)
+    expect(wrapper.find('.el-tag__close').exists()).toBe(false)
+    expect(deleteButton(bodyRows(wrapper)[0])!.attributes('disabled')).toBeDefined()
+    const before = JSON.stringify(row)
+    const handlers = (wrapper.vm as any).$.setupState
+    handlers.setPrintName(row, '偷改名称'); handlers.setPrintColor(row, 'BLUE'); handlers.setRequirement(row, 'meshMin', '400')
+    handlers.applyStyleChange(row, { processName: '改名', filmId: 99 })
+    handlers.removeMaterial(row, 0); handlers.handleDeleteRow(row); handlers.openMaterialPicker(row)
+    expect(JSON.stringify(row)).toBe(before)
+    expect(list).toHaveLength(1)
+    expect(handlers.pickerVisible).toBe(false)
+    wrapper.unmount()
+  })
+  it('材料弹窗打开后工序开始，确认不能再添加材料', async () => {
+    const row = reactive({ ...savedRow('待做'), status: 0, materials: null })
+    const { wrapper } = mountPanel([row]); await settle()
+    const handlers = (wrapper.vm as any).$.setupState
+    handlers.openMaterialPicker(row)
+    handlers.pickerMaterial = { materialId: 1, materialName: 'PET', unit: 'PCS' }
+    row.status = 1
+    handlers.confirmMaterial()
+    expect(row.materials).toBeNull()
+    wrapper.unmount()
+  })
+  it('只读行的直接回调受保护，不能跨过已执行行排序或删除其前序行', async () => {
+    const pending = reactive({ ...savedRow('待做'), status: 0 })
+    const started = reactive({ ...savedRow('已开工'), status: 1 })
+    const { wrapper } = mountPanel([pending, started]); await settle()
+    const handlers = (wrapper.vm as any).$.setupState
+    expect(handlers.canDelete(pending)).toBe(false)
+    expect(handlers.canMove(pending, 1)).toBe(false)
+    await wrapper.setProps({ readonly: true })
+    handlers.setPrintColor(pending, 'FAKE'); handlers.handleDeleteRow(pending)
+    expect(pending.colorNo).toBeUndefined()
+    wrapper.unmount()
+  })
+})

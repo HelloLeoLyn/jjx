@@ -88,3 +88,18 @@ describe('独立工序材料组件', () => {
     wrapper.unmount()
   })
 })
+
+
+it.each([1, 2])('组合卡片任一成员状态%s时即使editing=true也无法编制', async (status) => {
+  const { pc, wrapper } = fixture()
+  Object.assign(pc.items[1], { status })
+  await wrapper.vm.$nextTick()
+  expect(wrapper.findAll('input')).toHaveLength(0)
+  expect(wrapper.findAll('button')).toHaveLength(0)
+  expect(wrapper.findAllComponents(ProcessMaterialEditor).every(editor => editor.props('readonly'))).toBe(true)
+  const handlers = (wrapper.vm as any).$.setupState
+  handlers.removeMaterial(pc.materialRows[0]); handlers.assignTo(pc.materialRows[0], pc.items[1].itemKey)
+  expect(pc.materialRows).toHaveLength(2)
+  expect(pc.materialRows[0].processItemKey).toBe(pc.items[0].itemKey)
+  wrapper.unmount()
+})

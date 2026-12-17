@@ -1,7 +1,8 @@
 import { materialOwner, mergeProcessMaterials, processParams, resolveMaterialOwners } from './sampleProcessGroups'
-import { materialValues } from './planDraft'
+import { materialValues, planEditFingerprint, savedPlanItem } from './planDraft'
 import { normalizeMaterial, projectIdsOf, serializeMaterial, validateMaterials } from './sampleMaterials'
 import { planFingerprint } from './planDraft'
+import { isPlanLocked } from './useProcessExecution'
 import { ref, computed, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { sampleOrderApi } from '@/api/sales/sampleOrder'
@@ -35,6 +36,10 @@ export function usePlanPersistence(context: PlanPersistenceContext) {
   const currentFingerprint = () => JSON.stringify([planFingerprint(planList.value, printList.value), standaloneMaterials.value])
   const savedFingerprint = ref(JSON.stringify([planFingerprint([], []), []]))
   const savedNote = ref('')
+  const savedOwners = new WeakMap<object, string>()
+  function markOwnersSaved() {
+    for (const row of [...planList.value, ...printList.value]) savedOwners.set(row, planEditFingerprint(row))
+  }
   const hasPlanChanges = computed(() => currentFingerprint() !== savedFingerprint.value)
   const hasUnsavedChanges = computed(() => hasPlanChanges.value || note.value !== savedNote.value)
   /** 反查兜底缓存：列表里没有的 stdProcessId，按 id 单条补齐后缓存（dev-20261018-014） */
@@ -70,6 +75,7 @@ export function usePlanPersistence(context: PlanPersistenceContext) {
   function markSaved() {
     savedFingerprint.value = currentFingerprint()
     savedNote.value = note.value
+    markOwnersSaved()
   }
   // 保存工序计划（整单覆盖当前轮次；卡片展开为多行，同卡片同行序）
   async function savePlan(): Promise<boolean> {
@@ -91,6 +97,10 @@ export function usePlanPersistence(context: PlanPersistenceContext) {
       let independent: any[] = []
       if (planChanged) {
         for (const pc of [...planList.value, ...validPrints]) {
+          if (isPlanLocked(pc)) {
+            if (savedOwners.get(pc) !== planEditFingerprint(pc)) throw new Error('已执行工序不可编辑，请刷新或新建轮次')
+            continue
+          }
           const values = materialValues(pc).map(row => normalizeMaterial(row, projectIdsOf(pc)))
           const rows = pc.items ? resolveMaterialOwners(pc, values) : values
           if (pc.items && rows.some(row => !materialOwner(pc, row))) throw new Error('请先为待分配材料选择所属子工序')
@@ -102,9 +112,20 @@ export function usePlanPersistence(context: PlanPersistenceContext) {
         if (independent.some(row => !String(row.name || '').trim())) throw new Error('请为新增BOM行选择材料或删除空行')
         const independentError = validateMaterials(independent)
         if (independentError) throw new Error(independentError)
+        const owners = [...planList.value, ...validPrints]
+        const hasLocked = owners.some(isPlanLocked)
+        let nextOrder = Math.max(0, ...owners.map(row => Number(row.processOrder) || 0)) + 1
+        const orderFor = (row: any, fallback: number) => !hasLocked ? fallback
+          : savedOwners.has(row) ? (row.processOrder || fallback) : nextOrder++
+        if (validPrints.some(isPlanLocked) && planList.value.some(pc => !savedOwners.has(pc)))
+          throw new Error('新增组装会改变已执行印刷的顺序，请新建轮次')
         planList.value.forEach((pc, i) => {
-          const order = i + 1
+          const order = orderFor(pc, i + 1)
           pc.items.forEach((it: any) => {
+            if (isPlanLocked(pc)) {
+              items.push({ ...savedPlanItem(it.planSource), processOrder: it.planSource?.processOrder == null ? null : order, status: it.status ?? it.planSource?.status ?? SampleProcessStatusEnum.TODO.value })
+              return
+            }
             items.push({
               processOrder: order,
               processId: it.processId ?? undefined,
@@ -125,6 +146,11 @@ export function usePlanPersistence(context: PlanPersistenceContext) {
         // 印刷行（dev-20260811-009）：processOrder 接在冲型组装后面
         const baseOrder = planList.value.length
         validPrints.forEach((r, i) => {
+          const order = orderFor(r, baseOrder + i + 1)
+          if (isPlanLocked(r)) {
+            items.push({ ...savedPlanItem(r.planSource), processOrder: r.planSource?.processOrder == null ? null : order, status: r.status })
+            return
+          }
           const params: any = { printName: r.printName }
           if (r.colorNo) params.colorNo = r.colorNo
           if (r.colorNoLabel) params.colorNoLabel = r.colorNoLabel
@@ -132,7 +158,7 @@ export function usePlanPersistence(context: PlanPersistenceContext) {
           if (r.inkNo) params.inkNo = r.inkNo
           if (r.screenNo) params.screenNo = r.screenNo
           items.push({
-            processOrder: baseOrder + i + 1,
+            processOrder: order,
             processId: r.processId ?? undefined,
             stdProcessId: null,
             processName: r.printName,
@@ -200,7 +226,7 @@ export function usePlanPersistence(context: PlanPersistenceContext) {
       // 一级大类拆分（dev-20260811-009）：PRINT → printList（表格），其余 → planList（卡片）
       const printRows = list.filter((p) => p.majorCategory === 'PRINT')
       const assemblyRows = list.filter((p) => p.majorCategory !== 'PRINT')
-      printList.value = printRows.map((p, i) => makePrintRow(p, i + 1))
+      printList.value = printRows.map((p, i) => ({ ...makePrintRow(p, i + 1), planSource: { ...p } }))
       // 按 processOrder 分组（同卡片多行组合）
       const groups = new Map<number, any[]>()
       for (const p of assemblyRows) {
@@ -215,13 +241,14 @@ export function usePlanPersistence(context: PlanPersistenceContext) {
           return src
             ? {
                 ...r,
+                planSource: { ...r },
                 processType: src.processType,
                 processCategory: src.processCategory,
                 icon: src.icon,
                 hasIndex: src.hasIndex ?? 0,
                 hasWorkInstruction: src.hasWorkInstruction ?? 0,
               }
-            : { ...r, hasIndex: r.hasIndex ?? 0, hasWorkInstruction: r.hasWorkInstruction ?? 0 }
+            : { ...r, planSource: { ...r }, hasIndex: r.hasIndex ?? 0, hasWorkInstruction: r.hasWorkInstruction ?? 0 }
         })
         return makeCard(enriched, {
           uid: `db-${order}`,
@@ -237,6 +264,7 @@ export function usePlanPersistence(context: PlanPersistenceContext) {
         })
       })
       savedFingerprint.value = currentFingerprint()
+      markOwnersSaved()
     } catch {
       planList.value = []
     }

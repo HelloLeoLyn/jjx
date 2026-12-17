@@ -14,8 +14,8 @@ export function cardDraft(pc: any) {
   return { items: pc.items, category: pc.category, operationRemark: pc.operationRemark, materials: materialValues(pc) }
 }
 export function planFingerprint(plan: any[], prints: any[]): string {
-  return JSON.stringify({ plan: plan.map(cardDraft), prints: prints.filter((r) => String(r.printName || '').trim()).map((r) => ({
-    filmId: r.filmId, filmStyleJson: r.filmStyleJson, artworkVersionId: r.artworkVersionId, defaultPlateId: r.defaultPlateId, printRequirements: r.printRequirements, processId: r.processId, printName: r.printName, category: r.category, colorNo: r.colorNo,
+  return JSON.stringify({ plan: plan.map((pc) => planEditFingerprint(pc)), prints: prints.filter((r) => String(r.printName || '').trim()).map((r) => ({
+    filmId: r.filmId, filmStyleJson: r.filmStyleJson, artworkVersionId: r.artworkVersionId, defaultPlateId: r.defaultPlateId, printRequirements: r.printRequirements, processId: r.processId, processOrder: r.processOrder, printName: r.printName, category: r.category, colorNo: r.colorNo,
     colorNoLabel: r.colorNoLabel, inkMaterialId: r.inkMaterialId, inkNo: r.inkNo, screenNo: r.screenNo, materials: r.materials,
   })) })
 }
@@ -39,4 +39,24 @@ export function createCardEditSessions() {
       snapshots.delete(pc)
     },
   }
+}
+
+/** 只比较编制值，开始/完成后的执行回写不制造编制脏数据。 */
+export function planEditFingerprint(row: any): string {
+  if (!row.items) return planFingerprint([], [row])
+  return JSON.stringify({ processOrder: row.processOrder, category: row.category, operationRemark: row.operationRemark,
+    materials: materialValues(row), items: row.items.map((item: any) => ({
+      processId: item.processId, stdProcessId: item.stdProcessId, processName: item.processName,
+      indexNumber: item.indexNumber, workInstruction: item.workInstruction,
+      subProcessRemark: item.subProcessRemark, customProcessParams: item.customProcessParams,
+    })) })
+}
+
+/** 锁定行使用原始持久化计划字段，避免编辑器补默认值改写历史JSON。 */
+export function savedPlanItem(source: any): any {
+  if (!source) throw new Error('已执行工序缺少原始计划，请刷新后保存')
+  return Object.fromEntries(['processId', 'stdProcessId', 'indexNumber', 'processOrder', 'processCategory',
+    'majorCategory', 'customProcessParams', 'artworkVersionId', 'defaultPlateId', 'printRequirements',
+    'filmId', 'filmStyleJson', 'processName', 'materials', 'processNote', 'remark', 'status']
+    .map(key => [key, source[key]]))
 }

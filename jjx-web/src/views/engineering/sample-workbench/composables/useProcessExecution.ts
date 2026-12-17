@@ -3,6 +3,14 @@ import { ElMessage } from 'element-plus'
 import { sampleOrderApi } from '@/api/sales/sampleOrder'
 import { SampleProcessStatusEnum } from '@/enums/sales'
 
+/** 执行后计划锁定；组合卡片任一成员已执行即不能整体重编。 */
+export function isPlanLocked(row: any): boolean {
+  if (!row) return false
+  return !!(row.actualPlateId || row.executionSnapshot || row.startTime || row.endTime
+    || (row.status != null && row.status !== SampleProcessStatusEnum.TODO.value)
+    || (row.items || []).some(isPlanLocked))
+}
+
 interface ExecutionContext {
   readonlyMode: Readonly<Ref<boolean>>
   orderId: Readonly<Ref<number>>
@@ -71,6 +79,7 @@ export function useProcessExecution(context: ExecutionContext) {
       const item = (pc.items || []).find((i: any) => i.processId === record.processId)
       if (!item) return
       item.status = record.status ?? next
+      item.planSource = { ...item.planSource, ...record }
     })
     const first = records[0]
     if (first) {
@@ -104,6 +113,7 @@ export function useProcessExecution(context: ExecutionContext) {
     try {
       const res: any = await sampleOrderApi.updateProcessItemStatus(orderId.value, row.processId, { status: next, actualPlateId: row.actualPlateId ?? row.selectedActualPlateId })
       const updated: any = res?.data
+      row.planSource = { ...row.planSource, ...updated }
       row.actualPlateId = updated?.actualPlateId ?? row.actualPlateId
       row.executionSnapshot = updated?.executionSnapshot ?? row.executionSnapshot
       row.status = updated?.status ?? next
@@ -123,7 +133,7 @@ export function useProcessExecution(context: ExecutionContext) {
   }
 
   async function advancePlan(pc: any) {
-    if (readonlyMode.value) return
+    if (readonlyMode.value || pc.status === SampleProcessStatusEnum.DONE.value) return
     if (!orderId.value) return
     const reason = blockReason(pc)
     if (reason) {

@@ -9,7 +9,7 @@
       <el-table-column label="材料" min-width="170">
         <template #default="{ row }">
           <MaterialSelector
-            v-if="!readonly"
+            v-if="canEdit(row)"
             :material-id="row.materialId"
             :material-name="row.name"
             :specification="row.spec"
@@ -34,7 +34,7 @@
       <el-table-column label="关联项目" min-width="150">
         <template #default="{ row }">
           <el-select
-            v-if="!readonly"
+            v-if="canEdit(row)"
             v-model="row.projectIds"
             multiple
             collapse-tags
@@ -62,7 +62,7 @@
       <el-table-column label="规格" min-width="110">
         <template #default="{ row }">
           <el-input
-            v-if="!readonly"
+            v-if="canEdit(row)"
             v-model="row.spec"
             size="small"
             placeholder="规格"
@@ -75,7 +75,7 @@
       <el-table-column label="模数" width="90">
         <template #default="{ row }">
           <el-input-number
-            v-if="!readonly"
+            v-if="canEdit(row)"
             v-model="row.moduleQty"
             :min="1"
             :precision="0"
@@ -89,7 +89,7 @@
       </el-table-column>
       <el-table-column label="跳距" width="120">
         <template #default="{ row }">
-          <div v-if="!readonly" style="display: flex; align-items: center; gap: 4px">
+          <div v-if="canEdit(row)" style="display: flex; align-items: center; gap: 4px">
             <el-input-number
               :model-value="splitNumber(row.split)"
               :min="0"
@@ -107,7 +107,7 @@
       <el-table-column label="基数" width="90">
         <template #default="{ row }">
           <el-input-number
-            v-if="!readonly"
+            v-if="canEdit(row)"
             v-model="row.baseQty"
             :min="1"
             :precision="0"
@@ -122,7 +122,7 @@
       <el-table-column label="单位" width="80">
         <template #default="{ row }">
           <el-input
-            v-if="!readonly"
+            v-if="canEdit(row)"
             v-model="row.unit"
             size="small"
             :disabled="!!row.materialId"
@@ -133,7 +133,7 @@
       </el-table-column>
       <el-table-column v-if="!readonly" label="操作" width="60" align="center">
         <template #default="{ row }">
-          <el-button size="small" link type="danger" @click="removeMaterial(row)">删</el-button>
+          <el-button size="small" link type="danger" :disabled="!canEdit(row)" @click="removeMaterial(row)">删</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -180,16 +180,19 @@ const emit = defineEmits<{
   (e: 'transfer'): void
 }>()
 
+const canEdit = (row: any) => !props.readonly && !row.planLocked
+
 async function removeMaterial(row: any) {
-  if (props.readonly) return
+  if (!canEdit(row)) return
   const impact = row.ownerUid == null
     ? `将删除独立材料「${row.name || '未选择材料'}」。`
     : `将删除材料「${row.name}」，并同步删除${row.sourceLabel || '对应工序'}中的这条材料。`
-  if (await confirmSampleMaterialRemoval(1, impact) && !props.readonly) emit('remove', row)
+  if (await confirmSampleMaterialRemoval(1, impact) && canEdit(row)) emit('remove', row)
 }
 
 
 function onMaterialDraft(row: any, draft: { pending: boolean; text: string }) {
+  if (!canEdit(row)) return
   row.__matDraftPending = !!draft.pending
   row.__matDraftText = draft.pending ? String(draft.text || '') : ''
 }
@@ -201,6 +204,7 @@ function projectNames(row: any): string[] {
 }
 
 function onProjectsChange(row: any, value: number[]) {
+  if (!canEdit(row)) return
   row.projectIds = value || []
   row.projectInherited = false
   emit('update', row)

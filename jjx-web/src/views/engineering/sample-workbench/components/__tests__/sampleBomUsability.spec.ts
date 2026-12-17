@@ -43,3 +43,18 @@ describe('打样BOM新增及删除提示', () => {
     wrapper.unmount()
   })
 })
+
+
+it('工序材料锁定时不能从BOM删除，删除确认期间开工也不能提交', async () => {
+  const wrapper = panel()
+  const row = { name: '原片', ownerUid: 'card-1', planLocked: true }
+  const remove = (wrapper.vm as any).removeMaterial
+  vi.mocked(ElMessageBox.confirm).mockClear()
+  await remove(row)
+  expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+  row.planLocked = false
+  vi.mocked(ElMessageBox.confirm).mockImplementationOnce(async () => { row.planLocked = true; return 'confirm' as any })
+  await remove(row)
+  expect(wrapper.emitted('remove')).toBeUndefined()
+  wrapper.unmount()
+})

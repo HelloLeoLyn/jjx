@@ -133,6 +133,7 @@ import {
   setMaterialSplit,
 } from '../composables/sampleMaterials'
 import { computed } from 'vue'
+import { isPlanLocked } from '../composables/useProcessExecution'
 import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
 const props = defineProps<{
   pc: any
@@ -141,7 +142,8 @@ const props = defineProps<{
   readonly?: boolean
   parseMaterials: (json?: string | null) => any[]
 }>()
-const editable = computed(() => !!props.pc.editing && !props.readonly)
+const planReadonly = computed(() => !!props.readonly || isPlanLocked(props.pc))
+const editable = computed(() => !!props.pc.editing && !planReadonly.value)
 const tableRows = computed(
   () =>
     props.rows ??

@@ -2081,7 +2081,9 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             LambdaQueryWrapper<SalesSampleProcess> planWrapper = new LambdaQueryWrapper<SalesSampleProcess>()
                     .eq(SalesSampleProcess::getOrderId, orderId)
                     .eq(SalesSampleProcess::getRoundNo, roundNo);
-            List<SalesSampleProcess> oldPlan = sampleProcessMapper.selectList(planWrapper);
+            List<SalesSampleProcess> oldPlan = sampleProcessMapper.selectList(planWrapper.last("FOR UPDATE"));
+            validateSamplePlanEdits(dto.getItems(), oldPlan);
+            var lockedIds = lockedSamplePlanIds(oldPlan);
             Map<Long, SalesSampleProcess> oldProcessMap = oldPlan.stream()
                     .filter(process -> process.getProcessId() != null)
                     .collect(Collectors.toMap(SalesSampleProcess::getProcessId, process -> process));
@@ -2112,6 +2114,11 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             for (com.jjx.sales.dto.save.SampleProcessPlanDTO.Item item : dto.getItems()) {
                 if (item.getProcessName() == null || item.getProcessName().isEmpty()) {
                     continue;
+                }
+                SalesSampleProcess original = oldProcessMap.get(item.getProcessId());
+                if (original != null && lockedIds.contains(original.getProcessId())) {
+                    if (item.getProcessOrder() == null || item.getProcessOrder() <= 0) order++;
+                    continue; // 已执行行原样保留，不重写操作者、材料或执行事实。
                 }
                 SalesSampleProcess record = new SalesSampleProcess();
                 record.setOrderId(orderId);
@@ -2149,16 +2156,6 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
                 SalesSampleProcess oldProcess = item.getProcessId() != null
                         ? oldProcessMap.get(item.getProcessId()) : null;
                 if (oldProcess != null) {
-                    if (hasSampleExecution(oldProcess) && ("PRINT".equals(oldProcess.getMajorCategory()) || oldProcess.getActualPlateId()!=null || oldProcess.getExecutionSnapshot()!=null)
-                            && (!java.util.Objects.equals(oldProcess.getFilmId(),record.getFilmId())
-                            || !sameSampleJson(oldProcess.getFilmStyleJson(),record.getFilmStyleJson())
-                            || !java.util.Objects.equals(oldProcess.getArtworkVersionId(),record.getArtworkVersionId())
-                            || !java.util.Objects.equals(oldProcess.getMajorCategory(),record.getMajorCategory())
-                            || !java.util.Objects.equals(oldProcess.getStdProcessId(),record.getStdProcessId())
-                            || !java.util.Objects.equals(oldProcess.getCustomProcessParams(),record.getCustomProcessParams())
-                            || !java.util.Objects.equals(oldProcess.getDefaultPlateId(),record.getDefaultPlateId())
-                            || !java.util.Objects.equals(oldProcess.getPrintRequirements(),record.getPrintRequirements())))
-                        throw new BusinessException("已执行工序的印刷计划不可改写，请新建轮次");
                     record.setProcessId(oldProcess.getProcessId());
                     record.setStatus(oldProcess.getStatus());
                     record.setActualPlateId(oldProcess.getActualPlateId());
@@ -2189,6 +2186,89 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
 
         log.info("样品单[{}] 保存打样工序计划: Round{} 共{}道", orderId, roundNo, plan.size());
         return plan;
+    }
+
+    /** 整单保存只编制待做工序；执行信息只能经执行接口追加。 */
+    private void validateSamplePlanEdits(List<com.jjx.sales.dto.save.SampleProcessPlanDTO.Item> items,
+            List<SalesSampleProcess> oldPlan) {
+        var oldById = oldPlan.stream().filter(row -> row.getProcessId() != null)
+                .collect(Collectors.toMap(SalesSampleProcess::getProcessId, row -> row));
+        var kept = new java.util.HashSet<Long>();
+        var lockedIds = lockedSamplePlanIds(oldPlan);
+        var lockedAssemblyOrders = oldPlan.stream().filter(row -> lockedIds.contains(row.getProcessId()) && !"PRINT".equals(row.getMajorCategory()))
+                .map(SalesSampleProcess::getProcessOrder).collect(Collectors.toSet());
+        int fallbackOrder = 1;
+        for (var item : items) {
+            if (item == null) throw new BusinessException("工序行不能为空");
+            var old = oldById.get(item.getProcessId());
+            if (item.getProcessId() != null && (old == null || !kept.add(item.getProcessId())))
+                throw new BusinessException("工序行不属于当前轮次或重复，请刷新方案");
+            Integer persistedStatus = old == null || old.getStatus() == null
+                    ? SampleProcessStatusEnum.PENDING.getValue() : old.getStatus();
+            if (item.getStatus() != null && !persistedStatus.equals(item.getStatus()))
+                throw new BusinessException("工序状态已变化，请刷新；状态只能通过执行入口推进");
+            if (item.getProcessName() == null || item.getProcessName().isBlank()) {
+                if (old != null) throw new BusinessException("已有工序名称不能为空");
+                continue;
+            }
+            Integer order = item.getProcessOrder() != null && item.getProcessOrder() > 0
+                    ? item.getProcessOrder() : fallbackOrder++;
+            if (!"PRINT".equals(item.getMajorCategory()) && lockedAssemblyOrders.contains(order)
+                    && (old == null || !lockedIds.contains(old.getProcessId())))
+                throw new BusinessException("已执行组合卡片不能追加或移入子工序，请新建轮次");
+            for (var anchor : oldPlan) {
+                if (!lockedIds.contains(anchor.getProcessId()) || anchor.getProcessOrder() == null) continue;
+                if (old == null && order <= anchor.getProcessOrder())
+                    throw new BusinessException("不能在已执行工序之前插入新工序，请新建轮次");
+                if (old != null && !lockedIds.contains(old.getProcessId()) && old.getProcessOrder() != null
+                        && Integer.compare(old.getProcessOrder(), anchor.getProcessOrder()) != Integer.compare(order, anchor.getProcessOrder()))
+                    throw new BusinessException("待做工序不能跨越已执行工序调整顺序");
+            }
+            if (old == null || !lockedIds.contains(old.getProcessId())) continue;
+            // 缺省字段的历史行允许原样带回；有值时必须与执行时计划一致。
+            boolean sameOrder = java.util.Objects.equals(old.getProcessOrder(), item.getProcessOrder())
+                    || java.util.Objects.equals(old.getProcessOrder(), order);
+            if (!sameOrder
+                    || !java.util.Objects.equals(old.getProcessName(), item.getProcessName())
+                    || !java.util.Objects.equals(old.getStdProcessId(), item.getStdProcessId())
+                    || !java.util.Objects.equals(old.getIndexNumber(), item.getIndexNumber())
+                    || !sameSampleText(old.getMajorCategory() == null ? "ASSEMBLY" : old.getMajorCategory(),
+                            item.getMajorCategory() == null ? "ASSEMBLY" : item.getMajorCategory())
+                    || !sameSampleText(old.getProcessCategory(), item.getProcessCategory())
+                    || !sameSampleText(old.getProcessNote(), item.getProcessNote())
+                    || !sameSampleText(old.getRemark(), item.getRemark())
+                    || !sameSampleJson(old.getCustomProcessParams(), item.getCustomProcessParams())
+                    || !sameSampleMaterials(old.getMaterials(), item.getMaterials())
+                    || !java.util.Objects.equals(old.getFilmId(), item.getFilmId())
+                    || !sameSampleJson(old.getFilmStyleJson(), item.getFilmStyleJson())
+                    || !java.util.Objects.equals(old.getArtworkVersionId(), item.getArtworkVersionId())
+                    || !java.util.Objects.equals(old.getDefaultPlateId(), item.getDefaultPlateId())
+                    || !sameSampleJson(old.getPrintRequirements(), item.getPrintRequirements()))
+                throw new BusinessException("已执行工序的名称、顺序、材料及工艺计划不可改写，请刷新或新建轮次");
+        }
+        for (var old : oldPlan) {
+            if (lockedIds.contains(old.getProcessId()) && !kept.contains(old.getProcessId()))
+                throw new BusinessException("已执行工序不能删除，请保留本轮执行历史");
+        }
+    }
+
+    /** 组装卡片按顺序分组，任一成员执行后保留整组编制值；印刷每行独立。 */
+    private java.util.Set<Long> lockedSamplePlanIds(List<SalesSampleProcess> plan) {
+        var executedOrders = plan.stream().filter(row -> !"PRINT".equals(row.getMajorCategory()) && hasSampleExecution(row))
+                .map(SalesSampleProcess::getProcessOrder).collect(Collectors.toSet());
+        return plan.stream().filter(row -> hasSampleExecution(row)
+                        || (!"PRINT".equals(row.getMajorCategory()) && executedOrders.contains(row.getProcessOrder())))
+                .map(SalesSampleProcess::getProcessId).collect(Collectors.toSet());
+    }
+
+    private boolean sameSampleText(String left, String right) {
+        return java.util.Objects.equals(left == null ? "" : left, right == null ? "" : right);
+    }
+
+    private boolean sameSampleMaterials(String left, String right) {
+        if (java.util.Objects.equals(left, right)) return true;
+        String a = normalizeSampleMaterials(left), b = normalizeSampleMaterials(right);
+        return sameSampleJson(a == null ? "[]" : a, b == null ? "[]" : b);
     }
 
     private boolean hasSampleExecution(SalesSampleProcess row) {
@@ -2323,13 +2403,37 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
                     .contains(current.getSampleStatus())) throw new BusinessException("当前样品状态不能执行印刷");
             if (SampleProcessStatusEnum.COMPLETED.getValue().equals(record.getStatus())) {
                 if (!SampleProcessStatusEnum.COMPLETED.getValue().equals(status)
-                        || (dto.getActualPlateId() != null && !dto.getActualPlateId().equals(record.getActualPlateId())))
+                        || (dto.getActualPlateId() != null && !dto.getActualPlateId().equals(record.getActualPlateId()))
+                        || (dto.getProcessNote() != null && !sameSampleText(record.getProcessNote(), dto.getProcessNote()))
+                        || (dto.getMaterials() != null && !sameSampleMaterials(record.getMaterials(), dto.getMaterials()))
+                        || (dto.getDurationMinutes() != null && !java.util.Objects.equals(record.getDurationMinutes(), dto.getDurationMinutes())))
                     throw new BusinessException("已完成印刷工序不可改写");
                 return record;
             }
             if (SampleProcessStatusEnum.PENDING.getValue().equals(status)) throw new BusinessException("印刷执行不可回退为待做");
             captureSamplePrintingExecution(record,current,dto);
             if (java.util.Objects.equals(status,record.getStatus())) return record;
+        } else {
+            current = lockCurrentSample(orderId);
+            record = sampleProcessMapper.selectForUpdate(processId);
+            if (record == null || !orderId.equals(record.getOrderId())
+                    || !java.util.Objects.equals(record.getRoundNo(), current.getSampleRound() == null ? 1 : current.getSampleRound()))
+                throw new BusinessException("历史轮次只读，不能执行");
+            if ("PRINT".equals(record.getMajorCategory()))
+                throw new BusinessException("工序计划已变化，请刷新后执行");
+            if (!java.util.Set.of(SampleOrderStatusEnum.ENGINEERING.getValue(), SampleOrderStatusEnum.SAMPLE_READY.getValue())
+                    .contains(current.getSampleStatus())) throw new BusinessException("当前样品状态不能执行工序");
+            if (SampleProcessStatusEnum.PENDING.getValue().equals(status))
+                throw new BusinessException("工序执行不可回退为待做");
+            if (SampleProcessStatusEnum.COMPLETED.getValue().equals(record.getStatus())) {
+                if (!SampleProcessStatusEnum.COMPLETED.getValue().equals(status)
+                        || (dto.getProcessNote() != null && !sameSampleText(record.getProcessNote(), dto.getProcessNote()))
+                        || (dto.getMaterials() != null && !sameSampleMaterials(record.getMaterials(), dto.getMaterials()))
+                        || (dto.getDurationMinutes() != null && !java.util.Objects.equals(record.getDurationMinutes(), dto.getDurationMinutes())))
+                    throw new BusinessException("已完成工序不可改写");
+                return record;
+            }
+            if (dto.getActualPlateId() != null) throw new BusinessException("组装工序不能绑定实际印刷网版");
         }
 
         if (SampleProcessStatusEnum.IN_PROGRESS.getValue().equals(status) && record.getStartTime() == null) {
@@ -2357,7 +2461,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
         sampleProcessMapper.updateById(record);
 
         // 完成后同步当前工序：指向下一个待做工序
-        if (status == 2) {
+        if (SampleProcessStatusEnum.COMPLETED.getValue().equals(status)) {
             List<SalesSampleProcess> plan = sampleProcessMapper.selectByOrderAndRound(orderId, record.getRoundNo());
             syncCurrentProcess(orderId, plan);
         }
@@ -2479,17 +2583,19 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public List<SalesSampleBom> saveSampleBom(Long orderId, Integer roundNo, List<SalesSampleBom> items) {
-        SalesOrder current = orderMapper.selectById(orderId);
-        if (current == null || current.getDeleted() == 1) {
-            throw new BusinessException("样品单不存在");
-        }
+        SalesOrder current = lockCurrentSample(orderId);
         if (items == null) {
             throw new BusinessException("物料清单参数不能为空");
         }
 
         int round = roundNo != null ? roundNo : (current.getSampleRound() != null ? current.getSampleRound() : 1);
+        if (round != (current.getSampleRound() == null ? 1 : current.getSampleRound()))
+            throw new BusinessException("历史轮次只读，不能保存材料");
+        if (!java.util.Set.of(SampleOrderStatusEnum.ENGINEERING.getValue(), SampleOrderStatusEnum.SAMPLE_READY.getValue(),
+                SampleOrderStatusEnum.SAMPLE_SENT.getValue(), SampleOrderStatusEnum.CONFIRMED.getValue(), SampleOrderStatusEnum.TRANSFERRED.getValue())
+                .contains(current.getSampleStatus())) throw new BusinessException("当前状态不可保存材料");
         List<SalesSampleBom> remaining = listSampleBom(orderId).stream()
-                .filter(row -> java.util.Objects.equals(row.getRoundNo(), round))
+                .filter(row -> java.util.Objects.equals(row.getRoundNo(), round) && !isProcessMaterialBom(row))
                 .collect(Collectors.toCollection(ArrayList::new));
 
         String username = SecurityUtils.getUsername();
@@ -2626,6 +2732,15 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean deleteSampleBomItem(Long bomId) {
+        var row = sampleBomMapper.selectById(bomId);
+        if (row == null) return false;
+        var current = lockCurrentSample(row.getOrderId());
+        if (!java.util.Objects.equals(row.getRoundNo(), current.getSampleRound() == null ? 1 : current.getSampleRound()))
+            throw new BusinessException("历史轮次只读，不能删除材料");
+        if (isProcessMaterialBom(row)) throw new BusinessException("工序材料请通过打样方案维护");
+        if (!java.util.Set.of(SampleOrderStatusEnum.ENGINEERING.getValue(), SampleOrderStatusEnum.SAMPLE_READY.getValue(),
+                SampleOrderStatusEnum.SAMPLE_SENT.getValue(), SampleOrderStatusEnum.CONFIRMED.getValue(), SampleOrderStatusEnum.TRANSFERRED.getValue())
+                .contains(current.getSampleStatus())) throw new BusinessException("当前状态不可删除材料");
         return sampleBomMapper.deleteById(bomId) > 0;
     }
 

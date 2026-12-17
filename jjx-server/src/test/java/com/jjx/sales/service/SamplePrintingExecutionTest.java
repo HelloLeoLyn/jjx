@@ -71,4 +71,63 @@ class SamplePrintingExecutionTest {
         assertThrows(BusinessException.class,()->service.saveProcessPlan(10L,dto));
         verify(sampleProcessMapper,never()).updateById(any(SalesSampleProcess.class));verify(sampleProcessMapper,never()).deleteById(anyLong());
     }
+
+    SalesSampleProcess assembly(SampleProcessStatusEnum status) {
+        var row = process(status); row.setMajorCategory("ASSEMBLY"); row.setArtworkVersionId(null); return row;
+    }
+    void locked(SalesSampleProcess row) {
+        selected(row);
+        when(orderMapper.selectByIdForUpdate(10L)).thenReturn(order());
+        when(sampleProcessMapper.lockSampleProfile(10L)).thenReturn(order());
+        when(sampleProcessMapper.selectForUpdate(100L)).thenReturn(row);
+    }
+
+    @Test void assemblyHistoryRoundCannotBeAdvancedOrRewriteMaterials() {
+        var row = assembly(SampleProcessStatusEnum.IN_PROGRESS); row.setRoundNo(0); locked(row);
+        var dto = new SampleProcessItemStatusDTO(); dto.setStatus(SampleProcessStatusEnum.COMPLETED.getValue());
+        dto.setMaterials("[{\"name\":\"偷改历史\"}]");
+        assertThrows(BusinessException.class, () -> service.updateProcessItemStatus(10L, 100L, dto));
+        assertNull(row.getMaterials()); verify(sampleProcessMapper, never()).updateById(any(SalesSampleProcess.class));
+    }
+
+    @Test void assemblyCompletedReplayIsIdempotentAndCannotReopenOrSupplementAgain() {
+        var row = assembly(SampleProcessStatusEnum.COMPLETED); row.setProcessNote("原说明"); row.setMaterials("[]"); locked(row);
+        var dto = new SampleProcessItemStatusDTO(); dto.setStatus(SampleProcessStatusEnum.COMPLETED.getValue());
+        assertSame(row, service.updateProcessItemStatus(10L, 100L, dto));
+        dto.setProcessNote("覆盖说明"); assertThrows(BusinessException.class, () -> service.updateProcessItemStatus(10L, 100L, dto));
+        dto.setProcessNote(null); dto.setMaterials("[{\"name\":\"覆盖材料\"}]");
+        assertThrows(BusinessException.class, () -> service.updateProcessItemStatus(10L, 100L, dto));
+        dto.setMaterials(null); dto.setStatus(SampleProcessStatusEnum.IN_PROGRESS.getValue());
+        assertThrows(BusinessException.class, () -> service.updateProcessItemStatus(10L, 100L, dto));
+        verify(sampleProcessMapper, never()).updateById(any(SalesSampleProcess.class));
+    }
+
+    @Test void assemblyExecutionPreservesTheExistingFinishSupplementCapability() {
+        var row = assembly(SampleProcessStatusEnum.IN_PROGRESS); row.setStartTime(java.time.LocalDateTime.now().minusMinutes(4)); locked(row);
+        var dto = new SampleProcessItemStatusDTO(); dto.setStatus(SampleProcessStatusEnum.COMPLETED.getValue());
+        dto.setProcessNote("完成时记录"); dto.setDurationMinutes(3); dto.setMaterials("[{\"name\":\"实用材料\",\"qty\":1}]");
+        try (var security = mockStatic(SecurityUtils.class)) { service.updateProcessItemStatus(10L, 100L, dto); }
+        assertEquals("完成时记录", row.getProcessNote()); assertEquals(3, row.getDurationMinutes());
+        assertEquals(dto.getMaterials(), row.getMaterials()); assertNotNull(row.getEndTime());
+        assertEquals(SampleProcessStatusEnum.COMPLETED.getValue(), row.getStatus());
+    }
+
+    @Test void completedPrintReplayRejectsChangedRequirementsOutsideTheExecutionContract() {
+        var row = process(SampleProcessStatusEnum.COMPLETED); row.setActualPlateId(4L); row.setExecutionSnapshot("{}"); locked(row);
+        var dto = new SampleProcessItemStatusDTO(); dto.setStatus(SampleProcessStatusEnum.COMPLETED.getValue()); dto.setProcessNote("覆盖说明");
+        assertThrows(BusinessException.class, () -> service.updateProcessItemStatus(10L, 100L, dto));
+        assertEquals("{}", row.getExecutionSnapshot()); verify(sampleProcessMapper, never()).updateById(any(SalesSampleProcess.class));
+    }
+
+    @Test void executionRejectsForeignOrderInvalidStatusAndAssemblyRollback() {
+        var row = assembly(SampleProcessStatusEnum.IN_PROGRESS);
+        when(sampleProcessMapper.selectById(100L)).thenReturn(row);
+        var dto = new SampleProcessItemStatusDTO(); dto.setStatus(SampleProcessStatusEnum.COMPLETED.getValue());
+        assertThrows(BusinessException.class, () -> service.updateProcessItemStatus(99L, 100L, dto));
+        locked(row); dto.setStatus(999);
+        assertThrows(BusinessException.class, () -> service.updateProcessItemStatus(10L, 100L, dto));
+        dto.setStatus(SampleProcessStatusEnum.PENDING.getValue());
+        assertThrows(BusinessException.class, () -> service.updateProcessItemStatus(10L, 100L, dto));
+        verify(sampleProcessMapper, never()).updateById(any(SalesSampleProcess.class));
+    }
 }

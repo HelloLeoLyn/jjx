@@ -25,7 +25,7 @@ function setup() {
   }
   return { context, persistence: usePlanPersistence(context) }
 }
-it('loads bound plans, saves changes, reopens without losing plan or readonly execution facts', async () => {
+it('loads executed plans, rejects changes, and preserves original facts across reopen', async () => {
   let stored: any = { processId: 71, processName: '丝印', processCategory: 'PANEL', majorCategory: 'PRINT', materials: '[]', status: SampleProcessStatusEnum.DOING.value, ...plan, ...facts }
   api.listProcesses.mockImplementation(async () => ({ data: [structuredClone(stored)] }))
   api.saveScheme.mockImplementation(async (_id, body) => {
@@ -36,20 +36,16 @@ it('loads bound plans, saves changes, reopens without losing plan or readonly ex
   await p.loadPlan()
   expect(c.printList.value[0]).toMatchObject({ ...plan, ...facts })
   c.printList.value[0].printRequirements = '{"position":"back","tensionMin":20}'
-  const edited = { ...plan, printRequirements: c.printList.value[0].printRequirements }
   expect(p.hasUnsavedChanges.value).toBe(true)
-  expect(await p.savePlan()).toBe(true)
-  const payload = api.saveScheme.mock.calls[0][1].items[0]
-  expect(payload).toMatchObject(edited)
-  for (const key of [...Object.keys(facts), 'selectedActualPlateId', 'selectedActualResource']) expect(payload).not.toHaveProperty(key)
-  expect(c.printList.value[0]).toMatchObject({ ...edited, ...facts })
+  expect(await p.savePlan()).toBe(false)
+  expect(api.saveScheme).not.toHaveBeenCalled()
   const reopened = setup()
   await reopened.persistence.loadPlan()
-  expect(reopened.context.printList.value[0]).toMatchObject({ ...edited, ...facts })
+  expect(reopened.context.printList.value[0]).toMatchObject({ ...plan, ...facts })
   reopened.context.readonlyMode.value = true
   reopened.context.printList.value[0].defaultPlateId = null
   expect(await reopened.persistence.savePlan()).toBe(false)
-  expect(api.saveScheme).toHaveBeenCalledTimes(1)
+  expect(api.saveScheme).not.toHaveBeenCalled()
 })
 it('new copied row clears execution facts and temporary actual selection', async () => {
   const source = { processId: 71, processName: '丝印', majorCategory: 'PRINT', ...plan, ...facts, selectedActualPlateId: 99, selectedActualResource: { plateId: 99 } }

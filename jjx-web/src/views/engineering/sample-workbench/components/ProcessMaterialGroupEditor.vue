@@ -3,6 +3,7 @@
     <header class="group-header">
       <el-checkbox
         v-if="batchMode"
+        :disabled="planReadonly"
         :model-value="batchSelected"
         @change="(value: boolean | string | number) => $emit('toggle-select', !!value)"
       />
@@ -43,7 +44,7 @@
         />
         <span v-else class="note-value">{{ pc.operationRemark || '—' }}</span>
       </label>
-      <div v-if="!readonly" class="group-actions">
+      <div v-if="!planReadonly" class="group-actions">
         <el-button v-if="!pc.editing" size="small" link type="primary" @click="$emit('edit')"
           >编辑</el-button
         >
@@ -115,7 +116,7 @@
       </div>
       <ProcessMaterialEditor
         :pc="pc"
-        :readonly="readonly"
+        :readonly="planReadonly"
         :rows="rowsFor(item)"
         :parse-materials="parseMaterials"
         :add-label="`为${item.processName}添加材料`"
@@ -153,6 +154,7 @@
 </template>
 <script setup lang="ts">
 import { computed } from 'vue'
+import { isPlanLocked } from '../composables/useProcessExecution'
 import IconStepBadge from '@/components/IconStepBadge/index.vue'
 
 // 空 icon = 文字符号工序：符号只取作业说明（dev-20261026-006）
@@ -180,7 +182,8 @@ const emit = defineEmits<{
   (e: 'add-material-row', itemKey: string): void
   (e: 'create-material', row: any): void
 }>()
-const editable = computed(() => !!props.pc.editing && !props.readonly)
+const planReadonly = computed(() => !!props.readonly || isPlanLocked(props.pc))
+const editable = computed(() => !!props.pc.editing && !planReadonly.value)
 const rows = computed<any[]>(() =>
   props.pc.editing ? props.pc.materialRows : props.parseMaterials(props.pc.materials)
 )

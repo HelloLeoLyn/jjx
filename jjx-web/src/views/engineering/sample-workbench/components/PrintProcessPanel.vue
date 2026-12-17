@@ -32,8 +32,9 @@
             </el-table-column>
             <el-table-column label="印刷名称 *" min-width="140">
               <template #default="{ row }">
-                <el-autocomplete
-                  v-model="row.printName"
+                <el-autocomplete :disabled="!canEdit(row)"
+                  :model-value="row.printName"
+                  @update:model-value="value => setPrintName(row, value)"
                   size="small"
                   :fetch-suggestions="(q, cb) => suggestFrom(q, cb, 'printNames')"
                   :trigger-on-focus="true"
@@ -51,7 +52,7 @@
                   :requirements="row.printRequirements"
                   :process-name="row.printName"
                   :product-id="productId"
-                  :disabled="readonly || row.status !== ProcessStatusEnum.TODO.value"
+                  :disabled="!canEdit(row)"
                   :legacy-label="legacyLabel(row)"
                   @change="(patch) => applyStyleChange(row, patch)"
                 />
@@ -59,26 +60,28 @@
             </el-table-column>
             <el-table-column label="固定印刷要求" min-width="300">
               <template #default="{ row }">
-                <el-input :model-value="requirementValue(row, 'position')" :disabled="readonly || row.status !== ProcessStatusEnum.TODO.value" placeholder="印刷位置" @update:model-value="v => setRequirement(row, 'position', v)" />
+                <el-input :model-value="requirementValue(row, 'position')" :disabled="!canEdit(row)" placeholder="印刷位置" @update:model-value="v => setRequirement(row, 'position', v)" />
                 <div style="display:flex;gap:4px;margin-top:4px">
-                  <el-input :model-value="requirementValue(row, 'meshMin')" :disabled="readonly || row.status !== ProcessStatusEnum.TODO.value" placeholder="目数下限" @update:model-value="v => setRequirement(row, 'meshMin', v)" />
-                  <el-input :model-value="requirementValue(row, 'meshMax')" :disabled="readonly || row.status !== ProcessStatusEnum.TODO.value" placeholder="目数上限" @update:model-value="v => setRequirement(row, 'meshMax', v)" />
+                  <el-input :model-value="requirementValue(row, 'meshMin')" :disabled="!canEdit(row)" placeholder="目数下限" @update:model-value="v => setRequirement(row, 'meshMin', v)" />
+                  <el-input :model-value="requirementValue(row, 'meshMax')" :disabled="!canEdit(row)" placeholder="目数上限" @update:model-value="v => setRequirement(row, 'meshMax', v)" />
                 </div>
                 <div style="display:flex;gap:4px;margin-top:4px">
-                  <el-input :model-value="requirementValue(row, 'tensionMin')" :disabled="readonly || row.status !== ProcessStatusEnum.TODO.value" placeholder="张力下限 N/cm" @update:model-value="v => setRequirement(row, 'tensionMin', v)" />
-                  <el-input :model-value="requirementValue(row, 'tensionMax')" :disabled="readonly || row.status !== ProcessStatusEnum.TODO.value" placeholder="张力上限 N/cm" @update:model-value="v => setRequirement(row, 'tensionMax', v)" />
+                  <el-input :model-value="requirementValue(row, 'tensionMin')" :disabled="!canEdit(row)" placeholder="张力下限 N/cm" @update:model-value="v => setRequirement(row, 'tensionMin', v)" />
+                  <el-input :model-value="requirementValue(row, 'tensionMax')" :disabled="!canEdit(row)" placeholder="张力上限 N/cm" @update:model-value="v => setRequirement(row, 'tensionMax', v)" />
                 </div>
               </template>
             </el-table-column>
             <el-table-column label="色号" width="140">
               <template #default="{ row }">
                 <PrintFieldAutocomplete
+                  v-if="canEdit(row)"
                   :model-value="printColor(row)"
                   field="colorNo"
                   width="130px"
                   placeholder="选择或手输色号"
                   @update:model-value="(value: string) => setPrintColor(row, value)"
                 />
+                <span v-else>{{ printColor(row) || '—' }}</span>
               </template>
             </el-table-column>
             <el-table-column label="可用油墨罐" min-width="230">
@@ -104,7 +107,7 @@
                     :key="i"
                     size="small"
                     type="info"
-                    closable
+                    :closable="canEdit(row)"
                     @close="removeMaterial(row, i)"
                     style="margin-right: 4px; margin-bottom: 2px"
                   >
@@ -115,6 +118,7 @@
                     link
                     type="primary"
                     icon="Plus"
+                    :disabled="!canEdit(row)"
                     @click="openMaterialPicker(row)"
                     >材料</el-button
                   >
@@ -158,7 +162,7 @@
               <template #default="{ row, $index }">
                 <template v-if="!isEmptyRow(row)">
                   <el-button
-                    v-if="row.saveState === 'dirty'"
+                    v-if="canEdit(row) && row.saveState === 'dirty'"
                     size="small"
                     link
                     type="primary"
@@ -173,21 +177,21 @@
                     size="small"
                     link
                     icon="Top"
-                    :disabled="readonly || isFirst(row)"
-                    @click="movePrintRow(row, -1)"
+                    :disabled="!canMove(row, -1)"
+                    @click="canMove(row, -1) && movePrintRow(row, -1)"
                   ></el-button>
                   <el-button
                     size="small"
                     link
                     icon="Bottom"
-                    :disabled="readonly || isLast(row)"
-                    @click="movePrintRow(row, 1)"
+                    :disabled="!canMove(row, 1)"
+                    @click="canMove(row, 1) && movePrintRow(row, 1)"
                   ></el-button>
                   <el-button
                     size="small"
                     link
                     type="danger"
-                    :disabled="readonly"
+                    :disabled="!canDelete(row)"
                     @click="handleDeleteRow(row)"
                     >删除</el-button
                   >
@@ -198,7 +202,7 @@
                   size="small"
                   link
                   type="danger"
-                  :disabled="readonly"
+                  :disabled="!canDelete(row)"
                   @click="handleDeleteRow(row, $index)"
                   >删除</el-button
                 >
@@ -260,6 +264,7 @@ import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getProcessHistory } from '@/api/sales/sampleOrder'
 import { ProcessStatusEnum } from '@/enums/product/process'
+import { isPlanLocked } from '../composables/useProcessExecution'
 
 /**
  * 印刷工序面板（dev-20260811-009 / dev-20261215-015）
@@ -286,6 +291,7 @@ const tabs = [
   { value: '', label: '未分类' },
 ]
 const activeTab = ref('PANEL')
+const canEdit = (row: any) => !!row && !props.readonly && !isPlanLocked(row)
 
 // 印刷历史联想缓存（印刷名称仍沿用历史联想）
 const historyCache = ref<Record<string, string[]>>({ printNames: [], colorNos: [], inkNos: [] })
@@ -334,7 +340,7 @@ function legacyLabel(row: any) {
 
 /** 标准样式选择器变更：保存单一样式快照，自动带出印序名/色号/目数，保留人工已改值。 */
 function applyStyleChange(row: any, patch: any) {
-  if (props.readonly || row.status !== ProcessStatusEnum.TODO.value) return
+  if (!canEdit(row)) return
   Object.assign(row, {
     filmId: patch.filmId ?? null,
     filmStyleJson: patch.filmStyleJson ?? null,
@@ -365,7 +371,13 @@ function printColor(row: any): string {
     return String(styles[0].inkColor ?? '')
   return row.colorNo || ''
 }
+function setPrintName(row: any, value: string | number) {
+  if (!canEdit(row)) return
+  row.printName = String(value)
+  row.saveState = 'dirty'
+}
 function setPrintColor(row: any, value: string) {
+  if (!canEdit(row)) return
   const requirements = requirementObject(row)
   if (Array.isArray(requirements.styles) && requirements.styles.length === 1) {
     requirements.styles[0].inkColor = value
@@ -381,6 +393,7 @@ function requirementValue(row: any, key: string): string {
   return String(requirementObject(row)[key] ?? '')
 }
 function setRequirement(row: any, key: string, value: string) {
+  if (!canEdit(row)) return
   const requirements = requirementObject(row)
   if (!value.trim()) delete requirements[key]
   else requirements[key] = key === 'position' ? value.trim() : Number.isFinite(Number(value)) ? Number(value) : value
@@ -396,7 +409,7 @@ function rowContent(r: any) {
 // 删除行：空行/内容行都直接移除，删完不回弹（dev-20261018-036：不再自动补空行，新增只由按钮触发）；
 // 内容行删除同父级语义（本地移除，保存后后端生效）
 function handleDeleteRow(row: any, _$index?: number) {
-  if (props.readonly) return
+  if (!canDelete(row)) return
   const isEmpty = isEmptyRow(row)
   const i = props.printList.indexOf(row)
   if (i < 0) return
@@ -436,7 +449,7 @@ watch(
 
 // 行保存：提交整单（父组件 savePlan 内含 loadPlan+loadBom），成功后自动补空行/刷新时间线
 async function handleRowSave(row: any) {
-  if (props.savingPlan) return
+  if (!canEdit(row) || props.savingPlan) return
   row.saveState = 'saving'
   try {
     if (!(await props.savePlan())) row.saveState = 'dirty'
@@ -445,15 +458,15 @@ async function handleRowSave(row: any) {
     ElMessage.error(e?.message || '保存失败')
   }
 }
-function isFirst(row: any) {
-  const arr = filtered(activeTab.value)
-  return arr.indexOf(row) <= 0
+function canDelete(row: any) {
+  const index = props.printList.indexOf(row)
+  return canEdit(row) && index >= 0 && !props.printList.slice(index + 1).some(isPlanLocked)
 }
-function isLast(row: any) {
-  const arr = filtered(activeTab.value)
-  return arr.indexOf(row) >= arr.length - 1
+function canMove(row: any, dir: number) {
+  const index = props.printList.indexOf(row)
+  const other = props.printList[index + dir]
+  return canEdit(row) && index >= 0 && !!other && canEdit(other)
 }
-
 // 材料选择弹窗
 const pickerVisible = ref(false)
 const pickerMaterial = ref<any>(null)
@@ -465,6 +478,7 @@ const SAMPLE_MATERIAL_PERMS = ['engineering:sample:workbench']
 const matFormVisible = ref(false)
 const matFormPreset = ref<{ materialName?: string; unit?: string }>({})
 function openCreateMaterial(keyword: string) {
+  if (!canEdit(pickerTarget.value)) return
   matFormPreset.value = { materialName: keyword, unit: 'PCS' }
   matFormVisible.value = true
 }
@@ -477,6 +491,7 @@ function onMaterialCreated(mat: any) {
 }
 
 function openMaterialPicker(row: any) {
+  if (!canEdit(row)) return
   pickerTarget.value = row
   pickerMaterial.value = null
   pickerVisible.value = true
@@ -485,7 +500,7 @@ function openMaterialPicker(row: any) {
 function confirmMaterial() {
   const row = pickerTarget.value
   const opt = pickerMaterial.value
-  if (!row || !opt) return
+  if (!row || !opt || !canEdit(row)) return
   const mats = props.parseMaterials(row.materials) || []
   mats.push({
     name: opt.materialName,
@@ -502,6 +517,7 @@ function confirmMaterial() {
 }
 
 function removeMaterial(row: any, idx: number) {
+  if (!canEdit(row)) return
   const mats = props.parseMaterials(row.materials) || []
   mats.splice(idx, 1)
   row.materials = mats.length ? JSON.stringify(mats) : null
