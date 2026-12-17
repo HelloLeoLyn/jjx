@@ -11,5 +11,7 @@ public enum InkLedgerType {
     /** 盘点调整，可正可负，必须带原因。 */
     ADJUST,
     /** 红冲纠错：引用原流水反向记账，不改原行。 */
-    REVERSE
+    REVERSE,
+    /** 领用退回：按原领用流水退回未使用油墨，原 OUT 保留。 */
+    RETURN
 }

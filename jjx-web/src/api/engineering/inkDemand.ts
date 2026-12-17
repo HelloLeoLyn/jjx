@@ -34,6 +34,8 @@ export interface InkDemand {
   sourceType: string
   sourceId?: number
   sourceNo: string
+  sourceRoundNo?: number | null
+  sourceProcessId?: number | null
   nature: string
   status: string
   remark?: string
@@ -116,12 +118,18 @@ export interface InkDemandCreate {
   requestId: string
   remark: string
   lines: { colorNo: string; grams: number }[]
+  /** 打样来源：真实样品单 + 当前轮次 + 印刷工序（生产/手工不传）。 */
+  sourceRoundNo?: number
+  sourceProcessId?: number
 }
 const base = '/engineering/printing/ink-demands'
 export const inkDemandApi = {
   list: (params: { keyword?: string; pageNum?: number; pageSize?: number }) =>
     request.get<R<{ records: InkDemand[]; total: number }>>(base, { params }),
   detail: (id: number) => request.get<R<InkDemand>>(`${base}/${id}`),
+  /** 打样工作台：按真实样品单+轮次(+印刷工序)读取当前需求。 */
+  sample: (params: { sampleOrderId: number; roundNo: number; processId?: number }) =>
+    request.get<R<InkDemand[]>>(`${base}/sample`, { params }),
   create: (input: InkDemandCreate) => request.post<R<InkDemand>>(base, input),
   orderColors: (id: number) => request.get<R<string[]>>(`${base}/orders/${id}/colors`),
   gaps: () => request.get<R<InkGap[]>>(`${base}/gaps`),

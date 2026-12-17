@@ -17,9 +17,17 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
 
 import PrintProcessPanel from '../PrintProcessPanel.vue'
-import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vue'
+import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
 import PrintChainSelector from '@/views/product/route/components/PrintChainSelector.vue'
 import FilmPlateSelector from '@/components/printing/FilmPlateSelector.vue'
+vi.mock('@/components/printing/ColorCodePicker.vue', () => ({
+  default: {
+    name: 'ColorCodePicker',
+    props: ['modelValue', 'disabled', 'placeholder', 'size', 'allowManual'],
+    emits: ['update:modelValue', 'pick'],
+    template: '<div class="color-code-picker-stub" />',
+  },
+}))
 import { inkBatchApi } from '@/api/engineering/inkBatch'
 vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: vi.fn(async () => ({ data: { records: [{ batchId: 1, tankNo: '当前可用红罐', remainingGrams: 20 }], total: 1 } })) } }))
 const filmApi = vi.hoisted(() => ({
@@ -110,7 +118,7 @@ function mountPanel(printList: Row[], extra: Record<string, any> = {}) {
       ...extra,
     },
     global: {
-      stubs: { PrintFieldAutocomplete: true, MaterialFormDialog: true },
+      stubs: { MaterialFormDialog: true },
       directives: { hasPermi: {} },
     },
   })
@@ -152,9 +160,10 @@ describe('PrintProcessPanel 不再自动补空行（dev-20261018-036）', () => 
     expect(inkBatchApi.list).toHaveBeenCalledWith(expect.objectContaining({ colorNo: 'RED', available: true }))
     expect(wrapper.text()).toContain('当前可用红罐')
     expect(wrapper.text()).toContain('历史油墨记录：历史停用墨（只读）')
-    expect(wrapper.findAll('print-field-autocomplete-stub').some(field => field.attributes('field') === 'inkNo')).toBe(false)
-    const colorInput = wrapper.findAllComponents(PrintFieldAutocomplete).find(field => field.props('field') === 'colorNo')!
+    const colorInput = wrapper.findComponent(ColorCodePicker)
+    expect(colorInput.exists()).toBe(true)
     expect(colorInput.props('modelValue')).toBe('RED')
+    expect(colorInput.props('allowManual')).not.toBe(true)
     colorInput.vm.$emit('update:modelValue', 'BLUE'); await settle()
     expect(JSON.parse(row.printRequirements).styles[0].inkColor).toBe('BLUE')
     expect(inkBatchApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ colorNo: 'BLUE' }))
@@ -339,7 +348,7 @@ describe('印刷计划执行后保护 dev-20261217-001', () => {
     const { wrapper } = mountPanel(list, { parseMaterials: (json: string) => JSON.parse(json || '[]') })
     await settle()
     expect(wrapper.findComponent(PrintChainSelector).props('disabled')).toBe(true)
-    expect(wrapper.findComponent(PrintFieldAutocomplete).exists()).toBe(false)
+    expect(wrapper.findComponent(ColorCodePicker).exists()).toBe(false)
     expect(wrapper.find('.el-tag__close').exists()).toBe(false)
     expect(deleteButton(bodyRows(wrapper)[0])!.attributes('disabled')).toBeDefined()
     const before = JSON.stringify(row)

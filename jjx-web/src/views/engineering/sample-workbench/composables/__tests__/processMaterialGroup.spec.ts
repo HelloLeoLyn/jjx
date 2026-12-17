@@ -12,7 +12,7 @@ import { usePlanPersistence } from '../usePlanPersistence'
 import { useProcessMaterials } from '../useProcessMaterials'
 import { useSampleBom } from '../useSampleBom'
 import { usePlanCopy } from '../usePlanCopy'
-const api = vi.hoisted(() => ({ saveScheme: vi.fn(), listProcesses: vi.fn(), listBom: vi.fn() }))
+const api = vi.hoisted(() => ({ saveScheme: vi.fn(), listProcesses: vi.fn(), listBom: vi.fn(), getRounds: vi.fn() }))
 vi.mock('@/api/sales/sampleOrder', () => ({ sampleOrderApi: api }))
 vi.mock('@/api/inventory/material', () => ({ materialApi: {} }))
 vi.mock('element-plus', () => ({
@@ -70,6 +70,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   api.saveScheme.mockResolvedValue({})
   api.listProcesses.mockResolvedValue({ data: [] })
+  api.getRounds.mockResolvedValue({ data: [] })
 })
 describe('子工序材料归属与持久化', () => {
   it('新增标准工序不带执行ID，已有执行ID及显式自定义工序保持原值', () => {

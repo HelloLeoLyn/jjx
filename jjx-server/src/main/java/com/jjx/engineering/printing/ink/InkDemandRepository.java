@@ -13,14 +13,14 @@ import java.util.*;
 public class InkDemandRepository {
     private final JdbcTemplate jdbc;
     public Map<String,Object> lock(long id) {
-        var rows=jdbc.queryForList("SELECT demand_id,source_type,source_id,nature,status,request_id,command_hash FROM ink_demand WHERE demand_id=? FOR UPDATE",id);
+        var rows=jdbc.queryForList("SELECT demand_id,source_type,source_id,source_no,source_round_no,source_process_id,nature,status,request_id,command_hash FROM ink_demand WHERE demand_id=? FOR UPDATE",id);
         require(!rows.isEmpty(),"需求单不存在");return rows.getFirst();
     }
     public Map<String,Object> line(long id) {
         var rows=jdbc.queryForList("SELECT line_id,demand_id,color_no,demand_grams FROM ink_demand_line WHERE line_id=?",id);
         require(!rows.isEmpty(),"需求行不存在");return rows.getFirst();
     }
-    public Map<String,Object> source(long id){return jdbc.queryForMap("SELECT source_type,source_id FROM ink_demand WHERE demand_id=?",id);}
+    public Map<String,Object> source(long id){return jdbc.queryForMap("SELECT source_type,source_id,source_no,source_round_no,source_process_id FROM ink_demand WHERE demand_id=?",id);}
     public BigDecimal allocated(long ledgerId){return jdbc.queryForObject("SELECT COALESCE(SUM(grams),0) FROM ink_demand_allocation WHERE ledger_id=? AND status=?",BigDecimal.class,ledgerId,InkDemandCommands.AllocationStatus.POSTED.name());}
     public Map<String,Object> order(long id) {
         var rows=jdbc.queryForList("SELECT order_id,order_no,order_type,order_status,work_spec_version_id FROM production_order WHERE order_id=? FOR UPDATE",id);
@@ -31,8 +31,13 @@ public class InkDemandRepository {
         return rows.isEmpty()?null:rows.getFirst();
     }
     public long create(InkDemandCommands.Create input,String demandNo,String sourceNo,String hash,Long specId) {
-        jdbc.update("INSERT INTO ink_demand(demand_no,source_type,source_id,source_no,nature,status,request_id,command_hash,spec_version_id,remark,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NOW(3),NOW(3))",
-                demandNo,input.sourceType().name(),input.sourceId(),sourceNo,input.nature().name(),InkDemandCommands.Status.OPEN.name(),input.requestId(),hash,specId,input.remark(),actor(),actor());
+        if (input.sourceRoundNo()!=null || input.sourceProcessId()!=null) {
+            jdbc.update("INSERT INTO ink_demand(demand_no,source_type,source_id,source_no,nature,status,request_id,command_hash,spec_version_id,remark,create_by,update_by,create_time,update_time,source_round_no,source_process_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NOW(3),NOW(3),?,?)",
+                    demandNo,input.sourceType().name(),input.sourceId(),sourceNo,input.nature().name(),InkDemandCommands.Status.OPEN.name(),input.requestId(),hash,specId,input.remark(),actor(),actor(),input.sourceRoundNo(),input.sourceProcessId());
+        } else {
+            jdbc.update("INSERT INTO ink_demand(demand_no,source_type,source_id,source_no,nature,status,request_id,command_hash,spec_version_id,remark,create_by,update_by,create_time,update_time) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NOW(3),NOW(3))",
+                    demandNo,input.sourceType().name(),input.sourceId(),sourceNo,input.nature().name(),InkDemandCommands.Status.OPEN.name(),input.requestId(),hash,specId,input.remark(),actor(),actor());
+        }
         return jdbc.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
     }
     public void line(long id,String color,BigDecimal grams) {jdbc.update("INSERT INTO ink_demand_line(demand_id,color_no,demand_grams) VALUES(?,?,?)",id,color,grams);}
@@ -77,6 +82,15 @@ public class InkDemandRepository {
     public void closeOrder(long order) {
         var ids=jdbc.queryForList("SELECT demand_id FROM ink_demand WHERE source_type=? AND source_id=? AND status<>? ORDER BY demand_id FOR UPDATE",Long.class,InkDemandCommands.Source.PRODUCTION_ORDER.name(),order,InkDemandCommands.Status.CLOSED.name());
         ids.forEach(id->close(id,"生产工单取消，自动关闭并释放预占","system"));
+    }
+    /** 打样轮次完成/重置或样品单作废：关闭对应打样消耗需求并释放未使用预占。roundNo为空时不限轮次。 */
+    public void closeSample(long sampleOrderId,Integer roundNo,String reason) {
+        var args=new ArrayList<Object>(List.of(InkDemandCommands.Source.ENGINEERING_SAMPLE.name(),sampleOrderId,InkDemandCommands.Status.CLOSED.name()));
+        String sql="SELECT demand_id FROM ink_demand WHERE source_type=? AND source_id=? AND status<>?";
+        if(roundNo!=null){sql+=" AND source_round_no=?";args.add(roundNo);}
+        sql+=" ORDER BY demand_id FOR UPDATE";
+        var ids=jdbc.queryForList(sql,Long.class,args.toArray());
+        ids.forEach(id->close(id,reason==null||reason.isBlank()?"打样来源关闭，自动释放预占":reason,"system"));
     }
 
     // ===== 009：合并调墨 / 领用回填 =====

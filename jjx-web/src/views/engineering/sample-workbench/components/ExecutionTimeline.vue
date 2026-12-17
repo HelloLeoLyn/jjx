@@ -25,6 +25,14 @@
           <el-tag v-else-if="pc.status === SampleProcessStatusEnum.DOING.value" size="small" type="warning">进行中</el-tag>
           <el-tag v-else size="small" type="info">待做</el-tag>
           <el-tag v-if="pc.uid === currentUid" size="small" type="primary" effect="dark">当前工序</el-tag>
+          <el-button
+            v-if="pc.isPrint && pc.raw?.processId && openInk"
+            size="small"
+            link
+            type="primary"
+            @click.stop="openInk?.(pc.raw.processId)"
+            >油墨</el-button
+          >
         </div>
         <div class="s">
           <template v-if="pc.operator">{{ pc.operator }} · </template>
@@ -136,6 +144,8 @@ const props = defineProps<{
   execBlockReason?: (pc: any) => string | null
   printBlockReason?: (row: any) => string | null
   readonly?: boolean
+  /** 打开打样油墨面板；由父页持有面板状态，本组件不直接请求。 */
+  openInk?: (processId?: number) => void
 }>()
 
 // 印刷行 → 时间线条目

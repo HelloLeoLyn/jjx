@@ -25,10 +25,18 @@ public class InkLedgerRepository {
     public record Row(long ledgerId, long batchId, String colorNo, int direction, InkLedgerType type,
                       BigDecimal grams, Long orderId, String requestId, Long reverseOf) {}
 
-    /** 一次流水写入参数；grams 恒为正，direction 表达方向。 */
+    /** 一次流水写入参数；grams 恒为正，direction 表达方向。returnOf 仅退回流水关联原领用。 */
     public record Write(String requestId, long batchId, String colorNo, int direction, InkLedgerType type,
                         BigDecimal grams, Long orderId, String sourceType, Long sourceId, String sourceNo,
-                        Long operatorId, String operatorName, LocalDateTime occurredAt, String remark, Long reverseOf) {}
+                        Long operatorId, String operatorName, LocalDateTime occurredAt, String remark, Long reverseOf,
+                        Long returnOf) {
+        public Write(String requestId, long batchId, String colorNo, int direction, InkLedgerType type,
+                     BigDecimal grams, Long orderId, String sourceType, Long sourceId, String sourceNo,
+                     Long operatorId, String operatorName, LocalDateTime occurredAt, String remark, Long reverseOf) {
+            this(requestId, batchId, colorNo, direction, type, grams, orderId, sourceType, sourceId, sourceNo,
+                    operatorId, operatorName, occurredAt, remark, reverseOf, null);
+        }
+    }
 
     public BatchState lock(long batchId) {
         List<BatchState> rows = jdbc.query(
@@ -91,16 +99,34 @@ public class InkLedgerRepository {
     }
 
     public long insert(Write write) {
-        jdbc.update("""
-                INSERT INTO ink_ledger(request_id,batch_id,color_no,direction,transaction_type,grams,order_id,
-                                       source_type,source_id,source_no,operator_id,operator_name,occurred_at,remark,reverse_of,create_time)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(3))
-                """, write.requestId(), write.batchId(), write.colorNo(), write.direction(), write.type().name(),
-                write.grams(), write.orderId(), write.sourceType(), write.sourceId(), write.sourceNo(),
-                write.operatorId(), write.operatorName(), write.occurredAt(), write.remark(), write.reverseOf());
+        if (write.returnOf() != null) {
+            jdbc.update("""
+                    INSERT INTO ink_ledger(request_id,batch_id,color_no,direction,transaction_type,grams,order_id,
+                                           source_type,source_id,source_no,operator_id,operator_name,occurred_at,remark,reverse_of,return_of,create_time)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(3))
+                    """, write.requestId(), write.batchId(), write.colorNo(), write.direction(), write.type().name(),
+                    write.grams(), write.orderId(), write.sourceType(), write.sourceId(), write.sourceNo(),
+                    write.operatorId(), write.operatorName(), write.occurredAt(), write.remark(), write.reverseOf(), write.returnOf());
+        } else {
+            jdbc.update("""
+                    INSERT INTO ink_ledger(request_id,batch_id,color_no,direction,transaction_type,grams,order_id,
+                                           source_type,source_id,source_no,operator_id,operator_name,occurred_at,remark,reverse_of,create_time)
+                    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(3))
+                    """, write.requestId(), write.batchId(), write.colorNo(), write.direction(), write.type().name(),
+                    write.grams(), write.orderId(), write.sourceType(), write.sourceId(), write.sourceNo(),
+                    write.operatorId(), write.operatorName(), write.occurredAt(), write.remark(), write.reverseOf());
+        }
         Long id = jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
         if (id == null) throw new BusinessException("油墨流水保存失败");
         return id;
+    }
+
+    /** 原领用流水已退回的累计量；每次退回均由引用原 OUT 的 RETURN 流水累计。 */
+    public BigDecimal returned(long originalLedgerId) {
+        BigDecimal value = jdbc.queryForObject(
+                "SELECT COALESCE(SUM(grams),0) FROM ink_ledger WHERE return_of=? AND transaction_type='RETURN'",
+                BigDecimal.class, originalLedgerId);
+        return value == null ? BigDecimal.ZERO : value;
     }
 
     private Row read(java.sql.ResultSet rs) throws java.sql.SQLException {

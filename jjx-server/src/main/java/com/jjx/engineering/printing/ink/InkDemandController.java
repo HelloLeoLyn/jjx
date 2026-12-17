@@ -17,6 +17,8 @@ public class InkDemandController {
     /** 009：合并调墨拣选池（未关闭的消耗需求行）。 */
     @GetMapping("/open-lines") @SaCheckPermission("ink:view") public Result<?> openLines(@RequestParam(required=false)String colorNo){return Result.success(query.openLines(colorNo));}
     @GetMapping("/orders/{orderId}/colors") @SaCheckPermission("ink:view") public Result<?> colors(@PathVariable long orderId){return Result.success(query.orderColors(orderId));}
+    /** 打样工作台：按真实样品单+轮次(+印刷工序)读取当前油墨需求。 */
+    @GetMapping("/sample") @SaCheckPermission("ink:view") public Result<?> sample(@RequestParam long sampleOrderId,@RequestParam int roundNo,@RequestParam(required=false) Long processId){return Result.success(query.sampleDemands(sampleOrderId,roundNo,processId));}
     @GetMapping("/{id}") @SaCheckPermission("ink:view") public Result<?> detail(@PathVariable long id){return Result.success(query.detail(id));}
     @PostMapping @SaCheckPermission("ink:edit") public Result<?> create(@RequestBody InkDemandCommands.Create input){return Result.success(service.create(input));}
     /** 009：合并调墨预检，返回色号与建议克数，不落库。 */

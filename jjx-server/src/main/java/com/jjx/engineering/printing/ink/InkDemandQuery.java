@@ -24,6 +24,26 @@ public class InkDemandQuery {
     public Map<String,Object> detail(long id) {
         var rows=jdbc.queryForList("SELECT "+HEAD+" FROM ink_demand WHERE demand_id=?",id);require(!rows.isEmpty(),"需求单不存在");enrich(rows);return rows.getFirst();
     }
+    /** 打样当前轮次的油墨需求（可按工序过滤）；只读展示，写操作仍走需求行/预占/领用接口。 */
+    public List<Map<String,Object>> sampleDemands(long sampleOrderId,int roundNo,Long processId) {
+        var args=new ArrayList<Object>(List.of(Source.ENGINEERING_SAMPLE.name(),sampleOrderId,roundNo));
+        String sql="SELECT "+HEAD+",source_round_no AS sourceRoundNo,source_process_id AS sourceProcessId FROM ink_demand WHERE source_type=? AND source_id=? AND source_round_no=?";
+        if(processId!=null){sql+=" AND source_process_id=?";args.add(processId);}
+        sql+=" ORDER BY demand_id DESC";
+        var rows=jdbc.queryForList(sql,args.toArray());if(rows.isEmpty())return rows;
+        enrich(rows);return rows;
+    }
+    /** 打样领用前读取需求行上下文；2表JOIN（line.demand_id有索引），由服务层再按样品单/轮次/工序校验。 */
+    public Map<String,Object> sampleLineContext(long lineId) {
+        var rows=jdbc.queryForList("""
+                SELECT l.line_id AS lineId,l.demand_id AS demandId,l.color_no AS colorNo,l.demand_grams AS demandGrams,
+                       h.source_type AS sourceType,h.source_id AS sourceId,h.source_round_no AS sourceRoundNo,
+                       h.source_process_id AS sourceProcessId,h.nature AS nature,h.status AS status
+                  FROM ink_demand_line l JOIN ink_demand h ON h.demand_id=l.demand_id
+                 WHERE l.line_id=?
+                """,lineId);
+        return rows.isEmpty()?null:rows.getFirst();
+    }
     /** 需求单号取号下限：同前缀存量最大流水+1，清库/回滚后不从 1 撞存量（仿 InkBatchQuery.nextBatchSequenceFloor）。 */
     public long nextDemandSequenceFloor(String prefix) {
         Long max=jdbc.queryForObject("SELECT MAX(CAST(SUBSTRING_INDEX(demand_no,'-',-1) AS UNSIGNED)) FROM ink_demand WHERE demand_no LIKE ?",Long.class,prefix+"%");
@@ -118,7 +138,7 @@ public class InkDemandQuery {
         Map<Long,BigDecimal> result=new HashMap<>();
         if(lineIds==null||lineIds.isEmpty())return result;
         var allocationArgs=new ArrayList<Object>();allocationArgs.add(AllocationStatus.POSTED.name());allocationArgs.addAll(lineIds);
-        var allocations=jdbc.queryForList("SELECT line_id AS lineId,ledger_id AS ledgerId,grams FROM ink_demand_allocation WHERE status=? AND line_id IN ("+marks(lineIds.size())+")",allocationArgs.toArray());
+        var allocations=jdbc.queryForList("SELECT allocation_id AS allocationId,line_id AS lineId,ledger_id AS ledgerId,grams FROM ink_demand_allocation WHERE status=? AND line_id IN ("+marks(lineIds.size())+ ") ORDER BY allocation_id",allocationArgs.toArray());
         if(allocations.isEmpty())return result;
         var ledgerIds=allocations.stream().filter(r->r.get("ledgerId")!=null).map(r->number(r,"ledgerId")).distinct().toList();
         Set<Long> valid=new HashSet<>(),reversed=new HashSet<>();
@@ -129,10 +149,29 @@ public class InkDemandQuery {
             }
             valid.removeAll(reversed);
         }
+        var sampleLines=sampleLineIds(allocations.stream().filter(r->r.get("ledgerId")!=null&&valid.contains(number(r,"ledgerId"))).map(r->number(r,"lineId")).distinct().toList());
+        Map<Long,BigDecimal> returnLeft=sampleLines.isEmpty()?new HashMap<>():new HashMap<>(returnsByLedger(allocations.stream().filter(r->r.get("ledgerId")!=null).map(r->number(r,"ledgerId")).distinct().toList()));
         for(var row:allocations) {
             if(row.get("ledgerId")==null||!valid.contains(number(row,"ledgerId")))continue;
-            result.merge(number(row,"lineId"),decimal(row,"grams"),BigDecimal::add);
+            long lineId=number(row,"lineId");BigDecimal grams=decimal(row,"grams");
+            if(sampleLines.contains(lineId)) {
+                long ledgerId=number(row,"ledgerId");BigDecimal left=returnLeft.getOrDefault(ledgerId,BigDecimal.ZERO);
+                BigDecimal used=grams.min(left);grams=grams.subtract(used);returnLeft.put(ledgerId,left.subtract(used));
+            }
+            if(grams.signum()>0)result.merge(lineId,grams,BigDecimal::add);
         }
+        return result;
+    }
+    /** 打样需求净满足量要扣退回：按原流水顺序冲减，生产/手工流水无退回不进入该分支。 */
+    private Set<Long> sampleLineIds(List<Long> lineIds) {
+        if(lineIds==null||lineIds.isEmpty())return Set.of();
+        var args=new ArrayList<Object>();args.add(Source.ENGINEERING_SAMPLE.name());args.addAll(lineIds);
+        return new HashSet<>(jdbc.queryForList("SELECT l.line_id FROM ink_demand_line l JOIN ink_demand h ON h.demand_id=l.demand_id WHERE h.source_type=? AND l.line_id IN ("+marks(lineIds.size())+")",Long.class,args.toArray()));
+    }
+    private Map<Long,BigDecimal> returnsByLedger(List<Long> ledgerIds) {
+        Map<Long,BigDecimal> result=new HashMap<>();if(ledgerIds==null||ledgerIds.isEmpty())return result;
+        var args=new ArrayList<Object>(ledgerIds);
+        for(var row:jdbc.queryForList("SELECT return_of AS ledgerId,COALESCE(SUM(grams),0) AS grams FROM ink_ledger WHERE transaction_type='RETURN' AND return_of IN ("+marks(ledgerIds.size())+") GROUP BY return_of",args.toArray()))result.put(number(row,"ledgerId"),decimal(row,"grams"));
         return result;
     }
 
@@ -155,6 +194,18 @@ public class InkDemandQuery {
             }
         }
         valid.removeAll(reversed);
+        var sampleLines=sampleLineIds(allocations.stream().filter(r->r.get("ledgerId")!=null).map(r->number(r,"lineId")).distinct().toList());
+        Map<Long,BigDecimal> returnLeft=sampleLines.isEmpty()?new HashMap<>():new HashMap<>(returnsByLedger(allocations.stream().filter(r->r.get("ledgerId")!=null).map(r->number(r,"ledgerId")).distinct().toList()));
+        Map<Long,BigDecimal> netAllocations=new HashMap<>();
+        for(var allocation:allocations) {
+            if(allocation.get("ledgerId")==null||!valid.contains(number(allocation,"ledgerId")))continue;
+            long lineId=number(allocation,"lineId");BigDecimal grams=decimal(allocation,"grams");
+            if(sampleLines.contains(lineId)) {
+                long ledgerId=number(allocation,"ledgerId");BigDecimal left=returnLeft.getOrDefault(ledgerId,BigDecimal.ZERO);
+                BigDecimal used=grams.min(left);grams=grams.subtract(used);returnLeft.put(ledgerId,left.subtract(used));
+            }
+            netAllocations.put(number(allocation,"allocationId"),grams);
+        }
         // 009：分配明细带出批次/罐号（单表批量IN），页面展示履行来源；不跨聚合JOIN。
         var batchIds=allocations.stream().map(r->number(r,"batchId")).distinct().toList();
         Map<Long,Map<String,Object>> batchInfo=new HashMap<>();
@@ -169,7 +220,7 @@ public class InkDemandQuery {
         for(var line:lines) {
             long id=number(line,"lineId");String color=line.get("colorNo").toString();
             var assigned=allocations.stream().filter(r->number(r,"lineId")==id).toList();
-            BigDecimal done=assigned.stream().filter(r->Boolean.TRUE.equals(r.get("valid"))).map(r->decimal(r,"grams")).reduce(BigDecimal.ZERO,BigDecimal::add);
+            BigDecimal done=assigned.stream().filter(r->Boolean.TRUE.equals(r.get("valid"))).map(r->netAllocations.getOrDefault(number(r,"allocationId"),decimal(r,"grams"))).reduce(BigDecimal.ZERO,BigDecimal::add);
             BigDecimal mine=holds.stream().filter(r->number(r,"lineId")==id).map(r->decimal(r,"grams")).reduce(BigDecimal.ZERO,BigDecimal::add);
             BigDecimal others=holds.stream().filter(r->r.get("colorNo").equals(color)&&number(r,"lineId")!=id).map(r->decimal(r,"grams")).reduce(BigDecimal.ZERO,BigDecimal::add);
             BigDecimal available=balances.getOrDefault(color,BigDecimal.ZERO).subtract(others).max(BigDecimal.ZERO),remaining=decimal(line,"demandGrams").subtract(done).max(BigDecimal.ZERO);

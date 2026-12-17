@@ -43,6 +43,9 @@
     </el-tabs>
 
     <template v-if="isCurrentRound">
+      <div v-if="canViewInk && activeView === 'plan'" class="wb-ink-entry">
+        <el-button size="small" @click="openInk()">打样油墨</el-button>
+      </div>
       <el-alert
         v-if="planEditor.hasUnsavedChanges"
         type="warning"
@@ -112,6 +115,7 @@
         :print-block-reason="printBlockReason"
         :pick-status="pickStatus"
         :can-pick="canGeneratePick"
+        :open-ink="openInk"
         @generate-pick="openSamplePick"
         @mark-ready="runCurrentAction(handleMarkReady)"
         @view-files="showFiles"
@@ -307,6 +311,18 @@
       <DefectRecordPanel readonly compact :order-id="orderId" :round-no="Number(activeRound)" />
     </template>
 
+    <!-- 打样油墨闭环：来源校验、预占、记用墨、按原记录退回；入口只在当前轮次 -->
+    <el-dialog v-model="inkVisible" title="打样油墨" width="min(1120px, 96vw)" append-to-body destroy-on-close>
+      <SampleInkPanel
+        v-if="inkVisible"
+        :order-id="orderId"
+        :round-no="Number(activeRound) || card.sampleRound || 1"
+        :print-list="printList"
+        :sample-status="card.sampleStatus"
+        :readonly="readonlyMode"
+        :focus-process-id="inkFocusProcessId"
+      />
+    </el-dialog>
     <!-- 来源单据查看弹窗：有销售查看权限 → 复用询价/报价单列表页同一套详情组件；无权限（工程角色）→ 收敛摘要弹窗（任务1438，不离开工作台） -->
     <QuotationDetailDialog
       v-model="quotationDetailVisible"
@@ -605,6 +621,7 @@ import SampleProcessPlanEditor from './components/SampleProcessPlanEditor.vue'
 import SamplePickDialog from '@/views/sales/sample-order/components/SamplePickDialog.vue'
 import SamplePlanView from './components/SamplePlanView.vue'
 import SampleExecutionView from './components/SampleExecutionView.vue'
+import SampleInkPanel from './components/SampleInkPanel.vue'
 import BomPanel from './components/BomPanel.vue'
 import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
 import NoteFilesPanel from './components/NoteFilesPanel.vue'
@@ -767,6 +784,14 @@ const infoCardRef = ref<InstanceType<typeof SampleInfoCard>>()
 const canWriteCurrent = computed(() => isCurrentRound.value && !readonlyMode.value)
 // 领料只受当前轮次/编辑权限约束，不使用工序推进的备料门禁。
 const canGeneratePick = computed(() => canWriteCurrent.value && hasPermi('inventory:outbound:add'))
+const canViewInk = computed(() => hasPermi('ink:view'))
+const inkVisible = ref(false)
+const inkFocusProcessId = ref<number | null>(null)
+function openInk(processId?: number) {
+  if (!canViewInk.value) return
+  inkFocusProcessId.value = processId != null ? Number(processId) : null
+  inkVisible.value = true
+}
 const samplePickDialog = ref<InstanceType<typeof SamplePickDialog>>()
 function openSamplePick() {
   if (!canGeneratePick.value) return

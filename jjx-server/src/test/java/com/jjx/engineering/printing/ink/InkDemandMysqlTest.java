@@ -36,6 +36,9 @@ class InkDemandMysqlTest {
         var blocks=Pattern.compile("CREATE TABLE IF NOT EXISTS ink_demand[^;]+;",Pattern.DOTALL).matcher(migration);int count=0;
         // 530 放宽分配状态 CHECK：本测试只建临时表，按新约束允许 RELEASED。
         while(blocks.find()){String ddl=blocks.group().replace("CREATE TABLE IF NOT EXISTS","CREATE TEMPORARY TABLE").replace("'PLANNED','POSTED'","'PLANNED','POSTED','RELEASED'").replaceAll("(?m)^\\s*CONSTRAINT fk_[^\\n]*\\n","");f.jdbc.execute(ddl);count++;}assertEquals(4,count);
+        // 003：打样需求保存轮次/工序；账本支持退回关联原流水。
+        f.jdbc.execute("ALTER TABLE ink_demand ADD COLUMN source_round_no INT,ADD COLUMN source_process_id BIGINT");
+        f.jdbc.execute("ALTER TABLE ink_ledger ADD COLUMN return_of BIGINT");
         f.jdbc.execute("CREATE TEMPORARY TABLE production_order(order_id BIGINT PRIMARY KEY,order_no VARCHAR(64),order_type VARCHAR(24),order_status INT,work_spec_version_id BIGINT)");
         f.jdbc.update("INSERT INTO production_order VALUES(11,'WO11','WORK_ORDER',0,7),(12,'WO12','WORK_ORDER',0,8)");
         f.jdbc.execute("CREATE TEMPORARY TABLE product_work_spec_item(spec_version_id BIGINT,resource_type VARCHAR(32),snapshot_json JSON)");

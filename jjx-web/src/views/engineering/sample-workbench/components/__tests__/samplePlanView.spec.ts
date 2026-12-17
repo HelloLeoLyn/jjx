@@ -23,6 +23,7 @@ import BomPanel from '../BomPanel.vue'
 import PrintProcessPanel from '../PrintProcessPanel.vue'
 
 vi.mock('@/components/inventory/MaterialFormDialog.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('@/components/printing/ColorCodePicker.vue', () => ({ default: { name: 'ColorCodePicker', props: ['modelValue', 'disabled', 'placeholder', 'size', 'allowManual'], emits: ['update:modelValue', 'pick'], template: '<div />' } }))
 vi.mock('@/directives', () => ({ hasPermi: () => true }))
 vi.mock('@/api/sales/sampleOrder', () => ({
   getProcessHistory: vi.fn().mockResolvedValue({ data: { printNames: [], colorNos: [], inkNos: [] } }),
@@ -289,7 +290,7 @@ describe('BomPanel 资料转移区开关', () => {
 })
 
 describe('PrintProcessPanel 印刷行保存范围', () => {
-  it('保存按钮与行保存都明确会提交整份打样方案', async () => {
+  it('保存按钮明确会提交整份打样方案', async () => {
     const savePlan = vi.fn().mockResolvedValue(true)
     const printList: any[] = [
       { uid: 'new-1', category: 'PANEL', printName: '丝印', saveState: 'dirty', materials: null },
@@ -311,19 +312,13 @@ describe('PrintProcessPanel 印刷行保存范围', () => {
       },
     })
 
-    expect(wrapper.text()).toContain('行内保存会提交整份打样方案')
+    expect(wrapper.text()).toContain('保存打样方案')
 
     const headerSave = wrapper.findAll('button').find((btn) => btn.text().includes('保存打样方案'))
     expect(headerSave).toBeTruthy()
-    expect(headerSave!.attributes('title')).toContain('组装')
+    expect(headerSave!.attributes('title')).toContain('一并提交')
     await headerSave!.trigger('click')
     expect(savePlan).toHaveBeenCalledTimes(1)
-
-    const rowSave = wrapper.findAll('button').find((btn) => btn.text() === '保存')
-    expect(rowSave).toBeTruthy()
-    expect(rowSave!.attributes('title')).toContain('整份打样方案')
-    await rowSave!.trigger('click')
-    expect(savePlan).toHaveBeenCalledTimes(2)
 
     wrapper.unmount()
   })

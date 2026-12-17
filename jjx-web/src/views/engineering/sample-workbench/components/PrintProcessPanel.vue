@@ -112,12 +112,11 @@
             </el-table-column>
             <el-table-column label="色号" min-width="124">
               <template #default="{ row }">
-                <PrintFieldAutocomplete
+                <ColorCodePicker
                   v-if="canEdit(row)"
                   :model-value="printColor(row)"
-                  field="colorNo"
-                  width="100%"
-                  placeholder="选择或手输色号"
+                  size="small"
+                  placeholder="选择已建档色号"
                   @update:model-value="(value: string) => setPrintColor(row, value)"
                 />
                 <span v-else>{{ printColor(row) || '—' }}</span>
@@ -281,7 +280,7 @@
 
 <script setup lang="ts">
 import PrintChainSelector from '@/views/product/route/components/PrintChainSelector.vue'
-import PrintFieldAutocomplete from '@/components/print/PrintFieldAutocomplete.vue'
+import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
 import ProcessInkAvailability from '@/components/printing/ProcessInkAvailability.vue'
 import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
 import MaterialFormDialog from '@/components/inventory/MaterialFormDialog.vue'

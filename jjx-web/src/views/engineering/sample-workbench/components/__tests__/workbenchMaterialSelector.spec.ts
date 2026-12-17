@@ -36,7 +36,7 @@ vi.mock('@/directives', () => ({ hasPermi: () => true }))
 vi.mock('@/api/inventory/material', () => ({ materialApi: { search: vi.fn() } }))
 vi.mock('@/api/sales/sampleOrder', () => ({ getProcessHistory: vi.fn().mockResolvedValue({ data: {} }) }))
 vi.mock('@/components/inventory/MaterialFormDialog.vue', () => ({ default: { name: 'MaterialFormDialog', template: '<div />' } }))
-vi.mock('@/components/print/PrintFieldAutocomplete.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('@/components/printing/ColorCodePicker.vue', () => ({ default: { name: 'ColorCodePicker', props: ['modelValue', 'disabled', 'placeholder', 'size', 'allowManual'], emits: ['update:modelValue', 'pick'], template: '<div />' } }))
 import { materialApi } from '@/api/inventory/material'
 import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
 import EditableSearchSelect from '@/components/Selector/EditableSearchSelect.vue'

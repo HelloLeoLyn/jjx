@@ -10,4 +10,5 @@ public class InkDemandLifecycle {
     private final InkDemandService service;
     @EventListener public void inbound(InkDemandEvents.InboundPosted event){service.inboundPosted(event);}
     @EventListener public void cancel(InkDemandEvents.OrderCancelled event){service.cancelOrder(event.orderId());}
+    @EventListener public void sampleClosed(InkDemandEvents.SampleClosed event){service.closeSample(event.sampleOrderId(),event.roundNo(),event.reason());}
 }

@@ -12,7 +12,12 @@ public final class InkDemandCommands {
     /** PLANNED=已调配待领用；POSTED=已领用回填；RELEASED=调配单撤销/报废后释放的未领用计划。 */
     public enum AllocationStatus { PLANNED, POSTED, RELEASED }
     public record Line(String colorNo,BigDecimal grams) {}
-    public record Create(Source sourceType,Long sourceId,String sourceNo,Nature nature,String requestId,String remark,List<Line> lines) {}
+    public record Create(Source sourceType,Long sourceId,String sourceNo,Nature nature,String requestId,String remark,List<Line> lines,Integer sourceRoundNo,Long sourceProcessId) {
+        /** 旧调用方/旧生产请求兼容：不携带打样轮次与工序。 */
+        public Create(Source sourceType,Long sourceId,String sourceNo,Nature nature,String requestId,String remark,List<Line> lines) {
+            this(sourceType,sourceId,sourceNo,nature,requestId,remark,lines,null,null);
+        }
+    }
     public record Reserve(long batchId,BigDecimal grams,String requestId) {}
     /** 关联真实领用流水，不重复写OUT。备货则按batchId显式关联入库，不猜同色号需求。 */
     public record Allocate(Long batchId,Long ledgerId,BigDecimal grams,String requestId) {}

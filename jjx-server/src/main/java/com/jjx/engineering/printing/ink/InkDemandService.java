@@ -29,6 +29,10 @@ public class InkDemandService {
     private final RedisSequenceService sequences;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
+    private InkSampleSourcePolicy sampleSourcePolicy;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setSampleSourcePolicy(InkSampleSourcePolicy sampleSourcePolicy){this.sampleSourcePolicy=sampleSourcePolicy;}
+    private InkSampleSourcePolicy sampleSource(){if(sampleSourcePolicy==null)throw new com.jjx.common.exception.BusinessException("打样来源校验未配置");return sampleSourcePolicy;}
     public Map<String,Object> create(Create raw) {
         require(raw!=null&&raw.sourceType()!=null&&raw.nature()!=null,"请选择来源和需求性质");
         require(raw.lines()!=null&&!raw.lines().isEmpty()&&raw.lines().size()<=100,"需求须有1至100行");
@@ -36,17 +40,36 @@ public class InkDemandService {
         Map<String,BigDecimal> colors=new TreeMap<>();
         for(var line:raw.lines()){require(line!=null,"需求行不能为空");String color=ColorCode.normalize(line.colorNo());positive(line.grams());require(!colors.containsKey(color),"色号不能重复");colors.put(color,line.grams().setScale(3));}
         String sourceNo=Objects.toString(raw.sourceNo(),"").trim();Long specId=null;
+        Integer sourceRoundNo=raw.sourceRoundNo();Long sourceProcessId=raw.sourceProcessId();
         if(raw.sourceType()==Source.PRODUCTION_ORDER) {
+            require(sourceRoundNo==null&&sourceProcessId==null,"生产工单来源不支持打样轮次/工序");
             require(raw.sourceId()!=null&&raw.sourceId()>0,"请选择生产工单");var order=repository.order(raw.sourceId());
             require("WORK_ORDER".equals(order.get("order_type")),"请选择生产工单，不能选择计划");require(!cancelled(order),"工单已取消");
             require(query.orderColors(raw.sourceId()).equals(colors.keySet()),"工单色号必须完整取自该工单冻结规范，不能手填或遗漏");
             sourceNo=Objects.toString(order.get("order_no"),"");specId=order.get("work_spec_version_id")==null?null:number(order,"work_spec_version_id");
-        } else if(raw.sourceType()==Source.ENGINEERING_SAMPLE) sourceNo=text(sourceNo,100,"打样来源单号");
+        } else if(raw.sourceType()==Source.ENGINEERING_SAMPLE) {
+            boolean linked=raw.sourceId()!=null||sourceRoundNo!=null||sourceProcessId!=null;
+            if(linked) {
+                require(raw.sourceId()!=null&&raw.sourceId()>0&&sourceRoundNo!=null&&sourceRoundNo>0&&sourceProcessId!=null&&sourceProcessId>0,"打样需求须提供样品单、轮次和印刷工序");
+                require(raw.nature()==Nature.CONSUME,"打样需求只支持消耗需求");
+                var context=sampleSource().requireOperable(raw.sourceId(),sourceRoundNo,sourceProcessId);
+                require(context.colors().containsAll(colors.keySet()),"需求色号必须取自该打样印刷工序");
+                sourceNo=context.sampleOrderNo();
+            } else sourceNo=text(sourceNo,100,"打样来源单号");
+        } else {
+            require(sourceRoundNo==null&&sourceProcessId==null,"仅打样来源支持轮次和印刷工序");
+        }
         require(sourceNo.length()<=100,"来源单号最多100字");require(raw.sourceId()==null||raw.sourceId()>0,"来源ID无效");
-        var input=new Create(raw.sourceType(),raw.sourceId(),sourceNo,raw.nature(),key,remark,colors.entrySet().stream().map(e->new Line(e.getKey(),e.getValue())).toList());
-        String hash=Sha256Utils.ofText(json.valueToTree(input).toString());var old=repository.request(key);
+        Map<String,Object> hashInput=new LinkedHashMap<>();
+        hashInput.put("sourceType",raw.sourceType());hashInput.put("sourceId",raw.sourceId());hashInput.put("sourceNo",sourceNo);
+        hashInput.put("nature",raw.nature());hashInput.put("requestId",key);hashInput.put("remark",remark);
+        hashInput.put("lines",colors.entrySet().stream().map(e->new Line(e.getKey(),e.getValue())).toList());
+        if(sourceRoundNo!=null)hashInput.put("sourceRoundNo",sourceRoundNo);
+        if(sourceProcessId!=null)hashInput.put("sourceProcessId",sourceProcessId);
+        String hash=Sha256Utils.ofText(json.valueToTree(hashInput).toString());var old=repository.request(key);
         if(old!=null){require(hash.equals(old.get("command_hash")),"请求标识已用于不同内容");return query.detail(number(old,"demand_id"));}
         colors.keySet().forEach(color->ColorSampleQuery.requireActive(jdbc,color));
+        var input=new Create(raw.sourceType(),raw.sourceId(),sourceNo,raw.nature(),key,remark,colors.entrySet().stream().map(e->new Line(e.getKey(),e.getValue())).toList(),sourceRoundNo,sourceProcessId);
         long id=repository.create(input,nextDemandNo(),sourceNo,hash,specId);colors.forEach((color,grams)->repository.line(id,color,grams));return query.detail(id);
     }
     /** 需求单号沿用业务编号序列：INK-DEMAND- + yyMM + '-' + 4 位月流水；存量按最大号+1 兜底，创建后只读。 */
@@ -87,6 +110,7 @@ public class InkDemandService {
         } else {
             require(flow!=null&&flow.batchId()==batchId&&flow.type()==InkLedgerType.OUT&&!ledger.reversed(flow.ledgerId()),"请选择未红冲的真实领用OUT流水");
             if(Source.PRODUCTION_ORDER.name().equals(head.get("source_type")))require(Objects.equals(head.get("source_id"),flow.orderId()),"领用流水不属于需求工单");
+            if(Source.ENGINEERING_SAMPLE.name().equals(head.get("source_type")))sampleSource().requireUsageMatches(head,line,batchId,flow.requestId());
             require(flow.colorNo().equals(line.get("color_no")),"流水色号与需求不一致");
             require(allocated(flow.ledgerId()).add(input.grams()).compareTo(flow.grams())<=0,"该领用流水已分配或分配量超出实际领用量");
             repository.allocate(lineId,batchId,flow.ledgerId(),input.grams(),key);repository.useReservations(lineId,batchId,input.grams());
@@ -104,7 +128,18 @@ public class InkDemandService {
         }
     }
     public void cancelOrder(long orderId){repository.closeOrder(orderId);}
-    public void close(long id,String reason) {lockSource(id);repository.lock(id);repository.close(id,text(reason,300,"关闭原因"),SecurityUtils.getUsername());}
+    public void closeSample(long sampleOrderId,Integer roundNo,String reason){repository.closeSample(sampleOrderId,roundNo,reason);}
+    public void refreshByLine(long lineId){var line=repository.line(lineId);refresh(number(line,"demand_id"));}
+    public Map<String,Object> sampleLineContext(long lineId,long sampleOrderId,int roundNo,long processId) {
+        var line=query.sampleLineContext(lineId);
+        require(line!=null,"打样需求行不存在");
+        require(Source.ENGINEERING_SAMPLE.name().equals(line.get("sourceType")),"需求不是打样来源");
+        require(sameNumber(line.get("sourceId"),sampleOrderId)&&sameNumber(line.get("sourceRoundNo"),roundNo)&&sameNumber(line.get("sourceProcessId"),processId),"打样需求行不属于该样品单当前轮次或印刷工序");
+        require(Nature.CONSUME.name().equals(line.get("nature")),"打样油墨只支持消耗需求");
+        require(!Status.CLOSED.name().equals(line.get("status")),"需求已关闭，不能继续领用");
+        return line;
+    }
+    public void close(long id,String reason) {var head=repository.source(id);if(!Source.ENGINEERING_SAMPLE.name().equals(head.get("source_type")))lockSource(id);repository.lock(id);repository.close(id,text(reason,300,"关闭原因"),SecurityUtils.getUsername());}
 
     // ===== 009：合并调墨 + 领用回填 =====
 
@@ -258,7 +293,9 @@ public class InkDemandService {
     private void lockSource(long id) {
         var h=repository.source(id);
         if(Source.PRODUCTION_ORDER.name().equals(h.get("source_type")))require(!cancelled(repository.order(number(h,"source_id"))),"工单已取消，不能继续操作需求");
+        if(Source.ENGINEERING_SAMPLE.name().equals(h.get("source_type"))&&h.get("source_id")!=null)sampleSource().requireOperableSource(h);
     }
+    private boolean sameNumber(Object value,long expected){return value instanceof Number n&&n.longValue()==expected;}
     private boolean cancelled(Map<String,Object> order){return ProductionOrderStatusEnum.CANCELLED.getValue().equals(((Number)order.get("order_status")).intValue());}
     private void active(Map<String,Object> head){require(!Status.CLOSED.name().equals(head.get("status")),"需求已关闭");}
     private void positive(BigDecimal grams){require(grams!=null&&grams.signum()>0&&grams.scale()<=3&&grams.setScale(3).precision()<=15,"重量须大于0，单位克，最多3位小数");}

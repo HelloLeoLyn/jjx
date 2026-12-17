@@ -21,6 +21,7 @@
           </span>
         </div>
         <div class="exec-bar-ops">
+          <el-button v-if="openInk" size="small" @click="openInk()">🖨 打样油墨</el-button>
           <el-button size="small" @click="emit('view-files')">📎 查看图纸 / 资料</el-button>
           <el-button
             v-if="!readonly"
@@ -47,6 +48,7 @@
         :exec-block-reason="execBlockReason"
         :print-block-reason="printBlockReason"
         :readonly="readonly"
+        :open-ink="openInk"
       />
     </div>
 
@@ -85,6 +87,8 @@ const props = defineProps<{
   printBlockReason?: (row: any) => string | null
   /** 打样备料状态（dev-20261110-003）：{ state: NONE|PARTIAL|FULL, label, orderCount, completedCount } */
   pickStatus?: { state: string; label: string; orderCount?: number; completedCount?: number } | null
+  /** 打开打样油墨面板；面板/数据归属由父页持有。 */
+  openInk?: (processId?: number) => void
 }>()
 
 /** 备料状态颜色：未备料红、备料中黄、齐套绿。 */

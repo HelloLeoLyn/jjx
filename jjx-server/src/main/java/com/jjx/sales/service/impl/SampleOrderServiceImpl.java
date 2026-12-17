@@ -84,6 +84,11 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
     private final com.jjx.sales.mapper.SalesSampleOrderMapper sampleOrderMapper;
     /** 2026-09-21（dev-20260921-013）：sample.transferred 改手写 payload 用。 */
     private final com.jjx.event.EventPublisher eventPublisher;
+    /** 打样油墨需求生命周期：轮次结束/作废时同步关闭并释放预占。 */
+    private org.springframework.context.ApplicationEventPublisher inkDemandEvents;
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setInkDemandEvents(org.springframework.context.ApplicationEventPublisher publisher){this.inkDemandEvents=publisher;}
+    private void notifyInkSampleClosed(Long orderId,Integer roundNo,String reason){if(inkDemandEvents!=null)inkDemandEvents.publishEvent(new com.jjx.engineering.printing.ink.InkDemandEvents.SampleClosed(orderId,roundNo,reason));}
     private final QuotationMapper quotationMapper;
     private final com.jjx.sales.mapper.SalesQuotationItemMapper quotationItemMapper;
     private final com.jjx.sales.mapper.SalesInquiryMapper inquiryMapper;
@@ -1388,6 +1393,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             throw new BusinessException("归档样品轮次快照失败：" + e.getMessage());
         }
 
+        notifyInkSampleClosed(orderId, roundNo, "打样轮次完成，自动关闭未使用预占");
         log.info("样品单[{}] 样品制作完成，待送样", orderId);
         // 2026-09-21：返回值改用 loadSampleOrder —— 它会把扩展表的产品名称/编码回填进来。
         // sampleProductName/sampleProductCode 是 @TableField(exist=false) 字段（见 SalesOrder），
@@ -1539,6 +1545,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             log.warn("更新轮次快照结果失败: {}", e.getMessage());
         }
 
+        notifyInkSampleClosed(orderId, rejectedRound, "客户退回，轮次结束自动关闭未使用预占");
         log.info("样品单[{}] 客户退回(Round{})，退回原因:{}", orderId, nextRound, rejectReason);
         return orderMapper.selectById(orderId);
     }
@@ -4207,6 +4214,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
     @Override
     @Event(value = "sample.cancelled", bizId = "#orderId", bizType = "'sample'",
             params = {"bizNo=#result.orderNo"})
+    @Transactional(rollbackFor = Exception.class)
     public SalesOrder cancelSample(Long orderId, String cancelReason) {
         SalesOrder sampleOrder = orderMapper.selectById(orderId);
         if (sampleOrder == null || sampleOrder.getDeleted() == 1) {
@@ -4263,6 +4271,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             }
         }
 
+        notifyInkSampleClosed(orderId, null, "样品单作废，自动关闭并释放未使用预占");
         log.info("样品单[{}] 已作废，原因: {}", sampleOrder.getOrderNo(), cancelReason);
         return orderMapper.selectById(orderId);
     }
