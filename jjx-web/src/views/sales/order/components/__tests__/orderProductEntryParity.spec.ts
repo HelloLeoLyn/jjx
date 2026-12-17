@@ -23,7 +23,7 @@ vi.mock('element-plus/es/components/page-header/style/css', () => ({}))
 import CustomerSelector from '@/components/Selector/CustomerSelector.vue'
 import ProductSelector from '@/components/Selector/ProductSelector.vue'
 import ProductCodeGenerator from '@/components/ProductCodeGenerator/index.vue'
-import ProductCodeGenDialog from '../OrderProductDraftDialog.vue'
+import ProductCodeGenDialog from '@/components/ProductDraftDialog/index.vue'
 import ProductFormContent from '@/views/product/list/components/ProductFormContent.vue'
 
 vi.mock('element-plus/es/components/base/style/css', () => ({}))

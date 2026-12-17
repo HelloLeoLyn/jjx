@@ -1,4 +1,4 @@
-package com.jjx.product.service;
+ackage com.jjx.product.service;
 
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.jjx.common.core.page.PageResult;
@@ -78,6 +78,12 @@ public interface IProductService extends IService<Product> {
      * 新增产品
      */
     Long addProduct(ProductDTO productDTO);
+
+    /**
+     * 单据行内新建产品：保存时锁客户行并分配序号，同一客户的自动取号在事务内串行。
+     * 订单、报价、打样共用（dev-20261216-035）。
+     */
+    void allocateOrderDraftSerials(Long customerId, List<ProductDTO> drafts);
 
     /**
      * 产品编辑变更明细（供 @Log detail 展示，无变更返回 null）

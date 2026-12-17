@@ -111,7 +111,7 @@ vi.mock('@/views/sales/customer/components/CustomerFormDialog.vue', () => ({
 vi.mock('@/views/sales/customer/components/CustomerAddressDialog.vue', () => ({
   default: { template: '<div />' },
 }))
-vi.mock('@/views/sales/order/components/OrderProductDraftDialog.vue', () => ({
+vi.mock('@/components/ProductDraftDialog/index.vue', () => ({
   default: { template: '<div />' },
 }))
 vi.mock('@/components/TraceTimeline/index.vue', () => ({ default: { template: '<div />' } }))

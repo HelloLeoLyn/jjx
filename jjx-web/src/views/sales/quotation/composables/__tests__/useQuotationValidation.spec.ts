@@ -13,7 +13,7 @@ describe('报价全部错误及稳定定位身份', () => {
     s.form.items[0] = { productCode: '', productName: '', quantity: 0, unitPrice: 0 }
     s.form.items.push(row(), row()); s.pending.value = [{ attachmentId: 7, fileName: '图纸.pdf' }]
     expect(s.issues.value).toEqual([]); s.attempted.value = true
-    expect(s.issues.value).toHaveLength(7)
+    expect(s.issues.value).toHaveLength(6)
     expect(s.issues.value[0].key).toBe('customerId')
     expect(s.issues.value.at(-1)).toMatchObject({ attachmentId: 7, message: expect.stringContaining('图纸.pdf') })
     expect(s.issues.value.some(i => i.message.includes('第2行重复'))).toBe(true)
@@ -40,7 +40,7 @@ it('纯空格编码和名称不通过；有效值两侧空格不影响必填判�
   Object.assign(s.form.items[0], { productCode: ' \t ', productName: '　 ' })
   s.attempted.value = true
   expect(s.issues.value.map(issue => issue.message)).toEqual([
-    '第1行：请选择或生成产品编码', '第1行：请填写产品名称',
+    '第1行：请选择或生成产品编码',
   ])
   Object.assign(s.form.items[0], { productCode: ' P1 ', productName: ' 产品 ' })
   expect(s.issues.value).toEqual([])

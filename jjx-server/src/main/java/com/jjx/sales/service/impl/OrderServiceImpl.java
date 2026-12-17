@@ -1105,15 +1105,10 @@ public class OrderServiceImpl implements IOrderService {
         var drafts = new ArrayList<com.jjx.product.domain.dto.ProductDTO>();
         for (SalesOrderProductDTO item : items) {
             if (item.getProductId() != null || item.getProductDraft() == null) continue;
-            var input = item.getProductDraft();
-            var draft = new com.jjx.product.domain.dto.ProductDTO();
-            draft.setCustomerId(customerId); draft.setProductName(item.getProductName()); draft.setUnit(item.getUnit());
-            draft.setSerialNo(item.getSerialNo()); draft.setPanelType(item.getPanelType()); draft.setPanelFeature(item.getPanelFeature());
-            draft.setCircuitType(item.getCircuitType()); draft.setCircuitFeature(item.getCircuitFeature());
-            draft.setProductType(input.getProductType()); draft.setMinOrderQty(input.getMinOrderQty());
-            draft.setLeadTime(input.getLeadTime()); draft.setRemark(input.getRemark()); draft.setSpecJson(input.getSpecJson());
-            draft.setCustomerMaterialNo(input.getCustomerMaterialNo());
-            drafts.add(draft);
+            // 与报价/打样共用同一草稿整理口径：编码与序号由服务端分配，名称留空跟随真实编码。
+            drafts.add(com.jjx.product.service.ProductDraftFactory.fromForm(customerId, item.getProductDraft(),
+                    item.getProductCode(), item.getProductName(), item.getUnit(), item.getSerialNo(),
+                    item.getPanelType(), item.getPanelFeature(), item.getCircuitType(), item.getCircuitFeature()));
         }
         if (!drafts.isEmpty()) orderDraftProductService.allocateOrderDraftSerials(customerId, drafts);
         int draftIndex = 0;
@@ -1122,10 +1117,6 @@ public class OrderServiceImpl implements IOrderService {
             Long productId;
             if (item.getProductDraft() != null) {
                 var draft = drafts.get(draftIndex++);
-                // 默认名称跟随真实编码；客户手改过的名称保持原值。
-                boolean defaultName = !StringUtils.hasText(item.getProductName())
-                        || java.util.Objects.equals(item.getProductName(), item.getProductCode());
-                if (defaultName) draft.setProductName(null);
                 // 复用产品管理新增入口，由服务器按真实客户和结构重新生成编码。忽略草稿中的ID、状态、价格、BOM/工艺关联。
                 productId = productService.addProduct(draft);
                 item.setProductCode(draft.getProductCode());

@@ -178,4 +178,77 @@ class QuotationProductEntryTest {
         verify(items).insert(item);
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void fullProductDraftCreatesProductViaProductManagementEntryAndBindsRealCode(int type) {
+        // dev-20261216-035：报价行内新建产品与销售订单共用完整草稿，保存时走 addProduct 建档。
+        quotation.setQuotationType(type);
+        item.setProductId(null);
+        item.setProductCode("AA-001-MEOO");
+        item.setProductName("测试产品");
+        item.setSerialNo("001");
+        item.setPanelType("M");
+        item.setPanelFeature("E");
+        item.setCircuitType("O");
+        item.setCircuitFeature("O");
+        var draft = new com.jjx.product.domain.dto.ProductDTO();
+        draft.setProductName("测试产品");
+        draft.setCustomerMaterialNo("CM-1");
+        draft.setMinOrderQty(5);
+        draft.setLeadTime(9);
+        draft.setRemark("r");
+        draft.setSpecJson("{\"width\":\"10\"}");
+        item.setProductDraft(draft);
+        when(productService.addProduct(any())).thenAnswer(call -> {
+            com.jjx.product.domain.dto.ProductDTO d = call.getArgument(0);
+            d.setProductCode("AA-001-MEOO");
+            return 8L;
+        });
+        Product created = new Product();
+        created.setProductId(8L);
+        created.setProductCode("AA-001-MEOO");
+        created.setProductName("测试产品");
+        created.setCustomerId(1L);
+        when(customers.validateBelongsToCustomer(8L, 1L)).thenReturn(created);
+        assertEquals(10L, service.insertQuotation(new SalesQuotationAddDTO()));
+        verify(productService).allocateOrderDraftSerials(eq(1L), anyList());
+        var captor = org.mockito.ArgumentCaptor.forClass(com.jjx.product.domain.dto.ProductDTO.class);
+        verify(productService).addProduct(captor.capture());
+        assertEquals("测试产品", captor.getValue().getProductName());
+        assertEquals("CM-1", captor.getValue().getCustomerMaterialNo());
+        assertEquals(5, captor.getValue().getMinOrderQty());
+        assertEquals("{\"width\":\"10\"}", captor.getValue().getSpecJson());
+        assertEquals(8L, item.getProductId());
+        assertEquals("AA-001-MEOO", item.getProductCode());
+        assertEquals("测试产品", item.getProductName());
+        assertNull(item.getProductDraft());
+        verify(items).insert(item);
+        verify(productService, never()).ensureDraftProduct(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void draftWithBlankNameFallsBackToPreviewCodeButArchiveNameWins(int type) {
+        quotation.setQuotationType(type);
+        item.setProductId(null);
+        item.setProductCode("AA-002-MEOO");
+        item.setProductName("  ");
+        item.setProductDraft(new com.jjx.product.domain.dto.ProductDTO());
+        when(productService.addProduct(any())).thenAnswer(call -> {
+            com.jjx.product.domain.dto.ProductDTO d = call.getArgument(0);
+            assertNull(d.getProductName());
+            d.setProductCode("AA-002-MEOO");
+            return 8L;
+        });
+        Product created = new Product();
+        created.setProductId(8L);
+        created.setProductCode("AA-002-MEOO");
+        created.setProductName("AA-002-MEOO");
+        created.setCustomerId(1L);
+        when(customers.validateBelongsToCustomer(8L, 1L)).thenReturn(created);
+        assertEquals(10L, service.insertQuotation(new SalesQuotationAddDTO()));
+        assertEquals("AA-002-MEOO", item.getProductCode());
+        assertEquals("AA-002-MEOO", item.getProductName());
+    }
+
 }

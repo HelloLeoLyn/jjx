@@ -534,13 +534,14 @@
         </el-form-item>
       </el-col>
     </el-row>
-    <OrderProductDraftDialog
+    <ProductDraftDialog
       v-model="productCodeDialogVisible"
       :customer-short="productCustomerShort"
       :customer-id="form.customerId"
       :initial-draft="productInitialDraft"
       :serial-requests="productSerialRequests"
       :serial-index="productSerialIndex"
+      confirm-text="确认并回填订单"
       @confirm="confirmNewProduct"
     />
     <OrderPriceHistoryDialog v-model="priceHistoryVisible" :customer-id="form.customerId" />
@@ -574,7 +575,7 @@
 </template>
 
 <script setup lang="ts">
-import OrderProductDraftDialog from './OrderProductDraftDialog.vue'
+import ProductDraftDialog from '@/components/ProductDraftDialog/index.vue'
 import OrderPriceHistoryDialog from './OrderPriceHistoryDialog.vue'
 import SampleConvertCheckDialog from '@/views/sales/sample-order/components/SampleConvertCheckDialog.vue'
 import type { OrderItem } from '@/types/sales/order'

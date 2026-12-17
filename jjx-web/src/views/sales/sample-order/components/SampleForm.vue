@@ -192,13 +192,15 @@
       />
     </el-form>
 
-    <ProductCodeGenDialog
+    <ProductDraftDialog
       v-model="codeGenVisible"
       title="新建打样产品"
+      :customer-id="form.customerId"
       :customer-short="customerShort"
-      :used-serials="[]"
-      show-product-name
-      @confirm="onCodeGenConfirm"
+      :initial-draft="form.product.productDraft"
+      :serial-requests="[form.product.serialNo]"
+      :serial-index="0"
+      @confirm="onProductDraftConfirm"
     />
 
     <!-- 弹窗 footer -->
@@ -247,7 +249,8 @@ import type {
 import type { CustomerSearchVO } from '@/types/sales/customer'
 import request from '@/utils/request'
 import CustomerSelector from '@/components/Selector/CustomerSelector.vue'
-import ProductCodeGenDialog from '@/components/ProductCodeGenDialog/index.vue'
+import ProductDraftDialog from '@/components/ProductDraftDialog/index.vue'
+import { clearProductRow, fillProductDraftRow, type ProductDraftPayload } from '@/composables/productDraftRow'
 import AttachmentUpload from '@/components/attachment/AttachmentUpload.vue'
 import AttachmentManager from '@/components/attachment/AttachmentManager.vue'
 import { attachmentRefApi } from '@/api/system/attachmentRef'
@@ -257,7 +260,6 @@ import {
   type AttachmentSaveResult,
 } from '@/composables/useAttachmentSession'
 import { useAttachmentDraftInstance } from '@/composables/useAttachmentRefs'
-import type { ProductCodeResult } from '@/composables/useProductCode'
 
 defineOptions({ name: 'SampleForm' })
 
@@ -628,20 +630,11 @@ function openCodeGen() {
   codeGenVisible.value = true
 }
 
-function onCodeGenConfirm(payload: { params: ProductCodeResult; productName: string }) {
-  const p = payload.params
-  form.product = {
-    productId: undefined,
-    productCode: p.productCode,
-    productName: payload.productName || p.productCode,
-    quantity: form.product.quantity || 1,
-    unit: form.product.unit || 'PCS',
-    serialNo: p.serialNo,
-    panelType: p.panelType,
-    panelFeature: p.panelFeature,
-    circuitType: p.circuitType,
-    circuitFeature: p.circuitFeature,
-  }
+function onProductDraftConfirm(payload: ProductDraftPayload) {
+  const quantity = form.product.quantity || 1
+  clearProductRow(form.product)
+  fillProductDraftRow(form.product, payload)
+  form.product.quantity = quantity
   productIsNew.value = true
   productOptions.value = []
 }

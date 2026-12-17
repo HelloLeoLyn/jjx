@@ -54,7 +54,7 @@ vi.mock('@/components/attachment/AttachmentManager.vue', () => ({
 vi.mock('@/components/attachment/AttachmentUpload.vue', () => ({
   default: { name: 'AttachmentUpload', template: '<div />' },
 }))
-vi.mock('../QuotationCodeGenDialog.vue', () => ({
+vi.mock('@/components/ProductDraftDialog/index.vue', () => ({
   default: { name: 'QuotationCodeGenDialog', template: '<div />' },
 }))
 vi.mock('@/api/sales/quotation', () => ({ quotationApi: { getExchangeRate: vi.fn() } }))

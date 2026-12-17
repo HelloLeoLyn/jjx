@@ -1,4 +1,4 @@
-package com.jjx.sales.domain.entity;
+ackage com.jjx.sales.domain.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -30,6 +30,11 @@ public class SalesQuotationItem {
 
     /** 产品名称 */
     private String productName;
+
+    /** 行内新建产品的完整草稿（非表字段；保存时复用产品管理新增入口建档，dev-20261216-035） */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    @jakarta.validation.Valid
+    private com.jjx.product.domain.dto.ProductDTO productDraft;
 
     /** 按键数量 */
     private Integer keyCount;

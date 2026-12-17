@@ -144,7 +144,7 @@
         style="width: 100%; margin-bottom: 10px"
       >
         <el-table-column label="序号" type="index" width="60" align="center" />
-        <el-table-column label="产品编码" prop="productCode" width="170">
+        <el-table-column label="产品编码" prop="productCode" width="220">
           <template #default="scope">
             <el-form-item
               class="detail-validation"
@@ -153,40 +153,16 @@
               :data-validation-target="fieldKey(scope.row, 'productCode')"
               :error="errorFor(fieldKey(scope.row, 'productCode'))"
             >
-              <el-select
-                v-model="scope.row.productCode"
-                placeholder="选择已有产品"
-                filterable
-                default-first-option
-                :loading="productLoading"
+              <ProductSelector
+                :model-value="scope.row.productCode"
+                value-type="productCode"
+                :customer-id="formData.customerId"
+                status-scope="active"
                 :disabled="!formData.customerId"
-                style="width: 100%"
-                @change="handleProductChange(scope.row)"
-                @focus="handleProductFocus()"
-              >
-                <el-option
-                  v-for="item in productOptions"
-                  :key="item.productCode"
-                  :label="item.productCode"
-                  :value="item.productCode"
-                />
-              </el-select>
-            </el-form-item>
-          </template>
-        </el-table-column>
-        <el-table-column label="产品名称" prop="productName" width="180">
-          <template #default="scope">
-            <el-form-item
-              class="detail-validation"
-              label-width="0"
-              tabindex="-1"
-              :data-validation-target="fieldKey(scope.row, 'productName')"
-              :error="errorFor(fieldKey(scope.row, 'productName'))"
-            >
-              <el-input
-                v-model="scope.row.productName"
-                placeholder="产品名称"
-                :readonly="isStandardProduct(scope.row)"
+                placeholder="请先选择客户，再搜索该客户的产品"
+                :min-keyword-length="1"
+                class="borderless-input"
+                @change="(val: any, product: any) => handleProductChange(scope.row, val, product)"
               />
             </el-form-item>
           </template>
@@ -261,8 +237,8 @@
             ><el-button type="primary" @click="addItem" size="small" text>添加明细</el-button>
           </template>
           <template #default="scope">
-            <el-button link type="primary" size="small" @click="openCodeGen(scope.row)"
-              >新建</el-button
+            <el-button link type="primary" size="small" @click="openNewProduct(scope.row)"
+              >新建产品</el-button
             >
             <el-button
               link
@@ -406,13 +382,16 @@
       </div>
     </template>
 
-    <!-- 行内新建产品编码生成弹窗 -->
-    <QuotationCodeGenDialog
-      v-model="codeGenVisible"
-      :customer-short="qShortName"
-      :init-state="codeGenInitState"
-      :used-serials="usedSerialsForCodeGen"
-      @confirm="onCodeGenConfirm"
+    <!-- 行内新建产品：与销售订单共用同一个完整产品草稿弹窗 -->
+    <ProductDraftDialog
+      v-model="productDraftVisible"
+      title="新建报价产品"
+      :customer-id="formData.customerId"
+      :customer-short="productCustomerShort"
+      :initial-draft="productInitialDraft"
+      :serial-requests="productSerialRequests"
+      :serial-index="productSerialIndex"
+      @confirm="confirmNewProduct"
     />
 
     <!-- 明细行上传附件（S5 dev-20261013-043：附件挂本单 + 记该行产品编码，不建产品档案） -->
@@ -447,17 +426,23 @@ import { firstFieldErrorMessage, toastOffset } from '@/utils/formFeedback'
 import type { FormInstance } from 'element-plus'
 import { formatCurrency } from '@/utils/format'
 import { quotationApi } from '@/api/sales/quotation'
-import { listProduct } from '@/api/product'
+import { customerApi } from '@/api/sales/customer'
 import CustomerSelector from '@/components/Selector/CustomerSelector.vue'
-import QuotationCodeGenDialog from './QuotationCodeGenDialog.vue'
+import ProductSelector from '@/components/Selector/ProductSelector.vue'
+import ProductDraftDialog from '@/components/ProductDraftDialog/index.vue'
 import AttachmentUpload from '@/components/attachment/AttachmentUpload.vue'
 import AttachmentManager from '@/components/attachment/AttachmentManager.vue'
 import { productOwnership, type AttachmentSession } from '@/composables/useAttachmentSession'
+import { duplicateOrderProduct } from '@/composables/productRowIdentity'
+import {
+  clearProductRow,
+  fillProductDraftRow,
+  type ProductDraftPayload,
+} from '@/composables/productDraftRow'
 import {
   useQuotationValidation,
   type QuotationValidationIssue,
 } from '../composables/useQuotationValidation'
-import type { ProductCodeState, ProductCodeResult } from '@/composables/useProductCode'
 
 const props = defineProps<{
   modelValue: boolean
@@ -482,16 +467,15 @@ const emit = defineEmits<{
 
 const visible = ref(false)
 const formRef = ref<FormInstance>()
-const productLoading = ref(false)
-const productOptions = ref<Array<{ productId: number; productCode: string; productName: string }>>(
-  []
-)
 
-// 行内编码生成
-const codeGenVisible = ref(false)
-const codeGenRow = ref<any>(null)
-const codeGenInitState = ref<Partial<ProductCodeState>>({})
-const qShortName = ref('')
+// 行内新建产品：与销售订单共用 ProductDraftDialog 统一组件
+const productDraftVisible = ref(false)
+const productDraftRow = ref<any>(null)
+const productEntryIndex = ref(-1)
+const productCustomerShort = ref('')
+const productInitialDraft = ref<any>()
+let productEntryCustomerId: number | undefined
+let productEntryRequest = 0
 /** 当前生效客户 ID：区分「换客户」与「同一客户重选」（dev-20261020-005） */
 const activeCustomerId = ref<number | null>(null)
 /** 交期天数：由 预计交期 − 报价日期 推算（唯一真源是日期，dev-20261028-016） */
@@ -506,15 +490,19 @@ function deliveryDaysOf(row: any): number | null {
   return days > 0 ? days : null
 }
 
-/** 本单已占用的流水号（排除当前编辑行自身；新增行 codeGenRow 为 null 时取全部） */
-const usedSerialsForCodeGen = computed(() => {
-  const current = codeGenRow.value
-  return (props.formData.items || [])
-    .filter((item: any) => item !== current)
-    .map((item: any) => item.serialNo)
-    .filter((s: any) => s && String(s).trim())
-    .map((s: any) => String(s).trim().padStart(3, '0'))
-})
+/** 与订单同一口径：本单所有待建档产品一起取预览号，避免同单新建产品撞号 */
+const productDraftRows = computed(() =>
+  (props.formData.items || []).filter(
+    (row: any, index: number) =>
+      index === productEntryIndex.value || (!row.productId && row.productDraft)
+  )
+)
+const productSerialRequests = computed(() =>
+  productDraftRows.value.map((row: any) => row.serialNo)
+)
+const productSerialIndex = computed(() =>
+  productDraftRows.value.indexOf((props.formData.items || [])[productEntryIndex.value])
+)
 
 // 明细行「上传附件」（S5 dev-20261013-043）
 const rowAttachVisible = ref(false)
@@ -612,6 +600,9 @@ watch(
     resetValidation()
     formRef.value?.clearValidate()
     visible.value = val
+    productDraftVisible.value = false
+    productDraftRow.value = null
+    productEntryIndex.value = -1
     // 打开/切换单据时同步客户身份快照：编辑回填是程序赋值，不触发 change，不覆盖单据自带联系人
     if (val) {
       activeCustomerId.value = props.formData.customerId ? Number(props.formData.customerId) : null
@@ -635,22 +626,18 @@ const onCustomerChange = (val: any, customer: any) => {
   const customerChanged = activeCustomerId.value !== nextCustomerId
   if (customer) {
     props.formData.customerName = customer.customerName
-    qShortName.value = (customer.customerShortName || '').substring(0, 3)
   } else {
     props.formData.customerName = ''
-    qShortName.value = ''
   }
   if (customerChanged) {
     props.formData.contactPerson = nextCustomerId ? customer?.contactPerson || '' : ''
     props.formData.contactPhone = nextCustomerId ? customer?.contactPhone || '' : ''
   }
   activeCustomerId.value = nextCustomerId
-  productOptions.value = []
-  props.formData.items.forEach((item: any) => {
-    item.productId = undefined
-    item.productCode = ''
-    item.productName = ''
-  })
+  productDraftVisible.value = false
+  productDraftRow.value = null
+  productEntryIndex.value = -1
+  props.formData.items.forEach((item: any) => clearProductRow(item))
 }
 
 // 2026-09-10 按 Leo 要求：汇率不做任何兜底——取不到就清空并明确提示，由用户手工填写
@@ -673,57 +660,69 @@ const handleCurrencyChange = async (val: string) => {
 }
 
 // ============================================================
-// 行内新建产品：两种报价类型共用编码生成器
+// 行内新建产品：与销售订单共用同一套完整产品草稿弹窗
 // ============================================================
-const openCodeGen = (row: any) => {
-  if (!qShortName.value) {
-    ElMessage.warning('请先选择客户')
+const openNewProduct = async (row: any) => {
+  const customerId = props.formData.customerId
+  if (!customerId) {
+    ElMessage.warning('请先选择客户，再新建产品')
     return
   }
-  codeGenRow.value = row
-  // 新建产品始终从空参数开始；确认前不改原行，取消即可保留原产品。
-  codeGenInitState.value = {}
-  codeGenVisible.value = true
+  const request = ++productEntryRequest
+  productDraftRow.value = null
+  productDraftVisible.value = false
+  try {
+    const res: any = await customerApi.getCustomer(customerId)
+    if (
+      request !== productEntryRequest ||
+      customerId !== props.formData.customerId ||
+      !(props.formData.items || []).includes(row)
+    )
+      return
+    const short = res.data?.customerShortName?.trim()
+    if (!short) {
+      ElMessage.warning('请先在客户档案填写客户简称')
+      return
+    }
+    productCustomerShort.value = short
+    productEntryCustomerId = customerId
+    productDraftRow.value = row
+    productEntryIndex.value = props.formData.items.indexOf(row)
+    productInitialDraft.value = row.productId ? undefined : row.productDraft
+    productDraftVisible.value = true
+  } catch {
+    ElMessage.error('读取客户简称失败，请重试')
+  }
 }
 
-const onCodeGenConfirm = (params: ProductCodeResult) => {
-  if (codeGenRow.value) {
-    // 确认新建后替换产品身份，名称必须重新填写，避免沿用旧产品名称。
-    const row = codeGenRow.value
-    row.productCode = params.productCode
-    // 编码变了 → 清掉旧 productId，提交时后端按新编码重新建档（2026-09-02）
-    row.productId = undefined
-    row.productName = ''
-    row.serialNo = params.serialNo
-    row.panelType = params.panelType
-    row.panelFeature = params.panelFeature
-    row.circuitType = params.circuitType
-    row.circuitFeature = params.circuitFeature
-  } else {
-    // 新增行：回填编码；产品名称不默认编码（2026-09-02：必填，由销售在表格填写）
-    props.formData.items.push({
-      productId: undefined,
-      productCode: params.productCode,
-      productName: '',
-      quantity: 1,
-      unitPrice: 0,
-      amount: 0,
-      unit: 'PCS',
-      // 编码参数随报价提交，供后端建档使用
-      serialNo: params.serialNo,
-      panelType: params.panelType,
-      panelFeature: params.panelFeature,
-      circuitType: params.circuitType,
-      circuitFeature: params.circuitFeature,
-    })
+const confirmNewProduct = (params: ProductDraftPayload) => {
+  const row = productDraftRow.value
+  if (
+    !row ||
+    productEntryCustomerId !== props.formData.customerId ||
+    !(props.formData.items || []).includes(row)
+  ) {
+    productDraftRow.value = null
+    productEntryIndex.value = -1
+    productDraftVisible.value = false
+    return
   }
+  if (duplicateOrderProduct(props.formData.items, { productCode: params.productCode }, row)) {
+    ElMessage.warning(`产品[${params.productCode}]已在报价单中，同一产品只保留一行`)
+    return
+  }
+  clearProductRow(row)
+  fillProductDraftRow(row, params)
   calculateTotalAmount()
-  ElMessage.success(`编码已生成：${params.productCode}`)
+  productDraftRow.value = null
+  productEntryIndex.value = -1
+  productDraftVisible.value = false
+  ElMessage.success(`产品已回填：${params.productCode}`)
 }
 
 const openRowAttachment = (row: any) => {
   if (!row.productCode) {
-    ElMessage.warning('请先生成产品编码')
+    ElMessage.warning('请先选择产品')
     return
   }
   rowAttachProductCode.value = row.productCode
@@ -731,55 +730,24 @@ const openRowAttachment = (row: any) => {
 }
 
 // ============================================================
-// 已有产品选择（按客户过滤）
+// 已有产品选择（按客户远程搜索，与销售订单同一口径）
 // ============================================================
-const handleProductChange = (item: any) => {
-  const selectedProduct = productOptions.value.find(
-    (product) => product.productCode === item.productCode
-  )
-  if (selectedProduct) {
-    item.productName = selectedProduct.productName
-    item.productId = selectedProduct.productId
-    item.serialNo = undefined
-    item.panelType = undefined
-    item.panelFeature = undefined
-    item.circuitType = undefined
-    item.circuitFeature = undefined
-  } else if (item.productCode) {
-    item.productId = undefined
-    if (!item.productName || item.productName.startsWith('产品_')) {
-      item.productName = ''
-    }
+const handleProductChange = (item: any, _val?: any, product?: any) => {
+  if (product && duplicateOrderProduct(props.formData.items, product, item)) {
+    ElMessage.warning(`产品[${product.productCode}]已在报价单中，同一产品只保留一行`)
+    return
   }
-}
-
-const handleProductFocus = async () => {
-  if (productOptions.value.length === 0) {
-    productLoading.value = true
-    try {
-      const res = await listProduct({
-        pageNum: 1,
-        pageSize: 50,
-        customerId: props.formData.customerId,
-      } as any)
-      const data = (res?.data as any)?.records || res?.data || []
-      productOptions.value = data.map((p: any) => ({
-        productId: p.productId,
-        productCode: p.productCode,
-        productName: p.productName,
-      }))
-    } catch {
-      productOptions.value = []
-    } finally {
-      productLoading.value = false
-    }
+  clearProductRow(item)
+  if (product?.productId) {
+    item.productId = product.productId
+    item.productCode = product.productCode
+    item.productName = product.productName
+    item.customerMaterialNo = product.customerMaterialNo || ''
+    item.specification = product.specJson || product.specification || ''
+    item.unit = item.unit || 'PCS'
   }
+  calculateItemAmount(item)
 }
-
-const isStandardProduct = (item: any) => {
-  return !!item.productId
-}
-
 const addItem = () => {
   props.formData.items.push({
     productId: undefined,
