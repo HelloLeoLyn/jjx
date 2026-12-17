@@ -255,6 +255,93 @@ class ManufacturingRequirementNettingTest {
         assertTrue(error.getMessage().contains("未处于已批准状态"), error.getMessage());
     }
 
+    @Test
+    void semiStockCoversDemandWithoutExpandingLowerRaw() {
+        line(10L, 200L, "PCS", "1", "1", "0", "make", 20L);
+        material(200L, "PCS", "0");
+        material(300L, "PCS", "0");
+        stock(200L, "300", "0");
+        boms.put(20L, bom(20L, null, "MATERIAL", 200L, 3, "B20"));
+        lines.put(20L, List.of(line(201L, 20L, 300L, "PCS", "1", "2", "0", "buy", null)));
+
+        RequirementSummaryVO summary = preview("300");
+
+        RequirementLineVO semi = line(summary, 200L);
+        assertEquals("0/1", semi.getGapQtyExact());
+        assertEquals("0/1", semi.getMakeGapQtyExact());
+        assertEquals(0, semi.getAllocatedStock().compareTo(new BigDecimal("300")));
+        assertEquals(0, semi.getLossAppliedQtyApprox().compareTo(new BigDecimal("300")));
+        assertTrue(summary.getLines().stream().noneMatch(l -> Long.valueOf(300L).equals(l.getMaterialId())),
+                "半成品库存已覆盖的数量不能再展开下层原料");
+    }
+
+    @Test
+    void semiGapOnlyExpandsLowerRawAndAvoidsDoubleCount() {
+        line(10L, 200L, "PCS", "1", "1", "0", "make", 20L);
+        material(200L, "PCS", "0");
+        material(300L, "PCS", "0");
+        stock(200L, "140", "0");
+        boms.put(20L, bom(20L, null, "MATERIAL", 200L, 3, "B20"));
+        lines.put(20L, List.of(line(201L, 20L, 300L, "PCS", "1", "2", "0", "buy", null)));
+
+        RequirementSummaryVO summary = preview("300");
+
+        RequirementLineVO semi = line(summary, 200L);
+        assertEquals(0, semi.getLossAppliedQtyApprox().compareTo(new BigDecimal("300")));
+        assertEquals(0, semi.getAllocatedStock().compareTo(new BigDecimal("140")));
+        assertEquals(0, semi.getGapQtyApprox().compareTo(new BigDecimal("160")));
+        assertEquals(0, semi.getMakeGapQtyApprox().compareTo(new BigDecimal("160")));
+        assertEquals(0, semi.getPurchaseGapQtyApprox().compareTo(BigDecimal.ZERO));
+        // 仅 160 件缺口展开，每件 2 个原料 => 320；不能按 300 件展开成 600。
+        RequirementLineVO raw = line(summary, 300L);
+        assertEquals(0, raw.getLossAppliedQtyApprox().compareTo(new BigDecimal("320")));
+        assertEquals(0, raw.getGapQtyApprox().compareTo(new BigDecimal("320")));
+    }
+
+    @Test
+    void semiProductionAndPurchaseSupplyReduceExpandedLowerRaw() {
+        line(10L, 200L, "PCS", "1", "1", "0", "make", 20L);
+        material(200L, "PCS", "0");
+        material(300L, "PCS", "0");
+        stock(200L, "100", "0");
+        productionSupply.put(200L, new BigDecimal("50"));
+        purchaseSupply.put(200L, new BigDecimal("30"));
+        boms.put(20L, bom(20L, null, "MATERIAL", 200L, 3, "B20"));
+        lines.put(20L, List.of(line(201L, 20L, 300L, "PCS", "1", "2", "0", "buy", null)));
+
+        RequirementSummaryVO summary = preview("300");
+
+        RequirementLineVO semi = line(summary, 200L);
+        assertEquals(0, semi.getProductionSupply().compareTo(new BigDecimal("50")));
+        assertEquals(0, semi.getPurchaseSupply().compareTo(new BigDecimal("30")));
+        assertEquals(0, semi.getAllocatedProduction().compareTo(new BigDecimal("50")));
+        assertEquals(0, semi.getAllocatedPurchase().compareTo(new BigDecimal("30")));
+        assertEquals(0, semi.getGapQtyApprox().compareTo(new BigDecimal("120")));
+        assertEquals(0, semi.getMakeGapQtyApprox().compareTo(new BigDecimal("120")));
+        assertEquals(0, line(summary, 300L).getGapQtyApprox().compareTo(new BigDecimal("240")));
+    }
+
+    @Test
+    void semiDemandUnitConversionIsAppliedBeforeNettingAndLowerExpansion() {
+        line(10L, 200L, "M", "1", "10", "0", "make", 20L);
+        lines.get(10L).get(0).setUnitFactor(new BigDecimal("0.195"));
+        lines.get(10L).get(0).setUnitFactorBasis("档案宽度195mm");
+        lines.get(10L).get(0).setUnitFactorSource("test");
+        material(200L, "M2", "0");
+        material(300L, "M2", "0");
+        stock(200L, "1", "0");
+        boms.put(20L, bom(20L, null, "MATERIAL", 200L, 3, "B20"));
+        lines.put(20L, List.of(line(201L, 20L, 300L, "M2", "1", "1", "0", "buy", null)));
+
+        RequirementSummaryVO summary = preview("1");
+
+        RequirementLineVO semi = line(summary, 200L);
+        assertEquals("M2", semi.getStockUnit());
+        assertEquals(0, semi.getLossAppliedQtyApprox().compareTo(new BigDecimal("1.95")));
+        assertEquals(0, semi.getGapQtyApprox().compareTo(new BigDecimal("0.95")));
+        assertEquals(0, line(summary, 300L).getGapQtyApprox().compareTo(new BigDecimal("0.95")));
+    }
+
     private RequirementSummaryVO preview(String qty) {
         RequirementPreviewRequest request = new RequirementPreviewRequest();
         request.setProductId(1L);

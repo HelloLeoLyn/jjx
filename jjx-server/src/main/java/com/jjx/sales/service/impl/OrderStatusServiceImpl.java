@@ -6,11 +6,21 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.event.EventPublisher;
 import com.jjx.framework.common.RedisSequenceService;
+import com.jjx.inventory.domain.InventoryMaterial;
+import com.jjx.inventory.domain.InventoryMaterialCategory;
+import com.jjx.inventory.mapper.InventoryMaterialCategoryMapper;
+import com.jjx.inventory.mapper.InventoryMaterialMapper;
+import com.jjx.inventory.util.MaterialClassification;
 import com.jjx.production.domain.dto.ProductionOrderCreateDTO;
 import com.jjx.production.domain.dto.ProductionOrderQueryDTO;
+import com.jjx.production.domain.dto.RequirementPreviewRequest;
+import com.jjx.production.domain.vo.ProductRequirementVO;
 import com.jjx.production.domain.vo.ProductionOrderVO;
+import com.jjx.production.domain.vo.RequirementLineVO;
+import com.jjx.production.domain.vo.RequirementSummaryVO;
 import com.jjx.production.query.ProductionPlanPendingQuery;
 import com.jjx.production.query.ProductionPlanResourceQuery;
+import com.jjx.production.service.ManufacturingRequirementService;
 import com.jjx.production.service.PlanResourceStatusResolver;
 import com.jjx.production.enums.PlanKitStatusEnum;
 import com.jjx.production.enums.PlanReserveStatusEnum;
@@ -67,6 +77,8 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -97,6 +109,10 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     private final ReviewFlowService reviewFlowService;
     private final com.jjx.sales.confirmation.OrderConfirmationService orderConfirmationService;
     private final com.jjx.sales.confirmation.CustomerReceiptQuery customerReceiptQuery;
+    /** 015：排产前校验的成品/半成品/原料统一取制造需求试算快照，不另写库存算法。 */
+    private final ManufacturingRequirementService manufacturingRequirementService;
+    private final InventoryMaterialMapper inventoryMaterialMapper;
+    private final InventoryMaterialCategoryMapper inventoryMaterialCategoryMapper;
     /** 020：生成计划时核对最新已发布版本确认图与客户回签快照。 */
     private final com.jjx.sales.confirmation.OrderConfirmationImageService confirmationImages;
     /** 002：审核通过派工程任务（产品级 SPEC_PREP / 明细级 DRAWING），订单取消时失效未完成任务。 */
@@ -757,63 +773,50 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 .build());
 
         List<PlanCheckItemVO> warnings = new ArrayList<>();
-        Map<String, Object> kitPreview = null;
-        String kitPreviewError = null;
-        try {
-            kitPreview = inventoryAlertService.previewOrderShortage(orderId);
-        } catch (Exception e) {
-            kitPreviewError = message(e);
-            log.warn("订单{}排产前齐套预览失败: {}", orderId, kitPreviewError);
-        }
-        List<Map<String, Object>> productRows = kitPreview == null ? List.of()
-                : listOfMaps(kitPreview.get("productRows"));
-        List<Map<String, Object>> materialRows = kitPreview == null ? List.of()
-                : listOfMaps(kitPreview.get("materialRows"));
-        Map<String, Object> summary = kitPreview == null ? Map.of() : mapOf(kitPreview.get("summary"));
-        int shortageCount = intOf(summary.get("shortageCount"));
-        int noBomCount = intOf(summary.get("noBomCount"));
-        boolean kitOk = kitPreview != null && shortageCount == 0;
-        String kitMessage = kitPreview == null ? "本单齐套检查失败：" + kitPreviewError
-                : (kitOk ? "本单齐套" : "本单缺料 " + shortageCount + " 种物料" + (noBomCount > 0 ? "，无BOM产品 " + noBomCount + " 个" : ""));
+        // 015：成品、半成品、原料和本单齐套统一读取同一份制造需求试算结果，避免两套净算数字互相矛盾。
+        PlanRequirementSnapshot requirement = buildPlanRequirementSnapshot(order, products);
+        boolean calculationOk = requirement.errors().isEmpty();
+
+        int warningShortageCount = requirement.shortageCount();
+        boolean kitOk = calculationOk && warningShortageCount == 0;
+        String kitMessage = !calculationOk
+                ? "本单齐套检查失败：" + String.join("；", requirement.errors())
+                : (kitOk ? "本单齐套"
+                    : "本单缺料 " + warningShortageCount + " 种物料"
+                        + (requirement.noBomCount() > 0 ? "，无BOM产品 " + requirement.noBomCount() + " 个" : ""));
         warnings.add(PlanCheckItemVO.builder()
                 .code("ORDER_KIT").label("本单齐套").passed(kitOk).message(kitMessage).build());
 
-        List<String> needProduce = new ArrayList<>();
-        for (Map<String, Object> row : productRows) {
-            if (toDecimal(row.get("needProduce")).compareTo(BigDecimal.ZERO) > 0) {
-                Object code = row.get("productCode");
-                needProduce.add(code == null ? String.valueOf(row.get("productId")) : String.valueOf(code));
-            }
-        }
-        boolean stockOk = kitPreview != null && needProduce.isEmpty();
-        String stockMessage = kitPreview == null ? "成品可用性预览失败：" + kitPreviewError
-                : (stockOk ? "成品现货可满足" : "成品现货不足，需生产：" + String.join("、", needProduce));
+        boolean stockOk = calculationOk && requirement.needProduceProducts().isEmpty();
+        String stockMessage = !calculationOk
+                ? "成品可用性预览失败：" + String.join("；", requirement.errors())
+                : (stockOk ? "成品现货可满足"
+                    : "成品现货不足，需生产：" + String.join("、", requirement.needProduceProducts()));
         warnings.add(PlanCheckItemVO.builder()
                 .code("FINISHED_STOCK").label("成品可用性").passed(stockOk).message(stockMessage).build());
 
-        List<String> shortageMaterials = new ArrayList<>();
-        for (Map<String, Object> row : materialRows) {
-            if ("shortage".equals(row.get("status"))) {
-                Object code = row.get("materialCode");
-                shortageMaterials.add(code == null ? String.valueOf(row.get("materialId")) : String.valueOf(code));
-            }
-        }
-        boolean materialOk = kitPreview != null && shortageMaterials.isEmpty();
-        String materialMessage = kitPreview == null ? "原料可用性预览失败：" + kitPreviewError
-                : (materialOk ? "原料库存可满足（含在途）" : "原料缺口 " + shortageMaterials.size() + " 种：" + String.join("、", shortageMaterials));
+        boolean semiOk = calculationOk && requirement.shortageSemis().isEmpty();
+        String semiMessage = !calculationOk
+                ? "半成品可用性预览失败：" + String.join("；", requirement.errors())
+                : (semiOk
+                    ? (requirement.semiRowCount() == 0
+                        ? "本单无半成品需求；原料需求按制造需求快照展开"
+                        : "半成品可用性可满足（库存足够部分已抵扣，缺口按制造BOM展开下层）")
+                    : "半成品缺口 " + requirement.shortageSemis().size() + " 种："
+                        + String.join("、", requirement.shortageSemis())
+                        + "；库存足够部分已抵扣，缺口按制造BOM展开下层原料");
+        warnings.add(PlanCheckItemVO.builder()
+                .code("SEMI_AVAILABILITY").label("半成品可用性").passed(semiOk).message(semiMessage).build());
+
+        boolean materialOk = calculationOk && requirement.shortageMaterials().isEmpty();
+        String materialMessage = !calculationOk
+                ? "原料可用性预览失败：" + String.join("；", requirement.errors())
+                : (materialOk ? "原料库存可满足（含在制/已批准采购）"
+                    : "原料缺口 " + requirement.shortageMaterials().size() + " 种："
+                        + String.join("、", requirement.shortageMaterials()));
         warnings.add(PlanCheckItemVO.builder()
                 .code("MATERIAL_AVAILABILITY").label("原料可用性").passed(materialOk).message(materialMessage).build());
 
-        Map<String, Object> stockPreview = null;
-        Map<String, Object> materialPreview = null;
-        if (kitPreview != null) {
-            stockPreview = new java.util.LinkedHashMap<>();
-            stockPreview.put("productRows", productRows);
-            stockPreview.put("needProduceProducts", needProduce);
-            materialPreview = new java.util.LinkedHashMap<>();
-            materialPreview.put("materialRows", materialRows);
-            materialPreview.put("shortageMaterials", shortageMaterials);
-        }
         boolean blocked = hardChecks.stream().anyMatch(item -> !item.isPassed());
         return PlanPrecheckVO.builder()
                 .orderId(orderId)
@@ -826,11 +829,284 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 .hardChecks(hardChecks)
                 .warnings(warnings)
                 .issues(versionCheck.getIssues())
-                .kitPreview(kitPreview)
-                .stockPreview(stockPreview)
-                .materialPreview(materialPreview)
+                .kitPreview(requirement.kitPreview())
+                .stockPreview(requirement.stockPreview())
+                .materialPreview(requirement.materialPreview())
+                .semiPreview(requirement.semiPreview())
                 .build();
     }
+
+    /**
+     * 015：按订单产品逐行调用制造需求试算（全仓可用、交货日期为需求日期），
+     * 由 RequirementSummaryVO/RequirementLineVO 统一生成成品、半成品、原料和齐套数据。
+     * 只读、不扣库存、不建工单；半成品库存覆盖的部分已由引擎净算，不会再展开下层原料。
+     */
+    private PlanRequirementSnapshot buildPlanRequirementSnapshot(SalesOrder order, List<SalesOrderProduct> products) {
+        List<Map<String, Object>> productRows = new ArrayList<>();
+        List<Map<String, Object>> materialRows = new ArrayList<>();
+        List<Map<String, Object>> semiRows = new ArrayList<>();
+        List<String> errors = new ArrayList<>();
+        List<String> needProduceProducts = new ArrayList<>();
+        List<String> shortageMaterials = new ArrayList<>();
+        List<String> shortageSemis = new ArrayList<>();
+        int shortageCount = 0;
+        int coveredCount = 0;
+        int stockCoveredCount = 0;
+        int noBomCount = 0;
+        LocalDate demandDate = order.getDeliveryDate() == null ? LocalDate.now()
+                : order.getDeliveryDate().toInstant().atZone(ZoneId.systemDefault()).toLocalDate();
+        for (SalesOrderProduct product : products == null ? List.<SalesOrderProduct>of() : products) {
+            if (product == null || product.getProductId() == null) {
+                continue;
+            }
+            String productCode = product.getProductCode() == null
+                    ? "ID:" + product.getProductId() : product.getProductCode();
+            int quantity = product.getQuantity() == null ? 0 : product.getQuantity();
+            if (quantity <= 0) {
+                errors.add("产品[" + productCode + "]需求数量必须大于0，无法试算");
+                continue;
+            }
+            RequirementPreviewRequest request = new RequirementPreviewRequest();
+            request.setProductId(product.getProductId());
+            request.setQuantity(BigDecimal.valueOf(quantity));
+            request.setDemandDate(demandDate);
+            // 默认全仓可用，与原有本单齐套口径一致；不按默认仓/指定仓拆算。
+            request.setWarehouseId(null);
+            RequirementSummaryVO summary;
+            try {
+                summary = manufacturingRequirementService.preview(request);
+                if (summary == null) {
+                    throw new IllegalStateException("制造需求试算未返回结果");
+                }
+            } catch (Exception e) {
+                String error = "产品[" + productCode + "]制造需求试算失败：" + message(e);
+                errors.add(error);
+                log.warn("订单{} {}", order.getOrderId(), error);
+                continue;
+            }
+            ProductRequirementVO productRequirement = summary.getProductRequirement();
+            BigDecimal available = productRequirement == null ? BigDecimal.ZERO
+                    : nullToZero(productRequirement.getAvailableForDemand());
+            BigDecimal needProduce = productRequirement == null ? BigDecimal.valueOf(quantity)
+                    : nullToZero(productRequirement.getProductionQtyApprox());
+            BigDecimal reserved = productRequirement == null ? BigDecimal.ZERO
+                    : nullToZero(productRequirement.getStockReserved());
+            Map<String, Object> productRow = new LinkedHashMap<>();
+            productRow.put("productId", product.getProductId());
+            productRow.put("productCode", product.getProductCode());
+            productRow.put("productName", product.getProductName());
+            productRow.put("orderQty", quantity);
+            productRow.put("productAvailable", available);
+            productRow.put("needProduce", needProduce);
+            productRow.put("reservedQty", reserved);
+            productRow.put("status", needProduce.signum() > 0 ? "to-produce" : "stock-covered");
+            productRows.add(productRow);
+            if (needProduce.signum() > 0) {
+                needProduceProducts.add(productCode);
+            } else {
+                stockCoveredCount++;
+            }
+
+            Map<Long, String> materialTypes = loadMaterialTypes(summary.getLines());
+            for (RequirementLineVO line : summary.getLines() == null ? List.<RequirementLineVO>of() : summary.getLines()) {
+                if (line == null || line.getMaterialId() == null) {
+                    continue;
+                }
+                String materialType = materialTypes.get(line.getMaterialId());
+                if (isSemiLine(line, materialType)) {
+                    Map<String, Object> row = semiRow(line, product, materialType);
+                    semiRows.add(row);
+                    if (nullToZero(line.getGapQtyApprox()).signum() > 0) {
+                        shortageSemis.add(semiShortageText(line));
+                        shortageCount++;
+                    }
+                } else {
+                    Map<String, Object> row = materialRow(line, product);
+                    materialRows.add(row);
+                    if ("shortage".equals(row.get("status"))) {
+                        shortageMaterials.add(line.getMaterialCode() == null
+                                ? "物料#" + line.getMaterialId() : line.getMaterialCode());
+                        shortageCount++;
+                    } else if ("covered".equals(row.get("status"))) {
+                        coveredCount++;
+                    }
+                }
+            }
+        }
+
+        List<Map<String, Object>> calculationIssues = new ArrayList<>();
+        for (String error : errors) {
+            Map<String, Object> issue = new LinkedHashMap<>();
+            issue.put("message", error);
+            calculationIssues.add(issue);
+        }
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("shortageCount", shortageCount);
+        summary.put("coveredCount", coveredCount);
+        summary.put("stockCoveredCount", stockCoveredCount);
+        summary.put("noBomCount", noBomCount);
+        Map<String, Object> kitPreview = new LinkedHashMap<>();
+        kitPreview.put("orderNo", order.getOrderNo());
+        kitPreview.put("productRows", productRows);
+        kitPreview.put("materialRows", materialRows);
+        kitPreview.put("semiRows", semiRows);
+        kitPreview.put("summary", summary);
+        kitPreview.put("calculationComplete", errors.isEmpty());
+        kitPreview.put("calculationIssues", calculationIssues);
+        kitPreview.put("source", "ManufacturingRequirement.preview");
+        Map<String, Object> stockPreview = new LinkedHashMap<>();
+        stockPreview.put("productRows", productRows);
+        stockPreview.put("needProduceProducts", needProduceProducts);
+        Map<String, Object> materialPreview = new LinkedHashMap<>();
+        materialPreview.put("materialRows", materialRows);
+        materialPreview.put("shortageMaterials", shortageMaterials);
+        Map<String, Object> semiPreview = new LinkedHashMap<>();
+        semiPreview.put("source", "ManufacturingRequirement.preview");
+        semiPreview.put("warehouseScope", "ALL");
+        semiPreview.put("demandDate", demandDate.toString());
+        semiPreview.put("semiRows", semiRows);
+        semiPreview.put("shortageCount", shortageSemis.size());
+        semiPreview.put("shortageSemis", shortageSemis);
+        semiPreview.put("errors", errors);
+        return new PlanRequirementSnapshot(kitPreview, stockPreview, materialPreview, semiPreview,
+                errors, needProduceProducts, shortageMaterials, shortageSemis,
+                shortageCount, semiRows.size(), noBomCount);
+    }
+
+    private Map<Long, String> loadMaterialTypes(List<RequirementLineVO> lines) {
+        if (lines == null || lines.isEmpty()) {
+            return Map.of();
+        }
+        Set<Long> materialIds = new LinkedHashSet<>();
+        for (RequirementLineVO line : lines) {
+            if (line != null && line.getMaterialId() != null) {
+                materialIds.add(line.getMaterialId());
+            }
+        }
+        if (materialIds.isEmpty()) {
+            return Map.of();
+        }
+        List<InventoryMaterial> materials = inventoryMaterialMapper.selectBatchIds(materialIds);
+        if (materials == null || materials.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, Long> categoryByMaterial = new HashMap<>();
+        Set<Long> categoryIds = new LinkedHashSet<>();
+        for (InventoryMaterial material : materials) {
+            if (material == null || material.getMaterialId() == null || material.getCategoryId() == null) {
+                continue;
+            }
+            categoryByMaterial.put(material.getMaterialId(), material.getCategoryId());
+            categoryIds.add(material.getCategoryId());
+        }
+        if (categoryIds.isEmpty()) {
+            return Map.of();
+        }
+        List<InventoryMaterialCategory> categories = inventoryMaterialCategoryMapper.selectBatchIds(categoryIds);
+        Map<Long, String> typeByCategory = new HashMap<>();
+        if (categories != null) {
+            for (InventoryMaterialCategory category : categories) {
+                if (category == null || category.getCategoryId() == null) {
+                    continue;
+                }
+                String type = MaterialClassification.materialTypeOf(
+                        Map.<String, Object>of("category_path", category.getCategoryPath() == null
+                                ? "" : category.getCategoryPath()));
+                if (type != null) {
+                    typeByCategory.put(category.getCategoryId(), type);
+                }
+            }
+        }
+        Map<Long, String> result = new HashMap<>();
+        for (Map.Entry<Long, Long> entry : categoryByMaterial.entrySet()) {
+            String type = typeByCategory.get(entry.getValue());
+            if (type != null) {
+                result.put(entry.getKey(), type);
+            }
+        }
+        return result;
+    }
+
+    /** 半成品身份：SEMI 分类，或存在 MATERIAL 产出的制造 BOM，或 BOM 自制行（make）。 */
+    private static boolean isSemiLine(RequirementLineVO line, String materialType) {
+        return "S".equals(materialType)
+                || Boolean.TRUE.equals(line.getMaterialProductionAdapterApplied())
+                || Boolean.TRUE.equals(line.getMake());
+    }
+
+    private static Map<String, Object> materialRow(RequirementLineVO line, SalesOrderProduct product) {
+        BigDecimal demand = nullToZero(line.getLossAppliedQtyApprox());
+        BigDecimal available = nullToZero(line.getAvailableForDemand());
+        BigDecimal gap = nullToZero(line.getGapQtyApprox());
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("productId", product.getProductId());
+        row.put("productCode", product.getProductCode());
+        row.put("materialId", line.getMaterialId());
+        row.put("materialCode", line.getMaterialCode());
+        row.put("materialName", line.getMaterialName());
+        row.put("demand", demand);
+        row.put("unit", line.getStockUnit());
+        row.put("available", available);
+        row.put("inTransit", nullToZero(line.getPurchaseSupply()));
+        row.put("productionSupply", nullToZero(line.getProductionSupply()));
+        row.put("purchaseSupply", nullToZero(line.getPurchaseSupply()));
+        row.put("allocatedStock", nullToZero(line.getAllocatedStock()));
+        row.put("allocatedProduction", nullToZero(line.getAllocatedProduction()));
+        row.put("allocatedPurchase", nullToZero(line.getAllocatedPurchase()));
+        row.put("actualGap", gap);
+        row.put("status", gap.signum() > 0 ? "shortage"
+                : (available.compareTo(demand) < 0 ? "covered" : "ok"));
+        return row;
+    }
+
+    private static Map<String, Object> semiRow(RequirementLineVO line, SalesOrderProduct product,
+                                                String materialType) {
+        BigDecimal gap = nullToZero(line.getGapQtyApprox());
+        BigDecimal makeGap = nullToZero(line.getMakeGapQtyApprox());
+        BigDecimal purchaseGap = nullToZero(line.getPurchaseGapQtyApprox());
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("productId", product.getProductId());
+        row.put("productCode", product.getProductCode());
+        row.put("productName", product.getProductName());
+        row.put("materialId", line.getMaterialId());
+        row.put("materialCode", line.getMaterialCode());
+        row.put("materialName", line.getMaterialName());
+        row.put("unit", line.getStockUnit());
+        row.put("demandQty", nullToZero(line.getLossAppliedQtyApprox()));
+        row.put("stockAvailable", nullToZero(line.getAvailableForDemand()));
+        row.put("stockReserved", nullToZero(line.getStockReserved()));
+        row.put("productionSupply", nullToZero(line.getProductionSupply()));
+        row.put("purchaseSupply", nullToZero(line.getPurchaseSupply()));
+        row.put("plannedPurchaseSupply", nullToZero(line.getPlannedPurchaseSupply()));
+        row.put("allocatedStock", nullToZero(line.getAllocatedStock()));
+        row.put("allocatedProduction", nullToZero(line.getAllocatedProduction()));
+        row.put("allocatedPurchase", nullToZero(line.getAllocatedPurchase()));
+        row.put("gapQty", gap);
+        row.put("makeGapQty", makeGap);
+        row.put("purchaseGapQty", purchaseGap);
+        row.put("needProduce", makeGap.signum() > 0);
+        row.put("needPurchase", purchaseGap.signum() > 0);
+        row.put("materialProduction", Boolean.TRUE.equals(line.getMaterialProductionAdapterApplied()));
+        row.put("materialType", materialType);
+        return row;
+    }
+
+    private static String semiShortageText(RequirementLineVO line) {
+        String code = line.getMaterialCode() == null ? "物料#" + line.getMaterialId() : line.getMaterialCode();
+        String unit = line.getStockUnit() == null ? "" : line.getStockUnit();
+        return code + "（缺口 " + nullToZero(line.getGapQtyApprox()).stripTrailingZeros().toPlainString()
+                + unit + "）";
+    }
+
+    private static BigDecimal nullToZero(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
+    private record PlanRequirementSnapshot(Map<String, Object> kitPreview, Map<String, Object> stockPreview,
+                                            Map<String, Object> materialPreview, Map<String, Object> semiPreview,
+                                            List<String> errors, List<String> needProduceProducts,
+                                            List<String> shortageMaterials, List<String> shortageSemis,
+                                            int shortageCount, int semiRowCount, int noBomCount) {}
 
     @Override
     @Transactional(rollbackFor = Exception.class)

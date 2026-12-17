@@ -8,6 +8,10 @@ import com.jjx.event.EventPublisher;
 import com.jjx.engineering.domain.entity.EngineeringBom;
 import com.jjx.engineering.domain.entity.EngineeringRouting;
 import com.jjx.framework.common.RedisSequenceService;
+import com.jjx.inventory.domain.InventoryMaterial;
+import com.jjx.inventory.domain.InventoryMaterialCategory;
+import com.jjx.inventory.mapper.InventoryMaterialCategoryMapper;
+import com.jjx.inventory.mapper.InventoryMaterialMapper;
 import com.jjx.inventory.service.InventoryAlertService;
 import com.jjx.inventory.service.OrderMaterialReserveService;
 import com.jjx.inventory.service.OrderStockReserveService;
@@ -17,6 +21,11 @@ import com.jjx.product.mapper.EngineeringRoutingMapper;
 import com.jjx.product.mapper.ProductMapper;
 import com.jjx.product.mapper.ProductWorkSpecVersionMapper;
 import com.jjx.product.service.WorkSpecBindingService;
+import com.jjx.production.domain.dto.RequirementPreviewRequest;
+import com.jjx.production.domain.vo.ProductRequirementVO;
+import com.jjx.production.domain.vo.RequirementLineVO;
+import com.jjx.production.domain.vo.RequirementSummaryVO;
+import com.jjx.production.service.ManufacturingRequirementService;
 import com.jjx.production.query.ProductionPlanPendingQuery;
 import com.jjx.production.query.ProductionPlanResourceQuery;
 import com.jjx.production.service.ProductionOrderService;
@@ -36,13 +45,17 @@ import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -65,6 +78,9 @@ class ProductionPlanUnifiedEntryTest {
     @Mock ProductWorkSpecVersionMapper versions;
     @Mock EventPublisher eventPublisher;
     @Mock InventoryAlertService inventoryAlertService;
+    @Mock ManufacturingRequirementService manufacturingRequirementService;
+    @Mock InventoryMaterialMapper inventoryMaterialMapper;
+    @Mock InventoryMaterialCategoryMapper inventoryMaterialCategoryMapper;
     @Mock OrderStockReserveService orderStockReserveService;
     @Mock OrderMaterialReserveService orderMaterialReserveService;
     @Mock CustomerReceiptQuery customerReceiptQuery;
@@ -84,6 +100,8 @@ class ProductionPlanUnifiedEntryTest {
         order.setOrderNo("SO-10");
         order.setCustomerName("客户甲");
         order.setOrderStatus(SalesOrderStatusEnum.CONFIRMED.getValue());
+        order.setDeliveryDate(Date.from(LocalDate.of(2026, 12, 20)
+                .atStartOfDay(ZoneId.systemDefault()).toInstant()));
         lenient().when(salesOrderMapper.selectById(10L)).thenReturn(order);
         lenient().when(salesOrderMapper.selectByIdForUpdate(10L)).thenReturn(order);
         lenient().when(customerReceiptQuery.existsForOrder(10L)).thenReturn(true);
@@ -98,6 +116,8 @@ class ProductionPlanUnifiedEntryTest {
         version.setVersionNo("V1.0");
         lenient().when(versions.selectLatestPublished(1L)).thenReturn(version);
         lenient().when(productionOrderService.countActivePlanBySalesOrderId(10L)).thenReturn(0L);
+        lenient().when(inventoryMaterialMapper.selectBatchIds(anyCollection())).thenReturn(List.of());
+        lenient().when(inventoryMaterialCategoryMapper.selectBatchIds(anyCollection())).thenReturn(List.of());
     }
 
     private SalesOrderProduct product(Long productId) {
@@ -118,40 +138,75 @@ class ProductionPlanUnifiedEntryTest {
         return row;
     }
 
-    private Map<String, Object> preview(int shortageCount) {
-        Map<String, Object> summary = new LinkedHashMap<>();
-        summary.put("shortageCount", shortageCount);
-        summary.put("coveredCount", 0);
-        summary.put("stockCoveredCount", 0);
-        summary.put("noBomCount", 0);
-        Map<String, Object> productRow = new LinkedHashMap<>();
-        productRow.put("productId", 1L);
-        productRow.put("productCode", "P-1");
-        productRow.put("productName", "产品1");
-        productRow.put("needProduce", BigDecimal.ONE);
-        productRow.put("status", "to-produce");
-        List<Map<String, Object>> materialRows = new ArrayList<>();
-        if (shortageCount > 0) {
-            Map<String, Object> materialRow = new LinkedHashMap<>();
-            materialRow.put("materialId", 1L);
-            materialRow.put("materialCode", "M-1");
-            materialRow.put("materialName", "原料1");
-            materialRow.put("status", "shortage");
-            materialRow.put("actualGap", BigDecimal.ONE);
-            materialRows.add(materialRow);
-        }
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("summary", summary);
-        result.put("productRows", List.of(productRow));
-        result.put("materialRows", materialRows);
-        result.put("calculationComplete", true);
-        return result;
+    private RequirementSummaryVO summary(BigDecimal needProduce, List<RequirementLineVO> lines) {
+        RequirementSummaryVO summary = new RequirementSummaryVO();
+        summary.setProductId(1L);
+        summary.setProductCode("P-1");
+        summary.setProductName("产品1");
+        summary.setProductUnit("PCS");
+        summary.setRequestedQuantity(BigDecimal.valueOf(2));
+        summary.setDemandDate(LocalDate.of(2026, 12, 20));
+        ProductRequirementVO requirement = new ProductRequirementVO();
+        requirement.setDemandQuantity(BigDecimal.valueOf(2));
+        requirement.setAvailableForDemand(BigDecimal.ZERO);
+        requirement.setProductionQtyApprox(needProduce);
+        requirement.setStockReserved(BigDecimal.ZERO);
+        summary.setProductRequirement(requirement);
+        summary.setLines(new ArrayList<>(lines));
+        return summary;
+    }
+
+    private RequirementLineVO semiLine(String code) {
+        RequirementLineVO line = new RequirementLineVO();
+        line.setMaterialId(200L);
+        line.setMaterialCode(code);
+        line.setMaterialName("半成品" + code);
+        line.setStockUnit("PCS");
+        line.setMake(true);
+        line.setMaterialProductionAdapterApplied(true);
+        line.setLossAppliedQtyApprox(new BigDecimal("300"));
+        line.setAvailableForDemand(new BigDecimal("140"));
+        line.setStockReserved(BigDecimal.ZERO);
+        line.setProductionSupply(new BigDecimal("50"));
+        line.setPurchaseSupply(new BigDecimal("30"));
+        line.setPlannedPurchaseSupply(BigDecimal.ZERO);
+        line.setAllocatedStock(new BigDecimal("140"));
+        line.setAllocatedProduction(new BigDecimal("50"));
+        line.setAllocatedPurchase(new BigDecimal("30"));
+        line.setGapQtyApprox(new BigDecimal("160"));
+        line.setMakeGapQtyApprox(new BigDecimal("160"));
+        line.setPurchaseGapQtyApprox(BigDecimal.ZERO);
+        return line;
+    }
+
+    private RequirementLineVO materialLine(Long materialId, String code, String gap) {
+        RequirementLineVO line = new RequirementLineVO();
+        line.setMaterialId(materialId);
+        line.setMaterialCode(code);
+        line.setMaterialName("原料" + code);
+        line.setStockUnit("PCS");
+        line.setMake(false);
+        line.setMaterialProductionAdapterApplied(false);
+        line.setLossAppliedQtyApprox(new BigDecimal("1"));
+        line.setAvailableForDemand(BigDecimal.ZERO);
+        line.setStockReserved(BigDecimal.ZERO);
+        line.setProductionSupply(BigDecimal.ZERO);
+        line.setPurchaseSupply(BigDecimal.ZERO);
+        line.setPlannedPurchaseSupply(BigDecimal.ZERO);
+        line.setAllocatedStock(BigDecimal.ZERO);
+        line.setAllocatedProduction(BigDecimal.ZERO);
+        line.setAllocatedPurchase(BigDecimal.ZERO);
+        line.setGapQtyApprox(new BigDecimal(gap));
+        line.setMakeGapQtyApprox(BigDecimal.ZERO);
+        line.setPurchaseGapQtyApprox(new BigDecimal(gap));
+        return line;
     }
 
     @Test
     void precheckShowsShortageWarningsWithoutBlocking() {
         when(productionOrderService.countActivePlanBySalesOrderId(10L)).thenReturn(0L);
-        when(inventoryAlertService.previewOrderShortage(10L)).thenReturn(preview(1));
+        when(manufacturingRequirementService.preview(any())).thenReturn(summary(
+                BigDecimal.valueOf(2), List.of(semiLine("SFG-2"), materialLine(1L, "M-1", "1"))));
 
         PlanPrecheckVO precheck = service.precheckProductionPlan(10L);
 
@@ -159,17 +214,159 @@ class ProductionPlanUnifiedEntryTest {
         assertEquals(4, precheck.getHardChecks().size());
         assertTrue(precheck.getHardChecks().stream().allMatch(item -> item.isPassed()));
         assertFalse(precheck.isRequiresConfirmation());
-        assertEquals(List.of("ORDER_KIT", "FINISHED_STOCK", "MATERIAL_AVAILABILITY"),
+        assertEquals(List.of("ORDER_KIT", "FINISHED_STOCK", "SEMI_AVAILABILITY", "MATERIAL_AVAILABILITY"),
                 precheck.getWarnings().stream().map(item -> item.getCode()).toList());
         assertTrue(precheck.getWarnings().stream().allMatch(item -> !item.isPassed()));
-        assertEquals(1, ((Map<?, ?>) precheck.getKitPreview().get("summary")).get("shortageCount"));
+        assertEquals(2, ((Map<?, ?>) precheck.getKitPreview().get("summary")).get("shortageCount"));
+        assertEquals(1, ((List<?>) precheck.getSemiPreview().get("semiRows")).size());
+        assertEquals("SFG-2（缺口 160PCS）",
+                ((List<?>) precheck.getSemiPreview().get("shortageSemis")).get(0));
+        verifyNoInteractions(inventoryAlertService);
+    }
+
+    @Test
+    void precheckSemiStockCoveredPassesAndUsesOrderRequirementConditions() {
+        when(productionOrderService.countActivePlanBySalesOrderId(10L)).thenReturn(0L);
+        RequirementLineVO semi = semiLine("SFG-COVERED");
+        semi.setLossAppliedQtyApprox(BigDecimal.valueOf(2));
+        semi.setAvailableForDemand(BigDecimal.valueOf(2));
+        semi.setAllocatedStock(BigDecimal.valueOf(2));
+        semi.setAllocatedProduction(BigDecimal.ZERO);
+        semi.setAllocatedPurchase(BigDecimal.ZERO);
+        semi.setProductionSupply(BigDecimal.ZERO);
+        semi.setPurchaseSupply(BigDecimal.ZERO);
+        semi.setGapQtyApprox(BigDecimal.ZERO);
+        semi.setMakeGapQtyApprox(BigDecimal.ZERO);
+        when(manufacturingRequirementService.preview(any())).thenReturn(summary(BigDecimal.ZERO, List.of(semi)));
+
+        PlanPrecheckVO precheck = service.precheckProductionPlan(10L);
+
+        assertTrue(precheck.getWarnings().stream().allMatch(item -> item.isPassed()));
+        assertTrue(precheck.getWarnings().stream()
+                .filter(item -> "SEMI_AVAILABILITY".equals(item.getCode()))
+                .findFirst().orElseThrow().getMessage().contains("库存足够部分已抵扣"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> row = ((List<Map<String, Object>>) precheck.getSemiPreview().get("semiRows")).get(0);
+        assertEquals("SFG-COVERED", row.get("materialCode"));
+        assertEquals(0, new BigDecimal("2").compareTo((BigDecimal) row.get("demandQty")));
+        assertEquals(0, new BigDecimal("2").compareTo((BigDecimal) row.get("stockAvailable")));
+        assertEquals(0, BigDecimal.ZERO.compareTo((BigDecimal) row.get("gapQty")));
+        assertEquals(false, row.get("needProduce"));
+        assertEquals(false, row.get("needPurchase"));
+
+        ArgumentCaptor<RequirementPreviewRequest> captor = ArgumentCaptor.forClass(RequirementPreviewRequest.class);
+        verify(manufacturingRequirementService).preview(captor.capture());
+        RequirementPreviewRequest request = captor.getValue();
+        assertEquals(1L, request.getProductId());
+        assertEquals(0, BigDecimal.valueOf(2).compareTo(request.getQuantity()));
+        assertEquals(LocalDate.of(2026, 12, 20), request.getDemandDate());
+        assertNull(request.getWarehouseId(), "默认全仓可用");
+    }
+
+    @Test
+    void precheckWithoutSemiReportsPassedAndEmptyRows() {
+        when(productionOrderService.countActivePlanBySalesOrderId(10L)).thenReturn(0L);
+        when(manufacturingRequirementService.preview(any())).thenReturn(summary(
+                BigDecimal.ZERO, List.of(materialLine(1L, "M-1", "0"))));
+
+        PlanPrecheckVO precheck = service.precheckProductionPlan(10L);
+
+        assertTrue(precheck.getWarnings().stream().allMatch(item -> item.isPassed()));
+        var semiWarning = precheck.getWarnings().stream()
+                .filter(item -> "SEMI_AVAILABILITY".equals(item.getCode())).findFirst().orElseThrow();
+        assertTrue(semiWarning.getMessage().contains("本单无半成品需求"));
+        assertEquals(0, ((List<?>) precheck.getSemiPreview().get("semiRows")).size());
+        assertEquals(0, ((List<?>) precheck.getSemiPreview().get("shortageSemis")).size());
+    }
+
+    @Test
+    void precheckSemiIdentifiesCategoryAndMaterialOutputIdentity() {
+        when(productionOrderService.countActivePlanBySalesOrderId(10L)).thenReturn(0L);
+        RequirementLineVO categorySemi = semiLine("SFG-CATEGORY");
+        categorySemi.setMaterialId(2008L);
+        categorySemi.setMake(false);
+        categorySemi.setMaterialProductionAdapterApplied(false);
+        when(inventoryMaterialMapper.selectBatchIds(anyCollection())).thenReturn(List.of(
+                material(2008L, 9L), material(300L, 10L)));
+        when(inventoryMaterialCategoryMapper.selectBatchIds(anyCollection())).thenReturn(List.of(
+                category(9L, "SEMI"), category(10L, "RAW/RAW_BASE/RAW_BASE_PC")));
+        when(manufacturingRequirementService.preview(any())).thenReturn(summary(
+                BigDecimal.ZERO, List.of(categorySemi, materialLine(300L, "RM-300", "0"))));
+
+        PlanPrecheckVO precheck = service.precheckProductionPlan(10L);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> semiRows = (List<Map<String, Object>>) precheck.getSemiPreview().get("semiRows");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> materialRows =
+                (List<Map<String, Object>>) precheck.getKitPreview().get("materialRows");
+        assertEquals(1, semiRows.size());
+        assertEquals("SFG-CATEGORY", semiRows.get(0).get("materialCode"));
+        assertEquals("S", semiRows.get(0).get("materialType"));
+        assertEquals(1, materialRows.size());
+        assertEquals("RM-300", materialRows.get(0).get("materialCode"));
+    }
+
+    @Test
+    void precheckAggregatesMultipleProductsAndPathsIntoSingleSemiSnapshot() {
+        when(productionOrderService.countActivePlanBySalesOrderId(10L)).thenReturn(0L);
+        when(salesOrderProductMapper.selectList(any())).thenReturn(List.of(product(1L), product(2L)));
+        when(manufacturingRequirementService.preview(any())).thenAnswer(invocation -> {
+            RequirementPreviewRequest request = invocation.getArgument(0);
+            RequirementLineVO semi = semiLine("SFG-" + request.getProductId());
+            semi.setMaterialId(200L + request.getProductId());
+            return summary(BigDecimal.valueOf(2), List.of(semi));
+        });
+
+        PlanPrecheckVO precheck = service.precheckProductionPlan(10L);
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) precheck.getSemiPreview().get("semiRows");
+        assertEquals(2, rows.size());
+        assertEquals(List.of("P-1", "P-2"), rows.stream().map(row -> row.get("productCode")).toList());
+        assertEquals(List.of("SFG-1", "SFG-2"),
+                rows.stream().map(row -> row.get("materialCode")).toList());
+        assertEquals(2, ((Map<?, ?>) precheck.getKitPreview().get("summary")).get("shortageCount"));
+        verify(manufacturingRequirementService, times(2)).preview(any());
+    }
+
+    @Test
+    void precheckRequirementFailureWarnsWithoutBlocking() {
+        when(productionOrderService.countActivePlanBySalesOrderId(10L)).thenReturn(0L);
+        when(manufacturingRequirementService.preview(any()))
+                .thenThrow(new BusinessException("产品[P-1]缺少当前生效BOM"));
+
+        PlanPrecheckVO precheck = service.precheckProductionPlan(10L);
+
+        assertFalse(precheck.isBlocked());
+        assertTrue(precheck.getWarnings().stream().noneMatch(item -> item.isPassed()));
+        assertTrue(precheck.getWarnings().stream()
+                .allMatch(item -> item.getMessage().contains("制造需求试算失败")
+                        || item.getMessage().contains("预览失败") || item.getMessage().contains("检查失败")));
+        assertEquals(1, ((List<?>) precheck.getSemiPreview().get("errors")).size());
+        assertFalse((Boolean) precheck.getKitPreview().get("calculationComplete"));
+    }
+
+    private InventoryMaterial material(Long materialId, Long categoryId) {
+        InventoryMaterial material = new InventoryMaterial();
+        material.setMaterialId(materialId);
+        material.setCategoryId(categoryId);
+        return material;
+    }
+
+    private InventoryMaterialCategory category(Long categoryId, String path) {
+        InventoryMaterialCategory category = new InventoryMaterialCategory();
+        category.setCategoryId(categoryId);
+        category.setCategoryPath(path);
+        return category;
     }
 
     @Test
     void precheckBlocksOnHardCheckFailure() {
         when(customerReceiptQuery.existsForOrder(10L)).thenReturn(false);
         when(productionOrderService.countActivePlanBySalesOrderId(10L)).thenReturn(0L);
-        when(inventoryAlertService.previewOrderShortage(10L)).thenReturn(preview(0));
+        when(manufacturingRequirementService.preview(any())).thenReturn(summary(
+                BigDecimal.ZERO, List.of()));
 
         PlanPrecheckVO precheck = service.precheckProductionPlan(10L);
 
@@ -177,6 +374,7 @@ class ProductionPlanUnifiedEntryTest {
         var receipt = precheck.getHardChecks().stream()
                 .filter(item -> "CUSTOMER_RECEIPT".equals(item.getCode())).findFirst().orElseThrow();
         assertFalse(receipt.isPassed());
+        assertTrue(precheck.getWarnings().stream().allMatch(item -> item.isPassed()));
     }
 
     @Test

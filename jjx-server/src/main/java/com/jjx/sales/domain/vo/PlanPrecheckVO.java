@@ -37,4 +37,6 @@ public class PlanPrecheckVO {
     private Map<String, Object> kitPreview;
     private Map<String, Object> stockPreview;
     private Map<String, Object> materialPreview;
+    /** 015：半成品可用性明细（需求、库存可用、在制/采购供给、库存抵扣、缺口与需生产/需采购）。 */
+    private Map<String, Object> semiPreview;
 }

@@ -45,6 +45,7 @@ function precheck(overrides: Record<string, any> = {}) {
       { code: 'MATERIAL_AVAILABILITY', label: '原料可用性', passed: false, message: '原料缺口 1 种' },
     ],
     issues: [],
+    semiPreview: { semiRows: [], errors: [] },
     ...overrides,
   }
 }
@@ -106,6 +107,67 @@ describe('生产计划统一入口', () => {
     expect(button).toBeTruthy()
     expect(button!.disabled).toBe(true)
     expect(api.generateProductionPlan).not.toHaveBeenCalled()
+  })
+
+  it('展示半成品可用性明细与缺口，缺口只提示不阻断', async () => {
+    api.getPlanPrecheck.mockResolvedValue({
+      data: precheck({
+        warnings: [
+          { code: 'ORDER_KIT', label: '本单齐套', passed: false, message: '本单缺料 2 种物料' },
+          { code: 'FINISHED_STOCK', label: '成品可用性', passed: false, message: '成品现货不足' },
+          {
+            code: 'SEMI_AVAILABILITY',
+            label: '半成品可用性',
+            passed: false,
+            message: '半成品缺口 1 种：SFG-2（缺口 160PCS）；库存足够部分已抵扣，缺口按制造BOM展开下层原料',
+          },
+          { code: 'MATERIAL_AVAILABILITY', label: '原料可用性', passed: false, message: '原料缺口 1 种' },
+        ],
+        semiPreview: {
+          semiRows: [
+            {
+              productCode: 'P-1',
+              materialCode: 'SFG-2',
+              materialName: '半成品2',
+              unit: 'PCS',
+              demandQty: 300,
+              stockAvailable: 140,
+              productionSupply: 50,
+              purchaseSupply: 30,
+              allocatedStock: 140,
+              gapQty: 160,
+              makeGapQty: 160,
+              purchaseGapQty: 0,
+            },
+          ],
+          errors: [],
+        },
+      }),
+    })
+    const w = mount(PlanPrecheckDialog, {
+      attachTo: document.body,
+      props: { visible: true, orderId: 9 },
+      global: { directives: { loading: () => {} } },
+    })
+    wrappers.push(w)
+    await flushPromises()
+    await nextTick()
+
+    const content = document.body.textContent || ''
+    expect(content).toContain('半成品可用性')
+    expect(content).toContain('库存足够部分抵扣')
+    expect(content).toContain('SFG-2')
+    expect(content).toContain('半成品2')
+    expect(content).toContain('300')
+    expect(content).toContain('140')
+    expect(content).toContain('160')
+    expect(content).toContain('50')
+    expect(content).toContain('30')
+    const button = Array.from(document.body.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('生成生产计划')
+    ) as HTMLButtonElement | undefined
+    expect(button).toBeTruthy()
+    expect(button!.disabled).toBe(false)
   })
 
   it('缺料只提示不阻断，确认后生成计划', async () => {

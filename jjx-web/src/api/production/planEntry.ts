@@ -44,6 +44,7 @@ export interface PlanPrecheck {
   kitPreview?: Record<string, any> | null
   stockPreview?: Record<string, any> | null
   materialPreview?: Record<string, any> | null
+  semiPreview?: Record<string, any> | null
 }
 
 export interface PlanGenerateResult {
