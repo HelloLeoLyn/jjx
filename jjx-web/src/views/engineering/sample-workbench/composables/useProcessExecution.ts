@@ -79,6 +79,7 @@ export function useProcessExecution(context: ExecutionContext) {
       const item = (pc.items || []).find((i: any) => i.processId === record.processId)
       if (!item) return
       item.status = record.status ?? next
+      item.executionSnapshot = record.executionSnapshot ?? item.executionSnapshot
       item.planSource = { ...item.planSource, ...record }
     })
     const first = records[0]
@@ -150,7 +151,9 @@ export function useProcessExecution(context: ExecutionContext) {
     const records: any[] = []
     try {
       for (const pid of targetIds) {
-        const res: any = await sampleOrderApi.updateProcessItemStatus(orderId.value, pid, { status: next })
+        const item = (pc.items || []).find((row: any) => row.processId === pid)
+        const actualDieBindingJson = next === SampleProcessStatusEnum.DOING.value ? (item?.selectedActualDieBindingJson ?? item?.dieBindingJson ?? undefined) : undefined
+        const res: any = await sampleOrderApi.updateProcessItemStatus(orderId.value, pid, { status: next, actualDieBindingJson })
         records.push(res?.data || { processId: pid, status: next })
       }
       applyExecution(pc, records, next)

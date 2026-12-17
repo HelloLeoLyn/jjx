@@ -114,6 +114,13 @@
           >移除子工序</el-button
         >
       </div>
+      <div class="child-die">
+        <span>计划刀模：{{ dieBindingLabel(item.dieBindingJson) }}</span>
+        <template v-if="editable">
+          <el-button size="small" link type="primary" @click="openDie(item)">选择刀模</el-button>
+          <el-button size="small" link @click="item.dieBindingJson = JSON.stringify({ mode: 'NONE' })">无刀模 / 手工作业</el-button>
+        </template>
+      </div>
       <ProcessMaterialEditor
         :pc="pc"
         :readonly="planReadonly"
@@ -150,10 +157,13 @@
         >
       </div>
     </section>
+    <DiePickerDialog v-model="diePickerVisible" :current="parseDieBinding(dieItem?.dieBindingJson)" @pick="pickDie" />
   </div>
 </template>
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import DiePickerDialog from '@/components/engineering/DiePickerDialog.vue'
+import { dieBindingLabel, parseDieBinding } from '../composables/sampleMaterials'
 import { isPlanLocked } from '../composables/useProcessExecution'
 import IconStepBadge from '@/components/IconStepBadge/index.vue'
 
@@ -200,6 +210,16 @@ function assignTo(row: any, key: string) {
   if (!editable.value) return
   const item = props.pc.items.find((item: any) => item.itemKey === key)
   if (item) assignMaterial(row, item)
+}
+const diePickerVisible = ref(false)
+const dieItem = ref<any>(null)
+function openDie(item: any) {
+  if (!editable.value) return
+  dieItem.value = item; diePickerVisible.value = true
+}
+function pickDie(die: any) {
+  if (!editable.value || !props.pc.items.includes(dieItem.value)) return
+  dieItem.value.dieBindingJson = JSON.stringify({ ...die, mode: 'DIE' })
 }
 </script>
 <style scoped>
@@ -358,3 +378,5 @@ function assignTo(row: any, key: string) {
   vertical-align: middle;
 }
 </style>
+
+<style scoped>.child-die { display:flex; align-items:center; gap:12px; padding:4px 0 10px; color:var(--el-text-color-secondary); font-size:12px; }</style>

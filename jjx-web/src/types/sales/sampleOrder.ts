@@ -185,6 +185,8 @@ export interface SampleProcessMaterial {
 }
 
 export interface SampleProcess {
+  dieBindingJson?: string | null
+
   artworkNo?: string
   artworkVersionNo?: string
   defaultPlateNo?: string
@@ -219,6 +221,8 @@ export interface SampleProcess {
 }
 
 export interface SampleProcessPlanItem {
+  dieBindingJson?: string | null
+
   filmId?: number | null
   filmStyleJson?: string | null
   artworkVersionId?: number | null
@@ -239,6 +243,9 @@ export interface SampleProcessPlanItem {
 }
 
 export interface SampleProcessPlanDTO {
+  sources?: any[]
+  standaloneDieBindings?: (string | null)[]
+
   engineeringNote?: string
   standaloneMaterials?: SampleBomItem[]
   roundNo?: number
@@ -246,6 +253,8 @@ export interface SampleProcessPlanDTO {
 }
 
 export interface SampleProcessStatusDTO {
+  actualDieBindingJson?: string
+
   actualPlateId?: number | null
   status: number
   durationMinutes?: number
@@ -255,6 +264,10 @@ export interface SampleProcessStatusDTO {
 
 // 打样工作台「复制打样方案 → 成品方案」只读带出（dev-20261012-012）
 export interface SampleProductPlan {
+  sourceJson?: string
+  workSpecVersionId?: number
+  workSpecVersionNo?: string
+
   eligible: boolean
   reason?: string
   productId?: number
@@ -305,6 +318,8 @@ export interface SampleBomItem {
 }
 
 export interface SampleRound {
+  planSourceJson?: string
+
   roundId: number
   orderId: number
   roundNo: number

@@ -4,7 +4,7 @@ import { usePlanPersistence } from '../usePlanPersistence'
 import { workbenchProcessItems } from '../sampleProcessGroups'
 import { SampleProcessStatusEnum } from '@/enums/sales'
 
-const api = vi.hoisted(() => ({ saveScheme: vi.fn(), listProcesses: vi.fn(), startEngineering: vi.fn() }))
+const api = vi.hoisted(() => ({ getRounds: vi.fn().mockResolvedValue({ data: [] }), saveScheme: vi.fn(), listProcesses: vi.fn(), startEngineering: vi.fn() }))
 vi.mock('@/api/sales/sampleOrder', () => ({ sampleOrderApi: api }))
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }))
 
@@ -150,4 +150,15 @@ it('非连续顺序号的执行行原样保存，待做行不会被重排到执�
   expect(await p.savePlan()).toBe(true)
   const items = api.saveScheme.mock.calls[0][1].items
   expect(items.map((row: any) => row.processOrder)).toEqual([10, 20])
+})
+
+it('来源与计划/独立材料刀模一并保存，按轮次回读来源', async () => {
+  const { context: c, persistence: p } = fixture()
+  c.planList.value[0].items[0].dieBindingJson = JSON.stringify({ mode:'DIE',dieId:8,dieNo:'DM-8' })
+  c.standaloneMaterials.value.push({ name:'片',baseQty:1,moduleQty:1,unit:'PCS',dieBinding:{mode:'DIE',dieId:9,dieNo:'DM-9'} })
+  expect(await p.savePlan()).toBe(true)
+  const body = api.saveScheme.mock.calls[0][1]
+  expect(JSON.parse(body.items[0].dieBindingJson).dieId).toBe(8)
+  expect(JSON.parse(body.standaloneDieBindings[0]).dieId).toBe(9)
+  expect(body.sources).toEqual([])
 })

@@ -4,7 +4,7 @@ import { useSampleBom } from '../useSampleBom'
 import { usePlanCopy } from '../usePlanCopy'
 import { normalizeMaterial, setMaterialSplit, validateMaterials } from '../sampleMaterials'
 
-const api = vi.hoisted(() => ({ listBom: vi.fn(), listProcesses: vi.fn() }))
+const api = vi.hoisted(() => ({ getRounds: vi.fn().mockResolvedValue({ data: [] }), listBom: vi.fn(), listProcesses: vi.fn() }))
 vi.mock('@/api/sales/sampleOrder', () => ({ sampleOrderApi: api }))
 vi.mock('@/api/inventory/material', () => ({ materialApi: {} }))
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), warning: vi.fn(), error: vi.fn() }, ElMessageBox: {} }))

@@ -66,6 +66,16 @@
           </div>
           <div v-if="pc.raw.executionSnapshot" class="n">{{ executionSummary(pc.raw) }}</div>
         </div>
+        <div v-if="!pc.isPrint" class="die-exec">
+          <div v-for="item in pc.items" :key="item.itemKey || item.processId">
+            <template v-if="item.executionSnapshot || item.planSource?.executionSnapshot">
+              {{ item.processName }} · {{ dieExecutionSummary(item) }}
+            </template>
+            <template v-else>
+              {{ item.processName }} · 计划：{{ dieBindingLabel(item.dieBindingJson) }}
+            </template>
+          </div>
+        </div>
         <!-- 阻断原因直接可见（不能只藏在 tooltip 里），按钮同时禁用 -->
         <div
           v-if="!readonly && pc.status !== SampleProcessStatusEnum.DONE.value && advanceReason(pc)"
@@ -75,6 +85,13 @@
         </div>
         <!-- 开始/完成操作（2026-09-04：从表格行统一收口到执行时间线） -->
         <div v-if="!readonly && pc.status !== SampleProcessStatusEnum.DONE.value" class="ops">
+          <template v-if="!pc.isPrint && pc.status === SampleProcessStatusEnum.TODO.value">
+            <div v-for="item in pc.items" :key="item.itemKey || item.processId" class="actual-die-confirm">
+              <span>{{ item.processName }} · 本次：{{ dieBindingLabel(item.selectedActualDieBindingJson ?? item.dieBindingJson) }}</span>
+              <el-button size="small" :disabled="pc.advancing" @click="openActualDie(pc, item)">确认 / 更换实际刀模</el-button>
+              <el-button size="small" :disabled="pc.advancing" @click="item.selectedActualDieBindingJson = JSON.stringify({ mode: 'NONE' })">本次无刀模</el-button>
+            </div>
+          </template>
           <el-tooltip :content="advanceReason(pc) || ''" :disabled="!advanceReason(pc)" placement="top">
             <span>
               <el-button
@@ -91,11 +108,14 @@
       </div>
     </div>
     <div v-else style="color:#999;font-size:13px">暂无工序计划</div>
+    <DiePickerDialog v-model="actualDiePickerVisible" title="确认本次实际刀模" :current="parseDieBinding(actualDieItem?.selectedActualDieBindingJson ?? actualDieItem?.dieBindingJson)" @pick="pickActualDie" />
   </el-card>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import DiePickerDialog from '@/components/engineering/DiePickerDialog.vue'
+import { dieBindingLabel, parseDieBinding } from '../composables/sampleMaterials'
 import { SampleProcessStatusEnum } from '@/enums/sales'
 import FilmPlateSelector from '@/components/printing/FilmPlateSelector.vue'
 
@@ -220,6 +240,23 @@ function onAdvance(pc: any) {
     props.advancePlan?.(pc)
   }
 }
+const actualDiePickerVisible = ref(false)
+const actualDieItem = ref<any>(null)
+const actualDieCard = ref<any>(null)
+function openActualDie(pc: any, item: any) {
+  if (props.readonly || pc.advancing || pc.status !== SampleProcessStatusEnum.TODO.value) return
+  actualDieCard.value = pc; actualDieItem.value = item; actualDiePickerVisible.value = true
+}
+function pickActualDie(die: any) {
+  if (props.readonly || actualDieCard.value?.advancing || actualDieCard.value?.status !== SampleProcessStatusEnum.TODO.value) return
+  actualDieItem.value.selectedActualDieBindingJson = JSON.stringify({ ...die, mode: 'DIE' })
+}
+function dieExecutionSummary(item: any): string {
+  try {
+    const fact = JSON.parse(item.executionSnapshot || item.planSource?.executionSnapshot || '{}')
+    return [`实际：${dieBindingLabel(fact.actualDie)}`, fact.operator, fact.executedAt].filter(Boolean).join(' · ')
+  } catch { return '历史执行信息未核验' }
+}
 </script>
 
 <style scoped>
@@ -343,3 +380,4 @@ function onAdvance(pc: any) {
   margin-bottom: 2px;
 }
 </style>
+<style scoped>.die-exec,.actual-die-confirm { margin:8px 0; font-size:12px; }.ops { flex-wrap:wrap; }.actual-die-confirm { flex-basis:100%; display:flex; align-items:center; gap:8px; }</style>

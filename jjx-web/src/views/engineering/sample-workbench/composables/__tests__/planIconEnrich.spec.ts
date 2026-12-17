@@ -12,8 +12,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 
-const { listProcesses } = vi.hoisted(() => ({ listProcesses: vi.fn() }))
-vi.mock('@/api/sales/sampleOrder', () => ({ sampleOrderApi: { listProcesses } }))
+const { listProcesses, getRounds } = vi.hoisted(() => ({ getRounds: vi.fn().mockResolvedValue({ data: [] }), listProcesses: vi.fn() }))
+vi.mock('@/api/sales/sampleOrder', () => ({ sampleOrderApi: { listProcesses, getRounds } }))
 
 import { usePlanPersistence } from '../usePlanPersistence'
 

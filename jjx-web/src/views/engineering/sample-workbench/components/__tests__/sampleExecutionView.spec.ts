@@ -15,6 +15,7 @@
  *     timeout 120 npx vitest run src/views/engineering/sample-workbench/components/__tests__/sampleExecutionView.spec.ts --maxWorkers=1
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+vi.mock('@/components/engineering/DiePickerDialog.vue', () => ({ default: { name: 'DiePickerDialog', template: '<div />' } }))
 import { flushPromises, mount } from '@vue/test-utils'
 import { SampleProcessStatusEnum } from '@/enums/sales'
 import SampleExecutionView from '../SampleExecutionView.vue'
@@ -418,4 +419,19 @@ describe('SampleExecutionView 打样执行视图', () => {
     await flushPromises()
     expect(absent.text()).not.toContain('备料：')
   })
+})
+
+it('执行确认使用独立临时值，完成后只展示实际刀模快照', async () => {
+  const plan: any = planCard({ items:[{ processId:10, processName:'冲孔', dieBindingJson:JSON.stringify({mode:'DIE',dieId:8,dieNo:'DM-8'}) }] })
+  const wrapper = mountView({ planList:[plan] }); await flushPromises()
+  const noDie = wrapper.findAll('button').find(button => button.text()==='本次无刀模')!
+  await noDie.trigger('click')
+  expect(JSON.parse(plan.items[0].selectedActualDieBindingJson)).toEqual({ mode:'NONE' })
+  expect(JSON.parse(plan.items[0].dieBindingJson).dieId).toBe(8)
+  plan.status=SampleProcessStatusEnum.DONE.value
+  plan.items[0].executionSnapshot=JSON.stringify({actualDie:{mode:'DIE',dieId:9,dieNo:'DM-9'},operator:'tester',executedAt:'2026-12-17'})
+  await wrapper.setProps({ planList:[{...plan}] }); await flushPromises()
+  expect(wrapper.text()).toContain('实际：DM-9')
+  expect(wrapper.findAll('button').some(button => button.text()==='本次无刀模')).toBe(false)
+  wrapper.unmount()
 })

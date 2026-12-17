@@ -51,3 +51,13 @@ export function splitNumber(value?: string | null): number | undefined {
 export function setMaterialSplit(row: any, value?: number | null) {
   row.split = value != null && Number.isSafeInteger(value) && value > 0 ? `${value}mm` : ''
 }
+
+/** Both plan editors and execution use the shared die archive picker and the same snapshot shape. */
+export function parseDieBinding(raw: any): any {
+  if (!raw) return null
+  try { return typeof raw === 'string' ? JSON.parse(raw) : raw } catch { return null }
+}
+export function dieBindingLabel(raw: any): string {
+  const value = parseDieBinding(raw)
+  return value?.mode === 'NONE' ? '无刀模 / 手工作业' : value?.dieNo ? `${value.dieNo}${value.dieName ? ` · ${value.dieName}` : ''}` : '未配置刀模'
+}

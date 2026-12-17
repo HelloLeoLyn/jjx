@@ -96,6 +96,10 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
     private final ISalesOrderProductService orderProductService;
     private final com.jjx.sales.service.IOrderService orderService;
     private final SalesSampleRoundMapper sampleRoundMapper;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.jjx.sales.sampleengineering.SamplePlanSourceQuery samplePlanSourceQuery;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.jjx.sales.sampleengineering.SampleDieBindingService sampleDieBindings;
     private final com.jjx.system.service.AttachmentEvidenceService attachmentEvidence;
     private final SalesSampleProcessMapper sampleProcessMapper;
     private final SysDictItemMapper sysDictItemMapper;
@@ -1913,116 +1917,8 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             return vo;
         }
 
-        // 当前 + 已批准：判断口径与转量产就绪检查（convertCheck）一致
-        EngineeringBom bom = bomService.getOne(
-                new LambdaQueryWrapper<EngineeringBom>()
-                        .eq(EngineeringBom::getProductId, pid)
-                        .eq(EngineeringBom::getIsCurrent, true)
-                        .last("LIMIT 1"));
-        EngineeringRouting routing = routingService.getOne(
-                new LambdaQueryWrapper<EngineeringRouting>()
-                        .eq(EngineeringRouting::getProductId, pid)
-                        .eq(EngineeringRouting::getIsCurrent, 1)
-                        .last("LIMIT 1"));
-
-        String bomVersion = bom != null ? (bom.getVersion() != null ? bom.getVersion() : bom.getBomVersion()) : null;
-        String routingVersion = routing != null
-                ? (routing.getVersion() != null ? routing.getVersion() : routing.getRoutingVersion()) : null;
-        vo.setBomId(bom != null ? bom.getBomId() : null);
-        vo.setBomVersion(bomVersion);
-        vo.setBomApproveStatus(bom != null ? bom.getApproveStatus() : null);
-        vo.setRoutingId(routing != null ? routing.getRoutingId() : null);
-        vo.setRoutingVersion(routingVersion);
-        vo.setRoutingApproveStatus(routing != null ? routing.getApproveStatus() : null);
-
-        if (bom == null || bom.getApproveStatus() == null || bom.getApproveStatus() != 3) {
-            vo.setEligible(false);
-            vo.setReason(bom == null ? "该产品无 BOM，不能带出" : "成品 BOM 尚未批准，不能带出");
-            return vo;
-        }
-        if (routing == null || routing.getApproveStatus() == null || routing.getApproveStatus() != 3) {
-            vo.setEligible(false);
-            vo.setReason(routing == null ? "该产品无工艺路线，不能带出" : "成品工艺路线尚未批准，不能带出");
-            return vo;
-        }
-
-        // 工艺路线明细（父行 + 子行组树）；父行=卡片，子行=卡内工序
-        EngineeringRoutingVO rvo = routingService.getRoutingItems(routing.getRoutingId());
-        List<EngineeringRoutingItemVO> parents = (rvo != null && rvo.getItems() != null)
-                ? rvo.getItems() : new ArrayList<>();
-
-        // BOM 材料整份带出，不按工序匹配（2026-11-04 dev-20261104-001，用户口径：
-        // 「工序复制工序、BOM 复制 BOM」；BOM 材料挂的是项目，和工艺路线的工序不是一套，
-        // 过去按 process_id 匹配导致 YL001MWOL 13 条只剩 2 条）。
-        // 全部材料作为材料清单返回（unlinkedMaterials），由前端放进「独立材料」区；
-        // processId 一并返回仅作核对参考，不再据此挂到工序行上。
-        List<EngineeringBomItem> bomItems = bomItemMapper.selectList(
-                new LambdaQueryWrapper<EngineeringBomItem>().eq(EngineeringBomItem::getBomId, bom.getBomId()));
-        List<Map<String, Object>> unlinked = new ArrayList<>();
-        for (EngineeringBomItem bi : bomItems) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("name", bi.getMaterialName());
-            m.put("spec", bi.getSpecification());
-            m.put("qty", bi.getQuantity());
-            m.put("baseQty", bi.getBaseQty());
-            m.put("moduleQty", bi.getModuleQty());
-            m.put("unit", bi.getUnit());
-            m.put("materialId", bi.getMaterialId());
-            m.put("materialCode", bi.getMaterialCode());
-            m.put("split", bi.getSplit());
-            m.put("isCommon", Boolean.TRUE.equals(bi.getIsCommon()));
-            m.put("processId", bi.getProcessId());
-            // 「项目」= 该材料用在哪些标准工序：BOM 行上的 process_id 直接带出，前端落成 projectIds（dev-20261104-001）
-            m.put("projectIds", bi.getProcessId() == null ? new ArrayList<Long>() : new ArrayList<>(List.of(bi.getProcessId())));
-            unlinked.add(m);
-        }
-
-        int roundNo = (profile != null && profile.getSampleRound() != null) ? profile.getSampleRound() : 1;
-
-        List<SalesSampleProcess> rows = new ArrayList<>();
-        int cardOrder = 0;
-        for (EngineeringRoutingItemVO parent : parents) {
-            List<EngineeringRoutingItemVO> cardItems =
-                    (parent.getChildren() != null && !parent.getChildren().isEmpty())
-                            ? parent.getChildren() : java.util.Collections.singletonList(parent);
-            cardOrder++;
-            for (EngineeringRoutingItemVO it : cardItems) {
-                SalesSampleProcess row = new SalesSampleProcess();
-                row.setOrderId(orderId);
-                row.setRoundNo(roundNo);
-                row.setMajorCategory(it.getMajorCategory() != null ? it.getMajorCategory() : "ASSEMBLY");
-                row.setProcessName(it.getProcessName());
-                row.setStdProcessId(it.getProcessId());
-                row.setHasIndex(it.getHasIndex() != null ? it.getHasIndex() : 0);
-                row.setIndexNumber(it.getIndexNumber());
-                // 同一卡片的子行共享同一 processOrder（前端按此分卡片）
-                row.setProcessOrder(cardOrder);
-                row.setProcessCategory(it.getProcessCategory());
-                row.setStatus(0);
-                // 工序行只带工序；材料统一由 unlinkedMaterials 整份带出（dev-20261104-001）
-                row.setMaterials(null);
-                // 作业说明只取工艺路线的 work_instruction（2026-11-02 dev-20261102-007）：
-                // 不再把 description（标准工序描述）当作业说明，也不把作业说明/来源标记拼进工序备注。
-                row.setProcessNote(it.getWorkInstruction());
-                row.setRemark(it.getRemark());
-                // 印刷自定义参数原样透传（前端 makePrintRow 解析 printName/colorNo/inkNo/screenNo）
-                row.setCustomProcessParams(it.getCustomProcessParams());
-                row.setArtworkVersionId(it.getArtworkVersionId());
-                row.setFilmId(it.getFilmId());row.setFilmStyleJson(it.getFilmStyleJson());
-                row.setDefaultPlateId(it.getDefaultPlateId());
-                row.setPrintRequirements(it.getPrintRequirements());
-                rows.add(row);
-            }
-        }
-
-        vo.setRows(rows);
-        vo.setProcessCount(rows.size());
-        // 只返回挂上工序的材料条数；界面上的「材料总数（含未分配）」由前端用 rows+unlinkedMaterials 自行计算
-        // （2026-11-02 dev-20261102-006：纯展示口径不在后端造派生数字）。
-        vo.setMaterialCount(unlinked.size());
-        vo.setUnlinkedMaterials(unlinked);
-        vo.setEligible(true);
-        return vo;
+        return samplePlanSourceQuery.productPlan(pid, orderId,
+                profile != null && profile.getSampleRound() != null ? profile.getSampleRound() : 1);
     }
 
     /** 拼接非空片段（空格分隔），全空返回 null */
@@ -2102,6 +1998,14 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
                 if (item.getFilmId()==null && item.getDefaultPlateId() != null && item.getArtworkVersionId() == null)
                     throw new BusinessException("建议网版必须关联图案版本");
             }
+            for (var item : dto.getItems()) {
+                var old = oldProcessMap.get(item.getProcessId());
+                if (!lockedIds.contains(item.getProcessId())) {
+                    if (item.getDieBindingJson() != null || (old != null && old.getDieBindingJson() != null))
+                        item.setDieBindingJson(sampleDieBindings.plan(item.getDieBindingJson(), old == null ? null : old.getDieBindingJson(), samplePlanProductId(current)));
+                    item.setMaterials(validateMaterialDies(item.getMaterials(), old == null ? null : old.getMaterials(), item.getMaterials()!=null && item.getMaterials().contains("dieBinding") ? samplePlanProductId(current) : null));
+                }
+            }
             // 未执行的旧绑定已在持有单头锁前拒绝；已执行行保持原冻结记录。
             for (SalesSampleProcess old : oldPlan) {
                 if (!keptIds.contains(old.getProcessId())) {
@@ -2129,6 +2033,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
                 record.setMajorCategory(item.getMajorCategory() != null ? item.getMajorCategory() : "ASSEMBLY");
                 // 定制工艺参数 JSON（dev-20260811-009）：印刷 {printName,colorNo,inkNo,screenNo}
                 record.setCustomProcessParams(item.getCustomProcessParams());
+                record.setDieBindingJson(item.getDieBindingJson());
                 record.setArtworkVersionId(item.getArtworkVersionId());
                 record.setFilmId(item.getFilmId());record.setFilmStyleJson(item.getFilmStyleJson());
                 record.setDefaultPlateId(item.getDefaultPlateId());
@@ -2177,6 +2082,8 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             saveSampleBom(orderId, roundNo, dto.getStandaloneMaterials());
         }
 
+        saveSamplePlanSource(orderId, roundNo, current, dto);
+
         // 同步当前工序字段：优先进行中，其次第一个待做，全完成则最后一道
         List<SalesSampleProcess> plan = sampleProcessesWithLabels(sampleProcessMapper.selectByOrderAndRound(orderId, roundNo));
         if (dto.getItems() != null) {
@@ -2186,6 +2093,83 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
 
         log.info("样品单[{}] 保存打样工序计划: Round{} 共{}道", orderId, roundNo, plan.size());
         return plan;
+    }
+
+    private Long samplePlanProductId(SalesOrder order) {
+        var profile = sampleOrderMapper.selectByOrderId(order.getOrderId());
+        return profile != null && profile.getProductId() != null ? profile.getProductId() : null;
+    }
+
+    private com.fasterxml.jackson.databind.node.ObjectNode sampleSourceMetadata(String raw) {
+        if (raw == null || raw.isBlank()) return objectMapper.createObjectNode();
+        try { var value = objectMapper.readTree(raw); if (value.isObject()) return (com.fasterxml.jackson.databind.node.ObjectNode)value; }
+        catch (Exception ex) { throw new BusinessException("方案来源记录无法读取，请核对轮次资料"); }
+        throw new BusinessException("方案来源记录格式无效");
+    }
+
+    private String validateMaterialDies(String raw, String previous, Long productId) {
+        if (raw == null || !raw.contains("dieBinding")) return raw;
+        try {
+            var rows = objectMapper.readTree(raw); var old = previous == null ? objectMapper.createArrayNode() : objectMapper.readTree(previous);
+            if (!rows.isArray()) throw new BusinessException("材料格式无效");
+            for (int i=0;i<rows.size();i++) {
+                var row=rows.get(i); if (!row.hasNonNull("dieBinding")) continue;
+                var prior=old.isArray() && i<old.size() ? old.get(i).get("dieBinding") : null;
+                String captured=sampleDieBindings.plan(row.get("dieBinding").toString(), prior==null ? null : prior.toString(), productId);
+                if (captured == null) ((com.fasterxml.jackson.databind.node.ObjectNode)row).putNull("dieBinding");
+                else ((com.fasterxml.jackson.databind.node.ObjectNode)row).set("dieBinding", objectMapper.readTree(captured));
+            }
+            return rows.toString();
+        } catch (BusinessException ex) { throw ex; } catch (Exception ex) { throw new BusinessException("材料刀模关联格式无效"); }
+    }
+
+    private void saveSamplePlanSource(Long orderId, int roundNo, SalesOrder current, com.jjx.sales.dto.save.SampleProcessPlanDTO dto) {
+        if (dto.getSources()==null && dto.getStandaloneDieBindings()==null) return;
+        ensureRoundSnapshot(orderId, roundNo);
+        var round=sampleRoundMapper.selectByOrderId(orderId).stream().filter(r -> Integer.valueOf(roundNo).equals(r.getRoundNo())).findFirst()
+                .orElseThrow(() -> new BusinessException("当前轮次不存在"));
+        var metadata=sampleSourceMetadata(round.getPlanSourceJson());
+        if (dto.getSources()!=null) {
+            if (!dto.getSources().isArray() || dto.getSources().size()>100) throw new BusinessException("方案来源格式无效或过多");
+            var sources=objectMapper.createArrayNode(); var keys=new java.util.HashSet<String>();
+            for (var request : dto.getSources()) {
+                String key=request.path("sourceKey").asText();
+                if (key.isBlank() || key.length()>100 || !keys.add(key)) throw new BusinessException("方案来源标识无效或重复");
+                com.fasterxml.jackson.databind.JsonNode existing=null;
+                for (var old : metadata.path("sources")) if (key.equals(old.path("sourceKey").asText())) existing=old;
+                if (existing!=null) { sources.add(existing.deepCopy()); continue; }
+                com.fasterxml.jackson.databind.node.ObjectNode captured;
+                if ("PRODUCT".equals(request.path("type").asText())) {
+                    Long productId=samplePlanProductId(current);
+                    if (productId==null || request.path("productId").asLong()!=productId) throw new BusinessException("成品方案来源不属于本单产品");
+                    captured=samplePlanSourceQuery.source(productId,request.path("workSpecVersionId").asLong());
+                } else if ("SAMPLE".equals(request.path("type").asText())) {
+                    long from=request.path("orderId").asLong(); int number=request.path("roundNo").asInt();
+                    var sourceRound=sampleRoundMapper.selectByOrderId(from).stream().filter(r -> Integer.valueOf(number).equals(r.getRoundNo())).findFirst()
+                            .orElseThrow(() -> new BusinessException("来源样品轮次不存在"));
+                    captured=objectMapper.createObjectNode(); captured.put("type","SAMPLE"); captured.put("orderId",from); captured.put("roundNo",number);
+                    captured.set("upstreamSources",sampleSourceMetadata(sourceRound.getPlanSourceJson()).path("sources").deepCopy());
+                } else throw new BusinessException("不支持的方案来源");
+                captured.put("sourceKey",key); captured.put("importedAt",LocalDateTime.now().toString()); captured.put("importedBy",SecurityUtils.getUsername()); sources.add(captured);
+            }
+            boolean executed=sampleProcessMapper.selectByOrderAndRound(orderId,roundNo).stream().anyMatch(this::hasSampleExecution);
+            if (executed) for (var old : metadata.path("sources")) if (!keys.contains(old.path("sourceKey").asText()))
+                throw new BusinessException("已执行轮次不能覆盖方案来源，请追加或新建轮次");
+            metadata.set("sources",sources);
+        }
+        if (dto.getStandaloneDieBindings()!=null) {
+            if (dto.getStandaloneMaterials()==null || dto.getStandaloneMaterials().size()!=dto.getStandaloneDieBindings().size()) throw new BusinessException("BOM刀模关联与材料行不一致");
+            var bindings=objectMapper.createObjectNode(); var prior=metadata.path("materialDies");
+            for (int i=0;i<dto.getStandaloneMaterials().size();i++) {
+                var row=dto.getStandaloneMaterials().get(i); String id=String.valueOf(row.getBomId());
+                var old=prior.get(id); String raw=dto.getStandaloneDieBindings().get(i);
+                if (raw==null && old==null) continue;
+                String ref=sampleDieBindings.plan(raw,old==null ? null : old.toString(),samplePlanProductId(current));
+                if (ref!=null) bindings.set(id,sampleDieBindings.parse(ref));
+            }
+            metadata.set("materialDies",bindings);
+        }
+        var update=new com.jjx.sales.domain.entity.SalesSampleRound(); update.setRoundId(round.getRoundId()); update.setPlanSourceJson(metadata.toString()); sampleRoundMapper.updateById(update);
     }
 
     /** 整单保存只编制待做工序；执行信息只能经执行接口追加。 */
@@ -2238,6 +2222,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
                     || !sameSampleText(old.getProcessNote(), item.getProcessNote())
                     || !sameSampleText(old.getRemark(), item.getRemark())
                     || !sameSampleJson(old.getCustomProcessParams(), item.getCustomProcessParams())
+                    || !sameSampleJson(old.getDieBindingJson(), item.getDieBindingJson())
                     || !sameSampleMaterials(old.getMaterials(), item.getMaterials())
                     || !java.util.Objects.equals(old.getFilmId(), item.getFilmId())
                     || !sameSampleJson(old.getFilmStyleJson(), item.getFilmStyleJson())
@@ -2382,7 +2367,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
         if (java.util.Arrays.stream(SampleProcessStatusEnum.values()).noneMatch(value -> value.getValue().equals(status))) {
             throw new BusinessException("无效的工序状态");
         }
-        if ("PRINT".equals(record.getMajorCategory()) || record.getActualPlateId()!=null || record.getExecutionSnapshot()!=null) {
+        if ("PRINT".equals(record.getMajorCategory()) || record.getActualPlateId()!=null) {
             Long observedFilm=record.getFilmId();String observedStyles=record.getFilmStyleJson();
             Long observedVersion=record.getArtworkVersionId();
             String observedRequirements=record.getPrintRequirements();
@@ -2431,9 +2416,13 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
                         || (dto.getMaterials() != null && !sameSampleMaterials(record.getMaterials(), dto.getMaterials()))
                         || (dto.getDurationMinutes() != null && !java.util.Objects.equals(record.getDurationMinutes(), dto.getDurationMinutes())))
                     throw new BusinessException("已完成工序不可改写");
+                if (dto.getActualDieBindingJson() != null) sampleDieBindings.execution(record.getDieBindingJson(), dto.getActualDieBindingJson(), samplePlanProductId(current), record.getExecutionSnapshot(), SecurityUtils.getUsername());
                 return record;
             }
             if (dto.getActualPlateId() != null) throw new BusinessException("组装工序不能绑定实际印刷网版");
+            if (record.getDieBindingJson() != null || dto.getActualDieBindingJson() != null || record.getExecutionSnapshot() != null)
+                record.setExecutionSnapshot(sampleDieBindings.execution(record.getDieBindingJson(), dto.getActualDieBindingJson(),
+                    samplePlanProductId(current), record.getExecutionSnapshot(), SecurityUtils.getUsername()));
         }
 
         if (SampleProcessStatusEnum.IN_PROGRESS.getValue().equals(status) && record.getStartTime() == null) {
@@ -2614,6 +2603,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
             if (item.getUnit() == null) item.setUnit("PCS");
             SalesSampleBom unchanged = remaining.stream().filter(row -> sampleBomValues(row).equals(sampleBomValues(item))).findFirst().orElse(null);
             if (unchanged != null) {
+                item.setBomId(unchanged.getBomId());
                 remaining.remove(unchanged);
                 continue;
             }

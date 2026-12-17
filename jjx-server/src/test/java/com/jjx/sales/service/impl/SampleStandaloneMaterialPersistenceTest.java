@@ -8,6 +8,7 @@ import com.jjx.sales.dto.save.SampleProcessPlanDTO;
 import com.jjx.sales.enums.SampleOrderStatusEnum;
 import com.jjx.sales.mapper.OrderMapper;
 import com.jjx.sales.mapper.SalesSampleBomMapper;
+import com.jjx.sales.mapper.SalesSampleRoundMapper;
 import com.jjx.sales.mapper.SalesSampleProcessMapper;
 import com.jjx.system.utils.SecurityUtils;
 import org.junit.jupiter.api.Test;
@@ -43,9 +44,16 @@ class SampleStandaloneMaterialPersistenceTest {
     @Mock com.jjx.inventory.service.impl.InventoryAlertServiceImpl inventoryAlertService;
     @Mock OrderMapper orderMapper;
     @Mock SalesSampleBomMapper sampleBomMapper;
+    @Mock SalesSampleRoundMapper sampleRoundMapper;
     @Mock SalesSampleProcessMapper sampleProcessMapper;
     @Mock ProductStandardProcessMapper standardProcessMapper;
     @InjectMocks SampleOrderServiceImpl service;
+
+    private void lock(SampleOrderStatusEnum status) {
+        var current = order(status.getValue());
+        when(orderMapper.selectByIdForUpdate(10L)).thenReturn(current);
+        when(sampleProcessMapper.lockSampleProfile(10L)).thenReturn(current);
+    }
 
     private SalesOrder order(Integer status) {
         var o = new SalesOrder();
@@ -76,6 +84,10 @@ class SampleStandaloneMaterialPersistenceTest {
         when(orderMapper.selectById(10L)).thenAnswer(call -> order(SampleOrderStatusEnum.REQUEST.getValue()));
         when(orderMapper.acceptEngineering(anyLong(), any(), any(), any())).thenReturn(1);
         when(sampleBomMapper.selectCount(any())).thenReturn(0L, 1L);
+        var round = new com.jjx.sales.domain.entity.SalesSampleRound();
+        round.setOrderId(10L);
+        round.setRoundNo(1);
+        when(sampleRoundMapper.selectByOrderId(10L)).thenReturn(List.of(round));
         try (MockedStatic<SecurityUtils> security = mockStatic(SecurityUtils.class)) {
             security.when(SecurityUtils::getRealName).thenReturn("测试工程师");
             assertEquals("尚未编制打样 BOM", service.acceptEngineering(10L).getParams().get("sampleBomNotice"));
@@ -86,14 +98,13 @@ class SampleStandaloneMaterialPersistenceTest {
 
     @Test
     void saveSampleBomNormalizesAndScopesToRound() {
-        when(orderMapper.selectById(10L)).thenReturn(order(SampleOrderStatusEnum.ENGINEERING.getValue()));
+        lock(SampleOrderStatusEnum.ENGINEERING);
         try (MockedStatic<SecurityUtils> security = mockStatic(SecurityUtils.class)) {
             security.when(SecurityUtils::getUsername).thenReturn("tester");
             service.saveSampleBom(10L, 1, List.of(
                     bom("基材", new BigDecimal("1"), new BigDecimal("3"), new BigDecimal("4"), "[8,9]"),
                     bom("胶", new BigDecimal("0.25"), null, null, null)));
         }
-        verify(sampleBomMapper).delete(any());
         var captor = ArgumentCaptor.forClass(SalesSampleBom.class);
         verify(sampleBomMapper, times(2)).insert(captor.capture());
         var rows = captor.getAllValues();
@@ -112,17 +123,22 @@ class SampleStandaloneMaterialPersistenceTest {
 
     @Test
     void saveSampleBomEmptyListClearsRoundWithoutInsert() {
-        when(orderMapper.selectById(10L)).thenReturn(order(SampleOrderStatusEnum.ENGINEERING.getValue()));
+        lock(SampleOrderStatusEnum.ENGINEERING);
+        var existing = new SalesSampleBom();
+        existing.setBomId(88L);
+        existing.setOrderId(10L);
+        existing.setRoundNo(1);
+        when(sampleBomMapper.selectByOrderId(10L)).thenReturn(new ArrayList<>(List.of(existing)));
         try (MockedStatic<SecurityUtils> security = mockStatic(SecurityUtils.class)) {
-            service.saveSampleBom(10L, 2, new ArrayList<>());
+            service.saveSampleBom(10L, 1, new ArrayList<>());
         }
-        verify(sampleBomMapper).delete(any());
+        verify(sampleBomMapper).deleteById(88L);
         verify(sampleBomMapper, never()).insert(any(SalesSampleBom.class));
     }
 
     @Test
     void saveSampleBomRejectsBlankNameInvalidQuantityAndBadProjects() {
-        when(orderMapper.selectById(10L)).thenReturn(order(SampleOrderStatusEnum.ENGINEERING.getValue()));
+        lock(SampleOrderStatusEnum.ENGINEERING);
         try (MockedStatic<SecurityUtils> security = mockStatic(SecurityUtils.class)) {
             security.when(SecurityUtils::getUsername).thenReturn("tester");
             assertThrows(BusinessException.class,
@@ -140,7 +156,7 @@ class SampleStandaloneMaterialPersistenceTest {
 
     @Test
     void saveProcessPlanPersistsStandaloneMaterials() {
-        when(orderMapper.selectById(10L)).thenReturn(order(SampleOrderStatusEnum.ENGINEERING.getValue()));
+        lock(SampleOrderStatusEnum.ENGINEERING);
         when(sampleProcessMapper.selectList(any())).thenReturn(new ArrayList<>());
         when(sampleProcessMapper.selectByOrderAndRound(10L, 1)).thenReturn(new ArrayList<>());
         when(sampleBomMapper.selectByOrderId(10L)).thenReturn(List.of());
@@ -164,7 +180,7 @@ class SampleStandaloneMaterialPersistenceTest {
 
     @Test
     void saveProcessPlanWithoutStandaloneFieldKeepsExistingBomUntouched() {
-        when(orderMapper.selectById(10L)).thenReturn(order(SampleOrderStatusEnum.ENGINEERING.getValue()));
+        lock(SampleOrderStatusEnum.ENGINEERING);
         when(sampleProcessMapper.selectList(any())).thenReturn(new ArrayList<>());
         when(sampleProcessMapper.selectByOrderAndRound(10L, 1)).thenReturn(new ArrayList<>());
 

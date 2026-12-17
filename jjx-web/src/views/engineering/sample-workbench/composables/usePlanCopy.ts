@@ -13,6 +13,7 @@ interface PlanCopyContext {
   planList: Ref<any[]>
   printList: Ref<any[]>
   standaloneMaterials: Ref<any[]>
+  planSources?: Ref<any[]>
   allProcesses: Ref<any[]>
   makeCard: (items: any[], extra?: any) => any
   makePrintRow: (src?: any, order?: number) => any
@@ -23,6 +24,11 @@ interface PlanCopyContext {
 /** 历史轮次、其他样品和成品方案复制；仅写入计划草稿。 */
 export function usePlanCopy(context: PlanCopyContext) {
   const { orderId, readonlyMode, card, planList, printList, standaloneMaterials, allProcesses, makeCard, makePrintRow, genUid, parseMaterials } = context
+  const planSources = context.planSources || ref<any[]>([])
+  function recordSource(source: any, overwrite: boolean) {
+    if (overwrite) planSources.value = []
+    planSources.value.push({ ...source, sourceKey: `copy-${genUid()}`, importedAt: null })
+  }
   // 从历史打样复制
   const historyCopyVisible = ref(false)
   // 追加/覆盖（dev-20261012-012：给用户选择，默认追加）
@@ -77,11 +83,16 @@ export function usePlanCopy(context: PlanCopyContext) {
         return src2
           ? {
               ...r,
+              processId: null,
+              actualPlateId: null, durationMinutes: null, operator: '',
+              executionSnapshot: null,
+              startTime: null, endTime: null, status: SampleProcessStatusEnum.TODO.value,
+              planSource: undefined, selectedActualDieBindingJson: undefined,
               processType: src2.processType,
               processCategory: src2.processCategory,
               icon: src2.icon,
             }
-          : r
+          : { ...r, processId: null, actualPlateId: null, durationMinutes: null, operator: '', planSource: undefined, selectedActualDieBindingJson: undefined, executionSnapshot: null, startTime: null, endTime: null, status: SampleProcessStatusEnum.TODO.value }
       })
       const pc = makeCard(enriched, {
         processOrder: 0, // 追加，保存时重新编号
@@ -98,6 +109,8 @@ export function usePlanCopy(context: PlanCopyContext) {
     let addedPrint = 0
     for (const r of printRows) {
       const row = makePrintRow(r, printList.value.length + 1)
+      row.processId = null
+      row.planSource = undefined
       row.actualPlateId = null
       row.executionSnapshot = undefined
       row.startTime = null
@@ -122,12 +135,15 @@ export function usePlanCopy(context: PlanCopyContext) {
     try {
       const res: any = await sampleOrderApi.listBom(srcOrderId)
       rows = res.data || []
-    } catch {
-      return 0
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : '来源BOM读取失败，未复制方案')
     }
     // 目标轮次：显式给定则按轮次；否则取源单存在的最大轮次（复制其现行计划）
     const rounds = rows.map((r: any) => Number(r.roundNo) || 1)
     const round = srcRound != null ? srcRound : rounds.length ? Math.max(...rounds) : null
+    const roundResponse: any = await sampleOrderApi.getRounds(srcOrderId)
+    const sourceRound = (roundResponse.data || []).find((r: any) => Number(r.roundNo) === round)
+    const metadata = JSON.parse(sourceRound?.planSourceJson || '{}')
     const mapped = rows
       .filter((r: any) => !isProcessMaterialBom(r) && (round == null || (Number(r.roundNo) || 1) === round))
       .map((row: any) => {
@@ -151,17 +167,20 @@ export function usePlanCopy(context: PlanCopyContext) {
           projectIds,
           projectInherited: false,
           layerName: row.layerName || '',
+          dieBinding: metadata.materialDies?.[String(row.bomId)] ?? null,
         })
       })
     if (overwrite) standaloneMaterials.value = []
-    const keyOf = (m: any) => `${m.materialId ?? ''}|${m.name ?? ''}|${m.spec ?? ''}`
-    const seen = new Set(standaloneMaterials.value.map(keyOf))
+    const keyOf = (m: any) => JSON.stringify([m.materialId, m.name, m.spec, m.unit, m.qty, m.baseQty, m.moduleQty, m.split, m.projectIds, m.dieBinding])
+    const existing = new Map<string, number>()
+    for (const row of standaloneMaterials.value) { const key=keyOf(row); existing.set(key,(existing.get(key)||0)+1) }
+    const occurrences = new Map<string, number>()
     let added = 0
     for (const m of mapped) {
-      if (seen.has(keyOf(m))) continue
-      standaloneMaterials.value.push(m)
-      seen.add(keyOf(m))
-      added++
+      const key=keyOf(m), count=(occurrences.get(key)||0)+1
+      occurrences.set(key,count)
+      if (count <= (existing.get(key)||0)) continue
+      standaloneMaterials.value.push(m); added++
     }
     return added
   }
@@ -173,13 +192,16 @@ export function usePlanCopy(context: PlanCopyContext) {
     historyCopying.value = true
     try {
       const res = await sampleOrderApi.listProcesses(src.orderId)
-      const list: any[] = res.data || []
+      const sourceRows: any[] = res.data || []
+      const sourceRound = src.sampleRound || Math.max(1, ...sourceRows.map((row: any) => row.roundNo || 1))
+      const list = sourceRows.filter((row: any) => (row.roundNo || sourceRound) === sourceRound)
       if (!list.length) {
         ElMessage.warning('该样品单没有工序计划')
         return
       }
+      const addedStandalone = await copyStandaloneMaterials(src.orderId, sourceRound, copyOverwrite.value)
       const { added, addedPrint } = applyCopiedRows(list, copyOverwrite.value)
-      const addedStandalone = await copyStandaloneMaterials(src.orderId, src.sampleRound ?? null, copyOverwrite.value)
+      recordSource({ type: 'SAMPLE', orderId: src.orderId, roundNo: sourceRound }, copyOverwrite.value)
       historyCopyVisible.value = false
       ElMessage.success(
         `已复制 ${added} 张卡片${addedPrint ? `、${addedPrint} 道印刷工序` : ''}${addedStandalone ? `、独立材料${addedStandalone}项` : ''}（${copyOverwrite.value ? '覆盖' : '追加到现有后'}，保存后生效）`
@@ -206,8 +228,9 @@ export function usePlanCopy(context: PlanCopyContext) {
         return
       }
       // 与跨单复制同语义：PRINT→印刷表，其余→按 processOrder 分组为卡片
-      const { added, addedPrint } = applyCopiedRows(list, copyOverwrite.value)
       const addedStandalone = await copyStandaloneMaterials(orderId.value, roundNo, copyOverwrite.value)
+      const { added, addedPrint } = applyCopiedRows(list, copyOverwrite.value)
+      recordSource({ type: 'SAMPLE', orderId: orderId.value, roundNo }, copyOverwrite.value)
       ElMessage.success(
         `已从 Round ${roundNo} 复制 ${added} 张卡片${addedPrint ? `、${addedPrint} 道印刷工序` : ''}${addedStandalone ? `、独立材料${addedStandalone}项` : ''}（${copyOverwrite.value ? '覆盖' : '追加到当前轮'}，保存后生效）`
       )
@@ -246,6 +269,7 @@ export function usePlanCopy(context: PlanCopyContext) {
     if (readonlyMode.value) return
     const pp: any = productPlan.value
     if (!pp?.eligible) return
+    const source = JSON.parse(pp.sourceJson)
     const list: any[] = (pp.rows || []).map((r: any) => ({ ...r }))
     if (!list.length) {
       ElMessage.warning('成品方案没有可带出的工序')
@@ -256,8 +280,8 @@ export function usePlanCopy(context: PlanCopyContext) {
     const pendingUnlinked = unlinked.filter((m: any) => !m.isCommon) // 未挂工序（待分配）
     const commonMats = unlinked.filter((m: any) => !!m.isCommon) // 整单通用
     let unlinkedNote = ''
+    if (copyOverwrite.value) standaloneMaterials.value = []
     if (unlinked.length) {
-      if (copyOverwrite.value) standaloneMaterials.value = []
       const add = unlinked.map((m: any) => ({
         name: m.name,
         spec: m.spec || '',
@@ -268,6 +292,8 @@ export function usePlanCopy(context: PlanCopyContext) {
         split: m.split,
         materialId: m.materialId,
         materialCode: m.materialCode || '',
+        layerName: m.layerName || '',
+        dieBinding: m.dieBinding ?? null,
         // 项目：接口给了 projectIds 就用它；否则用 BOM 行的 processId 落成单项目（dev-20261104-001）
         projectIds:
           Array.isArray(m.projectIds) && m.projectIds.length
@@ -292,6 +318,7 @@ export function usePlanCopy(context: PlanCopyContext) {
     productPlanCopying.value = true
     try {
       const { added, addedPrint } = applyCopiedRows(list, copyOverwrite.value)
+      recordSource(source, copyOverwrite.value)
       historyCopyVisible.value = false
       if (unlinkedNote) {
         const hasPending = pendingUnlinked.length > 0

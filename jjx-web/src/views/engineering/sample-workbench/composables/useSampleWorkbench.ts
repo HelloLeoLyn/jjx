@@ -344,14 +344,15 @@ export function useSampleWorkbench() {
     if (canEdit(creatingMaterialFor)) materialEditor.onMaterialCreated(value)
     else materialCreateVisible.value = false
   }
+  const planSources = ref<any[]>([])
   const { historyCopyVisible, copyOverwrite, historyOrders, historyLoading, historySelected,
     historyCopying, openHistoryCopy, confirmHistoryCopy: applyHistoryCopy, copyPrevLoading, historySelectedRound,
     copyRoundFrom: applyRoundCopy, copyPreviousRound: applyPreviousCopy, productPlan, productPlanLoading, productPlanCopying,
     loadProductPlan, confirmProductPlanCopy: applyProductCopy } = usePlanCopy({
-      orderId, readonlyMode, card, planList, printList, standaloneMaterials, allProcesses, makeCard, makePrintRow, genUid, parseMaterials,
+      orderId, readonlyMode, card, planList, printList, standaloneMaterials, planSources, allProcesses, makeCard, makePrintRow, genUid, parseMaterials,
     })
   function canCopyPlan() {
-    if (readonlyMode.value) return false
+    if (readonlyMode.value || !isCurrentRound.value) return false
     if (copyOverwrite.value && [...planList.value, ...printList.value].some(isPlanLocked)) {
       ElMessage.warning('本轮已有执行工序，不能覆盖方案；可追加待做工序或新建轮次')
       return false
@@ -363,7 +364,7 @@ export function useSampleWorkbench() {
   async function copyPreviousRound() { if (canCopyPlan()) await applyPreviousCopy() }
   async function confirmProductPlanCopy() { if (canCopyPlan()) await applyProductCopy() }
   const { savingPlan, hasUnsavedChanges, savePlan, loadPlan, markSaved } = usePlanPersistence({
-    readonlyMode, orderId, card, planList, printList, standaloneMaterials, allProcesses, makeCard, makePrintRow,
+    readonlyMode, orderId, card, planList, printList, standaloneMaterials, planSources, allProcesses, makeCard, makePrintRow,
     loadBom, refreshCard, loadSummary, note: toRef(form, 'note'), canSave: () => isCurrentRound.value,
     ensureProcessesLoaded: loadAllProcesses, resolveProcessById,
   })
@@ -1058,6 +1059,7 @@ export function useSampleWorkbench() {
     copyPrevLoading,
     historySelectedRound,
     copyOverwrite,
+    planSources,
     productPlan,
     productPlanLoading,
     productPlanCopying,

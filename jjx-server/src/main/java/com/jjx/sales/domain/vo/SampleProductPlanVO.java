@@ -9,7 +9,7 @@ import java.util.Map;
 /**
  * 打样工作台「复制打样方案 → 成品方案」只读带出结果（dev-20261012-012）。
  *
- * <p>从样品单产品的「当前已批准且现行」BOM + 工艺路线带出工序行（含材料），
+ * <p>从样品单产品的「同一个已发布规范快照中的」BOM + 工艺路线带出工序行（含材料），
  * 直接产出「打样工序行形状」（{@link SalesSampleProcess}）的临时列表，只读、不落库、不自动继承。</p>
  *
  * <p>eligible=false 时 {@link #reason} 说明不可带出原因，rows 为空。</p>
@@ -17,8 +17,11 @@ import java.util.Map;
 @Data
 public class SampleProductPlanVO {
 
-    /** 是否可带出（产品已有已批准且现行的 BOM + 工艺路线） */
+    /** 是否可带出（产品已有完整的已发布规范/BOM/路线快照） */
     private Boolean eligible;
+    private Long workSpecVersionId;
+    private String workSpecVersionNo;
+    private String sourceJson;
 
     /** 不可带出原因（eligible=false 时有值） */
     private String reason;

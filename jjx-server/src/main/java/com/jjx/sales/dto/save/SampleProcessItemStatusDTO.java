@@ -14,6 +14,8 @@ public class SampleProcessItemStatusDTO {
     private Integer status;
     /** 首次执行印刷工序确认的实体网版；不能覆盖既有执行事实。 */
     private Long actualPlateId;
+    /** Actual die/no-die confirmation on first assembly execution. */
+    private String actualDieBindingJson;
 
     /**
      * 耗时（分钟），完成时可填

@@ -172,6 +172,9 @@ export function useSampleBom(context: SampleBomContext) {
   async function loadBom() {
     if (!orderId.value) return
     const res = await sampleOrderApi.listBom(orderId.value)
+    const rounds: any = await sampleOrderApi.getRounds(orderId.value)
+    const round = (rounds.data || []).find((r: any) => Number(r.roundNo) === Number(card.value.sampleRound || 1))
+    const metadata = JSON.parse(round?.planSourceJson || '{}')
     standaloneMaterials.value = (res.data || [])
       .filter((row: any) => row.roundNo === (card.value.sampleRound || 1)
         && !isProcessMaterialBom(row))
@@ -197,6 +200,7 @@ export function useSampleBom(context: SampleBomContext) {
           projectInherited: false,
           layerName: row.layerName || '',
           remark: row.remark,
+          dieBinding: metadata.materialDies?.[String(row.bomId)] ?? null,
         })
       })
   }

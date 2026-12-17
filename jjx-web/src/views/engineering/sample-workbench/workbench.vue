@@ -368,6 +368,14 @@
 
     <!-- 复制打样方案弹窗（2026-09-05：本单历史轮 / 其他样品单 两源统一） -->
     <el-dialog v-model="historyCopyVisible" title="📋 复制打样方案" width="680px" append-to-body>
+      <div v-if="planSources.length" class="saved-plan-sources">
+        <b>本轮已导入来源（保存后保留）</b>
+        <p v-for="source in planSources" :key="source.sourceKey">
+          <template v-if="source.type === 'PRODUCT'">{{ source.productCode }} · 规范 {{ source.workSpecVersionNo }}（ID {{ source.workSpecVersionId }}） · BOM {{ source.bomVersion }} · 路线 {{ source.routingVersion }}</template>
+          <template v-else>样品单 ID {{ source.orderId }} · Round {{ source.roundNo }}</template>
+          · {{ source.importedAt || '待保存' }}
+        </p>
+      </div>
       <el-alert
         type="info"
         :closable="false"
@@ -452,27 +460,28 @@
             <el-table-column prop="orderDate" label="日期" width="110" />
           </el-table>
         </el-tab-pane>
-        <!-- 来源3：成品方案（该样品单产品的当前已批准现行 BOM + 工艺路线，只读带出） -->
+        <!-- 来源3：成品方案（该产品同一已发布规范的 BOM + 工艺路线，只读带出） -->
         <el-tab-pane label="成品方案" name="product">
           <div v-loading="productPlanLoading" style="min-height: 80px">
             <template v-if="productPlan && productPlan.eligible">
+              <p>已发布作业规范：{{ productPlan.workSpecVersionNo }}（ID {{ productPlan.workSpecVersionId }}） · 产品 ID {{ productPlan.productId }}</p>
               <el-descriptions :column="2" border size="small">
                 <el-descriptions-item label="产品">
                   {{ productPlan.productCode || '-' }} {{ productPlan.productName || '' }}
                 </el-descriptions-item>
                 <el-descriptions-item label="BOM">
-                  {{ productPlan.bomVersion || '-' }}
+                  {{ productPlan.bomVersion || '-' }}（ID {{ productPlan.bomId }}）
                   <el-tag size="small" type="success">已批准</el-tag>
                 </el-descriptions-item>
                 <el-descriptions-item label="工艺路线">
-                  {{ productPlan.routingVersion || '-' }}
+                  {{ productPlan.routingVersion || '-' }}（ID {{ productPlan.routingId }}）
                   <el-tag size="small" type="success">已批准</el-tag>
                 </el-descriptions-item>
                 <el-descriptions-item label="带出内容">
                   工序 {{ productPlan.processCount || 0 }} 道 · 材料
                   {{ planMaterialTotal }} 条
                   <template v-if="planUnlinkedCount === planMaterialTotal"
-                    >（全部进「独立材料」，不挂工序）</template
+                    >（完整带入独立材料，保留关联项目）</template
                   >
                   <template v-else-if="planUnlinkedCount"
                     >（其中 {{ planUnlinkedCount }} 条未分配，带出后进「独立材料」）</template
@@ -508,7 +517,7 @@
               type="warning"
               :closable="false"
               show-icon
-              :title="productPlan?.reason || '该产品无已批准且现行的成品方案，不能带出'"
+              :title="productPlan?.reason || '该产品无完整已发布规范，不能带出'"
             />
           </div>
         </el-tab-pane>
@@ -661,6 +670,7 @@ const {
   copyPrevLoading,
   historySelectedRound,
   copyOverwrite,
+  planSources,
   productPlan,
   productPlanLoading,
   productPlanCopying,

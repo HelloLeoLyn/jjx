@@ -31,6 +31,15 @@
           <span>{{ row.sourceLabel || '独立材料' }}</span>
         </template>
       </el-table-column>
+      <el-table-column label="计划刀模" min-width="170">
+        <template #default="{ row }">
+          <span>{{ dieBindingLabel(row.dieBinding) }}</span>
+          <template v-if="canEdit(row)">
+            <el-button size="small" link type="primary" @click="openDie(row)">选择</el-button>
+            <el-button size="small" link @click="setDie(row, { mode: 'NONE' })">无刀模</el-button>
+          </template>
+        </template>
+      </el-table-column>
       <el-table-column label="关联项目" min-width="150">
         <template #default="{ row }">
           <el-select
@@ -148,10 +157,14 @@
         打样确认后，把本轮工序计划+材料建档为产品/BOM/工艺路线（可预览匹配/人工调整）
       </div>
     </div>
+    <DiePickerDialog v-model="diePickerVisible" :current="dieRow?.dieBinding" @pick="(die) => setDie(dieRow, { ...die, mode: 'DIE' })" />
   </el-card>
 </template>
 
 <script setup lang="ts">
+import { ref } from 'vue'
+import DiePickerDialog from '@/components/engineering/DiePickerDialog.vue'
+import { dieBindingLabel } from '../composables/sampleMaterials'
 import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
 import { splitNumber, setMaterialSplit } from '../composables/sampleMaterials'
 import { confirmSampleMaterialRemoval } from '../composables/confirmSampleMaterialRemoval'
@@ -208,6 +221,16 @@ function onProjectsChange(row: any, value: number[]) {
   row.projectIds = value || []
   row.projectInherited = false
   emit('update', row)
+}
+const diePickerVisible = ref(false)
+const dieRow = ref<any>(null)
+function openDie(row: any) {
+  if (!canEdit(row)) return
+  dieRow.value = row; diePickerVisible.value = true
+}
+function setDie(row: any, binding: any) {
+  if (!row || !canEdit(row)) return
+  row.dieBinding = binding; emit('update', row)
 }
 </script>
 

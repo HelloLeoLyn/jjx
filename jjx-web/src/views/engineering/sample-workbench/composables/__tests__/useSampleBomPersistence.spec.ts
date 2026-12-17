@@ -3,10 +3,10 @@ import { ref } from 'vue'
 import { useSampleBom } from '../useSampleBom'
 import { usePlanPersistence } from '../usePlanPersistence'
 
-const api = vi.hoisted(() => ({ listBom: vi.fn(), saveScheme: vi.fn(), listProcesses: vi.fn() }))
+const api = vi.hoisted(() => ({ getRounds: vi.fn().mockResolvedValue({ data: [] }), listBom: vi.fn(), saveScheme: vi.fn(), listProcesses: vi.fn() }))
 vi.mock('@/api/sales/sampleOrder', () => ({ sampleOrderApi: api }))
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }))
-beforeEach(() => { vi.clearAllMocks(); api.saveScheme.mockResolvedValue({}); api.listProcesses.mockResolvedValue({ data: [] }) })
+beforeEach(() => { vi.clearAllMocks(); api.getRounds.mockResolvedValue({ data: [] }); api.saveScheme.mockResolvedValue({}); api.listProcesses.mockResolvedValue({ data: [] }) })
 
 it('BOM回读只加载独立行，工序行从工序草稿投影，独立材料的projectIds不改变归属', async () => {
   const planList = ref<any[]>([{ uid: 'c', items: [{ itemKey: 'a', stdProcessId: 22 }],
@@ -48,4 +48,12 @@ it('保存组合卡片时各子工序只提交自己的材料，独立材料不�
   expect(body.standaloneMaterials).toHaveLength(1)
   expect(body.standaloneMaterials[0].remark).toBe('保留备注')
   expect(body.standaloneMaterials[0].projectIds).toBe('[22]')
+})
+
+it('BOM回读按轮次快照恢复独立材料的计划刀模', async () => {
+  api.getRounds.mockResolvedValue({ data: [{ roundNo: 1, planSourceJson: JSON.stringify({ materialDies: { '88': { mode: 'DIE', dieId: 8, dieNo: 'DM-8' } } }) }] })
+  api.listBom.mockResolvedValue({ data: [{ bomId: 88, roundNo: 1, materialName: '片', projectIds: '[]', quantity: 1, unit: 'PCS' }] })
+  const bom = useSampleBom({ orderId: ref(1), card: ref({ sampleRound: 1 }), planList: ref([]), printList: ref([]), readonlyMode: ref(false) })
+  await bom.loadBom()
+  expect(bom.standaloneMaterials.value[0].dieBinding).toMatchObject({ mode: 'DIE', dieId: 8, dieNo: 'DM-8' })
 })

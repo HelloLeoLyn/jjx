@@ -43,6 +43,8 @@ public class SalesSampleRound {
 
     /** 该轮工序记录汇总(JSON) */
     private String processSnapshot;
+    /** Imported sources and material-row die snapshots. */
+    private String planSourceJson;
 
     /** 该轮结果: pending/confirmed/rejected */
     private String result;

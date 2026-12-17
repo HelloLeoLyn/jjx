@@ -74,6 +74,8 @@ public class SalesSampleProcess {
      * 定制工艺参数(JSON, 印刷: {printName,colorNo,inkNo,screenNo})（dev-20260811-009）
      */
     private String customProcessParams;
+    /** Planned die, separate from executionSnapshot. */
+    private String dieBindingJson;
     /** 打样计划可未定稿，正式转产前须验证已发布。 */
     private Long artworkVersionId;
     /** 新模型绑定：印刷菲林档案（可空，阶段二切换用）。 */

@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { reactive } from 'vue'
+import DiePickerDialog from '@/components/engineering/DiePickerDialog.vue'
+vi.mock('@/components/engineering/DiePickerDialog.vue', () => ({ default: { name: 'DiePickerDialog', template: '<div />' } }))
 vi.mock('element-plus/es/components/base/style/css', () => ({}))
 vi.mock('element-plus/es/components/button/style/css', () => ({}))
 vi.mock('element-plus/es/components/empty/style/css', () => ({}))
@@ -25,7 +27,7 @@ function fixture(readonly = false) {
     { stdProcessId: 1, processName: '面板' },
     { stdProcessId: 2, processName: '下线' },
   ])
-  const pc = reactive({
+  const pc = reactive<any>({
     uid: 'card',
     editing: true,
     items,
@@ -101,5 +103,19 @@ it.each([1, 2])('组合卡片任一成员状态%s时即使editing=true也无法�
   handlers.removeMaterial(pc.materialRows[0]); handlers.assignTo(pc.materialRows[0], pc.items[1].itemKey)
   expect(pc.materialRows).toHaveLength(2)
   expect(pc.materialRows[0].processItemKey).toBe(pc.items[0].itemKey)
+  wrapper.unmount()
+})
+
+it('计划刀模只写所属子工序，执行后与只读打开的选择器回调不能写入', async () => {
+  const { pc, wrapper } = fixture()
+  const choose = wrapper.findAll('button').find(button => button.text() === '选择刀模')!
+  await choose.trigger('click')
+  wrapper.findComponent(DiePickerDialog).vm.$emit('pick', { dieId:8,dieNo:'DM-8' })
+  expect(JSON.parse(pc.items[0].dieBindingJson)).toMatchObject({ mode:'DIE',dieId:8 })
+  expect(pc.items[1].dieBindingJson).toBeUndefined()
+  pc.status = 1
+  await wrapper.vm.$nextTick()
+  wrapper.findComponent(DiePickerDialog).vm.$emit('pick', { dieId:9,dieNo:'DM-9' })
+  expect(JSON.parse(pc.items[0].dieBindingJson).dieId).toBe(8)
   wrapper.unmount()
 })

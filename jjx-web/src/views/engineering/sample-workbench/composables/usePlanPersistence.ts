@@ -17,6 +17,7 @@ interface PlanPersistenceContext {
   planList: Ref<any[]>
   printList: Ref<any[]>
   standaloneMaterials: Ref<any[]>
+  planSources?: Ref<any[]>
   allProcesses: Ref<any[]>
   makeCard: (items: any[], extra?: any) => any
   makePrintRow: (src?: any, order?: number) => any
@@ -32,9 +33,10 @@ interface PlanPersistenceContext {
 /** 计划的加载与整单保存边界；返回值明确表示保存是否成功。 */
 export function usePlanPersistence(context: PlanPersistenceContext) {
   const { readonlyMode, orderId, card, planList, printList, standaloneMaterials, allProcesses, makeCard, makePrintRow, loadBom, refreshCard, loadSummary, note, canSave, ensureProcessesLoaded, resolveProcessById } = context
+  const planSources = context.planSources || ref<any[]>([])
   const savingPlan = ref(false)
-  const currentFingerprint = () => JSON.stringify([planFingerprint(planList.value, printList.value), standaloneMaterials.value])
-  const savedFingerprint = ref(JSON.stringify([planFingerprint([], []), []]))
+  const currentFingerprint = () => JSON.stringify([planFingerprint(planList.value, printList.value), standaloneMaterials.value, planSources.value])
+  const savedFingerprint = ref(JSON.stringify([planFingerprint([], []), [], []]))
   const savedNote = ref('')
   const savedOwners = new WeakMap<object, string>()
   function markOwnersSaved() {
@@ -137,6 +139,7 @@ export function usePlanPersistence(context: PlanPersistenceContext) {
               materials: JSON.stringify(JSON.parse(pc.materials || '[]').filter((row: any) => materialOwner(pc, row) === it).map(serializeMaterial)),
               processNote: it.workInstruction || null,
               customProcessParams: processParams(it),
+              dieBindingJson: it.dieBindingJson ?? null,
               remark: pc.operationRemark || null,
               status: pc.status ?? SampleProcessStatusEnum.TODO.value,
               indexNumber: it.indexNumber ?? undefined, // DEV-777：下标数字
@@ -175,7 +178,7 @@ export function usePlanPersistence(context: PlanPersistenceContext) {
           })
         })
       }
-      await sampleOrderApi.saveScheme(orderId.value, { engineeringNote: submittedNote !== savedNote.value ? submittedNote : undefined, roundNo: card.value?.sampleRound || 1, items: planChanged ? items : undefined, standaloneMaterials: planChanged ? independent.map(row => ({
+      await sampleOrderApi.saveScheme(orderId.value, { sources: planChanged ? planSources.value : undefined, standaloneDieBindings: planChanged ? independent.map(row => row.dieBinding ? JSON.stringify(row.dieBinding) : null) : undefined, engineeringNote: submittedNote !== savedNote.value ? submittedNote : undefined, roundNo: card.value?.sampleRound || 1, items: planChanged ? items : undefined, standaloneMaterials: planChanged ? independent.map(row => ({
         layerName: row.layerName || '', remark: row.remark, materialName: row.name, specification: row.spec, quantity: row.qty, unit: row.unit,
         materialId: row.materialId, materialCode: row.materialCode, projectIds: JSON.stringify(row.projectIds || []), moduleQty: row.moduleQty, baseQty: row.baseQty, split: row.split,
       })) : undefined })
@@ -216,6 +219,13 @@ export function usePlanPersistence(context: PlanPersistenceContext) {
         card.value?.sampleRound || undefined
       )
       const list: any[] = res.data || []
+      try {
+        const rounds: any = await sampleOrderApi.getRounds(orderId.value)
+        const currentRound = (rounds.data || []).find((r: any) => Number(r.roundNo) === Number(card.value?.sampleRound || 1))
+        if (currentRound) planSources.value = JSON.parse(currentRound.planSourceJson || '{}').sources || []
+      } catch {
+        // 来源信息读取失败不影响工序计划本身，保留上一次已读到的来源。
+      }
       list.sort(
         (a, b) =>
           (a.processOrder || 999) - (b.processOrder || 999) ||

@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { usePlanCopy } from '../usePlanCopy'
 import { useSampleBom } from '../useSampleBom'
 
-const api = vi.hoisted(() => ({ listBom: vi.fn(), listProcesses: vi.fn(), getProductPlan: vi.fn() }))
+const api = vi.hoisted(() => ({ getRounds: vi.fn().mockResolvedValue({ data: [] }), listBom: vi.fn(), listProcesses: vi.fn(), getProductPlan: vi.fn() }))
 const message = vi.hoisted(() => ({ alert: vi.fn(() => Promise.resolve()), success: vi.fn(), warning: vi.fn(), error: vi.fn() }))
 vi.mock('@/api/sales/sampleOrder', () => ({ sampleOrderApi: api }))
 vi.mock('@/api/inventory/material', () => ({ materialApi: {} }))
@@ -34,6 +34,7 @@ function fixture() {
 
 const plan = {
   eligible: true,
+  sourceJson: JSON.stringify({ type: 'PRODUCT', productId: 4, workSpecVersionId: 6, workSpecVersionNo: 'V1', bomId: 7, bomVersion: 'B1', routingId: 8, routingVersion: 'R1' }),
   processCount: 14,
   materialCount: 13,
   rows: [
@@ -152,4 +153,17 @@ describe('成品方案复制：材料以 BOM 为准整份带出（dev-20261102-0
     expect(context.standaloneMaterials.value.map((m: any) => m.name)).not.toContain('手工旧行')
     expect(context.standaloneMaterials.value).toHaveLength(6)
   })
+})
+
+it('完整13条BOM、刀模与发布来源带出；升版后草稿不自动改变', async () => {
+  const materials = Array.from({ length: 13 }, (_, i) => ({ name: `材料${i}`, materialId: i+1, qty: 0.75,
+    baseQty: 3, moduleQty: 4, split: '60mm', unit: 'PCS', projectIds: [17, 18], dieBinding: { mode: 'DIE', dieId: 8, dieNo: 'DM-8' } }))
+  api.getProductPlan.mockResolvedValue({ data: { ...plan, unlinkedMaterials: materials } })
+  const { context, copy } = fixture()
+  await copy.loadProductPlan(); await copy.confirmProductPlanCopy()
+  expect(context.standaloneMaterials.value).toHaveLength(13)
+  expect(context.standaloneMaterials.value[12]).toMatchObject({ baseQty:3,moduleQty:4,split:'60mm',unit:'PCS',projectIds:[17,18],dieBinding:{dieId:8} })
+  api.getProductPlan.mockResolvedValue({ data: { ...plan, unlinkedMaterials: [] } })
+  await copy.loadProductPlan()
+  expect(context.standaloneMaterials.value).toHaveLength(13)
 })

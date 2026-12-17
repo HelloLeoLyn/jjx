@@ -32,7 +32,10 @@
             <template v-else>{{ row.name }}</template>
           </template>
         </el-table-column>
-        <el-table-column label="规格" width="180">
+        <el-table-column v-if="tableRows.some((row: any) => row.dieBinding)" label="计划刀模" min-width="150">
+        <template #default="{ row }">{{ dieBindingLabel(row.dieBinding) }}</template>
+      </el-table-column>
+      <el-table-column label="规格" width="180">
           <template #default="{ row }">
             <el-input
               v-if="editable"
@@ -127,6 +130,7 @@
   </div>
 </template>
 <script setup lang="ts">
+import { dieBindingLabel } from '../composables/sampleMaterials'
 import {
   normalizeMaterial as normalized,
   splitNumber,

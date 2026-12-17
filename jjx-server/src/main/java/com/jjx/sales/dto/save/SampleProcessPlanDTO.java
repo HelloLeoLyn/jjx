@@ -15,6 +15,9 @@ public class SampleProcessPlanDTO {
      * 打样轮次（缺省取样品单当前轮次）
      */
     private Integer roundNo;
+    private com.fasterxml.jackson.databind.JsonNode sources;
+    /** Same order as standaloneMaterials; null retains legacy references. */
+    private java.util.List<String> standaloneDieBindings;
 
     /** 工程备注：null兼容旧调用方不修改；空字符串表示清空，与方案一起保存。 */
     private String engineeringNote;
@@ -65,6 +68,7 @@ public class SampleProcessPlanDTO {
          * 定制工艺参数(JSON, 印刷: {printName,colorNo,inkNo,screenNo})（dev-20260811-009）
          */
         private String customProcessParams;
+        private String dieBindingJson;
         private Long artworkVersionId;
         private Long defaultPlateId;
         private String printRequirements;

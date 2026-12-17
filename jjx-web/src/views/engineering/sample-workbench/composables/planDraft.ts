@@ -48,6 +48,7 @@ export function planEditFingerprint(row: any): string {
     materials: materialValues(row), items: row.items.map((item: any) => ({
       processId: item.processId, stdProcessId: item.stdProcessId, processName: item.processName,
       indexNumber: item.indexNumber, workInstruction: item.workInstruction,
+      dieBindingJson: item.dieBindingJson,
       subProcessRemark: item.subProcessRemark, customProcessParams: item.customProcessParams,
     })) })
 }
@@ -57,6 +58,6 @@ export function savedPlanItem(source: any): any {
   if (!source) throw new Error('已执行工序缺少原始计划，请刷新后保存')
   return Object.fromEntries(['processId', 'stdProcessId', 'indexNumber', 'processOrder', 'processCategory',
     'majorCategory', 'customProcessParams', 'artworkVersionId', 'defaultPlateId', 'printRequirements',
-    'filmId', 'filmStyleJson', 'processName', 'materials', 'processNote', 'remark', 'status']
+    'filmId', 'filmStyleJson', 'dieBindingJson', 'processName', 'materials', 'processNote', 'remark', 'status']
     .map(key => [key, source[key]]))
 }
