@@ -20,6 +20,13 @@ public class SignedConfirmationPublishGuard {
 
     public void requireMatchesSignedImages(ProductWorkSpecVersion version) {
         if (version == null || version.getId() == null || version.getProductId() == null) return;
+        for (Map<String, Object> row : receipts.sentUnsignedOrdersForProduct(version.getProductId())) {
+            Long orderId = number(row.get("orderId"));
+            if (orderId == null || receipts.hasActiveProductionPlan(orderId)) continue;
+            String orderNo = Objects.toString(row.get("orderNo"), "#" + orderId);
+            throw new BusinessException("订单" + orderNo + "已发送确认书但客户尚未回签，请先完成客户回签后再发布作业规范版本"
+                    + (version.getVersionNo() == null ? "" : " " + version.getVersionNo()));
+        }
         List<OrderConfirmationImageService.FileView> published = images.imagesOfVersion(version.getId());
         for (Map<String, Object> row : receipts.signedRowsForProduct(version.getProductId())) {
             Long orderId = number(row.get("orderId"));

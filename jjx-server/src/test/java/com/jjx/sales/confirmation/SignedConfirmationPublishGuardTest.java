@@ -64,4 +64,23 @@ class SignedConfirmationPublishGuardTest {
         when(receipts.hasActiveProductionPlan(1L)).thenReturn(true);
         assertDoesNotThrow(() -> guard.requireMatchesSignedImages(version()));
     }
+
+    @Test void sentButUnsignedConfirmationBookBlocksPublish() {
+        when(receipts.sentUnsignedOrdersForProduct(100L)).thenReturn(List.of(
+                Map.of("orderId", 1L, "orderNo", "SO261217001")));
+        when(receipts.hasActiveProductionPlan(1L)).thenReturn(false);
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> guard.requireMatchesSignedImages(version()));
+        assertTrue(error.getMessage().contains("尚未回签"));
+        assertTrue(error.getMessage().contains("SO261217001"));
+    }
+
+    @Test void sentUnsignedOrderWithActiveProductionPlanDoesNotBlockPublish() {
+        when(receipts.sentUnsignedOrdersForProduct(100L)).thenReturn(List.of(
+                Map.of("orderId", 1L, "orderNo", "SO261217001")));
+        when(receipts.hasActiveProductionPlan(1L)).thenReturn(true);
+        when(images.imagesOfVersion(10L)).thenReturn(List.of());
+        when(receipts.signedRowsForProduct(100L)).thenReturn(List.of());
+        assertDoesNotThrow(() -> guard.requireMatchesSignedImages(version()));
+    }
 }

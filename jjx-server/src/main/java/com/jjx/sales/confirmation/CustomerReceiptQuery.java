@@ -3,6 +3,7 @@ package com.jjx.sales.confirmation;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.production.enums.ProductionOrderStatusEnum;
+import com.jjx.sales.enums.SalesOrderStatusEnum;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -11,6 +12,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /** 客户回签读模型：回签件、确认信息与确认时规范版本/确认图快照。 */
 @Repository
@@ -79,6 +81,56 @@ public class CustomerReceiptQuery {
             }
         }
         return result;
+    }
+
+    /**
+     * 产品维度已发送但尚未客户回签的确认书（dev-20261217-016）。
+     * 只看最新已发送版本：没有对应 document_id 的客户回签即视为未回签；已排产/终态订单不参与。
+     */
+    public List<Map<String, Object>> sentUnsignedOrdersForProduct(long productId) {
+        List<Long> orderIds = jdbc.queryForList(
+                "SELECT DISTINCT order_id FROM sales_order_product WHERE product_id=? ORDER BY order_id",
+                Long.class, productId);
+        if (orderIds.isEmpty()) return List.of();
+        String placeholders = String.join(",", java.util.Collections.nCopies(orderIds.size(), "?"));
+        List<Map<String, Object>> sent = jdbc.queryForList(
+                "SELECT id AS documentId,order_id AS orderId FROM sales_order_confirmation_document"
+                        + " WHERE order_id IN (" + placeholders + ") AND sent_time IS NOT NULL"
+                        + " ORDER BY order_id,version_no DESC,id DESC",
+                orderIds.toArray());
+        if (sent.isEmpty()) return List.of();
+        Map<Long, Long> latestSent = new LinkedHashMap<>();
+        for (Map<String, Object> row : sent) {
+            Long orderId = numberOrNull(row.get("orderId"));
+            Long documentId = numberOrNull(row.get("documentId"));
+            if (orderId != null && documentId != null) latestSent.putIfAbsent(orderId, documentId);
+        }
+        List<Map<String, Object>> receipts = jdbc.queryForList(
+                "SELECT order_id AS orderId,document_id AS documentId FROM sales_order_customer_receipt"
+                        + " WHERE order_id IN (" + placeholders + ")",
+                orderIds.toArray());
+        java.util.Set<String> received = new java.util.HashSet<>();
+        for (Map<String, Object> row : receipts) {
+            Long orderId = numberOrNull(row.get("orderId"));
+            Long documentId = numberOrNull(row.get("documentId"));
+            if (orderId != null && documentId != null) received.add(orderId + ":" + documentId);
+        }
+        List<Long> unsigned = new ArrayList<>();
+        latestSent.forEach((orderId, documentId) -> {
+            if (!received.contains(orderId + ":" + documentId)) unsigned.add(orderId);
+        });
+        if (unsigned.isEmpty()) return List.of();
+        String unsignedPlaceholders = String.join(",", java.util.Collections.nCopies(unsigned.size(), "?"));
+        List<Map<String, Object>> orders = jdbc.queryForList(
+                "SELECT order_id AS orderId,order_no AS orderNo,order_status AS orderStatus"
+                        + " FROM sales_order WHERE order_id IN (" + unsignedPlaceholders + ") AND deleted=0",
+                unsigned.toArray());
+        return orders.stream().filter(order -> {
+            Object status = order.get("orderStatus");
+            Integer value = status instanceof Number number ? number.intValue() : null;
+            return !Objects.equals(value, SalesOrderStatusEnum.COMPLETED.getValue())
+                    && !Objects.equals(value, SalesOrderStatusEnum.CANCELLED.getValue());
+        }).toList();
     }
 
     /** 订单是否已有未关闭的生产计划（有则其版本已锁定，新发布不再回溯要求）。 */
