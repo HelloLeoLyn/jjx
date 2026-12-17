@@ -314,15 +314,50 @@
           style="margin-top: 8px"
         >
           <el-table-column prop="label" label="字段" width="190" show-overflow-tooltip />
-          <el-table-column label="版本A" min-width="220">
-            <template #default="{ row }"
-              ><span class="wsv-snap">{{ row.before || '（空）' }}</span></template
-            >
-          </el-table-column>
-          <el-table-column label="版本B" min-width="220">
-            <template #default="{ row }"
-              ><span class="wsv-snap">{{ row.after || '（空）' }}</span></template
-            >
+          <el-table-column
+            v-for="side in compareSides"
+            :key="side.key"
+            :label="side.label"
+            min-width="220"
+          >
+            <template #default="{ row, $index }">
+              <div
+                v-if="isCompareJson(row.label, row[side.key])"
+                class="wsv-compare-cell wsv-compare-json"
+              >
+                <div class="wsv-compare-summary">{{ compareJsonSummary(row[side.key]) }}</div>
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  class="wsv-compare-toggle"
+                  :aria-expanded="isCompareDetailOpen($index, side.key)"
+                  @click="toggleCompareDetail($index, side.key)"
+                  >{{
+                    isCompareDetailOpen($index, side.key) ? '收起' : '展开'
+                  }}技术详情（JSON）</el-button
+                >
+                <div
+                  v-if="isCompareDetailOpen($index, side.key)"
+                  class="wsv-compare-detail"
+                  data-test="compare-json-detail"
+                >
+                  <div class="wsv-compare-detail-head">
+                    <span>技术详情（JSON）</span>
+                    <el-button
+                      link
+                      type="primary"
+                      size="small"
+                      class="wsv-compare-copy"
+                      @click="copyCompareText(row[side.key])"
+                      >复制原文</el-button
+                    >
+                  </div>
+                  <pre class="wsv-compare-raw">{{ row[side.key] }}</pre>
+                </div>
+              </div>
+              <span v-else class="wsv-snap wsv-compare-cell">{{ row[side.key] || '（空）' }}</span>
+            </template>
           </el-table-column>
         </el-table>
         <el-alert
@@ -470,6 +505,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { productWorkSpecApi } from '@/api/product/workSpec'
 import { WorkSpecVersionStatus } from '@/enums/product/workSpec'
 import { specVersionTagType } from '@/utils/workSpecStateColor'
+import { copyText } from '@/utils/clipboard'
 import { useWorkSpecAttachmentSession } from './useWorkSpecAttachmentSession'
 import { useUserStore } from '@/store/modules/user'
 import { usePermission } from '@/composables/usePermission'
@@ -611,10 +647,62 @@ const compareB = ref<number | null>(null)
 const comparing = ref(false)
 const compareResult = ref<any>(null)
 
+// 版本比较（dev-20261217-009）：结构化/JSON 字段默认只显示摘要，原文放入可折叠技术详情。
+const compareSides = [
+  { key: 'before', label: '版本A' },
+  { key: 'after', label: '版本B' },
+] as const
+type CompareSide = (typeof compareSides)[number]['key']
+const compareDetailOpen = ref<Record<string, boolean>>({})
+function hasCompareText(value: unknown) {
+  return value !== null && value !== undefined && String(value).trim() !== ''
+}
+function isCompareJson(label: unknown, value: unknown) {
+  if (!hasCompareText(value)) return false
+  if (String(label ?? '').trim() === '印刷版本与工艺要求') return true
+  if (typeof value === 'object') return true
+  const text = String(value).trim()
+  return text.startsWith('[') || text.startsWith('{')
+}
+function compareJsonSummary(value: unknown) {
+  const text = value === null || value === undefined ? '' : String(value)
+  const trimmed = text.trim()
+  if (!trimmed) return '（空）'
+  try {
+    const parsed = JSON.parse(trimmed)
+    if (Array.isArray(parsed)) return `结构化内容：数组 ${parsed.length} 项，共 ${text.length} 字符`
+    if (parsed && typeof parsed === 'object') {
+      const keys = Object.keys(parsed)
+      const preview = keys.slice(0, 4).join('、')
+      return `结构化内容：对象 ${keys.length} 个字段${preview ? `（${preview}${keys.length > 4 ? '…' : ''}）` : ''}，共 ${text.length} 字符`
+    }
+    return `结构化内容：共 ${text.length} 字符`
+  } catch {
+    return `结构化文本：共 ${text.length} 字符`
+  }
+}
+function compareDetailKey(index: number, side: CompareSide) {
+  return `${index}:${side}`
+}
+function isCompareDetailOpen(index: number, side: CompareSide) {
+  return compareDetailOpen.value[compareDetailKey(index, side)] === true
+}
+function toggleCompareDetail(index: number, side: CompareSide) {
+  const key = compareDetailKey(index, side)
+  compareDetailOpen.value = { ...compareDetailOpen.value, [key]: !compareDetailOpen.value[key] }
+}
+async function copyCompareText(value: unknown) {
+  const text = value === null || value === undefined ? '' : String(value)
+  const copied = await copyText(text)
+  if (copied) ElMessage.success('已复制原文')
+  else ElMessage.error('复制失败，请手动选择原文复制')
+}
+
 function openCompare() {
   compareA.value = versions.value[0]?.id ?? null
   compareB.value = versions.value[1]?.id ?? null
   compareResult.value = null
+  compareDetailOpen.value = {}
   compareVisible.value = true
 }
 
@@ -623,7 +711,10 @@ async function runCompare() {
   comparing.value = true
   try {
     const res: any = await productWorkSpecApi.compareVersions(compareA.value, compareB.value)
-    if (res?.code === 200) compareResult.value = res.data
+    if (res?.code === 200) {
+      compareResult.value = res.data
+      compareDetailOpen.value = {}
+    }
   } catch (e: any) {
     ElMessage.error(e?.message || '版本比较失败')
   } finally {
@@ -1001,6 +1092,49 @@ watch(
   word-break: break-all;
   font-size: 12px;
   color: #555;
+}
+.wsv-compare-cell {
+  display: block;
+  max-height: 120px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.wsv-compare-json {
+  white-space: normal;
+}
+.wsv-compare-summary {
+  color: #606266;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: normal;
+}
+.wsv-compare-toggle {
+  height: auto;
+  margin-top: 2px;
+  padding: 0;
+}
+.wsv-compare-detail {
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #f5f7fa;
+}
+.wsv-compare-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #909399;
+}
+.wsv-compare-raw {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #303133;
 }
 .wsv-tip {
   margin-top: 10px;
