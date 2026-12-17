@@ -33,7 +33,8 @@ describe('采购计划打印承接当前计划', () => {
           基本单位: '㎡',
           计划采购量: 3,
           采购单位: '卷',
-          折合基本数量: 366,
+          库存基本数量: 366,
+          计价数量: '366 ㎡',
           采购说明: '余料交回',
         },
       ])
@@ -45,7 +46,8 @@ describe('采购计划打印承接当前计划', () => {
       原始需求: 300,
       计划采购量: 3,
       采购单位: '卷',
-      折合基本数量: 366,
+      库存基本数量: 366,
+      计价数量: '366 ㎡',
     })
     expect(state.suggestions).not.toHaveBeenCalled()
     expect(sessionStorage.getItem(state.query.snapshot)).toBeNull()
@@ -56,6 +58,16 @@ describe('采购计划打印承接当前计划', () => {
     await flushPromises()
     expect((w.vm as any).loadError).toContain('失效')
     expect(state.suggestions).not.toHaveBeenCalled()
+    w.unmount()
+  })
+  it('旧快照的折合基本数量兼容显示为库存基本数量', async () => {
+    sessionStorage.setItem(
+      state.query.snapshot,
+      JSON.stringify([{ 物料编码: 'RM000350', 折合基本数量: 366 }])
+    )
+    const w = shallowMount(Print)
+    await flushPromises()
+    expect((w.vm as any).rows[0].库存基本数量).toBe(366)
     w.unmount()
   })
   it('打印留痕失败不执行打印', async () => {

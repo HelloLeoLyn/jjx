@@ -55,7 +55,8 @@ const columns = [
   '基本单位',
   '计划采购量',
   '采购单位',
-  '折合基本数量',
+  '库存基本数量',
+  '计价数量',
   '采购基本单位',
   '采购安排',
   '需求日期',
@@ -85,7 +86,11 @@ onMounted(async () => {
       if (!text) throw new Error('计划打印快照已失效，请回到采购计划重新打印')
       const data = JSON.parse(text)
       if (!Array.isArray(data)) throw new Error('计划打印快照格式错误')
-      rows.value = data
+      rows.value = data.map((row: any) => ({
+        ...row,
+        库存基本数量: row.库存基本数量 ?? row.折合基本数量,
+        计价数量: row.计价数量 ?? '',
+      }))
       sessionStorage.removeItem(key)
     } else {
       const r: any = await getPlanSuggestions()
@@ -97,7 +102,8 @@ onMounted(async () => {
         基本单位: x.unit,
         计划采购量: x.suggestQuantity,
         采购单位: x.unit,
-        折合基本数量: x.suggestQuantity,
+        库存基本数量: x.suggestQuantity,
+        计价数量: x.priceQuantity == null ? '' : `${x.priceQuantity} ${x.priceUnit || x.unit || ''}`.trim(),
         采购说明: x.reason,
       }))
     }
