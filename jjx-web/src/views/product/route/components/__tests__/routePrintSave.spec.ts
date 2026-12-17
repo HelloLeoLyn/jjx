@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest'
 import { defineComponent, nextTick } from 'vue'
+import { createPinia } from 'pinia'
 import { mount, flushPromises } from '@vue/test-utils'
 import RouteFormDialog from '../RouteFormDialog.vue'
 import PrintChainSelector from '../PrintChainSelector.vue'
@@ -10,6 +11,10 @@ import { ElMessageBox } from 'element-plus'
 // 任务码 dev-20261203-020：印刷工序改「网版/菲林/样式」链式单选，接口换 styleChains。
 const films = vi.hoisted(() => ({ films: vi.fn(), filmDetail: vi.fn(), filmPlates: vi.fn(), styleChains: vi.fn(), routeFilmStyles: vi.fn() }))
 vi.mock('@/api/product/film', () => ({ filmModelApi: films }))
+vi.mock('@/api/engineering/colorSample', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/engineering/colorSample')>()
+  return { ...actual, colorSampleApi: { list: vi.fn().mockResolvedValue({ data: [] }) } }
+})
 vi.mock('element-plus', async original => ({ ...await original<typeof import('element-plus')>(),
   ElMessage: { warning: vi.fn(), error: vi.fn(), success: vi.fn() } }))
 vi.mock('@/api/engineering/inkBatch', () => ({ inkBatchApi: { list: vi.fn(async () => ({ data: { records: [], total: 0 } })) } }))
@@ -89,7 +94,11 @@ afterEach(() => wrappers.splice(0).forEach((wrapper) => wrapper.unmount()))
 async function open() {
   const wrapper = mount(RouteFormDialog, {
     props: { modelValue: false },
-    global: { directives: { loading: {} }, stubs: { ElDialog: Slot, ElForm: Form, SvgIcon: true } },
+    global: {
+      directives: { loading: {} },
+      stubs: { ElDialog: Slot, ElForm: Form, SvgIcon: true },
+      plugins: [createPinia()],
+    },
   })
   wrappers.push(wrapper)
   await wrapper.setProps({ modelValue: true })
@@ -137,11 +146,12 @@ async function chooseChain(wrapper: ReturnType<typeof mount>, styleId = 20) {
   return state
 }
 async function save(wrapper: ReturnType<typeof mount>, close = false) {
-  const button = wrapper
-    .findAll('button')
-    .find((button) =>
-      close ? button.text() === '保存并关闭' : button.text().replace(/\s/g, '') === '保存'
-    )!
+  // 只取路线表单自身的底部按钮：印刷行里的 ColorCodePicker 会带出隐藏的「保存」按钮。
+  const footer = wrapper.find('.dialog-footer')
+  const buttons = footer.exists() ? footer.findAll('button') : wrapper.findAll('button')
+  const button = buttons.find((button) =>
+    close ? button.text() === '保存并关闭' : button.text().replace(/\s/g, '') === '保存'
+  )!
   expect(button).toBeTruthy()
   await button.trigger('click')
   await flushPromises()

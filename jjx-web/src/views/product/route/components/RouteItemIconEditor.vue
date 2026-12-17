@@ -265,13 +265,14 @@
             "
           >
             <span class="print-desc" style="color: #909399; font-size: 12px"
-              >无标准工序库，逐行录入；每行一道印刷，按结构分（面板/上线/下线）</span
+              >无标准工序库，逐行录入；每行一道印刷，按结构分（面板/上线/下线）；从色版库挑选仅可加入本产品启用且有生效版本的色版行</span
             >
             <div class="print-buttons">
               <el-button type="warning" size="small" icon="Plus" @click="addPrintRow"
                 >＋ 添加印刷工序</el-button
               >
               <el-button size="small" icon="Download" @click="openStyleLoad">从样式加载</el-button>
+              <el-button size="small" icon="Files" @click="openStyleLibrary">从色版库挑选</el-button>
             </div>
           </div>
           <el-tabs v-model="printActiveTab" type="border-card">
@@ -295,26 +296,94 @@
                   </template>
                 </el-table-column>
                 <el-table-column type="index" label="#" width="44" align="center" />
-                <el-table-column label="印序" min-width="170">
-                  <template #default="{ row }"
-                    ><el-input
+                <el-table-column label="名称" min-width="180">
+                  <template #default="{ row }">
+                    <el-input
                       v-model="row.processName"
                       size="small"
                       placeholder="如：丝印/移印/网印"
-                      aria-label="印序"
-                      @change="syncToParent"
-                  /></template>
+                      aria-label="名称"
+                      :disabled="isStyleLibraryRow(row)"
+                      @change="onPrintNameChange(row)"
+                    />
+                    <div v-if="isStyleLibraryRow(row)" class="print-source-tags">
+                      <el-tag size="small" type="info" effect="plain">来源：色版库</el-tag>
+                      <el-tag
+                        v-if="getPrintEffectiveVersion(row)"
+                        size="small"
+                        type="success"
+                        effect="plain"
+                        >生效版本 V{{ getPrintEffectiveVersion(row) }}</el-tag
+                      >
+                    </div>
+                  </template>
                 </el-table-column>
-                <el-table-column label="色号" min-width="120">
-                  <template #default="{ row }"
-                    ><el-input
+                <el-table-column label="色号" min-width="160">
+                  <template #default="{ row }">
+                    <ColorCodePicker
                       :model-value="getPrintColor(row)"
+                      :disabled="isStyleLibraryRow(row)"
                       size="small"
-                      aria-label="色号"
-                      placeholder="可手工录入"
-                      maxlength="100"
+                      placeholder="选择色号"
                       @update:model-value="(value: string) => setPrintColor(row, value)"
-                  /></template>
+                    />
+                  </template>
+                </el-table-column>
+                <el-table-column label="印刷方式" min-width="120">
+                  <template #default="{ row }">
+                    <el-select
+                      :model-value="printMethodText(getPrintMethod(row))"
+                      size="small"
+                      clearable
+                      placeholder="选择方式"
+                      :disabled="isStyleLibraryRow(row)"
+                      @update:model-value="(value: string) => onPrintMethodChange(row, value)"
+                    >
+                      <el-option
+                        v-for="option in PRINT_METHOD_OPTIONS"
+                        :key="option"
+                        :label="option"
+                        :value="option"
+                      />
+                    </el-select>
+                  </template>
+                </el-table-column>
+                <el-table-column label="印法 / 工艺要求" min-width="260">
+                  <template #default="{ row }">
+                    <PrintRequirementsEditor
+                      :model-value="getPrintOptions(row)"
+                      :legacy-method="getPrintMethod(row)"
+                      :disabled="isStyleLibraryRow(row)"
+                      @update:model-value="(value: string) => setPrintOptions(row, value)"
+                    />
+                  </template>
+                </el-table-column>
+                <el-table-column label="目数" min-width="120">
+                  <template #default="{ row }">
+                    <el-input-number
+                      :model-value="getPrintMesh(row)"
+                      :min="0"
+                      :max="10000"
+                      size="small"
+                      controls-position="right"
+                      style="width: 100%"
+                      :disabled="isStyleLibraryRow(row)"
+                      @update:model-value="(value: number | undefined) => setPrintMesh(row, value)"
+                    />
+                  </template>
+                </el-table-column>
+                <el-table-column label="备注" min-width="160">
+                  <template #default="{ row }">
+                    <el-input
+                      v-model="row.remark"
+                      type="textarea"
+                      :rows="2"
+                      size="small"
+                      maxlength="100"
+                      :disabled="isStyleLibraryRow(row)"
+                      @input="syncToParent"
+                    />
+                  </template>
                 </el-table-column>
                 <!-- <el-table-column label="可用油墨罐" min-width="220">
                   <template #default="{ row }">
@@ -335,6 +404,7 @@
                       :legacy-label="
                         [row.artworkNo, row.artworkVersionNo].filter(Boolean).join(' / ')
                       "
+                      :disabled="isStyleLibraryRow(row)"
                       @change="(patch) => onFilmBindingChange(row, patch)"
                     />
                   </template>
@@ -428,6 +498,11 @@
       :existing-style-ids="existingBoundStyleIds"
       @load="onStyleLoad"
     />
+    <FilmStylePickerDialog
+      v-model="styleLibraryVisible"
+      :selected-ids="existingBoundStyleIds"
+      @pick="onStyleLibraryPick"
+    />
     <PrintPlateDetails
       v-if="detailRow"
       ref="printDetailsRef"
@@ -463,9 +538,15 @@
 <script setup lang="ts">
 import PrintChainSelector from './PrintChainSelector.vue'
 import StyleLoadDialog from './StyleLoadDialog.vue'
+import FilmStylePickerDialog from '@/views/film-center/components/FilmStylePickerDialog.vue'
+import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
+import PrintRequirementsEditor from '@/components/printing/PrintRequirementsEditor.vue'
+import { printMethodText, preservePrintDirection } from '@/utils/printRequirements'
 import {
+  PRINT_METHOD_OPTIONS,
   boundStyleId,
   buildChainFields,
+  buildStylePrintFields,
   chainStyleName,
   structureTabForPosition,
   type PrintChainRow,
@@ -479,7 +560,7 @@ import ProcessInkAvailability from '@/components/printing/ProcessInkAvailability
 import { Search } from '@element-plus/icons-vue'
 import PrintPlateDetails from '@/components/printing/PrintPlateDetails.vue'
 import StyleFormDialog from '@/views/product/film/model/components/StyleFormDialog.vue'
-import { filmModelApi } from '@/api/product/film'
+import { filmModelApi, type FilmStyleLibraryRow } from '@/api/product/film'
 import { StyleStatusEnum } from '@/enums/product/film'
 import type { PrintSearchRow } from '@/api/engineering/printingSearch'
 import type { StandardProcessOption } from '@/types/product'
@@ -623,7 +704,13 @@ function createPrintRow(): any {
     processOrder: 0,
     customLaborHours: 0,
     customMachineHours: 0,
-    customProcessParams: JSON.stringify({ printName: '' }),
+    customProcessParams: JSON.stringify({
+      printName: '',
+      colorNo: '',
+      printMethod: '',
+      printOptions: '',
+      mesh: null,
+    }),
     description: '',
     createTime: '',
     updateTime: '',
@@ -662,6 +749,9 @@ const styleLoadVisible = ref(false)
 const existingBoundStyleIds = computed(() =>
   printRows.value.map((row) => boundStyleId(row.filmStyleJson)).filter((id) => id > 0)
 )
+/** 从色版库挑选弹窗（复用菲林侧 FilmStylePickerDialog，不改菲林侧）。 */
+const STYLE_LIBRARY_SOURCE = 'STYLE_LIBRARY'
+const styleLibraryVisible = ref(false)
 function openStyleLoad() {
   if (!props.productId) {
     ElMessage.warning('请先选择产品后再从样式加载')
@@ -698,6 +788,103 @@ function onStyleLoad(rows: PrintChainRow[]) {
   )
 }
 
+/** 打开色版库挑选弹窗；需要先选产品才能解析本产品色版行的生效版本。 */
+function openStyleLibrary() {
+  if (!props.productId) {
+    ElMessage.warning('请先选择产品后再从色版库挑选')
+    return
+  }
+  styleLibraryVisible.value = true
+}
+
+/**
+ * 从色版库挑选：色版库弹窗跨产品搜索，这里按本产品 routeFilmStyles 解析身份/生效版本，
+ * 非本产品、草稿/停用或已绑定的行跳过；绑定仍写 filmStyleJson，提交冻结逻辑不变。
+ */
+async function onStyleLibraryPick(rows: FilmStyleLibraryRow[]) {
+  const picked = (rows || []).filter((row) => Number(row.styleId) > 0)
+  if (!picked.length) return
+  if (!props.productId) {
+    ElMessage.warning('请先选择产品后再从色版库挑选')
+    return
+  }
+  let records: PrintChainRow[] = []
+  try {
+    const response: any = await filmModelApi.routeFilmStyles({
+      productId: props.productId,
+      pageNum: 1,
+      pageSize: 200,
+    })
+    records = Array.isArray(response?.data?.records) ? response.data.records : []
+  } catch (error: any) {
+    ElMessage.error(error?.message || '色版行生效版本查询失败')
+    return
+  }
+  const byStyleId = new Map<number, PrintChainRow>(
+    records.map((record) => [Number(record.styleId), record])
+  )
+  // 本产品色版行超过一页时，按色版号补查被挑选的单行，避免漏掉第 2 页以后的生效版本。
+  for (const source of picked) {
+    const styleId = Number(source.styleId)
+    if (byStyleId.has(styleId)) continue
+    try {
+      const response: any = await filmModelApi.routeFilmStyles({
+        productId: props.productId,
+        keyword: source.styleNo || undefined,
+        pageNum: 1,
+        pageSize: 50,
+      })
+      const hit = (response?.data?.records || []).find(
+        (record: PrintChainRow) => Number(record.styleId) === styleId
+      )
+      if (hit) byStyleId.set(styleId, hit)
+    } catch {
+      // 单行解析失败按跳过处理，不阻断本次其余色版行加入。
+    }
+  }
+  const seen = new Set(existingBoundStyleIds.value)
+  let added = 0
+  let skipped = 0
+  for (const source of picked) {
+    const styleId = Number(source.styleId)
+    const chain = byStyleId.get(styleId)
+    if (!chain || seen.has(styleId)) {
+      skipped += 1
+      continue
+    }
+    const fields = buildChainFields(chain, null, '', '')
+    if (!fields) {
+      skipped += 1
+      continue
+    }
+    const row = createPrintRow()
+    Object.assign(row, fields)
+    row.processName = chainStyleName(chain)
+    row.processCategory = printActiveTab.value
+    setPrintParam(row, 'printName', row.processName)
+    setPrintParam(row, 'colorNo', chain.colorNo || '')
+    applyStyleLibraryFields(row, chain)
+    printRows.value.push(row)
+    seen.add(styleId)
+    added += 1
+  }
+  if (added) syncToParent()
+  ElMessage[added ? 'success' : 'warning'](
+    `已从色版库加入 ${added} 道印刷工序${skipped ? `，跳过 ${skipped} 项（非本产品、无生效版本或已绑定）` : ''}`
+  )
+}
+
+/** 色版行带出的只读字段：印刷方式/印法工艺要求/目数/备注/生效版本与来源标记。 */
+function applyStyleLibraryFields(row: any, style: PrintChainRow) {
+  const fields = buildStylePrintFields(style)
+  setPrintParam(row, 'printMethod', fields.printMethod)
+  setPrintParam(row, 'printOptions', fields.printOptions)
+  setPrintParam(row, 'mesh', fields.mesh ?? null)
+  setPrintParam(row, 'effectiveVersionNo', fields.effectiveVersionNo ?? null)
+  setPrintParam(row, 'styleSource', STYLE_LIBRARY_SOURCE)
+  row.remark = fields.remark
+}
+
 /** 印刷参数读取/写入（customProcessParams JSON） */
 function getPrintParam(row: any, key: string): string {
   try {
@@ -731,6 +918,45 @@ function setPrintColor(row: any, value: string) {
     requirements.styles[0].inkColor = value
     row.printRequirements = JSON.stringify(requirements)
   } else setPrintParam(row, 'colorNo', value)
+  syncToParent()
+}
+
+function getPrintMethod(row: any): string {
+  return getPrintParam(row, 'printMethod')
+}
+function getPrintOptions(row: any): string {
+  return getPrintParam(row, 'printOptions')
+}
+function getPrintMesh(row: any): number | undefined {
+  const raw = getPrintParam(row, 'mesh')
+  if (raw === '') return undefined
+  const value = Number(raw)
+  return Number.isFinite(value) ? value : undefined
+}
+function getPrintEffectiveVersion(row: any): number {
+  const value = Number(getPrintParam(row, 'effectiveVersionNo'))
+  return Number.isFinite(value) && value > 0 ? value : 0
+}
+function isStyleLibraryRow(row: any): boolean {
+  return getPrintParam(row, 'styleSource') === STYLE_LIBRARY_SOURCE
+}
+function onPrintNameChange(row: any) {
+  setPrintParam(row, 'printName', row.processName || '')
+  syncToParent()
+}
+function onPrintMethodChange(row: any, value: string | null | undefined) {
+  const method = value || ''
+  const options = preservePrintDirection(getPrintOptions(row), getPrintMethod(row))
+  setPrintParam(row, 'printMethod', method)
+  setPrintParam(row, 'printOptions', options || '')
+  syncToParent()
+}
+function setPrintOptions(row: any, value: string) {
+  setPrintParam(row, 'printOptions', value || '')
+  syncToParent()
+}
+function setPrintMesh(row: any, value: number | undefined) {
+  setPrintParam(row, 'mesh', value == null ? null : value)
   syncToParent()
 }
 
@@ -1554,6 +1780,13 @@ defineExpose({
 .print-buttons {
   display: flex;
   gap: 8px;
+}
+
+.print-source-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
 }
 
 .work-instruction-cell {

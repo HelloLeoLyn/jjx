@@ -9,6 +9,7 @@ export interface PrintChainRow {
   colorNo?: string | null
   inkNo?: string | null
   printSide?: string | null
+  printOptions?: string | null
   finish?: string | null
   mesh?: number | null
   status?: string | null
@@ -172,6 +173,31 @@ export function clearChainFields(rawStyleName?: string | null, processName?: str
   const autoName = String(rawStyleName || '').trim()
   if (name && autoName && name === autoName) fields.processName = ''
   return fields
+}
+
+/** 印刷方式下拉选项（与菲林色版行一致）。 */
+export const PRINT_METHOD_OPTIONS = ['丝印', '柯印', '烫金'] as const
+
+/** 色版行带出到印刷工序行的只读字段；没有对应值时返回空串/undefined。 */
+export interface StylePrintFields {
+  printMethod: string
+  printOptions: string
+  mesh?: number
+  remark: string
+  effectiveVersionNo?: number
+}
+
+/** 色版行 → 印刷行补充字段（名称/色号/绑定由 buildChainFields 处理）。 */
+export function buildStylePrintFields(row: PrintChainRow): StylePrintFields {
+  const mesh = Number(row.mesh)
+  const versionNo = Number(row.effectiveVersionNo)
+  return {
+    printMethod: row.printSide ?? '',
+    printOptions: row.printOptions ?? '',
+    mesh: Number.isFinite(mesh) && mesh > 0 ? mesh : undefined,
+    remark: row.finish ?? '',
+    effectiveVersionNo: Number.isFinite(versionNo) && versionNo > 0 ? versionNo : undefined,
+  }
 }
 
 /** 行快照里的冻结版本身份；草稿/历史 FILM 快照返回 null。 */
