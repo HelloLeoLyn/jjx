@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
 import com.jjx.common.utils.Sha256Utils;
+import com.jjx.system.service.LogSaveService;
 import com.jjx.system.service.SysConfigService;
 import com.jjx.system.utils.SecurityUtils;
 import org.junit.jupiter.api.AfterEach;
@@ -28,6 +29,8 @@ import static org.mockito.Mockito.*;
 class OrderConfirmationDocumentMysqlTest {
     private final ObjectMapper json = new ObjectMapper();
     private final OrderConfirmationImageService images = mock(OrderConfirmationImageService.class);
+    private final CustomerReceiptQuery receipts = mock(CustomerReceiptQuery.class);
+    private final LogSaveService logSave = mock(LogSaveService.class);
     private SingleConnectionDataSource source;
     private JdbcTemplate jdbc;
 
@@ -87,7 +90,7 @@ class OrderConfirmationDocumentMysqlTest {
 
     private OrderConfirmationDocumentService service(OrderConfirmationService confirmations, SysConfigService config) {
         return new OrderConfirmationDocumentService(new OrderConfirmationDocumentQuery(jdbc),
-                new OrderConfirmationDocumentRepository(jdbc), confirmations, images, config, json);
+                new OrderConfirmationDocumentRepository(jdbc), confirmations, images, receipts, logSave, config, json);
     }
 
     @Test

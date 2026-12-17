@@ -55,6 +55,13 @@ public class OrderConfirmationDocumentQuery {
         return rows.isEmpty() ? null : normalize(rows.getFirst());
     }
 
+    /** 发送/重发审计记录（复用 sys_oper_log，不新增表）；只读展示用。 */
+    public List<Map<String, Object>> sendLogs(long orderId, String module) {
+        return jdbc.queryForList("SELECT id,action,username,real_name AS realName,create_time AS createTime,detail"
+                + " FROM sys_oper_log WHERE module=? AND biz_type='order' AND biz_id=? ORDER BY id DESC",
+                module, String.valueOf(orderId)).stream().map(OrderConfirmationDocumentQuery::normalize).toList();
+    }
+
     public Map<String, Object> version(long orderId, long documentId) {
         var rows = jdbc.queryForList("SELECT id,order_id AS orderId,version_no AS versionNo,snapshot_json AS snapshotJson,"
                 + "sha256,create_by AS createBy,create_time AS createTime,sent_time AS sentTime,sent_by AS sentBy"

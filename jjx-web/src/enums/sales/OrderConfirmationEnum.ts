@@ -34,3 +34,16 @@ export const ConfirmationFlowEnum = createNamedEnum(
   },
   { type: 'info' }
 )
+
+/** 确认书发送状态（对应后端 OrderConfirmationDocumentService.DocumentState，列表/弹窗展示用）。 */
+export const ConfirmationDocumentStatusEnum = createNamedEnum(
+  {
+    UNSENT: { value: 'UNSENT', label: '未发送', tagProps: { type: 'info' } },
+    SENT: { value: 'SENT', label: '已发送', tagProps: { type: 'success' } },
+    CHANGED: { value: 'CHANGED', label: '需发送新版本', tagProps: { type: 'warning' } },
+    SIGNED: { value: 'SIGNED', label: '已回签', tagProps: { type: 'success' } },
+    CONFIRMED: { value: 'CONFIRMED', label: '已确认', tagProps: { type: 'success' } },
+    LOCKED: { value: 'LOCKED', label: '不可发送', tagProps: { type: 'danger' } },
+  },
+  { type: 'info' }
+)

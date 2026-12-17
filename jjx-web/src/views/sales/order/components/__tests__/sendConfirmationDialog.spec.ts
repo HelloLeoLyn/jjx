@@ -1,9 +1,11 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
+import { ElMessageBox } from 'element-plus'
 import SendConfirmationDialog from '../SendConfirmationDialog.vue'
 import { orderConfirmationApi } from '@/api/sales/orderConfirmation'
 import { customerReceiptApi } from '@/api/sales/customerReceipt'
 import { confirmationDocumentApi } from '@/api/sales/confirmationDocument'
+import { ConfirmationDocumentStatusEnum } from '@/enums/sales/OrderConfirmationEnum'
 
 vi.mock('@/api/sales/orderConfirmation', () => ({
   orderConfirmationApi: {
@@ -18,7 +20,13 @@ vi.mock('@/api/sales/customerReceipt', () => ({
   customerReceiptApi: { images: vi.fn(), list: vi.fn(), confirm: vi.fn() },
 }))
 vi.mock('@/api/sales/confirmationDocument', () => ({
-  confirmationDocumentApi: { versions: vi.fn(), send: vi.fn(), detail: vi.fn(), generate: vi.fn() },
+  confirmationDocumentApi: {
+    versions: vi.fn(),
+    status: vi.fn(),
+    send: vi.fn(),
+    detail: vi.fn(),
+    generate: vi.fn(),
+  },
 }))
 vi.mock('@/api/system/attachment', () => ({
   attachmentApi: { downloadUrl: vi.fn((id: number) => `/attachment/${id}`) },
@@ -79,6 +87,47 @@ const sentDocument = () => ({
     ],
   },
 })
+const sentVersion = (over: Record<string, unknown> = {}) => ({
+  id: 21,
+  orderId: 7,
+  versionNo: 1,
+  sha256: 's'.repeat(64),
+  createBy: 'tester',
+  createTime: '2026-12-16T10:00:00',
+  sentTime: '2026-12-16T10:00:01',
+  sentBy: 'tester',
+  ...over,
+})
+const sendStatus = (over: Record<string, unknown> = {}) => ({
+  data: {
+    orderId: 7,
+    orderStatus: 4,
+    signed: false,
+    ready: true,
+    sendable: true,
+    contentChanged: false,
+    state: ConfirmationDocumentStatusEnum.UNSENT.value,
+    latestSent: null,
+    sendRecords: [],
+    ...over,
+  },
+})
+const readyLine = () =>
+  line(11, {
+    record: {
+      id: 31,
+      conclusion: 'REUSE_HISTORY',
+      stage: 'IMAGE_READY',
+      historyId: 5,
+      reason: '',
+      basis: basis(11),
+      operator: 'reviewer',
+      approver: null,
+      approvalReason: null,
+      operatedAt: '2026-12-16T10:00:00',
+    },
+    flow: 'READY',
+  })
 const stubs = {
   ElDialog: { template: '<div><slot /><slot name="footer" /></div>' },
   ElAlert: true,
@@ -92,6 +141,7 @@ const stubs = {
   ElFormItem: true,
   ElInput: true,
   A4Canvas: true,
+  ElEmpty: true,
 }
 
 async function render() {
@@ -113,19 +163,14 @@ beforeEach(() => {
     }],
   } as any)
   vi.mocked(confirmationDocumentApi.versions).mockResolvedValue({ data: [] } as any)
+  vi.mocked(confirmationDocumentApi.status).mockResolvedValue(sendStatus() as any)
+  vi.mocked(confirmationDocumentApi.detail).mockResolvedValue({ data: sentDocument() } as any)
 })
 
 it('缺结论时在发送弹窗补录保存，齐套后才可发送并一次完成发送', async () => {
   vi.mocked(orderConfirmationApi.summary)
     .mockResolvedValueOnce(summary([line(11)]) as any)
-    .mockResolvedValueOnce(summary([line(11, {
-      record: {
-        id: 31, conclusion: 'REUSE_HISTORY', stage: 'IMAGE_READY', historyId: 5,
-        reason: '', basis: basis(11), operator: 'reviewer', approver: null, approvalReason: null,
-        operatedAt: '2026-12-16T10:00:00',
-      },
-      flow: 'READY',
-    })], 'READY') as any)
+    .mockResolvedValueOnce(summary([readyLine()], 'READY') as any)
   vi.mocked(orderConfirmationApi.decide).mockResolvedValue({ data: {} } as any)
   vi.mocked(confirmationDocumentApi.send).mockResolvedValue({ data: sentDocument() } as any)
   const w = await render()
@@ -162,10 +207,7 @@ it('未齐套或内容未保存时不发送，发送中重复点击只请求一�
   w.unmount()
 
   vi.mocked(orderConfirmationApi.summary).mockResolvedValueOnce(
-    summary([line(11, {
-      record: { id: 31, conclusion: 'REUSE_HISTORY', historyId: 5, reason: '', basis: basis(11) },
-      flow: 'READY',
-    })], 'READY') as any
+    summary([readyLine()], 'READY') as any
   )
   let resolveSend: (value: any) => void = () => {}
   const pending = new Promise((resolve) => { resolveSend = resolve })
@@ -185,10 +227,7 @@ it('未齐套或内容未保存时不发送，发送中重复点击只请求一�
 
 it('发送成功后直接查看打印下载原确认文件，不再套确认书版式', async () => {
   vi.mocked(orderConfirmationApi.summary).mockResolvedValueOnce(
-    summary([line(11, {
-      record: { id: 31, conclusion: 'REUSE_HISTORY', historyId: 5, reason: '', basis: basis(11) },
-      flow: 'READY',
-    })], 'READY') as any
+    summary([readyLine()], 'READY') as any
   )
   vi.mocked(confirmationDocumentApi.send).mockResolvedValue({ data: sentDocument() } as any)
   const open = vi.spyOn(window, 'open').mockReturnValue(null)
@@ -211,12 +250,109 @@ it('发送成功后直接查看打印下载原确认文件，不再套确认书�
 it('无发送权限时不可发送', async () => {
   permissions.value = false
   vi.mocked(orderConfirmationApi.summary).mockResolvedValueOnce(
-    summary([line(11, {
-      record: { id: 31, conclusion: 'REUSE_HISTORY', historyId: 5, reason: '', basis: basis(11) },
-      flow: 'READY',
-    })], 'READY') as any
+    summary([readyLine()], 'READY') as any
   )
   const w = await render()
   expect(w.vm.canSend).toBe(false)
+  w.unmount()
+})
+
+it('已发送且内容未变：显示已发送 Vn 与最近重发记录，重发需二次确认并提示服务端结果', async () => {
+  const version = sentVersion()
+  vi.mocked(orderConfirmationApi.summary).mockResolvedValueOnce(
+    summary([readyLine()], 'READY') as any
+  )
+  vi.mocked(confirmationDocumentApi.versions).mockResolvedValue({ data: [version] } as any)
+  vi.mocked(confirmationDocumentApi.status).mockResolvedValue(sendStatus({
+    state: ConfirmationDocumentStatusEnum.SENT.value,
+    latestSent: { id: 21, versionNo: 1, sentTime: version.sentTime, sentBy: version.sentBy },
+    sendRecords: [{
+      id: 1, action: '发送确认书', versionNo: 1, documentId: 21, resend: false,
+      versionCreated: true, operator: 'tester', operatorName: '测试员',
+      sentTime: version.sentTime, changes: ['发送确认书 V1'],
+    }],
+  }) as any)
+  const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any)
+  vi.mocked(confirmationDocumentApi.send).mockResolvedValue({
+    data: { ...sentDocument(), sendAction: '重新发送确认书', resend: true, versionCreated: false },
+  } as any)
+  const w = await render()
+  expect(w.vm.documentState).toBe(ConfirmationDocumentStatusEnum.SENT.value)
+  expect(w.vm.sendButtonLabel).toBe('重新发送')
+  expect(w.vm.showSendAction).toBe(true)
+  expect(w.vm.canSend).toBe(true)
+  expect(w.vm.stateAlert?.title).toContain('已发送')
+  expect(w.vm.stateAlert?.title).not.toContain('可以发送')
+  expect(w.vm.latestSendRecord?.operatorName).toBe('测试员')
+  await w.vm.send()
+  await flushPromises()
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(String(confirm.mock.calls[0][0])).toContain('不生成新版本')
+  expect(confirmationDocumentApi.send).toHaveBeenCalledExactlyOnceWith(7)
+  expect(w.vm.justSent).toBe(true)
+  expect(w.vm.sentAlertTitle).toContain('已重新发送')
+  expect(w.emitted('success')).toHaveLength(1)
+  confirm.mockRestore()
+  w.unmount()
+})
+
+it('已发送且内容变化：提示将生成新版本且旧版作废，确认后发送新版本', async () => {
+  const version = sentVersion()
+  vi.mocked(orderConfirmationApi.summary).mockResolvedValueOnce(
+    summary([readyLine()], 'READY') as any
+  )
+  vi.mocked(confirmationDocumentApi.versions).mockResolvedValue({ data: [version] } as any)
+  vi.mocked(confirmationDocumentApi.status).mockResolvedValue(sendStatus({
+    state: ConfirmationDocumentStatusEnum.CHANGED.value,
+    contentChanged: true,
+    latestSent: { id: 21, versionNo: 1, sentTime: version.sentTime, sentBy: version.sentBy },
+  }) as any)
+  const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any)
+  vi.mocked(confirmationDocumentApi.send).mockResolvedValue({
+    data: {
+      ...sentDocument(),
+      id: 22,
+      versionNo: 2,
+      sendAction: '发送确认书新版本',
+      resend: true,
+      versionCreated: true,
+    },
+  } as any)
+  const w = await render()
+  expect(w.vm.documentState).toBe(ConfirmationDocumentStatusEnum.CHANGED.value)
+  expect(w.vm.sendButtonLabel).toBe('发送新版本')
+  expect(w.vm.stateAlert?.title).toContain('新版本')
+  expect(w.vm.stateAlert?.title).toContain('旧版本')
+  await w.vm.send()
+  await flushPromises()
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(String(confirm.mock.calls[0][0])).toContain('作废')
+  expect(w.vm.sentDocument?.versionNo).toBe(2)
+  expect(w.vm.sentAlertTitle).toContain('旧版本已作废')
+  expect(w.emitted('success')).toHaveLength(1)
+  confirm.mockRestore()
+  w.unmount()
+})
+
+it.each([
+  [ConfirmationDocumentStatusEnum.SIGNED.value, 6, true, '已回签'],
+  [ConfirmationDocumentStatusEnum.CONFIRMED.value, 6, false, '已确认'],
+])('已回签/已确认（%s）：只读且不出现发送按钮', async (state, orderStatus, signed, text) => {
+  const version = sentVersion()
+  vi.mocked(orderConfirmationApi.summary).mockResolvedValueOnce(
+    summary([readyLine()], 'READY') as any
+  )
+  vi.mocked(confirmationDocumentApi.versions).mockResolvedValue({ data: [version] } as any)
+  vi.mocked(confirmationDocumentApi.status).mockResolvedValue(sendStatus({
+    state,
+    orderStatus,
+    signed,
+    sendable: false,
+    latestSent: { id: 21, versionNo: 1, sentTime: version.sentTime, sentBy: version.sentBy },
+  }) as any)
+  const w = await render()
+  expect(w.vm.showSendAction).toBe(false)
+  expect(w.vm.canSend).toBe(false)
+  expect(w.vm.stateAlert?.title).toContain(text)
   w.unmount()
 })

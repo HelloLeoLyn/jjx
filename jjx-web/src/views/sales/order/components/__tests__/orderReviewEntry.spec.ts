@@ -22,6 +22,7 @@ import AttachmentCenter from '@/components/attachment/AttachmentCenter.vue'
 import { orderStatusApi } from '@/api/sales/orderStatus'
 import { orderHandoverApi } from '@/api/sales/handover'
 import { SalesOrderStatusEnum } from '@/enums/sales/OrderEnum'
+import { ConfirmationDocumentStatusEnum } from '@/enums/sales/OrderConfirmationEnum'
 vi.mock('@/api/sales/orderStatus', () => ({
   orderStatusApi: {
     approveOrder: vi.fn(),
@@ -268,7 +269,7 @@ function listHarness() {
     source.indexOf('// 重新提交审核')
   )
   const body = ts.transpile(
-    actions + handlers + '\nreturn {orderRowActions, sentConfirmationOrderIds, handleStartReview, handleReview}',
+    actions + handlers + '\nreturn {orderRowActions, confirmationSendStates, confirmationStateLabel, confirmationLatestSentText, confirmationSendLabel, handleStartReview, handleReview}',
     { target: ts.ScriptTarget.ES2022 }
   )
   const visible = ref(false),
@@ -279,13 +280,25 @@ function listHarness() {
   const result = new Function(
     'ref',
     'SalesOrderStatusEnum',
+    'ConfirmationDocumentStatusEnum',
     'reviewDialogVisible',
     'currentOrderId',
     'getList',
     'orderStatusApi',
     'ElMessageBox',
+    'ElMessage',
     body
-  )(ref, SalesOrderStatusEnum, visible, orderId, getList, api, { confirm })
+  )(
+    ref,
+    SalesOrderStatusEnum,
+    ConfirmationDocumentStatusEnum,
+    visible,
+    orderId,
+    getList,
+    api,
+    { confirm },
+    { warning: vi.fn(), error: vi.fn(), success: vi.fn() }
+  )
   return { ...result, visible, orderId, getList, api, confirm }
 }
 it('已审核订单提供客户回签入口，其他状态不显示', () => {
@@ -302,7 +315,8 @@ it('已审核订单列表提供发送确认书入口，放在客户回签前，�
   const h = listHarness()
   const send = h.orderRowActions.find((a: any) => a.key === 'send')
   const receipt = h.orderRowActions.find((a: any) => a.key === 'receipt')
-  expect(send?.label).toBe('发送确认书')
+  const reviewed = { orderId: 9, orderStatus: SalesOrderStatusEnum.REVIEWED.value }
+  expect(send?.label({ row: reviewed })).toBe('发送确认书')
   expect(send?.permission).toBe('sales:order:edit')
   expect(h.orderRowActions.indexOf(send)).toBeLessThan(h.orderRowActions.indexOf(receipt))
   for (const status of SalesOrderStatusEnum.items) {
@@ -311,13 +325,57 @@ it('已审核订单列表提供发送确认书入口，放在客户回签前，�
   }
 })
 
-it('客户回签在没有已发送确认书时禁用，发送后可点击', () => {
+it('客户回签仅在最新确认书已发送且未回签时可用', () => {
   const h = listHarness()
   const receipt = h.orderRowActions.find((a: any) => a.key === 'receipt')
   const row = { orderId: 9, orderStatus: SalesOrderStatusEnum.REVIEWED.value }
   expect(receipt.disabled({ row })).toBe(true)
-  h.sentConfirmationOrderIds.value.add(9)
+  h.confirmationSendStates.value[9] = { state: ConfirmationDocumentStatusEnum.UNSENT.value }
+  expect(receipt.disabled({ row })).toBe(true)
+  h.confirmationSendStates.value[9] = { state: ConfirmationDocumentStatusEnum.SENT.value }
   expect(receipt.disabled({ row })).toBe(false)
+  h.confirmationSendStates.value[9] = { state: ConfirmationDocumentStatusEnum.CHANGED.value }
+  expect(receipt.visible({ row })).toBe(true)
+  expect(receipt.disabled({ row })).toBe(true)
+  expect(String(receipt.disabledReason({ row }))).toContain('发送新版本')
+  h.confirmationSendStates.value[9] = { state: ConfirmationDocumentStatusEnum.SIGNED.value }
+  expect(receipt.visible({ row })).toBe(false)
+  const send = h.orderRowActions.find((a: any) => a.key === 'send')
+  expect(send.visible({ row })).toBe(false)
+})
+
+it('列表识别已发送 Vn（时间/发送人）、内容变化与已回签，并切换发送按钮文案', () => {
+  const h = listHarness()
+  const row = { orderId: 9, orderStatus: SalesOrderStatusEnum.REVIEWED.value }
+  h.confirmationSendStates.value[9] = {
+    state: ConfirmationDocumentStatusEnum.SENT.value,
+    latestSent: { id: 21, versionNo: 2, sentTime: '2026-12-17T10:00:00', sentBy: 'sales' },
+    sendRecords: [{
+      id: 7, action: '重新发送确认书', versionNo: 2, documentId: 21, resend: true,
+      versionCreated: false, operator: 'sales', operatorName: '销售员',
+      sentTime: '2026-12-17T10:10:00', changes: [],
+    }],
+  }
+  expect(h.confirmationStateLabel(row)).toBe('已发送 V2')
+  expect(h.confirmationLatestSentText(row)).toContain('2026-12-17 10:10')
+  expect(h.confirmationLatestSentText(row)).toContain('销售员')
+  expect(h.confirmationSendLabel(row)).toBe('重新发送')
+
+  h.confirmationSendStates.value[9] = {
+    state: ConfirmationDocumentStatusEnum.CHANGED.value,
+    latestSent: { id: 21, versionNo: 2, sentTime: '2026-12-17T10:00:00', sentBy: 'sales' },
+    sendRecords: [],
+  }
+  expect(h.confirmationStateLabel(row)).toBe('需发送新版本（已发送 V2）')
+  expect(h.confirmationSendLabel(row)).toBe('发送新版本')
+
+  h.confirmationSendStates.value[9] = {
+    state: ConfirmationDocumentStatusEnum.SIGNED.value,
+    signed: true,
+    latestSent: { id: 21, versionNo: 2, sentTime: '2026-12-17T10:00:00', sentBy: 'sales' },
+    sendRecords: [],
+  }
+  expect(h.confirmationStateLabel(row)).toBe('已回签')
 })
 
 it('订单列表不再显示确认书工作台入口', () => {

@@ -1055,13 +1055,7 @@ const sampleActions: TableAction<any>[] = [
     permission: 'inventory:outbound:add',
     visible: ({ row }) => canPicker(row),
   },
-  {
-    key: 'pickCost',
-    label: '领料成本',
-    type: 'primary',
-    permission: ['sales:sample:view', 'engineering:sample:workbench'],
-  },
-  { key: 'return', label: '退料', type: 'primary', permission: 'inventory:inbound:add' },
+
   {
     key: 'reqsign',
     label: '需求单签核',
@@ -1127,6 +1121,13 @@ const sampleActions: TableAction<any>[] = [
     permission: 'sales:sample:engineering',
     visible: ({ row }) => canRestart(row),
   },
+  {
+    key: 'pickCost',
+    label: '领料成本',
+    type: 'primary',
+    permission: ['sales:sample:view', 'engineering:sample:workbench'],
+  },
+  { key: 'return', label: '退料', type: 'primary', permission: 'inventory:inbound:add' },
   {
     key: 'copy',
     label: '复制',

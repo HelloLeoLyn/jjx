@@ -20,6 +20,13 @@ public class OrderConfirmationDocumentController {
         return Result.success(service.versions(orderId));
     }
 
+    /** 列表/弹窗识别发送状态、内容是否变化、已回签及发送/重发记录。 */
+    @GetMapping("/send-status")
+    @SaCheckPermission("sales:order:view")
+    public Result<Map<String, Object>> sendStatus(@PathVariable long orderId) {
+        return Result.success(service.sendStatus(orderId));
+    }
+
     @GetMapping("/{documentId}")
     @SaCheckPermission("sales:order:view")
     public Result<Map<String, Object>> detail(@PathVariable long orderId, @PathVariable long documentId) {

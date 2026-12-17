@@ -167,6 +167,19 @@
             </el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="确认书" width="230">
+          <template #default="scope">
+            <template v-if="confirmationStateOf(scope.row)">
+              <el-tag :type="confirmationStateTagType(scope.row)" size="small">
+                {{ confirmationStateLabel(scope.row) }}
+              </el-tag>
+              <div v-if="confirmationLatestSentText(scope.row)" class="money-sub">
+                {{ confirmationLatestSentText(scope.row) }}
+              </div>
+            </template>
+            <span v-else class="money-sub">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="生产状态" prop="prodStatus" width="120">
           <template #default="scope">
             <el-tag :type="ProdStatusEnum.getTagProps(scope.row.prodStatus).type">
@@ -340,17 +353,54 @@ import {
 import ValidationDialog from './components/ValidationDialog.vue'
 import CustomerReceiptDialog from './components/CustomerReceiptDialog.vue'
 import SendConfirmationDialog from './components/SendConfirmationDialog.vue'
-import { confirmationDocumentApi } from '@/api/sales/confirmationDocument'
+import {
+  confirmationDocumentApi,
+  type ConfirmationDocumentSendStatus,
+} from '@/api/sales/confirmationDocument'
 import ShortageCheckDialog from './components/ShortageCheckDialog.vue'
 import type { SalesOrderProductVO, SalesOrderQueryDTO, SalesOrderVO } from '@/types/sales/order'
 import { SalesOrderStatusEnum, PaymentStatusEnum, ProdStatusEnum } from '@/enums/sales/OrderEnum'
+import { ConfirmationDocumentStatusEnum } from '@/enums/sales/OrderConfirmationEnum'
 import type { TableAction } from '@/components/common-ui/TableActionColumn/types'
 
 const statusIs = (row: any, status: number) => row.orderStatus === status
 
-// 客户回签可用性依赖“确认书已发送”；列表按已审核行读取确认书版本后更新此集合。
+// 确认书状态（未发送/已发送/内容变化/已回签）由后端统一判定；列表只缓存当前页状态。
 // 放在行操作定义之前，列表动作契约测试可直接提取这份状态。
-const sentConfirmationOrderIds = ref<Set<number>>(new Set())
+const confirmationSendStates = ref<Record<number, ConfirmationDocumentSendStatus>>({})
+const confirmationStatusOf = (row: any) =>
+  confirmationSendStates.value[Number(row.orderId)] ?? null
+const confirmationStateOf = (row: any) => confirmationStatusOf(row)?.state ?? null
+const confirmationStateTagType = (row: any) =>
+  ConfirmationDocumentStatusEnum.getTagProps(confirmationStateOf(row) ?? '').type
+const confirmationStateLabel = (row: any) => {
+  const status = confirmationStatusOf(row)
+  if (!status) return ''
+  if (status.state === ConfirmationDocumentStatusEnum.SENT.value)
+    return `已发送 V${status.latestSent?.versionNo ?? '?'}`
+  if (status.state === ConfirmationDocumentStatusEnum.CHANGED.value)
+    return `需发送新版本（已发送 V${status.latestSent?.versionNo ?? '?'}）`
+  return ConfirmationDocumentStatusEnum.getLabel(status.state)
+}
+const confirmationLatestSentText = (row: any) => {
+  const status = confirmationStatusOf(row)
+  if (!status?.latestSent) return ''
+  const record = status.sendRecords?.[0]
+  const time = record?.sentTime || status.latestSent.sentTime
+  const operator = record?.operatorName || record?.operator || status.latestSent.sentBy
+  return [time ? String(time).replace('T', ' ').slice(0, 16) : '', operator || '']
+    .filter(Boolean)
+    .join(' · ')
+}
+const confirmationSendLabel = (row: any) => {
+  const state = confirmationStateOf(row)
+  if (state === ConfirmationDocumentStatusEnum.CHANGED.value) return '发送新版本'
+  if (state === ConfirmationDocumentStatusEnum.SENT.value) return '重新发送'
+  return '发送确认书'
+}
+const canReceiveConfirmation = (row: any) =>
+  statusIs(row, SalesOrderStatusEnum.REVIEWED.value) &&
+  confirmationStateOf(row) === ConfirmationDocumentStatusEnum.SENT.value
 
 /** 部分发货：已发数量 > 0 且未发完（订单仍停在生产中） */
 const isPartialShipped = (row: any) =>
@@ -381,17 +431,27 @@ const orderRowActions: TableAction<any>[] = [
   },
   {
     key: 'send',
-    label: '发送确认书',
+    label: ({ row }) => confirmationSendLabel(row),
     permission: 'sales:order:edit',
-    visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.REVIEWED.value),
+    visible: ({ row }) =>
+      statusIs(row, SalesOrderStatusEnum.REVIEWED.value) &&
+      confirmationStateOf(row) !== ConfirmationDocumentStatusEnum.SIGNED.value,
   },
   {
     key: 'receipt',
     label: '客户回签',
     permission: 'sales:order:confirmation:receipt:edit',
-    visible: ({ row }) => statusIs(row, SalesOrderStatusEnum.REVIEWED.value),
-    disabled: ({ row }) => !sentConfirmationOrderIds.value.has(Number(row.orderId)),
-    disabledReason: '确认书尚未发送，请先发送确认书',
+    visible: ({ row }) =>
+      statusIs(row, SalesOrderStatusEnum.REVIEWED.value) &&
+      confirmationStateOf(row) !== ConfirmationDocumentStatusEnum.SIGNED.value,
+    disabled: ({ row }) => !canReceiveConfirmation(row),
+    disabledReason: ({ row }) => {
+      if (confirmationStateOf(row) === ConfirmationDocumentStatusEnum.CHANGED.value)
+        return '确认书内容已变化，请先发送新版本后再登记客户回签'
+      if (confirmationStateOf(row) === ConfirmationDocumentStatusEnum.UNSENT.value)
+        return '确认书尚未发送，请先发送确认书'
+      return '确认书当前不可登记客户回签'
+    },
   },
 
   // {
@@ -536,28 +596,37 @@ const sendOrderNo = ref('')
 // 表格数据
 const orderList = ref<any[]>([])
 
-// 已审核行读取确认书版本，判定是否存在已发送版本（未发送时列表“客户回签”禁用）。
-const loadSentConfirmationStates = async (rows: any[]) => {
-  const reviewedRows = rows.filter((row) => row.orderStatus === SalesOrderStatusEnum.REVIEWED.value)
-  if (!reviewedRows.length) {
-    sentConfirmationOrderIds.value = new Set()
+// 当前页订单读取确认书发送状态；发送/回签入口只消费后端统一判定结果。
+const loadConfirmationStates = async (rows: any[]) => {
+  const targets = rows.filter((row) =>
+    [
+      SalesOrderStatusEnum.REVIEWED.value,
+      SalesOrderStatusEnum.CONFIRMED.value,
+      SalesOrderStatusEnum.PRODUCING.value,
+      SalesOrderStatusEnum.SHIPPED.value,
+      SalesOrderStatusEnum.COMPLETED.value,
+    ].includes(row.orderStatus),
+  )
+  if (!targets.length) {
+    confirmationSendStates.value = {}
     return
   }
   const entries = await Promise.all(
-    reviewedRows.map(async (row) => {
+    targets.map(async (row) => {
       try {
-        const result = await confirmationDocumentApi.versions(row.orderId)
-        const versions = Array.isArray(result?.data) ? result.data : []
-        return [Number(row.orderId), versions.some((item) => Boolean(item.sentTime))] as const
+        const result = await confirmationDocumentApi.status(row.orderId)
+        return [Number(row.orderId), result?.data ?? null] as const
       } catch (error) {
         console.warn('读取确认书发送状态失败', row.orderId, error)
-        return [Number(row.orderId), false] as const
+        return [Number(row.orderId), null] as const
       }
-    })
+    }),
   )
-  sentConfirmationOrderIds.value = new Set(
-    entries.filter(([, sent]) => sent).map(([orderId]) => orderId)
-  )
+  const states: Record<number, ConfirmationDocumentSendStatus> = {}
+  for (const [orderId, status] of entries) {
+    if (status) states[orderId] = status
+  }
+  confirmationSendStates.value = states
 }
 
 // 获取订单列表
@@ -575,7 +644,7 @@ const getList = async () => {
     const response = await orderApi.getOrders(queryParams)
     orderList.value = response.data?.records || []
     total.value = response.data?.total || 0
-    await loadSentConfirmationStates(orderList.value)
+    await loadConfirmationStates(orderList.value)
   } catch (error) {
     console.error('获取订单列表失败:', error)
     ElMessage.error('获取订单列表失败')
@@ -756,18 +825,16 @@ const handleSendConfirmation = (row: any) => {
 }
 
 const handleSendSuccess = async () => {
-  if (sendOrderId.value) {
-    const sent = new Set(sentConfirmationOrderIds.value)
-    sent.add(Number(sendOrderId.value))
-    sentConfirmationOrderIds.value = sent
-  }
   await getList()
 }
 
 // 客户回签（仅列表行操作入口；确认书未发送时不可用）
 const handleReceipt = (row: any) => {
-  if (!sentConfirmationOrderIds.value.has(Number(row.orderId))) {
-    ElMessage.warning('确认书尚未发送，请先发送确认书')
+  if (!canReceiveConfirmation(row)) {
+    const state = confirmationStateOf(row)
+    if (state === ConfirmationDocumentStatusEnum.CHANGED.value)
+      ElMessage.warning('确认书内容已变化，请先发送新版本后再登记客户回签')
+    else ElMessage.warning('确认书尚未发送或已回签，请先确认发送状态')
     return
   }
   receiptOrderId.value = row.orderId

@@ -1,4 +1,4 @@
-ackage com.jjx.product.service;
+package com.jjx.product.service;
 
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.jjx.common.core.page.PageResult;

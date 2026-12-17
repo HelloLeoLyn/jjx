@@ -8,33 +8,65 @@
     @closed="reset"
   >
     <div v-loading="loading" class="send-confirm">
-      <template v-if="!sentDocument">
+      <template v-if="justSent && sentDocument">
         <el-alert
-          v-if="!isReady"
+          class="send-alert"
+          :type="sentAlertType"
+          :closable="false"
+          show-icon
+          :title="sentAlertTitle"
+        />
+        <div class="sent-meta">
+          <span>版本：V{{ sentDocument.versionNo }}</span>
+          <span>发送时间：{{ displayTime(sentDocument.sentTime) }}</span>
+          <span>发送人：{{ sentDocument.sentBy || sentDocument.createBy || '—' }}</span>
+          <span>版本校验：{{ sentDocument.sha256 }}</span>
+        </div>
+        <div v-if="sendResultMessage" class="latest-sent">本次服务端结果：{{ sendResultMessage }}</div>
+      </template>
+
+      <template v-else>
+        <el-alert
+          v-if="stateAlert"
+          class="send-alert"
+          :type="stateAlert.type"
+          :closable="false"
+          show-icon
+          :title="stateAlert.title"
+        />
+        <el-alert
+          v-if="showNotReadyAlert"
           class="send-alert"
           type="warning"
           :closable="false"
           show-icon
           title="所有明细确认结论齐套后才能发送确认书；缺结论可在本弹窗补录并保存。"
         />
-        <el-alert
-          v-else
-          class="send-alert"
-          type="success"
-          :closable="false"
-          show-icon
-          title="确认资料已齐套，可以发送确认书。"
-        />
         <div class="send-toolbar">
           <span class="muted">
-            发送动作一次完成：生成新的确认书版本并记录发送时间/发送人；发送后客户回签只能基于最新已发送版本。
+            发送动作一次完成：生成新的确认书版本并记录发送时间/发送人；内容未变化时重新发送同一版本，不生成新版本但会新增发送审计记录。
           </span>
           <el-button size="small" :loading="loading" @click="refresh">刷新</el-button>
         </div>
         <div v-if="latestSentVersion" class="latest-sent">
-          当前最新已发送版本：V{{ latestSentVersion.versionNo }}（发送人
-          {{ latestSentVersion.sentBy || '—' }}，发送时间 {{ displayTime(latestSentVersion.sentTime) }}）。
-          重新发送且内容有变化时将生成新版本，旧版本不能再用于回签。
+          <div>
+            当前最新已发送版本：V{{ latestSentVersion.versionNo }}（发送人
+            {{ latestSentVersion.sentBy || '—' }}，发送时间
+            {{ displayTime(latestSentVersion.sentTime) }}）。
+          </div>
+          <div v-if="latestSendRecord">
+            最近发送/重发：{{ displayTime(latestSendRecord.sentTime) }} · 操作人
+            {{ latestSendRecord.operatorName || latestSendRecord.operator || '—' }}（{{
+              latestSendRecord.action
+            }}）
+          </div>
+          <div v-if="documentState === ConfirmationDocumentStatusEnum.SENT.value">
+            内容未变化：重新发送同一版本，不生成新版本，每次重发都会新增审计记录。
+          </div>
+          <div v-else-if="documentState === ConfirmationDocumentStatusEnum.CHANGED.value">
+            当前内容已变化：发送将生成新版本 V{{ nextVersionNo }}，旧版本
+            V{{ latestSentVersion.versionNo }} 作废且不能再用于客户回签。
+          </div>
         </div>
 
         <el-table :data="summary?.lines || []" border size="small" row-key="itemId">
@@ -53,7 +85,13 @@
           </el-table-column>
           <el-table-column label="确认结论" min-width="160">
             <template #default="{ row }">
-              <div>{{ row.record ? ConfirmationConclusionEnum.getLabel(row.record.conclusion) : '未录' }}</div>
+              <div>
+                {{
+                  row.record
+                    ? ConfirmationConclusionEnum.getLabel(row.record.conclusion)
+                    : '未录'
+                }}
+              </div>
               <div v-if="row.record?.reason" class="muted">{{ row.record.reason }}</div>
               <div v-if="row.assessment.suggestion === 'MANUAL_REVIEW'" class="muted">
                 {{ (row.assessment.reasons || []).join('；') }}
@@ -79,34 +117,38 @@
                 {{ row.record ? '修改结论' : '补录结论' }}
               </el-button>
               <el-button
-                v-if="row.flow === ConfirmationFlowEnum.WAITING_APPROVAL.value && canWaive"
+                v-if="
+                  !orderLocked &&
+                  row.flow === ConfirmationFlowEnum.WAITING_APPROVAL.value &&
+                  canWaive
+                "
                 link
                 type="primary"
                 @click="waive(row)"
               >
                 批准无需确认
               </el-button>
-              <span v-if="!canEditConclusion(row) && !(row.flow === ConfirmationFlowEnum.WAITING_APPROVAL.value && canWaive)" class="muted">
-                {{ row.flow === ConfirmationFlowEnum.WAITING_DRAWING.value ? '待工程出图' : '—' }}
+              <span
+                v-if="
+                  !canEditConclusion(row) &&
+                  !(
+                    !orderLocked &&
+                    row.flow === ConfirmationFlowEnum.WAITING_APPROVAL.value &&
+                    canWaive
+                  )
+                "
+                class="muted"
+              >
+                {{
+                  row.flow === ConfirmationFlowEnum.WAITING_DRAWING.value ? '待工程出图' : '—'
+                }}
               </span>
             </template>
           </el-table-column>
         </el-table>
       </template>
 
-      <template v-else>
-        <el-alert
-          class="send-alert"
-          type="success"
-          :closable="false"
-          show-icon
-          :title="`确认书 V${sentDocument.versionNo} 已发送`"
-        />
-        <div class="sent-meta">
-          <span>发送时间：{{ displayTime(sentDocument.sentTime) }}</span>
-          <span>发送人：{{ sentDocument.sentBy || sentDocument.createBy || '—' }}</span>
-          <span>版本校验：{{ sentDocument.sha256 }}</span>
-        </div>
+      <template v-if="sentDocument">
         <div class="result-actions">
           <el-button
             type="primary"
@@ -133,14 +175,20 @@
       </template>
     </div>
     <template #footer>
-      <template v-if="!sentDocument">
-        <el-button @click="visible = false">取消</el-button>
-        <el-button type="primary" :disabled="!canSend" :loading="sending" @click="send">
-          发送确认书
-        </el-button>
+      <template v-if="justSent && sentDocument">
+        <el-button @click="visible = false">关闭</el-button>
       </template>
       <template v-else>
-        <el-button @click="visible = false">关闭</el-button>
+        <el-button @click="visible = false">{{ showSendAction ? '取消' : '关闭' }}</el-button>
+        <el-button
+          v-if="showSendAction"
+          type="primary"
+          :disabled="!canSend"
+          :loading="sending"
+          @click="send"
+        >
+          {{ sendButtonLabel }}
+        </el-button>
       </template>
     </template>
   </el-dialog>
@@ -234,6 +282,8 @@ import {
 import {
   confirmationDocumentApi,
   type ConfirmationDocument,
+  type ConfirmationDocumentSendResult,
+  type ConfirmationDocumentSendStatus,
   type ConfirmationDocumentVersion,
 } from '@/api/sales/confirmationDocument'
 import { attachmentApi } from '@/api/system/attachment'
@@ -245,9 +295,11 @@ import type {
 } from '@/types/sales/order'
 import {
   ConfirmationConclusionEnum,
+  ConfirmationDocumentStatusEnum,
   ConfirmationFlowEnum,
   ConfirmationSuggestionEnum,
 } from '@/enums/sales/OrderConfirmationEnum'
+import { SalesOrderStatusEnum } from '@/enums/sales/OrderEnum'
 import { WorkSpecVersionStatus } from '@/enums/product/workSpec'
 import { useUserStore } from '@/store/modules/user'
 
@@ -268,6 +320,9 @@ const summary = ref<OrderConfirmationSummaryVO | null>(null)
 const images = ref<OrderConfirmationImageLine[]>([])
 const versions = ref<ConfirmationDocumentVersion[]>([])
 const sentDocument = ref<ConfirmationDocument | null>(null)
+const sentDocumentResult = ref<ConfirmationDocumentSendResult | null>(null)
+const sendStatus = ref<ConfirmationDocumentSendStatus | null>(null)
+const justSent = ref(false)
 const previewVisible = ref(false)
 
 const decisionVisible = ref(false)
@@ -296,17 +351,110 @@ const linesReady = computed(
         line.flow === ConfirmationFlowEnum.CUSTOMER_CONFIRMED.value,
     ),
 )
+const latestSentVersion = computed<ConfirmationDocumentVersion | null>(() => {
+  const sent = versions.value.filter((item) => Boolean(item.sentTime))
+  if (sent.length) return sent.slice().sort((a, b) => b.versionNo - a.versionNo)[0]
+  const latest = sendStatus.value?.latestSent
+  if (!latest) return null
+  return {
+    id: latest.id,
+    orderId: props.orderId,
+    versionNo: latest.versionNo,
+    sha256: '',
+    createBy: '',
+    createTime: '',
+    sentTime: latest.sentTime,
+    sentBy: latest.sentBy,
+  }
+})
+const documentState = computed(() => {
+  if (sendStatus.value?.state) return sendStatus.value.state
+  return latestSentVersion.value
+    ? ConfirmationDocumentStatusEnum.SENT.value
+    : ConfirmationDocumentStatusEnum.UNSENT.value
+})
+const orderLocked = computed(() => {
+  const status = sendStatus.value
+  if (!status) return true
+  return status.signed || status.orderStatus !== SalesOrderStatusEnum.REVIEWED.value
+})
 const canSend = computed(
   () =>
     !sending.value &&
     userStore.hasPermission('sales:order:edit') &&
+    Boolean(sendStatus.value?.sendable) &&
     isReady.value &&
-    linesReady.value,
+    linesReady.value && !orderLocked.value,
 )
-const latestSentVersion = computed(() => {
-  const sent = versions.value.filter((item) => Boolean(item.sentTime))
-  if (!sent.length) return null
-  return sent.slice().sort((a, b) => b.versionNo - a.versionNo)[0]
+const showSendAction = computed(
+  () =>
+    Boolean(sendStatus.value) &&
+    sendStatus.value!.orderStatus === SalesOrderStatusEnum.REVIEWED.value &&
+    !sendStatus.value!.signed,
+)
+const nextVersionNo = computed(() => (latestSentVersion.value?.versionNo ?? 0) + 1)
+const sendButtonLabel = computed(() => {
+  if (documentState.value === ConfirmationDocumentStatusEnum.CHANGED.value) return '发送新版本'
+  if (documentState.value === ConfirmationDocumentStatusEnum.SENT.value) return '重新发送'
+  return '发送确认书'
+})
+const stateAlert = computed<{ type: 'success' | 'warning' | 'info'; title: string } | null>(() => {
+  const state = documentState.value
+  const latest = latestSentVersion.value
+  if (state === ConfirmationDocumentStatusEnum.SIGNED.value)
+    return {
+      type: 'info',
+      title: '客户已回签，确认书只读，不能重新发送；如需撤回或重签请另立任务。',
+    }
+  if (state === ConfirmationDocumentStatusEnum.CONFIRMED.value)
+    return {
+      type: 'info',
+      title: '订单已确认，确认书只读，不能重新发送；如需撤回或重签请另立任务。',
+    }
+  if (state === ConfirmationDocumentStatusEnum.LOCKED.value)
+    return {
+      type: 'warning',
+      title: '订单当前状态不允许发送确认书（已确认/生产中/已发货/已完成等），确认书只读。',
+    }
+  if (state === ConfirmationDocumentStatusEnum.CHANGED.value)
+    return {
+      type: 'warning',
+      title: `当前内容与最新已发送版本 V${latest?.versionNo ?? '?'} 不一致；发送将生成新版本 V${nextVersionNo.value}，旧版本作废且不能再用于客户回签。`,
+    }
+  if (state === ConfirmationDocumentStatusEnum.SENT.value)
+    return { type: 'success', title: `确认书 V${latest?.versionNo ?? '?'} 已发送，等待客户回签。` }
+  if (isReady.value) return { type: 'success', title: '确认资料已齐套，可以发送确认书。' }
+  return null
+})
+const showNotReadyAlert = computed(
+  () =>
+    !isReady.value &&
+    (documentState.value === ConfirmationDocumentStatusEnum.UNSENT.value ||
+      documentState.value === ConfirmationDocumentStatusEnum.SENT.value ||
+      documentState.value === ConfirmationDocumentStatusEnum.CHANGED.value),
+)
+const latestSendRecord = computed(() => sendStatus.value?.sendRecords?.[0] ?? null)
+const sentAlertType = computed<'success' | 'warning'>(() => {
+  const result = sentDocumentResult.value
+  return result?.resend && !result.versionCreated ? 'warning' : 'success'
+})
+const sentAlertTitle = computed(() => {
+  const document = sentDocument.value
+  if (!document) return ''
+  const result = sentDocumentResult.value
+  if (result?.resend && !result.versionCreated)
+    return `确认书 V${document.versionNo} 已重新发送（内容未变化，未生成新版本）`
+  if (result?.versionCreated && result.resend)
+    return `确认书新版本 V${document.versionNo} 已发送，旧版本已作废，需客户重新回签`
+  return `确认书 V${document.versionNo} 已发送`
+})
+const sendResultMessage = computed(() => {
+  const result = sentDocumentResult.value
+  if (!result) return ''
+  if (result.versionCreated && result.resend)
+    return `已发送新版本 V${result.versionNo}，旧版本作废，需客户重新回签`
+  if (result.resend) return `已重新发送 V${result.versionNo}（内容未变化，未生成新版本）`
+  return `已发送确认书 V${result.versionNo}`
 })
 const sourceFiles = computed(() => {
   const items = sentDocument.value?.snapshot?.items ?? []
@@ -352,6 +500,7 @@ function imageVersionText(itemId: number) {
 
 function canEditConclusion(row: OrderConfirmationLineVO) {
   return (
+    !orderLocked.value &&
     canDecide.value &&
     row.flow === ConfirmationFlowEnum.UNDECIDED.value &&
     row.assessment.suggestion !== 'MANUAL_REVIEW'
@@ -373,26 +522,48 @@ function reset() {
   images.value = []
   versions.value = []
   sentDocument.value = null
+  sentDocumentResult.value = null
+  sendStatus.value = null
+  justSent.value = false
   previewVisible.value = false
   decisionVisible.value = false
   decisionLine.value = null
   historyOptions.value = []
 }
 
+async function loadSentDocument(documentId: number) {
+  try {
+    const result = await confirmationDocumentApi.detail(props.orderId, documentId)
+    sentDocument.value = result?.data ?? null
+  } catch (error) {
+    console.warn('加载已发送确认书内容失败', error)
+    sentDocument.value = null
+  }
+}
+
 async function refresh() {
   if (!props.orderId) return
   loading.value = true
   try {
-    const [summaryResult, imagesResult, versionsResult] = await Promise.all([
+    const [summaryResult, imagesResult, versionsResult, statusResult] = await Promise.all([
       orderConfirmationApi.summary(props.orderId),
       customerReceiptApi.images(props.orderId).catch(() => ({ data: [] as OrderConfirmationImageLine[] })),
       confirmationDocumentApi
         .versions(props.orderId)
         .catch(() => ({ data: [] as ConfirmationDocumentVersion[] })),
+      confirmationDocumentApi.status(props.orderId).catch((error) => {
+        console.warn('读取确认书发送状态失败', error)
+        return { data: null as ConfirmationDocumentSendStatus | null }
+      }),
     ])
     summary.value = summaryResult?.data ?? null
     images.value = imagesResult?.data ?? []
     versions.value = Array.isArray(versionsResult?.data) ? versionsResult.data : []
+    sendStatus.value = statusResult?.data ?? null
+    if (!justSent.value) {
+      if (latestSentVersion.value) await loadSentDocument(latestSentVersion.value.id)
+      else sentDocument.value = null
+    }
   } catch (error) {
     console.error('加载发送确认书数据失败', error)
     ElMessage.error('加载发送确认书数据失败')
@@ -491,21 +662,46 @@ async function waive(row: OrderConfirmationLineVO) {
 
 async function send() {
   if (!canSend.value || sending.value) return
+  const latest = latestSentVersion.value
+  if (latest) {
+    const changed = documentState.value === ConfirmationDocumentStatusEnum.CHANGED.value
+    const message = changed
+      ? `当前内容与已发送 V${latest.versionNo} 不一致，发送将生成新版本 V${latest.versionNo + 1}，旧版本 V${latest.versionNo} 作废且不能再用于客户回签。确定发送新版本？`
+      : `将重新发送确认书 V${latest.versionNo}（内容未变化，不生成新版本），本次重发会新增审计记录。确定重新发送？`
+    try {
+      await ElMessageBox.confirm(message, changed ? '发送新版本' : '重新发送确认书', {
+        confirmButtonText: changed ? '发送新版本' : '重新发送',
+        cancelButtonText: '取消',
+        type: 'warning',
+      })
+    } catch {
+      return
+    }
+  }
   sending.value = true
   try {
     const result = await confirmationDocumentApi.send(props.orderId)
     const document = result?.data
     if (!document) throw new Error('发送结果为空')
     sentDocument.value = document
-    ElMessage.success(`确认书 V${document.versionNo} 已发送`)
+    sentDocumentResult.value = document
+    justSent.value = true
+    ElMessage.success(sendResultMessage.value)
     emit('success', document)
-    const versionsResult = await confirmationDocumentApi
-      .versions(props.orderId)
-      .catch(() => ({ data: [] as ConfirmationDocumentVersion[] }))
+    const [versionsResult, statusResult] = await Promise.all([
+      confirmationDocumentApi
+        .versions(props.orderId)
+        .catch(() => ({ data: [] as ConfirmationDocumentVersion[] })),
+      confirmationDocumentApi.status(props.orderId).catch((error) => {
+        console.warn('读取确认书发送状态失败', error)
+        return { data: null as ConfirmationDocumentSendStatus | null }
+      }),
+    ])
     versions.value = Array.isArray(versionsResult?.data) ? versionsResult.data : []
+    if (statusResult?.data) sendStatus.value = statusResult.data
   } catch (error) {
     console.error('发送确认书失败', error)
-    ElMessage.error('发送确认书失败')
+    ElMessage.error(error instanceof Error && error.message ? error.message : '发送确认书失败')
   } finally {
     sending.value = false
   }
@@ -571,8 +767,18 @@ defineExpose({
   images,
   versions,
   sentDocument,
+  sentDocumentResult,
+  sendStatus,
+  justSent,
+  documentState,
+  orderLocked,
+  sendResultMessage,
   latestSentVersion,
+  latestSendRecord,
+  stateAlert,
   canSend,
+  showSendAction,
+  sendButtonLabel,
   sending,
   loading,
   previewVisible,
@@ -600,6 +806,7 @@ defineExpose({
   border-radius: 4px;
   color: #606266;
   font-size: 12px;
+  line-height: 1.7;
 }
 .sent-meta {
   display: flex;
@@ -645,4 +852,3 @@ defineExpose({
   line-height: 1.6;
 }
 </style>
-

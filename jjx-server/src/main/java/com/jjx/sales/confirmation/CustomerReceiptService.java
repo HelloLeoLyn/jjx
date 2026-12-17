@@ -86,7 +86,7 @@ public class CustomerReceiptService {
         long documentId = ((Number) latestSent.get("id")).longValue();
         int documentVersionNo = ((Number) latestSent.get("versionNo")).intValue();
         if (request.documentId() == null || request.documentId() != documentId)
-            throw new BusinessException("客户回签必须对应最新已发送的确认书版本，请刷新后重试");
+            throw new BusinessException("客户回签必须对应最新已发送的确认书版本，旧版本已作废，请刷新后重试");
         // 回签必须对应最新快照：校验确认书冻结版本哈希，且逐明细结论与当前齐套结论一致。
         Map<String, Object> document = documents.version(orderId, documentId);
         if (document == null) throw new BusinessException("确认书版本不存在");

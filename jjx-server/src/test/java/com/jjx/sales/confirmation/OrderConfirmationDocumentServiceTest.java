@@ -3,22 +3,30 @@ package com.jjx.sales.confirmation;
 import cn.dev33.satoken.stp.StpUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.system.domain.entity.SysOperLog;
+import com.jjx.system.service.LogSaveService;
 import com.jjx.system.service.SysConfigService;
 import com.jjx.system.utils.SecurityUtils;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
+import java.sql.Timestamp;
+import java.util.List;
 import java.util.Map;
 
 import static com.jjx.sales.confirmation.OrderConfirmation.*;
 import com.jjx.sales.confirmation.OrderConfirmation.Record;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class OrderConfirmationDocumentServiceTest {
     private final ObjectMapper json = new ObjectMapper();
     private final OrderConfirmationImageService images = mock(OrderConfirmationImageService.class);
+    private final CustomerReceiptQuery receipts = mock(CustomerReceiptQuery.class);
+    private final LogSaveService logSave = mock(LogSaveService.class);
     private final JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
             "jdbc:h2:mem:document_" + java.util.UUID.randomUUID() + ";MODE=MySQL;DATABASE_TO_UPPER=FALSE;DB_CLOSE_DELAY=-1", "sa", ""));
 
@@ -40,6 +48,9 @@ class OrderConfirmationDocumentServiceTest {
                 + "order_id BIGINT,version_no INT,snapshot_json LONGTEXT,sha256 VARCHAR(64),"
                 + "create_by VARCHAR(64),create_time TIMESTAMP,sent_time TIMESTAMP,sent_by VARCHAR(64),"
                 + "UNIQUE(order_id,version_no))");
+        jdbc.execute("CREATE TABLE sys_oper_log(id BIGINT AUTO_INCREMENT PRIMARY KEY,module VARCHAR(50),"
+                + "biz_type VARCHAR(20),biz_id VARCHAR(64),action VARCHAR(100),username VARCHAR(50),"
+                + "real_name VARCHAR(50),create_time TIMESTAMP,detail LONGTEXT)");
         jdbc.update("INSERT INTO sales_order VALUES(1,'SO001',10,'客户A','张三','123',"
                 + "DATE '2026-12-12',DATE '2026-12-20','上海','CNY',1,'月结','销售A',1,100,0,0,0,100,'',4,0)");
         jdbc.update("INSERT INTO sales_order_product VALUES(11,1,100,'P001','产品A','10×20','C100','V1','',7,1,'PCS',100,100,'')");
@@ -61,7 +72,14 @@ class OrderConfirmationDocumentServiceTest {
 
     private OrderConfirmationDocumentService service(OrderConfirmationService confirmations, SysConfigService config) {
         return new OrderConfirmationDocumentService(new OrderConfirmationDocumentQuery(jdbc),
-                new OrderConfirmationDocumentRepository(jdbc), confirmations, images, config, json);
+                new OrderConfirmationDocumentRepository(jdbc), confirmations, images, receipts, logSave, config, json);
+    }
+
+    @SuppressWarnings("unchecked")
+    private java.util.List<SysOperLog> auditLogs(int times) {
+        ArgumentCaptor<java.util.List<SysOperLog>> captor = ArgumentCaptor.forClass(java.util.List.class);
+        verify(logSave, times(times)).saveOperLogsInOrder(captor.capture());
+        return captor.getAllValues().stream().flatMap(java.util.List::stream).toList();
     }
 
     @Test void freezesVersionAndKeepsOldSnapshotAfterSourceChanges() {
@@ -125,6 +143,7 @@ class OrderConfirmationDocumentServiceTest {
             assertThrows(BusinessException.class, () -> service.send(1));
             assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM sales_order_confirmation_document", Integer.class));
         }
+        verify(logSave, never()).saveOperLogsInOrder(anyList());
     }
 
     @Test void sendGeneratesVersionAndPersistsSenderAndTime() {
@@ -138,6 +157,9 @@ class OrderConfirmationDocumentServiceTest {
             assertEquals(1, sent.get("versionNo"));
             assertEquals("tester", sent.get("sentBy"));
             assertNotNull(sent.get("sentTime"));
+            assertEquals(OrderConfirmationDocumentService.AUDIT_ACTION_SEND, sent.get("sendAction"));
+            assertEquals(false, sent.get("resend"));
+            assertEquals(true, sent.get("versionCreated"));
             assertEquals("tester", jdbc.queryForObject(
                     "SELECT sent_by FROM sales_order_confirmation_document WHERE id=?",
                     String.class, ((Number) sent.get("id")).longValue()));
@@ -146,22 +168,47 @@ class OrderConfirmationDocumentServiceTest {
                     java.sql.Timestamp.class, ((Number) sent.get("id")).longValue()));
             assertEquals("tester", service.versions(1).getFirst().get("sentBy"));
             permissions.verify(() -> StpUtil.checkPermission("sales:order:edit"));
+            var logs = auditLogs(1);
+            assertEquals(1, logs.size());
+            assertEquals(OrderConfirmationDocumentService.AUDIT_ACTION_SEND, logs.getFirst().getAction());
+            assertEquals("tester", logs.getFirst().getUsername());
+            assertNotNull(logs.getFirst().getCreateTime());
+            assertTrue(logs.getFirst().getDetail().contains("\"versionNo\":1"));
         }
     }
 
-    @Test void repeatedSendWithUnchangedContentIsIdempotent() {
+    @Test void repeatedSendWithUnchangedContentIsIdempotentButAuditsEveryResend() {
         schema();
         var confirmations = mock(OrderConfirmationService.class);
         when(confirmations.requireReady(1)).thenReturn(ready());
         var service = service(confirmations, mock(SysConfigService.class));
         try (var identity = mockStatic(SecurityUtils.class); var permissions = mockStatic(StpUtil.class)) {
-            identity.when(SecurityUtils::getUsername).thenReturn("tester");
+            identity.when(SecurityUtils::getUsername).thenReturn("tester", "tester", "reviewer", "reviewer");
             Map<String, Object> first = service.send(1);
+            long documentId = ((Number) first.get("id")).longValue();
+            Timestamp originalSentTime = jdbc.queryForObject(
+                    "SELECT sent_time FROM sales_order_confirmation_document WHERE id=?", Timestamp.class, documentId);
             Map<String, Object> second = service.send(1);
             assertEquals(first.get("id"), second.get("id"));
             assertEquals(1, second.get("versionNo"));
+            assertEquals(OrderConfirmationDocumentService.AUDIT_ACTION_RESEND, second.get("sendAction"));
+            assertEquals(true, second.get("resend"));
+            assertEquals(false, second.get("versionCreated"));
             assertEquals(1, jdbc.queryForObject(
                     "SELECT COUNT(*) FROM sales_order_confirmation_document", Integer.class));
+            assertEquals(originalSentTime, jdbc.queryForObject(
+                    "SELECT sent_time FROM sales_order_confirmation_document WHERE id=?", Timestamp.class, documentId));
+            assertEquals("tester", jdbc.queryForObject(
+                    "SELECT sent_by FROM sales_order_confirmation_document WHERE id=?", String.class, documentId));
+            var logs = auditLogs(2);
+            assertEquals(2, logs.size());
+            assertEquals(OrderConfirmationDocumentService.AUDIT_ACTION_SEND, logs.get(0).getAction());
+            assertEquals(OrderConfirmationDocumentService.AUDIT_ACTION_RESEND, logs.get(1).getAction());
+            assertEquals("tester", logs.get(0).getUsername());
+            assertEquals("reviewer", logs.get(1).getUsername());
+            assertNotNull(logs.get(1).getCreateTime());
+            assertTrue(logs.get(1).getDetail().contains("\"versionNo\":1"));
+            assertTrue(logs.get(1).getDetail().contains("\"resend\":true"));
         }
     }
 
@@ -176,6 +223,9 @@ class OrderConfirmationDocumentServiceTest {
             jdbc.update("UPDATE sales_order SET final_amount=200 WHERE order_id=1");
             Map<String, Object> second = service.send(1);
             assertEquals(2, second.get("versionNo"));
+            assertEquals(OrderConfirmationDocumentService.AUDIT_ACTION_SEND_NEW_VERSION, second.get("sendAction"));
+            assertEquals(true, second.get("resend"));
+            assertEquals(true, second.get("versionCreated"));
             assertNotEquals(first.get("id"), second.get("id"));
             // 旧版本仍保留发送记录（历史可读），但最新已发送版本是 V2。
             assertNotNull(first.get("sentTime"));
@@ -185,6 +235,90 @@ class OrderConfirmationDocumentServiceTest {
             assertEquals(2, latest.get("versionNo"));
             assertEquals(2, jdbc.queryForObject(
                     "SELECT COUNT(*) FROM sales_order_confirmation_document WHERE sent_time IS NOT NULL", Integer.class));
+            var logs = auditLogs(2);
+            assertEquals(OrderConfirmationDocumentService.AUDIT_ACTION_SEND_NEW_VERSION, logs.get(1).getAction());
+            assertTrue(logs.get(1).getDetail().contains("\"versionNo\":2"));
+            assertTrue(logs.get(1).getDetail().contains("\"versionCreated\":true"));
+        }
+    }
+
+    @Test void sendRejectsConfirmedProductionShippedCompletedAndSignedOrders() {
+        schema();
+        var confirmations = mock(OrderConfirmationService.class);
+        var service = service(confirmations, mock(SysConfigService.class));
+        try (var permissions = mockStatic(StpUtil.class)) {
+            for (int status : new int[]{6, 7, 8, 9}) {
+                jdbc.update("UPDATE sales_order SET order_status=? WHERE order_id=1", status);
+                BusinessException error = assertThrows(BusinessException.class, () -> service.send(1));
+                assertTrue(error.getMessage().contains("禁止重新发送确认书"), status + ":" + error.getMessage());
+            }
+            jdbc.update("UPDATE sales_order SET order_status=4 WHERE order_id=1");
+            when(receipts.existsForOrder(1)).thenReturn(true);
+            BusinessException signed = assertThrows(BusinessException.class, () -> service.send(1));
+            assertTrue(signed.getMessage().contains("回签记录"));
+            verify(confirmations, never()).requireReady(anyLong());
+        }
+        verify(logSave, never()).saveOperLogsInOrder(anyList());
+    }
+
+    @Test void sendStatusDistinguishesUnsentSentChangedSignedConfirmedAndLocked() {
+        schema();
+        var confirmations = mock(OrderConfirmationService.class);
+        when(confirmations.requireReady(1)).thenReturn(ready());
+        when(confirmations.summary(1)).thenReturn(ready());
+        var service = service(confirmations, mock(SysConfigService.class));
+        try (var identity = mockStatic(SecurityUtils.class); var permissions = mockStatic(StpUtil.class)) {
+            identity.when(SecurityUtils::getUsername).thenReturn("tester");
+
+            Map<String, Object> unsent = service.sendStatus(1);
+            assertEquals(OrderConfirmationDocumentService.DocumentState.UNSENT.name(), unsent.get("state"));
+            assertEquals(true, unsent.get("sendable"));
+            assertEquals(false, unsent.get("signed"));
+            assertEquals(false, unsent.get("contentChanged"));
+            assertNull(unsent.get("latestSent"));
+            assertEquals(0, ((List<?>) unsent.get("sendRecords")).size());
+
+            service.send(1);
+            jdbc.update("INSERT INTO sys_oper_log(module,biz_type,biz_id,action,username,real_name,create_time,detail)"
+                            + " VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP,?)",
+                    OrderConfirmationDocumentService.AUDIT_MODULE, OrderConfirmationDocumentService.AUDIT_BIZ_TYPE, "1",
+                    OrderConfirmationDocumentService.AUDIT_ACTION_SEND, "tester", "测试员",
+                    "{\"changes\":[\"发送确认书 V1\"],\"versionNo\":1,\"documentId\":1,\"resend\":false,\"versionCreated\":true}");
+            Map<String, Object> sent = service.sendStatus(1);
+            assertEquals(OrderConfirmationDocumentService.DocumentState.SENT.name(), sent.get("state"));
+            assertEquals(true, sent.get("sendable"));
+            assertEquals(false, sent.get("contentChanged"));
+            Map<String, Object> latest = (Map<String, Object>) sent.get("latestSent");
+            assertEquals(1, latest.get("versionNo"));
+            List<Map<String, Object>> records = (List<Map<String, Object>>) sent.get("sendRecords");
+            assertEquals(1, records.size());
+            assertEquals(1, records.getFirst().get("versionNo"));
+            assertEquals("测试员", records.getFirst().get("operatorName"));
+            assertNotNull(records.getFirst().get("sentTime"));
+
+            jdbc.update("UPDATE sales_order SET final_amount=200 WHERE order_id=1");
+            Map<String, Object> changed = service.sendStatus(1);
+            assertEquals(OrderConfirmationDocumentService.DocumentState.CHANGED.name(), changed.get("state"));
+            assertEquals(true, changed.get("contentChanged"));
+            assertEquals(true, changed.get("sendable"));
+
+            when(receipts.existsForOrder(1)).thenReturn(true);
+            Map<String, Object> signed = service.sendStatus(1);
+            assertEquals(OrderConfirmationDocumentService.DocumentState.SIGNED.name(), signed.get("state"));
+            assertEquals(false, signed.get("sendable"));
+            assertEquals(true, signed.get("signed"));
+
+            when(receipts.existsForOrder(1)).thenReturn(false);
+            jdbc.update("UPDATE sales_order SET order_status=7 WHERE order_id=1");
+            Map<String, Object> locked = service.sendStatus(1);
+            assertEquals(OrderConfirmationDocumentService.DocumentState.LOCKED.name(), locked.get("state"));
+            assertEquals(false, locked.get("sendable"));
+
+            jdbc.update("UPDATE sales_order SET order_status=6 WHERE order_id=1");
+            Map<String, Object> confirmed = service.sendStatus(1);
+            assertEquals(OrderConfirmationDocumentService.DocumentState.CONFIRMED.name(), confirmed.get("state"));
+            assertEquals(false, confirmed.get("sendable"));
+            permissions.verify(() -> StpUtil.checkPermission("sales:order:view"), atLeastOnce());
         }
     }
 

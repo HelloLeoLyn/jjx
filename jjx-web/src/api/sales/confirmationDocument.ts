@@ -70,10 +70,57 @@ export interface ConfirmationDocumentVersion {
   sentBy?: string | null
 }
 
+/** 发送接口返回值：保留版本详情，并返回本次是首次发送/同版本重发/新版本发送。 */
+export interface ConfirmationDocumentSendResult extends ConfirmationDocument {
+  sendAction: string
+  resend: boolean
+  versionCreated: boolean
+}
+
+/** 发送/重发审计记录（后端复用 sys_oper_log）。 */
+export interface ConfirmationDocumentSendRecord {
+  id: number
+  action: string
+  versionNo: number | null
+  documentId: number | null
+  resend: boolean
+  versionCreated: boolean
+  operator: string
+  operatorName: string
+  sentTime: string
+  changes: string[]
+}
+
+export interface ConfirmationDocumentLatestSent {
+  id: number
+  versionNo: number
+  sentTime?: string | null
+  sentBy?: string | null
+}
+
+/** 列表/弹窗共用的确认书发送状态，由后端统一判定。 */
+export interface ConfirmationDocumentSendStatus {
+  orderId: number
+  orderStatus: number
+  signed: boolean
+  ready: boolean
+  sendable: boolean
+  contentChanged: boolean
+  state: string
+  latestSent: ConfirmationDocumentLatestSent | null
+  sendRecords: ConfirmationDocumentSendRecord[]
+}
+
 export const confirmationDocumentApi = {
   versions(orderId: number) {
     return request.get<R<ConfirmationDocumentVersion[]>>(
       `/sales/orders/${orderId}/confirmation/documents`
+    )
+  },
+  /** 发送状态、内容是否变化、已回签与发送/重发记录。 */
+  status(orderId: number) {
+    return request.get<R<ConfirmationDocumentSendStatus>>(
+      `/sales/orders/${orderId}/confirmation/documents/send-status`
     )
   },
   detail(orderId: number, documentId: number) {
@@ -89,7 +136,7 @@ export const confirmationDocumentApi = {
   },
   /** 发送确认书：一次生成冻结版本并记录发送时间/发送人；内容未变时后端幂等返回最新已发送版本。 */
   send(orderId: number) {
-    return request.post<R<ConfirmationDocument>>(
+    return request.post<R<ConfirmationDocumentSendResult>>(
       `/sales/orders/${orderId}/confirmation/documents/send`
     )
   },
