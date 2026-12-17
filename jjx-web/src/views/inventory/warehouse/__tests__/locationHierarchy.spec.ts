@@ -7,7 +7,7 @@ import ImportDialog from '@/components/inventory/LocationImportDialog.vue'
 import { LocationStatusEnum, TEMP_LOCATION_TYPE } from '@/enums/inventory/LocationEnum'
 
 const api = vi.hoisted(() => ({ tree: vi.fn(), children: vi.fn(), inventory: vi.fn(), subdivide: vi.fn(), add: vi.fn(), update: vi.fn(), updateStatus: vi.fn(), delete: vi.fn(), importLocation: vi.fn(), getOptions: vi.fn(), getItems: vi.fn(), generate: vi.fn(), naming: vi.fn() }))
-const route = vi.hoisted(() => ({ query: {} as Record<string, string> }))
+const route = vi.hoisted(() => ({ query: {} as Record<string, string>, name: undefined as string | undefined }))
 vi.mock('@/api/inventory/location', () => ({ locationApi: api }))
 vi.mock('@/api/inventory/warehouse', () => ({ warehouseApi: api }))
 vi.mock('@/api/system/dict', () => ({ dictApi: api }))
@@ -23,7 +23,7 @@ function render(component: any, props = {}) {
 }
 async function settle() { await flushPromises(); await nextTick(); await new Promise(resolve => setTimeout(resolve, 20)) }
 beforeEach(() => {
-  vi.clearAllMocks(); route.query = {}
+  vi.clearAllMocks(); route.query = {}; route.name = undefined
   api.getOptions.mockResolvedValue({ data: [{ warehouseId: '2', warehouseName: '原料仓' }] })
   api.getItems.mockResolvedValue({ data: [{ itemValue: 'M', label: '米' }] })
   api.children.mockResolvedValue({ data: [legacy(), standard()] }); api.inventory.mockResolvedValue({ data: [batch()] })
@@ -76,16 +76,68 @@ describe('库位标准建位真实组件回归（dev-20261213-016）', () => {
     expect(api.add).toHaveBeenCalledWith(expect.objectContaining({ locationType: TEMP_LOCATION_TYPE, tempName: '印刷室' }))
   })
 
-  it('批量生成 F区/01架/03层 格 1-20：一次提交区间，父节点由服务端复用', async () => {
+  it('批量生成预览按 架×层×格 范围显示总数与首末示例', async () => {
     const wrapper = render(LocationPage); await settle()
     const vm = wrapper.vm as any
     vm.openGenerate(); await settle()
-    vm.gen.areaCode = 'F'; vm.gen.shelfCode = '01'; vm.gen.levelCode = '03'; vm.gen.cellFrom = 1; vm.gen.cellTo = 20
+    vm.gen.areaCode = 'F'; vm.gen.shelfFrom = 1; vm.gen.shelfTo = 5; vm.gen.levelFrom = 1; vm.gen.levelTo = 4; vm.gen.cellFrom = 1; vm.gen.cellTo = 9
     await settle()
-    expect(vm.genPreview).toContain('共 20 个')
+    expect(vm.genPreview).toContain('架01–05 × 层01–04 × 格01–09 = 180 个末级格')
+    expect(vm.genPreview).toContain('F区-01架-01层-01格')
+    expect(vm.genPreview).toContain('F区-05架-04层-09格')
+  })
+
+  it('批量生成多架/多层/范围：一次调用传六段范围，父节点由服务端复用', async () => {
+    const wrapper = render(LocationPage); await settle()
+    const vm = wrapper.vm as any
+    vm.openGenerate(); await settle()
+    vm.gen.areaCode = 'F'; vm.gen.shelfFrom = 1; vm.gen.shelfTo = 2; vm.gen.levelFrom = 1; vm.gen.levelTo = 2; vm.gen.cellFrom = 1; vm.gen.cellTo = 3
+    await settle()
     await vm.doGenerate(); await settle()
-    expect(api.generate).toHaveBeenCalledWith({ warehouseId: 2, areaCode: 'F', shelfCode: '01', levelCode: '03', cellFrom: 1, cellTo: 20 })
+    expect(api.generate).toHaveBeenCalledWith({ warehouseId: 2, areaCode: 'F', shelfFrom: 1, shelfTo: 2, levelFrom: 1, levelTo: 2, cellFrom: 1, cellTo: 3 })
     expect(api.children).toHaveBeenCalledTimes(2)
+  })
+
+  it('批量生成拒绝范围越界或起止颠倒，预览提示且不调用接口', async () => {
+    const wrapper = render(LocationPage); await settle()
+    const vm = wrapper.vm as any
+    vm.openGenerate(); await settle()
+    vm.gen.areaCode = 'F'; vm.gen.shelfFrom = 1; vm.gen.shelfTo = 1; vm.gen.levelFrom = 1; vm.gen.levelTo = 1; vm.gen.cellFrom = 9; vm.gen.cellTo = 3
+    await settle()
+    expect(vm.genPreview).toContain('格号须在 01–09 之间且起始不大于结束')
+    await vm.doGenerate(); await settle()
+    expect(api.generate).not.toHaveBeenCalled()
+    vm.gen.cellFrom = 1; vm.gen.cellTo = 10
+    await vm.doGenerate(); await settle()
+    expect(api.generate).not.toHaveBeenCalled()
+    vm.gen.cellTo = 9; vm.gen.levelFrom = 5; vm.gen.levelTo = 2
+    await settle()
+    expect(vm.genPreview).toContain('层号须在 01–09 之间且起始不大于结束')
+    await vm.doGenerate(); await settle()
+    expect(api.generate).not.toHaveBeenCalled()
+    vm.gen.levelFrom = 1; vm.gen.levelTo = 1; vm.gen.shelfFrom = 2; vm.gen.shelfTo = 1
+    await settle()
+    expect(vm.genPreview).toContain('架号须在 01–09 之间且起始不大于结束')
+    await vm.doGenerate(); await settle()
+    expect(api.generate).not.toHaveBeenCalled()
+  })
+
+  it('刀模/菲林锁仓入口仍按路由锁定仓库并可用批量生成', async () => {
+    route.name = 'DieLocation'
+    api.getOptions.mockResolvedValue({ data: [
+      { warehouseId: '2', warehouseName: '原料仓' },
+      { warehouseId: '7', warehouseName: '刀模仓', warehouseCode: 'WH-DIE' },
+    ] })
+    const wrapper = render(LocationPage); await settle()
+    const vm = wrapper.vm as any
+    expect(vm.isLockedLocation).toBe(true)
+    expect(vm.warehouseId).toBe(7)
+    expect(api.children).toHaveBeenLastCalledWith(7)
+    vm.openGenerate(); await settle()
+    vm.gen.areaCode = 'F'; vm.gen.shelfFrom = 1; vm.gen.shelfTo = 1; vm.gen.levelFrom = 1; vm.gen.levelTo = 1; vm.gen.cellFrom = 5; vm.gen.cellTo = 6
+    await settle()
+    await vm.doGenerate(); await settle()
+    expect(api.generate).toHaveBeenCalledWith({ warehouseId: 7, areaCode: 'F', shelfFrom: 1, shelfTo: 1, levelFrom: 1, levelTo: 1, cellFrom: 5, cellTo: 6 })
   })
 
   it('位置树逐层懒加载：首屏只取区，展开后再按 parentId 取下一层', async () => {

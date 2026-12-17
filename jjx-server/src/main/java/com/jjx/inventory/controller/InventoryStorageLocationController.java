@@ -507,15 +507,21 @@ public class InventoryStorageLocationController extends BaseController {
     }
 
     /**
-     * 批量生成标准末级位置（dev-20261213-016）。
-     * 选 区/架/层 后按格号区间一次生成，已存在的格跳过，区/架/层父节点复用不重复。
+     * 批量生成标准末级位置（dev-20261217-013）。
+     * 区单选，架/层/格各按 01–09 起止范围一次生成；已存在的格跳过，区/架/层父节点复用不重复。
+     * 旧参数 shelfCode/levelCode + cellFrom/cellTo 兼容（区间同样受 01–09 校验）。
      */
     @PostMapping("/generate")
     @SaCheckPermission("inventory:storage-location:add")
     public Result<List<Long>> generate(@RequestBody GenerateRequest request) {
-        List<Long> created = hierarchy.generate(request.warehouseId(), request.areaCode(), request.shelfCode(),
-                request.levelCode(), request.cellFrom(), request.cellTo(),
-                com.jjx.system.utils.SecurityUtils.getUsername());
+        String operator = com.jjx.system.utils.SecurityUtils.getUsername();
+        boolean ranged = request.shelfFrom() != null || request.shelfTo() != null
+                || request.levelFrom() != null || request.levelTo() != null;
+        List<Long> created = ranged
+                ? hierarchy.generate(request.warehouseId(), request.areaCode(), request.shelfFrom(), request.shelfTo(),
+                        request.levelFrom(), request.levelTo(), request.cellFrom(), request.cellTo(), operator)
+                : hierarchy.generate(request.warehouseId(), request.areaCode(), request.shelfCode(),
+                        request.levelCode(), request.cellFrom(), request.cellTo(), operator);
         return Result.success(created);
     }
 
@@ -535,8 +541,9 @@ public class InventoryStorageLocationController extends BaseController {
         return Result.success(body);
     }
 
-    /** 批量生成参数：区/架/层 + 格号区间（1-99）。 */
+    /** 批量生成参数：区单选 + 架/层/格各 01–09 起止范围；旧字段 shelfCode/levelCode 兼容单架单层。 */
     public record GenerateRequest(Long warehouseId, String areaCode, String shelfCode, String levelCode,
+                                  Integer shelfFrom, Integer shelfTo, Integer levelFrom, Integer levelTo,
                                   Integer cellFrom, Integer cellTo) { }
 
     /**

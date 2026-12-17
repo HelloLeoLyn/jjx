@@ -98,8 +98,8 @@ export const locationApi = {
     })
   },
 
-  // 批量生成标准末级位置（区/架/层 + 格号区间）
-  generate(data: { warehouseId: number; areaCode: string; shelfCode: string; levelCode: string; cellFrom: number; cellTo: number }) {
+  // 批量生成标准末级位置（区单选 + 架/层/格各 01–09 起止范围）
+  generate(data: { warehouseId: number; areaCode: string; shelfFrom: number; shelfTo: number; levelFrom: number; levelTo: number; cellFrom: number; cellTo: number }) {
     return request.post<R<number[]>>('/inventory/storage-location/generate', data)
   },
 

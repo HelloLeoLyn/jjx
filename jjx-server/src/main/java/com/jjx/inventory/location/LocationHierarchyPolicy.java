@@ -182,6 +182,14 @@ public class LocationHierarchyPolicy {
         return new Segments(a, s, l, c);
     }
 
+    /** 批量生成范围校验：每段仅允许 01–09，且起始不大于结束。 */
+    public static void requireRange(Integer from, Integer to, String label) {
+        if (from == null || to == null) throw new BusinessException("请填写" + label + "起始和结束");
+        if (from < 1 || from > 9 || to < 1 || to > 9)
+            throw new BusinessException(label + "须在 01 至 09 之间");
+        if (from > to) throw new BusinessException(label + "起始不能大于结束");
+    }
+
     private static String twoDigits(String value, String label) {
         String text = trim(value);
         if (text == null) return null;

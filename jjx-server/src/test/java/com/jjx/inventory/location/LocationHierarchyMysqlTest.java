@@ -221,9 +221,46 @@ class LocationHierarchyMysqlTest {
         assertEquals(List.of(leafA1.getLocationId()),matched.stream().map(InventoryStorageLocation::getLocationId).toList());
         assertEquals(List.of(leafA1.getLocationId()),service.searchLeaves(1L,"01架",null).stream().map(InventoryStorageLocation::getLocationId).toList());
         assertEquals(1,service.searchLeaves(1L,"A区",1).size());
-        service.generate(1L,"Z","01","01",1,55,"test");
+        service.generate(1L,"Z",1,2,1,3,1,9,"test");
         assertEquals(50,service.searchLeaves(1L,null,null).size());
         assertTrue(leafB1.getLocationId()>0);
+    }
+
+    @Test void generateCartesianRangesReusesParentsSkipsExistingAndIsIdempotent(){
+        var first=service.generate(1L,"F",1,2,1,2,1,2,"test");
+        assertEquals(8,first.size());
+        assertEquals(1+2+4+8,count("inventory_storage_location"));
+        var leafIds=String.join(",",first.stream().map(String::valueOf).toList());
+        var createdNames=jdbc.queryForList("SELECT location_name FROM inventory_storage_location WHERE location_id IN ("+leafIds+")",String.class);
+        assertEquals(8,createdNames.size());
+        assertTrue(createdNames.stream().allMatch(name->name.endsWith("格")));
+        var names=jdbc.queryForList("SELECT location_name FROM inventory_storage_location ORDER BY location_name",String.class);
+        assertTrue(names.containsAll(List.of("F区","F区-01架","F区-02架-02层","F区-02架-02层-02格")));
+        var codes=jdbc.queryForList("SELECT location_code FROM inventory_storage_location",String.class);
+        assertTrue(codes.containsAll(List.of("RF","RF-R01","RF-R01L01","RF-R01L01B01","RF-R02L02B02")));
+        var second=service.generate(1L,"F",1,2,1,2,1,3,"test");
+        assertEquals(4,second.size());
+        assertEquals(1+2+4+12,count("inventory_storage_location"));
+        assertTrue(service.generate(1L,"F",1,2,1,2,1,3,"test").isEmpty());
+        assertEquals(1+2+4+12,count("inventory_storage_location"));
+        assertEquals(12,jdbc.queryForObject("SELECT COUNT(*) FROM inventory_storage_location WHERE location_name LIKE 'F区-%格'",Integer.class));
+    }
+
+    @Test void generateRejectsRangesOutside01To09OrReversedAndAcceptsBoundary(){
+        assertThrows(BusinessException.class,()->service.generate(1L,"F",0,1,1,1,1,1,"test"));
+        assertThrows(BusinessException.class,()->service.generate(1L,"F",1,10,1,1,1,1,"test"));
+        assertThrows(BusinessException.class,()->service.generate(1L,"F",1,1,0,1,1,1,"test"));
+        assertThrows(BusinessException.class,()->service.generate(1L,"F",1,1,1,1,1,10,"test"));
+        assertThrows(BusinessException.class,()->service.generate(1L,"F",2,1,1,1,1,1,"test"));
+        assertThrows(BusinessException.class,()->service.generate(1L,"F",1,1,3,2,1,1,"test"));
+        assertThrows(BusinessException.class,()->service.generate(1L,"F",1,1,1,1,4,3,"test"));
+        assertThrows(BusinessException.class,()->service.generate(1L,"f",1,1,1,1,1,1,"test"));
+        assertThrows(BusinessException.class,()->service.generate(1L,"F",null,1,1,1,1,1,"test"));
+        assertEquals(0,count("inventory_storage_location"));
+        var boundary=service.generate(1L,"F",9,9,9,9,9,9,"test");
+        assertEquals(1,boundary.size());
+        assertEquals(4,count("inventory_storage_location"));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM inventory_storage_location WHERE location_code='RF-R09L09B09'",Integer.class));
     }
 
     @Test void treeAggregatesMatchLegacySubtreeSumByUnit(){

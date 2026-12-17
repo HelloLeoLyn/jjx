@@ -164,18 +164,18 @@ class LocationStandardNamingMysqlTest {
         assertThrows(BusinessException.class, () -> service.saveNode(tempWithCode, "test"));
     }
 
-    /** d) 批量生成 F区/01架/03层 格 1-20 → 一次 20 条，父节点不重复。 */
+    /** d) 批量生成 F区/01架/03层 格 01-09 → 一次 9 条，父节点不重复。 */
     @Test void batchGenerateCreatesCellsAndReusesParents() {
-        var created = service.generate(1L, "F", "01", "03", 1, 20, "test");
-        assertEquals(20, created.size());
-        assertEquals(23, count());
+        var created = service.generate(1L, "F", 1, 1, 3, 3, 1, 9, "test");
+        assertEquals(9, created.size());
+        assertEquals(12, count());
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_storage_location WHERE location_code='RF'", Integer.class).intValue());
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_storage_location WHERE location_code='RF-R01'", Integer.class).intValue());
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM inventory_storage_location WHERE location_code='RF-R01L03'", Integer.class).intValue());
         assertEquals("F区-01架-03层-01格", row("RF-R01L03B01").get("location_name"));
-        assertEquals("F区-01架-03层-20格", row("RF-R01L03B20").get("location_name"));
-        assertTrue(service.generate(1L, "F", "01", "03", 1, 20, "test").isEmpty());
-        assertEquals(23, count());
+        assertEquals("F区-01架-03层-09格", row("RF-R01L03B09").get("location_name"));
+        assertTrue(service.generate(1L, "F", 1, 1, 3, 3, 1, 9, "test").isEmpty());
+        assertEquals(12, count());
     }
 
     /** 保留 004 规则：存量非标位置可继续维护其他属性，但不能借编辑改名绕过标准。 */

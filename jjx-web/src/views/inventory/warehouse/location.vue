@@ -91,24 +91,28 @@
       </el-form>
       <template #footer><el-button @click="visible = false">取消</el-button><el-button type="primary" :loading="saving" @click="save">保存</el-button></template>
     </el-dialog>
-    <el-dialog v-model="generateVisible" title="批量生成标准库位" width="560px" :close-on-click-modal="false">
+    <el-dialog v-model="generateVisible" title="批量生成标准库位" width="640px" :close-on-click-modal="false">
       <el-form label-width="110px">
         <el-form-item label="区域">
           <el-select v-model="gen.areaCode" placeholder="A-Z" style="width: 100%"><el-option v-for="area in areaOptions" :key="area" :label="area + '区'" :value="area" /></el-select>
         </el-form-item>
-        <el-form-item label="架">
-          <el-select v-model="gen.shelfCode" placeholder="例如 01" filterable style="width: 100%"><el-option v-for="n in twoDigitOptions" :key="n" :label="n + '架'" :value="n" /></el-select>
+        <el-form-item label="架号区间">
+          <el-input-number v-model="gen.shelfFrom" :min="1" :max="9" :precision="0" controls-position="right" style="width: 120px" />
+          <span class="range-sep">至</span>
+          <el-input-number v-model="gen.shelfTo" :min="1" :max="9" :precision="0" controls-position="right" style="width: 120px" />
         </el-form-item>
-        <el-form-item label="层">
-          <el-select v-model="gen.levelCode" placeholder="例如 03" filterable style="width: 100%"><el-option v-for="n in twoDigitOptions" :key="n" :label="n + '层'" :value="n" /></el-select>
+        <el-form-item label="层号区间">
+          <el-input-number v-model="gen.levelFrom" :min="1" :max="9" :precision="0" controls-position="right" style="width: 120px" />
+          <span class="range-sep">至</span>
+          <el-input-number v-model="gen.levelTo" :min="1" :max="9" :precision="0" controls-position="right" style="width: 120px" />
         </el-form-item>
         <el-form-item label="格号区间">
-          <el-input-number v-model="gen.cellFrom" :min="1" :max="99" controls-position="right" style="width: 120px" />
+          <el-input-number v-model="gen.cellFrom" :min="1" :max="9" :precision="0" controls-position="right" style="width: 120px" />
           <span class="range-sep">至</span>
-          <el-input-number v-model="gen.cellTo" :min="1" :max="99" controls-position="right" style="width: 120px" />
+          <el-input-number v-model="gen.cellTo" :min="1" :max="9" :precision="0" controls-position="right" style="width: 120px" />
         </el-form-item>
         <el-form-item label="预览"><span class="hint">{{ genPreview }}</span></el-form-item>
-        <el-alert title="按 区/架/层 自动补齐父节点；已存在的格会跳过，不会重复建节点。" type="info" :closable="false" />
+        <el-alert title="区保持单选；架/层/格各按 01–09 范围自动补齐父节点并生成末级格；已存在的格会跳过，不会重复建节点。" type="info" :closable="false" />
       </el-form>
       <template #footer><el-button @click="generateVisible = false">取消</el-button><el-button type="primary" :loading="generating" @click="doGenerate">生成</el-button></template>
     </el-dialog>
@@ -156,6 +160,7 @@ interface LocationForm {
 const STANDARD_NAME = /^([A-Z])区(?:-(\d{2})架(?:-(\d{2})层(?:-(\d{2})格)?)?)?$/
 const areaOptions = Array.from({ length: 26 }, (_, index) => String.fromCharCode(65 + index))
 const twoDigitOptions = Array.from({ length: 100 }, (_, index) => String(index).padStart(2, '0'))
+const pad2 = (value: number) => String(value).padStart(2, '0')
 const typeOptions = LocationTypeEnum.items
 
 const route = useRoute()
@@ -181,7 +186,7 @@ const formRef = ref<FormInstance>()
 const units = ref<{ value: string; label: string }[]>([])
 const generateVisible = ref(false)
 const generating = ref(false)
-const gen = reactive({ areaCode: '', shelfCode: '', levelCode: '', cellFrom: 1, cellTo: 20 })
+const gen = reactive({ areaCode: '', shelfFrom: 1, shelfTo: 1, levelFrom: 1, levelTo: 1, cellFrom: 1, cellTo: 9 })
 const canSubdivide = computed(() => ['inventory:storage-location:add', 'inventory:storage-location:edit', 'inventory:transfer:add', 'inventory:transfer:edit', 'inventory:transfer:approve'].every(permission => hasPermi(permission)))
 
 const blank = (): LocationForm => ({ locationId: undefined, locationType: 'normal', areaCode: '', shelfCode: null, levelCode: null, positionCode: null, tempName: '', capacityEnabled: false, capacity: null, capacityUnit: null, width: null, height: null, depth: null, sortOrder: 0, status: LocationStatusEnum.NORMAL.value, remark: '', legacyName: '', legacyCode: '' })
@@ -209,11 +214,25 @@ const previewCode = computed(() => {
   return code
 })
 const tempCodePreview = computed(() => codePrefix.value ? `${codePrefix.value}T-0001（自动编号）` : '按仓库用途码自动编号')
+const genRange = (from: unknown, to: unknown) => {
+  const start = Number(from)
+  const end = Number(to)
+  return Number.isInteger(start) && Number.isInteger(end) && start >= 1 && end <= 9 && start <= end
+    ? { start, end }
+    : null
+}
 const genPreview = computed(() => {
-  if (!gen.areaCode || !gen.shelfCode || !gen.levelCode) return '请先选择区/架/层'
-  const from = Math.max(1, Number(gen.cellFrom) || 1)
-  const to = Math.max(from, Number(gen.cellTo) || from)
-  return `${gen.areaCode}区-${gen.shelfCode}架-${gen.levelCode}层-${String(from).padStart(2, '0')}格 至 ${String(to).padStart(2, '0')}格，共 ${to - from + 1} 个`
+  if (!gen.areaCode) return '请先选择区域'
+  const shelf = genRange(gen.shelfFrom, gen.shelfTo)
+  if (!shelf) return '架号须在 01–09 之间且起始不大于结束'
+  const level = genRange(gen.levelFrom, gen.levelTo)
+  if (!level) return '层号须在 01–09 之间且起始不大于结束'
+  const cell = genRange(gen.cellFrom, gen.cellTo)
+  if (!cell) return '格号须在 01–09 之间且起始不大于结束'
+  const total = (shelf.end - shelf.start + 1) * (level.end - level.start + 1) * (cell.end - cell.start + 1)
+  const first = `${gen.areaCode}区-${pad2(shelf.start)}架-${pad2(level.start)}层-${pad2(cell.start)}格`
+  const last = `${gen.areaCode}区-${pad2(shelf.end)}架-${pad2(level.end)}层-${pad2(cell.end)}格`
+  return `架${pad2(shelf.start)}–${pad2(shelf.end)} × 层${pad2(level.start)}–${pad2(level.end)} × 格${pad2(cell.start)}–${pad2(cell.end)} = ${total} 个末级格；首个：${first}，末个：${last}`
 })
 const number = (value?: number | null) => value == null ? '—' : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 4 })
 const occupied = (row: LocationNode) => row.balances.some(b => Number(b.quantity) !== 0 || Number(b.reserved) !== 0)
@@ -347,21 +366,32 @@ async function save() {
 }
 function openGenerate() {
   gen.areaCode = ''
-  gen.shelfCode = '01'
-  gen.levelCode = '01'
+  gen.shelfFrom = 1
+  gen.shelfTo = 1
+  gen.levelFrom = 1
+  gen.levelTo = 1
   gen.cellFrom = 1
-  gen.cellTo = 20
+  gen.cellTo = 9
   generateVisible.value = true
 }
 async function doGenerate() {
-  if (!gen.areaCode || !gen.shelfCode || !gen.levelCode) { ElMessage.warning('请选择区、架、层'); return }
-  const from = Number(gen.cellFrom)
-  const to = Number(gen.cellTo)
-  if (!(from >= 1) || !(to <= 99) || from > to) { ElMessage.warning('格号须在 01-99 之间且起始不大于结束'); return }
+  if (!gen.areaCode) { ElMessage.warning('请选择区域'); return }
+  const shelf = genRange(gen.shelfFrom, gen.shelfTo)
+  if (!shelf) { ElMessage.warning('架号须在 01–09 之间且起始不大于结束'); return }
+  const level = genRange(gen.levelFrom, gen.levelTo)
+  if (!level) { ElMessage.warning('层号须在 01–09 之间且起始不大于结束'); return }
+  const cell = genRange(gen.cellFrom, gen.cellTo)
+  if (!cell) { ElMessage.warning('格号须在 01–09 之间且起始不大于结束'); return }
+  const total = (shelf.end - shelf.start + 1) * (level.end - level.start + 1) * (cell.end - cell.start + 1)
   generating.value = true
   try {
-    const created = (await locationApi.generate({ warehouseId: warehouseId.value!, areaCode: gen.areaCode, shelfCode: gen.shelfCode, levelCode: gen.levelCode, cellFrom: from, cellTo: to })).data || []
-    ElMessage.success(`已生成 ${created.length} 个格${created.length < to - from + 1 ? '（已存在的格已跳过）' : ''}`)
+    const created = (await locationApi.generate({
+      warehouseId: warehouseId.value!, areaCode: gen.areaCode,
+      shelfFrom: shelf.start, shelfTo: shelf.end,
+      levelFrom: level.start, levelTo: level.end,
+      cellFrom: cell.start, cellTo: cell.end,
+    })).data || []
+    ElMessage.success(`已生成 ${created.length} 个末级格${created.length < total ? '（已存在的格已跳过）' : ''}`)
     generateVisible.value = false
     await load()
   } finally { generating.value = false }

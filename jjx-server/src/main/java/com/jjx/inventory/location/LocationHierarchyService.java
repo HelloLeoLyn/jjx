@@ -305,32 +305,51 @@ public class LocationHierarchyService {
         return saveNode(node,operator,true).getLocationId();
     }
 
-    /** 批量生成：按 区/架/层 一次生成连续格号；已存在的格跳过，父节点复用。 */
+    /** 批量生成：区单选，架/层/格各按 01–09 起止范围在一个事务内笛卡尔积生成末级格；
+     *  已存在的格跳过，父节点复用/自动补齐。单区最多 9×9×9=729 个末级格。 */
     @Transactional(rollbackFor=Exception.class)
-    public List<Long> generate(Long warehouseId,String area,String shelf,String level,Integer from,Integer to,String operator){
-        var base=LocationHierarchyPolicy.formSegments(area,shelf,level,null);
-        if(base.depth()!=3)throw new BusinessException("批量生成须选择 区、架、层 后再生成格");
-        if(from==null || to==null)throw new BusinessException("请填写起始格号和结束格号");
-        if(from<1 || to>99 || from>to)throw new BusinessException("格号须在 01 至 99 之间且起始不大于结束");
+    public List<Long> generate(Long warehouseId,String area,Integer shelfFrom,Integer shelfTo,
+                               Integer levelFrom,Integer levelTo,Integer cellFrom,Integer cellTo,String operator){
+        LocationHierarchyPolicy.requireRange(shelfFrom,shelfTo,"架");
+        LocationHierarchyPolicy.requireRange(levelFrom,levelTo,"层");
+        LocationHierarchyPolicy.requireRange(cellFrom,cellTo,"格");
+        var base=LocationHierarchyPolicy.formSegments(area,null,null,null);
         var warehouse=warehouses.selectById(warehouseId);
         if(warehouse==null)throw new BusinessException("请选择有效仓库");
         policy.lockWarehouse(warehouseId);
         String prefix=LocationHierarchyPolicy.requirePrefix(warehouse.getCodePrefix());
         var created=new ArrayList<Long>();
-        for(int i=from;i<=to;i++){
-            var segments=base.child(i);
-            String code=LocationHierarchyPolicy.standardCode(prefix,segments);
-            if(locations.selectOne(new LambdaQueryWrapper<InventoryStorageLocation>()
-                    .eq(InventoryStorageLocation::getWarehouseId,warehouseId)
-                    .eq(InventoryStorageLocation::getLocationCode,code).last("LIMIT 1"))!=null)continue;
-            var node=new InventoryStorageLocation();
-            node.setWarehouseId(warehouseId);
-            node.setLocationName(LocationHierarchyPolicy.standardName(segments));
-            node.setLocationCode(code);
-            node.setLocationType("normal");
-            created.add(saveNode(node,operator,true).getLocationId());
+        for(int shelf=shelfFrom;shelf<=shelfTo;shelf++){
+            for(int level=levelFrom;level<=levelTo;level++){
+                for(int cell=cellFrom;cell<=cellTo;cell++){
+                    var segments=base.child(shelf).child(level).child(cell);
+                    String code=LocationHierarchyPolicy.standardCode(prefix,segments);
+                    if(locations.selectOne(new LambdaQueryWrapper<InventoryStorageLocation>()
+                            .eq(InventoryStorageLocation::getWarehouseId,warehouseId)
+                            .eq(InventoryStorageLocation::getLocationCode,code).last("LIMIT 1"))!=null)continue;
+                    var node=new InventoryStorageLocation();
+                    node.setWarehouseId(warehouseId);
+                    node.setLocationName(LocationHierarchyPolicy.standardName(segments));
+                    node.setLocationCode(code);
+                    node.setLocationType("normal");
+                    created.add(saveNode(node,operator,true).getLocationId());
+                }
+            }
         }
         return created;
+    }
+
+    /** 旧参数兼容：单架单层 + 格号区间，转调新的三段范围生成（范围仍按 01–09 校验）。 */
+    @Transactional(rollbackFor=Exception.class)
+    public List<Long> generate(Long warehouseId,String area,String shelf,String level,Integer from,Integer to,String operator){
+        return generate(warehouseId,area,legacySegment(shelf,"架"),legacySegment(shelf,"架"),
+                legacySegment(level,"层"),legacySegment(level,"层"),from,to,operator);
+    }
+
+    private static Integer legacySegment(String value,String label){
+        if(value==null || value.isBlank())throw new BusinessException("请选择"+label);
+        if(!value.trim().matches("^\\d{2}$"))throw new BusinessException(label+"必须是两位数字："+value);
+        return Integer.parseInt(value.trim());
     }
 
     private static String required(String value,String label,int max){if(value==null || value.isBlank() || value.length()>max)throw new BusinessException(label+"必填且最多"+max+"字");return value.trim();}
