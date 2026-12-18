@@ -6,7 +6,7 @@
     <!-- 搜索栏 -->
     <SearchForm
       v-model="queryParams"
-      :fields="searchFields"
+      :fields="visibleSearchFields"
       @search="handleQuery"
       @reset="handleReset"
     >
@@ -55,7 +55,7 @@
     >
       <template #batch-actions>
         <el-button
-          v-if="!isInk"
+          v-if="!isInk && !semiView"
           type="danger"
           size="small"
           v-hasPermi="['inventory:material:delete']"
@@ -82,6 +82,7 @@
         </el-table-column>
         <el-table-column label="当前名称" prop="materialName" width="220" show-overflow-tooltip />
         <el-table-column
+          v-if="!semiView"
           label="供应商品名"
           prop="supplierMaterialName"
           width="200"
@@ -93,68 +94,68 @@
         <el-table-column label="默认仓库" width="170" show-overflow-tooltip>
           <template #default="{ row }">{{ defaultWarehouseText(row) }}</template>
         </el-table-column>
-        <el-table-column label="材质" width="110"
+        <el-table-column v-if="!semiView" label="材质" width="110"
           ><template #default="{ row }">{{
             dictionaryText('material_meta', row.materialMeta)
           }}</template></el-table-column
         >
-        <el-table-column label="形态" width="90"
+        <el-table-column v-if="!semiView" label="形态" width="90"
           ><template #default="{ row }">{{
             dictionaryText('form', row.materialForm)
           }}</template></el-table-column
         >
-        <el-table-column label="型号" prop="model" width="120" show-overflow-tooltip />
-        <el-table-column label="颜色" width="120" show-overflow-tooltip
+        <el-table-column v-if="!semiView" label="型号" prop="model" width="120" show-overflow-tooltip />
+        <el-table-column v-if="!semiView" label="颜色" width="120" show-overflow-tooltip
           ><template #default="{ row }">{{
             materialColorText(row.color, dictionaries.color)
           }}</template></el-table-column
         >
-        <el-table-column label="品牌" width="120"
+        <el-table-column v-if="!semiView" label="品牌" width="120"
           ><template #default="{ row }">{{
             dictionaryText('brand', row.brand)
           }}</template></el-table-column
         >
         <!-- 生成规格已含尺寸，勾选后用它替代尺寸列，避免同信息两列重复（dev-20261030-018） -->
-        <el-table-column v-if="!showGeneratedSpec" label="尺寸" width="180" show-overflow-tooltip>
+        <el-table-column v-if="!showGeneratedSpec && !semiView" label="尺寸" width="180" show-overflow-tooltip>
           <template #default="{ row }">{{ materialSizeText(row) }}</template>
         </el-table-column>
-        <el-table-column label="克重(g/m²)" width="120" align="right">
+        <el-table-column v-if="!semiView" label="克重(g/m²)" width="120" align="right">
           <template #default="{ row }">{{ row.grammage == null ? '-' : row.grammage }}</template>
         </el-table-column>
-        <el-table-column label="规格口径" width="130" show-overflow-tooltip>
+        <el-table-column v-if="!semiView" label="规格口径" width="130" show-overflow-tooltip>
           <template #default="{ row }">{{ specBasisText(row) }}</template>
         </el-table-column>
         <el-table-column
-          v-if="showGeneratedSpec"
+          v-if="showGeneratedSpec && !semiView"
           label="生成规格"
           prop="specification"
           width="230"
           show-overflow-tooltip
         />
-        <el-table-column label="客供专用" width="90"
+        <el-table-column v-if="!semiView" label="客供专用" width="90"
           ><template #default="{ row }">{{
             row.isCustomerSupplied ? '是' : '否'
           }}</template></el-table-column
         >
-        <el-table-column label="样品专用" width="90"
+        <el-table-column v-if="!semiView" label="样品专用" width="90"
           ><template #default="{ row }">{{ row.isSample ? '是' : '否' }}</template></el-table-column
         >
-        <el-table-column label="实物单位" width="95" align="center"
+        <el-table-column v-if="!semiView" label="实物单位" width="95" align="center"
           ><template #default="{ row }">{{
             readMeasurementPolicy(row.measurementPolicyJson)?.physicalUnit || '未配置'
           }}</template></el-table-column
         >
-        <el-table-column label="计价单位" width="140" align="center"
+        <el-table-column v-if="!semiView" label="计价单位" width="140" align="center"
           ><template #default="{ row }">{{
             readMeasurementPolicy(row.measurementPolicyJson)?.priceUnit || '未配置'
           }}</template></el-table-column
         >
-        <el-table-column label="安全库存" width="120" align="right"
+        <el-table-column v-if="!semiView" label="安全库存" width="120" align="right"
           ><template #default="{ row }"
             >{{ row.safeStock ?? 0 }} {{ row.unit }}</template
           ></el-table-column
         >
-        <el-table-column label="供应商" prop="supplierName" width="200" />
+        <el-table-column v-if="!semiView" label="供应商" prop="supplierName" width="200" />
         <el-table-column label="状态" prop="status" width="80" align="center">
           <template #default="{ row }">
             <el-switch
@@ -176,6 +177,7 @@
               >编辑</el-button
             >
             <el-button
+              v-if="!semiView"
               link
               type="primary"
               v-hasPermi="addPerms"
@@ -183,6 +185,7 @@
               >复制</el-button
             >
             <el-button
+              v-if="!semiView"
               link
               type="primary"
               v-hasPermi="editPerms"
@@ -190,7 +193,7 @@
               >按规则生成</el-button
             >
             <el-button
-              v-if="!isInk"
+              v-if="!isInk && !semiView"
               link
               type="danger"
               v-hasPermi="['inventory:material:delete']"
@@ -201,7 +204,7 @@
         </el-table-column>
       </el-table>
 
-      <div class="table-options">
+      <div v-if="!semiView" class="table-options">
         <el-checkbox v-model="showGeneratedSpec">用生成规格替代尺寸列</el-checkbox>
       </div>
       <pagination
@@ -318,11 +321,13 @@ const subCategoryOptions = computed(() =>
 )
 
 // 工具栏配置：油墨入口只保留原料新增，权限切到 ink:edit；库存入口保持原按钮与 inventory 权限。
-const toolbarButtons = computed<ToolbarOptions[]>(() =>
-  isInk.value
-    ? [{ key: 'add', label: '新增油墨原料', type: 'primary', icon: 'Plus', permission: 'ink:edit' }]
-    : toolbarOptions
-)
+const toolbarButtons = computed<ToolbarOptions[]>(() => {
+  if (isInk.value) {
+    return [{ key: 'add', label: '新增油墨原料', type: 'primary', icon: 'Plus', permission: 'ink:edit' }]
+  }
+  // 半成品视图只需要新增入口（导入/打印标签/批量删除对半成品档案无意义，dev-20261218-003）
+  return semiView.value ? toolbarOptions.filter((item) => item.key === 'add') : toolbarOptions
+})
 const editPerms = computed(() => scopePermission(props.scope, 'ink:edit', 'inventory:material:edit'))
 const addPerms = computed(() => scopePermission(props.scope, 'ink:edit', 'inventory:material:add'))
 
@@ -354,6 +359,13 @@ const queryParams = reactive<InventoryMaterialQueryParams>({
   specification: '',
   status: '',
 })
+
+/** 半成品视图（dev-20261218-003）：物料列表按 品类根=半成品 进入，只保留半成品相关列与筛选。 */
+const semiView = computed(() => queryParams.rootType === MaterialRootTypeEnum.SEMI.value)
+const SEMI_SEARCH_PROPS = new Set(['keyword', 'status'])
+const visibleSearchFields = computed(() =>
+  semiView.value ? searchFields.value.filter((item) => SEMI_SEARCH_PROPS.has(item.prop)) : searchFields.value
+)
 
 // 标签筛选绑定（queryParams 字段可选，这里做非空归一，dev-20260912-007）
 const tagIdsModel = computed({
