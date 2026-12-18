@@ -53,6 +53,20 @@ export const constantRoutes: RouteRecordRaw[] = [
       },
     ],
   },
+  {
+    // 「提交生产」第一版独立预览（dev-20261218-001）：隐藏路由，只在直接 URL 打开，主界面不加入口
+    path: '/sales/order/submit-production',
+    component: () => import('@/layout/index.vue'),
+    meta: { hidden: true },
+    children: [
+      {
+        path: ':orderId',
+        name: 'SubmitProductionPreview',
+        component: () => import('@/views/sales/order/submit-production/index.vue'),
+        meta: { hidden: true, title: '提交生产（预览）' },
+      },
+    ],
+  },
   // 旧印刷模型三页与旧菲林档案/实体底片页已退役（任务码 dev-20261208-153）：
   // 菲林中心只保留 产品菲林/底片/网版/整链追溯，旧地址不再做兼容重定向。
   {
