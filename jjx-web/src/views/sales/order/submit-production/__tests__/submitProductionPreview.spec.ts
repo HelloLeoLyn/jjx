@@ -134,6 +134,10 @@ describe('提交生产独立预览页', () => {
     expect(api.getPlanPrecheck).toHaveBeenCalledTimes(1)
 
     expect(text).toContain('订单摘要')
+    expect(text).toContain('档案资料：工程规范')
+    expect(text).toContain('规范关联项检查')
+    expect(text).toContain('用料提醒')
+    expect(text).toContain('用料计算')
     expect(text).toContain('SO20261218001')
     expect(text).toContain('客户甲')
     expect(text).toContain('2026-12-20')

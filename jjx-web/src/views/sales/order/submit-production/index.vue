@@ -97,7 +97,12 @@
       </section>
 
       <section class="panel">
-        <h2 class="panel-title">档案资料：作业规范版本</h2>
+        <div class="panel-head">
+          <h2 class="panel-title">档案资料：工程规范</h2>
+          <el-button link type="primary" @click="specCheckVisible = true"
+            >规范关联项检查</el-button
+          >
+        </div>
         <el-skeleton v-if="loading" :rows="2" animated />
         <template v-else-if="precheck">
           <div class="status-line">
@@ -117,7 +122,10 @@
       </section>
 
       <section class="panel">
-        <h2 class="panel-title">资源提醒</h2>
+        <div class="panel-head">
+          <h2 class="panel-title">用料提醒</h2>
+          <el-button link type="primary" @click="materialCalcVisible = true">用料计算</el-button>
+        </div>
         <el-skeleton v-if="loading" :rows="2" animated />
         <template v-else-if="precheck">
           <p class="hint">以下资源校验只做提醒，不阻断提交生产。</p>
@@ -190,6 +198,47 @@
         </ul>
       </section>
     </template>
+
+    <el-dialog v-model="specCheckVisible" title="规范关联项检查" width="720px" append-to-body>
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        title="BOM、工艺路线属于工程规范版本内容；只有作业规范版本未定版/未发布才阻断提交生产。"
+      />
+      <el-empty v-if="!relatedChecks.length" description="预检未返回规范关联项" />
+      <el-table v-else :data="relatedChecks" border size="small" class="relation-table">
+        <el-table-column prop="label" label="关联项" width="170" />
+        <el-table-column label="状态" width="110">
+          <template #default="{ row }">
+            <el-tag :type="row.passed ? 'success' : row.requiresConfirmation ? 'warning' : 'danger'" size="small">
+              {{ row.passed ? (row.requiresConfirmation ? '需确认' : '通过') : '未通过' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="message" label="说明" min-width="260" />
+      </el-table>
+    </el-dialog>
+
+    <el-dialog v-model="materialCalcVisible" title="用料计算" width="720px" append-to-body>
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        title="提交生产阶段只做用料提醒；预占和最终生产数量由后续「工单用料计算」/生产工单开始执行决定。"
+      />
+      <p class="hint">当前可用的用料提醒如下，正式计算页面后续接入。</p>
+      <div v-if="warnings.length" class="check-list">
+        <div v-for="item in warnings" :key="`calc-${item.code}`" class="check-row">
+          <el-tag :type="item.passed ? 'success' : 'warning'" size="small">
+            {{ item.passed ? '正常' : '提醒' }}
+          </el-tag>
+          <span class="check-label">{{ item.label }}</span>
+          <span class="check-message">{{ item.message }}</span>
+        </div>
+      </div>
+      <div v-else class="placeholder">预检未返回用料提醒项。</div>
+    </el-dialog>
   </div>
 </template>
 
@@ -208,6 +257,8 @@ const order = ref<SalesOrderVO | null>(null)
 const precheck = ref<PlanPrecheck | null>(null)
 const orderError = ref('')
 const precheckError = ref('')
+const specCheckVisible = ref(false)
+const materialCalcVisible = ref(false)
 let loadSeq = 0
 
 const orderId = computed<number | null>(() => {
@@ -234,6 +285,11 @@ const workSpecCheck = computed<PlanCheckItem | null>(() => {
   const checks = precheck.value?.hardChecks
   if (!Array.isArray(checks)) return null
   return checks.find((item) => item.code === 'WORK_SPEC_VERSION') ?? null
+})
+const relatedChecks = computed<PlanCheckItem[]>(() => {
+  const checks = precheck.value?.hardChecks
+  if (!Array.isArray(checks)) return []
+  return checks.filter((item) => ['WORK_SPEC_VERSION', 'BOM_ROUTING'].includes(item.code))
 })
 
 const workSpecTagType = computed<'success' | 'warning' | 'danger' | 'info'>(() => {
@@ -376,11 +432,24 @@ watch(orderId, load, { immediate: true })
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 6px;
 }
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.panel-head .panel-title {
+  margin: 0;
+}
 .panel-title {
   margin: 0 0 12px;
   font-size: 15px;
   font-weight: 600;
   color: var(--el-text-color-primary);
+}
+.relation-table {
+  margin-top: 12px;
 }
 .product-table,
 .semi-table {
