@@ -61,6 +61,10 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
     private final ProductionOrderConverter productionOrderConverter;
     private final com.jjx.production.service.ProductionBomResolver productionBomResolver;
     private final com.jjx.production.query.ProductionPlanResourceQuery planResourceQuery;
+    /** 计划转工单成品/半成品/物料提醒（dev-20261217-021），只读试算不预占。 */
+    private final com.jjx.production.service.ManufacturingRequirementService manufacturingRequirementService;
+    /** 计划/开工印刷资源提醒（dev-20261217-021），只提醒不阻断。 */
+    private final com.jjx.production.printing.kit.PrintKitService printKitService;
 
     private final ProductionOperationExecutionMapper productionOperationExecutionMapper;
     private final EngineeringRoutingItemMapper productRoutingItemMapper;
@@ -1347,6 +1351,179 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
         return target;
     }
 
+    /**
+     * 计划转工单前检查（dev-20261217-021）。
+     * <p>阻断：计划类型/状态、客户回签与订单已确认、剩余可下达数量、产品身份、作业规范版本已发布；
+     * BOM/工艺路线、成品/半成品/物料、刀模/网版/油墨/菲林只提醒。</p>
+     */
+    @Override
+    @Transactional(readOnly = true)
+    public com.jjx.production.domain.vo.ProductionPlanConvertCheckVO precheckConvertPlan(Long planId) {
+        ProductionOrder plan = getById(planId);
+        if (plan == null) {
+            throw new BusinessException("生产计划不存在: " + planId);
+        }
+        List<com.jjx.sales.domain.vo.PlanCheckItemVO> blockers = new ArrayList<>();
+        List<com.jjx.sales.domain.vo.PlanCheckItemVO> warnings = new ArrayList<>();
+        blockers.add(item("PLAN_TYPE", "订单类型", "PLAN".equals(plan.getOrderType()),
+                "PLAN".equals(plan.getOrderType()) ? "生产计划" : "订单不是生产计划类型：" + plan.getOrderNo()));
+        boolean approved = ProductionOrderStatusEnum.APPROVED.getValue().equals(plan.getOrderStatus());
+        blockers.add(item("PLAN_STATUS", "计划审批", approved,
+                approved ? "计划已审批通过" : "仅已审批通过的生产计划可转为工单，当前状态: "
+                        + (plan.getOrderStatus() == null ? "未知" : plan.getOrderStatus())));
+        blockers.add(item("PLAN_PRODUCT", "产品一致", plan.getProductId() != null,
+                plan.getProductId() != null ? "计划已关联产品" : "计划未关联产品，无法转工单"));
+        BigDecimal remaining = planRemainingQuota(plan);
+        blockers.add(item("REMAINING_QUANTITY", "剩余可下达数量", remaining.compareTo(BigDecimal.ZERO) > 0,
+                remaining.compareTo(BigDecimal.ZERO) > 0
+                        ? "剩余可下达 " + remaining.stripTrailingZeros().toPlainString()
+                        : "计划已无可下达数量"));
+        if (plan.getSalesOrderId() != null) {
+            var salesOrder = salesOrderMapper.selectById(plan.getSalesOrderId());
+            var status = salesOrder == null ? null
+                    : com.jjx.sales.enums.SalesOrderStatusEnum.getByValueSafe(salesOrder.getOrderStatus()).orElse(null);
+            boolean confirmed = status != null && (status == com.jjx.sales.enums.SalesOrderStatusEnum.CONFIRMED
+                    || status == com.jjx.sales.enums.SalesOrderStatusEnum.IN_PRODUCTION)
+                    && customerReceiptQuery.existsForOrder(plan.getSalesOrderId());
+            blockers.add(item("CUSTOMER_RECEIPT", "客户回签/订单已确认", confirmed,
+                    confirmed ? "客户回签已确认" : "客户回签确认后才能转工单，当前状态："
+                            + (status == null ? "未知" : status.getLabel())));
+        }
+        String specMessage;
+        boolean specOk = false;
+        try {
+            workSpecBindingService.requirePublished(plan.getProductId(), plan.getWorkSpecVersionId());
+            specOk = true;
+            specMessage = "已锁定已发布作业规范版本";
+        } catch (BusinessException error) {
+            specMessage = error.getMessage();
+        }
+        blockers.add(item("WORK_SPEC_VERSION", "作业规范版本", specOk, specMessage));
+
+        boolean bomOk = true;
+        String bomMessage = "BOM/工艺路线可用（作业规范版本内容）";
+        try {
+            if (plan.getBomId() == null && plan.getRoutingId() == null) {
+                bomOk = false;
+                bomMessage = "计划未关联BOM/工艺路线（仅提醒，不阻断）";
+            } else if (plan.getBomId() != null) {
+                productionBomResolver.resolve(plan);
+            }
+        } catch (BusinessException error) {
+            bomOk = false;
+            bomMessage = error.getMessage() + "（仅提醒，不阻断）";
+        }
+        warnings.add(item("BOM_ROUTING", "BOM/工艺路线", bomOk, bomMessage));
+
+        if (manufacturingRequirementService != null && plan.getProductId() != null
+                && plan.getPlannedQuantity() != null && plan.getPlannedQuantity().compareTo(BigDecimal.ZERO) > 0) {
+            try {
+                var request = new com.jjx.production.domain.dto.RequirementPreviewRequest();
+                request.setProductId(plan.getProductId());
+                request.setBomId(plan.getBomId());
+                request.setQuantity(plan.getPlannedQuantity());
+                request.setDemandDate(plan.getPlanEndDate() == null ? LocalDate.now() : plan.getPlanEndDate());
+                request.setWarehouseId(null);
+                var summary = manufacturingRequirementService.preview(request);
+                if (summary != null) {
+                    var productReq = summary.getProductRequirement();
+                    BigDecimal needProduce = productReq == null ? plan.getPlannedQuantity() : productReq.getProductionQtyApprox();
+                    boolean finishedOk = needProduce == null || needProduce.compareTo(BigDecimal.ZERO) <= 0;
+                    warnings.add(item("FINISHED_STOCK", "成品可用性", finishedOk,
+                            finishedOk ? "成品现货可满足" : "成品现货不足，需生产（仅提醒，不阻断）"));
+                    BigDecimal semiGap = BigDecimal.ZERO;
+                    List<String> semiCodes = new ArrayList<>();
+                    if (summary.getSemiCoverage() != null) {
+                        for (var coverage : summary.getSemiCoverage()) {
+                            if (coverage != null && coverage.getGapQty() != null
+                                    && coverage.getGapQty().compareTo(BigDecimal.ZERO) > 0) {
+                                semiGap = semiGap.add(coverage.getGapQty());
+                                if (coverage.getMaterialCode() != null) semiCodes.add(coverage.getMaterialCode());
+                            }
+                        }
+                    }
+                    warnings.add(item("SEMI_AVAILABILITY", "半成品可用性",
+                            semiGap.compareTo(BigDecimal.ZERO) <= 0,
+                            semiGap.compareTo(BigDecimal.ZERO) <= 0 ? "半成品可用性满足（库存已抵扣，1个半成品=1个成品用量）"
+                                    : "半成品缺口：" + String.join("、", semiCodes) + "（仅提醒，不阻断；已抵扣部分不展开下层原料）"));
+                    List<String> shortage = new ArrayList<>();
+                    if (summary.getLines() != null) {
+                        for (var line : summary.getLines()) {
+                            if (line != null && line.getGapQtyApprox() != null
+                                    && line.getGapQtyApprox().compareTo(BigDecimal.ZERO) > 0) {
+                                shortage.add(line.getMaterialCode() == null
+                                        ? ("物料#" + line.getMaterialId()) : line.getMaterialCode());
+                            }
+                        }
+                    }
+                    warnings.add(item("MATERIAL_AVAILABILITY", "原料可用性", shortage.isEmpty(),
+                            shortage.isEmpty() ? "原料库存可满足（含在制/已批准采购）"
+                                    : "原料缺口 " + shortage.size() + " 种：" + String.join("、", shortage)
+                                    + "（按BOM展开净算；仅提醒，不阻断）"));
+                    warnings.add(item("ORDER_KIT", "本单齐套", shortage.isEmpty() && semiGap.compareTo(BigDecimal.ZERO) <= 0,
+                            shortage.isEmpty() && semiGap.compareTo(BigDecimal.ZERO) <= 0 ? "本单齐套"
+                                    : "本单存在成本/半成品/原料缺口（仅提醒，不阻断）"));
+                }
+            } catch (Exception error) {
+                warnings.add(item("ORDER_KIT", "本单齐套", false,
+                        "制造需求试算失败：" + error.getMessage() + "（仅提醒，不阻断）"));
+            }
+        }
+        if (printKitService != null) {
+            List<String> messages = new ArrayList<>();
+            try {
+                Map<String, Object> kit = printKitService.orderKit(plan.getOrderId());
+                if (!Boolean.TRUE.equals(kit.get("verified"))) {
+                    Object msg = kit.get("verificationMessage");
+                    messages.add(msg == null ? "印刷资料未核验" : String.valueOf(msg));
+                }
+                Object rawGaps = kit.get("gaps");
+                if (rawGaps instanceof List<?> gaps) {
+                    for (Object raw : gaps) {
+                        if (raw instanceof Map<?, ?> gap) {
+                            messages.add(printGapMessage(gap));
+                        }
+                    }
+                }
+                Object rawWarnings = kit.get("warnings");
+                if (rawWarnings instanceof List<?> rows) {
+                    for (Object raw : rows) {
+                        if (raw != null) messages.add(String.valueOf(raw));
+                    }
+                }
+            } catch (Exception error) {
+                messages.add("印刷资源预检失败：" + error.getMessage());
+            }
+            warnings.add(item("PRINT_RESOURCE", "刀模/网版/油墨/菲林", messages.isEmpty(),
+                    messages.isEmpty() ? "刀模/网版/油墨/菲林未发现预警"
+                            : String.join("；", messages) + "（仅提醒，不阻断）"));
+        }
+        return com.jjx.production.domain.vo.ProductionPlanConvertCheckVO.builder()
+                .planId(plan.getOrderId()).planNo(plan.getOrderNo()).salesOrderId(plan.getSalesOrderId())
+                .blocked(blockers.stream().anyMatch(item -> !item.isPassed()))
+                .blockers(blockers).warnings(warnings).build();
+    }
+
+    private static com.jjx.sales.domain.vo.PlanCheckItemVO item(String code, String label,
+                                                                 boolean passed, String message) {
+        return com.jjx.sales.domain.vo.PlanCheckItemVO.builder()
+                .code(code).label(label).passed(passed).message(message).build();
+    }
+
+    private static String printGapMessage(Map<?, ?> gap) {
+        String type = String.valueOf(gap.get("resourceType"));
+        Object name = gap.get("resourceName");
+        Object code = gap.get("resourceCode");
+        String label = name == null || String.valueOf(name).isBlank()
+                ? (code == null ? "" : String.valueOf(code)) : String.valueOf(name);
+        return switch (type) {
+            case "SCREEN_PLATE" -> "缺可用网版覆盖的样式 " + label;
+            case "FILM_COPY" -> "缺可用菲林片 " + label;
+            case "INK" -> "缺油墨色号 " + (code == null ? label : String.valueOf(code));
+            default -> "资源缺口 " + label;
+        };
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public List<Long> convertPlanToWorkOrders(ConvertPlanToWorkOrdersDTO dto) {
@@ -1363,6 +1540,20 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
         // 039⑤：仅已批准计划可转（2026-08-11 统一：审批动作只维护 orderStatus，2=已批准）
         if (plan.getOrderStatus() == null || plan.getOrderStatus() != 2) {
             throw new BusinessException("仅已审批通过的生产计划可转为工单，当前状态: " + (plan.getOrderStatus() == null ? "未知" : plan.getOrderStatus()));
+        }
+        // 021：客户回签/订单已确认仍为业务前置（关联销售订单时）。
+        if (plan.getSalesOrderId() != null) {
+            var salesOrder = salesOrderMapper.selectById(plan.getSalesOrderId());
+            var orderStatus = salesOrder == null ? null
+                    : com.jjx.sales.enums.SalesOrderStatusEnum.getByValueSafe(salesOrder.getOrderStatus()).orElse(null);
+            boolean receiptOk = orderStatus != null
+                    && (orderStatus == com.jjx.sales.enums.SalesOrderStatusEnum.CONFIRMED
+                        || orderStatus == com.jjx.sales.enums.SalesOrderStatusEnum.IN_PRODUCTION)
+                    && customerReceiptQuery.existsForOrder(plan.getSalesOrderId());
+            if (!receiptOk) {
+                throw new BusinessException("客户回签确认后才能转为工单，当前状态："
+                        + (orderStatus == null ? "未知" : orderStatus.getLabel()));
+            }
         }
         // WP-E-BUG-01：可下达数量 = 计划数量 - 已成功下达的有效子工单数量（动态计算，不信任持久化 remaining_quantity）
         // 有效子工单 = WORK_ORDER 且非 CANCELLED（取消的工单不占额度，释放后重新可下达）
@@ -1386,18 +1577,24 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
         if (sumQty.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException("转工单数量必须大于 0");
         }
-        // 039⑤：无BOM/工艺路线产品拦截
-        if (plan.getBomId() == null && plan.getRoutingId() == null) {
-            throw new BusinessException("计划无BOM/工艺路线，无法转为工单");
-        }
+        // 021：BOM/工艺路线属于作业规范版本内容，不再单独作为阻断项；仅记录预警。
         if (plan.getBomId() != null) {
-            productionBomResolver.resolve(plan);
+            try {
+                productionBomResolver.resolve(plan);
+            } catch (BusinessException error) {
+                log.warn("计划{} BOM 校验提示（不阻断转工单）: {}", plan.getOrderNo(), error.getMessage());
+            }
         }
         Long planWorkSpecVersionId = plan.getWorkSpecVersionId();
         if (planWorkSpecVersionId == null) {
             throw new BusinessException("计划尚未锁定作业规范版本，不能转工单");
         }
+        // 021：作业规范版本已发布是唯一资料阻断项，在创建任何工单前先校验。
+        workSpecBindingService.requirePublished(plan.getProductId(), planWorkSpecVersionId);
         for (ConvertPlanToWorkOrdersDTO.WorkOrderItem item : dto.getWorkOrders()) {
+            if (item.getPlannedQuantity() == null || item.getPlannedQuantity().compareTo(BigDecimal.ZERO) <= 0) {
+                throw new BusinessException("拆分数量必须大于 0");
+            }
             if (!java.util.Objects.equals(plan.getProductId(), item.getProductId())) {
                 throw new BusinessException("工单产品必须与来源计划一致，不能继承其他产品的BOM和工艺路线");
             }
@@ -1489,6 +1686,11 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
 
         // 状态流转校验
         validateStatusTransition(order.getOrderStatus(), newStatus);
+        // 021：计划审批前必须已锁定并发布作业规范版本（资料不齐允许计划存在，但不得审批）。
+        if ("PLAN".equals(order.getOrderType())
+                && ProductionOrderStatusEnum.APPROVED.getValue().equals(newStatus)) {
+            workSpecBindingService.requirePublished(order.getProductId(), order.getWorkSpecVersionId());
+        }
 
         Integer oldStatus = order.getOrderStatus();
         ProductionOrder before = new ProductionOrder();

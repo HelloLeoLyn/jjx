@@ -114,6 +114,14 @@ export function convertPlanToWorkOrders(data: ConvertPlanToWorkOrdersDTO) {
   })
 }
 
+// 计划转工单前检查（作业规范版本唯一资料阻断，资源只提醒，dev-20261217-021）
+export function getPlanConvertPrecheck(planId: string | number) {
+  return request({
+    url: `/production/order/${planId}/plan-convert-precheck`,
+    method: 'get',
+  })
+}
+
 // 获取生产订单统计信息
 export function getProductionOrderStats(params?: {
   startDate?: string

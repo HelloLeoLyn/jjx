@@ -23,6 +23,46 @@ export interface PlanVersionCheck {
   blocked: boolean
   issues: PlanVersionIssue[]
 }
+
+export interface ProductionSubmitCheckItem {
+  code: string
+  label: string
+  passed: boolean
+  requiresConfirmation?: boolean
+  message: string
+}
+
+export interface ProductionSubmitPrecheck {
+  orderId: number
+  orderNo: string
+  customerName?: string | null
+  deliveryDate?: string | null
+  totalQuantity?: number | null
+  blocked: boolean
+  requiresConfirmation: boolean
+  submitted: boolean
+  submittedTime?: string | null
+  submittedBy?: string | null
+  blockers: ProductionSubmitCheckItem[]
+  warnings: ProductionSubmitCheckItem[]
+  issues: PlanVersionIssue[]
+  kitPreview?: Record<string, any> | null
+  stockPreview?: Record<string, any> | null
+  materialPreview?: Record<string, any> | null
+  semiPreview?: Record<string, any> | null
+}
+
+export interface ProductionSubmitResult {
+  orderId: number
+  orderNo?: string
+  planCount: number
+  planIds?: number[]
+  alreadySubmitted?: boolean
+  submittedBy?: string | null
+  submittedTime?: string | null
+  warnings?: ProductionSubmitCheckItem[]
+  issues?: PlanVersionIssue[]
+}
 // 添加以下 API 方法
 export const orderStatusApi = {
   // ==================== 订单状态流转 ====================
@@ -62,9 +102,16 @@ export const orderStatusApi = {
   planVersionCheck: (orderId: number) =>
     request.get<R<PlanVersionCheck>>(`/sales/orders/${orderId}/status/generate-plan/precheck`),
 
-  // 生成生产计划（标准模式：SO→PLAN→审批→转工单）；confirmVersion=true 为二次确认按最新已发布版本排产
-  generatePlan: (orderId: number, confirmVersion = false) =>
-    request.put(`/sales/orders/${orderId}/status/generate-plan`, confirmVersion ? { confirmVersion: true } : undefined),
+  // 提交生产前检查（dev-20261217-021）：客户回签是入口前提，资源只提醒
+  precheckSubmitProduction: (orderId: number) =>
+    request.get<R<ProductionSubmitPrecheck>>(`/sales/orders/${orderId}/production-submit/precheck`),
+
+  // 提交生产并自动生成计划（不预占、不固定最终数量）；confirmVersion=true 为二次确认按最新已发布版本排产
+  submitProduction: (orderId: number, confirmVersion = false) =>
+    request.post<R<ProductionSubmitResult>>(
+      `/sales/orders/${orderId}/production-submit`,
+      confirmVersion ? { confirmVersion: true } : undefined,
+    ),
 
   // 发货（7→8，触发 order.delivering 自动创建销售出库单扣库存，2026-08-12）
   shipOrder: (orderId: number, body?: SalesDeliveryCreateDTO) =>

@@ -21,6 +21,18 @@ export const SalesOrderStatusEnum = createNamedEnum(
   { type: 'info' },
 )
 /**
+ * 销售订单提交生产状态枚举
+ * 对应后端 SalesOrderProductionSubmitStatusEnum（dev-20261217-021）
+ */
+export const ProductionSubmitStatusEnum = createNamedEnum(
+  {
+    NOT_SUBMITTED: { value: 0, label: '未提交生产', tagProps: { type: 'info' } },
+    SUBMITTED: { value: 1, label: '已提交生产', tagProps: { type: 'success' } },
+  },
+  { type: 'info' },
+)
+
+/**
  * 订单类型枚举
  * 对应后端 SalesOrderTypeEnum
  */
@@ -78,6 +90,7 @@ export const YesNoEnum = createEnum<number>({
  */
 export const OrderEnum = {
   status: SalesOrderStatusEnum,
+  productionSubmitStatus: ProductionSubmitStatusEnum,
   type: OrderTypeEnum,
   prodStatus: ProdStatusEnum,
   paymentStatus: PaymentStatusEnum,

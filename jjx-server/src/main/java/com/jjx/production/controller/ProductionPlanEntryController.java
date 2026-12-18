@@ -5,7 +5,6 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.jjx.common.constant.LogActions;
 import com.jjx.common.core.result.Result;
 import com.jjx.sales.domain.vo.PendingPlanOrderVO;
-import com.jjx.sales.domain.vo.PlanGenerateResultVO;
 import com.jjx.sales.domain.vo.PlanPrecheckVO;
 import com.jjx.sales.domain.vo.PlanResourceDetailVO;
 import com.jjx.sales.service.IOrderStatusService;
@@ -13,20 +12,17 @@ import com.jjx.system.annotation.BusinessType;
 import com.jjx.system.annotation.Log;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 生产计划统一入口：生产订单 → 计划 → 待排产（dev-20261215-004）。
- * 旧销售订单生成计划入口已下线，所有生成动作走本控制器，后端内部仍统一委托
- * {@link IOrderStatusService#generateProductionPlan(Long, boolean)} 作为唯一生成实现。
+ * 生产计划查询/资源重试入口（dev-20261215-004）。
+ * dev-20261217-021 起不再保留独立“生成生产计划”动作，计划统一由销售订单“提交生产”自动生成。
  */
 @RestController
 @RequiredArgsConstructor
@@ -49,18 +45,6 @@ public class ProductionPlanEntryController {
     @GetMapping("/{salesOrderId}/precheck")
     public Result<PlanPrecheckVO> precheck(@PathVariable Long salesOrderId) {
         return Result.success(orderStatusService.precheckProductionPlan(salesOrderId));
-    }
-
-    @Operation(summary = "生成生产计划并尝试本单齐套/成品预留/原料占用")
-    @Log(module = "生产工单管理", businessType = BusinessType.UPDATE, bizType = "'order'",
-            bizId = "#salesOrderId", detail = "T(com.jjx.system.utils.OperLogDetailBuilder).changes(T(java.util.List).of('生成生产计划并尝试资源占用；订单确认状态不变'))",
-            action = LogActions.ORDER_STATUS_GENERATE_PLAN)
-    @SaCheckPermission("production:order:edit")
-    @PostMapping("/{salesOrderId}/generate")
-    public Result<PlanGenerateResultVO> generate(@PathVariable Long salesOrderId,
-                                                 @RequestBody(required = false) PlanGenerateRequest body) {
-        return Result.success(orderStatusService.generateProductionPlan(salesOrderId,
-                body != null && Boolean.TRUE.equals(body.getConfirmVersion())));
     }
 
     @Operation(summary = "重试本单齐套检查")
@@ -88,8 +72,4 @@ public class ProductionPlanEntryController {
         return Result.success(orderStatusService.getPlanResourceDetail(salesOrderId));
     }
 
-    @Data
-    public static class PlanGenerateRequest {
-        private Boolean confirmVersion;
-    }
 }

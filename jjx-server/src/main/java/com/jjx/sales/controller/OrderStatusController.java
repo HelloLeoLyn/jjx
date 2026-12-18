@@ -8,6 +8,8 @@ import com.jjx.sales.domain.entity.SalesDelivery;
 import com.jjx.sales.domain.vo.ReviewHistoryVO;
 import com.jjx.sales.domain.vo.ReviewStatusVO;
 import com.jjx.sales.domain.vo.ProductionPlanVersionCheckVO;
+import com.jjx.sales.domain.vo.ProductionSubmitPrecheckVO;
+import com.jjx.sales.domain.vo.ProductionSubmitResultVO;
 import com.jjx.sales.service.IOrderStatusService;
 import com.jjx.system.annotation.BusinessType;
 import com.jjx.system.annotation.Log;
@@ -166,19 +168,31 @@ public class OrderStatusController {
     }
 
     /**
-     * 生成生产计划（标准模式：SO→PLAN，审批后转工单）
+     * 提交生产前检查：客户回签为入口前提；规范资料/资源只提醒（dev-20261217-021）。
      */
-    @Operation(summary = "生成生产计划（标准模式：SO→PLAN→审批→转工单）")
-    @Log(module = "订单状态管理", businessType = BusinessType.UPDATE, bizType = "'order'", bizId = "#orderId",
-            detail = "T(com.jjx.system.utils.OperLogDetailBuilder).changes(T(java.util.List).of('生成生产计划；订单确认状态不变'))", action = LogActions.ORDER_STATUS_GENERATE_PLAN)
+    @Operation(summary = "提交生产前检查")
     @SaCheckPermission("sales:order:edit")
-    @PutMapping("/{orderId}/status/generate-plan")
-    public Result<Void> generatePlan(
+    @GetMapping("/{orderId}/production-submit/precheck")
+    public Result<ProductionSubmitPrecheckVO> precheckSubmitProduction(
+            @Parameter(description = "订单ID", required = true)
+            @PathVariable @NotNull Long orderId) {
+        return Result.success(orderStatusService.precheckProductionSubmit(orderId));
+    }
+
+    /**
+     * 提交生产并自动为每个产品生成生产计划/待补资料；不预占库存、不固定最终生产数量（dev-20261217-021）。
+     */
+    @Operation(summary = "提交生产（自动生成计划，不预占、不固定最终数量）")
+    @Log(module = "订单状态管理", businessType = BusinessType.UPDATE, bizType = "'order'", bizId = "#orderId",
+            detail = "T(com.jjx.system.utils.OperLogDetailBuilder).changes(T(java.util.List).of('提交生产并自动生成生产计划；资源只提醒、不预占库存；订单确认状态不变'))", action = LogActions.ORDER_STATUS_SUBMIT_PRODUCTION)
+    @SaCheckPermission("sales:order:edit")
+    @PostMapping("/{orderId}/production-submit")
+    public Result<ProductionSubmitResultVO> submitProduction(
             @Parameter(description = "订单ID", required = true)
             @PathVariable @NotNull Long orderId,
             @RequestBody(required = false) PlanConfirm body) {
-        orderStatusService.createProductionPlan(orderId, body != null && Boolean.TRUE.equals(body.confirmVersion()));
-        return Result.success();
+        return Result.success(orderStatusService.submitProduction(orderId,
+                body != null && Boolean.TRUE.equals(body.confirmVersion())));
     }
 
     public record PlanConfirm(Boolean confirmVersion) {}

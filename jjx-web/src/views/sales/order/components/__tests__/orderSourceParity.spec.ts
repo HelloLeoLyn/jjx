@@ -138,7 +138,8 @@ const api = vi.hoisted(() => ({
 }))
 
 const orderStatusApi = vi.hoisted(() => ({
-  generatePlan: vi.fn(),
+  precheckSubmitProduction: vi.fn(),
+  submitProduction: vi.fn(),
   planVersionCheck: vi.fn(),
   startReview: vi.fn(),
   resubmit: vi.fn(),
@@ -166,7 +167,13 @@ const attachApi = vi.hoisted(() => ({
 
 const receiptApi = vi.hoisted(() => ({ images: vi.fn(), list: vi.fn(), confirm: vi.fn() }))
 vi.mock('@/api/sales/customerReceipt', () => ({ customerReceiptApi: receiptApi }))
-const confirmationDocApi = vi.hoisted(() => ({ versions: vi.fn(), send: vi.fn(), detail: vi.fn(), generate: vi.fn() }))
+const confirmationDocApi = vi.hoisted(() => ({
+  versions: vi.fn(),
+  send: vi.fn(),
+  detail: vi.fn(),
+  generate: vi.fn(),
+  status: vi.fn(),
+}))
 vi.mock('@/api/sales/confirmationDocument', () => ({ confirmationDocumentApi: confirmationDocApi }))
 vi.mock('@/components/AttachmentUploader/index.vue', () => ({
   default: { name: 'AttachmentUploaderStub', props: ['bizType', 'bizId', 'multiple', 'accept', 'buttonText'], emits: ['success'], template: '<div class="receipt-uploader-stub" />' },
@@ -252,7 +259,23 @@ beforeEach(() => {
   }))
   api.convertCheck.mockResolvedValue({ code: 200, data: { returnToSourceOrder: false, allPass: true, items: [] } })
   api.convertSample.mockResolvedValue({ code: 200, data: { orderId: 99, traceId: 'TR-CONVERT' } })
-  orderStatusApi.generatePlan.mockResolvedValue({ code: 200 })
+  orderStatusApi.precheckSubmitProduction.mockResolvedValue({
+    code: 200,
+    data: {
+      orderId: 9,
+      orderNo: 'SO9',
+      blocked: false,
+      requiresConfirmation: false,
+      submitted: false,
+      blockers: [],
+      warnings: [],
+      issues: [],
+    },
+  })
+  orderStatusApi.submitProduction.mockResolvedValue({
+    code: 200,
+    data: { orderId: 9, orderNo: 'SO9', planCount: 1, planIds: [101], alreadySubmitted: false, warnings: [] },
+  })
   orderStatusApi.planVersionCheck.mockResolvedValue({
     code: 200,
     data: { requiresConfirmation: false, blocked: false, issues: [] },
@@ -261,6 +284,7 @@ beforeEach(() => {
   receiptApi.list.mockResolvedValue({ data: [] })
   receiptApi.confirm.mockResolvedValue({ code: 200, data: 1 })
   confirmationDocApi.versions.mockResolvedValue({ data: [] })
+  confirmationDocApi.status.mockResolvedValue({ data: null })
 })
 
 afterEach(() => {
@@ -481,6 +505,83 @@ describe('销售订单来源链路与 traceId 归属', () => {
     ])
   })
 
+  it('提交生产仅在已确认且未提交时显示，已提交后隐藏', async () => {
+    const w = mount(SalesOrderPage, {
+      attachTo: document.body,
+      global: { directives: { loading: () => {}, hasPermi: () => {} } },
+    })
+    wrappers.push(w)
+    await flushPromises()
+    const action = w.findComponent({ name: 'TableActionColumn' })
+    const actions = action.props('actions') as any[]
+    const submit = actions.find((item) => item.key === 'submitProduction')
+    expect(submit).toBeTruthy()
+    expect(submit.label).toBe('提交生产')
+    expect(submit.permission).toBe('sales:order:edit')
+    expect(submit.visible({ row: { orderStatus: SalesOrderStatusEnum.CONFIRMED.value } })).toBe(true)
+    expect(submit.visible({ row: { orderStatus: SalesOrderStatusEnum.REVIEWED.value } })).toBe(false)
+    expect(
+      submit.visible({
+        row: {
+          orderStatus: SalesOrderStatusEnum.CONFIRMED.value,
+          productionSubmitStatus: 1,
+        },
+      }),
+    ).toBe(false)
+  })
+
+  it('提交生产先调用预检后提交，并刷新列表', async () => {
+    const w = mount(SalesOrderPage, {
+      attachTo: document.body,
+      global: { directives: { loading: () => {}, hasPermi: () => {} } },
+    })
+    wrappers.push(w)
+    await flushPromises()
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any)
+    const action = w.findComponent({ name: 'TableActionColumn' })
+    action.vm.$emit('action', 'submitProduction', {
+      orderId: 9,
+      orderNo: 'SO9',
+      orderStatus: SalesOrderStatusEnum.CONFIRMED.value,
+    })
+    await flushPromises()
+    expect(orderStatusApi.precheckSubmitProduction).toHaveBeenCalledWith(9)
+    expect(confirmSpy).toHaveBeenCalled()
+    expect(orderStatusApi.submitProduction).toHaveBeenCalledWith(9, false)
+    confirmSpy.mockRestore()
+  })
+
+  it('提交生产预检存在阻断项时不提交', async () => {
+    orderStatusApi.precheckSubmitProduction.mockResolvedValue({
+      code: 200,
+      data: {
+        orderId: 9,
+        orderNo: 'SO9',
+        blocked: true,
+        requiresConfirmation: false,
+        submitted: false,
+        blockers: [{ code: 'CUSTOMER_RECEIPT', label: '客户回签', passed: false, message: '客户回签确认后才能提交生产' }],
+        warnings: [],
+        issues: [],
+      },
+    })
+    const w = mount(SalesOrderPage, {
+      attachTo: document.body,
+      global: { directives: { loading: () => {}, hasPermi: () => {} } },
+    })
+    wrappers.push(w)
+    await flushPromises()
+    const action = w.findComponent({ name: 'TableActionColumn' })
+    action.vm.$emit('action', 'submitProduction', {
+      orderId: 9,
+      orderNo: 'SO9',
+      orderStatus: SalesOrderStatusEnum.CONFIRMED.value,
+    })
+    await flushPromises()
+    expect(orderStatusApi.precheckSubmitProduction).toHaveBeenCalledWith(9)
+    expect(orderStatusApi.submitProduction).not.toHaveBeenCalled()
+  })
+
   it('订单列表行操作不再显示确认书工作台', async () => {
     const w = mount(SalesOrderPage, {
       attachTo: document.body,
@@ -510,7 +611,7 @@ describe('销售订单来源链路与 traceId 归属', () => {
     expect(sendIndex).toBeGreaterThanOrEqual(0)
     expect(sendIndex).toBeLessThan(receiptIndex)
     const send = actions[sendIndex]
-    expect(send.label).toBe('发送确认书')
+    expect(send.label({ row: { orderStatus: SalesOrderStatusEnum.REVIEWED.value } })).toBe('发送确认书')
     expect(send.permission).toBe('sales:order:edit')
     for (const status of SalesOrderStatusEnum.items) {
       expect(send.visible({ row: { orderStatus: status.value } })).toBe(
@@ -549,6 +650,15 @@ describe('销售订单来源链路与 traceId 归属', () => {
       }],
     })
     const before = api.getOrders.mock.calls.length
+    confirmationDocApi.status.mockResolvedValue({
+      data: {
+        orderId: 9,
+        orderStatus: SalesOrderStatusEnum.REVIEWED.value,
+        state: 'SENT',
+        latestSent: { versionNo: 1, sentTime: '2026-12-16T09:30:00', sentBy: 'sales' },
+        sendRecords: [],
+      },
+    })
     dialog.vm.$emit('success', { id: 50 })
     await flushPromises()
     expect(api.getOrders.mock.calls.length).toBe(before + 1)

@@ -77,19 +77,8 @@ export interface PlanResourceDetail {
   shortagePreview?: Record<string, any> | null
 }
 
-export function getPendingPlanOrders(params: { pageNum: number; pageSize: number }) {
-  return request.get<R<PlanPendingPage>>('/production/order/plan/pending', { params })
-}
-
 export function getPlanPrecheck(salesOrderId: number) {
   return request.get<R<PlanPrecheck>>(`/production/order/plan/${salesOrderId}/precheck`)
-}
-
-export function generateProductionPlan(salesOrderId: number, confirmVersion = false) {
-  return request.post<R<PlanGenerateResult>>(
-    `/production/order/plan/${salesOrderId}/generate`,
-    confirmVersion ? { confirmVersion: true } : undefined
-  )
 }
 
 export function retryPlanCheck(salesOrderId: number) {

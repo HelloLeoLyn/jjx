@@ -146,6 +146,19 @@ public class SalesOrderVO {
     @Schema(description = "已生产数量", example = "0")
     private Integer producedQuantity;
 
+    @Schema(description = "提交生产状态：0未提交/1已提交")
+    private Integer productionSubmitStatus;
+
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    @Schema(description = "提交生产时间")
+    private java.time.LocalDateTime productionSubmitTime;
+
+    @Schema(description = "提交生产操作人账号")
+    private String productionSubmitBy;
+
+    @Schema(description = "提交生产即时预警留存（JSON 数组文本）")
+    private String productionSubmitWarnings;
+
     @Schema(description = "销售负责人ID", example = "1001")
     private Long salesManagerId;
 

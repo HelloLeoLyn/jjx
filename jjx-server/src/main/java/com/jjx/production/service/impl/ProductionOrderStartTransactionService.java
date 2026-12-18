@@ -66,8 +66,14 @@ public class ProductionOrderStartTransactionService {
         }
 
         workSpecBindingService.requirePublished(order.getProductId(), order.getWorkSpecVersionId());
+        // 021：工单开工只保留“规范版本已发布”阻断；网版/油墨/菲林/刀模等资源只提醒并记录日志。
         var kitGuard = printKitGuard.getIfAvailable();
-        if (kitGuard != null) kitGuard.requireReadyForStart(orderId);
+        if (kitGuard != null) {
+            var resourceWarnings = kitGuard.warningsForStart(orderId);
+            if (resourceWarnings != null && !resourceWarnings.isEmpty()) {
+                log.warn("生产工单{}开工资源提醒（不阻断）: {}", orderId, String.join("；", resourceWarnings));
+            }
+        }
         order.setOrderStatus(ProductionOrderStatusEnum.IN_PROGRESS.getValue());
         order.setActualStartTime(LocalDateTime.now());
         if (productionOrderMapper.updateById(order) <= 0) {

@@ -9,6 +9,8 @@ import com.jjx.sales.domain.vo.PlanPrecheckVO;
 import com.jjx.sales.domain.vo.PlanGenerateResultVO;
 import com.jjx.sales.domain.vo.PlanResourceDetailVO;
 import com.jjx.sales.domain.vo.PendingPlanOrderVO;
+import com.jjx.sales.domain.vo.ProductionSubmitPrecheckVO;
+import com.jjx.sales.domain.vo.ProductionSubmitResultVO;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 
 import java.util.List;
@@ -69,6 +71,16 @@ public interface IOrderStatusService {
 
     /** 统一生成生产计划并在同一动作尝试齐套/成品预留/原料占用（dev-20261215-004）。 */
     PlanGenerateResultVO generateProductionPlan(Long orderId, boolean confirmVersion);
+
+    /** 提交生产前检查（dev-20261217-021）：客户回签为入口前提，资源/资料只提醒。 */
+    default ProductionSubmitPrecheckVO precheckProductionSubmit(Long orderId) {
+        throw new UnsupportedOperationException("precheckProductionSubmit 未实现");
+    }
+
+    /** 提交生产并自动为每个产品生成生产计划/待补资料（dev-20261217-021）。 */
+    default ProductionSubmitResultVO submitProduction(Long orderId, boolean confirmVersion) {
+        throw new UnsupportedOperationException("submitProduction 未实现");
+    }
 
     /** 计划资源占用明细（dev-20261215-004）。 */
     PlanResourceDetailVO getPlanResourceDetail(Long salesOrderId);

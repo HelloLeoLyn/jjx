@@ -43,6 +43,9 @@ import com.jjx.sales.domain.vo.ProductionPlanVersionCheckVO;
 import com.jjx.sales.domain.vo.PlanCheckItemVO;
 import com.jjx.sales.domain.vo.PlanPrecheckVO;
 import com.jjx.sales.domain.vo.PlanGenerateResultVO;
+import com.jjx.sales.domain.vo.ProductionSubmitPrecheckVO;
+import com.jjx.sales.domain.vo.ProductionSubmitResultVO;
+import com.jjx.sales.enums.SalesOrderProductionSubmitStatusEnum;
 import com.jjx.sales.domain.vo.PlanResourceDetailVO;
 import com.jjx.sales.domain.vo.PendingPlanOrderVO;
 import com.jjx.sales.domain.vo.ReviewStatusVO;
@@ -125,6 +128,8 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     /** 003：审核通过事件异步落 outbox，由独立 worker 执行后处理。 */
     private final com.jjx.event.outbox.AsyncEventOutboxService asyncEventOutbox;
     private final com.jjx.sales.service.SalesDeliveryWorkflowService deliveryWorkflow;
+    /** 提交生产/转工单资源预警（刀模/网版/油墨/菲林），只提醒不阻断（dev-20261217-021）。 */
+    private final com.jjx.production.printing.kit.PrintKitService printKitService;
     private final SalesDeliveryMapper salesDeliveryMapper;
     private final SalesDeliveryItemMapper salesDeliveryItemMapper;
     private final com.jjx.quality.service.QualityLotService qualityLotService;
@@ -443,55 +448,7 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         publishOrderEvent("order.cancelled", orderId);
     }
 
-    /**
-     * 校验订单产品 BOM/工艺路线（生成生产计划用，2026-08-11 抽取）
-     */
-    private void checkBomAndRouting(List<SalesOrderProduct> products) {
-        for (SalesOrderProduct product : products) {
-            if (product.getProductId() == null) {
-                log.warn("订单产品{}无productId（样品单），跳过BOM检查", product.getProductCode());
-                continue;
-            }
-            long bomCount = productBomMapper.selectCount(
-                    new LambdaQueryWrapper<EngineeringBom>()
-                            .eq(EngineeringBom::getProductId, product.getProductId())
-                            .eq(EngineeringBom::getIsCurrent, 1)
-                            .eq(EngineeringBom::getApproveStatus, 3)
-            );
-            if (bomCount == 0) {
-                long draftBomCount = productBomMapper.selectCount(
-                        new LambdaQueryWrapper<EngineeringBom>()
-                                .eq(EngineeringBom::getProductId, product.getProductId())
-                                .eq(EngineeringBom::getIsCurrent, 1)
-                );
-                if (draftBomCount > 0) {
-                    throw new BusinessException("产品[" + product.getProductCode() + "] " + product.getProductName() + " 当前BOM尚未审批通过，请先完成BOM审批");
-                } else {
-                    throw new BusinessException("产品[" + product.getProductCode() + "] " + product.getProductName() + " 没有当前生效的BOM，请先配置并审批BOM");
-                }
-            }
-            long routeCount = productRoutingMapper.selectCount(
-                    new LambdaQueryWrapper<EngineeringRouting>()
-                            .eq(EngineeringRouting::getProductId, product.getProductId())
-                            .eq(EngineeringRouting::getIsCurrent, 1)
-                            .eq(EngineeringRouting::getApproveStatus, 3)
-            );
-            if (routeCount == 0) {
-                long draftRouteCount = productRoutingMapper.selectCount(
-                        new LambdaQueryWrapper<EngineeringRouting>()
-                                .eq(EngineeringRouting::getProductId, product.getProductId())
-                                .eq(EngineeringRouting::getIsCurrent, 1)
-                );
-                if (draftRouteCount > 0) {
-                    throw new BusinessException("产品[" + product.getProductCode() + "] " + product.getProductName() + " 当前工艺路线尚未审批通过，请先完成路线审批");
-                } else {
-                    throw new BusinessException("产品[" + product.getProductCode() + "] " + product.getProductName() + " 没有当前工艺路线，请先配置并审批工艺路线");
-                }
-            }
-        }
-    }
-
-    /** 收集 BOM/工艺路线问题，供生成前硬性拦截和校验清单共用。 */
+    /** 收集 BOM/工艺路线问题；提交生产/计划审批/转工单阶段仅作提醒（规范版本内资料不再单独阻断）。 */
     private List<String> bomRoutingIssues(List<SalesOrderProduct> products) {
         List<String> issues = new ArrayList<>();
         if (products == null || products.isEmpty()) {
@@ -544,86 +501,114 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     }
 
     /**
-     * 生成生产计划：客户回签确认后才允许生成；计划不再改变订单确认状态。
-     * 每个产品生成一张 PLAN（数量=订单需求全量），自动进入待审批，待工单启动时才置生产中(7)
+     * 提交生产前检查（dev-20261217-021）：客户回签是入口前提；作业规范/资源全部只提醒。
+     * 规范版本未定版/未发布只作为后续审批/转工单阻断项，计划仍可生成待补资料。
      */
     @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void createProductionPlan(Long orderId) {
-        createProductionPlan(orderId, false);
+    @Transactional(readOnly = true)
+    public ProductionSubmitPrecheckVO precheckProductionSubmit(Long orderId) {
+        SalesOrder order = salesOrderMapper.selectById(orderId);
+        if (order == null) {
+            throw new BusinessException("订单不存在");
+        }
+        List<SalesOrderProduct> products = salesOrderProductMapper.selectList(
+                new LambdaQueryWrapper<SalesOrderProduct>().eq(SalesOrderProduct::getOrderId, orderId));
+        PlanResolution resolution = resolvePlanVersions(orderId, products);
+        SalesOrderStatusEnum status = SalesOrderStatusEnum.getByValueSafe(order.getOrderStatus()).orElse(null);
+        boolean receiptOk = status == SalesOrderStatusEnum.CONFIRMED
+                && customerReceiptQuery.existsForOrder(orderId);
+        boolean submitted = SalesOrderProductionSubmitStatusEnum.isSubmitted(order.getProductionSubmitStatus())
+                || productionOrderService.countActivePlanBySalesOrderId(orderId) > 0;
+        List<PlanCheckItemVO> blockers = new ArrayList<>();
+        blockers.add(PlanCheckItemVO.builder()
+                .code("CUSTOMER_RECEIPT").label("客户回签")
+                .passed(receiptOk)
+                .message(receiptOk ? "客户回签已确认，可提交生产"
+                        : "客户回签确认后才能提交生产，当前状态："
+                        + (status == null ? String.valueOf(order.getOrderStatus()) : status.getLabel()))
+                .build());
+        List<PlanCheckItemVO> warnings = buildSubmitWarnings(order, products, resolution);
+        List<ProductionPlanVersionCheckVO.Issue> issues = resolution.check().getIssues();
+        boolean requiresConfirmation = issues.stream().anyMatch(issue -> !"NO_PUBLISHED".equals(issue.getKind()));
+        return ProductionSubmitPrecheckVO.builder()
+                .orderId(orderId)
+                .orderNo(order.getOrderNo())
+                .customerName(order.getCustomerName())
+                .deliveryDate(order.getDeliveryDate())
+                .totalQuantity(order.getTotalQuantity())
+                .blocked(blockers.stream().anyMatch(item -> !item.isPassed()))
+                .requiresConfirmation(requiresConfirmation)
+                .submitted(submitted)
+                .submittedTime(order.getProductionSubmitTime())
+                .submittedBy(order.getProductionSubmitBy())
+                .blockers(blockers)
+                .warnings(warnings)
+                .issues(issues)
+                .build();
     }
 
     /**
-     * 生成生产计划：逐产品锁定当前最新已发布版本并写入计划；
-     * 存在更新未发布版本或客户回签确认版本不一致时默认拦截，确认人二次确认后继续并留痕。
+     * 提交生产（dev-20261217-021）：只做销售交接并自动为每个产品生成计划/待补资料。
+     * <p>不做库存预占，不固定最终生产数量；资源只提醒。规范版本未定版/未发布时仍生成计划，
+     * 但计划保持待审批且不得审批/转工单（除非已存在最新已发布版本，需按既有规则二次确认锁定）。</p>
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void createProductionPlan(Long orderId, boolean confirmVersion) {
-        generateProductionPlan(orderId, confirmVersion);
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public PlanGenerateResultVO generateProductionPlan(Long orderId, boolean confirmVersion) {
+    public ProductionSubmitResultVO submitProduction(Long orderId, boolean confirmVersion) {
         SalesOrder order = salesOrderMapper.selectByIdForUpdate(orderId);
         if (order == null) {
             throw new BusinessException("订单不存在");
         }
-        SalesOrderStatusEnum currentStatus = SalesOrderStatusEnum.getByValue(order.getOrderStatus());
-        if (currentStatus != SalesOrderStatusEnum.CONFIRMED || !customerReceiptQuery.existsForOrder(orderId)) {
-            throw new BusinessException("客户回签确认后才能生成生产计划，当前状态：" + currentStatus.getLabel());
+        List<SalesOrderProduct> products = salesOrderProductMapper.selectList(
+                new LambdaQueryWrapper<SalesOrderProduct>().eq(SalesOrderProduct::getOrderId, orderId));
+        PlanResolution resolution = resolvePlanVersions(orderId, products);
+        List<PlanCheckItemVO> warnings = buildSubmitWarnings(order, products, resolution);
+        List<ProductionPlanVersionCheckVO.Issue> issues = resolution.check().getIssues();
+        String operator = SecurityUtils.getUsername();
+        if (operator == null || operator.isBlank()) {
+            throw new BusinessException("无法记录提交生产操作人");
         }
-        // 防重复生成：同一订单已有未关闭的 PLAN 则拦截
-        if (productionOrderService.countActivePlanBySalesOrderId(orderId) > 0) {
-            throw new BusinessException("该订单已生成过生产计划，请勿重复生成（可在计划视图查看/转工单）");
+        // 幂等：已有活动计划时不再重复生成，只补齐提交生产标记并返回（兼容旧流程已生成计划）。
+        long activePlans = productionOrderService.countActivePlanBySalesOrderId(orderId);
+        if (activePlans > 0) {
+            if (salesOrderMapper.markProductionSubmitted(orderId, operator, submitWarningsJson(warnings)) != 1) {
+                throw new BusinessException("提交生产状态回写失败，请刷新后重试");
+            }
+            return ProductionSubmitResultVO.builder()
+                    .orderId(orderId).orderNo(order.getOrderNo())
+                    .planCount((int) activePlans).alreadySubmitted(true)
+                    .submittedBy(operator).submittedTime(LocalDateTime.now())
+                    .warnings(warnings).issues(issues)
+                    .build();
+        }
+        SalesOrderStatusEnum status = SalesOrderStatusEnum.getByValueSafe(order.getOrderStatus()).orElse(null);
+        if (status != SalesOrderStatusEnum.CONFIRMED || !customerReceiptQuery.existsForOrder(orderId)) {
+            throw new BusinessException("客户回签确认后才能提交生产，当前状态："
+                    + (status == null ? String.valueOf(order.getOrderStatus()) : status.getLabel()));
         }
         if (!orderProductService.isExists(orderId)) {
-            throw new BusinessException("订单产品不存在，无法生成生产计划");
+            throw new BusinessException("订单产品不存在，无法提交生产");
         }
-        List<SalesOrderProduct> products = salesOrderProductMapper.selectList(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SalesOrderProduct>()
-                        .eq(SalesOrderProduct::getOrderId, orderId)
-        );
-        // BOM/路线前置校验
-        checkBomAndRouting(products);
-
-        PlanResolution resolution = resolvePlanVersions(orderId, products);
-        List<ProductionPlanVersionCheckVO.Issue> blocking = resolution.check().getIssues().stream()
-                .filter(issue -> "NO_PUBLISHED".equals(issue.getKind())).toList();
-        if (!blocking.isEmpty()) {
-            throw new BusinessException(blocking.stream().map(ProductionPlanVersionCheckVO.Issue::getMessage)
-                    .collect(Collectors.joining("；")));
-        }
-        List<ProductionPlanVersionCheckVO.Issue> confirmIssues = resolution.check().getIssues().stream()
+        List<ProductionPlanVersionCheckVO.Issue> confirmIssues = issues.stream()
                 .filter(issue -> !"NO_PUBLISHED".equals(issue.getKind())).toList();
         if (!confirmIssues.isEmpty() && !confirmVersion) {
-            throw new BusinessException("排产前发现规范版本需确认："
+            throw new BusinessException("提交生产前发现规范版本需确认："
                     + confirmIssues.stream().map(ProductionPlanVersionCheckVO.Issue::getMessage)
                     .collect(Collectors.joining("；"))
                     + "。请由有权限人员二次确认后按最新已发布版本继续");
         }
-        String operator = null;
         String confirmedAt = null;
         if (!confirmIssues.isEmpty()) {
-            operator = SecurityUtils.getUsername();
-            if (operator == null || operator.isBlank()) {
-                throw new BusinessException("无法确认排产确认人");
-            }
             confirmedAt = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
         }
-
         int createdCount = 0;
+        List<Long> planIds = new ArrayList<>();
         for (SalesOrderProduct product : products) {
             if (product.getProductId() == null) {
                 log.warn("订单{}产品{}无productId（样品单），跳过生成计划", orderId, product.getProductCode());
                 continue;
             }
             ProductWorkSpecVersion locked = resolution.latestByProduct().get(product.getProductId());
-            if (locked == null) {
-                throw new BusinessException("产品[" + product.getProductCode() + "] " + product.getProductName()
-                        + " 尚未确定已发布作业规范版本，请先发布版本");
-            }
             ProductionOrderCreateDTO createDTO = new ProductionOrderCreateDTO();
             createDTO.setOrderType("PLAN");
             createDTO.setSalesOrderId(orderId);
@@ -633,6 +618,7 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
             createDTO.setProductName(product.getProductName());
             createDTO.setProductSpec("");
             createDTO.setProductUnit(product.getUnit());
+            // 计划数量只承接订单需求，不承接任何用料测算；最终生产数量由后续工单用料计算决定。
             createDTO.setPlannedQuantity(BigDecimal.valueOf(product.getQuantity() == null ? 0 : product.getQuantity()));
             createDTO.setPlanStartDate(LocalDate.now());
             if (order.getDeliveryDate() != null) {
@@ -642,8 +628,10 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 createDTO.setPlanEndDate(LocalDate.now().plusDays(7));
             }
             createDTO.setPriority(order.getIsUrgent() != null && order.getIsUrgent() == 1 ? "HIGH" : "MEDIUM");
-            String remark = "由销售订单[" + order.getOrderNo() + "]生成生产计划";
-            if (operator != null) {
+            String remark = "由销售订单[" + order.getOrderNo() + "]提交生产自动生成";
+            if (locked == null) {
+                remark = remark + "；待补作业规范资料（尚未定版/发布），计划可保留但不得审批/转工单";
+            } else if (!confirmIssues.isEmpty()) {
                 List<ProductionPlanVersionCheckVO.Issue> productIssues = confirmIssues.stream()
                         .filter(issue -> Objects.equals(issue.getProductId(), product.getProductId())).toList();
                 if (!productIssues.isEmpty()) {
@@ -657,13 +645,15 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                             + locked.getVersionNo() + " 排产，" + reasons;
                 }
             }
-            Integer matchedImages = resolution.matchedConfirmationImages().get(product.getProductId());
-            if (matchedImages != null && matchedImages > 0) {
-                remark = remark + "；已核对客户回签确认图一致（规范 " + locked.getVersionNo() + "，"
-                        + matchedImages + " 张）";
+            if (locked != null) {
+                Integer matchedImages = resolution.matchedConfirmationImages().get(product.getProductId());
+                if (matchedImages != null && matchedImages > 0) {
+                    remark = remark + "；已核对客户回签确认图一致（规范 " + locked.getVersionNo() + "，"
+                            + matchedImages + " 张）";
+                }
             }
             createDTO.setRemark(limitRemark(remark));
-            createDTO.setWorkSpecVersionId(locked.getId());
+            createDTO.setWorkSpecVersionId(locked == null ? null : locked.getId());
             createDTO.setOrderNo(redisSequenceService.generateBusinessNumberByType(
                     "production_plan", "PL", "yyMMdd", 4));
             createDTO.setTraceId(order.getTraceId());
@@ -673,31 +663,206 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 createDTO.setRoutingId(productInfo.getCurrentRouteId());
             }
             Long planId = productionOrderService.createOrder(createDTO);
-            // 自动提交审批：计划员在计划视图审批通过后转工单
-            productionOrderService.updateOrderStatus(planId, 1, "销售订单生成计划，自动提交审批");
+            // 自动进入待审批：资料不齐时计划保留，但审批/转工单会因规范版本未发布被阻断。
+            productionOrderService.updateOrderStatus(planId, 1, "提交生产自动生成计划，待人工审批");
+            planIds.add(planId);
             createdCount++;
-            log.info("为销售订单{}生成生产计划{}，产品：{}，数量：{}，锁定规范版本：{}",
-                    orderId, planId, product.getProductName(), createDTO.getPlannedQuantity(), locked.getId());
+            log.info("销售订单{}提交生产，生成计划{}，产品：{}，数量：{}，锁定规范版本：{}",
+                    orderId, planId, product.getProductName(), createDTO.getPlannedQuantity(),
+                    createDTO.getWorkSpecVersionId());
         }
         if (createdCount == 0) {
-            throw new BusinessException("订单无可生成计划的产品（均无productId）");
+            throw new BusinessException("订单无可提交生产的产品（均无productId）");
         }
-        // dev-20261215-004：同一生成动作尝试本单齐套、成品预留、原料占用；失败不删除/不回滚计划。
-        PlanResourceAttemptResult attempt = attemptPlanResources(orderId);
-        log.info("订单{}生成生产计划完成：{}张，订单状态不变，待工单启动置生产中", orderId, createdCount);
-        return PlanGenerateResultVO.builder()
-                .orderId(orderId)
-                .orderNo(order.getOrderNo())
-                .planCount(createdCount)
-                .kitStatus(attempt.kitStatus())
-                .kitShortageCount(attempt.kitShortageCount())
-                .kitCheckError(attempt.kitError())
-                .stockReserveStatus(attempt.stockStatus())
-                .stockReserveError(attempt.stockError())
-                .materialReserveStatus(attempt.materialStatus())
-                .materialReserveError(attempt.materialError())
-                .resourceAttemptTime(attempt.attemptTime())
+        if (salesOrderMapper.markProductionSubmitted(orderId, operator, submitWarningsJson(warnings)) != 1) {
+            throw new BusinessException("提交生产状态回写失败，请刷新后重试");
+        }
+        log.info("销售订单{}提交生产完成：生成计划{}张，未做库存预占，订单状态不变", orderId, createdCount);
+        return ProductionSubmitResultVO.builder()
+                .orderId(orderId).orderNo(order.getOrderNo())
+                .planCount(createdCount).planIds(planIds)
+                .alreadySubmitted(false).submittedBy(operator)
+                .submittedTime(LocalDateTime.now()).warnings(warnings).issues(issues)
                 .build();
+    }
+
+    /** 兼容旧内部调用：统一走提交生产，不再保留独立生成计划及库存预占动作。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void createProductionPlan(Long orderId) {
+        submitProduction(orderId, false);
+    }
+
+    /** 兼容旧内部调用：统一走提交生产，confirmVersion 语义保持不变。 */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void createProductionPlan(Long orderId, boolean confirmVersion) {
+        submitProduction(orderId, confirmVersion);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public PlanGenerateResultVO generateProductionPlan(Long orderId, boolean confirmVersion) {
+        ProductionSubmitResultVO result = submitProduction(orderId, confirmVersion);
+        return PlanGenerateResultVO.builder()
+                .orderId(orderId).orderNo(result.getOrderNo()).planCount(result.getPlanCount())
+                .build();
+    }
+
+    /** 提交生产/转工单共用预警：规范版本、BOM/路线（仅提醒）、成品/半成品/物料、刀模/网版/油墨/菲林。 */
+    private List<PlanCheckItemVO> buildSubmitWarnings(SalesOrder order, List<SalesOrderProduct> products,
+                                                      PlanResolution resolution) {
+        List<PlanCheckItemVO> warnings = new ArrayList<>();
+        List<ProductionPlanVersionCheckVO.Issue> issues = resolution.check().getIssues();
+        List<ProductionPlanVersionCheckVO.Issue> noPublished = issues.stream()
+                .filter(issue -> "NO_PUBLISHED".equals(issue.getKind())).toList();
+        List<ProductionPlanVersionCheckVO.Issue> confirmIssues = issues.stream()
+                .filter(issue -> !"NO_PUBLISHED".equals(issue.getKind())).toList();
+        boolean versionOk = noPublished.isEmpty();
+        boolean needsConfirm = !confirmIssues.isEmpty();
+        String versionMessage;
+        if (!versionOk) {
+            versionMessage = noPublished.stream().map(ProductionPlanVersionCheckVO.Issue::getMessage)
+                    .collect(Collectors.joining("；"))
+                    + "；计划仍会生成（待补资料），但不得审批/转工单";
+        } else if (needsConfirm) {
+            versionMessage = confirmIssues.stream().map(ProductionPlanVersionCheckVO.Issue::getMessage)
+                    .collect(Collectors.joining("；")) + "；需二次确认后按最新已发布版本排产";
+        } else {
+            versionMessage = "已锁定最新已发布规范版本";
+        }
+        warnings.add(PlanCheckItemVO.builder()
+                .code("WORK_SPEC_VERSION").label("作业规范版本").passed(versionOk)
+                .requiresConfirmation(needsConfirm).message(versionMessage).build());
+
+        List<String> bomIssues = bomRoutingIssues(products);
+        warnings.add(PlanCheckItemVO.builder()
+                .code("BOM_ROUTING").label("BOM/工艺路线（规范版本内容）")
+                .passed(bomIssues.isEmpty())
+                .message(bomIssues.isEmpty()
+                        ? "BOM/工艺路线均有效（属于规范版本内容）"
+                        : String.join("；", bomIssues) + "；仅提醒，不单独阻断")
+                .build());
+
+        PlanRequirementSnapshot requirement = buildPlanRequirementSnapshot(order, products);
+        warnings.addAll(requirementWarnings(requirement));
+        PlanCheckItemVO printWarning = printResourceWarning(products);
+        if (printWarning != null) {
+            warnings.add(printWarning);
+        }
+        return warnings;
+    }
+
+    /** 刀模/网版/油墨/菲林资源提醒（产品级预检，只读不阻断）。 */
+    private PlanCheckItemVO printResourceWarning(List<SalesOrderProduct> products) {
+        if (printKitService == null) {
+            return null;
+        }
+        List<String> messages = new ArrayList<>();
+        for (SalesOrderProduct product : products == null ? List.<SalesOrderProduct>of() : products) {
+            if (product == null || product.getProductId() == null) continue;
+            String label = "产品[" + (product.getProductCode() == null ? product.getProductId() : product.getProductCode()) + "]";
+            try {
+                Map<String, Object> precheck = printKitService.productPrecheck(product.getProductId());
+                if (!Boolean.TRUE.equals(precheck.get("verified"))) {
+                    Object msg = precheck.get("verificationMessage");
+                    messages.add(label + (msg == null ? "网版/菲林需求未核验" : String.valueOf(msg)));
+                }
+                Object rawGaps = precheck.get("gaps");
+                if (rawGaps instanceof List<?> gaps) {
+                    for (Object rawGap : gaps) {
+                        if (rawGap instanceof Map<?, ?> gap) {
+                            messages.add(label + printGapMessage(gap));
+                        }
+                    }
+                }
+                Object rawWarnings = precheck.get("warnings");
+                if (rawWarnings instanceof List<?> rows) {
+                    for (Object raw : rows) {
+                        if (raw != null) messages.add(label + raw);
+                    }
+                }
+            } catch (Exception error) {
+                messages.add(label + "资源预检失败：" + message(error));
+                log.warn("订单提交生产资源预检失败 productId={}: {}", product.getProductId(), error.getMessage());
+            }
+        }
+        if (messages.isEmpty()) {
+            return PlanCheckItemVO.builder().code("PRINT_RESOURCE").label("刀模/网版/油墨/菲林")
+                    .passed(true).message("刀模/网版/油墨/菲林未发现预警").build();
+        }
+        String text = String.join("；", messages);
+        if (text.length() > 800) text = text.substring(0, 800) + "…";
+        return PlanCheckItemVO.builder().code("PRINT_RESOURCE").label("刀模/网版/油墨/菲林")
+                .passed(false).message(text + "；仅提醒，不阻断").build();
+    }
+
+    private static String printGapMessage(Map<?, ?> gap) {
+        String type = String.valueOf(gap.get("resourceType"));
+        Object name = gap.get("resourceName");
+        Object code = gap.get("resourceCode");
+        String label = name == null || String.valueOf(name).isBlank()
+                ? (code == null ? "" : String.valueOf(code)) : String.valueOf(name);
+        return switch (type) {
+            case "SCREEN_PLATE" -> "缺可用网版覆盖的样式 " + label;
+            case "FILM_COPY" -> "缺可用菲林片 " + label + "（网版不可用时才需补版）";
+            case "INK" -> "缺油墨色号 " + (code == null ? label : String.valueOf(code));
+            default -> "资源缺口 " + label;
+        };
+    }
+
+    /** 提交生产预警留存 JSON。 */
+    private static String submitWarningsJson(List<PlanCheckItemVO> warnings) {
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(warnings);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            return "[]";
+        }
+    }
+
+    /** 成品/半成品/物料/本单齐套提醒（015 统一制造需求快照口径，只提醒）。 */
+    private List<PlanCheckItemVO> requirementWarnings(PlanRequirementSnapshot requirement) {
+        List<PlanCheckItemVO> warnings = new ArrayList<>();
+        boolean calculationOk = requirement.errors().isEmpty();
+        int warningShortageCount = requirement.shortageCount();
+        boolean kitOk = calculationOk && warningShortageCount == 0;
+        String kitMessage = !calculationOk
+                ? "本单齐套检查失败：" + String.join("；", requirement.errors())
+                : (kitOk ? "本单齐套"
+                    : "本单缺料 " + warningShortageCount + " 种物料"
+                        + (requirement.noBomCount() > 0 ? "，无BOM产品 " + requirement.noBomCount() + " 个" : ""));
+        warnings.add(PlanCheckItemVO.builder()
+                .code("ORDER_KIT").label("本单齐套").passed(kitOk).message(kitMessage).build());
+
+        boolean stockOk = calculationOk && requirement.needProduceProducts().isEmpty();
+        String stockMessage = !calculationOk
+                ? "成品可用性预览失败：" + String.join("；", requirement.errors())
+                : (stockOk ? "成品现货可满足"
+                    : "成品现货不足，需生产：" + String.join("、", requirement.needProduceProducts()));
+        warnings.add(PlanCheckItemVO.builder()
+                .code("FINISHED_STOCK").label("成品可用性").passed(stockOk).message(stockMessage).build());
+
+        boolean semiOk = calculationOk && requirement.shortageSemis().isEmpty();
+        String semiMessage = !calculationOk
+                ? "半成品可用性预览失败：" + String.join("；", requirement.errors())
+                : (semiOk
+                    ? (requirement.semiRowCount() == 0
+                        ? "本单无可抵扣的机种+项目集合半成品库存；剩余需求按制造需求快照展开"
+                        : "半成品可用性可满足（机种+项目集合库存已抵扣，1 个半成品=1 个成品用量）")
+                    : "半成品不足（只提示、不阻断）：" + String.join("、", requirement.shortageSemis())
+                        + "；已抵扣部分不再展开原料");
+        warnings.add(PlanCheckItemVO.builder()
+                .code("SEMI_AVAILABILITY").label("半成品可用性").passed(semiOk).message(semiMessage).build());
+
+        boolean materialOk = calculationOk && requirement.shortageMaterials().isEmpty();
+        String materialMessage = !calculationOk
+                ? "原料可用性预览失败：" + String.join("；", requirement.errors())
+                : (materialOk ? "原料库存可满足（含在制/已批准采购）"
+                    : "原料缺口 " + requirement.shortageMaterials().size() + " 种："
+                        + String.join("、", requirement.shortageMaterials()));
+        warnings.add(PlanCheckItemVO.builder()
+                .code("MATERIAL_AVAILABILITY").label("原料可用性").passed(materialOk).message(materialMessage).build());
+        return warnings;
     }
 
     @Override

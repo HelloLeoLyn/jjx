@@ -146,6 +146,11 @@ public interface ProductionOrderService {
      */
     List<Long> convertPlanToWorkOrders(ConvertPlanToWorkOrdersDTO dto);
 
+    /** 计划转工单前检查（dev-20261217-021）：作业规范版本唯一资料阻断，业务前置按任务书，资源只提醒。 */
+    default com.jjx.production.domain.vo.ProductionPlanConvertCheckVO precheckConvertPlan(Long planId) {
+        throw new UnsupportedOperationException("precheckConvertPlan 未实现");
+    }
+
     /**
      * 更新订单状态（通用）
      */

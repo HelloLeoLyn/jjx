@@ -244,6 +244,7 @@ public final class LogActions {
     public static final String ORDER_STATUS_RESUBMIT = "重新提交审核";
     public static final String ORDER_STATUS_CANCEL = "取消订单";
     public static final String ORDER_STATUS_GENERATE_PLAN = "生成生产计划";
+    public static final String ORDER_STATUS_SUBMIT_PRODUCTION = "提交生产";
     public static final String ORDER_STATUS_SHIP = "订单发货";
     public static final String ORDER_STATUS_COMPLETE = "完成订单";
     public static final String ORDER_STATUS_CONFIRM = "客户确认订单";

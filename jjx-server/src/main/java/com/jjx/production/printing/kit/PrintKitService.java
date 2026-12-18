@@ -152,13 +152,19 @@ public class PrintKitService {
                 // 候选唯一直接采用；多候选按固定规则取一张并回传候选数；历史绑定保持按样式解释。
                 var match=plateMatch==null?null:plateMatch.match(single,requirements,evaluator);
                 for(String type:List.of("SCREEN_PLATE","FILM_COPY")) {
+                    // 021 最终可用资源原则：网版可用即视为覆盖菲林/样式，不单独要求菲林实体片；
+                    // 无可用网版按缺版/需补版处理，不再把菲林片作为第二道独立缺口重复校验。
+                    boolean screenAvailable=match!=null?match.matched():!evaluator.apply(single,requirements).isEmpty();
                     boolean available;
-                    if(type.equals("SCREEN_PLATE")) available=match!=null?match.matched():!evaluator.apply(single,requirements).isEmpty();
-                    else available=copies.contains(id);
+                    boolean gapRequired;
+                    if(type.equals("SCREEN_PLATE")) { available=screenAvailable; gapRequired=!screenAvailable; }
+                    else { available=screenAvailable||copies.contains(id); gapRequired=false; }
                     var item=new LinkedHashMap<String,Object>();item.put("resourceType",type);item.put("routingItemId",row.path("routingItemId").asLong());
                     item.put("processName",row.path("processName").asText());item.put("styleId",id);item.put("styleNo",style.path("styleNo").asText());
                     item.put("resourceKey",type+":STYLE:"+id);item.put("resourceCode",binding.path("filmNo").asText());
-                    item.put("resourceName",style.path("name").asText());item.put("need",1);item.put("available",available?1:0);item.put("gap",available?0:1);item.put("unit","项");
+                    item.put("resourceName",style.path("name").asText());item.put("need",1);item.put("available",available?1:0);
+                    item.put("gap",gapRequired?1:0);item.put("unit","项");
+                    if(type.equals("FILM_COPY")) item.put("coveredByScreen",screenAvailable);
                     if(requiredVersionId>0)item.put("filmVersionId",requiredVersionId);
                     if(requiredVersionNo>0)item.put("filmVersionNo",requiredVersionNo);
                     if(type.equals("SCREEN_PLATE")&&match!=null) {
@@ -176,7 +182,7 @@ public class PrintKitService {
                             item.put("state",match.state());item.put("reason",plateGapReason(match,requiredVersionNo));
                         }
                     }
-                    checks.add(item);if(!available)gaps.add(item);
+                    checks.add(item);if(gapRequired)gaps.add(item);
                 }
             }
         }

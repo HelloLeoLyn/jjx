@@ -36,7 +36,9 @@ class LegacyPrintingRetirementTest {
         var kit=new PrintKitService(db,json,screens,mock(com.jjx.inventory.service.InventoryAlertService.class),mock(com.jjx.event.EventPublisher.class));
         org.springframework.test.util.ReflectionTestUtils.setField(kit,"dieUsageWarnings",mock(com.jjx.production.printing.kit.DieUsageWarningQuery.class));
         var result=kit.orderKit(601);assertEquals(false,result.get("verified"));assertEquals("RETIRED",result.get("bindingModel"));assertEquals(false,result.get("ok"));
-        var guard=new PrintKitGuard(kit);assertThrows(BusinessException.class,()->guard.requireReadyForStart(601));
+        var guard=new PrintKitGuard(kit);
+        assertDoesNotThrow(()->guard.requireReadyForStart(601));
+        assertTrue(guard.warningsForStart(601).stream().anyMatch(message->message.contains("退役")));
         verifyNoInteractions(screens);
     }
     @Test void oldOverdueNoticeIsSuppressedWithoutSql() {

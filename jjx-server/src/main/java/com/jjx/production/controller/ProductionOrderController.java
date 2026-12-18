@@ -15,6 +15,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import com.jjx.production.domain.vo.OrderStatisticsVO;
 import com.jjx.production.domain.vo.ProductionOrderVO;
+import com.jjx.production.domain.vo.ProductionPlanConvertCheckVO;
 import com.jjx.production.service.ProductionOrderService;
 import cn.dev33.satoken.annotation.SaCheckPermission;
 import com.jjx.system.annotation.BusinessType;
@@ -278,6 +279,13 @@ public class ProductionOrderController {
         private String planEndDate;
         @Schema(description = "备注")
         private String remark;
+    }
+
+    @Operation(summary = "计划转工单前检查（作业规范版本唯一资料阻断，资源只提醒）")
+    @SaCheckPermission("production:order:view")
+    @GetMapping("/{planId}/plan-convert-precheck")
+    public Result<ProductionPlanConvertCheckVO> precheckConvertPlan(@PathVariable Long planId) {
+        return Result.success(productionOrderService.precheckConvertPlan(planId));
     }
 
     @Operation(summary = "计划转工单")

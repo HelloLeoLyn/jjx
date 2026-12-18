@@ -42,6 +42,7 @@ import com.jjx.sales.mapper.OrderMapper;
 import com.jjx.sales.mapper.SalesOrderProductMapper;
 import com.jjx.sales.service.ISalesOrderProductService;
 import com.jjx.sales.service.impl.OrderStatusServiceImpl;
+import com.jjx.system.utils.SecurityUtils;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -49,6 +50,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -105,6 +107,7 @@ class ProductionPlanUnifiedEntryTest {
                 .atStartOfDay(ZoneId.systemDefault()).toInstant()));
         lenient().when(salesOrderMapper.selectById(10L)).thenReturn(order);
         lenient().when(salesOrderMapper.selectByIdForUpdate(10L)).thenReturn(order);
+        lenient().when(salesOrderMapper.markProductionSubmitted(anyLong(), anyString(), anyString())).thenReturn(1);
         lenient().when(customerReceiptQuery.existsForOrder(10L)).thenReturn(true);
         lenient().when(customerReceiptQuery.confirmedSpecVersions(10L)).thenReturn(List.of(confirmed(1L, 101L)));
         lenient().when(orderProductService.isExists(10L)).thenReturn(true);
@@ -391,46 +394,31 @@ class ProductionPlanUnifiedEntryTest {
     }
 
     @Test
-    void generateRetainsPlanWhenReservationsFailAndCanRetry() {
+    void submitCreatesPlanWithoutReservingStockOrMaterial() {
         when(productionOrderService.createOrder(any())).thenReturn(101L);
-        when(inventoryAlertService.checkOrderShortageWithDetail(10L))
-                .thenReturn(List.of(Map.of("materialId", 1L)));
-        when(planResourceQuery.activeStockReserves(anyList())).thenReturn(Map.of());
-        when(planResourceQuery.activeMaterialReserves(anyList())).thenReturn(Map.of());
-        when(orderStockReserveService.reserveForOrder(10L))
-                .thenThrow(new IllegalStateException("成品预留失败"));
-        doThrow(new IllegalStateException("原料占用失败")).when(orderMaterialReserveService).confirmReserve(10L);
-
-        PlanGenerateResultVO result = service.generateProductionPlan(10L, false);
-
+        PlanGenerateResultVO result;
+        try (MockedStatic<SecurityUtils> security = mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUsername).thenReturn("tester");
+            result = service.generateProductionPlan(10L, false);
+        }
         assertEquals(1, result.getPlanCount());
-        assertEquals("FAILED", result.getStockReserveStatus());
-        assertEquals("FAILED", result.getMaterialReserveStatus());
-        assertTrue(result.getStockReserveError().contains("成品预留失败"));
-        assertTrue(result.getMaterialReserveError().contains("原料占用失败"));
+        assertNull(result.getStockReserveStatus());
+        assertNull(result.getMaterialReserveStatus());
         verify(productionOrderService).createOrder(any());
-        verify(productionOrderService).updateOrderStatus(101L, 1, "销售订单生成计划，自动提交审批");
-        verify(productionOrderService).recordPlanResourceAttempt(eq(10L), contains("成品预留失败"),
-                contains("原料占用失败"));
-
-        // 占用失败后计划仍在，可对同一订单重试；再次调用资源服务而不是重建计划。
-        when(productionOrderService.countActivePlanBySalesOrderId(10L)).thenReturn(1L);
-        PlanResourceDetailVO retry = service.retryPlanResources(10L);
-        assertNotNull(retry);
-        verify(orderStockReserveService, times(2)).reserveForOrder(10L);
-        verify(orderMaterialReserveService, times(2)).confirmReserve(10L);
-        verify(productionOrderService, times(1)).createOrder(any());
+        verify(productionOrderService).updateOrderStatus(101L, 1, "提交生产自动生成计划，待人工审批");
+        verify(salesOrderMapper).markProductionSubmitted(eq(10L), eq("tester"), anyString());
+        verifyNoInteractions(orderStockReserveService, orderMaterialReserveService, inventoryAlertService);
     }
 
     @Test
     void duplicateGenerateDoesNotCreateAnotherPlanOrReserveAgain() {
         when(productionOrderService.countActivePlanBySalesOrderId(10L)).thenReturn(2L);
-
-        BusinessException error = assertThrows(BusinessException.class,
-                () -> service.createProductionPlan(10L));
-
-        assertTrue(error.getMessage().contains("已生成过生产计划"));
+        try (MockedStatic<SecurityUtils> security = mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUsername).thenReturn("tester");
+            service.createProductionPlan(10L);
+        }
         verify(productionOrderService, never()).createOrder(any());
+        verify(salesOrderMapper).markProductionSubmitted(eq(10L), eq("tester"), anyString());
         verifyNoInteractions(orderStockReserveService, orderMaterialReserveService,
                 inventoryAlertService);
     }

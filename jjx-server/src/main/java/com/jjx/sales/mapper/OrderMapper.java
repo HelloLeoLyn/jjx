@@ -84,6 +84,10 @@ public interface OrderMapper extends BaseMapper<SalesOrder> {
             "<if test='entity.materialReserveBy != null'>,o.material_reserve_by=#{entity.materialReserveBy}</if> " +
             "<if test='entity.materialReserveExpire != null'>,o.material_reserve_expire=#{entity.materialReserveExpire}</if> " +
             "<if test='entity.producedQuantity != null'>,o.produced_quantity=#{entity.producedQuantity}</if> " +
+            "<if test='entity.productionSubmitStatus != null'>,o.production_submit_status=#{entity.productionSubmitStatus}</if> " +
+            "<if test='entity.productionSubmitTime != null'>,o.production_submit_time=#{entity.productionSubmitTime}</if> " +
+            "<if test='entity.productionSubmitBy != null'>,o.production_submit_by=#{entity.productionSubmitBy}</if> " +
+            "<if test='entity.productionSubmitWarnings != null'>,o.production_submit_warnings=#{entity.productionSubmitWarnings}</if> " +
             "<if test='entity.salesManagerId != null'>,o.sales_manager_id=#{entity.salesManagerId}</if> " +
             "<if test='entity.salesManagerName != null'>,o.sales_manager_name=#{entity.salesManagerName}</if> " +
             "<if test='entity.convertedOrderId != null'>,s.converted_order_id=#{entity.convertedOrderId}</if> " +
@@ -174,6 +178,16 @@ public interface OrderMapper extends BaseMapper<SalesOrder> {
     int updateStatusWithCheck(@Param("orderId") Long orderId,
                               @Param("status") Integer status,
                               @Param("oldStatus") Integer oldStatus);
+
+    /** 提交生产标记（dev-20261217-021）：幂等写入状态/时间/操作人/即时预警留存。 */
+    @Update("UPDATE sales_order SET production_submit_status = 1, " +
+            "production_submit_time = COALESCE(production_submit_time, NOW()), " +
+            "production_submit_by = COALESCE(production_submit_by, #{operator}), " +
+            "production_submit_warnings = #{warnings}, update_by = #{operator}, update_time = NOW() " +
+            "WHERE order_id = #{orderId} AND deleted = 0")
+    int markProductionSubmitted(@Param("orderId") Long orderId,
+                                @Param("operator") String operator,
+                                @Param("warnings") String warnings);
 
     /**
      * 更新样品单状态（带状态校验，防止并发脏数据）

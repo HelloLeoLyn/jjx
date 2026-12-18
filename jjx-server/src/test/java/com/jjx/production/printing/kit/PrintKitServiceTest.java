@@ -105,13 +105,16 @@ class PrintKitServiceTest {
         assertTrue(((List<?>)service.orderKit(1).get("warnings")).isEmpty());
     }
 
-    @Test void missingCoveringCopyBecomesFilmCopyGap() {
+    @Test void missingCoveringCopyIsNotASecondGapWhenScreenPlateAvailable() {
         snapshot("{\"printingItems\":[{\"routingItemId\":10,\"filmId\":5,\"requirements\":{\"meshMin\":120}}]}");
         when(plates.availableCopies(any())).thenReturn(java.util.Set.of());
         var result=service.orderKit(1);
         var gaps=(List<?>)result.get("gaps");
-        assertEquals(false,result.get("ok"));
-        assertTrue(gaps.stream().anyMatch(item->"FILM_COPY".equals(((Map<?,?>)item).get("resourceType"))));
+        assertEquals(true,result.get("ok"));
+        assertTrue(gaps.stream().noneMatch(item->"FILM_COPY".equals(((Map<?,?>)item).get("resourceType"))));
+        var film=((List<?>)result.get("checks")).stream().map(item->(Map<?,?>)item)
+                .filter(item->"FILM_COPY".equals(item.get("resourceType"))).findFirst().orElseThrow();
+        assertEquals(true,film.get("coveredByScreen"));
     }
 
 
@@ -146,12 +149,13 @@ class PrintKitServiceTest {
         assertEquals("VERSION_MISMATCH",gap.get("state"));
         assertEquals(2,gap.get("candidateCount"));assertEquals(1,gap.get("versionMismatchCount"));assertEquals(1,gap.get("versionUnknownCount"));
         assertTrue(String.valueOf(gap.get("reason")).contains("未自动采用"));
-        // 缺版阻断开工，消息指明版本不一致而不是笼统缺版。
+        // 021：缺版只提醒不阻断开工，提醒消息指明版本不一致而不是笼统缺版。
         var guard=new PrintKitGuard(service);
         org.springframework.test.util.ReflectionTestUtils.setField(guard,"inks",null);
         org.springframework.test.util.ReflectionTestUtils.setField(guard,"styleGate",null);
-        var error=assertThrows(BusinessException.class,()->guard.requireReadyForStart(1));
-        assertTrue(error.getMessage().contains("其他版本"));
+        assertDoesNotThrow(()->guard.requireReadyForStart(1));
+        var warnings=guard.warningsForStart(1);
+        assertTrue(warnings.stream().anyMatch(message->message.contains("其他版本")));
     }
 
     /** 多候选按「覆盖样式最少、登记最早」固定规则取一张，并回传规则与候选数。 */
@@ -206,6 +210,21 @@ class PrintKitServiceTest {
         assertTrue(warning.contains("不拦截网版齐套"));assertTrue(((List<?>)result.get("gaps")).isEmpty());
         when(dieWarnings.byProduct(2)).thenReturn(List.of(new DieUsageWarningQuery.WarningSource("D1","AVAILABLE",List.of())));
         assertTrue(((List<?>)service.orderKit(1).get("warnings")).isEmpty());
+    }
+
+    @Test void screenPlateAvailableCoversFilmCopyAndNoScreenGapStillRequiresPlate() {
+        snapshot("{\"printingItems\":[{\"routingItemId\":10,\"filmId\":5,\"requirements\":{\"meshMin\":120}}]}");
+        when(plates.availableCopies(any())).thenReturn(java.util.Set.of());
+        var ok=service.orderKit(1);
+        assertEquals(true,ok.get("ok"));
+        assertTrue(((List<?>)ok.get("gaps")).isEmpty());
+        evaluator=(binding,requirements)->List.of();
+        var missing=service.orderKit(1);
+        assertEquals(false,missing.get("ok"));
+        assertTrue(((List<?>)missing.get("gaps")).stream()
+                .anyMatch(item->"SCREEN_PLATE".equals(((Map<?,?>)item).get("resourceType"))));
+        assertTrue(((List<?>)missing.get("gaps")).stream()
+                .noneMatch(item->"FILM_COPY".equals(((Map<?,?>)item).get("resourceType"))));
     }
 
     @Test void dieWarningReadModelUsesThreeBatchedSingleTableQueriesAndNoLiveStatusMutation() {

@@ -344,6 +344,19 @@ public class SalesOrder extends BaseEntity {
      */
     private Integer producedQuantity;
 
+    /** 提交生产状态：0未提交/1已提交（dev-20261217-021）。 */
+    private Integer productionSubmitStatus;
+
+    /** 提交生产时间（dev-20261217-021）。 */
+    @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private java.time.LocalDateTime productionSubmitTime;
+
+    /** 提交生产操作人账号（dev-20261217-021）。 */
+    private String productionSubmitBy;
+
+    /** 提交生产即时预警留存（JSON 数组文本，dev-20261217-021）。 */
+    private String productionSubmitWarnings;
+
     /**
      * 材料预占标记：0未预占 1已预占（094）
      */

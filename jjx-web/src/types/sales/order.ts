@@ -310,6 +310,14 @@ export interface SalesOrderVO {
   shippedQuantity: number
   /** 已生产数量 */
   producedQuantity: number
+  /** 提交生产状态（0未提交/1已提交，dev-20261217-021） */
+  productionSubmitStatus?: number
+  /** 提交生产时间 */
+  productionSubmitTime?: string | null
+  /** 提交生产操作人账号 */
+  productionSubmitBy?: string | null
+  /** 提交生产即时预警留存（JSON 文本） */
+  productionSubmitWarnings?: string | null
   /** 销售负责人ID */
   salesManagerId: number
   /** 销售负责人姓名 */

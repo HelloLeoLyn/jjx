@@ -286,8 +286,8 @@ class PrintChainAutoMatchMysqlTest {
         var guard = new PrintKitGuard(kit);
         ReflectionTestUtils.setField(guard, "inks", null);
         ReflectionTestUtils.setField(guard, "styleGate", styleGate);
-        var error = assertThrows(BusinessException.class, () -> guard.requireReadyForStart(v2Order));
-        assertTrue(error.getMessage().contains("其他版本"));
+        assertDoesNotThrow(() -> guard.requireReadyForStart(v2Order));
+        assertTrue(guard.warningsForStart(v2Order).stream().anyMatch(message -> message.contains("其他版本")));
         // 历史 V1 网版保持原样，不因新版本发布被改写。
         assertEquals("RELEASED", db.queryForObject("SELECT status FROM engineering_screen_plate WHERE plate_id=?", String.class, v1Plate));
     }

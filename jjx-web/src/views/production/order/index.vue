@@ -35,9 +35,6 @@
       @update:search-form="handleSearchFormUpdate"
     />
 
-    <!-- 计划视图：待排产统一入口（dev-20261215-004） -->
-    <PendingPlanList v-if="activeView === 'plan'" @generated="refreshData" />
-
     <!-- 订单表格 -->
     <OrderTable
       v-if="activeView !== 'gantt'"
@@ -106,6 +103,31 @@
           {{ convertPlan.plannedQuantity }}｜剩余可下达
           {{ convertRemaining }}——本次拆分合计不得超过剩余可下达
         </el-alert>
+        <el-alert
+          v-if="convertPrecheck?.blocked"
+          type="error"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 12px"
+          title="存在阻断项，暂不能转工单"
+        >
+          <div v-for="item in convertBlockers" :key="item.code" class="convert-check-row">
+            <strong>{{ item.label }}：</strong>{{ item.message }}
+          </div>
+        </el-alert>
+        <el-alert
+          v-else-if="convertWarnings.length"
+          type="warning"
+          :closable="false"
+          show-icon
+          style="margin-bottom: 12px"
+          title="资源与资料提醒（只提醒，不阻断转工单）"
+        >
+          <div v-for="item in convertWarnings" :key="item.code" class="convert-check-row">
+            <strong>{{ item.label }}：</strong>{{ item.message }}
+          </div>
+        </el-alert>
+        <div v-if="convertChecking" class="convert-checking">正在读取转工单校验…</div>
         <el-table :data="convertRows" border size="small">
           <el-table-column label="数量" width="150">
             <template #default="{ row }">
@@ -171,8 +193,8 @@
         <el-button @click="convertDialogVisible = false">取消</el-button>
         <el-button
           type="primary"
-          :loading="converting"
-          :disabled="convertTotalQty <= 0 || convertTotalQty > convertRemaining"
+          :loading="converting || convertChecking"
+          :disabled="convertTotalQty <= 0 || convertTotalQty > convertRemaining || convertBlocked"
           @click="submitConvert"
         >
           转工单
@@ -252,7 +274,6 @@ import TraceTimeline from '@/components/TraceTimeline/index.vue'
 import ProductionTraceDrawer from './components/ProductionTraceDrawer.vue'
 import ProductionWorkCard from './components/ProductionWorkCard.vue'
 import PickPreviewDialog from './components/PickPreviewDialog.vue'
-import PendingPlanList from './components/PendingPlanList.vue'
 import PlanResourceDetailDialog from './components/PlanResourceDetailDialog.vue'
 import WorkSpecUsageDialog from './components/WorkSpecUsageDialog.vue'
 import { OutboundOrderStatusEnum } from '@/enums/inventory/OutboundEnum'
@@ -274,6 +295,7 @@ import {
   batchUpdateOrderStatus,
   convertPlanToWorkOrders,
   completeExecution,
+  getPlanConvertPrecheck,
 } from '@/api/production/order'
 import { download } from '@/utils/format'
 import { retryPlanResources } from '@/api/production/planEntry'
@@ -695,6 +717,25 @@ const convertDialogVisible = ref(false)
 const convertPlan = ref<any>(null)
 const convertRows = ref<any[]>([])
 const converting = ref(false)
+const convertChecking = ref(false)
+const convertPrecheck = ref<any>(null)
+const convertBlockers = computed<any[]>(() => convertPrecheck.value?.blockers ?? [])
+const convertWarnings = computed<any[]>(() => convertPrecheck.value?.warnings ?? [])
+const convertBlocked = computed(() => convertChecking.value || Boolean(convertPrecheck.value?.blocked))
+
+async function loadConvertPrecheck(planId: any) {
+  convertPrecheck.value = null
+  if (!planId) return
+  convertChecking.value = true
+  try {
+    const response: any = await getPlanConvertPrecheck(planId)
+    convertPrecheck.value = response?.data ?? null
+  } catch (error: any) {
+    ElMessage.warning(error?.msg || error?.message || '转工单校验读取失败')
+  } finally {
+    convertChecking.value = false
+  }
+}
 const convertTotalQty = computed(() =>
   convertRows.value.reduce((s, r) => s + (Number(r.plannedQuantity) || 0), 0)
 )
@@ -708,6 +749,7 @@ const convertRemaining = computed(() => {
 
 const handleConvertOrder = (order: any) => {
   convertPlan.value = order
+  convertPrecheck.value = null
   const today = new Date()
   const fmt = (d: Date) => d.toISOString().slice(0, 10)
   const remaining =
@@ -729,6 +771,7 @@ const handleConvertOrder = (order: any) => {
     },
   ]
   convertDialogVisible.value = true
+  void loadConvertPrecheck(order.orderId)
 }
 
 // 添加拆分行
@@ -739,6 +782,10 @@ const addConvertRow = () => {
 
 // 提交转工单
 const submitConvert = async () => {
+  if (convertBlocked.value) {
+    ElMessage.error('存在阻断项，暂不能转工单')
+    return
+  }
   converting.value = true
   try {
     const dto = {
@@ -1075,5 +1122,15 @@ const handleDeleteClose = () => {
   background-color: #f5f7fa;
   border-radius: 4px;
   border: 1px solid #ebeef5;
+}
+
+.convert-check-row {
+  line-height: 1.7;
+}
+
+.convert-checking {
+  margin-bottom: 10px;
+  color: #909399;
+  font-size: 13px;
 }
 </style>

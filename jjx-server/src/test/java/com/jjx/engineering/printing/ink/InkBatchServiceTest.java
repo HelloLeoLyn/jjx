@@ -83,17 +83,20 @@ class InkBatchServiceTest {
         assertEquals("历史罐",old.path("inkBatches").get(0).path("tankNo").asText());
         verifyNoInteractions(repository,query);
     }
-    @Test void inkGuardBlocksUnknownAndKnownGapEvenWhenLegacyIsUnverified() {
+    @Test void inkGuardOnlyWarnsForUnknownAndKnownGapEvenWhenLegacyIsUnverified() {
         var legacy=mock(com.jjx.production.printing.kit.PrintKitService.class);
         var guard=new com.jjx.production.printing.kit.PrintKitGuard(legacy);
         var inks=mock(InkKitService.class);ReflectionTestUtils.setField(guard,"inks",inks);
         when(inks.checkOrder(1)).thenReturn(new InkKitService.Result(false,"查询失败",List.of(),List.of()));
-        assertThrows(BusinessException.class,()->guard.requireReadyForStart(1));verifyNoInteractions(legacy);
+        assertDoesNotThrow(()->guard.requireReadyForStart(1));
+        assertTrue(guard.warningsForStart(1).stream().anyMatch(message->message.contains("油墨需求未核验")));
         when(inks.checkOrder(1)).thenReturn(new InkKitService.Result(true,null,List.of(),List.of(Map.of("resourceCode","C1"))));
-        assertThrows(BusinessException.class,()->guard.requireReadyForStart(1));
+        assertDoesNotThrow(()->guard.requireReadyForStart(1));
+        assertTrue(guard.warningsForStart(1).stream().anyMatch(message->message.contains("油墨不齐")));
         when(inks.checkOrder(1)).thenReturn(new InkKitService.Result(true,null,List.of(),List.of()));
         when(legacy.orderKit(1)).thenReturn(Map.of("verified",false));
         assertDoesNotThrow(()->guard.requireReadyForStart(1));
+        assertTrue(guard.warningsForStart(1).isEmpty());
     }
 
     /** dev-20261213-023：用途与计划量只进 content_json，不新增列、不迁移；老数据缺省为空。 */
