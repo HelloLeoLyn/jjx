@@ -208,6 +208,24 @@ export const constantRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    // 代码生成汇总页前端原型：演示数据，不走 sys_menu，仅通过 /demo/codegen 访问
+    path: '/demo/codegen',
+    name: 'CodeGenPrototype',
+    component: () => import('@/layout/index.vue'),
+    meta: {
+      title: '代码生成汇总（原型）',
+      hidden: true,
+    },
+    children: [
+      {
+        path: '',
+        name: 'CodeGenPrototypeIndex',
+        component: () => import('@/views/demo/codegen/index.vue'),
+        meta: { title: '代码生成汇总（原型）', hidden: true },
+      },
+    ],
+  },
+  {
     path: '/print/quotation/:id',
     name: 'QuotationPrint',
     component: () => import('@/views/sales/quotation/print.vue'),
