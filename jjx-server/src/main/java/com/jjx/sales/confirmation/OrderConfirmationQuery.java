@@ -42,6 +42,20 @@ public class OrderConfirmationQuery {
         return jdbc.queryForList("SELECT id,record_json AS recordJson FROM sales_order_confirmation WHERE customer_id=? AND product_id=? AND stage=? ORDER BY id DESC LIMIT ? OFFSET ?",
                 customer,product,OrderConfirmation.Stage.CUSTOMER_CONFIRMED.name(),limit,offset);
     }
+    /** 批量读取订单最新客户回签快照原文；单表 IN 查询，读模型。 */
+    public Map<Long,String> receiptSnapshots(List<Long> orderIds) {
+        if(orderIds==null || orderIds.isEmpty()) return Map.of();
+        List<Long> ids=new ArrayList<>(new LinkedHashSet<>(orderIds));
+        String placeholders=String.join(",",Collections.nCopies(ids.size(),"?"));
+        List<Map<String,Object>> rows=jdbc.queryForList(
+                "SELECT order_id AS orderId,CAST(confirmed_spec_versions AS CHAR(1000000)) AS snapshot FROM sales_order_customer_receipt "
+                        + "WHERE order_id IN ("+placeholders+") AND confirmed_spec_versions IS NOT NULL ORDER BY id",
+                ids.toArray());
+        Map<Long,String> result=new LinkedHashMap<>();
+        for(var row:rows) if(row.get("orderId") instanceof Number n && row.get("snapshot")!=null)
+            result.put(n.longValue(),row.get("snapshot").toString());
+        return result;
+    }
     public Map<String,Object> latest(long order,long item) {
         return first(jdbc.queryForList("SELECT id,record_json AS recordJson FROM sales_order_confirmation WHERE order_id=? AND order_item_id=? ORDER BY id DESC LIMIT 1",order,item));
     }

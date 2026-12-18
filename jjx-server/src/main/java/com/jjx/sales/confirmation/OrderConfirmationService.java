@@ -27,12 +27,13 @@ public class OrderConfirmationService {
 
     public Map<String,Object> history(long orderId,long itemId,int page,int size) {
         Basis basis=assessStored(orderId,itemId).basis();
+        OrderConfirmationImageService.SourceView source=images.resolveLine(item(orderId,itemId));
         int safeSize=Math.max(1,Math.min(100,size)),safePage=Math.max(1,Math.min(100000,page));
         var records=query.history(basis.customerId(),basis.productId(),safeSize+1,(safePage-1)*safeSize);
-        var results=records.stream().limit(safeSize).map(raw->{
-            Record record=decode(raw);
-            return Map.of("record",record,"imageValid",imageValid(record.image(),null));
-        }).toList();
+        var decoded=records.stream().limit(safeSize).map(this::decode).toList();
+        var snapshots=query.receiptSnapshots(decoded.stream().map(r->r.basis().orderId()).distinct().toList());
+        var results=decoded.stream().map(record->Map.<String,Object>of("record",record,
+                "imageValid",historyReusable(record,source,snapshots.get(record.basis().orderId())))).toList();
         return Map.of("records",results,"hasMore",records.size()>safeSize,"pageNum",safePage,"pageSize",safeSize);
     }
 
@@ -70,14 +71,19 @@ public class OrderConfirmationService {
         var basis=new Basis(orderId,itemId,customer,product,spec,fingerprints.hash(engineering),engineering,version,changes);
         if(!reasons.isEmpty()) return new Assessment(basis,Suggestion.MANUAL_REVIEW,List.of(),reasons);
         var histories=query.history(customer,product);
-        var reusable=new ArrayList<Long>();
-        boolean invalidImage=false;
+        var candidates=new ArrayList<Record>();
         for(var raw:histories) {
             Record old=decode(raw);
             if(old.basis().orderId()==orderId) continue; // 本单不能当作自己的历史依据。
-            if(sameEngineering(basis,old.basis())) {
-                if(imageValid(old.image(),null)) reusable.add(old.id()); else invalidImage=true;
-            }
+            if(sameEngineering(basis,old.basis())) candidates.add(old);
+        }
+        var snapshots=candidates.isEmpty()?Map.<Long,String>of():query.receiptSnapshots(
+                candidates.stream().map(r->r.basis().orderId()).distinct().toList());
+        var reusable=new ArrayList<Long>();
+        boolean invalidImage=false;
+        for(var old:candidates) {
+            if(historyReusable(old,source,snapshots.get(old.basis().orderId()))) reusable.add(old.id());
+            else invalidImage=true;
         }
         if(!changes.isBlank()) return new Assessment(basis,Suggestion.ENGINEERING_CHANGED,List.of(),List.of("本单已申报工程变化"));
         if(!reusable.isEmpty()) return new Assessment(basis,Suggestion.REUSABLE,reusable,List.of());
@@ -104,11 +110,16 @@ public class OrderConfirmationService {
             var history=decode(query.record(command.historyId()));
             require(history!=null && history.stage()==Stage.CUSTOMER_CONFIRMED
                     && history.basis().orderId()!=orderId && sameEngineering(assessment.basis(),history.basis())
-                    && assessment.basis().changeDescription().isBlank() && history.image()!=null,
+                    && assessment.basis().changeDescription().isBlank(),
                     "历史基准不适用，不能沿用");
-            repository.lockAttachment(history.image().path("attachmentId").asLong());
-            require(imageValid(history.image(),null),"历史确认图已失效");
-            image=history.image().deepCopy();stage=Stage.IMAGE_READY;
+            var source=images.resolveLine(item);
+            var snapshot=query.receiptSnapshots(List.of(history.basis().orderId())).get(history.basis().orderId());
+            require(historyReusable(history,source,snapshot),"历史确认图已失效");
+            if(imageValid(history.image(),null)) {
+                repository.lockAttachment(history.image().path("attachmentId").asLong());
+                image=history.image().deepCopy();
+            }
+            stage=Stage.IMAGE_READY;
         } else {
             require(command.historyId()==null,"非沿用结论不能指定历史基准");
             if(command.conclusion()==Conclusion.NO_CONFIRMATION) require(!reason.isBlank(),"无需确认必须填写原因并另行批准");
@@ -124,7 +135,7 @@ public class OrderConfirmationService {
         require(!text(reason,1000).isBlank(),"批准无需确认必须填写依据");
         return append(new Record(0,old.basis(),old.conclusion(),Stage.IMAGE_READY,null,null,old.reason(),user(),user(),reason.trim()));
     }
-    /** 016从工程任务完成事务调用，来源必须精确归属订单明细，标准确认图不能代替。 */
+    /** 兼容旧流程：显式上传的独立订单确认图仍须精确归属订单明细；新口径订单确认图取作业规范 ENG_CFM 源图。 */
     @Transactional(propagation=Propagation.MANDATORY)
     public Record confirmOrderImage(long orderId,long itemId,long expectedId,long attachmentId) {
         repository.lock(orderId,itemId);Record old=current(orderId,itemId,expectedId);
@@ -142,11 +153,7 @@ public class OrderConfirmationService {
     @Transactional(propagation=Propagation.MANDATORY)
     public Record customerConfirmed(long orderId,long itemId,long expectedId,String evidence) {
         repository.lock(orderId,itemId);Record old=current(orderId,itemId,expectedId);
-        require(ready(old),"确认资料尚未齐套");
-        // 回签必须留有真实有效的订单确认图；来源图中的 ENG_CFM 只作为确认书素材，不能替代本单确认图。
-        if(old.conclusion()!=Conclusion.NO_CONFIRMATION)
-            require(imageValid(old.image(),old.conclusion()==Conclusion.NEW_DRAWING?old.basis().itemId():null),
-                    "回签前必须保存有效的订单确认图");
+        require(ready(old,images.resolveLine(item(orderId,itemId))),"确认资料尚未齐套");
         require(!text(evidence,1000).isBlank(),"必须提供客户确认依据");
         return append(new Record(0,old.basis(),old.conclusion(),Stage.CUSTOMER_CONFIRMED,old.historyId(),old.image(),
                 evidence.trim(),user(),old.approver(),old.approvalReason()));
@@ -158,7 +165,7 @@ public class OrderConfirmationService {
             long itemId=number(item.get("itemId"));Record record=latest(orderId,itemId);
             Assessment assessment=assess(orderId,itemId,declaration(item));
             Flow flow=assessment.suggestion()==Suggestion.MANUAL_REVIEW?Flow.UNDECIDED
-                    :flow(record,assessment.basis());
+                    :flow(record,assessment.basis(),images.resolveLine(item));
             lines.add(new Line(itemId,Objects.toString(item.get("productCode"),""),
                     Objects.toString(item.get("productName"),""),assessment,record,flow));
         }
@@ -208,21 +215,62 @@ public class OrderConfirmationService {
         var summary=summary(orderId);
         require(summary.flow()==Flow.READY || summary.flow()==Flow.CUSTOMER_CONFIRMED,"订单确认资料尚未齐套");return summary;
     }
-    private Flow flow(Record record,Basis basis) {
+    private Flow flow(Record record,Basis basis,OrderConfirmationImageService.SourceView source) {
         if(record==null || !sameEngineering(basis,record.basis()) || !Objects.equals(basis.specVersionId(),record.basis().specVersionId())) return Flow.UNDECIDED;
         if(record.conclusion()==Conclusion.NO_CONFIRMATION && record.approver()==null) return Flow.WAITING_APPROVAL;
-        if(!ready(record)) return Flow.WAITING_DRAWING;
+        if(!ready(record,source)) return Flow.WAITING_DRAWING;
         return record.stage()==Stage.CUSTOMER_CONFIRMED?Flow.CUSTOMER_CONFIRMED:Flow.READY;
     }
-    private boolean ready(Record record) {
+    private boolean ready(Record record,OrderConfirmationImageService.SourceView source) {
         if(record==null) return false;
         if(record.conclusion()==Conclusion.NO_CONFIRMATION)
             return record.stage()!=Stage.DECIDED && record.approver()!=null;
+        boolean sourceImage=source!=null && source.files()!=null && !source.files().isEmpty();
         if(record.conclusion()==Conclusion.REUSE_HISTORY)
-            return record.stage()!=Stage.DECIDED && imageValid(record.image(),null);
+            return record.stage()!=Stage.DECIDED && (sourceImage || imageValid(record.image(),null));
         if(record.conclusion()==Conclusion.NEW_DRAWING)
-            return record.stage()!=Stage.DECIDED && imageValid(record.image(),record.basis().itemId());
+            return sourceImage || (record.stage()!=Stage.DECIDED && imageValid(record.image(),record.basis().itemId()));
         return false;
+    }
+    /** 历史基准是否可沿用：源 ENG_CFM 为订单确认图口径；有源确认图时校验版本与已回签快照，无源图时兼容历史独立订单确认图。 */
+    private boolean historyReusable(Record history,OrderConfirmationImageService.SourceView source,String receiptSnapshot) {
+        if(source==null || source.versionId()==null
+                || !Objects.equals(history.basis().specVersionId(),source.versionId())) return false;
+        if(source.files()!=null && !source.files().isEmpty()) {
+            JsonNode signed=signedItem(receiptSnapshot,history.basis().itemId());
+            if(signed==null || !Objects.equals(numberOrNull(signed.path("versionId")),source.versionId())) return false;
+            return sameSignedImages(signed.path("confirmationImages"),source.files());
+        }
+        return imageValid(history.image(),null);
+    }
+    private JsonNode signedItem(String receiptSnapshot,long itemId) {
+        if(receiptSnapshot==null || receiptSnapshot.isBlank()) return null;
+        try {
+            JsonNode rows=json.readTree(receiptSnapshot);
+            if(!rows.isArray()) return null;
+            for(JsonNode row:rows) if(row.path("itemId").asLong()==itemId) return row;
+            return null;
+        } catch(com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("客户回签确认图快照损坏",e);
+        }
+    }
+    private boolean sameSignedImages(JsonNode images,List<OrderConfirmationImageService.FileView> sourceFiles) {
+        if(images==null || !images.isArray()) return false;
+        var signed=new HashSet<String>();
+        for(JsonNode image:images)
+            signed.add(numberOrNull(image.path("attachmentId"))+":"+image.path("sha256").asText("").toLowerCase());
+        var current=new HashSet<String>();
+        for(var file:sourceFiles)
+            current.add(file.attachmentId()+":"+Objects.toString(file.sha256(),"").toLowerCase());
+        return !signed.isEmpty() && signed.equals(current);
+    }
+    private Long numberOrNull(JsonNode value) {
+        if(value==null || value.isNull()) return null;
+        if(value.isNumber()) return value.asLong();
+        if(value.isTextual() && !value.asText().isBlank()) {
+            try { return Long.parseLong(value.asText().trim()); } catch(NumberFormatException ignored) { return null; }
+        }
+        return null;
     }
     private Record current(long order,long item,long id) {
         Record old=latest(order,item);expected(old,id);require(old!=null,"尚无确认结论");

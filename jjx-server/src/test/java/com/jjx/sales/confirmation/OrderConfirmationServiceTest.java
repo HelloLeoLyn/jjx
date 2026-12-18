@@ -37,6 +37,7 @@ class OrderConfirmationServiceTest {
         create("CREATE TABLE product_work_spec_item(id BIGINT PRIMARY KEY,spec_version_id BIGINT,resource_type VARCHAR(30),source_id BIGINT,snapshot_json LONGTEXT,content_hash VARCHAR(64),sort_order INT DEFAULT 0)");
         create("CREATE TABLE sys_attachment(id BIGINT PRIMARY KEY,sha256 VARCHAR(64),biz_type VARCHAR(50),biz_id BIGINT,upload_state VARCHAR(20),file_type VARCHAR(50),deleted INT DEFAULT 0,version VARCHAR(50))");
         create("CREATE TABLE sales_order_confirmation(id BIGINT AUTO_INCREMENT PRIMARY KEY,order_id BIGINT,order_item_id BIGINT,customer_id BIGINT,product_id BIGINT,stage VARCHAR(32),record_json LONGTEXT,create_by VARCHAR(64),create_time TIMESTAMP,update_by VARCHAR(64),update_time TIMESTAMP)");
+        create("CREATE TABLE sales_order_customer_receipt(id BIGINT AUTO_INCREMENT PRIMARY KEY,order_id BIGINT,confirmed_spec_versions LONGTEXT)");
         create("CREATE TABLE engineering_work_item(id BIGINT AUTO_INCREMENT PRIMARY KEY,item_type VARCHAR(16),status VARCHAR(16),product_id BIGINT,order_id BIGINT,order_item_id BIGINT,group_key VARCHAR(64),assignee_id BIGINT,assignee_name VARCHAR(64),assigned_by VARCHAR(64),assigned_time TIMESTAMP NULL,priority VARCHAR(16),expect_date DATE,spec_version_id BIGINT,confirmation_record_id BIGINT,basis_hash VARCHAR(64),customer_version VARCHAR(100),change_description VARCHAR(1000),history_record_id BIGINT,attachment_id BIGINT,urge_count INT DEFAULT 0,last_urge_time TIMESTAMP NULL,retry_count INT DEFAULT 0,last_error VARCHAR(500),last_retry_time TIMESTAMP NULL,close_reason VARCHAR(500),reopen_from_id BIGINT,complete_by VARCHAR(64),complete_time TIMESTAMP NULL,create_by VARCHAR(64),create_time TIMESTAMP,update_by VARCHAR(64),update_time TIMESTAMP,legacy_task_id BIGINT)");
         create("CREATE TABLE engineering_work_item_demand(id BIGINT AUTO_INCREMENT PRIMARY KEY,work_item_id BIGINT,order_id BIGINT,order_item_id BIGINT,confirmation_record_id BIGINT,spec_version_id BIGINT,basis_hash VARCHAR(64),customer_version VARCHAR(100),change_description VARCHAR(1000),expect_date DATE,status VARCHAR(16),reassess_result VARCHAR(32),close_reason VARCHAR(500),create_by VARCHAR(64),create_time TIMESTAMP,update_by VARCHAR(64),update_time TIMESTAMP,UNIQUE(work_item_id,order_item_id))");
         if(mysql) db.execute("ALTER TABLE sales_order_confirmation ADD image_attachment_id BIGINT GENERATED ALWAYS AS (CAST(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(record_json,'$.image.attachmentId')),'null') AS UNSIGNED)) STORED");
@@ -83,8 +84,13 @@ class OrderConfirmationServiceTest {
         assertEquals(Suggestion.FIRST_CONFIRMATION,assess(1,11).suggestion());
         assertNotNull(decide(1,11,Conclusion.NEW_DRAWING,null,0,""));
     }
-    @Test void draftSourceImageWithoutOrderImageIsNotReadyUntilRealOrderImageSaved() {
-        String sha = "d".repeat(64);
+    private String sourceSnapshot(String sha) {
+        return "[{\"itemId\":11,\"productId\":100,\"versionId\":20,\"versionNo\":\"V2.0\",\"versionStatus\":\"DRAFT\","
+                + "\"confirmationImages\":[{\"attachmentId\":60,\"fileName\":\"cfm.png\",\"documentType\":\"ENG_CFM\","
+                + "\"sha256\":\"" + sha + "\",\"version\":\"V2\"}]}]";
+    }
+
+    private void seedDraftSourceImage(String sha) {
         db.update("INSERT INTO product_work_spec_version(id,product_id,version_no,status,published_at) VALUES(20,100,'V2.0','DRAFT',NULL)");
         db.update("INSERT INTO sys_attachment(id,sha256,biz_type,biz_id,upload_state,file_type,deleted,version) "
                 + "VALUES(60,?,'work_spec',100,'BOUND','image/png',0,'V2')", sha);
@@ -93,43 +99,78 @@ class OrderConfirmationServiceTest {
                 "{\"engineeringRequirements\":\"red\",\"draftAttachments\":[{\"attachmentId\":60,"
                         + "\"documentType\":\"ENG_CFM\",\"displayName\":\"cfm.png\","
                         + "\"sha256\":\"" + sha + "\",\"sortOrder\":0}]}");
+        db.update("INSERT INTO sales_order_customer_receipt(order_id,confirmed_spec_versions) VALUES(1,?)",
+                sourceSnapshot(sha));
+    }
+
+    @Test void sourceEngCfmImageIsOrderConfirmationImageAndNullImageHistoryIsReusable() {
+        String sha = "d".repeat(64);
+        seedDraftSourceImage(sha);
         Assessment assessment = assess(1, 11);
         assertEquals(Suggestion.FIRST_CONFIRMATION, assessment.suggestion());
         assertEquals(20L, assessment.basis().specVersionId());
         Record record = decide(1, 11, Conclusion.NEW_DRAWING, null, 0, "");
-        assertNotNull(record);
         Line line = service.summary(1).lines().stream().filter(l -> l.itemId() == 11).findFirst().orElseThrow();
-        // dev-20261218-007：源 ENG_CFM 只供确认书，不能代替归属本明细的订单确认图。
-        assertEquals(Flow.WAITING_DRAWING, line.flow());
-        assertEquals(20L, line.assessment().basis().specVersionId());
-        assertThrows(BusinessException.class,
-                () -> tx.execute(s -> service.customerConfirmed(1, 11, record.id(), "客户确认")));
-        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM sales_order_confirmation WHERE order_id=1", Integer.class));
-        String orderSha = "e".repeat(64);
-        db.update("INSERT INTO sys_attachment(id,sha256,biz_type,biz_id,upload_state,file_type,deleted,version) "
-                + "VALUES(61,?,'order_confirmation_item',11,'BOUND','image/png',0,'V3')", orderSha);
-        Record ready = tx.execute(s -> service.confirmOrderImage(1, 11, record.id(), 61));
-        assertEquals(Stage.IMAGE_READY, ready.stage());
-        assertNotNull(ready.image());
-        assertEquals(Flow.READY, service.summary(1).lines().stream()
-                .filter(l -> l.itemId() == 11).findFirst().orElseThrow().flow());
-        Record confirmed = tx.execute(s -> service.customerConfirmed(1, 11, ready.id(), "客户确认"));
+        assertEquals(Flow.READY, line.flow());
+        Record confirmed = tx.execute(s -> service.customerConfirmed(1, 11, record.id(), "客户确认"));
         assertEquals(Stage.CUSTOMER_CONFIRMED, confirmed.stage());
-        assertNotNull(confirmed.image());
-        assertTrue(assess(2, 21).historyIds().contains(confirmed.id()));
+        assertTrue(confirmed.image() == null || confirmed.image().isNull());
+        Assessment reusable = assess(2, 21);
+        assertEquals(Suggestion.REUSABLE, reusable.suggestion());
+        assertTrue(reusable.historyIds().contains(confirmed.id()));
+        var history = (List<?>) service.history(2, 21, 1, 20).get("records");
+        assertFalse(history.isEmpty());
+        assertTrue((Boolean) ((Map<?, ?>) history.getFirst()).get("imageValid"));
+        Record reused = decide(2, 21, Conclusion.REUSE_HISTORY, confirmed.id(), 0, "");
+        assertEquals(Stage.IMAGE_READY, reused.stage());
+        assertTrue(reused.image() == null || reused.image().isNull());
+        assertEquals(Flow.READY, service.summary(2).flow());
     }
 
-    @Test void legacyConfirmedWithoutOrderImageCannotBeReused() throws Exception {
-        Record decision = decide(1, 11, Conclusion.NEW_DRAWING, null, 0, "");
-        String legacy = json.writeValueAsString(new Record(0, decision.basis(), Conclusion.NEW_DRAWING,
-                Stage.CUSTOMER_CONFIRMED, null, null, "旧记录", "legacy", null, null));
-        db.update("INSERT INTO sales_order_confirmation(order_id,order_item_id,customer_id,product_id,stage,"
-                + "record_json,create_by,create_time) VALUES(1,11,10,100,'CUSTOMER_CONFIRMED',?,'legacy',CURRENT_TIMESTAMP)",
-                legacy);
+    @Test void changedSourceEngCfmBlocksHistoryReuse() {
+        String sha = "d".repeat(64);
+        seedDraftSourceImage(sha);
+        Record record = decide(1, 11, Conclusion.NEW_DRAWING, null, 0, "");
+        Record confirmed = tx.execute(s -> service.customerConfirmed(1, 11, record.id(), "客户确认"));
+        db.update("UPDATE sys_attachment SET sha256=? WHERE id=60", "b".repeat(64));
         Assessment assessment = assess(2, 21);
         assertTrue(assessment.historyIds().isEmpty());
         assertEquals(Suggestion.ENGINEERING_CHANGED, assessment.suggestion());
-        assertTrue(assessment.reasons().contains("历史确认图已失效"));
+        assertThrows(BusinessException.class,
+                () -> decide(2, 21, Conclusion.REUSE_HISTORY, confirmed.id(), 0, ""));
+    }
+
+    @Test void changedSignedSnapshotBlocksSourceHistoryReuse() {
+        String sha = "d".repeat(64);
+        seedDraftSourceImage(sha);
+        Record record = decide(1, 11, Conclusion.NEW_DRAWING, null, 0, "");
+        Record confirmed = tx.execute(s -> service.customerConfirmed(1, 11, record.id(), "客户确认"));
+        db.update("UPDATE sales_order_customer_receipt SET confirmed_spec_versions=? WHERE order_id=1",
+                sourceSnapshot("f".repeat(64)));
+        Assessment assessment = assess(2, 21);
+        assertTrue(assessment.historyIds().isEmpty());
+        assertEquals(Suggestion.ENGINEERING_CHANGED, assessment.suggestion());
+        assertThrows(BusinessException.class,
+                () -> decide(2, 21, Conclusion.REUSE_HISTORY, confirmed.id(), 0, ""));
+    }
+
+    @Test void differentSourceVersionBlocksSourceHistoryReuse() {
+        String sha = "d".repeat(64);
+        seedDraftSourceImage(sha);
+        Record record = decide(1, 11, Conclusion.NEW_DRAWING, null, 0, "");
+        Record confirmed = tx.execute(s -> service.customerConfirmed(1, 11, record.id(), "客户确认"));
+        db.update("INSERT INTO product_work_spec_version(id,product_id,version_no,status,published_at) "
+                + "VALUES(21,100,'V2.1','DRAFT',NULL)");
+        db.update("INSERT INTO product_work_spec_item(id,spec_version_id,resource_type,snapshot_json) "
+                        + "VALUES(3,21,'SPEC_JSON',?)",
+                "{\"engineeringRequirements\":\"red\",\"draftAttachments\":[{\"attachmentId\":60,"
+                        + "\"documentType\":\"ENG_CFM\",\"displayName\":\"cfm.png\","
+                        + "\"sha256\":\"" + sha + "\",\"sortOrder\":0}]}");
+        Assessment assessment = assess(2, 21);
+        assertTrue(assessment.historyIds().isEmpty());
+        assertEquals(Suggestion.ENGINEERING_CHANGED, assessment.suggestion());
+        assertThrows(BusinessException.class,
+                () -> decide(2, 21, Conclusion.REUSE_HISTORY, confirmed.id(), 0, ""));
     }
 
     @Test void unchangedCustomerConfirmedImageIsReusable() {
