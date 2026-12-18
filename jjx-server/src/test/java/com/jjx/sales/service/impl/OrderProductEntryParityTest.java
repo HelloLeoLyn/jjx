@@ -96,7 +96,7 @@ class OrderProductEntryParityTest {
         field(productService, "productMapper", products);
         field(productService, "baseMapper", products);
         var customerMapper = mock(CustomerMapper.class);
-        var draftCustomer = new SalesCustomer(); draftCustomer.setCustomerId(1L); draftCustomer.setCustomerShortName("AA");
+        var draftCustomer = new SalesCustomer(); draftCustomer.setCustomerId(1L); draftCustomer.setCustomerShortName("AA"); draftCustomer.setCustomerName("客户1");
         when(customerMapper.selectById(1L)).thenReturn(draftCustomer);
         when(customerMapper.selectOne(any(Wrapper.class))).thenReturn(draftCustomer);
         when(products.selectList(any(Wrapper.class))).thenAnswer(c -> jdbc.query("SELECT payload FROM products",
@@ -148,6 +148,7 @@ class OrderProductEntryParityTest {
         field(target, "orderProductService", lines); field(target, "customerService", customers);
         field(target, "logSaveService", mock(LogSaveService.class));
         field(target, "changeRecorder", mock(OperLogChangeRecorder.class));
+        field(target, "asyncEventOutbox", mock(com.jjx.event.outbox.AsyncEventOutboxService.class));
         field(target, "bomService", boms); field(target, "routingService", routes);
         service = (IOrderService) proxy(target);
 
@@ -253,6 +254,7 @@ class OrderProductEntryParityTest {
         var p = read("products", product, Product.class);
         assertEquals(ProductEnums.Status.DEVELOPING.getValue(), p.getProductStatus());
         assertEquals("sales_order", p.getFromSource()); assertTrue(p.getSpecJson().contains("001"));
+        assertEquals("客户1", p.getCustomerName());
         var newLine = item(null, "AA-002-MEOO"); newLine.setSpecification("新规格");
         assertTrue(service.updateOrder(edit(id, newLine)));
         assertLinked(id, newLine.getProductId(), "AA-002-MEOO", "新产品", "新规格");
@@ -268,7 +270,8 @@ class OrderProductEntryParityTest {
         assertEquals(0, count("products")); assertEquals(0, count("orders"));
         line.setProductId(null); failLineSave = false;
         long id = service.insertOrder(add(line)); var saved = read("products", line.getProductId(), Product.class);
-        assertEquals(1L, saved.getCustomerId()); assertEquals(7, saved.getMinOrderQty()); assertEquals(10, saved.getLeadTime());
+        assertEquals(1L, saved.getCustomerId()); assertEquals("客户1", saved.getCustomerName());
+        assertEquals(7, saved.getMinOrderQty()); assertEquals(10, saved.getLeadTime());
         assertEquals("product remark", saved.getRemark()); assertEquals("AA-001-MEOO", saved.getProductCode());
         assertThrows(BusinessException.class, () -> service.updateOrder(edit(id, line)));
         assertEquals(1, count("products"));
@@ -288,6 +291,7 @@ class OrderProductEntryParityTest {
             assertEquals(row.getProductCode(), row.getProductName());
             var product = read("products", row.getProductId(), Product.class);
             assertEquals(row.getProductCode(), product.getProductCode());
+            assertEquals(1L, product.getCustomerId()); assertEquals("客户1", product.getCustomerName());
             assertFalse(product.getSpecJson().contains("099"));
         }
     }

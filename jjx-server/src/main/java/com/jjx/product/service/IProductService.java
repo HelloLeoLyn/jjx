@@ -114,6 +114,12 @@ public interface IProductService extends IService<Product> {
     String generateSerialNo(Long customerId);
 
     /**
+     * 自动建档/保存统一解析客户名称：按 customer_id 单表读客户档案；
+     * 客户不存在或档案缺少客户名称时抛出业务异常，禁止写入空名称（dev-20261218-013）。
+     */
+    String requireCustomerName(Long customerId);
+
+    /**
      * 样品询价/报价建档草稿产品（2026-08-08）：同编码已存在则复用，否则新建（状态=开发中1，标记来源）
      */
     Long ensureDraftProduct(String productCode, String productName, String unit, String source);

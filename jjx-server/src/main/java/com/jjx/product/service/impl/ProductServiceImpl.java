@@ -504,6 +504,10 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper,Product> imple
 
     @Override
     public boolean updateById(Product product) {
+        // 手工编辑/内部补档只给 customer_id 时同样补齐名称；已有名称不覆盖。
+        if (product.getCustomerId() != null && StringUtils.isBlank(product.getCustomerName())) {
+            product.setCustomerName(requireCustomerName(product.getCustomerId()));
+        }
         prepareIdentity(product);
         try {
             return super.updateById(product);
@@ -515,6 +519,10 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper,Product> imple
 
     @Override
     public Long addProduct(ProductDTO productDTO) {
+        // dev-20261218-013：产品以 customer_id 为准时，客户名称必须从客户档案取，禁止自动建档只写 ID。
+        if (productDTO.getCustomerId() != null) {
+            productDTO.setCustomerName(requireCustomerName(productDTO.getCustomerId()));
+        }
         // 产品编码由后端生成（dev-20260918）：客户简称(1-3)+流水号(3)+面板结构(2)+线路结构(2)
         fillProductCodeIfAbsent(productDTO);
         if (StringUtils.isBlank(productDTO.getProductName())) productDTO.setProductName(productDTO.getProductCode());
@@ -751,8 +759,30 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper,Product> imple
         var customer = salesCustomerMapper.selectOne(new LambdaQueryWrapper<com.jjx.sales.domain.entity.SalesCustomer>()
                 .eq(com.jjx.sales.domain.entity.SalesCustomer::getCustomerId, customerId).last("FOR UPDATE"));
         if (customer == null) throw new BusinessException("客户不存在");
+        if (StringUtils.isBlank(customer.getCustomerName())) {
+            throw new BusinessException("客户档案缺少客户名称，无法建立产品档案：" + customerId);
+        }
+        String customerName = customer.getCustomerName().trim();
+        for (ProductDTO draft : drafts) draft.setCustomerName(customerName);
         List<String> serials = orderSerials(customerId, drafts.stream().map(ProductDTO::getSerialNo).toList(), true);
         for (int i = 0; i < drafts.size(); i++) drafts.get(i).setSerialNo(serials.get(i));
+    }
+
+    /**
+     * 产品客户名唯一来源：按 customer_id 单表查客户档案（跨聚合仅单表读取，不 JOIN）。
+     * 客户不存在或档案缺名时明确失败，禁止把空名称写入产品。
+     */
+    @Override
+    public String requireCustomerName(Long customerId) {
+        if (customerId == null) return null;
+        com.jjx.sales.domain.entity.SalesCustomer customer = salesCustomerMapper.selectById(customerId);
+        if (customer == null) {
+            throw new BusinessException("客户不存在，无法建立产品档案：" + customerId);
+        }
+        if (StringUtils.isBlank(customer.getCustomerName())) {
+            throw new BusinessException("客户档案缺少客户名称，无法建立产品档案：" + customerId);
+        }
+        return customer.getCustomerName().trim();
     }
 
     /** 手填序号规范化：只允许 1~4 位数字，≤3 位补 0（9 → 009），4 位原样（1000）（dev-20260930-011） */
@@ -852,6 +882,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper,Product> imple
         if (productCode == null || productCode.isBlank()) return null;
         String code = ProductCodeGenerator.normalizeStructuredCode(productCode);
         if (code == null) throw new BusinessException("产品编码格式应为 客户简称-序号-结构4位");
+        String customerName = requireCustomerName(customerId);
         Product exist = productMapper.selectOne(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Product>()
                         .eq(Product::getProductCode, code).last("LIMIT 1"));
@@ -860,12 +891,23 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper,Product> imple
                     && !customerId.equals(exist.getCustomerId())) {
                 throw new BusinessException("产品编码[" + code + "]已属于其他客户");
             }
-            if (customerId != null && exist.getCustomerId() == null
-                    && ProductEnums.Status.DEVELOPING.getValue().equals(exist.getProductStatus())) {
+            boolean assignCustomer = customerId != null && exist.getCustomerId() == null
+                    && ProductEnums.Status.DEVELOPING.getValue().equals(exist.getProductStatus());
+            if (customerId != null && exist.getCustomerId() == null && !assignCustomer) {
+                throw new BusinessException("产品编码[" + code + "]已存在但未归属当前客户");
+            }
+            if (assignCustomer) {
                 Product customerUpdate = new Product();
                 customerUpdate.setProductId(exist.getProductId());
                 customerUpdate.setCustomerId(customerId);
+                customerUpdate.setCustomerName(customerName);
                 productMapper.updateById(customerUpdate);
+            } else if (customerId != null && StringUtils.isBlank(exist.getCustomerName())) {
+                // 幂等补写历史空名称；已有正确客户名不覆盖。
+                Product nameUpdate = new Product();
+                nameUpdate.setProductId(exist.getProductId());
+                nameUpdate.setCustomerName(customerName);
+                productMapper.updateById(nameUpdate);
             }
             // 已存在但缺编码参数：补写 spec_json（幂等，不覆盖已有规格）
             if (hasCodeParams(serialNo, panelType, panelFeature, circuitType, circuitFeature)
@@ -884,6 +926,7 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper,Product> imple
         p.setUnit(unit != null && !unit.isBlank() ? unit : "PCS");
         p.setFromSource(source);
         p.setCustomerId(customerId);
+        p.setCustomerName(customerName);
         if (hasCodeParams(serialNo, panelType, panelFeature, circuitType, circuitFeature)) {
             p.setSpecJson(buildCodeSpecJson(serialNo, panelType, panelFeature, circuitType, circuitFeature));
         }

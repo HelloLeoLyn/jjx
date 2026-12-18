@@ -3021,6 +3021,29 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
     }
 
     /**
+     * 样品转产兜底建档：产品明细缺档案时补建，必须同时写入并校验客户归属与名称（dev-20261218-013）。
+     */
+    private com.jjx.product.domain.entity.Product createTransferProduct(
+            com.jjx.sales.domain.vo.SalesOrderProductVO prod, SalesOrder sampleOrder) {
+        Long customerId = sampleOrder == null ? null : sampleOrder.getCustomerId();
+        if (customerId == null) throw new BusinessException("样品单缺少客户，无法建立产品档案");
+        String customerName = productService.requireCustomerName(customerId);
+        if (org.apache.commons.lang3.StringUtils.isBlank(customerName)) {
+            throw new BusinessException("客户档案缺少客户名称，无法建立产品档案：" + customerId);
+        }
+        com.jjx.product.domain.entity.Product np = new com.jjx.product.domain.entity.Product();
+        np.setProductCode(prod.getProductCode());
+        np.setProductName(prod.getProductName());
+        np.setProductStatus(2); // 待审核
+        np.setUnit(prod.getUnit());
+        np.setCustomerId(customerId);
+        np.setCustomerName(customerName.trim());
+        np.setCreateBy(SecurityUtils.getUsername());
+        productMapper.insert(np);
+        return np;
+    }
+
+    /**
      * 打样转标准-确认转移：接收前端编辑后的标准数据（工序映射+物料映射）
      * 生成新版本BOM/Routing，旧版本失效，回填打样单和产品表
      * 复用版本化逻辑（版本递增、parent/source关联），数据来源为前端传入
@@ -3168,13 +3191,7 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
                 // ===== ① 产品建档：无则建草稿（待审核），有则核对 =====
                 com.jjx.product.domain.entity.Product product = pid != null ? productMapper.selectById(pid) : null;
                 if (product == null) {
-                    com.jjx.product.domain.entity.Product np = new com.jjx.product.domain.entity.Product();
-                    np.setProductCode(prod.getProductCode());
-                    np.setProductName(prod.getProductName());
-                    np.setProductStatus(2); // 待审核
-                    np.setUnit(prod.getUnit());
-                    np.setCreateBy(SecurityUtils.getUsername());
-                    productMapper.insert(np);
+                    com.jjx.product.domain.entity.Product np = createTransferProduct(prod, sampleOrder);
                     pid = np.getProductId();
                     productAction = "CREATE";
                     details.add("产品[" + prod.getProductCode() + "]新建建档(待审核)");

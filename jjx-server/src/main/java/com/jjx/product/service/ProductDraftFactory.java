@@ -16,6 +16,7 @@ public final class ProductDraftFactory {
                                       String circuitType, String circuitFeature) {
         ProductDTO draft = new ProductDTO();
         draft.setCustomerId(customerId);
+        // 客户名称不在草稿阶段信任调用方：由产品保存入口按 customerId 从客户档案解析并校验（dev-20261218-013）。
         draft.setUnit(unit);
         draft.setSerialNo(serialNo);
         draft.setPanelType(panelType);
