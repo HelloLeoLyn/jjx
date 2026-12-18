@@ -124,7 +124,7 @@
       <section class="panel">
         <div class="panel-head">
           <h2 class="panel-title">用料提醒</h2>
-          <el-button link type="primary" @click="materialCalcVisible = true">用料计算</el-button>
+          <el-button link type="primary" @click="openMaterialCalculation">用料计算</el-button>
         </div>
         <el-skeleton v-if="loading" :rows="2" animated />
         <template v-else-if="precheck">
@@ -220,25 +220,6 @@
       </el-table>
     </el-dialog>
 
-    <el-dialog v-model="materialCalcVisible" title="用料计算" width="720px" append-to-body>
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        title="提交生产阶段只做用料提醒；预占和最终生产数量由后续「工单用料计算」/生产工单开始执行决定。"
-      />
-      <p class="hint">当前可用的用料提醒如下，正式计算页面后续接入。</p>
-      <div v-if="warnings.length" class="check-list">
-        <div v-for="item in warnings" :key="`calc-${item.code}`" class="check-row">
-          <el-tag :type="item.passed ? 'success' : 'warning'" size="small">
-            {{ item.passed ? '正常' : '提醒' }}
-          </el-tag>
-          <span class="check-label">{{ item.label }}</span>
-          <span class="check-message">{{ item.message }}</span>
-        </div>
-      </div>
-      <div v-else class="placeholder">预检未返回用料提醒项。</div>
-    </el-dialog>
   </div>
 </template>
 
@@ -258,7 +239,6 @@ const precheck = ref<PlanPrecheck | null>(null)
 const orderError = ref('')
 const precheckError = ref('')
 const specCheckVisible = ref(false)
-const materialCalcVisible = ref(false)
 let loadSeq = 0
 
 const orderId = computed<number | null>(() => {
@@ -323,6 +303,14 @@ const semiEmptyText = computed(() => {
   if (semiErrors.value.length) return '制造需求试算未完成，暂不能给出半成品项目组合。'
   return '本次预检未返回半成品项目组合（semiRows 为空）：可能本订单产品没有可抵扣的机种+项目集合半成品库存，或该数据尚未接入；页面不虚构数据。'
 })
+
+function openMaterialCalculation() {
+  if (orderId.value === null) return
+  router.push({
+    path: '/production-material/calculation',
+    query: { sourceType: 'salesOrder', orderId: String(orderId.value) },
+  })
+}
 
 function fmtDate(value?: string | null): string {
   if (!value) return '-'
