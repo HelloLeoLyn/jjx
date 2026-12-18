@@ -351,7 +351,7 @@ defineOptions({
   name: 'SalesOrder',
 })
 
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, ElLoading } from 'element-plus'
 
@@ -874,6 +874,17 @@ const handleSubmitProduction = (row: any) => {
   submitProductionOrderId.value = Number(row.orderId)
   submitProductionVisible.value = true
 }
+
+function restoreProductionSubmit(): void {
+  if (route.path !== '/sales/order' || submitProductionVisible.value) return
+  const orderId = Number(route.query.resumeSubmitProduction)
+  if (!Number.isInteger(orderId) || orderId <= 0) return
+  submitProductionOrderId.value = orderId
+  submitProductionVisible.value = true
+  const { resumeSubmitProduction, ...query } = route.query
+  void router.replace({ path: route.path, query })
+}
+watch(() => [route.path, route.query.resumeSubmitProduction], restoreProductionSubmit, { immediate: true })
 
 const handleSubmitProductionSuccess = async () => {
   await getList()

@@ -40,6 +40,9 @@
           conditions-title="提交条件"
           materials-title="材料准备"
           :show-ink="showInk"
+          :show-material-calculation="hasPermi('sales:order:view')"
+          :material-calculation-disabled="loading || submitting || materialLoading || materialNavigating"
+          @material-calculation="openMaterialCalculation"
         />
         <div v-if="confirmationIssues.length" class="submit-version-confirm">
           <el-alert type="warning" :closable="false" show-icon title="规范版本需核对">
@@ -79,11 +82,30 @@
       </el-button>
     </template>
   </el-dialog>
+  <el-dialog v-model="materialPickerVisible" title="选择计算用料的订单产品" width="min(760px, 94vw)" append-to-body>
+    <p class="material-picker-hint">各产品按本订单对应明细的数量单独计算。</p>
+    <el-table :data="materialItems" row-key="id" size="small" border>
+      <el-table-column prop="productCode" label="产品编码" min-width="150" />
+      <el-table-column prop="productName" label="产品名称" min-width="150" />
+      <el-table-column prop="quantity" label="订单行数量" width="110" />
+      <el-table-column prop="unitDesc" label="单位" width="70" />
+      <el-table-column label="操作" width="110">
+        <template #default="{ row }">
+          <el-button link type="primary" :disabled="materialNavigating" @click="navigateToMaterialCalculation(row)">计算用料</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+    <template #footer><el-button @click="materialPickerVisible = false">取消</el-button></template>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useRoute, useRouter } from 'vue-router'
+import { hasPermi } from '@/directives'
+import { orderApi } from '@/api/sales/order'
+import type { SalesOrderProductVO } from '@/types/sales/order'
 import PlanConversionChecks from '@/views/production/order/components/PlanConversionChecks.vue'
 import { orderStatusApi, type PlanVersionIssue, type ProductionSubmitPrecheck } from '@/api/sales/orderStatus'
 import type { PlanConvertPrecheck } from '@/types/production/order'
@@ -108,6 +130,14 @@ const error = ref('')
 const precheck = ref<ProductionSubmitPrecheck | null>(null)
 const versionConfirmed = ref(false)
 let loadGeneration = 0
+const route = useRoute()
+const router = useRouter()
+const materialLoading = ref(false)
+const materialNavigating = ref(false)
+const materialPickerVisible = ref(false)
+const materialItems = ref<SalesOrderProductVO[]>([])
+const materialDeliveryDate = ref<string | null>(null)
+let materialGeneration = 0
 
 const confirmationIssues = computed<PlanVersionIssue[]>(() =>
   (precheck.value?.issues || []).filter((issue) => issue.kind !== 'NO_PUBLISHED'),
@@ -143,6 +173,8 @@ const canSubmit = computed(
     !precheck.value.blocked &&
     !loading.value &&
     !submitting.value &&
+    !materialLoading.value &&
+    !materialNavigating.value &&
     (!confirmationIssues.value.length || versionConfirmed.value),
 )
 
@@ -179,6 +211,57 @@ async function load(): Promise<void> {
   }
 }
 
+async function openMaterialCalculation(): Promise<void> {
+  if (!props.visible || !props.orderId || !precheck.value || loading.value || submitting.value
+      || materialLoading.value || materialNavigating.value || !hasPermi('sales:order:view')) return
+  const orderId = props.orderId
+  const generation = ++materialGeneration
+  materialLoading.value = true
+  materialItems.value = []
+  try {
+    const response = await orderApi.getOrder(orderId)
+    if (generation !== materialGeneration || !props.visible || props.orderId !== orderId) return
+    const order = response.data
+    if (!order || String(order.orderId) !== String(orderId)) throw new Error('订单明细读取失败，请重试')
+    const items = order.items || []
+    if (!items.length || items.some(item => !item.id || (item.orderId != null && String(item.orderId) !== String(orderId))))
+      throw new Error('订单无有效产品明细，无法计算用料')
+    materialItems.value = items
+    materialDeliveryDate.value = order.deliveryDate ? String(order.deliveryDate).slice(0, 10) : null
+    if (items.length === 1) await navigateToMaterialCalculation(items[0])
+    else materialPickerVisible.value = true
+  } catch (e: any) {
+    if (generation === materialGeneration) ElMessage.error(e?.msg || e?.message || '订单产品读取失败，请重试')
+  } finally {
+    if (generation === materialGeneration) materialLoading.value = false
+  }
+}
+
+async function navigateToMaterialCalculation(item: SalesOrderProductVO): Promise<void> {
+  if (!props.visible || !props.orderId || materialNavigating.value || submitting.value
+      || !hasPermi('sales:order:view') || !materialItems.value.some(row => String(row.id) === String(item.id))) return
+  const orderId = String(props.orderId)
+  const returnQuery = { ...route.query }
+  materialNavigating.value = true
+  try {
+    // 来源历史记录携带订单ID，浏览器后退/计算页返回都能重新打开原提交弹窗。
+    await router.replace({ path: '/sales/order', query: { ...returnQuery, resumeSubmitProduction: orderId } })
+    materialPickerVisible.value = false
+    dialogVisible.value = false
+    const failure = await router.push({ path: '/production-material/calculation', query: {
+      sourceType: 'salesOrder', orderId, itemId: String(item.id),
+      ...(materialDeliveryDate.value ? { demandDate: materialDeliveryDate.value } : {}),
+    } })
+    if (failure) throw new Error('未能打开用料计算，请重试')
+  } catch (e: any) {
+    dialogVisible.value = true
+    void router.replace({ path: '/sales/order', query: returnQuery })
+    ElMessage.error(e?.message || '无法打开用料计算，请重试')
+  } finally {
+    materialNavigating.value = false
+  }
+}
+
 async function handleSubmit(): Promise<void> {
   if (!canSubmit.value || !props.orderId || !precheck.value) return
   submitting.value = true
@@ -207,8 +290,13 @@ async function handleSubmit(): Promise<void> {
 watch(
   () => [props.visible, props.orderId] as const,
   ([visible]) => {
+    materialGeneration++
+    materialLoading.value = false
+    materialPickerVisible.value = false
+    materialItems.value = []
     if (visible) void load()
     else {
+      loadGeneration++
       precheck.value = null
       error.value = ''
       versionConfirmed.value = false
@@ -219,6 +307,11 @@ watch(
 </script>
 
 <style scoped>
+.material-picker-hint {
+  margin: 0 0 12px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
 .submit-production-body {
   min-height: 180px;
 }

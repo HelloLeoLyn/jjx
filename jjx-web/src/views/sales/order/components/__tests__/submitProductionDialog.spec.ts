@@ -15,14 +15,24 @@ vi.mock('element-plus/es/components/overlay/style/css', () => ({}))
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import SubmitProductionDialog from '../SubmitProductionDialog.vue'
 import { orderStatusApi } from '@/api/sales/orderStatus'
 
 const api = vi.hoisted(() => ({
   precheckSubmitProduction: vi.fn(),
   submitProduction: vi.fn(),
+  getOrder: vi.fn(),
+  permission: vi.fn(),
+  error: vi.fn(),
 }))
 vi.mock('@/api/sales/orderStatus', () => ({ orderStatusApi: api }))
+vi.mock('@/api/sales/order', () => ({ orderApi: { getOrder: api.getOrder } }))
+vi.mock('@/directives', () => ({ hasPermi: api.permission }))
+vi.mock('element-plus', async (original) => ({
+  ...(await original<typeof import('element-plus')>()),
+  ElMessage: { error: api.error, success: vi.fn() },
+}))
 
 class ResizeObserverStub {
   observe() {}
@@ -33,6 +43,9 @@ vi.stubGlobal('ResizeObserver', ResizeObserverStub)
 
 const wrappers: any[] = []
 beforeEach(() => {
+  api.permission.mockReturnValue(true)
+  api.getOrder.mockResolvedValue({ data: { orderId: 9, deliveryDate: '2026-12-20',
+    items: [{ id: 81, orderId: 9, productId: 100, productCode: 'P-1', productName: '产品一', quantity: 10, unitDesc: 'PCS' }] } })
   orderStatusApi.submitProduction.mockResolvedValue({
     data: { orderId: 9, orderNo: 'SO9', planCount: 1, alreadySubmitted: false },
   })
@@ -81,10 +94,16 @@ const basePrecheck = (overrides: Record<string, any> = {}) => ({
 })
 
 async function mountDialog() {
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/sales/order', component: { template: '<div />' } },
+    { path: '/production-material/calculation', component: { template: '<div />' } },
+  ] })
+  await router.push('/sales/order')
+  await router.isReady()
   const wrapper = mount(SubmitProductionDialog, {
     attachTo: document.body,
-    props: { visible: true, orderId: 9 },
-    global: { directives: { loading: () => {} } },
+    props: { visible: true, orderId: 9, 'onUpdate:visible': (visible: boolean) => { void wrapper.setProps({ visible }) } },
+    global: { plugins: [router], directives: { loading: () => {} } },
   })
   wrappers.push(wrapper)
   await flushPromises()
@@ -198,4 +217,72 @@ describe('提交生产结构化弹窗', () => {
     await flushPromises()
     expect(orderStatusApi.submitProduction).toHaveBeenCalledWith(9, true)
   })
+  it('材料准备右侧入口按真实单行ID进入销售用料页，来源历史可返回同一提交弹窗', async () => {
+    api.precheckSubmitProduction.mockResolvedValue({ data: basePrecheck() })
+    const wrapper = await mountDialog()
+    const button = document.body.querySelector('.materials-heading button') as HTMLButtonElement
+    expect(button.textContent).toContain('用料计算')
+    button.click()
+    await flushPromises()
+    const router = wrapper.vm.$router
+    expect(router.currentRoute.value.path).toBe('/production-material/calculation')
+    expect(router.currentRoute.value.query).toEqual({ sourceType: 'salesOrder', orderId: '9', itemId: '81', demandDate: '2026-12-20' })
+    expect(api.submitProduction).not.toHaveBeenCalled()
+    expect(wrapper.emitted('update:visible')).toContainEqual([false])
+    router.back()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/sales/order')
+    expect(router.currentRoute.value.query.resumeSubmitProduction).toBe('9')
+  })
+
+  it('同产品多订单行必须先选行，按明细ID进入而不是产品ID', async () => {
+    api.precheckSubmitProduction.mockResolvedValue({ data: basePrecheck() })
+    api.getOrder.mockResolvedValue({ data: { orderId: 9, items: [
+      { id: 81, orderId: 9, productId: 100, productCode: 'P-1', productName: '产品一', quantity: 10 },
+      { id: 82, orderId: 9, productId: 100, productCode: 'P-1', productName: '产品一', quantity: 20 },
+    ] } })
+    const wrapper = await mountDialog()
+    ;(document.body.querySelector('.materials-heading button') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(wrapper.vm.$router.currentRoute.value.path).toBe('/sales/order')
+    expect(document.body.textContent).toContain('选择计算用料的订单产品')
+    const buttons = Array.from(document.body.querySelectorAll('button')).filter(button => button.textContent?.trim() === '计算用料')
+    expect(buttons).toHaveLength(2)
+    buttons[1].click()
+    await flushPromises()
+    expect(wrapper.vm.$router.currentRoute.value.query.itemId).toBe('82')
+    expect(wrapper.vm.$router.currentRoute.value.query.itemId).not.toBe('100')
+    expect(api.submitProduction).not.toHaveBeenCalled()
+  })
+
+  it('空明细、查询失败和无权限不会跳转或触发提交', async () => {
+    api.precheckSubmitProduction.mockResolvedValue({ data: basePrecheck() })
+    const wrapper = await mountDialog()
+    api.getOrder.mockResolvedValueOnce({ data: { orderId: 9, items: [] } })
+    await (wrapper.vm as any).openMaterialCalculation()
+    expect(api.error).toHaveBeenCalledWith('订单无有效产品明细，无法计算用料')
+    api.getOrder.mockRejectedValueOnce(new Error('读取失败'))
+    await (wrapper.vm as any).openMaterialCalculation()
+    expect(api.error).toHaveBeenCalledWith('读取失败')
+    api.permission.mockReturnValue(false)
+    api.getOrder.mockClear()
+    await (wrapper.vm as any).openMaterialCalculation()
+    expect(api.getOrder).not.toHaveBeenCalled()
+    expect(wrapper.vm.$router.currentRoute.value.path).toBe('/sales/order')
+    expect(api.submitProduction).not.toHaveBeenCalled()
+  })
+
+  it('返回重新打开时重读预检，旧规范确认不得沿用', async () => {
+    api.precheckSubmitProduction.mockResolvedValue({ data: basePrecheck({ issues: [{ kind: 'UNPUBLISHED_NEWER', productId: 1 }] }) })
+    const wrapper = await mountDialog()
+    const vm = wrapper.vm as any
+    vm.versionConfirmed = true
+    await wrapper.setProps({ visible: false })
+    await wrapper.setProps({ visible: true })
+    await flushPromises()
+    expect(api.precheckSubmitProduction).toHaveBeenCalledTimes(2)
+    expect(vm.versionConfirmed).toBe(false)
+  })
+
 })
