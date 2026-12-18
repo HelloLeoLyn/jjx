@@ -1,5 +1,6 @@
 package com.jjx.production.service.impl;
 
+import com.jjx.production.domain.dto.RequirementPreviewRequest;
 import com.jjx.production.domain.vo.RequirementSummaryVO;
 import com.jjx.production.domain.vo.SemiCoverageRowVO;
 import org.junit.jupiter.api.BeforeEach;
@@ -7,6 +8,7 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -101,6 +103,50 @@ class SemiFinishedProjectCoverageTest extends AbstractManufacturingRequirementTe
         eq("3", summary.getSemiCoverage().get(0).getAllocatedQty());
         org.junit.jupiter.api.Assertions.assertTrue(summary.getLines().stream()
                 .allMatch(l -> l.getLossAppliedQtyApprox() == null || l.getLossAppliedQtyApprox().signum() == 0));
+    }
+
+    @Test
+    void manualSemiSelectionLimitsOnlyChosenSubsetsAndRemainingMaterials() {
+        rootLine(101L, 100L, 17L, "1");
+        rootLine(102L, 200L, 20L, "1");
+        rootLine(103L, 300L, 19L, "1");
+        RequirementPreviewRequest request = new RequirementPreviewRequest();
+        request.setProductId(1L);
+        request.setQuantity(new BigDecimal("250"));
+        request.setDemandDate(DEMAND_DATE);
+        request.setSemiConsume(Map.of(2017L, new BigDecimal("10"), 2014L, new BigDecimal("20")));
+        RequirementSummaryVO summary = service.preview(request);
+
+        eq("30", summary.getSemiCoveredQuantity());
+        assertEquals(0, new BigDecimal("10").compareTo(summary.getSemiCoverage().stream()
+                .filter(row -> "SFG-P1-101-103-104".equals(row.getMaterialCode()))
+                .findFirst().orElseThrow().getAllocatedQty()));
+        assertEquals(0, new BigDecimal("20").compareTo(summary.getSemiCoverage().stream()
+                .filter(row -> "SFG-P1-101".equals(row.getMaterialCode()))
+                .findFirst().orElseThrow().getAllocatedQty()));
+        assertEquals("220/1", line(summary, 100L).getLossAppliedQtyExact());
+    }
+
+    @Test
+    void manualFinishedConsumptionChangesRemainingProductionQuantity() {
+        rootLine(101L, 100L, 17L, "1");
+        rootLine(102L, 200L, 20L, "1");
+        rootLine(103L, 300L, 19L, "1");
+        db.update("INSERT INTO inventory_item(inventory_item_id,item_type,source_id,unit,status,safe_stock) "
+                + "VALUES(1001,'PRODUCT',1,'PCS',1,0)");
+        db.update("INSERT INTO inventory_stock_item(item_id,inventory_item_id,material_id,warehouse_id,"
+                + "location_id,batch_no,quantity,reserved_quantity,status) "
+                + "VALUES(1001,1001,NULL,1,1,'FG',100,0,1)");
+        RequirementPreviewRequest request = new RequirementPreviewRequest();
+        request.setProductId(1L);
+        request.setQuantity(new BigDecimal("250"));
+        request.setDemandDate(DEMAND_DATE);
+        request.setFinishedConsume(new BigDecimal("30"));
+        RequirementSummaryVO summary = service.preview(request);
+
+        eq("30", summary.getProductRequirement().getAllocatedStock());
+        eq("220", summary.getProductRequirement().getProductionQtyApprox());
+        eq("220", summary.getSemiCoveredQuantity());
     }
 
     @Test

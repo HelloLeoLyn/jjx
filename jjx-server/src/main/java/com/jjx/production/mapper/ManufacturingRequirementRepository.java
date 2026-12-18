@@ -23,6 +23,9 @@ public interface ManufacturingRequirementRepository {
     Request lockRequest(Long id);
     @Select("SELECT * FROM manufacturing_requirement WHERE id=#{id}")
     Request request(Long id);
+    @Select("SELECT * FROM manufacturing_requirement WHERE input_snapshot LIKE CONCAT('%\"sourceKey\":\"', #{sourceKey}, '\"%') " +
+            "AND status IN ('SAVED','CONFIRMED') ORDER BY id DESC LIMIT 1")
+    Request latestSourcePlan(@Param("sourceKey") String sourceKey);
     @Select("SELECT * FROM manufacturing_requirement ORDER BY id DESC LIMIT 100")
     List<Request> recent();
     @Update("UPDATE manufacturing_requirement SET bom_id=#{bomId},status=#{status},result_snapshot=#{resultSnapshot},reason=#{reason},update_by=#{updateBy},update_time=CURRENT_TIMESTAMP WHERE id=#{id}")
@@ -59,4 +62,13 @@ public interface ManufacturingRequirementRepository {
             "VALUES(#{requirementId},#{nodeKey},#{documentType},#{documentId},#{documentNo},#{quantity},#{unit},#{actionKey},#{requestHash},#{createBy})")
     @Options(useGeneratedKeys=true,keyProperty="id")
     int insertExecution(Execution row);
+    @Select("SELECT * FROM manufacturing_requirement_execution WHERE action_key=#{actionKey}")
+    Execution executionByAction(@Param("actionKey") String actionKey);
+    @Select("SELECT COUNT(*) FROM manufacturing_requirement_execution WHERE document_type='PRODUCTION' AND document_id=#{workOrderId}")
+    int countProductionExecutions(@Param("workOrderId") Long workOrderId);
+    @Update("UPDATE manufacturing_requirement_execution SET requirement_id=#{requirementId},node_key=#{nodeKey}," +
+            "document_no=#{documentNo},quantity=#{quantity},unit=#{unit},request_hash=#{requestHash} WHERE action_key=#{actionKey}")
+    int updatePlanExecution(@Param("actionKey") String actionKey,@Param("requirementId") Long requirementId,
+            @Param("nodeKey") String nodeKey,@Param("documentNo") String documentNo,
+            @Param("quantity") BigDecimal quantity,@Param("unit") String unit,@Param("requestHash") String requestHash);
 }

@@ -43,6 +43,11 @@ public class ManufacturingRequirementAllocationService {
     public void reserve(Request request, RequirementSummaryVO summary) {
         var product=summary.getProductRequirement();
         if(product!=null) reserveFrom(request,"FULFILLMENT",product.getAllocatedStock(),SupplyType.STOCK,product.getSupplies(),new HashMap<>());
+        for(var semi:summary.getSemiCoverage()) {
+            if(semi==null||semi.getAllocatedQty()==null||semi.getAllocatedQty().signum()<=0)continue;
+            reserveFrom(request,"SEMI:"+semi.getMaterialId(),semi.getAllocatedQty(),SupplyType.STOCK,
+                    semi.getSupplies()==null?List.of():semi.getSupplies(),new HashMap<>());
+        }
         for(var line:summary.getLines()) {
             Map<String,BigDecimal> used=new HashMap<>();
             for(var source:line.getSources()) {

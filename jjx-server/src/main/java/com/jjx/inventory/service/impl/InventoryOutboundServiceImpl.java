@@ -1153,6 +1153,11 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
         if (bomItems.isEmpty()) {
             throw new BusinessException("BOM[" + bom.getBomCode() + "]无明细，无法领料");
         }
+        // 用料计算方案：成品/半成品抵扣后的剩余生产数量由调用方传入；旧领料预览仍按工单原数量。
+        if (!supplementPreview) {
+            Map<Long, BigDecimal> pickedMap = sumPickedCoverageByBomItem(prodOrder.getOrderId(), bomItems);
+            return buildPreviewRows(bom, bomItems, prodOrder.getPlannedQuantity(), pickedMap, includeMfg, groupBy);
+        }
         requireStockPickableItems(bomItems);
         var demandsByItem = stockDemandsByItem(bomItems, prodOrder.getPlannedQuantity());
         // 4. 可用量预计算
@@ -1289,6 +1294,140 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
         if (groupBy != null && "GROUP".equalsIgnoreCase(groupBy)) {
             return groupPreviewRowsByProcess(rows);
         }
+        return rows;
+    }
+
+    /**
+     * 按指定 BOM 与产出数量生成料件层默认需求行（同一套领料预览规则）。
+     * 供用料计算方案在成品/半成品抵扣后复用，不改变旧工单领料预览的已领扣减口径。
+     */
+    @Override
+    public List<Map<String, Object>> previewMaterialRows(Long bomId, BigDecimal outputQuantity, boolean includeMfg) {
+        if (bomId == null) throw new BusinessException("未绑定有效BOM，无法计算用料");
+        if (outputQuantity == null || outputQuantity.signum() <= 0) return List.of();
+        com.jjx.engineering.domain.entity.EngineeringBom bom = engineeringBomMapper.selectById(bomId);
+        if (bom == null) throw new BusinessException("BOM不存在：" + bomId);
+        List<com.jjx.engineering.domain.entity.EngineeringBomItem> bomItems = productBomItemMapper.selectList(
+                new LambdaQueryWrapper<com.jjx.engineering.domain.entity.EngineeringBomItem>()
+                        .eq(com.jjx.engineering.domain.entity.EngineeringBomItem::getBomId, bomId));
+        if (bomItems.isEmpty()) throw new BusinessException("BOM[" + bom.getBomCode() + "]无明细");
+        requireStockPickableItems(bomItems);
+        return buildPreviewRows(bom, bomItems, outputQuantity, Map.of(), includeMfg, null);
+    }
+
+    /** 正常领料预览与用料方案共用的行生成规则；不处理补产专用分支。 */
+    private List<Map<String, Object>> buildPreviewRows(
+            com.jjx.engineering.domain.entity.EngineeringBom bom,
+            List<com.jjx.engineering.domain.entity.EngineeringBomItem> bomItems,
+            BigDecimal outputQuantity, Map<Long, BigDecimal> pickedMap,
+            boolean includeMfg, String groupBy) {
+        requireStockPickableItems(bomItems);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        var demandsByItem = stockDemandsByItem(bomItems, outputQuantity);
+        Map<Long, BigDecimal> availableMap = new HashMap<>();
+        for (var bomItem : bomItems) {
+            if (!isStockPickable(bomItem)) continue;
+            BigDecimal available = BigDecimal.ZERO;
+            try {
+                for (InventoryStockItem si : stockItemMapper.selectFIFOAvailable(bomItem.getMaterialId())) {
+                    available = available.add(si.getQuantity().subtract(si.getReservedQuantity()));
+                }
+            } catch (Exception e) {
+                log.warn("领料预检查询库存失败: materialId={}, err={}", bomItem.getMaterialId(), e.getMessage());
+            }
+            availableMap.put(bomItem.getMaterialId(), available);
+        }
+        for (var bomItem : bomItems) {
+            if (!isStockPickable(bomItem)) continue;
+            BigDecimal demand = demandsByItem.getOrDefault(bomItem, BigDecimal.ZERO);
+            BigDecimal picked = pickedMap.getOrDefault(bomItem.getItemId(), BigDecimal.ZERO);
+            BigDecimal remaining = demand.subtract(picked);
+            if (remaining.compareTo(BigDecimal.ZERO) < 0) remaining = BigDecimal.ZERO;
+            if (remaining.compareTo(BigDecimal.ZERO) <= 0) continue;
+            BigDecimal qtyNeeded = remaining;
+            BigDecimal available = availableMap.getOrDefault(bomItem.getMaterialId(), BigDecimal.ZERO);
+            BigDecimal qtyPick = qtyNeeded.min(available);
+            boolean insufficient = qtyPick.compareTo(qtyNeeded) < 0;
+            availableMap.put(bomItem.getMaterialId(), available.subtract(qtyPick));
+            Map<String, Object> row = new java.util.LinkedHashMap<>();
+            row.put("materialId", bomItem.getMaterialId());
+            row.put("bomItemId", bomItem.getItemId());
+            row.put("materialCode", bomItem.getMaterialCode());
+            row.put("materialName", bomItem.getMaterialName());
+            row.put("processId", bomItem.getProcessId());
+            row.put("processName", bomItem.getProcessName());
+            row.put("specification", bomItem.getSpecification() != null ? bomItem.getSpecification() : "");
+            row.put("unit", materialMapper.selectById(bomItem.getMaterialId()).getUnit());
+            row.put("bomUnit", bomItem.getUnit());
+            row.put("baseQty", bomItem.getBaseQty());
+            row.put("moduleQty", bomItem.getModuleQty());
+            row.put("lossRate", bomItem.getLossRate() != null ? bomItem.getLossRate() : 0);
+            row.put("demand", demand);
+            row.put("picked", picked);
+            row.put("qtyNeeded", qtyNeeded);
+            row.put("available", available);
+            row.put("qtyPick", qtyPick);
+            row.put("substitute", false);
+            row.put("substituteOf", "");
+            row.put("insufficient", insufficient);
+            String rowKey = bom.getBomId() + ":" + bomItem.getItemId();
+            row.put("rowKey", rowKey);
+            row.put("level", 1);
+            row.put("parentRowKey", null);
+            row.put("rowType", "PRODUCT_BOM");
+            rows.add(row);
+            if (includeMfg && (groupBy == null || "FLAT".equalsIgnoreCase(groupBy))
+                    && insufficient && "make".equals(bomItem.getSourceType()) && bomItem.getSubBomId() != null) {
+                appendMfgRows(rows, bomItem, qtyNeeded.subtract(qtyPick), String.valueOf(rowKey), 1,
+                        new java.util.HashSet<>());
+            }
+            if (insufficient && bomItem.getSubstituteJson() != null && !bomItem.getSubstituteJson().isEmpty()
+                    && !"[]".equals(bomItem.getSubstituteJson())) {
+                try {
+                    List<Map<String, Object>> subs = new com.fasterxml.jackson.databind.ObjectMapper()
+                            .readValue(bomItem.getSubstituteJson(),
+                                    new com.fasterxml.jackson.core.type.TypeReference<List<Map<String, Object>>>() {});
+                    BigDecimal shortage = qtyNeeded.subtract(qtyPick);
+                    for (Map<String, Object> sub : subs) {
+                        Object subId = sub.get("materialId");
+                        if (subId == null) continue;
+                        Long subMaterialId = Long.valueOf(subId.toString());
+                        BigDecimal ratio = sub.get("ratio") != null
+                                ? new BigDecimal(sub.get("ratio").toString()) : BigDecimal.ONE;
+                        var substitute = materialMapper.selectById(subMaterialId);
+                        if (substitute == null || substitute.getUnit() == null)
+                            throw new BusinessException("替代料库存档案/单位缺失");
+                        if (ratio.signum() <= 0) throw new BusinessException("替代料换算比例必须大于0");
+                        BigDecimal subNeed = com.jjx.production.domain.model.BomConsumptionCalculator.roundStock(
+                                com.jjx.production.domain.model.ExactQuantity.fromDecimal(shortage).multiply(
+                                        com.jjx.production.domain.model.ExactQuantity.fromDecimal(ratio)),
+                                substitute.getUnit());
+                        BigDecimal subAvail = fifoAvailable(subMaterialId);
+                        if (subAvail.compareTo(BigDecimal.ZERO) > 0) {
+                            Map<String, Object> subRow = new java.util.LinkedHashMap<>();
+                            subRow.put("materialId", subMaterialId);
+                            subRow.put("bomItemId", bomItem.getItemId());
+                            subRow.put("materialCode", substitute.getMaterialCode());
+                            subRow.put("materialName", substitute.getMaterialName());
+                            subRow.put("specification", substitute.getSpecification() != null
+                                    ? substitute.getSpecification() : "");
+                            subRow.put("unit", substitute.getUnit());
+                            subRow.put("qtyNeeded", subNeed);
+                            subRow.put("available", subAvail);
+                            subRow.put("qtyPick", subNeed.min(subAvail));
+                            subRow.put("substitute", true);
+                            subRow.put("substituteOf", bomItem.getMaterialCode());
+                            subRow.put("insufficient", subNeed.compareTo(subAvail) > 0);
+                            rows.add(subRow);
+                            break;
+                        }
+                    }
+                } catch (Exception e) {
+                    log.warn("替代料预览解析失败: {}", e.getMessage());
+                }
+            }
+        }
+        if (groupBy != null && "GROUP".equalsIgnoreCase(groupBy)) return groupPreviewRowsByProcess(rows);
         return rows;
     }
 

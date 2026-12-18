@@ -32,4 +32,6 @@ public class SemiCoverageRowVO {
     private BigDecimal allocatedQty;
     @Schema(description = "本组合抵扣后剩余缺口")
     private BigDecimal gapQty;
+    /** 可核对的库存批次候选（预占时复用同一库存批次身份）。 */
+    private List<com.jjx.production.domain.vo.RequirementSupplyVO> supplies = new ArrayList<>();
 }

@@ -10,9 +10,12 @@ import com.jjx.production.domain.vo.ProductRequirementVO;
 import com.jjx.production.domain.vo.RequirementNodeVO;
 import com.jjx.production.domain.vo.RequirementSummaryVO;
 import com.jjx.production.domain.vo.SemiCoverageRowVO;
+import com.jjx.production.domain.vo.RequirementSupplyVO;
+import com.jjx.production.enums.ManufacturingRequirementEnums.SupplyType;
 import com.jjx.production.mapper.ManufacturingSupplySnapshotMapper.SemiMaterialRow;
 import com.jjx.production.mapper.ManufacturingSupplySnapshotMapper.ProcessCodeRow;
 import com.jjx.production.mapper.ManufacturingSupplySnapshotMapper.StockRow;
+import com.jjx.production.mapper.ManufacturingSupplySnapshotMapper.ProductInventoryRow;
 import com.jjx.production.mapper.ManufacturingSupplySnapshotMapper;
 import com.jjx.production.service.ManufacturingRequirementService;
 import com.jjx.production.service.ManufacturingSupplySnapshotProvider;
@@ -99,6 +102,13 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
                 product.getUnit(), request.getWarehouseId(), demandDate);
         ExactQuantity demand = ExactQuantity.fromDecimal(request.getQuantity());
         ExactQuantity productStock = take(demand, productSupply.getAvailableForDemand());
+        if (request.getFinishedConsume() != null) {
+            if (request.getFinishedConsume().signum() < 0) throw new BusinessException("成品消耗量不能为负数");
+            ExactQuantity wanted = ExactQuantity.fromDecimal(request.getFinishedConsume());
+            if (wanted.compareTo(productStock) > 0)
+                throw new BusinessException("成品消耗量不能超过可用成品库存或需求数量");
+            productStock = wanted;
+        }
         ExactQuantity productionDemand = demand.subtract(productStock);
         ProductRequirementVO productRequirement = new ProductRequirementVO();
         productRequirement.setSupplies(productSupply.getSources());
@@ -137,7 +147,8 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
         // dev-20261217-015 返工：半成品 = 机种 + 项目集合（BOM 所需项目的子集），1 库存单位 = 1 成品用量；
         // 成品 → 半成品 → 物料；已覆盖部分不再展开下层原料，避免双算。
         SemiCoverage semiCoverage = coverSemiFinished(product.getProductId(), product.getProductCode(),
-                requiredProjects(graph, root), requested);
+                requiredProjects(graph, root), requested, request.getWarehouseId(), demandDate,
+                request.getSemiConsume());
         summary.setSemiDemandQuantity(bd(requested));
         summary.setSemiCoveredQuantity(semiCoverage.coveredDecimal());
         summary.setSemiCoverage(semiCoverage.rows());
@@ -273,7 +284,7 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
     /** 半成品库存行：机种 + 项目集合；集合由编码 SFG-&lt;机种号&gt;-&lt;项目码…&gt; 解析。 */
     private record SemiStockRow(Long materialId, String materialCode, String materialName, String unit,
                                 List<Long> projectIds, List<String> projectCodes, List<String> projectNames,
-                                BigDecimal available) {
+                                BigDecimal available, List<RequirementSupplyVO> supplies) {
     }
 
     private static final class SemiCoverage {
@@ -308,7 +319,7 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
             return List.of();
         }
         List<SemiCoverageRowVO> rows = new ArrayList<>();
-        for (SemiStockRow stock : semiStocks(productId, product.getProductCode())) {
+        for (SemiStockRow stock : semiStocks(productId, product.getProductCode(), null, LocalDate.now())) {
             SemiCoverageRowVO row = new SemiCoverageRowVO();
             row.setProductId(productId);
             row.setProductCode(product.getProductCode());
@@ -320,6 +331,7 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
             row.setProjectCodes(stock.projectCodes());
             row.setProjectNames(stock.projectNames());
             row.setStockAvailable(stock.available());
+            row.setSupplies(stock.supplies());
             rows.add(row);
         }
         return rows;
@@ -336,16 +348,32 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
     }
 
     private SemiCoverage coverSemiFinished(Long productId, String productCode, Set<Long> required,
-                                           ExactQuantity demand) {
+                                           ExactQuantity demand, Long warehouseId, LocalDate demandDate,
+                                           Map<Long, BigDecimal> limits) {
         if (required == null || required.isEmpty() || demand == null || !demand.isPositive()) {
             return new SemiCoverage(ExactQuantity.ZERO, List.of());
         }
         List<SemiStockRow> candidates = new ArrayList<>();
-        for (SemiStockRow stock : semiStocks(productId, productCode)) {
+        for (SemiStockRow stock : semiStocks(productId, productCode, warehouseId, demandDate)) {
             if (stock.projectIds().isEmpty() || !required.containsAll(stock.projectIds())) {
                 continue; // 项目集合必须是 BOM 所需项目的子集，不能带 BOM 不需要的项目
             }
             candidates.add(stock);
+        }
+        if (limits != null) {
+            Map<Long, SemiStockRow> byId = new HashMap<>();
+            for (SemiStockRow stock : candidates) byId.put(stock.materialId(), stock);
+            BigDecimal totalLimit = BigDecimal.ZERO;
+            for (Map.Entry<Long, BigDecimal> entry : limits.entrySet()) {
+                SemiStockRow stock = byId.get(entry.getKey());
+                BigDecimal limit = entry.getValue();
+                if (stock == null) throw new BusinessException("半成品组合不存在或不满足当前BOM项目子集");
+                if (limit == null || limit.signum() < 0) throw new BusinessException("半成品消耗量不能为负数");
+                if (limit.compareTo(stock.available()) > 0) throw new BusinessException("半成品消耗量超过可用库存");
+                totalLimit = totalLimit.add(limit);
+            }
+            if (ExactQuantity.fromDecimal(totalLimit).compareTo(demand) > 0)
+                throw new BusinessException("半成品消耗量超过需生产数量");
         }
         // 整组（项目数 = 所需项目数）优先，其次较大组合，再单项目；同组按编码稳定排序
         candidates.sort(Comparator.comparingInt((SemiStockRow s) -> s.projectIds().size()).reversed()
@@ -355,6 +383,10 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
         List<SemiCoverageRowVO> rows = new ArrayList<>();
         for (SemiStockRow stock : candidates) {
             ExactQuantity available = ExactQuantity.fromDecimal(stock.available());
+            if (limits != null) {
+                BigDecimal limit = limits.getOrDefault(stock.materialId(), BigDecimal.ZERO);
+                { ExactQuantity capped = ExactQuantity.fromDecimal(limit); if (capped.compareTo(available) < 0) available = capped; }
+            }
             ExactQuantity allocated = ExactQuantity.ZERO;
             if (remaining.isPositive() && available.isPositive()) {
                 allocated = available.compareTo(remaining) < 0 ? available : remaining;
@@ -375,13 +407,14 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
             row.setGapQty(bd(remaining));
             row.setKind(stock.projectIds().size() == required.size() ? "FULL"
                     : (stock.projectIds().size() > 1 ? "COMBO" : "SINGLE"));
+            row.setSupplies(stock.supplies());
             rows.add(row);
         }
         return new SemiCoverage(covered, rows);
     }
 
     /** 读取机种下 SEMI 分类、编码形如 SFG-&lt;机种号&gt;-&lt;项目码…&gt; 的半成品档案及其可用库存。 */
-    private List<SemiStockRow> semiStocks(Long productId, String productCode) {
+    private List<SemiStockRow> semiStocks(Long productId, String productCode, Long warehouseId, LocalDate demandDate) {
         if (productId == null || productCode == null || productCode.isBlank()) {
             return List.of();
         }
@@ -441,8 +474,21 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
                 BigDecimal reserved = stock.getTotalReserved() == null ? BigDecimal.ZERO : stock.getTotalReserved();
                 available = total.subtract(reserved).max(BigDecimal.ZERO);
             }
+            List<RequirementSupplyVO> supplies = new ArrayList<>();
+            ProductInventoryRow inventory = mapper.selectMaterialInventory(material.getMaterialId());
+            if (inventory != null && inventory.getInventoryItemId() != null) {
+                for (RequirementSupplyVO supply : mapper.selectStockSources(inventory.getInventoryItemId(),
+                        warehouseId, demandDate, com.jjx.inventory.enums.StockItemStatusEnum.ACTIVE.getValue())) {
+                    supply.setType(SupplyType.STOCK);
+                    supply.setItemType("MATERIAL");
+                    supply.setItemSourceId(material.getMaterialId());
+                    supply.setUnit(material.getUnit());
+                    supply.setSourceUnitFactor(BigDecimal.ONE);
+                    supplies.add(supply);
+                }
+            }
             result.add(new SemiStockRow(material.getMaterialId(), material.getMaterialCode(),
-                    material.getMaterialName(), material.getUnit(), ids, codes, names, available));
+                    material.getMaterialName(), material.getUnit(), ids, codes, names, available, supplies));
         }
         result.sort(Comparator.comparingInt((SemiStockRow s) -> s.projectIds().size()).reversed()
                 .thenComparing(SemiStockRow::materialCode));

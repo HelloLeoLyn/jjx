@@ -7,6 +7,7 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Map;
 
 /**
  * 多层净需求只读试算请求（dev-20261111-006）。
@@ -35,4 +36,14 @@ public class RequirementPreviewRequest {
 
     @Schema(description = "仓库ID，可选；为空按材料级库存汇总")
     private Long warehouseId;
+
+    /** 操作员调整：成品本次消耗量；为空按默认 min(需求, 可用)。 */
+    private BigDecimal finishedConsume;
+    /** 操作员调整：半成品组合本次抵扣量（materialId -> 数量）；为空按默认整组优先。 */
+    private Map<Long, BigDecimal> semiConsume;
+    /** 用料方案来源（salesOrder/workOrder）；仅做方案来源追踪，不改变需求试算。 */
+    private String sourceType;
+    private Long sourceId;
+    private Long sourceItemId;
+    private String sourceKey;
 }

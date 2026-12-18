@@ -2,7 +2,7 @@
   <div class="calculation-page" v-loading="loading">
     <header class="page-heading">
       <div>
-        <el-button link @click="router.push('/production/order')">← 返回生产订单</el-button>
+        <el-button link @click="goBack">← {{ isSalesOrder ? '返回提交生产' : '返回生产订单' }}</el-button>
         <h1>工单用料计算</h1>
         <p>先看原始需求，再从实际库存选择本次用料。</p>
       </div>
@@ -10,7 +10,7 @@
     </header>
     <section class="order-card">
       <el-form inline
-        ><el-form-item label="生产工单"
+        ><el-form-item v-if="!isSalesOrder" label="生产工单"
           ><el-select
             :model-value="selectedId"
             filterable
@@ -21,21 +21,30 @@
               v-for="o in orders"
               :key="o.orderId"
               :value="String(o.orderId)"
-              :label="o.orderNo + ' · ' + o.productName" /></el-select></el-form-item
-      ></el-form>
+              :label="o.orderNo + ' · ' + o.productName" /></el-select
+            ></el-form-item
+          ><el-form-item v-else label="销售订单"
+            ><span>{{ plan?.sourceNo || '—' }}</span></el-form-item
+          >
+      </el-form>
       <template v-if="order">
         <div class="order-topline">
           <strong>{{ order.orderNo }}</strong
-          ><el-tag effect="plain">真实工单数据</el-tag><span>来源计划 {{ parentNo || '—' }}</span>
+          ><el-tag effect="plain">{{ isSalesOrder ? '销售订单' : '生产工单' }}</el-tag
+          ><span v-if="!isSalesOrder">来源计划 {{ parentNo || '—' }}</span>
         </div>
         <div class="order-meta">
           <div>
             <small>产品</small><b>{{ order.productName }} / {{ order.productCode }}</b>
           </div>
           <div>
-            <small>工单数量</small><b>{{ fmt(order.plannedQuantity) }} {{ order.productUnit }}</b>
+            <small>{{ isSalesOrder ? '订单数量' : '工单数量' }}</small
+            ><b>{{ fmt(order.plannedQuantity) }} {{ order.productUnit }}</b>
           </div>
-          <div><small>需求依据</small><b>工单绑定BOM的领料预览</b></div>
+          <div>
+            <small>需求依据</small
+            ><b>成品 → 半成品 → 物料（{{ plan?.bomVersion || plan?.bomCode || '当前BOM' }}）</b>
+          </div>
           <div>
             <small>数据读取时间</small><b>{{ loadedAt || '—' }}</b>
           </div>
@@ -55,9 +64,104 @@
       type="info"
       :closable="false"
       class="demo-notice"
-      title="需求按工单绑定 BOM 计算；替代料抵扣关系随领料明细保存，生成领料单时预占库存，确认发料后再扣减。"
+      :title="isSalesOrder
+        ? '销售订单来源只做测算；预占默认不勾选，只有勾选并保存才锁库存。最终生产数量与领料由后续工单继续处理。'
+        : '方案默认按成品 → 半成品 → 物料计算；预占默认不勾选，只有勾选并保存才锁库存。'"
     />
     <template v-if="order && !loadError">
+      <section v-if="plan" class="plan-layers">
+        <div class="section-heading">
+          <h3>三层用料方案</h3>
+          <span>消耗顺序：{{ layerOrderText }}　·　BOM {{ plan.bomVersion || plan.bomCode || '—' }}</span>
+        </div>
+        <div class="layer-grid">
+          <div class="layer-card">
+            <h4>成品库存层</h4>
+            <div class="layer-metrics">
+              <span>需求 <b>{{ fmt(plan.finished?.demandQuantity) }}</b></span>
+              <span>可用 <b>{{ fmt(plan.finished?.availableForDemand) }}</b></span>
+              <span>建议消耗 <b>{{ fmt(plan.finished?.allocatedStock) }}</b></span>
+              <span>剩余需生产 <b>{{ fmt(plan.remainingProductionQuantity) }}</b></span>
+            </div>
+            <div class="layer-edit">
+              <small>本次消耗成品</small>
+              <el-input-number
+                v-model="finishedConsumeInput"
+                :min="0"
+                :max="Number(plan.finished?.availableForDemand || 0)"
+                :precision="4"
+                :controls="false"
+                style="width: 130px"
+              />
+              <span>{{ plan.productUnit }}</span>
+            </div>
+          </div>
+          <div class="layer-card">
+            <h4>机种 + 项目集合半成品层</h4>
+            <p class="layer-tip">
+              只允许 BOM 所需项目的严格子集；1 个半成品=1 个成品用量；已覆盖部分不再展开下层原料。
+            </p>
+            <el-table :data="plan.semiCoverage" size="small" border max-height="260">
+              <el-table-column label="项目组合" min-width="150" show-overflow-tooltip>
+                <template #default="{ row }">{{ projectText(row) }}</template>
+              </el-table-column>
+              <el-table-column label="半成品" min-width="180" show-overflow-tooltip>
+                <template #default="{ row }">{{ row.materialCode }} · {{ row.materialName }}</template>
+              </el-table-column>
+              <el-table-column label="库存" width="80" align="right">
+                <template #default="{ row }">{{ fmt(row.stockAvailable) }}</template>
+              </el-table-column>
+              <el-table-column label="建议抵扣" width="90" align="right">
+                <template #default="{ row }">{{ fmt(row.allocatedQty) }}</template>
+              </el-table-column>
+              <el-table-column label="缺口" width="80" align="right">
+                <template #default="{ row }">{{ fmt(row.gapQty) }}</template>
+              </el-table-column>
+              <el-table-column label="本次抵扣" width="150">
+                <template #default="{ row }">
+                  <el-input-number
+                    v-model="semiConsumeInputs[String(row.materialId)]"
+                    :min="0"
+                    :max="Number(row.stockAvailable || 0)"
+                    :precision="4"
+                    :controls="false"
+                    size="small"
+                    style="width: 115px"
+                  />
+                </template>
+              </el-table-column>
+            </el-table>
+            <div class="layer-edit">
+              <small>半成品合计抵扣</small>
+              <b>{{ fmt(semiInputTotal) }}</b>
+              <small>半成品需求 {{ fmt(plan.semiDemandQuantity) }}</small>
+            </div>
+          </div>
+        </div>
+        <div class="layer-card layer-material">
+          <h4>物料 / 原料层（净需求）</h4>
+          <el-table :data="materialLayerRows" size="small" border max-height="280">
+            <el-table-column prop="materialCode" label="物料编码" width="130" />
+            <el-table-column prop="materialName" label="物料名称" min-width="180" />
+            <el-table-column label="净需求" width="110" align="right">
+              <template #default="{ row }">{{ fmt(row.demand) }} {{ row.unit }}</template>
+            </el-table-column>
+            <el-table-column label="可用" width="100" align="right">
+              <template #default="{ row }">{{ fmt(row.available) }} {{ row.unit }}</template>
+            </el-table-column>
+            <el-table-column label="在制 / 在途" width="130" align="right">
+              <template #default="{ row }">{{ fmt(row.productionSupply) }} / {{ fmt(row.purchaseSupply) }} {{ row.unit }}</template>
+            </el-table-column>
+            <el-table-column label="缺口" width="100" align="right">
+              <template #default="{ row }"><b class="shortage-value">{{ fmt(row.gap) }} {{ row.unit }}</b></template>
+            </el-table-column>
+          </el-table>
+        </div>
+        <div class="layer-actions">
+          <el-button :loading="recalculating" @click="recalculate">按调整重新测算</el-button>
+          <span>调整成品/半成品消耗后，重新测算才会刷新物料层；替代料与本次领料量在下方分配表调整。</span>
+        </div>
+      </section>
       <div class="summary-line">{{ demands.length }} 项 BOM 材料　·　{{ completeCount }} 项配齐　·　{{ gapCount }} 项仍有缺口</div>
       <el-empty
         v-if="!demands.length && !loading"
@@ -69,7 +173,7 @@
             <el-table-column label="BOM 原材料 / 规格" min-width="200">
             <template #default="{ row }">
               <b :style="{ paddingLeft: (row.demand.level === 2 ? 16 : 0) + 'px' }">
-                <el-tag v-if="row.demand.produceOnly" size="small" type="success">半成品</el-tag>
+                <el-tag v-if="row.demand.produceOnly" size="small" type="success">制造父项</el-tag>
                 <el-tag v-else-if="row.demand.level === 2" size="small" type="info">制造用原料</el-tag>
                 {{ row.kind === 'bom' ? row.demand.original.name : '↳ 平替 ' + row.demand.original.name }}
               </b>
@@ -242,7 +346,16 @@
           </el-table-column>
         </el-table>
       </section>
-      <div v-if="demands.length" class="action-bar">
+      <div v-if="plan" class="save-bar">
+        <div>
+          <el-checkbox v-model="reserveStock">保存时预占库存（默认不勾选）</el-checkbox>
+          <small>{{ reserveStock ? '勾选：保存后按本次方案预占库存；不勾选：只保存测算方案，不锁库存。' : '当前未勾选：只保存/测算，不锁库存。' }}</small>
+        </div>
+        <el-button type="primary" :loading="savingPlan" :disabled="loading || planErrors.length > 0" @click="savePlan"
+          >保存方案</el-button
+        >
+      </div>
+      <div v-if="!isSalesOrder && demands.length" class="action-bar">
         <div>
           <b>{{ gapCount ? gapCount + '项仍有缺口，可先预览部分用料' : '全部项目已安排' }}</b
           ><small>确认后生成领料单，平替行备注会记录抵扣的原材料及数量</small>
@@ -374,6 +487,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/utils/request'
 import { OrderType } from '@/types/production/order'
+import type { MaterialPlan } from '@/types/production/materialPlan'
+import { previewMaterialPlan, saveMaterialPlan } from '@/api/production/materialPlan'
 import type { StockVO, StockItemVO, BatchFlowSummaryVO } from '@/types/inventory/stock'
 import {
   allocation,
@@ -395,6 +510,38 @@ const router = useRouter(),
 const orders = ref<Order[]>([]),
   order = ref<Order | null>(null),
   selectedId = ref('')
+const sourceType = ref<'salesOrder' | 'workOrder'>('workOrder')
+const plan = ref<MaterialPlan | null>(null)
+const finishedConsumeInput = ref<number | undefined>(undefined)
+const semiConsumeInputs = reactive<Record<string, number>>({})
+const reserveStock = ref(false)
+const savingPlan = ref(false)
+const recalculating = ref(false)
+const isSalesOrder = computed(() => sourceType.value === 'salesOrder')
+const layerLabels: Record<string, string> = { FINISHED: '成品', SEMI: '半成品', MATERIAL: '物料' }
+const layerOrderText = computed(() =>
+  (plan.value?.consumptionOrder || []).map((key) => layerLabels[key] || key).join(' → ')
+)
+const semiInputTotal = computed(() =>
+  Object.values(semiConsumeInputs).reduce((sum, value) => sum + Number(value || 0), 0)
+)
+const materialLayerRows = computed(() =>
+  (plan.value?.materialLines || []).map((line) => ({
+    materialCode: line.materialCode,
+    materialName: line.materialName,
+    unit: line.stockUnit || '',
+    demand: Number(line.lossAppliedQtyApprox || 0),
+    available: Number(line.availableForDemand || 0),
+    productionSupply: Number(line.productionSupply || 0),
+    purchaseSupply: Number(line.purchaseSupply || 0),
+    gap: Number(line.gapQtyApprox || 0),
+  }))
+)
+function projectText(row: any) {
+  if (Array.isArray(row?.projectNames) && row.projectNames.length) return row.projectNames.join(' + ')
+  if (Array.isArray(row?.projectCodes) && row.projectCodes.length) return row.projectCodes.join(' + ')
+  return row?.kind || '-'
+}
 const demands = ref<Demand[]>([]),
   materials = reactive<Record<string, Material>>({})
 interface AllocationTableRow {
@@ -437,7 +584,7 @@ async function get<T>(url: string, params?: Record<string, unknown>): Promise<T>
 }
 const message = (error: unknown) =>
   error instanceof Error ? error.message : '数据读取失败，请重试'
-const fmt = (value: number) =>
+const fmt = (value?: number | null) =>
   Number(value || 0).toLocaleString('zh-CN', { maximumFractionDigits: 4 })
 const totals = computed(() => materialTotals(demands.value))
 const stockSummaryRows = computed(() => {
@@ -476,6 +623,9 @@ const stockSummaryRows = computed(() => {
   return rows
 })
 const errors = computed(() => validationIssues(demands.value, materials))
+const planErrors = computed(() =>
+  errors.value.filter((error) => error !== '请至少选择一种实际用料')
+)
 const gapCount = computed(() => demands.value.filter((d) => planned(d) < d.remaining - 1e-8).length)
 const shortageRows = computed(() => demands.value.flatMap((d) => {
   const covered = planned(d)
@@ -502,47 +652,150 @@ async function readMaterial(id: string): Promise<Material> {
     inventoryItemId: stock?.inventoryItemId ? String(stock.inventoryItemId) : undefined,
   }
 }
+function applyPlan(next: MaterialPlan) {
+  plan.value = next
+  sourceType.value = next.sourceType === 'salesOrder' ? 'salesOrder' : 'workOrder'
+  finishedConsumeInput.value = Number(next.finishedConsume ?? next.finished?.allocatedStock ?? 0)
+  for (const key of Object.keys(semiConsumeInputs)) delete semiConsumeInputs[key]
+  for (const row of next.semiCoverage || [])
+    semiConsumeInputs[String(row.materialId)] = Number(row.allocatedQty ?? 0)
+  order.value = {
+    orderId: next.sourceId,
+    orderNo: next.sourceNo || '-',
+    orderType: next.sourceType,
+    productName: next.productName || '',
+    productCode: next.productCode || '',
+    plannedQuantity: Number(next.sourceQuantity || 0),
+    productUnit: next.productUnit || '',
+    remark: next.remark,
+  }
+  parentNo.value = next.parentSourceNo || ''
+  demands.value = buildDemands(next.materialRows as PickRow[])
+  loadedAt.value = new Date().toLocaleTimeString()
+}
+async function hydrateMaterials() {
+  const loaded = await Promise.all(
+    [...new Set(demands.value.map((d) => d.original.id))].map(readMaterial)
+  )
+  for (const m of loaded) materials[m.id] = m
+}
+function semiSelections(): Record<string, number> {
+  const result: Record<string, number> = {}
+  for (const row of plan.value?.semiCoverage || [])
+    result[String(row.materialId)] = Number(semiConsumeInputs[String(row.materialId)] ?? 0)
+  return result
+}
+function selectedMaterialLines() {
+  return Object.entries(totals.value)
+    .filter(([, qty]) => Number(qty) > 0)
+    .map(([materialId, quantity]) => ({ materialId: Number(materialId), quantity: Number(quantity) }))
+}
+function requestOverrides() {
+  return {
+    finishedConsume: finishedConsumeInput.value ?? null,
+    semiConsume: semiSelections(),
+    demandDate: plan.value?.demandDate || null,
+    warehouseId: plan.value?.warehouseId || null,
+  }
+}
 async function load(id: string) {
   const run = ++generation
+  sourceType.value = String(route.query.sourceType || 'workOrder') === 'salesOrder' ? 'salesOrder' : 'workOrder'
+  const itemId = typeof route.query.itemId === 'string' && route.query.itemId
+    ? Number(route.query.itemId)
+    : undefined
   loading.value = true
   loadError.value = ''
   selectedId.value = id
+  plan.value = null
   order.value = null
   demands.value = []
   parentNo.value = ''
   loadedAt.value = ''
+  reserveStock.value = false
   pickerVisible.value = false
   previewVisible.value = false
   batchVisible.value = false
   for (const key of Object.keys(materials)) delete materials[key]
   try {
-    const detail = await get<Order>('/production/order/' + id)
-    if (detail.orderType.toUpperCase() !== OrderType.WORK_ORDER.toUpperCase())
-      throw new Error('请选择已经下达的生产工单；生产计划需先转工单')
-    const [rows, parent] = await Promise.all([
-      get<PickRow[]>('/inventory/outbound/pick-preview/' + id + '?includeMfg=true'),
-      detail.parentOrderId
-        ? get<Order>('/production/order/' + detail.parentOrderId)
-        : Promise.resolve(null),
-    ])
-    const nextDemands = buildDemands(rows)
-    const loaded = await Promise.all(
-      [...new Set(nextDemands.map((d) => d.original.id))].map(readMaterial)
-    )
+    const response = await previewMaterialPlan({
+      sourceType: sourceType.value,
+      sourceId: Number(id),
+      itemId,
+      demandDate: typeof route.query.demandDate === 'string' ? route.query.demandDate : null,
+      warehouseId: typeof route.query.warehouseId === 'string' ? Number(route.query.warehouseId) : null,
+    })
     if (run !== generation) return
-    for (const m of loaded) materials[m.id] = m
-    demands.value = nextDemands
-    order.value = detail
-    parentNo.value = parent?.orderNo || ''
-    loadedAt.value = new Date().toLocaleTimeString()
+    if (!response.data) throw new Error('用料方案为空')
+    applyPlan(response.data)
+    await hydrateMaterials()
+    if (run !== generation) return
   } catch (error) {
     if (run === generation) loadError.value = message(error)
   } finally {
     if (run === generation) loading.value = false
   }
 }
+async function recalculate() {
+  if (!order.value || loading.value || recalculating.value) return
+  recalculating.value = true
+  const run = generation
+  try {
+    const response = await previewMaterialPlan({
+      sourceType: sourceType.value,
+      sourceId: Number(order.value.orderId),
+      itemId: plan.value?.itemId,
+      ...requestOverrides(),
+    })
+    if (run !== generation) return
+    if (!response.data) throw new Error('用料方案为空')
+    applyPlan(response.data)
+    await hydrateMaterials()
+    if (run !== generation) return
+    ElMessage.success('已按本次调整重新测算')
+  } catch (error) {
+    ElMessage.error(message(error))
+  } finally {
+    recalculating.value = false
+  }
+}
+function goBack() {
+  if (isSalesOrder.value) router.back()
+  else router.push('/production/order')
+}
+async function savePlan() {
+  if (!plan.value || !order.value || savingPlan.value) return
+  if (planErrors.value.length) {
+    ElMessage.warning('请先处理页面校验问题')
+    return
+  }
+  savingPlan.value = true
+  try {
+    const response = await saveMaterialPlan({
+      sourceType: sourceType.value,
+      sourceId: Number(order.value.orderId),
+      itemId: plan.value.itemId,
+      ...requestOverrides(),
+      materials: selectedMaterialLines(),
+      reserve: reserveStock.value,
+      previewToken: plan.value.previewToken,
+    })
+    if (!response.data) throw new Error('保存结果为空')
+    plan.value = {
+      ...plan.value,
+      savedPlanId: response.data.savedPlanId,
+      savedReserve: response.data.savedReserve,
+      savedAt: response.data.savedAt,
+    }
+    ElMessage.success(reserveStock.value ? '方案已保存并预占库存' : '方案已保存，未预占库存')
+  } catch (error) {
+    ElMessage.error(message(error))
+  } finally {
+    savingPlan.value = false
+  }
+}
 async function chooseOrder(id: string) {
-  await router.replace({ path: route.path, query: { orderId: id } })
+  await router.replace({ path: route.path, query: { sourceType: sourceType.value, orderId: id } })
 }
 async function reload() {
   try {
@@ -555,20 +808,26 @@ async function reload() {
   if (selectedId.value) await load(selectedId.value)
 }
 watch(
-  () => route.query.orderId,
-  (id) => {
-    if (typeof id === 'string' && id !== selectedId.value) void load(id)
+  () => [route.query.orderId, route.query.sourceType, route.query.itemId],
+  ([id]) => {
+    if (typeof id === 'string' && id) void load(id)
   }
 )
 onMounted(async () => {
+  sourceType.value = String(route.query.sourceType || 'workOrder') === 'salesOrder' ? 'salesOrder' : 'workOrder'
+  const id = typeof route.query.orderId === 'string' ? route.query.orderId : ''
   try {
-    const list = await get<Order[] | { records: Order[] }>('/production/order/list', {
-      orderType: OrderType.WORK_ORDER.toUpperCase(),
-    })
-    orders.value = Array.isArray(list) ? list : list.records
-    const id = typeof route.query.orderId === 'string' ? route.query.orderId : ''
+    if (sourceType.value === 'workOrder') {
+      const list = await get<Order[] | { records: Order[] }>('/production/order/list', {
+        orderType: OrderType.WORK_ORDER.toUpperCase(),
+      })
+      orders.value = Array.isArray(list) ? list : list.records
+    } else {
+      orders.value = []
+    }
     if (id) await load(id)
-    else if (orders.value.length === 1) await chooseOrder(String(orders.value[0].orderId))
+    else if (!isSalesOrder.value && orders.value.length === 1)
+      await chooseOrder(String(orders.value[0].orderId))
   } catch (error) {
     loadError.value = message(error)
   }
@@ -790,36 +1049,27 @@ const previewRows = ref<
     remark: string
   }[]
 >([])
-async function preview() {
-  if (!order.value || checking.value) return
+async function refreshForPick() {
+  if (!order.value || checking.value || isSalesOrder.value) return
   checking.value = true
   const run = generation
   try {
-    const [rows, loaded] = await Promise.all([
-      get<PickRow[]>('/inventory/outbound/pick-preview/' + order.value.orderId),
-      Promise.all(Object.keys(totals.value).map(readMaterial)),
-    ])
+    const response = await previewMaterialPlan({
+      sourceType: sourceType.value,
+      sourceId: Number(order.value.orderId),
+      itemId: plan.value?.itemId,
+      ...requestOverrides(),
+    })
     if (run !== generation) return
-    for (const m of loaded) materials[m.id] = m
-    const fresh = buildDemands(rows)
-    const oldSignature = demands.value.map((d) => [
-      d.original.id,
-      d.original.spec,
-      d.total,
-      d.opened,
-      d.remaining,
-    ])
-    const newSignature = fresh.map((d) => [
-      d.original.id,
-      d.original.spec,
-      d.total,
-      d.opened,
-      d.remaining,
-    ])
-    if (JSON.stringify(oldSignature) !== JSON.stringify(newSignature)) {
-      ElMessage.warning('工单需求已变化，请点击重新读取后再计算')
+    if (!response.data) throw new Error('用料方案为空')
+    if (plan.value?.previewToken && response.data.previewToken
+        && plan.value.previewToken !== response.data.previewToken) {
+      ElMessage.warning('库存/供给或工程基准已变化，请先点击重新测算')
       return
     }
+    const loaded = await Promise.all(Object.keys(totals.value).map(readMaterial))
+    if (run !== generation) return
+    for (const m of loaded) materials[m.id] = m
     loadedAt.value = new Date().toLocaleTimeString()
     if (errors.value.length) {
       ElMessage.warning('库存或分配校验未通过，请处理页面提示')
@@ -842,6 +1092,9 @@ async function preview() {
   } finally {
     checking.value = false
   }
+}
+function preview() {
+  return refreshForPick()
 }
 async function submitAllocations() {
   if (!order.value || submittingPick.value) return
@@ -1312,6 +1565,89 @@ p {
 .history-card p {
   color: #778394;
   font-size: 13px;
+}
+.plan-layers {
+  margin-bottom: 18px;
+}
+.layer-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.layer-card {
+  background: #fff;
+  border: 1px solid #e4e9f0;
+  border-radius: 10px;
+  padding: 16px 18px;
+}
+.layer-card h4 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  color: #26384d;
+}
+.layer-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  margin-bottom: 14px;
+  color: #66768c;
+  font-size: 12px;
+}
+.layer-metrics b {
+  color: #26384d;
+  font-size: 16px;
+  margin-left: 5px;
+}
+.layer-edit {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: #7a8798;
+  font-size: 12px;
+}
+.layer-edit b {
+  color: #26384d;
+  font-size: 16px;
+}
+.layer-tip {
+  margin: 0 0 10px;
+  color: #8a95a3;
+  font-size: 12px;
+}
+.layer-material {
+  margin-bottom: 12px;
+}
+.layer-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #8a95a3;
+  font-size: 12px;
+  margin-bottom: 8px;
+}
+.save-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 20px;
+  margin-bottom: 14px;
+  background: #fff;
+  border: 1px solid #e4e9f0;
+  border-radius: 8px;
+}
+.save-bar small {
+  display: block;
+  margin-top: 5px;
+  color: #8a95a3;
+  font-size: 11px;
+}
+@media (max-width: 1000px) {
+  .layer-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .preview-header {
   text-align: center;

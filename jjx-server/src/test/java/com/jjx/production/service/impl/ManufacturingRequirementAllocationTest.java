@@ -51,6 +51,56 @@ class ManufacturingRequirementAllocationTest {
             verify(ledger,times(1)).insert(tx);
         }
     }
+    @Test
+    void semiCoverageReservesStockThroughItsOwnSupplies() {
+        var repository = mock(ManufacturingRequirementRepository.class);
+        var stocks = mock(InventoryStockItemMapper.class);
+        var summaries = mock(InventoryStockMapper.class);
+        var allocations = new ManufacturingRequirementAllocationService(repository, stocks, summaries,
+                mock(ManufacturingSupplySnapshotMapper.class));
+        var header = new Request();
+        header.setId(7L);
+        header.setDemandDate(java.time.LocalDate.of(2026, 12, 18));
+        header.setWarehouseId(1L);
+        var supply = new com.jjx.production.domain.vo.RequirementSupplyVO();
+        supply.setType(SupplyType.STOCK);
+        supply.setItemType("MATERIAL");
+        supply.setItemSourceId(2014L);
+        supply.setInventoryItemId(100L);
+        supply.setSourceId(1L);
+        supply.setWarehouseId(1L);
+        supply.setLocationId(1L);
+        supply.setBatchNo("LOT");
+        supply.setUnit("PCS");
+        supply.setSourceUnitFactor(BigDecimal.ONE);
+        supply.setOnHand(new BigDecimal("20"));
+        supply.setReserved(new BigDecimal("0"));
+        supply.setAvailableQty(new BigDecimal("20"));
+        var semi = new com.jjx.production.domain.vo.SemiCoverageRowVO();
+        semi.setMaterialId(2014L);
+        semi.setAllocatedQty(new BigDecimal("10"));
+        semi.setSupplies(List.of(supply));
+        var summary = new com.jjx.production.domain.vo.RequirementSummaryVO();
+        summary.setSemiCoverage(List.of(semi));
+        var stock = stock();
+        stock.setReservedQuantity(BigDecimal.ZERO);
+        stock.setMaterialId(2014L);
+        stock.setStatus(1);
+        when(stocks.selectByIdForUpdate(1L)).thenReturn(stock);
+        when(stocks.reserveAvailable(1L, new BigDecimal("10"), 1)).thenReturn(1);
+
+        try (var identity = mockStatic(com.jjx.system.utils.SecurityUtils.class)) {
+            identity.when(com.jjx.system.utils.SecurityUtils::getUsername).thenReturn("tester");
+            allocations.reserve(header, summary);
+        }
+
+        verify(stocks).reserveAvailable(1L, new BigDecimal("10"), 1);
+        verify(repository).insertAllocation(argThat(row -> row.getRequirementId() == 7L
+                && row.getSourceId() == 1L && "SEMI:2014".equals(row.getNodeKey())
+                && row.getOccupiedQty().compareTo(new BigDecimal("10")) == 0));
+        verify(summaries).refreshSummaryByInventoryItemId(100L);
+    }
+
     private InventoryStockItem stock() {
         var stock=new InventoryStockItem();stock.setItemId(1L);stock.setInventoryItemId(100L);stock.setWarehouseId(1L);stock.setLocationId(1L);
         stock.setBatchNo("LOT");stock.setQuantity(new BigDecimal("100"));stock.setReservedQuantity(new BigDecimal("80"));return stock;

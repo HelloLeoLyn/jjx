@@ -13,4 +13,6 @@ public class RequirementConfirmRequest extends RequirementPreviewRequest {
     private String idempotencyKey;
     @NotBlank @Size(min=64,max=64)
     private String previewToken;
+    /** 默认 true；false 只保存方案，不占用库存。 */
+    private Boolean reserve;
 }

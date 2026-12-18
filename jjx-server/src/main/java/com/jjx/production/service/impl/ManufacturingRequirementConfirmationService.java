@@ -76,6 +76,12 @@ public class ManufacturingRequirementConfirmationService {
         result.setProductId(request.getProductId()); result.setBomId(request.getBomId());
         result.setQuantity(request.getQuantity()==null?null:request.getQuantity().stripTrailingZeros());
         result.setDemandDate(request.getDemandDate()); result.setWarehouseId(request.getWarehouseId());
+        result.setFinishedConsume(request.getFinishedConsume());
+        result.setSemiConsume(request.getSemiConsume());
+        result.setSourceType(request.getSourceType());
+        result.setSourceId(request.getSourceId());
+        result.setSourceItemId(request.getSourceItemId());
+        result.setSourceKey(request.getSourceKey());
         return result;
     }
     public static String actor() {
@@ -116,9 +122,12 @@ public class ManufacturingRequirementConfirmationService {
         allocations.lockStocks(all);
         var current=requirements.preview(input);
         if (!request.getPreviewToken().equals(current.getPreviewToken())) throw new BusinessException("需求或供给已变化，请重新试算后确认");
-        allocations.reserve(locked,current);
-        current.setReadOnly(false);current.setStockWritten(true);
-        current.setNote("已确认并预留供给；未改变库存结存，未生成出入库流水或执行单据。");
+        boolean reserve = request.getReserve() == null || request.getReserve();
+        if (reserve) allocations.reserve(locked,current);
+        current.setReadOnly(false);current.setStockWritten(reserve);
+        current.setNote(reserve
+                ? "已确认并预留供给；未改变库存结存，未生成出入库流水或执行单据。"
+                : "方案已保存，未预占库存；未改变库存结存、预留、流水或单据。");
         locked.setBomId(current.getBomId());locked.setResultSnapshot(json(current));locked.setUpdateBy(actor());
         repository.updateRequest(locked);
         return detail(locked.getId());
@@ -126,6 +135,7 @@ public class ManufacturingRequirementConfirmationService {
     static List<RequirementSupplyVO> allSources(RequirementSummaryVO summary) {
         List<RequirementSupplyVO> result=new ArrayList<>();
         if(summary.getProductRequirement()!=null) result.addAll(summary.getProductRequirement().getSupplies());
+        summary.getSemiCoverage().forEach(s->result.addAll(s.getSupplies()==null?List.of():s.getSupplies()));
         summary.getLines().forEach(l->result.addAll(l.getSupplies()));return result;
     }
     @Transactional(rollbackFor=Exception.class,isolation=Isolation.READ_COMMITTED)
@@ -169,7 +179,12 @@ public class ManufacturingRequirementConfirmationService {
         if(!locationIds.isEmpty())mapper.selectRequirementLocations(locationIds).forEach(l->locations.put(l.getLocationId(),l.getLocationName()));
         for(var row:rows){row.setWarehouseName(warehouses.get(row.getWarehouseId()));row.setLocationName(locations.get(row.getLocationId()));}
     }
-    @Transactional(readOnly=true) public List<Request> recent() { requireInstalled();return repository.recent(); }
+    @Transactional(readOnly=true) public List<Request> recent() {
+        requireInstalled();
+        return repository.recent().stream()
+                .filter(r -> r.getInputSnapshot() == null || !r.getInputSnapshot().contains("\"sourceKey\""))
+                .toList();
+    }
     @Transactional(rollbackFor=Exception.class) public Detail cancel(Long id,String reason) {
         requireInstalled();var header=repository.lockRequest(id);
         if(header==null)throw new BusinessException("需求确认单不存在");
