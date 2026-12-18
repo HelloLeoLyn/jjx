@@ -49,7 +49,13 @@ export const constantRoutes: RouteRecordRaw[] = [
         path: 'calculation',
         name: 'WorkOrderMaterialCalculationPreview',
         component: () => import('@/views/production/order/material-calculation/index.vue'),
-        meta: { hidden: true, title: '工单用料计算', permission: 'production:order:view' },
+        meta: {
+          hidden: true,
+          title: '工单用料计算',
+          // dev-20261218-004：页面同时服务提交生产（销售）与工单执行（生产），
+          // 权限按来源 OR；与后端 /production/material-plan/preview 保持一致。
+          permission: ['production:order:view', 'sales:order:view'],
+        },
       },
     ],
   },

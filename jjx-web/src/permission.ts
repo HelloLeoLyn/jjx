@@ -2,6 +2,7 @@
 import router from './router'
 import { useUserStore } from '@/store/modules/user'
 import { usePermissionStore } from '@/store/modules/permission'
+import { hasRoutePermission } from '@/utils/routePermission'
 import { ElMessage, ElLoading } from 'element-plus'
 import NProgress from 'nprogress'
 import 'nprogress/nprogress.css'
@@ -174,9 +175,10 @@ router.beforeEach(async (to, from, next) => {
     }
   }
 
-  // ── 权限验证 ──
+  // ── 权限验证（字符串=单权限；数组=任一命中，供来源相关入口做 OR）──
   if (to.meta?.permission) {
-    const hasPerm = userStore.hasPermission(to.meta.permission as string)
+    const required = to.meta.permission as string | string[]
+    const hasPerm = hasRoutePermission(required, userStore)
     if (!hasPerm) {
       ElMessage.warning('您没有权限访问该页面')
       next('/401')

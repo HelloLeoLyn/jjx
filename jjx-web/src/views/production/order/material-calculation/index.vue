@@ -3,7 +3,12 @@
     <header class="page-heading">
       <div>
         <el-button link @click="goBack">← {{ isSalesOrder ? '返回提交生产' : '返回生产订单' }}</el-button>
-        <h1>工单用料计算</h1>
+        <h1>
+          工单用料计算
+          <el-tag :type="isSubmitMode ? 'warning' : 'success'" effect="plain" size="small">
+            {{ modeLabel }}
+          </el-tag>
+        </h1>
         <p>先看原始需求，再从实际库存选择本次用料。</p>
       </div>
       <el-button :disabled="!order || loading" @click="reload">重新读取需求与库存</el-button>
@@ -64,9 +69,7 @@
       type="info"
       :closable="false"
       class="demo-notice"
-      :title="isSalesOrder
-        ? '销售订单来源只做测算；预占默认不勾选，只有勾选并保存才锁库存。最终生产数量与领料由后续工单继续处理。'
-        : '方案默认按成品 → 半成品 → 物料计算；预占默认不勾选，只有勾选并保存才锁库存。'"
+      :title="modeAlert"
     />
     <template v-if="order && !loadError">
       <section v-if="plan" class="plan-layers">
@@ -352,7 +355,7 @@
           <small>{{ reserveStock ? '勾选：保存后按本次方案预占库存；不勾选：只保存测算方案，不锁库存。' : '当前未勾选：只保存/测算，不锁库存。' }}</small>
         </div>
         <el-button type="primary" :loading="savingPlan" :disabled="loading || planErrors.length > 0" @click="savePlan"
-          >保存方案</el-button
+          >{{ isSubmitMode ? '保存测算方案' : '保存执行方案' }}</el-button
         >
       </div>
       <div v-if="!isSalesOrder && demands.length" class="action-bar">
@@ -518,6 +521,14 @@ const reserveStock = ref(false)
 const savingPlan = ref(false)
 const recalculating = ref(false)
 const isSalesOrder = computed(() => sourceType.value === 'salesOrder')
+const mode = computed<'submit' | 'execute'>(() => (isSalesOrder.value ? 'submit' : 'execute'))
+const isSubmitMode = computed(() => mode.value === 'submit')
+const modeLabel = computed(() => (mode.value === 'submit' ? 'submit 测算模式' : 'execute 执行模式'))
+const modeAlert = computed(() =>
+  mode.value === 'submit'
+    ? 'submit 测算模式：销售订单来源只做测算，不固定最终生产数量、不自动预占库存；预占默认不勾选，只有勾选并保存才锁库存。最终生产数量与领料由后续工单继续处理。'
+    : 'execute 执行模式：生产工单来源按最新库存复核并调整方案；预占默认不勾选，只有勾选并保存才锁库存。'
+)
 const layerLabels: Record<string, string> = { FINISHED: '成品', SEMI: '半成品', MATERIAL: '物料' }
 const layerOrderText = computed(() =>
   (plan.value?.consumptionOrder || []).map((key) => layerLabels[key] || key).join(' → ')
