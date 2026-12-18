@@ -68,6 +68,9 @@ public class MaterialQueryDTO extends PageQuery{
 
     private Long defaultWarehouseId;
 
+    /** 仅查默认仓库为空的档案（半成品待完善清单，dev-20261213-032）。 */
+    private Boolean defaultWarehouseMissing;
+
     private Boolean lowStock;
 
     private Boolean expiring;

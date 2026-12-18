@@ -107,6 +107,8 @@ export interface InventoryMaterialQueryParams extends PageQuery {
   batchControl?: boolean
   supplierId?: number
   defaultWarehouseId?: number
+  /** 仅查默认仓库为空的档案（半成品待完善清单，dev-20261213-032） */
+  defaultWarehouseMissing?: boolean
   lowStock?: boolean
   expiring?: boolean
   createTimeStart?: string

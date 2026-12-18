@@ -2,6 +2,7 @@
   <div class="material-list">
     <div v-if="isInk" class="page-title">油墨原料档案</div>
     <el-button v-if="!isInk" class="semi-filter" @click="showSemiMaterials">半成品档案</el-button>
+    <el-button v-if="!isInk" class="semi-filter" @click="showIncompleteSemis">待完善半成品</el-button>
     <!-- 搜索栏 -->
     <SearchForm
       v-model="queryParams"
@@ -649,6 +650,16 @@ const getList = async () => {
 // 搜索
 function showSemiMaterials() {
   queryParams.rootType = MaterialRootTypeEnum.SEMI.value
+  queryParams.defaultWarehouseMissing = undefined
+  queryParams.categoryId = undefined
+  parentCategoryIdModel.value = undefined
+  subCategoryIdModel.value = undefined
+  handleQuery()
+}
+// 半成品待完善清单（dev-20261213-032）：默认仓库为空，需人工补默认仓
+function showIncompleteSemis() {
+  queryParams.rootType = MaterialRootTypeEnum.SEMI.value
+  queryParams.defaultWarehouseMissing = true
   queryParams.categoryId = undefined
   parentCategoryIdModel.value = undefined
   subCategoryIdModel.value = undefined
@@ -665,6 +676,7 @@ const handleReset = () => {
   queryParams.materialCode = ''
   queryParams.materialName = ''
   queryParams.rootType = ''
+  queryParams.defaultWarehouseMissing = undefined
   queryParams.materialMeta = ''
   queryParams.materialForm = ''
   queryParams.status = ''

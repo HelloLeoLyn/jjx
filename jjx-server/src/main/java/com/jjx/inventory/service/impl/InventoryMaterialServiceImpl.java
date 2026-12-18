@@ -182,6 +182,9 @@ public class InventoryMaterialServiceImpl extends ServiceImpl<InventoryMaterialM
             wrapper.eq(InventoryMaterial::getSupplierId, queryDTO.getSupplierId());
         }
         applyCategoryFilter(wrapper, queryDTO.getCategoryId());
+        if (Boolean.TRUE.equals(queryDTO.getDefaultWarehouseMissing())) {
+            wrapper.isNull(InventoryMaterial::getDefaultWarehouseId);
+        }
         if (queryDTO.getStatus() != null && !queryDTO.getStatus().isEmpty()) {
             wrapper.eq(InventoryMaterial::getStatus, queryDTO.getStatus());
         }
@@ -441,6 +444,9 @@ public class InventoryMaterialServiceImpl extends ServiceImpl<InventoryMaterialM
         wrapper.apply(StringUtils.isNotBlank(queryDTO.getSpecification()),
                 "IFNULL(specification, '') = {0}", queryDTO.getSpecification());
         applyCategoryFilter(wrapper, queryDTO.getCategoryId());
+        if (Boolean.TRUE.equals(queryDTO.getDefaultWarehouseMissing())) {
+            wrapper.isNull(InventoryMaterial::getDefaultWarehouseId);
+        }
         if (queryDTO.getSupplierId() != null) {
             wrapper.eq(InventoryMaterial::getSupplierId, queryDTO.getSupplierId());
         }
