@@ -32,6 +32,15 @@ public interface InventoryStockMapper extends BaseMapper<InventoryStock> {
     List<java.util.Map<String,Object>> quantitiesByUnit(@Param("ids") List<Long> ids, @Param("activeStatus") Integer activeStatus);
 
     /**
+     * 按仓库汇总有库存的物料与数量（盘点按仓预载，dev-20261213-033）。
+     * inventory_stock_item 按 inventory_item_id+warehouse 记账；MATERIAL 行的 material_id 非空。
+     */
+    @Select("SELECT material_id, SUM(quantity) AS total_quantity, SUM(reserved_quantity) AS total_reserved " +
+            "FROM inventory_stock_item WHERE warehouse_id = #{warehouseId} AND status = 1 " +
+            "AND material_id IS NOT NULL GROUP BY material_id")
+    List<java.util.Map<String, Object>> selectMaterialTotalsByWarehouse(@Param("warehouseId") Long warehouseId);
+
+    /**
      * 根据物料ID查询汇总记录
      */
     @Select("SELECT * FROM inventory_stock WHERE material_id = #{materialId}")

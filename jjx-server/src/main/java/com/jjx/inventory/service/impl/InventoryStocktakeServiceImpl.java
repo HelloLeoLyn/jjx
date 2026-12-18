@@ -241,10 +241,41 @@ public class InventoryStocktakeServiceImpl extends ServiceImpl<InventoryStocktak
                 materials = materialMapper.selectList(
                         new LambdaQueryWrapper<InventoryMaterial>().eq(InventoryMaterial::getStatus, 1));
             }
-        } else {
-            // 全盘：查询所有启用物料
+        } else if (order.getWarehouseId() == null) {
+            // 全盘（未指定仓库）：查询所有启用物料
             materials = materialMapper.selectList(
                     new LambdaQueryWrapper<InventoryMaterial>().eq(InventoryMaterial::getStatus, 1));
+        } else {
+            // 全盘 + 指定仓库：稍后按该仓库实际有库存的物料预载，不再全量拉物料
+            materials = List.of();
+        }
+
+        // 按仓库盘点（dev-20261213-033）：全盘时只预载该仓库内实际有库存行的物料，
+        // 系统数量取该仓库批次合计，不再用跨仓汇总；否则半成品仓盘点会列出全部物料。
+        Map<Long, BigDecimal> warehouseQty = null;
+        Long warehouseId = order.getWarehouseId();
+        boolean allMaterials = materialIdsStr == null || materialIdsStr.isEmpty() || "all".equals(materialIdsStr);
+        if (warehouseId != null && allMaterials) {
+            List<java.util.Map<String, Object>> rows = stockMapper.selectMaterialTotalsByWarehouse(warehouseId);
+            warehouseQty = new java.util.HashMap<>();
+            List<Long> ids = new ArrayList<>();
+            if (rows != null) {
+                for (java.util.Map<String, Object> row : rows) {
+                    if (row == null || row.get("material_id") == null) {
+                        continue;
+                    }
+                    Long materialId = Long.valueOf(row.get("material_id").toString());
+                    Object qty = row.get("total_quantity");
+                    warehouseQty.put(materialId, qty == null ? BigDecimal.ZERO : new BigDecimal(qty.toString()));
+                    ids.add(materialId);
+                }
+            }
+            materials = ids.isEmpty() ? List.of() : materialMapper.selectBatchIds(ids);
+            if (materials != null) {
+                materials = materials.stream()
+                        .filter(m -> m != null && Integer.valueOf(1).equals(m.getStatus()))
+                        .toList();
+            }
         }
 
         if (materials == null || materials.isEmpty()) {
@@ -254,12 +285,16 @@ public class InventoryStocktakeServiceImpl extends ServiceImpl<InventoryStocktak
 
         int sortOrder = 1;
         for (InventoryMaterial material : materials) {
-            // 查询当前系统库存数量
+            // 查询当前系统库存数量（按仓盘点取该仓批次合计）
             BigDecimal systemQty = BigDecimal.ZERO;
             BigDecimal unitCost = BigDecimal.ZERO;
-            InventoryStock stock = stockMapper.selectByMaterialId(material.getMaterialId());
-            if (stock != null) {
-                systemQty = stock.getTotalQuantity() != null ? stock.getTotalQuantity() : BigDecimal.ZERO;
+            if (warehouseQty != null) {
+                systemQty = warehouseQty.getOrDefault(material.getMaterialId(), BigDecimal.ZERO);
+            } else {
+                InventoryStock stock = stockMapper.selectByMaterialId(material.getMaterialId());
+                if (stock != null) {
+                    systemQty = stock.getTotalQuantity() != null ? stock.getTotalQuantity() : BigDecimal.ZERO;
+                }
             }
             // 从物料表获取标准单价作为单位成本
             if (material.getStandardPrice() != null) {
