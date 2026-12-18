@@ -142,6 +142,46 @@ describe('工单用料计算入口与模式（dev-20261218-004）', () => {
     expect(wrapper.text()).toContain('不固定最终生产数量')
   })
 
+  it('用料计算链按成品抵扣后的中间剩余展示，并明确 BOM 版本', async () => {
+    const plan = {
+      ...makePlan('workOrder'),
+      sourceQuantity: 700,
+      requestedQuantity: 700,
+      finishedConsume: 120,
+      semiDemandQuantity: 580,
+      semiCoveredQuantity: 340,
+      remainingProductionQuantity: 240,
+      finished: {
+        demandQuantity: 700,
+        stockOnHand: 120,
+        stockReserved: 0,
+        safeStock: 0,
+        safeStockDeducted: false,
+        availableForDemand: 120,
+        allocatedStock: 120,
+        productionQtyExact: '580/1',
+        productionQtyApprox: 580,
+      },
+      semiConsume: {},
+      materialLines: [],
+    }
+    api.preview.mockResolvedValue({ data: plan })
+
+    const wrapper = await mountPage({ sourceType: 'workOrder', orderId: '9' })
+    const text = wrapper.text()
+
+    expect(text).toContain('用料计算链')
+    expect(text).toContain('BOM版本')
+    expect(text).toContain('BOM-V1')
+    expect(text).toContain('成品库存抵扣')
+    expect(text).toContain('库存 120')
+    expect(text).toContain('已预留 0')
+    expect(text).toContain('可用 120')
+    expect(text).toContain('消耗后需生产 580 PCS')
+    expect(text).toContain('最终还需生产 240 PCS')
+    expect(text).not.toContain('剩余需生产 240')
+  })
+
   it('预占默认不勾选；未勾选只保存测算，勾选后才传 reserve=true', async () => {
     api.preview.mockResolvedValue({ data: makePlan('salesOrder') })
 

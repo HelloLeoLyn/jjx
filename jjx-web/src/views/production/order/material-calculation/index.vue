@@ -74,36 +74,64 @@
     <template v-if="order && !loadError">
       <section v-if="plan" class="plan-layers">
         <div class="section-heading">
-          <h3>三层用料方案</h3>
-          <span>消耗顺序：{{ layerOrderText }}　·　BOM {{ plan.bomVersion || plan.bomCode || '—' }}</span>
+          <h3>用料计算链</h3>
+          <span>
+            BOM版本：<b>{{ plan.bomVersion || '—' }}</b>
+            <template v-if="plan.bomCode">（{{ plan.bomCode }}）</template>
+            <template v-if="plan.workSpecVersionNo">　·　规范 {{ plan.workSpecVersionNo }}</template>
+            　·　消耗顺序：{{ layerOrderText }}
+          </span>
         </div>
-        <div class="layer-grid">
-          <div class="layer-card">
-            <h4>成品库存层</h4>
-            <div class="layer-metrics">
-              <span>需求 <b>{{ fmt(plan.finished?.demandQuantity) }}</b></span>
-              <span>可用 <b>{{ fmt(plan.finished?.availableForDemand) }}</b></span>
-              <span>建议消耗 <b>{{ fmt(plan.finished?.allocatedStock) }}</b></span>
-              <span>剩余需生产 <b>{{ fmt(plan.remainingProductionQuantity) }}</b></span>
-            </div>
-            <div class="layer-edit">
-              <small>本次消耗成品</small>
-              <el-input-number
-                v-model="finishedConsumeInput"
-                :min="0"
-                :max="Number(plan.finished?.availableForDemand || 0)"
-                :precision="4"
-                :controls="false"
-                style="width: 130px"
-              />
-              <span>{{ plan.productUnit }}</span>
+        <div class="calc-chain">
+          <div class="chain-step">
+            <div class="step-head">
+              <span class="step-no">1</span>
+              <div class="step-title">
+                <h4>{{ isSalesOrder ? '订单需求' : '工单需求' }}</h4>
+                <p>{{ order.orderNo }} · {{ order.productCode }}；这是本次计算的起点。</p>
+              </div>
+              <div class="step-value">{{ fmt(baseDemand) }} <small>{{ plan.productUnit }}</small></div>
             </div>
           </div>
-          <div class="layer-card">
-            <h4>机种 + 项目集合半成品层</h4>
-            <p class="layer-tip">
-              只允许 BOM 所需项目的严格子集；1 个半成品=1 个成品用量；已覆盖部分不再展开下层原料。
-            </p>
+          <div class="chain-step">
+            <div class="step-head">
+              <span class="step-no">2</span>
+              <div class="step-title">
+                <h4>成品库存抵扣</h4>
+                <p>
+                  库存 {{ fmt(plan.finished?.stockOnHand) }}　·　已预留 {{ fmt(plan.finished?.stockReserved) }}　·　可用 {{ fmt(plan.finished?.availableForDemand) }}
+                </p>
+              </div>
+              <div class="step-value">{{ fmt(plan.finished?.allocatedStock) }} <small>当前方案消耗</small></div>
+            </div>
+            <div class="step-body">
+              <div class="step-edit">
+                <span>本次消耗成品</span>
+                <el-input-number
+                  v-model="finishedConsumeInput"
+                  :min="0"
+                  :max="Number(plan.finished?.availableForDemand || 0)"
+                  :precision="4"
+                  :controls="false"
+                  style="width: 130px"
+                />
+                <span>{{ plan.productUnit }}</span>
+                <em>调整后请点击“按调整重新测算”</em>
+              </div>
+              <div class="step-result">消耗后需生产 <b>{{ fmt(finishedRemaining) }}</b> {{ plan.productUnit }}</div>
+            </div>
+          </div>
+          <div class="chain-step">
+            <div class="step-head">
+              <span class="step-no">3</span>
+              <div class="step-title">
+                <h4>机种 + 项目集合半成品抵扣</h4>
+                <p>
+                  只允许 BOM 所需项目的严格子集；1 个半成品 = 1 个成品用量；已覆盖部分不再展开下层原料。每行“抵扣后累计剩余”是逐行抵扣后的剩余。
+                </p>
+              </div>
+              <div class="step-value">{{ fmt(plan.semiCoveredQuantity) }} <small>当前方案抵扣</small></div>
+            </div>
             <el-table :data="plan.semiCoverage" size="small" border max-height="260">
               <el-table-column label="项目组合" min-width="150" show-overflow-tooltip>
                 <template #default="{ row }">{{ projectText(row) }}</template>
@@ -117,7 +145,7 @@
               <el-table-column label="建议抵扣" width="90" align="right">
                 <template #default="{ row }">{{ fmt(row.allocatedQty) }}</template>
               </el-table-column>
-              <el-table-column label="缺口" width="80" align="right">
+              <el-table-column label="抵扣后累计剩余" width="130" align="right">
                 <template #default="{ row }">{{ fmt(row.gapQty) }}</template>
               </el-table-column>
               <el-table-column label="本次抵扣" width="150">
@@ -134,38 +162,51 @@
                 </template>
               </el-table-column>
             </el-table>
-            <div class="layer-edit">
-              <small>半成品合计抵扣</small>
-              <b>{{ fmt(semiInputTotal) }}</b>
-              <small>半成品需求 {{ fmt(plan.semiDemandQuantity) }}</small>
+            <div class="step-summary">
+              <span>半成品需求 {{ fmt(plan.semiDemandQuantity) }} − 当前方案抵扣 {{ fmt(plan.semiCoveredQuantity) }} =</span>
+              <b>最终还需生产 {{ fmt(finalRemaining) }} {{ plan.productUnit }}</b>
+            </div>
+          </div>
+          <div class="chain-step">
+            <div class="step-head">
+              <span class="step-no">4</span>
+              <div class="step-title">
+                <h4>物料 / 原料净需求</h4>
+                <p>
+                  按最终还需生产 {{ fmt(finalRemaining) }} {{ plan.productUnit }} 展开；制造父项库存不足的缺口继续由下层原料承接。
+                </p>
+              </div>
+              <div class="step-value">{{ materialLayerRows.length }} <small>项</small></div>
+            </div>
+            <el-table :data="materialLayerRows" size="small" border max-height="280">
+              <el-table-column prop="materialCode" label="物料编码" width="130" />
+              <el-table-column prop="materialName" label="物料名称" min-width="180" />
+              <el-table-column label="净需求" width="110" align="right">
+                <template #default="{ row }">{{ fmt(row.demand) }} {{ row.unit }}</template>
+              </el-table-column>
+              <el-table-column label="库存 / 预留 / 可用" width="190" align="right">
+                <template #default="{ row }">{{ fmt(row.onHand) }} / {{ fmt(row.reserved) }} / {{ fmt(row.available) }} {{ row.unit }}</template>
+              </el-table-column>
+              <el-table-column label="在制 / 在途" width="130" align="right">
+                <template #default="{ row }">{{ fmt(row.productionSupply) }} / {{ fmt(row.purchaseSupply) }} {{ row.unit }}</template>
+              </el-table-column>
+              <el-table-column label="缺口" width="100" align="right">
+                <template #default="{ row }"><b class="shortage-value">{{ fmt(row.gap) }} {{ row.unit }}</b></template>
+              </el-table-column>
+            </el-table>
+            <div v-if="materialLayerRows.length" class="step-summary">
+              <span>净需求 {{ materialLayerRows.length }} 项，其中 {{ netGapCount }} 项有缺口。</span>
             </div>
           </div>
         </div>
-        <div class="layer-card layer-material">
-          <h4>物料 / 原料层（净需求）</h4>
-          <el-table :data="materialLayerRows" size="small" border max-height="280">
-            <el-table-column prop="materialCode" label="物料编码" width="130" />
-            <el-table-column prop="materialName" label="物料名称" min-width="180" />
-            <el-table-column label="净需求" width="110" align="right">
-              <template #default="{ row }">{{ fmt(row.demand) }} {{ row.unit }}</template>
-            </el-table-column>
-            <el-table-column label="可用" width="100" align="right">
-              <template #default="{ row }">{{ fmt(row.available) }} {{ row.unit }}</template>
-            </el-table-column>
-            <el-table-column label="在制 / 在途" width="130" align="right">
-              <template #default="{ row }">{{ fmt(row.productionSupply) }} / {{ fmt(row.purchaseSupply) }} {{ row.unit }}</template>
-            </el-table-column>
-            <el-table-column label="缺口" width="100" align="right">
-              <template #default="{ row }"><b class="shortage-value">{{ fmt(row.gap) }} {{ row.unit }}</b></template>
-            </el-table-column>
-          </el-table>
-        </div>
         <div class="layer-actions">
           <el-button :loading="recalculating" @click="recalculate">按调整重新测算</el-button>
-          <span>调整成品/半成品消耗后，重新测算才会刷新物料层；替代料与本次领料量在下方分配表调整。</span>
+          <span>修改成品/半成品消耗后，先重新测算，再在下方领料明细调整实际领料量。</span>
         </div>
       </section>
-      <div class="summary-line">{{ demands.length }} 项 BOM 材料　·　{{ completeCount }} 项配齐　·　{{ gapCount }} 项仍有缺口</div>
+      <div class="summary-line">
+        下方是实际领料明细；制造父项只统计库存可领部分，库存不足的缺口由下层原料承接。物料净缺口以上方“物料 / 原料净需求”为准。
+      </div>
       <el-empty
         v-if="!demands.length && !loading"
         description="当前工单没有剩余领料需求，或尚无可领BOM材料"
@@ -231,13 +272,22 @@
             <el-table-column label="本次需求" min-width="130">
             <template #default="{ row }">
               <template v-if="row.kind === 'bom'">
-                <b>{{ fmt(row.demand.remaining) }} {{ row.demand.original.unit }}</b>
-                <small>
-                  已抵扣 {{ fmt(planned(row.demand)) }} ·
-                  <span :class="{ 'shortage-text': row.demand.remaining - planned(row.demand) > 0.00001 }">
-                    尚缺 {{ fmt(Math.max(0, row.demand.remaining - planned(row.demand))) }}
-                  </span>
-                </small>
+                <template v-if="row.demand.produceOnly">
+                  <b>净需求 {{ fmt(row.demand.total) }} {{ row.demand.original.unit }}</b>
+                  <small>
+                    库存可领 {{ fmt(row.demand.remaining) }} ·
+                    缺口 {{ fmt(Math.max(0, row.demand.total - row.demand.remaining)) }} 由下层承接
+                  </small>
+                </template>
+                <template v-else>
+                  <b>{{ fmt(row.demand.remaining) }} {{ row.demand.original.unit }}</b>
+                  <small>
+                    已抵扣 {{ fmt(planned(row.demand)) }} ·
+                    <span :class="{ 'shortage-text': row.demand.remaining - planned(row.demand) > 0.00001 }">
+                      尚缺 {{ fmt(Math.max(0, row.demand.remaining - planned(row.demand))) }}
+                    </span>
+                  </small>
+                </template>
               </template>
               <span v-else>同上</span>
             </template>
@@ -263,7 +313,7 @@
             </el-table-column>
             <el-table-column label="本次领料量" width="170" align="right">
             <template #default="{ row }">
-              <template v-if="row.allocation">
+              <template v-if="row.allocation && materials[row.allocation.materialId]">
                 <el-input-number
                   v-model="row.allocation.issueQuantity"
                   :min="0"
@@ -302,8 +352,8 @@
       </section>
       <section v-if="demands.length" class="shortage-card">
         <div class="section-heading">
-          <h3>未满足的 BOM 需求</h3>
-          <span>共 {{ gapCount }} 项</span>
+          <h3>领料明细中未满足的项</h3>
+          <span>共 {{ gapCount }} 项（制造父项缺口已在上方按净需求列出）</span>
         </div>
         <el-table v-if="shortageRows.length" :data="shortageRows" size="small" border>
           <el-table-column label="原 BOM 材料" min-width="220">
@@ -322,7 +372,7 @@
             <template #default="{ row }"><b class="shortage-value">{{ fmt(row.gap) }} {{ row.demand.original.unit }}</b></template>
           </el-table-column>
         </el-table>
-        <el-empty v-else description="所有 BOM 材料已配齐" :image-size="60" />
+        <el-empty v-else description="所有领料明细已安排" :image-size="60" />
         <el-alert v-if="errors.length" type="error" :closable="false"
           ><ul class="issue-list">
             <li v-for="error in errors" :key="error">{{ error }}</li>
@@ -360,7 +410,7 @@
       </div>
       <div v-if="!isSalesOrder && demands.length" class="action-bar">
         <div>
-          <b>{{ gapCount ? gapCount + '项仍有缺口，可先预览部分用料' : '全部项目已安排' }}</b
+          <b>{{ gapCount ? '领料明细中 ' + gapCount + ' 项仍未补足，可先预览部分用料' : '领料明细已安排' }}</b
           ><small>确认后生成领料单，平替行备注会记录抵扣的原材料及数量</small>
         </div>
         <el-button
@@ -533,9 +583,6 @@ const layerLabels: Record<string, string> = { FINISHED: '成品', SEMI: '半成�
 const layerOrderText = computed(() =>
   (plan.value?.consumptionOrder || []).map((key) => layerLabels[key] || key).join(' → ')
 )
-const semiInputTotal = computed(() =>
-  Object.values(semiConsumeInputs).reduce((sum, value) => sum + Number(value || 0), 0)
-)
 const materialLayerRows = computed(() =>
   (plan.value?.materialLines || []).map((line) => ({
     materialCode: line.materialCode,
@@ -545,6 +592,8 @@ const materialLayerRows = computed(() =>
     available: Number(line.availableForDemand || 0),
     productionSupply: Number(line.productionSupply || 0),
     purchaseSupply: Number(line.purchaseSupply || 0),
+    onHand: Number(line.stockOnHand || 0),
+    reserved: Number(line.stockReserved || 0),
     gap: Number(line.gapQtyApprox || 0),
   }))
 )
@@ -637,15 +686,22 @@ const errors = computed(() => validationIssues(demands.value, materials))
 const planErrors = computed(() =>
   errors.value.filter((error) => error !== '请至少选择一种实际用料')
 )
+const baseDemand = computed(() =>
+  Number(plan.value?.requestedQuantity ?? plan.value?.sourceQuantity ?? plan.value?.finished?.demandQuantity ?? 0)
+)
+const finishedRemaining = computed(() =>
+  Number(plan.value?.semiDemandQuantity ?? plan.value?.finished?.productionQtyApprox ?? baseDemand.value)
+)
+const finalRemaining = computed(() =>
+  Number(plan.value?.remainingProductionQuantity ?? finishedRemaining.value)
+)
+const netGapCount = computed(() => materialLayerRows.value.filter((row) => row.gap > 1e-8).length)
 const gapCount = computed(() => demands.value.filter((d) => planned(d) < d.remaining - 1e-8).length)
 const shortageRows = computed(() => demands.value.flatMap((d) => {
   const covered = planned(d)
   const gap = Math.max(0, d.remaining - covered)
   return gap > 1e-8 ? [{ demand: d, covered, gap }] : []
 }))
-const completeCount = computed(
-  () => demands.value.filter((d) => Math.abs(planned(d) - d.remaining) < 1e-8).length
-)
 async function readMaterial(id: string): Promise<Material> {
   const [m, stock] = await Promise.all([
     get<{ materialCode: string; materialName: string; specification: string; unit: string }>(
@@ -665,6 +721,8 @@ async function readMaterial(id: string): Promise<Material> {
 }
 function applyPlan(next: MaterialPlan) {
   plan.value = next
+  // 先清空旧材料库存/可用量，待新方案材料请求完成后才渲染领料输入框，避免按旧库存把最大值钳成 0。
+  for (const key of Object.keys(materials)) delete materials[key]
   sourceType.value = next.sourceType === 'salesOrder' ? 'salesOrder' : 'workOrder'
   finishedConsumeInput.value = Number(next.finishedConsume ?? next.finished?.allocatedStock ?? 0)
   for (const key of Object.keys(semiConsumeInputs)) delete semiConsumeInputs[key]
@@ -689,6 +747,14 @@ async function hydrateMaterials() {
     [...new Set(demands.value.map((d) => d.original.id))].map(readMaterial)
   )
   for (const m of loaded) materials[m.id] = m
+  for (const demand of demands.value) {
+    for (const allocation of demand.allocations) {
+      // 兜底：材料库存异步到达前若输入值被旧的最大值钳成 0，按本次抵扣量恢复。
+      if (Number(allocation.issueQuantity) === 0 && Number(allocation.coverage) > 0) {
+        allocation.issueQuantity = Number(allocation.coverage)
+      }
+    }
+  }
 }
 function semiSelections(): Record<string, number> {
   const result: Record<string, number> = {}
@@ -1579,6 +1645,116 @@ p {
 }
 .plan-layers {
   margin-bottom: 18px;
+}
+.section-heading b {
+  color: #1f3b5c;
+}
+.calc-chain {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.chain-step {
+  background: #fff;
+  border: 1px solid #e4e9f0;
+  border-radius: 10px;
+  padding: 16px 18px;
+}
+.step-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.step-no {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 26px;
+  background: #edf5ff;
+  color: #2878da;
+  font-size: 13px;
+  font-weight: 700;
+  margin-top: 1px;
+}
+.step-title {
+  flex: 1;
+  min-width: 0;
+}
+.step-title h4 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  color: #26384d;
+}
+.step-title p {
+  margin: 0;
+  color: #7b8899;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.step-value {
+  font-size: 22px;
+  font-weight: 700;
+  color: #1f3b5c;
+  white-space: nowrap;
+}
+.step-value small {
+  font-size: 12px;
+  font-weight: 400;
+  color: #7b8899;
+}
+.step-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+.step-edit {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: #6f7d8e;
+  font-size: 12px;
+}
+.step-edit em {
+  color: #9aa6b5;
+  font-style: normal;
+}
+.step-result {
+  padding: 8px 12px;
+  border: 1px solid #e2eaf5;
+  border-radius: 6px;
+  background: #f5f8fc;
+  color: #52667d;
+  font-size: 13px;
+}
+.step-result b {
+  margin: 0 4px;
+  color: #1f4f8f;
+  font-size: 16px;
+}
+.step-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 10px;
+  color: #5e6f83;
+  font-size: 13px;
+}
+.step-summary b {
+  color: #1f4f8f;
+  font-size: 16px;
+}
+.chain-step .el-table {
+  margin-top: 10px;
 }
 .layer-grid {
   display: grid;
