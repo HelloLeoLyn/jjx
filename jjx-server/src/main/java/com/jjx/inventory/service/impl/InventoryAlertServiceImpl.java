@@ -17,6 +17,10 @@ import com.jjx.inventory.mapper.InventoryMaterialMapper;
 import com.jjx.inventory.mapper.InventoryStockItemMapper;
 import com.jjx.inventory.mapper.InventoryStockMapper;
 import com.jjx.inventory.service.InventoryAlertService;
+import com.jjx.production.domain.dto.RequirementPreviewRequest;
+import com.jjx.production.domain.vo.RequirementSummaryVO;
+import com.jjx.production.domain.vo.SemiCoverageRowVO;
+import com.jjx.production.service.ManufacturingRequirementService;
 import com.jjx.engineering.domain.entity.EngineeringBom;
 import com.jjx.engineering.domain.entity.EngineeringBomItem;
 import com.jjx.product.mapper.EngineeringBomMapper;
@@ -84,6 +88,8 @@ public class InventoryAlertServiceImpl extends ServiceImpl<InventoryAlertLogMapp
     private final com.jjx.production.mapper.ProductionOrderMapper productionOrderMapper;
     private final com.jjx.inventory.mapper.SalesOrderStockReserveMapper salesOrderStockReserveMapper;
     private final com.jjx.inventory.mapper.OrderShortageLedgerMapper orderShortageLedgerMapper;
+    /** 齐套检查半成品显示（dev-20261218-009）：复用制造需求试算同一口径。 */
+    private final ManufacturingRequirementService manufacturingRequirementService;
 
     /**
      * 库存主数据/预警事件统一发布（2026-09-21 dev-20260921-013 库存批 3/3）：
@@ -271,9 +277,11 @@ public class InventoryAlertServiceImpl extends ServiceImpl<InventoryAlertLogMapp
         Map<String, Object> result = new java.util.LinkedHashMap<>();
         List<Map<String, Object>> productRows = new ArrayList<>();
         List<Map<String, Object>> materialRows = new ArrayList<>();
+        List<Map<String, Object>> semiRows = new ArrayList<>();
         result.put("orderNo", order == null ? null : order.getOrderNo());
         result.put("productRows", productRows);
         result.put("materialRows", materialRows);
+        result.put("semiRows", semiRows);
         if (order == null) {
             result.put("summary", createShortageSummary(0, 0, 0, 0));
             return result;
@@ -352,8 +360,51 @@ public class InventoryAlertServiceImpl extends ServiceImpl<InventoryAlertLogMapp
             List<EngineeringBomItem> items = bomItemMapper.selectList(
                     new LambdaQueryWrapper<EngineeringBomItem>()
                             .eq(EngineeringBomItem::getBomId, bom.getBomId()));
+            // dev-20261218-009：齐套检查显示半成品（机种+项目集合）。
+            // 半成品口径与排产前校验同源（ManufacturingRequirementService.preview）：
+            // 先按 成品→半成品→物料 抵扣，抵扣后剩余才展开原料，不再两处各算一套。
+            BigDecimal semiCovered = BigDecimal.ZERO;
+            try {
+                RequirementPreviewRequest req = new RequirementPreviewRequest();
+                req.setProductId(p.getProductId());
+                req.setQuantity(materialGap);
+                if (order.getDeliveryDate() != null) {
+                    req.setDemandDate(order.getDeliveryDate().toInstant()
+                            .atZone(java.time.ZoneId.systemDefault()).toLocalDate());
+                }
+                RequirementSummaryVO summary = manufacturingRequirementService.preview(req);
+                if (summary != null) {
+                    if (summary.getSemiCoveredQuantity() != null) {
+                        semiCovered = summary.getSemiCoveredQuantity();
+                    }
+                    if (summary.getSemiCoverage() != null) {
+                        for (SemiCoverageRowVO coverage : summary.getSemiCoverage()) {
+                            if (coverage == null) {
+                                continue;
+                            }
+                            Map<String, Object> row = new java.util.LinkedHashMap<>();
+                            row.put("productId", p.getProductId());
+                            row.put("productCode", p.getProductCode());
+                            row.put("materialId", coverage.getMaterialId());
+                            row.put("materialCode", coverage.getMaterialCode());
+                            row.put("materialName", coverage.getMaterialName());
+                            row.put("unit", coverage.getUnit());
+                            row.put("projectNames", coverage.getProjectNames());
+                            row.put("kind", coverage.getKind());
+                            row.put("demandQty", coverage.getDemandQty());
+                            row.put("stockAvailable", coverage.getStockAvailable());
+                            row.put("allocatedQty", coverage.getAllocatedQty());
+                            row.put("gapQty", coverage.getGapQty());
+                            semiRows.add(row);
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("齐套检查半成品试算失败，按无半成品处理: orderId={}, productId={}, err={}",
+                        orderId, p.getProductId(), e.getMessage());
+            }
             // dev-20261113-009：本单齐套统一走 explodeShortage（自制件展开到组件）。
-            demand.add(items, materialGap);
+            demand.add(items, materialGap.subtract(semiCovered).max(BigDecimal.ZERO));
         }
 
         Map<Long, BigDecimal> demandMap = demand.rounded();

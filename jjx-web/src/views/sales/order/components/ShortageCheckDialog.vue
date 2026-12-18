@@ -23,7 +23,8 @@
 
       <div class="summary-bar">
         缺料 {{ summary.shortageCount }} 种物料 · 在途已覆盖 {{ summary.coveredCount }} ·
-        现货覆盖 {{ summary.stockCoveredCount }} 种产品 · 无BOM产品 {{ summary.noBomCount }} 个
+        现货覆盖 {{ summary.stockCoveredCount }} 种产品 · 无BOM产品 {{ summary.noBomCount }} 个 ·
+        半成品库存不足 {{ semiShortageCount }} 种
       </div>
 
       <el-alert v-if="calculationIssues.length" type="warning" :closable="false" show-icon
@@ -65,7 +66,33 @@
       </section>
 
       <section class="preview-section">
-        <h3>第二步 · 物料齐套明细</h3>
+        <h3>第二步 · 半成品库存覆盖（机种+项目集合）</h3>
+        <el-table :data="preview.semiRows || []" border empty-text="无可抵扣的半成品库存（按机种+项目集合）">
+          <el-table-column prop="materialCode" label="半成品编码" min-width="190" />
+          <el-table-column prop="materialName" label="半成品名称" min-width="170" show-overflow-tooltip />
+          <el-table-column label="项目组合" min-width="150">
+            <template #default="{ row }">{{ (row.projectNames || []).join('+') || '-' }}</template>
+          </el-table-column>
+          <el-table-column label="需求" width="90" align="right">
+            <template #default="{ row }">{{ fmtNum(row.demandQty) }}</template>
+          </el-table-column>
+          <el-table-column label="库存可用" width="95" align="right">
+            <template #default="{ row }">{{ fmtNum(row.stockAvailable) }}</template>
+          </el-table-column>
+          <el-table-column label="已抵扣" width="90" align="right">
+            <template #default="{ row }">{{ fmtNum(row.allocatedQty) }}</template>
+          </el-table-column>
+          <el-table-column label="缺口" width="90" align="right">
+            <template #default="{ row }">
+              <span :class="{ shortage: Number(row.gapQty) > 0 }">{{ fmtNum(row.gapQty) }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+        <p class="semi-tip">半成品按机种+项目集合识别，1 个半成品=1 个成品用量；已抵扣部分不再展开原料；半成品不足只提示。</p>
+      </section>
+
+      <section class="preview-section">
+        <h3>第三步 · 物料齐套明细</h3>
         <el-table :data="preview.materialRows" border empty-text="暂无物料需求">
           <el-table-column prop="materialCode" label="物料编码" min-width="120" />
           <el-table-column prop="materialName" label="物料名称" min-width="140" />
@@ -96,11 +123,18 @@
       </section>
 
       <el-alert
-        v-if="!loading && !errorMsg && !calculationIssues.length && summary.shortageCount === 0"
+        v-if="!loading && !errorMsg && !calculationIssues.length && summary.shortageCount === 0 && semiShortageCount === 0"
         type="success"
         :closable="false"
         show-icon
         title="齐套通过：无缺料（含在途已覆盖），未生成缺料预警"
+      />
+      <el-alert
+        v-else-if="!loading && !errorMsg && !calculationIssues.length && semiShortageCount > 0"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="半成品库存不足（只提示，不阻断）：原料按抵扣后剩余量检查"
       />
     </div>
 
@@ -156,6 +190,10 @@ const errorMsg = ref('')
 const checkTime = ref('')
 const preview = ref<any>({ orderNo: '', productRows: [], materialRows: [], summary: emptySummary() })
 const summary = computed<Summary>(() => preview.value.summary || emptySummary())
+const semiShortageCount = computed<number>(
+  () =>
+    (preview.value.semiRows || []).filter((row: any) => Number(row?.gapQty ?? 0) > 0).length,
+)
 const calculationIssues = computed<Array<{ message: string }>>(() => preview.value.calculationIssues || [])
 
 const productStatus: Record<string, { label: string; type: 'success' | 'warning' | 'info' }> = {
@@ -252,5 +290,10 @@ async function handleConfirm() {
 .shortage {
   color: #f56c6c;
   font-weight: 600;
+}
+.semi-tip {
+  margin: 6px 0 0;
+  color: #909399;
+  font-size: 12px;
 }
 </style>
