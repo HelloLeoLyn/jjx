@@ -107,11 +107,13 @@ abstract class AbstractManufacturingRequirementTest {
                 "pcs_per_pitch INT, loss_rate DECIMAL(5,2), min_issue_qty DECIMAL(12,4), " +
                 "source_type VARCHAR(20), sub_bom_id BIGINT, unit_factor DECIMAL(18,8), " +
                 "unit_factor_basis VARCHAR(200), unit_factor_source VARCHAR(100), width_mm DECIMAL(10,2), " +
-                "length_mm DECIMAL(12,2), item_order INT, review_status TINYINT)");
+                "length_mm DECIMAL(12,2), item_order INT, review_status TINYINT, process_id BIGINT, process_name VARCHAR(100))");
         db.execute("CREATE TABLE inventory_material(material_id BIGINT PRIMARY KEY, " +
                 "material_code VARCHAR(50), material_name VARCHAR(200), unit VARCHAR(20), unit_alt VARCHAR(20), " +
                 "unit_conv DECIMAL(10,4), safe_stock DECIMAL(12,4), width_mm DECIMAL(10,2), " +
-                "length_mm DECIMAL(12,2), status TINYINT)");
+                "length_mm DECIMAL(12,2), status TINYINT, product_id BIGINT, category_id BIGINT)");
+        db.execute("CREATE TABLE inventory_material_category(category_id BIGINT PRIMARY KEY, category_code VARCHAR(50), category_name VARCHAR(200), category_path VARCHAR(500))");
+        db.execute("CREATE TABLE engineering_standard_process(process_id BIGINT PRIMARY KEY, process_code VARCHAR(50), process_name VARCHAR(200))");
         db.execute("CREATE TABLE inventory_stock(material_id BIGINT, total_quantity DECIMAL(12,4), " +
                 "total_reserved DECIMAL(12,4))");
         db.execute("CREATE TABLE inventory_item(inventory_item_id BIGINT PRIMARY KEY, item_type VARCHAR(20), " +

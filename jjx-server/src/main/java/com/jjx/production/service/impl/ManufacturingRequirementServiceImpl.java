@@ -9,6 +9,10 @@ import com.jjx.production.domain.vo.RequirementLineVO;
 import com.jjx.production.domain.vo.ProductRequirementVO;
 import com.jjx.production.domain.vo.RequirementNodeVO;
 import com.jjx.production.domain.vo.RequirementSummaryVO;
+import com.jjx.production.domain.vo.SemiCoverageRowVO;
+import com.jjx.production.mapper.ManufacturingSupplySnapshotMapper.SemiMaterialRow;
+import com.jjx.production.mapper.ManufacturingSupplySnapshotMapper.ProcessCodeRow;
+import com.jjx.production.mapper.ManufacturingSupplySnapshotMapper.StockRow;
 import com.jjx.production.mapper.ManufacturingSupplySnapshotMapper;
 import com.jjx.production.service.ManufacturingRequirementService;
 import com.jjx.production.service.ManufacturingSupplySnapshotProvider;
@@ -130,16 +134,37 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
         Map<Long, Integer> nodeLevels = new HashMap<>();
         long[] sequence = {0L};
         ExactQuantity requested = productionDemand;
+        // dev-20261217-015 返工：半成品 = 机种 + 项目集合（BOM 所需项目的子集），1 库存单位 = 1 成品用量；
+        // 成品 → 半成品 → 物料；已覆盖部分不再展开下层原料，避免双算。
+        SemiCoverage semiCoverage = coverSemiFinished(product.getProductId(), product.getProductCode(),
+                requiredProjects(graph, root), requested);
+        summary.setSemiDemandQuantity(bd(requested));
+        summary.setSemiCoveredQuantity(semiCoverage.coveredDecimal());
+        summary.setSemiCoverage(semiCoverage.rows());
+        ExactQuantity expandRequested = requested;
+        if (semiCoverage.covered().isPositive()) {
+            expandRequested = requested.subtract(semiCoverage.covered());
+            if (expandRequested.isNegative()) {
+                expandRequested = ExactQuantity.ZERO;
+            }
+            summary.getWarnings().add("半成品（机种+项目集合）库存抵扣 " + semiCoverage.coveredDecimal().toPlainString()
+                    + "（1 个半成品=1 个成品用量），剩余 " + expandRequested.approximateText()
+                    + " 展开下层BOM；已抵扣部分不重复展开原料");
+        }
         String rootSourcePath = productPath + " 总需求 " + demand.exactText()
                 + "，成品现货抵扣 " + productStock.exactText() + "，新增生产 " + requested.exactText()
+                + (semiCoverage.covered().isPositive()
+                    ? "，半成品抵扣 " + semiCoverage.coveredDecimal().toPlainString()
+                        + "，展开需求 " + expandRequested.approximateText()
+                    : "")
                 + " -> BOM[" + bomLabel(root) + "]";
         RequirementNodeVO rootNode = createNode(1L, List.of(), 0, root, "PRODUCT",
                 product.getProductId(), product.getProductCode(), product.getProductName(), product.getUnit(),
-                requested, "ROOT", List.of(rootSourcePath));
+                expandRequested, "ROOT", List.of(rootSourcePath));
         nodes.add(rootNode);
         nodeLevels.put(rootNode.getNodeId(), 0);
 
-        expandBom(root, requested, rootNode, List.of(rootSourcePath), sequence, states, graph, demandDate);
+        expandBom(root, expandRequested, rootNode, List.of(rootSourcePath), sequence, states, graph, demandDate);
         markBomProcessed(root.getBomId(), graph, pendingParents, states, sequence);
 
         PriorityQueue<ReadyMaterial> ready = new PriorityQueue<>(Comparator
@@ -241,6 +266,195 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
         summary.setPreviewToken(ManufacturingRequirementConfirmationService.previewToken(summary));
         ManufacturingRequirementConfirmationService.fillSupplyNames(ManufacturingRequirementConfirmationService.allSources(summary),mapper);
         return summary;
+    }
+
+    // ==================== 半成品（机种+项目集合）库存抵扣（dev-20261217-015 返工） ====================
+
+    /** 半成品库存行：机种 + 项目集合；集合由编码 SFG-&lt;机种号&gt;-&lt;项目码…&gt; 解析。 */
+    private record SemiStockRow(Long materialId, String materialCode, String materialName, String unit,
+                                List<Long> projectIds, List<String> projectCodes, List<String> projectNames,
+                                BigDecimal available) {
+    }
+
+    private static final class SemiCoverage {
+        private final ExactQuantity covered;
+        private final List<SemiCoverageRowVO> rows;
+
+        private SemiCoverage(ExactQuantity covered, List<SemiCoverageRowVO> rows) {
+            this.covered = covered == null ? ExactQuantity.ZERO : covered;
+            this.rows = rows == null ? List.of() : rows;
+        }
+
+        ExactQuantity covered() {
+            return covered;
+        }
+
+        BigDecimal coveredDecimal() {
+            return covered.approximate();
+        }
+
+        List<SemiCoverageRowVO> rows() {
+            return rows;
+        }
+    }
+
+    @Override
+    public List<SemiCoverageRowVO> semiFinishedStock(Long productId) {
+        if (productId == null) {
+            return List.of();
+        }
+        ManufacturingSupplySnapshotMapper.ProductRow product = mapper.selectProduct(productId);
+        if (product == null) {
+            return List.of();
+        }
+        List<SemiCoverageRowVO> rows = new ArrayList<>();
+        for (SemiStockRow stock : semiStocks(productId, product.getProductCode())) {
+            SemiCoverageRowVO row = new SemiCoverageRowVO();
+            row.setProductId(productId);
+            row.setProductCode(product.getProductCode());
+            row.setMaterialId(stock.materialId());
+            row.setMaterialCode(stock.materialCode());
+            row.setMaterialName(stock.materialName());
+            row.setUnit(stock.unit());
+            row.setProjectIds(stock.projectIds());
+            row.setProjectCodes(stock.projectCodes());
+            row.setProjectNames(stock.projectNames());
+            row.setStockAvailable(stock.available());
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    private static Set<Long> requiredProjects(Graph graph, ManufacturingDemandSnapshot root) {
+        Set<Long> ids = new LinkedHashSet<>();
+        for (ManufacturingDemandSnapshot.Line line : graph.lines.getOrDefault(root.getBomId(), List.of())) {
+            if (line.getProcessId() != null) {
+                ids.add(line.getProcessId());
+            }
+        }
+        return ids;
+    }
+
+    private SemiCoverage coverSemiFinished(Long productId, String productCode, Set<Long> required,
+                                           ExactQuantity demand) {
+        if (required == null || required.isEmpty() || demand == null || !demand.isPositive()) {
+            return new SemiCoverage(ExactQuantity.ZERO, List.of());
+        }
+        List<SemiStockRow> candidates = new ArrayList<>();
+        for (SemiStockRow stock : semiStocks(productId, productCode)) {
+            if (stock.projectIds().isEmpty() || !required.containsAll(stock.projectIds())) {
+                continue; // 项目集合必须是 BOM 所需项目的子集，不能带 BOM 不需要的项目
+            }
+            candidates.add(stock);
+        }
+        // 整组（项目数 = 所需项目数）优先，其次较大组合，再单项目；同组按编码稳定排序
+        candidates.sort(Comparator.comparingInt((SemiStockRow s) -> s.projectIds().size()).reversed()
+                .thenComparing(SemiStockRow::materialCode));
+        ExactQuantity remaining = demand;
+        ExactQuantity covered = ExactQuantity.ZERO;
+        List<SemiCoverageRowVO> rows = new ArrayList<>();
+        for (SemiStockRow stock : candidates) {
+            ExactQuantity available = ExactQuantity.fromDecimal(stock.available());
+            ExactQuantity allocated = ExactQuantity.ZERO;
+            if (remaining.isPositive() && available.isPositive()) {
+                allocated = available.compareTo(remaining) < 0 ? available : remaining;
+                remaining = remaining.subtract(allocated);
+                covered = covered.add(allocated);
+            }
+            SemiCoverageRowVO row = new SemiCoverageRowVO();
+            row.setMaterialId(stock.materialId());
+            row.setMaterialCode(stock.materialCode());
+            row.setMaterialName(stock.materialName());
+            row.setUnit(stock.unit());
+            row.setProjectIds(stock.projectIds());
+            row.setProjectCodes(stock.projectCodes());
+            row.setProjectNames(stock.projectNames());
+            row.setDemandQty(bd(demand));
+            row.setStockAvailable(stock.available());
+            row.setAllocatedQty(allocated.approximate());
+            row.setGapQty(bd(remaining));
+            row.setKind(stock.projectIds().size() == required.size() ? "FULL"
+                    : (stock.projectIds().size() > 1 ? "COMBO" : "SINGLE"));
+            rows.add(row);
+        }
+        return new SemiCoverage(covered, rows);
+    }
+
+    /** 读取机种下 SEMI 分类、编码形如 SFG-&lt;机种号&gt;-&lt;项目码…&gt; 的半成品档案及其可用库存。 */
+    private List<SemiStockRow> semiStocks(Long productId, String productCode) {
+        if (productId == null || productCode == null || productCode.isBlank()) {
+            return List.of();
+        }
+        List<SemiMaterialRow> materials = mapper.selectSemiMaterials(productId);
+        if (materials == null || materials.isEmpty()) {
+            return List.of();
+        }
+        List<ProcessCodeRow> processCodes = mapper.selectProcessCodes();
+        if (processCodes == null || processCodes.isEmpty()) {
+            return List.of();
+        }
+        Map<String, ProcessCodeRow> byCode = new HashMap<>();
+        for (ProcessCodeRow process : processCodes) {
+            if (process != null && process.getProcessCode() != null) {
+                byCode.put(normalizeProcessCode(process.getProcessCode()), process);
+            }
+        }
+        String prefix = "SFG-" + productCode + "-";
+        List<SemiStockRow> result = new ArrayList<>();
+        for (SemiMaterialRow material : materials) {
+            if (material == null || material.getMaterialCode() == null
+                    || !material.getMaterialCode().startsWith(prefix)) {
+                continue;
+            }
+            String suffix = material.getMaterialCode().substring(prefix.length());
+            if (suffix.isBlank()) {
+                continue;
+            }
+            List<ProcessCodeRow> projects = new ArrayList<>();
+            boolean ok = true;
+            for (String token : suffix.split("-")) {
+                ProcessCodeRow process = byCode.get(token.trim().toUpperCase());
+                if (process == null) {
+                    ok = false;
+                    break;
+                }
+                if (projects.stream().noneMatch(p -> Objects.equals(p.getProcessId(), process.getProcessId()))) {
+                    projects.add(process);
+                }
+            }
+            if (!ok || projects.isEmpty()) {
+                continue;
+            }
+            projects.sort(Comparator.comparing(ProcessCodeRow::getProcessId));
+            List<Long> ids = new ArrayList<>();
+            List<String> codes = new ArrayList<>();
+            List<String> names = new ArrayList<>();
+            for (ProcessCodeRow process : projects) {
+                ids.add(process.getProcessId());
+                codes.add(process.getProcessCode());
+                names.add(process.getProcessName());
+            }
+            StockRow stock = mapper.selectMaterialStock(material.getMaterialId());
+            BigDecimal available = BigDecimal.ZERO;
+            if (stock != null) {
+                BigDecimal total = stock.getTotalQuantity() == null ? BigDecimal.ZERO : stock.getTotalQuantity();
+                BigDecimal reserved = stock.getTotalReserved() == null ? BigDecimal.ZERO : stock.getTotalReserved();
+                available = total.subtract(reserved).max(BigDecimal.ZERO);
+            }
+            result.add(new SemiStockRow(material.getMaterialId(), material.getMaterialCode(),
+                    material.getMaterialName(), material.getUnit(), ids, codes, names, available));
+        }
+        result.sort(Comparator.comparingInt((SemiStockRow s) -> s.projectIds().size()).reversed()
+                .thenComparing(SemiStockRow::materialCode));
+        return result;
+    }
+
+    private static String normalizeProcessCode(String code) {
+        if (code == null) {
+            return "";
+        }
+        String value = code.trim().toUpperCase();
+        return value.startsWith("SP-") ? value.substring(3) : value;
     }
 
     // ==================== BOM 解析与静态图 ====================

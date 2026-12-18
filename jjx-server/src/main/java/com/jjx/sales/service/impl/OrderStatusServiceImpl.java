@@ -18,6 +18,7 @@ import com.jjx.production.domain.vo.ProductRequirementVO;
 import com.jjx.production.domain.vo.ProductionOrderVO;
 import com.jjx.production.domain.vo.RequirementLineVO;
 import com.jjx.production.domain.vo.RequirementSummaryVO;
+import com.jjx.production.domain.vo.SemiCoverageRowVO;
 import com.jjx.production.query.ProductionPlanPendingQuery;
 import com.jjx.production.query.ProductionPlanResourceQuery;
 import com.jjx.production.service.ManufacturingRequirementService;
@@ -800,11 +801,10 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 ? "半成品可用性预览失败：" + String.join("；", requirement.errors())
                 : (semiOk
                     ? (requirement.semiRowCount() == 0
-                        ? "本单无半成品需求；原料需求按制造需求快照展开"
-                        : "半成品可用性可满足（库存足够部分已抵扣，缺口按制造BOM展开下层）")
-                    : "半成品缺口 " + requirement.shortageSemis().size() + " 种："
-                        + String.join("、", requirement.shortageSemis())
-                        + "；库存足够部分已抵扣，缺口按制造BOM展开下层原料");
+                        ? "本单无可抵扣的机种+项目集合半成品库存；剩余需求按制造需求快照展开"
+                        : "半成品可用性可满足（机种+项目集合库存已抵扣，1 个半成品=1 个成品用量）")
+                    : "半成品不足（只提示、不阻断）：" + String.join("、", requirement.shortageSemis())
+                        + "；已抵扣部分不再展开原料");
         warnings.add(PlanCheckItemVO.builder()
                 .code("SEMI_AVAILABILITY").label("半成品可用性").passed(semiOk).message(semiMessage).build());
 
@@ -907,29 +907,52 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 stockCoveredCount++;
             }
 
-            Map<Long, String> materialTypes = loadMaterialTypes(summary.getLines());
+            // dev-20261217-015 返工：半成品按机种+项目集合识别（不再按 SEMI 分类/make 行）；
+            // 组合半成品行由制造需求试算的 semiCoverage 直接给出，抵扣量已从下层原料展开中扣除。
+            List<SemiCoverageRowVO> semiCoverage = summary.getSemiCoverage();
+            BigDecimal semiShortageQty = BigDecimal.ZERO;
+            if (semiCoverage != null) {
+                for (SemiCoverageRowVO coverage : semiCoverage) {
+                    if (coverage == null) {
+                        continue;
+                    }
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("productId", product.getProductId());
+                    row.put("productCode", product.getProductCode());
+                    row.put("productName", product.getProductName());
+                    row.put("materialId", coverage.getMaterialId());
+                    row.put("materialCode", coverage.getMaterialCode());
+                    row.put("materialName", coverage.getMaterialName());
+                    row.put("unit", coverage.getUnit());
+                    row.put("projectIds", coverage.getProjectIds());
+                    row.put("projectCodes", coverage.getProjectCodes());
+                    row.put("projectNames", coverage.getProjectNames());
+                    row.put("kind", coverage.getKind());
+                    row.put("demandQty", nullToZero(coverage.getDemandQty()));
+                    row.put("stockAvailable", nullToZero(coverage.getStockAvailable()));
+                    row.put("allocatedQty", nullToZero(coverage.getAllocatedQty()));
+                    row.put("gapQty", nullToZero(coverage.getGapQty()));
+                    semiRows.add(row);
+                    semiShortageQty = nullToZero(coverage.getGapQty());
+                }
+                if (semiShortageQty.signum() > 0) {
+                    shortageSemis.add(productCode + " 半成品缺口 "
+                            + semiShortageQty.stripTrailingZeros().toPlainString());
+                    shortageCount++;
+                }
+            }
             for (RequirementLineVO line : summary.getLines() == null ? List.<RequirementLineVO>of() : summary.getLines()) {
                 if (line == null || line.getMaterialId() == null) {
                     continue;
                 }
-                String materialType = materialTypes.get(line.getMaterialId());
-                if (isSemiLine(line, materialType)) {
-                    Map<String, Object> row = semiRow(line, product, materialType);
-                    semiRows.add(row);
-                    if (nullToZero(line.getGapQtyApprox()).signum() > 0) {
-                        shortageSemis.add(semiShortageText(line));
-                        shortageCount++;
-                    }
-                } else {
-                    Map<String, Object> row = materialRow(line, product);
-                    materialRows.add(row);
-                    if ("shortage".equals(row.get("status"))) {
-                        shortageMaterials.add(line.getMaterialCode() == null
-                                ? "物料#" + line.getMaterialId() : line.getMaterialCode());
-                        shortageCount++;
-                    } else if ("covered".equals(row.get("status"))) {
-                        coveredCount++;
-                    }
+                Map<String, Object> row = materialRow(line, product);
+                materialRows.add(row);
+                if ("shortage".equals(row.get("status"))) {
+                    shortageMaterials.add(line.getMaterialCode() == null
+                            ? "物料#" + line.getMaterialId() : line.getMaterialCode());
+                    shortageCount++;
+                } else if ("covered".equals(row.get("status"))) {
+                    coveredCount++;
                 }
             }
         }

@@ -2,6 +2,8 @@ package com.jjx.production.service;
 
 import com.jjx.production.domain.dto.RequirementPreviewRequest;
 import com.jjx.production.domain.vo.RequirementSummaryVO;
+import com.jjx.production.domain.vo.SemiCoverageRowVO;
+import java.util.List;
 
 /**
  * 多层制造需求的统一后端能力（dev-20261111-006）。
@@ -12,4 +14,7 @@ import com.jjx.production.domain.vo.RequirementSummaryVO;
 public interface ManufacturingRequirementService {
 
     RequirementSummaryVO preview(RequirementPreviewRequest request);
+
+    /** 机种半成品库存读取（机种、项目组合、编码、名称、数量），供排产前校验与后续工单用料计算使用；只读。 */
+    List<SemiCoverageRowVO> semiFinishedStock(Long productId);
 }

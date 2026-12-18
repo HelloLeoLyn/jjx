@@ -43,9 +43,39 @@ public interface ManufacturingSupplySnapshotMapper {
     /** loss_rate 按 BigDecimal 读取，避免旧实体 Integer 截断小数损耗（dev-20261111-006）。 */
     @Select("SELECT item_id, bom_id, parent_material_id, material_id, material_code, material_name, unit, " +
             "module_qty, base_qty, quantity, pitch_mm, pcs_per_pitch, loss_rate, min_issue_qty, source_type, sub_bom_id, " +
-            "unit_factor, unit_factor_basis, unit_factor_source, width_mm, length_mm, item_order, review_status " +
+            "unit_factor, unit_factor_basis, unit_factor_source, width_mm, length_mm, item_order, review_status, " +
+            "process_id, process_name " +
             "FROM engineering_bom_item WHERE bom_id = #{bomId} ORDER BY item_order, item_id")
     List<ManufacturingDemandSnapshot.Line> selectBomLines(@Param("bomId") Long bomId);
+
+    /**
+     * 机种下 SEMI 分类的半成品档案（dev-20261217-015 返工）：只按机种+项目集合识别，
+     * 不再按 BOM 物料行/料号识别；项目集合由编码 SFG-&lt;机种号&gt;-&lt;项目码…&gt; 解析。
+     */
+    @Select("SELECT m.material_id, m.material_code, m.material_name, m.unit " +
+            "FROM inventory_material m " +
+            "WHERE m.product_id = #{productId} AND m.status = 1 AND m.category_id IN " +
+            "(SELECT c.category_id FROM inventory_material_category c WHERE c.category_path LIKE 'SEMI%')")
+    List<SemiMaterialRow> selectSemiMaterials(@Param("productId") Long productId);
+
+    /** 标准工序编码→ID/名称映射（项目集合解析用）。 */
+    @Select("SELECT process_id, process_code, process_name FROM engineering_standard_process")
+    List<ProcessCodeRow> selectProcessCodes();
+
+    @Data
+    class SemiMaterialRow {
+        private Long materialId;
+        private String materialCode;
+        private String materialName;
+        private String unit;
+    }
+
+    @Data
+    class ProcessCodeRow {
+        private Long processId;
+        private String processCode;
+        private String processName;
+    }
 
     @Select("SELECT product_id, product_code, product_name, unit, current_bom_id FROM product " +
             "WHERE product_id = #{productId}")

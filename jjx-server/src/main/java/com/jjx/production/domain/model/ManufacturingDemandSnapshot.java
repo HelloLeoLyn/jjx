@@ -58,5 +58,8 @@ public class ManufacturingDemandSnapshot {
         private BigDecimal lengthMm;
         private Integer itemOrder;
         private Integer reviewStatus;
+        /** 项目（标准工序），dev-20261217-015 返工：半成品 = 机种 + 项目集合。 */
+        private Long processId;
+        private String processName;
     }
 }

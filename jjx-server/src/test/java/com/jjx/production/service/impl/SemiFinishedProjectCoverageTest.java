@@ -1,0 +1,118 @@
+package com.jjx.production.service.impl;
+
+import com.jjx.production.domain.vo.RequirementSummaryVO;
+import com.jjx.production.domain.vo.SemiCoverageRowVO;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/**
+ * 半成品按「机种 + 项目集合」识别与抵扣（dev-20261217-015 返工），隔离 H2。
+ *
+ * <p>严格子集（不带 BOM 不需要的项目）、1 个半成品=1 个成品用量、整组→组合→单项目、
+ * 同一库存不重复抵扣、已覆盖部分不重复展开下层原料。</p>
+ */
+class SemiFinishedProjectCoverageTest extends AbstractManufacturingRequirementTest {
+
+    @BeforeEach
+    void seedSemi() {
+        db.update("INSERT INTO inventory_material_category(category_id,category_code,category_name,category_path) " +
+                "VALUES (14,'SEMI','半成品','SEMI')");
+        db.update("INSERT INTO engineering_standard_process(process_id,process_code,process_name) VALUES " +
+                "(17,'SP-101','面板'),(19,'SP-103','面板隔片'),(20,'SP-104','面板背胶')");
+        semi(2014L, "SFG-P1-101", "GF面板");
+        semi(2015L, "SFG-P1-103", "GF面板隔片");
+        semi(2016L, "SFG-P1-104", "GF面板背胶");
+        semi(2017L, "SFG-P1-101-103-104", "GF组合");
+        semi(2018L, "SFG-P1-103-104", "GF组合2");
+    }
+
+    private void semi(long materialId, String code, String name) {
+        db.update("INSERT INTO inventory_material(material_id,material_code,material_name,unit,status,product_id,category_id) " +
+                "VALUES (?,?,?,'PCS',1,1,14)", materialId, code, name);
+        db.update("INSERT INTO inventory_stock VALUES (?,100,0)", materialId);
+    }
+
+    private void rootLine(long itemId, long materialId, long processId, String base) {
+        db.update("INSERT INTO engineering_bom_item(item_id,bom_id,parent_material_id,material_id,material_code," +
+                        "material_name,unit,module_qty,base_qty,loss_rate,source_type,item_order,review_status,process_id) " +
+                        "VALUES (?,10,NULL,?,?,?,'PCS',1,?,0,'buy',?,3,?)",
+                itemId, materialId, "M" + materialId, "物料" + materialId,
+                new BigDecimal(base), (int) itemId, processId);
+    }
+
+    private void eq(String expected, BigDecimal actual) {
+        assertEquals(0, new BigDecimal(expected).compareTo(actual));
+    }
+
+    @Test
+    void bomV11OnlyUsesSubsetProjects() {
+        // BOM 需要 面板(17) + 面板背胶(20)：只能使用 101、104，103/组合（含隔片）不能用
+        rootLine(101L, 100L, 17L, "1");
+        rootLine(102L, 200L, 20L, "1");
+        RequirementSummaryVO summary = preview(250L, null);
+
+        eq("200", summary.getSemiCoveredQuantity());
+        List<SemiCoverageRowVO> rows = summary.getSemiCoverage();
+        assertEquals(2, rows.size());
+        assertEquals(List.of("SFG-P1-101", "SFG-P1-104"),
+                rows.stream().map(SemiCoverageRowVO::getMaterialCode).toList());
+        assertEquals(List.of("SINGLE", "SINGLE"),
+                rows.stream().map(SemiCoverageRowVO::getKind).toList());
+        // 剩余 50 展开原料，已抵扣的 200 不重复展开
+        assertEquals("50/1", line(summary, 100L).getLossAppliedQtyExact());
+        assertEquals("50/1", line(summary, 200L).getLossAppliedQtyExact());
+    }
+
+    @Test
+    void bomV12UsesAllSubsetsInFullComboSingleOrder() {
+        rootLine(101L, 100L, 17L, "1");
+        rootLine(102L, 200L, 20L, "1");
+        rootLine(103L, 300L, 19L, "1");
+        RequirementSummaryVO summary = preview(250L, null);
+
+        eq("250", summary.getSemiCoveredQuantity());
+        List<SemiCoverageRowVO> rows = summary.getSemiCoverage();
+        assertEquals(List.of("SFG-P1-101-103-104", "SFG-P1-103-104", "SFG-P1-101", "SFG-P1-103", "SFG-P1-104"),
+                rows.stream().map(SemiCoverageRowVO::getMaterialCode).toList());
+        assertEquals(List.of("FULL", "COMBO", "SINGLE", "SINGLE", "SINGLE"),
+                rows.stream().map(SemiCoverageRowVO::getKind).toList());
+        eq("100", rows.get(0).getAllocatedQty());
+        eq("100", rows.get(1).getAllocatedQty());
+        eq("50", rows.get(2).getAllocatedQty());
+        eq("0", rows.get(3).getAllocatedQty());
+        eq("0", rows.get(4).getAllocatedQty());
+        // 全部由半成品覆盖，原料不再展开（无原料需求行或需求为 0）
+        org.junit.jupiter.api.Assertions.assertTrue(summary.getLines().stream()
+                .allMatch(l -> l.getLossAppliedQtyApprox() == null || l.getLossAppliedQtyApprox().signum() == 0));
+    }
+
+    @Test
+    void oneSemiUnitCoversOneProductUnitNotBomQuantity() {
+        db.update("DELETE FROM inventory_stock WHERE material_id <> 2014");
+        rootLine(101L, 100L, 17L, "2");
+        RequirementSummaryVO summary = preview(3L, null);
+
+        eq("3", summary.getSemiCoveredQuantity());
+        eq("3", summary.getSemiCoverage().get(0).getAllocatedQty());
+        org.junit.jupiter.api.Assertions.assertTrue(summary.getLines().stream()
+                .allMatch(l -> l.getLossAppliedQtyApprox() == null || l.getLossAppliedQtyApprox().signum() == 0));
+    }
+
+    @Test
+    void semiShortageIsReportedButNotBlocking() {
+        db.update("DELETE FROM inventory_stock WHERE material_id <> 2014");
+        db.update("UPDATE inventory_stock SET total_quantity=10 WHERE material_id=2014");
+        rootLine(101L, 100L, 17L, "1");
+        RequirementSummaryVO summary = preview(100L, null);
+
+        eq("10", summary.getSemiCoveredQuantity());
+        assertEquals(1, summary.getSemiCoverage().size());
+        eq("90", summary.getSemiCoverage().get(0).getGapQty());
+        assertEquals("90/1", line(summary, 100L).getLossAppliedQtyExact());
+    }
+}
