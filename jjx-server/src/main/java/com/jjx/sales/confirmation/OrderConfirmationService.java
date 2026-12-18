@@ -142,7 +142,11 @@ public class OrderConfirmationService {
     @Transactional(propagation=Propagation.MANDATORY)
     public Record customerConfirmed(long orderId,long itemId,long expectedId,String evidence) {
         repository.lock(orderId,itemId);Record old=current(orderId,itemId,expectedId);
-        require(ready(old,images.resolveLine(item(orderId,itemId))),"确认资料尚未齐套");
+        require(ready(old),"确认资料尚未齐套");
+        // 回签必须留有真实有效的订单确认图；来源图中的 ENG_CFM 只作为确认书素材，不能替代本单确认图。
+        if(old.conclusion()!=Conclusion.NO_CONFIRMATION)
+            require(imageValid(old.image(),old.conclusion()==Conclusion.NEW_DRAWING?old.basis().itemId():null),
+                    "回签前必须保存有效的订单确认图");
         require(!text(evidence,1000).isBlank(),"必须提供客户确认依据");
         return append(new Record(0,old.basis(),old.conclusion(),Stage.CUSTOMER_CONFIRMED,old.historyId(),old.image(),
                 evidence.trim(),user(),old.approver(),old.approvalReason()));
@@ -154,7 +158,7 @@ public class OrderConfirmationService {
             long itemId=number(item.get("itemId"));Record record=latest(orderId,itemId);
             Assessment assessment=assess(orderId,itemId,declaration(item));
             Flow flow=assessment.suggestion()==Suggestion.MANUAL_REVIEW?Flow.UNDECIDED
-                    :flow(record,assessment.basis(),images.resolveLine(item));
+                    :flow(record,assessment.basis());
             lines.add(new Line(itemId,Objects.toString(item.get("productCode"),""),
                     Objects.toString(item.get("productName"),""),assessment,record,flow));
         }
@@ -204,23 +208,20 @@ public class OrderConfirmationService {
         var summary=summary(orderId);
         require(summary.flow()==Flow.READY || summary.flow()==Flow.CUSTOMER_CONFIRMED,"订单确认资料尚未齐套");return summary;
     }
-    private Flow flow(Record record,Basis basis,OrderConfirmationImageService.SourceView source) {
+    private Flow flow(Record record,Basis basis) {
         if(record==null || !sameEngineering(basis,record.basis()) || !Objects.equals(basis.specVersionId(),record.basis().specVersionId())) return Flow.UNDECIDED;
         if(record.conclusion()==Conclusion.NO_CONFIRMATION && record.approver()==null) return Flow.WAITING_APPROVAL;
-        if(!ready(record,source)) return Flow.WAITING_DRAWING;
+        if(!ready(record)) return Flow.WAITING_DRAWING;
         return record.stage()==Stage.CUSTOMER_CONFIRMED?Flow.CUSTOMER_CONFIRMED:Flow.READY;
     }
-    private boolean ready(Record record,OrderConfirmationImageService.SourceView source) {
+    private boolean ready(Record record) {
         if(record==null) return false;
         if(record.conclusion()==Conclusion.NO_CONFIRMATION)
             return record.stage()!=Stage.DECIDED && record.approver()!=null;
         if(record.conclusion()==Conclusion.REUSE_HISTORY)
             return record.stage()!=Stage.DECIDED && imageValid(record.image(),null);
-        if(record.conclusion()==Conclusion.NEW_DRAWING) {
-            boolean sourceImage=source!=null && source.files()!=null && !source.files().isEmpty();
-            boolean legacyImage=record.stage()!=Stage.DECIDED && imageValid(record.image(),null);
-            return sourceImage || legacyImage;
-        }
+        if(record.conclusion()==Conclusion.NEW_DRAWING)
+            return record.stage()!=Stage.DECIDED && imageValid(record.image(),record.basis().itemId());
         return false;
     }
     private Record current(long order,long item,long id) {

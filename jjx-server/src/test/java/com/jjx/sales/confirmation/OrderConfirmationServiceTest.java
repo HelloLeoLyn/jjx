@@ -83,7 +83,7 @@ class OrderConfirmationServiceTest {
         assertEquals(Suggestion.FIRST_CONFIRMATION,assess(1,11).suggestion());
         assertNotNull(decide(1,11,Conclusion.NEW_DRAWING,null,0,""));
     }
-    @Test void draftConfirmationImageWithoutPublishedVersionCanBeDecidedAndIsReadyToSend() {
+    @Test void draftSourceImageWithoutOrderImageIsNotReadyUntilRealOrderImageSaved() {
         String sha = "d".repeat(64);
         db.update("INSERT INTO product_work_spec_version(id,product_id,version_no,status,published_at) VALUES(20,100,'V2.0','DRAFT',NULL)");
         db.update("INSERT INTO sys_attachment(id,sha256,biz_type,biz_id,upload_state,file_type,deleted,version) "
@@ -99,8 +99,37 @@ class OrderConfirmationServiceTest {
         Record record = decide(1, 11, Conclusion.NEW_DRAWING, null, 0, "");
         assertNotNull(record);
         Line line = service.summary(1).lines().stream().filter(l -> l.itemId() == 11).findFirst().orElseThrow();
-        assertEquals(Flow.READY, line.flow());
+        // dev-20261218-007：源 ENG_CFM 只供确认书，不能代替归属本明细的订单确认图。
+        assertEquals(Flow.WAITING_DRAWING, line.flow());
         assertEquals(20L, line.assessment().basis().specVersionId());
+        assertThrows(BusinessException.class,
+                () -> tx.execute(s -> service.customerConfirmed(1, 11, record.id(), "客户确认")));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM sales_order_confirmation WHERE order_id=1", Integer.class));
+        String orderSha = "e".repeat(64);
+        db.update("INSERT INTO sys_attachment(id,sha256,biz_type,biz_id,upload_state,file_type,deleted,version) "
+                + "VALUES(61,?,'order_confirmation_item',11,'BOUND','image/png',0,'V3')", orderSha);
+        Record ready = tx.execute(s -> service.confirmOrderImage(1, 11, record.id(), 61));
+        assertEquals(Stage.IMAGE_READY, ready.stage());
+        assertNotNull(ready.image());
+        assertEquals(Flow.READY, service.summary(1).lines().stream()
+                .filter(l -> l.itemId() == 11).findFirst().orElseThrow().flow());
+        Record confirmed = tx.execute(s -> service.customerConfirmed(1, 11, ready.id(), "客户确认"));
+        assertEquals(Stage.CUSTOMER_CONFIRMED, confirmed.stage());
+        assertNotNull(confirmed.image());
+        assertTrue(assess(2, 21).historyIds().contains(confirmed.id()));
+    }
+
+    @Test void legacyConfirmedWithoutOrderImageCannotBeReused() throws Exception {
+        Record decision = decide(1, 11, Conclusion.NEW_DRAWING, null, 0, "");
+        String legacy = json.writeValueAsString(new Record(0, decision.basis(), Conclusion.NEW_DRAWING,
+                Stage.CUSTOMER_CONFIRMED, null, null, "旧记录", "legacy", null, null));
+        db.update("INSERT INTO sales_order_confirmation(order_id,order_item_id,customer_id,product_id,stage,"
+                + "record_json,create_by,create_time) VALUES(1,11,10,100,'CUSTOMER_CONFIRMED',?,'legacy',CURRENT_TIMESTAMP)",
+                legacy);
+        Assessment assessment = assess(2, 21);
+        assertTrue(assessment.historyIds().isEmpty());
+        assertEquals(Suggestion.ENGINEERING_CHANGED, assessment.suggestion());
+        assertTrue(assessment.reasons().contains("历史确认图已失效"));
     }
 
     @Test void unchangedCustomerConfirmedImageIsReusable() {
