@@ -2,7 +2,7 @@
   <el-dialog
     :model-value="modelValue"
     title="齐套检查 - 预览确认"
-    width="860px"
+    width="1280px"
     append-to-body
     @update:model-value="(value: boolean) => emit('update:modelValue', value)"
   >
@@ -22,13 +22,19 @@
       </div>
 
       <div class="summary-bar">
-        缺料 {{ summary.shortageCount }} 种物料 · 在途已覆盖 {{ summary.coveredCount }} ·
-        现货覆盖 {{ summary.stockCoveredCount }} 种产品 · 无BOM产品 {{ summary.noBomCount }} 个 ·
+        缺料 {{ summary.shortageCount }} 种物料 · 在途已覆盖 {{ summary.coveredCount }} · 现货覆盖
+        {{ summary.stockCoveredCount }} 种产品 · 无BOM产品 {{ summary.noBomCount }} 个 ·
         半成品库存不足 {{ semiShortageCount }} 种
       </div>
 
-      <el-alert v-if="calculationIssues.length" type="warning" :closable="false" show-icon
-        title="需求尚未完整计算：以下物料需核实，当前结果不能作为齐套通过或确定采购量" class="section-gap">
+      <el-alert
+        v-if="calculationIssues.length"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="需求尚未完整计算：以下物料需核实，当前结果不能作为齐套通过或确定采购量"
+        class="section-gap"
+      >
         <p v-for="(issue, index) in calculationIssues" :key="index">{{ issue.message }}</p>
       </el-alert>
 
@@ -67,9 +73,18 @@
 
       <section class="preview-section">
         <h3>第二步 · 半成品库存覆盖（机种+项目集合）</h3>
-        <el-table :data="preview.semiRows || []" border empty-text="无可抵扣的半成品库存（按机种+项目集合）">
+        <el-table
+          :data="preview.semiRows || []"
+          border
+          empty-text="无可抵扣的半成品库存（按机种+项目集合）"
+        >
           <el-table-column prop="materialCode" label="半成品编码" min-width="190" />
-          <el-table-column prop="materialName" label="半成品名称" min-width="170" show-overflow-tooltip />
+          <el-table-column
+            prop="materialName"
+            label="半成品名称"
+            min-width="170"
+            show-overflow-tooltip
+          />
           <el-table-column label="项目组合" min-width="150">
             <template #default="{ row }">{{ (row.projectNames || []).join('+') || '-' }}</template>
           </el-table-column>
@@ -88,7 +103,9 @@
             </template>
           </el-table-column>
         </el-table>
-        <p class="semi-tip">半成品按机种+项目集合识别，多个半成品可组合覆盖一台成品，覆盖全部所需项目才抵扣；已覆盖部分不再展开原料；半成品不足只提示。</p>
+        <p class="semi-tip">
+          半成品按机种+项目集合识别，多个半成品可组合覆盖一台成品，覆盖全部所需项目才抵扣；已覆盖部分不再展开原料；半成品不足只提示。
+        </p>
       </section>
 
       <section class="preview-section">
@@ -108,7 +125,9 @@
           </el-table-column>
           <el-table-column label="实际缺口" width="95" align="right">
             <template #default="{ row }">
-              <span :class="{ shortage: row.status === 'shortage' }">{{ fmtNum(row.actualGap) }}</span>
+              <span :class="{ shortage: row.status === 'shortage' }">{{
+                fmtNum(row.actualGap)
+              }}</span>
             </template>
           </el-table-column>
           <el-table-column label="状态" width="100" align="center">
@@ -123,7 +142,13 @@
       </section>
 
       <el-alert
-        v-if="!loading && !errorMsg && !calculationIssues.length && summary.shortageCount === 0 && semiShortageCount === 0"
+        v-if="
+          !loading &&
+          !errorMsg &&
+          !calculationIssues.length &&
+          summary.shortageCount === 0 &&
+          semiShortageCount === 0
+        "
         type="success"
         :closable="false"
         show-icon
@@ -188,13 +213,19 @@ const loading = ref(false)
 const submitting = ref(false)
 const errorMsg = ref('')
 const checkTime = ref('')
-const preview = ref<any>({ orderNo: '', productRows: [], materialRows: [], summary: emptySummary() })
+const preview = ref<any>({
+  orderNo: '',
+  productRows: [],
+  materialRows: [],
+  summary: emptySummary(),
+})
 const summary = computed<Summary>(() => preview.value.summary || emptySummary())
 const semiShortageCount = computed<number>(
-  () =>
-    (preview.value.semiRows || []).filter((row: any) => Number(row?.gapQty ?? 0) > 0).length,
+  () => (preview.value.semiRows || []).filter((row: any) => Number(row?.gapQty ?? 0) > 0).length
 )
-const calculationIssues = computed<Array<{ message: string }>>(() => preview.value.calculationIssues || [])
+const calculationIssues = computed<Array<{ message: string }>>(
+  () => preview.value.calculationIssues || []
+)
 
 const productStatus: Record<string, { label: string; type: 'success' | 'warning' | 'info' }> = {
   'stock-covered': { label: '现货覆盖', type: 'success' },
@@ -217,7 +248,12 @@ async function loadPreview() {
   loading.value = true
   errorMsg.value = ''
   checkTime.value = ''
-  preview.value = { orderNo: props.orderNo, productRows: [], materialRows: [], summary: emptySummary() }
+  preview.value = {
+    orderNo: props.orderNo,
+    productRows: [],
+    materialRows: [],
+    summary: emptySummary(),
+  }
   try {
     const response: any = await alertApi.orderShortagePreview(props.orderId)
     preview.value = response?.data || preview.value
@@ -234,7 +270,7 @@ watch(
   (visible) => {
     if (visible) loadPreview()
   },
-  { immediate: true },
+  { immediate: true }
 )
 
 async function handleConfirm() {

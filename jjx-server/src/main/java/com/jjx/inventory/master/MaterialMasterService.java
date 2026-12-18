@@ -584,11 +584,37 @@ public class MaterialMasterService {
         return prepare(dto, true);
     }
 
+    /** 新建调配原料的持久化约束；不修改模板，也不改写已有 KG 档案及账本。 */
+    private void normalizeQuickInk(MaterialMasterDTO dto, MaterialMasterCatalog.Configuration config) {
+        if (!Boolean.TRUE.equals(dto.getInkQuickCreate())) return;
+        if (dto.getMaterialId() != null) throw new BusinessException("油墨快速建档仅支持新增");
+        if (!"INK".equals(dto.getMaterialMeta()) || config == null
+                || config.path().stream().noneMatch(category -> "RAW_INK".equals(category.categoryCode())))
+            throw new BusinessException("油墨快速建档只能使用油墨品类与 INK 材质");
+        if (dto.getUnit() != null && !dto.getUnit().isBlank()
+                && !com.jjx.common.util.UnitCodes.G.equals(com.jjx.common.util.UnitCodes.normalize(dto.getUnit())))
+            throw new BusinessException("调配原料库存单位必须为克（G），按公斤报价请配置计价单位 KG");
+        var policy = dto.getMeasurementPolicy();
+        if (policy == null) policy = new com.jjx.inventory.measurement.MeasurementPolicy("G", "G",
+                com.jjx.inventory.measurement.MeasurementPolicy.Mode.SAME, null);
+        policy = policy.normalized();
+        if (!"G".equals(policy.physicalUnit())
+                || !(policy.mode() == com.jjx.inventory.measurement.MeasurementPolicy.Mode.SAME
+                    || policy.mode() == com.jjx.inventory.measurement.MeasurementPolicy.Mode.GRAM_KILOGRAM))
+            throw new BusinessException("调配原料须按克记账，仅支持 G 同单位或 G→KG 固定换算");
+        if (dto.getWidthMm() != null || dto.getLengthMm() != null || dto.getThicknessMm() != null
+                || dto.getGrammage() != null || dto.getThicknessTolerance() != null)
+            throw new BusinessException("油墨快速建档不使用尺寸、面积克重或厚度参数");
+        dto.setUnit("G");
+        dto.setMeasurementPolicy(policy);
+    }
+
     private Prepared prepare(MaterialMasterDTO dto, boolean migration) {
         if (dto == null) throw new BusinessException("物料不能为空");
         InventoryMaterial old = dto.getMaterialId() == null ? null : materialMapper.selectById(dto.getMaterialId());
         if (dto.getMaterialId() != null && old == null) throw new BusinessException("待更新物料不存在");
         MaterialMasterCatalog.Configuration config = catalog.optionalConfiguration(dto.getCategoryId());
+        normalizeQuickInk(dto, config);
         MaterialAttributeSchema schema = config == null
                 ? new MaterialAttributeSchema(1, List.of(), false, null, null, "PCS", List.of(), null) : config.schema();
         if (migration) {
@@ -672,7 +698,8 @@ public class MaterialMasterService {
             material.setSupplierName(supplier.getSupplierName());
         } else material.setSupplierName(text(dto.getSupplierName(), "供应商", 200, false));
         material.setSupplierMaterialName(text(dto.getSupplierMaterialName(), "供应商品名", 200, false));
-        if (!migration && old == null && material.getModel() == null && schema.modelPattern() != null) {
+        if (!migration && old == null && !Boolean.TRUE.equals(dto.getInkQuickCreate())
+                && material.getModel() == null && schema.modelPattern() != null) {
             schema.modelPattern().validateModel(schema);
             if (!schema.modelPattern().normalized().fields().isEmpty()) MaterialNamingPattern.requireCategoryPrefix(config.category().modelPrefix());
             material.setModel(text(schema.modelPattern().forModel().compose(material, schema,

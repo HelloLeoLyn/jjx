@@ -23,6 +23,8 @@ public class MaterialMasterDTO {
     private String specBasis;
     /** 来自 BOM 快速建档：仅放宽“颜色”必填，其它必填仍校验（dev-20261029-016）。 */
     private Boolean fromBom;
+    /** 调配页油墨原料快速建档；仅新建，库存单位固定 G，不改变历史档案。 */
+    private Boolean inkQuickCreate;
     /** 克重 g/m²：与厚度二选一，填了即判定为克重口径。 */
     private BigDecimal grammage;
     /** 厚度公差 ±mm。 */

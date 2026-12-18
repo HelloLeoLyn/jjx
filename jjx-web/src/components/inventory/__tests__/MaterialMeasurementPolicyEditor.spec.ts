@@ -51,4 +51,15 @@ describe('品类计量默认与实物单位联动', () => {
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
     wrapper.unmount()
   })
+  it('油墨计价可在G/KG切换，库存单位保持G且自动选择既有固定换算', () => {
+    const wrapper = shallowMount(Editor, { props: { modelValue: { physicalUnit: 'G', priceUnit: 'G', mode: 'SAME' }, units, gramPricing: true }, global: { renderStubDefaultSlot: true } })
+    const [physical, price] = wrapper.findAllComponents(ElSelect)
+    expect(physical.props('disabled')).toBe(true)
+    price.vm.$emit('update:modelValue', 'KG')
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual({ physicalUnit: 'G', priceUnit: 'KG', mode: 'GRAM_KILOGRAM' })
+    price.vm.$emit('update:modelValue', 'G')
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual({ physicalUnit: 'G', priceUnit: 'G', mode: 'SAME' })
+    wrapper.unmount()
+  })
+
 })

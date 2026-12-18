@@ -1,8 +1,8 @@
 <template>
   <el-dialog
     v-model="visible"
-    :title="materialId ? '编辑物料' : '新增物料'"
-    width="min(1280px, calc(100vw - 24px))"
+    :title="isQuickInk ? '新建油墨原料' : materialId ? '编辑物料' : '新增物料'"
+    :width="isQuickInk ? 'min(1000px, calc(100vw - 24px))' : 'min(1280px, calc(100vw - 24px))'"
     append-to-body
     :close-on-click-modal="false"
   >
@@ -10,7 +10,7 @@
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" />
     <el-alert
       v-if="copySourceName"
-      :title="`复制自「${copySourceName}」：已带入档案信息，请修改型号/尺寸等差异参数后保存`"
+      :title="isQuickInk ? `参考「${copySourceName}」：已带入油墨属性，库存按克建档，请核对名称与颜色` : `复制自「${copySourceName}」：已带入档案信息，请修改型号/尺寸等差异参数后保存`"
       type="info"
       :closable="false"
       style="margin-bottom: 8px"
@@ -57,7 +57,11 @@
             </el-col>
           </el-row>
           <!-- 品类 + 子类两级（dev-20261104-008）：只有该品类存在子类时才出现第二个选择器，落库只存子类 id -->
-          <el-form-item label="品类" required>
+          <el-form-item v-if="isQuickInk" label="品类" data-test="ink-category-summary">
+            {{ configuration?.category.pathName || selectedCategory?.pathName || '正在匹配油墨分类' }}
+            <span class="ink-default-hint">材质：INK</span>
+          </el-form-item>
+          <el-form-item v-else label="品类" required>
             <el-select
               data-test="material-category"
               :model-value="parentCategoryId ?? undefined"
@@ -75,7 +79,7 @@
               />
             </el-select>
           </el-form-item>
-          <el-form-item v-if="subCategoryOptions.length" label="子类" required>
+          <el-form-item v-if="!isQuickInk && subCategoryOptions.length" label="子类" required>
             <el-select
               data-test="material-subcategory"
               :model-value="form.categoryId ?? undefined"
@@ -93,7 +97,7 @@
               />
             </el-select>
           </el-form-item>
-          <el-row :gutter="16">
+          <el-row v-if="!isQuickInk || quickMore" :gutter="16">
             <el-col :span="12">
               <el-form-item label="主要供应商">
                 <SupplierSelector
@@ -133,7 +137,7 @@
                   />
                 </el-select> </el-form-item
             ></el-col>
-            <el-col :span="12"
+            <el-col v-if="!isQuickInk || quickMore" :span="12"
               ><el-form-item label="形态">
                 <el-select v-model="form.materialForm" clearable style="width: 100%"
                   ><el-option
@@ -143,7 +147,7 @@
                     :label="o.label"
                 /></el-select> </el-form-item
             ></el-col>
-            <el-col :span="12"
+            <el-col :span="isQuickInk && !quickMore && !commonFieldRequired('brand') ? 24 : 12"
               ><el-form-item label="颜色" :required="commonFieldRequired('color')">
                 <el-select
                   v-model="colorModel"
@@ -164,7 +168,7 @@
                   />
                 </el-select> </el-form-item
             ></el-col>
-            <el-col :span="12"
+            <el-col v-if="!isQuickInk || quickMore || commonFieldRequired('brand')" :span="12"
               ><el-form-item label="品牌" :required="commonFieldRequired('brand')">
                 <el-select v-model="form.brand" clearable filterable style="width: 100%"
                   ><el-option
@@ -174,7 +178,7 @@
                     :label="o.label"
                 /></el-select> </el-form-item
             ></el-col>
-            <el-col v-if="!form.measurementPolicy" :span="12"
+            <el-col v-if="!isQuickInk && !form.measurementPolicy" :span="12"
               ><el-form-item label="现有库存单位" required>
                 <el-select v-model="form.unit" filterable style="width: 100%"
                   ><el-option
@@ -185,13 +189,21 @@
                 /></el-select> </el-form-item
             ></el-col>
           </el-row>
+          <el-form-item v-if="isQuickInk" label="计量" data-test="ink-unit-summary">
+            <span>库存：克（G） · 计价：{{ form.measurementPolicy?.priceUnit === 'KG' ? '公斤（KG）' : '克（G）' }}</span>
+          </el-form-item>
+          <el-button v-if="isQuickInk" link type="primary" class="ink-more-toggle" @click="quickMore = !quickMore">
+            {{ quickMore ? '收起更多设置' : '更多设置（品牌、供应商、计价、保质期）' }}
+          </el-button>
           <MaterialMeasurementPolicyEditor
+            v-if="!isQuickInk || quickMore"
+            :gram-pricing="isQuickInk"
             v-model="form.measurementPolicy"
             :units="dictionaries.unit || []"
             :default-unit="form.unit"
             :default-policy="configuration?.schema.measurement_defaults"
           />
-          <el-form-item v-if="form.measurementPolicy" label="换算试算">
+          <el-form-item v-if="form.measurementPolicy && !isQuickInk" label="换算试算">
             <el-input-number
               v-model="measurementQuantity"
               :min="0"
@@ -226,14 +238,14 @@
               {{ measurementError }}
             </div>
           </el-form-item>
-          <el-form-item label="尺寸">
+          <el-form-item v-if="!isQuickInk" label="尺寸">
             <MaterialSizeEditor
               v-model="dimensions"
               :dimension-fields="configuration?.schema.spec_pattern?.fields"
               @valid-change="sizeValid = $event"
             />
           </el-form-item>
-          <el-row :gutter="12">
+          <el-row v-if="!isQuickInk" :gutter="12">
             <el-col :span="8">
               <el-form-item label="克重(g/m²)">
                 <el-input-number
@@ -264,16 +276,16 @@
               </el-form-item>
             </el-col>
           </el-row>
-          <el-form-item label="档案标记">
+          <el-form-item v-if="!isQuickInk || quickMore" label="档案标记">
             <el-checkbox v-model="form.isCustomerSupplied">客供专用</el-checkbox
             ><el-checkbox v-model="form.isSample">样品专用</el-checkbox>
           </el-form-item>
-          <template v-if="configuration">
+          <template v-if="configuration && (!isQuickInk || quickMore || configuration.schema.fields.some(field => field.required))">
             <el-divider content-position="left">规格属性</el-divider>
             <!-- 单块渲染全部属性：不再按常用/低频分组，避免字段被分组逻辑吃掉（dev-20261030-013） -->
-            <MaterialAttributeFields v-model="form.attributeJson" :schema="configuration.schema" />
+            <MaterialAttributeFields v-model="form.attributeJson" :schema="configuration.schema" :required-only="isQuickInk && !quickMore" />
           </template>
-          <el-collapse v-model="expanded">
+          <el-collapse v-if="!isQuickInk || quickMore" v-model="expanded">
             <el-collapse-item title="库存、采购与保质期参数" name="parameters">
               <el-row :gutter="16">
                 <el-col v-for="field in numericFields" :key="field.key" :span="12">
@@ -304,7 +316,7 @@
         <!-- 三项结果集中编辑/查看；生成规则仍由现有服务提供。 -->
         <aside class="master-preview" data-test="master-preview">
           <div class="preview-title">物料信息</div>
-          <div class="preview-sub result-intro">填写左侧资料，在此核对名称、型号与规格。</div>
+          <div class="preview-sub result-intro">{{ isQuickInk ? '核对油墨名称与颜色，保存后回填当前配方行。' : '填写左侧资料，在此核对名称、型号与规格。' }}</div>
           <el-form-item label="名称" label-position="top" required data-test="material-name-field">
             <el-input
               :model-value="form.materialName"
@@ -325,7 +337,7 @@
               该品类未配置命名规则，使用默认命名方式；也可手工填写名称。
             </div>
             <el-button
-              v-if="canEditMaterial"
+              v-if="canEditMaterial && !isQuickInk"
               size="small"
               link
               type="primary"
@@ -343,7 +355,7 @@
               @click="revertName"
               >撤销修改</el-button
             >
-            <details data-test="naming-rule-preview" class="rule-details">
+            <details v-if="!isQuickInk" data-test="naming-rule-preview" class="rule-details">
               <summary>查看命名规则</summary>
               <div class="preview-sub">
                 {{ nameRuleText || '该品类未配置命名规则，使用默认命名方式。' }}
@@ -351,7 +363,8 @@
             </details>
           </el-form-item>
           <el-form-item
-            label="型号"
+            v-if="!isQuickInk || quickMore || commonFieldRequired('model')"
+            :label="isQuickInk ? '厂家型号' : '型号'"
             label-position="top"
             :required="commonFieldRequired('model')"
             data-test="material-model-field"
@@ -363,7 +376,7 @@
               @input="onModelInput"
               @blur="onModelBlur"
             >
-              <template v-if="canRegenerateModel" #append>
+              <template v-if="canRegenerateModel && !isQuickInk" #append>
                 <el-button
                   data-test="material-model-regenerate"
                   :disabled="saving || configurationLoading || !!loadError"
@@ -376,11 +389,11 @@
             <div v-if="modelDuplicate" class="field-hint model-duplicate">
               型号已存在（物料编码 {{ modelDuplicate.materialCode }}）
             </div>
-            <div class="field-hint" :class="{ manual: modelManual }">{{ modelHint }}</div>
-            <div v-if="configuration && !modelPatternFields.length" class="field-hint">
+            <div v-if="!isQuickInk" class="field-hint" :class="{ manual: modelManual }">{{ modelHint }}</div>
+            <div v-if="!isQuickInk && configuration && !modelPatternFields.length" class="field-hint">
               该品类未配置型号规则，请手工填写型号。
             </div>
-            <div class="model-restore">
+            <div v-if="!isQuickInk" class="model-restore">
               <el-button
                 v-if="canEditMaterial && !form.materialId && modelManual && canRestoreAutoModel"
                 link
@@ -400,8 +413,8 @@
                 >{{ form.materialId ? '撤销修改' : '撤销手改' }}</el-button
               >
             </div>
-            <div v-if="modelBasisText" class="field-hint">依据：{{ modelBasisText }}</div>
-            <el-button v-if="!modelPatternFields.length" link type="primary" @click="goNamingRule">
+            <div v-if="!isQuickInk && modelBasisText" class="field-hint">依据：{{ modelBasisText }}</div>
+            <el-button v-if="!isQuickInk && !modelPatternFields.length" link type="primary" @click="goNamingRule">
               去配置「型号规则」
             </el-button>
           </el-form-item>
@@ -412,9 +425,9 @@
             data-test="material-spec-field"
           >
             <div class="preview-value specification-result" role="status">
-              {{ specificationPreview || '填写尺寸与规格属性后生成' }}
+              {{ specificationPreview || (isQuickInk ? '选择颜色与油墨属性后生成' : '填写尺寸与规格属性后生成') }}
             </div>
-            <div class="field-hint">由规则生成；请在左侧修改尺寸和规格属性。</div>
+            <div class="field-hint">{{ isQuickInk ? '按颜色与油墨属性生成。' : '由规则生成；请在左侧修改尺寸和规格属性。' }}</div>
           </el-form-item>
           <div class="preview-block">
             <div class="preview-label">分类 / 材质</div>
@@ -506,7 +519,10 @@ const props = defineProps<{
   }
   /** 可选范围：INK=油墨原料（保存/详情走 ink:edit、默认单位 G、材质锁 INK、仓库锁 WH-RAW）。 */
   scope?: 'INK' | 'INVENTORY'
+  quickInk?: boolean
 }>()
+const isQuickInk = computed(() => props.quickInk === true && props.scope === 'INK' && !props.materialId)
+const quickMore = ref(false)
 const { hasPermission } = usePermission()
 const canEditMaterial = computed(() => {
   if (props.readonly) return false
@@ -731,6 +747,7 @@ async function selectReferenceMaterial(id: number) {
     // BOM 行仅在规格为简单尺寸时覆盖参考物料的尺寸，其余属性仍取参考档案。
     if (props.fromBom) applySimplePresetDimensions()
     configuration.value = detail.configuration
+    if (isQuickInk.value) applyQuickInkDefaults(true)
     requiredFields.value = requiredResponse.data
     const category = categories.value.find((item) => item.categoryId === form.categoryId)
     parentCategoryId.value =
@@ -829,7 +846,7 @@ const modelHint = computed(() => {
     : '该品类未配置型号生成规则，请直接填写。'
 })
 const modelDuplicate = ref<{ materialCode?: string } | null>(null)
-const modelPatternFields = computed(() => configuration.value?.schema.model_pattern?.fields || [])
+const modelPatternFields = computed(() => isQuickInk.value ? [] : configuration.value?.schema.model_pattern?.fields || [])
 const modelBasisText = computed(() => {
   if (!modelPatternFields.value.length) return ''
   const prefix = configuration.value?.category?.modelPrefix || ''
@@ -934,6 +951,7 @@ function modelDraft() {
   }
 }
 async function refreshModel(force = false) {
+  if (isQuickInk.value) return true
   if (measurementPolicyError(form.measurementPolicy)) return false
   if (
     (!force && (props.materialId || form.materialId)) ||
@@ -1248,6 +1266,21 @@ async function selectCategory(id: number) {
   }
 }
 
+function applyQuickInkDefaults(preservePricing = false) {
+  if (!isQuickInk.value) return
+  const priceUnit = preservePricing ? (form.measurementPolicy?.priceUnit || form.unit || 'G') : 'G'
+  if (!['G', 'KG'].includes(priceUnit)) throw new Error('参考油墨的计价单位须为 G 或 KG，请选择其它档案')
+  form.materialMeta = 'INK'
+  form.unit = 'G'
+  form.measurementPolicy = { physicalUnit: 'G', priceUnit,
+    mode: priceUnit === 'KG' ? MeasurementModeEnum.GRAM_KILOGRAM.value : MeasurementModeEnum.SAME.value }
+  form.widthMm = form.lengthMm = form.thicknessMm = form.grammage = form.thicknessTolerance = null
+  form.defaultWarehouseId = undefined
+  warehouseChoiceManual.value = false
+  modelManual.value = true
+  modelRequest++
+}
+
 async function initialize() {
   warehouseChoiceManual.value = false
   referenceSearchRequest++
@@ -1280,6 +1313,7 @@ async function initialize() {
     defaultLocationId: null,
   })
   expanded.value = []
+  quickMore.value = false
   copySourceName.value = ''
   parentCategoryId.value = null
   try {
@@ -1342,6 +1376,15 @@ async function initialize() {
     // 油墨原料新建：未显式带单位时默认克（G），单位扩展仍以后端单位字典为准。
     if (!detailResponse?.data && props.scope === 'INK' && !form.unit) {
       form.unit = 'G'
+    }
+    if (isQuickInk.value) {
+      if (!detailResponse?.data) {
+        const inkCategory = categories.value.find(category => category.categoryCode === 'RAW_INK' && category.selectable)
+        if (!inkCategory) throw new Error('未找到启用的油墨末级分类模板，请维护品类后重试')
+        await selectCategory(inkCategory.categoryId)
+        if (!configuration.value) throw new Error('油墨分类模板读取失败，请重试')
+      }
+      applyQuickInkDefaults(!!detailResponse?.data)
     }
     // 编辑和复制共用回显口径，不触发品类切换以免清空带入的属性。
     const self = categories.value.find((c) => c.categoryId === form.categoryId)
@@ -1461,6 +1504,7 @@ async function save() {
       materialName: finalName,
       attributeJson: pruneAttributes(configuration.value.schema, form.attributeJson),
       fromBom: props.fromBom === true,
+      inkQuickCreate: isQuickInk.value,
     }
     delete payload.attributeJson.thickness_mm
     let response
@@ -1621,4 +1665,6 @@ watch(
   gap: 12px;
   margin-top: 2px;
 }
+.ink-default-hint { margin-left: 12px; color: var(--el-text-color-secondary); font-size: 12px; }
+.ink-more-toggle { margin: 0 0 12px; }
 </style>

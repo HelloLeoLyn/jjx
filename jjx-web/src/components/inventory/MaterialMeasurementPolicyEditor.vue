@@ -6,6 +6,7 @@
           ><el-form-item label="实物单位" required>
             <el-select
               :model-value="modelValue.physicalUnit"
+              :disabled="gramPricing"
               filterable
               @update:model-value="changePhysical($event)"
             >
@@ -22,7 +23,7 @@
             <el-select
               :model-value="modelValue.priceUnit"
               filterable
-              @update:model-value="patch({ priceUnit: $event, ...(modelValue.mode === MeasurementModeEnum.SAME.value ? { physicalUnit: $event } : {}) })"
+              @update:model-value="changePrice($event)"
             >
               <el-option
                 v-for="o in priceOptions"
@@ -33,7 +34,7 @@
             </el-select> </el-form-item
         ></el-col>
       </el-row>
-      <el-form-item label="换算方式" required>
+      <el-form-item v-if="!gramPricing" label="换算方式" required>
         <el-select
           :model-value="modelValue.mode"
           style="width: 100%"
@@ -60,7 +61,8 @@
       </el-form-item>
       <div v-if="validationError" class="measurement-error">{{ validationError }}</div>
       <div class="measurement-hint">
-        宽、长、克重取档案尺寸。收货、余卷退料按当次实际尺寸或净重换算。克→公斤固定按 1 KG = 1000 G 换算。
+        <template v-if="gramPricing">库存按克（G）记账；计价可选克或公斤，公斤按 1 KG = 1000 G 固定换算。</template>
+        <template v-else>宽、长、克重取档案尺寸。收货、余卷退料按当次实际尺寸或净重换算。克→公斤固定按 1 KG = 1000 G 换算。</template>
       </div>
     </template>
     <el-alert v-else title="双单位未配置，不按规格猜测卷数或片数" type="info" :closable="false" />
@@ -82,11 +84,13 @@ import type { DictionaryOption } from '@/types/inventory/materialMaster'
 const props = defineProps<{
   modelValue?: MeasurementPolicy | null
   units: DictionaryOption[]
+  gramPricing?: boolean
   defaultUnit?: string
   defaultPolicy?: MeasurementPolicy | null
 }>()
 const emit = defineEmits<{ (e: 'update:modelValue', policy: MeasurementPolicy): void }>()
 const physicalOptions = computed(() => {
+  if (props.gramPricing) return props.units.filter(unit => unit.code === 'G')
   if (props.modelValue?.priceUnit === '㎡') {
     return props.units.filter(unit => areaMeasurementPolicy(unit.code) !== null)
   }
@@ -94,6 +98,7 @@ const physicalOptions = computed(() => {
   return props.units.filter((unit) => allowed.includes(unit.code))
 })
 const priceOptions = computed(() => {
+  if (props.gramPricing) return props.units.filter(unit => ['G', 'KG'].includes(unit.code))
   const allowed = allowedPriceUnits(props.modelValue?.mode, props.modelValue?.physicalUnit)
   return props.units.filter((unit) => allowed.includes(unit.code))
 })
@@ -101,7 +106,16 @@ const validationError = computed(() => measurementPolicyError(props.modelValue))
 function patch(value: Partial<MeasurementPolicy>) {
   if (props.modelValue) emit('update:modelValue', { ...props.modelValue, ...value })
 }
+function changePrice(unit: string) {
+  if (!props.modelValue) return
+  if (props.gramPricing) {
+    if (!['G', 'KG'].includes(unit)) return
+    emit('update:modelValue', { physicalUnit: 'G', priceUnit: unit,
+      mode: unit === 'KG' ? MeasurementModeEnum.GRAM_KILOGRAM.value : MeasurementModeEnum.SAME.value })
+  } else patch({ priceUnit: unit, ...(props.modelValue.mode === MeasurementModeEnum.SAME.value ? { physicalUnit: unit } : {}) })
+}
 function changePhysical(unit: string) {
+  if (props.gramPricing) return
   if (!props.modelValue) return
   if (props.modelValue.priceUnit === '㎡') {
     const area = areaMeasurementPolicy(unit)

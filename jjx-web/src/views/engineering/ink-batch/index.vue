@@ -634,6 +634,8 @@
     <MaterialFormDialog
       v-model="materialFormVisible"
       :preset-data="materialPreset"
+      scope="INK"
+      quick-ink
       @success="handleMaterialCreated"
     />
   </div>
@@ -661,7 +663,6 @@ import {
   InkSourceTypeEnum,
 } from '@/enums/product/inkBatch'
 import { CommonStatusEnum } from '@/enums/common/StatusEnum'
-import { Permissions } from '@/enums/permissions'
 import ProductSelector from '@/components/Selector/ProductSelector.vue'
 import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
 import MaterialFormDialog from '@/components/inventory/MaterialFormDialog.vue'
@@ -859,12 +860,8 @@ watch(materialIdsKey, () => {
   stockError.value = ''
   void refreshRawStock()
 })
-/** 原料建档：材质固定 INK；权限与后端 POST /inventory/material/master 实际校验的 OR 列表一致。 */
-const materialCreatePermissions = [
-  Permissions.INVENTORY_MATERIAL_ADD,
-  'engineering:bom:add',
-  'engineering:bom:edit',
-]
+/** 原料建档：材质固定 INK；走既有 INK 范围与 ink:edit 权限。 */
+const materialCreatePermissions = ['ink:edit']
 const materialFormVisible = ref(false)
 const materialPreset = ref<{ materialName: string; materialMeta: string }>({
   materialName: '',

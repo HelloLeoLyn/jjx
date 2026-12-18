@@ -156,6 +156,8 @@ public class MaterialMasterController extends BaseController {
             ink = InventoryScopeAccess.Action.EDIT)
     public Result<InventoryMaterial> create(@RequestBody MaterialMasterDTO dto) {
         if (dto.getMaterialId() != null) throw new com.jjx.common.exception.BusinessException("新增不能指定物料ID");
+        if (Boolean.TRUE.equals(dto.getInkQuickCreate()) && !InventoryScopeContext.current().isInk())
+            throw new BusinessException("油墨快速建档必须通过油墨原料范围访问");
         if (InventoryScopeContext.current().isInk()) {
             // 油墨侧原料档案只能新建 INK 物料，固定 WH-RAW 原料仓，未指定单位时默认克（G）。
             dto.setMaterialMeta("INK");
@@ -173,6 +175,8 @@ public class MaterialMasterController extends BaseController {
     @InventoryScopeAccess(inventory = {"inventory:material:edit"}, ink = InventoryScopeAccess.Action.EDIT)
     public Result<InventoryMaterial> update(@RequestBody MaterialMasterDTO dto) {
         if (dto.getMaterialId() == null) throw new com.jjx.common.exception.BusinessException("修改必须指定物料ID");
+        if (Boolean.TRUE.equals(dto.getInkQuickCreate()))
+            throw new BusinessException("油墨快速建档仅支持新增，不能修改已有档案单位");
         if (InventoryScopeContext.current().isInk()) {
             InventoryMaterial existing = scopeService.requireInkMaterial(dto.getMaterialId());
             dto.setMaterialMeta("INK");

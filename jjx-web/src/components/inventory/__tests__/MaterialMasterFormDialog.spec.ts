@@ -107,7 +107,7 @@ const config = (id: number, name: string): MaterialMasterConfiguration => ({
     fields: [],
   },
 })
-const create = (props: { materialId?: number; copyFromId?: number; fromBom?: boolean; readonly?: boolean; presetData?: { materialName?: string; specification?: string; unit?: string; materialMeta?: string } } = {}) =>
+const create = (props: { scope?: 'INK' | 'INVENTORY'; quickInk?: boolean; materialId?: number; copyFromId?: number; fromBom?: boolean; readonly?: boolean; presetData?: { materialName?: string; specification?: string; unit?: string; materialMeta?: string } } = {}) =>
   mount(MaterialMasterFormDialog, {
     props: { modelValue: true, ...props },
     global: {
@@ -1076,6 +1076,89 @@ describe('双单位试算和保存', () => {
     await pending
     expect(state.measurementPreview).toBeUndefined()
     expect(mocks.measurementPreview.mock.calls[0][0]).toMatchObject({ actual: { widthMm: 285, lengthMm: 315 } })
+    wrapper.unmount()
+  })
+})
+
+
+describe('调配原料快速建档', () => {
+  function inkConfig(): MaterialMasterConfiguration {
+    const value = config(31, '油墨')
+    value.category.categoryCode = 'RAW_INK'
+    value.schema = { ...value.schema, default_meta: 'INK', meta_options: ['INK'], default_form: null,
+      default_unit: 'KG', measurement_defaults: { physicalUnit: 'KG', priceUnit: 'KG', mode: 'SAME' },
+      model_pattern: { fields: ['grammage'], separator: '', empty: 'skip' },
+      fields: [{ key: 'ink_type', label: '油墨类型', type: 'string', required: false }] }
+    return value
+  }
+  function prepareInk() {
+    mocks.categories.mockResolvedValue({ data: [inkConfig().category] })
+    mocks.configuration.mockResolvedValue({ data: inkConfig() })
+    mocks.dictionaries.mockResolvedValue({ data: { material_meta: [{ code: 'INK', label: '油墨' }],
+      color: [{ code: 'BLACK', label: '黑色' }], unit: [{ code: 'G', label: '克' }, { code: 'KG', label: '千克' }] } })
+  }
+  it('自动定位油墨分类，默认G并隐藏尺寸克重等字段，保存走INK范围并带快速建档标记', async () => {
+    prepareInk()
+    const wrapper = create({ scope: 'INK', quickInk: true, presetData: { materialName: '黑色基料', materialMeta: 'INK' } })
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    expect(state.form.categoryId).toBe(31)
+    expect(state.form.materialMeta).toBe('INK')
+    expect(state.form.unit).toBe('G')
+    expect(state.form.measurementPolicy).toEqual({ physicalUnit: 'G', priceUnit: 'G', mode: 'SAME' })
+    expect(state.form.defaultWarehouseId).toBe(102)
+    expect(wrapper.get('[data-test="ink-category-summary"]').text()).toContain('原材料/油墨')
+    expect(wrapper.text()).not.toContain('克重(g/m²)')
+    expect(wrapper.text()).not.toContain('厚度公差')
+    expect(wrapper.text()).not.toContain('换算试算')
+    expect(wrapper.findComponent({ name: 'MaterialSizeEditor' }).exists()).toBe(false)
+    expect(wrapper.find('[data-test="material-model-field"]').exists()).toBe(false)
+    state.form.color = ['黑色']
+    await state.save()
+    expect(mocks.renderModel).not.toHaveBeenCalled()
+    expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ inkQuickCreate: true, materialMeta: 'INK', unit: 'G', materialName: '黑色基料' }), 'INK')
+    wrapper.unmount()
+  })
+  it('参考KG旧档案仅归一新草稿为G，保留公斤计价和原单价，不覆盖历史档案', async () => {
+    prepareInk()
+    mocks.detail.mockResolvedValue({ data: { material: { materialId: 81, categoryId: 31, materialMeta: 'INK',
+      materialName: '黄色基料', unit: 'KG', standardPrice: 120, widthMm: 100, grammage: 50, defaultWarehouseId: 103,
+      measurementPolicyJson: JSON.stringify({ physicalUnit: 'KG', priceUnit: 'KG', mode: 'SAME' }) },
+      attributes: {}, tags: [], configuration: inkConfig() } })
+    const wrapper = create({ scope: 'INK', quickInk: true, presetData: { materialName: '黑色基料' } })
+    await flushPromises()
+    const state = (wrapper.vm as any).$.setupState
+    await state.selectReferenceMaterial(81)
+    await flushPromises()
+    expect(mocks.detail).toHaveBeenCalledWith(81, 'INK')
+    expect(state.form.materialId).toBeUndefined()
+    expect(state.form.materialName).toBe('黑色基料')
+    expect(state.form.measurementPolicy).toEqual({ physicalUnit: 'G', priceUnit: 'KG', mode: 'GRAM_KILOGRAM' })
+    expect(state.form.standardPrice).toBe(120)
+    expect(state.form.grammage).toBeNull()
+    expect(state.form.widthMm).toBeNull()
+    expect(state.form.defaultWarehouseId).toBe(102)
+    await state.save()
+    expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ unit: 'G', standardPrice: 120,
+      measurementPolicy: { physicalUnit: 'G', priceUnit: 'KG', mode: 'GRAM_KILOGRAM' } }), 'INK')
+    wrapper.unmount()
+  })
+  it('必填品牌/型号/属性仍在主区，更多可维护供应商与计价', async () => {
+    prepareInk()
+    const required = inkConfig()
+    required.schema.fields[0].required = true
+    mocks.configuration.mockResolvedValue({ data: required })
+    mocks.requiredFields.mockResolvedValue({ data: { material_grade: false, model: true, color: true, specification: false, brand: true } })
+    const wrapper = create({ scope: 'INK', quickInk: true })
+    await flushPromises()
+    expect(wrapper.find('[data-test="material-model-field"]').exists()).toBe(true)
+    const attributes = wrapper.findComponent({ name: 'MaterialAttributeFields' })
+    expect(attributes.props('requiredOnly')).toBe(true)
+    const state = (wrapper.vm as any).$.setupState
+    state.quickMore = true
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'SupplierSelector' }).exists()).toBe(true)
+    expect(wrapper.findComponent({ name: 'MaterialMeasurementPolicyEditor' }).props('gramPricing')).toBe(true)
     wrapper.unmount()
   })
 })

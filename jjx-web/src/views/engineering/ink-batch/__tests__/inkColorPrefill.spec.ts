@@ -654,13 +654,13 @@ describe('油墨调配撤销与报废分离（dev-20261216-011）', () => {
 })
 
 describe('油墨原料改公共物料选择器（dev-20261216-005）', () => {
-  it('原料列使用 MaterialSelector：固定 INK、用物料新增权限，绑定行物料', async () => {
+  it('原料列使用 MaterialSelector：固定 INK、用油墨编辑权限，绑定行物料', async () => {
     const row = { materialId: 55, name: '绑定物料' }
     const w = render(row); const s = state(w); await s.open(); await flushPromises()
     const selector = w.findComponent({ name: 'MaterialSelector' })
     expect(selector.exists()).toBe(true)
     expect(selector.props('materialMeta')).toBe('INK')
-    expect(selector.props('createPermissions')).toEqual(['inventory:material:add', 'engineering:bom:add', 'engineering:bom:edit'])
+    expect(selector.props('createPermissions')).toEqual(['ink:edit'])
     expect(selector.props('materialId')).toBe(55)
     expect(selector.props('materialName')).toBe('绑定物料')
     expect(s.fetchMaterials).toBeUndefined()
@@ -721,6 +721,8 @@ describe('油墨原料改公共物料选择器（dev-20261216-005）', () => {
     expect(dialog.exists()).toBe(true)
     expect(dialog.props('modelValue')).toBe(true)
     expect(dialog.props('presetData')).toEqual({ materialName: '红墨', materialMeta: 'INK' })
+    expect(dialog.props('scope')).toBe('INK')
+    expect(dialog.props('quickInk')).toBe(true)
     dialog.vm.$emit('success', { materialId: 77, materialName: '红墨-新档', unit: 'KG' })
     await nextTick()
     expect(row).toMatchObject({ materialId: 77, name: '红墨-新档' })
