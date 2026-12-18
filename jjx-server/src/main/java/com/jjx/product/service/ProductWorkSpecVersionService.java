@@ -189,6 +189,7 @@ public class ProductWorkSpecVersionService {
         }
 
         if (draft.hasNonNull("projectMaterials")) draftService.requireProjectMaterialsAcknowledged(productId, draft, "定版");
+        requireCustomerDocsSelected(productId, draft);
 
         // 提交定版的前置（任务码 dev-20261205-014）：无现行 BOM / 工艺路线硬拦；发行信息必填。
         if (STATUS_PENDING.equals(status)) {
@@ -379,6 +380,12 @@ public class ProductWorkSpecVersionService {
                 if (customerIds.stream().noneMatch(selected::contains))
                     addBlocker(checks, blockers, "customer", "customer.print", "客供资料未勾选定版打印");
             }
+        }
+
+        // 未完成订单客户未回签（含从未发送确认书）：预检与发布共用同一判断（dev-20261218-022）。
+        if (confirmationPublishGuard != null) {
+            for (String message : confirmationPublishGuard.unsignedOrderBlockers(productId))
+                addBlocker(checks, blockers, null, "customer.receipt", message);
         }
 
         // 作业规范：结构图 + BOM/项目材料 + 工艺路线/作业流程 + 发行单位/日期。
@@ -586,6 +593,16 @@ public class ProductWorkSpecVersionService {
         return ids;
     }
 
+    /** 定版/审核发布前按当前草稿复核客供资料及定版打印勾选（dev-20261218-022）。 */
+    private void requireCustomerDocsSelected(Long productId, JsonNode draft) {
+        if (customerDocuments == null) return;
+        Set<Long> customerIds = customerAttachmentIds(productId);
+        if (customerIds.isEmpty()) throw new BusinessException("缺少客供资料");
+        Set<Long> selected = customerPrintIds(draft);
+        if (customerIds.stream().noneMatch(selected::contains))
+            throw new BusinessException("客供资料未勾选定版打印");
+    }
+
     private int projectMaterialRows(JsonNode groups) {
         if (groups == null || !groups.isArray()) return 0;
         int count = 0;
@@ -644,6 +661,7 @@ public class ProductWorkSpecVersionService {
         List<ProductWorkSpecItem> items = itemMapper.selectByVersionId(versionId);
         if (!compareSnapshots(parseSafe(specSnapshot(items)), parseSafe(raw)).isEmpty())
             throw new BusinessException("待审核期间草稿已变化，请驳回后重新提交");
+        requireCustomerDocsSelected(productId, draft);
         LocalDateTime now = LocalDateTime.now();
         version.setStatus(STATUS_PUBLISHED);
         version.setPublishedAt(now);

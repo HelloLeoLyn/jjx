@@ -9,10 +9,12 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /** 客户回签读模型：回签件、确认信息与确认时规范版本/确认图快照。 */
 @Repository
@@ -84,52 +86,67 @@ public class CustomerReceiptQuery {
     }
 
     /**
-     * 产品维度已发送但尚未客户回签的确认书（dev-20261217-016）。
-     * 只看最新已发送版本：没有对应 document_id 的客户回签即视为未回签；已排产/终态订单不参与。
+     * 产品维度客户尚未回签的未完成订单（dev-20261218-022）。
+     * 含从未发送确认书（无回签）与已发送但最新确认书尚未回签两类；
+     * 已发货/已完成/注销订单不参与兼容口径；有效生产计划由调用方继续排除。
      */
-    public List<Map<String, Object>> sentUnsignedOrdersForProduct(long productId) {
+    public List<Map<String, Object>> unsignedOrdersForProduct(long productId) {
         List<Long> orderIds = jdbc.queryForList(
                 "SELECT DISTINCT order_id FROM sales_order_product WHERE product_id=? ORDER BY order_id",
                 Long.class, productId);
         if (orderIds.isEmpty()) return List.of();
         String placeholders = String.join(",", java.util.Collections.nCopies(orderIds.size(), "?"));
+        List<Map<String, Object>> orders = jdbc.queryForList(
+                "SELECT order_id AS orderId,order_no AS orderNo,order_status AS orderStatus"
+                        + " FROM sales_order WHERE order_id IN (" + placeholders + ") AND deleted=0",
+                orderIds.toArray());
+        List<Map<String, Object>> openOrders = orders.stream().filter(order -> {
+            Object status = order.get("orderStatus");
+            Integer value = status instanceof Number number ? number.intValue() : null;
+            return !Objects.equals(value, SalesOrderStatusEnum.SHIPPED.getValue())
+                    && !Objects.equals(value, SalesOrderStatusEnum.COMPLETED.getValue())
+                    && !Objects.equals(value, SalesOrderStatusEnum.CANCELLED.getValue());
+        }).toList();
+        if (openOrders.isEmpty()) return List.of();
+        List<Long> openIds = openOrders.stream()
+                .map(order -> numberOrNull(order.get("orderId")))
+                .filter(Objects::nonNull)
+                .toList();
+        if (openIds.isEmpty()) return List.of();
+        String openPlaceholders = String.join(",", java.util.Collections.nCopies(openIds.size(), "?"));
+
+        List<Map<String, Object>> receipts = jdbc.queryForList(
+                "SELECT order_id AS orderId,document_id AS documentId FROM sales_order_customer_receipt"
+                        + " WHERE order_id IN (" + openPlaceholders + ")",
+                openIds.toArray());
+        Set<Long> receiptOrders = new HashSet<>();
+        Set<String> received = new HashSet<>();
+        for (Map<String, Object> row : receipts) {
+            Long orderId = numberOrNull(row.get("orderId"));
+            Long documentId = numberOrNull(row.get("documentId"));
+            if (orderId == null) continue;
+            receiptOrders.add(orderId);
+            if (documentId != null) received.add(orderId + ":" + documentId);
+        }
+
         List<Map<String, Object>> sent = jdbc.queryForList(
                 "SELECT id AS documentId,order_id AS orderId FROM sales_order_confirmation_document"
-                        + " WHERE order_id IN (" + placeholders + ") AND sent_time IS NOT NULL"
+                        + " WHERE order_id IN (" + openPlaceholders + ") AND sent_time IS NOT NULL"
                         + " ORDER BY order_id,version_no DESC,id DESC",
-                orderIds.toArray());
-        if (sent.isEmpty()) return List.of();
+                openIds.toArray());
         Map<Long, Long> latestSent = new LinkedHashMap<>();
         for (Map<String, Object> row : sent) {
             Long orderId = numberOrNull(row.get("orderId"));
             Long documentId = numberOrNull(row.get("documentId"));
             if (orderId != null && documentId != null) latestSent.putIfAbsent(orderId, documentId);
         }
-        List<Map<String, Object>> receipts = jdbc.queryForList(
-                "SELECT order_id AS orderId,document_id AS documentId FROM sales_order_customer_receipt"
-                        + " WHERE order_id IN (" + placeholders + ")",
-                orderIds.toArray());
-        java.util.Set<String> received = new java.util.HashSet<>();
-        for (Map<String, Object> row : receipts) {
-            Long orderId = numberOrNull(row.get("orderId"));
-            Long documentId = numberOrNull(row.get("documentId"));
-            if (orderId != null && documentId != null) received.add(orderId + ":" + documentId);
-        }
-        List<Long> unsigned = new ArrayList<>();
-        latestSent.forEach((orderId, documentId) -> {
-            if (!received.contains(orderId + ":" + documentId)) unsigned.add(orderId);
-        });
-        if (unsigned.isEmpty()) return List.of();
-        String unsignedPlaceholders = String.join(",", java.util.Collections.nCopies(unsigned.size(), "?"));
-        List<Map<String, Object>> orders = jdbc.queryForList(
-                "SELECT order_id AS orderId,order_no AS orderNo,order_status AS orderStatus"
-                        + " FROM sales_order WHERE order_id IN (" + unsignedPlaceholders + ") AND deleted=0",
-                unsigned.toArray());
-        return orders.stream().filter(order -> {
-            Object status = order.get("orderStatus");
-            Integer value = status instanceof Number number ? number.intValue() : null;
-            return !Objects.equals(value, SalesOrderStatusEnum.COMPLETED.getValue())
-                    && !Objects.equals(value, SalesOrderStatusEnum.CANCELLED.getValue());
+
+        return openOrders.stream().filter(order -> {
+            Long orderId = numberOrNull(order.get("orderId"));
+            if (orderId == null) return false;
+            if (!receiptOrders.contains(orderId)) return true;
+            Long latestDocumentId = latestSent.get(orderId);
+            return latestDocumentId != null && !received.contains(orderId + ":" + latestDocumentId);
         }).toList();
     }
 

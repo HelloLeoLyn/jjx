@@ -48,6 +48,13 @@ class SignedConfirmationPublishGuardTest {
         assertDoesNotThrow(() -> guard.requireMatchesSignedImages(version()));
     }
 
+    @Test void productWithoutOpenOrdersDoesNotBlockPublish() {
+        when(receipts.unsignedOrdersForProduct(100L)).thenReturn(List.of());
+        when(images.imagesOfVersion(10L)).thenReturn(List.of());
+        when(receipts.signedRowsForProduct(100L)).thenReturn(List.of());
+        assertDoesNotThrow(() -> guard.requireMatchesSignedImages(version()));
+    }
+
     @Test void changedImageHashBlocksPublishInsteadOfSilentReplacement() {
         when(images.imagesOfVersion(10L)).thenReturn(List.of(published("b".repeat(64))));
         when(receipts.signedRowsForProduct(100L)).thenReturn(List.of(signed("a".repeat(64))));
@@ -65,8 +72,8 @@ class SignedConfirmationPublishGuardTest {
         assertDoesNotThrow(() -> guard.requireMatchesSignedImages(version()));
     }
 
-    @Test void sentButUnsignedConfirmationBookBlocksPublish() {
-        when(receipts.sentUnsignedOrdersForProduct(100L)).thenReturn(List.of(
+    @Test void sentUnsignedConfirmationBookBlocksPublishWithOrderNumber() {
+        when(receipts.unsignedOrdersForProduct(100L)).thenReturn(List.of(
                 Map.of("orderId", 1L, "orderNo", "SO261217001")));
         when(receipts.hasActiveProductionPlan(1L)).thenReturn(false);
         BusinessException error = assertThrows(BusinessException.class,
@@ -75,8 +82,18 @@ class SignedConfirmationPublishGuardTest {
         assertTrue(error.getMessage().contains("SO261217001"));
     }
 
-    @Test void sentUnsignedOrderWithActiveProductionPlanDoesNotBlockPublish() {
-        when(receipts.sentUnsignedOrdersForProduct(100L)).thenReturn(List.of(
+    @Test void neverSentOrderWithoutReceiptBlocksPublishWithOrderNumber() {
+        when(receipts.unsignedOrdersForProduct(100L)).thenReturn(List.of(
+                Map.of("orderId", 2L, "orderNo", "SO261218002")));
+        when(receipts.hasActiveProductionPlan(2L)).thenReturn(false);
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> guard.requireMatchesSignedImages(version()));
+        assertTrue(error.getMessage().contains("尚未回签"));
+        assertTrue(error.getMessage().contains("SO261218002"));
+    }
+
+    @Test void unsignedOrderWithActiveProductionPlanDoesNotBlockPublish() {
+        when(receipts.unsignedOrdersForProduct(100L)).thenReturn(List.of(
                 Map.of("orderId", 1L, "orderNo", "SO261217001")));
         when(receipts.hasActiveProductionPlan(1L)).thenReturn(true);
         when(images.imagesOfVersion(10L)).thenReturn(List.of());

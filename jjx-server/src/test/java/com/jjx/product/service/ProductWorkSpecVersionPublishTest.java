@@ -162,6 +162,55 @@ class ProductWorkSpecVersionPublishTest {
     }
 
     @Test
+    void publishBlocksWhenCurrentCustomerDocsMissing() {
+        when(workSpecMapper.lock(3L)).thenReturn(new HashMap<>(Map.of("product_id", 3L)));
+        when(productMapper.selectById(3L)).thenReturn(product());
+        when(workSpecMapper.read(3L)).thenReturn("{\"preparedById\":7,\"preparedByName\":\"工程甲\"}");
+        var customerDocuments = mock(com.jjx.system.service.ProductCustomerDocumentService.class);
+        when(customerDocuments.list(3L)).thenReturn(List.of());
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "customerDocuments", customerDocuments);
+
+        BusinessException error = assertThrows(BusinessException.class, () -> service.publish(3L, "缺客户图片"));
+
+        assertTrue(error.getMessage().contains("缺少客供资料"));
+        verify(versionMapper, never()).insert(any(ProductWorkSpecVersion.class));
+    }
+
+    @Test
+    void publishBlocksWhenCustomerPrintNotSelected() {
+        when(workSpecMapper.lock(3L)).thenReturn(new HashMap<>(Map.of("product_id", 3L)));
+        when(productMapper.selectById(3L)).thenReturn(product());
+        when(workSpecMapper.read(3L)).thenReturn(
+                "{\"preparedById\":7,\"preparedByName\":\"工程甲\",\"customerPrintAttachmentIds\":[]}");
+        var customerDocuments = mock(com.jjx.system.service.ProductCustomerDocumentService.class);
+        when(customerDocuments.list(3L)).thenReturn(List.of(Map.of("id", 55L)));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "customerDocuments", customerDocuments);
+
+        BusinessException error = assertThrows(BusinessException.class, () -> service.publish(3L, "客户资料未选打印"));
+
+        assertTrue(error.getMessage().contains("客供资料未勾选定版打印"));
+        verify(versionMapper, never()).insert(any(ProductWorkSpecVersion.class));
+    }
+
+    @Test
+    void publishAllowsSelectedCustomerPrint() {
+        stubBase();
+        when(workSpecMapper.read(3L)).thenReturn(
+                "{\"preparedById\":7,\"preparedByName\":\"工程甲\",\"customerPrintAttachmentIds\":[55]}");
+        var customerDocuments = mock(com.jjx.system.service.ProductCustomerDocumentService.class);
+        when(customerDocuments.list(3L)).thenReturn(List.of(Map.of("id", 55L)));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "customerDocuments", customerDocuments);
+        var snapshot = new WorkSpecDocsetSnapshotService.DocsetSnapshot(
+                "{\"schemaVersion\":1}", "manifest-hash", List.of(), List.of(), 0, 0);
+        when(docsetSnapshotService.build(any(), anyString(), any(), any(), any())).thenReturn(snapshot);
+
+        ProductWorkSpecVersion version = service.publish(3L, "客户资料已纳入");
+
+        assertNotNull(version);
+        verify(versionMapper).insert(any(ProductWorkSpecVersion.class));
+    }
+
+    @Test
     void customerExclusionDependsOnWhetherVersionHasFullSnapshot() {
         ProductWorkSpecVersion version = new ProductWorkSpecVersion();
         version.setId(2L);

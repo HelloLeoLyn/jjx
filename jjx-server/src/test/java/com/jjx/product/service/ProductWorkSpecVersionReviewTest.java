@@ -13,6 +13,7 @@ import com.jjx.product.mapper.ProductWorkSpecMapper;
 import com.jjx.product.mapper.ProductWorkSpecVersionMapper;
 import com.jjx.system.mapper.SysAttachmentMapper;
 import com.jjx.system.mapper.SysAttachmentRefMapper;
+import com.jjx.system.service.ProductCustomerDocumentService;
 import com.jjx.system.utils.SecurityUtils;
 import com.jjx.sales.confirmation.SignedConfirmationPublishGuard;
 import org.junit.jupiter.api.AfterEach;
@@ -59,6 +60,7 @@ class ProductWorkSpecVersionReviewTest {
     @Mock ProductWorkSpecService draftService;
     @Mock com.jjx.engineering.image.EngineeringImageService images;
     @Mock SignedConfirmationPublishGuard confirmationPublishGuard;
+    @Mock ProductCustomerDocumentService customerDocuments;
 
     ProductWorkSpecVersionService service;
     MockedStatic<SecurityUtils> actor;
@@ -364,6 +366,87 @@ class ProductWorkSpecVersionReviewTest {
         assertEquals(4, basis.size());
         assertTrue((Boolean) basis.get(0).get("changed"), "BOM 两版不同");
         assertFalse((Boolean) basis.get(1).get("changed"), "工艺路线两版相同");
+    }
+
+    @Test
+    void precheckAndSubmitBlockMissingCurrentCustomerDocs() {
+        stubSubmitBase(true);
+        String raw = draftRaw(false);
+        when(workSpecMapper.read(3L)).thenReturn(raw);
+        ReflectionTestUtils.setField(service, "customerDocuments", customerDocuments);
+        when(customerDocuments.list(3L)).thenReturn(List.of());
+
+        Map<String, Object> check = service.precheck(3L);
+
+        assertTrue(String.valueOf(check.get("blockers")).contains("缺少客供资料"));
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.submit(3L, "补客户图片", Sha256Utils.ofText(raw)));
+        assertTrue(error.getMessage().contains("缺少客供资料"));
+        verify(versionMapper, never()).insert(any(ProductWorkSpecVersion.class));
+    }
+
+    @Test
+    void precheckAndSubmitBlockUnselectedCustomerPrint() {
+        stubSubmitBase(true);
+        String raw = draftRaw(false);
+        when(workSpecMapper.read(3L)).thenReturn(raw);
+        ReflectionTestUtils.setField(service, "customerDocuments", customerDocuments);
+        when(customerDocuments.list(3L)).thenReturn(List.of(Map.of("id", 55L)));
+
+        Map<String, Object> check = service.precheck(3L);
+
+        assertTrue(String.valueOf(check.get("blockers")).contains("客供资料未勾选定版打印"));
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.submit(3L, "客户资料未选打印", Sha256Utils.ofText(raw)));
+        assertTrue(error.getMessage().contains("客供资料未勾选定版打印"));
+        verify(versionMapper, never()).insert(any(ProductWorkSpecVersion.class));
+    }
+
+    @Test
+    void precheckShowsUnsignedOrderBlockerWithOrderNumber() {
+        stubSubmitBase(true);
+        when(workSpecMapper.read(3L)).thenReturn(draftRaw(false));
+        when(confirmationPublishGuard.unsignedOrderBlockers(3L)).thenReturn(List.of(
+                "订单SO261218002客户尚未回签，请先完成客户回签后再定版发布作业规范版本"));
+
+        Map<String, Object> check = service.precheck(3L);
+
+        assertTrue(String.valueOf(check.get("blockers")).contains("SO261218002"));
+        var checks = (com.fasterxml.jackson.databind.node.ArrayNode) check.get("checks");
+        boolean seen = false;
+        for (var node : checks) {
+            if ("customer.receipt".equals(node.path("key").asText())) {
+                seen = true;
+                assertEquals("blocker", node.path("severity").asText());
+                assertTrue(node.path("message").asText().contains("SO261218002"));
+            }
+        }
+        assertTrue(seen);
+    }
+
+    @Test
+    void approveBlocksWhenCurrentCustomerDocsMissing() {
+        ProductWorkSpecVersion pending = new ProductWorkSpecVersion();
+        pending.setId(11L);
+        pending.setProductId(3L);
+        pending.setVersionNo("V1.0");
+        pending.setStatus("PENDING");
+        when(versionMapper.selectById(11L)).thenReturn(pending);
+        when(workSpecMapper.lock(3L)).thenReturn(new HashMap<>(Map.of("product_id", 3L)));
+        String raw = draftRaw(true);
+        when(workSpecMapper.read(3L)).thenReturn(raw);
+        ProductWorkSpecItem item = new ProductWorkSpecItem();
+        item.setResourceType("SPEC_JSON");
+        item.setSnapshotJson("{\"preparedById\":7,\"preparedByName\":\"工程甲\"}");
+        when(itemMapper.selectByVersionId(11L)).thenReturn(List.of(item));
+        ReflectionTestUtils.setField(service, "customerDocuments", customerDocuments);
+        when(customerDocuments.list(3L)).thenReturn(List.of());
+
+        BusinessException error = assertThrows(BusinessException.class, () -> service.approve(11L));
+
+        assertTrue(error.getMessage().contains("缺少客供资料"));
+        verify(workSpecMapper, never()).write(eq(3L), anyString());
+        verify(versionMapper, never()).updateById(any(ProductWorkSpecVersion.class));
     }
 
     private Map<String, Object> atlasCheck(String severity, String message) {

@@ -5,26 +5,38 @@ import com.jjx.product.domain.entity.ProductWorkSpecVersion;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-/** 定版发布前校验：发布版本 ENG_CFM 确认图必须与未排产订单的已回签快照一致（dev-20261216-020）。 */
+/** 定版发布前校验：未完成订单必须客户已回签，且发布版本 ENG_CFM 确认图与已回签快照一致（dev-20261216-020 / dev-20261218-022）。 */
 @Service
 @RequiredArgsConstructor
 public class SignedConfirmationPublishGuard {
     private final OrderConfirmationImageService images;
     private final CustomerReceiptQuery receipts;
 
-    public void requireMatchesSignedImages(ProductWorkSpecVersion version) {
-        if (version == null || version.getId() == null || version.getProductId() == null) return;
-        for (Map<String, Object> row : receipts.sentUnsignedOrdersForProduct(version.getProductId())) {
+    /** 产品维度未回签未完成订单的阻断说明，供定版预检与发布共用（dev-20261218-022）。 */
+    public List<String> unsignedOrderBlockers(Long productId) {
+        if (productId == null) return List.of();
+        List<String> messages = new ArrayList<>();
+        for (Map<String, Object> row : receipts.unsignedOrdersForProduct(productId)) {
             Long orderId = number(row.get("orderId"));
             if (orderId == null || receipts.hasActiveProductionPlan(orderId)) continue;
             String orderNo = Objects.toString(row.get("orderNo"), "#" + orderId);
-            throw new BusinessException("订单" + orderNo + "已发送确认书但客户尚未回签，请先完成客户回签后再发布作业规范版本"
+            messages.add("订单" + orderNo + "客户尚未回签，请先完成客户回签后再定版发布作业规范版本");
+        }
+        return messages;
+    }
+
+    public void requireMatchesSignedImages(ProductWorkSpecVersion version) {
+        if (version == null || version.getId() == null || version.getProductId() == null) return;
+        List<String> blockers = unsignedOrderBlockers(version.getProductId());
+        if (!blockers.isEmpty()) {
+            throw new BusinessException(blockers.get(0)
                     + (version.getVersionNo() == null ? "" : " " + version.getVersionNo()));
         }
         List<OrderConfirmationImageService.FileView> published = images.imagesOfVersion(version.getId());
