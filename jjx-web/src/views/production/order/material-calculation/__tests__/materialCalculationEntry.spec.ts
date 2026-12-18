@@ -182,6 +182,15 @@ describe('工单用料计算入口与模式（dev-20261218-004）', () => {
           allocatedQty: 175,
           stockAvailable: 175,
         },
+        {
+          materialId: 2038,
+          materialCode: 'SFG-GF-001-MEOO-107',
+          materialName: '未使用半成品',
+          projectIds: [17],
+          projectNames: ['面板'],
+          allocatedQty: 0,
+          stockAvailable: 10,
+        },
       ],
       materialRows: [
         {
@@ -216,7 +225,8 @@ describe('工单用料计算入口与模式（dev-20261218-004）', () => {
     expect(text).toContain('消耗后需生产 580 PCS')
     expect(text).toContain('BOM物料半成品材料抵扣')
     expect(text).toContain('半成品按项目逐项抵扣材料')
-    expect(text).toContain('调整半成品')
+    expect(text).toContain('查看半成品库存')
+    expect(text).not.toContain('调整半成品')
     expect(text).not.toContain('最终还需生产')
     expect(text).not.toContain('剩余需生产 240')
 
@@ -229,7 +239,23 @@ describe('工单用料计算入口与模式（dev-20261218-004）', () => {
     vm.toggleDeduction(vm.materialDeductionRows[0])
     await nextTick()
     expect(vm.deductionDisplayRows[1]._detail).toBe(true)
+    expect(vm.deductionDisplayRows[1].detailRows).toHaveLength(2)
     expect(vm.deductionDisplayRows[1].detailRows[0].allocatedQty).toBe(175)
+    expect(vm.semiConsumeInputs['2039']).toBe(175)
+    expect(vm.semiConsumeInputs['2038']).toBe(0)
+
+    vm.semiConsumeInputs['2039'] = 100
+    await nextTick()
+    const recalcButton = wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('按调整重新测算'))!
+    await recalcButton.trigger('click')
+    await flushPromises()
+    expect(api.preview).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        semiConsume: expect.objectContaining({ '2038': 0, '2039': 100 }),
+      })
+    )
   })
 
   it('预占默认不勾选；未勾选只保存测算，勾选后才传 reserve=true', async () => {

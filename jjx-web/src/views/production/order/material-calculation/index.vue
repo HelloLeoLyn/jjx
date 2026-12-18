@@ -127,7 +127,7 @@
               <div class="step-title">
                 <h4>BOM物料半成品材料抵扣</h4>
                 <p>
-                  半成品按项目逐项抵扣材料，不要求凑齐整套；点击每行“半成品抵扣”数字可查看半成品组合和本次消耗数量。
+                  半成品按项目逐项抵扣材料，不要求凑齐整套；点击每行“半成品抵扣”数字可查看半成品组合并修改本次消耗，修改后点击下方“按调整重新测算”。
                 </p>
               </div>
             </div>
@@ -156,8 +156,18 @@
                           {{ detail.materialCode }} · {{ detail.materialName }}
                         </template>
                       </el-table-column>
-                      <el-table-column label="本次消耗数量" width="120" align="right">
-                        <template #default="{ row: detail }">{{ fmt(detail.allocatedQty) }}</template>
+                      <el-table-column label="本次消耗" width="150" align="right">
+                        <template #default="{ row: detail }">
+                          <el-input-number
+                            v-model="semiConsumeInputs[String(detail.materialId)]"
+                            :min="0"
+                            :max="Number(detail.stockAvailable || 0)"
+                            :precision="4"
+                            :controls="false"
+                            size="small"
+                            style="width: 115px"
+                          />
+                        </template>
                       </el-table-column>
                     </el-table>
                     <div v-if="!row.detailRows.length" class="muted-line">该项目没有半成品抵扣</div>
@@ -197,8 +207,8 @@
                 <template #default="{ row }">{{ row._detail ? '' : fmt(row.integerQty) }}</template>
               </el-table-column>
             </el-table>
-            <el-collapse v-model="semiAdjustOpen" class="semi-adjust">
-              <el-collapse-item title="调整半成品" name="semi">
+            <el-collapse v-model="semiStockOpen" class="semi-adjust">
+              <el-collapse-item title="查看半成品库存" name="semi">
                 <el-table :data="plan.semiCoverage" size="small" border max-height="260">
                   <el-table-column label="项目组合" min-width="150" show-overflow-tooltip>
                     <template #default="{ row }">{{ projectText(row) }}</template>
@@ -208,22 +218,6 @@
                   </el-table-column>
                   <el-table-column label="库存" width="80" align="right">
                     <template #default="{ row }">{{ fmt(row.stockAvailable) }}</template>
-                  </el-table-column>
-                  <el-table-column label="建议消耗" width="90" align="right">
-                    <template #default="{ row }">{{ fmt(row.allocatedQty) }}</template>
-                  </el-table-column>
-                  <el-table-column label="本次消耗" width="150">
-                    <template #default="{ row }">
-                      <el-input-number
-                        v-model="semiConsumeInputs[String(row.materialId)]"
-                        :min="0"
-                        :max="Number(row.stockAvailable || 0)"
-                        :precision="4"
-                        :controls="false"
-                        size="small"
-                        style="width: 115px"
-                      />
-                    </template>
                   </el-table-column>
                 </el-table>
               </el-collapse-item>
@@ -629,7 +623,7 @@ const sourceType = ref<'salesOrder' | 'workOrder'>('workOrder')
 const plan = ref<MaterialPlan | null>(null)
 const finishedConsumeInput = ref<number | undefined>(undefined)
 const semiConsumeInputs = reactive<Record<string, number>>({})
-const semiAdjustOpen = ref<string[]>([])
+const semiStockOpen = ref<string[]>([])
 const expandedDeductionKeys = ref<Record<string, boolean>>({})
 const reserveStock = ref(false)
 const savingPlan = ref(false)
@@ -714,7 +708,7 @@ function deductionDetailRows(row: any) {
   return (plan.value?.semiCoverage || []).filter(
     (item) =>
       (item.projectIds || []).map(Number).includes(projectId) &&
-      Number(item.allocatedQty || 0) > 0
+      (Number(item.stockAvailable || 0) > 0 || Number(item.allocatedQty || 0) > 0)
   )
 }
 function toggleDeduction(row: any) {
@@ -859,7 +853,7 @@ function applyPlan(next: MaterialPlan) {
   finishedConsumeInput.value = Number(next.finishedConsume ?? next.finished?.allocatedStock ?? 0)
   for (const key of Object.keys(semiConsumeInputs)) delete semiConsumeInputs[key]
   expandedDeductionKeys.value = {}
-  semiAdjustOpen.value = []
+  semiStockOpen.value = []
   for (const row of next.semiCoverage || [])
     semiConsumeInputs[String(row.materialId)] = Number(row.allocatedQty ?? 0)
   order.value = {
