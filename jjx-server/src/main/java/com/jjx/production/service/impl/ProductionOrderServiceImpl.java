@@ -65,6 +65,8 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
     private final com.jjx.production.service.ManufacturingRequirementService manufacturingRequirementService;
     /** 计划/开工印刷资源提醒（dev-20261217-021），只提醒不阻断。 */
     private final com.jjx.production.printing.kit.PrintKitService printKitService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.jjx.production.query.ProductionPlanInkReadModel planInkReadModel;
 
     private final ProductionOperationExecutionMapper productionOperationExecutionMapper;
     private final EngineeringRoutingItemMapper productRoutingItemMapper;
@@ -1363,6 +1365,8 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
         if (plan == null) {
             throw new BusinessException("生产计划不存在: " + planId);
         }
+        var unverifiedCodes=new java.util.HashSet<String>();
+        Map<String,Object> kitResult=null;
         List<com.jjx.sales.domain.vo.PlanCheckItemVO> blockers = new ArrayList<>();
         List<com.jjx.sales.domain.vo.PlanCheckItemVO> warnings = new ArrayList<>();
         blockers.add(item("PLAN_TYPE", "订单类型", "PLAN".equals(plan.getOrderType()),
@@ -1410,6 +1414,7 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
                 productionBomResolver.resolve(plan);
             }
         } catch (BusinessException error) {
+            unverifiedCodes.add("BOM_ROUTING");
             bomOk = false;
             bomMessage = error.getMessage() + "（仅提醒，不阻断）";
         }
@@ -1476,6 +1481,7 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
                                     : "本单存在成本/半成品/原料缺口（仅提醒，不阻断）"));
                 }
             } catch (Exception error) {
+                unverifiedCodes.add("ORDER_KIT");
                 warnings.add(item("ORDER_KIT", "本单齐套", false,
                         "制造需求试算失败：" + error.getMessage() + "（仅提醒，不阻断）"));
             }
@@ -1484,6 +1490,7 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
             List<String> messages = new ArrayList<>();
             try {
                 Map<String, Object> kit = printKitService.orderKit(plan.getOrderId());
+                kitResult=kit;
                 if (!Boolean.TRUE.equals(kit.get("verified"))) {
                     Object msg = kit.get("verificationMessage");
                     messages.add(msg == null ? "印刷资料未核验" : String.valueOf(msg));
@@ -1503,16 +1510,27 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
                     }
                 }
             } catch (Exception error) {
+                unverifiedCodes.add("PRINT_RESOURCE");
                 messages.add("印刷资源预检失败：" + error.getMessage());
             }
             warnings.add(item("PRINT_RESOURCE", "刀模/网版/油墨/菲林", messages.isEmpty(),
                     messages.isEmpty() ? "刀模/网版/油墨/菲林未发现预警"
                             : String.join("；", messages) + "（仅提醒，不阻断）"));
         }
-        return com.jjx.production.domain.vo.ProductionPlanConvertCheckVO.builder()
+        var result = com.jjx.production.domain.vo.ProductionPlanConvertCheckVO.builder()
                 .planId(plan.getOrderId()).planNo(plan.getOrderNo()).salesOrderId(plan.getSalesOrderId())
                 .blocked(blockers.stream().anyMatch(item -> !item.isPassed()))
                 .blockers(blockers).warnings(warnings).build();
+        result.setUnverifiedCodes(unverifiedCodes);
+        result.setResourcesVerified(kitResult!=null && Boolean.TRUE.equals(kitResult.get("verified")));
+        if (kitResult!=null) {
+            if (kitResult.get("checks") instanceof List<?> checks) result.setResourceChecks(checks.stream()
+                    .filter(Map.class::isInstance).map(row -> new java.util.LinkedHashMap<String,Object>((Map<String,Object>)row)).map(row -> (Map<String,Object>)row).toList());
+            if (kitResult.get("warnings") instanceof List<?> rows) result.setResourceWarnings(rows.stream().map(String::valueOf).toList());
+        }
+        result.setInk(kitResult==null || planInkReadModel==null
+                ? com.jjx.production.query.ProductionPlanInkReadModel.unknown("油墨需求未核验，请重试") : planInkReadModel.fromKit(kitResult));
+        return result;
     }
 
     private static com.jjx.sales.domain.vo.PlanCheckItemVO item(String code, String label,

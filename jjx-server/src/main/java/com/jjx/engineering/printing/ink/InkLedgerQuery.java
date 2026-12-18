@@ -54,6 +54,18 @@ public class InkLedgerQuery {
                 """, InkBatchService.color(colorNo));
     }
 
+    /** Bounded colour-set read, same two-table ledger aggregation as batches(). batch_id is indexed. */
+    public List<Map<String,Object>> batchesByColors(java.util.Collection<String> colors) {
+        if (colors==null || colors.isEmpty()) return List.of();
+        var values=colors.stream().map(InkBatchService::color).distinct().sorted().toList();
+        return jdbc.queryForList("""
+            SELECT b.batch_id AS batchId,b.color_no AS colorNo,b.status,
+                   COALESCE(SUM(l.direction*l.grams),0) AS balanceGrams
+            FROM ink_batch b LEFT JOIN ink_ledger l ON l.batch_id=b.batch_id
+            WHERE b.color_no IN (
+            """+String.join(",",java.util.Collections.nCopies(values.size(),"?"))+") GROUP BY b.batch_id,b.color_no,b.status ORDER BY b.batch_id",values.toArray());
+    }
+
     /** 流水明细：可按色号 / 罐筛选；只读，不可改。 */
     public Map<String, Object> list(String colorNo, Long batchId, int page, int size) {
         var args = new ArrayList<Object>();

@@ -33,6 +33,18 @@ public class InkDemandService {
     @org.springframework.beans.factory.annotation.Autowired
     public void setSampleSourcePolicy(InkSampleSourcePolicy sampleSourcePolicy){this.sampleSourcePolicy=sampleSourcePolicy;}
     private InkSampleSourcePolicy sampleSource(){if(sampleSourcePolicy==null)throw new com.jjx.common.exception.BusinessException("打样来源校验未配置");return sampleSourcePolicy;}
+    /** Plan-conversion entry: lock the real work order, reuse its unclosed consumption demand, or create once. */
+    public Map<String,Object> createForOrder(long orderId,Create raw) {
+        require(raw!=null && raw.sourceType()==Source.PRODUCTION_ORDER && Objects.equals(raw.sourceId(),orderId)
+                && raw.nature()==Nature.CONSUME,"只能为该生产工单创建消耗需求");
+        var order=repository.order(orderId);
+        require("WORK_ORDER".equals(order.get("order_type")),"请选择生产工单，不能选择计划");
+        require(!cancelled(order),"工单已取消");
+        var existing=query.orderDemands(orderId);
+        if (!existing.isEmpty()) return Map.of("reused",true,"demand",existing.getFirst());
+        return Map.of("reused",false,"demand",create(raw));
+    }
+
     public Map<String,Object> create(Create raw) {
         require(raw!=null&&raw.sourceType()!=null&&raw.nature()!=null,"请选择来源和需求性质");
         require(raw.lines()!=null&&!raw.lines().isEmpty()&&raw.lines().size()<=100,"需求须有1至100行");

@@ -19,6 +19,12 @@ public class ProductionPlanConvertCheckVO {
     private String planNo;
     private Long salesOrderId;
     private boolean blocked;
+    private java.util.Set<String> unverifiedCodes = java.util.Set.of();
+    private boolean resourcesVerified;
+    private List<java.util.Map<String,Object>> resourceChecks = List.of();
+    private List<String> resourceWarnings = List.of();
+    private java.util.Map<String,Object> ink;
+
     @Builder.Default
     private List<PlanCheckItemVO> blockers = new ArrayList<>();
     @Builder.Default

@@ -21,6 +21,40 @@ public class InkDemandQuery {
         var rows=jdbc.queryForList("SELECT "+HEAD+" FROM ink_demand WHERE demand_no LIKE ? OR source_no LIKE ? ORDER BY demand_id DESC LIMIT ? OFFSET ?",term,term,size,(page-1)*size);
         enrich(rows);return Map.of("records",rows,"total",total);
     }
+    /** Existing active consumption demands for one real work order; source index bounds the read. */
+    public List<Map<String,Object>> orderDemands(long orderId) {
+        var rows=jdbc.queryForList("SELECT "+HEAD+" FROM ink_demand WHERE source_type=? AND source_id=? AND nature=? AND status<>? ORDER BY demand_id",
+                Source.PRODUCTION_ORDER.name(),orderId,Nature.CONSUME.name(),Status.CLOSED.name());
+        enrich(rows);return rows;
+    }
+
+    /** Free grams per colour = AVAILABLE batch ledger balance minus effective reservations, floored per batch. */
+    public List<Map<String,Object>> availability(java.util.Collection<String> colors) {
+        if (colors==null || colors.isEmpty()) return List.of();
+        var wanted=colors.stream().map(ColorCode::normalize).distinct().sorted().toList();
+        var batches=ledger.batchesByColors(wanted);
+        var ids=batches.stream().map(row->number(row,"batchId")).toList();
+        Map<Long,BigDecimal> held=new HashMap<>();
+        if (!ids.isEmpty()) {
+            var args=new ArrayList<Object>();args.add(ReservationStatus.ACTIVE.name());args.addAll(ids);
+            // Single-table IN by indexed batch_id; no cross-aggregate join, no second balance calculation.
+            for (var row:jdbc.queryForList("SELECT batch_id AS batchId,SUM(grams-used_grams) AS heldGrams FROM ink_demand_reservation WHERE status=? AND batch_id IN ("+marks(ids.size())+") GROUP BY batch_id",args.toArray()))
+                held.put(number(row,"batchId"),decimal(row,"heldGrams"));
+        }
+        var result=new ArrayList<Map<String,Object>>();
+        for (var color:wanted) {
+            BigDecimal balance=BigDecimal.ZERO,reserved=BigDecimal.ZERO,free=BigDecimal.ZERO;int count=0;
+            for (var batch:batches) {
+                if (!color.equals(ColorCode.normalize(Objects.toString(batch.get("colorNo"),""))) || !InkBatchStatus.AVAILABLE.name().equals(batch.get("status"))) continue;
+                BigDecimal grams=decimal(batch,"balanceGrams").max(BigDecimal.ZERO),hold=held.getOrDefault(number(batch,"batchId"),BigDecimal.ZERO).max(BigDecimal.ZERO);
+                BigDecimal available=grams.subtract(hold).max(BigDecimal.ZERO);
+                balance=balance.add(grams);reserved=reserved.add(hold);free=free.add(available);if(available.signum()>0)count++;
+            }
+            result.add(Map.of("colorNo",color,"balanceGrams",balance,"reservedGrams",reserved,"availableGrams",free,"availableBatchCount",count));
+        }
+        return result;
+    }
+
     public Map<String,Object> detail(long id) {
         var rows=jdbc.queryForList("SELECT "+HEAD+" FROM ink_demand WHERE demand_id=?",id);require(!rows.isEmpty(),"需求单不存在");enrich(rows);return rows.getFirst();
     }

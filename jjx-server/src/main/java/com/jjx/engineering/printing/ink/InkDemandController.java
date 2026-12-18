@@ -17,6 +17,10 @@ public class InkDemandController {
     /** 009：合并调墨拣选池（未关闭的消耗需求行）。 */
     @GetMapping("/open-lines") @SaCheckPermission("ink:view") public Result<?> openLines(@RequestParam(required=false)String colorNo){return Result.success(query.openLines(colorNo));}
     @GetMapping("/orders/{orderId}/colors") @SaCheckPermission("ink:view") public Result<?> colors(@PathVariable long orderId){return Result.success(query.orderColors(orderId));}
+    @GetMapping("/orders/{orderId}/active") @SaCheckPermission("ink:view")
+    public Result<?> orderDemands(@PathVariable long orderId){return Result.success(query.orderDemands(orderId));}
+    @PostMapping("/orders/{orderId}/consume") @SaCheckPermission("ink:edit")
+    public Result<?> createForOrder(@PathVariable long orderId,@RequestBody InkDemandCommands.Create input){return Result.success(service.createForOrder(orderId,input));}
     /** 打样工作台：按真实样品单+轮次(+印刷工序)读取当前油墨需求。 */
     @GetMapping("/sample") @SaCheckPermission("ink:view") public Result<?> sample(@RequestParam long sampleOrderId,@RequestParam int roundNo,@RequestParam(required=false) Long processId){return Result.success(query.sampleDemands(sampleOrderId,roundNo,processId));}
     @GetMapping("/{id}") @SaCheckPermission("ink:view") public Result<?> detail(@PathVariable long id){return Result.success(query.detail(id));}

@@ -10,6 +10,9 @@ import { InkLedgerTypeEnum as Flow } from '@/enums/product/inkLedger'
 const mocks = vi.hoisted(() => ({
   route: { query: {} as Record<string, string> },
   router: { push: vi.fn() },
+  orderDemands: vi.fn(),
+  createForOrder: vi.fn(),
+  info: vi.fn(),
   list: vi.fn(),
   detail: vi.fn(),
   create: vi.fn(),
@@ -28,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   success: vi.fn(),
   prompt: vi.fn(),
 }))
+vi.mock('@/directives', () => ({ hasPermi: () => true }))
 vi.mock('@/api/engineering/inkDemand', () => ({ inkDemandApi: mocks }))
 vi.mock('@/api/engineering/inkLedger', () => ({ inkLedgerApi: { list: mocks.flows } }))
 vi.mock('vue-router', async (original) => ({
@@ -90,6 +94,8 @@ const batch = {
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.route.query = {}
+  mocks.orderDemands.mockResolvedValue({ data: [] })
+  mocks.createForOrder.mockResolvedValue({ data: { reused: false, demand } })
   mocks.list.mockResolvedValue({ data: { records: [demand], total: 1 } })
   mocks.detail.mockResolvedValue({ data: demand })
   mocks.gaps.mockResolvedValue({
@@ -295,5 +301,32 @@ describe('油墨需求', () => {
     await flushPromises()
     expect(s.detail.lines[0].allocations[0].batchNo).toBe('INK-5')
     expect(s.detail.lines[0].allocations[0].status).toBe('PLANNED')
+  })
+})
+
+describe('转工单油墨需求衔接', () => {
+  it('已有未关闭需求直接展示原单，不再次创建', async () => {
+    mocks.route.query={create:'1',orderId:'11',fromPlan:'1'}
+    mocks.orderDemands.mockResolvedValue({data:[demand]})
+    const w=render();await flushPromises();const s=state(w)
+    expect(mocks.orderDemands).toHaveBeenCalledWith(11);expect(s.creating).toBe(false)
+    expect(mocks.detail).toHaveBeenCalledWith(1);expect(mocks.orderColors).not.toHaveBeenCalled()
+    expect(mocks.createForOrder).not.toHaveBeenCalled();expect(mocks.create).not.toHaveBeenCalled()
+  })
+  it('无需求时带齐冻结色号，未填克数不保存；确认后走服务端防重入口', async () => {
+    mocks.route.query={create:'1',orderId:'11',fromPlan:'1'}
+    const w=render();await flushPromises();const s=state(w)
+    expect(s.form.sourceId).toBe(11);expect(s.form.nature).toBe(Nature.CONSUME.value)
+    expect(s.form.lines.map((row:any)=>row.colorNo)).toEqual(['C1','C2'])
+    await s.create();expect(mocks.createForOrder).not.toHaveBeenCalled()
+    s.form.lines.forEach((row:any)=>{row.grams=10});await s.create()
+    expect(mocks.createForOrder).toHaveBeenCalledWith(11,expect.objectContaining({sourceId:11,nature:Nature.CONSUME.value,lines:[{colorNo:'C1',grams:10},{colorNo:'C2',grams:10}]}))
+    expect(mocks.create).not.toHaveBeenCalled()
+  })
+  it('重复需求检查失败不静默打开新建表单', async () => {
+    mocks.route.query={create:'1',orderId:'11',fromPlan:'1'}
+    mocks.orderDemands.mockRejectedValue(new Error('检查失败'))
+    const w=render();await flushPromises();expect(state(w).creating).toBe(false)
+    expect(mocks.orderColors).not.toHaveBeenCalled();expect(mocks.error).toHaveBeenCalled()
   })
 })

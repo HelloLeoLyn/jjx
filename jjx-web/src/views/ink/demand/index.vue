@@ -84,14 +84,16 @@
           ><EnumSelect
             v-model="form.sourceType"
             :enum-obj="InkDemandSourceEnum"
+            :disabled="fromPlanOrderId != null"
             @change="sourceChanged"
         /></el-form-item>
         <el-form-item label="性质"
-          ><EnumSelect v-model="form.nature" :enum-obj="InkDemandNatureEnum"
+          ><EnumSelect v-model="form.nature" :enum-obj="InkDemandNatureEnum" :disabled="fromPlanOrderId != null"
         /></el-form-item>
         <el-form-item v-if="isOrder" label="生产工单ID" required
           ><el-input-number
             v-model="form.sourceId"
+            :disabled="fromPlanOrderId != null"
             :min="1"
             :controls="false"
             @change="invalidateColors"
@@ -364,9 +366,10 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { hasPermi } from '@/directives'
 import { newRequestId } from '@/utils/requestId'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import EnumSelect from '@/components/EnumSelect.vue'
@@ -405,6 +408,8 @@ const tab = ref('list'),
 const rows = ref<InkDemand[]>([]),
   gaps = ref<InkGap[]>([]),
   reservations = ref<InkReservation[]>([])
+const fromPlanOrderId = ref<number>()
+let handoffGeneration = 0
 const creating = ref(false),
   colorsLoading = ref(false),
   loadedOrderId = ref<number>()
@@ -490,6 +495,7 @@ function search() {
 function openCreate() {
   if (busy.value) return
   colorGeneration++
+  fromPlanOrderId.value = undefined
   Object.assign(form, empty())
   loadedOrderId.value = undefined
   creating.value = true
@@ -538,10 +544,20 @@ async function create() {
     return ElMessage.warning('请填写每行色号和需求克数')
   busy.value = true
   try {
-    await inkDemandApi.create({ ...form, lines: form.lines.map((row) => ({ ...row })) })
-    creating.value = false
-    ElMessage.success('需求已创建')
-    await load()
+    const input = { ...form, lines: form.lines.map((row) => ({ ...row })) }
+    if (fromPlanOrderId.value != null) {
+      const response = await inkDemandApi.createForOrder(fromPlanOrderId.value, input)
+      if (!response.data?.demand) throw new Error('需求结果未返回，请重试核对原单')
+      creating.value = false
+      ElMessage.success(response.data.reused ? '该工单已有未关闭需求，已复用原单' : '工单油墨需求已创建')
+      await load()
+      await show(response.data.demand)
+    } else {
+      await inkDemandApi.create(input)
+      creating.value = false
+      ElMessage.success('需求已创建')
+      await load()
+    }
   } catch (e: any) {
     ElMessage.error(e?.message || '创建失败')
   } finally {
@@ -656,18 +672,43 @@ async function submitOperation() {
     busy.value = false
   }
 }
-onMounted(() => {
-  void load()
+async function openOrderHandoff() {
+  const current = ++handoffGeneration
+  if (busy.value) return
+  colorGeneration++
   const id = Number(route.query.orderId)
-  if (route.query.create === '1' && Number.isInteger(id) && id > 0) {
-    openCreate()
-    form.sourceType = InkDemandSourceEnum.PRODUCTION_ORDER.value
-    form.sourceId = id
-    form.lines = []
-    void loadColors()
+  if (route.query.create !== '1' || !Number.isSafeInteger(id) || id <= 0) return
+  if (route.query.fromPlan === '1') {
+    if (!hasPermi('ink:edit')) return ElMessage.warning('没有创建油墨需求权限')
+    try {
+      const response = await inkDemandApi.orderDemands(id)
+      if (current !== handoffGeneration) return
+      if (response.data?.length) {
+        creating.value = false
+        keyword.value = response.data[0].sourceNo || ''
+        ElMessage.info(`该工单已有 ${response.data.length} 张未关闭消耗需求，请沿用原单`)
+        await load()
+        await show(response.data[0])
+        return
+      }
+    } catch (error: any) {
+      if (current === handoffGeneration) ElMessage.error(error?.message || '已有需求检查失败，请重试')
+      return
+    }
   }
-})
+  if (current !== handoffGeneration) return
+  openCreate()
+  fromPlanOrderId.value = route.query.fromPlan === '1' ? id : undefined
+  form.sourceType = InkDemandSourceEnum.PRODUCTION_ORDER.value
+  form.nature = InkDemandNatureEnum.CONSUME.value
+  form.sourceId = id
+  form.lines = []
+  await loadColors()
+}
+onMounted(() => { void load() })
+watch(() => [route.query.create, route.query.orderId, route.query.fromPlan], () => { void openOrderHandoff() }, { immediate: true })
 onBeforeUnmount(() => {
+  handoffGeneration++
   generation++
   colorGeneration++
   operationGeneration++

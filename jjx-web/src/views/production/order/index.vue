@@ -93,41 +93,24 @@
     <el-dialog
       v-model="convertDialogVisible"
       title="计划转工单（可拆分）"
-      width="780px"
+      class="plan-convert-dialog"
+      top="3vh"
+      width="min(940px, 96vw)"
       append-to-body
       destroy-on-close
     >
       <template v-if="convertPlan">
-        <el-alert type="info" :closable="false" style="margin-bottom: 12px">
-          计划 {{ convertPlan.orderNo }}｜产品 {{ convertPlan.productName }}｜计划数量
-          {{ convertPlan.plannedQuantity }}｜剩余可下达
-          {{ convertRemaining }}——本次拆分合计不得超过剩余可下达
-        </el-alert>
-        <el-alert
-          v-if="convertPrecheck?.blocked"
-          type="error"
-          :closable="false"
-          show-icon
-          style="margin-bottom: 12px"
-          title="存在阻断项，暂不能转工单"
-        >
-          <div v-for="item in convertBlockers" :key="item.code" class="convert-check-row">
-            <strong>{{ item.label }}：</strong>{{ item.message }}
-          </div>
-        </el-alert>
-        <el-alert
-          v-else-if="convertWarnings.length"
-          type="warning"
-          :closable="false"
-          show-icon
-          style="margin-bottom: 12px"
-          title="资源与资料提醒（只提醒，不阻断转工单）"
-        >
-          <div v-for="item in convertWarnings" :key="item.code" class="convert-check-row">
-            <strong>{{ item.label }}：</strong>{{ item.message }}
-          </div>
-        </el-alert>
-        <div v-if="convertChecking" class="convert-checking">正在读取转工单校验…</div>
+        <div class="convert-plan-summary">
+          <div><strong>{{ convertPlan.orderNo }}</strong><span>{{ convertPlan.productCode || convertPlan.productName }}<template v-if="convertPlan.productCode && convertPlan.productName && convertPlan.productCode !== convertPlan.productName"> · {{ convertPlan.productName }}</template></span></div>
+          <dl><div><dt>计划数量</dt><dd>{{ convertPlan.plannedQuantity }}</dd></div><div><dt>剩余可下达</dt><dd>{{ convertRemaining }}</dd></div></dl>
+        </div>
+        <div class="convert-check-toolbar"><span>先核对下达条件，再安排资源准备</span><el-button size="small" :loading="convertChecking" @click="loadConvertPrecheck(convertPlan.orderId)">重新检查</el-button></div>
+        <PlanConversionChecks :data="convertPrecheck" :loading="convertChecking" :error="convertCheckError" />
+        <div v-if="convertPrecheck?.ink?.verified && convertPrecheck.ink.required" class="convert-ink-option">
+          <el-checkbox v-model="convertCreateInk" :disabled="!hasPermi('ink:edit')">转工单后发起油墨需求</el-checkbox>
+          <span>先生成工单，再填写各色号克数并确认；已有未关闭需求直接复用。</span>
+        </div>
+        <h4 class="convert-split-title">本次下达与拆分</h4>
         <el-table :data="convertRows" border size="small">
           <el-table-column label="数量" width="150">
             <template #default="{ row }">
@@ -202,6 +185,14 @@
       </template>
     </el-dialog>
 
+    <el-dialog v-model="convertResultVisible" title="工单已生成 · 油墨准备" width="620px" append-to-body>
+      <p>已生成 {{ convertedIds.length }} 张工单。逐张选择后发起需求，色号取该工单冻结规范；需求克数需人工确认。</p>
+      <el-radio-group v-model="selectedConvertedId" class="converted-order-list">
+        <el-radio v-for="(id, index) in convertedIds" :key="id" :value="id">第 {{ index + 1 }} 张工单 · 数量 {{ convertRows[index]?.plannedQuantity }} · {{ convertRows[index]?.planStartDate }} 至 {{ convertRows[index]?.planEndDate }}</el-radio>
+      </el-radio-group>
+      <template #footer><el-button @click="convertResultVisible = false">稍后处理</el-button><el-button type="primary" :disabled="selectedConvertedId == null" @click="openConvertedInk(selectedConvertedId!)">发起 / 查看油墨需求</el-button></template>
+    </el-dialog>
+
     <!-- 删除确认对话框 -->
     <OrderDeleteDialog
       v-model:visible="deleteDialogVisible"
@@ -261,6 +252,8 @@ defineOptions({
 
 import { ref, reactive, onMounted, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import PlanConversionChecks from './components/PlanConversionChecks.vue'
+import type { PlanConvertPrecheck } from '@/types/production/order'
 import OrderViewSwitcher from './components/OrderViewSwitcher.vue'
 import OrderStatsCards from './components/OrderStatsCards.vue'
 import OrderBatchActions from './components/OrderBatchActions.vue'
@@ -718,22 +711,30 @@ const convertPlan = ref<any>(null)
 const convertRows = ref<any[]>([])
 const converting = ref(false)
 const convertChecking = ref(false)
-const convertPrecheck = ref<any>(null)
-const convertBlockers = computed<any[]>(() => convertPrecheck.value?.blockers ?? [])
-const convertWarnings = computed<any[]>(() => convertPrecheck.value?.warnings ?? [])
+const convertPrecheck = ref<PlanConvertPrecheck | null>(null)
+const convertCheckError = ref('')
+const convertCreateInk = ref(false)
+const convertResultVisible = ref(false)
+const convertedIds = ref<(number | string)[]>([])
+let convertCheckGeneration = 0
 const convertBlocked = computed(() => convertChecking.value || Boolean(convertPrecheck.value?.blocked))
 
 async function loadConvertPrecheck(planId: any) {
   convertPrecheck.value = null
+  convertCheckError.value = ''
+  const generation = ++convertCheckGeneration
   if (!planId) return
   convertChecking.value = true
   try {
     const response: any = await getPlanConvertPrecheck(planId)
+    if (generation !== convertCheckGeneration || String(convertPlan.value?.orderId) !== String(planId)) return
     convertPrecheck.value = response?.data ?? null
+    convertCreateInk.value = hasPermi('ink:edit') && !!convertPrecheck.value?.ink?.verified
+      && !!convertPrecheck.value.ink.required && convertPrecheck.value.ink.rows.some(row => row.availableGrams <= 0)
   } catch (error: any) {
-    ElMessage.warning(error?.msg || error?.message || '转工单校验读取失败')
+    if (generation === convertCheckGeneration) convertCheckError.value = error?.msg || error?.message || '转工单校验读取失败，请重试'
   } finally {
-    convertChecking.value = false
+    if (generation === convertCheckGeneration) convertChecking.value = false
   }
 }
 const convertTotalQty = computed(() =>
@@ -750,6 +751,8 @@ const convertRemaining = computed(() => {
 const handleConvertOrder = (order: any) => {
   convertPlan.value = order
   convertPrecheck.value = null
+  convertCreateInk.value = false
+  convertedIds.value = []
   const today = new Date()
   const fmt = (d: Date) => d.toISOString().slice(0, 10)
   const remaining =
@@ -774,6 +777,14 @@ const handleConvertOrder = (order: any) => {
   void loadConvertPrecheck(order.orderId)
 }
 
+const selectedConvertedId = ref<number | string>()
+async function openConvertedInk(id: number | string) {
+  if (!hasPermi('ink:edit') || !convertedIds.value.some(value => String(value) === String(id))) return
+  selectedConvertedId.value = id
+  await router.push({ path: '/ink/demand', query: { create: '1', orderId: String(id), fromPlan: '1' } })
+}
+watch(convertResultVisible, (open) => { if (open) selectedConvertedId.value = convertedIds.value[0] })
+
 // 添加拆分行
 const addConvertRow = () => {
   const base = convertRows.value[0] || {}
@@ -782,6 +793,7 @@ const addConvertRow = () => {
 
 // 提交转工单
 const submitConvert = async () => {
+  if (converting.value) return
   if (convertBlocked.value) {
     ElMessage.error('存在阻断项，暂不能转工单')
     return
@@ -806,6 +818,11 @@ const submitConvert = async () => {
     if (res.code === 200 || res.code === 0) {
       ElMessage.success('转为工单成功')
       convertDialogVisible.value = false
+      convertedIds.value = Array.isArray(res.data) ? res.data : []
+      if (convertCreateInk.value && convertedIds.value.length) {
+        convertResultVisible.value = true
+        if (convertedIds.value.length === 1) void openConvertedInk(convertedIds.value[0])
+      }
       refreshData()
     } else {
       ElMessage.error(res.msg || '转为工单失败')
@@ -1133,4 +1150,13 @@ const handleDeleteClose = () => {
   color: #909399;
   font-size: 13px;
 }
+</style>
+
+<style scoped>.convert-check-toolbar { display:flex;align-items:center;justify-content:space-between;color:var(--el-text-color-secondary);font-size:12px; }.convert-ink-option { display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 12px;background:var(--el-color-primary-light-9);border-radius:6px;margin-bottom:16px; }.convert-ink-option span { font-size:12px;color:var(--el-text-color-secondary); }.convert-split-title { font-size:13px;margin:16px 0 10px; }.converted-order-list { display:flex;flex-direction:column;align-items:flex-start;gap:8px; }</style>
+
+<style scoped>
+.convert-plan-summary { display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px;background:var(--el-fill-color-extra-light);border-radius:8px;margin-bottom:16px; }.convert-plan-summary>div { display:flex;flex-direction:column;gap:6px;min-width:0; }.convert-plan-summary strong { font-size:16px; }.convert-plan-summary span,.convert-plan-summary dt { font-size:12px;color:var(--el-text-color-secondary); }.convert-plan-summary dl { display:flex;gap:24px;margin:0;flex-shrink:0; }.convert-plan-summary dd { margin:6px 0 0;font-size:20px;font-weight:600;text-align:right; }.convert-plan-summary dl>div:last-child dd { color:var(--el-color-primary); }
+:global(.plan-convert-dialog) { display:flex;flex-direction:column;max-height:94vh;margin-bottom:3vh; }
+:global(.plan-convert-dialog .el-dialog__header),:global(.plan-convert-dialog .el-dialog__footer) { flex-shrink:0; }
+:global(.plan-convert-dialog .el-dialog__body) { min-height:0;overflow-y:auto; }
 </style>

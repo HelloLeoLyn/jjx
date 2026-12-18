@@ -131,6 +131,8 @@ export const inkDemandApi = {
   sample: (params: { sampleOrderId: number; roundNo: number; processId?: number }) =>
     request.get<R<InkDemand[]>>(`${base}/sample`, { params }),
   create: (input: InkDemandCreate) => request.post<R<InkDemand>>(base, input),
+  orderDemands: (id: number) => request.get<R<InkDemand[]>>(`${base}/orders/${id}/active`),
+  createForOrder: (id: number, input: InkDemandCreate) => request.post<R<{ reused: boolean; demand: InkDemand }>>(`${base}/orders/${id}/consume`, input),
   orderColors: (id: number) => request.get<R<string[]>>(`${base}/orders/${id}/colors`),
   gaps: () => request.get<R<InkGap[]>>(`${base}/gaps`),
   reservations: () => request.get<R<InkReservation[]>>(`${base}/reservations`),
