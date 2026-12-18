@@ -1,5 +1,5 @@
 <template>
-  <section class="conversion-checks" aria-label="转工单检查">
+  <section class="conversion-checks" :class="{ 'is-compact': compact }" aria-label="转工单检查">
     <header class="checks-heading">
       <div><strong>{{ title }}</strong><span>{{ subtitle }}</span></div>
       <el-tag
@@ -165,6 +165,7 @@ import { computed } from 'vue'
 import type { PlanConvertCheckItem, PlanConvertPrecheck } from '@/types/production/order'
 const props = withDefaults(defineProps<{
   data?: PlanConvertPrecheck | null
+  compact?: boolean
   loading?: boolean
   error?: string
   title?: string
@@ -409,6 +410,81 @@ h4 small {
 }
 .no-ink {
   color: var(--el-color-success);
+}
+/* 计划转工单采用紧凑布局；其它调用保持默认密度。按面板实际宽度适配列数。 */
+.is-compact {
+  container-type: inline-size;
+  margin: 8px 0;
+}
+.is-compact .checks-heading {
+  padding: 8px 12px;
+}
+.is-compact .check-group {
+  padding: 8px 12px;
+}
+.is-compact h4 {
+  margin-bottom: 6px;
+}
+.is-compact .materials-heading {
+  margin-bottom: 4px;
+}
+.is-compact .materials-heading h4 {
+  margin-bottom: 0;
+}
+.is-compact .condition-grid,
+.is-compact .resource-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.is-compact .condition {
+  gap: 6px;
+  padding: 5px 8px;
+}
+.is-compact .condition > span:not(.check-dot) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.is-compact .check-dot {
+  flex-shrink: 0;
+}
+.is-compact .preparation-row {
+  padding: 5px 0;
+  gap: 8px;
+}
+.is-compact .resource-card {
+  padding: 8px;
+  overflow-wrap: anywhere;
+}
+.is-compact .resource-card small,
+.is-compact .resource-card details {
+  margin-top: 4px;
+}
+.is-compact .resource-card p {
+  margin: 4px 0;
+}
+.is-compact .ink-heading {
+  margin: 8px 0 4px;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.is-compact .ink-check-table :deep(.el-table__cell) {
+  padding: 3px 0;
+}
+.is-compact .check-group > .unchecked,
+.is-compact .check-group > .no-ink {
+  margin: 4px 0;
+}
+@container (max-width: 900px) {
+  .is-compact .condition-grid,
+  .is-compact .resource-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 600px) {
+  .is-compact .condition-grid,
+  .is-compact .resource-grid {
+    grid-template-columns: 1fr;
+  }
 }
 @media (max-width: 650px) {
   .condition-grid,

@@ -137,6 +137,7 @@
           >
         </div>
         <PlanConversionChecks
+          compact
           :data="convertPrecheck"
           :loading="convertChecking"
           :error="convertCheckError"
@@ -154,10 +155,11 @@
           <span>先生成工单，再填写各色号克数并确认；已有未关闭需求直接复用。</span>
         </div>
         <h4 class="convert-split-title">本次下达与拆分</h4>
-        <el-table :data="convertRows" border size="small">
+        <el-table :data="convertRows" border size="small" class="convert-split-table">
           <el-table-column label="数量" width="150">
             <template #default="{ row }">
               <el-input-number
+                size="small"
                 v-model="row.plannedQuantity"
                 :min="0"
                 :precision="0"
@@ -169,6 +171,7 @@
           <el-table-column label="计划开始" width="170">
             <template #default="{ row }">
               <el-date-picker
+                size="small"
                 v-model="row.planStartDate"
                 type="date"
                 value-format="YYYY-MM-DD"
@@ -179,6 +182,7 @@
           <el-table-column label="计划结束" width="170">
             <template #default="{ row }">
               <el-date-picker
+                size="small"
                 v-model="row.planEndDate"
                 type="date"
                 value-format="YYYY-MM-DD"
@@ -201,14 +205,7 @@
             </template>
           </el-table-column>
         </el-table>
-        <div
-          style="
-            margin-top: 10px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-          "
-        >
+        <div class="convert-split-summary">
           <span :style="{ color: convertTotalQty > convertRemaining ? '#f56c6c' : '#303133' }">
             合计：{{ convertTotalQty }} / 剩余可下达 {{ convertRemaining }}
           </span>
@@ -1355,10 +1352,10 @@ const handleDeleteClose = () => {
   gap: 12px;
   align-items: center;
   flex-wrap: wrap;
-  padding: 10px 12px;
+  padding: 4px 10px;
   background: var(--el-color-primary-light-9);
   border-radius: 6px;
-  margin-bottom: 16px;
+  margin-bottom: 8px;
 }
 .convert-ink-option span {
   font-size: 12px;
@@ -1366,7 +1363,7 @@ const handleDeleteClose = () => {
 }
 .convert-split-title {
   font-size: 13px;
-  margin: 16px 0 10px;
+  margin: 10px 0 6px;
 }
 .converted-order-list {
   display: flex;
@@ -1382,15 +1379,16 @@ const handleDeleteClose = () => {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 16px;
+  padding: 10px 12px;
   background: var(--el-fill-color-extra-light);
   border-radius: 8px;
-  margin-bottom: 16px;
+  margin-bottom: 8px;
 }
 .convert-plan-summary > div {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   min-width: 0;
 }
 .convert-plan-summary strong {
@@ -1403,24 +1401,55 @@ const handleDeleteClose = () => {
 }
 .convert-plan-summary dl {
   display: flex;
-  gap: 24px;
+  gap: 16px;
   margin: 0;
   flex-shrink: 0;
 }
+.convert-plan-summary dl > div {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
 .convert-plan-summary dd {
-  margin: 6px 0 0;
-  font-size: 20px;
+  margin: 0;
+  font-size: 18px;
   font-weight: 600;
   text-align: right;
 }
 .convert-plan-summary dl > div:last-child dd {
   color: var(--el-color-primary);
 }
+.convert-split-summary {
+  margin-top: 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.convert-split-table :deep(.el-table__cell) {
+  padding: 4px 0;
+}
+@media (max-width: 700px) {
+  .convert-plan-summary {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .convert-plan-summary dl {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+  }
+}
 :global(.plan-convert-dialog) {
   display: flex;
   flex-direction: column;
   max-height: 94vh;
   margin-bottom: 3vh;
+}
+:global(.plan-convert-dialog .el-dialog__header) {
+  padding-bottom: 8px;
+}
+:global(.plan-convert-dialog .el-dialog__footer) {
+  padding-top: 8px;
 }
 :global(.plan-convert-dialog .el-dialog__header),
 :global(.plan-convert-dialog .el-dialog__footer) {
