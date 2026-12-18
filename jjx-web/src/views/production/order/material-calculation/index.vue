@@ -125,12 +125,12 @@
             <div class="step-head">
               <span class="step-no">3</span>
               <div class="step-title">
-                <h4>机种 + 项目集合半成品抵扣</h4>
+                <h4>机种 + 项目集合半成品组合覆盖</h4>
                 <p>
-                  只允许 BOM 所需项目的严格子集；1 个半成品 = 1 个成品用量；已覆盖部分不再展开下层原料。每行“抵扣后累计剩余”是逐行抵扣后的剩余。
+                  只允许 BOM 所需项目的严格子集；多个半成品可按项目集合组合覆盖一台成品，覆盖全部所需项目才抵扣 1 台；已覆盖部分不再展开下层原料。表中“本次消耗”为半成品件数。
                 </p>
               </div>
-              <div class="step-value">{{ fmt(plan.semiCoveredQuantity) }} <small>当前方案抵扣</small></div>
+              <div class="step-value">{{ fmt(plan.semiCoveredQuantity) }} <small>组合覆盖成品</small></div>
             </div>
             <el-table :data="plan.semiCoverage" size="small" border max-height="260">
               <el-table-column label="项目组合" min-width="150" show-overflow-tooltip>
@@ -142,13 +142,10 @@
               <el-table-column label="库存" width="80" align="right">
                 <template #default="{ row }">{{ fmt(row.stockAvailable) }}</template>
               </el-table-column>
-              <el-table-column label="建议抵扣" width="90" align="right">
+              <el-table-column label="建议消耗" width="90" align="right">
                 <template #default="{ row }">{{ fmt(row.allocatedQty) }}</template>
               </el-table-column>
-              <el-table-column label="抵扣后累计剩余" width="130" align="right">
-                <template #default="{ row }">{{ fmt(row.gapQty) }}</template>
-              </el-table-column>
-              <el-table-column label="本次抵扣" width="150">
+              <el-table-column label="本次消耗" width="150">
                 <template #default="{ row }">
                   <el-input-number
                     v-model="semiConsumeInputs[String(row.materialId)]"
@@ -163,7 +160,7 @@
               </el-table-column>
             </el-table>
             <div class="step-summary">
-              <span>半成品需求 {{ fmt(plan.semiDemandQuantity) }} − 当前方案抵扣 {{ fmt(plan.semiCoveredQuantity) }} =</span>
+              <span>半成品需求 {{ fmt(plan.semiDemandQuantity) }} − 当前方案组合覆盖成品 {{ fmt(plan.semiCoveredQuantity) }} =</span>
               <b>最终还需生产 {{ fmt(finalRemaining) }} {{ plan.productUnit }}</b>
             </div>
           </div>

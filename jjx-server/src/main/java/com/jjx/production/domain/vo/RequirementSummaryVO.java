@@ -41,9 +41,9 @@ public class RequirementSummaryVO {
     private List<String> warnings = new ArrayList<>();
     private List<String> limitations = new ArrayList<>();
 
-    /** 半成品（机种+项目集合）库存抵扣结果（dev-20261217-015 返工）；空 = 机种无项目集合半成品库存。 */
+    /** 半成品（机种+项目集合）库存抵扣结果；多个半成品可按项目集合组合覆盖成品，覆盖完整才抵扣。 */
     private List<SemiCoverageRowVO> semiCoverage = new ArrayList<>();
-    /** 半成品抵扣的需求基准（新增生产量）和实际抵扣量（1 个半成品=1 个成品用量）。 */
+    /** 半成品需求基准（新增生产量）、组合覆盖的成品数量；半成品消耗件数见 semiCoverage 各行 allocatedQty。 */
     private BigDecimal semiDemandQuantity;
     private BigDecimal semiCoveredQuantity;
 }

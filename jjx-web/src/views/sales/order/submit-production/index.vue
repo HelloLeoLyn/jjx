@@ -176,10 +176,10 @@
             <el-table-column label="库存可用" min-width="90">
               <template #default="{ row }">{{ fmtQty(row.stockAvailable) }}</template>
             </el-table-column>
-            <el-table-column label="抵扣" min-width="90">
+            <el-table-column label="本次消耗" min-width="90">
               <template #default="{ row }">{{ fmtQty(row.allocatedQty) }}</template>
             </el-table-column>
-            <el-table-column label="缺口" min-width="90">
+            <el-table-column label="组合后剩余" min-width="90">
               <template #default="{ row }">{{ fmtQty(row.gapQty) }}</template>
             </el-table-column>
           </el-table>

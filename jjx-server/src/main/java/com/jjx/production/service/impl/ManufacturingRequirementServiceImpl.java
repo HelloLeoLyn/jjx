@@ -144,8 +144,8 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
         Map<Long, Integer> nodeLevels = new HashMap<>();
         long[] sequence = {0L};
         ExactQuantity requested = productionDemand;
-        // dev-20261217-015 返工：半成品 = 机种 + 项目集合（BOM 所需项目的子集），1 库存单位 = 1 成品用量；
-        // 成品 → 半成品 → 物料；已覆盖部分不再展开下层原料，避免双算。
+        // 半成品 = 机种 + 项目集合（BOM 所需项目的子集）；多个半成品可按项目集合组合覆盖一台成品，
+        // 必须覆盖全部所需项目才抵扣 1 台；成品 → 半成品 → 物料；已覆盖部分不再展开下层原料，避免双算。
         SemiCoverage semiCoverage = coverSemiFinished(product.getProductId(), product.getProductCode(),
                 requiredProjects(graph, root), requested, request.getWarehouseId(), demandDate,
                 request.getSemiConsume());
@@ -158,14 +158,14 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
             if (expandRequested.isNegative()) {
                 expandRequested = ExactQuantity.ZERO;
             }
-            summary.getWarnings().add("半成品（机种+项目集合）库存抵扣 " + semiCoverage.coveredDecimal().toPlainString()
-                    + "（1 个半成品=1 个成品用量），剩余 " + expandRequested.approximateText()
+            summary.getWarnings().add("半成品（机种+项目集合）库存组合覆盖成品 " + semiCoverage.coveredDecimal().toPlainString()
+                    + "（按项目集合组合覆盖成品），剩余 " + expandRequested.approximateText()
                     + " 展开下层BOM；已抵扣部分不重复展开原料");
         }
         String rootSourcePath = productPath + " 总需求 " + demand.exactText()
                 + "，成品现货抵扣 " + productStock.exactText() + "，新增生产 " + requested.exactText()
                 + (semiCoverage.covered().isPositive()
-                    ? "，半成品抵扣 " + semiCoverage.coveredDecimal().toPlainString()
+                    ? "，半成品组合覆盖 " + semiCoverage.coveredDecimal().toPlainString()
                         + "，展开需求 " + expandRequested.approximateText()
                     : "")
                 + " -> BOM[" + bomLabel(root) + "]";
@@ -360,57 +360,140 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
             }
             candidates.add(stock);
         }
-        if (limits != null) {
-            Map<Long, SemiStockRow> byId = new HashMap<>();
-            for (SemiStockRow stock : candidates) byId.put(stock.materialId(), stock);
-            BigDecimal totalLimit = BigDecimal.ZERO;
-            for (Map.Entry<Long, BigDecimal> entry : limits.entrySet()) {
-                SemiStockRow stock = byId.get(entry.getKey());
-                BigDecimal limit = entry.getValue();
-                if (stock == null) throw new BusinessException("半成品组合不存在或不满足当前BOM项目子集");
-                if (limit == null || limit.signum() < 0) throw new BusinessException("半成品消耗量不能为负数");
-                if (limit.compareTo(stock.available()) > 0) throw new BusinessException("半成品消耗量超过可用库存");
-                totalLimit = totalLimit.add(limit);
-            }
-            if (ExactQuantity.fromDecimal(totalLimit).compareTo(demand) > 0)
-                throw new BusinessException("半成品消耗量超过需生产数量");
-        }
         // 整组（项目数 = 所需项目数）优先，其次较大组合，再单项目；同组按编码稳定排序
         candidates.sort(Comparator.comparingInt((SemiStockRow s) -> s.projectIds().size()).reversed()
                 .thenComparing(SemiStockRow::materialCode));
-        ExactQuantity remaining = demand;
+
+        Map<Long, SemiStockRow> byId = new HashMap<>();
+        Map<Long, ExactQuantity> stock = new HashMap<>();
+        Map<Long, ExactQuantity> consumed = new HashMap<>();
+        for (SemiStockRow row : candidates) {
+            byId.put(row.materialId(), row);
+            stock.put(row.materialId(), ExactQuantity.fromDecimal(row.available()));
+        }
+        if (limits != null) {
+            for (Map.Entry<Long, BigDecimal> entry : limits.entrySet()) {
+                SemiStockRow row = byId.get(entry.getKey());
+                BigDecimal limit = entry.getValue();
+                if (row == null) {
+                    throw new BusinessException("半成品组合不存在或不满足当前BOM项目子集");
+                }
+                if (limit == null || limit.signum() < 0) {
+                    throw new BusinessException("半成品消耗量不能为负数");
+                }
+                if (limit.compareTo(row.available()) > 0) {
+                    throw new BusinessException("半成品消耗量超过可用库存");
+                }
+                stock.put(row.materialId(), ExactQuantity.fromDecimal(limit));
+            }
+            // 手动只保留指定组合：未出现的候选按 0 处理
+            for (SemiStockRow row : candidates) {
+                if (!limits.containsKey(row.materialId())) {
+                    stock.put(row.materialId(), ExactQuantity.ZERO);
+                }
+            }
+        }
+
+        ExactQuantity remainingDemand = demand;
         ExactQuantity covered = ExactQuantity.ZERO;
+        while (remainingDemand.isPositive()) {
+            List<SemiStockRow> pattern = buildSemiPattern(required, candidates, stock);
+            if (pattern.isEmpty()) {
+                break;
+            }
+            ExactQuantity batch = remainingDemand;
+            for (SemiStockRow row : pattern) {
+                batch = minExact(batch, stock.getOrDefault(row.materialId(), ExactQuantity.ZERO));
+            }
+            if (!batch.isPositive()) {
+                break;
+            }
+            for (SemiStockRow row : pattern) {
+                Long materialId = row.materialId();
+                stock.put(materialId, stock.getOrDefault(materialId, ExactQuantity.ZERO).subtract(batch));
+                consumed.merge(materialId, batch, ExactQuantity::add);
+            }
+            remainingDemand = remainingDemand.subtract(batch);
+            covered = covered.add(batch);
+        }
+
         List<SemiCoverageRowVO> rows = new ArrayList<>();
-        for (SemiStockRow stock : candidates) {
-            ExactQuantity available = ExactQuantity.fromDecimal(stock.available());
-            if (limits != null) {
-                BigDecimal limit = limits.getOrDefault(stock.materialId(), BigDecimal.ZERO);
-                { ExactQuantity capped = ExactQuantity.fromDecimal(limit); if (capped.compareTo(available) < 0) available = capped; }
-            }
-            ExactQuantity allocated = ExactQuantity.ZERO;
-            if (remaining.isPositive() && available.isPositive()) {
-                allocated = available.compareTo(remaining) < 0 ? available : remaining;
-                remaining = remaining.subtract(allocated);
-                covered = covered.add(allocated);
-            }
-            SemiCoverageRowVO row = new SemiCoverageRowVO();
-            row.setMaterialId(stock.materialId());
-            row.setMaterialCode(stock.materialCode());
-            row.setMaterialName(stock.materialName());
-            row.setUnit(stock.unit());
-            row.setProjectIds(stock.projectIds());
-            row.setProjectCodes(stock.projectCodes());
-            row.setProjectNames(stock.projectNames());
-            row.setDemandQty(bd(demand));
-            row.setStockAvailable(stock.available());
-            row.setAllocatedQty(allocated.approximate());
-            row.setGapQty(bd(remaining));
-            row.setKind(stock.projectIds().size() == required.size() ? "FULL"
-                    : (stock.projectIds().size() > 1 ? "COMBO" : "SINGLE"));
-            row.setSupplies(stock.supplies());
-            rows.add(row);
+        for (SemiStockRow row : candidates) {
+            SemiCoverageRowVO vo = new SemiCoverageRowVO();
+            vo.setMaterialId(row.materialId());
+            vo.setMaterialCode(row.materialCode());
+            vo.setMaterialName(row.materialName());
+            vo.setUnit(row.unit());
+            vo.setProjectIds(row.projectIds());
+            vo.setProjectCodes(row.projectCodes());
+            vo.setProjectNames(row.projectNames());
+            vo.setDemandQty(bd(demand));
+            vo.setStockAvailable(row.available());
+            vo.setAllocatedQty(consumed.getOrDefault(row.materialId(), ExactQuantity.ZERO).approximate());
+            // 组合抵扣后的整体剩余；每行不再表达“本行单独抵扣后剩余”，避免多件组合时重复累计。
+            vo.setGapQty(bd(remainingDemand));
+            vo.setKind(row.projectIds().size() == required.size() ? "FULL"
+                    : (row.projectIds().size() > 1 ? "COMBO" : "SINGLE"));
+            vo.setSupplies(row.supplies());
+            rows.add(vo);
         }
         return new SemiCoverage(covered, rows);
+    }
+
+    /** 为一件成品挑选一个完整项目覆盖组合：优先覆盖更多未满足项目，其次减少已覆盖项目重叠，再优先库存多的组合。 */
+    private List<SemiStockRow> buildSemiPattern(Set<Long> required, List<SemiStockRow> candidates,
+                                                Map<Long, ExactQuantity> stock) {
+        Set<Long> uncovered = new LinkedHashSet<>(required);
+        Set<Long> selected = new LinkedHashSet<>();
+        List<SemiStockRow> pattern = new ArrayList<>();
+        while (!uncovered.isEmpty()) {
+            SemiStockRow best = null;
+            int bestNewCover = 0;
+            int bestWaste = Integer.MAX_VALUE;
+            ExactQuantity bestStock = ExactQuantity.ZERO;
+            for (SemiStockRow candidate : candidates) {
+                Long materialId = candidate.materialId();
+                if (selected.contains(materialId)) {
+                    continue;
+                }
+                ExactQuantity available = stock.getOrDefault(materialId, ExactQuantity.ZERO);
+                if (!available.isPositive()) {
+                    continue;
+                }
+                int newCover = 0;
+                for (Long projectId : candidate.projectIds()) {
+                    if (uncovered.contains(projectId)) {
+                        newCover++;
+                    }
+                }
+                if (newCover == 0) {
+                    continue;
+                }
+                int waste = candidate.projectIds().size() - newCover;
+                boolean better = best == null
+                        || newCover > bestNewCover
+                        || (newCover == bestNewCover && waste < bestWaste)
+                        || (newCover == bestNewCover && waste == bestWaste
+                            && available.compareTo(bestStock) > 0);
+                if (better) {
+                    best = candidate;
+                    bestNewCover = newCover;
+                    bestWaste = waste;
+                    bestStock = available;
+                }
+            }
+            if (best == null) {
+                return List.of();
+            }
+            pattern.add(best);
+            selected.add(best.materialId());
+            uncovered.removeAll(best.projectIds());
+        }
+        return pattern;
+    }
+
+    private static ExactQuantity minExact(ExactQuantity left, ExactQuantity right) {
+        return left.compareTo(right) <= 0 ? left : right;
     }
 
     /** 读取机种下 SEMI 分类、编码形如 SFG-&lt;机种号&gt;-&lt;项目码…&gt; 的半成品档案及其可用库存。 */

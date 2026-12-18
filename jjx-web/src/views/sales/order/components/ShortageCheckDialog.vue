@@ -79,16 +79,16 @@
           <el-table-column label="库存可用" width="95" align="right">
             <template #default="{ row }">{{ fmtNum(row.stockAvailable) }}</template>
           </el-table-column>
-          <el-table-column label="已抵扣" width="90" align="right">
+          <el-table-column label="本次消耗" width="90" align="right">
             <template #default="{ row }">{{ fmtNum(row.allocatedQty) }}</template>
           </el-table-column>
-          <el-table-column label="缺口" width="90" align="right">
+          <el-table-column label="组合后剩余" width="90" align="right">
             <template #default="{ row }">
               <span :class="{ shortage: Number(row.gapQty) > 0 }">{{ fmtNum(row.gapQty) }}</span>
             </template>
           </el-table-column>
         </el-table>
-        <p class="semi-tip">半成品按机种+项目集合识别，1 个半成品=1 个成品用量；已抵扣部分不再展开原料；半成品不足只提示。</p>
+        <p class="semi-tip">半成品按机种+项目集合识别，多个半成品可组合覆盖一台成品，覆盖全部所需项目才抵扣；已覆盖部分不再展开原料；半成品不足只提示。</p>
       </section>
 
       <section class="preview-section">

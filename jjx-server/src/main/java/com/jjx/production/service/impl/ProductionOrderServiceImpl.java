@@ -1433,19 +1433,30 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
                             finishedOk ? "成品现货可满足" : "成品现货不足，需生产（仅提醒，不阻断）"));
                     BigDecimal semiGap = BigDecimal.ZERO;
                     List<String> semiCodes = new ArrayList<>();
-                    if (summary.getSemiCoverage() != null) {
+                    if (summary.getSemiCoverage() != null && !summary.getSemiCoverage().isEmpty()) {
+                        BigDecimal semiDemand = summary.getSemiDemandQuantity();
+                        BigDecimal semiCovered = summary.getSemiCoveredQuantity();
+                        if (semiDemand != null && semiCovered != null) {
+                            semiGap = semiDemand.subtract(semiCovered).max(BigDecimal.ZERO);
+                        } else {
+                            // 兼容旧快照：没有汇总字段时以每行组合后剩余为准
+                            for (var coverage : summary.getSemiCoverage()) {
+                                if (coverage != null && coverage.getGapQty() != null
+                                        && coverage.getGapQty().compareTo(semiGap) > 0) {
+                                    semiGap = coverage.getGapQty();
+                                }
+                            }
+                        }
                         for (var coverage : summary.getSemiCoverage()) {
-                            if (coverage != null && coverage.getGapQty() != null
-                                    && coverage.getGapQty().compareTo(BigDecimal.ZERO) > 0) {
-                                semiGap = semiGap.add(coverage.getGapQty());
-                                if (coverage.getMaterialCode() != null) semiCodes.add(coverage.getMaterialCode());
+                            if (coverage != null && coverage.getMaterialCode() != null) {
+                                semiCodes.add(coverage.getMaterialCode());
                             }
                         }
                     }
                     warnings.add(item("SEMI_AVAILABILITY", "半成品可用性",
                             semiGap.compareTo(BigDecimal.ZERO) <= 0,
-                            semiGap.compareTo(BigDecimal.ZERO) <= 0 ? "半成品可用性满足（库存已抵扣，1个半成品=1个成品用量）"
-                                    : "半成品缺口：" + String.join("、", semiCodes) + "（仅提醒，不阻断；已抵扣部分不展开下层原料）"));
+                            semiGap.compareTo(BigDecimal.ZERO) <= 0 ? "半成品可用性满足（按项目集合组合覆盖成品）"
+                                    : "半成品缺口：" + String.join("、", semiCodes) + "（仅提醒，不阻断；已覆盖部分不展开下层原料）"));
                     List<String> shortage = new ArrayList<>();
                     if (summary.getLines() != null) {
                         for (var line : summary.getLines()) {

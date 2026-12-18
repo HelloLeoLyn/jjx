@@ -149,8 +149,8 @@ describe('工单用料计算入口与模式（dev-20261218-004）', () => {
       requestedQuantity: 700,
       finishedConsume: 120,
       semiDemandQuantity: 580,
-      semiCoveredQuantity: 340,
-      remainingProductionQuantity: 240,
+      semiCoveredQuantity: 125,
+      remainingProductionQuantity: 455,
       finished: {
         demandQuantity: 700,
         stockOnHand: 120,
@@ -178,7 +178,7 @@ describe('工单用料计算入口与模式（dev-20261218-004）', () => {
     expect(text).toContain('已预留 0')
     expect(text).toContain('可用 120')
     expect(text).toContain('消耗后需生产 580 PCS')
-    expect(text).toContain('最终还需生产 240 PCS')
+    expect(text).toContain('最终还需生产 455 PCS')
     expect(text).not.toContain('剩余需生产 240')
   })
 

@@ -9,14 +9,15 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * 半成品按「机种 + 项目集合」识别与抵扣（dev-20261217-015 返工），隔离 H2。
  *
- * <p>严格子集（不带 BOM 不需要的项目）、1 个半成品=1 个成品用量、整组→组合→单项目、
- * 同一库存不重复抵扣、已覆盖部分不重复展开下层原料。</p>
+ * <p>严格子集（不带 BOM 不需要的项目）；多个半成品按项目集合组合，只有覆盖全部所需项目才抵 1 个成品；
+ * 整组→组合→单项目、同一库存不重复抵扣、已覆盖部分不重复展开下层原料。</p>
  */
 class SemiFinishedProjectCoverageTest extends AbstractManufacturingRequirementTest {
 
@@ -58,16 +59,18 @@ class SemiFinishedProjectCoverageTest extends AbstractManufacturingRequirementTe
         rootLine(102L, 200L, 20L, "1");
         RequirementSummaryVO summary = preview(250L, null);
 
-        eq("200", summary.getSemiCoveredQuantity());
+        eq("100", summary.getSemiCoveredQuantity());
         List<SemiCoverageRowVO> rows = summary.getSemiCoverage();
         assertEquals(2, rows.size());
         assertEquals(List.of("SFG-P1-101", "SFG-P1-104"),
                 rows.stream().map(SemiCoverageRowVO::getMaterialCode).toList());
         assertEquals(List.of("SINGLE", "SINGLE"),
                 rows.stream().map(SemiCoverageRowVO::getKind).toList());
-        // 剩余 50 展开原料，已抵扣的 200 不重复展开
-        assertEquals("50/1", line(summary, 100L).getLossAppliedQtyExact());
-        assertEquals("50/1", line(summary, 200L).getLossAppliedQtyExact());
+        eq("100", rows.get(0).getAllocatedQty());
+        eq("100", rows.get(1).getAllocatedQty());
+        // 两个单项目必须组合成100套，剩余150展开原料；不能按200台抵扣
+        assertEquals("150/1", line(summary, 100L).getLossAppliedQtyExact());
+        assertEquals("150/1", line(summary, 200L).getLossAppliedQtyExact());
     }
 
     @Test
@@ -77,7 +80,7 @@ class SemiFinishedProjectCoverageTest extends AbstractManufacturingRequirementTe
         rootLine(103L, 300L, 19L, "1");
         RequirementSummaryVO summary = preview(250L, null);
 
-        eq("250", summary.getSemiCoveredQuantity());
+        eq("200", summary.getSemiCoveredQuantity());
         List<SemiCoverageRowVO> rows = summary.getSemiCoverage();
         assertEquals(List.of("SFG-P1-101-103-104", "SFG-P1-103-104", "SFG-P1-101", "SFG-P1-103", "SFG-P1-104"),
                 rows.stream().map(SemiCoverageRowVO::getMaterialCode).toList());
@@ -85,12 +88,63 @@ class SemiFinishedProjectCoverageTest extends AbstractManufacturingRequirementTe
                 rows.stream().map(SemiCoverageRowVO::getKind).toList());
         eq("100", rows.get(0).getAllocatedQty());
         eq("100", rows.get(1).getAllocatedQty());
-        eq("50", rows.get(2).getAllocatedQty());
+        eq("100", rows.get(2).getAllocatedQty());
         eq("0", rows.get(3).getAllocatedQty());
         eq("0", rows.get(4).getAllocatedQty());
-        // 全部由半成品覆盖，原料不再展开（无原料需求行或需求为 0）
-        org.junit.jupiter.api.Assertions.assertTrue(summary.getLines().stream()
-                .allMatch(l -> l.getLossAppliedQtyApprox() == null || l.getLossAppliedQtyApprox().signum() == 0));
+        // 整组100 + 组合100 + 单项目101 100 组合后覆盖200台，剩余50才展开原料
+        eq("50", line(summary, 100L).getLossAppliedQtyApprox());
+        eq("50", line(summary, 200L).getLossAppliedQtyApprox());
+        eq("50", line(summary, 300L).getLossAppliedQtyApprox());
+    }
+
+    @Test
+    void currentFourProjectStockCombinesTo125FinishedUnits() {
+        db.update("DELETE FROM inventory_stock WHERE material_id BETWEEN 2014 AND 2018");
+        db.update("DELETE FROM inventory_material WHERE material_id BETWEEN 2014 AND 2018");
+        db.update("INSERT INTO engineering_standard_process(process_id,process_code,process_name) VALUES " +
+                "(76,'SP-112','撕贴正面保护膜'),(77,'SP-113','撕贴反面保护膜')");
+        material(400L, "RM400", "反膜原料", "PCS");
+        rootLine(101L, 100L, 17L, "1");
+        rootLine(102L, 200L, 20L, "1");
+        rootLine(103L, 300L, 76L, "1");
+        rootLine(104L, 400L, 77L, "1");
+        semiWithStock(2030L, "SFG-P1-101", "面板", "60");
+        semiWithStock(2031L, "SFG-P1-104", "背胶", "50");
+        semiWithStock(2032L, "SFG-P1-112", "正膜", "35");
+        semiWithStock(2033L, "SFG-P1-113", "反膜", "25");
+        semiWithStock(2034L, "SFG-P1-101-104", "面板+背胶", "50");
+        semiWithStock(2035L, "SFG-P1-112-113", "正膜+反膜", "40");
+        semiWithStock(2036L, "SFG-P1-101-113", "面板+反膜", "15");
+        semiWithStock(2037L, "SFG-P1-101-104-112", "面板+背胶+正膜", "20");
+        semiWithStock(2038L, "SFG-P1-104-112-113", "背胶+正膜+反膜", "15");
+        semiWithStock(2039L, "SFG-P1-101-104-112-113", "四项目整组", "30");
+
+        RequirementSummaryVO summary = preview(580L, null);
+
+        eq("125", summary.getSemiCoveredQuantity());
+        Map<String, BigDecimal> allocated = summary.getSemiCoverage().stream()
+                .collect(Collectors.toMap(SemiCoverageRowVO::getMaterialCode,
+                        row -> row.getAllocatedQty() == null ? BigDecimal.ZERO : row.getAllocatedQty()));
+        eq("30", allocated.get("SFG-P1-101-104-112-113"));
+        eq("20", allocated.get("SFG-P1-101-104-112"));
+        eq("15", allocated.get("SFG-P1-104-112-113"));
+        eq("45", allocated.get("SFG-P1-101-104"));
+        eq("15", allocated.get("SFG-P1-101-113"));
+        eq("40", allocated.get("SFG-P1-112-113"));
+        eq("15", allocated.get("SFG-P1-101"));
+        eq("15", allocated.get("SFG-P1-104"));
+        eq("20", allocated.get("SFG-P1-112"));
+        eq("25", allocated.get("SFG-P1-113"));
+        eq("455", line(summary, 100L).getLossAppliedQtyApprox());
+        eq("455", line(summary, 200L).getLossAppliedQtyApprox());
+        eq("455", line(summary, 300L).getLossAppliedQtyApprox());
+        eq("455", line(summary, 400L).getLossAppliedQtyApprox());
+    }
+
+    private void semiWithStock(long materialId, String code, String name, String stock) {
+        semi(materialId, code, name);
+        db.update("UPDATE inventory_stock SET total_quantity=? WHERE material_id=?",
+                new BigDecimal(stock), materialId);
     }
 
     @Test
@@ -117,14 +171,14 @@ class SemiFinishedProjectCoverageTest extends AbstractManufacturingRequirementTe
         request.setSemiConsume(Map.of(2017L, new BigDecimal("10"), 2014L, new BigDecimal("20")));
         RequirementSummaryVO summary = service.preview(request);
 
-        eq("30", summary.getSemiCoveredQuantity());
+        eq("10", summary.getSemiCoveredQuantity());
         assertEquals(0, new BigDecimal("10").compareTo(summary.getSemiCoverage().stream()
                 .filter(row -> "SFG-P1-101-103-104".equals(row.getMaterialCode()))
                 .findFirst().orElseThrow().getAllocatedQty()));
-        assertEquals(0, new BigDecimal("20").compareTo(summary.getSemiCoverage().stream()
+        assertEquals(0, BigDecimal.ZERO.compareTo(summary.getSemiCoverage().stream()
                 .filter(row -> "SFG-P1-101".equals(row.getMaterialCode()))
                 .findFirst().orElseThrow().getAllocatedQty()));
-        assertEquals("220/1", line(summary, 100L).getLossAppliedQtyExact());
+        assertEquals("240/1", line(summary, 100L).getLossAppliedQtyExact());
     }
 
     @Test
@@ -146,7 +200,7 @@ class SemiFinishedProjectCoverageTest extends AbstractManufacturingRequirementTe
 
         eq("30", summary.getProductRequirement().getAllocatedStock());
         eq("220", summary.getProductRequirement().getProductionQtyApprox());
-        eq("220", summary.getSemiCoveredQuantity());
+        eq("200", summary.getSemiCoveredQuantity());
     }
 
     @Test
