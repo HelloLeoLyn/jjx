@@ -10,9 +10,11 @@ import java.util.Map;
 /** 工单用料计算统一方案请求：来源决定产品/BOM，服务端读取库存与供给。 */
 @Data
 public class MaterialPlanRequest {
-    /** salesOrder / workOrder（大小写、下划线兼容）。 */
+    /** salesOrder / workOrder / productionPlan（大小写、下划线兼容）。 */
     private String sourceType;
     private Long sourceId;
+    /** 仅生产计划预览使用：本次拆分下达合计，服务端校验动态剩余额度。 */
+    private BigDecimal requestedQuantity;
     /** 销售订单产品行；单行订单可空。 */
     private Long itemId;
     private LocalDate demandDate;

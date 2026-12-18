@@ -59,6 +59,7 @@ import java.util.UUID;
 public class MaterialPlanService {
     private static final String SALES_ORDER = "salesOrder";
     private static final String WORK_ORDER = "workOrder";
+    private static final String PRODUCTION_PLAN = "productionPlan";
 
     private final ManufacturingRequirementService requirements;
     private final ManufacturingRequirementRepository repository;
@@ -69,6 +70,7 @@ public class MaterialPlanService {
     private final OrderMapper orderMapper;
     private final SalesOrderProductMapper salesProductMapper;
     private final ProductionOrderMapper productionOrderMapper;
+    private final ProductionOrderService productionOrderService;
     private final ProductionBomResolver productionBomResolver;
     private final EngineeringBomMapper bomMapper;
     private final ProductWorkSpecVersionMapper specVersionMapper;
@@ -92,6 +94,8 @@ public class MaterialPlanService {
     @Transactional(rollbackFor = Exception.class)
     public MaterialPlanView save(MaterialPlanRequest request) {
         if (request == null) throw new BusinessException("用料方案请求不能为空");
+        if (isProductionPlanSource(request.getSourceType()))
+            throw new BusinessException("生产计划仅支持用料预览，请转为工单后保存、预占或领料");
         if (repository.installedTables() != 3)
             throw new BusinessException("需求方案存储尚未安装，请先完成已批准迁移");
         ResolvedPlan resolved = resolve(request, true);
@@ -245,7 +249,8 @@ public class MaterialPlanService {
             view.setMaterialRows(outboundService.previewMaterialRows(summary.getBomId(), productionQty, true,
                     projectRemaining));
         }
-        ManufacturingRequirementState.Request saved = repository.latestSourcePlan(source.sourceKey());
+        ManufacturingRequirementState.Request saved = PRODUCTION_PLAN.equals(source.sourceType())
+                ? null : repository.latestSourcePlan(source.sourceKey());
         if (saved != null && !forSave) {
             view.setSavedPlanId(saved.getId());
             view.setSavedReserve(saved.getStatus() == RequirementStatus.CONFIRMED);
@@ -295,6 +300,7 @@ public class MaterialPlanService {
                     BigDecimal.valueOf(item.getQuantity() == null ? 0 : item.getQuantity()), bomId,
                     specVersionId, specNo, String.valueOf(order.getOrderStatus()));
         }
+        if (PRODUCTION_PLAN.equals(type)) return resolveProductionPlan(request);
         var order = productionOrderMapper.selectById(request.getSourceId());
         if (order == null) throw new BusinessException("生产工单不存在");
         if (!order.isWorkOrder()) throw new BusinessException("请选择已经下达的生产工单；生产计划需先转为工单");
@@ -319,11 +325,53 @@ public class MaterialPlanService {
                 bom.getBomId(), specVersionId, specNo, String.valueOf(order.getOrderStatus()));
     }
 
+    /** 计划预览只读取已有动态剩余额度和已锁定规范，不回退到产品当前版本。 */
+    private SourceContext resolveProductionPlan(MaterialPlanRequest request) {
+        var plan = productionOrderService.getOrderById(request.getSourceId());
+        if (plan == null || !"PLAN".equals(plan.getOrderType()))
+            throw new BusinessException("请选择真实的生产计划进行用料预览");
+        BigDecimal quantity = request.getRequestedQuantity();
+        if (quantity == null || quantity.signum() <= 0 || quantity.stripTrailingZeros().scale() > 0)
+            throw new BusinessException("本次下达数量必须为正整数");
+        if (plan.getRemainingQuantity() == null || quantity.compareTo(plan.getRemainingQuantity()) > 0)
+            throw new BusinessException("本次下达数量超过计划剩余可下达数量，请返回重新检查");
+        Long versionId = plan.getWorkSpecVersionId();
+        ProductWorkSpecVersion version = versionId == null ? null : specVersionMapper.selectById(versionId);
+        if (version == null || !"PUBLISHED".equals(version.getStatus()))
+            throw new BusinessException("生产计划缺少已发布的锁定作业规范，无法预览用料");
+        boolean materialOutput = "MATERIAL".equals(plan.getOutputType());
+        boolean versionMaterialOutput = "MATERIAL".equals(version.getOutputType());
+        if (plan.getProductId() == null || !Objects.equals(plan.getProductId(), version.getProductId())
+                || materialOutput != versionMaterialOutput
+                || (materialOutput && !Objects.equals(plan.getOutputId(), version.getOutputId())))
+            throw new BusinessException("生产计划与锁定作业规范的产品/产出不一致");
+        Long bomId = planQuery.workSpecBomId(versionId);
+        var storedPlan = productionOrderMapper.selectById(request.getSourceId());
+        if (storedPlan == null || bomId == null
+                || (storedPlan.getBomId() != null && !Objects.equals(bomId, storedPlan.getBomId())))
+            throw new BusinessException("生产计划锁定规范的BOM引用缺失或不一致，无法预览用料");
+        var reference = new com.jjx.production.domain.entity.ProductionOrder();
+        reference.setProductId(plan.getProductId());
+        reference.setOutputType(plan.getOutputType());
+        reference.setOutputId(plan.getOutputId());
+        reference.setBomId(bomId);
+        EngineeringBom bom = productionBomResolver.resolve(reference);
+        if (bom == null) throw new BusinessException("生产计划未绑定有效BOM，无法预览用料");
+        return new SourceContext(PRODUCTION_PLAN, plan.getOrderId(), null, PRODUCTION_PLAN + ":" + plan.getOrderId(),
+                plan.getOrderNo(), null, null, plan.getRemark(), plan.getProductId(), quantity, bom.getBomId(),
+                versionId, version.getVersionNo(), String.valueOf(plan.getOrderStatus()));
+    }
+
+    public static boolean isProductionPlanSource(String sourceType) {
+        return PRODUCTION_PLAN.equals(normalizeSourceType(sourceType));
+    }
+
     private static String normalizeSourceType(String sourceType) {
         if (sourceType == null || sourceType.isBlank()) return WORK_ORDER;
         String value = sourceType.trim().replace("_", "").replace("-", "");
         if ("salesorder".equalsIgnoreCase(value)) return SALES_ORDER;
         if ("workorder".equalsIgnoreCase(value)) return WORK_ORDER;
+        if ("productionplan".equalsIgnoreCase(value)) return PRODUCTION_PLAN;
         throw new BusinessException("不支持的用料来源类型：" + sourceType);
     }
 

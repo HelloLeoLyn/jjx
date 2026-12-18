@@ -20,9 +20,11 @@ public class MaterialPlanController {
     private final MaterialPlanService service;
 
     @PostMapping("/preview")
-    @Operation(summary = "按销售订单/生产工单测算三层用料方案")
+    @Operation(summary = "按销售订单/生产工单/生产计划预览三层用料方案")
     @SaCheckPermission(value = {"production:order:view", "sales:order:view"}, mode = SaMode.OR)
     public Result<MaterialPlanView> preview(@RequestBody MaterialPlanRequest request) {
+        if (MaterialPlanService.isProductionPlanSource(request.getSourceType()))
+            cn.dev33.satoken.stp.StpUtil.checkPermission("production:order:view");
         return Result.success(service.preview(request));
     }
 

@@ -66,7 +66,7 @@ const stubs = {
   ElPagination: true,
 }
 
-function makePlan(sourceType: 'salesOrder' | 'workOrder') {
+function makePlan(sourceType: 'salesOrder' | 'workOrder' | 'productionPlan') {
   const sales = sourceType === 'salesOrder'
   return {
     sourceType,
@@ -296,4 +296,35 @@ describe('工单用料计算入口与模式（dev-20261218-004）', () => {
     expect(wrapper.text()).toContain('execute 执行模式')
     expect(wrapper.text()).toContain('保存执行方案')
   })
+  it('计划携带拆分数量与锁定版本，只能临时重算，返回原转工单草稿', async () => {
+    api.preview.mockResolvedValue({ data: {
+      ...makePlan('productionPlan'), sourceNo: 'PM261218001', sourceQuantity: 300,
+      requestedQuantity: 300, workSpecVersionNo: 'V1.2',
+    } })
+    const wrapper = await mountPage({ sourceType: 'productionPlan', orderId: '9',
+      requestedQuantity: '300', demandDate: '2026-12-20', conversionDraft: 'draft-123' })
+    expect(api.preview).toHaveBeenCalledWith(expect.objectContaining({ sourceType: 'productionPlan',
+      sourceId: 9, requestedQuantity: 300, demandDate: '2026-12-20' }))
+    expect(wrapper.find('select').exists()).toBe(false)
+    expect(wrapper.find('.save-bar').exists()).toBe(false)
+    expect(wrapper.find('.action-bar').exists()).toBe(false)
+    expect(wrapper.text()).toContain('计划用料预览')
+    expect(wrapper.text()).toContain('V1.2')
+    expect(wrapper.text()).not.toContain('保存执行方案')
+    expect(wrapper.text()).not.toContain('生成领料单（出库草稿）')
+    const vm = wrapper.vm as any
+    vm.finishedConsumeInput = 10
+    await vm.recalculate()
+    expect(api.preview).toHaveBeenLastCalledWith(expect.objectContaining({ requestedQuantity: 300, finishedConsume: 10 }))
+    await vm.savePlan()
+    await vm.refreshForPick()
+    await vm.submitAllocations()
+    expect(api.save).not.toHaveBeenCalled()
+    await wrapper.findAll('button').find(button => button.text().includes('返回转工单'))!.trigger('click')
+    await flushPromises()
+    expect(vm.$router.currentRoute.value.path).toBe('/production/order')
+    expect(vm.$router.currentRoute.value.query.conversionDraft).toBe('draft-123')
+    wrapper.unmount()
+  })
+
 })

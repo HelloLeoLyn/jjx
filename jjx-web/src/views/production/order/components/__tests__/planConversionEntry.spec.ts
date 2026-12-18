@@ -95,4 +95,47 @@ describe('计划转工单真实工单衔接', () => {
     expect(c.convertPrecheck.value.planId).toBe(2)
     expect(c.convertCreateInk.value).toBe(false)
   })
+  it('用料入口按拆分合计跳转，保存草稿；无效数量不跳转', async () => {
+    const c: any = { openingMaterialCalculation: ref(false), converting: ref(false), hasPermi: () => true,
+      convertPlan: ref({ orderId: 7 }), convertRows: ref([{ plannedQuantity: 100, planEndDate: '2026-12-20' },
+        { plannedQuantity: 200, planEndDate: '2026-12-21' }]), convertTotalQty: ref(300), convertRemaining: ref(800),
+      convertCreateInk: ref(false), convertDialogVisible: ref(true),
+      savePlanConversionDraft: vi.fn().mockReturnValue('draft-123'), discardPlanConversionDraft: vi.fn(),
+      route: { path: '/production/order', query: {} },
+      router: { replace: vi.fn().mockResolvedValue(undefined), push: vi.fn().mockResolvedValue(undefined) }, ElMessage: { warning: vi.fn(), error: vi.fn() } }
+    const open = handler('openPlanMaterialCalculation', c)
+    await open()
+    expect(c.savePlanConversionDraft).toHaveBeenCalledWith(expect.objectContaining({ rows: c.convertRows.value, createInk: false }))
+    expect(c.router.replace).toHaveBeenCalledWith({ path: '/production/order', query: { conversionDraft: 'draft-123' } })
+    expect(c.router.push).toHaveBeenCalledWith({ path: '/production-material/calculation', query: {
+      sourceType: 'productionPlan', orderId: '7', requestedQuantity: '300', demandDate: '2026-12-21', conversionDraft: 'draft-123' } })
+    c.router.push.mockClear()
+    c.convertRows.value[0].plannedQuantity = 0
+    await open()
+    expect(c.router.push).not.toHaveBeenCalled()
+  })
+  it('返回恢复原拆分草稿，刷新计划剩余额度并保留未勾选油墨选项', async () => {
+    const rows = [{ plannedQuantity: 100, planStartDate: '2026-12-19', planEndDate: '2026-12-20', priority: 'high', remark: '先做' },
+      { plannedQuantity: 200, planStartDate: '2026-12-20', planEndDate: '2026-12-21', priority: 'medium', remark: '后做' }]
+    const c: any = { readPlanConversionDraft: vi.fn().mockReturnValue({ plan: { orderId: 7 }, rows, createInk: false }),
+      discardPlanConversionDraft: vi.fn(), convertPlan: ref(null), convertRows: ref([]), convertCreateInk: ref(true),
+      convertedIds: ref([11]), convertDialogVisible: ref(false), convertChecking: ref(false), convertPrecheck: ref(null), convertCheckError: ref(''),
+      getProductionOrderDetail: vi.fn().mockResolvedValue({ data: { orderId: 7, remainingQuantity: 350 } }),
+      loadConvertPrecheck: vi.fn(), ElMessage: { warning: vi.fn() } }
+    await handler('restorePlanConversionDraft', c)('draft-123')
+    expect(c.convertRows.value).toEqual(rows)
+    expect(c.convertPlan.value.remainingQuantity).toBe(350)
+    expect(c.convertCreateInk.value).toBe(false)
+    expect(c.loadConvertPrecheck).toHaveBeenCalledWith(7, true)
+    expect(c.convertDialogVisible.value).toBe(true)
+    expect(c.discardPlanConversionDraft).toHaveBeenCalledWith('draft-123')
+  })
+  it('重读校验时保留已取消勾选的油墨选项', async () => {
+    const c: any = { convertPrecheck: ref(null), convertCheckError: ref(''), convertPlan: ref({ orderId: 7 }),
+      convertChecking: ref(false), convertCreateInk: ref(false), hasPermi: () => true,
+      getPlanConvertPrecheck: vi.fn().mockResolvedValue({ data: { ink: { verified: true, required: true, rows: [{ availableGrams: 0 }] } } }) }
+    await handler('loadConvertPrecheck', c)(7, true)
+    expect(c.convertCreateInk.value).toBe(false)
+  })
+
 })

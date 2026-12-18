@@ -50,6 +50,7 @@ class MaterialPlanServiceTest {
     @Mock OrderMapper orderMapper;
     @Mock SalesOrderProductMapper salesProductMapper;
     @Mock ProductionOrderMapper productionOrderMapper;
+    @Mock ProductionOrderService productionOrderService;
     @Mock ProductionBomResolver productionBomResolver;
     @Mock EngineeringBomMapper bomMapper;
     @Mock ProductWorkSpecVersionMapper specVersionMapper;
@@ -246,4 +247,133 @@ class MaterialPlanServiceTest {
             verify(allocations).reserve(any(), any());
         }
     }
+    private com.jjx.production.domain.vo.ProductionOrderVO planSource() {
+        var plan = new com.jjx.production.domain.vo.ProductionOrderVO();
+        plan.setOrderId(7L);
+        plan.setOrderNo("PM261218001");
+        plan.setOrderType("PLAN");
+        plan.setProductId(1L);
+        plan.setPlannedQuantity(new BigDecimal("1000"));
+        // Authoritative dynamic quota is smaller than original planned quantity.
+        plan.setRemainingQuantity(new BigDecimal("300"));
+        plan.setWorkSpecVersionId(12L);
+        when(productionOrderService.getOrderById(7L)).thenReturn(plan);
+        return plan;
+    }
+
+    private ProductWorkSpecVersion publishedPlanVersion() {
+        var version = new ProductWorkSpecVersion();
+        version.setId(12L);
+        version.setProductId(1L);
+        version.setVersionNo("V1.2");
+        version.setStatus("PUBLISHED");
+        when(specVersionMapper.selectById(12L)).thenReturn(version);
+        return version;
+    }
+
+    private MaterialPlanRequest planRequest(String quantity) {
+        var request = new MaterialPlanRequest();
+        request.setSourceType("productionPlan");
+        request.setSourceId(7L);
+        request.setRequestedQuantity(quantity == null ? null : new BigDecimal(quantity));
+        return request;
+    }
+
+    @Test
+    void planPreviewUsesFrozenBomAndSplitQuantityThroughExistingThreeLayerCalculationWithoutWriting() {
+        var plan = planSource();
+        // No current-product BOM fallback: use exactly the locked manifest BOM.
+        var stored = new com.jjx.production.domain.entity.ProductionOrder();
+        when(productionOrderMapper.selectById(7L)).thenReturn(stored);
+        publishedPlanVersion();
+        when(planQuery.workSpecBomId(12L)).thenReturn(4L);
+        var bom = new EngineeringBom();
+        bom.setBomId(4L);
+        bom.setBomVersion("V1.2");
+        when(productionBomResolver.resolve(any())).thenReturn(bom);
+        when(bomMapper.selectById(4L)).thenReturn(bom);
+        var summary = summary();
+        summary.setRequestedQuantity(new BigDecimal("300"));
+        summary.getProductRequirement().setProductionQtyApprox(new BigDecimal("300"));
+        when(requirements.preview(any())).thenReturn(summary);
+        when(outboundService.previewMaterialRows(eq(4L), eq(new BigDecimal("300")), eq(true), anyMap()))
+                .thenReturn(List.of(Map.of("materialId", 2007L, "qtyPick", new BigDecimal("50"))));
+        var request = planRequest("300");
+        request.setFinishedConsume(new BigDecimal("20"));
+        request.setSemiConsume(Map.of(2017L, new BigDecimal("100")));
+        var view = service.preview(request);
+        assertEquals("productionPlan", view.getSourceType());
+        assertEquals("V1.2", view.getBomVersion());
+        assertEquals("V1.2", view.getWorkSpecVersionNo());
+        assertEquals(new BigDecimal("300"), view.getSourceQuantity());
+        assertEquals(1, view.getMaterialRows().size());
+        var input = ArgumentCaptor.forClass(com.jjx.production.domain.dto.RequirementPreviewRequest.class);
+        verify(requirements).preview(input.capture());
+        assertEquals(4L, input.getValue().getBomId());
+        assertEquals(new BigDecimal("300"), input.getValue().getQuantity());
+        assertEquals(new BigDecimal("20"), input.getValue().getFinishedConsume());
+        assertEquals(request.getSemiConsume(), input.getValue().getSemiConsume());
+        var frozen = ArgumentCaptor.forClass(com.jjx.production.domain.entity.ProductionOrder.class);
+        verify(productionBomResolver).resolve(frozen.capture());
+        assertEquals(4L, frozen.getValue().getBomId());
+        verifyNoInteractions(repository, allocations);
+    }
+
+    @Test
+    void planRejectsMissingFractionalZeroNegativeAndOverDynamicQuotaQuantities() {
+        planSource();
+        for (String quantity : new String[]{null, "0", "-1", "1.5", "301"})
+            assertThrows(com.jjx.common.exception.BusinessException.class, () -> service.preview(planRequest(quantity)));
+        verifyNoInteractions(specVersionMapper, requirements, outboundService, repository);
+    }
+
+    @Test
+    void planRejectsWorkOrderAndMissingOrUnpublishedOrWrongProductSpec() {
+        var plan = planSource();
+        plan.setOrderType("WORK_ORDER");
+        assertThrows(com.jjx.common.exception.BusinessException.class, () -> service.preview(planRequest("300")));
+        plan.setOrderType("PLAN");
+        plan.setWorkSpecVersionId(null);
+        assertThrows(com.jjx.common.exception.BusinessException.class, () -> service.preview(planRequest("300")));
+        plan.setWorkSpecVersionId(12L);
+        var version = publishedPlanVersion();
+        version.setStatus("RETIRED");
+        assertThrows(com.jjx.common.exception.BusinessException.class, () -> service.preview(planRequest("300")));
+        version.setStatus("PUBLISHED");
+        version.setProductId(99L);
+        assertThrows(com.jjx.common.exception.BusinessException.class, () -> service.preview(planRequest("300")));
+        version.setProductId(1L);
+        version.setOutputType("MATERIAL");
+        version.setOutputId(100L);
+        assertThrows(com.jjx.common.exception.BusinessException.class, () -> service.preview(planRequest("300")));
+        verifyNoInteractions(requirements, productionBomResolver);
+    }
+
+    @Test
+    void planCannotFallBackToCurrentBomWhenManifestMissingOrDisagrees() {
+        planSource();
+        publishedPlanVersion();
+        var stored = new com.jjx.production.domain.entity.ProductionOrder();
+        stored.setBomId(4L);
+        when(productionOrderMapper.selectById(7L)).thenReturn(stored);
+        assertThrows(com.jjx.common.exception.BusinessException.class, () -> service.preview(planRequest("300")));
+        when(planQuery.workSpecBomId(12L)).thenReturn(99L);
+        assertThrows(com.jjx.common.exception.BusinessException.class, () -> service.preview(planRequest("300")));
+        verifyNoInteractions(requirements, productionBomResolver);
+    }
+
+    @Test
+    void planDirectSaveWithOrWithoutReserveIsRejectedBeforeAnyStorageAccess() {
+        var request = planRequest("300");
+        for (String type : List.of("productionPlan", "PRODUCTION_PLAN", "production-plan")) {
+            request.setSourceType(type);
+            for (boolean reserve : new boolean[]{false, true}) {
+                request.setReserve(reserve);
+                var error = assertThrows(com.jjx.common.exception.BusinessException.class, () -> service.save(request));
+                assertTrue(error.getMessage().contains("仅支持用料预览"));
+            }
+        }
+        verifyNoInteractions(repository, allocations, requirements, productionOrderService);
+    }
+
 }

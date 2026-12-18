@@ -2,7 +2,7 @@
   <div class="calculation-page" v-loading="loading">
     <header class="page-heading">
       <div>
-        <el-button link @click="goBack">← {{ isSalesOrder ? '返回提交生产' : '返回生产订单' }}</el-button>
+        <el-button link @click="goBack">← {{ isProductionPlan ? '返回转工单' : isSalesOrder ? '返回提交生产' : '返回生产订单' }}</el-button>
         <h1>
           工单用料计算
           <el-tag :type="isSubmitMode ? 'warning' : 'success'" effect="plain" size="small">
@@ -15,7 +15,7 @@
     </header>
     <section class="order-card">
       <el-form inline
-        ><el-form-item v-if="!isSalesOrder" label="生产工单"
+        ><el-form-item v-if="isWorkOrder" label="生产工单"
           ><el-select
             :model-value="selectedId"
             filterable
@@ -28,22 +28,22 @@
               :value="String(o.orderId)"
               :label="o.orderNo + ' · ' + o.productName" /></el-select
             ></el-form-item
-          ><el-form-item v-else label="销售订单"
+          ><el-form-item v-else :label="isProductionPlan ? '生产计划' : '销售订单'"
             ><span>{{ plan?.sourceNo || '—' }}</span></el-form-item
           >
       </el-form>
       <template v-if="order">
         <div class="order-topline">
           <strong>{{ order.orderNo }}</strong
-          ><el-tag effect="plain">{{ isSalesOrder ? '销售订单' : '生产工单' }}</el-tag
-          ><span v-if="!isSalesOrder">来源计划 {{ parentNo || '—' }}</span>
+          ><el-tag effect="plain">{{ isProductionPlan ? '生产计划' : isSalesOrder ? '销售订单' : '生产工单' }}</el-tag
+          ><span v-if="isWorkOrder">来源计划 {{ parentNo || '—' }}</span>
         </div>
         <div class="order-meta">
           <div>
             <small>产品</small><b>{{ order.productName }} / {{ order.productCode }}</b>
           </div>
           <div>
-            <small>{{ isSalesOrder ? '订单数量' : '工单数量' }}</small
+            <small>{{ isProductionPlan ? '本次下达数量' : isSalesOrder ? '订单数量' : '工单数量' }}</small
             ><b>{{ fmt(order.plannedQuantity) }} {{ order.productUnit }}</b>
           </div>
           <div>
@@ -87,7 +87,7 @@
             <div class="step-head">
               <span class="step-no">1</span>
               <div class="step-title">
-                <h4>{{ isSalesOrder ? '订单需求' : '工单需求' }}</h4>
+                <h4>{{ isProductionPlan ? '计划预览需求' : isSalesOrder ? '订单需求' : '工单需求' }}</h4>
                 <p>{{ order.orderNo }} · {{ order.productCode }}；这是本次计算的起点。</p>
               </div>
               <div class="step-value">{{ fmt(baseDemand) }} <small>{{ plan.productUnit }}</small></div>
@@ -455,7 +455,7 @@
           </el-table-column>
         </el-table>
       </section>
-      <div v-if="plan" class="save-bar">
+      <div v-if="plan && !isProductionPlan" class="save-bar">
         <div>
           <el-checkbox v-model="reserveStock">保存时预占库存（默认不勾选）</el-checkbox>
           <small>{{ reserveStock ? '勾选：保存后按本次方案预占库存；不勾选：只保存测算方案，不锁库存。' : '当前未勾选：只保存/测算，不锁库存。' }}</small>
@@ -464,7 +464,7 @@
           >{{ isSubmitMode ? '保存测算方案' : '保存执行方案' }}</el-button
         >
       </div>
-      <div v-if="!isSalesOrder && demands.length" class="action-bar">
+      <div v-if="isWorkOrder && demands.length" class="action-bar">
         <div>
           <b>{{ gapCount ? '领料明细中 ' + gapCount + ' 项仍未补足，可先预览部分用料' : '领料明细已安排' }}</b
           ><small>确认后生成领料单，平替行备注会记录抵扣的原材料及数量</small>
@@ -558,7 +558,7 @@
       <p>收／发／结存来自库存流水聚合；这里查看库存来源，不锁定或分配发料批次。</p>
     </el-dialog>
 
-    <el-dialog v-model="previewVisible" title="确认本次领料安排" width="92%">
+    <el-dialog v-if="isWorkOrder" v-model="previewVisible" title="确认本次领料安排" width="92%">
       <div class="preview-header">
         <h2>{{ order?.orderNo }} · {{ order?.productName }}</h2>
         <p>原始规格与本次实际选择并列；库存已重新读取。</p>
@@ -619,7 +619,11 @@ const router = useRouter(),
 const orders = ref<Order[]>([]),
   order = ref<Order | null>(null),
   selectedId = ref('')
-const sourceType = ref<'salesOrder' | 'workOrder'>('workOrder')
+type MaterialSource = 'salesOrder' | 'workOrder' | 'productionPlan'
+function materialSource(value: unknown): MaterialSource {
+  return value === 'productionPlan' ? 'productionPlan' : value === 'salesOrder' ? 'salesOrder' : 'workOrder'
+}
+const sourceType = ref<MaterialSource>(materialSource(route.query.sourceType))
 const plan = ref<MaterialPlan | null>(null)
 const finishedConsumeInput = ref<number | undefined>(undefined)
 const semiConsumeInputs = reactive<Record<string, number>>({})
@@ -629,11 +633,13 @@ const reserveStock = ref(false)
 const savingPlan = ref(false)
 const recalculating = ref(false)
 const isSalesOrder = computed(() => sourceType.value === 'salesOrder')
+const isProductionPlan = computed(() => sourceType.value === 'productionPlan')
+const isWorkOrder = computed(() => sourceType.value === 'workOrder')
 const mode = computed<'submit' | 'execute'>(() => (isSalesOrder.value ? 'submit' : 'execute'))
 const isSubmitMode = computed(() => mode.value === 'submit')
-const modeLabel = computed(() => (mode.value === 'submit' ? 'submit 测算模式' : 'execute 执行模式'))
+const modeLabel = computed(() => isProductionPlan.value ? '计划用料预览' : (mode.value === 'submit' ? 'submit 测算模式' : 'execute 执行模式'))
 const modeAlert = computed(() =>
-  mode.value === 'submit'
+  isProductionPlan.value ? '按本次下达数量和计划锁定规范预览用料；调整仅用于本次试算，不保存、不预占、不生成领料单。返回转工单后继续安排拆分。' : mode.value === 'submit'
     ? 'submit 测算模式：销售订单来源只做测算，不固定最终生产数量、不自动预占库存；预占默认不勾选，只有勾选并保存才锁库存。最终生产数量与领料由后续工单继续处理。'
     : 'execute 执行模式：生产工单来源按最新库存复核并调整方案；预占默认不勾选，只有勾选并保存才锁库存。'
 )
@@ -849,7 +855,7 @@ function applyPlan(next: MaterialPlan) {
   plan.value = next
   // 先清空旧材料库存/可用量，待新方案材料请求完成后才渲染领料输入框，避免按旧库存把最大值钳成 0。
   for (const key of Object.keys(materials)) delete materials[key]
-  sourceType.value = next.sourceType === 'salesOrder' ? 'salesOrder' : 'workOrder'
+  sourceType.value = materialSource(next.sourceType)
   finishedConsumeInput.value = Number(next.finishedConsume ?? next.finished?.allocatedStock ?? 0)
   for (const key of Object.keys(semiConsumeInputs)) delete semiConsumeInputs[key]
   expandedDeductionKeys.value = {}
@@ -897,6 +903,7 @@ function selectedMaterialLines() {
 }
 function requestOverrides() {
   return {
+    ...(isProductionPlan.value ? { requestedQuantity: Number(route.query.requestedQuantity) } : {}),
     finishedConsume: finishedConsumeInput.value ?? null,
     semiConsume: semiSelections(),
     demandDate: plan.value?.demandDate || null,
@@ -905,7 +912,7 @@ function requestOverrides() {
 }
 async function load(id: string) {
   const run = ++generation
-  sourceType.value = String(route.query.sourceType || 'workOrder') === 'salesOrder' ? 'salesOrder' : 'workOrder'
+  sourceType.value = materialSource(route.query.sourceType)
   const itemId = typeof route.query.itemId === 'string' && route.query.itemId
     ? Number(route.query.itemId)
     : undefined
@@ -926,6 +933,7 @@ async function load(id: string) {
     const response = await previewMaterialPlan({
       sourceType: sourceType.value,
       sourceId: Number(id),
+      ...(isProductionPlan.value ? { requestedQuantity: Number(route.query.requestedQuantity) } : {}),
       itemId,
       demandDate: typeof route.query.demandDate === 'string' ? route.query.demandDate : null,
       warehouseId: typeof route.query.warehouseId === 'string' ? Number(route.query.warehouseId) : null,
@@ -965,11 +973,14 @@ async function recalculate() {
   }
 }
 function goBack() {
-  if (isSalesOrder.value) router.back()
+  if (isProductionPlan.value) {
+    const token = typeof route.query.conversionDraft === 'string' ? route.query.conversionDraft : undefined
+    void router.push({ path: '/production/order', query: token ? { conversionDraft: token } : {} })
+  } else if (isSalesOrder.value) router.back()
   else router.push('/production/order')
 }
 async function savePlan() {
-  if (!plan.value || !order.value || savingPlan.value) return
+  if (isProductionPlan.value || !plan.value || !order.value || savingPlan.value) return
   if (planErrors.value.length) {
     ElMessage.warning('请先处理页面校验问题')
     return
@@ -1013,13 +1024,13 @@ async function reload() {
   if (selectedId.value) await load(selectedId.value)
 }
 watch(
-  () => [route.query.orderId, route.query.sourceType, route.query.itemId],
+  () => [route.query.orderId, route.query.sourceType, route.query.itemId, route.query.requestedQuantity, route.query.demandDate],
   ([id]) => {
-    if (typeof id === 'string' && id) void load(id)
+    if (route.path === '/production-material/calculation' && typeof id === 'string' && id) void load(id)
   }
 )
 onMounted(async () => {
-  sourceType.value = String(route.query.sourceType || 'workOrder') === 'salesOrder' ? 'salesOrder' : 'workOrder'
+  sourceType.value = materialSource(route.query.sourceType)
   const id = typeof route.query.orderId === 'string' ? route.query.orderId : ''
   try {
     if (sourceType.value === 'workOrder') {
@@ -1031,7 +1042,7 @@ onMounted(async () => {
       orders.value = []
     }
     if (id) await load(id)
-    else if (!isSalesOrder.value && orders.value.length === 1)
+    else if (isWorkOrder.value && orders.value.length === 1)
       await chooseOrder(String(orders.value[0].orderId))
   } catch (error) {
     loadError.value = message(error)
@@ -1255,7 +1266,7 @@ const previewRows = ref<
   }[]
 >([])
 async function refreshForPick() {
-  if (!order.value || checking.value || isSalesOrder.value) return
+  if (!order.value || checking.value || !isWorkOrder.value) return
   checking.value = true
   const run = generation
   try {
@@ -1302,7 +1313,7 @@ function preview() {
   return refreshForPick()
 }
 async function submitAllocations() {
-  if (!order.value || submittingPick.value) return
+  if (!order.value || submittingPick.value || !isWorkOrder.value) return
   if (errors.value.length) {
     ElMessage.warning('请先处理表格中的校验问题')
     return

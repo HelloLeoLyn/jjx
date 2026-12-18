@@ -95,19 +95,62 @@
       title="计划转工单（可拆分）"
       class="plan-convert-dialog"
       top="3vh"
-      width="min(940px, 96vw)"
+      width="min(1280px, 96vw)"
       append-to-body
       destroy-on-close
     >
       <template v-if="convertPlan">
         <div class="convert-plan-summary">
-          <div><strong>{{ convertPlan.orderNo }}</strong><span>{{ convertPlan.productCode || convertPlan.productName }}<template v-if="convertPlan.productCode && convertPlan.productName && convertPlan.productCode !== convertPlan.productName"> · {{ convertPlan.productName }}</template></span></div>
-          <dl><div><dt>计划数量</dt><dd>{{ convertPlan.plannedQuantity }}</dd></div><div><dt>剩余可下达</dt><dd>{{ convertRemaining }}</dd></div></dl>
+          <div>
+            <strong>{{ convertPlan.orderNo }}</strong
+            ><span
+              >{{ convertPlan.productCode || convertPlan.productName
+              }}<template
+                v-if="
+                  convertPlan.productCode &&
+                  convertPlan.productName &&
+                  convertPlan.productCode !== convertPlan.productName
+                "
+              >
+                · {{ convertPlan.productName }}</template
+              ></span
+            >
+          </div>
+          <dl>
+            <div>
+              <dt>计划数量</dt>
+              <dd>{{ convertPlan.plannedQuantity }}</dd>
+            </div>
+            <div>
+              <dt>剩余可下达</dt>
+              <dd>{{ convertRemaining }}</dd>
+            </div>
+          </dl>
         </div>
-        <div class="convert-check-toolbar"><span>先核对下达条件，再安排资源准备</span><el-button size="small" :loading="convertChecking" @click="loadConvertPrecheck(convertPlan.orderId)">重新检查</el-button></div>
-        <PlanConversionChecks :data="convertPrecheck" :loading="convertChecking" :error="convertCheckError" />
-        <div v-if="convertPrecheck?.ink?.verified && convertPrecheck.ink.required" class="convert-ink-option">
-          <el-checkbox v-model="convertCreateInk" :disabled="!hasPermi('ink:edit')">转工单后发起油墨需求</el-checkbox>
+        <div class="convert-check-toolbar">
+          <span>先核对下达条件，再安排资源准备</span
+          ><el-button
+            size="small"
+            :loading="convertChecking"
+            @click="loadConvertPrecheck(convertPlan.orderId)"
+            >重新检查</el-button
+          >
+        </div>
+        <PlanConversionChecks
+          :data="convertPrecheck"
+          :loading="convertChecking"
+          :error="convertCheckError"
+          :show-material-calculation="hasPermi('production:order:view')"
+          :material-calculation-disabled="converting || openingMaterialCalculation"
+          @material-calculation="openPlanMaterialCalculation"
+        />
+        <div
+          v-if="convertPrecheck?.ink?.verified && convertPrecheck.ink.required"
+          class="convert-ink-option"
+        >
+          <el-checkbox v-model="convertCreateInk" :disabled="!hasPermi('ink:edit')"
+            >转工单后发起油墨需求</el-checkbox
+          >
           <span>先生成工单，再填写各色号克数并确认；已有未关闭需求直接复用。</span>
         </div>
         <h4 class="convert-split-title">本次下达与拆分</h4>
@@ -185,12 +228,34 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="convertResultVisible" title="工单已生成 · 油墨准备" width="620px" append-to-body>
-      <p>已生成 {{ convertedIds.length }} 张工单。逐张选择后发起需求，色号取该工单冻结规范；需求克数需人工确认。</p>
+    <el-dialog
+      v-model="convertResultVisible"
+      title="工单已生成 · 油墨准备"
+      width="620px"
+      append-to-body
+    >
+      <p>
+        已生成
+        {{
+          convertedIds.length
+        }}
+        张工单。逐张选择后发起需求，色号取该工单冻结规范；需求克数需人工确认。
+      </p>
       <el-radio-group v-model="selectedConvertedId" class="converted-order-list">
-        <el-radio v-for="(id, index) in convertedIds" :key="id" :value="id">第 {{ index + 1 }} 张工单 · 数量 {{ convertRows[index]?.plannedQuantity }} · {{ convertRows[index]?.planStartDate }} 至 {{ convertRows[index]?.planEndDate }}</el-radio>
+        <el-radio v-for="(id, index) in convertedIds" :key="id" :value="id"
+          >第 {{ index + 1 }} 张工单 · 数量 {{ convertRows[index]?.plannedQuantity }} ·
+          {{ convertRows[index]?.planStartDate }} 至 {{ convertRows[index]?.planEndDate }}</el-radio
+        >
       </el-radio-group>
-      <template #footer><el-button @click="convertResultVisible = false">稍后处理</el-button><el-button type="primary" :disabled="selectedConvertedId == null" @click="openConvertedInk(selectedConvertedId!)">发起 / 查看油墨需求</el-button></template>
+      <template #footer
+        ><el-button @click="convertResultVisible = false">稍后处理</el-button
+        ><el-button
+          type="primary"
+          :disabled="selectedConvertedId == null"
+          @click="openConvertedInk(selectedConvertedId!)"
+          >发起 / 查看油墨需求</el-button
+        ></template
+      >
     </el-dialog>
 
     <!-- 删除确认对话框 -->
@@ -289,10 +354,16 @@ import {
   convertPlanToWorkOrders,
   completeExecution,
   getPlanConvertPrecheck,
+  getProductionOrderDetail,
 } from '@/api/production/order'
 import { download } from '@/utils/format'
 import { retryPlanResources } from '@/api/production/planEntry'
 import { useRoute, useRouter } from 'vue-router'
+import {
+  savePlanConversionDraft,
+  readPlanConversionDraft,
+  discardPlanConversionDraft,
+} from './composables/planConversionDraft'
 
 // 视图状态：排程管理菜单(/production/schedule)默认进甘特图，生产订单菜单默认全部视图（2026-08-11）
 const route = useRoute()
@@ -717,9 +788,12 @@ const convertCreateInk = ref(false)
 const convertResultVisible = ref(false)
 const convertedIds = ref<(number | string)[]>([])
 let convertCheckGeneration = 0
-const convertBlocked = computed(() => convertChecking.value || Boolean(convertPrecheck.value?.blocked))
+const convertBlocked = computed(
+  () => convertChecking.value || Boolean(convertPrecheck.value?.blocked)
+)
 
-async function loadConvertPrecheck(planId: any) {
+async function loadConvertPrecheck(planId: any, preserveInkChoice = false) {
+  const inkChoice = convertCreateInk.value
   convertPrecheck.value = null
   convertCheckError.value = ''
   const generation = ++convertCheckGeneration
@@ -727,12 +801,22 @@ async function loadConvertPrecheck(planId: any) {
   convertChecking.value = true
   try {
     const response: any = await getPlanConvertPrecheck(planId)
-    if (generation !== convertCheckGeneration || String(convertPlan.value?.orderId) !== String(planId)) return
+    if (
+      generation !== convertCheckGeneration ||
+      String(convertPlan.value?.orderId) !== String(planId)
+    )
+      return
     convertPrecheck.value = response?.data ?? null
-    convertCreateInk.value = hasPermi('ink:edit') && !!convertPrecheck.value?.ink?.verified
-      && !!convertPrecheck.value.ink.required && convertPrecheck.value.ink.rows.some(row => row.availableGrams <= 0)
+    convertCreateInk.value =
+      hasPermi('ink:edit') &&
+      !!convertPrecheck.value?.ink?.verified &&
+      !!convertPrecheck.value.ink.required &&
+      (preserveInkChoice
+        ? inkChoice
+        : convertPrecheck.value.ink.rows.some((row) => row.availableGrams <= 0))
   } catch (error: any) {
-    if (generation === convertCheckGeneration) convertCheckError.value = error?.msg || error?.message || '转工单校验读取失败，请重试'
+    if (generation === convertCheckGeneration)
+      convertCheckError.value = error?.msg || error?.message || '转工单校验读取失败，请重试'
   } finally {
     if (generation === convertCheckGeneration) convertChecking.value = false
   }
@@ -777,13 +861,112 @@ const handleConvertOrder = (order: any) => {
   void loadConvertPrecheck(order.orderId)
 }
 
+const openingMaterialCalculation = ref(false)
+async function openPlanMaterialCalculation() {
+  if (
+    openingMaterialCalculation.value ||
+    converting.value ||
+    !hasPermi('production:order:view') ||
+    !convertPlan.value?.orderId
+  )
+    return
+  if (
+    !convertRows.value.length ||
+    convertRows.value.some(
+      (row) => !Number.isInteger(Number(row.plannedQuantity)) || Number(row.plannedQuantity) <= 0
+    ) ||
+    convertTotalQty.value > convertRemaining.value
+  ) {
+    ElMessage.warning('请填写各拆分行的正整数数量，合计不得超过剩余可下达数量')
+    return
+  }
+  openingMaterialCalculation.value = true
+  let token = ''
+  const returnQuery = { ...route.query }
+  try {
+    token = savePlanConversionDraft({
+      plan: convertPlan.value,
+      rows: convertRows.value,
+      createInk: convertCreateInk.value,
+    })
+    const demandDate = convertRows.value
+      .map((row) => String(row.planEndDate || ''))
+      .sort()
+      .at(-1)
+    // 将返回凭据放在来源历史记录上，浏览器“后退”与页面返回按钮都能恢复草稿。
+    await router.replace({ path: route.path, query: { ...returnQuery, conversionDraft: token } })
+    convertDialogVisible.value = false
+    const failure = await router.push({
+      path: '/production-material/calculation',
+      query: {
+        sourceType: 'productionPlan',
+        orderId: String(convertPlan.value.orderId),
+        requestedQuantity: String(convertTotalQty.value),
+        demandDate,
+        conversionDraft: token,
+      },
+    })
+    if (failure) throw new Error('未能打开用料计算，请重试')
+  } catch (error: any) {
+    if (token) discardPlanConversionDraft(token)
+    void router.replace({ path: '/production/order', query: returnQuery })
+    convertDialogVisible.value = true
+    ElMessage.error(error?.message || '无法保存转工单草稿，请检查浏览器会话存储')
+  } finally {
+    openingMaterialCalculation.value = false
+  }
+}
+async function restorePlanConversionDraft(token: string) {
+  const draft = readPlanConversionDraft(token)
+  if (!draft) {
+    ElMessage.warning('转工单草稿已失效，请重新打开计划')
+    return
+  }
+  const generation = ++convertCheckGeneration
+  convertChecking.value = true
+  convertPrecheck.value = null
+  convertPlan.value = draft.plan
+  convertRows.value = draft.rows
+  convertCreateInk.value = draft.createInk
+  convertedIds.value = []
+  convertDialogVisible.value = true
+  discardPlanConversionDraft(token)
+  try {
+    const response = await getProductionOrderDetail(String(draft.plan.orderId))
+    if (generation !== convertCheckGeneration || String(convertPlan.value?.orderId) !== String(draft.plan.orderId)) return
+    if (response.data) convertPlan.value = response.data
+    await loadConvertPrecheck(draft.plan.orderId, true)
+  } catch (error: any) {
+    if (generation !== convertCheckGeneration) return
+    convertPrecheck.value = null
+    convertChecking.value = false
+    convertCheckError.value = error?.message || '计划信息刷新失败，请重新检查'
+  }
+}
+watch(
+  () => [route.path, route.query.conversionDraft],
+  ([path, token]) => {
+    if (openingMaterialCalculation.value || path !== '/production/order' || typeof token !== 'string' || !token) return
+    void restorePlanConversionDraft(token)
+    const { conversionDraft, ...query } = route.query
+    void router.replace({ path: route.path, query })
+  },
+  { immediate: true }
+)
+
 const selectedConvertedId = ref<number | string>()
 async function openConvertedInk(id: number | string) {
-  if (!hasPermi('ink:edit') || !convertedIds.value.some(value => String(value) === String(id))) return
+  if (!hasPermi('ink:edit') || !convertedIds.value.some((value) => String(value) === String(id)))
+    return
   selectedConvertedId.value = id
-  await router.push({ path: '/ink/demand', query: { create: '1', orderId: String(id), fromPlan: '1' } })
+  await router.push({
+    path: '/ink/demand',
+    query: { create: '1', orderId: String(id), fromPlan: '1' },
+  })
 }
-watch(convertResultVisible, (open) => { if (open) selectedConvertedId.value = convertedIds.value[0] })
+watch(convertResultVisible, (open) => {
+  if (open) selectedConvertedId.value = convertedIds.value[0]
+})
 
 // 添加拆分行
 const addConvertRow = () => {
@@ -950,11 +1133,15 @@ async function handlePickMaterial(order: any) {
 // 预览确认生成成功 → 引导去确认发料
 function handlePickCreated() {
   loadData()
-  ElMessageBox.confirm('领料单已提交审核并预占库存；审核通过后，仓库才能确认发料。是否前往出库管理查看？', '领料单待审核', {
-    confirmButtonText: '查看领料单',
-    cancelButtonText: '稍后',
-    type: 'success',
-  })
+  ElMessageBox.confirm(
+    '领料单已提交审核并预占库存；审核通过后，仓库才能确认发料。是否前往出库管理查看？',
+    '领料单待审核',
+    {
+      confirmButtonText: '查看领料单',
+      cancelButtonText: '稍后',
+      type: 'success',
+    }
+  )
     .then(() => {
       // 2026-09-21：无「出库作业」查看权限时不要硬跳（路由未注册会落到空白页，用户会以为系统坏了）
       if (!hasPermi('inventory:outbound:view')) {
@@ -963,7 +1150,10 @@ function handlePickCreated() {
       }
       router.push({
         path: '/inventory/outbound',
-        query: { outboundType: 'production', status: String(OutboundOrderStatusEnum.PENDING.value) },
+        query: {
+          outboundType: 'production',
+          status: String(OutboundOrderStatusEnum.PENDING.value),
+        },
       })
     })
     .catch(() => {})
@@ -1152,11 +1342,92 @@ const handleDeleteClose = () => {
 }
 </style>
 
-<style scoped>.convert-check-toolbar { display:flex;align-items:center;justify-content:space-between;color:var(--el-text-color-secondary);font-size:12px; }.convert-ink-option { display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:10px 12px;background:var(--el-color-primary-light-9);border-radius:6px;margin-bottom:16px; }.convert-ink-option span { font-size:12px;color:var(--el-text-color-secondary); }.convert-split-title { font-size:13px;margin:16px 0 10px; }.converted-order-list { display:flex;flex-direction:column;align-items:flex-start;gap:8px; }</style>
+<style scoped>
+.convert-check-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.convert-ink-option {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  background: var(--el-color-primary-light-9);
+  border-radius: 6px;
+  margin-bottom: 16px;
+}
+.convert-ink-option span {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.convert-split-title {
+  font-size: 13px;
+  margin: 16px 0 10px;
+}
+.converted-order-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+</style>
 
 <style scoped>
-.convert-plan-summary { display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px;background:var(--el-fill-color-extra-light);border-radius:8px;margin-bottom:16px; }.convert-plan-summary>div { display:flex;flex-direction:column;gap:6px;min-width:0; }.convert-plan-summary strong { font-size:16px; }.convert-plan-summary span,.convert-plan-summary dt { font-size:12px;color:var(--el-text-color-secondary); }.convert-plan-summary dl { display:flex;gap:24px;margin:0;flex-shrink:0; }.convert-plan-summary dd { margin:6px 0 0;font-size:20px;font-weight:600;text-align:right; }.convert-plan-summary dl>div:last-child dd { color:var(--el-color-primary); }
-:global(.plan-convert-dialog) { display:flex;flex-direction:column;max-height:94vh;margin-bottom:3vh; }
-:global(.plan-convert-dialog .el-dialog__header),:global(.plan-convert-dialog .el-dialog__footer) { flex-shrink:0; }
-:global(.plan-convert-dialog .el-dialog__body) { min-height:0;overflow-y:auto; }
+.convert-plan-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px;
+  background: var(--el-fill-color-extra-light);
+  border-radius: 8px;
+  margin-bottom: 16px;
+}
+.convert-plan-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.convert-plan-summary strong {
+  font-size: 16px;
+}
+.convert-plan-summary span,
+.convert-plan-summary dt {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.convert-plan-summary dl {
+  display: flex;
+  gap: 24px;
+  margin: 0;
+  flex-shrink: 0;
+}
+.convert-plan-summary dd {
+  margin: 6px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+  text-align: right;
+}
+.convert-plan-summary dl > div:last-child dd {
+  color: var(--el-color-primary);
+}
+:global(.plan-convert-dialog) {
+  display: flex;
+  flex-direction: column;
+  max-height: 94vh;
+  margin-bottom: 3vh;
+}
+:global(.plan-convert-dialog .el-dialog__header),
+:global(.plan-convert-dialog .el-dialog__footer) {
+  flex-shrink: 0;
+}
+:global(.plan-convert-dialog .el-dialog__body) {
+  min-height: 0;
+  overflow-y: auto;
+}
 </style>

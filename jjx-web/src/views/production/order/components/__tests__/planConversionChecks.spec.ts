@@ -86,4 +86,18 @@ describe('计划转工单检查清单', () => {
     expect(unknown.text()).not.toContain('本方案无需油墨')
     unknown.unmount()
   })
+  it('材料准备标题右侧用料计算触发入口，其他复用场景默认不显示', async () => {
+    const wrapper = mount(Panel, { props: { data: data(), showMaterialCalculation: true } })
+    const button = wrapper.find('.materials-heading button')
+    expect(button.text()).toBe('用料计算')
+    await button.trigger('click')
+    expect(wrapper.emitted('material-calculation')).toHaveLength(1)
+    await wrapper.setProps({ materialCalculationDisabled: true })
+    expect(button.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+    const other = mount(Panel, { props: { data: data() } })
+    expect(other.find('.materials-heading button').exists()).toBe(false)
+    other.unmount()
+  })
+
 })

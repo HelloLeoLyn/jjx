@@ -39,7 +39,11 @@
         </div>
       </section>
       <section class="check-group">
-        <h4>{{ materialsTitle }} <small>缺口供备料安排参考</small></h4>
+        <div class="materials-heading">
+          <h4>{{ materialsTitle }} <small>缺口供备料安排参考</small></h4>
+          <el-button v-if="showMaterialCalculation" link type="primary" size="small"
+            :disabled="materialCalculationDisabled" @click="emit('material-calculation')">用料计算</el-button>
+        </div>
         <div v-for="item in materials" :key="item.code" class="preparation-row">
           <span class="preparation-label">{{ item.label }}</span>
           <el-tag
@@ -170,6 +174,8 @@ const props = withDefaults(defineProps<{
   conditionsTitle?: string
   materialsTitle?: string
   inkTitle?: string
+  showMaterialCalculation?: boolean
+  materialCalculationDisabled?: boolean
   showInk?: boolean
 }>(), {
   title: '下达检查',
@@ -181,6 +187,7 @@ const props = withDefaults(defineProps<{
   inkTitle: '油墨准备',
   showInk: true,
 })
+const emit = defineEmits<{ (event: 'material-calculation'): void }>()
 const conditions = computed(() =>
   [...(props.data?.blockers || [])].sort((a, b) => Number(a.passed) - Number(b.passed))
 )
@@ -239,6 +246,7 @@ const resourceGroups = computed(() =>
   font-size: 12px;
   margin-left: 12px;
 }
+.materials-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .check-group {
   padding: 12px 16px;
   border-top: 1px solid var(--el-border-color-lighter);

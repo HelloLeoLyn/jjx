@@ -76,8 +76,10 @@ export interface MaterialPlanLine {
 }
 
 export interface MaterialPlanRequest {
-  sourceType: 'salesOrder' | 'workOrder' | string
+  sourceType: 'salesOrder' | 'workOrder' | 'productionPlan' | string
   sourceId: number
+  /** 仅计划预览：本次拆分下达数量。 */
+  requestedQuantity?: number
   itemId?: number
   demandDate?: string | null
   warehouseId?: number | null
