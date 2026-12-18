@@ -27,27 +27,31 @@ public class FilmStyleLibraryQuery {
                 Long.class, like, like);
     }
 
-    List<Map<String, Object>> styles(String keyword, List<Long> productIds, int pageSize, int offset) {
+    List<Map<String, Object>> styles(String keyword, Long productId, List<Long> productIds, int pageSize, int offset) {
         List<Object> args = new ArrayList<>();
         String sql = styleSql("style_id AS styleId, style_no AS styleNo, name, color_no AS colorNo,"
                 + " ink_no AS inkNo, print_side AS printSide, print_options AS printOptions, finish, mesh, status,"
-                + " image_file_id AS imageFileId, product_id AS productId", keyword, productIds, args)
+                + " image_file_id AS imageFileId, product_id AS productId", keyword, productId, productIds, args)
                 + " ORDER BY style_id DESC LIMIT ? OFFSET ?";
         args.add(pageSize);
         args.add(offset);
         return jdbc.queryForList(sql, args.toArray());
     }
 
-    long styleCount(String keyword, List<Long> productIds) {
+    long styleCount(String keyword, Long productId, List<Long> productIds) {
         List<Object> args = new ArrayList<>();
-        String sql = styleSql("COUNT(*)", keyword, productIds, args);
+        String sql = styleSql("COUNT(*)", keyword, productId, productIds, args);
         Long count = jdbc.queryForObject(sql, Long.class, args.toArray());
         return count == null ? 0L : count;
     }
 
-    /** 关键字条件：色版号/名称/色号，或属于命中的产品；参数顺序与 SQL 占位符一致。 */
-    private static String styleSql(String columns, String keyword, List<Long> productIds, List<Object> args) {
+    /** 机种条件：product_id 精确过滤（可选）；关键字条件：色版号/名称/色号，或属于命中的产品；参数顺序与 SQL 占位符一致。 */
+    private static String styleSql(String columns, String keyword, Long productId, List<Long> productIds, List<Object> args) {
         StringBuilder sql = new StringBuilder("SELECT ").append(columns).append(" FROM style WHERE 1=1");
+        if (productId != null && productId > 0) {
+            sql.append(" AND product_id = ?");
+            args.add(productId);
+        }
         if (keyword != null && !keyword.isBlank()) {
             String like = "%" + keyword.trim() + "%";
             args.add(like);

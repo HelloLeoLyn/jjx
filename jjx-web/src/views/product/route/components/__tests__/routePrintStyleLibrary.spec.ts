@@ -46,6 +46,17 @@ vi.mock('@/api/engineering/colorSample', async (importOriginal) => {
     colorSampleApi: { list: vi.fn().mockResolvedValue({ data: [] }) },
   }
 })
+const productApiMock = vi.hoisted(() => ({
+  info: vi.fn(),
+  search: vi.fn(),
+}))
+vi.mock('@/api/product', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/api/product')>()
+  return {
+    ...actual,
+    productApi: { ...actual.productApi, info: productApiMock.info, search: productApiMock.search },
+  }
+})
 
 const sortable = vi.hoisted(() => ({ options: null as any }))
 vi.mock('sortablejs', () => ({
@@ -125,6 +136,11 @@ let wrapper: ReturnType<typeof mountEditor> | null = null
 beforeEach(() => {
   vi.clearAllMocks()
   sortable.options = null
+  productApiMock.info.mockResolvedValue({
+    code: 200,
+    data: { productId: 1, productCode: 'P1', productName: '产品1' },
+  })
+  productApiMock.search.mockResolvedValue({ code: 200, data: [] })
   api.routeFilmStyles.mockResolvedValue({ data: { records: [STYLE_RECORD] } })
   api.styleLibrary.mockResolvedValue({
     data: { records: [LIBRARY_ROW], total: 1, pageNum: 1, pageSize: 10 },
@@ -149,7 +165,11 @@ describe('印刷行色版库挑选与手工字段（dev-20261217-011）', () => 
     const picker = wrapper.findComponent(FilmStylePickerDialog)
     expect(picker.exists()).toBe(true)
     expect(picker.props('modelValue')).toBe(true)
-    expect(api.styleLibrary).toHaveBeenCalled()
+    // 工艺路线入口默认按当前机种查询，不再先跨产品列出再跳过。
+    expect(picker.props('productId')).toBe(1)
+    expect(api.styleLibrary).toHaveBeenCalledWith(
+      expect.objectContaining({ productId: 1, pageNum: 1, pageSize: 10 })
+    )
 
     const otherProduct: FilmStyleLibraryRow = {
       ...LIBRARY_ROW,

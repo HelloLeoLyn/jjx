@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * 色版库挑选读模型（任务码 dev-20261209-011）：随机隔离 schema + 真实 MySQL，验证跨产品分页、
  * 色版号/名称/色号/产品关键字、来源产品与真实状态、草稿未定版改动标记；只读不写业务表。
+ * 任务码 dev-20261218-012：可选 productId 机种过滤同时作用于总数与分页，不传时保持跨产品查询。
  */
 @Timeout(120)
 @EnabledIfEnvironmentVariable(named = "JJX_FILM_STYLE_LIBRARY_MYSQL", matches = "1")
@@ -95,8 +96,12 @@ class FilmStyleLibraryMysqlTest {
     }
 
     @SuppressWarnings("unchecked")
+    Map<String, Object> page(String keyword, Long productId, Integer pageNum, Integer pageSize) {
+        return tx.execute(status -> service.page(keyword, productId, pageNum, pageSize));
+    }
+
     Map<String, Object> page(String keyword, Integer pageNum, Integer pageSize) {
-        return tx.execute(status -> service.page(keyword, pageNum, pageSize));
+        return page(keyword, null, pageNum, pageSize);
     }
 
     @SuppressWarnings("unchecked")
@@ -152,6 +157,36 @@ class FilmStyleLibraryMysqlTest {
         var over = page(null, 9, 2);
         assertEquals(0, records(over).size());
         assertEquals(4L, ((Number) over.get("total")).longValue());
+    }
+
+    @Test
+    void productFilterAppliesToTotalAndPagesWithoutChangingUnfilteredQuery() {
+        var filteredFirst = page(null, 1L, 1, 1);
+        assertEquals(2L, ((Number) filteredFirst.get("total")).longValue());
+        assertEquals(1, records(filteredFirst).size());
+        assertEquals(2L, ((Number) records(filteredFirst).get(0).get("styleId")).longValue());
+        assertEquals(1L, ((Number) records(filteredFirst).get(0).get("productId")).longValue());
+
+        var filteredSecond = page(null, 1L, 2, 1);
+        assertEquals(2L, ((Number) filteredSecond.get("total")).longValue());
+        assertEquals(1, records(filteredSecond).size());
+        assertEquals(1L, ((Number) records(filteredSecond).get(0).get("styleId")).longValue());
+        assertEquals(2L, ((Number) filteredSecond.get("total")).longValue());
+
+        var otherProduct = page(null, 2L, 1, 10);
+        assertEquals(2L, ((Number) otherProduct.get("total")).longValue());
+        assertEquals(2, records(otherProduct).size());
+        assertEquals(List.of(4L, 3L), records(otherProduct).stream()
+            .map(row -> ((Number) row.get("styleId")).longValue()).toList());
+
+        // 关键字与机种同时命中时取交集；关键字命中其它来源产品不越出机种过滤。
+        assertEquals(1L, ((Number) page("覆", 1L, 1, 10).get("total")).longValue());
+        assertEquals(2L, ((Number) page("覆", 2L, 1, 10).get("total")).longValue());
+        assertEquals(0L, ((Number) page("手提袋", 1L, 1, 10).get("total")).longValue());
+
+        // 不传机种（或传 0）保持原跨产品查询。
+        assertEquals(4L, ((Number) page(null, 1, 10).get("total")).longValue());
+        assertEquals(4L, ((Number) page(null, 0L, 1, 10).get("total")).longValue());
     }
 
     @Test

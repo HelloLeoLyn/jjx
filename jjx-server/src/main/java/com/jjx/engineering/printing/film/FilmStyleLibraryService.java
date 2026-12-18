@@ -24,14 +24,16 @@ public class FilmStyleLibraryService {
     private final FilmStyleLibraryQuery query;
     private final FilmVersionSnapshot snapshots;
 
+    /** productId 可选：按机种（来源产品）过滤，同时作用于总数与分页结果；为空时保持跨产品查询。 */
     @Transactional(readOnly = true)
-    public Map<String, Object> page(String keyword, Integer pageNum, Integer pageSize) {
+    public Map<String, Object> page(String keyword, Long productId, Integer pageNum, Integer pageSize) {
         int page = pageNum == null || pageNum < 1 ? 1 : pageNum;
         int size = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 100);
+        Long productFilter = productId != null && productId > 0 ? productId : null;
         List<Long> productIds = keyword == null || keyword.isBlank()
                 ? List.of() : query.productIdsByKeyword(keyword.trim());
-        long total = query.styleCount(keyword, productIds);
-        List<Map<String, Object>> records = query.styles(keyword, productIds, size, (page - 1) * size);
+        long total = query.styleCount(keyword, productFilter, productIds);
+        List<Map<String, Object>> records = query.styles(keyword, productFilter, productIds, size, (page - 1) * size);
         attachSource(records);
 
         Map<String, Object> result = new LinkedHashMap<>();

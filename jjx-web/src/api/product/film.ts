@@ -372,8 +372,8 @@ export const filmModelApi = {
   ) => request.post(`/engineering/printing/film-copies/${copyId}/design`, data),
   styles: (params: { keyword?: string; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/styles', { params }),
-  /** 色版库挑选：跨产品按色版号/名称/色号/产品分页查色版行，带真实状态与草稿改动标记（dev-20261209-011）。 */
-  styleLibrary: (params: { keyword?: string; pageNum?: number; pageSize?: number }) =>
+  /** 色版库挑选：按色版号/名称/色号/产品分页查色版行，带真实状态与草稿改动标记；productId 可选，按机种过滤时不传即跨产品（dev-20261209-011 / dev-20261218-012）。 */
+  styleLibrary: (params: { keyword?: string; productId?: number; pageNum?: number; pageSize?: number }) =>
     request.get<R<FilmStyleLibraryPage>>('/engineering/printing/film-style-library', { params }),
   /** 工艺路线印刷行选择器：仅本产品 ACTIVE、至少发布过的色版行，带生效版本 Vn（dev-20261208-151）。 */
   routeFilmStyles: (params: { productId?: number | null; keyword?: string; pageNum?: number; pageSize?: number }) =>

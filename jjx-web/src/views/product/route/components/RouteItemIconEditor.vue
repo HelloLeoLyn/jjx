@@ -501,6 +501,7 @@
     <FilmStylePickerDialog
       v-model="styleLibraryVisible"
       :selected-ids="existingBoundStyleIds"
+      :product-id="productId"
       @pick="onStyleLibraryPick"
     />
     <PrintPlateDetails
@@ -749,7 +750,7 @@ const styleLoadVisible = ref(false)
 const existingBoundStyleIds = computed(() =>
   printRows.value.map((row) => boundStyleId(row.filmStyleJson)).filter((id) => id > 0)
 )
-/** 从色版库挑选弹窗（复用菲林侧 FilmStylePickerDialog，不改菲林侧）。 */
+/** 从色版库挑选弹窗（复用菲林侧 FilmStylePickerDialog）；进入默认按当前机种过滤（dev-20261218-012）。 */
 const STYLE_LIBRARY_SOURCE = 'STYLE_LIBRARY'
 const styleLibraryVisible = ref(false)
 function openStyleLoad() {
@@ -798,8 +799,8 @@ function openStyleLibrary() {
 }
 
 /**
- * 从色版库挑选：色版库弹窗跨产品搜索，这里按本产品 routeFilmStyles 解析身份/生效版本，
- * 非本产品、草稿/停用或已绑定的行跳过；绑定仍写 filmStyleJson，提交冻结逻辑不变。
+ * 从色版库挑选：弹窗默认按当前机种查询，这里仍按本产品 routeFilmStyles 做最终校验，解析身份/生效版本，
+ * 非本产品、草稿/停用或已绑定的行跳过（防止脏数据与跨产品行）；绑定仍写 filmStyleJson，提交冻结逻辑不变。
  */
 async function onStyleLibraryPick(rows: FilmStyleLibraryRow[]) {
   const picked = (rows || []).filter((row) => Number(row.styleId) > 0)

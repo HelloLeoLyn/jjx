@@ -1,6 +1,6 @@
 <template>
   <AppDialog class="film-input-dialog" v-model="visible" title="从色版库挑选" width="min(1100px, 96vw)" append-to-body destroy-on-close>
-    <p class="hint">按色版号、名称、色号或产品跨产品搜索；加入后只复制主数据与图案到当前产品，来源色版不受影响，已加入的不能重复挑选。</p>
+    <p class="hint">按色版号、名称、色号或产品搜索；可选机种（产品）过滤，清空机种恢复跨产品查询。加入后只复制主数据与图案到当前产品，来源色版不受影响，已加入的不能重复挑选。</p>
     <el-form size="large" inline @submit.prevent>
       <el-form-item label="关键字">
         <el-input
@@ -11,6 +11,16 @@
           @input="scheduleSearch"
           @clear="search"
           @keyup.enter="search"
+        />
+      </el-form-item>
+      <el-form-item label="机种">
+        <ProductPicker
+          v-model="productFilter"
+          value-type="productId"
+          placeholder="全部机种（跨产品）"
+          clearable
+          style="width: 300px"
+          @change="onProductFilterChange"
         />
       </el-form-item>
       <el-form-item>
@@ -72,17 +82,20 @@ import './filmFormControls.css'
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
+import ProductPicker from '@/components/Selector/ProductPicker.vue'
 import { FilmCenterStyleStateEnum as changeEnum } from '../enums'
 import { StyleStatusEnum as statusEnum, isFilmStyleBindable } from '@/enums/product/film'
 import { filmModelApi } from '@/api/product/film'
 import type { FilmStyleLibraryRow } from '@/api/product/film'
 
-/* 任务码 dev-20261209-011：挑选弹窗读真实跨产品色版检索，不再读前端 mock；
-   状态用既有色版行枚举（真实状态）与变更枚举（草稿未定版 = 变更中）。 */
-const props = defineProps<{ modelValue: boolean; selectedIds: number[] }>()
+/* 任务码 dev-20261209-011：挑选弹窗读真实色版检索，不再读前端 mock；
+   状态用既有色版行枚举（真实状态）与变更枚举（草稿未定版 = 变更中）。
+   任务码 dev-20261218-012：可选机种（产品）过滤；不传 productId 默认跨产品，清空机种恢复跨产品。 */
+const props = defineProps<{ modelValue: boolean; selectedIds: number[]; productId?: number | null }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; pick: [rows: FilmStyleLibraryRow[]] }>()
 const visible = computed({ get: () => props.modelValue, set: (value) => emit('update:modelValue', value) })
 const keyword = ref('')
+const productFilter = ref<number | null>(null)
 const rows = ref<FilmStyleLibraryRow[]>([])
 const total = ref(0)
 const pageNum = ref(1)
@@ -104,11 +117,13 @@ async function load() {
   const seq = ++requestSeq
   loading.value = true
   try {
-    const result: any = await filmModelApi.styleLibrary({
+    const params: { keyword?: string; productId?: number; pageNum: number; pageSize: number } = {
       keyword: keyword.value.trim() || undefined,
       pageNum: pageNum.value,
       pageSize,
-    })
+    }
+    if (productFilter.value && productFilter.value > 0) params.productId = Number(productFilter.value)
+    const result: any = await filmModelApi.styleLibrary(params)
     if (seq !== requestSeq) return
     const data = result?.data || {}
     rows.value = Array.isArray(data.records) ? data.records : []
@@ -128,6 +143,10 @@ function search() {
   if (searchTimer) clearTimeout(searchTimer)
   pageNum.value = 1
   load()
+}
+/** 机种变更（含清空）：回到第一页重新查询；清空后不传 productId，恢复跨产品。 */
+function onProductFilterChange() {
+  search()
 }
 function onPageChange(page: number) {
   pageNum.value = page
@@ -151,6 +170,7 @@ watch(() => props.modelValue, (open) => {
   if (!open) return
   if (searchTimer) clearTimeout(searchTimer)
   keyword.value = ''
+  productFilter.value = props.productId && props.productId > 0 ? Number(props.productId) : null
   pageNum.value = 1
   selection.value = []
   load()
