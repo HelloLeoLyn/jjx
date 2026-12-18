@@ -64,6 +64,8 @@ class OrderProductionPlanWorkSpecTest {
     @Mock com.jjx.sales.confirmation.OrderConfirmationImageService confirmationImages;
     @Mock InventoryMaterialMapper inventoryMaterialMapper;
     @Mock InventoryMaterialCategoryMapper inventoryMaterialCategoryMapper;
+    @Mock com.jjx.production.printing.kit.PrintKitService printKitService;
+    @Mock com.jjx.production.query.ProductionPlanInkReadModel planInkReadModel;
     @InjectMocks OrderStatusServiceImpl service;
     SalesOrder order;
 
@@ -85,6 +87,11 @@ class OrderProductionPlanWorkSpecTest {
         lenient().when(productionOrderService.countActivePlanBySalesOrderId(10L)).thenReturn(0L);
         lenient().when(inventoryMaterialMapper.selectBatchIds(anyCollection())).thenReturn(List.of());
         lenient().when(inventoryMaterialCategoryMapper.selectBatchIds(anyCollection())).thenReturn(List.of());
+        lenient().when(printKitService.productPrecheck(anyLong())).thenReturn(Map.of(
+                "verified", true, "items", List.of(), "gaps", List.of(), "warnings", List.of(),
+                "inkVerified", true));
+        lenient().when(planInkReadModel.fromKit(anyMap())).thenReturn(Map.of(
+                "verified", true, "required", false, "rows", List.of()));
     }
 
     private SalesOrderProduct product(Long id) {
@@ -151,20 +158,12 @@ class OrderProductionPlanWorkSpecTest {
         verify(productionOrderService, never()).createOrder(any());
     }
 
-    @Test void missingPublishedVersionStillCreatesPendingPlanAndDoesNotPreempt() {
+    @Test void missingPublishedVersionBlocksSubmitAsUniqueBlocker() {
         ready(List.of(product(1L)));
-        when(productionOrderService.createOrder(any())).thenReturn(301L);
-        var result = submit(false, "tester");
-        assertEquals(1, result.getPlanCount());
-        assertFalse(result.isAlreadySubmitted());
-        var plans = ArgumentCaptor.forClass(ProductionOrderCreateDTO.class);
-        verify(productionOrderService).createOrder(plans.capture());
-        assertNull(plans.getValue().getWorkSpecVersionId(), "规范未发布时仍生成计划（待补资料）");
-        assertEquals(0, new java.math.BigDecimal("2").compareTo(plans.getValue().getPlannedQuantity()));
-        assertTrue(plans.getValue().getRemark().contains("待补作业规范资料"));
-        assertTrue(result.getWarnings().stream().anyMatch(item -> "WORK_SPEC_VERSION".equals(item.getCode()) && !item.isPassed()));
-        verify(productionOrderService).updateOrderStatus(301L, 1, "提交生产自动生成计划，待人工审批");
-        verify(salesOrderMapper).markProductionSubmitted(eq(10L), eq("tester"), anyString());
+        BusinessException error = assertThrows(BusinessException.class, () -> submit(false, "tester"));
+        assertTrue(error.getMessage().contains("作业规范版本未定版/未发布"));
+        verify(productionOrderService, never()).createOrder(any());
+        verify(salesOrderMapper, never()).markProductionSubmitted(anyLong(), anyString(), anyString());
         verifyNoInteractions(inventoryMaterialMapper);
     }
 
@@ -197,6 +196,9 @@ class OrderProductionPlanWorkSpecTest {
 
     @Test void missingBomAndRoutingDoNotBlockSubmit() {
         ready(List.of(product(1L)));
+        published(1L);
+        when(customerReceiptQuery.confirmedSpecVersions(10L))
+                .thenReturn(List.of(confirmed(1L, 101L, null)));
         when(productBomMapper.selectCount(any())).thenReturn(0L);
         when(productRoutingMapper.selectCount(any())).thenReturn(0L);
         when(productionOrderService.createOrder(any())).thenReturn(301L);
@@ -295,7 +297,7 @@ class OrderProductionPlanWorkSpecTest {
         verify(salesOrderMapper).markProductionSubmitted(eq(10L), eq("tester"), anyString());
     }
 
-    @Test void precheckReportsCustomerReceiptBlockerAndVersionWarningWithoutWriting() {
+    @Test void precheckReportsCustomerReceiptAndSpecVersionBlockersWithoutWriting() {
         var line = product(1L);
         ready(List.of(line));
         when(customerReceiptQuery.existsForOrder(10L)).thenReturn(false);
@@ -303,8 +305,46 @@ class OrderProductionPlanWorkSpecTest {
         assertTrue(check.isBlocked());
         assertFalse(check.isSubmitted());
         assertTrue(check.getBlockers().stream().anyMatch(item -> "CUSTOMER_RECEIPT".equals(item.getCode()) && !item.isPassed()));
+        assertTrue(check.getBlockers().stream().anyMatch(item -> "WORK_SPEC_VERSION".equals(item.getCode()) && !item.isPassed()));
+        assertTrue(check.getBlockers().stream().anyMatch(item -> "ORDER_STATUS".equals(item.getCode()) && item.isPassed()));
         verify(productionOrderService, never()).createOrder(any());
         verify(salesOrderMapper, never()).markProductionSubmitted(anyLong(), anyString(), anyString());
+    }
+
+    @Test void precheckWithPublishedVersionShowsDraftInlineConfirmationAndStructuredResources() {
+        var line = product(1L);
+        line.setId(11L);
+        ready(List.of(line));
+        published(1L);
+        var draft = new ProductWorkSpecVersion();
+        draft.setId(201L); draft.setProductId(1L); draft.setVersionNo("V2.0"); draft.setStatus("DRAFT");
+        when(versions.selectNewerUnpublished(1L, 101L)).thenReturn(draft);
+        when(customerReceiptQuery.confirmedSpecVersions(10L))
+                .thenReturn(List.of(confirmed(1L, 101L, 11L)));
+        when(printKitService.productPrecheck(1L)).thenReturn(Map.of(
+                "verified", true,
+                "items", List.of(
+                        Map.of("resourceType", "SCREEN_PLATE", "resourceName", "样式一", "gap", 0),
+                        Map.of("resourceType", "FILM_COPY", "resourceName", "样式一", "gap", 0, "coveredByScreen", true),
+                        Map.of("resourceType", "INK", "resourceCode", "RED", "processName", "印刷", "gap", 0)),
+                "gaps", List.of(),
+                "warnings", List.of("刀模 D1 仍在借"),
+                "inkVerified", true));
+        when(planInkReadModel.fromKit(anyMap())).thenReturn(Map.of(
+                "verified", true, "required", true,
+                "rows", List.of(Map.of("colorNo", "RED", "availableGrams", 100))));
+        ProductionSubmitPrecheckVO check = service.precheckProductionSubmit(10L);
+        assertFalse(check.isBlocked());
+        assertTrue(check.isRequiresConfirmation());
+        assertTrue(check.getBlockers().stream().anyMatch(item ->
+                "WORK_SPEC_VERSION".equals(item.getCode()) && item.isPassed() && item.isRequiresConfirmation()));
+        assertEquals(2, check.getResourceChecks().size());
+        assertTrue(check.getResourceChecks().stream().anyMatch(row ->
+                "SCREEN_PLATE".equals(row.get("resourceType")) && "P-1".equals(row.get("productCode"))));
+        assertTrue(check.getResourceWarnings().stream().anyMatch(row -> row.contains("刀模 D1")));
+        assertEquals(true, ((Map<?, ?>) check.getInk()).get("verified"));
+        verify(printKitService).productPrecheck(1L);
+        verify(planInkReadModel).fromKit(anyMap());
     }
 
     @Test void allSampleLinesKeepExistingFailureAndSkipSpecQueries() {

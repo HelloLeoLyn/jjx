@@ -36,6 +36,19 @@ public class ProductionSubmitPrecheckVO {
     private List<PlanCheckItemVO> blockers = new ArrayList<>();
     @Builder.Default
     private List<PlanCheckItemVO> warnings = new ArrayList<>();
+    /** 未核验检查项编码（如 PRINT_RESOURCE/ORDER_KIT）。 */
+    @Builder.Default
+    private java.util.Set<String> unverifiedCodes = java.util.Set.of();
+    /** 工程资源预检是否已核验（网版/菲林需求）。 */
+    private boolean resourcesVerified;
+    /** 工程资源核对明细（网版/菲林），只读；没有数据时为空。 */
+    @Builder.Default
+    private List<java.util.Map<String, Object>> resourceChecks = List.of();
+    /** 刀模等关联档案提示（只提醒）。 */
+    @Builder.Default
+    private List<String> resourceWarnings = List.of();
+    /** 油墨准备（色号/可用量）；未核验或无数据由前端按需展示。 */
+    private java.util.Map<String, Object> ink;
     /** 规范版本问题明细（兼容既有回签版本/更新未发布版本判定）。 */
     @Builder.Default
     private List<ProductionPlanVersionCheckVO.Issue> issues = new ArrayList<>();

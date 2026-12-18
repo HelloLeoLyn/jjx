@@ -427,14 +427,14 @@ export const APPROVAL_STATUS_LABELS: Record<ApprovalStatus, string> = {
 }
 
 /** Conversion checks are read-only; resource warnings never change the conversion permission. */
-export interface PlanConvertCheckItem { code: string; label: string; passed: boolean; message: string }
+export interface PlanConvertCheckItem { code: string; label: string; passed: boolean; requiresConfirmation?: boolean; message: string }
 export interface PlanConvertInkRow {
   colorNo: string; processName?: string; balanceGrams: number; reservedGrams: number; availableGrams: number; availableBatchCount: number
 }
 export interface PlanConvertPrecheck {
   planId: number; planNo: string; blocked: boolean
   blockers: PlanConvertCheckItem[]; warnings: PlanConvertCheckItem[]; unverifiedCodes?: string[]
-  resourcesVerified?: boolean; resourceChecks?: { resourceType: string; resourceName: string; processName?: string; gap: number; reason?: string; coveredByScreen?: boolean }[]
+  resourcesVerified?: boolean; resourceChecks?: { resourceType: string; resourceName: string; processName?: string; gap: number; reason?: string; coveredByScreen?: boolean; productCode?: string; productName?: string }[]
   resourceWarnings?: string[]
   ink?: { verified: boolean; required?: boolean; message?: string; rows: PlanConvertInkRow[] }
 }

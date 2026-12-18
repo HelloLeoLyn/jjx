@@ -130,6 +130,8 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     private final com.jjx.sales.service.SalesDeliveryWorkflowService deliveryWorkflow;
     /** 提交生产/转工单资源预警（刀模/网版/油墨/菲林），只提醒不阻断（dev-20261217-021）。 */
     private final com.jjx.production.printing.kit.PrintKitService printKitService;
+    /** 提交生产油墨准备只读投影，复用计划转工单同一读取（dev-20261217-021 UI 返修）。 */
+    private final com.jjx.production.query.ProductionPlanInkReadModel planInkReadModel;
     private final SalesDeliveryMapper salesDeliveryMapper;
     private final SalesDeliveryItemMapper salesDeliveryItemMapper;
     private final com.jjx.quality.service.QualityLotService qualityLotService;
@@ -501,8 +503,8 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
     }
 
     /**
-     * 提交生产前检查（dev-20261217-021）：客户回签是入口前提；作业规范/资源全部只提醒。
-     * 规范版本未定版/未发布只作为后续审批/转工单阻断项，计划仍可生成待补资料。
+     * 提交生产前检查（dev-20261217-021；UI 返修）：客户回签/订单确认为业务入口前提，
+     * 作业规范版本未定版/未发布是唯一资料阻断项，其余资源只提醒。
      */
     @Override
     @Transactional(readOnly = true)
@@ -515,21 +517,42 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 new LambdaQueryWrapper<SalesOrderProduct>().eq(SalesOrderProduct::getOrderId, orderId));
         PlanResolution resolution = resolvePlanVersions(orderId, products);
         SalesOrderStatusEnum status = SalesOrderStatusEnum.getByValueSafe(order.getOrderStatus()).orElse(null);
-        boolean receiptOk = status == SalesOrderStatusEnum.CONFIRMED
-                && customerReceiptQuery.existsForOrder(orderId);
+        boolean statusOk = status == SalesOrderStatusEnum.CONFIRMED;
+        boolean receiptOk = customerReceiptQuery.existsForOrder(orderId);
         boolean submitted = SalesOrderProductionSubmitStatusEnum.isSubmitted(order.getProductionSubmitStatus())
                 || productionOrderService.countActivePlanBySalesOrderId(orderId) > 0;
+        List<ProductionPlanVersionCheckVO.Issue> issues = resolution.check().getIssues();
+        List<ProductionPlanVersionCheckVO.Issue> noPublished = issues.stream()
+                .filter(issue -> "NO_PUBLISHED".equals(issue.getKind())).toList();
+        List<ProductionPlanVersionCheckVO.Issue> confirmIssues = issues.stream()
+                .filter(issue -> !"NO_PUBLISHED".equals(issue.getKind())).toList();
+        boolean versionOk = noPublished.isEmpty();
+        String versionMessage = !versionOk
+                ? noPublished.stream().map(ProductionPlanVersionCheckVO.Issue::getMessage)
+                    .collect(Collectors.joining("；")) + "；请先定版/发布后再提交生产"
+                : (!confirmIssues.isEmpty()
+                    ? confirmIssues.stream().map(ProductionPlanVersionCheckVO.Issue::getMessage)
+                        .collect(Collectors.joining("；")) + "；请在页面内确认按当前已发布版本提交"
+                    : "已定版/已发布，将按当前已发布版本锁定");
         List<PlanCheckItemVO> blockers = new ArrayList<>();
         blockers.add(PlanCheckItemVO.builder()
-                .code("CUSTOMER_RECEIPT").label("客户回签")
-                .passed(receiptOk)
-                .message(receiptOk ? "客户回签已确认，可提交生产"
-                        : "客户回签确认后才能提交生产，当前状态："
+                .code("ORDER_STATUS").label("订单状态").passed(statusOk)
+                .message(statusOk ? "订单已确认" : "仅已确认订单可提交生产，当前状态："
                         + (status == null ? String.valueOf(order.getOrderStatus()) : status.getLabel()))
                 .build());
-        List<PlanCheckItemVO> warnings = buildSubmitWarnings(order, products, resolution);
-        List<ProductionPlanVersionCheckVO.Issue> issues = resolution.check().getIssues();
-        boolean requiresConfirmation = issues.stream().anyMatch(issue -> !"NO_PUBLISHED".equals(issue.getKind()));
+        blockers.add(PlanCheckItemVO.builder()
+                .code("CUSTOMER_RECEIPT").label("客户回签").passed(receiptOk)
+                .message(receiptOk ? "客户回签已确认" : "客户回签确认后才能提交生产")
+                .build());
+        blockers.add(PlanCheckItemVO.builder()
+                .code("WORK_SPEC_VERSION").label("作业规范版本").passed(versionOk)
+                .requiresConfirmation(!confirmIssues.isEmpty())
+                .message(versionMessage)
+                .build());
+        Set<String> unverifiedCodes = new LinkedHashSet<>();
+        SubmitPrintResources printResources = loadSubmitPrintResources(products);
+        unverifiedCodes.addAll(printResources.unverifiedCodes());
+        List<PlanCheckItemVO> warnings = buildSubmitWarnings(order, products, printResources, unverifiedCodes);
         return ProductionSubmitPrecheckVO.builder()
                 .orderId(orderId)
                 .orderNo(order.getOrderNo())
@@ -537,20 +560,25 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 .deliveryDate(order.getDeliveryDate())
                 .totalQuantity(order.getTotalQuantity())
                 .blocked(blockers.stream().anyMatch(item -> !item.isPassed()))
-                .requiresConfirmation(requiresConfirmation)
+                .requiresConfirmation(!confirmIssues.isEmpty())
                 .submitted(submitted)
                 .submittedTime(order.getProductionSubmitTime())
                 .submittedBy(order.getProductionSubmitBy())
                 .blockers(blockers)
                 .warnings(warnings)
                 .issues(issues)
+                .unverifiedCodes(unverifiedCodes)
+                .resourcesVerified(printResources.resourcesVerified())
+                .resourceChecks(printResources.resourceChecks())
+                .resourceWarnings(printResources.resourceWarnings())
+                .ink(printResources.ink())
                 .build();
     }
 
     /**
-     * 提交生产（dev-20261217-021）：只做销售交接并自动为每个产品生成计划/待补资料。
-     * <p>不做库存预占，不固定最终生产数量；资源只提醒。规范版本未定版/未发布时仍生成计划，
-     * 但计划保持待审批且不得审批/转工单（除非已存在最新已发布版本，需按既有规则二次确认锁定）。</p>
+     * 提交生产（dev-20261217-021）：只做销售交接并自动为每个产品生成计划。
+     * <p>不做库存预占，不固定最终生产数量；资源只提醒。规范版本未定版/未发布时阻断提交；
+     * 存在更新未发布草稿/回签版本不一致时需显式确认后按当前已发布版本锁定。</p>
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -562,7 +590,9 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         List<SalesOrderProduct> products = salesOrderProductMapper.selectList(
                 new LambdaQueryWrapper<SalesOrderProduct>().eq(SalesOrderProduct::getOrderId, orderId));
         PlanResolution resolution = resolvePlanVersions(orderId, products);
-        List<PlanCheckItemVO> warnings = buildSubmitWarnings(order, products, resolution);
+        SubmitPrintResources printResources = loadSubmitPrintResources(products);
+        Set<String> unverifiedCodes = new LinkedHashSet<>(printResources.unverifiedCodes());
+        List<PlanCheckItemVO> warnings = buildSubmitWarnings(order, products, printResources, unverifiedCodes);
         List<ProductionPlanVersionCheckVO.Issue> issues = resolution.check().getIssues();
         String operator = SecurityUtils.getUsername();
         if (operator == null || operator.isBlank()) {
@@ -589,13 +619,20 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
         if (!orderProductService.isExists(orderId)) {
             throw new BusinessException("订单产品不存在，无法提交生产");
         }
+        List<ProductionPlanVersionCheckVO.Issue> noPublished = issues.stream()
+                .filter(issue -> "NO_PUBLISHED".equals(issue.getKind())).toList();
+        if (!noPublished.isEmpty()) {
+            throw new BusinessException("作业规范版本未定版/未发布，不能提交生产："
+                    + noPublished.stream().map(ProductionPlanVersionCheckVO.Issue::getMessage)
+                    .collect(Collectors.joining("；")));
+        }
         List<ProductionPlanVersionCheckVO.Issue> confirmIssues = issues.stream()
                 .filter(issue -> !"NO_PUBLISHED".equals(issue.getKind())).toList();
         if (!confirmIssues.isEmpty() && !confirmVersion) {
             throw new BusinessException("提交生产前发现规范版本需确认："
                     + confirmIssues.stream().map(ProductionPlanVersionCheckVO.Issue::getMessage)
                     .collect(Collectors.joining("；"))
-                    + "。请由有权限人员二次确认后按最新已发布版本继续");
+                    + "。请确认按当前已发布版本提交");
         }
         String confirmedAt = null;
         if (!confirmIssues.isEmpty()) {
@@ -609,6 +646,9 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 continue;
             }
             ProductWorkSpecVersion locked = resolution.latestByProduct().get(product.getProductId());
+            if (locked == null) {
+                throw new BusinessException("产品[" + product.getProductCode() + "] 尚未定版/发布作业规范版本，不能提交生产");
+            }
             ProductionOrderCreateDTO createDTO = new ProductionOrderCreateDTO();
             createDTO.setOrderType("PLAN");
             createDTO.setSalesOrderId(orderId);
@@ -629,9 +669,7 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
             }
             createDTO.setPriority(order.getIsUrgent() != null && order.getIsUrgent() == 1 ? "HIGH" : "MEDIUM");
             String remark = "由销售订单[" + order.getOrderNo() + "]提交生产自动生成";
-            if (locked == null) {
-                remark = remark + "；待补作业规范资料（尚未定版/发布），计划可保留但不得审批/转工单";
-            } else if (!confirmIssues.isEmpty()) {
+            if (!confirmIssues.isEmpty()) {
                 List<ProductionPlanVersionCheckVO.Issue> productIssues = confirmIssues.stream()
                         .filter(issue -> Objects.equals(issue.getProductId(), product.getProductId())).toList();
                 if (!productIssues.isEmpty()) {
@@ -645,15 +683,13 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                             + locked.getVersionNo() + " 排产，" + reasons;
                 }
             }
-            if (locked != null) {
-                Integer matchedImages = resolution.matchedConfirmationImages().get(product.getProductId());
-                if (matchedImages != null && matchedImages > 0) {
-                    remark = remark + "；已核对客户回签确认图一致（规范 " + locked.getVersionNo() + "，"
-                            + matchedImages + " 张）";
-                }
+            Integer matchedImages = resolution.matchedConfirmationImages().get(product.getProductId());
+            if (matchedImages != null && matchedImages > 0) {
+                remark = remark + "；已核对客户回签确认图一致（规范 " + locked.getVersionNo() + "，"
+                        + matchedImages + " 张）";
             }
             createDTO.setRemark(limitRemark(remark));
-            createDTO.setWorkSpecVersionId(locked == null ? null : locked.getId());
+            createDTO.setWorkSpecVersionId(locked.getId());
             createDTO.setOrderNo(redisSequenceService.generateBusinessNumberByType(
                     "production_plan", "PL", "yyMMdd", 4));
             createDTO.setTraceId(order.getTraceId());
@@ -663,7 +699,7 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 createDTO.setRoutingId(productInfo.getCurrentRouteId());
             }
             Long planId = productionOrderService.createOrder(createDTO);
-            // 自动进入待审批：资料不齐时计划保留，但审批/转工单会因规范版本未发布被阻断。
+            // 自动进入待审批：审批/转工单前仍会再次校验规范版本已发布。
             productionOrderService.updateOrderStatus(planId, 1, "提交生产自动生成计划，待人工审批");
             planIds.add(planId);
             createdCount++;
@@ -709,32 +745,10 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 .build();
     }
 
-    /** 提交生产/转工单共用预警：规范版本、BOM/路线（仅提醒）、成品/半成品/物料、刀模/网版/油墨/菲林。 */
+    /** 提交生产预警：BOM/路线（仅提醒）、成品/半成品/物料、刀模/网版/油墨/菲林。 */
     private List<PlanCheckItemVO> buildSubmitWarnings(SalesOrder order, List<SalesOrderProduct> products,
-                                                      PlanResolution resolution) {
+                                                      SubmitPrintResources printResources, Set<String> unverifiedCodes) {
         List<PlanCheckItemVO> warnings = new ArrayList<>();
-        List<ProductionPlanVersionCheckVO.Issue> issues = resolution.check().getIssues();
-        List<ProductionPlanVersionCheckVO.Issue> noPublished = issues.stream()
-                .filter(issue -> "NO_PUBLISHED".equals(issue.getKind())).toList();
-        List<ProductionPlanVersionCheckVO.Issue> confirmIssues = issues.stream()
-                .filter(issue -> !"NO_PUBLISHED".equals(issue.getKind())).toList();
-        boolean versionOk = noPublished.isEmpty();
-        boolean needsConfirm = !confirmIssues.isEmpty();
-        String versionMessage;
-        if (!versionOk) {
-            versionMessage = noPublished.stream().map(ProductionPlanVersionCheckVO.Issue::getMessage)
-                    .collect(Collectors.joining("；"))
-                    + "；计划仍会生成（待补资料），但不得审批/转工单";
-        } else if (needsConfirm) {
-            versionMessage = confirmIssues.stream().map(ProductionPlanVersionCheckVO.Issue::getMessage)
-                    .collect(Collectors.joining("；")) + "；需二次确认后按最新已发布版本排产";
-        } else {
-            versionMessage = "已锁定最新已发布规范版本";
-        }
-        warnings.add(PlanCheckItemVO.builder()
-                .code("WORK_SPEC_VERSION").label("作业规范版本").passed(versionOk)
-                .requiresConfirmation(needsConfirm).message(versionMessage).build());
-
         List<String> bomIssues = bomRoutingIssues(products);
         warnings.add(PlanCheckItemVO.builder()
                 .code("BOM_ROUTING").label("BOM/工艺路线（规范版本内容）")
@@ -743,30 +757,59 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                         ? "BOM/工艺路线均有效（属于规范版本内容）"
                         : String.join("；", bomIssues) + "；仅提醒，不单独阻断")
                 .build());
-
         PlanRequirementSnapshot requirement = buildPlanRequirementSnapshot(order, products);
+        if (!requirement.errors().isEmpty()) {
+            unverifiedCodes.add("ORDER_KIT");
+        }
         warnings.addAll(requirementWarnings(requirement));
-        PlanCheckItemVO printWarning = printResourceWarning(products);
-        if (printWarning != null) {
-            warnings.add(printWarning);
+        if (printResources.warning() != null) {
+            warnings.add(printResources.warning());
         }
         return warnings;
     }
 
-    /** 刀模/网版/油墨/菲林资源提醒（产品级预检，只读不阻断）。 */
-    private PlanCheckItemVO printResourceWarning(List<SalesOrderProduct> products) {
+    /** 产品级工程资源/油墨只读预检汇总（网版、菲林、刀模提示与油墨库存读取）。 */
+    private SubmitPrintResources loadSubmitPrintResources(List<SalesOrderProduct> products) {
         if (printKitService == null) {
-            return null;
+            return new SubmitPrintResources(null, false, List.of(), List.of(), null, Set.of());
         }
         List<String> messages = new ArrayList<>();
+        List<Map<String, Object>> resourceChecks = new ArrayList<>();
+        List<String> resourceWarnings = new ArrayList<>();
+        List<Map<String, Object>> inkChecks = new ArrayList<>();
+        Set<String> unverifiedCodes = new LinkedHashSet<>();
+        boolean allVerified = true;
+        int checkedProducts = 0;
+        boolean inkVerified = true;
+        String inkMessage = null;
         for (SalesOrderProduct product : products == null ? List.<SalesOrderProduct>of() : products) {
             if (product == null || product.getProductId() == null) continue;
+            checkedProducts++;
             String label = "产品[" + (product.getProductCode() == null ? product.getProductId() : product.getProductCode()) + "]";
             try {
                 Map<String, Object> precheck = printKitService.productPrecheck(product.getProductId());
-                if (!Boolean.TRUE.equals(precheck.get("verified"))) {
+                boolean verified = Boolean.TRUE.equals(precheck.get("verified"));
+                if (!verified) {
+                    allVerified = false;
+                    unverifiedCodes.add("PRINT_RESOURCE");
                     Object msg = precheck.get("verificationMessage");
                     messages.add(label + (msg == null ? "网版/菲林需求未核验" : String.valueOf(msg)));
+                }
+                Object rawItems = precheck.get("items");
+                if (rawItems instanceof List<?> items) {
+                    for (Object rawItem : items) {
+                        if (!(rawItem instanceof Map<?, ?> item)) continue;
+                        String type = String.valueOf(item.get("resourceType"));
+                        Map<String, Object> copy = new LinkedHashMap<>();
+                        item.forEach((key, value) -> copy.put(String.valueOf(key), value));
+                        if ("INK".equals(type)) {
+                            inkChecks.add(copy);
+                        } else if ("SCREEN_PLATE".equals(type) || "FILM_COPY".equals(type)) {
+                            copy.put("productCode", product.getProductCode());
+                            copy.put("productName", product.getProductName());
+                            resourceChecks.add(copy);
+                        }
+                    }
                 }
                 Object rawGaps = precheck.get("gaps");
                 if (rawGaps instanceof List<?> gaps) {
@@ -779,22 +822,46 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 Object rawWarnings = precheck.get("warnings");
                 if (rawWarnings instanceof List<?> rows) {
                     for (Object raw : rows) {
-                        if (raw != null) messages.add(label + raw);
+                        if (raw != null) {
+                            String text = label + raw;
+                            messages.add(text);
+                            resourceWarnings.add(text);
+                        }
                     }
                 }
+                if (precheck.get("inkVerified") instanceof Boolean verifiedInk && !verifiedInk) {
+                    inkVerified = false;
+                    Object msg = precheck.get("inkMessage");
+                    inkMessage = msg == null ? null : String.valueOf(msg);
+                }
             } catch (Exception error) {
+                allVerified = false;
+                unverifiedCodes.add("PRINT_RESOURCE");
                 messages.add(label + "资源预检失败：" + message(error));
                 log.warn("订单提交生产资源预检失败 productId={}: {}", product.getProductId(), error.getMessage());
             }
         }
-        if (messages.isEmpty()) {
-            return PlanCheckItemVO.builder().code("PRINT_RESOURCE").label("刀模/网版/油墨/菲林")
-                    .passed(true).message("刀模/网版/油墨/菲林未发现预警").build();
+        boolean resourcesVerified = checkedProducts > 0 && allVerified;
+        Map<String, Object> ink = null;
+        if (planInkReadModel != null) {
+            Map<String, Object> kitLike = new LinkedHashMap<>();
+            kitLike.put("checks", inkChecks);
+            kitLike.put("inkVerified", inkVerified);
+            if (inkMessage != null) kitLike.put("inkMessage", inkMessage);
+            ink = planInkReadModel.fromKit(kitLike);
         }
-        String text = String.join("；", messages);
-        if (text.length() > 800) text = text.substring(0, 800) + "…";
-        return PlanCheckItemVO.builder().code("PRINT_RESOURCE").label("刀模/网版/油墨/菲林")
-                .passed(false).message(text + "；仅提醒，不阻断").build();
+        PlanCheckItemVO warning;
+        if (messages.isEmpty()) {
+            warning = PlanCheckItemVO.builder().code("PRINT_RESOURCE").label("刀模/网版/油墨/菲林")
+                    .passed(true).message("刀模/网版/油墨/菲林未发现预警").build();
+        } else {
+            String text = String.join("；", messages);
+            if (text.length() > 800) text = text.substring(0, 800) + "…";
+            warning = PlanCheckItemVO.builder().code("PRINT_RESOURCE").label("刀模/网版/油墨/菲林")
+                    .passed(false).message(text + "；仅提醒，不阻断").build();
+        }
+        return new SubmitPrintResources(warning, resourcesVerified, resourceChecks,
+                resourceWarnings, ink, unverifiedCodes);
     }
 
     private static String printGapMessage(Map<?, ?> gap) {
@@ -1295,6 +1362,10 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                                             List<String> errors, List<String> needProduceProducts,
                                             List<String> shortageMaterials, List<String> shortageSemis,
                                             int shortageCount, int semiRowCount, int noBomCount) {}
+
+    private record SubmitPrintResources(PlanCheckItemVO warning, boolean resourcesVerified,
+                                        List<Map<String, Object>> resourceChecks, List<String> resourceWarnings,
+                                        Map<String, Object> ink, Set<String> unverifiedCodes) {}
 
     @Override
     @Transactional(rollbackFor = Exception.class)

@@ -1,6 +1,7 @@
 import request from '@/utils/request'
 import type { PageResult, R } from '@/types'
 import type { SalesDeliveryCreateDTO } from '@/api/sales/delivery'
+import type { PlanConvertInkRow } from '@/types/production/order'
 
 export interface PlanVersionIssue {
   kind: string
@@ -46,6 +47,20 @@ export interface ProductionSubmitPrecheck {
   blockers: ProductionSubmitCheckItem[]
   warnings: ProductionSubmitCheckItem[]
   issues: PlanVersionIssue[]
+  unverifiedCodes?: string[]
+  resourcesVerified?: boolean
+  resourceChecks?: {
+    resourceType: string
+    resourceName: string
+    processName?: string
+    gap: number
+    reason?: string
+    coveredByScreen?: boolean
+    productCode?: string
+    productName?: string
+  }[]
+  resourceWarnings?: string[]
+  ink?: { verified: boolean; required?: boolean; message?: string; rows: PlanConvertInkRow[] }
   kitPreview?: Record<string, any> | null
   stockPreview?: Record<string, any> | null
   materialPreview?: Record<string, any> | null

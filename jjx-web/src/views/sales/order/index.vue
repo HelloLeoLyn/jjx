@@ -319,6 +319,13 @@
       @success="handleSendSuccess"
     />
 
+    <!-- 提交生产（dev-20261217-021 返修）：列表行操作打开结构化检查弹窗，不再用 MessageBox 拼接预警 -->
+    <SubmitProductionDialog
+      v-model:visible="submitProductionVisible"
+      :order-id="submitProductionOrderId"
+      @submitted="handleSubmitProductionSuccess"
+    />
+
     <!-- 验证对话框 -->
     <ValidationDialog
       v-model="validationDialogVisible"
@@ -368,6 +375,7 @@ import {
 import ValidationDialog from './components/ValidationDialog.vue'
 import CustomerReceiptDialog from './components/CustomerReceiptDialog.vue'
 import SendConfirmationDialog from './components/SendConfirmationDialog.vue'
+import SubmitProductionDialog from './components/SubmitProductionDialog.vue'
 import {
   confirmationDocumentApi,
   type ConfirmationDocumentSendStatus,
@@ -623,6 +631,8 @@ const receiptOrderId = ref(0)
 const sendDialogVisible = ref(false)
 const sendOrderId = ref(0)
 const sendOrderNo = ref('')
+const submitProductionVisible = ref(false)
+const submitProductionOrderId = ref<number | null>(null)
 // 表格数据
 const orderList = ref<any[]>([])
 
@@ -858,81 +868,15 @@ const handleSendSuccess = async () => {
   await getList()
 }
 
-// 提交生产（dev-20261217-021）：回签后列表行操作；后端只做销售交接并自动生成计划，不预占库存。
-const handleSubmitProduction = async (row: any) => {
+// 提交生产（dev-20261217-021 返修）：回签后列表行操作打开结构化检查弹窗；提交动作由弹窗单次触发。
+const handleSubmitProduction = (row: any) => {
   if (!row?.orderId) return
-  try {
-    const preResponse: any = await orderStatusApi.precheckSubmitProduction(row.orderId)
-    const precheck = preResponse?.data
-    if (!precheck) {
-      ElMessage.error('提交生产前检查失败：接口未返回检查结果')
-      return
-    }
-    if (precheck.blocked) {
-      const blockers = (precheck.blockers || [])
-        .filter((item: any) => !item.passed)
-        .map((item: any) => `${item.label}：${item.message}`)
-        .join('；')
-      ElMessage.error(blockers || '当前订单不满足提交生产条件')
-      return
-    }
-    const warningRows = (precheck.warnings || []).filter(
-      (item: any) => !item.passed || item.requiresConfirmation,
-    )
-    const warningText = warningRows.length
-      ? warningRows.map((item: any) => `${item.label}：${item.message}`).join('\n')
-      : '资源与规范资料未发现需提醒项'
-    try {
-      await ElMessageBox.confirm(
-        `${warningText}\n\n提交生产将自动为每个产品生成生产计划（不预占库存、不固定最终生产数量），是否继续？`,
-        '提交生产',
-        { confirmButtonText: '提交生产', cancelButtonText: '取消', type: 'warning' },
-      )
-    } catch {
-      return
-    }
-    let confirmVersion = false
-    if (precheck.requiresConfirmation) {
-      const issueText =
-        (precheck.issues || [])
-          .filter((issue: any) => issue.kind !== 'NO_PUBLISHED')
-          .map((issue: any) => issue.message)
-          .join('\n') || '规范版本需二次确认'
-      try {
-        await ElMessageBox.confirm(
-          `${issueText}\n\n确认按最新已发布版本排产并继续提交生产？`,
-          '规范版本二次确认',
-          { confirmButtonText: '确认并提交', cancelButtonText: '取消', type: 'warning' },
-        )
-      } catch {
-        return
-      }
-      confirmVersion = true
-    }
-    const response: any = await orderStatusApi.submitProduction(row.orderId, confirmVersion)
-    const result = response?.data
-    ElMessage.success(
-      result?.alreadySubmitted
-        ? '该订单已提交生产，已存在生产计划，未重复生成'
-        : `提交生产成功，已生成生产计划 ${result?.planCount ?? 0} 张`,
-    )
-    const resultWarnings = (result?.warnings || [])
-      .filter((item: any) => !item.passed || item.requiresConfirmation)
-      .map((item: any) => `${item.label}：${item.message}`)
-      .join('\n')
-    if (resultWarnings) {
-      await ElMessageBox.alert(resultWarnings, '提交生产预警（已留存）', {
-        confirmButtonText: '知道了',
-        type: 'warning',
-      }).catch(() => {})
-    }
-    await getList()
-  } catch (error: any) {
-    if (error !== 'cancel' && error !== 'close') {
-      console.error('提交生产失败', error)
-      ElMessage.error(error?.msg || error?.message || '提交生产失败')
-    }
-  }
+  submitProductionOrderId.value = Number(row.orderId)
+  submitProductionVisible.value = true
+}
+
+const handleSubmitProductionSuccess = async () => {
+  await getList()
 }
 
 // 客户回签（仅列表行操作入口；确认书未发送时不可用）

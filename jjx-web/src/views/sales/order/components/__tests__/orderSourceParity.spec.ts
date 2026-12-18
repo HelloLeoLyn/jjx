@@ -530,14 +530,15 @@ describe('销售订单来源链路与 traceId 归属', () => {
     ).toBe(false)
   })
 
-  it('提交生产先调用预检后提交，并刷新列表', async () => {
+  it('提交生产行操作打开结构化弹窗而不是 MessageBox 拼接预警', async () => {
     const w = mount(SalesOrderPage, {
       attachTo: document.body,
       global: { directives: { loading: () => {}, hasPermi: () => {} } },
     })
     wrappers.push(w)
     await flushPromises()
-    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any)
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm')
+    const alertSpy = vi.spyOn(ElMessageBox, 'alert')
     const action = w.findComponent({ name: 'TableActionColumn' })
     action.vm.$emit('action', 'submitProduction', {
       orderId: 9,
@@ -545,10 +546,15 @@ describe('销售订单来源链路与 traceId 归属', () => {
       orderStatus: SalesOrderStatusEnum.CONFIRMED.value,
     })
     await flushPromises()
+    await nextTick()
     expect(orderStatusApi.precheckSubmitProduction).toHaveBeenCalledWith(9)
-    expect(confirmSpy).toHaveBeenCalled()
-    expect(orderStatusApi.submitProduction).toHaveBeenCalledWith(9, false)
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(alertSpy).not.toHaveBeenCalled()
+    expect(orderStatusApi.submitProduction).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('提交条件')
+    expect(document.body.textContent).toContain('材料准备')
     confirmSpy.mockRestore()
+    alertSpy.mockRestore()
   })
 
   it('提交生产预检存在阻断项时不提交', async () => {
@@ -578,7 +584,9 @@ describe('销售订单来源链路与 traceId 归属', () => {
       orderStatus: SalesOrderStatusEnum.CONFIRMED.value,
     })
     await flushPromises()
+    await nextTick()
     expect(orderStatusApi.precheckSubmitProduction).toHaveBeenCalledWith(9)
+    expect(document.body.textContent).toContain('暂不能提交')
     expect(orderStatusApi.submitProduction).not.toHaveBeenCalled()
   })
 

@@ -1,12 +1,12 @@
 <template>
   <section class="conversion-checks" aria-label="转工单检查">
     <header class="checks-heading">
-      <div><strong>下达检查</strong><span>资源提醒不阻断转工单</span></div>
+      <div><strong>{{ title }}</strong><span>{{ subtitle }}</span></div>
       <el-tag
         :type="loading || !data ? 'info' : data.blocked ? 'danger' : 'success'"
         effect="light"
       >
-        {{ loading ? '检查中' : !data ? '未核验' : data.blocked ? '暂不能下达' : '可以转工单' }}
+        {{ loading ? '检查中' : !data ? '未核验' : data.blocked ? blockedText : successText }}
       </el-tag>
     </header>
     <div v-if="error" class="check-error" role="alert">{{ error }}</div>
@@ -16,7 +16,7 @@
     <template v-if="data">
       <section class="check-group">
         <h4>
-          下达条件
+          {{ conditionsTitle }}
           <small
             >{{ conditions.filter((row) => row.passed).length }} /
             {{ conditions.length }} 项通过</small
@@ -31,13 +31,15 @@
           >
             <span class="check-dot" :class="item.passed ? 'dot-ok' : 'dot-danger'" />
             <span>{{ item.label }}</span
-            ><b>{{ item.passed ? '通过' : '需处理' }}</b>
-            <p v-if="!item.passed">{{ item.message }}</p>
+            ><b :class="{ 'condition-confirm': item.requiresConfirmation }">{{
+              item.requiresConfirmation ? '需确认' : item.passed ? '通过' : '需处理'
+            }}</b>
+            <p v-if="!item.passed || item.requiresConfirmation">{{ item.message }}</p>
           </div>
         </div>
       </section>
       <section class="check-group">
-        <h4>材料准备 <small>缺口供备料安排参考</small></h4>
+        <h4>{{ materialsTitle }} <small>缺口供备料安排参考</small></h4>
         <div v-for="item in materials" :key="item.code" class="preparation-row">
           <span class="preparation-label">{{ item.label }}</span>
           <el-tag
@@ -93,7 +95,8 @@
             <details v-if="group.rows.length">
               <summary>查看 {{ group.rows.length }} 项</summary>
               <p v-for="(row, index) in group.rows" :key="index">
-                {{ row.resourceName }}<span v-if="row.processName"> · {{ row.processName }}</span
+                {{ row.productCode ? `${row.productCode} · ` : '' }}{{ row.resourceName
+                }}<span v-if="row.processName"> · {{ row.processName }}</span
                 >：{{
                   row.reason ||
                   (row.coveredByScreen
@@ -125,28 +128,30 @@
             <small v-else>按关联档案检查，不将未关联视为必须补刀模</small>
           </div>
         </div>
-        <div class="ink-heading">
-          <b>油墨准备</b><span>需求克数待人工确认；预检不预占、不扣量</span>
-        </div>
-        <p v-if="!data.ink?.verified" class="unchecked">
-          {{ data.ink?.message || '油墨需求未核验，请重试' }}
-        </p>
-        <p v-else-if="!data.ink.required" class="no-ink">本方案无需油墨</p>
-        <el-table v-else :data="data.ink.rows" size="small" class="ink-check-table">
-          <el-table-column prop="colorNo" label="冻结色号" min-width="130" />
-          <el-table-column label="需求(g)" width="96"
-            ><template #default>待填写</template></el-table-column
-          >
-          <el-table-column prop="reservedGrams" label="已预占(g)" width="105" align="right" />
-          <el-table-column prop="availableGrams" label="可用(g)" width="105" align="right" />
-          <el-table-column label="准备情况" min-width="175"
-            ><template #default="{ row }"
-              ><el-tag size="small" :type="row.availableGrams > 0 ? 'info' : 'warning'">{{
-                row.availableGrams > 0 ? '有可用墨，数量待确认' : '缺可用油墨'
-              }}</el-tag></template
-            ></el-table-column
-          >
-        </el-table>
+        <template v-if="showInk">
+          <div class="ink-heading">
+            <b>{{ inkTitle }}</b><span>需求克数待人工确认；预检不预占、不扣量</span>
+          </div>
+          <p v-if="!data.ink?.verified" class="unchecked">
+            {{ data.ink?.message || '油墨需求未核验，请重试' }}
+          </p>
+          <p v-else-if="!data.ink.required" class="no-ink">本方案无需油墨</p>
+          <el-table v-else :data="data.ink.rows" size="small" class="ink-check-table">
+            <el-table-column prop="colorNo" label="冻结色号" min-width="130" />
+            <el-table-column label="需求(g)" width="96"
+              ><template #default>待填写</template></el-table-column
+            >
+            <el-table-column prop="reservedGrams" label="已预占(g)" width="105" align="right" />
+            <el-table-column prop="availableGrams" label="可用(g)" width="105" align="right" />
+            <el-table-column label="准备情况" min-width="175"
+              ><template #default="{ row }"
+                ><el-tag size="small" :type="row.availableGrams > 0 ? 'info' : 'warning'">{{
+                  row.availableGrams > 0 ? '有可用墨，数量待确认' : '缺可用油墨'
+                }}</el-tag></template
+              ></el-table-column
+            >
+          </el-table>
+        </template>
       </section>
     </template>
   </section>
@@ -154,11 +159,28 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { PlanConvertCheckItem, PlanConvertPrecheck } from '@/types/production/order'
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   data?: PlanConvertPrecheck | null
   loading?: boolean
   error?: string
-}>()
+  title?: string
+  subtitle?: string
+  successText?: string
+  blockedText?: string
+  conditionsTitle?: string
+  materialsTitle?: string
+  inkTitle?: string
+  showInk?: boolean
+}>(), {
+  title: '下达检查',
+  subtitle: '资源提醒不阻断转工单',
+  successText: '可以转工单',
+  blockedText: '暂不能下达',
+  conditionsTitle: '下达条件',
+  materialsTitle: '材料准备',
+  inkTitle: '油墨准备',
+  showInk: true,
+})
 const conditions = computed(() =>
   [...(props.data?.blockers || [])].sort((a, b) => Number(a.passed) - Number(b.passed))
 )
@@ -171,13 +193,16 @@ const materialCodes = [
 ]
 const labels = ['BOM / 工艺路线', '成品', '半成品', '原料', '本单齐套']
 const materials = computed(() =>
-  materialCodes.map((code, index) => ({
-    code,
-    label: labels[index],
-    passed: false,
-    message: '',
-    ...props.data?.warnings?.find((item) => item.code === code),
-  }))
+  materialCodes.map((code, index) => {
+    const warning = props.data?.warnings?.find((item) => item.code === code)
+    return {
+      code,
+      label: labels[index],
+      passed: warning?.passed ?? false,
+      message: warning?.message ?? '',
+      requiresConfirmation: warning?.requiresConfirmation,
+    }
+  })
 )
 const isUnknown = (item: PlanConvertCheckItem) =>
   !item.message || props.data?.unverifiedCodes?.includes(item.code)
@@ -254,6 +279,9 @@ h4 small {
 }
 .condition.blocked b {
   color: var(--el-color-danger);
+}
+.condition b.condition-confirm {
+  color: var(--el-color-warning);
 }
 .condition p {
   flex-basis: 100%;
