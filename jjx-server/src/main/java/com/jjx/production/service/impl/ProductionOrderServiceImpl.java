@@ -1455,7 +1455,7 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
                     }
                     warnings.add(item("SEMI_AVAILABILITY", "半成品可用性",
                             semiGap.compareTo(BigDecimal.ZERO) <= 0,
-                            semiGap.compareTo(BigDecimal.ZERO) <= 0 ? "半成品可用性满足（按项目集合组合覆盖成品）"
+                            semiGap.compareTo(BigDecimal.ZERO) <= 0 ? "半成品可用性满足（按项目材料逐项抵扣）"
                                     : "半成品缺口：" + String.join("、", semiCodes) + "（仅提醒，不阻断；已覆盖部分不展开下层原料）"));
                     List<String> shortage = new ArrayList<>();
                     if (summary.getLines() != null) {

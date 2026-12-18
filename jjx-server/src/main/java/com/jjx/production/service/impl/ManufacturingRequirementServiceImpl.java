@@ -10,6 +10,7 @@ import com.jjx.production.domain.vo.ProductRequirementVO;
 import com.jjx.production.domain.vo.RequirementNodeVO;
 import com.jjx.production.domain.vo.RequirementSummaryVO;
 import com.jjx.production.domain.vo.SemiCoverageRowVO;
+import com.jjx.production.domain.vo.SemiProjectCoverageVO;
 import com.jjx.production.domain.vo.RequirementSupplyVO;
 import com.jjx.production.enums.ManufacturingRequirementEnums.SupplyType;
 import com.jjx.production.mapper.ManufacturingSupplySnapshotMapper.SemiMaterialRow;
@@ -144,38 +145,30 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
         Map<Long, Integer> nodeLevels = new HashMap<>();
         long[] sequence = {0L};
         ExactQuantity requested = productionDemand;
-        // 半成品 = 机种 + 项目集合（BOM 所需项目的子集）；多个半成品可按项目集合组合覆盖一台成品，
-        // 必须覆盖全部所需项目才抵扣 1 台；成品 → 半成品 → 物料；已覆盖部分不再展开下层原料，避免双算。
+        // 半成品 = 机种 + 项目集合（BOM 所需项目的子集）。半成品按项目逐项抵扣材料，不要求凑齐整套；
+        // 各项目用自己的剩余数量展开下层BOM，某个项目覆盖为0不影响其他项目。
+        Map<Long, String> projectNames = requiredProjectNames(graph, root);
         SemiCoverage semiCoverage = coverSemiFinished(product.getProductId(), product.getProductCode(),
-                requiredProjects(graph, root), requested, request.getWarehouseId(), demandDate,
+                projectNames, requested, request.getWarehouseId(), demandDate,
                 request.getSemiConsume());
         summary.setSemiDemandQuantity(bd(requested));
         summary.setSemiCoveredQuantity(semiCoverage.coveredDecimal());
         summary.setSemiCoverage(semiCoverage.rows());
-        ExactQuantity expandRequested = requested;
-        if (semiCoverage.covered().isPositive()) {
-            expandRequested = requested.subtract(semiCoverage.covered());
-            if (expandRequested.isNegative()) {
-                expandRequested = ExactQuantity.ZERO;
-            }
-            summary.getWarnings().add("半成品（机种+项目集合）库存组合覆盖成品 " + semiCoverage.coveredDecimal().toPlainString()
-                    + "（按项目集合组合覆盖成品），剩余 " + expandRequested.approximateText()
-                    + " 展开下层BOM；已抵扣部分不重复展开原料");
+        summary.setSemiProjectCoverage(semiCoverage.projects());
+        if (!semiCoverage.rows().isEmpty()) {
+            summary.getWarnings().add("半成品按项目材料逐项抵扣（不要求凑齐整套），各项目剩余数量分别展开下层BOM；已抵扣材料不重复展开原料");
         }
         String rootSourcePath = productPath + " 总需求 " + demand.exactText()
                 + "，成品现货抵扣 " + productStock.exactText() + "，新增生产 " + requested.exactText()
-                + (semiCoverage.covered().isPositive()
-                    ? "，半成品组合覆盖 " + semiCoverage.coveredDecimal().toPlainString()
-                        + "，展开需求 " + expandRequested.approximateText()
-                    : "")
-                + " -> BOM[" + bomLabel(root) + "]";
+                + "，半成品按项目材料抵扣 -> BOM[" + bomLabel(root) + "]";
         RequirementNodeVO rootNode = createNode(1L, List.of(), 0, root, "PRODUCT",
                 product.getProductId(), product.getProductCode(), product.getProductName(), product.getUnit(),
-                expandRequested, "ROOT", List.of(rootSourcePath));
+                requested, "ROOT", List.of(rootSourcePath));
         nodes.add(rootNode);
         nodeLevels.put(rootNode.getNodeId(), 0);
 
-        expandBom(root, expandRequested, rootNode, List.of(rootSourcePath), sequence, states, graph, demandDate);
+        expandBom(root, requested, rootNode, List.of(rootSourcePath), sequence, states, graph, demandDate,
+                semiCoverage.projectRemaining());
         markBomProcessed(root.getBomId(), graph, pendingParents, states, sequence);
 
         PriorityQueue<ReadyMaterial> ready = new PriorityQueue<>(Comparator
@@ -236,7 +229,7 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
                             expandQty, "MAKE_GAP", sourcePaths);
                     nodes.add(node);
                     nodeLevels.put(node.getNodeId(), level);
-                    expandBom(producer, expandQty, node, sourcePaths, sequence, states, graph, demandDate);
+                    expandBom(producer, expandQty, node, sourcePaths, sequence, states, graph, demandDate, null);
                 }
                 markBomProcessed(producerBomId, graph, pendingParents, states, sequence);
                 enqueueZeroParentMaterials(pendingParents, states, ready);
@@ -290,10 +283,15 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
     private static final class SemiCoverage {
         private final ExactQuantity covered;
         private final List<SemiCoverageRowVO> rows;
+        private final List<SemiProjectCoverageVO> projects;
+        private final Map<Long, ExactQuantity> projectRemaining;
 
-        private SemiCoverage(ExactQuantity covered, List<SemiCoverageRowVO> rows) {
+        private SemiCoverage(ExactQuantity covered, List<SemiCoverageRowVO> rows,
+                             List<SemiProjectCoverageVO> projects, Map<Long, ExactQuantity> projectRemaining) {
             this.covered = covered == null ? ExactQuantity.ZERO : covered;
             this.rows = rows == null ? List.of() : rows;
+            this.projects = projects == null ? List.of() : projects;
+            this.projectRemaining = projectRemaining == null ? Map.of() : projectRemaining;
         }
 
         ExactQuantity covered() {
@@ -306,6 +304,14 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
 
         List<SemiCoverageRowVO> rows() {
             return rows;
+        }
+
+        List<SemiProjectCoverageVO> projects() {
+            return projects;
+        }
+
+        Map<Long, ExactQuantity> projectRemaining() {
+            return projectRemaining;
         }
     }
 
@@ -337,22 +343,32 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
         return rows;
     }
 
-    private static Set<Long> requiredProjects(Graph graph, ManufacturingDemandSnapshot root) {
-        Set<Long> ids = new LinkedHashSet<>();
+    private static Map<Long, String> requiredProjectNames(Graph graph, ManufacturingDemandSnapshot root) {
+        Map<Long, String> names = new LinkedHashMap<>();
         for (ManufacturingDemandSnapshot.Line line : graph.lines.getOrDefault(root.getBomId(), List.of())) {
             if (line.getProcessId() != null) {
-                ids.add(line.getProcessId());
+                names.putIfAbsent(line.getProcessId(), line.getProcessName());
             }
         }
-        return ids;
+        return names;
     }
 
-    private SemiCoverage coverSemiFinished(Long productId, String productCode, Set<Long> required,
+    private SemiCoverage coverSemiFinished(Long productId, String productCode, Map<Long, String> projectNames,
                                            ExactQuantity demand, Long warehouseId, LocalDate demandDate,
                                            Map<Long, BigDecimal> limits) {
-        if (required == null || required.isEmpty() || demand == null || !demand.isPositive()) {
-            return new SemiCoverage(ExactQuantity.ZERO, List.of());
+        ExactQuantity baseDemand = demand == null ? ExactQuantity.ZERO : demand;
+        if (projectNames == null || projectNames.isEmpty()) {
+            return new SemiCoverage(ExactQuantity.ZERO, List.of(), List.of(), Map.of());
         }
+        Map<Long, ExactQuantity> remainingByProject = new LinkedHashMap<>();
+        for (Long projectId : projectNames.keySet()) {
+            remainingByProject.put(projectId, maxExact(baseDemand, ExactQuantity.ZERO));
+        }
+        if (!baseDemand.isPositive()) {
+            return new SemiCoverage(ExactQuantity.ZERO, List.of(),
+                    projectRows(projectNames, baseDemand, remainingByProject), Map.copyOf(remainingByProject));
+        }
+        Set<Long> required = projectNames.keySet();
         List<SemiStockRow> candidates = new ArrayList<>();
         for (SemiStockRow stock : semiStocks(productId, productCode, warehouseId, demandDate)) {
             if (stock.projectIds().isEmpty() || !required.containsAll(stock.projectIds())) {
@@ -360,7 +376,7 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
             }
             candidates.add(stock);
         }
-        // 整组（项目数 = 所需项目数）优先，其次较大组合，再单项目；同组按编码稳定排序
+        // 整组优先，其次较大组合，再单项目；同组按编码稳定排序
         candidates.sort(Comparator.comparingInt((SemiStockRow s) -> s.projectIds().size()).reversed()
                 .thenComparing(SemiStockRow::materialCode));
 
@@ -394,29 +410,34 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
             }
         }
 
-        ExactQuantity remainingDemand = demand;
-        ExactQuantity covered = ExactQuantity.ZERO;
-        while (remainingDemand.isPositive()) {
-            List<SemiStockRow> pattern = buildSemiPattern(required, candidates, stock);
-            if (pattern.isEmpty()) {
-                break;
-            }
-            ExactQuantity batch = remainingDemand;
-            for (SemiStockRow row : pattern) {
-                batch = minExact(batch, stock.getOrDefault(row.materialId(), ExactQuantity.ZERO));
+        // 按项目材料逐项抵扣：一个半成品消耗一件就同时抵扣它包含的每个项目一件；
+        // 不要求凑齐BOM全部项目，某个项目没有半成品也不会影响其他项目。
+        for (SemiStockRow row : candidates) {
+            ExactQuantity batch = stock.getOrDefault(row.materialId(), ExactQuantity.ZERO);
+            for (Long projectId : row.projectIds()) {
+                batch = minExact(batch, remainingByProject.getOrDefault(projectId, ExactQuantity.ZERO));
+                if (!batch.isPositive()) {
+                    break;
+                }
             }
             if (!batch.isPositive()) {
-                break;
+                continue;
             }
-            for (SemiStockRow row : pattern) {
-                Long materialId = row.materialId();
-                stock.put(materialId, stock.getOrDefault(materialId, ExactQuantity.ZERO).subtract(batch));
-                consumed.merge(materialId, batch, ExactQuantity::add);
+            for (Long projectId : row.projectIds()) {
+                remainingByProject.put(projectId,
+                        remainingByProject.getOrDefault(projectId, ExactQuantity.ZERO).subtract(batch));
             }
-            remainingDemand = remainingDemand.subtract(batch);
-            covered = covered.add(batch);
+            consumed.merge(row.materialId(), batch, ExactQuantity::add);
         }
 
+        ExactQuantity maxRemaining = ExactQuantity.ZERO;
+        for (ExactQuantity remaining : remainingByProject.values()) {
+            if (remaining.compareTo(maxRemaining) > 0) {
+                maxRemaining = remaining;
+            }
+        }
+        // 旧汇总字段只保留“各项目覆盖台数的最小值”，兼容旧提示；页面和物料展开不再使用。
+        ExactQuantity covered = maxExact(baseDemand.subtract(maxRemaining), ExactQuantity.ZERO);
         List<SemiCoverageRowVO> rows = new ArrayList<>();
         for (SemiStockRow row : candidates) {
             SemiCoverageRowVO vo = new SemiCoverageRowVO();
@@ -427,73 +448,45 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
             vo.setProjectIds(row.projectIds());
             vo.setProjectCodes(row.projectCodes());
             vo.setProjectNames(row.projectNames());
-            vo.setDemandQty(bd(demand));
+            vo.setDemandQty(bd(baseDemand));
             vo.setStockAvailable(row.available());
             vo.setAllocatedQty(consumed.getOrDefault(row.materialId(), ExactQuantity.ZERO).approximate());
-            // 组合抵扣后的整体剩余；每行不再表达“本行单独抵扣后剩余”，避免多件组合时重复累计。
-            vo.setGapQty(bd(remainingDemand));
+            vo.setGapQty(bd(maxExact(baseDemand.subtract(covered), ExactQuantity.ZERO)));
             vo.setKind(row.projectIds().size() == required.size() ? "FULL"
                     : (row.projectIds().size() > 1 ? "COMBO" : "SINGLE"));
             vo.setSupplies(row.supplies());
             rows.add(vo);
         }
-        return new SemiCoverage(covered, rows);
+        return new SemiCoverage(covered, rows, projectRows(projectNames, baseDemand, remainingByProject),
+                Map.copyOf(remainingByProject));
     }
 
-    /** 为一件成品挑选一个完整项目覆盖组合：优先覆盖更多未满足项目，其次减少已覆盖项目重叠，再优先库存多的组合。 */
-    private List<SemiStockRow> buildSemiPattern(Set<Long> required, List<SemiStockRow> candidates,
-                                                Map<Long, ExactQuantity> stock) {
-        Set<Long> uncovered = new LinkedHashSet<>(required);
-        Set<Long> selected = new LinkedHashSet<>();
-        List<SemiStockRow> pattern = new ArrayList<>();
-        while (!uncovered.isEmpty()) {
-            SemiStockRow best = null;
-            int bestNewCover = 0;
-            int bestWaste = Integer.MAX_VALUE;
-            ExactQuantity bestStock = ExactQuantity.ZERO;
-            for (SemiStockRow candidate : candidates) {
-                Long materialId = candidate.materialId();
-                if (selected.contains(materialId)) {
-                    continue;
-                }
-                ExactQuantity available = stock.getOrDefault(materialId, ExactQuantity.ZERO);
-                if (!available.isPositive()) {
-                    continue;
-                }
-                int newCover = 0;
-                for (Long projectId : candidate.projectIds()) {
-                    if (uncovered.contains(projectId)) {
-                        newCover++;
-                    }
-                }
-                if (newCover == 0) {
-                    continue;
-                }
-                int waste = candidate.projectIds().size() - newCover;
-                boolean better = best == null
-                        || newCover > bestNewCover
-                        || (newCover == bestNewCover && waste < bestWaste)
-                        || (newCover == bestNewCover && waste == bestWaste
-                            && available.compareTo(bestStock) > 0);
-                if (better) {
-                    best = candidate;
-                    bestNewCover = newCover;
-                    bestWaste = waste;
-                    bestStock = available;
-                }
+    private List<SemiProjectCoverageVO> projectRows(Map<Long, String> projectNames, ExactQuantity demand,
+                                                    Map<Long, ExactQuantity> remainingByProject) {
+        List<SemiProjectCoverageVO> projects = new ArrayList<>();
+        for (Map.Entry<Long, String> entry : projectNames.entrySet()) {
+            ExactQuantity remaining = remainingByProject.getOrDefault(entry.getKey(), ExactQuantity.ZERO);
+            if (remaining.isNegative()) {
+                remaining = ExactQuantity.ZERO;
             }
-            if (best == null) {
-                return List.of();
-            }
-            pattern.add(best);
-            selected.add(best.materialId());
-            uncovered.removeAll(best.projectIds());
+            ExactQuantity covered = maxExact(demand.subtract(remaining), ExactQuantity.ZERO);
+            SemiProjectCoverageVO project = new SemiProjectCoverageVO();
+            project.setProjectId(entry.getKey());
+            project.setProjectName(entry.getValue());
+            project.setDemandQty(bd(maxExact(demand, ExactQuantity.ZERO)));
+            project.setSemiCoveredQty(bd(covered));
+            project.setRemainingQty(bd(remaining));
+            projects.add(project);
         }
-        return pattern;
+        return projects;
     }
 
     private static ExactQuantity minExact(ExactQuantity left, ExactQuantity right) {
         return left.compareTo(right) <= 0 ? left : right;
+    }
+
+    private static ExactQuantity maxExact(ExactQuantity left, ExactQuantity right) {
+        return left.compareTo(right) >= 0 ? left : right;
     }
 
     /** 读取机种下 SEMI 分类、编码形如 SFG-&lt;机种号&gt;-&lt;项目码…&gt; 的半成品档案及其可用库存。 */
@@ -805,10 +798,16 @@ public class ManufacturingRequirementServiceImpl implements ManufacturingRequire
 
     private void expandBom(ManufacturingDemandSnapshot bom, ExactQuantity parentQty, RequirementNodeVO node,
                            List<String> sourcePaths, long[] sequence, Map<Long, MaterialState> states,
-                           Graph graph, LocalDate demandDate) {
+                           Graph graph, LocalDate demandDate, Map<Long, ExactQuantity> projectRemaining) {
         List<ManufacturingDemandSnapshot.Line> lines = graph.lines.getOrDefault(bom.getBomId(), List.of());
         for (ManufacturingDemandSnapshot.Line line : lines) {
-            ExactQuantity theoretical = parentQty.multiply(
+            // 根BOM按项目分别使用半成品抵扣后的剩余数量；子BOM仍按父项缺口正常展开。
+            ExactQuantity lineParentQty = parentQty;
+            if (projectRemaining != null && line.getProcessId() != null
+                    && projectRemaining.get(line.getProcessId()) != null) {
+                lineParentQty = projectRemaining.get(line.getProcessId());
+            }
+            ExactQuantity theoretical = lineParentQty.multiply(
                     com.jjx.production.domain.model.BomConsumptionCalculator.theoretical(
                             BigDecimal.ONE, line.getBaseQty(), line.getModuleQty(), line.getQuantity()));
             ExactQuantity lossApplied = com.jjx.production.domain.model.BomConsumptionCalculator.lossApplied(

@@ -7,7 +7,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 半成品（机种+项目集合）库存抵扣行：按项目集合组合覆盖成品。 */
+/** 半成品（机种+项目集合）库存消耗行：按项目材料逐项抵扣。 */
 @Data
 @Schema(description = "半成品（机种+项目集合）库存抵扣行")
 public class SemiCoverageRowVO {
@@ -28,9 +28,9 @@ public class SemiCoverageRowVO {
     @Schema(description = "需求基准（新增生产量）")
     private BigDecimal demandQty;
     private BigDecimal stockAvailable;
-    @Schema(description = "本次消耗的半成品数量（多个半成品可组合覆盖一台成品）")
+    @Schema(description = "本次消耗的半成品数量；每件同时抵扣其包含的每个项目")
     private BigDecimal allocatedQty;
-    @Schema(description = "本次组合覆盖后剩余需生产量（各行相同，供汇总使用）")
+    @Schema(description = "兼容旧汇总：各项目覆盖台数最小值对应的剩余；不用于物料净需求")
     private BigDecimal gapQty;
     /** 可核对的库存批次候选（预占时复用同一库存批次身份）。 */
     private List<com.jjx.production.domain.vo.RequirementSupplyVO> supplies = new ArrayList<>();

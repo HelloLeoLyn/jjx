@@ -125,44 +125,109 @@
             <div class="step-head">
               <span class="step-no">3</span>
               <div class="step-title">
-                <h4>机种 + 项目集合半成品组合覆盖</h4>
+                <h4>BOM物料半成品材料抵扣</h4>
                 <p>
-                  只允许 BOM 所需项目的严格子集；多个半成品可按项目集合组合覆盖一台成品，覆盖全部所需项目才抵扣 1 台；已覆盖部分不再展开下层原料。表中“本次消耗”为半成品件数。
+                  半成品按项目逐项抵扣材料，不要求凑齐整套；点击每行“半成品抵扣”数字可查看半成品组合和本次消耗数量。
                 </p>
               </div>
-              <div class="step-value">{{ fmt(plan.semiCoveredQuantity) }} <small>组合覆盖成品</small></div>
             </div>
-            <el-table :data="plan.semiCoverage" size="small" border max-height="260">
-              <el-table-column label="项目组合" min-width="150" show-overflow-tooltip>
-                <template #default="{ row }">{{ projectText(row) }}</template>
-              </el-table-column>
-              <el-table-column label="半成品" min-width="180" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.materialCode }} · {{ row.materialName }}</template>
-              </el-table-column>
-              <el-table-column label="库存" width="80" align="right">
-                <template #default="{ row }">{{ fmt(row.stockAvailable) }}</template>
-              </el-table-column>
-              <el-table-column label="建议消耗" width="90" align="right">
-                <template #default="{ row }">{{ fmt(row.allocatedQty) }}</template>
-              </el-table-column>
-              <el-table-column label="本次消耗" width="150">
+            <el-table
+              :data="deductionDisplayRows"
+              size="small"
+              border
+              row-key="_tableKey"
+              :span-method="deductionSpanMethod"
+              class="deduction-table"
+            >
+              <el-table-column label="物料" min-width="240">
                 <template #default="{ row }">
-                  <el-input-number
-                    v-model="semiConsumeInputs[String(row.materialId)]"
-                    :min="0"
-                    :max="Number(row.stockAvailable || 0)"
-                    :precision="4"
-                    :controls="false"
-                    size="small"
-                    style="width: 115px"
-                  />
+                  <div v-if="row._detail" class="semi-detail">
+                    <div class="semi-detail-summary">
+                      项目 {{ row.parent.projectName || '-' }}：项目覆盖
+                      {{ fmt(row.parent.semiCoveredQty) }}，当前行基数 {{ fmt(row.parent.baseQty) }}，材料抵扣
+                      {{ fmt(row.parent.semiDeductQty) }}
+                    </div>
+                    <el-table :data="row.detailRows" size="small" border>
+                      <el-table-column label="半成品组合" min-width="170">
+                        <template #default="{ row: detail }">{{ projectText(detail) }}</template>
+                      </el-table-column>
+                      <el-table-column label="半成品" min-width="240" show-overflow-tooltip>
+                        <template #default="{ row: detail }">
+                          {{ detail.materialCode }} · {{ detail.materialName }}
+                        </template>
+                      </el-table-column>
+                      <el-table-column label="本次消耗数量" width="120" align="right">
+                        <template #default="{ row: detail }">{{ fmt(detail.allocatedQty) }}</template>
+                      </el-table-column>
+                    </el-table>
+                    <div v-if="!row.detailRows.length" class="muted-line">该项目没有半成品抵扣</div>
+                  </div>
+                  <template v-else>
+                    <div>{{ row.materialCode || '-' }}</div>
+                    <small>{{ row.materialName }}</small>
+                  </template>
                 </template>
               </el-table-column>
+              <el-table-column label="产品规格数量" width="120" align="right">
+                <template #default="{ row }">{{ row._detail ? '' : fmt(row.productSpecQty) }}</template>
+              </el-table-column>
+              <el-table-column label="半成品抵扣（材料）" width="150" align="right">
+                <template #default="{ row }">
+                  <template v-if="row._detail">{{ '' }}</template>
+                  <el-button
+                    v-else-if="Number(row.semiDeductQty) > 0"
+                    link
+                    type="primary"
+                    @click="toggleDeduction(row)"
+                  >
+                    {{ fmt(row.semiDeductQty) }}
+                  </el-button>
+                  <span v-else>{{ fmt(row.semiDeductQty) }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="抵扣后数量" width="120" align="right">
+                <template #default="{ row }">{{ row._detail ? '' : fmt(row.afterSemiQty) }}</template>
+              </el-table-column>
+              <el-table-column label="需求数量" width="110" align="right">
+                <template #default="{ row }">
+                  {{ row._detail ? '' : fmt(row.requirementQty) }}
+                </template>
+              </el-table-column>
+              <el-table-column label="整数需求数量" width="120" align="right">
+                <template #default="{ row }">{{ row._detail ? '' : fmt(row.integerQty) }}</template>
+              </el-table-column>
             </el-table>
-            <div class="step-summary">
-              <span>半成品需求 {{ fmt(plan.semiDemandQuantity) }} − 当前方案组合覆盖成品 {{ fmt(plan.semiCoveredQuantity) }} =</span>
-              <b>最终还需生产 {{ fmt(finalRemaining) }} {{ plan.productUnit }}</b>
-            </div>
+            <el-collapse v-model="semiAdjustOpen" class="semi-adjust">
+              <el-collapse-item title="调整半成品" name="semi">
+                <el-table :data="plan.semiCoverage" size="small" border max-height="260">
+                  <el-table-column label="项目组合" min-width="150" show-overflow-tooltip>
+                    <template #default="{ row }">{{ projectText(row) }}</template>
+                  </el-table-column>
+                  <el-table-column label="半成品" min-width="180" show-overflow-tooltip>
+                    <template #default="{ row }">{{ row.materialCode }} · {{ row.materialName }}</template>
+                  </el-table-column>
+                  <el-table-column label="库存" width="80" align="right">
+                    <template #default="{ row }">{{ fmt(row.stockAvailable) }}</template>
+                  </el-table-column>
+                  <el-table-column label="建议消耗" width="90" align="right">
+                    <template #default="{ row }">{{ fmt(row.allocatedQty) }}</template>
+                  </el-table-column>
+                  <el-table-column label="本次消耗" width="150">
+                    <template #default="{ row }">
+                      <el-input-number
+                        v-model="semiConsumeInputs[String(row.materialId)]"
+                        :min="0"
+                        :max="Number(row.stockAvailable || 0)"
+                        :precision="4"
+                        :controls="false"
+                        size="small"
+                        style="width: 115px"
+                      />
+                    </template>
+                  </el-table-column>
+                </el-table>
+              </el-collapse-item>
+            </el-collapse>
           </div>
           <div class="chain-step">
             <div class="step-head">
@@ -170,7 +235,7 @@
               <div class="step-title">
                 <h4>物料 / 原料净需求</h4>
                 <p>
-                  按最终还需生产 {{ fmt(finalRemaining) }} {{ plan.productUnit }} 展开；制造父项库存不足的缺口继续由下层原料承接。
+                  按各项目半成品抵扣后的剩余量分别展开；制造父项库存不足的缺口继续由下层原料承接。
                 </p>
               </div>
               <div class="step-value">{{ materialLayerRows.length }} <small>项</small></div>
@@ -564,6 +629,8 @@ const sourceType = ref<'salesOrder' | 'workOrder'>('workOrder')
 const plan = ref<MaterialPlan | null>(null)
 const finishedConsumeInput = ref<number | undefined>(undefined)
 const semiConsumeInputs = reactive<Record<string, number>>({})
+const semiAdjustOpen = ref<string[]>([])
+const expandedDeductionKeys = ref<Record<string, boolean>>({})
 const reserveStock = ref(false)
 const savingPlan = ref(false)
 const recalculating = ref(false)
@@ -594,6 +661,77 @@ const materialLayerRows = computed(() =>
     gap: Number(line.gapQtyApprox || 0),
   }))
 )
+const materialDeductionRows = computed(() => {
+  const productionQty = Number(
+    plan.value?.semiDemandQuantity ?? plan.value?.finished?.productionQtyApprox ?? 0
+  )
+  const projects = new Map(
+    (plan.value?.semiProjectCoverage || []).map((item) => [Number(item.projectId), item])
+  )
+  return (plan.value?.materialRows || [])
+    .filter((row) => Number(row.level) === 1 && !row.substitute)
+    .map((row) => {
+      const projectId = row.processId == null ? undefined : Number(row.processId)
+      const project = projectId == null ? undefined : projects.get(projectId)
+      const remaining = project ? Number(project.remainingQty ?? productionQty) : productionQty
+      const base = Number(row.baseQty ?? 1) || 1
+      const demandQty = Number(row.demand ?? 0)
+      const key = `semi-${row.rowKey ?? row.bomItemId ?? row.materialId}`
+      return {
+        ...row,
+        _tableKey: key,
+        deductionKey: key,
+        projectId,
+        projectName: row.processName || project?.projectName || '',
+        baseQty: base,
+        semiCoveredQty: Number(project?.semiCoveredQty ?? 0),
+        remainingQty: remaining,
+        productSpecQty: productionQty * base,
+        semiDeductQty: Math.max(0, productionQty - remaining) * base,
+        afterSemiQty: Math.max(0, remaining) * base,
+        requirementQty: demandQty,
+        integerQty: Math.ceil(demandQty - 1e-9),
+      }
+    })
+})
+const deductionDisplayRows = computed(() => {
+  const rows: any[] = []
+  for (const row of materialDeductionRows.value) {
+    rows.push(row)
+    if (expandedDeductionKeys.value[row.deductionKey]) {
+      rows.push({
+        _detail: true,
+        _tableKey: `${row.deductionKey}:detail`,
+        parent: row,
+        detailRows: deductionDetailRows(row),
+      })
+    }
+  }
+  return rows
+})
+function deductionDetailRows(row: any) {
+  const projectId = Number(row.projectId)
+  return (plan.value?.semiCoverage || []).filter(
+    (item) =>
+      (item.projectIds || []).map(Number).includes(projectId) &&
+      Number(item.allocatedQty || 0) > 0
+  )
+}
+function toggleDeduction(row: any) {
+  const key = row.deductionKey
+  expandedDeductionKeys.value = {
+    ...expandedDeductionKeys.value,
+    [key]: !expandedDeductionKeys.value[key],
+  }
+}
+function deductionSpanMethod({ row, columnIndex }: any) {
+  if (row._detail) {
+    return columnIndex === 0
+      ? { rowspan: 1, colspan: 6 }
+      : { rowspan: 0, colspan: 0 }
+  }
+  return { rowspan: 1, colspan: 1 }
+}
 function projectText(row: any) {
   if (Array.isArray(row?.projectNames) && row.projectNames.length) return row.projectNames.join(' + ')
   if (Array.isArray(row?.projectCodes) && row.projectCodes.length) return row.projectCodes.join(' + ')
@@ -689,9 +827,6 @@ const baseDemand = computed(() =>
 const finishedRemaining = computed(() =>
   Number(plan.value?.semiDemandQuantity ?? plan.value?.finished?.productionQtyApprox ?? baseDemand.value)
 )
-const finalRemaining = computed(() =>
-  Number(plan.value?.remainingProductionQuantity ?? finishedRemaining.value)
-)
 const netGapCount = computed(() => materialLayerRows.value.filter((row) => row.gap > 1e-8).length)
 const gapCount = computed(() => demands.value.filter((d) => planned(d) < d.remaining - 1e-8).length)
 const shortageRows = computed(() => demands.value.flatMap((d) => {
@@ -723,6 +858,8 @@ function applyPlan(next: MaterialPlan) {
   sourceType.value = next.sourceType === 'salesOrder' ? 'salesOrder' : 'workOrder'
   finishedConsumeInput.value = Number(next.finishedConsume ?? next.finished?.allocatedStock ?? 0)
   for (const key of Object.keys(semiConsumeInputs)) delete semiConsumeInputs[key]
+  expandedDeductionKeys.value = {}
+  semiAdjustOpen.value = []
   for (const row of next.semiCoverage || [])
     semiConsumeInputs[String(row.materialId)] = Number(row.allocatedQty ?? 0)
   order.value = {
@@ -1901,5 +2038,16 @@ p {
     align-items: start;
     flex-direction: column;
   }
+}
+.semi-detail {
+  padding: 2px 0 6px;
+}
+.semi-detail-summary {
+  margin-bottom: 8px;
+  color: #6b7785;
+  font-size: 12px;
+}
+.semi-adjust {
+  margin-top: 12px;
 }
 </style>

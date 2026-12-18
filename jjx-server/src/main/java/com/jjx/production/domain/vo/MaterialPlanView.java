@@ -9,7 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** 工单用料计算三层方案：成品库存 -> 机种+项目集合半成品 -> 物料/原料。 */
+/** 工单用料计算三层方案：成品库存 -> 按项目抵扣半成品材料 -> 物料/原料。 */
 @Data
 public class MaterialPlanView {
     private String sourceType;
@@ -41,13 +41,16 @@ public class MaterialPlanView {
     private List<String> consumptionOrder = new ArrayList<>(List.of("FINISHED", "SEMI", "MATERIAL"));
     private BigDecimal requestedQuantity;
     private BigDecimal finishedConsume;
+    /** 兼容字段：历史整体剩余台数；页面物料净需求按项目分别展开。 */
     private BigDecimal remainingProductionQuantity;
 
     /** 成品库存层：需求、可用库存、建议消耗。 */
     private ProductRequirementVO finished;
-    /** 机种+项目组合半成品层：候选组合、建议抵扣、缺口。 */
+    /** 半成品库存消耗明细与按项目抵扣结果。 */
     private List<SemiCoverageRowVO> semiCoverage = new ArrayList<>();
+    private List<SemiProjectCoverageVO> semiProjectCoverage = new ArrayList<>();
     private BigDecimal semiDemandQuantity;
+    /** 兼容字段：各项目覆盖台数最小值；页面物料抵扣不再使用。 */
     private BigDecimal semiCoveredQuantity;
     private Map<Long, BigDecimal> semiConsume;
     /** 物料/原料层净需求汇总。 */

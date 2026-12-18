@@ -848,9 +848,9 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 : (semiOk
                     ? (requirement.semiRowCount() == 0
                         ? "本单无可抵扣的机种+项目集合半成品库存；剩余需求按制造需求快照展开"
-                        : "半成品可用性可满足（机种+项目集合库存已抵扣，按项目集合组合覆盖成品）")
+                        : "半成品可用性可满足（机种+项目集合库存已抵扣，按项目材料逐项抵扣）")
                     : "半成品不足（只提示、不阻断）：" + String.join("、", requirement.shortageSemis())
-                        + "；已抵扣部分不再展开原料");
+                        + "；已抵扣材料不再展开原料");
         warnings.add(PlanCheckItemVO.builder()
                 .code("SEMI_AVAILABILITY").label("半成品可用性").passed(semiOk).message(semiMessage).build());
 
@@ -967,9 +967,9 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
                 : (semiOk
                     ? (requirement.semiRowCount() == 0
                         ? "本单无可抵扣的机种+项目集合半成品库存；剩余需求按制造需求快照展开"
-                        : "半成品可用性可满足（机种+项目集合库存已抵扣，按项目集合组合覆盖成品）")
+                        : "半成品可用性可满足（机种+项目集合库存已抵扣，按项目材料逐项抵扣）")
                     : "半成品不足（只提示、不阻断）：" + String.join("、", requirement.shortageSemis())
-                        + "；已抵扣部分不再展开原料");
+                        + "；已抵扣材料不再展开原料");
         warnings.add(PlanCheckItemVO.builder()
                 .code("SEMI_AVAILABILITY").label("半成品可用性").passed(semiOk).message(semiMessage).build());
 
@@ -1073,7 +1073,7 @@ public class OrderStatusServiceImpl implements IOrderStatusService {
             }
 
             // dev-20261217-015 返工：半成品按机种+项目集合识别（不再按 SEMI 分类/make 行）；
-            // 组合半成品行由制造需求试算的 semiCoverage 直接给出；多行可组合覆盖成品，已覆盖部分从下层原料展开中扣除。
+            // 半成品消耗行由制造需求试算的 semiCoverage 直接给出；按项目材料抵扣，已抵扣材料从下层原料展开中扣除。
             List<SemiCoverageRowVO> semiCoverage = summary.getSemiCoverage();
             BigDecimal semiShortageQty = BigDecimal.ZERO;
             if (semiCoverage != null) {

@@ -102,6 +102,10 @@ public interface InventoryOutboundService extends IService<InventoryOutboundOrde
     java.util.List<java.util.Map<String, Object>> previewMaterialRows(Long bomId,
             java.math.BigDecimal outputQuantity, boolean includeMfg);
 
+    /** 按项目剩余量展开根BOM料件行：processId -> 该项目抵扣后的剩余台数。 */
+    java.util.List<java.util.Map<String, Object>> previewMaterialRows(Long bomId,
+            java.math.BigDecimal outputQuantity, boolean includeMfg, java.util.Map<Long, java.math.BigDecimal> projectRemaining);
+
     java.util.List<java.util.Map<String, Object>> previewPick(Long workOrderId,
                                                               java.math.BigDecimal supplementQuantity);
 

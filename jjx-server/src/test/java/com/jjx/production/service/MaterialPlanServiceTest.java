@@ -10,6 +10,7 @@ import com.jjx.production.domain.vo.ProductRequirementVO;
 import com.jjx.production.domain.vo.RequirementLineVO;
 import com.jjx.production.domain.vo.RequirementSummaryVO;
 import com.jjx.production.domain.vo.SemiCoverageRowVO;
+import com.jjx.production.domain.vo.SemiProjectCoverageVO;
 import com.jjx.production.mapper.ManufacturingRequirementRepository;
 import com.jjx.production.mapper.ManufacturingSupplySnapshotMapper;
 import com.jjx.production.mapper.ProductionOrderMapper;
@@ -78,6 +79,13 @@ class MaterialPlanServiceTest {
         summary.setSemiCoverage(List.of(semi));
         summary.setSemiCoveredQuantity(new BigDecimal("200"));
         summary.setSemiDemandQuantity(new BigDecimal("500"));
+        var project = new SemiProjectCoverageVO();
+        project.setProjectId(1L);
+        project.setProjectName("项目1");
+        project.setDemandQty(new BigDecimal("500"));
+        project.setSemiCoveredQty(new BigDecimal("200"));
+        project.setRemainingQty(new BigDecimal("300"));
+        summary.setSemiProjectCoverage(List.of(project));
         summary.setLines(new java.util.ArrayList<>(List.of(new RequirementLineVO())));
         return summary;
     }
@@ -112,7 +120,7 @@ class MaterialPlanServiceTest {
     void previewSalesOrderBuildsThreeLayersAndMaterialRowsFromRemainingQuantity() {
         salesOrderSource();
         commonPreview();
-        when(outboundService.previewMaterialRows(eq(4L), eq(new BigDecimal("300")), eq(true)))
+        when(outboundService.previewMaterialRows(eq(4L), eq(new BigDecimal("500")), eq(true), eq(Map.of(1L, new BigDecimal("300")))))
                 .thenReturn(List.of(Map.of("materialId", 2012L, "qtyPick", new BigDecimal("25"))));
         var request = new MaterialPlanRequest();
         request.setSourceType("salesOrder");
@@ -124,6 +132,8 @@ class MaterialPlanServiceTest {
         assertEquals(new BigDecimal("500"), view.getRequestedQuantity());
         assertEquals(new BigDecimal("300"), view.getRemainingProductionQuantity());
         assertEquals(new BigDecimal("200"), view.getSemiCoveredQuantity());
+        assertEquals(1, view.getSemiProjectCoverage().size());
+        assertEquals(new BigDecimal("300"), view.getSemiProjectCoverage().getFirst().getRemainingQty());
         assertEquals(List.of("FINISHED", "SEMI", "MATERIAL"), view.getConsumptionOrder());
         assertEquals(1, view.getMaterialRows().size());
         ArgumentCaptor<com.jjx.production.domain.dto.RequirementPreviewRequest> captor =
@@ -153,7 +163,7 @@ class MaterialPlanServiceTest {
         summary.setBomId(3L);
         summary.setBomCode("BOM-V1.1");
         when(requirements.preview(any())).thenReturn(summary);
-        when(outboundService.previewMaterialRows(eq(3L), eq(new BigDecimal("300")), eq(true)))
+        when(outboundService.previewMaterialRows(eq(3L), eq(new BigDecimal("500")), eq(true), eq(Map.of(1L, new BigDecimal("300")))))
                 .thenReturn(List.of(Map.of("materialId", 2007L, "qtyPick", new BigDecimal("50"))));
         when(repository.latestSourcePlan(anyString())).thenReturn(null);
         var request = new MaterialPlanRequest();
@@ -186,7 +196,7 @@ class MaterialPlanServiceTest {
         });
         when(repository.lockByKey(anyString())).thenAnswer(invocation -> saved.get());
         when(repository.updateRequest(any())).thenReturn(1);
-        when(outboundService.previewMaterialRows(eq(4L), eq(new BigDecimal("300")), eq(true)))
+        when(outboundService.previewMaterialRows(eq(4L), eq(new BigDecimal("500")), eq(true), eq(Map.of(1L, new BigDecimal("300")))))
                 .thenReturn(List.of());
         try (var security = mockStatic(com.jjx.system.utils.SecurityUtils.class)) {
             security.when(com.jjx.system.utils.SecurityUtils::getUsername).thenReturn("tester");
@@ -219,7 +229,7 @@ class MaterialPlanServiceTest {
         });
         when(repository.lockByKey(anyString())).thenAnswer(invocation -> saved.get());
         when(repository.updateRequest(any())).thenReturn(1);
-        when(outboundService.previewMaterialRows(eq(4L), eq(new BigDecimal("300")), eq(true)))
+        when(outboundService.previewMaterialRows(eq(4L), eq(new BigDecimal("500")), eq(true), eq(Map.of(1L, new BigDecimal("300")))))
                 .thenReturn(List.of());
         try (var security = mockStatic(com.jjx.system.utils.SecurityUtils.class)) {
             security.when(com.jjx.system.utils.SecurityUtils::getUsername).thenReturn("tester");

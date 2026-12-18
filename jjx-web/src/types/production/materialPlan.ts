@@ -19,6 +19,14 @@ export interface SemiCoverageRow {
   supplies?: RequirementSupply[]
 }
 
+export interface SemiProjectCoverage {
+  projectId: number
+  projectName?: string
+  demandQty?: number
+  semiCoveredQty?: number
+  remainingQty?: number
+}
+
 export interface MaterialPlan {
   sourceType: string
   sourceId: number
@@ -48,6 +56,7 @@ export interface MaterialPlan {
   remainingProductionQuantity?: number
   finished?: ProductRequirement
   semiCoverage: SemiCoverageRow[]
+  semiProjectCoverage?: SemiProjectCoverage[]
   semiDemandQuantity?: number
   semiCoveredQuantity?: number
   semiConsume?: Record<string, number>

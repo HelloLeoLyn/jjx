@@ -58,6 +58,11 @@ const stubs = {
   ElInputNumber: { props: ['modelValue'], template: '<input type="number" :value="modelValue" />' },
   ElEmpty: { template: '<div class="empty"><slot /></div>' },
   ElDialog: { props: ['modelValue'], template: '<div><slot /><slot name="footer" /></div>' },
+  ElCollapse: { props: ['modelValue'], template: '<div><slot /></div>' },
+  ElCollapseItem: {
+    props: ['title', 'name'],
+    template: '<div><span>{{ title }}</span><slot /></div>',
+  },
   ElPagination: true,
 }
 
@@ -142,7 +147,7 @@ describe('工单用料计算入口与模式（dev-20261218-004）', () => {
     expect(wrapper.text()).toContain('不固定最终生产数量')
   })
 
-  it('用料计算链按成品抵扣后的中间剩余展示，并明确 BOM 版本', async () => {
+  it('用料计算链展示成品抵扣后需生产量、BOM版本和第3步材料抵扣表', async () => {
     const plan = {
       ...makePlan('workOrder'),
       sourceQuantity: 700,
@@ -163,6 +168,37 @@ describe('工单用料计算入口与模式（dev-20261218-004）', () => {
         productionQtyApprox: 580,
       },
       semiConsume: {},
+      semiProjectCoverage: [
+        { projectId: 17, projectName: '面板', demandQty: 580, semiCoveredQty: 175, remainingQty: 405 },
+        { projectId: 20, projectName: '面板背胶', demandQty: 580, semiCoveredQty: 165, remainingQty: 415 },
+      ],
+      semiCoverage: [
+        {
+          materialId: 2039,
+          materialCode: 'SFG-GF-001-MEOO-101-104-112-113',
+          materialName: '四项目整组',
+          projectIds: [17],
+          projectNames: ['面板'],
+          allocatedQty: 175,
+          stockAvailable: 175,
+        },
+      ],
+      materialRows: [
+        {
+          rowKey: '10:15',
+          level: 1,
+          processId: 17,
+          processName: '面板',
+          materialId: 2021,
+          materialCode: 'RM000001',
+          materialName: 'PC-800',
+          baseQty: 1,
+          moduleQty: 6,
+          demand: 67.5,
+          qtyNeeded: 67.5,
+          substitute: false,
+        },
+      ],
       materialLines: [],
     }
     api.preview.mockResolvedValue({ data: plan })
@@ -178,8 +214,22 @@ describe('工单用料计算入口与模式（dev-20261218-004）', () => {
     expect(text).toContain('已预留 0')
     expect(text).toContain('可用 120')
     expect(text).toContain('消耗后需生产 580 PCS')
-    expect(text).toContain('最终还需生产 455 PCS')
+    expect(text).toContain('BOM物料半成品材料抵扣')
+    expect(text).toContain('半成品按项目逐项抵扣材料')
+    expect(text).toContain('调整半成品')
+    expect(text).not.toContain('最终还需生产')
     expect(text).not.toContain('剩余需生产 240')
+
+    const vm = wrapper.vm as any
+    expect(vm.materialDeductionRows).toHaveLength(1)
+    expect(vm.materialDeductionRows[0].productSpecQty).toBe(580)
+    expect(vm.materialDeductionRows[0].semiDeductQty).toBe(175)
+    expect(vm.materialDeductionRows[0].afterSemiQty).toBe(405)
+    expect(vm.materialDeductionRows[0].integerQty).toBe(68)
+    vm.toggleDeduction(vm.materialDeductionRows[0])
+    await nextTick()
+    expect(vm.deductionDisplayRows[1]._detail).toBe(true)
+    expect(vm.deductionDisplayRows[1].detailRows[0].allocatedQty).toBe(175)
   })
 
   it('预占默认不勾选；未勾选只保存测算，勾选后才传 reserve=true', async () => {

@@ -192,6 +192,14 @@ public class MaterialPlanService {
         BigDecimal productionQty = summary.getProductRequirement() == null
                 ? BigDecimal.ZERO : zero(summary.getProductRequirement().getProductionQtyApprox());
         BigDecimal remaining = productionQty.subtract(zero(summary.getSemiCoveredQuantity())).max(BigDecimal.ZERO);
+        Map<Long, BigDecimal> projectRemaining = new LinkedHashMap<>();
+        if (summary.getSemiProjectCoverage() != null) {
+            for (var project : summary.getSemiProjectCoverage()) {
+                if (project != null && project.getProjectId() != null) {
+                    projectRemaining.put(project.getProjectId(), zero(project.getRemainingQty()));
+                }
+            }
+        }
 
         MaterialPlanView view = new MaterialPlanView();
         view.setSourceType(source.sourceType());
@@ -223,6 +231,8 @@ public class MaterialPlanService {
         view.setRemainingProductionQuantity(remaining);
         view.setFinished(summary.getProductRequirement());
         view.setSemiCoverage(summary.getSemiCoverage() == null ? List.of() : summary.getSemiCoverage());
+        view.setSemiProjectCoverage(summary.getSemiProjectCoverage() == null
+                ? List.of() : summary.getSemiProjectCoverage());
         view.setSemiDemandQuantity(summary.getSemiDemandQuantity());
         view.setSemiCoveredQuantity(summary.getSemiCoveredQuantity());
         view.setSemiConsume(request.getSemiConsume());
@@ -231,7 +241,9 @@ public class MaterialPlanService {
         view.setLimitations(summary.getLimitations() == null ? List.of() : summary.getLimitations());
         view.setPreviewToken(summary.getPreviewToken());
         if (remaining.signum() > 0 && summary.getBomId() != null) {
-            view.setMaterialRows(outboundService.previewMaterialRows(summary.getBomId(), remaining, true));
+            // 物料层按各项目半成品抵扣后的剩余量分别展开，不再使用统一的剩余台数。
+            view.setMaterialRows(outboundService.previewMaterialRows(summary.getBomId(), productionQty, true,
+                    projectRemaining));
         }
         ManufacturingRequirementState.Request saved = repository.latestSourcePlan(source.sourceKey());
         if (saved != null && !forSave) {

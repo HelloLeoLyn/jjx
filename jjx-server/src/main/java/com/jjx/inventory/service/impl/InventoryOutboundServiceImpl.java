@@ -1156,7 +1156,8 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
         // 用料计算方案：成品/半成品抵扣后的剩余生产数量由调用方传入；旧领料预览仍按工单原数量。
         if (!supplementPreview) {
             Map<Long, BigDecimal> pickedMap = sumPickedCoverageByBomItem(prodOrder.getOrderId(), bomItems);
-            return buildPreviewRows(bom, bomItems, prodOrder.getPlannedQuantity(), pickedMap, includeMfg, groupBy);
+            return buildPreviewRows(bom, bomItems, prodOrder.getPlannedQuantity(), pickedMap, includeMfg, groupBy,
+                    java.util.Map.of());
         }
         requireStockPickableItems(bomItems);
         var demandsByItem = stockDemandsByItem(bomItems, prodOrder.getPlannedQuantity());
@@ -1303,6 +1304,12 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
      */
     @Override
     public List<Map<String, Object>> previewMaterialRows(Long bomId, BigDecimal outputQuantity, boolean includeMfg) {
+        return previewMaterialRows(bomId, outputQuantity, includeMfg, Map.of());
+    }
+
+    @Override
+    public List<Map<String, Object>> previewMaterialRows(Long bomId, BigDecimal outputQuantity, boolean includeMfg,
+                                                         Map<Long, BigDecimal> projectRemaining) {
         if (bomId == null) throw new BusinessException("未绑定有效BOM，无法计算用料");
         if (outputQuantity == null || outputQuantity.signum() <= 0) return List.of();
         com.jjx.engineering.domain.entity.EngineeringBom bom = engineeringBomMapper.selectById(bomId);
@@ -1312,7 +1319,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
                         .eq(com.jjx.engineering.domain.entity.EngineeringBomItem::getBomId, bomId));
         if (bomItems.isEmpty()) throw new BusinessException("BOM[" + bom.getBomCode() + "]无明细");
         requireStockPickableItems(bomItems);
-        return buildPreviewRows(bom, bomItems, outputQuantity, Map.of(), includeMfg, null);
+        return buildPreviewRows(bom, bomItems, outputQuantity, Map.of(), includeMfg, null, projectRemaining);
     }
 
     /** 正常领料预览与用料方案共用的行生成规则；不处理补产专用分支。 */
@@ -1320,10 +1327,10 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             com.jjx.engineering.domain.entity.EngineeringBom bom,
             List<com.jjx.engineering.domain.entity.EngineeringBomItem> bomItems,
             BigDecimal outputQuantity, Map<Long, BigDecimal> pickedMap,
-            boolean includeMfg, String groupBy) {
+            boolean includeMfg, String groupBy, Map<Long, BigDecimal> projectRemaining) {
         requireStockPickableItems(bomItems);
         List<Map<String, Object>> rows = new ArrayList<>();
-        var demandsByItem = stockDemandsByItem(bomItems, outputQuantity);
+        var demandsByItem = stockDemandsByItem(bomItems, outputQuantity, projectRemaining);
         Map<Long, BigDecimal> availableMap = new HashMap<>();
         for (var bomItem : bomItems) {
             if (!isStockPickable(bomItem)) continue;
@@ -1907,6 +1914,12 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
     /** 同料先汇总精确耗用，仅终点按库存单位取整；分行分配保留BOM行追踪。 */
     private Map<com.jjx.engineering.domain.entity.EngineeringBomItem, BigDecimal> stockDemandsByItem(
             List<com.jjx.engineering.domain.entity.EngineeringBomItem> items, BigDecimal output) {
+        return stockDemandsByItem(items, output, Map.of());
+    }
+
+    private Map<com.jjx.engineering.domain.entity.EngineeringBomItem, BigDecimal> stockDemandsByItem(
+            List<com.jjx.engineering.domain.entity.EngineeringBomItem> items, BigDecimal output,
+            Map<Long, BigDecimal> projectRemaining) {
         var exact = new java.util.IdentityHashMap<com.jjx.engineering.domain.entity.EngineeringBomItem,
                 com.jjx.production.domain.model.ExactQuantity>();
         Map<Long, List<com.jjx.engineering.domain.entity.EngineeringBomItem>> groups = new java.util.LinkedHashMap<>();
@@ -1917,7 +1930,12 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             var material = materials.computeIfAbsent(item.getMaterialId(), materialMapper::selectById);
             if (material == null || material.getUnit() == null || material.getUnit().isBlank())
                 throw new BusinessException("BOM材料[" + item.getMaterialCode() + "]库存档案/单位缺失");
-            exact.put(item, exactBatchDemand(item, output).multiply(stockUnitFactor(item, material)));
+            BigDecimal itemOutput = output;
+            if (projectRemaining != null && item.getProcessId() != null
+                    && projectRemaining.get(item.getProcessId()) != null) {
+                itemOutput = projectRemaining.get(item.getProcessId());
+            }
+            exact.put(item, exactBatchDemand(item, itemOutput).multiply(stockUnitFactor(item, material)));
             groups.computeIfAbsent(item.getMaterialId(), id -> new ArrayList<>()).add(item);
         }
         Map<com.jjx.engineering.domain.entity.EngineeringBomItem, BigDecimal> result = new java.util.IdentityHashMap<>();

@@ -3,6 +3,7 @@ package com.jjx.production.service.impl;
 import com.jjx.production.domain.dto.RequirementPreviewRequest;
 import com.jjx.production.domain.vo.RequirementSummaryVO;
 import com.jjx.production.domain.vo.SemiCoverageRowVO;
+import com.jjx.production.domain.vo.SemiProjectCoverageVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -16,8 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * 半成品按「机种 + 项目集合」识别与抵扣（dev-20261217-015 返工），隔离 H2。
  *
- * <p>严格子集（不带 BOM 不需要的项目）；多个半成品按项目集合组合，只有覆盖全部所需项目才抵 1 个成品；
- * 整组→组合→单项目、同一库存不重复抵扣、已覆盖部分不重复展开下层原料。</p>
+ * <p>严格子集（不带 BOM 不需要的项目）；按项目材料逐项抵扣，不要求凑齐整套；
+ * 整组→组合→单项目、同一库存不重复抵扣、各项目按自己的剩余量继续展开下层原料。</p>
  */
 class SemiFinishedProjectCoverageTest extends AbstractManufacturingRequirementTest {
 
@@ -89,16 +90,21 @@ class SemiFinishedProjectCoverageTest extends AbstractManufacturingRequirementTe
         eq("100", rows.get(0).getAllocatedQty());
         eq("100", rows.get(1).getAllocatedQty());
         eq("100", rows.get(2).getAllocatedQty());
-        eq("0", rows.get(3).getAllocatedQty());
-        eq("0", rows.get(4).getAllocatedQty());
-        // 整组100 + 组合100 + 单项目101 100 组合后覆盖200台，剩余50才展开原料
+        eq("50", rows.get(3).getAllocatedQty());
+        eq("50", rows.get(4).getAllocatedQty());
+        // 按项目材料抵扣：项目17剩50，项目20、19被单项目半成品抵完
+        Map<Long, SemiProjectCoverageVO> projects = summary.getSemiProjectCoverage().stream()
+                .collect(Collectors.toMap(SemiProjectCoverageVO::getProjectId, project -> project));
+        eq("200", projects.get(17L).getSemiCoveredQty());
+        eq("250", projects.get(20L).getSemiCoveredQty());
+        eq("250", projects.get(19L).getSemiCoveredQty());
         eq("50", line(summary, 100L).getLossAppliedQtyApprox());
-        eq("50", line(summary, 200L).getLossAppliedQtyApprox());
-        eq("50", line(summary, 300L).getLossAppliedQtyApprox());
+        eq("0", line(summary, 200L).getLossAppliedQtyApprox());
+        eq("0", line(summary, 300L).getLossAppliedQtyApprox());
     }
 
     @Test
-    void currentFourProjectStockCombinesTo125FinishedUnits() {
+    void currentFourProjectStockDeductsMaterialsByProject() {
         db.update("DELETE FROM inventory_stock WHERE material_id BETWEEN 2014 AND 2018");
         db.update("DELETE FROM inventory_material WHERE material_id BETWEEN 2014 AND 2018");
         db.update("INSERT INTO engineering_standard_process(process_id,process_code,process_name) VALUES " +
@@ -128,16 +134,22 @@ class SemiFinishedProjectCoverageTest extends AbstractManufacturingRequirementTe
         eq("30", allocated.get("SFG-P1-101-104-112-113"));
         eq("20", allocated.get("SFG-P1-101-104-112"));
         eq("15", allocated.get("SFG-P1-104-112-113"));
-        eq("45", allocated.get("SFG-P1-101-104"));
+        eq("50", allocated.get("SFG-P1-101-104"));
         eq("15", allocated.get("SFG-P1-101-113"));
         eq("40", allocated.get("SFG-P1-112-113"));
-        eq("15", allocated.get("SFG-P1-101"));
-        eq("15", allocated.get("SFG-P1-104"));
-        eq("20", allocated.get("SFG-P1-112"));
+        eq("60", allocated.get("SFG-P1-101"));
+        eq("50", allocated.get("SFG-P1-104"));
+        eq("35", allocated.get("SFG-P1-112"));
         eq("25", allocated.get("SFG-P1-113"));
-        eq("455", line(summary, 100L).getLossAppliedQtyApprox());
-        eq("455", line(summary, 200L).getLossAppliedQtyApprox());
-        eq("455", line(summary, 300L).getLossAppliedQtyApprox());
+        Map<Long, SemiProjectCoverageVO> projects = summary.getSemiProjectCoverage().stream()
+                .collect(Collectors.toMap(SemiProjectCoverageVO::getProjectId, project -> project));
+        eq("175", projects.get(17L).getSemiCoveredQty());
+        eq("165", projects.get(20L).getSemiCoveredQty());
+        eq("140", projects.get(76L).getSemiCoveredQty());
+        eq("125", projects.get(77L).getSemiCoveredQty());
+        eq("405", line(summary, 100L).getLossAppliedQtyApprox());
+        eq("415", line(summary, 200L).getLossAppliedQtyApprox());
+        eq("440", line(summary, 300L).getLossAppliedQtyApprox());
         eq("455", line(summary, 400L).getLossAppliedQtyApprox());
     }
 
@@ -175,10 +187,10 @@ class SemiFinishedProjectCoverageTest extends AbstractManufacturingRequirementTe
         assertEquals(0, new BigDecimal("10").compareTo(summary.getSemiCoverage().stream()
                 .filter(row -> "SFG-P1-101-103-104".equals(row.getMaterialCode()))
                 .findFirst().orElseThrow().getAllocatedQty()));
-        assertEquals(0, BigDecimal.ZERO.compareTo(summary.getSemiCoverage().stream()
+        eq("20", summary.getSemiCoverage().stream()
                 .filter(row -> "SFG-P1-101".equals(row.getMaterialCode()))
-                .findFirst().orElseThrow().getAllocatedQty()));
-        assertEquals("240/1", line(summary, 100L).getLossAppliedQtyExact());
+                .findFirst().orElseThrow().getAllocatedQty());
+        assertEquals("220/1", line(summary, 100L).getLossAppliedQtyExact());
     }
 
     @Test
@@ -201,6 +213,25 @@ class SemiFinishedProjectCoverageTest extends AbstractManufacturingRequirementTe
         eq("30", summary.getProductRequirement().getAllocatedStock());
         eq("220", summary.getProductRequirement().getProductionQtyApprox());
         eq("200", summary.getSemiCoveredQuantity());
+    }
+
+    @Test
+    void oneProjectWithoutSemiStockStillDeductsOtherProjects() {
+        db.update("UPDATE inventory_stock SET total_quantity=0 WHERE material_id IN (2016,2017,2018)");
+        rootLine(101L, 100L, 17L, "1");
+        rootLine(102L, 200L, 20L, "1");
+        RequirementSummaryVO summary = preview(250L, null);
+
+        Map<Long, SemiProjectCoverageVO> projects = summary.getSemiProjectCoverage().stream()
+                .collect(Collectors.toMap(SemiProjectCoverageVO::getProjectId, project -> project));
+        eq("100", projects.get(17L).getSemiCoveredQty());
+        eq("0", projects.get(20L).getSemiCoveredQty());
+        eq("0", summary.getSemiCoveredQuantity());
+        eq("100", summary.getSemiCoverage().stream()
+                .filter(row -> "SFG-P1-101".equals(row.getMaterialCode()))
+                .findFirst().orElseThrow().getAllocatedQty());
+        eq("150", line(summary, 100L).getLossAppliedQtyApprox());
+        eq("250", line(summary, 200L).getLossAppliedQtyApprox());
     }
 
     @Test
