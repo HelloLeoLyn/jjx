@@ -203,5 +203,7 @@ class ProductEngineeringTraceTest {
         assertEquals("order-trace", save.findTraceIdBySource("inbound", "1"));
         assertEquals("order-trace", save.findTraceIdBySource("outbound", "2"));
         assertEquals("order-trace", save.findTraceIdBySource("sales_order_review", "7"));
+        assertEquals("order-trace", save.findTraceIdBySource("order", "7"));
+        assertEquals("order-trace", save.findTraceIdBySource("sales_order", "7"));
     }
 }

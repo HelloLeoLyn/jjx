@@ -276,6 +276,7 @@ public final class LogActions {
     public static final String SALES_RETURN_RECEIVE = "退货收货确认";
     public static final String SALES_RETURN_REFUND = "退货退款";
     public static final String SAMPLE_CREATE = "新增样品单";
+    public static final String SAMPLE_CREATE_AUTO = "系统创建样品单";
     public static final String SAMPLE_EDIT = "修改样品单";
     public static final String SAMPLE_FROM_QUOTATION = "从报价单创建样品单";
     public static final String SAMPLE_COPY = "复制样品单";

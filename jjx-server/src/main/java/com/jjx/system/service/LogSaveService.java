@@ -186,8 +186,12 @@ public class LogSaveService {
             } else if ("outbound".equals(bizType)) {
                 com.jjx.inventory.domain.InventoryOutboundOrder outbound = outboundOrderMapper.selectById(id);
                 if (outbound != null && outbound.getSourceId() != null) orderId = outbound.getSourceId();
-            } else if ("sales_order_review".equals(bizType)) {
-                // 合同评审打印以订单 ID 作为 bizId；直接继承销售订单 traceId。
+            } else if ("sales_order_review".equals(bizType)
+                    || "order".equals(bizType)
+                    || "sales_order".equals(bizType)) {
+                // 合同评审打印、订单状态/回签日志都以订单 ID 作为 bizId。
+                // 订单创建日志的 bizType 是 sales_order，状态日志是 order；直接按订单取链路号，
+                // 避免历史日志 bizType 不一致时 trace_id 为空。
                 orderId = id;
             }
             if (orderId == null) return null;
