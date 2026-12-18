@@ -202,21 +202,20 @@
           <div class="section-heading">
             <h3>项目材料</h3>
             <div v-if="canEdit">
-              <template v-if="projectMaterialDraft === null">
-                <el-button
-                  :disabled="editing"
-                  title="编辑项目材料内容"
-                  @click="startProjectMaterials"
-                  >编辑</el-button
-                >
-                <el-button
-                  v-if="!data.workSpec.projectMaterials"
-                  :disabled="editing"
-                  @click="importProjectMaterials"
-                  >从 BOM 引入</el-button
-                >
-              </template>
-              <template v-else>
+              <el-button
+                v-if="projectMaterialDraft === null"
+                :disabled="editing"
+                title="编辑项目材料内容"
+                @click="startProjectMaterials"
+                >编辑</el-button
+              >
+              <el-button
+                :disabled="projectMaterialImportDisabled"
+                title="选择 BOM 版本和材料行引入项目材料"
+                @click="openBomImport"
+                >从 BOM 引入</el-button
+              >
+              <template v-if="projectMaterialDraft !== null">
                 <el-button :disabled="!selectedRowIndexes.size" @click="openBatchDiePicker"
                   >关联刀模</el-button
                 >
@@ -608,6 +607,13 @@
       :routing-id="Number(data.routing.routingId)"
       @success="sourcesSaved"
     />
+    <ProjectMaterialBomImportDialog
+      v-if="bomImportVisible"
+      v-model="bomImportVisible"
+      :bom-code="bomImportBomCode"
+      :current-materials="bomImportCurrentMaterials"
+      @confirm="applyBomImport"
+    />
   </div>
 </template>
 
@@ -644,6 +650,8 @@ import DiePickerDialog from '@/components/engineering/DiePickerDialog.vue'
 import { normalizeDieOption, type DieOption } from '@/components/engineering/diePicker'
 import RouteFormDialog from '@/views/product/route/components/RouteFormDialog.vue'
 import WorkSpecIssuesPanel from './WorkSpecIssuesPanel.vue'
+import ProjectMaterialBomImportDialog from './ProjectMaterialBomImportDialog.vue'
+import { mergeBomImportMaterials } from './bomMaterialImport'
 import { buildWorkSpecIssues, type WorkSpecIssueTarget } from './workSpecIssues'
 import {
   documentFileCaption,
@@ -779,6 +787,7 @@ const drawingBusy = ref(false)
 const structureUploadBusy = ref(false)
 const bomVisible = ref(false)
 const routeVisible = ref(false)
+const bomImportVisible = ref(false)
 const saving = ref(false)
 const draft = ref<ProductWorkSpec>(normalizeWorkSpec())
 const baseline = ref('')
@@ -859,6 +868,27 @@ const projectMaterialGroups = computed(() =>
     ? groupProjectMaterials(projectMaterialRows.value)
     : groupBomMaterials(projectMaterialRows.value)
 )
+/** 从 BOM 引入弹窗使用的当前项目材料（编辑态草稿优先，否则为已保存项目材料）。 */
+const bomImportCurrentMaterials = computed<ProjectMaterial[]>(() => {
+  if (projectMaterialDraft.value !== null) return projectMaterialDraft.value
+  const source = data.value?.workSpec.projectMaterials
+  return source ? flattenProjectMaterials(source) : []
+})
+const bomImportBomCode = computed(() => String(data.value?.bom?.bomCode || ''))
+/** 打开选择弹窗不修改任何数据；确认后才把所选行并入项目材料草稿，仍由用户点保存。 */
+function openBomImport() {
+  if (!canEdit.value || projectMaterialSaving.value) return
+  bomImportVisible.value = true
+}
+function applyBomImport(payload: { rows: Record<string, any>[]; overwriteExisting: boolean }) {
+  const merged = mergeBomImportMaterials(bomImportCurrentMaterials.value, payload.rows, {
+    overwriteExisting: payload.overwriteExisting,
+    spec: data.value?.workSpec,
+  })
+  projectMaterialDraft.value = merged
+  resetRowSelection()
+  ElMessage.success('已引入到项目材料草稿，请点击保存后生效')
+}
 /** 序号按项目组重新编号（1、2、3…），不沿用同名重复组的 groupNo。 */
 const projectMaterialDisplayNo = computed<Record<number, number>>(() => {
   const result: Record<number, number> = {}
@@ -920,13 +950,6 @@ function startProjectMaterials() {
     return
   }
   projectMaterialDraft.value = JSON.parse(JSON.stringify(flattenProjectMaterials(source)))
-}
-async function importProjectMaterials() {
-  await ElMessageBox.confirm('从当前 BOM 复制一次；之后不自动同步，不回写 BOM。', '从 BOM 引入')
-  projectMaterialDraft.value = bomRows.value.map((row, index) =>
-    projectMaterialFromBom(row, index, data.value?.workSpec)
-  )
-  resetRowSelection()
 }
 /** 行外「新增」：追加到最后一个项目组，不新建组。 */
 function addProjectMaterial() {
@@ -1311,8 +1334,13 @@ const editing = computed(
     projectMaterialSaving.value ||
     bomVisible.value ||
     routeVisible.value ||
+    bomImportVisible.value ||
     printSpecBusy.value ||
     dieSaving.value
+)
+/** 编辑态可继续打开选择弹窗；仅保存中或其它行内编辑占用时禁用。 */
+const projectMaterialImportDisabled = computed(
+  () => projectMaterialSaving.value || (projectMaterialDraft.value === null && editing.value)
 )
 /** 未保存/忙碌来源（dev-20261021-025）：给父级抽屉提示“具体哪里没保存”。 */
 const guardDetails = computed(() => {
@@ -1336,6 +1364,7 @@ const guardDetails = computed(() => {
     dirtyReasons.push(dirty.value ? '工程规范有未保存修改' : '工程规范编辑窗口未关闭')
   if (bomVisible.value) dirtyReasons.push('BOM 窗口未关闭')
   if (routeVisible.value) dirtyReasons.push('工艺路线窗口未关闭')
+  if (bomImportVisible.value) dirtyReasons.push('从 BOM 引入窗口未关闭')
   return {
     busy: busyReasons.length > 0,
     dirty: dirtyReasons.length > 0,
@@ -1355,8 +1384,13 @@ async function saveIfDirty(): Promise<boolean> {
       if (dirty.value) await save()
       else editorVisible.value = false
     }
-    if (structureEditing.value || bomVisible.value || routeVisible.value) {
-      ElMessage.warning('结构图、BOM 或工艺路线窗口无法自动保存，请先在窗口内保存或取消')
+    if (
+      structureEditing.value ||
+      bomVisible.value ||
+      routeVisible.value ||
+      bomImportVisible.value
+    ) {
+      ElMessage.warning('结构图、BOM、工艺路线或从 BOM 引入窗口无法自动保存，请先在窗口内保存或取消')
       return false
     }
     return !guardDetails.value.dirty
@@ -1376,6 +1410,7 @@ function discardIfDirty() {
   structureEditing.value = false
   bomVisible.value = false
   routeVisible.value = false
+  bomImportVisible.value = false
 }
 defineExpose({
   guardState: () => guardDetails.value,
@@ -1659,6 +1694,7 @@ watch(draftSession.recovered, () => {
   dieEditing.value = false
   editorVisible.value = false
   structureEditing.value = false
+  bomImportVisible.value = false
   void loadData()
 })
 watch(
@@ -1691,6 +1727,7 @@ watch(
     structureImage.value = ''
     data.value = undefined
     previewVisible.value = false
+    bomImportVisible.value = false
     void loadData()
   },
   { immediate: true }

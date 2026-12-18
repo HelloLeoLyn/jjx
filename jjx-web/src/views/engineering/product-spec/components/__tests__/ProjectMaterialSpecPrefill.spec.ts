@@ -111,9 +111,14 @@ vi.mock('@/views/product/bom/components/BomFormDialog.vue', () => ({
 vi.mock('@/views/product/route/components/RouteFormDialog.vue', () => ({
   default: { template: '<div />' },
 }))
+vi.mock('@/api/product/bom', () => ({
+  productBomApi: { getBomVersions: vi.fn(), listEngineeringBomItem: vi.fn() },
+}))
 
 import Panel from '../ProductWorkSpecPanel.vue'
+import ProjectMaterialBomImportDialog from '../ProjectMaterialBomImportDialog.vue'
 import { normalizeWorkSpec, productWorkSpecApi } from '@/api/product/workSpec'
+import { productBomApi } from '@/api/product/bom'
 import { attachmentRefApi } from '@/api/system/attachmentRef'
 import { loadDocset } from '../docset'
 
@@ -129,20 +134,22 @@ const bomRow = {
   specification: '0.6T 020 蓝灯',
 }
 
-async function mountEditing(withScheme = false) {
+async function mountEditing(withScheme = false, withMaterials = true) {
   let spec = normalizeWorkSpec({
     revision: 'r1',
     draftManaged: true,
     preparedById: 7,
     preparedByName: '工程甲',
-    projectMaterials: [{ ...bomRow, params: '', sortOrder: 0, dieLocation: '' }],
+    ...(withMaterials
+      ? { projectMaterials: [{ ...bomRow, params: '', sortOrder: 0, dieLocation: '' }] }
+      : {}),
   })
   vi.mocked(productWorkSpecApi.get).mockImplementation(async () => ({ data: { ...spec } }) as any)
   vi.mocked(loadDocset).mockImplementation(async () => ({
     product: {},
     workSpec: normalizeWorkSpec(spec),
     files: [],
-    bom: { bomId: 9, items: [bomRow] },
+    bom: { bomId: 9, bomCode: 'BOM-P2', items: [bomRow] },
     routing: { routingId: 11, items: [] },
     warnings: [],
     materialSchemes: withScheme ? { byItem: {}, byMaterial: { 1: { bomId: 10, items: [{ materialId: 112, materialName: 'PET原料', specification: '205mm*440mm', moduleQty: 6, baseQty: 1 }] } } } : undefined,
@@ -384,6 +391,89 @@ describe('项目材料刀模关联（dev-20261210-009）', () => {
     expect(associate!.attributes('disabled')).toBeUndefined()
     await associate!.trigger('click')
     expect((wrapper.vm as any).$.setupState.diePickerVisible).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('项目材料从 BOM 引入入口与草稿保存（dev-20261218-008）', () => {
+  const versions = [
+    {
+      bomId: 4,
+      bomCode: 'BOM-P2',
+      bomVersion: 'V1.2',
+      version: 'V1.2',
+      approveStatus: 2,
+      isCurrent: false,
+      createTime: '2026-03-01 10:00:00',
+    },
+  ]
+  const pet = {
+    itemId: 6,
+    materialId: 6,
+    materialCode: 'RM000006',
+    materialName: 'PET-250',
+    processId: 19,
+    processName: '模切',
+    specification: '',
+    quantity: 0.3333,
+    unit: 'PCS',
+    moduleQty: 1,
+    baseQty: 1,
+  }
+  const findImportButton = (wrapper: any) =>
+    materialSection(wrapper)
+      .findAll('.section-heading button')
+      .find((node: any) => node.text() === '从 BOM 引入')
+
+  it('有/无项目材料都始终显示「从 BOM 引入」', async () => {
+    for (const withMaterials of [true, false]) {
+      const wrapper = await mountEditing(false, withMaterials)
+      const button = findImportButton(wrapper)
+      expect(button).toBeTruthy()
+      expect(button!.attributes('disabled')).toBeUndefined()
+      wrapper.unmount()
+    }
+  })
+
+  it('打开/取消弹窗不改变项目材料，也不自动保存', async () => {
+    vi.mocked(productBomApi.getBomVersions).mockResolvedValue({ data: versions } as any)
+    vi.mocked(productBomApi.listEngineeringBomItem).mockResolvedValue({ data: [bomRow, pet] } as any)
+    vi.mocked(productWorkSpecApi.saveDraft).mockClear()
+    const wrapper = await mountEditing()
+    const state = (wrapper.vm as any).$.setupState
+    await findImportButton(wrapper)!.trigger('click')
+    await flushPromises()
+    expect(state.projectMaterialDraft).toBeNull()
+    const dialog = wrapper.findComponent(ProjectMaterialBomImportDialog)
+    expect(dialog.exists()).toBe(true)
+    ;(dialog.vm as any).$.setupState.cancel()
+    await flushPromises()
+    expect(state.projectMaterialDraft).toBeNull()
+    expect(wrapper.findComponent(ProjectMaterialBomImportDialog).exists()).toBe(false)
+    expect(productWorkSpecApi.saveDraft).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('确认引入只写项目材料草稿（新增 PET-250），不保存正文', async () => {
+    vi.mocked(productBomApi.getBomVersions).mockResolvedValue({ data: versions } as any)
+    vi.mocked(productBomApi.listEngineeringBomItem).mockResolvedValue({ data: [bomRow, pet] } as any)
+    vi.mocked(productWorkSpecApi.saveDraft).mockClear()
+    const wrapper = await mountEditing()
+    const state = (wrapper.vm as any).$.setupState
+    await findImportButton(wrapper)!.trigger('click')
+    await flushPromises()
+    const dialog = wrapper.findComponent(ProjectMaterialBomImportDialog)
+    expect(dialog.exists()).toBe(true)
+    ;(dialog.vm as any).$.setupState.confirmImport()
+    await flushPromises()
+    expect(state.projectMaterialDraft).not.toBeNull()
+    expect(state.projectMaterialDraft.map((row: any) => row.materialCode)).toEqual([
+      bomRow.materialCode,
+      'RM000006',
+    ])
+    expect(state.projectMaterialDraft[0].params).toBe('')
+    expect(productWorkSpecApi.saveDraft).not.toHaveBeenCalled()
+    expect(wrapper.findComponent(ProjectMaterialBomImportDialog).exists()).toBe(false)
     wrapper.unmount()
   })
 })
