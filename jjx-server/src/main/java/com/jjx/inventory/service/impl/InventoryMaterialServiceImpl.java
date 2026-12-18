@@ -72,6 +72,14 @@ public class InventoryMaterialServiceImpl extends ServiceImpl<InventoryMaterialM
     private final com.jjx.production.mapper.ProductionOrderMapper productionOrderMapper;
     private final ISysTagService tagService;
 
+    /** 流水检查（dev-20261218-006）：可选注入，测试未注入时跳过流水检查。 */
+    private com.jjx.inventory.mapper.InventoryTransactionMapper transactionMapper;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setTransactionMapper(com.jjx.inventory.mapper.InventoryTransactionMapper transactionMapper) {
+        this.transactionMapper = transactionMapper;
+    }
+
     /**
      * 库存主数据/预警事件统一发布（2026-09-21 dev-20260921-013 库存批 3/3）：
      * 手写 payload，bizNo 取对象编码（删除类由调用方传入删除前取到的编码）。
@@ -299,6 +307,16 @@ public class InventoryMaterialServiceImpl extends ServiceImpl<InventoryMaterialM
         return updated;
     }
 
+    /** 是否半成品（品类根 SEMI，dev-20261218-006）。 */
+    private boolean isSemiMaterial(InventoryMaterial material) {
+        if (material == null || material.getCategoryId() == null) {
+            return false;
+        }
+        InventoryMaterialCategory category = categoryService.getById(material.getCategoryId());
+        String path = category == null ? null : category.getCategoryPath();
+        return path != null && path.trim().toUpperCase().startsWith("SEMI");
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean deleteWithCheck(Long id) {
@@ -308,14 +326,25 @@ public class InventoryMaterialServiceImpl extends ServiceImpl<InventoryMaterialM
             return false;
         }
 
+        // 半成品护栏（dev-20261218-006）：有库存或流水时不能删除，只能停用
+        boolean semi = isSemiMaterial(material);
         // 检查库存汇总
-        InventoryStock stock = new InventoryStock();
-        stock.setMaterialId(id);
         Long stockCount = stockMapper
                 .selectCount(new LambdaQueryWrapper<InventoryStock>().eq(InventoryStock::getMaterialId, id));
         if (stockCount != null && stockCount > 0) {
             log.error("物料已被库存引用，无法删除: materialId={}", id);
+            if (semi) {
+                throw new BusinessException("半成品[" + material.getMaterialCode() + "]有库存，不能删除，请在状态列停用");
+            }
             throw new RuntimeException("物料已被库存引用，无法删除");
+        }
+        if (semi && transactionMapper != null) {
+            Long txCount = transactionMapper.selectCount(
+                    new LambdaQueryWrapper<com.jjx.inventory.domain.InventoryTransaction>()
+                            .eq(com.jjx.inventory.domain.InventoryTransaction::getMaterialId, id));
+            if (txCount != null && txCount > 0) {
+                throw new BusinessException("半成品[" + material.getMaterialCode() + "]已有库存流水，不能删除，请在状态列停用");
+            }
         }
 
         // 检查采购订单引用
