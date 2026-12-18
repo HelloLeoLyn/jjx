@@ -26,6 +26,13 @@ export const materialApi = {
     })
   },
 
+  /** 半成品按机种+项目集合建档（dev-20261218-005）：已存在则复用，返回档案标识。 */
+  ensureSemi(data: { productId: number; processIds: number[] }) {
+    return request.post<
+      R<{ materialId: number; materialCode: string; materialName: string; created: boolean }>
+    >('/inventory/material/semi/ensure', data)
+  },
+
   // 搜索物料（简化版，用于BOM编辑器的自动完成）
   search(params: MaterialQueryDTO, scope?: string) {
     return request.get<R<PageResult<InventoryMaterial>>>(`/inventory/material/search`, {

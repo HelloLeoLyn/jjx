@@ -235,6 +235,7 @@
     />
 
     <MaterialMasterImportDialog v-model="importDialogVisible" @success="getList" />
+    <SemiMaterialCreateDialog v-model="semiCreateVisible" @success="getList" />
   </div>
 </template>
 
@@ -256,6 +257,7 @@ import MaterialFormDialog from '@/components/inventory/MaterialFormDialog.vue'
 import MaterialDetailDialog from '@/components/inventory/MaterialDetailDialog.vue'
 import MaterialRegenerateDialog from '@/components/inventory/MaterialRegenerateDialog.vue'
 import MaterialMasterImportDialog from '@/components/inventory/MaterialMasterImportDialog.vue'
+import SemiMaterialCreateDialog from '@/components/inventory/SemiMaterialCreateDialog.vue'
 import { materialMasterApi } from '@/api/inventory/materialMaster'
 import { materialColorText } from '@/components/inventory/materialColors'
 import {
@@ -321,12 +323,20 @@ const subCategoryOptions = computed(() =>
 )
 
 // 工具栏配置：油墨入口只保留原料新增，权限切到 ink:edit；库存入口保持原按钮与 inventory 权限。
+const semiCreateButton: ToolbarOptions = {
+  key: 'semi-create',
+  label: '新建半成品',
+  type: 'primary',
+  icon: 'Plus',
+  permission: 'inventory:material:add',
+}
 const toolbarButtons = computed<ToolbarOptions[]>(() => {
   if (isInk.value) {
     return [{ key: 'add', label: '新增油墨原料', type: 'primary', icon: 'Plus', permission: 'ink:edit' }]
   }
-  // 半成品视图只需要新增入口（导入/打印标签/批量删除对半成品档案无意义，dev-20261218-003）
-  return semiView.value ? toolbarOptions.filter((item) => item.key === 'add') : toolbarOptions
+  // 半成品视图隐藏导入/打印标签/批量删除（dev-20261218-003）；「新建半成品」入口始终提供（dev-20261218-005）
+  const base = semiView.value ? toolbarOptions.filter((item) => item.key === 'add') : toolbarOptions
+  return [...base, semiCreateButton]
 })
 const editPerms = computed(() => scopePermission(props.scope, 'ink:edit', 'inventory:material:edit'))
 const addPerms = computed(() => scopePermission(props.scope, 'ink:edit', 'inventory:material:add'))
@@ -776,7 +786,9 @@ const handleStatusChange = async (row: any) => {
 }
 
 // 工具栏按钮点击事件
+const semiCreateVisible = ref(false)
 const handleToolbarClick = (key: string) => {
+  if (key === 'semi-create') semiCreateVisible.value = true
   if (key === 'add') handleAdd()
   if (key === 'import') importDialogVisible.value = true
   if (key === 'export') handleExport()
