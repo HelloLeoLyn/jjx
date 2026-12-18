@@ -311,7 +311,7 @@
                 empty-text="该版本未纳入工程图 / 样品资料"
               >
                 <el-table-column label="图种 / 类别" width="140">
-                  <template #default="{ row }">{{ row.ref || '-' }}</template>
+                  <template #default="{ row }">{{ snapshotFileTypeLabelOf(row) }}</template>
                 </el-table-column>
                 <el-table-column label="文件" min-width="200" show-overflow-tooltip>
                   <template #default="{ row }">{{ row.fileName || '附件#' + row.id }}</template>
@@ -439,6 +439,8 @@ import { useWorkSpecAttachmentSession } from '@/views/engineering/product-spec/c
 import ProductPrintSpecPanel from '@/views/engineering/product-spec/components/ProductPrintSpecPanel.vue'
 import ProductColorCheckPanel from '@/views/engineering/product-spec/components/ProductColorCheckPanel.vue'
 import ProductInkBatchPanel from '@/views/engineering/product-spec/components/ProductInkBatchPanel.vue'
+import { snapshotDrawingRows, snapshotFileRows, type SnapshotFileRow } from '@/components/product/snapshotFileType'
+import { useSnapshotFileTypes } from '@/components/product/useSnapshotFileTypes'
 import { PRODUCT_SPEC_TABS } from '@/components/product/productSpecTabs'
 import type { ProductFullVO } from '@/types/product'
 import { productWorkSpecApi, normalizeWorkSpec, embossFields } from '@/api/product/workSpec'
@@ -694,6 +696,7 @@ async function locateWorkSpecIssue(target: WorkSpecIssueTarget) {
 const productCode = computed(() => detail.value?.product?.productCode || '')
 
 const productId = computed(() => Number(detail.value?.product?.productId || 0))
+const { loadDocumentTypes, snapshotFileTypeLabelOf } = useSnapshotFileTypes()
 const draftSession = useWorkSpecAttachmentSession(productId, productCode)
 // 附件草稿未保存时（任务码 dev-20261207-007）：允许进入抽屉，在顶部直接保存或放弃，不再靠离场守卫死锁。
 const attachmentDraftDirty = computed(() => !!draftSession?.dirty?.value)
@@ -846,6 +849,7 @@ async function open(id: number, versionId?: number, options?: { readOnly?: boole
     return
   }
   specViewOnly.value = options?.readOnly === true
+  void loadDocumentTypes()
   const version = ++requestVersion
   activeTab.value = 'customer'
   detailView.value = 'snapshot'
@@ -888,7 +892,7 @@ const selectedVersionId = ref(0)
 const versionSnapshot = ref<{
   version: any
   spec: any
-  drawings: any[]
+  drawings: SnapshotFileRow[]
   routingItems: any[]
   routingError: string
 } | null>(null)
@@ -1026,12 +1030,7 @@ async function applyVersionSelection() {
       versionSnapshot.value = {
         version: res.data.version,
         spec: normalizeWorkSpec(snapshot.spec || {}),
-        drawings: (snapshot.files || []).map((f: any) => ({
-          id: f.attachmentId,
-          ref: f.category || '',
-          hash: f.sha256 || '',
-          fileName: f.fileName || null,
-        })),
+        drawings: snapshotFileRows(snapshot.files),
         routingItems: snapshot.routing?.items || [],
         routingError: '',
       }
@@ -1055,7 +1054,7 @@ async function applyVersionSelection() {
     const snapshot = {
       version: res.data.version,
       spec,
-      drawings: drawingItems(items),
+      drawings: snapshotDrawingRows(items),
       routingItems: [] as any[],
       routingError: '',
     }
@@ -1096,21 +1095,6 @@ const atlasPanelRef = ref<any>()
 watch(activeTab, (tab) => {
   if (tab === 'atlas') void atlasPanelRef.value?.reload?.()
 })
-
-/** 该版本的 DRAWING 条目（工程图 / 样品资料；多条目；dev-20261011-034）。 */
-function drawingItems(items: any[]) {
-  return items
-    .filter((i) => i?.resourceType === 'DRAWING')
-    .map((i) => {
-      let fileName: string | null = null
-      try {
-        fileName = JSON.parse(i.snapshotJson || '{}')?.fileName ?? null
-      } catch {
-        fileName = null
-      }
-      return { id: i.sourceId, ref: i.operationRef || '', hash: i.contentHash || '', fileName }
-    })
-}
 
 function openExport() {
   exportVisible.value = true
