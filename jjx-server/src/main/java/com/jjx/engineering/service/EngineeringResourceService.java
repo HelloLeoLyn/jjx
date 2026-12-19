@@ -31,11 +31,15 @@ public class EngineeringResourceService {
     private final com.jjx.engineering.repository.EngineeringDieModelRepository dieModels;
     private final com.jjx.engineering.query.EngineeringDieModelQuery dieQuery;
     private final EngineeringStorageLocationQuery storageLocations;
+    private final com.jjx.engineering.repository.EngineeringDieSetRepository dieSetRepository;
+    private final DieSetService dieSets;
     public EngineeringResourceService(JdbcTemplate jdbc) {
         this.jdbc=jdbc;
         this.dieModels=new com.jjx.engineering.repository.EngineeringDieModelRepository(jdbc);
         this.dieQuery=new com.jjx.engineering.query.EngineeringDieModelQuery(jdbc);
         this.storageLocations=new EngineeringStorageLocationQuery(jdbc);
+        this.dieSetRepository=new com.jjx.engineering.repository.EngineeringDieSetRepository(jdbc);
+        this.dieSets=new DieSetService(dieSetRepository);
     }
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.repository.EngineeringDieUsageRepository dieUsages;
 
@@ -138,10 +142,13 @@ public class EngineeringResourceService {
     }
 
     public Map<String, Object> pageDies(String keyword, String status, Boolean onlyBorrowed, Boolean effective, Integer pageNum, Integer pageSize) {
+        return pageDies(keyword,status,onlyBorrowed,effective,null,pageNum,pageSize);
+    }
+    public Map<String,Object> pageDies(String keyword,String status,Boolean onlyBorrowed,Boolean effective,String setCondition,Integer pageNum,Integer pageSize) {
         int pn = pageNum == null || pageNum < 1 ? 1 : pageNum;
         int ps = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 200);
         List<Object> args = new ArrayList<>();
-        String extra = dieFilter(keyword, status, onlyBorrowed, effective, args);
+        String extra = dieQuery.filter(keyword,status,onlyBorrowed,effective,setCondition,args);
         Integer total=dieQuery.count(extra,args);
         List<Map<String,Object>> records=dieQuery.dieRows(extra,args,ps,(pn-1)*ps);
         Map<String, Object> result = new java.util.LinkedHashMap<>();
@@ -174,8 +181,11 @@ public class EngineeringResourceService {
     }
 
     public void exportDies(String keyword, String status, Boolean onlyBorrowed, jakarta.servlet.http.HttpServletResponse response) {
+        exportDies(keyword,status,onlyBorrowed,null,response);
+    }
+    public void exportDies(String keyword,String status,Boolean onlyBorrowed,String setCondition,jakarta.servlet.http.HttpServletResponse response) {
         List<Object> args = new ArrayList<>();
-        String extra = dieFilter(keyword, status, onlyBorrowed, args);
+        String extra = dieQuery.filter(keyword,status,onlyBorrowed,null,setCondition,args);
         List<Map<String,Object>> rows = dieQuery.dieRows(extra,args,null,null);
         if (rows.isEmpty()) {
             throw new BusinessException("导出数据为空");
@@ -189,6 +199,8 @@ public class EngineeringResourceService {
             vo.setSpecification(text(r.get("specification")));
             vo.setVersion(text(r.get("version")));
             vo.setQuantity(r.get("quantity") == null ? null : ((Number) r.get("quantity")).intValue());
+            vo.setManagementMode("SET".equals(r.get("management_mode"))?"整套":"SINGLE".equals(r.get("management_mode"))?"单把":"待确认");
+            vo.setSetLabel(text(r.get("set_label")));
             vo.setLocation(text(r.get("location")));
             vo.setLocationCode(text(r.get("location_code")));
             vo.setLocationName(text(r.get("location_name")));
@@ -237,6 +249,14 @@ public class EngineeringResourceService {
     public Long saveDie(Map<String, Object> body) {
         Long id = longValue(body.get("dieId"));
         boolean creating = id == null;
+        DieSetService.Definition definition=null,previousDefinition=null;
+        if(creating||body.containsKey("managementMode")) {
+            var command=new java.util.LinkedHashMap<>(body);
+            if(creating)command.putIfAbsent("managementMode","SET");
+            previousDefinition=creating?null:dieSets.get(id,true);
+            definition=dieSets.prepare(command,previousDefinition);
+            if(!creating&&!dieUsages.unreturned(id).isEmpty())throw new BusinessException("刀模仍在借，不能修改套装总数或清单，请先核对归还");
+        }
         String no = id==null ? dieModels.nextNumber() : dieModels.existingNumber(id); String name = text(body.get("dieName")); if(name==null||name.isBlank())name=no;
         Object rawLocationId = body.containsKey("locationId") ? body.get("locationId") : body.get("location_id");
         Object rawSlotNo = body.containsKey("slotNo") ? body.get("slotNo") : body.get("slot_no");
@@ -250,6 +270,11 @@ public class EngineeringResourceService {
         } else {
             jdbc.update("UPDATE engineering_die SET die_no=?,die_name=?,purpose=?,specification=?,version=?,location_id=?,slot_no=?,remark=?,update_by=? WHERE die_id=? AND del_flag='0'",
                     no,name,text(body.get("purpose")),text(body.get("specification")),text(body.get("version")),locationId,slotNo,text(body.get("remark")),username(),id);
+        }
+        if(definition!=null) {
+            dieSets.save(id,definition,username());
+            if(!definition.equals(previousDefinition))log(ResourceType.DIE,id,ActionType.UPDATE_SET,null,null,null,null,
+                    "套装维护："+definition.managementMode()+"；"+(definition.setLabel()==null?"":definition.setLabel())+"；总把数"+definition.quantity()+"；清单"+definition.members().size()+"行");
         }
         if(body.containsKey("detail")) {
             String detail=text(body.get("detail"));
@@ -330,6 +355,7 @@ public class EngineeringResourceService {
             Long successor = insertDie(newNo, die.name(), die.purpose(),
                     die.specification(), die.version(), null, null, dieId, description);
             dieModels.copyDetail(dieId,successor);
+            dieSetRepository.copy(dieId,successor);
             dieModels.copyLocation(dieId,successor);
             jdbc.update("INSERT INTO engineering_resource_product_rel(resource_type,resource_id,product_id,machine_model,purpose,is_active,create_by) SELECT resource_type,?,product_id,machine_model,purpose,is_active,? FROM engineering_resource_product_rel WHERE resource_type=? AND resource_id=? AND is_active=1",
                     successor, username(), ResourceType.DIE.name(), dieId);
@@ -386,12 +412,7 @@ public class EngineeringResourceService {
         if (exists == null || exists == 0) {
             throw new BusinessException("刀模不存在：" + dieId);
         }
-        return jdbc.queryForList("""
-                SELECT u.usage_id,u.die_id,u.borrower,u.borrow_time,u.due_date,u.return_time,u.returner,
-                       u.quantity,u.order_no,u.remark,u.status,u.create_by,u.create_time
-                FROM engineering_die_usage u WHERE u.die_id=?
-                ORDER BY u.borrow_time DESC,u.usage_id DESC
-                """, dieId);
+        return dieQuery.usages(dieId);
     }
 
     /**
@@ -422,10 +443,19 @@ public class EngineeringResourceService {
         // 只有关联了已建档产品的刀模才是有效刀模，未关联的不允许领用（dev-20261205-020）。
         if (!dieModels.hasBuiltProduct(dieId))
             throw new BusinessException("刀模未关联已建档产品，不是有效刀模，不能领用；请先在刀模管理关联产品");
+        var definition=dieSets.get(dieId,false);
+        if(definition!=null&&definition.managementMode()!=null) {
+            if(definition.quantity()==null||definition.quantity()<=0)throw new BusinessException("请先维护套内总把数");
+            if(body.get("quantity")==null)quantity=definition.quantity();
+            if(quantity!=definition.quantity())throw new BusinessException("整套/单把档案需完整领用，共"+definition.quantity()+"把");
+            if(definition.members().stream().anyMatch(member -> !"AVAILABLE".equals(member.get("status"))))
+                throw new BusinessException("套内存在缺件或维修，不能整套领用；请核实所需项目清单");
+        }
         String orderNo = text(body.get("orderNo"));
         String remark = text(body.get("remark"));
         java.sql.Date due = parseDate(text(body.get("dueDate")));
         long id = dieUsages.borrow(dieId, borrower, quantity, due == null ? null : due.toLocalDate(), orderNo, remark, username());
+        if(definition!=null&&definition.managementMode()!=null) dieSetRepository.snapshotUsage(id,definition.managementMode(),definition.setLabel());
         log(ResourceType.DIE, dieId, ActionType.BORROW, die.status().name(), die.status().name(), null, null,
                 usageDescription(id, borrower, quantity, due == null ? null : due.toLocalDate(), orderNo));
         return id;
@@ -434,13 +464,42 @@ public class EngineeringResourceService {
     /** 归还刀模（dev-20261202-008）：只改本行，幂等失败提示。 */
     @Transactional
     public void returnDie(Long usageId) {
+        returnDie(usageId,Map.of());
+    }
+
+    @Transactional
+    public void returnDie(Long usageId,Map<String,Object> body) {
         // 初查只取父ID；随后先锁刀模，再锁使用记录，与维护/领用锁顺序一致。
         var initial = dieUsages.findUsage(usageId, false);
         var die = dieUsages.lockDie(initial.dieId());
         var usage = dieUsages.findUsage(usageId, true);
+        if(body.containsKey("quantity")) {
+            int quantity=DieSetService.positive(body.get("quantity"),"本次归还把数");
+            String requestId=DieSetService.text(body.get("requestId"));
+            if(requestId==null||!requestId.matches("[A-Za-z0-9_-]{8,64}"))throw new BusinessException("请提供有效归还请求号，避免重复登记");
+            String remark=DieSetService.text(body.get("remark"));
+            if(remark!=null&&remark.length()>500)throw new BusinessException("归还说明最多500字");
+            var prior=dieSetRepository.priorReturn(usageId,requestId);
+            if(prior!=null) {
+                if(((Number)prior.get("quantity")).intValue()!=quantity||!java.util.Objects.equals(DieSetService.text(prior.get("remark")),remark))
+                    throw new BusinessException("归还请求号已使用，请刷新核对");
+                return;
+            }
+            if(!usage.unreturned())throw new BusinessException("该领用记录已归还");
+            if(die.status()==DieStatus.SCRAPPED||die.status()==DieStatus.REPLACED)throw new BusinessException("刀模已报废或已重做，不能登记归还");
+            int returned=dieSetRepository.returned(usageId);
+            if(quantity>usage.quantity()-returned)throw new BusinessException("本次归还不得超过未归还把数（"+(usage.quantity()-returned)+"）");
+            dieSetRepository.recordReturn(usageId,quantity,requestId,remark,username());
+            if(returned+quantity==usage.quantity()&&!dieUsages.returnUsage(usageId,username()))throw new BusinessException("归还状态已变化，请刷新");
+            log(ResourceType.DIE,die.id(),ActionType.RETURN,die.status().name(),die.status().name(),null,null,
+                    truncate("使用记录#"+usageId+"；本次实还"+quantity+"把，累计"+(returned+quantity)+"/"+usage.quantity()+"把"+(remark==null?"":"；"+remark),500));
+            return;
+        }
         if (!usage.unreturned()) throw new BusinessException("该领用记录不存在或已归还");
         if (die.status() == DieStatus.SCRAPPED || die.status() == DieStatus.REPLACED)
             throw new BusinessException("刀模已报废或已重做，不能登记归还；请核实刀模与领用记录");
+        if(dieSetRepository.usageMode(usageId)!=null)throw new BusinessException("整套/单把领用必须填写实际归还把数");
+        if(dieSetRepository.returned(usageId)>0)throw new BusinessException("已有部分归还，请填写本次实际归还把数");
         if (!dieUsages.returnUsage(usageId, username())) throw new BusinessException("该领用记录不存在或已归还");
         log(ResourceType.DIE, die.id(), ActionType.RETURN, die.status().name(), die.status().name(), null, null,
                 usageDescription(usage.id(), usage.borrower(), usage.quantity(), usage.dueDate(), usage.orderNo()));
@@ -504,6 +563,18 @@ public class EngineeringResourceService {
                 java.sql.Date stockIn = parseDate(dto.getStockInDate());
 
                 Long existId = dieIdByNo(no);
+                var previous=existId==null?null:dieSets.get(existId,true);
+                if(existId!=null&&!dieUsages.unreturned(existId).isEmpty())throw new BusinessException("刀模仍在借，不能通过导入改动套装数量");
+                DieSetService.Definition imported=null;
+                if(DieSetService.text(dto.getManagementMode())!=null||(previous!=null&&previous.managementMode()!=null)) {
+                    Map<String,Object> command=new java.util.LinkedHashMap<>();
+                    String mode=DieSetService.text(dto.getManagementMode());
+                    command.put("managementMode",mode==null?previous.managementMode():parseDieManagementMode(mode));
+                    command.put("quantity",dto.getQuantity()==null&&previous!=null?previous.quantity():dto.getQuantity());
+                    command.put("setLabel",dto.getSetLabel()==null&&previous!=null?previous.setLabel():dto.getSetLabel());
+                    command.put("members",previous==null?List.of():previous.members());
+                    imported=dieSets.prepare(command,previous);
+                }
                 if (existId == null) {
                     jdbc.update("""
                             INSERT INTO engineering_die(die_no,die_name,purpose,specification,version,quantity,location_id,slot_no,stock_in_date,status,remark,create_by)
@@ -519,6 +590,7 @@ public class EngineeringResourceService {
                             dto.getQuantity(), locationId, slotNo, stockIn, status, remark, username(), existId);
                     updated++;
                 }
+                if(imported!=null)dieSets.save(existId==null?dieIdByNo(no):existId,imported,username());
             } catch (Exception e) {
                 failed++;
                 if (errors.size() < 20) {
@@ -533,6 +605,10 @@ public class EngineeringResourceService {
         result.put("failed", failed);
         result.put("errors", errors);
         return result;
+    }
+
+    private String parseDieManagementMode(String mode) {
+        return switch(mode.toUpperCase(Locale.ROOT)) {case "整套", "套", "SET" -> "SET";case "单把", "把", "SINGLE" -> "SINGLE";default -> throw new BusinessException("管理方式只能为整套或单把");};
     }
 
     /** 刀模编号规范化：大写、去所有空白。 */

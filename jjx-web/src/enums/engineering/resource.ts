@@ -9,7 +9,7 @@ export const ScreenPlateStatusEnum = createNamedEnum(
     WASHED: { value: 'WASHED', label: '已洗版', tagProps: { type: 'info' } },
     SCRAPPED: { value: 'SCRAPPED', label: '已报废', tagProps: { type: 'info' } },
   },
-  { type: 'info' },
+  { type: 'info' }
 )
 
 export const ScreenFrameStatusEnum = createNamedEnum(
@@ -20,7 +20,7 @@ export const ScreenFrameStatusEnum = createNamedEnum(
     MAINTENANCE: { value: 'MAINTENANCE', label: '维护中', tagProps: { type: 'warning' } },
     SCRAPPED: { value: 'SCRAPPED', label: '已报废', tagProps: { type: 'danger' } },
   },
-  { type: 'info' },
+  { type: 'info' }
 )
 
 export const DieStatusEnum = createNamedEnum(
@@ -31,7 +31,7 @@ export const DieStatusEnum = createNamedEnum(
     REPLACED: { value: 'REPLACED', label: '已重做', tagProps: { type: 'info' } },
     SCRAPPED: { value: 'SCRAPPED', label: '已报废', tagProps: { type: 'danger' } },
   },
-  { type: 'info' },
+  { type: 'info' }
 )
 
 export const DieUsageStatusEnum = createNamedEnum(
@@ -39,7 +39,7 @@ export const DieUsageStatusEnum = createNamedEnum(
     BORROWED: { value: 'BORROWED', label: '在借', tagProps: { type: 'warning' } },
     RETURNED: { value: 'RETURNED', label: '已归还', tagProps: { type: 'info' } },
   },
-  { type: 'info' },
+  { type: 'info' }
 )
 
 export const DieActionEnum = createNamedEnum(
@@ -50,16 +50,17 @@ export const DieActionEnum = createNamedEnum(
     REMAKE: { value: 'REMAKE', label: '重做', tagProps: { type: 'primary' } },
     SCRAP: { value: 'SCRAP', label: '报废', tagProps: { type: 'danger' } },
   },
-  { type: 'info' },
+  { type: 'info' }
 )
 
 /** 维护履历中的借还动作；不加入刀模维护弹窗的动作选项。 */
 export const DieUsageActionEnum = createNamedEnum(
   {
+    UPDATE_SET: { value: 'UPDATE_SET', label: '套装维护', tagProps: { type: 'info' } },
     BORROW: { value: 'BORROW', label: '领用', tagProps: { type: 'warning' } },
     RETURN: { value: 'RETURN', label: '归还', tagProps: { type: 'success' } },
   },
-  { type: 'info' },
+  { type: 'info' }
 )
 
 /** 印刷资源缺口台账状态（print_kit_shortage.status）。 */
@@ -68,5 +69,21 @@ export const PrintKitShortageStatusEnum = createNamedEnum(
     OPEN: { value: 0, label: '待处理', tagProps: { type: 'warning' } },
     CLOSED: { value: 1, label: '已关闭', tagProps: { type: 'info' } },
   },
-  { type: 'info' },
+  { type: 'info' }
+)
+
+export const DieManagementModeEnum = createNamedEnum(
+  {
+    SET: { value: 'SET', label: '整套', tagProps: { type: 'info' } },
+    SINGLE: { value: 'SINGLE', label: '单把', tagProps: { type: 'info' } },
+  },
+  { type: 'info' }
+)
+export const DieMemberStatusEnum = createNamedEnum(
+  {
+    AVAILABLE: { value: 'AVAILABLE', label: '可用', tagProps: { type: 'success' } },
+    MAINTENANCE: { value: 'MAINTENANCE', label: '维修中', tagProps: { type: 'warning' } },
+    MISSING: { value: 'MISSING', label: '缺件', tagProps: { type: 'danger' } },
+  },
+  { type: 'info' }
 )

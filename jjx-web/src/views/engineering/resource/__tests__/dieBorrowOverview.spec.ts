@@ -80,8 +80,8 @@ describe('刀模列表在借总览', () => {
     expect(mocks.api.borrowDie).toHaveBeenCalledWith(1, expect.objectContaining({ borrower: '借用甲' }))
     expect(w.find('[data-label="借用状态"]').text()).toBe('在借')
     s.usageDie = die
-    await s.doReturn({ usage_id: 1 }); await flushPromises()
-    expect(mocks.api.returnDie).toHaveBeenCalledWith(1)
+    s.doReturn({ usage_id: 1, quantity: 1, outstanding_quantity: 1 }); await s.saveReturn(); await flushPromises()
+    expect(mocks.api.returnDie).toHaveBeenCalledWith(1, expect.objectContaining({ quantity: 1, requestId: expect.any(String) }))
     expect(w.find('[data-label="借用状态"]').text()).toBe('-')
     expect(w.find('[data-label="借用人"]').text()).toBe('-')
   })

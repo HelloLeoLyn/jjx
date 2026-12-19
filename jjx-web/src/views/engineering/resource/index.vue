@@ -29,6 +29,16 @@
             </el-select>
             <el-checkbox v-model="onlyBorrowed" @change="search">只看在借</el-checkbox>
             <el-select
+              v-model="setCondition"
+              clearable
+              placeholder="套内情况"
+              style="width: 130px"
+              @change="search"
+              ><el-option :value="DieMemberStatusEnum.MISSING.value" label="有缺件" /><el-option
+                :value="DieMemberStatusEnum.MAINTENANCE.value"
+                label="维修中"
+            /></el-select>
+            <el-select
               v-model="dieEffective"
               clearable
               placeholder="有效/待关联"
@@ -187,7 +197,45 @@
         <el-table :data="dies" v-loading="loading" border>
           <el-table-column prop="die_no" label="刀模编号" width="130" />
           <el-table-column prop="die_name" label="名称" min-width="150" />
-          <el-table-column prop="detail" label="刀模详情" min-width="200" show-overflow-tooltip />
+          <el-table-column type="expand"
+            ><template #default="{ row }">
+              <div class="die-set-detail">
+                <p>
+                  用途：{{ row.purpose || '—' }}　规格：{{ row.specification || '—' }}　版本：{{
+                    row.version || '—'
+                  }}
+                </p>
+                <p>详情：{{ row.detail || '—' }}　备注：{{ row.remark || '—' }}</p>
+                <p v-if="!row.members?.length" class="muted">
+                  套内清单待完善；数量核对不代表所有项目已齐套。
+                </p>
+                <div class="die-project-summary">
+                  <span v-for="project in projectMemberSummary(row.members)" :key="project.name"
+                    >{{ project.name }}：清单可用 {{ project.available }}/{{
+                      project.total
+                    }}
+                    把</span
+                  >
+                </div>
+                <el-table v-if="row.members?.length" :data="row.members" size="small" border>
+                  <el-table-column prop="name" label="套内名称" /><el-table-column
+                    prop="quantity"
+                    label="把数"
+                    width="80"
+                  /><el-table-column prop="processName" label="对应项目" /><el-table-column
+                    prop="drawingNo"
+                    label="图纸编号"
+                  />
+                  <el-table-column label="状态"
+                    ><template #default="{ row: member }"
+                      ><el-tag :type="DieMemberStatusEnum.getTagProps(member.status).type">{{
+                        DieMemberStatusEnum.getLabel(member.status)
+                      }}</el-tag></template
+                    ></el-table-column
+                  ><el-table-column prop="remark" label="说明" />
+                </el-table>
+              </div> </template
+          ></el-table-column>
           <el-table-column label="机种号" min-width="220"
             ><template #default="{ row }">{{
               row.machine_models?.join('；') || '-'
@@ -203,18 +251,41 @@
               ><el-tag v-else type="success">有效</el-tag></template
             ></el-table-column
           >
-          <el-table-column prop="quantity" label="数量" width="80" />
+          <el-table-column label="套装 / 数量" min-width="170"
+            ><template #default="{ row }"
+              ><strong>{{ row.set_label || '—' }}</strong>
+              <div>{{ dieSetText(row) }}</div></template
+            ></el-table-column
+          >
+          <el-table-column label="套内情况" min-width="180"
+            ><template #default="{ row }">
+              <el-tag v-if="memberCounts(row.members).missing" type="danger"
+                >缺件 {{ memberCounts(row.members).missing }} 把</el-tag
+              >
+              <el-tag v-if="memberCounts(row.members).maintenance" type="warning"
+                >维修 {{ memberCounts(row.members).maintenance }} 把</el-tag
+              >
+              <span v-if="!row.members?.length" class="muted">清单待完善</span>
+              <span v-else class="muted"
+                >清单 {{ memberCounts(row.members).recorded }}/{{ row.quantity ?? '待填' }} 把</span
+              >
+              <div v-if="row.quantity != null">
+                在库
+                {{
+                  Math.max(
+                    0,
+                    row.quantity -
+                      Number(row.borrowed_piece_count || 0) -
+                      memberCounts(row.members).missing
+                  )
+                }}
+                / 在借 {{ row.borrowed_piece_count || 0 }} 把
+              </div>
+            </template></el-table-column
+          >
           <el-table-column label="位置" min-width="180" show-overflow-tooltip
             ><template #default="{ row }">{{ dieLocationText(row) }}</template></el-table-column
           >
-          <el-table-column prop="purpose" label="用途" min-width="130" />
-          <el-table-column
-            prop="specification"
-            label="规格"
-            min-width="160"
-            show-overflow-tooltip
-          />
-          <el-table-column prop="version" label="版本" width="80" />
           <el-table-column label="状态" width="100"
             ><template #default="{ row }"
               ><el-tag :type="DieStatusEnum.getTagProps(row.status).type">{{
@@ -328,7 +399,23 @@
         <el-table-column prop="borrow_time" label="领用时间" width="160" />
         <el-table-column prop="due_date" label="预计归还" width="110" />
         <el-table-column prop="return_time" label="归还时间" width="160" />
-        <el-table-column prop="quantity" label="把数" width="70" />
+        <el-table-column label="领用数量" width="140"
+          ><template #default="{ row }"
+            >{{ row.management_mode === DieManagementModeEnum.SET.value ? '1套 · ' : ''
+            }}{{ row.quantity }}把</template
+          ></el-table-column
+        >
+        <el-table-column prop="returned_quantity" label="已还(把)" width="90" />
+        <el-table-column prop="outstanding_quantity" label="待还(把)" width="90" />
+        <el-table-column type="expand"
+          ><template #default="{ row }"
+            ><el-table :data="row.returns || []" size="small"
+              ><el-table-column prop="quantity" label="本次实还" /><el-table-column
+                prop="operator"
+                label="登记人" /><el-table-column prop="return_time" label="时间" /><el-table-column
+                prop="remark"
+                label="说明" /></el-table></template
+        ></el-table-column>
         <el-table-column prop="order_no" label="工单/机台" min-width="120" />
         <el-table-column prop="remark" label="备注" min-width="140" show-overflow-tooltip />
         <el-table-column label="操作" width="90"
@@ -346,27 +433,38 @@
       </el-table>
     </el-drawer>
 
-    <el-dialog v-model="dieVisible" :title="dieForm.dieId ? '编辑刀模' : '新增刀模'" width="760px">
-      <el-form :model="dieForm" label-width="90px"
-        ><el-form-item label="刀模编号" required
+    <el-dialog v-model="returnVisible" title="归还核数" width="560px" append-to-body>
+      <p>
+        本笔领用 {{ returnRow?.quantity }} 把，已还 {{ returnRow?.returned_quantity || 0 }} 把，待还
+        {{ returnMaximum }} 把。
+      </p>
+      <el-form label-width="110px"
+        ><el-form-item label="本次实还把数" required
+          ><el-input-number
+            v-model="returnForm.quantity"
+            :min="1"
+            :max="returnMaximum"
+            :precision="0" /></el-form-item
+        ><el-form-item label="说明"
           ><el-input
-            v-model="dieForm.dieNo"
-            readonly
-            placeholder="自动生成 DM-000001" /></el-form-item
-        ><el-form-item label="名称" required><el-input v-model="dieForm.dieName" /></el-form-item
-        ><el-form-item label="用途"><el-input v-model="dieForm.purpose" /></el-form-item
-        ><el-form-item label="规格"
-          ><el-input v-model="dieForm.specification" type="textarea" /></el-form-item
-        ><el-form-item label="版本"><el-input v-model="dieForm.version" /></el-form-item
-        ><el-form-item label="位置" :required="dieLocationRequired"
-          ><DieLocationSelect v-model="dieForm.locationId" v-model:slotNo="dieForm.slotNo" />
-          <div class="muted">
-            仅可选刀模仓 WH-DIE 的启用末级格；小格号 1-99 可留空（空=整个大格）。已报废/已重做刀模可不填。
-          </div></el-form-item
-        ><el-form-item label="刀模详情"
-          ><el-input v-model="dieForm.detail" type="textarea" maxlength="500" /></el-form-item
-        ><el-form-item label="备注"
-          ><el-input v-model="dieForm.remark" type="textarea" maxlength="500" /></el-form-item
+            v-model="returnForm.remark"
+            type="textarea"
+            maxlength="500"
+            placeholder="缺件原因或归还说明；未还完仍保留在借" /></el-form-item
+      ></el-form>
+      <template #footer
+        ><el-button @click="returnVisible = false">取消</el-button
+        ><el-button type="primary" :loading="returnSaving" @click="saveReturn"
+          >登记归还</el-button
+        ></template
+      >
+    </el-dialog>
+    <el-dialog
+      v-model="dieVisible"
+      :title="dieForm.dieId ? '编辑刀模' : '新增刀模'"
+      width="min(1120px, 94vw)"
+    >
+      <el-form :model="dieForm" label-width="90px"
         ><el-form-item label="关联产品" required
           ><el-select
             v-model="dieForm.machineModels"
@@ -381,10 +479,31 @@
               v-for="p in products.filter((p) => p.machineModel)"
               :key="p.machineModel"
               :value="p.machineModel"
-              :label="`${p.machineModel}  ${p.productCode || ''}`" /></el-select
-          ><div class="muted">
+              :label="`${p.machineModel}  ${p.productCode || ''}`"
+          /></el-select>
+          <div class="muted">
             机种与产品一对一：未建档的机种不出现在这里，请先到产品档案建产品，再回来关联。
           </div></el-form-item
+        ><el-form-item label="刀模编号" required
+          ><el-input
+            v-model="dieForm.dieNo"
+            readonly
+            placeholder="自动生成 DM-000001" /></el-form-item
+        ><el-form-item label="名称" required><el-input v-model="dieForm.dieName" /></el-form-item
+        ><el-form-item label="用途"><el-input v-model="dieForm.purpose" /></el-form-item
+        ><el-form-item label="规格"
+          ><el-input v-model="dieForm.specification" type="textarea" /></el-form-item
+        ><el-form-item label="版本"><el-input v-model="dieForm.version" /></el-form-item
+        ><el-form-item label="位置" :required="dieLocationRequired"
+          ><DieLocationSelect v-model="dieForm.locationId" v-model:slotNo="dieForm.slotNo" />
+          <div class="muted">
+            仅可选刀模仓 WH-DIE 的启用末级格；小格号 1-99
+            可留空（空=整个大格）。已报废/已重做刀模可不填。
+          </div></el-form-item
+        ><el-form-item label="刀模详情"
+          ><el-input v-model="dieForm.detail" type="textarea" maxlength="500" /></el-form-item
+        ><el-form-item label="备注"
+          ><el-input v-model="dieForm.remark" type="textarea" maxlength="500" /></el-form-item
         ><el-form-item label="刀模图纸">
           <div v-if="!canUploadDieFile" class="muted">
             上传图纸需要「工程资源编辑」和「刀模图纸编辑」两项权限。
@@ -445,7 +564,8 @@
               </div>
             </div>
           </div></el-form-item
-      ></el-form>
+        ></el-form
+      >
       <template #footer
         ><el-button @click="dieVisible = false">取消</el-button
         ><el-button type="primary" @click="saveDie">保存</el-button></template
@@ -493,19 +613,13 @@
         >
         <el-table-column label="操作" width="90"
           ><template #default="{ row }"
-            ><el-button
-              v-if="row.product_id"
-              link
-              type="danger"
-              @click="unlinkProduct(row)"
+            ><el-button v-if="row.product_id" link type="danger" @click="unlinkProduct(row)"
               >解除</el-button
             ><span v-else>-</span></template
           ></el-table-column
         >
       </el-table>
-      <template #footer
-        ><el-button @click="linkVisible = false">关闭</el-button></template
-      >
+      <template #footer><el-button @click="linkVisible = false">关闭</el-button></template>
     </el-dialog>
 
     <el-dialog v-model="actionVisible" title="刀模维护" width="520px"
@@ -624,11 +738,16 @@
         <el-form-item label="领用把数"
           ><el-input-number
             v-model="borrowForm.quantity"
+            :disabled="!!borrowDieRow?.management_mode"
             :min="1"
             :max="borrowMaximum"
             :precision="0"
           /><span class="muted"
-            >刀模数量：{{ borrowDieRow?.quantity ?? '未登记' }}</span
+            >{{
+              borrowDieRow?.management_mode === DieManagementModeEnum.SET.value
+                ? '整套领用，共'
+                : '刀模数量：'
+            }}{{ borrowDieRow?.quantity ?? '未登记' }}把</span
           ></el-form-item
         >
         <el-form-item label="预计归还"
@@ -671,6 +790,8 @@ import request from '@/utils/request'
 import { hasPermi } from '@/directives'
 import {
   DieActionEnum,
+  DieManagementModeEnum,
+  DieMemberStatusEnum,
   DieStatusEnum,
   DieUsageStatusEnum,
   DieUsageActionEnum,
@@ -678,10 +799,14 @@ import {
 } from '@/enums/engineering/resource'
 import type { TableAction } from '@/components/common-ui/TableActionColumn/types'
 import { buildDieDrawingRows, type DieDrawingRow } from './drawingRows'
+import DieSetEditor from './components/DieSetEditor.vue'
+import { dieSetText, memberCounts, projectMemberSummary } from './dieSet'
 
 defineOptions({ name: 'EngineeringResource' })
 const route = useRoute()
-const tab = computed(() => (route.name === 'DieLedger' || route.name === 'EngineeringDieResource' ? 'DIE' : 'SCREEN'))
+const tab = computed(() =>
+  route.name === 'DieLedger' || route.name === 'EngineeringDieResource' ? 'DIE' : 'SCREEN'
+)
 const keyword = ref(''),
   loading = ref(false),
   frames = ref<any[]>([]),
@@ -693,6 +818,7 @@ let productSearchSeq = 0
 const dieVisible = ref(false),
   actionVisible = ref(false),
   historyVisible = ref(false)
+const setCondition = ref('')
 const dieStatus = ref(''),
   onlyBorrowed = ref(false),
   dieExporting = ref(false)
@@ -912,10 +1038,10 @@ function removeDieFile(item: DiePendingFile) {
   syncDieFileUploading()
 }
 const actionForm = reactive<any>({
-    actionType: DieActionEnum.REPAIR.value,
-    description: '',
-    newDieNo: '',
-  })
+  actionType: DieActionEnum.REPAIR.value,
+  description: '',
+  newDieNo: '',
+})
 const history = ref<any[]>([]),
   actionDieId = ref(0)
 const frameActions: TableAction<any>[] = [
@@ -939,8 +1065,7 @@ const dieActions: TableAction<any>[] = [
     label: '领用',
     permission: 'engineering:resource:maintain',
     // 待关联刀模不是有效刀模，后端也会拒绝领用（dev-20261205-022）
-    visible: ({ row }) =>
-      row.status === DieStatusEnum.AVAILABLE.value && Boolean(row.is_effective),
+    visible: ({ row }) => row.status === DieStatusEnum.AVAILABLE.value && Boolean(row.is_effective),
   },
   { key: 'history', label: '履历' },
 ]
@@ -964,6 +1089,7 @@ async function exportDies() {
       keyword: keyword.value || undefined,
       status: dieStatus.value || undefined,
       onlyBorrowed: onlyBorrowed.value,
+      setCondition: setCondition.value || undefined,
       effective: effectiveParam(),
     })
     download(res.data, `刀模台账_${new Date().toISOString().slice(0, 10)}.xlsx`)
@@ -1093,6 +1219,7 @@ async function load() {
         keyword: keyword.value || undefined,
         status: dieStatus.value || undefined,
         onlyBorrowed: onlyBorrowed.value,
+        setCondition: setCondition.value || undefined,
         effective: effectiveParam(),
         pageNum: diePage.pageNum,
         pageSize: diePage.pageSize,
@@ -1177,6 +1304,10 @@ async function openDie(row?: any) {
     dieForm,
     row
       ? {
+          managementMode: row.management_mode || undefined,
+          quantity: row.quantity ?? undefined,
+          setLabel: row.set_label || '',
+          members: (row.members || []).map((member: any) => ({ ...member })),
           dieId: row.die_id,
           dieNo: row.die_no,
           dieName: row.die_name,
@@ -1191,6 +1322,10 @@ async function openDie(row?: any) {
           machineModels: linked.map((x) => x.machine_model).filter(Boolean),
         }
       : {
+          managementMode: DieManagementModeEnum.SET.value,
+          quantity: undefined,
+          setLabel: '',
+          members: [],
           dieId: null,
           dieNo: '',
           dieName: '',
@@ -1250,6 +1385,14 @@ async function saveDie() {
       Number(dieForm.slotNo) > 99)
   ) {
     ElMessage.warning('小格号须为 1-99 的整数，或留空')
+    return
+  }
+  if (!dieForm.managementMode || !Number.isInteger(dieForm.quantity) || dieForm.quantity <= 0) {
+    ElMessage.warning('请选择管理方式并填写套内总把数（正整数）')
+    return
+  }
+  if (dieForm.managementMode === DieManagementModeEnum.SINGLE.value && dieForm.quantity !== 1) {
+    ElMessage.warning('单把管理的总把数必须为1')
     return
   }
   const res: any = await api.saveDie(dieForm)
@@ -1479,7 +1622,13 @@ async function showUsages(row: any) {
 }
 function openBorrow(row: any) {
   borrowDieRow.value = row
-  Object.assign(borrowForm, { borrower: '', quantity: 1, dueDate: '', orderNo: '', remark: '' })
+  Object.assign(borrowForm, {
+    borrower: '',
+    quantity: row.management_mode ? row.quantity : 1,
+    dueDate: '',
+    orderNo: '',
+    remark: '',
+  })
   borrowVisible.value = true
 }
 async function saveBorrow() {
@@ -1516,14 +1665,45 @@ async function saveBorrow() {
     borrowSaving.value = false
   }
 }
-async function doReturn(row: any) {
+const returnVisible = ref(false),
+  returnSaving = ref(false),
+  returnRow = ref<any>(null)
+const returnForm = reactive({ quantity: 1, remark: '', requestId: '' })
+const returnMaximum = computed(() =>
+  Number(returnRow.value?.outstanding_quantity ?? returnRow.value?.quantity ?? 0)
+)
+function doReturn(row: any) {
+  returnRow.value = row
+  Object.assign(returnForm, {
+    quantity: Number(row.outstanding_quantity ?? row.quantity),
+    remark: '',
+    requestId: `return_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+  })
+  returnVisible.value = true
+}
+async function saveReturn() {
+  if (returnSaving.value) return
+  if (
+    !Number.isInteger(returnForm.quantity) ||
+    returnForm.quantity <= 0 ||
+    returnForm.quantity > returnMaximum.value
+  ) {
+    ElMessage.warning('本次实还把数必须为正整数，且不能超过待还把数')
+    return
+  }
+  returnSaving.value = true
   try {
-    await api.returnDie(row.usage_id)
-    ElMessage.success('已登记归还')
+    await api.returnDie(returnRow.value.usage_id, { ...returnForm })
+    ElMessage.success(
+      returnForm.quantity < returnMaximum.value ? '已登记部分归还，剩余仍在借' : '已登记全部归还'
+    )
+    returnVisible.value = false
     await showUsages(usageDie.value)
     load()
   } catch (e: any) {
     ElMessage.error(e?.message || '归还失败')
+  } finally {
+    returnSaving.value = false
   }
 }
 watch(
@@ -1638,5 +1818,18 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 12px;
+}
+</style>
+
+<style scoped>
+.die-set-detail {
+  padding: 12px 24px;
+  background: var(--el-fill-color-lighter);
+}
+.die-project-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 12px 0;
 }
 </style>

@@ -64,7 +64,7 @@ public class EngineeringDieUsageRepository {
         var key = new GeneratedKeyHolder();
         jdbc.update(c -> {
             var ps = c.prepareStatement("INSERT INTO engineering_die_usage(die_id,borrower,borrow_time,due_date,quantity,order_no,remark,status,create_by) "
-                    + "VALUES(?,?,NOW(),?,?,?,?,?,?)", Statement.RETURN_GENERATED_KEYS);
+                    + "VALUES(?,?,NOW(),?,?,?,?,?,?)", new String[]{"usage_id"});
             ps.setLong(1, dieId); ps.setString(2, borrower); ps.setObject(3, due);
             ps.setInt(4, quantity); ps.setString(5, orderNo); ps.setString(6, remark);
             ps.setString(7, DieUsageStatus.BORROWED.name()); ps.setString(8, operator);

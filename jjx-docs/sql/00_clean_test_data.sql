@@ -607,6 +607,7 @@ DELETE FROM inventory_item WHERE item_type = 'PRODUCT' AND NOT EXISTS (SELECT 1 
 -- 人事基础档案：hr_employee（员工档案）/ hr_dept_mapping（导入部门映射）
 -- 历史配置备份：sys_event_config_bak_20260814（迁移 241 退役，当前 0 行）
 -- 工装台账：engineering_die（刀模实体）仍保留。
+-- engineering_die_return 随 engineering_die_usage 保留（544/dev-20261219-007），不清空分次归还事实。
 -- 刀模机种号：engineering_resource_product_rel 的 DIE 行随刀模保留（machine_model 不清，v33/dev-20261205-005）；非 DIE 行照清。
 -- 印刷资源已按dev-20261128-009改入第4节清理：engineering_screen_frame / engineering_screen_plate /
 -- print_frame_stretch / engineering_screen_plate_pattern。

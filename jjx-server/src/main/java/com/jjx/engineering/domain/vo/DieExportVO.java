@@ -54,4 +54,8 @@ public class DieExportVO {
 
     @ExcelColumn(value = "小格号", order = 14)
     private Integer slotNo;
+    @ExcelColumn(value="管理方式",order=30)
+    private String managementMode;
+    @ExcelColumn(value="套装标识",order=31)
+    private String setLabel;
 }

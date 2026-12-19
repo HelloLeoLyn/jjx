@@ -1,0 +1,191 @@
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, ref } from 'vue'
+import { shallowMount, flushPromises } from '@vue/test-utils'
+import ResourcePage from '../index.vue'
+import DieSetEditor from '../components/DieSetEditor.vue'
+import { dieSetText, memberCounts, projectMemberSummary } from '../dieSet'
+import {
+  DieManagementModeEnum,
+  DieMemberStatusEnum,
+  DieStatusEnum,
+} from '@/enums/engineering/resource'
+const mocks = vi.hoisted(() => ({
+  api: {
+    dies: vi.fn(),
+    products: vi.fn(),
+    saveDie: vi.fn(),
+    dieUsages: vi.fn(),
+    returnDie: vi.fn(),
+    borrowDie: vi.fn(),
+  },
+  warning: vi.fn(),
+  error: vi.fn(),
+  success: vi.fn(),
+  list: vi.fn(),
+}))
+vi.mock('vue-router', () => ({ useRoute: () => ({ name: 'EngineeringDieResource' }) }))
+vi.mock('@/directives', () => ({ hasPermi: () => true, hasRole: () => true }))
+vi.mock('@/utils/request', () => ({ default: {} }))
+vi.mock('@/api/engineering/resource', () => ({ engineeringResourceApi: mocks.api }))
+vi.mock('@/api/system/attachment', () => ({ attachmentApi: { list: mocks.list } }))
+vi.mock('@/api/product', () => ({ searchProduct: vi.fn() }))
+vi.mock('@/composables/useEnabledProcesses', () => ({
+  useEnabledProcesses: () => ({ processes: ref([{ processId: 7, processName: '外形' }]) }),
+}))
+vi.mock('element-plus', async (original) => ({
+  ...(await original<typeof import('element-plus')>()),
+  ElMessage: { warning: mocks.warning, error: mocks.error, success: mocks.success },
+}))
+const mounted: ReturnType<typeof shallowMount>[] = []
+const die = {
+  die_id: 1,
+  die_no: 'DM1',
+  die_name: 'A套',
+  quantity: 5,
+  management_mode: DieManagementModeEnum.SET.value,
+  set_label: 'A套',
+  status: DieStatusEnum.AVAILABLE.value,
+  location_id: 2,
+  members: [],
+}
+function page() {
+  const wrapper = shallowMount(ResourcePage, {
+    global: {
+      renderStubDefaultSlot: true,
+      directives: { hasPermi: () => {}, loading: () => {} },
+      stubs: {
+        ElDialog: {
+          props: ['modelValue'],
+          template: '<div v-if="modelValue"><slot/><slot name="footer"/></div>',
+        },
+        ElDrawer: { props: ['modelValue'], template: '<div v-if="modelValue"><slot/></div>' },
+        ElTableColumn: { template: '<span />' },
+        TableActionColumn: true,
+      },
+    },
+  })
+  mounted.push(wrapper)
+  return (wrapper.vm as any).$.setupState
+}
+beforeEach(() => {
+  vi.clearAllMocks()
+  mocks.api.dies.mockResolvedValue({ data: { records: [die], total: 1 } })
+  mocks.api.products.mockResolvedValue({ data: [{ machine_model: 'P1' }] })
+  mocks.list.mockResolvedValue({ data: [] })
+  mocks.api.saveDie.mockResolvedValue({ data: 1 })
+  mocks.api.returnDie.mockResolvedValue({})
+  mocks.api.dieUsages.mockResolvedValue({ data: [] })
+  mocks.api.borrowDie.mockResolvedValue({ data: 1 })
+})
+afterEach(() => mounted.splice(0).forEach((w) => w.unmount()))
+describe('实体套装档案与数量语义', () => {
+  it('整套、单把和历史未确认分开显示，不把5把显示成5套', () => {
+    expect(dieSetText(die)).toBe('1套 · 共5把')
+    expect(dieSetText({ quantity: 5 })).toBe('5把 · 方式待确认')
+    expect(dieSetText({ management_mode: DieManagementModeEnum.SINGLE.value, quantity: 1 })).toBe(
+      '1把'
+    )
+  })
+  it('新建默认整套且必须填总把数；编辑回显原模式/数量/清单，空值不会沿用上次档案', async () => {
+    const s = page()
+    await flushPromises()
+    await s.openDie()
+    expect(s.dieForm.managementMode).toBe(DieManagementModeEnum.SET.value)
+    expect(s.dieForm.quantity).toBeUndefined()
+    Object.assign(s.dieForm, { machineModels: ['P1'], locationId: 2 })
+    await s.saveDie()
+    expect(mocks.api.saveDie).not.toHaveBeenCalled()
+    expect(mocks.warning).toHaveBeenCalledWith(expect.stringContaining('总把数'))
+    await s.openDie(die)
+    expect(s.dieForm.quantity).toBe(5)
+    expect(s.dieForm.setLabel).toBe('A套')
+    await s.saveDie()
+    expect(mocks.api.saveDie).toHaveBeenCalledWith(
+      expect.objectContaining({
+        managementMode: DieManagementModeEnum.SET.value,
+        quantity: 5,
+        setLabel: 'A套',
+      })
+    )
+    await s.openDie({ ...die, management_mode: null, quantity: null })
+    expect(s.dieForm.quantity).toBeUndefined()
+    expect(s.dieForm.managementMode).toBeUndefined()
+  })
+  it('切单把自动变1，清单项目用公共选择器关联，清单可不填完整', async () => {
+    const form = {
+      managementMode: DieManagementModeEnum.SET.value as string,
+      quantity: 5,
+      members: [] as any[],
+    }
+    const wrapper = shallowMount(DieSetEditor, {
+      props: { form },
+      global: { renderStubDefaultSlot: true, stubs: { ElTableColumn: { template: '<span />' } } },
+    })
+    mounted.push(wrapper)
+    const state = (wrapper.vm as any).$.setupState
+    form.managementMode = DieManagementModeEnum.SINGLE.value
+    state.changeMode(form.managementMode)
+    expect(form.quantity).toBe(1)
+    const row: any = { name: '外形刀', quantity: 1, status: DieMemberStatusEnum.AVAILABLE.value }
+    state.selectProject(row, 7)
+    expect(row).toMatchObject({ processId: 7, processName: '外形' })
+  })
+  it('未录清单不当缺件；分项目清单里维修不扩大到另一项目', () => {
+    expect(memberCounts([])).toEqual({ recorded: 0, missing: 0, maintenance: 0 })
+    const members: any[] = [
+      {
+        name: '外形刀',
+        processId: 7,
+        processName: '外形',
+        quantity: 1,
+        status: DieMemberStatusEnum.AVAILABLE.value,
+      },
+      {
+        name: '背胶刀',
+        processId: 8,
+        processName: '背胶',
+        quantity: 1,
+        status: DieMemberStatusEnum.MAINTENANCE.value,
+      },
+    ]
+    expect(projectMemberSummary(members)).toEqual([
+      { name: '外形', available: 1, total: 1 },
+      { name: '背胶', available: 0, total: 1 },
+    ])
+    expect(memberCounts(members)).toEqual({ recorded: 2, missing: 0, maintenance: 1 })
+  })
+})
+describe('整套领用与分次归还', () => {
+  it('整套默认按5把领用，单把默认1，旧档案保留原领用输入规则', async () => {
+    const s = page()
+    await flushPromises()
+    s.openBorrow(die)
+    expect(s.borrowForm.quantity).toBe(5)
+    s.borrowForm.borrower = '张三'
+    await s.saveBorrow()
+    expect(mocks.api.borrowDie).toHaveBeenCalledWith(1, expect.objectContaining({ quantity: 5 }))
+    s.openBorrow({ ...die, management_mode: null })
+    expect(s.borrowForm.quantity).toBe(1)
+  })
+  it('归还先核数，5借出/已还4只允许补还1，重复点击复用请求号', async () => {
+    const s = page()
+    await flushPromises()
+    s.usageDie = die
+    s.doReturn({ usage_id: 3, quantity: 5, returned_quantity: 4, outstanding_quantity: 1 })
+    expect(mocks.api.returnDie).not.toHaveBeenCalled()
+    expect(s.returnVisible).toBe(true)
+    expect(s.returnMaximum).toBe(1)
+    s.returnForm.quantity = 2
+    await s.saveReturn()
+    expect(mocks.api.returnDie).not.toHaveBeenCalled()
+    s.returnForm.quantity = 1
+    const key = s.returnForm.requestId
+    mocks.api.returnDie.mockRejectedValueOnce(new Error('网络中断'))
+    await s.saveReturn()
+    expect(s.returnVisible).toBe(true)
+    await s.saveReturn()
+    expect(mocks.api.returnDie.mock.calls[0][1].requestId).toBe(key)
+    expect(mocks.api.returnDie.mock.calls[1][1].requestId).toBe(key)
+    expect(s.returnVisible).toBe(false)
+  })
+})

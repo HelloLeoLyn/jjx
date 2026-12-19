@@ -524,6 +524,13 @@
       "date": "2026-12-08",
       "proposalLink": "jjx-docs/sql/migrations/applied/466_film_imposition.sql",
       "reason": "菲林拼版行（迁移 466）：一行 = 产品色版行 + 来源版本 + 版面位置，需要 (imposition_id,style_id) 唯一约束与版本外键，属拼版聚合内明细，无法压进配置/字典；用户 2026-12-08 任务卡 dev-20261208-160 口径 2 拍板。"
+    },
+    {
+      "table": "engineering_die_return",
+      "taskCode": "dev-20261219-007",
+      "date": "2026-12-19",
+      "proposalLink": "jjx-docs/sql/migrations/544_die_set_management.sql",
+      "reason": "用户采纳整套领还核数，必须记录每次实还数量/人/时间/原因并幂等；保留原领用与总把数，不用覆盖余额冒充履历。只写DDL，不执行。"
     }
   ],
   "typeSuffixAllowlist": [

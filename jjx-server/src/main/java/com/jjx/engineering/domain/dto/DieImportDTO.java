@@ -59,4 +59,8 @@ public class DieImportDTO {
     /** 备注 */
     @ExcelColumn(value = "备注", order = 12, comment = "≤500 字，超长会截断")
     private String remark;
+    @ExcelColumn(value="管理方式",order=13,comment="整套/单把；旧模板留空保持历史口径，整套须填总把数，单把总数1")
+    private String managementMode;
+    @ExcelColumn(value="套装标识",order=14,comment="如A套/B套，同机种不同实体使用不同刀模编号")
+    private String setLabel;
 }

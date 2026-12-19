@@ -31,9 +31,9 @@ public class EngineeringResourceController {
         return Result.success(service.pageFrames(keyword,status,frameNo,frameType,mesh,location,plateNo,content,productKeyword,pageNum,pageSize));}
     @GetMapping("/dies") @SaCheckPermission("engineering:die-resource:view")
     public Result<Map<String,Object>> dies(@RequestParam(required=false) String keyword,@RequestParam(required=false) String status,
-            @RequestParam(required=false) Boolean onlyBorrowed,@RequestParam(required=false) Boolean effective,
+            @RequestParam(required=false) Boolean onlyBorrowed,@RequestParam(required=false) Boolean effective,@RequestParam(required=false) String setCondition,
             @RequestParam(required=false) Integer pageNum,@RequestParam(required=false) Integer pageSize){
-        return Result.success(service.pageDies(keyword,status,onlyBorrowed,effective,pageNum,pageSize));}
+        return Result.success(service.pageDies(keyword,status,onlyBorrowed,effective,setCondition,pageNum,pageSize));}
     @PostMapping("/dies") @SaCheckPermission("engineering:resource:edit")
     public Result<Long> saveDie(@RequestBody Map<String,Object> body){return Result.success(service.saveDie(body));}
     @Operation(summary = "刀模手动关联已建档产品")
@@ -51,8 +51,9 @@ public class EngineeringResourceController {
     public void exportDies(@RequestParam(required=false) String keyword,
                            @RequestParam(required=false) String status,
                            @RequestParam(required=false) Boolean onlyBorrowed,
+                           @RequestParam(required=false) String setCondition,
                            jakarta.servlet.http.HttpServletResponse response) {
-        service.exportDies(keyword, status, onlyBorrowed, response);
+        service.exportDies(keyword, status, onlyBorrowed, setCondition, response);
     }
 
     @GetMapping("/dies/{id}/usages") @SaCheckPermission("engineering:die-resource:view")
@@ -60,7 +61,7 @@ public class EngineeringResourceController {
     @PostMapping("/dies/{id}/usages") @SaCheckPermission("engineering:resource:maintain")
     public Result<Long> borrowDie(@PathVariable Long id,@RequestBody Map<String,Object> body){return Result.success(service.borrowDie(id,body));}
     @PostMapping("/die-usages/{usageId}/return") @SaCheckPermission("engineering:resource:maintain")
-    public Result<Void> returnDie(@PathVariable Long usageId){service.returnDie(usageId);return Result.success();}
+    public Result<Void> returnDie(@PathVariable Long usageId,@RequestBody(required=false) Map<String,Object> body){service.returnDie(usageId,body==null?Map.of():body);return Result.success();}
 
     @Operation(summary = "下载刀模导入模板")
     @SaCheckPermission("engineering:die:import")

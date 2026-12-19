@@ -331,6 +331,7 @@ RETAINED_TABLES=(
   engineering_die
   # dev-20261202-008：刀模使用记录随刀模台账保留
   engineering_die_usage
+  engineering_die_return
   # Legacy tables still present in this database; preserve their rows/schema until separately retired.
   archive_production_quality_inspection archive_production_quality_inspection_item
   quality_sampling_plan sales_order_review

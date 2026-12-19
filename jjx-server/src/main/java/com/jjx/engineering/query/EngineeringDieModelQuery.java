@@ -12,6 +12,9 @@ import java.util.*;
 public class EngineeringDieModelQuery {
     private final JdbcTemplate jdbc;
     public String filter(String keyword,String status,Boolean borrowed,Boolean effective,List<Object> args) {
+        return filter(keyword,status,borrowed,effective,null,args);
+    }
+    public String filter(String keyword,String status,Boolean borrowed,Boolean effective,String condition,List<Object> args) {
         StringBuilder sql=new StringBuilder();
         if(keyword!=null&&!keyword.isBlank()) {
             sql.append(" AND (d.die_no LIKE ? OR d.die_name LIKE ? OR d.purpose LIKE ? OR d.location LIKE ? OR d.remark LIKE ? OR d.detail LIKE ?"
@@ -24,6 +27,11 @@ public class EngineeringDieModelQuery {
         if(Boolean.TRUE.equals(borrowed)) {sql.append(" AND EXISTS (SELECT 1 FROM engineering_die_usage WHERE die_id=d.die_id AND "+com.jjx.engineering.repository.EngineeringDieUsageRepository.UNRETURNED+")");args.add(com.jjx.engineering.enums.EngineeringResourceEnums.DieUsageStatus.BORROWED.name());}
         // 有效刀模=已关联已建档产品；只有机种号的为待关联（dev-20261205-020）。
         if(effective!=null)sql.append(effective?" AND EXISTS (SELECT 1 FROM engineering_resource_product_rel e WHERE e.resource_type='DIE' AND e.resource_id=d.die_id AND e.is_active=1 AND e.product_id IS NOT NULL)":" AND NOT EXISTS (SELECT 1 FROM engineering_resource_product_rel e WHERE e.resource_type='DIE' AND e.resource_id=d.die_id AND e.is_active=1 AND e.product_id IS NOT NULL)");
+        if(condition!=null&&!condition.isBlank()) {
+            if(!Set.of("MISSING","MAINTENANCE").contains(condition))throw new BusinessException("套内筛选条件无效");
+            if("MAINTENANCE".equals(condition))sql.append(" AND (d.status='MAINTENANCE' OR JSON_SEARCH(d.members_json,'one','MAINTENANCE',NULL,'$[*].status') IS NOT NULL)");
+            else sql.append(" AND JSON_SEARCH(d.members_json,'one','MISSING',NULL,'$[*].status') IS NOT NULL");
+        }
         return sql.toString();
     }
     public int count(String extra,List<Object> args) {
@@ -35,19 +43,42 @@ public class EngineeringDieModelQuery {
         if(limit!=null){sql+=" LIMIT ? OFFSET ?";parameters.add(limit);parameters.add(offset);}
         List<Map<String,Object>> rows=jdbc.queryForList(sql,parameters.toArray());attach(rows);
         if(limit!=null)attachUsage(rows);
+        for(var row:rows)row.put("members",com.jjx.engineering.service.DieSetService.decode(row.remove("members_json")));
         attachLocations(rows);
         return rows;
     }
+    /** 单表批量读取归还事实，不持久化累计归还的第二份真源。 */
+    public List<Map<String,Object>> usages(long dieId) {
+        var rows=jdbc.queryForList("SELECT usage_id,die_id,borrower,borrow_time,due_date,quantity,order_no,remark,status,return_time,returner,create_by,create_time,management_mode,set_label FROM engineering_die_usage WHERE die_id=? ORDER BY borrow_time DESC,usage_id DESC",dieId);
+        if(rows.isEmpty())return rows;
+        var ids=rows.stream().map(row->row.get("usage_id")).toList();
+        var facts=jdbc.queryForList("SELECT return_id,usage_id,quantity,remark,operator,return_time FROM engineering_die_return WHERE usage_id IN ("+marks(ids.size())+") ORDER BY return_id",ids.toArray());
+        for(var row:rows) {
+            var returns=facts.stream().filter(f->Objects.equals(((Number)f.get("usage_id")).longValue(),((Number)row.get("usage_id")).longValue())).toList();
+            int count=returns.stream().mapToInt(f->((Number)f.get("quantity")).intValue()).sum();
+            if(row.get("return_time")!=null&&returns.isEmpty())count=((Number)row.get("quantity")).intValue(); //历史已归还记录不回填假流水
+            row.put("returned_quantity",count);row.put("outstanding_quantity",((Number)row.get("quantity")).intValue()-count);row.put("returns",returns);
+        }
+        return rows;
+    }
+
     private void attachUsage(List<Map<String,Object>> rows) {
         if(rows.isEmpty())return;
         List<Object> args=new ArrayList<>(rows.stream().map(r->r.get("die_id")).toList());
         String predicate=com.jjx.engineering.repository.EngineeringDieUsageRepository.UNRETURNED;
-        String sql="SELECT usage_id,die_id,borrower,due_date FROM engineering_die_usage WHERE die_id IN ("+marks(args.size())+") AND "+predicate+" ORDER BY usage_id DESC";
+        String sql="SELECT usage_id,die_id,borrower,due_date,quantity FROM engineering_die_usage WHERE die_id IN ("+marks(args.size())+") AND "+predicate+" ORDER BY usage_id DESC";
         args.add(com.jjx.engineering.enums.EngineeringResourceEnums.DieUsageStatus.BORROWED.name());
         Map<Long,Map<String,Object>> usages=new HashMap<>();
         for(var usage:jdbc.queryForList(sql,args.toArray()))usages.putIfAbsent(((Number)usage.get("die_id")).longValue(),usage);
+        Map<Long,Integer> returned=new HashMap<>();
+        if(!usages.isEmpty()) {
+            var usageIds=usages.values().stream().map(u->u.get("usage_id")).toList();
+            for(var fact:jdbc.queryForList("SELECT usage_id,SUM(quantity) returned FROM engineering_die_return WHERE usage_id IN ("+marks(usageIds.size())+") GROUP BY usage_id",usageIds.toArray()))
+                returned.put(((Number)fact.get("usage_id")).longValue(),((Number)fact.get("returned")).intValue());
+        }
         for(var row:rows) {
             var usage=usages.get(((Number)row.get("die_id")).longValue());row.put("is_borrowed",usage!=null);
+            row.put("borrowed_piece_count",usage==null?0:((Number)usage.get("quantity")).intValue()-returned.getOrDefault(((Number)usage.get("usage_id")).longValue(),0));
             row.put("current_borrower",usage==null?null:usage.get("borrower"));row.put("current_due_date",usage==null?null:usage.get("due_date"));
         }
     }

@@ -58,6 +58,7 @@ class EngineeringDieLocationMysqlTest {
         for (String table : List.of("engineering_die", "engineering_die_usage", "engineering_resource_maintenance",
                 "engineering_resource_product_rel", "inventory_warehouse", "inventory_storage_location"))
             db.execute("CREATE TABLE " + table + " LIKE jjx_erp_db." + table);
+        DieSetTestSchema.isolated(db);
         db.execute("CREATE TABLE product(product_id BIGINT PRIMARY KEY,product_code VARCHAR(64),product_name VARCHAR(100),machine_model VARCHAR(50))");
         db.update("INSERT INTO product VALUES(11,'P11','产品甲','P-011')");
         db.update("INSERT INTO inventory_warehouse(warehouse_id,warehouse_code,warehouse_name,code_prefix,status) VALUES"
@@ -84,6 +85,7 @@ class EngineeringDieLocationMysqlTest {
 
     private Map<String, Object> dieBody(String name, Long locationId, Integer slotNo) {
         Map<String, Object> body = new HashMap<>();
+        body.put("quantity",5);
         body.put("dieName", name);
         body.put("machineModels", List.of("P-011"));
         if (locationId != null) body.put("locationId", locationId);
@@ -252,6 +254,21 @@ class EngineeringDieLocationMysqlTest {
             assertEquals("DA-R01L01B01", exportRow.getCell(11).getStringCellValue());
             assertEquals("A区-01架-01层-01格", exportRow.getCell(12).getStringCellValue());
             assertEquals(2, (int) exportRow.getCell(13).getNumericCellValue());
+        }
+    }
+    @Test
+    void remadeEntityKeepsSetDefinitionAndItsOwnNewNumber() {
+        try(var security=mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getUsername).thenReturn("工程员");
+            var body=dieBody("A套",LEAF,2);body.put("setLabel","A套");
+            body.put("members",List.of(Map.of("name","外形刀","quantity",1,"status","AVAILABLE")));
+            long original=tx.execute(s->service.saveDie(body));
+            long successor=tx.execute(s->service.actOnDie(original,Map.of("actionType","REMAKE","description","重做")));
+            assertNotEquals(original,successor);
+            var row=db.queryForMap("SELECT management_mode,set_label,quantity,members_json FROM engineering_die WHERE die_id=?",successor);
+            assertEquals("SET",row.get("management_mode"));assertEquals("A套",row.get("set_label"));assertEquals(5,((Number)row.get("quantity")).intValue());
+            assertTrue(row.get("members_json").toString().contains("外形刀"));
+            assertEquals("REPLACED",db.queryForObject("SELECT status FROM engineering_die WHERE die_id=?",String.class,original));
         }
     }
 }
