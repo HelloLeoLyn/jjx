@@ -24,6 +24,7 @@ defineProps<{
     materialName?: string
     specification?: string
     unit?: string
+    supplierId?: number
     supplierName?: string
     materialMeta?: string
   }

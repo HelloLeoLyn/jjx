@@ -107,7 +107,7 @@ const config = (id: number, name: string): MaterialMasterConfiguration => ({
     fields: [],
   },
 })
-const create = (props: { scope?: 'INK' | 'INVENTORY'; quickInk?: boolean; materialId?: number; copyFromId?: number; fromBom?: boolean; readonly?: boolean; presetData?: { materialName?: string; specification?: string; unit?: string; materialMeta?: string } } = {}) =>
+const create = (props: { scope?: 'INK' | 'INVENTORY'; quickInk?: boolean; materialId?: number; copyFromId?: number; fromBom?: boolean; readonly?: boolean; presetData?: { materialName?: string; specification?: string; unit?: string; supplierId?: number; supplierName?: string; materialMeta?: string } } = {}) =>
   mount(MaterialMasterFormDialog, {
     props: { modelValue: true, ...props },
     global: {
@@ -1038,6 +1038,36 @@ describe('双单位试算和保存', () => {
     })
     expect(wrapper.findComponent(MaterialMasterFormDialog).props('presetData')).toEqual(presetData)
     wrapper.unmount()
+  })
+
+  it('采购新建物料预设主要供应商：表单带出供应商并随保存提交', async () => {
+    const wrapper = create({
+      presetData: {
+        materialName: '3M98980',
+        supplierId: 42,
+        supplierName: '深圳市立凡硅胶制品有限公司',
+      },
+    })
+    try {
+      await flushPromises()
+      const state = (wrapper.vm as any).$.setupState
+      expect(state.form).toMatchObject({
+        materialName: '3M98980',
+        supplierId: 42,
+        supplierName: '深圳市立凡硅胶制品有限公司',
+      })
+      await state.selectCategory(2)
+      state.form.nameManual = true
+      await state.save()
+      expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({
+        materialId: undefined,
+        materialName: '3M98980',
+        supplierId: 42,
+        supplierName: '深圳市立凡硅胶制品有限公司',
+      }))
+    } finally {
+      wrapper.unmount()
+    }
   })
   it('入口预设材质 INK：新建即带出，切换品类不覆盖并锁定，保存仍提交 INK', async () => {
     const base = config(2, 'PC')

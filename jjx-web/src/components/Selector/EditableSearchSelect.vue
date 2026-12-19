@@ -61,7 +61,7 @@
             </div>
           </template>
           <div v-if="!(groups && groups.length) && !options.length && !failed" class="ess-state">
-            无匹配项
+            {{ emptyText }}
           </div>
         </template>
 
@@ -117,6 +117,8 @@ interface Props {
   trackInput?: boolean
   /** 弹层最小宽度；默认 200 保持其它选择器现状。 */
   minWidth?: number
+  /** 无候选时的空态文案；默认保持「无匹配项」。 */
+  emptyText?: string
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -140,6 +142,7 @@ const props = withDefaults(defineProps<Props>(), {
   keepTextOnBlur: false,
   trackInput: false,
   minWidth: 200,
+  emptyText: '无匹配项',
 })
 
 const emit = defineEmits<{

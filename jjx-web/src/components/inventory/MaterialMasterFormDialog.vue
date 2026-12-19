@@ -514,6 +514,7 @@ const props = defineProps<{
     materialName?: string
     specification?: string
     unit?: string
+    supplierId?: number
     supplierName?: string
     materialMeta?: string
   }
@@ -1369,6 +1370,7 @@ async function initialize() {
       }
       form.unit = props.presetData.unit || ''
       form.supplierName = props.presetData.supplierName || ''
+      if (props.presetData.supplierId != null) form.supplierId = Number(props.presetData.supplierId)
       if (props.presetData.materialMeta) form.materialMeta = props.presetData.materialMeta.trim()
       // 只解析 BOM 行中可明确识别的简单尺寸；复杂规格保留原文，不猜属性。
       applySimplePresetDimensions()

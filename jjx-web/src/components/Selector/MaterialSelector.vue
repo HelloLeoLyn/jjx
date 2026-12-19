@@ -13,7 +13,8 @@
     :min-width="520"
     :total="effTotal"
     :show-create="canShowCreate"
-    :create-label="'新建物料「' + search.keyword.value + '」'"
+    :create-label="'新建物料「' + createKeyword + '」'"
+    :empty-text="effectiveEmptyText"
     :placeholder="placeholder"
     :size="size"
     :keep-text-on-blur="keepTextOnBlur"
@@ -83,8 +84,12 @@ const props = withDefaults(defineProps<{
   createPermissions?: string[]
   /** 可选材质过滤（如 INK）；默认 undefined，不改变其它调用方查询口径 */
   materialMeta?: string
-  /** 外部候选（如采购按供应商取料）：有值时不再自搜 */
+  /** 外部候选（如采购按供应商取料）：默认在有值时不再自搜；显式 external 时空列表也不退化 */
   options?: InventoryMaterial[]
+  /** 强制外部候选模式：即使 options 为空也不退化到全局搜索（采购按供应商取料） */
+  external?: boolean
+  /** 外部候选模式的空态文案（如供应商暂无物料/新建引导） */
+  emptyText?: string
   /** 展示名优先字段（采购用供商品名） */
   labelField?: 'materialName' | 'supplierMaterialName'
   placeholder?: string
@@ -104,6 +109,8 @@ const props = withDefaults(defineProps<{
   showMaterialCode: false,
   createPermissions: () => ['engineering:bom:add', 'engineering:bom:edit', 'inventory:material:add'],
   options: () => [],
+  external: false,
+  emptyText: '',
   labelField: 'materialName',
   placeholder: '输入物料名称/编码搜索',
   size: 'small',
@@ -132,12 +139,16 @@ const search = useMaterialSearch({
   },
 })
 
-const external = computed(() => (props.options || []).length > 0)
-const displayOptions = computed(() => (external.value ? props.options : search.items.value))
-const effLoading = computed(() => props.loading || (external.value ? false : search.loading.value))
-const effLoadingMore = computed(() => (external.value ? false : search.loadingMore.value))
-const effFailed = computed(() => (external.value ? false : search.failed.value))
-const effTotal = computed(() => (external.value ? displayOptions.value.length : search.total.value))
+// 显式 external 表示调用方明确按外部候选取料（采购按供应商）；此时即使列表为空也不能退回全局搜索。
+const externalMode = computed(() => props.external || (props.options || []).length > 0)
+const externalKeyword = ref('')
+const displayOptions = computed(() => (externalMode.value ? props.options : search.items.value))
+const effLoading = computed(() => props.loading || (externalMode.value ? false : search.loading.value))
+const effLoadingMore = computed(() => (externalMode.value ? false : search.loadingMore.value))
+const effFailed = computed(() => (externalMode.value ? false : search.failed.value))
+const effTotal = computed(() => (externalMode.value ? displayOptions.value.length : search.total.value))
+const createKeyword = computed(() => (externalMode.value ? externalKeyword.value.trim() : search.keyword.value))
+const effectiveEmptyText = computed(() => props.emptyText || '无匹配项')
 
 const selectedValue = computed<string | number | null>(() => {
   const mv: any = props.modelValue
@@ -185,9 +196,15 @@ const displayValue = computed(() => {
 
 // 显示「新建物料」入口：搜过 & 有非空关键字 & 没有与关键字完全同名的物料
 const canShowCreate = computed(() => {
-  if (external.value) return false
-  const kw = search.keyword.value.trim()
-  if (!props.allowCreate || !hasPermi(props.createPermissions) || !search.searched.value || search.loading.value || !kw) return false
+  const kw = createKeyword.value.trim()
+  if (!props.allowCreate || !kw) return false
+  if (externalMode.value) {
+    // 仅显式外部模式开放新建入口；沿用「options 非空即外部」的调用方保持原有行为。
+    if (!props.external || props.loading) return false
+  }
+  if (!hasPermi(props.createPermissions)) return false
+  if (externalMode.value) return !displayOptions.value.some((o) => (o.materialName || '').trim() === kw)
+  if (!search.searched.value || search.loading.value) return false
   return !search.items.value.some((o) => (o.materialName || '').trim() === kw)
 })
 
@@ -204,7 +221,8 @@ function handleDraft(value: { text: string; composing: boolean }) {
 }
 
 function handleSearch(keyword: string) {
-  if (external.value) {
+  if (externalMode.value) {
+    externalKeyword.value = keyword
     emit('search', keyword)
     return
   }
@@ -212,12 +230,12 @@ function handleSearch(keyword: string) {
 }
 
 function handleLoadMore() {
-  if (external.value) return
+  if (externalMode.value) return
   search.loadMore()
 }
 
 function onFocus() {
-  if (external.value) return
+  if (externalMode.value) return
   search.browse()
 }
 
@@ -239,6 +257,7 @@ function valueOf(material: InventoryMaterial) {
 function selectMaterial(item: InventoryMaterial) {
   if (!item) return
   pending.value = false
+  externalKeyword.value = ''
   if (props.confirmSelection) emit('draft-change', { text: item.materialName || '', pending: false })
   emit('select', item)
   emit('update:modelValue', valueOf(item))
@@ -247,6 +266,7 @@ function selectMaterial(item: InventoryMaterial) {
 
 function clear() {
   pending.value = false
+  externalKeyword.value = ''
   if (props.confirmSelection) emit('draft-change', { text: '', pending: false })
   search.reset()
   emit('clear')

@@ -55,6 +55,9 @@
           :model-value="row.materialId"
           value-type="materialId"
           :options="materials"
+          external
+          :create-permissions="['inventory:material:add']"
+          :empty-text="supplierId ? '当前供应商下暂无匹配物料；输入关键词后点击“新建物料”，或到物料档案维护主要供应商' : '请先选择供应商'"
           label-field="supplierMaterialName"
           :disabled="disabled || materialLocked || !supplierId"
           :loading="materialLoading"
@@ -63,7 +66,9 @@
           :min-keyword-length="0"
           :placeholder="supplierId ? '搜索名称 / 编码 / 规格' : '请先选择供应商'"
           @search="keyword => emit('search', keyword)"
-          @change="id => emit('materialChange', id === null ? undefined : id, $index)"
+          @select="material => emit('materialSelect', material, $index)"
+          @create="keyword => emit('create', keyword, $index)"
+          @change="id => id === null && emit('materialChange', undefined, $index)"
         />
         <div v-if="row.materialId" class="material-subtitle"><el-button link type="primary" @click="emit('view', row)">{{ row.materialCode }}</el-button><span>{{ row.materialName }}</span></div>
         <p v-if="row.pricingError || row.defaultError" class="entry-error">{{ row.defaultError ? '采购约定读取失败，请展开明细重新读取' : row.pricingError }}</p>
@@ -108,6 +113,8 @@ import type { MeasurementPolicy } from '@/types/inventory/measurement'
 const props = defineProps<{ items: PurchaseEntryItem[]; materials: InventoryMaterial[]; supplierId?: string; materialLoading: boolean; units: PurchaseUnitOption[]; currency?: string; disabled?: boolean; materialLocked?: boolean }>()
 const emit = defineEmits<{
   (e: 'materialChange', id: number | undefined, index: number): void
+  (e: 'materialSelect', material: InventoryMaterial, index: number): void
+  (e: 'create', keyword: string, index: number): void
   (e: 'search', keyword: string): void
   (e: 'dropdown', visible: boolean): void
   (e: 'pricing' | 'quantityChange' | 'unitChange' | 'saveDefault' | 'retryDefault' | 'remove', index: number): void

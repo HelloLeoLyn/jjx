@@ -137,7 +137,7 @@
       <PurchaseItemTable v-if="!formLoading" ref="itemTableRef"
         :items="form.items" :materials="supplierMaterials" :supplier-id="form.supplierId"
         :material-locked="!!props.planSeed" :material-loading="materialLoading" :units="unitOptions" :currency="form.currency" :disabled="submitting || formLoading || loadFailed"
-        @material-change="handleMaterialChange" @search="searchSupplierMaterials"
+        @material-change="handleMaterialChange" @material-select="handleMaterialSelect" @create="handleMaterialCreate" @search="searchSupplierMaterials"
         @dropdown="handleMaterialDropdownVisible" @pricing="touchPricing" @quantity-change="handlePurchaseQuantityChange"
         @unit-change="handlePurchaseUnitChange" @retry-default="retryDefaults" @save-default="handleSaveDefault" @remove="removeItem" @view="handleView"
       />
@@ -175,6 +175,8 @@
     </el-form>
     <!-- 物料详情弹窗（不再跳路由页） -->
     <MaterialDetailDialog v-model="detailVisible" :material-id="detailMaterialId" />
+    <!-- 新建物料复用公共物料建档弹窗；保存后回填当前采购行 -->
+    <MaterialFormDialog v-model="materialFormVisible" :preset-data="materialPreset" @success="handleMaterialCreated" />
     <template #footer>
       <div class="dialog-footer">
         <el-button :disabled="submitting" @click="handleClose">取 消</el-button>
@@ -202,6 +204,7 @@ import {
 import type { InventoryMaterial } from '@/types/inventory/material'
 import SupplierSelector from '@/components/Selector/SupplierSelector.vue'
 import MaterialDetailDialog from '@/components/inventory/MaterialDetailDialog.vue'
+import MaterialFormDialog from '@/components/inventory/MaterialFormDialog.vue'
 import { Search } from '@element-plus/icons-vue'
 import PurchaseItemTable from './PurchaseItemTable.vue'
 import { needsRollLength } from './rollLengthNeed'
@@ -253,6 +256,10 @@ const defaultVersions = new WeakMap<OrderItem, number>()
 const submitting = ref(false)
 const detailVisible = ref(false)
 const detailMaterialId = ref<number | null>(null)
+const materialFormVisible = ref(false)
+const materialPreset = ref<{ materialName?: string; supplierId?: number; supplierName?: string }>({})
+let creatingMaterialRow: OrderItem | null = null
+let creatingMaterialSupplierId: string | undefined
 // 当前供应商对应的物料列表
 const supplierMaterials = ref<InventoryMaterial[]>([])
 const materialLoading = ref(false)
@@ -349,6 +356,10 @@ async function initForm() {
     Object.assign(form, JSON.parse(JSON.stringify(defaultForm)))
     supplierMaterials.value = []
     materialSupplierId = undefined
+    materialFormVisible.value = false
+    materialPreset.value = {}
+    creatingMaterialRow = null
+    creatingMaterialSupplierId = undefined
 
     if (props.orderId) {
       // 编辑模式：加载订单数据
@@ -470,20 +481,27 @@ const loadSupplierMaterials = async (
     })
     if (disposed || closed || epoch !== formEpoch || requestVersion !== searchVersion || String(form.supplierId) !== supplierId) return
     if (res.code === 200 && res.data) {
+      const records: InventoryMaterial[] = res.data.records || []
       const selectedMaterials = selectedItems
         .filter((item) => item.materialId)
-        .map(
-          (item) =>
-            ({
-              materialId: Number(item.materialId),
+        .map((item) => {
+          const materialId = Number(item.materialId)
+          // 已选行优先复用完整物料对象，避免刷新后用行快照覆盖规格/尺寸；仅保留最小回显时兜底。
+          const existing =
+            records.find((material) => material.materialId === materialId) ||
+            supplierMaterials.value.find((material) => material.materialId === materialId)
+          return (
+            existing || {
+              materialId,
               materialCode: item.materialCode,
               materialName: item.materialName,
               supplierMaterialName: item.supplierMaterialName,
               specification: item.materialSpec,
               unit: item.unit,
-            }) as InventoryMaterial
-        )
-      const merged = [...selectedMaterials, ...(res.data.records || [])]
+            } as InventoryMaterial
+          )
+        })
+      const merged = [...selectedMaterials, ...records]
       supplierMaterials.value = merged.filter(
         (material, index, list) =>
           list.findIndex((item) => item.materialId === material.materialId) === index
@@ -572,21 +590,25 @@ async function loadDefaults(row: OrderItem, apply: boolean): Promise<void> {
   }
 }
 
-const handleMaterialChange = (materialId: number | undefined, index: number) => {
-  const row = form.items[index]
-  if (!row || submitting.value || props.planSeed) return
+/** 清空/选中都先清掉旧物料行信息，避免失败或重复时残留上一物料的规格与尺寸。 */
+const resetMaterialRow = (row: OrderItem) => {
   serverTotals.value = null; ++totalsGeneration
   pricingVersions.set(row, (pricingVersions.get(row) || 0) + 1)
   defaultVersions.set(row, (defaultVersions.get(row) || 0) + 1)
-  const material = supplierMaterials.value.find(item => item.materialId === materialId)
-  const duplicate = material && form.items.some((item, i) => i !== index && item.materialId === materialId)
   const retained = { itemId: row.itemId, taxRate: row.taxRate ?? 13 }
   Object.assign(row, createRow(), retained, { materialId: undefined, purchaseUnit: '', priceUnit: '',
     rollCount: undefined, rollLengthM: undefined, rollWidthMm: undefined,
     pieceWidthMm: undefined, pieceLengthMm: undefined, archiveWidthMm: undefined, archiveLengthMm: undefined, equivalentUnitPrice: null,
     priceQuantity: null, defaultLoading: false, defaultError: false, defaultConfigured: false, allowedUnits: undefined, pricingError: '' })
+}
+
+/** 选中完整物料对象：直接按对象回填，不再依赖 supplierMaterials 按 ID 二次查找。 */
+const handleMaterialSelect = (material: InventoryMaterial, index: number) => {
+  const row = form.items[index]
+  if (!row || submitting.value || props.planSeed) return
+  resetMaterialRow(row)
+  const duplicate = form.items.some((item, i) => i !== index && item.materialId === material.materialId)
   if (duplicate) { ElMessage.warning(`物料 "${material.materialName}" (${material.materialCode}) 已在明细中，请勿重复添加`); return }
-  if (!material) return
   Object.assign(row, { materialId: material.materialId, materialCode: material.materialCode || '',
     materialName: material.materialName || '', supplierMaterialName: material.supplierMaterialName || '',
     materialSpec: material.specification || '', unit: material.unit || '',
@@ -594,6 +616,48 @@ const handleMaterialChange = (materialId: number | undefined, index: number) => 
     pieceWidthMm: material.widthMm, pieceLengthMm: material.lengthMm })
   if (form.supplierId) void loadDefaults(row, true)
   else void calculateRowTotal(index)
+}
+
+/** 兼容路径：仍可按 materialId 从当前供应商候选查找；查不到/为空时不伪造规格。 */
+const handleMaterialChange = (materialId: number | undefined, index: number) => {
+  const row = form.items[index]
+  if (!row || submitting.value || props.planSeed) return
+  const material = materialId == null ? undefined : supplierMaterials.value.find(item => item.materialId === materialId)
+  if (!material) { resetMaterialRow(row); return }
+  handleMaterialSelect(material, index)
+}
+
+/** 采购行内新建物料：复用公共建档弹窗，预设搜索关键字与当前供应商。 */
+const handleMaterialCreate = (keyword: string, index: number) => {
+  const row = form.items[index]
+  if (!row || submitting.value || props.planSeed) return
+  if (!form.supplierId) { ElMessage.warning('请先选择供应商'); return }
+  creatingMaterialRow = row
+  creatingMaterialSupplierId = form.supplierId
+  materialPreset.value = {
+    materialName: (keyword || '').trim(),
+    supplierId: Number(form.supplierId),
+    supplierName: form.supplierName || '',
+  }
+  materialFormVisible.value = true
+}
+
+const handleMaterialCreated = (material: InventoryMaterial) => {
+  const row = creatingMaterialRow
+  const supplierId = creatingMaterialSupplierId
+  creatingMaterialRow = null
+  creatingMaterialSupplierId = undefined
+  materialFormVisible.value = false
+  if (!row || !material?.materialId || !form.items.includes(row)) return
+  if (!form.supplierId || String(form.supplierId) !== String(supplierId)) return
+  const index = form.items.indexOf(row)
+  if (index < 0) return
+  handleMaterialSelect(material, index)
+  // 新建物料已通过预设主要供应商归属当前供应商；先合并候选再刷新，保证当前行立即回显。
+  if (!supplierMaterials.value.some(item => item.materialId === material.materialId)) {
+    supplierMaterials.value = [material, ...supplierMaterials.value]
+  }
+  void loadSupplierMaterials(String(form.supplierId), '', form.items)
 }
 
 // 所有数量、税额、金额来自同一后端；前端不复制换算公式。

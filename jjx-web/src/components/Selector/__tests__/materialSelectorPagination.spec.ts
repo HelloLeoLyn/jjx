@@ -111,4 +111,29 @@ describe('MaterialSelector 分页与失败状态', () => {
     })
     plain.unmount()
   })
+
+  it('显式外部候选在空列表时不退化全局搜索，并显示空态与新建入口', async () => {
+    const wrapper = mount(MaterialSelector, {
+      attachTo: document.body,
+      props: {
+        modelValue: null,
+        external: true,
+        options: [],
+        emptyText: '当前供应商下暂无匹配物料；输入关键词后点击“新建物料”',
+      },
+    })
+    try {
+      const select = wrapper.findComponent(EditableSearchSelect)
+      select.vm.$emit('search', '3M98980')
+      await nextTick()
+      expect(materialApi.search).not.toHaveBeenCalled()
+      expect(select.props('emptyText')).toBe('当前供应商下暂无匹配物料；输入关键词后点击“新建物料”')
+      expect(select.props('showCreate')).toBe(true)
+      expect(select.props('createLabel')).toBe('新建物料「3M98980」')
+      select.vm.$emit('create', '3M98980')
+      expect(wrapper.emitted('create')?.[0]).toEqual(['3M98980'])
+    } finally {
+      wrapper.unmount()
+    }
+  })
 })
