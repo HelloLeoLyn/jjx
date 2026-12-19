@@ -58,7 +58,14 @@ export function materialRows(view: PickAllocationView, hints: any[] = []) {
     if (row.parentRowKey && !parents.has(row.parentRowKey)) {
       const parent = hints.find((hint) => hint.rowKey === row.parentRowKey && !hint.outboundItemId)
       if (parent) {
-        result.push({ ...parent, isGroup: true, materialId: `parent:${row.parentRowKey}` })
+        result.push({
+          ...parent,
+          isGroup: true,
+          materialId: `parent:${row.parentRowKey}`,
+          supplierIds: new Set<string>(),
+          batchIds: new Set<string>(),
+          unknownSupplier: false,
+        })
         parents.add(row.parentRowKey)
       }
     }

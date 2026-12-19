@@ -78,6 +78,9 @@ describe('生产领料分配的展示与编辑', () => {
     ])
     expect(rows).toHaveLength(2)
     expect(rows[0].isGroup).toBe(true)
+    expect(rows[0].supplierIds).toBeInstanceOf(Set)
+    expect(rows[0].batchIds).toBeInstanceOf(Set)
+    expect(rows[0].unknownSupplier).toBe(false)
     expect(rows[1].quantity).toBe(12)
   })
   it('同一批次跨需求的上限扣除其他需求已分配量', () => {

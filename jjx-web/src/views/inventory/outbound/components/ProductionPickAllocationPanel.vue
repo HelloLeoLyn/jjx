@@ -98,12 +98,12 @@
               ><el-tooltip v-else :content="batchTip(row.materialId)"
                 ><el-tag
                   :type="
-                    row.supplierIds.size > 1 ? 'danger' : row.batchIds.size > 1 ? 'warning' : 'info'
+                    row.supplierIds?.size > 1 ? 'danger' : row.batchIds?.size > 1 ? 'warning' : 'info'
                   "
                   >{{
-                    row.supplierIds.size > 1
+                    row.supplierIds?.size > 1
                       ? '跨供应商'
-                      : row.batchIds.size > 1
+                      : row.batchIds?.size > 1
                         ? '同供应商多批次'
                         : '单批次'
                   }}</el-tag
