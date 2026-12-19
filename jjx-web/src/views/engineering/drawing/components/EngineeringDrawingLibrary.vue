@@ -49,6 +49,56 @@
         >取消未保存改动</el-button
       >
     </div>
+    <div class="image-check-panel" data-testid="image-check-panel">
+      <div class="image-check-head">
+        <strong>图片校验</strong>
+        <el-tag v-if="imageCheckStale" size="small" type="warning" effect="plain"
+          >有未保存改动，保存后重新校验</el-tag
+        >
+      </div>
+      <el-alert
+        v-if="imageCheckLoading && !imageCheck.ready && !imageCheckError"
+        type="info"
+        :closable="false"
+        show-icon
+        title="正在加载图片校验结果…"
+      />
+      <el-alert
+        v-else-if="imageCheckError"
+        type="warning"
+        :closable="false"
+        show-icon
+        :title="imageCheckError"
+      >
+        <el-button link type="primary" :loading="imageCheckLoading" @click="reloadImageCheck()"
+          >重试</el-button
+        >
+      </el-alert>
+      <template v-else-if="imageCheck.ready">
+        <el-alert
+          v-if="imageCheck.missingRequired.length"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="`必需图片缺失：${imageCheck.missingRequired.join('、')}`"
+        />
+        <el-alert
+          v-if="imageCheck.missingOptional.length"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="`建议补充：${imageCheck.missingOptional.join('、')}（可继续提交定版）`"
+        />
+        <el-alert
+          v-if="!imageCheck.missingRequired.length && !imageCheck.missingOptional.length"
+          type="success"
+          :closable="false"
+          show-icon
+          :title="`图片校验通过：工程图片齐全（${imageCheck.total} 份）`"
+        />
+      </template>
+      <el-alert v-else type="info" :closable="false" show-icon title="暂无图片校验结果" />
+    </div>
     <el-alert
       v-if="isImageLibrary && draft.ready.value && !draft.spec.value.preparedById && !draft.canClaim.value"
       type="info"
@@ -197,6 +247,7 @@ import {
 } from '@/components/engineering/engineeringImageTypeGroups'
 import { attachmentApi } from '@/api/system/attachment'
 import { useImageThumbnails } from '@/composables/useImageThumbnails'
+import { useEngineeringImageCheck } from '@/composables/useEngineeringImageCheck'
 import { Document } from '@element-plus/icons-vue'
 const props = withDefaults(
   defineProps<{
@@ -238,6 +289,13 @@ const draft = useWorkSpecAttachmentSession(
 )
 const user = useUserStore()
 const router = useRouter()
+const {
+  check: imageCheck,
+  reload: reloadImageCheck,
+  loading: imageCheckLoading,
+  error: imageCheckError,
+} = useEngineeringImageCheck(toRef(props, 'productId'))
+const imageCheckStale = computed(() => draft.dirty.value)
 const canEdit = computed(() => {
   if (props.viewOnly) return false
   if (!isImageLibrary) return user.hasPermission('product:edit')
@@ -308,6 +366,7 @@ function setRowDocumentType(row: { attachmentId: number }, value: string | null)
     if (same && rule?.dupPolicy === 'WARN') ElMessage.warning('已有同类型图片，请确认是否重复')
   }
   draft.setDocumentType(row.attachmentId, code)
+  void reloadImageCheck()
 }
 const acceptedFiles = [
   '.pdf',
@@ -351,6 +410,7 @@ function uploaded(payload: { pending: PendingEntry }) {
   )
   // 按文件名自动归类；识别不出留空，由用户在清单行内选择（不默认任何类型）。
   draft.register(payload.pending, classified)
+  void reloadImageCheck()
   if (duplicate)
     ElMessage.info(
       payload.pending.sha256
@@ -369,6 +429,7 @@ async function save() {
     await draft.save()
     ElMessage.success('草稿已保存')
     emit('updated')
+    await reloadImageCheck()
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '保存失败，改动已保留')
   }
@@ -398,6 +459,7 @@ async function cancel() {
     draft.session.pending.value = []
     draft.session.persist()
     await draft.load(true)
+    await reloadImageCheck()
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') ElMessage.error(String(error))
   }
@@ -409,6 +471,7 @@ function history() {
 watch(
   () => props.productId,
   async () => {
+    void reloadImageCheck()
     if (!canEdit.value) return
     try {
       await draft.session.loadDocumentTypes()
@@ -450,6 +513,20 @@ defineExpose({ save, dirty: draft.dirty, busy: draft.busy })
 .draft-library > p {
   color: var(--el-text-color-secondary);
   font-size: 13px;
+}
+.image-check-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0;
+}
+.image-check-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.image-check-panel :deep(.el-alert) {
+  margin: 0;
 }
 .draft-library :deep(.wsv-card) {
   margin-top: 18px;

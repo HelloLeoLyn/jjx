@@ -17,9 +17,23 @@ vi.mock('element-plus/es/components/checkbox/style/css', () => ({}))
 vi.mock('element-plus/es/components/tag/style/css', () => ({}))
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { ElOptionGroup } from 'element-plus'
+import { ElAlert, ElOptionGroup } from 'element-plus'
 import EngineeringDrawingLibrary from '../EngineeringDrawingLibrary.vue'
+import EngineeringImages from '@/views/engineering/images/index.vue'
 import EngineeringImageTypeSelect from '@/components/engineering/EngineeringImageTypeSelect.vue'
+const imageApi = vi.hoisted(() => ({ list: vi.fn() }))
+vi.mock('@/api/engineering/images', () => ({ engineeringImageApi: imageApi }))
+vi.mock('vue-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
+  useRoute: () => ({ query: {} }),
+  useRouter: () => ({ push: vi.fn() }),
+}))
+vi.mock('@/api/product', () => ({
+  getFullProduct: vi.fn().mockResolvedValue({
+    data: { product: { productId: 42, productCode: 'P42', productName: '产品' } },
+  }),
+  listProductPage: vi.fn().mockResolvedValue({ data: { records: [], total: 0 } }),
+}))
 const api = vi.hoisted(() => ({
   get: vi.fn(),
   saveDraft: vi.fn(),
@@ -41,7 +55,7 @@ vi.mock('@/api/product/workSpec', async (original) => ({
 }))
 vi.mock('@/api/system/attachmentRef', () => ({ attachmentRefApi: api }))
 vi.mock('@/api/system/attachment', () => ({
-  attachmentApi: { list: async () => ({ data: [] }) },
+  attachmentApi: { list: async () => ({ data: [] }), downloadUrl: (id: number) => `/download/${id}` },
 }))
 vi.mock('@/store/modules/user', () => ({
   useUserStore: () => ({ userId: 7, permissions: ['*'], roles: [], hasPermission: () => true }),
@@ -86,6 +100,9 @@ function response(ids = [1, 2], revision = 'r1', documentType = 'STRUCTURE_DRAWI
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
+  imageApi.list.mockResolvedValue({
+    data: { missingRequired: [], missingOptional: [], total: 0 },
+  })
   api.get.mockResolvedValue(response())
   api.documentTypes.mockResolvedValue({
     data: [
@@ -431,6 +448,125 @@ describe('工程图集先上传后选择资料类型', () => {
       .findAllComponents(ElOptionGroup)
       .map((group) => group.props('label'))
     expect(groupLabels).toEqual(['面板', '刀模设计', '其他'])
+  })
+})
+
+function alertByTitle(wrapper: ReturnType<typeof mount>, title: string) {
+  return wrapper.findAllComponents(ElAlert).find((alert) => alert.props('title') === title)
+}
+
+describe('图片校验区（dev-20261219-006）', () => {
+  it('必需缺失显示红色、建议补充显示黄色', async () => {
+    imageApi.list.mockResolvedValue({
+      data: { missingRequired: ['面板·印刷主图'], missingOptional: ['爆炸图'], total: 2 },
+    })
+    const w = await setup()
+    const required = alertByTitle(w, '必需图片缺失：面板·印刷主图')
+    expect(required).toBeTruthy()
+    expect(required!.props('type')).toBe('error')
+    const optional = alertByTitle(w, '建议补充：爆炸图（可继续提交定版）')
+    expect(optional).toBeTruthy()
+    expect(optional!.props('type')).toBe('warning')
+  })
+
+  it('必需与建议项都齐全时显示绿色通过', async () => {
+    imageApi.list.mockResolvedValue({
+      data: { missingRequired: [], missingOptional: [], total: 3 },
+    })
+    const w = await setup()
+    const passed = alertByTitle(w, '图片校验通过：工程图片齐全（3 份）')
+    expect(passed).toBeTruthy()
+    expect(passed!.props('type')).toBe('success')
+  })
+
+  it('保存后重新拉取校验结果', async () => {
+    imageApi.list
+      .mockResolvedValueOnce({
+        data: { missingRequired: ['正视图'], missingOptional: [], total: 1 },
+      })
+      .mockResolvedValueOnce({
+        data: { missingRequired: [], missingOptional: [], total: 2 },
+      })
+    const w = await setup()
+    await flushPromises()
+    expect(w.text()).toContain('必需图片缺失：正视图')
+    await w
+      .findAll('button')
+      .find((button) => button.text() === '保存草稿')!
+      .trigger('click')
+    await flushPromises()
+    expect(imageApi.list).toHaveBeenCalledTimes(2)
+    expect(w.text()).toContain('图片校验通过：工程图片齐全（2 份）')
+    expect(w.text()).not.toContain('必需图片缺失：正视图')
+  })
+
+  it('上传与修改资料类型后刷新校验，并标注保存后重新校验', async () => {
+    imageApi.list.mockResolvedValue({
+      data: { missingRequired: ['正视图'], missingOptional: [], total: 1 },
+    })
+    const w = await setup()
+    await flushPromises()
+    expect(imageApi.list).toHaveBeenCalledTimes(1)
+    await w.get('.upload-stub').trigger('click')
+    await flushPromises()
+    expect(imageApi.list).toHaveBeenCalledTimes(2)
+    expect(w.text()).toContain('保存后重新校验')
+    const state = (w.vm as any).$.setupState
+    state.setRowDocumentType({ attachmentId: 2 }, 'PANEL_DRAWING')
+    await flushPromises()
+    expect(imageApi.list).toHaveBeenCalledTimes(3)
+    expect(w.text()).toContain('保存后重新校验')
+  })
+
+  it('接口失败与空数据明确提示，且不阻断上传', async () => {
+    imageApi.list.mockRejectedValueOnce(new Error('接口不可用'))
+    const w = await setup()
+    await flushPromises()
+    expect(w.text()).toContain('图片校验加载失败：接口不可用')
+    expect(w.get('.upload-stub').attributes('disabled')).toBeUndefined()
+    imageApi.list.mockResolvedValueOnce({ data: {} })
+    await w
+      .findAll('button')
+      .find((button) => button.text() === '重试')!
+      .trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('未获取到图片校验结果，请重试')
+    await w.get('.upload-stub').trigger('click')
+    await flushPromises()
+    expect((w.vm as any).$.setupState.draft.session.pendingCount.value).toBe(1)
+  })
+
+  it('外层图片页与弹窗组件显示同一校验结果和文案', async () => {
+    imageApi.list.mockResolvedValue({
+      data: {
+        productId: 42,
+        productCode: 'P42',
+        machineModel: 'M1',
+        types: [],
+        imageTypes: [],
+        missingRequired: ['面板·印刷主图'],
+        missingOptional: ['爆炸图'],
+        total: 0,
+        pageNum: 1,
+        pageSize: 1,
+        rows: [],
+      },
+    })
+    const page = mount(EngineeringImages, {
+      props: { fixedProductId: 42 },
+      global: {
+        directives: { loading: () => {} },
+        stubs: { ElDialog: true, ProductSelector: true },
+      },
+    })
+    wrappers.push(page)
+    await flushPromises()
+    expect(page.text()).toContain('必需图片缺失：面板·印刷主图')
+    expect(page.text()).toContain('建议补充：爆炸图（可继续提交定版）')
+    const library = await setup()
+    await flushPromises()
+    expect(library.text()).toContain('必需图片缺失：面板·印刷主图')
+    expect(library.text()).toContain('建议补充：爆炸图（可继续提交定版）')
   })
 })
 

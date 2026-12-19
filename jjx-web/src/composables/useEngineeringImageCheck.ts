@@ -21,29 +21,52 @@ const EMPTY: EngineeringImageCheck = {
  */
 export function useEngineeringImageCheck(productId: Ref<number>) {
   const check = ref<EngineeringImageCheck>({ ...EMPTY })
+  const loading = ref(false)
+  const error = ref('')
   let request = 0
   async function reload() {
     const id = productId.value
     if (!id) {
       check.value = { ...EMPTY }
+      loading.value = false
+      error.value = ''
       return
     }
     const seq = ++request
+    loading.value = true
+    error.value = ''
     try {
       const response: any = await engineeringImageApi.list({ productId: id, pageNum: 1, pageSize: 1 })
       if (seq !== request || id !== productId.value) return
-      const data = response.data || {}
+      const data = response?.data
+      if (
+        !data ||
+        typeof data !== 'object' ||
+        (!Array.isArray(data.missingRequired) && !Array.isArray(data.missingOptional))
+      ) {
+        check.value = { ...EMPTY }
+        error.value = '未获取到图片校验结果，请重试'
+        return
+      }
       check.value = {
         ready: true,
         missingRequired: data.missingRequired || [],
         missingOptional: data.missingOptional || [],
         total: Number(data.total || 0),
       }
-    } catch {
-      if (seq === request) check.value = { ...EMPTY }
+    } catch (cause) {
+      if (seq === request) {
+        check.value = { ...EMPTY }
+        error.value =
+          cause instanceof Error && cause.message
+            ? `图片校验加载失败：${cause.message}`
+            : '图片校验加载失败，请重试'
+      }
+    } finally {
+      if (seq === request) loading.value = false
     }
   }
-  return { check, reload }
+  return { check, reload, loading, error }
 }
 
 /**
