@@ -90,7 +90,10 @@ public class PurchaseProcessingService {
         var plan=parse(item.getProcessingPlan());if(plan==null)return null;
         if(plan.getTree()!=null){trees.normalize(item,plan,false);return write(plan);}
         material(item.getMaterialId());
-        require(UnitCodes.SQM.equals(UnitCodes.normalize(item.getUnit()))&&UnitCodes.ROLL.equals(item.getPurchaseUnit()),"加工方案须按母卷采购，母卷基本单位为㎡");
+        String motherBase = UnitCodes.normalize(item.getUnit());
+        require((UnitCodes.SQM.equals(motherBase) || UnitCodes.M.equals(motherBase))
+                && UnitCodes.ROLL.equals(item.getPurchaseUnit()),
+                "加工方案须按母卷采购，母卷基本单位为米或㎡");
         positive(item.getRollWidthMm(),"母卷宽度");positive(item.getRollLengthM(),"母卷长度");
         whole(item.getPurchaseQuantity(),"母卷采购数量");
         require(plan.getGroups()!=null&&!plan.getGroups().isEmpty()&&plan.getGroups().size()<=100,"请填写1至100组母卷加工要求");
@@ -116,8 +119,12 @@ public class PurchaseProcessingService {
                 var m=material(o.getMaterialId());
                 require(!Objects.equals(m.getMaterialId(),item.getMaterialId()),"加工交付须选择切片或余卷对应规格物料，不能仍选择母卷");
                 String base=UnitCodes.requireDictUnit(m.getUnit(),"交付物料基本单位");
-                require(UnitCodes.SQM.equals(base)||UnitCodes.PCS.equals(base),"加工交付物料基本单位须为㎡或片");
-                require(!UnitCodes.ROLL.equals(o.getUnit())||UnitCodes.SQM.equals(base),"余卷物料基本单位须为㎡");
+                require(UnitCodes.SQM.equals(base)||UnitCodes.PCS.equals(base)
+                        || (UnitCodes.M.equals(base)&&UnitCodes.ROLL.equals(o.getUnit())),
+                        "加工交付物料基本单位须为米、㎡或片");
+                require(!UnitCodes.ROLL.equals(o.getUnit())
+                        || UnitCodes.SQM.equals(base) || UnitCodes.M.equals(base),
+                        "余卷物料基本单位须为米或㎡");
                 positive(m.getWidthMm(),"交付物料档案宽度");
                 o.setMaterialCode(m.getMaterialCode());o.setMaterialName(m.getMaterialName());o.setMaterialSpec(m.getSpecification());o.setWidthMm(m.getWidthMm());o.setLengthMm(m.getLengthMm());
                 require(o.getWidthMm().compareTo(maxWidth)<=0,"交付宽度超过本组分切条带宽度");
@@ -184,8 +191,15 @@ public class PurchaseProcessingService {
                 BigDecimal a=area(output,receive.getQuantity(),length);totalArea=totalArea.add(a);areas.add(a);
                 var row=new InventoryInboundItem();row.setSourcePurchaseItemId(source.getItemId());row.setMaterialId(m.getMaterialId());row.setMaterialCode(m.getMaterialCode());row.setMaterialName(m.getMaterialName());row.setSpecification(m.getSpecification());
                 String base=UnitCodes.requireDictUnit(m.getUnit(),"交付物料基本单位");row.setUnit(base);
-                require(UnitCodes.SQM.equals(base)||UnitCodes.PCS.equals(base)&&UnitCodes.PCS.equals(output.getUnit()),"交付物料单位已变化，请核对方案");
-                BigDecimal basic=UnitCodes.SQM.equals(base)?a.setScale(4,RoundingMode.HALF_UP):receive.getQuantity();positive(basic,"实收基本数量");row.setQuantity(basic);
+                require(UnitCodes.SQM.equals(base)
+                        || (UnitCodes.PCS.equals(base)&&UnitCodes.PCS.equals(output.getUnit()))
+                        || (UnitCodes.M.equals(base)&&UnitCodes.ROLL.equals(output.getUnit())),
+                        "交付物料单位已变化，请核对方案");
+                BigDecimal basic;
+                if(UnitCodes.SQM.equals(base)) basic=a.setScale(4,RoundingMode.HALF_UP);
+                else if(UnitCodes.M.equals(base)) basic=length.multiply(receive.getQuantity()).setScale(4,RoundingMode.HALF_UP);
+                else basic=receive.getQuantity();
+                positive(basic,"实收基本数量");row.setQuantity(basic);
                 if(UnitCodes.ROLL.equals(output.getUnit())){row.setRollWidthMm(output.getWidthMm());row.setRollLengthM(length);}
                 String origin=output.getNodePath()==null?group.getName():output.getNodePath();
                 if(origin.length()>330)origin=origin.substring(origin.length()-330);
@@ -222,10 +236,20 @@ public class PurchaseProcessingService {
             totalSettled=totalSettled.add(settled);items.addAll(groupItems);
         }
         require(items.size()<=500,"一次加工收货最多500项");
-        require(source.getQuantity()!=null&&totalSettled.add(source.getReceivedQuantity()==null?ZERO:source.getReceivedQuantity()).compareTo(source.getQuantity())<=0,"本次加工交付超过母卷采购未收数量");
+        // 收货累计字段始终使用采购行库存基本单位：㎡按面积、米按母卷长度。
+        // 加工树的结算仍按面积；米制母卷把结算面积除以母卷宽度还原成母卷长度。
+        String sourceBase=UnitCodes.normalize(source.getUnit());
+        BigDecimal sourceWidthM=source.getRollWidthMm()==null?ZERO:source.getRollWidthMm().movePointLeft(3);
+        BigDecimal totalReceived=UnitCodes.M.equals(sourceBase)
+                ? totalSettled.divide(sourceWidthM,4,RoundingMode.HALF_UP)
+                : totalSettled;
+        require(source.getQuantity()!=null&&totalReceived.add(source.getReceivedQuantity()==null?ZERO:source.getReceivedQuantity()).compareTo(source.getQuantity())<=0,"本次加工交付超过母卷采购未收数量");
         BigDecimal priorArea=past.stream().map(ReceiptFact::getSettledArea).reduce(ZERO,BigDecimal::add);
         BigDecimal priorCost=past.stream().map(ReceiptFact::getNetCost).reduce(ZERO,BigDecimal::add);
-        BigDecimal batchCost=source.getAmount().multiply(priorArea.add(totalSettled)).divide(source.getQuantity(),2,RoundingMode.HALF_UP).subtract(priorCost);
+        BigDecimal sourceArea=UnitCodes.M.equals(sourceBase)
+                ? source.getQuantity().multiply(sourceWidthM)
+                : source.getQuantity();
+        BigDecimal batchCost=source.getAmount().multiply(priorArea.add(totalSettled)).divide(sourceArea,2,RoundingMode.HALF_UP).subtract(priorCost);
         var costFacts=new ArrayList<ReceiptFact>();
         for(var row:items)try{costFacts.add(json.readValue(row.getPurchaseProcessingJson(),ReceiptFact.class));}catch(Exception ex){throw new IllegalStateException(ex);}
         costFacts.addAll(disposalFacts.stream().filter(f->f.getSettledArea().signum()>0).toList());
@@ -265,6 +289,6 @@ public class PurchaseProcessingService {
             }
         }
         require(physicalItems.size()<=500,"一次实际交付最多500项，余卷按每卷计一项");
-        return new ReceiptPreview(totalSettled,physicalItems,disposalFacts);
+        return new ReceiptPreview(totalReceived,physicalItems,disposalFacts);
     }
 }

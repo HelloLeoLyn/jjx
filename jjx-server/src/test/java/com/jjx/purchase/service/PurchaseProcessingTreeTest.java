@@ -89,6 +89,27 @@ class PurchaseProcessingTreeTest {
         var c=f.processing.preview(s,goods);eq("366",s.getReceivedQuantity().add(c.receivedQuantity()));
         eq("27530.97",a.disposals().get(0).getNetCost().add(b.disposals().get(0).getNetCost()).add(c.items().stream().map(r->r.getAmount()).reduce(BigDecimal.ZERO,BigDecimal::add)));
     }
+    @Test void metricBaseRollSupportsTreeAndReceiptByLength(){
+        f.material(801L,"M","500","0").setLengthMm(null);f.material(802L,"M","250","0").setLengthMm(null);
+        var item=f.order().getItems().get(0);
+        item.setMaterialId(801L);item.setUnit("M");item.setPurchaseUnit("ROLL");item.setPriceUnit("㎡");
+        item.setPurchaseQuantity(bd("3"));item.setRollWidthMm(bd("500"));item.setRollLengthM(bd("100"));
+        item.setUnitPrice(bd("35"));item.setTaxRate(BigDecimal.ZERO);item.setPriceTaxInclusive(false);
+        var plan=new PurchaseProcessingPlan();plan.setTree(new Node());item.setProcessingPlan(f.processing.write(plan));
+        var normalized=normalize(item);
+        assertEquals(801L,tree(normalized).getMaterialId());
+        eq("300",normalized.getQuantity());eq("5250",normalized.getAmount());
+        var t=tree(normalized);t.setOperation(slit(1,"250",2));saveTree(normalized,t);
+        t=tree(normalized);find(t,"root-s0").setMaterialId(802L);saveTree(normalized,t);
+        var src=source(normalized);
+        assertDoesNotThrow(()->f.processing.requireTreeBindings(src));
+        var r=f.processing.preview(src,all(normalized));
+        eq("300",r.receivedQuantity());
+        assertEquals(4,r.items().size());
+        eq("200",r.items().stream().filter(x->x.getMaterialId()==802L).map(x->x.getQuantity()).reduce(BigDecimal.ZERO,BigDecimal::add));
+        eq("200",r.items().stream().filter(x->x.getMaterialId()==801L).map(x->x.getQuantity()).reduce(BigDecimal.ZERO,BigDecimal::add));
+    }
+
     @Test void confirmedMixedScrapCannotBeRepeatedAndManualLossCannotDuplicateNodeScrap(){
         var i=withScrapTails();var result=f.processing.preview(source(i),all(i));when(f.receipts.history(99L)).thenReturn(result.items().stream().map(r->r.getPurchaseProcessingJson()).toList());when(f.dispositions.history(99L)).thenReturn(List.of(f.processing.write(result.disposals())));
         assertThrows(BusinessException.class,()->f.processing.preview(source(i),List.of(f.actual("root","0",f.receive("root-s0-tail","1",null)))));

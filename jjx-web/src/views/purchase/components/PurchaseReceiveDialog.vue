@@ -27,7 +27,7 @@
       <el-table ref="receiptTable" :data="form.items" row-key="itemId" border style="width: 100%; margin-bottom: 8px">
         <el-table-column type="expand" width="40">
           <template #default="{ row: parent }">
-            <PurchaseProcessingReceive v-if="parent.processingPlan" :key="`${receiptDraftId}-${parent.itemId}`" :ref="el=>setProcessingRef(parent.itemId,el)" v-model="parent.processingGroups" :item-id="parent.itemId" :disabled="busy" />
+            <PurchaseProcessingReceive v-if="parent.processingPlan" :key="`${receiptDraftId}-${parent.itemId}`" :ref="el=>setProcessingRef(parent.itemId,el)" v-model="parent.processingGroups" :item-id="parent.itemId" :base-unit="parent.unit" :disabled="busy" />
             <div v-else-if="isRollPlanned(parent)">
               <el-table :data="parent.rolls || []" size="small" border>
                 <el-table-column label="卷号" width="220">

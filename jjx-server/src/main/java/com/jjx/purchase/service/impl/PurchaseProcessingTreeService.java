@@ -29,7 +29,10 @@ public class PurchaseProcessingTreeService {
     public static BigDecimal area(BigDecimal width,BigDecimal length,BigDecimal quantity){return width.multiply(length).multiply(quantity).movePointLeft(6);}
     private InventoryMaterial material(Long id){var m=id==null?null:materials.selectById(id);require(m!=null&&StatusEnum.NORMAL.getCode().equals(m.getStatus()),"加工树请选择正常启用的物料");return m;}
     public void normalize(PurchaseOrderItemDTO item,PurchaseProcessingPlan plan,boolean bindingsRequired){
-        require(UnitCodes.SQM.equals(UnitCodes.normalize(item.getUnit()))&&UnitCodes.ROLL.equals(item.getPurchaseUnit()),"加工树须按母卷采购，基本单位为㎡");
+        String baseUnit = UnitCodes.normalize(item.getUnit());
+        require((UnitCodes.SQM.equals(baseUnit) || UnitCodes.M.equals(baseUnit))
+                && UnitCodes.ROLL.equals(item.getPurchaseUnit()),
+                "加工树须按母卷采购，基本单位为米或㎡");
         positive(item.getPurchaseQuantity(),"采购卷数");require(item.getPurchaseQuantity().stripTrailingZeros().scale()<=0&&item.getPurchaseQuantity().compareTo(BigDecimal.valueOf(100000))<=0,"采购卷数须为1至100000的整数");
         positive(item.getRollWidthMm(),"母卷宽度");positive(item.getRollLengthM(),"母卷长度");material(item.getMaterialId());
         var root=plan.getTree();require(root!=null,"加工树不能为空");
@@ -103,7 +106,10 @@ public class PurchaseProcessingTreeService {
         if(n.getMaterialId()!=null){
             var m=material(n.getMaterialId());String base=UnitCodes.normalize(m.getUnit());
             boolean match=m.getWidthMm()!=null&&m.getWidthMm().compareTo(n.getWidthMm())==0
-                &&(UnitCodes.ROLL.equals(n.getUnit())?UnitCodes.SQM.equals(base):m.getLengthMm()!=null&&m.getLengthMm().compareTo(n.getLengthMm())==0&&(UnitCodes.SQM.equals(base)||UnitCodes.PCS.equals(base)));
+                &&(UnitCodes.ROLL.equals(n.getUnit())
+                    ? (UnitCodes.SQM.equals(base) || UnitCodes.M.equals(base))
+                    : m.getLengthMm()!=null&&m.getLengthMm().compareTo(n.getLengthMm())==0
+                        &&(UnitCodes.SQM.equals(base)||UnitCodes.PCS.equals(base)));
             if(match){n.setMaterialCode(m.getMaterialCode());n.setMaterialName(m.getMaterialName());}
             else{n.setMaterialId(null);n.setBindingMessage("规格变化或物料不匹配，请重新指定终端交货物料");}
         }

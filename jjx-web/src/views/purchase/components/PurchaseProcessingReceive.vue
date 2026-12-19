@@ -17,7 +17,7 @@
       </el-card>
       <el-button :disabled="disabled || !hasInput" :loading="previewing" @click="check">核对实际交付</el-button>
       <template v-if="preview">
-        <p><strong>本次折合母卷 {{ preview.receivedQuantity }}㎡</strong>（含已确认的报废及加工损耗）。{{ preview.items.length ? '以下实际交货生成待检入库明细：' : '本次仅确认报废，不生成入库单。' }}</p>
+        <p><strong>本次折合母卷 {{ preview.receivedQuantity }}{{ baseUnitLabel }}</strong>（含已确认的报废及加工损耗）。{{ preview.items.length ? '以下实际交货生成待检入库明细：' : '本次仅确认报废，不生成入库单。' }}</p>
         <el-table v-if="preview.items.length" :data="preview.items" border size="small"><el-table-column label="物料" prop="materialCode"/><el-table-column label="规格" prop="specification"/><el-table-column label="实际基本数量" prop="quantity"/><el-table-column label="基本单位" prop="unit"/><el-table-column label="未税成本" prop="amount"/></el-table>
         <el-table v-if="preview.disposals?.length" :data="preview.disposals" border size="small"><el-table-column label="报废节点" prop="outputId"/><el-table-column label="实际报废数量" prop="quantity"/><el-table-column label="报废面积(㎡)" prop="scrapArea"/><el-table-column label="原因" prop="lossReason"/></el-table>
       </template>
@@ -34,7 +34,7 @@ const isScrap=(output:ProcessingOutput)=>output.delivery===PurchaseProcessingDel
 // Element Plus数字输入的aria-disabled只在挂载时设置；连续收货解锁后同步真实disabled。
 function syncDisabledAria(el:HTMLElement){const input=el.querySelector('input');if(input)input.setAttribute('aria-disabled',String(input.disabled))}
 const vSyncDisabledAria={mounted:syncDisabledAria,updated:syncDisabledAria}
-const props=defineProps<{itemId:number;disabled?:boolean;modelValue?:ProcessingReceiptGroup[]}>()
+const props=defineProps<{itemId:number;baseUnit?:string;disabled?:boolean;modelValue?:ProcessingReceiptGroup[]}>()
 const emit=defineEmits<{(e:'update:modelValue',value:ProcessingReceiptGroup[]):void}>()
 const plan=ref<ProcessingPlan>(),loading=ref(false),previewing=ref(false),error=ref(''),inputs=ref<ProcessingReceiptGroup[]>([]),facts=ref<{outputId:string;quantity:number}[]>([])
 const displayPaths=computed(()=>new Map(plan.value?.tree?processingTreeDisplayRows(plan.value.tree).filter(r=>!r.children.length).map(r=>[r.node.nodeId,r.path]):[]))
@@ -42,6 +42,7 @@ const displayPath=(output:ProcessingOutput)=>displayPaths.value.get(output.outpu
 const preview=ref<Awaited<ReturnType<typeof previewProcessingReceipt>>['data']>()
 let epoch=0,version=0,disposed=false
 const hasInput=computed(()=>inputs.value.some(g=>g.outputs.some(o=>Number(o.quantity)>0)||Number(g.lossArea)>0))
+const baseUnitLabel=computed(()=>props.baseUnit?.toUpperCase()==='M'?'米':(props.baseUnit||'㎡'))
 const received=(id:string)=>facts.value.filter(f=>f.outputId===id).reduce((s,f)=>s+Number(f.quantity),0)
 function groupEntry(id:string){return inputs.value.find(g=>g.groupId===id)!}
 function entry(groupId:string,id:string){return groupEntry(groupId).outputs.find(o=>o.outputId===id)!}

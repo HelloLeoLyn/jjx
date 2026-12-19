@@ -56,6 +56,25 @@ class PurchaseProcessingTest {
     @Test void changedArchiveOrDisabledOutputCannotBeReceived(){var s=source();materials.selectById(501L).setWidthMm(bd("999"));assertThrows(BusinessException.class,()->processing.preview(s,List.of(actual("g1","0",receive("p1","1",null)))));materials.selectById(501L).setWidthMm(bd("285"));materials.selectById(501L).setStatus(StatusEnum.DISABLE.getCode());assertThrows(BusinessException.class,()->processing.preview(s,List.of(actual("g1","0",receive("p1","1",null)))));}
     @Test void cumulativeQuantityGuardsUseOriginalReceiptFacts(){var s=source();var first=processing.preview(s,List.of(actual("g1","0",receive("p1","500",null))));when(receipts.history(99L)).thenReturn(first.items().stream().map(i->i.getPurchaseProcessingJson()).toList());s.setReceivedQuantity(first.receivedQuantity());assertThrows(BusinessException.class,()->processing.preview(s,List.of(actual("g1","0",receive("p1","486",null)))));}
     @Test void dimensionsAndMetadataComeFromArchiveAndGroupsCannotExceedWidthOrRollCount(){var d=order();var p=plan();p.getGroups().get(0).getOutputs().get(0).setWidthMm(bd("1"));d.getItems().get(0).setProcessingPlan(processing.write(p));var normalized=orders.previewPricing(d).getItems().get(0);eq("285",processing.parse(normalized.getProcessingPlan()).getGroups().get(0).getOutputs().get(0).getWidthMm());p.getGroups().get(0).getSlits().get(0).setWidthMm(bd("1220"));d.getItems().get(0).setProcessingPlan(processing.write(p));final var tooWide=d;assertThrows(BusinessException.class,()->orders.previewPricing(tooWide));d=order();d.getItems().get(0).setPurchaseQuantity(bd("2"));final var fewer=d;assertThrows(BusinessException.class,()->orders.previewPricing(fewer));}
+    @Test void metricBaseGroupsReceiveByLength(){
+        material(801,"M","500","0").setLengthMm(null);material(802,"M","250","0").setLengthMm(null);
+        var d=new PurchaseOrderDTO();var i=new PurchaseOrderItemDTO();
+        i.setMaterialId(801L);i.setUnit("M");i.setPurchaseUnit("ROLL");i.setPriceUnit("㎡");
+        i.setPurchaseQuantity(bd("1"));i.setRollWidthMm(bd("500"));i.setRollLengthM(bd("100"));
+        i.setUnitPrice(bd("35"));i.setTaxRate(BigDecimal.ZERO);i.setPriceTaxInclusive(false);
+        var p=new PurchaseProcessingPlan();p.setGroups(new ArrayList<>(List.of(
+                group("g1",new int[]{250},new int[]{2},output("r1",802,"ROLL","2","100")))));
+        i.setProcessingPlan(processing.write(p));d.setItems(List.of(i));
+        var priced=orders.previewPricing(d).getItems().get(0);
+        eq("100",priced.getQuantity());eq("1750",priced.getAmount());
+        var s=new PurchaseOrderItem();org.springframework.beans.BeanUtils.copyProperties(priced,s);
+        s.setItemId(99L);s.setOrderId(77L);s.setReceivedQuantity(BigDecimal.ZERO);
+        var r=processing.preview(s,List.of(actual("g1","0",receive("r1","2","100"))));
+        eq("100",r.receivedQuantity());
+        assertEquals(2,r.items().size());
+        eq("200",r.items().stream().map(x->x.getQuantity()).reduce(BigDecimal.ZERO,BigDecimal::add));
+    }
+
     @Test void physicalRollSplitPreservesFourDecimalQuantityInsteadOfRepeatingRoundedShare(){
         var d=order();var p=plan();p.getGroups().get(0).setOutputs(List.of(output("r1",502,"ROLL","3","100")));d.getItems().get(0).setProcessingPlan(processing.write(p));
         var priced=orders.previewPricing(d).getItems().get(0);var source=new PurchaseOrderItem();org.springframework.beans.BeanUtils.copyProperties(priced,source);source.setItemId(99L);source.setReceivedQuantity(BigDecimal.ZERO);
