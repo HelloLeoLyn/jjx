@@ -75,9 +75,8 @@ describe('BOM规格只读，换料走物料名称列', () => {
     expect(state.materialFormVisible).toBe(false)
     expect(materialApi.search).not.toHaveBeenCalled()
   })
-  it('快速模式下已选物料仍只读', async () => {
+  it('统一录入下已选物料仍只读', async () => {
     const { wrapper, state } = editor()
-    state.setQuickMode(true)
     await flushPromises()
     expect(wrapper.get('.spec-cell').text()).toBe(original.specification)
     expect(wrapper.get('.spec-cell').find('input').exists()).toBe(false)
@@ -94,9 +93,8 @@ describe('BOM规格只读，换料走物料名称列', () => {
     expect(exposed.getItems()[0]).toMatchObject(replacement)
     expect(materialApi.search).not.toHaveBeenCalled()
   })
-  it('未建档快速行可以手填规格并提交，不查询、不自动建料', async () => {
+  it('未建档行可以手填规格并存草稿，不查询、不自动建料', async () => {
     const { wrapper, state, row, exposed } = editor({ ...original, materialId: 0, specification: '' })
-    state.setQuickMode(true)
     await flushPromises()
     await wrapper.get('.spec-cell input').setValue('手填规格')
     expect(row.specification).toBe('手填规格')
@@ -234,7 +232,6 @@ describe('父BOM行模数/基数允许正小数（dev-20261111-005）', () => {
 describe('编辑权只读时禁用物料选择与拖拽', () => {
   it('编辑权失效后卸载物料选择器，键盘和原弹层不能再改料', async () => {
     const { wrapper, state } = editor(original, {}, 'materialName')
-    state.setQuickMode(false)
     await flushPromises()
     expect(wrapper.find('material-selector-stub').exists()).toBe(true)
     await wrapper.setProps({ readonly: true })
@@ -377,9 +374,8 @@ describe('BOM编辑原始参数与档案单位护栏', () => {
 })
 
 describe('040返工：物料名称输入即搜索', () => {
-  const inputEditor = async (row: any = original, quick = true) => {
+  const inputEditor = async (row: any = original) => {
     const result = editor(row, {}, 'materialName', true)
-    result.state.setQuickMode(quick)
     await flushPromises()
     return result
   }
@@ -397,8 +393,8 @@ describe('040返工：物料名称输入即搜索', () => {
     expect(row).toMatchObject({ ...replacement, moduleQty: 6, baseQty: 1 })
     expect(exposed.validateItems()).toBe(true)
   })
-  it.each([true, false])('模式quick=%s：未选档案原文可保存，已关联名称改写立即解除旧物料和制造引用', async (quick) => {
-    const { wrapper, row, exposed } = await inputEditor({ ...original, archiveUnit: 'M', subBomId: 124, sourceType: 'make', baseQty: 1, moduleQty: 6 }, quick)
+  it('未选档案原文可保存，已关联名称改写立即解除旧物料和制造引用', async () => {
+    const { wrapper, row, exposed } = await inputEditor({ ...original, archiveUnit: 'M', subBomId: 124, sourceType: 'make', baseQty: 1, moduleQty: 6 })
     await wrapper.get('.spec-cell input').setValue('改写后的原文')
     expect(row).toMatchObject({ materialId: 0, materialCode: '', materialName: '改写后的原文', subBomId: null })
     expect(row.archiveUnit).toBeUndefined()
@@ -406,16 +402,14 @@ describe('040返工：物料名称输入即搜索', () => {
     expect(row.moduleQty).toBeUndefined()
     expect(exposed.validateItems()).toBe(true)
   })
-  it('快速空名称仍可保存，常规名称必填，切模式无需确认搜索词', async () => {
-    const warning = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({} as any))
-    const { wrapper, state, exposed } = await inputEditor({ ...original, materialId: 0, materialName: '' })
+  it('统一录入允许空名称草稿，已填规格保留且无需切换模式', async () => {
+    const { wrapper, state, row, exposed } = await inputEditor({ ...original, materialId: 0, materialName: '' })
+    expect(wrapper.find('el-switch-stub').exists()).toBe(false)
     expect(exposed.validateItems()).toBe(true)
-    state.setQuickMode(false); await flushPromises()
-    expect(exposed.validateItems()).toBe(false)
-    expect(warning).toHaveBeenCalledWith('材料名称不能为空')
-    await wrapper.get('.spec-cell input').setValue('常规原文')
-    expect(exposed.validateItems()).toBe(true)
-    state.setQuickMode(true)
+    expect(exposed.getItems()[0].specification).toBe(original.specification)
+    expect(state.incompleteRows).toHaveLength(1)
+    await wrapper.get('.spec-cell input').setValue('材料原文')
+    expect(row.materialName).toBe('材料原文')
     expect(exposed.validateItems()).toBe(true)
   })
   it('搜索失败或没有候选时仍保留原文，允许快速草稿保存', async () => {
@@ -558,7 +552,7 @@ describe('BOM明细一键清空（dev-20261121-002）', () => {
     const cleared = state.handleClearAllItems()
     state.handleAddItem()
     pending.resolve(); await cleared
-    expect(exposed.getItems()).toHaveLength(2)
+    expect(state.items).toHaveLength(2)
     expect(wrapper.emitted('cleared')).toBeUndefined()
     expect(warning).toHaveBeenCalledWith('明细已变化或正在更新，请重新确认清空')
   })
@@ -573,10 +567,10 @@ describe('BOM明细一键清空（dev-20261121-002）', () => {
     expect(wrapper.emitted('cleared')).toHaveLength(1)
     expect(exposed.validateItems()).toBe(false)
     state.handleAddItem()
-    state.setQuickMode(true)
     await flushPromises()
-    expect(exposed.getItems()).toHaveLength(1)
-    expect(exposed.validateItems()).toBe(true)
+    expect(state.items).toHaveLength(1)
+    expect(exposed.getItems()).toHaveLength(0)
+    expect(exposed.validateItems()).toBe(false)
   })
   it('清空后迟到的档案详情不复活旧行或污染新行', async () => {
     vi.spyOn(ElMessageBox, 'confirm').mockResolvedValueOnce('confirm' as any)
@@ -588,7 +582,8 @@ describe('BOM明细一键清空（dev-20261121-002）', () => {
     expect(exposed.getItems()).toEqual([])
     state.handleAddItem()
     resolve(detail('迟到的档案')); await flushPromises()
-    expect(exposed.getItems()[0]).toMatchObject({ materialId: 0, materialName: '', specification: '' })
+    expect(state.items[0]).toMatchObject({ materialId: 0, materialName: '', specification: '' })
+    expect(exposed.getItems()).toEqual([])
     expect(state.specErrors).toEqual({})
     expect(await exposed.prepareSpecifications()).toBe(true)
   })
@@ -645,5 +640,48 @@ describe('未关联物料整行标红（dev-20261205-004）', () => {
     const { wrapper } = editor(rows[0], { modelValue: rows }, 'materialName', true, true)
     await flushPromises()
     expect(wrapper.findAll('tr.bom-row-unlinked')).toHaveLength(1)
+  })
+})
+
+describe('统一BOM草稿与待补行定位', () => {
+  it('跳过全空新行，保留已保存空行与只填规格或项目的草稿', async () => {
+    const { state, exposed, wrapper } = editor()
+    state.handleAddItem()
+    expect(state.items).toHaveLength(2)
+    expect(exposed.getItems()).toHaveLength(1)
+    const blank = state.items[1]
+    blank.specification = '300mm*200mm'
+    expect(exposed.getItems()).toHaveLength(2)
+    expect(exposed.getItems()[1].specification).toBe('300mm*200mm')
+    expect(state.unlinkedRows).toHaveLength(1)
+    expect(state.incompleteRows).toHaveLength(2)
+    const warning = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({} as any))
+    state.locatePending(state.unlinkedRows, '待关联物料档案')
+    await flushPromises()
+    expect(state.currentRowKey).toBe(blank.itemId)
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('第 2 行'))
+    blank.specification = ''
+    blank.processId = 7
+    expect(exposed.getItems()).toHaveLength(2)
+  })
+  it('草稿过滤后连续顺序与项目组合父引用仍正确', () => {
+    const { state, exposed } = editor({ ...original, processId: 7, processName: '贴膜' })
+    state.handleAddItem()
+    state.handleAddItem()
+    Object.assign(state.items[2], { processId: 7, processName: '贴膜', materialName: '子料' })
+    const rows = exposed.getItems()
+    expect(rows.map((row: any) => row.sortOrder)).toEqual([1, 2])
+    expect(rows[0].itemId).toBe(1)
+    expect(rows[1].materialName).toBe('子料')
+  })
+})
+
+describe('新行内容识别避免误丢输入', () => {
+  it.each([{ minIssueQty: 2 }, { remark: '待补材料' }, { widthMm: 300 }, { unit: 'KG' }])('仅录入 %j 仍保留草稿', (patch) => {
+    const { state, exposed } = editor()
+    state.handleAddItem()
+    Object.assign(state.items[1], patch)
+    expect(exposed.getItems()).toHaveLength(2)
+    expect(exposed.getItems()[1]).toMatchObject(patch)
   })
 })

@@ -67,8 +67,12 @@ class BomReviewPackageTransactionTest {
         var materials = mock(InventoryMaterialMapper.class);
         flows = mock(ReviewFlowService.class);
 
+        var processes = mock(com.jjx.product.mapper.ProductStandardProcessMapper.class);
+        var process = new com.jjx.product.domain.entity.ProductStandardProcess();
+        process.setProcessId(7L); process.setProcessName("贴膜"); process.setIsEnabled(1);
+        when(processes.selectById(7L)).thenReturn(process);
         service = spy(new EngineeringBomServiceImpl(boms, items, products, null, null, materials,
-                flows, null, null, null));
+                flows, null, null, processes));
         org.springframework.test.util.ReflectionTestUtils.setField(service, "bomTraceRecorder", org.mockito.Mockito.mock(com.jjx.trace.bom.BomTraceRecorder.class));
         ReflectionTestUtils.setField(service, "transactionManager", new DataSourceTransactionManager(db));
         ReflectionTestUtils.setField(service, "baseMapper", boms);
@@ -168,6 +172,7 @@ class BomReviewPackageTransactionTest {
     List<EngineeringBomItem> loadItems(long bomId) {
         return jdbc.query("select * from review_item where bom_id=? order by item_id", (rs, n) -> {
             EngineeringBomItem row = new EngineeringBomItem();
+            row.setProcessId(7L);
             row.setItemId(rs.getLong("item_id"));
             row.setBomId(rs.getLong("bom_id"));
             row.setParentMaterialId(rs.getObject("parent_material_id", Long.class));

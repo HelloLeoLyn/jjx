@@ -60,17 +60,17 @@ class BomCommonMaterialAndSplitTest {
     }
 
     @Test
-    void submitAllowsEmptyProjectButRejectsUnmatchedProjectName() {
+    void submitRejectsBothEmptyProjectAndUnmatchedProjectName() {
         var bom = new EngineeringBom();
         bom.setBomId(1L);
         var item = new EngineeringBomItem();
         item.setItemId(2L);
         item.setBomId(1L);
-        item.setIsCommon(false); // 历史标记不能阻止公共物料提交。
+        item.setIsCommon(false); // 历史公共标记不能绕过项目必填。
         when(productBomMapper.selectById(1L)).thenReturn(bom);
         when(productBomItemMapper.selectList(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
                 .thenReturn(List.of(item));
-        assertTrue(service.checkBomForSubmit(1L).stream().noneMatch(issue -> "processId".equals(issue.getField())));
+        assertTrue(service.checkBomForSubmit(1L).stream().anyMatch(issue -> "processId".equals(issue.getField())));
         item.setProcessName("未匹配项目");
         assertTrue(service.checkBomForSubmit(1L).stream().anyMatch(issue -> "processId".equals(issue.getField())));
     }

@@ -3,6 +3,8 @@ import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 
 const mocks = vi.hoisted(() => ({
+  importRows: vi.fn(),
+  readWorkbook: vi.fn(),
   getEngineeringBomInfo: vi.fn(),
   listEngineeringBomItem: vi.fn(),
   addEngineeringBom: vi.fn(),
@@ -47,9 +49,9 @@ vi.mock('xlsx', () => ({
     aoa_to_sheet: () => ({}),
     book_new: () => ({}),
     book_append_sheet: () => {},
-    sheet_to_json: () => [],
+    sheet_to_json: mocks.importRows,
   },
-  read: () => ({ SheetNames: [], Sheets: {} }),
+  read: mocks.readWorkbook,
   writeFile: () => {},
 }))
 vi.mock('@/components/BomItemEditor.vue', () => ({
@@ -650,5 +652,55 @@ describe('导入父行采用已有方案后仍可进入生产BOM', () => {
     state.handleManufacturingDraftSaved({ materialId: row.materialId, bomId: 131, originKey: origin })
     expect(row.subBomId).toBe(999)
     expect(state.layoutMaterialDrafts[String(row.itemId)]).toHaveLength(1)
+  })
+})
+
+describe('统一BOM导入入口', () => {
+  const importFile = async (state: any, rows: unknown[][]) => {
+    mocks.importRows.mockReturnValue(rows)
+    mocks.readWorkbook.mockReturnValue({ SheetNames: ['明细'], Sheets: { 明细: {} } })
+    state.handleImportFileChange({ raw: new File(['xlsx'], 'BOM.xlsx') })
+    await vi.waitFor(() => expect(mocks.readWorkbook).toHaveBeenCalled())
+    await flushPromises()
+  }
+  it('常规表头先预览，确认追加，并保留损耗与项目原文', async () => {
+    const { state } = await editingForm()
+    mocks.confirm.mockResolvedValue('confirm')
+    await importFile(state, [['项目', '材料名称', '规格', '模数', '基数', '预计不良'], ['贴膜', '新材料', '300*200mm', 6, 1, 0.05]])
+    expect(mocks.confirm).toHaveBeenCalledWith(expect.stringContaining('识别为常规明细'), '确认导入预览', expect.any(Object))
+    expect(state.formData.items).toHaveLength(2)
+    expect(state.formData.items[1]).toMatchObject({ materialName: '新材料', processName: '贴膜', moduleQty: 6, baseQty: 1, lossRate: 5 })
+    expect(mocks.addEngineeringBom).not.toHaveBeenCalled()
+    expect(mocks.editEngineeringBom).not.toHaveBeenCalled()
+  })
+  it('取消常规预览不改原草稿', async () => {
+    const { state } = await editingForm()
+    mocks.confirm.mockRejectedValue('cancel')
+    await importFile(state, [['材料名称', '规格', '模数'], ['取消材料', '300*200mm', 6]])
+    expect(state.formData.items).toHaveLength(1)
+  })
+  it('无模式切换直接预览排版，确认后只追加父行并保留子料草稿', async () => {
+    const { state } = await editingForm()
+    await importFile(state, [['项目', '材料', '规格及模数'], ['贴膜', '胶带+离型纸', '195宽跳80mm=2PCS']])
+    expect(state.layoutImportVisible).toBe(true)
+    expect(state.formData.items).toHaveLength(1)
+    expect(state.layoutImportDrafts[0].materials).toHaveLength(2)
+    state.applyLayoutImport()
+    expect(state.formData.items).toHaveLength(2)
+    const parent = state.formData.items[1]
+    expect(parent).toMatchObject({ materialName: '胶带+离型纸', processName: '贴膜', moduleQty: 2 })
+    expect(state.layoutMaterialDrafts[String(parent.itemId)]).toHaveLength(2)
+    expect(parent.children).toBeUndefined()
+    expect(mocks.editEngineeringBom).not.toHaveBeenCalled()
+  })
+  it('预览期间切换BOM，不把旧文件写进新草稿', async () => {
+    const { state } = await editingForm()
+    let confirm!: (value: string) => void
+    mocks.confirm.mockReturnValue(new Promise((resolve) => { confirm = resolve }))
+    await importFile(state, [['材料名称', '规格', '模数'], ['旧文件材料', '300*200mm', 6]])
+    await state.loadBomData(9)
+    confirm('confirm')
+    await flushPromises()
+    expect(state.formData.items).toHaveLength(1)
   })
 })

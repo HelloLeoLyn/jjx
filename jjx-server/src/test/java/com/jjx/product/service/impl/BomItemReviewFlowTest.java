@@ -49,6 +49,9 @@ class BomItemReviewFlowTest {
     @BeforeEach
     void injectSpecificationService() {
         org.springframework.test.util.ReflectionTestUtils.setField(service, "bomSpecificationService", bomSpecificationService);
+        var process = new com.jjx.product.domain.entity.ProductStandardProcess();
+        process.setProcessId(7L); process.setProcessName("贴膜"); process.setIsEnabled(1);
+        when(standardProcessMapper.selectById(7L)).thenReturn(process);
     }
     @Mock EngineeringBomMapper bomMapper;
     @Mock EngineeringBomItemMapper itemMapper;
@@ -66,6 +69,9 @@ class BomItemReviewFlowTest {
         EngineeringBomItem item = new EngineeringBomItem();
         item.setItemId(id);
         item.setBomId(1L);
+        item.setProcessId(7L);
+        item.setIsCommon(false);
+        item.setPcsPerPitch(1);
         item.setMaterialId(materialId);
         item.setMaterialCode("M" + materialId);
         item.setMaterialName(name);
@@ -85,6 +91,7 @@ class BomItemReviewFlowTest {
     private EngineeringBomItemDTO dto(Long itemId, String name, String spec, long materialId) {
         EngineeringBomItemDTO dto = new EngineeringBomItemDTO();
         dto.setItemId(itemId);
+        dto.setProcessId(7L);
         dto.setMaterialId(materialId);
         dto.setMaterialCode("M" + materialId);
         dto.setMaterialName(name);
@@ -252,5 +259,20 @@ class BomItemReviewFlowTest {
         assertNotNull(pending.getApprovedFingerprint());
         verify(reviewFlowService).record(eq("engineering_bom_item"), eq(14L), eq("APPROVE"),
                 anyString(), eq("待审核"), eq("审核通过"), anyString(), isNull());
+    }
+    @Test
+    void draftSaveStillAllowsMissingProjectNameAndMaterialArchive() {
+        EngineeringBomItem draft = row(18L, "", "300*200mm", 0L, ProductEnums.BomItemReviewStatus.DRAFT);
+        draft.setProcessId(null); draft.setMaterialId(null);
+        stubUpdate(draft);
+        EngineeringBomItemDTO item = dto(18L, "", "300*200mm", 0L);
+        item.setProcessId(null);
+        EngineeringBomDTO payload = new EngineeringBomDTO();
+        payload.setBomId(1L); payload.setProductId(1L); payload.setItems(List.of(item));
+        assertTrue(service.updateBomWithDetail(payload).isSuccess());
+        assertNull(draft.getProcessId());
+        assertNull(draft.getMaterialId());
+        assertEquals("", draft.getMaterialName());
+        assertEquals("300*200mm", draft.getSpecification());
     }
 }

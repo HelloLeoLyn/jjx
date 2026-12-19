@@ -4,6 +4,7 @@ import {
   productBomItemsFromLayout,
   manufacturingItemsFromLayout,
   hasBomLayoutHeader,
+  bomImportFormat,
   parseBomLayoutRows,
   pendingLayoutRows,
 } from '../bomLayoutImport'
@@ -219,5 +220,16 @@ describe('040 方案B：保留解析，父行保存与子料草稿分离', () =>
     drafts[4].materials[0].widthMm = 205
     Object.assign(drafts[4].materials[0], { pcsPerPitch: 2 })
     expect(() => manufacturingItemsFromLayout(drafts[4].materials)).toThrow('每跳片数')
+  })
+})
+
+describe('统一导入自动识别', () => {
+  it('简化排版表头自动识别，无需预先切换模式', () => {
+    expect(bomImportFormat(sample)).toBe('layout')
+    expect(bomImportFormat([['项目', '材料', '规格', '模数']])).toBe('standard')
+  })
+  it('组合规格带独立参数/损耗列仍走常规解析，防止丢字段', () => {
+    expect(bomImportFormat([['材料名称', '规格及模数', '模数（必填）', '基数', '预计不良']])).toBe('standard')
+    expect(bomImportFormat([['标题'], ['项目名称', '材料', '规格及模数']])).toBe('layout')
   })
 })

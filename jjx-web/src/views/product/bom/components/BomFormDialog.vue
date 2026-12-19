@@ -142,22 +142,13 @@
         </template>
       </el-upload>
       <div class="template-row">
-        <el-button link type="primary" @click="downloadImportTemplate">
+        <el-button link type="primary" @click="downloadImportTemplate('standard')">
           <el-icon><Download /></el-icon>下载导入模板（.xlsx）
         </el-button>
-        <span class="template-hint"
-          v-if="quickImportMode"
-          >快速模式支持「材料」「规格及模数」表头；材料可暂空，组合材料用 + 分隔。
-          父行保存为产品BOM明细；子料仅作生产BOM草稿，需显式另存。</span
-        >
-        <span class="template-hint"
-          v-else
-          >必填：材料名称、规格（乘/跳）、模数；其余列可空。也支持单列「规格及模数」（如
-          340*305mm=8PCS、315宽跳75mm=2PCS、6个/PCS；基数缺省
-          1），此时不需要单独的规格/模数列。列顺序：序号｜项目名称｜材料名称｜单位｜宽度｜规格（乘/跳）｜长度｜模数｜基数｜预计不良｜最低投料｜实际投料（首行表头，数据从第
-          2 行起；预计不良填小数，如
-          0.05＝5%）。用量由基数÷模数计算，应用料再计入损耗；Excel的单用量、实发数量、数量、应用料列不作为计算输入。</span
-        >
+        <el-button link type="primary" @click="downloadImportTemplate('layout')">下载排版模板（.xlsx）</el-button>
+        <span class="template-hint">自动识别常规明细与「材料 / 规格及模数」排版表头，确认预览后追加。
+          草稿可暂缺名称、物料档案和项目；提交审核前须补齐。组合材料用 + 分隔，排版子料需显式另存生产BOM。
+          用量由基数÷模数计算，应用料计入损耗；Excel用量/实发数量不作为计算输入。</span>
       </div>
     </div>
 
@@ -167,7 +158,6 @@
       :output-unit="bomOutputUnit"
       :readonly="editSession.readOnly.value"
       :layout-material-drafts="layoutMaterialDrafts"
-      @quick-mode-change="quickImportMode = $event"
       @change="handleItemsChange"
       @manufacturing="handleManufacturing"
       @save-manufacturing-draft="handleSaveManufacturingDraft"
@@ -321,7 +311,7 @@ import {
   parseBomLayoutRows,
   productBomItemsFromLayout,
   manufacturingItemsFromLayout,
-  hasBomLayoutHeader,
+  bomImportFormat,
   layoutDraftPending,
   pendingLayoutRows,
   type BomLayoutDraft,
@@ -360,7 +350,6 @@ const activeTab = ref('basic')
 const bomFormRef = ref<FormInstance>()
 const bomItemEditorRef = ref()
 const importUploadRef = ref<UploadInstance>()
-const quickImportMode = ref(false)
 const layoutImportVisible = ref(false)
 const layoutImportDrafts = ref<BomLayoutDraft[]>([])
 const layoutImportExpandedRows = ref<string[]>([])
@@ -823,8 +812,8 @@ const handleImportExceed = () => {
 /**
  * 下载导入模板（前端直接生成，列顺序与 parseRows 解析器对齐）
  */
-const downloadImportTemplate = () => {
-  if (quickImportMode.value) {
+const downloadImportTemplate = (format: 'standard' | 'layout' = 'standard') => {
+  if (format === 'layout') {
     const sheet = XLSX.utils.aoa_to_sheet([
       ['序号', '项目', '材料', '规格及模数'],
       [1, '', '加硬浅茶0.8PC', '450*225mm=6PCS'],
@@ -836,7 +825,7 @@ const downloadImportTemplate = () => {
     sheet['!cols'] = [{ wch: 8 }, { wch: 16 }, { wch: 30 }, { wch: 30 }]
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, sheet, '排版导入')
-    XLSX.writeFile(wb, 'BOM快速排版导入模板.xlsx')
+    XLSX.writeFile(wb, 'BOM排版导入模板.xlsx')
     return
   }
   const header = [
@@ -871,15 +860,10 @@ const downloadImportTemplate = () => {
 const parseExcelFile = (file: File) => {
   if (!editSession.ensureEditable()) return
   const generation = bomLoadGeneration
-  const importMode = quickImportMode.value
   const reader = new FileReader()
 
-  reader.onload = (e) => {
+  reader.onload = async (e) => {
     if (!props.modelValue || generation !== bomLoadGeneration || !editSession.ensureEditable()) return
-    if (importMode !== quickImportMode.value) {
-      ElMessage.warning('录入模式已切换，请重新选择导入文件')
-      return
-    }
     try {
       const data = e.target?.result
       if (!data) {
@@ -897,7 +881,7 @@ const parseExcelFile = (file: File) => {
       const worksheet = workbook.Sheets[firstSheetName]
       const rows: any[][] = XLSX.utils.sheet_to_json(worksheet, { header: 1 })
 
-      if (quickImportMode.value && hasBomLayoutHeader(rows)) {
+      if (bomImportFormat(rows) === 'layout') {
         const drafts = parseBomLayoutRows(rows)
         if (!drafts.length) {
           ElMessage.warning('未解析到有效的排版数据')
@@ -915,19 +899,23 @@ const parseExcelFile = (file: File) => {
         return
       }
 
-      // 将解析后的数据填充到 formData.items
-      formData.items = [...formData.items, ...items]
-      ElMessage.success(`成功解析并添加 ${items.length} 项物料，可在表格中拖拽调整顺序`)
-      const noProject = items.filter(
-        (it) => it.processId == null && !!it.processName?.trim()
-      ).length
-      if (noProject > 0) {
-        ElMessageBox.alert(
-          `本次导入有 ${noProject} 行项目名称尚未匹配工序，请选择对应项目，或清空项目作为公共物料。`,
-          '有物料未挂工序',
-          { confirmButtonText: '知道了', type: 'warning' }
-        ).catch(() => {})
+      const preview = items.slice(0, 10).map((item, index) =>
+        `${index + 1}. ${item.processName || '项目待选'}｜${item.materialName || '名称待补'}｜${item.specification || '无规格'}｜模数 ${item.moduleQty ?? '待填'} / 基数 ${item.baseQty ?? '待填'}`
+      ).join('\n')
+      try {
+        await ElMessageBox.confirm(`识别为常规明细，共 ${items.length} 行：\n${preview}${items.length > 10 ? '\n…其余行加入后核对' : ''}\n未匹配的项目须在提交审核前选择。`, '确认导入预览', {
+          confirmButtonText: '加入BOM草稿', cancelButtonText: '取消导入', type: 'info',
+        })
+      } catch { return }
+      // 预览期间关闭/切换BOM或失去编辑权时，不写入旧导入结果。
+      if (!props.modelValue || generation !== bomLoadGeneration || !editSession.ensureEditable()) return
+      const current = bomItemEditorRef.value?.getItems() || formData.items
+      if (current.length + items.length > 500) {
+        ElMessage.warning('物料明细最多500行，请减少本次导入内容')
+        return
       }
+      formData.items = [...current, ...items]
+      ElMessage.success(`成功添加 ${items.length} 项物料，可在表格中拖拽调整顺序`)
     } catch (error) {
       console.error('解析 Excel 失败:', error)
       ElMessage.error(`解析 Excel 文件失败：${(error as Error).message || '请检查文件格式'}`)
@@ -944,10 +932,6 @@ const parseExcelFile = (file: File) => {
 /** 仅将父行追加到产品BOM；子料按稳定临时行号暂存，须显式另存生产BOM。 */
 const applyLayoutImport = () => {
   if (!editSession.ensureEditable()) return
-  if (!quickImportMode.value) {
-    ElMessage.warning('请切回快速模式后再加入排版草稿')
-    return
-  }
   try {
     const pendingRows = pendingLayoutRows(layoutImportDrafts.value)
     if (pendingRows.length) {

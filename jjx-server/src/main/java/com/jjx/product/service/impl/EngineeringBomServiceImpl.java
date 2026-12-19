@@ -2368,6 +2368,8 @@ public class EngineeringBomServiceImpl extends ServiceImpl<EngineeringBomMapper,
                     throw new BusinessException("行尚未关联有效物料，不能整套通过（bomId=" + bom.getBomId()
                             + "，行#=" + item.getItemId() + "）");
                 }
+                String projectError = validateProjectReference(item);
+                if (projectError != null) throw new BusinessException(projectError);
                 item.setReviewStatus(ProductEnums.BomItemReviewStatus.APPROVED.getValue());
                 item.setApprovedFingerprint(fingerprint(item));
                 item.setApprovedBy(operator);
@@ -2779,7 +2781,7 @@ public class EngineeringBomServiceImpl extends ServiceImpl<EngineeringBomMapper,
                             "行状态为「" + rowStatus.getLabel() + "」，需逐行审核通过"));
                 }
             }
-            // 材料原文（快速模式）：名称必填，规格选填；未关联物料仅允许保存草稿
+            // 材料原文：提交时名称必填，规格选填；未关联物料仅允许保存草稿
             if (org.apache.commons.lang3.StringUtils.isBlank(it.getMaterialName())) {
                 issues.add(issue(iid, code, name, "materialName", "材料名称不能为空"));
             }
@@ -2837,17 +2839,8 @@ public class EngineeringBomServiceImpl extends ServiceImpl<EngineeringBomMapper,
             if (unitError != null) {
                 issues.add(issue(iid, code, name, "unitFactor", unitError));
             }
-            // 项目（标准工序）引用完整性
-            if (it.getProcessId() != null) {
-                com.jjx.product.domain.entity.ProductStandardProcess sp = standardProcessMapper.selectById(it.getProcessId());
-                if (sp == null) {
-                    issues.add(issue(iid, code, name, "processId", "项目（标准工序）不存在（process_id=" + it.getProcessId() + "）"));
-                } else if (sp.getIsEnabled() != null && sp.getIsEnabled() == 0) {
-                    issues.add(issue(iid, code, name, "processId", "项目（标准工序）「" + sp.getProcessName() + "」已停用"));
-                }
-            } else if (it.getProcessName() != null && !it.getProcessName().isBlank()) {
-                issues.add(issue(iid, code, name, "processId", "项目名称未匹配标准工序，请重新选择项目或清空作为公共物料"));
-            }
+            String projectError = validateProjectReference(it);
+            if (projectError != null) issues.add(issue(iid, code, name, "processId", projectError));
             // 父引用
             Long pid = it.getParentMaterialId();
             if (pid == null) {
@@ -2935,6 +2928,21 @@ public class EngineeringBomServiceImpl extends ServiceImpl<EngineeringBomMapper,
         dto.setOutputType(type.name());
         dto.setOutputId(existingId);
         dto.setProductId(type == ManufacturingOutputType.PRODUCT ? existingId : null);
+    }
+
+    /** 提交、整单/整包批准和行审核共用；草稿不调用，不以名称冒充有效项目。 */
+    private String validateProjectReference(EngineeringBomItem item) {
+        String location = "行#" + item.getItemId() + "【"
+                + (StringUtils.isBlank(item.getMaterialName()) ? "未命名材料" : item.getMaterialName()) + "】";
+        if (item.getProcessId() == null || item.getProcessId() <= 0) {
+            return location + "未关联项目，请选择项目";
+        }
+        var process = standardProcessMapper.selectById(item.getProcessId());
+        if (process == null) return location + "项目不存在，请重新选择项目";
+        if (!Integer.valueOf(1).equals(process.getIsEnabled())) {
+            return location + "项目「" + process.getProcessName() + "」已停用，请重新选择项目";
+        }
+        return null;
     }
 
     /** 保存阶段规则：新行/变更行校验；既有未改行保持原保存行为，不强制重解释历史单位。 */
@@ -3700,6 +3708,8 @@ public class EngineeringBomServiceImpl extends ServiceImpl<EngineeringBomMapper,
                         || inventoryMaterialMapper.selectById(item.getMaterialId()) == null) {
                     throw new BusinessException("该行尚未关联有效物料，请先匹配或新建物料");
                 }
+                String projectError = validateProjectReference(item);
+                if (projectError != null) throw new BusinessException(projectError);
                 item.setReviewStatus(ProductEnums.BomItemReviewStatus.APPROVED.getValue());
                 item.setApprovedFingerprint(fingerprint(item));
                 item.setApprovedBy(operator);

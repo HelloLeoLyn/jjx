@@ -54,6 +54,14 @@ function columns(rows: unknown[][]) {
 
 export const hasBomLayoutHeader = (rows: unknown[][]): boolean => columns(rows) !== null
 
+/** 含独立用料/损耗列的旧格式走常规解析，避免组合列吞掉其余参数。 */
+export function bomImportFormat(rows: unknown[][]): 'layout' | 'standard' {
+  const col = columns(rows)
+  if (!col) return 'standard'
+  const detailed = ['模数', '基数', '预计不良', '损耗率', '最低投料', '实际投料', '宽度', '长度', '规格', '规格乘/跳']
+  return rows[col.index].some((cell) => detailed.includes(header(cell))) ? 'standard' : 'layout'
+}
+
 function positive(value: number, label: string, decimals: number): number {
   if (
     !Number.isFinite(value) ||

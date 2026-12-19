@@ -33,7 +33,11 @@ class BomItemBatchReviewTest {
         var boms = mock(EngineeringBomMapper.class);
         var materials = mock(com.jjx.inventory.mapper.InventoryMaterialMapper.class);
         flows = mock(ReviewFlowService.class);
-        service = new EngineeringBomServiceImpl(boms, items, null, null, null, materials, flows, null, null, null);
+        var processes = mock(com.jjx.product.mapper.ProductStandardProcessMapper.class);
+        var process = new com.jjx.product.domain.entity.ProductStandardProcess();
+        process.setProcessId(7L); process.setProcessName("贴膜"); process.setIsEnabled(1);
+        when(processes.selectById(7L)).thenReturn(process);
+        service = new EngineeringBomServiceImpl(boms, items, null, null, null, materials, flows, null, null, processes);
         ReflectionTestUtils.setField(service, "transactionManager", new DataSourceTransactionManager(db));
         var bom = new EngineeringBom();
         bom.setBomId(1L);
@@ -63,6 +67,7 @@ class BomItemBatchReviewTest {
     EngineeringBomItem load(Long id, boolean lock) {
         var rows = jdbc.query("select * from batch_item where id=?" + (lock ? " for update" : ""), (rs, n) -> {
             var item = new EngineeringBomItem();
+            item.setProcessId(7L);
             item.setItemId(rs.getLong("id")); item.setBomId(rs.getLong("bom_id"));
             item.setMaterialId(rs.getObject("material_id", Long.class)); item.setReviewStatus(rs.getInt("status"));
             return item;
@@ -103,5 +108,18 @@ class BomItemBatchReviewTest {
         assertTrue(result.failed().getFirst().reason().contains("不属于")); verifyNoInteractions(flows);
         assertThrows(com.jjx.common.exception.BusinessException.class,
             () -> service.reviewItemsBatch(new BatchItemReviewRequest(1L, List.of(2L), "REJECT", null)));
+    }
+    @Test void disabledProjectCannotPassBatchReviewOrWriteAnyLogs() {
+        row(1, 1, 5L, ProductEnums.BomItemReviewStatus.PENDING);
+        var processes = (com.jjx.product.mapper.ProductStandardProcessMapper)
+                ReflectionTestUtils.getField(service, "standardProcessMapper");
+        var disabled = new com.jjx.product.domain.entity.ProductStandardProcess();
+        disabled.setProcessId(7L); disabled.setProcessName("已停用项目"); disabled.setIsEnabled(0);
+        when(processes.selectById(7L)).thenReturn(disabled);
+        var result = service.reviewItemsBatch(request(1L));
+        assertTrue(result.successIds().isEmpty());
+        assertTrue(result.failed().getFirst().reason().contains("停用"));
+        assertEquals(ProductEnums.BomItemReviewStatus.PENDING.getValue(), load(1L, false).getReviewStatus());
+        assertEquals(0, jdbc.queryForObject("select count(*) from batch_log", Integer.class));
     }
 }

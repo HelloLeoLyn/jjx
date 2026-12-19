@@ -43,8 +43,12 @@ class BomReviewPackageTest {
         items = mock(EngineeringBomItemMapper.class);
         products = mock(ProductMapper.class);
         materials = mock(InventoryMaterialMapper.class);
+        var processes = mock(com.jjx.product.mapper.ProductStandardProcessMapper.class);
+        var process = new com.jjx.product.domain.entity.ProductStandardProcess();
+        process.setProcessId(7L); process.setProcessName("贴膜"); process.setIsEnabled(1);
+        when(processes.selectById(7L)).thenReturn(process);
         service = new EngineeringBomServiceImpl(boms, items, products, null, null, materials,
-                mock(ReviewFlowService.class), null, null, null);
+                mock(ReviewFlowService.class), null, null, processes);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "bomTraceRecorder", org.mockito.Mockito.mock(com.jjx.trace.bom.BomTraceRecorder.class));
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
                 new org.apache.ibatis.builder.MapperBuilderAssistant(
@@ -100,6 +104,7 @@ class BomReviewPackageTest {
     EngineeringBomItem item(long bomId, long itemId, Long materialId, Long subBomId, String source,
                             ProductEnums.BomItemReviewStatus status) {
         EngineeringBomItem row = new EngineeringBomItem();
+        row.setProcessId(7L);
         row.setItemId(itemId);
         row.setBomId(bomId);
         row.setMaterialId(materialId);
@@ -215,5 +220,17 @@ class BomReviewPackageTest {
                 ProductEnums.BomItemReviewStatus.DRAFT);
         assertThrows(com.jjx.common.exception.BusinessException.class,
                 () -> service.planReviewPackage(1L, "APPROVE_ALL"));
+    }
+    @Test
+    void packageCannotSubmitOrApproveAChildWithoutProject() {
+        standardProductChain(ProductEnums.BomStatus.DRAFT, ProductEnums.BomStatus.DRAFT,
+                ProductEnums.BomItemReviewStatus.DRAFT);
+        rowMap.get(3L).getFirst().setProcessId(null);
+        var submit = service.planReviewPackage(1L, "SUBMIT");
+        assertFalse(submit.isExecutable());
+        assertTrue(submit.getBlockingIssues().stream().anyMatch(issue -> issue.getMessage().contains("项目")));
+        bomMap.values().forEach(bom -> bom.setApproveStatus(ProductEnums.BomStatus.REVIEWING.getValue()));
+        rowMap.values().forEach(rows -> rows.forEach(row -> row.setReviewStatus(ProductEnums.BomItemReviewStatus.PENDING.getValue())));
+        assertFalse(service.planReviewPackage(1L, "APPROVE").isExecutable());
     }
 }

@@ -3,20 +3,6 @@
     <!-- 操作按钮区域 -->
     <div class="editor-header">
       <div class="header-left">
-        <el-tooltip
-          content="快速模式：允许材料名称和物料档案暂空保存草稿；提交前须补齐名称并关联物料档案"
-          placement="bottom"
-        >
-          <el-switch
-            :model-value="quickMode"
-            :disabled="readonly"
-            @change="setQuickMode"
-            active-text="快速模式"
-            inactive-text="常规模式"
-            inline-prompt
-            style="--el-switch-on-color: #e6a23c"
-          />
-        </el-tooltip>
         <el-button type="primary" :icon="Plus" :disabled="readonly" @click="handleAddItem">
           添加物料
         </el-button>
@@ -50,7 +36,13 @@
       </div>
 
       <div class="header-right">
-        <el-tag type="info" size="small"> 共 {{ items.length }} 项物料 </el-tag>
+        <el-tag type="info" size="small">{{ draftRows.length }} 行材料</el-tag>
+        <el-button v-if="unlinkedRows.length" link type="warning" @click="locatePending(unlinkedRows, '待关联物料档案')">
+          {{ unlinkedRows.length }} 行待关联
+        </el-button>
+        <el-button v-if="incompleteRows.length" link type="warning" @click="locatePending(incompleteRows, '待补名称、项目或用料参数')">
+          {{ incompleteRows.length }} 行待补资料
+        </el-button>
       </div>
     </div>
 
@@ -89,7 +81,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="项目" prop="processName" width="80">
+        <el-table-column label="项目 *" prop="processName" width="80">
           <template #default="scope">
             <StandardProcessSelector
               :mode="PROJECT_PICKER_MODE"
@@ -116,6 +108,7 @@
                 @clear="handleMaterialClear(scope.row)"
                 @create="(keyword) => handleCreateMaterial(scope.row, keyword)"
               />
+              <el-tag v-if="!readonly && hasDraftContent(scope.row) && !isPendingRemove(scope.row) && !(Number(scope.row.materialId) > 0)" type="warning" size="small">待关联</el-tag>
             </div>
           </template>
         </el-table-column>
@@ -185,7 +178,7 @@
           <template #default="scope">
             <span v-if="Number(scope.row.materialId) > 0">{{ autoSpecOf(scope.row) }}</span>
             <el-input
-              v-else-if="quickMode"
+              v-else-if="!readonly"
               v-model="scope.row.specification"
               :disabled="readonly"
               placeholder="选填"
@@ -403,8 +396,7 @@
             <el-button
               v-if="
                 showManufacturing(scope.row) &&
-                (!hasLayoutMaterialDraft(scope.row) || Number(scope.row.subBomId) > 0) &&
-                (!quickMode || Number(scope.row.subBomId) > 0)
+                (!hasLayoutMaterialDraft(scope.row) || Number(scope.row.subBomId) > 0)
               "
               link
               type="primary"
@@ -504,7 +496,6 @@ interface Emits {
   (e: 'update:modelValue', value: EngineeringBomItem[]): void
   (e: 'change', value: EngineeringBomItem[]): void
   (e: 'validate', valid: boolean): void
-  (e: 'quick-mode-change', value: boolean): void
   /** 打开独立生产BOM窗口（dev-20261111-005）：只传行，不在这里改分组或制造关系 */
   (e: 'manufacturing', row: EngineeringBomItem): void
   (e: 'save-manufacturing-draft', row: EngineeringBomItem): void
@@ -556,8 +547,6 @@ const tableLoading = ref(false)
 const refreshLoading = ref(false)
 const tableHeight = ref(400)
 const clearConfirmPending = ref(false)
-// 快速模式（dev-20261020-029）：直接录材料名称+规格，materialId 可空
-const quickMode = ref(false)
 /** 只有实际制造BOM草稿行才允许展开；空数组和普通行没有入口。 */
 const hasLayoutMaterialDraft = (row: EngineeringBomItem): boolean =>
   (props.layoutMaterialDrafts[String(row.itemId)]?.length || 0) > 0
@@ -597,11 +586,6 @@ function handleMaterialNameInput(row: EngineeringBomItem, text: string) {
   }
   row.materialName = text
 }
-function setQuickMode(value: string | number | boolean) {
-  quickMode.value = Boolean(value)
-  emit('quick-mode-change', quickMode.value)
-}
-
 /** 行审核状态（历史数据缺省按草稿展示） */
 const rowReviewStatus = (row: EngineeringBomItem): number =>
   row.reviewStatus ?? BomItemReviewStatusEnum.DRAFT.value
@@ -719,13 +703,39 @@ function toFlatItems(list: EngineeringBomItem[]): EngineeringBomItem[] {
   return flat
 }
 
+/** 默认单位、零用量和临时行号不代表已录入；已保存行始终保留，避免误删历史/审核明细。 */
+function hasDraftContent(row: EngineeringBomItem): boolean {
+  if (Number(row.itemId) > 0 || Number(row.materialId) > 0 || hasLayoutMaterialDraft(row)) return true
+  const texts = [row.materialName, row.materialCode, row.specification, row.processName,
+    row.remark, row.split, row.unitFactorBasis, row.unitFactorSource]
+  if (texts.some((value) => String(value ?? '').trim())) return true
+  const values = [row.processId, row.subBomId, row.moduleQty, row.baseQty, row.pitchMm,
+    row.widthMm, row.lengthMm, row.unitFactor, row.minIssueQty, row.unitConsumption]
+  return values.some((value) => value != null) ||
+    (Number(row.quantity) || 0) !== 0 || (Number(row.lossRate) || 0) !== 0 ||
+    (row.pcsPerPitch != null && row.pcsPerPitch !== 1) || row.sourceType === 'make' ||
+    (Number(row.actualIssueQty) || 0) !== 0 || Boolean(row.unit && row.unit !== 'PCS')
+}
+const draftRows = computed(() => items.value.filter((row) => hasDraftContent(row) && !isPendingRemove(row)))
+const unlinkedRows = computed(() => draftRows.value.filter((row) => !(Number(row.materialId) > 0)))
+const incompleteRows = computed(() => draftRows.value.filter((row) =>
+  !row.materialName?.trim() || !(Number(row.processId) > 0) ||
+  (!hasRatioValues(row) && !hasPitchValues(row)) || Boolean(consumptionInputError(row))))
+function locatePending(rows: EngineeringBomItem[], reason: string) {
+  const current = rows.findIndex((row) => row.itemId === currentRowKey.value)
+  const row = rows[(current + 1) % rows.length]
+  if (!row) return
+  currentRowKey.value = row.itemId ?? undefined
+  void markRowError(row, `第 ${items.value.indexOf(row) + 1} 行【${row.materialName || '未命名材料'}】${reason}`)
+}
+
 /**
  * 内部行 → 提交/对外数据（保序、写回 sortOrder）。
  * dev-20261022-017：保留负数临时 itemId 与 parentMaterialId —— 后端用临时 id 映射父子关系，
  * 新增子行必须能指到同批新增的父行。
  */
-function toSubmitItems(list: EngineeringBomItem[]): EngineeringBomItem[] {
-  return (list || []).map((it, idx) => {
+function toSubmitItems(list: EngineeringBomItem[], omitEmpty = false): EngineeringBomItem[] {
+  return (list || []).filter((row) => !omitEmpty || hasDraftContent(row)).map((it, idx) => {
     const copy: EngineeringBomItem = { ...it }
     if (Number(it.materialId) > 0 && it.materialSpecificationSource)
       copy.materialSpecification = autoSpecOf(it)
@@ -828,7 +838,6 @@ const calculateTableHeight = () => {
 }
 
 onMounted(() => {
-  emit('quick-mode-change', quickMode.value)
   calculateTableHeight()
   window.addEventListener('resize', calculateTableHeight)
   nextTick(() => {
@@ -1325,7 +1334,7 @@ const handleSyncMaterials = async () => {
   }
 }
 
-/** 未关联物料档案（快速模式导入/手工原文常见）：整行标红只作提示，不改变草稿保存规则。 */
+/** 未关联物料档案（导入/手工原文常见）：整行标红只作提示，不改变草稿保存规则。 */
 const isMaterialUnlinked = (row: EngineeringBomItem): boolean => !(Number(row.materialId) > 0)
 
 /** 制造BOM投入草稿行：未关联档案同样整行标红。 */
@@ -1349,9 +1358,11 @@ const rowClassName = ({ row }: { row: EngineeringBomItem }) => {
 /** 校验失败：红行 + 滚动到可见；toast 只作补充。 */
 async function markRowError(item: EngineeringBomItem, message: string) {
   errorRowKey.value = item.itemId ?? null
+  currentRowKey.value = item.itemId ?? undefined
   ElMessage.warning(message)
   await nextTick()
-  const row = tableRef.value?.$el?.querySelector('tr.bom-row-error') as HTMLElement | null
+  const table = tableRef.value?.$el as HTMLElement | undefined
+  const row = table?.querySelector<HTMLElement>('tr.current-row') || table?.querySelector<HTMLElement>('tr.bom-row-error')
   row?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   row?.querySelector<HTMLInputElement>('.material-name-cell input')?.focus()
 }
@@ -1509,7 +1520,7 @@ const getQuantityStep = (unit: string) => {
 
 defineExpose({
   prepareSpecifications,
-  getItems: () => toSubmitItems(items.value),
+  getItems: () => toSubmitItems(items.value, true),
   /** 采用制造方案后按稳定 itemId 回填该行（只改指定行，不动其他行/分组） */
   updateItem: (itemId: number, patch: Partial<EngineeringBomItem>): boolean => {
     const row = items.value.find((item) => Number(item.itemId) === Number(itemId))
@@ -1521,7 +1532,7 @@ defineExpose({
   handleManufacturing,
   clearItems: clearEditorItems,
   validateItems: (): boolean => {
-    if (items.value.length === 0) {
+    if (toSubmitItems(items.value, true).length === 0) {
       ElMessage.warning('请至少添加一个物料')
       return false
     }
@@ -1529,16 +1540,12 @@ defineExpose({
     const failures: Array<{ item: EngineeringBomItem; message: string }> = []
     walkTree(items.value, (item) => {
       if (failures.length) return
-      if (isPendingRemove(item)) return
+      if (isPendingRemove(item) || !hasDraftContent(item)) return
       if (specRequests.has(String(item.itemId)) || specErrors.value[String(item.itemId)]) {
         failures.push({
           item,
           message: `物料「${item.materialName}」物料档案尚未读取，请稍后或刷新重试`,
         })
-        return
-      }
-      if (!quickMode.value && !item.materialName?.trim()) {
-        failures.push({ item, message: '材料名称不能为空' })
         return
       }
       const inputError = consumptionInputError(item)
@@ -1550,7 +1557,7 @@ defineExpose({
         failures.push({ item, message: '规格与物料档案不一致，请在物料名称列重新选料' })
         return
       }
-      // 常规模式也允许未关联档案的材料原文；名称必填与其余校验仍在上方统一执行。
+      // 草稿允许缺名称、档案或项目；提交/审核由后端统一检查完整性。
     })
 
     if (failures.length) {
