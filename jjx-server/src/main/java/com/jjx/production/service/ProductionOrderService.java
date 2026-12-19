@@ -60,6 +60,8 @@ public interface ProductionOrderService {
      * 启动生产工单
      */
     boolean startOrder(Long orderId);
+    boolean startOrder(Long orderId, com.jjx.production.domain.dto.ProductionStartDTO command);
+    com.jjx.production.domain.vo.ProductionStartPreviewVO previewStart(Long orderId);
 
     /**
      * 暂停生产工单

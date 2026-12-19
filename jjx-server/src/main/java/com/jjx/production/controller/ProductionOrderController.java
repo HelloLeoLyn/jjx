@@ -108,10 +108,18 @@ public class ProductionOrderController {
     @Log(module = "生产工单管理", businessType = BusinessType.UPDATE, bizType = "'production_order'", bizId = "#orderId", bizStatus = "T(com.jjx.production.enums.ProductionOrderStatusEnum).IN_PROGRESS.getLabel()", detail = "#attachmentIds", action = LogActions.PROD_ORDER_START)
     @SaCheckPermission("production:order:edit")
     public Result<Boolean> startOrder(@PathVariable Long orderId,
-                                      // 仅供 @Log SpEL 取值，业务方法无需使用
+                                      @RequestBody(required = false) com.jjx.production.domain.dto.ProductionStartDTO command,
+                                      // 兼容旧客户端附件编号，同时供 @Log SpEL 留痕
                                       @RequestParam(required = false) String attachmentIds) {
-        boolean success = productionOrderService.startOrder(orderId);
+        boolean success = productionOrderService.startOrder(orderId,
+                (command == null ? com.jjx.production.domain.dto.ProductionStartDTO.empty() : command).withLegacyAttachments(attachmentIds));
         return Result.success(success);
+    }
+
+    @GetMapping("/{orderId}/start-preview")
+    @SaCheckPermission("production:order:edit")
+    public Result<com.jjx.production.domain.vo.ProductionStartPreviewVO> previewStart(@PathVariable Long orderId) {
+        return Result.success(productionOrderService.previewStart(orderId));
     }
 
     @Operation(summary = "暂停生产工单")

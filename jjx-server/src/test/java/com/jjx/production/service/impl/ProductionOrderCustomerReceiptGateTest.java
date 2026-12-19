@@ -31,6 +31,8 @@ class ProductionOrderCustomerReceiptGateTest {
     @Mock CustomerReceiptQuery receipts;
     @Mock ObjectProvider<PrintKitGuard> kitGuard;
     @Mock EventPublisher events;
+    @Mock com.jjx.production.query.ProductionStartRecordStore records;
+    @Mock com.jjx.product.mapper.ProductWorkSpecVersionMapper versions;
     @InjectMocks ProductionOrderStartTransactionService service;
 
     @Test void startKeepsPublishedSpecGateAndTreatsPrintKitAsWarnings() {

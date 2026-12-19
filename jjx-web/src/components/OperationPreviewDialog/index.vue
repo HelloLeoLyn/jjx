@@ -2,7 +2,8 @@
   <el-dialog
     :title="operation?.name || '操作确认'"
     v-model="visible"
-    width="1200px"
+    :width="operation?.dialogWidth || '1200px'"
+    style="max-width: calc(100vw - 32px)"
     append-to-body
     destroy-on-close
   >
@@ -14,7 +15,7 @@
           <span class="op-biz-no">{{ bizNo || '-' }}</span>
         </div>
         <div v-if="operation.toStatus !== undefined" class="op-status-flow">
-          <template v-for="(from, idx) in operation.fromStatus" :key="from">
+          <template v-for="(from, idx) in fromStatuses" :key="from">
             <el-tag v-if="idx > 0" class="status-or" type="info" effect="plain">或</el-tag>
             <el-tag :type="statusTagType(from)" effect="plain">{{ statusText(from) }}</el-tag>
           </template>
@@ -56,7 +57,8 @@
               v-else-if="field.type === 'textarea'"
               v-model="formValues[field.key]"
               type="textarea"
-              :rows="3"
+              :rows="field.rows || 3"
+              :maxlength="field.maxLength"
               :placeholder="field.placeholder || `请输入${field.label}`"
             />
             <el-input-number
@@ -85,9 +87,15 @@
       <!-- ③ 证据：截图/文件/文档（走公共附件组件；来源按调用方 operation.bizType 透传，不写死） -->
       <div v-if="operation.evidence" class="op-section">
         <div class="op-section-title">
-          证据
-          <span class="op-section-tip">截图 / 文件 / 文档，作为本次操作的依据（选填）</span>
+          <template v-if="operation.evidenceCollapsed">
+            <el-button link type="primary" :aria-expanded="evidenceExpanded" @click="evidenceExpanded = !evidenceExpanded">
+              {{ evidenceExpanded ? '收起' : '添加' }}{{ operation.evidenceTitle || '操作附件' }}（选填）
+              <span v-if="uploadedIds.length"> · {{ uploadedIds.length }} 份</span>
+            </el-button>
+          </template>
+          <template v-else>证据 <span class="op-section-tip">截图 / 文件 / 文档，作为本次操作的依据（选填）</span></template>
         </div>
+        <div v-show="!operation.evidenceCollapsed || evidenceExpanded">
         <AttachmentCenter
           v-if="evidenceSourceType && bizId"
           :key="`${evidenceSourceType}-${bizId}-${operationGroupId || ''}`"
@@ -105,6 +113,7 @@
           @bound="onEvidenceBound"
         />
         <div v-else class="op-section-tip">当前操作的附件来源未登记，暂不支持上传。</div>
+        </div>
       </div>
 
       <!-- ④ 事件预告：通知谁 / 派什么任务（配置了 impact 自然语言说明时隐藏，避免技术信息） -->
@@ -153,7 +162,7 @@
 
     <template #footer>
       <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="confirm">
+      <el-button type="primary" :loading="submitting" :disabled="confirmDisabled" @click="confirm">
         {{ operation?.confirmText || `确认${operation?.name || ''}` }}
       </el-button>
     </template>
@@ -182,6 +191,8 @@ const props = defineProps<{
   bizNo?: string
   /** 状态文本映射 { 状态码: '状态名' } */
   statusTextMap?: Record<number, string>
+  confirmDisabled?: boolean
+  currentStatus?: number
 }>()
 
 const emit = defineEmits<{
@@ -198,10 +209,12 @@ const visible = computed({
   set: (val: boolean) => emit('update:modelValue', val),
 })
 
+const fromStatuses = computed(() => props.currentStatus === undefined ? props.operation?.fromStatus || [] : [props.currentStatus])
 const submitting = ref(false)
+const evidenceExpanded = ref(false)
 const operationGroupId = ref<string>()
 const formValues = ref<Record<string, any>>({})
-const uploadedIds: number[] = []
+const uploadedIds = ref<number[]>([])
 /** 本次弹窗内成功绑定的引用 ID：证据区只展示这些，避免把单据已有附件误当成本次证据 */
 const visibleEvidenceRefIds = ref<number[]>([])
 // 新通道（附件双写收口 dev-20261014-028）：已绑定成功的附件引用 ID，随操作提交，替代老字段 file id
@@ -292,7 +305,7 @@ const evidenceEditPerm = computed(() => {
 // 上传成功的附件 ID 作为本次操作的证据留痕随确认提交（旧通道行为保持一致）
 function onEvidenceUploaded(payload: { attachmentId: number }) {
   const id = Number(payload?.attachmentId)
-  if (id && !uploadedIds.includes(id)) uploadedIds.push(id)
+  if (id && !uploadedIds.value.includes(id)) uploadedIds.value.push(id)
 }
 
 // 绑定成功的附件引用 ID（新通道：业务侧改收 attachmentRefIds 的操作读它）
@@ -304,7 +317,7 @@ function onEvidenceBound(payload: { refId: number }) {
 
 // ===== 确认执行 =====
 async function confirm() {
-  if (submitting.value) return
+  if (submitting.value || props.confirmDisabled) return
   const op = props.operation
   if (!op || !props.bizId) return
 
@@ -336,14 +349,14 @@ async function confirm() {
     await op.api({
       bizId: props.bizId,
       values: { ...formValues.value },
-      attachmentIds: [...uploadedIds],
+      attachmentIds: [...uploadedIds.value],
       attachmentRefIds: [...boundRefIds],
       operationGroupId: operationGroupId.value,
     })
     ElMessage.success(op.successText || `${op.name}成功`)
     emit('success', {
       values: { ...formValues.value },
-      attachmentIds: [...uploadedIds],
+      attachmentIds: [...uploadedIds.value],
       attachmentRefIds: [...boundRefIds],
     })
     visible.value = false
@@ -361,6 +374,7 @@ watch(
   () => [props.modelValue, props.operation?.key, props.bizId] as const,
   async ([val]) => {
     if (val) {
+      evidenceExpanded.value = !props.operation?.evidenceCollapsed
       operationGroupId.value = props.operation?.groupEvidence
         ? globalThis.crypto?.randomUUID?.() || `op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`
         : undefined
@@ -369,7 +383,7 @@ watch(
         formValues.value[field.key] =
           field.defaultValue ?? (field.type === 'number' ? undefined : '')
       }
-      uploadedIds.length = 0
+      uploadedIds.value.length = 0
       boundRefIds.length = 0
       visibleEvidenceRefIds.value = []
       await loadEventsAndRoles()

@@ -5,7 +5,7 @@ import OrderTableActions from '../OrderTableActions.vue'
 
 vi.mock('@/directives', () => ({ hasPermi: () => true }))
 vi.mock('@/components/OperationPreviewDialog/registry', () => ({
-  getOperation: () => ({ key: 'test' }),
+  getOperation: (key: string) => ({ key }),
 }))
 
 const SlotStub = (name: string) =>
@@ -133,4 +133,13 @@ describe('生产工单行内操作与更多菜单', () => {
 
     expect(trace?.classes()).toContain('is-disabled')
   })
+})
+
+it('未领料工单点击开始直接进入同一预检弹窗，未核验时确认禁用', async () => {
+ const wrapper = mountActions(baseOrder({ orderStatus: 4, canStart: true }))
+ await wrapper.findAll('button').find(b => b.text() === '开始执行')!.trigger('click')
+ const preview = wrapper.findComponent({ name: 'OperationPreviewDialog' })
+ expect(preview.props('confirmDisabled')).toBe(true)
+ expect(preview.props('modelValue')).toBe(true)
+ wrapper.unmount()
 })

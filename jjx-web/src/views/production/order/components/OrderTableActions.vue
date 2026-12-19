@@ -200,8 +200,14 @@
       :biz-id="previewBizId"
       :biz-no="previewBizNo"
       :status-text-map="orderStatusTextMap"
+      :current-status="orderStatus"
+      :confirm-disabled="previewOperation?.key === 'production.start' && !startReady"
       @success="handlePreviewSuccess"
-    />
+    >
+      <template #preview>
+        <ProductionStartPreview v-if="previewVisible && previewOperation?.key === 'production.start'" :key="previewBizId || 0" :order="order" @ready="startReady = $event" />
+      </template>
+    </OperationPreviewDialog>
   </div>
 </template>
 
@@ -221,6 +227,7 @@ import {
   Switch,
   Tickets,
 } from '@element-plus/icons-vue'
+import ProductionStartPreview from './ProductionStartPreview.vue'
 import OperationPreviewDialog from '@/components/OperationPreviewDialog/index.vue'
 import { getOperation } from '@/components/OperationPreviewDialog/registry'
 import {
@@ -334,6 +341,7 @@ const supplementDisabledReason = computed(() =>
 
 // 操作预览器状态
 const previewVisible = ref(false)
+const startReady = ref(false)
 const previewOperation = ref<any>(null)
 const previewBizId = ref<number | null>(null)
 const previewBizNo = ref('')
@@ -348,6 +356,7 @@ function openPreview(opKey: string) {
     ElMessage.warning(`未注册的操作：${opKey}`)
     return
   }
+  startReady.value = false
   previewOperation.value = op
   previewBizId.value = Number(props.order.orderId)
   previewBizNo.value = props.order.orderNo
@@ -372,19 +381,7 @@ const handleConvert = () => {
   emit('convert')
 }
 
-const handleStart = async () => {
-  if (props.order.materialStatus === ProductionMaterialStatusEnum.NOT_PICKED.value) {
-    const confirmed = await ElMessageBox.confirm(
-      '该工单尚未生成领料单，确认直接开工？',
-      '开始执行',
-      {
-        confirmButtonText: '确认开工',
-        cancelButtonText: '取消',
-        type: 'warning',
-      }
-    ).catch(() => false)
-    if (!confirmed) return
-  }
+const handleStart = () => {
   openPreview('production.start')
 }
 

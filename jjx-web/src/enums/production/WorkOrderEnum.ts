@@ -11,7 +11,7 @@ export const ProductionOrderStatusEnum = createNamedEnum(
     PENDING_APPROVAL: { value: 1, label: '待审核', tagProps: { type: 'warning' } },
     APPROVED: { value: 2, label: '已审核', tagProps: { type: 'primary' } },
     REJECTED: { value: 3, label: '已驳回', tagProps: { type: 'danger' } },
-    PLANNED: { value: 4, label: '已计划', tagProps: { type: 'warning' } },
+    PLANNED: { value: 4, label: '已排程', tagProps: { type: 'warning' } },
     PENDING_START: { value: 5, label: '待开始', tagProps: { type: 'info' } },
     IN_PROGRESS: { value: 6, label: '进行中', tagProps: { type: 'warning' } },
     PAUSED: { value: 7, label: '已暂停', tagProps: { type: 'warning' } },

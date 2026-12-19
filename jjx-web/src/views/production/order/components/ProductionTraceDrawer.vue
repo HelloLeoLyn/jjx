@@ -82,6 +82,11 @@
             <div class="event-body">
               <div class="event-title-line">{{ ev.title }}</div>
               <div v-if="ev.description" class="event-desc">{{ ev.description }}</div>
+              <details v-if="ev.attachmentRefIds?.length">
+                <summary>开工附件（{{ ev.attachmentRefIds.length }}）</summary>
+                <AttachmentCenter source-type="production" :source-id="orderId" variant="upload-compact" readonly
+                  :ref-ids-filter="ev.attachmentRefIds" view-perm="production:order:view" />
+              </details>
               <div class="event-meta">
                 <span v-if="ev.actorName" class="meta-item">操作人：{{ ev.actorName }}</span>
                 <span v-if="ev.status" class="meta-item">
@@ -100,6 +105,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import AttachmentCenter from '@/components/attachment/AttachmentCenter.vue'
 import { productionTraceApi, TraceEventType } from '@/api/production/trace'
 import type { OrderTraceVO, TraceEventVO } from '@/api/production/trace'
 

@@ -45,6 +45,7 @@ public class TraceQueryServiceImpl implements TraceQueryService {
     private final ProductionOperationExecutionService executionService;
     private final ProductionWorkReportMapper workReportMapper;
     private final QualityLotMapper qualityLotMapper;
+    private final com.jjx.production.query.ProductionStartRecordStore startRecords;
 
     @Override
     public OrderTraceVO getOrderTrace(Long orderId) {
@@ -106,7 +107,8 @@ public class TraceQueryServiceImpl implements TraceQueryService {
         if (order.getActualStartTime() != null) {
             TraceEventVO started = base(order.getOrderId(), TraceEventType.ORDER_STARTED, "ORDER");
             started.setEventTime(order.getActualStartTime());
-            started.setTitle("订单开始生产");
+            started.setTitle("工单开工");
+            startRecords.enrich(order, started);
             started.setStatus("IN_PROGRESS");
             started.setSourceId(order.getOrderId());
             list.add(started);

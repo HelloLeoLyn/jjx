@@ -191,6 +191,17 @@ export function getExecutionRecords(orderId: string) {
   })
 }
 
+export interface ProductionStartPreview {
+  order: import('@/types/production/order').ProductionOrderVO
+  workSpecVersionNo?: string | null
+  conditions: { code: string; label: string; passed: boolean; message: string }[]
+  warnings: string[]
+  blocked: boolean
+}
+export function previewStart(orderId: string) {
+  return request.get<import('@/types').R<ProductionStartPreview>>(`/production/order/${orderId}/start-preview`)
+}
+
 // 开始执行
 export function startExecution(
   orderId: string,
@@ -199,6 +210,7 @@ export function startExecution(
     operatorId?: string
     equipmentId?: string
     remark?: string
+    attachmentRefIds?: number[]
   },
   attachmentIds?: string
 ) {

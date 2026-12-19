@@ -58,7 +58,8 @@ class TraceQueryServiceTest {
         var ctor = TraceQueryServiceImpl.class.getDeclaredConstructors()[0];
         ctor.setAccessible(true);
         service = (TraceQueryServiceImpl) ctor.newInstance(
-                orderService, orderMapper, executionService, workReportMapper, qualityLotMapper);
+                orderService, orderMapper, executionService, workReportMapper, qualityLotMapper,
+                mock(com.jjx.production.query.ProductionStartRecordStore.class));
     }
 
     private ProductionOrderVO order(Long id, String no) {

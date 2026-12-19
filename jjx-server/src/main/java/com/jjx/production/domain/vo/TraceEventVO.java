@@ -45,6 +45,9 @@ public class TraceEventVO {
     /** 详情（数量/质量结果/报工内容等展示信息） */
     private String description;
 
+    /** 本次开工的附件引用，读取仍按业务来源权限过滤。 */
+    private java.util.List<Long> attachmentRefIds;
+
     /** 事件后状态（如 COMPLETED/pass/PENDING） */
     private String status;
 

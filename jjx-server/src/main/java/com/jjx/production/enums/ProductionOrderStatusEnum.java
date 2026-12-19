@@ -36,7 +36,7 @@ public enum ProductionOrderStatusEnum implements BizStatusEnum {
     /**
      * 已计划 - 已排入生产计划
      */
-    PLANNED(4, "已计划", "已排入生产计划"),
+    PLANNED(4, "已排程", "已排入生产计划"),
 
     /**
      * 待开始 - 计划时间未到

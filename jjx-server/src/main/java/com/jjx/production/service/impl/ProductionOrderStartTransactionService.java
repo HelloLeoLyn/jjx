@@ -15,6 +15,11 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.*;
+import com.jjx.production.domain.dto.ProductionStartDTO;
+import com.jjx.production.domain.vo.ProductionStartPreviewVO;
+import com.jjx.production.domain.vo.ProductionStartPreviewVO.Check;
+import com.jjx.production.query.ProductionStartRecordStore;
 
 /**
  * 工单开工阶段一事务。
@@ -31,16 +36,22 @@ public class ProductionOrderStartTransactionService {
     private final com.jjx.product.service.WorkSpecBindingService workSpecBindingService;
     private final OrderMapper salesOrderMapper;
     private final com.jjx.sales.confirmation.CustomerReceiptQuery customerReceiptQuery;
-    /** 印刷齐套闸：缺片/缺版时阻断开工（dev-20261201-006）。用 ObjectProvider 取，避免构造期循环依赖。 */
+    /** 印刷资源提醒：缺片/缺版仅提醒，不阻断开工。用 ObjectProvider 取，避免构造期循环依赖。 */
     private final org.springframework.beans.factory.ObjectProvider<com.jjx.production.printing.kit.PrintKitGuard> printKitGuard;
     /** 2026-09-21（dev-20260921-013）：生产事件改手写 payload（带工单号）。 */
     private final com.jjx.event.EventPublisher eventPublisher;
+    private final ProductionStartRecordStore startRecords;
+    private final com.jjx.product.mapper.ProductWorkSpecVersionMapper versions;
 
     /**
      * 提交工单及销售订单状态。返回 false 表示工单已经处于进行中，属于幂等成功。
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
-    public boolean startOrder(Long orderId) {
+    public boolean startOrder(Long orderId) { return startOrder(orderId, ProductionStartDTO.empty()); }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public boolean startOrder(Long orderId, ProductionStartDTO command) {
+        if (command == null) command = ProductionStartDTO.empty();
         ProductionOrder order = productionOrderMapper.selectForUpdate(orderId);
         if (order == null) {
             throw new BusinessException("生产工单不存在: " + orderId);
@@ -50,19 +61,13 @@ public class ProductionOrderStartTransactionService {
             log.info("生产工单已处于进行中，按幂等成功处理, ID: {}", orderId);
             return false;
         }
-        if (!canStartOrder(order)) {
-            throw new BusinessException("工单状态不允许启动");
-        }
+        requireStatus(order);
 
         // 禁止绕过销售订单客户回签门禁直接开工；独立工单不受销售订单规则影响。
         SalesOrder salesOrder = null;
         if (order.getSalesOrderId() != null) {
             salesOrder = salesOrderMapper.selectByIdForUpdate(order.getSalesOrderId());
-            if (salesOrder == null || !customerReceiptQuery.existsForOrder(order.getSalesOrderId())
-                    || !(SalesOrderStatusEnum.CONFIRMED.getValue().equals(salesOrder.getOrderStatus())
-                    || SalesOrderStatusEnum.IN_PRODUCTION.getValue().equals(salesOrder.getOrderStatus()))) {
-                throw new BusinessException("销售订单完成客户回签后才能开工");
-            }
+            requireReceipt(order, salesOrder);
         }
 
         workSpecBindingService.requirePublished(order.getProductId(), order.getWorkSpecVersionId());
@@ -82,6 +87,7 @@ public class ProductionOrderStartTransactionService {
 
         // 状态联动：客户已确认 → 生产中；同一事务失败即回滚工单开工。
         updateSalesOrderStatus(order, orderId, salesOrder);
+        startRecords.save(order, command);
         log.info("生产工单开工状态事务提交就绪, ID: {}", orderId);
         // 2026-09-21（dev-20260921-013）：开工事件改手写 payload，bizNo=生产工单号
         // 注意：必须写在 return 之前，否则是 unreachable statement（2026-09-21 dev-20260921-023 修复）
@@ -91,6 +97,40 @@ public class ProductionOrderStartTransactionService {
         startPayload.put("salesOrderNo", order.getSalesOrderNo());
         com.jjx.event.EventPublishSupport.fireAfterCommit(eventPublisher, "production.started", startPayload);
         return true;
+    }
+
+    /** 预检不锁定/预占/改状态；确认时仍重新执行下面相同的校验。 */
+    @Transactional(readOnly = true)
+    public ProductionStartPreviewVO preview(Long orderId) {
+        ProductionOrder order = productionOrderMapper.selectById(orderId);
+        if (order == null) throw new BusinessException("生产工单不存在: " + orderId);
+        List<Check> checks = new ArrayList<>();
+        inspect(checks, "ORDER_STATUS", "工单状态", () -> requireStatus(order));
+        inspect(checks, "CUSTOMER_RECEIPT", order.getSalesOrderId() == null ? "独立工单" : "客户回签", () -> {
+            if (order.getSalesOrderId() != null) requireReceipt(order, salesOrderMapper.selectById(order.getSalesOrderId()));
+        });
+        inspect(checks, "WORK_SPEC", "已发布的作业规范", () -> workSpecBindingService.requirePublished(order.getProductId(), order.getWorkSpecVersionId()));
+        List<String> warnings = new ArrayList<>();
+        var guard = printKitGuard.getIfAvailable();
+        if (guard != null) {
+            try { var values = guard.warningsForStart(orderId); if (values != null) warnings.addAll(values); }
+            catch (RuntimeException error) { warnings.add("工程资源暂未核验，请另行核实；此项不阻断开工"); }
+        }
+        var version = order.getWorkSpecVersionId() == null ? null : versions.selectById(order.getWorkSpecVersionId());
+        return new ProductionStartPreviewVO(order, version == null ? null : version.getVersionNo(), checks, warnings);
+    }
+    private void inspect(List<Check> checks, String code, String label, Runnable validation) {
+        try { validation.run(); checks.add(new Check(code, label, true, "通过")); }
+        catch (BusinessException error) { checks.add(new Check(code, label, false, error.getMessage())); }
+    }
+    private void requireStatus(ProductionOrder order) {
+        if (!canStartOrder(order)) throw new BusinessException("工单状态不允许启动，请刷新列表");
+    }
+    private void requireReceipt(ProductionOrder order, SalesOrder salesOrder) {
+        if (salesOrder == null || !customerReceiptQuery.existsForOrder(order.getSalesOrderId())
+                || !(SalesOrderStatusEnum.CONFIRMED.getValue().equals(salesOrder.getOrderStatus())
+                || SalesOrderStatusEnum.IN_PRODUCTION.getValue().equals(salesOrder.getOrderStatus())))
+            throw new BusinessException("销售订单完成客户回签后才能开工");
     }
 
     private void updateSalesOrderStatus(ProductionOrder order, Long orderId, SalesOrder salesOrder) {

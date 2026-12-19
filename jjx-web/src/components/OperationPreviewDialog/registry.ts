@@ -7,6 +7,7 @@ import * as purchaseOrderApi from '@/api/purchase/order'
 import * as productionOrderApi from '@/api/production/order'
 import { useUserStore } from '@/store/modules/user'
 import router from '@/router'
+import { ProductionOrderStatusEnum } from '@/enums/production/WorkOrderEnum'
 import { QuotationStatusEnum } from '@/enums/sales/QuotationEnum'
 
 // 当前用户（入库/出库审批人等字段用）
@@ -37,6 +38,8 @@ export interface OperationField {
   required?: boolean
   placeholder?: string
   defaultValue?: string | number
+  rows?: number
+  maxLength?: number
   /** select 类型选项 */
   options?: OperationFieldOption[]
 }
@@ -60,6 +63,9 @@ export interface OperationDef {
   name: string
   /** 确认按钮文案，默认 `确认${name}` */
   confirmText?: string
+  dialogWidth?: string
+  evidenceCollapsed?: boolean
+  evidenceTitle?: string
   /** 允许操作的来源状态列表 */
   fromStatus: number[]
   /** 目标状态（用于状态跳转展示；undefined 表示不改变状态，如转样品单） */
@@ -669,15 +675,21 @@ export const productionOperations: OperationDef[] = [
     key: 'production.start',
     bizType: 'production_order',
     name: '开始执行',
-    fromStatus: [4],
-    toStatus: 6,
-    fields: [{ key: 'remark', label: '开始备注', type: 'textarea', placeholder: '选填，开工说明' }],
+    confirmText: '确认开工',
+    successText: '工单已开工，备注及附件已记录到生产履历',
+    dialogWidth: '820px',
+    evidenceCollapsed: true,
+    evidenceTitle: '开工附件',
+    impact: '确认后记录实际开始时间，工单进入进行中；不会自动领料，领料需另行操作。',
+    fromStatus: [ProductionOrderStatusEnum.PLANNED.value],
+    toStatus: ProductionOrderStatusEnum.IN_PROGRESS.value,
+    fields: [{ key: 'remark', label: '开始备注', type: 'textarea', rows: 2, maxLength: 500, placeholder: '选填，开工说明（保存到生产履历）' }],
     evidence: true,
     events: ['product.instance.production_started'],
-    api: ({ bizId, values, attachmentIds }) =>
+    api: ({ bizId, values, attachmentIds, attachmentRefIds }) =>
       productionOrderApi.startExecution(
         String(bizId),
-        { remark: values.remark || '' },
+        { remark: values.remark || '', attachmentRefIds },
         attachmentIds?.length ? attachmentIds.join(',') : undefined
       ),
   },

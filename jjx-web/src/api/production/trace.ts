@@ -77,6 +77,7 @@ export interface TraceEventVO {
   actorName?: string | null
   title: string
   description?: string | null
+  attachmentRefIds?: number[]
   status?: string | null
   sourceType: string
   sourceId: number

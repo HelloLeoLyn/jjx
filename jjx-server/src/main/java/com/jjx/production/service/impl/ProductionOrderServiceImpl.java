@@ -358,11 +358,19 @@ public class ProductionOrderServiceImpl extends ServiceImpl<ProductionOrderMappe
     }
 
     @Override
-    public boolean startOrder(Long orderId) {
+    public boolean startOrder(Long orderId) { return startOrder(orderId, com.jjx.production.domain.dto.ProductionStartDTO.empty()); }
+
+    @Override
+    public com.jjx.production.domain.vo.ProductionStartPreviewVO previewStart(Long orderId) {
+        return productionOrderStartTransactionService.preview(orderId);
+    }
+
+    @Override
+    public boolean startOrder(Long orderId, com.jjx.production.domain.dto.ProductionStartDTO command) {
         log.info("启动生产工单: {}", orderId);
 
         // 领料单由生产端手工生成，可按需分批或补料；开工不自动领料，也不修改领料状态。
-        productionOrderStartTransactionService.startOrder(orderId);
+        productionOrderStartTransactionService.startOrder(orderId, command);
 
         log.info("生产工单启动成功, ID: {}", orderId);
         return true;
