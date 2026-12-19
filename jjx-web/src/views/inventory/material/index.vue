@@ -1,8 +1,10 @@
 <template>
   <div class="material-list">
     <div v-if="isInk" class="page-title">油墨原料档案</div>
-    <el-button v-if="!isInk" class="semi-filter" @click="showSemiMaterials">半成品档案</el-button>
-    <el-button v-if="!isInk" class="semi-filter" @click="showIncompleteSemis">待完善半成品</el-button>
+    <!-- <el-button v-if="!isInk" class="semi-filter" @click="showSemiMaterials">半成品档案</el-button>
+    <el-button v-if="!isInk" class="semi-filter" @click="showIncompleteSemis"
+      >待完善半成品</el-button
+    > -->
     <!-- 搜索栏 -->
     <SearchForm
       v-model="queryParams"
@@ -104,7 +106,13 @@
             dictionaryText('form', row.materialForm)
           }}</template></el-table-column
         >
-        <el-table-column v-if="!semiView" label="型号" prop="model" width="120" show-overflow-tooltip />
+        <el-table-column
+          v-if="!semiView"
+          label="型号"
+          prop="model"
+          width="120"
+          show-overflow-tooltip
+        />
         <el-table-column v-if="!semiView" label="颜色" width="120" show-overflow-tooltip
           ><template #default="{ row }">{{
             materialColorText(row.color, dictionaries.color)
@@ -116,15 +124,20 @@
           }}</template></el-table-column
         >
         <!-- 生成规格已含尺寸，勾选后用它替代尺寸列，避免同信息两列重复（dev-20261030-018） -->
-        <el-table-column v-if="!showGeneratedSpec && !semiView" label="尺寸" width="180" show-overflow-tooltip>
+        <el-table-column
+          v-if="!showGeneratedSpec && !semiView"
+          label="尺寸"
+          width="180"
+          show-overflow-tooltip
+        >
           <template #default="{ row }">{{ materialSizeText(row) }}</template>
         </el-table-column>
         <el-table-column v-if="!semiView" label="克重(g/m²)" width="120" align="right">
           <template #default="{ row }">{{ row.grammage == null ? '-' : row.grammage }}</template>
         </el-table-column>
-        <el-table-column v-if="!semiView" label="规格口径" width="130" show-overflow-tooltip>
+        <!-- <el-table-column v-if="!semiView" label="规格口径" width="130" show-overflow-tooltip>
           <template #default="{ row }">{{ specBasisText(row) }}</template>
-        </el-table-column>
+        </el-table-column> -->
         <el-table-column
           v-if="showGeneratedSpec && !semiView"
           label="生成规格"
@@ -169,11 +182,7 @@
         </el-table-column>
         <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
-            <el-button
-              link
-              type="primary"
-              v-hasPermi="editPerms"
-              @click="handleEdit(row)"
+            <el-button link type="primary" v-hasPermi="editPerms" @click="handleEdit(row)"
               >编辑</el-button
             >
             <el-button
@@ -292,12 +301,18 @@ type MaterialListRow = InventoryMaterial & {
 const warehouseNames = ref<Record<number, string>>({})
 const defaultWarehouseText = (row: MaterialListRow) => {
   if (row.defaultWarehouseId == null) return '未设置'
-  return row.defaultWarehouseName || warehouseNames.value[row.defaultWarehouseId] || `仓库 #${row.defaultWarehouseId}`
+  return (
+    row.defaultWarehouseName ||
+    warehouseNames.value[row.defaultWarehouseId] ||
+    `仓库 #${row.defaultWarehouseId}`
+  )
 }
 async function loadWarehouseNames() {
   try {
     const response = await warehouseApi.getAllEnabled()
-    warehouseNames.value = Object.fromEntries((response.data || []).map(warehouse => [warehouse.warehouseId, warehouse.warehouseName]))
+    warehouseNames.value = Object.fromEntries(
+      (response.data || []).map((warehouse) => [warehouse.warehouseId, warehouse.warehouseName])
+    )
   } catch (error) {
     console.warn('默认仓库名称加载失败，保留仓库ID展示', error)
   }
@@ -332,13 +347,17 @@ const semiCreateButton: ToolbarOptions = {
 }
 const toolbarButtons = computed<ToolbarOptions[]>(() => {
   if (isInk.value) {
-    return [{ key: 'add', label: '新增油墨原料', type: 'primary', icon: 'Plus', permission: 'ink:edit' }]
+    return [
+      { key: 'add', label: '新增油墨原料', type: 'primary', icon: 'Plus', permission: 'ink:edit' },
+    ]
   }
   // 半成品视图隐藏导入/打印标签/批量删除（dev-20261218-003）；「新建半成品」入口始终提供（dev-20261218-005）
   const base = semiView.value ? toolbarOptions.filter((item) => item.key === 'add') : toolbarOptions
   return [...base, semiCreateButton]
 })
-const editPerms = computed(() => scopePermission(props.scope, 'ink:edit', 'inventory:material:edit'))
+const editPerms = computed(() =>
+  scopePermission(props.scope, 'ink:edit', 'inventory:material:edit')
+)
 const addPerms = computed(() => scopePermission(props.scope, 'ink:edit', 'inventory:material:add'))
 
 // 表格列配置
@@ -374,7 +393,9 @@ const queryParams = reactive<InventoryMaterialQueryParams>({
 const semiView = computed(() => queryParams.rootType === MaterialRootTypeEnum.SEMI.value)
 const SEMI_SEARCH_PROPS = new Set(['keyword', 'status'])
 const visibleSearchFields = computed(() =>
-  semiView.value ? searchFields.value.filter((item) => SEMI_SEARCH_PROPS.has(item.prop)) : searchFields.value
+  semiView.value
+    ? searchFields.value.filter((item) => SEMI_SEARCH_PROPS.has(item.prop))
+    : searchFields.value
 )
 
 // 标签筛选绑定（queryParams 字段可选，这里做非空归一，dev-20260912-007）
@@ -829,7 +850,9 @@ onMounted(async () => {
 .material-list {
   padding: 20px;
 }
-.semi-filter { margin-bottom: 12px; }
+.semi-filter {
+  margin-bottom: 12px;
+}
 
 .search-card,
 .operation-card,

@@ -155,23 +155,23 @@
           <span>先生成工单，再填写各色号克数并确认；已有未关闭需求直接复用。</span>
         </div>
         <h4 class="convert-split-title">本次下达与拆分</h4>
-        <el-table :data="convertRows" border size="small" class="convert-split-table">
-          <el-table-column label="数量" width="150">
+        <el-table :data="convertRows" border size="large" class="convert-split-table">
+          <el-table-column label="数量" min-width="150">
             <template #default="{ row }">
               <el-input-number
-                size="small"
+                size="large"
                 v-model="row.plannedQuantity"
                 :min="0"
                 :precision="0"
                 :controls="false"
-                style="width: 110px"
+                style="width: 140px"
               />
             </template>
           </el-table-column>
-          <el-table-column label="计划开始" width="170">
+          <el-table-column label="计划开始" min-width="170">
             <template #default="{ row }">
               <el-date-picker
-                size="small"
+                size="large"
                 v-model="row.planStartDate"
                 type="date"
                 value-format="YYYY-MM-DD"
@@ -179,10 +179,10 @@
               />
             </template>
           </el-table-column>
-          <el-table-column label="计划结束" width="170">
+          <el-table-column label="计划结束" min-width="170">
             <template #default="{ row }">
               <el-date-picker
-                size="small"
+                size="large"
                 v-model="row.planEndDate"
                 type="date"
                 value-format="YYYY-MM-DD"
@@ -190,16 +190,16 @@
               />
             </template>
           </el-table-column>
-          <el-table-column label="优先级" width="110">
+          <el-table-column label="优先级" min-width="110">
             <template #default="{ row }">
-              <el-select v-model="row.priority" size="small">
+              <el-select v-model="row.priority" size="large">
                 <el-option label="高" value="high" />
                 <el-option label="中" value="medium" />
                 <el-option label="低" value="low" />
               </el-select>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="70" align="center">
+          <el-table-column label="操作" min-width="70" align="center">
             <template #default="{ $index }">
               <el-button link type="danger" @click="convertRows.splice($index, 1)">删</el-button>
             </template>
@@ -233,9 +233,7 @@
     >
       <p>
         已生成
-        {{
-          convertedIds.length
-        }}
+        {{ convertedIds.length }}
         张工单。逐张选择后发起需求，色号取该工单冻结规范；需求克数需人工确认。
       </p>
       <el-radio-group v-model="selectedConvertedId" class="converted-order-list">
@@ -930,7 +928,11 @@ async function restorePlanConversionDraft(token: string) {
   discardPlanConversionDraft(token)
   try {
     const response = await getProductionOrderDetail(String(draft.plan.orderId))
-    if (generation !== convertCheckGeneration || String(convertPlan.value?.orderId) !== String(draft.plan.orderId)) return
+    if (
+      generation !== convertCheckGeneration ||
+      String(convertPlan.value?.orderId) !== String(draft.plan.orderId)
+    )
+      return
     if (response.data) convertPlan.value = response.data
     await loadConvertPrecheck(draft.plan.orderId, true)
   } catch (error: any) {
@@ -943,7 +945,13 @@ async function restorePlanConversionDraft(token: string) {
 watch(
   () => [route.path, route.query.conversionDraft],
   ([path, token]) => {
-    if (openingMaterialCalculation.value || path !== '/production/order' || typeof token !== 'string' || !token) return
+    if (
+      openingMaterialCalculation.value ||
+      path !== '/production/order' ||
+      typeof token !== 'string' ||
+      !token
+    )
+      return
     void restorePlanConversionDraft(token)
     const { conversionDraft, ...query } = route.query
     void router.replace({ path: route.path, query })
@@ -1427,6 +1435,7 @@ const handleDeleteClose = () => {
   gap: 8px;
 }
 .convert-split-table :deep(.el-table__cell) {
+  width: 100%;
   padding: 4px 0;
 }
 @media (max-width: 700px) {

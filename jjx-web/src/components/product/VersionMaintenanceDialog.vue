@@ -30,7 +30,7 @@
       <TableActionColumn
         :actions="actions"
         :max-visible="3"
-        min-width="310"
+        width="280"
         display="text"
         @action="handleAction"
       />
