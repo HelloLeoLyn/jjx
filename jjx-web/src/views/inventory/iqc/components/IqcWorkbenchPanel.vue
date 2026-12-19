@@ -1,90 +1,85 @@
 <template>
   <div class="iqc-page">
-    <div class="detail-head">
-      <span class="detail-head__no">{{ selectedInbound?.inboundNo }}</span>
-      <span class="detail-head__mode">{{ mode === 'handle' ? '· 处理模式' : '· 查看模式' }}</span>
-      <el-button v-if="batchRows.length" link type="primary" @click="lineageVisible = true"
-        >批次溯源</el-button
-      >
-    </div>
-
-    <el-card v-if="selectedInbound" v-loading="detailLoading" class="detail-card">
-      <template #header><span>来料检验单 · 材料检验</span></template>
+    <el-card v-if="selectedInbound" v-loading="detailLoading" class="detail-card" shadow="never">
+      <template #header>
+        <div class="workbench-header">
+          <div class="batch-identity">
+            <strong>{{ selectedInbound.inboundNo }}</strong>
+            <span>{{ selectedInbound.supplierName || '供应商未登记' }}</span>
+            <span class="muted"
+              >采购单 {{ selectedInbound.sourceNo || '-' }} · {{ workRows.length }} 行材料</span
+            >
+          </div>
+          <div class="header-actions">
+            <el-tag v-if="!isInspectMode" type="info" effect="plain">只读</el-tag>
+            <el-button link type="primary" @click="metadataExpanded = !metadataExpanded">
+              {{ metadataExpanded ? '收起资料' : '批次资料' }}
+            </el-button>
+            <el-button v-if="batchRows.length" link type="primary" @click="lineageVisible = true"
+              >批次溯源</el-button
+            >
+          </div>
+        </div>
+      </template>
+      <div v-if="metadataExpanded" class="batch-metadata">
+        <span>到货时间：{{ selectedInbound.createTime || '-' }}</span>
+        <span>入库单状态：{{ InboundOrderStatusEnum.getLabel(selectedInbound.orderStatus) }}</span>
+        <span>收货数量按各材料的单位查看，不跨单位合计</span>
+      </div>
       <InspectionStageBar
         :stages="['录入检验', '提交检验', '主管复核', '确认入库']"
-        :current="stageIndex"
-        :hint="stageHint"
+        :current="workflow.stage"
+        :hint="workflow.hint"
       />
-      <el-descriptions :column="4" border>
-        <el-descriptions-item label="入库单号">{{ selectedInbound.inboundNo }}</el-descriptions-item
-        ><el-descriptions-item label="供应商">{{
-          selectedInbound.supplierName || '-'
-        }}</el-descriptions-item
-        ><el-descriptions-item label="整单收货">{{
-          selectedInbound.totalQuantity
-        }}</el-descriptions-item>
-        <el-descriptions-item label="状态"
-          ><el-tag :type="InboundOrderStatusEnum.getTagProps(selectedInbound.orderStatus).type">{{
-            orderStatusLabel(selectedInbound)
-          }}</el-tag></el-descriptions-item
-        >
-      </el-descriptions>
-      <el-alert v-if="isApproved" type="success" :closable="false" show-icon class="posting-guide"
-        ><template #title
-          ><div class="guide-content">
-            <span
-              >检验已全部通过，请到【库存管理 → 入库管理】对入库单
-              {{ selectedInbound.inboundNo }} 执行确认入库</span
-            ><el-button v-if="canConfirmInbound" type="success" size="small" @click="goPosting"
+      <div class="inspection-toolbar">
+        <div class="toolbar-selection">
+          <template v-if="canInspect && hasEditableRows">
+            <el-button :disabled="!selectedEditableRows.length" @click="batchPassSelected">
+              批量判合格（已选 {{ selectedEditableRows.length }} 行）
+            </el-button>
+            <el-button link :disabled="!selectedEditableRows.length" @click="resetSelectedRows"
+              >重置所选检验</el-button
+            >
+          </template>
+          <el-button v-if="selectedRows.length" link @click="cancelSelection">取消选择</el-button>
+          <span class="muted"
+            >共 {{ workRows.length }} 行 · 合格 {{ passCount }} · 不良 {{ failCount }}</span
+          >
+        </div>
+        <div class="toolbar-primary">
+          <el-button
+            v-if="canJudge && selectedReviewRows.length"
+            type="primary"
+            :loading="reviewSubmitting"
+            @click="batchApproveSelected"
+          >
+            批量通过复核（{{ selectedReviewRows.length }} 行）
+          </el-button>
+          <template v-if="canInspect && hasEditableRows">
+            <span class="submission-hint">{{
+              workflow.incomplete ? `还有 ${workflow.incomplete} 行未完成` : '录入已完成，可以提交'
+            }}</span>
+            <el-button
+              type="primary"
+              :disabled="!workflow.canSubmit || detailLoading"
+              :loading="submitting"
+              @click="submitInspection"
+              >提交检验</el-button
+            >
+          </template>
+          <span v-else-if="workflow.pending" class="muted">等待主管复核，可在材料行查看进度</span>
+          <template v-else-if="isApproved && !isCompleted">
+            <span class="muted">检验已全部复核，待确认入库</span>
+            <el-button v-if="canConfirmInbound" type="primary" @click="goPosting"
               >去确认入库</el-button
             >
-          </div></template
-        ></el-alert
-      >
-      <div :class="['summary-bar', { complete: isAllDecided }]">
-        共 {{ workRows.length }} 个材料 · 已判定 {{ decidedCount }} · 通过 {{ passCount }} · 不良
-        {{ failCount }}<span v-if="hasEditableRows"> · 请完成可编辑材料后提交</span
-        ><span v-else-if="hasPendingRows"> · 等待品质主管审核</span
-        ><span v-else-if="isApproved"> · 检验已批准，待确认入库</span
-        ><span v-else-if="isCompleted"> · 入库流程已完成</span>
+          </template>
+          <span v-else-if="isCompleted" class="muted">入库流程已完成</span>
+        </div>
       </div>
-      <!-- <div v-if="canJudge" class="batch-bar">
-        <el-button type="primary" plain @click="openReview">复核窗口</el-button>
-        <span class="batch-tip"
-          >逐项审核/驳回、发起复检；若明细已全部审核、单据却仍停在待审批（历史并发复核留下的状态），
-          在窗口内点「重算单据状态」收尾。</span
-        >
-      </div> -->
-      <div v-if="canJudge && selectedReviewRows.length" class="batch-bar">
-        <el-button type="primary" :loading="reviewSubmitting" @click="batchApproveSelected">
-          批量通过审核（已选 {{ selectedReviewRows.length }} 行）
-        </el-button>
-        <span class="batch-tip">只对待审核行生效；驳回仍需逐行填写原因。</span>
-      </div>
-      <div v-if="isInspectMode && canInspect" class="batch-bar">
-        <el-button
-          type="primary"
-          :disabled="!selectedEditableRows.length"
-          @click="batchPassSelected"
-          >整批合格（已选 {{ selectedEditableRows.length }} 行）</el-button
-        >
-
-        <el-button :disabled="!selectedRows.length" @click="clearSelectedRows">清空选中</el-button>
-
-        <el-button
-          v-if="isInspectMode && hasEditableRows"
-          type="primary"
-          :loading="submitting"
-          @click="submitInspection"
-          >提交检验</el-button
-        >
-        <span class="batch-tip"
-          >勾选多行可整批合格；录入弹窗内 Tab 移动、Enter
-          保存、可"保存并下一行"；实测记录可留空</span
-        >
-      </div>
-
       <IqcMaterialTable
+        ref="materialTable"
+        :order-status="selectedInbound.orderStatus"
         :rows="workRows"
         :can-edit="rowCanEdit"
         :row-class="rowClassName"
@@ -132,7 +127,12 @@
       :rows="historyRows"
       :loading="historyLoading"
     />
-    <BatchLineageDrawer v-model:visible="lineageVisible" :batch-no="''" :batches="batchRows" :source-no="selectedInbound?.inboundNo" />
+    <BatchLineageDrawer
+      v-model:visible="lineageVisible"
+      :batch-no="''"
+      :batches="batchRows"
+      :source-no="selectedInbound?.inboundNo"
+    />
     <IqcQuarantineDialog
       v-model:visible="dispositionVisible"
       :inbound-id="activeInboundId"
@@ -162,13 +162,7 @@ import BatchLineageDrawer from './BatchLineageDrawer.vue'
 import QualityHistoryDrawer from './QualityHistoryDrawer.vue'
 import DispositionHistoryDialog from './DispositionHistoryDialog.vue'
 import InspectionStageBar from '@/components/InspectionStageBar.vue'
-import {
-  batchPassIqcRow,
-  deriveIqcReasonText,
-  iqcRowProblems,
-  iqcNeedsDisposition,
-  syncIqcRowFromChecks,
-} from '../iqcRowRules'
+import { batchPassIqcRow, deriveIqcReasonText, iqcNeedsDisposition } from '../iqcRowRules'
 import {
   InboundOrderStatusEnum,
   InspectionResultEnum as InboundInspectionResultEnum,
@@ -178,6 +172,11 @@ import {
   QualityReviewStatus,
   QualityReviewStatusEnum,
 } from '@/enums/quality/InspectionEnum'
+import {
+  iqcEntryProblems,
+  iqcRowAwaitingEntry,
+  iqcWorkbenchProgress,
+} from '../iqcWorkbenchProgress'
 import { sanitize } from '@/utils/reasonSanitizer'
 
 type FlowKey = 'ALL' | 'UNINSPECTED' | 'REVIEW' | 'APPROVED' | 'COMPLETED'
@@ -187,6 +186,7 @@ type WorkRow = {
   lotId?: number
   materialCode: string
   materialName: string
+  unit?: string
   batchNo?: string
   remainingDispositionQuantity: number
   quantity: number
@@ -223,8 +223,8 @@ const emit = defineEmits<{ (e: 'changed'): void; (e: 'open-lot', row: any): void
 const router = useRouter()
 const isInspectMode = computed(() => props.mode === 'handle')
 const canInspect = computed(() => isInspectMode.value && hasPermi('quality:lot:inspect'))
-const canJudge = computed(() => hasPermi('quality:lot:judge'))
-const canDispose = computed(() => hasPermi(['quality:ncr:dispose']))
+const canJudge = computed(() => isInspectMode.value && hasPermi('quality:lot:judge'))
+const canDispose = computed(() => isInspectMode.value && hasPermi(['quality:ncr:dispose']))
 const canConfirmInbound = computed(() => hasPermi('inventory:inbound:confirm'))
 function handleOpenLot(row: any) {
   emit('open-lot', row)
@@ -314,9 +314,13 @@ const num = (value?: number | string | null) =>
     ? '-'
     : Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 4 })
 /** dev-20260924-017：校验未通过的行（行级红标，提交时一次提示 + 定位第一处） */
+const metadataExpanded = ref(false)
+const materialTable = ref<InstanceType<typeof IqcMaterialTable>>()
 const problemRowIds = ref<Set<number>>(new Set())
 function rowClassName({ row }: { row: WorkRow }) {
-  if (problemRowIds.value.has(Number(row.itemId))) return 'iqc-problem-row'
+  if (problemRowIds.value.has(Number(row.itemId)) && iqcEntryProblems(row).length)
+    return 'iqc-problem-row'
+  if (row.inspectionResult === InboundInspectionResultEnum.FAIL.value) return 'iqc-problem-row'
   // dev-20260929-007：待处置行淡黄底（合并「待处理明细」后，待处置靠标签 + 底色保证可见性）
   return iqcNeedsDisposition(row, isCompleted.value) ? 'iqc-pending-row' : ''
 }
@@ -328,12 +332,9 @@ const isApproved = computed(
 const isCompleted = computed(
   () => selectedInbound.value?.orderStatus === InboundOrderStatusEnum.COMPLETED.value
 )
-const hasPendingRows = computed(() =>
-  workRows.value.some((row) => row.reviewStatus === QualityReviewStatus.PENDING)
-)
 const hasEditableRows = computed(() => workRows.value.some(rowCanEdit))
-const decidedCount = computed(
-  () => workRows.value.filter((row) => Boolean(row.inspectionResult)).length
+const workflow = computed(() =>
+  iqcWorkbenchProgress(workRows.value, selectedInbound.value?.orderStatus)
 )
 const passCount = computed(
   () =>
@@ -345,26 +346,6 @@ const failCount = computed(
     workRows.value.filter((row) => row.inspectionResult === InboundInspectionResultEnum.FAIL.value)
       .length
 )
-const isAllDecided = computed(
-  () => workRows.value.length > 0 && decidedCount.value === workRows.value.length
-)
-// dev-20260924-017 P2：流程显式化 —— 录入 → 提交 → 复核 → 入库
-const stageIndex = computed(() => {
-  if (isApproved.value || isCompleted.value) return 3
-  if (hasPendingRows.value) return 2
-  return hasEditableRows.value ? 0 : 1
-})
-const stageHint = computed(() => {
-  const editable = workRows.value.filter(rowCanEdit).length
-  const pending = workRows.value.filter(
-    (row) => row.reviewStatus === QualityReviewStatus.PENDING
-  ).length
-  const parts: string[] = []
-  if (editable) parts.push(`${editable} 行待录入`)
-  if (pending) parts.push(`${pending} 行待复核`)
-  return parts.length ? `本单：${parts.join(' / ')}` : ''
-})
-
 function selectedFlowOption() {
   return flowOptions.find((option) => option.key === listQuery.flowStatus) || flowOptions[0]
 }
@@ -376,19 +357,7 @@ function orderStatusLabel(row: IqcPendingVO) {
     : InboundOrderStatusEnum.getLabel(row.orderStatus)
 }
 function rowCanEdit(row: WorkRow) {
-  if (!isInspectMode.value || !canInspect.value) return false
-  if (
-    row.reviewStatus === QualityReviewStatus.APPROVED ||
-    row.reviewStatus === QualityReviewStatus.PENDING
-  )
-    return false
-  return (
-    selectedInbound.value?.orderStatus === InboundOrderStatusEnum.PENDING.value ||
-    // 采购 IQC 的入库单先经采购审批后才进入检验，APPROVED 仍属于可录入阶段。
-    selectedInbound.value?.orderStatus === InboundOrderStatusEnum.APPROVED.value ||
-    (selectedInbound.value?.orderStatus === InboundOrderStatusEnum.COMPLETED.value &&
-      row.reviewStatus === QualityReviewStatus.DRAFT)
-  )
+  return canInspect.value && iqcRowAwaitingEntry(row, selectedInbound.value?.orderStatus)
 }
 function createCheck(
   checkItem: string,
@@ -559,13 +528,14 @@ async function loadInboundDetail(row: IqcPendingVO) {
           ? Number(quality?.totalQty || previousQuality?.failQty || 0)
           : 0,
         baseAcceptedQuantity = Number(item.acceptedQuantity || 0),
-        fresh = !quality
+        fresh = !quality || quality.result === QualityInspectionResult.PENDING
       return {
         itemId: String(item.inboundItemId || item.itemId),
         inspectionId: quality?.inspectionId,
         lotId: lotRef,
         materialCode: item.materialCode,
         materialName: item.materialName,
+        unit: item.unit,
         batchNo: item.batchNo,
         qualityLotNo: quality?.inspectionNo,
         parentQualityLotNo: previousQuality?.inspectionNo,
@@ -676,7 +646,22 @@ function batchPassSelected() {
 }
 
 /** 清空选中行：检验项与行级结论复位（不改收货数量） */
-function clearSelectedRows() {
+function cancelSelection() {
+  materialTable.value?.clearSelection()
+  selectedRows.value = []
+}
+async function resetSelectedRows() {
+  if (!selectedEditableRows.value.length) return
+  try {
+    await ElMessageBox.confirm(
+      '将清除所选可编辑材料的检验判定和记录，收货数量不变。',
+      '重置所选检验',
+      { type: 'warning' }
+    )
+  } catch {
+    return
+  }
+
   selectedEditableRows.value.forEach((row) => {
     ;(row.inspectionItems || []).forEach((check: any) => {
       check.actualValue = ''
@@ -686,9 +671,14 @@ function clearSelectedRows() {
       check.result = undefined
       check.remark = ''
     })
-    syncIqcRowFromChecks(row)
+    row.qualifiedQuantity = 0
+    row.rejectedQuantity = 0
+    row.acceptedQuantity = 0
+    row.inspectionResult = ''
+    row.rejectReason = ''
+    row.disposition = undefined
   })
-  selectedRows.value = []
+  cancelSelection()
 }
 
 /** 下一可编辑行（供弹窗"保存并下一行"） */
@@ -726,6 +716,7 @@ function activateSelected() {
   activeInboundNo.value = selectedInbound.value?.inboundNo || ''
 }
 function openReview(row?: WorkRow) {
+  if (!canJudge.value) return
   activateSelected()
   // 行内入口：只审这一行；无参调用保留整单视图（旧入口）
   activeReviewItemId.value = row?.itemId ? Number(row.itemId) : undefined
@@ -739,7 +730,7 @@ const selectedReviewRows = computed(() =>
 
 async function batchApproveSelected() {
   const rows = selectedReviewRows.value
-  if (!rows.length || reviewSubmitting.value) return
+  if (!canJudge.value || !rows.length || reviewSubmitting.value) return
   try {
     const { value } = await ElMessageBox.prompt(
       `将一次性锁定 ${rows.length} 项检验报告，确认全部通过？`,
@@ -759,7 +750,9 @@ async function batchApproveSelected() {
     const ok = list.filter((item: any) => item.success).length
     const failed = list.filter((item: any) => !item.success)
     if (failed.length) {
-      ElMessage.warning(`成功 ${ok} 项，失败 ${failed.length} 项：${failed.map((item: any) => `${item.itemId} ${item.message}`).join('；')}`)
+      ElMessage.warning(
+        `成功 ${ok} 项，失败 ${failed.length} 项：${failed.map((item: any) => `${item.itemId} ${item.message}`).join('；')}`
+      )
     } else {
       ElMessage.success(`已通过 ${ok} 项`)
     }
@@ -859,8 +852,8 @@ async function handleFlowSuccess() {
   emit('changed')
 }
 async function submitInspection() {
-  if (!selectedInbound.value) return
-  if (!isInspectMode.value) {
+  if (!selectedInbound.value || submitting.value || !hasEditableRows.value) return
+  if (!canInspect.value) {
     ElMessage.warning('当前为检验详情模式，不能提交检验')
     return
   }
@@ -870,7 +863,7 @@ async function submitInspection() {
   for (const item of workRows.value) {
     if (!rowCanEdit(item)) continue
     item.acceptedQuantity = Number(item.qualifiedQuantity || 0)
-    const rowIssues = iqcRowProblems(item)
+    const rowIssues = iqcEntryProblems(item)
     if (rowIssues.length) {
       problems.push(`${item.materialCode}：${rowIssues.join('；')}`)
       badRowIds.add(Number(item.itemId))
@@ -891,20 +884,6 @@ async function submitInspection() {
       { dangerouslyUseHTMLString: true, confirmButtonText: '知道了' }
     ).catch(() => undefined)
     return
-  }
-  const undecided = workRows.value.filter(
-    (item) => rowCanEdit(item) && !item.inspectionResult
-  ).length
-  if (undecided) {
-    try {
-      await ElMessageBox.confirm(
-        `还有 ${undecided} 行未判定；每行合格数量与不良数量之和须等于收货数量，是否继续？`,
-        '提示',
-        { confirmButtonText: '继续', cancelButtonText: '取消', type: 'warning' }
-      )
-    } catch {
-      return
-    }
   }
   submitting.value = true
   try {
@@ -963,8 +942,58 @@ onBeforeUnmount(clearSelection)
 </script>
 
 <style scoped>
+.workbench-header,
+.header-actions,
+.inspection-toolbar,
+.toolbar-selection,
+.toolbar-primary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.workbench-header,
+.inspection-toolbar {
+  justify-content: space-between;
+}
+.batch-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 16px;
+}
+.batch-identity strong {
+  font-size: 17px;
+}
+.batch-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  padding-bottom: 12px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.inspection-toolbar {
+  margin: 12px 0;
+}
+.submission-hint {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.detail-card :deep(.el-card__header) {
+  padding: 14px 18px;
+}
+.detail-card :deep(.el-card__body) {
+  padding: 16px 18px;
+}
+@media (max-width: 900px) {
+  .toolbar-primary {
+    margin-left: auto;
+  }
+}
+
 .iqc-page {
-  padding: 20px;
+  padding: 0;
 }
 /* dev-20260924-017：校验未通过的行 → 红底标记，便于提交时定位 */
 :deep(.iqc-problem-row) > td {

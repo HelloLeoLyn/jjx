@@ -1,105 +1,105 @@
 <template>
   <el-table
     :data="rows"
-    border
+    size="small"
+    ref="tableRef"
     class="material-table"
     :row-class-name="rowClass"
     @selection-change="(v: any[]) => emit('selection-change', v)"
   >
     <el-table-column type="selection" width="46" fixed="left" :selectable="rowSelectable" />
-    <el-table-column prop="materialCode" label="材料编码" min-width="125" />
-    <el-table-column prop="materialName" label="材料名称" min-width="150" />
-    <el-table-column label="检验批号" min-width="150">
+    <el-table-column label="物料" min-width="220">
       <template #default="{ row }">
-        <div>{{ row.qualityLotNo || '-' }}</div>
-        <span v-if="row.parentQualityLotNo" class="muted">原批：{{ row.parentQualityLotNo }}</span>
+        <div class="material-name">{{ row.materialName || '-' }}</div>
+        <div class="muted">
+          {{ row.materialCode }}<span v-if="row.qualityLotNo"> · {{ row.qualityLotNo }}</span>
+        </div>
+        <div v-if="row.isReinspection" class="quantity-context__emphasis">
+          复检批 · 原批 {{ row.parentQualityLotNo || '-' }}
+        </div>
+        <div
+          v-if="row.inspectionResult === InboundInspectionResultEnum.FAIL.value"
+          class="failure-reason"
+        >
+          {{ deriveIqcReasonText(row) || '不合格原因待补充' }}
+        </div>
       </template>
     </el-table-column>
-    <el-table-column label="数量" width="105"
-      ><template #default="{ row }"
-        >{{ row.isReinspection ? '本批复检' : '整批收货' }}
-        {{ row.isReinspection ? (row.reinspectionQuantity ?? 0) : row.quantity }}</template
-      ></el-table-column
-    >
-    <el-table-column label="判定数量" width="105"
-      ><template #default="{ row }"
-        >{{ row.isReinspection ? '本批合格' : '整批合格' }}
-        {{ row.qualifiedQuantity ?? 0 }}</template
-      ></el-table-column
-    >
-    <el-table-column label="不良数量" width="105"
-      ><template #default="{ row }"
-        >{{ row.isReinspection ? '本批不良' : '整批不良' }}
-        {{ row.rejectedQuantity ?? 0 }}</template
-      ></el-table-column
-    >
-    <el-table-column label="数量口径" min-width="290"
-      ><template #default="{ row }">
-        <div v-if="row.isReinspection" class="quantity-context">
+    <el-table-column label="来料数量" min-width="110" align="right">
+      <template #default="{ row }"
+        >{{ row.isReinspection ? (row.reinspectionQuantity ?? 0) : row.quantity }}
+        <span class="muted">{{ row.unit || '单位未登记' }}</span></template
+      >
+    </el-table-column>
+    <el-table-column label="合格数量" min-width="100" align="right">
+      <template #default="{ row }">{{ row.qualifiedQuantity ?? 0 }}</template>
+    </el-table-column>
+    <el-table-column label="不良数量" min-width="100" align="right">
+      <template #default="{ row }"
+        ><span :class="{ 'failure-reason': Number(row.rejectedQuantity) > 0 }">{{
+          row.rejectedQuantity ?? 0
+        }}</span></template
+      >
+    </el-table-column>
+    <el-table-column label="检验进度" min-width="175">
+      <template #default="{ row }">
+        <el-tag v-if="row.reviewStatus === QualityReviewStatus.PENDING" type="warning"
+          >待主管复核</el-tag
+        >
+        <el-tag v-else-if="row.reviewStatus === QualityReviewStatus.APPROVED" type="success"
+          >已复核</el-tag
+        >
+        <el-tooltip
+          v-else-if="iqcRowAwaitingEntry(row, orderStatus)"
+          :content="iqcEntryProblems(row).join('；')"
+          :disabled="!iqcEntryProblems(row).length"
+          placement="top"
+          :show-after="250"
+        >
+          <span
+            >{{ iqcEntryProblems(row).length ? '待录入' : '待提交'
+            }}<span v-if="row.reviewStatus === QualityReviewStatus.REJECTED" class="failure-reason">
+              · 已驳回</span
+            ></span
+          >
+        </el-tooltip>
+        <span v-else class="muted">{{
+          QualityReviewStatusEnum.getLabel(row.reviewStatus) || '未检验'
+        }}</span>
+        <el-tag
+          v-if="
+            row.inspectionResult === InboundInspectionResultEnum.PASS.value ||
+            row.inspectionResult === InboundInspectionResultEnum.FAIL.value
+          "
+          size="small"
+          effect="plain"
+          :type="InboundInspectionResultEnum.getTagProps(row.inspectionResult).type"
+          class="result-tag"
+          >{{ InboundInspectionResultEnum.getLabel(row.inspectionResult) }}</el-tag
+        >
+        <el-popover v-if="needsDisposition(row)" trigger="hover" width="260">
+          <template #reference
+            ><div class="disposition-hint">
+              待处置
+              {{ row.trace?.remainingDispositionQuantity ?? row.remainingDispositionQuantity }}
+              {{ row.unit || '' }}
+            </div></template
+          >
           <div>
-            原批 {{ row.parentQualityLotNo || '-' }} ↔ 复检批
-            {{ row.qualityLotNo || row.batchNo || '-' }}
+            已处置 {{ row.trace?.disposedQuantity ?? disposedQuantity(row) }} {{ row.unit || '' }}
           </div>
-          <div class="quantity-context__emphasis">
-            本批复检 {{ row.reinspectionQuantity ?? 0 }} 件（该批只针对
-            {{ row.reinspectionQuantity ?? 0 }} 件）
-          </div>
-        </div>
-        <div v-else class="quantity-context">
-          <div>已处置 {{ row.trace?.disposedQuantity ?? disposedQuantity(row) }} 件</div>
           <div>
             剩余可处置
             {{ row.trace?.remainingDispositionQuantity ?? row.remainingDispositionQuantity ?? 0 }}
-            件
+            {{ row.unit || '' }}
           </div>
-          <el-tag
-            v-if="needsDisposition(row)"
-            type="warning"
-            size="small"
-            effect="plain"
-            class="pending-tag"
-            >待处置</el-tag
-          >
-        </div>
-      </template></el-table-column
-    >
-    <el-table-column label="检验结论" width="100"
-      ><template #default="{ row }"
-        ><el-tag
-          v-if="row.inspectionResult"
-          :type="InboundInspectionResultEnum.getTagProps(row.inspectionResult).type"
-          >{{ InboundInspectionResultEnum.getLabel(row.inspectionResult) }}</el-tag
-        ><span v-else>未检</span></template
-      ></el-table-column
-    >
-    <el-table-column label="不合格原因" min-width="220" show-overflow-tooltip
-      ><template #default="{ row }"
-        ><span v-if="row.inspectionResult === InboundInspectionResultEnum.FAIL.value">{{
-          deriveIqcReasonText(row) || '-'
-        }}</span
-        ><span v-else>-</span></template
-      ></el-table-column
-    >
-    <el-table-column label="检测项目" width="125"
-      ><template #default="{ row }"
-        ><el-button link type="primary" @click="openInspectionEntry(row)"
-          >检测项目{{ progress(row) }}/{{ row.inspectionItems.length }}</el-button
-        >
-      </template></el-table-column
-    >
-    <el-table-column label="审核状态" width="105"
-      ><template #default="{ row }"
-        ><el-tag
-          v-if="row.reviewStatus"
-          :type="QualityReviewStatusEnum.getTagProps(row.reviewStatus).type"
-          >{{ QualityReviewStatusEnum.getLabel(row.reviewStatus) }}</el-tag
-        ><el-tag v-else type="info">未检</el-tag></template
-      ></el-table-column
-    >
+        </el-popover>
+      </template>
+    </el-table-column>
     <TableActionColumn
       :actions="materialActions"
-      :min-width="290"
-      :min-visible="3"
+      :min-width="175"
+      :max-visible="1"
       display="text"
       @action="handleMaterialAction"
       fixed="right"
@@ -119,6 +119,8 @@
  *   原「待处理明细」独立表已下线，处置入口回到本表的「不良处置」（判据唯一出处 iqcRowRules.iqcNeedsDisposition）；
  *   结清构成看「处置历史」，跨批次待处置看 /inventory/iqc-quarantine。
  */
+import { ref } from 'vue'
+import { iqcEntryProblems, iqcRowAwaitingEntry } from '../iqcWorkbenchProgress'
 import { InspectionResultEnum as InboundInspectionResultEnum } from '@/enums/inventory/InboundEnum'
 import { QualityReviewStatus, QualityReviewStatusEnum } from '@/enums/quality/InspectionEnum'
 import TableActionColumn from '@/components/common-ui/TableActionColumn/index.vue'
@@ -127,6 +129,7 @@ import { deriveIqcReasonText, iqcNeedsDisposition } from '../iqcRowRules'
 
 const { canEdit, canJudge, canDispose, isCompleted } = defineProps<{
   rows: any[]
+  orderStatus?: number
   canEdit: (row: any) => boolean
   rowClass: (ctx: { row: any }) => string
   progress: (row: any) => number
@@ -134,6 +137,9 @@ const { canEdit, canJudge, canDispose, isCompleted } = defineProps<{
   canDispose: boolean
   isCompleted: boolean
 }>()
+
+const tableRef = ref<{ clearSelection: () => void }>()
+defineExpose({ clearSelection: () => tableRef.value?.clearSelection() })
 
 const emit = defineEmits<{
   (e: 'selection-change', rows: any[]): void
@@ -188,14 +194,14 @@ const materialActions: TableAction<any>[] = [
   },
   {
     key: 'lot-entry',
-    label: '去检验批录入',
+    label: '查看检验批',
     order: 4,
     // dev-20261117-027：可录入的行由「检验录入」直接跳台账，这里只保留给不可编辑但有 lotId 的行
     visible: ({ row }) => !!row.lotId && pendingActionKey(row) !== 'edit',
   },
   {
     key: 'review',
-    label: '审核',
+    label: '主管复核',
     type: 'success',
     order: 2,
     visible: ({ row }) => pendingActionKey(row) === 'review',
@@ -213,12 +219,18 @@ const materialActions: TableAction<any>[] = [
     order: 9,
     visible: ({ row }) => !!row.lotId,
   },
+  {
+    key: 'checks',
+    label: ({ row }) => `检测项目（${row.inspectionItems?.length || 0}项）`,
+    order: 8,
+  },
   { key: 'print', label: '打印检验报告', order: 10, visible: ({ row }) => !!row.inspectionId },
   { key: 'history', label: '查看质量历史', order: 11, visible: ({ row }) => !!row.lotId },
 ]
 
 function handleMaterialAction(key: string, row: any) {
   if (key === 'open-lot' || key === 'lot-entry') return emit('open-lot', row)
+  if (key === 'checks') return openInspectionEntry(row)
   if (key === 'print') return emit('print', row)
   if (key === 'history') return emit('history', row)
   if (key === 'disposition-history') return emit('disposition-history', row)
@@ -244,6 +256,23 @@ function openInspectionEntry(row: any) {
 </script>
 
 <style scoped>
+.material-name {
+  font-weight: 500;
+  line-height: 1.6;
+}
+.failure-reason {
+  color: var(--el-color-danger);
+  font-size: 12px;
+}
+.result-tag {
+  margin-left: 6px;
+}
+.disposition-hint {
+  color: var(--el-color-warning-dark-2);
+  font-size: 12px;
+  margin-top: 4px;
+}
+
 .quantity-context {
   line-height: 1.6;
   white-space: normal;

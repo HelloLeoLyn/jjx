@@ -2,113 +2,137 @@
   <div class="iqc-workbench">
     <el-tabs v-model="activeTab" class="iqc-tabs" @tab-change="handleTabChange">
       <el-tab-pane label="按入库单作业" name="inbound">
-    <el-card>
-      <template #header>
-        <div class="header">
-          <span>来料检验工作台</span>
-          <div class="header-actions">
-            <el-button v-if="canViewDisposition" link type="primary" @click="handleTabChange('disposition')"
-              >跨批次待处置</el-button
+        <el-card shadow="never" class="batch-list-card">
+          <template #header>
+            <div class="header">
+              <div class="batch-list-title">
+                <strong>来料检验工作台</strong
+                ><span v-if="selectedRow?.inboundNo" class="list-tip"
+                  >当前 {{ selectedRow.inboundNo }} · {{ selectedRow.supplierName || '-' }}</span
+                >
+              </div>
+              <div class="header-actions">
+                <el-button
+                  v-if="selectedRow"
+                  link
+                  type="primary"
+                  @click="batchListExpanded = !batchListExpanded"
+                  >{{ batchListExpanded ? '收起批次' : '切换批次' }}</el-button
+                >
+                <el-button
+                  v-if="canViewDisposition"
+                  link
+                  type="primary"
+                  @click="handleTabChange('disposition')"
+                  >跨批次待处置</el-button
+                >
+                <el-button :loading="listLoading" @click="loadList()">刷新</el-button>
+              </div>
+            </div>
+          </template>
+          <div v-show="batchListExpanded || !selectedRow" data-testid="batch-list">
+            <el-form inline @submit.prevent>
+              <el-form-item label="流程状态"
+                ><el-select v-model="listQuery.flowStatus" style="width: 150px" @change="searchList"
+                  ><el-option
+                    v-for="option in flowOptions"
+                    :key="option.key"
+                    :label="option.label"
+                    :value="option.key" /></el-select
+              ></el-form-item>
+              <el-form-item
+                ><el-input
+                  v-model="listQuery.inboundNo"
+                  clearable
+                  placeholder="来料批次"
+                  @keyup.enter="searchList"
+              /></el-form-item>
+              <el-form-item
+                ><el-button type="primary" @click="searchList">查询</el-button></el-form-item
+              >
+            </el-form>
+            <el-table
+              v-loading="listLoading"
+              :data="inboundRows"
+              size="small"
+              max-height="350"
+              highlight-current-row
+              :row-class-name="rowClass"
+              @row-click="selectRow"
             >
-            <el-button :loading="listLoading" @click="loadList()">刷新</el-button>
+              <template #empty><el-empty description="暂无 IQC 采购入库单" /></template>
+              <el-table-column label="来料批次 / 采购单" min-width="185">
+                <template #default="{ row }"
+                  ><div>{{ row.inboundNo }}</div>
+                  <div class="list-tip">{{ row.sourceNo || '-' }}</div></template
+                >
+              </el-table-column>
+              <el-table-column
+                prop="supplierName"
+                label="供应商"
+                min-width="180"
+                show-overflow-tooltip
+              />
+              <el-table-column label="到货 / 材料" min-width="180">
+                <template #default="{ row }"
+                  ><div>{{ row.createTime }}</div>
+                  <div class="list-tip">
+                    {{ row.materialCount }} 种材料 · {{ row.itemCount ?? '-' }} 行明细
+                  </div></template
+                >
+              </el-table-column>
+              <el-table-column label="检验进度" min-width="175">
+                <template #default="{ row }">
+                  <div>{{ orderStatusLabel(row) }}</div>
+                  <div class="list-tip">
+                    已检 {{ row.inspectedCount }}/{{ row.materialCount }} 项 · 待复核
+                    {{ row.pendingReviewCount }} · 已复核 {{ row.approvedCount }}
+                  </div>
+                  <el-tag v-if="row.failRowCount" type="danger" size="small" effect="plain"
+                    >不良 {{ row.failRowCount }} 行</el-tag
+                  >
+                </template>
+              </el-table-column>
+              <el-table-column label="待办" min-width="200">
+                <template #default="{ row }">
+                  <span v-if="pendingLabels(row)" class="pending-labels">{{
+                    pendingLabels(row)
+                  }}</span>
+                  <span v-else class="list-tip">暂无待办</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="160" fixed="right">
+                <template #default="{ row }">
+                  <el-button link type="primary" @click.stop="selectRow(row, true)">处理</el-button>
+                  <el-button link type="primary" @click.stop="openLotTab(row)">检验批</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <div class="pager">
+              <el-pagination
+                v-model:current-page="listQuery.pageNum"
+                v-model:page-size="listQuery.pageSize"
+                :total="listTotal"
+                layout="total, sizes, prev, pager, next"
+                @current-change="handlePageChange"
+                @size-change="handlePageChange"
+              />
+            </div>
           </div>
-        </div>
-      </template>
-      <el-form inline @submit.prevent>
-        <el-form-item label="流程状态"
-          ><el-select v-model="listQuery.flowStatus" style="width: 150px" @change="searchList"
-            ><el-option
-              v-for="option in flowOptions"
-              :key="option.key"
-              :label="option.label"
-              :value="option.key" /></el-select
-        ></el-form-item>
-        <el-form-item
-          ><el-input
-            v-model="listQuery.inboundNo"
-            clearable
-            placeholder="来料批次"
-            @keyup.enter="searchList"
-        /></el-form-item>
-        <el-form-item><el-button type="primary" @click="searchList">查询</el-button></el-form-item>
-      </el-form>
-      <div class="list-tip">
-        上方选来料批次，下方就是该批次的单据工作区（材料检验 / 待处理明细 / 处置单历史）；「待办」列写清这一批现在该做什么。
-      </div>
-      <el-table
-        v-loading="listLoading"
-        :data="inboundRows"
-        border
-        highlight-current-row
-        :row-class-name="rowClass"
-        @row-click="selectRow"
-      >
-        <template #empty><el-empty description="暂无 IQC 采购入库单" /></template>
-        <el-table-column prop="inboundNo" label="来料批次" min-width="180" />
-        <el-table-column prop="sourceNo" label="采购单号" min-width="180" />
-        <el-table-column prop="supplierName" label="供应商" min-width="150" />
-        <el-table-column prop="createTime" label="到货时间" width="180" />
-        <el-table-column prop="totalQuantity" label="整批收货量" width="105" />
-        <el-table-column prop="materialCount" label="材料数（项）" width="105" />
-        <el-table-column prop="itemCount" label="明细行数" width="95" />
-        <el-table-column label="状态" min-width="150">
-          <template #default="{ row }">
-            <el-tag
-              :type="iqcBatchActions(row).length ? 'warning' : InboundOrderStatusEnum.getTagProps(row.orderStatus).type"
-              >{{ orderStatusLabel(row) }}</el-tag
-            >
-          </template>
-        </el-table-column>
-        <el-table-column label="待办" min-width="200">
-          <template #default="{ row }">
-            <span v-if="pendingLabels(row)" class="pending-labels">{{ pendingLabels(row) }}</span>
-            <span v-else class="list-tip">暂无待办</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="检验进度" min-width="210">
-          <template #default="{ row }"
-            ><span>已检 {{ row.inspectedCount }}/{{ row.materialCount }} 项</span
-            ><span class="progress-part">待审 {{ row.pendingReviewCount }}</span
-            ><span class="progress-part">已审 {{ row.approvedCount }}</span></template
-          >
-        </el-table-column>
-        <el-table-column label="FAIL 行" width="90" align="center">
-          <template #default="{ row }"
-            ><el-tag v-if="row.failRowCount" type="danger">{{ row.failRowCount }}</el-tag
-            ><span v-else>-</span></template
-          >
-        </el-table-column>
-        <el-table-column label="操作" width="160" fixed="right">
-          <template #default="{ row }">
-            <el-button link type="primary" @click.stop="selectRow(row, true)">处理</el-button>
-            <el-button link type="primary" @click.stop="openLotTab(row)">检验批</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-      <div class="pager">
-        <el-pagination
-          v-model:current-page="listQuery.pageNum"
-          v-model:page-size="listQuery.pageSize"
-          :total="listTotal"
-          layout="total, sizes, prev, pager, next"
-          @current-change="handlePageChange"
-          @size-change="handlePageChange"
-        />
-      </div>
-    </el-card>
+        </el-card>
 
-    <IqcWorkbenchPanel
-      v-if="selectedRow"
-      :key="`${selectedRow.inboundId}-${panelMode}-${panelAction || ''}`"
-      :inbound-id="selectedRow.inboundId"
-      :mode="panelMode"
-      :action="panelAction"
-      @changed="loadList(true)"
-      @open-lot="openLotEntry"
-    />
-    <el-card v-else shadow="never">
-      <el-empty description="请选择上方一张来料批次" />
-    </el-card>
+        <IqcWorkbenchPanel
+          v-if="selectedRow"
+          :key="`${selectedRow.inboundId}-${panelMode}-${panelAction || ''}`"
+          :inbound-id="selectedRow.inboundId"
+          :mode="panelMode"
+          :action="panelAction"
+          @changed="loadList(true)"
+          @open-lot="openLotEntry"
+        />
+        <el-card v-else shadow="never">
+          <el-empty description="请选择上方一张来料批次" />
+        </el-card>
       </el-tab-pane>
       <el-tab-pane label="检验批台账" name="lots" lazy>
         <LotWorkbench lot-type="IQC" />
@@ -176,19 +200,32 @@ const inboundRows = ref<IqcPendingVO[]>([])
 const listTotal = ref(0)
 const listLoading = ref(false)
 const selectedRow = ref<IqcPendingVO>()
+const batchListExpanded = ref(true)
 const panelAction = ref<'inspect' | 'reinspect' | undefined>()
 type IqcTab = 'inbound' | 'lots' | 'disposition'
 const activeTab = ref<IqcTab>('inbound')
 const dispositionVisited = ref(false)
 // 首次进入才加载；离开页签不销毁原处置组件，保留筛选及处置弹窗输入。
-watch(activeTab, (tab) => { if (tab === 'disposition') dispositionVisited.value = true }, { flush: 'sync' })
+watch(
+  activeTab,
+  (tab) => {
+    if (tab === 'disposition') dispositionVisited.value = true
+  },
+  { flush: 'sync' }
+)
 const canViewDisposition = computed(() => hasPermi('quality:ncr:view'))
 function normalizeTab(name: unknown): IqcTab {
   if (name === 'lots') return 'lots'
   if (name === 'disposition' && canViewDisposition.value) return 'disposition'
   return 'inbound'
 }
-watch(() => route.query.tab, (tab) => { activeTab.value = normalizeTab(tab) }, { immediate: true })
+watch(
+  () => route.query.tab,
+  (tab) => {
+    activeTab.value = normalizeTab(tab)
+  },
+  { immediate: true }
+)
 
 function handleTabChange(name: string | number) {
   const tab = normalizeTab(name)
@@ -283,20 +320,25 @@ function handlePageChange() {
 function selectRow(row?: IqcPendingVO, forceHandle = false) {
   if (!row) return
   selectedRow.value = row
+  batchListExpanded.value = false
   const action = route.query.action
   panelAction.value =
     typeof action === 'string' && (action === 'inspect' || action === 'reinspect')
       ? (action as 'inspect' | 'reinspect')
       : undefined
   if (forceHandle || panelMode.value === 'handle') {
-    router.replace({ path: '/inventory/iqc', query: { ...route.query, inboundId: String(row.inboundId) } })
+    router.replace({
+      path: '/inventory/iqc',
+      query: { ...route.query, inboundId: String(row.inboundId) },
+    })
   }
 }
 onMounted(async () => {
   const inboundNo = typeof route.query.inboundNo === 'string' ? route.query.inboundNo : ''
   if (inboundNo) listQuery.inboundNo = inboundNo
   const action = typeof route.query.action === 'string' ? route.query.action : ''
-  panelAction.value = action === 'inspect' || action === 'reinspect' ? (action as 'inspect' | 'reinspect') : undefined
+  panelAction.value =
+    action === 'inspect' || action === 'reinspect' ? (action as 'inspect' | 'reinspect') : undefined
   const inboundId = typeof route.query.inboundId === 'string' ? route.query.inboundId : ''
   await loadList()
   if (!inboundId) return
@@ -309,6 +351,28 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.batch-list-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.batch-list-card :deep(.el-card__header) {
+  padding: 14px 18px;
+}
+.batch-list-card :deep(.el-card__body) {
+  padding: 0 18px;
+}
+.batch-list-card :deep(.el-form) {
+  padding-top: 14px;
+}
+.batch-list-card :deep(.el-table .list-tip) {
+  margin-bottom: 0;
+}
+.batch-list-card .pager {
+  margin: 12px 0;
+}
+
 .iqc-workbench {
   padding: 20px;
 }
