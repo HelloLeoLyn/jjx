@@ -1,7 +1,7 @@
 <template>
   <div class="version-detail">
     <el-descriptions :column="3" border size="small" class="version-meta">
-      <el-descriptions-item label="版本">V{{ detail.versionNo }}</el-descriptions-item>
+      <el-descriptions-item label="菲林版本">V{{ detail.versionNo }}</el-descriptions-item>
       <el-descriptions-item label="状态">
         <el-tag size="small" :type="versionStatusEnum.getTagProps(detail.status).type">
           {{ versionStatusEnum.getLabel(detail.status) }}
@@ -20,7 +20,7 @@
       :closable="false"
       show-icon
       title="首版，无对比"
-      description="该版本是产品菲林的第一个版本，没有上一版可比较。"
+      description="该版本是菲林规范的第一个版本，没有上一版可比较。"
     />
     <el-alert
       v-else-if="compareState === 'unavailable'"

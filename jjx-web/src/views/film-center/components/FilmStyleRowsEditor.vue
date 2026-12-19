@@ -14,6 +14,22 @@
         <span v-else class="muted">未上传</span>
       </template>
     </el-table-column>
+    <el-table-column label="印刷方向" width="110">
+      <template #default="{ row }">
+        <el-select
+          :model-value="directionOf(row)"
+          popper-class="film-input-options"
+          size="large"
+          :disabled="disabled"
+          clearable
+          placeholder="正印 / 反印"
+          @update:model-value="onDirectionChange(row, $event)"
+        >
+          <el-option label="正印" value="正印" />
+          <el-option label="反印" value="反印" />
+        </el-select>
+      </template>
+    </el-table-column>
     <el-table-column label="名称" min-width="165">
       <template #default="{ row }">
         <el-tag v-if="row.styleId" size="large" type="info">库中复制</el-tag>
@@ -37,45 +53,6 @@
         />
       </template>
     </el-table-column>
-    <el-table-column label="印刷方式" min-width="110">
-      <template #default="{ row }">
-        <el-select
-          :model-value="printMethodText(row.printMethod)"
-          popper-class="film-input-options"
-          size="large"
-          :disabled="disabled"
-          clearable
-          placeholder="选择方式"
-          @update:model-value="onPrintMethodChange(row, $event)"
-        >
-          <el-option label="丝印" value="丝印" />
-          <el-option label="柯印" value="柯印" />
-          <el-option label="烫金" value="烫金" />
-        </el-select>
-      </template>
-    </el-table-column>
-    <el-table-column label="印法 / 工艺要求" min-width="260">
-      <template #default="{ row }">
-        <PrintRequirementsEditor
-          v-model="row.printOptions"
-          :legacy-method="row.printMethod"
-          :disabled="disabled"
-        />
-      </template>
-    </el-table-column>
-    <el-table-column label="色版备注" min-width="160">
-      <template #default="{ row }">
-        <el-input
-          v-model="row.surface"
-          type="textarea"
-          :rows="2"
-          maxlength="100"
-          size="large"
-          :disabled="disabled"
-          placeholder=""
-        />
-      </template>
-    </el-table-column>
     <el-table-column label="目数" min-width="120">
       <template #default="{ row }">
         <el-input-number
@@ -87,6 +64,19 @@
           controls-position="right"
           style="width: 100%"
         />
+      </template>
+    </el-table-column>
+    <el-table-column label="印刷说明" min-width="160">
+      <template #default="{ row }">
+        <el-button
+          link
+          type="primary"
+          size="small"
+          class="print-desc-trigger"
+          :disabled="disabled"
+          :title="printSummary(row)"
+          @click="openPrintDescription(row)"
+        >{{ printSummary(row) }}</el-button>
       </template>
     </el-table-column>
     <el-table-column label="操作" width="200" align="center">
@@ -128,25 +118,33 @@
     teleported
     @close="previewImage = ''"
   />
+  <FilmPrintDescriptionDialog
+    :model-value="printDialogVisible"
+    :print-method="editingRow?.printMethod"
+    :print-options="editingRow?.printOptions"
+    :note="editingRow?.surface"
+    :disabled="disabled"
+    @update:model-value="printDialogVisible = $event"
+    @save="applyPrintDescription"
+  />
 </template>
 
 <script setup lang="ts">
 import { ref } from 'vue'
 import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
-import PrintRequirementsEditor from '@/components/printing/PrintRequirementsEditor.vue'
-import { printMethodText, preservePrintDirection } from '@/utils/printRequirements'
+import { printMethodText, readPrintRequirements } from '@/utils/printRequirements'
 import FilmStyleImageActions from './FilmStyleImageActions.vue'
-import type { FilmDraftStyle } from '../mock'
+import FilmPrintDescriptionDialog from './FilmPrintDescriptionDialog.vue'
+import type { FilmStyleEditorRow } from './filmSpecEditor'
 
-/** imageRevision 只用于换 key 重挂载图片操作组件，跟随页面既有写法存在行对象上。 */
-export type FilmStyleEditorRow = FilmDraftStyle & { imageRevision?: number }
+export type { FilmStyleEditorRow } from './filmSpecEditor'
 
 /**
- * 新建菲林 / 新建色版行共用的色版行编辑表格（任务码 dev-20261208-135）。
- * 任务码 dev-20261208-141：图片预览列只读；上传/换图/预览/删除/裁剪收进「图片」单入口菜单，
- * 操作列只保留 图片 / 复制 / 删行。行字段与操作全部交给父级处理，不在这里落库。
+ * 新建菲林规范 / 编辑菲林规范共用的色版行编辑表格。
+ * 列顺序固定为：预览 / 印刷方向 / 名称 / 色号 / 目数 / 印刷说明 / 操作。
+ * 印刷方式、工艺要求、备注统一收进「印刷说明」弹窗，保存只回写当前行，提交由父级统一处理。
  */
-withDefaults(
+const props = withDefaults(
   defineProps<{
     rows: FilmStyleEditorRow[]
     designImage?: string
@@ -164,11 +162,47 @@ const emit = defineEmits<{
   crop: [row: FilmStyleEditorRow]
   'color-change': [row: FilmStyleEditorRow]
 }>()
-function onPrintMethodChange(row: FilmStyleEditorRow, method: string) {
-  row.printOptions = preservePrintDirection(row.printOptions, row.printMethod)
-  row.printMethod = method
-}
+
 const previewImage = ref('')
+const printDialogVisible = ref(false)
+const editingRow = ref<FilmStyleEditorRow | null>(null)
+
+function directionOf(row: FilmStyleEditorRow): string {
+  return readPrintRequirements(row.printOptions, row.printMethod).direction
+}
+
+/** 印刷方向沿用 printOptions.direction；旧版把方向存在 printSide 的记录迁移后清掉旧方向值。 */
+function onDirectionChange(row: FilmStyleEditorRow, value: string | undefined | null) {
+  const direction = String(value || '')
+  const requirements = readPrintRequirements(row.printOptions, row.printMethod)
+  const nextOptions = direction || requirements.tags.length
+    ? JSON.stringify({ direction, tags: requirements.tags })
+    : ''
+  row.printOptions = nextOptions
+  if (['正印', '反印'].includes(row.printMethod || '')) row.printMethod = ''
+}
+
+function printSummary(row: FilmStyleEditorRow): string {
+  const method = printMethodText(row.printMethod)
+  const requirements = readPrintRequirements(row.printOptions, row.printMethod)
+  return [method, requirements.tags.join('、')].filter(Boolean).join(' · ') || '设置'
+}
+
+function openPrintDescription(row: FilmStyleEditorRow) {
+  if (props.disabled) return
+  editingRow.value = row
+  printDialogVisible.value = true
+}
+
+function applyPrintDescription(value: { printMethod: string; printOptions: string; note: string }) {
+  const row = editingRow.value
+  if (!row) return
+  const target = props.rows.find((item) => item.key === row.key)
+  if (!target) return
+  target.printMethod = value.printMethod
+  target.printOptions = value.printOptions || undefined
+  target.surface = value.note
+}
 </script>
 
 <style scoped>
@@ -185,6 +219,13 @@ const previewImage = ref('')
 .create-style-table :deep(.el-select),
 .create-style-table :deep(.el-input-number) {
   width: 100%;
+}
+.print-desc-trigger {
+  height: auto;
+  padding: 0;
+  white-space: normal;
+  text-align: left;
+  line-height: 20px;
 }
 .ink-history-current {
   display: inline-block;

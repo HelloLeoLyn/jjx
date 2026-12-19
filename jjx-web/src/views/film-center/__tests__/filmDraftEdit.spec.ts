@@ -116,23 +116,23 @@ function button(wrapper: any, label: string) {
 describe('规范编辑：攒着改，定版才发版（dev-20261208-137）', () => {
   it('行上不再出现发起变更，头卡口径分已发布与编辑中', async () => {
     const { wrapper } = await page()
-    expect(wrapper.text()).toContain('最新版本 V1（已发布）')
-    expect(wrapper.text()).not.toContain('编辑中（未发布）')
+    expect(wrapper.text()).toContain('最新菲林版本 V1（已发布）')
+    expect(wrapper.text()).not.toContain('菲林规范草稿（未发布）')
     expect(wrapper.findAll('.style-ledger-table button').map((item: any) => item.text())).not.toContain('发起变更')
-    expect(button(wrapper, '编辑规范')).toBeTruthy()
-    expect(button(wrapper, '版本')).toBeTruthy()
+    expect(button(wrapper, '编辑菲林规范')).toBeTruthy()
+    expect(button(wrapper, '菲林版本')).toBeTruthy()
     wrapper.unmount()
   })
 
   it('编辑规范打开草稿，保存只写草稿，定版才发版', async () => {
     const { wrapper, state } = await page()
-    await button(wrapper, '编辑规范').trigger('click')
+    await button(wrapper, '编辑菲林规范').trigger('click')
     await flushPromises()
 
     expect(api.ensureDraft).toHaveBeenCalledWith(1)
     expect(state.editVisible).toBe(true)
     expect(state.editForm.rows).toHaveLength(2)
-    expect(wrapper.text()).toContain('所有修改只写入草稿')
+    expect(wrapper.text()).toContain('所有修改只写入菲林规范草稿')
 
     state.addEditRow()
     const added = state.editForm.rows[2]
@@ -163,7 +163,7 @@ describe('规范编辑：攒着改，定版才发版（dev-20261208-137）', () 
     const warning = vi.spyOn(ElMessage, 'warning')
     const success = vi.spyOn(ElMessage, 'success')
     const { wrapper, state } = await page()
-    await button(wrapper, '编辑规范').trigger('click')
+    await button(wrapper, '编辑菲林规范').trigger('click')
     await flushPromises()
 
     api.publishDraft.mockRejectedValueOnce(Object.assign(new Error('已作废色版行不能发布：1'), { bizCode: 422 }))
@@ -191,7 +191,7 @@ describe('规范编辑：攒着改，定版才发版（dev-20261208-137）', () 
       ],
     } })
     const { wrapper } = await page()
-    await button(wrapper, '编辑规范').trigger('click')
+    await button(wrapper, '编辑菲林规范').trigger('click')
     await flushPromises()
     await button(wrapper, '定版发布').trigger('click')
     await flushPromises()
@@ -205,9 +205,9 @@ describe('规范编辑：攒着改，定版才发版（dev-20261208-137）', () 
   it('有草稿时头卡显示编辑中，版本抽屉列出行数与内容', async () => {
     api.productFilmLedger.mockResolvedValue({ data: ledger(true) })
     const { wrapper } = await page()
-    expect(wrapper.text()).toContain('编辑中（未发布）')
+    expect(wrapper.text()).toContain('菲林规范草稿（未发布）')
 
-    await button(wrapper, '版本').trigger('click')
+    await button(wrapper, '菲林版本').trigger('click')
     await flushPromises()
     expect(api.versions).toHaveBeenCalledWith(1, { pageNum: 1, pageSize: 50 })
     expect(wrapper.text()).toContain('V2')
@@ -242,7 +242,7 @@ it('游离草稿色版在色版明细显示未入版本，编辑规范时带入�
   const rows = wrapper.findAll('.style-ledger-table .el-table__row')
   expect(rows).toHaveLength(3)
 
-  await button(wrapper, '编辑规范')!.trigger('click')
+  await button(wrapper, '编辑菲林规范')!.trigger('click')
   await flushPromises()
   expect(state.editForm.rows).toHaveLength(3)
   const added = state.editForm.rows.find((row: any) => String(row.styleId) === '9')
@@ -277,8 +277,8 @@ it('无菲林档案的产品也显示游离草稿行并提示先建档', async (
   expect(wrapper.text()).toContain('ST-9')
   expect(wrapper.text()).toContain('未入版本')
   expect(wrapper.findAll('.style-ledger-table .el-table__row')).toHaveLength(1)
-  expect(button(wrapper, '新建菲林')).toBeTruthy()
-  expect(button(wrapper, '编辑规范')).toBeFalsy()
+  expect(button(wrapper, '新建菲林规范')).toBeTruthy()
+  expect(button(wrapper, '编辑菲林规范')).toBeFalsy()
   wrapper.unmount()
 })
 

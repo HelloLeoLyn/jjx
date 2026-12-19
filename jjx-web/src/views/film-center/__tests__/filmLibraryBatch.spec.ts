@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia } from 'pinia'
 import Products from '../products/index.vue'
 import FilmStylePickerDialog from '../components/FilmStylePickerDialog.vue'
 import FilmBatchImagesDialog from '../components/FilmBatchImagesDialog.vue'
@@ -74,7 +75,7 @@ const global = { stubs: {
 } }
 function stateOf(wrapper: any): any { return wrapper.vm.$.setupState }
 async function page() {
-  const wrapper = mount(Products, { global })
+  const wrapper = mount(Products, { global: { ...global, plugins: [createPinia()] } })
   const state = stateOf(wrapper)
   state.openCreate()
   await flushPromises()
@@ -227,9 +228,8 @@ describe('批量图片逐张按稳定行标识分配', () => {
     await flushPromises()
     let batch = wrapper.findComponent(FilmBatchImagesDialog)
     await selectFiles(batch, ['黑.png', '红.png'])
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await vi.waitFor(() => expect(stateOf(batch).items.every((item: FilmBatchImage) => item.image)).toBe(true))
     await flushPromises()
-    expect(stateOf(batch).items.every((item: FilmBatchImage) => item.image)).toBe(true)
     expect(stateOf(batch).items).toHaveLength(2)
     expect(batch.text()).toContain('黑.png')
     let selects = batch.findAllComponents({ name: 'ElSelect' })

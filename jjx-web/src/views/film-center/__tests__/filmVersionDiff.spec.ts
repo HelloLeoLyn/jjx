@@ -225,7 +225,7 @@ async function page() {
 }
 
 async function openDetail(wrapper: ReturnType<typeof mount>, index = 0) {
-  await button(wrapper, '版本')!.trigger('click')
+  await button(wrapper, '菲林版本')!.trigger('click')
   await flushPromises()
   const viewButtons = wrapper.findAll('button').filter((item) => item.text() === '查看内容')
   await viewButtons[index].trigger('click')

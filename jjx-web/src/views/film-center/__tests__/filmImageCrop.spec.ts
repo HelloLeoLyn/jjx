@@ -1,5 +1,6 @@
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia } from 'pinia'
 import CropDialog from '../components/FilmImageCropDialog.vue'
 import Products from '../products/index.vue'
 import FilmStyleImageActions from '../components/FilmStyleImageActions.vue'
@@ -174,7 +175,7 @@ describe('母图canvas裁剪', () => {
 })
 
 async function createPage() {
-  const wrapper = mount(Products, { global })
+  const wrapper = mount(Products, { global: { ...global, plugins: [createPinia()] } })
   const state = (wrapper.vm as any).$.setupState
   state.openCreate()
   await flushPromises()

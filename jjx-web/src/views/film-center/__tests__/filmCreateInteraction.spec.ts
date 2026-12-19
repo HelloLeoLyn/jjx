@@ -2,6 +2,7 @@ import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ElMessage } from 'element-plus'
+import { createPinia } from 'pinia'
 import Products from '../products/index.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
 import FilmStyleImageActions from '../components/FilmStyleImageActions.vue'
@@ -38,7 +39,7 @@ beforeEach(() => {
 })
 
 function openCreate() {
-  const wrapper = mount(Products, { global: { stubs: {
+  const wrapper = mount(Products, { global: { plugins: [createPinia()], stubs: {
     AppDialog: {
       props: ['modelValue', 'title'],
       template: '<section v-if="modelValue" :aria-label="title"><slot /><slot name="footer" /></section>',
@@ -83,23 +84,23 @@ async function settleMenu() {
   await new Promise<void>((resolve) => setTimeout(resolve, 0))
 }
 
-describe('新建菲林上传与色版表格', () => {
+describe('新建菲林规范上传与色版表格', () => {
   it('色版行表格按弹性列宽铺满，表内不出现产品列，标签保留110px', async () => {
     const { wrapper } = openCreate()
     await nextTick()
     await flushPromises()
-    const dialog = wrapper.find('[aria-label="新建菲林"]')
+    const dialog = wrapper.find('[aria-label="新建菲林规范"]')
     const table = dialog.find('.create-style-table')
     const columns = table.findAllComponents({ name: 'ElTableColumn' })
     expect(columns.map((column) => [column.props('label'), column.props('width') || column.props('minWidth')])).toEqual([
-      ['预览', '76'], ['名称', '165'], ['色号', '190'], ['印刷方式', '110'], ['印法 / 工艺要求', '260'],
-      ['色版备注', '160'], ['目数', '120'], ['操作', '200'],
+      ['预览', '76'], ['印刷方向', '110'], ['名称', '165'], ['色号', '190'], ['目数', '120'],
+      ['印刷说明', '160'], ['操作', '200'],
     ])
     const tableComponent = dialog.findComponent({ name: 'ElTable' })
     expect(tableComponent.props('fit')).not.toBe(false)
     expect(tableComponent.props('scrollbarAlwaysOn')).toBe(false)
     expect(columns.filter((column) => column.props('minWidth')).map((column) => column.props('label')))
-      .toEqual(['名称', '色号', '印刷方式', '印法 / 工艺要求', '色版备注', '目数'])
+      .toEqual(['名称', '色号', '目数', '印刷说明'])
     expect(table.attributes('scrollbar-always-on')).toBeUndefined()
     expect(dialog.text()).not.toContain('样式')
     expect(dialog.find('.el-form-item__label').attributes('style')).toContain('110px')
@@ -115,7 +116,7 @@ describe('新建菲林上传与色版表格', () => {
     state.onProductChange('P-2612-003')
     state.form.rows[0].name = '覆黑'
     await flushPromises()
-    const dialog = wrapper.find('[aria-label="新建菲林"]')
+    const dialog = wrapper.find('[aria-label="新建菲林规范"]')
     const designUpload = dialog.findAllComponents(FilmImageUpload)
     expect(designUpload).toHaveLength(1)
     const rowUploads = dialog.findAllComponents(FilmStyleImageActions)
@@ -156,7 +157,7 @@ describe('新建菲林上传与色版表格', () => {
     const { wrapper, state } = openCreate()
     await nextTick()
     await flushPromises()
-    const dialog = wrapper.find('[aria-label="新建菲林"]')
+    const dialog = wrapper.find('[aria-label="新建菲林规范"]')
     const table = dialog.find('.create-style-table')
     const cells = table.find('.el-table__row').findAll('td')
     expect(cells[0].text()).toContain('未上传')

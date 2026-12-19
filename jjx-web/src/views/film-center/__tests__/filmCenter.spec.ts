@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import { createPinia } from 'pinia'
 import Products from '../products/index.vue'
 import Issue from '../components/FilmIssuePanel.vue'
 import Copies from '../copies/index.vue'
@@ -88,7 +89,7 @@ const global = {
 }
 
 function mountPage(component: unknown) {
-  return mount(component as never, { global })
+  return mount(component as never, { global: { ...global, plugins: [createPinia()] } })
 }
 
 function stateOf(wrapper: ReturnType<typeof mountPage>) {
@@ -162,7 +163,7 @@ describe('菲林中心原型', () => {
     expect(table.exists()).toBe(true)
     const columns = table.findAllComponents({ name: 'ElTableColumn' })
     expect(columns.map((column) => column.props('label'))).toEqual([
-      '缩略图', '色版号', '名称', '色号', '印法', '表面效果', '目数',
+      '缩略图', '色版号', '名称', '色号', '印法 / 要求', '色版备注', '目数',
       '状态', '生效版本', '可用底片', '可用网版', '操作',
     ])
     const rows = wrapper.findAll('.style-ledger-table .el-table__row')
@@ -171,7 +172,7 @@ describe('菲林中心原型', () => {
     expect(rows[0].text()).toContain('V1')
     expect(rows[1].text()).toContain('ST-2')
     expect(rows[1].text()).toContain('V2')
-    expect(wrapper.text()).toContain('最新版本 V2（已发布）')
+    expect(wrapper.text()).toContain('最新菲林版本 V2（已发布）')
     expect(wrapper.text()).toContain('菲林 FL-2612-003 · 2 个色版行')
   })
 
@@ -219,7 +220,7 @@ describe('菲林中心原型', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('该产品还没有菲林规范')
 
-    const create = wrapper.findAll('button').find((button) => button.text() === '新建菲林')
+    const create = wrapper.findAll('button').find((button) => button.text() === '新建菲林规范')
     expect(create).toBeTruthy()
     await create!.trigger('click')
     await flushPromises()

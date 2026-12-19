@@ -7,7 +7,7 @@
             产品 <span class="muted">共 {{ products.length }} 个</span>
             <span class="card-title-actions">
               <el-button link type="primary" size="small" @click="refreshStyles">刷新</el-button>
-              <el-button link type="primary" size="small" @click="openCreate()">+ 新建菲林</el-button>
+              <el-button link type="primary" size="small" @click="openCreate()">+ 新建菲林规范</el-button>
             </span>
           </div>
         </template>
@@ -30,30 +30,30 @@
           </div>
         </div>
         <el-empty v-if="!productsLoading && !products.length" description="没有可展示的产品" :image-size="70" />
-        <p class="card-hint">产品与菲林主档来自后端；没有规范的产品会显示空态，可直接新建菲林。</p>
+        <p class="card-hint">产品与菲林规范主档来自后端；没有菲林规范的产品会显示空态，可直接新建菲林规范。</p>
       </el-card>
 
       <div v-if="selectedProductId" class="ledger-main" v-loading="ledgerLoading">
         <el-card v-if="ledger && !ledger.hasArchive && !styles.length" shadow="never" class="style-ledger-card">
           <el-empty description="该产品还没有菲林规范">
-            <el-button type="primary" @click="openCreate(selectedProductId || undefined)">新建菲林</el-button>
+            <el-button type="primary" @click="openCreate(selectedProductId || undefined)">新建菲林规范</el-button>
           </el-empty>
         </el-card>
 
         <el-card v-else-if="ledger" shadow="never" class="style-ledger-card">
           <template #header>
             <div class="card-title">
-              {{ ledger.hasArchive ? '色版明细' : '草稿色版明细' }}
+              {{ ledger.hasArchive ? '菲林规范色版明细' : '菲林规范草稿色版明细' }}
               <span class="muted">共 {{ styles.length }} 行</span>
               <template v-if="ledger.hasArchive">
                 <span class="muted version-text">{{ latestVersionText }}</span>
-                <span v-if="hasDraft" class="muted version-text edit-text">编辑中（未发布）</span>
+                <span v-if="hasDraft" class="muted version-text edit-text">菲林规范草稿（未发布）</span>
               </template>
               <span v-else class="muted version-text">未建档</span>
               <span class="card-title-actions">
-                <el-button v-if="ledger.hasArchive" size="small" type="primary" @click="openEditSpec">编辑规范</el-button>
-                <el-button v-if="ledger.hasArchive" size="small" @click="openVersions">版本</el-button>
-                <el-button v-else size="small" type="primary" @click="openCreate(selectedProductId || undefined)">新建菲林</el-button>
+                <el-button v-if="ledger.hasArchive" size="small" type="primary" @click="openEditSpec">编辑菲林规范</el-button>
+                <el-button v-if="ledger.hasArchive" size="small" @click="openVersions">菲林版本</el-button>
+                <el-button v-else size="small" type="primary" @click="openCreate(selectedProductId || undefined)">新建菲林规范</el-button>
                 <el-button size="small" @click="refreshStyles">刷新</el-button>
                 <el-button v-if="ledger.hasArchive" size="small" type="success" @click="openPrintSpec">查看印刷规范</el-button>
               </span>
@@ -65,7 +65,7 @@
             type="warning"
             :closable="false"
             show-icon
-            title="该产品还没有菲林规范，以下草稿色版行尚未入版本；请先新建菲林档案，再编辑规范并入版本。"
+            title="该产品还没有菲林规范，以下草稿色版行尚未入版本；请先新建菲林规范档案，再编辑菲林规范并入版本。"
           />
           <el-table
             :data="styles"
@@ -255,143 +255,93 @@
       @applied="onDisableApplied"
     />
 
-    <AppDialog
-      class="film-input-dialog"
+    <FilmSpecEditorDialog
       v-model="createVisible"
-      title="新建菲林"
-      width="min(1180px, 96vw)"
-      append-to-body
-      :close-on-click-modal="false"
-      destroy-on-close
+      mode="create"
+      :film-name="form.filmName"
+      :design-image="form.designImage"
+      :rows="form.rows"
+      :product-code="form.productCode"
+      :candidates="candidates"
+      :candidates-loading="candidatesLoading"
+      :archived-product="selectedArchivedProduct"
+      :disabled="saving || !!selectedArchivedProduct"
+      v-model:pickVisible="pickVisible"
+      v-model:batchVisible="batchVisible"
+      :cropVisible="cropVisible"
+      :batch-images="batchImages"
+      :selected-style-ids="pickedStyleIds"
+      :picker-product-id="createPickerProductId"
+      :crop-row-key="cropRowKey"
+      :crop-row-label="cropRowLabel"
+      @update:filmName="form.filmName = $event"
+      @update:designImage="form.designImage = $event"
+      @update:productCode="form.productCode = $event"
+      @product-change="onProductChange"
+      @add="addStyleRow"
+      @copy="copyRow"
+      @remove="removeStyleRow"
+      @remove-image="removeStyleImage"
+      @crop="openCrop"
+      @color-change="loadInkHistory"
+      @pick="pickStyles"
+      @apply-batch="applyBatchImages"
+      @update:cropVisible="onCropVisibility"
+      @crop-confirm="applyCrop"
     >
-      <el-form size="large" label-width="110px">
-        <el-form-item label="产品" required>
-          <el-select
-            popper-class="film-input-options"
-            v-model="form.productCode"
-            filterable
-            :loading="candidatesLoading"
-            placeholder="选一个尚未建立菲林的产品"
-            style="width: 100%"
-            @change="onProductChange"
-          >
-            <el-option
-              v-for="candidate in candidates"
-              :key="candidate.code"
-              :label="`${candidate.code} ${candidate.name}`"
-              :value="candidate.code"
-            />
-          </el-select>
-          <el-alert
-            v-if="selectedArchivedProduct"
-            class="archive-alert"
-            type="error"
-            :closable="false"
-            show-icon
-            :title="`${selectedArchivedProduct.code} ${selectedArchivedProduct.name}：${ARCHIVED_PRODUCT_MESSAGE}；请到右侧色版明细继续维护。`"
-          />
-        </el-form-item>
-        <el-form-item label="菲林名称">
-          <el-input v-model="form.filmName" maxlength="100" :disabled="!!selectedArchivedProduct" placeholder="默认取产品名称" />
-        </el-form-item>
-        <el-form-item label="完整设计图" required>
-          <FilmImageUpload v-model="form.designImage" :disabled="!!selectedArchivedProduct" choose-label="选择设计图" replace-label="重新上传">
-            <span class="muted">母图必填；可对每个色版从母图框选裁剪图案</span>
-          </FilmImageUpload>
-        </el-form-item>
-        <el-form-item label="色版行" required>
-          <FilmStyleRowsEditor
-            :rows="form.rows"
-            :design-image="form.designImage"
-            :disabled="saving || !!selectedArchivedProduct"
-            @copy="copyRow"
-            @remove="removeStyleRow"
-            @crop="openCrop"
-            @remove-image="removeStyleImage"
-            @color-change="loadInkHistory"
-          />
-          <div class="create-add-row">
-            <el-button size="large" :disabled="!!selectedArchivedProduct" @click="addStyleRow">+ 加一行</el-button>
-            <el-button size="large" :disabled="!!selectedArchivedProduct" @click="pickVisible = true">从色版库挑选</el-button>
-            <el-button size="large" :disabled="!!selectedArchivedProduct" @click="batchVisible = true">批量上传图片</el-button>
-          </div>
-        </el-form-item>
-      </el-form>
-      <p class="table-note">
-        建档后真实生成菲林档案、主档与首版 V1（PUBLISHED），所有色版行的生效指针都指向 V1；
+      <template #note>
+        建档后真实生成菲林规范档案、主档与首版 V1（PUBLISHED），所有色版行的生效指针都指向 V1；
         设计图与色版图案随单上传，任一步失败整单回滚。
-      </p>
-      <FilmStylePickerDialog v-model="pickVisible" :selected-ids="pickedStyleIds" @pick="pickStyles" />
-      <FilmBatchImagesDialog v-model="batchVisible" :rows="form.rows" :images="batchImages" @apply="applyBatchImages" />
-      <FilmImageCropDialog
-        :model-value="cropVisible"
-        :source="form.designImage"
-        :row-key="cropRowKey"
-        :row-label="cropRowLabel"
-        @update:model-value="onCropVisibility"
-        @confirm="applyCrop"
-      />
+      </template>
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" :disabled="!!selectedArchivedProduct" @click="submitCreate">建档并发布 V1</el-button>
       </template>
-    </AppDialog>
+    </FilmSpecEditorDialog>
 
-    <AppDialog
-      class="film-input-dialog"
+    <FilmSpecEditorDialog
       v-model="editVisible"
-      title="编辑规范"
-      width="min(1180px, 96vw)"
-      append-to-body
-      :close-on-click-modal="false"
-      destroy-on-close
+      mode="edit"
+      :film-name="editForm.filmName"
+      :design-image="editForm.designImage"
+      :rows="editForm.rows"
+      :disabled="editSaving"
+      v-model:pickVisible="pickVisible"
+      v-model:batchVisible="batchVisible"
+      :cropVisible="cropVisible"
+      :batch-images="batchImages"
+      :selected-style-ids="editSelectedStyleIds"
+      :picker-product-id="selectedProductId"
+      :crop-row-key="cropRowKey"
+      :crop-row-label="cropRowLabel"
+      @update:filmName="editForm.filmName = $event"
+      @update:designImage="onEditDesign"
+      @add="addEditRow"
+      @copy="copyEditRow"
+      @remove="removeEditRow"
+      @remove-image="removeEditImage"
+      @crop="openCrop"
+      @color-change="loadInkHistory"
+      @pick="pickStyles"
+      @apply-batch="applyBatchImages"
+      @update:cropVisible="onCropVisibility"
+      @crop-confirm="applyCrop"
     >
-      <el-form size="large" label-width="110px">
-        <el-form-item label="菲林名称">
-          <el-input v-model="editForm.filmName" maxlength="200" placeholder="默认取产品名称" />
-        </el-form-item>
-        <el-form-item label="完整设计图">
-          <FilmImageUpload v-model="editForm.designImage" choose-label="选择设计图" replace-label="重新上传" @update:model-value="onEditDesign" />
-        </el-form-item>
-        <el-form-item label="色版行" required>
-          <FilmStyleRowsEditor
-            :rows="editForm.rows"
-            :design-image="editForm.designImage"
-            :disabled="editSaving"
-            @copy="copyEditRow"
-            @remove="removeEditRow"
-            @crop="openCrop"
-            @remove-image="removeEditImage"
-            @color-change="loadInkHistory"
-          />
-          <div class="create-add-row">
-            <el-button size="large" :disabled="editSaving" @click="addEditRow">+ 加一行</el-button>
-          </div>
-        </el-form-item>
-      </el-form>
-      <p class="table-note">
-        所有修改只写入草稿：连续加行/改行版本号不变；点「定版发布」版本号才 +1，
+      <template #note>
+        所有修改只写入菲林规范草稿：连续加行/改行版本号不变；点「定版发布」版本号才 +1，
         且只更新内容变化行的生效指针；放弃草稿后回到最新发布版。
-      </p>
-      <FilmImageCropDialog
-        :model-value="cropVisible"
-        :source="editForm.designImage"
-        :row-key="cropRowKey"
-        :row-label="cropRowLabel"
-        @update:model-value="onCropVisibility"
-        @confirm="applyCrop"
-      />
+      </template>
       <template #footer>
         <el-button :disabled="editSaving" @click="editVisible = false">取消</el-button>
         <el-button v-if="hasDraft" :disabled="editSaving" @click="discardDraft">放弃草稿</el-button>
         <el-button :loading="editSaving" @click="saveDraft">保存草稿</el-button>
         <el-button type="primary" :loading="editSaving" @click="publishDraft">定版发布</el-button>
       </template>
-    </AppDialog>
+    </FilmSpecEditorDialog>
 
-    <el-drawer v-model="versionVisible" title="版本" size="760px" class="version-drawer">
+    <el-drawer v-model="versionVisible" title="菲林版本" size="760px" class="version-drawer">
       <el-table :data="versionRows" size="small" border row-key="versionId">
-        <el-table-column label="版本" width="100">
+        <el-table-column label="菲林版本" width="110">
           <template #default="{ row }">V{{ row.versionNo }}</template>
         </el-table-column>
         <el-table-column label="状态" width="110">
@@ -413,7 +363,7 @@
       </el-table>
     </el-drawer>
 
-    <el-dialog v-model="versionDetailVisible" title="版本内容" width="min(1100px, 96vw)" append-to-body>
+    <el-dialog v-model="versionDetailVisible" title="菲林版本内容" width="min(1100px, 96vw)" append-to-body>
       <FilmVersionDetail
         v-if="versionDetail"
         :detail="versionDetail"
@@ -429,12 +379,7 @@ import { printDescription } from '@/utils/printRequirements'
 import '../components/filmFormControls.css'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import FilmImageUpload from '../components/FilmImageUpload.vue'
-import FilmStylePickerDialog from '../components/FilmStylePickerDialog.vue'
-import FilmBatchImagesDialog from '../components/FilmBatchImagesDialog.vue'
-import FilmImageCropDialog from '../components/FilmImageCropDialog.vue'
-import FilmStyleRowsEditor from '../components/FilmStyleRowsEditor.vue'
-import type { FilmStyleEditorRow } from '../components/FilmStyleRowsEditor.vue'
+import FilmSpecEditorDialog from '../components/FilmSpecEditorDialog.vue'
 import FilmVersionDetail from '../components/FilmVersionDetail.vue'
 import type { FilmVersionDetailData, FilmVersionPrevious } from '../components/filmVersionDiff'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
@@ -449,6 +394,16 @@ import { applyFilmBatchImages, filmCenterStore } from '../mock'
 import type { FilmBatchApplied, FilmBatchImage, FilmDraftStyle } from '../mock'
 import type { FilmCropResult } from '../components/filmImageCrop'
 import { useFilmCenterNav } from '../nav'
+import {
+  ARCHIVED_PRODUCT_MESSAGE,
+  activeFilmStyleRows,
+  copyFilmStyleRow,
+  filmStylePayload,
+  filmStyleRowFromLibrary,
+  newFilmStyleRow,
+  validateFilmStyleRows,
+} from '../components/filmSpecEditor'
+import type { FilmEditStyleRow, FilmSpecProductCandidate, FilmStyleEditorRow } from '../components/filmSpecEditor'
 
 interface ProductLite { productId: number; productCode: string; productName: string }
 interface LedgerStyle {
@@ -490,7 +445,7 @@ let ledgerSeq = 0
 const styles = computed(() => ledger.value?.styles ?? [])
 const latestVersionText = computed(() => {
   const version = ledger.value?.currentVersion
-  return version ? `最新版本 V${version.versionNo}（已发布）` : '尚未发布'
+  return version ? `最新菲林版本 V${version.versionNo}（已发布）` : '尚未发布'
 })
 const hasDraft = computed(() => Boolean(ledger.value?.draftVersion))
 
@@ -693,11 +648,10 @@ function openStyleDetail(row: LedgerStyle) {
 
 function openDetail(row: LedgerStyle) { openStyleDetail(row) }
 
-/* 新建菲林：一次提交落真实档案、主档、首版 V1、色版行与附件。
+/* 新建菲林规范：一次提交落真实档案、主档、首版 V1、色版行与附件。
    dev-20261208-134：打开弹窗时按后端批量返回的已建档产品过滤候选，不对全量产品逐条请求；
    强制带入已建档产品时立即红字提示并禁用录入区与提交，后端 409 仍作最终兜底。 */
-interface ProductCandidate { productId: number; code: string; name: string }
-const ARCHIVED_PRODUCT_MESSAGE = '该产品已建立菲林规范，不能重复建档'
+type ProductCandidate = FilmSpecProductCandidate
 const allCandidates = ref<ProductCandidate[]>([])
 const archivedProductIds = ref<Set<number>>(new Set())
 const candidates = computed(() => allCandidates.value.filter((item) => !archivedProductIds.value.has(item.productId)))
@@ -713,6 +667,11 @@ const form = reactive({
 const selectedArchivedProduct = computed(() => {
   const candidate = allCandidates.value.find((item) => item.code === form.productCode)
   return candidate && archivedProductIds.value.has(candidate.productId) ? candidate : null
+})
+/** 新建时色版库按当前选中的产品机种过滤；未选产品时不传 productId。 */
+const createPickerProductId = computed(() => {
+  const candidate = allCandidates.value.find((item) => item.code === form.productCode)
+  return candidate?.productId ?? null
 })
 let rowSeq = 0
 const pickVisible = ref(false)
@@ -735,12 +694,23 @@ const cropRowLabel = computed(() => {
 /* 任务码 dev-20261209-011：挑选用真实色版行，表单行按新建行提交。
    来源 styleId 只留在本映射里用于「已加入不能重复挑」，绝不写进表单行（后端非空 styleId = 复用本产品已有行）。 */
 const sourceStyleIds = new Map<number, number>()
+/** 编辑菲林规范时从色版库挑选的来源映射；与新建独立，避免两套表单串 key。 */
+const editSourceStyleIds = new Map<number, number>()
 /** 正在复制图案的行；提交前必须读完，避免把空图当已上传。 */
 const patternLoading = new Set<number>()
 const pickedStyleIds = computed(() => form.rows.flatMap((row) => {
   const sourceId = sourceStyleIds.get(row.key)
   return sourceId ? [sourceId] : []
 }))
+/** 编辑时表格中已有色版号与本次挑选来源都算已加入，色版库选择弹窗统一禁用。 */
+const editSelectedStyleIds = computed(() => {
+  const ids = new Set<number>()
+  for (const row of editForm.rows) {
+    if (row.styleId) ids.add(Number(row.styleId))
+  }
+  for (const sourceId of editSourceStyleIds.values()) ids.add(sourceId)
+  return [...ids]
+})
 
 async function loadCandidates() {
   candidatesLoading.value = true
@@ -803,24 +773,18 @@ function onProductChange(productCode: string) {
   form.filmName = candidate ? candidate.name : ''
 }
 
-function newDraftStyle(): FilmDraftStyle {
+function newDraftStyle(): FilmStyleEditorRow {
   rowSeq += 1
-  return { key: rowSeq, name: '', colorNo: '', inkNo: '', printMethod: '丝印', surface: '', mesh: 300, image: '' }
+  return newFilmStyleRow(rowSeq)
 }
 
 function addStyleRow() {
   form.rows.push(newDraftStyle())
 }
 
-function copyRow(row: FilmDraftStyle) {
+function copyRow(row: FilmStyleEditorRow) {
   rowSeq += 1
-  form.rows.push({
-    ...row,
-    styleId: undefined,
-    key: rowSeq,
-    name: `${row.name || '色版'}副本`,
-    inkHistory: row.inkHistory ? [...row.inkHistory] : undefined,
-  })
+  form.rows.push(copyFilmStyleRow(row, rowSeq))
 }
 
 /** 历史油墨：按色号精确取最近 5 条；只读参考，不回填油墨；空色号不发请求、无记录不报错。 */
@@ -848,25 +812,33 @@ async function loadInkHistory(row: FilmDraftStyle) {
 
 /* 任务码 dev-20261208-132：删除某行色版图片（操作列删除或缩略图右上角 ×），
    清空该行 imageFileId 与本地图案，批量分配记录一并失效，提示后由用户重新上传。 */
-function removeStyleImage(row: FilmDraftStyle) {
+function removeRowImage(row: FilmStyleEditorRow) {
   row.image = ''
   row.imageFileId = null
-  ;(row as any).imageRevision = ((row as any).imageRevision || 0) + 1
+  row.imageRevision = (row.imageRevision || 0) + 1
   batchApplied = batchApplied.filter((item) => item.rowKey !== row.key)
   ElMessage.success('已删除该行色版图片，可重新上传')
 }
 
-function removeStyleRow(index: number) {
-  const removed = form.rows.splice(index, 1)[0]
+function removeStyleImage(row: FilmStyleEditorRow) {
+  removeRowImage(row)
+}
+
+function removeRowAt(rows: FilmStyleEditorRow[], index: number, sourceMap: Map<number, number>) {
+  const removed = rows.splice(index, 1)[0]
   if (!removed) return
-  sourceStyleIds.delete(removed.key)
+  sourceMap.delete(removed.key)
   for (const image of batchImages.value) image.rowKeys = image.rowKeys.filter((key) => key !== removed.key)
   batchApplied = batchApplied.filter((item) => item.rowKey !== removed.key)
   delete cropImageKeys[String(removed.key)]
   if (String(cropRowKey.value) === String(removed.key)) onCropVisibility(false)
 }
 
-function openCrop(row: FilmDraftStyle) {
+function removeStyleRow(index: number) {
+  removeRowAt(form.rows, index, sourceStyleIds)
+}
+
+function openCrop(row: FilmStyleEditorRow) {
   const editing = editVisible.value && editForm.rows.some((item) => item.key === row.key)
   const creating = createVisible.value && form.rows.some((item) => item.key === row.key)
   if ((!editing && !creating) || saving.value || editSaving.value) return
@@ -908,27 +880,20 @@ function onCropVisibility(value: boolean) {
   }
 }
 
-/** 从色版库加入：只复制主数据与图案，按新建行提交；来源色版不改写，同一条不能重复加入。 */
+/** 从色版库加入：新建与编辑共用同一套复制规则；来源色版不改写，同一条不能重复加入。 */
 async function pickStyles(picked: FilmStyleLibraryRow[]) {
   if (!picked.length) return
-  const added = new Set(pickedStyleIds.value)
-  const copies: { row: FilmDraftStyle; source: FilmStyleLibraryRow }[] = []
+  const editing = editVisible.value
+  const rows: FilmStyleEditorRow[] = editing ? editForm.rows : form.rows
+  const sourceMap = editing ? editSourceStyleIds : sourceStyleIds
+  const added = new Set(editing ? editSelectedStyleIds.value : pickedStyleIds.value)
+  const copies: { row: FilmStyleEditorRow; source: FilmStyleLibraryRow }[] = []
   for (const source of picked) {
     if (!source.styleId || added.has(source.styleId)) continue
-    rowSeq += 1
-    const row: FilmDraftStyle = {
-      key: rowSeq,
-      name: source.name || '',
-      colorNo: source.colorNo || '',
-      inkNo: source.inkNo || '',
-      printMethod: source.printSide || '',
-      printOptions: source.printOptions,
-      surface: source.finish || '',
-      mesh: Number(source.mesh) > 0 ? Number(source.mesh) : 300,
-      image: '',
-    }
-    sourceStyleIds.set(row.key, source.styleId)
-    form.rows.push(row)
+    const key = editing ? ++editRowSeq : ++rowSeq
+    const row = filmStyleRowFromLibrary(source, key)
+    sourceMap.set(row.key, source.styleId)
+    rows.push(row)
     added.add(source.styleId)
     copies.push({ row, source })
   }
@@ -947,7 +912,8 @@ async function pickStyles(picked: FilmStyleLibraryRow[]) {
 
 function applyBatchImages(images: FilmBatchImage[]) {
   try {
-    batchApplied = applyFilmBatchImages(form.rows, images, batchApplied)
+    const rows: FilmStyleEditorRow[] = editVisible.value ? editForm.rows : form.rows
+    batchApplied = applyFilmBatchImages(rows, images, batchApplied)
     batchImages.value = images.map((item) => ({ ...item, rowKeys: [...item.rowKeys] }))
     batchVisible.value = false
     ElMessage.success('已按指定行应用图片；可重新打开批量上传修改归属')
@@ -975,14 +941,9 @@ async function submitCreate() {
   if (!candidate) { ElMessage.warning('请选择产品'); return }
   if (!form.designImage) { ElMessage.warning('请上传完整设计图'); return }
   if (patternLoading.size) { ElMessage.warning('色版图案还在读取中，请稍候再提交'); return }
-  const rows = form.rows.filter((row) => row.name.trim() || row.colorNo.trim() || row.image)
-  if (!rows.length) { ElMessage.warning('至少录一个色版行'); return }
-  for (let index = 0; index < rows.length; index += 1) {
-    const row = rows[index]
-    if (!row.name.trim()) { ElMessage.warning(`第 ${index + 1} 行请填写色版名称`); return }
-    if (!row.colorNo.trim()) { ElMessage.warning(`第 ${index + 1} 行请填写色号`); return }
-    if (!row.image) { ElMessage.warning(`第 ${index + 1} 行请上传色版图案`); return }
-  }
+  const rows = activeFilmStyleRows(form.rows)
+  const rowError = validateFilmStyleRows(form.rows, 'create')
+  if (rowError) { ElMessage.warning(rowError); return }
   onCropVisibility(false)
   saving.value = true
   try {
@@ -990,15 +951,7 @@ async function submitCreate() {
     body.append('command', JSON.stringify({
       productId: candidate.productId,
       filmName: form.filmName.trim() || undefined,
-      styles: rows.map((row) => ({
-        name: row.name.trim(),
-        colorNo: row.colorNo.trim(),
-        inkNo: row.inkNo?.trim() || undefined,
-        printSide: row.printMethod || undefined,
-        printOptions: row.printOptions || undefined,
-        finish: row.surface.trim() || undefined,
-        mesh: Number(row.mesh) > 0 ? Number(row.mesh) : undefined,
-      })),
+      styles: rows.map((row) => filmStylePayload(row)),
     }))
     body.append('design', fileFromDataUrl(form.designImage, 'design.png'))
     const slots: number[] = []
@@ -1019,8 +972,8 @@ async function submitCreate() {
   }
 }
 
-/* 编辑规范（dev-20261208-137）：所有改动只写 film_version DRAFT，定版发布才 +1 版本。 */
-type EditRow = FilmStyleEditorRow & { styleNo?: string; originalImage?: string }
+/* 编辑菲林规范（dev-20261208-137）：所有改动只写 film_version DRAFT，定版发布才 +1 版本。 */
+type EditRow = FilmEditStyleRow
 const editVisible = ref(false)
 const editSaving = ref(false)
 const editForm = reactive({
@@ -1074,7 +1027,7 @@ function isUnversionedDraft(row: LedgerStyle): boolean {
     && (row.effectiveVersionNo == null || row.effectiveVersionNo === 0)
 }
 
-/** 任务码 dev-20261217-017：编辑规范时把本产品游离草稿带入可编辑列表，保存后由现有定版发布。 */
+/** 任务码 dev-20261217-017：编辑菲林规范时把本产品游离草稿带入可编辑列表，保存后由现有定版发布。 */
 function appendUnversionedDraftRows() {
   if (!ledger.value || ledger.value.product.productId !== selectedProductId.value) return
   const present = new Set(
@@ -1089,6 +1042,13 @@ function appendUnversionedDraftRows() {
 
 async function openEditSpec() {
   if (!selectedProductId.value) { ElMessage.warning('请先选择产品'); return }
+  editSourceStyleIds.clear()
+  pickVisible.value = false
+  batchVisible.value = false
+  batchImages.value = []
+  batchApplied = []
+  onCropVisibility(false)
+  for (const key of Object.keys(cropImageKeys)) delete cropImageKeys[key]
   editSaving.value = true
   try {
     const result: any = await filmModelApi.ensureDraft(selectedProductId.value)
@@ -1110,26 +1070,20 @@ function onEditDesign(value: string) {
 
 function addEditRow() {
   editRowSeq += 1
-  editForm.rows.push({ key: editRowSeq, name: '', colorNo: '', inkNo: '', printMethod: '丝印', surface: '', mesh: 300, image: '' })
+  editForm.rows.push(newFilmStyleRow(editRowSeq))
 }
 
 function copyEditRow(row: EditRow) {
   editRowSeq += 1
-  editForm.rows.push({ ...row, styleId: undefined, styleNo: undefined, key: editRowSeq, name: `${row.name || '色版'}副本`, imageRevision: undefined })
+  editForm.rows.push(copyFilmStyleRow(row, editRowSeq))
 }
 
 function removeEditRow(index: number) {
-  const removed = editForm.rows.splice(index, 1)[0]
-  if (!removed) return
-  delete cropImageKeys[String(removed.key)]
-  if (String(cropRowKey.value) === String(removed.key)) cropVisible.value = false
+  removeRowAt(editForm.rows, index, editSourceStyleIds)
 }
 
 function removeEditImage(row: EditRow) {
-  row.image = ''
-  row.imageFileId = null
-  row.imageRevision = (row.imageRevision || 0) + 1
-  ElMessage.success('已删除该行色版图片，可重新上传')
+  removeRowImage(row)
 }
 
 function editImageChanged(row: EditRow): boolean {
@@ -1139,28 +1093,14 @@ function editImageChanged(row: EditRow): boolean {
 
 async function persistDraft() {
   if (!selectedProductId.value) throw new Error('请先选择产品')
-  const rows = editForm.rows.filter((row) => row.name.trim() || row.colorNo.trim() || row.image)
-  if (!rows.length) throw new Error('至少保留一个色版行')
-  for (let index = 0; index < rows.length; index += 1) {
-    const row = rows[index]
-    if (!row.name.trim()) throw new Error(`第 ${index + 1} 行请填写色版名称`)
-    if (!row.colorNo.trim()) throw new Error(`第 ${index + 1} 行请填写色号`)
-    if (!row.styleId && !row.image) throw new Error(`第 ${index + 1} 行请上传色版图案`)
-  }
+  const rows = activeFilmStyleRows(editForm.rows)
+  const rowError = validateFilmStyleRows(editForm.rows, 'edit')
+  if (rowError) throw new Error(rowError)
   const body = new FormData()
   body.append('command', JSON.stringify({
     filmName: editForm.filmName.trim() || undefined,
     designFileId: editForm.designFileId,
-    styles: rows.map((row) => ({
-      styleId: row.styleId ? Number(row.styleId) : undefined,
-      name: row.name.trim(),
-      colorNo: row.colorNo.trim(),
-      inkNo: row.inkNo?.trim() || undefined,
-      printSide: row.printMethod || undefined,
-        printOptions: row.printOptions || undefined,
-      finish: row.surface.trim() || undefined,
-      mesh: Number(row.mesh) > 0 ? Number(row.mesh) : undefined,
-    })),
+    styles: rows.map((row) => filmStylePayload(row, { includeStyleId: true })),
     expectedRevision: editForm.revision,
   }))
   if (editForm.designChanged && editForm.designImage) {
@@ -1175,6 +1115,9 @@ async function persistDraft() {
   body.append('imageSlots', JSON.stringify(slots))
   const result: any = await filmModelApi.saveDraft(selectedProductId.value, body)
   applyDraft(result?.data || {})
+  editSourceStyleIds.clear()
+  batchImages.value = []
+  batchApplied = []
   await refreshStyles()
   return result?.data || {}
 }
@@ -1189,7 +1132,7 @@ async function saveDraft() {
   editSaving.value = true
   try {
     await persistDraft()
-    ElMessage.success('草稿已保存，版本号未变')
+    ElMessage.success('菲林规范草稿已保存，版本号未变')
   } catch (error: any) {
     if (!apiErrorShown(error)) ElMessage.warning(error?.message || '草稿保存失败')
   } finally {

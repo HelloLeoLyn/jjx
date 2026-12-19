@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ElMessage } from 'element-plus'
+import { createPinia } from 'pinia'
 import Products from '../products/index.vue'
 import { resetFilmDemoData } from '../mock'
 
@@ -72,7 +73,7 @@ beforeEach(() => {
 })
 
 async function openCreate(prefill?: number) {
-  const wrapper = mount(Products, { global })
+  const wrapper = mount(Products, { global: { ...global, plugins: [createPinia()] } })
   await flushPromises()
   const state = (wrapper.vm as any).$.setupState
   await state.openCreate(prefill)
@@ -95,7 +96,7 @@ describe('新建菲林按产品拦截已建档（dev-20261208-134）', () => {
     expect(state.allCandidates.map((item: any) => item.code)).toEqual(['P-2612-001', 'P-2612-002'])
     expect(state.candidates.map((item: any) => item.code)).toEqual(['P-2612-002'])
 
-    const dialog = wrapper.find('[aria-label="新建菲林"]')
+    const dialog = wrapper.find('[aria-label="新建菲林规范"]')
     expect(dialog.text()).not.toContain('P-2612-001 抽屉盒')
     expect(state.selectedArchivedProduct).toBeNull()
     wrapper.unmount()
@@ -106,7 +107,7 @@ describe('新建菲林按产品拦截已建档（dev-20261208-134）', () => {
     const { wrapper, state } = await openCreate(1)
 
     expect(state.selectedArchivedProduct?.productId).toBe(1)
-    const dialog = wrapper.find('[aria-label="新建菲林"]')
+    const dialog = wrapper.find('[aria-label="新建菲林规范"]')
     expect(dialog.text()).toContain(ARCHIVED_MESSAGE)
     expect(dialog.find('.archive-alert').exists()).toBe(true)
 
