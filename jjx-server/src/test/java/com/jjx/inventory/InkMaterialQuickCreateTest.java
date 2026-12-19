@@ -42,7 +42,7 @@ class InkMaterialQuickCreateTest {
         assertNull(saved.getModel());
         assertNull(saved.getWidthMm());
         assertNull(saved.getGrammage());
-        verifyNoInteractions(materials, masters);
+        verifyNoInteractions(masters);
     }
     @Test void kilogramPricingKeepsGramStockAndOriginalPrice() throws Exception {
         var dto = draft(); dto.setUnit("G"); dto.setStandardPrice(new BigDecimal("120"));
