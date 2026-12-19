@@ -40,7 +40,7 @@ const plan=ref<ProcessingPlan>(),loading=ref(false),previewing=ref(false),error=
 const displayPaths=computed(()=>new Map(plan.value?.tree?processingTreeDisplayRows(plan.value.tree).filter(r=>!r.children.length).map(r=>[r.node.nodeId,r.path]):[]))
 const displayPath=(output:ProcessingOutput)=>displayPaths.value.get(output.outputId)||output.nodePath
 const preview=ref<Awaited<ReturnType<typeof previewProcessingReceipt>>['data']>()
-let epoch=0,version=0,disposed=false
+let epoch=0,version=0,disposed=false,pendingFill=false
 const hasInput=computed(()=>inputs.value.some(g=>g.outputs.some(o=>Number(o.quantity)>0)||Number(g.lossArea)>0))
 const baseUnitLabel=computed(()=>props.baseUnit?.toUpperCase()==='M'?'米':(props.baseUnit||'㎡'))
 const received=(id:string)=>facts.value.filter(f=>f.outputId===id).reduce((s,f)=>s+Number(f.quantity),0)
@@ -48,12 +48,39 @@ function groupEntry(id:string){return inputs.value.find(g=>g.groupId===id)!}
 function entry(groupId:string,id:string){return groupEntry(groupId).outputs.find(o=>o.outputId===id)!}
 function payload(){return inputs.value.map(g=>({...g,outputs:g.outputs.filter(o=>Number(o.quantity)>0).map(o=>({...o,rollLengthM:o.rollLengthM==null?undefined:o.rollLengthM}))})).filter(g=>g.outputs.length||Number(g.lossArea)>0)}
 function changed(){++version;previewing.value=false;preview.value=undefined;error.value='';emit('update:modelValue',payload())}
-async function validate(){const v=++version,e=epoch;preview.value=undefined;previewing.value=true;error.value='';try{const groups=payload();const r=await previewProcessingReceipt(props.itemId,groups);if(disposed||v!==version||e!==epoch)return;preview.value=r.data;emit('update:modelValue',groups);return {groups,receivedQuantity:r.data.receivedQuantity,inboundItemCount:r.data.items.length}}catch(ex:any){if(v===version&&e===epoch)error.value=ex?.message||'实际交付校核失败';throw ex}finally{if(v===version&&e===epoch)previewing.value=false}}
+async function validate(){const v=++version,e=epoch;preview.value=undefined;previewing.value=true;error.value='';try{const groups=payload();const r=await previewProcessingReceipt(props.itemId,groups);if(disposed||v!==version||e!==epoch)return;preview.value=r.data;emit('update:modelValue',groups);return {groups,receivedQuantity:r.data.receivedQuantity,inboundItemCount:r.data.items.length}}catch(ex:any){if(v===version&&e===epoch){error.value=ex?.message||'实际交付校核失败';throw ex}return undefined}finally{if(v===version&&e===epoch)previewing.value=false}}
 watch(inputs,changed,{deep:true,flush:'sync'})
 async function check(){try{await validate()}catch(ex:any){if(!error.value)error.value=ex?.message||'校核失败'}}
-watch(()=>props.itemId,async id=>{const e=++epoch;++version;loading.value=true;plan.value=undefined;preview.value=undefined;error.value='';inputs.value=[];emit('update:modelValue',[]);try{const r=await getProcessingHistory(id);if(disposed||e!==epoch)return;plan.value=readProcessingPlan(r.data.processingPlan);if(!plan.value)throw new Error('加工方案格式无效');facts.value=r.data.receipts;inputs.value=plan.value.groups.map(g=>({groupId:g.groupId,lossArea:0,lossReason:'',outputs:g.outputs.map(o=>({outputId:o.outputId,quantity:0}))}))}catch(ex:any){if(e===epoch)error.value=ex?.message||'加工要求读取失败'}finally{if(e===epoch)loading.value=false}},{immediate:true})
+/** 全部填满：按最终节点计划量减已确认量填本次交付/报废数量；卷节点带可用的计划卷长。只改草稿，不核对、不提交。 */
+function fillRemaining(){
+  if(!plan.value){pendingFill=true;return}
+  const planGroups=plan.value.groups||[]
+  inputs.value.forEach(g=>{
+    const pg=planGroups.find(x=>x.groupId===g.groupId)
+    g.outputs.forEach(o=>{
+      const po=pg?.outputs.find(x=>x.outputId===o.outputId)
+      if(!po)return
+      const remaining=Math.max(0,Number(po.quantity||0)-received(o.outputId))
+      o.quantity=remaining
+      if(po.unit==='ROLL'){
+        if(remaining>0&&po.rollLengthM!=null)o.rollLengthM=Number(po.rollLengthM)
+        else if(remaining<=0)o.rollLengthM=undefined
+      }else o.rollLengthM=undefined
+    })
+  })
+  ++version;previewing.value=false;preview.value=undefined;error.value=''
+  emit('update:modelValue',payload())
+}
+/** 全部清空：最终节点数量、卷长、损耗及预览/错误状态一起清掉，不保留旧校验结果。 */
+function reset(){
+  pendingFill=false
+  inputs.value=plan.value?plan.value.groups.map(g=>({groupId:g.groupId,lossArea:0,lossReason:'',outputs:g.outputs.map(o=>({outputId:o.outputId,quantity:0}))})):[]
+  ++version;previewing.value=false;preview.value=undefined;error.value=''
+  emit('update:modelValue',[])
+}
+watch(()=>props.itemId,async id=>{const e=++epoch;++version;loading.value=true;plan.value=undefined;preview.value=undefined;error.value='';inputs.value=[];emit('update:modelValue',[]);try{const r=await getProcessingHistory(id);if(disposed||e!==epoch)return;plan.value=readProcessingPlan(r.data.processingPlan);if(!plan.value)throw new Error('加工方案格式无效');facts.value=r.data.receipts;inputs.value=plan.value.groups.map(g=>({groupId:g.groupId,lossArea:0,lossReason:'',outputs:g.outputs.map(o=>({outputId:o.outputId,quantity:0}))}));if(pendingFill){pendingFill=false;fillRemaining()}}catch(ex:any){if(e===epoch)error.value=ex?.message||'加工要求读取失败'}finally{if(e===epoch)loading.value=false}},{immediate:true})
 onBeforeUnmount(()=>{disposed=true;++epoch;++version})
-defineExpose({validate,hasInput})
+defineExpose({validate,hasInput,fillRemaining,reset})
 </script>
 <style scoped>
 .processing-receive{padding:10px 20px}.scrap-label{color:#f56c6c}.node-path{display:block;color:#909399;line-height:1.5}.receipt-group{margin:12px 0}.slits{margin:8px 0;color:#606266}.loss-input{display:flex;align-items:center;gap:10px;margin-top:12px}.loss-input>.el-input{flex:1}.processing-receive :deep(.el-input-number){width:140px}

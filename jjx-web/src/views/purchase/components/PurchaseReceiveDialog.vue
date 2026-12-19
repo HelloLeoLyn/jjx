@@ -24,7 +24,7 @@
         </div>
       </div>
 
-      <el-table ref="receiptTable" :data="form.items" row-key="itemId" border style="width: 100%; margin-bottom: 8px">
+      <el-table ref="receiptTable" :data="form.items" row-key="itemId" border preserve-expanded-content style="width: 100%; margin-bottom: 8px">
         <el-table-column type="expand" width="40">
           <template #default="{ row: parent }">
             <PurchaseProcessingReceive v-if="parent.processingPlan" :key="`${receiptDraftId}-${parent.itemId}`" :ref="el=>setProcessingRef(parent.itemId,el)" v-model="parent.processingGroups" :item-id="parent.itemId" :base-unit="parent.unit" :disabled="busy" />
@@ -177,7 +177,7 @@
         <el-tooltip :disabled="!hasOver" content="有明细超出未收数量，请先调整" placement="top">
           <span>
             <el-button type="primary" :loading="submitting" :disabled="!canSubmit" @click="handleSubmit">
-              确认收货（{{ filledCount }}行）
+              确认收货（采购行 {{ filledCount }} / 最终节点 {{ processingNodeCount }}）
             </el-button>
           </span>
         </el-tooltip>
@@ -313,6 +313,11 @@ const totalInput = computed(() => Number(form.items.filter(it=>!it.processingPla
 const totalOver = computed(() => Number(form.items.reduce((s, it) => s + Math.max(0, overOf(it)), 0).toFixed(4)))
 const hasOver = computed(() => totalOver.value > 0)
 const filledCount = computed(() => form.items.filter((it) => it.processingPlan ? processingFilled(it) : Number(it.receiveQuantity || 0) > 0).length)
+/** 加工行已填数的最终节点数（最终交付/报废节点合计，不把采购父行当节点数） */
+const processingNodeCount = computed(() => form.items.reduce((sum, it) => {
+  if (!it.processingPlan) return sum
+  return sum + (it.processingGroups || []).reduce((n, g) => n + g.outputs.filter((o) => Number(o.quantity) > 0).length, 0)
+}, 0))
 const canSubmit = computed(() => !busy.value && !loading.value && filledCount.value > 0 && !hasOver.value)
 
 /** ⑧ 第一个超量行下标（-1=没有），用于自动滚入视野 */
@@ -411,11 +416,19 @@ async function syncRollQuantity(row: ReceiveItem) {
 }
 
 function fillRow(row: ReceiveItem) {
-  if (row.processingPlan) return
+  if (row.processingPlan) {
+    processingRefs.get(row.itemId)?.fillRemaining()
+    return
+  }
   if (isRollPlanned(row)) { rebuildRolls(row, true); return }
   row.receiveQuantity = Math.max(0, remainOf(row))
 }
 function clearRow(row: ReceiveItem) {
+  if (row.processingPlan) {
+    processingRefs.get(row.itemId)?.reset()
+    row.processingGroups = []
+    return
+  }
   if (isRollPlanned(row)) row.rolls = []
   row.receiveQuantity = 0
 }
@@ -511,6 +524,8 @@ const handleSubmit = async () => {
   try {
     const receiveItems: {itemId:number;receivedQuantity?:number;measurementActual?:Partial<MeasurementInput>;processingGroups?:ProcessingReceiptGroup[];rolls?:{rollWidthMm:number;rollLengthM:number;actualWeightKg?:number}[]}[]=[]
     let hasInbound = false
+    // 确认框展示真实会生成的入库明细条数：卷按卷计数，加工行按校验返回的实际预览条数（仅报废为 0）。
+    let generatedRows = 0
     for(const item of form.items){
       if(item.processingPlan){
         if(!processingFilled(item))continue
@@ -519,6 +534,7 @@ const handleSubmit = async () => {
         const validated=await component.validate()
         if(!validated)return
         receiveItems.push({itemId:item.itemId,receivedQuantity:validated.receivedQuantity,processingGroups:validated.groups})
+        generatedRows += validated.inboundItemCount
         if(validated.inboundItemCount !== 0) hasInbound = true
       }else if(isRollPlanned(item)){
         const rolls=(item.rolls||[]).filter(r=>Number(r.rollWidthMm)>0 && Number(r.rollLengthM)>0)
@@ -526,10 +542,12 @@ const handleSubmit = async () => {
         await syncRollQuantity(item)
         if(!(Number(item.receiveQuantity)>0)){ElMessage.warning(`按卷采购行 ${item.materialCode} 的卷面积合计必须大于0`);return}
         hasInbound = true
+        generatedRows += rolls.length
         receiveItems.push({itemId:Number(item.itemId),receivedQuantity:item.measurement ? undefined : Number(Number(item.receiveQuantity).toFixed(4)),
           rolls:rolls.map(r=>({rollWidthMm:Number(r.rollWidthMm),rollLengthM:Number(r.rollLengthM),actualWeightKg:r.actualWeightKg}))})
       }else if(Number(item.receiveQuantity)>0){
         hasInbound = true
+        generatedRows += 1
         receiveItems.push({itemId:Number(item.itemId),measurementActual:item.measurementActual,receivedQuantity:Number(Number(item.receiveQuantity).toFixed(4))})
       }
     }
@@ -537,12 +555,6 @@ const handleSubmit = async () => {
     const missingTypeCount = receiptAttachments.value?.getMissingTypeCount?.() ?? 0
     if (missingTypeCount > 0) {ElMessage.warning(`有 ${missingTypeCount} 个票据未选择资料类型，请先选择后再提交`);return}
     if(!hasInbound && pendingFiles.value.length){ElMessage.warning('本次仅确认报废，没有入库单，请移除收货票据后提交');return}
-    // dev-20261124-003：确认框展示真实会生成的入库明细条数（卷按卷计数）。
-    const generatedRows = form.items.reduce((sum, it) => {
-      if (it.processingPlan) return sum + 1
-      if (isRollPlanned(it)) return sum + (it.rolls?.length || 0)
-      return sum + (Number(it.receiveQuantity || 0) > 0 ? 1 : 0)
-    }, 0)
     try {
       await ElMessageBox.confirm(
         `确认本次交货或报废？涉及 ${receiveItems.length} 行采购明细（订单 ${props.orderNo}），将生成 ${generatedRows} 条入库明细。${hasInbound ? '实际交货生成待确认入库单，库存尚未增加；报废只登记损耗。' : '本次仅登记报废损耗，不生成入库单。'}`,
