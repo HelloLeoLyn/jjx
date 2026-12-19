@@ -2182,11 +2182,17 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
             order.setRemark(appendRemark(addition, Objects.requireNonNullElse(order.getRemark(), "")));
     }
 
-    private boolean isPurchaseInbound(InventoryInboundOrder order) {
+    public static boolean isPurchaseInbound(InventoryInboundOrder order) {
         return order.getSourceId() != null
                 && ("PURCHASE".equalsIgnoreCase(order.getSourceType())
                 || "PURCHASE_ORDER".equalsIgnoreCase(order.getSourceType())
                 || "PURCHASE".equalsIgnoreCase(order.getInboundType()));
+    }
+
+    /** 预检与过账共用原凭证待入库数量，不让显示层另算允收或已入库量。 */
+    public static BigDecimal pendingReceiptQuantity(InventoryInboundOrder order, InventoryInboundItem item) {
+        BigDecimal target=isPurchaseInbound(order)?Objects.requireNonNullElse(item.getAcceptedQuantity(),BigDecimal.ZERO):item.getQuantity();
+        return target==null?BigDecimal.ZERO:target.subtract(Objects.requireNonNullElse(item.getPostedQuantity(),BigDecimal.ZERO));
     }
 
     @Override
@@ -2303,8 +2309,7 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
     private void addStock(InventoryInboundOrder order, Long operatorId, String operatorName, String remark,
                           java.util.Map<Long, Integer> itemSlots) {
         List<InventoryInboundItem> items = inboundItemMapper.selectByInboundIdForUpdate(order.getInboundId());
-        BigDecimal measuredAreaTotal = BigDecimal.ZERO;
-        BigDecimal allowedAreaTotal = BigDecimal.ZERO;
+        List<String> receiptChecks = new ArrayList<>();
         for (InventoryInboundItem item : items) {
             if (item.getSourcePurchaseItemId() != null) {
                 PurchaseOrderItem poItem = purchaseOrderItemMapper.selectById(item.getSourcePurchaseItemId());
@@ -2324,11 +2329,8 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
                         InventoryItemTypeEnum.MATERIAL, material.getMaterialId(), material.getMaterialCode(),
                         material.getMaterialName(), material.getSpecification(), material.getUnit()).getInventoryItemId());
             }
-            BigDecimal targetQuantity = isPurchaseInbound(order)
-                    ? Objects.requireNonNullElse(item.getAcceptedQuantity(), BigDecimal.ZERO)
-                    : item.getQuantity();
             BigDecimal postedQuantity = Objects.requireNonNullElse(item.getPostedQuantity(), BigDecimal.ZERO);
-            BigDecimal quantityToPost = targetQuantity == null ? BigDecimal.ZERO : targetQuantity.subtract(postedQuantity);
+            BigDecimal quantityToPost = pendingReceiptQuantity(order,item);
             if (quantityToPost.compareTo(BigDecimal.ZERO) <= 0) continue;
             Integer requestedSlot = itemSlots == null ? null : itemSlots.get(item.getItemId());
             if (requestedSlot != null && (item.getRollNo() != null || item.getRollPlanJson() != null)) {
@@ -2348,10 +2350,9 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
                                 : InventoryMeasurementSnapshotService.ledger(roll.getMeasurementSnapshot(), item.getUnit()))
                         .reduce(BigDecimal.ZERO, BigDecimal::add);
                 String trace = isPurchaseInbound(order) && item.getMeasurementSnapshot()==null
-                        ? InventoryRollServiceImpl.areaToleranceRemark(baseTotal, quantityToPost) : null;
+                        ? InventoryRollServiceImpl.receiptToleranceRemark(baseTotal, quantityToPost, item.getUnit()) : null;
                 if (trace != null) {
-                    measuredAreaTotal = measuredAreaTotal.add(measuredTotal);
-                    allowedAreaTotal = allowedAreaTotal.add(quantityToPost);
+                    receiptChecks.add(item.getMaterialCode()+"："+trace+"；实测面积="+measuredTotal.stripTrailingZeros().toPlainString()+"㎡");
                 }
                 BigDecimal receiptAmount = InventoryRollServiceImpl.receiptAmount(item, quantityToPost);
                 BigDecimal remainingAmount = receiptAmount;
@@ -2472,8 +2473,8 @@ public class InventoryInboundServiceImpl extends ServiceImpl<InventoryInboundOrd
             item.setPostedQuantity(postedQuantity.add(quantityToPost));
             inboundItemMapper.updateById(item);
         }
-        if (allowedAreaTotal.signum() > 0) {
-            recordAreaTrace(order, null, InventoryRollServiceImpl.areaToleranceRemark(measuredAreaTotal, allowedAreaTotal));
+        if (!receiptChecks.isEmpty()) {
+            recordAreaTrace(order, null, String.join("；",receiptChecks));
             inboundOrderMapper.updateById(order);
         }
     }

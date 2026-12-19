@@ -2,36 +2,47 @@
   <el-dialog
     :model-value="visible"
     title="确认入库 · 按明细选择库位"
-    width="900px"
+    width="1280px"
     append-to-body
     :close-on-click-modal="false"
     @update:model-value="emit('update:visible', $event)"
   >
-    <el-alert
-      title="确认入库后库存落到所选库位；每行明细都必须选库位，允许同一物料分放多个库位。格内序号 1-99 可留空（不编号），只做找货标识，不进流水/批次/成本。"
-      type="info"
-      :closable="false"
-      show-icon
-    />
+    <div class="bulk-tip">按明细选择入库位置；格内序号1–99可留空。预检不占位，确认时重新校验。</div>
     <div class="bulk-bar">
       <span class="bulk-label">统一设置库位</span>
-      <el-select v-model="bulkLocationId" filterable clearable placeholder="选择库位" style="width: 260px">
-        <el-option-group v-for="group in bulkGroups" :key="group.warehouseId" :label="group.label">
-          <el-option
-            v-for="loc in group.locations"
-            :key="loc.locationId"
-            :label="loc.locationName || loc.locationCode"
-            :value="loc.locationId"
-          />
-        </el-option-group>
-      </el-select>
-      <el-button :disabled="!bulkLocationId" @click="applyBulk">应用到本仓库所有行</el-button>
-      <el-button :disabled="!bulkLocationId || !selectedRows.length" @click="applyBulkToSelected">
-        应用到选中（{{ selectedRows.length }}）
-      </el-button>
-      <el-button link :disabled="!selectedRows.length" @click="clearSelection">清空勾选</el-button>
-      <span class="bulk-tip">只影响与所选库位同仓库的明细</span>
+      <WarehouseSelector
+        v-if="Object.keys(warehouseNames).length > 1"
+        v-model="bulkWarehouseId"
+        placeholder="选择本次入库仓库"
+        style="width: 160px"
+        @change="bulkLocationId = undefined"
+      />
+      <LocationLeafSelect
+        v-model="bulkLocationId"
+        :warehouse-id="bulkWarehouseId"
+        :placement="placement.context()"
+        style="width: 350px"
+        :disabled="submitting || (placement.checking.value && loading)"
+      />
+      <el-button :disabled="!bulkLocationId || submitting" @click="applyBulk"
+        >应用到本仓库所有行</el-button
+      >
+      <el-button
+        :disabled="!bulkLocationId || !selectedRows.length || submitting"
+        @click="applyBulkToSelected"
+        >应用到选中（{{ selectedRows.length }}）</el-button
+      >
+      <el-button link :disabled="!selectedRows.length" @click="clearSelection">取消选择</el-button>
+      <el-button link type="primary" :loading="placement.checking.value" @click="placement.refresh"
+        >重新检查</el-button
+      >
     </div>
+    <el-alert
+      v-if="placement.error.value"
+      :title="placement.error.value"
+      type="error"
+      :closable="false"
+    />
     <el-table
       ref="tableRef"
       v-loading="loading"
@@ -44,24 +55,46 @@
     >
       <el-table-column type="selection" width="46" />
       <el-table-column prop="inboundNo" label="入库单号" width="150" />
-      <el-table-column prop="materialCode" label="物料编码" width="130" />
-      <el-table-column prop="materialName" label="物料名称" min-width="150" />
-      <el-table-column prop="batchNo" label="批次/卷" min-width="130" />
-      <el-table-column label="入库库位" min-width="220">
-        <template #default="{ row }">
-          <el-select v-model="row.locationId" filterable placeholder="请选择库位" style="width: 100%" @change="refreshSlotUse(row.locationId)">
-            <el-option
-              v-for="loc in locationsOf(row.warehouseId)"
-              :key="loc.locationId"
-              :label="loc.locationName || loc.locationCode"
-              :value="loc.locationId"
-            />
-          </el-select>
-        </template>
-      </el-table-column>
+      <el-table-column label="物料 / 批次" min-width="200"
+        ><template #default="{ row }"
+          ><div>{{ row.materialName }}</div>
+          <div class="bulk-tip">{{ row.materialCode }} · {{ row.batchNo || '-' }}</div></template
+        ></el-table-column
+      >
+      <el-table-column label="入库数量" width="110" align="right"
+        ><template #default="{ row }"
+          >{{ placement.incoming.value.find((item) => item.key === keyOf(row))?.quantity ?? '-' }}
+          {{ row.unit }}</template
+        ></el-table-column
+      >
+      <el-table-column label="入库库位" min-width="320"
+        ><template #default="{ row }"
+          ><LocationLeafSelect
+            v-model="row.locationId"
+            :warehouse-id="row.warehouseId"
+            :placement="placement.context(keyOf(row))"
+            :disabled="submitting"
+            @change="refreshSlotUse(row.locationId)" /></template
+      ></el-table-column>
+      <el-table-column label="入库检查" min-width="220"
+        ><template #default="{ row }"
+          ><div :class="placement.rowCheck(keyOf(row))?.valid ? 'bulk-tip' : 'problem-text'">
+            {{
+              placement.measurement(keyOf(row))?.problem || placement.rowCheck(keyOf(row))?.message
+            }}
+          </div></template
+        ></el-table-column
+      >
       <el-table-column label="格内序号" width="110" align="center">
         <template #default="{ row }">
-          <el-input-number v-model="row.slotNo" :min="1" :max="99" :controls="false" placeholder="1-99" style="width: 80px" />
+          <el-input-number
+            v-model="row.slotNo"
+            :min="1"
+            :max="99"
+            :controls="false"
+            placeholder="1-99"
+            style="width: 80px"
+          />
         </template>
       </el-table-column>
       <el-table-column label="该格已用序号" width="130" align="center">
@@ -70,7 +103,12 @@
     </el-table>
     <template #footer>
       <el-button @click="emit('update:visible', false)">取消</el-button>
-      <el-button type="primary" :loading="submitting" :disabled="!allSelected" @click="submit">
+      <el-button
+        type="primary"
+        :loading="submitting"
+        :disabled="!allSelected || !placement.valid.value"
+        @click="submit"
+      >
         确认入库
       </el-button>
     </template>
@@ -82,9 +120,10 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { inboundApi } from '@/api/inventory/inbound'
-import { locationApi } from '@/api/inventory/location'
+import LocationLeafSelect from '@/components/inventory/LocationLeafSelect.vue'
+import WarehouseSelector from '@/components/Selector/WarehouseSelector.vue'
+import { useInboundPlacement } from './useInboundPlacement'
 import { stockItemApi } from '@/api/inventory/stockItem'
-import type { InventoryStorageLocation } from '@/types/inventory/location'
 import { firstSlotConflict } from '@/utils/inventorySlot'
 
 export interface ConfirmTarget {
@@ -102,7 +141,8 @@ interface ConfirmRow {
   materialCode?: string
   materialName?: string
   batchNo?: string
-  locationId?: number
+  locationId?: string | number
+  unit?: string
   /** 格内序号 1-99（dev-20261213-017）：空=不编号 */
   slotNo?: number
 }
@@ -115,7 +155,10 @@ const emit = defineEmits<{
   (e: 'update:visible', value: boolean): void
   (
     e: 'confirm',
-    selections: Array<{ inboundId: string; items: Array<{ itemId: number; locationId: number; slotNo?: number }> }>
+    selections: Array<{
+      inboundId: string
+      items: Array<{ itemId: number; locationId: number; slotNo?: number }>
+    }>
   ): void
 }>()
 
@@ -123,21 +166,24 @@ const loading = ref(false)
 const rows = ref<ConfirmRow[]>([])
 /** 库位 → 已占用格内序号（选号提示，避免撞号；后端仍以唯一键兜底） */
 const slotUse = reactive<Record<number, number[]>>({})
-async function refreshSlotUse(locationId?: number) {
+async function refreshSlotUse(locationId?: string | number) {
   if (!locationId) return
   try {
     const res = await stockItemApi.locationSlots(String(locationId))
-    slotUse[locationId] = (res.data || []).map((row) => Number(row.slotNo)).filter((value) => value >= 1)
+    slotUse[Number(locationId)] = (res.data || [])
+      .map((row) => Number(row.slotNo))
+      .filter((value) => value >= 1)
   } catch {
-    slotUse[locationId] = []
+    slotUse[Number(locationId)] = []
   }
 }
-function usedText(locationId?: number): string {
+function usedText(locationId?: string | number): string {
   if (!locationId) return '-'
-  const used = slotUse[locationId]
+  const used = slotUse[Number(locationId)]
   return used && used.length ? used.join('、') : '无'
 }
-const bulkLocationId = ref<number>()
+const bulkLocationId = ref<string>()
+const bulkWarehouseId = ref<string | number>()
 const tableRef = ref<any>()
 const selectedRows = ref<ConfirmRow[]>([])
 
@@ -149,42 +195,35 @@ function clearSelection() {
   tableRef.value?.clearSelection?.()
 }
 
-/** 把所选库位应用到勾选中的明细行 */
-function applyBulkToSelected() {
-  if (!bulkLocationId.value || !selectedRows.value.length) return
-  selectedRows.value.forEach((row) => { row.locationId = bulkLocationId.value as number })
-}
 const warehouseNames = reactive<Record<string, string>>({})
-
-/** 统一设置：按仓库分组展示全部已加载库位 */
-const bulkGroups = computed(() =>
-  Object.entries(locations).map(([warehouseId, list]) => ({
-    warehouseId,
-    label: warehouseNames[warehouseId] || `仓库${warehouseId}`,
-    locations: list,
-  }))
+const keyOf = (row: ConfirmRow) => `${row.inboundId}:${row.itemId}`
+const placement = useInboundPlacement(() =>
+  props.visible
+    ? (props.orders || []).map((order) => ({
+        inboundId: Number(order.inboundId),
+        items: rows.value
+          .filter((row) => row.inboundId === String(order.inboundId))
+          .map((row) => ({
+            itemId: row.itemId,
+            locationId: row.locationId ? Number(row.locationId) : undefined,
+          })),
+      }))
+    : []
 )
-
-/** 把所选库位应用到同仓库的全部明细行（不同仓库不动） */
+function applyTo(targets: ConfirmRow[]) {
+  if (!bulkLocationId.value || !bulkWarehouseId.value) return
+  targets
+    .filter((row) => String(row.warehouseId) === String(bulkWarehouseId.value))
+    .forEach((row) => {
+      row.locationId = bulkLocationId.value
+    })
+  void refreshSlotUse(bulkLocationId.value)
+}
+function applyBulkToSelected() {
+  applyTo(selectedRows.value)
+}
 function applyBulk() {
-  if (!bulkLocationId.value) return
-  const target = Object.values(locations).flat().find((loc) => loc.locationId === bulkLocationId.value)
-  if (!target) return
-  rows.value.forEach((row) => {
-    if (String(row.warehouseId) === String(target.warehouseId)) row.locationId = target.locationId
-  })
-}
-const locations = reactive<Record<string, InventoryStorageLocation[]>>({})
-
-function locationsOf(warehouseId?: string | number): InventoryStorageLocation[] {
-  return locations[String(warehouseId ?? '')] || []
-}
-
-async function loadLocations(warehouseId?: string | number) {
-  const key = String(warehouseId ?? '')
-  if (!key || locations[key]) return
-  const res = await locationApi.list({ pageNum: 1, pageSize: 500, warehouseId: Number(key) })
-  locations[key] = res.data?.records || []
+  applyTo(rows.value)
 }
 
 watch(
@@ -193,28 +232,30 @@ watch(
     if (!visible) return
     loading.value = true
     rows.value = []
+    bulkLocationId.value = undefined
+    bulkWarehouseId.value = undefined
+    Object.keys(warehouseNames).forEach((key) => delete warehouseNames[key])
     Object.keys(slotUse).forEach((key) => delete slotUse[Number(key)])
     try {
       for (const order of props.orders || []) {
-        await loadLocations(order.warehouseId)
         const detail = (await inboundApi.getById(String(order.inboundId))).data
         const items = detail?.items || []
-        warehouseNames[String(order.warehouseId ?? '')] = order.warehouseName || detail?.warehouseName || ''
-        const list = locationsOf(order.warehouseId)
-        const auto = list.length === 1 ? list[0].locationId : undefined
+        const warehouse = detail?.warehouseId ?? order.warehouseId
+        warehouseNames[String(warehouse ?? '')] = order.warehouseName || detail?.warehouseName || ''
+        if (!bulkWarehouseId.value) bulkWarehouseId.value = warehouse
         for (const item of items) {
           rows.value.push({
             inboundId: String(order.inboundId),
             inboundNo: order.inboundNo || detail?.inboundNo,
-            warehouseId: order.warehouseId ?? detail?.warehouseId,
+            warehouseId: warehouse,
             itemId: Number(item.inboundItemId || item.itemId),
             materialCode: item.materialCode,
             materialName: item.materialName,
             batchNo: item.batchNo || item.rollNo || '',
-            locationId: auto,
+            locationId: item.locationId,
+            unit: item.unit,
           })
         }
-        if (auto) await refreshSlotUse(auto)
       }
     } finally {
       loading.value = false
@@ -223,10 +264,16 @@ watch(
   { immediate: true, deep: true }
 )
 
-const allSelected = computed(() => rows.value.length > 0 && rows.value.every((row) => !!row.locationId))
+const allSelected = computed(
+  () => rows.value.length > 0 && rows.value.every((row) => !!row.locationId)
+)
 
-function submit() {
-  if (!allSelected.value) return
+async function submit() {
+  if (!allSelected.value || props.submitting || placement.checking.value) return
+  if (!(await placement.refresh())) {
+    ElMessage.warning('请处理行内入库检查，已选库位已保留')
+    return
+  }
   const conflict = firstSlotConflict(rows.value, slotUse)
   if (conflict) {
     ElMessage.warning(conflict)
@@ -247,6 +294,10 @@ function submit() {
 </script>
 
 <style scoped>
+.problem-text {
+  color: var(--el-color-danger);
+  font-size: 12px;
+}
 .bulk-bar {
   display: flex;
   align-items: center;

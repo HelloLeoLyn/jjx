@@ -100,22 +100,42 @@ public class LocationHierarchyPolicy {
 
     public void validateIncoming(InventoryStockItem stock, BigDecimal delta) {
         if (stock.getLocationId()==null) return; // 保留历史未分配库位的账本口径。
-        var location=locations.selectById(stock.getLocationId());
+        if(delta.signum()<0) {
+            var outgoing=locations.selectById(stock.getLocationId());
+            if(outgoing==null || !Objects.equals(outgoing.getWarehouseId(),stock.getWarehouseId()))throw new BusinessException("库存库位不存在或仓库不匹配");
+            return;
+        }
+        var tree=new LinkedHashMap<Long,InventoryStorageLocation>();
+        queries.locationsForUpdate(stock.getWarehouseId()).forEach(node->tree.put(node.getLocationId(),node));
+        var location=tree.get(stock.getLocationId());
         if(location==null || !Objects.equals(location.getWarehouseId(),stock.getWarehouseId())) throw new BusinessException("库存库位不存在或仓库不匹配");
-        if(delta.signum()<0)return;
-        var tree=index(location.getWarehouseId());
         var chain=ancestors(location,tree);
         if(chain.stream().anyMatch(node -> !StorageLocationStatusEnum.NORMAL.getCode().equals(node.getStatus())))
             throw new BusinessException("库位或上级位置已停用");
         if(queries.children(location.getLocationId())>0) throw new BusinessException("库存只能登记在没有下级的末级位置");
         var item=items.selectById(stock.getInventoryItemId());
         if(item==null)throw new BusinessException("库存物品不存在");
-        var balances=queries.balances(location.getWarehouseId());
+        if(chain.stream().noneMatch(node->Boolean.TRUE.equals(node.getCapacityEnabled())))return;
+        UnitCodes.requireDictUnit(item.getUnit(),"库存记账单位");
+        var scope=new HashSet<Long>();
+        chain.stream().filter(node->Boolean.TRUE.equals(node.getCapacityEnabled())).forEach(node->scope.addAll(subtree(node.getLocationId(),tree)));
+        var balances=queries.stockBalancesForUpdate(location.getWarehouseId()).stream()
+                .filter(row->row.get("location_id") instanceof Number id && scope.contains(id.longValue())).toList();
+        if(balances.stream().anyMatch(row->!(row.get("inventory_item_id") instanceof Number)))throw new BusinessException("范围内库存缺少计量身份，无法核对容量");
+        var ids=balances.stream().map(row->((Number)row.get("inventory_item_id")).longValue()).distinct().toList();
+        var units=new HashMap<Long,String>();
+        if(!ids.isEmpty())items.selectBatchIds(ids).forEach(identity->units.put(identity.getInventoryItemId(),identity.getUnit()));
+        for(var row:balances)row.put("unit",units.get(((Number)row.get("inventory_item_id")).longValue()));
         for(var node:chain) checkCapacity(node,subtree(node.getLocationId(),tree),balances,item.getUnit(),delta);
     }
 
     public void checkCapacity(InventoryStorageLocation node,Set<Long> ids,List<Map<String,Object>> balances,String incomingUnit,BigDecimal delta) {
-        if(!Boolean.TRUE.equals(node.getCapacityEnabled()))return;
+        BigDecimal available=availableCapacity(node,ids,balances,incomingUnit);
+        if(available!=null && delta.compareTo(available)>0) throw new BusinessException("超过位置容量："+node.getLocationName());
+    }
+
+    public BigDecimal availableCapacity(InventoryStorageLocation node,Set<Long> ids,List<Map<String,Object>> balances,String incomingUnit) {
+        if(!Boolean.TRUE.equals(node.getCapacityEnabled()))return null;
         if(node.getCapacity()==null || node.getCapacity().signum()<=0) throw new BusinessException("启用容量管理时须填写大于0的容量");
         String unit=UnitCodes.requireDictUnit(node.getCapacityUnit(),"容量单位");
         if(incomingUnit!=null && !unit.equals(UnitCodes.normalize(incomingUnit)))throw new BusinessException("库存记账单位与容量单位不同，无法直接比较");
@@ -128,7 +148,7 @@ public class LocationHierarchyPolicy {
             if(!unit.equals(UnitCodes.normalize(Objects.toString(row.get("unit"),"")))) throw new BusinessException("范围内存在不同单位库存，不能直接相加计算容量");
             used=used.add(quantity);
         }
-        if(used.add(delta).compareTo(node.getCapacity())>0) throw new BusinessException("超过位置容量："+node.getLocationName());
+        return node.getCapacity().subtract(used);
     }
 
     // ───────────────── 标准段命名/编码（dev-20261213-016） ─────────────────

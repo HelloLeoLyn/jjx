@@ -4,46 +4,103 @@
   默认只取 50 条，不再先拉整仓库位再在前端过滤；paged=true 时按 limit 分页加载并展示剩余条数。
 -->
 <template>
-  <el-select
-    :model-value="selectedKey"
-    :placeholder="placeholder"
-    :disabled="disabled || !hasWarehouse"
-    :clearable="clearable"
-    filterable
-    remote
-    :remote-method="onRemoteSearch"
-    :loading="loading"
-    :reserve-keyword="false"
-    style="width: 100%"
-    @update:model-value="onModelChange"
-  >
-    <el-option
-      v-for="item in displayOptions"
-      :key="String(item.locationId)"
-      :label="labelOf(item)"
-      :value="String(item.locationId)"
-    />
-    <div v-if="showLoadMore" class="leaf-select-more" @click.stop>
-      <button
-        type="button"
-        class="leaf-select-more__btn"
-        :disabled="loading || !hasMore"
-        @mousedown.prevent
-        @click.stop="loadMore"
+  <div class="location-leaf-field">
+    <el-select
+      :model-value="selectedKey"
+      :placeholder="placeholder"
+      :disabled="disabled || !hasWarehouse"
+      :clearable="clearable"
+      filterable
+      remote
+      :remote-method="onRemoteSearch"
+      :loading="loading"
+      :reserve-keyword="false"
+      style="width: 100%"
+      @update:model-value="onModelChange"
+    >
+      <div v-if="placement" class="placement-filters" @click.stop @mousedown.prevent>
+        <button
+          v-for="filter in placementFilters"
+          :key="filter.value"
+          type="button"
+          :class="{ active: placementFilter === filter.value }"
+          @click.stop="changePlacementFilter(filter.value)"
+        >
+          {{ filter.label }}
+        </button>
+      </div>
+      <el-option
+        v-for="item in displayOptions"
+        :key="String(item.locationId)"
+        :label="labelOf(item)"
+        :value="String(item.locationId)"
+        :disabled="!!placementInfo(item)?.disabled"
+        :title="placementInfo(item)?.reason || placementInfo(item)?.capacityText"
+        :class="{ 'placement-option': !!placement }"
       >
-        {{ loading ? '加载中…' : `加载更多（还有 ${remaining} 条）` }}
-      </button>
+        <template v-if="placementInfo(item)">
+          <div class="placement-option-title">
+            <span>{{ item.locationName || item.locationCode }}</span
+            ><span>{{
+              placementInfo(item)?.sameMaterial
+                ? '同物料'
+                : placementInfo(item)?.occupied
+                  ? '已有物料'
+                  : '空位'
+            }}</span>
+          </div>
+          <div class="placement-option-sub">{{ placementInfo(item)?.occupancyText }}</div>
+          <div
+            class="placement-option-sub"
+            :class="{ 'placement-blocked': placementInfo(item)?.disabled }"
+          >
+            {{ placementInfo(item)?.reason || placementInfo(item)?.capacityText }}
+          </div>
+        </template>
+      </el-option>
+      <div v-if="showLoadMore" class="leaf-select-more" @click.stop>
+        <button
+          type="button"
+          class="leaf-select-more__btn"
+          :disabled="loading || !hasMore"
+          @mousedown.prevent
+          @click.stop="loadMore"
+        >
+          {{ loading ? '加载中…' : `加载更多（还有 ${remaining} 条）` }}
+        </button>
+      </div>
+    </el-select>
+    <div
+      v-if="placement && selectedOption"
+      class="placement-selected"
+      :class="{ 'placement-blocked': placementInfo(selectedOption)?.disabled }"
+    >
+      {{ placementInfo(selectedOption)?.occupancyText }}
+      <div>
+        {{
+          placementInfo(selectedOption)?.reason ||
+          placementInfo(selectedOption)?.capacityText ||
+          '正在核对占用与容量…'
+        }}
+      </div>
     </div>
-  </el-select>
+    <div v-if="placementError" class="placement-blocked">{{ placementError }}</div>
+  </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { debounce } from 'lodash-es'
 import { locationApi } from '@/api/inventory/location'
-import type { LocationLeafOption } from '@/types/inventory/location'
+import type {
+  LocationLeafOption,
+  LocationIncoming,
+  LocationPlacementOption,
+  LocationOptionsRequest,
+} from '@/types/inventory/location'
 
 interface Props {
+  placement?: { incoming: LocationIncoming[]; focusKey?: string }
   modelValue?: string | number | null
   warehouseId?: string | number | null
   placeholder?: string
@@ -58,7 +115,12 @@ interface Props {
    * 可选：自定义末级库位搜索（无库存库位查看权限的入口注入自己的工程接口）。
    * paged=true 时第四个参数为偏移量；返回对象可带 total 用于展示剩余条数。
    */
-  fetchLeaves?: (warehouseId: number, keyword: string, limit: number, offset?: number) => Promise<any>
+  fetchLeaves?: (
+    warehouseId: number,
+    keyword: string,
+    limit: number,
+    offset?: number
+  ) => Promise<any>
   /** 可选：自定义已选库位回显 */
   loadLocation?: (locationId: number) => Promise<any>
 }
@@ -79,6 +141,22 @@ const emit = defineEmits<{
   (e: 'change', item: LocationLeafOption | null): void
 }>()
 
+const paging = computed(() => props.paged || !!props.placement)
+const placementFilter = ref<NonNullable<LocationOptionsRequest['filter']>>('recommended')
+const placementFilters = [
+  { value: 'recommended', label: '推荐' },
+  { value: 'empty', label: '空位' },
+  { value: 'same', label: '同物料' },
+  { value: 'all', label: '全部' },
+] as const
+const placementError = ref('')
+function placementInfo(item: LocationLeafOption): LocationPlacementOption | undefined {
+  return 'capacityText' in item ? (item as LocationPlacementOption) : undefined
+}
+function changePlacementFilter(value: NonNullable<LocationOptionsRequest['filter']>) {
+  placementFilter.value = value
+  void fetchOptions(keyword.value)
+}
 const options = ref<LocationLeafOption[]>([])
 const selectedOption = ref<LocationLeafOption | null>(null)
 const loading = ref(false)
@@ -90,22 +168,30 @@ const cache = new Map<string, LocationLeafOption>()
 let requestId = 0
 let loadingSelectedKey = ''
 
-const hasWarehouse = computed(() => props.warehouseId !== null && props.warehouseId !== undefined && props.warehouseId !== '')
-const selectedKey = computed(() => props.modelValue == null || props.modelValue === '' ? '' : String(props.modelValue))
+const hasWarehouse = computed(
+  () => props.warehouseId !== null && props.warehouseId !== undefined && props.warehouseId !== ''
+)
+const selectedKey = computed(() =>
+  props.modelValue == null || props.modelValue === '' ? '' : String(props.modelValue)
+)
 const displayOptions = computed(() => {
   const selected = selectedOption.value
   if (!selected) return options.value
   const key = String(selected.locationId)
-  return options.value.some((item) => String(item.locationId) === key) ? options.value : [selected, ...options.value]
+  return options.value.some((item) => String(item.locationId) === key)
+    ? options.value
+    : [selected, ...options.value]
 })
-const remaining = computed(() => (props.paged ? Math.max(0, total.value - loadedCount.value) : 0))
-const hasMore = computed(() => props.paged && loadedCount.value < total.value)
-const showLoadMore = computed(() => props.paged && (hasMore.value || (loading.value && options.value.length > 0)))
+const remaining = computed(() => (paging.value ? Math.max(0, total.value - loadedCount.value) : 0))
+const hasMore = computed(() => paging.value && loadedCount.value < total.value)
+const showLoadMore = computed(
+  () => paging.value && (hasMore.value || (loading.value && options.value.length > 0))
+)
 
 function labelOf(item: LocationLeafOption): string {
   const code = item.locationCode || ''
   const name = item.locationName || ''
-  return code && name ? `${code} · ${name}` : (code || name || String(item.locationId))
+  return code && name ? `${code} · ${name}` : code || name || String(item.locationId)
 }
 
 function remember(item: LocationLeafOption | null | undefined) {
@@ -155,22 +241,41 @@ async function requestPage(keywordText: string, offset: number, append: boolean)
   const current = ++requestId
   loading.value = true
   try {
-    const response = props.fetchLeaves
-      ? props.paged
-        ? await props.fetchLeaves(warehouse, keywordText, props.limit, offset)
-        : await props.fetchLeaves(warehouse, keywordText, props.limit)
-      : await locationApi.searchLeaves(warehouse, keywordText, props.limit)
+    placementError.value = ''
+    const response = props.placement
+      ? await locationApi.placementOptions({
+          warehouseId: warehouse,
+          incoming: props.placement.incoming,
+          focusKey: props.placement.focusKey,
+          keyword: keywordText,
+          filter: placementFilter.value,
+          offset,
+          limit: props.limit,
+          includeIds: selectedKey.value ? [Number(selectedKey.value)] : [],
+        })
+      : props.fetchLeaves
+        ? props.paged
+          ? await props.fetchLeaves(warehouse, keywordText, props.limit, offset)
+          : await props.fetchLeaves(warehouse, keywordText, props.limit)
+        : await locationApi.searchLeaves(warehouse, keywordText, props.limit)
     if (current !== requestId) return
-    const rows = (response.data || []) as LocationLeafOption[]
+    const rows = (
+      props.placement ? (response.data as any)?.records || [] : response.data || []
+    ) as LocationLeafOption[]
     rows.forEach(remember)
     if (append) {
       const seen = new Set(options.value.map((item) => String(item.locationId)))
-      options.value = [...options.value, ...rows.filter((item) => !seen.has(String(item.locationId)))]
+      options.value = [
+        ...options.value,
+        ...rows.filter((item) => !seen.has(String(item.locationId))),
+      ]
     } else {
       options.value = rows
     }
-    if (props.paged) {
-      const explicitTotal = Number((response as any)?.total)
+    if (paging.value) {
+      const explicitTotal = Number(
+        props.placement ? (response.data as any)?.total : (response as any)?.total
+      )
       if (Number.isFinite(explicitTotal)) {
         total.value = explicitTotal
       } else if (append) {
@@ -178,7 +283,10 @@ async function requestPage(keywordText: string, offset: number, append: boolean)
       } else {
         total.value = rows.length
       }
-      loadedCount.value = append ? loadedCount.value + rows.length : rows.length
+      const consumed = props.placement
+        ? Math.min(props.limit, Math.max(0, total.value - offset))
+        : rows.length
+      loadedCount.value = append ? loadedCount.value + consumed : consumed
     }
     await syncSelected()
   } catch (error) {
@@ -187,6 +295,8 @@ async function requestPage(keywordText: string, offset: number, append: boolean)
       total.value = 0
       loadedCount.value = 0
     }
+    if (props.placement && current === requestId)
+      placementError.value = '库位占用与容量加载失败，请重新搜索或重试'
     console.error('加载末级库位失败:', error)
   } finally {
     if (current === requestId) loading.value = false
@@ -199,7 +309,7 @@ function fetchOptions(keywordText: string) {
 }
 
 function loadMore() {
-  if (!props.paged || loading.value || !hasMore.value) return Promise.resolve()
+  if (!paging.value || loading.value || !hasMore.value) return Promise.resolve()
   return requestPage(keyword.value, loadedCount.value, true)
 }
 
@@ -212,7 +322,9 @@ function onRemoteSearch(keywordText: string) {
 
 function onModelChange(value: string | number | null | undefined) {
   const key = value == null || value === '' ? undefined : String(value)
-  const item = key ? (options.value.find((row) => String(row.locationId) === key) || cache.get(key) || null) : null
+  const item = key
+    ? options.value.find((row) => String(row.locationId) === key) || cache.get(key) || null
+    : null
   if (key && item) {
     remember(item)
     selectedOption.value = item
@@ -239,7 +351,22 @@ watch(
   { immediate: true }
 )
 
-watch(selectedKey, () => { void syncSelected() }, { immediate: true })
+watch(
+  () => props.placement,
+  () => {
+    if (!props.placement || !hasWarehouse.value) return
+    runSearch(keyword.value)
+  },
+  { deep: true }
+)
+
+watch(
+  selectedKey,
+  () => {
+    void syncSelected()
+  },
+  { immediate: true }
+)
 
 onBeforeUnmount(() => runSearch.cancel())
 
@@ -247,6 +374,55 @@ defineExpose({ search: fetchOptions, refresh: () => fetchOptions(''), loadMore }
 </script>
 
 <style scoped>
+.location-leaf-field {
+  width: 100%;
+  min-width: 0;
+}
+.placement-filters {
+  display: flex;
+  gap: 6px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.placement-filters button {
+  border: 0;
+  border-radius: 4px;
+  padding: 4px 10px;
+  background: var(--el-fill-color-light);
+  cursor: pointer;
+}
+.placement-filters button.active {
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+:global(.el-select-dropdown__item.placement-option) {
+  height: auto;
+  min-height: 76px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  line-height: 21px;
+}
+.placement-option-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-weight: 500;
+}
+.placement-option-sub,
+.placement-selected {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  white-space: normal;
+  line-height: 1.6;
+}
+.placement-selected {
+  margin-top: 4px;
+}
+.placement-blocked {
+  color: var(--el-color-danger);
+  font-size: 12px;
+}
+
 .leaf-select-more {
   display: flex;
   justify-content: center;

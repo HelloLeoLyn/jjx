@@ -72,7 +72,13 @@ export interface StorageLocationUpdateDTO extends StorageLocationSaveDTO {
   locationId: number | undefined
 }
 
-export interface LocationBalance { unit: string; received: number; issued: number; quantity: number; reserved: number }
+export interface LocationBalance {
+  unit: string
+  received: number
+  issued: number
+  quantity: number
+  reserved: number
+}
 export interface LocationNode extends InventoryStorageLocation {
   leaf: boolean
   hasChildren: boolean
@@ -102,4 +108,64 @@ export interface LocationSubdivision {
   children: { locationName: string; locationCode: string }[]
   allocations: { stockItemId: number; childIndex: number; quantity: number }[]
   confirmed: boolean
+}
+
+/** 试放只读请求；不占位、不写库存。数量必须与库存记账单位一致。 */
+export interface LocationIncoming {
+  key: string
+  warehouseId: number
+  locationId?: number | null
+  materialCode?: string
+  unit?: string
+  quantity: number
+  fromWarehouseId?: number
+  fromLocationId?: number
+}
+export interface LocationPlacementOption extends LocationLeafOption {
+  occupied: boolean
+  sameMaterial: boolean
+  disabled: boolean
+  reason: string
+  capacityKnown: boolean
+  capacityText: string
+  occupancyText: string
+  rank: number
+}
+export interface LocationRowCheck {
+  key: string
+  locationId?: number
+  valid: boolean
+  capacityKnown: boolean
+  message: string
+}
+export interface LocationPlanCheck {
+  valid: boolean
+  rows: LocationRowCheck[]
+  checkedAt: string
+}
+export interface LocationOptionsRequest {
+  warehouseId: number
+  incoming: LocationIncoming[]
+  focusKey?: string
+  keyword?: string
+  filter?: 'recommended' | 'empty' | 'same' | 'all'
+  offset?: number
+  limit?: number
+  includeIds?: number[]
+}
+export interface InboundPlacementSelection {
+  inboundId: number
+  items: { itemId: number; locationId?: number }[]
+}
+export interface InboundPlacementPreview {
+  incoming: LocationIncoming[]
+  measurements: {
+    key: string
+    measured: number
+    allowed: number
+    unit: string
+    area?: number
+    problem: string
+  }[]
+  placement: LocationPlanCheck
 }

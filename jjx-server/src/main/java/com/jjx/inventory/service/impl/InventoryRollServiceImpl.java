@@ -138,11 +138,20 @@ public class InventoryRollServiceImpl implements InventoryRollService {
 
     /** 边界含±5%，比较未舍入的面积差；差异率仅显示时舍入。 */
     public static String areaToleranceRemark(BigDecimal measured, BigDecimal allowed) {
+        return receiptToleranceRemark(measured,allowed,com.jjx.common.util.UnitCodes.SQM);
+    }
+
+    /** 比较值必须同属库存基本单位；面积与米数永远不相加或互相比。 */
+    public static String receiptToleranceRemark(BigDecimal measured, BigDecimal allowed, String incomingUnit) {
+        String unit=com.jjx.common.util.UnitCodes.normalize(incomingUnit);
+        boolean area=com.jjx.common.util.UnitCodes.SQM.equals(unit);
+        String label=area?"面积":"数量";
+        String suffix=area?"㎡":Objects.toString(unit,"（单位未登记）");
         if (measured == null || measured.signum() <= 0 || allowed == null || allowed.signum() <= 0)
-            throw new BusinessException("实测面积和允许面积必须大于0");
+            throw new BusinessException("实测"+label+"和允许"+label+"必须大于0");
         BigDecimal difference = measured.subtract(allowed);
-        String trace = "实测面积=" + measured.stripTrailingZeros().toPlainString() + "㎡/允许面积="
-                + allowed.stripTrailingZeros().toPlainString() + "㎡/差异率="
+        String trace = "实测"+label+"=" + measured.stripTrailingZeros().toPlainString() + suffix+"/允许"+label+"="
+                + allowed.stripTrailingZeros().toPlainString() + suffix+"/差异率="
                 + difference.multiply(BigDecimal.valueOf(100)).divide(allowed, 4, RoundingMode.HALF_UP).toPlainString() + "%";
         if (difference.abs().compareTo(allowed.multiply(new BigDecimal("0.05"))) > 0)
             throw new BusinessException(trace + "，超出±5%容差，请改单或走审批后再入库");
@@ -182,7 +191,7 @@ public class InventoryRollServiceImpl implements InventoryRollService {
             BigDecimal measured = baseQuantity(item.getUnit(), item.getRollLengthM(),
                     area(item.getRollWidthMm(), item.getRollLengthM()));
             if ("PURCHASE".equalsIgnoreCase(order.getSourceType()) || "PURCHASE_ORDER".equalsIgnoreCase(order.getSourceType())) {
-                areaToleranceRemark(measured, delta);
+                receiptToleranceRemark(measured, delta, item.getUnit());
                 InventoryInboundItem physical = new InventoryInboundItem();
                 org.springframework.beans.BeanUtils.copyProperties(item, physical);
                 physical.setUnitPrice(measuredUnitCost(item, delta, measured));

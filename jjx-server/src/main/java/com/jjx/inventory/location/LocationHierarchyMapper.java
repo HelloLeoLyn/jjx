@@ -13,6 +13,13 @@ public interface LocationHierarchyMapper {
     @Select("SELECT * FROM inventory_storage_location WHERE warehouse_id=#{warehouseId} ORDER BY sort_order,location_id")
     List<InventoryStorageLocation> locations(Long warehouseId);
 
+    /** 最终入账持仓库锁后使用当前读，避免事务早先的快照漏掉并发已入库量。 */
+    @Select("SELECT * FROM inventory_storage_location WHERE warehouse_id=#{warehouseId} ORDER BY location_id FOR UPDATE")
+    List<InventoryStorageLocation> locationsForUpdate(Long warehouseId);
+
+    @Select("SELECT location_id,inventory_item_id,quantity FROM inventory_stock_item WHERE warehouse_id=#{warehouseId} AND (quantity != 0 OR reserved_quantity != 0) ORDER BY item_id FOR UPDATE")
+    List<Map<String,Object>> stockBalancesForUpdate(Long warehouseId);
+
     @Select("SELECT COUNT(*) FROM inventory_storage_location WHERE parent_id=#{id}")
     long children(Long id);
 
