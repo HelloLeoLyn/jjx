@@ -84,8 +84,16 @@ function toQuotationPayload(data: QuotationInfo): QuotationInfo {
   return {
     ...data,
     items: data.items?.map((item) => {
-      const payload: QuotationItem & { __rowKey?: string } = { ...item }
+      // 报价明细只发送后端 SalesQuotationItem 认识的字段；客户物料号/规格属于产品档案，
+      // 新产品的这些值保留在 productDraft 中，不能放在报价行顶层，否则 Jackson 会报未知字段。
+      const payload: QuotationItem & {
+        __rowKey?: string
+        customerMaterialNo?: string
+        specification?: string
+      } = { ...item }
       delete payload.__rowKey
+      delete payload.customerMaterialNo
+      delete payload.specification
       return payload
     }),
   }
