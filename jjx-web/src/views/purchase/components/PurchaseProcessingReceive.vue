@@ -3,17 +3,21 @@
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <template v-if="plan">
       <p>按最终节点登记本次实际交货或报废数量，未处理的保持为空。报废项只记录加工损耗，不生成该节点的库存。</p>
+      <p class="limit-note">本次最多可填 = 计划数量 − 已确认数量；输入超出时该行标红并显示差额。</p>
       <el-card v-for="group in plan.groups" :key="group.groupId" shadow="never" class="receipt-group">
         <strong>{{ group.name }} · 母卷 {{ group.motherRolls }}卷</strong>
         <div v-if="!plan.tree" class="slits">分切：{{ group.slits.map(s => `${s.widthMm}mm × ${s.rolls}卷`).join(' / ') }}</div>
-        <el-table :data="group.outputs" border size="small">
+        <el-table :data="group.outputs" border size="small" :row-class-name="rowClassFor(group.groupId)">
           <el-table-column label="交付规格" min-width="220"><template #default="{row}"><template v-if="isScrap(row)"><strong class="scrap-label">报废不入库</strong><div>{{ row.disposalReason }}</div></template><template v-else>{{ row.materialCode || '未指定物料' }} · {{ row.materialName }}</template><small v-if="displayPath(row)" class="node-path">{{ displayPath(row) }}</small><div>{{ processingOutputSpec(row) }}</div></template></el-table-column>
-          <el-table-column label="计划 / 已确认" width="120"><template #default="{row}">{{ row.quantity }} / {{ received(row.outputId) }} {{ row.unit === 'ROLL' ? '卷' : '片' }}</template></el-table-column>
-          <el-table-column label="本次交货 / 报废" width="150"><template #default="{row}"><el-input-number v-sync-disabled-aria v-model="entry(group.groupId,row.outputId).quantity" :disabled="disabled" :min="0" :precision="0" :controls="false" :aria-label="isScrap(row) ? '本次报废数量' : '实际交付片数卷数'" /></template></el-table-column>
-          <el-table-column label="实际每卷长度(m)" width="170"><template #default="{row}"><el-input-number v-if="row.unit==='ROLL'" v-sync-disabled-aria v-model="entry(group.groupId,row.outputId).rollLengthM" :disabled="disabled" :min="0" :precision="4" :controls="false" aria-label="余卷实际长度" /><span v-else>—</span></template></el-table-column>
+          <el-table-column label="计划 / 已确认 / 本次最多可填" width="190"><template #default="{row}">{{ row.quantity }} / {{ received(row.outputId) }} / {{ maxQuantity(row) }} {{ unitLabel(row) }}</template></el-table-column>
+          <el-table-column label="本次交货 / 报废" width="170"><template #default="{row}"><div :class="{ 'over-limit': isOver(group.groupId,row) }"><el-input-number v-sync-disabled-aria v-model="entry(group.groupId,row.outputId).quantity" :disabled="disabled" :min="0" :precision="0" :controls="false" :aria-label="isScrap(row) ? '本次报废数量' : '实际交付片数卷数'" /><div v-if="isOver(group.groupId,row)" class="over-hint">超出本次最多可填 {{ overQuantity(group.groupId,row) }} {{ unitLabel(row) }}</div></div></template></el-table-column>
+          <el-table-column label="每卷长度(m)（本行各卷同长）" width="200"><template #default="{row}"><template v-if="row.unit==='ROLL'"><el-input-number v-sync-disabled-aria v-model="entry(group.groupId,row.outputId).rollLengthM" :disabled="disabled" :min="0" :precision="4" :controls="false" aria-label="余卷实际长度" /><div v-if="sharesLength(group.groupId,row)" class="shared-length-hint">本行 {{ sharedRollCount(group.groupId,row) }} 卷共用该长度</div></template><span v-else>—</span></template></el-table-column>
         </el-table>
-        <p v-if="group.outputs.some(isScrap)">报废面积由后台按本次报废数量计算，无需重复填写损耗。</p>
-        <div v-else class="loss-input"><span>本次加工损耗(㎡)</span><el-input-number v-sync-disabled-aria v-model="groupEntry(group.groupId).lossArea" :disabled="disabled" :min="0" :precision="4" :controls="false" aria-label="加工损耗面积" /><el-input v-model="groupEntry(group.groupId).lossReason" :disabled="disabled" maxlength="200" placeholder="有损耗时填写原因" /></div>
+        <p v-if="group.outputs.some(isScrap)" class="loss-note">含报废节点，报废面积由系统按报废数量计算，无需手工填写加工损耗</p>
+        <template v-else>
+          <p class="loss-note">无报废节点时填写加工损耗及原因</p>
+          <div class="loss-input"><span>本次加工损耗(㎡)</span><el-input-number v-sync-disabled-aria v-model="groupEntry(group.groupId).lossArea" :disabled="disabled" :min="0" :precision="4" :controls="false" aria-label="加工损耗面积" /><el-input v-model="groupEntry(group.groupId).lossReason" :disabled="disabled" maxlength="200" placeholder="有损耗时填写原因" /></div>
+        </template>
       </el-card>
       <el-button :disabled="disabled || !hasInput" :loading="previewing" @click="check">核对实际交付</el-button>
       <template v-if="preview">
@@ -44,6 +48,16 @@ let epoch=0,version=0,disposed=false,pendingFill=false
 const hasInput=computed(()=>inputs.value.some(g=>g.outputs.some(o=>Number(o.quantity)>0)||Number(g.lossArea)>0))
 const baseUnitLabel=computed(()=>props.baseUnit?.toUpperCase()==='M'?'米':(props.baseUnit||'㎡'))
 const received=(id:string)=>facts.value.filter(f=>f.outputId===id).reduce((s,f)=>s+Number(f.quantity),0)
+const unitLabel=(output:ProcessingOutput)=>output.unit==='ROLL'?'卷':'片'
+// 行内提示只做展示：本次最多可填 = 计划数量 - 已确认数量，超量仍由后端校核拒绝。
+const maxQuantity=(output:ProcessingOutput)=>Math.max(0,Number(output.quantity||0)-received(output.outputId))
+function currentQuantity(groupId:string,outputId:string){return Number(inputs.value.find(g=>g.groupId===groupId)?.outputs.find(o=>o.outputId===outputId)?.quantity||0)}
+const overQuantity=(groupId:string,output:ProcessingOutput)=>Math.max(0,currentQuantity(groupId,output.outputId)-maxQuantity(output))
+const isOver=(groupId:string,output:ProcessingOutput)=>overQuantity(groupId,output)>0
+const rowClassFor=(groupId:string)=>({row}:{row:ProcessingOutput})=>isOver(groupId,row)?'over-row':''
+// 卷单位交付行只有一个长度输入，本行各卷按同一长度填写。
+const sharesLength=(groupId:string,output:ProcessingOutput)=>output.unit==='ROLL'&&(Number(output.quantity||0)>1||currentQuantity(groupId,output.outputId)>1)
+const sharedRollCount=(groupId:string,output:ProcessingOutput)=>Number(output.quantity||0)>1?Number(output.quantity):currentQuantity(groupId,output.outputId)
 function groupEntry(id:string){return inputs.value.find(g=>g.groupId===id)!}
 function entry(groupId:string,id:string){return groupEntry(groupId).outputs.find(o=>o.outputId===id)!}
 function payload(){return inputs.value.map(g=>({...g,outputs:g.outputs.filter(o=>Number(o.quantity)>0).map(o=>({...o,rollLengthM:o.rollLengthM==null?undefined:o.rollLengthM}))})).filter(g=>g.outputs.length||Number(g.lossArea)>0)}
@@ -83,5 +97,5 @@ onBeforeUnmount(()=>{disposed=true;++epoch;++version})
 defineExpose({validate,hasInput,fillRemaining,reset})
 </script>
 <style scoped>
-.processing-receive{padding:10px 20px}.scrap-label{color:#f56c6c}.node-path{display:block;color:#909399;line-height:1.5}.receipt-group{margin:12px 0}.slits{margin:8px 0;color:#606266}.loss-input{display:flex;align-items:center;gap:10px;margin-top:12px}.loss-input>.el-input{flex:1}.processing-receive :deep(.el-input-number){width:140px}
+.processing-receive{padding:10px 20px}.scrap-label{color:#f56c6c}.node-path{display:block;color:#909399;line-height:1.5}.receipt-group{margin:12px 0}.slits{margin:8px 0;color:#606266}.limit-note{margin:4px 0 0;color:#909399;font-size:12px}.loss-note{margin:10px 0 0;color:#606266}.loss-input{display:flex;align-items:center;gap:10px;margin-top:12px}.loss-input>.el-input{flex:1}.over-hint{color:#f56c6c;font-size:12px;line-height:1.4;margin-top:2px}.shared-length-hint{color:#909399;font-size:12px;line-height:1.4;margin-top:2px}.over-limit :deep(.el-input__wrapper){box-shadow:0 0 0 1px #f56c6c inset}.processing-receive :deep(.over-row td.el-table__cell){background-color:#fef0f0}.processing-receive :deep(.el-input-number){width:140px}
 </style>

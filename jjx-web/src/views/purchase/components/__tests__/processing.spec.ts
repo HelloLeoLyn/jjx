@@ -1,5 +1,6 @@
 import {afterEach,beforeEach,describe,it,expect,vi} from 'vitest'
 import {shallowMount,mount,flushPromises} from '@vue/test-utils'
+import ElementPlus from 'element-plus'
 import Editor from '../../order/components/PurchaseProcessingEditor.vue'
 import Summary from '../../order/components/PurchaseProcessingSummary.vue'
 import Print from '../../order/components/PurchaseItemsPrintTable.vue'
@@ -26,4 +27,57 @@ describe('母卷加工要求和实际收货',()=>{
  it('切换采购行后，迟到的试算不能显示为新行结果',async()=>{let done!:(r:any)=>void;api.receipt.mockReturnValueOnce(new Promise(r=>{done=r}));const {w,s}=wrap(Receive,{itemId:99});await flushPromises();s.inputs[0].outputs[0].quantity=500;s.changed();const old=s.validate();await w.setProps({itemId:100});await flushPromises();done({data:{receivedQuantity:999,items:[]}});await old;expect(s.preview).toBeUndefined();expect(s.inputs[0].outputs[0].quantity).toBe(0)})
  it('数量在失焦之前改变，也会使旧试算结果失效',async()=>{let done!:(r:any)=>void;api.receipt.mockReturnValueOnce(new Promise(r=>{done=r}));const {s}=wrap(Receive,{itemId:99});await flushPromises();s.inputs[0].outputs[0].quantity=500;s.changed();const old=s.validate();s.inputs[0].outputs[0].quantity=501;done({data:{receivedQuantity:999,items:[]}});await old;expect(s.preview).toBeUndefined()})
  it('米制母卷收货按米显示折合数量',async()=>{api.receipt.mockResolvedValueOnce({data:{receivedQuantity:300,items:[]}});const {w,s}=wrap(Receive,{itemId:99,baseUnit:'M'});await flushPromises();s.inputs[0].outputs[0].quantity=500;s.changed();await s.validate();await flushPromises();expect(w.text()).toContain('本次折合母卷 300米')})
+  it('卷节点只有一个每卷长度输入，本行多卷共用同长；切片行不显示长度',async()=>{
+    const custom={groups:[{groupId:'g1',name:'母卷1',motherRolls:1,slits:[],outputs:[
+      {outputId:'p1',materialId:501,materialCode:'CUT-285',materialName:'切片',unit:'PCS',widthMm:285,lengthMm:315,quantity:5},
+      {outputId:'r1',materialId:502,materialCode:'ROLL-100',materialName:'余卷',unit:'ROLL',widthMm:100,rollLengthM:100,quantity:2}
+    ]}]}
+    api.history.mockResolvedValue({data:{processingPlan:JSON.stringify(custom),receipts:[]}})
+    const w=mount(Receive,{props:{itemId:99},global:{plugins:[ElementPlus]}})
+    wrappers.push(w)
+    await flushPromises()
+    expect(w.text()).toContain('每卷长度(m)（本行各卷同长）')
+    expect(w.text()).toContain('本行 2 卷共用该长度')
+    expect(w.findAll('input[aria-label="余卷实际长度"]')).toHaveLength(1)
+  })
+  it('交付与报废节点行内显示计划/已确认/本次最多可填，超量时标红并显示差额',async()=>{
+    const custom={groups:[{groupId:'g1',name:'母卷1',motherRolls:1,slits:[],outputs:[
+      {outputId:'p1',materialId:501,materialCode:'CUT-285',materialName:'切片',unit:'PCS',widthMm:285,lengthMm:315,quantity:10},
+      {outputId:'r1',materialId:502,materialCode:'ROLL-100',materialName:'余卷',unit:'ROLL',widthMm:100,rollLengthM:100,quantity:2},
+      {outputId:'s1',materialId:null,materialCode:null,materialName:'',unit:'PCS',widthMm:285,lengthMm:315,quantity:5,delivery:'SCRAP',disposalReason:'不用'}
+    ]}]}
+    api.history.mockResolvedValue({data:{processingPlan:JSON.stringify(custom),receipts:[
+      {groupId:'g1',outputId:'p1',quantity:4,settledArea:0},
+      {groupId:'g1',outputId:'r1',quantity:1,settledArea:0},
+      {groupId:'g1',outputId:'s1',quantity:2,settledArea:0}
+    ]}})
+    const w=mount(Receive,{props:{itemId:99},global:{plugins:[ElementPlus]}})
+    wrappers.push(w)
+    await flushPromises()
+    expect(w.text()).toContain('计划 / 已确认 / 本次最多可填')
+    expect(w.text()).toContain('10 / 4 / 6 片')
+    expect(w.text()).toContain('2 / 1 / 1 卷')
+    expect(w.text()).toContain('5 / 2 / 3 片')
+    const s=(w.vm as any).$?.setupState
+    s.inputs[0].outputs[0].quantity=7
+    s.inputs[0].outputs[1].quantity=3
+    s.inputs[0].outputs[2].quantity=4
+    await flushPromises()
+    expect(w.findAll('.over-limit')).toHaveLength(3)
+    expect(w.findAll('tr.over-row')).toHaveLength(3)
+    const hints=w.findAll('.over-hint').map(x=>x.text())
+    expect(hints).toContain('超出本次最多可填 1 片')
+    expect(hints).toContain('超出本次最多可填 2 卷')
+    expect(hints).toContain('超出本次最多可填 1 片')
+    expect(w.text()).toContain('含报废节点，报废面积由系统按报废数量计算，无需手工填写加工损耗')
+    expect(w.find('input[aria-label="加工损耗面积"]').exists()).toBe(false)
+  })
+  it('无报废节点时显示手工损耗输入及条件说明',async()=>{
+    const w=mount(Receive,{props:{itemId:99},global:{plugins:[ElementPlus]}})
+    wrappers.push(w)
+    await flushPromises()
+    expect(w.text()).toContain('无报废节点时填写加工损耗及原因')
+    expect(w.text()).not.toContain('含报废节点')
+    expect(w.find('input[aria-label="加工损耗面积"]').exists()).toBe(true)
+  })
 })
