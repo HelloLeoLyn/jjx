@@ -626,7 +626,7 @@ public class MaterialMasterService {
             catch (Exception e) { throw new BusinessException("迁移属性校验配置无效：" + e.getMessage()); }
         }
         String name = text(dto.getMaterialName(), "物料名称", 200, true);
-        String meta = old == null ? resolveMaterialMeta(dto.getMaterialMeta(), schema) : dto.getMaterialMeta();
+        String meta = resolveMaterialMeta(dto.getMaterialMeta(), schema);
         if (old == null && meta == null && schema.metaOptions().size() == 1) meta = schema.metaOptions().get(0);
         if (config != null && meta != null && !schema.metaOptions().contains(meta)) throw new BusinessException("材质不在该品类允许范围");
         if (meta == null && schema.metaRequired()) throw new BusinessException("请选择材质");

@@ -2,6 +2,7 @@ package com.jjx.inventory;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.inventory.domain.InventoryMaterial;
 import com.jjx.inventory.mapper.InventoryMaterialMapper;
 import com.jjx.inventory.master.*;
 import org.junit.jupiter.api.Test;
@@ -58,6 +59,43 @@ class MaterialMasterRequiredFieldsTest {
                         new MaterialMasterCatalog.DictionaryOption("WHITE", "白"),
                         new MaterialMasterCatalog.DictionaryOption("GREEN", "绿"))));
         when(materials.selectRequiredFields("RAW_BASE_OTHER")).thenReturn(List.of());
+    }
+
+    @Test void existingMaterialCanClearOptionalMetaButInvalidMetaIsStillRejected() throws Exception {
+        configure();
+        when(materials.selectRequiredFields("RAW_BASE_OTHER")).thenReturn(List.of());
+        var old = new InventoryMaterial();
+        old.setMaterialId(2052L);
+        old.setCategoryId(22L);
+        old.setMaterialName("3M9080");
+        old.setMaterialMeta("PE");
+        old.setUnit("PCS");
+        old.setSpecification("1000mm");
+        old.setStatus(1);
+        when(materials.selectById(2052L)).thenReturn(old);
+        var dto = draft();
+        dto.setMaterialId(2052L);
+        dto.setMaterialMeta("");
+        var prepared = service.prepare(dto);
+        assertNull(prepared.material().getMaterialMeta());
+        dto.setMaterialMeta("NOT_ALLOWED");
+        assertTrue(assertThrows(BusinessException.class, () -> service.prepare(dto))
+                .getMessage().contains("材质"));
+    }
+
+    @Test void existingRequiredMetaCannotBeCleared() throws Exception {
+        configure();
+        var category = new MaterialMasterCatalog.Category(22L,"RAW_BASE_OTHER","其他基材",1L,3,"R","原材料/基材/其他基材",true,1,1);
+        var schema = MaterialAttributeSchema.parse("{\"version\":1,\"meta_options\":[\"PU\",\"PP\"],\"meta_required\":true,\"default_unit\":\"PCS\",\"fields\":[]}",json);
+        var template = new InventoryAttributeTemplate(); template.setTemplateId(5L);
+        when(catalog.optionalConfiguration(22L)).thenReturn(new MaterialMasterCatalog.Configuration(category, List.of(category), template, schema));
+        var old = new InventoryMaterial();
+        old.setMaterialId(2052L); old.setCategoryId(22L); old.setMaterialName("3M9080"); old.setMaterialMeta("PE");
+        old.setUnit("PCS"); old.setSpecification("1000mm"); old.setStatus(1);
+        when(materials.selectById(2052L)).thenReturn(old);
+        var dto = draft(); dto.setMaterialId(2052L); dto.setMaterialMeta("");
+        assertTrue(assertThrows(BusinessException.class, () -> service.prepare(dto))
+                .getMessage().contains("请选择材质"));
     }
 
     @Test void multiColorCategoryAllowsFiveRejectsSixAndSortsDeduplicates() throws Exception {
