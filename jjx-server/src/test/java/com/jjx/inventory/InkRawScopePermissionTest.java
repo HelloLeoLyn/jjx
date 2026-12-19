@@ -48,23 +48,30 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * 油墨原料范围（dev-20261216-007）权限与过滤反例：
- * 1) 仅持 ink:view 的油墨管理员请求 scope=INK 时，服务端强制 materialMeta=INK/warehouse=WH-RAW；
+ * 1) 仅持 ink:view 的油墨管理员请求 scope=INK 时，服务端强制 materialMeta=INK/warehouse=WH-INK；
  * 2) 去掉/篡改 scope 或业务过滤参数不能绕过过滤；
  * 3) 显式 scope=INVENTORY 但无库存权限时拒绝；
  * 4) 出库写操作需要 ink:issue，仅 ink:view 不能写；
  * 5) 库存入口（无 scope + inventory 权限）保持不加过滤的默认行为。
  */
 class InkRawScopePermissionTest {
+    static {
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), "test"),
+                InventoryMaterial.class);
+    }
 
     private InventoryScopeService scopeService() {
         InventoryWarehouseMapper warehouses = mock(InventoryWarehouseMapper.class);
-        when(warehouses.selectWarehouseIdByCode("WH-RAW")).thenReturn(2L);
+        when(warehouses.selectWarehouseIdByCode("WH-INK")).thenReturn(3L);
         InventoryMaterialMapper materials = mock(InventoryMaterialMapper.class);
         InventoryMaterial ink = new InventoryMaterial();
         ink.setMaterialId(9001L);
         ink.setMaterialCode("INK001");
         ink.setMaterialName("油墨原料");
         ink.setMaterialMeta("INK");
+        ink.setStatus(1);
         when(materials.selectById(9001L)).thenReturn(ink);
         when(materials.selectList(any())).thenReturn(List.of(ink));
         return new InventoryScopeService(warehouses, materials, mock(InventoryItemMapper.class));
@@ -196,7 +203,7 @@ class InkRawScopePermissionTest {
         ArgumentCaptor<StockQueryDTO> captor = ArgumentCaptor.forClass(StockQueryDTO.class);
         verify(stockService).page(captor.capture());
         assertEquals("INK", captor.getValue().getMaterialMeta());
-        assertEquals(2L, captor.getValue().getWarehouseId());
+        assertEquals(3L, captor.getValue().getWarehouseId());
         assertEquals("MATERIAL", captor.getValue().getItemType());
     }
 
@@ -216,7 +223,7 @@ class InkRawScopePermissionTest {
 
         ArgumentCaptor<OutboundQueryDTO> captor = ArgumentCaptor.forClass(OutboundQueryDTO.class);
         verify(outboundService).page(captor.capture());
-        assertEquals(2L, captor.getValue().getWarehouseId());
+        assertEquals(3L, captor.getValue().getWarehouseId());
         assertEquals("INK", captor.getValue().getScopeMaterialMeta());
     }
 
@@ -229,7 +236,7 @@ class InkRawScopePermissionTest {
         controller.setScopeService(scopeService);
         MockMvc mvc = mvc(controller, scopeService);
         String body = new ObjectMapper().writeValueAsString(java.util.Map.of(
-                "warehouseId", 2,
+                "warehouseId", 3,
                 "items", List.of(java.util.Map.of("materialId", 9001))));
 
         withPermissions(loginWith("ink:view"), () ->
@@ -287,7 +294,7 @@ class InkRawScopePermissionTest {
         MockMvc mvc = mvc(controller, scopeService);
 
         String wrongWarehouse = new ObjectMapper().writeValueAsString(java.util.Map.of(
-                "warehouseId", 3, "materialIds", "all"));
+                "warehouseId", 2, "materialIds", "all"));
         withPermissions(loginWith("ink:issue"), () ->
                 mvc.perform(post("/inventory/stocktake/create")
                                 .param("scope", "INK")
@@ -296,18 +303,18 @@ class InkRawScopePermissionTest {
                         .andExpect(jsonPath("$.code").value(org.hamcrest.Matchers.not(200))));
         verify(stocktakeService, never()).create(any());
 
-        String rawWarehouse = new ObjectMapper().writeValueAsString(java.util.Map.of(
-                "warehouseId", 2, "materialIds", "all"));
+        String inkWarehouse = new ObjectMapper().writeValueAsString(java.util.Map.of(
+                "warehouseId", 3, "materialIds", "all"));
         withPermissions(loginWith("ink:issue"), () ->
                 mvc.perform(post("/inventory/stocktake/create")
                                 .param("scope", "INK")
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content(rawWarehouse))
+                                .content(inkWarehouse))
                         .andExpect(status().isOk()));
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
         verify(stocktakeService).create(captor.capture());
-        assertEquals(2, captor.getValue().get("warehouseId"));
+        assertEquals(3, captor.getValue().get("warehouseId"));
         assertEquals("9001", captor.getValue().get("materialIds"));
     }
 

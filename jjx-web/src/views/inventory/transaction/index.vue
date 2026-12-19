@@ -297,7 +297,7 @@ async function loadWarehouses() {
   try {
     const res = await warehouseApi.getAllEnabled()
     warehouses.value = isInk.value
-      ? (res.data || []).filter(warehouse => warehouse.warehouseCode === 'WH-RAW')
+      ? (res.data || []).filter(warehouse => warehouse.warehouseCode === 'WH-INK')
       : (res.data || [])
     if (isInk.value && warehouses.value.length) queryParams.warehouseId = warehouses.value[0].warehouseId
   } catch {

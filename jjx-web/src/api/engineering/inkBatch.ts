@@ -4,7 +4,7 @@ import type { R } from '@/types'
 export interface InkMaterialInput { materialId?: number; name: string; weight: number }
 /** percentage 是服务端计算的展示值，不属于保存命令。 */
 export interface InkMaterial extends InkMaterialInput { percentage?: number }
-/** dev-20261216-008：原料在 WH-RAW 的可用量（按原料单位；supported=false 时 message 给出原因）。 */
+/** dev-20261216-008：原料在 WH-INK 的可用量（按原料单位；supported=false 时 message 给出原因）。 */
 export interface InkRawStock {
   materialId: number
   materialCode?: string | null
@@ -78,7 +78,7 @@ export const inkBatchApi = {
     request.get<R<{ records: InkBatch[]; total: number }>>('/engineering/printing/ink-batches', { params }),
   detail: (id: number) => request.get<R<InkBatch>>(`/engineering/printing/ink-batches/${id}`),
   locations: () => request.get<R<string[]>>('/engineering/printing/ink-batches/locations'),
-  /** 008：一次批量查询原料行在原料仓 WH-RAW 的可用量。 */
+  /** 008：一次批量查询原料行在油墨仓 WH-INK 的可用量。 */
   rawStock: (materialIds: number[]) => request.get<R<InkRawStock[]>>('/engineering/printing/ink-batches/raw-stock', { params: { materialIds: materialIds.join(',') } }),
   create: (value: InkBatchSave) => request.post<R<InkBatch>>('/engineering/printing/ink-batches', saveCommand(value)),
   update: (id: number, value: InkBatchSave) => request.put<R<InkBatch>>(`/engineering/printing/ink-batches/${id}`, saveCommand(value)),

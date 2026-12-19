@@ -107,7 +107,7 @@ class MaterialExcludeInkMysqlTest {
                 Mappers.getMapper(MaterialConverter.class), null, null, null, null, tags);
 
         InventoryWarehouseMapper warehouses = mock(InventoryWarehouseMapper.class);
-        when(warehouses.selectWarehouseIdByCode("WH-RAW")).thenReturn(2L);
+        when(warehouses.selectWarehouseIdByCode("WH-INK")).thenReturn(3L);
         scopeService = new InventoryScopeService(warehouses, materialMapper, mock(InventoryItemMapper.class));
     }
 

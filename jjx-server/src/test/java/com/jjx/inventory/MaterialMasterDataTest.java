@@ -555,9 +555,9 @@ class MaterialMasterDataTest {
 
     @Test void classificationUsesRootAndSecondLevelWithoutLegacyTypesOrDefaults() {
         var types = Map.of("RAW/RAW_BASE/RAW_BASE_PC", "R", "RAW/RAW_AUX/RAW_AUX_OTHER", "R",
-                "RAW/RAW_INK", "R", "SEMI", "S", "FINISHED", "F");
+                "RAW/RAW_INK", "R", "RAW_INK", "I", "SEMI", "S", "FINISHED", "F");
         var prefixes = Map.of("RAW/RAW_BASE/RAW_BASE_PC", "RM", "RAW/RAW_AUX/RAW_AUX_OTHER", "AUX",
-                "RAW/RAW_INK", "INK", "SEMI", "SFG", "FINISHED", "FG");
+                "RAW/RAW_INK", "INK", "RAW_INK", "INK", "SEMI", "SFG", "FINISHED", "FG");
         types.forEach((path, type) -> {
             var category = Map.<String,Object>of("category_path", path, "material_type", "A");
             assertEquals(type, com.jjx.inventory.util.MaterialClassification.materialTypeOf(category));

@@ -1115,6 +1115,11 @@ describe('调配原料快速建档', () => {
   function inkConfig(): MaterialMasterConfiguration {
     const value = config(31, '油墨')
     value.category.categoryCode = 'RAW_INK'
+    value.category.parentId = 0
+    value.category.categoryLevel = 1
+    value.category.materialType = 'I'
+    value.category.pathName = '油墨'
+    value.path = [value.category]
     value.schema = { ...value.schema, default_meta: 'INK', meta_options: ['INK'], default_form: null,
       default_unit: 'KG', measurement_defaults: { physicalUnit: 'KG', priceUnit: 'KG', mode: 'SAME' },
       model_pattern: { fields: ['grammage'], separator: '', empty: 'skip' },
@@ -1136,8 +1141,8 @@ describe('调配原料快速建档', () => {
     expect(state.form.materialMeta).toBe('INK')
     expect(state.form.unit).toBe('G')
     expect(state.form.measurementPolicy).toEqual({ physicalUnit: 'G', priceUnit: 'G', mode: 'SAME' })
-    expect(state.form.defaultWarehouseId).toBe(102)
-    expect(wrapper.get('[data-test="ink-category-summary"]').text()).toContain('原材料/油墨')
+    expect(state.form.defaultWarehouseId).toBe(103)
+    expect(wrapper.get('[data-test="ink-category-summary"]').text()).toContain('油墨')
     expect(wrapper.text()).not.toContain('克重(g/m²)')
     expect(wrapper.text()).not.toContain('厚度公差')
     expect(wrapper.text()).not.toContain('换算试算')
@@ -1167,7 +1172,7 @@ describe('调配原料快速建档', () => {
     expect(state.form.standardPrice).toBe(120)
     expect(state.form.grammage).toBeNull()
     expect(state.form.widthMm).toBeNull()
-    expect(state.form.defaultWarehouseId).toBe(102)
+    expect(state.form.defaultWarehouseId).toBe(103)
     await state.save()
     expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ unit: 'G', standardPrice: 120,
       measurementPolicy: { physicalUnit: 'G', priceUnit: 'KG', mode: 'GRAM_KILOGRAM' } }), 'INK')

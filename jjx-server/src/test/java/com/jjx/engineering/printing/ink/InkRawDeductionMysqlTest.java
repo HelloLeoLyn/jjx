@@ -85,13 +85,13 @@ class InkRawDeductionMysqlTest {
         jdbc.execute("CREATE TEMPORARY TABLE ink_usage(usage_id BIGINT AUTO_INCREMENT PRIMARY KEY,request_id VARCHAR(64),batch_id BIGINT,order_id BIGINT,order_no VARCHAR(50),tank_no VARCHAR(64),color_no VARCHAR(100),grams DECIMAL(15,3),used_by VARCHAR(64),used_at DATETIME(3),remark VARCHAR(300),create_time DATETIME(3))");
         jdbc.execute("CREATE TEMPORARY TABLE inventory_material(material_id BIGINT PRIMARY KEY,material_code VARCHAR(50),material_name VARCHAR(200),unit VARCHAR(20),material_meta VARCHAR(255),status TINYINT)");
         jdbc.execute("CREATE TEMPORARY TABLE inventory_item(inventory_item_id BIGINT PRIMARY KEY,item_type VARCHAR(20),source_id BIGINT,item_code VARCHAR(50),item_name VARCHAR(200),unit VARCHAR(20),status TINYINT)");
-        // InkLocationFixtures 已创建临时 inventory_warehouse（3=WH-INK, 4=OTHER）；补 WH-RAW(id=2) 行。
+        // InkLocationFixtures 已创建临时 inventory_warehouse（3=WH-INK, 4=OTHER）；补 WH-RAW(id=2) 行作范围外对照。
         jdbc.update("INSERT INTO inventory_warehouse VALUES(2,'WH-RAW','1')");
         jdbc.update("INSERT INTO inventory_material VALUES(11,'INK-001','红墨','G','INK',1),(12,'INK-002','白墨','G','INK',1),(13,'AUX-001','辅料','G','AUX',1)");
         jdbc.update("INSERT INTO inventory_item VALUES(31,'MATERIAL',11,'INK-001','红墨','G',1),(32,'MATERIAL',12,'INK-002','白墨','G',1),(33,'MATERIAL',13,'AUX-001','辅料','G',1)");
-        seedStock(501L,31L,11L,"INK-001","红墨",2L,"BATCH-A",new BigDecimal("3"),"2026-01-01",LocalDateTime.of(2026,12,1,8,0));
-        seedStock(502L,31L,11L,"INK-001","红墨",2L,"BATCH-B",new BigDecimal("10"),"2026-06-01",LocalDateTime.of(2026,12,2,8,0));
-        seedStock(503L,32L,12L,"INK-002","白墨",2L,"BATCH-C",new BigDecimal("10"),"2026-01-01",LocalDateTime.of(2026,12,1,8,0));
+        seedStock(501L,31L,11L,"INK-001","红墨",3L,"BATCH-A",new BigDecimal("3"),"2026-01-01",LocalDateTime.of(2026,12,1,8,0));
+        seedStock(502L,31L,11L,"INK-001","红墨",3L,"BATCH-B",new BigDecimal("10"),"2026-06-01",LocalDateTime.of(2026,12,2,8,0));
+        seedStock(503L,32L,12L,"INK-002","白墨",3L,"BATCH-C",new BigDecimal("10"),"2026-01-01",LocalDateTime.of(2026,12,1,8,0));
 
         var config=new MybatisConfiguration();config.setMapUnderscoreToCamelCase(true);
         for(var mapper:List.of(InventoryStockItemMapper.class,InventoryTransactionMapper.class,InventoryStockMapper.class,
@@ -188,13 +188,13 @@ class InkRawDeductionMysqlTest {
         long outboundId=decimal("SELECT outbound_id FROM inventory_outbound_order WHERE source_type='ink_batch' AND source_id=?",batchId).longValue();
         String outboundNo=jdbc.queryForObject("SELECT outbound_no FROM inventory_outbound_order WHERE outbound_id=?",String.class,outboundId);
         assertEquals("ink_raw",jdbc.queryForObject("SELECT outbound_type FROM inventory_outbound_order WHERE outbound_id=?",String.class,outboundId));
-        assertEquals(2L,jdbc.queryForObject("SELECT warehouse_id FROM inventory_outbound_order WHERE outbound_id=?",Long.class,outboundId));
+        assertEquals(3L,jdbc.queryForObject("SELECT warehouse_id FROM inventory_outbound_order WHERE outbound_id=?",Long.class,outboundId));
         assertEquals(InventoryOrderStatusEnum.COMPLETED.getValue(),jdbc.queryForObject("SELECT order_status FROM inventory_outbound_order WHERE outbound_id=?",Integer.class,outboundId));
         assertEquals(2,count("SELECT COUNT(*) FROM inventory_outbound_item WHERE outbound_id=?",outboundId));
         assertEquals(0,qty(501L).signum());
         assertEquals(0,qty(502L).compareTo(new BigDecimal("8")));
         assertEquals(0,qty(503L).compareTo(new BigDecimal("8")));
-        assertEquals(3,count("SELECT COUNT(*) FROM inventory_transaction WHERE source_type='ink_batch' AND source_id=? AND source_no=? AND warehouse_id=2 AND transaction_type='outbound'",outboundId,outboundNo));
+        assertEquals(3,count("SELECT COUNT(*) FROM inventory_transaction WHERE source_type='ink_batch' AND source_id=? AND source_no=? AND warehouse_id=3 AND transaction_type='outbound'",outboundId,outboundNo));
         assertEquals(0,decimal("SELECT before_quantity FROM inventory_transaction WHERE source_type='ink_batch' AND source_id=? AND stock_item_id=501",outboundId).compareTo(new BigDecimal("3")));
         assertEquals(0,decimal("SELECT after_quantity FROM inventory_transaction WHERE source_type='ink_batch' AND source_id=? AND stock_item_id=501",outboundId).signum());
         assertEquals(0,decimal("SELECT quantity FROM inventory_transaction WHERE source_type='ink_batch' AND source_id=? AND stock_item_id=502",outboundId).compareTo(new BigDecimal("-2")));
@@ -416,7 +416,7 @@ class InkRawDeductionMysqlTest {
         assertTrue(cancelError.getMessage().contains("不能撤销"));
     }
 
-    @Test void rawStockQueryShowsWhrawAvailableAndReportsUnsupportedUnit() {
+    @Test void rawStockQueryShowsWhinkAvailableAndReportsUnsupportedUnit() {
         jdbc.update("UPDATE inventory_stock_item SET reserved_quantity=1 WHERE item_id=501");
         var rows=f.query.rawStock(List.of(11L,12L,13L));
         assertEquals(3,rows.size());
@@ -432,10 +432,10 @@ class InkRawDeductionMysqlTest {
         assertTrue(kg.message().contains("仅支持按克"));
     }
 
-    @Test void stockOutsideWhrawAndNonGramMaterialAreRejectedWithoutSideEffects() {
-        seedStock(504L,31L,11L,"INK-001","红墨",3L,"BATCH-OUTSIDE",new BigDecimal("5"),"2026-01-01",LocalDateTime.of(2026,12,1,9,0));
+    @Test void stockOutsideWhinkAndNonGramMaterialAreRejectedWithoutSideEffects() {
+        seedStock(504L,31L,11L,"INK-001","红墨",2L,"BATCH-OUTSIDE",new BigDecimal("5"),"2026-01-01",LocalDateTime.of(2026,12,1,9,0));
         var outside=assertThrows(BusinessException.class,()->run(()->batchService.create(save("T1",InkBatchStatus.AVAILABLE,null,"","11","2"))));
-        assertTrue(outside.getMessage().contains("WH-RAW 以外"));
+        assertTrue(outside.getMessage().contains("WH-INK 以外"));
         assertEquals(0,count("SELECT COUNT(*) FROM ink_batch"));
         assertEquals(0,count("SELECT COUNT(*) FROM inventory_transaction"));
         assertEquals(0,qty(504L).compareTo(new BigDecimal("5")));

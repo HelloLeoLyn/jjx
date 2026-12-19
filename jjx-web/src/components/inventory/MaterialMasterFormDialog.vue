@@ -518,7 +518,7 @@ const props = defineProps<{
     supplierName?: string
     materialMeta?: string
   }
-  /** 可选范围：INK=油墨原料（保存/详情走 ink:edit、默认单位 G、材质锁 INK、仓库锁 WH-RAW）。 */
+  /** 可选范围：INK=油墨原料（保存/详情走 ink:edit、默认单位 G、材质锁 INK、仓库锁 WH-INK）。 */
   scope?: 'INK' | 'INVENTORY'
   quickInk?: boolean
 }>()
@@ -771,7 +771,7 @@ const leafCategories = computed(() => categories.value.filter((c) => c.selectabl
 /** 品类下拉：可选叶子 + 有子类的父级（第 4 级子类只在子类下拉里出现）。 */
 const parentCategoryId = ref<number | null>(null)
 const warehouseSuggestionCode = computed(() => {
-  if (props.scope === 'INK') return visible.value ? 'WH-RAW' : undefined
+  if (props.scope === 'INK') return visible.value ? 'WH-INK' : undefined
   if (props.materialId || form.materialId || loading.value || !visible.value || !canEditMaterial.value || warehouseChoiceManual.value) return undefined
   return materialWarehouseCode(form.categoryId ?? parentCategoryId.value, categories.value)
 })

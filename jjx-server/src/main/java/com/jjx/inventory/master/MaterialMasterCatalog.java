@@ -23,7 +23,7 @@ public class MaterialMasterCatalog {
     private final SysDictMapper dictTypeMapper;
     private final ObjectMapper objectMapper;
 
-    public static final Map<String, String> ROOT_TYPES = Map.of("RAW", "R", "SEMI", "S", "FINISHED", "F");
+    public static final Map<String, String> ROOT_TYPES = Map.of("RAW", "R", "SEMI", "S", "FINISHED", "F", "RAW_INK", "I");
     public static final List<String> DICTIONARIES = List.of("material_meta", "form", "color", "unit", "brand");
 
     public record Category(Long categoryId, String categoryCode, String categoryName, Long parentId,

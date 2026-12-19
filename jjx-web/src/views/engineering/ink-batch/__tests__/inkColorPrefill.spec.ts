@@ -730,7 +730,7 @@ describe('油墨原料改公共物料选择器（dev-20261216-005）', () => {
 })
 
 describe('油墨调配自动扣原料与缺料提示（dev-20261216-008）', () => {
-  it('原料行按物料一次性批量查询 WH-RAW 可用量，缺料行即时标红并提示缺多少', async () => {
+  it('原料行按物料一次性批量查询 WH-INK 可用量，缺料行即时标红并提示缺多少', async () => {
     mocks.rawStock.mockResolvedValue({ data: [{ materialId: 31, materialCode: 'INK-001', materialName: '红墨', unit: 'G', available: 1, supported: true }] })
     const w = render(); const s = state(w); await s.open(); await flushPromises()
     s.form.materials = [{ materialId: 31, name: '红墨', weight: 2.5 }]

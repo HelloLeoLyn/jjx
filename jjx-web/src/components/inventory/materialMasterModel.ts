@@ -29,6 +29,7 @@ export function materialWarehouseCode(categoryId: number | null | undefined, cat
     category = categories.find(item => item.categoryId === category?.parentId)
   }
   if (type === MaterialRootTypeEnum.RAW.value) return 'WH-RAW'
+  if (type === MaterialRootTypeEnum.INK.value) return 'WH-INK'
   if (type === MaterialRootTypeEnum.SEMI.value) return 'WH-SEMI'
   if (type === MaterialRootTypeEnum.FINISHED.value) return 'WH-FG'
   return undefined

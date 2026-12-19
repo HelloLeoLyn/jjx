@@ -22,7 +22,7 @@ import java.util.Map;
  * dev-20261216-008：调配保存自动扣原料。
  *
  * <p>口径（Owner 已定）：原料库存底层与库存模块同一套表和逻辑，入口在油墨管理；
- * 只用原料仓 WH-RAW、只操作 materialMeta=INK 的物料、按克（G）扣减；
+ * 只用油墨仓 WH-INK、只操作 materialMeta=INK 的物料、按克（G）扣减；
  * 原料入库仍走采购收货，油墨管理不做入库。</p>
  *
  * <p>扣减方式：生成来源为调配单的原料出库单，再调用现有
@@ -74,7 +74,7 @@ public class InkRawStockService {
     }
 
     /**
-     * 同一事务内：校验 WH-RAW 的 INK 原料可用量 → 生成来源为调配单的原料出库单 → 走现有出库确认扣减。
+     * 同一事务内：校验 WH-INK 的 INK 原料可用量 → 生成来源为调配单的原料出库单 → 走现有出库确认扣减。
      * 任一原料不足或扣减失败都抛异常，由调用方事务整单回滚；重试命中同一张已完成出库单时不重复扣减。
      */
     @Transactional(rollbackFor = Exception.class)
@@ -96,7 +96,7 @@ public class InkRawStockService {
             if (profile == null || !StatusEnum.NORMAL.getCode().equals(profile.status()))
                 throw new BusinessException("原料物料不存在或已停用，请重新选择");
             if (!"INK".equalsIgnoreCase(profile.materialMeta()))
-                throw new BusinessException("原料[" + profile.materialName() + "]不是油墨原料（materialMeta 须为 INK），不能从原料仓扣减");
+                throw new BusinessException("原料[" + profile.materialName() + "]不是油墨原料（materialMeta 须为 INK），不能从油墨仓扣减");
             requireGram(profile.unit(), "原料[" + profile.materialName() + "]");
         }
         var itemsById = query.inventoryItemsByMaterial(required.keySet());
@@ -119,13 +119,13 @@ public class InkRawStockService {
             if (item != null) {
                 BigDecimal elsewhere = outside.getOrDefault(item.inventoryItemId(), BigDecimal.ZERO);
                 if (elsewhere.signum() > 0) {
-                    throw new BusinessException("原料[" + profile.materialName() + "]在 WH-RAW 以外的仓库仍有可用库存 "
-                            + grams(elsewhere) + " g，调配单只从原料仓 WH-RAW 扣减，请先归集到 WH-RAW");
+                    throw new BusinessException("原料[" + profile.materialName() + "]在 WH-INK 以外的仓库仍有可用库存 "
+                            + grams(elsewhere) + " g，调配单只从油墨仓 WH-INK 扣减，请先归集到 WH-INK");
                 }
             }
             if (have.compareTo(need) < 0) {
                 shortages.add(profile.materialName() + "（" + profile.materialCode() + "）缺 " + grams(need.subtract(have))
-                        + " g（需 " + grams(need) + " g，WH-RAW 可用 " + grams(have) + " g）");
+                        + " g（需 " + grams(need) + " g，WH-INK 可用 " + grams(have) + " g）");
             }
         }
         if (!shortages.isEmpty())
@@ -169,7 +169,7 @@ public class InkRawStockService {
         if (!confirmed) throw new BusinessException("原料出库确认失败，调配单未保存");
         long warehouseId = query.rawWarehouseId();
         if (query.countTransactionsOutsideWarehouse(SOURCE_TYPE, outboundId, warehouseId) > 0)
-            throw new BusinessException("原料出库扣减超出原料仓 WH-RAW，调配单已回滚");
+            throw new BusinessException("原料出库扣减超出油墨仓 WH-INK，调配单已回滚");
     }
 
     /** 按物料汇总克数；同一原料出现多行时合并扣减，但明细行仍按原配方保留。 */

@@ -451,7 +451,7 @@
                     style="width: 100%"
                     @change="row.percentage = undefined" /></template
               ></el-table-column>
-              <el-table-column label="原料仓可用" width="230"
+              <el-table-column label="油墨仓可用" width="230"
                 ><template #default="{ row }">
                   <span v-if="!Number(row.materialId)" class="stock-muted">选择物料后查询</span>
                   <span
@@ -786,7 +786,7 @@ const currentStatusAlert = computed<{ type: 'error' | 'warning' | 'info'; title:
   }
 )
 const moreOpen = ref(false)
-/** 008：原料行在 WH-RAW 的可用量（按物料 ID 缓存；一次批量请求所有原料行，不逐行请求）。 */
+/** 008：原料行在 WH-INK 的可用量（按物料 ID 缓存；一次批量请求所有原料行，不逐行请求）。 */
 const rawStock = ref<Record<number, InkRawStock>>({})
 const stockError = ref('')
 let rawStockGeneration = 0
@@ -820,7 +820,7 @@ function shortageMessage(row: InkMaterialDraft) {
     return stock.message || `原料「${row.name}」单位${stock.unit || '空'}不支持按克（G）扣减`
   const available = Number(stock.available) || 0
   const weight = Number(row.weight) || 0
-  return `原料库存不足：${row.name || row.materialId} 缺 ${(weight - available).toFixed(3)} g（WH-RAW 可用 ${available.toFixed(3)} g）`
+  return `原料库存不足：${row.name || row.materialId} 缺 ${(weight - available).toFixed(3)} g（WH-INK 可用 ${available.toFixed(3)} g）`
 }
 const materialIdsKey = computed(() =>
   Array.from(
@@ -853,7 +853,7 @@ async function refreshRawStock() {
     for (const item of response.data || []) next[Number(item.materialId)] = item
     rawStock.value = next
   } catch {
-    // 查询失败不阻断保存：保存接口仍会按 WH-RAW 库存严格校验。
+    // 查询失败不阻断保存：保存接口仍会按 WH-INK 库存严格校验。
   }
 }
 watch(materialIdsKey, () => {
@@ -1681,7 +1681,7 @@ async function save() {
     return
   }
   stockError.value = ''
-  // 008：原料行已加载到 WH-RAW 可用量时先在前端拦缺料/非克单位；未加载时交给保存接口兜底校验。
+  // 008：原料行已加载到 WH-INK 可用量时先在前端拦缺料/非克单位；未加载时交给保存接口兜底校验。
   const shortageRow = value.materials.find((row) => Number(row.weight) > 0 && materialShort(row))
   if (shortageRow) {
     ElMessage.warning(shortageMessage(shortageRow))
@@ -1721,7 +1721,7 @@ async function save() {
     if (
       message &&
       (message.includes('库存不足') ||
-        message.includes('WH-RAW') ||
+        message.includes('WH-INK') ||
         message.includes('materialMeta') ||
         message.includes('仅支持按克'))
     ) {

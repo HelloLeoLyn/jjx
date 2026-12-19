@@ -169,14 +169,14 @@ public class InkBatchQuery {
         return found;
     }
 
-    // ===== dev-20261216-008：调配保存自动扣原料（仅 WH-RAW、materialMeta=INK、克） =====
+    // ===== dev-20261216-008：调配保存自动扣原料（仅 WH-INK、materialMeta=INK、克） =====
     /** 写/读共用的原料档案快照；单表查 inventory_material。 */
     public record RawMaterial(long materialId,String materialCode,String materialName,String unit,String materialMeta,Integer status) {}
     /** 物料对应的统一库存物品身份；单表查 inventory_item。 */
     public record RawInventoryItem(long inventoryItemId,String unit) {}
     /** 调配单已生成的原料出库单；单表查 inventory_outbound_order。 */
     public record RawOutbound(long outboundId,String outboundNo,Integer orderStatus) {}
-    /** 调配表单原料行可用量（WH-RAW，单位随物料）；单表 + 批量 IN 组装。 */
+    /** 调配表单原料行可用量（WH-INK，单位随物料）；单表 + 批量 IN 组装。 */
     public record RawStock(long materialId,String materialCode,String materialName,String unit,
                            java.math.BigDecimal available,boolean supported,String message) {}
 
@@ -190,10 +190,10 @@ public class InkBatchQuery {
         return found;
     }
 
-    /** 原料仓 WH-RAW 是调配扣料的唯一仓库；缺失或未启用时给出可操作提示。 */
+    /** 油墨仓 WH-INK 是调配扣料的唯一仓库；缺失或未启用时给出可操作提示。 */
     public long rawWarehouseId() {
-        var ids=jdbc.queryForList("SELECT warehouse_id FROM inventory_warehouse WHERE warehouse_code='WH-RAW' AND status=1",Long.class);
-        if(ids.size()!=1) throw new BusinessException("请先启用唯一的原料仓 WH-RAW");
+        var ids=jdbc.queryForList("SELECT warehouse_id FROM inventory_warehouse WHERE warehouse_code='WH-INK' AND status=1",Long.class);
+        if(ids.size()!=1) throw new BusinessException("请先启用唯一的油墨仓 WH-INK");
         return ids.getFirst();
     }
 
@@ -218,7 +218,7 @@ public class InkBatchQuery {
         return found;
     }
 
-    /** 写模型校验用：同一库存物品在 WH-RAW 以外是否还有可用库存；有则不能保证扣减只落在原料仓。 */
+    /** 写模型校验用：同一库存物品在 WH-INK 以外是否还有可用库存；有则不能保证扣减只落在油墨仓。 */
     public Map<Long,java.math.BigDecimal> availableOutsideWarehouse(Long warehouseId,Collection<Long> itemIds) {
         var keys=new LinkedHashSet<>(itemIds);
         if(warehouseId==null||keys.isEmpty()) return Map.of();
@@ -238,7 +238,7 @@ public class InkBatchQuery {
         return rows.isEmpty()?null:rows.getFirst();
     }
 
-    /** 扣减落库后复核：任何一条原料流水落到 WH-RAW 之外都视为越界（整单回滚）。 */
+    /** 扣减落库后复核：任何一条原料流水落到 WH-INK 之外都视为越界（整单回滚）。 */
     public int countTransactionsOutsideWarehouse(String sourceType,long sourceId,long warehouseId) {
         Integer count=jdbc.queryForObject("SELECT COUNT(*) FROM inventory_transaction WHERE source_type=? AND source_id=? AND warehouse_id<>?",
             Integer.class,sourceType,sourceId,warehouseId);

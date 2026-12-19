@@ -36,7 +36,7 @@ public interface InventoryWarehouseMapper extends BaseMapper<InventoryWarehouse>
     @Select("SELECT COUNT(*) FROM inventory_warehouse WHERE warehouse_code = #{warehouseCode}")
     int countByCode(@Param("warehouseCode") String warehouseCode);
 
-    /** 按仓库编码取仓库ID（油墨原料范围固定解析 WH-RAW，不信任前端传入的 warehouseId）。 */
+    /** 按仓库编码取仓库ID（油墨原料范围固定解析 WH-INK，不信任前端传入的 warehouseId）。 */
     @Select("SELECT warehouse_id FROM inventory_warehouse WHERE warehouse_code = #{warehouseCode} ORDER BY warehouse_id LIMIT 1")
     Long selectWarehouseIdByCode(@Param("warehouseCode") String warehouseCode);
 

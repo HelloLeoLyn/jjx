@@ -41,7 +41,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 真实 MySQL 独立临时测试库（用完即删）：验证油墨范围过滤只返回 materialMeta=INK 的物料/库存与 WH-RAW 仓库，
+ * 真实 MySQL 独立临时测试库（用完即删）：验证油墨范围过滤只返回 materialMeta=INK 的物料/库存与 WH-INK 仓库，
  * 且库存入口（默认范围）查询结果不受影响；不迁移目标库、不改持久业务行、不启动服务。
  * 说明：库存即时查询同一条 SQL 会重复引用 inventory_stock_item / inventory_material，MySQL 禁止同一查询
  * 重复引用会话临时表；故使用唯一命名的临时测试库 + 同结构表，测试结束 DROP DATABASE，隔离效果等同临时表。
@@ -84,7 +84,7 @@ class InkRawScopeMysqlTest {
         jdbc.update("INSERT INTO inventory_stock_item(item_id,inventory_item_id,warehouse_id,status,quantity,reserved_quantity,unit_cost,last_inbound_time,create_time,material_code,material_name,batch_no) "
                 + "VALUES (901,901,2,1,5,0,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'SK-PET-RAW','PET原料','B901'),"
                 + "(902,901,1,1,7,0,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'SK-PET-RAW','PET原料','B902'),"
-                + "(903,902,2,1,3,0,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'SK-INK-RAW','油墨原料A','B903')");
+                + "(903,902,3,1,3,0,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'SK-INK-RAW','油墨原料A','B903')");
 
         MybatisConfiguration config = new MybatisConfiguration();
         config.setMapUnderscoreToCamelCase(true);
@@ -109,7 +109,7 @@ class InkRawScopeMysqlTest {
         stockService = new InventoryStockQueryService(session.getMapper(InventoryStockReadMapper.class), materialService);
 
         InventoryWarehouseMapper warehouses = mock(InventoryWarehouseMapper.class);
-        when(warehouses.selectWarehouseIdByCode("WH-RAW")).thenReturn(2L);
+        when(warehouses.selectWarehouseIdByCode("WH-INK")).thenReturn(3L);
         scopeService = new InventoryScopeService(warehouses, materialMapper, mock(InventoryItemMapper.class));
     }
 
@@ -151,7 +151,7 @@ class InkRawScopeMysqlTest {
         StockQueryDTO inkQuery = new StockQueryDTO();
         inkQuery.setPageNum(1);
         inkQuery.setPageSize(10);
-        inkQuery.setWarehouseId(1L); // 前端篡改仓库：服务端范围策略必须覆盖为 WH-RAW
+        inkQuery.setWarehouseId(1L); // 前端篡改仓库：服务端范围策略必须覆盖为 WH-INK
         inkQuery.setMaterialMeta("PET");
         inkQuery.setItemType("PRODUCT");
         scopeService.apply(inkQuery, InventoryScope.INK);
@@ -170,6 +170,6 @@ class InkRawScopeMysqlTest {
         StockQueryDTO inventoryQuery = new StockQueryDTO();
         inventoryQuery.setPageNum(1);
         inventoryQuery.setPageSize(10);
-        assertEquals(2, stockService.page(inventoryQuery).getTotal(), "库存入口默认查询不加 INK/WH-RAW 过滤");
+        assertEquals(2, stockService.page(inventoryQuery).getTotal(), "库存入口默认查询不加 INK/WH-INK 过滤");
     }
 }

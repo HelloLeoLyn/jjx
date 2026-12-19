@@ -1,4 +1,4 @@
-/** 库存页面复用范围：INVENTORY=库存管理原入口（默认，无额外过滤）；INK=油墨原料入口（服务端强制 INK+WH-RAW）。 */
+/** 库存页面复用范围：INVENTORY=库存管理原入口（默认，无额外过滤）；INK=油墨原料入口（服务端强制 INK+WH-INK）。 */
 export type InventoryPageScope = 'INK' | 'INVENTORY'
 
 export function isInkPageScope(scope?: string): boolean {

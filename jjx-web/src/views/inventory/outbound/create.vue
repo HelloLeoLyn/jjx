@@ -451,7 +451,7 @@ const loadWarehouses = async () => {
   try {
     const res = await warehouseApi.list({ current: 1, pageSize: 100 })
     warehouseList.value = isInk.value
-      ? (res.data?.records || []).filter((warehouse: InventoryWarehouse) => warehouse.warehouseCode === 'WH-RAW')
+      ? (res.data?.records || []).filter((warehouse: InventoryWarehouse) => warehouse.warehouseCode === 'WH-INK')
       : (res.data?.records || [])
     if (isInk.value && warehouseList.value.length) {
       formData.warehouseId = String(warehouseList.value[0].warehouseId)

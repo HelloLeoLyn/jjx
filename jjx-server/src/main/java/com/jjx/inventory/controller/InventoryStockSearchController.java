@@ -31,7 +31,7 @@ public class InventoryStockSearchController {
         InventoryScope scope = InventoryScopeContext.current();
         var options = warehouses.getOptions();
         if (scope.isInk()) {
-            options = options.stream().filter(w -> "WH-RAW".equals(w.getWarehouseCode())).toList();
+            options = options.stream().filter(w -> "WH-INK".equals(w.getWarehouseCode())).toList();
         }
         return Result.success(options.stream().map(w->new Option(w.getWarehouseId(),w.getWarehouseName())).toList());
     }
@@ -41,7 +41,7 @@ public class InventoryStockSearchController {
     public Result<List<Option>> locations(@RequestParam Long warehouseId) {
         InventoryScope scope = InventoryScopeContext.current();
         if (scope.isInk() && !scopeService.inkWarehouseId().equals(warehouseId)) {
-            throw new com.jjx.common.exception.BusinessException("油墨原料库位只能查询 WH-RAW 原料仓");
+            throw new com.jjx.common.exception.BusinessException("油墨原料库位只能查询 WH-INK 油墨仓");
         }
         var rows=locations.getByWarehouseId(warehouseId);
         var parentIds=rows.stream().map(com.jjx.inventory.domain.InventoryStorageLocation::getParentId).filter(Objects::nonNull).collect(java.util.stream.Collectors.toSet());

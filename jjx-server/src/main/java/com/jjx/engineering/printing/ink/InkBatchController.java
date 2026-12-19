@@ -29,7 +29,7 @@ public class InkBatchController {
     public Result<List<String>> recentLocations(@RequestParam(defaultValue="20") int limit) {
         return Result.success(query.recentLocations(limit));
     }
-    /** 008：调配表单原料行查 WH-RAW 可用量；一次批量查询，避免逐行请求。 */
+    /** 008：调配表单原料行查 WH-INK 可用量；一次批量查询，避免逐行请求。 */
     @GetMapping("/raw-stock") @SaCheckPermission("ink:view")
     public Result<List<InkBatchQuery.RawStock>> rawStock(@RequestParam(required=false) String materialIds) {
         var ids=new java.util.LinkedHashSet<Long>();

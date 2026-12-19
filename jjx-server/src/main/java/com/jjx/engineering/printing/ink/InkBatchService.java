@@ -27,7 +27,7 @@ public class InkBatchService {
     private final ObjectMapper json;
     private final RedisSequenceService sequences;
     private final InkLedgerService ledger;
-    /** dev-20261216-008：调配保存自动扣原料（WH-RAW / INK / 克）；同一事务内生成原料出库单并走出库确认。 */
+    /** dev-20261216-008：调配保存自动扣原料（WH-INK / INK / 克）；同一事务内生成原料出库单并走出库确认。 */
     private final InkRawStockService rawStock;
     /** dev-20261216-023：撤销/报废时释放该批次未领用的 PLANNED 分配；直连需求仓库避免与 InkDemandService 循环依赖。 */
     @Autowired

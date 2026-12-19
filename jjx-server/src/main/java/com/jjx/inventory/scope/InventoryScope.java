@@ -5,15 +5,15 @@ package com.jjx.inventory.scope;
  *
  * <p>油墨范围不是新的库存账本：仍复用 inventory_material / inventory_stock /
  * inventory_stock_item / inventory_transaction 等同一套表与库存扣减入口，
- * 只在入口层强制 materialMeta=INK 且仓库=WH-RAW，并按 ink:* 权限判定。
+ * 只在入口层强制 materialMeta=INK 且仓库=WH-INK，并按 ink:* 权限判定。
  */
 public enum InventoryScope {
 
     /** 库存管理原入口：不加任何过滤，按 inventory:* 权限判定。 */
     INVENTORY(false, null, null),
 
-    /** 油墨原料入口：强制 materialMeta=INK、仓库 WH-RAW，按 ink:view / ink:issue 判定。 */
-    INK(true, "INK", "WH-RAW");
+    /** 油墨原料入口：强制 materialMeta=INK、仓库 WH-INK，按 ink:view / ink:issue 判定。 */
+    INK(true, "INK", "WH-INK");
 
     private final boolean ink;
     private final String materialMeta;

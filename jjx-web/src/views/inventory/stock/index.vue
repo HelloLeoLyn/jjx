@@ -295,7 +295,7 @@ const summaryData = ref<StockSummaryVO>({
 })
 const quantitySummary = computed(() => Object.entries(summaryData.value.quantityByUnit || {}))
 const scopeText = computed(() => {
-  if (isInk.value) return 'WH-RAW 原料仓 / 仅油墨原料（materialMeta=INK）'
+  if (isInk.value) return 'WH-INK 油墨仓 / 仅油墨原料（materialMeta=INK）'
   return `${appliedQuery.value.warehouseId ? '所选仓库' : '全部仓库'}${appliedQuery.value.locationId ? ' / 所选库位' : ''}`
 })
 const alertInfo = ref({

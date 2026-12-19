@@ -159,7 +159,7 @@ public class MaterialMasterController extends BaseController {
         if (Boolean.TRUE.equals(dto.getInkQuickCreate()) && !InventoryScopeContext.current().isInk())
             throw new BusinessException("油墨快速建档必须通过油墨原料范围访问");
         if (InventoryScopeContext.current().isInk()) {
-            // 油墨侧原料档案只能新建 INK 物料，固定 WH-RAW 原料仓，未指定单位时默认克（G）。
+            // 油墨侧原料档案只能新建 INK 物料，固定 WH-INK 油墨仓，未指定单位时默认克（G）。
             dto.setMaterialMeta("INK");
             dto.setDefaultWarehouseId(scopeService.inkWarehouseId());
             if ((dto.getUnit() == null || dto.getUnit().isBlank()) && dto.getMeasurementPolicy() == null) {

@@ -53,10 +53,10 @@ class InkRawStockServiceTest {
         }
         when(query.rawMaterials(anyCollection())).thenReturn(materials);
         when(query.inventoryItemsByMaterial(anyCollection())).thenReturn(items);
-        when(query.rawWarehouseId()).thenReturn(2L);
-        when(query.availableByInventoryItem(eq(2L),anyCollection()))
+        when(query.rawWarehouseId()).thenReturn(3L);
+        when(query.availableByInventoryItem(eq(3L),anyCollection()))
             .thenReturn(Map.of(expected[0].materialId()*10,new BigDecimal(available)));
-        when(query.availableOutsideWarehouse(eq(2L),anyCollection())).thenReturn(Map.of());
+        when(query.availableOutsideWarehouse(eq(3L),anyCollection())).thenReturn(Map.of());
     }
     InkBatchQuery.RawMaterial ink(long id,String code,String name,String unit,String meta) {
         return new InkBatchQuery.RawMaterial(id,code,name,unit,meta,1);
@@ -64,7 +64,7 @@ class InkRawStockServiceTest {
     void outboundCreated() {
         when(outbound.create(anyMap())).thenReturn(100L);
         when(outbound.confirm(eq(100L),eq(1L),eq("tester"))).thenReturn(true);
-        when(query.countTransactionsOutsideWarehouse("ink_batch",100L,2L)).thenReturn(0);
+        when(query.countTransactionsOutsideWarehouse("ink_batch",100L,3L)).thenReturn(0);
     }
 
     @Test void shortageFailsWholeBatchWithMaterialNameAndShortfall() {
@@ -86,7 +86,7 @@ class InkRawStockServiceTest {
         assertEquals(5L,params.get("sourceId"));
         assertEquals("INK-2612-0001",params.get("sourceNo"));
         assertEquals("ink_raw",params.get("outboundType"));
-        assertEquals(2L,params.get("warehouseId"));
+        assertEquals(3L,params.get("warehouseId"));
         var items=(List<?>)params.get("items");
         assertEquals(1,items.size());
         var item=(Map<?,?>)items.getFirst();
@@ -94,7 +94,7 @@ class InkRawStockServiceTest {
         assertEquals("G",item.get("unit"));
         assertEquals(0,new BigDecimal("3").compareTo((BigDecimal)item.get("quantity")));
         verify(outbound).confirm(100L,1L,"tester");
-        verify(query).countTransactionsOutsideWarehouse("ink_batch",100L,2L);
+        verify(query).countTransactionsOutsideWarehouse("ink_batch",100L,3L);
     }
 
     @Test void completedOutboundIsIdempotentAndNeverDeductsTwice() {
@@ -108,8 +108,8 @@ class InkRawStockServiceTest {
         when(query.findRawOutbound("ink_batch",5L))
             .thenReturn(new InkBatchQuery.RawOutbound(100L,"OUT-1",InventoryOrderStatusEnum.PENDING.getValue()));
         when(outbound.confirm(eq(100L),eq(1L),eq("tester"))).thenReturn(true);
-        when(query.rawWarehouseId()).thenReturn(2L);
-        when(query.countTransactionsOutsideWarehouse("ink_batch",100L,2L)).thenReturn(0);
+        when(query.rawWarehouseId()).thenReturn(3L);
+        when(query.countTransactionsOutsideWarehouse("ink_batch",100L,3L)).thenReturn(0);
         service.deduct(5L,"INK-2612-0001",recipe("11","3"));
         verify(outbound,never()).create(any());
         verify(outbound).confirm(100L,1L,"tester");
@@ -127,11 +127,11 @@ class InkRawStockServiceTest {
         verifyNoInteractions(outbound);
     }
 
-    @Test void stockInOtherWarehousesIsRejectedToKeepWhrawOnly() {
+    @Test void stockInOtherWarehousesIsRejectedToKeepWhinkOnly() {
         stock("10","G",ink(11,"INK-001","红墨","G","INK"));
-        when(query.availableOutsideWarehouse(eq(2L),anyCollection())).thenReturn(Map.of(110L,new BigDecimal("2")));
+        when(query.availableOutsideWarehouse(eq(3L),anyCollection())).thenReturn(Map.of(110L,new BigDecimal("2")));
         var error=assertThrows(BusinessException.class,()->service.deduct(5L,"INK-2612-0001",recipe("11","3")));
-        assertTrue(error.getMessage().contains("WH-RAW 以外"));
+        assertTrue(error.getMessage().contains("WH-INK 以外"));
         verifyNoInteractions(outbound);
     }
 

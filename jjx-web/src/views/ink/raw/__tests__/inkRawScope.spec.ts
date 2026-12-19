@@ -193,7 +193,7 @@ describe('油墨原料入口复用库存页面（scope 过滤与按钮权限）'
     expect(wrapper.text()).not.toContain('油墨原料档案')
   })
 
-  it('油墨原料库存传 scope=INK 且只走 WH-RAW，库存调整入口在油墨范围关闭', async () => {
+  it('油墨原料库存传 scope=INK 且只走 WH-INK，库存调整入口在油墨范围关闭', async () => {
     mocks.permissions = ['ink:view', 'ink:issue']
     mocks.stockList.mockResolvedValue({ data: { records: [], total: 0 } })
     mocks.stockSummary.mockResolvedValue({
@@ -235,7 +235,7 @@ describe('油墨原料入口复用库存页面（scope 过滤与按钮权限）'
     await flushPromises()
 
     expect(mocks.stocktakeList.mock.calls[0][1]).toBe('INK')
-    expect(mocks.stocktakeList.mock.calls[0][0]).toMatchObject({ warehouseId: '2' })
+    expect(mocks.stocktakeList.mock.calls[0][0]).toMatchObject({ warehouseId: '3' })
     expect((wrapper.vm as any).canIssue).toBe(true)
     expect((wrapper.vm as any).confirmPerms).toEqual(['ink:issue'])
     expect(wrapper.text()).toContain('油墨原料盘点')

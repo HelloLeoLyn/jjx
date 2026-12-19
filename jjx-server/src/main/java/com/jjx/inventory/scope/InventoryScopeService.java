@@ -36,7 +36,7 @@ import java.util.stream.Collectors;
  * 库存范围策略唯一入口：范围解析、权限判定、范围过滤参数、油墨范围业务校验。
  *
  * <p>关键约束：
- * 1) scope 非法值直接拒绝；scope=INK 时服务端强制 materialMeta=INK、warehouse=WH-RAW，
+ * 1) scope 非法值直接拒绝；scope=INK 时服务端强制 materialMeta=INK、warehouse=WH-INK，
  *    不信任前端传来的 materialMeta / warehouseId / 过滤条件；
  * 2) scope 为空时先按库存权限判定，库存权限不足但持有 ink 权限时才落到油墨范围（兼容旧调用方，
  *    同时避免仅持 ink:* 的管理员绕过过滤读取全量库存）；
@@ -47,7 +47,7 @@ import java.util.stream.Collectors;
 public class InventoryScopeService {
 
     public static final String INK_MATERIAL_META = "INK";
-    public static final String INK_WAREHOUSE_CODE = "WH-RAW";
+    public static final String INK_WAREHOUSE_CODE = "WH-INK";
     public static final String INK_VIEW = "ink:view";
     public static final String INK_EDIT = "ink:edit";
     public static final String INK_ISSUE = "ink:issue";
@@ -136,11 +136,11 @@ public class InventoryScopeService {
         return new BusinessException(BusinessExceptionEnum.NO_PERMISSION, message);
     }
 
-    /** 油墨原料仓 WH-RAW 的仓库 ID；缺失时明确报错，不回退到任何其它仓库。 */
+    /** 油墨仓 WH-INK 的仓库 ID；缺失时明确报错，不回退到任何其它仓库。 */
     public Long inkWarehouseId() {
         Long id = warehouseMapper.selectWarehouseIdByCode(INK_WAREHOUSE_CODE);
         if (id == null) {
-            throw new BusinessException("油墨原料仓 " + INK_WAREHOUSE_CODE + " 不存在，不能使用油墨原料范围");
+            throw new BusinessException("油墨仓 " + INK_WAREHOUSE_CODE + " 不存在，不能使用油墨原料范围");
         }
         return id;
     }
@@ -154,7 +154,7 @@ public class InventoryScopeService {
         }
     }
 
-    /** 库存查询：油墨范围强制 materialMeta=INK、warehouseId=WH-RAW、itemType=MATERIAL。 */
+    /** 库存查询：油墨范围强制 materialMeta=INK、warehouseId=WH-INK、itemType=MATERIAL。 */
     public void apply(StockQueryDTO query, InventoryScope scope) {
         if (!scope.isInk()) {
             return;
@@ -164,7 +164,7 @@ public class InventoryScopeService {
         query.setItemType(InventoryItemTypeEnum.MATERIAL.getCode());
     }
 
-    /** 收发明细：油墨范围强制 warehouseId=WH-RAW 且 materialMeta=INK。 */
+    /** 收发明细：油墨范围强制 warehouseId=WH-INK 且 materialMeta=INK。 */
     public void apply(TransactionQueryDTO query, InventoryScope scope) {
         if (scope.isInk()) {
             query.setWarehouseId(inkWarehouseId());
@@ -175,7 +175,7 @@ public class InventoryScopeService {
         }
     }
 
-    /** 出库列表：油墨范围强制 warehouseId=WH-RAW 且只保留明细全为 INK 的单据。 */
+    /** 出库列表：油墨范围强制 warehouseId=WH-INK 且只保留明细全为 INK 的单据。 */
     public void apply(OutboundQueryDTO query, InventoryScope scope) {
         if (scope.isInk()) {
             query.setWarehouseId(inkWarehouseId());
@@ -185,7 +185,7 @@ public class InventoryScopeService {
         }
     }
 
-    /** 盘点列表：油墨范围强制 warehouseId=WH-RAW 且只保留明细全为 INK 的单据。 */
+    /** 盘点列表：油墨范围强制 warehouseId=WH-INK 且只保留明细全为 INK 的单据。 */
     public void apply(StocktakeQueryDTO query, InventoryScope scope) {
         if (scope.isInk()) {
             query.setWarehouseId(inkWarehouseId());
@@ -261,7 +261,7 @@ public class InventoryScopeService {
 
     // ==================== 出库/盘点范围校验 ====================
 
-    /** 校验油墨原料出库参数：仓库必须 WH-RAW，明细物料必须 INK。 */
+    /** 校验油墨原料出库参数：仓库必须 WH-INK，明细物料必须 INK。 */
     public void validateInkOutboundPayload(Map<String, Object> params, boolean requireWarehouse) {
         if (params == null) {
             throw new BusinessException("出库参数不能为空");
@@ -273,7 +273,7 @@ public class InventoryScopeService {
                 throw new BusinessException("请选择出库仓库");
             }
         } else if (!inkWarehouseId.equals(parseLong(warehouseValue, "warehouseId"))) {
-            throw new BusinessException("油墨原料出库只能使用 " + INK_WAREHOUSE_CODE + " 原料仓");
+            throw new BusinessException("油墨原料出库只能使用 " + INK_WAREHOUSE_CODE + " 油墨仓");
         }
         Object itemsValue = params.get("items");
         if (itemsValue instanceof Collection<?> items) {
@@ -302,13 +302,13 @@ public class InventoryScopeService {
         }
     }
 
-    /** 校验已存在出库单属于油墨原料范围（WH-RAW，且所有明细物料为 INK）。 */
+    /** 校验已存在出库单属于油墨原料范围（WH-INK，且所有明细物料为 INK）。 */
     public void requireInkOutbound(OutboundVO detail) {
         if (detail == null) {
             throw new BusinessException("出库单不存在");
         }
         if (!Objects.equals(detail.getWarehouseId(), inkWarehouseId())) {
-            throw new BusinessException("该出库单不在 " + INK_WAREHOUSE_CODE + " 原料仓范围，不能通过油墨原料入口操作");
+            throw new BusinessException("该出库单不在 " + INK_WAREHOUSE_CODE + " 油墨仓范围，不能通过油墨原料入口操作");
         }
         List<OutboundItemVO> items = detail.getItems();
         if (items != null) {
@@ -327,7 +327,7 @@ public class InventoryScopeService {
 
     /**
      * 校验并补齐油墨原料盘点创建参数：
-     * - 仓库缺失补 WH-RAW，传其它仓库直接拒绝；
+     * - 仓库缺失补 WH-INK，传其它仓库直接拒绝；
      * - 指定物料必须全部 INK；未指定/全盘时只预载启用的 INK 物料。
      */
     public void validateInkStocktakeCreate(Map<String, Object> params) {
@@ -339,7 +339,7 @@ public class InventoryScopeService {
         if (warehouseValue == null || String.valueOf(warehouseValue).isBlank()) {
             params.put("warehouseId", inkWarehouseId);
         } else if (!inkWarehouseId.equals(parseLong(warehouseValue, "warehouseId"))) {
-            throw new BusinessException("油墨原料盘点只能使用 " + INK_WAREHOUSE_CODE + " 原料仓");
+            throw new BusinessException("油墨原料盘点只能使用 " + INK_WAREHOUSE_CODE + " 油墨仓");
         }
         Object materialIdsValue = params.get("materialIds");
         String materialIdsText = materialIdsValue == null ? "" : String.valueOf(materialIdsValue).trim();
@@ -358,13 +358,13 @@ public class InventoryScopeService {
         params.put("materialIds", inkIds.stream().map(String::valueOf).collect(Collectors.joining(",")));
     }
 
-    /** 校验盘点单属于油墨原料范围（WH-RAW，且明细物料为 INK）。 */
+    /** 校验盘点单属于油墨原料范围（WH-INK，且明细物料为 INK）。 */
     public void requireInkStocktake(StocktakeVO detail) {
         if (detail == null) {
             throw new BusinessException("盘点单不存在");
         }
         if (!Objects.equals(detail.getWarehouseId(), inkWarehouseId())) {
-            throw new BusinessException("该盘点单不在 " + INK_WAREHOUSE_CODE + " 原料仓范围，不能通过油墨原料入口操作");
+            throw new BusinessException("该盘点单不在 " + INK_WAREHOUSE_CODE + " 油墨仓范围，不能通过油墨原料入口操作");
         }
         List<StocktakeItemVO> items = detail.getItems();
         if (items != null) {

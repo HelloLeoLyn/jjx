@@ -36,7 +36,7 @@ interface Props {
   warehouseId?: string | number | null
   placeholder?: string
   disabled?: boolean
-  /** 可选范围：INK=油墨原料（服务端强制 INK+WH-RAW），默认不传保持库存物品选择器原行为。 */
+  /** 可选范围：INK=油墨原料（服务端强制 INK+WH-INK），默认不传保持库存物品选择器原行为。 */
   scope?: 'INK' | 'INVENTORY'
 }
 

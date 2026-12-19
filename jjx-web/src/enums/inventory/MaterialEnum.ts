@@ -7,6 +7,7 @@ export const MaterialRootTypeEnum = createNamedEnum(
     RAW: { value: 'R', label: '原材料', tagProps: { type: 'danger' } },
     SEMI: { value: 'S', label: '半成品', tagProps: { type: 'warning' } },
     FINISHED: { value: 'F', label: '成品', tagProps: { type: 'success' } },
+    INK: { value: 'I', label: '油墨', tagProps: { type: 'primary' } },
   },
   { type: 'info' }
 )
