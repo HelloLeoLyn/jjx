@@ -28,9 +28,17 @@ export const materialCategoryApi = {
     return request.get<R<MaterialCategoryFormData>>(`/inventory/material-category/${categoryId}`)
   },
 
-  // 新增材料分类
+  // 新增材料分类：只提交新增 DTO 认可的字段，分类层级由后端按 parentId 计算。
   add(data: MaterialCategoryFormData) {
-    return request.post<R<boolean>>('/inventory/material-category', data)
+    return request.post<R<boolean>>('/inventory/material-category', {
+      parentId: data.parentId,
+      categoryCode: data.categoryCode,
+      categoryName: data.categoryName,
+      modelPrefix: data.modelPrefix,
+      sortOrder: data.sortOrder,
+      status: data.status,
+      remark: data.remark,
+    })
   },
 
   // 修改材料分类
