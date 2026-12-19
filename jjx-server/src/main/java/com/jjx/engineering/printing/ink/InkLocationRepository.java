@@ -2,6 +2,7 @@ package com.jjx.engineering.printing.ink;
 
 import com.jjx.common.exception.BusinessException;
 import com.jjx.inventory.enums.StorageLocationStatusEnum;
+import com.jjx.inventory.location.LocationHierarchyPolicy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -30,7 +31,8 @@ public class InkLocationRepository {
         var rows=jdbc.query(sql,(rs,n)->new Place(rs.getLong(1),rs.getLong(2),rs.getString(3),rs.getString(4),rs.getString(5),rs.getObject(6,Long.class)),arg);
         require(rows.size()==1,message);return rows.getFirst();
     }
-    public Place lock(String code,boolean enabled) {return lockById(known(code).id(),enabled,true);}
+    /** 调配保存/占用校验用：WH-INK 启用末级即可，不要求已登记 ink_location。 */
+    public Place lock(String code,boolean enabled) {return lockById(known(code).id(),enabled,false);}
     /** 按 location_id 校验 WH-INK、层级启用、已登记（可选）与末级，并锁层级及扩展行。 */
     public Place lockById(long locationId,boolean enabled,boolean requireRegistered) {
         long warehouse=warehouse(false);Place place=load(locationId);
@@ -45,12 +47,22 @@ public class InkLocationRepository {
             Object parent=rows.getFirst().get("parent_id");
             node=parent==null?null:load(((Number)parent).longValue());
         }
-        if(requireRegistered) require(!jdbc.queryForList("SELECT location_id FROM ink_location WHERE location_id=? FOR UPDATE",place.id()).isEmpty(),"位置尚未登记为油墨罐位");
+        // 已登记扩展行始终按ID顺序加锁（即使不要求已登记）；未登记位置由调用方 ensureRegistered 补登记。
+        var extension=jdbc.queryForList("SELECT location_id FROM ink_location WHERE location_id=? FOR UPDATE",place.id());
+        if(requireRegistered) require(!extension.isEmpty(),"位置尚未登记为油墨罐位");
         require(jdbc.queryForList("SELECT location_id FROM inventory_storage_location WHERE parent_id=?",place.id()).isEmpty(),"请选择末级油墨位置");
         return place;
     }
     public void register(long id,String area) {
         jdbc.update("INSERT INTO ink_location(location_id,area,capacity) VALUES(?,?,99) ON DUPLICATE KEY UPDATE area=VALUES(area)",id,area);
+    }
+    /** 首次作为调配位置使用时补登记油墨扩展（区域按标准名称推导，容量99）；已有记录保持原值。 */
+    public void ensureRegistered(Place place) {
+        var rows=jdbc.queryForList("SELECT location_id FROM ink_location WHERE location_id=? FOR UPDATE",place.id());
+        if(!rows.isEmpty()) return;
+        var segments=LocationHierarchyPolicy.nameSegments(place.name());
+        String area=segments==null?"未分区":segments.area()+"区";
+        jdbc.update("INSERT INTO ink_location(location_id,area,capacity) VALUES(?,?,99) ON DUPLICATE KEY UPDATE location_id=location_id",place.id(),area);
     }
     public String area(long id) {
         var rows=jdbc.queryForList("SELECT area FROM ink_location WHERE location_id=?",String.class,id);

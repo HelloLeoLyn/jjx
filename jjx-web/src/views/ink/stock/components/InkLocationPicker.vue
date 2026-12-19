@@ -30,11 +30,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import LocationLeafSelect from '@/components/inventory/LocationLeafSelect.vue'
-import { inkLocationApi, type InkLocation } from '@/api/engineering/inkLocation'
-import type { LocationLeafOption } from '@/types/inventory/location'
-// 基于公共叶子库位选择器：锁定 WH-INK、已登记油墨位；打开即加载首页 10 条，
-// 下拉分页加载后续页（服务端 offset），输入关键字防抖远程搜索并重置首页，清空关键字回首页；
-// 服务端 availableOnly + enabled/free 过滤；选定库位后只查询该位置已占/空闲小格号。
+import { inkLocationApi } from '@/api/engineering/inkLocation'
+// 基于公共叶子库位选择器：锁定 WH-INK 启用末级库位（不要求先登记 ink_location）；
+// 打开即加载首页 10 条，下拉分页加载后续页（服务端 offset），输入关键字防抖远程搜索并重置首页，
+// 清空关键字回首页；选定库位后只查询该位置已占/空闲小格号。
 defineOptions({ name: 'InkLocationPicker' })
 const props = withDefaults(
   defineProps<{
@@ -88,33 +87,22 @@ onMounted(async () => {
   }
 })
 
-function toLeaf(item: Pick<InkLocation, 'locationId' | 'code' | 'name' | 'status'>): LocationLeafOption {
-  return {
-    locationId: item.locationId,
-    locationCode: item.code,
-    locationName: item.name,
-    status: item.status,
-  }
-}
-
 async function fetchLeaves(_warehouseId: number, keyword: string, limit: number, offset = 0) {
   const text = (keyword || '').trim()
   const size = Math.max(1, Math.min(20, Number(limit) || 10))
   const start = Math.max(0, Number(offset) || 0)
-  const response = await inkLocationApi.list({
+  const response = await inkLocationApi.leaves({
     keyword: text || undefined,
-    availableOnly: true,
     limit: size,
     offset: start,
   })
-  const records = (response.data?.records || []).filter((item) => item.enabled && item.free)
+  const records = response.data?.records || []
   const total = Number(response.data?.total) || 0
-  return { ...response, data: records.map(toLeaf), total }
+  return { ...response, data: records, total }
 }
 
 async function loadLocation(locationId: number) {
-  const response = await inkLocationApi.detail(locationId)
-  return { ...response, data: response.data ? toLeaf(response.data) : undefined }
+  return inkLocationApi.leaf(locationId)
 }
 
 async function loadSlots(value: string | number | null | undefined) {

@@ -69,18 +69,21 @@ public class InkBatchRepository {
             InkBatchStatus.AVAILABLE.name(), slotNo, location.id(), location.code(), excludeBatchId).isEmpty();
     }
 
-    /** 保存/更新统一解析位置：locationId 为权威；旧调用方只传 tankNo 时按编码解析后仍写 location_id。 */
+    /** 保存/更新统一解析位置：locationId 为权威；WH-INK 启用末级即可（不要求已登记油墨位），首次使用自动补登记扩展。 */
     public InkLocationRepository.Place requireLocation(ObjectNode value, boolean enabled) {
         var locations=new InkLocationRepository(jdbc);
         if(value.hasNonNull("locationId")) {
             long id=value.path("locationId").asLong();
             if(id<=0) throw new BusinessException("油墨位置无效");
-            var place=locations.lockById(id,enabled,true);
+            var place=locations.lockById(id,enabled,false);
             String tankNo=value.path("tankNo").asText("").trim();
             if(!tankNo.isEmpty() && !tankNo.equals(place.code())) throw new BusinessException("油墨位置与库位ID不一致");
+            locations.ensureRegistered(place);
             return place;
         }
-        return locations.lock(value.path("tankNo").asText(),enabled);
+        var place=locations.lock(value.path("tankNo").asText(),enabled);
+        locations.ensureRegistered(place);
+        return place;
     }
 
     public long create(ObjectNode value, String actor) {

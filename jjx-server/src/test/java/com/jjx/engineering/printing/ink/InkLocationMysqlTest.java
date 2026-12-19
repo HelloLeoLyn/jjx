@@ -34,6 +34,12 @@ class InkLocationMysqlTest {
     }
     /** 007起建批会写IN流水并重算剩余量，版本从2开始；移库断言用当前版本，避免写死。 */
     int revision(long id){return fixture.query.detail(id).path("revision").asInt();}
+    /** 以 locationId（可未登记 ink_location）构造保存命令。 */
+    InkBatchCommands.Save locationInput(long locationId,Integer slotNo) {
+        return new InkBatchCommands.Save("","C1","#000000","","A",null,null,null,null,null,"溶剂","测试员",
+            java.time.LocalDate.of(2026,12,2),BigDecimal.ONE,InkBatchStatus.AVAILABLE,0,"",
+            List.of(new InkBatchCommands.Material(null,"原料一",BigDecimal.ONE)),null,null,locationId,slotNo);
+    }
 
     @Test void movePreservesIdentityColorWeightAndInventoryCapacityAndRecordsBothEnds() {
         long id=batch("T1");var before=fixture.query.detail(id);
@@ -223,6 +229,64 @@ class InkLocationMysqlTest {
     private static List<Map<String,Object>> records(Map<String,Object> page) {
         return (List<Map<String,Object>>)page.get("records");
     }
+    /** ink_location=0：直接选 WH-INK 启用末级库位保存；首次自动补登记扩展，移库到未登记目标也可用。 */
+    @Test void whInkLeafWithoutInkLocationCanBeSelectedSavedAndMoved() {
+        fixture.jdbc.update("DELETE FROM ink_location");
+        addLocation(30,3,"U30","U30","0",null);
+        addLocation(31,3,"U31","C区-01架-01层-01格","0",null);
+        addLocation(32,3,"OFF","OFF","1",null);
+        addLocation(33,3,"P33","P33","0",null);
+        addLocation(34,3,"U34","U34","0",33L);
+        var page=query.selectableLeaves(null,2,0);
+        assertEquals(9L,((Number)page.get("total")).longValue());
+        assertEquals(2,records(page).size());
+        var tail=query.selectableLeaves(null,2,8);
+        assertEquals(9L,((Number)tail.get("total")).longValue());
+        assertEquals(1,records(tail).size());
+        var matches=records(query.selectableLeaves("C区",10,0));
+        assertEquals(1,matches.size());
+        assertEquals(31L,((Number)matches.getFirst().get("locationId")).longValue());
+        assertTrue(records(query.selectableLeaves(null,50,0)).stream().noneMatch(r->{
+            long id=((Number)r.get("locationId")).longValue();
+            return id==32L||id==33L;
+        }));
+        var unregisteredSlots=query.slots(31L,null);
+        assertEquals(99,unregisteredSlots.get("freeSlotCount"));
+        long id=tx.execute(s->fixture.service.create(locationInput(31L,3)).path("batchId").asLong());
+        assertEquals(31L,fixture.jdbc.queryForObject("SELECT location_id FROM ink_batch WHERE batch_id=?",Long.class,id));
+        assertEquals("C区",fixture.jdbc.queryForObject("SELECT area FROM ink_location WHERE location_id=31",String.class));
+        assertEquals(99,fixture.jdbc.queryForObject("SELECT capacity FROM ink_location WHERE location_id=31",Integer.class));
+        var occupied=query.slots(31L,null);
+        assertEquals(List.of(3),occupied.get("occupiedSlots"));
+        move(id,30L,revision(id));
+        assertEquals(30L,fixture.jdbc.queryForObject("SELECT location_id FROM ink_batch WHERE batch_id=?",Long.class,id));
+        assertEquals("未分区",fixture.jdbc.queryForObject("SELECT area FROM ink_location WHERE location_id=30",String.class));
+        var history=query.history(id);
+        assertEquals(2,history.size());
+        assertEquals("U30",history.getFirst().get("toCode"));
+    }
+
+    /** 未登记 WH-INK 库位同样执行整格/小格号互斥，且已有油墨扩展区域不被覆盖。 */
+    @Test void unregisteredWhInkLeafEnforcesSlotExclusivityAndKeepsExistingArea() {
+        fixture.jdbc.update("DELETE FROM ink_location");
+        addLocation(40,3,"U40","U40","0",null);
+        addLocation(41,3,"U41","U41","0",null);
+        addLocation(42,3,"K42","C区-01架-01层-02格","0",null);
+        tx.execute(s->fixture.service.create(locationInput(40L,1)));
+        assertThrows(BusinessException.class,()->tx.execute(s->fixture.service.create(locationInput(40L,1))));
+        assertThrows(BusinessException.class,()->tx.execute(s->fixture.service.create(locationInput(40L,null))));
+        tx.execute(s->fixture.service.create(locationInput(40L,2)));
+        var summary=query.slots(40L,null);
+        assertEquals(List.of(1,2),summary.get("occupiedSlots"));
+        assertEquals(97,summary.get("freeSlotCount"));
+        assertEquals(1L,fixture.jdbc.queryForObject("SELECT COUNT(*) FROM ink_location WHERE location_id=40",Long.class));
+        tx.execute(s->fixture.service.create(locationInput(41L,null)));
+        assertThrows(BusinessException.class,()->tx.execute(s->fixture.service.create(locationInput(41L,1))));
+        fixture.jdbc.update("INSERT INTO ink_location VALUES(42,'保留区',99)");
+        tx.execute(s->fixture.service.create(locationInput(42L,1)));
+        assertEquals("保留区",fixture.jdbc.queryForObject("SELECT area FROM ink_location WHERE location_id=42",String.class));
+    }
+
     @Test void explainUsesIndexedLocationKeysInsteadOfCrossAggregateJoin() {
         var plan=fixture.jdbc.queryForList("EXPLAIN SELECT l.location_id,l.location_code,p.area FROM ink_location p JOIN inventory_storage_location l ON l.location_id=p.location_id WHERE l.warehouse_id=3");
         var batchPlan=fixture.jdbc.queryForList("EXPLAIN SELECT batch_id FROM ink_batch WHERE location_id IN (1,2) AND status='AVAILABLE'");

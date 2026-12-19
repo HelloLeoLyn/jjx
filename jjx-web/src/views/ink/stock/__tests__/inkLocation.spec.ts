@@ -10,6 +10,8 @@ import { LocationStatusEnum } from '@/enums/inventory/LocationEnum'
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
+  leaves: vi.fn(),
+  leaf: vi.fn(),
   detail: vi.fn(),
   slots: vi.fn(),
   warehouse: vi.fn(),
@@ -124,6 +126,16 @@ beforeEach(() => {
       freeSlotCount: 97,
     },
   })
+  mocks.leaves.mockResolvedValue({
+    data: {
+      records: [
+        { locationId: 1, locationCode: 'INK-A1', locationName: '第一位', status: '0' },
+        { locationId: 2, locationCode: 'INK-A2', locationName: '第二位', status: '0' },
+      ],
+      total: 2,
+    },
+  })
+  mocks.leaf.mockResolvedValue({ data: null })
   mocks.registerLeaves.mockResolvedValue({ data: [] })
   mocks.registerLeaf.mockResolvedValue({ data: null })
   mocks.legacy.mockResolvedValue({ data: [] })
@@ -136,7 +148,7 @@ beforeEach(() => {
 })
 afterEach(() => wrappers.splice(0).forEach((w) => w.unmount()))
 describe('受控油墨位置', () => {
-  it('选择器默认取首页 10 条，关键字搜索与翻页都带 offset 并过滤启用空闲油墨位', async () => {
+  it('选择器直接取 WH-INK 启用末级库位首页 10 条，关键字搜索与翻页带 offset 且不依赖已登记油墨位', async () => {
     const w = render(Picker)
     await flushPromises()
     expect(mocks.warehouse).toHaveBeenCalled()
@@ -145,34 +157,22 @@ describe('受控油墨位置', () => {
     expect(leaf.props('autoLoad')).toBe(true)
     expect(leaf.props('limit')).toBe(10)
     expect(leaf.props('paged')).toBe(true)
-    mocks.list.mockResolvedValueOnce({
-      data: { records: [free, occupied, disabled], total: 23, freeCount: 23 },
+    const leafFree = { locationId: 1, locationCode: 'INK-A1', locationName: '第一位', status: '0' }
+    const leafSecond = { locationId: 2, locationCode: 'INK-A2', locationName: '第二位', status: '0' }
+    mocks.leaves.mockResolvedValueOnce({
+      data: { records: [leafFree, leafSecond], total: 23 },
     })
     const home = await state(w).fetchLeaves(3, '', 10, 0)
-    expect(mocks.list).toHaveBeenCalledWith({
-      keyword: undefined,
-      availableOnly: true,
-      limit: 10,
-      offset: 0,
-    })
-    expect(home.data).toEqual([
-      { locationId: 1, locationCode: 'INK-A1', locationName: '第一位', status: '0' },
-      { locationId: 2, locationCode: 'INK-A2', locationName: '第一位', status: '0' },
-    ])
+    expect(mocks.leaves).toHaveBeenCalledWith({ keyword: undefined, limit: 10, offset: 0 })
+    expect(home.data).toEqual([leafFree, leafSecond])
     expect(home.total).toBe(23)
-    mocks.list.mockResolvedValueOnce({
-      data: { records: [free], total: 23, freeCount: 23 },
+    expect(mocks.list).not.toHaveBeenCalled()
+    mocks.leaves.mockResolvedValueOnce({
+      data: { records: [leafSecond], total: 23 },
     })
     const result = await state(w).fetchLeaves(3, ' A ', 10, 10)
-    expect(mocks.list).toHaveBeenLastCalledWith({
-      keyword: 'A',
-      availableOnly: true,
-      limit: 10,
-      offset: 10,
-    })
-    expect(result.data).toEqual([
-      { locationId: 1, locationCode: 'INK-A1', locationName: '第一位', status: '0' },
-    ])
+    expect(mocks.leaves).toHaveBeenLastCalledWith({ keyword: 'A', limit: 10, offset: 10 })
+    expect(result.data).toEqual([leafSecond])
     leaf.vm.$emit('update:modelValue', '1')
     expect(w.emitted('update:modelValue')).toEqual([['1']])
   })
@@ -210,15 +210,29 @@ describe('受控油墨位置', () => {
     expect(mocks.slots).toHaveBeenCalledWith(1, 7)
     expect(state(w).slotKey).toBe(2)
   })
-  it('编辑态回显当前 location_id 且不再加载可选项', async () => {
+  it('编辑态回显当前 location_id 走 WH-INK 库位接口且不再加载可选项', async () => {
+    mocks.leaf.mockResolvedValueOnce({
+      data: { locationId: 1, locationCode: 'INK-A1', locationName: '第一位', status: '0' },
+    })
     const w = render(Picker, { modelValue: 2, disabled: true })
     await flushPromises()
     const leaf = w.findComponent(LeafStub)
     expect(leaf.props('warehouseId')).toBeNull()
     const loaded = await state(w).loadLocation(1)
+    expect(mocks.leaf).toHaveBeenCalledWith(1)
+    expect(mocks.detail).not.toHaveBeenCalled()
     expect(loaded.data).toMatchObject({ locationId: 1, locationCode: 'INK-A1' })
     leaf.vm.$emit('update:modelValue', '3')
     expect(w.emitted('update:modelValue')).toBeUndefined()
+  })
+  it('WH-INK 无启用末级库位时候选为空且已选值保持', async () => {
+    const w = render(Picker, { modelValue: 5 })
+    await flushPromises()
+    mocks.leaves.mockResolvedValueOnce({ data: { records: [], total: 0 } })
+    const home = await state(w).fetchLeaves(3, '', 10, 0)
+    expect(home.data).toEqual([])
+    expect(home.total).toBe(0)
+    expect(w.props('modelValue')).toBe(5)
   })
   it('油墨库位登记只选 WH-INK 末级库位，保存只提交 locationId 与区域', async () => {
     const w = render(Panel)

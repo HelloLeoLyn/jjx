@@ -38,6 +38,35 @@ public class InkLocationQuery {
         value.put("records",result.records());value.put("total",result.total());value.put("freeCount",result.freeCount());
         return value;
     }
+    /** 调配位置选择器：WH-INK 启用末级库位（含已登记/未登记），关键字匹配编码/名称，offset 分页。 */
+    public Map<String,Object> selectableLeaves(String keyword,Integer limit,Integer offset) {
+        var warehouses=jdbc.queryForList("SELECT warehouse_id,status FROM inventory_warehouse WHERE warehouse_code='WH-INK'");
+        if(warehouses.isEmpty() || !String.valueOf(com.jjx.common.enums.StatusEnum.NORMAL.getCode()).equals(warehouses.getFirst().get("status")))
+            return leavesPage(List.of(),0);
+        long warehouse=((Number)warehouses.getFirst().get("warehouse_id")).longValue();
+        var nodes=nodes(warehouse);
+        var parentIds=new HashSet<Long>();
+        nodes.values().forEach(n->{if(n.get("parent_id") instanceof Number p) parentIds.add(p.longValue());});
+        String text=Objects.toString(keyword,"").trim();
+        String needle=text.isEmpty()?null:text.toLowerCase(Locale.ROOT);
+        var matched=new ArrayList<Map<String,Object>>();
+        for(var node:nodes.values()) {
+            long id=((Number)node.get("location_id")).longValue();
+            if(!StorageLocationStatusEnum.NORMAL.getCode().equals(node.get("status")) || parentIds.contains(id)) continue;
+            if(!enabledAncestors(id,nodes)) continue;
+            String code=Objects.toString(node.get("location_code"),""),name=Objects.toString(node.get("location_name"),"");
+            if(needle!=null && !code.toLowerCase(Locale.ROOT).contains(needle) && !name.toLowerCase(Locale.ROOT).contains(needle)) continue;
+            matched.add(ref(id,code,name));
+        }
+        int size=limit==null?10:Math.max(1,Math.min(limit,200));
+        int start=offset==null?0:Math.max(0,offset);
+        int from=Math.min(start,matched.size()),to=Math.min(from+size,matched.size());
+        return leavesPage(new ArrayList<>(matched.subList(from,to)),matched.size());
+    }
+    private static Map<String,Object> leavesPage(List<Map<String,Object>> records,int total) {
+        var value=new LinkedHashMap<String,Object>();
+        value.put("records",records);value.put("total",total);return value;
+    }
     /** 选择器回显：返回已登记油墨位（含区域/占用等展示字段）。 */
     public Map<String,Object> detail(long locationId) {
         var rows=search(null,false,null,locationId,0,1).records();
@@ -46,10 +75,10 @@ public class InkLocationQuery {
     /** 指定位置已占/空闲序号：整格占用时无空闲；excludeBatchId 用于编辑当前批次时排除自身。 */
     public Map<String,Object> slots(long locationId,Long excludeBatchId) {
         var rows=jdbc.queryForList("""
-            SELECT l.location_id AS locationId,l.location_code AS locationCode,p.capacity AS capacity
-              FROM ink_location p
-              JOIN inventory_storage_location l ON l.location_id=p.location_id
+            SELECT l.location_id AS locationId,l.location_code AS locationCode,COALESCE(p.capacity,99) AS capacity
+              FROM inventory_storage_location l
               JOIN inventory_warehouse w ON w.warehouse_id=l.warehouse_id AND w.warehouse_code='WH-INK'
+              LEFT JOIN ink_location p ON p.location_id=l.location_id
              WHERE l.location_id=?
             """,locationId);
         if(rows.isEmpty()) throw new BusinessException(404,"油墨位置不存在");

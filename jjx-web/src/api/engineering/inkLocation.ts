@@ -73,6 +73,12 @@ const base = '/engineering/printing/ink-locations'
 export const inkLocationApi = {
   list: (params: { keyword?: string; availableOnly?: boolean; locationId?: number; limit?: number; offset?: number } = {}) =>
     request.get<R<{ records: InkLocation[]; total: number; freeCount: number }>>(base, { params }),
+  /** 调配位置选择器：WH-INK 启用末级库位（含已登记/未登记），关键字与 offset 分页 */
+  leaves: (params: { keyword?: string; limit?: number; offset?: number } = {}) =>
+    request.get<R<{ records: LocationLeafOption[]; total: number }>>(base + '/leaves', { params }),
+  /** 调配位置选择器回显：WH-INK 库位（不要求已登记油墨位） */
+  leaf: (locationId: number) =>
+    request.get<R<LocationLeafOption | null>>(base + '/leaves/' + locationId),
   /** 左侧 WH-INK 库位树：复用仓库库位逐层懒加载，首屏只取区，展开后按 parentId 取下一层 */
   treeChildren: (warehouseId: number, parentId?: number | null) =>
     request.get<R<LocationNode[]>>(`${base}/tree/children`, {
@@ -94,7 +100,7 @@ export const inkLocationApi = {
     }),
   /** 新增油墨位：已选库位回显 */
   registerLeaf: (locationId: number) =>
-    request.get<R<LocationLeafOption | null>>(`${base}/register-leaves/${locationId}`),
+    request.get<R<LocationLeafOption | null>>(base + '/register-leaves/' + locationId),
   create: (input: InkLocationRegisterInput) => request.post<R<number>>(base, input),
   update: (code: string, input: InkLocationAreaInput) =>
     request.put<R<void>>(`${base}/${encodeURIComponent(code)}`, input),

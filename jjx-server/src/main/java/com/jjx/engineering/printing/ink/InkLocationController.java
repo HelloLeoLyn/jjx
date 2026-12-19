@@ -34,6 +34,13 @@ public class InkLocationController {
     /** 新增油墨位：已选库位回显（仅 WH-INK 内）。 */
     @GetMapping("/register-leaves/{locationId}") @SaCheckPermission(value={"ink:view","ink:edit"},mode=SaMode.OR)
     public Result<Map<String,Object>> registerLeaf(@PathVariable long locationId){return Result.success(query.leaf(locationId));}
+    /** 调配位置选择器：WH-INK 启用末级库位（不要求已登记），关键字 + offset 分页。 */
+    @GetMapping("/leaves") @SaCheckPermission(value={"ink:view","ink:edit"},mode=SaMode.OR)
+    public Result<Map<String,Object>> leaves(@RequestParam(required=false)String keyword,@RequestParam(defaultValue="10")Integer limit,@RequestParam(defaultValue="0")Integer offset){
+        return Result.success(query.selectableLeaves(keyword,limit,offset));}
+    /** 调配位置选择器回显：WH-INK 库位（不要求已登记油墨位）。 */
+    @GetMapping("/leaves/{locationId}") @SaCheckPermission(value={"ink:view","ink:edit"},mode=SaMode.OR)
+    public Result<Map<String,Object>> leaf(@PathVariable long locationId){return Result.success(query.leaf(locationId));}
     /** 已登记油墨位详情：位置选择器回显。 */
     @GetMapping("/{locationId}") @SaCheckPermission("ink:view")
     public Result<Map<String,Object>> detail(@PathVariable long locationId){return Result.success(query.detail(locationId));}

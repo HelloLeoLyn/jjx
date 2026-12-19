@@ -38,11 +38,11 @@ public class InkLocationService {
     }
     /** 编辑只改扩展属性（区域）；不改库位主数据的编码/名称/层级。 */
     public void edit(String code,String area) {
-        repository.warehouse(true);var place=repository.lock(code,false);
+        repository.warehouse(true);var place=repository.lockById(repository.known(code).id(),false,true);
         repository.register(place.id(),areaText(area,place,repository.area(place.id())));
     }
     public void status(String code,boolean enabled) {
-        repository.warehouse(true);var place=repository.lock(code,false);
+        repository.warehouse(true);var place=repository.lockById(repository.known(code).id(),false,true);
         if(!enabled && repository.occupied(place.id()))throw new BusinessException("位置被可用批次占用，请先移库");
         hierarchy.status(place.id(),enabled?StorageLocationStatusEnum.NORMAL.getCode():StorageLocationStatusEnum.DISABLED.getCode(),user());
     }
@@ -70,7 +70,9 @@ public class InkLocationService {
         // 固定两位置ID顺序，避免并发移库互相逆序锁；目的地占用由唯一索引最终保护，重量仅只读。
         var places=new ArrayList<InkLocationRepository.Place>();if(from!=null)places.add(from);places.add(target);
         places.sort(Comparator.comparingLong(InkLocationRepository.Place::id));
-        for(var place:places)repository.lockById(place.id(),place.id()==target.id(),true);
+        for(var place:places)repository.lockById(place.id(),place.id()==target.id(),place.id()!=target.id());
+        // 目标可为未登记 WH-INK 启用末级，首次移入时自动补登记扩展，后续占用/管理查询一致。
+        repository.ensureRegistered(target);
         if(batch.status()==InkBatchStatus.AVAILABLE) {
             if(toSlotNo==null) {
                 if(batches.hasAvailableBatch(target.code(),batchId))

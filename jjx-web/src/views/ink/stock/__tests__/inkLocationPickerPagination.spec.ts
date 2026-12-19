@@ -3,11 +3,11 @@ import { defineComponent } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import Picker from '../components/InkLocationPicker.vue'
 import LeafSelect from '@/components/inventory/LocationLeafSelect.vue'
-import type { InkLocation } from '@/api/engineering/inkLocation'
+import type { LocationLeafOption } from '@/types/inventory/location'
 
 const mocks = vi.hoisted(() => ({
-  list: vi.fn(),
-  detail: vi.fn(),
+  leaves: vi.fn(),
+  leaf: vi.fn(),
   slots: vi.fn(),
   warehouse: vi.fn(),
 }))
@@ -26,20 +26,12 @@ const OptionStub = defineComponent({
 })
 const stubs = { ElSelect: SelectStub, ElOption: OptionStub }
 
-function inkOf(id: number): InkLocation {
+function inkOf(id: number): LocationLeafOption {
   return {
     locationId: id,
-    code: `INK-${id}`,
-    name: `位置${id}`,
-    area: 'A区',
-    capacity: 99,
+    locationCode: `INK-${id}`,
+    locationName: `位置${id}`,
     status: '0',
-    enabled: true,
-    free: true,
-    occupiedSlots: [],
-    freeSlotCount: 99,
-    wholeOccupied: false,
-    batches: [],
   }
 }
 const allInk = Array.from({ length: 25 }, (_, index) => inkOf(index + 1))
@@ -47,7 +39,9 @@ const allInk = Array.from({ length: 25 }, (_, index) => inkOf(index + 1))
 function listPage(params: { keyword?: string; offset?: number; limit?: number }) {
   const keyword = (params.keyword || '').trim()
   const rows = keyword
-    ? allInk.filter((item) => item.code.includes(keyword) || item.name.includes(keyword))
+    ? allInk.filter(
+        (item) => item.locationCode.includes(keyword) || item.locationName.includes(keyword)
+      )
     : allInk
   const offset = Number(params.offset) || 0
   const limit = Number(params.limit) || 10
@@ -55,7 +49,6 @@ function listPage(params: { keyword?: string; offset?: number; limit?: number })
     data: {
       records: rows.slice(offset, offset + limit),
       total: rows.length,
-      freeCount: rows.length,
     },
   }
 }
@@ -96,8 +89,8 @@ beforeEach(() => {
       freeSlotCount: 97,
     },
   })
-  mocks.detail.mockResolvedValue({ data: null })
-  mocks.list.mockImplementation(async (params: { keyword?: string; offset?: number; limit?: number }) =>
+  mocks.leaf.mockResolvedValue({ data: null })
+  mocks.leaves.mockImplementation(async (params: { keyword?: string; offset?: number; limit?: number }) =>
     listPage(params)
   )
 })
@@ -110,9 +103,8 @@ describe('InkLocationPicker 油墨位置分页选择器', () => {
     expect(leaf.props('limit')).toBe(10)
     expect(leaf.props('autoLoad')).toBe(true)
     expect(leaf.props('paged')).toBe(true)
-    expect(mocks.list).toHaveBeenCalledWith({
+    expect(mocks.leaves).toHaveBeenCalledWith({
       keyword: undefined,
-      availableOnly: true,
       limit: 10,
       offset: 0,
     })
@@ -125,9 +117,8 @@ describe('InkLocationPicker 油墨位置分页选择器', () => {
     const leaf = wrapper.findComponent(LeafSelect)
     await (leaf.vm as any).loadMore()
     await flushPromises()
-    expect(mocks.list).toHaveBeenLastCalledWith({
+    expect(mocks.leaves).toHaveBeenLastCalledWith({
       keyword: undefined,
-      availableOnly: true,
       limit: 10,
       offset: 10,
     })
@@ -137,17 +128,16 @@ describe('InkLocationPicker 油墨位置分页选择器', () => {
     expect(wrapper.text()).toContain('还有 5 条')
     await (leaf.vm as any).loadMore()
     await flushPromises()
-    expect(mocks.list).toHaveBeenLastCalledWith({
+    expect(mocks.leaves).toHaveBeenLastCalledWith({
       keyword: undefined,
-      availableOnly: true,
       limit: 10,
       offset: 20,
     })
     expect(optionValues(wrapper)).toHaveLength(25)
     expect(wrapper.text()).not.toContain('还有')
-    const calls = mocks.list.mock.calls.length
+    const calls = mocks.leaves.mock.calls.length
     await (leaf.vm as any).loadMore()
-    expect(mocks.list.mock.calls.length).toBe(calls)
+    expect(mocks.leaves.mock.calls.length).toBe(calls)
   })
 
   it('关键字防抖远程搜索重置首页，清空关键字回到首页', async () => {
@@ -158,9 +148,8 @@ describe('InkLocationPicker 油墨位置分页选择器', () => {
     expect(optionValues(wrapper)).toHaveLength(20)
 
     await searchKeyword(wrapper, 'INK-1')
-    expect(mocks.list).toHaveBeenLastCalledWith({
+    expect(mocks.leaves).toHaveBeenLastCalledWith({
       keyword: 'INK-1',
-      availableOnly: true,
       limit: 10,
       offset: 0,
     })
@@ -168,9 +157,8 @@ describe('InkLocationPicker 油墨位置分页选择器', () => {
     expect(wrapper.text()).toContain('还有 1 条')
 
     await searchKeyword(wrapper, '')
-    expect(mocks.list).toHaveBeenLastCalledWith({
+    expect(mocks.leaves).toHaveBeenLastCalledWith({
       keyword: undefined,
-      availableOnly: true,
       limit: 10,
       offset: 0,
     })
@@ -192,5 +180,26 @@ describe('InkLocationPicker 油墨位置分页选择器', () => {
     expect(wrapper.emitted('update:slotNo')).toBeUndefined()
     state.onSlotChange(3)
     expect(wrapper.emitted('update:slotNo')?.at(-1)).toEqual([3])
+  })
+
+  it('WH-INK 无启用末级库位时候选为空且不显示加载更多', async () => {
+    mocks.leaves.mockResolvedValue({ data: { records: [], total: 0 } })
+    const wrapper = await mountPicker()
+    expect(optionValues(wrapper)).toEqual([])
+    expect(wrapper.text()).not.toContain('加载更多')
+  })
+
+  it('回显已选库位走只读 leaf 接口，不要求已登记油墨位', async () => {
+    mocks.leaf.mockResolvedValueOnce({
+      data: { locationId: 7, locationCode: 'INK-7', locationName: '位置7', status: '0' },
+    })
+    const wrapper = mount(Picker, {
+      props: { modelValue: 7, slotNo: null },
+      global: { stubs },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    expect(mocks.leaf).toHaveBeenCalledWith(7)
+    expect(wrapper.text()).toContain('INK-7')
   })
 })
