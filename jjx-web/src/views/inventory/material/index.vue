@@ -517,12 +517,16 @@ watch(
   }
 )
 
+/** 油墨品类编码：库存入口排除油墨后不再展示其品类选项（dev-20261219-017）。 */
+const INK_CATEGORY_CODE = 'RAW_INK'
 const loadCategoryOptions = async () => {
   const [categoryResponse, dictResponse] = await Promise.all([
     materialMasterApi.categories(),
     materialMasterApi.dictionaries(),
   ])
-  const options = categoryResponse.data || []
+  const options = (categoryResponse.data || []).filter(
+    (item) => isInk.value || item.categoryCode !== INK_CATEGORY_CODE
+  )
   categoryOptions.value = options
   dictionaries.value = dictResponse.data || {}
   await loadDimensionFields()
@@ -545,10 +549,12 @@ const loadCategoryOptions = async () => {
   })) {
     const filter = searchFields.value.find((item) => item.prop === prop)
     if (filter)
-      filter.options = (dictionaries.value[dict] || []).map((o) => ({
-        value: prop === 'color' ? o.label : o.code,
-        label: o.label,
-      }))
+      filter.options = (dictionaries.value[dict] || [])
+        .filter((o) => !(prop === 'materialMeta' && !isInk.value && o.code === 'INK'))
+        .map((o) => ({
+          value: prop === 'color' ? o.label : o.code,
+          label: o.label,
+        }))
   }
 }
 
@@ -657,6 +663,8 @@ const getList = async () => {
         ? JSON.stringify(payload.color)
         : ''
       : payload.color,
+    // 仅库存物料管理入口排除油墨（dev-20261219-017），油墨入口传 false。
+    excludeInk: !isInk.value,
   }
   loading.value = true
   try {
@@ -805,7 +813,7 @@ const handleToolbarClick = (key: string) => {
 const handleExport = () => {
   const loading = ElLoading.service({ text: '导出中...', lock: true })
   materialMasterApi
-    .exportExcel(queryParams)
+    .exportExcel({ ...queryParams, excludeInk: !isInk.value })
     .then((blob) => downloadMaterialBlob(blob, '物料主数据.xlsx'))
     .finally(() => loading.close())
 }

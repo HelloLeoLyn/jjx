@@ -85,6 +85,8 @@ export interface InventoryMaterialQueryParams extends PageQuery {
   materialCode?: string
   materialName?: string
   materialMeta?: string
+  /** 库存物料管理列表排除油墨物料（仅显式传 true 生效，dev-20261219-017） */
+  excludeInk?: boolean
   materialForm?: string
   isCustomerSupplied?: boolean
   isSample?: boolean

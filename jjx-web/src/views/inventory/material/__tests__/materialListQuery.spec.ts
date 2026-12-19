@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
+import { ElLoading } from 'element-plus'
 import MaterialList from '../index.vue'
 
 vi.mock('element-plus/es/components/base/style/css', () => ({}))
@@ -43,8 +44,39 @@ vi.mock('@/components/inventory/MaterialMasterImportDialog.vue', () => ({
 }))
 vi.mock('@/api/inventory/materialMaster', () => ({
   materialMasterApi: {
-    categories: async () => ({ data: [] }),
-    dictionaries: async () => ({ data: {} }),
+    categories: async () => ({
+      data: [
+        {
+          categoryId: 31,
+          categoryCode: 'RAW_INK',
+          categoryName: '油墨',
+          parentId: 0,
+          categoryLevel: 2,
+          pathName: '油墨',
+          selectable: true,
+        },
+        {
+          categoryId: 29,
+          categoryCode: 'RAW_PC',
+          categoryName: 'PC',
+          parentId: 0,
+          categoryLevel: 3,
+          pathName: 'PC',
+          selectable: true,
+        },
+      ],
+    }),
+    dictionaries: async () => ({
+      data: {
+        material_meta: [
+          { code: 'INK', label: '油墨' },
+          { code: 'PC', label: 'PC' },
+        ],
+        color: [],
+        form: [],
+        brand: [],
+      },
+    }),
     configuration: async (categoryId: number) => ({
       data: {
         schema: {
@@ -69,16 +101,22 @@ vi.mock('@/api/inventory/materialMaster', () => ({
         },
       },
     }),
+    exportExcel,
   },
 }))
+vi.mock('@/components/inventory/materialMasterModel', () => ({
+  downloadMaterialBlob: vi.fn(),
+  readMeasurementPolicy: () => null,
+}))
 
-const { page } = vi.hoisted(() => ({ page: vi.fn() }))
+const { page, exportExcel } = vi.hoisted(() => ({ page: vi.fn(), exportExcel: vi.fn() }))
 vi.mock('@/api/inventory/material', () => ({ materialApi: { page } }))
 
 let wrapper: ReturnType<typeof shallowMount> | undefined
 afterEach(() => {
   wrapper?.unmount()
   page.mockReset()
+  exportExcel.mockReset()
 })
 
 describe('物料列表默认查询与业务筛选', () => {
@@ -230,5 +268,91 @@ describe('物料列表默认查询与业务筛选', () => {
     const reset = requests.at(-1) as Record<string, unknown>
     expect(reset.createTimeStart).toBe('')
     expect(reset.createTimeEnd).toBe('')
+  })
+
+  it('库存入口请求显式排除油墨，油墨入口不排除（dev-20261219-017）', async () => {
+    const requests: Record<string, unknown>[] = []
+    page.mockImplementation(async (params) => {
+      requests.push({ ...params })
+      return { data: { records: [], total: 0 } }
+    })
+    wrapper = shallowMount(MaterialList, {
+      global: { directives: { hasPermi: {}, loading: {} } },
+    })
+    await flushPromises()
+    expect(requests[0].excludeInk).toBe(true)
+
+    wrapper.unmount()
+    requests.length = 0
+    wrapper = shallowMount(MaterialList, {
+      props: { scope: 'INK' },
+      global: { directives: { hasPermi: {}, loading: {} } },
+    })
+    await flushPromises()
+    expect(requests[0].excludeInk).toBe(false)
+    const fields = wrapper.findComponent({ name: 'SearchForm' }).props('fields') as Array<{
+      prop: string
+    }>
+    expect(fields.some((field) => field.prop === 'materialMeta')).toBe(false)
+  })
+
+  it('库存入口筛选不展示油墨品类/材质选项，油墨入口保留（dev-20261219-017）', async () => {
+    page.mockResolvedValue({ data: { records: [], total: 0 } })
+    wrapper = shallowMount(MaterialList, {
+      global: { directives: { hasPermi: {}, loading: {} } },
+    })
+    await flushPromises()
+    const fields = wrapper.findComponent({ name: 'SearchForm' }).props('fields') as Array<{
+      prop: string
+      options?: Array<{ value: unknown; label: string }>
+    }>
+    const categoryField = fields.find((field) => field.prop === 'categoryId')
+    const metaField = fields.find((field) => field.prop === 'materialMeta')
+    expect(categoryField?.options?.some((option) => option.value === 31)).toBe(false)
+    expect(categoryField?.options?.some((option) => option.value === 29)).toBe(true)
+    expect(metaField?.options?.some((option) => option.value === 'INK')).toBe(false)
+    expect(metaField?.options?.some((option) => option.value === 'PC')).toBe(true)
+
+    wrapper.unmount()
+    wrapper = shallowMount(MaterialList, {
+      props: { scope: 'INK' },
+      global: { directives: { hasPermi: {}, loading: {} } },
+    })
+    await flushPromises()
+    const inkFields = wrapper.findComponent({ name: 'SearchForm' }).props('fields') as Array<{
+      prop: string
+      options?: Array<{ value: unknown; label: string }>
+    }>
+    expect(
+      inkFields
+        .find((field) => field.prop === 'categoryId')
+        ?.options?.some((option) => option.value === 31)
+    ).toBe(true)
+  })
+
+  it('库存入口导出携带 excludeInk，油墨入口为 false（dev-20261219-017）', async () => {
+    page.mockResolvedValue({ data: { records: [], total: 0 } })
+    const close = vi.fn()
+    const loadingSpy = vi.spyOn(ElLoading, 'service').mockReturnValue({ close } as any)
+    exportExcel.mockResolvedValue(new Blob())
+    wrapper = shallowMount(MaterialList, {
+      global: { directives: { hasPermi: {}, loading: {} } },
+    })
+    await flushPromises()
+    ;(wrapper.vm as any).handleExport()
+    await flushPromises()
+    expect(exportExcel).toHaveBeenLastCalledWith(expect.objectContaining({ excludeInk: true }))
+
+    wrapper.unmount()
+    wrapper = shallowMount(MaterialList, {
+      props: { scope: 'INK' },
+      global: { directives: { hasPermi: {}, loading: {} } },
+    })
+    await flushPromises()
+    ;(wrapper.vm as any).handleExport()
+    await flushPromises()
+    expect(exportExcel).toHaveBeenLastCalledWith(expect.objectContaining({ excludeInk: false }))
+    expect(close).toHaveBeenCalled()
+    loadingSpy.mockRestore()
   })
 })

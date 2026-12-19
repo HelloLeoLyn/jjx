@@ -198,6 +198,12 @@ public class InventoryMaterialServiceImpl extends ServiceImpl<InventoryMaterialM
         }
         applyAttributeFilters(wrapper, queryDTO);
         applyColumnFilters(wrapper, queryDTO);
+        // 库存物料管理列表排除油墨（dev-20261219-017）：material_meta 为空或非 INK 才保留。
+        // 仅显式 excludeInk=true 生效，其他调用方默认行为不变。
+        if (Boolean.TRUE.equals(queryDTO.getExcludeInk())) {
+            wrapper.and(w -> w.isNull(InventoryMaterial::getMaterialMeta)
+                    .or().ne(InventoryMaterial::getMaterialMeta, "INK"));
+        }
         wrapper.orderByDesc(InventoryMaterial::getCreateTime).orderByDesc(InventoryMaterial::getMaterialId);
         return wrapper;
     }

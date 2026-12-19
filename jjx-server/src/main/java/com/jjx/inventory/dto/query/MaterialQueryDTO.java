@@ -48,6 +48,8 @@ public class MaterialQueryDTO extends PageQuery{
     private String specification;
     private String materialGrade;
     private String materialMeta;
+    /** 仅库存物料管理列表：排除油墨物料（material_meta 为空或非 INK）；默认空不改变其他调用方。 */
+    private Boolean excludeInk;
     private String materialForm;
     private Boolean masterDataOnly;
     private Boolean isCustomerSupplied;
