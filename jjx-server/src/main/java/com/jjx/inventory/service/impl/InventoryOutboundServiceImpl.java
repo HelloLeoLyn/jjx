@@ -2398,13 +2398,46 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
         return result;
     }
 
+    /**
+     * 同一工单存在未进入终态的领料单时拒绝再次按用料计算生成，避免重复领料/重复占用二级原料需求。
+     * 终态（已驳回/已关闭/已取消/已完成）不在此拦截，其中已驳回/已取消不消耗累计抵扣量。
+     */
+    private void assertNoActiveProductionPick(Long workOrderId) {
+        List<InventoryOutboundOrder> active = outboundOrderMapper.selectList(
+                new LambdaQueryWrapper<InventoryOutboundOrder>()
+                        .eq(InventoryOutboundOrder::getSourceType, "work_order")
+                        .eq(InventoryOutboundOrder::getSourceId, workOrderId)
+                        .notIn(InventoryOutboundOrder::getOrderStatus,
+                                InventoryOrderStatusEnum.REJECTED.getValue(),
+                                InventoryOrderStatusEnum.CLOSED.getValue(),
+                                InventoryOrderStatusEnum.CANCELLED.getValue(),
+                                InventoryOrderStatusEnum.COMPLETED.getValue())
+                        .orderByAsc(InventoryOutboundOrder::getOutboundId));
+        if (active == null || active.isEmpty()) return;
+        String outboundNos = active.stream()
+                .map(InventoryOutboundOrder::getOutboundNo)
+                .filter(no -> no != null && !no.isBlank())
+                .distinct()
+                .collect(java.util.stream.Collectors.joining("、"));
+        throw new BusinessException("该生产工单已存在未完成的领料单"
+                + (outboundNos.isEmpty() ? "" : "：" + outboundNos) + "，请先处理后再生成，避免重复领料");
+    }
+
+    /** 已驳回/已取消的领料单未实际领料，不计入累计抵扣量，允许重新生成。 */
+    private static boolean countsTowardPickedCoverage(Integer orderStatus) {
+        return !InventoryOrderStatusEnum.REJECTED.getValue().equals(orderStatus)
+                && !InventoryOrderStatusEnum.CANCELLED.getValue().equals(orderStatus);
+    }
+
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public Long createCalculatedProductionPick(Long workOrderId, java.util.List<java.util.Map<String, Object>> items) {
-        com.jjx.production.domain.entity.ProductionOrder prodOrder = productionOrderMapper.selectById(workOrderId);
+        // 锁定工单行：并发/重复点击时串行处理，后到的请求能看到先到请求已生成的领料单并被拦截。
+        com.jjx.production.domain.entity.ProductionOrder prodOrder = productionOrderMapper.selectForUpdate(workOrderId);
         if (prodOrder == null) throw new BusinessException("生产工单不存在");
         validateProductionWorkOrder(prodOrder);
         if (items == null || items.isEmpty()) throw new BusinessException("本次用料分配不能为空");
+        assertNoActiveProductionPick(workOrderId);
         com.jjx.engineering.domain.entity.EngineeringBom bom = productionBomResolver.resolve(prodOrder);
         if (bom == null) throw new BusinessException("工单未绑定有效 BOM，无法生成领料单");
         List<com.jjx.engineering.domain.entity.EngineeringBomItem> bomItems = productBomItemMapper.selectList(
@@ -2413,6 +2446,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
         Map<Long, com.jjx.engineering.domain.entity.EngineeringBomItem> bomById = new HashMap<>();
         Map<Long, BigDecimal> pickedCoverage = new HashMap<>();
         java.util.Set<Long> childItemIds = new java.util.HashSet<>();
+        Map<Long, Long> childParentItemId = new HashMap<>();
         for (com.jjx.engineering.domain.entity.EngineeringBomItem bi : bomItems) bomById.put(bi.getItemId(), bi);
         // 制造BOM二级行：把 make 件的子 BOM 明细纳入可识别范围，供用料计算分配原料
         for (com.jjx.engineering.domain.entity.EngineeringBomItem bi : bomItems) {
@@ -2425,12 +2459,15 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
                 for (com.jjx.engineering.domain.entity.EngineeringBomItem child : children) {
                     bomById.put(child.getItemId(), child);
                     childItemIds.add(child.getItemId());
+                    childParentItemId.put(child.getItemId(), bi.getItemId());
                 }
             }
         }
         List<InventoryOutboundOrder> previous = outboundOrderMapper.selectList(new LambdaQueryWrapper<InventoryOutboundOrder>()
                 .eq(InventoryOutboundOrder::getSourceType, "work_order").eq(InventoryOutboundOrder::getSourceId, workOrderId));
         for (InventoryOutboundOrder oldOrder : previous) {
+            // 已驳回/已取消的领料单未实际领料，不计入累计抵扣量，终态后允许重新按用料计算生成。
+            if (!countsTowardPickedCoverage(oldOrder.getOrderStatus())) continue;
             for (InventoryOutboundItem oldItem : outboundItemMapper.selectByOutboundId(oldOrder.getOutboundId())) {
                 if (oldItem.getSourceBomItemId() != null) {
                     pickedCoverage.merge(oldItem.getSourceBomItemId(),
@@ -2453,7 +2490,23 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
         }
         Map<Long, BigDecimal> requestedByMaterial = new HashMap<>();
         var demandsByItem = stockDemandsByItem(bomItems, prodOrder.getPlannedQuantity());
+        // 二级原料需求量 = 上级 make 件剩余需求（上级需求 − 已按上级抵扣） × 子 BOM 用量；上级已领足时二级需求为 0。
+        Map<Long, BigDecimal> childDemands = new HashMap<>();
+        for (Map.Entry<Long, Long> childParent : childParentItemId.entrySet()) {
+            com.jjx.engineering.domain.entity.EngineeringBomItem child = bomById.get(childParent.getKey());
+            com.jjx.engineering.domain.entity.EngineeringBomItem parent = bomById.get(childParent.getValue());
+            if (child == null || parent == null || child.getQuantity() == null || child.getUnit() == null) continue;
+            BigDecimal parentRemaining = demandsByItem.getOrDefault(parent, BigDecimal.ZERO)
+                    .subtract(pickedCoverage.getOrDefault(parent.getItemId(), BigDecimal.ZERO))
+                    .max(BigDecimal.ZERO);
+            BigDecimal childDemand = com.jjx.production.domain.model.BomConsumptionCalculator.roundStock(
+                    com.jjx.production.domain.model.ExactQuantity.fromDecimal(parentRemaining)
+                            .multiply(com.jjx.production.domain.model.ExactQuantity.fromDecimal(child.getQuantity())),
+                    child.getUnit());
+            childDemands.merge(child.getItemId(), childDemand, BigDecimal::add);
+        }
         Map<Long, BigDecimal> coverageByBom = new HashMap<>();
+        Map<Long, BigDecimal> coverageByChildItem = new HashMap<>();
         for (Map<String, Object> item : items) {
             Long bomItemId = Long.valueOf(String.valueOf(item.get("bomItemId")));
             Long materialId = Long.valueOf(String.valueOf(item.get("materialId")));
@@ -2474,13 +2527,15 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             com.jjx.engineering.domain.entity.EngineeringBomItem bi = bomById.get(bomItemId);
             if (!isStockPickable(bi)) throw new BusinessException("BOM需求项已变化，请重新计算");
             requestedByMaterial.merge(materialId, qty, BigDecimal::add);
-            // 二级原料行不属于产品BOM需求，不做产品BOM抵扣校验；库存仍统一校验
+            // 二级原料行按上级 make 件的子 BOM 用量计算需求量，与产品BOM行一样校验累计抵扣上限。
             if (!childItemIds.contains(bomItemId)) {
                 coverageByBom.merge(bomItemId, coverage, BigDecimal::add);
-                if (materialId.equals(bi.getMaterialId())
-                        && qty.subtract(coverage).abs().compareTo(new BigDecimal("0.0001")) > 0) {
-                    throw new BusinessException("原 BOM 材料按 1:1 抵扣，领料量必须与抵扣需求一致");
-                }
+            } else {
+                coverageByChildItem.merge(bomItemId, coverage, BigDecimal::add);
+            }
+            if (materialId.equals(bi.getMaterialId())
+                    && qty.subtract(coverage).abs().compareTo(new BigDecimal("0.0001")) > 0) {
+                throw new BusinessException("原 BOM 材料按 1:1 抵扣，领料量必须与抵扣需求一致");
             }
         }
         for (Map.Entry<Long, BigDecimal> e : coverageByBom.entrySet()) {
@@ -2488,6 +2543,12 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             BigDecimal need = demandsByItem.getOrDefault(bi, BigDecimal.ZERO);
             BigDecimal remaining = need.subtract(pickedCoverage.getOrDefault(e.getKey(), BigDecimal.ZERO)).max(BigDecimal.ZERO);
             if (e.getValue().compareTo(remaining) > 0) throw new BusinessException("BOM材料[" + bi.getMaterialCode() + "]抵扣量超过剩余需求 " + remaining);
+        }
+        for (Map.Entry<Long, BigDecimal> e : coverageByChildItem.entrySet()) {
+            com.jjx.engineering.domain.entity.EngineeringBomItem bi = bomById.get(e.getKey());
+            BigDecimal need = childDemands.getOrDefault(e.getKey(), BigDecimal.ZERO);
+            BigDecimal remaining = need.subtract(pickedCoverage.getOrDefault(e.getKey(), BigDecimal.ZERO)).max(BigDecimal.ZERO);
+            if (e.getValue().compareTo(remaining) > 0) throw new BusinessException("二级原料[" + bi.getMaterialCode() + "]抵扣量超过剩余需求 " + remaining);
         }
         for (Map.Entry<Long, BigDecimal> e : requestedByMaterial.entrySet()) {
             if (e.getValue().compareTo(stockAvailable.getOrDefault(e.getKey(), BigDecimal.ZERO)) > 0)
