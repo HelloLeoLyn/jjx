@@ -20,6 +20,43 @@ public class PrintKitGuard {
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.ink.InkKitService inks;
     @org.springframework.beans.factory.annotation.Autowired private StyleGateService styleGate;
 
+    /** 开工跳过核对：返回当前未通过的网版/刀模项（油墨/菲林/样式仍只提醒，不进跳过）。 */
+    public List<StartSkipCheck> failedForStart(long orderId) {
+        List<StartSkipCheck> failures = new ArrayList<>();
+        try {
+            Map<String, Object> result = kit.orderKit(orderId);
+            Object raw = result.get("gaps");
+            int screen = 0;
+            if (raw instanceof List<?> gaps) {
+                for (Object item : gaps) {
+                    if (item instanceof Map<?, ?> gap && "SCREEN_PLATE".equals(gap.get("resourceType"))) screen++;
+                }
+            }
+            if (screen > 0)
+                failures.add(new StartSkipCheck("SCREEN", "网版",
+                        "网版未通过：缺网版覆盖的样式 " + screen + " 项"));
+            else if ("RETIRED".equals(result.get("bindingModel")))
+                failures.add(new StartSkipCheck("SCREEN", "网版", "网版未通过：规范仍绑定已退役印刷版本"));
+            else if (!Boolean.TRUE.equals(result.get("verified"))) {
+                Object message = result.get("verificationMessage");
+                failures.add(new StartSkipCheck("SCREEN", "网版",
+                        "网版未通过：" + (message == null ? "规范印刷资料未核验" : String.valueOf(message))));
+            }
+        } catch (RuntimeException error) {
+            failures.add(new StartSkipCheck("SCREEN", "网版", "网版预检失败：" + error.getMessage()));
+        }
+        try {
+            var dieWarnings = kit.dieWarningsForOrder(orderId);
+            if (dieWarnings != null && !dieWarnings.isEmpty())
+                failures.add(new StartSkipCheck("DIE", "刀模", String.join("；", dieWarnings)));
+        } catch (RuntimeException error) {
+            failures.add(new StartSkipCheck("DIE", "刀模", "刀模预检失败：" + error.getMessage()));
+        }
+        return failures;
+    }
+
+    public record StartSkipCheck(String code, String label, String message) {}
+
     /** 收集开工资源提醒（只读，不抛阻断异常）。 */
     public List<String> warningsForStart(long orderId) {
         List<String> warnings = new ArrayList<>();

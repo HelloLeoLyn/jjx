@@ -424,6 +424,9 @@ TRUNCATE production_trace_log;
 -- 【v23 新增 2026-10-11，dev-20261011-015】工单换版执行区间记录（迁移 266 建，业务表；先于 production_order）
 TRUNCATE work_spec_usage;
 
+-- 【2026-12-20 新增，dev-20261219-024】开工跳过审核记录（业务表；先于 production_order 清理）
+TRUNCATE production_start_skip;
+
 TRUNCATE production_order;
 
 -- 【v31 新增 2026-12-03，dev-20261202-023】迁移 433 制造需求确认/分配/执行（业务表；子表先于主表清理）

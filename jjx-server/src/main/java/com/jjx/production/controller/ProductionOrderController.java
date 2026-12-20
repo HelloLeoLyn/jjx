@@ -38,6 +38,7 @@ import org.springframework.web.bind.annotation.*;
 public class ProductionOrderController {
 
     private final ProductionOrderService productionOrderService;
+    private final com.jjx.production.service.ProductionStartSkipService productionStartSkipService;
 
     @Operation(summary = "创建生产工单")
     @PostMapping
@@ -120,6 +121,41 @@ public class ProductionOrderController {
     @SaCheckPermission("production:order:edit")
     public Result<com.jjx.production.domain.vo.ProductionStartPreviewVO> previewStart(@PathVariable Long orderId) {
         return Result.success(productionOrderService.previewStart(orderId));
+    }
+
+    @Operation(summary = "申请开工跳过网版/刀模")
+    @PostMapping("/{orderId}/start-skips")
+    @SaCheckPermission("production:order:start:skip:apply")
+    public Result<com.jjx.production.domain.entity.ProductionStartSkip> applyStartSkip(
+            @PathVariable Long orderId,
+            @RequestBody com.jjx.production.domain.dto.ProductionStartSkipDTO.Apply input) {
+        return Result.success(productionStartSkipService.apply(orderId, input));
+    }
+
+    @Operation(summary = "查询开工跳过申请历史")
+    @GetMapping("/{orderId}/start-skips")
+    @SaCheckPermission("production:order:view")
+    public Result<List<com.jjx.production.domain.entity.ProductionStartSkip>> startSkips(@PathVariable Long orderId) {
+        return Result.success(productionStartSkipService.list(orderId));
+    }
+
+    @Operation(summary = "审核通过开工跳过（全部通过后自动开工）")
+    @PostMapping("/start-skip/{skipId}/approve")
+    @SaCheckPermission("production:order:start:skip:approve")
+    public Result<Boolean> approveStartSkip(
+            @PathVariable Long skipId,
+            @RequestBody(required = false) com.jjx.production.domain.dto.ProductionStartSkipDTO.Review input) {
+        return Result.success(productionStartSkipService.approve(skipId, input));
+    }
+
+    @Operation(summary = "驳回开工跳过")
+    @PostMapping("/start-skip/{skipId}/reject")
+    @SaCheckPermission("production:order:start:skip:approve")
+    public Result<Void> rejectStartSkip(
+            @PathVariable Long skipId,
+            @RequestBody(required = false) com.jjx.production.domain.dto.ProductionStartSkipDTO.Review input) {
+        productionStartSkipService.reject(skipId, input);
+        return Result.success(null);
     }
 
     @Operation(summary = "暂停生产工单")

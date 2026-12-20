@@ -131,6 +131,10 @@
               <el-icon><Document /></el-icon>
               打印作业规范
             </el-dropdown-item>
+            <el-dropdown-item v-if="canReviewStartSkip" command="start-skip-review">
+              <el-icon><Tickets /></el-icon>
+              开工跳过审核
+            </el-dropdown-item>
             <el-dropdown-item
               v-if="showWorkSpecUsage"
               command="work-spec-usage"
@@ -205,9 +209,15 @@
       @success="handlePreviewSuccess"
     >
       <template #preview>
-        <ProductionStartPreview v-if="previewVisible && previewOperation?.key === 'production.start'" :key="previewBizId || 0" :order="order" @ready="startReady = $event" />
+        <ProductionStartPreview v-if="previewVisible && previewOperation?.key === 'production.start'" :key="previewBizId || 0" :order="order" @ready="startReady = $event" @started="handleStartSkipStarted" />
       </template>
     </OperationPreviewDialog>
+    <ProductionStartSkipReviewDialog
+      v-model="skipReviewVisible"
+      :order-id="order.orderId"
+      :order-no="order.orderNo"
+      @started="handleStartSkipReviewStarted"
+    />
   </div>
 </template>
 
@@ -228,6 +238,7 @@ import {
   Tickets,
 } from '@element-plus/icons-vue'
 import ProductionStartPreview from './ProductionStartPreview.vue'
+import ProductionStartSkipReviewDialog from './ProductionStartSkipReviewDialog.vue'
 import OperationPreviewDialog from '@/components/OperationPreviewDialog/index.vue'
 import { getOperation } from '@/components/OperationPreviewDialog/registry'
 import {
@@ -345,6 +356,10 @@ const startReady = ref(false)
 const previewOperation = ref<any>(null)
 const previewBizId = ref<number | null>(null)
 const previewBizNo = ref('')
+const skipReviewVisible = ref(false)
+const canReviewStartSkip = computed(() =>
+  isWorkOrder.value && hasPermi(['production:order:start:skip:approve'])
+)
 
 const orderStatusTextMap: Record<number, string> = Object.fromEntries(
   ProductionOrderStatusEnum.items.map((i) => [Number(i.value), i.label])
@@ -364,6 +379,14 @@ function openPreview(opKey: string) {
 }
 
 function handlePreviewSuccess() {
+  emit('refresh')
+}
+function handleStartSkipStarted() {
+  previewVisible.value = false
+  emit('refresh')
+}
+function handleStartSkipReviewStarted() {
+  skipReviewVisible.value = false
   emit('refresh')
 }
 
@@ -411,6 +434,8 @@ const handleMoreActionCommand = (command: string) => {
     openPreview('production.cancel')
   } else if (command === 'print-work-spec') {
     handlePrintWorkSpec()
+  } else if (command === 'start-skip-review') {
+    skipReviewVisible.value = true
   } else {
     emit('more-action', command)
   }

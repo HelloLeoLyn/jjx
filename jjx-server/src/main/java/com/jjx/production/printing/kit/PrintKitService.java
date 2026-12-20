@@ -207,6 +207,13 @@ public class PrintKitService {
         return size <= 0 ? "" : "?" + ",?".repeat(size - 1);
     }
 
+    /** 开工跳过核对用：按工单取产品关联刀模提醒（不可用/在借）。 */
+    public List<String> dieWarningsForOrder(long orderId) {
+        var rows = jdbc.queryForList("SELECT product_id FROM production_order WHERE order_id=?", orderId);
+        if (rows.isEmpty() || rows.getFirst().get("product_id") == null) return List.of();
+        return dieWarnings(((Number) rows.getFirst().get("product_id")).longValue());
+    }
+
     /** 刀模只提供产品关联资料提示，不把未关联直接认定为必需刀模缺失。 */
     private List<String> dieWarnings(long productId) {
         var warnings = new ArrayList<String>();

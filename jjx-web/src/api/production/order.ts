@@ -202,6 +202,44 @@ export function previewStart(orderId: string) {
   return request.get<import('@/types').R<ProductionStartPreview>>(`/production/order/${orderId}/start-preview`)
 }
 
+export interface ProductionStartSkip {
+  skipId: number
+  orderId: number
+  checkCode: 'SCREEN' | 'DIE'
+  reason: string
+  status: number
+  applicantId?: number | null
+  applicantName?: string | null
+  applyTime?: string | null
+  approverId?: number | null
+  approverName?: string | null
+  approveTime?: string | null
+  approveRemark?: string | null
+}
+export function startSkipList(orderId: string) {
+  return request.get<import('@/types').R<ProductionStartSkip[]>>(
+    `/production/order/${orderId}/start-skips`
+  )
+}
+export function applyStartSkip(orderId: string, data: { checkCode: string; reason: string }) {
+  return request.post<import('@/types').R<ProductionStartSkip>>(
+    `/production/order/${orderId}/start-skips`,
+    data
+  )
+}
+export function approveStartSkip(skipId: number, remark?: string) {
+  return request.post<import('@/types').R<boolean>>(
+    `/production/order/start-skip/${skipId}/approve`,
+    { remark: remark || '' }
+  )
+}
+export function rejectStartSkip(skipId: number, remark: string) {
+  return request.post<import('@/types').R<void>>(
+    `/production/order/start-skip/${skipId}/reject`,
+    { remark }
+  )
+}
+
 // 开始执行
 export function startExecution(
   orderId: string,

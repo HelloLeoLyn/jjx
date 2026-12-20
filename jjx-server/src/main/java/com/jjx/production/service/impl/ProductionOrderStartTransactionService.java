@@ -20,6 +20,7 @@ import com.jjx.production.domain.dto.ProductionStartDTO;
 import com.jjx.production.domain.vo.ProductionStartPreviewVO;
 import com.jjx.production.domain.vo.ProductionStartPreviewVO.Check;
 import com.jjx.production.query.ProductionStartRecordStore;
+import com.jjx.production.printing.kit.PrintKitGuard;
 
 /**
  * 工单开工阶段一事务。
@@ -36,12 +37,13 @@ public class ProductionOrderStartTransactionService {
     private final com.jjx.product.service.WorkSpecBindingService workSpecBindingService;
     private final OrderMapper salesOrderMapper;
     private final com.jjx.sales.confirmation.CustomerReceiptQuery customerReceiptQuery;
-    /** 印刷资源提醒：缺片/缺版仅提醒，不阻断开工。用 ObjectProvider 取，避免构造期循环依赖。 */
+    /** 印刷资源：网版/刀模未通过须先走跳过审核；油墨/菲林/样式仍只提醒。用 ObjectProvider 取，避免构造期循环依赖。 */
     private final org.springframework.beans.factory.ObjectProvider<com.jjx.production.printing.kit.PrintKitGuard> printKitGuard;
     /** 2026-09-21（dev-20260921-013）：生产事件改手写 payload（带工单号）。 */
     private final com.jjx.event.EventPublisher eventPublisher;
     private final ProductionStartRecordStore startRecords;
     private final com.jjx.product.mapper.ProductWorkSpecVersionMapper versions;
+    private final com.jjx.production.mapper.ProductionStartSkipMapper startSkipMapper;
 
     /**
      * 提交工单及销售订单状态。返回 false 表示工单已经处于进行中，属于幂等成功。
@@ -51,6 +53,16 @@ public class ProductionOrderStartTransactionService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public boolean startOrder(Long orderId, ProductionStartDTO command) {
+        return startOrderInternal(orderId, command);
+    }
+
+    /** 审核通过后在同一事务内自动开工：加入审核事务，开工失败连同审核记录一起回滚。 */
+    @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
+    public boolean startOrderInCurrentTransaction(Long orderId, ProductionStartDTO command) {
+        return startOrderInternal(orderId, command);
+    }
+
+    private boolean startOrderInternal(Long orderId, ProductionStartDTO command) {
         if (command == null) command = ProductionStartDTO.empty();
         ProductionOrder order = productionOrderMapper.selectForUpdate(orderId);
         if (order == null) {
@@ -71,7 +83,16 @@ public class ProductionOrderStartTransactionService {
         }
 
         workSpecBindingService.requirePublished(order.getProductId(), order.getWorkSpecVersionId());
-        // 021：工单开工只保留“规范版本已发布”阻断；网版/油墨/菲林/刀模等资源只提醒并记录日志。
+        // 网版/刀模未通过必须先有已通过的跳过审核；油墨/菲林/样式仍只提醒。
+        var skipGuard = printKitGuard.getIfAvailable();
+        if (skipGuard != null) {
+            for (var failed : skipGuard.failedForStart(orderId)) {
+                if (startSkipMapper.countApproved(orderId, failed.code()) <= 0)
+                    throw new BusinessException(failed.label() + "未通过，需申请跳过并审核通过后才能开工："
+                            + failed.message());
+            }
+        }
+        // 油墨/菲林/样式等其余资源仍只提醒并记录日志。网版/刀模已在上方做跳过审核校验。
         var kitGuard = printKitGuard.getIfAvailable();
         if (kitGuard != null) {
             var resourceWarnings = kitGuard.warningsForStart(orderId);
@@ -115,6 +136,24 @@ public class ProductionOrderStartTransactionService {
         if (guard != null) {
             try { var values = guard.warningsForStart(orderId); if (values != null) warnings.addAll(values); }
             catch (RuntimeException error) { warnings.add("工程资源暂未核验，请另行核实；此项不阻断开工"); }
+            List<PrintKitGuard.StartSkipCheck> failures = java.util.Optional
+                    .ofNullable(guard.failedForStart(orderId)).orElse(List.of());
+            // 网版/刀模已在条件行展示，不再重复放在“不阻断”的准备提醒里。
+            if (failures.stream().anyMatch(item -> "SCREEN".equals(item.code())))
+                warnings.removeIf(ProductionOrderStartTransactionService::screenWarning);
+            if (failures.stream().anyMatch(item -> "DIE".equals(item.code())))
+                warnings.removeIf(item -> item.startsWith("刀模 "));
+            inspect(checks, "SCREEN", "网版", () -> {
+                var failure = failures.stream().filter(item -> "SCREEN".equals(item.code())).findFirst().orElse(null);
+                if (failure != null) throw new BusinessException(failure.message());
+            });
+            inspect(checks, "DIE", "刀模", () -> {
+                var failure = failures.stream().filter(item -> "DIE".equals(item.code())).findFirst().orElse(null);
+                if (failure != null) throw new BusinessException(failure.message());
+            });
+        } else {
+            inspect(checks, "SCREEN", "网版", () -> {});
+            inspect(checks, "DIE", "刀模", () -> {});
         }
         var version = order.getWorkSpecVersionId() == null ? null : versions.selectById(order.getWorkSpecVersionId());
         return new ProductionStartPreviewVO(order, version == null ? null : version.getVersionNo(), checks, warnings);
@@ -140,6 +179,14 @@ public class ProductionOrderStartTransactionService {
         if (updated != 1) throw new BusinessException("销售订单状态已变化，工单开工已回滚");
         log.info("工单{}启动，销售订单{} {}→{}", orderId, order.getSalesOrderNo(),
                 SalesOrderStatusEnum.CONFIRMED.getLabel(), SalesOrderStatusEnum.IN_PRODUCTION.getLabel());
+    }
+
+    private static boolean screenWarning(String warning) {
+        return warning.startsWith("规范仍绑定已退役印刷版本")
+                || warning.startsWith("新模型规范印刷快照未核验")
+                || warning.startsWith("印刷资料不齐（样式口径）")
+                || warning.startsWith("印刷资源预检失败")
+                || warning.startsWith("工程资源暂未核验");
     }
 
     private static boolean canStartOrder(ProductionOrder order) {
