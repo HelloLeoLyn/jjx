@@ -64,8 +64,7 @@ class ProductionStartSkipServiceTest {
     @Test
     void applyRequiresCheckboxReasonAndBlocksDuplicatePendingOrApproved() {
         when(orders.selectForUpdate(1L)).thenReturn(order());
-        when(mapper.countPending(1L, "SCREEN")).thenReturn(0);
-        when(mapper.countApproved(1L, "SCREEN")).thenReturn(0);
+        when(mapper.activeForUpdate(1L)).thenReturn(List.of());
         when(mapper.insert(any(ProductionStartSkip.class))).thenAnswer(call -> {
             ProductionStartSkip row = call.getArgument(0);
             row.setSkipId(9L);
@@ -80,10 +79,9 @@ class ProductionStartSkipServiceTest {
         assertThrows(BusinessException.class, () -> service.apply(1L, new ProductionStartSkipDTO.Apply("SCREEN", " ")));
         assertThrows(BusinessException.class, () -> service.apply(1L, new ProductionStartSkipDTO.Apply("INK", "油墨")));
 
-        when(mapper.countPending(1L, "SCREEN")).thenReturn(1);
+        when(mapper.activeForUpdate(1L)).thenReturn(List.of(skip(0)));
         assertThrows(BusinessException.class, () -> service.apply(1L, new ProductionStartSkipDTO.Apply("SCREEN", "重复")));
-        when(mapper.countPending(1L, "SCREEN")).thenReturn(0);
-        when(mapper.countApproved(1L, "SCREEN")).thenReturn(1);
+        when(mapper.activeForUpdate(1L)).thenReturn(List.of(skip(1)));
         assertThrows(BusinessException.class, () -> service.apply(1L, new ProductionStartSkipDTO.Apply("SCREEN", "重复")));
     }
 
@@ -92,7 +90,8 @@ class ProductionStartSkipServiceTest {
         when(mapper.selectById(9L)).thenReturn(skip(0));
         when(orders.selectForUpdate(1L)).thenReturn(order());
         when(mapper.selectForUpdate(9L)).thenReturn(skip(0));
-        when(mapper.countApproved(1L, "SCREEN")).thenReturn(1);
+        when(mapper.activeForUpdate(1L)).thenReturn(List.of(skip(1)));
+        when(mapper.updateById(any(ProductionStartSkip.class))).thenReturn(1);
         when(start.startOrderInCurrentTransaction(eq(1L), any())).thenReturn(true);
         assertTrue(service.approve(9L, new ProductionStartSkipDTO.Review("同意")));
         verify(start).startOrderInCurrentTransaction(eq(1L), any());
@@ -101,7 +100,7 @@ class ProductionStartSkipServiceTest {
         when(guard.failedForStart(1L)).thenReturn(List.of(
                 new PrintKitGuard.StartSkipCheck("SCREEN", "网版", "x"),
                 new PrintKitGuard.StartSkipCheck("DIE", "刀模", "y")));
-        when(mapper.countApproved(1L, "DIE")).thenReturn(0);
+
         assertFalse(service.approve(9L, new ProductionStartSkipDTO.Review("同意")));
     }
 
@@ -110,7 +109,8 @@ class ProductionStartSkipServiceTest {
         when(mapper.selectById(9L)).thenReturn(skip(0));
         when(orders.selectForUpdate(1L)).thenReturn(order());
         when(mapper.selectForUpdate(9L)).thenReturn(skip(0));
-        when(mapper.countApproved(1L, "SCREEN")).thenReturn(1);
+        when(mapper.activeForUpdate(1L)).thenReturn(List.of(skip(1)));
+        when(mapper.updateById(any(ProductionStartSkip.class))).thenReturn(1);
         when(start.startOrderInCurrentTransaction(eq(1L), any()))
                 .thenThrow(new BusinessException("销售订单完成客户回签后才能开工"));
         assertThrows(BusinessException.class, () -> service.approve(9L, new ProductionStartSkipDTO.Review("同意")));

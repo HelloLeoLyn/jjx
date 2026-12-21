@@ -57,7 +57,9 @@
           <el-tag size="small" :type="statusType(skip.status)">{{ statusLabel(skip.status) }}</el-tag>
           <span>{{ checkLabel(skip.checkCode) }}</span>
           <span>申请人：{{ skip.applicantName || '-' }}</span>
+          <span>申请时间：{{ skip.applyTime || '—' }}</span>
           <span>原因：{{ skip.reason }}</span>
+          <span v-if="skip.consumedTime">已用于开工：{{ skip.consumedTime }}</span>
           <span v-if="skip.approverName">审核人：{{ skip.approverName }}</span>
           <span v-if="skip.approveTime">审核时间：{{ skip.approveTime }}</span>
           <span v-if="skip.approveRemark">审核意见：{{ skip.approveRemark }}</span>
@@ -133,25 +135,23 @@ function checkLabel(code: string) {
 }
 function hasOpenSkip(code: string) {
   return skips.value.some(
-    (skip) => skip.checkCode === code && skip.status !== ProductionStartSkipStatusEnum.REJECTED.value
+    (skip) => skip.checkCode === code && !skip.consumedTime && skip.status !== ProductionStartSkipStatusEnum.REJECTED.value
   )
 }
 async function load() {
   const current = ++sequence
   const id = String(props.order.orderId)
-  data.value = null; error.value = ''; loading.value = true; emit('ready', false)
+  data.value = null; skips.value = []; error.value = ''; loading.value = true; emit('ready', false)
+  for (const form of Object.values(skipForm)) { form.checked = false; form.reason = '' }
   try {
     const response = await previewStart(id)
     if (current !== sequence) return
     if (!response.data || typeof response.data.blocked !== 'boolean' || String(response.data.order?.orderId) !== id || !response.data.conditions?.length)
       throw new Error('开工检查结果不完整，请重新检查')
     data.value = response.data
-    try {
-      const list = await startSkipList(id)
-      if (current === sequence) skips.value = list?.data || []
-    } catch {
-      if (current === sequence) skips.value = []
-    }
+    const list = await startSkipList(id)
+    if (current !== sequence) return
+    skips.value = list?.data || []
     emit('ready', !response.data.blocked)
   } catch (cause: any) {
     if (current === sequence) error.value = cause?.message || '开工检查失败，请重试'

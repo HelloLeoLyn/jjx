@@ -15,6 +15,8 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import static com.jjx.production.enums.ProductionStartSkipStatusEnum.*;
+
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
@@ -38,15 +40,16 @@ public class ProductionStartSkipService {
         requireStartable(order);
         if (failed(code, orderId) == null)
             throw new BusinessException("该开工条件当前已通过，无需申请跳过");
-        if (mapper.countApproved(orderId, code) > 0)
+        var active = mapper.activeForUpdate(orderId);
+        if (active.stream().anyMatch(item -> code.equals(item.getCheckCode()) && APPROVED.matches(item.getStatus())))
             throw new BusinessException("该条件已有通过的跳过记录，不能重复申请");
-        if (mapper.countPending(orderId, code) > 0)
+        if (active.stream().anyMatch(item -> code.equals(item.getCheckCode()) && PENDING.matches(item.getStatus())))
             throw new BusinessException("该条件已有待审核的跳过申请，请等待审核");
         ProductionStartSkip row = new ProductionStartSkip();
         row.setOrderId(orderId);
         row.setCheckCode(code);
         row.setReason(reason);
-        row.setStatus(0);
+        row.setStatus(PENDING.getValue());
         row.setApplicantId(SecurityUtils.getUserId());
         row.setApplicantName(SecurityUtils.getUsername());
         row.setApplyTime(LocalDateTime.now());
@@ -66,22 +69,26 @@ public class ProductionStartSkipService {
         ProductionStartSkip row = mapper.selectForUpdate(skipId);
         if (row == null) throw new BusinessException("跳过申请不存在: " + skipId);
         if (order == null) throw new BusinessException("生产工单不存在: " + row.getOrderId());
-        if (!Integer.valueOf(0).equals(row.getStatus()))
+        if (!PENDING.matches(row.getStatus()))
             throw new BusinessException("该跳过申请已处理，请刷新");
         requireStartable(order);
         String remark = input == null || input.remark() == null ? "" : input.remark().trim();
         if (remark.length() > 500) throw new BusinessException("审核意见最多500字");
-        row.setStatus(1);
+        row.setStatus(APPROVED.getValue());
         row.setApproverId(SecurityUtils.getUserId());
         row.setApproverName(SecurityUtils.getUsername());
         row.setApproveTime(LocalDateTime.now());
         row.setApproveRemark(remark);
-        mapper.updateById(row);
+        if (mapper.updateById(row) != 1) throw new BusinessException("审核记录已变化，请刷新");
+        var active = mapper.activeForUpdate(row.getOrderId());
+        // 已提交的多项申请必须全部处理，不能因其中一项资源恢复就跳过其审核。
+        if (active.stream().anyMatch(item -> PENDING.matches(item.getStatus()))) return false;
         // 所有当前未通过的网版/刀模项都必须有已通过记录，才自动开工；否则等其余项审核。
         var guard = kitGuard.getIfAvailable();
         if (guard != null) {
             for (var failed : guard.failedForStart(row.getOrderId())) {
-                if (mapper.countApproved(row.getOrderId(), failed.code()) <= 0) return false;
+                if (active.stream().noneMatch(item -> failed.code().equals(item.getCheckCode())
+                        && APPROVED.matches(item.getStatus()))) return false;
             }
         }
         // 同一事务内开工：失败则连同本次审核通过一起回滚。
@@ -97,17 +104,17 @@ public class ProductionStartSkipService {
         ProductionStartSkip row = mapper.selectForUpdate(skipId);
         if (row == null) throw new BusinessException("跳过申请不存在: " + skipId);
         if (order == null) throw new BusinessException("生产工单不存在: " + row.getOrderId());
-        if (!Integer.valueOf(0).equals(row.getStatus()))
+        if (!PENDING.matches(row.getStatus()))
             throw new BusinessException("该跳过申请已处理，请刷新");
         String remark = input == null || input.remark() == null ? "" : input.remark().trim();
         if (remark.isEmpty()) throw new BusinessException("驳回必须填写原因");
         if (remark.length() > 500) throw new BusinessException("审核意见最多500字");
-        row.setStatus(2);
+        row.setStatus(REJECTED.getValue());
         row.setApproverId(SecurityUtils.getUserId());
         row.setApproverName(SecurityUtils.getUsername());
         row.setApproveTime(LocalDateTime.now());
         row.setApproveRemark(remark);
-        mapper.updateById(row);
+        if (mapper.updateById(row) != 1) throw new BusinessException("审核记录已变化，请刷新");
     }
 
     private String checkCode(String raw) {

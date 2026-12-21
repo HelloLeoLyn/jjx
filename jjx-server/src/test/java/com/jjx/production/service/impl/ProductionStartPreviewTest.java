@@ -24,6 +24,7 @@ class ProductionStartPreviewTest {
  @Mock ProductionOrderMapper orders; @Mock WorkSpecBindingService specs;
  @Mock OrderMapper sales; @Mock CustomerReceiptQuery receipts;
  @Mock ObjectProvider<PrintKitGuard> kits; @Mock EventPublisher events;
+ @Mock com.jjx.production.mapper.ProductionStartSkipMapper skips;
  @Mock ProductionStartRecordStore records; @Mock ProductWorkSpecVersionMapper versions;
  @InjectMocks ProductionOrderStartTransactionService service;
  ProductionOrder order() {

@@ -28,6 +28,8 @@ public class ProductionStartSkip {
     private String approverName;
     private LocalDateTime approveTime;
     private String approveRemark;
+    /** 仅本次开工有效；成功开工时同事务标记，历史审核不可复用。 */
+    private LocalDateTime consumedTime;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
 }

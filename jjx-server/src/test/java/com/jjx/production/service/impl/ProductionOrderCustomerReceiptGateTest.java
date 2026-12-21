@@ -33,6 +33,7 @@ class ProductionOrderCustomerReceiptGateTest {
     @Mock EventPublisher events;
     @Mock com.jjx.production.query.ProductionStartRecordStore records;
     @Mock com.jjx.product.mapper.ProductWorkSpecVersionMapper versions;
+    @Mock com.jjx.production.mapper.ProductionStartSkipMapper skips;
     @InjectMocks ProductionOrderStartTransactionService service;
 
     @Test void startKeepsPublishedSpecGateAndTreatsPrintKitAsWarnings() {

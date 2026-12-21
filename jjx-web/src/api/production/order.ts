@@ -215,6 +215,7 @@ export interface ProductionStartSkip {
   approverName?: string | null
   approveTime?: string | null
   approveRemark?: string | null
+  consumedTime?: string | null
 }
 export function startSkipList(orderId: string) {
   return request.get<import('@/types').R<ProductionStartSkip[]>>(

@@ -14,6 +14,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import static com.jjx.production.enums.ProductionStartSkipStatusEnum.*;
+
 import java.time.LocalDateTime;
 import java.util.*;
 import com.jjx.production.domain.dto.ProductionStartDTO;
@@ -83,11 +85,15 @@ public class ProductionOrderStartTransactionService {
         }
 
         workSpecBindingService.requirePublished(order.getProductId(), order.getWorkSpecVersionId());
+        var activeSkips = startSkipMapper.activeForUpdate(orderId);
+        if (activeSkips.stream().anyMatch(item -> PENDING.matches(item.getStatus())))
+            throw new BusinessException("开工跳过申请待审核，请等待全部审核通过后自动开工");
         // 网版/刀模未通过必须先有已通过的跳过审核；油墨/菲林/样式仍只提醒。
         var skipGuard = printKitGuard.getIfAvailable();
         if (skipGuard != null) {
             for (var failed : skipGuard.failedForStart(orderId)) {
-                if (startSkipMapper.countApproved(orderId, failed.code()) <= 0)
+                if (activeSkips.stream().noneMatch(item -> failed.code().equals(item.getCheckCode())
+                        && APPROVED.matches(item.getStatus())))
                     throw new BusinessException(failed.label() + "未通过，需申请跳过并审核通过后才能开工："
                             + failed.message());
             }
@@ -109,6 +115,7 @@ public class ProductionOrderStartTransactionService {
         // 状态联动：客户已确认 → 生产中；同一事务失败即回滚工单开工。
         updateSalesOrderStatus(order, orderId, salesOrder);
         startRecords.save(order, command);
+        startSkipMapper.consumeApproved(orderId, order.getActualStartTime());
         log.info("生产工单开工状态事务提交就绪, ID: {}", orderId);
         // 2026-09-21（dev-20260921-013）：开工事件改手写 payload，bizNo=生产工单号
         // 注意：必须写在 return 之前，否则是 unreachable statement（2026-09-21 dev-20260921-023 修复）
@@ -155,6 +162,9 @@ public class ProductionOrderStartTransactionService {
             inspect(checks, "SCREEN", "网版", () -> {});
             inspect(checks, "DIE", "刀模", () -> {});
         }
+        if (startSkipMapper.listByOrder(orderId).stream().anyMatch(item -> item.getConsumedTime() == null
+                && PENDING.matches(item.getStatus())))
+            checks.add(new Check("SKIP_REVIEW", "跳过审核", false, "跳过申请待审核，全部审核通过后自动开工"));
         var version = order.getWorkSpecVersionId() == null ? null : versions.selectById(order.getWorkSpecVersionId());
         return new ProductionStartPreviewVO(order, version == null ? null : version.getVersionNo(), checks, warnings);
     }

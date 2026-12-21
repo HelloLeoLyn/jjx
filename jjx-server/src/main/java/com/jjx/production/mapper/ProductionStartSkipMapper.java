@@ -5,6 +5,7 @@ import com.jjx.production.domain.entity.ProductionStartSkip;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.util.List;
 
@@ -14,11 +15,12 @@ public interface ProductionStartSkipMapper extends BaseMapper<ProductionStartSki
     @Select("SELECT * FROM production_start_skip WHERE skip_id=#{id} FOR UPDATE")
     ProductionStartSkip selectForUpdate(@Param("id") Long id);
 
-    @Select("SELECT COUNT(*) FROM production_start_skip WHERE order_id=#{orderId} AND check_code=#{checkCode} AND status=0")
-    int countPending(@Param("orderId") Long orderId, @Param("checkCode") String checkCode);
+    /** 工单锁之后用当前读，避免 RR 下审批前的查询快照漏掉其他项的最新审核。 */
+    @Select("SELECT * FROM production_start_skip WHERE order_id=#{orderId} AND consumed_time IS NULL ORDER BY skip_id DESC FOR UPDATE")
+    List<ProductionStartSkip> activeForUpdate(@Param("orderId") Long orderId);
 
-    @Select("SELECT COUNT(*) FROM production_start_skip WHERE order_id=#{orderId} AND check_code=#{checkCode} AND status=1")
-    int countApproved(@Param("orderId") Long orderId, @Param("checkCode") String checkCode);
+    @Update("UPDATE production_start_skip SET consumed_time=#{time} WHERE order_id=#{orderId} AND status=1 AND consumed_time IS NULL")
+    int consumeApproved(@Param("orderId") Long orderId, @Param("time") java.time.LocalDateTime time);
 
     @Select("SELECT * FROM production_start_skip WHERE order_id=#{orderId} ORDER BY skip_id DESC")
     List<ProductionStartSkip> listByOrder(@Param("orderId") Long orderId);

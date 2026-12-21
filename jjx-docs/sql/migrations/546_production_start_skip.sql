@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS production_start_skip (
   approver_name varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   approve_time datetime DEFAULT NULL,
   approve_remark varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  consumed_time datetime DEFAULT NULL COMMENT '本次开工使用时间，已使用审核不可复用',
   create_time datetime DEFAULT CURRENT_TIMESTAMP,
   update_time datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (skip_id),
@@ -35,15 +36,4 @@ INSERT INTO sys_menu(menu_name,parent_id,order_num,path,component,is_frame,is_ca
 SELECT '审核开工跳过',45,21,'','',1,0,'F','0','0','production:order:start:skip:approve','', '0,43,45',NULL,'1','migration-546',NOW(),'migration-546',NOW(),'审核网版/刀模跳过申请'
 WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE perms='production:order:start:skip:approve');
 
--- 申请权限：生产全权限/业务操作/管理员；审核权限：生产全权限/管理员（避免同一业务操作自审）。
-INSERT INTO sys_role_menu(role_id,menu_id)
-SELECT r.role_id,m.menu_id
-FROM sys_role r JOIN sys_menu m ON m.perms='production:order:start:skip:apply'
-WHERE r.role_id IN (1,28,29)
-  AND NOT EXISTS (SELECT 1 FROM sys_role_menu rm WHERE rm.role_id=r.role_id AND rm.menu_id=m.menu_id);
-
-INSERT INTO sys_role_menu(role_id,menu_id)
-SELECT r.role_id,m.menu_id
-FROM sys_role r JOIN sys_menu m ON m.perms='production:order:start:skip:approve'
-WHERE r.role_id IN (1,28)
-  AND NOT EXISTS (SELECT 1 FROM sys_role_menu rm WHERE rm.role_id=r.role_id AND rm.menu_id=m.menu_id);
+-- 新权限由 Owner 在现有角色权限管理中授权；不按固定角色编号自动授予审批权。

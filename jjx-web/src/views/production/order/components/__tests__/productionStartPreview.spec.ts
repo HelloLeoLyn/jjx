@@ -1,12 +1,13 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
 import Preview from '../ProductionStartPreview.vue'
-import { previewStart, startSkipList } from '@/api/production/order'
-vi.mock('@/api/production/order', () => ({ previewStart: vi.fn(), startSkipList: vi.fn().mockResolvedValue({ data: [] }) }))
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { applyStartSkip, approveStartSkip, rejectStartSkip, previewStart, startSkipList } from '@/api/production/order'
+vi.mock('@/api/production/order', () => ({ applyStartSkip: vi.fn(), approveStartSkip: vi.fn(), rejectStartSkip: vi.fn(), previewStart: vi.fn(), startSkipList: vi.fn().mockResolvedValue({ data: [] }) }))
 const order = (id = '1') => ({ orderId: id, productCode: 'P1', productName: '产品一', plannedQuantity: 100, materialStatus: 1, workSpecVersionId: 5 }) as any
 const response = (id = '1', blocked = false) => ({ data: { order: order(id), blocked, workSpecVersionNo: 'V3', conditions: [{ code: 'SPEC', label: '已发布规范', passed: !blocked, message: blocked ? '尚未发布' : '通过' }], warnings: ['缺网版，仅提醒'] } })
 const wrappers: any[] = []
-afterEach(() => { wrappers.splice(0).forEach(w => w.unmount()); vi.clearAllMocks() })
+afterEach(() => { wrappers.splice(0).forEach(w => w.unmount()); vi.clearAllMocks(); vi.restoreAllMocks() })
 function setup() { const w = mount(Preview, { props: { order: order() }, global: { directives: { loading: {}, hasPermi: {} } } }); wrappers.push(w); return w }
 it('展示摘要与资源提醒，阻断项来自后端，重新检查期间禁用确认', async () => {
  vi.mocked(previewStart).mockResolvedValue(response() as any)
@@ -41,4 +42,66 @@ it('网版/刀模未通过时显示跳过申请与待审核记录', async () => 
  vi.mocked(startSkipList).mockResolvedValueOnce({ data: [{ skipId: 9, checkCode: 'SCREEN', status: 0, reason: '缺版先开机', applicantName: '甲' }] } as any)
  const w = setup(); await flushPromises()
  expect(w.text()).toContain('申请跳过网版'); expect(w.text()).toContain('待审核'); expect(w.text()).toContain('缺版先开机')
+})
+
+function failedResponse() {
+ const failed: any = response('1', true)
+ failed.data.conditions = [
+  { code: 'SCREEN', label: '网版', passed: false, message: '缺网版' },
+  { code: 'DIE', label: '刀模', passed: false, message: '刀模在借' },
+  { code: 'WORK_SPEC', label: '规范', passed: false, message: '规范未发布' },
+ ]
+ return failed
+}
+it('默认不勾，勾选与原因缺一不可；只为网版/刀模提交申请，不直接开工', async () => {
+ vi.mocked(previewStart).mockResolvedValue(failedResponse())
+ vi.mocked(startSkipList).mockResolvedValue({ data: [] } as any)
+ vi.mocked(applyStartSkip).mockResolvedValue({ data: {} } as any)
+ const warn = vi.spyOn(ElMessage, 'warning')
+ const w = setup(); await flushPromises()
+ const checks = w.findAll('input[type="checkbox"]'); expect(checks).toHaveLength(2)
+ expect((checks[0].element as HTMLInputElement).checked).toBe(false)
+ const submit = w.findAll('button').find(b => b.text() === '提交申请')!
+ await submit.trigger('click'); await flushPromises(); expect(applyStartSkip).not.toHaveBeenCalled()
+ expect(warn).toHaveBeenCalledWith('请先勾选申请跳过网版')
+ await checks[0].setValue(true); await submit.trigger('click'); await flushPromises()
+ expect(warn).toHaveBeenCalledWith('请填写跳过网版的原因')
+ await w.findAll('textarea')[0].setValue(' 临时先行 ')
+ await submit.trigger('click'); await flushPromises()
+ expect(applyStartSkip).toHaveBeenCalledWith('1', { checkCode: 'SCREEN', reason: '临时先行' })
+ expect(w.emitted('started')).toBeUndefined(); expect(w.emitted('ready')!.at(-1)).toEqual([false])
+})
+it('历史请求失败保持不可确认，换单后勾选和原因清空', async () => {
+ vi.mocked(previewStart).mockResolvedValue(failedResponse())
+ vi.mocked(startSkipList).mockResolvedValue({ data: [] } as any)
+ const w = setup(); await flushPromises()
+ await w.findAll('input[type="checkbox"]')[0].setValue(true)
+ await w.findAll('textarea')[0].setValue('旧单原因')
+ vi.mocked(previewStart).mockResolvedValue(response('2'))
+ vi.mocked(startSkipList).mockRejectedValueOnce(new Error('审核记录读取失败'))
+ await w.setProps({ order: order('2') }); await flushPromises()
+ expect(w.emitted('ready')!.at(-1)).toEqual([false]); expect(w.text()).toContain('审核记录读取失败')
+})
+it('审核失败显示后端原因并保留待审；最后一项通过才发出已开工事件', async () => {
+ vi.mocked(previewStart).mockResolvedValue(failedResponse())
+ vi.mocked(startSkipList).mockResolvedValue({ data: [{ skipId: 9, orderId: 1, checkCode: 'SCREEN', status: 0, reason: '申请', applicantName: '甲' }] } as any)
+ vi.spyOn(ElMessageBox, 'prompt').mockResolvedValue({ value: '同意', action: 'confirm' } as any)
+ const error = vi.spyOn(ElMessage, 'error')
+ vi.mocked(approveStartSkip).mockRejectedValueOnce(new Error('规范未发布，审核已回滚'))
+ const w = setup(); await flushPromises()
+ const approve = () => w.findAll('button').find(b => b.text() === '通过')!
+ await approve().trigger('click'); await flushPromises()
+ expect(error).toHaveBeenCalledWith('规范未发布，审核已回滚'); expect(w.text()).toContain('待审核')
+ expect(w.emitted('started')).toBeUndefined()
+ vi.mocked(approveStartSkip).mockResolvedValueOnce({ data: false } as any)
+ await approve().trigger('click'); await flushPromises(); expect(w.emitted('started')).toBeUndefined()
+ vi.mocked(approveStartSkip).mockResolvedValueOnce({ data: true } as any)
+ await approve().trigger('click'); await flushPromises(); expect(w.emitted('started')).toHaveLength(1)
+})
+it('驳回保留旧记录，可重新申请并显示驳回原因', async () => {
+ vi.mocked(previewStart).mockResolvedValue(failedResponse())
+ vi.mocked(startSkipList).mockResolvedValue({ data: [{ skipId: 9, orderId: 1, checkCode: 'SCREEN', status: 2, reason: '旧申请', applicantName: '甲', approveRemark: '需完善' }] } as any)
+ const w = setup(); await flushPromises()
+ expect(w.text()).toContain('已驳回');expect(w.text()).toContain('需完善')
+ expect(w.findAll('.skip-row').filter(r => r.isVisible())).toHaveLength(2)
 })

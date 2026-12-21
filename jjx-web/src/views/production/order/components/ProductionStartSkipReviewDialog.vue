@@ -11,7 +11,8 @@
       <span>工单：{{ orderNo || orderId }}</span>
       <el-button link type="primary" :loading="loading" @click="load">刷新</el-button>
     </div>
-    <el-empty v-if="!loading && !skips.length" description="暂无跳过申请" />
+    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
+    <el-empty v-else-if="!loading && !skips.length" description="暂无跳过申请" />
     <div v-else v-loading="loading" class="review-list">
       <div v-for="skip in skips" :key="skip.skipId" class="review-row">
         <div class="review-line">
@@ -27,8 +28,8 @@
           <span v-if="skip.approveRemark">审核意见：{{ skip.approveRemark }}</span>
         </div>
         <div v-if="skip.status === ProductionStartSkipStatusEnum.PENDING.value" class="review-actions">
-          <el-button size="small" type="success" :loading="reviewing === skip.skipId" @click="approve(skip)">通过</el-button>
-          <el-button size="small" type="danger" plain :loading="reviewing === skip.skipId" @click="reject(skip)">驳回</el-button>
+          <el-button v-hasPermi="['production:order:start:skip:approve']" size="small" type="success" :loading="reviewing === skip.skipId" @click="approve(skip)">通过</el-button>
+          <el-button v-hasPermi="['production:order:start:skip:approve']" size="small" type="danger" plain :loading="reviewing === skip.skipId" @click="reject(skip)">驳回</el-button>
         </div>
       </div>
     </div>
@@ -50,6 +51,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean]; started: [] }>
 const loading = ref(false)
 const reviewing = ref<number | null>(null)
 const skips = ref<ProductionStartSkip[]>([])
+const error = ref('')
 let sequence = 0
 
 function statusLabel(status: number) {
@@ -64,11 +66,13 @@ function checkLabel(code: string) {
 async function load() {
   const current = ++sequence
   loading.value = true
+  skips.value = []
+  error.value = ''
   try {
     const response = await startSkipList(String(props.orderId))
     if (current === sequence) skips.value = response.data || []
   } catch (cause: any) {
-    if (current === sequence) ElMessage.error(cause?.message || '加载跳过申请失败')
+    if (current === sequence) error.value = cause?.message || '加载跳过申请失败'
   } finally {
     if (current === sequence) loading.value = false
   }
@@ -113,7 +117,7 @@ watch(
   () => [props.modelValue, props.orderId] as const,
   ([visible]) => {
     if (visible) void load()
-    else sequence++
+    else { sequence++; skips.value = []; loading.value = false }
   },
   { immediate: true }
 )
