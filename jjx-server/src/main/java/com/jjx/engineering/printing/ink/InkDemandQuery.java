@@ -28,6 +28,54 @@ public class InkDemandQuery {
         enrich(rows);return rows;
     }
 
+    /**
+     * 011 开工门禁读模型：当前生产工单未关闭的消耗需求行及有效覆盖量。
+     * 读模型 2 表 JOIN（ink_demand_line.demand_id 走 uk_ink_demand_color 前导列；ink_demand 按 idx_ink_demand_source 过滤）；分配、预占、流水均按行ID/批次ID单表批量IN组装。
+     * 有效量只认：PLANNED 且批次存在且未撤销/报废、POSTED 且流水未红冲、ACTIVE 且未释放（扣已用）。
+     */
+    public List<Map<String,Object>> productionOrderCoverage(long orderId) {
+        var lines=jdbc.queryForList("""
+                SELECT l.line_id AS lineId,l.demand_id AS demandId,h.demand_no AS demandNo,
+                       h.status AS demandStatus,l.color_no AS colorNo,l.demand_grams AS demandGrams
+                  FROM ink_demand_line l JOIN ink_demand h ON h.demand_id=l.demand_id
+                 WHERE h.source_type=? AND h.source_id=? AND h.nature=? AND h.status<>?
+                 ORDER BY l.line_id
+                """,Source.PRODUCTION_ORDER.name(),orderId,Nature.CONSUME.name(),Status.CLOSED.name());
+        if(lines.isEmpty()) return lines;
+        var lineIds=lines.stream().map(r->number(r,"lineId")).toList();
+        var planned=plannedByLine(lineIds);
+        var posted=postedByLine(lineIds);
+        var reserved=activeReservedByLine(lineIds);
+        for(var line:lines) {
+            long id=number(line,"lineId");
+            line.put("plannedGrams",planned.getOrDefault(id,BigDecimal.ZERO));
+            line.put("postedGrams",posted.getOrDefault(id,BigDecimal.ZERO));
+            line.put("reservedGrams",reserved.getOrDefault(id,BigDecimal.ZERO));
+        }
+        return lines;
+    }
+
+    /** 有效 ACTIVE 预占：未释放且对应批次存在且未撤销/报废，覆盖量为 grams-used_grams。 */
+    private Map<Long,BigDecimal> activeReservedByLine(List<Long> lineIds) {
+        Map<Long,BigDecimal> result=new HashMap<>();
+        if(lineIds==null||lineIds.isEmpty())return result;
+        var args=new ArrayList<Object>();args.add(ReservationStatus.ACTIVE.name());args.addAll(lineIds);
+        var reservations=jdbc.queryForList("SELECT line_id AS lineId,batch_id AS batchId,grams,used_grams AS usedGrams FROM ink_demand_reservation WHERE status=? AND line_id IN ("+marks(lineIds.size())+")",args.toArray());
+        if(reservations.isEmpty())return result;
+        var batchIds=reservations.stream().map(r->number(r,"batchId")).distinct().toList();
+        Set<Long> valid=new HashSet<>();
+        for(var row:jdbc.queryForList("SELECT batch_id AS batchId,status FROM ink_batch WHERE batch_id IN ("+marks(batchIds.size())+")",batchIds.toArray())) {
+            String status=Objects.toString(row.get("status"),"");
+            if(!InkBatchStatus.VOID.name().equals(status)&&!InkBatchStatus.CANCELLED.name().equals(status))valid.add(number(row,"batchId"));
+        }
+        for(var row:reservations) {
+            if(!valid.contains(number(row,"batchId")))continue;
+            BigDecimal left=decimal(row,"grams").subtract(decimal(row,"usedGrams")).max(BigDecimal.ZERO);
+            if(left.signum()>0)result.merge(number(row,"lineId"),left,BigDecimal::add);
+        }
+        return result;
+    }
+
     /** Free grams per colour = AVAILABLE batch ledger balance minus effective reservations, floored per batch. */
     public List<Map<String,Object>> availability(java.util.Collection<String> colors) {
         if (colors==null || colors.isEmpty()) return List.of();

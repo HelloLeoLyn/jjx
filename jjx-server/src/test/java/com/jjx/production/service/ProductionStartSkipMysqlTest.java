@@ -13,6 +13,7 @@ import com.jjx.production.enums.ProductionOrderStatusEnum;
 import com.jjx.production.mapper.*;
 import com.jjx.production.printing.kit.PrintKitGuard;
 import com.jjx.production.query.ProductionStartRecordStore;
+import com.jjx.production.service.ProductionStartInkGate;
 import com.jjx.production.service.impl.ProductionOrderStartTransactionService;
 import com.jjx.sales.confirmation.CustomerReceiptQuery;
 import com.jjx.sales.domain.entity.SalesOrder;
@@ -91,7 +92,8 @@ class ProductionStartSkipMysqlTest {
             mock(ProductWorkSpecVersionMapper.class),skips,
             mock(com.jjx.production.service.ProductionBomResolver.class),
             mock(com.jjx.product.mapper.EngineeringBomItemMapper.class),
-            mock(com.jjx.inventory.mapper.InventoryOutboundOrderMapper.class)));
+            mock(com.jjx.inventory.mapper.InventoryOutboundOrderMapper.class),
+            mock(ProductionStartInkGate.class)));
         service=proxy(new ProductionStartSkipService(skips,session.getMapper(ProductionOrderMapper.class),provider,start));
         security=mockStatic(SecurityUtils.class);
         security.when(SecurityUtils::getUserId).thenReturn(7L);security.when(SecurityUtils::getUsername).thenReturn("tester");security.when(SecurityUtils::getDisplayName).thenReturn("测试人员");

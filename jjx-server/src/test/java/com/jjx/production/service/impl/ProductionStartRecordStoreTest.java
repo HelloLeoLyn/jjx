@@ -62,7 +62,8 @@ class ProductionStartRecordStoreTest {
     mock(com.jjx.production.mapper.ProductionStartSkipMapper.class),
      mock(com.jjx.production.service.ProductionBomResolver.class),
      mock(com.jjx.product.mapper.EngineeringBomItemMapper.class),
-     mock(com.jjx.inventory.mapper.InventoryOutboundOrderMapper.class));
+     mock(com.jjx.inventory.mapper.InventoryOutboundOrderMapper.class),
+     mock(com.jjx.production.service.ProductionStartInkGate.class));
    var tx=new TransactionTemplate(new DataSourceTransactionManager(source));
    var command=new ProductionStartDTO("首开备注",List.of(3L),List.of(7L));
    assertThrows(DataIntegrityViolationException.class,()->tx.execute(status->service.startOrder(1L,command)));

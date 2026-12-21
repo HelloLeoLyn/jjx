@@ -18,6 +18,7 @@ import com.jjx.sales.mapper.OrderMapper;
 import com.jjx.sales.confirmation.CustomerReceiptQuery;
 import com.jjx.production.printing.kit.PrintKitGuard;
 import com.jjx.production.query.ProductionStartRecordStore;
+import com.jjx.production.service.ProductionStartInkGate;
 import com.jjx.event.EventPublisher;
 import com.jjx.common.exception.BusinessException;
 import org.junit.jupiter.api.Test;
@@ -37,7 +38,7 @@ class ProductionStartPreviewTest {
  @Mock com.jjx.production.mapper.ProductionStartSkipMapper skips;
  @Mock ProductionStartRecordStore records; @Mock ProductWorkSpecVersionMapper versions;
  @Mock InventoryOutboundOrderMapper outbounds; @Mock ProductionBomResolver boms;
- @Mock EngineeringBomItemMapper bomItems;
+ @Mock EngineeringBomItemMapper bomItems; @Mock ProductionStartInkGate inkGate;
  @InjectMocks ProductionOrderStartTransactionService service;
  ProductionOrder order() {
   var o=new ProductionOrder();o.setOrderId(1L);o.setOrderNo("WO1");o.setProductId(3L);
@@ -155,5 +156,27 @@ class ProductionStartPreviewTest {
   when(orders.updateById(o)).thenReturn(1);
   assertTrue(service.startOrder(1L));
   verify(orders).updateById(o);
+ }
+ @Test void inkConditionShowsMissingColorAndUncoveredGramsAndBlocksPreview(){
+  var o=order();when(orders.selectById(1L)).thenReturn(o);
+  doThrow(new BusinessException("油墨需求未有效处理：色号 RAL 3007 需求 100g，有效覆盖 60g，未覆盖 40g（调配 0g、领用 60g、预占 0g）"))
+   .when(inkGate).requireEffective(1L);
+  var result=service.preview(1L);
+  assertTrue(result.isBlocked());
+  var check=result.conditions().stream().filter(c->"PRODUCTION_INK".equals(c.code())).findFirst().orElseThrow();
+  assertFalse(check.passed());assertEquals("油墨需求有效处理",check.label());
+  assertTrue(check.message().contains("RAL 3007"));assertTrue(check.message().contains("未覆盖 40g"));
+  verifyNoInteractions(records,events);
+ }
+ @Test void normalStartAndAutoStartRecheckInkGateAfterPickGate(){
+  var o=order();when(orders.selectForUpdate(1L)).thenReturn(o);requireMaterial();
+  when(outbounds.selectList(any())).thenReturn(List.of(pick(InventoryOrderStatusEnum.APPROVED.getValue())));
+  doThrow(new BusinessException("油墨需求未有效处理：色号 C1 缺少未关闭的生产消耗需求"))
+   .when(inkGate).requireEffective(1L);
+  assertThrows(BusinessException.class,()->service.startOrder(1L));
+  assertThrows(BusinessException.class,()->service.startOrderInCurrentTransaction(1L,ProductionStartDTO.empty()));
+  verify(inkGate,times(2)).requireEffective(1L);
+  verify(orders,never()).updateById(any(ProductionOrder.class));
+  verifyNoInteractions(records,events);
  }
 }

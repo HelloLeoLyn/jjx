@@ -37,6 +37,7 @@ class ProductionOrderCustomerReceiptGateTest {
     @Mock com.jjx.inventory.mapper.InventoryOutboundOrderMapper outboundOrders;
     @Mock com.jjx.production.service.ProductionBomResolver bomResolver;
     @Mock com.jjx.product.mapper.EngineeringBomItemMapper bomItems;
+    @Mock com.jjx.production.service.ProductionStartInkGate inkGate;
     @InjectMocks ProductionOrderStartTransactionService service;
 
     @Test void startKeepsPublishedSpecGateAndTreatsPrintKitAsWarnings() {

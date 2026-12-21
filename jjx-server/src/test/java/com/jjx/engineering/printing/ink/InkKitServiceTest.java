@@ -43,6 +43,23 @@ class InkKitServiceTest {
         assertFalse(empty.verified());
     }
 
+    @Test void requiredColorsReadsFrozenSpecWithoutGlobalAvailabilityQuery() {
+        when(query.orderSnapshot(5)).thenReturn("{\"printingItems\":[{\"requirements\":{\"styles\":[{\"inkColor\":\" c1 \"}]}}]}");
+        var required=service.requiredColors(5);
+        assertTrue(required.verified());assertEquals(Set.of("C1"),required.colors());
+        verify(query,never()).available(anyCollection());
+        when(query.orderSnapshot(6)).thenReturn("{\"printingItems\":[]}");
+        var none=service.requiredColors(6);
+        assertTrue(none.verified());assertTrue(none.colors().isEmpty());
+        when(query.orderSnapshot(7)).thenReturn("{\"other\":1}");
+        var invalid=service.requiredColors(7);
+        assertFalse(invalid.verified());assertEquals("规范缺少印刷需求，油墨需求未核验",invalid.message());
+        when(query.orderSnapshot(8)).thenReturn("{\"printingItems\":[{\"requirements\":{\"styles\":[{\"inkColor\":\"\"}]}}]}");
+        assertFalse(service.requiredColors(8).verified());
+        when(query.orderSnapshot(9)).thenThrow(new IllegalStateException("DB故障"));
+        assertFalse(service.requiredColors(9).verified());
+    }
+
     @Test void productPrecheckUsesCurrentRouteAndPreservesCompleteProcessReferences() throws Exception {
         var json=new ObjectMapper();String name="印刷工序".repeat(40);
         var route=json.createObjectNode();var items=route.putArray("items");

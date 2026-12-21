@@ -52,28 +52,25 @@ public class InkKitService {
         }
     }
 
+    /** 开工门禁：只读取工单冻结规范必需色号，不计算全局库存可用量；无印刷需求时 verified=true 且 colors 为空。 */
+    public RequiredColors requiredColors(long orderId) {
+        try {
+            var parsed=snapshotRequirements(query.orderSnapshot(orderId));
+            if(!parsed.verified()) return new RequiredColors(false,parsed.message(),Set.of());
+            Set<String> colors=new LinkedHashSet<>();
+            for(var color:parsed.required().keySet()) if(!color.isBlank()) colors.add(ColorCode.normalize(color));
+            return new RequiredColors(true,null,colors);
+        } catch(Exception error) {
+            log.warn("油墨核验读取失败，orderId={}",orderId,error);
+            return new RequiredColors(false,"油墨核验失败，请稍后重试",Set.of());
+        }
+    }
+
     public Result checkSnapshot(String raw) {
         try {
-            if(raw==null) return new Result(false,"缺少规范快照，油墨需求未核验",List.of(),List.of());
-            JsonNode snapshot=json.readTree(raw);
-            JsonNode printing=snapshot.path("printingItems");
-            if(!printing.isArray()) return new Result(false,"规范缺少印刷需求，油墨需求未核验",List.of(),List.of());
-            Map<String,Map<String,Object>> required=new LinkedHashMap<>();
-            boolean verified=true;
-            for(JsonNode row:printing) {
-                var frozenStyles=json.createArrayNode();
-                appendFrozenStyles(frozenStyles,row.path("filmStyleJson"),null);
-                for(var source:row.path("plateSources")) appendFrozenStyles(frozenStyles,source.path("styles"),source.get("versionId"));
-                JsonNode styles=row.path("requirements").path("styles");
-                if(!styles.isArray()||styles.isEmpty()) styles=frozenStyles;
-                if(styles==null||!styles.isArray()||styles.isEmpty()) {add(required,"",row);verified=false;continue;}
-                for(JsonNode style:styles) {
-                    String color=effectiveColor(style,frozenStyles);
-                    if(color.length()>100) color="";
-                    if(color.isBlank()) verified=false;
-                    add(required,color,row);
-                }
-            }
+            var parsed=snapshotRequirements(raw);
+            if(parsed.required()==null) return new Result(false,parsed.message(),List.of(),List.of());
+            Map<String,Map<String,Object>> required=parsed.required();
             Set<String> colors=new LinkedHashSet<>(required.keySet());colors.removeIf(String::isBlank);
             Map<String,Integer> available=query.available(colors);
             List<Map<String,Object>> checks=new ArrayList<>(),gaps=new ArrayList<>();
@@ -83,9 +80,35 @@ public class InkKitService {
                 item.put("need",1);item.put("available",count);item.put("gap",count>0?0:1);checks.add(item);
                 if(count==0) gaps.add(item);
             }
-            return new Result(verified,verified?null:"印刷工序缺少色号，油墨需求未核验，请补齐规范",checks,gaps);
+            return new Result(parsed.verified(),parsed.verified()?null:parsed.message(),checks,gaps);
         } catch(Exception error) {log.warn("油墨规范核验失败",error);return new Result(false,"油墨核验失败，请稍后重试",List.of(),List.of());}
     }
+
+    private SnapshotRequirements snapshotRequirements(String raw) throws Exception {
+        if(raw==null) return new SnapshotRequirements(false,"缺少规范快照，油墨需求未核验",null);
+        JsonNode snapshot=json.readTree(raw);
+        JsonNode printing=snapshot.path("printingItems");
+        if(!printing.isArray()) return new SnapshotRequirements(false,"规范缺少印刷需求，油墨需求未核验",null);
+        Map<String,Map<String,Object>> required=new LinkedHashMap<>();
+        boolean verified=true;
+        for(JsonNode row:printing) {
+            var frozenStyles=json.createArrayNode();
+            appendFrozenStyles(frozenStyles,row.path("filmStyleJson"),null);
+            for(var source:row.path("plateSources")) appendFrozenStyles(frozenStyles,source.path("styles"),source.get("versionId"));
+            JsonNode styles=row.path("requirements").path("styles");
+            if(!styles.isArray()||styles.isEmpty()) styles=frozenStyles;
+            if(styles==null||!styles.isArray()||styles.isEmpty()) {add(required,"",row);verified=false;continue;}
+            for(JsonNode style:styles) {
+                String color=effectiveColor(style,frozenStyles);
+                if(color.length()>100) color="";
+                if(color.isBlank()) verified=false;
+                add(required,color,row);
+            }
+        }
+        return new SnapshotRequirements(verified,"印刷工序缺少色号，油墨需求未核验，请补齐规范",required);
+    }
+    public record RequiredColors(boolean verified,String message,Set<String> colors) {}
+    private record SnapshotRequirements(boolean verified,String message,Map<String,Map<String,Object>> required) {}
 
     private void appendFrozenStyles(com.fasterxml.jackson.databind.node.ArrayNode target,JsonNode raw,JsonNode version) throws com.fasterxml.jackson.core.JsonProcessingException {
         JsonNode value=raw.isTextual()?json.readTree(raw.asText()):raw;

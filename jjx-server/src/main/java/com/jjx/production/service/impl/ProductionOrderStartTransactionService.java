@@ -32,6 +32,7 @@ import com.jjx.production.domain.vo.ProductionStartPreviewVO;
 import com.jjx.production.domain.vo.ProductionStartPreviewVO.Check;
 import com.jjx.production.query.ProductionStartRecordStore;
 import com.jjx.production.printing.kit.PrintKitGuard;
+import com.jjx.production.service.ProductionStartInkGate;
 
 /**
  * 工单开工阶段一事务。
@@ -48,7 +49,7 @@ public class ProductionOrderStartTransactionService {
     private final com.jjx.product.service.WorkSpecBindingService workSpecBindingService;
     private final OrderMapper salesOrderMapper;
     private final com.jjx.sales.confirmation.CustomerReceiptQuery customerReceiptQuery;
-    /** 印刷资源：网版/刀模未通过须先走跳过审核；油墨/菲林/样式仍只提醒。用 ObjectProvider 取，避免构造期循环依赖。 */
+    /** 印刷资源：网版/刀模未通过须先走跳过审核；油墨需求有效处理见 inkGate 硬条件；菲林/样式仍只提醒。用 ObjectProvider 取，避免构造期循环依赖。 */
     private final org.springframework.beans.factory.ObjectProvider<com.jjx.production.printing.kit.PrintKitGuard> printKitGuard;
     /** 2026-09-21（dev-20260921-013）：生产事件改手写 payload（带工单号）。 */
     private final com.jjx.event.EventPublisher eventPublisher;
@@ -58,6 +59,8 @@ public class ProductionOrderStartTransactionService {
     private final ProductionBomResolver productionBomResolver;
     private final EngineeringBomItemMapper bomItems;
     private final InventoryOutboundOrderMapper outboundOrders;
+    /** 011：油墨需求有效处理硬条件；无油墨需求不适用，不自动创建需求/预占/调墨。 */
+    private final ProductionStartInkGate inkGate;
 
     private static final String PICK_SOURCE_WORK_ORDER = "work_order";
     private static final String PICK_CONDITION_CODE = "PRODUCTION_PICK";
@@ -107,10 +110,12 @@ public class ProductionOrderStartTransactionService {
         workSpecBindingService.requirePublished(order.getProductId(), order.getWorkSpecVersionId());
         // 已生成有效领料单是硬条件，网版/刀模跳过审核不能绕过；无物料需求时不适用。
         requireProductionPick(order);
+        // 油墨需求有效处理同为硬条件，跳过审核不能绕过；无油墨需求不适用。
+        inkGate.requireEffective(orderId);
         var activeSkips = startSkipMapper.activeForUpdate(orderId);
         if (activeSkips.stream().anyMatch(item -> PENDING.matches(item.getStatus())))
             throw new BusinessException("开工跳过申请待审核，请等待全部审核通过后自动开工");
-        // 网版/刀模未通过必须先有已通过的跳过审核；油墨/菲林/样式仍只提醒。
+        // 网版/刀模未通过必须先有已通过的跳过审核；油墨需求已在上方硬校验；菲林/样式仍只提醒。
         var skipGuard = printKitGuard.getIfAvailable();
         if (skipGuard != null) {
             for (var failed : skipGuard.failedForStart(orderId)) {
@@ -120,7 +125,7 @@ public class ProductionOrderStartTransactionService {
                             + failed.message());
             }
         }
-        // 油墨/菲林/样式等其余资源仍只提醒并记录日志。网版/刀模已在上方做跳过审核校验。
+        // 菲林/样式等其余资源仍只提醒并记录日志。网版/刀模跳过审核与油墨需求有效处理已在上方硬校验。
         var kitGuard = printKitGuard.getIfAvailable();
         if (kitGuard != null) {
             var resourceWarnings = kitGuard.warningsForStart(orderId);
@@ -161,6 +166,8 @@ public class ProductionOrderStartTransactionService {
         });
         inspect(checks, "WORK_SPEC", "已发布的作业规范", () -> workSpecBindingService.requirePublished(order.getProductId(), order.getWorkSpecVersionId()));
         inspect(checks, PICK_CONDITION_CODE, "已生成领料单", () -> requireProductionPick(order));
+        inspect(checks, ProductionStartInkGate.CONDITION_CODE, ProductionStartInkGate.CONDITION_LABEL,
+                () -> inkGate.requireEffective(orderId));
         List<String> warnings = new ArrayList<>();
         var guard = printKitGuard.getIfAvailable();
         if (guard != null) {

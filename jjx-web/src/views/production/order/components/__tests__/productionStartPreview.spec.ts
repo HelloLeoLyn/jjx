@@ -137,3 +137,25 @@ it('已生成领料单通过时允许确认且不出现跳过勾选', async () =
  expect(w.findAll('input[type="checkbox"]')).toHaveLength(0)
  expect(w.emitted('ready')!.at(-1)).toEqual([true])
 })
+
+it('油墨需求未有效处理时显示缺失色号与未覆盖克数且不提供跳过', async () => {
+ const failed: any = response('1', true)
+ failed.data.conditions = [
+  { code: 'SCREEN', label: '网版', passed: false, message: '缺网版' },
+  {
+   code: 'PRODUCTION_INK',
+   label: '油墨需求有效处理',
+   passed: false,
+   message: '油墨需求未有效处理：色号 RAL 3007 需求 100g，有效覆盖 60g，未覆盖 40g（调配 0g、领用 60g、预占 0g）',
+  },
+ ]
+ vi.mocked(previewStart).mockResolvedValueOnce(failed)
+ vi.mocked(startSkipList).mockResolvedValueOnce({ data: [] } as any)
+ const w = setup(); await flushPromises()
+ expect(w.text()).toContain('油墨需求有效处理')
+ expect(w.text()).toContain('RAL 3007')
+ expect(w.text()).toContain('未覆盖 40g')
+ expect(w.text()).not.toContain('申请跳过油墨需求有效处理')
+ expect(w.findAll('input[type="checkbox"]')).toHaveLength(1)
+ expect(w.emitted('ready')!.at(-1)).toEqual([false])
+})
