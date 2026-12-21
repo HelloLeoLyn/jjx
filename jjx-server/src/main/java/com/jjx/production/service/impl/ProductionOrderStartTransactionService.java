@@ -1,9 +1,18 @@
 package com.jjx.production.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.jjx.common.exception.BusinessException;
+import com.jjx.engineering.domain.entity.EngineeringBom;
+import com.jjx.engineering.domain.entity.EngineeringBomItem;
+import com.jjx.inventory.domain.InventoryOutboundOrder;
+import com.jjx.inventory.enums.InventoryOrderStatusEnum;
+import com.jjx.inventory.enums.OutboundTypeEnum;
+import com.jjx.inventory.mapper.InventoryOutboundOrderMapper;
+import com.jjx.product.mapper.EngineeringBomItemMapper;
 import com.jjx.production.domain.entity.ProductionOrder;
 import com.jjx.production.enums.ProductionOrderStatusEnum;
 import com.jjx.production.mapper.ProductionOrderMapper;
+import com.jjx.production.service.ProductionBomResolver;
 import com.jjx.sales.domain.entity.SalesOrder;
 import com.jjx.sales.enums.SalesOrderStatusEnum;
 import com.jjx.sales.mapper.OrderMapper;
@@ -46,6 +55,17 @@ public class ProductionOrderStartTransactionService {
     private final ProductionStartRecordStore startRecords;
     private final com.jjx.product.mapper.ProductWorkSpecVersionMapper versions;
     private final com.jjx.production.mapper.ProductionStartSkipMapper startSkipMapper;
+    private final ProductionBomResolver productionBomResolver;
+    private final EngineeringBomItemMapper bomItems;
+    private final InventoryOutboundOrderMapper outboundOrders;
+
+    private static final String PICK_SOURCE_WORK_ORDER = "work_order";
+    private static final String PICK_CONDITION_CODE = "PRODUCTION_PICK";
+    /** 无效终态：已驳回、已取消、已关闭（作废）的领料单不算已生成。 */
+    private static final Set<Integer> INVALID_PICK_STATUSES = Set.of(
+            InventoryOrderStatusEnum.REJECTED.getValue(),
+            InventoryOrderStatusEnum.CANCELLED.getValue(),
+            InventoryOrderStatusEnum.CLOSED.getValue());
 
     /**
      * 提交工单及销售订单状态。返回 false 表示工单已经处于进行中，属于幂等成功。
@@ -85,6 +105,8 @@ public class ProductionOrderStartTransactionService {
         }
 
         workSpecBindingService.requirePublished(order.getProductId(), order.getWorkSpecVersionId());
+        // 已生成有效领料单是硬条件，网版/刀模跳过审核不能绕过；无物料需求时不适用。
+        requireProductionPick(order);
         var activeSkips = startSkipMapper.activeForUpdate(orderId);
         if (activeSkips.stream().anyMatch(item -> PENDING.matches(item.getStatus())))
             throw new BusinessException("开工跳过申请待审核，请等待全部审核通过后自动开工");
@@ -138,6 +160,7 @@ public class ProductionOrderStartTransactionService {
             if (order.getSalesOrderId() != null) requireReceipt(order, salesOrderMapper.selectById(order.getSalesOrderId()));
         });
         inspect(checks, "WORK_SPEC", "已发布的作业规范", () -> workSpecBindingService.requirePublished(order.getProductId(), order.getWorkSpecVersionId()));
+        inspect(checks, PICK_CONDITION_CODE, "已生成领料单", () -> requireProductionPick(order));
         List<String> warnings = new ArrayList<>();
         var guard = printKitGuard.getIfAvailable();
         if (guard != null) {
@@ -168,6 +191,34 @@ public class ProductionOrderStartTransactionService {
         var version = order.getWorkSpecVersionId() == null ? null : versions.selectById(order.getWorkSpecVersionId());
         return new ProductionStartPreviewVO(order, version == null ? null : version.getVersionNo(), checks, warnings);
     }
+    /**
+     * 已生成领料单硬条件：工单存在可领料BOM物料时，必须有生产领料单且未处于取消/驳回/关闭等无效终态。
+     * 允许部分领料/部分发料，不要求领料完成；无 BOM 物料或不需领料时视为不适用。
+     * 不自动创建领料单，也不允许通过网版/刀模跳过审核绕过。
+     */
+    private void requireProductionPick(ProductionOrder order) {
+        if (!hasProductionPickDemand(order)) return;
+        List<InventoryOutboundOrder> picks = outboundOrders.selectList(new LambdaQueryWrapper<InventoryOutboundOrder>()
+                .eq(InventoryOutboundOrder::getSourceType, PICK_SOURCE_WORK_ORDER)
+                .eq(InventoryOutboundOrder::getSourceId, order.getOrderId())
+                .eq(InventoryOutboundOrder::getOutboundType, OutboundTypeEnum.PRODUCTION.getCode()));
+        boolean generated = picks != null && picks.stream().anyMatch(item -> item.getOrderStatus() != null
+                && !INVALID_PICK_STATUSES.contains(item.getOrderStatus()));
+        if (!generated) {
+            throw new BusinessException("尚未生成有效的生产领料单，请先生成领料单后再开工");
+        }
+    }
+
+    /** 按工单绑定BOM判断是否存在需领料物料；无BOM、无明细或无 buy/make 物料时无领料需求。 */
+    private boolean hasProductionPickDemand(ProductionOrder order) {
+        EngineeringBom bom = productionBomResolver.resolve(order);
+        if (bom == null) return false;
+        List<EngineeringBomItem> items = bomItems.selectList(new LambdaQueryWrapper<EngineeringBomItem>()
+                .eq(EngineeringBomItem::getBomId, bom.getBomId()));
+        return items != null && items.stream().anyMatch(item -> item.getMaterialId() != null
+                && ("buy".equals(item.getSourceType()) || "make".equals(item.getSourceType())));
+    }
+
     private void inspect(List<Check> checks, String code, String label, Runnable validation) {
         try { validation.run(); checks.add(new Check(code, label, true, "通过")); }
         catch (BusinessException error) { checks.add(new Check(code, label, false, error.getMessage())); }

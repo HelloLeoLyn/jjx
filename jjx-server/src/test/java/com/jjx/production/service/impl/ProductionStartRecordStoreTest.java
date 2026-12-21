@@ -59,7 +59,10 @@ class ProductionStartRecordStoreTest {
    var service=new ProductionOrderStartTransactionService(orders,mock(com.jjx.product.service.WorkSpecBindingService.class),
     mock(com.jjx.sales.mapper.OrderMapper.class),mock(com.jjx.sales.confirmation.CustomerReceiptQuery.class),
     mock(org.springframework.beans.factory.ObjectProvider.class),mock(com.jjx.event.EventPublisher.class),store,mock(com.jjx.product.mapper.ProductWorkSpecVersionMapper.class),
-    mock(com.jjx.production.mapper.ProductionStartSkipMapper.class));
+    mock(com.jjx.production.mapper.ProductionStartSkipMapper.class),
+     mock(com.jjx.production.service.ProductionBomResolver.class),
+     mock(com.jjx.product.mapper.EngineeringBomItemMapper.class),
+     mock(com.jjx.inventory.mapper.InventoryOutboundOrderMapper.class));
    var tx=new TransactionTemplate(new DataSourceTransactionManager(source));
    var command=new ProductionStartDTO("首开备注",List.of(3L),List.of(7L));
    assertThrows(DataIntegrityViolationException.class,()->tx.execute(status->service.startOrder(1L,command)));

@@ -105,3 +105,35 @@ it('驳回保留旧记录，可重新申请并显示驳回原因', async () => {
  expect(w.text()).toContain('已驳回');expect(w.text()).toContain('需完善')
  expect(w.findAll('.skip-row').filter(r => r.isVisible())).toHaveLength(2)
 })
+
+it('已生成领料单失败时展示原因且不提供跳过勾选', async () => {
+ const failed: any = response('1', true)
+ failed.data.conditions = [
+  { code: 'SCREEN', label: '网版', passed: false, message: '缺网版' },
+  {
+   code: 'PRODUCTION_PICK',
+   label: '已生成领料单',
+   passed: false,
+   message: '尚未生成有效的生产领料单，请先生成领料单后再开工',
+  },
+ ]
+ vi.mocked(previewStart).mockResolvedValueOnce(failed)
+ vi.mocked(startSkipList).mockResolvedValueOnce({ data: [] } as any)
+ const w = setup(); await flushPromises()
+ expect(w.text()).toContain('已生成领料单')
+ expect(w.text()).toContain('尚未生成有效的生产领料单')
+ expect(w.text()).not.toContain('申请跳过已生成领料单')
+ expect(w.findAll('input[type="checkbox"]')).toHaveLength(1)
+ expect(w.emitted('ready')!.at(-1)).toEqual([false])
+})
+it('已生成领料单通过时允许确认且不出现跳过勾选', async () => {
+ const passed: any = response('1', false)
+ passed.data.conditions = [
+  { code: 'PRODUCTION_PICK', label: '已生成领料单', passed: true, message: '通过' },
+ ]
+ vi.mocked(previewStart).mockResolvedValueOnce(passed)
+ const w = setup(); await flushPromises()
+ expect(w.text()).toContain('已生成领料单')
+ expect(w.findAll('input[type="checkbox"]')).toHaveLength(0)
+ expect(w.emitted('ready')!.at(-1)).toEqual([true])
+})

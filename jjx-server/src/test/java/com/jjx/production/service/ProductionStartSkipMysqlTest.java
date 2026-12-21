@@ -88,7 +88,10 @@ class ProductionStartSkipMysqlTest {
         transactions=new DataSourceTransactionManager(isolated);
         start=proxy(new ProductionOrderStartTransactionService(session.getMapper(ProductionOrderMapper.class), specs,
             sales,receipts,provider,events,new ProductionStartRecordStore(session.getMapper(ProductionTraceLogMapper.class),new ObjectMapper()),
-            mock(ProductWorkSpecVersionMapper.class),skips));
+            mock(ProductWorkSpecVersionMapper.class),skips,
+            mock(com.jjx.production.service.ProductionBomResolver.class),
+            mock(com.jjx.product.mapper.EngineeringBomItemMapper.class),
+            mock(com.jjx.inventory.mapper.InventoryOutboundOrderMapper.class)));
         service=proxy(new ProductionStartSkipService(skips,session.getMapper(ProductionOrderMapper.class),provider,start));
         security=mockStatic(SecurityUtils.class);
         security.when(SecurityUtils::getUserId).thenReturn(7L);security.when(SecurityUtils::getUsername).thenReturn("tester");security.when(SecurityUtils::getDisplayName).thenReturn("测试人员");
