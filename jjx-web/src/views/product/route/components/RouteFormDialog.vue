@@ -179,6 +179,7 @@ import RouteItemIconEditor from './RouteItemIconEditor.vue'
 interface Props {
   modelValue: boolean
   routingId?: number
+  printIssue?: string
 }
 
 interface Emits {
@@ -571,6 +572,7 @@ const doSave = async (): Promise<boolean> => {
   }
   if (hasUnnamedPrint(items)) {
     ElMessage.warning('请填写印刷名称后再保存')
+    editorRef.value?.focusPrintIssue()
     return false
   }
   const itemDTOs = items.map(toItemDTO)
@@ -618,9 +620,10 @@ const doSave = async (): Promise<boolean> => {
     await reloadDetailAfterSave()
     emit('success')
     return true
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.message && /印刷|色版|菲林|样式/.test(error.message)) editorRef.value?.focusPrintIssue(error.message)
     console.error(isEdit.value ? '修改工艺路线失败:' : '新增工艺路线失败:', error)
-    ElMessage.error(isEdit.value ? '保存失败，请检查后重试' : '新增失败，请检查后重试')
+    ElMessage.error(error?.message || (isEdit.value ? '保存失败，请检查后重试' : '新增失败，请检查后重试'))
     return false
   } finally {
     submitLoading.value = false
@@ -721,6 +724,7 @@ watch(
       await nextTick()
       setBaseline()
     }
+    if (props.printIssue) { await nextTick(); editorRef.value?.focusPrintIssue(props.printIssue) }
   }
 )
 </script>

@@ -91,6 +91,7 @@
       ref="formDialogRef"
       v-model="formVisible"
       :routing-id="formId"
+      :print-issue="formPrintIssue"
       @success="refresh"
     />
     <RouteDetailDialog v-model="detailVisible" :routing-id="detailId" />
@@ -107,6 +108,7 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted, computed, h } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
+import { hasPermi } from '@/directives'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/utils/request'
 import VersionMaintenanceDialog from '@/components/product/VersionMaintenanceDialog.vue'
@@ -239,6 +241,7 @@ const refresh = async () => {
 }
 const formVisible = ref(false)
 const formId = ref<number>()
+const formPrintIssue = ref('')
 const formDialogRef = ref<InstanceType<typeof RouteFormDialog>>()
 const detailVisible = ref(false)
 const detailId = ref<number>()
@@ -246,10 +249,12 @@ const approveVisible = ref(false)
 const approveId = ref<number>()
 
 const add = () => {
+  formPrintIssue.value = ''
   formId.value = undefined
   formVisible.value = true
 }
 const edit = (row: Version) => {
+  formPrintIssue.value = ''
   formId.value = row.routingId
   formVisible.value = true
 }
@@ -366,6 +371,12 @@ const handleVersionAction = async (key: string, row: VersionMaintenanceRow) => {
   } catch (error: any) {
     if (error !== 'cancel' && error !== 'close') {
       ElMessage.error(error?.message || '操作失败，请刷新重试')
+      if (key === 'submit' && /印刷|色版|菲林|样式/.test(error?.message || '') && hasPermi(['engineering:routing:edit'])) {
+        try {
+          await ElMessageBox.confirm(error.message, '提交校验未通过', { confirmButtonText: '定位并修改', cancelButtonText: '关闭', type: 'warning' })
+          formPrintIssue.value = error.message; formId.value = Number(row.id); formVisible.value = true
+        } catch (action) { if (action !== 'cancel' && action !== 'close') throw action }
+      }
       await refresh()
     }
   } finally {

@@ -17,6 +17,7 @@ export interface PrintChainRow {
   filmNo?: string | null
   filmName?: string | null
   designFileId?: number | null
+  imageFileId?: number | null
   plateId?: number | null
   plateNo?: string | null
   plateStatus?: string | null
@@ -108,6 +109,7 @@ export function buildChainFields(
   const style = {
     styleId: row.styleId,
     styleNo: row.styleNo,
+    imageFileId: row.imageFileId ?? null,
     name: row.name ?? null,
     colorNo: row.colorNo ?? null,
     inkColor: row.colorNo ?? '',

@@ -169,6 +169,13 @@ export interface FilmStyleLibraryRow {
   productName?: string | null
   /** 来源产品存在未定版草稿改动：true=变更中，false=已生效。 */
   draftChanged?: boolean
+  /** 工艺路线选择时由既有 route-film-styles 读模型补齐，提交时仍由后端冻结。 */
+  effectiveVersionId?: number | null
+  effectiveVersionNo?: number | null
+  filmId?: number | null
+  filmNo?: string | null
+  filmName?: string | null
+  designFileId?: number | null
 }
 
 /** 色版库分页结果。 */
