@@ -26,6 +26,13 @@ export interface PickPreviewRow extends PickPreviewMaterialRow {
   level?: number
   parentRowKey?: string | null
   rowType?: string
+  sourceType?: string
+  /** 制造件父行：仅作分组/需生产行，不按原料缺料统计。 */
+  needsProduction?: boolean
+  /** 已按制造 BOM 展开下级原料行。 */
+  expanded?: boolean
+  /** 是否可领取/提交；无实发的制造父行为 false。 */
+  claimable?: boolean
 }
 
 export interface PickPreviewPrintData {

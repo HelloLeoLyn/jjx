@@ -1234,11 +1234,21 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             row.put("level", 1);
             row.put("parentRowKey", null);
             row.put("rowType", "PRODUCT_BOM");
+            row.put("sourceType", bomItem.getSourceType());
+            row.put("needsProduction", isManufacturingParent(bomItem));
+            row.put("expanded", false);
+            row.put("claimable", !isManufacturingParent(bomItem)
+                    || qtyPick.compareTo(BigDecimal.ZERO) > 0);
             rows.add(row);
-            if (includeMfg && (groupBy == null || "FLAT".equalsIgnoreCase(groupBy))
-                    && insufficient && "make".equals(bomItem.getSourceType()) && bomItem.getSubBomId() != null) {
+            if ((includeMfg || "GROUP".equalsIgnoreCase(groupBy)) && insufficient
+                    && "make".equals(bomItem.getSourceType()) && bomItem.getSubBomId() != null) {
+                int before = rows.size();
                 appendMfgRows(rows, bomItem, qtyNeeded.subtract(qtyPick), String.valueOf(rowKey), 1,
                         new java.util.HashSet<>());
+                if (rows.size() > before) {
+                    row.put("expanded", true);
+                    row.put("insufficient", false);
+                }
             }
             // 首选不足 → 替代料行
             if (insufficient && bomItem.getSubstituteJson() != null && !bomItem.getSubstituteJson().isEmpty()
@@ -1283,6 +1293,9 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
                             subRow.put("substitute", true);
                             subRow.put("substituteOf", bomItem.getMaterialCode());
                             subRow.put("insufficient", subNeed.compareTo(subAvail) > 0);
+                            subRow.put("needsProduction", false);
+                            subRow.put("expanded", false);
+                            subRow.put("claimable", true);
                             rows.add(subRow);
                             break; // 只取第一个可用替代料
                         }
@@ -1382,11 +1395,21 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             row.put("level", 1);
             row.put("parentRowKey", null);
             row.put("rowType", "PRODUCT_BOM");
+            row.put("sourceType", bomItem.getSourceType());
+            row.put("needsProduction", isManufacturingParent(bomItem));
+            row.put("expanded", false);
+            row.put("claimable", !isManufacturingParent(bomItem)
+                    || qtyPick.compareTo(BigDecimal.ZERO) > 0);
             rows.add(row);
-            if (includeMfg && (groupBy == null || "FLAT".equalsIgnoreCase(groupBy))
-                    && insufficient && "make".equals(bomItem.getSourceType()) && bomItem.getSubBomId() != null) {
+            if ((includeMfg || "GROUP".equalsIgnoreCase(groupBy)) && insufficient
+                    && "make".equals(bomItem.getSourceType()) && bomItem.getSubBomId() != null) {
+                int before = rows.size();
                 appendMfgRows(rows, bomItem, qtyNeeded.subtract(qtyPick), String.valueOf(rowKey), 1,
                         new java.util.HashSet<>());
+                if (rows.size() > before) {
+                    row.put("expanded", true);
+                    row.put("insufficient", false);
+                }
             }
             if (insufficient && bomItem.getSubstituteJson() != null && !bomItem.getSubstituteJson().isEmpty()
                     && !"[]".equals(bomItem.getSubstituteJson())) {
@@ -1425,6 +1448,9 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
                             subRow.put("substitute", true);
                             subRow.put("substituteOf", bomItem.getMaterialCode());
                             subRow.put("insufficient", subNeed.compareTo(subAvail) > 0);
+                            subRow.put("needsProduction", false);
+                            subRow.put("expanded", false);
+                            subRow.put("claimable", true);
                             rows.add(subRow);
                             break;
                         }
@@ -1476,6 +1502,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             row.put("materialId", child.getMaterialId());
             row.put("materialCode", child.getMaterialCode());
             row.put("materialName", child.getMaterialName());
+            row.put("processId", child.getProcessId());
             row.put("processName", child.getProcessName());
             row.put("specification", child.getSpecification() != null ? child.getSpecification() : "");
             row.put("unit", child.getUnit());
@@ -1488,9 +1515,19 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             row.put("substitute", false);
             row.put("substituteOf", "");
             row.put("insufficient", pick.compareTo(need) < 0);
+            row.put("sourceType", child.getSourceType());
+            row.put("needsProduction", isManufacturingParent(child));
+            row.put("expanded", false);
+            row.put("claimable", !isManufacturingParent(child)
+                    || pick.compareTo(BigDecimal.ZERO) > 0);
             rows.add(row);
             if (pick.compareTo(need) < 0 && "make".equals(child.getSourceType()) && child.getSubBomId() != null) {
+                int before = rows.size();
                 appendMfgRows(rows, child, need.subtract(pick), rowKey, level + 1, path);
+                if (rows.size() > before) {
+                    row.put("expanded", true);
+                    row.put("insufficient", false);
+                }
             }
         }
         path.remove(subBomId);
@@ -1511,20 +1548,43 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
     private java.util.List<java.util.Map<String, Object>> groupPreviewRowsByProcess(
             java.util.List<java.util.Map<String, Object>> rows) {
         java.util.List<java.util.Map<String, Object>> groups = new java.util.ArrayList<>();
+        // 制造BOM下级原料与父行同属一个组合：先按 rowKey/parentRowKey 把平铺行归到顶层根行，
+        // 顶层根行仍按原口径「连续且项目相同」聚合，避免子行被拆成“独立材料”。
+        java.util.Map<java.util.Map<String, Object>, java.util.Map<String, Object>> rootOfRow =
+                new java.util.IdentityHashMap<>();
+        java.util.Map<String, java.util.Map<String, Object>> rowByKey = new java.util.HashMap<>();
+        java.util.List<java.util.Map<String, Object>> roots = new java.util.ArrayList<>();
+        for (java.util.Map<String, Object> row : rows) {
+            Object parentKey = row.get("parentRowKey");
+            java.util.Map<String, Object> parent = parentKey == null ? null : rowByKey.get(String.valueOf(parentKey));
+            java.util.Map<String, Object> root = parent == null ? null : rootOfRow.get(parent);
+            if (root == null) {
+                root = row;
+                roots.add(row);
+            }
+            rootOfRow.put(row, root);
+            Object key = row.get("rowKey");
+            if (key != null) rowByKey.put(String.valueOf(key), row);
+        }
+        java.util.Map<java.util.Map<String, Object>, java.util.List<java.util.Map<String, Object>>> rowsByRoot =
+                new java.util.IdentityHashMap<>();
+        for (java.util.Map<String, Object> row : rows) {
+            rowsByRoot.computeIfAbsent(rootOfRow.get(row), k -> new java.util.ArrayList<>()).add(row);
+        }
         int index = 0;
-        while (index < rows.size()) {
-            java.util.Map<String, Object> first = rows.get(index);
+        while (index < roots.size()) {
+            java.util.Map<String, Object> first = roots.get(index);
             String key = previewProcessKey(first);
             java.util.List<java.util.Map<String, Object>> children = new java.util.ArrayList<>();
-            children.add(first);
+            children.addAll(rowsByRoot.get(first));
             int next = index + 1;
-            while (key != null && next < rows.size() && key.equals(previewProcessKey(rows.get(next)))) {
-                children.add(rows.get(next));
+            while (key != null && next < roots.size() && key.equals(previewProcessKey(roots.get(next)))) {
+                children.addAll(rowsByRoot.get(roots.get(next)));
                 next++;
             }
             if (key == null) {
                 // 无项目的独立材料：单独成组（groupKey 为空），保持可辨认
-                groups.add(singleRowGroup(first));
+                groups.add(singleRowGroup(first, children));
                 index++;
                 continue;
             }
@@ -1533,15 +1593,9 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             group.put("processId", first.get("processId"));
             group.put("processName", first.get("processName"));
             group.put("isGroup", true);
-            java.math.BigDecimal sum = java.math.BigDecimal.ZERO;
-            boolean insufficient = false;
-            for (java.util.Map<String, Object> child : children) {
-                Object qty = child.get("qtyPick");
-                if (qty instanceof java.math.BigDecimal bd) sum = sum.add(bd);
-                if (Boolean.TRUE.equals(child.get("insufficient"))) insufficient = true;
-            }
-            group.put("qtyPick", sum);
-            group.put("insufficient", insufficient);
+            group.put("qtyPick", sumClaimableQtyPick(children));
+            group.put("materialCount", countClaimableRows(children));
+            group.put("insufficient", hasClaimableShortage(children));
             group.put("children", children);
             fillSemiMaterial(group, String.valueOf(first.get("processName")));
             groups.add(group);
@@ -1550,19 +1604,54 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
         return groups;
     }
 
-    private java.util.Map<String, Object> singleRowGroup(java.util.Map<String, Object> row) {
+    private java.util.Map<String, Object> singleRowGroup(
+            java.util.Map<String, Object> row, java.util.List<java.util.Map<String, Object>> children) {
         java.util.Map<String, Object> group = new java.util.LinkedHashMap<>();
         group.put("groupKey", "");
         group.put("processId", null);
         group.put("processName", null);
         group.put("isGroup", false);
-        group.put("qtyPick", row.get("qtyPick"));
-        group.put("insufficient", row.get("insufficient"));
-        java.util.List<java.util.Map<String, Object>> children = new java.util.ArrayList<>();
-        children.add(row);
+        group.put("qtyPick", sumClaimableQtyPick(children));
+        group.put("materialCount", countClaimableRows(children));
+        group.put("insufficient", hasClaimableShortage(children));
         group.put("children", children);
         group.put("semiMatched", false);
         return group;
+    }
+
+    /** 组合合计只汇总可领取行；制造父行需生产/已展开且无实发时不算可领取。 */
+    private static boolean isClaimablePreviewRow(java.util.Map<String, Object> row) {
+        return !Boolean.FALSE.equals(row.get("claimable"))
+                && !Boolean.TRUE.equals(row.get("isBomDetail"));
+    }
+
+    private static java.math.BigDecimal sumClaimableQtyPick(java.util.List<java.util.Map<String, Object>> children) {
+        java.math.BigDecimal sum = java.math.BigDecimal.ZERO;
+        for (java.util.Map<String, Object> child : children) {
+            if (!isClaimablePreviewRow(child)) continue;
+            Object qty = child.get("qtyPick");
+            if (qty instanceof java.math.BigDecimal bd) sum = sum.add(bd);
+        }
+        return sum;
+    }
+
+    private static int countClaimableRows(java.util.List<java.util.Map<String, Object>> children) {
+        int count = 0;
+        for (java.util.Map<String, Object> child : children) {
+            if (isClaimablePreviewRow(child)) count++;
+        }
+        return count;
+    }
+
+    /** 缺料只统计真实原料行：父行（需生产/制造父行）不参与缺料。 */
+    private static boolean hasClaimableShortage(java.util.List<java.util.Map<String, Object>> children) {
+        for (java.util.Map<String, Object> child : children) {
+            if (isClaimablePreviewRow(child) && !Boolean.TRUE.equals(child.get("needsProduction"))
+                    && Boolean.TRUE.equals(child.get("insufficient"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String previewProcessKey(java.util.Map<String, Object> row) {
@@ -1874,6 +1963,11 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             result.add(row);
         }
         return result;
+    }
+
+    /** 制造件父行：仅作分组/需生产行，库存不足时由制造BOM下级原料承接缺口。 */
+    private static boolean isManufacturingParent(com.jjx.engineering.domain.entity.EngineeringBomItem item) {
+        return item != null && "make".equals(item.getSourceType()) && item.getSubBomId() != null;
     }
 
     /** 本层领物料库存；下层BOM决定缺口补做方案，不排除已有半成品。 */

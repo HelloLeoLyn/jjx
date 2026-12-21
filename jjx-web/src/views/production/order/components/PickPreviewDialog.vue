@@ -121,7 +121,7 @@
             <tr v-for="(g, i) in groups" :key="i">
               <td class="col-center">{{ i + 1 }}</td>
               <td>{{ g.processName || '独立材料' }}</td>
-              <td class="col-center">{{ (g.children || []).length }}</td>
+              <td class="col-center">{{ groupMaterialCount(g) }}</td>
               <td class="col-center">{{ fmtNum(g.qtyPick) }}</td>
               <td>
                 <el-tag v-if="g.semiMatched" type="success" size="small">已匹配</el-tag>
@@ -169,9 +169,10 @@
               :key="node.key"
               :class="{
                 'row-sub': r.substitute,
-                'row-insufficient': r.insufficient,
-                'row-sufficient': !r.insufficient && !r.substitute,
+                'row-insufficient': isRowShortage(r),
+                'row-sufficient': !isRowShortage(r) && !r.substitute && !r.needsProduction,
                 'row-bom-detail': r.isBomDetail,
+                'row-make-parent': r.needsProduction,
               }"
             >
               <td class="col-center">{{ sequence }}</td>
@@ -195,6 +196,12 @@
                   >含 {{ node.children.length }} 条原料</span
                 >
                 <div v-if="node.error" class="tree-error">{{ node.error }}</div>
+                <el-tag v-if="r.needsProduction" type="info" size="small" style="margin-left: 6px"
+                  >需生产</el-tag
+                >
+                <el-tag v-if="r.expanded" type="info" size="small" effect="plain" style="margin-left: 6px"
+                  >已展开</el-tag
+                >
                 <el-tag v-if="r.substitute" type="warning" size="small" style="margin-left: 6px"
                   >替代 {{ r.substituteOf }}</el-tag
                 >
@@ -207,7 +214,7 @@
               <td class="col-center">{{ formatPickRatio(r) }}</td>
               <td class="col-center">
                 <PickQuantityEditor
-                  v-if="!r.substitute && !r.isBomDetail"
+                  v-if="!r.substitute && !r.isBomDetail && r.claimable !== false"
                   v-model="r.qtyPick"
                   :min="0"
                   :max="isSupplement ? undefined : Number(r.available)"
@@ -411,14 +418,25 @@ const treeWarning = ref('')
 const detailIncomplete = ref(false)
 const treeLoading = ref(false)
 let treeGeneration = 0
+/**
+ * 缺料只认真实原料行：制造父行只作分组/需生产行，自身库存不足不算原料缺料；
+ * 前端展开的只读 BOM 明细（isBomDetail）也不缺料统计。
+ */
+function isRowShortage(r: PickPreviewRow): boolean {
+  if (!r || r.isBomDetail || r.needsProduction || r.expanded) return false
+  return !!r.insufficient
+}
+function isShortageLeaf(node: PickPreviewTreeNode): boolean {
+  return !(node.children || []).length && isRowShortage(node.row)
+}
 const displayTreeNodes = computed(() => {
   if (!onlyShortage.value) return treeNodes.value
   const prune = (nodes: PickPreviewTreeNode[]): PickPreviewTreeNode[] => {
     const kept: PickPreviewTreeNode[] = []
     for (const node of nodes) {
       const children = prune(node.children || [])
-      const isShortage = !!node.row?.insufficient || !!node.row?.substitute
-      if (isShortage || children.length) kept.push({ ...node, children })
+      // 真实原料缺口保留；父行只在有缺料子行时作为分组上下文保留，不因自身库存0误留。
+      if (isShortageLeaf(node) || children.length) kept.push({ ...node, children })
     }
     return kept
   }
@@ -518,7 +536,8 @@ async function loadGroups() {
     const res: any = await materialPickApi.pickPreview(
       props.workOrderId,
       isSupplement.value && supplementQuantity.value ? Number(supplementQuantity.value) : undefined,
-      'GROUP'
+      'GROUP',
+      true
     )
     groups.value = (res?.data || []) as any[]
   } catch (error) {
@@ -533,11 +552,37 @@ function onGroupViewChange() {
 
 let previewRequestId = 0
 
-// 主料行（可调整）
-const mainRows = computed(() => rows.value.filter((r) => !r.substitute))
+// 可领取的主料行（可调整）：父行无实发时不作为原料行参与合计/提交/种类统计。
+const childParentKeys = computed(
+  () =>
+    new Set(
+      rows.value
+        .map((r) => (r.parentRowKey ? String(r.parentRowKey) : ''))
+        .filter(Boolean)
+    )
+)
+function isClaimableMaterialRow(r: PickPreviewRow): boolean {
+  if (!r || r.isBomDetail || r.substitute) return false
+  if (r.claimable === true) return true
+  if (r.claimable === false) return false
+  if (r.needsProduction) return Number(r.qtyPick) > 0
+  if (r.rowKey && childParentKeys.value.has(String(r.rowKey))) return Number(r.qtyPick) > 0
+  return true
+}
+const mainRows = computed(() => rows.value.filter((r) => isClaimableMaterialRow(r)))
 const overIssueCount = computed(
   () => mainRows.value.filter((r) => Number(r.qtyPick) > Number(r.qtyNeeded)).length,
 )
+
+function groupMaterialCount(g: any): number {
+  if (typeof g?.materialCount === 'number') return g.materialCount
+  return (g?.children || []).filter(
+    (c: PickPreviewRow) =>
+      !c?.isBomDetail &&
+      c?.claimable !== false &&
+      !(c?.needsProduction && Number(c?.qtyPick || 0) <= 0)
+  ).length
+}
 // 编辑、打印和提交读取同一行；上限保留接口初始值，不随输入变化。
 const previewRows = computed(() => rows.value)
 const rowMap = computed(() => {
@@ -561,7 +606,17 @@ function childFormula(r: PickPreviewRow): string {
   const ratioText = Number(ratio.toFixed(4)).toString()
   return `(${fmtNum(parent.qtyNeeded)} − ${fmtNum(parent.qtyPick)}) × ${ratioText} = ${fmtNum(r.qtyNeeded)} ${r.unit || ''}`
 }
-const shortageCount = computed(() => printRows.value.filter((r) => r.insufficient).length)
+const shortageCount = computed(() => {
+  let count = 0
+  const visit = (nodes: PickPreviewTreeNode[]) => {
+    for (const node of nodes) {
+      if (isShortageLeaf(node)) count++
+      visit(node.children || [])
+    }
+  }
+  visit(treeNodes.value)
+  return count
+})
 const substituteCount = computed(() => printRows.value.filter((r) => r.substitute).length)
 
 function resetPickQuantities() {
@@ -701,7 +756,7 @@ async function handleConfirm() {
         return
       }
       const items = mainRows.value
-        .filter((r) => Number(r.qtyPick) > 0)
+        .filter((r) => r.claimable !== false && Number(r.qtyPick) > 0)
         .map((r) => ({
           materialId: Number(r.materialId),
           quantity: Number(r.qtyPick),
@@ -727,7 +782,7 @@ async function handleConfirm() {
     if (isAppend.value) {
       // 追加：按剩余需求提交（0 < 实领 ≤ 剩余可领量），后端 createProductionPick 会二次校验
       const items = mainRows.value
-        .filter((r) => Number(r.qtyPick) > 0)
+        .filter((r) => r.claimable !== false && Number(r.qtyPick) > 0)
         .map((r) => ({
           materialId: Number(r.materialId),
           quantity: Number(r.qtyPick),
@@ -757,7 +812,7 @@ async function handleConfirm() {
     // 接口返回 rowKey 时走"制造BOM展开行"创建；二级原料行与一级行一起提交
     if (rows.value.some((r) => (r as any).rowKey)) {
       const items = rows.value
-        .filter((r) => Number(r.qtyPick) > 0)
+        .filter((r) => r.claimable !== false && !r.isBomDetail && Number(r.qtyPick) > 0)
         .map((r) => ({
           rowKey: (r as any).rowKey,
           materialId: Number(r.materialId),
@@ -910,6 +965,9 @@ async function handleConfirm() {
 }
 .row-bom-detail {
   background: var(--el-fill-color-light);
+}
+.row-make-parent td {
+  background: var(--el-fill-color-lighter);
 }
 .over-issue-box {
   margin-top: 8px;

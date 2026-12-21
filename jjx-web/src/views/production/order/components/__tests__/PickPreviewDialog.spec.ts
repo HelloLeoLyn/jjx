@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   create: vi.fn(),
   append: vi.fn(),
   supplement: vi.fn(),
+  expanded: vi.fn(),
   order: vi.fn(),
   bom: vi.fn(),
 }))
@@ -24,6 +25,7 @@ vi.mock('@/api/inventory/materialPick', () => ({
     createFromProduction: api.create,
     createProductionPick: api.append,
     createProductionSupplement: api.supplement,
+    createFromProductionExpanded: api.expanded,
   },
 }))
 
@@ -90,6 +92,7 @@ beforeEach(() => {
   api.create.mockResolvedValue({ data: 123 })
   api.append.mockResolvedValue({ data: 124 })
   api.supplement.mockResolvedValue({ data: 125 })
+  api.expanded.mockResolvedValue({ data: 126 })
 })
 afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
@@ -118,6 +121,151 @@ describe('生成领料单 - 预览确认', () => {
     await wrapper.get('.tree-toggle').trigger('click')
     expect(wrapper.get('.doc-summary').text()).toContain('缺料 1 行')
   })
+  it('制造父行不算缺料也不参与合计/提交，组合合计包含下级原料实发', async () => {
+    const parent = row({
+      materialId: 2060,
+      materialCode: 'AUX000002',
+      materialName: '3M9080半成品',
+      rowKey: '22:42',
+      rowType: 'PRODUCT_BOM',
+      needsProduction: true,
+      expanded: true,
+      claimable: false,
+      insufficient: true,
+      qtyPick: 0,
+      qtyNeeded: 700,
+      available: 0,
+    })
+    const child = row({
+      materialId: 2066,
+      materialCode: 'AUX000008',
+      materialName: '3M9080原料',
+      rowKey: '22:42/21:40',
+      parentRowKey: '22:42',
+      rowType: 'MFG_BOM',
+      needsProduction: false,
+      expanded: false,
+      claimable: true,
+      insufficient: false,
+      qtyPick: 56,
+      qtyNeeded: 56,
+      available: 200,
+    })
+    const groups = [
+      {
+        groupKey: 'p:20',
+        processId: 20,
+        processName: '面板背胶',
+        isGroup: true,
+        qtyPick: 56,
+        materialCount: 1,
+        insufficient: false,
+        semiMatched: true,
+        children: [parent, child],
+      },
+    ]
+    api.preview.mockImplementation((_id: number, _supplement: any, groupBy?: string) =>
+      Promise.resolve({ data: groupBy === 'GROUP' ? groups : [parent, child] })
+    )
+    const wrapper = await open()
+    expect(wrapper.get('.doc-info').text()).toContain('物料种类')
+    expect(wrapper.get('.doc-info').text()).toContain('1 项')
+    expect(wrapper.get('.doc-summary').text()).toContain('缺料 0 行')
+    expect(wrapper.text()).toContain('需生产')
+    expect(wrapper.text()).toContain('已展开')
+    // 只看缺料：父行本身不是原料缺口，下级原料有库存，因此不显示任何缺料行
+    const boxes = wrapper.findAllComponents({ name: 'ElCheckbox' })
+    boxes[1].vm.$emit('update:modelValue', true)
+    await flushPromises()
+    expect(wrapper.findAll('tbody tr')).toHaveLength(0)
+    // 按组合查看：组合合计包含下级原料实发
+    boxes[0].vm.$emit('update:modelValue', true)
+    boxes[0].vm.$emit('change', true)
+    await flushPromises()
+    expect(api.preview).toHaveBeenLastCalledWith(7, undefined, 'GROUP', true)
+    expect(wrapper.get('.group-summary').text()).toContain('面板背胶')
+    expect(wrapper.get('.group-summary').text()).toContain('56')
+    // 生成只提交可领取且有实发的下级原料，父行不提交
+    await button(wrapper, '确认生成领料单').trigger('click')
+    await flushPromises()
+    expect(api.expanded).toHaveBeenCalledWith(7, {
+      items: [{ rowKey: '22:42/21:40', materialId: 2066, quantity: 56, bomItemId: 9 }],
+      overIssueReason: undefined,
+    })
+  })
+
+  it('只看缺料只统计真实下级原料缺口，父行仅作分组上下文', async () => {
+    const parent = row({
+      materialId: 2060,
+      materialCode: 'AUX000002',
+      materialName: '3M9080半成品',
+      rowKey: '22:42',
+      needsProduction: true,
+      expanded: true,
+      claimable: false,
+      insufficient: true,
+      qtyPick: 0,
+      qtyNeeded: 700,
+      available: 0,
+    })
+    const child = row({
+      materialId: 2066,
+      materialCode: 'AUX000008',
+      materialName: '3M9080原料',
+      rowKey: '22:42/21:40',
+      parentRowKey: '22:42',
+      rowType: 'MFG_BOM',
+      claimable: true,
+      insufficient: true,
+      qtyPick: 0,
+      qtyNeeded: 56,
+      available: 0,
+    })
+    api.preview.mockResolvedValue({ data: [parent, child] })
+    const wrapper = await open()
+    expect(wrapper.get('.doc-summary').text()).toBe('共 2 行 · 缺料 1 行 · 替代 0 行')
+    const boxes = wrapper.findAllComponents({ name: 'ElCheckbox' })
+    boxes[1].vm.$emit('update:modelValue', true)
+    await flushPromises()
+    expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    expect(wrapper.get('tbody').text()).toContain('3M9080原料')
+  })
+
+  it('生成仍只提交有实发数量的可领取行，保留替代料与部分领料', async () => {
+    api.preview.mockResolvedValue({
+      data: [
+        row({
+          materialId: 13,
+          rowKey: '4:10',
+          needsProduction: true,
+          expanded: true,
+          claimable: false,
+          qtyPick: 0,
+        }),
+        row({ materialId: 11, rowKey: '4:9', claimable: true, qtyPick: 5, qtyNeeded: 10 }),
+        row({
+          materialId: 12,
+          materialCode: 'M12',
+          substitute: true,
+          substituteOf: 'M11',
+          claimable: true,
+          qtyPick: 3,
+          qtyNeeded: 3,
+        }),
+      ],
+    })
+    const wrapper = await open()
+    await button(wrapper, '确认生成领料单').trigger('click')
+    await flushPromises()
+    expect(api.expanded).toHaveBeenCalledWith(7, {
+      items: [
+        { rowKey: '4:9', materialId: 11, quantity: 5, bomItemId: 9 },
+        { rowKey: undefined, materialId: 12, quantity: 3, bomItemId: 9 },
+      ],
+      overIssueReason: undefined,
+    })
+  })
+
   it('保留规格列并显示完整四位精度的模数/基数，空表合并全部十一列', async () => {
     const wrapper = await open()
     const headers = wrapper.findAll('th').map((node) => node.text())
