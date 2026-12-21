@@ -221,8 +221,21 @@
             :key="option.value"
             :label="option.label"
             :value="option.value"
+            :disabled="option.value === 'REUSE_HISTORY' && !decisionCanReuseHistory"
           />
         </el-select>
+        <div
+          v-if="
+            decisionLine &&
+            !decisionCanReuseHistory &&
+            decisionLine.assessment.suggestion !== 'MANUAL_REVIEW' &&
+            decisionForm.conclusion !== 'NEW_DRAWING' &&
+            decisionForm.conclusion !== 'NO_CONFIRMATION'
+          "
+          class="muted"
+        >
+          当前没有可沿用的同指纹历史，请改选“新出图”；如需免确认请按无需确认审批。
+        </div>
       </el-form-item>
       <el-form-item v-if="decisionForm.conclusion === 'REUSE_HISTORY'" label="历史基准" required>
         <el-select
@@ -328,6 +341,9 @@ const previewVisible = ref(false)
 const decisionVisible = ref(false)
 const decisionSaving = ref(false)
 const decisionLine = ref<OrderConfirmationLineVO | null>(null)
+const decisionCanReuseHistory = computed(
+  () => (decisionLine.value?.assessment.historyIds?.length ?? 0) > 0
+)
 const decisionForm = ref<{
   conclusion: ConfirmationConclusion | ''
   historyId: number | null
@@ -574,9 +590,17 @@ async function refresh() {
 
 function openDecision(row: OrderConfirmationLineVO) {
   decisionLine.value = row
+  const eligible = new Set(row.assessment.historyIds ?? [])
+  const storedConclusion = row.record?.conclusion ?? ''
+  const storedHistoryId = row.record?.historyId ?? null
+  const conclusion =
+    storedConclusion === 'REUSE_HISTORY' &&
+    (!storedHistoryId || !eligible.has(storedHistoryId))
+      ? ''
+      : storedConclusion
   decisionForm.value = {
-    conclusion: row.record?.conclusion ?? '',
-    historyId: row.record?.historyId ?? null,
+    conclusion,
+    historyId: conclusion === 'REUSE_HISTORY' ? storedHistoryId : null,
     reason: row.record?.reason ?? '',
   }
   historyOptions.value = []
@@ -593,7 +617,10 @@ async function loadHistory() {
       1,
       20,
     )
-    historyOptions.value = result?.data?.records ?? []
+    const eligible = new Set(decisionLine.value.assessment.historyIds ?? [])
+    historyOptions.value = (result?.data?.records ?? []).filter((history) =>
+      eligible.has(history.record.id)
+    )
   } catch (error) {
     console.error('加载历史确认基准失败', error)
     ElMessage.error('加载历史确认基准失败')
@@ -603,9 +630,17 @@ async function loadHistory() {
 }
 
 function historyLabel(history: OrderConfirmationHistoryPage['records'][number]) {
-  const version = history.record.basis?.customerVersion || '无版本'
+  const current = images.value.find(
+    (line) => Number(line.itemId) === Number(decisionLine.value?.itemId)
+  )
+  const sameVersion =
+    current != null && current.versionId != null && current.versionId === history.record.basis?.specVersionId
+  const versionNo = history.specVersionNo || (sameVersion ? current.versionNo : null)
+  const version = versionNo || (history.record.basis?.specVersionId ? '规范版本未取到' : '未关联规范版本')
+  const statusCode = history.specVersionStatus || (sameVersion ? current.versionStatus : null)
+  const status = statusCode ? `（${WorkSpecVersionStatus.getLabel(statusCode)}）` : ''
   const time = (history.record.operatedAt || '').replace('T', ' ').slice(0, 16)
-  return `${version} / ${time}${history.imageValid ? '' : '（图片已失效）'}`
+  return `${version}${status} / ${time}${history.imageValid ? '' : '（图片已失效）'}`
 }
 
 async function submitDecision() {
@@ -616,6 +651,13 @@ async function submitDecision() {
   }
   if (decisionForm.value.conclusion === 'REUSE_HISTORY' && !decisionForm.value.historyId) {
     ElMessage.warning('请选择历史基准')
+    return
+  }
+  if (
+    decisionForm.value.conclusion === 'REUSE_HISTORY' &&
+    !decisionCanReuseHistory.value
+  ) {
+    ElMessage.warning('当前没有可沿用的同指纹历史，请改选“新出图”')
     return
   }
   if (decisionForm.value.conclusion === 'NO_CONFIRMATION' && !decisionForm.value.reason.trim()) {

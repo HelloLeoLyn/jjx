@@ -42,6 +42,19 @@ public class OrderConfirmationQuery {
         return jdbc.queryForList("SELECT id,record_json AS recordJson FROM sales_order_confirmation WHERE customer_id=? AND product_id=? AND stage=? ORDER BY id DESC LIMIT ? OFFSET ?",
                 customer,product,OrderConfirmation.Stage.CUSTOMER_CONFIRMED.name(),limit,offset);
     }
+    /** 历史确认的规范版本摘要（版本号/状态）；单表批量 IN，避免逐条查询。 */
+    public Map<Long,Map<String,Object>> versions(List<Long> ids) {
+        if(ids==null||ids.isEmpty()) return Map.of();
+        List<Long> unique=ids.stream().filter(Objects::nonNull).distinct().toList();
+        if(unique.isEmpty()) return Map.of();
+        String placeholders=String.join(",",Collections.nCopies(unique.size(),"?"));
+        Map<Long,Map<String,Object>> result=new LinkedHashMap<>();
+        for(var row:jdbc.queryForList(
+                "SELECT id AS versionId,version_no AS versionNo,status FROM product_work_spec_version WHERE id IN ("+placeholders+") AND deleted=0",
+                unique.toArray()))
+            if(row.get("versionId") instanceof Number n) result.put(n.longValue(),row);
+        return result;
+    }
     /** 批量读取订单最新客户回签快照原文；单表 IN 查询，读模型。 */
     public Map<Long,String> receiptSnapshots(List<Long> orderIds) {
         if(orderIds==null || orderIds.isEmpty()) return Map.of();

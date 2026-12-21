@@ -32,8 +32,16 @@ public class OrderConfirmationService {
         var records=query.history(basis.customerId(),basis.productId(),safeSize+1,(safePage-1)*safeSize);
         var decoded=records.stream().limit(safeSize).map(this::decode).toList();
         var snapshots=query.receiptSnapshots(decoded.stream().map(r->r.basis().orderId()).distinct().toList());
-        var results=decoded.stream().map(record->Map.<String,Object>of("record",record,
-                "imageValid",historyReusable(record,source,snapshots.get(record.basis().orderId())))).toList();
+        var versions=query.versions(decoded.stream().map(r->r.basis().specVersionId()).toList());
+        var results=decoded.stream().map(record->{
+            var version=versions.get(record.basis().specVersionId());
+            Map<String,Object> entry=new LinkedHashMap<>();
+            entry.put("record",record);
+            entry.put("imageValid",historyReusable(record,source,snapshots.get(record.basis().orderId())));
+            entry.put("specVersionNo",version==null?null:version.get("versionNo"));
+            entry.put("specVersionStatus",version==null?null:version.get("status"));
+            return entry;
+        }).toList();
         return Map.of("records",results,"hasMore",records.size()>safeSize,"pageNum",safePage,"pageSize",safeSize);
     }
 

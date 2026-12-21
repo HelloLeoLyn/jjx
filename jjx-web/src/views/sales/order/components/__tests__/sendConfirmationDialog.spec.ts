@@ -158,13 +158,70 @@ beforeEach(() => {
   permissions.value = true
   vi.mocked(customerReceiptApi.images).mockResolvedValue({
     data: [{
-      itemId: 11, productId: 100, productCode: 'P001', productName: '产品A', versionId: 3, versionNo: 'V1.0',
+      itemId: 11, productId: 100, productCode: 'P001', productName: '产品A', versionId: 3, versionNo: 'V1.0', versionStatus: 'PUBLISHED',
       files: [{ attachmentId: 501, fileName: 'confirm.pdf', documentType: 'ENG_CFM', sha256: 'a'.repeat(64) }],
     }],
   } as any)
   vi.mocked(confirmationDocumentApi.versions).mockResolvedValue({ data: [] } as any)
   vi.mocked(confirmationDocumentApi.status).mockResolvedValue(sendStatus() as any)
   vi.mocked(confirmationDocumentApi.detail).mockResolvedValue({ data: sentDocument() } as any)
+})
+
+it('历史选项只展示可沿用记录，并显示规范版本号和状态而不是无版本', async () => {
+  const historyRecord = (id: number, specVersionId = 3) => ({
+    id,
+    conclusion: 'REUSE_HISTORY',
+    stage: 'CUSTOMER_CONFIRMED',
+    historyId: null,
+    reason: '',
+    basis: { ...basis(11), specVersionId, orderId: 8 },
+    operator: 'reviewer',
+    approver: null,
+    approvalReason: null,
+    operatedAt: '2026-12-21T15:53:00',
+  })
+  vi.mocked(orderConfirmationApi.summary).mockResolvedValueOnce(summary([line(11)]) as any)
+  vi.mocked(orderConfirmationApi.history).mockResolvedValue({
+    data: {
+      records: [
+        { record: historyRecord(5), imageValid: true },
+        { record: historyRecord(6), imageValid: true },
+      ],
+      hasMore: false,
+      pageNum: 1,
+      pageSize: 20,
+    },
+  } as any)
+  const w = await render()
+  w.vm.openDecision(w.vm.summary!.lines[0])
+  await w.vm.loadHistory()
+  expect(w.vm.historyOptions.map((entry) => entry.record.id)).toEqual([5])
+  expect(w.vm.historyLabel(w.vm.historyOptions[0])).toContain('V1.0（已发布）')
+  w.unmount()
+})
+
+it('没有可沿用历史时不允许沿用并要求改选新出图', async () => {
+  vi.mocked(orderConfirmationApi.summary).mockResolvedValueOnce(
+    summary([
+      line(11, {
+        assessment: {
+          basis: basis(11),
+          suggestion: 'ENGINEERING_CHANGED',
+          historyIds: [],
+          reasons: ['没有相同工程指纹的有效确认基准'],
+        },
+      }),
+    ]) as any,
+  )
+  const w = await render()
+  w.vm.openDecision(w.vm.summary!.lines[0])
+  expect(w.vm.decisionCanReuseHistory).toBe(false)
+  w.vm.decisionForm.conclusion = 'REUSE_HISTORY'
+  w.vm.decisionForm.historyId = 5
+  await w.vm.submitDecision()
+  await flushPromises()
+  expect(orderConfirmationApi.decide).not.toHaveBeenCalled()
+  w.unmount()
 })
 
 it('缺结论时在发送弹窗补录保存，齐套后才可发送并一次完成发送', async () => {

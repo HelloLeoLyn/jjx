@@ -67,6 +67,40 @@ it('审核面板逐明细展示系统建议，缺工程资料不阻断商务审�
   w.unmount()
 })
 
+it('已有沿用结论但没有同指纹历史时清理草稿，保存时要求改选新出图', async () => {
+  vi.mocked(orderConfirmationApi.summary).mockResolvedValueOnce(
+    summary([
+      line(11, {
+        assessment: {
+          basis: basis(11),
+          suggestion: 'ENGINEERING_CHANGED',
+          historyIds: [],
+          reasons: ['没有相同工程指纹的有效确认基准'],
+        },
+        record: {
+          id: 1,
+          conclusion: 'REUSE_HISTORY',
+          historyId: 5,
+          reason: '',
+          stage: 'IMAGE_READY',
+          basis: basis(11),
+          operator: '审核员',
+          approver: null,
+          approvalReason: null,
+          operatedAt: '2026-12-21T15:53:00',
+        },
+        flow: 'UNDECIDED',
+      }),
+    ]) as any,
+  )
+  const w = await render()
+  expect((w.vm as any).drafts[11].conclusion).toBeUndefined()
+  expect((w.vm as any).drafts[11].historyId).toBeNull()
+  expect(await w.vm.saveDecisions()).toBe(false)
+  expect(orderConfirmationApi.decide).not.toHaveBeenCalled()
+  w.unmount()
+})
+
 it('未选结论或无需确认未填原因时不写正式结论', async () => {
   vi.mocked(orderConfirmationApi.summary).mockResolvedValueOnce(summary([line(11)]) as any)
   const w = await render()

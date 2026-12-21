@@ -64,8 +64,20 @@
                 :key="option.value"
                 :label="option.label"
                 :value="option.value"
+                :disabled="option.value === 'REUSE_HISTORY' && !row.historyIds?.length"
               />
             </el-select>
+            <div
+              v-if="
+                !row.historyIds?.length &&
+                row.suggestion !== 'MANUAL_REVIEW' &&
+                draftOf(row.itemId).conclusion !== 'NEW_DRAWING' &&
+                draftOf(row.itemId).conclusion !== 'NO_CONFIRMATION'
+              "
+              class="sub-line"
+            >
+              当前没有可沿用的同指纹历史，请改选“新出图”
+            </div>
           </template>
         </el-table-column>
 
@@ -149,6 +161,7 @@ import {
   ConfirmationFlowEnum,
   ConfirmationSuggestionEnum,
 } from '@/enums/sales/OrderConfirmationEnum'
+import { WorkSpecVersionStatus } from '@/enums/product/workSpec'
 import { useUserStore } from '@/store/modules/user'
 import type {
   ConfirmationConclusion,
@@ -179,11 +192,14 @@ interface Row {
   flow: ConfirmationFlow | ''
   record: OrderConfirmationRecordVO | null
   blocked: boolean
+  historyIds: number[]
 }
 
 interface HistoryEntry {
   record: OrderConfirmationRecordVO
   imageValid: boolean
+  specVersionNo?: string | null
+  specVersionStatus?: string | null
 }
 
 const userStore = useUserStore()
@@ -209,6 +225,7 @@ const rows = computed<Row[]>(() => {
       flow: '' as const,
       record: null,
       blocked: item.blocked,
+      historyIds: [],
     }))
   }
   return lines.value.map((line) => ({
@@ -220,6 +237,7 @@ const rows = computed<Row[]>(() => {
     flow: line.flow,
     record: line.record,
     blocked: line.flow === 'UNDECIDED',
+    historyIds: line.assessment.historyIds ?? [],
   }))
 })
 
@@ -249,16 +267,29 @@ function draftOf(itemId: number): Draft {
 }
 
 function historyLabel(history: HistoryEntry) {
-  const version = history.record.basis?.customerVersion || '无版本'
+  const version =
+    history.specVersionNo ||
+    (history.record.basis?.specVersionId ? '规范版本未取到' : '未关联规范版本')
+  const status = history.specVersionStatus
+    ? `（${WorkSpecVersionStatus.getLabel(history.specVersionStatus)}）`
+    : ''
   const time = (history.record.operatedAt || '').replace('T', ' ').slice(0, 16)
-  return `${version} / ${time}${history.imageValid ? '' : '（图片已失效）'}`
+  return `${version}${status} / ${time}${history.imageValid ? '' : '（图片已失效）'}`
 }
 
 function syncDrafts() {
   for (const line of lines.value) {
+    const eligible = new Set(line.assessment.historyIds ?? [])
+    const storedConclusion = line.record?.conclusion
+    const storedHistoryId = line.record?.historyId ?? null
+    const conclusion =
+      storedConclusion === 'REUSE_HISTORY' &&
+      (!storedHistoryId || !eligible.has(storedHistoryId))
+        ? undefined
+        : storedConclusion
     drafts[line.itemId] = {
-      conclusion: line.record?.conclusion,
-      historyId: line.record?.historyId ?? null,
+      conclusion,
+      historyId: conclusion === 'REUSE_HISTORY' ? storedHistoryId : null,
       reason: line.record?.reason ?? '',
     }
   }
@@ -289,7 +320,12 @@ async function loadHistory(itemId: number) {
   historyLoading[itemId] = true
   try {
     const response = await orderConfirmationApi.history(props.orderId, itemId, 1, 20)
-    histories[itemId] = response.data?.records ?? []
+    const eligible = new Set(
+      lines.value.find((line) => line.itemId === itemId)?.assessment.historyIds ?? []
+    )
+    histories[itemId] = (response.data?.records ?? []).filter((history) =>
+      eligible.has(history.record.id)
+    )
   } catch (error) {
     console.error('加载历史确认基准失败', error)
     ElMessage.error('加载历史确认基准失败')
@@ -311,8 +347,13 @@ async function saveDecisions(partial = false): Promise<boolean> {
       if (!partial) missing.push(`${display(line.productCode, line.productName)}：请选择正式结论`)
       continue
     }
-    if (draft.conclusion === 'REUSE_HISTORY' && !draft.historyId) {
-      missing.push(`${display(line.productCode, line.productName)}：请选择历史基准`)
+    if (
+      draft.conclusion === 'REUSE_HISTORY' &&
+      (!draft.historyId || !(line.assessment.historyIds ?? []).includes(draft.historyId))
+    ) {
+      missing.push(
+        `${display(line.productCode, line.productName)}：当前没有可沿用的同指纹历史，请改选“新出图”`
+      )
     }
     if (draft.conclusion === 'NO_CONFIRMATION' && !draft.reason.trim()) {
       missing.push(`${display(line.productCode, line.productName)}：无需确认必须填写原因`)

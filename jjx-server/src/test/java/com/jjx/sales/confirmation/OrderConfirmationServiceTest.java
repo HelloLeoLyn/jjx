@@ -120,7 +120,10 @@ class OrderConfirmationServiceTest {
         assertTrue(reusable.historyIds().contains(confirmed.id()));
         var history = (List<?>) service.history(2, 21, 1, 20).get("records");
         assertFalse(history.isEmpty());
-        assertTrue((Boolean) ((Map<?, ?>) history.getFirst()).get("imageValid"));
+        var firstHistory = (Map<?, ?>) history.getFirst();
+        assertTrue((Boolean) firstHistory.get("imageValid"));
+        assertEquals("V2.0", firstHistory.get("specVersionNo"));
+        assertEquals("DRAFT", firstHistory.get("specVersionStatus"));
         Record reused = decide(2, 21, Conclusion.REUSE_HISTORY, confirmed.id(), 0, "");
         assertEquals(Stage.IMAGE_READY, reused.stage());
         assertTrue(reused.image() == null || reused.image().isNull());

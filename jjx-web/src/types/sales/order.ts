@@ -705,7 +705,12 @@ export interface OrderConfirmationSubmitCheckVO {
 }
 
 export interface OrderConfirmationHistoryPage {
-  records: Array<{ record: OrderConfirmationRecordVO; imageValid: boolean }>
+  records: Array<{
+    record: OrderConfirmationRecordVO
+    imageValid: boolean
+    specVersionNo?: string | null
+    specVersionStatus?: string | null
+  }>
   hasMore: boolean
   pageNum: number
   pageSize: number
