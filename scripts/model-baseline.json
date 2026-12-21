@@ -570,6 +570,13 @@
       "target": "与 IQC 报废单统一"
     },
     {
+      "table": "engineering_die_return",
+      "kind": "false-positive",
+      "reason": "正常 1:N 刀模分次归还事实表，非类型变体",
+      "retireTask": null,
+      "target": null
+    },
+    {
       "table": "sales_return",
       "kind": "false-positive",
       "reason": "正常 1:N 单据（销售退货单主表），非类型变体",
