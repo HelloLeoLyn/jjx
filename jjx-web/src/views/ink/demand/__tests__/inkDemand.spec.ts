@@ -151,6 +151,21 @@ describe('油墨需求', () => {
     await s.create()
     expect(mocks.create).toHaveBeenCalledTimes(1)
   })
+  it('选择生产工单后自动读取冻结色号，清空时清掉已读色号', async () => {
+    const w = render()
+    const s = state(w)
+    s.openCreate()
+    s.form.sourceType = Source.PRODUCTION_ORDER.value
+    s.onOrderSelected({ orderId: '11', orderNo: 'WO11' })
+    await flushPromises()
+    expect(mocks.orderColors).toHaveBeenCalledWith(11)
+    expect(s.form.sourceId).toBe(11)
+    expect(s.form.lines.map((row: any) => row.colorNo)).toEqual(['C1', 'C2'])
+    expect(s.loadedOrderId).toBe(11)
+    s.onOrderSelected(null)
+    expect(s.form.lines).toEqual([])
+    expect(s.loadedOrderId).toBeUndefined()
+  })
   it('旧工单请求晚到不能覆盖新工单色号', async () => {
     let resolve!: (v: any) => void
     mocks.orderColors.mockReturnValueOnce(

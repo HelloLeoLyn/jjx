@@ -90,13 +90,12 @@
         <el-form-item label="性质"
           ><EnumSelect v-model="form.nature" :enum-obj="InkDemandNatureEnum" :disabled="fromPlanOrderId != null"
         /></el-form-item>
-        <el-form-item v-if="isOrder" label="生产工单ID" required
-          ><el-input-number
+        <el-form-item v-if="isOrder" label="生产工单" required
+          ><ProductionOrderSelector
             v-model="form.sourceId"
             :disabled="fromPlanOrderId != null"
-            :min="1"
-            :controls="false"
-            @change="invalidateColors"
+            width="360px"
+            @change="onOrderSelected"
           /><el-button :loading="colorsLoading" @click="loadColors"
             >读取冻结色号</el-button
           ></el-form-item
@@ -375,6 +374,7 @@ import AppDialog from '@/components/common-ui/AppDialog.vue'
 import EnumSelect from '@/components/EnumSelect.vue'
 import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
 import DemandLinePicker from '@/components/printing/DemandLinePicker.vue'
+import ProductionOrderSelector from '@/components/Selector/ProductionOrderSelector.vue'
 import {
   inkDemandApi,
   type InkDemand,
@@ -394,6 +394,7 @@ import {
 } from '@/enums/product/inkDemand'
 import { InkBatchStatusEnum } from '@/enums/product/inkBatch'
 import { InkLedgerTypeEnum } from '@/enums/product/inkLedger'
+import type { ProductionOrderVO } from '@/types/production/order'
 defineOptions({ name: 'InkDemand' })
 const route = useRoute()
 const router = useRouter()
@@ -514,8 +515,17 @@ function invalidateColors() {
   form.lines = []
   colorsLoading.value = false
 }
+function onOrderSelected(order: ProductionOrderVO | null) {
+  if (!order) {
+    invalidateColors()
+    return
+  }
+  form.sourceId = Number(order.orderId)
+  invalidateColors()
+  void loadColors()
+}
 async function loadColors() {
-  if (!form.sourceId || !isOrder.value) return ElMessage.warning('请先填写工单ID')
+  if (!form.sourceId || !isOrder.value) return ElMessage.warning('请先选择生产工单')
   const id = form.sourceId,
     current = ++colorGeneration
   form.lines = []
