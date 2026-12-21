@@ -52,6 +52,7 @@ class BomProjectRequiredTest {
         when(items.selectById(11L)).thenReturn(row);
         when(items.selectList(any())).thenReturn(List.of(row));
         when(items.exists(any())).thenReturn(true);
+        when(items.selectCount(any())).thenReturn(0L);
         when(products.selectById(1L)).thenReturn(new Product());
         when(materials.selectById(5L)).thenReturn(new InventoryMaterial());
         when(processes.selectById(7L)).thenReturn(project);
@@ -101,12 +102,20 @@ class BomProjectRequiredTest {
         project.setIsEnabled(1); service.reviewItem(dto);
         assertEquals(ProductEnums.BomItemReviewStatus.APPROVED.getValue(), row.getReviewStatus());
     }
-    @Test void confirmedRemovalSkipsProjectCheckButAllActiveChildrenAreChecked() {
+    @Test void confirmedRemovalSkipsProjectCheckAndNestedRowsNeedNoProject() {
         row.setReviewStatus(ProductEnums.BomItemReviewStatus.PENDING_REMOVE.getValue());
         row.setRemoveConfirmed(true);
         assertTrue(projectIssues(true).isEmpty());
         row.setReviewStatus(ProductEnums.BomItemReviewStatus.APPROVED.getValue());
         row.setParentMaterialId(12L);
-        assertEquals(1, projectIssues(true).size());
+        assertTrue(projectIssues(true).isEmpty());
+    }
+    @Test void subBomRowsNeedNoProject() {
+        row.setParentMaterialId(null);
+        row.setProcessId(null);
+        row.setIsCommon(true);
+        when(items.selectCount(any())).thenReturn(1L);
+        assertTrue(projectIssues(false).isEmpty());
+        assertTrue(projectIssues(true).isEmpty());
     }
 }

@@ -2932,6 +2932,14 @@ public class EngineeringBomServiceImpl extends ServiceImpl<EngineeringBomMapper,
 
     /** 提交、整单/整包批准和行审核共用；草稿不调用，不以名称冒充有效项目。 */
     private String validateProjectReference(EngineeringBomItem item) {
+        // 只有根产品 BOM 的第一层行要求项目；子 BOM 和下级行不要求，前端不展示继承值。
+        if (item.getParentMaterialId() != null) return null;
+        Long bomId = item.getBomId();
+        if (bomId != null) {
+            Long references = productBomItemMapper.selectCount(new LambdaQueryWrapper<EngineeringBomItem>()
+                    .eq(EngineeringBomItem::getSubBomId, bomId));
+            if (references != null && references > 0) return null;
+        }
         String location = "行#" + item.getItemId() + "【"
                 + (StringUtils.isBlank(item.getMaterialName()) ? "未命名材料" : item.getMaterialName()) + "】";
         if (item.getProcessId() == null || item.getProcessId() <= 0) {
