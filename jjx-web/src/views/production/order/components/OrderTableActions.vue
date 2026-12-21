@@ -69,7 +69,7 @@
             : '生成领料单'
         "
         placement="top"
-        v-if="isWorkOrder && materialPickOrderStatuses.includes(Number(order.orderStatus))"
+        v-if="isWorkOrder && activeWorkOrderStatuses.includes(Number(order.orderStatus))"
       >
         <el-button
           type="warning"
@@ -78,6 +78,18 @@
           v-hasPermi="['production:order:edit']"
           circle
           @click="handlePickMaterial"
+        />
+      </el-tooltip>
+
+      <!-- 油墨需求（dev-20261221-009：从计划转工单剥离为工单独立入口，冻结色号由需求页读取、克数人工确认） -->
+      <el-tooltip content="油墨需求" placement="top" v-if="showInkDemand">
+        <el-button
+          type="primary"
+          size="small"
+          icon="Brush"
+          aria-label="油墨需求"
+          circle
+          @click="handleInkDemand"
         />
       </el-tooltip>
 
@@ -252,7 +264,7 @@ interface Props {
 }
 
 const props = defineProps<Props>()
-const materialPickOrderStatuses: number[] = [
+const activeWorkOrderStatuses: number[] = [
   ProductionOrderStatusEnum.APPROVED.value,
   ProductionOrderStatusEnum.PLANNED.value,
   ProductionOrderStatusEnum.PENDING_START.value,
@@ -331,6 +343,12 @@ const showWorkSpecUsage = computed(
 )
 const showSupplementMaterial = computed(
   () => isWorkOrder.value && hasPermi(['inventory:outbound:supplement'])
+)
+const showInkDemand = computed(
+  () =>
+    isWorkOrder.value &&
+    activeWorkOrderStatuses.includes(orderStatus.value) &&
+    hasPermi(['ink:edit'])
 )
 const showExecutionGroup = computed(
   () =>
@@ -415,6 +433,10 @@ const handleComplete = () => {
 // 2026-08-18：生成领料单提为行内按钮（原下拉菜单）
 const handlePickMaterial = () => {
   emit('more-action', 'pick-material')
+}
+
+const handleInkDemand = () => {
+  emit('more-action', 'ink-demand')
 }
 
 const handlePrintMaterial = () => {

@@ -145,15 +145,6 @@
           :material-calculation-disabled="converting || openingMaterialCalculation"
           @material-calculation="openPlanMaterialCalculation"
         />
-        <div
-          v-if="convertPrecheck?.ink?.verified && convertPrecheck.ink.required"
-          class="convert-ink-option"
-        >
-          <el-checkbox v-model="convertCreateInk" :disabled="!hasPermi('ink:edit')"
-            >转工单后发起油墨需求</el-checkbox
-          >
-          <span>先生成工单，再填写各色号克数并确认；已有未关闭需求直接复用。</span>
-        </div>
         <h4 class="convert-split-title">本次下达与拆分</h4>
         <el-table :data="convertRows" border size="large" class="convert-split-table">
           <el-table-column label="数量" min-width="150">
@@ -223,34 +214,6 @@
           转工单
         </el-button>
       </template>
-    </el-dialog>
-
-    <el-dialog
-      v-model="convertResultVisible"
-      title="工单已生成 · 油墨准备"
-      width="620px"
-      append-to-body
-    >
-      <p>
-        已生成
-        {{ convertedIds.length }}
-        张工单。逐张选择后发起需求，色号取该工单冻结规范；需求克数需人工确认。
-      </p>
-      <el-radio-group v-model="selectedConvertedId" class="converted-order-list">
-        <el-radio v-for="(id, index) in convertedIds" :key="id" :value="id"
-          >第 {{ index + 1 }} 张工单 · 数量 {{ convertRows[index]?.plannedQuantity }} ·
-          {{ convertRows[index]?.planStartDate }} 至 {{ convertRows[index]?.planEndDate }}</el-radio
-        >
-      </el-radio-group>
-      <template #footer
-        ><el-button @click="convertResultVisible = false">稍后处理</el-button
-        ><el-button
-          type="primary"
-          :disabled="selectedConvertedId == null"
-          @click="openConvertedInk(selectedConvertedId!)"
-          >发起 / 查看油墨需求</el-button
-        ></template
-      >
     </el-dialog>
 
     <!-- 删除确认对话框 -->
@@ -779,16 +742,12 @@ const converting = ref(false)
 const convertChecking = ref(false)
 const convertPrecheck = ref<PlanConvertPrecheck | null>(null)
 const convertCheckError = ref('')
-const convertCreateInk = ref(false)
-const convertResultVisible = ref(false)
-const convertedIds = ref<(number | string)[]>([])
 let convertCheckGeneration = 0
 const convertBlocked = computed(
   () => convertChecking.value || Boolean(convertPrecheck.value?.blocked)
 )
 
-async function loadConvertPrecheck(planId: any, preserveInkChoice = false) {
-  const inkChoice = convertCreateInk.value
+async function loadConvertPrecheck(planId: any) {
   convertPrecheck.value = null
   convertCheckError.value = ''
   const generation = ++convertCheckGeneration
@@ -802,13 +761,6 @@ async function loadConvertPrecheck(planId: any, preserveInkChoice = false) {
     )
       return
     convertPrecheck.value = response?.data ?? null
-    convertCreateInk.value =
-      hasPermi('ink:edit') &&
-      !!convertPrecheck.value?.ink?.verified &&
-      !!convertPrecheck.value.ink.required &&
-      (preserveInkChoice
-        ? inkChoice
-        : convertPrecheck.value.ink.rows.some((row) => row.availableGrams <= 0))
   } catch (error: any) {
     if (generation === convertCheckGeneration)
       convertCheckError.value = error?.msg || error?.message || '转工单校验读取失败，请重试'
@@ -830,8 +782,6 @@ const convertRemaining = computed(() => {
 const handleConvertOrder = (order: any) => {
   convertPlan.value = order
   convertPrecheck.value = null
-  convertCreateInk.value = false
-  convertedIds.value = []
   const today = new Date()
   const fmt = (d: Date) => d.toISOString().slice(0, 10)
   const remaining =
@@ -882,7 +832,6 @@ async function openPlanMaterialCalculation() {
     token = savePlanConversionDraft({
       plan: convertPlan.value,
       rows: convertRows.value,
-      createInk: convertCreateInk.value,
     })
     const demandDate = convertRows.value
       .map((row) => String(row.planEndDate || ''))
@@ -922,8 +871,6 @@ async function restorePlanConversionDraft(token: string) {
   convertPrecheck.value = null
   convertPlan.value = draft.plan
   convertRows.value = draft.rows
-  convertCreateInk.value = draft.createInk
-  convertedIds.value = []
   convertDialogVisible.value = true
   discardPlanConversionDraft(token)
   try {
@@ -934,7 +881,7 @@ async function restorePlanConversionDraft(token: string) {
     )
       return
     if (response.data) convertPlan.value = response.data
-    await loadConvertPrecheck(draft.plan.orderId, true)
+    await loadConvertPrecheck(draft.plan.orderId)
   } catch (error: any) {
     if (generation !== convertCheckGeneration) return
     convertPrecheck.value = null
@@ -959,19 +906,6 @@ watch(
   { immediate: true }
 )
 
-const selectedConvertedId = ref<number | string>()
-async function openConvertedInk(id: number | string) {
-  if (!hasPermi('ink:edit') || !convertedIds.value.some((value) => String(value) === String(id)))
-    return
-  selectedConvertedId.value = id
-  await router.push({
-    path: '/ink/demand',
-    query: { create: '1', orderId: String(id), fromPlan: '1' },
-  })
-}
-watch(convertResultVisible, (open) => {
-  if (open) selectedConvertedId.value = convertedIds.value[0]
-})
 
 // 添加拆分行
 const addConvertRow = () => {
@@ -1006,11 +940,6 @@ const submitConvert = async () => {
     if (res.code === 200 || res.code === 0) {
       ElMessage.success('转为工单成功')
       convertDialogVisible.value = false
-      convertedIds.value = Array.isArray(res.data) ? res.data : []
-      if (convertCreateInk.value && convertedIds.value.length) {
-        convertResultVisible.value = true
-        if (convertedIds.value.length === 1) void openConvertedInk(convertedIds.value[0])
-      }
       refreshData()
     } else {
       ElMessage.error(res.msg || '转为工单失败')
@@ -1098,6 +1027,16 @@ const handleMoreAction = (order: ProductionOrderVO, command: string) => {
       break
     case 'pick-material':
       handlePickMaterial(order)
+      break
+    case 'ink-demand':
+      if (!hasPermi('ink:edit')) {
+        ElMessage.warning('没有创建油墨需求权限')
+        break
+      }
+      router.push({
+        path: '/ink/demand',
+        query: { create: '1', orderId: String(order.orderId) },
+      })
       break
     case 'supplement-material':
       handleSupplementMaterial(order)
@@ -1355,29 +1294,9 @@ const handleDeleteClose = () => {
   color: var(--el-text-color-secondary);
   font-size: 12px;
 }
-.convert-ink-option {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  flex-wrap: wrap;
-  padding: 4px 10px;
-  background: var(--el-color-primary-light-9);
-  border-radius: 6px;
-  margin-bottom: 8px;
-}
-.convert-ink-option span {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
 .convert-split-title {
   font-size: 13px;
   margin: 10px 0 6px;
-}
-.converted-order-list {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
 }
 </style>
 

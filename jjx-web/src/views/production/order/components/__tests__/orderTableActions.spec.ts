@@ -1,9 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { mount } from '@vue/test-utils'
 import OrderTableActions from '../OrderTableActions.vue'
 
-vi.mock('@/directives', () => ({ hasPermi: () => true }))
+const permission = vi.hoisted(() => ({ inkEdit: true }))
+vi.mock('@/directives', () => ({
+  hasPermi: (values: string[] | string) => {
+    const list = Array.isArray(values) ? values : [values]
+    return list.includes('ink:edit') ? permission.inkEdit : true
+  },
+}))
 vi.mock('@/components/OperationPreviewDialog/registry', () => ({
   getOperation: (key: string) => ({ key }),
 }))
@@ -142,4 +148,35 @@ it('未领料工单点击开始直接进入同一预检弹窗，未核验时确�
  expect(preview.props('confirmDisabled')).toBe(true)
  expect(preview.props('modelValue')).toBe(true)
  wrapper.unmount()
+})
+
+describe('工单油墨需求独立入口', () => {
+  beforeEach(() => {
+    permission.inkEdit = true
+  })
+
+  it('生产工单有权限时显示油墨需求行操作，点击带当前工单命令', async () => {
+    const wrapper = mountActions(baseOrder({ orderStatus: 4 }))
+    const button = wrapper.find('button[aria-label="油墨需求"]')
+    expect(button.exists()).toBe(true)
+    await button.trigger('click')
+    expect(wrapper.emitted('more-action')).toEqual([['ink-demand']])
+    wrapper.unmount()
+  })
+
+  it('无 ink:edit 权限、非生产工单或终态时隐藏油墨需求入口', () => {
+    permission.inkEdit = false
+    const noPerm = mountActions(baseOrder({ orderStatus: 4 }))
+    expect(noPerm.find('button[aria-label="油墨需求"]').exists()).toBe(false)
+    noPerm.unmount()
+
+    permission.inkEdit = true
+    const plan = mountActions(baseOrder({ orderType: 'plan', orderStatus: 2 }))
+    expect(plan.find('button[aria-label="油墨需求"]').exists()).toBe(false)
+    plan.unmount()
+
+    const terminal = mountActions(baseOrder({ orderStatus: 8 }))
+    expect(terminal.find('button[aria-label="油墨需求"]').exists()).toBe(false)
+    terminal.unmount()
+  })
 })

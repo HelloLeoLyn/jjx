@@ -31,7 +31,13 @@ const mocks = vi.hoisted(() => ({
   success: vi.fn(),
   prompt: vi.fn(),
 }))
-vi.mock('@/directives', () => ({ hasPermi: () => true }))
+const permission = vi.hoisted(() => ({ inkEdit: true }))
+vi.mock('@/directives', () => ({
+  hasPermi: (values: string[] | string) => {
+    const list = Array.isArray(values) ? values : [values]
+    return list.includes('ink:edit') ? permission.inkEdit : true
+  },
+}))
 vi.mock('@/api/engineering/inkDemand', () => ({ inkDemandApi: mocks }))
 vi.mock('@/api/engineering/inkLedger', () => ({ inkLedgerApi: { list: mocks.flows } }))
 vi.mock('vue-router', async (original) => ({
@@ -93,6 +99,7 @@ const batch = {
 }
 beforeEach(() => {
   vi.resetAllMocks()
+  permission.inkEdit = true
   mocks.route.query = {}
   mocks.orderDemands.mockResolvedValue({ data: [] })
   mocks.createForOrder.mockResolvedValue({ data: { reused: false, demand } })
@@ -123,20 +130,25 @@ beforeEach(() => {
 })
 afterEach(() => wrappers.splice(0).forEach((w) => w.unmount()))
 describe('油墨需求', () => {
-  it('工单入口只读服务器冻结色号，未读完或换单后不能保存', async () => {
+  it('工单入口只读服务器冻结色号，锁定来源且未读完或换单后不能保存', async () => {
     mocks.route.query = { create: '1', orderId: '11' }
     const w = render()
     await flushPromises()
     const s = state(w)
     expect(s.creating).toBe(true)
+    expect(mocks.orderDemands).toHaveBeenCalledWith(11)
+    expect(s.workOrderEntryOrderId).toBe(11)
     expect(mocks.orderColors).toHaveBeenCalledWith(11)
+    expect(s.form.sourceType).toBe(Source.PRODUCTION_ORDER.value)
+    expect(s.form.nature).toBe(Nature.CONSUME.value)
     expect(s.form.lines.map((row: any) => row.colorNo)).toEqual(['C1', 'C2'])
     expect(w.findAllComponents({ name: 'ColorCodePicker' })).toHaveLength(0)
     s.form.lines.forEach((row: any) => {
       row.grams = 2
     })
     await s.create()
-    expect(mocks.create).toHaveBeenCalledWith(
+    expect(mocks.createForOrder).toHaveBeenCalledWith(
+      11,
       expect.objectContaining({
         sourceType: Source.PRODUCTION_ORDER.value,
         sourceId: 11,
@@ -146,10 +158,28 @@ describe('油墨需求', () => {
         ],
       })
     )
+    expect(mocks.create).not.toHaveBeenCalled()
     s.form.sourceId = 12
     s.invalidateColors()
     await s.create()
-    expect(mocks.create).toHaveBeenCalledTimes(1)
+    expect(mocks.createForOrder).toHaveBeenCalledTimes(1)
+  })
+  it('正常手工新建生产工单需求仍走普通创建接口', async () => {
+    const w = render()
+    const s = state(w)
+    s.openCreate()
+    s.form.sourceType = Source.PRODUCTION_ORDER.value
+    s.form.sourceId = 11
+    await s.loadColors()
+    s.form.lines.forEach((row: any) => {
+      row.grams = 3
+    })
+    await s.create()
+    expect(s.workOrderEntryOrderId).toBeUndefined()
+    expect(mocks.create).toHaveBeenCalledWith(
+      expect.objectContaining({ sourceType: Source.PRODUCTION_ORDER.value, sourceId: 11 })
+    )
+    expect(mocks.createForOrder).not.toHaveBeenCalled()
   })
   it('选择生产工单后自动读取冻结色号，清空时清掉已读色号', async () => {
     const w = render()
@@ -319,29 +349,85 @@ describe('油墨需求', () => {
   })
 })
 
-describe('转工单油墨需求衔接', () => {
+describe('工单油墨需求入口', () => {
   it('已有未关闭需求直接展示原单，不再次创建', async () => {
-    mocks.route.query={create:'1',orderId:'11',fromPlan:'1'}
-    mocks.orderDemands.mockResolvedValue({data:[demand]})
-    const w=render();await flushPromises();const s=state(w)
-    expect(mocks.orderDemands).toHaveBeenCalledWith(11);expect(s.creating).toBe(false)
-    expect(mocks.detail).toHaveBeenCalledWith(1);expect(mocks.orderColors).not.toHaveBeenCalled()
-    expect(mocks.createForOrder).not.toHaveBeenCalled();expect(mocks.create).not.toHaveBeenCalled()
+    mocks.route.query = { create: '1', orderId: '11' }
+    mocks.orderDemands.mockResolvedValue({ data: [demand] })
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    expect(mocks.orderDemands).toHaveBeenCalledWith(11)
+    expect(s.creating).toBe(false)
+    expect(s.workOrderEntryOrderId).toBeUndefined()
+    expect(mocks.detail).toHaveBeenCalledWith(1)
+    expect(mocks.orderColors).not.toHaveBeenCalled()
+    expect(mocks.createForOrder).not.toHaveBeenCalled()
+    expect(mocks.create).not.toHaveBeenCalled()
   })
-  it('无需求时带齐冻结色号，未填克数不保存；确认后走服务端防重入口', async () => {
-    mocks.route.query={create:'1',orderId:'11',fromPlan:'1'}
-    const w=render();await flushPromises();const s=state(w)
-    expect(s.form.sourceId).toBe(11);expect(s.form.nature).toBe(Nature.CONSUME.value)
-    expect(s.form.lines.map((row:any)=>row.colorNo)).toEqual(['C1','C2'])
-    await s.create();expect(mocks.createForOrder).not.toHaveBeenCalled()
-    s.form.lines.forEach((row:any)=>{row.grams=10});await s.create()
-    expect(mocks.createForOrder).toHaveBeenCalledWith(11,expect.objectContaining({sourceId:11,nature:Nature.CONSUME.value,lines:[{colorNo:'C1',grams:10},{colorNo:'C2',grams:10}]}))
+  it('无需求时带齐冻结色号并锁定当前工单，未填克数不保存；确认后走服务端防重入口', async () => {
+    mocks.route.query = { create: '1', orderId: '11' }
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    expect(s.form.sourceId).toBe(11)
+    expect(s.form.sourceType).toBe(Source.PRODUCTION_ORDER.value)
+    expect(s.form.nature).toBe(Nature.CONSUME.value)
+    expect(s.workOrderEntryOrderId).toBe(11)
+    expect(s.form.lines.map((row: any) => row.colorNo)).toEqual(['C1', 'C2'])
+    await s.create()
+    expect(mocks.createForOrder).not.toHaveBeenCalled()
+    s.form.lines.forEach((row: any) => {
+      row.grams = 10
+    })
+    await s.create()
+    expect(mocks.createForOrder).toHaveBeenCalledWith(
+      11,
+      expect.objectContaining({
+        sourceId: 11,
+        nature: Nature.CONSUME.value,
+        lines: [
+          { colorNo: 'C1', grams: 10 },
+          { colorNo: 'C2', grams: 10 },
+        ],
+      })
+    )
     expect(mocks.create).not.toHaveBeenCalled()
   })
   it('重复需求检查失败不静默打开新建表单', async () => {
-    mocks.route.query={create:'1',orderId:'11',fromPlan:'1'}
+    mocks.route.query = { create: '1', orderId: '11' }
     mocks.orderDemands.mockRejectedValue(new Error('检查失败'))
-    const w=render();await flushPromises();expect(state(w).creating).toBe(false)
-    expect(mocks.orderColors).not.toHaveBeenCalled();expect(mocks.error).toHaveBeenCalled()
+    const w = render()
+    await flushPromises()
+    expect(state(w).creating).toBe(false)
+    expect(mocks.orderColors).not.toHaveBeenCalled()
+    expect(mocks.error).toHaveBeenCalled()
+  })
+  it('无 ink:edit 权限时工单入口不查需求也不打开新建表单', async () => {
+    permission.inkEdit = false
+    mocks.route.query = { create: '1', orderId: '11' }
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    expect(s.creating).toBe(false)
+    expect(mocks.orderDemands).not.toHaveBeenCalled()
+    expect(mocks.orderColors).not.toHaveBeenCalled()
+    expect(mocks.warning).toHaveBeenCalledWith('没有创建油墨需求权限')
+    expect(mocks.createForOrder).not.toHaveBeenCalled()
+    expect(mocks.create).not.toHaveBeenCalled()
+  })
+  it('工单入口自动打开与取消都不创建需求', async () => {
+    mocks.route.query = { create: '1', orderId: '11' }
+    const w = render()
+    await flushPromises()
+    const s = state(w)
+    expect(s.creating).toBe(true)
+    expect(mocks.createForOrder).not.toHaveBeenCalled()
+    s.form.lines.forEach((row: any) => {
+      row.grams = 10
+    })
+    s.creating = false
+    await flushPromises()
+    expect(mocks.createForOrder).not.toHaveBeenCalled()
+    expect(mocks.create).not.toHaveBeenCalled()
   })
 })

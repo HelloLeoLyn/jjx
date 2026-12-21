@@ -2,7 +2,6 @@
 export interface PlanConversionDraft {
   plan: Record<string, any>
   rows: Record<string, any>[]
-  createInk: boolean
 }
 const prefix = 'jjx:plan-conversion:'
 const lifetime = 4 * 60 * 60 * 1000
@@ -19,7 +18,7 @@ export function readPlanConversionDraft(token: string): PlanConversionDraft | nu
     const draft = JSON.parse(raw)
     if (draft.expiresAt > Date.now() && draft.plan?.orderId && Array.isArray(draft.rows)
         && draft.rows.length && draft.rows.every((row: unknown) => row && typeof row === 'object'))
-      return { plan: draft.plan, rows: draft.rows, createInk: draft.createInk === true }
+      return { plan: draft.plan, rows: draft.rows }
   } catch { /* 已过期或损坏的会话草稿不恢复。 */ }
   discardPlanConversionDraft(token)
   return null
