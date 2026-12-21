@@ -8,15 +8,16 @@
 -- 不要直接 mysql < 本文件：文件头 guard 要求会话变量 @jjx_init_db_confirm = DATABASE() 才放行
 -- （脚本按已确认的库名注入该变量；直接执行会被 SIGNAL 45000 拒绝，避免绕过备份与手输确认）。
 --
--- 范围：除「三组运行基线 5 张 + 保留表 23 张」外，库里其余表全部清理（当前库 177 张表 =
---   清理 149 张（145 张整表清空 + 4 张条件清理）+ 三组基线 5 张 + 保留表 23 张）。
+-- 范围：除「三组运行基线 5 张 + 保留表 24 张」外，库里其余表全部清理（当前库 179 张基础表 =
+--   清理 150 张（146 张整表清空 + 4 张条件清理）+ 三组基线 5 张 + 保留表 24 张）。
 --   每张表必须落在「清理清单 / 三组基线 / 保留表」之一；脚本预览阶段做覆盖率校验，
 --   出现未归类表直接中止并列出（对齐 db-clean-test-data.sh 的覆盖率校验）。
 --
 -- 三组运行基线（保留原样，不清理；仅 --with-seed 补缺）：
 --   inventory_warehouse / sys_attachment_type / sys_attachment_type_source /
 --   inventory_attribute_template / inventory_material_required_field
--- 保留表 23（不清理，执行前后行数必须一致）：
+-- 保留表 24（不清理，执行前后行数必须一致）：
+--   库位/仓储 inventory_storage_location；
 --   权限/配置 sys_user sys_role sys_menu sys_role_menu sys_user_role sys_dept sys_config sys_dict
 --            sys_dict_item sys_event_config；
 --   客户档案 sales_customer / sales_customer_address / sales_customer_contact；
@@ -99,6 +100,7 @@ DELETE FROM `engineering_bom`;
 DELETE FROM `engineering_bom_item`;
 
 -- ── 仓储工装 ──
+DELETE FROM `engineering_die_return`;
 DELETE FROM `engineering_die_usage`;
 -- engineering_die.predecessor_id 自引用：反复删当前叶子（5 轮）+ 收尾删除
 DELETE FROM `engineering_die` WHERE `die_id` NOT IN (SELECT id FROM (SELECT `predecessor_id` AS id FROM `engineering_die` WHERE `predecessor_id` IS NOT NULL) leaf);
@@ -212,7 +214,7 @@ DELETE FROM `inventory_stocktake_item`;
 DELETE FROM `inventory_stocktake_order`;
 
 -- ── 仓储工装 ──
-DELETE FROM `inventory_storage_location`;
+-- dev-20261221-013：库位信息 inventory_storage_location 保留，不随初始化清理；仓库/库存/单据仍清理。
 
 -- ── 库存单据/流水/IQC ──
 DELETE FROM `inventory_transfer_item`;
@@ -266,6 +268,8 @@ DELETE FROM `production_task` WHERE `task_id` NOT IN (SELECT id FROM (SELECT `pa
 DELETE FROM `production_task` WHERE `task_id` NOT IN (SELECT id FROM (SELECT `parent_task_id` AS id FROM `production_task` WHERE `parent_task_id` IS NOT NULL) leaf);
 DELETE FROM `production_task`;
 DELETE FROM `production_operation_execution`;
+-- 开工跳过审核记录随工单清理
+DELETE FROM `production_start_skip`;
 -- production_order.parent_order_id 自引用：反复删当前叶子（5 轮）+ 收尾删除
 DELETE FROM `production_order` WHERE `order_id` NOT IN (SELECT id FROM (SELECT `parent_order_id` AS id FROM `production_order` WHERE `parent_order_id` IS NOT NULL) leaf);
 DELETE FROM `production_order` WHERE `order_id` NOT IN (SELECT id FROM (SELECT `parent_order_id` AS id FROM `production_order` WHERE `parent_order_id` IS NOT NULL) leaf);
