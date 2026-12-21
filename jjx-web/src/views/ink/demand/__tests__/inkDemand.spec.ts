@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import ElementPlus from 'element-plus'
 import Page from '../index.vue'
 import {
   InkDemandNatureEnum as Nature,
@@ -51,6 +53,7 @@ vi.mock('element-plus', async (original) => ({
   ElMessageBox: { prompt: mocks.prompt },
 }))
 const wrappers: ReturnType<typeof shallowMount>[] = []
+const mountedWrappers: ReturnType<typeof mount>[] = []
 const state = (w: ReturnType<typeof shallowMount>) => (w.vm as any).$.setupState
 function render() {
   const w = shallowMount(Page, {
@@ -66,6 +69,35 @@ function render() {
   wrappers.push(w)
   return w
 }
+/** 真实 ElementPlus 表格挂载：用于验证列表展开后的覆盖列、状态标签与行操作可见性。 */
+function renderFull() {
+  const w = mount(Page, {
+    global: {
+      plugins: [ElementPlus],
+      directives: {
+        loading: () => {},
+        hasPermi: {
+          mounted(el: HTMLElement, binding: any) {
+            const values = Array.isArray(binding.value) ? binding.value : [binding.value]
+            if (!permission.inkEdit && values.includes('ink:edit')) el.parentNode?.removeChild(el)
+          },
+        },
+      },
+      stubs: {
+        AppDialog: {
+          props: ['modelValue'],
+          template: '<section v-if="modelValue" data-dialog><slot/><slot name="footer"/></section>',
+        },
+        DemandLinePicker: true,
+        ProductionOrderSelector: true,
+        ColorCodePicker: true,
+        EnumSelect: true,
+      },
+    },
+  })
+  mountedWrappers.push(w)
+  return w
+}
 const line = {
   lineId: 3,
   colorNo: 'C1',
@@ -75,6 +107,12 @@ const line = {
   reservedGrams: 1,
   availableGrams: 3,
   gapGrams: 5,
+  effectivePlannedGrams: 4,
+  effectivePostedGrams: 2,
+  effectiveReservedGrams: 1,
+  effectiveCoveredGrams: 7,
+  uncoveredGrams: 3,
+  coverageStatus: 'PARTIAL',
 }
 const demand = {
   demandId: 1,
@@ -128,7 +166,10 @@ beforeEach(() => {
   mocks.close.mockResolvedValue({})
   mocks.prompt.mockResolvedValue({ value: '取消生产' })
 })
-afterEach(() => wrappers.splice(0).forEach((w) => w.unmount()))
+afterEach(() => {
+  wrappers.splice(0).forEach((w) => w.unmount())
+  mountedWrappers.splice(0).forEach((w) => w.unmount())
+})
 describe('油墨需求', () => {
   it('工单入口只读服务器冻结色号，锁定来源且未读完或换单后不能保存', async () => {
     mocks.route.query = { create: '1', orderId: '11' }
@@ -346,6 +387,113 @@ describe('油墨需求', () => {
     await flushPromises()
     expect(s.detail.lines[0].allocations[0].batchNo).toBe('INK-5')
     expect(s.detail.lines[0].allocations[0].status).toBe('PLANNED')
+  })
+  it('详情展示有效覆盖来源、剩余未覆盖与独立覆盖状态，需求状态仍保持服务端值', async () => {
+    const w = render()
+    const s = state(w)
+    await s.show(demand)
+    await flushPromises()
+    const labels = w.findAllComponents({ name: 'ElTableColumn' }).map((c) => c.props('label'))
+    expect(labels).toEqual(
+      expect.arrayContaining([
+        '调配计划(g)',
+        '库存预占(g)',
+        '实际领用(g)',
+        '有效覆盖(g)',
+        '剩余未覆盖(g)',
+        '覆盖状态',
+        '账本可用(g)',
+        '账本缺口(g)',
+      ])
+    )
+    expect(s.detail.status).toBe(Status.PARTIAL.value)
+    expect(s.detail.lines[0].coverageStatus).toBe('PARTIAL')
+    expect(s.detail.lines[0].effectiveCoveredGrams).toBe(7)
+    expect(s.detail.lines[0].uncoveredGrams).toBe(3)
+    expect(s.detail.lines[0].effectivePlannedGrams).toBe(4)
+  })
+  it('合并调墨行操作带出色号锁定，不自动创建调配或需求', async () => {
+    const w = render()
+    const s = state(w)
+    s.openMix('C1')
+    expect(s.mixColorNo).toBe('C1')
+    expect(s.mixVisible).toBe(true)
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.reserve).not.toHaveBeenCalled()
+    expect(mocks.allocate).not.toHaveBeenCalled()
+    s.openMix()
+    expect(s.mixColorNo).toBe('')
+  })
+})
+
+describe('油墨需求覆盖与处理入口交互', () => {
+  async function expandFirst(w: ReturnType<typeof mount>) {
+    await flushPromises()
+    const tableVm = w.findAllComponents({ name: 'ElTable' })[0].vm as any
+    tableVm.toggleRowExpansion(demand, true)
+    await nextTick()
+    await flushPromises()
+  }
+  it('列表展开显示有效覆盖列、覆盖状态与三种处理入口', async () => {
+    permission.inkEdit = true
+    const w = renderFull()
+    await expandFirst(w)
+    const expanded = w.text()
+    expect(expanded).toContain('调配计划(g)')
+    expect(expanded).toContain('库存预占(g)')
+    expect(expanded).toContain('实际领用(g)')
+    expect(expanded).toContain('有效覆盖(g)')
+    expect(expanded).toContain('剩余未覆盖(g)')
+    expect(expanded).toContain('部分覆盖')
+    const buttons = w.findAll('button').map((b) => b.text().trim())
+    expect(buttons).toContain('库存分配（预占现有罐）')
+    expect(buttons).toContain('合并调墨')
+    expect(buttons).toContain('关联领用流水')
+  })
+  it('无 ink:edit 权限隐藏行处理入口，覆盖信息仍可只读查看', async () => {
+    permission.inkEdit = false
+    const w = renderFull()
+    await expandFirst(w)
+    const text = w.text()
+    expect(text).toContain('部分覆盖')
+    expect(text).toContain('剩余未覆盖(g)')
+    const buttons = w.findAll('button').map((b) => b.text().trim())
+    expect(buttons).not.toContain('库存分配（预占现有罐）')
+    expect(buttons).not.toContain('合并调墨')
+    expect(buttons).not.toContain('关联领用流水')
+  })
+  it('已关闭需求不显示行处理入口；备货行只显示关联入库罐', async () => {
+    permission.inkEdit = true
+    const closedDemand = {
+      ...demand,
+      demandId: 1,
+      demandNo: 'ID-1',
+      status: Status.CLOSED.value,
+    }
+    const replenishDemand = {
+      ...demand,
+      demandId: 2,
+      demandNo: 'ID-2',
+      nature: Nature.REPLENISH.value,
+      status: Status.OPEN.value,
+      lines: [{ ...line, lineId: 4, receivedGrams: 4, remainingGrams: 6 }],
+    }
+    mocks.list.mockResolvedValue({
+      data: { records: [closedDemand, replenishDemand], total: 2 },
+    })
+    const w = renderFull()
+    await flushPromises()
+    const tableVm = w.findAllComponents({ name: 'ElTable' })[0].vm as any
+    tableVm.toggleRowExpansion(closedDemand, true)
+    tableVm.toggleRowExpansion(replenishDemand, true)
+    await nextTick()
+    await flushPromises()
+    const text = w.text()
+    expect(text).toContain('关联入库(g)')
+    const buttons = w.findAll('button').map((b) => b.text().trim())
+    expect(buttons).toContain('关联入库罐')
+    expect(buttons).not.toContain('库存分配（预占现有罐）')
+    expect(buttons).not.toContain('关联领用流水')
   })
 })
 

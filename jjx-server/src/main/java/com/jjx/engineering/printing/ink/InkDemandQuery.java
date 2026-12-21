@@ -43,14 +43,12 @@ public class InkDemandQuery {
                 """,Source.PRODUCTION_ORDER.name(),orderId,Nature.CONSUME.name(),Status.CLOSED.name());
         if(lines.isEmpty()) return lines;
         var lineIds=lines.stream().map(r->number(r,"lineId")).toList();
-        var planned=plannedByLine(lineIds);
-        var posted=postedByLine(lineIds);
-        var reserved=activeReservedByLine(lineIds);
+        var coverage=coverageByLine(lineIds);
         for(var line:lines) {
-            long id=number(line,"lineId");
-            line.put("plannedGrams",planned.getOrDefault(id,BigDecimal.ZERO));
-            line.put("postedGrams",posted.getOrDefault(id,BigDecimal.ZERO));
-            line.put("reservedGrams",reserved.getOrDefault(id,BigDecimal.ZERO));
+            var item=coverage.getOrDefault(number(line,"lineId"),LineCoverage.EMPTY);
+            line.put("plannedGrams",item.planned());
+            line.put("postedGrams",item.posted());
+            line.put("reservedGrams",item.reserved());
         }
         return lines;
     }
@@ -74,6 +72,38 @@ public class InkDemandQuery {
             if(left.signum()>0)result.merge(number(row,"lineId"),left,BigDecimal::add);
         }
         return result;
+    }
+
+    /** 单行有效覆盖来源；需求页面与开工门禁共用同一组口径，避免两端各算一遍。 */
+    private record LineCoverage(BigDecimal planned,BigDecimal posted,BigDecimal reserved) {
+        private static final LineCoverage EMPTY=new LineCoverage(BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO);
+        private BigDecimal covered(){return planned.add(posted).add(reserved);}
+    }
+
+    /**
+     * 当前行集合的有效覆盖：PLANNED 调配（批次有效）、POSTED 领用（流水未红冲）、ACTIVE 预占（未释放且批次有效，扣已用）。
+     * 读模型只按行ID/批次ID单表批量IN组装，不跨聚合JOIN，也不重复计算释放/红冲/无效记录。
+     */
+    private Map<Long,LineCoverage> coverageByLine(List<Long> lineIds) {
+        if(lineIds==null||lineIds.isEmpty()) return Map.of();
+        var planned=plannedByLine(lineIds);
+        var posted=postedByLine(lineIds);
+        var reserved=activeReservedByLine(lineIds);
+        Map<Long,LineCoverage> result=new HashMap<>();
+        for(var id:new HashSet<>(lineIds)) {
+            result.put(id,new LineCoverage(planned.getOrDefault(id,BigDecimal.ZERO),posted.getOrDefault(id,BigDecimal.ZERO),reserved.getOrDefault(id,BigDecimal.ZERO)));
+        }
+        return result;
+    }
+
+    private static CoverageStatus coverageStatus(BigDecimal demand,LineCoverage coverage) {
+        if(coverage.covered().signum()<=0) return CoverageStatus.NONE;
+        if(coverage.covered().compareTo(demand)>=0) return CoverageStatus.COVERED;
+        int sources=(coverage.planned().signum()>0?1:0)+(coverage.posted().signum()>0?1:0)+(coverage.reserved().signum()>0?1:0);
+        if(sources>1) return CoverageStatus.PARTIAL;
+        if(coverage.posted().signum()>0) return CoverageStatus.POSTED;
+        if(coverage.planned().signum()>0) return CoverageStatus.PLANNED;
+        return CoverageStatus.RESERVED;
     }
 
     /** Free grams per colour = AVAILABLE batch ledger balance minus effective reservations, floored per batch. */
@@ -265,7 +295,8 @@ public class InkDemandQuery {
         if(heads.isEmpty())return;
         var ids=heads.stream().map(r->r.get("demandId")).toList();
         var lines=jdbc.queryForList("SELECT line_id AS lineId,demand_id AS demandId,color_no AS colorNo,demand_grams AS demandGrams FROM ink_demand_line WHERE demand_id IN ("+marks(ids.size())+") ORDER BY line_id",ids.toArray());
-        var lineIds=lines.stream().map(r->r.get("lineId")).toList();
+        var lineIds=lines.stream().map(r->number(r,"lineId")).toList();
+        var coverage=coverageByLine(lineIds);
         List<Map<String,Object>> allocations=lineIds.isEmpty()?List.of():jdbc.queryForList("SELECT allocation_id AS allocationId,line_id AS lineId,batch_id AS batchId,ledger_id AS ledgerId,grams,status,posted_time AS postedTime FROM ink_demand_allocation WHERE line_id IN ("+marks(lineIds.size())+") ORDER BY allocation_id",lineIds.toArray());
         var ledgerIds=allocations.stream().filter(r->r.get("ledgerId")!=null).map(r->r.get("ledgerId")).distinct().toList();
         Set<Long> valid=new HashSet<>(),reversed=new HashSet<>();
@@ -307,6 +338,11 @@ public class InkDemandQuery {
             BigDecimal others=holds.stream().filter(r->r.get("colorNo").equals(color)&&number(r,"lineId")!=id).map(r->decimal(r,"grams")).reduce(BigDecimal.ZERO,BigDecimal::add);
             BigDecimal available=balances.getOrDefault(color,BigDecimal.ZERO).subtract(others).max(BigDecimal.ZERO),remaining=decimal(line,"demandGrams").subtract(done).max(BigDecimal.ZERO);
             line.put("postedGrams",done);line.put("remainingGrams",remaining);line.put("reservedGrams",mine);line.put("availableGrams",available);line.put("gapGrams",remaining.subtract(available).max(BigDecimal.ZERO));line.put("allocations",assigned);
+            var effective=coverage.getOrDefault(id,LineCoverage.EMPTY);
+            BigDecimal demand=decimal(line,"demandGrams"),covered=effective.covered();
+            line.put("effectivePlannedGrams",effective.planned());line.put("effectivePostedGrams",effective.posted());line.put("effectiveReservedGrams",effective.reserved());
+            line.put("effectiveCoveredGrams",covered);line.put("uncoveredGrams",demand.subtract(covered).max(BigDecimal.ZERO));
+            line.put("coverageStatus",coverageStatus(demand,effective).name());
         }
         for(var head:heads) {
             var own=lines.stream().filter(r->number(r,"demandId")==number(head,"demandId")).toList();head.put("lines",own);
@@ -317,7 +353,11 @@ public class InkDemandQuery {
             }
             for(var line:own) {
                 line.put(replenish?"receivedGrams":"fulfilledGrams",line.remove("postedGrams"));
-                if(replenish){line.remove("availableGrams");line.remove("gapGrams");line.remove("reservedGrams");}
+                if(replenish){
+                    line.remove("availableGrams");line.remove("gapGrams");line.remove("reservedGrams");
+                    line.remove("effectivePlannedGrams");line.remove("effectivePostedGrams");line.remove("effectiveReservedGrams");
+                    line.remove("effectiveCoveredGrams");line.remove("uncoveredGrams");line.remove("coverageStatus");
+                }
             }
         }
     }

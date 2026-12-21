@@ -32,6 +32,18 @@ export const InkDemandStatusEnum = createNamedEnum(
   },
   { type: 'info' }
 )
+/** 需求行有效覆盖状态（与需求状态独立）：PLANNED/RESERVED/POSTED 为单一来源部分覆盖，PARTIAL 为多来源部分覆盖，COVERED 为有效覆盖满足需求。 */
+export const InkCoverageStatusEnum = createNamedEnum(
+  {
+    NONE: { value: 'NONE', label: '未处理', tagProps: { type: 'info' } },
+    PLANNED: { value: 'PLANNED', label: '调配计划中', tagProps: { type: 'warning' } },
+    RESERVED: { value: 'RESERVED', label: '库存已分配', tagProps: { type: 'primary' } },
+    POSTED: { value: 'POSTED', label: '已实际领用', tagProps: { type: 'success' } },
+    PARTIAL: { value: 'PARTIAL', label: '部分覆盖', tagProps: { type: 'warning' } },
+    COVERED: { value: 'COVERED', label: '有效覆盖', tagProps: { type: 'success' } },
+  },
+  { type: 'info' }
+)
 /** 009：需求行分配状态——PLANNED=合并调墨计划，POSTED=领用回填已挂流水。 */
 export const InkAllocationStatusEnum = createNamedEnum(
   {

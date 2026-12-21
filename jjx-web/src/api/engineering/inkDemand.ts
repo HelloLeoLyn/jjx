@@ -12,6 +12,16 @@ export interface InkDemandLine {
   availableGrams?: number
   gapGrams?: number
   reservedGrams?: number
+  /** 有效覆盖来源（与生产工单开工门禁同一口径）：有效 PLANNED 调配、有效 POSTED 领用、有效 ACTIVE 库存预占。 */
+  effectivePlannedGrams?: number
+  effectivePostedGrams?: number
+  effectiveReservedGrams?: number
+  /** 有效覆盖合计 = 有效调配 + 有效领用 + 有效预占；排除无效批次/释放/红冲记录，不重复计算。 */
+  effectiveCoveredGrams?: number
+  /** 剩余未覆盖 = 需求 - 有效覆盖（不小于 0）。 */
+  uncoveredGrams?: number
+  /** 覆盖状态码，见 InkCoverageStatusEnum；与需求状态 status 相互独立。 */
+  coverageStatus?: string
   allocations?: InkDemandAllocation[]
 }
 /** 需求行与调配批次/领用流水的分配明细（009）：PLANNED=计划，POSTED=已过账。 */

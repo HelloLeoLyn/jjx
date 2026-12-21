@@ -1,7 +1,7 @@
 <template>
   <div class="ink-demand-page">
     <el-alert
-      title="消耗需求按克计算缺口与预占；备货仅跟踪入库完成。预占不扣量，领用关联实际OUT流水，不重复记账。"
+      title="消耗需求按克计算；有效覆盖 = 有效调配计划(PLANNED) + 有效库存预占(ACTIVE) + 有效实际领用(POSTED)，与生产工单开工门禁同一口径。可任选库存分配（预占现有罐）、合并调墨、关联领用流水处理；备货仅跟踪入库完成，预占不扣量，不重复记账。"
       type="info"
       :closable="false"
     />
@@ -13,12 +13,91 @@
         @keyup.enter="search"
       /><el-button @click="search">查询</el-button
       ><el-button v-hasPermi="['ink:edit']" type="primary" @click="openCreate">新建需求</el-button
-      ><el-button v-hasPermi="['ink:edit']" @click="openMix">合并调墨</el-button>
+      ><el-button v-hasPermi="['ink:edit']" @click="openMix()">合并调墨</el-button>
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <el-tabs v-model="tab">
       <el-tab-pane label="需求列表" name="list">
         <el-table v-loading="loading" :data="rows" row-key="demandId">
+          <el-table-column type="expand" width="48">
+            <template #default="{ row: demand }">
+              <div class="demand-lines">
+                <el-table :data="demand.lines || []" size="small" border row-key="lineId">
+                  <el-table-column prop="colorNo" label="色号" min-width="100" />
+                  <el-table-column prop="demandGrams" label="需求(g)" width="100" />
+                  <template v-if="demand.nature === InkDemandNatureEnum.CONSUME.value">
+                    <el-table-column prop="effectivePlannedGrams" label="调配计划(g)" width="110" />
+                    <el-table-column prop="effectiveReservedGrams" label="库存预占(g)" width="110" />
+                    <el-table-column prop="effectivePostedGrams" label="实际领用(g)" width="110" />
+                    <el-table-column prop="effectiveCoveredGrams" label="有效覆盖(g)" width="110" />
+                    <el-table-column prop="uncoveredGrams" label="剩余未覆盖(g)" width="120" />
+                    <el-table-column label="覆盖状态" width="120">
+                      <template #default="{ row: line }">
+                        <el-tag
+                          v-bind="
+                            InkCoverageStatusEnum.getTagProps(
+                              line.coverageStatus || InkCoverageStatusEnum.NONE.value
+                            )
+                          "
+                          >{{
+                            InkCoverageStatusEnum.getLabel(
+                              line.coverageStatus || InkCoverageStatusEnum.NONE.value
+                            )
+                          }}</el-tag
+                        >
+                      </template>
+                    </el-table-column>
+                  </template>
+                  <template v-else>
+                    <el-table-column prop="receivedGrams" label="关联入库(g)" width="110" />
+                    <el-table-column prop="remainingGrams" label="剩余(g)" width="100" />
+                  </template>
+                  <el-table-column label="操作" min-width="280">
+                    <template #default="{ row: line }">
+                      <template
+                        v-if="
+                          demand.status !== InkDemandStatusEnum.CLOSED.value &&
+                          line.remainingGrams > 0
+                        "
+                      >
+                        <template v-if="demand.nature === InkDemandNatureEnum.CONSUME.value">
+                          <el-button
+                            v-hasPermi="['ink:edit']"
+                            link
+                            type="primary"
+                            @click="openOperation(line, 'reserve')"
+                            >库存分配（预占现有罐）</el-button
+                          >
+                          <el-button
+                            v-hasPermi="['ink:edit']"
+                            link
+                            type="primary"
+                            @click="openMix(line.colorNo)"
+                            >合并调墨</el-button
+                          >
+                          <el-button
+                            v-hasPermi="['ink:edit']"
+                            link
+                            type="primary"
+                            @click="openOperation(line, 'consume')"
+                            >关联领用流水</el-button
+                          >
+                        </template>
+                        <el-button
+                          v-else
+                          v-hasPermi="['ink:edit']"
+                          link
+                          type="primary"
+                          @click="openOperation(line, 'receive')"
+                          >关联入库罐</el-button
+                        >
+                      </template>
+                    </template>
+                  </el-table-column>
+                </el-table>
+              </div>
+            </template>
+          </el-table-column>
           <el-table-column prop="demandNo" label="需求单号" min-width="180" />
           <el-table-column label="来源"
             ><template #default="{ row }"
@@ -212,61 +291,34 @@
               </div>
             </template>
           </el-table-column>
-          <el-table-column prop="colorNo" label="色号" /><el-table-column
-            prop="demandGrams"
-            label="需求(g)"
-          />
-          <el-table-column
-            v-if="detail.nature === InkDemandNatureEnum.CONSUME.value"
-            prop="fulfilledGrams"
-            label="已领用(g)"
-          />
-          <el-table-column v-else prop="receivedGrams" label="关联入库(g)" />
-          <el-table-column
-            v-if="detail.nature === InkDemandNatureEnum.CONSUME.value"
-            prop="availableGrams"
-            label="可用(g)"
-          />
-          <el-table-column
-            v-if="detail.nature === InkDemandNatureEnum.CONSUME.value"
-            prop="reservedGrams"
-            label="预占(g)"
-          />
-          <el-table-column
-            v-if="detail.nature === InkDemandNatureEnum.CONSUME.value"
-            prop="gapGrams"
-            label="缺口(g)"
-          />
-          <el-table-column label="操作" min-width="220"
-            ><template #default="{ row }">
-              <template
-                v-if="detail.status !== InkDemandStatusEnum.CLOSED.value && row.remainingGrams > 0"
-              >
-                <el-button
-                  v-if="detail.nature === InkDemandNatureEnum.CONSUME.value"
-                  v-hasPermi="['ink:edit']"
-                  link
-                  @click="openOperation(row, 'reserve')"
-                  >预占</el-button
-                >
-                <el-button
-                  v-hasPermi="['ink:edit']"
-                  link
-                  @click="
-                    openOperation(
-                      row,
-                      detail.nature === InkDemandNatureEnum.CONSUME.value ? 'consume' : 'receive'
+          <el-table-column prop="colorNo" label="色号" />
+          <el-table-column prop="demandGrams" label="需求(g)" />
+          <template v-if="detail.nature === InkDemandNatureEnum.CONSUME.value">
+            <el-table-column prop="effectivePlannedGrams" label="调配计划(g)" />
+            <el-table-column prop="effectiveReservedGrams" label="库存预占(g)" />
+            <el-table-column prop="effectivePostedGrams" label="实际领用(g)" />
+            <el-table-column prop="effectiveCoveredGrams" label="有效覆盖(g)" />
+            <el-table-column prop="uncoveredGrams" label="剩余未覆盖(g)" />
+            <el-table-column label="覆盖状态">
+              <template #default="{ row }">
+                <el-tag
+                  v-bind="
+                    InkCoverageStatusEnum.getTagProps(
+                      row.coverageStatus || InkCoverageStatusEnum.NONE.value
                     )
                   "
                   >{{
-                    detail.nature === InkDemandNatureEnum.CONSUME.value
-                      ? '关联领用流水'
-                      : '关联入库罐'
-                  }}</el-button
+                    InkCoverageStatusEnum.getLabel(
+                      row.coverageStatus || InkCoverageStatusEnum.NONE.value
+                    )
+                  }}</el-tag
                 >
               </template>
-            </template></el-table-column
-          >
+            </el-table-column>
+            <el-table-column prop="availableGrams" label="账本可用(g)" />
+            <el-table-column prop="gapGrams" label="账本缺口(g)" />
+          </template>
+          <el-table-column v-else prop="receivedGrams" label="关联入库(g)" />
         </el-table>
       </template>
     </AppDialog>
@@ -274,7 +326,7 @@
       v-model="operating"
       :title="
         operation === 'reserve'
-          ? '预占现有罐'
+          ? '库存分配（预占现有罐）'
           : operation === 'receive'
             ? '关联备货入库'
             : '关联实际领用流水'
@@ -285,8 +337,10 @@
       <p>
         色号：{{ activeLine?.colorNo }}。{{
           operation === 'consume'
-            ? '先在工单齐套登记用墨，再选择对应OUT流水；关联不会再次扣量。'
-            : '按账本下钻罐；下方列出其他需求的预占。'
+            ? '先在工单齐套登记用墨，再选择对应OUT流水；关联不会再次扣量，有效领用计入开工覆盖。'
+            : operation === 'reserve'
+              ? '按账本下钻罐，预占现有罐；下方列出其他需求的预占，有效预占计入开工覆盖但不扣账。'
+              : '按账本下钻罐；下方列出其他需求的预占。'
         }}
       </p>
       <el-table v-loading="batchLoading" :data="batches">
@@ -357,11 +411,17 @@
       <template #footer
         ><el-button :disabled="busy" @click="operating = false">取消</el-button
         ><el-button type="primary" :loading="busy" @click="submitOperation"
-          >确认关联 / 预占</el-button
+          >{{
+            operation === 'reserve'
+              ? '确认库存分配'
+              : operation === 'consume'
+                ? '确认关联领用流水'
+                : '确认关联入库'
+          }}</el-button
         ></template
       >
     </AppDialog>
-    <DemandLinePicker v-model="mixVisible" @confirm="startMix" />
+    <DemandLinePicker v-model="mixVisible" :color-no="mixColorNo" @confirm="startMix" />
   </div>
 </template>
 <script setup lang="ts">
@@ -390,6 +450,7 @@ import {
   InkDemandSourceEnum,
   InkDemandNatureEnum,
   InkDemandStatusEnum,
+  InkCoverageStatusEnum,
   InkAllocationStatusEnum,
 } from '@/enums/product/inkDemand'
 import { InkBatchStatusEnum } from '@/enums/product/inkBatch'
@@ -439,9 +500,11 @@ const flows = ref<InkLedgerRow[]>([]),
   flowLoading = ref(false),
   flowPage = ref(1),
   flowTotal = ref(0)
-const mixVisible = ref(false)
-function openMix() {
+const mixVisible = ref(false),
+  mixColorNo = ref('')
+function openMix(colorNo = '') {
   if (busy.value) return
+  mixColorNo.value = colorNo
   mixVisible.value = true
 }
 /** 共用选择器只输出同色号的一批需求行；跳转参数与 009 一致，调配页保存仍走 mixCreate。 */
@@ -741,6 +804,9 @@ onBeforeUnmount(() => {
   margin-top: 16px;
 }
 .allocation-detail {
+  padding: 4px 16px;
+}
+.demand-lines {
   padding: 4px 16px;
 }
 .allocation-empty {

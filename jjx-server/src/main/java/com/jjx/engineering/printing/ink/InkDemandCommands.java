@@ -11,6 +11,8 @@ public final class InkDemandCommands {
     public enum ReservationStatus { ACTIVE, USED, RELEASED }
     /** PLANNED=已调配待领用；POSTED=已领用回填；RELEASED=调配单撤销/报废后释放的未领用计划。 */
     public enum AllocationStatus { PLANNED, POSTED, RELEASED }
+    /** 需求行有效覆盖状态：NONE=未处理；PLANNED/RESERVED/POSTED=仅该来源部分覆盖；PARTIAL=多来源部分覆盖；COVERED=有效覆盖满足需求。 */
+    public enum CoverageStatus { NONE, PLANNED, RESERVED, POSTED, PARTIAL, COVERED }
     public record Line(String colorNo,BigDecimal grams) {}
     public record Create(Source sourceType,Long sourceId,String sourceNo,Nature nature,String requestId,String remark,List<Line> lines,Integer sourceRoundNo,Long sourceProcessId) {
         /** 旧调用方/旧生产请求兼容：不携带打样轮次与工序。 */
