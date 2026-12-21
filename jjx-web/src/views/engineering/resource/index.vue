@@ -484,13 +484,9 @@
           <div class="muted">
             机种与产品一对一：未建档的机种不出现在这里，请先到产品档案建产品，再回来关联。
           </div></el-form-item
-        ><el-form-item label="刀模编号" required
-          ><el-input
-            v-model="dieForm.dieNo"
-            readonly
-            placeholder="自动生成 DM-000001" /></el-form-item
         ><el-form-item label="名称" required><el-input v-model="dieForm.dieName" /></el-form-item
-        ><el-form-item label="用途"><el-input v-model="dieForm.purpose" /></el-form-item
+        ><DieSetEditor :form="dieForm" /><el-form-item label="用途"
+          ><el-input v-model="dieForm.purpose" /></el-form-item
         ><el-form-item label="规格"
           ><el-input v-model="dieForm.specification" type="textarea" /></el-form-item
         ><el-form-item label="版本"><el-input v-model="dieForm.version" /></el-form-item

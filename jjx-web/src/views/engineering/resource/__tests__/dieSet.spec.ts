@@ -1,6 +1,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, ref } from 'vue'
 import { shallowMount, flushPromises } from '@vue/test-utils'
+import { ElInputNumber, ElSelect } from 'element-plus'
 import ResourcePage from '../index.vue'
 import DieSetEditor from '../components/DieSetEditor.vue'
 import { dieSetText, memberCounts, projectMemberSummary } from '../dieSet'
@@ -48,7 +49,7 @@ const die = {
   location_id: 2,
   members: [],
 }
-function page() {
+function page(withEditor = false) {
   const wrapper = shallowMount(ResourcePage, {
     global: {
       renderStubDefaultSlot: true,
@@ -61,6 +62,23 @@ function page() {
         ElDrawer: { props: ['modelValue'], template: '<div v-if="modelValue"><slot/></div>' },
         ElTableColumn: { template: '<span />' },
         TableActionColumn: true,
+        ...(withEditor
+          ? {
+              DieSetEditor: false,
+              ElInputNumber: false,
+              ElInput: false,
+              ElSelect: defineComponent({
+                name: 'ElSelect',
+                props: ['modelValue'],
+                emits: ['update:modelValue', 'change'],
+                template: `<select :value="modelValue" @change="$emit('update:modelValue', $event.target.value); $emit('change', $event.target.value)"><slot/></select>`,
+              }),
+              ElOption: {
+                props: ['value', 'label'],
+                template: '<option :value="value">{{ label }}</option>',
+              },
+            }
+          : {}),
       },
     },
   })
@@ -110,6 +128,82 @@ describe('实体套装档案与数量语义', () => {
     await s.openDie({ ...die, management_mode: null, quantity: null })
     expect(s.dieForm.quantity).toBeUndefined()
     expect(s.dieForm.managementMode).toBeUndefined()
+  })
+  it('新增弹窗挂载整套编辑器，从数量控件填写后由弹窗保存提交', async () => {
+    const s = page(true)
+    const wrapper = mounted.at(-1)!
+    await flushPromises()
+    await s.openDie()
+    Object.assign(s.dieForm, { machineModels: ['P1'], locationId: 2, dieName: '新套装' })
+    await flushPromises()
+    const editor = wrapper.findComponent(DieSetEditor)
+    expect(editor.exists()).toBe(true)
+    const quantity = editor.findComponent(ElInputNumber)
+    expect(quantity.props('modelValue')).toBeUndefined()
+    await wrapper
+      .findAll('el-button-stub')
+      .find((b) => b.text() === '保存')!
+      .trigger('click')
+    expect(mocks.api.saveDie).not.toHaveBeenCalled()
+    await quantity.find('input').setValue('6')
+    await quantity.find('input').trigger('change')
+    await wrapper
+      .findAll('el-button-stub')
+      .find((b) => b.text() === '保存')!
+      .trigger('click')
+    await flushPromises()
+    expect(mocks.api.saveDie).toHaveBeenCalledWith(
+      expect.objectContaining({
+        managementMode: DieManagementModeEnum.SET.value,
+        quantity: 6,
+        members: [],
+      })
+    )
+  })
+  it('编辑弹窗回显总数，控件修改后保存；切单把控件自动锁定1把', async () => {
+    const s = page(true)
+    const wrapper = mounted.at(-1)!
+    await flushPromises()
+    await s.openDie(die)
+    await flushPromises()
+    const editor = wrapper.findComponent(DieSetEditor)
+    expect(editor.exists()).toBe(true)
+    const quantity = editor.findComponent(ElInputNumber)
+    expect(quantity.props('modelValue')).toBe(5)
+    await quantity.find('input').setValue('8')
+    await quantity.find('input').trigger('change')
+    await wrapper
+      .findAll('el-button-stub')
+      .find((b) => b.text() === '保存')!
+      .trigger('click')
+    await flushPromises()
+    expect(mocks.api.saveDie).toHaveBeenLastCalledWith(
+      expect.objectContaining({ dieId: 1, quantity: 8 })
+    )
+    await s.openDie(die)
+    await flushPromises()
+    const reopened = wrapper.findComponent(DieSetEditor)
+    const mode = reopened.findComponent(ElSelect)
+    await mode.find('select').setValue(DieManagementModeEnum.SINGLE.value)
+    await flushPromises()
+    expect(reopened.findComponent(ElInputNumber).props()).toMatchObject({
+      modelValue: 1,
+      disabled: true,
+    })
+    await wrapper
+      .findAll('el-button-stub')
+      .find((b) => b.text() === '保存')!
+      .trigger('click')
+    await flushPromises()
+    expect(mocks.api.saveDie).toHaveBeenLastCalledWith(
+      expect.objectContaining({ managementMode: DieManagementModeEnum.SINGLE.value, quantity: 1 })
+    )
+    await s.openDie({ ...die, management_mode: null, quantity: null })
+    await flushPromises()
+    const legacy = wrapper.findComponent(DieSetEditor)
+    expect(legacy.findComponent(ElSelect).props('modelValue')).toBeUndefined()
+    expect(legacy.findComponent(ElInputNumber).props('modelValue')).toBeUndefined()
+    expect(legacy.text()).toContain('待确认')
   })
   it('切单把自动变1，清单项目用公共选择器关联，清单可不填完整', async () => {
     const form = {
