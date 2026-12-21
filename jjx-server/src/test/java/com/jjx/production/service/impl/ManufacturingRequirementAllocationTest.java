@@ -101,6 +101,91 @@ class ManufacturingRequirementAllocationTest {
         verify(summaries).refreshSummaryByInventoryItemId(100L);
     }
 
+    @Test
+    void workOrderOwnedStockQuantitiesOnlyIncludeConfirmedOwnActiveStockAllocations() {
+        var repository = mock(ManufacturingRequirementRepository.class);
+        var stocks = mock(InventoryStockItemMapper.class);
+        var summaries = mock(InventoryStockMapper.class);
+        var allocations = new ManufacturingRequirementAllocationService(repository, stocks, summaries,
+                mock(ManufacturingSupplySnapshotMapper.class));
+        when(repository.installedTables()).thenReturn(3);
+        var owner = new Execution();
+        owner.setRequirementId(7L);
+        owner.setNodeKey("NODE:1");
+        when(repository.executionOwner(DocumentType.PRODUCTION, 50L)).thenReturn(owner);
+        var header = new Request();
+        header.setId(7L);
+        header.setStatus(RequirementStatus.CONFIRMED);
+        when(repository.request(7L)).thenReturn(header);
+        var own = new Allocation();
+        own.setRequirementId(7L);
+        own.setNodeKey("NODE:1");
+        own.setSupplyType(SupplyType.STOCK);
+        own.setSourceId(1L);
+        own.setOccupiedQty(new BigDecimal("80"));
+        own.setConsumedQty(new BigDecimal("20"));
+        own.setReleasedQty(BigDecimal.ZERO);
+        own.setStatus(AllocationStatus.ACTIVE);
+        var otherNode = new Allocation();
+        otherNode.setRequirementId(7L);
+        otherNode.setNodeKey("NODE:2");
+        otherNode.setSupplyType(SupplyType.STOCK);
+        otherNode.setSourceId(2L);
+        otherNode.setOccupiedQty(new BigDecimal("15"));
+        otherNode.setConsumedQty(BigDecimal.ZERO);
+        otherNode.setReleasedQty(BigDecimal.ZERO);
+        otherNode.setStatus(AllocationStatus.ACTIVE);
+        var released = new Allocation();
+        released.setRequirementId(7L);
+        released.setNodeKey("NODE:1");
+        released.setSupplyType(SupplyType.STOCK);
+        released.setSourceId(3L);
+        released.setOccupiedQty(new BigDecimal("9"));
+        released.setConsumedQty(BigDecimal.ZERO);
+        released.setReleasedQty(new BigDecimal("9"));
+        released.setStatus(AllocationStatus.RELEASED);
+        var purchase = new Allocation();
+        purchase.setRequirementId(7L);
+        purchase.setNodeKey("NODE:1");
+        purchase.setSupplyType(SupplyType.PURCHASE);
+        purchase.setSourceId(4L);
+        purchase.setOccupiedQty(new BigDecimal("12"));
+        purchase.setConsumedQty(BigDecimal.ZERO);
+        purchase.setReleasedQty(BigDecimal.ZERO);
+        purchase.setStatus(AllocationStatus.ACTIVE);
+        when(repository.allocations(7L)).thenReturn(List.of(own, otherNode, released, purchase));
+
+        var result = allocations.ownedStockQuantitiesForWorkOrder(50L);
+
+        assertEquals(1, result.size());
+        assertEquals(0, new BigDecimal("60").compareTo(result.get(1L)));
+        verify(repository, never()).updateAllocation(any());
+        verify(repository, never()).updateRequest(any());
+    }
+
+    @Test
+    void workOrderOwnedStockQuantitiesRequireConfirmedRequirement() {
+        var repository = mock(ManufacturingRequirementRepository.class);
+        var stocks = mock(InventoryStockItemMapper.class);
+        var summaries = mock(InventoryStockMapper.class);
+        var allocations = new ManufacturingRequirementAllocationService(repository, stocks, summaries,
+                mock(ManufacturingSupplySnapshotMapper.class));
+        when(repository.installedTables()).thenReturn(3);
+        var owner = new Execution();
+        owner.setRequirementId(7L);
+        owner.setNodeKey("NODE:1");
+        when(repository.executionOwner(DocumentType.PRODUCTION, 50L)).thenReturn(owner);
+        var header = new Request();
+        header.setId(7L);
+        header.setStatus(RequirementStatus.SAVED);
+        when(repository.request(7L)).thenReturn(header);
+
+        var result = allocations.ownedStockQuantitiesForWorkOrder(50L);
+
+        assertTrue(result.isEmpty());
+        verify(repository, never()).allocations(anyLong());
+    }
+
     private InventoryStockItem stock() {
         var stock=new InventoryStockItem();stock.setItemId(1L);stock.setInventoryItemId(100L);stock.setWarehouseId(1L);stock.setLocationId(1L);
         stock.setBatchNo("LOT");stock.setQuantity(new BigDecimal("100"));stock.setReservedQuantity(new BigDecimal("80"));return stock;

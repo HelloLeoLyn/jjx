@@ -29,6 +29,7 @@ import com.jjx.product.mapper.EngineeringBomMapper;
 import com.jjx.production.domain.entity.ProductionOrder;
 import com.jjx.production.mapper.ProductionOrderMapper;
 import com.jjx.production.service.ProductionBomResolver;
+import com.jjx.production.service.impl.ManufacturingRequirementAllocationService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -92,6 +93,7 @@ class ProductionCalculatedPickDuplicateTest {
     @Mock ProductionPickAllocationService pickAllocationService;
     @Mock InventoryStockMutationService stockMutationService;
     @Mock JdbcTemplate jdbcTemplate;
+    @Mock ManufacturingRequirementAllocationService manufacturingAllocations;
     @InjectMocks InventoryOutboundServiceImpl service;
 
     private ProductionOrder production;
@@ -175,6 +177,63 @@ class ProductionCalculatedPickDuplicateTest {
         assertEquals(0, new BigDecimal("15").compareTo(created.getTotalQuantity()));
         verify(pickAllocationService).allocate(1L);
         verify(productionOrderMapper).selectForUpdate(20L);
+    }
+
+    @Test
+    void calculatedPickAcceptsOwnManufacturingReservation() {
+        stubBom(false);
+        InventoryStockItem reserved = stock(101L);
+        reserved.setQuantity(new BigDecimal("10"));
+        reserved.setReservedQuantity(new BigDecimal("10"));
+        when(stockItemMapper.selectFIFOAvailable(101L)).thenReturn(List.of(reserved));
+        when(manufacturingAllocations.ownedStockQuantitiesForWorkOrder(20L))
+                .thenReturn(Map.of(reserved.getItemId(), new BigDecimal("10")));
+
+        Long outboundId = service.createCalculatedProductionPick(20L,
+                List.of(pickItem(1L, 101L, "RM1", "10", "10")));
+
+        assertEquals(1L, outboundId);
+        verify(pickAllocationService).allocate(1L);
+        verify(stockItemMapper, never()).reserveAvailable(anyLong(), any(), any());
+        verify(stockItemMapper, never()).addReserved(anyLong(), any());
+        verify(stockItemMapper, never()).releaseReserved(anyLong(), any());
+    }
+
+    @Test
+    void calculatedPickRejectsReservationOwnedByAnotherWorkOrder() {
+        stubBom(false);
+        InventoryStockItem reserved = stock(101L);
+        reserved.setQuantity(new BigDecimal("10"));
+        reserved.setReservedQuantity(new BigDecimal("10"));
+        when(stockItemMapper.selectFIFOAvailable(101L)).thenReturn(List.of(reserved));
+        when(manufacturingAllocations.ownedStockQuantitiesForWorkOrder(20L)).thenReturn(Map.of());
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.createCalculatedProductionPick(20L,
+                        List.of(pickItem(1L, 101L, "RM1", "10", "10"))));
+
+        assertTrue(error.getMessage().contains("可用库存不足"));
+        verify(pickAllocationService, never()).allocate(anyLong());
+        verify(outboundOrderMapper, never()).insert(any(InventoryOutboundOrder.class));
+    }
+
+    @Test
+    void expandedPickAcceptsOwnManufacturingReservation() {
+        InventoryStockItem reserved = stock(101L);
+        reserved.setQuantity(new BigDecimal("10"));
+        reserved.setReservedQuantity(new BigDecimal("10"));
+        when(stockItemMapper.selectFIFOAvailable(101L)).thenReturn(List.of(reserved));
+        when(manufacturingAllocations.ownedStockQuantitiesForWorkOrder(20L))
+                .thenReturn(Map.of(reserved.getItemId(), new BigDecimal("10")));
+        Map<String, Object> item = new HashMap<>();
+        item.put("materialId", 101L);
+        item.put("quantity", new BigDecimal("10"));
+        item.put("bomItemId", 1L);
+
+        Long outboundId = service.createFromProductionExpanded(20L, List.of(item), null);
+
+        assertEquals(1L, outboundId);
+        verify(pickAllocationService).allocate(1L);
     }
 
     @Test

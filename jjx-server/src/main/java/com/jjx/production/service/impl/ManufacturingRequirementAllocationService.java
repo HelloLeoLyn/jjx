@@ -127,6 +127,25 @@ public class ManufacturingRequirementAllocationService {
                 .filter(a->Objects.equals(owner.getRequirementId(),a.getRequirementId())&&Objects.equals(owner.getNodeKey(),a.getNodeKey()))
                 .map(ManufacturingRequirementAllocationService::outstanding).reduce(BigDecimal.ZERO,BigDecimal::add);
     }
+    /**
+     * 领料预览只读口径：返回本工单已确认制造需求在库存批次上的自有预占，不包含其他工单/订单预占。
+     * 只读查询，不消费、不释放、不新建预占；CONFIRMED 且存在 ACTIVE 批次分配才属于已预占自有量。
+     */
+    public Map<Long,BigDecimal> ownedStockQuantitiesForWorkOrder(Long workOrderId) {
+        if(workOrderId==null||!installed())return Map.of();
+        Execution owner=repository.executionOwner(DocumentType.PRODUCTION,workOrderId);
+        if(owner==null||owner.getRequirementId()==null)return Map.of();
+        Request header=repository.request(owner.getRequirementId());
+        if(header==null||header.getStatus()!=RequirementStatus.CONFIRMED)return Map.of();
+        Map<Long,BigDecimal> result=new HashMap<>();
+        for(Allocation row:repository.allocations(owner.getRequirementId())) {
+            if(row.getSupplyType()!=SupplyType.STOCK||row.getStatus()!=AllocationStatus.ACTIVE
+                    ||row.getSourceId()==null||!Objects.equals(owner.getNodeKey(),row.getNodeKey()))continue;
+            BigDecimal remaining=outstanding(row);
+            if(remaining.signum()>0)result.merge(row.getSourceId(),remaining,BigDecimal::add);
+        }
+        return result;
+    }
     public BigDecimal protectedQuantity(Long stockId) {
         return installed()?repository.allocated(SupplyType.STOCK,stockId,AllocationStatus.ACTIVE):BigDecimal.ZERO;
     }

@@ -1153,11 +1153,12 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
         if (bomItems.isEmpty()) {
             throw new BusinessException("BOM[" + bom.getBomCode() + "]无明细，无法领料");
         }
+        java.util.Map<Long, BigDecimal> ownReservations = ownManufacturingReservations(workOrderId);
         // 用料计算方案：成品/半成品抵扣后的剩余生产数量由调用方传入；旧领料预览仍按工单原数量。
         if (!supplementPreview) {
             Map<Long, BigDecimal> pickedMap = sumPickedCoverageByBomItem(prodOrder.getOrderId(), bomItems);
             return buildPreviewRows(bom, bomItems, prodOrder.getPlannedQuantity(), pickedMap, includeMfg, groupBy,
-                    java.util.Map.of());
+                    java.util.Map.of(), workOrderId, ownReservations);
         }
         requireStockPickableItems(bomItems);
         var demandsByItem = stockDemandsByItem(bomItems, prodOrder.getPlannedQuantity());
@@ -1169,7 +1170,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             try {
                 List<InventoryStockItem> fifoItems = stockItemMapper.selectFIFOAvailable(bomItem.getMaterialId());
                 for (InventoryStockItem si : fifoItems) {
-                    available = available.add(si.getQuantity().subtract(si.getReservedQuantity()));
+                    available = available.add(productionPickAvailable(workOrderId, ownReservations, si));
                 }
             } catch (Exception e) {
                 log.warn("领料预检查询库存失败: materialId={}, err={}", bomItem.getMaterialId(), e.getMessage());
@@ -1244,7 +1245,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
                     && "make".equals(bomItem.getSourceType()) && bomItem.getSubBomId() != null) {
                 int before = rows.size();
                 appendMfgRows(rows, bomItem, qtyNeeded.subtract(qtyPick), String.valueOf(rowKey), 1,
-                        new java.util.HashSet<>());
+                        new java.util.HashSet<>(), workOrderId, ownReservations);
                 if (rows.size() > before) {
                     row.put("expanded", true);
                     row.put("insufficient", false);
@@ -1269,15 +1270,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
                         BigDecimal subNeed = com.jjx.production.domain.model.BomConsumptionCalculator.roundStock(
                                 com.jjx.production.domain.model.ExactQuantity.fromDecimal(shortage).multiply(
                                         com.jjx.production.domain.model.ExactQuantity.fromDecimal(ratio)), substitute.getUnit());
-                        BigDecimal subAvail = BigDecimal.ZERO;
-                        try {
-                            List<InventoryStockItem> subFifo = stockItemMapper.selectFIFOAvailable(subMaterialId);
-                            for (InventoryStockItem si : subFifo) {
-                                subAvail = subAvail.add(si.getQuantity().subtract(si.getReservedQuantity()));
-                            }
-                        } catch (Exception e) {
-                            log.warn("替代料库存查询失败: materialId={}", subMaterialId);
-                        }
+                        BigDecimal subAvail = fifoAvailable(subMaterialId, workOrderId, ownReservations);
                         if (subAvail.compareTo(BigDecimal.ZERO) > 0) {
                             com.jjx.inventory.domain.InventoryMaterial subMat = materialMapper.selectById(subMaterialId);
                             java.util.Map<String, Object> subRow = new java.util.LinkedHashMap<>();
@@ -1332,7 +1325,8 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
                         .eq(com.jjx.engineering.domain.entity.EngineeringBomItem::getBomId, bomId));
         if (bomItems.isEmpty()) throw new BusinessException("BOM[" + bom.getBomCode() + "]无明细");
         requireStockPickableItems(bomItems);
-        return buildPreviewRows(bom, bomItems, outputQuantity, Map.of(), includeMfg, null, projectRemaining);
+        return buildPreviewRows(bom, bomItems, outputQuantity, Map.of(), includeMfg, null, projectRemaining,
+                null, java.util.Map.of());
     }
 
     /** 正常领料预览与用料方案共用的行生成规则；不处理补产专用分支。 */
@@ -1340,7 +1334,8 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             com.jjx.engineering.domain.entity.EngineeringBom bom,
             List<com.jjx.engineering.domain.entity.EngineeringBomItem> bomItems,
             BigDecimal outputQuantity, Map<Long, BigDecimal> pickedMap,
-            boolean includeMfg, String groupBy, Map<Long, BigDecimal> projectRemaining) {
+            boolean includeMfg, String groupBy, Map<Long, BigDecimal> projectRemaining,
+            Long workOrderId, Map<Long, BigDecimal> ownReservations) {
         requireStockPickableItems(bomItems);
         List<Map<String, Object>> rows = new ArrayList<>();
         var demandsByItem = stockDemandsByItem(bomItems, outputQuantity, projectRemaining);
@@ -1350,7 +1345,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             BigDecimal available = BigDecimal.ZERO;
             try {
                 for (InventoryStockItem si : stockItemMapper.selectFIFOAvailable(bomItem.getMaterialId())) {
-                    available = available.add(si.getQuantity().subtract(si.getReservedQuantity()));
+                    available = available.add(productionPickAvailable(workOrderId, ownReservations, si));
                 }
             } catch (Exception e) {
                 log.warn("领料预检查询库存失败: materialId={}, err={}", bomItem.getMaterialId(), e.getMessage());
@@ -1405,7 +1400,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
                     && "make".equals(bomItem.getSourceType()) && bomItem.getSubBomId() != null) {
                 int before = rows.size();
                 appendMfgRows(rows, bomItem, qtyNeeded.subtract(qtyPick), String.valueOf(rowKey), 1,
-                        new java.util.HashSet<>());
+                        new java.util.HashSet<>(), workOrderId, ownReservations);
                 if (rows.size() > before) {
                     row.put("expanded", true);
                     row.put("insufficient", false);
@@ -1432,7 +1427,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
                                 com.jjx.production.domain.model.ExactQuantity.fromDecimal(shortage).multiply(
                                         com.jjx.production.domain.model.ExactQuantity.fromDecimal(ratio)),
                                 substitute.getUnit());
-                        BigDecimal subAvail = fifoAvailable(subMaterialId);
+                        BigDecimal subAvail = fifoAvailable(subMaterialId, workOrderId, ownReservations);
                         if (subAvail.compareTo(BigDecimal.ZERO) > 0) {
                             Map<String, Object> subRow = new java.util.LinkedHashMap<>();
                             subRow.put("materialId", subMaterialId);
@@ -1472,7 +1467,8 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
     private void appendMfgRows(java.util.List<java.util.Map<String, Object>> rows,
                                com.jjx.engineering.domain.entity.EngineeringBomItem parent,
                                BigDecimal shortage, String parentRowKey, int level,
-                               java.util.Set<Long> path) {
+                               java.util.Set<Long> path,
+                               Long workOrderId, java.util.Map<Long, BigDecimal> ownReservations) {
         if (shortage.signum() <= 0 || level >= 32) return;
         Long subBomId = parent.getSubBomId();
         if (subBomId == null || path.contains(subBomId)) return;
@@ -1490,7 +1486,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
                     com.jjx.production.domain.model.ExactQuantity.fromDecimal(shortage)
                             .multiply(com.jjx.production.domain.model.ExactQuantity.fromDecimal(child.getQuantity())),
                     child.getUnit());
-            BigDecimal available = fifoAvailable(child.getMaterialId());
+            BigDecimal available = fifoAvailable(child.getMaterialId(), workOrderId, ownReservations);
             BigDecimal pick = need.min(available);
             String rowKey = parentRowKey + "/" + subBomId + ":" + child.getItemId();
             java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
@@ -1523,7 +1519,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             rows.add(row);
             if (pick.compareTo(need) < 0 && "make".equals(child.getSourceType()) && child.getSubBomId() != null) {
                 int before = rows.size();
-                appendMfgRows(rows, child, need.subtract(pick), rowKey, level + 1, path);
+                appendMfgRows(rows, child, need.subtract(pick), rowKey, level + 1, path, workOrderId, ownReservations);
                 if (rows.size() > before) {
                     row.put("expanded", true);
                     row.put("insufficient", false);
@@ -1534,15 +1530,44 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
     }
 
     private BigDecimal fifoAvailable(Long materialId) {
+        return fifoAvailable(materialId, null, null);
+    }
+
+    private BigDecimal fifoAvailable(Long materialId, Long workOrderId,
+                                     Map<Long, BigDecimal> ownReservations) {
         BigDecimal available = BigDecimal.ZERO;
         try {
             for (InventoryStockItem si : stockItemMapper.selectFIFOAvailable(materialId)) {
-                available = available.add(si.getQuantity().subtract(si.getReservedQuantity()));
+                available = available.add(productionPickAvailable(workOrderId, ownReservations, si));
             }
         } catch (Exception e) {
             log.warn("领料预检查询库存失败: materialId={}, err={}", materialId, e.getMessage());
         }
         return available;
+    }
+
+    /** 查询本工单已确认制造需求的自有批次预占；只读，失败按无自有预占处理，避免放宽他人占用。 */
+    private Map<Long, BigDecimal> ownManufacturingReservations(Long workOrderId) {
+        if (workOrderId == null || manufacturingAllocations == null) return java.util.Map.of();
+        try {
+            Map<Long, BigDecimal> owned = manufacturingAllocations.ownedStockQuantitiesForWorkOrder(workOrderId);
+            return owned == null ? java.util.Map.of() : owned;
+        } catch (Exception e) {
+            log.warn("查询本工单制造需求预占失败: workOrderId={}, err={}", workOrderId, e.getMessage());
+            return java.util.Map.of();
+        }
+    }
+
+    /** 可用量=库存−全部预占+本工单自有制造需求预占；旧订单预留、其他工单预占仍不可用。 */
+    private BigDecimal productionPickAvailable(Long workOrderId, Map<Long, BigDecimal> ownReservations,
+                                               InventoryStockItem si) {
+        BigDecimal quantity = si.getQuantity() == null ? BigDecimal.ZERO : si.getQuantity();
+        BigDecimal reserved = si.getReservedQuantity() == null ? BigDecimal.ZERO : si.getReservedQuantity();
+        if (workOrderId == null) return quantity.subtract(reserved);
+        BigDecimal owned = ownReservations == null ? BigDecimal.ZERO
+                : ownReservations.getOrDefault(si.getItemId(), BigDecimal.ZERO);
+        BigDecimal own = owned.min(reserved).max(BigDecimal.ZERO);
+        return quantity.subtract(reserved).add(own).max(BigDecimal.ZERO);
     }
 
     private java.util.List<java.util.Map<String, Object>> groupPreviewRowsByProcess(
@@ -1758,6 +1783,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
         BigDecimal overIssueQty = BigDecimal.ZERO;
         // 045定稿：领料预检按本次领料数量查可用量，不足允许部分领料开工（不再全量拦截）
         // 首领单按可用量部分领，剩余靠追加领料(033 createProductionPick)补
+        java.util.Map<Long, BigDecimal> ownReservations = ownManufacturingReservations(workOrderId);
         java.util.Map<Long, BigDecimal> availableMap = new java.util.HashMap<>();
         for (com.jjx.engineering.domain.entity.EngineeringBomItem bomItem : bomItems) {
             if (!isStockPickable(bomItem)) continue;
@@ -1765,7 +1791,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             try {
                 List<InventoryStockItem> fifoItems = stockItemMapper.selectFIFOAvailable(bomItem.getMaterialId());
                 for (InventoryStockItem si : fifoItems) {
-                    available = available.add(si.getQuantity().subtract(si.getReservedQuantity()));
+                    available = available.add(productionPickAvailable(workOrderId, ownReservations, si));
                 }
             } catch (Exception e) {
                 log.warn("领料预检查询库存失败: materialId={}, err={}", bomItem.getMaterialId(), e.getMessage());
@@ -1824,15 +1850,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
                         BigDecimal subNeed = com.jjx.production.domain.model.BomConsumptionCalculator.roundStock(
                                 com.jjx.production.domain.model.ExactQuantity.fromDecimal(shortage).multiply(
                                         com.jjx.production.domain.model.ExactQuantity.fromDecimal(ratio)), substitute.getUnit());
-                                BigDecimal subAvail = BigDecimal.ZERO;
-                                try {
-                                    List<InventoryStockItem> subFifo = stockItemMapper.selectFIFOAvailable(subMaterialId);
-                                    for (InventoryStockItem si : subFifo) {
-                                        subAvail = subAvail.add(si.getQuantity().subtract(si.getReservedQuantity()));
-                                    }
-                                } catch (Exception e) {
-                                    log.warn("替代料库存查询失败: materialId={}", subMaterialId);
-                                }
+                                BigDecimal subAvail = fifoAvailable(subMaterialId, workOrderId, ownReservations);
                                 if (subAvail.compareTo(BigDecimal.ZERO) > 0) {
                                     BigDecimal subPick = subNeed.min(subAvail);
                                     com.jjx.inventory.domain.InventoryMaterial subMat = materialMapper.selectById(subMaterialId);
@@ -2573,13 +2591,11 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             }
         }
         Map<Long, BigDecimal> stockAvailable = new HashMap<>();
+        java.util.Map<Long, BigDecimal> ownReservations = ownManufacturingReservations(workOrderId);
         for (Map<String, Object> item : items) {
             Long materialId = Long.valueOf(String.valueOf(item.get("materialId")));
             if (!stockAvailable.containsKey(materialId)) {
-                BigDecimal available = BigDecimal.ZERO;
-                for (InventoryStockItem si : stockItemMapper.selectFIFOAvailable(materialId))
-                    available = available.add(si.getQuantity().subtract(si.getReservedQuantity()));
-                stockAvailable.put(materialId, available);
+                stockAvailable.put(materialId, fifoAvailable(materialId, workOrderId, ownReservations));
             }
         }
         Map<Long, BigDecimal> requestedByMaterial = new HashMap<>();
@@ -2754,6 +2770,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
         }
         // 剩余量校验：Σ本次领料 ≤ 剩余需求量（033定稿：可改小不可改大）
         boolean supplement = reasonType != null;
+        java.util.Map<Long, BigDecimal> ownReservations = ownManufacturingReservations(workOrderId);
         java.util.Map<Long, BigDecimal> remainingMap = new java.util.HashMap<>();
         if (!supplement) {
             for (java.util.Map<String, Object> rem : getPickRemaining(workOrderId)) {
@@ -2790,7 +2807,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             if (qty.compareTo(BigDecimal.ZERO) <= 0) continue;
             BigDecimal remaining = remainingMap.getOrDefault(materialId, BigDecimal.ZERO);
             if (!supplement && remaining.compareTo(BigDecimal.ZERO) <= 0 && childMaterialIds.contains(materialId)) {
-                BigDecimal available = fifoAvailable(materialId);
+                BigDecimal available = fifoAvailable(materialId, workOrderId, ownReservations);
                 if (qty.compareTo(available) > 0) {
                     throw new BusinessException("物料[" + item.get("materialCode") + "]本次领料" + qty
                             + "超过可用库存" + available);
@@ -2897,6 +2914,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
         if (bom == null) {
             throw new BusinessException("工单产品[" + prodOrder.getProductCode() + "]无已审批的当前BOM，无法领料");
         }
+        java.util.Map<Long, BigDecimal> ownReservations = ownManufacturingReservations(workOrderId);
 
         String outboundNo = redisSequenceService.generateBusinessNumberByType("outbound_pick", "PICK", "yyMMdd", 3);
         InventoryOutboundOrder order = new InventoryOutboundOrder();
@@ -2927,7 +2945,7 @@ public class InventoryOutboundServiceImpl extends ServiceImpl<InventoryOutboundO
             if (quantity.signum() <= 0) throw new BusinessException("领料数量必须大于0");
             com.jjx.inventory.domain.InventoryMaterial material = materialMapper.selectById(materialId);
             if (material == null) throw new BusinessException("物料不存在: " + materialId);
-            BigDecimal available = fifoAvailable(materialId);
+            BigDecimal available = fifoAvailable(materialId, workOrderId, ownReservations);
             if (quantity.compareTo(available) > 0) {
                 throw new BusinessException("物料[" + material.getMaterialCode() + "]领料数量超过可用库存");
             }
