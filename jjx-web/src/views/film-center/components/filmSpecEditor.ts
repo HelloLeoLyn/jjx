@@ -14,7 +14,12 @@ export interface FilmSpecProductCandidate {
 export const ARCHIVED_PRODUCT_MESSAGE = '该产品已建立菲林规范，不能重复建档'
 
 /** imageRevision 只用于换 key 重挂载图片操作组件，跟随页面既有写法存在行对象上。 */
-export type FilmStyleEditorRow = FilmDraftStyle & { imageRevision?: number }
+export type FilmStyleEditorRow = FilmDraftStyle & {
+  imageRevision?: number
+  /** 手动共版组：仅已保存色版行由后端返回；系统不比较图案、颜色或状态。 */
+  coPlateGroupId?: number | null
+  coPlateLabel?: string
+}
 
 /** 编辑菲林规范的行，比新建行多出版本色版号和原图地址（用于判断图案是否变化）。 */
 export type FilmEditStyleRow = FilmStyleEditorRow & { styleNo?: string; originalImage?: string }
@@ -33,6 +38,8 @@ export function copyFilmStyleRow(row: FilmStyleEditorRow, key: number): FilmEdit
     key,
     name: `${row.name || '色版'}副本`,
     imageRevision: undefined,
+    coPlateGroupId: undefined,
+    coPlateLabel: undefined,
     inkHistory: row.inkHistory ? [...row.inkHistory] : undefined,
   }
 }

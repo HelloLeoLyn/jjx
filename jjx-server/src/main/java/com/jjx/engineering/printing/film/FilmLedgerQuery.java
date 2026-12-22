@@ -1,12 +1,15 @@
 package com.jjx.engineering.printing.film;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 产品菲林台账读模型（任务码 dev-20261208-130）：只读，不写业务表。
@@ -16,6 +19,8 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class FilmLedgerQuery {
     private final JdbcTemplate jdbc;
+    @Autowired(required = false)
+    private FilmStyleCoPlateQuery coPlateQuery;
 
     Map<String, Object> product(long productId) {
         var rows = jdbc.queryForList("""
@@ -99,60 +104,114 @@ public class FilmLedgerQuery {
             """, productId);
     }
 
-    /** 可用底片：按样式统计 status=AVAILABLE 的实体片，单样式多片去重。 */
-    Map<Long, Integer> availableCopyCounts(List<Long> styleIds) {
-        if (styleIds == null || styleIds.isEmpty()) return Map.of();
-        Map<Long, Integer> result = new LinkedHashMap<>();
-        var rows = jdbc.queryForList("""
-            SELECT cs.style_id AS styleId, COUNT(DISTINCT c.copy_id) AS count
-              FROM film_copy_style cs
-              JOIN film_copy c ON c.copy_id=cs.copy_id
-             WHERE cs.style_id IN (""" + FilmQuery.marks(styleIds.size()) + ")"
-                + " AND c.status='AVAILABLE' GROUP BY cs.style_id", styleIds.toArray());
-        for (var row : rows)
-            result.put(((Number) row.get("styleId")).longValue(), ((Number) row.get("count")).intValue());
+    /** 共版组内的资源对每个成员都可查；系统只按操作员保存的关系展开，不比较图案、颜色或状态。 */
+    private Map<Long, Set<Long>> styleGroups(List<Long> styleIds) {
+        Map<Long, Set<Long>> groups = new LinkedHashMap<>();
+        if (styleIds == null || styleIds.isEmpty()) return groups;
+        if (coPlateQuery == null) {
+            for (Long id : styleIds) if (id != null) groups.put(id, new LinkedHashSet<>(Set.of(id)));
+            return groups;
+        }
+        Map<Long, Set<Long>> queried = coPlateQuery.members(styleIds);
+        for (Long id : styleIds) {
+            if (id == null) continue;
+            groups.put(id, queried.getOrDefault(id, new LinkedHashSet<>(Set.of(id))));
+        }
+        return groups;
+    }
+
+    private Set<Long> expandedGroups(List<Long> styleIds) {
+        Set<Long> result = new LinkedHashSet<>();
+        for (Set<Long> members : styleGroups(styleIds).values()) result.addAll(members);
         return result;
     }
 
-    /** 可用网版：sources_json 覆盖该样式且 status=RELEASED 的网版，单表 JSON_TABLE 批量统计。 */
+    /** 可用底片：按样式统计 status=AVAILABLE 的实体片，同组共享，单样式多片去重。 */
+    Map<Long, Integer> availableCopyCounts(List<Long> styleIds) {
+        if (styleIds == null || styleIds.isEmpty()) return Map.of();
+        Map<Long, Set<Long>> groups = styleGroups(styleIds);
+        Set<Long> expanded = expandedGroups(styleIds);
+        Map<Long, Set<Long>> copiesByStyle = new LinkedHashMap<>();
+        if (!expanded.isEmpty()) {
+            var rows = jdbc.queryForList("""
+                SELECT cs.style_id AS styleId, c.copy_id AS copyId
+                  FROM film_copy_style cs
+                  JOIN film_copy c ON c.copy_id=cs.copy_id
+                 WHERE cs.style_id IN (""" + FilmQuery.marks(expanded.size()) + ")"
+                    + " AND c.status='AVAILABLE'", expanded.toArray());
+            for (var row : rows) {
+                copiesByStyle.computeIfAbsent(((Number) row.get("styleId")).longValue(), key -> new LinkedHashSet<>())
+                        .add(((Number) row.get("copyId")).longValue());
+            }
+        }
+        Map<Long, Integer> result = new LinkedHashMap<>();
+        for (Long styleId : styleIds) {
+            if (styleId == null) continue;
+            Set<Long> copies = new LinkedHashSet<>();
+            for (Long member : groups.getOrDefault(styleId, Set.of(styleId)))
+                copies.addAll(copiesByStyle.getOrDefault(member, Set.of()));
+            result.put(styleId, copies.size());
+        }
+        return result;
+    }
+
+    /** 可用网版：sources_json 覆盖该样式（或同组样式）且 status=RELEASED 的网版，单表 JSON_TABLE 批量统计。 */
     Map<Long, Integer> availablePlateCounts(List<Long> styleIds) {
         if (styleIds == null || styleIds.isEmpty()) return Map.of();
+        Map<Long, Set<Long>> groups = styleGroups(styleIds);
+        Set<Long> expanded = expandedGroups(styleIds);
+        Map<Long, Set<Long>> platesByStyle = new LinkedHashMap<>();
+        if (!expanded.isEmpty()) {
+            var rows = jdbc.queryForList("""
+                SELECT jt.style_id AS styleId, p.plate_id AS plateId
+                  FROM engineering_screen_plate p
+                  CROSS JOIN JSON_TABLE(p.sources_json, '$[*]' COLUMNS (
+                       NESTED PATH '$.styles[*]' COLUMNS (style_id BIGINT PATH '$.styleId' NULL ON EMPTY))) jt
+                 WHERE p.status='RELEASED' AND p.sources_json IS NOT NULL
+                   AND jt.style_id IN (""" + FilmQuery.marks(expanded.size()) + ")",
+                    expanded.toArray());
+            for (var row : rows) {
+                platesByStyle.computeIfAbsent(((Number) row.get("styleId")).longValue(), key -> new LinkedHashSet<>())
+                        .add(((Number) row.get("plateId")).longValue());
+            }
+        }
         Map<Long, Integer> result = new LinkedHashMap<>();
-        var rows = jdbc.queryForList("""
-            SELECT jt.style_id AS styleId, COUNT(DISTINCT p.plate_id) AS count
-              FROM engineering_screen_plate p
-              CROSS JOIN JSON_TABLE(p.sources_json, '$[*]' COLUMNS (
-                   NESTED PATH '$.styles[*]' COLUMNS (style_id BIGINT PATH '$.styleId' NULL ON EMPTY))) jt
-             WHERE p.status='RELEASED' AND p.sources_json IS NOT NULL
-               AND jt.style_id IN (""" + FilmQuery.marks(styleIds.size()) + ") GROUP BY jt.style_id",
-                styleIds.toArray());
-        for (var row : rows)
-            result.put(((Number) row.get("styleId")).longValue(), ((Number) row.get("count")).intValue());
+        for (Long styleId : styleIds) {
+            if (styleId == null) continue;
+            Set<Long> plates = new LinkedHashSet<>();
+            for (Long member : groups.getOrDefault(styleId, Set.of(styleId)))
+                plates.addAll(platesByStyle.getOrDefault(member, Set.of()));
+            result.put(styleId, plates.size());
+        }
         return result;
     }
 
     /** 产品级可用底片去重总数；不能把逐行数直接相加，否则跨行共用的片会重复。 */
     int availableCopyTotal(List<Long> styleIds) {
         if (styleIds == null || styleIds.isEmpty()) return 0;
+        Set<Long> expanded = expandedGroups(styleIds);
+        if (expanded.isEmpty()) return 0;
         Integer count = jdbc.queryForObject("""
             SELECT COUNT(DISTINCT c.copy_id) FROM film_copy_style cs
               JOIN film_copy c ON c.copy_id=cs.copy_id
-             WHERE cs.style_id IN (""" + FilmQuery.marks(styleIds.size()) + ") AND c.status='AVAILABLE'",
-                Integer.class, styleIds.toArray());
+             WHERE cs.style_id IN (""" + FilmQuery.marks(expanded.size()) + ") AND c.status='AVAILABLE'",
+                Integer.class, expanded.toArray());
         return count == null ? 0 : count;
     }
 
     /** 产品级可用网版去重总数。 */
     int availablePlateTotal(List<Long> styleIds) {
         if (styleIds == null || styleIds.isEmpty()) return 0;
+        Set<Long> expanded = expandedGroups(styleIds);
+        if (expanded.isEmpty()) return 0;
         Integer count = jdbc.queryForObject("""
             SELECT COUNT(DISTINCT p.plate_id)
               FROM engineering_screen_plate p
               CROSS JOIN JSON_TABLE(p.sources_json, '$[*]' COLUMNS (
                    NESTED PATH '$.styles[*]' COLUMNS (style_id BIGINT PATH '$.styleId' NULL ON EMPTY))) jt
              WHERE p.status='RELEASED' AND p.sources_json IS NOT NULL
-               AND jt.style_id IN (""" + FilmQuery.marks(styleIds.size()) + ")",
-                Integer.class, styleIds.toArray());
+               AND jt.style_id IN (""" + FilmQuery.marks(expanded.size()) + ")",
+                Integer.class, expanded.toArray());
         return count == null ? 0 : count;
     }
 }

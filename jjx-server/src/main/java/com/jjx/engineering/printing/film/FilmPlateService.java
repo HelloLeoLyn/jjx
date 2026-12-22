@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.jjx.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.*;
@@ -18,6 +19,8 @@ public class FilmPlateService {
     private final FilmEngineeringRepository repository;
     private final FilmEngineeringService bindings;
     private final ObjectMapper json;
+    @Autowired(required = false)
+    private FilmStyleCoPlateQuery coPlateQuery;
     private void require(boolean ok,String message) {if(!ok)throw new BusinessException(422,message);}
     public boolean isFilmSource(String raw) {
         var sources=bindings.parse(raw);
@@ -367,7 +370,7 @@ public class FilmPlateService {
         Set<Long> available=new HashSet<>();
         for(var copy:query.copies(copyIds))if(Set.of("AVAILABLE","REMAINING").contains(copy.get("status")))available.add(number(copy.get("copyId")));
         Set<Long> covered=new HashSet<>();for(var link:links)if(available.contains(number(link.get("copyId"))))covered.add(number(link.get("styleId")));
-        return covered;
+        return expandStyles(covered);
     }
     @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void lockAvailableCopies(JsonNode snapshot) {
@@ -386,7 +389,13 @@ public class FilmPlateService {
         }
     }
     public Set<Long> styleIds(JsonNode snapshot) {
-        Set<Long> ids=new LinkedHashSet<>();for(var style:snapshot.path("styles"))ids.add(style.path("styleId").asLong());return ids;
+        Set<Long> ids=new LinkedHashSet<>();for(var style:snapshot.path("styles"))ids.add(style.path("styleId").asLong());return expandStyles(ids);
+    }
+    /** 共版组内样式视为同一可用资源集合；无共版时原样返回。 */
+    private Set<Long> expandStyles(Set<Long> ids) {
+        if(coPlateQuery==null||ids.isEmpty())return ids;
+        Set<Long> expanded=coPlateQuery.expand(ids);
+        return expanded.isEmpty()?ids:expanded;
     }
     public Set<Long> sourceStyleIds(String raw) {
         Set<Long> ids=new LinkedHashSet<>();var sources=bindings.parse(raw);

@@ -26,6 +26,7 @@ public class FilmController {
     private final FilmProductArchiveService productArchiveService;
     private final FilmStyleAppendService styleAppendService;
     private final FilmLedgerService ledgerService;
+    private final FilmStyleCoPlateService styleCoPlateService;
     private final StyleDisableImpactService disableImpactService;
     private final ObjectMapper objectMapper;
 
@@ -104,6 +105,14 @@ public class FilmController {
     @SaCheckPermission("engineering:film:edit")
     public Result<Map<String, Object>> activateStyle(@PathVariable long styleId,@RequestBody FilmCommands.Activate input) {
         return Result.success(service.activateStyle(styleId,input));
+    }
+
+    /** 手工共版：选择已有色版建立/修改共版关系，传空解除；不做图案、颜色、产品或状态校验。 */
+    @PutMapping("/styles/{styleId}/co-plate")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<Map<String, Object>> coPlate(@PathVariable long styleId,
+                                               @RequestBody FilmCommands.CoPlate command) {
+        return Result.success(styleCoPlateService.set(styleId, command));
     }
 
     @PostMapping("/styles/{styleId}/disable")

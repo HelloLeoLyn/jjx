@@ -13,6 +13,9 @@ public final class FilmCommands {
     /** 作废色版行（任务码 dev-20261208-122）：终态不可逆，原因与操作人写入维护履历。 */
     public record VoidStyle(Integer expectedRevision,String reason) {}
 
+    /** 手工共版（任务码 dev-20261222-010）：targetStyleId 为空表示解除本行共版；单条色版行一个共版组。 */
+    public record CoPlate(Long targetStyleId) {}
+
     /** 新建样式：给了 styleId 复用已有，否则按字段新建（编号由后端生成）。 */
     public record StyleInput(Long styleId, String name, String colorNo, String inkNo,
                              String printSide, String finish, Integer mesh,

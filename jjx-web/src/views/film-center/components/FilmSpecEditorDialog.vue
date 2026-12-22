@@ -66,6 +66,7 @@
           @crop="emit('crop', $event)"
           @remove-image="emit('remove-image', $event)"
           @color-change="emit('color-change', $event)"
+          @co-plate="openCoPlate"
         />
         <div class="create-add-row">
           <el-button size="large" :disabled="disabled" @click="emit('add')">+ 加一行</el-button>
@@ -80,6 +81,15 @@
       :selected-ids="selectedStyleIds"
       :product-id="pickerProductId"
       @pick="emit('pick', $event)"
+    />
+    <FilmStylePickerDialog
+      v-model="coPlateVisible"
+      :selected-ids="coPlateSelectedIds"
+      purpose="co-plate"
+      single
+      :clearable="Boolean(coPlateRow?.coPlateGroupId)"
+      @pick="saveCoPlate"
+      @clear="clearCoPlate"
     />
     <FilmBatchImagesDialog
       v-model="batchVisibleProxy"
@@ -102,13 +112,15 @@
 
 <script setup lang="ts">
 import './filmFormControls.css'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import FilmImageUpload from './FilmImageUpload.vue'
 import FilmStyleRowsEditor from './FilmStyleRowsEditor.vue'
 import FilmStylePickerDialog from './FilmStylePickerDialog.vue'
 import FilmBatchImagesDialog from './FilmBatchImagesDialog.vue'
 import FilmImageCropDialog from './FilmImageCropDialog.vue'
+import { filmModelApi } from '@/api/product/film'
 import type { FilmStyleLibraryRow } from '@/api/product/film'
 import type { FilmBatchImage } from '../mock'
 import type { FilmCropResult } from './filmImageCrop'
@@ -201,6 +213,49 @@ function onProductChange(value: string) {
 
 function onDesignImage(value: string) {
   emit('update:designImage', value)
+}
+
+/* 手工共版：选择已有色版后立即保存；系统不校验图案、颜色、产品或版本，操作员自行判断。 */
+const coPlateVisible = ref(false)
+const coPlateRow = ref<FilmStyleEditorRow | null>(null)
+const coPlateSelectedIds = computed(() => {
+  const id = coPlateRow.value?.styleId
+  return id ? [Number(id)] : []
+})
+function openCoPlate(row: FilmStyleEditorRow) {
+  if (props.disabled || !row.styleId) return
+  coPlateRow.value = row
+  coPlateVisible.value = true
+}
+async function saveCoPlate(picked: FilmStyleLibraryRow[]) {
+  const row = coPlateRow.value
+  const target = picked[0]
+  if (!row?.styleId || !target) return
+  try {
+    const result: any = await filmModelApi.setCoPlate(Number(row.styleId), Number(target.styleId))
+    applyCoPlateResult(row, result?.data)
+    ElMessage.success('共版关系已保存')
+  } catch (error: any) {
+    errorMessage(error, '共版关系保存失败')
+  }
+}
+async function clearCoPlate() {
+  const row = coPlateRow.value
+  if (!row?.styleId) return
+  try {
+    const result: any = await filmModelApi.setCoPlate(Number(row.styleId), null)
+    applyCoPlateResult(row, result?.data)
+    ElMessage.success('已解除共版')
+  } catch (error: any) {
+    errorMessage(error, '解除共版失败')
+  }
+}
+function applyCoPlateResult(row: FilmStyleEditorRow, data: any) {
+  row.coPlateGroupId = data?.coPlateGroupId ?? null
+  row.coPlateLabel = data?.coPlateLabel || ''
+}
+function errorMessage(error: any, fallback: string) {
+  ElMessage.error(error?.response?.data?.message || error?.message || fallback)
 }
 </script>
 

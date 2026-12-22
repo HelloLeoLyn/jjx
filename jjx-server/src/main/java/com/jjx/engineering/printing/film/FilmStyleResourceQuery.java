@@ -2,6 +2,7 @@ package com.jjx.engineering.printing.film;
 
 import com.jjx.common.exception.BusinessException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,6 +19,8 @@ import java.util.*;
 public class FilmStyleResourceQuery {
     private final JdbcTemplate jdbc;
     private final FilmLedgerQuery ledger;
+    @Autowired(required = false)
+    private FilmStyleCoPlateQuery coPlateQuery;
 
     public enum Kind { COPY, PLATE }
     public record Page(List<Map<String, Object>> records, long total, int availableCount, int pageNum, int pageSize) {}
@@ -32,11 +35,16 @@ public class FilmStyleResourceQuery {
     }
 
     private Page copies(long styleId, int page, int size) {
-        String from = " FROM film_copy_style cs JOIN film_copy c ON c.copy_id=cs.copy_id WHERE cs.style_id=?";
-        long total = jdbc.queryForObject("SELECT COUNT(*)" + from, Long.class, styleId);
+        List<Long> ids = styleGroup(styleId);
+        String from = " FROM film_copy_style cs JOIN film_copy c ON c.copy_id=cs.copy_id WHERE cs.style_id IN ("
+                + FilmQuery.marks(ids.size()) + ")";
+        long total = jdbc.queryForObject("SELECT COUNT(DISTINCT c.copy_id)" + from, Long.class, ids.toArray());
+        List<Object> args = new ArrayList<>(ids);
+        args.add(size);
+        args.add((page - 1) * size);
         var rows = jdbc.queryForList("SELECT c.copy_id AS id,c.copy_no AS no,c.status,c.location,"
                 + "c.location_id AS locationId,c.slot_no AS slotNo" + from
-                + " ORDER BY c.copy_id DESC LIMIT ? OFFSET ?", styleId, size, (page - 1) * size);
+                + " ORDER BY c.copy_id DESC LIMIT ? OFFSET ?", args.toArray());
         attachLocations(rows);
         int available = ledger.availableCopyCounts(List.of(styleId)).getOrDefault(styleId, 0);
         return new Page(rows, total, available, page, size);
@@ -61,14 +69,25 @@ public class FilmStyleResourceQuery {
     }
 
     private Page plates(long styleId, int page, int size) {
-        // 与台账 JSON_TABLE 的 BIGINT 身份口径一致，精确匹配；多处覆盖仍只返回一行。
+        // 与台账 JSON_TABLE 的 BIGINT 身份口径一致，精确匹配；共版组内样式也纳入同一资源集合。
+        List<Long> ids = styleGroup(styleId);
         String from = " FROM engineering_screen_plate p CROSS JOIN JSON_TABLE(p.sources_json,'$[*]'"
                 + " COLUMNS(NESTED PATH '$.styles[*]' COLUMNS(style_id BIGINT PATH '$.styleId' NULL ON EMPTY))) covered"
-                + " WHERE p.sources_json IS NOT NULL AND covered.style_id=?";
-        long total = jdbc.queryForObject("SELECT COUNT(DISTINCT p.plate_id)" + from, Long.class, styleId);
+                + " WHERE p.sources_json IS NOT NULL AND covered.style_id IN (" + FilmQuery.marks(ids.size()) + ")";
+        long total = jdbc.queryForObject("SELECT COUNT(DISTINCT p.plate_id)" + from, Long.class, ids.toArray());
+        List<Object> args = new ArrayList<>(ids);
+        args.add(size);
+        args.add((page - 1) * size);
         var rows = jdbc.queryForList("SELECT DISTINCT p.plate_id AS id,p.plate_no AS no,p.status,p.position" + from
-                + " ORDER BY p.plate_id DESC LIMIT ? OFFSET ?", styleId, size, (page - 1) * size);
+                + " ORDER BY p.plate_id DESC LIMIT ? OFFSET ?", args.toArray());
         int available = ledger.availablePlateCounts(List.of(styleId)).getOrDefault(styleId, 0);
         return new Page(rows, total, available, page, size);
+    }
+
+    /** 共版组内的底片/网版都算本行可用；无共版时仍是本行。 */
+    private List<Long> styleGroup(long styleId) {
+        if (coPlateQuery == null) return List.of(styleId);
+        Set<Long> members = coPlateQuery.expand(List.of(styleId));
+        return members.isEmpty() ? List.of(styleId) : new ArrayList<>(members);
     }
 }

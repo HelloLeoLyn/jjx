@@ -2,13 +2,16 @@
   <AppDialog
     class="film-input-dialog"
     v-model="visible"
-    :title="purpose === 'route' ? (single ? '关联产品色版' : '从产品色版添加') : '从色版库挑选'"
+    :title="purpose === 'route' ? (single ? '关联产品色版' : '从产品色版添加') : purpose === 'co-plate' ? '选择已有色版共版' : '从色版库挑选'"
     width="min(1100px, 96vw)"
     append-to-body
     destroy-on-close
   >
     <p v-if="purpose === 'route'" class="hint">
       仅选本产品启用且有生效版本的色版；选择时展示当前生效版本，提交审核时冻结版本。
+    </p>
+    <p v-else-if="purpose === 'co-plate'" class="hint">
+      按色版号、名称、色号或产品搜索；可选任意已有色版。系统不校验图案、颜色、产品、版本或状态，由操作员自行判断是否共用。
     </p>
     <p v-else class="hint">
       按色版号、名称、色号或产品搜索；可选机种（产品）过滤，清空机种恢复跨产品查询。加入后只复制主数据与图案到当前产品，来源色版不受影响，已加入的不能重复挑选。
@@ -59,7 +62,7 @@
         ></template>
       </el-table-column>
       <el-table-column v-else type="selection" width="60" :selectable="canPick" />
-      <el-table-column v-if="purpose === 'route'" label="预览" width="76" align="center"
+      <el-table-column v-if="purpose === 'route' || purpose === 'co-plate'" label="预览" width="76" align="center"
         ><template #default="{ row }"
           ><FilmStylePreview :style-id="row.styleId" :image-file-id="row.imageFileId" /></template
       ></el-table-column>
@@ -103,7 +106,7 @@
           }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column :label="purpose === 'route' ? '提示' : '已在表格'" min-width="130">
+      <el-table-column :label="purpose === 'route' ? '提示' : purpose === 'co-plate' ? '提示' : '已在表格'" min-width="130">
         <template #default="{ row }">{{ pickReason(row) || '—' }}</template>
       </el-table-column>
     </el-table>
@@ -120,6 +123,7 @@
     <template #footer>
       <span class="pick-count">已选 {{ selection.length }} 行</span>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
+      <el-button v-if="purpose === 'co-plate'" :disabled="!clearable" @click="clearCoPlate">解除共版</el-button>
       <el-button @click="visible = false">取消</el-button>
       <el-button type="primary" :disabled="!selection.length" @click="confirm">{{
         single ? '确认关联' : '加入表格'
@@ -149,14 +153,16 @@ const props = withDefaults(
     modelValue: boolean
     selectedIds: number[]
     productId?: number | null
-    purpose?: 'copy' | 'route'
+    purpose?: 'copy' | 'route' | 'co-plate'
     single?: boolean
+    clearable?: boolean
   }>(),
-  { purpose: 'copy', single: false }
+  { purpose: 'copy', single: false, clearable: false }
 )
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   pick: [rows: FilmStyleLibraryRow[]]
+  clear: []
 }>()
 const visible = computed({
   get: () => props.modelValue,
@@ -177,6 +183,9 @@ let requestSeq = 0
 
 /** 停用、作废与已加入的行不能勾选；草稿与启用可挑。 */
 function pickReason(row: FilmStyleLibraryRow) {
+  if (props.purpose === 'co-plate') {
+    return props.selectedIds.includes(Number(row.styleId)) ? '本色版' : ''
+  }
   if (selected.value.has(row.styleId)) return '已加入'
   if (props.purpose !== 'route')
     return isFilmStyleBindable(row.status) ? '' : statusEnum.getLabel(row.status)
@@ -185,6 +194,7 @@ function pickReason(row: FilmStyleLibraryRow) {
   return ''
 }
 function canPick(row: FilmStyleLibraryRow) {
+  if (props.purpose === 'co-plate') return !props.selectedIds.includes(Number(row.styleId))
   return !pickReason(row)
 }
 function changeState(row: FilmStyleLibraryRow) {
@@ -284,6 +294,10 @@ function confirm() {
   const picked = selection.value.filter(canPick)
   if (!picked.length) return
   emit('pick', picked)
+  visible.value = false
+}
+function clearCoPlate() {
+  emit('clear')
   visible.value = false
 }
 /** 只在用户输入时防抖，程序复位关键字（打开弹窗）不会触发第二次请求。 */

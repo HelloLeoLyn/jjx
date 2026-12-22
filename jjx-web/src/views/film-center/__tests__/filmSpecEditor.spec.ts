@@ -28,6 +28,7 @@ const api = vi.hoisted(() => ({
   styleLibrary: vi.fn(),
   loadStyleImage: vi.fn(),
   inkHistory: vi.fn(),
+  setCoPlate: vi.fn(),
 }))
 vi.mock('@/api/product', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/product')>()),
@@ -49,6 +50,7 @@ vi.mock('@/api/product/film', async (importOriginal) => {
       styleLibrary: api.styleLibrary,
       archivedProductIds: api.archivedProductIds,
       inkHistory: api.inkHistory,
+      setCoPlate: api.setCoPlate,
     },
     filmVersionApi: {
       ...actual.filmVersionApi,
@@ -115,6 +117,11 @@ beforeEach(() => {
   api.styleLibrary.mockReset().mockResolvedValue({ data: { records: LIBRARY, total: 1, pageNum: 1, pageSize: 10 } })
   api.loadStyleImage.mockReset().mockResolvedValue(PATTERN)
   api.inkHistory.mockReset().mockResolvedValue({ data: [] })
+  api.setCoPlate.mockReset().mockImplementation(async (styleId: number, targetStyleId: number | null) => ({
+    data: targetStyleId == null
+      ? { styleId, coPlateGroupId: null, coPlateLabel: null }
+      : { styleId, coPlateGroupId: 4, coPlateLabel: 'ST-2612-0004' },
+  }))
 })
 
 async function page() {
@@ -230,6 +237,46 @@ describe('新建 / 编辑菲林规范共用编辑器', () => {
       printOptions: '{"direction":"反印","tags":["打底","遮光"]}',
       finish: '套位注意',
     })
+    wrapper.unmount()
+  })
+
+  it('编辑菲林规范可手动选择已有色版共版并解除，共版不校验图案/颜色', async () => {
+    const { wrapper, state } = await page()
+    await state.openEditSpec()
+    await flushPromises()
+    const editDialog = wrapper.find('[aria-label="编辑菲林规范"]')
+    const rowsEditor = editDialog.findComponent({ name: 'FilmStyleRowsEditor' })
+    expect(rowsEditor.props('rows')[0].styleId).toBe('1')
+    const coPlateButton = editDialog.findAll('button')
+      .find((item: any) => item.text() === '共版' && item.attributes('disabled') === undefined)!
+    await coPlateButton.trigger('click')
+    await flushPromises()
+    expect(rowsEditor.emitted('co-plate')).toBeTruthy()
+    const picker = wrapper.findAllComponents(FilmStylePickerDialog)
+      .find((item: any) => item.props('purpose') === 'co-plate')
+    expect(picker).toBeTruthy()
+    expect(picker!.props('modelValue')).toBe(true)
+    expect(api.styleLibrary).toHaveBeenLastCalledWith(expect.not.objectContaining({ productId: expect.anything() }))
+    const pickerState = (picker!.vm as any).$.setupState
+    pickerState.onSelection([pickerState.rows[0]])
+    pickerState.confirm()
+    await flushPromises()
+    expect(api.setCoPlate).toHaveBeenCalledWith(1, 4)
+    expect(state.editForm.rows[0].coPlateGroupId).toBe(4)
+    expect(state.editForm.rows[0].coPlateLabel).toBe('ST-2612-0004')
+
+    await editDialog.findAll('button')
+      .find((item: any) => item.text() === '共版' && item.attributes('disabled') === undefined)!
+      .trigger('click')
+    await flushPromises()
+    const reopened = wrapper.findAllComponents(FilmStylePickerDialog)
+      .find((item: any) => item.props('purpose') === 'co-plate')
+    expect(reopened!.props('clearable')).toBe(true)
+    const reopenedState = (reopened!.vm as any).$.setupState
+    reopenedState.clearCoPlate()
+    await flushPromises()
+    expect(api.setCoPlate).toHaveBeenLastCalledWith(1, null)
+    expect(state.editForm.rows[0].coPlateGroupId).toBeNull()
     wrapper.unmount()
   })
 

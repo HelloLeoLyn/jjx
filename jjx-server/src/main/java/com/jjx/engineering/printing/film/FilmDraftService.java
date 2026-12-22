@@ -8,6 +8,7 @@ import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.system.service.ISysAttachmentService;
 import com.jjx.system.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,6 +41,8 @@ public class FilmDraftService {
     private final ISysAttachmentService attachments;
     private final RedisSequenceService numbers;
     private final FilmAffectedRouteQuery affectedRoutes;
+    @Autowired(required = false)
+    private FilmStyleCoPlateQuery coPlateQuery;
 
     /** 打开编辑：已有草稿直接返回，否则按最新发布版复制一份 DRAFT（版本号先占下一位，放弃即删除）。 */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
@@ -410,9 +413,32 @@ public class FilmDraftService {
         data.put("filmName", content.path("sourceFilm").path("filmName").asText(null));
         data.put("designFileId", content.path("sourceFilm").path("designFileId").isNumber()
                 ? content.path("sourceFilm").path("designFileId").asLong() : null);
-        data.put("styles", content.path("styles"));
+        data.put("styles", stylesWithCoPlate(content.path("styles")));
         data.put("styleCount", content.path("styles").size());
         return data;
+    }
+
+    /** 草稿样式来自版本快照；共版是独立维护的手动关系，读取时按当前 style 表补上，不改历史快照。 */
+    private JsonNode stylesWithCoPlate(JsonNode styles) {
+        if (coPlateQuery == null || !styles.isArray()) return styles;
+        List<Long> ids = new ArrayList<>();
+        for (JsonNode style : styles) {
+            long styleId = style.path("styleId").asLong(0);
+            if (styleId > 0) ids.add(styleId);
+        }
+        if (ids.isEmpty()) return styles;
+        Map<Long, FilmStyleCoPlateQuery.Group> groups = coPlateQuery.groups(ids);
+        for (JsonNode style : styles) {
+            if (!style.isObject()) continue;
+            ObjectNode row = (ObjectNode) style;
+            long styleId = row.path("styleId").asLong(0);
+            FilmStyleCoPlateQuery.Group group = groups.get(styleId);
+            if (group != null && group.groupId() != null) {
+                row.put("coPlateGroupId", group.groupId());
+                row.put("coPlateLabel", group.label());
+            }
+        }
+        return styles;
     }
 
     private FilmVersionModels.Master lockMaster(long productId) {

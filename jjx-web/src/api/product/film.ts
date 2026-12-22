@@ -195,10 +195,20 @@ export interface FilmStyleResourcePage {
   pageSize: number
 }
 
+export interface FilmStyleCoPlateResult {
+  styleId: number
+  coPlateGroupId: number | null
+  coPlateLabel?: string | null
+  memberStyleIds?: number[]
+}
+
 /** 菲林档案、样式与实体底片 API。 */
 export const filmModelApi = {
   styleResources: (styleId: number, kind: 'COPY' | 'PLATE', pageNum = 1, pageSize = 10) =>
     request.get<R<FilmStyleResourcePage>>(`/engineering/printing/styles/${styleId}/resources`, { params: { kind, pageNum, pageSize } }),
+  /** 手工共版：选择已有色版；targetStyleId=null 解除。 */
+  setCoPlate: (styleId: number, targetStyleId: number | null) =>
+    request.put<R<FilmStyleCoPlateResult>>(`/engineering/printing/styles/${styleId}/co-plate`, { targetStyleId }),
   filmPlates: (params: { filmId: number; filmStyleJson: string; requirements?: string }) => request.get('/engineering/printing/film-plates', { params }),
   /** 色号历史油墨：精确匹配，最多 5 条；无记录返回空数组。 */
   inkHistory: (colorNo: string) => request.get<R<FilmInkHistoryItem[]>>('/engineering/printing/film-ink-history', { params: { colorNo } }),

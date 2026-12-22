@@ -97,3 +97,29 @@ it('路线资格查询失败不放行选择，原菲林复制入口仍使用原�
   expect(w.text()).toContain('路线色版查询失败')
   expect((w.vm as any).$.setupState.rows).toHaveLength(0)
 })
+it('手动共版不校验图案、颜色或状态，只排除本色版并支持解除', async () => {
+  api.library.mockResolvedValue({ data: { records: rows, total: 4 } })
+  const w = mount(Picker, {
+    props: { modelValue: false, selectedIds: [3], purpose: 'co-plate', single: true, clearable: true },
+    global: {
+      stubs: { AppDialog: slot, ProductPicker: true, FilmStylePreview: true },
+      directives: { loading: {} },
+    },
+  })
+  wrappers.push(w)
+  await w.setProps({ modelValue: true })
+  await flushPromises()
+  const state = (w.vm as any).$.setupState
+  expect(api.library).toHaveBeenCalledWith(expect.objectContaining({ pageNum: 1, pageSize: 10 }))
+  expect(api.library).toHaveBeenCalledWith(expect.not.objectContaining({ productId: expect.anything() }))
+  expect(w.text()).toContain('系统不校验图案、颜色、产品、版本或状态')
+  expect(state.canPick(state.rows[0])).toBe(true)
+  expect(state.canPick(state.rows[1])).toBe(true)
+  expect(state.canPick(state.rows[2])).toBe(false)
+  expect(state.canPick(state.rows[3])).toBe(true)
+  state.onSelection([state.rows[1]])
+  state.confirm()
+  expect(w.emitted('pick')![0][0][0].styleId).toBe(2)
+  state.clearCoPlate()
+  expect(w.emitted('clear')).toHaveLength(1)
+})

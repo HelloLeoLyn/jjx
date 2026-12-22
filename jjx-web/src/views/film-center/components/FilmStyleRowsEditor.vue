@@ -94,6 +94,15 @@
         <template v-if="showActions">
           <el-button
             link
+            :type="row.coPlateGroupId ? 'success' : 'primary'"
+            size="small"
+            :disabled="disabled || !row.styleId"
+            :title="coPlateTitle(row)"
+            @click="emit('co-plate', row)"
+            >共版</el-button
+          >
+          <el-button
+            link
             type="primary"
             size="small"
             :disabled="disabled"
@@ -161,6 +170,7 @@ const emit = defineEmits<{
   'remove-image': [row: FilmStyleEditorRow]
   crop: [row: FilmStyleEditorRow]
   'color-change': [row: FilmStyleEditorRow]
+  'co-plate': [row: FilmStyleEditorRow]
 }>()
 
 const previewImage = ref('')
@@ -186,6 +196,11 @@ function printSummary(row: FilmStyleEditorRow): string {
   const method = printMethodText(row.printMethod)
   const requirements = readPrintRequirements(row.printOptions, row.printMethod)
   return [method, requirements.tags.join('、')].filter(Boolean).join(' · ') || '设置'
+}
+
+function coPlateTitle(row: FilmStyleEditorRow): string {
+  if (!row.styleId) return '保存草稿后再设置共版'
+  return row.coPlateLabel ? `共版：${row.coPlateLabel}` : '选择已有色版共版'
 }
 
 function openPrintDescription(row: FilmStyleEditorRow) {

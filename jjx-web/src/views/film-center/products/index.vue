@@ -937,6 +937,8 @@ function editRowFromDraft(style: any): EditRow {
     mesh: Number(style.mesh) || 0,
     image,
     originalImage: image,
+    coPlateGroupId: style.coPlateGroupId ?? null,
+    coPlateLabel: style.coPlateLabel || '',
   }
 }
 
