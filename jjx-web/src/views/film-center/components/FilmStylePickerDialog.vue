@@ -27,6 +27,17 @@
     <p v-if="purpose === 'co-plate' && coPlateNos.length" class="current-co-plate">
       当前共版：{{ coPlateNos.join('、') }}
     </p>
+    <div v-if="purpose === 'co-plate' && localRows.length" class="local-co-plate">
+      <span class="muted">本弹窗其他色版行</span>
+      <el-button
+        v-for="row in localRows"
+        :key="row.key"
+        size="small"
+        plain
+        @click="pickLocal(row)"
+        >{{ row.label }}</el-button
+      >
+    </div>
     <el-form size="large" inline @submit.prevent>
       <el-form-item label="关键字">
         <el-input
@@ -177,12 +188,15 @@ const props = withDefaults(
     single?: boolean
     clearable?: boolean
     coPlateNos?: string[]
+    /** 共版可选的本表单其他色版行（含未保存行）；只展示标签，选后由父组件记录待保存目标。 */
+    localRows?: { key: number; label: string }[]
   }>(),
-  { purpose: 'copy', single: false, clearable: false, coPlateNos: () => [] }
+  { purpose: 'copy', single: false, clearable: false, coPlateNos: () => [], localRows: () => [] }
 )
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   pick: [rows: FilmStyleLibraryRow[]]
+  'pick-local': [row: { key: number; label: string }]
   clear: []
 }>()
 const visible = computed({
@@ -325,6 +339,10 @@ function clearCoPlate() {
   emit('clear')
   visible.value = false
 }
+function pickLocal(row: { key: number; label: string }) {
+  emit('pick-local', row)
+  visible.value = false
+}
 /** 只在用户输入时防抖，程序复位关键字（打开弹窗）不会触发第二次请求。 */
 function scheduleSearch() {
   if (searchTimer) clearTimeout(searchTimer)
@@ -375,6 +393,17 @@ onBeforeUnmount(() => {
   margin: 0 0 12px;
   color: var(--el-color-primary);
   font-weight: 600;
+}
+.local-co-plate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.local-co-plate .muted {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 .library-pagination {
   margin-top: 12px;

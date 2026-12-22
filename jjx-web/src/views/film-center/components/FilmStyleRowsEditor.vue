@@ -96,9 +96,9 @@
         <template v-if="showActions">
           <el-button
             link
-            :type="row.coPlateGroupId ? 'success' : 'primary'"
+            :type="row.coPlateGroupId || hasPendingCoPlate(row) ? 'success' : 'primary'"
             size="small"
-            :disabled="disabled || !row.styleId"
+            :disabled="disabled"
             :title="coPlateTitle(row)"
             @click="emit('co-plate', row)"
             >共版</el-button
@@ -119,6 +119,9 @@
             @click="emit('remove', $index)"
             >删行</el-button
           >
+          <div v-if="hasPendingCoPlate(row)" class="co-plate-summary pending-co-plate">
+            共版：{{ pendingCoPlateLabel(row) }}（保存后生效）
+          </div>
         </template>
       </template>
     </el-table-column>
@@ -201,7 +204,17 @@ function printSummary(row: FilmStyleEditorRow): string {
   return [method, requirements.tags.join('、')].filter(Boolean).join(' · ') || '设置'
 }
 
+function hasPendingCoPlate(row: FilmStyleEditorRow): boolean {
+  return row.coPlateTargetStyleId != null || row.coPlateTargetRowKey != null
+}
+
+function pendingCoPlateLabel(row: FilmStyleEditorRow): string {
+  if (row.coPlateTargetLabel) return row.coPlateTargetLabel
+  return row.coPlateTargetStyleId != null ? '已选色版' : '本弹窗色版行'
+}
+
 function coPlateSummary(row: FilmStyleEditorRow): string {
+  if (hasPendingCoPlate(row)) return pendingCoPlateLabel(row)
   if (!row.coPlateGroupId) return ''
   const label = String(row.coPlateLabel || '').trim()
   if (!label) return '已设置'
@@ -214,9 +227,9 @@ function coPlateSummary(row: FilmStyleEditorRow): string {
 }
 
 function coPlateTitle(row: FilmStyleEditorRow): string {
-  if (!row.styleId) return '保存草稿后再设置共版'
   const summary = coPlateSummary(row)
-  return summary ? `共版：${summary}` : '选择已有色版共版'
+  if (summary) return hasPendingCoPlate(row) ? `共版：${summary}（保存后生效）` : `共版：${summary}`
+  return row.styleId ? '选择已有色版共版' : '选择已有色版或本弹窗其他色版行共版'
 }
 
 function openPrintDescription(row: FilmStyleEditorRow) {
@@ -264,6 +277,9 @@ function applyPrintDescription(value: { printMethod: string; printOptions: strin
   line-height: 18px;
   margin-bottom: 2px;
   word-break: break-word;
+}
+.pending-co-plate {
+  margin: 2px 0 0;
 }
 .ink-history-current {
   display: inline-block;

@@ -21,6 +21,13 @@ export type FilmStyleEditorRow = FilmDraftStyle & {
   /** 手动共版组：仅已保存色版行由后端返回；系统不比较图案、颜色或状态。 */
   coPlateGroupId?: number | null
   coPlateLabel?: string
+  /**
+   * 未保存的待定共版（任务码 dev-20261222-022）：目标可为已有色版（styleId）或本表单另一行（rowKey），
+   * 保存/建档/定版时随行提交，由后端在建出色版行后写入共版组。
+   */
+  coPlateTargetStyleId?: number
+  coPlateTargetRowKey?: number
+  coPlateTargetLabel?: string
 }
 
 /** 编辑菲林规范的行，比新建行多出版本色版号和原图地址（用于判断图案是否变化）。 */
@@ -42,6 +49,9 @@ export function copyFilmStyleRow(row: FilmStyleEditorRow, key: number): FilmEdit
     imageRevision: undefined,
     coPlateGroupId: undefined,
     coPlateLabel: undefined,
+    coPlateTargetStyleId: undefined,
+    coPlateTargetRowKey: undefined,
+    coPlateTargetLabel: undefined,
     inkHistory: row.inkHistory ? [...row.inkHistory] : undefined,
   }
 }
@@ -80,8 +90,35 @@ export function validateFilmStyleRows(rows: FilmStyleEditorRow[], mode: FilmSpec
     if (mode === 'create' ? !row.image : !row.styleId && !row.image) {
       return `第 ${index + 1} 行请上传色版图案`
     }
+    if (row.coPlateTargetRowKey != null && !active.some((item) => item.key === row.coPlateTargetRowKey && item.key !== row.key)) {
+      return `第 ${index + 1} 行共版目标色版行已删除，请重新选择`
+    }
+    if (row.coPlateTargetStyleId != null && row.styleId != null && Number(row.styleId) === row.coPlateTargetStyleId) {
+      return `第 ${index + 1} 行不能与本条色版自己共版`
+    }
   }
   return ''
+}
+
+/** 待定共版目标转成后端字段：本表单行按提交行下标，已有色版按 styleId。 */
+export function filmCoPlatePayload(
+  row: FilmStyleEditorRow,
+  index: number,
+  rows: FilmStyleEditorRow[]
+): { coPlateStyleId?: number; coPlateRowIndex?: number } {
+  if (row.coPlateTargetRowKey != null) {
+    const targetIndex = rows.findIndex((item) => item.key === row.coPlateTargetRowKey)
+    if (targetIndex < 0) throw new Error('共版目标色版行已删除，请重新选择')
+    if (targetIndex === index) throw new Error('不能与本条色版自己共版')
+    return { coPlateRowIndex: targetIndex }
+  }
+  if (row.coPlateTargetStyleId != null) {
+    if (row.styleId != null && Number(row.styleId) === row.coPlateTargetStyleId) {
+      throw new Error('不能与本条色版自己共版')
+    }
+    return { coPlateStyleId: row.coPlateTargetStyleId }
+  }
+  return {}
 }
 
 /** 行主数据到后端提交字段的统一映射；保留既有 printSide / printOptions / finish / mesh 语义。 */

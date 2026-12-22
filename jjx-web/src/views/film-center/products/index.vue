@@ -360,6 +360,7 @@ import {
   ARCHIVED_PRODUCT_MESSAGE,
   activeFilmStyleRows,
   copyFilmStyleRow,
+  filmCoPlatePayload,
   filmStylePayload,
   filmStyleRowFromLibrary,
   newFilmStyleRow,
@@ -882,7 +883,10 @@ async function submitCreate() {
     body.append('command', JSON.stringify({
       productId: candidate.productId,
       filmName: form.filmName.trim() || undefined,
-      styles: rows.map((row) => filmStylePayload(row)),
+      styles: rows.map((row, index) => ({
+        ...filmStylePayload(row),
+        ...filmCoPlatePayload(row, index, rows),
+      })),
     }))
     body.append('design', fileFromDataUrl(form.designImage, 'design.png'))
     const slots: number[] = []
@@ -1033,7 +1037,10 @@ async function persistDraft() {
   body.append('command', JSON.stringify({
     filmName: editForm.filmName.trim() || undefined,
     designFileId: editForm.designFileId,
-    styles: rows.map((row) => filmStylePayload(row, { includeStyleId: true })),
+    styles: rows.map((row, index) => ({
+      ...filmStylePayload(row, { includeStyleId: true }),
+      ...filmCoPlatePayload(row, index, rows),
+    })),
     expectedRevision: editForm.revision,
   }))
   if (editForm.designChanged && editForm.designImage) {

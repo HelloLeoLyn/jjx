@@ -52,6 +52,37 @@ public class FilmStyleCoPlateService {
         return result(styleId);
     }
 
+    /**
+     * 保存时应用待定共版（dev-20261222-022）：本行选择的是已有色版还是同次提交的其他色版行；
+     * 同次提交行下标按提交顺序解析成最终色版ID。目标校验与分组规则沿用 set。
+     */
+    public static Long resolvePendingTarget(int sourceIndex, Long coPlateStyleId, Integer coPlateRowIndex,
+                                            List<Long> styleIds) {
+        if (coPlateStyleId != null && coPlateRowIndex != null)
+            throw new BusinessException(422, "共版目标只能选一种");
+        if (coPlateRowIndex != null) {
+            if (coPlateRowIndex < 0 || coPlateRowIndex >= styleIds.size())
+                throw new BusinessException(422, "共版目标色版行无效，请重新选择");
+            if (coPlateRowIndex == sourceIndex)
+                throw new BusinessException(422, "不能与本条色版自己共版");
+            return styleIds.get(coPlateRowIndex);
+        }
+        if (coPlateStyleId != null) {
+            if (coPlateStyleId <= 0) throw new BusinessException(422, "共版色版ID无效");
+            return coPlateStyleId;
+        }
+        return null;
+    }
+
+    /** 本次提交中带共版目标的色版行逐条写入共版组；与建行同一事务，失败整单回滚。 */
+    @Transactional(rollbackFor = Exception.class)
+    public void applyPending(List<Long> styleIds, List<Long> targets) {
+        for (int index = 0; index < styleIds.size(); index += 1) {
+            Long target = index < targets.size() ? targets.get(index) : null;
+            if (target != null) set(styleIds.get(index), new FilmCommands.CoPlate(target));
+        }
+    }
+
     private Map<String, Object> row(long styleId, boolean lock) {
         var rows = jdbc.queryForList("SELECT style_id AS styleId,co_plate_group_id AS groupId FROM style WHERE style_id=?"
                 + (lock ? " FOR UPDATE" : ""), styleId);

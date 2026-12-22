@@ -43,6 +43,9 @@ public class FilmDraftService {
     private final FilmAffectedRouteQuery affectedRoutes;
     @Autowired(required = false)
     private FilmStyleCoPlateQuery coPlateQuery;
+    /** 保存草稿时把未保存色版行的待定共版一同写入（dev-20261222-022）；可选注入兼容既有测试。 */
+    @Autowired(required = false)
+    private FilmStyleCoPlateService coPlateService;
 
     /** 打开编辑：已有草稿直接返回，否则按最新发布版复制一份 DRAFT（版本号先占下一位，放弃即删除）。 */
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
@@ -97,6 +100,7 @@ public class FilmDraftService {
         ObjectNode next = draftContent.deepCopy();
         next.putArray("styles");
         Set<Long> kept = new LinkedHashSet<>();
+        List<Long> rowStyleIds = new ArrayList<>();
         List<FilmCommands.DraftStyle> rows = command.styles() == null ? List.of() : command.styles();
         check(rows.size() <= 100, "色版行最多 100 行");
         for (int index = 0; index < rows.size(); index += 1) {
@@ -115,6 +119,7 @@ public class FilmDraftService {
                 String styleNo = numbers.generateBusinessNumberByType("PRINT_STYLE", "ST-", "yyMM'-'", 4);
                 long styleId = archiveRepository.createStyle(productId, styleNo, name, colorNo, inkNo,
                         printSide, finish, input.mesh(), user);
+                rowStyleIds.add(styleId);
                 long imageFileId = attachments.uploadAttachment(image, BIZ_STYLE_IMAGE, styleId, null);
                 archiveRepository.link(filmId, styleId, user);
                 snapshots.appendStyleRow(next, styleRow(styleId, styleNo, productId, name, colorNo, inkNo,
@@ -123,6 +128,7 @@ public class FilmDraftService {
                 continue;
             }
             long styleId = input.styleId();
+            rowStyleIds.add(styleId);
             JsonNode base = draftStyles.get(styleId);
             Map<String, Object> orphan = null;
             if (base == null) {
@@ -183,6 +189,7 @@ public class FilmDraftService {
             }
         }
 
+        applyPendingCoPlate(rows, rowStyleIds);
         String filmName = command.filmName() == null ? null : optionalText(command.filmName(), 200, "菲林名称");
         snapshots.header(next, filmName, designFileId);
         check(versionRepository.updateDraft(draft, next.toString(), user) == 1, "草稿已变化，请刷新后重试");
@@ -510,6 +517,22 @@ public class FilmDraftService {
 
     private static Integer number(JsonNode node, String key) {
         return node.path(key).isNumber() ? node.path(key).asInt() : null;
+    }
+
+    /** 保存草稿时应用待定共版：同次提交的新行与已有行都按行下标/色版ID解析目标。 */
+    private void applyPendingCoPlate(List<FilmCommands.DraftStyle> rows, List<Long> styleIds) {
+        List<Long> targets = new ArrayList<>();
+        boolean any = false;
+        for (int index = 0; index < rows.size(); index += 1) {
+            FilmCommands.DraftStyle row = rows.get(index);
+            Long target = FilmStyleCoPlateService.resolvePendingTarget(index, row.coPlateStyleId(),
+                    row.coPlateRowIndex(), styleIds);
+            if (target != null) any = true;
+            targets.add(target);
+        }
+        if (!any) return;
+        if (coPlateService == null) throw new BusinessException(500, "共版服务未就绪，请稍后重试");
+        coPlateService.applyPending(styleIds, targets);
     }
 
     private static String requireUser() {

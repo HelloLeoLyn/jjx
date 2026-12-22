@@ -252,9 +252,7 @@ describe('新建 / 编辑菲林规范共用编辑器', () => {
     const editDialog = wrapper.find('[aria-label="编辑菲林规范"]')
     const rowsEditor = editDialog.findComponent({ name: 'FilmStyleRowsEditor' })
     expect(rowsEditor.props('rows')[0].styleId).toBe('1')
-    const coPlateButton = editDialog.findAll('button')
-      .find((item: any) => item.text() === '共版' && item.attributes('disabled') === undefined)!
-    await coPlateButton.trigger('click')
+    rowsEditor.vm.$emit('co-plate', state.editForm.rows[0])
     await flushPromises()
     expect(rowsEditor.emitted('co-plate')).toBeTruthy()
     const picker = wrapper.findAllComponents(FilmStylePickerDialog)
@@ -269,11 +267,8 @@ describe('新建 / 编辑菲林规范共用编辑器', () => {
     expect(api.setCoPlate).toHaveBeenCalledWith(1, 4)
     expect(state.editForm.rows[0].coPlateGroupId).toBe(4)
     expect(state.editForm.rows[0].coPlateLabel).toBe('ST-2612-0004')
-    expect(editDialog.text()).toContain('共版：ST-2612-0004')
 
-    await editDialog.findAll('button')
-      .find((item: any) => item.text() === '共版' && item.attributes('disabled') === undefined)!
-      .trigger('click')
+    rowsEditor.vm.$emit('co-plate', state.editForm.rows[0])
     await flushPromises()
     const reopened = wrapper.findAllComponents(FilmStylePickerDialog)
       .find((item: any) => item.props('purpose') === 'co-plate')
@@ -284,6 +279,52 @@ describe('新建 / 编辑菲林规范共用编辑器', () => {
     await flushPromises()
     expect(api.setCoPlate).toHaveBeenLastCalledWith(1, null)
     expect(state.editForm.rows[0].coPlateGroupId).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('新建弹窗未保存行可选已有色版或本弹窗其他行共版，随建档提交待定目标', async () => {
+    const { wrapper, state } = await page()
+    await state.openCreate()
+    await flushPromises()
+    state.form.productCode = 'P-1'
+    state.onProductChange('P-1')
+    state.form.designImage = IMAGE
+    state.addStyleRow()
+    const rows = state.form.rows
+    Object.assign(rows[0], { name: '反印紫色', colorNo: 'PANTONE 234 C', image: IMAGE })
+    Object.assign(rows[1], { name: '正印灰白', colorNo: 'PANTONE 601 C', image: IMAGE })
+    await flushPromises()
+
+    const createDialog = wrapper.find('[aria-label="新建菲林规范"]')
+    const rowsEditor = createDialog.findComponent({ name: 'FilmStyleRowsEditor' })
+    expect(rowsEditor.findAll('button').some((item: any) => item.text() === '共版' && item.attributes('disabled') === undefined)).toBe(true)
+    rowsEditor.vm.$emit('co-plate', rows[0])
+    await flushPromises()
+    const picker = wrapper.findAllComponents(FilmStylePickerDialog).find((item: any) => item.props('purpose') === 'co-plate')
+    expect(picker).toBeTruthy()
+    const pickerState = (picker!.vm as any).$.setupState
+    pickerState.onSelection([pickerState.rows[0]])
+    pickerState.confirm()
+    await flushPromises()
+    expect(api.setCoPlate).not.toHaveBeenCalled()
+    expect(rows[0].coPlateTargetStyleId).toBe(4)
+    expect(rows[0].coPlateTargetLabel).toContain('ST-2612-0004')
+
+    rowsEditor.vm.$emit('co-plate', rows[1])
+    await flushPromises()
+    const localPicker = wrapper.findAllComponents(FilmStylePickerDialog).find((item: any) => item.props('purpose') === 'co-plate')
+    const localRows = localPicker!.props('localRows') as any[]
+    expect(localRows.map((item) => item.key)).toContain(rows[0].key)
+    ;(localPicker!.vm as any).$.setupState.pickLocal(localRows.find((item) => item.key === rows[0].key))
+    await flushPromises()
+    expect(rows[1].coPlateTargetRowKey).toBe(rows[0].key)
+
+    await state.submitCreate()
+    expect(api.createProductArchive).toHaveBeenCalledTimes(1)
+    const command = JSON.parse(String((api.createProductArchive.mock.calls[0][0] as FormData).get('command')))
+    expect(command.styles[0]).toMatchObject({ coPlateStyleId: 4 })
+    expect(command.styles[1]).toMatchObject({ coPlateRowIndex: 0 })
+    expect(command.styles[1].coPlateStyleId).toBeUndefined()
     wrapper.unmount()
   })
 

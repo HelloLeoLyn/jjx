@@ -5,6 +5,7 @@ import com.jjx.framework.common.RedisSequenceService;
 import com.jjx.system.service.ISysAttachmentService;
 import com.jjx.system.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -34,6 +35,9 @@ public class FilmProductArchiveService {
     private final FilmVersionService versionService;
     private final ISysAttachmentService attachments;
     private final RedisSequenceService numbers;
+    /** 保存时待定共版（dev-20261222-022）；可选注入兼容既有手工构造测试。 */
+    @Autowired(required = false)
+    private FilmStyleCoPlateService coPlateService;
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> create(FilmCommands.ProductArchive command, MultipartFile design,
@@ -107,6 +111,7 @@ public class FilmProductArchiveService {
             repository.link(filmId, styleId, user);
             styleIds.add(styleId);
         }
+        applyPendingCoPlate(rows, styleIds);
 
         long designFileId = attachments.uploadAttachment(design, BIZ_DESIGN, filmId, null);
         repository.bindDesign(filmId, designFileId, user);
@@ -137,6 +142,22 @@ public class FilmProductArchiveService {
         result.put("designFileId", designFileId);
         result.put("imageFileIds", imageFileIds);
         return result;
+    }
+
+    /** 待定共版目标按提交行解析后写组；未配置共版服务时只在有目标时报错，避免静默丢关系。 */
+    private void applyPendingCoPlate(List<FilmCommands.StyleRow> rows, List<Long> styleIds) {
+        List<Long> targets = new ArrayList<>();
+        boolean any = false;
+        for (int index = 0; index < rows.size(); index += 1) {
+            FilmCommands.StyleRow row = rows.get(index);
+            Long target = FilmStyleCoPlateService.resolvePendingTarget(index, row.coPlateStyleId(),
+                    row.coPlateRowIndex(), styleIds);
+            if (target != null) any = true;
+            targets.add(target);
+        }
+        if (!any) return;
+        if (coPlateService == null) throw new BusinessException(500, "共版服务未就绪，请稍后重试");
+        coPlateService.applyPending(styleIds, targets);
     }
 
     /** 主档或历史叶子档案任一存在即视为该产品已有规范；查询与插入同事务，唯一键兜底并发。 */

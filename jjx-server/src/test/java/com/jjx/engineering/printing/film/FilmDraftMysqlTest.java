@@ -14,6 +14,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -91,6 +92,8 @@ class FilmDraftMysqlTest {
             versionService, attachments, numbers);
         draftService = new FilmDraftService(new FilmProductArchiveRepository(db), versionRepository,
             versionQuery, snapshot, attachments, numbers, new FilmAffectedRouteQuery(db));
+        ReflectionTestUtils.setField(draftService, "coPlateService",
+            new FilmStyleCoPlateService(db, new FilmStyleCoPlateQuery(db)));
         tx = new TransactionTemplate(new DataSourceTransactionManager(db.getDataSource()));
         security = mockStatic(SecurityUtils.class);
         security.when(SecurityUtils::getUsername).thenReturn("draft-test");
@@ -223,6 +226,28 @@ class FilmDraftMysqlTest {
         } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
             throw new IllegalStateException(error);
         }
+    }
+
+    @Test
+    void saveAppliesPendingCoPlateForUnsavedRowsToExistingAndSubmittedRows() {
+        var archive = seed();
+        long existing = ((Number) ((List<?>) archive.get("styleIds")).get(0)).longValue();
+        var draft = ensure();
+        int revision = ((Number) draft.get("revision")).intValue();
+        var rows = new ArrayList<FilmCommands.DraftStyle>();
+        rows.add(new FilmCommands.DraftStyle(existing, "覆黑", "9001", "黑墨", "丝印", "哑光", 300));
+        rows.add(new FilmCommands.DraftStyle(null, "烫金-共版", "9002", "金墨", "烫金", "亮光", 250,
+                null, null, 0));
+        rows.add(new FilmCommands.DraftStyle(null, "压凹-共版", "9003", "凹墨", "压凹", "亮光", 250,
+                null, existing, null));
+        save(revision, rows, List.of(image("c.png"), image("d.png")), List.of(1, 2));
+
+        Long group = db.queryForObject("SELECT co_plate_group_id FROM style WHERE style_id=?", Long.class, existing);
+        assertNotNull(group);
+        assertEquals(group, db.queryForObject(
+                "SELECT co_plate_group_id FROM style WHERE name=?", Long.class, "烫金-共版"));
+        assertEquals(group, db.queryForObject(
+                "SELECT co_plate_group_id FROM style WHERE name=?", Long.class, "压凹-共版"));
     }
 
     @Test

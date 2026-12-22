@@ -13,6 +13,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -84,6 +85,8 @@ class FilmProductArchiveMysqlTest {
         var versionService = new FilmVersionService(versionRepository, versionQuery, snapshot);
         service = new FilmProductArchiveService(new FilmProductArchiveRepository(db), versionRepository,
             versionService, attachments, numbers);
+        ReflectionTestUtils.setField(service, "coPlateService",
+            new FilmStyleCoPlateService(db, new FilmStyleCoPlateQuery(db)));
         tx = new TransactionTemplate(new DataSourceTransactionManager(db.getDataSource()));
         security = mockStatic(SecurityUtils.class);
         security.when(SecurityUtils::getUsername).thenReturn("archive-test");
@@ -218,6 +221,39 @@ class FilmProductArchiveMysqlTest {
         var effective = versionService.effectiveVersion(1, ((Number) styleIds.getFirst()).longValue());
         assertEquals(versionId, effective.versionId());
         assertEquals(FilmVersionModels.EffectiveSource.POINTER, effective.source());
+    }
+
+    @Test
+    void pendingCoPlateJoinsExistingStyleAndSubmittedRowInSameArchive() {
+        var first = create(command(1, "覆黑"), design(), List.of(image("a.png")), List.of(0));
+        long existingStyle = ((Number) ((List<?>) first.get("styleIds")).getFirst()).longValue();
+        List<FilmCommands.StyleRow> rows = List.of(
+                new FilmCommands.StyleRow(null, "烫金", "C2", null, "丝印", "哑光", 300, null, existingStyle, null),
+                new FilmCommands.StyleRow(null, "压凹", "C3", null, "丝印", "哑光", 300, null, null, 0));
+        var result = create(new FilmCommands.ProductArchive(2L, "手提袋菲林", rows), design(),
+                List.of(image("b.png"), image("c.png")), List.of(0, 1));
+        long firstStyle = ((Number) ((List<?>) result.get("styleIds")).get(0)).longValue();
+        long secondStyle = ((Number) ((List<?>) result.get("styleIds")).get(1)).longValue();
+        Long group = db.queryForObject("SELECT co_plate_group_id FROM style WHERE style_id=?", Long.class, existingStyle);
+        assertNotNull(group);
+        assertEquals(group, db.queryForObject(
+                "SELECT co_plate_group_id FROM style WHERE style_id=?", Long.class, firstStyle));
+        assertEquals(group, db.queryForObject(
+                "SELECT co_plate_group_id FROM style WHERE style_id=?", Long.class, secondStyle));
+    }
+
+    @Test
+    void pendingCoPlateSelfRowReferenceIsRejectedAndRollsBack() {
+        List<FilmCommands.StyleRow> rows = List.of(
+                new FilmCommands.StyleRow(null, "覆黑", "C1", null, "丝印", "哑光", 300, null, null, 0));
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> create(new FilmCommands.ProductArchive(1L, "抽屉盒菲林", rows), design(),
+                        List.of(image("a.png")), List.of(0)));
+        assertEquals(422, error.getCode());
+        assertEquals(0, count("film"));
+        assertEquals(0, count("film_master"));
+        assertEquals(0, count("style"));
+        assertEquals(0, count("sys_attachment"));
     }
 
     @Test

@@ -93,9 +93,11 @@
       :selected-ids="coPlateSelectedIds"
       purpose="co-plate"
       single
-      :clearable="Boolean(coPlateRow?.coPlateGroupId)"
+      :clearable="coPlateClearable"
       :co-plate-nos="coPlateNos"
+      :local-rows="coPlateLocalRows"
       @pick="saveCoPlate"
+      @pick-local="pickLocalCoPlate"
       @clear="clearCoPlate"
     />
     <FilmBatchImagesDialog
@@ -131,7 +133,7 @@ import { filmModelApi } from '@/api/product/film'
 import type { FilmStyleLibraryRow } from '@/api/product/film'
 import type { FilmBatchImage } from '../mock'
 import type { FilmCropResult } from './filmImageCrop'
-import { ARCHIVED_PRODUCT_MESSAGE } from './filmSpecEditor'
+import { ARCHIVED_PRODUCT_MESSAGE, activeFilmStyleRows } from './filmSpecEditor'
 import type { FilmSpecMode, FilmSpecProductCandidate, FilmStyleEditorRow } from './filmSpecEditor'
 
 /**
@@ -234,32 +236,92 @@ const coPlateSelectedIds = computed(() => {
 })
 const coPlateNos = computed(() => {
   const row = coPlateRow.value
-  if (!row?.coPlateGroupId) return []
+  if (!row) return []
+  if (hasPendingCoPlate(row)) return [row.coPlateTargetLabel || '已选色版']
+  if (!row.coPlateGroupId) return []
   const own = String(row.styleNo || '').trim()
   const label = String(row.coPlateLabel || '').trim()
   if (!label) return []
   return label.split('、').map((item) => item.trim()).filter((item) => item && item !== own)
 })
+const coPlateClearable = computed(() => {
+  const row = coPlateRow.value
+  return Boolean(row && (hasPendingCoPlate(row) || row.coPlateGroupId))
+})
+/** 本表单其他有效色版行（含未保存行）作为共版候选；保存时按提交行下标传给后端。 */
+const coPlateLocalRows = computed(() => {
+  const current = coPlateRow.value
+  if (!current) return []
+  return activeFilmStyleRows(props.rows)
+    .filter((row) => row.key !== current.key)
+    .map((row) => ({
+      key: Number(row.key),
+      label: [row.styleNo || '未保存色版', row.name || '未命名', row.colorNo || '']
+        .filter(Boolean)
+        .join(' '),
+    }))
+})
+function hasPendingCoPlate(row: FilmStyleEditorRow | null): boolean {
+  return Boolean(row && (row.coPlateTargetStyleId != null || row.coPlateTargetRowKey != null))
+}
+function clearPendingCoPlate(row: FilmStyleEditorRow) {
+  row.coPlateTargetStyleId = undefined
+  row.coPlateTargetRowKey = undefined
+  row.coPlateTargetLabel = undefined
+}
+function setPendingCoPlate(
+  row: FilmStyleEditorRow,
+  target: { styleId?: number; rowKey?: number; label: string }
+) {
+  row.coPlateTargetStyleId = target.styleId
+  row.coPlateTargetRowKey = target.rowKey
+  row.coPlateTargetLabel = target.label
+}
 function openCoPlate(row: FilmStyleEditorRow) {
-  if (props.disabled || !row.styleId) return
+  if (props.disabled) return
   coPlateRow.value = row
   coPlateVisible.value = true
 }
 async function saveCoPlate(picked: FilmStyleLibraryRow[]) {
   const row = coPlateRow.value
   const target = picked[0]
-  if (!row?.styleId || !target) return
+  if (!row || !target) return
+  const targetId = Number(target.styleId)
+  const label =
+    [target.styleNo || '', target.name || '', target.colorNo || ''].filter(Boolean).join(' ') ||
+    `色版${targetId}`
+  if (row.styleId == null) {
+    setPendingCoPlate(row, { styleId: targetId, label })
+    ElMessage.success('已选择共版色版，保存后生效')
+    return
+  }
+  if (Number(row.styleId) === targetId) {
+    ElMessage.warning('不能与本条色版自己共版')
+    return
+  }
   try {
-    const result: any = await filmModelApi.setCoPlate(Number(row.styleId), Number(target.styleId))
+    const result: any = await filmModelApi.setCoPlate(Number(row.styleId), targetId)
     applyCoPlateResult(row, result?.data)
     ElMessage.success('共版关系已保存')
   } catch (error: any) {
     errorMessage(error, '共版关系保存失败')
   }
 }
+function pickLocalCoPlate(localRow: { key: number; label: string }) {
+  const row = coPlateRow.value
+  if (!row || Number(row.key) === localRow.key) return
+  setPendingCoPlate(row, { rowKey: localRow.key, label: localRow.label })
+  ElMessage.success('已选择本弹窗色版行共版，保存后生效')
+}
 async function clearCoPlate() {
   const row = coPlateRow.value
-  if (!row?.styleId) return
+  if (!row) return
+  if (hasPendingCoPlate(row)) {
+    clearPendingCoPlate(row)
+    ElMessage.success('已清除共版选择')
+    return
+  }
+  if (!row.styleId) return
   try {
     const result: any = await filmModelApi.setCoPlate(Number(row.styleId), null)
     applyCoPlateResult(row, result?.data)
@@ -269,6 +331,7 @@ async function clearCoPlate() {
   }
 }
 function applyCoPlateResult(row: FilmStyleEditorRow, data: any) {
+  clearPendingCoPlate(row)
   row.coPlateGroupId = data?.coPlateGroupId ?? null
   row.coPlateLabel = data?.coPlateLabel || ''
 }

@@ -50,23 +50,37 @@ public final class FilmCommands {
     /** 草稿全量保存（dev-20261208-137）：表头与色版行一次写入 DRAFT，版本号不变。 */
     public record DraftSave(String filmName, Long designFileId, List<DraftStyle> styles, Integer expectedRevision) {}
 
-    /** styles 中 styleId 为空表示新增行；少于现有草稿行即视为作废。 */
+    /**
+     * styles 中 styleId 为空表示新增行；少于现有草稿行即视为作废。
+     * 共版（dev-20261222-022）：coPlateStyleId=目标已有色版；coPlateRowIndex=本次提交 styles 内的行下标；
+     * 两者只能给一个，保存时由服务端在建出色版行后写入共版组。
+     */
     public record DraftStyle(Long styleId, String name, String colorNo, String inkNo,
-                             String printSide, String finish, Integer mesh, String printOptions) {
+                             String printSide, String finish, Integer mesh, String printOptions,
+                             Long coPlateStyleId, Integer coPlateRowIndex) {
         public DraftStyle(Long styleId, String name, String colorNo, String inkNo,
                              String printSide, String finish, Integer mesh) {
-            this(styleId, name, colorNo, inkNo, printSide, finish, mesh, null);
+            this(styleId, name, colorNo, inkNo, printSide, finish, mesh, null, null, null);
+        }
+        public DraftStyle(Long styleId, String name, String colorNo, String inkNo,
+                             String printSide, String finish, Integer mesh, String printOptions) {
+            this(styleId, name, colorNo, inkNo, printSide, finish, mesh, printOptions, null, null);
         }
     }
 
     public record DraftPublish(Integer expectedRevision) {}
 
-    /** styleId 为空=新建色版行；非空=复用本产品已有色版行，跨产品一律拒绝。 */
+    /** styleId 为空=新建色版行；非空=复用本产品已有色版行，跨产品一律拒绝。共版字段同 DraftStyle。 */
     public record StyleRow(Long styleId, String name, String colorNo, String inkNo,
-                           String printSide, String finish, Integer mesh, String printOptions) {
+                           String printSide, String finish, Integer mesh, String printOptions,
+                           Long coPlateStyleId, Integer coPlateRowIndex) {
         public StyleRow(Long styleId, String name, String colorNo, String inkNo,
                            String printSide, String finish, Integer mesh) {
-            this(styleId, name, colorNo, inkNo, printSide, finish, mesh, null);
+            this(styleId, name, colorNo, inkNo, printSide, finish, mesh, null, null, null);
+        }
+        public StyleRow(Long styleId, String name, String colorNo, String inkNo,
+                           String printSide, String finish, Integer mesh, String printOptions) {
+            this(styleId, name, colorNo, inkNo, printSide, finish, mesh, printOptions, null, null);
         }
     }
 
