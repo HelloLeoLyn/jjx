@@ -32,7 +32,8 @@
         <ProductPicker
           v-model="productFilter"
           value-type="productId"
-          placeholder="全部机种（跨产品）"
+          :placeholder="purpose === 'co-plate' ? '搜索机种号 / 产品编码 / 名称' : '全部机种（跨产品）'"
+          :search-method="purpose === 'co-plate' ? searchFilmStyleProducts : undefined"
           clearable
           style="width: 300px"
           @change="onProductFilterChange"
@@ -138,6 +139,7 @@ import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import ProductPicker from '@/components/Selector/ProductPicker.vue'
+import { searchFilmStyleProducts } from '@/api/product/filmStyleProducts'
 import { FilmCenterStyleStateEnum as changeEnum } from '../enums'
 import { StyleStatusEnum as statusEnum, isFilmStyleBindable } from '@/enums/product/film'
 import { filmModelApi } from '@/api/product/film'

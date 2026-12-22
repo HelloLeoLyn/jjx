@@ -17,7 +17,9 @@ const api = vi.hoisted(() => ({
   styleLibrary: vi.fn(),
   info: vi.fn(),
   search: vi.fn(),
+  styleProducts: vi.fn(),
 }))
+vi.mock('@/api/product/filmStyleProducts', () => ({ searchFilmStyleProducts: api.styleProducts }))
 vi.mock('@/api/product/film', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/product/film')>()
   return {
@@ -66,6 +68,7 @@ beforeEach(() => {
   })
   api.info.mockResolvedValue({ code: 200, data: { productId: 1, productCode: 'P1', productName: '产品1' } })
   api.search.mockResolvedValue({ code: 200, data: [] })
+  api.styleProducts.mockResolvedValue({ code: 200, data: [{ productId: 2, productCode: 'GF-002-MEOO', productName: '开发中产品' }] })
 })
 
 describe('色版库挑选机种过滤（dev-20261218-012）', () => {
@@ -120,4 +123,18 @@ describe('色版库挑选机种过滤（dev-20261218-012）', () => {
     expect(wrapper.findComponent(ProductPicker).props('modelValue')).toBeNull()
     wrapper.unmount()
   })
+})
+
+it('共版入口使用来源产品搜索并按选择机种过滤，清空恢复跨产品', async () => {
+ const wrapper=mount(FilmStylePickerDialog,{props:{modelValue:true,selectedIds:[],purpose:'co-plate',single:true},global:GLOBAL})
+ await flushPromises()
+ const picker=wrapper.findComponent(ProductPicker)
+ expect(picker.props('searchMethod')).toBe(api.styleProducts)
+ picker.findComponent({name:'ElSelect'}).vm.$emit('focus');await flushPromises()
+ expect(api.styleProducts).toHaveBeenCalledWith('',undefined);expect(api.search).not.toHaveBeenCalled()
+ picker.vm.$emit('update:modelValue',2);picker.vm.$emit('change',2,{productId:2});await flushPromises()
+ expect(api.styleLibrary).toHaveBeenLastCalledWith(expect.objectContaining({productId:2,pageNum:1}))
+ picker.vm.$emit('update:modelValue',null);picker.vm.$emit('change',null,null);await flushPromises()
+ expect(api.styleLibrary).toHaveBeenLastCalledWith({keyword:undefined,pageNum:1,pageSize:10})
+ wrapper.unmount()
 })

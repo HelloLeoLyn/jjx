@@ -58,6 +58,8 @@ interface Props {
   minKeywordLength?: number
   /** DEV-1121：专属客户过滤（可选，不传时全库搜索，行为不变） */
   customerId?: number
+  /** 可选场景搜索器；未指定时保留已发布产品的通用搜索。 */
+  searchMethod?: (keyword: string, customerId?: number) => Promise<{ code: number; data?: ProductOption[] | null }>
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -83,6 +85,8 @@ const options = ref<ProductOption[]>([])
 const loading = ref(false)
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
 let preloaded = false
+let defaultOptions: ProductOption[] = []
+let generation = 0
 
 const selectedValue = computed({
   get: () => {
@@ -118,58 +122,62 @@ const getOptionLabel = (item: ProductOption) => {
   return `${item.productCode} - ${item.productName}`
 }
 
-/** 预加载全部已发布产品（空关键字 → 后端只查 RELEASED 返回全部） */
-async function preloadAll() {
-  if (preloaded || !props.preload) return
-  preloaded = true
-  loading.value = true
-  try {
-    const res = await productApi.search('', props.customerId)
-    if (res.code === 200 && res.data) {
-      options.value = res.data
-    }
-  } catch {
-    options.value = []
-  } finally {
-    loading.value = false
-  }
+function searchProducts(keyword: string) {
+  return props.searchMethod ? props.searchMethod(keyword, props.customerId) : productApi.search(keyword, props.customerId)
 }
 
-/** 聚焦时确保有数据（点开即有下拉） */
+/** 默认查询保留已发布产品；显式场景搜索器自行定义候选范围。 */
+async function preloadAll() {
+  if (!props.preload) return
+  if (preloaded) { options.value = [...defaultOptions]; return }
+  const current = ++generation
+  loading.value = true
+  try {
+    const res = await searchProducts('')
+    if (current !== generation) return
+    if (res.code !== 200 || !Array.isArray(res.data)) throw new Error('搜索产品失败')
+    defaultOptions = [...res.data]
+    options.value = res.data
+    preloaded = true
+  } catch {
+    if (current === generation) { options.value = []; preloaded = false; ElMessage.error('搜索产品失败，请重试') }
+  } finally { if (current === generation) loading.value = false }
+}
+
+/** 聚焦时确保有数据；加载失败后可再次聚焦重试。 */
 function ensureLoaded() {
-  if (options.value.length === 0) {
-    preloadAll()
-  }
+  if (options.value.length === 0) void preloadAll()
 }
 
 const handleRemoteSearch = (query: string) => {
+  const current = ++generation
   if (debounceTimer) clearTimeout(debounceTimer)
-
+  loading.value = false
   if (!query || query.length < props.minKeywordLength) {
-    // 输入过短：恢复为预加载的全量列表
-    if (preloaded) preloadAll()
+    if (props.preload) void preloadAll()
     else options.value = []
     return
   }
-
   debounceTimer = setTimeout(async () => {
     loading.value = true
     try {
-      const res = await productApi.search(query, props.customerId)
-      if (res.code === 200 && res.data) {
-        options.value = res.data
-      }
-    } catch (error) {
-      ElMessage.error('搜索产品失败')
-    } finally {
-      loading.value = false
-    }
+      const res = await searchProducts(query)
+      if (current !== generation) return
+      if (res.code !== 200 || !Array.isArray(res.data)) throw new Error('搜索产品失败')
+      options.value = res.data
+    } catch {
+      if (current === generation) { options.value = []; ElMessage.error('搜索产品失败') }
+    } finally { if (current === generation) loading.value = false }
   }, props.debounceDelay)
 }
 
 const handleClear = () => {
+  generation++
+  if (debounceTimer) clearTimeout(debounceTimer)
   options.value = []
+  defaultOptions = []
   preloaded = false
+  loading.value = false
   emit('update:modelValue', null)
   emit('clear')
 }
@@ -206,16 +214,18 @@ watch(
   { immediate: true }
 )
 
-// DEV-1121：客户切换时清空缓存，下拉按新客户重新加载
+// 客户或搜索来源切换时清空缓存，旧响应不得串入新场景。
 watch(
-  () => props.customerId,
+  () => [props.customerId, props.searchMethod],
   () => {
-    options.value = []
-    preloaded = false
+    generation++
+    if (debounceTimer) clearTimeout(debounceTimer)
+    options.value = []; defaultOptions = []; preloaded = false; loading.value = false
   },
 )
 
 onBeforeUnmount(() => {
+  generation++
   if (debounceTimer) clearTimeout(debounceTimer)
 })
 </script>
