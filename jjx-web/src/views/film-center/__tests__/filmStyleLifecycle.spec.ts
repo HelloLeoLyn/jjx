@@ -285,13 +285,11 @@ describe('色版行启用 / 停用 / 作废（dev-20261208-131）', () => {
     await clickRowButton(wrapper, 'ST-2', '详情')
     await flushPromises()
 
-    expect(api.styleHistory).toHaveBeenCalledWith(2, 1, 20)
-    const state = stateOf(wrapper)
-    expect(state.styleHistory).toHaveLength(1)
-    expect(state.styleHistory[0].actionType).toBe('VOID')
-    expect(state.styleHistory[0].operator).toBe('张工')
-    expect(state.styleHistoryTime(state.styleHistory[0])).toBe('2026-12-08 10:00:00')
-    expect(state.styleActionLabel('VOID')).toBe('作废')
+    expect(api.styleHistory).toHaveBeenCalledWith(2, 1, 5)
+    const detail = wrapper.findComponent({ name: 'FilmStyleDetailDrawer' })
+    expect(detail.props('styleRow').styleId).toBe(2)
+    expect(detail.props('product').productCode).toBe('P-2612-003')
+    expect(detail.props('latestVersionNo')).toBe(2)
 
     wrapper.unmount()
   })

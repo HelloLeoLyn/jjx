@@ -151,52 +151,13 @@
       </el-card>
     </div>
 
-    <el-drawer v-model="drawerVisible" title="色版详情" size="520px" class="style-detail-drawer">
-      <template v-if="drawerStyle">
-        <el-descriptions :column="2" border size="small">
-          <el-descriptions-item label="色版号">{{ drawerStyle.styleNo }}</el-descriptions-item>
-          <el-descriptions-item label="名称">{{ drawerStyle.name || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="色号">{{ drawerStyle.colorNo || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="印法">{{ printDescription(drawerStyle) }}</el-descriptions-item>
-          <el-descriptions-item label="色版备注">{{ drawerStyle.finish || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="目数">{{ drawerStyle.mesh || '—' }}</el-descriptions-item>
-          <el-descriptions-item label="状态">
-            <el-tag size="small" :type="styleStateEnum.getTagProps(drawerStyle.status).type">
-              {{ styleStateEnum.getLabel(drawerStyle.status) }}
-            </el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="生效版本">
-            <el-tag v-if="drawerStyle.effectiveVersionNo" size="small" :type="drawerStyle.effectiveVersionNo > 1 ? 'warning' : 'info'">
-              V{{ drawerStyle.effectiveVersionNo }}
-            </el-tag>
-            <el-tag v-else size="small" type="info">未入版本</el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="可用底片">{{ drawerStyle.availableCopyCount }}</el-descriptions-item>
-          <el-descriptions-item label="可用网版">{{ drawerStyle.availablePlateCount }}</el-descriptions-item>
-        </el-descriptions>
-
-        <div class="style-history">
-          <div class="style-history-title">状态记录</div>
-          <div v-loading="styleHistoryLoading" class="style-history-body">
-            <el-empty v-if="!styleHistory.length" description="暂无记录" :image-size="56" />
-            <el-timeline v-else>
-              <el-timeline-item
-                v-for="record in styleHistory"
-                :key="record.maintenanceId"
-                :timestamp="styleHistoryTime(record)"
-                placement="top"
-              >
-                <div class="style-history-line">
-                  <el-tag size="small" effect="plain">{{ styleActionLabel(record.actionType) }}</el-tag>
-                  <span class="style-history-operator">{{ record.operator || '—' }}</span>
-                </div>
-                <div v-if="record.description" class="style-history-desc">{{ record.description }}</div>
-              </el-timeline-item>
-            </el-timeline>
-          </div>
-        </div>
-      </template>
-    </el-drawer>
+    <FilmStyleDetailDrawer
+      v-if="drawerStyle && drawerProduct"
+      v-model="drawerVisible"
+      :style-row="drawerStyle"
+      :product="drawerProduct"
+      :latest-version-no="drawerLatestVersionNo"
+    />
 
     <AppDialog
       v-model="statusVisible"
@@ -381,6 +342,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import FilmSpecEditorDialog from '../components/FilmSpecEditorDialog.vue'
 import FilmVersionDetail from '../components/FilmVersionDetail.vue'
+import FilmStyleDetailDrawer from '../components/FilmStyleDetailDrawer.vue'
 import type { FilmVersionDetailData, FilmVersionPrevious } from '../components/filmVersionDiff'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import StyleDisableImpactDialog from '@/components/printing/StyleDisableImpactDialog.vue'
@@ -605,45 +567,14 @@ function openIssue(row: any) {
 
 const drawerVisible = ref(false)
 const drawerStyle = ref<LedgerStyle | null>(null)
-/** 色版行操作记录（dev-20261208-154）：只读履历，不写库 */
-const styleHistory = ref<Record<string, any>[]>([])
-const styleHistoryLoading = ref(false)
-const STYLE_ACTION_LABELS: Record<string, string> = {
-  ACTIVATE: '启用',
-  VOID: '作废',
-  DISABLE: '停用',
-  disableStyle: '停用',
-  updateStyle: '编辑',
-  deleteStyle: '删除',
-}
-
-function styleActionLabel(action: unknown): string {
-  const key = String(action || '')
-  return STYLE_ACTION_LABELS[key] || key || '操作'
-}
-
-function styleHistoryTime(row: Record<string, any>): string {
-  return String(row.operateTime || '').replace('T', ' ').slice(0, 19)
-}
-
-async function loadStyleHistory(styleId: number): Promise<void> {
-  styleHistory.value = []
-  if (!styleId) return
-  styleHistoryLoading.value = true
-  try {
-    const result: any = await filmModelApi.styleHistory(styleId, 1, 20)
-    styleHistory.value = result?.data?.records || []
-  } catch {
-    styleHistory.value = []
-  } finally {
-    styleHistoryLoading.value = false
-  }
-}
-
+const drawerProduct = ref<ProductLite | null>(null)
+const drawerLatestVersionNo = ref<number | null>(null)
 function openStyleDetail(row: LedgerStyle) {
-  drawerStyle.value = row
+  if (!ledger.value) return
+  drawerStyle.value = { ...row }
+  drawerProduct.value = { ...ledger.value.product }
+  drawerLatestVersionNo.value = ledger.value.currentVersion?.versionNo ?? null
   drawerVisible.value = true
-  void loadStyleHistory(Number(row.styleId))
 }
 
 function openDetail(row: LedgerStyle) { openStyleDetail(row) }
@@ -1416,33 +1347,6 @@ defineExpose({
 .style-ledger-card {
   margin-bottom: 4px;
   min-height: 180px;
-}
-.style-history {
-  margin-top: 14px;
-}
-.style-history-title {
-  margin-bottom: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: #303133;
-}
-.style-history-body {
-  min-height: 60px;
-}
-.style-history-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.style-history-operator {
-  color: #606266;
-  font-size: 12px;
-}
-.style-history-desc {
-  margin-top: 4px;
-  color: #909399;
-  font-size: 12px;
-  line-height: 18px;
 }
 .style-ledger-card :deep(.el-table__row) {
   cursor: pointer;

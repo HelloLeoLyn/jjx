@@ -5,8 +5,10 @@
     :preview-src-list="[url]"
     preview-teleported
     fit="contain"
-    class="style-preview"
-  />
+    :class="['style-preview', { 'style-preview-large': large }]"
+  >
+    <template #error><span class="preview-empty">图片加载失败</span></template>
+  </el-image>
   <span v-else class="preview-empty" :title="error">{{
     loading ? '加载中' : error || (styleId ? '无图片' : '未关联')
   }}</span>
@@ -23,6 +25,7 @@ const props = defineProps<{
   imageFileId?: number | null
   snapshot?: string | null
   frozen?: boolean
+  large?: boolean
 }>()
 const fileId = ref(0)
 const loading = ref(false)
@@ -89,6 +92,7 @@ watch(
   background: var(--el-fill-color-lighter);
   border-radius: 4px;
 }
+.style-preview-large { width: 100%; height: 210px; }
 .preview-empty {
   color: var(--el-text-color-placeholder);
   font-size: 12px;

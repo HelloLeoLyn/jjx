@@ -186,8 +186,19 @@ export interface FilmStyleLibraryPage {
   pageSize: number
 }
 
+/** 色版详情的只读资源页：total为全部数量，availableCount沿用台账可用规则。 */
+export interface FilmStyleResourcePage {
+  records: { id: number; no: string; status: string; location?: string; locationId?: number; locationCode?: string; locationName?: string; slotNo?: number | null; position?: string }[]
+  total: number
+  availableCount: number
+  pageNum: number
+  pageSize: number
+}
+
 /** 菲林档案、样式与实体底片 API。 */
 export const filmModelApi = {
+  styleResources: (styleId: number, kind: 'COPY' | 'PLATE', pageNum = 1, pageSize = 10) =>
+    request.get<R<FilmStyleResourcePage>>(`/engineering/printing/styles/${styleId}/resources`, { params: { kind, pageNum, pageSize } }),
   filmPlates: (params: { filmId: number; filmStyleJson: string; requirements?: string }) => request.get('/engineering/printing/film-plates', { params }),
   /** 色号历史油墨：精确匹配，最多 5 条；无记录返回空数组。 */
   inkHistory: (colorNo: string) => request.get<R<FilmInkHistoryItem[]>>('/engineering/printing/film-ink-history', { params: { colorNo } }),
