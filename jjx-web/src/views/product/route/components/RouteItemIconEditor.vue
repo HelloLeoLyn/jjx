@@ -321,13 +321,17 @@
                     {{ $index + 1 }}</template
                   >
                 </el-table-column>
-                <el-table-column label="预览" width="76" align="center">
-                  <template #default="{ row }"
-                    ><FilmStylePreview
+                <el-table-column label="预览" width="84" align="center">
+                  <template #default="{ row }">
+                    <FilmStylePreview
                       :style-id="boundStyleId(row.filmStyleJson)"
                       :snapshot="row.filmVersionJson || row.filmStyleJson"
                       :frozen="!!row.filmVersionId"
-                  /></template>
+                    />
+                    <span v-if="pendingDraftImageId(row)" class="print-draft-image-hint"
+                      >图片待保存</span
+                    >
+                  </template>
                 </el-table-column>
                 <el-table-column label="工序 / 色版" min-width="270">
                   <template #default="{ row }">
@@ -532,6 +536,7 @@ import { Search } from '@element-plus/icons-vue'
 import PrintPlateDetails from '@/components/printing/PrintPlateDetails.vue'
 import StyleFormDialog from '@/views/product/film/model/components/StyleFormDialog.vue'
 import { filmModelApi, type FilmStyleLibraryRow } from '@/api/product/film'
+import { attachmentRefApi } from '@/api/system/attachmentRef'
 import { StyleStatusEnum } from '@/enums/product/film'
 import type { PrintSearchRow } from '@/api/engineering/printingSearch'
 import type { StandardProcessOption } from '@/types/product'
@@ -609,6 +614,63 @@ const printDetailsRef = ref<InstanceType<typeof PrintPlateDetails>>()
 const styleAttachmentRef = ref<InstanceType<typeof StyleFormDialog>>()
 const attachmentRow = ref<EngineeringRoutingItemVO | null>(null)
 
+/** 未保存印刷行已上传、但尚未随路线保存绑定到色版草稿的图片快照。 */
+function pendingDraftSnapshot(row: any): any | null {
+  if (boundStyleId(row.filmStyleJson) > 0) return null
+  const snapshot = parseChainSnapshot(row.filmStyleJson)
+  return snapshot?.model === 'ROUTE_DRAFT' &&
+    Array.isArray(snapshot.styles) &&
+    snapshot.styles.length === 1
+    ? snapshot
+    : null
+}
+function pendingDraftImageId(row: any): number {
+  const snapshot = pendingDraftSnapshot(row)
+  return Number(snapshot?.styles?.[0]?.imageFileId) || 0
+}
+function pendingDraftKey(row: any): string {
+  const snapshot = pendingDraftSnapshot(row)
+  return String(snapshot?.styles?.[0]?.draftKey || snapshot?.draftKey || '')
+}
+function generateDraftKey(): string {
+  return `rp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}-${Math.random().toString(36).slice(2, 12)}`
+}
+function updateDraftImageSnapshot(row: any, imageFileId: number | null, draftKey: string) {
+  const existing = pendingDraftSnapshot(row)
+  const snapshot = existing || {
+    model: 'ROUTE_DRAFT',
+    styles: [
+      {
+        styleId: 0,
+        styleNo: '',
+        name: row.processName || '',
+        colorNo: getPrintColor(row),
+        inkColor: getPrintColor(row),
+        revision: 0,
+      },
+    ],
+  }
+  const entry = { ...snapshot.styles[0] }
+  if (imageFileId) entry.imageFileId = imageFileId
+  else delete entry.imageFileId
+  if (draftKey) entry.draftKey = draftKey
+  snapshot.styles[0] = entry
+  row.filmStyleJson = JSON.stringify(snapshot)
+}
+async function removeDraftAttachment(row: any, attachmentId: number) {
+  const key = pendingDraftKey(row)
+  if (!key || !attachmentId) return
+  try {
+    const result: any = await attachmentRefApi.drafts(key)
+    const ref = (result?.data || []).find(
+      (item: any) => Number(item.attachmentId) === Number(attachmentId)
+    )
+    if (ref) await attachmentRefApi.removeDraft(ref.id)
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '待保存图片清理失败，请稍后重试')
+  }
+}
+
 async function openPrintDetails(row: EngineeringRoutingItemVO) {
   detailRow.value = row
   await nextTick()
@@ -616,7 +678,17 @@ async function openPrintDetails(row: EngineeringRoutingItemVO) {
 }
 async function openStyleAttachment(row: EngineeringRoutingItemVO) {
   const styleId = boundStyleId(row.filmStyleJson)
-  if (!styleId) return ElMessage.warning('请先保存工艺路线，生成菲林样式后再上传图片')
+  if (!styleId) {
+    if (!props.productId) return ElMessage.warning('请先选择产品后再上传样式图片')
+    attachmentRow.value = row
+    await nextTick()
+    await (styleAttachmentRef.value as any)?.openDraftImage?.({
+      productId: props.productId,
+      draftKey: pendingDraftKey(row) || generateDraftKey(),
+      imageFileId: pendingDraftImageId(row) || undefined,
+    })
+    return
+  }
   try {
     const response = await filmModelApi.styleDetail(styleId)
     if (response.data?.status !== StyleStatusEnum.DRAFT.value)
@@ -629,12 +701,19 @@ async function openStyleAttachment(row: EngineeringRoutingItemVO) {
   }
 }
 function onStyleAttachmentSaved(style: any) {
-  if (
-    !attachmentRow.value ||
-    boundStyleId(attachmentRow.value.filmStyleJson) !== Number(style.styleId)
-  )
+  const row = attachmentRow.value
+  if (!row) return
+  if (style?.draft) {
+    const previousImage = pendingDraftImageId(row)
+    const nextImage = Number(style.imageFileId) || 0
+    updateDraftImageSnapshot(row, nextImage || null, style.draftKey || pendingDraftKey(row))
+    if (previousImage && previousImage !== nextImage) void removeDraftAttachment(row, previousImage)
+    attachmentRow.value = null
+    syncToParent()
     return
-  const snapshot = JSON.parse(attachmentRow.value.filmStyleJson || '{}')
+  }
+  if (boundStyleId(row.filmStyleJson) !== Number(style.styleId)) return
+  const snapshot = JSON.parse(row.filmStyleJson || '{}')
   if (snapshot.model === 'ROUTE_DRAFT' && snapshot.styles?.length === 1) {
     snapshot.styles[0] = {
       ...snapshot.styles[0],
@@ -644,9 +723,9 @@ function onStyleAttachmentSaved(style: any) {
       revision: style.revision,
       imageFileId: style.imageFileId,
     }
-    attachmentRow.value.filmStyleJson = JSON.stringify(snapshot)
-    attachmentRow.value.processName = style.name
-    setPrintColor(attachmentRow.value, style.colorNo || '')
+    row.filmStyleJson = JSON.stringify(snapshot)
+    row.processName = style.name
+    setPrintColor(row, style.colorNo || '')
   }
   attachmentRow.value = null
 }
@@ -924,7 +1003,7 @@ function isLinkedPrintRow(row: any): boolean {
   return (
     isStyleLibraryRow(row) ||
     Number(row.filmId) > 0 ||
-    snapshotStyles(row.filmStyleJson).length > 0
+    snapshotStyles(row.filmStyleJson).some((style) => Number(style?.styleId) > 0)
   )
 }
 function linkedPrintLabel(row: any): string {
@@ -978,6 +1057,7 @@ async function removePrintRow(row: any) {
   }
   const currentIndex = printRows.value.indexOf(row)
   if (currentIndex < 0) return
+  await removeDraftAttachment(row, pendingDraftImageId(row))
   printRows.value.splice(currentIndex, 1)
   if (detailRow.value === row) detailRow.value = null
   syncToParent()
@@ -1746,6 +1826,13 @@ defineExpose({
   setItems: (data: EngineeringRoutingItemVO[]) => {
     setItemsFromData(data)
   },
+  /** 放弃整条路线时清理未保存行已上传的临时图片草稿。 */
+  discardPendingImages: async () => {
+    const pending = printRows.value
+      .map((row) => ({ row, imageId: pendingDraftImageId(row) }))
+      .filter((item) => item.imageId > 0)
+    for (const item of pending) await removeDraftAttachment(item.row, item.imageId)
+  },
 })
 </script>
 
@@ -1754,6 +1841,13 @@ defineExpose({
   color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 18px;
+}
+.print-draft-image-hint {
+  display: block;
+  margin-top: 2px;
+  color: var(--el-color-warning);
+  font-size: 11px;
+  line-height: 14px;
 }
 .print-linked-content {
   max-width: 100%;

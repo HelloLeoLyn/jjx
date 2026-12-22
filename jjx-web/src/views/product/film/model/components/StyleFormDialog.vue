@@ -1,5 +1,8 @@
 <template>
-    <el-dialog v-model="dialogVisible" :title="form.styleId ? '编辑样式' : '新增样式'" width="620px" append-to-body :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
+    <el-dialog v-model="dialogVisible" :title="form.styleId ? '编辑样式' : draftOnly ? '上传样式图片' : '新增样式'" width="620px" append-to-body :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
+      <div v-if="draftOnly" class="draft-image-hint">
+        图片先作为临时附件保存在当前印刷行，保存工艺路线时再绑定到色版；放弃路线或删除行不会生成正式附件。
+      </div>
       <el-form label-width="96px">
         <el-form-item v-if="form.styleNo" label="样式编号"><span>{{ form.styleNo }}</span></el-form-item>
         <el-form-item label="样式图片">
@@ -78,6 +81,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Upload } from '@element-plus/icons-vue'
 import { filmModelApi } from '@/api/product/film'
 import { attachmentApi } from '@/api/system/attachment'
+import { attachmentRefApi } from '@/api/system/attachmentRef'
 import { listProductPage, searchProduct } from '@/api/product'
 import { StyleStatusEnum } from '@/enums/product/film'
 import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
@@ -88,6 +92,9 @@ const emit = defineEmits<{ saved: [style: any, previousFilmIds: number[]] }>()
 const statusEnum = StyleStatusEnum
 const saving = ref(false)
 const dialogVisible = ref(false)
+/** 路线未保存行的临时图片模式：只上传到图片草稿，不创建/更新样式。 */
+const draftOnly = ref(false)
+const draftKey = ref('')
 const form = reactive({
   styleId: 0,
   styleNo: '',
@@ -158,6 +165,7 @@ async function searchProducts(keywordText = '') {
   }
 }
 function fillFormFrom(row: any) {
+  draftOnly.value = false
   releasePreview()
   Object.assign(form, {
     styleId: Number(row.styleId || 0), styleNo: row.styleNo || '', name: row.name || '',
@@ -218,11 +226,32 @@ async function openEdit(row: any) {
     if (sequence === openSequence) ElMessage.error(error?.message || '样式加载失败')
   }
 }
+function openDraftImage(options: { productId?: number | null; draftKey: string; imageFileId?: number | null }) {
+  if (saving.value) return
+  openSequence++
+  releasePreview()
+  Object.assign(form, {
+    styleId: 0, styleNo: '', name: '', colorNo: '', inkNo: '', inkMaterialId: undefined,
+    printSide: '', printOptions: '', finish: '', mesh: undefined,
+    imageFileId: options.imageFileId ?? undefined, productId: options.productId ?? undefined,
+    filmIds: [], status: StyleStatusEnum.DRAFT.value, revision: 0, clearImage: false,
+  })
+  previousFilmIds = []
+  pinnedFilms = []
+  pinnedProducts = []
+  films.value = []
+  products.value = []
+  pendingImage.value = null
+  imagePreview.value = options.imageFileId ? attachmentApi.downloadUrl(Number(options.imageFileId)) : ''
+  draftOnly.value = true
+  draftKey.value = options.draftKey
+  dialogVisible.value = true
+}
 function dismiss() {
   openSequence++
   if (!saving.value) dialogVisible.value = false
 }
-defineExpose({ openCreate, openEdit, copyAsNew, dismiss })
+defineExpose({ openCreate, openEdit, openDraftImage, copyAsNew, dismiss })
 
 
 function onFileChange(file: any) {
@@ -245,12 +274,54 @@ function clearImage() {
   form.clearImage = true
 }
 
+function draftUploadKey() {
+  return `rp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}-${Math.random().toString(36).slice(2, 12)}`
+}
+
 async function save() {
   if (saving.value) return
-  if (!form.name.trim()) return ElMessage.warning('请填写样式名称')
-  if (!form.productId) return ElMessage.warning('请选择产品')
+  if (!draftOnly.value) {
+    if (!form.name.trim()) return ElMessage.warning('请填写样式名称')
+    if (!form.productId) return ElMessage.warning('请选择产品')
+  } else if (!pendingImage.value && !form.imageFileId && !form.clearImage) {
+    return ElMessage.warning('请选择样式图片')
+  }
   saving.value = true
   try {
+    if (draftOnly.value) {
+      let imageId = form.clearImage ? 0 : Number(form.imageFileId) || 0
+      let uploaded = false
+      if (pendingImage.value) {
+        if (!form.productId) throw new Error('请先选择产品后再上传样式图片')
+        const response: any = await attachmentRefApi.tempUpload(
+          pendingImage.value,
+          draftUploadKey(),
+          undefined,
+          null,
+          { sourceType: 'film-style', productId: form.productId, draftKey: draftKey.value }
+        )
+        imageId = Number(response?.data)
+        if (!imageId) throw new Error('图片上传未返回文件ID')
+        uploaded = true
+      }
+      form.imageFileId = imageId || undefined
+      pendingImage.value = null
+      dialogVisible.value = false
+      ElMessage.success(
+        uploaded ? '图片已上传，保存工艺路线后绑定' : imageId ? '图片未变更' : '已移除样式图片'
+      )
+      emit('saved', {
+        styleId: 0,
+        draft: true,
+        draftKey: draftKey.value,
+        imageFileId: imageId || null,
+        clearImage: form.clearImage,
+        name: form.name,
+        colorNo: form.colorNo,
+        revision: 0,
+      }, [])
+      return
+    }
     const payload: any = {
       name: form.name.trim(),
       imageFileId: form.imageFileId,
@@ -296,7 +367,7 @@ async function save() {
     ElMessage.success('样式已保存')
     emit('saved', saved, [...previousFilmIds])
   } catch (error: any) {
-    ElMessage.error(error?.message || '样式保存失败')
+    ElMessage.error(error?.message || (draftOnly.value ? '图片上传失败，请重试' : '样式保存失败'))
   } finally {
     saving.value = false
   }
@@ -304,6 +375,7 @@ async function save() {
 
 </script>
 <style scoped>
+.draft-image-hint { margin-bottom: 12px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 18px; }
 .image-field { display: flex; align-items: center; gap: 12px; }
 .image-preview { width: 64px; height: 64px; border-radius: 4px; }
 </style>

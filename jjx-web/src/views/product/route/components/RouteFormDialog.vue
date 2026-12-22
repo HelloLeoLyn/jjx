@@ -656,7 +656,11 @@ const resolveLeave = async (): Promise<boolean> => {
     return await doSave()
   } catch (action) {
     // 放弃修改 → 离开；X / Esc（close）→ 继续编辑
-    return action === 'cancel'
+    if (action === 'cancel') {
+      await editorRef.value?.discardPendingImages?.()
+      return true
+    }
+    return false
   }
 }
 

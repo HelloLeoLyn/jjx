@@ -329,6 +329,76 @@ public class FilmService {
         return result;
     }
 
+    /**
+     * 路线未保存时先上传的临时图片，在路线保存创建色版草稿的同一事务内绑定：
+     * 只接受当前用户上传、带 film-style 草稿引用的 TEMP 图片；绑定后写入正式 biz 归属并移除草稿引用。
+     * 任务码 dev-20261222-004。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> bindRouteDraftImage(long styleId, long imageFileId, Long productId,
+                                                    String draftKey) {
+        String user = requireUser();
+        Long loginId = SecurityUtils.getUserId();
+        check(loginId != null, "无法确认当前操作人");
+        String owner = String.valueOf(loginId);
+        var styleRows = jdbc.queryForList(
+                "SELECT style_id,style_no,product_id,status,image_file_id FROM style WHERE style_id=? FOR UPDATE",
+                styleId);
+        if (styleRows.isEmpty()) throw new BusinessException(404, "手录菲林样式不存在，请刷新路线");
+        Map<String, Object> style = styleRows.getFirst();
+        check(STYLE_DRAFT.equals(Objects.toString(style.get("status"), "")),
+                "样式已启用或停用，不能从工艺路线绑定图片");
+        check(style.get("product_id") instanceof Number styleProduct
+                        && productId != null && styleProduct.longValue() == productId,
+                "手录菲林样式与当前产品不一致");
+        var files = jdbc.queryForList(
+                "SELECT id,upload_state,upload_owner,file_type,deleted,biz_type,biz_id FROM sys_attachment"
+                        + " WHERE id=? FOR UPDATE",
+                imageFileId);
+        if (files.isEmpty()) throw new BusinessException(422, "待绑定图片不存在，请重新上传");
+        Map<String, Object> file = files.getFirst();
+        Object deleted = file.get("deleted");
+        boolean live = Boolean.FALSE.equals(deleted) || deleted instanceof Number number && number.intValue() == 0;
+        check(live, "待绑定图片已删除，请重新上传");
+        String state = Objects.toString(file.get("upload_state"), "");
+        Object existingImage = style.get("image_file_id");
+        if ("BOUND".equals(state) && "film-style".equals(Objects.toString(file.get("biz_type"), ""))
+                && file.get("biz_id") instanceof Number biz && biz.longValue() == styleId
+                && existingImage instanceof Number image && image.longValue() == imageFileId) {
+            return styleDetail(styleId);
+        }
+        check("TEMP".equals(state), "待绑定图片已被其他业务使用，请重新上传");
+        check(Objects.toString(file.get("file_type"), "").startsWith("image/"),
+                "仅支持图片作为色版样式图片");
+        check(owner.equals(Objects.toString(file.get("upload_owner"), "")),
+                "只能绑定本人上传的待保存图片");
+        var refs = jdbc.queryForList(
+                "SELECT id,source_type,create_by,draft_key,product_id FROM sys_attachment_ref"
+                        + " WHERE attachment_id=? AND ref_state='draft' AND deleted=0 FOR UPDATE",
+                imageFileId);
+        Map<String, Object> ref = null;
+        String expectedKey = draftKey == null ? "" : draftKey.trim();
+        for (var candidate : refs) {
+            if (!"film-style".equals(Objects.toString(candidate.get("source_type"), ""))) continue;
+            if (!owner.equals(Objects.toString(candidate.get("create_by"), ""))) continue;
+            if (productId != null && candidate.get("product_id") instanceof Number refProduct
+                    && refProduct.longValue() != productId) continue;
+            if (!expectedKey.isEmpty() && !expectedKey.equals(Objects.toString(candidate.get("draft_key"), "")))
+                continue;
+            ref = candidate;
+            break;
+        }
+        check(ref != null, "待保存图片的草稿记录不存在或不属于当前印刷行，请重新上传");
+        long refId = ((Number) ref.get("id")).longValue();
+        jdbc.update("UPDATE style SET image_file_id=?,lock_version=lock_version+1,update_by=?,update_time=NOW(3)"
+                + " WHERE style_id=?", imageFileId, user, styleId);
+        jdbc.update("UPDATE sys_attachment SET upload_state='BOUND',biz_type='film-style',biz_id=?,expires_at=NULL"
+                + " WHERE id=?", styleId, imageFileId);
+        jdbc.update("UPDATE sys_attachment_ref SET deleted=1,deleted_by=?,deleted_at=NOW(),update_by=?,update_time=NOW()"
+                + " WHERE id=? AND ref_state='draft' AND deleted=0", user, user, refId);
+        return styleDetail(styleId);
+    }
+
     /** 编辑前判定：列表不做逐行校验，点编辑时调一次。 */
     @Transactional(readOnly = true)
     public Map<String, Object> styleEditable(long styleId) {

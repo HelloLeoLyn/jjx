@@ -430,4 +430,34 @@ describe('路线印刷新增/修改保存与引用回读', () => {
     expect(w.text()).toContain('请填写印刷名称')
     expect(w.find('.print-focused-row').exists()).toBe(true)
   })
+  it('未保存印刷行的临时图片随路线保存提交 imageFileId 与草稿键', async () => {
+    const w = await open()
+    const state = editorState(w)
+    state.addPrintRow()
+    await nextTick()
+    const row = state.printRows[0]
+    row.processName = '先传图'
+    row.filmStyleJson = JSON.stringify({
+      model: 'ROUTE_DRAFT',
+      styles: [
+        {
+          styleId: 0,
+          revision: 0,
+          imageFileId: 91,
+          draftKey: 'route-key-000000000001',
+        },
+      ],
+    })
+    await save(w)
+    expect(JSON.parse(stored.items[0].filmStyleJson)).toMatchObject({
+      model: 'ROUTE_DRAFT',
+      styles: [
+        {
+          styleId: 0,
+          imageFileId: 91,
+          draftKey: 'route-key-000000000001',
+        },
+      ],
+    })
+  })
 })

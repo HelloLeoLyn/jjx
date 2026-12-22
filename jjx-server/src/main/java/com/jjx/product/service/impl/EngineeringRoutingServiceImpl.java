@@ -1274,6 +1274,16 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
             throw new BusinessException("手录菲林样式不属于当前工艺路线，请刷新后重试");
         Integer revision = "ROUTE_DRAFT".equals(model)
                 ? previous.path("styles").path(0).path("revision").asInt(-1) : null;
+        Long draftImageFileId = null;
+        String draftImageKey = null;
+        if ("ROUTE_DRAFT".equals(model)) {
+            JsonNode draftStyle = previous.path("styles").path(0);
+            long imageId = draftStyle.path("imageFileId").asLong(0);
+            if (imageId > 0) {
+                draftImageFileId = imageId;
+                draftImageKey = draftStyle.path("draftKey").asText(null);
+            }
+        }
         String color = printColor(dto);
         JsonNode params = printParams(dto);
         String printSide = printText(params, "printMethod");
@@ -1282,6 +1292,11 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         Integer printMesh = printMesh(dto, params);
         var style = filmService.ensureRouteDraftStyle(styleId, productId, dto.getProcessName(), color,
                 printSide, printOptions, printRemark, printMesh, revision);
+        long resolvedStyleId = ((Number) style.get("styleId")).longValue();
+        if (styleId <= 0 && draftImageFileId != null) {
+            style = filmService.bindRouteDraftImage(resolvedStyleId, draftImageFileId, productId,
+                    draftImageKey);
+        }
         var snapshot = ROUTING_DIFF_JSON.createObjectNode();
         snapshot.put("model", "ROUTE_DRAFT");
         var entry = snapshot.putArray("styles").addObject();
@@ -1291,6 +1306,8 @@ public class EngineeringRoutingServiceImpl extends ServiceImpl<EngineeringRoutin
         entry.put("colorNo", Objects.toString(style.get("colorNo"), ""));
         entry.put("inkColor", Objects.toString(style.get("colorNo"), ""));
         entry.put("revision", ((Number) style.get("revision")).intValue());
+        if (style.get("imageFileId") instanceof Number imageFileId)
+            entry.put("imageFileId", imageFileId.longValue());
         dto.setFilmStyleJson(snapshot.toString());
     }
 

@@ -7,6 +7,7 @@ import com.jjx.product.domain.dto.EngineeringRoutingItemDTO;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -90,6 +91,54 @@ class RoutingManualStyleTest {
         row.setFilmId(null);
         ReflectionTestUtils.invokeMethod(service, "ensureManualPrintStyle", row, null, Set.of());
         verifyNoInteractions(films);
+    }
+
+    @Test
+    void manualRowBindsUploadedDraftImageWhenCreatingDraftStyle() throws Exception {
+        var service = new EngineeringRoutingServiceImpl(null, null, null, null, null, null);
+        var films = mock(FilmService.class);
+        ReflectionTestUtils.setField(service, "filmService", films);
+        var row = new EngineeringRoutingItemDTO();
+        row.setMajorCategory("PRINT");
+        row.setProcessName("面板印刷");
+        row.setCustomProcessParams("{\"colorNo\":\"RED\"}");
+        row.setFilmStyleJson("{\"model\":\"ROUTE_DRAFT\",\"styles\":[{\"styleId\":0,\"revision\":0,"
+                + "\"imageFileId\":91,\"draftKey\":\"route-key-000000000001\"}]}");
+        Map<String, Object> created = new HashMap<>(Map.of(
+                "styleId", 21L, "styleNo", "ST21", "name", "面板印刷", "colorNo", "RED", "revision", 0));
+        Map<String, Object> bound = new HashMap<>(Map.of(
+                "styleId", 21L, "styleNo", "ST21", "name", "面板印刷", "colorNo", "RED",
+                "revision", 1, "imageFileId", 91L));
+        when(films.ensureRouteDraftStyle(0L, 7L, "面板印刷", "RED", null, null, null, null, 0))
+                .thenReturn(created);
+        when(films.bindRouteDraftImage(21L, 91L, 7L, "route-key-000000000001")).thenReturn(bound);
+        ReflectionTestUtils.invokeMethod(service, "ensureManualPrintStyle", row, 7L, Set.of());
+        var snapshot = json.readTree(row.getFilmStyleJson());
+        assertEquals(21L, snapshot.path("styles").get(0).path("styleId").asLong());
+        assertEquals(91L, snapshot.path("styles").get(0).path("imageFileId").asLong());
+        assertEquals(1, snapshot.path("styles").get(0).path("revision").asInt());
+        verify(films).bindRouteDraftImage(21L, 91L, 7L, "route-key-000000000001");
+    }
+
+    @Test
+    void existingDraftStyleImageIsNotReboundOnRouteSave() throws Exception {
+        var service = new EngineeringRoutingServiceImpl(null, null, null, null, null, null);
+        var films = mock(FilmService.class);
+        ReflectionTestUtils.setField(service, "filmService", films);
+        var row = new EngineeringRoutingItemDTO();
+        row.setMajorCategory("PRINT");
+        row.setProcessName("面板丝印");
+        row.setCustomProcessParams("{\"colorNo\":\"RED\"}");
+        row.setFilmStyleJson("{\"model\":\"ROUTE_DRAFT\",\"styles\":[{\"styleId\":21,"
+                + "\"revision\":2,\"imageFileId\":88}]}");
+        Map<String, Object> existing = new HashMap<>(Map.of(
+                "styleId", 21L, "styleNo", "ST21", "name", "面板丝印", "colorNo", "RED",
+                "revision", 2, "imageFileId", 88L));
+        when(films.ensureRouteDraftStyle(21L, 7L, "面板丝印", "RED", null, null, null, null, 2))
+                .thenReturn(existing);
+        ReflectionTestUtils.invokeMethod(service, "ensureManualPrintStyle", row, 7L, Set.of(21L));
+        assertEquals(88L, json.readTree(row.getFilmStyleJson()).path("styles").get(0).path("imageFileId").asLong());
+        verify(films, never()).bindRouteDraftImage(anyLong(), anyLong(), any(), any());
     }
 
     @Test
