@@ -71,6 +71,10 @@ class ScreenRepository {
      * 主表按状态/关键字过滤后分页，网框编号按主键批量 IN 回填，不做跨聚合 JOIN。
      */
     Map<String,Object> listPlates(String keyword,String status,int pageNum,int pageSize) {
+        return listPlates(keyword, status, null, pageNum, pageSize);
+    }
+
+    Map<String,Object> listPlates(String keyword,String status,Long productId,int pageNum,int pageSize) {
         StringBuilder where = new StringBuilder(
                 " WHERE v2_registered=1 AND version_id IS NULL AND sources_json IS NOT NULL"
                 + " AND JSON_UNQUOTE(JSON_EXTRACT(sources_json,'$[0].model'))='FILM'");
@@ -84,6 +88,14 @@ class ScreenRepository {
         if (status != null && !status.isBlank()) {
             where.append(" AND status=?");
             args.add(status);
+        }
+        if (productId != null) {
+            // 来源头部和逐色版行都可能保存产品；按完整JSON值匹配，1不会匹配到11，兼容历史字符串ID。
+            where.append(" AND (JSON_CONTAINS(JSON_EXTRACT(sources_json,'$[*].productId'),CAST(? AS JSON))"
+                    + " OR JSON_CONTAINS(JSON_EXTRACT(sources_json,'$[*].styles[*].productId'),CAST(? AS JSON))"
+                    + " OR JSON_CONTAINS(JSON_EXTRACT(sources_json,'$[*].productId'),JSON_QUOTE(?))"
+                    + " OR JSON_CONTAINS(JSON_EXTRACT(sources_json,'$[*].styles[*].productId'),JSON_QUOTE(?)))");
+            args.add(productId); args.add(productId); args.add(String.valueOf(productId)); args.add(String.valueOf(productId));
         }
         Integer total = db.queryForObject("SELECT COUNT(*) FROM engineering_screen_plate" + where, Integer.class, args.toArray());
         List<Object> pageArgs = new ArrayList<>(args);

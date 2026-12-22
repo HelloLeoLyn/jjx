@@ -420,8 +420,8 @@ public class FilmQuery {
     }
 
     /**
-     * 底片列表读模型（3 表）：film_copy 驱动，LEFT JOIN film / film_imposition。
-     * 拼版片 film_id 为空（迁移 466），必须 LEFT JOIN 才不漏片；关联列分别是 film、film_imposition 主键。
+     * 底片列表读模型：film_copy 筛选后分页；档案/拼版名按本页ID分表IN补齐。
+     * 拼版片 film_id 为空（迁移466），不按档案关联过滤，避免漏片。
      */
     List<Map<String, Object>> copies(String keyword, String status, Long filmId, int pageSize, int offset) {
         return copies(keyword, status, filmId, null, pageSize, offset);
@@ -429,7 +429,56 @@ public class FilmQuery {
 
     List<Map<String, Object>> copies(String keyword, String status, Long filmId, Long impositionId,
                                      int pageSize, int offset) {
-        StringBuilder sql = new StringBuilder("""
+        return copies(copyListFilter(keyword, status, filmId, impositionId, null), pageSize, offset);
+    }
+
+    /** 筛选先于分页；主表单表读，跨聚合只用事先取得的ID集合，不做跨聚合JOIN。 */
+    record CopyListFilter(String where, List<Object> args) {}
+
+    CopyListFilter copyListFilter(String keyword, String status, Long filmId, Long impositionId, Long productId) {
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        List<Object> args = new ArrayList<>();
+        if (status != null && !status.isBlank()) { where.append(" AND c.status=?"); args.add(status); }
+        if (filmId != null) { where.append(" AND c.film_id=?"); args.add(filmId); }
+        if (impositionId != null) { where.append(" AND c.imposition_id=?"); args.add(impositionId); }
+        if (productId != null) {
+            var styles = jdbc.queryForList("SELECT style_id FROM style WHERE product_id=?", Long.class, productId);
+            where.append(" AND ");
+            appendCoveredStyles(where, args, styles);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            String like = "%" + keyword.trim() + "%";
+            var films = jdbc.queryForList("SELECT film_id FROM film WHERE film_no LIKE ? OR name LIKE ?", Long.class, like, like);
+            var impositions = jdbc.queryForList("SELECT imposition_id FROM film_imposition WHERE imposition_no LIKE ? OR name LIKE ?", Long.class, like, like);
+            var requests = jdbc.queryForList("SELECT request_id FROM biz_request WHERE request_no LIKE ?", Long.class, like);
+            var styles = jdbc.queryForList("SELECT style_id FROM style WHERE style_no LIKE ?", Long.class, like);
+            where.append(" AND (c.copy_no LIKE ?"); args.add(like);
+            appendAlternativeIds(where, args, "c.film_id", films);
+            appendAlternativeIds(where, args, "c.imposition_id", impositions);
+            appendAlternativeIds(where, args, "c.request_id", requests);
+            if (!styles.isEmpty()) { where.append(" OR "); appendCoveredStyles(where, args, styles); }
+            where.append(")");
+        }
+        return new CopyListFilter(where.toString(), args);
+    }
+
+    private void appendCoveredStyles(StringBuilder where, List<Object> args, List<Long> styles) {
+        if (styles.isEmpty()) { where.append("1=0"); return; }
+        // film_copy_style 的 style_id 索引先过滤；共享底片只返回一个copy_id，不因覆盖多行重复。
+        where.append("c.copy_id IN (SELECT copy_id FROM film_copy_style WHERE style_id IN (")
+                .append(marks(styles.size())).append("))");
+        args.addAll(styles);
+    }
+    private void appendAlternativeIds(StringBuilder where, List<Object> args, String column, List<Long> ids) {
+        if (ids.isEmpty()) return;
+        where.append(" OR ").append(column).append(" IN (").append(marks(ids.size())).append(")");
+        args.addAll(ids);
+    }
+
+    List<Map<String, Object>> copies(CopyListFilter filter, int pageSize, int offset) {
+        var args = new ArrayList<>(filter.args());
+        args.add(pageSize); args.add(offset);
+        var rows = jdbc.queryForList("""
             SELECT c.copy_id AS copyId, c.copy_no AS copyNo, c.status, c.location,
                    c.location_id AS locationId, c.slot_no AS slotNo,
                    c.parent_copy_id AS parentCopyId, c.lock_version AS revision,c.request_id AS requestId,
@@ -438,42 +487,11 @@ public class FilmQuery {
                    c.film_version_id AS filmVersionId,
                    JSON_UNQUOTE(JSON_EXTRACT(c.content_snapshot,'$.versionNo')) AS filmVersionNo,
                    c.design_source_json AS designSourceJson,
-                   f.film_id AS filmId, f.film_no AS filmNo, f.name AS filmName,
-                   i.imposition_id AS impositionId, i.imposition_no AS impositionNo,
-                   i.name AS impositionName,
+                   c.film_id AS filmId, c.imposition_id AS impositionId,
                    CASE WHEN c.imposition_id IS NOT NULL THEN 'IMPOSITION' ELSE 'FILM' END AS sourceType
-            FROM film_copy c
-            LEFT JOIN film f ON f.film_id=c.film_id
-            LEFT JOIN film_imposition i ON i.imposition_id=c.imposition_id
-            WHERE 1=1
-            """);
-        List<Object> args = new ArrayList<>();
-        if (keyword != null && !keyword.isBlank()) {
-            sql.append(" AND (c.copy_no LIKE ? OR f.film_no LIKE ? OR f.name LIKE ?"
-                    + " OR i.imposition_no LIKE ? OR i.name LIKE ?)");
-            String like = "%" + keyword.trim() + "%";
-            args.add(like);
-            args.add(like);
-            args.add(like);
-            args.add(like);
-            args.add(like);
-        }
-        if (status != null && !status.isBlank()) {
-            sql.append(" AND c.status=?");
-            args.add(status);
-        }
-        if (filmId != null) {
-            sql.append(" AND c.film_id=?");
-            args.add(filmId);
-        }
-        if (impositionId != null) {
-            sql.append(" AND c.imposition_id=?");
-            args.add(impositionId);
-        }
-        sql.append(" ORDER BY c.copy_id DESC LIMIT ? OFFSET ?");
-        args.add(pageSize);
-        args.add(offset);
-        var rows=jdbc.queryForList(sql.toString(), args.toArray());
+              FROM film_copy c
+            """ + filter.where() + " ORDER BY c.copy_id DESC LIMIT ? OFFSET ?", args.toArray());
+        attachCopySources(rows);
         attachLocationLabels(rows);
         var requestIds=rows.stream().map(row->row.get("requestId")).filter(Objects::nonNull).distinct().toList();
         var labels=new HashMap<Long,Object>();
@@ -502,6 +520,25 @@ public class FilmQuery {
             }
         }
         return rows;
+    }
+
+    /** 档案/拼版显示名只补本页ID，替代列表中的跨聚合JOIN。 */
+    private void attachCopySources(List<Map<String, Object>> rows) {
+        var filmIds = rows.stream().map(row -> row.get("filmId")).filter(Objects::nonNull).distinct().toList();
+        var impositionIds = rows.stream().map(row -> row.get("impositionId")).filter(Objects::nonNull).distinct().toList();
+        Map<Long, Map<String, Object>> films = new HashMap<>(), impositions = new HashMap<>();
+        if (!filmIds.isEmpty()) for (var row : jdbc.queryForList("SELECT film_id AS id,film_no AS no,name FROM film WHERE film_id IN (" + marks(filmIds.size()) + ")", filmIds.toArray()))
+            films.put(((Number) row.get("id")).longValue(), row);
+        if (!impositionIds.isEmpty()) for (var row : jdbc.queryForList("SELECT imposition_id AS id,imposition_no AS no,name FROM film_imposition WHERE imposition_id IN (" + marks(impositionIds.size()) + ")", impositionIds.toArray()))
+            impositions.put(((Number) row.get("id")).longValue(), row);
+        for (var row : rows) {
+            var film = row.get("filmId") instanceof Number id ? films.get(id.longValue()) : null;
+            var imposition = row.get("impositionId") instanceof Number id ? impositions.get(id.longValue()) : null;
+            row.put("filmNo", film == null ? null : film.get("no"));
+            row.put("filmName", film == null ? null : film.get("name"));
+            row.put("impositionNo", imposition == null ? null : imposition.get("no"));
+            row.put("impositionName", imposition == null ? null : imposition.get("name"));
+        }
     }
 
     /** 读模型展示（dev-20261216-031）：按 location_id 批量回填库位编码/名称（单表 IN，跨聚合不 JOIN）。 */
@@ -533,37 +570,11 @@ public class FilmQuery {
     }
 
     long copyCountAll(String keyword, String status, Long filmId, Long impositionId) {
-        // 与列表同口径：LEFT JOIN，拼版片不漏、单产品片不受影响。
-        StringBuilder sql = new StringBuilder("""
-            SELECT COUNT(*) FROM film_copy c
-            LEFT JOIN film f ON f.film_id=c.film_id
-            LEFT JOIN film_imposition i ON i.imposition_id=c.imposition_id
-            WHERE 1=1
-            """);
-        List<Object> args = new ArrayList<>();
-        if (keyword != null && !keyword.isBlank()) {
-            sql.append(" AND (c.copy_no LIKE ? OR f.film_no LIKE ? OR f.name LIKE ?"
-                    + " OR i.imposition_no LIKE ? OR i.name LIKE ?)");
-            String like = "%" + keyword.trim() + "%";
-            args.add(like);
-            args.add(like);
-            args.add(like);
-            args.add(like);
-            args.add(like);
-        }
-        if (status != null && !status.isBlank()) {
-            sql.append(" AND c.status=?");
-            args.add(status);
-        }
-        if (filmId != null) {
-            sql.append(" AND c.film_id=?");
-            args.add(filmId);
-        }
-        if (impositionId != null) {
-            sql.append(" AND c.imposition_id=?");
-            args.add(impositionId);
-        }
-        Long count = jdbc.queryForObject(sql.toString(), Long.class, args.toArray());
+        return copyCountAll(copyListFilter(keyword, status, filmId, impositionId, null));
+    }
+
+    long copyCountAll(CopyListFilter filter) {
+        Long count = jdbc.queryForObject("SELECT COUNT(*) FROM film_copy c" + filter.where(), Long.class, filter.args().toArray());
         return count == null ? 0L : count;
     }
 

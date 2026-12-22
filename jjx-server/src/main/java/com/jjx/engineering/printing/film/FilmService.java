@@ -558,15 +558,22 @@ public class FilmService {
     }
 
     /**
-     * 底片列表：单产品片与拼版片同表读取；拼版片 film_id 为空，档案与拼版号由 LEFT JOIN 回填。
+     * 底片列表：单产品片与拼版片同表读取；拼版片 film_id 为空，档案与拼版号按本页ID分表IN回填。
      * impositionId 只用于追溯页按拼版取片，普通列表不传。
      */
     @Transactional(readOnly = true)
     public Map<String, Object> copies(String keyword, String status, Long filmId, Long impositionId,
                                       Integer pageNum, Integer pageSize) {
-        int page = pageNum == null || pageNum < 1 ? 1 : pageNum;
+        return copies(keyword, status, filmId, impositionId, null, pageNum, pageSize);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> copies(String keyword, String status, Long filmId, Long impositionId,
+                                      Long productId, Integer pageNum, Integer pageSize) {
+        int page = pageNum == null || pageNum < 1 ? 1 : Math.min(pageNum, 1000000);
         int size = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 100);
-        List<Map<String, Object>> rows = query.copies(keyword, status, filmId, impositionId, size, (page - 1) * size);
+        var filter = query.copyListFilter(keyword, status, filmId, impositionId, productId);
+        List<Map<String, Object>> rows = query.copies(filter, size, (page - 1) * size);
         List<Long> ids = new ArrayList<>();
         for (Map<String, Object> row : rows) ids.add(((Number) row.get("copyId")).longValue());
         Map<Long, List<Map<String, Object>>> covers = query.coversOfCopies(ids);
@@ -581,7 +588,7 @@ public class FilmService {
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("records", records);
-        result.put("total", query.copyCountAll(keyword, status, filmId, impositionId));
+        result.put("total", query.copyCountAll(filter));
         result.put("pageNum", page);
         result.put("pageSize", size);
         return result;

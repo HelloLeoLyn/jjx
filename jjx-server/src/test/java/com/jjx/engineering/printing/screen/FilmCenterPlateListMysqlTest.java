@@ -81,4 +81,31 @@ class FilmCenterPlateListMysqlTest {
                 ((List<Map<String, Object>>) second.get("records")).getFirst().get("plateId"));
         assertEquals(0, repo.listPlates("没有这张", null, 1, 20).get("total"));
     }
+    @Test
+    void productFilterCoversNestedAndTopLevelIdsBeforePagingWithoutDuplicates() {
+        for (int i = 0; i < 251; i++) {
+            String source = i < 230
+                ? "[{\"model\":\"FILM\",\"copyId\":77,\"styles\":[{\"styleId\":11,\"productId\":1},{\"styleId\":12,\"productId\":1}]}]"
+                : i < 250 ? "[{\"model\":\"FILM\",\"copyId\":88,\"productId\":2,\"styles\":[]}]"
+                : "[{\"model\":\"FILM\",\"copyId\":89,\"productId\":11,\"styles\":[]}]";
+            db.update("INSERT INTO engineering_screen_plate(plate_id,plate_no,frame_id,status,sources_json,v2_registered,revision) VALUES(?,?,?,?,?,1,0)",
+                1000+i,"PL-NEW-"+i,7,"RELEASED",source);
+        }
+        var first = repo.listPlates(null, "RELEASED", 1L, 1, 200);
+        var second = repo.listPlates(null, "RELEASED", 1L, 2, 200);
+        assertEquals(230, first.get("total"));
+        assertEquals(200, ((List<?>) first.get("records")).size());
+        assertEquals(30, ((List<?>) second.get("records")).size());
+        assertEquals(20, repo.listPlates(null, null, 2L, 1, 20).get("total"));
+        assertEquals(1, repo.listPlates(null, null, 11L, 1, 20).get("total"));
+        assertEquals(0, repo.listPlates("FC-NOT-FOUND", null, 1L, 1, 20).get("total"));
+        db.update("INSERT INTO engineering_screen_plate(plate_id,plate_no,frame_id,status,sources_json,v2_registered,revision) VALUES(2000,'PL-TEXT',7,'RELEASED',?,1,0)",
+            "[{\"model\":\"FILM\",\"copyId\":77,\"productId\":\"1\",\"styles\":[]}]");
+        assertEquals(231, repo.listPlates(null, null, 1L, 1, 20).get("total"));
+    }
+
+    @AfterEach void closeConnection() throws Exception {
+        if (db != null) ((SingleConnectionDataSource) db.getDataSource()).destroy();
+    }
+
 }

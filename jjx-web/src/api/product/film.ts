@@ -434,10 +434,10 @@ export const filmModelApi = {
   /** 作废色版行（dev-20261208-122）：终态不可逆，原因必填并进入维护履历。 */
   voidStyle: (styleId: number, data: { expectedRevision: number; reason: string }) =>
     request.post(`/engineering/printing/styles/${styleId}/void`, data),
-  copies: (params: { keyword?: string; status?: string; filmId?: number; impositionId?: number; pageNum?: number; pageSize?: number }) =>
+  copies: (params: { keyword?: string; status?: string; productId?: number; filmId?: number; impositionId?: number; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/film-copies', { params }),
   /** 实体网版列表（任务码 dev-20261208-149）：film-center 只读分页，按状态/关键字筛选。 */
-  plates: (params: { keyword?: string; status?: string; pageNum?: number; pageSize?: number }) =>
+  plates: (params: { keyword?: string; status?: string; productId?: number; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/plates', { params }),
 }
 

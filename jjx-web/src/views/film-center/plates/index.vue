@@ -5,15 +5,16 @@
     <el-card shadow="never" v-loading="loading">
       <template #header>
         <div class="list-head">
-          <strong>网版列表 · {{ filtered.length }} 块</strong>
-          <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 150px" @change="loadPlates">
+          <strong>网版列表 · {{ platesTotal }} 块</strong>
+          <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 150px" @change="searchPlates">
             <el-option v-for="item in plateStatusEnum.items" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
-          <el-input v-model="keyword" clearable placeholder="网版号 / 来源底片" style="width: 220px" @keyup.enter="loadPlates" @clear="loadPlates" />
-          <el-select v-model="selectedProductId" clearable filterable placeholder="全部产品" style="width: 220px">
+          <el-input v-model="keyword" clearable placeholder="网版号 / 来源底片" style="width: 220px" @keyup.enter="searchPlates" @clear="searchPlates" />
+          <el-select v-model="selectedProductId" clearable filterable placeholder="全部产品" style="width: 220px" @change="searchPlates">
             <el-option v-for="product in products" :key="product.productId" :label="`${product.productCode} ${product.productName}`" :value="product.productId" />
           </el-select>
-          <el-button @click="loadPlates">查询</el-button>
+          <el-button type="primary" @click="searchPlates">查询</el-button>
+          <el-button @click="reset">重置</el-button>
         </div>
       </template>
       <el-table :data="filtered" border row-key="plateId">
@@ -51,6 +52,7 @@
           </template>
         </el-table-column>
       </el-table>
+      <el-pagination class="list-pagination" :current-page="pageNum" :page-size="pageSize" :page-sizes="[20, 50, 100]" :total="platesTotal" layout="total, sizes, prev, pager, next, jumper" @current-change="changePage" @size-change="changePageSize" />
       <p v-if="!loading && !filtered.length" class="muted empty">暂无网版；请切到「网框与绷网」页签，在网框行「制版」生成。</p>
     </el-card>
 
@@ -94,8 +96,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { listProductPage } from '@/api/product'
 import { filmModelApi, parseFilmPlateSources } from '@/api/product/film'
@@ -122,20 +124,44 @@ const RETIRABLE_PLATE_STATUSES: readonly string[] = [
 ]
 const { go } = useFilmCenterNav()
 const route = useRoute()
+const router = useRouter()
+const pageNum = ref(1)
+const pageSize = ref(20)
+const platesTotal = ref(0)
+let listSequence = 0
 /** 网版/网框合并入口：默认网版页签，?tab=frame 直达网框与绷网。 */
 const activeTab = ref(route.query.tab === 'frame' ? 'frame' : 'plates')
 const products = ref<ProductLite[]>([])
 const plates = ref<PlateWithSources[]>([])
 const loading = ref(false)
 
-const selectedProductId = ref<number | ''>('')
+const selectedProductId = ref<number | ''>(routeProductId())
 
 const statusFilter = ref('')
 const keyword = ref('')
 
-const filtered = computed(() =>
-  plates.value.filter((plate) => !selectedProductId.value || plate.sources.some((source) => source.productId === selectedProductId.value)),
-)
+const filtered = computed(() => plates.value)
+function routeProductId(): number | '' {
+  const value = typeof route.query.productId === 'string' ? Number(route.query.productId) : NaN
+  return Number.isSafeInteger(value) && value > 0 ? value : ''
+}
+function searchPlates() { pageNum.value = 1; return loadPlates() }
+function changePage(page: number) { if (page === pageNum.value) return; pageNum.value = page; void loadPlates() }
+function changePageSize(size: number) { if (size === pageSize.value) return; pageSize.value = size; void searchPlates() }
+function reset() {
+  selectedProductId.value = ''; statusFilter.value = ''; keyword.value = ''
+  if (route.query.productId !== undefined) {
+    const { productId, ...query } = route.query
+    void router.replace({ query })
+  }
+  void searchPlates()
+}
+watch(() => [route.path, route.query.productId], () => {
+  if (route.path !== '/film-center/plates') return
+  const id = routeProductId()
+  if (id !== selectedProductId.value) { selectedProductId.value = id; void searchPlates() }
+})
+onBeforeUnmount(() => listSequence++)
 
 function productLabelOf(productId?: number): string {
   if (!productId) return '—'
@@ -222,14 +248,18 @@ async function loadProducts() {
 }
 
 async function loadPlates() {
+  const current = ++listSequence
   loading.value = true
   try {
     const result: any = await filmModelApi.plates({
       status: statusFilter.value || undefined,
       keyword: keyword.value.trim() || undefined,
-      pageNum: 1,
-      pageSize: 200,
+      productId: selectedProductId.value || undefined,
+      pageNum: pageNum.value,
+      pageSize: pageSize.value,
     })
+    if (current !== listSequence) return
+    platesTotal.value = Number(result?.data?.total || 0)
     plates.value = ((result?.data?.records || []) as FilmPlateRow[]).map((row) => {
       const sources = parseFilmPlateSources(row)
       const coverTags: CoverTag[] = []
@@ -248,12 +278,15 @@ async function loadPlates() {
       }
       return { ...row, sources, coverTags, sourceCopyNos: Array.from(new Set(sourceCopyNos)) }
     })
+    if (!plates.value.length && platesTotal.value > 0 && pageNum.value > 1) {
+      const lastPage = Math.max(1, Math.ceil(platesTotal.value / pageSize.value))
+      if (lastPage !== pageNum.value) { pageNum.value = lastPage; return await loadPlates() }
+    }
   } catch (error: any) {
-    plates.value = []
+    if (current !== listSequence) return
+    plates.value = []; platesTotal.value = 0
     ElMessage.warning(error?.message || '网版列表加载失败')
-  } finally {
-    loading.value = false
-  }
+  } finally { if (current === listSequence) loading.value = false }
 }
 
 /* ---------- 详情 ---------- */
@@ -352,12 +385,11 @@ function openTrace() {
 }
 
 onMounted(async () => {
-  const focus = Number(filmCenterStore.ui.focusProductId || 0)
-  if (focus) selectedProductId.value = focus
   await Promise.all([loadProducts(), loadPlates()])
 })
 
 defineExpose({
+  pageNum, pageSize, platesTotal, searchPlates, changePage, changePageSize, reset,
   activeTab,
   products,
   selectedProductId,
@@ -372,6 +404,7 @@ defineExpose({
 </script>
 
 <style scoped>
+.list-pagination { margin-top: 16px; justify-content: flex-end; }
 .screen-tabs { margin-bottom: 4px; }
 .list-head {
   display: flex;

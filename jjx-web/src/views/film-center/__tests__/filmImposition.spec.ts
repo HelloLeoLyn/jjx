@@ -4,6 +4,7 @@ import Copies from '../copies/index.vue'
 import Trace from '../trace/index.vue'
 
 vi.mock('vue-router', () => ({
+  useRoute: () => ({ path: '/film-center/copies', query: {} }),
   useRouter: () => ({ push: vi.fn() }),
   createRouter: () => ({ push: vi.fn(), replace: vi.fn(), beforeEach: vi.fn(), afterEach: vi.fn(), onError: vi.fn() }),
   createWebHistory: () => ({}),

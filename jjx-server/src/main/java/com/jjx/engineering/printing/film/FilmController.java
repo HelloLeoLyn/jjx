@@ -68,9 +68,10 @@ public class FilmController {
                                               @RequestParam(required = false) String status,
                                               @RequestParam(required = false) Long filmId,
                                               @RequestParam(required = false) Long impositionId,
+                                              @RequestParam(required = false) Long productId,
                                               @RequestParam(required = false) Integer pageNum,
                                               @RequestParam(required = false) Integer pageSize) {
-        return Result.success(service.copies(keyword, status, filmId, impositionId, pageNum, pageSize));
+        return Result.success(service.copies(keyword, status, filmId, impositionId, productId, pageNum, pageSize));
     }
 
     @GetMapping("/styles")

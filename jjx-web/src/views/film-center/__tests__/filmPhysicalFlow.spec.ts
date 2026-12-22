@@ -8,6 +8,7 @@ import { FILM_SIZE_REQUIRED_MESSAGE } from '@/components/filmSize'
 
 const push = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', () => ({
+  useRoute: () => ({ path: '/film-center/copies', query: {} }),
   useRouter: () => ({ push }),
   createRouter: () => ({ push: vi.fn(), replace: vi.fn(), beforeEach: vi.fn(), afterEach: vi.fn(), onError: vi.fn() }),
   createWebHistory: () => ({}),
@@ -184,17 +185,21 @@ describe('底片页接真实后端', () => {
     wrapper.unmount()
   })
 
-  it('产品筛选按覆盖色版所属产品过滤真实列表', async () => {
+  it('产品筛选提交后端筛选条件并采用分页结果', async () => {
     const wrapper = mount(Copies, { global })
     await flushPromises()
     const state = stateOf(wrapper)
     expect(state.filtered).toHaveLength(1)
 
     state.productFilter = 2
+    api.copies.mockResolvedValueOnce({ data: { records: [], total: 0 } })
+    await state.searchCopies()
     await flushPromises()
+    expect(api.copies).toHaveBeenLastCalledWith(expect.objectContaining({ productId: 2, pageNum: 1, pageSize: 20 }))
     expect(state.filtered).toHaveLength(0)
 
     state.productFilter = 1
+    await state.searchCopies()
     await flushPromises()
     expect(state.filtered).toHaveLength(1)
     wrapper.unmount()

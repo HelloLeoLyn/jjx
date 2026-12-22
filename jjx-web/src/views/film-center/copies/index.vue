@@ -142,6 +142,7 @@
             filterable
             placeholder="全部产品"
             style="width: 240px"
+            @change="searchCopies"
           >
             <el-option
               v-for="product in products"
@@ -152,7 +153,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="状态">
-          <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 150px">
+          <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 150px" @change="searchCopies">
             <el-option
               v-for="item in copyStatusEnum.items"
               :key="item.value"
@@ -167,9 +168,12 @@
             clearable
             placeholder="片号 / 色版号 / 请求单"
             style="width: 220px"
+            @keyup.enter="searchCopies"
+            @clear="searchCopies"
           />
         </el-form-item>
         <el-form-item>
+          <el-button type="primary" @click="searchCopies">查询</el-button>
           <el-button @click="reset">重置</el-button>
         </el-form-item>
       </el-form>
@@ -179,11 +183,7 @@
       <template #header>
         <div class="card-title">
           底片列表
-          <span class="muted"
-            >共 {{ filtered.length }} 张<span v-if="copiesTotal > copies.length"
-              >（最近 {{ copies.length }} / {{ copiesTotal }}）</span
-            ></span
-          >
+          <span class="muted">共 {{ copiesTotal }} 张</span>
         </div>
       </template>
       <el-table :data="filtered" border stripe size="small" row-key="copyId">
@@ -272,6 +272,7 @@
           </template>
         </el-table-column>
       </el-table>
+      <el-pagination class="list-pagination" :current-page="pageNum" :page-size="pageSize" :page-sizes="[20, 50, 100]" :total="copiesTotal" layout="total, sizes, prev, pager, next, jumper" @current-change="changePage" @size-change="changePageSize" />
       <p v-if="!loading && !filtered.length" class="muted empty">
         没有符合条件的底片；可用「出片申请」按产品与色版行提交申请，再按状态出片、回片。
       </p>
@@ -382,7 +383,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
 import CoverageStyleTable from '@/components/printing/CoverageStyleTable.vue'
@@ -464,32 +466,29 @@ interface PlateWithSources extends FilmPlateRow {
   impositionNos: string[]
 }
 
-const PAGE_SIZE = 100
+const route = useRoute()
+const router = useRouter()
+const pageNum = ref(1)
+const pageSize = ref(20)
+let listSequence = 0
 const { go } = useFilmCenterNav()
 
 const products = ref<ProductLite[]>([])
 const copies = ref<CopyRow[]>([])
 const copiesTotal = ref(0)
 const loading = ref(false)
-const productFilter = ref<number | ''>('')
+const productFilter = ref<number | ''>(routeProductId())
 const statusFilter = ref('')
 const keyword = ref('')
 const pendingStyleId = ref(Number(filmCenterStore.ui.pendingIssueStyleId || 0) || 0)
 filmCenterStore.ui.pendingIssueStyleId = ''
 
-const filtered = computed(() =>
-  copies.value.filter((row) => {
-    if (productFilter.value && !row.covers.some((cover) => cover.productId === productFilter.value))
-      return false
-    if (statusFilter.value && row.status !== statusFilter.value) return false
-    const text = keyword.value.trim().toLowerCase()
-    if (!text) return true
-    const styleText = row.covers.map((cover) => cover.styleNo || '').join(' ')
-    return `${row.copyNo} ${row.requestNo || ''} ${row.impositionNo || ''} ${styleText}`
-      .toLowerCase()
-      .includes(text)
-  })
-)
+// 产品/状态/关键字由后端在分页前筛选，不再二次过滤当前页。
+const filtered = computed(() => copies.value)
+function routeProductId(): number | '' {
+  const value = typeof route.query.productId === 'string' ? Number(route.query.productId) : NaN
+  return Number.isSafeInteger(value) && value > 0 ? value : ''
+}
 
 function productLabelOf(productId?: number): string {
   if (!productId) return '—'
@@ -558,19 +557,37 @@ async function loadProducts() {
 }
 
 async function loadCopies() {
+  const current = ++listSequence
   loading.value = true
   try {
-    const result: any = await filmModelApi.copies({ pageNum: 1, pageSize: PAGE_SIZE })
+    const result: any = await filmModelApi.copies({
+      productId: productFilter.value || undefined,
+      status: statusFilter.value || undefined,
+      keyword: keyword.value.trim() || undefined,
+      pageNum: pageNum.value, pageSize: pageSize.value,
+    })
+    if (current !== listSequence) return
     copies.value = (result?.data?.records || []).map(normalizeCopy)
     copiesTotal.value = Number(result?.data?.total || 0)
+    if (!copies.value.length && copiesTotal.value > 0 && pageNum.value > 1) {
+      const lastPage = Math.max(1, Math.ceil(copiesTotal.value / pageSize.value))
+      if (lastPage !== pageNum.value) { pageNum.value = lastPage; return await loadCopies() }
+    }
   } catch (error: any) {
-    copies.value = []
-    copiesTotal.value = 0
+    if (current !== listSequence) return
+    copies.value = []; copiesTotal.value = 0
     ElMessage.warning(error?.message || '底片列表加载失败')
-  } finally {
-    loading.value = false
-  }
+  } finally { if (current === listSequence) loading.value = false }
 }
+function searchCopies() { pageNum.value = 1; return loadCopies() }
+function changePage(page: number) { if (page === pageNum.value) return; pageNum.value = page; void loadCopies() }
+function changePageSize(size: number) { if (size === pageSize.value) return; pageSize.value = size; void searchCopies() }
+watch(() => [route.path, route.query.productId], () => {
+  if (route.path !== '/film-center/copies') return
+  const id = routeProductId()
+  if (id !== productFilter.value) { productFilter.value = id; void searchCopies() }
+})
+onBeforeUnmount(() => listSequence++)
 
 /* ---------- 出片：多产品 + 按产品勾选色版行（dev-20261208-165） ---------- */
 const issueVisible = ref(false)
@@ -1037,6 +1054,11 @@ function reset() {
   productFilter.value = ''
   statusFilter.value = ''
   keyword.value = ''
+  if (route.query.productId !== undefined) {
+    const { productId, ...query } = route.query
+    void router.replace({ query })
+  }
+  void searchCopies()
 }
 
 function openTrace() {
@@ -1049,13 +1071,12 @@ function openTrace() {
 }
 
 onMounted(async () => {
-  const focus = Number(filmCenterStore.ui.focusProductId || 0)
-  if (focus) productFilter.value = focus
   await Promise.all([loadProducts(), loadCopies()])
   if (pendingStyleId.value) await openIssue()
 })
 
 defineExpose({
+  pageNum, pageSize, copiesTotal, searchCopies, changePage, changePageSize, reset,
   products,
   copies,
   productFilter,
@@ -1108,6 +1129,7 @@ defineExpose({
 </script>
 
 <style scoped>
+.list-pagination { margin-top: 16px; justify-content: flex-end; }
 .page-actions {
   display: flex;
   align-items: center;
