@@ -34,6 +34,10 @@ public class MaterialMasterService {
     private final ISysTagService tagService;
     private final EventPublisher eventPublisher;
     private final ObjectMapper objectMapper;
+    // 保留独立迁移命令和既有测试的构造器契约；运行中的 Spring 服务必须注入。
+    @org.springframework.beans.factory.annotation.Autowired
+    private MaterialWarehouseDefaults warehouseDefaults;
+
 
     private static final List<String> REQUIRED_FIELD_KEYS =
             List.of("material_grade", "model", "color", "specification", "brand");
@@ -665,6 +669,10 @@ public class MaterialMasterService {
         Map<String, Object> attributes = schema.validateAttributes(inputAttributes, objectMapper, old == null);
         InventoryMaterial material = new InventoryMaterial();
         BeanUtils.copyProperties(dto, material, "sizeUnit");
+        if (old == null && material.getDefaultWarehouseId() == null && warehouseDefaults != null) {
+            material.setDefaultWarehouseId(warehouseDefaults.resolve(config));
+        }
+
         material.setMaterialName(name);
         material.setMaterialMeta(meta);
         material.setMaterialForm(form);
