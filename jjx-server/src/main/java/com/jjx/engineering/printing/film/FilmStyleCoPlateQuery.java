@@ -108,6 +108,32 @@ public class FilmStyleCoPlateQuery {
         return result;
     }
 
+    /** 展示用身份：色版按主键 IN，产品跨聚合单表 IN 后组装，不存展示字段。 */
+    public Map<Long, Map<String, Object>> identities(Collection<Long> styleIds) {
+        List<Long> ids = ids(styleIds);
+        Map<Long, Map<String, Object>> result = new LinkedHashMap<>();
+        if (ids.isEmpty()) return result;
+        var rows = jdbc.queryForList("SELECT style_id AS styleId,style_no AS styleNo,name,product_id AS productId"
+                + " FROM style WHERE style_id IN (" + FilmQuery.marks(ids.size()) + ") ORDER BY style_no,style_id",
+                ids.toArray());
+        List<Long> productIds = rows.stream().map(row -> numberOrNull(row.get("productId")))
+                .filter(Objects::nonNull).distinct().toList();
+        Map<Long, Map<String, Object>> products = new LinkedHashMap<>();
+        if (!productIds.isEmpty()) {
+            for (var product : jdbc.queryForList("SELECT product_id AS productId,product_code AS productCode,"
+                    + "product_name AS productName FROM product WHERE product_id IN ("
+                    + FilmQuery.marks(productIds.size()) + ")", productIds.toArray()))
+                products.put(number(product.get("productId")), product);
+        }
+        for (var row : rows) {
+            var product = products.get(number(row.get("productId")));
+            row.put("productCode", product == null ? null : product.get("productCode"));
+            row.put("productName", product == null ? null : product.get("productName"));
+            result.put(number(row.get("styleId")), row);
+        }
+        return result;
+    }
+
     private static List<Long> ids(Collection<Long> styleIds) {
         if (styleIds == null) return List.of();
         return styleIds.stream().filter(Objects::nonNull).filter(id -> id > 0).distinct().toList();

@@ -3,12 +3,21 @@
     <p v-if="loading" role="status">正在加载{{ label }}…</p>
     <div v-else-if="error" role="alert">{{ error }} <el-button link type="primary" @click="load(page)">重试</el-button></div>
     <template v-else-if="data">
-      <p class="muted">全部 {{ data.total }} 张 · 可用 {{ data.availableCount }} 张</p>
+      <p class="muted">全部 {{ data.total }} 张 · 可用 {{ data.availableCount }} 张（含共版，同一资源只计一次）</p>
       <p v-if="!data.total" class="muted">尚无关联{{ label }}</p>
       <el-table v-else :data="data.records" size="small" border>
         <el-table-column prop="no" :label="label + '号'" min-width="150" />
         <el-table-column label="状态" width="105"><template #default="{ row }">
           <el-tag size="small" :type="statusEnum.getTagProps(row.status).type">{{ statusEnum.getLabel(row.status) || row.status }}</el-tag>
+        </template></el-table-column>
+        <el-table-column label="资源来源" min-width="195"><template #default="{ row }">
+          <ul v-if="row.sources?.length" class="source-list">
+            <li v-for="source in row.sources" :key="source.styleId">
+              <span>{{ source.styleId === styleId ? '本色版' : `共版 · ${source.productCode || source.productName || '产品未记录'}` }}</span>
+              <span class="muted">{{ source.styleNo || '色版号未记录' }}<template v-if="source.name"> · {{ source.name }}</template></span>
+            </li>
+          </ul>
+          <span v-else class="muted">来源未记录</span>
         </template></el-table-column>
         <el-table-column v-if="kind === 'COPY'" label="存放位置" min-width="150"><template #default="{ row }">{{ locationText(row) }}</template></el-table-column>
         <el-table-column v-else prop="position" label="印刷位置" min-width="130"><template #default="{ row }">{{ row.position || '未填写' }}</template></el-table-column>
@@ -53,4 +62,7 @@ onBeforeUnmount(() => sequence++)
 .style-resources { margin-top: 10px; }
 .muted { color: var(--el-text-color-secondary); font-size: 12px; }
 .el-pagination { margin-top: 10px; justify-content: flex-end; }
+.source-list { list-style: none; margin: 0; padding: 0; }
+.source-list li { display: flex; flex-direction: column; line-height: 1.6; overflow-wrap: anywhere; }
+.source-list li + li { margin-top: 6px; }
 </style>

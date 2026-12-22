@@ -209,9 +209,26 @@ export interface FilmStyleLibraryPage {
   pageSize: number
 }
 
+/** 共版成员与资源来源身份；由现有色版和产品主数据只读组装。 */
+export interface FilmStyleIdentity {
+  styleId: number
+  styleNo: string
+  name?: string | null
+  productId?: number | null
+  productCode?: string | null
+  productName?: string | null
+}
+
+export interface FilmStyleDetailView {
+  style: FilmStyleLibraryRow & { availableCopyCount: number; availablePlateCount: number }
+  /** 只含同组其他成员；当前色版不重复列入。 */
+  members: FilmStyleIdentity[]
+  latestVersionNo: number | null
+}
+
 /** 色版详情的只读资源页：total为全部数量，availableCount沿用台账可用规则。 */
 export interface FilmStyleResourcePage {
-  records: { id: number; no: string; status: string; location?: string; locationId?: number; locationCode?: string; locationName?: string; slotNo?: number | null; position?: string }[]
+  records: { id: number; no: string; status: string; location?: string; locationId?: number; locationCode?: string; locationName?: string; slotNo?: number | null; position?: string; sources?: FilmStyleIdentity[] }[]
   total: number
   availableCount: number
   pageNum: number
@@ -227,6 +244,8 @@ export interface FilmStyleCoPlateResult {
 
 /** 菲林档案、样式与实体底片 API。 */
 export const filmModelApi = {
+  styleDetailView: (styleId: number) =>
+    request.get<R<FilmStyleDetailView>>(`/engineering/printing/styles/${styleId}/detail`),
   styleResources: (styleId: number, kind: 'COPY' | 'PLATE', pageNum = 1, pageSize = 10) =>
     request.get<R<FilmStyleResourcePage>>(`/engineering/printing/styles/${styleId}/resources`, { params: { kind, pageNum, pageSize } }),
   /** 手工共版：选择已有色版；targetStyleId=null 解除。 */

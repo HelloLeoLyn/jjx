@@ -27,7 +27,7 @@ class FilmStyleCoPlateMysqlTest {
 
     private void styleTable(JdbcTemplate jdbc) {
         jdbc.execute("CREATE TEMPORARY TABLE style(style_id BIGINT PRIMARY KEY, style_no VARCHAR(64), "
-                + "co_plate_group_id BIGINT NULL, update_by VARCHAR(64), update_time DATETIME(3)) ENGINE=InnoDB");
+                + "name VARCHAR(100), product_id BIGINT NULL, co_plate_group_id BIGINT NULL, update_by VARCHAR(64), update_time DATETIME(3)) ENGINE=InnoDB");
         jdbc.update("INSERT INTO style(style_id,style_no) VALUES(1,'ST-01'),(2,'ST-02'),(3,'ST-03')");
     }
 

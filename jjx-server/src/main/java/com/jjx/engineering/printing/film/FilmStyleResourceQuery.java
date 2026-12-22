@@ -42,10 +42,11 @@ public class FilmStyleResourceQuery {
         List<Object> args = new ArrayList<>(ids);
         args.add(size);
         args.add((page - 1) * size);
-        var rows = jdbc.queryForList("SELECT c.copy_id AS id,c.copy_no AS no,c.status,c.location,"
+        var rows = jdbc.queryForList("SELECT DISTINCT c.copy_id AS id,c.copy_no AS no,c.status,c.location,"
                 + "c.location_id AS locationId,c.slot_no AS slotNo" + from
                 + " ORDER BY c.copy_id DESC LIMIT ? OFFSET ?", args.toArray());
         attachLocations(rows);
+        attachSources(rows, ids, Kind.COPY);
         int available = ledger.availableCopyCounts(List.of(styleId)).getOrDefault(styleId, 0);
         return new Page(rows, total, available, page, size);
     }
@@ -80,8 +81,42 @@ public class FilmStyleResourceQuery {
         args.add((page - 1) * size);
         var rows = jdbc.queryForList("SELECT DISTINCT p.plate_id AS id,p.plate_no AS no,p.status,p.position" + from
                 + " ORDER BY p.plate_id DESC LIMIT ? OFFSET ?", args.toArray());
+        attachSources(rows, ids, Kind.PLATE);
         int available = ledger.availablePlateCounts(List.of(styleId)).getOrDefault(styleId, 0);
         return new Page(rows, total, available, page, size);
+    }
+
+    /** 本页资源的原始覆盖色版，与当前共版组取交集；产品跨聚合单表 IN 补齐。 */
+    private void attachSources(List<Map<String, Object>> rows, List<Long> groupIds, Kind kind) {
+        if (rows.isEmpty()) return;
+        List<Long> resourceIds = rows.stream().map(row -> ((Number) row.get("id")).longValue()).toList();
+        List<Object> args = new ArrayList<>(resourceIds);
+        args.addAll(groupIds);
+        String resourceMarks = FilmQuery.marks(resourceIds.size());
+        String styleMarks = FilmQuery.marks(groupIds.size());
+        String sql = kind == Kind.COPY
+                ? "SELECT copy_id AS id,style_id AS styleId FROM film_copy_style WHERE copy_id IN ("
+                    + resourceMarks + ") AND style_id IN (" + styleMarks + ")"
+                : "SELECT p.plate_id AS id,covered.style_id AS styleId FROM engineering_screen_plate p"
+                    + " CROSS JOIN JSON_TABLE(p.sources_json,'$[*]' COLUMNS(NESTED PATH '$.styles[*]'"
+                    + " COLUMNS(style_id BIGINT PATH '$.styleId' NULL ON EMPTY))) covered"
+                    + " WHERE p.plate_id IN (" + resourceMarks + ") AND covered.style_id IN (" + styleMarks + ")";
+        var coverage = jdbc.queryForList(sql, args.toArray());
+        Map<Long, Set<Long>> sources = new LinkedHashMap<>();
+        Set<Long> styleIds = new LinkedHashSet<>();
+        for (var source : coverage) {
+            long id = ((Number) source.get("id")).longValue();
+            long styleId = ((Number) source.get("styleId")).longValue();
+            sources.computeIfAbsent(id, key -> new LinkedHashSet<>()).add(styleId);
+            styleIds.add(styleId);
+        }
+        // 可选注入仅兼容既有单元测试；运行时由 Spring 注入同一共版读模型。
+        var identities = (coPlateQuery == null ? new FilmStyleCoPlateQuery(jdbc) : coPlateQuery).identities(styleIds);
+        for (var row : rows) {
+            var ids = sources.getOrDefault(((Number) row.get("id")).longValue(), Set.of());
+            row.put("sources", identities.entrySet().stream().filter(entry -> ids.contains(entry.getKey()))
+                    .map(Map.Entry::getValue).toList());
+        }
     }
 
     /** 共版组内的底片/网版都算本行可用；无共版时仍是本行。 */

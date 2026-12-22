@@ -12,6 +12,13 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 public class FilmStyleResourceController {
     private final FilmStyleResourceQuery query;
+    private final FilmStyleDetailQuery detailQuery;
+
+    @GetMapping("/{styleId}/detail")
+    @SaCheckPermission("engineering:film:view")
+    public Result<FilmStyleDetailQuery.Detail> detail(@PathVariable long styleId) {
+        return Result.success(detailQuery.detail(styleId));
+    }
 
     @GetMapping("/{styleId}/resources")
     @SaCheckPermission("engineering:film:view")
