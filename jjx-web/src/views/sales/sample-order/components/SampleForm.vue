@@ -637,6 +637,7 @@ function onProductDraftConfirm(payload: ProductDraftPayload) {
   form.product.quantity = quantity
   productIsNew.value = true
   productOptions.value = []
+  codeGenVisible.value = false
 }
 
 function clearNewProduct() {

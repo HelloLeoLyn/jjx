@@ -9,6 +9,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { nextTick } from 'vue'
 
 // element-plus 组件样式在 jsdom 下不需要真实 CSS：与本目录既有用例同款处理
 vi.mock('element-plus/es/components/base/style/css', () => ({}))
@@ -80,7 +81,17 @@ vi.mock('@/api/sales/sampleOrder', () => ({
 vi.mock('@/api/sales/quotation', () => ({ quotationApi: { getItems: vi.fn() } }))
 vi.mock('@/api/product', () => ({ searchProduct: vi.fn() }))
 vi.mock('@/utils/request', () => ({ default: vi.fn().mockResolvedValue({ data: { records: [] } }) }))
-vi.mock('@/components/ProductDraftDialog/index.vue', () => ({ default: { template: '<div />' } }))
+vi.mock('@/components/ProductDraftDialog/index.vue', async () => {
+  const { defineComponent } = await import('vue')
+  return {
+    default: defineComponent({
+      name: 'ProductDraftDialogStub',
+      props: { modelValue: Boolean },
+      emits: ['update:modelValue', 'confirm'],
+      template: '<div class="product-draft-dialog-stub" />',
+    }),
+  }
+})
 vi.mock('@/components/attachment/AttachmentUpload.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/attachment/AttachmentManager.vue', () => ({ default: { template: '<div />' } }))
 
@@ -242,6 +253,29 @@ describe('SampleForm 客户选择统一走 CustomerSelector（dev-20261018-038�
     w.findComponent(CustomerSelector).vm.$emit('change', 8, customer({ customerId: 8, contactPerson: '李四' }))
     await flushPromises()
     expect((fieldInput(w, '来源单号')!.element as HTMLInputElement).value).toBe('')
+    w.unmount()
+  })
+
+  it('新建打样产品确认回填后关闭弹窗', async () => {
+    const w = mountForm()
+    await flushPromises()
+    const customerSelector = w.findComponent(CustomerSelector)
+    customerSelector.vm.$emit('update:modelValue', 7)
+    customerSelector.vm.$emit('change', 7, customer())
+    await flushPromises()
+
+    const createButton = w.findAll('button').find((button) => button.text().replace(/\s/g, '') === '新建产品')
+    expect(createButton).toBeTruthy()
+    await createButton!.trigger('click')
+    await flushPromises()
+    const dialog = w.findComponent({ name: 'ProductDraftDialogStub' })
+    expect(dialog.props('modelValue')).toBe(true)
+
+    dialog.vm.$emit('confirm', { productCode: 'AA-002-MEOO', productName: '新产品', serialNo: '002' })
+    await nextTick()
+    await flushPromises()
+    expect(dialog.props('modelValue')).toBe(false)
+    expect((fieldInput(w, '产品名称')!.element as HTMLInputElement).value).toBe('新产品')
     w.unmount()
   })
 })
