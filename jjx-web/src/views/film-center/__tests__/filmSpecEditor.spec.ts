@@ -5,6 +5,7 @@ import Products from '../products/index.vue'
 import FilmSpecEditorDialog from '../components/FilmSpecEditorDialog.vue'
 import FilmBatchImagesDialog from '../components/FilmBatchImagesDialog.vue'
 import FilmStylePickerDialog from '../components/FilmStylePickerDialog.vue'
+import { newFilmStyleRow } from '../components/filmSpecEditor'
 import { resetFilmDemoData } from '../mock'
 import type { FilmStyleLibraryRow } from '@/api/product/film'
 
@@ -145,6 +146,10 @@ function columnLabels(dialog: any): string[] {
 }
 
 describe('新建 / 编辑菲林规范共用编辑器', () => {
+  it('新建色版行不预选印刷方式', () => {
+    expect(newFilmStyleRow(1).printMethod).toBe('')
+  })
+
   it('两个入口共用 FilmSpecEditorDialog，列顺序固定且两边都有加行/挑选/批量图工具栏', async () => {
     const { wrapper, state } = await page()
     expect(wrapper.findAllComponents(FilmSpecEditorDialog)).toHaveLength(2)
@@ -264,6 +269,7 @@ describe('新建 / 编辑菲林规范共用编辑器', () => {
     expect(api.setCoPlate).toHaveBeenCalledWith(1, 4)
     expect(state.editForm.rows[0].coPlateGroupId).toBe(4)
     expect(state.editForm.rows[0].coPlateLabel).toBe('ST-2612-0004')
+    expect(editDialog.text()).toContain('共版：ST-2612-0004')
 
     await editDialog.findAll('button')
       .find((item: any) => item.text() === '共版' && item.attributes('disabled') === undefined)!
@@ -272,6 +278,7 @@ describe('新建 / 编辑菲林规范共用编辑器', () => {
     const reopened = wrapper.findAllComponents(FilmStylePickerDialog)
       .find((item: any) => item.props('purpose') === 'co-plate')
     expect(reopened!.props('clearable')).toBe(true)
+    expect(reopened!.props('coPlateNos')).toEqual(['ST-2612-0004'])
     const reopenedState = (reopened!.vm as any).$.setupState
     reopenedState.clearCoPlate()
     await flushPromises()

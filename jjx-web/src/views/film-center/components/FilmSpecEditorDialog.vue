@@ -88,6 +88,7 @@
       purpose="co-plate"
       single
       :clearable="Boolean(coPlateRow?.coPlateGroupId)"
+      :co-plate-nos="coPlateNos"
       @pick="saveCoPlate"
       @clear="clearCoPlate"
     />
@@ -221,6 +222,14 @@ const coPlateRow = ref<FilmStyleEditorRow | null>(null)
 const coPlateSelectedIds = computed(() => {
   const id = coPlateRow.value?.styleId
   return id ? [Number(id)] : []
+})
+const coPlateNos = computed(() => {
+  const row = coPlateRow.value
+  if (!row?.coPlateGroupId) return []
+  const own = String(row.styleNo || '').trim()
+  const label = String(row.coPlateLabel || '').trim()
+  if (!label) return []
+  return label.split('、').map((item) => item.trim()).filter((item) => item && item !== own)
 })
 function openCoPlate(row: FilmStyleEditorRow) {
   if (props.disabled || !row.styleId) return

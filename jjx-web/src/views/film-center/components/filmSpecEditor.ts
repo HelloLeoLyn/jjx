@@ -16,6 +16,8 @@ export const ARCHIVED_PRODUCT_MESSAGE = '该产品已建立菲林规范，不能
 /** imageRevision 只用于换 key 重挂载图片操作组件，跟随页面既有写法存在行对象上。 */
 export type FilmStyleEditorRow = FilmDraftStyle & {
   imageRevision?: number
+  /** 已落库色版行才有色版号；新建未保存行可为空。 */
+  styleNo?: string
   /** 手动共版组：仅已保存色版行由后端返回；系统不比较图案、颜色或状态。 */
   coPlateGroupId?: number | null
   coPlateLabel?: string
@@ -26,7 +28,7 @@ export type FilmEditStyleRow = FilmStyleEditorRow & { styleNo?: string; original
 
 /** 新建一行空白色版行；新建与编辑沿用同一份默认值。 */
 export function newFilmStyleRow(key: number): FilmStyleEditorRow {
-  return { key, name: '', colorNo: '', inkNo: '', printMethod: '丝印', surface: '', mesh: 300, image: '' }
+  return { key, name: '', colorNo: '', inkNo: '', printMethod: '', surface: '', mesh: 300, image: '' }
 }
 
 /** 复制当前行：来源色版号不继承，名称加副本后缀，图片操作组件重挂载。 */

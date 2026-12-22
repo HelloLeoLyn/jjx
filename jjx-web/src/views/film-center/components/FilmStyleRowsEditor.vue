@@ -66,8 +66,9 @@
         />
       </template>
     </el-table-column>
-    <el-table-column label="印刷说明" min-width="160">
+    <el-table-column label="印刷说明" min-width="210">
       <template #default="{ row }">
+        <div v-if="coPlateSummary(row)" class="co-plate-summary">共版：{{ coPlateSummary(row) }}</div>
         <el-button
           link
           type="primary"
@@ -198,9 +199,19 @@ function printSummary(row: FilmStyleEditorRow): string {
   return [method, requirements.tags.join('、')].filter(Boolean).join(' · ') || '设置'
 }
 
+function coPlateSummary(row: FilmStyleEditorRow): string {
+  if (!row.coPlateGroupId) return ''
+  const label = String(row.coPlateLabel || '').trim()
+  if (!label) return '已设置'
+  const own = String(row.styleNo || '').trim()
+  const others = label.split('、').map((item) => item.trim()).filter((item) => item && item !== own)
+  return others.length ? others.join('、') : '已设置'
+}
+
 function coPlateTitle(row: FilmStyleEditorRow): string {
   if (!row.styleId) return '保存草稿后再设置共版'
-  return row.coPlateLabel ? `共版：${row.coPlateLabel}` : '选择已有色版共版'
+  const summary = coPlateSummary(row)
+  return summary ? `共版：${summary}` : '选择已有色版共版'
 }
 
 function openPrintDescription(row: FilmStyleEditorRow) {
@@ -241,6 +252,13 @@ function applyPrintDescription(value: { printMethod: string; printOptions: strin
   white-space: normal;
   text-align: left;
   line-height: 20px;
+}
+.co-plate-summary {
+  color: var(--el-color-success);
+  font-size: 12px;
+  line-height: 18px;
+  margin-bottom: 2px;
+  word-break: break-word;
 }
 .ink-history-current {
   display: inline-block;

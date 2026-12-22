@@ -16,6 +16,9 @@
     <p v-else class="hint">
       按色版号、名称、色号或产品搜索；可选机种（产品）过滤，清空机种恢复跨产品查询。加入后只复制主数据与图案到当前产品，来源色版不受影响，已加入的不能重复挑选。
     </p>
+    <p v-if="purpose === 'co-plate' && coPlateNos.length" class="current-co-plate">
+      当前共版：{{ coPlateNos.join('、') }}
+    </p>
     <el-form size="large" inline @submit.prevent>
       <el-form-item label="关键字">
         <el-input
@@ -158,8 +161,9 @@ const props = withDefaults(
     purpose?: 'copy' | 'route' | 'co-plate'
     single?: boolean
     clearable?: boolean
+    coPlateNos?: string[]
   }>(),
-  { purpose: 'copy', single: false, clearable: false }
+  { purpose: 'copy', single: false, clearable: false, coPlateNos: () => [] }
 )
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
@@ -186,7 +190,8 @@ let requestSeq = 0
 /** 停用、作废与已加入的行不能勾选；草稿与启用可挑。 */
 function pickReason(row: FilmStyleLibraryRow) {
   if (props.purpose === 'co-plate') {
-    return props.selectedIds.includes(Number(row.styleId)) ? '本色版' : ''
+    if (props.selectedIds.includes(Number(row.styleId))) return '本色版'
+    return props.coPlateNos.includes(String(row.styleNo || '').trim()) ? '已共版' : ''
   }
   if (selected.value.has(row.styleId)) return '已加入'
   if (props.purpose !== 'route')
@@ -196,7 +201,10 @@ function pickReason(row: FilmStyleLibraryRow) {
   return ''
 }
 function canPick(row: FilmStyleLibraryRow) {
-  if (props.purpose === 'co-plate') return !props.selectedIds.includes(Number(row.styleId))
+  if (props.purpose === 'co-plate') {
+    return !props.selectedIds.includes(Number(row.styleId))
+      && !props.coPlateNos.includes(String(row.styleNo || '').trim())
+  }
   return !pickReason(row)
 }
 function changeState(row: FilmStyleLibraryRow) {
@@ -347,6 +355,11 @@ onBeforeUnmount(() => {
 .hint {
   margin: 0 0 12px;
   color: var(--el-text-color-secondary);
+}
+.current-co-plate {
+  margin: 0 0 12px;
+  color: var(--el-color-primary);
+  font-weight: 600;
 }
 .library-pagination {
   margin-top: 12px;
