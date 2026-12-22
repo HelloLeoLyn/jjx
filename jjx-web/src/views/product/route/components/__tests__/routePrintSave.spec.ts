@@ -3,7 +3,6 @@ import { defineComponent, nextTick } from 'vue'
 import { createPinia } from 'pinia'
 import { mount, flushPromises } from '@vue/test-utils'
 import RouteFormDialog from '../RouteFormDialog.vue'
-import PrintChainSelector from '../PrintChainSelector.vue'
 import FilmStylePickerDialog from '@/views/film-center/components/FilmStylePickerDialog.vue'
 import { productRouteApi } from '@/api/product/routing'
 import { printingSearchApi } from '@/api/engineering/printingSearch'
@@ -246,12 +245,6 @@ async function open() {
   await flushPromises()
   return wrapper
 }
-async function addPrintEmpty(wrapper: ReturnType<typeof mount>) {
-  const add = wrapper.findAll('button').find((button) => button.text().includes('新增印刷工序'))!
-  await add.trigger('click')
-  await nextTick()
-  await flushPromises()
-}
 async function addPrint(wrapper: ReturnType<typeof mount>, name: string) {
   const add = wrapper.findAll('button').find((button) => button.text().includes('新增印刷工序'))!
   await add.trigger('click')
@@ -264,16 +257,21 @@ async function addPrint(wrapper: ReturnType<typeof mount>, name: string) {
 function editorState(wrapper: ReturnType<typeof mount>): any {
   return (wrapper.findComponent({ name: 'RouteItemIconEditor' }).vm as any).$.setupState
 }
-async function chooseChain(wrapper: ReturnType<typeof mount>, styleId = 20) {
+async function addFromLibrary(wrapper: ReturnType<typeof mount>, styleId = 20) {
   const records = (await films.routeFilmStyles()).data.records
   const style = records.find((row: any) => row.styleId === styleId)
   expect(style).toBeTruthy()
-  const selector = wrapper.findComponent(PrintChainSelector)
-  selector.vm.$emit('select', { ...style, productId: 1 })
+  const add = wrapper.findAll('button').find((button) => button.text() === '从产品色版添加')!
+  await add.trigger('click')
+  await flushPromises()
+  await nextTick()
+  const picker = wrapper.findComponent(FilmStylePickerDialog)
+  expect(picker.exists()).toBe(true)
+  picker.vm.$emit('pick', [{ ...style, productId: 1 }])
   await flushPromises()
   await nextTick()
   await flushPromises()
-  return (selector.vm as any).$.setupState
+  return editorState(wrapper)
 }
 async function save(wrapper: ReturnType<typeof mount>, close = false) {
   // 只取路线表单自身的底部按钮：印刷行里的 ColorCodePicker 会带出隐藏的「保存」按钮。
@@ -290,26 +288,24 @@ async function save(wrapper: ReturnType<typeof mount>, close = false) {
 const printInput = (wrapper: ReturnType<typeof mount>) =>
   wrapper.find('input[placeholder="如：丝印/移印/网印"]')
 describe('路线印刷新增/修改保存与引用回读', () => {
-  it('手工名称保留，关联色版资料完整保存，重开显示同一色版及版本', async () => {
+  it('从产品色版添加的关联行完整保存，重开仍只读展示同一色版及版本', async () => {
     const w = await open()
-    await addPrint(w, '人工印序')
-    await chooseChain(w)
+    await addFromLibrary(w)
     expect(w.text()).toContain('生效 V1')
     await save(w)
-    expect(stored.items[0]).toMatchObject({ filmId: 10, processName: '人工印序' })
+    expect(stored.items[0]).toMatchObject({ filmId: 10, processName: '正面' })
     expect(JSON.parse(stored.items[0].filmStyleJson).styles[0].styleId).toBe(20)
     await w.setProps({ modelValue: false })
     await w.setProps({ routingId: 77, modelValue: true })
     await flushPromises()
-    expect(w.findComponent(PrintChainSelector).props('filmId')).toBe(10)
-    expect(
-      JSON.parse(w.findComponent(PrintChainSelector).props('filmStyleJson')!).styles[0].styleId
-    ).toBe(20)
+    const linked = w.find('.print-linked-content')
+    expect(linked.exists()).toBe(true)
+    expect(linked.text()).toContain('ST20 正面')
+    expect(w.find('input[placeholder="如：丝印/移印/网印"]').exists()).toBe(false)
   })
-  it('空名称关联时带出色版名称，未关联手工行仍可保存草稿', async () => {
+  it('从产品色版添加带出色版名称，手工行不关联仍可保存草稿', async () => {
     const w = await open()
-    await addPrintEmpty(w)
-    await chooseChain(w)
+    await addFromLibrary(w)
     await save(w)
     expect(stored.items[0].processName).toBe('正面')
     const manual = await open()
@@ -318,27 +314,23 @@ describe('路线印刷新增/修改保存与引用回读', () => {
     expect(stored.items[0].filmId ?? null).toBeNull()
     expect(stored.items[0].processName).toBe('手工工序')
   })
-  it('解除关联清掉自动名称与旧冻结身份，保留颜色及固定要求并可继续手填', async () => {
+  it('关联行不提供更换/解除，仅能删除后重新从产品色版添加', async () => {
     const w = await open()
-    await addPrintEmpty(w)
-    await chooseChain(w)
+    await addFromLibrary(w, 20)
     const state = editorState(w)
-    state.printRows[0].printRequirements = JSON.stringify({
-      styles: [{ styleId: 20, inkColor: 'RED' }],
-      tensionMin: 20,
-    })
-    await nextTick()
-    ;(w.findComponent(PrintChainSelector).vm as any).$.setupState.clearSelection()
-    await nextTick()
+    const areaText = w.find('.print-area').text()
+    expect(areaText).not.toContain('更换')
+    expect(areaText).not.toContain('解除')
+    await state.removePrintRow(state.printRows[0])
     await flushPromises()
-    expect(state.printRows[0].processName).toBe('')
-    expect(JSON.parse(state.printRows[0].printRequirements).tensionMin).toBe(20)
-    state.printRows[0].processName = '手填印序'
+    await nextTick()
+    expect(state.printRows).toHaveLength(0)
+    await addFromLibrary(w, 21)
     await save(w)
-    expect(stored.items[0].filmVersionId ?? null).toBeNull()
-    expect(JSON.parse(stored.items[0].customProcessParams).colorNo).toBe('RED')
+    expect(JSON.parse(stored.items[0].filmStyleJson).styles[0].styleId).toBe(21)
+    expect(stored.items[0].processName).toBe('背面')
   })
-  it('批量添加与行内关联使用相同带出，已添加色版跳过', async () => {
+  it('批量添加色版带出完整字段，已添加色版跳过', async () => {
     const w = await open()
     const state = editorState(w)
     const style = { ...(await films.routeFilmStyles()).data.records[0], productId: 1 }
@@ -354,28 +346,29 @@ describe('路线印刷新增/修改保存与引用回读', () => {
       styleSource: 'STYLE_LIBRARY',
     })
   })
-  it('更换色版保留固定要求、工时和已有备注，取消差异不修改', async () => {
+  it('保存保留关联行工时、备注和固定要求；查看关联资料不改历史固定要求', async () => {
     const w = await open()
-    await addPrint(w, '替换样式')
-    await chooseChain(w)
-    let row = editorState(w).printRows[0]
+    await addFromLibrary(w, 20)
+    const state = editorState(w)
+    const row = state.printRows[0]
     row.printRequirements = JSON.stringify({
       meshMin: 100,
       tensionMin: 20,
-      styles: [{ styleId: 20, inkColor: '' }],
+      styles: [{ styleId: 20, inkColor: 'RED' }],
     })
     row.customLaborHours = 1.2
     row.customMachineHours = 2.5
     row.remark = '保留备注'
-    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
-    await chooseChain(w, 21)
-    expect(JSON.parse(editorState(w).printRows[0].filmStyleJson).styles[0].styleId).toBe(20)
-    await chooseChain(w, 21)
+    await nextTick()
+    const before = row.printRequirements
+    await state.openPrintDetails(row)
+    await flushPromises()
+    expect(row.printRequirements).toBe(before)
     await save(w)
     expect(JSON.parse(stored.items[0].printRequirements)).toMatchObject({
       meshMin: 100,
       tensionMin: 20,
-      styles: [{ styleId: 21, inkColor: 'BLUE' }],
+      styles: [{ styleId: 20, inkColor: 'RED' }],
     })
     expect(stored.items[0]).toMatchObject({
       customLaborHours: 1.2,
@@ -385,8 +378,7 @@ describe('路线印刷新增/修改保存与引用回读', () => {
   })
   it('无档案但有生效版本的色版可保存STYLE绑定，不增加实体网版必选', async () => {
     const w = await open()
-    await addPrint(w, '未晒版')
-    await chooseChain(w, 22)
+    await addFromLibrary(w, 22)
     await save(w)
     expect(stored.items[0].filmId ?? null).toBeNull()
     expect(stored.items[0].defaultPlateId ?? null).toBeNull()
@@ -395,7 +387,7 @@ describe('路线印刷新增/修改保存与引用回读', () => {
       styles: [{ styleId: 22 }],
     })
   })
-  it('历史绑定不改时保留，重新关联才清除旧身份', async () => {
+  it('旧历史绑定不改时保留字段，界面不提供重新关联入口', async () => {
     stored = {
       routingId: 77,
       productId: 1,
@@ -417,12 +409,14 @@ describe('路线印刷新增/修改保存与引用回读', () => {
     await w.setProps({ modelValue: false })
     await w.setProps({ routingId: 77, modelValue: true })
     await flushPromises()
-    expect(w.text()).toContain('历史绑定：A1')
+    expect(w.text()).not.toContain('历史绑定：A1')
+    expect(w.find('.print-area').text()).not.toContain('更换')
+    expect(w.find('.print-area').text()).not.toContain('解除')
+    const state = editorState(w)
+    expect(state.printRows[0].artworkNo).toBe('A1')
+    expect(state.printRows[0].artworkVersionNo).toBe('V2')
     await save(w)
     expect(stored.items[0].artworkVersionId).toBe(3)
-    await chooseChain(w)
-    await save(w)
-    expect(stored.items[0].artworkVersionId ?? null).toBeNull()
   })
   it('保存失败保留表单，空名称校验定位印刷行', async () => {
     const w = await open()

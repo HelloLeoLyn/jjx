@@ -6,8 +6,8 @@ import { printingSearchApi } from '@/api/engineering/printingSearch'
 vi.mock('@/api/engineering/printingSearch', () => ({ printingSearchApi: { plate: vi.fn(), search: vi.fn() } }))
 const Dialog = defineComponent({ props: ['modelValue'], template: '<div v-if="modelValue"><slot /><slot name="footer" /></div>' })
 const wrappers: ReturnType<typeof mount>[] = []
-const mountDetails = (row: any, readOnly = true) => {
-  const wrapper = mount(PrintPlateDetails, { props: { row, readOnly }, global: { directives: { loading: {} }, stubs: { ElDialog: Dialog } } })
+const mountDetails = (row: any, readOnly = true, extraProps: Record<string, any> = {}) => {
+  const wrapper = mount(PrintPlateDetails, { props: { row, readOnly, ...extraProps }, global: { directives: { loading: {} }, stubs: { ElDialog: Dialog } } })
   wrappers.push(wrapper)
   return wrapper
 }
@@ -90,6 +90,15 @@ describe('网版关联资料', () => {
     expect(wrapper.text()).toContain('ST1 正面')
     expect(wrapper.text()).toContain('未维护色版图')
     expect(wrapper.find('img').attributes('src')).toContain('/system/attachment/download/501')
+  })
+  it('隐藏固定印刷要求时只展示关联资料，不渲染输入框也不回写需求', async () => {
+    const wrapper = mountDetails(row(), false, { showRequirements: false })
+    await wrapper.find('button').trigger('click'); await flushPromises()
+    expect(printingSearchApi.plate).toHaveBeenCalledWith(4)
+    expect(wrapper.text()).toContain('FILM-001')
+    expect(wrapper.text()).not.toContain('固定印刷要求')
+    expect(wrapper.find('input').exists()).toBe(false)
+    expect(wrapper.emitted('update:requirements')).toBeUndefined()
   })
   it('关闭弹窗后晚到结果不能带入下一次打开', async () => {
     let resolveOld!: (value: any) => void

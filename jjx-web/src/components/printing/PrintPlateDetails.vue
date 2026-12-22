@@ -43,14 +43,16 @@
       <ProcessStylesPicker :sources="plateSources" :model-value="styleRequirements" :readonly="readOnly || !!row.printingSnapshot || legacyBinding" @update:model-value="v => emit('update:requirements', v)" />
       <p v-if="!plateSources.length">未记录样式，不从当前资料补推历史。</p>
       </template>
-      <el-divider content-position="left">固定印刷要求（当前工序）</el-divider>
-      <template v-if="readOnly || row.printingSnapshot || legacyBinding"><p>{{ printingRequirements(row) }}</p></template>
-      <el-form v-else label-width="110px" size="small">
-        <p class="hint">按工序填写允许范围，网版的登记参数不会覆盖这些要求。</p>
-        <el-form-item label="印刷位置"><el-input :model-value="requirement('position')" placeholder="印刷位置" @update:model-value="v => updateRequirement('position', v)" /></el-form-item>
-        <el-form-item label="目数范围"><div class="range"><el-input :model-value="requirement('meshMin')" placeholder="目数下限" @update:model-value="v => updateRequirement('meshMin', v)" /><span>至</span><el-input :model-value="requirement('meshMax')" placeholder="目数上限" @update:model-value="v => updateRequirement('meshMax', v)" /></div></el-form-item>
-        <el-form-item label="张力（N/cm）"><div class="range"><el-input :model-value="requirement('tensionMin')" placeholder="张力下限 N/cm" @update:model-value="v => updateRequirement('tensionMin', v)" /><span>至</span><el-input :model-value="requirement('tensionMax')" placeholder="张力上限 N/cm" @update:model-value="v => updateRequirement('tensionMax', v)" /></div></el-form-item>
-      </el-form>
+      <template v-if="showRequirements">
+        <el-divider content-position="left">固定印刷要求（当前工序）</el-divider>
+        <template v-if="readOnly || row.printingSnapshot || legacyBinding"><p>{{ printingRequirements(row) }}</p></template>
+        <el-form v-else label-width="110px" size="small">
+          <p class="hint">按工序填写允许范围，网版的登记参数不会覆盖这些要求。</p>
+          <el-form-item label="印刷位置"><el-input :model-value="requirement('position')" placeholder="印刷位置" @update:model-value="v => updateRequirement('position', v)" /></el-form-item>
+          <el-form-item label="目数范围"><div class="range"><el-input :model-value="requirement('meshMin')" placeholder="目数下限" @update:model-value="v => updateRequirement('meshMin', v)" /><span>至</span><el-input :model-value="requirement('meshMax')" placeholder="目数上限" @update:model-value="v => updateRequirement('meshMax', v)" /></div></el-form-item>
+          <el-form-item label="张力（N/cm）"><div class="range"><el-input :model-value="requirement('tensionMin')" placeholder="张力下限 N/cm" @update:model-value="v => updateRequirement('tensionMin', v)" /><span>至</span><el-input :model-value="requirement('tensionMax')" placeholder="张力上限 N/cm" @update:model-value="v => updateRequirement('tensionMax', v)" /></div></el-form-item>
+        </el-form>
+      </template>
     </div>
     <template #footer><el-button @click="visible = false">{{ readOnly ? '关闭' : '返回工序录入' }}</el-button></template>
   </el-dialog>
@@ -64,7 +66,7 @@ import { printingSearchApi, type PrintSearchRow } from '@/api/engineering/printi
 import { ScreenPlateStatusEnum } from '@/enums/engineering/resource'
 import { printingBinding, printingIdentity, printingRequirements, type SpecProcessRow } from '@/views/engineering/product-spec/components/workSpecProcessRows'
 import { attachmentApi } from '@/api/system/attachment'
-const props = withDefaults(defineProps<{ row: SpecProcessRow; readOnly?: boolean; showStyles?: boolean; showTrigger?: boolean }>(), { readOnly: true, showStyles: true, showTrigger: true })
+const props = withDefaults(defineProps<{ row: SpecProcessRow; readOnly?: boolean; showStyles?: boolean; showTrigger?: boolean; showRequirements?: boolean }>(), { readOnly: true, showStyles: true, showTrigger: true, showRequirements: true })
 const emit = defineEmits<{ 'update:requirements': [value: string] }>()
 const visible = ref(false)
 const loading = ref(false)
@@ -138,6 +140,7 @@ function requirement(key: string) {
   try { return String(JSON.parse(props.row.printRequirements || '{}')?.[key] ?? '') } catch { return '' }
 }
 function updateRequirement(key: string, value: string) {
+  if (!props.showRequirements) return
   let requirements: Record<string, unknown>
   try { requirements = JSON.parse(props.row.printRequirements || '{}') } catch { requirements = {} }
   if (!requirements || typeof requirements !== 'object' || Array.isArray(requirements)) requirements = {}

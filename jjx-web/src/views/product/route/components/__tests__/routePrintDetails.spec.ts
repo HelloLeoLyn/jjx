@@ -45,6 +45,7 @@ describe('工艺路线详情的印刷资料列', () => {
     for (const old of ['菲林', '图案版本', '固定工艺要求', '建议网版 / 网框', '网版', '待关联网版']) expect(headers).not.toContain(old)
     expect(wrapper.text()).toContain('PLATE-004')
     expect(wrapper.findComponent(PrintPlateDetails).props('readOnly')).toBe(true)
+    expect(wrapper.findComponent(PrintPlateDetails).props('showRequirements')).toBe(false)
     expect(wrapper.text()).not.toContain('旧菲林文字')
   })
 })

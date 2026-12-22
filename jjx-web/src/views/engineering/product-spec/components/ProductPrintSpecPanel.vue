@@ -15,7 +15,7 @@
           <el-table-column label="油墨编号" min-width="120"><template #default="{ row }">{{ printParams(row).inkNo ?? '-' }}</template></el-table-column>
           <template v-if="compactResources">
             <el-table-column label="菲林版本 / 网版" min-width="180"><template #default="{ row }">{{ printingVersion(row) }} / {{ printingPlate(row) }}</template></el-table-column>
-            <el-table-column label="关联资料" width="110" align="center"><template #default="{ row }"><PrintPlateDetails :row="row" /></template></el-table-column>
+            <el-table-column label="关联资料" width="110" align="center"><template #default="{ row }"><PrintPlateDetails :row="row" :show-requirements="!compactResources" /></template></el-table-column>
           </template>
           <template v-else>
             <el-table-column v-if="showFilm" label="菲林" min-width="120"><template #default="{ row }">{{ printParams(row).filmNo ?? '-' }}</template></el-table-column>
