@@ -41,7 +41,7 @@
         />
       </template>
     </el-table-column>
-    <el-table-column label="色号" min-width="190">
+    <el-table-column label="色号" min-width="210">
       <template #default="{ row }">
         <ColorCodePicker
           v-model="row.colorNo"

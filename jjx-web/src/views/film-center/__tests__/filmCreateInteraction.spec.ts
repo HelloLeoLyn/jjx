@@ -93,8 +93,8 @@ describe('新建菲林规范上传与色版表格', () => {
     const table = dialog.find('.create-style-table')
     const columns = table.findAllComponents({ name: 'ElTableColumn' })
     expect(columns.map((column) => [column.props('label'), column.props('width') || column.props('minWidth')])).toEqual([
-      ['预览', '76'], ['印刷方向', '110'], ['名称', '165'], ['色号', '190'], ['目数', '120'],
-      ['印刷说明', '160'], ['操作', '200'],
+      ['预览', '76'], ['印刷方向', '110'], ['名称', '165'], ['色号', '210'], ['目数', '120'],
+      ['印刷说明', '210'], ['操作', '270'],
     ])
     const tableComponent = dialog.findComponent({ name: 'ElTable' })
     expect(tableComponent.props('fit')).not.toBe(false)

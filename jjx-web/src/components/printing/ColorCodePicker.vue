@@ -14,6 +14,16 @@
     style="width: 100%"
     @update:model-value="onChange"
   >
+    <template #prefix>
+      <el-tooltip :content="currentTitle" placement="top">
+        <span
+          class="color-code-current"
+          :class="{ empty: !currentHex }"
+          :style="chipStyle(currentHex)"
+          :aria-label="currentTitle"
+        />
+      </el-tooltip>
+    </template>
     <el-option v-for="item in options" :key="item.code" :label="item.code" :value="item.code">
       <span class="color-code-option">
         <span class="color-code-chip" :style="chipStyle(item.hex)" />
@@ -43,7 +53,7 @@
   />
 </template>
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { colorArchiveApi, colorSampleApi, type ColorSample } from '@/api/engineering/colorSample'
 import { useUserStore } from '@/store/modules/user'
@@ -72,7 +82,15 @@ const queryKeyword = ref('')
 const createVisible = ref(false)
 const createCode = ref('')
 const creating = ref(false)
+const currentHex = ref('')
+const currentTitle = computed(() => {
+  if (!props.modelValue?.trim()) return '未填写色号'
+  return currentHex.value
+    ? `屏幕近似色 ${currentHex.value}，以实物色卡/打样为准`
+    : '未收录屏幕色值，色块仅作提示'
+})
 let sequence = 0
+let currentSequence = 0
 
 const canEdit = computed(() => user.hasPermission('ink:edit'))
 const canCreate = computed(() => {
@@ -90,7 +108,16 @@ async function search(rawKeyword = '') {
   loading.value = true
   try {
     const response = await colorSampleApi.list({ keyword: keyword || undefined, limit: 100 })
-    if (current === sequence) options.value = response.data || []
+    if (current === sequence) {
+      options.value = response.data || []
+      const hit = options.value.find(
+        (item) => normalizeCode(item.code) === normalizeCode(props.modelValue)
+      )
+      if (hit) {
+        currentSequence++
+        currentHex.value = validHex(hit.hex)
+      }
+    }
   } catch {
     if (current === sequence) options.value = []
   } finally {
@@ -98,23 +125,58 @@ async function search(rawKeyword = '') {
   }
 }
 
+function normalizeCode(value: string) {
+  return value.trim().replace(/\s+/g, ' ').toUpperCase()
+}
+
+function validHex(hex?: string | null) {
+  const value = (hex || '').trim().toUpperCase()
+  return /^#[0-9A-F]{6}$/.test(value) ? value : ''
+}
+
+async function resolveCurrent(raw?: string) {
+  const code = normalizeCode(raw || '')
+  const current = ++currentSequence
+  if (!code) {
+    currentHex.value = ''
+    return
+  }
+  const hit = options.value.find((item) => normalizeCode(item.code) === code)
+  if (hit) {
+    currentHex.value = validHex(hit.hex)
+    return
+  }
+  try {
+    const response = await colorSampleApi.list({ keyword: code, limit: 100 })
+    if (current !== currentSequence) return
+    const found = (response.data || []).find((item) => normalizeCode(item.code) === code)
+    currentHex.value = validHex(found?.hex)
+  } catch {
+    if (current === currentSequence) currentHex.value = ''
+  }
+}
+
 function onChange(value: string) {
   if (!value) {
+    currentSequence++
+    currentHex.value = ''
     emit('update:modelValue', '')
     return
   }
   const hit = options.value.find((item) => item.code.toUpperCase() === value.trim().toUpperCase())
   if (!hit) {
-    if (props.allowManual) emit('update:modelValue', value.trim())
+    if (props.allowManual) {
+      currentSequence++
+      currentHex.value = ''
+      emit('update:modelValue', value.trim())
+    }
     return
   }
+  currentSequence++
+  currentHex.value = validHex(hit.hex)
   emit('update:modelValue', hit.code.toUpperCase())
   emit('pick', hit)
   queryKeyword.value = ''
-}
-
-function normalizeCode(value: string) {
-  return value.trim().replace(/\s+/g, ' ').toUpperCase()
 }
 
 function openCreate() {
@@ -160,6 +222,8 @@ async function saveCreate(input: { code: string; book: string; group: string; he
         book: input.book.trim() || null,
         source: 'MANUAL',
       }
+    currentSequence++
+    currentHex.value = validHex(created.hex)
     emit('update:modelValue', created.code.toUpperCase())
     emit('pick', created)
   } catch (error: any) {
@@ -170,14 +234,22 @@ async function saveCreate(input: { code: string; book: string; group: string; he
 }
 
 function chipStyle(hex?: string | null) {
-  return hex
-    ? { backgroundColor: hex, border: '1px solid var(--el-border-color)' }
+  const value = validHex(hex)
+  return value
+    ? { backgroundColor: value, border: '1px solid var(--el-border-color)' }
     : { backgroundColor: 'transparent', border: '1px dashed var(--el-border-color)' }
 }
 
+watch(
+  () => props.modelValue,
+  (value) => {
+    void resolveCurrent(value)
+  },
+  { immediate: true }
+)
+
 onMounted(() => {
   void search('')
-  void props
 })
 </script>
 <style scoped>
@@ -185,6 +257,13 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.color-code-current {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  flex: none;
 }
 .color-code-chip {
   display: inline-block;

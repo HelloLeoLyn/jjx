@@ -92,8 +92,34 @@ it('菲林手工模式允许未建档色号，保留原始色号内容，不创�
   wrapper.unmount()
 })
 
-it('有 ink:edit 权限时输入未建档色号可新建并选中，无权限时不显示入口', async () => {
+it('色号输入框左侧显示当前色块，未知色号显示虚线空色块', async () => {
+  const sample = { code: 'PANTONE 186 C', label: 'PANTONE 186 C', group: '红/粉', hex: '#C8102E' }
+  vi.mocked(colorSampleApi.list).mockResolvedValue({ data: [sample] } as never)
+  const known = mount(ColorCodePicker, {
+    props: { modelValue: 'PANTONE 186 C' },
+    ...mountOptions,
+  })
+  await flushPromises()
+  const swatch = known.find('.color-code-current')
+  expect(swatch.exists()).toBe(true)
+  expect(swatch.classes()).not.toContain('empty')
+  expect(swatch.attributes('aria-label')).toContain('#C8102E')
+  known.unmount()
+
   vi.mocked(colorSampleApi.list).mockResolvedValue({ data: [] } as never)
+  const unknown = mount(ColorCodePicker, {
+    props: { modelValue: '客户色-X' },
+    ...mountOptions,
+  })
+  await flushPromises()
+  const empty = unknown.find('.color-code-current')
+  expect(empty.exists()).toBe(true)
+  expect(empty.classes()).toContain('empty')
+  expect(empty.attributes('aria-label')).toContain('未收录屏幕色值')
+  unknown.unmount()
+})
+
+it('有 ink:edit 权限时输入未建档色号可新建并选中，无权限时不显示入口', async () => {  vi.mocked(colorSampleApi.list).mockResolvedValue({ data: [] } as never)
   vi.mocked(colorArchiveApi.create).mockResolvedValue({} as never)
   const wrapper = mount(ColorCodePicker, {
     props: { modelValue: '' },
