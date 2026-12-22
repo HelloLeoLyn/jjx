@@ -2,7 +2,15 @@
   <AppDialog
     class="film-input-dialog"
     v-model="visible"
-    :title="purpose === 'route' ? (single ? '关联产品色版' : '从产品色版添加') : purpose === 'co-plate' ? '选择已有色版共版' : '从色版库挑选'"
+    :title="
+      purpose === 'route'
+        ? single
+          ? '关联产品色版'
+          : '从产品色版添加'
+        : purpose === 'co-plate'
+          ? '选择已有色版共版'
+          : '从色版库挑选'
+    "
     width="min(1100px, 96vw)"
     append-to-body
     destroy-on-close
@@ -66,7 +74,11 @@
         ></template>
       </el-table-column>
       <el-table-column v-else type="selection" width="60" :selectable="canPick" />
-      <el-table-column v-if="purpose === 'route' || purpose === 'co-plate'" label="预览" width="76" align="center"
+      <el-table-column
+        v-if="purpose === 'route' || purpose === 'co-plate'"
+        label="预览"
+        width="76"
+        align="center"
         ><template #default="{ row }"
           ><FilmStylePreview :style-id="row.styleId" :image-file-id="row.imageFileId" /></template
       ></el-table-column>
@@ -90,9 +102,7 @@
       >
       <el-table-column v-if="purpose !== 'route'" label="来源产品" min-width="180">
         <template #default="{ row }">
-          <span v-if="row.productCode || row.productName"
-            >{{ row.productCode }} {{ row.productName }}</span
-          >
+          <span v-if="row.productCode">{{ row.productCode }} </span>
           <span v-else class="muted">—</span>
         </template>
       </el-table-column>
@@ -110,7 +120,10 @@
           }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column :label="purpose === 'route' ? '提示' : purpose === 'co-plate' ? '提示' : '已在表格'" min-width="130">
+      <el-table-column
+        :label="purpose === 'route' ? '提示' : purpose === 'co-plate' ? '提示' : '已在表格'"
+        min-width="130"
+      >
         <template #default="{ row }">{{ pickReason(row) || '—' }}</template>
       </el-table-column>
     </el-table>
@@ -127,7 +140,9 @@
     <template #footer>
       <span class="pick-count">已选 {{ selection.length }} 行</span>
       <el-alert v-if="error" :title="error" type="error" :closable="false" />
-      <el-button v-if="purpose === 'co-plate'" :disabled="!clearable" @click="clearCoPlate">解除共版</el-button>
+      <el-button v-if="purpose === 'co-plate'" :disabled="!clearable" @click="clearCoPlate"
+        >解除共版</el-button
+      >
       <el-button @click="visible = false">取消</el-button>
       <el-button type="primary" :disabled="!selection.length" @click="confirm">{{
         single ? '确认关联' : '加入表格'

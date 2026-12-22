@@ -3,7 +3,7 @@
     class="film-input-dialog"
     v-model="visibleProxy"
     :title="title"
-    width="min(1180px, 96vw)"
+    width="min(1280px, 96vw)"
     append-to-body
     :close-on-click-modal="false"
     destroy-on-close
@@ -53,7 +53,9 @@
           replace-label="重新上传"
           @update:model-value="onDesignImage"
         >
-          <span v-if="mode === 'create'" class="muted">母图必填；可对每个色版从母图框选裁剪图案</span>
+          <span v-if="mode === 'create'" class="muted"
+            >母图必填；可对每个色版从母图框选裁剪图案</span
+          >
         </FilmImageUpload>
       </el-form-item>
       <el-form-item label="色版行" required>
@@ -70,8 +72,12 @@
         />
         <div class="create-add-row">
           <el-button size="large" :disabled="disabled" @click="emit('add')">+ 加一行</el-button>
-          <el-button size="large" :disabled="disabled" @click="pickVisibleProxy = true">从色版库挑选</el-button>
-          <el-button size="large" :disabled="disabled" @click="batchVisibleProxy = true">批量上传图片</el-button>
+          <el-button size="large" :disabled="disabled" @click="pickVisibleProxy = true"
+            >从色版库挑选</el-button
+          >
+          <el-button size="large" :disabled="disabled" @click="batchVisibleProxy = true"
+            >批量上传图片</el-button
+          >
         </div>
       </el-form-item>
     </el-form>
@@ -133,40 +139,43 @@ import type { FilmSpecMode, FilmSpecProductCandidate, FilmStyleEditorRow } from 
  * 表单、色版行表格、加行/挑选/批量图工具栏与图片操作（设计图、裁剪、行图片）都在这里，
  * 两个入口只保留各自的提交语义（建档发布 V1 / 保存草稿、定版发布、放弃草稿）。
  */
-const props = withDefaults(defineProps<{
-  modelValue: boolean
-  mode: FilmSpecMode
-  filmName: string
-  designImage: string
-  rows: FilmStyleEditorRow[]
-  disabled?: boolean
-  productCode?: string
-  candidates?: FilmSpecProductCandidate[]
-  candidatesLoading?: boolean
-  archivedProduct?: FilmSpecProductCandidate | null
-  pickVisible?: boolean
-  batchVisible?: boolean
-  cropVisible?: boolean
-  batchImages?: FilmBatchImage[]
-  selectedStyleIds?: number[]
-  pickerProductId?: number | null
-  cropRowKey?: number | string | null
-  cropRowLabel?: string
-}>(), {
-  disabled: false,
-  productCode: '',
-  candidates: () => [],
-  candidatesLoading: false,
-  archivedProduct: null,
-  pickVisible: false,
-  batchVisible: false,
-  cropVisible: false,
-  batchImages: () => [],
-  selectedStyleIds: () => [],
-  pickerProductId: null,
-  cropRowKey: null,
-  cropRowLabel: '当前行',
-})
+const props = withDefaults(
+  defineProps<{
+    modelValue: boolean
+    mode: FilmSpecMode
+    filmName: string
+    designImage: string
+    rows: FilmStyleEditorRow[]
+    disabled?: boolean
+    productCode?: string
+    candidates?: FilmSpecProductCandidate[]
+    candidatesLoading?: boolean
+    archivedProduct?: FilmSpecProductCandidate | null
+    pickVisible?: boolean
+    batchVisible?: boolean
+    cropVisible?: boolean
+    batchImages?: FilmBatchImage[]
+    selectedStyleIds?: number[]
+    pickerProductId?: number | null
+    cropRowKey?: number | string | null
+    cropRowLabel?: string
+  }>(),
+  {
+    disabled: false,
+    productCode: '',
+    candidates: () => [],
+    candidatesLoading: false,
+    archivedProduct: null,
+    pickVisible: false,
+    batchVisible: false,
+    cropVisible: false,
+    batchImages: () => [],
+    selectedStyleIds: () => [],
+    pickerProductId: null,
+    cropRowKey: null,
+    cropRowLabel: '当前行',
+  }
+)
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]

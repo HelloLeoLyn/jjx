@@ -32,7 +32,7 @@
     </el-table-column>
     <el-table-column label="名称" min-width="165">
       <template #default="{ row }">
-        <el-tag v-if="row.styleId" size="large" type="info">库中复制</el-tag>
+        <!-- <el-tag v-if="row.styleId" size="large" type="info">库中复制</el-tag> -->
         <el-input
           v-model="row.name"
           size="large"
@@ -68,7 +68,7 @@
     </el-table-column>
     <el-table-column label="印刷说明" min-width="210">
       <template #default="{ row }">
-        <div v-if="coPlateSummary(row)" class="co-plate-summary">共版：{{ coPlateSummary(row) }}</div>
+        <!-- <div v-if="coPlateSummary(row)" class="co-plate-summary">共版：{{ coPlateSummary(row) }}</div> -->
         <el-button
           link
           type="primary"
@@ -77,10 +77,11 @@
           :disabled="disabled"
           :title="printSummary(row)"
           @click="openPrintDescription(row)"
-        >{{ printSummary(row) }}</el-button>
+          >{{ printSummary(row) }}</el-button
+        >
       </template>
     </el-table-column>
-    <el-table-column label="操作" width="200" align="center">
+    <el-table-column label="操作" width="270" align="center" fixed="right">
       <template #default="{ row, $index }">
         <FilmStyleImageActions
           :key="`image-${row.key}-${row.imageRevision || 0}`"
@@ -186,9 +187,10 @@ function directionOf(row: FilmStyleEditorRow): string {
 function onDirectionChange(row: FilmStyleEditorRow, value: string | undefined | null) {
   const direction = String(value || '')
   const requirements = readPrintRequirements(row.printOptions, row.printMethod)
-  const nextOptions = direction || requirements.tags.length
-    ? JSON.stringify({ direction, tags: requirements.tags })
-    : ''
+  const nextOptions =
+    direction || requirements.tags.length
+      ? JSON.stringify({ direction, tags: requirements.tags })
+      : ''
   row.printOptions = nextOptions
   if (['正印', '反印'].includes(row.printMethod || '')) row.printMethod = ''
 }
@@ -204,7 +206,10 @@ function coPlateSummary(row: FilmStyleEditorRow): string {
   const label = String(row.coPlateLabel || '').trim()
   if (!label) return '已设置'
   const own = String(row.styleNo || '').trim()
-  const others = label.split('、').map((item) => item.trim()).filter((item) => item && item !== own)
+  const others = label
+    .split('、')
+    .map((item) => item.trim())
+    .filter((item) => item && item !== own)
   return others.length ? others.join('、') : '已设置'
 }
 

@@ -28,7 +28,7 @@
           >
         </el-checkbox-group>
       </el-form-item>
-      <el-form-item label="备注">
+      <!-- <el-form-item label="备注">
         <el-input
           v-model="note"
           type="textarea"
@@ -38,7 +38,7 @@
           :disabled="disabled"
           :placeholder="notePlaceholder"
         />
-      </el-form-item>
+      </el-form-item> -->
     </el-form>
     <p class="table-note">
       {{ saveHint }}
