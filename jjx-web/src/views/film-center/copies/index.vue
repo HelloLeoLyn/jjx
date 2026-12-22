@@ -6,80 +6,203 @@
       >
     </div>
     <FilmSplitDialog v-model="splitVisible" :copy="splitCopy" @split="onSplitDone" />
-    <AppDialog v-model="issueVisible" title="出片申请" width="min(1180px, 96vw)" destroy-on-close>
-      <div v-loading="issueLoading">
-        <el-form label-width="96px" class="issue-form">
-          <el-form-item label="产品" required>
-            <el-select
-              v-model="issueProductIds"
-              multiple
-              filterable
-              placeholder="可多选；选多个产品即为拼版"
-              style="width: 100%"
-              @change="onIssueProductsChange"
-            >
-              <el-option
-                v-for="product in archivedProducts"
-                :key="product.productId"
-                :label="`${product.productCode} ${product.productName}`"
-                :value="product.productId"
-              />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="出片数量">
-            <el-input-number
-              v-model="issueQuantity"
-              :min="1"
-              :max="5000"
-              controls-position="right"
+    <AppDialog
+      v-model="issueVisible"
+      title="出片申请"
+      width="min(1180px, 96vw)"
+      class="issue-dialog"
+      destroy-on-close
+    >
+      <div v-loading="issueLoading" class="issue-dialog-body">
+        <section class="issue-section">
+          <div class="issue-section-title">产品菲林规范</div>
+          <div class="issue-spec-toolbar">
+            <el-input
+              v-model="issueSpecKeyword"
+              clearable
+              placeholder="产品编码/机种号"
+              style="width: 240px"
+              @keyup.enter="searchIssueSpecs"
+              @clear="searchIssueSpecs"
             />
-            <span class="muted unit">张</span>
-          </el-form-item>
-          <el-form-item label="底片图" required>
-            <div v-if="issueDesignAuto" class="issue-design-auto">
-              <el-tag type="success">使用档案设计图</el-tag>
+            <el-button type="primary" @click="searchIssueSpecs">查询</el-button>
+            <el-button
+              type="primary"
+              :plain="issueSpecIssueState !== ISSUE_SPEC_FILTER_ALL"
+              @click="setIssueSpecFilter(ISSUE_SPEC_FILTER_ALL)"
+              >全部</el-button
+            >
+            <el-button
+              type="primary"
+              :plain="issueSpecIssueState !== issueStateEnum.UNISSUED.value"
+              @click="setIssueSpecFilter(issueStateEnum.UNISSUED.value)"
+              >未出片产品菲林</el-button
+            >
+          </div>
+          <el-table
+            v-loading="issueSpecLoading"
+            :data="issueSpecs"
+            row-key="productId"
+            border
+            size="small"
+            class="issue-spec-table"
+          >
+            <el-table-column label="选择" width="56" align="center">
+              <template #default="{ row }">
+                <el-checkbox
+                  :model-value="isIssueSpecSelected(row.productId)"
+                  :disabled="!canSelectIssueSpec(row)"
+                  @change="toggleIssueSpec(row)"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column prop="productCode" label="产品编码" min-width="140" />
+            <el-table-column prop="productName" label="产品名称" min-width="140" />
+            <el-table-column label="机种号" width="110">
+              <template #default="{ row }">{{ row.machineModel || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="当前版本" width="90" align="center">
+              <template #default="{ row }">
+                {{ row.currentVersionNo ? `V${row.currentVersionNo}` : '—' }}
+              </template>
+            </el-table-column>
+            <el-table-column prop="styleCount" label="色版数" width="80" align="center" />
+            <el-table-column prop="availableCopyCount" label="可用底片" width="90" align="center" />
+            <el-table-column label="出片状态" width="95" align="center">
+              <template #default="{ row }">
+                <el-tag size="small" :type="issueStateEnum.getTagProps(row.issueState).type">
+                  {{ issueStateEnum.getLabel(row.issueState) || row.issueState }}
+                </el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-pagination
+            v-if="issueSpecsTotal > 0"
+            class="issue-spec-pagination"
+            :current-page="issueSpecPageNum"
+            :page-size="issueSpecPageSize"
+            :total="issueSpecsTotal"
+            layout="total, prev, pager, next"
+            @current-change="changeIssueSpecPage"
+          />
+          <p v-if="!issueSpecLoading && !issueSpecs.length" class="muted">
+            没有符合条件的产品菲林规范。
+          </p>
+        </section>
+
+        <section class="issue-section">
+          <div class="issue-section-title">
+            已选产品菲林规范
+            <span class="muted">共 {{ issueSelections.length }} 个</span>
+          </div>
+          <div v-if="issueSelections.length" class="issue-selected-grid">
+            <div v-for="spec in issueSelections" :key="spec.productId" class="issue-selected-spec">
+              <span class="issue-selected-code">{{ spec.productCode }}</span>
               <span class="muted"
-                >单产品且当前生效版本行全选，直接使用该产品菲林档案的完整设计图。</span
+                >当前版本 {{ spec.currentVersionNo ? `V${spec.currentVersionNo}` : '—' }}</span
+              >
+              <span class="muted"
+                >已选 {{ spec.selectedStyleIds.length }}/{{ spec.rows.length }} 色版</span
+              >
+              <el-button
+                link
+                type="danger"
+                class="issue-selected-remove"
+                @click="removeSelectedSpec(spec.productId)"
+                >移除</el-button
               >
             </div>
-            <div v-else class="issue-design-upload">
-              <FilmImageUpload
-                v-model="issueDesignImage"
-                choose-label="上传本次底片图"
-                replace-label="重新上传"
-              />
-              <p class="muted">多产品或未全选时，必须上传本次出片的底片图。</p>
-            </div>
-          </el-form-item>
-          <el-form-item label="说明">
-            <el-input
-              v-model="issueRemark"
-              maxlength="500"
-              show-word-limit
-              placeholder="选填"
-              style="width: 420px"
-            />
-          </el-form-item>
-        </el-form>
-
-        <div v-for="group in issueGroups" :key="group.productId" class="issue-product-group">
-          <div class="cover-title">
-            {{ group.productCode }} {{ group.productName }}
-            <span class="muted">（{{ group.rows.length }} 行，当前生效版本）</span>
           </div>
-          <el-checkbox-group
-            v-model="issueSelected[group.productId]"
-            @change="onIssueSelectionChange"
+          <p v-else class="muted">在区域一勾选产品菲林规范后，会在此紧凑显示已选规范。</p>
+        </section>
+
+        <section class="issue-section">
+          <div class="issue-section-title">已选色版与出片信息</div>
+          <el-table
+            :data="issueStyleRows"
+            row-key="styleKey"
+            border
+            size="small"
+            max-height="220"
+            class="issue-style-table"
           >
-            <el-checkbox v-for="style in group.rows" :key="style.styleId" :value="style.styleId">
-              {{ style.styleNo }} {{ style.name }}
-              <span class="muted">{{ style.colorNo }} · V{{ style.effectiveVersionNo }}</span>
-            </el-checkbox>
-          </el-checkbox-group>
-        </div>
-        <p v-if="!issueGroups.length && !issueLoading" class="muted">
-          请选择已建档产品，并按产品勾选色版行；生成后覆盖行与各自版本写入底片。
-        </p>
+            <el-table-column label="选择" width="56" align="center">
+              <template #default="{ row }">
+                <el-checkbox
+                  :model-value="isIssueStyleSelected(row)"
+                  @change="toggleIssueStyle(row)"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="产品" width="140">
+              <template #default="{ row }">{{ row.productCode }}</template>
+            </el-table-column>
+            <el-table-column prop="styleNo" label="色版号" width="140" />
+            <el-table-column prop="name" label="名称" min-width="130" />
+            <el-table-column prop="colorNo" label="色号" width="90" />
+            <el-table-column label="版本" width="70" align="center">
+              <template #default="{ row }">V{{ row.effectiveVersionNo }}</template>
+            </el-table-column>
+            <el-table-column label="共版组" min-width="150">
+              <template #default="{ row }">
+                <el-tag v-if="row.coPlateLabel" size="small" type="info">{{
+                  row.coPlateLabel
+                }}</el-tag>
+                <span v-else class="muted">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="70" align="center">
+              <template #default="{ row }">
+                <el-button
+                  link
+                  type="danger"
+                  :disabled="!isIssueStyleSelected(row)"
+                  @click="removeIssueStyle(row)"
+                  >移除</el-button
+                >
+              </template>
+            </el-table-column>
+          </el-table>
+          <p v-if="!issueStyleRows.length" class="muted">
+            请先在区域一勾选产品菲林规范，再按色版勾选出片。
+          </p>
+          <el-form label-width="96px" class="issue-form">
+            <el-form-item label="出片数量" required>
+              <el-input-number
+                v-model="issueQuantity"
+                :min="1"
+                :max="5000"
+                controls-position="right"
+              />
+              <span class="muted unit">张</span>
+            </el-form-item>
+            <el-form-item label="底片图" required>
+              <div v-if="issueDesignAuto" class="issue-design-auto">
+                <el-tag type="success">使用档案设计图</el-tag>
+                <span class="muted"
+                  >单产品且当前生效版本色版全选，直接使用该产品菲林档案的完整设计图。</span
+                >
+              </div>
+              <div v-else class="issue-design-upload">
+                <FilmImageUpload
+                  v-model="issueDesignImage"
+                  choose-label="上传本次底片图"
+                  replace-label="重新上传"
+                />
+                <p class="muted">多产品或未全选时，必须上传本次出片的底片图。</p>
+              </div>
+            </el-form-item>
+            <el-form-item label="说明">
+              <el-input
+                v-model="issueRemark"
+                maxlength="500"
+                show-word-limit
+                placeholder="选填"
+                style="width: 420px"
+              />
+            </el-form-item>
+          </el-form>
+        </section>
       </div>
       <template #footer>
         <el-button :disabled="issueSubmitting" @click="issueVisible = false">取消</el-button>
@@ -397,9 +520,10 @@ import { FILM_SIZE_REQUIRED_MESSAGE } from '@/components/filmSize'
 import { attachmentApi } from '@/api/system/attachment'
 import { listProductPage } from '@/api/product'
 import { filmModelApi, filmVersionApi, parseFilmPlateSources } from '@/api/product/film'
-import type { FilmPlateRow, FilmPlateSource } from '@/api/product/film'
+import type { FilmIssueProductSpec, FilmPlateRow, FilmPlateSource } from '@/api/product/film'
 import {
   FilmCopyStatusEnum as copyStatusEnum,
+  FilmIssueStateEnum as issueStateEnum,
   FilmVersionStatusEnum as versionStatusEnum,
 } from '@/enums/product/film'
 import { ScreenPlateStatusEnum as plateStatusEnum } from '@/enums/engineering/resource'
@@ -453,12 +577,25 @@ interface IssueStyleRow {
   name: string
   colorNo: string
   effectiveVersionNo: number
+  effectiveVersionId?: number | null
+  coPlateGroupId?: number | null
+  coPlateLabel?: string | null
 }
-interface IssueProductGroup {
+interface IssueSpecSelection {
   productId: number
   productCode: string
   productName: string
+  machineModel?: string | null
+  currentVersionId: number | null
+  currentVersionNo: number | null
   rows: IssueStyleRow[]
+  selectedStyleIds: number[]
+}
+interface IssueStyleTableRow extends IssueStyleRow {
+  styleKey: string
+  productId: number
+  productCode: string
+  productName: string
 }
 interface PlateWithSources extends FilmPlateRow {
   sources: FilmPlateSource[]
@@ -589,38 +726,66 @@ watch(() => [route.path, route.query.productId], () => {
 })
 onBeforeUnmount(() => listSequence++)
 
-/* ---------- 出片：多产品 + 按产品勾选色版行（dev-20261208-165） ---------- */
+/* ---------- 出片：产品菲林规范分页 + 已选规范/色版三段式（dev-20261222-013） ---------- */
+const ISSUE_SPEC_PAGE_SIZE = 5
+const ISSUE_SPEC_FILTER_ALL = 'ALL'
 const issueVisible = ref(false)
 const issueLoading = ref(false)
 const issueSubmitting = ref(false)
-const issueProductIds = ref<number[]>([])
-const issueSelected = ref<Record<number, number[]>>({})
-const issueGroups = ref<IssueProductGroup[]>([])
+const issueSpecs = ref<FilmIssueProductSpec[]>([])
+const issueSpecsTotal = ref(0)
+const issueSpecPageNum = ref(1)
+const issueSpecPageSize = ISSUE_SPEC_PAGE_SIZE
+const issueSpecKeyword = ref('')
+const issueSpecIssueState = ref(ISSUE_SPEC_FILTER_ALL)
+const issueSpecLoading = ref(false)
+const issueSelections = ref<IssueSpecSelection[]>([])
+let issueSpecSequence = 0
 const issueDesignImage = ref('')
 const issueQuantity = ref(1)
 const issueRemark = ref('')
-const archivedProductIds = ref<number[]>([])
 
-const archivedProducts = computed(() =>
-  products.value.filter((product) => archivedProductIds.value.includes(product.productId))
+const issueSelectedSpecs = computed(() =>
+  issueSelections.value.filter((spec) => spec.selectedStyleIds.length > 0)
 )
 const issueSelectedIds = computed(() =>
-  issueGroups.value.flatMap((group) => issueSelected.value[group.productId] || [])
+  issueSelectedSpecs.value.flatMap((spec) => spec.selectedStyleIds)
+)
+const issueStyleRows = computed<IssueStyleTableRow[]>(() =>
+  issueSelections.value.flatMap((spec) =>
+    spec.rows.map((row) => ({
+      ...row,
+      styleKey: `${spec.productId}-${row.styleId}`,
+      productId: spec.productId,
+      productCode: spec.productCode,
+      productName: spec.productName,
+    }))
+  )
 )
 /** 单产品且该产品当前生效版本的行全选时，后端直接用档案设计图；其余必须上传。 */
 const issueDesignAuto = computed(() => {
-  if (issueGroups.value.length !== 1) return false
-  const group = issueGroups.value[0]
-  if (!group.rows.length) return false
-  const selected = new Set(issueSelected.value[group.productId] || [])
-  return group.rows.every((row) => selected.has(row.styleId))
+  if (issueSelectedSpecs.value.length !== 1) return false
+  const spec = issueSelectedSpecs.value[0]
+  if (!spec.rows.length) return false
+  const selected = new Set(spec.selectedStyleIds)
+  return spec.rows.every((row) => selected.has(row.styleId))
 })
 const canIssue = computed(() => {
-  if (!issueGroups.value.length || !issueSelectedIds.value.length) return false
+  if (!issueSelectedSpecs.value.length || !issueSelectedIds.value.length) return false
   if (!issueDesignAuto.value && !issueDesignImage.value) return false
   const quantity = Number(issueQuantity.value)
   return Number.isInteger(quantity) && quantity >= 1 && quantity <= 5000
 })
+
+function isIssueSpecSelected(productId: number): boolean {
+  return issueSelections.value.some((spec) => spec.productId === productId)
+}
+
+function canSelectIssueSpec(
+  spec: Pick<FilmIssueProductSpec, 'hasArchive' | 'currentVersionId' | 'styleCount'>
+): boolean {
+  return Boolean(spec.hasArchive && spec.currentVersionId && spec.styleCount > 0)
+}
 
 function fileFromDataUrl(dataUrl: string, name: string): File {
   const match = /^data:([^;,]+);base64,(.*)$/s.exec(dataUrl)
@@ -636,26 +801,195 @@ function newOperationId(): string {
   return 'fc-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
 }
 
+async function loadIssueSpecs() {
+  const current = ++issueSpecSequence
+  issueSpecLoading.value = true
+  try {
+    const result: any = await filmModelApi.issueProductSpecs({
+      keyword: issueSpecKeyword.value.trim() || undefined,
+      issueState: issueSpecIssueState.value,
+      pageNum: issueSpecPageNum.value,
+      pageSize: issueSpecPageSize,
+    })
+    if (current !== issueSpecSequence) return
+    const data = result?.data || {}
+    issueSpecs.value = Array.isArray(data.records)
+      ? data.records.map((row: any) => ({
+          ...row,
+          productId: Number(row.productId),
+          productCode: String(row.productCode || ''),
+          productName: String(row.productName || ''),
+          machineModel: row.machineModel ?? null,
+          hasArchive: Boolean(row.hasArchive),
+          currentVersionId: row.currentVersionId != null ? Number(row.currentVersionId) : null,
+          currentVersionNo: row.currentVersionNo != null ? Number(row.currentVersionNo) : null,
+          styleCount: Number(row.styleCount || 0),
+          availableCopyCount: Number(row.availableCopyCount || 0),
+          hasAvailableCopy: Boolean(row.hasAvailableCopy),
+          issueState: String(row.issueState || ''),
+        }))
+      : []
+    issueSpecsTotal.value = Number(data.total || 0)
+    if (!issueSpecs.value.length && issueSpecsTotal.value > 0 && issueSpecPageNum.value > 1) {
+      const lastPage = Math.max(1, Math.ceil(issueSpecsTotal.value / issueSpecPageSize))
+      if (lastPage !== issueSpecPageNum.value) {
+        issueSpecPageNum.value = lastPage
+        return await loadIssueSpecs()
+      }
+    }
+  } catch (error: any) {
+    if (current !== issueSpecSequence) return
+    issueSpecs.value = []
+    issueSpecsTotal.value = 0
+    ElMessage.warning(error?.message || '产品菲林规范加载失败')
+  } finally {
+    if (current === issueSpecSequence) issueSpecLoading.value = false
+  }
+}
+function searchIssueSpecs() {
+  issueSpecPageNum.value = 1
+  return loadIssueSpecs()
+}
+function setIssueSpecFilter(state: string) {
+  issueSpecIssueState.value = state
+  issueSpecPageNum.value = 1
+  return loadIssueSpecs()
+}
+function changeIssueSpecPage(page: number) {
+  if (page === issueSpecPageNum.value) return
+  issueSpecPageNum.value = page
+  void loadIssueSpecs()
+}
+
+function buildIssueSelection(
+  ledger: any,
+  fallback: {
+    productId: number
+    productCode?: string
+    productName?: string
+    machineModel?: string | null
+  },
+  presetStyleId = 0
+): IssueSpecSelection | null {
+  const product = ledger?.product || {}
+  const rows: IssueStyleRow[] = (Array.isArray(ledger?.styles) ? ledger.styles : [])
+    .filter((row: any) => row.status === 'ACTIVE' && row.effectiveVersionId)
+    .map((row: any) => ({
+      styleId: Number(row.styleId),
+      styleNo: String(row.styleNo || ''),
+      name: String(row.name || ''),
+      colorNo: String(row.colorNo || ''),
+      effectiveVersionNo: Number(row.effectiveVersionNo || 0),
+      effectiveVersionId: row.effectiveVersionId != null ? Number(row.effectiveVersionId) : null,
+      coPlateGroupId: row.coPlateGroupId != null ? Number(row.coPlateGroupId) : null,
+      coPlateLabel: row.coPlateLabel || null,
+    }))
+  if (!ledger?.hasArchive || !rows.length) return null
+  const currentVersion = ledger.currentVersion || {}
+  const currentVersionId =
+    currentVersion.versionId != null ? Number(currentVersion.versionId) : null
+  if (!currentVersionId) return null
+  const selectedStyleIds =
+    presetStyleId && rows.some((row) => row.styleId === presetStyleId)
+      ? [presetStyleId]
+      : rows.map((row) => row.styleId)
+  return {
+    productId: Number(product.productId ?? fallback.productId),
+    productCode: String(product.productCode ?? fallback.productCode ?? ''),
+    productName: String(product.productName ?? fallback.productName ?? ''),
+    machineModel: fallback.machineModel ?? null,
+    currentVersionId,
+    currentVersionNo:
+      currentVersion.versionNo != null ? Number(currentVersion.versionNo) : null,
+    rows,
+    selectedStyleIds,
+  }
+}
+
+async function selectIssueSpec(spec: FilmIssueProductSpec, presetStyleId = 0) {
+  if (isIssueSpecSelected(spec.productId)) return
+  if (!canSelectIssueSpec(spec)) {
+    ElMessage.warning('该产品当前没有可出片的生效菲林规范')
+    return
+  }
+  try {
+    const result: any = await filmModelApi.productFilmLedger(spec.productId)
+    const selection = buildIssueSelection(result?.data, spec, presetStyleId)
+    if (!selection) {
+      ElMessage.warning('该产品当前没有可出片的生效色版')
+      return
+    }
+    if (!isIssueSpecSelected(spec.productId))
+      issueSelections.value = [...issueSelections.value, selection]
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '色版行加载失败')
+  }
+}
+
+async function toggleIssueSpec(spec: FilmIssueProductSpec) {
+  if (isIssueSpecSelected(spec.productId)) {
+    removeSelectedSpec(spec.productId)
+    return
+  }
+  await selectIssueSpec(spec)
+}
+
+function removeSelectedSpec(productId: number) {
+  issueSelections.value = issueSelections.value.filter((spec) => spec.productId !== productId)
+}
+
+function isIssueStyleSelected(row: { productId: number; styleId: number }): boolean {
+  const spec = issueSelections.value.find((item) => item.productId === row.productId)
+  return Boolean(spec?.selectedStyleIds.includes(row.styleId))
+}
+
+function toggleIssueStyle(row: { productId: number; styleId: number }) {
+  const spec = issueSelections.value.find((item) => item.productId === row.productId)
+  if (!spec) return
+  spec.selectedStyleIds = spec.selectedStyleIds.includes(row.styleId)
+    ? spec.selectedStyleIds.filter((id) => id !== row.styleId)
+    : [...spec.selectedStyleIds, row.styleId]
+}
+
+function removeIssueStyle(row: { productId: number; styleId: number }) {
+  const spec = issueSelections.value.find((item) => item.productId === row.productId)
+  if (!spec) return
+  spec.selectedStyleIds = spec.selectedStyleIds.filter((id) => id !== row.styleId)
+}
+
+async function selectFocusProduct(productId: number, presetStyleId = 0) {
+  const row = issueSpecs.value.find((spec) => spec.productId === productId)
+  if (row) {
+    await selectIssueSpec(row, presetStyleId)
+    return
+  }
+  try {
+    const result: any = await filmModelApi.productFilmLedger(productId)
+    const selection = buildIssueSelection(result?.data, { productId }, presetStyleId)
+    if (!selection) return
+    if (!isIssueSpecSelected(productId))
+      issueSelections.value = [...issueSelections.value, selection]
+  } catch (error: any) {
+    ElMessage.warning(error?.message || '色版行加载失败')
+  }
+}
+
 async function openIssue() {
   issueVisible.value = true
   issueLoading.value = true
   try {
-    if (!products.value.length) await loadProducts()
-    const result: any = await filmModelApi.archivedProductIds()
-    archivedProductIds.value = (Array.isArray(result?.data) ? result.data : []).map(Number)
-    issueProductIds.value = []
-    issueSelected.value = {}
-    issueGroups.value = []
+    issueSelections.value = []
     issueDesignImage.value = ''
     issueQuantity.value = 1
     issueRemark.value = ''
+    issueSpecKeyword.value = ''
+    issueSpecIssueState.value = ISSUE_SPEC_FILTER_ALL
+    issueSpecPageNum.value = 1
     const focus = Number(filmCenterStore.ui.focusProductId || 0)
     const preset = pendingStyleId.value
     pendingStyleId.value = 0
-    if (focus && archivedProductIds.value.includes(focus)) {
-      issueProductIds.value = [focus]
-      await loadIssueGroups(preset)
-    }
+    await loadIssueSpecs()
+    if (focus) await selectFocusProduct(focus, preset)
   } catch (error: any) {
     ElMessage.warning(error?.message || '出片数据加载失败')
   } finally {
@@ -663,58 +997,8 @@ async function openIssue() {
   }
 }
 
-async function onIssueProductsChange() {
-  issueLoading.value = true
-  try {
-    await loadIssueGroups(0)
-  } catch (error: any) {
-    ElMessage.warning(error?.message || '色版行加载失败')
-  } finally {
-    issueLoading.value = false
-  }
-}
-
-/** 每个产品只列当前生效版本且有生效指针的行；作废/停用不出现。 */
-async function loadIssueGroups(presetStyleId = 0) {
-  const productIds = [...issueProductIds.value]
-  const groups: IssueProductGroup[] = []
-  const selected: Record<number, number[]> = {}
-  for (const productId of productIds) {
-    const ledgerResult: any = await filmModelApi.productFilmLedger(productId)
-    const ledger = ledgerResult?.data || null
-    if (!ledger?.hasArchive) continue
-    const product = products.value.find((row) => row.productId === productId)
-    const rows: IssueStyleRow[] = (Array.isArray(ledger.styles) ? ledger.styles : [])
-      .filter((row: any) => row.status === 'ACTIVE' && row.effectiveVersionId)
-      .map((row: any) => ({
-        styleId: Number(row.styleId),
-        styleNo: String(row.styleNo || ''),
-        name: String(row.name || ''),
-        colorNo: String(row.colorNo || ''),
-        effectiveVersionNo: Number(row.effectiveVersionNo || 0),
-      }))
-    if (!rows.length) continue
-    groups.push({
-      productId,
-      productCode: String(product?.productCode || ''),
-      productName: String(product?.productName || ''),
-      rows,
-    })
-    selected[productId] =
-      presetStyleId && rows.some((row) => row.styleId === presetStyleId)
-        ? [presetStyleId]
-        : rows.map((row) => row.styleId)
-  }
-  issueGroups.value = groups
-  issueSelected.value = selected
-}
-
-function onIssueSelectionChange() {
-  // v-model 已更新；这里只触发依赖 selected 的计算（模板中 issueDesignAuto/canIssue 自动响应）。
-}
-
 async function submitIssue() {
-  if (!issueGroups.value.length || !issueSelectedIds.value.length) {
+  if (!issueSelectedSpecs.value.length || !issueSelectedIds.value.length) {
     ElMessage.warning('请至少选择一个色版行')
     return
   }
@@ -733,9 +1017,9 @@ async function submitIssue() {
     body.append(
       'command',
       JSON.stringify({
-        products: issueGroups.value.map((group) => ({
-          productId: group.productId,
-          styleIds: [...(issueSelected.value[group.productId] || [])],
+        products: issueSelectedSpecs.value.map((spec) => ({
+          productId: spec.productId,
+          styleIds: [...spec.selectedStyleIds],
         })),
         quantity,
         unit: '张',
@@ -1084,13 +1368,21 @@ defineExpose({
   keyword,
   filtered,
   issueVisible,
-  issueProductIds,
-  issueGroups,
-  issueSelected,
+  issueSpecs,
+  issueSpecsTotal,
+  issueSpecPageNum,
+  issueSpecPageSize,
+  issueSpecKeyword,
+  issueSpecIssueState,
+  issueSpecLoading,
+  issueSelections,
+  issueSelectedSpecs,
+  issueSelectedIds,
+  issueStyleRows,
   issueQuantity,
   issueDesignImage,
   issueDesignAuto,
-  archivedProducts,
+  issueRemark,
   canIssue,
   splitVisible,
   splitCopy,
@@ -1108,8 +1400,17 @@ defineExpose({
   copyPlates,
   copyLocationLabel,
   openIssue,
-  onIssueProductsChange,
-  loadIssueGroups,
+  loadIssueSpecs,
+  searchIssueSpecs,
+  setIssueSpecFilter,
+  changeIssueSpecPage,
+  toggleIssueSpec,
+  removeSelectedSpec,
+  toggleIssueStyle,
+  removeIssueStyle,
+  isIssueSpecSelected,
+  isIssueStyleSelected,
+  canSelectIssueSpec,
   canSplit,
   isUsable,
   openSplit,
@@ -1262,4 +1563,42 @@ h4 {
   gap: 8px;
   margin-top: 18px;
 }
+.issue-section { margin-bottom: 16px; }
+.issue-section:last-child { margin-bottom: 0; }
+.issue-section-title { margin-bottom: 8px; font-weight: 600; color: #303133; }
+.issue-spec-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.issue-spec-table { margin-bottom: 8px; }
+.issue-spec-pagination { justify-content: flex-end; }
+.issue-selected-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  max-height: 116px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.issue-selected-spec {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 4px;
+  background: var(--el-fill-color-lighter);
+}
+.issue-selected-code { font-weight: 600; white-space: nowrap; }
+.issue-selected-remove { margin-left: auto; padding: 0; }
+.issue-style-table { margin-bottom: 12px; }
+.issue-operation-form { margin-bottom: 0; }
+/* 弹窗整体限高：内容区滚动，头部/底部按钮固定可见。 */
+:global(.issue-dialog) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 10vh);
+  margin-bottom: 16px;
+}
+:global(.issue-dialog .el-dialog__header) { flex: none; }
+:global(.issue-dialog .el-dialog__body) { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+:global(.issue-dialog .el-dialog__footer) { flex: none; }
 </style>

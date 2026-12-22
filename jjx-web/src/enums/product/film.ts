@@ -81,6 +81,18 @@ export const FilmVersionStatusEnum = createNamedEnum(
 )
 
 /**
+ * 出片申请产品规范出片状态（读模型派生，dev-20261222-013）：
+ * 当前生效菲林规范存在可用底片=已出片；无可用底片=未出片。
+ */
+export const FilmIssueStateEnum = createNamedEnum(
+  {
+    ISSUED: { value: 'ISSUED', label: '已出片', tagProps: { type: 'success' } },
+    UNISSUED: { value: 'UNISSUED', label: '未出片', tagProps: { type: 'warning' } },
+  },
+  { type: 'info' },
+)
+
+/**
  * 菲林片实物状态（film_copy.status，后端 FilmLifecycleEnums.CopyStatus）
  * 三段式（dev-20261209-013）：待出片（已申请）→ 待回片（出片已登记）→ 可用（回片已登记）；报废为终态。
  */

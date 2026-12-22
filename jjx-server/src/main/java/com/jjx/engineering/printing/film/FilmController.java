@@ -41,6 +41,19 @@ public class FilmController {
         return Result.success(ledgerService.ledger(productId));
     }
 
+    /**
+     * 出片申请产品菲林规范分页读模型（任务码 dev-20261222-013）：产品编码/机种号模糊搜索，
+     * issueState=ALL/UNISSUED；UNISSUED 口径为当前生效菲林规范无可用底片。权限沿用查看权限。
+     */
+    @GetMapping("/products/film-specs")
+    @SaCheckPermission("engineering:film:view")
+    public Result<Map<String, Object>> productFilmSpecs(@RequestParam(required = false) String keyword,
+                                                       @RequestParam(required = false) String issueState,
+                                                       @RequestParam(required = false) Integer pageNum,
+                                                       @RequestParam(required = false) Integer pageSize) {
+        return Result.success(ledgerService.issueSpecs(keyword, issueState, pageNum, pageSize));
+    }
+
     @GetMapping("/films")
     @SaCheckPermission("engineering:film:view")
     public Result<Map<String, Object>> list(@RequestParam(required = false) String keyword,

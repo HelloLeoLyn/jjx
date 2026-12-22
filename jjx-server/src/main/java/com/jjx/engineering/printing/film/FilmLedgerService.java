@@ -20,6 +20,62 @@ import java.util.Objects;
 public class FilmLedgerService {
     private final FilmLedgerQuery query;
 
+    /** 出片申请产品菲林规范分页（任务码 dev-20261222-013）：UNISSUED=当前生效规范无可用底片。 */
+    @Transactional(readOnly = true)
+    public Map<String, Object> issueSpecs(String keyword, String issueState, Integer pageNum, Integer pageSize) {
+        String state = issueState == null || issueState.isBlank()
+                ? "ALL" : issueState.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!"ALL".equals(state) && !"UNISSUED".equals(state))
+            throw new BusinessException(422, "出片状态筛选仅支持 ALL 或 UNISSUED");
+        int page = pageNum == null || pageNum < 1 ? 1 : pageNum;
+        int size = pageSize == null || pageSize < 1 ? 5 : Math.min(pageSize, 100);
+
+        List<Map<String, Object>> candidates = query.issueSpecs(keyword);
+        List<Long> productIds = new ArrayList<>();
+        List<Long> masterIds = new ArrayList<>();
+        for (Map<String, Object> candidate : candidates) {
+            productIds.add(((Number) candidate.get("productId")).longValue());
+            if (candidate.get("masterId") instanceof Number master) masterIds.add(master.longValue());
+        }
+        Map<Long, List<Long>> stylesByMaster = query.activeStyleIdsByMaster(productIds, masterIds);
+        Map<Long, Integer> copiesByMaster = query.availableCopyTotalsByMaster(stylesByMaster);
+
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map<String, Object> candidate : candidates) {
+            boolean archived = candidate.get("masterId") instanceof Number;
+            boolean hasCurrent = candidate.get("currentVersionId") instanceof Number;
+            long masterId = archived ? ((Number) candidate.get("masterId")).longValue() : 0L;
+            int styleCount = archived && hasCurrent
+                    ? stylesByMaster.getOrDefault(masterId, List.of()).size() : 0;
+            int availableCopies = archived && hasCurrent
+                    ? copiesByMaster.getOrDefault(masterId, 0) : 0;
+            if ("UNISSUED".equals(state) && availableCopies > 0) continue;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("productId", candidate.get("productId"));
+            row.put("productCode", candidate.get("productCode"));
+            row.put("productName", candidate.get("productName"));
+            row.put("machineModel", candidate.get("machineModel"));
+            row.put("hasArchive", archived);
+            row.put("currentVersionId", candidate.get("currentVersionId"));
+            row.put("currentVersionNo", candidate.get("currentVersionNo"));
+            row.put("styleCount", styleCount);
+            row.put("availableCopyCount", availableCopies);
+            row.put("hasAvailableCopy", availableCopies > 0);
+            row.put("issueState", availableCopies > 0 ? "ISSUED" : "UNISSUED");
+            rows.add(row);
+        }
+        int total = rows.size();
+        long offset = (long) (page - 1) * size;
+        int from = (int) Math.min(offset, total);
+        int to = Math.min(from + size, total);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("records", rows.subList(from, to));
+        result.put("total", total);
+        result.put("pageNum", page);
+        result.put("pageSize", size);
+        return result;
+    }
+
     /** 已建档产品ID批量查询（任务码 dev-20261208-134）：新建菲林候选过滤用，不逐产品请求。 */
     @Transactional(readOnly = true)
     public List<Long> archivedProductIds() {
@@ -62,10 +118,16 @@ public class FilmLedgerService {
         for (Map<String, Object> style : styles) styleIds.add(((Number) style.get("styleId")).longValue());
         Map<Long, Integer> copies = query.availableCopyCounts(styleIds);
         Map<Long, Integer> plates = query.availablePlateCounts(styleIds);
+        Map<Long, FilmStyleCoPlateQuery.Group> coPlateGroups = query.coPlateGroups(styleIds);
         for (Map<String, Object> style : styles) {
             long styleId = ((Number) style.get("styleId")).longValue();
             style.put("availableCopyCount", copies.getOrDefault(styleId, 0));
             style.put("availablePlateCount", plates.getOrDefault(styleId, 0));
+            FilmStyleCoPlateQuery.Group group = coPlateGroups.get(styleId);
+            if (group != null && group.groupId() != null) {
+                style.put("coPlateGroupId", group.groupId());
+                style.put("coPlateLabel", group.label());
+            }
         }
         result.put("styles", styles);
         result.put("summary", summary(styles.size(), query.availableCopyTotal(styleIds),

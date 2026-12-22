@@ -150,6 +150,29 @@ export function parseFilmPlateSources(row: { sourcesJson?: string | null } | nul
   }
 }
 
+/** 出片申请产品菲林规范行（GET /engineering/printing/products/film-specs，dev-20261222-013）。 */
+export interface FilmIssueProductSpec {
+  productId: number
+  productCode: string
+  productName: string
+  machineModel?: string | null
+  hasArchive: boolean
+  currentVersionId?: number | null
+  currentVersionNo?: number | null
+  styleCount: number
+  availableCopyCount: number
+  hasAvailableCopy: boolean
+  issueState: string
+}
+
+/** 出片申请产品菲林规范分页结果。 */
+export interface FilmIssueProductSpecPage {
+  records: FilmIssueProductSpec[]
+  total: number
+  pageNum: number
+  pageSize: number
+}
+
 /** 色版库挑选行（GET /engineering/printing/film-style-library，任务码 dev-20261209-011）。 */
 export interface FilmStyleLibraryRow {
   styleId: number
@@ -237,6 +260,9 @@ export const filmModelApi = {
   /** 产品菲林台账：只读返回主档/当前版本/色版行与可用片版统计（dev-20261208-130）。 */
   productFilmLedger: (productId: number) =>
     request.get(`/engineering/printing/products/${productId}/film-ledger`),
+  /** 出片申请产品菲林规范分页：产品编码/机种号搜索、全部/未出片筛选，每页默认5条（dev-20261222-013）。 */
+  issueProductSpecs: (params: { keyword?: string; issueState?: string; pageNum?: number; pageSize?: number }) =>
+    request.get<R<FilmIssueProductSpecPage>>('/engineering/printing/products/film-specs', { params }),
   /** 已建档产品ID批量查询（dev-20261208-134）：新建菲林候选过滤，不逐产品请求。 */
   archivedProductIds: () => request.get<R<number[]>>('/engineering/printing/films/archive-product-ids'),
   /** 产品菲林聚合建单：一次提交落档案+主档+首版 V1+色版行+图案附件（dev-20261208-121）。 */

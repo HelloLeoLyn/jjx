@@ -5,6 +5,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -213,5 +215,97 @@ public class FilmLedgerQuery {
                AND jt.style_id IN (""" + FilmQuery.marks(expanded.size()) + ")",
                 Integer.class, expanded.toArray());
         return count == null ? 0 : count;
+    }
+
+    /**
+     * 出片申请产品菲林规范候选（任务码 dev-20261222-013，读模型展示）：产品按编码/机种号过滤后，
+     * 左连唯一主档与当前 PUBLISHED 版本（主档 product_id 唯一键、版本 active_master_id 唯一键），
+     * 无规范的产品也返回 hasArchive=false，由服务层组装统计与分页。
+     */
+    List<Map<String, Object>> issueSpecs(String keyword) {
+        StringBuilder sql = new StringBuilder("""
+            SELECT p.product_id AS productId, p.product_code AS productCode, p.product_name AS productName,
+                   p.machine_model AS machineModel, m.master_id AS masterId,
+                   v.version_id AS currentVersionId, v.version_no AS currentVersionNo
+              FROM product p
+              LEFT JOIN film_master m ON m.product_id = p.product_id
+              LEFT JOIN film_version v ON v.master_id = m.master_id AND v.status='PUBLISHED'
+             WHERE 1=1
+            """);
+        List<Object> args = new ArrayList<>();
+        if (keyword != null && !keyword.isBlank()) {
+            sql.append(" AND (p.product_code LIKE ? OR p.machine_model LIKE ?)");
+            String like = "%" + keyword.trim() + "%";
+            args.add(like);
+            args.add(like);
+        }
+        sql.append(" ORDER BY p.product_code, p.product_id");
+        return jdbc.queryForList(sql.toString(), args.toArray());
+    }
+
+    /**
+     * 当前生效规范的有效色版（读模型展示）：style 按产品索引与状态过滤，主键关联生效指针；
+     * 仅 ACTIVE 且存在生效指针的色版计入当前规范。返回 masterId → styleId 列表。
+     */
+    Map<Long, List<Long>> activeStyleIdsByMaster(Collection<Long> productIds, Collection<Long> masterIds) {
+        Map<Long, List<Long>> result = new LinkedHashMap<>();
+        if (productIds == null || productIds.isEmpty() || masterIds == null || masterIds.isEmpty()) return result;
+        Set<Long> candidates = new LinkedHashSet<>(masterIds);
+        List<Object> args = new ArrayList<>(productIds);
+        args.add(FilmEngineeringQuery.STYLE_ACTIVE);
+        for (Map<String, Object> row : jdbc.queryForList("""
+            SELECT s.style_id AS styleId, c.master_id AS masterId
+              FROM style s
+              JOIN film_style_current c ON c.style_id = s.style_id
+             WHERE s.product_id IN (""" + FilmQuery.marks(productIds.size()) + ") AND s.status=?"
+                + " ORDER BY s.style_no, s.style_id", args.toArray())) {
+            long masterId = ((Number) row.get("masterId")).longValue();
+            if (!candidates.contains(masterId)) continue;
+            result.computeIfAbsent(masterId, key -> new ArrayList<>())
+                    .add(((Number) row.get("styleId")).longValue());
+        }
+        return result;
+    }
+
+    /**
+     * 出片申请读模型：每个主档当前有效色版的可用底片去重数（同共版组共享，单表 IN 统计后在内存组装）。
+     * 不改变底片/网版来源，只读 film_copy_style + film_copy。
+     */
+    Map<Long, Integer> availableCopyTotalsByMaster(Map<Long, List<Long>> styleIdsByMaster) {
+        Map<Long, Integer> result = new LinkedHashMap<>();
+        if (styleIdsByMaster == null || styleIdsByMaster.isEmpty()) return result;
+        List<Long> allStyles = new ArrayList<>();
+        for (List<Long> ids : styleIdsByMaster.values())
+            for (Long id : ids) if (id != null) allStyles.add(id);
+        Map<Long, Set<Long>> groups = styleGroups(allStyles);
+        Set<Long> expanded = expandedGroups(allStyles);
+        Map<Long, Set<Long>> copiesByStyle = new LinkedHashMap<>();
+        if (!expanded.isEmpty()) {
+            for (Map<String, Object> row : jdbc.queryForList("""
+                SELECT cs.style_id AS styleId, c.copy_id AS copyId
+                  FROM film_copy_style cs
+                  JOIN film_copy c ON c.copy_id = cs.copy_id
+                 WHERE cs.style_id IN (""" + FilmQuery.marks(expanded.size()) + ") AND c.status='AVAILABLE'",
+                    expanded.toArray())) {
+                copiesByStyle.computeIfAbsent(((Number) row.get("styleId")).longValue(),
+                        key -> new LinkedHashSet<>())
+                        .add(((Number) row.get("copyId")).longValue());
+            }
+        }
+        for (Map.Entry<Long, List<Long>> entry : styleIdsByMaster.entrySet()) {
+            Set<Long> copies = new LinkedHashSet<>();
+            for (Long styleId : entry.getValue()) {
+                for (Long member : groups.getOrDefault(styleId, Set.of(styleId)))
+                    copies.addAll(copiesByStyle.getOrDefault(member, Set.of()));
+            }
+            result.put(entry.getKey(), copies.size());
+        }
+        return result;
+    }
+
+    /** 色版行共版展示信息：只读 style.co_plate_group_id，未设置返回空；不参与出片校验。 */
+    Map<Long, FilmStyleCoPlateQuery.Group> coPlateGroups(Collection<Long> styleIds) {
+        if (coPlateQuery == null || styleIds == null || styleIds.isEmpty()) return Map.of();
+        return coPlateQuery.groups(styleIds);
     }
 }
