@@ -8,25 +8,28 @@
 -- 不要直接 mysql < 本文件：文件头 guard 要求会话变量 @jjx_init_db_confirm = DATABASE() 才放行
 -- （脚本按已确认的库名注入该变量；直接执行会被 SIGNAL 45000 拒绝，避免绕过备份与手输确认）。
 --
--- 范围：除「三组运行基线 5 张 + 保留表 24 张」外，库里其余表全部清理（当前库 179 张基础表 =
---   清理 150 张（146 张整表清空 + 4 张条件清理）+ 三组基线 5 张 + 保留表 24 张）。
+-- 范围：除「三组运行基线 5 张 + 保留表 26 张」外，库里其余表全部清理（当前库 179 张基础表 =
+--   清理 148 张（142 张整表清空 + 6 张条件清理）+ 三组基线 5 张 + 保留表 26 张）。
 --   每张表必须落在「清理清单 / 三组基线 / 保留表」之一；脚本预览阶段做覆盖率校验，
 --   出现未归类表直接中止并列出（对齐 db-clean-test-data.sh 的覆盖率校验）。
 --
 -- 三组运行基线（保留原样，不清理；仅 --with-seed 补缺）：
 --   inventory_warehouse / sys_attachment_type / sys_attachment_type_source /
 --   inventory_attribute_template / inventory_material_required_field
--- 保留表 24（不清理，执行前后行数必须一致）：
+-- 保留表 26（不清理，执行前后行数必须一致）：
 --   库位/仓储 inventory_storage_location；
 --   权限/配置 sys_user sys_role sys_menu sys_role_menu sys_user_role sys_dept sys_config sys_dict
 --            sys_dict_item sys_event_config；
 --   客户档案 sales_customer / sales_customer_address / sales_customer_contact；
+--   物料档案 inventory_material 及归类规则 inventory_material_classify_rule；
 --   供应商 purchase_supplier；物料分类 inventory_material_category；质量模板 quality_template_registry；
 --   工程标准工序 engineering_standard_process；图标学习样本 engineering_process_icon_sample；
 --   HR hr_employee；遗留表 archive_production_quality_inspection /
 --            archive_production_quality_inspection_item / quality_sampling_plan / sales_order_review。
 --
--- 四张条件清理：
+-- 六张条件清理（dev-20261223-001：保留用户已导入的物料档案）：
+--   inventory_item：保留 item_type='MATERIAL' 库存身份，其余身份随业务清理。
+--   sys_number_sequence：保留 sequence_key='material' 编码序列，避免物料计数重置。
 --   sys_attachment_ref：source_type 属于销售单据、订单确认图、产品及作业规范来源的引用一并清
 --     （inquiry / quotation / sales_order / sample / sample_order / sales_delivery /
 --      sales_order_confirmation_document / order_confirmation_item / product / work_spec）；
@@ -39,7 +42,7 @@
 --     必须在 sys_attachment_ref 清理之后。
 --   sys_task：只删 kanban_module IS NULL 或 <> 'dev' 的行；kanban_module='dev' 的开发任务保留
 --     （用户 2026-12-15 16:0x 确认「sys_task 保留开发任务，其他都清理」）。
---     sys_number_sequence / sys_event_var / sys_event_last_payload 已改为整表清空。
+--     sys_event_var / sys_event_last_payload 整表清空；物料编号序列保留。
 --
 -- 外键顺序：本文件 DELETE 顺序由 FK 拓扑排序生成（子表在前，父表在后）。
 --   关键约束：sys_attachment_ref.product_id → product（RESTRICT）与
@@ -204,9 +207,8 @@ DELETE FROM `inventory_stock_item`;
 DELETE FROM `inventory_transaction`;
 
 -- ── 产品与库存主数据 ──
-DELETE FROM `inventory_item`;
-DELETE FROM `inventory_material`;
-DELETE FROM `inventory_material_classify_rule`;
+-- 物料档案（含名称、规格、属性、默认仓库）及归类规则保留；不按批次ID限范围。
+DELETE FROM `inventory_item` WHERE item_type <> 'MATERIAL';
 
 -- ── 库存单据/流水/IQC ──
 DELETE FROM `inventory_outbound_order`;
@@ -347,7 +349,7 @@ DELETE FROM `sys_login_log`;
 DELETE FROM `sys_notification`;
 
 -- ── 任务与事件基建 ──
-DELETE FROM `sys_number_sequence`;
+DELETE FROM `sys_number_sequence` WHERE sequence_key <> 'material';
 
 -- ── 事件与运行时 ──
 DELETE FROM `sys_oper_log`;

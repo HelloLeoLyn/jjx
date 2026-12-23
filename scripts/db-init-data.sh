@@ -13,9 +13,9 @@
 # 且大小/表数合理才放行；导出必须排除人事档案表 hr_employee（仓库为公开，入库即永久留在 git 历史）。
 # 人工确认 = 手工输入库名；非终端（agent/管道）一律拒绝 --execute——本脚本整表 DELETE 业务数据，
 # 且会清掉 sys_oper_log，库里留不下痕迹。
-# 清理范围：除三组运行基线（5 张）与保留表（24 张）外的全部表：共 146 张整表 + 4 张条件清理
+# 清理范围：除三组运行基线（5 张）与保留表（26 张）外的全部表：共 142 张整表 + 6 张条件清理
 #   （sys_attachment_ref 来源必清、engineering_resource_product_rel 仅非 DIE、sys_attachment 仅无引用孤儿、
-#    sys_task 仅非 dev/NULL 行）；预览做覆盖率校验（每张表须落在 清理清单/三组基线/保留表 之一）。
+#    sys_task 仅非 dev/NULL 行；inventory_item 保留 MATERIAL；sys_number_sequence 保留 material 序列）；预览做覆盖率校验（每张表须落在 清理清单/三组基线/保留表 之一）。
 # 附件守卫：sys_attachment 有迁移 271 的 BEFORE DELETE 触发器；--execute 先临时摘除、执行后按原样恢复。
 # 事务：清理 SQL 的 START TRANSACTION 保留、COMMIT 由脚本在末尾补，--with-seed 时种子也并入同一事务；
 #       任一句失败整轮回滚（含外键 1451），不会停在「清了数据没种回基线」的半成品状态。
@@ -67,11 +67,15 @@ RETAINED_TABLES=(
   sys_config sys_dict sys_dict_item sys_event_config
   quality_template_registry
   engineering_standard_process engineering_process_icon_sample
+  inventory_material inventory_material_classify_rule
   inventory_material_category inventory_storage_location purchase_supplier
   sales_customer sales_customer_address sales_customer_contact hr_employee
   archive_production_quality_inspection archive_production_quality_inspection_item
   quality_sampling_plan sales_order_review
 )
+MATERIAL_TABLES=(inventory_item sys_number_sequence)
+MATERIAL_PREDICATES=("item_type='MATERIAL'" "sequence_key='material'")
+MATERIAL_BEFORE=()
 BASELINE_BEFORE=()
 RETAINED_BEFORE=()
 
@@ -88,16 +92,17 @@ usage() {
 前置: --execute 必须在终端手工执行（agent/管道一律拒绝）；确认方式＝手工输入目标库名；
       BACKUP_DIR（默认仓库内 jjx-docs/sql/backups/）里要有当天的全库备份（或用 --backup 指定），
       备份须 ≥ 下限字节/表数（默认 100KB / 50 张表），且必须排除 hr_employee
-清理范围: 除三组运行基线与 24 张保留表外的全部表（146 张整表清空 + 4 张条件清理）：
-          产品/库存主数据/仓储工装/标签与人事映射/销售域/工程印刷BOM需求/油墨/库存单据流水IQC/
+清理范围: 除三组运行基线与 26 张保留表外的全部表（142 张整表清空 + 6 张条件清理）：
+          产品/非物料库存身份/仓储工装/标签与人事映射/销售域/工程印刷BOM需求/油墨/库存单据流水IQC/
           生产制造预占/采购/质量/门户/缺口预警/事件队列/运行时日志/事件基建；
           条件清理：sys_attachment_ref 按来源、engineering_resource_product_rel 仅非 DIE、
           sys_attachment 仅无引用孤儿（磁盘文件与保留来源不删）、sys_task 仅非 dev/NULL 行；
+          inventory_item 保留 MATERIAL 身份、sys_number_sequence 保留 material 编码序列；
           --execute 先临时摘除 trg_attachment_v1_no_delete 守卫、执行后按原样恢复；
           预览做覆盖率校验：库表须落在 清理清单/三组基线/保留表 之一，否则报错列出
 保留原样: 三组运行基线（7 仓、附件类型及其来源、属性模板与品类必填矩阵）；
-          24 张保留表：库位 inventory_storage_location、权限/角色/菜单/部门/字典/配置、客户档案 sales_customer/address/contact、
-          供应商、物料分类、质量模板、工程标准工序与图标样本、hr_employee、遗留表
+          26 张保留表：库位 inventory_storage_location、权限/角色/菜单/部门/字典/配置、客户档案 sales_customer/address/contact、
+          供应商、物料档案及归类规则、物料分类、质量模板、工程标准工序与图标样本、hr_employee、遗留表
           （预览逐表列出对照值；kanban_module='dev' 的 sys_task 开发任务也保留）
 种子: 默认不执行；--with-seed 时在清理之后按 seed/00_init_seed.sql 幂等 upsert 补三组基线
 用法:
@@ -293,6 +298,15 @@ done
 say "   —— 保留表合计 $RETAINED_TOTAL 行"
 say ""
 
+# 物料库存身份与编码序列随档案保留；不保留产品等其他库存身份。
+for i in "${!MATERIAL_TABLES[@]}"; do
+  n="$(db_count "SELECT COUNT(*) FROM \`${MATERIAL_TABLES[$i]}\` WHERE ${MATERIAL_PREDICATES[$i]};")" || exit 1
+  MATERIAL_BEFORE+=("$n")
+  say "物料保留 ${MATERIAL_TABLES[$i]}: $n 行（${MATERIAL_PREDICATES[$i]}）"
+done
+MATERIAL_PRODUCT_REFS="$(db_count "SELECT COUNT(*) FROM inventory_material WHERE product_id IS NOT NULL AND product_id <> 0;")" || exit 1
+[ "$MATERIAL_PRODUCT_REFS" = "0" ] || die "保留物料中有 $MATERIAL_PRODUCT_REFS 条产品关联，不能清空产品；请先核对关联（未写库）"
+
 DIE_REL_BEFORE="$(db_count "SELECT COUNT(*) FROM \`engineering_resource_product_rel\` WHERE resource_type='DIE';")" || exit 1
 say "④ 刀模机种关联：engineering_resource_product_rel 的 DIE 行 $DIE_REL_BEFORE 条（保留，不清理；只删非 DIE 行）"
 TASK_DEV_BEFORE="$(db_count "SELECT COUNT(*) FROM \`sys_task\` WHERE kanban_module='dev';")" || exit 1
@@ -480,6 +494,12 @@ else
   fi
   ok "清理核验通过：${#CLEAN_TABLES[@]} 张清单表均为 0 行$PARTIAL_NOTE"
 fi
+
+for i in "${!MATERIAL_TABLES[@]}"; do
+  n="$(db_count "SELECT COUNT(*) FROM \`${MATERIAL_TABLES[$i]}\` WHERE ${MATERIAL_PREDICATES[$i]};")" || exit 1
+  say "物料保留核验 ${MATERIAL_TABLES[$i]}: ${MATERIAL_BEFORE[$i]} → $n 行（期望不变）"
+  [ "$n" = "${MATERIAL_BEFORE[$i]}" ] || VERIFY_FAIL=1
+done
 
 DIE_REL_AFTER="$(db_count "SELECT COUNT(*) FROM \`engineering_resource_product_rel\` WHERE resource_type='DIE';")" || exit 1
 say "刀模机种关联核验：$DIE_REL_BEFORE → $DIE_REL_AFTER 条（期望不变）"

@@ -32,8 +32,11 @@ if not query.lstrip().upper().startswith('SELECT '):
     sys.exit('fixture refuses writes')
 with sqlite3.connect(os.environ['INIT_TEST_DB']) as db:
     if 'information_schema.tables' in query:
-        table = re.search(r"table_name='([^']+)'", query).group(1)
-        rows = db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?", (table,))
+        match = re.search(r"table_name='([^']+)'", query)
+        if match:
+            rows = db.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?", (match.group(1),))
+        else:
+            rows = db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
     else:
         rows = db.execute(query)
     for row in rows:
@@ -51,8 +54,23 @@ class InitAttachmentCleanupTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.execute('PRAGMA foreign_keys=ON')
         self.db.executescript('''
+            CREATE TABLE quality_template_registry(id INTEGER PRIMARY KEY,file_id INTEGER);
+            INSERT INTO quality_template_registry VALUES(1,200);
+            CREATE TABLE engineering_resource_product_rel(id INTEGER PRIMARY KEY,resource_type TEXT,product_id INTEGER);
+            CREATE TABLE sys_task(id INTEGER PRIMARY KEY,kanban_module TEXT);
+            CREATE TABLE film_copy(copy_id INTEGER PRIMARY KEY,parent_copy_id INTEGER);
+            CREATE TABLE film(film_id INTEGER PRIMARY KEY,parent_film_id INTEGER);
+            CREATE TABLE ink_ledger(ledger_id INTEGER PRIMARY KEY,reverse_of INTEGER);
+            CREATE TABLE inventory_iqc_batch(batch_id INTEGER PRIMARY KEY,parent_batch_id INTEGER);
+            CREATE TABLE manufacturing_requirement_allocation(id INTEGER PRIMARY KEY,parent_allocation_id INTEGER);
+            CREATE TABLE production_order(order_id INTEGER PRIMARY KEY,parent_order_id INTEGER);
+            CREATE TABLE production_task(task_id INTEGER PRIMARY KEY,parent_task_id INTEGER);
+            CREATE TABLE inventory_material(material_id INTEGER PRIMARY KEY,product_id INTEGER,material_code TEXT,material_name TEXT,
+                supplier_material_name TEXT,default_warehouse_id INTEGER,unit TEXT,unit_alt TEXT,attribute_json TEXT);
+            CREATE TABLE inventory_item(id INTEGER PRIMARY KEY,item_type TEXT,source_id INTEGER);
+            CREATE TABLE sys_number_sequence(id INTEGER PRIMARY KEY,sequence_key TEXT,period_key TEXT,current_value INTEGER);
             CREATE TABLE product(product_id INTEGER PRIMARY KEY);
-            CREATE TABLE product_work_spec_version(id INTEGER PRIMARY KEY,product_id INTEGER REFERENCES product(product_id));
+            CREATE TABLE product_work_spec_version(id INTEGER PRIMARY KEY,product_id INTEGER);
             CREATE TABLE product_work_spec_item(id INTEGER PRIMARY KEY,version_id INTEGER REFERENCES product_work_spec_version(id));
             CREATE TABLE engineering_die(die_id INTEGER PRIMARY KEY,predecessor_id INTEGER REFERENCES engineering_die(die_id));
             CREATE TABLE sys_attachment(id INTEGER PRIMARY KEY);
@@ -116,7 +134,10 @@ declare -A PARTIAL_PRED=()
     def cleanup(self):
         self.db.execute('BEGIN')
         for statement in DELETES:
-            self.db.execute(statement)
+            try:
+                self.db.execute(statement)
+            except sqlite3.Error as error:
+                raise type(error)(f'{statement}: {error}') from error
         self.db.commit()
 
     def test_real_delete_plan_handles_current_refs_preserving_files_and_other_sources(self):
