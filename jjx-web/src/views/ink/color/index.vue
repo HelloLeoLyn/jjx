@@ -29,6 +29,16 @@
         <el-option label="启用" value="active" />
         <el-option label="停用" value="inactive" />
       </el-select>
+      <ColorGroupSelect
+        v-model="groupFilter"
+        :groups="groups"
+        include-ungrouped
+        placeholder="全部色组"
+        aria-label="按色组筛选"
+        data-field="色组筛选"
+        style="width: 160px"
+        @change="search"
+      />
       <el-input
         v-model="keyword"
         data-field="关键字"
@@ -112,7 +122,7 @@
           </div>
           <div>
             <dt>色组</dt>
-            <dd>{{ selected.group || '未分组' }}</dd>
+            <dd>{{ selected.group || '未分组' }}<span v-if="selected.group && selected.source === 'REFERENCE'" class="group-reference">参考分类</span></dd>
           </div>
           <div>
             <dt>HEX</dt>
@@ -163,9 +173,10 @@
             <el-option v-for="book in COLOR_BOOKS" :key="book" :label="book" :value="book" />
           </el-select>
         </el-form-item>
-        <el-form-item label="色组" data-field="色组"
-          ><el-input v-model="form.group" maxlength="500"
-        /></el-form-item>
+        <el-form-item label="色组" data-field="色组">
+          <ColorGroupSelect v-model="form.group" :groups="groups" creatable placeholder="选择或填写色组" style="width: 100%" />
+          <span class="group-help">参考分类用于归类检索，部分参考色号按屏幕色值辅助划分，可人工调整。</span>
+        </el-form-item>
         <el-form-item label="来源" data-field="来源">
           <el-select
             v-model="form.source"
@@ -198,10 +209,12 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
+import ColorGroupSelect from '@/components/printing/ColorGroupSelect.vue'
 import {
   colorArchiveApi,
   COLOR_BOOKS,
   COLOR_SOURCES,
+  UNGROUPED_COLOR_GROUP,
   type ColorArchiveInput,
   type ColorArchiveItem,
 } from '@/api/engineering/colorSample'
@@ -213,6 +226,8 @@ defineOptions({ name: 'InkColor' })
 type StatusFilter = '' | 'active' | 'inactive'
 
 const bookFilter = ref('')
+const groupFilter = ref('')
+const groups = ref<string[]>([])
 const statusFilter = ref<StatusFilter>('active')
 const keyword = ref('')
 const page = ref(1)
@@ -247,12 +262,15 @@ async function load() {
       keyword: keyword.value.trim() || undefined,
       active: statusFilter.value === '' ? undefined : statusFilter.value === 'active',
       book: bookFilter.value || undefined,
+      group: groupFilter.value && groupFilter.value !== UNGROUPED_COLOR_GROUP ? groupFilter.value : undefined,
+      ungrouped: groupFilter.value === UNGROUPED_COLOR_GROUP || undefined,
       pageNum: page.value,
       pageSize: 20,
     })
     if (token === generation) {
       rows.value = result.data?.records || []
       total.value = result.data?.total || 0
+      groups.value = result.data?.groups || []
       if (!rows.value.some((row) => row.id === selectedId.value)) {
         selectedId.value = rows.value[0]?.id
       }
@@ -419,6 +437,12 @@ onBeforeUnmount(() => {
   margin: 0;
   user-select: text;
 }
+.group-reference, .group-help {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.group-reference { margin-left: 8px; }
+.group-help { line-height: 1.5; margin-top: 4px; }
 .detail-copy {
   display: flex;
   flex-wrap: wrap;

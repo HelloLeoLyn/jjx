@@ -32,15 +32,20 @@ export interface ColorArchiveInput {
   book?: string
   source?: string
 }
+/** 筛选控件专用空分类标识，不保存到色号档案。 */
+export const UNGROUPED_COLOR_GROUP = '__ungrouped_color_group__'
+
 export const colorArchiveApi = {
   list: (params: {
     keyword?: string
     active?: boolean
     book?: string
+    group?: string
+    ungrouped?: boolean
     pageNum: number
     pageSize: number
   }) =>
-    request.get<R<{ records: ColorArchiveItem[]; total: number }>>(
+    request.get<R<{ records: ColorArchiveItem[]; total: number; groups: string[] }>>(
       '/engineering/printing/color-archive',
       { params }
     ),

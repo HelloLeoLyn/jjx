@@ -1,9 +1,9 @@
--- dev-20261222-023?????????????
--- ?????jjx-web/src/data/color-reference/ ??????2897 ???????????
--- RAL 1xxx?8xxx ????????9xxx ?????/?/???????
--- PANTONE C/U ??? HEX ??????? 871?877??? 801?807 ???
--- ????????????????????????HEX????????
--- ?? UPDATE???????????????? hr_employee????????
+-- 任务码：dev-20261222-023；仅补齐参考色号的空色组，已有人工分组不覆盖。
+-- 数据来源：jjx-web/src/data/color-reference/ 三套参考色卡，共 2897 条，色号与 HEX 不变。
+-- RAL 1xxx–8xxx 按系列归类，9xxx 按名称区分黑/白/灰；https://www.ral-farben.de/en/faq
+-- PANTONE 为检索用参考分类：优先明确命名色，其他沿用屏幕 HEX 近似分类，非官方色族断言。
+-- 保留金属、荧光参考分类；可在档案编辑中人工调整；不修改色卡、来源、启用状态。
+-- 批量 UPDATE 前须使用用户手工全库备份（排除 hr_employee）；本脚本不自动备份。
 SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE TEMPORARY TABLE tmp_ink_color_family_549 (
   code varchar(100) NOT NULL PRIMARY KEY,
@@ -1532,19 +1532,19 @@ INSERT INTO tmp_ink_color_family_549 (code,color_group,book) VALUES
 ('PANTONE RED 032 C','红','PANTONE C'),
 ('PANTONE RUBINE RED C','粉','PANTONE C'),
 ('PANTONE RHODAMINE RED C','粉','PANTONE C'),
-('PANTONE PURPLE C','粉','PANTONE C'),
+('PANTONE PURPLE C','紫','PANTONE C'),
 ('PANTONE VIOLET C','紫','PANTONE C'),
 ('PANTONE BLUE 072 C','蓝','PANTONE C'),
 ('PANTONE REFLEX BLUE C','蓝','PANTONE C'),
 ('PANTONE PROCESS BLUE C','蓝','PANTONE C'),
-('PANTONE GREEN C','蓝','PANTONE C'),
+('PANTONE GREEN C','绿','PANTONE C'),
 ('PANTONE BLACK C','黑','PANTONE C'),
 ('PANTONE YELLOW 0131 C','黄','PANTONE C'),
 ('PANTONE RED 0331 C','粉','PANTONE C'),
 ('PANTONE MAGENTA 0521 C','粉','PANTONE C'),
 ('PANTONE VIOLET 0631 C','紫','PANTONE C'),
 ('PANTONE BLUE 0821 C','蓝','PANTONE C'),
-('PANTONE GREEN 0921 C','蓝','PANTONE C'),
+('PANTONE GREEN 0921 C','绿','PANTONE C'),
 ('PANTONE BLACK 0961 C','黑','PANTONE C'),
 ('PANTONE 801 C','荧光','PANTONE C'),
 ('PANTONE 802 C','荧光','PANTONE C'),
@@ -1563,12 +1563,12 @@ INSERT INTO tmp_ink_color_family_549 (code,color_group,book) VALUES
 ('PANTONE MEDIUM YELLOW C','黄','PANTONE C'),
 ('PANTONE BRIGHT ORANGE C','橙','PANTONE C'),
 ('PANTONE BRIGHT RED C','红','PANTONE C'),
-('PANTONE STRONG RED C','粉','PANTONE C'),
+('PANTONE STRONG RED C','红','PANTONE C'),
 ('PANTONE PINK C','粉','PANTONE C'),
 ('PANTONE MEDIUM PURPLE C','紫','PANTONE C'),
 ('PANTONE DARK BLUE C','蓝','PANTONE C'),
 ('PANTONE MEDIUM BLUE C','蓝','PANTONE C'),
-('PANTONE BRIGHT GREEN C','蓝','PANTONE C'),
+('PANTONE BRIGHT GREEN C','绿','PANTONE C'),
 ('PANTONE NEUTRAL BLACK C','黑','PANTONE C'),
 ('PANTONE 100 U','黄','PANTONE U'),
 ('PANTONE 101 U','黄','PANTONE U'),
@@ -2877,19 +2877,19 @@ INSERT INTO tmp_ink_color_family_549 (code,color_group,book) VALUES
 ('PANTONE RED 032 U','红','PANTONE U'),
 ('PANTONE RUBINE RED U','粉','PANTONE U'),
 ('PANTONE RHODAMINE RED U','粉','PANTONE U'),
-('PANTONE PURPLE U','粉','PANTONE U'),
+('PANTONE PURPLE U','紫','PANTONE U'),
 ('PANTONE VIOLET U','紫','PANTONE U'),
 ('PANTONE BLUE 072 U','蓝','PANTONE U'),
 ('PANTONE REFLEX BLUE U','蓝','PANTONE U'),
 ('PANTONE PROCESS BLUE U','蓝','PANTONE U'),
-('PANTONE GREEN U','蓝','PANTONE U'),
+('PANTONE GREEN U','绿','PANTONE U'),
 ('PANTONE BLACK U','黑','PANTONE U'),
 ('PANTONE YELLOW 0131 U','黄','PANTONE U'),
 ('PANTONE RED 0331 U','粉','PANTONE U'),
 ('PANTONE MAGENTA 0521 U','粉','PANTONE U'),
 ('PANTONE VIOLET 0631 U','紫','PANTONE U'),
 ('PANTONE BLUE 0821 U','蓝','PANTONE U'),
-('PANTONE GREEN 0921 U','蓝','PANTONE U'),
+('PANTONE GREEN 0921 U','绿','PANTONE U'),
 ('PANTONE BLACK 0961 U','黑','PANTONE U'),
 ('PANTONE 801 U','荧光','PANTONE U'),
 ('PANTONE 802 U','荧光','PANTONE U'),
@@ -2913,7 +2913,7 @@ INSERT INTO tmp_ink_color_family_549 (code,color_group,book) VALUES
 ('PANTONE MEDIUM PURPLE U','紫','PANTONE U'),
 ('PANTONE DARK BLUE U','蓝','PANTONE U'),
 ('PANTONE MEDIUM BLUE U','蓝','PANTONE U'),
-('PANTONE BRIGHT GREEN U','蓝','PANTONE U'),
+('PANTONE BRIGHT GREEN U','绿','PANTONE U'),
 ('PANTONE NEUTRAL BLACK U','黑','PANTONE U');
 START TRANSACTION;
 UPDATE sys_dict_item d

@@ -2,11 +2,13 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElMessageBox } from 'element-plus'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import ColorPage from '../index.vue'
+import ColorGroupSelect from '@/components/printing/ColorGroupSelect.vue'
 import { colorArchiveApi } from '@/api/engineering/colorSample'
 
 const mocks = vi.hoisted(() => ({ copyText: vi.fn(async () => true) }))
 vi.mock('@/api/engineering/colorSample', () => ({
   colorArchiveApi: { list: vi.fn(), create: vi.fn(), update: vi.fn(), active: vi.fn() },
+  UNGROUPED_COLOR_GROUP: '__ungrouped_color_group__',
   COLOR_BOOKS: ['PANTONE C', 'PANTONE U', 'RAL Classic'],
   COLOR_SOURCES: [
     { value: 'MANUAL', label: '手工' },
@@ -46,7 +48,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.copyText.mockResolvedValue(true)
   vi.mocked(colorArchiveApi.list).mockResolvedValue({
-    data: { records: [sample], total: 1 },
+    data: { records: [sample], total: 1, groups: ['红', '蓝', '客户专色'] },
   } as never)
   vi.mocked(colorArchiveApi.create).mockResolvedValue({} as never)
   vi.mocked(colorArchiveApi.update).mockResolvedValue({} as never)
@@ -128,4 +130,59 @@ it('停用档案经确认后调用停用接口并刷新', async () => {
   await flushPromises()
   expect(colorArchiveApi.active).toHaveBeenCalledWith(1, false)
   expect(colorArchiveApi.list).toHaveBeenCalledTimes(2)
+})
+
+it('色组精确筛选在服务端分页，切换和清空回到第一页并保留色卡/状态/关键字', async () => {
+  const w = render(); await flushPromises()
+  const state = (w.vm as any).$.setupState
+  state.page = 4; state.bookFilter = 'PANTONE C'; state.keyword = '186'
+  const filter = w.findComponent(ColorGroupSelect)
+  expect(filter.props('groups')).toContain('客户专色')
+  expect(filter.props('creatable')).toBe(false)
+  filter.vm.$emit('update:modelValue', '红'); filter.vm.$emit('change', '红')
+  await flushPromises()
+  expect(colorArchiveApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ group: '红', pageNum: 1, book: 'PANTONE C', active: true, keyword: '186' }))
+  state.page = 3
+  filter.vm.$emit('update:modelValue', '__ungrouped_color_group__'); filter.vm.$emit('change', '__ungrouped_color_group__')
+  await flushPromises()
+  expect(colorArchiveApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ group: undefined, ungrouped: true, pageNum: 1 }))
+  filter.vm.$emit('update:modelValue', ''); filter.vm.$emit('change', '')
+  await flushPromises()
+  expect(colorArchiveApi.list).toHaveBeenLastCalledWith(expect.objectContaining({ group: undefined, ungrouped: undefined, pageNum: 1 }))
+})
+it('编辑色号可选择已有色组或手工录入特殊分组，保存保留色号和HEX', async () => {
+  const w = render(); await flushPromises()
+  await w.findAll('button').find(b => b.text() === '编辑')!.trigger('click')
+  await flushPromises()
+  const editor = w.findAllComponents(ColorGroupSelect).find(c => c.props('creatable'))!
+  expect(editor.exists()).toBe(true)
+  const select = editor.findComponent({ name: 'ElSelect' })
+  expect(select.props('allowCreate')).toBe(true)
+  expect(select.props('filterable')).toBe(true)
+  select.vm.$emit('update:modelValue', '客户专用色组')
+  await flushPromises()
+  await w.findAll('button').find(b => b.text() === '保存')!.trigger('click')
+  await flushPromises()
+  expect(colorArchiveApi.update).toHaveBeenCalledWith(1, expect.objectContaining({ code: sample.code, hex: sample.hex, group: '客户专用色组' }))
+  expect(w.text()).toContain('参考分类')
+})
+it('公共色组选择器回显历史分组并规范清空值，未分组仅在筛选出现', async () => {
+  const w = mount(ColorGroupSelect, { props: { modelValue: '历史组', groups: ['红', '红'], creatable: true }, global: { plugins: [ElementPlus] } })
+  wrappers.push(w)
+  const select = w.findComponent({ name: 'ElSelect' })
+  const options = w.findAllComponents({ name: 'ElOption' })
+  expect(options.map(o => o.props('value'))).toEqual(['红', '历史组'])
+  select.vm.$emit('update:modelValue', undefined); select.vm.$emit('change', undefined)
+  expect(w.emitted('update:modelValue')?.at(-1)).toEqual([''])
+  expect(w.emitted('change')?.at(-1)).toEqual([''])
+  await w.setProps({ includeUngrouped: true, creatable: false })
+  expect(w.findAllComponents({ name: 'ElOption' }).map(o => o.props('value'))).toContain('__ungrouped_color_group__')
+})
+it('空色组明确显示未分组，不把加载失败当空分类', async () => {
+  vi.mocked(colorArchiveApi.list).mockResolvedValueOnce({ data: { records: [{ ...sample, group: null }], total: 1, groups: ['红'] } } as never)
+  const w = render(); await flushPromises()
+  expect(w.find('.color-detail').text()).toContain('未分组')
+  vi.mocked(colorArchiveApi.list).mockRejectedValueOnce(new Error('列表读取失败'))
+  await w.findAll('button').find(b => b.text() === '查询')!.trigger('click'); await flushPromises()
+  expect(w.text()).toContain('列表读取失败')
 })

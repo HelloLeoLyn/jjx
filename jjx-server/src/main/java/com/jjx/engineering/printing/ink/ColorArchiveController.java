@@ -14,8 +14,9 @@ public class ColorArchiveController {
     @GetMapping @SaCheckPermission("ink:view")
     public Result<Map<String,Object>> list(@RequestParam(required=false) String keyword,@RequestParam(required=false) Boolean active,
             @RequestParam(required=false) String book,
+            @RequestParam(required=false) String group,@RequestParam(required=false) Boolean ungrouped,
             @RequestParam(defaultValue="1") int pageNum,@RequestParam(defaultValue="20") int pageSize) {
-        return Result.success(service.list(keyword,active,book,pageNum,pageSize));
+        return Result.success(service.list(keyword,active,book,group,ungrouped,pageNum,pageSize));
     }
     @PostMapping @SaCheckPermission("ink:edit")
     public Result<Void> create(@RequestBody ColorArchiveService.Input input) {service.save(null,input);return Result.success();}
