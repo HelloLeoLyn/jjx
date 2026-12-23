@@ -160,7 +160,10 @@ export interface FilmIssueProductSpec {
   currentVersionId?: number | null
   currentVersionNo?: number | null
   styleCount: number
+  /** 去重的实体底片张数，含共版可用底片。 */
   availableCopyCount: number
+  /** 已被可用底片覆盖的当前有效色版数，含共版覆盖，每个色版只计一次。 */
+  coveredStyleCount: number
   hasAvailableCopy: boolean
   issueState: string
 }

@@ -43,7 +43,7 @@ public class FilmController {
 
     /**
      * 出片申请产品菲林规范分页读模型（任务码 dev-20261222-013）：产品编码/机种号模糊搜索，
-     * issueState=ALL/UNISSUED；UNISSUED 口径为当前生效菲林规范无可用底片。权限沿用查看权限。
+     * issueState=ALL/MISSING；MISSING 包含部分及全部缺片，计入共版覆盖；兼容旧版UNISSUED。权限沿用查看权限。
      */
     @GetMapping("/products/film-specs")
     @SaCheckPermission("engineering:film:view")

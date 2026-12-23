@@ -80,14 +80,22 @@ export const FilmVersionStatusEnum = createNamedEnum(
   { type: 'info' },
 )
 
-/**
- * 出片申请产品规范出片状态（读模型派生，dev-20261222-013）：
- * 当前生效菲林规范存在可用底片=已出片；无可用底片=未出片。
- */
+/** 出片申请底片齐备情况：由后端按当前有效色版覆盖派生，实体片数不代表覆盖齐全。 */
 export const FilmIssueStateEnum = createNamedEnum(
   {
-    ISSUED: { value: 'ISSUED', label: '已出片', tagProps: { type: 'success' } },
-    UNISSUED: { value: 'UNISSUED', label: '未出片', tagProps: { type: 'warning' } },
+    READY: { value: 'READY', label: '齐全', tagProps: { type: 'success' } },
+    PARTIAL: { value: 'PARTIAL', label: '部分缺片', tagProps: { type: 'warning' } },
+    NONE: { value: 'NONE', label: '无可用底片', tagProps: { type: 'danger' } },
+    NO_STYLES: { value: 'NO_STYLES', label: '待完善规范', tagProps: { type: 'info' } },
+  },
+  { type: 'info' },
+)
+
+/** 出片申请产品筛选：缺片包括部分及全部缺片；无有效色版的产品只在全部中展示。 */
+export const FilmIssueSpecFilterEnum = createNamedEnum(
+  {
+    ALL: { value: 'ALL', label: '全部', tagProps: { type: 'info' } },
+    MISSING: { value: 'MISSING', label: '缺片产品菲林', tagProps: { type: 'warning' } },
   },
   { type: 'info' },
 )

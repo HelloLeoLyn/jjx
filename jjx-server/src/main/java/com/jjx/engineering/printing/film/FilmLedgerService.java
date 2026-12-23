@@ -20,13 +20,16 @@ import java.util.Objects;
 public class FilmLedgerService {
     private final FilmLedgerQuery query;
 
-    /** 出片申请产品菲林规范分页（任务码 dev-20261222-013）：UNISSUED=当前生效规范无可用底片。 */
+    /** 出片申请产品规范：MISSING=当前有效色版尚未全部被可用底片覆盖（含共版）；过滤后再分页。 */
     @Transactional(readOnly = true)
     public Map<String, Object> issueSpecs(String keyword, String issueState, Integer pageNum, Integer pageSize) {
         String state = issueState == null || issueState.isBlank()
                 ? "ALL" : issueState.trim().toUpperCase(java.util.Locale.ROOT);
-        if (!"ALL".equals(state) && !"UNISSUED".equals(state))
-            throw new BusinessException(422, "出片状态筛选仅支持 ALL 或 UNISSUED");
+        FilmIssueReadiness.Filter filter;
+        try { filter = FilmIssueReadiness.Filter.valueOf(state); }
+        catch (IllegalArgumentException error) {
+            throw new BusinessException(422, "底片齐备筛选仅支持 ALL、MISSING 或旧版 UNISSUED");
+        }
         int page = pageNum == null || pageNum < 1 ? 1 : pageNum;
         int size = pageSize == null || pageSize < 1 ? 5 : Math.min(pageSize, 100);
 
@@ -38,7 +41,7 @@ public class FilmLedgerService {
             if (candidate.get("masterId") instanceof Number master) masterIds.add(master.longValue());
         }
         Map<Long, List<Long>> stylesByMaster = query.activeStyleIdsByMaster(productIds, masterIds);
-        Map<Long, Integer> copiesByMaster = query.availableCopyTotalsByMaster(stylesByMaster);
+        Map<Long, FilmLedgerQuery.CopyCoverage> coverageByMaster = query.copyCoverageByMaster(stylesByMaster);
 
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Map<String, Object> candidate : candidates) {
@@ -47,9 +50,15 @@ public class FilmLedgerService {
             long masterId = archived ? ((Number) candidate.get("masterId")).longValue() : 0L;
             int styleCount = archived && hasCurrent
                     ? stylesByMaster.getOrDefault(masterId, List.of()).size() : 0;
-            int availableCopies = archived && hasCurrent
-                    ? copiesByMaster.getOrDefault(masterId, 0) : 0;
-            if ("UNISSUED".equals(state) && availableCopies > 0) continue;
+            FilmLedgerQuery.CopyCoverage coverage = archived && hasCurrent
+                    ? coverageByMaster.getOrDefault(masterId, FilmLedgerQuery.CopyCoverage.EMPTY)
+                    : FilmLedgerQuery.CopyCoverage.EMPTY;
+            int availableCopies = coverage.copyCount();
+            int coveredStyles = coverage.coveredStyleCount();
+            FilmIssueReadiness readiness = FilmIssueReadiness.fromCoverage(styleCount, coveredStyles);
+            if (filter == FilmIssueReadiness.Filter.MISSING
+                    && readiness != FilmIssueReadiness.PARTIAL && readiness != FilmIssueReadiness.NONE) continue;
+            if (filter == FilmIssueReadiness.Filter.UNISSUED && availableCopies > 0) continue;
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("productId", candidate.get("productId"));
             row.put("productCode", candidate.get("productCode"));
@@ -60,8 +69,9 @@ public class FilmLedgerService {
             row.put("currentVersionNo", candidate.get("currentVersionNo"));
             row.put("styleCount", styleCount);
             row.put("availableCopyCount", availableCopies);
+            row.put("coveredStyleCount", coveredStyles);
             row.put("hasAvailableCopy", availableCopies > 0);
-            row.put("issueState", availableCopies > 0 ? "ISSUED" : "UNISSUED");
+            row.put("issueState", readiness.name());
             rows.add(row);
         }
         int total = rows.size();

@@ -268,11 +268,16 @@ public class FilmLedgerQuery {
     }
 
     /**
-     * 出片申请读模型：每个主档当前有效色版的可用底片去重数（同共版组共享，单表 IN 统计后在内存组装）。
+     * 出片申请读模型：每个主档的实体底片去重张数和已覆盖的有效色版数分别统计。
+     * 底片聚合内两表按 idx_film_copy_style_style/film_copy 主键读取，同共版组展开后内存组装。
      * 不改变底片/网版来源，只读 film_copy_style + film_copy。
      */
-    Map<Long, Integer> availableCopyTotalsByMaster(Map<Long, List<Long>> styleIdsByMaster) {
-        Map<Long, Integer> result = new LinkedHashMap<>();
+    record CopyCoverage(int copyCount, int coveredStyleCount) {
+        static final CopyCoverage EMPTY = new CopyCoverage(0, 0);
+    }
+
+    Map<Long, CopyCoverage> copyCoverageByMaster(Map<Long, List<Long>> styleIdsByMaster) {
+        Map<Long, CopyCoverage> result = new LinkedHashMap<>();
         if (styleIdsByMaster == null || styleIdsByMaster.isEmpty()) return result;
         List<Long> allStyles = new ArrayList<>();
         for (List<Long> ids : styleIdsByMaster.values())
@@ -294,11 +299,17 @@ public class FilmLedgerQuery {
         }
         for (Map.Entry<Long, List<Long>> entry : styleIdsByMaster.entrySet()) {
             Set<Long> copies = new LinkedHashSet<>();
-            for (Long styleId : entry.getValue()) {
-                for (Long member : groups.getOrDefault(styleId, Set.of(styleId)))
-                    copies.addAll(copiesByStyle.getOrDefault(member, Set.of()));
+            int coveredStyles = 0;
+            for (Long styleId : new LinkedHashSet<>(entry.getValue())) {
+                boolean covered = false;
+                for (Long member : groups.getOrDefault(styleId, Set.of(styleId))) {
+                    Set<Long> memberCopies = copiesByStyle.getOrDefault(member, Set.of());
+                    covered |= !memberCopies.isEmpty();
+                    copies.addAll(memberCopies);
+                }
+                if (covered) coveredStyles++;
             }
-            result.put(entry.getKey(), copies.size());
+            result.put(entry.getKey(), new CopyCoverage(copies.size(), coveredStyles));
         }
         return result;
     }

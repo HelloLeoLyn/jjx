@@ -28,15 +28,15 @@
             <el-button type="primary" @click="searchIssueSpecs">查询</el-button>
             <el-button
               type="primary"
-              :plain="issueSpecIssueState !== ISSUE_SPEC_FILTER_ALL"
-              @click="setIssueSpecFilter(ISSUE_SPEC_FILTER_ALL)"
+              :plain="issueSpecIssueState !== issueSpecFilterEnum.ALL.value"
+              @click="setIssueSpecFilter(issueSpecFilterEnum.ALL.value)"
               >全部</el-button
             >
             <el-button
               type="primary"
-              :plain="issueSpecIssueState !== issueStateEnum.UNISSUED.value"
-              @click="setIssueSpecFilter(issueStateEnum.UNISSUED.value)"
-              >未出片产品菲林</el-button
+              :plain="issueSpecIssueState !== issueSpecFilterEnum.MISSING.value"
+              @click="setIssueSpecFilter(issueSpecFilterEnum.MISSING.value)"
+              >缺片产品菲林</el-button
             >
           </div>
           <el-table
@@ -67,15 +67,22 @@
               </template>
             </el-table-column>
             <el-table-column prop="styleCount" label="色版数" width="80" align="center" />
-            <el-table-column prop="availableCopyCount" label="可用底片" width="90" align="center" />
-            <el-table-column label="出片状态" width="95" align="center">
+            <el-table-column label="可用底片" width="90" align="center">
+              <template #default="{ row }">{{ row.availableCopyCount }} 张</template>
+            </el-table-column>
+            <el-table-column label="色版覆盖" width="110" align="center">
+              <template #default="{ row }">{{ row.coveredStyleCount }}/{{ row.styleCount }}</template>
+            </el-table-column>
+            <el-table-column label="底片齐备情况" width="125" align="center">
               <template #default="{ row }">
                 <el-tag size="small" :type="issueStateEnum.getTagProps(row.issueState).type">
                   {{ issueStateEnum.getLabel(row.issueState) || row.issueState }}
                 </el-tag>
+                <div v-if="row.issueState === issueStateEnum.PARTIAL.value" class="muted">缺 {{ row.styleCount - row.coveredStyleCount }} 色版</div>
               </template>
             </el-table-column>
           </el-table>
+          <p class="muted">可用底片按实体张数去重；色版覆盖按当前有效色版统计，包含共版资源。</p>
           <el-pagination
             v-if="issueSpecsTotal > 0"
             class="issue-spec-pagination"
@@ -524,6 +531,7 @@ import type { FilmIssueProductSpec, FilmPlateRow, FilmPlateSource } from '@/api/
 import {
   FilmCopyStatusEnum as copyStatusEnum,
   FilmIssueStateEnum as issueStateEnum,
+  FilmIssueSpecFilterEnum as issueSpecFilterEnum,
   FilmVersionStatusEnum as versionStatusEnum,
 } from '@/enums/product/film'
 import { ScreenPlateStatusEnum as plateStatusEnum } from '@/enums/engineering/resource'
@@ -728,7 +736,6 @@ onBeforeUnmount(() => listSequence++)
 
 /* ---------- 出片：产品菲林规范分页 + 已选规范/色版三段式（dev-20261222-013） ---------- */
 const ISSUE_SPEC_PAGE_SIZE = 5
-const ISSUE_SPEC_FILTER_ALL = 'ALL'
 const issueVisible = ref(false)
 const issueLoading = ref(false)
 const issueSubmitting = ref(false)
@@ -737,7 +744,7 @@ const issueSpecsTotal = ref(0)
 const issueSpecPageNum = ref(1)
 const issueSpecPageSize = ISSUE_SPEC_PAGE_SIZE
 const issueSpecKeyword = ref('')
-const issueSpecIssueState = ref(ISSUE_SPEC_FILTER_ALL)
+const issueSpecIssueState = ref<string>(issueSpecFilterEnum.ALL.value)
 const issueSpecLoading = ref(false)
 const issueSelections = ref<IssueSpecSelection[]>([])
 let issueSpecSequence = 0
@@ -825,6 +832,7 @@ async function loadIssueSpecs() {
           currentVersionNo: row.currentVersionNo != null ? Number(row.currentVersionNo) : null,
           styleCount: Number(row.styleCount || 0),
           availableCopyCount: Number(row.availableCopyCount || 0),
+          coveredStyleCount: Number(row.coveredStyleCount || 0),
           hasAvailableCopy: Boolean(row.hasAvailableCopy),
           issueState: String(row.issueState || ''),
         }))
@@ -983,7 +991,7 @@ async function openIssue() {
     issueQuantity.value = 1
     issueRemark.value = ''
     issueSpecKeyword.value = ''
-    issueSpecIssueState.value = ISSUE_SPEC_FILTER_ALL
+    issueSpecIssueState.value = issueSpecFilterEnum.ALL.value
     issueSpecPageNum.value = 1
     const focus = Number(filmCenterStore.ui.focusProductId || 0)
     const preset = pendingStyleId.value

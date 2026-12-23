@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 出片申请产品菲林规范分页读模型（任务码 dev-20261222-013）：随机隔离 schema，
- * 验证产品编码/机种号搜索、ALL/UNISSUED 筛选、分页 total、当前生效规范/有效色版/可用底片统计，
+ * 验证产品编码/机种号搜索、ALL/MISSING及旧UNISSUED筛选、分页与当前有效色版覆盖，
  * 以及共版组共享底片只影响可用数量、不改变原始覆盖关系。
  */
 @Timeout(120)
@@ -84,17 +84,19 @@ class FilmIssueSpecMysqlTest {
                 + "(401,'ST-401','色版五',4,'9007','丝印','哑光',300,'ACTIVE',NULL,NULL),"
                 + "(501,'ST-501','共版一',5,'9008','丝印','哑光',300,'ACTIVE',NULL,900),"
                 + "(601,'ST-601','共版二',6,'9009','丝印','哑光',300,'ACTIVE',NULL,900),"
-                + "(801,'ST-801','色版八',8,'9010','丝印','哑光',300,'ACTIVE',NULL,NULL)");
+                + "(602,'ST-602','未覆盖色版',6,'9009','丝印','哑光',300,'ACTIVE',NULL,NULL),"
+                + "(801,'ST-801','色版八',8,'9010','丝印','哑光',300,'ACTIVE',NULL,NULL),"
+                + "(802,'ST-802','同片色版',8,'9011','丝印','哑光',300,'ACTIVE',NULL,NULL)");
         db.update("INSERT INTO film_style_current(style_id,master_id,version_id) VALUES"
                 + "(101,1,11),(102,1,11),(103,1,11),(201,2,21),(202,2,21),(301,3,31),"
-                + "(401,4,41),(501,5,51),(601,6,61),(801,8,81)");
-        // 可用底片 501/505/508 才计数；REQUESTED/ARCHIVED 不计。505 覆盖 601，供 5 通过共版组共享。
+                + "(401,4,41),(501,5,51),(601,6,61),(602,6,61),(801,8,81),(802,8,81)");
+        // 可用底片 501/505/508/510 才计数；REQUESTED/ARCHIVED 不计。505 覆盖 601，供 5 通过共版组共享。
         db.update("INSERT INTO film_copy(copy_id,copy_no,film_id,status) VALUES"
                 + "(501,'FC501',NULL,'AVAILABLE'),(502,'FC502',NULL,'REQUESTED'),"
                 + "(505,'FC505',NULL,'AVAILABLE'),(508,'FC508',NULL,'AVAILABLE'),"
-                + "(509,'FC509',NULL,'ARCHIVED')");
+                + "(509,'FC509',NULL,'ARCHIVED'),(510,'FC510',NULL,'AVAILABLE')");
         db.update("INSERT INTO film_copy_style(copy_id,style_id) VALUES"
-                + "(501,101),(502,201),(505,601),(508,801),(509,401)");
+                + "(501,101),(502,201),(505,601),(508,801),(508,802),(509,401),(510,101)");
     }
 
     @SuppressWarnings("unchecked")
@@ -162,7 +164,7 @@ class FilmIssueSpecMysqlTest {
         assertEquals(4, ((Number) unissued.get("total")).intValue());
         assertEquals(List.of(2L, 3L, 4L, 7L), productIds(unissued));
         for (Map<String, Object> item : rows(unissued)) {
-            assertEquals("UNISSUED", item.get("issueState"));
+            assertTrue(List.of("NONE", "NO_STYLES").contains(item.get("issueState")));
             assertEquals(false, item.get("hasAvailableCopy"));
             assertEquals(0, ((Number) item.get("availableCopyCount")).intValue());
         }
@@ -183,15 +185,16 @@ class FilmIssueSpecMysqlTest {
         assertEquals(11L, ((Number) first.get("currentVersionId")).longValue());
         assertEquals(2, ((Number) first.get("currentVersionNo")).intValue());
         assertEquals(2, ((Number) first.get("styleCount")).intValue());
-        assertEquals(1, ((Number) first.get("availableCopyCount")).intValue());
+        assertEquals(2, ((Number) first.get("availableCopyCount")).intValue());
+        assertEquals(1, ((Number) first.get("coveredStyleCount")).intValue());
         assertEquals(true, first.get("hasAvailableCopy"));
-        assertEquals("ISSUED", first.get("issueState"));
+        assertEquals("PARTIAL", first.get("issueState"));
 
         Map<String, Object> second = row(all, 2);
         assertEquals(2, ((Number) second.get("styleCount")).intValue());
         assertEquals(0, ((Number) second.get("availableCopyCount")).intValue());
         assertEquals(false, second.get("hasAvailableCopy"));
-        assertEquals("UNISSUED", second.get("issueState"));
+        assertEquals("NONE", second.get("issueState"));
 
         Map<String, Object> draftOnly = row(all, 3);
         assertEquals(true, draftOnly.get("hasArchive"));
@@ -199,7 +202,7 @@ class FilmIssueSpecMysqlTest {
         assertNull(draftOnly.get("currentVersionNo"));
         assertEquals(0, ((Number) draftOnly.get("styleCount")).intValue());
         assertEquals(0, ((Number) draftOnly.get("availableCopyCount")).intValue());
-        assertEquals("UNISSUED", draftOnly.get("issueState"));
+        assertEquals("NO_STYLES", draftOnly.get("issueState"));
 
         Map<String, Object> noArchive = row(all, 7);
         assertEquals(false, noArchive.get("hasArchive"));
@@ -211,14 +214,37 @@ class FilmIssueSpecMysqlTest {
         Map<String, Object> shared5 = row(all, 5);
         assertEquals(1, ((Number) shared5.get("styleCount")).intValue());
         assertEquals(1, ((Number) shared5.get("availableCopyCount")).intValue());
-        assertEquals("ISSUED", shared5.get("issueState"));
+        assertEquals("READY", shared5.get("issueState"));
+        assertEquals(1, ((Number) shared5.get("coveredStyleCount")).intValue());
         Map<String, Object> shared6 = row(all, 6);
         assertEquals(1, ((Number) shared6.get("availableCopyCount")).intValue());
-        assertEquals("ISSUED", shared6.get("issueState"));
+        assertEquals("PARTIAL", shared6.get("issueState"));
+        assertEquals(1, ((Number) shared6.get("coveredStyleCount")).intValue());
+        assertEquals(2, ((Number) shared6.get("styleCount")).intValue());
 
         // 原始覆盖关系未被读写模型改变。
         assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM film_copy_style WHERE style_id=601", Integer.class));
         assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM film_copy_style WHERE style_id=501", Integer.class));
+    }
+
+    @Test
+    void missingFilterIncludesPartialAndNoneBeforePagingAndDoesNotTreatZeroStylesAsReady() {
+        var first = service.issueSpecs(null, "MISSING", 1, 2);
+        assertEquals(4, ((Number) first.get("total")).intValue());
+        assertEquals(List.of(1L, 2L), productIds(first));
+        var second = service.issueSpecs(null, "MISSING", 2, 2);
+        assertEquals(List.of(4L, 6L), productIds(second));
+        assertEquals(4, ((Number) second.get("total")).intValue());
+        assertTrue(rows(service.issueSpecs(null,"MISSING",9,2)).isEmpty());
+        assertEquals(List.of(6L),productIds(service.issueSpecs("M-600","MISSING",1,5)));
+        var all=service.issueSpecs(null,"ALL",1,10);
+        var complete=row(all,8);
+        assertEquals(1,((Number)complete.get("availableCopyCount")).intValue());
+        assertEquals(2,((Number)complete.get("coveredStyleCount")).intValue());
+        assertEquals(2,((Number)complete.get("styleCount")).intValue());
+        assertEquals("READY",complete.get("issueState"));
+        assertEquals("NO_STYLES",row(all,7).get("issueState"));
+        assertEquals(0,((Number)row(all,7).get("coveredStyleCount")).intValue());
     }
 
     @Test

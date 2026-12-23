@@ -59,12 +59,12 @@ const global = {
 }
 
 const allSpecs = [
-  { productId: 1, productCode: 'P-1', productName: '抽屉盒', machineModel: 'M-1', hasArchive: true, currentVersionId: 10, currentVersionNo: 1, styleCount: 2, availableCopyCount: 0, hasAvailableCopy: false, issueState: 'UNISSUED' },
-  { productId: 2, productCode: 'P-2', productName: '手提袋', machineModel: 'M-2', hasArchive: true, currentVersionId: 20, currentVersionNo: 1, styleCount: 1, availableCopyCount: 0, hasAvailableCopy: false, issueState: 'UNISSUED' },
-  { productId: 3, productCode: 'P-3', productName: '礼盒', machineModel: 'M-3', hasArchive: true, currentVersionId: 30, currentVersionNo: 2, styleCount: 1, availableCopyCount: 1, hasAvailableCopy: true, issueState: 'ISSUED' },
-  { productId: 4, productCode: 'P-4', productName: '标签', machineModel: 'M-4', hasArchive: true, currentVersionId: 40, currentVersionNo: 1, styleCount: 1, availableCopyCount: 0, hasAvailableCopy: false, issueState: 'UNISSUED' },
-  { productId: 5, productCode: 'P-5', productName: '纸卡', machineModel: 'M-5', hasArchive: true, currentVersionId: 50, currentVersionNo: 1, styleCount: 1, availableCopyCount: 0, hasAvailableCopy: false, issueState: 'UNISSUED' },
-  { productId: 6, productCode: 'P-6', productName: '说明书', machineModel: 'M-6', hasArchive: true, currentVersionId: 60, currentVersionNo: 1, styleCount: 2, availableCopyCount: 0, hasAvailableCopy: false, issueState: 'UNISSUED' },
+  { productId: 1, productCode: 'P-1', productName: '抽屉盒', machineModel: 'M-1', hasArchive: true, currentVersionId: 10, currentVersionNo: 1, styleCount: 2, availableCopyCount: 0, hasAvailableCopy: false, coveredStyleCount: 0, issueState: 'NONE' },
+  { productId: 2, productCode: 'P-2', productName: '手提袋', machineModel: 'M-2', hasArchive: true, currentVersionId: 20, currentVersionNo: 1, styleCount: 5, availableCopyCount: 1, hasAvailableCopy: true, coveredStyleCount: 1, issueState: 'PARTIAL' },
+  { productId: 3, productCode: 'P-3', productName: '礼盒', machineModel: 'M-3', hasArchive: true, currentVersionId: 30, currentVersionNo: 2, styleCount: 1, availableCopyCount: 1, hasAvailableCopy: true, coveredStyleCount: 1, issueState: 'READY' },
+  { productId: 4, productCode: 'P-4', productName: '标签', machineModel: 'M-4', hasArchive: true, currentVersionId: 40, currentVersionNo: 1, styleCount: 1, availableCopyCount: 0, hasAvailableCopy: false, coveredStyleCount: 0, issueState: 'NONE' },
+  { productId: 5, productCode: 'P-5', productName: '纸卡', machineModel: 'M-5', hasArchive: true, currentVersionId: 50, currentVersionNo: 1, styleCount: 1, availableCopyCount: 0, hasAvailableCopy: false, coveredStyleCount: 0, issueState: 'NONE' },
+  { productId: 6, productCode: 'P-6', productName: '说明书', machineModel: 'M-6', hasArchive: true, currentVersionId: 60, currentVersionNo: 1, styleCount: 2, availableCopyCount: 0, hasAvailableCopy: false, coveredStyleCount: 0, issueState: 'NONE' },
 ]
 
 function styleRow(styleId: number, overrides: Record<string, any> = {}) {
@@ -125,7 +125,7 @@ beforeEach(() => {
         (!keyword ||
           row.productCode.includes(keyword) ||
           row.machineModel.includes(keyword)) &&
-        (issueState !== 'UNISSUED' || row.issueState === 'UNISSUED')
+        (issueState !== 'MISSING' || ['NONE', 'PARTIAL'].includes(row.issueState))
     )
     const page = Number(params.pageNum || 1)
     const size = Number(params.pageSize || 5)
@@ -154,7 +154,7 @@ async function page() {
 }
 
 describe('出片申请三段式布局（dev-20261222-013）', () => {
-  it('区域一按每页5条分页，支持产品编码/机种号搜索与未出片筛选', async () => {
+  it('区域一按每页5条分页，支持产品编码/机种号搜索与缺片筛选', async () => {
     const { wrapper, state } = await page()
     await state.openIssue()
     await flushPromises()
@@ -191,16 +191,35 @@ describe('出片申请三段式布局（dev-20261222-013）', () => {
     expect(state.issueSpecs.map((row: any) => row.productId)).toEqual([6])
 
     state.issueSpecKeyword = ''
-    await state.setIssueSpecFilter('UNISSUED')
+    await state.setIssueSpecFilter('MISSING')
     await flushPromises()
     expect(api.issueProductSpecs).toHaveBeenLastCalledWith({
       keyword: undefined,
-      issueState: 'UNISSUED',
+      issueState: 'MISSING',
       pageNum: 1,
       pageSize: 5,
     })
     expect(state.issueSpecsTotal).toBe(5)
-    expect(state.issueSpecs.every((row: any) => row.issueState === 'UNISSUED')).toBe(true)
+    expect(state.issueSpecs.every((row: any) => ['NONE', 'PARTIAL'].includes(row.issueState))).toBe(true)
+    expect(state.issueSpecs.some((row: any) => row.issueState === 'PARTIAL')).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('分别显示实体片张数和色版覆盖，部分覆盖不能显示齐全', async () => {
+    const { wrapper, state } = await page()
+    await state.openIssue(); await flushPromises()
+    expect(wrapper.text()).toContain('缺片产品菲林')
+    expect(wrapper.text()).toContain('色版覆盖')
+    expect(wrapper.text()).toContain('底片齐备情况')
+    expect(wrapper.text()).toContain('1/5')
+    expect(wrapper.text()).toContain('部分缺片')
+    expect(wrapper.text()).toContain('缺 4 色版')
+    expect(wrapper.text()).toContain('1 张')
+    expect(wrapper.text()).toContain('无可用底片')
+    expect(wrapper.text()).not.toContain('未出片产品菲林')
+    const partial=state.issueSpecs.find((row:any)=>row.productId===2)
+    expect(partial.coveredStyleCount).toBe(1)
+    expect(partial.issueState).toBe('PARTIAL')
     wrapper.unmount()
   })
 
