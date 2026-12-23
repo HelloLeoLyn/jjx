@@ -80,6 +80,16 @@ export const FilmVersionStatusEnum = createNamedEnum(
   { type: 'info' },
 )
 
+/** 单条色版的可用底片来源，后端批量派生；共版关系本身不代表可用。 */
+export const FilmStyleCopyAvailabilityEnum = createNamedEnum(
+  {
+    DIRECT: { value: 'DIRECT', label: '有可用片', tagProps: { type: 'success' } },
+    SHARED: { value: 'SHARED', label: '共版可用', tagProps: { type: 'primary' } },
+    MISSING: { value: 'MISSING', label: '无可用底片', tagProps: { type: 'warning' } },
+  },
+  { type: 'info' },
+)
+
 /** 出片申请底片齐备情况：由后端按当前有效色版覆盖派生，实体片数不代表覆盖齐全。 */
 export const FilmIssueStateEnum = createNamedEnum(
   {

@@ -176,10 +176,21 @@ export interface FilmIssueProductSpecPage {
   pageSize: number
 }
 
+/** 色版底片情况：本行和共版计数互斥，待出片/待回片不计可用。 */
+export interface FilmStyleCopySummary {
+  availableCopyCount: number
+  directCopyCount: number
+  sharedCopyCount: number
+  pendingIssueCount: number
+  pendingReceiveCount: number
+  availability: string
+}
+
 /** 色版库挑选行（GET /engineering/printing/film-style-library，任务码 dev-20261209-011）。 */
 export interface FilmStyleLibraryRow {
   styleId: number
   styleNo: string
+  copySummary?: FilmStyleCopySummary | null
   name?: string | null
   colorNo?: string | null
   inkNo?: string | null

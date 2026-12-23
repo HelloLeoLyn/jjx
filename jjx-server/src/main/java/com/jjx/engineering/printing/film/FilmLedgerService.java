@@ -126,12 +126,14 @@ public class FilmLedgerService {
 
         List<Long> styleIds = new ArrayList<>(styles.size());
         for (Map<String, Object> style : styles) styleIds.add(((Number) style.get("styleId")).longValue());
-        Map<Long, Integer> copies = query.availableCopyCounts(styleIds);
+        Map<Long, FilmLedgerQuery.StyleCopySummary> copies = query.styleCopySummaries(styleIds);
         Map<Long, Integer> plates = query.availablePlateCounts(styleIds);
         Map<Long, FilmStyleCoPlateQuery.Group> coPlateGroups = query.coPlateGroups(styleIds);
         for (Map<String, Object> style : styles) {
             long styleId = ((Number) style.get("styleId")).longValue();
-            style.put("availableCopyCount", copies.getOrDefault(styleId, 0));
+            FilmLedgerQuery.StyleCopySummary copySummary = copies.getOrDefault(styleId, FilmLedgerQuery.StyleCopySummary.EMPTY);
+            style.put("availableCopyCount", copySummary.availableCopyCount());
+            style.put("copySummary", copySummary);
             style.put("availablePlateCount", plates.getOrDefault(styleId, 0));
             FilmStyleCoPlateQuery.Group group = coPlateGroups.get(styleId);
             if (group != null && group.groupId() != null) {

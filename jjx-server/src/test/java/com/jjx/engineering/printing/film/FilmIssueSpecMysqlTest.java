@@ -248,6 +248,22 @@ class FilmIssueSpecMysqlTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void ledgerIncludesDirectSharedAndPendingSummariesForIssueRows() {
+        var directRows=(List<Map<String,Object>>)service.ledger(1).get("styles");
+        var direct=(FilmLedgerQuery.StyleCopySummary)directRows.getFirst().get("copySummary");
+        assertEquals(2,direct.directCopyCount());
+        assertEquals(FilmLedgerQuery.CopyAvailability.DIRECT,direct.availability());
+        var sharedRows=(List<Map<String,Object>>)service.ledger(5).get("styles");
+        var shared=(FilmLedgerQuery.StyleCopySummary)sharedRows.getFirst().get("copySummary");
+        assertEquals(1,shared.sharedCopyCount());
+        assertEquals(FilmLedgerQuery.CopyAvailability.SHARED,shared.availability());
+        var requestedRows=(List<Map<String,Object>>)service.ledger(2).get("styles");
+        var requested=(FilmLedgerQuery.StyleCopySummary)requestedRows.getFirst().get("copySummary");
+        assertEquals(0,requested.availableCopyCount());assertEquals(1,requested.pendingIssueCount());
+    }
+
+    @Test
     void rejectsUnknownIssueState() {
         BusinessException error = assertThrows(BusinessException.class,
                 () -> service.issueSpecs(null, "ISSUED", 1, 5));

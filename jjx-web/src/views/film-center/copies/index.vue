@@ -124,7 +124,10 @@
         </section>
 
         <section class="issue-section">
-          <div class="issue-section-title">已选色版与出片信息</div>
+          <div class="issue-style-toolbar">
+            <div class="issue-section-title">已选色版与出片信息</div>
+            <el-button size="small" :disabled="!canSelectMissingStyles" @click="selectMissingIssueStyles">只选缺片</el-button>
+          </div>
           <el-table
             :data="issueStyleRows"
             row-key="styleKey"
@@ -149,6 +152,9 @@
             <el-table-column prop="colorNo" label="色号" width="90" />
             <el-table-column label="版本" width="70" align="center">
               <template #default="{ row }">V{{ row.effectiveVersionNo }}</template>
+            </el-table-column>
+            <el-table-column label="底片情况" min-width="155">
+              <template #default="{ row }"><FilmStyleCopyStatus :summary="row.copySummary" @view="showIssueCopyStatus(row)" /></template>
             </el-table-column>
             <el-table-column label="共版组" min-width="150">
               <template #default="{ row }">
@@ -221,6 +227,10 @@
           >提交申请</el-button
         >
       </template>
+    </AppDialog>
+
+    <AppDialog v-model="issueCopyStatusVisible" :title="`${issueCopyStatusStyle?.styleNo || ''} 底片情况`" width="min(760px, 96vw)" append-to-body destroy-on-close>
+      <FilmStyleResources v-if="issueCopyStatusVisible && issueCopyStatusStyle" :key="issueCopyStatusStyle.styleId" :style-id="issueCopyStatusStyle.styleId" kind="COPY" />
     </AppDialog>
 
     <AppDialog v-model="receiveVisible" title="回片登记" width="min(560px, 96vw)" destroy-on-close>
@@ -520,6 +530,8 @@ import AppDialog from '@/components/common-ui/AppDialog.vue'
 import CoverageStyleTable from '@/components/printing/CoverageStyleTable.vue'
 import AttachmentUploader from '@/components/AttachmentUploader/index.vue'
 import FilmSplitDialog from '../components/FilmSplitDialog.vue'
+import FilmStyleResources from '../components/FilmStyleResources.vue'
+import FilmStyleCopyStatus from '@/components/printing/FilmStyleCopyStatus.vue'
 import FilmImageUpload from '../components/FilmImageUpload.vue'
 import FilmLocationPicker from '@/components/FilmLocationPicker.vue'
 import FilmSizeInput from '@/components/FilmSizeInput.vue'
@@ -527,9 +539,11 @@ import { FILM_SIZE_REQUIRED_MESSAGE } from '@/components/filmSize'
 import { attachmentApi } from '@/api/system/attachment'
 import { listProductPage } from '@/api/product'
 import { filmModelApi, filmVersionApi, parseFilmPlateSources } from '@/api/product/film'
-import type { FilmIssueProductSpec, FilmPlateRow, FilmPlateSource } from '@/api/product/film'
+import type { FilmIssueProductSpec, FilmPlateRow, FilmPlateSource, FilmStyleCopySummary } from '@/api/product/film'
 import {
   FilmCopyStatusEnum as copyStatusEnum,
+  FilmStyleCopyAvailabilityEnum as copyAvailabilityEnum,
+  StyleStatusEnum as styleStatusEnum,
   FilmIssueStateEnum as issueStateEnum,
   FilmIssueSpecFilterEnum as issueSpecFilterEnum,
   FilmVersionStatusEnum as versionStatusEnum,
@@ -580,6 +594,7 @@ interface CopyRow {
   covers: CopyCover[]
 }
 interface IssueStyleRow {
+  copySummary?: FilmStyleCopySummary | null
   styleId: number
   styleNo: string
   name: string
@@ -751,6 +766,9 @@ let issueSpecSequence = 0
 const issueDesignImage = ref('')
 const issueQuantity = ref(1)
 const issueRemark = ref('')
+const issueCopyStatusVisible = ref(false)
+const issueCopyStatusStyle = ref<{ styleId: number; styleNo: string } | null>(null)
+watch(issueVisible, (visible) => { if (!visible) { issueCopyStatusVisible.value = false; issueCopyStatusStyle.value = null } })
 
 const issueSelectedSpecs = computed(() =>
   issueSelections.value.filter((spec) => spec.selectedStyleIds.length > 0)
@@ -769,6 +787,18 @@ const issueStyleRows = computed<IssueStyleTableRow[]>(() =>
     }))
   )
 )
+const canSelectMissingStyles = computed(() => issueStyleRows.value.length > 0
+  && issueStyleRows.value.every(row => row.copySummary && copyAvailabilityEnum.items.some(item => item.value === row.copySummary?.availability))
+  && issueStyleRows.value.some(row => row.copySummary?.availability === copyAvailabilityEnum.MISSING.value))
+function selectMissingIssueStyles() {
+  if (!canSelectMissingStyles.value) return
+  for (const spec of issueSelections.value)
+    spec.selectedStyleIds = spec.rows.filter(row => row.copySummary?.availability === copyAvailabilityEnum.MISSING.value).map(row => row.styleId)
+}
+function showIssueCopyStatus(row: { styleId: number; styleNo: string }) {
+  issueCopyStatusStyle.value = { styleId: row.styleId, styleNo: row.styleNo }
+  issueCopyStatusVisible.value = true
+}
 /** 单产品且该产品当前生效版本的行全选时，后端直接用档案设计图；其余必须上传。 */
 const issueDesignAuto = computed(() => {
   if (issueSelectedSpecs.value.length !== 1) return false
@@ -881,7 +911,7 @@ function buildIssueSelection(
 ): IssueSpecSelection | null {
   const product = ledger?.product || {}
   const rows: IssueStyleRow[] = (Array.isArray(ledger?.styles) ? ledger.styles : [])
-    .filter((row: any) => row.status === 'ACTIVE' && row.effectiveVersionId)
+    .filter((row: any) => row.status === styleStatusEnum.ACTIVE.value && row.effectiveVersionId)
     .map((row: any) => ({
       styleId: Number(row.styleId),
       styleNo: String(row.styleNo || ''),
@@ -891,6 +921,7 @@ function buildIssueSelection(
       effectiveVersionId: row.effectiveVersionId != null ? Number(row.effectiveVersionId) : null,
       coPlateGroupId: row.coPlateGroupId != null ? Number(row.coPlateGroupId) : null,
       coPlateLabel: row.coPlateLabel || null,
+      copySummary: row.copySummary && copyAvailabilityEnum.items.some(item => item.value === row.copySummary.availability) ? row.copySummary : null,
     }))
   if (!ledger?.hasArchive || !rows.length) return null
   const currentVersion = ledger.currentVersion || {}
@@ -1384,6 +1415,7 @@ defineExpose({
   issueSpecIssueState,
   issueSpecLoading,
   issueSelections,
+  canSelectMissingStyles, selectMissingIssueStyles, showIssueCopyStatus, issueCopyStatusVisible,
   issueSelectedSpecs,
   issueSelectedIds,
   issueStyleRows,
@@ -1598,6 +1630,8 @@ h4 {
 .issue-selected-code { font-weight: 600; white-space: nowrap; }
 .issue-selected-remove { margin-left: auto; padding: 0; }
 .issue-style-table { margin-bottom: 12px; }
+.issue-style-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.issue-style-toolbar .issue-section-title { margin: 0; }
 .issue-operation-form { margin-bottom: 0; }
 /* 弹窗整体限高：内容区滚动，头部/底部按钮固定可见。 */
 :global(.issue-dialog) {

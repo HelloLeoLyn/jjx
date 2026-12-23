@@ -128,32 +128,60 @@ public class FilmLedgerQuery {
         return result;
     }
 
-    /** 可用底片：按样式统计 status=AVAILABLE 的实体片，同组共享，单样式多片去重。 */
-    Map<Long, Integer> availableCopyCounts(List<Long> styleIds) {
-        if (styleIds == null || styleIds.isEmpty()) return Map.of();
+    enum CopyAvailability { DIRECT, SHARED, MISSING }
+    record StyleCopySummary(int availableCopyCount, int directCopyCount, int sharedCopyCount,
+                            int pendingIssueCount, int pendingReceiveCount, CopyAvailability availability) {
+        static final StyleCopySummary EMPTY = new StyleCopySummary(0,0,0,0,0,CopyAvailability.MISSING);
+    }
+
+    /** 底片情况读模型：按色版索引批量读取聚合内两表，待出片/待回片与可用片分别去重。 */
+    Map<Long, StyleCopySummary> styleCopySummaries(List<Long> styleIds) {
+        Map<Long, StyleCopySummary> result = new LinkedHashMap<>();
+        if (styleIds == null || styleIds.isEmpty()) return result;
         Map<Long, Set<Long>> groups = styleGroups(styleIds);
-        Set<Long> expanded = expandedGroups(styleIds);
-        Map<Long, Set<Long>> copiesByStyle = new LinkedHashMap<>();
+        Set<Long> expanded = new LinkedHashSet<>();
+        groups.values().forEach(expanded::addAll);
+        Map<String, Map<Long, Set<Long>>> byStatus = new LinkedHashMap<>();
+        String available = FilmLifecycleEnums.CopyStatus.AVAILABLE.name();
+        String requested = FilmLifecycleEnums.CopyStatus.REQUESTED.name();
+        String issued = FilmLifecycleEnums.CopyStatus.ISSUED.name();
         if (!expanded.isEmpty()) {
-            var rows = jdbc.queryForList("""
-                SELECT cs.style_id AS styleId, c.copy_id AS copyId
-                  FROM film_copy_style cs
-                  JOIN film_copy c ON c.copy_id=cs.copy_id
-                 WHERE cs.style_id IN (""" + FilmQuery.marks(expanded.size()) + ")"
-                    + " AND c.status='AVAILABLE'", expanded.toArray());
-            for (var row : rows) {
-                copiesByStyle.computeIfAbsent(((Number) row.get("styleId")).longValue(), key -> new LinkedHashSet<>())
-                        .add(((Number) row.get("copyId")).longValue());
+            List<Object> args = new ArrayList<>(expanded);
+            args.addAll(List.of(available, requested, issued));
+            for (var row : jdbc.queryForList("""
+                    SELECT cs.style_id AS styleId,c.copy_id AS copyId,c.status AS copyStatus
+                      FROM film_copy_style cs JOIN film_copy c ON c.copy_id=cs.copy_id
+                     WHERE cs.style_id IN (""" + FilmQuery.marks(expanded.size()) + ") AND c.status IN (?,?,?)", args.toArray())) {
+                byStatus.computeIfAbsent(row.get("copyStatus").toString(), key -> new LinkedHashMap<>())
+                        .computeIfAbsent(((Number)row.get("styleId")).longValue(), key -> new LinkedHashSet<>())
+                        .add(((Number)row.get("copyId")).longValue());
             }
         }
-        Map<Long, Integer> result = new LinkedHashMap<>();
-        for (Long styleId : styleIds) {
-            if (styleId == null) continue;
-            Set<Long> copies = new LinkedHashSet<>();
-            for (Long member : groups.getOrDefault(styleId, Set.of(styleId)))
-                copies.addAll(copiesByStyle.getOrDefault(member, Set.of()));
-            result.put(styleId, copies.size());
+        var availableByStyle = byStatus.getOrDefault(available, Map.of());
+        for (var entry : groups.entrySet()) {
+            Set<Long> allAvailable = groupCopies(availableByStyle, entry.getValue());
+            Set<Long> direct = availableByStyle.getOrDefault(entry.getKey(), Set.of());
+            Set<Long> shared = new LinkedHashSet<>(allAvailable);
+            shared.removeAll(direct); // 同一张片覆盖本行及同组其他行，只计为本行可用，不重复加共享数。
+            CopyAvailability state = !direct.isEmpty() ? CopyAvailability.DIRECT
+                    : !shared.isEmpty() ? CopyAvailability.SHARED : CopyAvailability.MISSING;
+            result.put(entry.getKey(), new StyleCopySummary(allAvailable.size(),direct.size(),shared.size(),
+                    groupCopies(byStatus.getOrDefault(requested,Map.of()),entry.getValue()).size(),
+                    groupCopies(byStatus.getOrDefault(issued,Map.of()),entry.getValue()).size(),state));
         }
+        return result;
+    }
+
+    private static Set<Long> groupCopies(Map<Long, Set<Long>> byStyle, Set<Long> group) {
+        Set<Long> copies = new LinkedHashSet<>();
+        for (Long member : group) copies.addAll(byStyle.getOrDefault(member, Set.of()));
+        return copies;
+    }
+
+    /** 沿用 AVAILABLE 可用口径；详情及台账数量复用同一逐色版读模型。 */
+    Map<Long, Integer> availableCopyCounts(List<Long> styleIds) {
+        Map<Long, Integer> result = new LinkedHashMap<>();
+        styleCopySummaries(styleIds).forEach((id, summary) -> result.put(id, summary.availableCopyCount()));
         return result;
     }
 

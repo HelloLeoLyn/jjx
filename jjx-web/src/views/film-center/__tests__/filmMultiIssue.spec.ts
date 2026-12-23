@@ -26,6 +26,7 @@ const api = vi.hoisted(() => ({
   copies: vi.fn(),
   plates: vi.fn(),
   copyEngineering: vi.fn(),
+  styleResources: vi.fn(),
 }))
 
 vi.mock('@/api/product', async (importOriginal) => ({
@@ -44,6 +45,7 @@ vi.mock('@/api/product/film', async (importOriginal) => {
       copies: api.copies,
       plates: api.plates,
       copyEngineering: api.copyEngineering,
+      styleResources: api.styleResources,
     },
   }
 })
@@ -76,6 +78,7 @@ function styleRow(styleId: number, overrides: Record<string, any> = {}) {
     status: 'ACTIVE',
     effectiveVersionId: styleId * 10,
     effectiveVersionNo: 1,
+    copySummary: { availableCopyCount: 0, directCopyCount: 0, sharedCopyCount: 0, pendingIssueCount: 0, pendingReceiveCount: 0, availability: 'MISSING' },
     ...overrides,
   }
 }
@@ -93,7 +96,7 @@ function ledgerFor(productId: number, rows: any[]) {
 function ledgerRows(productId: number) {
   if (productId === 1)
     return [
-      styleRow(11, { coPlateGroupId: 900, coPlateLabel: 'ST-11、ST-31' }),
+      styleRow(11, { coPlateGroupId: 900, coPlateLabel: 'ST-11、ST-31', copySummary: { availableCopyCount: 1, directCopyCount: 0, sharedCopyCount: 1, pendingIssueCount: 0, pendingReceiveCount: 0, availability: 'SHARED' } }),
       styleRow(12),
       styleRow(13, { status: 'DISABLED' }),
     ]
@@ -117,6 +120,7 @@ beforeEach(() => {
   })
   api.copies.mockResolvedValue({ data: { records: [], total: 0 } })
   api.plates.mockResolvedValue({ data: { records: [] } })
+  api.styleResources.mockResolvedValue({ data: { records: [], total: 0, availableCount: 0, pageNum: 1, pageSize: 10 } })
   api.issueProductSpecs.mockImplementation(async (params: any) => {
     const keyword = String(params.keyword || '')
     const issueState = String(params.issueState || 'ALL')
@@ -220,6 +224,55 @@ describe('出片申请三段式布局（dev-20261222-013）', () => {
     const partial=state.issueSpecs.find((row:any)=>row.productId===2)
     expect(partial.coveredStyleCount).toBe(1)
     expect(partial.issueState).toBe('PARTIAL')
+    wrapper.unmount()
+  })
+
+  it('只选缺片保留所有行和手工补制能力，并沿用部分选择必须上传底片图规则', async () => {
+    const { wrapper, state } = await page()
+    await state.openIssue(); await state.toggleIssueSpec(state.issueSpecs[0]); await flushPromises()
+    expect(wrapper.text()).toContain('底片情况')
+    expect(wrapper.text()).toContain('共版可用')
+    expect(state.issueSelectedIds).toEqual([11, 12])
+    expect(state.canSelectMissingStyles).toBe(true)
+    await wrapper.findAll('button').find(b => b.text() === '只选缺片')!.trigger('click'); await flushPromises()
+    expect(state.issueSelectedIds).toEqual([12])
+    expect(state.issueStyleRows.map((row:any) => row.styleId)).toEqual([11,12])
+    expect(state.issueDesignAuto).toBe(false)
+    expect(state.canIssue).toBe(false)
+    expect(wrapper.text()).toContain('必须上传本次出片的底片图')
+    state.toggleIssueStyle(state.issueStyleRows[0]); await flushPromises()
+    expect(state.issueSelectedIds).toEqual([12,11])
+    expect(state.issueDesignAuto).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('未返回底片情况时不假报缺片，也不执行只选缺片', async () => {
+    const { wrapper, state } = await page()
+    api.productFilmLedger.mockResolvedValueOnce({ data: ledgerFor(1,[styleRow(11,{copySummary:undefined}),styleRow(12)]) })
+    await state.openIssue(); await state.toggleIssueSpec(state.issueSpecs[0]); await flushPromises()
+    expect(wrapper.text()).toContain('底片情况未加载')
+    expect(state.canSelectMissingStyles).toBe(false)
+    state.selectMissingIssueStyles()
+    expect(state.issueSelectedIds).toEqual([11,12])
+    wrapper.unmount()
+  })
+
+  it('底片情况明细按需加载片号和来源，失败可重试，关闭申请同时关闭明细', async () => {
+    const { wrapper, state } = await page()
+    await state.openIssue(); await state.toggleIssueSpec(state.issueSpecs[0]); await flushPromises()
+    expect(api.styleResources).not.toHaveBeenCalled()
+    api.styleResources.mockRejectedValueOnce(new Error('底片明细暂不可用'))
+    await wrapper.findAll('button').find(b => b.text().includes('共版可用'))!.trigger('click'); await flushPromises()
+    expect(api.styleResources).toHaveBeenLastCalledWith(11,'COPY',1,10)
+    expect(wrapper.text()).toContain('底片明细暂不可用')
+    api.styleResources.mockResolvedValue({ data: { records: [{ id: 1, no: 'FC-001', status: 'AVAILABLE', sources: [{ styleId: 31, styleNo: 'ST-31', productCode: 'P-3' }] }], total: 1, availableCount: 1, pageNum: 1, pageSize: 10 } })
+    await wrapper.findAll('button').find(b => b.text() === '重试')!.trigger('click'); await flushPromises()
+    expect(wrapper.text()).toContain('FC-001')
+    expect(wrapper.text()).toContain('共版 · P-3')
+    expect(wrapper.text()).toContain('ST-31')
+    state.issueVisible = false; await flushPromises()
+    expect(state.issueCopyStatusVisible).toBe(false)
+    expect(wrapper.text()).not.toContain('FC-001')
     wrapper.unmount()
   })
 
