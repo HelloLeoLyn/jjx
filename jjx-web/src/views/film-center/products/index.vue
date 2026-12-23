@@ -71,19 +71,39 @@
 
         <el-card v-else-if="ledger" shadow="never" class="style-ledger-card">
           <template #header>
-            <div class="card-title">
-              {{ mainTitle }}
-              <span class="muted">共 {{ mainRowCount }} 行</span>
-              <template v-if="ledger.hasArchive">
-                <span class="muted version-text">{{ selectedVersionTimeText }}</span>
-              </template>
-              <span v-else class="muted version-text">未建档</span>
-              <el-tooltip
-                placement="top"
-                content="生效版本口径为 film_style_current 行级指针；未入版本=尚无指针的草稿色版行；可用底片=状态可用的实体片，可用网版=状态已放行的网版；底片/网版数量为当前实时可用资源。"
-              >
-                <span class="table-help">说明</span>
-              </el-tooltip>
+            <div class="film-ledger-header">
+              <div class="film-summary" :aria-label="mainTitle">
+                <div class="film-summary-identity">
+                  <strong>{{ ledger.product.productCode || ledger.product.productName || '—' }}</strong>
+                  <span>菲林 {{ ledger.filmNo || '未建档' }}</span>
+                  <span class="muted">共 {{ mainRowCount }} 行</span>
+                </div>
+                <div class="film-summary-version">
+                  <template v-if="ledger.hasArchive && selectedVersionOption">
+                    <el-tag size="small" :type="versionStatusEnum.getTagProps(selectedVersionStatus).type">
+                      V{{ selectedVersionOption.versionNo }} · {{ versionStatusEnum.getLabel(selectedVersionStatus) }}
+                    </el-tag>
+                    <span v-if="!selectedVersionIsCurrent" class="muted">{{ selectedVersionOption.isDraft ? '草稿（只读）' : '历史只读' }}</span>
+                    <span class="muted">{{ selectedVersionTimeText }}</span>
+                    <span v-if="selectedVersionPublisher" class="muted">发布人 {{ selectedVersionPublisher }}</span>
+                  </template>
+                  <span v-else class="muted">{{ ledger.hasArchive ? '尚未发布' : '未建档' }}</span>
+                  <FilmDesignPreviewButton
+                    v-if="ledger.hasArchive"
+                    :file-id="selectedVersionDesignId"
+                    :context-key="designContextKey"
+                    :title="designPreviewTitle"
+                    :pending="designPending"
+                    :unavailable="designUnavailable"
+                  />
+                  <el-tooltip
+                    placement="top"
+                    content="未入版本=尚无指针的草稿色版行；可用底片=状态可用的实体片，可用网版=状态已放行的网版；底片/网版数量为当前实时可用资源。"
+                  >
+                    <span class="table-help">说明</span>
+                  </el-tooltip>
+                </div>
+              </div>
               <span class="card-title-actions">
                 <el-button
                   v-if="canPublishDraft"
@@ -140,16 +160,6 @@
             description="版本选择器未加载，页面不会自动切换版本；请刷新重试。"
           />
           <template v-if="selectedVersionIsCurrent">
-            <div v-if="ledger.hasArchive && currentVersionDesignUrl" class="version-design">
-              <span class="version-design-label">设计图</span>
-              <el-image
-                :src="currentVersionDesignUrl"
-                :preview-src-list="[currentVersionDesignUrl]"
-                preview-teleported
-                fit="contain"
-                class="version-design-image"
-              />
-            </div>
             <el-table
               :data="styles"
               border
@@ -225,6 +235,8 @@
               :detail="versionDetail"
               :previous="versionPrevious"
               :compare-state="versionCompareState"
+              :show-meta="false"
+              :show-design="false"
             />
             <el-empty
               v-else-if="!versionDetailLoading"
@@ -398,11 +410,13 @@
 
 <script setup lang="ts">
 import { printDescription } from '@/utils/printRequirements'
+import { parseTime } from '@/utils/format'
 import '../components/filmFormControls.css'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import FilmSpecEditorDialog from '../components/FilmSpecEditorDialog.vue'
 import FilmVersionDetail from '../components/FilmVersionDetail.vue'
+import FilmDesignPreviewButton from '../components/FilmDesignPreviewButton.vue'
 import FilmStyleDetailDrawer from '../components/FilmStyleDetailDrawer.vue'
 import type { FilmVersionDetailData, FilmVersionPrevious } from '../components/filmVersionDiff'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
@@ -538,20 +552,42 @@ const mainRowCount = computed(() => (
 const selectedVersionTimeText = computed(() => {
   const option = selectedVersionOption.value
   if (!option) return '—'
-  if (option.isDraft) {
-    return option.updateTime ? `未发布 · 最近保存 ${option.updateTime}` : '未发布'
-  }
-  return option.publishedTime ? `发布时间 ${option.publishedTime}` : '—'
+  const raw = option.isDraft ? option.updateTime : option.publishedTime
+  const time = raw && !Number.isNaN(new Date(raw).getTime()) ? parseTime(raw) : ''
+  if (option.isDraft) return time ? `未发布 · 最近保存 ${time}` : '未发布'
+  return time ? `发布时间 ${time}` : '—'
 })
 const canPublishDraft = computed(
   () => hasDraft.value && Boolean(publishCheck.value?.publishable) && hasPermi('engineering:film:edit'),
 )
-const currentVersionDesignId = computed(() => {
-  const id = Number(ledger.value?.currentVersion?.designFileId)
+const matchingVersionDetail = computed(() => (
+  versionDetail.value?.versionId === selectedVersionId.value ? versionDetail.value : null
+))
+const selectedVersionStatus = computed(() => (
+  !selectedVersionIsCurrent.value && matchingVersionDetail.value
+    ? matchingVersionDetail.value.status
+    : selectedVersionOption.value?.status || ''
+))
+const selectedVersionPublisher = computed(() => (
+  selectedVersionOption.value?.isDraft ? ''
+    : matchingVersionDetail.value?.publishedBy || selectedVersionOption.value?.publishedBy || ''
+))
+const designPending = computed(() => ledgerLoading.value || versionListLoading.value
+  || (!selectedVersionIsCurrent.value && versionDetailLoading.value))
+const designUnavailable = computed(() => Boolean(versionListError.value
+  || (!selectedVersionIsCurrent.value && versionDetailError.value)))
+const selectedVersionDesignId = computed(() => {
+  if (Number(ledger.value?.product.productId) !== selectedProductId.value
+      || !selectedVersionOption.value || designPending.value || designUnavailable.value) return null
+  const raw = selectedVersionIsCurrent.value
+    ? ledger.value?.currentVersion?.designFileId
+    : matchingVersionDetail.value?.designFileId
+  const id = Number(raw)
   return Number.isFinite(id) && id > 0 ? id : null
 })
-const currentVersionDesignUrl = computed(() => (
-  currentVersionDesignId.value ? attachmentApi.downloadUrl(currentVersionDesignId.value) : ''
+const designContextKey = computed(() => `${selectedProductId.value}:${selectedVersionId.value}`)
+const designPreviewTitle = computed(() => (
+  `${ledger.value?.product.productCode || '产品菲林'} · ${selectedVersionOption.value?.label || '未发布'} · 设计图`
 ))
 
 async function loadProducts(preferredProductId?: number) {
@@ -1627,25 +1663,12 @@ defineExpose({
 .version-load-alert {
   margin-bottom: 12px;
 }
-.version-design {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-.version-design-label {
-  flex: none;
-  color: #909399;
-  font-size: 12px;
-  line-height: 22px;
-}
-.version-design-image {
-  width: min(520px, 100%);
-  max-height: 180px;
-  border: 1px solid #ebeef5;
-  border-radius: 4px;
-  background: #fafafa;
-}
+.film-ledger-header { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 12px 20px; }
+.film-summary { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.film-summary-identity, .film-summary-version { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; line-height: 22px; }
+.film-summary-identity strong { font-size: 16px; color: var(--el-text-color-primary); overflow-wrap: anywhere; }
+.film-summary-identity > span, .film-summary-version { font-size: 12px; font-weight: 400; }
+.film-ledger-header > .card-title-actions { float: none; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
 .version-readonly {
   min-height: 140px;
 }

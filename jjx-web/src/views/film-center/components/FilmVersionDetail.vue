@@ -1,6 +1,6 @@
 <template>
   <div class="version-detail">
-    <el-descriptions :column="3" border size="small" class="version-meta">
+    <el-descriptions v-if="showMeta" :column="3" border size="small" class="version-meta">
       <el-descriptions-item label="菲林版本">V{{ detail.versionNo }}</el-descriptions-item>
       <el-descriptions-item label="状态">
         <el-tag size="small" :type="versionStatusEnum.getTagProps(detail.status).type">
@@ -13,16 +13,12 @@
       <el-descriptions-item label="对比基准">{{ compareBaseText }}</el-descriptions-item>
     </el-descriptions>
 
-    <section v-if="designImageId" class="version-design">
-      <span class="version-design-label">设计图</span>
-      <el-image
-        :src="imageUrl(designImageId)"
-        :preview-src-list="[imageUrl(designImageId)]"
-        preview-teleported
-        fit="contain"
-        class="version-design-image"
-      />
-    </section>
+    <FilmDesignPreviewButton
+      v-if="showDesign"
+      :file-id="designImageId"
+      :context-key="String(detail.versionId)"
+      :title="`菲林 V${detail.versionNo} · 设计图`"
+    />
 
     <el-alert
       v-if="compareState === 'first'"
@@ -187,17 +183,20 @@ import { computed } from 'vue'
 import { attachmentApi } from '@/api/system/attachment'
 import { FilmVersionStatusEnum as versionStatusEnum } from '@/enums/product/film'
 import { diffFilmVersionStyles, styleImageId } from './filmVersionDiff'
+import FilmDesignPreviewButton from './FilmDesignPreviewButton.vue'
 import type { FilmVersionDetailData, FilmVersionPrevious } from './filmVersionDiff'
 
 /**
  * 版本内容弹窗正文（任务码 dev-20261208-147）。
  * 字段按详情接口 { version, content } 归一后展示；差异由 filmVersionDiff 在前端按 styleId 计算。
  */
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   detail: FilmVersionDetailData
   previous?: FilmVersionPrevious | null
   compareState: 'first' | 'ready' | 'unavailable'
-}>()
+  showMeta?: boolean
+  showDesign?: boolean
+}>(), { showMeta: true, showDesign: true })
 
 const isDraft = computed(() => props.detail.status === versionStatusEnum.DRAFT.value)
 const designImageId = computed(() => styleImageId(props.detail.designFileId))
@@ -230,24 +229,6 @@ function imageUrl(imageFileId: number | null): string {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-.version-design {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
-.version-design-label {
-  flex: none;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-  line-height: 22px;
-}
-.version-design-image {
-  width: min(520px, 100%);
-  max-height: 180px;
-  border: 1px solid var(--el-border-color-light);
-  border-radius: 4px;
-  background: var(--el-fill-color-lighter);
 }
 .compare-alert {
   margin: 0;
