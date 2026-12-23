@@ -92,6 +92,36 @@ export interface FilmImpositionRow {
   products?: { productId: number; productCode: string; productName: string }[]
 }
 
+/** 网版当前真实生产占用（open print_use_segment），工单/工序只读展示。 */
+export interface FilmPlateProductionUse {
+  segmentId?: number | null
+  executionId?: number | null
+  orderId?: number | null
+  orderNo?: string | null
+  processName?: string | null
+  processOrder?: number | null
+  startTime?: string | null
+  operatorName?: string | null
+}
+
+/** 网版当前进行中的打样占用（sales_sample_process.status=进行中）。 */
+export interface FilmPlateSampleUse {
+  processId?: number | null
+  orderId?: number | null
+  orderNo?: string | null
+  roundNo?: number | null
+  processName?: string | null
+  startTime?: string | null
+}
+
+/** 后端独立读模型汇总的网版占用与异常，前端仅展示。 */
+export interface FilmPlateUsage {
+  state: 'IDLE' | 'IN_USE' | 'UNKNOWN'
+  production: FilmPlateProductionUse[]
+  samples: FilmPlateSampleUse[]
+  anomalies: string[]
+}
+
 /** 实体网版行（GET /engineering/printing/plates）：来源身份在 sources_json，新模型 version_id 为空。 */
 export interface FilmPlateRow {
   sourceProducts?: { productId: number; productCode: string; productName: string }[]
@@ -112,6 +142,8 @@ export interface FilmPlateRow {
   revision: number
   createBy?: string | null
   createTime?: string | null
+  /** 实际占用由后端读模型批量汇总；缺失时页面按“占用未记录”展示，不伪装空闲。 */
+  usage?: FilmPlateUsage | null
 }
 
 /** 解析网版来源快照；格式异常时返回空数组，页面按「来源缺失」展示，不伪造覆盖。 */
@@ -508,8 +540,8 @@ export const filmModelApi = {
     request.post(`/engineering/printing/styles/${styleId}/void`, data),
   copies: (params: { keyword?: string; status?: string; productId?: number; filmId?: number; impositionId?: number; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/film-copies', { params }),
-  /** 实体网版列表（任务码 dev-20261208-149）：film-center 只读分页，按状态/关键字筛选。 */
-  plates: (params: { keyword?: string; status?: string; productId?: number; pageNum?: number; pageSize?: number }) =>
+  /** 实体网版列表（任务码 dev-20261208-149）：film-center 只读分页；任务015支持当前/历史范围。 */
+  plates: (params: { keyword?: string; status?: string; productId?: number; scope?: 'CURRENT' | 'HISTORY'; pageNum?: number; pageSize?: number }) =>
     request.get('/engineering/printing/plates', { params }),
 }
 

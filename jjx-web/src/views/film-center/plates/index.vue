@@ -5,9 +5,12 @@
     <el-card shadow="never" v-loading="loading">
       <template #header>
         <div class="list-head">
-          <strong>网版列表 · {{ platesTotal }} 块</strong>
+          <strong>网版列表 · 当前 {{ currentTotal }} 块 / 历史 {{ historyTotal }} 条</strong>
+          <el-radio-group v-model="plateScope" size="small" class="scope-switch" @change="changeScope">
+            <el-radio-button v-for="item in scopeOptions" :key="item.value" :value="item.value">{{ item.label }}</el-radio-button>
+          </el-radio-group>
           <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 150px" @change="searchPlates">
-            <el-option v-for="item in plateStatusEnum.items" :key="item.value" :label="item.label" :value="item.value" />
+            <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
           <el-input v-model="keyword" clearable placeholder="网版号 / 来源底片" style="width: 220px" @keyup.enter="searchPlates" @clear="searchPlates" />
           <ProductPicker :model-value="selectedProductOption" value-type="productId" @update:model-value="selectedProductId = $event" :page-method="engineeringResourceApi.screenProducts" :resolve-method="engineeringResourceApi.screenProduct" placeholder="搜索产品 / 机种" style="width:220px" @change="searchPlates" />
@@ -17,6 +20,9 @@
       </template>
       <el-table :data="filtered" border row-key="plateId">
         <el-table-column prop="plateNo" label="网版号" width="150" />
+        <el-table-column label="网框" width="110">
+          <template #default="{ row }">{{ row.frameNo || row.frameId || '—' }}</template>
+        </el-table-column>
         <el-table-column label="来源 / 共版产品" min-width="150">
           <template #default="{ row }">
             <div>{{ plateProductLabel(row) }}</div>
@@ -26,9 +32,18 @@
         <el-table-column label="覆盖色版" min-width="260">
           <template #default="{ row }">
             <div class="cover-list">
-              <el-tag v-for="cover in row.coverTags" :key="cover.key" size="small" class="cover-tag">{{ cover.label }}</el-tag>
-              <el-tag v-for="style in row.sharedStyles || []" :key="`shared-${style.styleId}`" type="success" effect="plain" size="small">共版 {{ style.styleNo }} · {{ style.productCode }}</el-tag>
-              <span v-if="!row.coverTags.length" class="muted">来源缺失</span>
+              <el-tag
+                v-for="tag in visibleTags(row)"
+                :key="tag.key"
+                size="small"
+                :type="tag.type"
+                :effect="tag.effect || 'light'"
+                class="cover-tag"
+              >{{ tag.label }}</el-tag>
+              <el-button v-if="hiddenTagCount(row)" link type="primary" size="small" @click="openTagDialog(row)">
+                +{{ hiddenTagCount(row) }} 查看全部
+              </el-button>
+              <span v-if="!row.allTags?.length" class="muted">来源缺失</span>
             </div>
           </template>
         </el-table-column>
@@ -42,8 +57,14 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="放行时间" width="170">
-          <template #default="{ row }">{{ row.releasedTime || '—' }}</template>
+        <el-table-column label="使用情况" min-width="210">
+          <template #default="{ row }">{{ plateUsageSummary(row.usage) }}</template>
+        </el-table-column>
+        <el-table-column label="异常原因" min-width="160">
+          <template #default="{ row }">{{ plateUsageAnomalyText(row.usage) }}</template>
+        </el-table-column>
+        <el-table-column label="放行时间" width="145">
+          <template #default="{ row }">{{ plateTime(row.releasedTime) }}</template>
         </el-table-column>
         <el-table-column label="操作" width="240" fixed="right">
           <template #default="{ row }">
@@ -53,7 +74,7 @@
         </el-table-column>
       </el-table>
       <el-pagination class="list-pagination" :current-page="pageNum" :page-size="pageSize" :page-sizes="[20, 50, 100]" :total="platesTotal" layout="total, sizes, prev, pager, next, jumper" @current-change="changePage" @size-change="changePageSize" />
-      <p v-if="!loading && !filtered.length" class="muted empty">暂无网版；请切到「网框与绷网」页签，在网框行「制版」生成。</p>
+      <p v-if="!loading && !filtered.length" class="muted empty">{{ emptyText }}</p>
     </el-card>
 
       </el-tab-pane>
@@ -73,6 +94,17 @@
       />
     </el-drawer>
 
+    <el-dialog v-model="tagDialogVisible" :title="tagDialogTitle" width="560px" append-to-body>
+      <div class="all-tags">
+        <el-tag
+          v-for="tag in tagDialogTags"
+          :key="tag.key"
+          :type="tag.type"
+          :effect="tag.effect || 'light'"
+        >{{ tag.label }}</el-tag>
+      </div>
+      <p v-if="!tagDialogTags.length" class="muted">暂无来源/共版标签。</p>
+    </el-dialog>
 
   </div>
 </template>
@@ -85,7 +117,15 @@ import ProductPicker from '@/components/Selector/ProductPicker.vue'
 import { filmModelApi, parseFilmPlateSources } from '@/api/product/film'
 import type { FilmPlateRow, FilmPlateSource } from '@/api/product/film'
 import { engineeringResourceApi } from '@/api/engineering/resource'
-import { ScreenPlateStatusEnum as plateStatusEnum } from '@/enums/engineering/resource'
+import { ScreenPlateScopeEnum, ScreenPlateStatusEnum as plateStatusEnum } from '@/enums/engineering/resource'
+import {
+  plateProductText,
+  plateStyleVersionLabel,
+  plateStyleVersionNo,
+  plateTime,
+  plateUsageAnomalyText,
+  plateUsageSummary,
+} from '@/components/printing/screenPlateDisplay'
 import { filmCenterStore } from '../mock'
 import { useFilmCenterNav } from '../nav'
 import PrintResources from '@/views/engineering/print-resources/index.vue'
@@ -93,9 +133,11 @@ import ScreenPlateDetail from '@/components/printing/ScreenPlateDetail.vue'
 
 interface ProductLite { productId: number; productCode: string; productName: string }
 interface CoverTag { key: string; label: string; styleId: number; productId?: number; versionNo?: number }
+interface PlateTag { key: string; label: string; type?: 'primary' | 'success'; effect?: 'plain' | 'light' }
 interface PlateWithSources extends FilmPlateRow {
   sources: FilmPlateSource[]
   coverTags: CoverTag[]
+  allTags: PlateTag[]
   sourceCopyNos: string[]
 }
 
@@ -108,7 +150,19 @@ const platesTotal = ref(0)
 let listSequence = 0
 /** 网版/网框合并入口：默认网版页签，?tab=frame 直达网框与绷网。 */
 const focusFrameNo = ref('')
-function canOperateFrame(status: string) { return [plateStatusEnum.PENDING.value, plateStatusEnum.FAILED.value, plateStatusEnum.RELEASED.value].some(item => item === status) }
+const currentStatusValues: string[] = [plateStatusEnum.PENDING.value, plateStatusEnum.FAILED.value, plateStatusEnum.RELEASED.value]
+const historyStatusValues: string[] = [plateStatusEnum.WASHED.value, plateStatusEnum.SCRAPPED.value]
+const scopeOptions = ScreenPlateScopeEnum.items
+const plateScope = ref<string>(ScreenPlateScopeEnum.CURRENT.value)
+const currentTotal = ref(0)
+const historyTotal = ref(0)
+const currentStatusOptions = computed(() => plateStatusEnum.items.filter(item => currentStatusValues.includes(item.value)))
+const historyStatusOptions = computed(() => plateStatusEnum.items.filter(item => historyStatusValues.includes(item.value)))
+const statusOptions = computed(() => plateScope.value === ScreenPlateScopeEnum.HISTORY.value ? historyStatusOptions.value : currentStatusOptions.value)
+const emptyText = computed(() => plateScope.value === ScreenPlateScopeEnum.HISTORY.value
+  ? '暂无历史网版。'
+  : '暂无当前网版；请切到「网框与绷网」页签，在网框行「制版」生成。')
+function canOperateFrame(status: string) { return currentStatusValues.some(item => item === status) }
 function openFrameOperations(row: PlateWithSources) { focusFrameNo.value = row.frameNo || ''; activeTab.value = 'frame' }
 const activeTab = ref(route.query.tab === 'frame' ? 'frame' : 'plates')
 watch(activeTab, tab => { if (tab === 'plates') void loadPlates() })
@@ -128,9 +182,14 @@ function routeProductId(): number | '' {
   return Number.isSafeInteger(value) && value > 0 ? value : ''
 }
 function searchPlates() { pageNum.value = 1; return loadPlates() }
+function changeScope() {
+  if (!statusOptions.value.some(item => item.value === statusFilter.value)) statusFilter.value = ''
+  void searchPlates()
+}
 function changePage(page: number) { if (page === pageNum.value) return; pageNum.value = page; void loadPlates() }
 function changePageSize(size: number) { if (size === pageSize.value) return; pageSize.value = size; void searchPlates() }
 function reset() {
+  plateScope.value = ScreenPlateScopeEnum.CURRENT.value
   selectedProductId.value = ''; statusFilter.value = ''; keyword.value = ''
   if (route.query.productId !== undefined) {
     const { productId, ...query } = route.query
@@ -148,10 +207,12 @@ onBeforeUnmount(() => listSequence++)
 function productLabelOf(productId?: number): string {
   if (!productId) return '—'
   const product = products.value.find((row) => row.productId === productId)
-  return product ? `${product.productCode} ${product.productName}` : `#${productId}`
+  return product ? plateProductText(product) : `#${productId}`
 }
 
-function productText(product: ProductLite): string { return product.productName && product.productName !== product.productCode ? `${product.productCode} ${product.productName}` : product.productCode }
+function productText(product: { productCode?: string | null; productName?: string | null }): string {
+  return plateProductText(product) || '—'
+}
 function plateProductLabel(plate: PlateWithSources): string {
   if (plate.sourceProducts?.length) return plate.sourceProducts.map(productText).join(' / ')
   const ids = Array.from(new Set(plate.sources.flatMap((source) => [
@@ -170,12 +231,16 @@ async function loadPlates() {
       status: statusFilter.value || undefined,
       keyword: keyword.value.trim() || undefined,
       productId: selectedProductId.value ? Number(selectedProductId.value) : undefined,
+      scope: plateScope.value as 'CURRENT' | 'HISTORY',
       pageNum: pageNum.value,
       pageSize: pageSize.value,
     })
     if (current !== listSequence) return
     products.value = (result?.data?.records || []).flatMap((row: FilmPlateRow) => [...(row.sourceProducts || []), ...(row.sharedProducts || [])])
-    platesTotal.value = Number(result?.data?.total || 0)
+    const total = Number(result?.data?.total || 0)
+    platesTotal.value = total
+    currentTotal.value = Number(result?.data?.currentTotal ?? (plateScope.value === ScreenPlateScopeEnum.CURRENT.value ? total : 0))
+    historyTotal.value = Number(result?.data?.historyTotal ?? (plateScope.value === ScreenPlateScopeEnum.HISTORY.value ? total : 0))
     plates.value = ((result?.data?.records || []) as FilmPlateRow[]).map((row) => {
       const sources = parseFilmPlateSources(row)
       const coverTags: CoverTag[] = []
@@ -185,14 +250,23 @@ async function loadPlates() {
         for (const style of source.styles) {
           coverTags.push({
             key: `${source.copyId}-${style.styleId}`,
-            label: `${style.styleNo || `#${style.styleId}`}${source.filmVersionNo ? ` · V${source.filmVersionNo}` : ''}`,
+            label: `${style.styleNo || `#${style.styleId}`} · ${plateStyleVersionLabel(source, style)}`,
             styleId: style.styleId,
             productId: style.productId ?? source.productId,
-            versionNo: source.filmVersionNo,
+            versionNo: plateStyleVersionNo(source, style) ?? undefined,
           })
         }
       }
-      return { ...row, sources, coverTags, sourceCopyNos: Array.from(new Set(sourceCopyNos)) }
+      const allTags: PlateTag[] = [
+        ...coverTags.map(tag => ({ key: tag.key, label: tag.label, type: 'primary' as const })),
+        ...(row.sharedStyles || []).map(style => ({
+          key: `shared-${style.styleId}`,
+          label: `共版 ${style.styleNo} · ${plateProductText(style) || '产品未记录'}`,
+          type: 'success' as const,
+          effect: 'plain' as const,
+        })),
+      ]
+      return { ...row, sources, coverTags, allTags, sourceCopyNos: Array.from(new Set(sourceCopyNos)) }
     })
     if (!plates.value.length && platesTotal.value > 0 && pageNum.value > 1) {
       const lastPage = Math.max(1, Math.ceil(platesTotal.value / pageSize.value))
@@ -200,7 +274,7 @@ async function loadPlates() {
     }
   } catch (error: any) {
     if (current !== listSequence) return
-    plates.value = []; platesTotal.value = 0
+    plates.value = []; platesTotal.value = 0; currentTotal.value = 0; historyTotal.value = 0
     ElMessage.warning(error?.message || '网版列表加载失败')
   } finally { if (current === listSequence) loading.value = false }
 }
@@ -225,18 +299,29 @@ async function loadDetail(plateId: number) {
     if (!row) return
     const sources = parseFilmPlateSources(row)
     const coverTags: CoverTag[] = []
+    const allTags: PlateTag[] = []
     for (const source of sources) {
       for (const style of source.styles) {
-        coverTags.push({
+        const tag = {
           key: `${source.copyId}-${style.styleId}`,
-          label: style.styleNo || `#${style.styleId}`,
+          label: `${style.styleNo || `#${style.styleId}`} · ${plateStyleVersionLabel(source, style)}`,
           styleId: style.styleId,
           productId: style.productId ?? source.productId,
-          versionNo: source.filmVersionNo,
-        })
+          versionNo: plateStyleVersionNo(source, style) ?? undefined,
+        }
+        coverTags.push(tag)
+        allTags.push({ key: tag.key, label: tag.label, type: 'primary' })
       }
     }
-    detailPlate.value = { ...(activePlate.value as FilmPlateRow), ...row, sources, coverTags, sourceCopyNos: [] }
+    for (const style of row.sharedStyles || []) {
+      allTags.push({
+        key: `shared-${style.styleId}`,
+        label: `共版 ${style.styleNo} · ${plateProductText(style) || '产品未记录'}`,
+        type: 'success',
+        effect: 'plain',
+      })
+    }
+    detailPlate.value = { ...(activePlate.value as FilmPlateRow), ...row, sources, coverTags, allTags, sourceCopyNos: [] }
   } catch (error: any) {
     ElMessage.warning(error?.message || '网版详情加载失败')
   } finally {
@@ -257,12 +342,25 @@ function openTrace() {
   go('/film-center/trace')
 }
 
+/* 来源/共版标签过多时折叠，只读查看全部；不提供任何写入入口。 */
+const TAG_PREVIEW_LIMIT = 6
+const tagDialogVisible = ref(false)
+const tagDialogTitle = ref('')
+const tagDialogTags = ref<PlateTag[]>([])
+function visibleTags(row: PlateWithSources): PlateTag[] { return (row.allTags || []).slice(0, TAG_PREVIEW_LIMIT) }
+function hiddenTagCount(row: PlateWithSources): number { return Math.max(0, (row.allTags?.length || 0) - TAG_PREVIEW_LIMIT) }
+function openTagDialog(row: PlateWithSources) {
+  tagDialogTitle.value = `网版 ${row.plateNo || row.plateId} 的全部来源/共版标签`
+  tagDialogTags.value = row.allTags || []
+  tagDialogVisible.value = true
+}
+
 onMounted(async () => {
   await loadPlates()
 })
 
 defineExpose({
-  pageNum, pageSize, platesTotal, searchPlates, changePage, changePageSize, reset,
+  pageNum, pageSize, platesTotal, currentTotal, historyTotal, plateScope, statusOptions, currentStatusOptions, historyStatusOptions, changeScope, searchPlates, changePage, changePageSize, reset,
   activeTab,
   products,
   selectedProductId,
@@ -272,6 +370,7 @@ defineExpose({
   loadPlates,
   openDetail,
   openTrace, openFrameOperations,
+  visibleTags, hiddenTagCount, openTagDialog, tagDialogVisible, tagDialogTags,
 })
 </script>
 
@@ -291,6 +390,14 @@ defineExpose({
 }
 .cover-tag {
   margin: 0;
+}
+.scope-switch {
+  margin-right: 4px;
+}
+.all-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .muted {
   color: #909399;

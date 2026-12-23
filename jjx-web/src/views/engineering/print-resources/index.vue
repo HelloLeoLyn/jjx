@@ -74,6 +74,22 @@
             <el-tag v-else :type="ScreenPlateStatusEnum.getTagProps(currentPlates.states.value[row.plateId]?.plate?.status).type" size="small">{{ ScreenPlateStatusEnum.getLabel(currentPlates.states.value[row.plateId]?.plate?.status) || '未知' }}</el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="使用情况" width="220">
+          <template #default="{ row }">
+            <span v-if="!row.plateId" class="muted">—</span>
+            <span v-else-if="!currentPlates.states.value[row.plateId] || currentPlates.states.value[row.plateId]?.loading" class="muted">读取中</span>
+            <el-button v-else-if="currentPlates.states.value[row.plateId]?.error" link type="danger" @click="currentPlates.retry(row)">读取失败，重试</el-button>
+            <span v-else>{{ plateUsageSummary(currentPlates.states.value[row.plateId]?.plate?.usage) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="异常原因" min-width="170">
+          <template #default="{ row }">
+            <span v-if="!row.plateId" class="muted">—</span>
+            <span v-else-if="!currentPlates.states.value[row.plateId] || currentPlates.states.value[row.plateId]?.loading" class="muted">读取中</span>
+            <span v-else-if="currentPlates.states.value[row.plateId]?.error" class="muted">网版资料读取失败</span>
+            <span v-else>{{ plateUsageAnomalyText(currentPlates.states.value[row.plateId]?.plate?.usage) }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="菲林 / 样式" min-width="220">
           <template #default="{ row }">
             <CurrentPlateInfo v-if="currentPlates.states.value[row.plateId]?.plate" :plate="currentPlates.states.value[row.plateId].plate" compact />
@@ -162,8 +178,8 @@
               <template #default="{ row }">{{ row.qualified ? '是' : '否' }}</template>
             </el-table-column>
             <el-table-column prop="stretchNo" label="绷网编号" min-width="150" />
-            <el-table-column prop="stretchTime" label="绷网时间" width="160" />
-            <el-table-column prop="endTime" label="结束时间" width="160" />
+            <el-table-column label="绷网时间" width="160"><template #default="{ row }">{{ plateTime(row.stretchTime) }}</template></el-table-column>
+            <el-table-column label="结束时间" width="160"><template #default="{ row }">{{ plateTime(row.endTime) }}</template></el-table-column>
           </el-table>
           <div class="section-head">维护历史</div>
           <el-table :data="detail.history || []" size="small" border>
@@ -182,7 +198,7 @@
             <el-table-column label="新状态" width="100"><template #default="{ row }">{{ statusLabel(row.afterStatus) }}</template></el-table-column>
             <el-table-column prop="description" label="说明" min-width="240" />
             <el-table-column prop="operator" label="操作人" width="100" />
-            <el-table-column prop="operateTime" label="时间" width="160" />
+            <el-table-column label="时间" width="160"><template #default="{ row }">{{ plateTime(row.operateTime) }}</template></el-table-column>
           </el-table>
           </el-collapse-item>
           </el-collapse>
@@ -313,6 +329,7 @@ import FilmCopySelector from '@/components/printing/FilmCopySelector.vue'
 import ScreenPlateOperations from '@/components/printing/ScreenPlateOperations.vue'
 import CurrentPlateInfo from './CurrentPlateInfo.vue'
 import ScreenPlateDetail from '@/components/printing/ScreenPlateDetail.vue'
+import { plateTime, plateUsageAnomalyText, plateUsageSummary } from '@/components/printing/screenPlateDisplay'
 import { useCurrentPlates } from './useCurrentPlates'
 import TableActionColumn from '@/components/common-ui/TableActionColumn/index.vue'
 import type { TableAction } from '@/components/common-ui/TableActionColumn/types'

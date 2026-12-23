@@ -16,31 +16,43 @@ import java.util.*;
 @Transactional(readOnly = true)
 class ScreenPlateQuery {
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final List<String> CURRENT_STATUSES = Arrays.stream(ScreenService.PlateStatus.values())
+            .filter(ScreenService.PlateStatus::occupiesFrame).map(Enum::name).toList();
+    private static final List<String> HISTORY_STATUSES = Arrays.stream(ScreenService.PlateStatus.values())
+            .filter(status -> !status.occupiesFrame()).map(Enum::name).toList();
     private final JdbcTemplate db;
     private final FilmStyleCoPlateQuery coPlate;
+    private final ScreenPlateUsageQuery usageQuery;
     private static String marks(int size) { return String.join(",", Collections.nCopies(size, "?")); }
     /**
      * film-center 网版列表（任务码 dev-20261208-149）：只读，仅实体底片来源的 v2 网版。
      * 主表按状态/关键字过滤后分页，网框编号按主键批量 IN 回填，不做跨聚合 JOIN。
      */
     public Map<String,Object> listPlates(String keyword,String status,int pageNum,int pageSize) {
-        return listPlates(keyword, status, null, pageNum, pageSize);
+        return listPlates(keyword, status, null, null, pageNum, pageSize);
     }
 
     public Map<String,Object> listPlates(String keyword,String status,Long productId,int pageNum,int pageSize) {
-        StringBuilder where = new StringBuilder(
+        return listPlates(keyword, status, productId, null, pageNum, pageSize);
+    }
+
+    /**
+     * 当前/历史范围先筛选后分页：当前=仍占框 PENDING/FAILED/RELEASED，历史=WASHED/SCRAPPED。
+     * currentTotal/historyTotal 只忽略跨范围不适用的状态条件，其余关键字、产品/共版条件一致。
+     */
+    public Map<String,Object> listPlates(String keyword,String status,Long productId,String rawScope,
+                                         int pageNum,int pageSize) {
+        String scope = "HISTORY".equalsIgnoreCase(rawScope == null ? "" : rawScope.trim()) ? "HISTORY" : "CURRENT";
+        String statusValue = status == null || status.isBlank() ? null : status.trim();
+        StringBuilder base = new StringBuilder(
                 " WHERE v2_registered=1 AND version_id IS NULL AND sources_json IS NOT NULL"
                 + " AND JSON_UNQUOTE(JSON_EXTRACT(sources_json,'$[0].model'))='FILM'");
-        List<Object> args = new ArrayList<>();
+        List<Object> baseArgs = new ArrayList<>();
         if (keyword != null && !keyword.isBlank()) {
-            where.append(" AND (plate_no LIKE ? OR CAST(sources_json AS CHAR) LIKE ?)");
+            base.append(" AND (plate_no LIKE ? OR CAST(sources_json AS CHAR) LIKE ?)");
             String like = "%" + keyword.trim() + "%";
-            args.add(like);
-            args.add(like);
-        }
-        if (status != null && !status.isBlank()) {
-            where.append(" AND status=?");
-            args.add(status);
+            baseArgs.add(like);
+            baseArgs.add(like);
         }
         if (productId != null) {
             var productStyles = db.queryForList("SELECT style_id FROM style WHERE product_id=?", Long.class, productId);
@@ -48,18 +60,27 @@ class ScreenPlateQuery {
             List<Object> matchingStyles = new ArrayList<>(expanded);
             matchingStyles.addAll(expanded.stream().map(String::valueOf).toList());
             // 来源头部和逐色版行都可能保存产品；按完整JSON值匹配，1不会匹配到11，兼容历史字符串ID。
-            where.append(" AND (JSON_CONTAINS(JSON_EXTRACT(sources_json,'$[*].productId'),CAST(? AS JSON))"
+            base.append(" AND (JSON_CONTAINS(JSON_EXTRACT(sources_json,'$[*].productId'),CAST(? AS JSON))"
                     + " OR JSON_CONTAINS(JSON_EXTRACT(sources_json,'$[*].styles[*].productId'),CAST(? AS JSON))"
                     + " OR JSON_CONTAINS(JSON_EXTRACT(sources_json,'$[*].productId'),JSON_QUOTE(?))"
                     + " OR JSON_CONTAINS(JSON_EXTRACT(sources_json,'$[*].styles[*].productId'),JSON_QUOTE(?))");
-            args.add(productId); args.add(productId); args.add(String.valueOf(productId)); args.add(String.valueOf(productId));
+            baseArgs.add(productId); baseArgs.add(productId); baseArgs.add(String.valueOf(productId)); baseArgs.add(String.valueOf(productId));
             if (!matchingStyles.isEmpty()) {
-                where.append(" OR JSON_OVERLAPS(JSON_EXTRACT(sources_json,'$[*].styles[*].styleId'),CAST(? AS JSON))");
-                args.add(JSON.valueToTree(matchingStyles).toString());
+                base.append(" OR JSON_OVERLAPS(JSON_EXTRACT(sources_json,'$[*].styles[*].styleId'),CAST(? AS JSON))");
+                baseArgs.add(JSON.valueToTree(matchingStyles).toString());
             }
-            where.append(")");
+            base.append(")");
         }
-        Integer total = db.queryForObject("SELECT COUNT(*) FROM engineering_screen_plate" + where, Integer.class, args.toArray());
+        String currentStatus = statusValue != null && CURRENT_STATUSES.contains(statusValue) ? statusValue : null;
+        String historyStatus = statusValue != null && HISTORY_STATUSES.contains(statusValue) ? statusValue : null;
+        int currentTotal = count(base, baseArgs, "CURRENT", currentStatus);
+        int historyTotal = count(base, baseArgs, "HISTORY", historyStatus);
+        int total = count(base, baseArgs, scope, statusValue);
+        StringBuilder where = scoped(base, scope)
+                .append(statusValue == null ? "" : " AND status=?");
+        List<Object> args = new ArrayList<>(baseArgs);
+        args.addAll("HISTORY".equals(scope) ? HISTORY_STATUSES : CURRENT_STATUSES);
+        if (statusValue != null) args.add(statusValue);
         List<Object> pageArgs = new ArrayList<>(args);
         pageArgs.add(pageSize);
         pageArgs.add((pageNum - 1) * pageSize);
@@ -79,10 +100,54 @@ class ScreenPlateQuery {
         enrich(rows);
         Map<String,Object> result = new LinkedHashMap<>();
         result.put("records", rows);
-        result.put("total", total == null ? 0 : total);
+        result.put("total", total);
+        result.put("scope", scope);
+        result.put("currentTotal", currentTotal);
+        result.put("historyTotal", historyTotal);
         return result;
     }
 
+    private StringBuilder scoped(StringBuilder base, String scope) {
+        List<String> statuses = "HISTORY".equals(scope) ? HISTORY_STATUSES : CURRENT_STATUSES;
+        StringBuilder result = new StringBuilder(base).append(" AND status IN (")
+                .append(marks(statuses.size())).append(")");
+        return result;
+    }
+
+    private int count(StringBuilder base, List<Object> baseArgs, String scope, String status) {
+        List<String> statuses = "HISTORY".equals(scope) ? HISTORY_STATUSES : CURRENT_STATUSES;
+        StringBuilder where = scoped(base, scope);
+        List<Object> args = new ArrayList<>(baseArgs);
+        args.addAll(statuses);
+        if (status != null) {
+            where.append(" AND status=?");
+            args.add(status);
+        }
+        Integer total = db.queryForObject("SELECT COUNT(*) FROM engineering_screen_plate" + where, Integer.class, args.toArray());
+        return total == null ? 0 : total;
+    }
+
+    /** 批量补充当前/历史网版的真实占用；读取失败或缺资料用 usage/异常字段表达，不伪装空闲。 */
+    public void enrichUsage(List<Map<String,Object>> rows) {
+        if (usageQuery == null || rows == null || rows.isEmpty()) return;
+        List<Long> ids = rows.stream().map(row -> row.get("plateId"))
+                .filter(Objects::nonNull).map(value -> ((Number) value).longValue()).toList();
+        if (ids.isEmpty()) return;
+        Map<Long, ScreenPlateUsageQuery.Usage> usages;
+        try {
+            usages = usageQuery.byPlateIds(ids);
+        } catch (RuntimeException error) {
+            for (var row : rows) if (row.get("plateId") != null)
+                row.put("usage", new ScreenPlateUsageQuery.Usage(ScreenPlateUsageQuery.State.UNKNOWN,
+                        List.of(), List.of(), List.of("占用资料读取失败")));
+            return;
+        }
+        for (var row : rows) {
+            if (row.get("plateId") == null) continue;
+            long id = ((Number) row.get("plateId")).longValue();
+            if (usages.containsKey(id)) row.put("usage", usages.get(id));
+        }
+    }
 
     public void enrich(List<Map<String,Object>> rows) {
         Map<Map<String,Object>,Set<Long>> stylesOf = new IdentityHashMap<>();
@@ -127,6 +192,7 @@ class ScreenPlateQuery {
             row.put("sharedProducts", sharedProductIds.stream().map(products::get).filter(Objects::nonNull).toList());
             row.put("sharedStyles", sharedStyles);
         }
+        enrichUsage(rows);
     }
     private static void add(Set<Long> ids, JsonNode node) { long id = node.asLong(); if (id > 0) ids.add(id); }
 }

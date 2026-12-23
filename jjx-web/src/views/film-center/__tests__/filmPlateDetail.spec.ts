@@ -110,6 +110,12 @@ function plateRow(overrides: Record<string, unknown> = {}) {
     revision: 2,
     createBy: '李四',
     createTime: '2026-12-08 11:00:00',
+    usage: {
+      state: 'IN_USE',
+      production: [{ orderNo: 'WO-301', processName: '印刷', startTime: '2026-12-08 11:30:00' }],
+      samples: [],
+      anomalies: [],
+    },
     ...overrides,
   }
 }
@@ -141,7 +147,7 @@ beforeEach(() => {
     data: { records: [{ productId: 1, productCode: 'P-001', productName: '抽屉盒' }] },
   })
   api.copies.mockReset().mockResolvedValue({ data: { records: [availableCopy], total: 1 } })
-  api.plates.mockReset().mockResolvedValue({ data: { records: [plateRow()], total: 1 } })
+  api.plates.mockReset().mockResolvedValue({ data: { records: [plateRow()], total: 1, currentTotal: 1, historyTotal: 0 } })
   api.frames.mockReset().mockResolvedValue({ data: { records: [frameRow], total: 1 } })
   api.createPlate.mockReset().mockResolvedValue({ data: { plateId: 10, plateNo: 'PL-NEW', status: 'PENDING' } })
   api.washPlate.mockReset().mockResolvedValue({ data: { plateId: 9, status: 'WASHED' } })
@@ -173,7 +179,9 @@ describe('网版页接真实后端', () => {
     expect(text).toContain('FC-2612-0001')
     expect(text).toContain('FC-2612-0002')
     expect(text).toContain('已放行')
-    expect(text).toContain('2026-12-08 12:00:00')
+    expect(text).toContain('使用中：生产：WO-301 · 印刷')
+    expect(text).toContain('2026-12-08 12:00')
+    expect(text).not.toContain('2026-12-08 12:00:00')
     expect(text).not.toContain('演示')
     wrapper.unmount()
   })
@@ -191,6 +199,74 @@ describe('网版页接真实后端', () => {
     state.activeTab = 'plates'
     state.openFrameOperations({...plateRow(),frameNo:'F-7'}); expect(state.activeTab).toBe('frame')
     expect(state.focusFrameNo).toBe('F-7')
+    wrapper.unmount()
+  })
+
+  it('当前/历史切换清掉不适用状态并重置第一页，标题分别标数量', async () => {
+    api.plates.mockResolvedValue({ data: { records: [], total: 1, currentTotal: 3, historyTotal: 2 } })
+    const wrapper = mount(Plates, { global })
+    await flushPromises()
+    const state = stateOf(wrapper)
+    expect(wrapper.text()).toContain('当前 3 块 / 历史 2 条')
+    expect(state.currentStatusOptions.map((item: any) => item.value)).toEqual(['PENDING', 'FAILED', 'RELEASED'])
+    expect(state.historyStatusOptions.map((item: any) => item.value)).toEqual(['WASHED', 'SCRAPPED'])
+
+    state.pageNum = 2
+    state.statusFilter = 'RELEASED'
+    state.plateScope = 'HISTORY'
+    await state.changeScope()
+    await flushPromises()
+    expect(state.pageNum).toBe(1)
+    expect(state.statusFilter).toBe('')
+    expect(api.plates.mock.calls.at(-1)?.[0]).toMatchObject({ scope: 'HISTORY', pageNum: 1, pageSize: 20 })
+    wrapper.unmount()
+  })
+
+  it('占用缺失明确说明，读取异常不伪装空闲', async () => {
+    api.plates.mockResolvedValueOnce({ data: { records: [plateRow({ usage: null })], total: 1, currentTotal: 1, historyTotal: 0 } })
+    let wrapper = mount(Plates, { global })
+    await flushPromises()
+    expect(wrapper.text()).toContain('占用未记录')
+    expect(wrapper.text()).toContain('占用资料未记录')
+    wrapper.unmount()
+
+    api.plates.mockResolvedValueOnce({ data: { records: [plateRow({ usage: { state: 'UNKNOWN', production: [], samples: [], anomalies: ['生产占用读取失败'] } })], total: 1, currentTotal: 1, historyTotal: 0 } })
+    wrapper = mount(Plates, { global })
+    await flushPromises()
+    expect(wrapper.text()).toContain('占用未知')
+    expect(wrapper.text()).toContain('生产占用读取失败')
+    wrapper.unmount()
+  })
+
+  it('来源/共版标签过多时折叠，可只读查看全部', async () => {
+    const sources = Array.from({ length: 4 }, (_, sourceIndex) => ({
+      model: 'FILM',
+      copyId: 100 + sourceIndex,
+      copyNo: `FC-LONG-${sourceIndex}`,
+      filmVersionNo: 6,
+      styles: [
+        { styleId: 1000 + sourceIndex * 2, styleNo: `ST-A-${sourceIndex}`, name: '正面', productId: 1 },
+        { styleId: 1001 + sourceIndex * 2, styleNo: `ST-B-${sourceIndex}`, name: '背面', productId: 1 },
+      ],
+    }))
+    api.plates.mockResolvedValueOnce({ data: {
+      records: [plateRow({
+        sourcesJson: JSON.stringify(sources),
+        sharedStyles: [{ styleId: 22, styleNo: 'ST-22', productId: 2, productCode: 'P-002', productName: '共版产品' }],
+      })],
+      total: 1,
+      currentTotal: 1,
+      historyTotal: 0,
+    } })
+    const wrapper = mount(Plates, { global })
+    await flushPromises()
+    const state = stateOf(wrapper)
+    const row = state.filtered[0]
+    expect(state.visibleTags(row)).toHaveLength(6)
+    expect(state.hiddenTagCount(row)).toBe(3)
+    state.openTagDialog(row)
+    expect(state.tagDialogVisible).toBe(true)
+    expect(state.tagDialogTags).toHaveLength(9)
     wrapper.unmount()
   })
 
@@ -227,6 +303,7 @@ describe('网版页接真实后端', () => {
     expect(text).toContain('IM-1')
     expect(text).toContain('ST-12')
     expect(text).toContain('V6')
+    expect(text).toContain('版本未记录')
     expect(text).toContain('检验放行')
     wrapper.unmount()
   })

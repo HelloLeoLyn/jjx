@@ -12,6 +12,25 @@ export const ScreenPlateStatusEnum = createNamedEnum(
   { type: 'info' }
 )
 
+/** 网版列表范围：当前=仍占框的 PENDING/FAILED/RELEASED；历史=WASHED/SCRAPPED。 */
+export const ScreenPlateScopeEnum = createNamedEnum(
+  {
+    CURRENT: { value: 'CURRENT', label: '当前', tagProps: { type: 'primary' } },
+    HISTORY: { value: 'HISTORY', label: '历史', tagProps: { type: 'info' } },
+  },
+  { type: 'info' }
+)
+
+/** 网版真实占用状态；UNKNOWN 表示读取失败或资料不足，不能按空闲展示。 */
+export const ScreenPlateUsageStateEnum = createNamedEnum(
+  {
+    IDLE: { value: 'IDLE', label: '空闲', tagProps: { type: 'info' } },
+    IN_USE: { value: 'IN_USE', label: '使用中', tagProps: { type: 'warning' } },
+    UNKNOWN: { value: 'UNKNOWN', label: '占用未知', tagProps: { type: 'danger' } },
+  },
+  { type: 'info' }
+)
+
 export const ScreenFrameStatusEnum = createNamedEnum(
   {
     READY: { value: 'READY', label: '可用', tagProps: { type: 'success' } },

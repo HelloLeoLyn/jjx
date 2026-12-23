@@ -35,7 +35,19 @@ public class ScreenController {
                                                   @RequestParam(defaultValue = "20") int pageSize) {
         int pn = Math.max(pageNum, 1);
         int ps = Math.min(Math.max(pageSize, 1), 200);
-        return Result.success(repository.listFrames(keyword,status,plateStatus,emptyOnly,pn,ps));
+        Map<String, Object> result = repository.listFrames(keyword,status,plateStatus,emptyOnly,pn,ps);
+        java.util.List<Map<String, Object>> currentPlates = new java.util.ArrayList<>();
+        if (result.get("records") instanceof java.util.List<?> records) {
+            for (Object record : records) {
+                if (record instanceof Map<?, ?> row && row.get("currentPlate") instanceof Map<?, ?> plate) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> current = (Map<String, Object>) plate;
+                    currentPlates.add(current);
+                }
+            }
+        }
+        plateQuery.enrichUsage(currentPlates);
+        return Result.success(result);
     }
 
     @GetMapping("/frames/{id}")
@@ -98,11 +110,12 @@ public class ScreenController {
     public Result<Map<String,Object>> listPlates(@RequestParam(required = false) String keyword,
                                                  @RequestParam(required = false) String status,
                                                  @RequestParam(required = false) Long productId,
+                                                 @RequestParam(defaultValue = "CURRENT") String scope,
                                                  @RequestParam(defaultValue = "1") int pageNum,
                                                  @RequestParam(defaultValue = "20") int pageSize) {
         int pn = Math.min(Math.max(pageNum, 1), 1000000);
         int ps = Math.min(Math.max(pageSize, 1), 200);
-        return Result.success(plateQuery.listPlates(keyword, status, productId, pn, ps));
+        return Result.success(plateQuery.listPlates(keyword, status, productId, scope, pn, ps));
     }
 
     /** 制版选择器读模型；制版权限即可读取候选，不要求额外菲林维护权限。 */

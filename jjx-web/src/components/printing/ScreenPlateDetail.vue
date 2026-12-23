@@ -14,12 +14,27 @@
       <el-descriptions-item label="来源产品">{{ coveredProductLabel }}</el-descriptions-item>
       <el-descriptions-item label="网框">{{ plate.frameNo || plate.frameId || '—' }}</el-descriptions-item>
       <el-descriptions-item label="印刷位置">{{ plate.position || '—' }}</el-descriptions-item>
-      <el-descriptions-item label="晒版时间">{{ plate.createTime || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="晒版时间">{{ plateTime(plate.createTime) }}</el-descriptions-item>
       <el-descriptions-item label="放行人">{{ plate.releasedBy || '—' }}</el-descriptions-item>
-      <el-descriptions-item label="放行时间">{{ plate.releasedTime || '—' }}</el-descriptions-item>
-      <el-descriptions-item label="洗版时间">{{ plate.washedTime || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="放行时间">{{ plateTime(plate.releasedTime) }}</el-descriptions-item>
+      <el-descriptions-item label="洗版时间">{{ plateTime(plate.washedTime) }}</el-descriptions-item>
       <el-descriptions-item label="结束原因">{{ plate.endReason || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="使用情况">{{ plateUsageSummary(plate.usage) }}</el-descriptions-item>
+      <el-descriptions-item label="异常原因">{{ plateUsageAnomalyText(plate.usage) }}</el-descriptions-item>
     </el-descriptions>
+
+    <div class="detail-title">实际使用情况</div>
+    <el-alert
+      v-if="usageAnomalies.length"
+      type="warning"
+      :closable="false"
+      :title="`异常原因：${plateUsageAnomalyText(plate.usage)}`"
+      class="usage-anomaly"
+    />
+    <div v-if="usageDetails.length" class="usage-detail-list">
+      <p v-for="(line, index) in usageDetails" :key="index" class="usage-detail-line">{{ line }}</p>
+    </div>
+    <p v-else-if="!usageAnomalies.length" class="muted">{{ plateUsageSummary(plate.usage) }}</p>
 
     <div class="detail-title">覆盖色版（本次实际覆盖 {{ covers.length }} 行）</div>
     <CoverageStyleTable :rows="covers" version-label="来源版本" empty-text="来源快照缺失，无法解析覆盖色版。" />
@@ -42,8 +57,8 @@
           {{ row.impositionNo ? `拼版 ${row.impositionNo}${row.impositionName ? ' ' + row.impositionName : ''}` : [row.filmNo, row.filmName].filter(Boolean).join(' ') || '—' }}
         </template>
       </el-table-column>
-      <el-table-column label="来源版本" width="90" align="center">
-        <template #default="{ row }">{{ row.impositionNo ? '逐行版本' : row.filmVersionNo ? `V${row.filmVersionNo}` : '历史片' }}</template>
+      <el-table-column label="来源版本" width="110" align="center">
+        <template #default="{ row }">{{ row.versionLabel }}</template>
       </el-table-column>
       <el-table-column label="实际覆盖色版" min-width="180">
         <template #default="{ row }">{{ row.styleLabels.join('、') || '—' }}</template>
@@ -75,6 +90,14 @@
 import { computed } from 'vue'
 import { ScreenPlateStatusEnum } from '@/enums/engineering/resource'
 import CoverageStyleTable from './CoverageStyleTable.vue'
+import {
+  plateProductText,
+  plateStyleVersionLabel,
+  plateTime,
+  plateUsageAnomalyText,
+  plateUsageDetailLines,
+  plateUsageSummary,
+} from './screenPlateDisplay'
 
 const props = withDefaults(defineProps<{
   plate: any
@@ -108,12 +131,13 @@ function readPlateSources(plate: any): any[] {
 
 const sourceRows = computed(() => readPlateSources(props.plate).map((source: any) => ({
   ...source,
+  versionLabel: source.impositionNo ? '逐行版本' : source.filmVersionNo ? `V${source.filmVersionNo}` : '版本未记录',
   styleLabels: (source.styles || []).map((style: any) => style.styleNo || `#${style.styleId}`),
 })))
 
 function productLabel(productId?: number): string {
   const product = props.plate?.sourceProducts?.find((row: any) => Number(row.productId) === Number(productId))
-  if (product) return [product.productCode, product.productName !== product.productCode ? product.productName : ''].filter(Boolean).join(' ')
+  if (product) return plateProductText(product) || '—'
   if (props.productLabelFn) return props.productLabelFn(productId)
   return productId ? `#${productId}` : '—'
 }
@@ -128,7 +152,7 @@ const covers = computed(() => {
         styleNo: style.styleNo || `#${style.styleId}`,
         name: style.name || '—',
         colorNo: style.colorNo || style.inkColor || '—',
-        versionLabel: style.versionNo ? `V${style.versionNo}` : source.filmVersionNo ? `V${source.filmVersionNo}` : '历史片',
+        versionLabel: plateStyleVersionLabel(source, style),
       })
     }
   }
@@ -154,17 +178,20 @@ const traceChains = computed(() => {
         copyNo: source.copyNo || `#${source.copyId}`,
         styleNo: style.styleNo || `#${style.styleId}`,
         styleName: style.name || '',
-        versionLabel: style.versionNo ? `V${style.versionNo}` : source.filmVersionNo ? `V${source.filmVersionNo}` : '历史片',
+        versionLabel: plateStyleVersionLabel(source, style),
       })
     }
   }
   return chains
 })
 
+const usageDetails = computed(() => plateUsageDetailLines(props.plate?.usage))
+const usageAnomalies = computed(() => (props.plate?.usage?.anomalies || []).filter(Boolean))
+
 const historyItems = computed(() => {
   const history = props.plate?.history || []
   return history.map((event: any) => ({
-    at: event.operateTime || '',
+    at: plateTime(event.operateTime),
     label: `${event.actionLabel || event.actionType || '动作'}${event.description ? `：${event.description}` : ''}`,
     type: event.afterStatus === ScreenPlateStatusEnum.SCRAPPED.value
       ? 'danger'
@@ -210,5 +237,12 @@ const historyItems = computed(() => {
 .muted {
   color: #909399;
   font-size: 12px;
+}
+.usage-anomaly {
+  margin-bottom: 8px;
+}
+.usage-detail-line {
+  margin: 4px 0;
+  color: #303133;
 }
 </style>

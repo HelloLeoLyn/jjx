@@ -38,6 +38,30 @@ describe('当前网版展示', () => {
     expect(w.find('el-alert-stub').attributes('title')).toBe('菲林样式资料格式异常')
     w.unmount()
   })
+  it('展示真实生产/打样占用、逐行版本与异常，不把缺失伪装空闲', () => {
+    const usage = {
+      state: 'IN_USE',
+      production: [{ orderNo: 'WO-301', processName: '印刷', startTime: '2026-12-23 09:30:45' }],
+      samples: [{ orderNo: 'SO-501', roundNo: 2, processName: '打样印刷' }],
+      anomalies: ['同时存在生产占用与打样占用'],
+    }
+    const sourcesWithVersions = [
+      { model: 'FILM', copyId: 31, filmNo: 'FL-001', filmVersionNo: 6, styles: [{ styleId: 1, styleNo: 'A', name: '正面', inkColor: 'RED' }] },
+      { model: 'FILM', copyId: 32, impositionNo: 'IM-1', styles: [{ styleId: 2, styleNo: 'B', name: '背面', inkColor: 'BLUE', versionNo: 2 }] },
+    ]
+    const w = render({ ...plate, sourcesJson: JSON.stringify(sourcesWithVersions), usage })
+    for (const value of ['WO-301', '印刷', 'SO-501', '打样印刷', 'V6', 'V2']) expect(w.text()).toContain(value)
+    expect(w.find('el-alert-stub').attributes('title')).toBe('异常原因：同时存在生产占用与打样占用')
+    expect(w.findComponent({ name: 'ElTable' }).props('data')).toEqual(plate.history)
+    w.unmount()
+  })
+  it('占用缺失明确提示，不显示为空闲', () => {
+    const w = render({ ...plate, usage: null })
+    expect(w.text()).toContain('占用未记录')
+    expect(w.text()).toContain('占用资料未记录')
+    expect(w.text()).not.toContain('空闲')
+    w.unmount()
+  })
   it('列表摘要与详情区分，旧网版没有来源时明确未记录', async () => {
     const w = render(plate, true)
     expect(w.text()).toContain('FL-001'); expect(w.text()).toContain('背面')

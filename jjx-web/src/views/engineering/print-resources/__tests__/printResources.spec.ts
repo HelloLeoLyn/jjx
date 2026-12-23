@@ -60,6 +60,14 @@ describe('网框与绷网维护入口（制版检验洗版统一在网框行）'
   expect(w.text()).toContain('框体正常不代表网版已放行')
   expect(w.text()).toContain('RED');expect(w.text()).toContain('BLUE');expect(w.text()).toContain('20 N/cm');w.unmount()
  })
+ it('网框列表分开展示后端汇总的真实生产/打样占用与异常',async()=>{
+   api.listPrintFrames.mockResolvedValueOnce({data:{records:[{...frame,plateId:41,plateNo:'PL-001',currentPlate:{plateId:41,frameId:5,status:ScreenPlateStatusEnum.RELEASED.value,usage:{state:'IN_USE',production:[{orderNo:'WO-301',processName:'印刷'}],samples:[{orderNo:'SO-501',processName:'打样印刷'}],anomalies:['同时存在生产占用与打样占用']}},currentStretch:null}],total:1}})
+   const w=mount(PrintResources,{global:{directives:{hasPermi:()=>{},loading:()=>{}},stubs:{FilmCopySelector:true,ElDialog:{template:'<aside/>'},ElDrawer:{props:['modelValue'],template:'<aside v-if="modelValue"><slot/></aside>'}}}})
+   await flushPromises()
+   const table=w.find('.el-table').text()
+   for(const value of ['使用情况','异常原因','使用中：生产：WO-301 · 印刷；打样：SO-501 · 打样印刷','同时存在生产占用与打样占用'])expect(table).toContain(value)
+   w.unmount()
+  })
  it('列表按网框分页，补读真实网版及张力，框体正常与网版待检验分开',async()=>{
   api.listPrintFrames.mockResolvedValueOnce({data:{records:[{...frame,plateId:41,plateNo:'PL-001'}],total:1}})
   api.getPrintFrame.mockResolvedValue({data:{...frame,stretches:[{stretchId:7,tensionNcm:20}]}})

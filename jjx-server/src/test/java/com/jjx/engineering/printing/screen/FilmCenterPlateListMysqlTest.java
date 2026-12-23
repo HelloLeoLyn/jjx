@@ -50,25 +50,40 @@ class FilmCenterPlateListMysqlTest {
                 film77, film77, film88, film88, legacy);
         db.execute("CREATE TEMPORARY TABLE style(style_id BIGINT PRIMARY KEY,style_no VARCHAR(80),name VARCHAR(80),product_id BIGINT,co_plate_group_id BIGINT,KEY(product_id),KEY(co_plate_group_id)) ENGINE=InnoDB");
         db.execute("CREATE TEMPORARY TABLE product(product_id BIGINT PRIMARY KEY,product_code VARCHAR(80),product_name VARCHAR(80)) ENGINE=InnoDB");
-        repo = new ScreenPlateQuery(db,new com.jjx.engineering.printing.film.FilmStyleCoPlateQuery(db));
+        db.execute("CREATE TEMPORARY TABLE print_use_segment(segment_id BIGINT PRIMARY KEY,execution_id BIGINT,open_plate_id BIGINT,end_time DATETIME(3),start_time DATETIME(3),operator_name VARCHAR(100)) ENGINE=InnoDB");
+        db.execute("CREATE TEMPORARY TABLE production_operation_execution(execution_id BIGINT PRIMARY KEY,order_id BIGINT,process_name VARCHAR(200),process_order INT) ENGINE=InnoDB");
+        db.execute("CREATE TEMPORARY TABLE production_order(order_id BIGINT PRIMARY KEY,order_no VARCHAR(50)) ENGINE=InnoDB");
+        db.execute("CREATE TEMPORARY TABLE sales_sample_process(process_id BIGINT PRIMARY KEY,order_id BIGINT,round_no INT,process_name VARCHAR(200),status INT,actual_plate_id BIGINT,start_time DATETIME(3)) ENGINE=InnoDB");
+        db.execute("CREATE TEMPORARY TABLE sales_order(order_id BIGINT PRIMARY KEY,order_no VARCHAR(50)) ENGINE=InnoDB");
+        repo = new ScreenPlateQuery(db,new com.jjx.engineering.printing.film.FilmStyleCoPlateQuery(db),new ScreenPlateUsageQuery(db));
     }
 
     @Test
     void listPlatesOnlyReturnsFilmSourcedV2Plates() {
         Map<String, Object> page = repo.listPlates(null, null, 1, 20);
-        assertEquals(3, page.get("total"));
-        assertEquals(3, ((List<?>) page.get("records")).size());
+        assertEquals(2, page.get("total"));
+        assertEquals(2, page.get("currentTotal"));
+        assertEquals(1, page.get("historyTotal"));
+        assertEquals("CURRENT", page.get("scope"));
+        assertEquals(2, ((List<?>) page.get("records")).size());
         var plates = ((List<Map<String, Object>>) page.get("records"));
-        assertEquals(List.of(3L, 2L, 1L), plates.stream().map(row -> ((Number) row.get("plateId")).longValue()).toList());
+        assertEquals(List.of(3L, 1L), plates.stream().map(row -> ((Number) row.get("plateId")).longValue()).toList());
         assertEquals("F-7", plates.getFirst().get("frameNo"));
         assertNotNull(plates.getFirst().get("sourcesJson"));
+        assertEquals(ScreenPlateUsageQuery.State.IDLE, ((ScreenPlateUsageQuery.Usage) plates.getFirst().get("usage")).state());
+        var history = repo.listPlates(null, null, null, "HISTORY", 1, 20);
+        assertEquals(1, history.get("total"));
+        assertEquals(1, ((List<?>) history.get("records")).size());
+        assertEquals("PL-2", ((List<?>) history.get("records")).stream().map(item -> ((Map<?, ?>) item).get("plateNo")).findFirst().orElse(null));
     }
 
     @Test
     void listPlatesFiltersByStatusKeywordAndPages() {
         assertEquals(1, repo.listPlates("FC-77", "RELEASED", 1, 20).get("total"));
-        var washed = repo.listPlates(null, "WASHED", 1, 20);
+        var washed = repo.listPlates(null, "WASHED", null, "HISTORY", 1, 20);
         assertEquals(1, washed.get("total"));
+        assertEquals(2, washed.get("currentTotal"));
+        assertEquals(1, washed.get("historyTotal"));
         var washedRow = ((List<Map<String, Object>>) washed.get("records")).getFirst();
         assertEquals("PL-2", washedRow.get("plateNo"));
         assertNotNull(washedRow.get("washedTime"));
@@ -110,7 +125,7 @@ class FilmCenterPlateListMysqlTest {
         db.update("INSERT INTO style VALUES(11,'ST11','原色版',1,9),(12,'ST12','共版',2,9),(13,'ST13','无关联',3,NULL)");
         db.update("INSERT INTO product VALUES(1,'P1','产品一'),(2,'P2','产品二'),(3,'P3','产品三')");
         var page = repo.listPlates(null,null,2L,1,1);
-        assertEquals(3,page.get("total"));
+        assertEquals(2,page.get("total"));
         var row = ((List<Map<String,Object>>)page.get("records")).getFirst();
         assertEquals(1,((List<?>)row.get("sharedStyles")).size());
         String original = row.get("sourcesJson").toString();
