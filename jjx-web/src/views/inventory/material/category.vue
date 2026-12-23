@@ -292,7 +292,7 @@ const categoryFormRef = ref()
 // 状态选项
 const statusOptions = [
   { label: '正常', value: '1' },
-  { label: '停用', value: '1' },
+  { label: '停用', value: '0' },
 ]
 
 // 树形选择器配置
@@ -454,13 +454,10 @@ const submitForm = async () => {
     await categoryFormRef.value.validate()
     saving.value = true
 
-    if (form.categoryId) {
-      await materialMasterApi.saveCategory({ ...form, status: Number(form.status) })
-      ElMessage.success('修改成功')
-    } else {
-      await materialCategoryApi.add(form)
-      ElMessage.success('新增成功')
-    }
+    const existing = Boolean(form.categoryId)
+    // 新增、修改统一走新模型分类接口；旧 materialCategoryApi.add 会拒绝新模型分类树下的分类。
+    await materialMasterApi.saveCategory({ ...form, status: Number(form.status) })
+    ElMessage.success(existing ? '修改成功' : '新增成功')
 
     open.value = false
     getCategoryTree()
