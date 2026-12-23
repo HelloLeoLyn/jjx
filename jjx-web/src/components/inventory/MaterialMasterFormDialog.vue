@@ -21,25 +21,22 @@
           <el-row :gutter="16" data-test="material-top-row">
             <el-col v-if="!materialId && canEditMaterial" :xs="24" :md="12">
               <el-form-item label="参考已有物料">
-                <el-select
-                  :model-value="referenceMaterialId ?? undefined"
-                  filterable
-                  remote
-                  :remote-method="searchReferenceMaterials"
-                  :loading="referenceLoading"
+                <MaterialSelector
+                  :material-id="referenceMaterialId ?? undefined"
+                  :material-name="referenceMaterialName"
+                  :material-code="referenceMaterialCode"
+                  :specification="referenceMaterialSpecification"
+                  size="default"
+                  :show-material-code="true"
+                  :allow-create="false"
+                  :material-meta="scope === 'INK' ? 'INK' : undefined"
+                  :clearable="false"
                   :disabled="loading || referenceApplying || saving"
-                  placeholder="输入现有物料名称，选择后带入档案供修改"
+                  placeholder="输入物料名称 / 编码 / 规格搜索，选择后带入档案供修改"
                   style="width: 100%"
                   data-test="reference-material"
-                  @change="selectReferenceMaterial"
-                >
-                  <el-option
-                    v-for="material in referenceCandidates"
-                    :key="material.materialId"
-                    :value="material.materialId"
-                    :label="`${material.materialName} / ${material.materialCode} / ${material.specification || '无规格'}`"
-                  />
-                </el-select>
+                  @select="selectReferenceMaterial"
+                />
               </el-form-item>
             </el-col>
             <el-col :xs="24" :md="!materialId && canEditMaterial ? 12 : 24">
@@ -477,6 +474,7 @@ import { measurementPolicyError } from '@/utils/measurementPolicy'
 import type { MeasurementResult } from '@/types/inventory/measurement'
 import SupplierSelector from '@/components/Selector/SupplierSelector.vue'
 import WarehouseSelector from '@/components/Selector/WarehouseSelector.vue'
+import MaterialSelector from '@/components/Selector/MaterialSelector.vue'
 import { emptyMaterialSize, parseMaterialSize2, renderMaterialDimensions } from './materialSize'
 import type { MaterialSizeValue } from './materialSize'
 import {
@@ -675,39 +673,14 @@ const specBasisLabel = computed(() => {
 const loadError = ref('')
 const copySourceName = ref('')
 const referenceMaterialId = ref<number | null>(null)
-const referenceCandidates = ref<InventoryMaterial[]>([])
-const referenceLoading = ref(false)
+const referenceMaterialName = ref('')
+const referenceMaterialCode = ref('')
+const referenceMaterialSpecification = ref('')
 const referenceApplying = ref(false)
-let referenceSearchRequest = 0
 let referenceApplyRequest = 0
 const expanded = ref<string[]>([])
 let session = 0
 let categoryRequest = 0
-async function searchReferenceMaterials(value: string) {
-  const keyword = value.trim()
-  const request = ++referenceSearchRequest
-  if (!keyword) {
-    referenceCandidates.value = []
-    referenceLoading.value = false
-    return
-  }
-  referenceLoading.value = true
-  try {
-    const params = { pageNum: 1, pageSize: 20, materialName: keyword }
-    const response = props.scope
-      ? await materialApi.page(params, props.scope)
-      : await materialApi.page(params)
-    if (request === referenceSearchRequest && visible.value)
-      referenceCandidates.value = response.data?.records || []
-  } catch (error) {
-    if (request === referenceSearchRequest && visible.value) {
-      referenceCandidates.value = []
-      ElMessage.error(error instanceof Error ? error.message : '搜索参考物料失败')
-    }
-  } finally {
-    if (request === referenceSearchRequest) referenceLoading.value = false
-  }
-}
 function applySimplePresetDimensions() {
   if (!props.presetData?.specification?.trim()) return
   const parsed = parseMaterialSize2(props.presetData?.specification)
@@ -717,7 +690,8 @@ function applySimplePresetDimensions() {
   if (parsed.thickness) form.thicknessMm = Number(parsed.thickness)
   if (parsed.round) form.lengthMm = null
 }
-async function selectReferenceMaterial(id: number) {
+async function selectReferenceMaterial(materialOrId: number | InventoryMaterial) {
+  const id = typeof materialOrId === 'number' ? materialOrId : materialOrId.materialId
   if (!id || props.materialId || !canEditMaterial.value) return
   const request = ++referenceApplyRequest
   const currentSession = session
@@ -757,6 +731,9 @@ async function selectReferenceMaterial(id: number) {
         : (form.categoryId ?? null)
     copySourceName.value = detail.material.materialName || ''
     referenceMaterialId.value = id
+    referenceMaterialName.value = detail.material.materialName || ''
+    referenceMaterialCode.value = detail.material.materialCode || ''
+    referenceMaterialSpecification.value = detail.material.specification || ''
     modelManual.value = false
     modelDuplicate.value = null
     modelAutoValue.value = ''
@@ -1005,7 +982,6 @@ watch(
   }
 )
 onBeforeUnmount(() => {
-  referenceSearchRequest++
   referenceApplyRequest++
   modelRequest++
   if (modelTimer) clearTimeout(modelTimer)
@@ -1284,11 +1260,11 @@ function applyQuickInkDefaults(preservePricing = false) {
 
 async function initialize() {
   warehouseChoiceManual.value = false
-  referenceSearchRequest++
   referenceApplyRequest++
   referenceMaterialId.value = null
-  referenceCandidates.value = []
-  referenceLoading.value = false
+  referenceMaterialName.value = ''
+  referenceMaterialCode.value = ''
+  referenceMaterialSpecification.value = ''
   referenceApplying.value = false
   sizeValid.value = true
   nameBaseline.value = ''
@@ -1548,7 +1524,6 @@ watch(
     else {
       session++
       categoryRequest++
-      referenceSearchRequest++
       referenceApplyRequest++
     }
   },

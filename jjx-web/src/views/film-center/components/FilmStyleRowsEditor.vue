@@ -30,17 +30,7 @@
         </el-select>
       </template>
     </el-table-column>
-    <el-table-column label="名称" min-width="165">
-      <template #default="{ row }">
-        <!-- <el-tag v-if="row.styleId" size="large" type="info">库中复制</el-tag> -->
-        <el-input
-          v-model="row.name"
-          size="large"
-          :disabled="disabled"
-          placeholder="必填，例如：覆黑"
-        />
-      </template>
-    </el-table-column>
+
     <el-table-column label="色号" min-width="210">
       <template #default="{ row }">
         <ColorCodePicker
@@ -51,6 +41,17 @@
           placeholder="选择色号或手工输入"
           @update:model-value="onColorChange(row)"
           @pick="onColorPick(row, $event)"
+        />
+      </template>
+    </el-table-column>
+    <el-table-column label="名称" min-width="165">
+      <template #default="{ row }">
+        <!-- <el-tag v-if="row.styleId" size="large" type="info">库中复制</el-tag> -->
+        <el-input
+          v-model="row.name"
+          size="large"
+          :disabled="disabled"
+          placeholder="必填，例如：覆黑"
         />
       </template>
     </el-table-column>

@@ -37,7 +37,6 @@ const mocks = vi.hoisted(() => ({
   renderModel: vi.fn(),
   checkModel: vi.fn(),
   detail: vi.fn(),
-  page: vi.fn(),
   save: vi.fn(),
   tags: vi.fn(),
   success: vi.fn(),
@@ -50,7 +49,7 @@ vi.mock('@/composables/usePermission', () => ({ usePermission: () => ({ hasPermi
 vi.mock('@/api/inventory/materialMaster', () => ({ materialMasterApi: mocks }))
 vi.mock('@/api/inventory/warehouse', () => ({ warehouseApi: { getAllEnabled: mocks.warehouses } }))
 vi.mock('@/api/inventory/measurement', () => ({ materialMeasurementApi: { preview: mocks.measurementPreview } }))
-vi.mock('@/api/inventory/material', () => ({ materialApi: { getTags: mocks.tags, page: mocks.page } }))
+vi.mock('@/api/inventory/material', () => ({ materialApi: { getTags: mocks.tags, search: vi.fn() } }))
 vi.mock('element-plus', async (importOriginal) => ({
   ...await importOriginal<typeof import('element-plus')>(),
   ElMessage: { success: mocks.success, error: mocks.error, warning: mocks.warning, info: mocks.info },
@@ -131,6 +130,12 @@ const create = (props: { scope?: 'INK' | 'INVENTORY'; quickInk?: boolean; materi
         ElAlert: true,
         MaterialAttributeFields: true,
         SupplierSelector: true,
+        MaterialSelector: defineComponent({
+          name: 'MaterialSelector',
+          props: ['materialId', 'materialName', 'materialCode', 'specification', 'allowCreate', 'materialMeta', 'showMaterialCode', 'size', 'clearable', 'disabled', 'placeholder'],
+          emits: ['select', 'clear'],
+          template: '<div data-test="reference-material" />',
+        }),
       },
     },
   })
@@ -153,7 +158,6 @@ beforeEach(() => {
     data: { material_meta: [{ code: 'PC', label: 'PC' }], unit: [{ code: 'M', label: '米' }] },
   })
   mocks.tags.mockResolvedValue({ data: [] })
-  mocks.page.mockResolvedValue({ data: { records: [] } })
   mocks.requiredFields.mockResolvedValue({ data: { material_grade: false, model: false, color: false, specification: false, brand: false } })
   mocks.renderSpec.mockResolvedValue({ data: '300mm' })
   mocks.renderModel.mockResolvedValue({ data: 'PC-300' })
@@ -182,18 +186,23 @@ describe('新增物料参考建档', () => {
     attributes: { surface: '哑面' }, tags: [], configuration: referenceConfig(),
   } })
 
-  it('按名称搜索并带入参考档案，保留本次名称和 BOM 简单尺寸，保存为新物料', async () => {
-    mocks.page.mockResolvedValue({ data: { records: [{ materialId: 81, materialCode: 'RM081', materialName: '现有PET片材', specification: '200*300mm' }] } })
+  it('通过公共物料选择器带入参考档案，保留本次名称和 BOM 简单尺寸，保存为新物料', async () => {
     mocks.detail.mockResolvedValue(reference())
     const wrapper = create({ fromBom: true, presetData: { materialName: '新PET片材', specification: '340*305mm', unit: 'M' } })
     try {
       await flushPromises()
       const state = (wrapper.vm as any).$.setupState
-      await state.searchReferenceMaterials('PET')
-      expect(mocks.page).toHaveBeenCalledWith({ pageNum: 1, pageSize: 20, materialName: 'PET' })
-      expect(state.referenceCandidates).toHaveLength(1)
-      await state.selectReferenceMaterial(81)
+      const selector = wrapper.findComponent({ name: 'MaterialSelector' })
+      expect(selector.exists()).toBe(true)
+      expect(selector.props('allowCreate')).toBe(false)
+      expect(selector.props('showMaterialCode')).toBe(true)
+      selector.vm.$emit('select', {
+        materialId: 81, materialCode: 'RM081', materialName: '现有PET片材', specification: '200*300mm',
+      })
       await flushPromises()
+      expect(mocks.detail).toHaveBeenCalledWith(81)
+      expect(selector.props('materialId')).toBe(81)
+      expect(selector.props('materialName')).toBe('现有PET片材')
       expect(state.form).toMatchObject({
         materialId: undefined, materialCode: undefined, materialName: '新PET片材',
         categoryId: 3, materialMeta: 'PET', color: ['透明'], unit: 'M',

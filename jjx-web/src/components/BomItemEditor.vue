@@ -37,10 +37,20 @@
 
       <div class="header-right">
         <el-tag type="info" size="small">{{ draftRows.length }} 行材料</el-tag>
-        <el-button v-if="unlinkedRows.length" link type="warning" @click="locatePending(unlinkedRows, '待关联物料档案')">
+        <el-button
+          v-if="unlinkedRows.length"
+          link
+          type="warning"
+          @click="locatePending(unlinkedRows, '待关联物料档案')"
+        >
           {{ unlinkedRows.length }} 行待关联
         </el-button>
-        <el-button v-if="incompleteRows.length" link type="warning" @click="locatePending(incompleteRows, '待补名称、项目或用料参数')">
+        <el-button
+          v-if="incompleteRows.length"
+          link
+          type="warning"
+          @click="locatePending(incompleteRows, '待补名称、项目或用料参数')"
+        >
           {{ incompleteRows.length }} 行待补资料
         </el-button>
       </div>
@@ -64,7 +74,6 @@
         row-key="itemId"
         highlight-current-row
         :current-row-key="currentRowKey"
-        :height="tableHeight"
         @selection-change="handleSelectionChange"
         @row-click="handleRowClick"
         :span-method="comboSpan"
@@ -108,7 +117,17 @@
                 @clear="handleMaterialClear(scope.row)"
                 @create="(keyword) => handleCreateMaterial(scope.row, keyword)"
               />
-              <el-tag v-if="!readonly && hasDraftContent(scope.row) && !isPendingRemove(scope.row) && !(Number(scope.row.materialId) > 0)" type="warning" size="small">待关联</el-tag>
+              <el-tag
+                v-if="
+                  !readonly &&
+                  hasDraftContent(scope.row) &&
+                  !isPendingRemove(scope.row) &&
+                  !(Number(scope.row.materialId) > 0)
+                "
+                type="warning"
+                size="small"
+                >待关联</el-tag
+              >
             </div>
           </template>
         </el-table-column>
@@ -705,28 +724,63 @@ function toFlatItems(list: EngineeringBomItem[]): EngineeringBomItem[] {
 
 /** 默认单位、零用量和临时行号不代表已录入；已保存行始终保留，避免误删历史/审核明细。 */
 function hasDraftContent(row: EngineeringBomItem): boolean {
-  if (Number(row.itemId) > 0 || Number(row.materialId) > 0 || hasLayoutMaterialDraft(row)) return true
-  const texts = [row.materialName, row.materialCode, row.specification, row.processName,
-    row.remark, row.split, row.unitFactorBasis, row.unitFactorSource]
+  if (Number(row.itemId) > 0 || Number(row.materialId) > 0 || hasLayoutMaterialDraft(row))
+    return true
+  const texts = [
+    row.materialName,
+    row.materialCode,
+    row.specification,
+    row.processName,
+    row.remark,
+    row.split,
+    row.unitFactorBasis,
+    row.unitFactorSource,
+  ]
   if (texts.some((value) => String(value ?? '').trim())) return true
-  const values = [row.processId, row.subBomId, row.moduleQty, row.baseQty, row.pitchMm,
-    row.widthMm, row.lengthMm, row.unitFactor, row.minIssueQty, row.unitConsumption]
-  return values.some((value) => value != null) ||
-    (Number(row.quantity) || 0) !== 0 || (Number(row.lossRate) || 0) !== 0 ||
-    (row.pcsPerPitch != null && row.pcsPerPitch !== 1) || row.sourceType === 'make' ||
-    (Number(row.actualIssueQty) || 0) !== 0 || Boolean(row.unit && row.unit !== 'PCS')
+  const values = [
+    row.processId,
+    row.subBomId,
+    row.moduleQty,
+    row.baseQty,
+    row.pitchMm,
+    row.widthMm,
+    row.lengthMm,
+    row.unitFactor,
+    row.minIssueQty,
+    row.unitConsumption,
+  ]
+  return (
+    values.some((value) => value != null) ||
+    (Number(row.quantity) || 0) !== 0 ||
+    (Number(row.lossRate) || 0) !== 0 ||
+    (row.pcsPerPitch != null && row.pcsPerPitch !== 1) ||
+    row.sourceType === 'make' ||
+    (Number(row.actualIssueQty) || 0) !== 0 ||
+    Boolean(row.unit && row.unit !== 'PCS')
+  )
 }
-const draftRows = computed(() => items.value.filter((row) => hasDraftContent(row) && !isPendingRemove(row)))
+const draftRows = computed(() =>
+  items.value.filter((row) => hasDraftContent(row) && !isPendingRemove(row))
+)
 const unlinkedRows = computed(() => draftRows.value.filter((row) => !(Number(row.materialId) > 0)))
-const incompleteRows = computed(() => draftRows.value.filter((row) =>
-  !row.materialName?.trim() || !(Number(row.processId) > 0) ||
-  (!hasRatioValues(row) && !hasPitchValues(row)) || Boolean(consumptionInputError(row))))
+const incompleteRows = computed(() =>
+  draftRows.value.filter(
+    (row) =>
+      !row.materialName?.trim() ||
+      !(Number(row.processId) > 0) ||
+      (!hasRatioValues(row) && !hasPitchValues(row)) ||
+      Boolean(consumptionInputError(row))
+  )
+)
 function locatePending(rows: EngineeringBomItem[], reason: string) {
   const current = rows.findIndex((row) => row.itemId === currentRowKey.value)
   const row = rows[(current + 1) % rows.length]
   if (!row) return
   currentRowKey.value = row.itemId ?? undefined
-  void markRowError(row, `第 ${items.value.indexOf(row) + 1} 行【${row.materialName || '未命名材料'}】${reason}`)
+  void markRowError(
+    row,
+    `第 ${items.value.indexOf(row) + 1} 行【${row.materialName || '未命名材料'}】${reason}`
+  )
 }
 
 /**
@@ -735,18 +789,20 @@ function locatePending(rows: EngineeringBomItem[], reason: string) {
  * 新增子行必须能指到同批新增的父行。
  */
 function toSubmitItems(list: EngineeringBomItem[], omitEmpty = false): EngineeringBomItem[] {
-  return (list || []).filter((row) => !omitEmpty || hasDraftContent(row)).map((it, idx) => {
-    const copy: EngineeringBomItem = { ...it }
-    if (Number(it.materialId) > 0 && it.materialSpecificationSource)
-      copy.materialSpecification = autoSpecOf(it)
-    delete copy.children
-    // 组合：同一「项目」连续多行视为一组，组内除首行外都挂到首行（落库 parent_material_id）
-    const leader = comboLeaderOf(it)
-    copy.parentMaterialId = leader && leader !== it ? (leader.itemId ?? null) : null
-    copy.sortOrder = idx + 1
-    copy.removeRequested = !!it.removeRequested
-    return copy
-  })
+  return (list || [])
+    .filter((row) => !omitEmpty || hasDraftContent(row))
+    .map((it, idx) => {
+      const copy: EngineeringBomItem = { ...it }
+      if (Number(it.materialId) > 0 && it.materialSpecificationSource)
+        copy.materialSpecification = autoSpecOf(it)
+      delete copy.children
+      // 组合：同一「项目」连续多行视为一组，组内除首行外都挂到首行（落库 parent_material_id）
+      const leader = comboLeaderOf(it)
+      copy.parentMaterialId = leader && leader !== it ? (leader.itemId ?? null) : null
+      copy.sortOrder = idx + 1
+      copy.removeRequested = !!it.removeRequested
+      return copy
+    })
 }
 
 /** 遍历树（含所有层级） */
@@ -831,22 +887,13 @@ watch(
   { deep: true }
 )
 
-// 计算表格高度
-const calculateTableHeight = () => {
-  const windowHeight = window.innerHeight
-  tableHeight.value = Math.max(300, windowHeight - 320)
-}
-
 onMounted(() => {
-  calculateTableHeight()
-  window.addEventListener('resize', calculateTableHeight)
   nextTick(() => {
     initSortable()
   })
 })
 
 onUnmounted(() => {
-  window.removeEventListener('resize', calculateTableHeight)
   emitChange.cancel()
   destroySortable()
   disposed = true
@@ -1362,7 +1409,9 @@ async function markRowError(item: EngineeringBomItem, message: string) {
   ElMessage.warning(message)
   await nextTick()
   const table = tableRef.value?.$el as HTMLElement | undefined
-  const row = table?.querySelector<HTMLElement>('tr.current-row') || table?.querySelector<HTMLElement>('tr.bom-row-error')
+  const row =
+    table?.querySelector<HTMLElement>('tr.current-row') ||
+    table?.querySelector<HTMLElement>('tr.bom-row-error')
   row?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   row?.querySelector<HTMLInputElement>('.material-name-cell input')?.focus()
 }
@@ -1816,5 +1865,8 @@ defineExpose({
 .reject-icon {
   color: var(--el-color-danger);
   cursor: help;
+}
+.bom-item-table :deep(.el-table__body-wrapper .el-scrollbar__view) {
+  padding-bottom: 12px;
 }
 </style>

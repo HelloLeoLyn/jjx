@@ -71,14 +71,18 @@
               <template #default="{ row }">{{ row.availableCopyCount }} 张</template>
             </el-table-column>
             <el-table-column label="色版覆盖" width="110" align="center">
-              <template #default="{ row }">{{ row.coveredStyleCount }}/{{ row.styleCount }}</template>
+              <template #default="{ row }"
+                >{{ row.coveredStyleCount }}/{{ row.styleCount }}</template
+              >
             </el-table-column>
             <el-table-column label="底片齐备情况" width="125" align="center">
               <template #default="{ row }">
                 <el-tag size="small" :type="issueStateEnum.getTagProps(row.issueState).type">
                   {{ issueStateEnum.getLabel(row.issueState) || row.issueState }}
                 </el-tag>
-                <div v-if="row.issueState === issueStateEnum.PARTIAL.value" class="muted">缺 {{ row.styleCount - row.coveredStyleCount }} 色版</div>
+                <div v-if="row.issueState === issueStateEnum.PARTIAL.value" class="muted">
+                  缺 {{ row.styleCount - row.coveredStyleCount }} 色版
+                </div>
               </template>
             </el-table-column>
           </el-table>
@@ -126,7 +130,12 @@
         <section class="issue-section">
           <div class="issue-style-toolbar">
             <div class="issue-section-title">已选色版与出片信息</div>
-            <el-button size="small" :disabled="!canSelectMissingStyles" @click="selectMissingIssueStyles">只选缺片</el-button>
+            <el-button
+              size="small"
+              :disabled="!canSelectMissingStyles"
+              @click="selectMissingIssueStyles"
+              >只选缺片</el-button
+            >
           </div>
           <el-table
             :data="issueStyleRows"
@@ -154,7 +163,9 @@
               <template #default="{ row }">V{{ row.effectiveVersionNo }}</template>
             </el-table-column>
             <el-table-column label="底片情况" min-width="155">
-              <template #default="{ row }"><FilmStyleCopyStatus :summary="row.copySummary" @view="showIssueCopyStatus(row)" /></template>
+              <template #default="{ row }"
+                ><FilmStyleCopyStatus :summary="row.copySummary" @view="showIssueCopyStatus(row)"
+              /></template>
             </el-table-column>
             <el-table-column label="共版组" min-width="150">
               <template #default="{ row }">
@@ -229,8 +240,19 @@
       </template>
     </AppDialog>
 
-    <AppDialog v-model="issueCopyStatusVisible" :title="`${issueCopyStatusStyle?.styleNo || ''} 底片情况`" width="min(760px, 96vw)" append-to-body destroy-on-close>
-      <FilmStyleResources v-if="issueCopyStatusVisible && issueCopyStatusStyle" :key="issueCopyStatusStyle.styleId" :style-id="issueCopyStatusStyle.styleId" kind="COPY" />
+    <AppDialog
+      v-model="issueCopyStatusVisible"
+      :title="`${issueCopyStatusStyle?.styleNo || ''} 底片情况`"
+      width="min(760px, 96vw)"
+      append-to-body
+      destroy-on-close
+    >
+      <FilmStyleResources
+        v-if="issueCopyStatusVisible && issueCopyStatusStyle"
+        :key="issueCopyStatusStyle.styleId"
+        :style-id="issueCopyStatusStyle.styleId"
+        kind="COPY"
+      />
     </AppDialog>
 
     <AppDialog v-model="receiveVisible" title="回片登记" width="min(560px, 96vw)" destroy-on-close>
@@ -261,7 +283,9 @@
             v-model:slotNo="receiveForm.slotNo"
             :disabled="receiving"
           />
-          <span class="muted">仅可选菲林仓 WH-FLM 的启用末级格；小格号 1-99 可留空（空=整个大格）。</span>
+          <span class="muted"
+            >仅可选菲林仓 WH-FLM 的启用末级格；小格号 1-99 可留空（空=整个大格）。</span
+          >
         </el-form-item>
         <p class="muted">
           回片登记后这张底片转「可用」，才能用于晒版与齐套；出片/回片时间与操作人进追溯。
@@ -293,7 +317,13 @@
           </el-select>
         </el-form-item>
         <el-form-item label="状态">
-          <el-select v-model="statusFilter" clearable placeholder="全部状态" style="width: 150px" @change="searchCopies">
+          <el-select
+            v-model="statusFilter"
+            clearable
+            placeholder="全部状态"
+            style="width: 150px"
+            @change="searchCopies"
+          >
             <el-option
               v-for="item in copyStatusEnum.items"
               :key="item.value"
@@ -412,7 +442,16 @@
           </template>
         </el-table-column>
       </el-table>
-      <el-pagination class="list-pagination" :current-page="pageNum" :page-size="pageSize" :page-sizes="[20, 50, 100]" :total="copiesTotal" layout="total, sizes, prev, pager, next, jumper" @current-change="changePage" @size-change="changePageSize" />
+      <el-pagination
+        class="list-pagination"
+        :current-page="pageNum"
+        :page-size="pageSize"
+        :page-sizes="[20, 50, 100]"
+        :total="copiesTotal"
+        layout="total, sizes, prev, pager, next, jumper"
+        @current-change="changePage"
+        @size-change="changePageSize"
+      />
       <p v-if="!loading && !filtered.length" class="muted empty">
         没有符合条件的底片；可用「出片申请」按产品与色版行提交申请，再按状态出片、回片。
       </p>
@@ -463,7 +502,9 @@
           <el-descriptions-item label="回片时间">{{
             activeCopy.receivedTime || '—'
           }}</el-descriptions-item>
-          <el-descriptions-item label="存放位置">{{ copyLocationLabel(activeCopy) }}</el-descriptions-item>
+          <el-descriptions-item label="存放位置">{{
+            copyLocationLabel(activeCopy)
+          }}</el-descriptions-item>
         </el-descriptions>
 
         <div v-if="activeCopy.parentCopyId" class="copy-design-edit">
@@ -539,7 +580,12 @@ import { FILM_SIZE_REQUIRED_MESSAGE } from '@/components/filmSize'
 import { attachmentApi } from '@/api/system/attachment'
 import { listProductPage } from '@/api/product'
 import { filmModelApi, filmVersionApi, parseFilmPlateSources } from '@/api/product/film'
-import type { FilmIssueProductSpec, FilmPlateRow, FilmPlateSource, FilmStyleCopySummary } from '@/api/product/film'
+import type {
+  FilmIssueProductSpec,
+  FilmPlateRow,
+  FilmPlateSource,
+  FilmStyleCopySummary,
+} from '@/api/product/film'
 import {
   FilmCopyStatusEnum as copyStatusEnum,
   FilmStyleCopyAvailabilityEnum as copyAvailabilityEnum,
@@ -657,8 +703,7 @@ function productLabelOf(productId?: number): string {
 }
 
 function coverProductLabel(cover: CopyCover): string {
-  if (cover.productCode || cover.productName)
-    return [cover.productCode, cover.productName].filter(Boolean).join(' ')
+  if (cover.productCode) return cover.productCode
   return productLabelOf(cover.productId)
 }
 
@@ -724,29 +769,53 @@ async function loadCopies() {
       productId: productFilter.value || undefined,
       status: statusFilter.value || undefined,
       keyword: keyword.value.trim() || undefined,
-      pageNum: pageNum.value, pageSize: pageSize.value,
+      pageNum: pageNum.value,
+      pageSize: pageSize.value,
     })
     if (current !== listSequence) return
     copies.value = (result?.data?.records || []).map(normalizeCopy)
     copiesTotal.value = Number(result?.data?.total || 0)
     if (!copies.value.length && copiesTotal.value > 0 && pageNum.value > 1) {
       const lastPage = Math.max(1, Math.ceil(copiesTotal.value / pageSize.value))
-      if (lastPage !== pageNum.value) { pageNum.value = lastPage; return await loadCopies() }
+      if (lastPage !== pageNum.value) {
+        pageNum.value = lastPage
+        return await loadCopies()
+      }
     }
   } catch (error: any) {
     if (current !== listSequence) return
-    copies.value = []; copiesTotal.value = 0
+    copies.value = []
+    copiesTotal.value = 0
     ElMessage.warning(error?.message || '底片列表加载失败')
-  } finally { if (current === listSequence) loading.value = false }
+  } finally {
+    if (current === listSequence) loading.value = false
+  }
 }
-function searchCopies() { pageNum.value = 1; return loadCopies() }
-function changePage(page: number) { if (page === pageNum.value) return; pageNum.value = page; void loadCopies() }
-function changePageSize(size: number) { if (size === pageSize.value) return; pageSize.value = size; void searchCopies() }
-watch(() => [route.path, route.query.productId], () => {
-  if (route.path !== '/film-center/copies') return
-  const id = routeProductId()
-  if (id !== productFilter.value) { productFilter.value = id; void searchCopies() }
-})
+function searchCopies() {
+  pageNum.value = 1
+  return loadCopies()
+}
+function changePage(page: number) {
+  if (page === pageNum.value) return
+  pageNum.value = page
+  void loadCopies()
+}
+function changePageSize(size: number) {
+  if (size === pageSize.value) return
+  pageSize.value = size
+  void searchCopies()
+}
+watch(
+  () => [route.path, route.query.productId],
+  () => {
+    if (route.path !== '/film-center/copies') return
+    const id = routeProductId()
+    if (id !== productFilter.value) {
+      productFilter.value = id
+      void searchCopies()
+    }
+  }
+)
 onBeforeUnmount(() => listSequence++)
 
 /* ---------- 出片：产品菲林规范分页 + 已选规范/色版三段式（dev-20261222-013） ---------- */
@@ -768,7 +837,12 @@ const issueQuantity = ref(1)
 const issueRemark = ref('')
 const issueCopyStatusVisible = ref(false)
 const issueCopyStatusStyle = ref<{ styleId: number; styleNo: string } | null>(null)
-watch(issueVisible, (visible) => { if (!visible) { issueCopyStatusVisible.value = false; issueCopyStatusStyle.value = null } })
+watch(issueVisible, (visible) => {
+  if (!visible) {
+    issueCopyStatusVisible.value = false
+    issueCopyStatusStyle.value = null
+  }
+})
 
 const issueSelectedSpecs = computed(() =>
   issueSelections.value.filter((spec) => spec.selectedStyleIds.length > 0)
@@ -787,13 +861,24 @@ const issueStyleRows = computed<IssueStyleTableRow[]>(() =>
     }))
   )
 )
-const canSelectMissingStyles = computed(() => issueStyleRows.value.length > 0
-  && issueStyleRows.value.every(row => row.copySummary && copyAvailabilityEnum.items.some(item => item.value === row.copySummary?.availability))
-  && issueStyleRows.value.some(row => row.copySummary?.availability === copyAvailabilityEnum.MISSING.value))
+const canSelectMissingStyles = computed(
+  () =>
+    issueStyleRows.value.length > 0 &&
+    issueStyleRows.value.every(
+      (row) =>
+        row.copySummary &&
+        copyAvailabilityEnum.items.some((item) => item.value === row.copySummary?.availability)
+    ) &&
+    issueStyleRows.value.some(
+      (row) => row.copySummary?.availability === copyAvailabilityEnum.MISSING.value
+    )
+)
 function selectMissingIssueStyles() {
   if (!canSelectMissingStyles.value) return
   for (const spec of issueSelections.value)
-    spec.selectedStyleIds = spec.rows.filter(row => row.copySummary?.availability === copyAvailabilityEnum.MISSING.value).map(row => row.styleId)
+    spec.selectedStyleIds = spec.rows
+      .filter((row) => row.copySummary?.availability === copyAvailabilityEnum.MISSING.value)
+      .map((row) => row.styleId)
 }
 function showIssueCopyStatus(row: { styleId: number; styleNo: string }) {
   issueCopyStatusStyle.value = { styleId: row.styleId, styleNo: row.styleNo }
@@ -921,7 +1006,11 @@ function buildIssueSelection(
       effectiveVersionId: row.effectiveVersionId != null ? Number(row.effectiveVersionId) : null,
       coPlateGroupId: row.coPlateGroupId != null ? Number(row.coPlateGroupId) : null,
       coPlateLabel: row.coPlateLabel || null,
-      copySummary: row.copySummary && copyAvailabilityEnum.items.some(item => item.value === row.copySummary.availability) ? row.copySummary : null,
+      copySummary:
+        row.copySummary &&
+        copyAvailabilityEnum.items.some((item) => item.value === row.copySummary.availability)
+          ? row.copySummary
+          : null,
     }))
   if (!ledger?.hasArchive || !rows.length) return null
   const currentVersion = ledger.currentVersion || {}
@@ -938,8 +1027,7 @@ function buildIssueSelection(
     productName: String(product.productName ?? fallback.productName ?? ''),
     machineModel: fallback.machineModel ?? null,
     currentVersionId,
-    currentVersionNo:
-      currentVersion.versionNo != null ? Number(currentVersion.versionNo) : null,
+    currentVersionNo: currentVersion.versionNo != null ? Number(currentVersion.versionNo) : null,
     rows,
     selectedStyleIds,
   }
@@ -1249,7 +1337,7 @@ const receiveForm = ref<{
 
 /** 存放位置展示：`编码 · 标准名-序号`；空序号到格；历史记录仅有旧文本时回退显示旧文本。 */
 function copyLocationLabel(
-  row: Pick<CopyRow, 'locationId' | 'locationCode' | 'locationName' | 'slotNo' | 'location'>,
+  row: Pick<CopyRow, 'locationId' | 'locationCode' | 'locationName' | 'slotNo' | 'location'>
 ): string {
   const code = (row.locationCode || '').trim()
   const name = (row.locationName || '').trim()
@@ -1277,7 +1365,7 @@ async function issueCopy(row: CopyRow) {
     await ElMessageBox.confirm(
       `确认 ${row.copyNo} 已经做出来？登记后状态转「待回片」，回片登记后才可用。`,
       '出片登记',
-      { type: 'warning', confirmButtonText: '确认出片', cancelButtonText: '取消' },
+      { type: 'warning', confirmButtonText: '确认出片', cancelButtonText: '取消' }
     )
   } catch {
     return
@@ -1299,7 +1387,13 @@ async function issueCopy(row: CopyRow) {
 
 function openReceive(row: CopyRow) {
   receiveTarget.value = row
-  receiveForm.value = { size: '', material: '', thicknessMm: undefined, locationId: '', slotNo: null }
+  receiveForm.value = {
+    size: '',
+    material: '',
+    thicknessMm: undefined,
+    locationId: '',
+    slotNo: null,
+  }
   receiveVisible.value = true
 }
 
@@ -1399,7 +1493,13 @@ onMounted(async () => {
 })
 
 defineExpose({
-  pageNum, pageSize, copiesTotal, searchCopies, changePage, changePageSize, reset,
+  pageNum,
+  pageSize,
+  copiesTotal,
+  searchCopies,
+  changePage,
+  changePageSize,
+  reset,
   products,
   copies,
   productFilter,
@@ -1415,7 +1515,10 @@ defineExpose({
   issueSpecIssueState,
   issueSpecLoading,
   issueSelections,
-  canSelectMissingStyles, selectMissingIssueStyles, showIssueCopyStatus, issueCopyStatusVisible,
+  canSelectMissingStyles,
+  selectMissingIssueStyles,
+  showIssueCopyStatus,
+  issueCopyStatusVisible,
   issueSelectedSpecs,
   issueSelectedIds,
   issueStyleRows,
@@ -1470,7 +1573,10 @@ defineExpose({
 </script>
 
 <style scoped>
-.list-pagination { margin-top: 16px; justify-content: flex-end; }
+.list-pagination {
+  margin-top: 16px;
+  justify-content: flex-end;
+}
 .page-actions {
   display: flex;
   align-items: center;
@@ -1603,12 +1709,30 @@ h4 {
   gap: 8px;
   margin-top: 18px;
 }
-.issue-section { margin-bottom: 16px; }
-.issue-section:last-child { margin-bottom: 0; }
-.issue-section-title { margin-bottom: 8px; font-weight: 600; color: #303133; }
-.issue-spec-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
-.issue-spec-table { margin-bottom: 8px; }
-.issue-spec-pagination { justify-content: flex-end; }
+.issue-section {
+  margin-bottom: 16px;
+}
+.issue-section:last-child {
+  margin-bottom: 0;
+}
+.issue-section-title {
+  margin-bottom: 8px;
+  font-weight: 600;
+  color: #303133;
+}
+.issue-spec-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.issue-spec-table {
+  margin-bottom: 8px;
+}
+.issue-spec-pagination {
+  justify-content: flex-end;
+}
 .issue-selected-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1627,12 +1751,29 @@ h4 {
   border-radius: 4px;
   background: var(--el-fill-color-lighter);
 }
-.issue-selected-code { font-weight: 600; white-space: nowrap; }
-.issue-selected-remove { margin-left: auto; padding: 0; }
-.issue-style-table { margin-bottom: 12px; }
-.issue-style-toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
-.issue-style-toolbar .issue-section-title { margin: 0; }
-.issue-operation-form { margin-bottom: 0; }
+.issue-selected-code {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.issue-selected-remove {
+  margin-left: auto;
+  padding: 0;
+}
+.issue-style-table {
+  margin-bottom: 12px;
+}
+.issue-style-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.issue-style-toolbar .issue-section-title {
+  margin: 0;
+}
+.issue-operation-form {
+  margin-bottom: 0;
+}
 /* 弹窗整体限高：内容区滚动，头部/底部按钮固定可见。 */
 :global(.issue-dialog) {
   display: flex;
@@ -1640,7 +1781,15 @@ h4 {
   max-height: calc(100vh - 10vh);
   margin-bottom: 16px;
 }
-:global(.issue-dialog .el-dialog__header) { flex: none; }
-:global(.issue-dialog .el-dialog__body) { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-:global(.issue-dialog .el-dialog__footer) { flex: none; }
+:global(.issue-dialog .el-dialog__header) {
+  flex: none;
+}
+:global(.issue-dialog .el-dialog__body) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+:global(.issue-dialog .el-dialog__footer) {
+  flex: none;
+}
 </style>
