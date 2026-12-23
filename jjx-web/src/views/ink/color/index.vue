@@ -49,12 +49,14 @@
           highlight-current-row
           @row-click="selectRow"
         >
-          <el-table-column prop="code" label="色号" min-width="180" />
+          <el-table-column prop="code" label="色号" min-width="200" show-overflow-tooltip>
+            <template #default="{ row }"><strong class="color-code">{{ row.code }}</strong></template>
+          </el-table-column>
           <el-table-column label="色卡" width="130"
             ><template #default="{ row }">{{ row.book || '-' }}</template></el-table-column
           >
-          <el-table-column label="色组" min-width="100"
-            ><template #default="{ row }">{{ row.group || '-' }}</template></el-table-column
+          <el-table-column label="色组" min-width="100" show-overflow-tooltip
+            ><template #default="{ row }">{{ row.group || '未分组' }}</template></el-table-column
           >
           <el-table-column label="色块" width="70"
             ><template #default="{ row }">
@@ -110,7 +112,7 @@
           </div>
           <div>
             <dt>色组</dt>
-            <dd>{{ selected.group || '-' }}</dd>
+            <dd>{{ selected.group || '未分组' }}</dd>
           </div>
           <div>
             <dt>HEX</dt>
@@ -381,6 +383,10 @@ onBeforeUnmount(() => {
   width: 18px;
   height: 18px;
   vertical-align: middle;
+}
+.color-code {
+  font-weight: 600;
+  user-select: text;
 }
 .color-detail {
   padding: 16px;
