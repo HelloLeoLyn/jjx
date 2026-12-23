@@ -356,24 +356,31 @@
                       >×</el-button
                     >
                   </template>
-                  <el-button v-else link type="primary" @click="openDiePicker($index, 'row')"
-                    >关联</el-button
-                  >
+                  <template v-else>
+                    <el-tag type="warning" class="die-warning">未关联刀模</el-tag>
+                    <el-button link type="primary" @click="openDiePicker($index, 'row')"
+                      >关联</el-button
+                    >
+                  </template>
                 </template>
                 <template v-else>
-                  <el-button
-                    v-if="dieRefAt($index)"
-                    link
-                    type="primary"
-                    @click="showDieDetail(dieRefAt($index)!)"
-                    >{{ dieRefAt($index)?.dieNo }}</el-button
-                  >
-                  <span v-if="dieRefAt($index)?.location" class="die-location">
-                    {{ dieRefAt($index)?.location }}
-                  </span>
-                  <span v-else-if="!dieRefAt($index)">
-                    {{ row.dieLocation ?? dieMap[dieLocationKey(row)] ?? '—' }}
-                  </span>
+                  <template v-if="dieRefAt($index)">
+                    <el-button
+                      link
+                      type="primary"
+                      @click="showDieDetail(dieRefAt($index)!)"
+                      >{{ dieRefAt($index)?.dieNo }}</el-button
+                    >
+                    <span v-if="dieRefAt($index)?.location" class="die-location">
+                      {{ dieRefAt($index)?.location }}
+                    </span>
+                  </template>
+                  <template v-else>
+                    <el-tag type="warning" class="die-warning">未关联刀模</el-tag>
+                    <span v-if="row.dieLocation || dieMap[dieLocationKey(row)]" class="die-location">
+                      {{ row.dieLocation ?? dieMap[dieLocationKey(row)] }}
+                    </span>
+                  </template>
                 </template>
               </template>
             </el-table-column>
@@ -1939,6 +1946,9 @@ onBeforeUnmount(() => {
 }
 .project-material-project :deep(.el-input) {
   flex: 1;
+}
+.die-warning {
+  margin-right: 6px;
 }
 .die-location {
   margin-left: 6px;
