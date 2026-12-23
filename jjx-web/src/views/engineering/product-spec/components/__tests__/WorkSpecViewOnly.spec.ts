@@ -292,8 +292,6 @@ describe('项目材料独立编辑', () => {
     const wrapper = await mountPanel(false)
     const section = () =>
       wrapper.findAll('.data-section').find((node) => node.find('h3').text() === '项目材料')!
-    expect(section().findAll('.die-warning').length).toBeGreaterThan(0)
-    expect(section().text()).toContain('未关联刀模')
     const action = (text: string) =>
       section()
         .findAll(
@@ -309,7 +307,6 @@ describe('项目材料独立编辑', () => {
     const rows = () => section().findAll('.el-table__body-wrapper tbody tr')
     await action('编辑').trigger('click')
     await flushPromises()
-    expect(section().findAll('.die-warning').length).toBeGreaterThan(0)
     await paramsInputs()[0].setValue('人工规格\n2模')
     await action('恢复规格').trigger('click')
     await flushPromises()

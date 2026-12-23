@@ -413,6 +413,10 @@ public class ProductWorkSpecVersionService {
             addBlocker(checks, blockers, "spec", "spec.issueUnit", "请填写发行单位");
         if (draft.path("issueDate").asText("").isBlank())
             addBlocker(checks, blockers, "spec", "spec.issueDate", "请填写发行日期");
+        int missingDieRows = draftService == null ? 0 : draftService.missingDieRows(productId, draft);
+        if (missingDieRows > 0)
+            addWarning(checks, warnings, "spec", "spec.materialDie",
+                    "项目材料有 " + missingDieRows + " 行未关联刀模，可继续提交定版");
 
         // 工程图片：必需图阻断，建议图只提示（dev-20261211-016：不再单独校验客供资料图）。
         Map<String, List<String>> imageCheck = engineeringImageCheck(productId);

@@ -336,6 +336,36 @@ class ProductWorkSpecVersionReviewTest {
         assertFalse(String.valueOf(check.get("blockers")).contains("刀模设计组"));
     }
 
+    /** 项目材料缺少刀模关联时只给出可继续提交的 warning，不进入 blockers。 */
+    @Test
+    void precheckWarnsUnlinkedProjectMaterialDieRowsWithoutBlocking() {
+        stubSubmitBase(true);
+        String raw = "{\"preparedById\":7,\"preparedByName\":\"工程甲\",\"draftManaged\":true,"
+                + "\"issueUnit\":\"工程部\",\"issueDate\":\"2026-12-05\","
+                + "\"projectMaterials\":[{\"groupKey\":\"1|面板|1\",\"materials\":["
+                + "{\"materialCode\":\"M1\",\"materialName\":\"面材\",\"quantity\":1,\"layer\":\"\",\"processName\":\"面板\"},"
+                + "{\"materialCode\":\"M2\",\"materialName\":\"胶\",\"quantity\":1,\"layer\":\"\",\"processName\":\"面板\"}]}],"
+                + "\"dieRowRefs\":{\"M1||面板\":{\"dieId\":4,\"dieNo\":\"DM-004\"}}}";
+        when(workSpecMapper.read(3L)).thenReturn(raw);
+        when(draftService.missingDieRows(eq(3L), any())).thenReturn(1);
+
+        Map<String, Object> check = service.precheck(3L);
+
+        var checks = (com.fasterxml.jackson.databind.node.ArrayNode) check.get("checks");
+        boolean seen = false;
+        for (var node : checks) {
+            if ("spec.materialDie".equals(node.path("key").asText())) {
+                seen = true;
+                assertEquals("warning", node.path("severity").asText());
+                assertEquals("spec", node.path("tab").asText());
+                assertTrue(node.path("message").asText().contains("1 行未关联刀模"));
+                assertTrue(node.path("message").asText().contains("可继续提交定版"));
+            }
+        }
+        assertTrue(seen);
+        assertFalse(String.valueOf(check.get("blockers")).contains("未关联刀模"));
+    }
+
     /** dev-20261211-031：两版比较给出依据对照；仅派生 params 不同不算正文差异。 */
     @Test
     void compareShowsBasisRowsAndIgnoresDerivedMaterialParams() {

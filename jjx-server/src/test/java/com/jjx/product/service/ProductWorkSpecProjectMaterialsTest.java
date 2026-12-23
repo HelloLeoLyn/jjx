@@ -55,6 +55,22 @@ class ProductWorkSpecProjectMaterialsTest {
         row.setSourceBom(service.materialBomSource(json.valueToTree(bom.getItems().get(0))));
         var group = new ProductWorkSpecDTO.ProjectMaterialGroup(); group.setProjectName("面板"); group.setMaterials(List.of(row)); dto.setProjectMaterials(List.of(group)); return dto;
     }
+    @Test void missingDieRowsCountsProjectMaterialsAndBomFallback() throws Exception {
+        ObjectNode grouped = (ObjectNode) json.readTree(
+                "{\"projectMaterials\":[{\"groupKey\":\"1|面板|1\",\"materials\":["
+                        + "{\"materialCode\":\"M1\",\"materialName\":\"面材\"},"
+                        + "{\"materialCode\":\"M2\",\"materialName\":\"底胶\"}]}],"
+                        + "\"dieRowRefs\":{\"M1||\":{\"dieId\":4,\"dieNo\":\"DM-004\"}}}");
+        assertEquals(1, service.missingDieRows(1L, grouped));
+        ObjectNode groupLinked = grouped.deepCopy();
+        groupLinked.remove("dieRowRefs");
+        groupLinked.putObject("dieRefs").putObject("1|面板|1").put("dieId", 4).put("dieNo", "DM-004");
+        assertEquals(0, service.missingDieRows(1L, groupLinked));
+        ObjectNode fallback = (ObjectNode) json.readTree(
+                "{\"dieRowRefs\":{\"M1||\":{\"dieId\":4,\"dieNo\":\"DM-004\"}}}");
+        assertEquals(1, service.missingDieRows(1L, fallback));
+    }
+
     @Test void legacyRowsGroupWithoutLossAndNestedSaveContainsProjectMetadataOnce() throws Exception {
         var legacy = json.createArrayNode();
         for (String name : List.of("面板", "面板", "面板", "线路", "面板", "面板")) {

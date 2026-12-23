@@ -1107,6 +1107,55 @@ public class ProductWorkSpecService {
         return groups;
     }
 
+    /**
+     * 当前显示材料中未关联刀模的行数：已建立项目材料按行级/组级引用统计；
+     * 未建立项目材料时按 BOM 回退行统计，仅用于定版提示。
+     */
+    public int missingDieRows(Long productId, JsonNode spec) {
+        JsonNode groups = spec.path("projectMaterials");
+        if (groups.isArray()) {
+            if (groups.isEmpty()) return 0;
+            JsonNode rowRefs = spec.path("dieRowRefs");
+            JsonNode groupRefs = spec.path("dieRefs");
+            int missing = 0;
+            for (JsonNode group : groups) {
+                String groupKey = group.path("groupKey").asText("").trim();
+                if (groupKey.isBlank())
+                    groupKey = group.path("processId").asText("").trim() + "|"
+                            + group.path("projectName").asText("").trim() + "|"
+                            + group.path("groupNo").asText("").trim();
+                boolean groupLinked = hasDieRef(groupRefs.get(groupKey));
+                JsonNode rows = group.path("materials");
+                if (!rows.isArray()) continue;
+                for (JsonNode row : rows) {
+                    if (groupLinked) continue;
+                    if (!hasDieRef(rowRefs.get(dieRowKey(row)))) missing++;
+                }
+            }
+            return missing;
+        }
+        if (productId == null) return 0;
+        ProductFullVO full = requireProduct(productId);
+        if (full == null || full.getBom() == null || full.getBom().getItems() == null) return 0;
+        List<JsonNode> rows = new ArrayList<>();
+        collectMaterialRows(json.valueToTree(full.getBom()).path("items"), rows);
+        JsonNode rowRefs = spec.path("dieRowRefs");
+        int missing = 0;
+        for (JsonNode row : rows) if (!hasDieRef(rowRefs.get(dieRowKey(row)))) missing++;
+        return missing;
+    }
+
+    private String dieRowKey(JsonNode row) {
+        return row.path("materialCode").asText("").trim() + "|"
+                + row.path("layer").asText("").trim() + "|"
+                + row.path("processName").asText("").trim();
+    }
+
+    private boolean hasDieRef(JsonNode ref) {
+        return ref != null && ref.isObject()
+                && (ref.path("dieId").asLong(0) > 0 || !ref.path("dieNo").asText("").isBlank());
+    }
+
     private List<JsonNode> projectMaterialRows(JsonNode groups) {
         List<JsonNode> rows = new ArrayList<>();
         for (JsonNode group : groups) group.path("materials").forEach(rows::add);

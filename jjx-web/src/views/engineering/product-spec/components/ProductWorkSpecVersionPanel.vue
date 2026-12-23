@@ -450,7 +450,7 @@
           type="warning"
           :closable="false"
           class="wsv-tip"
-          title="以下图片可补充，当前不阻断提交"
+          title="以下项目可补充，当前不阻断提交"
         >
           <div v-for="(item, index) in precheck.warnings" :key="index">{{ item }}</div>
         </el-alert>
