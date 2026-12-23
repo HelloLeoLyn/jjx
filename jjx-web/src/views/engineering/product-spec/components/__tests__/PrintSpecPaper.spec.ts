@@ -100,8 +100,10 @@ describe('图区两列等高带边框（dev-20261211-030）', () => {
     expect(paperSource).toMatch(/border:\s*1px solid #262626/i)
     expect(paperSource).toMatch(/break-inside:\s*avoid/)
     expect(paperSource).toMatch(/print-color-adjust:\s*exact/)
-    // 图片撑满格宽、高度按原比例自动，不压高不裁切
+    // 图片撑满格宽、高度按原比例自动，不压高不裁切；同高图格内图片上下居中
     expect(paperSource).toMatch(/\.group-image img\s*\{[^}]*width:\s*100%[^}]*height:\s*auto/s)
+    expect(paperSource).toMatch(/\.group-image img\s*\{[^}]*margin-block:\s*auto/s)
+    expect(paperSource).toMatch(/\.group-images-grid\s*\{[^}]*align-items:\s*stretch/s)
     expect(paperSource).not.toMatch(/max-height/)
     expect(paperSource).not.toMatch(/object-fit/)
   })

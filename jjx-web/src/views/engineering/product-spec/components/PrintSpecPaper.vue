@@ -93,7 +93,7 @@ defineExpose({ measure })
 .group-images { margin:0 0 4mm; page-break-inside:avoid; break-inside:avoid; }
 /* 图区固定两列（dev-20261211-030）：1px 间隙露出底色当表格线，外框单画 1px，线宽不叠成 2px。 */
 .group-images-grid {
-  display:grid; grid-template-columns:repeat(2, 1fr); gap:1px; background:#262626; border:1px solid #262626;
+  display:grid; align-items:stretch; grid-template-columns:repeat(2, 1fr); gap:1px; background:#262626; border:1px solid #262626;
   /* 顶边复用上方印序表的底边（dev-20261211-035）：图区不再自画，避免 1px 叠成 2px。 */
   border-top:none;
   print-color-adjust:exact; -webkit-print-color-adjust:exact;
@@ -101,5 +101,6 @@ defineExpose({ measure })
 .group-image, .group-image-empty { background:#fff; min-width:0; }
 .group-image { display:flex; flex-direction:column; margin:0; padding:2mm; text-align:center; }
 .group-image figcaption { flex:none; font-size:10px; line-height:14px; color:#c0007a; margin:0 0 1mm; }
-.group-image img { display:block; width:100%; height:auto; }
+/* 图格等高，图片按原比例完整显示并在图注下方上下居中；不裁切、不拉伸，也不改变图片自然高度。 */
+.group-image img { display:block; width:100%; height:auto; margin-block:auto; }
 </style>
