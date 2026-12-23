@@ -37,6 +37,12 @@ class FilmCopyPagingMysqlTest {
             }
             db.update("INSERT INTO film_copy_style VALUES(1,13)");
             var query=new FilmQuery(db);
+            db.update("UPDATE film_copy SET status='REMAINING' WHERE copy_id=1");
+            var usable=query.copyListFilter(null,null,null,null,null,true);
+            assertEquals(113,query.copyCountAll(usable));
+            assertEquals(13,query.copies(usable,20,100).size());
+            assertTrue(query.copies(usable,20,100).stream().allMatch(row -> List.of("AVAILABLE","REMAINING").contains(row.get("status"))));
+            assertEquals(1,query.copyCountAll(query.copyListFilter("ST-ONLY-OLDEST",null,null,null,null,true)));
             var all=query.copyListFilter(null,null,null,null,null);
             assertEquals(225,query.copyCountAll(all));
             assertEquals(25,query.copies(all,100,200).size());

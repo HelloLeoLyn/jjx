@@ -4,7 +4,7 @@ import { reactive } from 'vue'
 import PrintResources from '../index.vue'
 import { ScreenFrameStatusEnum, ScreenPlateStatusEnum } from '@/enums/engineering/resource'
 
-const api=vi.hoisted(()=>({listPrintFrames:vi.fn(),getPrintFrame:vi.fn(),createPrintFrame:vi.fn(),stretchPrintFrame:vi.fn(),createPrintPlate:vi.fn(),getPrintPlate:vi.fn(),releasePrintPlate:vi.fn(),failPrintPlate:vi.fn(),washPrintPlate:vi.fn(),scrapPrintPlate:vi.fn(),printPlateImpact:vi.fn(),editPrintFrameRemark:vi.fn()}))
+const api=vi.hoisted(()=>({listPrintFrames:vi.fn(),getPrintFrame:vi.fn(),createPrintFrame:vi.fn(),stretchPrintFrame:vi.fn(),createPrintPlate:vi.fn(),getPrintPlate:vi.fn(),releasePrintPlate:vi.fn(),failPrintPlate:vi.fn(),washPrintPlate:vi.fn(),scrapPrintPlate:vi.fn(),printPlateImpact:vi.fn(),editPrintFrameRemark:vi.fn(),screenFilmCopies:vi.fn()}))
 const prompts=vi.hoisted(()=>({prompt:vi.fn()}))
 const filmApi=vi.hoisted(()=>({copies:vi.fn()}))
 const messages=vi.hoisted(()=>({warning:vi.fn(),success:vi.fn(),error:vi.fn()}))
@@ -30,9 +30,9 @@ beforeEach(()=>{
  api.printPlateImpact.mockResolvedValue({data:{plateRevision:3,impactToken:'a'.repeat(64),gaps:[{orderId:70,orderNo:'WO-070'}],orderIds:[70],unverified:[]}})
  api.washPrintPlate.mockResolvedValue({data:{plateId:41}});api.scrapPrintPlate.mockResolvedValue({data:{plateId:41}})
  prompts.prompt.mockResolvedValue({value:'  损坏  '})
- filmApi.copies.mockResolvedValue({data:{records:[{copyId:5,copyNo:'FC-1',status:'AVAILABLE',filmNo:'FL-1',filmVersionNo:1,impositionNo:null,covers:[{styleId:11,styleNo:'ST-11',name:'正面',colorNo:'RED'},{styleId:12,styleNo:'ST-12',name:'背面',colorNo:'BLUE'}]}]}})
+ api.screenFilmCopies.mockResolvedValue({data:{records:[{copyId:5,copyNo:'FC-1',status:'AVAILABLE',filmNo:'FL-1',filmVersionNo:1,impositionNo:null,covers:[{styleId:11,styleNo:'ST-11',name:'正面',colorNo:'RED'},{styleId:12,styleNo:'ST-12',name:'背面',colorNo:'BLUE'}]}]}})
 })
-describe('网框与绷网维护入口（制版在网框行，检验/洗版在菲林中心网版）',()=>{
+describe('网框与绷网维护入口（制版检验洗版统一在网框行）',()=>{
  it('通知按实体网版ID显示指定历史网版，查看不会自动放行',async()=>{
   api.getPrintPlate.mockResolvedValueOnce({data:{plateId:42,frameId:5,plateNo:'OLD-PLATE',status:ScreenPlateStatusEnum.WASHED.value,history:[]}})
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState;await s.openNotifiedPlate('42')
@@ -70,8 +70,11 @@ describe('网框与绷网维护入口（制版在网框行，检验/洗版在菲
   expect(s.currentPlates.stretches.value[5].stretch.tensionNcm).toBe(20)
   const action=(key:string)=>s.frameActions.find((a:any)=>a.key===key)
   expect(action('plate')).toBeUndefined()
-  expect(action('inspect')).toBeUndefined()
-  expect(action('wash')).toBeUndefined()
+  expect(action('inspect').permission).toBe('engineering:screen-resource:release')
+   expect(action('inspect').visible({row:{plateId:41,currentPlate:{status:ScreenPlateStatusEnum.PENDING.value}}})).toBe(true)
+   expect(action('inspect').visible({row:{plateId:41,currentPlate:{status:ScreenPlateStatusEnum.RELEASED.value}}})).toBe(false)
+  expect(action('wash').permission).toBe('engineering:screen-resource:wash')
+   expect(action('plateScrap').permission).toBe('engineering:resource:maintain')
   expect(action('stretch').visible({row:{...frame,plateId:41}})).toBe(false);w.unmount()
  })
  it('详情优先当前版，失败保留框体且可重试；切换网框忽略旧网版响应',async()=>{
@@ -164,7 +167,7 @@ describe('网框与绷网维护入口（制版在网框行，检验/洗版在菲
   w.unmount()
  })
  it('多底片按片分组、默认全选，逐行取消只提交勾选行，覆盖行取并集',async()=>{
-  filmApi.copies.mockResolvedValueOnce({data:{records:[
+  api.screenFilmCopies.mockResolvedValueOnce({data:{records:[
    {copyId:5,copyNo:'FC-1',status:'AVAILABLE',size:'300 × 200 mm',filmId:1,filmNo:'FL-1',filmVersionId:11,filmVersionNo:1,covers:[{styleId:11,styleNo:'ST-11',name:'正面',colorNo:'RED'},{styleId:12,styleNo:'ST-12',name:'背面',colorNo:'BLUE'}]},
    {copyId:6,copyNo:'FC-2',status:'AVAILABLE',size:'300 × 200 mm',filmId:1,filmNo:'FL-1',filmVersionId:11,filmVersionNo:1,covers:[{styleId:13,styleNo:'ST-13',name:'烫金',colorNo:'GOLD'}]},
   ]}})
@@ -189,7 +192,7 @@ describe('网框与绷网维护入口（制版在网框行，检验/洗版在菲
   w.unmount()
  })
  it('整张底片色版全部取消时不写入来源，只保留实际勾选片',async()=>{
-  filmApi.copies.mockResolvedValueOnce({data:{records:[
+  api.screenFilmCopies.mockResolvedValueOnce({data:{records:[
    {copyId:5,copyNo:'FC-1',status:'AVAILABLE',filmId:1,filmNo:'FL-1',filmVersionNo:1,covers:[{styleId:11,styleNo:'ST-11'}]},
    {copyId:6,copyNo:'FC-2',status:'AVAILABLE',filmId:1,filmNo:'FL-1',filmVersionNo:1,covers:[{styleId:12,styleNo:'ST-12'}]},
   ]}})
@@ -203,7 +206,7 @@ describe('网框与绷网维护入口（制版在网框行，检验/洗版在菲
   w.unmount()
  })
  it('底片尺寸/版式不一致时醒目提醒但允许继续提交',async()=>{
-  filmApi.copies.mockResolvedValueOnce({data:{records:[
+  api.screenFilmCopies.mockResolvedValueOnce({data:{records:[
    {copyId:5,copyNo:'FC-1',status:'AVAILABLE',size:'300 × 200 mm',impositionId:1,impositionNo:'IM-1',covers:[{styleId:11,styleNo:'ST-11'}]},
    {copyId:6,copyNo:'FC-2',status:'AVAILABLE',size:'400 × 300 mm',impositionId:2,impositionNo:'IM-2',covers:[{styleId:12,styleNo:'ST-12'}]},
   ]}})
@@ -219,16 +222,50 @@ describe('网框与绷网维护入口（制版在网框行，检验/洗版在菲
   expect(JSON.parse(api.createPrintPlate.mock.calls[0][0].sourcesJson)).toHaveLength(2)
   w.unmount()
  })
- it('只列可用/剩余可用底片，待回片不进入候选',async()=>{
-  filmApi.copies.mockResolvedValueOnce({data:{records:[
+ it('使用专用分页接口，返回可用及剩余可用底片',async()=>{
+  api.screenFilmCopies.mockResolvedValueOnce({data:{records:[
    {copyId:5,copyNo:'FC-1',status:'AVAILABLE',covers:[{styleId:11,styleNo:'ST-11'}]},
-   {copyId:6,copyNo:'FC-2',status:'PENDING',covers:[{styleId:12,styleNo:'ST-12'}]},
    {copyId:7,copyNo:'FC-3',status:'REMAINING',covers:[{styleId:13,styleNo:'ST-13'}]},
   ]}})
   api.getPrintFrame.mockResolvedValueOnce({data:{...frame,stretchId:7,stretches:[{stretchId:7,mesh:300,tensionNcm:20,qualified:true}]}})
   const w=render();await flushPromises();const s=(w.vm as any).$.setupState
   await s.openMake({...frame,currentStretch:{stretchId:7,qualified:true}});await flushPromises()
-  expect(s.makeCopies.map((copy:any)=>copy.copyId)).toEqual([5,7])
+  expect(api.screenFilmCopies).toHaveBeenCalledWith({keyword:undefined,pageNum:1,pageSize:20})
+   expect(s.makeCopies.map((copy:any)=>copy.copyId)).toEqual([5,7])
   w.unmount()
  })
+ it('分页选择新增底片保留原片手工勾选，取消整片清理其行选择',async()=>{
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
+  await s.openMake({...frame,currentStretch:{stretchId:7,qualified:true}})
+  s.makeSelections[5]=[11]
+  const existing=s.makeSelectedCopies[0], next={copyId:126,copyNo:'CP126',covers:[{styleId:26}]}
+  s.updateMakeCopies([existing,next]);expect(s.makeSelections[5]).toEqual([11]);expect(s.makeSelections[126]).toEqual([26])
+  s.updateMakeCopies([next]);expect(s.makeSelections[5]).toBeUndefined();expect(s.makeCopyIds).toEqual([126]);w.unmount()
+ })
+ it('当前网版已被替换时不打开处置表单',async()=>{
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
+  api.getPrintFrame.mockResolvedValueOnce({data:{...frame,plateId:99}})
+  await s.operateCurrentPlate({...frame,plateId:41},'wash')
+  expect(api.printPlateImpact).not.toHaveBeenCalled();expect(api.washPrintPlate).not.toHaveBeenCalled();expect(messages.error).toHaveBeenCalledWith(expect.stringContaining('已变化'));w.unmount()
+ })
+
+ it('从网框操作先读取当前网版，用最新revision打开检验',async()=>{
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
+  const inspect=vi.fn();s.plateOperations={openInspect:inspect}
+  api.getPrintFrame.mockResolvedValueOnce({data:{...frame,plateId:41}})
+  api.getPrintPlate.mockResolvedValueOnce({data:{plateId:41,frameId:5,revision:9,status:ScreenPlateStatusEnum.PENDING.value}})
+  await s.operateCurrentPlate({...frame,plateId:41},'inspect')
+  expect(inspect).toHaveBeenCalledWith(expect.objectContaining({plateId:41,revision:9}));w.unmount()
+ })
+
+ it('带入菲林无可用片时回退其他可用底片，不把候选误报为空',async()=>{
+  routing.current.query={filmNo:'EMPTY-FILM'}
+  api.screenFilmCopies.mockResolvedValueOnce({data:{records:[],total:0}}).mockResolvedValueOnce({data:{records:[{copyId:126,copyNo:'CP126',covers:[{styleId:26}]}],total:1}})
+  const w=render();await flushPromises();const s=(w.vm as any).$.setupState
+  await s.openMake({...frame,currentStretch:{stretchId:7,qualified:true}})
+  expect(api.screenFilmCopies).toHaveBeenNthCalledWith(1,{keyword:'EMPTY-FILM',pageNum:1,pageSize:20})
+  expect(api.screenFilmCopies).toHaveBeenNthCalledWith(2,{pageNum:1,pageSize:20})
+  expect(s.makeCopyIds).toEqual([126]);expect(s.makeError).toBe('');w.unmount()
+ })
+
 })

@@ -54,7 +54,7 @@ class ScreenLifecycleTest {
         var jdbc = new JdbcTemplate(source);
         var repo = new ScreenRepository(jdbc);
         var json = new ObjectMapper();
-        var mvc = MockMvcBuilders.standaloneSetup(new ScreenController(new ScreenService(repo,json),new ScreenView(repo),repo),
+        var mvc = MockMvcBuilders.standaloneSetup(new ScreenController(new ScreenService(repo,json),new ScreenView(repo),repo,org.mockito.Mockito.mock(ScreenPlateQuery.class),org.mockito.Mockito.mock(com.jjx.engineering.printing.film.FilmService.class),org.mockito.Mockito.mock(com.jjx.engineering.printing.film.FilmStyleProductQuery.class)),
                 new EngineeringResourceController(new EngineeringResourceService(jdbc))).build();
         var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
         tx.executeWithoutResult(transaction -> {

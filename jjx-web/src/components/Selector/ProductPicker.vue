@@ -20,6 +20,9 @@
       :label="getOptionLabel(item)"
       :value="item.productId"
     />
+    <template v-if="pageMethod" #footer>
+      <el-pagination size="small" :current-page="currentPage" :page-size="20" :total="total" layout="total, prev, next" @current-change="loadPage" />
+    </template>
   </el-select>
 </template>
 
@@ -59,6 +62,8 @@ interface Props {
   /** DEV-1121：专属客户过滤（可选，不传时全库搜索，行为不变） */
   customerId?: number
   /** 可选场景搜索器；未指定时保留已发布产品的通用搜索。 */
+  resolveMethod?: (id: number) => Promise<{ code: number; data?: ProductOption | null }>
+  pageMethod?: (keyword: string, pageNum: number, pageSize: number) => Promise<{ data?: { records: ProductOption[]; total: number } | null }>
   searchMethod?: (keyword: string, customerId?: number) => Promise<{ code: number; data?: ProductOption[] | null }>
 }
 
@@ -87,6 +92,28 @@ let debounceTimer: ReturnType<typeof setTimeout> | null = null
 let preloaded = false
 let defaultOptions: ProductOption[] = []
 let generation = 0
+const currentPage = ref(1), total = ref(0)
+let currentKeyword = ''
+async function loadPage(page = 1, keyword = currentKeyword) {
+  if (!props.pageMethod) return
+  const current = ++generation
+  currentPage.value = page; currentKeyword = keyword; loading.value = true
+  try {
+    const res = await props.pageMethod(keyword, page, 20)
+    if (current !== generation) return
+    if (!res.data || !Array.isArray(res.data.records)) throw new Error('搜索产品失败')
+    const selected = typeof props.modelValue === 'object' ? props.modelValue : options.value.find(item => item.productId === props.modelValue)
+    options.value = res.data.records
+    if (selected && !options.value.some(item => item.productId === selected.productId)) options.value = [selected, ...options.value]
+    total.value = res.data.total
+  } catch {
+    if (current === generation) {
+      const selectedId = typeof props.modelValue === 'object' ? props.modelValue?.productId : props.modelValue
+      options.value = options.value.filter(item => item.productId === Number(selectedId))
+      total.value = 0; ElMessage.error('搜索产品失败，请重试')
+    }
+  } finally { if (current === generation) loading.value = false }
+}
 
 const selectedValue = computed({
   get: () => {
@@ -146,6 +173,7 @@ async function preloadAll() {
 
 /** 聚焦时确保有数据；加载失败后可再次聚焦重试。 */
 function ensureLoaded() {
+  if (props.pageMethod) { void loadPage(); return }
   if (options.value.length === 0) void preloadAll()
 }
 
@@ -153,6 +181,10 @@ const handleRemoteSearch = (query: string) => {
   const current = ++generation
   if (debounceTimer) clearTimeout(debounceTimer)
   loading.value = false
+  if (props.pageMethod) {
+    debounceTimer = setTimeout(() => { void loadPage(1, query.trim()) }, props.debounceDelay)
+    return
+  }
   if (!query || query.length < props.minKeywordLength) {
     if (props.preload) void preloadAll()
     else options.value = []
@@ -177,6 +209,7 @@ const handleClear = () => {
   options.value = []
   defaultOptions = []
   preloaded = false
+  currentKeyword = ''; currentPage.value = 1; total.value = 0
   loading.value = false
   emit('update:modelValue', null)
   emit('clear')
@@ -191,13 +224,18 @@ watch(
   () => props.modelValue,
   (val) => {
     if (!val) return
+    if (typeof val === 'object') {
+      if (!options.value.some(item => item.productId === val.productId)) options.value = [val, ...options.value]
+      return
+    }
     const currentId = typeof val === 'object' ? (val as ProductOption).productId : val
     if (!currentId) return
     if (options.value.some((o) => o.productId === currentId)) return
+    if (props.pageMethod && !props.resolveMethod) return
 
     loading.value = true
-    productApi
-      .info(Number(currentId))
+    const resolveProduct = props.resolveMethod || productApi.info
+    resolveProduct(Number(currentId))
       .then((res: any) => {
         if (res.code === 200 && res.data) {
           const target = res.data as ProductOption
@@ -216,7 +254,7 @@ watch(
 
 // 客户或搜索来源切换时清空缓存，旧响应不得串入新场景。
 watch(
-  () => [props.customerId, props.searchMethod],
+  () => [props.customerId, props.searchMethod, props.pageMethod],
   () => {
     generation++
     if (debounceTimer) clearTimeout(debounceTimer)

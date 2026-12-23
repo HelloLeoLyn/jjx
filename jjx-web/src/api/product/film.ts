@@ -94,6 +94,9 @@ export interface FilmImpositionRow {
 
 /** 实体网版行（GET /engineering/printing/plates）：来源身份在 sources_json，新模型 version_id 为空。 */
 export interface FilmPlateRow {
+  sourceProducts?: { productId: number; productCode: string; productName: string }[]
+  sharedProducts?: { productId: number; productCode: string; productName: string }[]
+  sharedStyles?: FilmStyleIdentity[]
   plateId: number
   plateNo: string
   frameId: number

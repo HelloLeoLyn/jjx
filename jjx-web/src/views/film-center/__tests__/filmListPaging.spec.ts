@@ -21,7 +21,7 @@ function copy(id = 1) { return { copyId: id, copyNo: `CP${id}`, status: 'AVAILAB
 function plate(id = 1) { return { plateId: id, plateNo: `PL${id}`, frameId: 1, status: 'RELEASED', revision: 0, sourcesJson: JSON.stringify([{ copyId: 1, copyNo: 'CP1', styles: [{ styleId: 11, styleNo: 'ST11', productId: 2 }] }]) } }
 function state(w: any) { return w.vm.$.setupState }
 function mountPage(kind: 'copies' | 'plates') { nav.route.path = `/film-center/${kind}`; const w = mount(kind === 'copies' ? Copies : Plates, { global }); wrappers.push(w); return w }
-async function click(w: any, label: string) { await w.findAll('button').find((b:any) => b.text() === label)!.trigger('click'); await flushPromises() }
+async function click(w: any, label: string) { await w.findAll('button').filter((b:any) => b.text() === label).at(-1)!.trigger('click'); await flushPromises() }
 beforeEach(() => {
  vi.clearAllMocks(); nav.route.query = {}; filmCenterStore.ui.focusProductId = '2'; filmCenterStore.ui.pendingIssueStyleId = ''
  nav.replace.mockImplementation(async (target:any) => { nav.route.query = target.query })
@@ -40,7 +40,7 @@ describe.each(['copies', 'plates'] as const)('%s默认产品和后端分页', ki
  it('菜单进入忽略共享产品，显示全量总数，翻页及修改页大小提交服务器', async () => {
   const w = mountPage(kind); await flushPromises(); const s = state(w)
   expect(product(s)).toBe(''); expect(request()).toHaveBeenLastCalledWith(expect.objectContaining({ productId: undefined, pageNum: 1, pageSize: 20 }))
-  expect(w.text()).toContain('235'); expect(w.findComponent({ name: 'ElPagination' }).props('total')).toBe(235)
+  expect(w.text()).toContain('235'); expect(w.findAllComponents({ name: 'ElPagination' }).find(component => component.props('total') === 235)!.props('total')).toBe(235)
   await click(w, '翻页'); expect(request()).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 2, pageSize: 20 }))
   await click(w, '每页50'); expect(request()).toHaveBeenLastCalledWith(expect.objectContaining({ pageNum: 1, pageSize: 50 }))
  })

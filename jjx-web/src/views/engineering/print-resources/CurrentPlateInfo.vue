@@ -38,6 +38,9 @@
         <el-table-column prop="operateTime" label="时间" width="165" />
       </el-table>
     </template>
+    <div v-if="plate.sharedStyles?.length" class="muted">
+      共版关联：<span v-for="(style, index) in plate.sharedStyles" :key="style.styleId">{{ index ? ' / ' : '' }}{{ style.productCode || `#${style.productId}` }} · {{ style.styleNo }}</span>
+    </div>
   </div>
 </template>
 

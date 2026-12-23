@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnabledIfEnvironmentVariable(named = "JJX_FILM_LIFECYCLE_MYSQL_TEST", matches = "1")
 class FilmCenterPlateListMysqlTest {
     JdbcTemplate db;
-    ScreenRepository repo;
+    ScreenPlateQuery repo;
 
     @BeforeEach
     void setup() throws Exception {
@@ -48,7 +48,9 @@ class FilmCenterPlateListMysqlTest {
                 + "(4,'PL-4',7,3,'居中','RELEASED',?,'李四','2026-12-08 12:00:00',NULL,0,1,99),"
                 + "(5,'PL-5',7,3,'居中','RELEASED',?,NULL,NULL,NULL,0,1,NULL)",
                 film77, film77, film88, film88, legacy);
-        repo = new ScreenRepository(db);
+        db.execute("CREATE TEMPORARY TABLE style(style_id BIGINT PRIMARY KEY,style_no VARCHAR(80),name VARCHAR(80),product_id BIGINT,co_plate_group_id BIGINT,KEY(product_id),KEY(co_plate_group_id)) ENGINE=InnoDB");
+        db.execute("CREATE TEMPORARY TABLE product(product_id BIGINT PRIMARY KEY,product_code VARCHAR(80),product_name VARCHAR(80)) ENGINE=InnoDB");
+        repo = new ScreenPlateQuery(db,new com.jjx.engineering.printing.film.FilmStyleCoPlateQuery(db));
     }
 
     @Test
@@ -102,6 +104,22 @@ class FilmCenterPlateListMysqlTest {
         db.update("INSERT INTO engineering_screen_plate(plate_id,plate_no,frame_id,status,sources_json,v2_registered,revision) VALUES(2000,'PL-TEXT',7,'RELEASED',?,1,0)",
             "[{\"model\":\"FILM\",\"copyId\":77,\"productId\":\"1\",\"styles\":[]}]");
         assertEquals(231, repo.listPlates(null, null, 1L, 1, 20).get("total"));
+    }
+
+    @Test void filtersSharedProductsBeforePagingAndKeepsOriginalSources() {
+        db.update("INSERT INTO style VALUES(11,'ST11','原色版',1,9),(12,'ST12','共版',2,9),(13,'ST13','无关联',3,NULL)");
+        db.update("INSERT INTO product VALUES(1,'P1','产品一'),(2,'P2','产品二'),(3,'P3','产品三')");
+        var page = repo.listPlates(null,null,2L,1,1);
+        assertEquals(3,page.get("total"));
+        var row = ((List<Map<String,Object>>)page.get("records")).getFirst();
+        assertEquals(1,((List<?>)row.get("sharedStyles")).size());
+        String original = row.get("sourcesJson").toString();
+        assertFalse(original.contains("P2"));
+        assertEquals(0,repo.listPlates(null,null,3L,1,20).get("total"));
+        db.update("UPDATE style SET co_plate_group_id=NULL WHERE style_id=12");
+        // 动态解除共版立即收窄筛选，原始来源仍保留。
+        assertEquals(1,repo.listPlates(null,null,2L,1,20).get("total"));
+        assertEquals(original,db.queryForObject("SELECT sources_json FROM engineering_screen_plate WHERE plate_id=?",String.class,row.get("plateId")));
     }
 
     @AfterEach void closeConnection() throws Exception {

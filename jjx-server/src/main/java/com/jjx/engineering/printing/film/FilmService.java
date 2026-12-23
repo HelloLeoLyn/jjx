@@ -570,9 +570,15 @@ public class FilmService {
     @Transactional(readOnly = true)
     public Map<String, Object> copies(String keyword, String status, Long filmId, Long impositionId,
                                       Long productId, Integer pageNum, Integer pageSize) {
+        return copies(keyword, status, filmId, impositionId, productId, pageNum, pageSize, false);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> copies(String keyword, String status, Long filmId, Long impositionId,
+                                      Long productId, Integer pageNum, Integer pageSize, boolean usableOnly) {
         int page = pageNum == null || pageNum < 1 ? 1 : Math.min(pageNum, 1000000);
         int size = pageSize == null || pageSize < 1 ? 20 : Math.min(pageSize, 100);
-        var filter = query.copyListFilter(keyword, status, filmId, impositionId, productId);
+        var filter = query.copyListFilter(keyword, status, filmId, impositionId, productId, usableOnly);
         List<Map<String, Object>> rows = query.copies(filter, size, (page - 1) * size);
         List<Long> ids = new ArrayList<>();
         for (Map<String, Object> row : rows) ids.add(((Number) row.get("copyId")).longValue());

@@ -89,6 +89,12 @@ export const engineeringResourceApi = {
     request.put(`${base}/${type}/${id}/products`, { productIds, purpose }),
   maintenance: (type: string, id: number) => request.get(`${base}/${type}/${id}/maintenance`),
 
+  screenProducts: (keyword = '', pageNum = 1, pageSize = 20) =>
+    request.get<R<{ records: { productId: number; productCode: string; productName: string; machineModel?: string }[]; total: number }>>('/engineering/printing/screen-products', { params: { keyword, pageNum, pageSize } }),
+  screenProduct: (id: number) => request.get<R<{ productId: number; productCode: string; productName: string }>>(`/engineering/printing/screen-products/${id}`),
+  screenFilmCopies: (params: { keyword?: string; pageNum?: number; pageSize?: number }) =>
+    request.get('/engineering/printing/screen-film-copies', { params }),
+
   // ===== P04 网框/网版（dev-20261125-013）=====
   listPrintFrames: (params: {
     keyword?: string

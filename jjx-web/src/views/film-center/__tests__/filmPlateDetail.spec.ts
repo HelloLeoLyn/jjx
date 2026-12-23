@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ElMessageBox } from 'element-plus'
 import Plates from '../plates/index.vue'
+import Operations from '@/components/printing/ScreenPlateOperations.vue'
 
 const push = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', () => ({
@@ -91,6 +92,9 @@ const plateSources = [
 
 function plateRow(overrides: Record<string, unknown> = {}) {
   return {
+    sourceProducts: [{productId:1,productCode:'P-001',productName:'抽屉盒'}],
+    sharedProducts: [{productId:2,productCode:'P-002',productName:'共版产品'}],
+    sharedStyles: [{styleId:22,styleNo:'ST-22',productId:2,productCode:'P-002',productName:'共版产品'}],
     plateId: 9,
     plateNo: 'PL-2612-0001',
     frameId: 7,
@@ -165,6 +169,7 @@ describe('网版页接真实后端', () => {
     const text = wrapper.text()
     expect(text).toContain('PL-2612-0001')
     expect(text).toContain('ST-11')
+    expect(text).toContain('P-002')
     expect(text).toContain('FC-2612-0001')
     expect(text).toContain('FC-2612-0002')
     expect(text).toContain('已放行')
@@ -184,16 +189,16 @@ describe('网版页接真实后端', () => {
     expect(wrapper.text()).toContain('网框与绷网')
     expect(state.activeTab).toBe('plates')
     state.activeTab = 'plates'
+    state.openFrameOperations({...plateRow(),frameNo:'F-7'}); expect(state.activeTab).toBe('frame')
+    expect(state.focusFrameNo).toBe('F-7')
     wrapper.unmount()
   })
 
   it('洗版只提交状态动作，不动来源与放行时间', async () => {
     vi.spyOn(ElMessageBox, 'prompt').mockResolvedValue({ value: '换版洗版' } as any)
-    const wrapper = mount(Plates, { global })
-    await flushPromises()
+    const wrapper = mount(Operations, { global })
     const state = stateOf(wrapper)
-
-    await state.changePlate(state.filtered[0], 'wash')
+    await state.changePlate(plateRow(), 'wash')
     await flushPromises()
 
     expect(api.washPlate).toHaveBeenCalledTimes(1)
@@ -227,12 +232,8 @@ describe('网版页接真实后端', () => {
   })
 
   it('待检验网版可放行或判不合格，检验记录必填并带版本号', async () => {
-    const wrapper = mount(Plates, { global })
-    await flushPromises()
+    const wrapper = mount(Operations, { global })
     const state = stateOf(wrapper)
-
-    expect(state.canInspect('PENDING')).toBe(true)
-    expect(state.canInspect('RELEASED')).toBe(false)
     state.openInspect({ plateId: 9, plateNo: 'PL-9', status: 'PENDING', revision: 2 })
     await state.submitInspect()
     expect(api.releasePlate).not.toHaveBeenCalled()

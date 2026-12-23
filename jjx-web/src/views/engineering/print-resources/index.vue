@@ -38,7 +38,7 @@
         </el-form-item>
       </el-form>
       <div class="tip">
-        一行一个网框，展示框上当前网版；制版（从底片晒版）在本页网框行办理，检验放行、洗版/报废在「菲林中心 → 网版」办理。
+        一行一个网框，展示框上当前网版；制版、检验放行、洗版和网版报废统一在本页网框行办理。
         框体正常不代表网版已放行；按样式找可用网版请到「工艺路线」印刷工序选择。
       </div>
       <el-alert v-if="carriedFilmNo" :title="`当前菲林档案：${carriedFilmNo}；点网框行「制版」会优先预选该档案的可用底片`" type="info" :closable="false" style="margin-top:12px" />
@@ -229,6 +229,7 @@
       </template>
     </el-dialog>
 
+    <ScreenPlateOperations ref="plateOperations" @changed="afterPlateChanged" />
     <el-dialog v-model="makeVisible" title="制版（从底片晒版）" width="1060px" class="make-dialog" append-to-body destroy-on-close :close-on-click-modal="!makeSubmitting">
       <div v-loading="makeLoading" class="make-body">
         <el-alert v-if="makeError" :title="makeError" type="error" :closable="false" />
@@ -239,19 +240,7 @@
         </el-descriptions>
         <el-form label-width="96px" class="make-form">
           <el-form-item label="可用底片" required>
-            <el-select
-              v-model="makeCopyIds"
-              multiple
-              filterable
-              collapse-tags
-              collapse-tags-tooltip
-              style="width: 100%"
-              placeholder="选择一张或多张可用底片"
-              aria-label="可用底片"
-              @change="syncMakeSelections"
-            >
-              <el-option v-for="copy in makeCopies" :key="copy.copyId" :value="copy.copyId" :label="makeCopyLabel(copy)" />
-            </el-select>
+            <FilmCopySelector :model-value="makeSelectedCopies" mode="copies" collapse-tags :film-no="carriedFilmNo" :search-method="engineeringResourceApi.screenFilmCopies" :disabled="makeSubmitting" @update:model-value="updateMakeCopies" @loading="makeCopyLoading = $event" />
             <p class="muted make-hint">只列「可用 / 剩余可用」状态的底片；可多选，下面按底片分组列出各自的覆盖色版。</p>
           </el-form-item>
           <el-form-item label="覆盖色版" required>
@@ -301,7 +290,7 @@
           <span class="muted">已选 {{ makeGroups.length }} 张底片 · {{ makeSelectedRowCount }} 行色版</span>
           <div>
             <el-button :disabled="makeSubmitting" @click="makeVisible = false">取消</el-button>
-            <el-button type="primary" :loading="makeSubmitting" :disabled="!makeCopyIds.length || !makeStyleIds.length" @click="submitMake">提交制版</el-button>
+            <el-button type="primary" :loading="makeSubmitting" :disabled="makeLoading || makeCopyLoading || !makeCopyIds.length || !makeStyleIds.length" @click="submitMake">提交制版</el-button>
           </div>
         </div>
       </template>
@@ -318,10 +307,10 @@ import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Refresh } from '@element-plus/icons-vue'
 import { ScreenFrameStatusEnum, ScreenPlateStatusEnum } from '@/enums/engineering/resource'
-import { FilmCopyStatusEnum as copyStatusEnum } from '@/enums/product/film'
 import { engineeringResourceApi } from '@/api/engineering/resource'
 import StorageLocationSelect from '@/components/StorageLocationSelect.vue'
-import { filmModelApi } from '@/api/product/film'
+import FilmCopySelector from '@/components/printing/FilmCopySelector.vue'
+import ScreenPlateOperations from '@/components/printing/ScreenPlateOperations.vue'
 import CurrentPlateInfo from './CurrentPlateInfo.vue'
 import ScreenPlateDetail from '@/components/printing/ScreenPlateDetail.vue'
 import { useCurrentPlates } from './useCurrentPlates'
@@ -329,23 +318,51 @@ import TableActionColumn from '@/components/common-ui/TableActionColumn/index.vu
 import type { TableAction } from '@/components/common-ui/TableActionColumn/types'
 
 defineOptions({ name: 'PrintResources' })
+const props = defineProps<{ focusFrameNo?: string }>()
+const emit = defineEmits<{ changed: [] }>()
+const plateOperations = ref<InstanceType<typeof ScreenPlateOperations>>()
+let operationGeneration = 0
+onBeforeUnmount(() => { operationGeneration++ })
+async function afterPlateChanged() { await load(); if (detailVisible.value && detailTarget.value) await openDetail(detailTarget.value); emit('changed') }
+async function operateCurrentPlate(row: any, action: 'inspect' | 'wash' | 'scrap') {
+  const generation = ++operationGeneration
+  try {
+    const frame: any = (await engineeringResourceApi.getPrintFrame(row.frameId)).data
+    if (generation !== operationGeneration) return
+    if (!frame?.plateId || Number(frame.plateId) !== Number(row.plateId)) throw new Error('当前网版已变化，请刷新后重新操作')
+    const plate: any = (await engineeringResourceApi.getPrintPlate(frame.plateId)).data
+    if (generation !== operationGeneration) return
+    if (Number(plate?.plateId) !== Number(row.plateId) || Number(plate?.frameId) !== Number(row.frameId)) throw new Error('当前网版身份不匹配，请刷新')
+    const allowed = action === 'inspect' ? [ScreenPlateStatusEnum.PENDING.value, ScreenPlateStatusEnum.FAILED.value] : [ScreenPlateStatusEnum.PENDING.value, ScreenPlateStatusEnum.FAILED.value, ScreenPlateStatusEnum.RELEASED.value]
+    if (!allowed.includes(plate.status)) throw new Error('网版状态已变化，请刷新后重新操作')
+    if (action === 'inspect') plateOperations.value?.openInspect(plate)
+    else await plateOperations.value?.changePlate(plate, action)
+  } catch (error: any) { if (generation === operationGeneration) { ElMessage.error(error?.message || '网版读取失败'); await load() } }
+}
 const route = useRoute()
 const carriedFilmNo = computed(() => typeof route.query.filmNo === 'string' ? route.query.filmNo : undefined)
 const frameActions: TableAction<any>[] = [
   { key: 'make', label: '制版', type: 'primary', permission: 'engineering:screen-resource:make', order: -1,
+    visible: ({ row }) => !row.plateId,
     disabled: ({ row }) => Boolean(makeBlockReason(row)),
     disabledReason: ({ row }) => makeBlockReason(row) },
+  { key: 'inspect', label: '检验放行', type: 'primary', permission: 'engineering:screen-resource:release', visible: ({ row }) => Boolean(row.plateId) && [ScreenPlateStatusEnum.PENDING.value, ScreenPlateStatusEnum.FAILED.value].includes(row.currentPlate?.status) },
+  { key: 'wash', label: '洗版', type: 'primary', permission: 'engineering:screen-resource:wash', visible: ({ row }) => Boolean(row.plateId) },
+  { key: 'plateScrap', label: '网版报废', type: 'danger', permission: 'engineering:resource:maintain', visible: ({ row }) => Boolean(row.plateId) },
   { key: 'stretch', label: '绷网', type: 'primary', permission: 'engineering:resource:maintain', visible: ({ row }) => !row.plateId && row.status === ScreenFrameStatusEnum.READY.value },
   { key: 'remark', label: '编辑备注', type: 'primary', permission: 'engineering:resource:edit' },
   { key: 'maintain', label: '送修', type: 'info', permission: 'engineering:resource:maintain', visible: ({ row }) => !row.plateId && row.status === ScreenFrameStatusEnum.READY.value },
   { key: 'resume', label: '恢复使用', type: 'info', permission: 'engineering:resource:maintain', visible: ({ row }) => row.status === ScreenFrameStatusEnum.MAINTENANCE.value },
-  { key: 'scrap', label: '报废', type: 'info', permission: 'engineering:resource:maintain', visible: ({ row }) => !row.plateId && row.status !== ScreenFrameStatusEnum.SCRAPPED.value },
+  { key: 'scrap', label: '网框报废', type: 'info', permission: 'engineering:resource:maintain', visible: ({ row }) => !row.plateId && row.status !== ScreenFrameStatusEnum.SCRAPPED.value },
 ]
 
 function handleFrameAction(key: string, row: any) {
   switch (key) {
     case 'remark': return openRemark(row)
     case 'make': return openMake(row)
+    case 'inspect': return operateCurrentPlate(row, 'inspect')
+    case 'wash': return operateCurrentPlate(row, 'wash')
+    case 'plateScrap': return operateCurrentPlate(row, 'scrap')
     case 'stretch': return openStretch(row)
     case 'maintain':
     case 'resume':
@@ -359,7 +376,7 @@ const statusOptions = [
   ScreenFrameStatusEnum.SCRAPPED,
 ]
 
-const query = reactive({ keyword: '', status: '',plateStatus:'',emptyOnly:false })
+const query = reactive({ keyword: props.focusFrameNo || '', status: '',plateStatus:'',emptyOnly:false })
 const rows = ref<any[]>([])
 const page = reactive({ pageNum: 1, pageSize: 20, total: 0 })
 const loading = ref(false)
@@ -378,6 +395,7 @@ async function openNotifiedPlate(value:unknown) {
   finally {if(generation===noticeGeneration) noticeLoading.value=false}
 }
 watch(()=>route.query.plateId,value=>{if(value) void openNotifiedPlate(value);else noticeGeneration++},{immediate:true})
+watch(() => props.focusFrameNo, value => { if (value) { query.keyword = value; query.status = ''; query.plateStatus = ''; query.emptyOnly = false; void load(1) } })
 const listError=ref('')
 const currentPlates = useCurrentPlates()
 let listGeneration = 0
@@ -598,10 +616,10 @@ async function submitStretch() {
 }
 
 async function maintain(row: any, action: string) {
-  const label = action === 'maintain' ? '送修' : action === 'resume' ? '恢复使用' : '报废'
+  const label = action === 'maintain' ? '送修' : action === 'resume' ? '恢复使用' : '网框报废'
   let reason = ''
   try {
-    const { value } = await ElMessageBox.prompt('请填写' + label + '原因', label, {
+    const { value } = await ElMessageBox.prompt(`网框 ${row.frameNo}：请填写${label}原因`, label, {
       inputPlaceholder: '原因（必填）',
       inputValidator: (v: string) => (v && v.trim() ? true : '原因不能为空'),
     })
@@ -629,7 +647,10 @@ async function maintain(row: any, action: string) {
 }
 
 /* ---------- 制版（dev-20261209-016 → dev-20261209-021）：网框行发起，复用现有晒版接口 ---------- */
+let makeGeneration = 0
 const makeVisible = ref(false)
+watch(makeVisible, visible => { if (!visible) makeGeneration++ })
+onBeforeUnmount(() => { makeGeneration++ })
 const makeLoading = ref(false)
 const makeSubmitting = ref(false)
 const makeError = ref('')
@@ -641,7 +662,7 @@ const makeCopyIds = ref<number[]>([])
 const makeSelections = ref<Record<number, number[]>>({})
 const makePosition = ref('')
 const makePlateNo = ref('')
-const USABLE_COPY_STATUSES: readonly string[] = [copyStatusEnum.AVAILABLE.value, copyStatusEnum.REMAINING.value]
+const makeCopyLoading = ref(false)
 const makeStretch = computed(() => {
   const frame = makeFrame.value
   if (!frame) return makeTarget.value?.currentStretch || null
@@ -728,13 +749,10 @@ function makeBlockReason(row: any): string {
   return ''
 }
 
-function makeCopyLabel(copy: any): string {
-  const products = Array.from(new Set(makeCoversOf(copy)
-    .map((cover: any) => cover.productCode || cover.productName)
-    .filter(Boolean))).join(' / ')
-  const source = copy.impositionNo ? `拼版 ${copy.impositionNo}` : copy.filmVersionNo ? `V${copy.filmVersionNo}` : '历史片'
-  const size = makeSizeText(copy)
-  return `${copy.copyNo}${size ? ` · ${size}` : ''} · ${products || '—'} · ${source}`
+function updateMakeCopies(copies: any[]) {
+  makeCopies.value = copies
+  makeCopyIds.value = copies.map(copy => Number(copy.copyId))
+  syncMakeSelections()
 }
 
 /** 底片增删时同步覆盖行：新选底片默认全选，移除底片丢弃其勾选，已勾选底片保留人工取消结果。 */
@@ -761,6 +779,7 @@ async function openMake(row: any) {
     ElMessage.warning(reason)
     return
   }
+  const generation = ++makeGeneration
   makeTarget.value = row
   makeVisible.value = true
   makeLoading.value = true
@@ -772,13 +791,17 @@ async function openMake(row: any) {
   makePosition.value = ''
   makePlateNo.value = ''
   try {
-    const [frameResult, copyResult]: any[] = await Promise.all([
+    const [frameResult, initialCopies]: any[] = await Promise.all([
       engineeringResourceApi.getPrintFrame(row.frameId),
-      filmModelApi.copies({ pageNum: 1, pageSize: 100 }),
+      engineeringResourceApi.screenFilmCopies({ keyword: carriedFilmNo.value, pageNum: 1, pageSize: 20 }),
     ])
+    if (generation !== makeGeneration) return
     makeFrame.value = frameResult?.data || null
+    const copyResult = carriedFilmNo.value && !initialCopies?.data?.records?.length
+      ? await engineeringResourceApi.screenFilmCopies({ pageNum: 1, pageSize: 20 }) : initialCopies
+    if (generation !== makeGeneration) return
     const records = copyResult?.data?.records || []
-    makeCopies.value = records.filter((copy: any) => USABLE_COPY_STATUSES.includes(copy.status))
+    makeCopies.value = records
     const carried = String(carriedFilmNo.value || '')
     const preferred = carried ? makeCopies.value.find((copy) => String(copy.filmNo || '') === carried) : null
     const initial = preferred || makeCopies.value[0]
@@ -786,14 +809,15 @@ async function openMake(row: any) {
     syncMakeSelections()
     if (!makeCopies.value.length) makeError.value = '暂无可用底片；请先在底片页出片并确认回片'
   } catch (error: any) {
+    if (generation !== makeGeneration) return
     makeError.value = error?.message || '制版数据加载失败'
   } finally {
-    makeLoading.value = false
+    if (generation === makeGeneration) makeLoading.value = false
   }
 }
 
 async function submitMake() {
-  if (makeSubmitting.value) return
+  if (makeSubmitting.value || makeCopyLoading.value || makeLoading.value) return
   const frame = makeFrame.value
   if (!frame) {
     ElMessage.warning('制版数据尚未加载完成')

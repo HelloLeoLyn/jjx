@@ -10,22 +10,24 @@
             <el-option v-for="item in plateStatusEnum.items" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
           <el-input v-model="keyword" clearable placeholder="网版号 / 来源底片" style="width: 220px" @keyup.enter="searchPlates" @clear="searchPlates" />
-          <el-select v-model="selectedProductId" clearable filterable placeholder="全部产品" style="width: 220px" @change="searchPlates">
-            <el-option v-for="product in products" :key="product.productId" :label="`${product.productCode} ${product.productName}`" :value="product.productId" />
-          </el-select>
+          <ProductPicker :model-value="selectedProductOption" value-type="productId" @update:model-value="selectedProductId = $event" :page-method="engineeringResourceApi.screenProducts" :resolve-method="engineeringResourceApi.screenProduct" placeholder="搜索产品 / 机种" style="width:220px" @change="searchPlates" />
           <el-button type="primary" @click="searchPlates">查询</el-button>
           <el-button @click="reset">重置</el-button>
         </div>
       </template>
       <el-table :data="filtered" border row-key="plateId">
         <el-table-column prop="plateNo" label="网版号" width="150" />
-        <el-table-column label="覆盖产品" min-width="150">
-          <template #default="{ row }">{{ plateProductLabel(row) }}</template>
+        <el-table-column label="来源 / 共版产品" min-width="150">
+          <template #default="{ row }">
+            <div>{{ plateProductLabel(row) }}</div>
+            <div v-if="row.sharedProducts?.length" class="muted">共版：{{ row.sharedProducts.map(productText).join(' / ') }}</div>
+          </template>
         </el-table-column>
         <el-table-column label="覆盖色版" min-width="260">
           <template #default="{ row }">
             <div class="cover-list">
               <el-tag v-for="cover in row.coverTags" :key="cover.key" size="small" class="cover-tag">{{ cover.label }}</el-tag>
+              <el-tag v-for="style in row.sharedStyles || []" :key="`shared-${style.styleId}`" type="success" effect="plain" size="small">共版 {{ style.styleNo }} · {{ style.productCode }}</el-tag>
               <span v-if="!row.coverTags.length" class="muted">来源缺失</span>
             </div>
           </template>
@@ -46,9 +48,7 @@
         <el-table-column label="操作" width="240" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDetail(row)">详情</el-button>
-            <el-button v-if="canInspect(row.status)" v-hasPermi="['engineering:screen-resource:release']" link type="warning" @click="openInspect(row)">检验</el-button>
-            <el-button v-if="canRetire(row.status)" link @click="changePlate(row, 'wash')">洗版</el-button>
-            <el-button v-if="canRetire(row.status)" link type="danger" @click="changePlate(row, 'scrap')">报废</el-button>
+            <el-button v-if="canOperateFrame(row.status)" link type="primary" @click="openFrameOperations(row)">网框操作</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -58,7 +58,7 @@
 
       </el-tab-pane>
       <el-tab-pane label="网框与绷网" name="frame" lazy>
-        <PrintResources v-if="activeTab === 'frame'" />
+        <PrintResources v-if="activeTab === 'frame'" :focus-frame-no="focusFrameNo" @changed="loadPlates" />
       </el-tab-pane>
     </el-tabs>
 
@@ -73,33 +73,15 @@
       />
     </el-drawer>
 
-    <el-dialog v-model="inspectVisible" title="网版检验 / 放行" width="560px" append-to-body destroy-on-close>
-      <el-form label-width="90px">
-        <el-form-item label="网版">{{ inspectForm.plateNo }}（{{ plateStatusEnum.getLabel(inspectForm.status) }}）</el-form-item>
-        <el-form-item label="检验结果">
-          <el-radio-group v-model="inspectForm.passed">
-            <el-radio :value="true">合格，放行</el-radio>
-            <el-radio :value="false">不合格</el-radio>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item label="检验记录" required>
-          <el-input v-model="inspectForm.inspection" type="textarea" :rows="4" maxlength="500" placeholder="填写实际检验结果" />
-        </el-form-item>
-      </el-form>
-      <p class="muted">制版人不能放行本人制版，放行须由另一位有检验放行权限的操作员完成。</p>
-      <template #footer>
-        <el-button @click="inspectVisible = false">取消</el-button>
-        <el-button type="primary" :loading="inspecting" @click="submitInspect">确认检验结果</el-button>
-      </template>
-    </el-dialog>
+
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { listProductPage } from '@/api/product'
+import { ElMessage } from 'element-plus'
+import ProductPicker from '@/components/Selector/ProductPicker.vue'
 import { filmModelApi, parseFilmPlateSources } from '@/api/product/film'
 import type { FilmPlateRow, FilmPlateSource } from '@/api/product/film'
 import { engineeringResourceApi } from '@/api/engineering/resource'
@@ -117,11 +99,6 @@ interface PlateWithSources extends FilmPlateRow {
   sourceCopyNos: string[]
 }
 
-const RETIRABLE_PLATE_STATUSES: readonly string[] = [
-  plateStatusEnum.PENDING.value,
-  plateStatusEnum.FAILED.value,
-  plateStatusEnum.RELEASED.value,
-]
 const { go } = useFilmCenterNav()
 const route = useRoute()
 const router = useRouter()
@@ -130,12 +107,17 @@ const pageSize = ref(20)
 const platesTotal = ref(0)
 let listSequence = 0
 /** 网版/网框合并入口：默认网版页签，?tab=frame 直达网框与绷网。 */
+const focusFrameNo = ref('')
+function canOperateFrame(status: string) { return [plateStatusEnum.PENDING.value, plateStatusEnum.FAILED.value, plateStatusEnum.RELEASED.value].some(item => item === status) }
+function openFrameOperations(row: PlateWithSources) { focusFrameNo.value = row.frameNo || ''; activeTab.value = 'frame' }
 const activeTab = ref(route.query.tab === 'frame' ? 'frame' : 'plates')
+watch(activeTab, tab => { if (tab === 'plates') void loadPlates() })
 const products = ref<ProductLite[]>([])
 const plates = ref<PlateWithSources[]>([])
 const loading = ref(false)
 
-const selectedProductId = ref<number | ''>(routeProductId())
+const selectedProductId = ref<number | string | null>(routeProductId())
+const selectedProductOption = computed(() => products.value.find(product => product.productId === Number(selectedProductId.value)) || selectedProductId.value)
 
 const statusFilter = ref('')
 const keyword = ref('')
@@ -169,82 +151,15 @@ function productLabelOf(productId?: number): string {
   return product ? `${product.productCode} ${product.productName}` : `#${productId}`
 }
 
+function productText(product: ProductLite): string { return product.productName && product.productName !== product.productCode ? `${product.productCode} ${product.productName}` : product.productCode }
 function plateProductLabel(plate: PlateWithSources): string {
+  if (plate.sourceProducts?.length) return plate.sourceProducts.map(productText).join(' / ')
   const ids = Array.from(new Set(plate.sources.flatMap((source) => [
     ...(source.productId ? [source.productId] : []),
     ...source.styles.map((style) => style.productId).filter((id): id is number => Number(id) > 0),
   ])))
   const labels = ids.map((id) => productLabelOf(id)).filter((label) => label && label !== '—')
   return labels.length ? Array.from(new Set(labels)).join(' / ') : '—'
-}
-
-function canRetire(status: string): boolean {
-  return RETIRABLE_PLATE_STATUSES.includes(status)
-}
-
-/** 检验放行（dev-20261208-164）：待检验/检验不合格可由有释放权限的另一位操作员办理。 */
-const INSPECTABLE_PLATE_STATUSES: readonly string[] = [plateStatusEnum.PENDING.value, plateStatusEnum.FAILED.value]
-function canInspect(status: string): boolean {
-  return INSPECTABLE_PLATE_STATUSES.includes(status)
-}
-
-const inspectVisible = ref(false)
-const inspecting = ref(false)
-const inspectForm = reactive({ plateId: 0, plateNo: '', status: '', revision: 0, passed: true, inspection: '' })
-
-function openInspect(row: PlateWithSources) {
-  Object.assign(inspectForm, {
-    plateId: Number(row.plateId),
-    plateNo: row.plateNo,
-    status: row.status,
-    revision: Number(row.revision ?? 0),
-    passed: true,
-    inspection: '',
-  })
-  inspectVisible.value = true
-}
-
-async function submitInspect() {
-  if (inspecting.value) return
-  const inspection = inspectForm.inspection.trim()
-  if (!inspection) {
-    ElMessage.warning('请填写实际检验记录')
-    return
-  }
-  inspecting.value = true
-  try {
-    const command = { requestId: newOperationId(), expectedRevision: inspectForm.revision, inspection }
-    if (inspectForm.passed) await engineeringResourceApi.releasePrintPlate(inspectForm.plateId, command)
-    else await engineeringResourceApi.failPrintPlate(inspectForm.plateId, command)
-    ElMessage.success(inspectForm.passed ? '网版已检验放行' : '已登记检验不合格')
-    inspectVisible.value = false
-    await loadPlates()
-    if (detailPlate.value?.plateId === inspectForm.plateId) await loadDetail(inspectForm.plateId)
-  } catch (error: any) {
-    ElMessage.error(error?.response?.data?.message || error?.message || '检验保存失败')
-  } finally {
-    inspecting.value = false
-  }
-}
-
-function newOperationId(): string {
-  return 'fp-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
-}
-
-async function loadProducts() {
-  try {
-    const result: any = await listProductPage({ pageNum: 1, pageSize: 200 })
-    const rows = result?.data?.records || result?.data?.list || []
-    products.value = rows
-      .map((row: any) => ({
-        productId: Number(row.productId),
-        productCode: String(row.productCode || ''),
-        productName: String(row.productName || ''),
-      }))
-      .filter((row: ProductLite) => row.productId > 0)
-  } catch (error: any) {
-    ElMessage.warning(error?.message || '产品列表加载失败')
-  }
 }
 
 async function loadPlates() {
@@ -254,11 +169,12 @@ async function loadPlates() {
     const result: any = await filmModelApi.plates({
       status: statusFilter.value || undefined,
       keyword: keyword.value.trim() || undefined,
-      productId: selectedProductId.value || undefined,
+      productId: selectedProductId.value ? Number(selectedProductId.value) : undefined,
       pageNum: pageNum.value,
       pageSize: pageSize.value,
     })
     if (current !== listSequence) return
+    products.value = (result?.data?.records || []).flatMap((row: FilmPlateRow) => [...(row.sourceProducts || []), ...(row.sharedProducts || [])])
     platesTotal.value = Number(result?.data?.total || 0)
     plates.value = ((result?.data?.records || []) as FilmPlateRow[]).map((row) => {
       const sources = parseFilmPlateSources(row)
@@ -328,49 +244,6 @@ async function loadDetail(plateId: number) {
   }
 }
 
-async function changePlate(plate: PlateWithSources, action: 'wash' | 'scrap') {
-  const label = action === 'wash' ? '洗版' : '报废网版'
-  let impact: any = null
-  try {
-    const result: any = await engineeringResourceApi.printPlateImpact(plate.plateId)
-    impact = result?.data || null
-  } catch (error: any) {
-    ElMessage.error(error?.message || '处置影响读取失败')
-    return
-  }
-  if (impact?.plateRevision != null && Number(impact.plateRevision) !== Number(plate.revision)) {
-    ElMessage.error('网版资料已变化，请刷新后重新预览')
-    await loadPlates()
-    return
-  }
-  const orderNos = Array.from(new Set((impact?.gaps || []).map((gap: any) => gap.orderNo))).join('、')
-  const summary = `计入合格备用版后，新增缺版工单 ${impact?.orderIds?.length || 0} 张${orderNos ? `（${orderNos}）` : ''}；${impact?.unverified?.length || 0} 道工序要求无法核对。`
-  let reason = ''
-  try {
-    const { value } = await ElMessageBox.prompt(`${summary} 请填写${label}原因`, label, {
-      inputPlaceholder: `${label}原因（必填）`,
-      inputValidator: (value: string) => (value && value.trim() ? true : '原因不能为空'),
-    })
-    reason = value.trim()
-  } catch {
-    return
-  }
-  try {
-    const request = engineeringResourceApi[action === 'wash' ? 'washPrintPlate' : 'scrapPrintPlate']
-    await request(plate.plateId, {
-      requestId: newOperationId(),
-      expectedRevision: Number(plate.revision ?? 0),
-      impactToken: impact?.impactToken,
-      reason,
-    })
-    ElMessage.success(`${label}已办理，历史来源与放行时间保持不变`)
-    await loadPlates()
-    if (detailPlate.value?.plateId === plate.plateId) await loadDetail(plate.plateId)
-  } catch (error: any) {
-    ElMessage.error(error?.response?.data?.message || error?.message || `${label}失败，请重新预览`)
-  }
-}
-
 function openTrace() {
   const plate = detailPlate.value
   if (!plate) return
@@ -385,7 +258,7 @@ function openTrace() {
 }
 
 onMounted(async () => {
-  await Promise.all([loadProducts(), loadPlates()])
+  await loadPlates()
 })
 
 defineExpose({
@@ -398,8 +271,7 @@ defineExpose({
   detailPlate,
   loadPlates,
   openDetail,
-  changePlate,
-  openTrace,
+  openTrace, openFrameOperations,
 })
 </script>
 

@@ -7,7 +7,7 @@ const row = (id:number) => ({ productId:id, productCode:`GF-00${id}`, productNam
 const wrappers:any[]=[]
 function mountPicker(props:any={}) {
  const w=mount(Picker,{props:{modelValue:null,valueType:'productId',...props},global:{stubs:{
- ElSelect:{name:'ElSelect',props:['remoteMethod','loading','modelValue'],emits:['focus','clear','update:modelValue'],template:'<div><slot/></div>'},
+ ElSelect:{name:'ElSelect',props:['remoteMethod','loading','modelValue'],emits:['focus','clear','update:modelValue'],template:'<div><slot/><slot name="footer"/></div>'},
  ElOption:{props:['label','value'],template:'<span>{{label}}</span>'}
  }}});wrappers.push(w);return w
 }
@@ -35,4 +35,21 @@ it('迟到响应和切换搜索来源不会覆盖当前候选',async()=>{
  select(w).props('remoteMethod')('新');await vi.advanceTimersByTimeAsync(301);await flushPromises();done({code:200,data:[row(1)]});await flushPromises()
  expect(w.text()).toContain('GF-002');expect(w.text()).not.toContain('GF-001')
  const other=vi.fn().mockResolvedValue({code:200,data:[row(3)]});await w.setProps({searchMethod:other});select(w).vm.$emit('focus');await flushPromises();expect(w.text()).toContain('GF-003');expect(w.text()).not.toContain('GF-002')
+})
+
+it('分页搜索不限前200产品，翻页带查询条件且选中产品保留标签',async()=>{
+ const provider=vi.fn().mockResolvedValueOnce({data:{records:[row(1)],total:235}}).mockResolvedValueOnce({data:{records:[row(201)],total:235}}).mockResolvedValue({data:{records:[row(235)],total:1}})
+ const w=mountPicker({pageMethod:provider});select(w).vm.$emit('focus');await flushPromises()
+ expect(provider).toHaveBeenLastCalledWith('',1,20)
+ const state=(w.vm as any).$.setupState;await state.loadPage(11);expect(w.text()).toContain('GF-00201')
+ select(w).vm.$emit('update:modelValue',201);await w.setProps({modelValue:201})
+ select(w).props('remoteMethod')('MODEL235');await vi.advanceTimersByTimeAsync(301);await flushPromises()
+ expect(provider).toHaveBeenLastCalledWith('MODEL235',1,20);expect(state.total).toBe(1);expect(w.text()).toContain('GF-00201');expect(w.text()).toContain('GF-00235')
+ expect(api.search).not.toHaveBeenCalled()
+})
+
+it('专用分页按ID回显走同权限查询，不读取通用产品详情',async()=>{
+ const resolve=vi.fn().mockResolvedValue({code:200,data:row(235)})
+ const w=mountPicker({modelValue:235,pageMethod:vi.fn(),resolveMethod:resolve});await flushPromises()
+ expect(resolve).toHaveBeenCalledWith(235);expect(api.info).not.toHaveBeenCalled();expect(w.text()).toContain('GF-00235')
 })

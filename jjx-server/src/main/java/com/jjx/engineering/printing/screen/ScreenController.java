@@ -13,6 +13,9 @@ public class ScreenController {
     private final ScreenService service;
     private final ScreenView view;
     private final ScreenRepository repository;
+    private final ScreenPlateQuery plateQuery;
+    private final com.jjx.engineering.printing.film.FilmService films;
+    private final com.jjx.engineering.printing.film.FilmStyleProductQuery products;
     @org.springframework.beans.factory.annotation.Autowired private com.jjx.engineering.printing.artwork.PrintingResourceImpact resourceImpact;
 
     @ExceptionHandler(ScreenService.RevisionConflict.class)
@@ -99,17 +102,40 @@ public class ScreenController {
                                                  @RequestParam(defaultValue = "20") int pageSize) {
         int pn = Math.min(Math.max(pageNum, 1), 1000000);
         int ps = Math.min(Math.max(pageSize, 1), 200);
-        return Result.success(repository.listPlates(keyword, status, productId, pn, ps));
+        return Result.success(plateQuery.listPlates(keyword, status, productId, pn, ps));
+    }
+
+    /** 制版选择器读模型；制版权限即可读取候选，不要求额外菲林维护权限。 */
+    @GetMapping("/screen-film-copies")
+    @SaCheckPermission("engineering:screen-resource:make")
+    public Result<Map<String,Object>> usableCopies(@RequestParam(required=false) String keyword,
+            @RequestParam(defaultValue="1") int pageNum, @RequestParam(defaultValue="20") int pageSize) {
+        return Result.success(films.copies(keyword, null, null, null, null, pageNum, pageSize, true));
+    }
+
+    @GetMapping("/screen-products")
+    @SaCheckPermission("engineering:screen-resource:view")
+    public Result<Map<String,Object>> products(@RequestParam(required=false) String keyword,
+            @RequestParam(defaultValue="1") int pageNum, @RequestParam(defaultValue="20") int pageSize) {
+        return Result.success(products.page(keyword, pageNum, pageSize));
+    }
+
+    @GetMapping("/screen-products/{id}")
+    @SaCheckPermission("engineering:screen-resource:view")
+    public Result<com.jjx.engineering.printing.film.FilmStyleProductQuery.ProductOption> product(@PathVariable long id) {
+        return Result.success(products.get(id));
     }
 
     @GetMapping("/plates/{id}")
     @SaCheckPermission("engineering:screen-resource:view")
     public Result<Map<String,Object>> getPlate(@PathVariable long id) {
-        return Result.success(view.get(false,id));
+        var plate = view.get(false,id);
+        plateQuery.enrich(java.util.List.of(plate));
+        return Result.success(plate);
     }
 
     @PostMapping("/plates")
-    @SaCheckPermission("engineering:resource:edit")
+    @SaCheckPermission("engineering:screen-resource:make")
     public Result<Map<String,Object>> createPlate(@RequestBody ScreenCommands command) {
         return Result.success(service.execute(false,0,"create",command));
     }

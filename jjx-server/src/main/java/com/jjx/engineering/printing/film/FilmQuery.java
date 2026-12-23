@@ -441,8 +441,13 @@ public class FilmQuery {
     record CopyListFilter(String where, List<Object> args) {}
 
     CopyListFilter copyListFilter(String keyword, String status, Long filmId, Long impositionId, Long productId) {
+        return copyListFilter(keyword, status, filmId, impositionId, productId, false);
+    }
+
+    CopyListFilter copyListFilter(String keyword, String status, Long filmId, Long impositionId, Long productId, boolean usableOnly) {
         StringBuilder where = new StringBuilder(" WHERE 1=1");
         List<Object> args = new ArrayList<>();
+        if (usableOnly) where.append(" AND c.status IN ('AVAILABLE','REMAINING')");
         if (status != null && !status.isBlank()) { where.append(" AND c.status=?"); args.add(status); }
         if (filmId != null) { where.append(" AND c.film_id=?"); args.add(filmId); }
         if (impositionId != null) { where.append(" AND c.imposition_id=?"); args.add(impositionId); }

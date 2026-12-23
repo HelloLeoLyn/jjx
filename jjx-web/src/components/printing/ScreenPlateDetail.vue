@@ -11,7 +11,7 @@
     <el-descriptions :column="2" border size="small" class="detail-block">
       <el-descriptions-item label="网版号">{{ plate.plateNo || '—' }}</el-descriptions-item>
       <el-descriptions-item label="状态">{{ statusLabel }}</el-descriptions-item>
-      <el-descriptions-item label="覆盖产品">{{ coveredProductLabel }}</el-descriptions-item>
+      <el-descriptions-item label="来源产品">{{ coveredProductLabel }}</el-descriptions-item>
       <el-descriptions-item label="网框">{{ plate.frameNo || plate.frameId || '—' }}</el-descriptions-item>
       <el-descriptions-item label="印刷位置">{{ plate.position || '—' }}</el-descriptions-item>
       <el-descriptions-item label="晒版时间">{{ plate.createTime || '—' }}</el-descriptions-item>
@@ -23,6 +23,16 @@
 
     <div class="detail-title">覆盖色版（本次实际覆盖 {{ covers.length }} 行）</div>
     <CoverageStyleTable :rows="covers" version-label="来源版本" empty-text="来源快照缺失，无法解析覆盖色版。" />
+
+    <template v-if="plate.sharedStyles?.length">
+      <div class="detail-title">共版关联（{{ plate.sharedStyles.length }} 行）</div>
+      <el-table :data="plate.sharedStyles" border size="small">
+        <el-table-column prop="styleNo" label="色版号" min-width="140" />
+        <el-table-column prop="name" label="名称" min-width="110" />
+        <el-table-column label="产品" min-width="170"><template #default="{ row }">{{ [row.productCode, row.productName !== row.productCode ? row.productName : ''].filter(Boolean).join(' ') || `#${row.productId}` }}</template></el-table-column>
+      </el-table>
+      <p class="muted">按当前共版关系展示；实际可用性仍需满足网版放行、网框绷网及工序要求。</p>
+    </template>
 
     <div class="detail-title">来源底片</div>
     <el-table :data="sourceRows" border size="small">
@@ -102,6 +112,8 @@ const sourceRows = computed(() => readPlateSources(props.plate).map((source: any
 })))
 
 function productLabel(productId?: number): string {
+  const product = props.plate?.sourceProducts?.find((row: any) => Number(row.productId) === Number(productId))
+  if (product) return [product.productCode, product.productName !== product.productCode ? product.productName : ''].filter(Boolean).join(' ')
   if (props.productLabelFn) return props.productLabelFn(productId)
   return productId ? `#${productId}` : '—'
 }

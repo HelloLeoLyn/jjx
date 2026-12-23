@@ -25,6 +25,8 @@ class FilmStyleProductMysqlTest {
             db.update("INSERT INTO style VALUES(1,1),(2,1),(3,2),(4,3),(5,NULL),(6,999)");
             var query=new FilmStyleProductQuery(db);
             assertEquals(3,query.search(null,50).size());
+            assertEquals(2L,query.get(2L).productId());
+            assertThrows(com.jjx.common.exception.BusinessException.class,()->query.get(4L));
             assertEquals(1L,query.search("机种甲",50).getFirst().productId());
             assertEquals(2L,query.search("GF-002",50).getFirst().productId());
             assertEquals(3L,query.search("名称丙",50).getFirst().productId());
@@ -34,6 +36,10 @@ class FilmStyleProductMysqlTest {
                 db.update("INSERT INTO product VALUES(?,?,?,?,1)",i,"P"+i,"新增产品","MODEL"+i);
                 db.update("INSERT INTO style VALUES(?,?)",i,i);
             }
+            assertEquals(113L,query.page(null,1,20).get("total"));
+            assertEquals(20,((java.util.List<?>)query.page(null,2,20).get("records")).size());
+            assertEquals(13,((java.util.List<?>)query.page(null,6,20).get("records")).size());
+            assertEquals(1L,query.page("MODEL119",1,20).get("total"));
             assertEquals(50,query.search(null,50).size());
             assertEquals(100,query.search(null,1000).size());
             assertEquals(119L,query.search("MODEL119",1).getFirst().productId());
