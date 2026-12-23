@@ -28,6 +28,8 @@ export type FilmStyleEditorRow = FilmDraftStyle & {
   coPlateTargetStyleId?: number
   coPlateTargetRowKey?: number
   coPlateTargetLabel?: string
+  /** 色号档案返回的非持久化色组；仅用于名称为空时自动带入，不进入保存载荷。 */
+  colorGroups?: string[]
 }
 
 /** 编辑菲林规范的行，比新建行多出版本色版号和原图地址（用于判断图案是否变化）。 */
@@ -133,4 +135,16 @@ export function filmStylePayload(row: FilmStyleEditorRow, options: { includeStyl
     finish: row.surface.trim() || undefined,
     mesh: Number(row.mesh) > 0 ? Number(row.mesh) : undefined,
   }
+}
+
+/** 色版行自动名称（任务码 dev-20261223-016）：印刷方向 + 该色号全部色组；按档案顺序直接拼接，不补“色”。 */
+export function filmStyleNameFromColorGroups(direction: string | null | undefined, groups?: string[] | null): string {
+  const prefix = String(direction || '').trim()
+  if (!prefix || !Array.isArray(groups)) return ''
+  const labels: string[] = []
+  for (const group of groups) {
+    const label = String(group || '').trim()
+    if (label && !labels.includes(label)) labels.push(label)
+  }
+  return labels.length ? `${prefix}${labels.join('')}` : ''
 }

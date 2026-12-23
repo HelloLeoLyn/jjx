@@ -49,7 +49,8 @@
           size="large"
           :disabled="disabled"
           placeholder="选择色号或手工输入"
-          @update:model-value="emit('color-change', row)"
+          @update:model-value="onColorChange(row)"
+          @pick="onColorPick(row, $event)"
         />
       </template>
     </el-table-column>
@@ -146,10 +147,11 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import ColorCodePicker from '@/components/printing/ColorCodePicker.vue'
+import type { ColorSample } from '@/api/engineering/colorSample'
 import { printMethodText, readPrintRequirements } from '@/utils/printRequirements'
 import FilmStyleImageActions from './FilmStyleImageActions.vue'
 import FilmPrintDescriptionDialog from './FilmPrintDescriptionDialog.vue'
-import type { FilmStyleEditorRow } from './filmSpecEditor'
+import { filmStyleNameFromColorGroups, type FilmStyleEditorRow } from './filmSpecEditor'
 
 export type { FilmStyleEditorRow } from './filmSpecEditor'
 
@@ -196,6 +198,25 @@ function onDirectionChange(row: FilmStyleEditorRow, value: string | undefined | 
       : ''
   row.printOptions = nextOptions
   if (['正印', '反印'].includes(row.printMethod || '')) row.printMethod = ''
+  autoNameIfEmpty(row)
+}
+
+/** 名称只在空时带入；已有名称（自动或手改）不覆盖。 */
+function autoNameIfEmpty(row: FilmStyleEditorRow) {
+  if (String(row.name || '').trim()) return
+  const name = filmStyleNameFromColorGroups(directionOf(row), row.colorGroups)
+  if (name) row.name = name
+}
+
+/** 色号变化先清掉上一次色组，随后由 pick 写入本次档案色组；手工输入/清空不会带入旧色组。 */
+function onColorChange(row: FilmStyleEditorRow) {
+  row.colorGroups = []
+  emit('color-change', row)
+}
+
+function onColorPick(row: FilmStyleEditorRow, sample: ColorSample) {
+  row.colorGroups = Array.isArray(sample.groups) ? [...sample.groups] : []
+  autoNameIfEmpty(row)
 }
 
 function printSummary(row: FilmStyleEditorRow): string {
