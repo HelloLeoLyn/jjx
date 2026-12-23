@@ -73,7 +73,8 @@ public class FilmVersionQuery {
     public List<Map<String,Object>> versions(long masterId,int limit,int offset) {
         return jdbc.queryForList("SELECT version_id AS versionId,version_no AS versionNo,status,revision,"
                 + "JSON_LENGTH(content_snapshot,'$.styles') AS styleCount,"
-                + "create_by AS createBy,create_time AS createTime,published_by AS publishedBy,published_time AS publishedTime"
+                + "create_by AS createBy,create_time AS createTime,update_time AS updateTime,"
+                + "published_by AS publishedBy,published_time AS publishedTime"
                 + " FROM film_version WHERE master_id=? ORDER BY version_no DESC LIMIT ? OFFSET ?",masterId,limit,offset);
     }
     public long count(long masterId) {
@@ -84,6 +85,16 @@ public class FilmVersionQuery {
                 + "color_no AS colorNo,print_side AS printSide, print_options AS printOptions,finish,mesh,image_file_id AS imageFileId,status,"
                 + "lock_version AS revision FROM style WHERE style_id IN (" + FilmQuery.marks(ids.size()) + ") ORDER BY style_id FOR SHARE",
                 ids.toArray());
+    }
+    /** 草稿/新版本展示与发布前刷新色版号；已发布快照不调用、不改写。 */
+    public Map<Long,String> styleNos(java.util.Collection<Long> ids) {
+        Map<Long,String> result = new LinkedHashMap<>();
+        if (ids == null || ids.isEmpty()) return result;
+        var keys = new LinkedHashSet<>(ids);
+        for (var row : jdbc.queryForList("SELECT style_id AS styleId,style_no AS styleNo FROM style WHERE style_id IN ("
+                + FilmQuery.marks(keys.size()) + ") ORDER BY style_id", keys.toArray()))
+            result.put(((Number) row.get("styleId")).longValue(), Objects.toString(row.get("styleNo"), ""));
+        return result;
     }
     public Map<String,Object> film(long id) {
         var rows=jdbc.queryForList("SELECT film_id AS filmId,film_no AS filmNo,name AS filmName,design_file_id AS designFileId,"

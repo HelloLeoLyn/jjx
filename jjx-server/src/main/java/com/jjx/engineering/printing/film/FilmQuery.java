@@ -221,14 +221,19 @@ public class FilmQuery {
         return found;
     }
 
-    /** 网版是否引用该样式号（sources_json 的 styles[].styleNo，任何版状态都算，历史版也要能解释）。 */
-    long plateRefCountOfStyle(String styleNo) {
-        if (styleNo == null || styleNo.isBlank()) return 0L;
+    /**
+     * 网版是否引用该样式（sources_json 的 styles[].styleId 或旧快照 styleNo，任何版状态都算）。
+     * 历史快照不改色版号，优先按稳定的 styleId 关联。
+     */
+    long plateRefCountOfStyle(long styleId, String styleNo) {
+        if (styleId <= 0 && (styleNo == null || styleNo.isBlank())) return 0L;
         Long count = jdbc.queryForObject("""
-            SELECT COUNT(*) FROM engineering_screen_plate
-            WHERE sources_json IS NOT NULL
-              AND JSON_SEARCH(sources_json, 'one', ?, NULL, '$[*].styles[*].styleNo') IS NOT NULL
-            """, Long.class, styleNo);
+            SELECT COUNT(*) FROM engineering_screen_plate p
+            CROSS JOIN JSON_TABLE(p.sources_json, '$[*].styles[*]'
+                COLUMNS (style_id BIGINT PATH '$.styleId', style_no VARCHAR(64) PATH '$.styleNo')) jt
+            WHERE p.sources_json IS NOT NULL
+              AND ((? > 0 AND jt.style_id = ?) OR jt.style_no = ?)
+            """, Long.class, styleId, styleId, styleNo == null ? "" : styleNo);
         return count == null ? 0L : count;
     }
 
@@ -242,19 +247,19 @@ public class FilmQuery {
         return found;
     }
 
-    Map<String, Integer> plateRefCounts(Collection<String> styleNos) {
-        Map<String, Integer> found = new LinkedHashMap<>();
-        if (styleNos == null || styleNos.isEmpty()) return found;
+    Map<Long, Integer> plateRefCountsByIds(Collection<Long> styleIds) {
+        Map<Long, Integer> found = new LinkedHashMap<>();
+        if (styleIds == null || styleIds.isEmpty()) return found;
         for (Map<String, Object> row : jdbc.queryForList("""
-                SELECT jt.style_no AS styleNo, COUNT(*) AS c
+                SELECT jt.style_id AS styleId, COUNT(*) AS c
                 FROM engineering_screen_plate p
                 CROSS JOIN JSON_TABLE(p.sources_json, '$[*].styles[*]'
-                    COLUMNS (style_no VARCHAR(64) PATH '$.styleNo')) jt
-                WHERE p.sources_json IS NOT NULL AND jt.style_no IN (""" + marks(styleNos.size()) + """
+                    COLUMNS (style_id BIGINT PATH '$.styleId')) jt
+                WHERE p.sources_json IS NOT NULL AND jt.style_id IN (""" + marks(styleIds.size()) + """
                 )
-                GROUP BY jt.style_no
-                """, styleNos.toArray()))
-            found.put(Objects.toString(row.get("styleNo"), ""), ((Number) row.get("c")).intValue());
+                GROUP BY jt.style_id
+                """, styleIds.toArray()))
+            found.put(((Number) row.get("styleId")).longValue(), ((Number) row.get("c")).intValue());
         return found;
     }
 

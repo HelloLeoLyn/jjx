@@ -55,7 +55,7 @@ class StyleDeletionTest {
         when(query.copyCoverageOfStyle(5)).thenReturn(1L);
         assertThrows(BusinessException.class, () -> service.deleteStyle(5, 2));
         when(query.copyCoverageOfStyle(5)).thenReturn(0L);
-        when(query.plateRefCountOfStyle("ST5")).thenReturn(1L);
+        when(query.plateRefCountOfStyle(5, "ST5")).thenReturn(1L);
         assertThrows(BusinessException.class, () -> service.deleteStyle(5, 2));
         verify(repository, never()).delete(any());
     }

@@ -262,6 +262,13 @@ public class ProductServiceImpl extends ServiceImpl<ProductMapper,Product> imple
             wrapper.like(Product::getProductName, query.getProductName());
         }
 
+        if (StringUtils.isNotBlank(query.getKeyword())) {
+            String keyword = query.getKeyword().trim();
+            wrapper.and(row -> row.like(Product::getMachineModel, keyword)
+                    .or().like(Product::getProductCode, keyword)
+                    .or().like(Product::getProductName, keyword));
+        }
+
         // 分类ID查询
         if (query.getCategoryId() != null) {
             wrapper.eq(Product::getCategoryId, query.getCategoryId());

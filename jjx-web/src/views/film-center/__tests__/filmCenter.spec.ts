@@ -127,7 +127,7 @@ function ledger(productId = 1) {
   return {
     product: { productId: 1, productCode: 'P-2612-003', productName: '抽屉盒' },
     hasArchive: true, filmNo: 'FL-2612-003', master: { masterId: 1, productId: 1, revision: 2 },
-    currentVersion: { versionId: 12, versionNo: 2, status: 'PUBLISHED' },
+    currentVersion: { versionId: 12, versionNo: 2, status: 'PUBLISHED', publishedTime: '2026-12-02 09:30:00' },
     styles: [ledgerRow(1, 1, 'ST-1', 1, 1, 1), ledgerRow(1, 2, 'ST-2', 2, 0, 1)],
     summary: { styleCount: 2, availableCopyCount: 1, availablePlateCount: 2 },
   }
@@ -164,15 +164,13 @@ describe('菲林中心原型', () => {
     const columns = table.findAllComponents({ name: 'ElTableColumn' })
     expect(columns.map((column) => column.props('label'))).toEqual([
       '缩略图', '色版号', '名称', '色号', '印法 / 要求', '色版备注', '目数',
-      '状态', '生效版本', '可用底片', '可用网版', '操作',
+      '状态', '当前可用底片', '当前可用网版', '操作',
     ])
     const rows = wrapper.findAll('.style-ledger-table .el-table__row')
     expect(rows).toHaveLength(2)
     expect(rows[0].text()).toContain('ST-1')
-    expect(rows[0].text()).toContain('V1')
     expect(rows[1].text()).toContain('ST-2')
-    expect(rows[1].text()).toContain('V2')
-    expect(wrapper.text()).toContain('最新菲林版本 V2（已发布）')
+    expect(wrapper.text()).toContain('发布时间 2026-12-02 09:30:00')
     expect(wrapper.text()).toContain('菲林 FL-2612-003 · 2 个色版行')
   })
 

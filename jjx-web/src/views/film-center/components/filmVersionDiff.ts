@@ -25,6 +25,7 @@ export interface FilmVersionDetailData {
   status: string
   publishedBy?: string | null
   publishedTime?: string | null
+  designFileId?: number | null
   styles: FilmVersionStyle[]
 }
 

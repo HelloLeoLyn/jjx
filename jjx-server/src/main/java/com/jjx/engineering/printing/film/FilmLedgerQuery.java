@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Objects;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -56,6 +57,7 @@ public class FilmLedgerQuery {
             SELECT version_id AS versionId, version_no AS versionNo, status,
                    JSON_UNQUOTE(JSON_EXTRACT(content_snapshot,'$.sourceFilm.filmId')) AS filmId,
                    JSON_UNQUOTE(JSON_EXTRACT(content_snapshot,'$.sourceFilm.filmNo')) AS filmNo,
+                   JSON_UNQUOTE(JSON_EXTRACT(content_snapshot,'$.sourceFilm.designFileId')) AS designFileId,
                    create_by AS createBy, create_time AS createTime,
                    published_by AS publishedBy, published_time AS publishedTime
               FROM film_version WHERE master_id=? AND status='PUBLISHED'
@@ -67,6 +69,8 @@ public class FilmLedgerQuery {
     Map<String, Object> draft(long masterId) {
         var rows = jdbc.queryForList("""
             SELECT version_id AS versionId, version_no AS versionNo, revision,
+                   update_time AS updateTime,
+                   JSON_UNQUOTE(JSON_EXTRACT(content_snapshot,'$.sourceFilm.designFileId')) AS designFileId,
                    JSON_LENGTH(content_snapshot,'$.styles') AS styleCount
               FROM film_version WHERE master_id=? AND status='DRAFT'
              ORDER BY version_id DESC LIMIT 1
@@ -347,4 +351,10 @@ public class FilmLedgerQuery {
         if (coPlateQuery == null || styleIds == null || styleIds.isEmpty()) return Map.of();
         return coPlateQuery.groups(styleIds);
     }
+
+    String productMachineModel(long productId) {
+        var rows = jdbc.queryForList("SELECT machine_model AS machineModel FROM product WHERE product_id=?", productId);
+        return rows.isEmpty() ? null : Objects.toString(rows.getFirst().get("machineModel"), null);
+    }
+
 }

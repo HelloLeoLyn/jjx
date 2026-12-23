@@ -55,6 +55,13 @@ public class FilmVersionController {
         return Result.success(drafts.save(productId, input, design, images, slots));
     }
 
+    /** 工作台发布预检：只读校验草稿与摘要；不通过时按钮不出现，最终发布仍由服务端复核。 */
+    @GetMapping("/draft/publish-precheck")
+    @SaCheckPermission("engineering:film:edit")
+    public Result<?> publishPrecheck(@PathVariable long productId) {
+        return Result.success(drafts.publishPrecheck(productId));
+    }
+
     /** 定版发布：草稿转 PUBLISHED，版本号 +1，仅变化行换生效指针。 */
     @PostMapping("/draft/publish")
     @SaCheckPermission("engineering:film:edit")

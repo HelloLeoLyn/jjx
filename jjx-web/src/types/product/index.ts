@@ -18,6 +18,8 @@ export interface ProductSpecJson {
 export interface ProductQueryParams extends PageQuery {
   productCode?: string
   productName?: string
+  /** 机种号/产品编码/产品名称任一包含（产品菲林工作台）。 */
+  keyword?: string
   categoryId?: number
   productStatus?: string
   startDate?: string

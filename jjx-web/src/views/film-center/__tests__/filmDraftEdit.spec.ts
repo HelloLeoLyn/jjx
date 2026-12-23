@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   discardDraft: vi.fn(),
   versions: vi.fn(),
   versionDetail: vi.fn(),
+  publishPrecheck: vi.fn(),
 }))
 vi.mock('@/api/product', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/product')>()),
@@ -30,7 +31,7 @@ vi.mock('@/api/product/film', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/product/film')>()
   return {
     ...actual,
-    filmVersionApi: { ...actual.filmVersionApi, versions: api.versions, detail: api.versionDetail },
+    filmVersionApi: { ...actual.filmVersionApi, versions: api.versions, detail: api.versionDetail, publishPrecheck: api.publishPrecheck },
     filmModelApi: {
       ...actual.filmModelApi,
       productFilmLedger: api.productFilmLedger,
@@ -93,9 +94,10 @@ beforeEach(() => {
   api.saveDraft.mockResolvedValue({ data: draftData(1) })
   api.publishDraft.mockResolvedValue({ data: { versionNo: 2, changedRowCount: 2, styleCount: 2 } })
   api.discardDraft.mockResolvedValue({ data: { versionId: 11 } })
+  api.publishPrecheck.mockReset().mockResolvedValue({ data: { publishable: false, blockers: ['测试未启用'], revision: 0, summary: {} } })
   api.versions.mockResolvedValue({ data: { records: [
     { versionId: 10, versionNo: 1, status: 'PUBLISHED', styleCount: 2, publishedTime: '2026-12-08 10:00:00' },
-    { versionId: 11, versionNo: 2, status: 'DRAFT', styleCount: 2, publishedTime: null },
+    { versionId: 11, versionNo: 2, status: 'DRAFT', styleCount: 2, publishedTime: null, updateTime: '2026-12-08 11:00:00' },
   ] } })
   api.versionDetail.mockResolvedValue({ data: { versionId: 10, versionNo: 1, status: 'PUBLISHED', content: { styles: [
     { styleNo: 'ST-1', name: '覆黑', colorNo: '9001' }, { styleNo: 'ST-2', name: '烫金', colorNo: '9002' },
@@ -114,13 +116,13 @@ function button(wrapper: any, label: string) {
 }
 
 describe('规范编辑：攒着改，定版才发版（dev-20261208-137）', () => {
-  it('行上不再出现发起变更，头卡口径分已发布与编辑中', async () => {
+  it('行上不再出现发起变更，头卡显示当前生效版本时间', async () => {
     const { wrapper } = await page()
-    expect(wrapper.text()).toContain('最新菲林版本 V1（已发布）')
+    expect(wrapper.text()).toContain('发布时间 2026-12-08 10:00:00')
     expect(wrapper.text()).not.toContain('菲林规范草稿（未发布）')
     expect(wrapper.findAll('.style-ledger-table button').map((item: any) => item.text())).not.toContain('发起变更')
     expect(button(wrapper, '编辑菲林规范')).toBeTruthy()
-    expect(button(wrapper, '菲林版本')).toBeTruthy()
+    expect(wrapper.find('.version-select').exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -202,21 +204,24 @@ describe('规范编辑：攒着改，定版才发版（dev-20261208-137）', () 
     wrapper.unmount()
   })
 
-  it('有草稿时头卡显示编辑中，版本抽屉列出行数与内容', async () => {
+  it('有草稿时版本选择器列出草稿，选择后只读展示与最近保存时间', async () => {
     api.productFilmLedger.mockResolvedValue({ data: ledger(true) })
-    const { wrapper } = await page()
-    expect(wrapper.text()).toContain('菲林规范草稿（未发布）')
+    api.versionDetail.mockImplementation((_productId: number, versionId: number) => Promise.resolve({ data: {
+      version: { versionId, versionNo: versionId === 11 ? 2 : 1, status: versionId === 11 ? 'DRAFT' : 'PUBLISHED' },
+      content: { styles: [{ styleId: 1, styleNo: 'ST-1', name: '覆黑', colorNo: '9001' }] },
+    } }))
+    const { wrapper, state } = await page()
+    expect(api.versions).toHaveBeenCalledWith(1, { pageNum: 1, pageSize: 100 })
+    expect(state.versionOptions.map((option: any) => option.label)).toEqual(['V1（当前生效）', '草稿（未发布）'])
 
-    await button(wrapper, '菲林版本').trigger('click')
+    state.selectedVersionId = 11
+    await state.onVersionChange()
     await flushPromises()
-    expect(api.versions).toHaveBeenCalledWith(1, { pageNum: 1, pageSize: 50 })
-    expect(wrapper.text()).toContain('V2')
-    expect(wrapper.text()).toContain('草稿')
-
-    await button(wrapper, '查看内容').trigger('click')
-    await flushPromises()
-    expect(api.versionDetail).toHaveBeenCalledWith(1, 10)
+    expect(api.versionDetail).toHaveBeenCalledWith(1, 11)
+    expect(wrapper.text()).toContain('菲林规范草稿（只读）')
+    expect(wrapper.text()).toContain('未发布 · 最近保存 2026-12-08 11:00:00')
     expect(wrapper.text()).toContain('覆黑')
+    expect(wrapper.findAll('.style-ledger-table button').length).toBe(0)
     wrapper.unmount()
   })
 })
@@ -230,14 +235,14 @@ function freeDraftRow(styleId = 9) {
   }
 }
 
-it('游离草稿色版在色版明细显示未入版本，编辑规范时带入可保存列表', async () => {
+it('游离草稿色版在色版明细显示草稿状态，编辑规范时带入可保存列表', async () => {
   const data = ledger(false)
   data.styles.push(freeDraftRow())
   api.productFilmLedger.mockResolvedValue({ data })
   const { wrapper, state } = await page()
 
   expect(wrapper.text()).toContain('ST-9')
-  expect(wrapper.text()).toContain('未入版本')
+  expect(wrapper.text()).not.toContain('未入版本')
   expect(wrapper.text()).toContain('路线备注')
   const rows = wrapper.findAll('.style-ledger-table .el-table__row')
   expect(rows).toHaveLength(3)
@@ -275,7 +280,6 @@ it('无菲林档案的产品也显示游离草稿行并提示先建档', async (
   expect(wrapper.text()).toContain('以下草稿色版行尚未入版本')
   expect(wrapper.text()).toContain('未建档')
   expect(wrapper.text()).toContain('ST-9')
-  expect(wrapper.text()).toContain('未入版本')
   expect(wrapper.findAll('.style-ledger-table .el-table__row')).toHaveLength(1)
   expect(button(wrapper, '新建菲林规范')).toBeTruthy()
   expect(button(wrapper, '编辑菲林规范')).toBeFalsy()

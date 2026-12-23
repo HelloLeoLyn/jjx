@@ -41,7 +41,9 @@ public class FilmVersionService {
     public Map<String,Object> detail(long productId,long versionId) {
         var master=master(productId,false);
         var version=version(master,versionId);
-        return Map.of("master",master,"version",version,"content",snapshots.parse(version.contentSnapshot()));
+        var content=snapshots.parse(version.contentSnapshot());
+        if(version.status()==Status.DRAFT) refreshStyleNos(content);
+        return Map.of("master",master,"version",version,"content",content);
     }
     public Version create(long productId,Draft command) {
         var master=master(productId,true);
@@ -69,6 +71,8 @@ public class FilmVersionService {
         revision(command==null?null:command.expectedRevision(),version.revision());
         require(version.status()==Status.DRAFT,"仅草稿版本可以发布");
         var content=snapshots.parse(version.contentSnapshot());
+        if(refreshStyleNos(content))
+            require(repository.updateDraft(version,content.toString(),user())==1,"版本已变化，请刷新");
         List<Long> ids=new ArrayList<>();
         content.path("styles").forEach(row->ids.add(row.path("styleId").asLong()));
         Long source=content.has("sourceFilm")?content.path("sourceFilm").path("filmId").asLong():null;
@@ -148,6 +152,12 @@ public class FilmVersionService {
         var version=version(master,versionId);
         require(version.status()!=Status.DRAFT,"草稿菲林版本不能用于冻结");
         return snapshots.freeze(master,version,styleIds);
+    }
+    /** 草稿/发布前刷新色版号；历史快照不调用、不改写。 */
+    private boolean refreshStyleNos(ObjectNode content) {
+        Map<Long,JsonNode> rows=snapshots.stylesById(content);
+        if(rows.isEmpty()) return false;
+        return snapshots.refreshStyleNos(content,query.styleNos(rows.keySet()));
     }
     private ObjectNode build(long productId,Draft command) {
         require(command.styleIds()!=null && !command.styleIds().isEmpty() && command.styleIds().size()<=100,"请选择1至100个样式");

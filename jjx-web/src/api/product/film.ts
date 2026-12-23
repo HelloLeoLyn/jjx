@@ -522,6 +522,9 @@ export const filmVersionApi = {
   createMaster: (productId: number) => request.post(`/engineering/printing/products/${productId}/film-master`),
   versions: (productId: number, params: { pageNum?: number; pageSize?: number }) =>
     request.get(`/engineering/printing/products/${productId}/film-master/versions`, { params }),
+  /** 草稿定版预检：只读返回是否可发布、草稿修订号与新增/修改/移除摘要。 */
+  publishPrecheck: (productId: number) =>
+    request.get(`/engineering/printing/products/${productId}/film-master/draft/publish-precheck`),
   detail: (productId: number, versionId: number) =>
     request.get(`/engineering/printing/products/${productId}/film-master/versions/${versionId}`),
   /** 新建草稿：expectedRevision 是主档 revision。 */

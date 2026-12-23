@@ -38,6 +38,8 @@ public class FilmProductArchiveService {
     /** 保存时待定共版（dev-20261222-022）；可选注入兼容既有手工构造测试。 */
     @Autowired(required = false)
     private FilmStyleCoPlateService coPlateService;
+    @Autowired(required = false)
+    private FilmStyleNumberService styleNumbers;
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public Map<String, Object> create(FilmCommands.ProductArchive command, MultipartFile design,
@@ -99,7 +101,9 @@ public class FilmProductArchiveService {
             if (row.styleId() != null) {
                 styleId = row.styleId();
             } else {
-                String styleNo = numbers.generateBusinessNumberByType("PRINT_STYLE", "ST-", "yyMM'-'", 4);
+                String styleNo = styleNumbers == null
+                        ? numbers.generateBusinessNumberByType("PRINT_STYLE", "ST-", "yyMM'-'", 4)
+                        : styleNumbers.next(productId);
                 styleId = repository.createStyle(productId, styleNo, required(row.name(), 200, "色版名称"),
                         required(row.colorNo(), 100, "色号"), optional(row.inkNo(), 200, "油墨"),
                         optional(row.printSide(), 10, "印法"), optional(row.finish(), 100, "色版备注"),

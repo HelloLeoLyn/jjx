@@ -29,11 +29,35 @@ public class FilmVersionSnapshot {
         try { return saved.equals(json.readTree(fresh.toString())); }
         catch (com.fasterxml.jackson.core.JsonProcessingException e) { throw new BusinessException(422,"菲林版本快照格式错误"); }
     }
-    /** 行身份字段：这些不变即视为同一色版内容，发布时不必换版；revision 只是行锁版本，不参与比对。 */
-    private static final List<String> STYLE_IDENTITY = List.of("styleNo", "name", "colorNo", "printSide",
+    /**
+     * 行身份字段：这些不变即视为同一色版内容，发布时不必换版；revision 只是行锁版本，
+     * styleNo 现已允许按机种统一改号（历史快照不改），属于显示编号而非内容身份，不参与行级换版判断。
+     */
+    private static final List<String> STYLE_IDENTITY = List.of("name", "colorNo", "printSide",
             "finish", "mesh", "imageFileId", "inkColor", "printOptions");
 
     /** 按 styleId 取快照行，供发布逐行比对；非法 styleId 直接忽略。 */
+    /**
+     * 新草稿/新版本按当前 style 主数据刷新色版号；已发布历史快照本身不改。
+     * 返回是否发生变化，供保存/发布决定写回草稿。
+     */
+    public boolean refreshStyleNos(ObjectNode content, Map<Long, String> currentStyleNos) {
+        boolean changed = false;
+        JsonNode styles = content.path("styles");
+        if (!styles.isArray() || currentStyleNos == null || currentStyleNos.isEmpty()) return false;
+        for (JsonNode node : styles) {
+            if (!(node instanceof ObjectNode row)) continue;
+            long styleId = row.path("styleId").asLong(0);
+            String current = currentStyleNos.get(styleId);
+            if (styleId <= 0 || current == null || current.isBlank()) continue;
+            if (!current.equals(row.path("styleNo").asText(""))) {
+                row.put("styleNo", current);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
     public Map<Long, JsonNode> stylesById(ObjectNode content) {
         Map<Long, JsonNode> styles = new LinkedHashMap<>();
         content.path("styles").forEach(row -> {

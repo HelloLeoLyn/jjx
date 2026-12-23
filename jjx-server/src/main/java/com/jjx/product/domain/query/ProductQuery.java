@@ -17,6 +17,9 @@ public class ProductQuery extends PageQuery {
     /** 产品名称 */
     private String productName;
 
+    /** 通用关键字：机种号/产品编码/产品名称任一包含（产品菲林工作台使用）。 */
+    private String keyword;
+
     /** 分类ID */
     private Long categoryId;
 

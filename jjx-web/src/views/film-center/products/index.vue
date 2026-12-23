@@ -4,13 +4,26 @@
       <el-card shadow="never" class="product-card" v-loading="productsLoading">
         <template #header>
           <div class="card-title">
-            产品 <span class="muted">共 {{ products.length }} 个</span>
+            产品 <span class="muted">共 {{ productTotal }} 个</span>
             <span class="card-title-actions">
               <el-button link type="primary" size="small" @click="refreshStyles">刷新</el-button>
               <el-button link type="primary" size="small" @click="openCreate()">+ 新建菲林规范</el-button>
             </span>
           </div>
         </template>
+        <div class="product-search">
+          <el-input
+            v-model="productKeyword"
+            clearable
+            placeholder="机种号 / 产品名称"
+            @keyup.enter="searchProducts"
+            @clear="searchProducts"
+          >
+            <template #append>
+              <el-button :loading="productsLoading" @click="searchProducts">搜索</el-button>
+            </template>
+          </el-input>
+        </div>
         <div class="product-list">
           <div
             v-for="item in products"
@@ -20,7 +33,9 @@
             @click="selectProduct(item.productId)"
           >
             <div class="product-code">{{ item.productCode }}</div>
-            <div class="product-name">{{ item.productName }}</div>
+            <div v-if="item.productName && item.productName !== item.productCode" class="product-name">
+              {{ item.productName }}
+            </div>
             <div class="product-meta">
               <template v-if="ledger && ledger.product.productId === item.productId">
                 {{ ledger.hasArchive ? `菲林 ${ledger.filmNo || '—'} · ${ledger.summary.styleCount} 个色版行` : '未建档' }}
@@ -29,7 +44,21 @@
             </div>
           </div>
         </div>
-        <el-empty v-if="!productsLoading && !products.length" description="没有可展示的产品" :image-size="70" />
+        <el-empty
+          v-if="!productsLoading && !products.length"
+          :description="productKeyword.trim() ? '没有符合条件的产品' : '没有可展示的产品'"
+          :image-size="70"
+        />
+        <div v-if="productTotal > 0" class="product-pagination">
+          <el-pagination
+            size="small"
+            layout="prev, pager, next"
+            :current-page="productPage"
+            :page-size="productPageSize"
+            :total="productTotal"
+            @current-change="onProductPageChange"
+          />
+        </div>
         <p class="card-hint">产品与菲林规范主档来自后端；没有菲林规范的产品会显示空态，可直接新建菲林规范。</p>
       </el-card>
 
@@ -43,17 +72,51 @@
         <el-card v-else-if="ledger" shadow="never" class="style-ledger-card">
           <template #header>
             <div class="card-title">
-              {{ ledger.hasArchive ? '菲林规范色版明细' : '菲林规范草稿色版明细' }}
-              <span class="muted">共 {{ styles.length }} 行</span>
+              {{ mainTitle }}
+              <span class="muted">共 {{ mainRowCount }} 行</span>
               <template v-if="ledger.hasArchive">
-                <span class="muted version-text">{{ latestVersionText }}</span>
-                <span v-if="hasDraft" class="muted version-text edit-text">菲林规范草稿（未发布）</span>
+                <span class="muted version-text">{{ selectedVersionTimeText }}</span>
               </template>
               <span v-else class="muted version-text">未建档</span>
+              <el-tooltip
+                placement="top"
+                content="生效版本口径为 film_style_current 行级指针；未入版本=尚无指针的草稿色版行；可用底片=状态可用的实体片，可用网版=状态已放行的网版；底片/网版数量为当前实时可用资源。"
+              >
+                <span class="table-help">说明</span>
+              </el-tooltip>
               <span class="card-title-actions">
-                <el-button v-if="ledger.hasArchive" size="small" type="primary" @click="openEditSpec">编辑菲林规范</el-button>
-                <el-button v-if="ledger.hasArchive" size="small" @click="openVersions">菲林版本</el-button>
-                <el-button v-else size="small" type="primary" @click="openCreate(selectedProductId || undefined)">新建菲林规范</el-button>
+                <el-button
+                  v-if="canPublishDraft"
+                  size="small"
+                  type="primary"
+                  :loading="headerPublishing"
+                  @click="openPublishConfirm"
+                >定版发布</el-button>
+                <el-select
+                  v-if="ledger.hasArchive"
+                  v-model="selectedVersionId"
+                  size="small"
+                  class="version-select"
+                  :loading="versionListLoading"
+                  :disabled="versionListLoading"
+                  :placeholder="versionListLoading ? '版本加载中' : '菲林版本'"
+                  aria-label="菲林版本"
+                  @change="onVersionChange"
+                >
+                  <el-option
+                    v-for="option in versionOptions"
+                    :key="option.versionId"
+                    :label="option.label"
+                    :value="option.versionId"
+                  />
+                </el-select>
+                <el-button
+                  v-if="ledger.hasArchive && !selectedVersionIsHistory"
+                  size="small"
+                  type="primary"
+                  @click="openEditSpec"
+                >编辑菲林规范</el-button>
+                <el-button v-else-if="!ledger.hasArchive" size="small" type="primary" @click="openCreate(selectedProductId || undefined)">新建菲林规范</el-button>
                 <el-button size="small" @click="refreshStyles">刷新</el-button>
                 <el-button v-if="ledger.hasArchive" size="small" type="success" @click="openPrintSpec">查看印刷规范</el-button>
               </span>
@@ -67,78 +130,108 @@
             show-icon
             title="该产品还没有菲林规范，以下草稿色版行尚未入版本；请先新建菲林规范档案，再编辑菲林规范并入版本。"
           />
-          <el-table
-            :data="styles"
-            border
-            stripe
-            size="small"
-            row-key="styleId"
-            class="style-ledger-table"
-            @row-click="openStyleDetail"
-          >
-            <el-table-column label="缩略图" width="72" align="center">
-              <template #default="{ row }">
-                <el-image
-                  v-if="imageUrl(row)"
-                  :src="imageUrl(row)"
-                  :preview-src-list="[imageUrl(row)]"
-                  preview-teleported
-                  fit="cover"
-                  class="thumb"
-                />
-                <span v-else class="muted">无</span>
-              </template>
-            </el-table-column>
-            <el-table-column prop="styleNo" label="色版号" width="150" />
-            <el-table-column label="名称" min-width="110">
-              <template #default="{ row }">{{ row.name || '—' }}</template>
-            </el-table-column>
-            <el-table-column label="色号" width="100">
-              <template #default="{ row }">{{ row.colorNo || '—' }}</template>
-            </el-table-column>
-            <el-table-column label="印法 / 要求" min-width="140">
-              <template #default="{ row }">{{ printDescription(row) }}</template>
-            </el-table-column>
-            <el-table-column label="色版备注" width="100">
-              <template #default="{ row }">{{ row.finish || '—' }}</template>
-            </el-table-column>
-            <el-table-column label="目数" width="76" align="center">
-              <template #default="{ row }">{{ row.mesh ? `${row.mesh} 目` : '—' }}</template>
-            </el-table-column>
-            <el-table-column label="状态" width="90" align="center">
-              <template #default="{ row }">
-                <el-tag size="small" :type="styleStateEnum.getTagProps(row.status).type">
-                  {{ styleStateEnum.getLabel(row.status) }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="生效版本" width="90" align="center">
-              <template #default="{ row }">
-                <el-tag v-if="row.effectiveVersionNo" size="small" :type="row.effectiveVersionNo > 1 ? 'warning' : 'info'">
-                  V{{ row.effectiveVersionNo }}
-                </el-tag>
-                <el-tag v-else size="small" type="info">未入版本</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="可用底片" width="90" align="center">
-              <template #default="{ row }">{{ row.availableCopyCount }}</template>
-            </el-table-column>
-            <el-table-column label="可用网版" width="90" align="center">
-              <template #default="{ row }">{{ row.availablePlateCount }}</template>
-            </el-table-column>
-            <el-table-column label="操作" width="180" fixed="right">
-              <template #default="{ row }">
-                <el-button v-if="isSelectableStyle(row)" link type="warning" @click.stop="openDisableImpact(row)">停用</el-button>
-                <el-button v-if="isDisabledStyle(row)" link type="primary" @click.stop="openActivate(row)">启用</el-button>
-                <el-button v-if="!isVoidStyle(row)" link type="danger" @click.stop="openVoidStyle(row)">作废</el-button>
-                <el-button link @click.stop="openDetail(row)">详情</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-          <el-empty v-if="!styles.length" description="该产品菲林规范还没有已发布的色版行" :image-size="70" />
-          <p v-if="styles.length" class="table-note">
-            生效版本取 film_style_current 行级指针；未入版本=尚无指针的草稿色版行；可用底片=状态可用的实体片，可用网版=状态已放行的网版。
-          </p>
+          <el-alert
+            v-if="versionListError"
+            class="version-load-alert"
+            type="error"
+            :closable="false"
+            show-icon
+            :title="versionListError"
+            description="版本选择器未加载，页面不会自动切换版本；请刷新重试。"
+          />
+          <template v-if="selectedVersionIsCurrent">
+            <div v-if="ledger.hasArchive && currentVersionDesignUrl" class="version-design">
+              <span class="version-design-label">设计图</span>
+              <el-image
+                :src="currentVersionDesignUrl"
+                :preview-src-list="[currentVersionDesignUrl]"
+                preview-teleported
+                fit="contain"
+                class="version-design-image"
+              />
+            </div>
+            <el-table
+              :data="styles"
+              border
+              stripe
+              size="small"
+              row-key="styleId"
+              class="style-ledger-table"
+              @row-click="openStyleDetail"
+            >
+              <el-table-column label="缩略图" width="72" align="center">
+                <template #default="{ row }">
+                  <el-image
+                    v-if="imageUrl(row)"
+                    :src="imageUrl(row)"
+                    :preview-src-list="[imageUrl(row)]"
+                    preview-teleported
+                    fit="cover"
+                    class="thumb"
+                  />
+                  <span v-else class="muted">无</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="styleNo" label="色版号" width="150" />
+              <el-table-column label="名称" min-width="110">
+                <template #default="{ row }">{{ row.name || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="色号" width="100">
+                <template #default="{ row }">{{ row.colorNo || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="印法 / 要求" min-width="140">
+                <template #default="{ row }">{{ printDescription(row) }}</template>
+              </el-table-column>
+              <el-table-column label="色版备注" width="100">
+                <template #default="{ row }">{{ row.finish || '—' }}</template>
+              </el-table-column>
+              <el-table-column label="目数" width="76" align="center">
+                <template #default="{ row }">{{ row.mesh ? `${row.mesh} 目` : '—' }}</template>
+              </el-table-column>
+              <el-table-column label="状态" width="90" align="center">
+                <template #default="{ row }">
+                  <el-tag size="small" :type="styleStateEnum.getTagProps(row.status).type">
+                    {{ styleStateEnum.getLabel(row.status) }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="当前可用底片" width="110" align="center">
+                <template #default="{ row }">{{ row.availableCopyCount }}</template>
+              </el-table-column>
+              <el-table-column label="当前可用网版" width="110" align="center">
+                <template #default="{ row }">{{ row.availablePlateCount }}</template>
+              </el-table-column>
+              <el-table-column label="操作" width="180" fixed="right">
+                <template #default="{ row }">
+                  <el-button v-if="isSelectableStyle(row)" link type="warning" @click.stop="openDisableImpact(row)">停用</el-button>
+                  <el-button v-if="isDisabledStyle(row)" link type="primary" @click.stop="openActivate(row)">启用</el-button>
+                  <el-button v-if="!isVoidStyle(row)" link type="danger" @click.stop="openVoidStyle(row)">作废</el-button>
+                  <el-button link @click.stop="openDetail(row)">详情</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <el-empty v-if="!styles.length" description="该产品菲林规范还没有已发布的色版行" :image-size="70" />
+          </template>
+          <div v-else class="version-readonly" v-loading="versionDetailLoading">
+            <el-alert
+              v-if="versionDetailError"
+              type="error"
+              :closable="false"
+              show-icon
+              :title="versionDetailError"
+            />
+            <FilmVersionDetail
+              v-else-if="versionDetail"
+              :detail="versionDetail"
+              :previous="versionPrevious"
+              :compare-state="versionCompareState"
+            />
+            <el-empty
+              v-else-if="!versionDetailLoading"
+              description="版本内容未加载"
+              :image-size="70"
+            />
+          </div>
         </el-card>
 
         <el-card v-else shadow="never" class="style-ledger-card">
@@ -300,38 +393,6 @@
       </template>
     </FilmSpecEditorDialog>
 
-    <el-drawer v-model="versionVisible" title="菲林版本" size="760px" class="version-drawer">
-      <el-table :data="versionRows" size="small" border row-key="versionId">
-        <el-table-column label="菲林版本" width="110">
-          <template #default="{ row }">V{{ row.versionNo }}</template>
-        </el-table-column>
-        <el-table-column label="状态" width="110">
-          <template #default="{ row }">
-            <el-tag size="small" :type="versionStatusEnum.getTagProps(row.status).type">
-              {{ versionStatusEnum.getLabel(row.status) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="styleCount" label="行数" width="80" align="center" />
-        <el-table-column label="发布时间" min-width="150">
-          <template #default="{ row }">{{ row.publishedTime || '—' }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="110" align="center">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="viewVersion(row)">查看内容</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-drawer>
-
-    <el-dialog v-model="versionDetailVisible" title="菲林版本内容" width="min(1100px, 96vw)" append-to-body>
-      <FilmVersionDetail
-        v-if="versionDetail"
-        :detail="versionDetail"
-        :previous="versionPrevious"
-        :compare-state="versionCompareState"
-      />
-    </el-dialog>
   </div>
 </template>
 
@@ -351,6 +412,7 @@ import { filmModelApi, filmVersionApi, loadStyleImage } from '@/api/product/film
 import type { FilmStyleLibraryRow } from '@/api/product/film'
 import { attachmentApi } from '@/api/system/attachment'
 import { FilmVersionStatusEnum as versionStatusEnum, StyleStatusEnum as styleStateEnum } from '@/enums/product/film'
+import { hasPermi } from '@/directives'
 import { FilmCenterStyleActionEnum as styleActionEnum } from '../enums'
 import { applyFilmBatchImages, filmCenterStore } from '../mock'
 import type { FilmBatchApplied, FilmBatchImage, FilmDraftStyle } from '../mock'
@@ -396,26 +458,112 @@ interface Ledger {
   styles: LedgerStyle[]
   summary: { styleCount: number; availableCopyCount: number; availablePlateCount: number }
 }
+interface VersionOption {
+  versionId: number
+  versionNo: number
+  status: string
+  label: string
+  isCurrent: boolean
+  isDraft: boolean
+  publishedBy?: string | null
+  publishedTime?: string | null
+  updateTime?: string | null
+  revision?: number | null
+}
+interface PublishSummary {
+  added?: string[]
+  changed?: string[]
+  removed?: string[]
+  skippedVoid?: string[]
+}
+interface PublishCheck {
+  draftVersionId?: number | null
+  draftVersionNo?: number | null
+  revision?: number | null
+  publishable?: boolean
+  blockers?: string[]
+  summary?: PublishSummary
+}
 
 const { go } = useFilmCenterNav()
 const products = ref<ProductLite[]>([])
 const productsLoading = ref(false)
+const productKeyword = ref('')
+const productPage = ref(1)
+const productPageSize = 10
+const productTotal = ref(0)
 const selectedProductId = ref<number | null>(null)
 const ledger = ref<Ledger | null>(null)
 const ledgerLoading = ref(false)
+let productSeq = 0
 let ledgerSeq = 0
 
 const styles = computed(() => ledger.value?.styles ?? [])
-const latestVersionText = computed(() => {
-  const version = ledger.value?.currentVersion
-  return version ? `最新菲林版本 V${version.versionNo}（已发布）` : '尚未发布'
-})
 const hasDraft = computed(() => Boolean(ledger.value?.draftVersion))
+const versionOptions = ref<VersionOption[]>([])
+const selectedVersionId = ref<number | null>(null)
+const versionListLoading = ref(false)
+const versionListError = ref('')
+const versionDetail = ref<FilmVersionDetailData | null>(null)
+const versionPrevious = ref<FilmVersionPrevious | null>(null)
+const versionCompareState = ref<'first' | 'ready' | 'unavailable'>('first')
+const versionDetailLoading = ref(false)
+const versionDetailError = ref('')
+const publishCheck = ref<PublishCheck | null>(null)
+const headerPublishing = ref(false)
+let versionListSeq = 0
+let versionDetailSeq = 0
+let publishCheckSeq = 0
+
+const selectedVersionOption = computed(
+  () => versionOptions.value.find((option) => option.versionId === selectedVersionId.value) || null,
+)
+const selectedVersionIsCurrent = computed(
+  () => !selectedVersionOption.value || selectedVersionOption.value.isCurrent,
+)
+const selectedVersionIsHistory = computed(
+  () => Boolean(selectedVersionOption.value && !selectedVersionOption.value.isCurrent && !selectedVersionOption.value.isDraft),
+)
+const mainTitle = computed(() => {
+  if (!ledger.value?.hasArchive) return '菲林规范草稿色版明细'
+  if (selectedVersionIsHistory.value) return `菲林规范 V${selectedVersionOption.value?.versionNo}（历史只读）`
+  if (selectedVersionOption.value?.isDraft) return '菲林规范草稿（只读）'
+  return '菲林规范色版明细'
+})
+const mainRowCount = computed(() => (
+  selectedVersionIsCurrent.value
+    ? styles.value.length
+    : (versionDetail.value?.styles.length ?? 0)
+))
+const selectedVersionTimeText = computed(() => {
+  const option = selectedVersionOption.value
+  if (!option) return '—'
+  if (option.isDraft) {
+    return option.updateTime ? `未发布 · 最近保存 ${option.updateTime}` : '未发布'
+  }
+  return option.publishedTime ? `发布时间 ${option.publishedTime}` : '—'
+})
+const canPublishDraft = computed(
+  () => hasDraft.value && Boolean(publishCheck.value?.publishable) && hasPermi('engineering:film:edit'),
+)
+const currentVersionDesignId = computed(() => {
+  const id = Number(ledger.value?.currentVersion?.designFileId)
+  return Number.isFinite(id) && id > 0 ? id : null
+})
+const currentVersionDesignUrl = computed(() => (
+  currentVersionDesignId.value ? attachmentApi.downloadUrl(currentVersionDesignId.value) : ''
+))
 
 async function loadProducts(preferredProductId?: number) {
+  const seq = ++productSeq
   productsLoading.value = true
   try {
-    const result: any = await listProductPage({ pageNum: 1, pageSize: 200 })
+    const result: any = await listProductPage({
+      pageNum: productPage.value,
+      pageSize: productPageSize,
+      keyword: productKeyword.value.trim() || undefined,
+    })
+    if (seq !== productSeq) return
     const rows = result?.data?.records || result?.data?.list || []
     products.value = rows
       .map((row: any) => ({
@@ -424,28 +572,47 @@ async function loadProducts(preferredProductId?: number) {
         productName: String(row.productName || ''),
       }))
       .filter((row: ProductLite) => row.productId > 0)
-    if (!products.value.length) {
+    const total = Number(result?.data?.total)
+    productTotal.value = Number.isFinite(total) ? total : products.value.length
+    const target = preferredProductId || selectedProductId.value || products.value[0]?.productId || null
+    if (target) {
+      const targetId = Number(target)
+      const currentProductId = Number(ledger.value?.product?.productId)
+      if (targetId !== selectedProductId.value || currentProductId !== targetId) {
+        await selectProduct(targetId)
+      }
+    } else {
+      resetVersionView()
       selectedProductId.value = null
       ledger.value = null
-      return
+      ledgerLoading.value = false
     }
-    const target = preferredProductId && products.value.some((row) => row.productId === preferredProductId)
-      ? preferredProductId
-      : selectedProductId.value && products.value.some((row) => row.productId === selectedProductId.value)
-        ? selectedProductId.value
-        : products.value[0].productId
-    await selectProduct(target)
   } catch (error: any) {
-    ElMessage.warning(error?.message || '产品列表加载失败')
+    if (seq === productSeq) ElMessage.warning(error?.message || '产品列表加载失败')
   } finally {
-    productsLoading.value = false
+    if (seq === productSeq) productsLoading.value = false
   }
+}
+
+function searchProducts() {
+  productPage.value = 1
+  void loadProducts()
+}
+
+function onProductPageChange(page: number) {
+  productPage.value = page
+  void loadProducts()
 }
 
 async function selectProduct(productId: number) {
   selectedProductId.value = productId
   filmCenterStore.ui.focusProductId = String(productId)
+  resetVersionView()
   await loadLedger(productId)
+  if (selectedProductId.value !== productId) return
+  if (ledger.value?.hasArchive) await loadVersionOptions(productId)
+  if (selectedProductId.value !== productId) return
+  await loadPublishCheck(productId)
 }
 
 async function loadLedger(productId: number) {
@@ -469,7 +636,12 @@ async function refreshStyles() {
     await loadProducts()
     return
   }
-  await loadLedger(selectedProductId.value)
+  const productId = selectedProductId.value
+  await loadLedger(productId)
+  if (selectedProductId.value !== productId) return
+  if (ledger.value?.hasArchive) await loadVersionOptions(productId, true)
+  if (selectedProductId.value !== productId) return
+  await loadPublishCheck(productId)
 }
 
 function imageUrl(row: LedgerStyle): string {
@@ -1082,28 +1254,15 @@ async function saveDraft() {
 
 async function publishDraft() {
   if (editSaving.value || !selectedProductId.value) return
+  const productId = selectedProductId.value
   editSaving.value = true
   try {
     const saved = await persistDraft()
-    const result: any = await filmModelApi.publishDraft(selectedProductId.value, { expectedRevision: saved.revision })
-    const data = result?.data || {}
-    const skipped = Number(data.skippedVoidCount) || 0
-    ElMessage.success(`定版发布成功：V${data.versionNo || ''}，${data.changedRowCount || 0} 行换版${skipped > 0 ? `，已跳过 ${skipped} 行已作废色版` : ''}`)
-    editVisible.value = false
-    await refreshStyles()
-    const routes = Array.isArray(data.affectedRoutes) ? data.affectedRoutes : []
-    if (routes.length) {
-      const text = routes
-        .map((route: any) => `${route.routingCode || `#${route.routingId}`} ${route.routingName || ''}`.trim())
-        .join('、')
-      await ElMessageBox.alert(
-        `以下已提交/已批准的路线引用了变化色版，历史快照不变，请按需重新提交审批：${text}`,
-        '受影响路线',
-        { confirmButtonText: '知道了' },
-      )
-    }
+    const result: any = await filmModelApi.publishDraft(productId, { expectedRevision: saved.revision })
+    await handlePublishSuccess(productId, result?.data || {})
   } catch (error: any) {
     if (!apiErrorShown(error)) ElMessage.warning(error?.message || '定版发布失败')
+    if (selectedProductId.value === productId) await refreshStyles()
   } finally {
     editSaving.value = false
   }
@@ -1129,88 +1288,147 @@ async function discardDraft() {
   }
 }
 
-/* 版本抽屉：已发布与草稿都列出，行数取版本快照 styles 长度。 */
-const versionVisible = ref(false)
-const versionLoading = ref(false)
-const versionRows = ref<any[]>([])
-const versionDetailVisible = ref(false)
-const versionDetail = ref<FilmVersionDetailData | null>(null)
-const versionPrevious = ref<FilmVersionPrevious | null>(null)
-const versionCompareState = ref<'first' | 'ready' | 'unavailable'>('first')
-let versionDetailSeq = 0
+/* 版本选择器：当前生效、草稿、已发布历史都取真实版本；历史/草稿内容只读。 */
+function resetVersionView() {
+  versionListSeq += 1
+  versionDetailSeq += 1
+  publishCheckSeq += 1
+  versionOptions.value = []
+  selectedVersionId.value = null
+  versionListLoading.value = false
+  versionListError.value = ''
+  versionDetail.value = null
+  versionPrevious.value = null
+  versionCompareState.value = 'first'
+  versionDetailLoading.value = false
+  versionDetailError.value = ''
+  publishCheck.value = null
+}
 
-async function openVersions() {
-  if (!selectedProductId.value) return
-  versionVisible.value = true
-  versionLoading.value = true
+function buildVersionOptions(rows: any[], data: Ledger | null): VersionOption[] {
+  const currentVersion = data?.currentVersion || null
+  const draftVersion = data?.draftVersion || null
+  const currentId = Number(currentVersion?.versionId) || null
+  const draftId = Number(draftVersion?.versionId) || null
+  const byId = new Map<number, VersionOption>()
+  const put = (row: any) => {
+    const versionId = Number(row?.versionId)
+    if (!Number.isFinite(versionId) || versionId <= 0 || byId.has(versionId)) return
+    const rawStatus = String(row?.status || '')
+    const isDraft = rawStatus === versionStatusEnum.DRAFT.value || (draftId !== null && versionId === draftId)
+    const isCurrent = !isDraft && (
+      (currentId !== null && versionId === currentId)
+      || (currentId === null && rawStatus === versionStatusEnum.PUBLISHED.value)
+    )
+    const versionNo = Number(row?.versionNo) || 0
+    byId.set(versionId, {
+      versionId,
+      versionNo,
+      status: rawStatus,
+      label: isCurrent ? `V${versionNo}（当前生效）` : isDraft ? '草稿（未发布）' : `V${versionNo}（历史）`,
+      isCurrent,
+      isDraft,
+      publishedBy: row?.publishedBy ?? (isCurrent ? currentVersion?.publishedBy : null) ?? null,
+      publishedTime: row?.publishedTime ?? (isCurrent ? currentVersion?.publishedTime : null) ?? null,
+      updateTime: row?.updateTime ?? (isDraft ? draftVersion?.updateTime : null) ?? null,
+      revision: Number.isFinite(Number(row?.revision)) ? Number(row.revision) : null,
+    })
+  }
+  rows.forEach(put)
+  if (currentId !== null && !byId.has(currentId)) {
+    put({ ...currentVersion, versionId: currentId, status: currentVersion?.status || versionStatusEnum.PUBLISHED.value })
+  }
+  if (draftId !== null && !byId.has(draftId)) {
+    put({ ...draftVersion, versionId: draftId, status: versionStatusEnum.DRAFT.value })
+  }
+  return Array.from(byId.values()).sort((left, right) => {
+    if (left.isCurrent !== right.isCurrent) return left.isCurrent ? -1 : 1
+    if (left.isDraft !== right.isDraft) return left.isDraft ? -1 : 1
+    return right.versionNo - left.versionNo
+  })
+}
+
+async function loadVersionOptions(productId: number, preserveSelection = false) {
+  const seq = ++versionListSeq
+  const previousSelection = selectedVersionId.value
+  versionListLoading.value = true
+  versionListError.value = ''
+  versionDetailError.value = ''
+  versionDetail.value = null
+  versionPrevious.value = null
+  versionCompareState.value = 'first'
   try {
-    const result: any = await filmVersionApi.versions(selectedProductId.value, { pageNum: 1, pageSize: 50 })
-    versionRows.value = result?.data?.records || []
+    const result: any = await filmVersionApi.versions(productId, { pageNum: 1, pageSize: 100 })
+    if (seq !== versionListSeq || selectedProductId.value !== productId) return
+    const records = Array.isArray(result?.data?.records) ? result.data.records : []
+    const data = ledger.value && Number(ledger.value.product.productId) === productId ? ledger.value : null
+    const options = buildVersionOptions(records, data)
+    versionOptions.value = options
+    const keep = preserveSelection && previousSelection !== null
+      && options.some((option) => option.versionId === previousSelection)
+    const current = options.find((option) => option.isCurrent)
+    const draft = options.find((option) => option.isDraft)
+    selectedVersionId.value = keep
+      ? previousSelection
+      : (current?.versionId ?? draft?.versionId ?? options[0]?.versionId ?? null)
+    const selected = options.find((option) => option.versionId === selectedVersionId.value) || null
+    if (selected && !selected.isCurrent) await loadSelectedVersionDetail(selected)
   } catch (error: any) {
-    ElMessage.warning(error?.message || '版本列表加载失败')
+    if (seq !== versionListSeq || selectedProductId.value !== productId) return
+    versionOptions.value = []
+    selectedVersionId.value = null
+    versionDetail.value = null
+    versionPrevious.value = null
+    versionCompareState.value = 'first'
+    versionDetailError.value = ''
+    versionListError.value = error?.message || '版本列表加载失败'
   } finally {
-    versionLoading.value = false
+    if (seq === versionListSeq) versionListLoading.value = false
   }
 }
 
-/** 版本列表按版本号倒序；取当前版本之前最近的一版作为对比基准。 */
-async function previousVersionRow(row: any): Promise<any | null> {
-  if (!versionRows.value.length && selectedProductId.value) {
-    const result: any = await filmVersionApi.versions(selectedProductId.value, { pageNum: 1, pageSize: 50 })
-    versionRows.value = result?.data?.records || []
-  }
-  const versionNo = Number(row.versionNo)
-  if (!Number.isFinite(versionNo)) return null
-  return versionRows.value
-    .filter((item) => Number(item.versionNo) < versionNo)
-    .sort((left, right) => Number(right.versionNo) - Number(left.versionNo))[0] || null
-}
-
-/** 详情接口返回 { master, version, content }；发布人/时间详情缺省时回退版本列表行。 */
-async function viewVersion(row: any) {
-  if (!selectedProductId.value) return
+async function loadSelectedVersionDetail(option: VersionOption) {
   const productId = selectedProductId.value
+  if (!productId) return
   const seq = ++versionDetailSeq
+  versionDetailLoading.value = true
+  versionDetailError.value = ''
+  versionDetail.value = null
+  versionPrevious.value = null
+  versionCompareState.value = 'first'
   try {
-    const result: any = await filmVersionApi.detail(productId, Number(row.versionId))
-    if (seq !== versionDetailSeq) return
+    const result: any = await filmVersionApi.detail(productId, option.versionId)
+    if (seq !== versionDetailSeq || selectedProductId.value !== productId
+      || selectedVersionId.value !== option.versionId) return
     const data = result?.data || {}
     const version = data.version || {}
     const styles = Array.isArray(data.content?.styles) ? data.content.styles : []
+    const designFileId = Number(data.content?.sourceFilm?.designFileId)
     versionDetail.value = {
-      versionId: Number(version.versionId ?? row.versionId),
-      versionNo: Number(version.versionNo ?? row.versionNo),
-      status: String(version.status ?? row.status ?? ''),
-      publishedBy: version.publishedBy ?? row.publishedBy ?? null,
-      publishedTime: version.publishedTime ?? row.publishedTime ?? null,
+      versionId: Number(version.versionId ?? option.versionId),
+      versionNo: Number(version.versionNo ?? option.versionNo),
+      status: String(version.status ?? option.status ?? ''),
+      publishedBy: version.publishedBy ?? option.publishedBy ?? null,
+      publishedTime: version.publishedTime ?? option.publishedTime ?? null,
+      designFileId: Number.isFinite(designFileId) && designFileId > 0 ? designFileId : null,
       styles,
     }
-    versionPrevious.value = null
-    versionCompareState.value = 'first'
-    let previous: any | null = null
-    try {
-      previous = await previousVersionRow(row)
-    } catch {
-      if (seq !== versionDetailSeq) return
-      versionCompareState.value = 'unavailable'
-      versionDetailVisible.value = true
-      return
-    }
-    if (seq !== versionDetailSeq) return
-    if (!previous) {
-      // 版本号从 1 连续递增：V1 才是首版，取不到更早版本只能降级提示。
-      versionCompareState.value = Number(row.versionNo) > 1 ? 'unavailable' : 'first'
-      versionDetailVisible.value = true
+    const previousOption = versionOptions.value
+      .filter((item) => item.versionId !== option.versionId && item.versionNo < option.versionNo && !item.isDraft)
+      .sort((left, right) => right.versionNo - left.versionNo)[0] || null
+    if (!previousOption) {
+      versionCompareState.value = option.versionNo > 1 ? 'unavailable' : 'first'
       return
     }
     try {
-      const previousResult: any = await filmVersionApi.detail(productId, Number(previous.versionId))
-      if (seq !== versionDetailSeq) return
+      const previousResult: any = await filmVersionApi.detail(productId, previousOption.versionId)
+      if (seq !== versionDetailSeq || selectedProductId.value !== productId
+        || selectedVersionId.value !== option.versionId) return
       const previousData = previousResult?.data || {}
       const previousStyles = previousData.content?.styles
       if (Array.isArray(previousStyles) && previousStyles.length) {
         versionPrevious.value = {
-          versionNo: Number(previousData.version?.versionNo ?? previous.versionNo),
+          versionNo: Number(previousData.version?.versionNo ?? previousOption.versionNo),
           styles: previousStyles,
         }
         versionCompareState.value = 'ready'
@@ -1218,13 +1436,116 @@ async function viewVersion(row: any) {
         versionCompareState.value = 'unavailable'
       }
     } catch {
-      if (seq !== versionDetailSeq) return
+      if (seq !== versionDetailSeq || selectedProductId.value !== productId
+        || selectedVersionId.value !== option.versionId) return
       versionCompareState.value = 'unavailable'
     }
-    versionDetailVisible.value = true
   } catch (error: any) {
-    if (seq !== versionDetailSeq) return
-    ElMessage.warning(error?.message || '版本内容加载失败')
+    if (seq !== versionDetailSeq || selectedProductId.value !== productId
+      || selectedVersionId.value !== option.versionId) return
+    versionDetail.value = null
+    versionDetailError.value = error?.message || '版本内容加载失败'
+  } finally {
+    if (seq === versionDetailSeq) versionDetailLoading.value = false
+  }
+}
+
+async function onVersionChange() {
+  const option = versionOptions.value.find((item) => item.versionId === selectedVersionId.value) || null
+  versionDetailSeq += 1
+  versionDetailError.value = ''
+  versionDetail.value = null
+  versionPrevious.value = null
+  versionCompareState.value = 'first'
+  versionDetailLoading.value = false
+  if (!option || option.isCurrent) return
+  await loadSelectedVersionDetail(option)
+}
+
+async function loadPublishCheck(productId: number) {
+  const seq = ++publishCheckSeq
+  publishCheck.value = null
+  const data = ledger.value
+  if (!data || Number(data.product.productId) !== productId || !data.draftVersion) return
+  try {
+    const result: any = await filmVersionApi.publishPrecheck(productId)
+    if (seq !== publishCheckSeq || selectedProductId.value !== productId) return
+    publishCheck.value = (result?.data || null) as PublishCheck | null
+  } catch {
+    if (seq !== publishCheckSeq || selectedProductId.value !== productId) return
+    publishCheck.value = null
+  }
+}
+
+function summaryLine(label: string, items?: string[]): string {
+  if (!items?.length) return ''
+  return `${label} ${items.length} 行（${items.join('、')}）`
+}
+
+async function openPublishConfirm() {
+  const check = publishCheck.value
+  if (!check?.publishable || !selectedProductId.value) return
+  const summary = check.summary || {}
+  const parts = [
+    summaryLine('新增', summary.added),
+    summaryLine('修改', summary.changed),
+    summaryLine('移除', summary.removed),
+    summary.skippedVoid?.length ? `跳过已作废 ${summary.skippedVoid.length} 行` : '',
+  ].filter(Boolean)
+  const message = parts.length
+    ? `确认将草稿定版发布：${parts.join('；')}。`
+    : '草稿与当前生效版本无行级差异，确认仍发布新版本？'
+  try {
+    await ElMessageBox.confirm(message, '定版发布', {
+      type: 'warning', confirmButtonText: '确认发布', cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  await publishDraftFromHeader()
+}
+
+async function publishDraftFromHeader() {
+  const productId = selectedProductId.value
+  const revision = Number(publishCheck.value?.revision)
+  if (!productId || !Number.isFinite(revision)) {
+    ElMessage.warning('请刷新草稿后重试')
+    return
+  }
+  headerPublishing.value = true
+  try {
+    const result: any = await filmModelApi.publishDraft(productId, { expectedRevision: revision })
+    await handlePublishSuccess(productId, result?.data || {})
+  } catch (error: any) {
+    if (!apiErrorShown(error)) ElMessage.warning(error?.message || '定版发布失败')
+    if (selectedProductId.value === productId) await refreshStyles()
+  } finally {
+    headerPublishing.value = false
+  }
+}
+
+async function handlePublishSuccess(productId: number, data: any) {
+  const skipped = Number(data.skippedVoidCount) || 0
+  ElMessage.success(`定版发布成功：V${data.versionNo || ''}，${data.changedRowCount || 0} 行换版${skipped > 0 ? `，已跳过 ${skipped} 行已作废色版` : ''}`)
+  editVisible.value = false
+  if (selectedProductId.value === productId) {
+    await refreshStyles()
+    const current = versionOptions.value.find((option) => option.isCurrent)
+    if (current && selectedVersionId.value !== current.versionId) {
+      selectedVersionId.value = current.versionId
+      await onVersionChange()
+    }
+  }
+  const routes = Array.isArray(data.affectedRoutes) ? data.affectedRoutes : []
+  if (routes.length) {
+    const text = routes
+      .map((route: any) => `${route.routingCode || `#${route.routingId}`} ${route.routingName || ''}`.trim())
+      .join('、')
+    await ElMessageBox.alert(
+      `以下已提交/已批准的路线引用了变化色版，历史快照不变，请按需重新提交审批：${text}`,
+      '受影响路线',
+      { confirmButtonText: '知道了' },
+    )
   }
 }
 
@@ -1250,8 +1571,9 @@ defineExpose({
   saveDraft,
   publishDraft,
   discardDraft,
-  openVersions,
-  viewVersion,
+  onVersionChange,
+  openPublishConfirm,
+  loadVersionOptions,
   editForm,
   editVisible,
   refreshStyles,
@@ -1292,6 +1614,41 @@ defineExpose({
   margin-left: 10px;
   font-weight: 400;
 }
+.table-help {
+  margin-left: 8px;
+  color: var(--el-color-primary);
+  font-size: 12px;
+  font-weight: 400;
+  cursor: help;
+}
+.version-select {
+  width: 176px;
+}
+.version-load-alert {
+  margin-bottom: 12px;
+}
+.version-design {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.version-design-label {
+  flex: none;
+  color: #909399;
+  font-size: 12px;
+  line-height: 22px;
+}
+.version-design-image {
+  width: min(520px, 100%);
+  max-height: 180px;
+  border: 1px solid #ebeef5;
+  border-radius: 4px;
+  background: #fafafa;
+}
+.version-readonly {
+  min-height: 140px;
+}
 .create-style-table { width: 100%; min-width: 0; }
 .ink-history-current { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
 .ink-history-current.is-pickable { color: var(--el-color-primary); cursor: pointer; }
@@ -1317,10 +1674,18 @@ defineExpose({
   font-size: 12px;
   line-height: 18px;
 }
+.product-search {
+  margin-bottom: 10px;
+}
 .product-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.product-pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
 }
 .product-item {
   padding: 10px 12px;

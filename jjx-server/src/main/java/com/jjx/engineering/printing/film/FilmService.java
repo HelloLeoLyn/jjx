@@ -34,6 +34,8 @@ public class FilmService {
     private final StyleDeletionRepository styleDeletion;
     @org.springframework.beans.factory.annotation.Autowired
     private FilmCopyLifecycleService copyLifecycle;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private FilmStyleNumberService styleNumbers;
 
     private static void check(boolean ok, String message) {
         if (!ok) throw new BusinessException(422, message);
@@ -214,9 +216,7 @@ public class FilmService {
         for (Map<String, Object> row : rows) ids.add(((Number) row.get("styleId")).longValue());
         Map<Long, Integer> refs = query.filmRefCounts(ids);
         Map<Long, Integer> copyRefs = query.copyRefCounts(ids);
-        List<String> styleNos = new ArrayList<>();
-        for (Map<String, Object> row : rows) styleNos.add(Objects.toString(row.get("styleNo"), ""));
-        Map<String, Integer> plateRefs = query.plateRefCounts(styleNos);
+        Map<Long, Integer> plateRefs = query.plateRefCountsByIds(ids);
         java.util.Set<Long> productIds = new LinkedHashSet<>();
         for (Map<String, Object> row : rows)
             if (row.get("productId") instanceof Number number) productIds.add(number.longValue());
@@ -229,7 +229,7 @@ public class FilmService {
             Map<String, Object> item = new LinkedHashMap<>(row);
             item.put("filmRefCount", refs.getOrDefault(styleId, 0));
             item.put("copyRefCount", copyRefs.getOrDefault(styleId, 0));
-            item.put("plateRefCount", plateRefs.getOrDefault(Objects.toString(row.get("styleNo"), ""), 0));
+            item.put("plateRefCount", plateRefs.getOrDefault(styleId, 0));
             item.put("filmIds", query.filmIdsOfStyle(styleId));
             if (row.get("productId") instanceof Number number) {
                 Map<String, Object> product = products.get(number.longValue());
@@ -315,7 +315,7 @@ public class FilmService {
         if (changed) {
             check(STYLE_DRAFT.equals(locked.status()), "样式已启用或停用，请另建样式后再修改印刷内容");
             check(query.copyCoverageOfStyle(styleId) == 0
-                    && query.plateRefCountOfStyle(Objects.toString(before.get("styleNo"), "")) == 0,
+                    && query.plateRefCountOfStyle(styleId, Objects.toString(before.get("styleNo"), "")) == 0,
                     "样式已被实体片或网版引用，不能从工艺路线修改名称或色号");
             check(expectedRevision != null && expectedRevision == locked.revision(),
                     "菲林样式已变化，请刷新路线后重试");
@@ -409,7 +409,7 @@ public class FilmService {
         boolean disabled = FilmEngineeringQuery.STYLE_DISABLED.equals(status);
         boolean voided = FilmEngineeringQuery.STYLE_VOID.equals(status);
         boolean referenced = query.copyCoverageOfStyle(styleId) > 0
-                || query.plateRefCountOfStyle(Objects.toString(style.get("styleNo"), "")) > 0;
+                || query.plateRefCountOfStyle(styleId, Objects.toString(style.get("styleNo"), "")) > 0;
         String reason = voided ? "色版行已作废，不可修改；请新建替代色版"
                 : active ? "样式已启用，不可修改；请停用后另建"
                 : disabled ? "样式已停用，不可修改；请新建替代样式"
@@ -479,7 +479,7 @@ public class FilmService {
         check(STYLE_DRAFT.equals(style.status()), "只能删除未启用的草稿样式；已启用或停用的样式请保留");
         check(query.filmIdsOfStyle(styleId).isEmpty(), "样式已关联菲林档案，不能删除，请先解除关联");
         check(query.copyCoverageOfStyle(styleId) == 0, "样式已被实体片引用，不能删除");
-        check(query.plateRefCountOfStyle(style.styleNo()) == 0, "样式已被网版引用，不能删除");
+        check(query.plateRefCountOfStyle(style.id(), style.styleNo()) == 0, "样式已被网版引用，不能删除");
         try {
             check(styleDeletion.delete(style) == 1, "样式已变化，请刷新后重试");
         } catch (org.springframework.dao.DataIntegrityViolationException error) {
@@ -510,7 +510,7 @@ public class FilmService {
         List<Long> beforeFilmIds = query.filmIdsOfStyle(styleId);
         // 79：被实体片或网版引用的样式，身份字段不允许改，只能停用/启用后另建；洗版/作废的版也算引用。
         boolean referenced = query.copyCoverageOfStyle(styleId) > 0
-                || query.plateRefCountOfStyle(Objects.toString(style.get("styleNo"), "")) > 0;
+                || query.plateRefCountOfStyle(styleId, Objects.toString(style.get("styleNo"), "")) > 0;
         boolean active = STATUS_ACTIVE.equals(Objects.toString(style.get("status"), ""));
         boolean imageChanged = (clearImage && style.get("imageFileId") != null)
                 || (input.imageFileId() != null && !input.imageFileId().equals(
@@ -718,7 +718,9 @@ public class FilmService {
         String name = optionalText(input.name(), 200, "样式名称");
         check(name != null, "请填写样式名称");
         if (input.mesh() != null) check(input.mesh() > 0, "目数必须大于 0");
-        String styleNo = numbers.generateBusinessNumberByType("PRINT_STYLE", "ST-", "yyMM'-'", 4);
+        String styleNo = styleNumbers == null
+                ? numbers.generateBusinessNumberByType("PRINT_STYLE", "ST-", "yyMM'-'", 4)
+                : styleNumbers.next(input.productId());
         jdbc.update("""
             INSERT INTO style(style_no,name,image_file_id,product_id,color_no,ink_no,ink_material_id,print_side,print_options,finish,mesh,status,create_by,create_time)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(3))

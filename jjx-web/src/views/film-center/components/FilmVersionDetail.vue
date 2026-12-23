@@ -13,6 +13,17 @@
       <el-descriptions-item label="对比基准">{{ compareBaseText }}</el-descriptions-item>
     </el-descriptions>
 
+    <section v-if="designImageId" class="version-design">
+      <span class="version-design-label">设计图</span>
+      <el-image
+        :src="imageUrl(designImageId)"
+        :preview-src-list="[imageUrl(designImageId)]"
+        preview-teleported
+        fit="contain"
+        class="version-design-image"
+      />
+    </section>
+
     <el-alert
       v-if="compareState === 'first'"
       class="compare-alert"
@@ -189,6 +200,7 @@ const props = defineProps<{
 }>()
 
 const isDraft = computed(() => props.detail.status === versionStatusEnum.DRAFT.value)
+const designImageId = computed(() => styleImageId(props.detail.designFileId))
 const publishedByText = computed(() => (isDraft.value ? '—' : props.detail.publishedBy || '—'))
 const publishedTimeText = computed(() => {
   if (isDraft.value) return '未发布'
@@ -218,6 +230,24 @@ function imageUrl(imageFileId: number | null): string {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+.version-design {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.version-design-label {
+  flex: none;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 22px;
+}
+.version-design-image {
+  width: min(520px, 100%);
+  max-height: 180px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 4px;
+  background: var(--el-fill-color-lighter);
 }
 .compare-alert {
   margin: 0;

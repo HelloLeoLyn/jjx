@@ -4,6 +4,7 @@ import FilmVersionDetail from '../components/FilmVersionDetail.vue'
 import { diffFilmVersionStyles } from '../components/filmVersionDiff'
 import type { FilmVersionDetailData, FilmVersionStyle } from '../components/filmVersionDiff'
 import Products from '../products/index.vue'
+import { createPinia } from 'pinia'
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
@@ -181,7 +182,7 @@ function ledger() {
   return {
     product: { productId: 1, productCode: 'P-1', productName: '抽屉盒' },
     hasArchive: true, filmNo: 'FL-1', master: { masterId: 1, revision: 4 },
-    currentVersion: { versionId: 12, versionNo: 2, status: 'PUBLISHED' },
+    currentVersion: { versionId: 13, versionNo: 3, status: 'PUBLISHED' },
     draftVersion: null,
     styles: [ledgerStyle(1, 'ST-1', 2), ledgerStyle(2, 'ST-2', 2)],
     summary: { styleCount: 2, availableCopyCount: 0, availablePlateCount: 0 },
@@ -208,34 +209,30 @@ beforeEach(() => {
   api.listProductPage.mockResolvedValue({ data: { records: [{ productId: 1, productCode: 'P-1', productName: '抽屉盒' }] } })
   api.productFilmLedger.mockResolvedValue({ data: ledger() })
   api.versions.mockResolvedValue({ data: { records: [
-    { versionId: 12, versionNo: 2, status: 'PUBLISHED', styleCount: 3, publishedBy: 'lisi', publishedTime: '2026-12-08 11:00:00' },
-    { versionId: 11, versionNo: 1, status: 'SUPERSEDED', styleCount: 2, publishedBy: 'zhangsan', publishedTime: '2026-12-01 09:00:00' },
+    { versionId: 13, versionNo: 3, status: 'PUBLISHED', styleCount: 2, publishedBy: 'wangwu', publishedTime: '2026-12-10 10:00:00' },
+    { versionId: 12, versionNo: 2, status: 'SUPERSEDED', styleCount: 3, publishedBy: 'lisi', publishedTime: '2026-12-08 11:00:00' },
+    { versionId: 11, versionNo: 1, status: 'SUPERSEDED', styleCount: 3, publishedBy: 'zhangsan', publishedTime: '2026-12-01 09:00:00' },
   ] } })
   api.versionDetail.mockImplementation((_productId: number, versionId: number) => Promise.resolve({ data: detailPayload(versionId) }))
 })
 
-function button(wrapper: ReturnType<typeof mount>, label: string) {
-  return wrapper.findAll('button').find((item) => item.text() === label)
-}
-
 async function page() {
-  const wrapper = mount(Products as never, { global })
+  const wrapper = mount(Products as never, { global: { ...global, plugins: [createPinia()] } })
   await flushPromises()
   return wrapper
 }
 
-async function openDetail(wrapper: ReturnType<typeof mount>, index = 0) {
-  await button(wrapper, '菲林版本')!.trigger('click')
-  await flushPromises()
-  const viewButtons = wrapper.findAll('button').filter((item) => item.text() === '查看内容')
-  await viewButtons[index].trigger('click')
+async function selectVersion(wrapper: ReturnType<typeof mount>, versionId: number) {
+  const state = (wrapper.vm as any).$.setupState
+  state.selectedVersionId = versionId
+  await state.onVersionChange()
   await flushPromises()
 }
 
-describe('版本内容弹窗接入（dev-20261208-147）', () => {
-  it('查看非首版：详情按 version 块取值，并取上一版内容做对比', async () => {
+describe('版本选择器接入（dev-20261208-147）', () => {
+  it('选择非首版历史：详情按 version 块取值，并取上一版内容做对比', async () => {
     const wrapper = await page()
-    await openDetail(wrapper, 0)
+    await selectVersion(wrapper, 12)
 
     expect(api.versionDetail).toHaveBeenCalledWith(1, 12)
     expect(api.versionDetail).toHaveBeenCalledWith(1, 11)
@@ -248,12 +245,13 @@ describe('版本内容弹窗接入（dev-20261208-147）', () => {
     expect(text).toContain('9001')
     expect(text).toContain('ST-3')
     expect(text).toContain('ST-4')
+    expect(text).toContain('历史只读')
     wrapper.unmount()
   })
 
-  it('查看首版：只取本版内容，提示首版无对比', async () => {
+  it('选择首版历史：只取本版内容，提示首版无对比', async () => {
     const wrapper = await page()
-    await openDetail(wrapper, 1)
+    await selectVersion(wrapper, 11)
 
     expect(api.versionDetail).toHaveBeenCalledTimes(1)
     expect(api.versionDetail).toHaveBeenCalledWith(1, 11)
@@ -266,7 +264,7 @@ describe('版本内容弹窗接入（dev-20261208-147）', () => {
       ? Promise.resolve({ data: detailPayload(12) })
       : Promise.reject(new Error('上一版读取失败'))))
     const wrapper = await page()
-    await openDetail(wrapper, 0)
+    await selectVersion(wrapper, 12)
 
     expect(wrapper.text()).toContain('仅显示本版内容')
     expect(wrapper.text()).toContain('本版行清单（3 行）')
