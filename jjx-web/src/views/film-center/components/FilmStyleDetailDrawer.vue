@@ -80,7 +80,12 @@
         <el-descriptions-item label="色号">{{ color.code }}</el-descriptions-item>
         <el-descriptions-item label="名称">{{ color.label || '未填写' }}</el-descriptions-item>
         <el-descriptions-item label="色卡">{{ color.book || '未填写' }}</el-descriptions-item>
-        <el-descriptions-item label="色组">{{ color.group || '未填写' }}</el-descriptions-item>
+        <el-descriptions-item label="色组">
+          <span v-if="color.groups?.length" class="color-groups">
+            <el-tag v-for="group in color.groups" :key="group" size="small" type="info">{{ group }}</el-tag>
+          </span>
+          <span v-else>未填写</span>
+        </el-descriptions-item>
       </el-descriptions>
       <p v-else>未匹配到已启用的色号档案，保留原色号：{{ styleRow.colorNo }}</p>
     </el-dialog>
@@ -231,6 +236,7 @@ h4 { font-size: 14px; margin: 0 0 12px; }
 .history-description { margin: 6px 0 0; font-size: 13px; color: var(--el-text-color-secondary); }
 .el-pagination { justify-content: flex-end; }
 .co-plate-members { list-style: none; margin: 0; padding: 0; max-height: 230px; overflow: auto; border: 1px solid var(--el-border-color-lighter); border-radius: 6px; }
+.color-groups { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .co-plate-members li { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(90px, 1fr); align-items: center; gap: 10px; padding: 10px 12px; font-size: 13px; }
 .co-plate-members li + li { border-top: 1px solid var(--el-border-color-lighter); }
 .member-product, .member-name { overflow-wrap: anywhere; }

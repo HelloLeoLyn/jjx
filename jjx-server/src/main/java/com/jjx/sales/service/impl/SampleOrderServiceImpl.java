@@ -29,6 +29,7 @@ import com.jjx.engineering.domain.entity.EngineeringRouting;
 import com.jjx.product.domain.vo.EngineeringRoutingItemVO;
 import com.jjx.product.domain.vo.EngineeringRoutingVO;
 import com.jjx.sales.domain.vo.SampleProductPlanVO;
+import com.jjx.engineering.printing.ink.ColorCode;
 import com.jjx.system.annotation.Event;
 import com.jjx.system.domain.entity.SysDictItem;
 import com.jjx.system.domain.entity.SysOperLog;
@@ -4777,7 +4778,8 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
                     .filter(i -> containsIgnoreCase(i.getLabel(), lower)
                             || containsIgnoreCase(i.getItemKey(), lower)
                             || containsIgnoreCase(i.getItemValue(), lower)
-                            || containsIgnoreCase(i.getRemark(), lower))
+                            || containsIgnoreCase(i.getRemark(), lower)
+                            || matchesColorGroups(i, lower))
                     .limit(max)
                     .map(this::dictLabelText)
                     .collect(Collectors.toList());
@@ -4841,6 +4843,20 @@ public class SampleOrderServiceImpl implements ISampleOrderService {
     /** 是否包含（大小写不敏感，s 可能为 null） */
     private boolean containsIgnoreCase(String s, String lowerKeyword) {
         return s != null && s.toLowerCase().contains(lowerKeyword);
+    }
+
+    /** 色组多选后按 ext_data.groups 匹配；旧单选 remark 由调用方继续按备注匹配。 */
+    private boolean matchesColorGroups(SysDictItem item, String lowerKeyword) {
+        String extData = item.getExtData();
+        if (extData == null || extData.isBlank()) {
+            return false;
+        }
+        try {
+            return ColorCode.groups(objectMapper.readTree(extData), null).stream()
+                    .anyMatch(group -> group.toLowerCase().contains(lowerKeyword));
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     /** 归一化：剥离 PANTONE 前缀/空格后的大写短号（185C） */

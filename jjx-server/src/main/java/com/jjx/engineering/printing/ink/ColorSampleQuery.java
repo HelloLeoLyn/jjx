@@ -12,10 +12,10 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 色卡只读查询（读模型）：色号字典 engineering_color + ext_data.hex/book/source。
+ * 色卡只读查询（读模型）：色号字典 engineering_color + ext_data.hex/book/source/groups。
  *
  * 色卡体系（RAL/Pantone/客户色卡）不另建表：色号本身就是字典项，
- * 屏幕色值放字典项 ext_data.hex，由色号档案页维护，避免第二真源。
+ * 屏幕色值放字典项 ext_data.hex，色组放 ext_data.groups，由色号档案页维护，避免第二真源。
  */
 @Repository
 @RequiredArgsConstructor
@@ -23,7 +23,7 @@ public class ColorSampleQuery {
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
 
-    /** 按色号/名称/分组/色卡/色值模糊匹配；只返回启用档案，keyword 为空取全部（按字典排序）。 */
+    /** 按色号/名称/色组/色卡/色值模糊匹配；只返回启用档案，keyword 为空取全部（按字典排序）。 */
     public List<Map<String, Object>> list(String keyword, int limit) {
         String kw = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         List<Map<String, Object>> rows = jdbc.query(
@@ -34,8 +34,8 @@ public class ColorSampleQuery {
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("code", ColorArchiveService.codeText(rs.getString("item_value")));
                     row.put("label", rs.getString("label"));
-                    row.put("group", rs.getString("remark"));
                     JsonNode ext = parseExt(rs.getString("ext_data"));
+                    row.put("groups", ColorCode.groups(ext, rs.getString("remark")));
                     row.put("hex", validHex(text(ext, "hex")));
                     row.put("book", text(ext, "book"));
                     row.put("source", text(ext, "source"));
@@ -58,7 +58,13 @@ public class ColorSampleQuery {
 
     private static boolean matches(Map<String, Object> row, String kw) {
         for (Object value : row.values()) {
-            if (value != null && String.valueOf(value).toLowerCase(Locale.ROOT).contains(kw)) {
+            if (value instanceof Iterable<?> items) {
+                for (Object item : items) {
+                    if (item != null && String.valueOf(item).toLowerCase(Locale.ROOT).contains(kw)) {
+                        return true;
+                    }
+                }
+            } else if (value != null && String.valueOf(value).toLowerCase(Locale.ROOT).contains(kw)) {
                 return true;
             }
         }

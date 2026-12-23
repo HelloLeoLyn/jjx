@@ -12,7 +12,7 @@ vi.mock('@/store/modules/user', () => ({
 }))
 vi.mock('@/api/engineering/colorSample', () => ({
   colorSampleApi: { list: vi.fn() },
-  colorArchiveApi: { create: vi.fn() },
+  colorArchiveApi: { list: vi.fn(), create: vi.fn() },
   COLOR_BOOKS: ['PANTONE C', 'PANTONE U', 'RAL Classic'],
 }))
 const dialogStub = {
@@ -29,11 +29,14 @@ const mountOptions = {
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.canEdit = true
+  vi.mocked(colorArchiveApi.list).mockResolvedValue({
+    data: { records: [], total: 0, groups: ['红', '蓝'] },
+  } as never)
 })
 
 describe('色号选择器：色号带出屏幕色值', () => {
   it('已建档色号抛 pick 并带 hex；未建档文本不回填', async () => {
-    const sample = { code: 'PANTONE 186 C', label: 'PANTONE 186 C', group: '红/粉', hex: '#C8102E' }
+    const sample = { code: 'PANTONE 186 C', label: 'PANTONE 186 C', groups: ['红', '粉'], hex: '#C8102E' }
     vi.mocked(colorSampleApi.list).mockResolvedValue({ data: [sample] } as never)
 
     const wrapper = mount(ColorCodePicker, {
@@ -93,7 +96,7 @@ it('菲林手工模式允许未建档色号，保留原始色号内容，不创�
 })
 
 it('色号输入框左侧显示当前色块，未知色号显示虚线空色块', async () => {
-  const sample = { code: 'PANTONE 186 C', label: 'PANTONE 186 C', group: '红/粉', hex: '#C8102E' }
+  const sample = { code: 'PANTONE 186 C', label: 'PANTONE 186 C', groups: ['红', '粉'], hex: '#C8102E' }
   vi.mocked(colorSampleApi.list).mockResolvedValue({ data: [sample] } as never)
   const known = mount(ColorCodePicker, {
     props: { modelValue: 'PANTONE 186 C' },
@@ -136,10 +139,11 @@ it('有 ink:edit 权限时输入未建档色号可新建并选中，无权限时
   await flushPromises()
   const dialog = wrapper.findComponent({ name: 'ColorCodeCreateDialog' })
   expect(dialog.exists()).toBe(true)
+  expect(dialog.props('groups')).toEqual(['红', '蓝'])
   const dialogState = (dialog.vm as any).$.setupState
   expect(dialogState.form.code).toBe('PANTONE 186 C')
   dialogState.form.book = 'PANTONE C'
-  dialogState.form.group = '红/粉'
+  dialogState.form.groups = ['红', '粉']
   dialogState.form.hex = '#C8102E'
   await flushPromises()
   await wrapper
@@ -151,7 +155,7 @@ it('有 ink:edit 权限时输入未建档色号可新建并选中，无权限时
   expect(colorArchiveApi.create).toHaveBeenCalledWith({
     code: 'PANTONE 186 C',
     book: 'PANTONE C',
-    group: '红/粉',
+    groups: ['红', '粉'],
     hex: '#C8102E',
     source: 'MANUAL',
   })

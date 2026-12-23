@@ -48,6 +48,7 @@
   <ColorCodeCreateDialog
     v-model="createVisible"
     :initial-code="createCode"
+    :groups="createGroups"
     :saving="creating"
     @submit="saveCreate"
   />
@@ -81,6 +82,7 @@ const loading = ref(false)
 const queryKeyword = ref('')
 const createVisible = ref(false)
 const createCode = ref('')
+const createGroups = ref<string[]>([])
 const creating = ref(false)
 const currentHex = ref('')
 const currentTitle = computed(() => {
@@ -183,9 +185,20 @@ function openCreate() {
   if (!canCreate.value) return
   createCode.value = queryKeyword.value.trim()
   createVisible.value = true
+  void loadCreateGroups()
 }
 
-async function saveCreate(input: { code: string; book: string; group: string; hex: string }) {
+/** 新建弹窗的色组候选复用档案页同一份标准/自定义汇总；失败时仍允许手工输入。 */
+async function loadCreateGroups() {
+  try {
+    const response = await colorArchiveApi.list({ pageNum: 1, pageSize: 1 })
+    createGroups.value = response.data?.groups || []
+  } catch {
+    createGroups.value = []
+  }
+}
+
+async function saveCreate(input: { code: string; book: string; groups: string[]; hex: string }) {
   if (creating.value) return
   const code = normalizeCode(input.code)
   if (!code) {
@@ -201,11 +214,12 @@ async function saveCreate(input: { code: string; book: string; group: string; he
     ElMessage.warning('色值须为 #RRGGBB')
     return
   }
+  const groups = [...new Set(input.groups.map((group) => group.trim()).filter(Boolean))]
   creating.value = true
   try {
     await colorArchiveApi.create({
       code,
-      group: input.group.trim(),
+      groups,
       hex,
       book: input.book.trim(),
       source: 'MANUAL',
@@ -217,7 +231,7 @@ async function saveCreate(input: { code: string; book: string; group: string; he
       options.value.find((item) => item.code.toUpperCase() === code) || {
         code,
         label: code,
-        group: input.group.trim() || null,
+        groups,
         hex: hex || null,
         book: input.book.trim() || null,
         source: 'MANUAL',

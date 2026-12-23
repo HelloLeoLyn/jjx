@@ -25,7 +25,13 @@
         </el-select>
       </el-form-item>
       <el-form-item label="色组" data-field="色组">
-        <el-input v-model="form.group" maxlength="500" placeholder="如 红/粉" />
+        <ColorGroupSelect
+          v-model="form.groups"
+          :groups="groups"
+          creatable
+          placeholder="选择或填写色组"
+          style="width: 100%"
+        />
       </el-form-item>
       <el-form-item label="色值" data-field="色值">
         <el-input v-model="form.hex" maxlength="7" placeholder="#RRGGBB（可空）" />
@@ -40,24 +46,30 @@
 <script setup lang="ts">
 import { reactive, watch } from 'vue'
 import AppDialog from '@/components/common-ui/AppDialog.vue'
+import ColorGroupSelect from './ColorGroupSelect.vue'
 import { COLOR_BOOKS } from '@/api/engineering/colorSample'
 
 defineOptions({ name: 'ColorCodeCreateDialog' })
 
 const props = withDefaults(
-  defineProps<{ modelValue: boolean; initialCode?: string; saving?: boolean }>(),
-  { initialCode: '', saving: false }
+  defineProps<{ modelValue: boolean; initialCode?: string; saving?: boolean; groups?: string[] }>(),
+  { initialCode: '', saving: false, groups: () => [] }
 )
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
-  (e: 'submit', input: { code: string; book: string; group: string; hex: string }): void
+  (e: 'submit', input: { code: string; book: string; groups: string[]; hex: string }): void
 }>()
 
-const form = reactive({ code: '', book: '', group: '', hex: '' })
+const form = reactive<{ code: string; book: string; groups: string[]; hex: string }>({
+  code: '',
+  book: '',
+  groups: [],
+  hex: '',
+})
 function reset(code = '') {
   form.code = code.trim()
   form.book = ''
-  form.group = ''
+  form.groups = []
   form.hex = ''
 }
 watch(
@@ -74,7 +86,7 @@ function submit() {
   emit('submit', {
     code: form.code.trim(),
     book: form.book.trim(),
-    group: form.group.trim(),
+    groups: [...new Set(form.groups.map((group) => group.trim()).filter(Boolean))],
     hex: form.hex.trim(),
   })
 }

@@ -36,7 +36,7 @@
         placeholder="全部色组"
         aria-label="按色组筛选"
         data-field="色组筛选"
-        style="width: 160px"
+        style="width: 220px"
         @change="search"
       />
       <el-input
@@ -65,9 +65,21 @@
           <el-table-column label="色卡" width="130"
             ><template #default="{ row }">{{ row.book || '-' }}</template></el-table-column
           >
-          <el-table-column label="色组" min-width="100" show-overflow-tooltip
-            ><template #default="{ row }">{{ row.group || '未分组' }}</template></el-table-column
-          >
+          <el-table-column label="色组" min-width="140">
+            <template #default="{ row }">
+              <span v-if="row.groups?.length" class="group-tags">
+                <el-tag
+                  v-for="group in row.groups"
+                  :key="group"
+                  class="group-tag"
+                  size="small"
+                  type="info"
+                  >{{ group }}</el-tag
+                >
+              </span>
+              <span v-else>未分组</span>
+            </template>
+          </el-table-column>
           <el-table-column label="色块" width="70"
             ><template #default="{ row }">
               <span class="archive-swatch" :style="swatchStyle(row.hex)" />
@@ -122,7 +134,24 @@
           </div>
           <div>
             <dt>色组</dt>
-            <dd>{{ selected.group || '未分组' }}<span v-if="selected.group && selected.source === 'REFERENCE'" class="group-reference">参考分类</span></dd>
+            <dd>
+              <span v-if="selected.groups?.length" class="group-tags">
+                <el-tag
+                  v-for="group in selected.groups"
+                  :key="group"
+                  class="group-tag"
+                  size="small"
+                  type="info"
+                  >{{ group }}</el-tag
+                >
+              </span>
+              <span v-else>未分组</span>
+              <span
+                v-if="selected.groups?.length && selected.source === 'REFERENCE'"
+                class="group-reference"
+                >参考分类</span
+              >
+            </dd>
           </div>
           <div>
             <dt>HEX</dt>
@@ -174,7 +203,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="色组" data-field="色组">
-          <ColorGroupSelect v-model="form.group" :groups="groups" creatable placeholder="选择或填写色组" style="width: 100%" />
+          <ColorGroupSelect v-model="form.groups" :groups="groups" creatable placeholder="选择或填写色组" style="width: 100%" />
           <span class="group-help">参考分类用于归类检索，部分参考色号按屏幕色值辅助划分，可人工调整。</span>
         </el-form-item>
         <el-form-item label="来源" data-field="来源">
@@ -214,11 +243,11 @@ import {
   colorArchiveApi,
   COLOR_BOOKS,
   COLOR_SOURCES,
-  UNGROUPED_COLOR_GROUP,
   type ColorArchiveInput,
   type ColorArchiveItem,
 } from '@/api/engineering/colorSample'
 import { copyText } from '@/utils/clipboard'
+import { UNGROUPED_COLOR_GROUP } from '@/utils/colorGroup'
 import { CommonStatusEnum } from '@/enums/common/StatusEnum'
 
 defineOptions({ name: 'InkColor' })
@@ -226,7 +255,7 @@ defineOptions({ name: 'InkColor' })
 type StatusFilter = '' | 'active' | 'inactive'
 
 const bookFilter = ref('')
-const groupFilter = ref('')
+const groupFilter = ref<string[]>([])
 const groups = ref<string[]>([])
 const statusFilter = ref<StatusFilter>('active')
 const keyword = ref('')
@@ -242,7 +271,7 @@ const busyId = ref<number>()
 const selectedId = ref<number>()
 const form = reactive<ColorArchiveInput>({
   code: '',
-  group: '',
+  groups: [],
   hex: '',
   book: '',
   source: 'MANUAL',
@@ -258,12 +287,14 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
+    const namedGroups = groupFilter.value.filter((value) => value && value !== UNGROUPED_COLOR_GROUP)
+    const ungrouped = groupFilter.value.includes(UNGROUPED_COLOR_GROUP)
     const result = await colorArchiveApi.list({
       keyword: keyword.value.trim() || undefined,
       active: statusFilter.value === '' ? undefined : statusFilter.value === 'active',
       book: bookFilter.value || undefined,
-      group: groupFilter.value && groupFilter.value !== UNGROUPED_COLOR_GROUP ? groupFilter.value : undefined,
-      ungrouped: groupFilter.value === UNGROUPED_COLOR_GROUP || undefined,
+      groups: namedGroups.length ? namedGroups : undefined,
+      ungrouped: ungrouped || undefined,
       pageNum: page.value,
       pageSize: 20,
     })
@@ -293,7 +324,7 @@ function edit(row?: ColorArchiveItem) {
   editingId.value = row?.id
   Object.assign(form, {
     code: row?.code || '',
-    group: row?.group || '',
+    groups: row?.groups ? [...row.groups] : [],
     hex: row?.hex || '',
     book: row?.book || '',
     source: row?.source || 'MANUAL',
@@ -311,7 +342,7 @@ async function save() {
   try {
     const input: ColorArchiveInput = {
       code,
-      group: form.group.trim(),
+      groups: [...new Set((form.groups || []).map((group) => group.trim()).filter(Boolean))],
       hex,
       book: form.book?.trim() || '',
       source: form.source?.trim() || 'MANUAL',
@@ -436,6 +467,12 @@ onBeforeUnmount(() => {
 .color-detail dd {
   margin: 0;
   user-select: text;
+}
+.group-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  vertical-align: middle;
 }
 .group-reference, .group-help {
   color: var(--el-text-color-secondary);

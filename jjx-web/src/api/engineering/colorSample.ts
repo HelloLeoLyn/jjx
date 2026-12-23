@@ -10,11 +10,11 @@ export const COLOR_SOURCES = [
   { value: 'REFERENCE', label: '参考色卡' },
 ] as const
 
-/** 色卡字典项：色号 + 显示名 + 色组 + 屏幕色值（未设色为 null）+ 色卡/来源。 */
+/** 色卡字典项：色号 + 显示名 + 色组（多选，无主辅之分）+ 屏幕色值（未设色为 null）+ 色卡/来源。 */
 export interface ColorSample {
   code: string
   label: string
-  group?: string | null
+  groups?: string[]
   hex?: string | null
   book?: string | null
   source?: string | null
@@ -27,27 +27,26 @@ export interface ColorArchiveItem extends ColorSample {
 export interface ColorArchiveInput {
   code: string
   label?: string
-  group: string
+  groups: string[]
   hex: string
   book?: string
   source?: string
 }
-/** 筛选控件专用空分类标识，不保存到色号档案。 */
-export const UNGROUPED_COLOR_GROUP = '__ungrouped_color_group__'
+export { UNGROUPED_COLOR_GROUP } from '@/utils/colorGroup'
 
 export const colorArchiveApi = {
   list: (params: {
     keyword?: string
     active?: boolean
     book?: string
-    group?: string
+    groups?: string[]
     ungrouped?: boolean
     pageNum: number
     pageSize: number
   }) =>
     request.get<R<{ records: ColorArchiveItem[]; total: number; groups: string[] }>>(
       '/engineering/printing/color-archive',
-      { params }
+      { params, paramsSerializer: { indexes: null } }
     ),
   create: (data: ColorArchiveInput) => request.post('/engineering/printing/color-archive', data),
   update: (id: number, data: ColorArchiveInput) =>
